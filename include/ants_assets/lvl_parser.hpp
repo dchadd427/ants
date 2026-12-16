@@ -392,9 +392,10 @@ public:
     int32_t find_tile_index(const std::string& name) const noexcept;
 
     /// The level as it is played by the teams of `roster_mask` (bit t = team t takes part): a team without a player has no hill, no start marker
-    /// (so no starting ant) and no eggs. The original keeps a NULL entry in its team table for such a team (CHECKGO skips it), so nothing of it exists.
+    /// (so no starting ant) and no eggs. Under `clear_hill_solid = true` (replay rules 22+), erasing an absent team's hill also clears the baked
+    /// Layer-1 solid bit (`flags & 1`, preserving row 0) so unspawned hill footprints become walkable plain ground; pass `false` only for rules 5..21 replays.
     /// Team t is the color of the hill tile 248 (green, 0), 247 (red, 1), 246 (blue, 2), 245 (black, 3) and of the start marker 154, 155, 153, 152 (by tile id, not by name).
-    LevelData for_roster(uint8_t roster_mask) const;
+    LevelData for_roster(uint8_t roster_mask, bool clear_hill_solid = true) const;
 
     /// Is this level playable by the teams of `roster_mask`, and what is odd about it? The loader's own notes (load_notes) plus the checks that need the whole level:
     /// the shape of the grid, tile indexes outside the dictionary, objects outside the grid, and the start markers of the teams that play (the original indexes

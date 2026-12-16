@@ -218,6 +218,26 @@ target_include_directories(test_rules_orphan_block4_all PRIVATE
 
 add_test(NAME test_rules_orphan_block4_all COMMAND test_rules_orphan_block4_all)
 
+# The rules number 22 of the original's game and 23 of 187 (run_tests.sh suite 2.29.12): 20 and 21 (and earlier) keep baked Layer-1 solid bits under absent teams' erased hills, 22 and 23 clear them (row 0 stays solid) so unspawned 4x4 hill footprints are walkable plain ground.
+add_executable(test_rules_clear_absent_hill_solid
+    test_rules_clear_absent_hill_solid.cpp
+)
+
+target_link_libraries(test_rules_clear_absent_hill_solid PRIVATE
+    ants_replay
+    ants_net
+    ants_sim
+    ants_assets
+    ants_test_paths
+)
+
+target_include_directories(test_rules_clear_absent_hill_solid PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+add_test(NAME test_rules_clear_absent_hill_solid COMMAND test_rules_clear_absent_hill_solid)
+
 # A replay file of your own, opened on the website (run_tests.sh suite 2.29.6): the limit on the starting ants of a map that a file carries, and the recording kept in tests/data plays to its last hash.
 add_executable(test_replay_own_file
     test_replay_own_file.cpp

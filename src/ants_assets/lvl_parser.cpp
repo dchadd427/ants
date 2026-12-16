@@ -128,12 +128,22 @@ int32_t LevelData::find_tile_index(const std::string& name) const noexcept {
 
 
 
-LevelData LevelData::for_roster(uint8_t roster_mask) const {
+LevelData LevelData::for_roster(uint8_t roster_mask, bool clear_hill_solid) const {
     LevelData out(*this);
     if ((roster_mask & 0x0Fu) == 0x0Fu) return out;
-    for (MapCell& cell : out.layer2_interactive) {
+    const size_t w = out.width.val;
+    const size_t n = out.layer2_interactive.size();
+    for (size_t i = 0; i < n; ++i) {
+        MapCell& cell = out.layer2_interactive[i];
         const int team = hill_team_of_id(cell.tile_index);       // (by tile id: FUN_0100ecac erases the hill of a color that nobody plays, whatever the dictionary calls it)
-        if (team >= 0 && (roster_mask & (1u << team)) == 0) cell = MapCell{};
+        if (team >= 0 && (roster_mask & (1u << team)) == 0) {
+            cell = MapCell{};
+            // Under current rules (replay::kSimRulesClearAbsentHillSolidFirst = 22), clear the baked Layer-1 solid bit
+            // on erased absent-team hill footprints so unspawned hills become plain walkable ground (row 0 stays solid).
+            if (clear_hill_solid && w > 0 && i >= w && i < out.layer1_terrain.size()) {
+                out.layer1_terrain[i].flags = static_cast<uint16_t>(out.layer1_terrain[i].flags & ~uint16_t{1u});
+            }
+        }
     }
     auto& spawns = out.anthill_spawns;
     spawns.erase(std::remove_if(spawns.begin(), spawns.end(),

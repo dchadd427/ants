@@ -105,8 +105,8 @@
   {
    "id": "set_game_mode_keeps_legacy_orphan_water",
    "file": "src/ants_sim/sim_engine.cpp",
-   "old": " impl_->fire_wall_as_original_ = true; impl_->ignore_orphan_water_block4_ = true; impl_->file_bombs_neutral_ = true; impl_->ignore_orphan_block4_all_ = true; impl_->bite_skips_empty_record_ = true;",
-   "new": " impl_->fire_wall_as_original_ = true; impl_->file_bombs_neutral_ = true; impl_->ignore_orphan_block4_all_ = true; impl_->bite_skips_empty_record_ = true;",
+   "old": " impl_->fire_wall_as_original_ = true; impl_->ignore_orphan_water_block4_ = true; impl_->file_bombs_neutral_ = true; impl_->ignore_orphan_block4_all_ = true; impl_->clear_absent_hill_solid_ = true; impl_->bite_skips_empty_record_ = true;",
+   "new": " impl_->fire_wall_as_original_ = true; impl_->file_bombs_neutral_ = true; impl_->ignore_orphan_block4_all_ = true; impl_->clear_absent_hill_solid_ = true; impl_->bite_skips_empty_record_ = true;",
    "build": "test_loader_fidelity",
    "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity"
   },
@@ -168,7 +168,7 @@
   {
    "id": "number_14_is_not_played",
    "file": "include/ants_replay/replay.hpp",
-   "old": "(rules == kSimRules || rules == kSimRulesBeforeOrphanBlock4All || rules == kSimRulesBeforeFileBombsNeutral || rules == kSimRulesBeforeOrphanWater || rules == kSimRulesBeforeCantGo",
+   "old": "(rules == kSimRules || rules == kSimRulesBeforeClearAbsentHillSolid || rules == kSimRulesBeforeOrphanBlock4All || rules == kSimRulesBeforeFileBombsNeutral || rules == kSimRulesBeforeOrphanWater || rules == kSimRulesBeforeCantGo",
    "new": "(rules == kSimRules || rules == kSimRulesBeforeCantGo",
    "build": "test_rules_orphan_water",
    "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_water",
@@ -177,7 +177,7 @@
   {
    "id": "number_15_of_187_is_not_played",
    "file": "include/ants_replay/replay.hpp",
-   "old": "(rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeOrphanBlock4All || rules == kSimRulesMode187BeforeFileBombsNeutral || rules == kSimRulesMode187BeforeOrphanWater || rules == kSimRulesMode187BeforeCantGo",
+   "old": "(rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeClearAbsentHillSolid || rules == kSimRulesMode187BeforeOrphanBlock4All || rules == kSimRulesMode187BeforeFileBombsNeutral || rules == kSimRulesMode187BeforeOrphanWater || rules == kSimRulesMode187BeforeCantGo",
    "new": "(rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeCantGo",
    "build": "test_rules_orphan_water",
    "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_water",
@@ -186,7 +186,7 @@
   {
    "id": "head_refuses_187_under_15",
    "file": "src/ants_replay/replay.cpp",
-   "old": "(h.sim_rules == kSimRulesMode187 || h.sim_rules == kSimRulesMode187BeforeOrphanBlock4All || h.sim_rules == kSimRulesMode187BeforeFileBombsNeutral || h.sim_rules == kSimRulesMode187BeforeOrphanWater || h.sim_rules == kSimRulesMode187BeforeCantGo",
+   "old": "(h.sim_rules == kSimRulesMode187 || h.sim_rules == kSimRulesMode187BeforeClearAbsentHillSolid || h.sim_rules == kSimRulesMode187BeforeOrphanBlock4All || h.sim_rules == kSimRulesMode187BeforeFileBombsNeutral || h.sim_rules == kSimRulesMode187BeforeOrphanWater || h.sim_rules == kSimRulesMode187BeforeCantGo",
    "new": "(h.sim_rules == kSimRulesMode187 || h.sim_rules == kSimRulesMode187BeforeCantGo",
    "build": "test_rules_orphan_water",
    "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_water",
@@ -195,7 +195,7 @@
   {
    "id": "head_refuses_the_original_under_14",
    "file": "src/ants_replay/replay.cpp",
-   "old": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeOrphanBlock4All || h.sim_rules == kSimRulesBeforeFileBombsNeutral || h.sim_rules == kSimRulesBeforeOrphanWater || h.sim_rules == kSimRulesBeforeCantGo",
+   "old": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeClearAbsentHillSolid || h.sim_rules == kSimRulesBeforeOrphanBlock4All || h.sim_rules == kSimRulesBeforeFileBombsNeutral || h.sim_rules == kSimRulesBeforeOrphanWater || h.sim_rules == kSimRulesBeforeCantGo",
    "new": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeCantGo",
    "build": "test_rules_orphan_water",
    "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_water",

@@ -1640,6 +1640,107 @@ int main() {
         CHECK(comm_maps.size() == 100 && comm_cells == 447);
     });
 
+    run_case("LF11.1 Clear Absent-Hill Solid Bits (Rules 22/23): LevelData::for_roster Default Clears Baked Layer-1 Solid Bits Under Absent Hills (Preserving Row 0), Legacy Flag Preserves Them, And SimulationEngine Setter/Getter/Reset Work In Both Modes", [] {
+        LevelData level = tiny();
+        // Paint an absent Black hill (team 3, tile 245) touching row 0 at (12, 0) with L1 solid = 1
+        for (int32_t dy = 0; dy < 4; ++dy) {
+            for (int32_t dx = 0; dx < 4; ++dx) {
+                const size_t idx = static_cast<size_t>(dy) * level.width + static_cast<size_t>(12 + dx);
+                level.layer1_terrain[idx].flags = 1;
+                level.layer2_interactive[idx].tile_index = 245;
+            }
+        }
+        const LevelData now_1v1 = level.for_roster(0x03);
+        const LevelData old_1v1 = level.for_roster(0x03, false);
+        // Row 0 stays solid under both; rows 1..3 under absent Black hill become non-solid under default and stay solid under legacy
+        CHECK((now_1v1.get_cell_layer1(13, 0).flags & 1u) != 0);
+        CHECK((now_1v1.get_cell_layer1(13, 1).flags & 1u) == 0);
+        CHECK((now_1v1.get_cell_layer1(13, 2).flags & 1u) == 0);
+        CHECK((old_1v1.get_cell_layer1(13, 1).flags & 1u) != 0);
+        CHECK((old_1v1.get_cell_layer1(13, 2).flags & 1u) != 0);
+
+        for (const GameMode mode : {GameMode::HighestScore, GameMode::Kills187}) {
+            SimulationEngine sim_now, sim_before;
+            sim_now.set_game_mode(mode);
+            sim_before.set_game_mode(mode);
+            CHECK(sim_now.clear_absent_hill_solid());
+            sim_before.set_clear_absent_hill_solid(false);
+            CHECK(!sim_before.clear_absent_hill_solid());
+            sim_now.init(level, 5, 0x03);
+            sim_before.init(level, 5, 0x03);
+            CHECK(sim_now.state_hash().total != sim_before.state_hash().total);
+            CHECK(!sim_now.grid().is_solid_object(TileCoord{13, 2}) && sim_before.grid().is_solid_object(TileCoord{13, 2}));
+            CHECK(sim_now.grid().is_solid_object(TileCoord{13, 0}) && sim_before.grid().is_solid_object(TileCoord{13, 0}));
+            sim_before.set_game_mode(mode);
+            CHECK(sim_before.clear_absent_hill_solid());
+        }
+    });
+
+    run_case("LF11.2 TREASURE.LVL 1v1 (Red vs Green): Blue And Black's Unspawned 4x4 Anthill Footprints Are 100% Walkable Plain Ground Under Rules 22/23 (Worker Walks Straight Across Both) While Legacy Rules Leave All 32 Tiles Solid", [] {
+        LevelData level;
+        CHECK(level.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL"));
+        SimulationEngine full, sim_now, sim_legacy;
+        full.init(level, 5, 0x0F);
+        sim_now.init(level, 5, 0x03);     // Green (0) vs Red (1); Blue (2) and Black (3) unspawned
+        sim_legacy.set_clear_absent_hill_solid(false);
+        sim_legacy.init(level, 5, 0x03);
+
+        CHECK(sim_now.grid().anthills().size() == 2);
+        CHECK(sim_now.grid().find_anthill(0) != nullptr && sim_now.grid().find_anthill(1) != nullptr);
+        CHECK(sim_now.grid().find_anthill(2) == nullptr && sim_now.grid().find_anthill(3) == nullptr);
+        CHECK(sim_now.state_hash().total != sim_legacy.state_hash().total);
+
+        for (const uint8_t absent_team : {uint8_t{2}, uint8_t{3}}) {
+            const auto* hill = full.grid().find_anthill(absent_team);
+            CHECK(hill != nullptr);
+            for (int dy = 0; dy < 4; ++dy) {
+                for (int dx = 0; dx < 4; ++dx) {
+                    const TileCoord p{static_cast<int32_t>(hill->x) + dx, static_cast<int32_t>(hill->y) + dy};
+                    CHECK(!sim_now.grid().is_solid_object(p) && cell_at(sim_now.grid(), p).is_passable());
+                    CHECK(sim_legacy.grid().is_solid_object(p));
+                }
+            }
+            // Active Worker walks straight into the center of the unspawned hill footprint under current rules, blocked under legacy
+            const TileCoord target{static_cast<int32_t>(hill->x) + 1, static_cast<int32_t>(hill->y) + 1};
+            const TileCoord start{static_cast<int32_t>(hill->x) - 1, static_cast<int32_t>(hill->y) + 1};
+            const uint32_t w_now = sim_now.spawn_unit(0, AntType::Worker, start);
+            sim_now.issue_move_order(w_now, target);
+            for (int t = 0; t < 120 && sim_now.get_unit(w_now).pos != target; ++t) sim_now.tick();
+            CHECK(sim_now.get_unit(w_now).pos == target);
+
+            const uint32_t w_old = sim_legacy.spawn_unit(0, AntType::Worker, start);
+            sim_legacy.issue_move_order(w_old, target);
+            for (int t = 0; t < 120; ++t) sim_legacy.tick();
+            CHECK(sim_legacy.get_unit(w_old).pos != target);
+        }
+    });
+
+    run_case("LF11.3 All 6 Shipped Maps Across 1v1, 2p, And 3p Rosters: Active Hills Keep Full Footprint, Absent Hills Have Zero Residual Solid Obstacles", [] {
+        for (const char* map_name : {"GAUNTLET.LVL", "ISLANDS.LVL", "MEDIUM.LVL", "SMALL.LVL", "TINY.LVL", "TREASURE.LVL"}) {
+            LevelData level;
+            CHECK(level.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/" + map_name));
+            SimulationEngine full;
+            full.init(level, 7, 0x0F);
+            for (const uint8_t roster : {uint8_t{0x03}, uint8_t{0x05}, uint8_t{0x07}, uint8_t{0x0A}, uint8_t{0x0E}}) {
+                SimulationEngine sim;
+                sim.init(level, 7, roster);
+                for (const auto& hill : full.grid().anthills()) {
+                    const bool present = ((roster >> hill.team_id) & 1u) != 0;
+                    CHECK((sim.grid().find_anthill(hill.team_id) != nullptr) == present);
+                    if (!present) {
+                        for (int dy = 0; dy < 4; ++dy) {
+                            for (int dx = 0; dx < 4; ++dx) {
+                                const TileCoord p{static_cast<int32_t>(hill.x) + dx, static_cast<int32_t>(hill.y) + dy};
+                                CHECK(!cell_at(sim.grid(), p).static_solid);
+                                CHECK(cell_at(sim.grid(), p).base_owner_team == 255);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    });
+
     std::cout << "\n" << g_cases << " cases, " << g_checks << " checks, " << g_failures << " failures\n";
     return g_failures == 0 ? 0 : 1;
 }

@@ -1,0 +1,184 @@
+{
+ "note": "Mutants of the clear-absent-hill-solid rules override (rules numbers 22 and 23; rules 5 to 21 keep Layer-1 solid bits under erased absent-team hills) for tools/mutate.py (docs/TESTING.md, 'Mutation checks'): LevelData::for_roster Layer-1 solid clearing, row-0 guard, default parameter, engine switch, default, pass-through and set_game_mode reset, replay player wiring, rules threshold and played-mode tables, head checks, and refusal text. Every mutant must be caught.",
+ "mutants": [
+  {
+   "id": "for_roster_never_clears_hill_solid",
+   "file": "src/ants_assets/lvl_parser.cpp",
+   "old": "if (clear_hill_solid && w > 0 && i >= w && i < out.layer1_terrain.size()) {",
+   "new": "if (false && w > 0 && i >= w && i < out.layer1_terrain.size()) {",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_clear_absent_hill_solid"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid"
+  },
+  {
+   "id": "for_roster_always_clears_hill_solid",
+   "file": "src/ants_assets/lvl_parser.cpp",
+   "old": "if (clear_hill_solid && w > 0 && i >= w && i < out.layer1_terrain.size()) {",
+   "new": "if (true && w > 0 && i >= w && i < out.layer1_terrain.size()) {",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_clear_absent_hill_solid"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid"
+  },
+  {
+   "id": "for_roster_clears_row_zero_solid",
+   "file": "src/ants_assets/lvl_parser.cpp",
+   "old": "if (clear_hill_solid && w > 0 && i >= w && i < out.layer1_terrain.size()) {",
+   "new": "if (clear_hill_solid && w > 0 && i < out.layer1_terrain.size()) {",
+   "build": "test_loader_fidelity",
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity"
+  },
+  {
+   "id": "for_roster_default_keeps_hill_solid",
+   "file": "include/ants_assets/lvl_parser.hpp",
+   "old": "LevelData for_roster(uint8_t roster_mask, bool clear_hill_solid = true) const;",
+   "new": "LevelData for_roster(uint8_t roster_mask, bool clear_hill_solid = false) const;",
+   "build": "test_loader_fidelity",
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity"
+  },
+  {
+   "id": "engine_starts_with_legacy_absent_hill_solid",
+   "file": "src/ants_sim/sim_engine_impl.hpp",
+   "old": "bool clear_absent_hill_solid_{true};",
+   "new": "bool clear_absent_hill_solid_{false};",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_clear_absent_hill_solid"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid"
+  },
+  {
+   "id": "engine_always_clears_absent_hill_solid",
+   "file": "src/ants_sim/sim_engine.cpp",
+   "old": "if (!everybody) roster_level = level_in.for_roster(roster_mask, impl_->clear_absent_hill_solid_);",
+   "new": "if (!everybody) roster_level = level_in.for_roster(roster_mask, true);",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_clear_absent_hill_solid"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid"
+  },
+  {
+   "id": "engine_never_clears_absent_hill_solid",
+   "file": "src/ants_sim/sim_engine.cpp",
+   "old": "if (!everybody) roster_level = level_in.for_roster(roster_mask, impl_->clear_absent_hill_solid_);",
+   "new": "if (!everybody) roster_level = level_in.for_roster(roster_mask, false);",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_clear_absent_hill_solid"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid"
+  },
+  {
+   "id": "set_game_mode_keeps_legacy_absent_hill_solid",
+   "file": "src/ants_sim/sim_engine.cpp",
+   "old": "impl_->ignore_orphan_block4_all_ = true; impl_->clear_absent_hill_solid_ = true; impl_->bite_skips_empty_record_ = true;",
+   "new": "impl_->ignore_orphan_block4_all_ = true; impl_->bite_skips_empty_record_ = true;",
+   "build": "test_loader_fidelity",
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity"
+  },
+  {
+   "id": "setter_ignores_its_argument",
+   "file": "src/ants_sim/loader_rules.cpp",
+   "old": "    impl_->clear_absent_hill_solid_ = on;",
+   "new": "    impl_->clear_absent_hill_solid_ = true;\n    (void)on;",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_clear_absent_hill_solid"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid"
+  },
+  {
+   "id": "getter_always_true",
+   "file": "src/ants_sim/loader_rules.cpp",
+   "old": "    return impl_->clear_absent_hill_solid_;",
+   "new": "    return true;",
+   "build": "test_loader_fidelity",
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity"
+  },
+  {
+   "id": "player_always_clears_absent_hill_solid",
+   "file": "src/ants_replay/player.cpp",
+   "old": "engine.set_clear_absent_hill_solid(clear_absent_hill_solid_rules(sim_rules_of(replay.head)));",
+   "new": "engine.set_clear_absent_hill_solid(true);",
+   "build": "test_rules_clear_absent_hill_solid",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid",
+   "expect": "RP21."
+  },
+  {
+   "id": "player_never_clears_absent_hill_solid",
+   "file": "src/ants_replay/player.cpp",
+   "old": "engine.set_clear_absent_hill_solid(clear_absent_hill_solid_rules(sim_rules_of(replay.head)));",
+   "new": "engine.set_clear_absent_hill_solid(false);",
+   "build": "test_rules_clear_absent_hill_solid",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid",
+   "expect": "RP21."
+  },
+  {
+   "id": "rule_starts_one_number_late",
+   "file": "include/ants_replay/replay.hpp",
+   "old": "    return rules >= kSimRulesClearAbsentHillSolidFirst;",
+   "new": "    return rules > kSimRulesClearAbsentHillSolidFirst;",
+   "build": "test_rules_clear_absent_hill_solid",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid",
+   "expect": "RP21.1"
+  },
+  {
+   "id": "rule_starts_one_number_early",
+   "file": "include/ants_replay/replay.hpp",
+   "old": "    return rules >= kSimRulesClearAbsentHillSolidFirst;",
+   "new": "    return rules >= kSimRulesMode187BeforeClearAbsentHillSolid;",
+   "build": "test_rules_clear_absent_hill_solid",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid",
+   "expect": "RP21.1"
+  },
+  {
+   "id": "number_20_is_not_played",
+   "file": "include/ants_replay/replay.hpp",
+   "old": "(rules == kSimRules || rules == kSimRulesBeforeClearAbsentHillSolid || rules == kSimRulesBeforeOrphanBlock4All",
+   "new": "(rules == kSimRules || rules == kSimRulesBeforeOrphanBlock4All",
+   "build": "test_rules_clear_absent_hill_solid",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid",
+   "expect": "RP21.1"
+  },
+  {
+   "id": "number_21_of_187_is_not_played",
+   "file": "include/ants_replay/replay.hpp",
+   "old": "(rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeClearAbsentHillSolid || rules == kSimRulesMode187BeforeOrphanBlock4All",
+   "new": "(rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeOrphanBlock4All",
+   "build": "test_rules_clear_absent_hill_solid",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid",
+   "expect": "RP21.1"
+  },
+  {
+   "id": "head_refuses_187_under_21",
+   "file": "src/ants_replay/replay.cpp",
+   "old": "(h.sim_rules == kSimRulesMode187 || h.sim_rules == kSimRulesMode187BeforeClearAbsentHillSolid || h.sim_rules == kSimRulesMode187BeforeOrphanBlock4All",
+   "new": "(h.sim_rules == kSimRulesMode187 || h.sim_rules == kSimRulesMode187BeforeOrphanBlock4All",
+   "build": "test_rules_clear_absent_hill_solid",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid",
+   "expect": "RP21.1"
+  },
+  {
+   "id": "head_refuses_the_original_under_20",
+   "file": "src/ants_replay/replay.cpp",
+   "old": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeClearAbsentHillSolid || h.sim_rules == kSimRulesBeforeOrphanBlock4All",
+   "new": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeOrphanBlock4All",
+   "build": "test_rules_clear_absent_hill_solid",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid",
+   "expect": "RP21.1"
+  },
+  {
+   "id": "the_text_of_the_played_rules_leaves_out_20_and_21",
+   "file": "src/ants_replay/replay.cpp",
+   "old": "std::to_string(kSimRulesBeforeClearAbsentHillSolid) + \", \" + std::to_string(kSimRulesMode187BeforeClearAbsentHillSolid) + \", \" + ",
+   "new": "",
+   "build": "test_rules_clear_absent_hill_solid",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid",
+   "expect": "RP21.1"
+  }
+ ]
+}
