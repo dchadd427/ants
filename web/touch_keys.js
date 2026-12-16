@@ -5,8 +5,9 @@
 //     keyCode and which, ctrlKey on the letter and on the first lift); for a single key a keydown and a keyup. They bubble through the document (the settings panel's key guard sees them) to the
 //     window, where the game's window system listens. One press is one key: the buttons act on `click` (never on a finger that rests), and the events are never repeats.
 //   * The buttons are hidden, and a press sends nothing, while: the setting is off (the key ants.touchkeys), the primary pointer is not touch, the game is not ready, a recording or a live match is
-//     watched, no match of this player is running, the match screen is not up (the room, the results), a dialog or a vote or a lost link waits for its answer, the countdown card is up, the settings
-//     panel is open or the chat's phone keyboard has the focus. Every press asks again first.
+//     watched, no match of this player is running, the match screen is not up (the room, the results), a dialog or a vote or a lost link waits for its answer, the settings panel is open or the chat's
+//     phone keyboard has the focus. While the pre-match countdown card is up (ants_probe 60 >= 0) the buttons stay visible in their layout room, dimmed and disabled (aria-disabled="true", no keys, no Shift,
+//     no More) until the countdown ends. Every press asks again first.
 //   * None is dimmed (aria-disabled, no key) while the game says that nothing is picked (ants_probe 50); a game that does not answer leaves it live. Esc with nothing picked opens the settings menu,
 //     as on a keyboard.
 //   * Where: classes on the page's stage say it. Upright (the window taller than wide): a row under the picture in the page, at the bottom of the stage in fullscreen. Sideways in the page: one
@@ -365,9 +366,29 @@
             return changed;
         }
 
+        function setDisabled(allDisabled) {
+            var k, b, dim;
+            bar.classList.toggle('tk-disabled', allDisabled);
+            for (k = 0; k < MAIN.length; k++) {
+                b = built[MAIN[k].id];
+                dim = allDisabled || (MAIN[k].id === 'none' && ask(50) === 0);
+                b.setAttribute('aria-disabled', dim ? 'true' : 'false');
+                b.classList.toggle('tk-dim', dim);
+            }
+            for (k = 0; k < MORE.length; k++) {
+                b = built[MORE[k].id];
+                b.setAttribute('aria-disabled', allDisabled ? 'true' : 'false');
+                b.classList.toggle('tk-dim', allDisabled);
+            }
+            moreBtn.setAttribute('aria-disabled', allDisabled ? 'true' : 'false');
+            moreBtn.classList.toggle('tk-dim', allDisabled);
+        }
+
         // Show or hide, lay out; `quiet`: the page is laying out itself (do not ask it to)
         function refresh(quiet) {
             var reason = why(), visible = !reason, room = visible || PASSING[reason] === 1;
+            var active = doc.activeElement;
+            var countdown = reason === 'card' && ask(60) >= 0 && !doc.getElementById('game-menu') && !(active && active.id === 'chat-keys');
             if (room !== roomOn) {
                 roomOn = room;
                 bar.hidden = !room;
@@ -379,12 +400,10 @@
                 if (!visible) toggle(false);
                 if (!visible) shiftReset();
             }
+            if (countdown) bar.classList.toggle('tk-gone', false);
+            else if (!visible) bar.classList.toggle('tk-gone', true);
             var changed = layout(room);
-            if (visible) {
-                var none = built.none, dim = ask(50) === 0;
-                none.setAttribute('aria-disabled', dim ? 'true' : 'false');
-                none.classList.toggle('tk-dim', dim);
-            }
+            if (visible || countdown) setDisabled(countdown);
             if (changed && !quiet && page.relayout) page.relayout();
             return visible;
         }
