@@ -30,6 +30,7 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include "../common/protocol_pin.hpp"
 #include "../common/test_assert.hpp"
 #include "big_map_fixtures.hpp"
 
@@ -2043,6 +2044,41 @@ int main(int argc, char* argv[]) {
         // and the replay of that match, played by the player, ends there too
         const Outcome o = play(p.replay, tiny.level);
         ASSERT_TRUE(o.ok && o.hash == line->hash);
+    } TEST_END();
+
+    TEST_CASE("RP7.9 Network Protocol Version Stays Aligned With Simulation Rules (Any kSimRules/kSimRulesMode187 Bump Must Bump kProtocolVersion So Older Clients Receive VersionMismatch Instead Of Silent Desyncs)") {
+        // Every simulation rule change that alters state hashes must bump net::kProtocolVersion together with replay::kSimRules / kSimRulesMode187
+        // (docs/NETWORK_PORT.md, include/ants_net/protocol.hpp). Update ants_test::kPinnedProtocol, kPinnedSimRules and kPinnedSimRulesMode187 together whenever rules move.
+        ASSERT_EQ(net::kProtocolVersion, ants_test::kPinnedProtocol);
+        ASSERT_EQ(kSimRules, ants_test::kPinnedSimRules);
+        ASSERT_EQ(kSimRulesMode187, ants_test::kPinnedSimRulesMode187);
+        ASSERT_EQ(kSimRulesNewest, std::max(ants_test::kPinnedSimRules, ants_test::kPinnedSimRulesMode187));
+        // Monotonic floor: rules 14/15 required protocol >= 28, rules 16/17 required >= 32, rules 18/19 required >= 33,
+        // and rules 20/21, 22/23, and 24/23 require >= 36 so older protocol-35 (v0.28.0/v0.29.x) clients get RejectReason::VersionMismatch instead of desyncing at tick 20.
+        struct RuleProtocolFloor {
+            uint16_t min_sim_rules;
+            uint16_t min_protocol;
+        };
+        constexpr RuleProtocolFloor kFloors[] = {
+            {kSimRulesBeforeOrphanWater, 28},
+            {kSimRulesOrphanWaterFirst, 32},
+            {kSimRulesFileBombsNeutralFirst, 33},
+            {kSimRulesOrphanBlock4AllFirst, 36},
+            {kSimRulesClearAbsentHillSolidFirst, 36},
+            {kSimRulesCantGoHoldingFirst, 36},
+        };
+        for (const RuleProtocolFloor& rule_floor : kFloors) {
+            if (kSimRules >= rule_floor.min_sim_rules) {
+                ASSERT_TRUE(net::kProtocolVersion >= rule_floor.min_protocol);
+            }
+        }
+        // An older protocol-35 Hello still decodes with the same wire layout, so the protocol number alone gates rules-20..24 rooms.
+        net::HelloMsg v35_hello;
+        v35_hello.version = 35;
+        v35_hello.name = "OldDesktop";
+        net::HelloMsg decoded_hello;
+        ASSERT_TRUE(net::decode(net::encode(v35_hello), decoded_hello));
+        ASSERT_TRUE(decoded_hello.version == 35 && decoded_hello.version != net::kProtocolVersion);
     } TEST_END();
 
     // ---- the game mode in the head (field 17): a match of mode 187 carries its mode and the rules number 2; every match of mode 0 is what it was ----------------------------------------------------
