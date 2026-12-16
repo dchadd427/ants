@@ -4,6 +4,7 @@
 #include "ants_ai/bot.hpp"
 #include "ants_ai/bot_controller.hpp"
 #include "ants_ai/bot_view.hpp"
+#include "ants_ai/explore_task.hpp"
 #include "ants_ai/fog_memory.hpp"
 #include "ants_ai/standard_bot.hpp"
 #include "ants_ai/worker_bot.hpp"
@@ -477,6 +478,47 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(decoded.fog);
         ASSERT_EQ(decoded.slots[1].state, ants::net::SlotState::Bot);
         ASSERT_EQ(decoded.plan[2], ants::net::PlanKind::Medium);
+    } TEST_END();
+
+    TEST_CASE("ExploreTask releases orphaned AntLedger claim after Fate::Filtered even when want_scouts drops to 0") {
+        ants::sim::SimulationEngine sim;
+        sim.init_test_world(48u, 48u, 74999u);
+        sim.set_fog_of_war_enabled(true);
+        sim.set_fog_mode(ants::sim::FogMode::Tactical3State);
+        sim.grid_mut().set_anthill(0u, {4, 4});
+        const uint32_t ant_id = sim.spawn_unit(0u, ants::sim::AntType::Worker, {6, 8});
+        sim.tick();
+
+        ants::ai::FogMemory fog(0u);
+        fog.sync(sim);
+        ants::ai::BotView v0 = ants::ai::BotView::build(sim, 0u, &fog.map(), &fog);
+        ants::ai::Orders orders;
+        ants::ai::AntLedger ledger;
+        constexpr ants::ai::TaskId kExploreId = 9u;
+        ledger.set_rank(kExploreId, 2u);
+        const ants::ai::Profile profile = ants::ai::profile_for(ants::ai::Level::Hard);
+        ants::ai::ExploreTask explore(kExploreId);
+
+        ants::ai::TaskContext ctx0{v0, orders, ledger, profile, fog.map(), 0u};
+        explore.step(ctx0);
+        ASSERT_EQ(explore.active_scouts(), size_t{1});
+        ASSERT_EQ(ledger.owner(ant_id), kExploreId);
+        ASSERT_EQ(orders.intents().size(), size_t{1});
+
+        // Simulate controller filtering that scout move command.
+        explore.on_command(orders.intents()[0].command, ants::ai::Bot::Fate::Filtered, v0.tick());
+        ASSERT_EQ(explore.active_scouts(), size_t{0});
+
+        // Reveal a nearby lunchbox food pile so want_scouts drops to 0 (total_ants == 1 < 4), then step again.
+        sim.grid_mut().drop_lunchbox(8u, 8u, 50u);
+        sim.tick();
+        fog.sync(sim);
+        ants::ai::BotView v1 = ants::ai::BotView::build(sim, 0u, &fog.map(), &fog);
+        orders.clear();
+        ants::ai::TaskContext ctx1{v1, orders, ledger, profile, fog.map(), 0u};
+        explore.step(ctx1);
+        ASSERT_EQ(explore.active_scouts(), size_t{0});
+        ASSERT_EQ(ledger.owner(ant_id), ants::ai::kNoTask);
     } TEST_END();
 
     std::cout << "\nResults: " << g_test_count << " test cases, " << g_assert_count << " assertions, " << g_test_failures << " failures\n";

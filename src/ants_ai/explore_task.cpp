@@ -138,6 +138,13 @@ void ExploreTask::step(TaskContext& context) {
         return;
     }
 
+    // Release any orphaned ledger claims left when on_command(Fate::Filtered) dropped a scout job.
+    for (const AntView& a : view.mine()) {
+        if (context.ledger.owner(a.id) == id_ && scouts_.count(a.id) == 0u) {
+            context.ledger.release(a.id, id_);
+        }
+    }
+
     const uint64_t now = view.tick();
     // Prune expired sector cooldowns.
     for (auto it = cooled_.begin(); it != cooled_.end();) {
