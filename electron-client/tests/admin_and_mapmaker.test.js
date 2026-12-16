@@ -45,6 +45,9 @@ test('Track 17 app.js & bridge: Map Maker stays embedded with unified top bar an
   assert.ok(preloadJs.includes("openAdminWindow: () => ipcRenderer.invoke('hub:openAdminWindow')"), 'preload.js must expose openAdminWindow');
   assert.ok(mainJs.includes("ipcMain.handle('hub:openAdminWindow'"), 'main.js must register authorized hub:openAdminWindow IPC');
   assert.ok(mainJs.includes('isAllowedAdminNavUrl('), 'main.js must restrict adminWindow navigation via isAllowedAdminNavUrl');
+  assert.ok(mainJs.includes('const adminUrl = `${serverOrigin}/admin?embed=1`;'), 'Electron adminWindow must open /admin?embed=1 to hide redundant outer web topbar');
+  assert.ok(mainJs.includes("win.webContents.on('dom-ready'"), 'Electron adminWindow must enforce hiding header.topnav on dom-ready');
+  assert.ok(mainJs.includes("header.topnav { display: none !important; }"), 'Electron adminWindow dom-ready CSS guard must hide header.topnav');
   assert.ok(mainJs.includes("win.webContents.on('will-redirect'"), 'adminWindow must restrict redirects via isAllowedAdminNavUrl');
   assert.ok(mainJs.includes("win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))"), 'adminWindow must deny popups');
   assert.ok(mainJs.includes('if (adminWindow === win)'), 'adminWindow must clean up reference on closed');
@@ -223,6 +226,7 @@ test('security_guards: /mapmaker* subFrame relaxes both frame-ancestors none & s
 
   // isAllowedAdminNavUrl restricts adminWindow strictly to /admin*, /hub/login*, /hub/callback, and HTTPS Discord OAuth
   assert.equal(guards.isAllowedAdminNavUrl(`${origin}/admin`, origin, { isPackaged: true }), true);
+  assert.equal(guards.isAllowedAdminNavUrl(`${origin}/admin?embed=1`, origin, { isPackaged: true }), true);
   assert.equal(guards.isAllowedAdminNavUrl(`${origin}/admin/`, origin, { isPackaged: true }), true);
   assert.equal(guards.isAllowedAdminNavUrl(`${origin}/hub/login?next=admin`, origin, { isPackaged: true }), true);
   assert.equal(guards.isAllowedAdminNavUrl(`${origin}/hub/callback?code=1&state=2`, origin, { isPackaged: true }), true);

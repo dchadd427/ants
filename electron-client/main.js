@@ -2871,7 +2871,7 @@ async function openAdminWindow() {
   } catch (_err) {
     return { ok: false, error: 'Invalid server URL.' };
   }
-  const adminUrl = `${serverOrigin}/admin`;
+  const adminUrl = `${serverOrigin}/admin?embed=1`;
   if (!isSafeExternalUrl(adminUrl, { isPackaged: IS_PACKAGED })) {
     return { ok: false, error: 'Admin page URL is not permitted.' };
   }
@@ -2923,6 +2923,14 @@ async function openAdminWindow() {
     if (!isAllowedAdminNavUrl(url, serverOrigin, { isPackaged: IS_PACKAGED })) {
       event.preventDefault();
     }
+  });
+  win.webContents.on('dom-ready', () => {
+    try {
+      const current = new URL(win.webContents.getURL());
+      if (current.origin === serverOrigin && (current.pathname === '/admin' || current.pathname === '/admin/')) {
+        win.webContents.insertCSS('header.topnav { display: none !important; }', { cssOrigin: 'user' }).catch(() => {});
+      }
+    } catch (_err) {}
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.on('closed', () => {

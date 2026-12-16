@@ -164,7 +164,8 @@ function makeEnv(opts) {
         me: { login: true, you: null },
         stats: { now: { matches: 2, players: 14 } },
         live: { live: [{ id: 'a' }, { id: 'b' }] },
-        localStorageData: {}
+        localStorageData: {},
+        sessionStorageData: {}
     }, opts);
 
     const doc = makeDom();
@@ -232,6 +233,10 @@ function makeEnv(opts) {
         },
         localStorage: {
             getItem: (k) => (Object.prototype.hasOwnProperty.call(opts.localStorageData, k) ? opts.localStorageData[k] : null)
+        },
+        sessionStorage: {
+            getItem: (k) => (Object.prototype.hasOwnProperty.call(opts.sessionStorageData, k) ? opts.sessionStorageData[k] : null),
+            setItem: (k, v) => { opts.sessionStorageData[k] = String(v); }
         },
         setTimeout: (fn) => { fn(); return 1; },
         setInterval: (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; },
@@ -359,6 +364,56 @@ function allHrefs(root) {
         check('/admin Sign Out POSTs /hub/logout with same-origin credentials and reloads',
             !!post && post.init.method === 'POST' && post.init.credentials === 'same-origin' &&
             JSON.stringify(admEnv.navLog) === JSON.stringify([['reload']]));
+
+        // 4b. Electron embedded /admin (?embed=1) hides outer topnav without polling and persists across OAuth redirects
+        const sharedSession = {};
+        const embAdmin = makeEnv({
+            pageKind: 'admin',
+            search: '?embed=1',
+            sessionStorageData: sharedSession,
+            me: { login: true, you: { name: 'basil', role: 'admin', mod: true } }
+        });
+        await flush();
+        check('/admin?embed=1 hides outer topnav, marks body.embed, persists session flag, and skips fetches',
+            embAdmin.ctrl === null &&
+            embAdmin.doc.body.classList.contains('embed') &&
+            embAdmin.header.classList.contains('hidden') &&
+            embAdmin.header.children.length === 0 &&
+            embAdmin.fetches.length === 0 &&
+            sharedSession.ants_admin_embed === '1');
+
+        // Subsequent /admin navigation in the same Electron admin window (e.g. post-Discord OAuth redirect without ?embed=1) stays hidden
+        const postOauthAdmin = makeEnv({
+            pageKind: 'admin',
+            search: '',
+            sessionStorageData: sharedSession,
+            me: { login: true, you: { name: 'basil', role: 'admin', mod: true } }
+        });
+        await flush();
+        check('/admin in same Electron window session keeps outer topnav hidden after OAuth redirect',
+            postOauthAdmin.ctrl === null &&
+            postOauthAdmin.doc.body.classList.contains('embed') &&
+            postOauthAdmin.header.classList.contains('hidden') &&
+            postOauthAdmin.fetches.length === 0);
+
+        // Standard web browser /admin (no ?embed=1, fresh sessionStorage) keeps full outer topnav intact
+        const browserAdmin = makeEnv({
+            pageKind: 'admin',
+            search: '',
+            me: { login: true, you: { name: 'basil', role: 'admin', mod: true } }
+        });
+        await flush();
+        check('standard web browser /admin keeps full outer topnav visible',
+            browserAdmin.ctrl !== null &&
+            !browserAdmin.doc.body.classList.contains('embed') &&
+            !browserAdmin.header.classList.contains('hidden') &&
+            browserAdmin.doc.getElementById('brandHome') !== null);
+
+        // Non-admin site page with ?embed=1 is NOT affected by isEmbeddedAdmin
+        const nonAdminEmbed = makeEnv({ pageKind: 'matches', search: '?embed=1' });
+        await flush();
+        check('/matches?embed=1 is not suppressed by isEmbeddedAdmin',
+            nonAdminEmbed.ctrl !== null && !nonAdminEmbed.header.classList.contains('hidden'));
     }
 
     // 5. XSS safety: HTML in display name is text-only
