@@ -472,13 +472,30 @@ function isLocked() {
     return (document.pointerLockElement || document.webkitPointerLockElement || document.mozPointerLockElement) === canvas;
 }
 
+// Firefox (Gecko Event::GetClientCoords) overrides MouseEvent/WheelEvent/PointerEvent .clientX/.clientY
+// with the frozen pointer-lock anchor even on synthetic events while document.pointerLockElement is active.
+// Shadowing clientX/clientY with own data properties preserves the synthetic locked cursor coordinates.
+function pinClientCoords(ev, clientX, clientY) {
+    if (!ev) return ev;
+    if (isLocked() || ev.clientX !== clientX || ev.clientY !== clientY) {
+        try {
+            Object.defineProperty(ev, 'clientX', { value: clientX, enumerable: true, configurable: true });
+            Object.defineProperty(ev, 'clientY', { value: clientY, enumerable: true, configurable: true });
+        } catch (err) {}
+    }
+    return ev;
+}
+
 function handToGame(type, pixel, buttons) {
     if (!isReadyToPlay || !canvas) return;
     var rect = getCanvasRect();
     if (!rect) return;
     var at = ANTS_PAGE.clientFor(rect.left, rect.top, pixel);
     var send = function (kind) {
-        canvas.dispatchEvent(new MouseEvent(kind, { bubbles: kind === 'mousemove', cancelable: false, view: window, clientX: at.clientX, clientY: at.clientY, buttons: buttons || 0 }));
+        canvas.dispatchEvent(pinClientCoords(
+            new MouseEvent(kind, { bubbles: kind === 'mousemove', cancelable: false, view: window, clientX: at.clientX, clientY: at.clientY, buttons: buttons || 0 }),
+            at.clientX, at.clientY
+        ));
     };
     handingOver = true;
     try {
@@ -763,7 +780,7 @@ function forwardLockedMouseEvent(e) {
     }
     handingOver = true;
     try {
-        canvas.dispatchEvent(new MouseEvent(e.type, {
+        canvas.dispatchEvent(pinClientCoords(new MouseEvent(e.type, {
             bubbles: true,
             cancelable: e.cancelable,
             view: window,
@@ -776,7 +793,7 @@ function forwardLockedMouseEvent(e) {
             shiftKey: e.shiftKey,
             altKey: e.altKey,
             metaKey: e.metaKey
-        }));
+        }), at.clientX, at.clientY));
     } finally {
         handingOver = false;
     }
@@ -792,7 +809,7 @@ function forwardLockedWheelEvent(e) {
     handingOver = true;
     try {
         if (typeof WheelEvent === 'function') {
-            canvas.dispatchEvent(new WheelEvent('wheel', {
+            canvas.dispatchEvent(pinClientCoords(new WheelEvent('wheel', {
                 bubbles: true,
                 cancelable: true,
                 view: window,
@@ -806,7 +823,7 @@ function forwardLockedWheelEvent(e) {
                 shiftKey: e.shiftKey,
                 altKey: e.altKey,
                 metaKey: e.metaKey
-            }));
+            }), at.clientX, at.clientY));
         }
     } finally {
         handingOver = false;

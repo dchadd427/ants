@@ -9,7 +9,7 @@
 //   AI40.4  a bomb beside a pile near the enemy's hill is left alone, beside a pile that the bot has a claim to it is defused, but not by the last ants
 //   AI40.5  a fire wall on the enemy's hole tile near a pile is left alone, one near the bot's hill is put out, and the keeper of the walls stays inside its leash while walls are wanted
 //   AI40.6  the worker's way (no Bomber): only on the own ground and not as one of the last ants; a Bomber needs five hit points; the map's own bombs are asked as they were
-//   AI40.7  the bench bot turtle on TREASURE against three Hard bots: before, every bot goes into its base now and then to defuse or put out fire; after, none does
+//   AI40.7  the bench bot turtle on TREASURE against three Hard bots with Thief rescue off: only the old rule sends ants into its base to defuse or put out fire
 //   AI40.8  the claim by walking cost stops short of a pile twice as far as a rival's, the keeper's leash (12 tiles) holds against a wall 15 tiles out, a team that dropped out is no rival
 //   AI40.9  a bot that helps its ally answers a bomb in the ally's yard but not one in a third team's yard
 //   AI40.10 the keeper of the walls is chosen with three hit points and answers an enemy wall on the own ground with three, with two it is no keeper, and it also answers a wall beside a pile the bot has a claim to
@@ -527,7 +527,7 @@ void run_ownground_tests() {
         }
     } TEST_END();
 
-    TEST_CASE("AI40.7 The Bench Bot Turtle (Walls, Bombs, Its Own Piles, Never Leaves) On TREASURE Against Three Hard Bots: The Old Rule Sends Every Bot Into Its Base To Defuse And Put Out Fire, The New Rule Sends None") {
+    TEST_CASE("AI40.7 The Bench Bot Turtle (Walls, Bombs, Its Own Piles, Never Leaves) On TREASURE Against Three Hard Bots With Thief Rescue Off: The Old Rule Sends Every Bot Into Its Base To Defuse And Put Out Fire, The New Rule Sends None") {
         ASSERT_FALSE(known_bot_kind("turtle"));
         ASSERT_EQ(bench::bench_kind_of("TURTLE"), std::string("turtle"));
         for (const Level level : {Level::Easy, Level::Medium, Level::Hard}) ASSERT_EQ(std::string(bench::make_bench_bot("turtle", level)->kind()), std::string("turtle"));
@@ -555,7 +555,7 @@ void run_ownground_tests() {
                 if (b.kind == "turtle") return bench::make_bench_bot(b.kind, b.level);
                 return std::make_unique<StandardBot>(b.level, Style::Random, [rule](LevelPlan& p) {
                     without_thief_batch(p);                                                                  // (the subject is the counters' rule: the bots play the match as they did when the seeds were chosen)
-                    p.rescue_thief = false;                                                                  // (isolate own_ground_counters from separate trapped-Thief wall rescue, AI57.8)
+                    p.rescue_thief = false;     // rules 20, seed 4: a Fire Ant opens the turtle's hole for a trapped Thief even on foreign ground (a separate task from clearing hazards for the economy)
                     p.own_ground_counters = rule;
                 });
             };
@@ -576,8 +576,7 @@ void run_ownground_tests() {
                     if (busy && was_busy[a.id] == 0 && a.player_id != 0 && a.player_id < 4) {
                         const sim::TileCoord here{a.tile_x, a.tile_y};
                         const auto cheb = [](sim::TileCoord p, sim::TileCoord q) { return std::max(std::abs(p.x - q.x), std::abs(p.y - q.y)); };
-                        const sim::TileCoord center_pile{29, 29};                                           // shared contested center pile (Claimed by all 4 seats under own_ground_counters)
-                        if (cheb(here, hill0) < cheb(here, hills[a.player_id]) && cheb(here, center_pile) > 3) ++tally.trips;
+                        if (cheb(here, hill0) < cheb(here, hills[a.player_id])) ++tally.trips;
                     }
                     was_busy[a.id] = busy ? 1 : 0;
                 }

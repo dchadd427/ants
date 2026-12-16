@@ -423,6 +423,10 @@ function buildGameArgs(options, settings, policyOpts) {
     }
   }
 
+  if (!isTutorial && !isOnline && opts.fog === true && !(Array.isArray(opts.bots) && opts.bots.length > 0)) {
+    args.push('--fog');
+  }
+
   const graphicsQuality = normalizeGraphicsQuality(
     opts.graphicsQuality !== undefined ? opts.graphicsQuality : cfg.graphicsQuality
   );
