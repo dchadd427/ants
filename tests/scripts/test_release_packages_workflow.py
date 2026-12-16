@@ -115,16 +115,20 @@ class TheWorkflow(unittest.TestCase):
         resolvers = [step for step in steps_of(plan) if step.get("id") and "steps.%s.outputs.sha" % step["id"] in plan["outputs"]["sha"]]
         self.assertEqual(len(resolvers), 1)
         self.assertIn("rev-parse", resolvers[0]["run"])
+        self.assertIn("refs/tags/", resolvers[0]["run"], "the first job verifies the tag as refs/tags/<tag>, never a branch of the same name")
+        self.assertIn("GITHUB_SHA", resolvers[0]["run"], "the first job verifies refs/tags/<tag> matches the workflow run's immutable GITHUB_SHA")
         for name, job in self.jobs.items():
             checkouts = [step for step in steps_of(job) if str(step.get("uses", "")).startswith("actions/checkout@")]
             self.assertTrue(checkouts, name)
             for step in checkouts:
                 self.assertEqual(step["with"]["persist-credentials"], False, name)
+                self.assertEqual(step["with"]["ref"], "${{ github.sha }}", "%s must check out the immutable workflow commit github.sha (no dynamic ref)" % name)
                 if name == "plan":
-                    self.assertTrue(step["with"]["ref"].startswith("refs/tags/"), "the first job names the tag as a tag, never a branch of the same name")
+                    self.assertEqual(step["with"].get("fetch-tags"), True, "plan must fetch tags so refs/tags/<tag> can be verified against GITHUB_SHA")
                 else:
-                    self.assertEqual(step["with"]["ref"], "${{ needs.plan.outputs.sha }}", name)
                     self.assertIn("plan", job["needs"], name)
+            for step in steps_of(job):
+                self.assertFalse(str(step.get("uses", "")).startswith("actions/cache"), "%s must not read or write GitHub Actions cache in a release workflow" % name)
 
     def test_nothing_of_the_event_or_of_the_inputs_is_put_into_a_script(self):
         for name, job in self.jobs.items():

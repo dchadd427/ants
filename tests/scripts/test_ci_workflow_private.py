@@ -325,9 +325,20 @@ class TheReleaseInstallersWorkflow(unittest.TestCase):
             self.assertRegex(line.strip(), r"^(- )?uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40} # v\d+(\.\d+){0,2}$", line.strip())
         for job_id, job in INSTALLERS.doc["jobs"].items():
             for step in job.get("steps", []):
+                uses = str(step.get("uses", ""))
+                if uses.startswith("actions/checkout@"):
+                    self.assertEqual(step.get("with", {}).get("ref"), "${{ github.sha }}",
+                                     "%s must check out the immutable workflow commit github.sha (no dynamic ref)" % job_id)
+                self.assertFalse(uses.startswith("actions/cache"),
+                                 "%s must not read or write GitHub Actions cache in a release workflow" % job_id)
+                if uses.startswith("actions/setup-node@"):
+                    self.assertNotIn("cache", step.get("with", {}),
+                                     "%s must not use setup-node cache in a release workflow" % job_id)
                 script = step.get("run", "")
                 self.assertNotIn("${{", script, "%s: expression inside run script (pass via env)" % job_id)
                 self.assertNotRegex(script, r"(curl|wget)[^\n|]*\|\s*(ba|z)?sh\b", job_id)
+        plan_text = "\n".join(step.get("run", "") for step in INSTALLERS.doc["jobs"]["plan"]["steps"])
+        self.assertIn("GITHUB_SHA", plan_text)
         macos_text = "\n".join(step.get("run", "") for step in INSTALLERS.doc["jobs"]["macos"]["steps"])
         self.assertIn("shasum -a 256 -c -", macos_text)
 
@@ -392,7 +403,7 @@ class TheReleaseInstallersWorkflow(unittest.TestCase):
 
 
 class TheCodeQLWorkflow(unittest.TestCase):
-    """CodeQL static analysis (.github/workflows/codeql.yml): runs on GitHub-hosted ubuntu-latest for c-cpp, javascript-typescript, and python with minimal permissions and SHA-pinned actions."""
+    """CodeQL static analysis (.github/workflows/codeql.yml): runs on GitHub-hosted ubuntu-latest for actions, c-cpp, javascript-typescript, and python with minimal permissions and SHA-pinned actions."""
 
     def test_runner_languages_triggers_and_security(self):
         self.assertTrue(CODEQL.exists)
@@ -412,7 +423,7 @@ class TheCodeQLWorkflow(unittest.TestCase):
             self.assertEqual(job.get("permissions"), {"actions": "read", "contents": "read", "security-events": "write"})
             self.assertEqual(job["strategy"]["fail-fast"], False)
             langs = [entry["language"] for entry in job["strategy"]["matrix"]["include"]]
-            self.assertEqual(langs, ["c-cpp", "javascript-typescript", "python"])
+            self.assertEqual(langs, ["actions", "c-cpp", "javascript-typescript", "python"])
             init_step = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("github/codeql-action/init@"))
             self.assertIn("third_party", init_step["with"]["config"])
             for path in sorted(glob.glob(os.path.join(REPO, ".github", "ISSUE_TEMPLATE", "*.yml"))):

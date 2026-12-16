@@ -5,8 +5,9 @@
 # workflow artifacts without publishing a GitHub Release. Only when the maintainer sets `publish: true` does the final `publish` job (which builds nothing and is the only job granted
 # `contents: write`) create/update the release on `dchadd427/ants` and upload the installers, updater manifests, and `SHA256SUMS`.
 #
-# Every action is pinned by the commit of its release (with the release tag in a comment after it for Dependabot), every checkout keeps no credentials (`persist-credentials: false`),
-# every downloaded archive is verified by SHA-256 before extraction, and no expression reaches a shell script directly.
+# Every action is pinned by the commit of its release (with the release tag in a comment after it for Dependabot), every checkout pins the workflow run's immutable commit (`github.sha`)
+# with no credentials (`persist-credentials: false`), no GitHub Actions cache is read or written during release builds, every downloaded archive is verified by SHA-256 before extraction,
+# and no expression reaches a shell script directly.
 name: Release installers
 
 on:
@@ -52,6 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Validate VERSION, electron-client/package.json, and tag
@@ -61,6 +63,7 @@ jobs:
         run: |
           sha="$(git rev-parse HEAD)"
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::failed to resolve HEAD commit"; exit 1; }
+          [ "$sha" = "$GITHUB_SHA" ] || { echo "::error::checked-out HEAD ($sha) does not match GITHUB_SHA ($GITHUB_SHA)"; exit 1; }
           version="$(head -n 1 VERSION | tr -d '\r\n')"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::VERSION ($version) is not MAJOR.MINOR.PATCH"; exit 1; }
           pkg_version="$(node -e "console.log(require('./electron-client/package.json').version)")"
@@ -85,7 +88,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Install Python 3D pack dependencies
@@ -122,7 +125,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Set up the MSVC environment (x64)
@@ -171,8 +174,6 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: electron-client/package-lock.json
 
       - name: Install Electron dependencies and run tests
         working-directory: electron-client
@@ -229,21 +230,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Install Ninja
         run: brew install ninja
 
-      - name: Restore SDL2 and SDL2_ttf
-        id: sdl
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/sdl2
-          key: sdl2-universal-${{ runner.os }}-2.32.10-ttf-2.24.0-vendored-licenses-v2
-
       - name: Build SDL2 2.32.10 and SDL2_ttf 2.24.0 from source (arm64 and x86_64)
-        if: steps.sdl.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/sdl-src" && cd "$RUNNER_TEMP/sdl-src"
           curl -fsSL -o SDL2.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz
@@ -270,8 +263,6 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: electron-client/package-lock.json
 
       - name: Install Electron dependencies and run tests
         working-directory: electron-client
@@ -330,7 +321,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Install SDL2, SDL2_ttf and Ninja
@@ -350,8 +341,6 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: electron-client/package-lock.json
 
       - name: Install Electron dependencies and run tests
         working-directory: electron-client
@@ -444,7 +433,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
-          COMMIT_SHA: ${{ needs.plan.outputs.sha }}
+          COMMIT_SHA: ${{ github.sha }}
           RELEASE_REPO: dchadd427/ants
         run: |
           if [ -z "$GH_TOKEN" ]; then
