@@ -76,6 +76,12 @@ struct Layout {
     LayoutRect carry_badge_group{};
     LayoutRect carry_icon_group{};
 
+    // Ultra-compact top-right selected specialized power-up class badge (Issue #214; purely informational).
+    LayoutRect powerup_badge_single{};
+    LayoutRect powerup_icon_single{};
+    LayoutRect powerup_badge_group{};
+    LayoutRect powerup_icon_group{};
+
     LayoutRect chat_panel{};
     LayoutRect chat_feed{};
     LayoutRect btn_chat_all{};

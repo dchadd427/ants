@@ -247,6 +247,16 @@ def register_item_materials() -> None:
         MaterialSpec("item_flame_spark", (0.98, 0.28, 0.02, 1.0), 0.00, 0.96, emissive=(0.98, 0.26, 0.02)),
         MaterialSpec("item_fire_volume", (1.00, 0.52, 0.04, 0.38), 0.00, 0.98, double_sided=True, alpha_mode="BLEND", emissive=(0.98, 0.42, 0.02)),
         MaterialSpec("item_spark_volume", (1.00, 0.76, 0.18, 0.45), 0.00, 0.98, double_sided=True, alpha_mode="BLEND", emissive=(1.00, 0.64, 0.08)),
+        # Studio R9.11 class pickups
+        MaterialSpec("item_pu_brass_polished", (0.94, 0.73, 0.28, 1.0), 0.90, 0.20, texture_family="metal", normal_scale=0.24),
+        MaterialSpec("item_pu_copper_rivet", (0.84, 0.44, 0.16, 1.0), 0.88, 0.22, texture_family="metal", normal_scale=0.24),
+        MaterialSpec("item_pu_fire_gold", (0.95, 0.72, 0.18, 1.0), 0.06, 0.24, texture_family=None),
+        MaterialSpec("item_pu_crimson_enamel", (0.86, 0.11, 0.12, 1.0), 0.04, 0.20, texture_family=None),
+        MaterialSpec("item_pu_leather_dark", (0.24, 0.13, 0.07, 1.0), 0.02, 0.52, texture_family="cloth", normal_scale=0.38),
+        MaterialSpec("item_pu_bandit_slate", (0.11, 0.11, 0.14, 1.0), 0.00, 0.70, texture_family="cloth", normal_scale=0.40),
+        MaterialSpec("item_pu_magenta_band", (0.86, 0.14, 0.46, 1.0), 0.00, 0.66, texture_family="cloth", normal_scale=0.38),
+        MaterialSpec("item_pu_aqua_glass", (0.16, 0.68, 0.84, 0.56), 0.10, 0.06, double_sided=True, alpha_mode="BLEND"),
+        MaterialSpec("item_pu_aviator_glass", (0.34, 0.70, 0.90, 0.50), 0.10, 0.06, double_sided=True, alpha_mode="BLEND"),
     )
     for spec in specs:
         register_extra_material(spec)

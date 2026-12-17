@@ -511,6 +511,21 @@ void Renderer::draw_hud_lunchbox_icon(const LayoutRect& well, float time_sec) {
     restore_clip();
 }
 
+void Renderer::draw_hud_powerup_icon(const LayoutRect& well, uint8_t powerup_type, float time_sec) {
+    if (well.w <= 2 || well.h <= 2 || powerup_type < 1u || powerup_type > 5u || alpha_scale_ < 32 ||
+        !backend_ || !view_3d_active_ || !renderer_3d_ || !renderer_3d_->initialized() ||
+        in_world_target_ || backend_->get_render_target()) {
+        return;
+    }
+    backend_->flush_batch();
+    int32_t out_w = 0;
+    int32_t out_h = 0;
+    backend_->get_output_size(out_w, out_h);
+    const LayoutRect shifted{well.x + origin_.x, well.y + origin_.y, well.w, well.h};
+    renderer_3d_->render_hud_powerup_icon(shifted, powerup_type, time_sec, canvas_w_, canvas_h_, out_w, out_h, picture_);
+    restore_clip();
+}
+
 void Renderer::set_canvas_size(int32_t w, int32_t h) {
     canvas_w_ = std::max(w, 1);
     canvas_h_ = std::max(h, 1);

@@ -187,7 +187,7 @@ Layout Layout::compute(const ScreenLayout& screen,
     // 1. Unified Top-Right League-of-Legends-style compact widget:
     out.compute_top_bar(alliances, roster_mask, dropped_mask, alliance_masks);
 
-    // 1b. Ultra-compact Top-Right Carrying Food Badge (6 px below top_bar, flush right; purely informational).
+    // 1b. Ultra-compact Top-Right Carrying Food Badge & Power-Up Class Badge (6 px below top_bar; purely informational).
     constexpr int32_t kCarryH = 34;
     constexpr int32_t kCarrySingleW = 36;
     constexpr int32_t kCarryGroupW = 70;
@@ -196,6 +196,11 @@ Layout Layout::compute(const ScreenLayout& screen,
     out.carry_icon_single = LayoutRect{out.carry_badge_single.x + 3, out.carry_badge_single.y + 3, 30, 28};
     out.carry_badge_group = LayoutRect{out.top_bar.right() - kCarryGroupW, carry_y, kCarryGroupW, kCarryH};
     out.carry_icon_group = LayoutRect{out.carry_badge_group.x + 4, out.carry_badge_group.y + 3, 28, 28};
+
+    out.powerup_badge_single = out.carry_badge_single;
+    out.powerup_icon_single = out.carry_icon_single;
+    out.powerup_badge_group = out.carry_badge_group;
+    out.powerup_icon_group = out.carry_icon_group;
 
     // 2. Bottom-Right Framed Tactical Minimap (crisp & compact; NO +/- zoom buttons!)
     constexpr int32_t kFramePad = 5;

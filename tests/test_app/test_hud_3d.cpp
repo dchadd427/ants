@@ -69,6 +69,7 @@ public:
     std::vector<int32_t> alpha_scales;
     std::vector<ants::assets::ColorRGBA> filled_colors;
     std::vector<ants::app::LayoutRect> lunchbox_wells;
+    std::vector<std::pair<ants::app::LayoutRect, uint8_t>> powerup_icons;
     int32_t last_rgba_w{0};
     int32_t last_rgba_h{0};
     int sprite_draws{0};
@@ -93,6 +94,9 @@ public:
     void set_alpha_scale(int32_t alpha) override { alpha_scales.push_back(alpha); }
     void draw_hud_lunchbox_icon(const ants::app::LayoutRect& well, float) override {
         lunchbox_wells.push_back(well);
+    }
+    void draw_hud_powerup_icon(const ants::app::LayoutRect& well, uint8_t powerup_type, float) override {
+        powerup_icons.emplace_back(well, powerup_type);
     }
     void draw_rgba_image(int32_t, int32_t, int32_t w, int32_t h, const uint8_t* rgba) override {
         ++rgba_images;
@@ -125,6 +129,7 @@ public:
         alpha_scales.clear();
         filled_colors.clear();
         lunchbox_wells.clear();
+        powerup_icons.clear();
         last_rgba_w = 0;
         last_rgba_h = 0;
         sprite_draws = 0;
@@ -1669,6 +1674,37 @@ int main(int argc, char* argv[]) {
         renderer.end_frame();
         ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
 
+        // Capture 2b: Live OpenGL 3.3 Core verification of all 5 3D power-up HUD class badges (1..5)
+        // + simultaneous dual-badge rendering (Power-Up Class Badge cleanly shifted left of Carry Badge)
+        {
+            const std::array<ants::sim::AntType, 5> kSpecialistTypes = {{
+                ants::sim::AntType::Bomber,
+                ants::sim::AntType::Fire,
+                ants::sim::AntType::Thief,
+                ants::sim::AntType::Combat,
+                ants::sim::AntType::Swimmer,
+            }};
+            for (size_t pi = 0; pi < kSpecialistTypes.size(); ++pi) {
+                for (auto& a : snap.ants) {
+                    if (a.id == sel_id) {
+                        a.type = kSpecialistTypes[pi];
+                        a.is_holding = (pi == 1u);  // Fire ant carrying food -> dual top-right badges!
+                        break;
+                    }
+                }
+                hud.update(snap, 1);
+                renderer.pin_animation_clock(650u + static_cast<uint32_t>(pi) * 200u);
+                renderer.begin_frame();
+                renderer.render_world(snap, sim.grid(), static_cast<int32_t>(sel_id), {sel_id}, false, false, -1, -1, -1, 0.0f);
+                hud.render(renderer, archive, snap, renderer.camera());
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/hud_3d_powerup_badge_" + std::to_string(pi + 1u) + ".png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            }
+        }
+
         // Capture 3: Full-bleed floating 3D HUD on ISLANDS.LVL (with water & bridges)
         ants::assets::LevelData islands;
         ASSERT_TRUE(islands.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/ISLANDS.LVL"));
@@ -2448,6 +2484,142 @@ int main(int argc, char* argv[]) {
         }
 
         g_fake_clock_ms = 1000u;
+    } TEST_END();
+
+    // 12. Ultra-compact top-right real 3D Power-Up Class Badge (Issue #214)
+    TEST_CASE("Ultra-compact top-right power-up class badge renders real 3D power-up GLBs with zero overlap") {
+        using namespace ants::app;
+        const std::array<std::pair<int32_t, int32_t>, 4> sizes = {{
+            {640, 480}, {960, 540}, {1260, 540}, {1920, 540}
+        }};
+        for (const auto& [w, h] : sizes) {
+            const ScreenLayout full = ScreenLayout::full_bleed_size(w, h);
+            const hud_3d::Layout l = hud_3d::Layout::compute(full, 60, 60, true, false, false, false);
+            ASSERT_EQ(l.powerup_badge_single.w, 36);
+            ASSERT_EQ(l.powerup_badge_single.h, 34);
+            ASSERT_EQ(l.powerup_badge_single.right(), l.top_bar.right());
+            ASSERT_EQ(l.powerup_badge_single.y, l.top_bar.bottom() + 6);
+            ASSERT_EQ(l.powerup_badge_group.w, 70);
+            ASSERT_EQ(l.powerup_badge_group.h, 34);
+            ASSERT_EQ(l.powerup_badge_group.right(), l.top_bar.right());
+            ASSERT_EQ(l.powerup_badge_group.y, l.top_bar.bottom() + 6);
+            ASSERT_FALSE(rects_overlap(l.powerup_badge_group, l.top_bar));
+            ASSERT_FALSE(rects_overlap(l.powerup_badge_group, l.minimap_frame));
+            // Purely informational: does not shield battlefield clicks
+            ASSERT_FALSE(l.shields_point(l.powerup_badge_single.x + 18, l.powerup_badge_single.y + 17,
+                                         true, false, false, false, false));
+        }
+
+        const ScreenLayout full = ScreenLayout::full_bleed_size(960, 540);
+        hud_3d::Hud3D hud3d;
+        hud3d.sync_layout_only(full, 60, 60, 0u, true, false, false, -1);
+
+        ants::sim::WorldState w{};
+        w.width = 32u;
+        w.height = 32u;
+        auto make_ant = [](uint32_t id, uint8_t team, ants::sim::AntType ty, bool holding = false,
+                           uint16_t hp = 10u, ants::sim::UnitState st = ants::sim::UnitState::Idle) {
+            ants::sim::AntSnapshot a{};
+            a.id = id;
+            a.player_id = team;
+            a.type = ty;
+            a.hp = hp;
+            a.max_hp = 10u;
+            a.state = st;
+            a.is_holding = holding;
+            return a;
+        };
+        w.ants.push_back(make_ant(301u, 0u, ants::sim::AntType::Worker, false));
+        w.ants.push_back(make_ant(302u, 0u, ants::sim::AntType::Bomber, false));
+        w.ants.push_back(make_ant(303u, 0u, ants::sim::AntType::Bomber, false));
+        w.ants.push_back(make_ant(304u, 0u, ants::sim::AntType::Fire, false));
+        w.ants.push_back(make_ant(305u, 0u, ants::sim::AntType::Thief, true));    // carrying Thief!
+        w.ants.push_back(make_ant(306u, 0u, ants::sim::AntType::Combat, false));
+        w.ants.push_back(make_ant(307u, 0u, ants::sim::AntType::Combat, false));
+        w.ants.push_back(make_ant(308u, 0u, ants::sim::AntType::Swimmer, false));
+        w.ants.push_back(make_ant(309u, 0u, ants::sim::AntType::Fire, false, 0u, ants::sim::UnitState::Dead));
+        w.ants.push_back(make_ant(401u, 1u, ants::sim::AntType::Combat, false));  // enemy Combat ant
+
+        RecordingRenderer rec;
+        auto render_sel = [&](const std::vector<uint32_t>& ids, uint32_t single_id, int32_t base_team) {
+            rec.clear();
+            hud_3d::RenderParams rp{};
+            rp.local_team = 0u;
+            rp.roster_mask = 0x0Fu;
+            rp.selected_ant_id = single_id;
+            rp.selected_ant_ids = ids.empty() ? nullptr : &ids;
+            rp.selected_base_team_id = base_team;
+            rp.now_ms = 3200u;
+            hud3d.render(rec, w, rp, {});
+        };
+
+        // Unselected & plain Worker -> hidden
+        render_sel({}, 0u, -1);
+        ASSERT_EQ(rec.powerup_icons.size(), 0u);
+        render_sel({301u}, 301u, -1);
+        ASSERT_EQ(rec.powerup_icons.size(), 0u);
+
+        // Single selected specialist of each class -> exact powerup_type 1..5 at icon-only single well
+        const std::array<std::pair<uint32_t, uint8_t>, 5> kSingleExpect = {{
+            {302u, 1u},  // Bomber -> pu_bomb
+            {304u, 2u},  // Fire -> pu_mason
+            {305u, 3u},  // Thief (carrying!) -> pu_thief
+            {306u, 4u},  // Combat -> pu_comb
+            {308u, 5u},  // Swimmer -> pu_swim
+        }};
+        for (const auto& [aid, exp_type] : kSingleExpect) {
+            render_sel({aid}, aid, -1);
+            ASSERT_EQ(rec.powerup_icons.size(), 1u);
+            ASSERT_EQ(rec.powerup_icons[0].second, exp_type);
+            if (aid == 305u) {
+                // Thief carrying food -> both badges visible; power-up badge shifted left of carry_badge with 6px gap!
+                ASSERT_EQ(rec.lunchbox_wells.size(), 1u);
+                const int32_t shift = hud3d.layout().carry_badge_single.w + 6;
+                ASSERT_EQ(rec.powerup_icons[0].first.x, hud3d.layout().powerup_icon_single.x - shift);
+                ASSERT_FALSE(rects_overlap(rec.powerup_icons[0].first, rec.lunchbox_wells[0]));
+            } else {
+                ASSERT_EQ(rec.lunchbox_wells.size(), 0u);
+                ASSERT_EQ(rec.powerup_icons[0].first.x, hud3d.layout().powerup_icon_single.x);
+                ASSERT_EQ(rec.powerup_icons[0].first.y, hud3d.layout().powerup_icon_single.y);
+                ASSERT_EQ(rec.powerup_icons[0].first.w, hud3d.layout().powerup_icon_single.w);
+            }
+            ASSERT_FALSE(rec.has_text_substr("/"));
+        }
+
+        // Fallback via selected_ant_id only (no selected_ant_ids vector)
+        render_sel({}, 304u, -1);
+        ASSERT_EQ(rec.powerup_icons.size(), 1u);
+        ASSERT_EQ(rec.powerup_icons[0].second, 2u);
+
+        // Multi-select pure Bomber squad (2/2) -> 70x34 group pill with count "2" (no "/")
+        render_sel({302u, 303u}, 302u, -1);
+        ASSERT_EQ(rec.powerup_icons.size(), 1u);
+        ASSERT_EQ(rec.powerup_icons[0].second, 1u);
+        ASSERT_EQ(rec.powerup_icons[0].first.x, hud3d.layout().powerup_icon_group.x);
+        ASSERT_TRUE(rec.has_text("2"));
+        ASSERT_FALSE(rec.has_text_substr("/"));
+
+        // Multi-select mixed squad (2 Combat + 1 Worker + 1 carrying Thief) -> dominant Combat (4) with "2/4",
+        // shifted cleanly left of the 70x34 carry badge ("1/4")!
+        render_sel({301u, 305u, 306u, 307u}, 306u, -1);
+        ASSERT_EQ(rec.powerup_icons.size(), 1u);
+        ASSERT_EQ(rec.powerup_icons[0].second, 4u);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 1u);
+        ASSERT_TRUE(rec.has_text("2/4"));
+        ASSERT_TRUE(rec.has_text("1/4"));
+        {
+            const int32_t shift = hud3d.layout().carry_badge_group.w + 6;
+            ASSERT_EQ(rec.powerup_icons[0].first.x, hud3d.layout().powerup_icon_group.x - shift);
+            ASSERT_FALSE(rects_overlap(rec.powerup_icons[0].first, rec.lunchbox_wells[0]));
+        }
+
+        // Enemy, dead, or anthill selected -> hidden
+        render_sel({401u}, 401u, -1);
+        ASSERT_EQ(rec.powerup_icons.size(), 0u);
+        render_sel({309u}, 309u, -1);
+        ASSERT_EQ(rec.powerup_icons.size(), 0u);
+        render_sel({306u}, 306u, 0);
+        ASSERT_EQ(rec.powerup_icons.size(), 0u);
     } TEST_END();
 
     std::cout << "test_hud_3d: " << g_test_count << " tests, " << g_assert_count
