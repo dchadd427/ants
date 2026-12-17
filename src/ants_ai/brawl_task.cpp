@@ -212,7 +212,7 @@ void BrawlTask::step(TaskContext& c) {
             post_kill_hazard.push_back(&a);
             continue;
         }
-        if (job.kind == Kind::March && (a.state == sim::UnitState::Walking || pending(job, c.profile, now))) continue;
+        if (job.kind == Kind::March && (pending(job, c.profile, now) || (a.state == sim::UnitState::Walking && foes.empty()))) continue;
         ready.push_back(&a);
     }
     if (!post_kill_hazard.empty()) {
@@ -259,6 +259,9 @@ void BrawlTask::step(TaskContext& c) {
         }
         return false;
     };
+    const int32_t reach = v.has_grid()
+        ? std::max<int32_t>(params_.reach_tiles, static_cast<int32_t>(std::max(v.grid().width(), v.grid().height())))
+        : params_.reach_tiles;
     for (const AntView* f : foes) {
         int32_t nearest = 1 << 20;
         for (const AntView* a : ready) {
@@ -266,7 +269,7 @@ void BrawlTask::step(TaskContext& c) {
             nearest = std::min(nearest, a->tile.chebyshev_dist(f->tile));
         }
         if (pack.find(f->id) != pack.end()) nearest = 0;
-        if (nearest > params_.reach_tiles) continue;
+        if (nearest > reach) continue;
         // an enemy on the move is not caught by an order that names the tile it stands on: it is only struck when it is about to pass an ant
         if (f->state == sim::UnitState::Walking && nearest > 2) continue;
         order.push_back(Foe{f, -static_cast<int64_t>(nearest) * 10 - static_cast<int64_t>(f->hp) * static_cast<int64_t>(params_.hp_weight) + (f->team == prey ? static_cast<int64_t>(params_.ring_bonus) : 0)});
@@ -294,7 +297,7 @@ void BrawlTask::step(TaskContext& c) {
             for (const AntView* a : ready) {
                 if (fresh.count(a->id) != 0 || shunned(a->id, fo.ant->id, now) || !meets(*a, *fo.ant)) continue;
                 const int32_t d = a->tile.chebyshev_dist(fo.ant->tile);
-                if (d <= params_.reach_tiles && d < pick_d) {
+                if (d <= reach && d < pick_d) {
                     pick = a;
                     pick_d = d;
                 }
@@ -337,8 +340,19 @@ void BrawlTask::step(TaskContext& c) {
             idle_member = idle_member || (m->idle() && !pending(jobs_[id], c.profile, now));
             close = close || m->tile.chebyshev_dist(f->tile) <= 2;
         }
+        if (fight.hp_tick == 0 || f->hp < fight.last_hp) {
+            fight.last_hp = f->hp;
+            fight.hp_tick = now;
+            fight.reorders = 0;
+        }
         const bool moved = f->tile != fight.tile;
-        const bool due = now >= fight.ordered + params_.regap_ticks;
+        uint64_t regap = params_.regap_ticks;
+        if (close && f->hp > 1 && fight.reorders >= 5u && now >= fight.hp_tick + 80u) {
+            // Break symmetric 1v1 adjacent-tile tail-chasing orbits: alternate seats hold briefly
+            // so one ant stays put long enough for a strike to connect and shatter phase-lock.
+            if (((now / 80u + static_cast<uint64_t>(c.seat)) & 1u) != 0u) regap += 20u;
+        }
+        const bool due = now >= fight.ordered + regap;
         const bool settled = f->state != sim::UnitState::Walking || (f->hp <= 1 && close);
         if (!joined && !(due && settled && (moved || idle_member))) continue;
         std::vector<uint32_t> ants;
@@ -355,44 +369,101 @@ void BrawlTask::step(TaskContext& c) {
         c.orders.attack(ants, f->tile, Priority::Urgent, params_.follow_up && !joined && idle_member);      // (a pack that struck and is idle again is clicked on again: the controller's follow-up lane)
         fight.ordered = now;
         fight.tile = f->tile;
+        if (!joined) ++fight.reorders;
     }
     for (auto it = fights_.begin(); it != fights_.end();) {
         if (pack.find(it->first) == pack.end()) it = fights_.erase(it);
         else ++it;
     }
 
-    // ---- nobody to strike: march to the nearest enemy hill that a walk reaches and wait at its door
+    // ---- nobody to strike: march to the nearest enemy hill that a walk reaches (sweeping other reachable enemy hills if already standing at an empty one)
     std::set<uint32_t> marched;
     if (!idle_left.empty() && foes.empty()) {
-        sim::TileCoord dest{kNoTile, kNoTile};
-        int32_t best = 1 << 20;
+        std::vector<std::pair<int32_t, sim::TileCoord>> enemy_hills;
         for (uint8_t t = 0; t < sim::MAX_PLAYERS; ++t) {
             const TeamRow& row = v.rows()[t];
             if (t == c.seat || !row.present || row.dropped || ally_of(v, t)) continue;
             const HillInfo& h = c.map.hill(t);
             if (!h.present || !home.present || (walkers && c.map.hill_component(t) != c.map.hill_component(c.seat))) continue;     // (a hill that no walk joins to the own is no goal)
             const int32_t d = home.origin.chebyshev_dist(h.origin);
-            if (d < best) {
-                best = d;
-                dest = h.tile42;
-            }
+            enemy_hills.emplace_back(d, h.tile42);
         }
-        if (dest.x != kNoTile) {
-            std::vector<uint32_t> go;
+        std::stable_sort(enemy_hills.begin(), enemy_hills.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+        if (!enemy_hills.empty()) {
+            std::map<std::pair<int32_t, int32_t>, std::vector<uint32_t>> groups;
+            const size_t sweep_start = (static_cast<size_t>(now / 400u) + static_cast<size_t>(c.seat)) % enemy_hills.size();
             for (const uint32_t id : idle_left) {
+                if (c.ledger.owner(id) != kNoTask) continue;
                 Job& job = jobs_[id];
                 const AntView* a = find_ant(v.mine(), id);
-                if (a == nullptr || a->tile.chebyshev_dist(dest) <= 2) continue;
+                if (a == nullptr) continue;
+                sim::TileCoord dest = enemy_hills.front().second;
+                if (a->tile.chebyshev_dist(dest) <= 2) {
+                    if (enemy_hills.size() <= 1u) continue;
+                    sim::TileCoord alt{kNoTile, kNoTile};
+                    for (size_t k = 0; k < enemy_hills.size(); ++k) {
+                        const sim::TileCoord cand = enemy_hills[(sweep_start + k) % enemy_hills.size()].second;
+                        if (a->tile.chebyshev_dist(cand) > 2) {
+                            alt = cand;
+                            break;
+                        }
+                    }
+                    if (alt.x == kNoTile) continue;
+                    dest = alt;
+                }
                 if (params_.hazard_reposition && v.has_grid() && a->tile.chebyshev_dist(dest) <= 5 &&
                     !on_hazard_edge(v.grid(), a->tile, a->type) && on_hazard_edge(v.grid(), dest, a->type)) {
                     continue;
                 }
                 if (job.kind == Kind::March && job.sent != kPending && now < job.sent + params_.march_gap_ticks) continue;
                 job = Job{Kind::March, 0, dest, now, kPending, false};
-                go.push_back(id);
+                groups[{dest.x, dest.y}].push_back(id);
                 marched.insert(id);
             }
-            if (!go.empty()) c.orders.move(go, dest, Priority::Normal);
+            for (const auto& kv : groups) {
+                c.orders.move(kv.second, sim::TileCoord{kv.first.first, kv.first.second}, Priority::Normal);
+            }
+        }
+    }
+    // ---- visible reachable foes exist, but none qualified for a direct attack order (e.g. all are currently walking > 2 tiles away):
+    // actively close distance toward the nearest reachable foe so bots never stall passively on opposite sides of the map.
+    if (!idle_left.empty() && !foes.empty() && order.empty()) {
+        std::map<std::pair<int32_t, int32_t>, std::vector<uint32_t>> groups;
+        for (const uint32_t id : idle_left) {
+            if (c.ledger.owner(id) != kNoTask) continue;
+            const AntView* a = find_ant(v.mine(), id);
+            if (a == nullptr || !a->takes_orders()) continue;
+            const AntView* best_foe = nullptr;
+            int64_t best_score = 0;
+            for (const AntView* f : foes) {
+                if (shunned(a->id, f->id, now) || !meets(*a, *f)) continue;
+                const int32_t d = a->tile.chebyshev_dist(f->tile);
+                if (d <= 2) continue;
+                const int64_t ring_pref = (prey < sim::MAX_PLAYERS && f->team == prey) ? static_cast<int64_t>(params_.ring_bonus) : int64_t{0};
+                const int64_t sc = -static_cast<int64_t>(d) * 10 + ring_pref;
+                if (best_foe == nullptr || sc > best_score) {
+                    best_foe = f;
+                    best_score = sc;
+                }
+            }
+            if (best_foe == nullptr) continue;
+            Job& job = jobs_[id];
+            if (job.kind == Kind::March && a->state == sim::UnitState::Walking &&
+                job.tile.chebyshev_dist(best_foe->tile) <= 4) {
+                marched.insert(id);
+                continue;
+            }
+            if (job.kind == Kind::March && job.sent != kPending && now < job.sent + 24u) {
+                marched.insert(id);
+                continue;
+            }
+            const sim::TileCoord dest = best_foe->tile;
+            job = Job{Kind::March, 0, dest, now, kPending, false};
+            groups[{dest.x, dest.y}].push_back(id);
+            marched.insert(id);
+        }
+        for (const auto& kv : groups) {
+            c.orders.move(kv.second, sim::TileCoord{kv.first.first, kv.first.second}, Priority::Normal);
         }
     }
     // ---- idle hazard-edge repositioning & trapped-behind-bomb self-sacrifice
