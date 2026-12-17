@@ -14,6 +14,8 @@ layout(location = 4) in uvec4 a_meta;     // x=nodeIdx, y=teamSlot (0/1/2), z=ma
 layout(location = 5) in vec4 i_posYaw;    // xyz=worldPos, w=yawRad
 layout(location = 6) in vec4 i_animScale; // x=poseRowFloat, y=clipMaxRow, z=scale, w=jelloTopH
 layout(location = 7) in vec4 i_teamMeta;  // x=teamId (0..3), y=allowUnderwater, z=fogExempt, w=phase
+layout(location = 8) in uvec4 a_joints;   // glTF linear blend skinning pose-texture slot indices
+layout(location = 9) in vec4 a_weights;   // glTF linear blend skinning normalized weights
 
 uniform mat4 u_viewProj;
 uniform sampler2D u_poseTex;
@@ -82,7 +84,6 @@ void main() {
     vec3 mp = lp;
     vec3 mn = normalize(ln);
     if (u_poseRows > 0) {
-        int baseX = int(a_meta.x) * 3;
         int maxR = u_poseRows - 1;
         float pr = clamp(i_animScale.x, 0.0, float(maxR));
         int rA = int(floor(pr));
@@ -90,10 +91,25 @@ void main() {
         int rB = min(rA + 1, rCap);
         float f = fract(pr);
 
-        vec4 r0 = mix(texelFetch(u_poseTex, ivec2(baseX + 0, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 0, rB), 0), f);
+        vec4 r0, r1, r2;
 )GLSL" R"GLSL(
-        vec4 r1 = mix(texelFetch(u_poseTex, ivec2(baseX + 1, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 1, rB), 0), f);
-        vec4 r2 = mix(texelFetch(u_poseTex, ivec2(baseX + 2, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 2, rB), 0), f);
+        if ((a_meta.w & 32u) != 0u) {
+            r0 = vec4(0.0); r1 = vec4(0.0); r2 = vec4(0.0);
+            int jIdx[4] = int[4](int(a_joints.x), int(a_joints.y), int(a_joints.z), int(a_joints.w));
+            float jW[4] = float[4](a_weights.x, a_weights.y, a_weights.z, a_weights.w);
+            for (int k = 0; k < 4; ++k) {
+                if (jW[k] <= 0.0001) continue;
+                int bx = jIdx[k] * 3;
+                r0 += jW[k] * mix(texelFetch(u_poseTex, ivec2(bx + 0, rA), 0), texelFetch(u_poseTex, ivec2(bx + 0, rB), 0), f);
+                r1 += jW[k] * mix(texelFetch(u_poseTex, ivec2(bx + 1, rA), 0), texelFetch(u_poseTex, ivec2(bx + 1, rB), 0), f);
+                r2 += jW[k] * mix(texelFetch(u_poseTex, ivec2(bx + 2, rA), 0), texelFetch(u_poseTex, ivec2(bx + 2, rB), 0), f);
+            }
+        } else {
+            int baseX = int(a_meta.x) * 3;
+            r0 = mix(texelFetch(u_poseTex, ivec2(baseX + 0, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 0, rB), 0), f);
+            r1 = mix(texelFetch(u_poseTex, ivec2(baseX + 1, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 1, rB), 0), f);
+            r2 = mix(texelFetch(u_poseTex, ivec2(baseX + 2, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 2, rB), 0), f);
+        }
 
         vec4 lp4 = vec4(lp, 1.0);
         mp = vec3(dot(r0, lp4), dot(r1, lp4), dot(r2, lp4));
@@ -1125,6 +1141,8 @@ layout(location = 4) in uvec4 a_meta;
 layout(location = 5) in vec4 i_posYaw;
 layout(location = 6) in vec4 i_animScale;
 layout(location = 7) in vec4 i_teamMeta;
+layout(location = 8) in uvec4 a_joints;
+layout(location = 9) in vec4 a_weights;
 
 uniform mat4 u_lightViewProj;
 uniform sampler2D u_poseTex;
@@ -1157,7 +1175,6 @@ void main() {
     }
     vec3 mp = a_pos;
     if (u_poseRows > 0) {
-        int baseX = int(a_meta.x) * 3;
         int maxR = u_poseRows - 1;
         float pr = clamp(i_animScale.x, 0.0, float(maxR));
         int rA = int(floor(pr));
@@ -1165,9 +1182,24 @@ void main() {
         int rB = min(rA + 1, rCap);
         float f = fract(pr);
 
-        vec4 r0 = mix(texelFetch(u_poseTex, ivec2(baseX + 0, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 0, rB), 0), f);
-        vec4 r1 = mix(texelFetch(u_poseTex, ivec2(baseX + 1, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 1, rB), 0), f);
-        vec4 r2 = mix(texelFetch(u_poseTex, ivec2(baseX + 2, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 2, rB), 0), f);
+        vec4 r0, r1, r2;
+        if ((a_meta.w & 32u) != 0u) {
+            r0 = vec4(0.0); r1 = vec4(0.0); r2 = vec4(0.0);
+            int jIdx[4] = int[4](int(a_joints.x), int(a_joints.y), int(a_joints.z), int(a_joints.w));
+            float jW[4] = float[4](a_weights.x, a_weights.y, a_weights.z, a_weights.w);
+            for (int k = 0; k < 4; ++k) {
+                if (jW[k] <= 0.0001) continue;
+                int bx = jIdx[k] * 3;
+                r0 += jW[k] * mix(texelFetch(u_poseTex, ivec2(bx + 0, rA), 0), texelFetch(u_poseTex, ivec2(bx + 0, rB), 0), f);
+                r1 += jW[k] * mix(texelFetch(u_poseTex, ivec2(bx + 1, rA), 0), texelFetch(u_poseTex, ivec2(bx + 1, rB), 0), f);
+                r2 += jW[k] * mix(texelFetch(u_poseTex, ivec2(bx + 2, rA), 0), texelFetch(u_poseTex, ivec2(bx + 2, rB), 0), f);
+            }
+        } else {
+            int baseX = int(a_meta.x) * 3;
+            r0 = mix(texelFetch(u_poseTex, ivec2(baseX + 0, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 0, rB), 0), f);
+            r1 = mix(texelFetch(u_poseTex, ivec2(baseX + 1, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 1, rB), 0), f);
+            r2 = mix(texelFetch(u_poseTex, ivec2(baseX + 2, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 2, rB), 0), f);
+        }
 
         vec4 lp4 = vec4(a_pos, 1.0);
         mp = vec3(dot(r0, lp4), dot(r1, lp4), dot(r2, lp4));

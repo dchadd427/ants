@@ -415,6 +415,42 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         base_world[ni] = (rest[ni].parent >= 0) ? mat4_mul(base_world[static_cast<uint32_t>(rest[ni].parent)], local) : local;
     }
 
+    // 1b. Register glTF skin joint slots (joint_world(t) * IBM_j) immediately after rigid node slots in pose_tex.
+    struct SkinJointSlot {
+        uint32_t joint_node{0};
+        Mat4 ibm{{1.0f, 0.0f, 0.0f, 0.0f,
+                  0.0f, 1.0f, 0.0f, 0.0f,
+                  0.0f, 0.0f, 1.0f, 0.0f,
+                  0.0f, 0.0f, 0.0f, 1.0f}};
+    };
+    std::vector<SkinJointSlot> skin_slots;
+    std::vector<uint32_t> skin_base_slot(data->skins_count, 0u);
+    for (size_t si = 0; si < data->skins_count; ++si) {
+        const cgltf_skin& sk = data->skins[si];
+        skin_base_slot[si] = node_count + static_cast<uint32_t>(skin_slots.size());
+        for (size_t ji = 0; ji < sk.joints_count; ++ji) {
+            SkinJointSlot slot{};
+            if (sk.joints[ji] != nullptr) {
+                const ptrdiff_t idx = sk.joints[ji] - data->nodes;
+                if (idx >= 0 && static_cast<uint32_t>(idx) < node_count) {
+                    slot.joint_node = static_cast<uint32_t>(idx);
+                }
+            }
+            if (sk.inverse_bind_matrices != nullptr && ji < sk.inverse_bind_matrices->count) {
+                cgltf_accessor_read_float(sk.inverse_bind_matrices, ji, slot.ibm.m, 16u);
+            }
+            skin_slots.push_back(slot);
+        }
+    }
+    const uint32_t total_pose_slots = node_count + static_cast<uint32_t>(skin_slots.size());
+    out.node_count = total_pose_slots;
+    std::vector<Mat4> base_full_pose(total_pose_slots);
+    for (uint32_t i = 0; i < node_count; ++i) base_full_pose[i] = base_world[i];
+    for (size_t s = 0; s < skin_slots.size(); ++s) {
+        base_full_pose[node_count + static_cast<uint32_t>(s)] =
+            mat4_mul(base_world[skin_slots[s].joint_node], skin_slots[s].ibm);
+    }
+
     // 2. Capture any embedded buffer_view images (standalone GLB fallback).
     std::vector<int32_t> img_embedded_idx(data->images_count, -1);
     std::vector<std::string> img_uri(data->images_count);
@@ -616,14 +652,29 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             const cgltf_accessor* acc_nrm = nullptr;
             const cgltf_accessor* acc_uv = nullptr;
             const cgltf_accessor* acc_col = nullptr;
+            const cgltf_accessor* acc_joints = nullptr;
+            const cgltf_accessor* acc_weights = nullptr;
             for (size_t ai = 0; ai < ref.prim->attributes_count; ++ai) {
                 const cgltf_attribute& at = ref.prim->attributes[ai];
                 if (at.type == cgltf_attribute_type_position) acc_pos = at.data;
                 else if (at.type == cgltf_attribute_type_normal) acc_nrm = at.data;
                 else if (at.type == cgltf_attribute_type_texcoord && at.index == 0) acc_uv = at.data;
                 else if (at.type == cgltf_attribute_type_color && at.index == 0) acc_col = at.data;
+                else if (at.type == cgltf_attribute_type_joints && at.index == 0) acc_joints = at.data;
+                else if (at.type == cgltf_attribute_type_weights && at.index == 0) acc_weights = at.data;
             }
             if (acc_pos == nullptr || acc_pos->count == 0u) continue;
+
+            const cgltf_skin* node_skin = (ref.node_idx < data->nodes_count) ? data->nodes[ref.node_idx].skin : nullptr;
+            uint32_t skin_base = 0u;
+            bool is_skinned = false;
+            if (node_skin != nullptr && node_skin->joints_count > 0u && acc_joints != nullptr && acc_weights != nullptr) {
+                const ptrdiff_t sidx = node_skin - data->skins;
+                if (sidx >= 0 && static_cast<size_t>(sidx) < skin_base_slot.size()) {
+                    skin_base = skin_base_slot[static_cast<size_t>(sidx)];
+                    is_skinned = true;
+                }
+            }
 
             const size_t v_base = out.vertices.size();
             const size_t i_base = out.indices.size();
@@ -646,6 +697,22 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             if (is_head_node) {
                 out.head_pivot = {wm.m[12], wm.m[13], wm.m[14]};
             }
+            auto check_head_ancestors = [&](uint32_t start_node) -> bool {
+                int32_t cur = static_cast<int32_t>(start_node);
+                for (uint32_t depth = 0u; cur >= 0 && depth < node_count; ++depth) {
+                    const uint32_t up = static_cast<uint32_t>(cur);
+                    if (up >= node_count) break;
+                    if (up < data->nodes_count && data->nodes[up].name != nullptr) {
+                        const std::string p_lower = lower_ascii(data->nodes[up].name);
+                        if (p_lower == "move_face" || p_lower == "head_pivot" || p_lower == "head_root") {
+                            out.head_pivot = {base_world[up].m[12], base_world[up].m[13], base_world[up].m[14]};
+                            return true;
+                        }
+                    }
+                    cur = rest[up].parent;
+                }
+                return false;
+            };
             int32_t cur_parent = rest[ref.node_idx].parent;
             for (uint32_t depth = 0u;
                  cur_parent >= 0 && depth < node_count;
@@ -663,13 +730,27 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                 }
                 cur_parent = rest[up].parent;
             }
-            const bool include_in_bounds = (sx_len > 0.01f) && !is_winter_gear && !is_rain_gear;
+            // For skinned head accessories sitting at root level (e.g. Thief's Tied mask / Folded top / Hem
+            // skinned to Sash pin 0..4 under Move_face), inherit kRigidFlagHead from their skin joints!
+            if (is_skinned && !is_head_node) {
+                for (size_t ji = 0; ji < node_skin->joints_count; ++ji) {
+                    if (node_skin->joints[ji] == nullptr) continue;
+                    const ptrdiff_t jni = node_skin->joints[ji] - data->nodes;
+                    if (jni >= 0 && static_cast<uint32_t>(jni) < node_count &&
+                        check_head_ancestors(static_cast<uint32_t>(jni))) {
+                        is_head_node = true;
+                        break;
+                    }
+                }
+            }
+            const bool include_in_bounds = (is_skinned || sx_len > 0.01f) && !is_winter_gear && !is_rain_gear;
             const uint8_t flags = static_cast<uint8_t>(
                 (acc_uv != nullptr ? kRigidFlagHasUv : 0u) |
                 (is_eyelid_node ? kRigidFlagEyelid : 0u) |
                 (is_winter_gear ? kRigidFlagWeatherWinter : 0u) |
                 (is_rain_gear ? kRigidFlagWeatherRain : 0u) |
-                (is_head_node ? kRigidFlagHead : 0u));
+                (is_head_node ? kRigidFlagHead : 0u) |
+                (is_skinned ? kRigidFlagSkinned : 0u));
             for (size_t v = 0; v < v_count; ++v) {
                 RigidVertex rv{};
                 float p3[3] = {0.0f, 0.0f, 0.0f};
@@ -698,12 +779,61 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                 rv.team_slot = team_slot;
                 rv.mat_idx = static_cast<uint8_t>(ref.mat_idx);
                 rv.flags = flags;
+                float sw[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+                uint16_t sj[4] = {static_cast<uint16_t>(ref.node_idx), 0u, 0u, 0u};
+                if (is_skinned) {
+                    cgltf_uint j4[4] = {0u, 0u, 0u, 0u};
+                    cgltf_accessor_read_uint(acc_joints, v, j4, 4u);
+                    cgltf_accessor_read_float(acc_weights, v, sw, 4u);
+                    float wsum = 0.0f;
+                    for (int k = 0; k < 4; ++k) {
+                        sw[k] = std::max(0.0f, sw[k]);
+                        wsum += sw[k];
+                    }
+                    if (wsum > 1e-6f) {
+                        for (int k = 0; k < 4; ++k) sw[k] /= wsum;
+                    } else {
+                        sw[0] = 1.0f; sw[1] = sw[2] = sw[3] = 0.0f;
+                    }
+                    const uint32_t max_j = static_cast<uint32_t>(node_skin->joints_count - 1u);
+                    int max_k = 0;
+                    int qsum = 0;
+                    int qw[4] = {0, 0, 0, 0};
+                    for (int k = 0; k < 4; ++k) {
+                        const uint32_t clamped_j = std::min<uint32_t>(static_cast<uint32_t>(j4[k]), max_j);
+                        sj[k] = static_cast<uint16_t>(skin_base + clamped_j);
+                        qw[k] = static_cast<int>(std::lround(sw[k] * 255.0f));
+                        qsum += qw[k];
+                        if (sw[k] > sw[max_k]) max_k = k;
+                    }
+                    qw[max_k] = std::clamp(qw[max_k] + (255 - qsum), 0, 255);
+                    rv.j0 = sj[0]; rv.j1 = sj[1]; rv.j2 = sj[2]; rv.j3 = sj[3];
+                    rv.w0 = static_cast<uint8_t>(qw[0]);
+                    rv.w1 = static_cast<uint8_t>(qw[1]);
+                    rv.w2 = static_cast<uint8_t>(qw[2]);
+                    rv.w3 = static_cast<uint8_t>(qw[3]);
+                } else {
+                    rv.j0 = static_cast<uint16_t>(ref.node_idx);
+                    rv.j1 = rv.j2 = rv.j3 = 0u;
+                    rv.w0 = 255u; rv.w1 = rv.w2 = rv.w3 = 0u;
+                }
                 out.vertices[v_base + v] = rv;
 
                 if (include_in_bounds) {
-                    const float wx = wm.m[0] * p3[0] + wm.m[4] * p3[1] + wm.m[8] * p3[2] + wm.m[12];
-                    const float wy = wm.m[1] * p3[0] + wm.m[5] * p3[1] + wm.m[9] * p3[2] + wm.m[13];
-                    const float wz = wm.m[2] * p3[0] + wm.m[6] * p3[1] + wm.m[10] * p3[2] + wm.m[14];
+                    float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+                    if (is_skinned) {
+                        for (int k = 0; k < 4; ++k) {
+                            if (sw[k] <= 1e-6f) continue;
+                            const Mat4& jm = base_full_pose[sj[k]];
+                            wx += sw[k] * (jm.m[0] * p3[0] + jm.m[4] * p3[1] + jm.m[8] * p3[2] + jm.m[12]);
+                            wy += sw[k] * (jm.m[1] * p3[0] + jm.m[5] * p3[1] + jm.m[9] * p3[2] + jm.m[13]);
+                            wz += sw[k] * (jm.m[2] * p3[0] + jm.m[6] * p3[1] + jm.m[10] * p3[2] + jm.m[14]);
+                        }
+                    } else {
+                        wx = wm.m[0] * p3[0] + wm.m[4] * p3[1] + wm.m[8] * p3[2] + wm.m[12];
+                        wy = wm.m[1] * p3[0] + wm.m[5] * p3[1] + wm.m[9] * p3[2] + wm.m[13];
+                        wz = wm.m[2] * p3[0] + wm.m[6] * p3[1] + wm.m[10] * p3[2] + wm.m[14];
+                    }
                     bmin[0] = std::min(bmin[0], wx); bmax[0] = std::max(bmax[0], wx);
                     bmin[1] = std::min(bmin[1], wy); bmax[1] = std::max(bmax[1], wy);
                     bmin[2] = std::min(bmin[2], wz); bmax[2] = std::max(bmax[2], wz);
@@ -843,11 +973,26 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
     }
 
     if (prepared.empty()) {
-        // Static rest-pose asset: pre-bake base_world[node_idx] directly into vertex positions and
-        // cofactor-transformed normals so GPU shaders skip all pose texelFetch + 3x3 cofactor math!
+        // Static rest-pose asset: pre-bake base_world[node_idx] (or blended skin rest pose) directly into vertex
+        // positions and cofactor-transformed normals so GPU shaders skip all pose texelFetch + 3x3 cofactor math!
         for (RigidVertex& rv : out.vertices) {
-            const uint32_t ni = std::min<uint32_t>(rv.node_idx, node_count - 1u);
-            const Mat4& wm = base_world[ni];
+            Mat4 wm{};
+            if ((rv.flags & kRigidFlagSkinned) != 0u) {
+                std::memset(wm.m, 0, sizeof(wm.m));
+                const uint16_t js[4] = {rv.j0, rv.j1, rv.j2, rv.j3};
+                const float ws[4] = {
+                    static_cast<float>(rv.w0) / 255.0f, static_cast<float>(rv.w1) / 255.0f,
+                    static_cast<float>(rv.w2) / 255.0f, static_cast<float>(rv.w3) / 255.0f
+                };
+                for (int k = 0; k < 4; ++k) {
+                    if (ws[k] <= 1e-6f) continue;
+                    const Mat4& jm = base_full_pose[std::min<uint32_t>(js[k], total_pose_slots - 1u)];
+                    for (int c = 0; c < 16; ++c) wm.m[c] += ws[k] * jm.m[c];
+                }
+                rv.flags = static_cast<uint8_t>(rv.flags & ~kRigidFlagSkinned);
+            } else {
+                wm = base_world[std::min<uint32_t>(rv.node_idx, node_count - 1u)];
+            }
             const float px = rv.px, py = rv.py, pz = rv.pz;
             rv.px = wm.m[0] * px + wm.m[4] * py + wm.m[8] * pz + wm.m[12];
             rv.py = wm.m[1] * px + wm.m[5] * py + wm.m[9] * pz + wm.m[13];
@@ -886,8 +1031,8 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
     }
 
     out.pose_rows = total_rows;
-    out.pose_rgba32f.resize(static_cast<size_t>(node_count) * 3u * static_cast<size_t>(total_rows) * 4u, 0.0f);
-    write_pose_row(out.pose_rgba32f, 0u, node_count, base_world);
+    out.pose_rgba32f.resize(static_cast<size_t>(total_pose_slots) * 3u * static_cast<size_t>(total_rows) * 4u, 0.0f);
+    write_pose_row(out.pose_rgba32f, 0u, total_pose_slots, base_full_pose);
 
     struct NodeTrs {
         float t[3];
@@ -897,6 +1042,7 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
     };
     std::vector<NodeTrs> frame_trs(node_count);
     std::vector<Mat4> frame_world(node_count);
+    std::vector<Mat4> frame_full_pose(total_pose_slots);
 
     for (const PreparedClip& pc : prepared) {
         out.clips.push_back(pc.meta);
@@ -945,7 +1091,12 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                     ? mat4_mul(frame_world[static_cast<uint32_t>(rest[ni].parent)], local)
                     : local;
             }
-            write_pose_row(out.pose_rgba32f, pc.meta.start_row + fi, node_count, frame_world);
+            for (uint32_t ni = 0; ni < node_count; ++ni) frame_full_pose[ni] = frame_world[ni];
+            for (size_t s = 0; s < skin_slots.size(); ++s) {
+                frame_full_pose[node_count + static_cast<uint32_t>(s)] =
+                    mat4_mul(frame_world[skin_slots[s].joint_node], skin_slots[s].ibm);
+            }
+            write_pose_row(out.pose_rgba32f, pc.meta.start_row + fi, total_pose_slots, frame_full_pose);
         }
     }
 

@@ -381,6 +381,10 @@ bool GlModelAsset::upload(const BakedGltfCpu& cpu, TextureLibrary3D& tex_lib, gl
     gl::vertex_attrib_pointer(3, 4, gl::kUnsignedByte, gl::kTrue, vstride, reinterpret_cast<const void*>(offsetof(RigidVertex, cr)));
     gl::enable_vertex_attrib_array(4);
     gl::vertex_attrib_i_pointer(4, 4, gl::kUnsignedByte, vstride, reinterpret_cast<const void*>(offsetof(RigidVertex, node_idx)));
+    gl::enable_vertex_attrib_array(8);
+    gl::vertex_attrib_i_pointer(8, 4, gl::kUnsignedShort, vstride, reinterpret_cast<const void*>(offsetof(RigidVertex, j0)));
+    gl::enable_vertex_attrib_array(9);
+    gl::vertex_attrib_pointer(9, 4, gl::kUnsignedByte, gl::kTrue, vstride, reinterpret_cast<const void*>(offsetof(RigidVertex, w0)));
 
     // Pre-configure instanced attribute slots 5, 6, 7 (divisor = 1) on the shared instance VBO.
     if (shared_instance_vbo != 0u) {

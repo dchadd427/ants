@@ -26,8 +26,9 @@ inline constexpr uint8_t kRigidFlagEyelid        = 1u << 1;  // 2u
 inline constexpr uint8_t kRigidFlagWeatherWinter = 1u << 2;  // 4u
 inline constexpr uint8_t kRigidFlagWeatherRain   = 1u << 3;  // 8u
 inline constexpr uint8_t kRigidFlagHead          = 1u << 4;  // 16u (head/neck assembly for dynamic head tilt #298)
+inline constexpr uint8_t kRigidFlagSkinned       = 1u << 5;  // 32u (glTF linear blend skinning via a_joints/a_weights)
 
-/// 40-byte tightly packed merged rigid-node vertex.
+/// 52-byte tightly packed merged rigid + skinned vertex.
 struct RigidVertex {
     float px{0.0f}, py{0.0f}, pz{0.0f};      // location 0: vec3 a_pos
     float nx{0.0f}, ny{1.0f}, nz{0.0f};      // location 1: vec3 a_normal
@@ -36,9 +37,11 @@ struct RigidVertex {
     uint8_t node_idx{0};                     // location 4.x: rigid node index
     uint8_t team_slot{0};                    // location 4.y: 0=fixed, 1=chitin_team, 2=chitin_dark
     uint8_t mat_idx{0};                      // location 4.z: index into MaterialBlock[32]
-    uint8_t flags{0};                        // location 4.w: bit 0=has_uv, bit 1=eyelid, bit 2=weather_winter, bit 3=weather_rain
+    uint8_t flags{0};                        // location 4.w: bit 0=has_uv, 1=eyelid, 2=winter, 3=rain, 4=head, 5=skinned
+    uint16_t j0{0}, j1{0}, j2{0}, j3{0};     // location 8: uvec4 a_joints (pose texture slot indices)
+    uint8_t w0{255}, w1{0}, w2{0}, w3{0};    // location 9: normalized vec4 a_weights
 };
-static_assert(sizeof(RigidVertex) == 40, "RigidVertex must be 40 bytes");
+static_assert(sizeof(RigidVertex) == 52, "RigidVertex must be 52 bytes");
 
 /// 48-byte aligned per-instance GPU attribute payload (3 x vec4 at locations 5, 6, 7).
 struct alignas(16) InstanceData3D {
