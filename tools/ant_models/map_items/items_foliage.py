@@ -39,6 +39,7 @@ if np is not None:
         from .item_materials import gradient_y_tint, register_item_materials, tint_part
         from .items_plants import (
             _build_daisy_base,
+            _sepal_bracts,
             _build_daisy_stem_leaf,
             _build_groucho_daisy,
             _build_swept_leaf_sheet,
@@ -48,6 +49,7 @@ if np is not None:
         from map_items.item_materials import gradient_y_tint, register_item_materials, tint_part  # type: ignore
         from map_items.items_plants import (  # type: ignore
             _build_daisy_base,
+            _sepal_bracts,
             _build_daisy_stem_leaf,
             _build_groucho_daisy,
             _build_swept_leaf_sheet,
@@ -975,7 +977,7 @@ def _sculpt_star_petal(name: str, *, length: float, width: float, material: str,
         lit = np.clip(0.88 + 0.12 * u + 0.08 * nrm[:, 1], 0.78, 1.0)[:, None]
         return np.repeat(lit, 3, axis=1)
 
-    return _build_swept_leaf_sheet(
+    petal = _build_swept_leaf_sheet(
         name,
         length=length,
         w_left_fn=_w,
@@ -991,6 +993,16 @@ def _sculpt_star_petal(name: str, *, length: float, width: float, material: str,
         material=material,
         color_fn=_petal_tint,
     )
+    # Retain the central tip pole and shape two shoulder teeth on the
+    # penultimate ring. Fade the sinuses out before the widest station.
+    s, u = petal.uvs.T
+    cross = np.abs(2*s - 1)
+    def _teeth(p):
+        end = np.clip((u - 0.83) / 0.13, 0, 1) * (u < 1)
+        p[:, 2] += end * (0.007 * np.exp(-((cross - 0.86)/0.15)**2)
+                          - 0.009 * np.exp(-((cross - 0.5)/0.16)**2))
+        return p
+    return petal.deform(_teeth)
 
 
 def _build_starflower(
@@ -1032,6 +1044,7 @@ def _build_starflower(
         )
         head_parts.append(pet)
 
+    head_parts.extend(_sepal_bracts(8))
     for k in range(7):
         ang = 2.0 * math.pi * k / 7.0 + 0.4
         r_tip = 0.098 if k % 2 else 0.072
@@ -1046,6 +1059,10 @@ def _build_starflower(
         )
         anther = ellipsoid(0.015, 0.012, 0.022, u_segs=10, v_segs=8, name=f"{name}_anther_{k}", material="item_pollen_gold").rotate_xyz(ry=ang).translate(r_tip * math.sin(ang), h_tip, r_tip * math.cos(ang))
         head_parts.extend([fil, anther])
+        for side in (-1, 1):
+            grain = ellipsoid(0.007, 0.008, 0.014, u_segs=8, v_segs=6,
+                              name=f"{name}_pollen_{k}_{side}", material="item_pollen_gold")
+            head_parts.append(grain.translate(side*0.012, h_tip, r_tip).rotate_xyz(ry=ang))
 
     for p in head_parts:
         sc.add("flower", p.rotate_xyz(rx=tilt_deg, degrees=True).translate(0.0, stem_h, +0.02))
@@ -1081,7 +1098,7 @@ def _sculpt_lily_petal(name: str, *, length: float, width: float, material: str)
         lit = np.clip(0.86 + 0.14 * u + 0.08 * nrm[:, 1], 0.76, 1.0)[:, None]
         return np.repeat(lit, 3, axis=1)
 
-    return _build_swept_leaf_sheet(
+    petal = _build_swept_leaf_sheet(
         name,
         length=length,
         w_left_fn=_w,
@@ -1096,6 +1113,13 @@ def _sculpt_lily_petal(name: str, *, length: float, width: float, material: str)
         material=material,
         color_fn=_lily_tint,
     )
+    if material == "item_petal_googly":
+        return petal
+    def _keel(p):
+        s, u = petal.uvs.T
+        p[:, 1] += 0.004 * np.exp(-((s - 0.5)/0.095)**2) * np.sin(math.pi*u)
+        return p
+    return petal.deform(_keel)
 
 
 def _build_purple_lily_base(
@@ -1135,6 +1159,14 @@ def _build_purple_lily_base(
         head_parts.append(pet)
 
     if with_stamens:
+        head_parts.extend(_sepal_bracts(5))
+        head_parts.append(curved_tube([(0, 0.014, 0), (-0.007, 0.072, 0), (0.010, 0.116, 0.008)],
+                                      [0.008, 0.005, 0.004], radial_segs=8, samples_per_seg=4,
+                                      name="lily_style", material="item_petal_lilac"))
+        for k in range(3):
+            stigma = ellipsoid(0.006, 0.005, 0.009, u_segs=8, v_segs=6,
+                               name=f"lily_stigma_{k}", material="item_pollen_gold")
+            head_parts.append(stigma.translate(0, 0, 0.006).rotate_xyz(ry=k*math.tau/3).translate(0.010, 0.116, 0.008))
         for k in range(5):
             ang = 2.0 * math.pi * k / 5.0 + 0.35
             fil = curved_tube(

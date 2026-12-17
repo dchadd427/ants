@@ -562,7 +562,7 @@ class BaseAntAndBuildPipeline(unittest.TestCase):
 
     def test_pbr_textures_and_baked_crevice_ao(self):
         # Verify all 4 procedural texture families encode valid PNGs and cache deterministically.
-        for fam, exp_size in (("chitin", 256), ("cloth", 128), ("metal", 128), ("rubber", 128)):
+        for fam, exp_size in (("chitin", 256), ("cloth", 128), ("metal", 256), ("rubber", 128)):
             p1 = textures.get_texture_pack(fam)
             p2 = textures.get_texture_pack(fam)
             self.assertIs(p1, p2)

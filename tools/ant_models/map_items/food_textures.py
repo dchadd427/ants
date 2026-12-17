@@ -11,8 +11,11 @@ from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
 
+from .hero_textures import HERO_SIZES, build_hero_pack
+
 # Crisp 5x7 uppercase bitmap font (row 0 = top, bit 4 = left) for readable 1998 parody labels!
 _FONT_5X7: Dict[str, Tuple[int, ...]] = {
+    "3": (30, 1, 1, 14, 1, 1, 30),
     "A": (0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11),
     "B": (0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E),
     "C": (0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E),
@@ -43,10 +46,9 @@ _FONT_5X7: Dict[str, Tuple[int, ...]] = {
 
 FOOD_TEXTURE_SIZES: Dict[str, int] = {
     "cola_label": 512,
-    "pizza_tube": 128,
+    **HERO_SIZES,
     "steak_whiz": 256,
     "choco_fishy": 128,
-    "potted_meat": 512,
     "choc_bar": 128,
     "skittle_a": 128,
     "skittle_n": 128,
@@ -112,32 +114,6 @@ def _pack_from_rgb(family: str, size: int, rgb: np.ndarray, height: np.ndarray, 
         normal_png=tx._encode_png_rgb(tx._height_to_normal_rgb(np.clip(height, 0.0, 1.0), strength=1.8)),
         metallic_roughness_png=tx._mr_to_rgb_png(np.clip(rough, 0.08, 0.96), metal),
     )
-
-
-def _build_pizza_tube_pack(size: int):
-    """Bright white & royal-blue toothpaste tube label with yellow 'PIZZA! IN A TUBE' banner (`389:pizzatube`)."""
-    lin = np.linspace(0.0, 1.0, size, dtype=np.float32)
-    u, v = np.meshgrid(lin, lin)
-    rgb = np.full((size, size, 3), [0.95, 0.96, 0.98], dtype=np.float32)
-    # Royal-blue bottom & rear crimp stripes
-    blue = np.array([0.14, 0.24, 0.78], dtype=np.float32)
-    yellow = np.array([0.99, 0.86, 0.14], dtype=np.float32)
-    red = np.array([0.92, 0.12, 0.12], dtype=np.float32)
-    dark = np.array([0.12, 0.14, 0.22], dtype=np.float32)
-    blue_band = (v < 0.16) | (v > 0.86)
-    rgb[blue_band] = blue
-    # Tilted bright yellow central label badge across front face (u ~ 0.15..0.85, v ~ 0.22..0.78)
-    badge = (u > 0.10) & (u < 0.90) & (v > 0.22) & (v < 0.78)
-    rgb[badge] = yellow
-    m_piz = np.zeros((size, size), dtype=np.float32)
-    _blit_text(m_piz, "PIZZA!", cx=0.50, cy=0.39, char_w=0.105, char_h=0.22, bold=1)
-    m_sub = np.zeros((size, size), dtype=np.float32)
-    _blit_text(m_sub, "IN A TUBE", cx=0.50, cy=0.64, char_w=0.070, char_h=0.15, bold=0)
-    rgb = rgb * (1.0 - m_piz[:, :, None]) + red[None, None, :] * m_piz[:, :, None]
-    rgb = rgb * (1.0 - m_sub[:, :, None]) + dark[None, None, :] * m_sub[:, :, None]
-    height = 0.50 + 0.15 * m_piz + 0.08 * badge.astype(np.float32)
-    rough = np.full((size, size), 0.28, dtype=np.float32)
-    return _pack_from_rgb("pizza_tube", size, rgb, height, rough)
 
 
 def _build_steak_whiz_pack(size: int):
@@ -207,67 +183,6 @@ def _build_choco_fishy_pack(size: int):
     rgb = rgb * (1.0 - m2[:, :, None]) + sky[None, None, :] * m2[:, :, None]
     rgb = rgb * (1.0 - m3[:, :, None]) + dark[None, None, :] * m3[:, :, None]
     return _pack_from_rgb("choco_fishy", size, rgb, 0.5 + 0.12 * (m1 + m2 + m3), np.full((size, size), 0.54, np.float32))
-
-
-def _build_potted_meat_pack(size: int):
-    """512px vintage royal-blue 'Potted Meat' tin label with crisp white/red shadowed lettering & bottom red ribbon (`357..360`)."""
-    try:
-        from .. import textures as tx
-    except ImportError:
-        import textures as tx  # type: ignore
-
-    lin = np.linspace(0.0, 1.0, size, dtype=np.float32)
-    u, v = np.meshgrid(lin, lin)
-    paper = tx._tile_noise(size, 28, 28, seed=851)
-    sheen = tx._tile_noise(size, 6, 36, seed=852)
-
-    # Authentic deep royal cobalt-blue vintage tin wrap (NO yellow bands; bold crimson ribbon along lower edge!)
-    royal = np.array([0.16, 0.20, 0.72], dtype=np.float32)
-    navy_deep = np.array([0.07, 0.08, 0.34], dtype=np.float32)
-    crimson = np.array([0.84, 0.10, 0.12], dtype=np.float32)
-    crimson_dark = np.array([0.46, 0.04, 0.06], dtype=np.float32)
-    white = np.array([0.97, 0.97, 0.99], dtype=np.float32)
-    pale_sky = np.array([0.74, 0.80, 0.98], dtype=np.float32)
-
-    # Subtle glossy wrap gradient across the cobalt-blue paper label
-    rgb = royal[None, None, :] * (0.86 + 0.16 * sheen[:, :, None] + 0.06 * paper[:, :, None])
-    # Thin deep-navy vignette near top & bottom seams
-    top_edge = 1.0 - tx._smoothstep(0.00, 0.06, v)
-    rgb = rgb * (1.0 - 0.38 * top_edge[:, :, None]) + navy_deep[None, None, :] * (0.38 * top_edge[:, :, None])
-
-    # Iconic bold crimson-red ribbon band along the lower edge (`v in 0.77..0.93`, matching `strip_pmeat.png`!)
-    red_band = tx._smoothstep(0.75, 0.78, v) * (1.0 - tx._smoothstep(0.91, 0.94, v))
-    red_trim = (
-        tx._smoothstep(0.73, 0.75, v) * (1.0 - tx._smoothstep(0.75, 0.77, v))
-        + tx._smoothstep(0.92, 0.94, v) * (1.0 - tx._smoothstep(0.95, 0.97, v))
-    )
-    rgb = rgb * (1.0 - red_band[:, :, None]) + crimson[None, None, :] * red_band[:, :, None]
-    rgb = rgb * (1.0 - 0.80 * red_trim[:, :, None]) + navy_deep[None, None, :] * (0.80 * red_trim[:, :, None])
-
-    # Subtle tiny pale-blue brand micro-header above 'Potted' (`v ~ 0.12..0.21`)
-    m_sub = _blit_text(np.zeros((size, size), np.float32), "GOURMET", cx=0.50, cy=0.15, char_w=0.036, char_h=0.08, spacing=1.16, bold=2)
-    rgb = rgb * (1.0 - 0.72 * m_sub[:, :, None]) + pale_sky[None, None, :] * (0.72 * m_sub[:, :, None])
-
-    # Crisp compact 'POTTED' over 'MEAT' centered cleanly on the front face (zero wrap distortion at edges!)
-    m1 = _blit_text(np.zeros((size, size), np.float32), "POTTED", cx=0.50, cy=0.38, char_w=0.068, char_h=0.22, spacing=1.18, bold=4)
-    m2 = _blit_text(np.zeros((size, size), np.float32), "MEAT", cx=0.50, cy=0.63, char_w=0.082, char_h=0.22, spacing=1.22, bold=4)
-    txt = np.clip(m1 + m2, 0.0, 1.0)
-    # Crisp dark-navy + crimson offset drop shadow behind white lettering so it pops like the 1998 sprite!
-    sh_px = max(2, size // 64)
-    txt_sh = np.roll(np.roll(txt, sh_px, axis=0), sh_px, axis=1)
-    txt_red = np.roll(np.roll(txt, max(1, sh_px // 2), axis=0), max(1, sh_px // 2), axis=1)
-    rgb = rgb * (1.0 - 0.85 * txt_sh[:, :, None]) + navy_deep[None, None, :] * (0.85 * txt_sh[:, :, None])
-    rgb = rgb * (1.0 - 0.65 * txt_red[:, :, None]) + crimson_dark[None, None, :] * (0.65 * txt_red[:, :, None])
-    rgb = rgb * (1.0 - txt[:, :, None]) + white[None, None, :] * txt[:, :, None]
-
-    # Subtle micro-text specks on the bottom crimson ribbon
-    m_bot = _blit_text(np.zeros((size, size), np.float32), "NET WT 3 OZ", cx=0.50, cy=0.84, char_w=0.028, char_h=0.072, spacing=1.14, bold=1)
-    rgb = rgb * (1.0 - 0.78 * m_bot[:, :, None]) + pale_sky[None, None, :] * (0.78 * m_bot[:, :, None])
-
-    height = np.clip(0.46 + 0.08 * paper + 0.16 * txt + 0.08 * red_band, 0.0, 1.0)
-    rough = np.clip(0.36 + 0.08 * paper - 0.06 * red_band, 0.24, 0.50)
-    metal = np.full((size, size), 0.18, dtype=np.float32)
-    return _pack_from_rgb("potted_meat", size, np.clip(rgb, 0.04, 1.0), height, rough, metal)
 
 
 def _build_choc_bar_pack(size: int):
@@ -632,8 +547,32 @@ def _build_petal_stripe_pack(
     rgb = rgb * (1.0 - stripe_mask[:, :, None]) + stripe_c * stripe_mask[:, :, None]
     rgb = rgb * (1.0 - 0.62 * throat[:, :, None]) + throat_c * (0.62 * throat[:, :, None])
 
-    height = np.clip(0.56 + 0.28 * (1.0 - raw_wave) - 0.18 * mid_vein + 0.08 * micro, 0.0, 1.0)
-    rough = np.clip(0.46 + 0.14 * stripe_mask + 0.08 * fine - 0.10 * ridge_hi, 0.28, 0.78)
+    silk = tx._tile_noise(size, 154, 79, seed + 2)
+    # Side veins fork from each longitudinal rib at staggered intervals.
+    phase = s_fan * n_stripes * 0.5
+    across = np.abs(phase - np.rint(phase))
+    branch = v * 6 + 0.17 * np.floor(phase + 0.5) + 0.12 * micro
+    split = np.maximum(across - 0.21, 0)
+    veins = np.zeros_like(s)
+    for slope in (-0.38, 0.56):
+        vein = branch - 0.67 * across + slope * split
+        veins = np.maximum(veins, np.exp(-((vein - np.rint(vein)) / 0.049)**2))
+    veins *= (1 - stripes) * np.sin(math.pi * v)
+    rgb *= (0.975 + 0.06 * silk - 0.21 * throat - 0.12 * veins)[..., None]
+    height = 0.49 + 0.24 * (1 - raw_wave) - 0.14 * mid_vein + 0.09 * silk - 0.085 * veins
+    rough = 0.43 + 0.13 * stripe_mask + 0.14 * silk - 0.10 * ridge_hi
+    if family in ("petal_lily_lilac", "petal_lily_violet"):
+        rng = np.random.default_rng(seed)
+        spots = np.zeros_like(u)
+        for _ in range(52):
+            y = rng.uniform(0.08, 0.61)
+            x = rng.uniform(-0.35 - y, 0.35 + y)
+            r = rng.uniform(0.008, 0.026)
+            d = ((s - x - x * (v - y)) / r)**2 + ((v - y) / (0.78 * r))**2
+            spots = np.maximum(spots, np.clip(1.6 - d, 0, 1))
+        rgb += (np.array([0.29, 0.034, 0.15]) - rgb) * spots[..., None]
+        height += 0.16 * spots
+        rough -= 0.12 * spots
     return _pack_from_rgb(family, size, np.clip(rgb, 0.04, 1.0), height, rough)
 
 
@@ -641,14 +580,12 @@ def build_food_texture_pack(family: str, size: int):
     """Dispatch procedural 1998 food label, candy & botanical floral petal texture packs."""
     if family == "cola_label":
         return _build_cola_label_pack(size)
-    if family == "pizza_tube":
-        return _build_pizza_tube_pack(size)
+    if family in HERO_SIZES:
+        return build_hero_pack(family, size)
     if family == "steak_whiz":
         return _build_steak_whiz_pack(size)
     if family == "choco_fishy":
         return _build_choco_fishy_pack(size)
-    if family == "potted_meat":
-        return _build_potted_meat_pack(size)
     if family == "choc_bar":
         return _build_choc_bar_pack(size)
     skit_map = {

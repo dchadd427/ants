@@ -32,9 +32,11 @@ if np is not None:
             superellipsoid,
             torus_arc,
         )
+        from .hero_textures import PIZZA_ATLAS_BOXES, atlas_uv
         from .item_materials import gradient_y_tint, register_item_materials, tint_part
         from .items_toys import _finalize_item
     except ImportError:
+        from map_items.hero_textures import PIZZA_ATLAS_BOXES, atlas_uv  # type: ignore
         from map_items.item_materials import gradient_y_tint, register_item_materials, tint_part  # type: ignore
         from map_items.items_toys import _finalize_item  # type: ignore
         from mesh_core import (  # type: ignore
@@ -304,7 +306,7 @@ def build_pizzatube() -> SceneBuilder:
     parts: List[MeshPart] = []
 
     # Build squeezed toothpaste tube along local X (-0.34 crimped tail -> +0.24 shoulder)
-    n_x, n_th = 28, 36
+    n_x, n_th = 28, 32
     x0, x1 = -0.34, +0.23
     verts, uvs, tris = [], [], []
     for ix in range(n_x + 1):
@@ -336,6 +338,11 @@ def build_pizzatube() -> SceneBuilder:
             ang = uf_c * 2.0 * math.pi
             pz = -rx_z * math.cos(ang)
             py = y_lift + (ry_h + crimp_rib) * math.sin(ang)
+            belly = math.sin(math.pi * t)**2
+            folds = math.sin(45*t + 26*pz + 1.1*math.sin(ang*4))
+            press = math.exp(-((t-.42)/.12)**2 - ((pz+.054)/.061)**2)
+            press += .64*math.exp(-((t-.69)/.10)**2 - ((pz-.058)/.055)**2)
+            py += belly * max(0, math.sin(ang)) * (.008*folds**5 - .021*press)
             verts.append((x, py, pz))
             # Map top face cleanly: u along tube length (0..1), v from -Z (0) to +Z (1)
             tex_u = max(0.0, min(1.0, (t - 0.10) / 0.78))
@@ -355,44 +362,78 @@ def build_pizzatube() -> SceneBuilder:
     uvs.append((1.0, 0.5))
     last_ring = n_x * stride
     for j in range(n_th):
-        tris.append((c_tail, j, j + 1))
-        tris.append((c_head, last_ring + j + 1, last_ring + j))
+        tris.append((c_tail, j + 1, j))
+        tris.append((c_head, last_ring + j, last_ring + j + 1))
     pos_t = np.asarray(verts, dtype=np.float32)
     idx_t = np.asarray(tris, dtype=np.uint32).reshape(-1)
     tube_body = MeshPart("pizzatube_body", "item_pizza_tube", pos_t, recompute_smooth_normals(pos_t, idx_t), idx_t, uvs=np.asarray(uvs, dtype=np.float32))
     parts.append(tube_body)
 
-    # Rear blue crimped seam seal & rolled crimp cap
-    crimp_bar = rounded_box(0.048, 0.022, 0.312, bevel=0.006, segs=2, name="pizzatube_crimp", material="item_plastic_blue").translate(-0.336, 0.058, 0.0)
-    parts.append(tint_part(crimp_bar, _const_tint((0.18, 0.28, 0.84))))
+    alloy = "item_tin_aluminum"
+    for k in range(2):
+        roll = rounded_box(.024, .038-.004*k, .315, bevel=.006, segs=2,
+                           name=f"tail_roll_{k}", material=alloy)
+        parts.append(roll.translate(-.349+.022*k, .058-.004*k, 0))
+    for k in range(19):
+        tooth = rounded_box(.036, .006, .008, bevel=.0016, segs=1,
+                            name=f"crimp_tooth_{k}", material=alloy)
+        parts.append(tooth.rotate_xyz(rz=-.12).translate(-.344, .076, (k-9)*.016))
 
-    # Conical white plastic threaded nozzle on the right (+X) + subtle dark paste opening
-    nozzle_prof = [(0.046, 0.0), (0.042, 0.024), (0.036, 0.052), (0.030, 0.088), (0.024, 0.122), (0.016, 0.128), (0.012, 0.112)]
-    nozzle = lathe(nozzle_prof, radial_segs=24, cap_bottom=True, cap_top=True, axis="x", name="pizzatube_nozzle", material="item_candy_white").translate(+0.224, 0.066, 0.0)
-    parts.append(nozzle)
-    for k in range(3):
-        parts.append(
-            torus_arc(0.035 - k * 0.003, 0.0045, u_segs=20, v_segs=6, plane="yz", name=f"pizzatube_thread_{k}", material="item_candy_white").translate(+0.252 + k * 0.024, 0.066, 0.0)
-        )
-    paste_tip = sphere(0.013, u_segs=12, v_segs=8, name="pizzatube_paste_tip", material="item_pizza_sauce").translate(+0.352, 0.066, 0.0)
-    parts.append(paste_tip)
+    cream = "item_rubber_cream"
+    nozzle_prof = [(.046,0),(.046,.012),(.042,.018),(.028,.064),(.025,.070),
+                   (.025,.122),(.023,.127),(.017,.127),(.015,.124),(.015,.108)]
+    parts.append(lathe(nozzle_prof, radial_segs=24, axis="x", name="pizzatube_nozzle",
+                       material=cream).translate(.224,.066,0))
+    thread = []
+    for k in range(49):
+        a = k*math.pi/6
+        thread.append((.296+.001*k, .066+.025*math.cos(a), .025*math.sin(a)))
+    parts.append(curved_tube(thread, [.0034]*len(thread), samples_per_seg=1, radial_segs=5,
+                             name="nozzle_thread", material=cream))
+    parts.append(cylinder(.015,.015,.003,axis="x",name="orifice",material="item_dark_stitch")
+                 .translate(.341,.066,0))
+    parts.append(ellipsoid(.017,.012,.012,u_segs=12,v_segs=8,name="pizza_paste",material="item_pizza_sauce")
+                 .translate(.349,.064,0))
 
-    # Unscrewed ribbed purple plastic cap resting just upper-right of the nozzle matching `389:pizzatube`!
-    cap = cylinder(0.046, 0.041, 0.088, radial_segs=24, bevel=0.007, axis="x", name="pizzatube_cap", material="item_glasses_purple")
-    p_cap = cap.positions.astype(np.float64)
-    ang_c = np.arctan2(p_cap[:, 2], p_cap[:, 1])
-    rad_c = np.hypot(p_cap[:, 1], p_cap[:, 2])
-    rib = 1.0 + 0.06 * np.cos(ang_c * 14.0) * np.clip(rad_c / 0.04, 0.0, 1.0)
-    p_cap[:, 1] *= rib
-    p_cap[:, 2] *= rib
-    cap.positions = p_cap.astype(np.float32)
-    cap.normals = recompute_smooth_normals(cap.positions, cap.indices)
-    cap = cap.rotate_xyz(ry=52.0, rz=14.0, degrees=True).translate(+0.415, 0.046, -0.055)
-    parts.append(cap)
+    # Trace the inner bore first, returning along the knurled outside to the crown.
+    cap = lathe([(0,.031),(.031,.031),(.035,.028),(.035,-.041),(.038,-.044),
+                 (.044,-.044),(.046,-.040),(.046,-.035),(.043,.033),(.042,.038),
+                 (.038,.043),(.032,.044),(0,.044)], radial_segs=48, axis="x",
+                name="pizzatube_cap", material="item_glasses_purple")
+    p = cap.positions
+    radius = np.hypot(p[:,1],p[:,2])
+    flute = .5+.5*np.cos(16*np.arctan2(p[:,2],p[:,1]))
+    p[:,1:] *= (1+.065*flute**2*(radius>.041)*(abs(p[:,0])<.039))[:,None]
+    cap.normals = recompute_smooth_normals(p, cap.indices)
+    cap = tint_part(cap, lambda p,n: np.where((radius<.036)[:,None] & (p[:,0:1]<.034),
+                                               [.24,.15,.35], [.72,.47,.96]))
+    parts.append(cap.rotate_xyz(ry=42,rz=-9,degrees=True).translate(.433,.05,-.074))
 
     # Angle upper-left (-X, -Z) to lower-right (+X, +Z) exactly matching `389:pizzatube`!
+    _apply_pizza_atlas_uvs(parts)
     sc.add("pizzatube", [p.rotate_xyz(ry=-28.0, degrees=True) for p in parts])
     return _finalize_item(sc, target_span=0.92)
+
+
+def _apply_pizza_atlas_uvs(parts: Sequence[MeshPart]) -> None:
+    """Remap pizza food parts monotonically into their exact 2x2 `pizza_hero` atlas quadrants."""
+    mat_box = {
+        "item_pizza_crust": PIZZA_ATLAS_BOXES["crust"],
+        "item_pizza_cheese": PIZZA_ATLAS_BOXES["cheese"],
+        "item_pizza_sauce": PIZZA_ATLAS_BOXES["sauce"],
+        "item_pizza_pepperoni": PIZZA_ATLAS_BOXES["pepperoni"],
+    }
+    for p in parts:
+        box = mat_box.get(p.material)
+        if box is None:
+            continue
+        if p.material == "item_pizza_pepperoni":
+            p.uvs = atlas_uv(p.uvs, box)
+        else:
+            xz = p.positions[:, (0, 2)]
+            lo = xz.min(axis=0)
+            span = np.maximum(0.08, xz.max(axis=0) - lo)
+            p.uvs = atlas_uv((xz - lo[None, :]) / span[None, :], box)
 
 
 def _pepperoni_disc(
@@ -407,42 +448,35 @@ def _pepperoni_disc(
     bitten: bool = False,
 ) -> MeshPart:
     """Seared cupped pepperoni slice with dark crispy curled rim, deep ruby meat & pale fat speckles."""
-    disc = cylinder(radius, radius * 0.96, 0.022, radial_segs=24, bevel=0.006, axis="y", name=name, material="item_pizza_sauce")
-    p = disc.positions.astype(np.float64)
-    r_frac = np.hypot(p[:, 0], p[:, 2]) / max(1e-4, radius)
-    # Subtle authentic oven-cupping: edges curl slightly up while center dips gently
-    p[:, 1] += 0.007 * (r_frac ** 2.4) * np.where(p[:, 1] > 0.0, 1.0, 0.4)
+    profile = [(0,-.010),(.60,-.009),(.88,-.005),(.98,.004),(1,.013),
+               (.97,.019),(.91,.018),(.78,.011),(.55,.007),(.29,.005),(0,.004)]
+    disc = lathe([(r*radius,h) for r,h in profile], radial_segs=28,
+                 name=name, material="item_pizza_pepperoni")
+    p = disc.positions
+    a = np.arctan2(p[:,2],p[:,0])
+    r = np.hypot(p[:,0],p[:,2])/radius
+    wave = (.66*np.sin(7*a)+.34*np.sin(11*a+.6))*r**4
+    p[:,1] += .0045*wave
+    p[:,(0,2)] *= (1+.032*wave)[:,None]
     if bitten:
-        # Jagged half-bitten pepperoni wedge for `fdpizz4`!
-        bite_mask = p[:, 0] > radius * 0.15
-        p[bite_mask, 0] = radius * 0.15 + 0.008 * np.sin(p[bite_mask, 2] * 52.0)
-    disc.positions = p.astype(np.float32)
-    disc.normals = recompute_smooth_normals(disc.positions, disc.indices)
-    disc = tint_part(
-        disc,
-        lambda pos, _n: np.clip(
-            np.column_stack([
-                # Crispy dark charred outer rim -> rich garnet-ruby center + creamy white-pink fat flecks!
-                (0.92 - 0.36 * np.clip((np.hypot(pos[:, 0], pos[:, 2]) / max(1e-4, radius) - 0.68) / 0.32, 0.0, 1.0))
-                + 0.14 * np.clip(np.sin(pos[:, 0] * 115.0 + pos[:, 2] * 95.0) * np.cos(pos[:, 2] * 85.0 - pos[:, 0] * 70.0), 0.0, 1.0) ** 3,
-                (0.14 - 0.07 * np.clip((np.hypot(pos[:, 0], pos[:, 2]) / max(1e-4, radius) - 0.68) / 0.32, 0.0, 1.0))
-                + 0.42 * np.clip(np.sin(pos[:, 0] * 115.0 + pos[:, 2] * 95.0) * np.cos(pos[:, 2] * 85.0 - pos[:, 0] * 70.0), 0.0, 1.0) ** 3,
-                (0.10 - 0.05 * np.clip((np.hypot(pos[:, 0], pos[:, 2]) / max(1e-4, radius) - 0.68) / 0.32, 0.0, 1.0))
-                + 0.32 * np.clip(np.sin(pos[:, 0] * 115.0 + pos[:, 2] * 95.0) * np.cos(pos[:, 2] * 85.0 - pos[:, 0] * 70.0), 0.0, 1.0) ** 3,
-            ]),
-            0.05,
-            1.0,
-        ),
-    )
+        # Compress the cut side monotonically so the inner cup never folds over.
+        z = p[:,2]/radius
+        cut = .14+.14*z*z+.061*np.sin(13*z)+.034*np.sin(23*z)
+        x = p[:,0]/radius
+        p[:,0] = radius*np.where(x>0, x*cut, x)
+    disc.uvs = .5 + .48*p[:,(0,2)]/radius
+    disc.normals = recompute_smooth_normals(p, disc.indices)
     return disc.rotate_xyz(rx=tilt_rx, rz=tilt_rz, degrees=True).translate(cx, cy, cz)
 
 
 def _pizza_dough_rim(name: str, pts: Sequence[Tuple[float, float, float]], rads: Sequence[float], *, jagged: bool = False) -> MeshPart:
     """Flat, broad creamy-pale extruded dough rim coil (or scalloped ant-bitten crust on stage 2)."""
-    rim = curved_tube(list(pts), list(rads), samples_per_seg=6, radial_segs=18, cap_rings=3, name=name, material="item_bun_crumb")
+    rim = curved_tube(list(pts), list(rads), samples_per_seg=6, radial_segs=18, cap_rings=3, name=name, material="item_pizza_crust")
     p = rim.positions.astype(np.float64)
     # Flatten into an authentic squeezed ribbon rim rather than a round hose!
     p[:, 1] = 0.004 + (p[:, 1] - 0.004) * 0.56
+    crown = np.maximum(0, np.sin(51*p[:,0]+12*p[:,2])*np.cos(42*p[:,2]))**2
+    p[:,1] += .013*crown*np.clip(p[:,1]/.058,0,1)
     if jagged:
         # Concave inward ant-bite scallops along outer rim (never outward cartoon spikes!)
         ang = np.arctan2(p[:, 2], p[:, 0])
@@ -452,6 +486,7 @@ def _pizza_dough_rim(name: str, pts: Sequence[Tuple[float, float, float]], rads:
         for ba, bw, bd in ((-1.9, 0.36, 0.044), (-0.65, 0.34, 0.048), (+0.45, 0.38, 0.046), (+1.65, 0.35, 0.042), (+2.55, 0.32, 0.040)):
             da = np.arctan2(np.sin(ang - ba), np.cos(ang - ba))
             bite += bd * np.exp(-((da / bw) ** 2))
+        bite *= 1 + .23*np.sin(29*ang) + .12*np.sin(43*ang)
         p[:, 0] -= np.cos(ang) * bite * outer
         p[:, 2] -= np.sin(ang) * bite * outer
     rim.positions = p.astype(np.float32)
@@ -472,19 +507,26 @@ def _pizza_sauce_bed(name: str, rx: float, rz: float, cx: float, cz: float, *, j
     ps[:, 1] = np.maximum(ps[:, 1], 0.005)
     sauce.positions = ps.astype(np.float32)
     sauce.normals = recompute_smooth_normals(sauce.positions, sauce.indices)
-    # Rich crimson tomato base with subtle dark basil/oregano flecks & darker underside edge!
-    return tint_part(
-        sauce,
-        lambda pos, nrm: np.clip(
-            np.column_stack([
-                0.86 * (0.68 + 0.32 * np.clip(nrm[:, 1], 0.0, 1.0)) - 0.24 * (np.sin(pos[:, 0] * 120.0) * np.cos(pos[:, 2] * 110.0) > 0.84),
-                0.15 * (0.65 + 0.35 * np.clip(nrm[:, 1], 0.0, 1.0)) - 0.04 * (np.sin(pos[:, 0] * 120.0) * np.cos(pos[:, 2] * 110.0) > 0.84),
-                0.11 * (0.65 + 0.35 * np.clip(nrm[:, 1], 0.0, 1.0)),
-            ]),
-            0.05,
-            1.0,
-        ),
-    )
+    sauce.uvs = .5 + sauce.positions[:,(0,2)]*1.72
+    return sauce
+
+
+def _basil(name, x, y, z, angle):
+    verts, uv, faces = [], [], []
+    for i in range(10):
+        t = i/9
+        width = .001+.024*math.sin(math.pi*t)**.81
+        for j in range(5):
+            s = (j-2)*.5
+            verts.append((width*s, .009*abs(s)+.014*math.sin(4*t)+.013*t*t, .084*t))
+            uv.append((.5+.5*s,t))
+            if i and j:
+                a = 5*i+j
+                faces.extend([(a-6,a-1,a),(a-6,a,a-5)])
+    pos = np.asarray(verts,dtype=np.float32)
+    idx = np.asarray(faces,dtype=np.uint32).ravel()
+    return MeshPart(name, "item_pizza_basil", pos, recompute_smooth_normals(pos,idx), idx,
+                    uvs=np.asarray(uv,dtype=np.float32)).rotate_xyz(ry=angle).translate(x,y,z)
 
 
 def _build_squeezed_pizza(name: str, stage: int) -> SceneBuilder:
@@ -510,7 +552,7 @@ def _build_squeezed_pizza(name: str, stage: int) -> SceneBuilder:
         parts.append(_pizza_sauce_bed(f"{name}_sauce", 0.255, 0.248, +0.02, +0.02))
 
         # Melted golden-yellow cheese pool swirling into an iconic upper-left soft-serve squeeze peak!
-        cheese = ellipsoid(0.195, 0.054, 0.205, u_segs=28, v_segs=14, name=f"{name}_cheese", material="item_cheese").translate(-0.04, 0.062, +0.01)
+        cheese = ellipsoid(0.195, 0.054, 0.205, u_segs=28, v_segs=14, name=f"{name}_cheese", material="item_pizza_cheese").translate(-0.04, 0.062, +0.01)
         pc = cheese.positions.astype(np.float64)
         angc = np.arctan2(pc[:, 2], pc[:, 0])
         pc[:, 0] *= 1.0 + 0.16 * np.sin(angc * 3.0 - 0.5)
@@ -518,7 +560,7 @@ def _build_squeezed_pizza(name: str, stage: int) -> SceneBuilder:
         pc[:, 1] += 0.022 * np.exp(-(((pc[:, 0] + 0.12) ** 2 + (pc[:, 2] + 0.12) ** 2) / 0.020))
         cheese.positions = pc.astype(np.float32)
         cheese.normals = recompute_smooth_normals(cheese.positions, cheese.indices)
-        parts.append(gradient_y_tint(cheese, (0.90, 0.68, 0.14), (1.00, 0.96, 0.42), noise_amp=0.04))
+        parts.append(cheese)
 
         # Swirled upper-left soft-serve nozzle squeeze peak pointing upper-left (`390:fdpizz1`)
         peak = curved_tube(
@@ -528,7 +570,7 @@ def _build_squeezed_pizza(name: str, stage: int) -> SceneBuilder:
             radial_segs=16,
             cap_rings=3,
             name=f"{name}_peak",
-            material="item_cheese",
+            material="item_pizza_cheese",
         )
         parts.append(gradient_y_tint(peak, (0.90, 0.78, 0.38), (1.00, 0.96, 0.68)))
 
@@ -554,9 +596,9 @@ def _build_squeezed_pizza(name: str, stage: int) -> SceneBuilder:
         ]
         parts.append(_pizza_dough_rim(f"{name}_crust", crust_pts, [0.046, 0.052, 0.056, 0.052, 0.048, 0.044, 0.036], jagged=True))
         parts.append(_pizza_sauce_bed(f"{name}_sauce", 0.235, 0.225, +0.02, +0.02, jagged=True))
-        cheese = ellipsoid(0.180, 0.052, 0.190, u_segs=24, v_segs=12, name=f"{name}_cheese", material="item_cheese").translate(-0.04, 0.060, +0.01)
-        parts.append(gradient_y_tint(cheese, (0.90, 0.68, 0.14), (1.00, 0.96, 0.42), noise_amp=0.04))
-        peak = curved_tube([(-0.05, 0.084, -0.06), (-0.11, 0.106, -0.13), (-0.16, 0.112, -0.18)], [0.056, 0.034, 0.013], samples_per_seg=5, radial_segs=14, cap_rings=2, name=f"{name}_peak", material="item_cheese")
+        cheese = ellipsoid(0.180, 0.052, 0.190, u_segs=24, v_segs=12, name=f"{name}_cheese", material="item_pizza_cheese").translate(-0.04, 0.060, +0.01)
+        parts.append(cheese)
+        peak = curved_tube([(-0.05, 0.084, -0.06), (-0.11, 0.106, -0.13), (-0.16, 0.112, -0.18)], [0.056, 0.034, 0.013], samples_per_seg=5, radial_segs=14, cap_rings=2, name=f"{name}_peak", material="item_pizza_cheese")
         parts.append(gradient_y_tint(peak, (0.90, 0.78, 0.38), (1.00, 0.96, 0.68)))
         for k, (px, py, pz, rx, rz) in enumerate((
             (0.00, 0.108, -0.10, -10.0, -6.0),
@@ -565,47 +607,77 @@ def _build_squeezed_pizza(name: str, stage: int) -> SceneBuilder:
             (-0.09, 0.096, +0.13, 12.0, 10.0),
         )):
             parts.append(_pepperoni_disc(f"{name}_pep_{k}", px, py, pz, radius=0.055, tilt_rx=rx, tilt_rz=rz))
-        parts.append(_torn_scrap(f"{name}_crumb0", -0.27, -0.03, 0.046, 0.034, 0.018, seed=2.1, material="item_bun_crumb", rgb_lo=(0.76, 0.66, 0.46), rgb_hi=(0.96, 0.90, 0.72), rot_y=28.0))
-        parts.append(_torn_scrap(f"{name}_crumb1", +0.28, -0.12, 0.034, 0.024, 0.015, seed=3.4, material="item_bun_crumb", rgb_lo=(0.76, 0.66, 0.46), rgb_hi=(0.96, 0.90, 0.72), rot_y=-18.0))
+        parts.append(_torn_scrap(f"{name}_crumb0", -0.27, -0.03, 0.046, 0.034, 0.018, seed=2.1, material="item_pizza_crust", rgb_lo=(0.76, 0.66, 0.46), rgb_hi=(0.96, 0.90, 0.72), rot_y=28.0))
+        parts.append(_torn_scrap(f"{name}_crumb1", +0.28, -0.12, 0.034, 0.024, 0.015, seed=3.4, material="item_pizza_crust", rgb_lo=(0.76, 0.66, 0.46), rgb_hi=(0.96, 0.90, 0.72), rot_y=-18.0))
 
     elif stage == 3:
         # Half-eaten cheese & sauce wedge on left + flat irregular torn sauce/crust scraps on right (`392:fdpizz3`)
         parts.append(_pizza_sauce_bed(f"{name}_sauce", 0.172, 0.200, -0.05, +0.02, jagged=True))
-        cheese = ellipsoid(0.150, 0.050, 0.180, u_segs=24, v_segs=12, name=f"{name}_cheese", material="item_cheese").translate(-0.07, 0.058, +0.02)
+        cheese = ellipsoid(0.150, 0.050, 0.180, u_segs=24, v_segs=12, name=f"{name}_cheese", material="item_pizza_cheese").translate(-0.07, 0.058, +0.02)
         pc = cheese.positions.astype(np.float64)
         # Jagged chewed right edge on melted cheese wedge!
         right = pc[:, 0] > 0.04
         pc[right, 0] = 0.04 + 0.022 * np.sin(pc[right, 2] * 32.0 + 0.6)
         cheese.positions = pc.astype(np.float32)
         cheese.normals = recompute_smooth_normals(cheese.positions, cheese.indices)
-        parts.append(gradient_y_tint(cheese, (0.88, 0.64, 0.12), (1.00, 0.92, 0.34), noise_amp=0.05))
-        peak = curved_tube([(-0.06, 0.082, -0.06), (-0.11, 0.100, -0.12), (-0.16, 0.106, -0.17)], [0.050, 0.030, 0.013], samples_per_seg=4, radial_segs=14, cap_rings=2, name=f"{name}_peak", material="item_cheese")
+        parts.append(cheese)
+        peak = curved_tube([(-0.06, 0.082, -0.06), (-0.11, 0.100, -0.12), (-0.16, 0.106, -0.17)], [0.050, 0.030, 0.013], samples_per_seg=4, radial_segs=14, cap_rings=2, name=f"{name}_peak", material="item_pizza_cheese")
         parts.append(gradient_y_tint(peak, (0.90, 0.78, 0.38), (1.00, 0.95, 0.65)))
         for k, (px, py, pz) in enumerate(((-0.02, 0.102, -0.10), (+0.06, 0.088, -0.02), (-0.02, 0.098, +0.05), (-0.09, 0.088, +0.13))):
             parts.append(_pepperoni_disc(f"{name}_pep_{k}", px, py, pz, radius=0.050))
         for k, (cx, cz, rx, rz, mat, c_lo, c_hi, ry) in enumerate((
-            (+0.18, -0.11, 0.046, 0.032, "item_bun_crumb", (0.74, 0.64, 0.44), (0.94, 0.88, 0.70), 22.0),
+            (+0.18, -0.11, 0.046, 0.032, "item_pizza_crust", (0.74, 0.64, 0.44), (0.94, 0.88, 0.70), 22.0),
             (+0.22, +0.02, 0.052, 0.038, "item_pizza_sauce", (0.68, 0.12, 0.09), (0.90, 0.22, 0.14), -35.0),
             (+0.17, +0.14, 0.044, 0.030, "item_pizza_sauce", (0.68, 0.12, 0.09), (0.90, 0.22, 0.14), 48.0),
-            (+0.12, +0.23, 0.048, 0.032, "item_bun_crumb", (0.74, 0.64, 0.44), (0.94, 0.88, 0.70), -14.0),
-            (+0.01, +0.24, 0.038, 0.028, "item_cheese", (0.86, 0.64, 0.12), (0.99, 0.90, 0.32), 64.0),
+            (+0.12, +0.23, 0.048, 0.032, "item_pizza_crust", (0.74, 0.64, 0.44), (0.94, 0.88, 0.70), -14.0),
+            (+0.01, +0.24, 0.038, 0.028, "item_pizza_cheese", (0.86, 0.64, 0.12), (0.99, 0.90, 0.32), 64.0),
         )):
             parts.append(_torn_scrap(f"{name}_scrap_{k}", cx, cz, rx, rz, 0.017, seed=1.3 + k * 2.1, material=mat, rgb_lo=c_lo, rgb_hi=c_hi, rot_y=ry))
 
     else:
         # Stage 4: Upper-left warm golden cheese peak + bitten pepperoni remnant + soft torn sauce scraps (`393:fdpizz4`)
-        parts.append(_torn_scrap(f"{name}_rem", -0.05, -0.08, 0.135, 0.098, 0.036, seed=4.2, material="item_cheese", rgb_lo=(0.76, 0.54, 0.18), rgb_hi=(0.98, 0.88, 0.36), rot_y=-12.0))
-        peak = curved_tube([(-0.07, 0.050, -0.08), (-0.13, 0.076, -0.14), (-0.17, 0.088, -0.18)], [0.048, 0.030, 0.014], samples_per_seg=4, radial_segs=14, cap_rings=3, name=f"{name}_peak", material="item_cheese")
+        parts.append(_torn_scrap(f"{name}_rem", -0.05, -0.08, 0.135, 0.098, 0.036, seed=4.2, material="item_pizza_cheese", rgb_lo=(0.76, 0.54, 0.18), rgb_hi=(0.98, 0.88, 0.36), rot_y=-12.0))
+        peak = curved_tube([(-0.07, 0.050, -0.08), (-0.13, 0.076, -0.14), (-0.17, 0.088, -0.18)], [0.048, 0.030, 0.014], samples_per_seg=4, radial_segs=14, cap_rings=3, name=f"{name}_peak", material="item_pizza_cheese")
         parts.append(gradient_y_tint(peak, (0.82, 0.66, 0.26), (0.99, 0.92, 0.52)))
         parts.append(_pepperoni_disc(f"{name}_pep_0", +0.06, 0.056, -0.07, radius=0.058, bitten=True))
         for k, (cx, cz, rx, rz, mat, c_lo, c_hi, ry) in enumerate((
             (+0.18, -0.02, 0.044, 0.030, "item_pizza_sauce", (0.68, 0.12, 0.09), (0.90, 0.22, 0.14), 32.0),
             (-0.02, +0.16, 0.058, 0.046, "item_pizza_sauce", (0.66, 0.10, 0.08), (0.88, 0.20, 0.14), -24.0),
-            (+0.09, +0.10, 0.034, 0.024, "item_bun_crumb", (0.74, 0.64, 0.44), (0.94, 0.88, 0.70), 54.0),
+            (+0.09, +0.10, 0.034, 0.024, "item_pizza_crust", (0.74, 0.64, 0.44), (0.94, 0.88, 0.70), 54.0),
             (+0.11, +0.20, 0.032, 0.024, "item_pizza_sauce", (0.68, 0.12, 0.09), (0.90, 0.22, 0.14), -48.0),
         )):
             parts.append(_torn_scrap(f"{name}_scrap_{k}", cx, cz, rx, rz, 0.017, seed=5.5 + k * 1.9, material=mat, rgb_lo=c_lo, rgb_hi=c_hi, rot_y=ry))
 
+    if stage < 4:
+        cheese.uvs = .5 + cheese.positions[:,(0,2)]*2
+        for k,(x,y,z,angle) in enumerate([(-.105,.108,.028,-1.25),(.052,.104,.071,.28),
+                                           (.049,.105,-.089,2.56)][:4-stage]):
+            parts.append(_basil(f"basil_{k}",x,y,z,angle))
+        for k in range(9):
+            a = 2.4*k
+            x,z = -.046+.125*math.cos(a),.01+.14*math.sin(a)
+            if stage == 3 and x>0:
+                continue
+            r = .014+.006*(k%3)
+            dist = np.sum((cheese.positions[:,(0,2)]-[x,z])**2,axis=1)
+            y = cheese.positions[np.argmin(dist+(cheese.positions[:,1]<.06)),1]
+            parts.append(ellipsoid(r,.009,r*.83,u_segs=10,v_segs=6,name=f"blister_{k}",
+                                   material="item_pizza_cheese").translate(x,y-.004,z))
+        for k,a in enumerate((.29,1.36,2.04)):
+            if stage==3 and k==0:
+                continue
+            parts.append(ellipsoid(.023,.019,.057,u_segs=12,v_segs=8,name=f"ooze_{k}",material="item_pizza_cheese")
+                         .rotate_xyz(rx=.36,ry=a).translate(-.04+.184*math.sin(a),.064,.01+.185*math.cos(a)))
+    if stage > 1:
+        for k in range(10):
+            x = (-.26 if stage==2 else .174)+.049*math.cos(k*2.4)
+            z = -.19+.036*k+.015*math.sin(k*5)
+            r = .006+.003*(k%4)
+            mat = ("crust","cheese","crust","sauce")[k%4]
+            parts.append(_torn_scrap(f"fleck_{k}", x,z,r,r*.8,r*.6,seed=k+.2,
+                                     material="item_pizza_"+mat,rgb_lo=(.74,.54,.33),
+                                     rgb_hi=(1,.93,.83),rot_y=k*37))
+    _apply_pizza_atlas_uvs(parts)
     sc.add("pizza", parts)
     return _finalize_item(sc, target_span=0.76 if stage <= 2 else (0.68 if stage == 3 else 0.56))
 

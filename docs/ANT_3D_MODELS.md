@@ -2,6 +2,26 @@
 
 Procedural stylized 3D models (`glTF 2.0` `.glb`) for all six ant classes, 221 map items, and 239-tile PBR terrain of Ants 3D, compiled into deterministic `ANTS3DPK` v1 binary game packs loaded directly by the native and WebAssembly game engine.
 
+## TREASURE.LVL hero items (#216, Phase 1)
+
+The pizza tube, potted meat label, pizza surfaces (`pizza_hero` 2x2 atlas:
+crust, cheese, sauce, pepperoni), and minced meat + clover leaflets
+(`hero_organic` 2-panel atlas) pack into four dedicated 256 px hero PBR
+families so WebGL2 GPU texture-array VRAM stays safely under the 256 MiB
+ceiling. Foliage, leaf veins, soil, stone, brushed metal, and six petal
+patterns also use 256 px maps. These item materials leave the 26 ant slots
+unchanged.
+
+The tin has stamped seams, a folded lid and a riveted pull ring. A spoon hollow,
+loose mince and floor crumbs distinguish the depletion stages. The meadow adds
+straw tips, folded clover leaves, dew, disc florets, toothed cosmos and spotted
+lilies. The disguise keeps its animated bow on 420 and still pose on 421.
+Each hill has clustered spoil and team props outside the working hatch.
+
+Run `python -m unittest tests.scripts.test_hero_map_items` for the texture,
+GLB, rig and clearance checks. The map collision and two-build pack checks
+remain in `test_ant_models.All1998ClipsAndViewerTests`.
+
 ## Selection tracking (#215)
 
 Ant brackets and health bars follow the current walk, flight and terrain pose. Hill brackets use a fixed ground point. Both use the gameplay projection and actual viewport. Keep HUD translations fractional through GL batching to avoid logical-pixel jumps during pans. Classic sprites retain integer placement.

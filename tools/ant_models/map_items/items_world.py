@@ -223,6 +223,33 @@ def build_greenhill() -> SceneBuilder:
             material="item_twig_bark",
         )
         sc.add("anthill", twig)
+        x, y, z = pts[1 + idx % 2]
+        knot = ellipsoid(rad, 0.73*rad, rad, u_segs=9, v_segs=6,
+                         name=f"gh_node_{idx}", material="item_twig_bark")
+        sc.add("anthill", knot.translate(x, y+rad, z))
+
+    # A fallen oak acorn leans into the bank between two mossy stones.
+    nut = lathe([(0, -0.052), (0.006, -0.048), (0.011, -0.039), (0.025, -0.029),
+                 (0.032, -0.010), (0.033, 0.014), (0.028, 0.026), (0, 0.026)],
+                radial_segs=22, axis="y", cap_top=False, cap_bottom=False,
+                name="gh_acorn_nut", material="item_dewdrop")
+    nut = tint_part(nut, lambda p, n: np.array([0.53, 0.19, 0.045]) * (0.83 - 4*p[:, 1:2]))
+    cup = lathe([(0, 0.011), (0.035, 0.011), (0.038, 0.014), (0.036, 0.021),
+                 (0.029, 0.032), (0.017, 0.039), (0, 0.041)],
+                radial_segs=22, axis="y", cap_top=False, cap_bottom=False,
+                name="gh_acorn_cup", material="item_twig_bark")
+    stalk = curved_tube([(0, 0.036, 0), (0.003, 0.047, 0), (0.010, 0.053, 0)],
+                        [0.006, 0.005, 0.003], samples_per_seg=3, radial_segs=7,
+                        name="gh_acorn_stalk", material="item_wood_stick")
+    for part in (nut, cup, stalk):
+        sc.add("anthill", part.rotate_xyz(rx=-0.65, rz=0.78).translate(-0.308, surf_y(-0.308, 0.262)+0.028, 0.262))
+    for k, (x, z, r) in enumerate(((-0.370, 0.239, 0.036), (-0.269, 0.314, 0.030))):
+        rock = superellipsoid(r, 0.66*r, 1.16*r, e1=0.77, e2=0.86, u_segs=12, v_segs=8,
+                              name=f"gh_moss_{k}", material="item_stone_granite")
+        def _moss(p, n):
+            patch = np.clip(n[:, 1] + 0.31*np.sin(120*p[:, 0] + 73*p[:, 2]), 0, 1)
+            return 0.79 - patch[:, None] * np.array([0.38, 0.19, 0.60])
+        sc.add("anthill", tint_part(rock, _moss).translate(x, surf_y(x, z)+0.012, z))
 
     # 3. Curling green vine tendrils & meadow grass blades hugging the twig weave (keeping crater, thief cap & south edge clean!)
     for k in range(26):
@@ -242,9 +269,9 @@ def build_greenhill() -> SceneBuilder:
                 base_y=by,
                 height=0.088 + 0.062 * (k % 4) / 3.0,
                 width=0.030 + 0.007 * (k % 2),
-                yaw=ang + 0.45 * math.sin(k * 2.1),
-                lean=0.058 + 0.025 * (k % 3),
-                droop=0.068 + 0.025 * (k % 2),
+                yaw=math.pi/2 - ang + 0.45 * math.sin(k * 2.1),
+                lean=0.034 + 0.013 * (k % 3),
+                droop=0.032 + 0.012 * (k % 2),
                 twist=0.52 * math.cos(k),
                 segs=7,
             ),
@@ -257,7 +284,7 @@ def build_greenhill() -> SceneBuilder:
             _curved_grass_blade(
                 f"hill_back_sprig_{idx}",
                 base_xz=(bx, bz),
-                base_y=max(0.0, surf_y(bx, bz) - 0.004),
+                base_y=max(0.0022, surf_y(bx, bz) - 0.004),
                 height=0.170 + 0.028 * idx,
                 width=0.035,
                 yaw=yo,
