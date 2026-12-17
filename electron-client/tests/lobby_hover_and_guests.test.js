@@ -1043,6 +1043,7 @@ test('Sidebar reconciliation, priv/solo fidelity, and Hub full/starting/reserved
       extractFunctionSource(APP_SRC, 'renderSidebarPlayers'),
       extractFunctionSource(APP_SRC, 'isListedLobbyJoinableSafe'),
       extractFunctionSource(APP_SRC, 'describeListedLobbyStatusSafe'),
+      extractFunctionSource(APP_SRC, 'buildFowBadge'),
       extractFunctionSource(APP_SRC, 'buildOpenRoomCard'),
       extractFunctionSource(APP_SRC, 'buildOpenRoomCardSig'),
       'this.out = { applyWhoRowsMessage, resolvePlayerPresence, renderSidebarPlayers, buildOpenRoomCard, buildOpenRoomCardSig };',

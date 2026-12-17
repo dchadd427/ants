@@ -2929,6 +2929,15 @@
     return { isPrivate, isStarting, isReserved, isFull, freeSeats, filled, size, joinable, badgeText, badgeCls, footerNote, actionLabel };
   }
 
+  function buildFowBadge(enabled) {
+    const badge = el('span', enabled ? 'badge fow-on' : 'badge fow-off', enabled ? 'FOW ON' : 'FOW OFF');
+    const label = enabled ? 'Fog of War: On' : 'Fog of War: Off';
+    badge.setAttribute('role', 'img');
+    badge.setAttribute('title', label);
+    badge.setAttribute('aria-label', label);
+    return badge;
+  }
+
   function buildOpenRoomCard(room, myRoomCodeLower) {
     const status = describeListedLobbyStatusSafe(room);
     const isPrivate = status.isPrivate;
@@ -2969,7 +2978,6 @@
     const subParts = [];
     if (customTitle) subParts.push(formatMapLabel(room.map));
     subParts.push(modeLabel);
-    if (room.fog) subParts.push('Fog of War');
     headText.appendChild(el('div', 'card-meta', subParts.join(' \u00b7 ')));
     header.appendChild(headText);
 
@@ -3005,6 +3013,7 @@
     card.appendChild(buildLobbyRosterGrid(rosterEntries, size));
 
     const footer = el('div', 'card-footer');
+    footer.appendChild(buildFowBadge(room.fog));
     footer.appendChild(el('span', 'card-foot-note', status.footerNote));
 
     if (isYourRoom) {
@@ -3455,6 +3464,7 @@
     }
 
     const footer = el('div', 'card-footer');
+    if (typeof match.fog === 'boolean') footer.appendChild(buildFowBadge(match.fog));
     if (is187) {
       const totalCount = players.length || match.scores?.length || 2;
       const activeCount = totalCount - players.filter((_, i) => inactive(i)).length;
@@ -3572,6 +3582,7 @@
       title,
       match.map || '',
       match.mode || '',
+      typeof match.fog === 'boolean' ? (match.fog ? 1 : 0) : -1,
       formatMatchClock(secs),
       match.paused === true ? 1 : 0,
       stats,
