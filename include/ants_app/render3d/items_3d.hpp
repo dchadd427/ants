@@ -92,10 +92,10 @@ public:
     uint64_t dynamic_shadow_pose_hash() const noexcept { return dynamic_shadow_pose_hash_; }
     size_t dynamic_shadow_instance_count() const noexcept { return dynamic_shadow_instances_; }
 
-    /// Returns true when a collected item group casts a continuously animated shadow (e.g. spinning
-    /// power-up) and therefore belongs in the per-frame dynamic shadow pass.
-    static constexpr bool item_uses_dynamic_shadow(bool is_powerup, bool skip_shadow) noexcept {
-        return is_powerup && !skip_shadow;
+    /// Only sparse animated props join the dynamic pass. Dense flower canopies stay cached.
+    static constexpr bool item_uses_dynamic_shadow(bool is_powerup, bool skip_shadow,
+                                                   bool is_anthill = false) noexcept {
+        return (is_powerup || is_anthill) && !skip_shadow;
     }
 
     /// Mixes one dynamic-shadow item instance into an FNV-1a pose hash so shadow caches stay
@@ -131,6 +131,7 @@ private:
     std::vector<uint8_t> skip_shadow_;
     std::vector<uint8_t> is_grass_;
     std::vector<uint8_t> is_powerup_;
+    std::vector<uint8_t> is_anthill_;
     std::vector<uint8_t> is_canopy_;
     std::unordered_map<int32_t, std::vector<InstanceData3D>> buckets_;
     std::vector<int32_t> active_item_order_;

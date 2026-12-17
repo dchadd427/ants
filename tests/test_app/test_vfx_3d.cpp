@@ -248,6 +248,33 @@ void build_synthetic_extended_world(uint32_t width, uint32_t height, uint32_t an
 void run_cpu_tests() {
     using namespace ants::app::render3d;
 
+    TEST_CASE("Animated anthills invalidate shadows on fractional flag poses and reuse paused poses") {
+        ASSERT_TRUE(ItemsRenderer3D::item_uses_dynamic_shadow(false, false, true));
+        ASSERT_FALSE(ItemsRenderer3D::item_uses_dynamic_shadow(false, true, true));
+        ASSERT_TRUE(ItemsRenderer3D::item_uses_dynamic_shadow(true, false, false));
+        ASSERT_FALSE(ItemsRenderer3D::item_uses_dynamic_shadow(false, false, false));
+
+        constexpr uint64_t seed = UINT64_C(14695981039346656037);
+        InstanceData3D hill{};
+        uint64_t previous = ItemsRenderer3D::mix_dynamic_shadow_instance(seed, 0, hill);
+        for (int frame = 1; frame < 60; ++frame) {
+            hill.pose_row = static_cast<float>(frame) * 24.0f / 60.0f;
+            const uint64_t current = ItemsRenderer3D::mix_dynamic_shadow_instance(seed, 0, hill);
+            ASSERT_NE(current, previous);
+            ASSERT_EQ(ItemsRenderer3D::mix_dynamic_shadow_instance(seed, 0, hill), current);
+            previous = current;
+        }
+    } TEST_END();
+
+    TEST_CASE("Split shadow grids snap to the coarser map only when both maps are active") {
+        ASSERT_EQ(Renderer3D::shadow_snap_resolution_for(2048, 1024, true), 1024);
+        ASSERT_EQ(Renderer3D::shadow_snap_resolution_for(1024, 1024, true), 1024);
+        ASSERT_EQ(Renderer3D::shadow_snap_resolution_for(1024, 2048, true), 1024);
+        ASSERT_EQ(Renderer3D::shadow_snap_resolution_for(2048, 0, true), 2048);
+        ASSERT_EQ(Renderer3D::shadow_snap_resolution_for(2048, 1024, false), 2048);
+        ASSERT_EQ(Renderer3D::shadow_snap_resolution_for(4096, 1024, false), 4096);
+    } TEST_END();
+
     TEST_CASE("getpow 50% class morph swap, FD_* 0.78 s clamp, and effect classification") {
         using ants::sim::AntType;
         ASSERT_EQ(resolve_getpow_render_class(AntType::Worker, AntType::Bomber, 0u), AntType::Worker);
@@ -1408,13 +1435,18 @@ void run_cpu_tests() {
         ASSERT_TRUE(webgl_pbr.find("#define ANTS_WEBGL 1") != std::string::npos);
         ASSERT_TRUE(webgl_pbr.find("bool doProcNoise = false;") != std::string::npos);
         ASSERT_TRUE(webgl_pbr.find("#define PBR_MP mediump") != std::string::npos);
-        // Phase 2 WebGL2 Castano PCF (max 9 taps) + dynamic ant shadow split (Desktop 330 Core untouched)
-        ASSERT_TRUE(webgl_land.find("uniform sampler2DShadow u_shadowDynMap;") != std::string::npos);
-        ASSERT_TRUE(webgl_land.find("staticSh = vis * (1.0 / 144.0);") != std::string::npos);
-        ASSERT_TRUE(webgl_land.find("return min(staticSh, dynSh);") != std::string::npos);
-        ASSERT_TRUE(webgl_pbr.find("uniform sampler2DShadow u_shadowDynMap;") != std::string::npos);
-        ASSERT_TRUE(webgl_pbr.find("staticSh = vis * (1.0 / 144.0);") != std::string::npos);
-        ASSERT_TRUE(webgl_pbr.find("return min(staticSh, dynSh);") != std::string::npos);
+        for (const auto* shader : {&webgl_land, &webgl_pbr}) {
+            ASSERT_TRUE(shader->find("precision highp sampler2DShadow;") != std::string::npos);
+            ASSERT_TRUE(shader->find("uniform sampler2DShadow u_shadowDynMap;") != std::string::npos);
+            ASSERT_TRUE(shader->find("uw0 * vw0 * texture(depthMap,") != std::string::npos);
+            ASSERT_TRUE(shader->find("return vis * (1.0 / 16.0);") != std::string::npos);
+            ASSERT_TRUE(shader->find("return vis * (1.0 / 144.0);") != std::string::npos);
+            ASSERT_TRUE(shader->find("shadowPcf3(u_shadowMap, proj.xy, z, u_shadowTexel)") != std::string::npos);
+            ASSERT_TRUE(shader->find("shadowPcf5(u_shadowMap, proj.xy, z, u_shadowTexel)") != std::string::npos);
+            ASSERT_TRUE(shader->find("shadowPcf3(u_shadowDynMap, proj.xy, zDyn, u_shadowDynTexel)") != std::string::npos);
+            ASSERT_TRUE(shader->find("vec2( 0.65,  0.25) * ds") == std::string::npos);
+            ASSERT_TRUE(shader->find("return min(staticSh, dynSh);") != std::string::npos);
+        }
         // Phase 2 WebGL2 Early-Z depth prepass shader preprocessing (Desktop 330 Core leaves ANTS_WEBGL undefined)
         const std::string desktop_sh_vs = preprocess_glsl(Renderer3D::shadow_vs_source(), ShaderStage::Vertex, false);
         const std::string webgl_sh_vs = preprocess_glsl(Renderer3D::shadow_vs_source(), ShaderStage::Vertex, true);
@@ -1748,6 +1780,58 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
         render_snap(fog_enemy, "", px_fog_enemy, st_fog_enemy);
         ASSERT_EQ(st_fog_enemy.ant_instances, 0u);
         ASSERT_EQ(count_diff_pixels(px_fog_enemy, px_fog_empty, out_w, out_h, 1), 0u);
+    } TEST_END();
+
+    TEST_CASE("A lone waving anthill refreshes desktop shadows every frame and caches an unchanged clock") {
+        ants::assets::LevelData level;
+        ASSERT_TRUE(level.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/MEDIUM.LVL"));
+        level = level.for_roster(1u);
+        ants::sim::SimulationEngine sim;
+        sim.init(level, 42u);
+        auto& grid = sim.grid_mut();
+        for (uint32_t y = 0u; y < grid.height(); ++y) {
+            for (uint32_t x = 0u; x < grid.width(); ++x) {
+                if (grid.get_cell(x, y).is_powerup) {
+                    grid.clear_powerup(static_cast<int32_t>(x), static_cast<int32_t>(y));
+                }
+            }
+        }
+        sim.mark_world_state_dirty();
+        const auto* hill = grid.find_anthill(0u);
+        ASSERT_TRUE(hill != nullptr);
+        if (hill == nullptr) return;
+        auto snap = sim.get_world_state();
+        snap.ants.clear();
+        snap.fog_of_war_enabled = false;
+        snap.match_time_remaining_ms = 600000u;
+        renderer.set_level(level);
+        renderer.camera().set_zoom(2.0f, layout.view().w / 2, layout.view().h / 2, level.width, level.height);
+        renderer.camera().center_on(static_cast<int32_t>(hill->x + 2u) * 32,
+                                    static_cast<int32_t>(hill->y + 2u) * 32, level.width, level.height);
+
+        auto render_hill = [&](uint32_t clock_ms) {
+            renderer.pin_animation_clock(clock_ms);
+            renderer.begin_frame();
+            renderer.render_world(snap, grid, -1, {}, false, false, -1, -1, -1, 0.0f);
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            ASSERT_EQ(renderer.renderer_3d()->last_dynamic_shadow_item_count(), 1u);
+        };
+        render_hill(800u);
+        ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+        uint64_t previous = renderer.renderer_3d()->last_dynamic_shadow_item_hash();
+        for (uint32_t step = 1u; step <= 4u; ++step) {
+            const uint32_t clock_ms = 800u + step * 16u;
+            render_hill(clock_ms);
+            ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+            const uint64_t current = renderer.renderer_3d()->last_dynamic_shadow_item_hash();
+            ASSERT_NE(current, previous);
+            previous = current;
+
+            render_hill(clock_ms);
+            ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+            ASSERT_EQ(renderer.renderer_3d()->last_dynamic_shadow_item_hash(), current);
+        }
     } TEST_END();
 
     // ------------------------------------------------------------------------
