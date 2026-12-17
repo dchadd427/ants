@@ -1291,7 +1291,7 @@ void emit_swimmer_bridge_work(const SceneAnt& ant,
     }
 }
 
-void emit_fire_preignition(const SceneAnt& ant,
+void emit_fire_preignition(const SceneAnt& ant, float wx, float wz, uint8_t dir,
                            float fx, float fz,
                            float time_sec,
                            int32_t target_col, int32_t target_row,
@@ -1302,18 +1302,42 @@ void emit_fire_preignition(const SceneAnt& ant,
 
     const uint32_t base_seed = static_cast<uint32_t>(target_col * 79 + target_row * 137) ^ (ant.id * 19u);
 
-    // 1. Focused golden sunbeam hotspot on the target tile (tightening & brightening as glass focuses)
-    const float beam_in = smooth01((u - 0.22f) / 0.16f);
-    const float beam_out = 1.0f - smooth01((u - 0.72f) / 0.22f);
-    const float beam_a = beam_in * beam_out;
-    if (beam_a > 0.02f) {
-        const float focus = smooth01((u - 0.22f) / 0.48f);
-        out.additive_discs.push_back(VfxGroundDisc3D{
-            fx, 0.024f, fz, lerpf(0.46f, 0.22f, focus),
+    // StartFire holds the lens fixed from 0.42 s until recoil. Reuse the storm
+    // instance stream, but only weather strikes contribute to the storm counter.
+    if (u >= 0.24f && u <= 0.78f) {
+        constexpr float scale = UnitsRenderer3D::kAntScale * 0.960f;
+        const float norm = (dir & 1u) != 0u ? 0.70710678f : 1.0f;
+        const float sn = static_cast<float>(kFacingDx[dir]) * norm;
+        const float cs = static_cast<float>(kFacingDz[dir]) * norm;
+        const float lx = wx + scale * (0.012f * cs + 0.648f * sn);
+        const float ly = scale * 0.414093f;
+        const float lz = wz + UnitsRenderer3D::kGroundAnchorZOffset + scale * (0.648f * cs - 0.012f * sn);
+        const float focus = smooth01((u - 0.24f) / 0.48f);
+        const float fade = smooth01((u - 0.24f) / 0.08f) * smooth01((0.78f - u) / 0.06f);
+        const float glint = fade * (0.66f + 0.26f * focus + 0.08f * std::sin(time_sec * 12.0f));
+
+        out.lightning_beams.push_back({
+            lx - 1.6f * cs, ly + 2.4f, lz + 1.6f * sn, 0.34f, lx, ly, lz, 0.21f,
+            1.0f, 0.85f, 0.46f, fade * 0.27f, 2.0f, fx, fz, 0.0f});
+        const auto layer = [&](float rim, float tip, float green, float blue, float alpha, float sharp) {
+            out.lightning_beams.push_back({
+                lx, ly, lz, rim, fx, 0.028f, fz, tip,
+                1.0f, green, blue, fade * alpha, sharp, fx, fz, 0.0f});
+        };
+        layer(0.230f, 0.060f, 0.63f, 0.12f, 0.32f, 2.0f);
+        layer(0.135f, 0.028f, 0.87f, 0.43f, 0.52f, 4.8f);
+        layer(0.048f, 0.014f, 0.98f, 0.83f, 0.54f + 0.46f * focus, 10.5f);
+
+        out.additive_billboards.push_back({
+            lx, ly, lz, 0.18f + 0.15f * glint, u, 1.0f, time_sec * 0.65f, hash01(base_seed),
+            1.0f, 0.91f, 0.58f, glint, 2.0f, 6.0f, 0.86f, 0.0f});
+        out.additive_billboards.push_back({
+            fx, 0.04f, fz, 0.105f, u, 1.0f, 0.0f, 0.0f,
+            1.0f, 0.99f, 0.86f, fade, 2.0f, 4.0f, 0.6f, 0.0f});
+        out.additive_discs.push_back({
+            fx, 0.024f, fz, lerpf(0.36f, 0.13f, focus),
             u, time_sec * 3.2f, 0.18f, hash01(base_seed + 3u),
-            1.00f, lerpf(0.92f, 0.72f, focus), lerpf(0.42f, 0.14f, focus), beam_a * 0.92f,
-            5.0f, 0.0f, 0.0f, 0.0f
-        });
+            1.0f, 0.91f, 0.52f + 0.32f * focus, fade, 5.0f, 0.0f, 0.0f, 0.0f});
     }
 
     // 2. Warm golden-amber heat shimmer directly on the terrain (zero black scorch base under flames)
@@ -1323,7 +1347,7 @@ void emit_fire_preignition(const SceneAnt& ant,
             fx, 0.018f, fz, lerpf(0.14f, 0.44f, su),
             su, hash01(base_seed + 7u) * kTwoPi, 0.22f, hash01(base_seed + 11u),
             1.00f, 0.62f, 0.16f, su * 0.44f,
-            5.0f, 0.0f, 0.0f, 0.0f
+            5.0f, 1.0f, 0.0f, 0.0f
         });
     }
 
@@ -1331,9 +1355,9 @@ void emit_fire_preignition(const SceneAnt& ant,
     if (u >= 0.34f) {
         const float sm = clamp01((u - 0.34f) / 0.66f);
         for (int i = 0; i < 4; ++i) {
-            const float cyc = std::fmod(sm * 1.65f + static_cast<float>(i) * 0.25f, 1.0f);
-            const float ang = static_cast<float>(i) * 1.57f + time_sec * 1.8f;
-            const float rad = lerpf(0.04f, 0.20f, cyc);
+            const float cyc = std::fmod(sm * 2.25f + static_cast<float>(i) * 0.25f, 1.0f);
+            const float ang = static_cast<float>(i) * 1.57f + time_sec * 2.6f + cyc * 2.0f;
+            const float rad = lerpf(0.0f, 0.16f, cyc);
             const float py = 0.08f + cyc * (0.48f + sm * 0.42f);
             const float env = smooth01(cyc / 0.18f) * (1.0f - smooth01((cyc - 0.40f) / 0.60f));
             out.alpha_billboards.push_back(VfxBillboard3D{
@@ -1345,10 +1369,10 @@ void emit_fire_preignition(const SceneAnt& ant,
             });
         }
         for (int i = 0; i < 5; ++i) {
-            const float cyc = std::fmod(sm * 2.4f + static_cast<float>(i) * 0.21f, 1.0f);
+            const float cyc = std::fmod(sm * 3.8f + static_cast<float>(i) * 0.21f, 1.0f);
             const float ang = static_cast<float>(i) * 1.256f + hash01(base_seed + 53u + static_cast<uint32_t>(i)) * 0.5f;
-            const float rad = 0.05f + cyc * 0.24f;
-            const float py = 0.06f + cyc * (0.42f + 0.30f * sm) - 0.16f * cyc * cyc;
+            const float rad = cyc * 0.26f;
+            const float py = 0.04f + cyc * (0.68f + 0.28f * sm) - 0.64f * cyc * cyc;
             const float env = smooth01(cyc / 0.12f) * (1.0f - cyc);
             out.additive_billboards.push_back(VfxBillboard3D{
                 fx + std::cos(ang) * rad, std::max(0.04f, py), fz + std::sin(ang) * rad,
@@ -1361,8 +1385,8 @@ void emit_fire_preignition(const SceneAnt& ant,
     }
 
     // 4. Golden ignition flash star right as the focused sunbeam ignites the tinder
-    if (u >= 0.56f && u <= 0.92f) {
-        const float fu = (u - 0.56f) / 0.36f;
+    if (u >= 0.68f && u <= 0.90f) {
+        const float fu = (u - 0.68f) / 0.22f;
         const float env = std::sin(fu * kPi);
         out.additive_billboards.push_back(VfxBillboard3D{
             fx, 0.20f + fu * 0.18f, fz, lerpf(0.18f, 0.54f, env),
@@ -1689,7 +1713,7 @@ void collect_vfx_frame(const SceneList& scene,
             const float fx = static_cast<float>(tc) + 0.4844f;
             const float fz = static_cast<float>(tr) + 0.8019f;
             if (in_view(fx, fz) && tile_visible(world_fog_guard, fx, fz)) {
-                emit_fire_preignition(ant, fx, fz, time_sec, tc, tr, out);
+                emit_fire_preignition(ant, wx, wz, dir, fx, fz, time_sec, tc, tr, out);
                 ++out.counts.fire_preignitions;
             }
         } else if (ant.state == ants::sim::UnitState::DefusingBomb) {

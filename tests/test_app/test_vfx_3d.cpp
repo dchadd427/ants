@@ -415,6 +415,91 @@ void run_cpu_tests() {
         ASSERT_TRUE(vfx.overlay_discs.empty());
     } TEST_END();
 
+    TEST_CASE("PlacingFire focuses through the held lens in all eight directions and respects target fog") {
+        ants::app::SceneList scene{};
+        scene.map_width = scene.map_height = 32u;
+        auto& ant = scene.ants.emplace_back();
+        ant.type = ants::sim::AntType::Fire;
+        ant.state = ants::sim::UnitState::PlacingFire;
+        ant.tile_x = 15;
+        ant.tile_y = 12;
+        ant.draw_x = 15 * 32 + 16;
+        ant.draw_y = 12 * 32 + 16;
+        ants::sim::WorldState fog{};
+        fog.width = fog.height = 32u;
+        fog.fog_of_war_enabled = true;
+        fog.fog_tactical = true;
+        VfxFrameData frame{};
+        const auto collect = [&] {
+            collect_vfx_frame(scene, &fog, 0.0f, 32.0f, 0.0f, 32.0f, 1.5f, nullptr, nullptr, frame, false);
+        };
+        for (uint8_t dir = 0u; dir < 8u; ++dir) {
+            ant.facing = dir;
+            const float yaw = (4.0f - static_cast<float>(dir)) * 0.785398163f;
+            const float sn = std::sin(yaw);
+            const float cs = std::cos(yaw);
+            const float fx = 15.4844f + std::round(sn);
+            const float fz = 12.8019f + std::round(cs);
+            fog.fog_visibility.assign(32u * 32u, static_cast<uint8_t>(ants::sim::TileVisibility::Visible));
+            for (const uint32_t elapsed : {400u, 1380u}) {
+                ant.clip_elapsed_ms = elapsed;
+                collect();
+                ASSERT_TRUE(frame.lightning_beams.empty());
+            }
+            ant.clip_elapsed_ms = 920u;
+            collect();
+            ASSERT_EQ(frame.lightning_beams.size(), 4u);
+            ASSERT_EQ(frame.counts.lightning_beams, 0u);
+            const auto& incoming = frame.lightning_beams.front();
+            ASSERT_GT(incoming.y0, incoming.y1);
+            ASSERT_NEAR(incoming.x1, 15.5f + 1.344f * (0.012f * cs + 0.648f * sn), 1e-5f);
+            ASSERT_NEAR(incoming.y1, 1.344f * 0.414093f, 1e-5f);
+            ASSERT_NEAR(incoming.z1, 12.66f + 1.344f * (0.648f * cs - 0.012f * sn), 1e-5f);
+            for (const auto& beam : frame.lightning_beams) {
+                ASSERT_NEAR(beam.strike_x, fx, 1e-5f);
+                ASSERT_NEAR(beam.strike_z, fz, 1e-5f);
+                ASSERT_EQ(beam.fog_exempt, 0.0f);
+                ASSERT_GT(beam.a, 0.0f);
+                if (&beam == &incoming) continue;
+                ASSERT_GT(beam.w0, beam.w1);
+                ASSERT_GT(beam.y0, 0.35f);
+                ASSERT_EQ(beam.x0, incoming.x1);
+                ASSERT_EQ(beam.y0, incoming.y1);
+                ASSERT_EQ(beam.z0, incoming.z1);
+                ASSERT_NEAR(beam.x1, fx, 1e-5f);
+                ASSERT_NEAR(beam.y1, 0.028f, 1e-5f);
+                ASSERT_NEAR(beam.z1, fz, 1e-5f);
+            }
+            bool glint = false, core = false, spark = false;
+            for (const auto& bb : frame.additive_billboards) {
+                ASSERT_EQ(bb.fog_exempt, 0.0f);
+                if (bb.kind == 3.0f && bb.a > 0.0f) spark = true;
+                if (bb.kind != 2.0f || bb.a <= 0.0f) continue;
+                if (bb.x == incoming.x1 && bb.y == incoming.y1 && bb.z == incoming.z1) glint = true;
+                if (std::abs(bb.x - fx) < 1e-5f && bb.y == 0.04f && std::abs(bb.z - fz) < 1e-5f) core = true;
+            }
+            ASSERT_TRUE(glint && core && spark);
+            ASSERT_EQ(frame.additive_discs.size(), 2u);
+            ASSERT_EQ(frame.fire_emitters.size(), 1u);
+            ASSERT_NEAR(frame.fire_emitters.front().cx, fx, 1e-5f);
+            ASSERT_NEAR(frame.fire_emitters.front().cz, fz, 1e-5f);
+            ASSERT_FALSE(frame.glows.empty());
+            ASSERT_FALSE(frame.alpha_billboards.empty());
+
+            // Keep the caster visible and hide only the adjacent target.
+            fog.fog_visibility[static_cast<size_t>(fz) * 32u + static_cast<size_t>(fx)] =
+                static_cast<uint8_t>(ants::sim::TileVisibility::Shroud);
+            collect();
+            ASSERT_EQ(frame.counts.fire_preignitions, 0u);
+            ASSERT_TRUE(frame.lightning_beams.empty());
+            ASSERT_TRUE(frame.alpha_billboards.empty());
+            ASSERT_TRUE(frame.additive_billboards.empty());
+            ASSERT_TRUE(frame.additive_discs.empty());
+            ASSERT_TRUE(frame.fire_emitters.empty());
+            ASSERT_TRUE(frame.glows.empty());
+        }
+    } TEST_END();
+
     TEST_CASE("Class-themed power-up morph aura, shockwave, celebratory burst, quality scaling, and FoW gating") {
         auto run_morph = [](ants::sim::AntType cls, uint32_t elapsed_ms, int32_t quality,
                             const ants::sim::WorldState* fog_world = nullptr) {
