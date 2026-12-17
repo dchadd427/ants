@@ -478,11 +478,11 @@ class TheOperatorsFileRuns(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("nginx"), "nginx is not installed: the shipped list was NOT run in front of the chat hub (tests/scripts/test_nginx_trusted_proxies.py)")
 class TheHubRuns(unittest.TestCase):
-    """The real hub (eight sockets for each address) behind the real docker/nginx.conf: the address that it counts by is the one that nginx settled on."""
+    """The real hub (configured with eight sockets per address to stay within nginx's burst=10 handshake rate limit) behind the real docker/nginx.conf: the address that it counts by is the one that nginx settled on."""
 
     def sockets(self, trusted, visitors):
         """The status of one chat socket for each of the visitors (an X-Forwarded-For each) through a proxy at 127.0.0.1; the sockets stay open until the end of the test."""
-        hub = hub_rig.Rig()
+        hub = hub_rig.Rig(sockets_per_address=8)
         hub.__enter__()
         self.addCleanup(hub.__exit__, None, None, None)
         rig = sub.Rig(trusted=trusted, hub_port=hub.port)
