@@ -172,7 +172,7 @@
   {
    "id": "number_9_is_not_played",
    "file": "include/ants_replay/replay.hpp",
-   "old": "(rules == kSimRules || rules == kSimRulesBeforeFowRaidHidesFire || rules == kSimRulesBeforeCantGoHolding || rules == kSimRulesBeforeClearAbsentHillSolid || rules == kSimRulesBeforeOrphanBlock4All || rules == kSimRulesBeforeFileBombsNeutral || rules == kSimRulesBeforeOrphanWater || rules == kSimRulesBeforeCantGo || rules == kSimRulesBeforeEmptyRecord || rules == kSimRulesBeforeFireWall || rules == kSimRulesBeforeLastSide)",
+   "old": "(rules == kSimRules || rules == kSimRulesBeforeAttackIgnoresMateClaims || rules == kSimRulesBeforeFowRaidHidesFire || rules == kSimRulesBeforeCantGoHolding || rules == kSimRulesBeforeClearAbsentHillSolid || rules == kSimRulesBeforeOrphanBlock4All || rules == kSimRulesBeforeFileBombsNeutral || rules == kSimRulesBeforeOrphanWater || rules == kSimRulesBeforeCantGo || rules == kSimRulesBeforeEmptyRecord || rules == kSimRulesBeforeFireWall || rules == kSimRulesBeforeLastSide)",
    "new": "(rules == kSimRules || rules == kSimRulesBeforeFileBombsNeutral || rules == kSimRulesBeforeOrphanWater || rules == kSimRulesBeforeCantGo || rules == kSimRulesBeforeFireWall || rules == kSimRulesBeforeLastSide)",
    "build": [
     "test_rules_empty_record"
@@ -194,7 +194,7 @@
   {
    "id": "refusal_forgets_the_new_number",
    "file": "src/ants_replay/replay.cpp",
-   "old": "std::to_string(kSimRulesMode187BeforeCantGo) + \", \" + std::to_string(kSimRulesBeforeCantGo) + \", \" + std::to_string(kSimRulesBeforeOrphanWater) + \", \" + std::to_string(kSimRulesMode187BeforeOrphanWater) + \", \" + std::to_string(kSimRulesBeforeFileBombsNeutral) + \", \" + std::to_string(kSimRulesMode187BeforeFileBombsNeutral) + \", \" + std::to_string(kSimRulesBeforeOrphanBlock4All) + \", \" + std::to_string(kSimRulesMode187BeforeOrphanBlock4All) + \", \" + std::to_string(kSimRulesBeforeClearAbsentHillSolid) + \", \" + std::to_string(kSimRulesMode187BeforeClearAbsentHillSolid) + \", \" + std::to_string(kSimRulesBeforeCantGoHolding) + \", \" + std::to_string(kSimRulesMode187) + \", \" + std::to_string(kSimRulesBeforeFowRaidHidesFire) + \" and \" + std::to_string(kSimRules);",
+   "old": "std::to_string(kSimRulesMode187BeforeCantGo) + \", \" + std::to_string(kSimRulesBeforeCantGo) + \", \" + std::to_string(kSimRulesBeforeOrphanWater) + \", \" + std::to_string(kSimRulesMode187BeforeOrphanWater) + \", \" + std::to_string(kSimRulesBeforeFileBombsNeutral) + \", \" + std::to_string(kSimRulesMode187BeforeFileBombsNeutral) + \", \" + std::to_string(kSimRulesBeforeOrphanBlock4All) + \", \" + std::to_string(kSimRulesMode187BeforeOrphanBlock4All) + \", \" + std::to_string(kSimRulesBeforeClearAbsentHillSolid) + \", \" + std::to_string(kSimRulesMode187BeforeClearAbsentHillSolid) + \", \" + std::to_string(kSimRulesBeforeCantGoHolding) + \", \" + std::to_string(kSimRulesMode187BeforeAttackIgnoresMateClaims) + \", \" + std::to_string(kSimRulesBeforeFowRaidHidesFire) + \", \" + std::to_string(kSimRulesBeforeAttackIgnoresMateClaims) + \", \" + std::to_string(kSimRules) + \" and \" + std::to_string(kSimRulesMode187);",
    "new": "std::to_string(kSimRulesMode187BeforeCantGo) + \", \" + std::to_string(kSimRulesBeforeOrphanWater) + \", \" + std::to_string(kSimRulesMode187BeforeOrphanWater) + \", \" + std::to_string(kSimRulesBeforeFileBombsNeutral) + \", \" + std::to_string(kSimRulesMode187BeforeFileBombsNeutral) + \", \" + std::to_string(kSimRules) + \" and \" + std::to_string(kSimRulesMode187);",
    "build": [
     "test_rules_empty_record"
@@ -205,7 +205,7 @@
   {
    "id": "head_check_lets_13_name_another_mode",
    "file": "src/ants_replay/replay.cpp",
-   "old": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeFowRaidHidesFire || h.sim_rules == kSimRulesBeforeCantGoHolding || h.sim_rules == kSimRulesBeforeClearAbsentHillSolid || h.sim_rules == kSimRulesBeforeOrphanBlock4All || h.sim_rules == kSimRulesBeforeFileBombsNeutral || h.sim_rules == kSimRulesBeforeOrphanWater || h.sim_rules == kSimRulesBeforeCantGo || h.sim_rules == kSimRulesBeforeEmptyRecord || h.sim_rules == kSimRulesBeforeFireWall) && h.mode != 0",
+   "old": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeAttackIgnoresMateClaims || h.sim_rules == kSimRulesBeforeFowRaidHidesFire || h.sim_rules == kSimRulesBeforeCantGoHolding || h.sim_rules == kSimRulesBeforeClearAbsentHillSolid || h.sim_rules == kSimRulesBeforeOrphanBlock4All || h.sim_rules == kSimRulesBeforeFileBombsNeutral || h.sim_rules == kSimRulesBeforeOrphanWater || h.sim_rules == kSimRulesBeforeCantGo || h.sim_rules == kSimRulesBeforeEmptyRecord || h.sim_rules == kSimRulesBeforeFireWall) && h.mode != 0",
    "new": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeFileBombsNeutral || h.sim_rules == kSimRulesBeforeOrphanWater || h.sim_rules == kSimRulesBeforeEmptyRecord || h.sim_rules == kSimRulesBeforeFireWall) && h.mode != 0",
    "build": [
     "test_rules_empty_record"

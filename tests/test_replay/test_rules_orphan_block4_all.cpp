@@ -126,21 +126,21 @@ int main() {
     const assets::LevelData level = scenario::level();
 
     TEST_CASE("RP20.1 This build plays 5, 8, 9, 13, 14, 16, 18 and 20 for the original's game and 6, 7, 10, 11, 12, 15, 17, 19 and 21 for 187; only 20+ ignore all-terrain orphaned Block-4 records; a refusal names all seventeen") {
-        ASSERT_TRUE(kSimRules == 25 && kSimRulesBeforeFowRaidHidesFire == 24 && kSimRulesBeforeCantGoHolding == 22 && kSimRulesBeforeClearAbsentHillSolid == 20 && kSimRulesBeforeOrphanBlock4All == 18 && kSimRulesOrphanBlock4AllFirst == 20 && kSimRulesBeforeFileBombsNeutral == 16 && kSimRulesFileBombsNeutralFirst == 18 && kSimRulesBeforeOrphanWater == 14 && kSimRulesOrphanWaterFirst == 16 && kSimRulesBeforeCantGo == 13 && kSimRulesBeforeEmptyRecord == 9 && kSimRulesBeforeFireWall == 8 && kSimRulesBeforeLastSide == 5);
-        ASSERT_TRUE(kSimRulesMode187 == 23 && kSimRulesMode187BeforeClearAbsentHillSolid == 21 && kSimRulesMode187BeforeOrphanBlock4All == 19 && kSimRulesMode187BeforeFileBombsNeutral == 17 && kSimRulesMode187BeforeOrphanWater == 15 && kSimRulesMode187BeforeCantGo == 12 && kSimRulesMode187BeforeNoDrops == 11 && kSimRulesMode187BeforeEndFix == 10 && kSimRulesMode187BeforeFireWall == 7 && kSimRulesMode187Heal == 6 && kSimRulesNewest == 25);
-        ASSERT_TRUE(sim_rules_for_mode(0) == 25 && sim_rules_for_mode(1) == 23 && sim_rules_for_mode(2) == 0 && sim_rules_for_mode(255) == 0);
-        for (uint16_t rules = 0; rules < 27; ++rules) {
-            ASSERT_EQ(plays_mode_rules(0, rules), rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20 || rules == 22 || rules == 24 || rules == 25);
-            ASSERT_EQ(plays_mode_rules(k187, rules), rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19 || rules == 21 || rules == 23);
+        ASSERT_TRUE(kSimRules == 26 && kSimRulesBeforeAttackIgnoresMateClaims == 25 && kSimRulesBeforeFowRaidHidesFire == 24 && kSimRulesBeforeCantGoHolding == 22 && kSimRulesBeforeClearAbsentHillSolid == 20 && kSimRulesBeforeOrphanBlock4All == 18 && kSimRulesOrphanBlock4AllFirst == 20 && kSimRulesBeforeFileBombsNeutral == 16 && kSimRulesFileBombsNeutralFirst == 18 && kSimRulesBeforeOrphanWater == 14 && kSimRulesOrphanWaterFirst == 16 && kSimRulesBeforeCantGo == 13 && kSimRulesBeforeEmptyRecord == 9 && kSimRulesBeforeFireWall == 8 && kSimRulesBeforeLastSide == 5);
+        ASSERT_TRUE(kSimRulesMode187 == 27 && kSimRulesMode187BeforeAttackIgnoresMateClaims == 23 && kSimRulesMode187BeforeClearAbsentHillSolid == 21 && kSimRulesMode187BeforeOrphanBlock4All == 19 && kSimRulesMode187BeforeFileBombsNeutral == 17 && kSimRulesMode187BeforeOrphanWater == 15 && kSimRulesMode187BeforeCantGo == 12 && kSimRulesMode187BeforeNoDrops == 11 && kSimRulesMode187BeforeEndFix == 10 && kSimRulesMode187BeforeFireWall == 7 && kSimRulesMode187Heal == 6 && kSimRulesNewest == 27);
+        ASSERT_TRUE(sim_rules_for_mode(0) == 26 && sim_rules_for_mode(1) == 27 && sim_rules_for_mode(2) == 0 && sim_rules_for_mode(255) == 0);
+        for (uint16_t rules = 0; rules < 29; ++rules) {
+            ASSERT_EQ(plays_mode_rules(0, rules), rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20 || rules == 22 || rules == 24 || rules == 25 || rules == 26 || rules == 26);
+            ASSERT_EQ(plays_mode_rules(k187, rules), rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19 || rules == 21 || rules == 23 || rules == 27);
             ASSERT_FALSE(plays_mode_rules(2, rules));
             ASSERT_EQ(ignore_orphan_block4_all_rules(rules), rules >= 20);
         }
-        ASSERT_EQ(played_rules_text(), std::string("5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24 and 25"));
+        ASSERT_EQ(played_rules_text(), std::string("5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26 and 27"));
         Header head;
         head.map_name = "TINY.LVL";
         head.roster = 0x0F;
-        ASSERT_EQ(head.sim_rules, 25);
-        for (uint16_t rules = 0; rules < 27; ++rules) {
+        ASSERT_EQ(head.sim_rules, 26);
+        for (uint16_t rules = 0; rules < 29; ++rules) {
             for (const uint8_t mode : {uint8_t{0}, k187}) {
                 Header h = head;
                 h.set_mode(mode);
@@ -149,14 +149,14 @@ int main() {
                 r.head = h;
                 std::string error;
                 const std::vector<uint8_t> bytes = encode(r, error);
-                const bool mode_has_it = mode == 0 ? (rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20 || rules == 22 || rules == 24 || rules == 25) : (rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19 || rules == 21 || rules == 23);
-                const bool other_mode_has_it = mode == 0 ? (rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19 || rules == 21 || rules == 23) : (rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20 || rules == 22 || rules == 24 || rules == 25);
+                const bool mode_has_it = mode == 0 ? (rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20 || rules == 22 || rules == 24 || rules == 25 || rules == 26 || rules == 26) : (rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19 || rules == 21 || rules == 23 || rules == 27);
+                const bool other_mode_has_it = mode == 0 ? (rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19 || rules == 21 || rules == 23 || rules == 27) : (rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20 || rules == 22 || rules == 24 || rules == 25 || rules == 26 || rules == 26);
                 ASSERT_EQ(plays_here(h), mode_has_it);
                 ASSERT_EQ(!bytes.empty(), !other_mode_has_it && (mode == 0 || rules >= 6));
             }
         }
         // begin_match configures ignore_orphan_block4_all from the head's rules number in both modes
-        for (const uint16_t rules : {uint16_t{5}, uint16_t{8}, uint16_t{9}, uint16_t{13}, uint16_t{14}, uint16_t{16}, uint16_t{18}, uint16_t{20}, uint16_t{22}, uint16_t{24}, uint16_t{25}}) {
+        for (const uint16_t rules : {uint16_t{5}, uint16_t{8}, uint16_t{9}, uint16_t{13}, uint16_t{14}, uint16_t{16}, uint16_t{18}, uint16_t{20}, uint16_t{22}, uint16_t{24}, uint16_t{25}, uint16_t{26}}) {
             sim::SimulationEngine engine;
             Replay r;
             r.head = scenario_head(0, rules);
@@ -166,7 +166,7 @@ int main() {
             ASSERT_EQ(engine.grid().is_solid_object(scenario::kOrphanGrass), rules < 20);
             ASSERT_TRUE(engine.grid().is_solid_object(scenario::kPlantedLand));
         }
-        for (const uint16_t rules : {uint16_t{6}, uint16_t{7}, uint16_t{10}, uint16_t{11}, uint16_t{12}, uint16_t{15}, uint16_t{17}, uint16_t{19}, uint16_t{21}, uint16_t{23}}) {
+        for (const uint16_t rules : {uint16_t{6}, uint16_t{7}, uint16_t{10}, uint16_t{11}, uint16_t{12}, uint16_t{15}, uint16_t{17}, uint16_t{19}, uint16_t{21}, uint16_t{23}, uint16_t{27}}) {
             sim::SimulationEngine engine;
             Replay r;
             r.head = scenario_head(k187, rules);
@@ -177,9 +177,9 @@ int main() {
             ASSERT_TRUE(engine.grid().is_solid_object(scenario::kPlantedLand));
         }
         Header foreign = head;
-        foreign.sim_rules = 26;
+        foreign.sim_rules = 28;
         ASSERT_FALSE(plays_here(foreign));
-        ASSERT_TRUE(rules_refusal(foreign).find("simulation rules 26; this build plays simulation rules 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24 and 25") != std::string::npos);
+        ASSERT_TRUE(rules_refusal(foreign).find("simulation rules 28; this build plays simulation rules 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26 and 27") != std::string::npos);
     } TEST_END();
 
     TEST_CASE("RP20.2 Recordings under 18 (original's game) and 19 (187) keep orphaned mud/grass Block-4 tiles solid: the Worker cannot enter, and replay playback matches every hash") {
@@ -227,7 +227,7 @@ int main() {
         ASSERT_TRUE(!now187_as_old.ok && now187_as_old.first_bad_turn > 0u && now187_as_old.first_bad_turn <= 100u);
 
         // Unknown / wrong-mode rules numbers are not played
-        ASSERT_FALSE(play(with_rules(now0.replay, 26), level).ran);
+        ASSERT_FALSE(play(with_rules(now0.replay, 28), level).ran);
         ASSERT_FALSE(play(with_rules(now0.replay, 21), level).ran);
         ASSERT_FALSE(play(with_rules(now187.replay, 20), level).ran);
     } TEST_END();

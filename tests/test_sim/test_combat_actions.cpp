@@ -710,6 +710,160 @@ int main() {
         ASSERT_TRUE(stop);
     } TEST_END();
 
+    // ---- Issue #226: attacking an enemy standing along own anthill SW/S border (waiting ring + overflow) ----
+    TEST_CASE("8.1 Combat Ant attacks enemy on every walkable SW/S/W/E border tile around Green's anthill (36,20) even when returning mates claim the SW waiting ring (35,23) and overflow tiles") {
+        // 1. Exhaustive border sweep around TREASURE.LVL Green anthill [36..39, 20..23]:
+        //    every walkable SW/S/W/E border tile must be attackable by a Combat Ant and take 2 HP damage.
+        const std::vector<TileCoord> border_tiles = {
+            {35, 20}, {35, 21}, {35, 22}, {35, 23}, {35, 24},
+            {36, 24}, {37, 24}, {38, 24}, {39, 24},
+            {40, 20}, {40, 21}, {40, 22}, {40, 23}, {40, 24}
+        };
+        for (const TileCoord enemy_tile : border_tiles) {
+            SimulationEngine sim;
+            sim.init_test_world(60, 60, 11, 720000);
+            sim.set_anthill(0, TileCoord{36, 20});
+            sim.set_anthill(1, TileCoord{21, 34});
+            const TileCoord combat_start = (enemy_tile.x >= 39) ? TileCoord{42, 25} : TileCoord{33, 25};
+            const uint32_t combat = sim.spawn_unit(0, AntType::Combat, combat_start);
+            const uint32_t enemy = sim.spawn_unit(1, AntType::Worker, enemy_tile);
+            sim.tick();
+
+            Command atk;
+            atk.type = CommandType::GroupAttack;
+            atk.issuer = 0;
+            atk.tile_x = static_cast<int16_t>(enemy_tile.x);
+            atk.tile_y = static_cast<int16_t>(enemy_tile.y);
+            atk.ants = {combat};
+            const CommandResult res = sim.apply_command(atk);
+            ASSERT_EQ(res.ack_ant, combat);
+            ASSERT_EQ(sim.get_unit(combat).orig_order, AntUnit::kOrderAttack);
+            ASSERT_EQ(sim.get_unit(combat).orig_order_tile, enemy_tile);
+
+            const int hit_ms = wait_ms(sim, 6000, [&]() { return sim.get_unit(enemy).hp < 10u; });
+            ASSERT_TRUE(hit_ms >= 0);
+            ASSERT_EQ(sim.get_unit(enemy).hp, 8u);
+        }
+
+        // 2. Exact Issue #226 repro: friendly worker #1 occupies/heads to Green entrance (37,21),
+        //    returning friendly worker #2 is routed to Green's SW waiting ring (35,23) (claiming it via kOrderMove),
+        //    and an enemy stands on (35,23). Clicking Attack with Green's Combat Ant must NOT downgrade kOrderAttack
+        //    into kOrderMove to a shifted ring tile!
+        {
+            SimulationEngine sim;
+            sim.init_test_world(60, 60, 11, 720000);
+            sim.set_anthill(0, TileCoord{36, 20});
+            sim.set_anthill(1, TileCoord{21, 34});
+            const uint32_t banker = sim.spawn_unit(0, AntType::Worker, TileCoord{37, 21});
+            const uint32_t waiter = sim.spawn_unit(0, AntType::Worker, TileCoord{20, 23});
+            const uint32_t combat = sim.spawn_unit(0, AntType::Combat, TileCoord{33, 24});
+            sim.tick();
+
+            // Send waiter home while banker stands on entrance (37,21) -> waiter claims SW ring tile (35,23)
+            sim.issue_move_order(waiter, TileCoord{37, 21});
+            ASSERT_EQ(sim.get_unit(waiter).orig_order, AntUnit::kOrderMove);
+            ASSERT_EQ(sim.get_unit(waiter).orig_order_tile, (TileCoord{35, 23}));
+            ASSERT_EQ(sim.get_unit(waiter).home_state, 1u);
+
+            // Now an enemy stands on Green's SW border waiting-ring tile (35,23)
+            const uint32_t enemy = sim.spawn_unit(1, AntType::Worker, TileCoord{35, 23});
+            sim.tick();
+
+            Command atk;
+            atk.type = CommandType::GroupAttack;
+            atk.issuer = 0;
+            atk.tile_x = 35;
+            atk.tile_y = 23;
+            atk.ants = {combat};
+            const CommandResult res = sim.apply_command(atk);
+            ASSERT_EQ(res.ack_ant, combat);
+            ASSERT_EQ(sim.get_unit(combat).orig_order, AntUnit::kOrderAttack);
+            ASSERT_EQ(sim.get_unit(combat).orig_order_tile, (TileCoord{35, 23}));
+
+            const int hit_ms = wait_ms(sim, 4000, [&]() { return sim.get_unit(enemy).hp < 10u; });
+            ASSERT_TRUE(hit_ms >= 0);
+            ASSERT_EQ(sim.get_unit(enemy).hp, 8u);
+            (void)banker;
+        }
+
+        // 3. Same bug on the South border tile (36,24) when claimed by a friendly mate's Move order
+        {
+            SimulationEngine sim;
+            sim.init_test_world(60, 60, 11, 720000);
+            sim.set_anthill(0, TileCoord{36, 20});
+            sim.set_anthill(1, TileCoord{21, 34});
+            const uint32_t mate = sim.spawn_unit(0, AntType::Worker, TileCoord{20, 24});
+            const uint32_t combat = sim.spawn_unit(0, AntType::Combat, TileCoord{36, 28});
+            sim.tick();
+
+            sim.issue_move_order(mate, TileCoord{36, 24});
+            ASSERT_EQ(sim.get_unit(mate).orig_order, AntUnit::kOrderMove);
+            ASSERT_EQ(sim.get_unit(mate).orig_order_tile, (TileCoord{36, 24}));
+
+            const uint32_t enemy = sim.spawn_unit(1, AntType::Worker, TileCoord{36, 24});
+            const uint16_t enemy_hp0 = sim.get_unit(enemy).hp;
+            sim.tick();
+
+            Command atk;
+            atk.type = CommandType::GroupAttack;
+            atk.issuer = 0;
+            atk.tile_x = 36;
+            atk.tile_y = 24;
+            atk.ants = {combat};
+            const CommandResult res = sim.apply_command(atk);
+            ASSERT_EQ(res.ack_ant, combat);
+            ASSERT_EQ(sim.get_unit(combat).orig_order, AntUnit::kOrderAttack);
+            ASSERT_EQ(sim.get_unit(combat).orig_order_tile, (TileCoord{36, 24}));
+
+            const int hit_ms = wait_ms(sim, 6000, [&]() { return sim.get_unit(enemy).hp < enemy_hp0; });
+            ASSERT_TRUE(hit_ms >= 0);
+            ASSERT_EQ(sim.get_unit(enemy).hp, static_cast<uint16_t>(enemy_hp0 - 2u));
+        }
+
+        // 4. Legacy replay compatibility (rules <= 24 / 187 <= 23): set_attack_ignores_mate_claims(false)
+        //    preserves 1998 adjust_goal claim-shifting bit-identically; set_game_mode resets it to true;
+        //    engine copy preserves the flag.
+        {
+            SimulationEngine sim;
+            sim.set_attack_ignores_mate_claims(false);
+            ASSERT_FALSE(sim.attack_ignores_mate_claims());
+            sim.init_test_world(60, 60, 11, 720000);
+            sim.set_anthill(0, TileCoord{36, 20});
+            sim.set_anthill(1, TileCoord{21, 34});
+            const uint32_t banker = sim.spawn_unit(0, AntType::Worker, TileCoord{37, 21});
+            const uint32_t waiter = sim.spawn_unit(0, AntType::Worker, TileCoord{20, 23});
+            const uint32_t combat = sim.spawn_unit(0, AntType::Combat, TileCoord{33, 24});
+            sim.tick();
+            sim.issue_move_order(waiter, TileCoord{37, 21});
+            ASSERT_EQ(sim.get_unit(waiter).orig_order_tile, (TileCoord{35, 23}));
+            const uint32_t enemy = sim.spawn_unit(1, AntType::Worker, TileCoord{35, 23});
+            sim.tick();
+
+            SimulationEngine copy(sim);
+            ASSERT_FALSE(copy.attack_ignores_mate_claims());
+
+            Command atk;
+            atk.type = CommandType::GroupAttack;
+            atk.issuer = 0;
+            atk.tile_x = 35;
+            atk.tile_y = 23;
+            atk.ants = {combat};
+            const CommandResult res = copy.apply_command(atk);
+            ASSERT_EQ(res.ack_ant, combat);
+            // Under legacy rules, adjust_goal shifts off the claimed SW ring tile and downgrades to Move.
+            ASSERT_EQ(copy.get_unit(combat).orig_order, AntUnit::kOrderMove);
+            ASSERT_TRUE(copy.get_unit(combat).orig_order_tile != (TileCoord{35, 23}));
+
+            // set_game_mode(Kills187) resets attack_ignores_mate_claims_ to true (rules 26).
+            SimulationEngine m187;
+            m187.set_attack_ignores_mate_claims(false);
+            m187.set_game_mode(GameMode::Kills187);
+            ASSERT_TRUE(m187.attack_ignores_mate_claims());
+            (void)banker;
+            (void)enemy;
+        }
+    } TEST_END();
+
     std::cout << "\n=======================================================\n"
               << " Total Test Cases: " << g_test_count << "\n"
               << " Total Assertions: " << g_assert_count << "\n"

@@ -137,20 +137,20 @@ int main() {
     const assets::LevelData level = scenario::level();
 
     TEST_CASE("RP18.1 The original's game is recorded under 18 and played under 5, 8, 9, 13, 14, 16 and 18; 187 under 19 and 6, 7, 10, 11, 12, 15, 17 and 19; 14 and later give the path manager's answers after the commands; a refusal names all fifteen") {
-        ASSERT_TRUE(kSimRules == 25 && kSimRulesBeforeFowRaidHidesFire == 24 && kSimRulesBeforeCantGoHolding == 22 && kSimRulesBeforeClearAbsentHillSolid == 20 && kSimRulesBeforeOrphanBlock4All == 18 && kSimRulesBeforeFileBombsNeutral == 16 && kSimRulesBeforeOrphanWater == 14 && kSimRulesBeforeCantGo == 13 && kSimRulesCantGoFirst == 14 && kSimRulesBeforeEmptyRecord == 9 && kSimRulesBeforeFireWall == 8 && kSimRulesBeforeLastSide == 5);
-        ASSERT_TRUE(kSimRulesMode187 == 23 && kSimRulesMode187BeforeClearAbsentHillSolid == 21 && kSimRulesMode187BeforeOrphanBlock4All == 19 && kSimRulesMode187BeforeFileBombsNeutral == 17 && kSimRulesMode187BeforeOrphanWater == 15 && kSimRulesMode187BeforeCantGo == 12 && kSimRulesMode187BeforeNoDrops == 11 && kSimRulesMode187BeforeEndFix == 10 && kSimRulesMode187BeforeFireWall == 7 && kSimRulesMode187Heal == 6 && kSimRulesNewest == 25);
-        ASSERT_TRUE(sim_rules_for_mode(0) == 25 && sim_rules_for_mode(1) == 23);
-        for (uint16_t rules = 0; rules < 27; ++rules) {
-            ASSERT_EQ(plays_mode_rules(0, rules), rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20 || rules == 22 || rules == 24 || rules == 25);
-            ASSERT_EQ(plays_mode_rules(k187, rules), rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19 || rules == 21 || rules == 23);
+        ASSERT_TRUE(kSimRules == 26 && kSimRulesBeforeAttackIgnoresMateClaims == 25 && kSimRulesBeforeFowRaidHidesFire == 24 && kSimRulesBeforeCantGoHolding == 22 && kSimRulesBeforeClearAbsentHillSolid == 20 && kSimRulesBeforeOrphanBlock4All == 18 && kSimRulesBeforeFileBombsNeutral == 16 && kSimRulesBeforeOrphanWater == 14 && kSimRulesBeforeCantGo == 13 && kSimRulesCantGoFirst == 14 && kSimRulesBeforeEmptyRecord == 9 && kSimRulesBeforeFireWall == 8 && kSimRulesBeforeLastSide == 5);
+        ASSERT_TRUE(kSimRulesMode187 == 27 && kSimRulesMode187BeforeAttackIgnoresMateClaims == 23 && kSimRulesMode187BeforeClearAbsentHillSolid == 21 && kSimRulesMode187BeforeOrphanBlock4All == 19 && kSimRulesMode187BeforeFileBombsNeutral == 17 && kSimRulesMode187BeforeOrphanWater == 15 && kSimRulesMode187BeforeCantGo == 12 && kSimRulesMode187BeforeNoDrops == 11 && kSimRulesMode187BeforeEndFix == 10 && kSimRulesMode187BeforeFireWall == 7 && kSimRulesMode187Heal == 6 && kSimRulesNewest == 27);
+        ASSERT_TRUE(sim_rules_for_mode(0) == 26 && sim_rules_for_mode(1) == 27);
+        for (uint16_t rules = 0; rules < 29; ++rules) {
+            ASSERT_EQ(plays_mode_rules(0, rules), rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20 || rules == 22 || rules == 24 || rules == 25 || rules == 26 || rules == 26);
+            ASSERT_EQ(plays_mode_rules(k187, rules), rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19 || rules == 21 || rules == 23 || rules == 27);
             ASSERT_EQ(path_answers_after_commands_rules(rules), rules >= 14);
         }
-        ASSERT_EQ(played_rules_text(), std::string("5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24 and 25"));
+        ASSERT_EQ(played_rules_text(), std::string("5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26 and 27"));
         Header head;
         head.map_name = "TINY.LVL";
         head.roster = 0x0F;
-        ASSERT_EQ(head.sim_rules, 25);                                                       // (a head that nobody changed is a head of the original's game now)
-        for (const uint16_t rules : {uint16_t{5}, uint16_t{8}, uint16_t{9}, uint16_t{13}, uint16_t{14}, uint16_t{16}, uint16_t{18}, uint16_t{20}, uint16_t{22}, uint16_t{24}, uint16_t{25}}) {
+        ASSERT_EQ(head.sim_rules, 26);                                                       // (a head that nobody changed is a head of the original's game now)
+        for (const uint16_t rules : {uint16_t{5}, uint16_t{8}, uint16_t{9}, uint16_t{13}, uint16_t{14}, uint16_t{16}, uint16_t{18}, uint16_t{20}, uint16_t{22}, uint16_t{24}, uint16_t{25}, uint16_t{26}}) {
             Header h = head;
             h.sim_rules = rules;
             Replay r;
@@ -162,7 +162,7 @@ int main() {
             Replay back;
             ASSERT_TRUE(decode(bytes.data(), bytes.size(), back, error) && back.head.sim_rules == rules && back.head.mode == 0);
         }
-        for (const uint16_t rules : {uint16_t{6}, uint16_t{7}, uint16_t{10}, uint16_t{11}, uint16_t{12}, uint16_t{15}, uint16_t{17}, uint16_t{19}, uint16_t{21}, uint16_t{23}}) {
+        for (const uint16_t rules : {uint16_t{6}, uint16_t{7}, uint16_t{10}, uint16_t{11}, uint16_t{12}, uint16_t{15}, uint16_t{17}, uint16_t{19}, uint16_t{21}, uint16_t{23}, uint16_t{27}}) {
             Header h = head;
             h.set_mode(k187);
             h.sim_rules = rules;
@@ -179,13 +179,13 @@ int main() {
             Header h = head;                                                                 // (187 under the original's numbers, and the original's under 187's: no file)
             Replay r;
             std::string error;
-            for (const uint16_t rules : {uint16_t{13}, uint16_t{14}, uint16_t{16}, uint16_t{18}, uint16_t{20}, uint16_t{22}, uint16_t{24}, uint16_t{25}}) {
+            for (const uint16_t rules : {uint16_t{13}, uint16_t{14}, uint16_t{16}, uint16_t{18}, uint16_t{20}, uint16_t{22}, uint16_t{24}, uint16_t{25}, uint16_t{26}}) {
                 h.set_mode(k187);
                 h.sim_rules = rules;
                 r.head = h;
                 ASSERT_TRUE(encode(r, error).empty() && !plays_here(h));
             }
-            for (const uint16_t rules : {uint16_t{12}, uint16_t{15}, uint16_t{17}, uint16_t{19}, uint16_t{21}, uint16_t{23}}) {
+            for (const uint16_t rules : {uint16_t{12}, uint16_t{15}, uint16_t{17}, uint16_t{19}, uint16_t{21}, uint16_t{23}, uint16_t{27}}) {
                 h.set_mode(0);
                 h.sim_rules = rules;
                 r.head = h;
@@ -194,23 +194,23 @@ int main() {
         }
         Header plain = head;
         Recorder fresh(plain);
-        ASSERT_TRUE(fresh.replay().head.sim_rules == 25 && fresh.replay().head.mode == 0);
+        ASSERT_TRUE(fresh.replay().head.sim_rules == 26 && fresh.replay().head.mode == 0);
         plain.sim_rules = 13;
         Recorder old(plain);
         ASSERT_EQ(old.replay().head.sim_rules, 13);                                          // (a head that says 13 is recorded as 13: the engine that plays it is set up for it)
         Header foreign = head;
-        foreign.sim_rules = 26;
+        foreign.sim_rules = 28;
         ASSERT_FALSE(plays_here(foreign));
-        ASSERT_TRUE(rules_refusal(foreign).find("simulation rules 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24 and 25") != std::string::npos);
+        ASSERT_TRUE(rules_refusal(foreign).find("simulation rules 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26 and 27") != std::string::npos);
         // the player of a recording sets the engine's rule up from the head's number
-        for (const uint16_t rules : {uint16_t{5}, uint16_t{8}, uint16_t{9}, uint16_t{13}, uint16_t{14}, uint16_t{16}, uint16_t{18}, uint16_t{20}, uint16_t{22}, uint16_t{24}, uint16_t{25}}) {
+        for (const uint16_t rules : {uint16_t{5}, uint16_t{8}, uint16_t{9}, uint16_t{13}, uint16_t{14}, uint16_t{16}, uint16_t{18}, uint16_t{20}, uint16_t{22}, uint16_t{24}, uint16_t{25}, uint16_t{26}}) {
             sim::SimulationEngine engine;
             Replay r;
             r.head = scenario_head(rules);
             begin_match(engine, r, level, false);
             ASSERT_EQ(engine.path_answers_after_commands(), rules >= 14);
         }
-        for (const uint16_t rules : {uint16_t{6}, uint16_t{7}, uint16_t{10}, uint16_t{11}, uint16_t{12}, uint16_t{15}, uint16_t{17}, uint16_t{19}, uint16_t{21}, uint16_t{23}}) {
+        for (const uint16_t rules : {uint16_t{6}, uint16_t{7}, uint16_t{10}, uint16_t{11}, uint16_t{12}, uint16_t{15}, uint16_t{17}, uint16_t{19}, uint16_t{21}, uint16_t{23}, uint16_t{27}}) {
             sim::SimulationEngine engine;
             Replay r;
             r.head = scenario_head(rules, k187);
@@ -277,7 +277,7 @@ int main() {
         const Outcome now_as_old = play(with_rules(now.replay, 13), level);
         ASSERT_FALSE(now_as_old.ok);
         // and a number nobody plays is not played at all
-        ASSERT_FALSE(play(with_rules(now.replay, 26), level).ran);
+        ASSERT_FALSE(play(with_rules(now.replay, 28), level).ran);
         ASSERT_FALSE(play(with_rules(now.replay, 12), level).ran);
     } TEST_END();
 

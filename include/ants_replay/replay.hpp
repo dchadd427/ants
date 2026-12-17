@@ -99,10 +99,13 @@ inline constexpr uint8_t kNoSeat = 255;
 /// The original's game became 24: an ant carrying food or stolen loot that finishes a can't-go clip (`kActionCantGo`) while standing on a special base tile (e.g., a Thief blocked on an enemy raid tile) routes to its
 /// own hill entrance to enter/queue and deposit instead of walking to the `+0x42` idle tile (SimulationEngine::set_cantgo_holding_returns_home, Issue #133, docs/ORIGINAL_PROGRAM.md). 187 keeps 23 (closed hill, no food/raids);
 /// a recording of 22 and the numbers before it routes to `+0x42` as 1998 Ants.exe did, keeping legacy replay playback bit-identical.
-/// The original's game is 25 now: under Fog of War, a Thief raiding an enemy anthill (`kOrderRaid`) does not treat hidden non-allied fire walls or hidden enemy ants (outside active vision) as impassable at click time,
+/// The original's game became 25: under Fog of War, a Thief raiding an enemy anthill (`kOrderRaid`) does not treat hidden non-allied fire walls or hidden enemy ants (outside active vision) as impassable at click time,
 /// preventing immediate `"Can't go there."` information leaks through Fog of War / Shroud, and re-plans cleanly once a blocking fire wall on its path enters active vision (SimulationEngine::set_fow_raid_hides_unseen_fire,
-/// Issue #228, docs/ORIGINAL_PROGRAM.md). 187 keeps 23 (closed hill, no raids); recordings of rules 5 to 24 preserve legacy omniscient `step_cost` bit-identically.
-inline constexpr uint16_t kSimRules = 25;
+/// Issue #228, docs/ORIGINAL_PROGRAM.md). 187 kept 23 (closed hill, no raids); recordings of rules 5 to 24 preserve legacy omniscient `step_cost` bit-identically.
+/// The original's game is 26 now, and 187 is 27: an attack order (`kOrderAttack`) ignores teammate Move/Home tile claims (`kCheckClaims`) on the target enemy's own tile during `adjust_goal` (SimulationEngine::set_attack_ignores_mate_claims,
+/// Issue #226, docs/ORIGINAL_PROGRAM.md), preventing returning teammates heading for the anthill SW waiting ring from downgrading attacks into plain Moves; recordings of rules 5 to 25 (and 187's 6 to 23) preserve legacy claim checks bit-identically.
+inline constexpr uint16_t kSimRules = 26;
+inline constexpr uint16_t kSimRulesBeforeAttackIgnoresMateClaims = 25;
 inline constexpr uint16_t kSimRulesBeforeFowRaidHidesFire = 24;
 inline constexpr uint16_t kSimRulesBeforeCantGoHolding = 22;
 inline constexpr uint16_t kSimRulesBeforeClearAbsentHillSolid = 20;
@@ -132,7 +135,8 @@ inline constexpr uint16_t kSimRulesMode187BeforeOrphanWater = 15;
 inline constexpr uint16_t kSimRulesMode187BeforeFileBombsNeutral = 17;
 inline constexpr uint16_t kSimRulesMode187BeforeOrphanBlock4All = 19;
 inline constexpr uint16_t kSimRulesMode187BeforeClearAbsentHillSolid = 21;
-inline constexpr uint16_t kSimRulesMode187 = 23;
+inline constexpr uint16_t kSimRulesMode187BeforeAttackIgnoresMateClaims = 23;
+inline constexpr uint16_t kSimRulesMode187 = 27;
 /// The first number whose loader reads a fire wall of a map file as the original does (Grid::init_from_level): every number from here on has it, because the numbers are issued in one row and each change keeps the ones
 /// before it; the numbers below it (5 to 8) keep the remake's name-based overlay on a named fire wall. replay::begin_match asks fire_wall_as_original_rules.
 inline constexpr uint16_t kSimRulesFireWallFirst = 9;
@@ -160,6 +164,9 @@ inline constexpr uint16_t kSimRulesCantGoHoldingFirst = 24;
 /// The first number whose Fog-of-War Thief raid pathfinding (`kOrderRaid`) hides unseen non-allied fire walls and enemy ants until revealed into active vision (SimulationEngine::set_fow_raid_hides_unseen_fire):
 /// every number from here on has it; the numbers below it (5 to 24, and 187's 6 to 23 which has a closed hill and no raids) preserve omniscient `step_cost`. replay::begin_match asks fow_raid_hides_unseen_fire_rules.
 inline constexpr uint16_t kSimRulesFowRaidHidesFireFirst = 25;
+/// The first number whose `adjust_goal` ignores teammate Move/Home tile claims (`kCheckClaims`) on the target enemy's own tile for `kOrderAttack` (SimulationEngine::set_attack_ignores_mate_claims):
+/// every number from here on has it, in either mode (the original's 26, 187's 27); the numbers below it (5 to 25, and 187's 6 to 23) check `kCheckClaims` as 1998 Ants.exe did. replay::begin_match asks attack_ignores_mate_claims_rules.
+inline constexpr uint16_t kSimRulesAttackIgnoresMateClaimsFirst = 26;
 /// The newest number of the row, whichever mode it belongs to: a file of a higher number is a newer build's, one of a lower number that this build does not play is an older one's
 inline constexpr uint16_t kSimRulesNewest = kSimRulesMode187 > kSimRules ? kSimRulesMode187 : kSimRules;
 static_assert(kSimRulesMode187BeforeEndFix != kSimRules && kSimRulesMode187BeforeEndFix != kSimRulesMode187 && kSimRulesMode187BeforeEndFix != kSimRulesMode187Heal && kSimRulesMode187BeforeEndFix != kSimRulesMode187BeforeFireWall
@@ -172,7 +179,7 @@ static_assert(kSimRulesMode187Heal != kSimRules && kSimRulesMode187 != kSimRules
               "a mode of its own has rules of its own");
 static_assert(kSimRulesBeforeLastSide != kSimRules && kSimRulesBeforeLastSide != kSimRulesBeforeFireWall && kSimRulesBeforeLastSide != kSimRulesMode187Heal && kSimRulesBeforeLastSide != kSimRulesMode187BeforeFireWall
                   && kSimRulesBeforeLastSide != kSimRulesMode187, "a number belongs to one mode");
-static_assert(kSimRulesNewest >= kSimRules && kSimRulesNewest >= kSimRulesMode187 && kSimRulesNewest > kSimRulesBeforeFowRaidHidesFire && kSimRulesNewest > kSimRulesBeforeCantGoHolding && kSimRulesNewest > kSimRulesBeforeClearAbsentHillSolid && kSimRulesNewest > kSimRulesMode187BeforeClearAbsentHillSolid && kSimRulesNewest > kSimRulesBeforeOrphanBlock4All && kSimRulesNewest > kSimRulesMode187BeforeOrphanBlock4All && kSimRulesNewest > kSimRulesBeforeFileBombsNeutral && kSimRulesNewest > kSimRulesMode187BeforeFileBombsNeutral && kSimRulesNewest > kSimRulesBeforeOrphanWater && kSimRulesNewest > kSimRulesMode187BeforeOrphanWater && kSimRulesNewest > kSimRulesBeforeEmptyRecord && kSimRulesNewest > kSimRulesMode187BeforeNoDrops && kSimRulesNewest > kSimRulesMode187BeforeEndFix && kSimRulesNewest > kSimRulesBeforeFireWall && kSimRulesNewest > kSimRulesMode187BeforeFireWall && kSimRulesNewest > kSimRulesMode187Heal && kSimRulesNewest > kSimRulesBeforeLastSide,
+static_assert(kSimRulesNewest >= kSimRules && kSimRulesNewest >= kSimRulesMode187 && kSimRulesNewest > kSimRulesBeforeAttackIgnoresMateClaims && kSimRulesNewest > kSimRulesMode187BeforeAttackIgnoresMateClaims && kSimRulesNewest > kSimRulesBeforeFowRaidHidesFire && kSimRulesNewest > kSimRulesBeforeCantGoHolding && kSimRulesNewest > kSimRulesBeforeClearAbsentHillSolid && kSimRulesNewest > kSimRulesMode187BeforeClearAbsentHillSolid && kSimRulesNewest > kSimRulesBeforeOrphanBlock4All && kSimRulesNewest > kSimRulesMode187BeforeOrphanBlock4All && kSimRulesNewest > kSimRulesBeforeFileBombsNeutral && kSimRulesNewest > kSimRulesMode187BeforeFileBombsNeutral && kSimRulesNewest > kSimRulesBeforeOrphanWater && kSimRulesNewest > kSimRulesMode187BeforeOrphanWater && kSimRulesNewest > kSimRulesBeforeEmptyRecord && kSimRulesNewest > kSimRulesMode187BeforeNoDrops && kSimRulesNewest > kSimRulesMode187BeforeEndFix && kSimRulesNewest > kSimRulesBeforeFireWall && kSimRulesNewest > kSimRulesMode187BeforeFireWall && kSimRulesNewest > kSimRulesMode187Heal && kSimRulesNewest > kSimRulesBeforeLastSide,
               "kSimRulesNewest is the newest number (the app calls a file of a lower number older and a higher one newer)");
 static_assert(kSimRulesBeforeEmptyRecord != kSimRules && kSimRulesBeforeEmptyRecord != kSimRulesBeforeFireWall && kSimRulesBeforeEmptyRecord != kSimRulesBeforeLastSide && kSimRulesBeforeEmptyRecord != kSimRulesMode187
                   && kSimRulesBeforeEmptyRecord != kSimRulesMode187Heal && kSimRulesBeforeEmptyRecord != kSimRulesMode187BeforeFireWall && kSimRulesBeforeEmptyRecord != kSimRulesMode187BeforeEndFix
@@ -186,15 +193,17 @@ static_assert(kSimRulesFileBombsNeutralFirst == kSimRulesBeforeOrphanBlock4All &
               "the file-bombs-neutral rule is the original's number before the orphan-block4-all rule, and 187's number after it");
 static_assert(kSimRulesOrphanBlock4AllFirst == kSimRulesBeforeClearAbsentHillSolid && kSimRulesOrphanBlock4AllFirst > kSimRulesBeforeOrphanBlock4All && kSimRulesOrphanBlock4AllFirst > kSimRulesMode187BeforeOrphanBlock4All && kSimRulesMode187BeforeClearAbsentHillSolid > kSimRulesOrphanBlock4AllFirst,
               "the orphan-block4-all rule is the original's number before the clear-absent-hill-solid rule, and 187's number after it");
-static_assert(kSimRulesClearAbsentHillSolidFirst == kSimRulesBeforeCantGoHolding && kSimRulesClearAbsentHillSolidFirst > kSimRulesBeforeClearAbsentHillSolid && kSimRulesClearAbsentHillSolidFirst > kSimRulesMode187BeforeClearAbsentHillSolid && kSimRulesMode187 > kSimRulesClearAbsentHillSolidFirst,
+static_assert(kSimRulesClearAbsentHillSolidFirst == kSimRulesBeforeCantGoHolding && kSimRulesClearAbsentHillSolidFirst > kSimRulesBeforeClearAbsentHillSolid && kSimRulesClearAbsentHillSolidFirst > kSimRulesMode187BeforeClearAbsentHillSolid && kSimRulesMode187BeforeAttackIgnoresMateClaims > kSimRulesClearAbsentHillSolidFirst,
               "the clear-absent-hill-solid rule is the original's number before the cantgo-holding rule, and 187's number after it");
-static_assert(kSimRulesCantGoHoldingFirst == kSimRulesBeforeFowRaidHidesFire && kSimRulesCantGoHoldingFirst > kSimRulesBeforeCantGoHolding && kSimRulesCantGoHoldingFirst > kSimRulesMode187,
-              "the cantgo-holding-returns-home rule is the original's number before fow-raid-hides-fire, above 187's");
-static_assert(kSimRulesFowRaidHidesFireFirst == kSimRules && kSimRulesFowRaidHidesFireFirst > kSimRulesBeforeFowRaidHidesFire && kSimRulesFowRaidHidesFireFirst > kSimRulesMode187,
-              "the fow-raid-hides-unseen-fire rule is the original's newest number, above 187's");
+static_assert(kSimRulesCantGoHoldingFirst == kSimRulesBeforeFowRaidHidesFire && kSimRulesCantGoHoldingFirst > kSimRulesBeforeCantGoHolding && kSimRulesCantGoHoldingFirst > kSimRulesMode187BeforeAttackIgnoresMateClaims,
+              "the cantgo-holding-returns-home rule is the original's number before fow-raid-hides-fire, above 187's previous");
+static_assert(kSimRulesFowRaidHidesFireFirst == kSimRulesBeforeAttackIgnoresMateClaims && kSimRulesFowRaidHidesFireFirst > kSimRulesBeforeFowRaidHidesFire && kSimRulesFowRaidHidesFireFirst > kSimRulesMode187BeforeAttackIgnoresMateClaims,
+              "the fow-raid-hides-unseen-fire rule is the original's number before attack-ignores-mate-claims, above 187's previous");
+static_assert(kSimRulesAttackIgnoresMateClaimsFirst == kSimRules && kSimRulesAttackIgnoresMateClaimsFirst > kSimRulesBeforeAttackIgnoresMateClaims && kSimRulesAttackIgnoresMateClaimsFirst > kSimRulesMode187BeforeAttackIgnoresMateClaims && kSimRulesMode187 > kSimRulesAttackIgnoresMateClaimsFirst,
+              "the attack-ignores-mate-claims rule is the original's newest number, and 187's number after it");
 constexpr bool rules_numbers_distinct() noexcept {       // every named number belongs to one mode and one meaning
-    const uint16_t all[] = {kSimRules, kSimRulesBeforeFowRaidHidesFire, kSimRulesBeforeCantGoHolding, kSimRulesBeforeClearAbsentHillSolid, kSimRulesBeforeOrphanBlock4All, kSimRulesBeforeFileBombsNeutral, kSimRulesBeforeOrphanWater, kSimRulesBeforeCantGo, kSimRulesBeforeEmptyRecord, kSimRulesBeforeFireWall, kSimRulesBeforeLastSide, kSimRulesMode187Heal, kSimRulesMode187BeforeFireWall,
-                            kSimRulesMode187BeforeEndFix, kSimRulesMode187BeforeNoDrops, kSimRulesMode187BeforeCantGo, kSimRulesMode187BeforeOrphanWater, kSimRulesMode187BeforeFileBombsNeutral, kSimRulesMode187BeforeOrphanBlock4All, kSimRulesMode187BeforeClearAbsentHillSolid, kSimRulesMode187};
+    const uint16_t all[] = {kSimRules, kSimRulesBeforeAttackIgnoresMateClaims, kSimRulesBeforeFowRaidHidesFire, kSimRulesBeforeCantGoHolding, kSimRulesBeforeClearAbsentHillSolid, kSimRulesBeforeOrphanBlock4All, kSimRulesBeforeFileBombsNeutral, kSimRulesBeforeOrphanWater, kSimRulesBeforeCantGo, kSimRulesBeforeEmptyRecord, kSimRulesBeforeFireWall, kSimRulesBeforeLastSide, kSimRulesMode187Heal, kSimRulesMode187BeforeFireWall,
+                            kSimRulesMode187BeforeEndFix, kSimRulesMode187BeforeNoDrops, kSimRulesMode187BeforeCantGo, kSimRulesMode187BeforeOrphanWater, kSimRulesMode187BeforeFileBombsNeutral, kSimRulesMode187BeforeOrphanBlock4All, kSimRulesMode187BeforeClearAbsentHillSolid, kSimRulesMode187BeforeAttackIgnoresMateClaims, kSimRulesMode187};
     for (size_t i = 0; i < sizeof all / sizeof all[0]; ++i) {
         for (size_t j = i + 1; j < sizeof all / sizeof all[0]; ++j) {
             if (all[i] == all[j]) return false;
@@ -214,8 +223,8 @@ constexpr uint16_t sim_rules_for_mode(uint8_t mode) noexcept {
 /// Whether this build plays a match of game mode `mode` under the rules number `rules`: the original's game under kSimRules, kSimRulesBeforeOrphanBlock4All, kSimRulesBeforeFileBombsNeutral, kSimRulesBeforeOrphanWater, kSimRulesBeforeCantGo, kSimRulesBeforeEmptyRecord, kSimRulesBeforeFireWall or kSimRulesBeforeLastSide, 187 under kSimRulesMode187,
 /// kSimRulesMode187BeforeOrphanBlock4All, kSimRulesMode187BeforeFileBombsNeutral, kSimRulesMode187BeforeOrphanWater, kSimRulesMode187BeforeCantGo, kSimRulesMode187BeforeNoDrops, kSimRulesMode187BeforeEndFix, kSimRulesMode187BeforeFireWall or kSimRulesMode187Heal (a mode that this build does not know: never)
 constexpr bool plays_mode_rules(uint8_t mode, uint16_t rules) noexcept {
-    return mode == static_cast<uint8_t>(sim::GameMode::HighestScore) ? (rules == kSimRules || rules == kSimRulesBeforeFowRaidHidesFire || rules == kSimRulesBeforeCantGoHolding || rules == kSimRulesBeforeClearAbsentHillSolid || rules == kSimRulesBeforeOrphanBlock4All || rules == kSimRulesBeforeFileBombsNeutral || rules == kSimRulesBeforeOrphanWater || rules == kSimRulesBeforeCantGo || rules == kSimRulesBeforeEmptyRecord || rules == kSimRulesBeforeFireWall || rules == kSimRulesBeforeLastSide)
-         : mode == static_cast<uint8_t>(sim::GameMode::Kills187) ? (rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeClearAbsentHillSolid || rules == kSimRulesMode187BeforeOrphanBlock4All || rules == kSimRulesMode187BeforeFileBombsNeutral || rules == kSimRulesMode187BeforeOrphanWater || rules == kSimRulesMode187BeforeCantGo || rules == kSimRulesMode187BeforeNoDrops || rules == kSimRulesMode187BeforeEndFix || rules == kSimRulesMode187BeforeFireWall || rules == kSimRulesMode187Heal)
+    return mode == static_cast<uint8_t>(sim::GameMode::HighestScore) ? (rules == kSimRules || rules == kSimRulesBeforeAttackIgnoresMateClaims || rules == kSimRulesBeforeFowRaidHidesFire || rules == kSimRulesBeforeCantGoHolding || rules == kSimRulesBeforeClearAbsentHillSolid || rules == kSimRulesBeforeOrphanBlock4All || rules == kSimRulesBeforeFileBombsNeutral || rules == kSimRulesBeforeOrphanWater || rules == kSimRulesBeforeCantGo || rules == kSimRulesBeforeEmptyRecord || rules == kSimRulesBeforeFireWall || rules == kSimRulesBeforeLastSide)
+         : mode == static_cast<uint8_t>(sim::GameMode::Kills187) ? (rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeAttackIgnoresMateClaims || rules == kSimRulesMode187BeforeClearAbsentHillSolid || rules == kSimRulesMode187BeforeOrphanBlock4All || rules == kSimRulesMode187BeforeFileBombsNeutral || rules == kSimRulesMode187BeforeOrphanWater || rules == kSimRulesMode187BeforeCantGo || rules == kSimRulesMode187BeforeNoDrops || rules == kSimRulesMode187BeforeEndFix || rules == kSimRulesMode187BeforeFireWall || rules == kSimRulesMode187Heal)
          : false;
 }
 
@@ -262,6 +271,11 @@ constexpr bool cantgo_holding_returns_home_rules(uint16_t rules) noexcept {
 /// Whether a match of the rules number `rules` hides unseen non-allied fire walls and enemy ants from Thief raid pathfinding under Fog of War until revealed into active vision (SimulationEngine::set_fow_raid_hides_unseen_fire): every number from kSimRulesFowRaidHidesFireFirst on
 constexpr bool fow_raid_hides_unseen_fire_rules(uint16_t rules) noexcept {
     return rules >= kSimRulesFowRaidHidesFireFirst;
+}
+
+/// Whether a match of the rules number `rules` ignores teammate Move/Home tile claims (`kCheckClaims`) on the target enemy's own tile for `kOrderAttack` in `adjust_goal` (SimulationEngine::set_attack_ignores_mate_claims): every number from kSimRulesAttackIgnoresMateClaimsFirst on, in either mode
+constexpr bool attack_ignores_mate_claims_rules(uint16_t rules) noexcept {
+    return rules >= kSimRulesAttackIgnoresMateClaimsFirst;
 }
 
 /// What the start of the match was: with the commands it is the whole match.
