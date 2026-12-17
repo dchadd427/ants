@@ -165,8 +165,6 @@ class TheServices(unittest.TestCase):
         server = service(stack, "ants-server")
         for line in ("mem_limit: 1536m", "cpus: 2"):
             self.assertIn(line, server, line)
-        local = code(read(os.path.join(REPO, "docker-compose.local.yml")))
-        self.assertNotIn("ANTS_HUB_TEST_LOGIN", local)
 
     def test_its_volume_and_network_are_its_own(self):
         stack = self.files["stack"]
@@ -219,7 +217,7 @@ class TheServices(unittest.TestCase):
         self.assertIn("ANTS_HUB_PUBLIC_URL: ${ANTS_HUB_PUBLIC_URL:-https://beta.playants.org}", service(self.files["stack"], "ants-hub"))
 
     def test_the_test_login_and_the_secrets_are_in_no_deployment(self):
-        for path in ("docker-compose.stack.yml", "docker-compose.yml", "docker-compose.server.yml", "Dockerfile", "Dockerfile.server", "Dockerfile.hub",
+        for path in ("docker-compose.stack.yml", "docker-compose.scale.yml", "docker-compose.worker.yml", "Dockerfile", "Dockerfile.server", "Dockerfile.hub",
                      os.path.join("docker", "nginx.conf"), os.path.join(".github", "workflows", "ci.yml")):
             text = code(read(os.path.join(REPO, path)))
             self.assertNotIn("ANTS_HUB_TEST_LOGIN", text, path)

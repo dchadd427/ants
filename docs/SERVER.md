@@ -358,10 +358,10 @@ Tests: the suite `test_db` ([`TESTING_SUITES.md`](TESTING_SUITES.md), 2.31) and 
 
 `Dockerfile.server` builds the pure-C++ `ants_server` binary (no SDL2/X11 dependencies) and packages the 3D map previewer `ants_thumb_3d` (Python/NumPy/Pillow running `tools/render_map_preview_3d.py` with the procedural 3D map atlas; no SDL2 or `ants.chd`), running the server as an unprivileged user with a healthcheck (TCP 4001 and WebSocket 4002 accept connections). The image carries the six official maps in `/maps`, the players' maps in `/community-maps`, and the procedural 3D atlas in `/usr/local/share/ants/mapmaker_atlas_3d/`, and the server makes its control secret when none is given. Its entry point already passes `--maps /maps --community-maps /community-maps --public --ws-any-interface --ctl-any-interface --replay-any-interface --submit-any-interface --test-map-any-interface --counts-any-interface --results-dir /results --map-picture-program /usr/local/bin/ants_thumb_3d --map-picture-archive /usr/local/share/ants/mapmaker_atlas_3d/atlas.json`, and its default command is `--port 4001 --ws-port 4002 --ctl-port 4010`.
 
-`docker-compose.server.yml` is an example service. A secret and a maps folder may come from a `.env` file next to it (`.gitignore` keeps that file out of the repository). The unencrypted TCP game port (4001) is not published on the host (add `- "4001:4001"` in an override for LAN or development); the WebSocket (4002) and control (4010) ports are published on the host's loopback address only.
+`docker-compose.worker.yml` runs a dedicated game-server shard (without `ants-hub`) for multi-server scaling, while `docker-compose.stack.yml` runs the full all-in-one stack. A secret and a maps folder may come from a `.env` file next to it (`.gitignore` keeps that file out of the repository). The unencrypted TCP game port (4001) is not published on the host (add `- "4001:4001"` in an override for LAN or development); the WebSocket (4002) and control (4010) ports are published on the host's loopback address by default.
 
 ```bash
-docker compose -f docker-compose.server.yml up -d --build
+docker compose -f docker-compose.worker.yml up -d --build
 ```
 
 The service joins the external network `proxy-network`, which must exist: for a server alone, create it first with `docker network create proxy-network`. The services on that network trust each other: put only containers you trust on it (the stack's services and the proxy).

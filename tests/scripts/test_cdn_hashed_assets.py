@@ -517,7 +517,7 @@ class NginxImmutableAssetConfigTests(unittest.TestCase):
         self.assertIn('ln "$f.gz" "assets/$h/$f.gz"', runner)
         self.assertIn("tools/hash_game_assets.py", build_web)
         self.assertIn('--asset-origin "${ANTS_ASSET_ORIGIN:-}"', build_web)
-        for compose in ("docker-compose.yml", "docker-compose.stack.yml", "docker-compose.staging.yml"):
+        for compose in ("docker-compose.stack.yml", "docker-compose.worker.yml"):
             with self.subTest(compose=compose):
                 yml = stats.read(compose)
                 self.assertIn("ANTS_ASSET_ORIGIN: ${ANTS_ASSET_ORIGIN:-}", yml)
