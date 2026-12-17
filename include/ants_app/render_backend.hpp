@@ -151,6 +151,10 @@ public:
 
     // Primitives, blits, readback & present
     virtual void clear(uint8_t r, uint8_t g, uint8_t b, uint8_t a) = 0;
+    // Fractional translation for world-attached HUD geometry on the 3D (GL) backend.
+    virtual void fill_rect_offset(const SDL_Rect& rect, float, float, Color4u8 color, BlendMode blend) {
+        fill_rect(rect, color, blend);
+    }
     virtual void fill_rect(const SDL_Rect& rect, Color4u8 color, BlendMode blend) = 0;
     virtual void draw_rect(const SDL_Rect& rect, Color4u8 color, BlendMode blend) = 0;
     virtual void draw_line(int32_t x1, int32_t y1, int32_t x2, int32_t y2, Color4u8 color, BlendMode blend) = 0;
@@ -299,6 +303,7 @@ public:
 
     void clear(uint8_t r, uint8_t g, uint8_t b, uint8_t a) override;
     void fill_rect(const SDL_Rect& rect, Color4u8 color, BlendMode blend) override;
+    void fill_rect_offset(const SDL_Rect& rect, float dx, float dy, Color4u8 color, BlendMode blend) override;
     void draw_rect(const SDL_Rect& rect, Color4u8 color, BlendMode blend) override;
     void draw_line(int32_t x1, int32_t y1, int32_t x2, int32_t y2, Color4u8 color, BlendMode blend) override;
     void draw_point(int32_t x, int32_t y, Color4u8 color, BlendMode blend) override;

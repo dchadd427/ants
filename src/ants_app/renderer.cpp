@@ -688,8 +688,8 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         vp.view_y = flyover ? 0 : camera_.view_y;
         vp.viewport_w = flyover ? picture_.w : camera_.viewport_w;
         vp.viewport_h = flyover ? picture_.h : camera_.viewport_h;
-        vp.cam_x_px = (camera_.zoom == zoom::kNormal && camera_.overscroll_px == 0) ? static_cast<float>(camera_.world_x) : camera_.x;
-        vp.cam_y_px = (camera_.zoom == zoom::kNormal && camera_.overscroll_px == 0) ? static_cast<float>(camera_.world_y) : camera_.y;
+        vp.cam_x_px = camera_.x;
+        vp.cam_y_px = camera_.y;
         vp.zoom = camera_.zoom;
         vp.hud_team_id = hud_team_id_;
         vp.time_sec = static_cast<float>(template_now_ms_) * 0.001f;

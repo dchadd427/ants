@@ -52,6 +52,12 @@ public:
         bool is_ambient_bug{false};
     };
 
+    struct Anchor { float x, y, z; };
+    const Anchor* overlay_anchor(uint32_t id) const noexcept {
+        const auto it = walks_.find(id);
+        return it != walks_.end() && it->second.last_seen == collect_epoch_ ? &it->second.anchor : nullptr;
+    }
+
     UnitsRenderer3D() = default;
     ~UnitsRenderer3D();
 
@@ -130,6 +136,7 @@ private:
     };
 
     struct WalkTrack {
+        Anchor anchor{};
         float prev_tx{0.0f};
         float prev_tz{0.0f};
         float smooth_tx{0.0f};

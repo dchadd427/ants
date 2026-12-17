@@ -155,6 +155,14 @@ struct AntPortraitRequest {
 
 class Renderer3D {
 public:
+    OverlayProjection::Point ground_point(int32_t px, int32_t py) const noexcept {
+        return overlay_.project(static_cast<float>(px) / 32.0f, 0.0f, static_cast<float>(py) / 32.0f);
+    }
+    OverlayProjection::Point ant_point(uint32_t id, int32_t px, int32_t py) const noexcept {
+        const auto* a = units_.overlay_anchor(id);
+        return a ? overlay_.project(a->x, a->y, a->z) : ground_point(px, py);
+    }
+
     // Fixed 53-degree oblique orthographic projection constants (sourced from Camera3D)
     static constexpr float kPitchDeg = kCameraPitchDeg;
     static constexpr float kSin53 = kSinTheta;
@@ -517,6 +525,7 @@ private:
     TextureLibrary3D tex_lib_;
     TerrainRenderer3D terrain_;
     UnitsRenderer3D units_;
+    OverlayProjection overlay_{};
     CustomTeamColors custom_team_colors_{};
     ItemsRenderer3D items_;
     VfxRenderer3D vfx_;

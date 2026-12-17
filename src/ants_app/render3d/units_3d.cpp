@@ -808,6 +808,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         ft.prev_tx = base_tx;
         ft.prev_tz = base_tz;
         ft.last_seen = collect_epoch_;
+        wt.anchor = {tx, 0.0f, tz};
 
         if (tx < min_tx - kCullMargin || tx > max_tx + kCullMargin ||
             tz < min_tz - kCullMargin || tz > max_tz + kCullMargin) {
@@ -1256,6 +1257,9 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         inst.x = render_wx;
         inst.y = y_base;
         inst.z = render_wz;
+        // Undo model pivot compensation. Keep the tactical anchor at the feet or water surface.
+        wt.anchor = (in_water_pose || submerged) ? Anchor{water_cx, 0.0f, water_cz}
+            : Anchor{inst.x, hill_y + morph_y_lift, inst.z - z_anchor_offset};
         inst.yaw = yaw;
         inst.pose_row = pose_row;
         inst.clip_max_row = clip_max_row;

@@ -15,6 +15,7 @@
 #include "ants_app/png_decode.hpp"
 #include "ants_app/render3d/vfx_3d.hpp"
 #include "ants_app/renderer.hpp"
+#include "ants_app/render3d/renderer_3d.hpp"
 
 #if defined(__EMSCRIPTEN__)
   #include <emscripten.h>
@@ -127,11 +128,7 @@ namespace {
 // 100% original procedural 3D-HUD static tactical corner brackets for selected ants and anthills.
 // Replaces all 1998 CHD `ears`/`hillears` bitmap sprites in 3D mode (2D Classic never calls this).
 void draw_modern_brackets_3d(IRenderBackend2D& backend,
-                             const LayoutRect& picture,
-                             const LayoutPoint& origin,
-                             int32_t sx,
-                             int32_t sy,
-                             float cx_off,
+                             render3d::OverlayProjection::Point center,
                              float cy_off,
                              float half_w,
                              float half_h,
@@ -139,25 +136,24 @@ void draw_modern_brackets_3d(IRenderBackend2D& backend,
                              Color4u8 core_color,
                              Color4u8 accent_color,
                              bool is_hill) {
-    const float z = std::max(0.15f, zoom);
+    const float z = zoom;
     const float z_ui = std::clamp(z, 0.55f, 1.75f);
 
-    const int32_t ox = picture.x + origin.x;
-    const int32_t oy = picture.y + origin.y;
-    const int32_t x0 = ox + static_cast<int32_t>(std::lround(static_cast<float>(sx) + (cx_off - half_w) * z));
-    const int32_t x1 = ox + static_cast<int32_t>(std::lround(static_cast<float>(sx) + (cx_off + half_w) * z));
-    const int32_t y0 = oy + static_cast<int32_t>(std::lround(static_cast<float>(sy) + (cy_off - half_h) * z));
-    const int32_t y1 = oy + static_cast<int32_t>(std::lround(static_cast<float>(sy) + (cy_off + half_h) * z));
-    if (x1 - x0 < 8 || y1 - y0 < 8) return;
+    // Only size is integral. Every span shares the same unrounded translation.
+    center.y += cy_off * z;
+    const int32_t x1 = std::max(6, static_cast<int32_t>(std::lround(half_w * z)));
+    const int32_t y1 = std::max(6, static_cast<int32_t>(std::lround(half_h * z)));
+    const int32_t x0 = -x1;
+    const int32_t y0 = -y1;
 
     const int32_t thick = std::clamp(static_cast<int32_t>(std::lround((is_hill ? 3.0f : 2.2f) * z_ui)),
                                      2, is_hill ? 5 : 4);
     const int32_t max_aw = std::max(thick + 2, (x1 - x0) / 3);
     const int32_t max_ah = std::max(thick + 2, (y1 - y0) / 3);
     const int32_t arm_w = std::clamp(static_cast<int32_t>(std::lround((is_hill ? 20.0f : 8.5f) * z_ui)),
-                                     is_hill ? 10 : 5, max_aw);
+                                     std::min(is_hill ? 10 : 5, max_aw), max_aw);
     const int32_t arm_h = std::clamp(static_cast<int32_t>(std::lround((is_hill ? 18.0f : 8.5f) * z_ui)),
-                                     is_hill ? 10 : 5, max_ah);
+                                     std::min(is_hill ? 10 : 5, max_ah), max_ah);
 
     const Color4u8 halo{6, 10, 14, 215};
     const Color4u8 glint{255, 255, 255, is_hill ? uint8_t{150} : uint8_t{135}};
@@ -168,7 +164,7 @@ void draw_modern_brackets_3d(IRenderBackend2D& backend,
         const int32_t rw = std::max(xa, xb) - rx0 + 1;
         const int32_t rh = std::max(ya, yb) - ry0 + 1;
         if (rw > 0 && rh > 0) {
-            backend.fill_rect(SDL_Rect{rx0, ry0, rw, rh}, col, BlendMode::Blend);
+            backend.fill_rect_offset(SDL_Rect{rx0, ry0, rw, rh}, center.x, center.y, col, BlendMode::Blend);
         }
     };
 
@@ -690,20 +686,6 @@ void Renderer::draw_single_ant(const SceneAnt& ant) {
 }
 
 void Renderer::draw_anthill_selection_brackets(int32_t cx, int32_t cy, uint32_t elapsed_ms) {
-    if (view_3d_active_ && backend_) {
-        // 100% original modern tactical corner brackets for selected 3D anthills (respecting custom team color when set).
-        const size_t t = static_cast<size_t>(hud_team_id_ & 3u);
-        Color4u8 hill_core{76, 235, 152, 255};
-        if (custom_team_colors_[t].has_value()) {
-            const assets::ColorRGBA c = *custom_team_colors_[t];
-            hill_core = Color4u8{c.r, c.g, c.b, 255};
-        }
-        const Color4u8 hill_gold{244, 198, 96, 245};
-        draw_modern_brackets_3d(*backend_, picture_, origin_, cx, cy,
-                                0.0f, 4.0f, 62.0f, 60.0f, camera_.zoom,
-                                hill_core, hill_gold, true);
-        return;
-    }
     if (archive_ && texture_cache_ && 59 < archive_->animation_count()) {
         const auto& ears_seq = archive_->get_animation(59); // hillears
         if (!ears_seq.subitems.empty()) {
@@ -908,17 +890,11 @@ void Renderer::draw_overlays(const SceneList& scene, bool skip_3d_vfx) {
             }
             case SceneOverlayKind::SelectionMarker: {
                 const SceneSelectionMarker& mk = scene.selection_markers[entry.index];
-                int32_t sx = 0;
-                int32_t sy = 0;
-                camera_.world_to_screen(mk.px, mk.py, sx, sy);
-                const int32_t margin = view_3d_active_
-                    ? static_cast<int32_t>(std::ceil(160.0f * std::max(1.0f, camera_.zoom)))
-                    : 160;
-                if (sx < view.x - margin || sx > view.x + view.w + margin ||
-                    sy < view.y - margin || sy > view.y + view.h + margin) {
-                    break;
-                }
-                if (view_3d_active_ && skip_3d_vfx && backend_) {
+                if (skip_3d_vfx && renderer_3d_ && backend_) {
+                    const auto point = renderer_3d_->ant_point(mk.ant_id, mk.px, mk.py);
+                    const float margin_3d = 160.0f * std::max(1.0f, camera_.zoom);
+                    if (point.x < -margin_3d || point.x > static_cast<float>(canvas_w_) + margin_3d ||
+                        point.y < -margin_3d || point.y > static_cast<float>(canvas_h_) + margin_3d) break;
                     bool is_combat = false;
                     bool is_submerged = false;
                     for (const SceneAnt& sa : scene.ants) {
@@ -937,9 +913,17 @@ void Renderer::draw_overlays(const SceneList& scene, bool skip_3d_vfx) {
                     const float cy_off = is_submerged ? -3.0f : (is_combat ? -11.5f : -11.0f);
                     const float half_w = is_submerged ? 16.0f : (is_combat ? 21.5f : 18.5f);
                     const float half_h = is_submerged ? 16.0f : (is_combat ? 26.0f : 25.0f);
-                    draw_modern_brackets_3d(*backend_, picture_, origin_, sx, sy,
-                                            0.0f, cy_off, half_w, half_h, camera_.zoom,
+                    draw_modern_brackets_3d(*backend_, point,
+                                            cy_off, half_w, half_h, camera_.zoom,
                                             bracket_color, Color4u8{0, 0, 0, 0}, false);
+                    break;
+                }
+                int32_t sx = 0;
+                int32_t sy = 0;
+                camera_.world_to_screen(mk.px, mk.py, sx, sy);
+                constexpr int32_t margin = 160;
+                if (sx < view.x - margin || sx > view.x + view.w + margin ||
+                    sy < view.y - margin || sy > view.y + view.h + margin) {
                     break;
                 }
                 if (!archive_ || !texture_cache_) break;
@@ -953,12 +937,24 @@ void Renderer::draw_overlays(const SceneList& scene, bool skip_3d_vfx) {
             case SceneOverlayKind::HillBrackets: {
                 if (!scene.has_hill_brackets || (!view_3d_active_ && !archive_)) break;
                 const SceneHillBrackets& hb = scene.hill_brackets;
+                if (skip_3d_vfx && renderer_3d_ && backend_) {
+                    // 100% original modern tactical corner brackets for selected 3D anthills (respecting custom team color when set).
+                    const size_t t = static_cast<size_t>(hud_team_id_ & 3u);
+                    Color4u8 hill_core{76, 235, 152, 255};
+                    if (custom_team_colors_[t].has_value()) {
+                        const assets::ColorRGBA c = *custom_team_colors_[t];
+                        hill_core = Color4u8{c.r, c.g, c.b, 255};
+                    }
+                    const Color4u8 hill_gold{244, 198, 96, 245};
+                    draw_modern_brackets_3d(*backend_, renderer_3d_->ground_point(hb.px, hb.py),
+                                            4.0f, 62.0f, 60.0f, camera_.zoom,
+                                            hill_core, hill_gold, true);
+                    break;
+                }
                 int32_t sx = 0;
                 int32_t sy = 0;
                 camera_.world_to_screen(hb.px, hb.py, sx, sy);
-                const int32_t hmargin = view_3d_active_
-                    ? static_cast<int32_t>(std::ceil(128.0f * std::max(1.0f, camera_.zoom)))
-                    : 128;
+                constexpr int32_t hmargin = 128;
                 if (sx >= view.x - hmargin && sx <= view.x + view.w + hmargin &&
                     sy >= view.y - hmargin && sy <= view.y + view.h + hmargin) {
                     draw_anthill_selection_brackets(sx, sy, hb.elapsed_ms);

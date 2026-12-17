@@ -18,6 +18,7 @@
 #include "ants_app/health_changes.hpp"
 #include "ants_app/health_marks.hpp"
 #include "ants_app/renderer.hpp"
+#include "ants_app/render3d/renderer_3d.hpp"
 
 namespace ants::app {
 
@@ -46,7 +47,25 @@ void Renderer::draw_bars() {
     const double zoom = static_cast<double>(camera_.zoom);
     const LayoutRect view = layout_.view();
     const health::Rect screen{view.x, view.y, view.w, view.h};
+    const bool in_3d = view_3d_active_ && renderer_3d_ && renderer_3d_->initialized() &&
+                       !in_world_image_ && !backend_->get_render_target();
     for (const SceneHealthMark& m : scene_list_.health_marks) {
+        if (in_3d) {
+            const auto center = renderer_3d_->ant_point(m.ant_id, m.x, m.y);
+            const auto bar = health::bar(0, 0, m.hp, m.max_hp, zoom, health_thick_);
+            const auto& bounds = bar.framed ? bar.outline : bar.track;
+            const float left = center.x + static_cast<float>(bounds.x);
+            const float top = center.y + static_cast<float>(bounds.y);
+            if (left >= static_cast<float>(canvas_w_) || top >= static_cast<float>(canvas_h_) ||
+                left + static_cast<float>(bounds.w) <= 0.0f || top + static_cast<float>(bounds.h) <= 0.0f) continue;
+            const auto span = [&](health::Rect rect, Color4u8 color) {
+                backend_->fill_rect_offset({rect.x, rect.y, rect.w, rect.h}, center.x, center.y, color, BlendMode::Blend);
+            };
+            if (bar.framed) span(bar.outline, {0, 0, 0, 230});
+            span(bar.track, {40, 40, 40, static_cast<uint8_t>(bar.framed ? 255 : 170)});
+            span(bar.fill, {bar.color.r, bar.color.g, bar.color.b, 255});
+            continue;
+        }
         int32_t sx = 0;
         int32_t sy = 0;
         camera_.world_to_screen(m.x, m.y, sx, sy);               // (its answer, whether the ant itself is in view, is not asked: the bar stands above it)
