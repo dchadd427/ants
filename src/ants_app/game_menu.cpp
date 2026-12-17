@@ -35,7 +35,7 @@ constexpr PictureText picture_words() {
 constexpr PictureText kPictureWords = picture_words();
 
 // The table. Texts are plain ASCII with no markup (a skin puts them in with its text calls). The original's own names stay in the hints, so that a player who knows the options window finds them.
-constexpr std::array<Row, 31> kRows = {{
+constexpr std::array<Row, 32> kRows = {{
     {kMaster, "master", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch | kShowLive | kShowNew, "Master volume", "Everything you hear", ""},
     {kMusic, "music", Section::Sound, Kind::Slider, 0, 100, 65, kBoth | kShowWatch, "Music volume", "The original's \"Music Volume\"", ""},
     {kEffects, "effects", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch, "Sound effects volume", "The original's \"Sound Volume\"", ""},
@@ -65,6 +65,7 @@ constexpr std::array<Row, 31> kRows = {{
     {kGamepadDeadzone, "gamepad_deadzone", Section::Interface, Kind::Slider, GamepadSettings::kMinDeadzone, GamepadSettings::kMaxDeadzone, GamepadSettings::kDefaultDeadzone, kBoth | kShowWatch | kShowLive | kShowNew, "Controller deadzone", "Analog stick deadzone percent (5 to 45%)", ""},
     {kGamepadSensitivity, "gamepad_sensitivity", Section::Interface, Kind::Slider, GamepadSettings::kMinSensitivity, GamepadSettings::kMaxSensitivity, GamepadSettings::kDefaultSensitivity, kBoth | kShowWatch | kShowLive | kShowNew, "Controller sensitivity", "Stick camera pan and virtual cursor speed", ""},
     {kGamepadGlyphs, "gamepad_glyphs", Section::Interface, Kind::Choice, 0, 3, 0, kBoth | kShowWatch | kShowNew, "Controller prompts", "Button icon labels (Auto detects connected controller)", "Auto|Xbox|PlayStation|Nintendo"},
+    {kAutoPlayPotg, "auto_play_potg", Section::Interface, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Auto-play Play of the Game", "Play the match highlight clip automatically before the scorecard", "Off|On"},
     {kChat, "chat", Section::Game, Kind::Switch, 0, 1, 1, kBoth, "Participate in chat", "The original's option", "Off|On"},
     {kVersion, "version", Section::Game, Kind::Info, 0, 0, 0, kBoth, "Version", "", ""},
 }};
@@ -512,6 +513,7 @@ const char* MenuSettings::key(int row_id) noexcept {
         case kGamepadDeadzone:    return "gamepad_deadzone";
         case kGamepadSensitivity: return "gamepad_sensitivity";
         case kGamepadGlyphs:      return "gamepad_glyphs";
+        case kAutoPlayPotg:       return "auto_play_potg";
         default:                  return "";
     }
 }
@@ -600,6 +602,9 @@ void MenuSettings::load(const ConfigStore& store) {
             gamepad.glyphs = parsed_glyphs;
         }
     }
+    std::string auto_potg_raw = store.get_string(key(kAutoPlayPotg), "on", 8);
+    for (char& c : auto_potg_raw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    auto_play_potg = auto_potg_raw != "off" && auto_potg_raw != "0" && auto_potg_raw != "false";
 }
 
 void MenuSettings::write(ConfigStore& store, int row_id) const {
@@ -636,6 +641,7 @@ void MenuSettings::write(ConfigStore& store, int row_id) const {
         case kGamepadDeadzone:    store.set_int(key(kGamepadDeadzone), std::clamp(gamepad.deadzone, GamepadSettings::kMinDeadzone, GamepadSettings::kMaxDeadzone)); break;
         case kGamepadSensitivity: store.set_int(key(kGamepadSensitivity), std::clamp(gamepad.sensitivity, GamepadSettings::kMinSensitivity, GamepadSettings::kMaxSensitivity)); break;
         case kGamepadGlyphs:      store.set_string(key(kGamepadGlyphs), glyph_style_word(gamepad.glyphs)); break;
+        case kAutoPlayPotg:       store.set_string(key(kAutoPlayPotg), auto_play_potg ? "on" : "off"); break;
         default: break;
     }
 }
@@ -651,7 +657,7 @@ void MenuSettings::reset_all_to_defaults(ConfigStore& store) {
         // Interface
         "ant_health", "hp_numbers", "ant_health_style", "health_changes", "show_fps", "show_ping",
         "Scroll Speed", "zoom_enabled", "zoom", "cursor_size", "chat_filter", "hide_tutorial_banner",
-        "gamepad_deadzone", "gamepad_sensitivity", "gamepad_glyphs",
+        "gamepad_deadzone", "gamepad_sensitivity", "gamepad_glyphs", "auto_play_potg",
         // Game
         "Participate In Chat", "Show Quick Help at Startup",
         "Quick Chat F9", "Quick Chat F10", "Quick Chat F11", "Quick Chat F12",

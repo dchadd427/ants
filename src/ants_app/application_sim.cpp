@@ -67,6 +67,7 @@ const sim::WorldState& Application::shown_world() {
 }
 
 sim::SimulationEngine& Application::view_sim() {
+    if (replay_mode_) return sim_;
     return network_active() ? net_->view_engine() : sim_;       // (the confirmed engine while the prediction is off, and in every game of one machine)
 }
 
@@ -216,7 +217,7 @@ void Application::post_tick() {
 #if defined(__EMSCRIPTEN__)
     // A page that embeds several games (the site's lobby page) shows that the machines stay in step: every 100 ticks the game tells its parent page the tick and the
     // state hash (the page compares the hashes of the same tick)
-    if (network_active() && sim_.current_tick() % 100 == 0) {
+    if (!replay_mode_ && network_active() && sim_.current_tick() % 100 == 0) {
         const sim::StateHash h = sim_.state_hash();
         ants_post_sync_to_parent(static_cast<int>(local_player_id_), static_cast<int>(sim_.current_tick()), static_cast<int>(h.total >> 32), static_cast<int>(h.total & 0xFFFFFFFFu));
     }
@@ -231,26 +232,60 @@ void Application::post_tick() {
     if (bots_ && !sim_.is_match_over()) bots_->on_tick(sim_);        // the computer players, last: they act on the world that this tick made
 }
 
-void Application::check_match_over() {
-    if (!sim_.is_match_over() || match_over_handled_) return;
-    match_over_handled_ = true;
-    others_view_.forget();                                       // (the match is over: the world of both engines that it last showed is let go of, and no later match, or look, starts from it)
-    finish_recording();                                          // (the replay is the match as it ended: every command and every tick are in it)
-    live_stats_.finish(sim_, local_player_id_);                  // (the numbers of the results: counted for every tick of the match, or not at all; before the screen opens)
-    const auto& world = sim_.get_world_state();
-    scorecard_.set_report(watching_own_match_ ? watched_report_ : live_stats_.report());     // (the counted numbers: the new page's honors, Play of the game and second page; a report that is not ok shows the original's numbers only; the viewer of the match just played has the report that was kept)
+void Application::open_match_scorecard(const sim::MatchResult& result,
+                                       uint8_t seat,
+                                       sim::GameMode mode,
+                                       const MatchReport& report,
+                                       bool room_choice) {
+    scorecard_.set_report(report);
     scorecard_.set_watch_available(can_watch_play());            // (the Play of the game's Watch: only where the recording of this match can be opened)
-    scorecard_.set_room_choice(room_choice_applies());           // (a lobby room's match, on the page itself: "Back to the room" and "Back to Ants & Uncles" in place of Leave Game; checked while the seat is still known)
-    scorecard_.show(world.match_result, local_player_id_, world.game_mode);       // "Waiting for scores..."; the cue plays when the rows appear (update_scorecard)
+    scorecard_.set_room_choice(room_choice);                     // (a lobby room's match, on the page itself: "Back to the room" and "Back to Ants & Uncles" in place of Leave Game)
+    scorecard_.show(result, seat, mode);                         // "Waiting for scores..."; the cue plays when the rows appear (update_scorecard)
     update_picture();                                            // the results are the whole canvas (their wide page, or the original's own page)
     if (background_stepping_) pending_music_ = PendingMusic::Closed;     // (a hidden page changes no sound: the music closes when the page is shown)
     else close_music();                                          // FUN_010226da closes the music sequencer at once (0x1022714); nothing restarts it
     music_resume_on_activate_ = false;
+}
+
+void Application::check_match_over() {
+    if (!sim_.is_match_over() || match_over_handled_) return;
+    match_over_handled_ = true;
+    others_view_.forget();                                       // (the match is over: the world of both engines that it last showed is let go of, and no later match, or look, starts from it)
+    if (watching_own_match_) {
+        potg_active_ = false;
+        potg_overlay_.active = false;
+        potg_overlay_.skip_hovered = false;
+        potg_overlay_.skip_pressed = false;
+        local_player_id_ = watched_local_seat_;
+        open_match_scorecard(watched_match_result_, watched_local_seat_, watched_game_mode_, watched_report_, watched_room_choice_);
+        return;
+    }
+    finish_recording();                                          // (the replay is the match as it ended: every command and every tick are in it)
+    live_stats_.finish(sim_, local_player_id_);                  // (the numbers of the results: counted for every tick of the match, or not at all; before the screen opens)
+    const auto& world = sim_.get_world_state();
+    const MatchReport report = live_stats_.report();
+    const bool room_choice = room_choice_applies();
+    watched_match_result_ = world.match_result;
+    watched_game_mode_ = world.game_mode;
+    watched_local_seat_ = local_player_id_;
+    watched_report_ = report;
+    watched_room_choice_ = room_choice;
     if (on_match_over_ && network_active() && !net_->join_target().room.empty() && net_->my_seat() < sim::MAX_PLAYERS) {      // (a server's room: the page may offer the rematch, with the key that is still kept)
         const std::function<void(const std::string&)> fn = on_match_over_;
         fn(match_over_json(net_->join_target().room, net_->my_seat(), net_->start_info(), world.match_result));
     }
     if (net_) net_->freeze();                                    // the host stops sealing turns (and the key is let go of: the room is over)
+    if (should_auto_play_potg(report) && start_potg_playback(report.play, true)) {
+        return;
+    }
+    scorecard_.set_report(report);
+    scorecard_.set_watch_available(can_watch_play());            // (the Play of the game's Watch: only where the recording of this match can be opened)
+    scorecard_.set_room_choice(room_choice);                     // (a lobby room's match, on the page itself: "Back to the room" and "Back to Ants & Uncles" in place of Leave Game; checked while the seat is still known)
+    scorecard_.show(world.match_result, local_player_id_, world.game_mode);       // "Waiting for scores..."; the cue plays when the rows appear (update_scorecard)
+    update_picture();                                            // the results are the whole canvas (their wide page, or the original's own page)
+    if (background_stepping_) pending_music_ = PendingMusic::Closed;     // (a hidden page changes no sound: the music closes when the page is shown)
+    else close_music();                                          // FUN_010226da closes the music sequencer at once (0x1022714); nothing restarts it
+    music_resume_on_activate_ = false;
 }
 
 // Once per frame: a match that has ended without a tick of this application (a command, a drop-out) opens the results screen too; the screen's clock builds its

@@ -781,6 +781,10 @@
       $('setAntHealth').value = g.antHealth || 'hurt';
       $('setHealthStyle').value = g.antHealthStyle || 'bar';
       setSwitchVisual($('toggleHealthChanges'), g.healthChanges !== false);
+      const toggleAutoPotgEl = $('toggleAutoPlayPotg');
+      if (toggleAutoPotgEl) {
+        setSwitchVisual(toggleAutoPotgEl, g.autoPlayPotg !== false);
+      }
       syncChatFilterVisual(
         g.chatFilter !== undefined ? g.chatFilter : ctx.platform.DEFAULT_GAME_SETTINGS.chatFilter
       );
@@ -1182,6 +1186,7 @@
         antHealth: $('setAntHealth').value,
         antHealthStyle: $('setHealthStyle').value,
         healthChanges: Boolean(gameSettingsDraft.healthChanges),
+        autoPlayPotg: gameSettingsDraft.autoPlayPotg !== false,
         chatFilter: normalizeChatFilter(gameSettingsDraft.chatFilter),
         gamepadDeadzone: $('sliderGamepadDeadzone')
           ? Math.max(5, Math.min(45, Math.round(Number($('sliderGamepadDeadzone').value) || 15)))
@@ -1702,6 +1707,13 @@
         gameSettingsDraft.healthChanges = !gameSettingsDraft.healthChanges;
         setSwitchVisual($('toggleHealthChanges'), gameSettingsDraft.healthChanges);
       });
+      const toggleAutoPotgBtn = $('toggleAutoPlayPotg');
+      if (toggleAutoPotgBtn) {
+        toggleAutoPotgBtn.addEventListener('click', () => {
+          gameSettingsDraft.autoPlayPotg = gameSettingsDraft.autoPlayPotg === false;
+          setSwitchVisual(toggleAutoPotgBtn, gameSettingsDraft.autoPlayPotg);
+        });
+      }
       const antHealthEl = $('setAntHealth');
       if (antHealthEl) {
         antHealthEl.addEventListener('change', (ev) => {

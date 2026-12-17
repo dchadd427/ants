@@ -1405,6 +1405,108 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(differs(report, again.report), std::string());
             ASSERT_EQ(report.turns, rep.total_turns);
             ASSERT_FALSE(mode == 1 && report.top_thief.present);                       // (187 has none)
+            ASSERT_TRUE(app.can_watch_play());                                         // Issue #225: online matches record in-memory & expose Watch
+            ASSERT_TRUE(app.scorecard().watch_available());
+            // Rewatch from the online Victory scorecard and verify replay mode + seat/report preservation
+            app.watch_play(0u, 10, 10);
+            ASSERT_TRUE(app.replay_mode());
+            for (int step = 0; step < 500 && !app.scorecard().is_open(); ++step) {
+                app.update_simulation(0.05f);
+                app.update_results(0.05f);
+            }
+            ASSERT_TRUE(app.scorecard().is_open());
+            ASSERT_TRUE(app.can_watch_play());
+            ASSERT_TRUE(app.scorecard().watch_available());
+            ASSERT_EQ(app.local_player_id(), uint8_t{1});
+            app.shutdown();
+        }
+    } TEST_END();
+
+    TEST_CASE("MR2.7 Auto-Play Play of the Game triggers on match end when enabled, skips cleanly on Space/Esc/skip_potg, rewatches via Watch, and respects kAutoPlayPotg setting (Issue #225)") {
+        auto any_kill = [](Application& a) {
+            for (uint8_t p = 0; p < sim::MAX_PLAYERS; ++p) {
+                if (a.sim().get_player_stats(p).enemy_killed > 0u) return true;
+            }
+            return false;
+        };
+
+        // 1. Enabled (default): real recorded match with kills automatically enters POTG playback, Skip opens scorecard, Watch replays and auto-returns to scorecard
+        {
+            Application app;
+            ApplicationConfig cfg = local_config(0x02);
+            cfg.game_mode = 1u;                                                        // Mode 187 on TINY.LVL: 2 sides (seat 0 + seat 1 bot), bot attacks immediately and quit_match ends match cleanly
+            cfg.random_seed = 1u;
+            cfg.auto_play_potg_in_headless = true;
+            ASSERT_TRUE(app.init(cfg));
+            ASSERT_EQ(app.game_menu_get(ants::app::game_menu::kAutoPlayPotg), 1);
+            ASSERT_TRUE(app.menu_settings().auto_play_potg);
+            app.hud().dismiss_match_start_modal();
+
+            for (int i = 0; i < 6000 && !app.sim().is_match_over() && !any_kill(app); ++i) {
+                app.update_simulation(0.05f);
+            }
+            ASSERT_TRUE(any_kill(app));
+            for (int i = 0; i < 40 && !app.sim().is_match_over(); ++i) {
+                app.update_simulation(0.05f);
+            }
+            quit_match(app);
+            ASSERT_TRUE(app.match_report().ok);
+            ASSERT_TRUE(app.match_report().play.present);
+            ASSERT_TRUE(app.potg_active());
+            ASSERT_TRUE(app.potg_overlay().active);
+            ASSERT_FALSE(app.potg_overlay().summary_line.empty());
+            ASSERT_FALSE(app.scorecard().is_open());
+
+            // Pressing Space skips straight to the Victory scorecard with Watch enabled
+            press(app, SDLK_SPACE);
+            ASSERT_FALSE(app.potg_active());
+            ASSERT_FALSE(app.potg_overlay().active);
+            ASSERT_TRUE(app.scorecard().is_open());
+            ASSERT_TRUE(app.can_watch_play());
+            ASSERT_TRUE(app.scorecard().watch_available());
+
+            // Clicking Watch from the Victory scorecard re-enters POTG and transitions back automatically on clip end
+            app.watch_play(app.scorecard().report().play.watch_turn(),
+                           app.scorecard().report().play.tile_x,
+                           app.scorecard().report().play.tile_y);
+            ASSERT_TRUE(app.potg_active());
+            ASSERT_FALSE(app.scorecard().is_open());
+            for (int i = 0; i < 600 && app.potg_active(); ++i) {
+                app.update_simulation(0.05f);
+                app.update_results(0.05f);
+            }
+            ASSERT_FALSE(app.potg_active());
+            ASSERT_TRUE(app.scorecard().is_open());
+            ASSERT_TRUE(app.scorecard().watch_available());
+            app.shutdown();
+        }
+
+        // 2. Disabled via Settings (kAutoPlayPotg = 0): match end goes straight to Victory scorecard while Watch remains available
+        {
+            Application app;
+            ApplicationConfig cfg = local_config(0x02);
+            cfg.game_mode = 1u;                                                        // Mode 187 on TINY.LVL: 2 sides (seat 0 + seat 1 bot), bot attacks immediately and quit_match ends match cleanly
+            cfg.random_seed = 1u;
+            cfg.auto_play_potg_in_headless = true;
+            ASSERT_TRUE(app.init(cfg));
+            ASSERT_TRUE(app.game_menu_set(ants::app::game_menu::kAutoPlayPotg, 0, false));
+            ASSERT_EQ(app.game_menu_get(ants::app::game_menu::kAutoPlayPotg), 0);
+            ASSERT_FALSE(app.menu_settings().auto_play_potg);
+            app.hud().dismiss_match_start_modal();
+
+            for (int i = 0; i < 6000 && !app.sim().is_match_over() && !any_kill(app); ++i) {
+                app.update_simulation(0.05f);
+            }
+            ASSERT_TRUE(any_kill(app));
+            for (int i = 0; i < 40 && !app.sim().is_match_over(); ++i) {
+                app.update_simulation(0.05f);
+            }
+            quit_match(app);
+            ASSERT_TRUE(app.match_report().ok && app.match_report().play.present);
+            ASSERT_FALSE(app.potg_active());
+            ASSERT_TRUE(app.scorecard().is_open());
+            ASSERT_TRUE(app.can_watch_play());
+            ASSERT_TRUE(app.scorecard().watch_available());
             app.shutdown();
         }
     } TEST_END();

@@ -397,6 +397,7 @@ int Application::game_menu_get(int what) {
         case gm::kGamepadDeadzone:    return menu_settings_.gamepad.deadzone;
         case gm::kGamepadSensitivity: return menu_settings_.gamepad.sensitivity;
         case gm::kGamepadGlyphs:      return static_cast<int>(menu_settings_.gamepad.glyphs);
+        case gm::kAutoPlayPotg:       return menu_settings_.auto_play_potg ? 1 : 0;
         case gm::kScroll:             return hud_.get_scroll_speed();
         case gm::kChat:            return hud_.is_chat_enabled() ? 1 : 0;
         default:                   return -1;
@@ -537,6 +538,11 @@ bool Application::game_menu_set(int id, int value, bool save) {
             menu_settings_.gamepad.glyphs = static_cast<GamepadGlyphStyle>(value);
             if (save) menu_settings_.write(config_store_, id);
             gamepad_.set_settings(menu_settings_.gamepad);
+            return true;
+        case gm::kAutoPlayPotg:
+            if (value != 0 && value != 1) return false;
+            menu_settings_.auto_play_potg = value != 0;
+            if (save) menu_settings_.write(config_store_, id);
             return true;
         case gm::kAntHealth:
         case gm::kHealthStyle: {

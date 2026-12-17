@@ -8,6 +8,8 @@
 #include <iostream>
 
 #include "ants_app/application.hpp"
+#include "ants_app/potg_overlay_3d.hpp"
+#include "ants_app/scorecard_3d.hpp"
 #include "ants_app/version.hpp"
 #include "ants_replay/player.hpp"
 
@@ -148,18 +150,15 @@ std::string Application::match_over_json(const std::string& room, uint8_t seat, 
     return out + "]}";
 }
 
-// The recording of a match begins (an earlier one that was not finished is dropped, and so is the last file). The web build records nothing: its page has nowhere to keep a file, and the matches it plays in
-// rooms are recorded by the game server (docs/REPLAYS.md).
+// The recording of a match begins (an earlier one that was not finished is dropped, and so is the last file).
+// Both desktop and web builds record the lightweight turn stream in memory so Play of the Game Watch and Auto-Play
+// work across local and online matches; only desktop writes `.antsrep` files to disk (offer_replay).
 void Application::begin_recording(replay::Header head) {
     withdraw_replay();
     head.game_version = head_text(std::string(VERSION_STRING), replay::kMaxTextBytes);
     head.build_id = head_text(std::string(BUILD_ID), replay::kMaxTextBytes);
     for (std::string& name : head.names) name = net::clip_wire_name(name);                                // (a name is at most 32 characters of the table: protocol 29)
-#if defined(__EMSCRIPTEN__)
-    recorder_.reset();
-#else
     recorder_ = std::make_unique<replay::Recorder>(std::move(head));
-#endif
 }
 
 // The Start of a network match, as net_load_match has just applied it: the same data on every machine, so every machine's file holds the same match (the seat that wrote it is the only difference)
@@ -299,6 +298,10 @@ void Application::load_replay(const std::vector<uint8_t>& bytes) {
                 map_ok = true;
             }
         }
+    }
+    if (!map_ok && replay_use_last_match_level_ && has_last_match_raw_level_) {
+        replay_level_ = last_match_raw_level_;
+        map_ok = true;
     }
     if (!map_ok) {       // (the maps folders, cache, or embedded map)
         replay_failure_ = ReplayFailure::NoMap;
@@ -547,7 +550,14 @@ void Application::replay_ends() {
 }
 
 void Application::run_replay(float dt) {
+    if (potg_active_) {
+        potg_overlay_.anim_time_sec += std::clamp(dt, 0.0f, 0.1f);
+    }
     if (!replay_file_ || replay_failure_ != ReplayFailure::None || replay_cut_) {
+        if (potg_active_) {
+            finish_potg_to_scorecard();
+            return;
+        }
         sync_replay_dock_hud();
         return;
     }
@@ -599,6 +609,16 @@ void Application::run_replay(float dt) {
     }
     if (replay_live_ && turn_of(sim_) >= replay_limit()) tick_accumulator_ = 0.0f;       // (waiting for the next copy: the time that passes meanwhile is not owed, or the picture would rush when it comes)
     if (replay_failure_ == ReplayFailure::None && !replay_live_ && turn_of(sim_) >= file.total_turns && !replay_cut_ && !sim_.is_match_over()) replay_ends();
+    if (potg_active_) {
+        const uint32_t cur = turn_of(sim_);
+        const uint32_t span = (potg_end_turn_ > potg_start_turn_) ? (potg_end_turn_ - potg_start_turn_) : 1u;
+        const uint32_t done = (cur > potg_start_turn_) ? (cur - potg_start_turn_) : 0u;
+        potg_overlay_.progress = std::clamp(static_cast<float>(done) / static_cast<float>(span), 0.0f, 1.0f);
+        if (cur >= potg_end_turn_ || sim_.is_match_over() || replay_cut_ || replay_failure_ != ReplayFailure::None) {
+            finish_potg_to_scorecard();
+            return;
+        }
+    }
     sync_replay_dock_hud();
 }
 
@@ -663,7 +683,7 @@ void Application::sync_replay_dock_hud() {
     }
     return;
 #else
-    if (!replay_mode_ || !replay_file_ || replay_failure_ != ReplayFailure::None || scorecard_.is_open()) {
+    if (!replay_mode_ || !replay_file_ || replay_failure_ != ReplayFailure::None || scorecard_.is_open() || potg_active_) {
         if (hud_.hud_3d().replay_dock_visible()) {
             hud_.set_replay_dock_state(hud_3d::ReplayDockState{});
         }
@@ -792,21 +812,211 @@ bool Application::handle_replay_key_down(const SDL_KeyboardEvent& key) {
     return false;
 }
 
-// The results' Play of the game (scorecard.hpp, set_on_watch): the desktop game keeps the file of a game on this computer in memory (last_replay_), and the viewer can jump to a turn. A match of a room has no
-// file here (the game server records it) and the web build keeps none, so there is no Watch there. Nothing is changed unless the file can be shown: it was made by this build a moment ago, so it plays here, but a
-// map that cannot be found again leaves the results as they were.
+// The results' Play of the game (scorecard.hpp, set_on_watch): every played match (local or online, desktop or web)
+// keeps its lightweight turn stream in memory (`last_replay_`), so Watch and Auto-Play POTG work reliably after any
+// finished match while standalone `--replay` viewing keeps Watch disabled.
 bool Application::can_watch_play() const noexcept {
-#if defined(__EMSCRIPTEN__)
-    return false;
-#else
-    if (network_active()) return false;
     if (watching_own_match_) return replay_file_ != nullptr && replay_failure_ == ReplayFailure::None;      // (the viewer of the match just played: from its end page, Watch jumps again)
     return !replay_mode_ && !last_replay_.empty();
-#endif
+}
+
+bool Application::should_auto_play_potg(const MatchReport& report) const noexcept {
+    if (watching_own_match_ || replay_mode_ || tutorial_active()) return false;
+    if (config_.headless && !config_.auto_play_potg_in_headless) return false;
+    if (!menu_settings_.auto_play_potg) return false;
+    return report.ok && report.play.present && can_watch_play();
+}
+
+bool Application::start_potg_playback(const MatchReport::Play& play,
+                                      bool auto_triggered,
+                                      std::optional<uint32_t> explicit_start_turn) {
+    if (!play.present || !can_watch_play()) return false;
+
+    if (!watching_own_match_) {
+        const MatchReport report = live_stats_.report().ok ? live_stats_.report() : watched_report_;
+        replay_use_last_match_level_ = true;
+        load_replay(last_replay_);                                       // (start_replay lets go of last_replay_: the file is decoded before)
+        replay_use_last_match_level_ = false;
+        if (replay_failure_ != ReplayFailure::None || !replay_file_) {
+            replay_file_.reset();
+            replay_failure_ = ReplayFailure::None;
+            replay_failure_text_.clear();
+            return false;
+        }
+        replay_mode_ = true;
+        watching_own_match_ = true;
+        if (report.ok) watched_report_ = report;
+        config_.label_unnamed_teams = true;                              // (every seat of the match is shown, by its name or its color)
+        stop_bots();                                                     // (the computer players of the match are over: a viewer only looks)
+        start_replay();
+    }
+    if (!replay_file_ || replay_failure_ != ReplayFailure::None) return false;
+
+    constexpr uint32_t kPotgLeadTurns = 4u * MatchReport::kTurnsPerSecond;       // 4 seconds before play.turn
+    constexpr uint32_t kPotgMinClipTurns = 7u * MatchReport::kTurnsPerSecond;    // 7 seconds minimum highlight window
+    constexpr uint32_t kPotgMaxClipTurns = 9u * MatchReport::kTurnsPerSecond;    // 9 seconds maximum highlight window
+
+    const uint32_t total = replay_file_->total_turns;
+    if (total == 0u) return false;
+    uint32_t start_turn = explicit_start_turn.has_value()
+        ? *explicit_start_turn
+        : (play.turn > kPotgLeadTurns ? play.turn - kPotgLeadTurns : 0u);
+    if (start_turn >= total && total > 0u) {
+        start_turn = total > kPotgMinClipTurns ? total - kPotgMinClipTurns : 0u;
+    }
+    const uint32_t raw_tail = std::max<uint32_t>(play.seconds + 3u, 4u) * MatchReport::kTurnsPerSecond;
+    const uint32_t lead_actual = play.turn > start_turn ? (play.turn - start_turn) : 0u;
+    const uint32_t clip_len = std::clamp<uint32_t>(lead_actual + raw_tail, kPotgMinClipTurns, kPotgMaxClipTurns);
+    const uint32_t end_turn = std::min<uint32_t>(total, start_turn + clip_len);
+
+    const uint8_t seat = play.seat & 3u;
+    std::string player_name = replay_file_->head.names[seat];
+    if (player_name.empty()) player_name = scorecard_.seat_name(seat);
+    std::string ko_name;
+    if ((play.bonuses & MatchReport::kKnockedOut) != 0u) {
+        const uint8_t ko_seat = play.knocked_out & 3u;
+        ko_name = replay_file_->head.names[ko_seat];
+        if (ko_name.empty()) ko_name = scorecard_.seat_name(ko_seat);
+    }
+
+    potg_active_ = true;
+    potg_auto_triggered_ = auto_triggered;
+    potg_start_turn_ = start_turn;
+    potg_end_turn_ = end_turn;
+    potg_overlay_ = ui_3d::PotgOverlayState{};
+    potg_overlay_.active = true;
+    potg_overlay_.auto_triggered = auto_triggered;
+    potg_overlay_.team_id = seat;
+    potg_overlay_.player_name = std::move(player_name);
+    potg_overlay_.summary_line = ui_3d::format_potg_summary(play, ko_name);
+    potg_overlay_.clock_label = ui_3d::scorecard_format_clock(play.turn);
+    potg_overlay_.progress = 0.0f;
+    potg_overlay_.anim_time_sec = 0.0f;
+
+    watch_focus_ = play.tile_x >= 0 && play.tile_y >= 0;
+    watch_focus_x_ = play.tile_x;
+    watch_focus_y_ = play.tile_y;
+    replay_paused_ = false;
+    replay_speed_ = 1.0f;
+    auto_camera_.set_mode(CameraMode::Auto);
+    scorecard_.hide();
+    update_picture();
+    replay_jump_to(start_turn);
+    if (!replay_jumping_) {
+        auto_camera_.reset();
+        focus_watched_tile();
+    }
+    sync_replay_dock_hud();
+    return true;
+}
+
+void Application::finish_potg_to_scorecard() {
+    potg_active_ = false;
+    potg_auto_triggered_ = false;
+    potg_overlay_.active = false;
+    potg_overlay_.skip_hovered = false;
+    potg_overlay_.skip_pressed = false;
+    replay_paused_ = true;
+    replay_jumping_ = false;
+    match_over_handled_ = true;
+    audio_mixer_.stop_all();
+    local_player_id_ = watched_local_seat_;
+    open_match_scorecard(watched_match_result_, watched_local_seat_, watched_game_mode_, watched_report_, watched_room_choice_);
+    sync_replay_dock_hud();
+}
+
+void Application::skip_potg() {
+    if (!potg_active_) return;
+    finish_potg_to_scorecard();
+}
+
+void Application::reset_potg_and_replay_watch() {
+    potg_active_ = false;
+    potg_auto_triggered_ = false;
+    potg_start_turn_ = 0u;
+    potg_end_turn_ = 0u;
+    potg_overlay_ = ui_3d::PotgOverlayState{};
+    if (watching_own_match_) {
+        watching_own_match_ = false;
+        replay_mode_ = false;
+        replay_paused_ = false;
+        replay_jumping_ = false;
+        replay_cut_ = false;
+        replay_file_.reset();
+        replay_stats_pass_.reset();
+        replay_activity_curve_.clear();
+        replay_activity_built_turns_ = 0u;
+        hud_.set_view_only(false);
+        sync_replay_dock_hud();
+    }
+}
+
+void Application::render_potg_overlay() {
+    if (!potg_active_ || !potg_overlay_.active || !renderer_ || scorecard_.is_open()) return;
+    potg_layout_ = ui_3d::compute_potg_overlay_layout(picture_.w, picture_.h);
+    ui_3d::render_potg_overlay_3d(*renderer_, potg_overlay_, potg_layout_);
+}
+
+bool Application::handle_potg_key_down(const SDL_KeyboardEvent& key) {
+    if (!potg_active_ || scorecard_.is_open()) return false;
+    if (key.repeat != 0) return true;
+    const SDL_Keycode sym = key.keysym.sym;
+    if (sym == SDLK_SPACE || sym == SDLK_ESCAPE || sym == SDLK_RETURN || sym == SDLK_KP_ENTER) {
+        skip_potg();
+        return true;
+    }
+    return false;
+}
+
+bool Application::handle_potg_mouse_motion(int32_t x, int32_t y) {
+    if (!potg_active_ || scorecard_.is_open()) return false;
+    potg_layout_ = ui_3d::compute_potg_overlay_layout(picture_.w, picture_.h);
+    const bool hit = ui_3d::potg_overlay_hit_skip(potg_layout_, x, y);
+    potg_overlay_.skip_hovered = hit;
+    if (!hit) potg_overlay_.skip_pressed = false;
+    return hit;
+}
+
+bool Application::handle_potg_mouse_button(const SDL_MouseButtonEvent& button) {
+    if (!potg_active_ || scorecard_.is_open()) return false;
+    if (button.button != SDL_BUTTON_LEFT) return false;
+    potg_layout_ = ui_3d::compute_potg_overlay_layout(picture_.w, picture_.h);
+    const bool hit = ui_3d::potg_overlay_hit_skip(potg_layout_, button.x, button.y);
+    potg_overlay_.skip_hovered = hit;
+    if (button.type == SDL_MOUSEBUTTONDOWN) {
+        if (hit) {
+            potg_overlay_.skip_pressed = true;
+            audio_mixer_.play_sfx(sim::SoundID::ButtonClick, 1.0f, 255);
+            return true;
+        }
+        return false;
+    }
+    if (button.type == SDL_MOUSEBUTTONUP) {
+        const bool was_pressed = potg_overlay_.skip_pressed;
+        potg_overlay_.skip_pressed = false;
+        if (was_pressed && hit) {
+            skip_potg();
+            return true;
+        }
+        return was_pressed;
+    }
+    return false;
 }
 
 void Application::watch_play(uint32_t turn, int32_t tile_x, int32_t tile_y) {
     if (!can_watch_play()) return;
+    const MatchReport& report_ref = watching_own_match_
+        ? watched_report_
+        : (live_stats_.report().ok ? live_stats_.report() : watched_report_);
+    if (report_ref.ok && report_ref.play.present) {
+        MatchReport::Play play = report_ref.play;
+        if (tile_x >= 0 && tile_y >= 0) {
+            play.tile_x = tile_x;
+            play.tile_y = tile_y;
+        }
+        (void)start_potg_playback(play, false, turn);
+        return;
+    }
     watch_focus_ = tile_x >= 0 && tile_y >= 0;
     watch_focus_x_ = tile_x;
     watch_focus_y_ = tile_y;
@@ -824,7 +1034,9 @@ void Application::watch_play(uint32_t turn, int32_t tile_x, int32_t tile_y) {
         return;
     }
     const MatchReport report = live_stats_.report();                 // (start_replay lets go of the count: the report is kept for the viewer's end page)
+    replay_use_last_match_level_ = true;
     load_replay(last_replay_);                                       // (start_replay lets go of last_replay_: the file is decoded before)
+    replay_use_last_match_level_ = false;
     if (replay_failure_ != ReplayFailure::None || !replay_file_) {
         replay_file_.reset();
         replay_failure_ = ReplayFailure::None;

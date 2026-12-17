@@ -11,6 +11,7 @@
 #include "ants_app/renderer.hpp"
 #include "ants_app/scorecard.hpp"
 #include "ants_app/scorecard_3d.hpp"
+#include "ants_app/potg_overlay_3d.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_test_paths.hpp"
 #include "test_assert.hpp"
@@ -760,6 +761,75 @@ int main(int argc, char* argv[]) {
 #endif
         }
         SDL_Quit();
+    } TEST_END();
+
+    // 5. Play of the Game broadcast overlay banner layout, formatting, Skip hit-test, and zero-sprite rendering (Issue #225)
+    TEST_CASE("POTG broadcast overlay layout has zero overlap across 4:3/16:9/21:9, clean summaries, and responsive Skip hit-testing") {
+        const std::array<std::pair<int32_t, int32_t>, 4> sizes = {{
+            {640, 480}, {960, 540}, {1280, 720}, {1260, 540}
+        }};
+        for (const auto& [cw, ch] : sizes) {
+            const ui3d::PotgOverlayLayout l = ui3d::compute_potg_overlay_layout(cw, ch);
+            ASSERT_TRUE(inside(l.banner, cw, ch));
+            ASSERT_LE(l.banner.bottom(), ch - 24);
+            const std::array<LayoutRect, 6> parts = {{
+                l.accent_bar, l.eyebrow_box, l.name_box, l.summary_box, l.skip_btn, l.progress_track
+            }};
+            for (size_t i = 0; i < parts.size(); ++i) {
+                ASSERT_TRUE(contains(l.banner, parts[i]));
+                for (size_t j = i + 1; j < parts.size(); ++j) {
+                    ASSERT_FALSE(overlaps(parts[i], parts[j]));
+                }
+            }
+            ASSERT_TRUE(ui3d::potg_overlay_hit_skip(l, l.skip_btn.x, l.skip_btn.y));
+            ASSERT_TRUE(ui3d::potg_overlay_hit_skip(l, l.skip_btn.right() - 1, l.skip_btn.bottom() - 1));
+            ASSERT_FALSE(ui3d::potg_overlay_hit_skip(l, l.skip_btn.x - 1, l.skip_btn.y));
+            ASSERT_FALSE(ui3d::potg_overlay_hit_skip(l, l.skip_btn.right(), l.skip_btn.y));
+        }
+
+        // Pure heist summary never shows "0 kills"
+        MatchReport::Play heist{};
+        heist.present = true;
+        heist.kills = 0u;
+        heist.loot_stolen = 1250;
+        heist.raids = 3u;
+        heist.seconds = 4u;
+        heist.bonuses = MatchReport::kBigHeist | MatchReport::kClutchSwing;
+        const std::string heist_sum = ui3d::format_potg_summary(heist, "");
+        ASSERT_TRUE(heist_sum.find("1,250 pts") != std::string::npos);
+        ASSERT_TRUE(heist_sum.find("3-Thief heist") != std::string::npos);
+        ASSERT_TRUE(heist_sum.find("0 kills") == std::string::npos);
+
+        // Multi-kill + knockout summary
+        MatchReport::Play quad{};
+        quad.present = true;
+        quad.kills = 4u;
+        quad.seconds = 2u;
+        quad.bonuses = MatchReport::kMultiBurst | MatchReport::kKnockedOut;
+        const std::string quad_sum = ui3d::format_potg_summary(quad, "Obsidian");
+        ASSERT_TRUE(quad_sum.find("quad kill in 2 secs") != std::string::npos);
+        ASSERT_TRUE(quad_sum.find("knocked out Obsidian") != std::string::npos);
+
+        // Headless render verification (zero 1998 sprites, draws PLAY OF THE GAME + player + summary + Skip)
+        RecordingScorecardRenderer rec;
+        ui3d::PotgOverlayState st{};
+        st.active = true;
+        st.auto_triggered = true;
+        st.team_id = 2u;
+        st.player_name = "Azure";
+        st.summary_line = quad_sum;
+        st.clock_label = "7:00";
+        st.progress = 0.45f;
+        st.anim_time_sec = 0.5f;
+        st.skip_hovered = true;
+        const ui3d::PotgOverlayLayout lay = ui3d::compute_potg_overlay_layout(960, 540);
+        ui3d::render_potg_overlay_3d(rec, st, lay);
+        ASSERT_EQ(rec.sprite_draws, 0);
+        ASSERT_EQ(rec.png_draws, 0);
+        ASSERT_TRUE(rec.has_substr("PLAY OF THE GAME"));
+        ASSERT_TRUE(rec.has_substr("7:00"));
+        ASSERT_TRUE(rec.has_substr("Azure"));
+        ASSERT_TRUE(rec.has_substr("Skip"));
     } TEST_END();
 
     std::cout << "test_scorecard_3d: " << g_test_count << " tests, " << g_assert_count
