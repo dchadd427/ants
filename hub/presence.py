@@ -613,11 +613,61 @@ class Presence:
             self._staff_dirty = True
         if peer.identity is None:
             handle = self.guest_handle_of(peer)
-            if guest_name.strip():
+            prev_name = self.guest_name_of(peer)
+            if "guestName" in msg:
                 self.apply_guest_name(peer, guest_name)
+            new_name = self.guest_name_of(peer)
+            if new_name != prev_name:
                 self.sent_bytes = None
                 self.sent_staff_bytes = None
-            peer.send_text(self.dumps({"t": "guest", "h": handle, "i": self.guest_row_id(peer), "name": self.guest_name_of(peer)}))
+                if self.watchers:
+                    self.refresh(self.clock())
+            peer.send_text(self.dumps({"t": "guest", "h": handle, "i": self.guest_row_id(peer), "name": new_name}))
+
+    async def on_client_async(self, peer, msg, run_db):
+        """Async variant of on_client() offloading guest nickname checks and presence refresh off the event loop."""
+        if not set(msg) <= {"t", "platform", "version", "guestName"}:
+            return self.chat.mistake(peer, "bad")
+        platform = msg.get("platform")
+        version = msg.get("version", "")
+        guest_name = msg.get("guestName", "")
+        if not isinstance(platform, str) or platform not in CLIENT_PLATFORMS:
+            return self.chat.mistake(peer, "bad")
+        if version is None:
+            version = ""
+        if not isinstance(version, str) or (version != "" and not CLIENT_VERSION.match(version)):
+            return self.chat.mistake(peer, "bad")
+        if guest_name is None:
+            guest_name = ""
+        if not isinstance(guest_name, str) or len(guest_name) > 64:
+            return self.chat.mistake(peer, "bad")
+        info = (platform, version)
+        if self.clients.get(peer) != info:
+            self.clients[peer] = info
+            self.sent_staff_bytes = None
+            self._staff_dirty = True
+        if peer.identity is None:
+            handle = self.guest_handle_of(peer)
+            prev_name = self.guest_name_of(peer)
+            if "guestName" in msg:
+                if not guest_name or not guest_name.strip():
+                    self.guest_names.pop(peer, None)
+                else:
+                    cached = self.guest_names.get(peer)
+                    if cached is None or cached[0] != guest_name:
+                        resolved = await run_db(self.resolve_guest_name, guest_name)
+                        if self.alive(peer):
+                            self.guest_names[peer] = (guest_name, resolved)
+            if not self.alive(peer):
+                return
+            new_name = self.guest_name_of(peer)
+            if new_name != prev_name:
+                self.sent_bytes = None
+                self.sent_staff_bytes = None
+                if self.watchers:
+                    await self.refresh_async(self.clock(), run_db)
+            if self.alive(peer):
+                peer.send_text(self.dumps({"t": "guest", "h": handle, "i": self.guest_row_id(peer), "name": new_name}))
 
     def _flush_extras(self, alive, now):
         self.clients = {p: c for p, c in self.clients.items() if p in alive}
@@ -669,7 +719,13 @@ class Presence:
             self.where[peer] = guest_where(where)
             self.rooms.pop(peer, None)
             if name_present:
+                prev_name = self.guest_name_of(peer)
                 self.apply_guest_name(peer, raw_name)
+                if self.guest_name_of(peer) != prev_name:
+                    self.sent_bytes = None
+                    self.sent_staff_bytes = None
+                    if self.watchers:
+                        self.refresh(self.clock())
             return
         self.where[peer] = where
         if room is None:
