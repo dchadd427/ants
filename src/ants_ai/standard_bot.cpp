@@ -175,6 +175,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     if (tactics_.plan.brawl187 && view.game_mode() == sim::GameMode::Kills187) {
         brawl_.step(context);
         if (view.fog_of_war()) explore_.step(context);
+        mud_hump_.apply(view, tactics_.plan, profile_, ledger_, orders, false);
         if (tactics_.plan.r5_tactics) survival_.veto(context);
         if (trace_ != nullptr) emit_trace_look(view, orders, true, false, false, false);
         return;
@@ -446,6 +447,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
         }
         intents.swap(kept);
     }
+    mud_hump_.apply(view, plan, profile_, ledger_, orders, plan.gate && gate_.usable() && !fallback);
     if (plan.r5_tactics) survival_.veto(context);
     if (trace_ != nullptr) emit_trace_look(view, orders, false, fallback, gate_breaching, raiding);
 }
@@ -603,9 +605,11 @@ void StandardBot::end_fallback() {
 }
 
 void StandardBot::on_command(const sim::Command& command, Fate fate, uint64_t tick) {
-    // a waypoint of the walk round a bomb is no task's order: the tasks hear about the order they proposed
-    detour_.note(command, fate, tick);
-    for (const sim::Command& proposed : detour_.proposed(command)) on_proposed(proposed, fate, tick);
+    // a waypoint of the walk round a bomb or a mud-hump snap click is no task's order: the tasks hear about the order they proposed
+    for (const sim::Command& unwrapped : mud_hump_.handle_command(command, fate, tick)) {
+        detour_.note(unwrapped, fate, tick);
+        for (const sim::Command& proposed : detour_.proposed(unwrapped)) on_proposed(proposed, fate, tick);
+    }
 }
 
 void StandardBot::on_proposed(const sim::Command& command, Fate fate, uint64_t tick) {
