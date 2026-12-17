@@ -100,6 +100,8 @@ class TheText(unittest.TestCase):
         locations = {(m, p) for m, p, _ in location_headers()}
         for door in (("=", "/live"), ("^~", "/live/"), ("=", "/replays"), ("^~", "/replays/"), ("=", "/history"), ("^~", "/history/"), ("=", "/lobbies"), ("=", "/maps"), ("=", "/submissions"), ("=", "/admin"), ("^~", "/admin/api/")):
             self.assertIn(door, locations, door)
+        for ui_asset in ("/assets/ui_3d/app_icon_3d.png", "/assets/ui_3d/ants_logo.png"):
+            self.assertEqual(chosen(ui_asset), ("^~", "/assets/ui_3d/"), ui_asset)
 
     def test_the_old_addresses_of_the_page_of_the_matches_that_run_now_are_a_location_that_redirects_to_the_front_page_and_are_not_in_the_map(self):
         # (the server block's `if` runs before any location and keeps the query: an address in the map could not drop it. The old page took no query, and the front page acts on some, so none is passed on.)

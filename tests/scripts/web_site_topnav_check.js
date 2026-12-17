@@ -177,7 +177,7 @@ function makeEnv(opts) {
         header.className = 'topnav';
         const left = doc.createElement('div'); left.className = 'nav-left';
         const brand = doc.createElement('a'); brand.id = 'brandHome'; brand.className = 'brand-lockup'; brand.setAttribute('href', '/');
-        const img = doc.createElement('img'); img.id = 'brandEmblemImg'; img.src = 'assets/ui_3d/app_icon_3d.png';
+        const img = doc.createElement('img'); img.id = 'brandEmblemImg'; img.src = 'assets/ui_3d/app_icon_3d.png?v=5';
         brand.appendChild(img);
         left.appendChild(brand);
         const nav = doc.createElement('nav'); nav.className = 'nav-tabs';
@@ -280,6 +280,7 @@ function allHrefs(root) {
         await flush();
         const h = env.header;
         check('/matches builds brandHome -> /', env.doc.getElementById('brandHome').getAttribute('href') === '/');
+        check('/matches uses cache-busted v5 brand icon', env.doc.getElementById('brandEmblemImg').getAttribute('src') === '/assets/ui_3d/app_icon_3d.png?v=5');
         check('/matches builds PLAY CTA -> /?action=play', env.doc.getElementById('btnPlay').getAttribute('href') === '/?action=play');
         check('/matches marks Match History active + aria-current="page"',
             env.doc.getElementById('tabHistory').classList.contains('active') &&
@@ -466,6 +467,7 @@ function allHrefs(root) {
         await flush();
         check('/play unhides tabs, stats, profile and upgrades mapmaker/profile hrefs',
             !env.doc.getElementById('tabLobbies').classList.contains('hidden') &&
+            env.doc.getElementById('brandEmblemImg').src === '/assets/ui_3d/app_icon_3d.png?v=5' &&
             env.doc.getElementById('tabMapMaker').getAttribute('href') === '/?view=mapmaker' &&
             env.doc.getElementById('profilePill').getAttribute('href') === '/?action=profile');
         check('/play sets profileStatus to In Match when WASM match is running',
