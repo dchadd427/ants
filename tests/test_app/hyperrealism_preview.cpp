@@ -72,6 +72,7 @@ void dress_scene(SimulationEngine& sim, ants::assets::LevelData& level, TileCoor
     auto& grid = sim.grid_mut();
     for (int dx = -2; dx <= 2; ++dx)
         grid.place_firewall(static_cast<uint32_t>(p.x + dx), static_cast<uint32_t>(p.y - 2), 1u);
+    grid.place_powerup(p.x - 3, p.y - 2, 0u);
     grid.place_powerup(p.x + 3, p.y - 2, 4u);
 
     // Copy real pile stages and register their anchors with the renderer's level cache.
@@ -179,7 +180,16 @@ void report(const std::string& label, double elapsed_ms, int frames) {
               << std::fixed << std::setprecision(2) << ms << " ms/frame, " << 1000.0 / ms << " FPS\n";
 }
 
-void capture(SDL_Window* window, const fs::path& out) {
+struct Options {
+    fs::path out;
+    fs::path models_dir;
+    bool run_before{true};
+    bool run_after{true};
+    bool run_clip{true};
+};
+
+void capture(SDL_Window* window, const Options& opt) {
+    const fs::path& out = opt.out;
     fs::create_directories(out / "frames");
     ants::assets::AssetArchive archive;
     require(archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"),
@@ -199,7 +209,9 @@ void capture(SDL_Window* window, const fs::path& out) {
     require(renderer.get_output_size(width, height) && width == 1280 && height == 720, "Unexpected drawable size");
     renderer.set_canvas_size(width, height);
     renderer.set_layout(ants::app::ScreenLayout::full_bleed_size(width, height));
-    const auto models = ants::app::render3d::discover_models_3d_dir({}, {});
+    const auto models = opt.models_dir.empty()
+        ? ants::app::render3d::discover_models_3d_dir({}, {})
+        : opt.models_dir.string();
     require(!models.empty(), "Cannot find live model pack");
     std::string error;
     if (!renderer.enable_view_3d(models, &error)) throw std::runtime_error(error);
@@ -239,6 +251,8 @@ void capture(SDL_Window* window, const fs::path& out) {
     auto compare = [&](const WorldState& world, const std::string& name, float zoom, uint32_t ms) {
         frame_camera(zoom, 0.0f);
         for (bool enabled : {false, true}) {
+            if (!enabled && !opt.run_before) continue;
+            if (enabled && !opt.run_after) continue;
             renderer.set_hyperrealism_preview(enabled);
             const std::string label = name + (enabled ? "_after" : "_before");
             draw(world, ms, 0u);
@@ -257,9 +271,10 @@ void capture(SDL_Window* window, const fs::path& out) {
     require(sim.current_tick() == 90u, "Match stopped before tick 90");
     compare(sim.get_world_state(), "gameplay", 1.30f, 4500u);
 
-    // Native 960x540 viewport in the same hidden backbuffer. No scaling or window resize.
-    renderer.set_layout(ants::app::ScreenLayout::full_bleed_size(960, 540));
-    renderer.set_picture({0, 0, 960, 540});
+    if (!opt.run_clip) return;
+    // Native 1280x720 HD viewport in the same hidden backbuffer for razor-sharp 24-bit H.264 MP4 capture.
+    renderer.set_layout(ants::app::ScreenLayout::full_bleed_size(width, height));
+    renderer.set_picture({0, 0, width, height});
     renderer.set_hyperrealism_preview(true);
     frame_camera(1.55f, -22.0f);
     draw(sim.get_world_state(), 4500u, 0u);
@@ -278,15 +293,37 @@ void capture(SDL_Window* window, const fs::path& out) {
         total += draw(sim.get_world_state(), 4500u + ms, ms % ants::sim::TICK_MS);
         std::ostringstream filename;
         filename << "frame_" << std::setw(3) << std::setfill('0') << i << ".png";
-        save(renderer, out / "frames" / filename.str(), 960, 540);
+        save(renderer, out / "frames" / filename.str(), width, height);
     }
     report("battle", total, 120);
 }
 } // namespace
 
 int main(int argc, char* argv[]) {
-    if (argc != 3 || std::string(argv[1]) != "--out") {
-        std::cerr << "Usage: hyperrealism_preview --out <directory>\n";
+    Options opt{};
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--out" && i + 1 < argc) {
+            opt.out = argv[++i];
+        } else if (arg == "--models" && i + 1 < argc) {
+            opt.models_dir = argv[++i];
+        } else if (arg == "--only-before") {
+            opt.run_before = true;
+            opt.run_after = false;
+            opt.run_clip = false;
+        } else if (arg == "--only-after") {
+            opt.run_before = false;
+            opt.run_after = true;
+            opt.run_clip = true;
+        } else if (arg == "--no-clip") {
+            opt.run_clip = false;
+        } else {
+            std::cerr << "Usage: hyperrealism_preview --out <directory> [--models <dir>] [--only-before|--only-after] [--no-clip]\n";
+            return 2;
+        }
+    }
+    if (opt.out.empty()) {
+        std::cerr << "Usage: hyperrealism_preview --out <directory> [--models <dir>] [--only-before|--only-after] [--no-clip]\n";
         return 2;
     }
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
@@ -300,7 +337,7 @@ int main(int argc, char* argv[]) {
             SDL_CreateWindow("Hyperrealism preview", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
                              1280, 720, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN), SDL_DestroyWindow);
         if (!window) throw std::runtime_error(SDL_GetError());
-        capture(window.get(), argv[2]);
+        capture(window.get(), opt);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         result = 1;

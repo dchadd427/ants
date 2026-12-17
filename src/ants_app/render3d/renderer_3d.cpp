@@ -1426,6 +1426,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     const auto setup_pbr_program = [&]() {
         pbr_prog_.use();
         pbr_prog_.set_int("u_hyperrealism", hyper ? 1 : 0);
+        bind_hyper_pbr_glows(hyper, view.time_sec);
         pbr_prog_.set_mat4("u_viewProj", view_proj);
         pbr_prog_.set_mat4("u_lightViewProj", cached_light_vp_);
         pbr_prog_.set_vec3("u_cameraPos", camera_pos);

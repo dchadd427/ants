@@ -151,7 +151,11 @@ bool TextureLibrary3D::init(const ModelPack* textures_pack) {
     vram_bytes_ = 4u;
     static constexpr bool kKindSrgb[3] = {true, false, false};
     for (int k = 0; k < 3; ++k) {
+#if defined(__EMSCRIPTEN__)
         const uint32_t cap = std::clamp<uint32_t>(counts[k] + 4u, 8u, 128u);
+#else
+        const uint32_t cap = std::clamp<uint32_t>(counts[k] + 32u, 16u, 256u);
+#endif
         arrays_[k] = create_empty_array(cap, kKindSrgb[k]);
         if (arrays_[k] == 0u) {
             shutdown();
@@ -230,7 +234,19 @@ bool TextureLibrary3D::upload_rgba_to_layer(TextureKind3D kind, uint32_t layer,
 
 uint32_t TextureLibrary3D::create_png_layer(const uint8_t* png_bytes, size_t png_size, TextureKind3D kind) {
     const size_t ki = static_cast<size_t>(kind);
-    if (!gl::loaded() || ki >= 3u || png_bytes == nullptr || png_size == 0u || next_layer_[ki] >= array_cap_[ki]) {
+    if (!gl::loaded() || ki >= 3u || png_bytes == nullptr || png_size == 0u) {
+        return 0u;
+    }
+    uint64_t h = UINT64_C(14695981039346656037);
+    for (size_t i = 0u; i < png_size; ++i) {
+        h ^= static_cast<uint64_t>(png_bytes[i]);
+        h *= UINT64_C(1099511628211);
+    }
+    const std::string dedup_key = "#png|" + std::to_string(static_cast<unsigned>(kind)) + "|" +
+                                  std::to_string(png_size) + "|" + std::to_string(h);
+    auto it = layer_cache_.find(dedup_key);
+    if (it != layer_cache_.end()) return it->second;
+    if (next_layer_[ki] >= array_cap_[ki]) {
         return 0u;
     }
     DecodedImage img{};
@@ -238,6 +254,7 @@ uint32_t TextureLibrary3D::create_png_layer(const uint8_t* png_bytes, size_t png
     const uint32_t layer = next_layer_[ki];
     if (!upload_rgba_to_layer(kind, layer, img.rgba.data(), img.width, img.height)) return 0u;
     ++next_layer_[ki];
+    layer_cache_.emplace(dedup_key, layer);
     return layer;
 }
 

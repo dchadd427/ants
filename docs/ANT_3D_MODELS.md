@@ -1,6 +1,6 @@
 # Procedural 3D Models & Game Packs
 
-Procedural stylized 3D models (`glTF 2.0` `.glb`) for all six ant classes, 221 map items, and 239-tile PBR terrain of Ants 3D, compiled into deterministic `ANTS3DPK` v1 binary game packs loaded directly by the native and WebAssembly game engine.
+Procedural stylized 3D models (`glTF 2.0` `.glb`) for all six ant classes, 221 map items, and 239-tile PBR terrain of Ants 3D, compiled into deterministic `ANTS3DPK` v1 binary game packs loaded directly by the native and WebAssembly game engine. See also [`HYPERREALISM_PREVIEW.md`](HYPERREALISM_PREVIEW.md) for the opt-in `--hyperrealism` desktop HDR engine prototype.
 
 ## Selection tracking (#215)
 

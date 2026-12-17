@@ -169,6 +169,10 @@ in vec3 v_worldNormal;
 uniform int u_hyperrealism;
 #ifndef ANTS_WEBGL
 in vec3 v_eyeNormal;
+uniform vec4 u_glows[8];
+uniform vec3 u_glowColors[8];
+uniform int u_glowCount;
+uniform float u_time;
 #endif
 in vec3 v_color;
 in vec2 v_uv;
@@ -681,7 +685,7 @@ void main() {
         float edge = 1.0-clamp(dot(N,V),0.0,1.0);
         if (matKind == 2 || matKind == 5 || matKind == 4) {
             float grain = cuticle(v_worldPos);
-            float strength = matKind == 2 ? 0.0020 : (matKind == 5 ? 0.0036 : 0.0014);
+            float strength = matKind == 2 ? 0.0014 : (matKind == 5 ? 0.0036 : 0.0014);
             N = grainNormal(v_worldPos,N,grain,strength);
             rough = clamp(rough+(grain-0.5)*(matKind == 2 ? 0.10 : 0.06),0.10,0.98);
             float trough = mix(0.92,1.02,smoothstep(0.14,0.78,grain));
@@ -780,6 +784,25 @@ void main() {
                          + coatLight(u_rimDir,u_rimColor,N_coat,V,coatR));
         Lo = Lo*(1.0-coatW*(0.04+0.96*pow5(1.0-dot(V,N_coat)))) + layer;
         specAcc += layer;
+    }
+)GLSL" R"GLSL(
+    if (u_hyperrealism != 0 && u_glowCount > 0) {
+        for (int gi = 0; gi < 8; ++gi) {
+            if (gi >= u_glowCount) break;
+            vec4 glw = u_glows[gi];
+            vec3 toL = vec3(glw.x, 0.42, glw.y) - v_worldPos;
+            float dist = length(toL);
+            vec3 L = toL / max(dist, 0.001);
+            float flick = 0.80 + 0.14*sin(u_time*13.7 + float(gi)*2.3) + 0.08*sin(u_time*27.3 + float(gi)*5.1);
+            float rad = max(glw.z * 1.55, 0.70);
+            float att = exp(-(dist*dist)/(rad*rad*0.52)) * glw.w * flick;
+            vec3 fireCol = u_glowColors[gi] * vec3(1.50, 0.78, 0.28) * (2.8 * att);
+            float wrap = clamp((dot(N, L) + 0.35) / 1.35, 0.0, 1.0);
+            Lo += albedo * (1.0 - met) * (wrap / PI) * fireCol;
+            vec3 fSpec = coatLight(L, fireCol, N_coat, V, max(coatR, 0.15)) * max(coatW, 0.32);
+            Lo += fSpec;
+            specAcc += fSpec;
+        }
     }
 #endif
     PBR_MP vec3 bakedAo = vec3(vMax);

@@ -584,6 +584,7 @@ private:
     // Lazy offscreen 3D scene FBO for crisp macOS Retina / WebGL2 resolution-budget & FXAA scaling (2D HUD stays native)
     bool ensure_hyper_hdr_fbo(int32_t w, int32_t h);
     void destroy_hyper_hdr_fbo() noexcept;
+    void bind_hyper_pbr_glows(bool enabled, float time_sec);
     void composite_hyper_hdr(int32_t x, int32_t y, const LayoutRect& clip,
                              float depth_span, float near_plane, float far_plane, float radius);
     bool hyperrealism_preview_{false};

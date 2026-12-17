@@ -1816,10 +1816,14 @@ void main() {
             if (i >= u_glowCount) break;
             vec4 glw = u_glows[i];
             float d = length(p - glw.xy) / max(glw.z, 0.25);
-            float flick = 0.86 + 0.14 * sin(u_time * 10.5 + float(i) * 2.3);
+            float flick = u_hyperrealism != 0
+                ? (0.80 + 0.14 * sin(u_time * 13.7 + float(i) * 2.3) + 0.08 * sin(u_time * 27.3 + float(i) * 5.1))
+                : (0.86 + 0.14 * sin(u_time * 10.5 + float(i) * 2.3));
             vec3 gDir = normalize(vec3(glw.x - p.x, 0.9, glw.y - p.y));
             float gWrap = 0.65 + 0.35 * max(dot(N, gDir), 0.0);
-            lit += (albedo + vec3(0.05)) * u_glowColors[i] * exp(-d * d * 2.1) * glw.w * flick * gWrap;
+            float fall = u_hyperrealism != 0 ? exp(-d * d * 1.45) * 1.85 : exp(-d * d * 2.1);
+            vec3 gCol = u_hyperrealism != 0 ? u_glowColors[i] * vec3(1.38, 0.80, 0.34) : u_glowColors[i];
+            lit += (albedo + vec3(0.05)) * gCol * fall * glw.w * flick * gWrap;
         }
     }
 

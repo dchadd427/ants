@@ -2,6 +2,7 @@
 
 #include "ants_app/gl_api.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -97,6 +98,28 @@ void main() {
     vec3 amp = sqrt(clamp(min(lo,1.0-hi)/max(hi,vec3(0.001)),0.0,1.0));
     vec3 weight = -amp/(8.0-3.0*0.14)*(1.0-edge*0.88);
     vec3 color = clamp((aa+weight*(n+s+w+e))/(1.0+4.0*weight),0.0,1.0);
+    // Subtle miniature tilt-shift macro DoF: center combat band stays 100% tack-sharp.
+    float zCenter = distanceAt(vec2(0.5,0.5));
+    float zHere = distanceAt(v_uv);
+    float tiltBand = smoothstep(0.24,0.54,abs(v_uv.y-0.48));
+    float depthFactor = smoothstep(0.35,2.40,abs(zHere-zCenter));
+    float coc = clamp(tiltBand*(0.68+0.32*depthFactor),0.0,1.0)*2.5;
+    if (coc > 0.12) {
+        vec3 acc = color;
+        float wsum = 1.0;
+        float ang = 0.52;
+        for (int i = 0; i < 8; ++i) {
+            float rad = sqrt((float(i)+0.5)/8.0)*coc;
+            vec2 off = vec2(cos(ang),sin(ang))*rad*u_pixel;
+            ang += 2.39996323;
+            vec2 suv = clamp(v_uv+off,vec2(0.001),vec2(0.999));
+            float zs = distanceAt(suv);
+            float sw = 1.0 - 0.55*smoothstep(0.18,0.65,zHere-zs);
+            acc += film(suv,shade)*sw;
+            wsum += sw;
+        }
+        color = mix(color,acc/wsum,smoothstep(0.12,0.80,coc));
+    }
     vec2 vp = v_uv*2.0-1.0;
     color *= clamp(1.0-0.08*dot(vp,vp),0.88,1.0);
     fragColor = vec4(mix(color*12.92,1.055*pow(color,vec3(1.0/2.4))-0.055,
@@ -112,6 +135,35 @@ void Renderer3D::set_hyperrealism_preview(bool enabled) noexcept {
 
 bool Renderer3D::hyperrealism_preview() const noexcept {
     return hyperrealism_preview_;
+}
+
+void Renderer3D::bind_hyper_pbr_glows(bool enabled, float time_sec) {
+#if !defined(__EMSCRIPTEN__)
+    if (!enabled) {
+        pbr_prog_.set_int("u_glowCount", 0);
+        return;
+    }
+    float glw_data[32] = {};
+    float glw_col[24] = {};
+    const int glw_count = static_cast<int>(std::min<size_t>(glows_.size(), 8u));
+    for (int i = 0; i < glw_count; ++i) {
+        const TerrainGlow& g = glows_[static_cast<size_t>(i)];
+        glw_data[i * 4 + 0] = g.x;
+        glw_data[i * 4 + 1] = g.z;
+        glw_data[i * 4 + 2] = g.radius;
+        glw_data[i * 4 + 3] = g.intensity;
+        glw_col[i * 3 + 0] = g.r;
+        glw_col[i * 3 + 1] = g.g;
+        glw_col[i * 3 + 2] = g.b;
+    }
+    pbr_prog_.set_vec4_array("u_glows[0]", 8, glw_data);
+    pbr_prog_.set_vec3_array("u_glowColors[0]", 8, glw_col);
+    pbr_prog_.set_int("u_glowCount", glw_count);
+    pbr_prog_.set_float("u_time", time_sec);
+#else
+    (void)enabled;
+    (void)time_sec;
+#endif
 }
 
 bool Renderer3D::ensure_hyper_hdr_fbo(int32_t w, int32_t h) {
