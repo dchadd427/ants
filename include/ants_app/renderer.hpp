@@ -564,6 +564,8 @@ public:
     void end_frame();
     /// Requests a synchronous GPU flush on the next backend present() (e.g. after focus/expose/countdown transitions).
     void set_present_sync(bool sync) noexcept { if (backend_) backend_->set_present_sync(sync); }
+    void set_opaque_backbuffer_alpha(bool opaque) noexcept { if (backend_) backend_->set_opaque_backbuffer_alpha(opaque); }
+    bool opaque_backbuffer_alpha() const noexcept { return backend_ && backend_->opaque_backbuffer_alpha(); }
     bool set_swap_interval(int32_t interval) { return backend_ ? backend_->set_swap_interval(interval) : false; }
     int32_t swap_interval() const noexcept { return backend_ ? backend_->swap_interval() : 0; }
 

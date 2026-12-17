@@ -6,6 +6,7 @@
 #include "ants_app/render_backend.hpp"
 #include "ants_app/canvas_layout.hpp"
 #include "ants_app/gl_api.hpp"
+#include "ants_app/win32_dwm_present.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -15,6 +16,19 @@
 #if defined(__EMSCRIPTEN__)
 #include <emscripten/html5.h>
 #include <unordered_map>
+#elif defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#if defined(__has_include) && __has_include(<SDL_syswm.h>)
+#include <SDL_syswm.h>
+#else
+#include <SDL2/SDL_syswm.h>
+#endif
 #endif
 
 namespace ants::app {
@@ -339,6 +353,8 @@ void Gl2dBackend::shutdown() {
     vbo_cap_bytes_ = 0u;
     u_proj_size_ = u_flip_y_ = u_tex_ = -1;
     current_target_ = TextureHandle{0};
+    present_sync_ = false;
+    opaque_backbuffer_alpha_ = false;
     default_clip_enabled_ = false;
     default_clip_rect_ = SDL_Rect{0, 0, 0, 0};
     logical_w_ = logical_h_ = 0;
@@ -995,17 +1011,105 @@ int32_t Gl2dBackend::swap_interval() const noexcept {
 #endif
 }
 
+void Gl2dBackend::enforce_opaque_default_backbuffer_alpha() {
+    if (gl_ctx_ == nullptr) return;
+    const uint32_t prev_fbo = active_fbo();
+    if (prev_fbo != 0) gl::bind_framebuffer(gl::kFramebuffer, 0);
+    // DWM sees the whole extended frame, including bars outside the canvas and any UI clip.
+    gl::disable(gl::kScissorTest);
+    gl::color_mask(gl::kFalse, gl::kFalse, gl::kFalse, gl::kTrue);
+    gl::clear_color(0.0f, 0.0f, 0.0f, 1.0f);
+    gl::clear(gl::kColorBufferBit);
+    gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
+    if (prev_fbo != 0) gl::bind_framebuffer(gl::kFramebuffer, prev_fbo);
+}
+
 void Gl2dBackend::present() {
     if (gl_ctx_ == nullptr || window_ == nullptr) return;
     flush();
+    if (opaque_backbuffer_alpha_) enforce_opaque_default_backbuffer_alpha();
     if (present_sync_) {
         gl::finish();
         SDL_GL_SwapWindow(window_);
         gl::flush();
+        flush_win32_dwm_composition();
         present_sync_ = false;
         return;
     }
     SDL_GL_SwapWindow(window_);
 }
+
+#if defined(_WIN32) && !defined(__EMSCRIPTEN__)
+namespace {
+
+struct DwmMargins { int cxLeftWidth, cxRightWidth, cyTopHeight, cyBottomHeight; };
+constexpr DWORD kDwmwaWindowCornerPreference = 33u;
+constexpr DWORD kDwmwaBorderColor = 34u;
+constexpr DWORD kDwmwcpDefault = 0u;
+constexpr DWORD kDwmwcpDoNotRound = 1u;
+constexpr DWORD kDwmwaColorNone = 0xFFFFFFFEu;
+constexpr DWORD kDwmwaColorDefault = 0xFFFFFFFFu;
+
+template <typename Fn>
+Fn resolve_dwm_proc(HMODULE module, const char* name) noexcept {
+    const FARPROC address = GetProcAddress(module, name);
+    Fn fn = nullptr;
+    static_assert(sizeof(fn) == sizeof(address));
+    std::memcpy(&fn, &address, sizeof(fn));
+    return fn;
+}
+
+struct Win32DwmApi {
+    HRESULT (WINAPI *extend)(HWND, const DwmMargins*) = nullptr;
+    HRESULT (WINAPI *set_attribute)(HWND, DWORD, const void*, DWORD) = nullptr;
+    HRESULT (WINAPI *flush)() = nullptr;
+
+    Win32DwmApi() noexcept {
+        HMODULE module = GetModuleHandleW(L"dwmapi.dll");
+        if (!module) module = LoadLibraryW(L"dwmapi.dll");
+        if (!module) return;
+        extend = resolve_dwm_proc<decltype(extend)>(module, "DwmExtendFrameIntoClientArea");
+        set_attribute = resolve_dwm_proc<decltype(set_attribute)>(module, "DwmSetWindowAttribute");
+        flush = resolve_dwm_proc<decltype(flush)>(module, "DwmFlush");
+    }
+};
+
+const Win32DwmApi& win32_dwm_api() noexcept {
+    static const Win32DwmApi instance;
+    return instance;
+}
+
+}  // namespace
+
+bool apply_win32_dwm_composition(SDL_Window* window, const Win32DwmCompositionPlan& plan) noexcept {
+    if (!window) return false;
+    SDL_SysWMinfo info{};
+    SDL_VERSION(&info.version);
+    if (!SDL_GetWindowWMInfo(window, &info) || info.subsystem != SDL_SYSWM_WINDOWS || !info.info.win.window) {
+        return false;
+    }
+
+    const HWND hwnd = info.info.win.window;
+    const auto& api = win32_dwm_api();
+    // Older Windows versions can support frame extension without the Windows 11 attributes.
+    if (api.set_attribute) {
+        const DWORD corners = plan.disable_rounded_corners ? kDwmwcpDoNotRound : kDwmwcpDefault;
+        const DWORD border = plan.hide_window_border ? kDwmwaColorNone : kDwmwaColorDefault;
+        api.set_attribute(hwnd, kDwmwaWindowCornerPreference, &corners, static_cast<DWORD>(sizeof(corners)));
+        api.set_attribute(hwnd, kDwmwaBorderColor, &border, static_cast<DWORD>(sizeof(border)));
+    }
+    const int margin = plan.frame_margin;
+    const DwmMargins margins{margin, margin, margin, margin};
+    return api.extend && api.extend(hwnd, &margins) == S_OK;
+}
+
+void flush_win32_dwm_composition() noexcept {
+    const auto& api = win32_dwm_api();
+    if (api.flush) api.flush();
+}
+#else
+bool apply_win32_dwm_composition(SDL_Window*, const Win32DwmCompositionPlan&) noexcept { return false; }
+void flush_win32_dwm_composition() noexcept {}
+#endif
 
 }  // namespace ants::app
