@@ -24,9 +24,10 @@ from ci_workflow import Workflow, checkouts_that_keep_credentials, read  # noqa:
 FULL = Workflow(os.path.join(REPO, ".github", "workflows", "ci.yml"))
 CODEQL = Workflow(os.path.join(REPO, ".github", "workflows", "codeql.yml"))
 QUICK = Workflow(os.path.join(REPO, ".github", "workflows", "quick.yml"))
+PROMOTE_LIVE = Workflow(os.path.join(REPO, ".github", "workflows", "promote-live.yml"))
 INSTALLERS = Workflow(os.path.join(REPO, ".github", "workflows", "release-installers.yml"))
 PACKAGES = Workflow(os.path.join(REPO, ".github", "workflows", "release-packages.yml"))
-ALL_WORKFLOWS = (FULL, CODEQL, QUICK, INSTALLERS, PACKAGES)
+ALL_WORKFLOWS = (FULL, CODEQL, QUICK, PROMOTE_LIVE, INSTALLERS, PACKAGES)
 yaml = ci.yaml
 
 DEFAULT_SUITE_LIMIT = 900
@@ -111,7 +112,7 @@ class NoSelfHostedRunners(unittest.TestCase):
 
     def test_the_workflows_are_these_and_none_uses_a_self_hosted_runner(self):
         self.assertEqual(sorted(os.listdir(os.path.join(REPO, ".github", "workflows"))),
-                         ["ci.yml", "codeql.yml", "quick.yml", "release-installers.yml", "release-packages.yml"])
+                         ["ci.yml", "codeql.yml", "promote-live.yml", "quick.yml", "release-installers.yml", "release-packages.yml"])
         for workflow in ALL_WORKFLOWS:
             self.assertTrue(workflow.exists, workflow.path)
             self.assertNotIn("self-hosted", workflow.code().lower(), workflow.path)
@@ -307,6 +308,7 @@ class TheReleaseInstallersWorkflow(unittest.TestCase):
         on = triggers_of(INSTALLERS.doc)
         self.assertEqual(set(on), {"workflow_dispatch"})
         self.assertEqual(on["workflow_dispatch"]["inputs"]["publish"]["default"], False)
+        self.assertEqual(on["workflow_dispatch"]["inputs"]["promote_live"]["default"], True)
         self.assertEqual(INSTALLERS.doc.get("permissions"), {"contents": "read"})
         for job_id, job in INSTALLERS.doc["jobs"].items():
             perms = job.get("permissions") or {}
@@ -400,6 +402,43 @@ class TheReleaseInstallersWorkflow(unittest.TestCase):
         self.assertIn('if [ -z "$GH_TOKEN" ]', upload["run"])
         for step in pub_steps:
             self.assertNotRegex(step.get("run", ""), r"\b(cmake|ninja|make|msbuild|electron-builder)\b", "publish job builds nothing")
+        promote_steps = [s for s in pub_steps if "live_branch_gate.py check-release-assets" in s.get("run", "")]
+        self.assertEqual(len(promote_steps), 1, "publish job must verify published release assets before advancing live")
+        promote_step = promote_steps[0]
+        self.assertIn("inputs.publish", str(promote_step.get("if", "")))
+        self.assertIn("inputs.promote_live", str(promote_step.get("if", "")))
+        self.assertIn("force=false", promote_step["run"])
+        self.assertIn("live_branch_gate.py check-fast-forward", promote_step["run"])
+
+
+@unittest.skipUnless(yaml, "PyYAML is needed")
+class ThePromoteLiveWorkflow(unittest.TestCase):
+    """The manual-only live branch promotion workflow (.github/workflows/promote-live.yml): defaults to dry-run, enforces protocol gating via live_branch_gate.py, never force-pushes, and uses zero secrets."""
+
+    def test_manual_dispatch_dry_run_protocol_gate_and_security(self):
+        self.assertTrue(PROMOTE_LIVE.exists)
+        on = triggers_of(PROMOTE_LIVE.doc)
+        self.assertEqual(set(on), {"workflow_dispatch"})
+        inputs = on["workflow_dispatch"]["inputs"]
+        self.assertEqual(inputs["dry_run"]["default"], True)
+        self.assertEqual(inputs["allow_protocol_change"]["default"], False)
+        self.assertEqual(PROMOTE_LIVE.doc.get("permissions"), {"contents": "read"})
+        self.assertEqual(list(PROMOTE_LIVE.doc["jobs"]), ["promote"])
+        job = PROMOTE_LIVE.doc["jobs"]["promote"]
+        self.assertEqual(job.get("runs-on"), "ubuntu-24.04")
+        self.assertEqual(job.get("permissions"), {"contents": "write"})
+        self.assertEqual(checkouts_that_keep_credentials(PROMOTE_LIVE.text), [])
+        for word in ("secrets.", "vars.", "webhook", "self-hosted", "force=true", "--force"):
+            self.assertNotIn(word, PROMOTE_LIVE.code().lower())
+        script = "\n".join(step.get("run", "") for step in job.get("steps", []))
+        self.assertNotIn("${{", script)
+        for needle in (
+            "tools/live_branch_gate.py parse-protocol",
+            "tools/live_branch_gate.py check-hotfix",
+            "tools/live_branch_gate.py check-fast-forward",
+            "force=false",
+        ):
+            self.assertIn(needle, script)
 
 
 class TheCodeQLWorkflow(unittest.TestCase):

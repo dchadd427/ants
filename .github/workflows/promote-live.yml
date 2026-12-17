@@ -1,0 +1,121 @@
+# Promote live branch: manual-only workflow for fast-forwarding `refs/heads/live` to the checked-out commit on `main` for non-protocol Web/server hotfixes (or after a verified desktop release).
+#
+# Protocol-bumping changes (`kProtocolVersion` changed between `live` and `HEAD`) are refused by default so production Web/server deployments never flip ahead of published Electron desktop
+# installers and updater manifests (`latest.yml`). Use `.github/workflows/release-installers.yml` (`publish: true`, `promote_live: true`) for protocol-bumping releases.
+#
+# Every action is pinned by commit SHA with a release comment, checkouts pin `github.sha` with `persist-credentials: false`, no secrets are used, and no expression enters a shell script directly.
+name: Promote live branch
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry-run only: verify protocol gate and fast-forward eligibility without updating refs/heads/live (default true)"
+        required: false
+        type: boolean
+        default: true
+      verify_release_tag:
+        description: "Optional published desktop release tag (for example v0.28.1) to verify before promoting a protocol-bumping commit"
+        required: false
+        type: string
+        default: ""
+      allow_protocol_change:
+        description: "Explicit override to allow advancing live when kProtocolVersion changed without verifying a desktop release (default false)"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: promote-live-branch
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  promote:
+    name: Verify protocol gate and promote live branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Verify protocol parity, optional release assets, and fast-forward live branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ github.sha }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          VERIFY_TAG: ${{ inputs.verify_release_tag }}
+          ALLOW_PROTOCOL_CHANGE: ${{ inputs.allow_protocol_change }}
+          RELEASE_REPO: dchadd427/ants
+        run: |
+          set -euo pipefail
+          [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::invalid TARGET_SHA"; exit 1; }
+          head_proto="$(python3 tools/live_branch_gate.py parse-protocol include/ants_net/protocol.hpp)"
+          echo "HEAD kProtocolVersion: v$head_proto ($TARGET_SHA)"
+
+          current_sha=""
+          live_proto=""
+          if ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/live" 2>/dev/null)"; then
+            current_sha="$(printf '%s' "$ref_json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("object",{}).get("sha",""))')"
+            if [[ -n "$current_sha" ]]; then
+              live_header="$(gh api "repos/$GITHUB_REPOSITORY/contents/include/ants_net/protocol.hpp?ref=$current_sha" --jq '.content' | base64 -d)"
+              live_proto="$(printf '%s' "$live_header" | python3 -c 'import sys, tools.live_branch_gate as g; p=g.parse_protocol_version(sys.stdin.read()); print("" if p is None else p)')"
+            fi
+          fi
+          echo "Current live commit: ${current_sha:-<not created>} (protocol: ${live_proto:-<none>})"
+
+          release_verified=false
+          if [ -n "$VERIFY_TAG" ]; then
+            [[ "$VERIFY_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::verify_release_tag must match vMAJOR.MINOR.PATCH"; exit 1; }
+            rel_json="$(gh release view "$VERIFY_TAG" --repo "$RELEASE_REPO" --json isDraft,assets)"
+            printf '%s' "$rel_json" | python3 tools/live_branch_gate.py check-release-assets --file -
+            release_verified=true
+          fi
+
+          gate_args=(--head-protocol "$head_proto")
+          if [ -n "$live_proto" ]; then gate_args+=(--live-protocol "$live_proto"); fi
+          if [ "$ALLOW_PROTOCOL_CHANGE" = "true" ]; then gate_args+=(--allow-protocol-change); fi
+          if [ "$release_verified" = "true" ]; then gate_args+=(--release-verified); fi
+          python3 tools/live_branch_gate.py check-hotfix "${gate_args[@]}"
+
+          compare_status=""
+          if [ -n "$current_sha" ] && [ "$current_sha" != "$TARGET_SHA" ]; then
+            compare_status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$current_sha...$TARGET_SHA" --jq '.status')"
+          fi
+          action="$(python3 tools/live_branch_gate.py check-fast-forward --current-sha "$current_sha" --target-sha "$TARGET_SHA" --compare-status "$compare_status")"
+          echo "Fast-forward decision: $action (dry_run=$DRY_RUN)"
+
+          if [ "$DRY_RUN" = "true" ]; then
+            {
+              echo "### Live branch promotion dry-run"
+              echo
+              echo "- Action: \`$action\` (no ref modified)"
+              echo "- Current \`live\`: \`${current_sha:-<none>}\` (protocol \`${live_proto:-none}\`)"
+              echo "- Target commit: \`$TARGET_SHA\` (protocol \`$head_proto\`)"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if [ "$action" = "create" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/live" -f sha="$TARGET_SHA" > /dev/null
+          elif [ "$action" = "advance" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/live" -f sha="$TARGET_SHA" -F force=false > /dev/null
+          fi
+
+          {
+            echo "### Live branch promoted"
+            echo
+            echo "- Action: \`$action\`"
+            echo "- Previous \`live\`: \`${current_sha:-<none>}\` (protocol \`${live_proto:-none}\`)"
+            echo "- New \`live\`: \`$TARGET_SHA\` (protocol \`$head_proto\`)"
+          } >> "$GITHUB_STEP_SUMMARY"

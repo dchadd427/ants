@@ -23,6 +23,11 @@ on:
         required: false
         type: boolean
         default: false
+      promote_live:
+        description: "After installers and updater manifests are published and verified, fast-forward refs/heads/live to this commit (ignored unless publish=true)"
+        required: false
+        type: boolean
+        default: true
 
 # One run per target tag or ref; never cancel an in-progress build or upload halfway through.
 concurrency:
@@ -395,6 +400,11 @@ jobs:
       contents: write
       actions: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - name: Collect platform installer artifacts
         env:
           GH_TOKEN: ${{ github.token }}
@@ -448,3 +458,37 @@ jobs:
           fi
           gh release upload "$TAG" --repo "$RELEASE_REPO" --clobber "${files[@]}"
           gh release view "$TAG" --repo "$RELEASE_REPO" --json assets --jq '.assets[].name'
+
+      - name: Verify published release assets and fast-forward live branch
+        if: ${{ inputs.publish && inputs.promote_live }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          COMMIT_SHA: ${{ needs.plan.outputs.sha }}
+          RELEASE_REPO: dchadd427/ants
+        run: |
+          set -euo pipefail
+          rel_json="$(gh release view "$TAG" --repo "$RELEASE_REPO" --json isDraft,assets)"
+          printf '%s' "$rel_json" | python3 tools/live_branch_gate.py check-release-assets --file -
+
+          current_sha=""
+          if ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/live" 2>/dev/null)"; then
+            current_sha="$(printf '%s' "$ref_json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("object",{}).get("sha",""))')"
+          fi
+          compare_status=""
+          if [ -n "$current_sha" ] && [ "$current_sha" != "$COMMIT_SHA" ]; then
+            compare_status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$current_sha...$COMMIT_SHA" --jq '.status')"
+          fi
+          action="$(python3 tools/live_branch_gate.py check-fast-forward --current-sha "$current_sha" --target-sha "$COMMIT_SHA" --compare-status "$compare_status")"
+          if [ "$action" = "create" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/live" -f sha="$COMMIT_SHA" > /dev/null
+          elif [ "$action" = "advance" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/live" -f sha="$COMMIT_SHA" -F force=false > /dev/null
+          fi
+          {
+            echo "### Synchronized \`live\` branch promotion for $TAG"
+            echo
+            echo "- Action: \`$action\`"
+            echo "- Previous \`live\`: \`${current_sha:-<none>}\`"
+            echo "- New \`live\`: \`$COMMIT_SHA\`"
+          } >> "$GITHUB_STEP_SUMMARY"
