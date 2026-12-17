@@ -1885,50 +1885,62 @@ void main() {
             float macroSoil = tgNoise(p * 0.085 + vec2(4.7, 9.2)) * 0.60 + tgNoise(p * 0.21 + vec2(11.3, 2.8)) * 0.40;
             vec3 soilTone = mix(vec3(0.91, 0.89, 0.85), vec3(1.10, 1.06, 0.99), macroSoil);
             vec3 drySoil = albS * mix(vec3(1.44, 1.34, 1.15), vec3(1.58, 1.46, 1.24), pS) * soilTone;
-            // Smooth viscous glossy wet dark-brown backyard mud (rich dark espresso/peat earth, ZERO grey washout or cobble!)
-            vec3 wetMudCol = albM * vec3(1.18, 1.02, 0.86) * mix(vec3(0.86, 0.82, 0.76), vec3(1.14, 1.08, 1.00), macroSoil);
-            vec3 photoAlb = pDry * drySoil + pM * wetMudCol;
+            // Richer dark-chocolate wet backyard mud with deep micro-trough contrast (ZERO cobblestone chunks!)
+            float mudTrough = clamp(rhM.b * 0.90 + smoothstep(0.50, 0.14, rhM.g) * 0.45, 0.0, 1.0);
+            float mudDetail = tgNoise(p * 3.8 + vec2(6.1, 2.3)) * 0.62 + tgNoise(p * 8.6 + vec2(1.9, 9.4)) * 0.38;
+            vec3 wetMudCol = albM * vec3(1.12, 0.95, 0.78)
+                           * mix(vec3(0.84, 0.79, 0.72), vec3(1.14, 1.07, 0.98), macroSoil)
+                           * mix(1.06, 0.56, mudTrough) * (0.90 + 0.20 * mudDetail);
+            // Organic noise-feathered mud-to-dry-dirt seepage mask: soft damp soil seeping outward into dry sand!
+            float seepN = tgNoise(p * 1.85 + vec2(3.7, 8.1)) * 0.58 + tgNoise(p * 5.4 + vec2(1.4, 6.3)) * 0.42;
+            float pMsoft = clamp(mix(pM, smoothstep(0.14, 0.76, wM0 + (seepN - 0.50) * 0.36) * (1.0 - wL), 0.72), 0.0, 1.0);
+            float pDrySoft = max(1.0 - pMsoft, 0.0);
+            vec3 photoAlb = pDrySoft * drySoil + pMsoft * wetMudCol;
             float maskNonSlate = clamp(1.0 - wL, 0.0, 1.0);
-            albedo = mix(albedo, mix(albedo * 0.16 + photoAlb * 0.88, photoAlb, 0.88), maskNonSlate * (1.0 - snowMask));
+            albedo = mix(albedo, mix(albedo * 0.14 + photoAlb * 0.89, photoAlb, 0.89), maskNonSlate * (1.0 - snowMask));
 
-            // Soft organic moisture transition rim where wet mud meets dry sand + ~0.25-tile wet mud water shoreline!
-            float mudRim = smoothstep(0.02, 0.48, wM0) * (1.0 - wM) * (1.0 - wL);
-            float shoreWetRing = smoothstep(0.01, 0.46, waterW + (macroSoil - 0.5) * 0.08) * (1.0 - wL);
-            float rimWet = clamp(max(mudRim * 0.78, shoreWetRing), 0.0, 1.0);
-            albedo *= mix(1.0, 0.46, rimWet);
+            float mudRim = smoothstep(0.01, 0.54, wM0 + (seepN - 0.46) * 0.34) * (1.0 - pMsoft) * (1.0 - wL);
+            float mudEdgeSoft = smoothstep(0.02, 0.48, wM0 + (seepN - 0.50) * 0.28) * (1.0 - wL);
+            float shoreWetRing = smoothstep(0.01, 0.48, waterW + (seepN - 0.50) * 0.12) * (1.0 - wL);
+            float rimWet = clamp(max(mudRim * 0.88, shoreWetRing), 0.0, 1.0);
+            albedo *= mix(1.0, 0.48, rimWet);
 )GLSL" R"GLSL(
             // Smooth liquid-like undulating normals on slick wet mud, crisp sandy grain on dry soil
             vec3 worldDryN = normalize(vec3(nrmS.x * 0.78, max(nrmS.z, 0.30), -nrmS.y * 0.78));
-            vec3 worldMudN = normalize(vec3(nrmM.x * 0.72, max(nrmM.z, 0.48), -nrmM.y * 0.72));
-            vec3 worldPhotoN = normalize(pDry * worldDryN + pM * worldMudN);
+            vec3 worldMudN = normalize(vec3(nrmM.x * 0.86, max(nrmM.z, 0.42), -nrmM.y * 0.86));
+            vec3 worldPhotoN = normalize(pDrySoft * worldDryN + pMsoft * worldMudN);
             N = normalize(mix(N, worldPhotoN, maskNonSlate * 0.90 * (1.0 - snowMask)));
-            // Flatten normals gently inside glossy pooled mud & wet water shoreline
-            float mudPuddle = clamp(max(rhM.b * 0.92 + smoothstep(0.46, 0.16, rhM.g) * 0.42, 0.36) * wM, 0.0, 1.0);
-            float glossyWet = clamp(max(mudPuddle, shoreWetRing * 0.88), 0.0, 1.0);
-            N = normalize(mix(N, vec3(0.0, 1.0, 0.0), glossyWet * 0.32));
+            // Flatten normals gently inside glossy pooled mud & wet water shoreline while keeping organic ooze crests
+            float mudPuddle = clamp(max(mudTrough, 0.24) * pMsoft, 0.0, 1.0);
+            float glossyWet = clamp(max(mudPuddle, shoreWetRing * 0.90), 0.0, 1.0);
+            N = normalize(mix(N, vec3(0.0, 1.0, 0.0), glossyWet * 0.42));
 
             float dryRough = clamp(rhS.r * 1.18, 0.54, 0.96);
-            float mudRough = clamp(mix(0.22, 0.08, mudPuddle), 0.08, 0.24);
-            float photoRough = pDry * dryRough + pM * mudRough;
-            photoRough = mix(photoRough, 0.11, rimWet * 0.90);
+            float mudRough = clamp(mix(0.24, 0.075, mudPuddle), 0.075, 0.25);
+            float photoRough = pDrySoft * dryRough + pMsoft * mudRough;
+            photoRough = mix(photoRough, 0.12, max(rimWet * 0.88, mudEdgeSoft * 0.28));
             rough = mix(rough, photoRough, maskNonSlate * (1.0 - snowMask));
-            specBoost = mix(specBoost, mix(0.10, 1.35, clamp(pM * 0.88 + glossyWet * 0.65, 0.0, 1.0)), maskNonSlate * (1.0 - snowMask));
+            specBoost = mix(specBoost, mix(0.10, 1.48, clamp(pM * 0.90 + glossyWet * 0.68, 0.0, 1.0)), maskNonSlate * (1.0 - snowMask));
             // Specular AA on photogrammetry micro-normals to eliminate pan shimmer!
             vec3 dTNx = dFdx(N); vec3 dTNy = dFdy(N);
             float tnVar = clamp(dot(dTNx, dTNx) + dot(dTNy, dTNy), 0.0, 1.0);
-            rough = sqrt(clamp(rough * rough + tnVar * 0.55, 0.08, 0.98));
-            // Physical Fresnel specular sky & Poly Haven Rose Garden HDRI reflections on slick wet mud & water shoreline
+            rough = sqrt(clamp(rough * rough + tnVar * 0.55, 0.075, 0.98));
+            // Physical Fresnel specular sky, Rose Garden HDRI & sun puddle glints on slick wet mud & water shoreline
             // (accumulated as SPECULAR reflection in lit, NEVER added to diffuse albedo!).
             if (u_hasHdri != 0 && (pM > 0.04 || rimWet > 0.04)) {
                 vec3 Rm = reflect(-Vpom, N);
                 float hu = atan(Rm.z, Rm.x) * 0.15915494 + 0.5;
                 float hv = acos(clamp(Rm.y, -1.0, 1.0)) * 0.31830989;
-                vec3 mudEnv = textureLod(u_hdriTex, vec2(hu, hv), clamp(rough * 3.8, 0.25, 3.2)).rgb;
-                mudEnv = mudEnv / (vec3(1.0) + mudEnv * 0.22);
+                vec3 mudEnv = textureLod(u_hdriTex, vec2(hu, hv), clamp(rough * 3.4, 0.22, 3.0)).rgb;
+                mudEnv = mudEnv / (vec3(1.0) + mudEnv * 0.20);
                 float NoVm = clamp(dot(N, Vpom), 0.04, 1.0);
                 float fresM = 0.03 + 0.97 * pow(1.0 - NoVm, 5.0);
-                float wetReflW = clamp(pM * (0.45 + 0.55 * mudPuddle) + shoreWetRing * 0.78, 0.0, 1.0);
-                hyperWetEnvSpec = mudEnv * wetReflW * (0.095 + 0.62 * fresM) * mix(0.40, 1.0, sh);
+                float wetReflW = clamp(pM * (0.42 + 0.58 * mudPuddle) + shoreWetRing * 0.82 + mudRim * 0.32, 0.0, 1.0);
+                vec3 Hm = normalize(u_keyDir + Vpom);
+                float puddleGlint = tgDggx(max(dot(N, Hm), 0.0), 0.042) * 0.030 * sh * mudPuddle;
+                puddleGlint = puddleGlint / (1.0 + puddleGlint * 0.90);
+                hyperWetEnvSpec = mudEnv * wetReflW * (0.11 + 0.68 * fresM) * mix(0.38, 1.0, sh)
+                                + u_keyColor * (puddleGlint * 1.25);
             }
         } else {
             vec2 soilMacro = p*6.5;
