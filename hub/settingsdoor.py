@@ -57,6 +57,7 @@ BOOL_KEYS = frozenset((
     "showFps",
     "showPing",
     "healthChanges",
+    "autoPlayPotg",
     "chat",
 ))
 

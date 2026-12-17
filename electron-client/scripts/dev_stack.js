@@ -4332,7 +4332,7 @@ function createDevHub(hubOpts) {
       const BOOL_KEYS = new Set([
         'hideTutorialBanner', 'uiAudioMuted', 'notifyJoinSound', 'notifyLeaveSound',
         'notifyLobbyChatSound', 'chatChimeMuted', 'mute', 'zoomEnabled',
-        'showFps', 'showPing', 'healthChanges', 'chat',
+        'showFps', 'showPing', 'healthChanges', 'autoPlayPotg', 'chat',
       ]);
       const INT_RANGES = {
         uiAudioVolume: [0, 100], master: [0, 100], soundVolume: [0, 100],
