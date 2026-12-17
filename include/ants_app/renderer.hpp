@@ -701,6 +701,7 @@ public:
     float animation_time_sec() const noexcept { return static_cast<float>(template_now_ms_) * 0.001f; }
     void set_hyperrealism_preview(bool enabled) noexcept;
     bool hyperrealism_preview() const noexcept;
+    bool load_hyper_photo_assets(const std::string& dir);
     void set_graphics_quality_3d(render3d::GraphicsQuality quality) noexcept { graphics_quality_3d_ = quality; }
     render3d::GraphicsQuality graphics_quality_3d() const noexcept { return graphics_quality_3d_; }
     void set_shadows_3d(bool enabled) noexcept { shadows_enabled_3d_ = enabled; }

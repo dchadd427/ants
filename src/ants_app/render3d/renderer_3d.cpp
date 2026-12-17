@@ -542,8 +542,10 @@ void Renderer3D::shutdown() noexcept {
     start_sky_prog_.destroy();
     apron_prog_.destroy();
     destroy_hyper_hdr_fbo();
+    destroy_hyper_photo_and_debris();
     hyper_bloom_prog_.destroy();
     hyper_post_prog_.destroy();
+    hyper_debris_prog_.destroy();
     fxaa_prog_.destroy();
     fsr1_prog_.destroy();
     web_dyn_res_.reset();
@@ -1348,12 +1350,22 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 #if defined(__EMSCRIPTEN__)
     draw_earlyz_prepass(items_offset, view_proj, weather_gear, fog_enabled, fog_tex, map_w, map_h);
 #endif
+    bind_hyper_terrain_textures(hyper);
+    const bool has_photo = hyper && hyper_photo_albedo_ != 0u && hyper_photo_normal_ != 0u && hyper_photo_rh_ != 0u;
+    const bool has_hdri = hyper && hyper_hdri_tex_ != 0u;
     stats_.terrain_draw_calls += terrain_.draw_pass(
         0, view_proj, cached_light_vp_, view_dir, preset.terrain, shadow_bind_tex, shadow_texel, use_shadow,
-        fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, use_shadow_dyn, hyper);
+        fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, use_shadow_dyn, hyper, has_photo, has_hdri);
     stats_.terrain_draw_calls += terrain_.draw_pass(
         1, view_proj, cached_light_vp_, view_dir, preset.terrain, shadow_bind_tex, shadow_texel, use_shadow,
-        fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, use_shadow_dyn, hyper);
+        fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, use_shadow_dyn, hyper, has_photo, has_hdri);
+    if (hyper) {
+        ensure_hyper_debris_for_level(grid);
+        draw_hyper_debris(view_proj, cached_light_vp_, camera_pos, preset.terrain.key_dir, preset.terrain.key_color,
+                          preset.terrain.fill_dir, preset.terrain.fill_color, preset.terrain.sky_color,
+                          preset.terrain.ground_color, shadow_texel, preset.terrain.shadow_strength,
+                          use_shadow, shadow_bind_tex, view.time_sec);
+    }
 
     auto draw_meadow_apron = [&](float span_tiles, bool alpha_feather) {
         if (!apron_prog_ || sky_vao_ == 0u) return;
@@ -1426,7 +1438,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     const auto setup_pbr_program = [&]() {
         pbr_prog_.use();
         pbr_prog_.set_int("u_hyperrealism", hyper ? 1 : 0);
-        bind_hyper_pbr_glows(hyper, view.time_sec);
+        bind_hyper_pbr_extras(hyper, view.time_sec);
         pbr_prog_.set_mat4("u_viewProj", view_proj);
         pbr_prog_.set_mat4("u_lightViewProj", cached_light_vp_);
         pbr_prog_.set_vec3("u_cameraPos", camera_pos);
@@ -1627,9 +1639,10 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     // 7. Terrain Pass 2 (translucent animated water surface Y=+0.004 over recessed pond bed & swimmers)
     {
         WebGpuPassScope water_timer(web_gpu_timer_, WebGpuPass::Water);
+        bind_hyper_terrain_textures(hyper);
         stats_.terrain_draw_calls += terrain_.draw_pass(
             2, view_proj, cached_light_vp_, view_dir, preset.terrain, shadow_bind_tex, shadow_texel, use_shadow,
-            fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, use_shadow_dyn, hyper);
+            fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, use_shadow_dyn, hyper, has_photo, has_hdri);
     }
 
     // 8. Blend 3D Ants + Blend 3D Items (glass, translucent jelly)

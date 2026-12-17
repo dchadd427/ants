@@ -129,17 +129,25 @@ struct Battle {
     std::array<std::array<uint32_t, 2>, 3> pairs{};
 
     void deploy(SimulationEngine& sim, TileCoord p) {
+        // 3 cleanly-separated, distinct-class duels (zero overlapping duplicate Red Thieves!).
+        const std::array<int, 3> rows = {p.y - 1, p.y + 1, p.y + 2};
+        const std::array<int, 3> gaps = {2, 2, 3};
+        const std::array<std::array<AntType, 2>, 3> types = {{
+            {AntType::Fire,   AntType::Combat},
+            {AntType::Combat, AntType::Thief},
+            {AntType::Swimmer, AntType::Bomber},
+        }};
+        const std::array<std::array<uint8_t, 2>, 3> teams = {{
+            {0u, 1u},
+            {0u, 1u},
+            {2u, 3u},
+        }};
         for (size_t i = 0; i < pairs.size(); ++i) {
-            const int y = p.y + static_cast<int>(i) - 1;
-            const int gap = 1 + static_cast<int>(i);
+            const int y = rows[i];
+            const int gap = gaps[i];
             for (int x = -gap; x <= gap; ++x) sim.clear_cell_interactive_silent({p.x + x, y});
-            pairs[i][0] = sim.spawn_unit(0u, i == 1u ? AntType::Combat : AntType::Worker, {p.x - gap, y});
-            pairs[i][1] = sim.spawn_unit(1u, i == 0u ? AntType::Combat : AntType::Thief, {p.x + gap, y});
-        }
-        for (int side : {-1, 1}) {
-            const auto id = sim.spawn_unit(static_cast<uint8_t>(side < 0 ? 2 : 3),
-                side < 0 ? AntType::Swimmer : AntType::Bomber, {p.x + side * 4, p.y + 2});
-            sim.issue_scenario_move(id, {p.x - side * 3, p.y + 3});
+            pairs[i][0] = sim.spawn_unit(teams[i][0], types[i][0], {p.x - gap, y});
+            pairs[i][1] = sim.spawn_unit(teams[i][1], types[i][1], {p.x + gap, y});
         }
     }
 
@@ -183,6 +191,7 @@ void report(const std::string& label, double elapsed_ms, int frames) {
 struct Options {
     fs::path out;
     fs::path models_dir;
+    fs::path photo_dir;
     bool run_before{true};
     bool run_after{true};
     bool run_clip{true};
@@ -216,6 +225,9 @@ void capture(SDL_Window* window, const Options& opt) {
     std::string error;
     if (!renderer.enable_view_3d(models, &error)) throw std::runtime_error(error);
     renderer.set_level(level);
+    if (!opt.photo_dir.empty()) {
+        require(renderer.load_hyper_photo_assets(opt.photo_dir.string()), "Failed to load photogrammetry assets");
+    }
     renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Day);
     renderer.set_graphics_quality_3d(ants::app::render3d::GraphicsQuality::Ultra);
     renderer.set_shadows_3d(true);
@@ -307,6 +319,8 @@ int main(int argc, char* argv[]) {
             opt.out = argv[++i];
         } else if (arg == "--models" && i + 1 < argc) {
             opt.models_dir = argv[++i];
+        } else if (arg == "--photo-dir" && i + 1 < argc) {
+            opt.photo_dir = argv[++i];
         } else if (arg == "--only-before") {
             opt.run_before = true;
             opt.run_after = false;

@@ -176,6 +176,10 @@ void Renderer::set_hyperrealism_preview(bool enabled) noexcept {
     if (renderer_3d_) renderer_3d_->set_hyperrealism_preview(enabled);
 }
 
+bool Renderer::load_hyper_photo_assets(const std::string& dir) {
+    return renderer_3d_ ? renderer_3d_->load_hyper_photo_assets(dir) : false;
+}
+
 bool Renderer::hyperrealism_preview() const noexcept { return hyperrealism_preview_; }
 
 bool Renderer::init(SDL_Window* window,

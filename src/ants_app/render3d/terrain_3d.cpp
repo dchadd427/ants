@@ -1529,7 +1529,9 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
                                       gl::GLuint shadow_dyn_tex,
                                       float shadow_dyn_texel,
                                       bool use_shadow_dyn,
-                                      bool hyperrealism) {
+                                      bool hyperrealism,
+                                      bool has_photo_tex,
+                                      bool has_hdri) {
     const int clamped_quality = std::clamp(quality, 0, 3);
 #if defined(__EMSCRIPTEN__)
     GlShaderProgram& prog = (pass == 0)
@@ -1587,6 +1589,17 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     prog.set_float("u_yOffset", y_off);
     prog.set_int("u_useShadowMap", (use_shadow && shadow_tex != 0u) ? 1 : 0);
     prog.set_int("u_hyperrealism", hyperrealism ? 1 : 0);
+#if !defined(__EMSCRIPTEN__)
+    prog.set_int("u_hdriTex", 7);
+    prog.set_int("u_photoAlbedoArr", 8);
+    prog.set_int("u_photoNormalArr", 9);
+    prog.set_int("u_photoRhArr", 10);
+    prog.set_int("u_hasHdri", (hyperrealism && has_hdri) ? 1 : 0);
+    prog.set_int("u_hasPhotoTex", (hyperrealism && has_photo_tex) ? 1 : 0);
+#else
+    (void)has_photo_tex;
+    (void)has_hdri;
+#endif
     prog.set_int("u_quality", clamped_quality);
     prog.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
     prog.set_int("u_pbrFloor", 1);

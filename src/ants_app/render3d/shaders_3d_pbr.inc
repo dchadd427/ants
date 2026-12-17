@@ -169,6 +169,8 @@ in vec3 v_worldNormal;
 uniform int u_hyperrealism;
 #ifndef ANTS_WEBGL
 in vec3 v_eyeNormal;
+uniform sampler2D u_hdriTex;
+uniform int u_hasHdri;
 uniform vec4 u_glows[8];
 uniform vec3 u_glowColors[8];
 uniform int u_glowCount;
@@ -468,6 +470,18 @@ float vnoise3(vec3 p) {
 #ifndef ANTS_WEBGL
 vec3 hyperGardenEnv(vec3 R, float rough) {
     float blur = rough * rough;
+    if (u_hasHdri != 0) {
+        vec3 d = normalize(R);
+        float u = atan(d.z, d.x) * 0.15915494 + 0.5;
+        float v = acos(clamp(d.y, -1.0, 1.0)) * 0.31830989;
+        float lod = clamp(rough * 6.4, 0.40, 6.4);
+        vec3 hdri = textureLod(u_hdriTex, vec2(u, v), lod).rgb;
+        // Soft knee so real HDRI sun peaks yield silky reflections without subpixel shimmer.
+        hdri = hdri / (vec3(1.0) + hdri * 0.14);
+        // Warm Lumen-style backyard earth bounce for downward-facing normals.
+        vec3 earthBounce = vec3(0.42, 0.31, 0.21) * (0.85 + 0.25 * vnoise3(d * 3.0));
+        return mix(hdri * 1.12, mix(hdri * 0.55, earthBounce, 0.65), smoothstep(0.05, -0.35, d.y));
+    }
     vec3 env = mix(vec3(1.18,0.96,0.68), vec3(0.42,0.74,1.26), smoothstep(-0.04,0.88,R.y));
     if (R.y < 0.0)
         env = mix(env, vec3(0.34,0.22,0.13) * (0.82 + 0.30*vnoise3(R*3.2)), smoothstep(0.0,0.28,-R.y));
@@ -717,6 +731,15 @@ void main() {
                 coatR = 0.028;
             }
         }
+        // Kaplanyan-Hill / Toksvig screen-space Specular AA: eliminates moving specular shimmer on high-poly meshes.
+        vec3 dNdx = dFdx(N);
+        vec3 dNdy = dFdy(N);
+        float nVar = clamp(dot(dNdx, dNdx) + dot(dNdy, dNdy), 0.0, 1.0);
+        rough = sqrt(clamp(rough * rough + nVar * 0.48, 0.04, 0.98));
+        vec3 dCdx = dFdx(N_coat);
+        vec3 dCdy = dFdy(N_coat);
+        float cVar = clamp(dot(dCdx, dCdx) + dot(dCdy, dCdy), 0.0, 1.0);
+        coatR = sqrt(clamp(coatR * coatR + cVar * 0.44, 0.028, 0.98));
     }
 #endif
 )GLSL" R"GLSL(

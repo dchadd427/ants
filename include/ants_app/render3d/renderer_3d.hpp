@@ -364,6 +364,7 @@ public:
     void set_hyperrealism_preview(bool enabled) noexcept;
     bool hyperrealism_preview() const noexcept;
     bool hyper_hdr_active() const noexcept { return hyper_active_; }
+    bool load_hyper_photo_assets(const std::string& dir);
     bool initialized() const noexcept { return initialized_; }
 
     void on_level_changed() noexcept;
@@ -584,14 +585,27 @@ private:
     // Lazy offscreen 3D scene FBO for crisp macOS Retina / WebGL2 resolution-budget & FXAA scaling (2D HUD stays native)
     bool ensure_hyper_hdr_fbo(int32_t w, int32_t h);
     void destroy_hyper_hdr_fbo() noexcept;
-    void bind_hyper_pbr_glows(bool enabled, float time_sec);
+    void destroy_hyper_photo_and_debris() noexcept;
+    void bind_hyper_pbr_extras(bool enabled, float time_sec);
+    void bind_hyper_terrain_textures(bool enabled) const noexcept;
+    void ensure_hyper_debris_for_level(const ants::sim::Grid& grid);
+    void draw_hyper_debris(const float view_proj[16], const float light_vp[16], const float camera_pos[3],
+                           const float key_dir[3], const float key_color[3], const float fill_dir[3],
+                           const float fill_color[3], const float sky_color[3], const float ground_color[3],
+                           float shadow_texel, float shadow_strength, bool use_shadow,
+                           gl::GLuint shadow_tex, float time_sec);
     void composite_hyper_hdr(int32_t x, int32_t y, const LayoutRect& clip,
                              float depth_span, float near_plane, float far_plane, float radius);
     bool hyperrealism_preview_{false};
     bool hyper_active_{false};
-    GlShaderProgram hyper_bloom_prog_, hyper_post_prog_;
+    GlShaderProgram hyper_bloom_prog_, hyper_post_prog_, hyper_debris_prog_;
     gl::GLuint hyper_fbo_{}, hyper_color_tex_{}, hyper_depth_tex_{};
     gl::GLuint hyper_bloom_fbo_[2]{}, hyper_bloom_tex_[2]{};
+    gl::GLuint hyper_hdri_tex_{}, hyper_photo_albedo_{}, hyper_photo_normal_{}, hyper_photo_rh_{};
+    gl::GLuint hyper_debris_vao_[3]{}, hyper_debris_vbo_[3]{}, hyper_debris_ibo_[3]{}, hyper_debris_inst_vbo_[3]{};
+    uint32_t hyper_debris_index_count_[3]{}, hyper_debris_inst_count_[3]{};
+    int32_t hyper_debris_grid_w_{0}, hyper_debris_grid_h_{0};
+    uint64_t hyper_debris_grid_hash_{0};
     int32_t hyper_w_{}, hyper_h_{};
     gl::GLuint scene_fbo_{0};
     gl::GLuint scene_color_tex_{0};
