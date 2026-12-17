@@ -1104,22 +1104,28 @@ void main() {
                         u_skyColor * 0.30 * u_lightMix.x + u_fillColor * 0.14;
     vec3 bedCol = vec3(0.0);
     if (u_hyperrealism != 0) {
-        // Realistic shallow backyard puddle bed: darkened wet mud/pebble bed under clear-to-olive/brown
-        // Beer-Lambert shallow water -> deep reflective dark slate/olive center (NO cartoon cyan Voronoi web!).
-        vec3 hyperShallow = mix(vec3(0.085, 0.068, 0.044), vec3(0.165, 0.132, 0.088), bedTex);
-        vec3 hyperDeep = mix(vec3(0.016, 0.028, 0.026), vec3(0.032, 0.050, 0.044), bedTex);
-        vec3 hBedAlb = mix(hyperShallow, hyperDeep, smoothstep(0.06, 0.86, bedDepth));
+        // Crystal-clear 55-deg overhead backyard pond bed: sunlit submerged sandy/pebble bed refracted by ripples,
+        // crisp yet natural golden-white refracted sunlight caustic filaments dancing on the submerged stones,
+        // transitioning via Beer-Lambert depth absorption from crystal-clear shallow rims to rich deep emerald-teal!
+        vec3 hyperShallow = mix(vec3(0.165, 0.132, 0.088), vec3(0.280, 0.224, 0.148), bedTex);
+        vec3 hyperDeep = mix(vec3(0.012, 0.072, 0.095), vec3(0.024, 0.118, 0.142), bedTex);
+        vec3 hBedAlb = mix(hyperShallow, hyperDeep, smoothstep(0.04, 0.86, bedDepth));
         if (u_quality >= 1 && aaPeb > 0.03) {
-            vec4 hPeb = tgGravelLayer(pRefr * 4.2, mix(0.74, 0.30, bedDepth));
-            vec3 hPebCol = tgGravelColor(hPeb.z) * vec3(0.46, 0.42, 0.34) * (0.80 + 0.30 * hPeb.y);
-            hBedAlb = mix(hBedAlb, hPebCol, hPeb.x * aaPeb * mix(0.62, 0.24, bedDepth));
+            vec4 hPeb = tgGravelLayer(pRefr * 4.2, mix(0.84, 0.44, bedDepth));
+            vec3 hPebCol = tgGravelColor(hPeb.z) * vec3(0.62, 0.58, 0.50) * (0.78 + 0.38 * hPeb.y);
+            hBedAlb *= (1.0 - hPeb.w * aaPeb * 0.28);
+            hBedAlb = mix(hBedAlb, hPebCol, hPeb.x * aaPeb * mix(0.78, 0.38, bedDepth));
         }
-        // Ultra-subtle sunlit underwater dapple strictly near the shallow bank (zero bright cyan web!).
-        float softDapple = smoothstep(0.35, 0.82, tgNoise(pRefr * 1.9 + vec2(u_time * 0.08, -u_time * 0.06))) * bedSh * (1.0 - bedDepth) * 0.14;
-        vec3 hBedLit = hBedAlb * (bedLight * 0.92 + u_keyColor * vec3(1.0, 0.94, 0.78) * softDapple);
-        float hOptD = mix(0.24, 2.25, bedDepth);
-        vec3 hTrans = exp(-vec3(1.42, 0.96, 0.82) * hOptD);
-        vec3 hScatter = mix(vec3(0.036, 0.048, 0.032), vec3(0.010, 0.026, 0.032), bedDepth);
+        // Subtle physically refracted warm sunlit caustic filaments projected onto the submerged bottom bed
+        vec2 cUv1 = pRefr * 2.3 + vec2(u_time * 0.14, -u_time * 0.10);
+        vec2 cUv2 = mat2(0.80, -0.60, 0.60, 0.80) * (pRefr * 3.1) + vec2(-u_time * 0.11, u_time * 0.15);
+        float cw1 = tgNoise(cUv1 + bedWave.xy * 0.75);
+        float cw2 = tgNoise(cUv2 - bedWave.xy * 0.75);
+        float solarFil = pow(clamp(1.0 - abs(cw1 - cw2) * 3.2, 0.0, 1.0), 3.4) * bedSh * mix(1.0, 0.38, bedDepth) * (0.50 + 0.50 * aaPeb);
+        vec3 hBedLit = hBedAlb * (bedLight * 1.15) + (hBedAlb * 0.85 + vec3(0.055, 0.075, 0.065)) * u_keyColor * vec3(1.05, 1.00, 0.86) * (solarFil * 0.78);
+        float hOptD = mix(0.14, 1.85, bedDepth);
+        vec3 hTrans = exp(-vec3(1.32, 0.48, 0.34) * hOptD);
+        vec3 hScatter = mix(vec3(0.014, 0.095, 0.115), vec3(0.005, 0.058, 0.108), bedDepth);
         bedCol = hBedLit * hTrans + hScatter * scatterLight * (1.0 - hTrans);
     } else {
         bedCol = bedLit * trans + scatterAlbedo * scatterLight * (1.0 - trans);
@@ -1292,52 +1298,69 @@ void main() {
 )GLSL" R"GLSL(
     if (u_hyperrealism != 0) {
 #if !defined(ANTS_WEBGL)
-        // Realistic shallow backyard puddle water: mirror-smooth Fresnel sky & Poly Haven Rose Garden canopy
-        // reflections, subtle realistic wind micro-ripples, dark olive-slate Beer-Lambert depth body, and crisp
-        // specular sun + warm firelight glints (ZERO fake cyan Voronoi fractal caustics!).
-        vec2 ripUv1 = p * 2.1 + vec2(u_time * 0.09, -u_time * 0.06);
-        vec2 ripUv2 = p * 4.3 + vec2(-u_time * 0.07, u_time * 0.11);
-        float r0 = tgNoise(ripUv1) * 0.65 + tgNoise(ripUv2) * 0.35;
-        float rx = tgNoise(ripUv1 + vec2(0.08, 0.0)) * 0.65 + tgNoise(ripUv2 + vec2(0.08, 0.0)) * 0.35 - r0;
-        float rz = tgNoise(ripUv1 + vec2(0.0, 0.08)) * 0.65 + tgNoise(ripUv2 + vec2(0.0, 0.08)) * 0.35 - r0;
-        vec3 Ncalm = normalize(vec3(-rx * 0.16 * shoreCalm - waveGrad.x * 0.22, 1.0, -rz * 0.16 * shoreCalm - waveGrad.y * 0.22));
-        vec3 Rcalm = reflect(-V, Ncalm);
-        float NoVc = clamp(dot(Ncalm, V), 0.02, 1.0);
-        float fresC = clamp(0.02 + 0.98 * pow(1.0 - NoVc, 5.0) + 0.26 * (1.0 - NoVc) * (1.0 - NoVc), 0.03, 0.92);
+        // Crystal-clear 55-deg overhead refractive pond water:
+        // Transparent glass-clear water letting the refracted pebble bed & golden sunlight caustics shine through,
+        // topped with crisp directional capillary wavelets, Rose Garden sky reflection modulated by wave facets,
+        // sparkling specular sun glints, and sharp rippled fire reflection streaks (ZERO milky sheet, ZERO white sticker line!).
+        vec2 dir1 = p * 3.4 + vec2(u_time * 0.28, -u_time * 0.16);
+        vec2 dir2 = mat2(0.76, -0.65, 0.65, 0.76) * (p * 6.2) + vec2(-u_time * 0.22, u_time * 0.26);
+        float w1 = tgNoise(dir1) * 0.58 + tgNoise(dir2) * 0.42;
+        float wx = (tgNoise(dir1 + vec2(0.08, 0.0)) * 0.58 + tgNoise(dir2 + vec2(0.08, 0.0)) * 0.42) - w1;
+        float wz = (tgNoise(dir1 + vec2(0.0, 0.08)) * 0.58 + tgNoise(dir2 + vec2(0.0, 0.08)) * 0.42) - w1;
+        float shoreRip = sin(waterW * 34.0 - u_time * 2.4) * smoothstep(0.78, 0.50, waterW) * smoothstep(0.45, 0.56, waterW) * 0.075;
+        vec2 ripGrad = vec2(wx, wz) * (0.85 * shoreCalm) + waveGrad * 0.72 + vec2(shoreRip);
+        vec3 Nrip = normalize(vec3(-ripGrad.x, 1.0, -ripGrad.y));
+        vec3 Rrip = reflect(-V, Nrip);
+        float NoVc = clamp(dot(Nrip, V), 0.02, 1.0);
+        // Subtle clear-water Fresnel (keeps center crystal-clear into the submerged pebble bed while ripples gleam!)
+        float fresC = clamp(mix(0.055, 0.76, pow(1.0 - NoVc, 3.6)), 0.05, 0.78);
 
-        vec3 hdriRefl = reflSky * vec3(0.86, 0.92, 0.96);
+        vec3 hdriRefl = reflSky * vec3(0.76, 0.90, 1.04);
         if (u_hasHdri != 0) {
-            vec3 rd = normalize(Rcalm);
+            vec3 rd = normalize(Rrip);
             float hu = atan(rd.z, rd.x) * 0.15915494 + 0.5;
             float hv = acos(clamp(rd.y, -1.0, 1.0)) * 0.31830989;
-            hdriRefl = textureLod(u_hdriTex, vec2(hu, hv), 0.35).rgb;
-            hdriRefl = hdriRefl / (vec3(1.0) + hdriRefl * 0.22) * mix(0.50, 1.0, sh);
+            vec3 rawH = textureLod(u_hdriTex, vec2(hu, hv), 0.18).rgb;
+            rawH = rawH / (vec3(1.0) + rawH * 0.22);
+            // Modulate reflection by ripple facet slope so waves catch real contrasting sky/canopy light & dark bands!
+            float facetMod = clamp(0.65 + 2.4 * dot(ripGrad, normalize(u_keyDir.xz + vec2(0.001))), 0.28, 1.45);
+            hdriRefl = rawH * vec3(0.84, 0.96, 1.08) * facetMod * mix(0.42, 1.05, sh);
         }
-        vec3 pBody = mix(vec3(0.024, 0.028, 0.018), vec3(0.009, 0.020, 0.024), smoothstep(0.08, 0.92, wDeep));
+        vec3 pBody = mix(vec3(0.006, 0.048, 0.068), vec3(0.003, 0.036, 0.072), smoothstep(0.08, 0.92, wDeep));
 )GLSL" R"GLSL(
         vec3 Hc = normalize(u_keyDir + V);
-        float NoHc = max(dot(Ncalm, Hc), 0.0);
-        float sunGlint = tgDggx(NoHc, 0.026) * 0.030 * sh * smoothstep(0.46, 0.66, waterW);
-        sunGlint = sunGlint / (1.0 + sunGlint * 0.85);
+        float NoHc = max(dot(Nrip, Hc), 0.0);
+        float crestSpark = 0.35 + 0.65 * smoothstep(0.04, 0.22, length(ripGrad));
+        float sunTight = tgDggx(NoHc, 0.014) * 0.046 * sh * crestSpark;
+        float sunBroad = tgDggx(NoHc, 0.062) * 0.024 * sh * crestSpark;
+        float sunGlint = (sunTight / (1.0 + sunTight * 0.65) + sunBroad / (1.0 + sunBroad * 0.85)) * smoothstep(0.46, 0.64, waterW);
+        // Purely specular, sharply broken-up rippled orange-gold firelight streaks on wave facets (ZERO flat orange smudge!)
         vec3 fireRefl = vec3(0.0);
         if (u_glowCount > 0) {
             for (int fi = 0; fi < 8; ++fi) {
                 if (fi >= u_glowCount) break;
                 vec4 glw = u_glows[fi];
-                vec3 toF = vec3(glw.x, 0.42, glw.y) - v_worldPos;
+                vec3 toF = vec3(glw.x, 0.62, glw.y) - v_worldPos;
                 float fd = length(toF);
-                vec3 Hf = normalize(toF / max(fd, 0.001) + V);
-                float fSpec = tgDggx(max(dot(Ncalm, Hf), 0.0), 0.055) * 0.045;
-                float flick = 0.82 + 0.18 * sin(u_time * 13.7 + float(fi) * 2.3);
-                fireRefl += u_glowColors[fi] * vec3(1.4, 0.78, 0.32) * exp(-(fd * fd) / max(glw.z * glw.z * 1.4, 0.5)) * glw.w * flick * (0.28 + fSpec);
+                vec3 Lf = toF / max(fd, 0.001);
+                vec3 Hf = normalize(Lf + V);
+                float fSpec = tgDggx(max(dot(Nrip, Hf), 0.0), 0.022) * 0.055;
+                float flick = 0.74 + 0.26 * sin(u_time * 14.3 + float(fi) * 2.3 + w1 * 6.0);
+                float att = exp(-(fd * fd) / max(glw.z * glw.z * 0.95, 0.40)) * glw.w * flick;
+                fireRefl += u_glowColors[fi] * vec3(1.65, 0.85, 0.28) * att * (fSpec * 2.1);
             }
         }
-        surfaceLit = pBody * (u_keyColor * 0.20 * shShade + u_skyColor * 0.14 * u_lightMix.x)
-                   + hdriRefl * (fresC * 1.12 * u_lightMix.x)
-                   + u_keyColor * (sunGlint * 1.95)
+        // Subtle soft glossy shoreline meniscus catch (softly feathered, ZERO hard white sticker outline!)
+        float shoreCatch = smoothstep(0.44, 0.56, waterW + lapWave) * (1.0 - smoothstep(0.58, 0.72, waterW + lapWave));
+        float softSunMen = shoreCatch * (0.20 + 0.80 * max(dot(Nrip, u_keyDir), 0.0)) * sh * 0.14;
+        surfaceLit = pBody * (u_keyColor * 0.14 * shShade + u_skyColor * 0.16 * u_lightMix.x)
+                   + hdriRefl * (fresC * 1.15 * u_lightMix.x)
+                   + u_keyColor * (sunGlint * 2.20 + softSunMen)
                    + fireRefl;
-        surfAlpha = clamp(mix(0.16, 0.46, wDeep) + fresC * 0.52 + clamp(sunGlint * 0.65, 0.0, 0.42), 0.0, 0.92);
-        outAlpha = shoreAlpha * surfAlpha * fogSt.x;
+        // Crystal-clear shallow edge (alpha ~0.12 so submerged bed & caustics shine clearly through!), glossy ripples on top!
+        float softShoreA = smoothstep(0.42, 0.60, waterW + lapWave);
+        surfAlpha = clamp(mix(0.06, 0.20, wDeep) + fresC * 0.42 + clamp(sunGlint * 0.75 + length(fireRefl) * 0.6, 0.0, 0.55), 0.0, 0.88);
+        outAlpha = softShoreA * surfAlpha * fogSt.x;
 #else
         surfaceLit += reflSky*(0.42*fres*u_lightMix.x)+u_keyColor*(0.63*specTotal);
 #endif
@@ -1879,68 +1902,95 @@ void main() {
             vec3 albS, nrmS, rhS;
             vec3 albM, nrmM, rhM;
             tgHexBombPhoto(dryUv, 0.0, albS, nrmS, rhS);
-            tgHexBombPhoto(mudUv, 1.0, albM, nrmM, rhM);
+            tgHexBombPhoto(mudUv * 1.45, 1.0, albM, nrmM, rhM);
 
             // Macro low-frequency moisture & organic earth-tone variation across the yard
             float macroSoil = tgNoise(p * 0.085 + vec2(4.7, 9.2)) * 0.60 + tgNoise(p * 0.21 + vec2(11.3, 2.8)) * 0.40;
             vec3 soilTone = mix(vec3(0.91, 0.89, 0.85), vec3(1.10, 1.06, 0.99), macroSoil);
             vec3 drySoil = albS * mix(vec3(1.44, 1.34, 1.15), vec3(1.58, 1.46, 1.24), pS) * soilTone;
-            // Richer dark-chocolate wet backyard mud with deep micro-trough contrast (ZERO cobblestone chunks!)
-            float mudTrough = clamp(rhM.b * 0.90 + smoothstep(0.50, 0.14, rhM.g) * 0.45, 0.0, 1.0);
-            float mudDetail = tgNoise(p * 3.8 + vec2(6.1, 2.3)) * 0.62 + tgNoise(p * 8.6 + vec2(1.9, 9.4)) * 0.38;
-            vec3 wetMudCol = albM * vec3(1.12, 0.95, 0.78)
-                           * mix(vec3(0.84, 0.79, 0.72), vec3(1.14, 1.07, 0.98), macroSoil)
-                           * mix(1.06, 0.56, mudTrough) * (0.90 + 0.20 * mudDetail);
-            // Organic noise-feathered mud-to-dry-dirt seepage mask: soft damp soil seeping outward into dry sand!
-            float seepN = tgNoise(p * 1.85 + vec2(3.7, 8.1)) * 0.58 + tgNoise(p * 5.4 + vec2(1.4, 6.3)) * 0.42;
-            float pMsoft = clamp(mix(pM, smoothstep(0.14, 0.76, wM0 + (seepN - 0.50) * 0.36) * (1.0 - wL), 0.72), 0.0, 1.0);
+
+            // STAGE A: Real textured dark-brown organic wet backyard earth (blending real Poly Haven soil micro-granules
+            // with damp dark-chocolate humus ridges & subtle glistening rain-sheen micro-troughs — ZERO grey spots!)
+            float mudTrough = clamp(rhM.b, 0.0, 1.0);
+            float mudDetail = tgNoise(p * 4.5 + vec2(6.1, 2.3)) * 0.55 + tgNoise(p * 11.2 + vec2(1.9, 9.4)) * 0.45;
+            vec3 wetRealSoil = albS * vec3(0.52, 0.43, 0.33) * soilTone;
+            vec3 wetHumus = albM * vec3(1.12, 0.94, 0.76) * soilTone;
+            vec3 wetMudCol = mix(wetHumus, wetRealSoil, 0.56) * mix(1.06, 0.64, mudTrough) * (0.84 + 0.32 * mudDetail);
+
+            // STAGE B: Wide (~0.60-0.85 tile) multi-stage organic mud-to-land mixing transition (ZERO sharp cutoff!)
+)GLSL" R"GLSL(
+            // 4 wide offset mask taps spread the mud seepage zone organically across the bank.
+            float mWide = 0.36 * wM0 + 0.16 * (
+                sampleMaskRaw(p + vec2( 0.56,  0.30)).r + sampleMaskRaw(p + vec2(-0.56, -0.30)).r +
+                sampleMaskRaw(p + vec2(-0.30,  0.56)).r + sampleMaskRaw(p + vec2( 0.30, -0.56)).r);
+            vec2 warp = vec2(tgNoise(p * 1.35 + vec2(2.1, 5.7)), tgNoise(p * 1.35 + vec2(9.3, 1.4))) - vec2(0.5);
+            float mudFinger = tgNoise(p * 1.75 + warp * 1.15) * 0.52
+                            + tgNoise(p * 4.60 - warp * 0.65) * 0.32
+                            + tgNoise(p * 11.8 + vec2(3.1, 7.2)) * 0.16;
+            float mudField = mWide * 0.58 + wM0 * 0.42;
+            // True height-map splat blending: wet dark mud fills low sand crevices first while dry high-spots poke up!
+            float heightBias = (rhM.g - rhS.g) * 0.44 + (mudFinger - 0.50) * 0.56;
+            float mudSplat = smoothstep(0.22, 0.76, mudField + heightBias);
+            float creviceMud = smoothstep(0.08, 0.46, mudField + (mudFinger - 0.50) * 0.38) * smoothstep(0.64, 0.24, rhS.g);
+            float pMsoft = clamp(max(mudSplat, creviceMud * 0.80) * (1.0 - wL), 0.0, 1.0);
             float pDrySoft = max(1.0 - pMsoft, 0.0);
+
+            // Subtle recessed bank-shoulder AO where the mud channel dips slightly below the dry dirt rim
+            float bankLip = smoothstep(0.10, 0.48, wM0) * (1.0 - smoothstep(0.54, 0.92, wM0)) * (1.0 - wL);
             vec3 photoAlb = pDrySoft * drySoil + pMsoft * wetMudCol;
             float maskNonSlate = clamp(1.0 - wL, 0.0, 1.0);
-            albedo = mix(albedo, mix(albedo * 0.14 + photoAlb * 0.89, photoAlb, 0.89), maskNonSlate * (1.0 - snowMask));
+            albedo = mix(albedo, mix(albedo * 0.12 + photoAlb * 0.90, photoAlb, 0.90), maskNonSlate * (1.0 - snowMask));
 
-            float mudRim = smoothstep(0.01, 0.54, wM0 + (seepN - 0.46) * 0.34) * (1.0 - pMsoft) * (1.0 - wL);
-            float mudEdgeSoft = smoothstep(0.02, 0.48, wM0 + (seepN - 0.50) * 0.28) * (1.0 - wL);
-            float shoreWetRing = smoothstep(0.01, 0.48, waterW + (seepN - 0.50) * 0.12) * (1.0 - wL);
-            float rimWet = clamp(max(mudRim * 0.88, shoreWetRing), 0.0, 1.0);
-            albedo *= mix(1.0, 0.48, rimWet);
+            // STAGE C: Outer damp earth moisture-soak halo + ragged drying mud crumbs fading into sunlit dry dirt
+            float dampSoak = smoothstep(0.02, 0.46, mWide + (mudFinger - 0.50) * 0.34) * pDrySoft * (1.0 - wL);
+            float dryCrumbs = smoothstep(0.68, 0.88, tgNoise(p * 17.5 + warp * 1.4)) * dampSoak * smoothstep(0.32, 0.72, rhS.g);
+            float shoreWetRing = smoothstep(0.01, 0.48, waterW + (mudFinger - 0.50) * 0.14) * (1.0 - wL);
+            albedo = mix(albedo, wetMudCol * 1.08, dryCrumbs * 0.65);
+            albedo *= mix(1.0, 0.76, dampSoak) * mix(1.0, 0.86, bankLip) * mix(1.0, 0.46, shoreWetRing);
 )GLSL" R"GLSL(
-            // Smooth liquid-like undulating normals on slick wet mud, crisp sandy grain on dry soil
+            // Textured earthy damp-soil normals blending real 2K Poly Haven soil granules + wet mud squish ridges!
             vec3 worldDryN = normalize(vec3(nrmS.x * 0.78, max(nrmS.z, 0.30), -nrmS.y * 0.78));
-            vec3 worldMudN = normalize(vec3(nrmM.x * 0.86, max(nrmM.z, 0.42), -nrmM.y * 0.86));
+            vec3 mudRawN = normalize(vec3(nrmM.x * 0.92, max(nrmM.z, 0.38), -nrmM.y * 0.92));
+            vec3 worldMudN = normalize(mix(worldDryN, mudRawN, 0.55));
             vec3 worldPhotoN = normalize(pDrySoft * worldDryN + pMsoft * worldMudN);
+            // Gentle inward shoulder slope along mud bank lip so mud reads physically recessed below dry ground!
+            float mGx = sampleMaskRaw(p + vec2(0.18, 0.0)).r - sampleMaskRaw(p - vec2(0.18, 0.0)).r;
+            float mGz = sampleMaskRaw(p + vec2(0.0, 0.18)).r - sampleMaskRaw(p - vec2(0.0, 0.18)).r;
+            worldPhotoN = normalize(worldPhotoN + vec3(mGx, 0.0, mGz) * (0.42 * bankLip));
             N = normalize(mix(N, worldPhotoN, maskNonSlate * 0.90 * (1.0 - snowMask)));
-            // Flatten normals gently inside glossy pooled mud & wet water shoreline while keeping organic ooze crests
-            float mudPuddle = clamp(max(mudTrough, 0.24) * pMsoft, 0.0, 1.0);
-            float glossyWet = clamp(max(mudPuddle, shoreWetRing * 0.90), 0.0, 1.0);
-            N = normalize(mix(N, vec3(0.0, 1.0, 0.0), glossyWet * 0.42));
+            // Subtle softening ONLY inside rain-sheen troughs so earthy damp granules stay crisp (ZERO flat grey spots!)
+            float mudPuddle = clamp(mudTrough * pMsoft, 0.0, 1.0);
+            float glossyWet = clamp(max(mudPuddle * 0.55, shoreWetRing * 0.85), 0.0, 1.0);
+            N = normalize(mix(N, vec3(0.0, 1.0, 0.0), glossyWet * 0.38));
 
+            // Dual-regime mud roughness: crumbly humus ridges (0.46-0.66) vs damp rain-sheen micro-troughs (0.16-0.26)!
+)GLSL" R"GLSL(
             float dryRough = clamp(rhS.r * 1.18, 0.54, 0.96);
-            float mudRough = clamp(mix(0.24, 0.075, mudPuddle), 0.075, 0.25);
+            float mudRough = clamp(mix(rhM.r, 0.24, mudTrough * 0.50), 0.16, 0.66);
             float photoRough = pDrySoft * dryRough + pMsoft * mudRough;
-            photoRough = mix(photoRough, 0.12, max(rimWet * 0.88, mudEdgeSoft * 0.28));
+            photoRough = mix(photoRough, photoRough * 0.80, dampSoak);
+            photoRough = mix(photoRough, 0.16, shoreWetRing * 0.85);
             rough = mix(rough, photoRough, maskNonSlate * (1.0 - snowMask));
-            specBoost = mix(specBoost, mix(0.10, 1.48, clamp(pM * 0.90 + glossyWet * 0.68, 0.0, 1.0)), maskNonSlate * (1.0 - snowMask));
+            specBoost = mix(specBoost, mix(0.10, 1.25, clamp(mudPuddle * 0.90 + pMsoft * 0.28 + shoreWetRing * 0.80, 0.0, 1.0)), maskNonSlate * (1.0 - snowMask));
             // Specular AA on photogrammetry micro-normals to eliminate pan shimmer!
             vec3 dTNx = dFdx(N); vec3 dTNy = dFdy(N);
             float tnVar = clamp(dot(dTNx, dTNx) + dot(dTNy, dTNy), 0.0, 1.0);
-            rough = sqrt(clamp(rough * rough + tnVar * 0.55, 0.075, 0.98));
-            // Physical Fresnel specular sky, Rose Garden HDRI & sun puddle glints on slick wet mud & water shoreline
-            // (accumulated as SPECULAR reflection in lit, NEVER added to diffuse albedo!).
-            if (u_hasHdri != 0 && (pM > 0.04 || rimWet > 0.04)) {
+            rough = sqrt(clamp(rough * rough + tnVar * 0.55, 0.14, 0.98));
+            // Subtle dark-tinted Fresnel specular sheen + crisp sunlit wet-earth glints (ZERO opaque flat grey puddles!)
+            if (u_hasHdri != 0 && (pMsoft > 0.04 || shoreWetRing > 0.04)) {
                 vec3 Rm = reflect(-Vpom, N);
                 float hu = atan(Rm.z, Rm.x) * 0.15915494 + 0.5;
                 float hv = acos(clamp(Rm.y, -1.0, 1.0)) * 0.31830989;
-                vec3 mudEnv = textureLod(u_hdriTex, vec2(hu, hv), clamp(rough * 3.4, 0.22, 3.0)).rgb;
-                mudEnv = mudEnv / (vec3(1.0) + mudEnv * 0.20);
+                vec3 mudEnv = textureLod(u_hdriTex, vec2(hu, hv), clamp(rough * 4.2, 0.55, 4.2)).rgb;
+                mudEnv = mudEnv / (vec3(1.0) + mudEnv * 0.32);
                 float NoVm = clamp(dot(N, Vpom), 0.04, 1.0);
-                float fresM = 0.03 + 0.97 * pow(1.0 - NoVm, 5.0);
-                float wetReflW = clamp(pM * (0.42 + 0.58 * mudPuddle) + shoreWetRing * 0.82 + mudRim * 0.32, 0.0, 1.0);
+                float fresM = 0.025 + 0.975 * pow(1.0 - NoVm, 5.0);
+                float wetReflW = clamp(pMsoft * (0.14 + 0.52 * mudTrough) + shoreWetRing * 0.70, 0.0, 1.0);
                 vec3 Hm = normalize(u_keyDir + Vpom);
-                float puddleGlint = tgDggx(max(dot(N, Hm), 0.0), 0.042) * 0.030 * sh * mudPuddle;
-                puddleGlint = puddleGlint / (1.0 + puddleGlint * 0.90);
-                hyperWetEnvSpec = mudEnv * wetReflW * (0.11 + 0.68 * fresM) * mix(0.38, 1.0, sh)
-                                + u_keyColor * (puddleGlint * 1.25);
+                float puddleGlint = tgDggx(max(dot(N, Hm), 0.0), 0.058) * 0.036 * sh * (pMsoft * (0.28 + 0.72 * mudTrough));
+                puddleGlint = puddleGlint / (1.0 + puddleGlint * 0.85);
+                hyperWetEnvSpec = mudEnv * vec3(0.76, 0.72, 0.68) * wetReflW * (0.035 + 0.28 * fresM) * mix(0.35, 1.0, sh)
+                                + u_keyColor * (puddleGlint * 1.40);
             }
         } else {
             vec2 soilMacro = p*6.5;
@@ -2234,14 +2284,14 @@ void main() {
     vec3 bankLight = (u_keyColor * keyTerm + u_skyColor * mix(0.19, 0.23, yDepth) * u_lightMix.x + u_fillColor * mix(NoF * 0.11, 0.13, yDepth)) * rimAo;
     vec3 bankLit = bankAlbedo * bankLight + (bankAlbedo * 0.55 + vec3(0.026, 0.056, 0.062)) * u_keyColor * vec3(0.76, 1.04, 1.00) * (caust * 0.28 * (0.45 + 0.55 * sunUp));
 
-    // Seamless Beer-Lambert absorption matching Pass 1 pond floor right at y = -1.35
-    float optD = mix(0.22, 1.52, yDepth);
-    vec3 trans = (u_hyperrealism != 0) ? exp(-vec3(1.48, 1.02, 0.86) * optD) : exp(-vec3(1.22, 0.42, 0.24) * optD);
+    // Seamless Beer-Lambert absorption matching Pass 1 crystal-clear pond floor right at y = -1.35
+    float optD = mix(0.18, 1.45, yDepth);
+    vec3 trans = (u_hyperrealism != 0) ? exp(-vec3(1.26, 0.54, 0.40) * optD) : exp(-vec3(1.22, 0.42, 0.24) * optD);
     vec3 scatterAlbedo = (u_hyperrealism != 0)
-        ? mix(vec3(0.030, 0.040, 0.026), vec3(0.012, 0.024, 0.028), yDepth)
+        ? mix(vec3(0.018, 0.082, 0.092), vec3(0.008, 0.068, 0.104), yDepth)
         : mix(vec3(0.008, 0.082, 0.108), vec3(0.008, 0.088, 0.132), yDepth);
     if (u_hyperrealism != 0) {
-        bankLit = bankAlbedo * (bankLight * 0.86);
+        bankLit = bankAlbedo * (bankLight * 0.96) + (bankAlbedo * 0.55 + vec3(0.022, 0.032, 0.024)) * u_keyColor * vec3(1.04, 0.96, 0.80) * (caust * 0.20 * (0.45 + 0.55 * sunUp));
     }
     if (u_snowParams.x > 0.001) {
 )GLSL" R"GLSL(
