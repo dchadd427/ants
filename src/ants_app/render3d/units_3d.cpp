@@ -1262,6 +1262,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             continue;
         }
 
+        if (hyper_terrain != nullptr && (in_water_pose || submerged)) water_y_offset += kHyperWaterY;
         const float ground_y = (hyper_terrain != nullptr && !in_water_pose && !submerged)
             ? hyper_terrain->sample_hyper_height(render_wx, render_wz)
             : 0.0f;

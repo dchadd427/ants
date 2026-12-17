@@ -208,6 +208,7 @@ uniform int u_hyperrealism;
 in vec3 v_eyeNormal;
 in vec3 v_localPos;
 in float v_instBaseY;
+uniform float u_waterY;
 uniform sampler2D u_hdriTex;
 uniform sampler2DArray u_photoAlbedoArr;
 uniform sampler2DArray u_photoNormalArr;
@@ -287,7 +288,7 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     }
     vec4 lp = u_lightViewProj * vec4(wp + N * (0.028 + 0.012 * extraSpan), 1.0);
     vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
-    if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
+)GLSL" R"GLSL(    if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
     float bias = max(0.00060 * (1.0 - max(dot(N, L), 0.0)), 0.00032) + 0.00014 * extraSpan;
     float z = proj.z - bias;
 #if defined(ANTS_WEBGL)
@@ -495,6 +496,9 @@ vec3 linearToSrgb(vec3 c) {
     return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
 }
 
+)GLSL"
+#include "shaders_3d_soil.inc"
+R"GLSL(
 float hash31(vec3 p) {
     vec3 q = fract(p * 0.1031);
     q += dot(q, q.yzx + 33.33);
@@ -783,7 +787,7 @@ void main() {
                     vec3 triN = vec3(nY.x * bn.y + nZ.x * bn.z, nX.y * bn.x + nZ.y * bn.z, nX.x * bn.x + nY.y * bn.y);
                     N = normalize(N + (triN - N * dot(triN, N)) * 0.28);
                     albedo *= mix(0.82, 1.14, clamp(chAlb * 2.0, 0.0, 1.0));
-                    rough = clamp(rough + (chRgh - 0.50) * 0.26, 0.44, 0.90);
+)GLSL" R"GLSL(                    rough = clamp(rough + (chRgh - 0.50) * 0.26, 0.44, 0.90);
                 }
                 // Dusty lower limbs, feet/tarsi & undersides: clumpy soil dust coating near ground (yAbove 0.00..0.20).
                 float antYAbove = max(v_worldPos.y - v_instBaseY, 0.0);
@@ -791,9 +795,12 @@ void main() {
                 float footDust = smoothstep(0.20, 0.0, antYAbove + (dustN - 0.5) * 0.085);
                 float bellyDust = smoothstep(0.10, -0.55, N.y) * smoothstep(0.32, 0.02, antYAbove) * 0.48;
                 float limbDust = clamp(max(footDust * 0.72, bellyDust) * smoothstep(0.18, 0.78, dustN), 0.0, 0.78);
-                vec3 antSoilDust = vec3(0.38, 0.32, 0.24) * mix(0.84, 1.14, dustN);
+                vec3 antSoilDust = vec3(0.31, 0.26, 0.19) * mix(0.84, 1.14, dustN);
                 albedo = mix(albedo, antSoilDust, limbDust * 0.62);
                 rough = mix(rough, max(rough, 0.90), limbDust * 0.85);
+                float dampFeet = footDust * (1.0-smoothstep(0.0,0.065,antYAbove)) * dustN;
+                albedo *= 1.0-0.32*dampFeet;
+                rough = mix(rough,0.34,dampFeet);
                 N_coat = N;
                 coatW = 0.0;
                 coatR = 0.55;
@@ -821,7 +828,7 @@ void main() {
         // rise organically out of the stochastic-bombed 2K Poly Haven dirt with ZERO repeating pattern!
         if (v_teamSlot == 4u && u_hasPhotoTex != 0) {
             vec2 wp = v_worldPos.xz;
-            vec2 uv = wp * 0.24;
+            vec2 uv = wp * 0.25;
             vec2 dx = dFdx(uv), dy = dFdy(uv);
             vec2 s = mat2(1.0, 0.0, -0.57735027, 1.15470054) * uv;
             vec2 hi = floor(s), hf = fract(s);
@@ -832,7 +839,7 @@ void main() {
             vec2 verts[3] = vec2[3](v1, v2, v3);
             float ws[3] = float[3](bw.x, bw.y, bw.z);
             vec3 albS = vec3(0.0), nrmS = vec3(0.0);
-            float rS = 0.0;
+            float rS = 0.0, heightS = 0.0;
             for (int k = 0; k < 3; ++k) {
                 vec3 p3 = fract(vec3(verts[k].xyx) * vec3(0.1031, 0.1030, 0.0973));
                 p3 += dot(p3, p3.yzx + 33.33);
@@ -845,14 +852,15 @@ void main() {
                 albS += textureGrad(u_photoAlbedoArr, vec3(ruv, 0.0), rdx, rdy).rgb * ws[k];
                 vec3 nn = textureGrad(u_photoNormalArr, vec3(ruv, 0.0), rdx, rdy).xyz * 2.0 - 1.0;
                 nrmS += vec3(cs * nn.x + sn * nn.y, -sn * nn.x + cs * nn.y, nn.z) * ws[k];
-                rS += textureGrad(u_photoRhArr, vec3(ruv, 0.0), rdx, rdy).r * ws[k];
+                vec2 rh = textureGrad(u_photoRhArr, vec3(ruv, 0.0), rdx, rdy).rg;
+                rS += rh.r * ws[k];
+                heightS += rh.g * ws[k];
             }
             nrmS = normalize(nrmS);
-            float macroS = vnoise3(vec3(wp * 0.085 + vec2(4.7, 9.2), 0.5)) * 0.60
-                         + vnoise3(vec3(wp * 0.21 + vec2(11.3, 2.8), 0.5)) * 0.40;
-            vec3 groundSoil = albS * vec3(1.26, 1.29, 1.24) * mix(vec3(0.91, 0.89, 0.85), vec3(1.10, 1.06, 0.99), macroS);
+            vec3 soilTone;
+            vec3 groundSoil = gardenSoil(wp, albS, heightS, soilTone);
             vec3 worldGroundN = normalize(vec3(nrmS.x * 0.78, max(nrmS.z, 0.30), -nrmS.y * 0.78));
-            float groundRough = clamp(rS * 1.18, 0.54, 0.96);
+            float groundRough = clamp(rS * 1.18, 0.82, 0.92);
             float hNoise = (vnoise3(v_worldPos * 2.8) - 0.5) * 0.14;
             // 100% seamless match at y=0 skirt, smoothly transitioning to freshly excavated darker earth up the slope.
             float skirtBlend = 1.0 - smoothstep(0.015, 0.48, v_worldPos.y + hNoise);
@@ -904,6 +912,9 @@ void main() {
             float mixStr = (matKind == 6) ? 0.44 : 0.54;
             albedo = mix(albedo, soilDust, dustMask * mixStr) * seamAo;
             rough = mix(rough, max(rough, 0.92), dustMask * 0.86);
+            float contact = (1.0-smoothstep(0.0,0.055,propYAbove))*dNoise;
+            albedo *= 1.0-0.28*contact;
+            rough = mix(rough,0.32,contact);
             coatW *= (1.0 - dustMask * 0.85);
             met *= (1.0 - dustMask * 0.55);
         }
@@ -1147,6 +1158,15 @@ void main() {
             : dot(acesFilm((specAcc * directAo + envSpec + envCoat + rimGlow) * 1.02), vec3(0.2126, 0.7152, 0.0722));
         outAlpha = clamp(baseA + pow(1.0 - NoV, 3.0) * 0.44 + specLuma * 0.58, 0.0, 0.90);
     }
+#if !defined(ANTS_WEBGL)
+    if (u_hyperrealism != 0) {
+        // The water pass supplies common attenuation. Apply only the chromatic residual here.
+        if (v_allowUnderwater > 0.5) {
+            float depth = max(0.0,u_waterY-v_worldPos.y);
+            outCol *= exp(-vec3(1.3,0.4,0.0)*depth);
+        }
+    } else
+#endif
     if (v_allowUnderwater > 0.5 && v_worldPos.y < 0.0) {
         float depth = clamp(-v_worldPos.y, 0.0, 1.2);
         outCol = mix(outCol * vec3(0.55, 0.86, 1.16), vec3(0.06, 0.26, 0.60), clamp(0.24 + (1.0 - exp(-depth * 1.45)) * 0.44, 0.0, 0.76));
@@ -1247,7 +1267,7 @@ void main() {
     if (i_teamMeta.z < -0.5 || i_teamMeta.z > 1.5) {
         float pitchRad = i_animScale.w;
         float rollRad = i_teamMeta.w;
-        float cr = cos(rollRad);
+)GLSL" R"GLSL(        float cr = cos(rollRad);
         float sr = sin(rollRad);
         mp = vec3(mp.x * cr - mp.y * sr, mp.x * sr + mp.y * cr, mp.z);
         float cp = cos(pitchRad);

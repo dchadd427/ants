@@ -18,6 +18,8 @@
 
 namespace ants::app::render3d {
 
+inline constexpr float kHyperWaterY = -0.055f;
+
 struct TerrainLighting {
     float key_dir[3]{-0.6080f, 0.6428f, -0.4660f};
     float fill_dir[3]{0.5514f, 0.4812f, 0.6817f};
@@ -96,7 +98,7 @@ public:
 
     /// Ensures all chunks intersecting `[min_tx..max_tx] x [min_tz..max_tz]` are baked in the LRU array.
     void prepare_visible_chunks(float min_tx, float max_tx, float min_tz, float max_tz,
-                                uint64_t frame_id, gl::GLuint restore_fbo);
+                                uint64_t frame_id, gl::GLuint restore_fbo, bool hyperrealism = false);
 
     /// Pass 0 (opaque land Y=0), Pass 1 (recessed pond bed Y=-1.35 + south basin seal),
     /// or Pass 2 (translucent water surface Y=+0.004 with swimmer ripples).
@@ -130,7 +132,15 @@ public:
     uint32_t visible_chunk_count() const noexcept { return static_cast<uint32_t>(visible_chunks_.size()); }
     int32_t mask_slots_allocated() const noexcept { return mask_slots_allocated_; }
     uint32_t last_chunks_baked() const noexcept { return last_chunks_baked_; }
-    uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
+    uint64_t approx_vram_bytes() const noexcept {
+#if !defined(__EMSCRIPTEN__)
+        if (height_array_ != 0u) return vram_bytes_ + 131u * 131u * 16u * static_cast<uint64_t>(mask_slots_allocated_);
+#endif
+        return vram_bytes_;
+    }
+#if !defined(__EMSCRIPTEN__)
+    uint64_t height_revision() const noexcept { return height_revision_; }
+#endif
     static const char* ground_fs_source() noexcept;
     static const char* pond_bank_fs_source() noexcept;
     static const char* land_bake_fs_source() noexcept;
@@ -183,6 +193,14 @@ private:
     GlShaderProgram basin_prog_;
     GlShaderProgram stitch_prog_;
     GlShaderProgram blur_prog_;
+#if !defined(__EMSCRIPTEN__)
+    bool prepare_hyper_heights();
+    GlShaderProgram height_prog_;
+    gl::GLuint height_array_{0};
+    std::vector<std::vector<float>> heights_;
+    std::vector<bool> height_ready_;
+    uint64_t height_revision_{0};
+#endif
 #if defined(__EMSCRIPTEN__)
     GlShaderProgram land_prog_full_;
     GlShaderProgram land_bake_prog_;
@@ -192,6 +210,7 @@ private:
     gl::GLuint quad_vao_{0};
     gl::GLuint quad_vbo_{0};
     gl::GLuint hyper_grid_vao_{0};
+    gl::GLuint water_grid_vao_{0};
     gl::GLuint hyper_grid_vbo_{0};
     gl::GLuint hyper_grid_ibo_{0};
     uint32_t hyper_grid_index_count_{0};

@@ -20,6 +20,7 @@ uniform int u_hyperrealism;
 out vec2 v_uv;
 out vec4 v_info;
 out vec3 v_worldPos;
+out float v_baseY;
 
 void main() {
     float kind = a_meta.x;
@@ -37,9 +38,9 @@ void main() {
         // Exact 1998 wallup04 sprite bounds (29-31 x 31-33 px = 0.906-0.969 x 0.969-1.031 tiles):
         // continuous cohesive 1-tile fire wall that stays crisply inside classic bounds without overspill!
         halfXZ *= 0.78;
-        hSpan *= 0.70;
+        hSpan *= 0.84;
         szMul = 0.74;
-        ySzMul = 0.68;
+        ySzMul = 0.82;
     }
     float rnd = a_seed.w;
     float ang0 = rnd * 6.2831853;
@@ -79,7 +80,7 @@ void main() {
         lp.y = yFrac * hSpan;
         float szEnv = smoothstep(0.0, 0.12, age) * mix(1.05, 0.36, smoothstep(0.20, 1.0, age));
         radX = baseSz * szEnv * 0.85;
-        radY = baseSz * szEnv * 1.45;
+)GLSL" R"GLSL(        radY = baseSz * szEnv * 1.45;
         yLiftBias = 0.62;
     } else {
         float yFrac = 0.12 + pow(age, 0.90) * riseMax;
@@ -98,7 +99,7 @@ void main() {
     if (u_hyperrealism != 0) {
         radX *= szMul;
         radY *= ySzMul;
-        yLiftBias *= 0.72;
+        yLiftBias *= 0.62;
     }
     vec3 wCenter = i_baseScale.xyz + lp * mScale;
     float spin = (kind < 2.5) ? (rnd - 0.5) * 0.36 + sin(t * 1.6 + ang0) * 0.12 : sin(age * 6.0 + ang0) * 0.40;
@@ -109,6 +110,7 @@ void main() {
     gl_Position = u_viewProj * vec4(wPos, 1.0);
     v_uv = a_corner;
     v_info = vec4(age, kind, rnd, t);
+    v_baseY = i_baseScale.y;
     v_worldPos = wPos;
 }
 )GLSL";
@@ -117,6 +119,7 @@ constexpr const char* kFireInstancedFs = R"GLSL(
 in vec2 v_uv;
 in vec4 v_info;
 in vec3 v_worldPos;
+in float v_baseY;
 
 uniform sampler2D u_fogTex;
 uniform vec2 u_mapSize;
@@ -177,6 +180,14 @@ void main() {
     float rnd = v_info.z;
     float t = v_info.w;
     float groundMask = smoothstep(0.012, 0.072, v_worldPos.y);
+#if !defined(ANTS_WEBGL)
+    if (u_hyperrealism != 0) {
+        float relY = v_worldPos.y - v_baseY;
+        vec2 flow = v_worldPos.xz * 8.0 + vec2(relY * 3.0, relY * 7.5 - t * 4.1);
+        float curl = fbm(flow + vec2(vnoise(flow.yx + t), 0.0));
+        groundMask = smoothstep(-0.02, 0.16, relY + (curl - 0.44) * 0.23);
+    }
+#endif
     if (groundMask < 0.005) discard;
 
     if (kind < 0.5) {
@@ -197,7 +208,7 @@ void main() {
         float core = exp(-r2 * 8.5);
         float halo = exp(-r2 * 2.2) * 0.42;
         float flicker = 0.62 + 0.38 * sin(t * 24.0 + rnd * 53.0);
-        float fade = smoothstep(0.0, 0.08, age) * pow(1.0 - smoothstep(0.45, 1.0, age), 1.45);
+)GLSL" R"GLSL(        float fade = smoothstep(0.0, 0.08, age) * pow(1.0 - smoothstep(0.45, 1.0, age), 1.45);
         float a = clamp((core + halo) * fade * flicker * groundMask, 0.0, 0.96) * fogVis;
         if (a < 0.01) discard;
         fragColor = effectColor(vec4(blackbodyFire(clamp((1.0 - age * 0.75) * 0.72 + core * 0.36, 0.0, 1.0)), a), 1.65);
@@ -205,6 +216,15 @@ void main() {
     }
 
     vec2 q = v_uv;
+#if !defined(ANTS_WEBGL)
+    if (u_hyperrealism != 0) {
+        float roots = 1.0 - smoothstep(-0.94, -0.20, q.y);
+        float tip = smoothstep(-0.32, 0.90, q.y);
+        q.x += tip * 0.16 * sin(q.y * 5.0 - t * 8.0 + rnd * 31.0);
+        q.x *= 1.0 - roots * 0.17 + tip * 0.68;
+        groundMask *= 1.0 - roots * 0.54;
+    }
+#endif
     float pinchTop = mix(0.84, 1.60, smoothstep(-0.65, 0.92, q.y));
     float r = length(vec2(q.x * pinchTop, q.y * 0.94 + 0.08));
     if (r > 1.10) discard;

@@ -474,6 +474,7 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         bool double_sided{false};
         bool is_fire_volume{false};
         bool is_spark_volume{false};
+        bool is_spark_ember{false};
     };
     const uint32_t mat_count = static_cast<uint32_t>(std::min<size_t>(std::max<size_t>(1u, data->materials_count), kMaxMaterialsPerAsset));
     out.material_count = mat_count;
@@ -518,6 +519,7 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             const std::string_view mname = cm.name != nullptr ? std::string_view(cm.name) : std::string_view{};
             if (mname == "item_jello_ruby") out.is_jello = true;
             if (mname == "item_fire_volume") info.is_fire_volume = true;
+            info.is_spark_ember = mname == "spark_ember";
             if (mname == "item_spark_volume") info.is_spark_volume = true;
 
             float bc[4] = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -614,8 +616,10 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                 accum_emitter_bounds(ni, prm, fmin, fmax, has_fire_vol);
                 continue;
             }
-            if (minfo.is_spark_volume) {
+            if (minfo.is_spark_volume || minfo.is_spark_ember) {
                 accum_emitter_bounds(ni, prm, smin, smax, has_spark_vol);
+            }
+            if (minfo.is_spark_volume) {
                 continue;
             }
             grouped[BatchKey{minfo.is_blend, minfo.double_sided}].push_back(PrimRef{ni, mi, &prm});

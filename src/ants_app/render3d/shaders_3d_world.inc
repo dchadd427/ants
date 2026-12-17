@@ -311,6 +311,47 @@ void main() {
 }
 )GLSL";
 
+#if !defined(__EMSCRIPTEN__)
+constexpr const char* kHyperHeightFs = R"GLSL(
+uniform sampler2DArray u_maskArray;
+uniform vec2 u_origin, u_step;
+uniform float u_layer;
+out vec4 fragColor;
+
+vec4 maskAt(vec2 p) {
+    return textureLod(u_maskArray, vec3((p + 2.0) / 36.0, u_layer), 0.0);
+}
+
+void main() {
+    vec2 local = (gl_FragCoord.xy - 1.5) * u_step;
+    vec2 xz = u_origin + local;
+    float w1 = sin(xz.x * 0.43 + xz.y * 0.27 + 0.8) * cos(xz.x * 0.29 - xz.y * 0.41 + 1.4);
+    float w2 = sin(xz.x * 0.91 - xz.y * 0.67 + 2.3) * cos(xz.x * 0.58 + xz.y * 0.84 - 0.6);
+    float w3 = sin(xz.x * 1.73 + xz.y * 1.41 + 0.4) * cos(xz.x * 1.37 - xz.y * 1.62 + 1.9);
+    float w4 = sin(xz.x * 3.15 - xz.y * 2.45 + 1.1) * 0.5 + cos(xz.x * 2.65 + xz.y * 3.30 - 0.7) * 0.5;
+    vec2 shoreWarp = vec2(0.16*w2 + 0.07*w4, 0.15*w1 - 0.08*w3);
+    vec2 q = local + shoreWarp;
+    vec4 m = maskAt(local);
+    // Equal-area disk taps avoid giving the original tile contour a dominant center weight.
+    vec4 broad = vec4(0.0);
+    for (int j = 0; j < 48; ++j) {
+        float a = float(j) * 2.399963;
+        vec2 delta = vec2(cos(a), sin(a)) * sqrt((float(j)+0.5)/48.0);
+        broad += maskAt(q + delta * 0.94) / 48.0;
+    }
+    float wBroad = broad.a;
+    float mudDip = smoothstep(0.10, 0.91, mix(broad.r, m.r, 0.08));
+    float relief = 0.022*w1 + 0.014*w2 + 0.009*w3 + 0.005*w4;
+    float earth = max(-0.052, 0.011 + relief * (1.0 - 0.78*mudDip) - 0.052*mudDip);
+    earth += 0.026 * smoothstep(0.18, 0.78, m.b);
+    float shelf = smoothstep(0.21, 0.87, wBroad);
+    float deep = pow(wBroad, 3.8);
+    float height = mix(earth, -0.21 + relief*0.6, shelf) - deep*(0.28 + 0.035*w2);
+    fragColor = vec4(height, wBroad, mudDip, 1.0);
+}
+)GLSL";
+#endif
+
 constexpr const char* kTileGroundVs = R"GLSL(
 layout(location = 0) in vec2 a_unitPos;
 layout(location = 1) in vec4 a_chunkRect;
@@ -327,34 +368,29 @@ out vec3 v_geoNormal;
 flat out vec2 v_chunkOrigin;
 flat out float v_chunkLayer;
 
-float hyperGroundHeight(vec2 xz, vec2 maskOrigin, float layer) {
-    float w1 = sin(xz.x * 0.43 + xz.y * 0.27 + 0.8) * cos(xz.x * 0.29 - xz.y * 0.41 + 1.4);
-    float w2 = sin(xz.x * 0.91 - xz.y * 0.67 + 2.3) * cos(xz.x * 0.58 + xz.y * 0.84 - 0.6);
-    float w3 = sin(xz.x * 1.73 + xz.y * 1.41 + 0.4) * cos(xz.x * 1.37 - xz.y * 1.62 + 1.9);
-    float w4 = sin(xz.x * 3.15 - xz.y * 2.45 + 1.1) * 0.5 + cos(xz.x * 2.65 + xz.y * 3.30 - 0.7) * 0.5;
-    float dirtH = w1 * 0.044 + w2 * 0.024 + w3 * 0.013 + w4 * 0.006;
-    vec2 uv = clamp((xz - maskOrigin + vec2(u_chunkHalo)) / max(u_chunkSpan, 1.0), vec2(0.002), vec2(0.998));
-    vec4 m = textureLod(u_maskArray, vec3(uv, layer), 0.0);
-    float mudDip = smoothstep(0.16, 0.86, m.r);
-    float mudBerm = smoothstep(0.04, 0.34, m.r) * (1.0 - smoothstep(0.42, 0.88, m.r));
-    float watDip = smoothstep(0.16, 0.54, m.a);
-    dirtH *= (1.0 - 0.55 * mudDip) * (1.0 - 0.90 * watDip);
-    return dirtH - 0.072 * mudDip + 0.026 * mudBerm - 0.022 * watDip;
+#if !defined(ANTS_WEBGL)
+uniform sampler2DArray u_heightArray;
+out vec3 v_ground;
+vec3 hyperGroundHeight(ivec2 ij) {
+    return texelFetch(u_heightArray, ivec3(ij, int(a_chunkLayer)), 0).rgb;
 }
+#endif
 
 void main() {
     vec2 xz = a_chunkRect.xy + a_unitPos * a_chunkRect.zw;
     float y = u_yOffset;
     vec3 gN = vec3(0.0, 1.0, 0.0);
 #if !defined(ANTS_WEBGL)
-    if (u_hyperrealism != 0 && abs(u_yOffset) < 0.001) {
-        y = hyperGroundHeight(xz, a_maskOrigin, a_chunkLayer);
-        float eps = 0.14;
-        float hL = hyperGroundHeight(xz - vec2(eps, 0.0), a_maskOrigin, a_chunkLayer);
-        float hR = hyperGroundHeight(xz + vec2(eps, 0.0), a_maskOrigin, a_chunkLayer);
-        float hD = hyperGroundHeight(xz - vec2(0.0, eps), a_maskOrigin, a_chunkLayer);
-        float hU = hyperGroundHeight(xz + vec2(0.0, eps), a_maskOrigin, a_chunkLayer);
-        gN = normalize(vec3(hL - hR, 2.0 * eps, hD - hU));
+    v_ground = vec3(0.0);
+    if (u_hyperrealism != 0) {
+        ivec2 ij = ivec2(a_unitPos * 128.0) + 1;
+        v_ground = hyperGroundHeight(ij);
+        if (abs(u_yOffset) < 0.001) {
+            y = v_ground.x;
+            float dx = hyperGroundHeight(ij - ivec2(1,0)).x - hyperGroundHeight(ij + ivec2(1,0)).x;
+            float dz = hyperGroundHeight(ij - ivec2(0,1)).x - hyperGroundHeight(ij + ivec2(0,1)).x;
+            gN = normalize(vec3(dx * 64.0 / a_chunkRect.z, 1.0, dz * 64.0 / a_chunkRect.w));
+        }
     }
 #endif
     vec3 wp = vec3(xz.x, y, xz.y);
@@ -369,6 +405,10 @@ void main() {
 constexpr const char* kTileGroundFsPart1 = R"GLSL(
 in vec3 v_worldPos;
 in vec3 v_geoNormal;
+#if !defined(ANTS_WEBGL)
+in vec3 v_ground;
+uniform float u_waterY;
+#endif
 flat in vec2 v_chunkOrigin;
 flat in float v_chunkLayer;
 uniform sampler2D u_atlasTex;
@@ -437,6 +477,9 @@ vec3 tgToSrgb(vec3 c) {
 vec3 tgAces(vec3 x) {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
+)GLSL"
+#include "shaders_3d_soil.inc"
+R"GLSL(
 float tgHash(vec2 c) {
     vec2 q = fract(c * vec2(0.1031, 0.1030));
     q += dot(q, q.yx + 33.33);
@@ -834,7 +877,14 @@ vec3 tgSlateSurface(vec2 wp) {
         }
     }
     float edge = sqrt(d2) - sqrt(d1);
-    float joint = 1.0 - smoothstep(0.012, 0.042, edge);
+    if (u_hyperrealism != 0) {
+        edge += 0.031*(tgNoise(wp*26.0)-0.5) + 0.019*(tgNoise(wp*63.0)-0.5);
+        float face = smoothstep(0.010, 0.062, edge);
+        float tilt = dot(fract(q)-0.5,vec2(bestId-0.5,0.35-bestId))*0.13;
+        float cleavage = tgNoise(wp*vec2(3.0,17.0)+bestId*9.0);
+        return vec3(face,bestId,mix(0.055,0.72+bestId*0.12+tilt+0.09*cleavage,face));
+    }
+)GLSL" R"GLSL(    float joint = 1.0 - smoothstep(0.012, 0.042, edge);
     float bevel = smoothstep(0.012, 0.090, edge);
     mat2 sRot = mat2(0.86, 0.50, -0.50, 0.86);
     float strata = tgNoise((sRot * wp) * vec2(1.4, 5.2) + vec2(bestId * 13.7, bestId * 7.1));
@@ -1064,6 +1114,14 @@ void tgHexBombPhoto(vec2 uv, float layer, out vec3 outAlb, out vec3 outNrm, out 
 )GLSL";
 
 constexpr const char* kTileGroundFsPart2 = R"GLSL(
+#if defined(TERRAIN_PASS_WATER) && !defined(ANTS_WEBGL)
+float pondHeight(vec2 p) {
+    vec2 a = mat2(0.8,0.6,-0.6,0.8) * p * 3.8 + vec2(0.36,-0.68)*u_time;
+    vec2 b = mat2(0.6,-0.8,0.8,0.6) * p * 7.6 - vec2(0.69,0.32)*u_time;
+    return 0.032*tgNoise(a) + 0.011*tgNoise(b);
+}
+#endif
+)GLSL" R"GLSL(
 void main() {
     vec2 p = clamp(v_worldPos.xz, vec2(0.0), u_mapSize - vec2(1e-4));
 
@@ -1170,6 +1228,88 @@ void main() {
     return;
 )GLSL" R"GLSL(
 #elif defined(TERRAIN_PASS_WATER)
+#if !defined(ANTS_WEBGL)
+    if (u_hyperrealism != 0) {
+        float depth = max(0.0, u_waterY - v_ground.x);
+        if (depth <= 0.0) discard;
+        vec2 fogSt = sampleFogState(p);
+        if (u_fogEnabled != 0 && fogSt.x < 0.005) discard;
+        vec3 V = normalize(u_isOrtho != 0 ? u_viewDir : u_cameraPos - v_worldPos);
+        float sh = sampleTileShadow(v_worldPos);
+        const float eps = 0.06;
+        vec2 dx = vec2(eps,0.0);
+        float scale = mix(0.18,1.0,smoothstep(0.0,0.13,depth)) / (2.0*eps);
+        float dhdx = (pondHeight(p+dx) - pondHeight(p-dx))*scale;
+        float dhdz = (pondHeight(p+dx.yx) - pondHeight(p-dx.yx))*scale;
+        vec3 N = normalize(vec3(-dhdx,1.0,-dhdz));
+        float wakeSheen = 0.0;
+        if (u_stormParams.w > 0.001) {
+            vec3 rainRip = tgRainRipples(p, u_stormParams.z, u_stormParams.w);
+            N = normalize(N + vec3(rainRip.x, 0.0, rainRip.y) * 0.36);
+            wakeSheen = max(wakeSheen, rainRip.z * 0.86);
+        }
+        if (u_rippleCount > 0) {
+            for (int i = 0; i < 8; ++i) {
+                if (i >= u_rippleCount) break;
+                vec4 rp = u_ripples[i];
+                float d = length(p - rp.xy);
+                float maxR = max(rp.w, 0.55);
+                if (d < maxR) {
+                    float collar = (1.0 - smoothstep(0.05, 0.20, d)) * smoothstep(0.01, 0.04, d);
+                    float r1 = fract(u_time * 0.92 + rp.z) * maxR;
+    )GLSL" R"GLSL(
+                    float r2 = fract(u_time * 0.92 + rp.z + 0.5) * maxR;
+                    float ring1 = exp(-pow(abs(d - r1) / 0.052, 2.0)) * (1.0 - r1 / maxR);
+                    float ring2 = exp(-pow(abs(d - r2) / 0.052, 2.0)) * (1.0 - r2 / maxR);
+                    float wake = clamp(collar * 0.36 + (ring1 + ring2) * 0.55, 0.0, 1.0);
+                    wakeSheen = max(wakeSheen, wake);
+                    if (d > 0.02) {
+                        vec2 rDir = (p - rp.xy) / d;
+                        float slope1 = -(d - r1) / 0.052 * ring1;
+                        float slope2 = -(d - r2) / 0.052 * ring2;
+                        N = normalize(N + vec3(rDir.x, 0.0, rDir.y) * ((slope1 + slope2) * 0.28));
+                    }
+                }
+            }
+        }
+        vec3 R = reflect(-V, N);
+        vec3 sky = u_skyColor;
+        if (u_hasHdri != 0) {
+            vec2 uv = vec2(atan(R.z,R.x)*0.15915494+0.5, acos(clamp(R.y,-1.0,1.0))*0.31830989);
+            sky = textureLod(u_hdriTex, uv, 1.65).rgb;
+            sky /= 1.0 + sky * 0.14;
+        }
+        float canopy = smoothstep(0.40,0.72,tgNoise(p*0.52+R.xz*1.7));
+        sky *= mix(vec3(1.0), vec3(0.42,0.55,0.37), canopy);
+        float fres = 0.02 + 0.98 * pow(1.0-clamp(dot(N,V),0.0,1.0),5.0);
+        float optD = depth * mix(1.0, 3.4, smoothstep(0.09,0.46,depth)) / max(V.y,0.45);
+        vec3 trans = exp(-vec3(2.4,1.5,1.1)*optD);
+        vec3 scatter = mix(vec3(0.018,0.013,0.007), vec3(0.004,0.022,0.026), smoothstep(0.0,0.14,depth));
+        scatter = mix(scatter,vec3(0.002,0.014,0.022),smoothstep(0.14,0.48,depth));
+        float shoreFade = smoothstep(0.002,0.045,depth);
+        float meniscus = smoothstep(0.003,0.010,depth)*(1.0-smoothstep(0.010,0.024,depth));
+        float sun = tgDggx(max(dot(N,normalize(V+u_keyDir)),0.0),0.034);
+        vec3 energy = scatter*(1.0-trans)*(1.0-fres)*mix(0.58,1.0,sh)
+                    + shoreFade*sky*(fres+0.05*wakeSheen)*u_lightMix.x
+                    + shoreFade*u_keyColor*sh*(min(2.8,sun*0.018)+meniscus*0.009*tgNoise(p*7.6-vec2(0.69,0.32)*u_time));
+        for (int i=0; i<8; ++i) {
+            if (i >= u_glowCount) break;
+            vec4 g = u_glows[i];
+            vec3 d = vec3(g.x,0.62,g.y)-v_worldPos;
+            float spec = tgDggx(max(dot(N,normalize(normalize(d)+V)),0.0),0.085);
+            energy += shoreFade*u_glowColors[i]*g.w*exp(-dot(d,d)/max(0.4,g.z*g.z))*min(2.0,spec*0.045);
+        }
+        // The bed carries the chromatic residual. Alpha handles the common transmission.
+        float opacity = 1.0 - trans.b*(1.0-fres);
+        vec3 color = applyFlyoverHaze(energy*u_lightMix.z/max(opacity,0.18),v_worldPos);
+        if (u_gridAlpha > 0.001) {
+            vec2 d = abs(fract(p-0.5)-0.5)/max(fwidth(p),vec2(1e-4));
+            color = mix(color,u_gridColor,(1.0-clamp(min(d.x,d.y),0.0,1.0))*u_gridAlpha);
+        }
+        fragColor = vec4(applyFog3State(color,fogSt),opacity*smoothstep(0.0,0.022,depth)*fogSt.x);
+        return;
+    }
+#endif
     // Fast early-out for dry land pixels during translucent water pass (before fog/fwidth/noise!)
     float rawMaskW = sampleMaskRaw(p).a;
     if (rawMaskW < 0.22) discard;
@@ -1177,7 +1317,7 @@ void main() {
     vec2 fogSt = sampleFogState(p);
     if (u_fogEnabled != 0 && fogSt.x < 0.005) discard;
 
-    float waterW = sampleMask(p).a;
+)GLSL" R"GLSL(    float waterW = sampleMask(p).a;
     if (waterW < 0.36) discard;
 
     float fw = max(length(fwidth(p)), 1e-4);
@@ -1331,75 +1471,11 @@ void main() {
     float surfAlpha = clamp(max(baseAlpha + shadowAlpha, reflAlpha) + specAlpha + wakeSheen * 0.32, 0.0, 0.90);
     float outAlpha = shoreAlpha * surfAlpha * fogSt.x;
 )GLSL" R"GLSL(
+#if defined(ANTS_WEBGL)
     if (u_hyperrealism != 0) {
-#if !defined(ANTS_WEBGL)
-        // Crystal-clear 55-deg overhead refractive pond water:
-        // Transparent glass-clear water letting the refracted pebble bed & golden sunlight caustics shine through,
-        // topped with crisp directional capillary wavelets, Rose Garden sky reflection modulated by wave facets,
-        // sparkling specular sun glints, and sharp rippled fire reflection streaks (ZERO milky sheet, ZERO white sticker line!).
-        vec2 dir1 = p * 3.4 + vec2(u_time * 0.28, -u_time * 0.16);
-        vec2 dir2 = mat2(0.76, -0.65, 0.65, 0.76) * (p * 6.2) + vec2(-u_time * 0.22, u_time * 0.26);
-        float w1 = tgNoise(dir1) * 0.58 + tgNoise(dir2) * 0.42;
-        float wx = (tgNoise(dir1 + vec2(0.08, 0.0)) * 0.58 + tgNoise(dir2 + vec2(0.08, 0.0)) * 0.42) - w1;
-        float wz = (tgNoise(dir1 + vec2(0.0, 0.08)) * 0.58 + tgNoise(dir2 + vec2(0.0, 0.08)) * 0.42) - w1;
-        float shoreRip = sin(waterW * 34.0 - u_time * 2.4) * smoothstep(0.78, 0.50, waterW) * smoothstep(0.45, 0.56, waterW) * 0.075;
-        vec2 ripGrad = vec2(wx, wz) * (0.85 * shoreCalm) + waveGrad * 0.72 + vec2(shoreRip);
-        vec3 Nrip = normalize(vec3(-ripGrad.x, 1.0, -ripGrad.y));
-        vec3 Rrip = reflect(-V, Nrip);
-        float NoVc = clamp(dot(Nrip, V), 0.02, 1.0);
-        // Subtle clear-water Fresnel (keeps center crystal-clear into the submerged pebble bed while ripples gleam!)
-        float fresC = clamp(mix(0.055, 0.76, pow(1.0 - NoVc, 3.6)), 0.05, 0.78);
-
-        vec3 hdriRefl = reflSky * vec3(0.76, 0.90, 1.04);
-        if (u_hasHdri != 0) {
-            vec3 rd = normalize(Rrip);
-            float hu = atan(rd.z, rd.x) * 0.15915494 + 0.5;
-            float hv = acos(clamp(rd.y, -1.0, 1.0)) * 0.31830989;
-            vec3 rawH = textureLod(u_hdriTex, vec2(hu, hv), 0.18).rgb;
-            rawH = rawH / (vec3(1.0) + rawH * 0.22);
-            // Modulate reflection by ripple facet slope so waves catch real contrasting sky/canopy light & dark bands!
-            float facetMod = clamp(0.65 + 2.4 * dot(ripGrad, normalize(u_keyDir.xz + vec2(0.001))), 0.28, 1.45);
-            hdriRefl = rawH * vec3(0.84, 0.96, 1.08) * facetMod * mix(0.42, 1.05, sh);
-        }
-        vec3 pBody = mix(vec3(0.006, 0.048, 0.068), vec3(0.003, 0.036, 0.072), smoothstep(0.08, 0.92, wDeep));
-)GLSL" R"GLSL(
-        vec3 Hc = normalize(u_keyDir + V);
-        float NoHc = max(dot(Nrip, Hc), 0.0);
-        float crestSpark = 0.35 + 0.65 * smoothstep(0.04, 0.22, length(ripGrad));
-        float sunTight = tgDggx(NoHc, 0.014) * 0.046 * sh * crestSpark;
-        float sunBroad = tgDggx(NoHc, 0.062) * 0.024 * sh * crestSpark;
-        float sunGlint = (sunTight / (1.0 + sunTight * 0.65) + sunBroad / (1.0 + sunBroad * 0.85)) * smoothstep(0.46, 0.64, waterW);
-        // Purely specular, sharply broken-up rippled orange-gold firelight streaks on wave facets (ZERO flat orange smudge!)
-        vec3 fireRefl = vec3(0.0);
-        if (u_glowCount > 0) {
-            for (int fi = 0; fi < 8; ++fi) {
-                if (fi >= u_glowCount) break;
-                vec4 glw = u_glows[fi];
-                vec3 toF = vec3(glw.x, 0.62, glw.y) - v_worldPos;
-                float fd = length(toF);
-                vec3 Lf = toF / max(fd, 0.001);
-                vec3 Hf = normalize(Lf + V);
-                float fSpec = tgDggx(max(dot(Nrip, Hf), 0.0), 0.022) * 0.055;
-                float flick = 0.74 + 0.26 * sin(u_time * 14.3 + float(fi) * 2.3 + w1 * 6.0);
-                float att = exp(-(fd * fd) / max(glw.z * glw.z * 0.95, 0.40)) * glw.w * flick;
-                fireRefl += u_glowColors[fi] * vec3(1.65, 0.85, 0.28) * att * (fSpec * 2.1);
-            }
-        }
-        // Subtle soft glossy shoreline meniscus catch (softly feathered, ZERO hard white sticker outline!)
-        float shoreCatch = smoothstep(0.44, 0.56, waterW + lapWave) * (1.0 - smoothstep(0.58, 0.72, waterW + lapWave));
-        float softSunMen = shoreCatch * (0.20 + 0.80 * max(dot(Nrip, u_keyDir), 0.0)) * sh * 0.14;
-        surfaceLit = pBody * (u_keyColor * 0.14 * shShade + u_skyColor * 0.16 * u_lightMix.x)
-                   + hdriRefl * (fresC * 1.15 * u_lightMix.x)
-                   + u_keyColor * (sunGlint * 2.20 + softSunMen)
-                   + fireRefl;
-        // Crystal-clear shallow edge (alpha ~0.12 so submerged bed & caustics shine clearly through!), glossy ripples on top!
-        float softShoreA = smoothstep(0.42, 0.60, waterW + lapWave);
-        surfAlpha = clamp(mix(0.06, 0.20, wDeep) + fresC * 0.42 + clamp(sunGlint * 0.75 + length(fireRefl) * 0.6, 0.0, 0.55), 0.0, 0.88);
-        outAlpha = softShoreA * surfAlpha * fogSt.x;
-#else
         surfaceLit += reflSky*(0.42*fres*u_lightMix.x)+u_keyColor*(0.63*specTotal);
-#endif
     }
+#endif
     vec3 outCol = applyFlyoverHaze(u_hyperrealism != 0 ? surfaceLit * (1.16 / max(0.42, sqrt(max(surfAlpha, 0.10)))) * u_lightMix.z : tgToSrgb(tgAces(surfaceLit * (1.16 / max(0.42, sqrt(max(surfAlpha, 0.10)))) * u_lightMix.z)), v_worldPos);
     if (u_gridAlpha > 0.001) {
         vec2 gridD = abs(fract(p - 0.5) - 0.5) / max(fwidth(p), vec2(1e-4));
@@ -1410,7 +1486,7 @@ void main() {
     return;
 
 )GLSL" R"GLSL(#else
-    // TERRAIN_PASS_LAND: Opaque land Y=0 (discards recessed pond interiors so Pass 1 shows through)
+    // Classic terrain cuts out the bed. Desktop displacement includes it in this pass.
 #if defined(ANTS_WEBGL) && !defined(TERRAIN_LAND_FULL)
     // replaces 10-25 per-frame procedural mask/noise/biome/gravel/slate operations.
     vec2 fogSt = sampleFogState(p);
@@ -1561,6 +1637,9 @@ void main() {
 
     vec4 m0 = sampleMask(p);
     float waterW = m0.a;
+#if !defined(ANTS_WEBGL)
+    if (u_hyperrealism == 0)
+#endif
     if (waterW > 0.54) discard;
 
     float fw = max(length(fwidth(p)), 1e-4);
@@ -1590,6 +1669,16 @@ void main() {
     float snowMask = 0.0;
     float pomShadow = 1.0;
     vec3 hyperWetEnvSpec = vec3(0.0);
+#if !defined(ANTS_WEBGL)
+)GLSL" R"GLSL(
+    float hAboveWater = v_worldPos.y - u_waterY;
+    float depth = max(0.0, -hAboveWater);
+    float pores = 0.0, paving = 0.0;
+    if (u_hyperrealism != 0) {
+        pores = tgNoise(p*5.6)*0.60 + tgNoise(p*18.2)*0.40;
+        paving = smoothstep(0.12,0.93,m0.b + (pores-0.5)*0.30);
+    }
+#endif
     if (u_pbrFloor != 0) {
         float wM0 = m0.r, wS0 = m0.g, wL0 = m0.b;
         float wG0 = max(0.0, 1.0 - wM0 - wS0 - wL0 - waterW);
@@ -1735,6 +1824,10 @@ void main() {
             colSand = mix(colSand, mix(tgGravelColor(gCoarse.z), vec3(0.68, 0.64, 0.58), 0.38), gCoarse.x * aaPeb * 0.20);
             colSand = mix(colSand, vec3(0.41, 0.36, 0.30), sMulch * 0.15);
         }
+#if !defined(ANTS_WEBGL)
+        if (u_hyperrealism != 0) wL = wL0;
+        else
+#endif
         if (wL > 0.005) {
             colSlate = mix(vec3(0.19, 0.20, 0.29), vec3(0.34, 0.35, 0.45), med * 0.65 + fine * 0.35);
             if (u_quality >= 1 && aaPeb > 0.01) {
@@ -1760,12 +1853,17 @@ void main() {
                     wS * mix(0.036, 0.056, stoneMask * 0.45) + wL * mix(0.080, 0.028, slateFiss * 0.75);
 
         // Natural wet shoreline darkening & glossy damp bank right where soil/sand/mud meets water
-        float wetNoise = (macro * 0.60 + med * 0.40 - 0.5) * 0.07;
-        float wetBank = smoothstep(0.01, 0.50, waterW + wetNoise);
-        float wetGloss = smoothstep(0.18, 0.53, waterW + wetNoise * 0.5);
-        albedo *= mix(1.0, 0.72, wetBank);
-        rough = mix(rough, min(rough, 0.30), wetGloss);
-        specBoost = mix(specBoost, max(specBoost, 0.14), wetGloss);
+#if !defined(ANTS_WEBGL)
+        if (u_hyperrealism == 0)
+#endif
+        {
+            float wetNoise = (macro * 0.60 + med * 0.40 - 0.5) * 0.07;
+            float wetBank = smoothstep(0.01, 0.50, waterW + wetNoise);
+            float wetGloss = smoothstep(0.18, 0.53, waterW + wetNoise * 0.5);
+            albedo *= mix(1.0, 0.72, wetBank);
+            rough = mix(rough, min(rough, 0.30), wetGloss);
+            specBoost = mix(specBoost, max(specBoost, 0.14), wetGloss);
+        }
 
         // Only sample neighboring mask heights near biome transitions (skips 2 fetches on ~80% of land pixels!)
         float gradX = 0.0;
@@ -1800,6 +1898,9 @@ void main() {
         albedo = mix(albedo * (1.0 - slope * 0.15 - ledgeBaseAo * 0.24 - mudEdge * 0.05 - mudDamp * 0.16), vec3(0.068, 0.064, 0.060), mudEdge * 0.08);
         rough = mix(rough, min(rough, 0.58), max(mudEdge * 0.20, mudDamp * 0.45));
         specBoost = mix(specBoost, max(specBoost, 0.062), max(mudEdge * 0.20, mudDamp * 0.45));
+#if !defined(ANTS_WEBGL)
+        if (u_hyperrealism == 0)
+#endif
         albedo = mix(albedo, vec3(0.145, 0.152, 0.215), ledgeFace * 0.38);
 
 )GLSL" R"GLSL(        if (((rawIdx > 8.5 && rawIdx < 12.5) || (rawIdx > 228.5 && rawIdx < 238.5)) && wM > 0.30) {
@@ -1839,6 +1940,9 @@ void main() {
         }
 
         // Fire-wall scorch bed darkening + glowing ash seam beneath active fire walls
+#if !defined(ANTS_WEBGL)
+        if (u_hyperrealism == 0)
+#endif
         if (scorchFlag > 0.5) {
             float dCtr = length(localUv - vec2(0.5));
             float scorch = smoothstep(0.62, 0.18, dCtr);
@@ -1898,6 +2002,7 @@ void main() {
         }
         if (u_hyperrealism != 0) {
 #if !defined(ANTS_WEBGL)
+        paving *= 1.0-snowMask;
         if (u_hasPhotoTex != 0) {
             // Inigo Quilez 3-tap Hex Stochastic Texture Bombing on 2K Poly Haven dirt + smooth glossy wet mud!
 )GLSL" R"GLSL(
@@ -1907,13 +2012,13 @@ void main() {
             float pG = wG / bSum;
             float pDry = pS + pG;
 
-            // Phase 5.2: High-step Steep Parallax Occlusion Mapping (12 steps) + Directional POM Self-Shadowing!
+            // Skip dry-soil parallax and its shadow ray under stone and submerged silt.
             vec3 Vpom = normalize(u_isOrtho != 0 ? u_viewDir : (u_cameraPos - v_worldPos));
             vec2 dryUv = p * 0.25;
             vec2 mudUv = p * 0.19;
             float pomDepthScale = 0.068 * pDry * clamp(aaPeb * 1.15, 0.25, 1.0);
             float pomHitH = 0.5;
-            if (pDry > 0.05) {
+            if (pDry > 0.05 && paving < 0.92 && depth < 0.04) {
                 vec2 pDir = (Vpom.xz / max(Vpom.y, 0.42)) * pomDepthScale;
                 const int kPomSteps = 8;
                 float layerD = 1.0 / float(kPomSteps);
@@ -1932,7 +2037,7 @@ void main() {
                 vec2 prevUv = curUv + dUv;
                 float afterD = (1.0 - curH) - curLayer;
                 float beforeD = (1.0 - prevH) - (curLayer - layerD);
-                float pomW = clamp(afterD / max(afterD - beforeD, 1e-4), 0.0, 1.0);
+                float pomW = clamp(afterD / min(afterD - beforeD, -1e-4), 0.0, 1.0);
                 dryUv = mix(curUv, prevUv, pomW);
                 pomHitH = mix(curH, prevH, pomW);
 
@@ -1955,20 +2060,8 @@ void main() {
             tgHexBombPhoto(dryUv, 0.0, albS, nrmS, rhS);
             tgHexBombPhoto(mudUv * 1.45, 1.0, albM, nrmM, rhM);
 
-            // Phase 5.2: Domain-warped world-space macro soil variation (damp dark-loam pockets, dusty dry silt & organic earth flecks)
-            vec2 mWarp = vec2(tgNoise(p * 0.18 + vec2(3.1, 7.4)), tgNoise(p * 0.18 + vec2(11.7, 2.3))) - vec2(0.5);
-            float macroSoil = tgNoise((p + mWarp * 2.2) * 0.095 + vec2(4.7, 9.2)) * 0.55
-                            + tgNoise((p - mWarp * 1.4) * 0.24 + vec2(11.3, 2.8)) * 0.45;
-            float loamPocket = smoothstep(0.24, 0.62, tgNoise((p + mWarp * 1.8) * 0.34 + vec2(19.1, 6.4)));
-            float drySilt = smoothstep(0.58, 0.88, macroSoil);
-            float earthFleck = smoothstep(0.72, 0.90, tgNoise(p * 7.8 + mWarp * 2.6)) * aaPeb;
-            vec3 soilTone = mix(vec3(0.82, 0.80, 0.76), vec3(1.13, 1.09, 1.02), macroSoil);
-            soilTone *= mix(vec3(1.0), vec3(0.78, 0.75, 0.71), loamPocket * 0.52);
-            soilTone = mix(soilTone, soilTone * vec3(1.09, 1.08, 1.04), drySilt * 0.45);
-            vec3 drySoil = albS * mix(vec3(1.24, 1.27, 1.22), vec3(1.34, 1.36, 1.29), pS) * soilTone;
-            drySoil = mix(drySoil, drySoil * vec3(0.68, 0.64, 0.58), earthFleck * 0.45);
-            // Crevice self-AO inside POM troughs so soil grains & pebbles read with tactile 3D depth!
-            drySoil *= mix(0.76, 1.08, smoothstep(0.18, 0.84, rhS.g));
+            vec3 soilTone;
+            vec3 drySoil = gardenSoil(p, albS, rhS.g, soilTone);
 
             // STAGE A: Real textured dark-brown organic wet backyard earth (blending real Poly Haven soil micro-granules
             // with damp dark-chocolate humus ridges & subtle glistening rain-sheen micro-troughs — ZERO grey spots!)
@@ -1988,7 +2081,7 @@ void main() {
             float mudFinger = tgNoise(p * 1.75 + warp * 1.15) * 0.52
                             + tgNoise(p * 4.60 - warp * 0.65) * 0.32
                             + tgNoise(p * 11.8 + vec2(3.1, 7.2)) * 0.16;
-            float mudField = mWide * 0.58 + wM0 * 0.42;
+            float mudField = mix(mWide, v_ground.z, 0.70);
             // True height-map splat blending: wet dark mud fills low sand crevices first while dry high-spots poke up!
             float heightBias = (rhM.g - rhS.g) * 0.44 + (mudFinger - 0.50) * 0.56;
             float mudSplat = smoothstep(0.22, 0.76, mudField + heightBias);
@@ -1996,18 +2089,14 @@ void main() {
             float pMsoft = clamp(max(mudSplat, creviceMud * 0.80) * (1.0 - wL), 0.0, 1.0);
             float pDrySoft = max(1.0 - pMsoft, 0.0);
 
-            // Subtle recessed bank-shoulder AO where the mud channel dips slightly below the dry dirt rim
-            float bankLip = smoothstep(0.10, 0.48, wM0) * (1.0 - smoothstep(0.54, 0.92, wM0)) * (1.0 - wL);
             vec3 photoAlb = pDrySoft * drySoil + pMsoft * wetMudCol;
-            float maskNonSlate = clamp(1.0 - wL, 0.0, 1.0);
-            albedo = mix(albedo, mix(albedo * 0.12 + photoAlb * 0.90, photoAlb, 0.90), maskNonSlate * (1.0 - snowMask));
+            albedo = mix(albedo, photoAlb, 1.0 - snowMask);
 
             // STAGE C: Outer damp earth moisture-soak halo + ragged drying mud crumbs fading into sunlit dry dirt
             float dampSoak = smoothstep(0.02, 0.46, mWide + (mudFinger - 0.50) * 0.34) * pDrySoft * (1.0 - wL);
             float dryCrumbs = smoothstep(0.68, 0.88, tgNoise(p * 17.5 + warp * 1.4)) * dampSoak * smoothstep(0.32, 0.72, rhS.g);
-            float shoreWetRing = smoothstep(0.01, 0.48, waterW + (mudFinger - 0.50) * 0.14) * (1.0 - wL);
             albedo = mix(albedo, wetMudCol * 1.08, dryCrumbs * 0.65);
-            albedo *= mix(1.0, 0.76, dampSoak) * mix(1.0, 0.86, bankLip) * mix(1.0, 0.46, shoreWetRing);
+            albedo *= mix(1.0, 0.82, dampSoak);
 )GLSL" R"GLSL(
             // Textured earthy damp-soil normals composed in true 3D displaced terrain tangent frame (v_geoNormal)!
             vec3 worldDryN = normalize(vec3(nrmS.x * 1.12, max(nrmS.z, 0.26), -nrmS.y * 1.12));
@@ -2018,31 +2107,26 @@ void main() {
             vec3 gT = normalize(vec3(1.0, -gN.x / max(gN.y, 0.25), 0.0));
             vec3 gB = normalize(cross(gN, gT));
             worldPhotoN = normalize(gT * worldPhotoN.x + gN * worldPhotoN.y + gB * worldPhotoN.z);
-            // Gentle inward shoulder slope along mud bank lip so mud reads physically recessed below dry ground!
-            float mGx = sampleMaskRaw(p + vec2(0.18, 0.0)).r - sampleMaskRaw(p - vec2(0.18, 0.0)).r;
-            float mGz = sampleMaskRaw(p + vec2(0.0, 0.18)).r - sampleMaskRaw(p - vec2(0.0, 0.18)).r;
-            worldPhotoN = normalize(worldPhotoN + vec3(mGx, 0.0, mGz) * (0.48 * bankLip));
-            N = normalize(mix(N, worldPhotoN, maskNonSlate * 0.92 * (1.0 - snowMask)));
+            N = normalize(mix(N, worldPhotoN, 1.0 - snowMask));
             // Subtle softening ONLY inside rain-sheen troughs so earthy damp granules stay crisp (ZERO flat grey spots!)
             float mudPuddle = clamp(mudTrough * pMsoft, 0.0, 1.0);
-            float glossyWet = clamp(max(mudPuddle * 0.55, shoreWetRing * 0.85), 0.0, 1.0);
+            float glossyWet = clamp(mudPuddle * 0.55, 0.0, 1.0);
             N = normalize(mix(N, vec3(0.0, 1.0, 0.0), glossyWet * 0.38));
 
             // Dual-regime mud roughness: crumbly humus ridges (0.46-0.66) vs damp rain-sheen micro-troughs (0.16-0.26)!
 )GLSL" R"GLSL(
-            float dryRough = clamp(rhS.r * 1.18, 0.54, 0.96);
+            float dryRough = clamp(rhS.r * 1.18, 0.82, 0.92) - 0.10 * smoothstep(0.6, 0.9, mudFinger);
             float mudRough = clamp(mix(rhM.r, 0.24, mudTrough * 0.50), 0.16, 0.66);
             float photoRough = pDrySoft * dryRough + pMsoft * mudRough;
             photoRough = mix(photoRough, photoRough * 0.80, dampSoak);
-            photoRough = mix(photoRough, 0.16, shoreWetRing * 0.85);
-            rough = mix(rough, photoRough, maskNonSlate * (1.0 - snowMask));
-            specBoost = mix(specBoost, mix(0.10, 1.25, clamp(mudPuddle * 0.90 + pMsoft * 0.28 + shoreWetRing * 0.80, 0.0, 1.0)), maskNonSlate * (1.0 - snowMask));
+            rough = mix(rough, photoRough, 1.0 - snowMask);
+            specBoost = mix(specBoost, mix(0.10, 1.25, clamp(mudPuddle * 0.90 + pMsoft * 0.28, 0.0, 1.0)), 1.0 - snowMask);
             // Specular AA on photogrammetry micro-normals to eliminate pan shimmer!
             vec3 dTNx = dFdx(N); vec3 dTNy = dFdy(N);
             float tnVar = clamp(dot(dTNx, dTNx) + dot(dTNy, dTNy), 0.0, 1.0);
             rough = sqrt(clamp(rough * rough + tnVar * 0.55, 0.14, 0.98));
             // Subtle dark-tinted Fresnel specular sheen + crisp sunlit wet-earth glints (ZERO opaque flat grey puddles!)
-            if (u_hasHdri != 0 && (pMsoft > 0.04 || shoreWetRing > 0.04)) {
+            if (u_hasHdri != 0 && pMsoft > 0.04) {
                 vec3 Rm = reflect(-Vpom, N);
                 float hu = atan(Rm.z, Rm.x) * 0.15915494 + 0.5;
                 float hv = acos(clamp(Rm.y, -1.0, 1.0)) * 0.31830989;
@@ -2050,7 +2134,7 @@ void main() {
                 mudEnv = mudEnv / (vec3(1.0) + mudEnv * 0.32);
                 float NoVm = clamp(dot(N, Vpom), 0.04, 1.0);
                 float fresM = 0.025 + 0.975 * pow(1.0 - NoVm, 5.0);
-                float wetReflW = clamp(pMsoft * (0.14 + 0.52 * mudTrough) + shoreWetRing * 0.70, 0.0, 1.0);
+                float wetReflW = clamp(pMsoft * (0.14 + 0.52 * mudTrough), 0.0, 1.0);
                 vec3 Hm = normalize(u_keyDir + Vpom);
                 float puddleGlint = tgDggx(max(dot(N, Hm), 0.0), 0.058) * 0.036 * sh * (pMsoft * (0.28 + 0.72 * mudTrough));
                 puddleGlint = puddleGlint / (1.0 + puddleGlint * 0.85);
@@ -2097,6 +2181,122 @@ void main() {
         specBoost = 0.03;
     }
 )GLSL" R"GLSL(
+#if !defined(ANTS_WEBGL)
+    vec3 embers = vec3(0.0);
+    if (u_hyperrealism != 0) {
+        float distanceOut = max(0.0,(0.43-v_ground.y)*1.46 + (pores-0.5)*0.28
+                              + (tgNoise(p*2.3+pores*0.7)-0.5)*0.24);
+        float damp = (1.0-smoothstep(0.0,0.72,distanceOut))*smoothstep(0.001,0.12,v_ground.y);
+        float slick = damp*(1.0-smoothstep(0.0,0.075,hAboveWater))*(1.0-smoothstep(0.0,0.34,distanceOut));
+        if (paving > 0.005) {
+            // Follow the view ray through the bevel and then trace toward the key light.
+            vec2 ray = V.xz / max(V.y,0.38) * 0.085;
+            vec2 hit = p;
+            vec3 slab = tgSlateSurface(hit);
+            float gap = 1.0-slab.z;
+            for (int i=1; i<=6; ++i) {
+                float t = float(i)/6.0;
+                vec3 nextSlab = tgSlateSurface(p-ray*t);
+                float nextGap = 1.0-t-nextSlab.z;
+                if (nextGap <= 0.0) {
+                    float f = clamp(gap/max(gap-nextGap,1e-5),0.0,1.0);
+                    hit = p-ray*(t-(1.0-f)/6.0);
+                    slab = mix(slab,nextSlab,f);
+                    break;
+                }
+                gap = nextGap;
+                slab = nextSlab;
+            }
+            float cover = 0.0;
+            for (int i=1; i<=3; ++i) {
+                float t = float(i)*0.21;
+                if (slab.z+t >= 1.0) break;
+                vec2 probe = hit + u_keyDir.xz * (0.085*t/max(u_keyDir.y,0.28));
+                cover = max(cover,tgSlateSurface(probe).z-slab.z-t);
+            }
+            pomShadow = mix(pomShadow,1.0-0.72*smoothstep(0.01,0.32,cover),paving);
+            vec2 grad = vec2(tgSlateSurface(hit+vec2(0.014,0)).z,tgSlateSurface(hit+vec2(0,0.014)).z)-slab.z;
+            vec3 grain = vec3(0.0,0.0,1.0);
+            vec2 rh = vec2(pores);
+            if (u_hasPhotoTex != 0) {
+                grain = textureLod(u_photoNormalArr,vec3(hit*0.41,0.0),1.5).xyz*2.0-1.0;
+                rh = textureLod(u_photoRhArr,vec3(hit*0.41,0.0),1.5).rg;
+            }
+            vec3 faceN = normalize(v_geoNormal+vec3(-grad.x,0.0,-grad.y)*3.8+vec3(grain.x,0.0,-grain.y)*0.49);
+            vec3 stone = mix(vec3(0.042,0.047,0.050),vec3(0.135,0.132,0.124),smoothstep(0.0,0.60,slab.y));
+            stone = mix(stone,vec3(0.245,0.217,0.175),smoothstep(0.60,1.0,slab.y));
+            float fleck = tgNoise(hit*78.0);
+            stone += aaFine*(vec3(0.072,0.025,0.006)*(1.0-smoothstep(0.04,0.16,fleck))
+                            + vec3(0.105,0.10,0.09)*smoothstep(0.84,0.96,fleck));
+            float moss = smoothstep(0.36,0.69,tgNoise(hit*2.6)*0.68+pores*0.32+damp*0.20);
+            vec3 joint = mix(vec3(0.048,0.040,0.032),vec3(0.071,0.101,0.024),moss)*(0.68+0.58*pores);
+            float moisture = smoothstep(0.56,0.86,tgNoise(hit*1.5)*0.72+pores*0.28+damp*0.3);
+            float face = smoothstep(0.05,0.92,slab.x-moss*0.19);
+            stone *= (0.72+0.32*rh.y+0.22*pores)*(1.0-0.26*moisture);
+            float grit = (1.0-smoothstep(0.32,1.0,m0.b))*smoothstep(0.30,0.73,pores);
+            albedo = mix(albedo,mix(joint,stone,face),paving*(1.0-grit));
+            N = normalize(mix(N,faceN,paving));
+            rough = mix(rough,mix(0.94,mix(0.56+0.24*rh.x,0.34,moisture),face),paving);
+            specBoost = mix(specBoost,0.14+0.45*moisture,paving);
+        }
+        albedo *= mix(1.0,0.72,damp)*mix(vec3(1.0),vec3(0.46,0.42,0.39),slick);
+        rough = mix(mix(rough,0.30,damp),0.065+0.065*pores,slick);
+        specBoost = mix(specBoost,1.05,slick);
+)GLSL" R"GLSL(        N = normalize(mix(N,v_geoNormal,slick*0.24));
+        if (depth > 0.0) {
+            float submerged = smoothstep(0.0,0.065,depth);
+            float deep = smoothstep(0.04,0.48,depth);
+            vec3 silt = mix(vec3(0.032,0.024,0.017),vec3(0.012,0.020,0.016),deep)*(0.72+0.48*pores);
+            float pebFade = exp(-depth*9.5)*smoothstep(0.012,0.055,depth);
+            vec4 gravel = tgGravelLayer(p*4.6,0.68);
+            vec3 wetPeb = mix(vec3(0.030,0.025,0.020),tgGravelColor(gravel.z)*vec3(0.13,0.11,0.09),0.72)
+                        * (0.75+0.35*gravel.y);
+            silt = mix(silt,wetPeb,gravel.x*aaPeb*0.42*pebFade);
+            float caustic = abs(tgNoise(p*3.1+u_time*0.14)-tgNoise(p*4.4-u_time*0.11));
+            float causticFade = smoothstep(0.025,0.095,depth)*exp(-depth*5.2);
+            silt += vec3(0.018,0.015,0.009)*(1.0-smoothstep(0.0,0.046,caustic))*causticFade*sh;
+            albedo = mix(albedo,silt,submerged);
+            specBoost *= 1.0-submerged;
+            hyperWetEnvSpec *= 1.0-submerged;
+        } else if (u_hasHdri != 0 && damp > 0.001) {
+            vec3 R = reflect(-V,N);
+            vec2 uv = vec2(atan(R.z,R.x)*0.15915494+0.5,acos(clamp(R.y,-1.0,1.0))*0.31830989);
+            vec3 sky = textureLod(u_hdriTex,uv,rough*4.0).rgb;
+            float fresWet = 0.03+0.97*pow(1.0-clamp(dot(N,V),0.04,1.0),5.0);
+            hyperWetEnvSpec += sky/(1.0+sky*0.20)*(0.045*damp+(0.065+0.32*fresWet)*slick)*mix(0.45,1.0,sh);
+            hyperWetEnvSpec += u_keyColor*tgDggx(max(dot(N,normalize(V+u_keyDir)),0.0),0.032)*0.025*sh*slick;
+        }
+)GLSL" R"GLSL(
+        float scorch = 0.0;
+        vec2 burnP = p;
+        if (u_glowCount > 0) {
+            burnP += 0.14*(vec2(pores,tgNoise(p*3.7))-0.5);
+            // Nearest emitter plus four neighbors covers the 0.56 radius even across tile corners.
+            const vec2 anchor = vec2(0.4844,0.82);
+            vec2 nearest = floor(burnP-anchor+0.5);
+            const vec2 taps[5] = vec2[5](vec2(0),vec2(1,0),vec2(-1,0),vec2(0,1),vec2(0,-1));
+            for (int i=0; i<5; ++i) {
+                vec2 tile = nearest+taps[i];
+                vec2 center = tile+anchor;
+                float dist = length(burnP-center);
+                if (dist >= 0.56) continue;
+                float flag = textureLod(u_mapTex,(tile+0.5)/u_mapSize,0.0).g;
+                scorch += flag*(1.0-smoothstep(0.14,0.56,dist));
+            }
+        }
+        if (scorch > 0.001) {
+            float ash = min(scorch,1.0);
+            albedo = mix(albedo,vec3(0.015,0.012,0.010)*(0.54+pores),ash);
+            rough = mix(rough,0.94,ash);
+            float cracks = abs(tgNoise(burnP*11.0)-0.5);
+            float coal = smoothstep(0.77,0.91,tgNoise(p*32.0));
+            float heat = 0.72+0.28*sin(u_time*3.7+pores*12.0);
+            float emberMask = smoothstep(0.32,0.88,ash);
+            emberMask *= emberMask;
+            embers = vec3(1.25,0.135,0.009)*emberMask*heat*(coal+0.18*(1.0-smoothstep(0.0,0.029,cracks)));
+        }
+    }
+#endif
     // Gentle slowly drifting sunlit cloud shadows & warm sunbeams synchronized with sky, apron & water
     mat2 cRot = mat2(0.80, 0.60, -0.60, 0.80);
     vec2 cloudP = cRot * (p * 0.046) - vec2(u_time * 0.030, u_time * 0.017);
@@ -2120,7 +2320,7 @@ void main() {
     float NoL = max(dot(N, u_keyDir), 0.0);
     float NoF = max(dot(N, u_fillDir), 0.0);
     float keyNorm = max(u_keyDir.y, 0.28);
-    float effSh = sh * pomShadow;
+)GLSL" R"GLSL(    float effSh = sh * pomShadow;
     float sunFactor = (NoL / keyNorm) * mix(1.0 - u_shadowStrength, 1.0, effSh) * dappleSun;
     vec3 shadowCool = mix(vec3(0.72, 0.85, 1.22), vec3(1.0), effSh);
     vec3 lit = albedo * (u_keyColor * dappleTint * sunFactor * 0.29 + u_skyColor * 0.20 * u_lightMix.x * shadowCool + u_fillColor * NoF * 0.14);
@@ -2185,6 +2385,13 @@ void main() {
         }
     }
 
+#if !defined(ANTS_WEBGL)
+    if (u_hyperrealism != 0) {
+        float d = max(0.0,u_waterY-v_worldPos.y);
+        float optD = d*mix(1.0,3.4,smoothstep(0.09,0.46,d))/max(V.y,0.45);
+        lit = lit * exp(-vec3(1.3,0.4,0.0)*optD) + embers;
+    }
+#endif
     vec3 outCol = applyFlyoverHaze(u_hyperrealism != 0 ? lit * 1.06 * u_lightMix.z : tgToSrgb(tgAces(lit * 1.06 * u_lightMix.z)), v_worldPos);
     if (u_gridAlpha > 0.001) {
         vec2 gridD = abs(fract(p - 0.5) - 0.5) / max(fwidth(p), vec2(1e-4));
@@ -2352,7 +2559,7 @@ void main() {
 
     // Seamless Beer-Lambert absorption matching Pass 1 crystal-clear pond floor right at y = -1.35
     float optD = mix(0.18, 1.45, yDepth);
-    vec3 trans = (u_hyperrealism != 0) ? exp(-vec3(1.26, 0.54, 0.40) * optD) : exp(-vec3(1.22, 0.42, 0.24) * optD);
+)GLSL" R"GLSL(    vec3 trans = (u_hyperrealism != 0) ? exp(-vec3(1.26, 0.54, 0.40) * optD) : exp(-vec3(1.22, 0.42, 0.24) * optD);
     vec3 scatterAlbedo = (u_hyperrealism != 0)
         ? mix(vec3(0.018, 0.082, 0.092), vec3(0.008, 0.068, 0.104), yDepth)
         : mix(vec3(0.008, 0.082, 0.108), vec3(0.008, 0.088, 0.132), yDepth);

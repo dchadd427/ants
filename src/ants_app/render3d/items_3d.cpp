@@ -366,7 +366,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                          float fire_grow = 1.0f,
                          uint8_t team_id = 0u,
                          bool emit_sparks = true,
-                         const SceneStructure* obstacle = nullptr) {
+                         const SceneStructure* obstacle = nullptr,
+                         SceneStructureKind kind = SceneStructureKind::StaticObject) {
         const GlModelAsset* asset = ensure_loaded(item_idx, bundle, tex_lib, shared_instance_vbo);
         if (asset == nullptr) return;
         const size_t uidx = static_cast<size_t>(item_idx);
@@ -377,7 +378,9 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         if (obstacle != nullptr && !m.is_plant && !skip_shadow_[uidx]) {
             fit_obstacle(world, *obstacle, asset->bbox_min(), asset->size(), wx, wz, sc);
         }
-        const float ground_y = (hyper_terrain != nullptr && skip_shadow_[uidx] == 0u)
+        const bool fire_only = hyper_terrain != nullptr && kind == SceneStructureKind::FireWall;
+        const bool bridge = hyper_terrain != nullptr && kind == SceneStructureKind::Bridge;
+        const float ground_y = (hyper_terrain != nullptr && !bridge && skip_shadow_[uidx] == 0u)
             ? hyper_terrain->sample_hyper_height(wx, wz)
             : 0.0f;
         const float wy = -asset->bbox_min()[1] * sc + y_lift + ground_y;
@@ -406,7 +409,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             const auto& fmax = asset->fire_max();
             const float fcx = wx + 0.5f * (fmin[0] + fmax[0]) * sc;
             const float fcz = wz + 0.5f * (fmin[2] + fmax[2]) * sc;
-            const float fminy = wy + fmin[1] * sc;
+            const float fminy = fire_only ? hyper_terrain->sample_hyper_height(fcx, fcz) : wy + fmin[1] * sc;
             const float fg_xz = lerpf(0.84f, 1.0f, fire_grow);
             const float fg_h = lerpf(0.76f, 1.0f, fire_grow);
             const float fhx = std::max(0.10f, 0.5f * (fmax[0] - fmin[0]) * sc * fg_xz);
@@ -415,6 +418,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             fire_emitters_.push_back(FireEmitter3D{fcx, fminy, fcz, sc * fg_xz, fhx, fhspan, fhz, clip_time});
         }
 
+        if (fire_only) return;
         if (emit_sparks && asset->has_spark_emitter()) {
             const auto& sc_pt = asset->spark_center();
             const float cs = std::cos(yaw);
@@ -554,7 +558,9 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             case SceneStructureKind::Bridge: {
                 const int32_t item_idx = bundle.find_item_index_by_chd_id(static_cast<int32_t>(s.tile_id));
                 if (item_idx >= 0) {
-                    emit_item(item_idx, ac, ar, 0.0f, 0.012f, 1.0f, nullptr, 0.0f, false);
+                    const float lift = hyper_terrain != nullptr ? kHyperWaterY - 0.012f : 0.012f;
+                    emit_item(item_idx, ac, ar, 0.0f, lift, 1.0f, nullptr, 0.0f, false,
+                              true, -1.0f, 1.0f, 0u, true, nullptr, s.kind);
                 }
                 break;
             }
@@ -566,7 +572,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                     const float grow = smooth01(age / 0.30f);
                     const float bed_scale = lerpf(0.74f, 1.0f, grow);
                     const float phase = std::fmod(static_cast<float>(s.anchor_col * 5 + s.anchor_row * 11) * 0.31f, 2.0f);
-                    emit_item(item_idx, ac, ar, 0.0f, 0.0f, bed_scale, "idle", time_sec + phase, true, true, -1.0f, grow);
+                    emit_item(item_idx, ac, ar, 0.0f, 0.0f, bed_scale, "idle", time_sec + phase, true, true, -1.0f, grow, 0u, true, nullptr, s.kind);
                 }
                 break;
             }

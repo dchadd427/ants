@@ -67,7 +67,7 @@ float distanceAt(vec2 uv) {
     if (u_projection.x > 0.0) return d*u_projection.x;
     return u_projection.y*u_projection.z/mix(u_projection.z,u_projection.y,d);
 }
-// Phase 5: Dual-Scale Horizon GTAO (tight micro-contact + medium ground bounce) + 10-step Screen-Space Contact Shadows (SSCS).
+// Phase 5: Dual-Scale Horizon GTAO (tight micro-contact + medium ground bounce) + 7-step Screen-Space Contact Shadows (SSCS).
 vec3 computeContactOcclusion(vec2 uv) {
     float z = distanceAt(uv);
     vec2 slope = clamp(vec2(dFdx(z), dFdy(z)), vec2(-0.045), vec2(0.045));
@@ -79,8 +79,8 @@ vec3 computeContactOcclusion(vec2 uv) {
     float macroOcc = 0.0;
     float microRad = clamp(u_radius * 0.42, 2.2, 6.8);
     float macroRad = clamp(u_radius * 1.45, 7.0, 24.0);
-    for (int i = 0; i < 8; ++i) {
-        float fi = (float(i) + 0.5) / 8.0;
+    for (int i = 0; i < 6; ++i) {
+        float fi = (float(i) + 0.5) / 6.0;
         vec2 dir = vec2(cos(ang), sin(ang));
         ang += 2.39996323;
         // 1. Tight micro-crevice tap (2-6 px): pins ant feet, pizza crust, tin base & pebbles into soil with 0-px gap!
@@ -96,15 +96,15 @@ vec3 computeContactOcclusion(vec2 uv) {
         float exL = dzL + dot(slope, offL);
         macroOcc += smoothstep(0.018, 0.125, exL) * rcL * (1.0 - 0.38 * fi);
     }
-    float gtao = clamp(1.0 - microOcc * 0.128 - macroOcc * 0.088, 0.18, 1.0);
+    float gtao = clamp(1.0 - microOcc * 0.170 - macroOcc * 0.117, 0.18, 1.0);
 
-    // 3. 10-step Screen-Space Ray-Marched Sun Contact Shadows (eliminates 2-4 px shadow-map bias light gap!).
+    // 3. 7-step Screen-Space Ray-Marched Sun Contact Shadows (eliminates 2-4 px shadow-map bias light gap!).
     float sunOccl = 0.0;
     float sunLen = length(u_sunScreen.xy);
     if (sunLen > 1e-5) {
         const float maxT = 0.28;
-        for (int s = 0; s < 10; ++s) {
-            float frac = (float(s) + 0.35 + 0.65 * bayer) / 10.0;
+        for (int s = 0; s < 7; ++s) {
+            float frac = (float(s) + 0.35 + 0.65 * bayer) / 7.0;
             float t = frac * maxT;
             vec2 suv = uv + u_sunScreen.xy * t;
             if (suv.x <= 0.001 || suv.x >= 0.999 || suv.y <= 0.001 || suv.y >= 0.999) break;
@@ -228,7 +228,7 @@ void main() {
         subOff = smoothstep(0.0, 1.0, subOff);
         finalOff = max(finalOff, subOff * subOff * 0.78);
         vec2 finalUv = v_uv;
-        if (isHoriz) finalUv.y += finalOff * stepLen;
+)GLSL" R"GLSL(        if (isHoriz) finalUv.y += finalOff * stepLen;
         else finalUv.x += finalOff * stepLen;
         aa = film(finalUv, shade);
     }
@@ -250,12 +250,12 @@ void main() {
     float depthFactor = smoothstep(0.35, 2.30, abs(zHere - zCenter));
     float opticalBlur = max(radialSoft * 0.84, tiltBand * (0.60 + 0.40 * depthFactor));
     float coc = clamp(opticalBlur, 0.0, 1.0) * 3.4;
-    if (coc > 0.12) {
+    if (coc > 0.22) {
         vec3 acc = color;
         float wsum = 1.0;
         float ang = 0.52;
-        for (int i = 0; i < 12; ++i) {
-            float rad = sqrt((float(i) + 0.5) / 12.0) * coc;
+        for (int i = 0; i < 8; ++i) {
+            float rad = sqrt((float(i) + 0.5) / 8.0) * coc;
             vec2 off = vec2(cos(ang), sin(ang)) * rad * u_pixel;
             ang += 2.39996323;
             vec2 suv = clamp(v_uv + off, vec2(0.001), vec2(0.999));
@@ -264,7 +264,7 @@ void main() {
             acc += film(suv, shade) * sw;
             wsum += sw;
         }
-        color = mix(color, acc / wsum, smoothstep(0.12, 0.95, coc));
+        color = mix(color, acc / wsum, smoothstep(0.22, 0.95, coc));
     }
     // 2. Subtle outer-corner lateral chromatic aberration (strictly r > 0.50, max ~1.25 px — pure 100mm optical glass!)
     float caW = smoothstep(0.48, 0.96, lensR);
@@ -416,7 +416,7 @@ void main() {
     vec3 V = normalize(u_cameraPos - v_worldPos);
     // Specular AA so tiny 3D pebbles & grass shoots never shimmer in motion.
     vec3 dNx = dFdx(N), dNy = dFdy(N);
-    float rough = sqrt(clamp(v_rough * v_rough + (dot(dNx, dNx) + dot(dNy, dNy)) * 0.55, 0.14, 0.98));
+    float rough = sqrt(clamp(v_rough * v_rough + (dot(dNx, dNx) + dot(dNy, dNy)) * 0.55, 0.0144, 0.98));
 
     float sh = (u_useShadowMap != 0) ? sampleDebrisShadow(v_worldPos, N) : 1.0;
     float shMul = mix(1.0 - clamp(u_shadowStrength, 0.0, 0.88), 1.0, sh);
@@ -858,6 +858,7 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
             h *= UINT64_C(1099511628211);
         }
     }
+    h ^= terrain_.height_revision();
     if (hyper_debris_vao_[0] != 0u && hyper_debris_grid_w_ == gw && hyper_debris_grid_h_ == gh && hyper_debris_grid_hash_ == h) {
         return;
     }
@@ -907,7 +908,7 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
     // Smooth low-frequency cluster field -> large smooth open dirt zones + organic irregular pebble clusters!
     auto cluster_noise = [](float fx, float fy) -> float {
         auto v2 = [](int32_t ix, int32_t iy) -> float {
-            const uint32_t h0 = hash_u32(static_cast<uint32_t>(ix * 374761393) ^ static_cast<uint32_t>(iy * 668265263) ^ 0x93d765u);
+            const uint32_t h0 = hash_u32(static_cast<uint32_t>(ix) * 374761393u ^ static_cast<uint32_t>(iy) * 668265263u ^ 0x93d765u);
             return static_cast<float>(h0 & 0x00ffffffu) / static_cast<float>(0x01000000u);
         };
         const int32_t ix = static_cast<int32_t>(std::floor(fx));
@@ -927,9 +928,27 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
             if (cell.base_owner_team != 255u || cell.static_solid) continue;
             if (cell.terrain_type != ants::sim::TERRAIN_WALKABLE) continue;
             if (cell.surface_type == ants::sim::SurfaceType::Slate) continue;
-            if (is_water(x - 1, y) || is_water(x + 1, y) || is_water(x, y - 1) || is_water(x, y + 1)) continue;
+            const bool shore = is_water(x - 1, y) || is_water(x + 1, y) || is_water(x, y - 1) || is_water(x, y + 1);
 
-            uint32_t rng = hash_u32(static_cast<uint32_t>(x * 73856093) ^ static_cast<uint32_t>(y * 19349663) ^ 0x51a7c3u);
+            uint32_t rng = hash_u32(static_cast<uint32_t>(x) * 73856093u ^ static_cast<uint32_t>(y) * 19349663u ^ 0x51a7c3u);
+            if (shore) {
+                for (int k = 0; k < 12; ++k) {
+                    const float wx = static_cast<float>(x) - 0.18f + rand01(rng) * 1.36f;
+                    const float wz = static_cast<float>(y) - 0.18f + rand01(rng) * 1.36f;
+                    const float gy = terrain_.sample_hyper_height(wx, wz);
+                    if (gy < -0.12f || gy > 0.03f) continue;
+                    const bool clod = k % 3 == 0;
+                    auto& batch = insts[clod ? 3 : 0];
+                    if (batch.size() >= (clod ? 5600u : 4800u)) continue;
+                    const float sc = 0.022f + rand01(rng) * 0.056f;
+                    const float tone = 0.055f + 0.085f * rand01(rng);
+                    const float wet = clod ? 0.16f + 0.14f * rand01(rng) : 0.12f + 0.12f * rand01(rng);
+                    batch.push_back({wx, gy - sc * 0.18f, wz, sc, rand01(rng) * 6.28f, rand01(rng) * 0.46f,
+                                     0.64f + 0.36f * rand01(rng), wet, tone, tone * (clod ? 0.64f : 0.90f),
+                                     tone * (clod ? 0.40f : 0.82f), clod ? 3.0f : 0.0f});
+                }
+                continue;
+            }
             const bool mud_here = (cell.is_mud || cell.surface_type == ants::sim::SurfaceType::Mud);
             const bool mud_edge = !mud_here && (is_mud(x - 1, y) || is_mud(x + 1, y) || is_mud(x, y - 1) || is_mud(x, y + 1));
             const bool water_bank = !mud_here && near_water_ring(x, y);

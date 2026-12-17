@@ -72,8 +72,14 @@ void dress_scene(SimulationEngine& sim, ants::assets::LevelData& level, TileCoor
     auto& grid = sim.grid_mut();
     for (int dx = -2; dx <= 2; ++dx)
         grid.place_firewall(static_cast<uint32_t>(p.x + dx), static_cast<uint32_t>(p.y - 2), 1u);
-    grid.place_powerup(p.x - 3, p.y - 2, 0u);
-    grid.place_powerup(p.x + 3, p.y - 2, 4u);
+    // Grid::place_powerup takes an ant type, not a CHD tile ID.
+    using namespace ants::sim::movement;
+    grid.place_powerup(p.x - 2, p.y - 3, kAntFire);
+    grid.place_powerup(p.x + 3, p.y - 2, kAntCombat);
+    grid.place_powerup(p.x + 4, p.y - 1, kAntBomber);
+    grid.place_powerup(p.x + 4, p.y - 3, kAntThief);
+    grid.place_powerup(p.x - 4, p.y - 3, kAntSwimmer);
+    grid.place_bomb(static_cast<uint32_t>(p.x - 3), static_cast<uint32_t>(p.y - (add_phone ? 3 : 1)), 3u);
 
     // Copy real pile stages and register their anchors with the renderer's level cache.
     const auto piles = grid.food_objects();
@@ -123,6 +129,11 @@ void dress_scene(SimulationEngine& sim, ants::assets::LevelData& level, TileCoor
         };
         place_prop(-4, -1, 276u, 3, 3);  // Angled half-buried cracked smartphone sticking out of seamless dirt mound
         place_prop(4, 3, 389u, 3, 1);    // Astra hyper_pizza_tube.glb on lower-right sunny dirt (below Potted Meat!)
+    }
+    for (const TileCoord pos : {TileCoord{p.x - 2, p.y - 3}, TileCoord{p.x + 3, p.y - 2},
+                                TileCoord{p.x + 4, p.y - 1}, TileCoord{p.x + 4, p.y - 3},
+                                TileCoord{p.x - 4, p.y - 3}}) {
+        require(grid.get_cell(pos).has_powerup(), "Preview prop covered a class pickup");
     }
     sim.mark_world_state_dirty();
 }
@@ -438,6 +449,30 @@ void capture_v51_small(SDL_Window* window, const Options& opt) {
     const int32_t cx = static_cast<int32_t>(sim.grid().width()) / 2;
     const int32_t cy = static_cast<int32_t>(sim.grid().height()) / 2;
 
+    // Scan from the west bank toward the island. Require dry endpoints and three water cells.
+    auto& grid = sim.grid_mut();
+    bool crossing = false;
+    for (int y : {cy + 1, cy, cy - 1}) {
+        for (int x = cx - 7; x <= cx - 4 && !crossing; ++x) {
+            if (grid.get_cell({x - 1, y}).terrain_type != ants::sim::TERRAIN_WALKABLE ||
+                grid.get_cell({x + 3, y}).terrain_type != ants::sim::TERRAIN_WALKABLE) continue;
+            bool water = true;
+            for (int i = 0; i < 3; ++i) {
+                const auto& c = grid.get_cell({x + i, y});
+                water = water && c.terrain_type == ants::sim::TERRAIN_WATER && c.is_empty_overlay();
+            }
+            if (!water) continue;
+            const uint16_t stages[] = {ants::sim::TILE_BRIDGE4, ants::sim::TILE_BRIDGE3, ants::sim::TILE_BRIDGE2};
+            for (int i = 0; i < 3; ++i) {
+                for (uint16_t stage = ants::sim::TILE_BRIDGE1; stage <= stages[i]; ++stage)
+                    grid.advance_bridge(static_cast<uint32_t>(x + i), static_cast<uint32_t>(y), 0u);
+                require(grid.get_cell({x + i, y}).interactive_id == stages[i], "Unexpected bridge stage");
+            }
+            crossing = true;
+        }
+    }
+    require(crossing, "Missing west moat crossing");
+
     // Spawn a lively 4-team all-6-class skirmish right in the sunny center of SMALL.LVL!
     std::vector<uint32_t> team_a, team_b;
     const AntType classes[6] = {
@@ -465,6 +500,17 @@ void capture_v51_small(SDL_Window* window, const Options& opt) {
         sim.tick();
     };
     for (int i = 0; i < 45; ++i) step_skirmish();
+    auto dry_tile = [&](int x, int y) {
+        const auto& c = grid.get_cell({x, y});
+        return c.terrain_type == ants::sim::TERRAIN_WALKABLE && !c.is_mud && !c.static_solid &&
+               c.is_empty_overlay() && c.base_owner_team == 255u;
+    };
+    require(dry_tile(cx - 8, cy - 2) && dry_tile(cx + 8, cy - 2) && dry_tile(cx + 8, cy + 2),
+            "Expected open ground around SMALL moat");
+    grid.place_bomb(static_cast<uint32_t>(cx - 8), static_cast<uint32_t>(cy - 2), 3u);
+    grid.place_powerup(cx + 8, cy - 2, ants::sim::movement::kAntFire);
+    grid.place_powerup(cx + 8, cy + 2, ants::sim::movement::kAntCombat);
+    sim.mark_world_state_dirty();
 
     ants::app::Renderer renderer;
     require(renderer.init(window, archive, ants::app::BackendKind::Gl2d), "OpenGL initialization failed");
@@ -512,7 +558,7 @@ void capture_v51_small(SDL_Window* window, const Options& opt) {
     double total = 0.0;
     for (int i = 0; i < 20; ++i) total += draw(sim.get_world_state(), 2200u, 0u);
     report("v51_small_gameplay", total, 20);
-    save(renderer, out / "v51_gameplay.png", width, height);
+    save(renderer, out / "hyperrealism_v53_gameplay.png", width, height);
 
     if (!opt.run_clip) return;
 
@@ -616,7 +662,8 @@ void capture(SDL_Window* window, const Options& opt) {
             double total = 0.0;
             for (int i = 0; i < 20; ++i) total += draw(world, ms, 0u);
             report(label, total, 20);
-            save(renderer, out / (label + ".png"), width, height);
+            const std::string filename = enabled && name == "closeup" ? "hyperrealism_v53_closeup.png" : label + ".png";
+            save(renderer, out / filename, width, height);
         }
     };
 

@@ -936,7 +936,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 
     // 1. Sync map/fog & collect visible fog-gated 3D instances and VFX
     terrain_.sync_map_and_fog(grid, world, level_cache.tile_anim_id, level_cache.valid, view.hud_team_id);
-    terrain_.prepare_visible_chunks(min_tx, max_tx, min_tz, max_tz, frame_id_, 0u);
+    terrain_.prepare_visible_chunks(min_tx, max_tx, min_tz, max_tz, frame_id_, 0u, hyperrealism_preview_ && !use_glsl_es300());
 
     glows_.clear();
     ripples_.clear();
@@ -1450,6 +1450,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     const auto setup_pbr_program = [&]() {
         pbr_prog_.use();
         pbr_prog_.set_int("u_hyperrealism", hyper ? 1 : 0);
+#if !defined(__EMSCRIPTEN__)
+        if (hyper) pbr_prog_.set_float("u_waterY", kHyperWaterY);
+#endif
         bind_hyper_pbr_extras(hyper, view.time_sec);
         pbr_prog_.set_mat4("u_viewProj", view_proj);
         pbr_prog_.set_mat4("u_lightViewProj", cached_light_vp_);
@@ -1648,7 +1651,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         draw_meadow_apron(14.0f, true);
     }
 
-    // 7. Terrain Pass 2 (translucent animated water surface Y=+0.004 over recessed pond bed & swimmers)
+    // 7. Translucent water over the pond bed and swimmers.
     {
         WebGpuPassScope water_timer(web_gpu_timer_, WebGpuPass::Water);
         bind_hyper_terrain_textures(hyper);
