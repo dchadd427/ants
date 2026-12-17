@@ -269,8 +269,8 @@ CursorType HUD::evaluate_cursor_with_shift(int32_t screen_x, int32_t screen_y, c
         return current_cursor_;
     }
 
-    // 2. The eight edge strips (mode 6): the scroll arrows (edge_scroll.hpp); not while a button is captured or hovering an interactive 3D HUD panel
-    if (!is_input_captured() && !(modern_3d_hud_ && hud_3d_.shields_edge_scroll(screen_x, screen_y))) {
+    // 2. The eight edge strips (mode 6): the scroll arrows (edge_scroll.hpp); not while edge scroll is disabled, a button is captured, or hovering an interactive 3D HUD panel
+    if (!edge_scroll_disabled_ && !is_input_captured() && !(modern_3d_hud_ && hud_3d_.shields_edge_scroll(screen_x, screen_y))) {
         const EdgeScroll strip = edge_step(camera, screen_x, screen_y, 0, static_cast<int32_t>(grid.width()), static_cast<int32_t>(grid.height()));
         if (strip.dir >= 0) {
             static const CursorType kArrows[8] = {CursorType::ScrollN, CursorType::ScrollNE, CursorType::ScrollE, CursorType::ScrollSE,

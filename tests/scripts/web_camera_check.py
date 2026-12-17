@@ -241,19 +241,30 @@ def desktop(p, check, args):
     s = p.bar()
     check(s["view"][2] != zoom0 and s["game"][0] == 1 and s["game"][1] == 0 and s["mode"] == "auto", "the wheel zooms and keeps Auto (zoom %d -> %d)" % (zoom0, s["view"][2]))
 
-    # the pointer at the edge of the picture takes the camera: any edge that can scroll
-    taken = 0
+    # screen-edge proximity never breaks Auto-Follow (Issue #257: dual-monitor safe)
     for ex, ey in ((480, 539), (959, 270), (480, 0), (0, 270)):
         ex_, ey_ = p.canvas_point(g, ex, ey)
         p.tab.mouse("mouseMoved", ex_ - (1 if ex == 959 else 0), ey_ - (1 if ey == 539 else 0), button="none")
-        if wait_for(lambda: p.bar()["game"][1] >= 1, 2.5, 0.2):
+        time.sleep(0.35)
+    p.tab.mouse("mouseMoved", x, y, button="none")
+    s_edge = p.bar()
+    check(s_edge["game"][0] == 1 and s_edge["game"][1] == 0 and s_edge["mode"] == "auto", "screen-edge proximity does not break Auto-Follow")
+
+    # a deliberate right-mouse map drag takes the camera cleanly
+    taken = 0
+    for dx, dy in ((-80, -50), (80, 50)):
+        p.tab.mouse("mouseMoved", x, y, button="none")
+        p.tab.mouse("mousePressed", x, y, button="right", buttons=2)
+        p.tab.mouse("mouseMoved", x + dx, y + dy, button="right", buttons=2)
+        p.tab.mouse("mouseReleased", x + dx, y + dy, button="right", buttons=0)
+        if wait_for(lambda: p.bar()["game"][1] >= 1, 2.0, 0.2):
             taken = 1
             break
     p.tab.mouse("mouseMoved", x, y, button="none")
     time.sleep(0.4)
     s = p.bar()
     held = (s["view"][0], s["view"][1])
-    check(taken == 1 and s["game"][0] == 0 and s["mode"] == "manual" and s["label"] == "Manual camera", "the pointer at the edge takes the camera: the game says Manual, the button says Manual camera")
+    check(taken == 1 and s["game"][0] == 0 and s["mode"] == "manual" and s["label"] == "Manual camera", "a deliberate map drag takes the camera: the game says Manual, the button says Manual camera")
     check(not s["noteHidden"] and norm(s["noteText"]) == NOTE, "the note says \"%s\" (hidden: %s, text: %r)" % (NOTE, s["noteHidden"], s["noteText"]))
     check(s["pref"] is None, "taking the camera is not a choice: nothing is written down")
     check(s["note"][1] + s["note"][3] <= s["bar"][1] + 1, "the note is over the picture, above the bar")

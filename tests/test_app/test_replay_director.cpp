@@ -524,6 +524,12 @@ int main(int argc, char* argv[]) {
 
             send_key(app, SDLK_a);
             ASSERT_EQ(app.replay_value(ReplayValue::FollowPlayer), kReplayFollowAuto);
+            send_key(app, SDLK_k);
+            ASSERT_EQ(app.replay_value(ReplayValue::CameraLock), 1);
+            ASSERT_TRUE(app.hud().hud_3d().replay_dock_state().camera_locked);
+            send_key(app, SDLK_k);
+            ASSERT_EQ(app.replay_value(ReplayValue::CameraLock), 0);
+            ASSERT_FALSE(app.hud().hud_3d().replay_dock_state().camera_locked);
             send_key(app, SDLK_SPACE);
             ASSERT_EQ(app.replay_value(ReplayValue::State), static_cast<int>(ReplayState::Paused));
             send_key(app, SDLK_SPACE);
@@ -567,11 +573,66 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(app.replay_value(ReplayValue::FollowPlayer), kReplayFollowAuto);
             send_key(app, SDLK_f);
             ASSERT_EQ(app.replay_value(ReplayValue::FollowPlayer), kReplayFollowFree);
+            send_key(app, SDLK_k);
+            ASSERT_EQ(app.replay_value(ReplayValue::CameraLock), 1);
+            ASSERT_EQ(app.replay_value(ReplayValue::FollowPlayer), kReplayFollowAuto);
+            app.replay_control(ReplayControl::SetCameraLock, 0);
+            ASSERT_EQ(app.replay_value(ReplayValue::CameraLock), 0);
             app.replay_control(ReplayControl::SetCamera, 1);
             ASSERT_EQ(app.replay_value(ReplayValue::FollowPlayer), kReplayFollowAuto);
 
             app.shutdown();
         }
+    } TEST_END();
+
+    TEST_CASE("RD2.2 Deterministic 4-bot replay director tracks combat action smoothly with dwell hysteresis and zero sim-hash drift (Issue #256)") {
+        ScratchDir scratch;
+        const fs::path rep_path = scratch.dir / "director_4bot.antsrep";
+        {
+            std::ofstream out(rep_path, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(sample.final_bytes.data()),
+                      static_cast<std::streamsize>(sample.final_bytes.size()));
+        }
+        Application app;
+        ApplicationConfig cfg;
+        cfg.headless = true;
+        cfg.lan_port = 0;
+        cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
+        cfg.replay_path = rep_path.string();
+        cfg.replay_live = false;
+        ASSERT_TRUE(app.init(cfg));
+        app.replay_control(ReplayControl::SetSpeed, 200);
+        const ViewportCamera& cam = app.renderer().camera();
+        double biggest_step = 0.0;
+        uint32_t prev_locks = 0u;
+        double last_lock_ms = -1.0;
+        double min_dwell_ms = 1e9;
+        bool saw_action_reason = false;
+        for (int i = 0; i < 400 && app.replay_value(ReplayValue::State) == static_cast<int>(ReplayState::Playing); ++i) {
+            const double px = static_cast<double>(cam.x);
+            const double py = static_cast<double>(cam.y);
+            app.update_simulation(0.05f);
+            biggest_step = std::max(biggest_step, std::hypot(static_cast<double>(cam.x) - px, static_cast<double>(cam.y) - py));
+            if (app.auto_camera().locks() != prev_locks) {
+                if (last_lock_ms >= 0.0) {
+                    min_dwell_ms = std::min(min_dwell_ms, app.auto_camera().now_ms() - last_lock_ms);
+                }
+                last_lock_ms = app.auto_camera().now_ms();
+                prev_locks = app.auto_camera().locks();
+            }
+            if (app.auto_camera().locked() && app.auto_camera().focus_reason() != FocusReason::Idle) {
+                saw_action_reason = true;
+            }
+        }
+        ASSERT_TRUE(app.replay_failure() == ReplayFailure::None);
+        ASSERT_LE(biggest_step, AutoCamera::kMaxSpeed * 0.050 + 2.0);
+        if (prev_locks >= 2u) {
+            ASSERT_GE(min_dwell_ms, AutoCamera::kDwellMs - 1.0);
+        }
+        if (prev_locks >= 1u) {
+            ASSERT_TRUE(saw_action_reason);
+        }
+        app.shutdown();
     } TEST_END();
 
     // 4. Activity scrubber curve computation: normalization, smooth peaks, zero overshoot, tooltips, coalescing
@@ -673,7 +734,10 @@ int main(int argc, char* argv[]) {
             const hud_3d::ReplayDockLayout dl = hud_3d::ReplayDockLayout::compute(l.replay_dock, 0x0Fu, false);
             ASSERT_FALSE(rects_overlap(dl.badge, dl.btn_free));
             ASSERT_FALSE(rects_overlap(dl.btn_free, dl.btn_auto));
-            ASSERT_FALSE(rects_overlap(dl.btn_auto, dl.btn_players[0]));
+            ASSERT_GE(dl.btn_lock.w, 20);
+            ASSERT_GE(dl.btn_lock.h, 16);
+            ASSERT_FALSE(rects_overlap(dl.btn_auto, dl.btn_lock));
+            ASSERT_FALSE(rects_overlap(dl.btn_lock, dl.btn_players[0]));
             ASSERT_FALSE(rects_overlap(dl.btn_players[0], dl.btn_players[1]));
             ASSERT_FALSE(rects_overlap(dl.btn_players[2], dl.btn_players[3]));
             ASSERT_FALSE(rects_overlap(dl.btn_rewind, dl.btn_play));
@@ -788,6 +852,18 @@ int main(int argc, char* argv[]) {
         click(dl.btn_free);
         ASSERT_EQ(static_cast<int>(emitted.back().kind), static_cast<int>(hud_3d::ReplayDockCommandKind::SetFollowTarget));
         ASSERT_EQ(emitted.back().value, kReplayFollowFree);
+
+        click(dl.btn_lock);
+        ASSERT_EQ(static_cast<int>(emitted.back().kind), static_cast<int>(hud_3d::ReplayDockCommandKind::ToggleCameraLock));
+
+        // Locked state renders cleanly with zero 1998 sprites
+        ds.camera_locked = true;
+        hud.set_replay_dock_state(ds);
+        RecordingRenderer rec_locked;
+        hud.render(rec_locked, archive, world, cam);
+        ASSERT_EQ(rec_locked.sprite_draws, 0);
+        ds.camera_locked = false;
+        hud.set_replay_dock_state(ds);
 
         // Dragging directly on an activity peak inside the YouTube-style graph previews smoothly and commits SeekTurn on release!
         const size_t emitted_before_scrub = emitted.size();

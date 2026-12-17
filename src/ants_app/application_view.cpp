@@ -323,7 +323,8 @@ void Application::handle_camera_panning(float dt) {
 #if !defined(__EMSCRIPTEN__)
         // In focused, grabbed fullscreen on Windows, keep edge-panning responsive even when pinned to y = 0 / H - 1
         // or over letterbox bars where WM_MOUSEMOTION may pause or a spurious WM_MOUSELEAVE could fire.
-        if (window_ != nullptr && state_ == AppState::Playing && mouse_has_moved_ && !catch_up_screen_active() && !game_menu_open_) {
+        if (window_ != nullptr && window_focused_ && state_ == AppState::Playing && mouse_has_moved_ &&
+            !catch_up_screen_active() && !game_menu_open_ && !replay_edge_scroll_disabled()) {
             const uint32_t wf = SDL_GetWindowFlags(window_);
             const bool fs_grabbed = (wf & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0 &&
                                     (wf & SDL_WINDOW_INPUT_FOCUS) != 0 &&
@@ -344,11 +345,13 @@ void Application::handle_camera_panning(float dt) {
             }
         }
 #endif
-        if (state_ != AppState::Playing || !mouse_has_moved_ || pointer_outside_ || catch_up_screen_active() || game_menu_open_) return;
+        if (state_ != AppState::Playing || !window_focused_ || !mouse_has_moved_ || pointer_outside_ || catch_up_screen_active() || game_menu_open_) return;
         if (mouse_screen_x_ < 0 || mouse_screen_x_ >= layout_.width || mouse_screen_y_ < 0 || mouse_screen_y_ >= layout_.height) return;
         if (tutorial_shields_point(mouse_screen_x_, mouse_screen_y_)) return;
         const float clamped_dt = std::clamp(dt, 0.0f, 0.1f);
         if (clamped_dt <= 0.0f) return;
+        hud_.set_edge_scroll_disabled(replay_edge_scroll_disabled());
+        hud_.set_minimap_pan_locked(replay_camera_locked());
         ViewportCamera& camera = renderer_->camera();
         const float was_x = camera.x;
         const float was_y = camera.y;
@@ -363,15 +366,18 @@ void Application::handle_camera_panning(float dt) {
     while (input_accumulator_ >= 0.050f) {
         input_accumulator_ -= 0.050f;
         if (state_ != AppState::Playing || !renderer_ || !mouse_has_moved_ || pointer_outside_ || catch_up_screen_active() || game_menu_open_) continue;
+        if (!window_focused_) continue;
         if (mouse_screen_x_ < 0 || mouse_screen_x_ >= layout_.width || mouse_screen_y_ < 0 || mouse_screen_y_ >= layout_.height) continue;
         if (tutorial_shields_point(mouse_screen_x_, mouse_screen_y_)) continue;
+        hud_.set_edge_scroll_disabled(replay_edge_scroll_disabled());
+        hud_.set_minimap_pan_locked(replay_camera_locked());
         ViewportCamera& camera = renderer_->camera();
         const float was_x = camera.x;
         const float was_y = camera.y;
         hud_.input_tick(camera, current_level_.width(), current_level_.height(), mouse_screen_x_, mouse_screen_y_);
         if (camera.x != was_x || camera.y != was_y) {
             tutorial_cancel_camera_glide();
-            if (replay_mode_) take_camera();            // (the pointer at the edge, or a drag on the minimap, moved the view: it is the viewer's now)
+            if (replay_mode_) take_camera();            // (a drag on the minimap, or edge-scroll in Manual mode, moved the view: it is the viewer's now)
         }
     }
 }
@@ -504,10 +510,20 @@ void Application::interrupt_opening_fly_in() {
 // The camera of a replay (auto_camera.hpp, docs/REPLAYS.md "Camera")
 // ------------------------------------------------------------------------------------------------
 
-// The viewer took the view: Manual, and the page is told (ReplayValue::CameraTaken counts it, and says so once in a visit)
+// Syncs HUD edge-scroll / minimap lock guards and native mouse grab with the current replay camera mode & lock state.
+void Application::sync_replay_camera_guards() {
+    hud_.set_edge_scroll_disabled(replay_edge_scroll_disabled());
+    hud_.set_minimap_pan_locked(replay_camera_locked());
+    update_mouse_grab();
+}
+
+// The viewer took the view: Manual, and the page is told (ReplayValue::CameraTaken counts it, and says so once in a visit).
+// Ignored while hands-free Camera Lock is enabled so dual-monitor viewers never lose Auto-Follow accidentally.
 void Application::take_camera() {
-    if (replay_mode_ && auto_camera_.take()) {
+    if (!replay_mode_ || replay_camera_locked_) return;
+    if (auto_camera_.take()) {
         ++camera_taken_;
+        sync_replay_camera_guards();
         sync_replay_dock_hud();
     }
 }

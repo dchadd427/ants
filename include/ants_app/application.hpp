@@ -968,6 +968,12 @@ private:
     float replay_speed_{1.0f};
     AutoCamera auto_camera_;                              // the camera of a replay (auto_camera.hpp): Auto locks on the biggest action and follows it, Manual leaves the view where the viewer put it
     int camera_taken_{0};                                 // how many times the viewer has taken the camera from Auto (ReplayValue::CameraTaken)
+    bool replay_camera_locked_{false};                    // hands-free dual-monitor lock in replay/spectate (disables edge-scroll, mouse grab, and accidental camera takeover)
+    bool replay_map_dragging_{false};                     // deliberate middle- or right-mouse map drag while watching a replay (when unlocked)
+    uint8_t replay_drag_button_{0u};
+    bool replay_drag_moved_{false};
+    int32_t replay_drag_x_{0};
+    int32_t replay_drag_y_{0};
     bool look_seen_{false};                               // track_look_around: the view's place at the last frame of the countdown card
     float look_x_{0.0f};
     float look_y_{0.0f};
@@ -1333,7 +1339,10 @@ private:
     bool button_outside_window(const SDL_MouseButtonEvent& button) const;   // the position SDL delivered (before the clamp) lies outside the window, not merely the picture
     void track_look_around();                             // the countdown card: when the view moved since the last frame the card turns see-through (application_view.cpp)
     void update_auto_camera(float dt);                    // a replay's frame: the camera model moves the view (Auto) and the minimap's ring shows the busiest place (application_view.cpp)
-    void take_camera();                                   // the viewer moved the view by hand (the edge of the screen, the minimap, two fingers): Manual
+    bool replay_camera_locked() const noexcept { return replay_mode_ && replay_camera_locked_; }
+    bool replay_edge_scroll_disabled() const noexcept { return replay_mode_ && (replay_camera_locked_ || auto_camera_.mode() == CameraMode::Auto); }
+    void sync_replay_camera_guards();                     // syncs HUD edge-scroll/minimap lock flags and window mouse grab with replay camera state
+    void take_camera();                                   // the viewer moved the view by hand (the minimap, middle/right map drag, two fingers): Manual (no-op while Camera Lock is active)
     void rebuild_replay_activity_curve(bool start_stats_pass = true);
     void step_replay_activity_pass();
     void sync_replay_dock_hud();

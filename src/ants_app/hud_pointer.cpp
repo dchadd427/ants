@@ -222,9 +222,11 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
             return true;
         }
         if (act == hud_3d::Action::StartRadarDrag) {
-            is_radar_dragging_ = true;
             hud_3d_pointer_captured_ = true;
-            pan_camera_to_minimap(camera, sim.grid().width(), sim.grid().height(), x, y);
+            if (!minimap_pan_locked_) {
+                is_radar_dragging_ = true;
+                pan_camera_to_minimap(camera, sim.grid().width(), sim.grid().height(), x, y);
+            }
             return true;
         }
         if (act == hud_3d::Action::RightClickRadar) {
@@ -243,7 +245,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
             if (hud_3d_.is_any_button_pressed()) play_sfx(sim::SoundID::ButtonClick);
             return true;
         }
-        if (!is_input_captured() &&
+        if (!edge_scroll_disabled_ && !is_input_captured() &&
             edge_step(camera, x, y, 0, static_cast<int32_t>(sim.grid().width()), static_cast<int32_t>(sim.grid().height())).dir >= 0) {
             return true;
         }
@@ -284,7 +286,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
         return false;
     }
 
-    if (!is_input_captured() &&
+    if (!edge_scroll_disabled_ && !is_input_captured() &&
         edge_step(camera, x, y, 0, static_cast<int32_t>(sim.grid().width()), static_cast<int32_t>(sim.grid().height())).dir >= 0) {
         return true;
     }
@@ -360,7 +362,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
     // The press captures the view under it (FUN_01028751): the minimap (the view follows in the input ticks while the button is held),
     // then the map (a rubber band that is decided at the release)
     if (over_minimap(x, y)) {
-        is_radar_dragging_ = true;
+        if (!minimap_pan_locked_) is_radar_dragging_ = true;
         return true;
     }
     if (over_map(x, y)) {
@@ -522,7 +524,7 @@ bool HUD::handle_mouse_up(int32_t x, int32_t y, uint8_t button,
             return true;
         }
     }
-    const bool no_edge = captured_before || (right && right_capture_ != 0);
+    const bool no_edge = edge_scroll_disabled_ || captured_before || (right && right_capture_ != 0);
     const bool in_strip = !no_edge &&
         edge_step(camera, x, y, 0, static_cast<int32_t>(sim.grid().width()), static_cast<int32_t>(sim.grid().height())).dir >= 0;
 

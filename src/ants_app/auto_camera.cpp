@@ -18,7 +18,19 @@ struct CueWeight {
     bool fight;
     bool ant;
     bool at_hill;
+    uint8_t kind;
+    bool payoff;
+    bool hill_threat;
 };
+
+constexpr uint8_t kKindEconomy = 0u;
+constexpr uint8_t kKindCombat = 1u;
+constexpr uint8_t kKindRaid = 2u;
+constexpr uint8_t kKindFire = 3u;
+constexpr uint8_t kKindBomb = 4u;
+constexpr uint8_t kKindObjective = 5u;
+
+constexpr uint8_t kind_bit(uint8_t k) noexcept { return static_cast<uint8_t>(1u << k); }
 
 bool cue_weight(uint32_t sound, CueWeight& out) {
     namespace S = sim::SoundID;
@@ -28,56 +40,56 @@ bool cue_weight(uint32_t sound, CueWeight& out) {
         case S::HeavyPunch:
         case S::WaterAttack:
         case S::ThiefWhip:
-            out = {AutoCamera::kBlow, false, true, true, false};                 // an ant strikes (the blow of its clip, broadcast, at the ant that struck)
+            out = {AutoCamera::kBlow, false, true, true, false, kKindCombat, false, false};          // an ant strikes (the blow of its clip, broadcast, at the ant that struck)
             return true;
         case S::CombatNetFairy:
-            out = {AutoCamera::kBrawl, false, true, false, false};               // the dust ball of several ants fighting on one tile
+            out = {AutoCamera::kBrawl, false, true, false, false, kKindCombat, false, true};         // the dust ball of several ants fighting on one tile
             return true;
         case S::ThiefDive:
-            out = {AutoCamera::kTheft, true, false, false, false};               // a Thief dives into a hill
+            out = {AutoCamera::kTheft, true, false, false, false, kKindRaid, true, true};            // a Thief dives into a hill
             return true;
         case S::ThiefEmerge:
-            out = {AutoCamera::kTheftOut, false, false, false, false};           // ... and comes out with the points
+            out = {AutoCamera::kTheftOut, false, false, false, false, kKindRaid, false, true};       // ... and comes out with the points
             return true;
         case S::BaseScoreDn:
-            out = {AutoCamera::kScoreDown, true, false, false, false};           // a hill's score drops (at that hill)
+            out = {AutoCamera::kScoreDown, true, false, false, false, kKindRaid, true, true};        // a hill's score drops (at that hill)
             return true;
         case S::BaseScoreUp:
-            out = {AutoCamera::kBank, false, false, false, false};               // food is banked (a hill's score goes up, at that hill)
+            out = {AutoCamera::kBank, false, false, false, false, kKindEconomy, false, false};       // food is banked (a hill's score goes up, at that hill)
             return true;
         case S::Anthill:
         case S::BaseAlarmSiren:
-            out = {AutoCamera::kRaid, false, false, false, true};                // a Thief is at the hill of the raided player, or a base is under attack
+            out = {AutoCamera::kRaid, false, false, false, true, kKindRaid, false, false};           // a Thief is at the hill of the raided player, or a base is under attack
             return true;
         case S::FireBeam:
         case S::FireErupt:
-            out = {AutoCamera::kFire, true, false, false, false};                // a Fire ant lights a fire
+            out = {AutoCamera::kFire, true, false, false, false, kKindFire, false, true};            // a Fire ant lights a fire
             return true;
         case S::FireBurnout:
-            out = {AutoCamera::kFireOut, false, false, false, false};
+            out = {AutoCamera::kFireOut, false, false, false, false, kKindFire, false, false};
             return true;
         case S::BombDetonate:
-            out = {AutoCamera::kBomb, true, false, false, false};
+            out = {AutoCamera::kBomb, true, false, false, false, kKindBomb, true, true};             // a bomb went off
             return true;
         case S::BombDefuseGrab:
-            out = {AutoCamera::kDefuse, true, false, false, false};              // a bomb is picked up to be defused
+            out = {AutoCamera::kDefuse, true, false, false, false, kKindBomb, false, true};          // a bomb is picked up to be defused
             return true;
         case S::BombPick:
-            out = {AutoCamera::kBombMoved, false, false, false, false};
+            out = {AutoCamera::kBombMoved, false, false, false, false, kKindBomb, false, false};
             return true;
         case S::AntDrown:
-            out = {AutoCamera::kDrown, false, false, false, false};              // an ant falls in the water
+            out = {AutoCamera::kDrown, false, false, false, false, kKindEconomy, false, false};      // an ant falls in the water
             return true;
         case S::PowerUpDrop:
-            out = {AutoCamera::kPowerUp, false, false, false, false};
+            out = {AutoCamera::kPowerUp, false, false, false, false, kKindObjective, false, false};
             return true;
         case S::ShovelGravel:
         case S::ShovelWater:
-            out = {AutoCamera::kBridge, false, false, false, false};             // a bridge goes up
+            out = {AutoCamera::kBridge, false, false, false, false, kKindEconomy, false, false};     // a bridge goes up
             return true;
         case S::FoodGrab:
         case S::FoodHarvest:
-            out = {AutoCamera::kCarry, false, false, true, false};               // an ant picks food up: it carries it home
+            out = {AutoCamera::kCarry, false, false, true, false, kKindEconomy, false, false};       // an ant picks food up: it carries it home
             return true;
         default:
             return false;
@@ -95,6 +107,7 @@ void AutoCamera::set_mode(CameraMode mode) {
         follow_player_ = -1;
         resume_ = false;
         locked_ = false;
+        focus_reason_ = FocusReason::Idle;
         vel_ = Point{};
         return;
     }
@@ -102,6 +115,7 @@ void AutoCamera::set_mode(CameraMode mode) {
     mode_ = CameraMode::Auto;
     follow_player_ = -1;
     locked_ = false;
+    focus_reason_ = FocusReason::Idle;
     quiet_since_ms_ = -1.0;
     resume_ = true;
 }
@@ -132,6 +146,7 @@ void AutoCamera::set_follow_target(FollowTarget target) {
     mode_ = CameraMode::Auto;
     follow_player_ = seat;
     locked_ = false;
+    focus_reason_ = FocusReason::PlayerLock;
     quiet_since_ms_ = -1.0;
     vel_ = Point{};
     resume_ = true;
@@ -159,6 +174,14 @@ void AutoCamera::reset() {
     last_order_ms_.fill(-1.0);
     sources_.clear();
     seen_.clear();
+    alliances_.fill(255u);
+    alliance_masks_.fill(0u);
+    has_score_baseline_ = false;
+    prev_scores_.fill(0);
+    prev_leader_ = 255u;
+    lead_swing_until_ms_ = -1.0;
+    lead_swing_mask_ = 0u;
+    match_time_remaining_ms_ = 0u;
     fog_ = false;
     fog_tactical_ = false;
     fog_revealed_.clear();
@@ -166,6 +189,7 @@ void AutoCamera::reset() {
     deaths_ = 0;
     has_best_ = false;
     locked_ = false;
+    focus_reason_ = FocusReason::Idle;
     quiet_since_ms_ = -1.0;
     locks_ = 0;
     has_target_ = false;
@@ -197,13 +221,17 @@ void AutoCamera::add(const Event& e, bool big) {
 }
 
 void AutoCamera::add_at(uint32_t ant, double x, double y, float weight, bool fight, bool big,
-                        uint8_t team_hint, uint8_t secondary_hint) {
+                        uint8_t team_hint, uint8_t secondary_hint,
+                        EventKind kind, bool payoff, bool hill_threat) {
     Event e;
     e.ant = ant;
     e.x = x;
     e.y = y;
     e.weight = weight;
     e.fight = fight;
+    e.payoff = payoff;
+    e.hill_threat = hill_threat;
+    e.kind = kind;
     e.team = team_hint;
     e.secondary_team = secondary_hint;
     e.at_ms = now_ms_;
@@ -230,7 +258,7 @@ void AutoCamera::observe_cue(const sim::AudioEvent& cue) {
     if (w.at_hill) {
         if (cue.target_player >= hills_.size()) return;
         add_at(0, hills_[cue.target_player].x, hills_[cue.target_player].y, w.weight, w.fight, w.big,
-               cue.target_player, 255);
+               cue.target_player, 255, static_cast<EventKind>(w.kind), w.payoff, w.hill_threat);
         return;
     }
     const uint32_t ant = w.ant ? cue.owner : 0u;                                       // (0: nobody)
@@ -279,7 +307,8 @@ void AutoCamera::observe_cue(const sim::AudioEvent& cue) {
             }
         }
     }
-    add_at(ant, wx, wy, w.weight, w.fight, w.big, team_hint, secondary_hint);
+    add_at(ant, wx, wy, w.weight, w.fight, w.big, team_hint, secondary_hint,
+           static_cast<EventKind>(w.kind), w.payoff, w.hill_threat);
 }
 
 void AutoCamera::observe_command(const sim::Command& cmd) {
@@ -373,7 +402,110 @@ void AutoCamera::observe_command(const sim::Command& cmd) {
     }
 }
 
+bool AutoCamera::are_allies(uint8_t a, uint8_t b) const noexcept {
+    if (a >= sim::MAX_PLAYERS || b >= sim::MAX_PLAYERS) return false;
+    if (a == b) return true;
+    if (alliance_masks_[a] != 0u || alliance_masks_[b] != 0u) {
+        return ((alliance_masks_[a] >> b) & 1u) != 0u && ((alliance_masks_[b] >> a) & 1u) != 0u;
+    }
+    return alliances_[a] == b && alliances_[b] == a;
+}
+
+bool AutoCamera::has_hostile_pair(uint32_t team_mask) const noexcept {
+    if ((team_mask & (team_mask - 1u)) == 0u) return false;
+    for (uint8_t a = 0u; a < sim::MAX_PLAYERS; ++a) {
+        if (((team_mask >> a) & 1u) == 0u) continue;
+        for (uint8_t b = static_cast<uint8_t>(a + 1u); b < sim::MAX_PLAYERS; ++b) {
+            if (((team_mask >> b) & 1u) == 0u) continue;
+            if (!are_allies(a, b)) return true;
+        }
+    }
+    return false;
+}
+
+bool AutoCamera::near_hill(double x, double y, double radius) const noexcept {
+    for (const Point& h : hills_) {
+        if (h.x == 0.0 && h.y == 0.0) continue;
+        if (distance(x, y, h.x, h.y) <= radius) return true;
+    }
+    return false;
+}
+
+uint32_t AutoCamera::alive_teams_near(double x, double y, double radius, int* out_carriers) const noexcept {
+    uint32_t mask = 0u;
+    int carriers = 0;
+    for (const auto& [id, s] : seen_) {
+        (void)id;
+        if (s.dead || s.drowning || s.team >= sim::MAX_PLAYERS) continue;
+        const double sx = static_cast<double>(s.x);
+        const double sy = static_cast<double>(s.y);
+        if (!visible(sx, sy)) continue;
+        if (distance(x, y, sx, sy) <= radius) {
+            mask |= (1u << s.team);
+            if (s.carrying || s.carried_points > 0) ++carriers;
+        }
+    }
+    if (out_carriers != nullptr) *out_carriers = carriers;
+    return mask;
+}
+
+void AutoCamera::observe_scores(const sim::WorldState& world) {
+    int32_t top_score = 0;
+    uint8_t leader = 255u;
+    uint32_t top_mask = 0u;
+    for (uint8_t p = 0u; p < sim::MAX_PLAYERS; ++p) {
+        const int32_t sc = world.player_scores[p];
+        if (sc > top_score) {
+            top_score = sc;
+            leader = p;
+            top_mask = (1u << p);
+        } else if (sc > 0 && sc == top_score) {
+            top_mask |= (1u << p);
+        }
+    }
+    if (!has_score_baseline_) {
+        prev_scores_ = world.player_scores;
+        prev_leader_ = leader;
+        has_score_baseline_ = true;
+        return;
+    }
+    if (world.player_scores == prev_scores_) return;
+
+    if (top_score > 0) {
+        uint32_t swing_mask = 0u;
+        const bool lead_changed = (leader < sim::MAX_PLAYERS && prev_leader_ < sim::MAX_PLAYERS &&
+                                   !are_allies(leader, prev_leader_)) ||
+                                  (prev_leader_ < sim::MAX_PLAYERS &&
+                                   ((top_mask & ~(1u << prev_leader_)) != 0u) &&
+                                   has_hostile_pair(top_mask | (1u << prev_leader_)));
+        if (lead_changed) {
+            swing_mask |= top_mask;
+            if (prev_leader_ < sim::MAX_PLAYERS) swing_mask |= (1u << prev_leader_);
+        }
+        // Also detect major comeback swings (>= 50 pt gain/steal narrowing a close race within 25% of leader).
+        for (uint8_t p = 0u; p < sim::MAX_PLAYERS; ++p) {
+            const int32_t delta = world.player_scores[p] - prev_scores_[p];
+            if (delta >= 50 && world.player_scores[p] > 0 &&
+                world.player_scores[p] * 4 >= top_score * 3) {
+                swing_mask |= (1u << p);
+            } else if (delta <= -50 && prev_leader_ < sim::MAX_PLAYERS && are_allies(p, prev_leader_)) {
+                swing_mask |= (1u << p);
+            }
+        }
+        if (swing_mask != 0u) {
+            lead_swing_mask_ = swing_mask;
+            lead_swing_until_ms_ = now_ms_ + kLeadSwingMs;
+        }
+    }
+    prev_scores_ = world.player_scores;
+    if (leader < sim::MAX_PLAYERS) prev_leader_ = leader;
+}
+
 void AutoCamera::observe_world(const sim::WorldState& world) {
+    alliances_ = world.player_alliances;
+    alliance_masks_ = world.player_alliance_masks;
+    match_time_remaining_ms_ = world.match_time_remaining_ms;
+    observe_scores(world);
     fog_ = world.fog_of_war_enabled;                                                   // (with a Fog of War only actively visible tiles are seen)
     fog_tactical_ = world.fog_of_war_enabled && world.fog_tactical && !world.fog_visibility.empty();
     if (fog_) {
@@ -391,6 +523,8 @@ void AutoCamera::observe_world(const sim::WorldState& world) {
         now.x = ant.px;
         now.y = ant.py;
         now.team = ant.player_id;
+        now.raw_type = ant.raw_type;
+        now.carried_points = ant.carried_points;
         now.dead = ant.hp == 0 || ant.state == sim::UnitState::Dead;
         now.drowning = ant.is_drowning || ant.state == sim::UnitState::Drowning;
         now.carrying = ant.is_holding;
@@ -402,11 +536,13 @@ void AutoCamera::observe_world(const sim::WorldState& world) {
         next_[ant.id] = now;
         if (before == seen_.end() || before->second.dead || before->second.drowning || now.drowning) continue;
         if (now.hp < before->second.hp) {
-            add_at(ant.id, ant.px, ant.py, kHit, true, false, ant.player_id, 255);
+            add_at(ant.id, ant.px, ant.py, kHit, true, false, ant.player_id, 255, EventKind::Combat, false, false);
         }
         if (now.dead) {                                                                // (it lies there for a moment, then it is gone)
-            add_at(ant.id, ant.px, ant.py, kDeath, true, true, ant.player_id, 255);
+            add_at(ant.id, ant.px, ant.py, kDeath, true, true, ant.player_id, 255, EventKind::Combat, true, true);
             ++deaths_;
+        } else if (before->second.raw_type == sim::AntType::Worker && now.raw_type != sim::AntType::Worker) {
+            add_at(ant.id, ant.px, ant.py, kPowerUpPickup, false, false, ant.player_id, 255, EventKind::Objective, false, false);
         }
     }
     seen_.swap(next_);
@@ -507,8 +643,20 @@ void AutoCamera::gather() {
             const double inf = influence(e);
             if (inf <= 0.0) continue;
             if (filter_player && !event_belongs_to_player(e, player)) continue;
+            const uint8_t kbit = kind_bit(static_cast<uint8_t>(e.kind));
             if (e.ant == 0) {
-                sources_.push_back(Source{e.x, e.y, inf, 0.0, e.team, false});
+                Source place;
+                place.x = e.x;
+                place.y = e.y;
+                place.score = inf;
+                place.fight = e.fight ? inf : 0.0;
+                place.latest_payoff_ms = e.payoff ? e.at_ms : -1e9;
+                place.team = e.team;
+                place.secondary_team = e.secondary_team;
+                place.kind_mask = kbit;
+                place.hill_threat = e.hill_threat;
+                place.ant = false;
+                sources_.push_back(place);
                 continue;
             }
             const auto found = of_ant.find(e.ant);
@@ -516,13 +664,25 @@ void AutoCamera::gather() {
             if (found == of_ant.end()) {
                 at = sources_.size();
                 of_ant[e.ant] = at;
-                sources_.push_back(Source{e.x, e.y, 0.0, 0.0, e.team, true});
+                Source unit;
+                unit.x = e.x;
+                unit.y = e.y;
+                unit.team = e.team;
+                unit.secondary_team = e.secondary_team;
+                unit.ant = true;
+                sources_.push_back(unit);
             } else {
                 at = found->second;
             }
             Source& s = sources_[at];
             s.score += inf;
             if (e.fight) s.fight += inf;
+            if (e.payoff && e.at_ms > s.latest_payoff_ms) s.latest_payoff_ms = e.at_ms;
+            s.kind_mask |= kbit;
+            s.hill_threat = s.hill_threat || e.hill_threat;
+            if (e.secondary_team < sim::MAX_PLAYERS && s.secondary_team == 255u) {
+                s.secondary_team = e.secondary_team;
+            }
             s.x = e.x;                                                                 // (the place of the ant's latest event ... )
             s.y = e.y;
             const auto here = seen_.find(e.ant);
@@ -542,26 +702,129 @@ AutoCamera::Disc AutoCamera::disc(double x, double y) const noexcept {
     Disc d;
     double sx = 0.0;
     double sy = 0.0;
+    double focus_wsum = 0.0;
+    double focus_sx = 0.0;
+    double focus_sy = 0.0;
     int fighters = 0;
-    uint32_t sides = 0;
+    uint32_t fight_sides = 0u;
+    uint32_t all_sides = 0u;
+    uint8_t kinds = 0u;
+    bool has_hill_threat = false;
+    bool has_high_impact = false;
+    double latest_payoff = -1e9;
+    constexpr uint8_t kHighImpactMask = kind_bit(kKindCombat) | kind_bit(kKindRaid) |
+                                        kind_bit(kKindFire) | kind_bit(kKindBomb) | kind_bit(kKindObjective);
+
     for (const Source& s : sources_) {
         if (distance(s.x, s.y, x, y) > kRadius) continue;
         d.score += s.score;
         sx += s.x * s.score;
         sy += s.y * s.score;
         d.any = true;
+        kinds |= s.kind_mask;
+        has_hill_threat = has_hill_threat || s.hill_threat;
+        if (s.latest_payoff_ms > latest_payoff) latest_payoff = s.latest_payoff_ms;
+        const bool source_high = (s.kind_mask & kHighImpactMask) != 0u;
+        if (source_high) has_high_impact = true;
+        const double fw = source_high ? s.score : s.score * kPassiveEconomyScale;
+        focus_wsum += fw;
+        focus_sx += s.x * fw;
+        focus_sy += s.y * fw;
+        if (s.team < sim::MAX_PLAYERS && source_high) all_sides |= (1u << s.team);
+        if (s.secondary_team < sim::MAX_PLAYERS && source_high) all_sides |= (1u << s.secondary_team);
         if (s.ant && s.fight >= kFighter) {
             ++fighters;
-            if (s.team < 32) sides |= 1u << s.team;
+            if (s.team < 32u) fight_sides |= (1u << s.team);
         }
     }
     if (!d.any || d.score <= 0.0) {
         d.any = false;
         return d;
     }
-    d.cx = sx / d.score;
-    d.cy = sy / d.score;
-    if ((sides & (sides - 1u)) != 0u) d.score *= 1.0 + kCrowd * static_cast<double>(std::min(fighters - 1, kCrowdCap));      // a fight of two sides or more
+    if (has_high_impact && focus_wsum > 0.0) {
+        d.cx = focus_sx / focus_wsum;
+        d.cy = focus_sy / focus_wsum;
+    } else {
+        d.cx = sx / d.score;
+        d.cy = sy / d.score;
+    }
+    d.recent_payoff = (latest_payoff >= 0.0) && (now_ms_ - latest_payoff <= kPayoffHoldMs);
+
+    const bool multi_side_fight = has_hostile_pair(fight_sides);
+    if (multi_side_fight) {
+        d.score *= 1.0 + kCrowd * static_cast<double>(std::min(fighters - 1, kCrowdCap));      // a fight of two sides or more
+    }
+
+    if (has_follow_player()) {
+        d.reason = FocusReason::PlayerLock;
+        return d;
+    }
+
+    const bool has_combat = (kinds & kind_bit(kKindCombat)) != 0u;
+    const bool has_raid = (kinds & kind_bit(kKindRaid)) != 0u;
+    const bool has_fire = (kinds & kind_bit(kKindFire)) != 0u;
+    const bool has_bomb = (kinds & kind_bit(kKindBomb)) != 0u;
+    const bool has_objective = (kinds & kind_bit(kKindObjective)) != 0u;
+    const bool has_economy = (kinds & kind_bit(kKindEconomy)) != 0u;
+
+    int carriers = 0;
+    const uint32_t alive_near = alive_teams_near(d.cx, d.cy, kContestRadiusPx, &carriers);
+    const bool hostile_present = has_hostile_pair(all_sides) || has_hostile_pair(alive_near);
+
+    bool contested_objective = false;
+    if (has_objective && has_hostile_pair(alive_near)) {
+        d.score += kContestedObjectiveBonus;
+        contested_objective = true;
+    }
+
+    bool hill_crisis = false;
+    if (!hills_.empty() && has_hill_threat && near_hill(d.cx, d.cy, kHillZonePx)) {
+        if (has_raid || multi_side_fight || ((has_fire || has_bomb) && (hostile_present || has_combat))) {
+            d.score *= (1.0 + kHillCrisisBonus);
+            hill_crisis = true;
+        }
+    }
+
+    int high_categories = 0;
+    if (multi_side_fight) ++high_categories;
+    if (has_bomb && has_hill_threat) ++high_categories;
+    if (has_fire && has_hill_threat) ++high_categories;
+    if (has_raid && has_hill_threat) ++high_categories;
+    if (high_categories >= 2 && (hostile_present || (has_raid && has_hill_threat))) {
+        d.score *= 1.0 + kComboBonus * static_cast<double>(std::min(high_categories - 1, 2));
+    }
+
+    bool food_clash = false;
+    if (multi_side_fight && (has_economy || carriers >= 2)) {
+        d.score *= (1.0 + kFoodClashBonus);
+        food_clash = true;
+    }
+
+    bool lead_swing = false;
+    if (lead_swing_until_ms_ >= 0.0 && now_ms_ <= lead_swing_until_ms_ &&
+        (((all_sides | alive_near) & lead_swing_mask_) != 0u) &&
+        (has_combat || has_raid || has_bomb || has_fire || has_economy)) {
+        d.score *= (1.0 + kLeadSwingBonus);
+        lead_swing = true;
+    }
+
+    bool late_push = false;
+    if (match_time_remaining_ms_ > 0u && match_time_remaining_ms_ <= kLateMatchWindowMs &&
+        (has_combat || has_raid || has_bomb || has_fire)) {
+        d.score *= (1.0 + kLateMatchBonus);
+        late_push = true;
+    }
+
+    if (hill_crisis && has_raid) d.reason = FocusReason::HillRaid;
+    else if (hill_crisis && has_fire) d.reason = FocusReason::FireTrap;
+    else if (has_bomb && has_hill_threat) d.reason = FocusReason::BombBlast;
+    else if (contested_objective) d.reason = FocusReason::ObjectiveContest;
+    else if (food_clash) d.reason = FocusReason::FoodClash;
+    else if (lead_swing) d.reason = FocusReason::LeadSwing;
+    else if (late_push) d.reason = FocusReason::LatePush;
+    else if (has_fire && has_hill_threat) d.reason = FocusReason::FireTrap;
+    else if (has_raid) d.reason = FocusReason::HillRaid;
+    else d.reason = FocusReason::Skirmish;
     return d;
 }
 
@@ -574,8 +837,12 @@ bool AutoCamera::best_disc(Disc& out, Point& at) const {
         found = true;
     }
     if (!found) return false;
-    const Disc moved = disc(out.cx, out.cy);                                           // (the circle on the middle of its own action, which is the place the camera looks at)
-    if (moved.any && moved.score >= out.score) out = moved;
+    // Two-pass mean-shift refinement centers multi-ant skirmishes cleanly on their combat centroid.
+    for (int pass = 0; pass < 2; ++pass) {
+        const Disc moved = disc(out.cx, out.cy);
+        if (moved.any && moved.score >= out.score) out = moved;
+        else break;
+    }
     at = Point{out.cx, out.cy};
     return true;
 }
@@ -597,11 +864,12 @@ bool AutoCamera::gliding() const noexcept {
     return has_target_ && (distance(pos_.x, pos_.y, target_.x, target_.y) > kGlidingPx || std::hypot(vel_.x, vel_.y) > kGlidingSpeed);
 }
 
-void AutoCamera::lock_on(const Point& at, const Point& cam) {
+void AutoCamera::lock_on(const Point& at, const Point& cam, FocusReason reason) {
     anchor_ = at;
     target_ = at;
     has_target_ = true;
     locked_ = true;
+    focus_reason_ = reason;
     lock_since_ms_ = now_ms_;
     quiet_since_ms_ = -1.0;
     ++locks_;
@@ -620,10 +888,11 @@ void AutoCamera::look(const Point& cam) {
             resume_ = false;
             Point fb;
             if (has_best_ && best_.score >= kPlayerEngageScore) {
-                lock_on(best_at_, cam);
+                lock_on(best_at_, cam, FocusReason::PlayerLock);
             } else if (player_fallback_point(player, fb)) {
                 target_ = fb;
                 has_target_ = true;
+                focus_reason_ = FocusReason::PlayerLock;
                 pos_ = cam;
             }
             return;
@@ -631,11 +900,12 @@ void AutoCamera::look(const Point& cam) {
         if (!locked_) {
             Point fb;
             if (has_best_ && best_.score >= kPlayerEngageScore) {
-                lock_on(best_at_, cam);
+                lock_on(best_at_, cam, FocusReason::PlayerLock);
             } else if (player_fallback_point(player, fb)) {
                 if (!has_target_) {
                     target_ = fb;
                     has_target_ = true;
+                    focus_reason_ = FocusReason::PlayerLock;
                     pos_ = cam;
                 } else {
                     target_.x += (fb.x - target_.x) * kFollow;
@@ -660,12 +930,12 @@ void AutoCamera::look(const Point& cam) {
         const bool elsewhere = has_best_ && distance(best_at_.x, best_at_.y, anchor_.x, anchor_.y) > kRadius;
         const bool fresh_order = last_order_ms_[player] > lock_since_ms_ && (now_ms_ - last_order_ms_[player]) <= 1200.0;
         if (elsewhere && held >= kPlayerMinSwitchMs && fresh_order && best_.score >= static_cast<double>(kOrderMove) * 0.65) {
-            lock_on(best_at_, cam);
+            lock_on(best_at_, cam, FocusReason::PlayerLock);
             return;
         }
         if (held < kPlayerDwellMs) return;
         if (elsewhere && best_.score >= kClearlyBusier * std::max(here.score, kPlayerEngageScore)) {
-            lock_on(best_at_, cam);
+            lock_on(best_at_, cam, FocusReason::PlayerLock);
         } else if (quiet_since_ms_ >= 0.0 && now_ms_ - quiet_since_ms_ >= kPlayerDieOutMs) {
             locked_ = false;
         }
@@ -675,7 +945,7 @@ void AutoCamera::look(const Point& cam) {
     if (resume_) {                                                                     // the button: to the busiest place now, else to where the last thing happened
         resume_ = false;
         if (has_best_ && best_.score >= kEngageScore) {
-            lock_on(best_at_, cam);
+            lock_on(best_at_, cam, best_.reason);
         } else if (has_last_) {
             target_ = last_action_;
             has_target_ = true;
@@ -684,7 +954,7 @@ void AutoCamera::look(const Point& cam) {
         return;
     }
     if (!locked_) {
-        if (has_best_ && best_.score >= kEngageScore) lock_on(best_at_, cam);
+        if (has_best_ && best_.score >= kEngageScore) lock_on(best_at_, cam, best_.reason);
         return;
     }
 
@@ -694,17 +964,22 @@ void AutoCamera::look(const Point& cam) {
         anchor_.y += (here.cy - anchor_.y) * kFollow;
         here = disc(anchor_.x, anchor_.y);
     }
+    if (here.any && here.score >= kQuietScore) {
+        focus_reason_ = here.reason;
+    }
     if (here.score < kQuietScore) {
         if (quiet_since_ms_ < 0.0) quiet_since_ms_ = now_ms_;
     } else {
         quiet_since_ms_ = -1.0;
     }
     if (now_ms_ - lock_since_ms_ < kDwellMs) return;                                   // the minimum stay
+    if (here.recent_payoff && here.score >= kQuietScore) return;                       // stay through the payoff (kill, bomb blast, hill steal) before cutting away
     const bool elsewhere = has_best_ && distance(best_at_.x, best_at_.y, anchor_.x, anchor_.y) > kRadius;
     if (elsewhere && best_.score >= kClearlyBusier * std::max(here.score, kEngageScore)) {
-        lock_on(best_at_, cam);                                                        // another place is clearly busier (than the watched one, or than an engaging one when it has cooled: a place that has just engaged does not take the camera from a fight that is dying down)
+        lock_on(best_at_, cam, best_.reason);                                          // another place is clearly busier (than the watched one, or than an engaging one when it has cooled: a place that has just engaged does not take the camera from a fight that is dying down)
     } else if (quiet_since_ms_ >= 0.0 && now_ms_ - quiet_since_ms_ >= kDieOutMs) {
         locked_ = false;                                                               // the action has died out: the view stays where it is, and the next action that engages takes it
+        focus_reason_ = FocusReason::Idle;
     }
 }
 

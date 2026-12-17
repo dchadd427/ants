@@ -131,6 +131,7 @@ struct ReplayDockState {
     int jump_percent{0};
     int speed_100{100};
     FollowTarget follow_target{FollowTarget::Auto};
+    bool camera_locked{false};
     uint8_t roster_mask{0x0F};
     std::array<std::string, 4> team_names{};
     const ReplayActivityCurve* activity{nullptr};
@@ -146,6 +147,7 @@ enum class ReplayDockCommandKind : uint8_t {
     SetSpeed100,
     JumpToLive,
     SetFollowTarget,
+    ToggleCameraLock,
 };
 
 struct ReplayDockCommand {
@@ -161,6 +163,7 @@ struct ReplayDockLayout {
     LayoutRect badge{};
     LayoutRect btn_free{};
     LayoutRect btn_auto{};
+    LayoutRect btn_lock{};
     std::array<LayoutRect, 4> btn_players{};
     LayoutRect activity_area{};
     LayoutRect scrubber_rail{};
@@ -208,6 +211,7 @@ private:
         None = 0,
         Free,
         Auto,
+        Lock,
         Player0,
         Player1,
         Player2,
@@ -259,7 +263,7 @@ private:
     float scrub_hover_frac_{0.0f};
     uint32_t scrub_preview_turn_{0u};
     mutable ActivityCache activity_cache_{};
-    mutable std::array<IconCache, 10> icon_cache_{};
+    mutable std::array<IconCache, 12> icon_cache_{};
 };
 
 }  // namespace ants::app::hud_3d

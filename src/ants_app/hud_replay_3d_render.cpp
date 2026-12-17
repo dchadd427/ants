@@ -201,6 +201,8 @@ enum class HiDpiIcon : uint8_t {
     PlayTriangle,
     PauseBars,
     RestartArc,
+    PadlockLocked,
+    PadlockUnlocked,
 };
 
 uint32_t pack_rgba(ColorRGBA c) noexcept {
@@ -362,6 +364,42 @@ void draw_hidpi_icon(IRenderer& renderer,
                         const float ah1 = sd_segment(px, py, 3.2f * sf, -1.6f * sf, 1.3f * sf, -2.5f * sf) - 0.65f * sf;
                         const float ah2 = sd_segment(px, py, 3.2f * sf, -1.6f * sf, 3.6f * sf, -3.7f * sf) - 0.65f * sf;
                         dist = std::min(dist, std::min(ah1, ah2));
+                    } else if (kind == HiDpiIcon::PadlockLocked || kind == HiDpiIcon::PadlockUnlocked) {
+                        const bool closed = kind == HiDpiIcon::PadlockLocked;
+                        const float x = px / sf;
+                        const float y = py / sf;
+                        const float body = sd_round_box(x, y, 0.0f, 2.25f, 4.0f, 2.75f, 1.0f);
+
+                        // Keep the left foot seated as the open arch swings up and right.
+                        const float ax = closed ? 0.0f : 0.8f;
+                        const float ay = closed ? -2.0f : -2.5f;
+                        const float dx_arc = x - ax;
+                        const float dy_arc = y - ay;
+                        const float arch = std::fabs(std::sqrt(dx_arc * dx_arc + dy_arc * dy_arc) - 2.1f);
+                        const float left_leg = sd_segment(x, y, ax - 2.1f, ay, -2.1f, 0.0f);
+                        const float right_leg = sd_segment(x, y, ax + 2.1f, ay, closed ? 2.1f : 3.15f,
+                                                           closed ? 0.0f : -2.2f);
+                        const float shackle = (dy_arc < 0.0f ? arch : std::min(left_leg, right_leg)) - 0.66f;
+                        const float edge = std::min(body, shackle);
+                        const float coverage = smoothstep_f(0.65f, -0.65f, edge * sf);
+                        PremulPixel pixel{};
+                        if (closed) {
+                            const float halo = smoothstep_f(1.35f, 0.0f, edge);
+                            blend_over_c(pixel, kGold, 0.24f * halo * halo);
+                        }
+                        const float shine = smoothstep_f(0.45f, -0.5f, y);
+                        const float shade = 1.0f - 0.18f * smoothstep_f(0.0f, 5.0f, y);
+                        blend_over(pixel, cr * shade, cg * shade, cb * shade, ca * coverage);
+                        blend_over_c(pixel, ColorRGBA{255, 250, 228, 72}, shine * coverage);
+
+                        const float pin_y = y - 1.7f;
+                        const float pin = std::sqrt(x * x + pin_y * pin_y) - 0.94f;
+                        const float slot = std::max(std::fabs(x) - (0.35f + 0.16f * pin_y),
+                                                    std::fabs(pin_y - 1.0f) - 1.0f);
+                        blend_over_c(pixel, secondary, smoothstep_f(0.6f, -0.6f, std::min(pin, slot) * sf));
+                        const size_t offset = static_cast<size_t>(iy) * static_cast<size_t>(px_size) + static_cast<size_t>(ix);
+                        store_rgba8(rgba_buf.data() + offset * 4u, pixel);
+                        continue;
                     }
                     const float cov = smoothstep_f(0.7f, -0.7f, dist);
                     if (cov > 1e-4f) {
@@ -475,8 +513,40 @@ void ReplayDock3D::render(IRenderer& renderer, const ReplayDockState& state, uin
         draw_cam_pill(layout_.btn_auto, Control::Auto, "Auto",
                       state.follow_target == FollowTarget::Auto, kGold, -1);
 
-        if (layout_.btn_auto.w > 0) {
-            renderer.fill_rect(layout_.btn_auto.right() + 3, layout_.btn_auto.y + 3, 1, 14, kDivider);
+        if (layout_.btn_lock.w > 4 && layout_.btn_lock.h > 4) {
+            const LayoutRect& lr = layout_.btn_lock;
+            const bool hov = (hovered_ == Control::Lock);
+            const bool prs = (pressed_ == Control::Lock);
+            const bool locked = state.camera_locked;
+            const ColorRGBA rim = locked ? (hov ? kGoldBright : kGold) : kTextSecondary;
+            const ColorRGBA fill = hov ? ColorRGBA{66, 49, 23, 246} : ColorRGBA{43, 34, 21, 244};
+            draw_pill_bg(renderer, lr, hov, prs, locked, rim, fill);
+            if (locked && !prs) {
+                renderer.draw_rect(lr.x + 1, lr.y + 1, lr.w - 2, lr.h - 2, with_alpha(kGold, 54));
+                renderer.fill_rect(lr.x + 2, lr.y + 2, lr.w - 4, 1, with_alpha(kGoldBright, 34));
+            }
+            const bool show_text = (lr.w >= 40);
+            const int32_t label_width = show_text ? renderer.get_text_width("Lock", FontSize::Px10) : 0;
+            const int32_t inset = std::max(2, (lr.w - 14 - label_width) / 2);
+            const int32_t icon_x = lr.x + (show_text ? inset + 6 : lr.w / 2);
+            const int32_t icon_y = lr.y + lr.h / 2 + (prs ? 1 : 0);
+            const ColorRGBA icon_col = locked ? kGoldBright : (hov ? kTextPrimary : kTextSecondary);
+            draw_hidpi_icon(renderer, 10u,
+                            icon_cache_[10].rgba, icon_cache_[10].key, icon_cache_[10].revision, icon_cache_[10].size,
+                            locked ? HiDpiIcon::PadlockLocked : HiDpiIcon::PadlockUnlocked,
+                            icon_x, icon_y, 12, icon_col, ColorRGBA{17, 15, 13, 255});
+            if (show_text) {
+                const int32_t tx_l = icon_x + 8;
+                const int32_t max_w = lr.right() - inset - tx_l;
+                const int32_t ty_l = lr.y + (lr.h - font_cell_height(FontSize::Px10)) / 2 + (prs ? 1 : 0);
+                const ColorRGBA text_col = locked ? ColorRGBA{255, 245, 214, 255} : icon_col;
+                renderer.draw_text_squeezed("Lock", tx_l, ty_l, text_col, FontSize::Px10, max_w);
+            }
+        }
+
+        const LayoutRect& div_anchor = (layout_.btn_lock.w > 0) ? layout_.btn_lock : layout_.btn_auto;
+        if (div_anchor.w > 0) {
+            renderer.fill_rect(div_anchor.right() + 3, div_anchor.y + 3, 1, 14, kDivider);
         }
         for (uint8_t s = 0; s < 4u; ++s) {
             if (((state.roster_mask >> s) & 1u) == 0) continue;

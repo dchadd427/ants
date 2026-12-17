@@ -563,5 +563,78 @@ same('... away from the present or paused: the speed and how far behind, by the 
     }
 }
 
+// ---- Lock Auto-Follow (Issue #257): storage, labels, wrapping #b-cam in #cam-grp, commands, and keyboard wiring
+{
+    const mem = (init) => { const m = Object.assign({}, init); return { m, getItem: k => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); } }; };
+    const boom = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
+    same('camLockLoad: unlocked by default, only "on" enables lock, bad/missing/throwing storage stays false',
+        [R.camLockLoad(null), R.camLockLoad(mem()), R.camLockLoad(mem({ 'ants.cam.lock': 'off' })), R.camLockLoad(mem({ 'ants.cam.lock': 'yes' })), R.camLockLoad(mem({ 'ants.cam.lock': 'on' })), R.camLockLoad(boom)],
+        [false, false, false, false, true, false]);
+    const st = mem();
+    R.camLockSave(st, true);
+    same('camLockSave: stores "on" when locked', st.m['ants.cam.lock'], 'on');
+    R.camLockSave(st, false);
+    same('camLockSave: stores "off" when unlocked', st.m['ants.cam.lock'], 'off');
+    R.camLockSave(boom, true);
+    same('camLockLabel: Locked vs Lock', [R.camLockLabel(true), R.camLockLabel(false)], ['Locked', 'Lock']);
+    check('camLockTitle: mentions Lock and K shortcut', /Lock/.test(R.camLockTitle(false)) && /key K/.test(R.camLockTitle(false)) && /locked/i.test(R.camLockTitle(true)));
+
+    const makeLock = (store) => {
+        const mk = (tag) => ({ tag, id: '', className: '', textContent: '', title: '', attrs: {}, kids: [], handlers: {}, parentNode: null, clicks: 0,
+            setAttribute(k, v) { this.attrs[k] = String(v); },
+            appendChild(x) { if (x.parentNode && x.parentNode.kids) { const i = x.parentNode.kids.indexOf(x); if (i >= 0) x.parentNode.kids.splice(i, 1); } x.parentNode = this; this.kids.push(x); return x; },
+            insertBefore(n, ref) { n.parentNode = this; const idx = ref ? this.kids.indexOf(ref) : this.kids.length; this.kids.splice(idx < 0 ? this.kids.length : idx, 0, n); return n; },
+            addEventListener(t, fn) { (this.handlers[t] = this.handlers[t] || []).push(fn); },
+            click() { this.clicks++; (this.handlers.click || []).forEach((fn) => fn({})); } });
+        const bar = mk('div');
+        const camBtn = mk('button'); camBtn.id = 'b-cam'; bar.appendChild(camBtn);
+        const doc = { getElementById: (id) => (id === 'b-cam' ? camBtn : null), createElement: mk, createElementNS: (ns, tag) => mk(tag) };
+        const game = { lock: 0, sent: [], toggled: [] };
+        const env = {
+            doc, storage: store, VALUE: { lock: 13 }, DO: { lock: 9 },
+            get: (what) => (what === 13 ? game.lock : -1),
+            command: (what, value) => { game.sent.push([what, value]); if (what === 9) game.lock = value; },
+            onToggle: (locked) => { game.toggled.push(locked); }
+        };
+        const ctrl = R.lockControl(env);
+        return { bar, camBtn, game, ctrl, store };
+    };
+    {
+        const t = makeLock(mem());
+        const b = t.ctrl.button;
+        const grp = t.ctrl.group;
+        check('lockControl: wraps #b-cam and #b-cam-lock inside #cam-grp in the bar', t.bar.kids[0] === grp && grp.id === 'cam-grp' && grp.className === 'camgrp' && grp.kids[0] === t.camBtn && grp.kids[1] === b);
+        same('lockControl: initial unlocked attributes and SVG structure (zero innerHTML)', [b.id, b.className, b.attrs['data-locked'], b.attrs['aria-pressed'], b.attrs['aria-label'], b.kids.length, b.kids[0].attrs['class'], b.kids[1].attrs['class'], b.kids[2].textContent],
+            ['b-cam-lock', 'btn sm camlock', '0', 'false', 'Lock Auto-Follow', 3, 'ic-lock', 'ic-unlock', 'Lock']);
+        t.ctrl.look(false);
+        same('lockControl: sends nothing before game is ready', t.game.sent, []);
+        t.ctrl.look(true);
+        same('lockControl: unlocked pref sends nothing on init', t.game.sent, []);
+        let after = 0;
+        t.ctrl.wire(() => after++);
+        b.click();
+        same('lockControl: clicking locks camera, persists "on", calls onToggle and repaints',
+            [t.game.sent, t.game.lock, t.store.m['ants.cam.lock'], b.attrs['data-locked'], b.attrs['aria-pressed'], b.kids[2].textContent, t.game.toggled, after],
+            [[[9, 1]], 1, 'on', '1', 'true', 'Locked', [true], 1]);
+        let prevented = 0;
+        (b.handlers.keydown || []).forEach((fn) => fn({ key: 'Enter', repeat: false, preventDefault() { prevented++; } }));
+        (b.handlers.keydown || []).forEach((fn) => fn({ key: ' ', repeat: false, preventDefault() { prevented++; } }));
+        (b.handlers.keyup || []).forEach((fn) => fn({ key: ' ', preventDefault() { prevented++; } }));
+        (b.handlers.keydown || []).forEach((fn) => fn({ key: 'k', repeat: false, preventDefault() { prevented++; } }));
+        same('lockControl: Enter and Space toggle cleanly, other keys ignored', [t.game.lock, prevented, t.game.toggled.length, after], [1, 3, 3, 3]);
+        // Game clears lock externally (e.g. user clicked Free) -> look() syncs UI to unlocked
+        t.game.lock = 0;
+        t.ctrl.look(true);
+        same('lockControl: look() syncs button state when game clears lock', [b.attrs['data-locked'], b.attrs['aria-pressed'], b.kids[2].textContent], ['0', 'false', 'Lock']);
+    }
+    {   // Remembered locked preference sends DO.lock=1 once when game becomes ready
+        const t = makeLock(mem({ 'ants.cam.lock': 'on' }));
+        same('lockControl: starts painted locked when stored', [t.ctrl.pref(), t.ctrl.button.attrs['data-locked'], t.ctrl.button.kids[2].textContent], [true, '1', 'Locked']);
+        t.ctrl.look(true);
+        t.ctrl.look(true);
+        same('lockControl: sends DO.lock=1 exactly once on ready', t.game.sent, [[9, 1]]);
+    }
+}
+
 console.log(checks + ' checks, ' + failures + ' failures');
 process.exit(failures ? 1 : 0);

@@ -1979,16 +1979,24 @@ int main(int argc, char* argv[]) {
         return false;
     };
 
-    TEST_CASE("RA8.11 Taking the camera: the pointer at the screen edge moves the view and makes it Manual (told once to the page), an edge that cannot scroll takes nothing, and the button's Auto glides back to the last action") {
+    TEST_CASE("RA8.11 Edge-pan guard & taking the camera (Issue #257): screen-edge proximity never breaks Auto-Follow; deliberate map drag takes Manual where focused edge-scroll works (but never while unfocused); Auto glides back") {
         ASSERT_FALSE(bot_match().bytes.empty());
         Viewer v(bot_match().bytes);
         ASSERT_TRUE(v.ok);
         v.app.replay_control(ReplayControl::SetSpeed, 200);
         v.frames(500);                                                              // (the view has been to a place or two)
         ASSERT_EQ(v.value(ReplayValue::Camera), 1);
-        {   // an edge that cannot scroll takes nothing: a Viewer of its own, its view put at the map's top left corner (a test's own doing, not the viewer's), the pointer at the left edge
+        ASSERT_TRUE(v.app.hud().edge_scroll_disabled());
+        // While Auto-Follow is active, hovering any screen edge NEVER pans or cancels Auto-Follow (dual-monitor safe)
+        ASSERT_FALSE(scroll_by_edge(v.app));
+        ASSERT_EQ(v.value(ReplayValue::Camera), 1);
+        ASSERT_EQ(v.value(ReplayValue::CameraTaken), 0);
+        {   // Manual mode edge-scroll checks: an edge that cannot scroll does nothing; an edge that can scroll pans only while focused
             Viewer w(bot_match().bytes);
             ASSERT_TRUE(w.ok);
+            w.app.replay_control(ReplayControl::SetCamera, 0);
+            ASSERT_EQ(w.value(ReplayValue::Camera), 0);
+            ASSERT_FALSE(w.app.hud().edge_scroll_disabled());
             ViewportCamera& c = w.app.renderer().camera();
             c.set_origin(0.0, 0.0, w.app.sim().get_world_state().width, w.app.sim().get_world_state().height);
             ASSERT_TRUE(c.world_x == 0 && c.world_y == 0);
@@ -2001,20 +2009,60 @@ int main(int argc, char* argv[]) {
             w.app.handle_mouse_motion(m);
             for (int i = 0; i < 10; ++i) w.app.handle_camera_panning(0.060f);
             ASSERT_TRUE(c.world_x == 0 && c.world_y == 0);
-            ASSERT_EQ(w.value(ReplayValue::Camera), 1);
-            ASSERT_EQ(w.value(ReplayValue::CameraTaken), 0);
-            m.y = height - 2;                                                       // (the bottom edge can scroll: that one takes it)
+            // Focus loss stops edge-scroll immediately even at a scrollable edge
+            SDL_WindowEvent blur{};
+            blur.type = SDL_WINDOWEVENT;
+            blur.event = SDL_WINDOWEVENT_FOCUS_LOST;
+            w.app.handle_window_event(blur);
             m.x = width / 2;
+            m.y = height - 2;
+            w.app.handle_mouse_motion(m);
+            for (int i = 0; i < 10; ++i) w.app.handle_camera_panning(0.060f);
+            ASSERT_TRUE(c.world_y == 0);
+            // Regaining focus restores normal Manual edge-scroll
+            SDL_WindowEvent focus{};
+            focus.type = SDL_WINDOWEVENT;
+            focus.event = SDL_WINDOWEVENT_FOCUS_GAINED;
+            w.app.handle_window_event(focus);
             w.app.handle_mouse_motion(m);
             for (int i = 0; i < 10; ++i) w.app.handle_camera_panning(0.060f);
             ASSERT_TRUE(c.world_y > 0);
-            ASSERT_EQ(w.value(ReplayValue::Camera), 0);
             w.app.shutdown();
         }
-        ASSERT_TRUE(scroll_by_edge(v.app));
+        // Deliberate middle-mouse drag on the map pans the view and switches Auto-Follow to Manual cleanly
+        const ViewportCamera& cam = v.app.renderer().camera();
+        const LayoutRect view = v.app.layout().view();
+        const float pre_x = cam.x;
+        const float pre_y = cam.y;
+        const auto drag_map = [&](int32_t dx, int32_t dy) {
+            const int32_t sx = view.x + view.w / 2;
+            const int32_t sy = view.y + view.h / 2;
+            SDL_MouseMotionEvent m{};
+            m.type = SDL_MOUSEMOTION;
+            m.x = sx;
+            m.y = sy;
+            v.app.handle_mouse_motion(m);
+            SDL_MouseButtonEvent dn{};
+            dn.type = SDL_MOUSEBUTTONDOWN;
+            dn.button = SDL_BUTTON_RIGHT;
+            dn.x = sx;
+            dn.y = sy;
+            v.app.handle_mouse_button(dn);
+            m.x = sx + dx;
+            m.y = sy + dy;
+            v.app.handle_mouse_motion(m);
+            SDL_MouseButtonEvent up = dn;
+            up.type = SDL_MOUSEBUTTONUP;
+            up.x = m.x;
+            up.y = m.y;
+            v.app.handle_mouse_button(up);
+        };
+        drag_map(-60, -40);
+        if (cam.x == pre_x && cam.y == pre_y) drag_map(60, 40);
+        ASSERT_TRUE(cam.x != pre_x || cam.y != pre_y);
         ASSERT_EQ(v.value(ReplayValue::Camera), 0);
         ASSERT_EQ(v.value(ReplayValue::CameraTaken), 1);
-        const ViewportCamera& cam = v.app.renderer().camera();
+        ASSERT_FALSE(v.app.hud().edge_scroll_disabled());
         const float held_x = cam.x;
         const float held_y = cam.y;
         v.frames(400);                                                              // (more happens, and the view stays where the viewer put it)
@@ -2022,6 +2070,7 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(v.value(ReplayValue::CameraTaken), 1);
         v.app.replay_control(ReplayControl::SetCamera, 1);                          // the button
         ASSERT_EQ(v.value(ReplayValue::Camera), 1);
+        ASSERT_TRUE(v.app.hud().edge_scroll_disabled());
         v.frames(40);
         ASSERT_TRUE(cam.x != held_x || cam.y != held_y);                            // (it glides back ...)
         v.frames(60);
@@ -2199,6 +2248,92 @@ int main(int argc, char* argv[]) {
         ASSERT_NEAR(v.app.auto_camera().now_ms() - before, 250.0, 0.001);
         v.app.update_simulation(0.05f);
         ASSERT_NEAR(v.app.auto_camera().now_ms() - before, 300.0, 0.001);
+        v.app.shutdown();
+    } TEST_END();
+
+    TEST_CASE("RA8.18 Lock Auto-Follow (Issue #257): SetCameraLock engages Auto from Free, blocks edge-pan, minimap pan, map drag, and touch pan; K key toggles lock and Free clears it") {
+        ASSERT_FALSE(bot_match().bytes.empty());
+        Viewer v(bot_match().bytes);
+        ASSERT_TRUE(v.ok);
+        v.app.replay_control(ReplayControl::SetSpeed, 200);
+        v.frames(300);
+        ASSERT_EQ(v.value(ReplayValue::CameraLock), 0);
+
+        // Switching to Free then locking engages Auto-Follow automatically
+        v.app.replay_control(ReplayControl::SetCamera, 0);
+        ASSERT_EQ(v.value(ReplayValue::Camera), 0);
+        v.app.replay_control(ReplayControl::SetCameraLock, 1);
+        ASSERT_EQ(v.value(ReplayValue::CameraLock), 1);
+        ASSERT_EQ(v.value(ReplayValue::Camera), 1);
+        ASSERT_TRUE(v.app.hud().edge_scroll_disabled());
+        ASSERT_TRUE(v.app.hud().minimap_pan_locked());
+
+        // While locked, edge proximity, touch pan, minimap clicks, and right-mouse drags CANNOT take manual control
+        const ViewportCamera& cam = v.app.renderer().camera();
+        const float start_x = cam.x;
+        const float start_y = cam.y;
+        ASSERT_FALSE(scroll_by_edge(v.app));
+        v.app.pan_view(48, 32);
+        ASSERT_TRUE(cam.x == start_x && cam.y == start_y);
+        ASSERT_EQ(v.value(ReplayValue::Camera), 1);
+        ASSERT_EQ(v.value(ReplayValue::CameraTaken), 0);
+
+        // Minimap click & drag blocked while locked
+        const LayoutRect mini = v.app.layout().minimap();
+        SDL_MouseMotionEvent mm{};
+        mm.type = SDL_MOUSEMOTION;
+        mm.x = mini.x + 2;
+        mm.y = mini.y + 2;
+        v.app.handle_mouse_motion(mm);
+        SDL_MouseButtonEvent mp{};
+        mp.type = SDL_MOUSEBUTTONDOWN;
+        mp.button = SDL_BUTTON_LEFT;
+        mp.x = mm.x;
+        mp.y = mm.y;
+        v.app.handle_mouse_button(mp);
+        for (int i = 0; i < 6; ++i) v.app.handle_camera_panning(0.060f);
+        mp.type = SDL_MOUSEBUTTONUP;
+        v.app.handle_mouse_button(mp);
+        ASSERT_TRUE(cam.x == start_x && cam.y == start_y);
+        ASSERT_EQ(v.value(ReplayValue::Camera), 1);
+        ASSERT_EQ(v.value(ReplayValue::CameraTaken), 0);
+
+        // Right-mouse map drag blocked while locked
+        const LayoutRect view = v.app.layout().view();
+        mm.x = view.x + view.w / 2;
+        mm.y = view.y + view.h / 2;
+        v.app.handle_mouse_motion(mm);
+        SDL_MouseButtonEvent rd{};
+        rd.type = SDL_MOUSEBUTTONDOWN;
+        rd.button = SDL_BUTTON_RIGHT;
+        rd.x = mm.x;
+        rd.y = mm.y;
+        v.app.handle_mouse_button(rd);
+        mm.x += 50;
+        mm.y += 40;
+        v.app.handle_mouse_motion(mm);
+        rd.type = SDL_MOUSEBUTTONUP;
+        rd.x = mm.x;
+        rd.y = mm.y;
+        v.app.handle_mouse_button(rd);
+        ASSERT_TRUE(cam.x == start_x && cam.y == start_y);
+        ASSERT_EQ(v.value(ReplayValue::Camera), 1);
+
+        // K hotkey toggles Lock off and back on; explicit SetCamera(0) clears Lock
+        press(v.app, SDLK_k);
+        ASSERT_EQ(v.value(ReplayValue::CameraLock), 0);
+        ASSERT_FALSE(v.app.hud().minimap_pan_locked());
+        press(v.app, SDLK_k);
+        ASSERT_EQ(v.value(ReplayValue::CameraLock), 1);
+        v.app.replay_control(ReplayControl::SetCamera, 0);
+        ASSERT_EQ(v.value(ReplayValue::CameraLock), 0);
+        ASSERT_EQ(v.value(ReplayValue::Camera), 0);
+
+        // Once unlocked and back in Auto, deliberate two-finger pan works again
+        v.app.replay_control(ReplayControl::SetCamera, 1);
+        v.app.pan_view(40, 0);
+        ASSERT_EQ(v.value(ReplayValue::Camera), 0);
+        ASSERT_EQ(v.value(ReplayValue::CameraTaken), 1);
         v.app.shutdown();
     } TEST_END();
 
