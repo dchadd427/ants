@@ -134,6 +134,14 @@ bool scorecard_row_is_tied(const ScorecardModal& modal, size_t index) noexcept;
 /// True when row `index` belongs to the match quitter (`result().quitter`).
 bool scorecard_row_is_quitter(const ScorecardModal& modal, size_t index) noexcept;
 
+/// Standard competition rank (1-based) of row `index` in `modal.rows()`.
+/// Tied non-quitter rows (same equivalence class as `scorecard_row_is_tied`) share their
+/// earliest 1-based rank (e.g. 1495/1430/1055/1055 -> #1, #2, #3, #3;
+/// 1500/1500/1200/900 -> #1, #1, #3, #4; 1500/1200/1200/900 -> #1, #2, #2, #4).
+/// Quitters never tie with non-quitters or each other, and a Mode 187 last-standing row
+/// never ties with non-standing rows.
+size_t scorecard_row_rank(const ScorecardModal& modal, size_t index) noexcept;
+
 /// Pure formatting helpers shared by the 3D Scorecard views.
 std::string scorecard_grouped_number(int64_t value);
 std::string scorecard_format_clock(uint32_t turns);
