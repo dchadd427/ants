@@ -445,6 +445,71 @@ SelectedCarrySummary summarize_selected_carrying(const sim::WorldState& world,
     return out;
 }
 
+struct SelectedPowerupSummary {
+    uint32_t selected_friendly{0u};
+    uint32_t specialized_count{0u};
+    uint32_t dominant_count{0u};
+    uint8_t dominant_type{0u};  // 1=Bomber, 2=Fire, 3=Thief, 4=Combat, 5=Swimmer
+};
+
+SelectedPowerupSummary summarize_selected_powerup(const sim::WorldState& world,
+                                                  const RenderParams& params) noexcept {
+    SelectedPowerupSummary out{};
+    if (params.selected_base_team_id >= 0) return out;
+    const bool has_vec = (params.selected_ant_ids != nullptr && !params.selected_ant_ids->empty());
+    if (!has_vec && params.selected_ant_id == 0u) return out;
+
+    auto is_selected = [&](uint32_t id) noexcept -> bool {
+        if (has_vec) {
+            return std::find(params.selected_ant_ids->begin(), params.selected_ant_ids->end(), id) !=
+                   params.selected_ant_ids->end();
+        }
+        return id == params.selected_ant_id;
+    };
+
+    std::array<uint32_t, 6> class_counts{};
+    uint8_t primary_type = 0u;
+    for (const sim::AntSnapshot& a : world.ants) {
+        if (a.hp == 0u || a.state == sim::UnitState::Dead ||
+            a.state == sim::UnitState::Drowning || a.is_drowning) {
+            continue;
+        }
+        if (a.player_id != params.local_team) continue;
+        if (!is_selected(a.id)) continue;
+        ++out.selected_friendly;
+        const uint8_t t = static_cast<uint8_t>(a.type);
+        if (t >= 1u && t <= 5u) {
+            ++out.specialized_count;
+            ++class_counts[t];
+            if (a.id == params.selected_ant_id) primary_type = t;
+        }
+    }
+    if (out.specialized_count == 0u) return out;
+
+    uint8_t best_t = 0u;
+    uint32_t best_c = 0u;
+    for (uint8_t t = 1u; t <= 5u; ++t) {
+        if (class_counts[t] > best_c || (class_counts[t] == best_c && best_c > 0u && t == primary_type)) {
+            best_c = class_counts[t];
+            best_t = t;
+        }
+    }
+    out.dominant_type = best_t;
+    out.dominant_count = best_c;
+    return out;
+}
+
+ColorRGBA powerup_badge_accent(uint8_t ptype) noexcept {
+    switch (ptype) {
+        case 1u: return ColorRGBA{255, 102, 46, 255};   // Bomber: blast orange-red
+        case 2u: return ColorRGBA{255, 194, 48, 255};   // Fire: solar gold
+        case 3u: return ColorRGBA{76, 232, 146, 255};   // Thief: stealth emerald
+        case 4u: return ColorRGBA{255, 74, 118, 255};   // Combat: crimson-rose
+        case 5u: return ColorRGBA{62, 214, 255, 255};   // Swimmer: ocean aqua
+        default: return kAmber;
+    }
+}
+
 std::string trim_spaces(std::string s) {
     while (!s.empty() && s.front() == ' ') s.erase(s.begin());
     while (!s.empty() && s.back() == ' ') s.pop_back();
@@ -981,10 +1046,13 @@ void Hud3D::render(IRenderer& renderer,
 
         // 1b. Ultra-compact top-right real 3D `lunchbox.glb` carrying badge (zero "Carrying Food" text!)
         const SelectedCarrySummary carry = summarize_selected_carrying(world, params);
-        if (carry.carrying_count > 0u && carry.selected_friendly > 0u) {
+        const bool show_carry = (carry.carrying_count > 0u && carry.selected_friendly > 0u);
+        int32_t carry_right_shift = 0;
+        if (show_carry) {
             const bool group_mode = (carry.selected_friendly >= 2u);
             const LayoutRect& badge = group_mode ? layout_.carry_badge_group : layout_.carry_badge_single;
             const LayoutRect& well = group_mode ? layout_.carry_icon_group : layout_.carry_icon_single;
+            carry_right_shift = badge.w + 6;
             draw_glass_panel(renderer, badge, ColorRGBA{12, 17, 22, 218}, with_alpha(kAmber, 210));
             if (badge.w > 4) {
                 renderer.fill_rect(badge.x + 2, badge.bottom() - 2, badge.w - 4, 1, with_alpha(kAmber, 95));
@@ -1001,6 +1069,36 @@ void Hud3D::render(IRenderer& renderer,
                 const int32_t fw = std::min(avail_w, renderer.get_text_width(frac, FontSize::Px14));
                 const int32_t fy = badge.y + (badge.h - font_cell_height(FontSize::Px14)) / 2;
                 renderer.draw_text_squeezed(frac, tx_min + (avail_w - fw) / 2, fy,
+                                            ColorRGBA{255, 246, 216, 255}, FontSize::Px14, avail_w);
+            }
+        }
+
+        // 1c. Ultra-compact top-right real 3D Power-Up class badge for selected specialized ants (Issue #214)
+        const SelectedPowerupSummary pu = summarize_selected_powerup(world, params);
+        if (pu.dominant_type >= 1u && pu.dominant_type <= 5u && pu.selected_friendly > 0u) {
+            const bool group_mode = (pu.selected_friendly >= 2u);
+            LayoutRect badge = group_mode ? layout_.powerup_badge_group : layout_.powerup_badge_single;
+            LayoutRect well = group_mode ? layout_.powerup_icon_group : layout_.powerup_icon_single;
+            badge.x -= carry_right_shift;
+            well.x -= carry_right_shift;
+            const ColorRGBA accent = powerup_badge_accent(pu.dominant_type);
+            draw_glass_panel(renderer, badge, ColorRGBA{12, 17, 22, 218}, with_alpha(accent, 215));
+            if (badge.w > 4) {
+                renderer.fill_rect(badge.x + 2, badge.bottom() - 2, badge.w - 4, 1, with_alpha(accent, 105));
+            }
+            renderer.fill_rect(well.x, well.y, well.w, well.h, ColorRGBA{8, 12, 17, 138});
+            renderer.draw_hud_powerup_icon(well, pu.dominant_type, static_cast<float>(params.now_ms) * 0.001f);
+            if (group_mode) {
+                const int32_t div_x = well.right() + 2;
+                renderer.fill_rect(div_x, badge.y + 6, 1, badge.h - 12, kDivider);
+                const std::string count_txt = (pu.dominant_count == pu.selected_friendly)
+                    ? std::to_string(pu.dominant_count)
+                    : (std::to_string(pu.dominant_count) + "/" + std::to_string(pu.selected_friendly));
+                const int32_t tx_min = div_x + 3;
+                const int32_t avail_w = std::max(12, badge.right() - 4 - tx_min);
+                const int32_t fw = std::min(avail_w, renderer.get_text_width(count_txt, FontSize::Px14));
+                const int32_t fy = badge.y + (badge.h - font_cell_height(FontSize::Px14)) / 2;
+                renderer.draw_text_squeezed(count_txt, tx_min + (avail_w - fw) / 2, fy,
                                             ColorRGBA{255, 246, 216, 255}, FontSize::Px14, avail_w);
             }
         }

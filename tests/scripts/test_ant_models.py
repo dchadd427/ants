@@ -2421,6 +2421,78 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
         self.assertGreater(sh_toss[6][2], sh_toss[2][2] + 0.50)
         self.assertLess(dm_toss[6][2], dm_toss[2][2] - 0.80)
 
+    @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
+    def test_studio_r911_powerup_pickups_and_flower_droppers(self):
+        """All 5 Studio R9.11 power-up pickups (62..66) and 4 flower droppers build cleanly across LODs (Issue #214)."""
+        from tools.ant_models.gltf_writer import scene_to_glb_bytes, validate_glb
+        from tools.ant_models.map_items import SPECS_BY_ID, resolve_builder
+        from tools.ant_models.mesh_core import lod_profile
+
+        expected_r911_mats = {
+            "pu_comb": {"item_pu_brass_polished", "item_pu_copper_rivet", "item_pu_leather_dark", "item_pu_crimson_enamel", "item_pu_magenta_band"},
+            "pu_thief": {"item_pu_brass_polished", "item_pu_bandit_slate", "item_pu_leather_dark", "item_pu_fire_gold"},
+            "pu_bomb": {"item_pu_brass_polished", "item_pu_copper_rivet", "item_pu_leather_dark", "item_pu_aviator_glass"},
+            "pu_swim": {"item_pu_fire_gold", "item_pu_brass_polished", "item_pu_aqua_glass"},
+            "pu_mason": {"item_pu_fire_gold", "item_pu_brass_polished", "item_pu_crimson_enamel", "item_pu_leather_dark", "item_pu_aviator_glass"},
+        }
+        all_used_mats = set()
+
+        for lod_name in ("showcase", "item_game"):
+            tex_reg = {}
+            with lod_profile(lod_name):
+                for pid, req_mats in expected_r911_mats.items():
+                    sp = SPECS_BY_ID[pid]
+                    sc = resolve_builder(sp)()
+                    self.assertIn(pid, sc.nodes, f"{pid} missing root node")
+                    glb = scene_to_glb_bytes(
+                        sc,
+                        embed_textures=False,
+                        texture_registry=tex_reg,
+                        tag_team_slot=True,
+                        snap_float_precision=True,
+                    )
+                    info = validate_glb(glb, texture_registry=tex_reg)
+                    self.assertAlmostEqual(info["bbox_min"][1], 0.0, places=3, msg=f"{pid} {lod_name} not grounded")
+                    self.assertGreaterEqual(max(info["dimensions"][0], info["dimensions"][2]), 0.90, f"{pid} {lod_name} span")
+                    used = set(info["materials"])
+                    all_used_mats |= used
+                    for rm in req_mats:
+                        self.assertIn(rm, used, f"{pid} {lod_name} missing Studio R9.11 material {rm}")
+                    if pid == "pu_bomb":
+                        self.assertTrue(any(c.name == "Idle" for c in sc.animations), "pu_bomb missing Idle spark clip")
+                    for p in sc.all_parts():
+                        n_lens = np.linalg.norm(p.normals.astype(np.float64), axis=1)
+                        self.assertTrue(np.allclose(n_lens, 1.0, atol=1e-3), f"{pid} {lod_name} {p.name} non-unit normals")
+                        idx = p.indices.reshape(-1, 3)
+                        p64 = p.positions.astype(np.float64)
+                        fn = np.cross(p64[idx[:, 1]] - p64[idx[:, 0]], p64[idx[:, 2]] - p64[idx[:, 0]])
+                        nd = np.linalg.norm(fn, axis=1) > 1e-10
+                        vn = (p.normals[idx[:, 0]] + p.normals[idx[:, 1]] + p.normals[idx[:, 2]]) / 3.0
+                        self.assertGreater(float(np.mean(np.sum(fn[nd] * vn[nd], axis=1) > 0.0)), 0.92, f"{pid} {lod_name} {p.name} winding")
+
+                # Flower-dropper nectar reveals inherit upgraded 3D power-up models cleanly under item_game LOD
+                if lod_name == "item_game":
+                    for fd_id in ("FD_COMB", "FD_THIEF", "FD_BOMB", "FD_SWIM"):
+                        sc_fd = resolve_builder(SPECS_BY_ID[fd_id])()
+                        glb_fd = scene_to_glb_bytes(sc_fd, embed_textures=False, texture_registry=tex_reg, tag_team_slot=True, snap_float_precision=True)
+                        info_fd = validate_glb(glb_fd, texture_registry=tex_reg)
+                        self.assertGreater(info_fd["triangles"], 2000, f"{fd_id} missing upgraded power-up geometry")
+
+        # All 9 Studio R9.11 materials actively exercised across the 5 pickups, without altering base MATERIAL_ORDER
+        for mat_name in (
+            "item_pu_brass_polished",
+            "item_pu_copper_rivet",
+            "item_pu_fire_gold",
+            "item_pu_crimson_enamel",
+            "item_pu_leather_dark",
+            "item_pu_bandit_slate",
+            "item_pu_magenta_band",
+            "item_pu_aqua_glass",
+            "item_pu_aviator_glass",
+        ):
+            self.assertIn(mat_name, all_used_mats)
+            self.assertNotIn(mat_name, materials.MATERIAL_ORDER)
+
 
 if __name__ == "__main__":
     unittest.main()
