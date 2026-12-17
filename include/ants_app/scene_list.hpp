@@ -30,6 +30,7 @@
 namespace ants::app {
 
 inline constexpr int32_t kSceneTileSize = ants::sim::TILE_PIXELS;
+inline constexpr int32_t kScene3DCullMarginTiles = 6;
 inline constexpr uint16_t kGetPowClipId = 55u;
 
 /// Client-side transient visual effect (e.g. xmarks ground click indicator).
@@ -383,6 +384,7 @@ struct SceneInputs {
     bool include_entities{true};
     bool include_fog{true};
     bool include_overlays{true};
+    int32_t cull_margin_tiles{0};  // Extra structure and plant coverage for oblique meshes and cached shadows.
 };
 
 /// Complete render-agnostic per-frame scene output.

@@ -168,6 +168,9 @@ public:
     static constexpr float kSin53 = kSinTheta;
     static constexpr float kCos53 = kCosTheta;
     static constexpr float kLift = render3d::kLift;
+    static constexpr float kMaxShadowPanPad = 3.5f;
+    static constexpr float kShadowEdgeGuard = 1.5f;
+    static float shadow_half_extent(float half_w, float half_h) noexcept;
     static constexpr int32_t kShadowMapSize = 4096;
     static constexpr int32_t kWebDynShadowMapSize = 1024;
 

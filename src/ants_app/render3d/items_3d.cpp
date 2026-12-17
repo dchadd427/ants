@@ -497,7 +497,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         }
         const float ac = static_cast<float>(s.anchor_col);
         const float ar = static_cast<float>(s.anchor_row);
-        if (ac < min_tx - 7.0f || ac > max_tx + 7.0f || ar < min_tz - 7.0f || ar > max_tz + 7.0f) continue;
+        if (ac < min_tx - kStructureCullMarginX || ac > max_tx + kStructureCullMarginX ||
+            ar < min_tz - kStructureCullMarginX || ar > max_tz + kStructureCullMarginSouth) continue;
 
         switch (s.kind) {
             case SceneStructureKind::StaticObject:
@@ -654,7 +655,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         if (world.fog_of_war_enabled && !world.is_tile_visible(tc, tr)) continue;
         const float ftc = static_cast<float>(tc);
         const float ftr = static_cast<float>(tr);
-        if (ftc < min_tx - 5.0f || ftc > max_tx + 5.0f || ftr < min_tz - 5.0f || ftr > max_tz + 5.0f) continue;
+        if (ftc < min_tx - kPlantCullMarginX || ftc > max_tx + kPlantCullMarginX ||
+            ftr < min_tz - kPlantCullMarginX || ftr > max_tz + kPlantCullMarginSouth) continue;
 
         const size_t bteam = static_cast<size_t>(ant.player_id & 3u);
         const int32_t item_idx = bundle.find_item_index_by_chd_id(kBombChdId[bteam]);
@@ -679,7 +681,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
     for (const ScenePlant& spr : scene.plants) {
         const float tx = static_cast<float>(spr.px) / 32.0f;
         const float tz = static_cast<float>(spr.py) / 32.0f;
-        if (tx < min_tx - 5.0f || tx > max_tx + 5.0f || tz < min_tz - 5.0f || tz > max_tz + 5.0f) continue;
+        if (tx < min_tx - kPlantCullMarginX || tx > max_tx + kPlantCullMarginX ||
+            tz < min_tz - kPlantCullMarginX || tz > max_tz + kPlantCullMarginSouth) continue;
 
         const int32_t cell_c = static_cast<int32_t>(spr.col);
         const int32_t cell_r = static_cast<int32_t>(spr.row);

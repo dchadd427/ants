@@ -1346,6 +1346,16 @@ void TerrainRenderer3D::generate_baked_land_layer_mips(int32_t slot) {
 }
 #endif
 
+TerrainRenderer3D::ChunkRange TerrainRenderer3D::visible_chunk_bounds(
+    float min_tx, float max_tx, float min_tz, float max_tz, int32_t chunks_x, int32_t chunks_y) noexcept {
+    const auto chunk = [](float coord, int32_t count) {
+        const auto index = static_cast<int32_t>(std::floor(coord / static_cast<float>(kChunkTiles)));
+        return std::clamp(index, 0, std::max(0, count - 1));
+    };
+    return {chunk(min_tx - kChunkCullMarginX, chunks_x), chunk(max_tx + kChunkCullMarginX, chunks_x),
+            chunk(min_tz - kChunkCullMarginNorth, chunks_y), chunk(max_tz + kChunkCullMarginSouth, chunks_y)};
+}
+
 void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float min_tz, float max_tz,
                                                uint64_t frame_id, gl::GLuint restore_fbo) {
     visible_chunks_.clear();
@@ -1354,10 +1364,7 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
 
     const int32_t chunks_x = std::max<int32_t>(1, (static_cast<int32_t>(cols_) + kChunkTiles - 1) / kChunkTiles);
     const int32_t chunks_y = std::max<int32_t>(1, (static_cast<int32_t>(rows_) + kChunkTiles - 1) / kChunkTiles);
-    const int32_t cx0 = std::clamp(static_cast<int32_t>(std::floor(min_tx)) / kChunkTiles, 0, chunks_x - 1);
-    const int32_t cx1 = std::clamp(static_cast<int32_t>(std::floor(max_tx)) / kChunkTiles, 0, chunks_x - 1);
-    const int32_t cy0 = std::clamp(static_cast<int32_t>(std::floor(min_tz)) / kChunkTiles, 0, chunks_y - 1);
-    const int32_t cy1 = std::clamp(static_cast<int32_t>(std::floor(max_tz)) / kChunkTiles, 0, chunks_y - 1);
+    const auto [cx0, cx1, cy0, cy1] = visible_chunk_bounds(min_tx, max_tx, min_tz, max_tz, chunks_x, chunks_y);
 
     bool baked_any = false;
     if (prebake_pending_) {
@@ -1386,12 +1393,13 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
         }
         return -1;
     };
-    auto find_evict_slot = [&](bool allow_current_frame) -> int32_t {
+    auto find_evict_slot = [&]() -> int32_t {
         int32_t oldest_slot = -1;
         uint64_t oldest_frame = UINT64_MAX;
         for (int32_t s = 0; s < mask_slots_allocated_; ++s) {
             const ChunkSlot& cs = lru_[static_cast<size_t>(s)];
-            if (!allow_current_frame && cs.last_used == frame_id) continue;
+            if (cs.cx < 0) return s;
+            if (cs.last_used == frame_id) continue;
             if (cs.last_used < oldest_frame) {
                 oldest_frame = cs.last_used;
                 oldest_slot = s;
@@ -1400,6 +1408,9 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
         return oldest_slot;
     };
 
+    // If padding alone would exhaust the array, give actual viewport intersections priority.
+    const bool over_capacity = (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > mask_slots_allocated_;
+
     // 1. Touch all already-cached visible chunks first so none are evicted during this frame's bakes.
     struct PendingChunk { int32_t cx; int32_t cy; float dist2; };
     std::vector<PendingChunk> missing_visible;
@@ -1407,6 +1418,11 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
     const float center_cy = 0.5f * (min_tz + max_tz) / static_cast<float>(kChunkTiles);
     for (int32_t cy = cy0; cy <= cy1; ++cy) {
         for (int32_t cx = cx0; cx <= cx1; ++cx) {
+            if (over_capacity &&
+                (static_cast<float>((cx + 1) * kChunkTiles) <= min_tx || static_cast<float>(cx * kChunkTiles) >= max_tx ||
+                 static_cast<float>((cy + 1) * kChunkTiles) <= min_tz || static_cast<float>(cy * kChunkTiles) >= max_tz)) {
+                continue;
+            }
             const int32_t found = find_cached(cx, cy);
             if (found >= 0) {
                 lru_[static_cast<size_t>(found)].last_used = frame_id;
@@ -1419,15 +1435,13 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
         }
     }
 
-    // 2. Bake at most kMaxChunkBakesPerFrame missing visible chunks (closest to camera center first).
+    // 2. Fill all available slots immediately, without overwriting chunks queued for this draw.
     int32_t bakes_this_frame = 0;
     if (!missing_visible.empty()) {
         std::sort(missing_visible.begin(), missing_visible.end(),
                   [](const PendingChunk& a, const PendingChunk& b) { return a.dist2 < b.dist2; });
         for (const PendingChunk& pc : missing_visible) {
-            if (bakes_this_frame >= kMaxChunkBakesPerFrame) break;
-            int32_t slot = find_evict_slot(false);
-            if (slot < 0) slot = find_evict_slot(true);
+            const int32_t slot = find_evict_slot();
             if (slot < 0) break;
             bake_chunk_into_slot(pc.cx, pc.cy, slot);
             lru_[static_cast<size_t>(slot)].cx = pc.cx;
@@ -1450,7 +1464,7 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
             for (int32_t rx = rx0; rx <= rx1 && bakes_this_frame < kMaxChunkBakesPerFrame; ++rx) {
                 if (rx >= cx0 && rx <= cx1 && ry >= cy0 && ry <= cy1) continue;
                 if (find_cached(rx, ry) >= 0) continue;
-                const int32_t slot = find_evict_slot(false);
+                const int32_t slot = find_evict_slot();
                 if (slot < 0) break;
                 bake_chunk_into_slot(rx, ry, slot);
                 lru_[static_cast<size_t>(slot)].cx = rx;
@@ -1487,8 +1501,8 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
         if (chunks_x_ > 0 && vc.cx >= 0 && vc.cx < chunks_x_ && vc.cy >= 0 && vc.cy < chunks_y_) {
             const auto& spans = chunk_water_spans_[static_cast<size_t>(vc.cy) * static_cast<size_t>(chunks_x_) + static_cast<size_t>(vc.cx)];
             for (const WaterSpan& sp : spans) {
-                if (sp.ox + sp.sw < min_tx - 1.5f || sp.ox > max_tx + 1.5f ||
-                    sp.oy + sp.sh < min_tz - 2.5f || sp.oy > max_tz + 2.5f) {
+                if (sp.ox + sp.sw < min_tx - 3.0f || sp.ox > max_tx + 3.0f ||
+                    sp.oy + sp.sh < min_tz - 3.5f || sp.oy > max_tz + 4.5f) {
                     continue;
                 }
                 water_chunk_instances_.push_back(ChunkInstance{sp.ox, sp.oy, sp.sw, sp.sh, slot_f, ox, oy});

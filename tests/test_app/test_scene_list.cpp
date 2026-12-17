@@ -386,6 +386,53 @@ void test_others_view_compatibility() {
 // ============================================================================
 // 3. All 540-map quirks
 // ============================================================================
+void test_edge_culling() {
+    group("edge-culling", "Issue #244: preserve Classic bounds and retain offscreen 3D casters");
+    auto lvl = make_blank_level(80, 80);
+    lvl.tile_type_count = 1325;
+    lvl.tile_dictionary.resize(1325u, ".");
+    lvl.tile_dictionary[1324] = "grassmed1";
+    lvl.layer2_interactive[24u * lvl.width + 24u] = assets::MapCell{1324u, 1u, pack_v8_anchor(24u, 24u)};
+    lvl.layer2_interactive[24u * lvl.width + 9u] = assets::MapCell{1324u, 1u, pack_v8_anchor(24u, 9u)};
+    lvl.anthill_spawns.push_back(assets::AnthillSpawn{404u, 22u, 22u, 255u, 0u});
+    sim::Grid grid;
+    check(grid.init_from_level(lvl), "edge fixture grid");
+    sim::WorldState world;
+    world.width = world.height = 80u;
+    world.fog_of_war_enabled = false;
+    auto cache = SceneLevelCache::build(lvl, nullptr);
+    check(cache.object_list_sprites.size() == 1u, "one clover in cache");
+    if (cache.object_list_sprites.empty()) return;
+    // Exercise the archive-backed rectangle path, avoiding the five-tile fallback.
+    assets::AssetArchive archive;
+    cache.object_list_sprites.front().bounds = AnimBounds{true, -16, -16, 16, 16};
+    SceneInputs in;
+    in.archive = &archive;
+    in.include_overlays = false;
+    SceneList sc;
+    constexpr int32_t tile = kSceneTileSize;
+    const auto verify = [&](int32_t x, int32_t y, int32_t w, int32_t h, bool expected) {
+        in.cam_x = x;
+        in.cam_y = y;
+        in.view_w = w * tile;
+        in.view_h = h * tile;
+        scene_list::build(world, grid, cache, in, sc);
+        check(has_structure_at(sc, SceneStructureKind::StaticObject, 24, 24) == expected, "hedge at viewport edge");
+        check((!sc.plants.empty()) == expected, "clover at viewport edge");
+    };
+    check(in.cull_margin_tiles == 0, "Classic uses original bounds");
+    verify(0, 0, 19, 32, false);
+    verify(0, 0, 23, 32, true);
+    in.cull_margin_tiles = kScene3DCullMarginTiles;
+    verify(0, 0, 19, 32, true);
+    verify(-tile - 1, -7, 18, 48, true);  // Portrait, east edge
+    verify(-7, -tile - 1, 64, 18, true);  // Zoomed out, south edge
+    verify(28 * tile, 28 * tile, 48, 48, true);  // Northwest corner
+    verify(0, 0, 14, 32, false);
+    verify(-tile - 1, 0, 1, 32, false);
+    check(!has_structure_at(sc, SceneStructureKind::StaticObject, 9, 24), "right edge at -1px floors to tile -1");
+}
+
 void test_540_map_quirks() {
     group("quirks-540", "dotted forced tiles, 477 anchor mismatches, Block-1 junk, Block-2 non-food fallback, Layer-1 302/410");
 
@@ -907,6 +954,7 @@ int main(int argc, char* argv[]) {
     (void)argv;
     test_fog_gating();
     test_others_view_compatibility();
+    test_edge_culling();
     test_540_map_quirks();
     test_small_and_extended_maps();
     test_getpow_and_subtick_timing();
