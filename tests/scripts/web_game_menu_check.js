@@ -587,7 +587,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     p.game.calls.length = 0;
     p.tab('interface');
     const iface = p.qa('[role=radiogroup]');
-    expect('the Interface section button groups', iface.map((g) => g.children.map((b) => b.textContent)), [['Hurt ants', 'All ants', 'Off'], ['Bar', 'Number'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On'], ['All chat', 'Team only'], ['Off', 'On'], ['Auto', 'Xbox', 'PlayStation', 'Nintendo']]);
+    expect('the Interface section button groups', iface.map((g) => g.children.map((b) => b.textContent)), [['Hurt ants', 'All ants', 'Off'], ['Bar', 'Number'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On'], ['All chat', 'Team only'], ['Off', 'On'], ['Auto', 'Xbox', 'PlayStation', 'Nintendo'], ['Off', 'On']]);
     expect('Ant health starts on the game\'s value (Hurt ants), Show health as on Bar', [iface[0], iface[1]].map((g) => g.children.map((b) => b.getAttribute('aria-checked'))), [['true', 'false', 'false'], ['true', 'false']]);
     iface[0].children[2].click();
     expect('Ant health is row 8, and its words are its values in their order (Off is 2), shown pressed in', [p.game.calls[0], iface[0].children.map((b) => b.getAttribute('aria-checked'))], [['set', 8, 2], ['false', 'false', 'true']]);

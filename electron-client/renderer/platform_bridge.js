@@ -266,6 +266,7 @@
     antHealth: 'hurt',
     antHealthStyle: 'bar',
     healthChanges: true,
+    autoPlayPotg: true,
     chatFilter: 'all',
     hideTutorialBanner: false,
     chat: true,

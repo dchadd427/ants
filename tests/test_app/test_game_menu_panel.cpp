@@ -568,8 +568,9 @@ int test_menu_panel(int& checks) {
         const int bottom = rig.panel.scroll();
         const std::vector<Item> bot_items = rig.items();
         const Item* chat_team = find_item(bot_items, Part::Word, gm::kChatFilter, 1);
-        check(bottom > 0 && find_item(bot_items, Part::Slider, gm::kCursorSize) != nullptr && chat_team != nullptr,
-              "scrolled to the end: Cursor size and Match chat are there");
+        const Item* potg_off = find_item(bot_items, Part::Word, gm::kAutoPlayPotg, 0);
+        check(bottom > 0 && chat_team != nullptr && potg_off != nullptr,
+              "scrolled to the end: Match chat and Auto-play Play of the Game are there");
         if (chat_team != nullptr) {
             rig.host.sets.clear();
             click(rig.panel, chat_team->rect);

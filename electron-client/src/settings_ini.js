@@ -45,16 +45,16 @@
     }, {})
   );
 
-  // All 38 engine settings.ini keys erased during Master Reset All Settings (preserving name & server).
+  // All 39 engine settings.ini keys erased during Master Reset All Settings (preserving name & server).
   const ENGINE_RESET_KEYS = Object.freeze([
     // Audio (6)
     'master', 'Music Volume', 'Sound Volume', 'weather_volume', 'cant_go_volume', 'mute',
     // Video (9)
     'display_mode', 'fullscreen', 'monitor', 'resolution', 'web_resolution', 'graphics_quality', 'shadows', 'fps_limit', 'aspect',
-    // Interface (15)
+    // Interface (16)
     'ant_health', 'hp_numbers', 'ant_health_style', 'health_changes', 'show_fps', 'show_ping',
     'Scroll Speed', 'zoom_enabled', 'zoom', 'cursor_size', 'chat_filter', 'hide_tutorial_banner',
-    'gamepad_deadzone', 'gamepad_sensitivity', 'gamepad_glyphs',
+    'gamepad_deadzone', 'gamepad_sensitivity', 'gamepad_glyphs', 'auto_play_potg',
     // Game (6)
     'Participate In Chat', 'Show Quick Help at Startup',
     'Quick Chat F9', 'Quick Chat F10', 'Quick Chat F11', 'Quick Chat F12',
@@ -404,6 +404,7 @@
     gamepadDeadzone: 15,
     gamepadSensitivity: 50,
     gamepadGlyphs: 'auto',
+    autoPlayPotg: true,
     // Game
     chat: true,
     // Hotkeys
@@ -568,6 +569,9 @@
       gamepadDeadzone,
       gamepadSensitivity,
       gamepadGlyphs,
+      autoPlayPotg: map.has('auto_play_potg')
+        ? !['off', '0', 'false'].includes(String(map.get('auto_play_potg') || '').trim().toLowerCase())
+        : DEFAULT_GAME_SETTINGS.autoPlayPotg,
       chat: map.has('Participate In Chat') ? map.get('Participate In Chat') !== '0' : DEFAULT_GAME_SETTINGS.chat,
       hotkeys,
     };
@@ -657,6 +661,7 @@
       const gg = normalizeGamepadGlyphs(patch.gamepadGlyphs, '');
       if (VALID_GAMEPAD_GLYPHS.has(gg)) map.set('gamepad_glyphs', gg);
     }
+    if (patch.autoPlayPotg !== undefined) map.set('auto_play_potg', patch.autoPlayPotg ? 'on' : 'off');
     if (patch.chat !== undefined) map.set('Participate In Chat', patch.chat ? '1' : '0');
     if (typeof patch.name === 'string' && patch.name.trim()) {
       map.set('name', sanitizePrintable(patch.name.trim(), 32));

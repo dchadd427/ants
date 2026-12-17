@@ -36,6 +36,7 @@
 #include "ants_app/team_colors.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/scorecard.hpp"
+#include "ants_app/potg_overlay_3d.hpp"
 #include "ants_app/screen_button.hpp"
 #include "ants_app/audio_mixer.hpp"
 #include "ants_app/auto_camera.hpp"
@@ -189,6 +190,7 @@ struct ApplicationConfig {
     bool open_menu{false};
     bool show_tile_grid{false};
     bool show_scorecard{false};
+    bool auto_play_potg_in_headless{false};     // Test hook: allow post-match Auto-Play POTG to run in headless mode (default false so existing headless tests remain instant)
     uint8_t local_player_id{0};
     /// Network play: host a room, or join one (the room is the setup screen; see docs/NETWORK_PORT.md)
     enum class NetRole : uint8_t { None, Host, Join };
@@ -411,11 +413,14 @@ public:
     /// honors, the Play of the game with Watch, Match stats). Leave Game from there is what it is in a viewer: the program ends.
     bool can_watch_play() const noexcept;
     void watch_play(uint32_t turn, int32_t tile_x = -1, int32_t tile_y = -1);        // (a tile that is not on the map, -1: the view is left to the Auto camera)
+    bool potg_active() const noexcept { return potg_active_; }
+    void skip_potg();
+    const ui_3d::PotgOverlayState& potg_overlay() const noexcept { return potg_overlay_; }
     /// The recording of the match that is being played (null: none is made, or the match has ended)
     const replay::Recorder* recorder() const noexcept { return recorder_.get(); }
     /// The numbers of the results screen besides the original's four (match_report.hpp), counted while the match was played on the confirmed engine, whole or not at all: valid from the end of a match until the next one begins, and
     /// `ok` is false for a match that was not counted from its first turn to its last (the screen then shows the original's numbers only). A viewer of a recording counts nothing. Made in check_match_over, before the results open.
-    const MatchReport& match_report() const noexcept { return live_stats_.report(); }
+    const MatchReport& match_report() const noexcept { return watching_own_match_ ? watched_report_ : live_stats_.report(); }
     /// The count itself, for the tests (what the pass counted in the match whose report that is)
     const LiveMatchStats& live_stats() const noexcept { return live_stats_; }
     /// The engine that the match screen SHOWS and that the HUD asks (the picture, the minimap, the panel, the selection, the pointer's cursor, what a click picks): `sim()`, the confirmed
@@ -428,7 +433,7 @@ public:
     /// engines themselves. Made once for a moment (a frame, the pointer and the keys share it).
     const ants::sim::WorldState& shown_world();
     /// Whether the picture is being made of both engines now: the prediction runs
-    bool others_view_active() const noexcept { return net_ != nullptr && net_->predicting(); }
+    bool others_view_active() const noexcept { return !replay_mode_ && net_ != nullptr && net_->predicting(); }
     /// How many worlds of both engines were made (the cost that the tests count)
     uint64_t others_worlds_made() const noexcept { return others_view_.made(); }
     /// Whether a world of both engines is kept for the next ask (a match's start and end let go of it: no match is shown the world of the one before; the tests look)
@@ -981,8 +986,21 @@ private:
     bool watch_focus_{false};                             // the view goes to this tile when the jump of Watch is over (focus_watched_tile)
     int32_t watch_focus_x_{0};
     int32_t watch_focus_y_{0};
-    bool watching_own_match_{false};                      // the viewer shows the match that was just played here (the results' Watch): its end page is the match's Podium again, from the report that was kept
+    bool watching_own_match_{false};                      // the viewer shows the match that was just played here (the results' Watch or Auto-Play POTG): its end page is the match's Podium again, from the report that was kept
     MatchReport watched_report_{};
+    sim::MatchResult watched_match_result_{};
+    sim::GameMode watched_game_mode_{sim::GameMode::HighestScore};
+    uint8_t watched_local_seat_{0};
+    bool watched_room_choice_{false};
+    ants::assets::LevelData last_match_raw_level_;        // pre-roster-filtered map of the match currently/last played (in-memory fallback for Web/custom maps on Watch & Auto-POTG)
+    bool has_last_match_raw_level_{false};
+    bool replay_use_last_match_level_{false};             // true only while decoding last_replay_ for Watch / Auto-POTG so standalone --replay still enforces disk/embedded map checks
+    bool potg_active_{false};                             // active Play of the Game highlight clip playback (auto-triggered on match end or manual Watch)
+    bool potg_auto_triggered_{false};
+    uint32_t potg_start_turn_{0u};
+    uint32_t potg_end_turn_{0u};
+    ui_3d::PotgOverlayState potg_overlay_{};
+    ui_3d::PotgOverlayLayout potg_layout_{};
     bool replay_cut_{false};                              // the end of a recording that stops before its match did is reached
     bool replay_jumping_{false};
     uint32_t replay_jump_target_{0};
@@ -1262,6 +1280,15 @@ private:
     void replay_ends();                                                // the last turn is played: the results (the match was over) or the note (it was not)
     void replay_jump_to(uint32_t turn);
     void focus_watched_tile();                                         // the view of the viewer is put on the tile of the moment that Watch opened (the Auto camera takes over from there with the action that comes)
+    bool should_auto_play_potg(const MatchReport& report) const noexcept;
+    bool start_potg_playback(const MatchReport::Play& play, bool auto_triggered, std::optional<uint32_t> explicit_start_turn = std::nullopt);
+    void finish_potg_to_scorecard();
+    void open_match_scorecard(const sim::MatchResult& result, uint8_t seat, sim::GameMode mode, const MatchReport& report, bool room_choice);
+    void reset_potg_and_replay_watch();
+    void render_potg_overlay();
+    bool handle_potg_key_down(const SDL_KeyboardEvent& key);
+    bool handle_potg_mouse_motion(int32_t x, int32_t y);
+    bool handle_potg_mouse_button(const SDL_MouseButtonEvent& button);
     uint32_t replay_limit() const noexcept;                            // the last turn that may be played now (the file's end; while following, kLiveHoldTurns short of it)
     void replay_extend();                                              // --replay-live: the file is read again, and taken when it is the same match with more turns
     void replay_diverged(uint32_t turn);

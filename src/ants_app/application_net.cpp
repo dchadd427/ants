@@ -372,6 +372,11 @@ void Application::pump_network(float dt, double gap_seconds) {
         seat_told_ = 255;                                        // (the session is over: the next one tells its seat again)
         return;
     }
+    if (replay_mode_) {
+        // Playing back the finished match's POTG / Watch clip: keep frozen `net_` metadata intact for
+        // post-match Back to Lobby / Back to Room, without letting late packets mutate `sim_`.
+        return;
+    }
     net_->set_prediction_suspended(page_hidden_ || background_stepping_);   // a hidden page shows nothing: its match is stepped by the wake-ups, and the prediction would be work for no picture
     net_->set_chat_status_mirror(room_chat_box() == nullptr);   // (the lines of the room go to the chat box of the 16:9 setup screen when it has one, to the status line otherwise)
     net_time_ms_ += static_cast<double>(dt) * 1000.0;
@@ -866,6 +871,7 @@ void Application::render_catch_up_screen() {
 }
 
 void Application::render_net_overlay() {
+    if (replay_mode_) return;
     const NetOverlayLine line = net_overlay_now();
     if (line.lines.empty() && !line.vote.open) return;
     using ants::assets::ColorRGBA;
@@ -963,7 +969,7 @@ std::optional<int32_t> Application::latency_limit_now() const {
 }
 
 void Application::render_latency_corner(int32_t version_x, int32_t text_y, const CornerPlate& plate, const std::optional<int32_t>& left_limit, bool in_the_fps_place) {
-    if (!left_limit) return;
+    if (replay_mode_ || !left_limit) return;
     const CornerScreen screen = state_ == AppState::MapSelect ? CornerScreen::Setup
                                 : state_ == AppState::Playing ? (scorecard_.is_open() ? CornerScreen::Results : CornerScreen::Match)
                                                               : CornerScreen::Other;

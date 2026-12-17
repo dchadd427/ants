@@ -149,6 +149,7 @@ void Application::render_frame() {
         if (replay_mode_) sync_replay_dock_hud();
         hud_.render(*renderer_, assets_, world, renderer_->camera());
         render_tutorial_overlay();
+        render_potg_overlay();
         render_net_overlay();
         render_game_menu_panel();                            // (the desktop's settings menu, over everything of the match)
     }
@@ -224,7 +225,7 @@ void Application::render_frame() {
     render_gamepad_overlay();                                // (virtual cursor reticle + contextual glyph hints when a controller is driving input)
     CursorType cur = CursorType::Normal;
     if (state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !game_menu_open_) {         // (the catch-up screen has no map to point at, nor has a settings panel)
-        if (tutorial_shields_point(mouse_screen_x_, mouse_screen_y_)) {
+        if (potg_active_ || tutorial_shields_point(mouse_screen_x_, mouse_screen_y_)) {
             cur = CursorType::Normal;
         } else if (hud_.is_quick_ping_armed() || hud_.is_ping_wheel_active()) {
             cur = CursorType::Ping;

@@ -1220,6 +1220,8 @@ void Application::handle_key_down(const SDL_KeyboardEvent& key) {
         return;
     }
 
+    if (handle_potg_key_down(key)) return;
+
     if (handle_way_back_key(key)) return;                    // Esc on the way back asks to leave; nothing else works on the catch-up screen
     if (handle_vote_key(key)) return;                        // F2 and F3 are the vote block's keys while a vote is open (the original's keys are F1 and F9 - F12)
 
@@ -1277,6 +1279,10 @@ void Application::handle_mouse_motion(const SDL_MouseMotionEvent& motion) {
         return;
     }
 
+    if (handle_potg_mouse_motion(motion.x, motion.y)) {
+        return;
+    }
+
     if (hud_.is_ping_wheel_active()) {
         hud_.update_ping_wheel(motion.x, motion.y);
         return;
@@ -1306,6 +1312,8 @@ void Application::handle_mouse_button(const SDL_MouseButtonEvent& button) {
         }
         return;
     }
+
+    if (handle_potg_mouse_button(button)) return;
 
     if (catch_up_screen_active() && !hud_.is_quit_dialog_open()) return;  // (no match is on the screen: a click would give orders to a map that nobody sees)
     if (handle_connections_mouse(button)) return;                        // the corner's ping text opens and closes the list of connections
