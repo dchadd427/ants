@@ -60,6 +60,7 @@ add_executable(test_ai
     test_ai_strip.cpp
     test_ai_human_bench.cpp
     test_ai_fairness_hazards.cpp
+    test_ai_mud_hump.cpp
     test_ai_trace.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/bot_watch_people.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/bot_arena_tune.cpp

@@ -37,6 +37,7 @@
 #include <tuple>
 
 #include "ants_ai/bomb_detour.hpp"
+#include "ants_ai/mud_hump.hpp"
 #include "ants_ai/bridge_headon.hpp"
 #include "ants_ai/contact_task.hpp"
 #include "ants_ai/bot.hpp"
@@ -149,6 +150,8 @@ public:
     const BombTask& bombs() const noexcept { return bombs_; }
     /// The walk round the bombs of other teams (BombDetour): its counters, for the tests
     const BombDetour& detour() const noexcept { return detour_; }
+    /// Hard-bot real mud-humping across movement tasks (MudHump): its counters, for tests and benchmarks
+    const MudHump& mud_hump() const noexcept { return mud_hump_; }
     const MineTask& mines() const noexcept { return mines_; }
     const RaidTask& raids() const noexcept { return raids_; }
     const GuardTask& guard() const noexcept { return guard_; }
@@ -429,6 +432,7 @@ private:
     ExploreTask explore_;
     RetreatTask retreat_;
     PursuitWatch pursuit_;
+    MudHump mud_hump_;
     RefusalMemory refusals_;
     void note_repeat(const sim::Command& command, uint64_t tick);
     void note_refused_carriers(const BotView& view);
