@@ -1215,6 +1215,9 @@ function antsResetWebGamePrefs() {
                 else st.removeItem('ants_uncles_settings_v2');
             }
         }
+        if (window.AntsSiteTheme && typeof window.AntsSiteTheme.apply === 'function') {
+            window.AntsSiteTheme.apply(window.AntsSiteTheme.DEFAULT_THEME || 'colony-obsidian');
+        }
     } catch (e) {}
     try {
         if (window.location && typeof window.location.search === 'string' && window.history && typeof window.history.replaceState === 'function') {
@@ -1238,6 +1241,39 @@ function antsResetWebGamePrefs() {
     } catch (e) {}
     antsRefreshCustomChords();
 }
+
+try {
+    window.addEventListener('storage', function (ev) {
+        if (!ev) return;
+        var key = ev.key;
+        var aspectKey = typeof ANTS_ASPECT_KEY === 'string' ? ANTS_ASPECT_KEY : 'ants.aspect.v3';
+        if (key === null || key === 'ants.settings') {
+            antsRefreshCustomChords();
+        }
+        if ((key === null || key === aspectKey) && typeof antsAutoSettle === 'function') {
+            try { antsAutoSettle(); } catch (e) {}
+        }
+        if ((key === null || key === 'ants.web_res.v1') && typeof window.antsPickWebResolution === 'function') {
+            try {
+                var defRes = (window.AntsShapes && window.AntsShapes.DEFAULT_WEB_RESOLUTION) || 'auto';
+                var nextRes = window.localStorage.getItem('ants.web_res.v1') || defRes;
+                window.antsPickWebResolution(nextRes, false);
+            } catch (e) {}
+        }
+        if ((key === null || key === 'ants.pointerlock') && typeof antsLock !== 'undefined' && antsLock && typeof antsLock.set === 'function') {
+            try {
+                var rawLock = window.localStorage.getItem('ants.pointerlock');
+                antsLock.set(rawLock !== '0' && rawLock !== 'off' && rawLock !== 'false');
+            } catch (e) {}
+        }
+        if ((key === null || key === 'ants.touchkeys') && typeof antsTouchKeys !== 'undefined' && antsTouchKeys && typeof antsTouchKeys.set === 'function') {
+            try {
+                var rawTouch = window.localStorage.getItem('ants.touchkeys');
+                antsTouchKeys.set(rawTouch !== '0' && rawTouch !== 'off' && rawTouch !== 'false');
+            } catch (e) {}
+        }
+    });
+} catch (e) {}
 
 function antsOnMenuSettingChanged(key) {
     var param = key === 'graphics_quality' ? 'quality' : (key === 'shadows' ? 'shadows' : (key === 'fps_limit' ? 'fps_limit' : (key === 'zoom_enabled' ? 'zoom_enabled' : '')));
@@ -1272,6 +1308,7 @@ function antsLoadGameMenu(again) {
             isLocked: isLocked, releaseLock: releaseLock, requestLock: requestLock,
             onHotkeysChanged: antsRefreshCustomChords, onSettingChanged: antsOnMenuSettingChanged,
             resetPagePrefs: antsResetWebGamePrefs, touchKeys: antsTouchKeys,
+            theme: window.AntsSiteTheme || null,
             cancelsKey: ANTS_PAGE.cancelsBrowserKey
         });
     };

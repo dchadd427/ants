@@ -18,8 +18,8 @@
     {
       "id": "one_file_keeps_the_old_order",
       "file": "web/game_menu.css",
-      "old": ".gm-back { background: var(--sheen) var(--teal, #1f4f40);",
-      "new": ".gm-back { background: var(--teal, #1f4f40) var(--sheen);",
+      "old": ".gm-panel .btn.gm-back, .gm-panel .btn.gm-stay {\n    background: var(--glass-card, #101823);",
+      "new": ".gm-panel .btn.gm-back, .gm-panel .btn.gm-stay {\n    background: var(--teal, #1f4f40) var(--sheen);",
       "test": "python3 -m unittest tests.scripts.test_web_buttons"
     },
     {
@@ -46,8 +46,8 @@
     {
       "id": "leave_has_the_old_bevel",
       "file": "web/game_menu.css",
-      "old": ".gm-leave { background: var(--sheen) #9d0d17; box-shadow: var(--bevel), 3px 4px 0 #3b0d10; }",
-      "new": ".gm-leave { background: var(--sheen) #9d0d17; box-shadow: inset 1px 1px 0 #ffd4cf, 3px 4px 0 #3b0d10; }",
+      "old": ".gm-panel .btn.gm-leave {\n    background: var(--danger-bg, rgba(220,38,38,.16)); border: 1px solid var(--danger-border, rgba(248,113,113,.48));\n    color: var(--danger-text, #fecaca);\n}",
+      "new": ".gm-panel .btn.gm-leave {\n    background: var(--sheen) #9d0d17; box-shadow: inset 1px 1px 0 #ffd4cf, 3px 4px 0 #3b0d10;\n}",
       "test": "python3 -m unittest tests.scripts.test_web_buttons"
     }
   ]

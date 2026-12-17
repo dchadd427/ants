@@ -259,7 +259,7 @@ void test_table() {
     }
     {   // sections: Sound, Video, Interface, Controls, Game in a match; Sound, Video, Interface, Controls in a recording (no Game)
         const std::vector<gm::SectionInfo> match = gm::sections_for(false), watch = gm::sections_for(true);
-        check(match.size() == 5 && std::string(match[2].id) == "interface" && std::string(match[2].label) == "Interface" && std::string(match[4].id) == "game" && std::string(match[4].label) == "Game" && watch.size() == 4,
+        check(match.size() == 5 && std::string(match[0].id) == "sound" && std::string(match[0].label) == "Audio" && std::string(match[2].id) == "interface" && std::string(match[2].label) == "Interface" && std::string(match[4].id) == "game" && std::string(match[4].label) == "Gameplay" && watch.size() == 4,
               "five sections in a match (Interface between Video and Controls, Game last) and four in a recording");
     }
     {   // the Controls list: the mouse, the touch screen and the keys, in the table; a recording leaves out what it ignores; the key that was the original's options window is this menu now

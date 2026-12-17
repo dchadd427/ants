@@ -10842,7 +10842,9 @@
         'ants.settings',
         'ants_uncles_settings_v2',
         'ants.web_res.v1',
+        'ants.aspect.v3',
         'ants.pointerlock',
+        'ants.touchkeys',
       ]);
       const refreshWebSettingsFromStorage = () => {
         platform.loadSettings().then((reloaded) => {
