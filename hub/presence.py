@@ -216,10 +216,11 @@ class Presence:
         self.known = {}                 # account id -> the (name, tag) of the accounts that had a socket open at the last look of the clock (to see which one closed since)
         self.counted = 0                # the number of people, and the version of the sockets that it was counted for
         self.counted_version = None
-        self.clients = {}               # peer -> (platform, version): Admin/Mod-only client info (Issue #95)
+        self.clients = {}               # peer -> (platform, version, protocol): Admin/Mod-only client info + optional public protocol (Issue #95, #205)
         self.sent_staff_bytes = None
         self.sent_staff_bytes_quiet = False
         self._staff_dirty = False
+        self._proto_dirty = False
 
     def alive(self, peer):
         return peer in self.chat.peers and not getattr(peer, "closed", False)
@@ -469,6 +470,7 @@ class Presence:
         previous, self.sent, self.sent_bytes = self.sent, view, None
         self.sent_staff_bytes = None
         self._staff_dirty = False
+        self._proto_dirty = False
         self.watchers = {p for p in self.watchers if self.alive(p)}
         if self.watchers:
             self._send_watch_update(view, previous, now)
@@ -485,6 +487,7 @@ class Presence:
         previous, self.sent, self.sent_bytes = self.sent, view, None
         self.sent_staff_bytes = None
         self._staff_dirty = False
+        self._proto_dirty = False
         self.watchers = {p for p in self.watchers if self.alive(p)}
         if self.watchers:
             self._send_watch_update(view, previous, now)
@@ -569,33 +572,40 @@ class Presence:
         return None
 
     def _decorate_frame(self, frame, staff=False):
-        """Attach Admin/Mod-only `client` metadata to `who` rows (never exposed to non-staff)."""
-        if not staff:
-            return frame
+        """Attach optional game protocol (`proto`, Issue #205) and Admin/Mod-only `client` metadata to `who` rows."""
         by_row = self._row_clients()
         if not by_row or not frame.get("rows"):
+            return frame
+        if not staff and not any(info[2] is not None for info in by_row.values()):
             return frame
         out = dict(frame)
         enriched = []
         for row in out["rows"]:
             info = by_row.get(row.get("i"))
             if info:
-                r = dict(row, client=info[0])
-                if info[1]:
-                    r["client_ver"] = info[1]
-                enriched.append(r)
+                r = None
+                if staff:
+                    r = dict(row, client=info[0])
+                    if info[1]:
+                        r["client_ver"] = info[1]
+                if info[2] is not None:
+                    if r is None:
+                        r = dict(row)
+                    r["proto"] = info[2]
+                enriched.append(r if r is not None else row)
             else:
                 enriched.append(row)
         out["rows"] = enriched
         return out
 
     def on_client(self, peer, msg):
-        """Record client platform/version (Admin/Mod-only in presence) and optional guest display name."""
-        if not set(msg) <= {"t", "platform", "version", "guestName"}:
+        """Record client platform/version (Admin/Mod-only in presence), optional game protocol, and optional guest display name."""
+        if not set(msg) <= {"t", "platform", "version", "guestName", "protocol"}:
             return self.chat.mistake(peer, "bad")
         platform = msg.get("platform")
         version = msg.get("version", "")
         guest_name = msg.get("guestName", "")
+        protocol = msg.get("protocol", None)
         if not isinstance(platform, str) or platform not in CLIENT_PLATFORMS:
             return self.chat.mistake(peer, "bad")
         if version is None:
@@ -606,11 +616,17 @@ class Presence:
             guest_name = ""
         if not isinstance(guest_name, str) or len(guest_name) > 64:
             return self.chat.mistake(peer, "bad")
-        info = (platform, version)
-        if self.clients.get(peer) != info:
+        if protocol is not None and not whole(protocol, 1, 65535):
+            return self.chat.mistake(peer, "bad")
+        prev = self.clients.get(peer)
+        info = (platform, version, protocol)
+        if prev != info:
             self.clients[peer] = info
             self.sent_staff_bytes = None
             self._staff_dirty = True
+            if (prev[2] if prev is not None else None) != protocol:
+                self.sent_bytes = None
+                self._proto_dirty = True
         if peer.identity is None:
             handle = self.guest_handle_of(peer)
             if guest_name.strip():
@@ -623,7 +639,23 @@ class Presence:
         self.clients = {p: c for p, c in self.clients.items() if p in alive}
         if not self.watchers or self.sent is None or now - self.sent_at < self.limits.who_seconds:
             return
-        if self._staff_dirty:
+        if self._proto_dirty:
+            self._proto_dirty = False
+            self._staff_dirty = False
+            self.sent_bytes = None
+            self.sent_staff_bytes = None
+            pub_data = None
+            staff_data = None
+            for peer in list(self.watchers):
+                if self._is_staff(peer):
+                    if staff_data is None:
+                        staff_data = self.dumps(self._decorate_frame(self._frame_for(self.sent, None, now), staff=True))
+                    peer.send_text(staff_data)
+                else:
+                    if pub_data is None:
+                        pub_data = self.dumps(self._decorate_frame(self._frame_for(self.sent, None, now), staff=False))
+                    peer.send_text(pub_data)
+        elif self._staff_dirty:
             self._staff_dirty = False
             self.sent_staff_bytes = None
             staff_watchers = [p for p in list(self.watchers) if self._is_staff(p)]

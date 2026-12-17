@@ -2174,6 +2174,31 @@ class ServerMeasuredRttOnTheWire(ths.RigTest):
         self.assertGreaterEqual(measured, 0)
         self.assertLess(measured, 200, "RFC 6455 PONG RTT must override throttled 540 ms client ping")
 
+    def test_client_protocol_is_advertised_and_shared_in_who_without_leaking_client_platform(self):
+        watcher, w_welcome = self.login("1002:bob")
+        self.assertTrue(w_welcome.get("client_proto"))
+        send_json(watcher, t="who")
+        sees = Model()
+        sees.take(who_frames(watcher, 0.25))
+
+        alice, a_welcome = self.login("1001:alice")
+        send_json(alice, t="client", platform="electron-windows", version="0.28.0", protocol=35)
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            sees.take(who_frames(watcher, 0.25))
+            if sees.rows.get(a_welcome["me"], {}).get("proto") == 35:
+                break
+        row = sees.rows.get(a_welcome["me"], {})
+        self.assertEqual(row.get("proto"), 35)
+        self.assertNotIn("client", row, "platform must remain staff-only")
+        self.assertNotIn("client_ver", row, "app version must remain staff-only")
+
+        # Invalid protocol values are rejected cleanly
+        send_json(alice, t="client", platform="electron-windows", version="0.28.0", protocol=0)
+        err = alice.recv_reply(1.0)
+        self.assertEqual(err.get("t"), "err")
+        self.assertEqual(err.get("code"), "bad")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -149,6 +149,20 @@
       </div>
     </header>
 
+    <!-- Protocol Mismatch Guard Banner (shown immediately when client protocol != live server protocol) -->
+    <div id="protocolMismatchBar" class="protocol-mismatch-bar hidden" role="alert" aria-live="assertive">
+      <div class="protocol-mismatch-info">
+        <span class="protocol-mismatch-dot" aria-hidden="true"></span>
+        <span id="protocolMismatchTitle" class="protocol-mismatch-title">Update required</span>
+        <span class="protocol-mismatch-sep" aria-hidden="true">&middot;</span>
+        <span id="protocolMismatchDetail" class="protocol-mismatch-detail">Your client protocol does not match the live server.</span>
+      </div>
+      <div class="protocol-mismatch-actions">
+        <button id="btnProtocolUpdateAction" class="btn-sm protocol-mismatch-primary-btn" type="button">Check for Updates</button>
+        <button id="btnProtocolPlayWeb" class="btn-sm btn-ghost protocol-mismatch-web-btn hidden" type="button" title="Open the always-up-to-date web client in your browser">Play on Web</button>
+      </div>
+    </div>
+
     <!-- Active-Room Banner (shown when user has an open lobby and is browsing another view) -->
     <div id="activeRoomBar" class="active-room-bar hidden" role="status" aria-live="polite">
       <div class="active-room-info">
@@ -1466,6 +1480,7 @@
         </div>
         <div class="prompt-body">
           <p class="prompt-desc">How would you like to host this match?</p>
+          <div id="hostProtocolNotice" class="host-protocol-notice hidden" role="alert"></div>
           <div class="s-field host-title-field">
             <label class="rule-label" for="hostRoomTitleInput">Room Title (optional)</label>
             <input id="hostRoomTitleInput" class="text-input" type="text" maxlength="40" placeholder="Room title (optional)..." autocomplete="off" />
@@ -1572,6 +1587,7 @@
   <script src="../src/settings_ini.js"></script>
   <script src="../src/lobby_pool.js"></script>
   <script src="../src/lobby_teams.js"></script>
+  <script src="../src/protocol_guard.js"></script>
   <script src="../src/map_catalog.js"></script>
   <script src="../src/build_info.js"></script>
   <script src="../../web/front/name_letters.js"></script>

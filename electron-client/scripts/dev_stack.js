@@ -2862,6 +2862,9 @@ function createDevHub(hubOpts) {
           info.clientPlatform = plat;
           info.clientVer = DEV_CLIENT_VER_RE.test(ver) ? ver : '';
         }
+        if (Number.isInteger(msg.protocol) && msg.protocol >= 1 && msg.protocol <= 65535) {
+          info.clientProto = msg.protocol;
+        }
         if (!info.user && typeof msg.guestName === 'string') {
           const cleanGuest = msg.guestName.replace(/[\x00-\x1f]/g, '').trim().slice(0, 24);
           if (cleanGuest) info.guestName = cleanGuest;
@@ -5819,6 +5822,7 @@ async function main() {
       p === '/src/settings_ini.js' ||
       p === '/src/lobby_pool.js' ||
       p === '/src/lobby_teams.js' ||
+      p === '/src/protocol_guard.js' ||
       p === '/src/map_catalog.js' ||
       p === '/src/build_info.js' ||
       p === '/src/hub_reconnect.js'

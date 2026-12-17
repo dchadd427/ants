@@ -1338,10 +1338,22 @@
 
     function syncHostPromptOnline() {
       const online = Boolean(ctx.isHubOnline());
+      const protoGuard = ctx && typeof ctx.getProtocolGuard === 'function' ? ctx.getProtocolGuard() : null;
+      const protoBlocked = Boolean(protoGuard && protoGuard.mismatch);
+      const notice = $('hostProtocolNotice');
+      if (notice) {
+        if (protoBlocked) {
+          notice.textContent = protoGuard.detail || 'Update required before hosting online matches.';
+          notice.classList.remove('hidden');
+        } else {
+          notice.textContent = '';
+          notice.classList.add('hidden');
+        }
+      }
       const btnPublic = $('btnHostPublic');
-      if (btnPublic) btnPublic.disabled = !online;
+      if (btnPublic) btnPublic.disabled = !online || protoBlocked;
       const btnPrivate = $('btnHostPrivate');
-      if (btnPrivate) btnPrivate.disabled = !online;
+      if (btnPrivate) btnPrivate.disabled = !online || protoBlocked;
     }
 
     function openHostPrompt(slotNumber) {

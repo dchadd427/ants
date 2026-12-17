@@ -256,7 +256,7 @@ class TheRealPagesRun(unittest.TestCase):
             for name in ("styles.css", "themes.css", "map_picker.css", "match_detail.css", "chat_plus.css", "app.js", "platform_bridge.js", "match_detail.js", "match_history.js", "map_picker.js", "chat_plus.js", "ui_modals.js"):
                 shutil.copyfile(os.path.join(REPO, "electron-client", "renderer", name), os.path.join(docroot, name))
             os.makedirs(os.path.join(docroot, "src"), exist_ok=True)
-            for name in ("themes.js", "lobby_pool.js", "lobby_teams.js", "map_catalog.js"):
+            for name in ("themes.js", "lobby_pool.js", "lobby_teams.js", "map_catalog.js", "protocol_guard.js"):
                 shutil.copyfile(os.path.join(REPO, "electron-client", "src", name), os.path.join(docroot, "src", name))
             shutil.copytree(os.path.join(REPO, "assets", "ui_3d"), os.path.join(docroot, "assets", "ui_3d"), dirs_exist_ok=True)
             shutil.copyfile(os.path.join(docroot, "shell.html"), os.path.join(docroot, "index.html"))      # (the image's build makes index.html from the shell; the page of the game is a copy of it)
