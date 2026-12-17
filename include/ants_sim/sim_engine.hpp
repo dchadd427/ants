@@ -621,6 +621,13 @@ public:
     /// init(), which keeps it. The state hash carries an answer that is held while there is one, and the mark of a request that an event made (so a match under the rule has other hashes at the ticks that end with such an answer).
     void set_path_answers_after_commands(bool on);
     bool path_answers_after_commands() const noexcept;
+    /// The rules number of the recording that is being played (replay::kSimRulesBeforeFowRaidHidesFire and the numbers before it): with `on` (the default, the rules of a match played now,
+    /// replay::kSimRulesFowRaidHidesFireFirst = 25), under Fog of War a Thief's raid pathfinding (`kOrderRaid`) does not treat hidden non-allied fire walls or hidden enemy ants (tiles outside the Thief team's
+    /// active vision) as impassable at click time, preventing immediate `"Can't go there."` leaks through Fog of War / Shroud (Issue #228); once a fire wall on the remaining raid path enters active vision, the
+    /// Thief re-plans cleanly and detours or stops with `"Can't go there."`. With `on` unset, legacy replays (rules 5..24) preserve exact omniscient `step_cost` behavior. Chosen after set_game_mode (which resets
+    /// it to true) and before init(), which keeps it.
+    void set_fow_raid_hides_unseen_fire(bool on);
+    bool fow_raid_hides_unseen_fire() const noexcept;
     /// Whether an ant of this match can enter its own hill: always in the original's game, in 187 only while the rule of the old recordings is set (set_hill_open_187)
     bool own_hill_enterable() const noexcept;
 
@@ -633,6 +640,10 @@ public:
 
     void set_fog_of_war_enabled(bool enabled);
     bool is_fog_of_war_enabled() const;
+    /// Simulation-only Fog of War flag (kept true for replay spectators watching a Fog-of-War replay with the visual fog veil off):
+    /// drives deterministic per-team visibility updates without turning on the viewer's rendered fog overlay.
+    void set_match_fog_of_war(bool enabled);
+    bool match_fog_of_war() const noexcept;
     void set_fog_mode(FogMode mode);
     FogMode fog_mode() const noexcept;
     void set_tactical_fog(bool enabled) { set_fog_mode(enabled ? FogMode::Tactical3State : FogMode::Classic2State); }
