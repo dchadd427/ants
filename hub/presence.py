@@ -526,7 +526,7 @@ class Presence:
                 peer.send_text(pub_data)
 
     def _row_clients(self):
-        """Return `{row_id: (platform, version)}` for active signed-in and guest sockets (Admin/Mod-only)."""
+        """Return `{row_id: (platform, version, protocol)}` for active signed-in and guest sockets."""
         best = {}
         out = {}
         for peer in self.chat.peers:
@@ -642,11 +642,12 @@ class Presence:
 
     async def on_client_async(self, peer, msg, run_db):
         """Async variant of on_client() offloading guest nickname checks and presence refresh off the event loop."""
-        if not set(msg) <= {"t", "platform", "version", "guestName"}:
+        if not set(msg) <= {"t", "platform", "version", "guestName", "protocol"}:
             return self.chat.mistake(peer, "bad")
         platform = msg.get("platform")
         version = msg.get("version", "")
         guest_name = msg.get("guestName", "")
+        protocol = msg.get("protocol", None)
         if not isinstance(platform, str) or platform not in CLIENT_PLATFORMS:
             return self.chat.mistake(peer, "bad")
         if version is None:
@@ -657,11 +658,17 @@ class Presence:
             guest_name = ""
         if not isinstance(guest_name, str) or len(guest_name) > 64:
             return self.chat.mistake(peer, "bad")
-        info = (platform, version)
-        if self.clients.get(peer) != info:
+        if protocol is not None and not whole(protocol, 1, 65535):
+            return self.chat.mistake(peer, "bad")
+        prev = self.clients.get(peer)
+        info = (platform, version, protocol)
+        if prev != info:
             self.clients[peer] = info
             self.sent_staff_bytes = None
             self._staff_dirty = True
+            if (prev[2] if prev is not None else None) != protocol:
+                self.sent_bytes = None
+                self._proto_dirty = True
         if peer.identity is None:
             handle = self.guest_handle_of(peer)
             prev_name = self.guest_name_of(peer)
