@@ -9,9 +9,18 @@ const vm = require('node:vm');
 const CLIENT_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(CLIENT_DIR, '..');
 
-function loadWebPlatform(fetchImpl) {
+function loadWebPlatform(fetchImpl, opts) {
   let navigatedUrl = '';
-  const storageMap = new Map();
+  const options = opts && typeof opts === 'object' ? opts : {};
+  const storageMap = options.storageMap instanceof Map ? options.storageMap : new Map();
+  const sessionMap = options.sessionMap instanceof Map ? options.sessionMap : new Map();
+  const makeStorage = (m) => ({
+    get length() { return m.size; },
+    key: (i) => Array.from(m.keys())[i] ?? null,
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => { m.set(k, String(v)); },
+    removeItem: (k) => { m.delete(k); },
+  });
   const sandbox = {
     console,
     URL,
@@ -29,12 +38,8 @@ function loadWebPlatform(fetchImpl) {
     screen: { width: 1920, height: 1080 },
     devicePixelRatio: 1,
     document: { querySelector: () => null },
-    localStorage: {
-      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
-      setItem: (k, v) => { storageMap.set(k, String(v)); },
-      removeItem: (k) => { storageMap.delete(k); },
-    },
-    sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    localStorage: makeStorage(storageMap),
+    sessionStorage: makeStorage(sessionMap),
     fetch: fetchImpl,
   };
   Object.defineProperty(sandbox.location, 'href', {
@@ -47,7 +52,7 @@ function loadWebPlatform(fetchImpl) {
   sandbox.globalThis = sandbox;
   const src = fs.readFileSync(path.join(CLIENT_DIR, 'renderer', 'platform_bridge.js'), 'utf8');
   vm.runInNewContext(src, sandbox);
-  return { platform: sandbox.AntsPlatform, storageMap };
+  return { platform: sandbox.AntsPlatform, storageMap, sessionMap };
 }
 
 function jsonResp(status, body) {
@@ -169,4 +174,68 @@ test('Issue #34: web/replay_page.js parses shard-prefixed live IDs and builds /h
   assert.equal(typeof R.startedOf('s2/TREASURE-20261215-010203Z'), 'number');
   assert.equal(R.liveIdOf('?live=../etc/TREASURE-20261215-010203Z'), null);
   assert.equal(R.liveIdOf('?live=S2/TREASURE-20261215-010203Z'), null);
+});
+
+test('Issue #233: single-shard 503 shards_off probe is shared via localStorage so Tab 2 makes zero 503 requests', async () => {
+  const sharedLocal = new Map();
+  const seenTab1 = [];
+  const { platform: tab1 } = loadWebPlatform(async (url) => {
+    seenTab1.push(url);
+    if (url.includes('/hub/shards/')) return jsonResp(503, { error: 'shards_off' });
+    if (url.endsWith('/lobbies')) return jsonResp(200, { format: 1, count: 0, lobbies: [] });
+    if (url.endsWith('/live')) return jsonResp(200, { count: 0, live: [] });
+    if (url.endsWith('/stats')) return jsonResp(200, { online: 3 });
+    return jsonResp(404, {});
+  }, { storageMap: sharedLocal });
+
+  const st1 = await tab1.fetchHubState();
+  assert.equal(st1.online, true);
+  assert.equal(seenTab1.filter((u) => u.includes('/hub/shards/')).length, 1);
+
+  const seenTab2 = [];
+  const { platform: tab2 } = loadWebPlatform(async (url) => {
+    seenTab2.push(url);
+    if (url.includes('/hub/shards/')) return jsonResp(503, { error: 'shards_off' });
+    if (url.endsWith('/lobbies')) return jsonResp(200, { format: 1, count: 0, lobbies: [] });
+    if (url.endsWith('/live')) return jsonResp(200, { count: 0, live: [] });
+    if (url.endsWith('/stats')) return jsonResp(200, { online: 3 });
+    return jsonResp(404, {});
+  }, { storageMap: sharedLocal });
+
+  const st2 = await tab2.fetchHubState();
+  assert.equal(st2.online, true);
+  assert.equal(seenTab2.filter((u) => u.includes('/hub/shards/')).length, 0, 'Tab 2 must skip /hub/shards/lobbies when shards_off is cached');
+  assert.ok(seenTab2.some((u) => u.endsWith('/lobbies')));
+});
+
+test('Issue #233: launchGame mirrors rejoin key to tab sessionStorage and checkActiveMatch skips current lobby room', async () => {
+  const sharedLocal = new Map();
+  const tab1Session = new Map();
+  const { platform: tab1 } = loadWebPlatform(async () => jsonResp(200, { rejoinable: false }), {
+    storageMap: sharedLocal,
+    sessionMap: tab1Session,
+  });
+
+  const res = await tab1.launchGame({
+    joinUrl: 'https://play.playants.org/ws',
+    wsPath: '/ws',
+    room: 'room-7',
+    seat: 1,
+    seatKey: '11223344556677889900aabbccddeeff',
+    userInitiated: true,
+  });
+  assert.equal(res.ok, true);
+  assert.ok(sharedLocal.has('ants.rejoin.room-7.1'));
+  assert.equal(tab1Session.get('ants.rejoin.room-7.1'), sharedLocal.get('ants.rejoin.room-7.1'));
+
+  const probed = [];
+  const { platform: tab2 } = loadWebPlatform(async (url) => {
+    probed.push(url);
+    return jsonResp(200, { rejoinable: false });
+  }, { storageMap: sharedLocal });
+
+  const skipped = await tab2.checkActiveMatch({ authed: false, skipRoom: 'room-7' });
+  assert.equal(skipped.match, null);
+  assert.equal(probed.length, 0, 'checkActiveMatch must not probe or prune skipRoom');
+  assert.ok(sharedLocal.has('ants.rejoin.room-7.1'), 'skipRoom rejoin key must remain intact');
 });
