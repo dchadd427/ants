@@ -8,7 +8,7 @@
 #include <cstdint>
 
 namespace ants_test {
-inline constexpr uint16_t kPinnedProtocol = 36;
-inline constexpr uint16_t kPinnedSimRules = 24;
+inline constexpr uint16_t kPinnedProtocol = 37;
+inline constexpr uint16_t kPinnedSimRules = 25;
 inline constexpr uint16_t kPinnedSimRulesMode187 = 23;
 }  // namespace ants_test

@@ -109,6 +109,7 @@ public:
     bool bite_skips_empty_record_{true};    // both modes: the bite of the rules numbers 13 and later takes its unit from the first object of the anchor that has one (a recording of 5 to 12 plays with the original's first object: set_bite_skips_empty_record)
     bool cantgo_holding_returns_home_{true}; // rules 24+: an ant holding food/loot finishing kActionCantGo on a special base tile routes to its own hill entrance to deposit (<= 23: +0x42 idle tile as 1998 Ants.exe)
     bool path_answers_after_commands_{true};   // both modes: from the rules number 14 the answer of the path manager's run to a walk that an event asked for (a path, or "no path") is given at the start of the next tick, after the turn's commands (a recording of 5 to 13 plays with it at once: set_path_answers_after_commands; pathmgr_rules.cpp)
+    bool fow_raid_hides_unseen_fire_{true};    // rules 25+: under Fog of War, Thief kOrderRaid step_cost ignores unseen non-allied fire walls / enemy ants until revealed into active vision (Issue #228)
     bool fire_wall_as_original_{true};      // both modes: the loader of the rules numbers 9 and later (a recording of 5 to 8 plays with the remake's overlay on a named fire wall: set_fire_wall_as_original)
     bool ignore_orphan_water_block4_{true}; // both modes: the loader of the rules numbers 16 and later (a recording of 5 to 15 marks orphaned water Block-4 cells solid as 1998 Ants.exe does: set_ignore_orphan_water_block4)
     bool file_bombs_neutral_{true};         // both modes: the loader of the rules numbers 18 and later (a recording of 5 to 17 keeps pre-placed map-file bomb owner from c2.properties: set_file_bombs_neutral)
@@ -208,11 +209,34 @@ public:
 
     // Fog of War State
     bool fog_of_war_enabled_{false};
+    bool match_fog_of_war_{false};
     FogMode fog_mode_{FogMode::Tactical3State};
     std::vector<uint8_t> fog_revealed_{};
     std::vector<uint8_t> fog_visibility_{};
     std::array<std::vector<uint8_t>, MAX_PLAYERS> team_fog_state_{};
     uint8_t viewing_player_id_{0};
+
+    bool sim_fog_active() const noexcept {
+        return fog_of_war_enabled_ || match_fog_of_war_;
+    }
+
+    bool tile_visible_to_team(uint8_t team, TileCoord t) const noexcept {
+        if (!sim_fog_active()) return true;
+        if (team >= MAX_PLAYERS || !grid_.in_bounds(t)) return false;
+        const size_t idx = static_cast<size_t>(t.y) * grid_.width() + static_cast<size_t>(t.x);
+        const auto& vis = team_fog_state_[team];
+        return idx < vis.size() && vis[idx] >= static_cast<uint8_t>(TileVisibility::Visible);
+    }
+
+    bool is_friendly_fire_owner(uint8_t owner, uint8_t team) const noexcept {
+        return owner == team || (owner < MAX_PLAYERS && stats_.are_allies(team, owner));
+    }
+
+    bool raid_hides_unseen_tile(const AntUnit& a, TileCoord t) const noexcept {
+        return fow_raid_hides_unseen_fire_ && sim_fog_active() &&
+               a.orig_order == AntUnit::kOrderRaid &&
+               !tile_visible_to_team(a.player_id, t);
+    }
 
     static constexpr size_t kMaxFogTiles = 16u * 1024u * 1024u;
 
@@ -359,7 +383,7 @@ public:
     }
 
     void update_fog_of_war() {
-        if (!fog_of_war_enabled_) return;
+        if (!sim_fog_active()) return;
         const size_t total_tiles = fog_tile_count();
         if (total_tiles == 0u) return;
 
