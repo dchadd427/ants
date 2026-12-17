@@ -402,6 +402,16 @@ public:
     /// sets it (Application::start_replay): a match that is played is the same.
     void set_view_only(bool on) noexcept { view_only_ = on; view_only_pressed_ = false; }
     bool view_only() const noexcept { return view_only_; }
+    /// Disables screen-edge scrolling and edge-scroll cursor arrows (e.g. while Auto-Follow or Camera Lock is active in replay/spectate).
+    void set_edge_scroll_disabled(bool on) noexcept { edge_scroll_disabled_ = on; }
+    bool edge_scroll_disabled() const noexcept { return edge_scroll_disabled_; }
+    /// Prevents minimap clicks/drags from panning the camera (while hands-free Camera Lock is active in replay/spectate).
+    void set_minimap_pan_locked(bool on) noexcept {
+        minimap_pan_locked_ = on;
+        if (on) is_radar_dragging_ = false;
+    }
+    bool minimap_pan_locked() const noexcept { return minimap_pan_locked_; }
+    bool is_radar_dragging() const noexcept { return is_radar_dragging_; }
     /// The ring on the minimap that shows where the busiest place is now (the camera of a replay, docs/REPLAYS.md "The camera"; not always the place that the camera is locked on): solid when the camera is Auto, dashed when it is only a hint
     void set_camera_ring(bool shown, int32_t world_x, int32_t world_y, bool solid) noexcept {
         ring_shown_ = shown;
@@ -1008,6 +1018,8 @@ private:
     std::vector<TacticalPing> tactical_pings_;
     PingWheelState ping_wheel_{};
     bool quick_ping_armed_{false};
+    bool edge_scroll_disabled_{false};
+    bool minimap_pan_locked_{false};
     uint64_t ping_clock_ms_{0};
     std::function<void(PingKind, float, float)> ping_cb_{nullptr};
 };

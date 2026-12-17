@@ -103,7 +103,7 @@ double Application::touch_slop() const {
 }
 
 bool Application::pan_view(int32_t dx, int32_t dy) {
-    if (!renderer_ || state_ != AppState::Playing) return false;
+    if (!renderer_ || state_ != AppState::Playing || replay_camera_locked()) return false;
     ViewportCamera& camera = renderer_->camera();
     const float before_x = camera.x;
     const float before_y = camera.y;

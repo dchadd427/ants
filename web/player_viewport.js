@@ -362,7 +362,10 @@ var lastWatchedDpr = window.devicePixelRatio || 1;
 })();
 
 relayout(true);
-document.addEventListener('visibilitychange', function () { if (!document.hidden) relayout(true); });
+document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { marginLast = null; handLeaveToGame(); }
+    else relayout(true);
+});
 document.addEventListener('DOMContentLoaded', function () { relayout(true); });
 window.addEventListener('load', function () { relayout(true); });
 
@@ -516,6 +519,7 @@ function handLeaveToGame() {
 window.addEventListener('pointermove', function (e) {
     if (handingOver || e.pointerType === 'touch' || isLocked() || !isFullscreen()) return;
     if (isOverlayModalOpen()) { if (edgeForwarded) handLeaveToGame(); return; }
+    if (typeof window !== 'undefined' && window && typeof window.antsReplayEdgeGuarded === 'function' && window.antsReplayEdgeGuarded()) { if (edgeForwarded) handLeaveToGame(); return; }
     if (!stageElement.contains(e.target) || boxElement.contains(e.target)) return;
     if (ANTS_PAGE.overTouchKeys(e.target) || ANTS_PAGE.overControl(e.target)) {
         if (edgeForwarded) handLeaveToGame();
@@ -588,6 +592,10 @@ function windowedPointer(x, y, target, buttons) {
         if (edgeForwarded) handLeaveToGame();
         return;
     }
+    if (typeof window !== 'undefined' && window && typeof window.antsReplayEdgeGuarded === 'function' && window.antsReplayEdgeGuarded()) {
+        if (edgeForwarded) handLeaveToGame();
+        return;
+    }
     var rect = getCanvasRect();
     if (!rect) return;
     var pixel = ANTS_PAGE.overControl(target) ? null : ANTS_PAGE.marginPixel(rect.left, rect.top, rect.width, rect.height, x, y, ANTS_EDGE_MARGIN);
@@ -619,6 +627,10 @@ window.addEventListener('mouseleave', function (e) {
 document.documentElement.addEventListener('mouseleave', function () {
     marginLast = null;
     if (!isFullscreen() && edgeForwarded) handLeaveToGame();
+});
+window.addEventListener('blur', function () {
+    marginLast = null;
+    handLeaveToGame();
 });
 
 function windowedAgain() {
@@ -652,6 +664,7 @@ var antsLock = {
 function requestLock(startAt) {
     var request = canvas && (canvas.requestPointerLock || canvas.webkitRequestPointerLock || canvas.mozRequestPointerLock);
     if (!ANTS_POINTER_LOCK || !request || pageFullscreen || isLocked() || window.antsFinger || isOverlayModalOpen()) return false;
+    if (typeof window !== 'undefined' && window && typeof window.antsReplayCameraLocked === 'function' && window.antsReplayCameraLocked()) return false;
     lockStartAt = startAt || null;
     try {
         var result = request.call(canvas);
@@ -735,8 +748,9 @@ function onPointerLockChange(e) {
         if (!lockCursor) startLockedCursor();
         keepLockedCursor();
     } else {
-        if (lockCursor && isFullscreen()) quietAfterRelease = {};
+        if (lockCursor) quietAfterRelease = {};
         lockCursor = null; lockSize = null; barLock.reset();
+        handLeaveToGame();
     }
 }
 

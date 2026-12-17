@@ -442,12 +442,14 @@ ReplayDockLayout ReplayDockLayout::compute(const LayoutRect& bounds,
 
     constexpr int32_t kPillGap = 3;
     constexpr int32_t kDividerGap = 7;
-    const int32_t free_w = (inner_w < 420) ? 32 : 36;
-    const int32_t auto_w = (inner_w < 420) ? 36 : 40;
+    const int32_t free_w = (inner_w < 420) ? 30 : 36;
+    const int32_t auto_w = (inner_w < 420) ? 34 : 40;
+    const int32_t lock_w = (inner_w < 460) ? 22 : 48;
     const int32_t cam_avail = std::max(80, inner_w - badge_w - 8);
-    const int32_t fixed_w = free_w + kPillGap + auto_w + (active_seats > 0 ? (kDividerGap + (active_seats - 1) * kPillGap) : 0);
+    const int32_t fixed_w = free_w + kPillGap + auto_w + kPillGap + lock_w +
+                            (active_seats > 0 ? (kDividerGap + (active_seats - 1) * kPillGap) : 0);
     const int32_t seat_w = (active_seats > 0)
-        ? std::clamp((cam_avail - fixed_w) / active_seats, 42, 74)
+        ? std::clamp((cam_avail - fixed_w) / active_seats, 36, 74)
         : 0;
     const int32_t total_cam_w = fixed_w + active_seats * seat_w;
     int32_t cx = inner_x + inner_w - total_cam_w;
@@ -456,7 +458,9 @@ ReplayDockLayout ReplayDockLayout::compute(const LayoutRect& bounds,
     out.btn_free = LayoutRect{cx, top_y, free_w, kRowH};
     cx = out.btn_free.right() + kPillGap;
     out.btn_auto = LayoutRect{cx, top_y, auto_w, kRowH};
-    cx = out.btn_auto.right() + kDividerGap;
+    cx = out.btn_auto.right() + kPillGap;
+    out.btn_lock = LayoutRect{cx, top_y, lock_w, kRowH};
+    cx = out.btn_lock.right() + kDividerGap;
 
     for (uint8_t s = 0; s < 4u; ++s) {
         if (((roster_mask >> s) & 1u) != 0 && seat_w > 0) {
@@ -535,6 +539,7 @@ LayoutRect ReplayDock3D::control_rect(Control ctrl) const noexcept {
     switch (ctrl) {
         case Control::Free:     return layout_.btn_free;
         case Control::Auto:     return layout_.btn_auto;
+        case Control::Lock:     return layout_.btn_lock;
         case Control::Player0:  return layout_.btn_players[0];
         case Control::Player1:  return layout_.btn_players[1];
         case Control::Player2:  return layout_.btn_players[2];
@@ -564,6 +569,7 @@ ReplayDock3D::Control ReplayDock3D::hit_control(int32_t x, int32_t y, uint8_t ro
     }
     if (layout_.btn_free.contains(x, y)) return Control::Free;
     if (layout_.btn_auto.contains(x, y)) return Control::Auto;
+    if (layout_.btn_lock.contains(x, y)) return Control::Lock;
     for (uint8_t s = 0; s < 4u; ++s) {
         if (((roster_mask >> s) & 1u) != 0 && layout_.btn_players[s].contains(x, y)) {
             return static_cast<Control>(static_cast<uint8_t>(Control::Player0) + s);
@@ -670,6 +676,9 @@ bool ReplayDock3D::handle_mouse_up(int32_t x, int32_t y, uint8_t button,
             return true;
         case Control::Auto:
             out_cmd = ReplayDockCommand{ReplayDockCommandKind::SetFollowTarget, static_cast<int>(FollowTarget::Auto)};
+            return true;
+        case Control::Lock:
+            out_cmd = ReplayDockCommand{ReplayDockCommandKind::ToggleCameraLock, state.camera_locked ? 0 : 1};
             return true;
         case Control::Player0:
         case Control::Player1:

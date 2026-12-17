@@ -348,6 +348,7 @@ int Application::replay_value(ReplayValue what) const noexcept {
         case ReplayValue::Camera: return auto_camera_.mode() == CameraMode::Auto ? 1 : 0;
         case ReplayValue::CameraTaken: return camera_taken_;
         case ReplayValue::FollowPlayer: return auto_camera_.follow_player();
+        case ReplayValue::CameraLock: return replay_camera_locked_ ? 1 : 0;
     }
     return 0;
 }
@@ -393,9 +394,13 @@ void Application::start_replay() {
     hud_.set_player_name(head.names[seat]);                                // (an empty name is the color word: apply_team_names leaves the old name when the new one is empty)
     scorecard_.set_local_player_name(head.names[seat]);
     replay_next_ = 0;
+    replay_map_dragging_ = false;
+    replay_drag_button_ = 0u;
+    replay_drag_moved_ = false;
     hud_.set_view_only(true);                                              // (a recording is for looking: nothing can be picked, hud.hpp)
     auto_camera_.reset();                                                  // (the camera's mode stays: it is the viewer's choice)
     auto_camera_.set_hills(hills_of(sim_.get_world_state()));
+    sync_replay_camera_guards();
     replay_cut_ = false;
     replay_jumping_ = false;
     replay_jump_from_ = 0;
@@ -466,15 +471,31 @@ void Application::replay_control(ReplayControl what, int value) {
             break;
         case ReplayControl::Extend: replay_extend(); break;
         case ReplayControl::LiveOver: replay_live_ = false; break;
-        case ReplayControl::SetCamera: auto_camera_.set_mode(value != 0 ? CameraMode::Auto : CameraMode::Manual); break;
+        case ReplayControl::SetCamera:
+            if (value == 0) replay_camera_locked_ = false;
+            auto_camera_.set_mode(value != 0 ? CameraMode::Auto : CameraMode::Manual);
+            sync_replay_camera_guards();
+            break;
         case ReplayControl::SetFollowPlayer:
             if (value >= 0 && value < static_cast<int>(sim::MAX_PLAYERS)) {
                 if (((replay_file_->head.roster >> value) & 1u) != 0) {
                     auto_camera_.set_follow_player(value);
                 }
             } else {
+                if (value <= kReplayFollowFree) replay_camera_locked_ = false;
                 auto_camera_.set_follow_player(value);
             }
+            sync_replay_camera_guards();
+            break;
+        case ReplayControl::SetCameraLock:
+            replay_camera_locked_ = (value != 0);
+            if (replay_camera_locked_) {
+                replay_map_dragging_ = false;
+                if (auto_camera_.mode() == CameraMode::Manual) {
+                    auto_camera_.set_mode(CameraMode::Auto);
+                }
+            }
+            sync_replay_camera_guards();
             break;
     }
     sync_replay_dock_hud();
@@ -703,6 +724,7 @@ void Application::sync_replay_dock_hud() {
     const uint32_t live_gap = (ds.limit_turns > cur_ref) ? (ds.limit_turns - cur_ref) : 0u;
     ds.at_live_edge = replay_live_ && ds.state == ReplayState::Playing && live_gap <= 60u;
     ds.follow_target = auto_camera_.follow_target();
+    ds.camera_locked = replay_camera_locked_;
     ds.roster_mask = replay_file_->head.roster;
     ds.team_names = replay_file_->head.names;
     ds.activity = &replay_activity_curve_;
@@ -739,6 +761,9 @@ void Application::handle_replay_dock_command(const hud_3d::ReplayDockCommand& cm
             break;
         case hud_3d::ReplayDockCommandKind::SetFollowTarget:
             replay_control(ReplayControl::SetFollowPlayer, cmd.value);
+            break;
+        case hud_3d::ReplayDockCommandKind::ToggleCameraLock:
+            replay_control(ReplayControl::SetCameraLock, replay_camera_locked_ ? 0 : 1);
             break;
         case hud_3d::ReplayDockCommandKind::None:
             break;
@@ -794,6 +819,10 @@ bool Application::handle_replay_key_down(const SDL_KeyboardEvent& key) {
         }
         if (sym == SDLK_f) {
             replay_control(ReplayControl::SetFollowPlayer, static_cast<int>(FollowTarget::Free));
+            return true;
+        }
+        if (sym == SDLK_k) {
+            replay_control(ReplayControl::SetCameraLock, replay_camera_locked_ ? 0 : 1);
             return true;
         }
         if (sym == SDLK_l && replay_live_) {
@@ -1023,7 +1052,9 @@ void Application::watch_play(uint32_t turn, int32_t tile_x, int32_t tile_y) {
     if (watching_own_match_) {                                       // (from the viewer's own end page: the file is loaded, and a jump to an earlier turn starts the match again)
         replay_paused_ = false;
         replay_speed_ = 1.0f;
+        replay_camera_locked_ = false;
         auto_camera_.set_mode(CameraMode::Auto);
+        sync_replay_camera_guards();
         scorecard_.hide();
         replay_jump_to(turn);
         if (!replay_jumping_) {
@@ -1049,7 +1080,9 @@ void Application::watch_play(uint32_t turn, int32_t tile_x, int32_t tile_y) {
     config_.label_unnamed_teams = true;                              // (every seat of the match is shown, by its name or its color)
     replay_paused_ = false;
     replay_speed_ = 1.0f;
+    replay_camera_locked_ = false;
     auto_camera_.set_mode(CameraMode::Auto);
+    sync_replay_camera_guards();
     stop_bots();                                                     // (the computer players of the match are over: a viewer only looks)
     scorecard_.hide();
     start_replay();

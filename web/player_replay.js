@@ -14,8 +14,8 @@
     var R = window.AntsReplay;
     var $ = function (id) { return document.getElementById(id); };
     var STATE = { playing: 2, paused: 3, jumping: 4, ended: 5, cut: 6, failed: 7 };
-    var VALUE = { state: 0, turn: 1, total: 2, speed: 3, jump: 4, failure: 5, target: 6, live: 7, limit: 8, complete: 9, camera: 10, taken: 11, follow: 12 };
-    var DO = { toggle: 0, paused: 1, speed: 2, seek: 3, again: 4, extend: 5, liveOver: 6, camera: 7, follow: 8 };
+    var VALUE = { state: 0, turn: 1, total: 2, speed: 3, jump: 4, failure: 5, target: 6, live: 7, limit: 8, complete: 9, camera: 10, taken: 11, follow: 12, lock: 13 };
+    var DO = { toggle: 0, paused: 1, speed: 2, seek: 3, again: 4, extend: 5, liveOver: 6, camera: 7, follow: 8, lock: 9 };
     var FAIL = { unreadable: 1, older: 2, newer: 3, nomap: 4, diverged: 5 };
     var TPS = 20;
 
@@ -48,6 +48,17 @@
         storage: (function () { try { return window.localStorage; } catch (e) { return null; } })(),
         get: get, command: command, VALUE: VALUE, DO: DO, setTimeout: setTimeout
     });
+    var camLock = R.lockControl({
+        doc: document,
+        storage: (function () { try { return window.localStorage; } catch (e) { return null; } })(),
+        get: get, command: command, VALUE: VALUE, DO: DO,
+        onToggle: function (locked) {
+            if (locked && typeof releaseLock === 'function') releaseLock();
+            say(locked ? 'Auto-Follow locked — cursor free for dual monitors' : 'Auto-Follow unlocked');
+        }
+    });
+    window.antsReplayCameraLocked = function () { return isReadyToPlay && get(VALUE.lock) === 1; };
+    window.antsReplayEdgeGuarded = function () { return isReadyToPlay && (get(VALUE.lock) === 1 || get(VALUE.camera) === 1); };
     var rew = R.rewindControl({
         doc: document,
         turn: function () { return get(VALUE.state) === STATE.jumping ? get(VALUE.target) : get(VALUE.turn); },
@@ -299,6 +310,7 @@
         var ready = isReadyToPlay && get(VALUE.state) !== -1;
         if (ready) sync();
         cam.look(ready);
+        camLock.look(ready);
         var state = ready ? get(VALUE.state) : 0;
         var total = ready ? Math.floor(get(VALUE.total) / TPS) : lengthSeconds();
         if (ready && state === STATE.failed && !shown) { cardFor(get(VALUE.failure), info && info.text); return; }
@@ -503,6 +515,7 @@
     $('b-live').addEventListener('click', jumpToLive);
     rew.wire(function () { lastKey = ''; tick(); });
     cam.wire(function () { lastKey = ''; tick(); });
+    camLock.wire(function () { lastKey = ''; tick(); });
     $('speed').addEventListener('click', function (ev) {
         var b = ev.target.closest('button');
         if (b) { command(DO.speed, Math.round(parseFloat(b.dataset.s) * 100)); lastKey = ''; tick(); }
@@ -614,6 +627,14 @@
                 command(DO.follow, -1);
                 lastKey = '';
                 tick();
+            } else if (ev.key === 'k' || ev.key === 'K') {
+                ev.preventDefault();
+                ev.stopImmediatePropagation();
+                if (!ev.repeat) {
+                    camLock.press();
+                    lastKey = '';
+                    tick();
+                }
             }
         }
     }, true);
