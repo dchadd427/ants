@@ -87,6 +87,36 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(r3d.initialized());
     } TEST_END();
 
+    TEST_CASE("Issue #244: terrain seams and cached shadow casters stay covered during pans") {
+        using ants::app::render3d::ItemsRenderer3D;
+        using ants::app::render3d::Renderer3D;
+        using ants::app::render3d::TerrainRenderer3D;
+        static_assert(TerrainRenderer3D::kPrebakeMaxChunks >= 16);
+        static_assert(TerrainRenderer3D::kMaxChunkBakesPerFrame == 2);
+        const auto edge = TerrainRenderer3D::visible_chunk_bounds(-4.5f, 30.0f, -0.5f, 29.0f, 4, 4);
+        ASSERT_EQ(edge.cx0, 0);
+        ASSERT_EQ(edge.cy0, 0);
+        ASSERT_EQ(edge.cx1, 1);
+        ASSERT_EQ(edge.cy1, 1);
+        const auto back = TerrainRenderer3D::visible_chunk_bounds(33.5f, 140.0f, 33.5f, 130.0f, 4, 4);
+        ASSERT_EQ(back.cx0, 0);
+        ASSERT_EQ(back.cy0, 0);
+        ASSERT_EQ(back.cx1, 3);
+        ASSERT_EQ(back.cy1, 3);
+        const auto inside = TerrainRenderer3D::visible_chunk_bounds(3.0f, 29.9f, 4.0f, 28.9f, 4, 4);
+        ASSERT_EQ(inside.cx1, 0);
+        ASSERT_EQ(inside.cy1, 0);
+
+        constexpr float pan = Renderer3D::kMaxShadowPanPad;
+        constexpr float lift = 1.5f * Renderer3D::kLift;
+        static_assert(ItemsRenderer3D::kStructureCullMarginX > pan + 5.0f);
+        static_assert(ItemsRenderer3D::kStructureCullMarginSouth > pan + 5.0f + lift);
+        static_assert(ItemsRenderer3D::kPlantCullMarginX > pan + 3.5f);
+        static_assert(ItemsRenderer3D::kPlantCullMarginSouth > pan + 3.5f + lift);
+        ASSERT_TRUE(Renderer3D::shadow_half_extent(18.0f, 48.0f) >=
+                    std::hypot(18.0f, 48.0f) + pan + Renderer3D::kShadowEdgeGuard);
+    } TEST_END();
+
     TEST_CASE("Issue #118: Spinning power-ups opt into dynamic shadow pass and advance shadow hash every frame") {
         using ants::app::render3d::InstanceData3D;
         using ants::app::render3d::ItemsRenderer3D;

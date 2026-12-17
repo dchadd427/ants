@@ -1500,7 +1500,7 @@ void collect_vfx_frame(const SceneList& scene,
                        bool include_pollen,
                        int32_t quality) {
     out.clear();
-    constexpr float kMargin = 3.5f;
+    constexpr float kMargin = 6.0f;
     auto in_view = [&](float wx, float wz) noexcept {
         return wx >= min_tx - kMargin && wx <= max_tx + kMargin &&
                wz >= min_tz - kMargin && wz <= max_tz + kMargin;

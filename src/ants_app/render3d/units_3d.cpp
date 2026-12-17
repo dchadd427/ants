@@ -649,7 +649,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
     draw_groups_.clear();
     shadow_pose_hash_ = 14695981039346656037ull;
 
-    constexpr float kCullMargin = 4.5f;
+    constexpr float kCullMargin = 6.5f;
 
     // Collect active anthill mounds so ants climb ON TOP of the 3D volcano slope & enter/hatch via the top crater
     std::vector<AnthillSurface> anthills;

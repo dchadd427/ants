@@ -284,6 +284,11 @@ void build_shadow_light_vp(const float key_dir[3],
 
 }  // namespace
 
+float Renderer3D::shadow_half_extent(float half_w, float half_h) noexcept {
+    // A rotated light basis can project the full viewport diagonal onto one axis.
+    return std::max(8.0f, std::hypot(half_w, half_h) + kShadowEdgeGuard + kMaxShadowPanPad);
+}
+
 Renderer3D::~Renderer3D() {
     shutdown();
 }
@@ -899,7 +904,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         cz = view.flyover.target[2];
         z = 1.25f;
         is_ortho = 0;
-        if (grid.width() <= 96u && grid.height() <= 96u) {
+        if (grid.width() <= 128u && grid.height() <= 128u) {
             min_tx = 0.0f; max_tx = map_w; min_tz = 0.0f; max_tz = map_h;
         } else {
             const float mid_x = 0.5f * (view.flyover.eye[0] + view.flyover.target[0]);
@@ -1076,7 +1081,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                                     web_gpu_timer_.timings().supported;
     web_gpu_timer_.set_enabled(view.show_gpu_timings || web_dyn_res_active);
 #endif
-    const float shadow_half = std::clamp(std::max(half_w, half_h) * 1.15f + 3.5f, 8.0f, 38.0f);
+    const float shadow_half = shadow_half_extent(half_w, half_h);
     if (view.shadows_enabled && shadow_fbo_ != 0u && shadow_tex_ != 0u) {
         const size_t unit_count = units_.instances().size();
         const size_t item_count = items_.instances().size();
@@ -1087,14 +1092,12 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             std::fabs(preset.terrain.key_dir[0] - last_shadow_key_dir_[0]) +
             std::fabs(preset.terrain.key_dir[1] - last_shadow_key_dir_[1]) +
             std::fabs(preset.terrain.key_dir[2] - last_shadow_key_dir_[2]);
-        // Cap pan padding strictly inside items_.collect()'s 5-tile cull margin so newly revealed
-        // props/grass/items while panning already have shadows baked in shadow_tex_ (no pop-in).
-        constexpr float kMaxShadowPanPad = 3.5f;
-        const float pad_x = std::clamp(shadow_half - half_w - 1.5f, 0.0f, kMaxShadowPanPad);
-        const float pad_z = std::clamp(shadow_half - half_h - 1.5f, 0.0f, kMaxShadowPanPad);
+        // Stay inside the collectors' caster margins and the cached light square, even on
+        // diagonal pans. Use its actual size since small zoom changes may reuse the cache.
         const float pan_dx = std::fabs(cx - last_shadow_cx_);
         const float pan_dz = std::fabs(cz - last_shadow_cz_);
-        const bool within_shadow_pad = (pan_dx <= pad_x) && (pan_dz <= pad_z);
+        const bool within_shadow_pad = pan_dx <= kMaxShadowPanPad && pan_dz <= kMaxShadowPanPad &&
+            std::hypot(half_w + pan_dx, half_h + pan_dz) + kShadowEdgeGuard <= last_shadow_half_;
         const bool is_panning = (pan_dx > 0.01f) || (pan_dz > 0.01f);
 #if defined(__EMSCRIPTEN__)
         // Split WebGL2 shadows: static shadow_tex_ (hills, props, static items, grass) stays cached while

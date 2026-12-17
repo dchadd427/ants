@@ -641,6 +641,7 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         // Build pure-C++ fog-gated SceneList once (single source of truth for 3D entities & 2D overlays).
         const bool flyover = flyover_camera_.active;
         SceneInputs inputs{};
+        inputs.cull_margin_tiles = kScene3DCullMarginTiles;
         if (flyover) {
             if (grid.width() <= 128u && grid.height() <= 128u) {
                 inputs.cull_enabled = false;

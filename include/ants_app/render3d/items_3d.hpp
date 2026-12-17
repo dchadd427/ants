@@ -34,6 +34,12 @@ void fit_obstacle(const ants::sim::WorldState& world, const SceneStructure& obje
 
 class ItemsRenderer3D {
 public:
+    // Reserve room for cached shadow pans plus footprint and sway. South also needs oblique lift.
+    static constexpr float kStructureCullMarginX = 9.0f;  // Also north
+    static constexpr float kStructureCullMarginSouth = 10.0f;
+    static constexpr float kPlantCullMarginX = 7.5f;  // Also north
+    static constexpr float kPlantCullMarginSouth = 8.5f;
+
     struct DrawGroup {
         const GlModelAsset* asset{nullptr};
         uint32_t base_instance{0};
