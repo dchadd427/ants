@@ -134,7 +134,7 @@ class Door:
             src = os.path.join(WEB, "site", path[1:]) if path == "/site_topnav.js" else os.path.join(WEB, path[1:])
             if os.path.isfile(src):
                 return self.send(h, 200, open(src, "rb").read(), "text/css" if path.endswith(".css") else "text/javascript")
-        if path.startswith("/front/") or path in ("/favicon.png", "/favicon.ico"):
+        if path.startswith("/front/") or path in ("/favicon.png", "/favicon-48.png", "/favicon-96.png", "/apple-touch-icon.png", "/favicon.ico"):
             f = os.path.join(WEB, path[1:])
             if os.path.isfile(f):
                 ctype = "text/css" if f.endswith(".css") else "text/javascript" if f.endswith(".js") else "image/png" if f.endswith(".png") else "image/jpeg" if f.endswith(".jpg") else "font/ttf" if f.endswith(".ttf") else "application/octet-stream"

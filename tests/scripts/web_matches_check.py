@@ -832,7 +832,7 @@ def main():
             open_page(tab, "/match?id=" + ID_PEOPLE)
             until(tab, "!!document.getElementById('board')")
             time.sleep(1.0)
-            asked = [h for h in door.hits if not h.startswith(("/history", "/live", "/maps", "/front/", "/matches.css", "/match_stats.css", "/death_map.css", "/history_page.js", "/match_stats.js", "/death_map.js", "/replay_page.js", "/replay_likes.js", "/counts/mine", "/site_nav", "/update_notice", "/manifest", "/match", "/favicon"))]
+            asked = [h for h in door.hits if not h.startswith(("/history", "/live", "/maps", "/front/", "/matches.css", "/match_stats.css", "/death_map.css", "/history_page.js", "/match_stats.js", "/death_map.js", "/replay_page.js", "/replay_likes.js", "/counts/mine", "/site_nav", "/update_notice", "/manifest", "/match", "/favicon", "/apple-touch-icon"))]
             check(asked == [], "before the button: nothing of the game and no recording is asked for (%s)" % asked)
             check(tab.ev("document.querySelectorAll('iframe').length") == 0, "... and there is no frame")
             tab.ev("document.getElementById('show').click()")

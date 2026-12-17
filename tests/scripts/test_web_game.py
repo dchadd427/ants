@@ -459,7 +459,7 @@ class TheFullscreenStageIsStillBlack(PageCase):
 class ThePicturesAndTheFont(PageCase):
     def test_every_picture_the_page_names_is_in_the_folder_and_every_img_has_the_size_of_its_file(self):
         named = set(re.findall(r"front/([\w.-]+\.(?:png|ttf))", self.page))
-        self.assertEqual(named, {"logo.png", "LibreFranklin-Medium.ttf", "preview_treasure.png"})       # (no legacy clay.png; the last is the share card image)
+        self.assertEqual(named, {"logo.png", "LibreFranklin-Medium.ttf", "og_banner.png"})       # (no legacy clay.png; the last is the 3D share card banner)
         for name in named:
             self.assertTrue(os.path.exists(os.path.join(FRONT, name)), name)
         tags = re.findall(r"<img [^>]*>", self.page)

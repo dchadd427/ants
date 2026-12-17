@@ -166,7 +166,7 @@ void surface_3d_checks() {
             int transparent = 0;
             int emerald_px = 0;
             int crimson_px = 0;
-            int yellow_rim_px = 0;
+            int bright_eye_px = 0;
             for (int y = 0; y < argb->h; y += 2) {
                 for (int x = 0; x < argb->w; x += 2) {
                     const Pixel p = read_px(x, y);
@@ -178,7 +178,7 @@ void surface_3d_checks() {
                         colors.insert({r, g, b});
                         if (g > r + 20 && g > b + 15) ++emerald_px;
                         if (r > g + 60 && r > b + 60) ++crimson_px;
-                        if (r > 180 && g > 135 && b < 115) ++yellow_rim_px;
+                        if (r > 200 && g > 200 && b > 200) ++bright_eye_px;
                     }
                 }
             }
@@ -186,7 +186,7 @@ void surface_3d_checks() {
             check(colors.size() > 256, "the 3D app icon has rich smooth shading far beyond the 16-color palette");
             check(emerald_px > 500, "the 3D app icon contains the emerald-green Worker ant head");
             check(crimson_px > 500, "the 3D app icon contains the crimson-red spiky starburst backing");
-            check(yellow_rim_px > 40, "the 3D app icon contains warm-yellow eye-rim highlights");
+            check(bright_eye_px > 200, "the 3D app icon contains crisp glossy eye highlights");
             SDL_FreeSurface(argb);
         }
         SDL_FreeSurface(made);

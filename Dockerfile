@@ -315,8 +315,11 @@ RUN cp /usr/share/nginx/html/index.html /usr/share/nginx/html/play.html && \
 COPY --from=builder /src/build_web/lvl_core/lvl_core.js /src/build_web/lvl_core/lvl_core.wasm /usr/share/nginx/html/
 COPY web/lvl_core_api.js /usr/share/nginx/html/lvl_core_api.js
 
-# Copy favicon assets
+# Copy favicon & Apple touch icon assets
 COPY web/favicon.* /usr/share/nginx/html/
+COPY web/favicon-48.png /usr/share/nginx/html/favicon-48.png
+COPY web/favicon-96.png /usr/share/nginx/html/favicon-96.png
+COPY web/apple-touch-icon.png /usr/share/nginx/html/apple-touch-icon.png
 
 # The pictures and the font of the front page (web/front/, served at /front/): the game's own art, made by tools/front_page_art/make_art.py, and its own font with its licence
 COPY web/front/ /usr/share/nginx/html/front/

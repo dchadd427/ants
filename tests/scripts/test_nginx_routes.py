@@ -161,7 +161,7 @@ class TheRoutesRun(unittest.TestCase):
         for preview_name in ("Custom Arena.png", "Easy jungle.png"):
             with open(os.path.join(maps_srv, "previews", preview_name), "wb") as f:
                 f.write(b"\x89PNG\r\n\x1a\n a stand-in")
-        for name, data in (("favicon.png", b"\x89PNG\r\n\x1a\n a stand-in"), ("favicon.ico", b"\x00\x00\x01\x00 a stand-in")):        # the tab icon (stand-ins)
+        for name, data in (("favicon.png", b"\x89PNG\r\n\x1a\n a stand-in"), ("favicon-48.png", b"\x89PNG\r\n\x1a\n a stand-in"), ("favicon-96.png", b"\x89PNG\r\n\x1a\n a stand-in"), ("apple-touch-icon.png", b"\x89PNG\r\n\x1a\n a stand-in"), ("favicon.ico", b"\x00\x00\x01\x00 a stand-in")):        # the tab & touch icons (stand-ins)
             with open(os.path.join(html, name), "wb") as f:
                 f.write(data)
         subprocess.run([sys.executable, os.path.join(REPO, "tools", "seo_files.py"), "https://site.example", html], check=True)       # the files for search engines, made by the tool that the image's build runs

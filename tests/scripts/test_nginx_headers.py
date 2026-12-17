@@ -453,6 +453,9 @@ LIVE_ROWS = [
     ("the update notice's data file", "GET", "/whats_new.json", (), 200, "data"),
     ("the update notice's data file with a query", "GET", "/whats_new.json?x=1", (), 200, "data"),
     ("the favicon", "GET", "/favicon.png", (), 200, "plain"),
+    ("the 48px favicon", "GET", "/favicon-48.png", (), 200, "plain"),
+    ("the 96px favicon", "GET", "/favicon-96.png", (), 200, "plain"),
+    ("the apple touch icon", "GET", "/apple-touch-icon.png", (), 200, "plain"),
     ("the old favicon", "GET", "/favicon.ico", (), 200, "plain"),
     ("a sound", "GET", "/front/click.wav", (), 200, "plain"),
     ("the game's code", "GET", "/index.wasm", (), 200, "plain"),
@@ -545,7 +548,7 @@ def docroot_files():
     files.update({"robots.txt": seo_files.robots_txt(SITE_ORIGIN), "sitemap.xml": seo_files.sitemap_xml(SITE_ORIGIN), "sitemap-library.xml": seo_files.sitemap_xml(SITE_ORIGIN, ["/map-library", "/map/treasure"])})   # (the real files' text, as the build makes them)
     files.update({"front/classic.css": "body { color: #222; }\n" * 80, "front/big.css": ".a { color: red; }\n" * 400, "shapes.js": "var shapes = 1;\n" * 80, "styles.css": "body { margin: 0; }\n" * 80, "app.js": "var app = 1;\n" * 80, "auth_popup_done.js": "var done = 1;\n" * 80, "src/themes.js": "var themes = 1;\n" * 80, "front/lobby_net.js": "var net = 1;\n" * 80,
                   "assets/ui_3d/app_icon_3d.png": "\x89PNG stand-in", "assets/ui_3d/map_previews_3d/preview_treasure.png": "\x89PNG stand-in",
-                  "front/logo.png": "\x89PNG stand-in", "front/LibreFranklin-OFL.txt": "a stand-in for a font's licence text\n", "whats_new.json": WHATS_NEW, "favicon.png": "\x89PNG stand-in", "favicon.ico": "ico stand-in", "front/click.wav": "RIFF stand-in", "mapmaker_atlas_3d/atlas.json": '{"v":1}', "mapmaker_atlas_3d/ground.png": "\x89PNG stand-in",
+                  "front/logo.png": "\x89PNG stand-in", "front/LibreFranklin-OFL.txt": "a stand-in for a font's licence text\n", "whats_new.json": WHATS_NEW, "favicon.png": "\x89PNG stand-in", "favicon-48.png": "\x89PNG stand-in", "favicon-96.png": "\x89PNG stand-in", "apple-touch-icon.png": "\x89PNG stand-in", "favicon.ico": "ico stand-in", "front/click.wav": "RIFF stand-in", "mapmaker_atlas_3d/atlas.json": '{"v":1}', "mapmaker_atlas_3d/ground.png": "\x89PNG stand-in",
                   "lvl_core.wasm": "\0asm stand-in", "index.js": big[:50000], "index.wasm": big[:120000], "index.data": big})
     return files
 
