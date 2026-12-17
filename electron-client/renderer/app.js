@@ -307,10 +307,133 @@
     return 'ping-poor';
   }
 
-  function buildPingBars(pingMs, unknownLabel) {
+  function pingQualityLabel(pingMs) {
+    const rounded = normalizePingMs(pingMs);
+    if (rounded === null) return '';
+    if (rounded <= 50) return 'Good';
+    if (rounded <= 100) return 'OK';
+    if (rounded <= 180) return 'Fair';
+    return 'Poor';
+  }
+
+  function formatPingPopoverText(pingMs, unknownLabel) {
+    const rounded = normalizePingMs(pingMs);
+    if (rounded === null) {
+      return unknownLabel || 'Ping unavailable';
+    }
+    const msText = rounded === 0 ? '<1 ms' : `${rounded} ms`;
+    return `${msText} \u00b7 ${pingQualityLabel(rounded)}`;
+  }
+
+  const PING_POPOVER_AUTO_DISMISS_MS = 3500;
+  let activePingPopover = null;
+
+  function closePingPopover() {
+    if (!activePingPopover) return;
+    const prev = activePingPopover;
+    activePingPopover = null;
+    if (prev.timer && typeof clearTimeout === 'function') clearTimeout(prev.timer);
+    if (typeof prev.cleanup === 'function') {
+      try { prev.cleanup(); } catch (_err) {}
+    }
+    if (prev.anchor && prev.anchor.setAttribute) {
+      try { prev.anchor.setAttribute('aria-expanded', 'false'); } catch (_err) {}
+    }
+    if (prev.el && prev.el.parentNode) {
+      try { prev.el.parentNode.removeChild(prev.el); } catch (_err) {}
+    }
+  }
+
+  function togglePingPopover(anchorEl, info) {
+    if (activePingPopover && activePingPopover.anchor === anchorEl) {
+      closePingPopover();
+      return;
+    }
+    closePingPopover();
+    if (!anchorEl || typeof document === 'undefined' || !document.body) return;
+    const opts = info && typeof info === 'object' ? info : {};
+    const rounded = normalizePingMs(opts.pingMs);
+    const tier = pingBarTier(rounded);
+    const pop = el('div', `ping-popover ${tier}`);
+    pop.setAttribute('role', 'status');
+    pop.setAttribute('aria-live', 'polite');
+
+    const dot = el('span', 'ping-popover-dot');
+    dot.setAttribute('aria-hidden', 'true');
+    pop.appendChild(dot);
+
+    const textWrap = el('span', 'ping-popover-text');
+    const cleanName = typeof opts.playerName === 'string' ? opts.playerName.trim() : '';
+    const latencyLabel = formatPingPopoverText(rounded, opts.unknownLabel || 'Ping unavailable');
+    textWrap.textContent = cleanName ? `${cleanName}: ${latencyLabel}` : latencyLabel;
+    pop.appendChild(textWrap);
+
+    document.body.appendChild(pop);
+    if (anchorEl.setAttribute) anchorEl.setAttribute('aria-expanded', 'true');
+
+    // Anchor cleanly above (or below if near top) the tapped ping bars, clamped inside viewport.
+    if (typeof anchorEl.getBoundingClientRect === 'function' && pop.style) {
+      const rect = anchorEl.getBoundingClientRect();
+      const popRect = typeof pop.getBoundingClientRect === 'function' ? pop.getBoundingClientRect() : { width: 150, height: 28 };
+      const vw = (typeof window !== 'undefined' && window.innerWidth) || 360;
+      const vh = (typeof window !== 'undefined' && window.innerHeight) || 640;
+      const pad = 8;
+      const popW = popRect.width || 150;
+      const popH = popRect.height || 28;
+      let left = rect.left + rect.width / 2 - popW / 2;
+      if (left + popW > vw - pad) left = vw - popW - pad;
+      if (left < pad) left = pad;
+      let top = rect.top - popH - 8;
+      if (top < pad) top = rect.bottom + 8;
+      if (top + popH > vh - pad) top = Math.max(pad, vh - popH - pad);
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(top)}px`;
+    }
+
+    const onOutside = (ev) => {
+      if (!activePingPopover) return;
+      const target = ev && ev.target;
+      if (target && (pop.contains(target) || (anchorEl.contains && anchorEl.contains(target)))) return;
+      closePingPopover();
+    };
+    const onKey = (ev) => {
+      if (ev && ev.key === 'Escape') closePingPopover();
+    };
+    const onDismiss = () => closePingPopover();
+    const attachTimer = setTimeout(() => {
+      if (!activePingPopover || activePingPopover.el !== pop) return;
+      document.addEventListener('pointerdown', onOutside, true);
+      document.addEventListener('click', onOutside, true);
+      document.addEventListener('keydown', onKey, true);
+      window.addEventListener('scroll', onDismiss, true);
+      window.addEventListener('resize', onDismiss);
+      window.addEventListener('blur', onDismiss);
+    }, 0);
+    const autoTimer = setTimeout(() => {
+      if (activePingPopover && activePingPopover.el === pop) closePingPopover();
+    }, PING_POPOVER_AUTO_DISMISS_MS);
+
+    activePingPopover = {
+      el: pop,
+      anchor: anchorEl,
+      timer: autoTimer,
+      cleanup: () => {
+        clearTimeout(attachTimer);
+        document.removeEventListener('pointerdown', onOutside, true);
+        document.removeEventListener('click', onOutside, true);
+        document.removeEventListener('keydown', onKey, true);
+        window.removeEventListener('scroll', onDismiss, true);
+        window.removeEventListener('resize', onDismiss);
+        window.removeEventListener('blur', onDismiss);
+      },
+    };
+  }
+
+  function buildPingBars(pingMs, unknownLabel, opts) {
     const rounded = normalizePingMs(pingMs);
     const cls = pingBarTier(rounded);
-    const wrap = el('span', `ping-bars ${cls}`);
+    const wrap = el('button', `ping-bars ${cls}`);
+    wrap.type = 'button';
     const tooltip =
       rounded !== null
         ? rounded === 0
@@ -318,8 +441,20 @@
           : `Ping: ${rounded} ms`
         : unknownLabel || 'Measuring ping...';
     wrap.title = tooltip;
-    wrap.setAttribute('aria-label', tooltip);
+    wrap.setAttribute('aria-label', `${tooltip} (tap for latency details)`);
+    wrap.setAttribute('aria-expanded', 'false');
     for (let i = 0; i < 4; i++) wrap.appendChild(document.createElement('i'));
+    if (typeof wrap.addEventListener === 'function') {
+      const playerName = opts && typeof opts.playerName === 'string' ? opts.playerName : '';
+      const fallbackUnknown = unknownLabel || 'Ping unavailable';
+      wrap.addEventListener('click', (ev) => {
+        if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        if (typeof togglePingPopover === 'function') {
+          togglePingPopover(wrap, { pingMs: rounded, playerName, unknownLabel: fallbackUnknown });
+        }
+      });
+    }
     return { node: wrap, tooltip };
   }
 
@@ -2288,6 +2423,7 @@
     }
     setMobilePlayersDrawer(false);
     if (chatPlusCtrl) chatPlusCtrl.closePlayerMenu();
+    closePingPopover();
     state.activeView = view;
     $('viewHub').classList.toggle('hidden', view !== 'hub');
     $('viewLobby').classList.toggle('hidden', view !== 'lobby');
@@ -5785,14 +5921,18 @@
       }
 
       let seatPingTooltip = '';
+      let seatPingVal = null;
       if (seat.role === 'you' || seat.role === 'human') {
         const directPing = normalizePingMs(seat.rtt);
         const ownPing = seat.role === 'you' ? normalizePingMs(state.myPingMs) : null;
         const hubPing = lookupHubPlayerPing(seat.name || (seat.role === 'you' ? playerName : ''));
         const pingVal = directPing !== null ? directPing : (ownPing !== null ? ownPing : hubPing);
-        const { node: bars, tooltip } = buildPingBars(pingVal, 'Ping: measuring...');
+        seatPingVal = pingVal;
+        const seatLabelName = seat.name || (seat.role === 'you' ? playerName : '');
+        const { node: bars, tooltip } = buildPingBars(pingVal, 'Ping: measuring...', { playerName: seatLabelName });
         seatPingTooltip = tooltip;
         card.title = tooltip;
+        if (card.dataset) card.dataset.pingMs = pingVal !== null ? String(pingVal) : '';
         headRight.appendChild(bars);
         if (isHostSeat) {
           headRight.appendChild(el('span', 'badge host-crown seat-status-badge', seat.role === 'you' ? '\u2655 Host \u00b7 You' : '\u2655 Host'));
@@ -5820,10 +5960,11 @@
         }
       } else {
         card.title = '';
+        if (card.dataset) card.dataset.pingMs = '';
         const [bCls, bLbl] = badgeMap[seat.role] || badgeMap.empty;
         headRight.appendChild(el('span', `${bCls} seat-status-badge`, bLbl));
       }
-      return seatPingTooltip;
+      return { tooltip: seatPingTooltip, pingVal: seatPingVal };
     };
 
     const existingCards = Array.from(grid.children || []);
@@ -5921,7 +6062,9 @@
       head.appendChild(colorWrap);
 
       const headRight = el('div', 'seat-head-right');
-      const seatPingTooltip = populateHeadRight(headRight, card, idx, seat, isHostSeat);
+      const seatPingInfo = populateHeadRight(headRight, card, idx, seat, isHostSeat);
+      const seatPingTooltip = seatPingInfo && typeof seatPingInfo === 'object' ? seatPingInfo.tooltip : (seatPingInfo || '');
+      const seatPingVal = seatPingInfo && typeof seatPingInfo === 'object' ? seatPingInfo.pingVal : null;
       head.appendChild(headRight);
       card.appendChild(head);
 
@@ -5937,6 +6080,7 @@
           detail: 'In your lobby',
           isLobbySeat: true,
           seatIndex: idx,
+          pingMs: seatPingVal,
         };
         card.classList.add('has-player-menu');
         card.addEventListener('contextmenu', (ev) => {
@@ -6015,7 +6159,7 @@
           card.addEventListener('contextmenu', (ev) => {
             ev.preventDefault();
             ev.stopPropagation();
-            chatPlusCtrl.openPlayerMenu({ name: selfSeatName, state: 'wait', detail: 'In your lobby (You)', isLobbySeat: true, seatIndex: idx }, ev);
+            chatPlusCtrl.openPlayerMenu({ name: selfSeatName, state: 'wait', detail: 'In your lobby (You)', isLobbySeat: true, seatIndex: idx, pingMs: seatPingVal }, ev);
           });
         }
         const labelMap = {
@@ -6054,7 +6198,9 @@
         ev.preventDefault();
         ev.stopPropagation();
         const selfSeatName = curSeat.name || getActivePlayDisplayName();
-        chatPlusCtrl.openPlayerMenu({ name: selfSeatName, state: 'wait', detail: 'In your lobby (You)', isLobbySeat: true, seatIndex: idx }, ev);
+        const rawDatasetPing = card.dataset && card.dataset.pingMs !== '' ? Number(card.dataset.pingMs) : null;
+        const selfSeatPing = normalizePingMs(rawDatasetPing !== null ? rawDatasetPing : state.myPingMs);
+        chatPlusCtrl.openPlayerMenu({ name: selfSeatName, state: 'wait', detail: 'In your lobby (You)', isLobbySeat: true, seatIndex: idx, pingMs: selfSeatPing }, ev);
       });
 
       const sel = el('select', 'ui-select');
@@ -8953,7 +9099,7 @@
         if (rowInteractive) {
           row.setAttribute('tabindex', '0');
         }
-        const { node: pingBars, tooltip: pingTooltip } = buildPingBars(r.pingVal);
+        const { node: pingBars, tooltip: pingTooltip } = buildPingBars(r.pingVal, 'Ping unavailable', { playerName: r.displayName });
         row.title = rowInteractive
           ? `${r.pres.detail} \u00b7 ${pingTooltip} \u00b7 Right-click for options`
           : `${r.pres.detail} \u00b7 ${pingTooltip}`;
@@ -8961,6 +9107,8 @@
           name: r.displayName,
           tag: r.tag,
           role: r.role,
+          isOnline: true,
+          pingMs: r.pingVal,
           ...(r.isSelfRow ? { isSelf: true } : {}),
           ...(r.isGuest ? { guest: true, isGuest: true, ...(r.rowId > 0 ? { guestHandle: `g${r.rowId}` } : {}) } : {}),
           state: r.pres.dotCls,
@@ -8976,6 +9124,11 @@
             ev.preventDefault();
             ev.stopPropagation();
             chatPlusCtrl.openPlayerMenu(playerMenuPayload, ev);
+          });
+          row.addEventListener('click', (ev) => {
+            if (ev && ev.target && typeof ev.target.closest === 'function' && ev.target.closest('button, a')) return;
+            ev.stopPropagation();
+            chatPlusCtrl.openPlayerMenu(playerMenuPayload, row);
           });
           row.addEventListener('keydown', (ev) => {
             if ((ev.shiftKey && ev.key === 'F10') || ev.key === 'ContextMenu') {

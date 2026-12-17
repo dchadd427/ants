@@ -417,6 +417,70 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   display: inline-flex; align-items: flex-end; justify-content: flex-end; gap: 1.5px; width: 22px; height: 13px; padding: 0 2px;
   flex-shrink: 0; cursor: default;
 }
+button.ping-bars {
+  position: relative;
+  border: 0;
+  margin: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  border-radius: 4px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+button.ping-bars::after {
+  content: '';
+  position: absolute;
+  inset: -8px -6px;
+}
+button.ping-bars:hover,
+button.ping-bars:focus-visible {
+  background: rgba(255, 255, 255, 0.08);
+  outline: none;
+}
+button.ping-bars:focus-visible {
+  box-shadow: 0 0 0 1.5px rgba(240, 188, 86, 0.7);
+}
+.p-row.is-interactive,
+.p-more-btn,
+.p-join,
+.seat-mini-btn {
+  touch-action: manipulation;
+}
+.ping-popover {
+  position: fixed;
+  z-index: 9500;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: calc(100vw - 16px);
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(11, 17, 26, 0.96);
+  border: 1px solid rgba(240, 188, 86, 0.35);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.ping-popover-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #94a3b8;
+}
+.ping-popover.ping-good .ping-popover-dot { background: #22c55e; }
+.ping-popover.ping-ok .ping-popover-dot { background: #84cc16; }
+.ping-popover.ping-fair .ping-popover-dot { background: #f59e0b; }
+.ping-popover.ping-poor .ping-popover-dot { background: #ef4444; }
+.ping-popover.ping-unknown .ping-popover-dot { background: rgba(148, 163, 184, 0.65); }
 .ping-bars i {
   display: block; width: 3px; border-radius: 1px;
   background: rgba(148, 163, 184, 0.26); transition: background 0.15s ease;

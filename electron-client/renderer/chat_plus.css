@@ -1270,6 +1270,30 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.player-ctx-ping {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #cbd5e1;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+.player-ctx-ping-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: rgba(148, 163, 184, 0.65);
+}
+.player-ctx-ping.ping-good .player-ctx-ping-dot { background: #22c55e; }
+.player-ctx-ping.ping-ok .player-ctx-ping-dot { background: #84cc16; }
+.player-ctx-ping.ping-fair .player-ctx-ping-dot { background: #f59e0b; }
+.player-ctx-ping.ping-poor .player-ctx-ping-dot { background: #ef4444; }
+.player-ctx-item {
+  touch-action: manipulation;
+}
 
 /* ==================== EXPANDED REACTION PICKER (+ FULL EMOJI) ==================== */
 .chat-react-more-btn {
