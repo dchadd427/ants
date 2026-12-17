@@ -32,12 +32,49 @@ test('Issue #146: lobby Fog of War control uses plain Off / On label without 3-S
   assert.doesNotMatch(appJs, /3-State Tactical Fog/i, 'app.js must not display 3-State Tactical Fog tooltips');
   assert.doesNotMatch(appJs, /Tactical Fog/, 'app.js must display plain Fog of War instead of Tactical Fog');
   assert.ok(appJs.includes("const nextFog = state.lobby.fog ? 'on' : 'off';"), 'renderLobbyView must map fog boolean to on/off');
-  assert.ok(appJs.includes("if (room.fog) subParts.push('Fog of War');"), 'room card metadata must display plain Fog of War');
+  assert.doesNotMatch(appJs, /subParts\.push\('Fog of War'\)/);
+  assert.match(appJs, /footer\.appendChild\(buildFowBadge\(room\.fog\)\)/);
+  assert.match(appJs, /'FOW ON' : 'FOW OFF'/);
+  assert.match(appJs, /'Fog of War: On' : 'Fog of War: Off'/);
   assert.ok(appJs.includes("const fogPart = state.lobby.fog ? ' \\u00b7 Fog of War' : '';"), 'launch summary must display plain Fog of War');
   assert.ok(
     appJs.includes("fogSel.addEventListener('change'") && appJs.includes('pushLobbyPlan({ fog: state.lobby.fog });'),
     'lobbyFogSelect change listener must immediately push lobby plan without requiring blur'
   );
+});
+
+test('FOW badge palettes have AA contrast and stay blue or neutral across all 15 themes', () => {
+  const { THEMES } = require('../src/themes');
+  const css = (readClient('renderer/styles.css') + readClient('renderer/themes.css')).replace(/\/\*[\s\S]*?\*\//g, '');
+  function luminance(rgb) {
+    const [r, g, b] = rgb.map(c => c / 255).map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+  assert.equal(THEMES.length, 15);
+  for (const theme of THEMES) {
+    const selectors = [':root', '[data-theme]', '[data-theme="' + theme.id + '"]'];
+    const colors = {};
+    for (const [, group, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!group.split(',').some(s => selectors.includes(s.trim()))) continue;
+      for (const [, key, value] of body.matchAll(/--fow-([\w-]+):\s*([^;]+);/g)) {
+        assert.match(value, /^#[\da-f]{6}$/i);
+        colors[key] = value.slice(1).match(/../g).map(hex => parseInt(hex, 16));
+      }
+    }
+    for (const state of ['on', 'off']) {
+      for (const part of ['text', 'bg', 'border']) {
+        const key = state + '-' + part;
+        assert.ok(colors[key] && css.includes('var(--fow-' + key + ')'), theme.id + ' ' + key);
+        const [r, g, b] = colors[key];
+        assert.ok(r <= g && g <= b, theme.id + ' ' + key);
+      }
+      const text = luminance(colors[state + '-text']);
+      const bg = luminance(colors[state + '-bg']);
+      assert.equal(text < bg, theme.isLight, theme.id);
+      assert.ok((Math.max(text, bg) + 0.05) / (Math.min(text, bg) + 0.05) >= 4.5, theme.id + ' ' + state);
+    }
+    assert.notDeepEqual(colors['on-bg'], colors['off-bg']);
+  }
 });
 
 test('Issue #146 & #74: Web platform_bridge.js propagates fog=on on /play launches (with or without bots) and player_boot.js parses it', async () => {

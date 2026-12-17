@@ -57,6 +57,7 @@ function setup() {
     return src.slice(start, src.indexOf('\n  }', start) + 4);
   };
   vm.runInNewContext(['el', 'formatMatchClock', 'appendSeatIdentity', 'buildEmptySlotCard', 'renderLiveGames',
+    'buildFowBadge', 'buildOpenRoomCardSig',
     'buildLobbyRosterGrid', 'isListedLobbyJoinableSafe', 'describeListedLobbyStatusSafe', 'buildOpenRoomCard',
     'renderAllRoomsUnified', 'buildLiveMatchCardSig', 'reconcileCards'].map(fn).join('\n') +
     '\n' + src.slice(src.indexOf('  function parseLivePlayerEntry('), src.indexOf('  function reconcileCards(')), ctx);
@@ -353,6 +354,47 @@ function find(node, cls) {
   return matches.concat(node.children.flatMap(n => find(n, cls)));
 }
 const texts = (node, cls) => find(node, cls).map(n => n.textContent);
+
+function checkFog(card, enabled) {
+  const footer = find(card, 'card-footer')[0];
+  const badges = find(card, 'fow-on').concat(find(card, 'fow-off'));
+  assert.equal(badges.length, enabled === undefined ? 0 : 1);
+  assert.doesNotMatch(texts(card, 'card-meta').join(''), /Fog of War|FOW/i);
+  if (enabled === undefined) return;
+  const [badge] = badges;
+  assert.equal(footer.firstChild, badge);
+  assert.equal(badge.className, enabled ? 'badge fow-on' : 'badge fow-off');
+  assert.equal(badge.textContent, enabled ? 'FOW ON' : 'FOW OFF');
+  const label = enabled ? 'Fog of War: On' : 'Fog of War: Off';
+  assert.equal(badge.attrs.title, label);
+  assert.equal(badge.attrs['aria-label'], label);
+}
+
+test('waiting footers show FOW for every room state and default missing fog to off', () => {
+  const { buildOpenRoomCard: build, buildOpenRoomCardSig: sig } = setup();
+  for (const room of [{}, { private: true }, { free: 0 }, { starting: true }, { reserved: true }]) {
+    for (const mine of ['', 'abc']) {
+      for (const flags of [{}, { fog: false }, { fog: true }]) {
+        checkFog(build({ code: 'ABC', title: 'A long room title', ...room, ...flags }, mine), !!flags.fog);
+      }
+    }
+  }
+  assert.equal(sig({}), sig({ fog: false }));
+  assert.notEqual(sig({ fog: true }), sig({ fog: false }));
+});
+
+test('live footers distinguish missing fog from off and on, including paused matches', () => {
+  const { buildLiveMatchCard: build, buildLiveMatchCardSig: sig } = setup();
+  for (const paused of [true, false]) {
+    for (const mode of ['187', 'highest-score']) {
+      for (const flags of [{}, { fog: null }, { fog: 'false' }, { fog: false }, { fog: true }]) {
+        checkFog(build({ ...match, mode, paused, ...flags }), typeof flags.fog === 'boolean' ? flags.fog : undefined);
+      }
+    }
+  }
+  assert.equal(new Set([undefined, false, true].map(fog => sig({ ...match, fog }))).size, 3);
+  assert.equal(sig(match), sig({ ...match, fog: null }));
+});
 
 test('two sides keep allies first and center VS between labelled player groups', () => {
   const { buildLiveMatchCard: build } = setup();
