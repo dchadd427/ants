@@ -270,6 +270,50 @@ void run_cpu_tests() {
         ASSERT_FALSE(vfx_3d_handles_effect("flower1"));
     } TEST_END();
 
+    TEST_CASE("Tactical fog gates fire, bomb fuses and ground light for both emitter sources") {
+        ants::sim::WorldState world{};
+        world.width = world.height = 8u;
+        world.fog_of_war_enabled = true;
+        world.fog_tactical = true;
+        world.player_alliances.fill(255u);
+        world.player_alliance_masks[1] = 4u;
+        world.player_alliance_masks[2] = 2u;
+        ants::app::SceneList scene{};
+        scene.map_width = scene.map_height = 8u;
+        using ants::app::SceneStructureKind;
+        for (const uint8_t owner : {uint8_t{0}, uint8_t{255}, uint8_t{1}, uint8_t{2}}) {
+            const bool allied = owner == 1u || owner == 2u;
+            scene.structures.clear();
+            scene.structures.push_back(ants::app::SceneStructure{SceneStructureKind::FireWall, -1, 134u, 3, 3, owner, false});
+            scene.structures.push_back(ants::app::SceneStructure{SceneStructureKind::Bomb, -1, 100u, 4, 3, owner, false});
+            const std::vector<FireEmitter3D> fires{{3.5f, 0.04f, 3.5f, allied ? -0.88f : 0.88f}};
+            const std::vector<SparkEmitter3D> sparks{{4.5f, 0.58f, 3.5f, 0.1f, 1.0f, 0.0f, 1.45f, allied ? 1.0f : 0.0f}};
+            for (const bool prepared : {false, true}) {
+                for (const uint8_t vis : {uint8_t{0}, uint8_t{1}, uint8_t{2}}) {
+                    world.fog_visibility.assign(64u, vis);
+                    world.fog_revealed.assign(64u, vis == 0u ? uint8_t{0} : uint8_t{1});
+                    VfxFrameData frame{};
+                    collect_vfx_frame(scene, &world, 0.0f, 8.0f, 0.0f, 8.0f, 1.0f,
+                                      prepared ? &fires : nullptr, prepared ? &sparks : nullptr, frame, false, 2, 1u);
+                    if (vis == 0u || (vis == 1u && !allied)) {
+                        ASSERT_TRUE(frame.fire_emitters.empty());
+                        ASSERT_TRUE(frame.spark_emitters.empty());
+                        ASSERT_TRUE(frame.glows.empty());
+                        continue;
+                    }
+                    ASSERT_EQ(frame.fire_emitters.size(), 1u);
+                    ASSERT_EQ(frame.spark_emitters.size(), 1u);
+                    ASSERT_EQ(frame.glows.size(), 2u);
+                    ASSERT_EQ(frame.fire_emitters.front().allows_shroud(), allied);
+                    ASSERT_EQ(frame.fire_emitters.front().abs_scale(), 0.88f);
+                    ASSERT_EQ(frame.spark_emitters.front().allow_shroud, allied ? 1.0f : 0.0f);
+                    ASSERT_EQ(frame.glows.front().glow.radius, vis == 1u ? 1.85f : 2.25f);
+                    ASSERT_EQ(frame.glows.front().glow.intensity, vis == 1u ? 0.48f : 0.82f);
+                }
+            }
+        }
+    } TEST_END();
+
     TEST_CASE("collect_vfx_frame emits full GAP-2 VFX suite and strict Fog-of-War gating") {
         ants::app::SceneList scene{};
         scene.map_width = 32u;
@@ -2007,6 +2051,129 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
         std::cout << " [WebGL2 High 1080p+" << web_msaa << "xMSAA+SplitShadow projected VRAM: "
                   << (static_cast<double>(web_projected_vram) / (1024.0 * 1024.0)) << " MiB] ";
         ASSERT_LT(web_projected_vram, 256ull * 1024ull * 1024ull);
+    } TEST_END();
+
+    TEST_CASE("Issue #229: 3-State Tactical Fog Shroud hides enemy/neutral fire walls 100% while rendering own/allied fire cleanly") {
+        constexpr uint32_t side = 32u;
+        constexpr uint32_t fire_row = 16u;
+        constexpr uint32_t own_col = 13u;
+        constexpr uint32_t enemy_col = 19u;
+        constexpr size_t enemy_idx = static_cast<size_t>(fire_row) * side + enemy_col;
+        ants::assets::LevelData fire_level{};
+        fire_level.version = ants::assets::LVL_EXPECTED_VERSION;
+        fire_level.game_mode = ants::assets::LVL_GAME_MODE_STANDARD;
+        fire_level.width.val = side;
+        fire_level.height.val = side;
+        fire_level.tile_type_count = 500u;
+        fire_level.tile_dictionary.assign(500u, ".");
+        fire_level.tile_dictionary[1] = "grass1";
+        fire_level.layer1_terrain.assign(static_cast<size_t>(side) * side, ants::assets::MapCell{1u, 0u, 0u});
+        fire_level.layer2_interactive.assign(static_cast<size_t>(side) * side, ants::assets::MapCell{ants::assets::LVL_EMPTY_TILE, 0u, 0u});
+        ants::sim::Grid fire_grid;
+        ASSERT_TRUE(fire_grid.init_from_level(fire_level));
+        ants::sim::WorldState fire_world{};
+        fire_world.width = side;
+        fire_world.height = side;
+        fire_world.match_time_remaining_ms = 60000u;
+        fire_world.fog_of_war_enabled = true;
+        fire_world.fog_tactical = true;
+        fire_world.player_alliances.fill(255u);
+        fire_world.fog_revealed.assign(static_cast<size_t>(side) * side, 1u);
+        fire_world.fog_visibility.assign(static_cast<size_t>(side) * side, 1u);
+
+        int32_t out_w = 0, out_h = 0;
+        renderer.backend()->get_output_size(out_w, out_h);
+        ASSERT_GT(out_w, 0);
+        ASSERT_GT(out_h, 0);
+        const size_t frame_bytes = static_cast<size_t>(out_w) * static_cast<size_t>(out_h) * 4u;
+
+        renderer.set_layout(ants::app::ScreenLayout::full_bleed_size(960, 540));
+        renderer.set_level(fire_level);
+        renderer.set_hud_team(1u);
+        renderer.camera().set_zoom(2.5f, 480, 270, side, side);
+        renderer.camera().center_on(16 * 32 + 16, 16 * 32 + 16, side, side);
+        const auto capture_fire = [&](bool dump) {
+            fire_world.cells = fire_grid.cells();
+            std::vector<uint8_t> pixels(frame_bytes);
+            renderer.begin_frame();
+            renderer.render_world(fire_world, fire_grid, -1, {}, false, false, -1, -1, -1, 0.0f);
+            const bool read_ok = renderer.backend()->read_pixels_rgba(nullptr, pixels.data(), out_w * 4);
+            if (dump && !dump_dir.empty()) {
+                renderer.request_screenshot(dump_dir + "/fow_shroud_fire_test.png");
+            }
+            renderer.end_frame();
+            if (!read_ok || ants::gl::get_error() != ants::gl::kNoError) pixels.clear();
+            return pixels;
+        };
+        // Let the spawn transition finish, then freeze both clocks for exact pixel comparison.
+        renderer.pin_animation_clock(100u);
+        fire_grid.place_firewall(own_col, fire_row, 1u);
+        ASSERT_FALSE(capture_fire(false).empty());
+        renderer.pin_animation_clock(1500u);
+        const auto baseline = capture_fire(false);
+        ASSERT_EQ(baseline.size(), frame_bytes);
+        ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().fire_walls, 1u);
+        fire_grid.place_firewall(enemy_col, fire_row, 0u);
+        const auto hidden = capture_fire(true);
+        ASSERT_EQ(hidden.size(), frame_bytes);
+        ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().fire_walls, 1u);
+
+        // Compare the entire right half, including full glow radius, coals, scorch, and embers.
+        const auto right_diff = [&](const std::vector<uint8_t>& pixels) {
+            size_t changed = 0u;
+            for (int32_t y = 0; y < out_h; ++y) {
+                for (int32_t x = out_w / 2; x < out_w; ++x) {
+                    const size_t offset = (static_cast<size_t>(y) * static_cast<size_t>(out_w) +
+                                           static_cast<size_t>(x)) * 4u;
+                    if (std::memcmp(&baseline[offset], &pixels[offset], 4u) != 0) ++changed;
+                }
+            }
+            return changed;
+        };
+        ASSERT_EQ(right_diff(hidden), 0u);
+
+        // Sample above the own coal bed in Shroud: rising flames must render warm orange/gold pixels.
+        const auto foot = renderer.renderer_3d()->ground_point(static_cast<int32_t>(own_col) * 32 + 16,
+                                                               static_cast<int32_t>(fire_row) * 32 + 16);
+        size_t warm_pixels = 0u;
+        for (int32_t y = 0; y < out_h; ++y) {
+            const float dy = foot.y - static_cast<float>(y) * 540.0f / static_cast<float>(out_h);
+            if (dy < 4.0f || dy > 36.0f) continue;
+            for (int32_t x = 0; x < out_w / 2; ++x) {
+                const float dx = foot.x - static_cast<float>(x) * 960.0f / static_cast<float>(out_w);
+                if (std::fabs(dx) > 28.0f) continue;
+                const size_t offset = (static_cast<size_t>(y) * static_cast<size_t>(out_w) +
+                                       static_cast<size_t>(x)) * 4u;
+                const int red = hidden[offset];
+                const int green = hidden[offset + 1u];
+                const int blue = hidden[offset + 2u];
+                if (red > 145 && red > green + 24 && green > blue + 12) ++warm_pixels;
+            }
+        }
+        ASSERT_GE(warm_pixels, 20u);
+
+        // Positive control and same-tick cache regressions (visibility, alliance, neutral owner).
+        fire_world.fog_visibility[enemy_idx] = 2u;
+        const auto visible_fire = capture_fire(false);
+        ASSERT_EQ(visible_fire.size(), frame_bytes);
+        ASSERT_GT(right_diff(visible_fire), 0u);
+        ASSERT_GT(renderer.renderer_3d()->terrain_fog_bytes().size(), enemy_idx);
+        ASSERT_EQ(renderer.renderer_3d()->terrain_fog_bytes()[enemy_idx], 255u);
+        fire_world.fog_visibility[enemy_idx] = 1u;
+        const auto reshrouded = capture_fire(false);
+        ASSERT_EQ(reshrouded.size(), frame_bytes);
+        ASSERT_EQ(right_diff(reshrouded), 0u);
+        ASSERT_EQ(renderer.renderer_3d()->terrain_fog_bytes()[enemy_idx], 128u);
+        fire_world.player_alliance_masks[0] = 2u;
+        fire_world.player_alliance_masks[1] = 1u;
+        const auto allied_fire = capture_fire(false);
+        ASSERT_EQ(allied_fire.size(), frame_bytes);
+        ASSERT_GT(right_diff(allied_fire), 0u);
+        fire_grid.get_cell_mut(enemy_col, fire_row).interactive_owner = 255u;
+        const auto neutral_fire = capture_fire(false);
+        ASSERT_EQ(neutral_fire.size(), frame_bytes);
+        ASSERT_EQ(right_diff(neutral_fire), 0u);
+        renderer.set_hud_team(0u);
     } TEST_END();
 
     renderer.shutdown();

@@ -851,6 +851,7 @@ private:
     size_t radar_3d_frame_plants_count_{0};
     size_t radar_3d_frame_hills_count_{0};
     std::array<uint8_t, sim::MAX_PLAYERS> radar_3d_frame_alliances_{};
+    std::array<uint8_t, sim::MAX_PLAYERS> radar_3d_frame_alliance_masks_{};
     uint8_t radar_3d_frame_local_player_{0};
     bool radar_3d_frame_fog_{false};
     bool radar_3d_frame_fog_tactical_{false};

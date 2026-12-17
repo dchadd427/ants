@@ -100,6 +100,7 @@ void Application::render_frame() {
         } else if (use_ui_3d() && scorecard_vignette_.active()) {
             sim::SimulationEngine& view = view_sim();
             const auto& world = shown_world();
+            renderer_->set_hud_team(local_player_id_);
             renderer_->render_world(world, view.grid(), -1, {}, false, false, -1, -1, -1, tick_accumulator_);
             renderer_->fill_rect(0, 0, picture_.w, picture_.h,
                                  ants::assets::ColorRGBA{5, 8, 12, scorecard_vignette_.vignette_alpha()});
@@ -136,6 +137,7 @@ void Application::render_frame() {
 #if defined(__EMSCRIPTEN__)
         renderer_->set_web_gpu_timing_flags(menu_settings_.show_fps, true);
 #endif
+        renderer_->set_hud_team(local_player_id_);
         renderer_->render_world(world, view.grid(), static_cast<int32_t>(hud_.get_selected_ant_id()),
                                 hud_.get_selected_ant_ids(), false, show_tile_grid_,
                                 mouse_screen_x_, mouse_screen_y_,

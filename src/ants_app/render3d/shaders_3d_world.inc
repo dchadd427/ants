@@ -1232,16 +1232,13 @@ void main() {
     mediump float specBoost = mix(0.145, 0.022, clamp((rough - 0.26) * 1.55, 0.0, 1.0));
     mediump vec3 N = vec3(0.0, 1.0, 0.0);
 
-    float scorchFlag = 0.0;
-    if (u_glowCount > 0) {
-        vec2 cell = floor(p);
+    vec2 cell = floor(p);
+    float scorchFlag = texture(u_mapTex, (cell + 0.5) / u_mapSize).g;
+    if (scorchFlag > 0.5) {
         vec2 localUv = fract(p);
-        scorchFlag = texture(u_mapTex, (cell + 0.5) / u_mapSize).g;
-        if (scorchFlag > 0.5) {
-            float scorch = smoothstep(0.62, 0.18, length(localUv - vec2(0.5)));
-            albedo = mix(albedo, vec3(0.025, 0.018, 0.014), scorch * 0.82);
-            rough = mix(rough, 0.92, scorch);
-        }
+        float scorch = smoothstep(0.62, 0.18, length(localUv - vec2(0.5)));
+        albedo = mix(albedo, vec3(0.025, 0.018, 0.014), scorch * 0.82);
+        rough = mix(rough, 0.92, scorch);
     }
 
     mediump float stormPuddle = 0.0;

@@ -241,6 +241,8 @@ private:
     bool last_sync_fog_tactical_{false};
     bool last_sync_level_set_{false};
     uint8_t last_sync_hud_team_{255u};
+    std::array<uint8_t, ants::sim::MAX_PLAYERS> last_sync_alliances_{};
+    std::array<uint8_t, ants::sim::MAX_PLAYERS> last_sync_alliance_masks_{};
     uintptr_t last_sync_grid_data_{0u};
     uintptr_t last_sync_tile_anim_data_{0u};
     size_t last_sync_tile_anim_size_{0u};

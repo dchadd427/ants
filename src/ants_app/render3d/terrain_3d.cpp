@@ -19,11 +19,14 @@ inline constexpr uint8_t kAtlasSand = 56u;
 inline constexpr uint8_t kAtlasSlate = 140u;
 
 inline uint32_t pack_terrain_cell_sig(const ants::sim::TileCell& cell) noexcept {
+    const uint32_t fire_tag = cell.has_fire()
+        ? 1u + (cell.interactive_owner < 4u ? static_cast<uint32_t>(cell.interactive_owner) : 4u)
+        : 0u;
     return static_cast<uint32_t>(cell.terrain_id) |
            (static_cast<uint32_t>(cell.terrain_type) << 16u) |
            (cell.is_mud ? (1u << 24u) : 0u) |
            ((static_cast<uint32_t>(cell.surface_type) & 0x0Fu) << 25u) |
-           (cell.has_fire() ? (1u << 29u) : 0u);
+           (fire_tag << 29u);
 }
 
 gl::GLuint create_rgba_tex_linear(const uint8_t* rgba, int32_t w, int32_t h) {
@@ -888,7 +891,11 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
         : (use_tactical_fog ? world.fog_visibility.size() : world.fog_revealed.size());
 
     const bool resized = (cols != cols_ || rows != rows_);
-    if (!resized && map_uploaded_ && fog_uploaded_ &&
+    const bool same_alliances = last_sync_alliances_ == world.player_alliances &&
+                                last_sync_alliance_masks_ == world.player_alliance_masks;
+    // Fog bytes and fire owners can change in place even at a frozen match clock.
+    // With fog enabled, always reach the raw byte comparison and cell signature scan.
+    if (!world.fog_of_war_enabled && same_alliances && !resized && map_uploaded_ && fog_uploaded_ &&
         world.match_time_remaining_ms > 0u &&
         world.match_time_remaining_ms == last_sync_match_ms_ &&
         world.fog_of_war_enabled == last_sync_fog_ &&
@@ -1019,7 +1026,7 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
     // 2. Fast flat dirty scan of terrain + fire signatures: skip full map_rgba_ rebuild when unchanged.
     const auto& cells_vec = grid.cells();
     bool skip_map_rebuild = false;
-    if (!resized && map_uploaded_ &&
+    if (!resized && same_alliances && map_uploaded_ &&
         cached_cell_sig_.size() == total_cells &&
         cells_vec.size() == total_cells &&
         level_set == last_sync_level_set_ &&
@@ -1212,6 +1219,8 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
     last_sync_fog_tactical_ = use_tactical_fog;
     last_sync_level_set_ = level_set;
     last_sync_hud_team_ = hud_team_id;
+    last_sync_alliances_ = world.player_alliances;
+    last_sync_alliance_masks_ = world.player_alliance_masks;
     last_sync_grid_data_ = grid_data;
     last_sync_tile_anim_data_ = tile_anim_data;
     last_sync_tile_anim_size_ = tile_anim_size;

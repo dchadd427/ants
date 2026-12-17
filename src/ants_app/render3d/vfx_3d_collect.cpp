@@ -1498,7 +1498,8 @@ void collect_vfx_frame(const SceneList& scene,
                        const std::vector<SparkEmitter3D>* pre_sparks,
                        VfxFrameData& out,
                        bool include_pollen,
-                       int32_t quality) {
+                       int32_t quality,
+                       uint8_t viewer_team_id) {
     out.clear();
     constexpr float kMargin = 3.5f;
     auto in_view = [&](float wx, float wz) noexcept {
@@ -1506,59 +1507,66 @@ void collect_vfx_frame(const SceneList& scene,
                wz >= min_tz - kMargin && wz <= max_tz + kMargin;
     };
 
-    // 1. Fire wall emitters + Bomb fuse spark emitters
+    // Apply the same footprint policy to model emitters and SceneList fallbacks.
+    const auto allied_owner = [&](uint8_t owner) {
+        return owner < ants::sim::MAX_PLAYERS && world_fog_guard != nullptr &&
+               world_fog_guard->are_allies(viewer_team_id, owner);
+    };
+    const auto emitters_allowed = [&](int32_t tx, int32_t tz, bool allow_shroud, bool& shrouded) {
+        shrouded = world_fog_guard != nullptr && world_fog_guard->fog_of_war_enabled &&
+                   !world_fog_guard->is_tile_visible(tx, tz);
+        return !shrouded || (allow_shroud && world_fog_guard->is_tile_revealed(tx, tz));
+    };
+    const auto add_fire = [&](const FireEmitter3D& fe, int32_t tx, int32_t tz) {
+        bool shrouded = false;
+        if (!in_view(fe.cx, fe.cz) || !emitters_allowed(tx, tz, fe.allows_shroud(), shrouded)) return;
+        out.fire_emitters.push_back(fe);
+        ++out.counts.fire_walls;
+        out.glows.push_back(VfxGlowCandidate{
+            TerrainGlow{fe.cx, fe.cz, shrouded ? 1.85f : 2.25f, shrouded ? 0.48f : 0.82f, 1.95f, 0.70f, 0.16f},
+            40.0f
+        });
+    };
     if (pre_fire != nullptr) {
         for (const FireEmitter3D& fe : *pre_fire) {
-            if (!in_view(fe.cx, fe.cz) || !tile_visible(world_fog_guard, fe.cx, fe.cz)) continue;
-            out.fire_emitters.push_back(fe);
-            ++out.counts.fire_walls;
-            out.glows.push_back(VfxGlowCandidate{
-                TerrainGlow{fe.cx, fe.cz, 2.25f, 0.82f, 1.95f, 0.70f, 0.16f},
-                40.0f
-            });
+            add_fire(fe, static_cast<int32_t>(std::floor(fe.cx)), static_cast<int32_t>(std::floor(fe.cz)));
         }
     } else {
         for (const SceneStructure& s : scene.structures) {
             if (s.kind != SceneStructureKind::FireWall) continue;
             const float wx = static_cast<float>(s.anchor_col) + 0.48f;
             const float wz = static_cast<float>(s.anchor_row) + 0.62f;
-            if (!in_view(wx, wz) || !tile_visible(world_fog_guard, wx, wz)) continue;
             const float phase = std::fmod(static_cast<float>(s.anchor_col * 5 + s.anchor_row * 11) * 0.31f, 2.0f);
-            out.fire_emitters.push_back(FireEmitter3D{wx, 0.04f, wz, 0.88f, 0.24f, 0.88f, 0.19f, time_sec + phase});
-            ++out.counts.fire_walls;
-            out.glows.push_back(VfxGlowCandidate{
-                TerrainGlow{wx, wz, 2.25f, 0.82f, 1.95f, 0.70f, 0.16f},
-                40.0f
-            });
+            const float scale = allied_owner(s.team_or_kind) ? -0.88f : 0.88f;
+            add_fire(FireEmitter3D{wx, 0.04f, wz, scale, 0.24f, 0.88f, 0.19f, time_sec + phase},
+                     s.anchor_col, s.anchor_row);
         }
     }
 
+    const auto add_spark = [&](const SparkEmitter3D& se, int32_t tx, int32_t tz) {
+        bool shrouded = false;
+        if (!in_view(se.x, se.z) || !emitters_allowed(tx, tz, se.allow_shroud >= 0.5f, shrouded)) return;
+        out.spark_emitters.push_back(se);
+        ++out.counts.bomb_sparks;
+        const float flk = 0.78f + 0.22f * std::sin(time_sec * 27.0f + se.seed * 61.0f);
+        out.glows.push_back(VfxGlowCandidate{
+            TerrainGlow{se.x, se.z, 1.05f, (shrouded ? 0.30f : 0.48f) * flk, 1.75f, 0.82f, 0.20f},
+            18.0f
+        });
+    };
     if (pre_sparks != nullptr) {
         for (const SparkEmitter3D& se : *pre_sparks) {
-            if (!in_view(se.x, se.z) || !tile_visible(world_fog_guard, se.x, se.z)) continue;
-            out.spark_emitters.push_back(se);
-            ++out.counts.bomb_sparks;
-            // Subtle warm crackling fuse glint cast onto ground around each armed bomb
-            const float flk = 0.78f + 0.22f * std::sin(time_sec * 27.0f + se.seed * 61.0f);
-            out.glows.push_back(VfxGlowCandidate{
-                TerrainGlow{se.x, se.z, 1.05f, 0.48f * flk, 1.75f, 0.82f, 0.20f},
-                18.0f
-            });
+            add_spark(se, static_cast<int32_t>(std::floor(se.x)), static_cast<int32_t>(std::floor(se.z)));
         }
     } else {
         for (const SceneStructure& s : scene.structures) {
             if (s.kind != SceneStructureKind::Bomb) continue;
             const float wx = static_cast<float>(s.anchor_col) + 0.54f;
             const float wz = static_cast<float>(s.anchor_row) + 0.72f;
-            if (!in_view(wx, wz) || !tile_visible(world_fog_guard, wx, wz)) continue;
             const float seed = hash01(static_cast<uint32_t>(s.anchor_col * 31 + s.anchor_row * 73));
-            out.spark_emitters.push_back(SparkEmitter3D{wx, 0.58f, wz, 0.095f, time_sec, seed, 1.45f, 0.0f});
-            ++out.counts.bomb_sparks;
-            const float flk = 0.78f + 0.22f * std::sin(time_sec * 27.0f + seed * 61.0f);
-            out.glows.push_back(VfxGlowCandidate{
-                TerrainGlow{wx, wz, 1.05f, 0.48f * flk, 1.75f, 0.82f, 0.20f},
-                18.0f
-            });
+            const float allow_shroud = allied_owner(s.team_or_kind) ? 1.0f : 0.0f;
+            add_spark(SparkEmitter3D{wx, 0.58f, wz, 0.095f, time_sec, seed, 1.45f, allow_shroud},
+                      s.anchor_col, s.anchor_row);
         }
     }
 

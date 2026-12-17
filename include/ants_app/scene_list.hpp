@@ -160,7 +160,7 @@ struct SceneStructure {
     uint16_t tile_id{0x7FFEu};
     int32_t anchor_col{0};
     int32_t anchor_row{0};
-    uint8_t team_or_kind{0};     // team 0..3 for Anthill/Bomb; powerup_type 1..5 for PowerUp; 0 otherwise
+    uint8_t team_or_kind{0};     // Anthill team or Bomb/FireWall owner (255 for neutral); powerup_type 1..5 for PowerUp; 0 otherwise
     bool from_body_cell{false};  // True when emitted by explored body cell of unexplored anchor under fog
 };
 
