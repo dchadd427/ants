@@ -1066,7 +1066,14 @@ struct Win32DwmApi {
 
     Win32DwmApi() noexcept {
         HMODULE module = GetModuleHandleW(L"dwmapi.dll");
-        if (!module) module = LoadLibraryW(L"dwmapi.dll");
+        if (!module) {
+#ifndef LOAD_LIBRARY_SEARCH_SYSTEM32
+            constexpr DWORD kLoadLibrarySearchSystem32 = 0x00000800u;
+#else
+            constexpr DWORD kLoadLibrarySearchSystem32 = LOAD_LIBRARY_SEARCH_SYSTEM32;
+#endif
+            module = LoadLibraryExW(L"dwmapi.dll", nullptr, kLoadLibrarySearchSystem32);
+        }
         if (!module) return;
         extend = resolve_dwm_proc<decltype(extend)>(module, "DwmExtendFrameIntoClientArea");
         set_attribute = resolve_dwm_proc<decltype(set_attribute)>(module, "DwmSetWindowAttribute");
