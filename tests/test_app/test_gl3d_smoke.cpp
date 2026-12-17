@@ -424,6 +424,79 @@ int main(int argc, char* argv[]) {
         }
     } TEST_END();
 
+    const std::string models_dir = ants::app::render3d::discover_models_3d_dir({}, {});
+    if (!models_dir.empty()) {
+        TEST_CASE("Issue #217: packed obstacle bounds stay inside official solid tiles") {
+            using namespace ants::app::render3d;
+            ModelPackBundle pack;
+            ASSERT_TRUE(pack.load_from_dir(models_dir, false, nullptr));
+            std::set<uint16_t> checked;
+            size_t placements = 0u;
+            for (const char* map : {"TINY", "SMALL", "MEDIUM", "GAUNTLET", "TREASURE", "ISLANDS"}) {
+                ants::assets::LevelData lvl;
+                ASSERT_TRUE(lvl.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/" + map + ".LVL"));
+                ants::sim::SimulationEngine engine;
+                engine.init(lvl, 42u);
+                const auto& world = engine.get_world_state();
+                for (uint32_t r = 0; r < lvl.height; ++r) {
+                    for (uint32_t c = 0; c < lvl.width; ++c) {
+                        const auto& tile = lvl.get_cell_layer2(c, r);
+                        if ((tile.flags & 1u) == 0u || tile.tile_index >= lvl.tile_dictionary.size()) continue;
+                        const auto* m = pack.find_item_by_name(lvl.tile_dictionary[tile.tile_index]);
+                        if (!m || m->is_plant || m->is_bridge || tile.tile_index < 236u ||
+                            (tile.tile_index >= 245u && tile.tile_index <= 248u)) continue;
+                        const uint8_t* data = nullptr;
+                        size_t bytes = 0u;
+                        ASSERT_TRUE(pack.items_pack().read_entry(m->id + ".glb", data, bytes));
+                        BakedGltfCpu cpu;
+                        ASSERT_TRUE(bake_glb_cpu(data, bytes, false, cpu));
+                        ants::app::SceneStructure obj{};
+                        obj.tile_id = tile.tile_index;
+                        obj.anchor_col = static_cast<int32_t>(c);
+                        obj.anchor_row = static_cast<int32_t>(r);
+                        float x = static_cast<float>(c) + m->ox;
+                        float z = static_cast<float>(r) + m->oz;
+                        float scale = m->scale;
+                        fit_obstacle(world, obj, cpu.bbox_min, cpu.size, x, z, scale);
+                        const bool solid = std::any_of(world.cells.begin(), world.cells.end(), [&](const auto& cell) {
+                            return cell.static_solid && cell.interactive_id == obj.tile_id &&
+                                   cell.anchor_x == obj.anchor_col && cell.anchor_y == obj.anchor_row;
+                        });
+                        if (!solid && (lvl.get_cell_layer1(c, r).flags & 1u) == 0u) {
+                            ASSERT_EQ(scale, m->scale);
+                            ASSERT_EQ(x, static_cast<float>(c) + m->ox);
+                            ASSERT_EQ(z, static_cast<float>(r) + m->oz);
+                            continue;
+                        }
+                        ++placements;
+                        checked.insert(tile.tile_index);
+                        const float west = x + scale * cpu.bbox_min[0];
+                        const float east = x + scale * cpu.bbox_max[0];
+                        const float north = z + scale * cpu.bbox_min[2];
+                        const float south = z + scale * cpu.bbox_max[2];
+                        ASSERT_TRUE(scale > 0.0f && scale <= m->scale);
+                        if (tile.tile_index == 377u) {
+                            ASSERT_TRUE(c == 32u && r == 5u && (lvl.get_cell_layer1(c, r).flags & 1u) == 0u);
+                            ASSERT_TRUE(west > 31.0f && east < 35.0f && east - west > 3.8f);
+                            ASSERT_TRUE(north > 3.0f && south < 5.0f);
+                        }
+                        for (int j = static_cast<int>(std::floor(north - 0.03f)); static_cast<float>(j) < south + 0.03f; ++j) {
+                            for (int i = static_cast<int>(std::floor(west - 0.03f)); static_cast<float>(i) < east + 0.03f; ++i) {
+                                ASSERT_TRUE(engine.grid().in_bounds(i, j));
+                                const auto col = static_cast<uint32_t>(i);
+                                const auto row = static_cast<uint32_t>(j);
+                                ASSERT_TRUE((lvl.get_cell_layer1(col, row).flags & 1u) != 0u);
+                                ASSERT_EQ(lvl.get_cell_layer2(col, row).tile_index, tile.tile_index);
+                            }
+                        }
+                    }
+                }
+            }
+            ASSERT_EQ(placements, 181u);
+            for (unsigned id : {238u, 239u, 316u, 317u, 318u, 319u, 377u, 389u}) ASSERT_TRUE(checked.count(static_cast<uint16_t>(id)) == 1u);
+        } TEST_END();
+    }
+
     if (!require_gl && is_dummy_driver_env()) {
         std::cout << "  [SKIP] real OpenGL 3D render smoke test skipped under SDL_VIDEODRIVER=dummy\n";
         std::cout << "test_gl3d_smoke: " << g_test_count << " tests, " << g_assert_count
@@ -431,7 +504,6 @@ int main(int argc, char* argv[]) {
         return g_test_failures == 0 ? 0 : 1;
     }
 
-    const std::string models_dir = ants::app::render3d::discover_models_3d_dir({}, {});
     if (models_dir.empty()) {
         if (require_gl) {
             std::cerr << "FAIL: --require-gl set but assets/models_3d/ was not found\n";
@@ -1680,6 +1752,35 @@ int main(int argc, char* argv[]) {
                         found_strip = true;
                     }
                 }
+            }
+
+            if (!dump_dir.empty()) {
+                auto border = snap;
+                border.fog_of_war_enabled = false;
+                border.ants.clear();
+                // The north-east and south-west approaches have neighboring obstacles.
+                for (const auto& pos : std::array<std::array<int, 2>, 8>{{
+                         {31, 2}, {33, 2}, {30, 3}, {34, 2}, {35, 4}, {31, 5}, {32, 5}, {34, 5}}}) {
+                    ASSERT_FALSE(g_tr.get_cell(static_cast<uint32_t>(pos[0]), static_cast<uint32_t>(pos[1])).static_solid);
+                    ants::sim::AntSnapshot ant{};
+                    ant.id = static_cast<uint32_t>(border.ants.size());
+                    ant.type = ants::sim::AntType::Worker;
+                    ant.state = ants::sim::UnitState::Idle;
+                    ant.facing = pos[0] == 35 ? 4u : 2u;
+                    ant.tile_x = pos[0];
+                    ant.tile_y = pos[1];
+                    ant.px = ant.tile_x * 32 + 16;
+                    ant.py = ant.tile_y * 32 + 16;
+                    ant.hp = ant.max_hp = 10u;
+                    ant.loco_clip = 0x7FFEu;
+                    border.ants.push_back(ant);
+                }
+                renderer.camera().set_zoom(3.0f, 480, 270, level.width, level.height);
+                renderer.camera().center_on(33 * 32, 4 * 32 - 10, level.width, level.height);
+                renderer.begin_frame();
+                renderer.render_world(border, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                renderer.request_screenshot(dump_dir + "/steakwhiz_verify.png");
+                renderer.end_frame();
             }
 
             auto make_dying_snap = [&](float norm_u) {

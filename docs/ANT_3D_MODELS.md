@@ -34,6 +34,17 @@ All 88 animation clips match the original 1998 sprite durations from pixel-free 
 
 Each `ANTS3DPK` v1 file begins with a 16-byte little-endian header (`magic="ANTS3DPK"`, `version=1`, `entry_count`), followed by lexicographically sorted table-of-contents entries (`name_len`, 8-byte aligned `offset`, `size`, raw 32-byte `sha256`, UTF-8 `name`) and 8-byte aligned GLB/PNG/JSON payloads. The C++ engine (`model_pack.cpp`) reads these archives directly with zero zip dependency and verifies payload digests.
 
+## Solid prop placement (issue #217)
+
+The pack builder fits the original sprite in screen space using X and `Z - kLift * Y`. Its `ox`, `oz` and uniform scale preserve the projection for the atlas. They cannot identify the blocked ground beneath a model.
+On TREASURE, Steak Whiz (377) has a passable drawing anchor at (32, 5). Its solid body occupies columns 31-34 on row 3 and 30-34 on row 4. The desktop GLB originally spanned X 30.228-34.584 and Z 4.189-6.033.
+
+For static props and food, the renderer intersects the current Layer 2 ownership with the solid bit in the world snapshot. It fits the full rest-pose XZ bounds inside an owned rectangle with a 0.04-tile inset, preserving proportions and never enlarging the pack scale.
+This places Steak Whiz inside columns 31-34 on rows 3-4. Foliage, ground decals and objects with no solid body keep their existing placement. The pack format, atlas and simulation are unchanged.
+
+The six-map desktop audit counted 89 of 181 solid prop placements whose original bounding boxes touched passable tile interiors. A bounding box can include empty space, so this measures potential overlap.
+With packs installed, `test_gl3d_smoke` checks the fitted GLB bounds against the original map cells even with the dummy video driver. Use `--require-gl --dump-screenshots DIR` for the hidden-window capture `steakwhiz_verify.png` with workers on adjacent passable cells.
+
 ## Building locally
 
 Requirements: Python 3 with `numpy` and `Pillow`.
