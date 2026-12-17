@@ -551,6 +551,10 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
     for (uint32_t ni = 0; ni < node_count; ++ni) {
         const cgltf_node& cn = data->nodes[ni];
         if (cn.mesh == nullptr) continue;
+        // Standalone StartFire previews use model-local FX. In gameplay only the
+        // collector knows the target tile and whether it is visible through fog.
+        const std::string_view node_name = cn.name != nullptr ? cn.name : "";
+        if (node_name == "fire_sunbeam" || node_name == "fire_spark") continue;
         for (size_t pi = 0; pi < cn.mesh->primitives_count; ++pi) {
             const cgltf_primitive& prm = cn.mesh->primitives[pi];
             if (prm.type != cgltf_primitive_type_triangles) continue;
