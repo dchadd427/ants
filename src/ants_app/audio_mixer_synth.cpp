@@ -1,4 +1,5 @@
 #include "ants_app/audio_mixer.hpp"
+#include "ants_app/attack_alerts.hpp"
 #include "ants_app/tactical_ping.hpp"
 
 #include <algorithm>
@@ -173,6 +174,17 @@ void AudioMixer::init_synth_tutorial_clips() {
         add_tone(buf, 0.340, 0.460, 2093.00, 2093.00, 0.001, 0.045, 0.140, 0.07, 0.00, 0.00);
         synth_tutorial_clips_[2] = build_synth_clip(kTutorialSoundGraduated, "tutorial_graduated", buf, kSynthRate);
     }
+}
+
+void AudioMixer::init_synth_attack_alert_clips() {
+    // Brief (~0.24 s), warm, non-fatiguing tactical radar alert cue: subtle two-pulse muted sonar tap
+    // (F#5 -> D5) with a soft low anchor so combat warnings read immediately without ear fatigue.
+    std::vector<float> buf(static_cast<size_t>(0.24 * static_cast<double>(kSynthRate)), 0.0f);
+    add_tone(buf, 0.000, 0.095, 739.99, 710.00, 0.030, 0.004, 0.034, 0.60, 0.16, 0.04);
+    add_tone(buf, 0.000, 0.070, 293.66, 277.18, 0.025, 0.004, 0.024, 0.24, 0.06, 0.00);
+    add_tone(buf, 0.082, 0.155, 587.33, 554.37, 0.035, 0.004, 0.052, 0.72, 0.18, 0.04);
+    add_tone(buf, 0.082, 0.110, 220.00, 207.65, 0.030, 0.004, 0.036, 0.26, 0.06, 0.00);
+    synth_attack_alert_clips_[0] = build_synth_clip(kAttackAlertSoundId, "attack_alert", buf, kSynthRate);
 }
 
 }  // namespace ants::app

@@ -181,6 +181,7 @@
     quit_dialog: 'Ctrl+Q',
     vote_wait: 'F2',
     vote_continue: 'F3',
+    jump_alert: 'Space',
   });
 
   function cloneDefaultHotkeys() {

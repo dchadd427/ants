@@ -4351,6 +4351,7 @@ function createDevHub(hubOpts) {
       const HOTKEY_KEYS = new Set([
         'select_all', 'home_hill', 'next_ant', 'prev_ant', 'stop', 'health_marks',
         'quick_ping', 'open_settings', 'quit_dialog', 'vote_wait', 'vote_continue',
+        'jump_alert',
       ]);
       const replace = parsed.replace === true;
       if (parsed.replace !== undefined && typeof parsed.replace !== 'boolean') {

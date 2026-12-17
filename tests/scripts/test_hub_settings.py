@@ -33,7 +33,7 @@ class SettingsValidationTests(unittest.TestCase):
             "uiAudioVolume": 85,
             "master": 100,
             "scrollSpeed": 60,
-            "hotkeys": {"select_all": "Ctrl+A", "unknown_act": "X"},
+            "hotkeys": {"select_all": "Ctrl+A", "jump_alert": "Space", "unknown_act": "X"},
             "gameBinaryPath": "C:/evil.exe",
             "unknownField": 123,
         })
@@ -46,7 +46,7 @@ class SettingsValidationTests(unittest.TestCase):
             "uiAudioVolume": 85,
             "master": 100,
             "scrollSpeed": 60,
-            "hotkeys": {"select_all": "Ctrl+A"},
+            "hotkeys": {"select_all": "Ctrl+A", "jump_alert": "Space"},
         })
 
     def test_validate_patch_rejects_bad_types_and_ranges(self):
