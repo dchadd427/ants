@@ -316,6 +316,13 @@ void test_table() {
                   zm->min == 0 && zm->max == 1 && zm->def == 1 && std::string(zm->words) == "Off|On" &&
                   (zm->show & gm::kShowWatch) && (zm->show & gm::kShowWeb) && (zm->show & gm::kShowDesktop) && (zm->show & gm::kShowNew),
               "the Map zoom row: an Off/On switch in Interface, On by default, in both skins and in a recording");
+        const gm::Row* dz = gm::find_row(gm::kGamepadDeadzone);
+        const gm::Row* sn = gm::find_row(gm::kGamepadSensitivity);
+        const gm::Row* gl = gm::find_row(gm::kGamepadGlyphs);
+        check(dz != nullptr && dz->section == gm::Section::Controls &&
+                  sn != nullptr && sn->section == gm::Section::Controls &&
+                  gl != nullptr && gl->section == gm::Section::Controls,
+              "Controller deadzone, sensitivity, and prompts belong to Section::Controls (not Interface)");
     }
     check((gm::find_row(gm::kMaster)->show & gm::kShowLive) && !(gm::find_row(gm::kMusic)->show & gm::kShowLive), "Master volume acts while it is dragged, the original's sliders at the release");
 

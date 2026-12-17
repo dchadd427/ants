@@ -2260,6 +2260,7 @@ button.ping-bars:focus-visible {
   display: flex; flex-direction: column; gap: 4px; background: var(--glass); flex-shrink: 0;
 }
 .s-nav-item {
+  touch-action: manipulation;
   position: relative; padding: 10px 12px; border-radius: 9px; font-size: 12px; font-weight: 700;
   color: var(--text-dim); display: flex; align-items: center; gap: 10px; text-align: left;
   border: 1px solid transparent; transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
@@ -2284,7 +2285,8 @@ button.ping-bars:focus-visible {
   padding: 16px 18px; display: flex; flex-direction: column; gap: 12px;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
 }
-.s-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.s-card-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.s-card-head > div:first-child { min-width: 0; flex: 1 1 200px; }
 .s-card-title { font-size: 11px; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase; color: var(--gold); }
 .s-card-desc { font-size: 11px; color: var(--text-muted); margin-top: 3px; line-height: 1.4; }
 .s-divider { height: 1px; background: var(--border); margin: 2px 0; }
@@ -5246,10 +5248,11 @@ dialog.map-picker-dialog[open] {
   color: var(--text-dim);
   background: var(--glass-card);
   border: 1px solid var(--border);
-  white-space: nowrap;
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex-shrink: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+  max-width: 100%;
 }
 .gp-status-badge.is-connected {
   color: #7cd8a3;
@@ -5315,13 +5318,7 @@ body.is-gamepad-active :focus-visible {
   .seg-2.seg-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .s-card-head {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .gp-status-badge {
-    max-width: 100%;
-  }
+  .s-card-head { gap: 8px; }
   .chat-input-bar {
     padding-left: max(10px, env(safe-area-inset-left, 0px));
     padding-right: max(10px, env(safe-area-inset-right, 0px));
