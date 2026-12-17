@@ -60,46 +60,67 @@ uniform sampler2D u_bloom;
 uniform vec3 u_projection; // ortho depth span (zero for perspective), near, far
 uniform vec2 u_pixel;
 uniform float u_radius;
+uniform vec3 u_sunScreen;  // dU, dV, dDist per 1.0 world tile toward sun
 uniform float u_time;
 float distanceAt(vec2 uv) {
     float d = texture(u_depth,uv).r;
     if (u_projection.x > 0.0) return d*u_projection.x;
     return u_projection.y*u_projection.z/mix(u_projection.z,u_projection.y,d);
 }
-float contactAOAt(vec2 uv) {
+// Phase 5: Dual-Scale Horizon GTAO (tight micro-contact + medium ground bounce) + 10-step Screen-Space Contact Shadows (SSCS).
+vec3 computeContactOcclusion(vec2 uv) {
     float z = distanceAt(uv);
-    vec2 slope = vec2(dFdx(z),dFdy(z));
-    // Static deterministic 4x4 Bayer phase prevents temporal AO boiling while moving.
+    vec2 slope = clamp(vec2(dFdx(z), dFdy(z)), vec2(-0.045), vec2(0.045));
+    // Static 4x4 Bayer phase prevents temporal shimmer during camera pans.
     ivec2 px = ivec2(mod(floor(uv / max(u_pixel, vec2(1e-6))), 4.0));
     float bayer = float((px.x + px.y * 4) % 16) / 16.0;
-    float angle = 6.2831853 * bayer;
-    float occlusion = 0.0;
-    for (int i = 0; i < 12; ++i) {
-        float r = sqrt((float(i) + 0.5) / 12.0);
-        vec2 offset = vec2(cos(angle), sin(angle)) * r * u_radius;
-        angle += 2.39996323;
-        float dz = z - distanceAt(clamp(uv + offset * u_pixel, vec2(0.001), vec2(0.999)));
-        float rangeCheck = 1.0 - smoothstep(0.20, 0.66, abs(dz));
-        float excess = dz + dot(clamp(slope, vec2(-0.045), vec2(0.045)), offset);
-        occlusion += smoothstep(0.018, 0.105, excess) * rangeCheck * (1.0 - 0.42 * r);
+    float ang = 6.2831853 * bayer;
+    float microOcc = 0.0;
+    float macroOcc = 0.0;
+    float microRad = clamp(u_radius * 0.42, 2.2, 6.8);
+    float macroRad = clamp(u_radius * 1.45, 7.0, 24.0);
+    for (int i = 0; i < 8; ++i) {
+        float fi = (float(i) + 0.5) / 8.0;
+        vec2 dir = vec2(cos(ang), sin(ang));
+        ang += 2.39996323;
+        // 1. Tight micro-crevice tap (2-6 px): pins ant feet, pizza crust, tin base & pebbles into soil with 0-px gap!
+        vec2 offM = dir * (0.35 + 0.65 * sqrt(fi)) * microRad;
+        float dzM = z - distanceAt(clamp(uv + offM * u_pixel, vec2(0.001), vec2(0.999)));
+        float rcM = 1.0 - smoothstep(0.09, 0.28, abs(dzM));
+        float exM = dzM + dot(slope, offM);
+        microOcc += smoothstep(0.005, 0.046, exM) * rcM * (1.0 - 0.25 * fi);
+        // 2. Medium ambient cavity tap (7-24 px): soft bounce darkening under overhangs, anthills & food clusters.
+        vec2 offL = dir * (0.42 + 0.58 * sqrt(fi)) * macroRad;
+        float dzL = z - distanceAt(clamp(uv + offL * u_pixel, vec2(0.001), vec2(0.999)));
+        float rcL = 1.0 - smoothstep(0.24, 0.72, abs(dzL));
+        float exL = dzL + dot(slope, offL);
+        macroOcc += smoothstep(0.018, 0.125, exL) * rcL * (1.0 - 0.38 * fi);
     }
-    return clamp(1.0 - occlusion * 0.145, 0.22, 1.0);
-}
-float smoothedAO() {
-    float z0 = distanceAt(v_uv);
-    float ao0 = contactAOAt(v_uv);
-    vec2 ox = vec2(u_pixel.x * 1.5, 0.0), oy = vec2(0.0, u_pixel.y * 1.5);
-    float sum = ao0 * 2.0;
-    float wsum = 2.0;
-    vec2 offs[4] = vec2[4](ox, -ox, oy, -oy);
-    for (int i = 0; i < 4; ++i) {
-        vec2 suv = clamp(v_uv + offs[i], vec2(0.001), vec2(0.999));
-        float w = 1.0 - smoothstep(0.03, 0.14, abs(distanceAt(suv) - z0));
-        sum += contactAOAt(suv) * w;
-        wsum += w;
+    float gtao = clamp(1.0 - microOcc * 0.098 - macroOcc * 0.072, 0.22, 1.0);
+
+    // 3. 10-step Screen-Space Ray-Marched Sun Contact Shadows (eliminates 2-4 px shadow-map bias light gap!).
+    float sunOccl = 0.0;
+    float sunLen = length(u_sunScreen.xy);
+    if (sunLen > 1e-5) {
+        const float maxT = 0.26;
+        for (int s = 0; s < 10; ++s) {
+            float frac = (float(s) + 0.35 + 0.65 * bayer) / 10.0;
+            float t = frac * maxT;
+            vec2 suv = uv + u_sunScreen.xy * t;
+            if (suv.x <= 0.001 || suv.x >= 0.999 || suv.y <= 0.001 || suv.y >= 0.999) break;
+            float rayZ = z + u_sunScreen.z * t;
+            float surfZ = distanceAt(suv);
+            float delta = rayZ - surfZ;
+            float hit = smoothstep(0.007, 0.025, delta) * (1.0 - smoothstep(0.14, 0.28, delta)) * (1.0 - 0.45 * frac);
+            sunOccl = max(sunOccl, hit);
+        }
     }
-    return sum / wsum;
+    float sscs = 1.0 - sunOccl * 0.54;
+    float occ = clamp(gtao * sscs, 0.16, 1.0);
+    // Warm sunlit earth-bounce shadow tint (never muddy grey-cyan!).
+    return pow(vec3(occ), vec3(0.93, 1.00, 1.07));
 }
+)GLSL" R"GLSL(
 // Troy Sobotka AgX Filmic tone-mapping (returns LINEAR [0,1] for single final sRGB encode -> deep blacks + creamy highlights!).
 vec3 agxDefaultContrastApprox(vec3 x) {
     vec3 x2 = x * x;
@@ -128,8 +149,12 @@ vec3 agxTone(vec3 val) {
     float l = dot(lin, vec3(0.2126, 0.7152, 0.0722));
     return clamp(mix(vec3(l), lin, 1.14), 0.0, 1.0);
 }
-vec3 film(vec2 uv, float shade) {
-    vec3 x = max(texture(u_scene, uv).rgb * shade + texture(u_bloom, uv).rgb * 0.24, vec3(0.0));
+vec3 film(vec2 uv, vec3 shade) {
+    vec3 raw = texture(u_scene, uv).rgb;
+    // Protect bright emissive flames & sparks from contact occlusion darkening.
+    float emProt = smoothstep(1.30, 2.35, max(raw.r, max(raw.g, raw.b)));
+    vec3 effShade = mix(shade, vec3(1.0), emProt);
+    vec3 x = max(raw * effShade + texture(u_bloom, uv).rgb * 0.24, vec3(0.0));
     x *= vec3(1.032, 1.005, 0.964);
     return agxTone(x * 1.48);
 }
@@ -141,7 +166,7 @@ float hash12(vec2 p) {
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 )GLSL" R"GLSL(
 void main() {
-    float shade = mix(1.0, smoothedAO(), 0.72);
+    vec3 shade = computeContactOcclusion(v_uv);
     vec2 dx = vec2(u_pixel.x, 0.0), dy = vec2(0.0, u_pixel.y);
     // FXAA 3.11 quality edge & subpixel anti-aliasing (eliminates moving edge/grass shimmer).
     vec3 c  = film(v_uv, shade);
@@ -542,20 +567,33 @@ bool read_file_bytes(const std::string& path, std::vector<uint8_t>& out) {
     return static_cast<bool>(f.read(reinterpret_cast<char*>(out.data()), sz));
 }
 
-gl::GLuint upload_photo_array_3(const std::array<std::string, 3>& paths, bool srgb) {
-    DecodedImage imgs[3]{};
+gl::GLuint upload_photo_array_4(const std::array<std::string, 4>& paths, bool srgb, bool* has_layer3_out) {
+    DecodedImage imgs[4]{};
     int w = 0, h = 0;
-    for (size_t i = 0; i < 3; ++i) {
+    bool has_layer3 = true;
+    for (size_t i = 0; i < 4; ++i) {
         std::vector<uint8_t> bytes;
-        if (!read_file_bytes(paths[i], bytes)) return 0u;
-        if (!decode_png_rgba(bytes.data(), bytes.size(), imgs[i])) return 0u;
+        if (!read_file_bytes(paths[i], bytes) || !decode_png_rgba(bytes.data(), bytes.size(), imgs[i])) {
+            if (i == 3u) {
+                has_layer3 = false;
+                imgs[3] = imgs[0];
+                break;
+            }
+            return 0u;
+        }
         if (i == 0u) {
             w = imgs[i].width;
             h = imgs[i].height;
         } else if (imgs[i].width != w || imgs[i].height != h) {
+            if (i == 3u) {
+                has_layer3 = false;
+                imgs[3] = imgs[0];
+                break;
+            }
             return 0u;
         }
     }
+    if (has_layer3_out != nullptr) *has_layer3_out = has_layer3;
     if (w <= 0 || h <= 0) return 0u;
     gl::GLuint tex = 0u;
     gl::gen_textures(1, &tex);
@@ -563,8 +601,8 @@ gl::GLuint upload_photo_array_3(const std::array<std::string, 3>& paths, bool sr
     gl::bind_texture(gl::kTexture2DArray, tex);
     gl::pixel_store_i(gl::kUnpackAlignment, 1);
     const gl::GLint internal_fmt = static_cast<gl::GLint>(srgb ? gl::kSrgb8Alpha8 : gl::kRgba8);
-    gl::tex_image_3d(gl::kTexture2DArray, 0, internal_fmt, w, h, 3, 0, gl::kRgba, gl::kUnsignedByte, nullptr);
-    for (int layer = 0; layer < 3; ++layer) {
+    gl::tex_image_3d(gl::kTexture2DArray, 0, internal_fmt, w, h, 4, 0, gl::kRgba, gl::kUnsignedByte, nullptr);
+    for (int layer = 0; layer < 4; ++layer) {
         gl::tex_sub_image_3d(gl::kTexture2DArray, 0, 0, 0, layer, w, h, 1, gl::kRgba, gl::kUnsignedByte,
                              imgs[layer].rgba.data());
     }
@@ -628,12 +666,14 @@ bool Renderer3D::load_hyper_photo_assets(const std::string& dir) {
     if (!gl::loaded() || dir.empty()) return false;
     destroy_hyper_photo_and_debris();
     const std::string sep = (dir.back() == '/' || dir.back() == '\\') ? "" : "/";
-    const std::array<std::string, 3> albs = {dir + sep + "sand_albedo.png", dir + sep + "mud_albedo.png", dir + sep + "grass_albedo.png"};
-    const std::array<std::string, 3> nrms = {dir + sep + "sand_normal.png", dir + sep + "mud_normal.png", dir + sep + "grass_normal.png"};
-    const std::array<std::string, 3> rhs  = {dir + sep + "sand_rh.png",     dir + sep + "mud_rh.png",     dir + sep + "grass_rh.png"};
-    hyper_photo_albedo_ = upload_photo_array_3(albs, true);
-    hyper_photo_normal_ = upload_photo_array_3(nrms, false);
-    hyper_photo_rh_     = upload_photo_array_3(rhs, false);
+    const std::array<std::string, 4> albs = {dir + sep + "sand_albedo.png", dir + sep + "mud_albedo.png", dir + sep + "grass_albedo.png", dir + sep + "chitin_albedo.png"};
+    const std::array<std::string, 4> nrms = {dir + sep + "sand_normal.png", dir + sep + "mud_normal.png", dir + sep + "grass_normal.png", dir + sep + "chitin_normal.png"};
+    const std::array<std::string, 4> rhs  = {dir + sep + "sand_rh.png",     dir + sep + "mud_rh.png",     dir + sep + "grass_rh.png",     dir + sep + "chitin_rh.png"};
+    bool c0 = false, c1 = false, c2 = false;
+    hyper_photo_albedo_ = upload_photo_array_4(albs, true, &c0);
+    hyper_photo_normal_ = upload_photo_array_4(nrms, false, &c1);
+    hyper_photo_rh_     = upload_photo_array_4(rhs, false, &c2);
+    hyper_has_chitin_photo_ = (c0 && c1 && c2);
     hyper_hdri_tex_     = upload_hdri_rgbf(dir + sep + "garden_hdri_512x256.rgbf");
     return hyper_photo_albedo_ != 0u && hyper_photo_normal_ != 0u && hyper_photo_rh_ != 0u && hyper_hdri_tex_ != 0u;
 #endif
@@ -653,6 +693,7 @@ void Renderer3D::destroy_hyper_photo_and_debris() noexcept {
         }
     }
     hyper_hdri_tex_ = hyper_photo_albedo_ = hyper_photo_normal_ = hyper_photo_rh_ = 0u;
+    hyper_has_chitin_photo_ = false;
     for (int i = 0; i < 3; ++i) {
         hyper_debris_vao_[i] = hyper_debris_vbo_[i] = hyper_debris_ibo_[i] = hyper_debris_inst_vbo_[i] = 0u;
         hyper_debris_index_count_[i] = hyper_debris_inst_count_[i] = 0u;
@@ -693,11 +734,13 @@ void Renderer3D::bind_hyper_pbr_extras(bool enabled, float time_sec) {
         pbr_prog_.set_int("u_glowCount", 0);
         pbr_prog_.set_int("u_hasHdri", 0);
         pbr_prog_.set_int("u_hasPhotoTex", 0);
+        pbr_prog_.set_int("u_hasChitinTex", 0);
         return;
     }
     pbr_prog_.set_int("u_hasHdri", hyper_hdri_tex_ != 0u ? 1 : 0);
     const bool has_photo = hyper_photo_albedo_ != 0u && hyper_photo_normal_ != 0u && hyper_photo_rh_ != 0u;
     pbr_prog_.set_int("u_hasPhotoTex", has_photo ? 1 : 0);
+    pbr_prog_.set_int("u_hasChitinTex", (has_photo && hyper_has_chitin_photo_) ? 1 : 0);
     if (hyper_hdri_tex_ != 0u) {
         gl::active_texture(gl::kTexture7);
         gl::bind_texture(gl::kTexture2D, hyper_hdri_tex_);
@@ -1083,7 +1126,31 @@ void Renderer3D::destroy_hyper_hdr_fbo() noexcept {
 }
 
 void Renderer3D::composite_hyper_hdr(int32_t x, int32_t y, const LayoutRect& clip,
-                                     float depth_span, float near_plane, float far_plane, float radius, float time_sec) {
+                                     float depth_span, float near_plane, float far_plane, float radius,
+                                     const float view_proj[16], float cx, float cz, const float key_dir[3],
+                                     float time_sec) {
+    float sun_screen[3]{0.0f, 0.0f, 0.0f};
+    if (view_proj != nullptr && key_dir != nullptr) {
+        auto proj_pt = [&](float wx, float wy, float wz, float& u, float& v, float& dist) {
+            const float px = view_proj[0] * wx + view_proj[4] * wy + view_proj[8] * wz + view_proj[12];
+            const float py = view_proj[1] * wx + view_proj[5] * wy + view_proj[9] * wz + view_proj[13];
+            const float pz = view_proj[2] * wx + view_proj[6] * wy + view_proj[10] * wz + view_proj[14];
+            const float pw = view_proj[3] * wx + view_proj[7] * wy + view_proj[11] * wz + view_proj[15];
+            const float inv_w = (std::fabs(pw) > 1e-6f) ? (1.0f / pw) : 1.0f;
+            const float d = (pz * inv_w) * 0.5f + 0.5f;
+            u = (px * inv_w) * 0.5f + 0.5f;
+            v = (py * inv_w) * 0.5f + 0.5f;
+            dist = (depth_span > 0.0f) ? (d * depth_span) : ((near_plane * far_plane) / (far_plane + (near_plane - far_plane) * d));
+        };
+        const float step = 0.25f;
+        float u0 = 0.0f, v0 = 0.0f, d0 = 0.0f;
+        float u1 = 0.0f, v1 = 0.0f, d1 = 0.0f;
+        proj_pt(cx, 0.0f, cz, u0, v0, d0);
+        proj_pt(cx + key_dir[0] * step, key_dir[1] * step, cz + key_dir[2] * step, u1, v1, d1);
+        sun_screen[0] = (u1 - u0) / step;
+        sun_screen[1] = (v1 - v0) / step;
+        sun_screen[2] = (d1 - d0) / step;
+    }
     gl::disable(gl::kBlend);
     gl::disable(gl::kDepthTest);
     gl::disable(gl::kCullFace);
@@ -1115,6 +1182,7 @@ void Renderer3D::composite_hyper_hdr(int32_t x, int32_t y, const LayoutRect& cli
     hyper_post_prog_.set_vec2("u_pixel", 1.0f / static_cast<float>(hyper_w_), 1.0f / static_cast<float>(hyper_h_));
     hyper_post_prog_.set_vec3("u_projection", depth_span, near_plane, far_plane);
     hyper_post_prog_.set_float("u_radius", radius);
+    hyper_post_prog_.set_vec3("u_sunScreen", sun_screen);
     hyper_post_prog_.set_float("u_time", time_sec);
     gl::bind_texture(gl::kTexture2D, hyper_color_tex_);
     gl::active_texture(gl::kTexture1);

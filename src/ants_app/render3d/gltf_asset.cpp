@@ -105,7 +105,7 @@ uint8_t extract_team_slot(const cgltf_data* data, const cgltf_material* mat, boo
     if (mat == nullptr) return 0u;
     if (mat->name != nullptr) {
         const std::string_view n(mat->name);
-        if (n == "chitin_team" || n == "weather_team_patch") return 1u;
+        if (n == "chitin_team" || n == "chitin_gaster" || n == "weather_team_patch") return 1u;
         if (n == "chitin_dark") return 2u;
         if (n == "item_hyper_soil_berm" || n == "anthill_mound_soil") return 4u;
         // Anthill-only custom colony recoloring slots (checked BEFORE extras.team_slot == 0,
@@ -146,7 +146,7 @@ uint8_t extract_team_slot(const cgltf_data* data, const cgltf_material* mat, boo
                 if (p != std::string_view::npos) {
                     ++p;
                     while (p < ex.size() && (ex[p] == ' ' || ex[p] == '\t')) ++p;
-                    if (p < ex.size() && ex[p] >= '0' && ex[p] <= '2') {
+                    if (p < ex.size() && ex[p] >= '0' && ex[p] <= '4') {
                         return static_cast<uint8_t>(ex[p] - '0');
                     }
                 }
@@ -159,7 +159,8 @@ uint8_t extract_team_slot(const cgltf_data* data, const cgltf_material* mat, boo
 float classify_mat_kind(std::string_view n, float metallic, float roughness, bool has_normal_tex) noexcept {
     if (starts_with(n, "item_egg_") || n == "item_cola_spill" || n == "item_milk_spill" ||
         n == "item_nectar_gold" || starts_with(n, "item_jello") || n == "item_pizza_sauce" ||
-        n == "item_water_puddle") {
+        n == "item_water_puddle" || n == "Marinara" || n == "mat_dewdrop" ||
+        n == "macro_dewdrop" || n == "mat_raindrop" || starts_with(n, "Lime ") || starts_with(n, "Peach ")) {
         return 6.0f;
     }
     if (n == "item_stone_granite" || n == "item_stone_quartz") return 5.0f;
@@ -175,7 +176,10 @@ float classify_mat_kind(std::string_view n, float metallic, float roughness, boo
     }
     if (starts_with(n, "chitin_")) return 2.0f;
     if (starts_with(n, "item_leaf") || starts_with(n, "item_grass") || starts_with(n, "item_petal") ||
-        n == "item_lettuce" || n == "item_stem_green" || n == "item_onion") {
+        n == "item_lettuce" || n == "item_stem_green" || n == "item_onion" ||
+        starts_with(n, "mat_clover_") || starts_with(n, "lily_") || n == "mat_stem_leaf" ||
+        n == "mat_calyx" || starts_with(n, "mat_petal_") || starts_with(n, "mat_pollen_") ||
+        n == "mat_stipule" || n == "meadow_grass") {
         return 3.0f;
     }
     if (starts_with(n, "item_bun") || starts_with(n, "item_chicken") || starts_with(n, "item_corndog") ||
@@ -188,7 +192,10 @@ float classify_mat_kind(std::string_view n, float metallic, float roughness, boo
         starts_with(n, "item_twinkie") || starts_with(n, "item_cracker") || n == "item_cream_white" ||
         n == "item_pb_swirl" || n == "item_steak_paste" || n == "item_fish_green" ||
         n == "item_potted_fill" || n == "item_pizza_dough" || n == "item_chocolate" ||
-        n == "item_pretzel_crust" || starts_with(n, "item_pez_")) {
+        n == "item_pretzel_crust" || starts_with(n, "item_pez_") ||
+        n == "Crust" || n == "Mozzarella" || n == "Salami" || n == "Pork" ||
+        n == "cracker_baked" || n == "spray_cheese_cheddar" || n == "kosher_salt" ||
+        n == "mat_scarlet_cloth" || n == "mat_blue_cloth" || n == "mat_black_cloth" || n == "emerald_canvas") {
         return 4.0f;
     }
     return 0.0f;

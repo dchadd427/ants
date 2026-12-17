@@ -26,6 +26,7 @@ out vec3 v_worldPos;
 out vec3 v_worldNormal;
 #ifndef ANTS_WEBGL
 out vec3 v_eyeNormal;
+out vec3 v_localPos;
 #endif
 out vec3 v_color;
 out vec2 v_uv;
@@ -132,6 +133,7 @@ void main() {
     v_worldNormal = rotN;
 #ifndef ANTS_WEBGL
     v_eyeNormal = a_normal;
+    v_localPos = a_pos;
 #endif
     v_color = a_color.rgb;
     v_uv = a_uv;
@@ -169,12 +171,14 @@ in vec3 v_worldNormal;
 uniform int u_hyperrealism;
 #ifndef ANTS_WEBGL
 in vec3 v_eyeNormal;
+in vec3 v_localPos;
 uniform sampler2D u_hdriTex;
 uniform sampler2DArray u_photoAlbedoArr;
 uniform sampler2DArray u_photoNormalArr;
 uniform sampler2DArray u_photoRhArr;
 uniform int u_hasHdri;
 uniform int u_hasPhotoTex;
+uniform int u_hasChitinTex;
 uniform vec4 u_glows[8];
 uniform vec3 u_glowColors[8];
 uniform int u_glowCount;
@@ -478,13 +482,16 @@ vec3 hyperGardenEnv(vec3 R, float rough) {
         vec3 d = normalize(R);
         float u = atan(d.z, d.x) * 0.15915494 + 0.5;
         float v = acos(clamp(d.y, -1.0, 1.0)) * 0.31830989;
-        float lod = clamp(rough * 6.4, 0.40, 6.4);
+        float lod = clamp(rough * 6.4, 0.45, 6.4);
         vec3 hdri = textureLod(u_hdriTex, vec2(u, v), lod).rgb;
-        // Soft knee so real HDRI sun peaks yield silky reflections without subpixel shimmer.
-        hdri = hdri / (vec3(1.0) + hdri * 0.14);
-        // Warm Lumen-style backyard earth bounce for downward-facing normals.
-        vec3 earthBounce = vec3(0.42, 0.31, 0.21) * (0.85 + 0.25 * vnoise3(d * 3.0));
-        return mix(hdri * 1.12, mix(hdri * 0.55, earthBounce, 0.65), smoothstep(0.05, -0.35, d.y));
+        // Soft highlight knee + gentle warm outdoor sunlit sky balance (kills white studio-box sheen on chrome tins!).
+        hdri = (hdri / (vec3(1.0) + hdri * 0.22)) * vec3(1.02, 0.98, 0.90);
+        // Unified Rose Garden foliage ring + warm sunlit backyard dirt ground-plane IBL for side/downward reflections!
+        float foliageRing = smoothstep(-0.08, 0.06, d.y) * (1.0 - smoothstep(0.14, 0.38, d.y));
+        vec3 gardenRing = mix(vec3(0.14, 0.22, 0.10), vec3(0.36, 0.32, 0.18), vnoise3(d * 4.5));
+        vec3 skyEnv = mix(hdri * 0.96, mix(hdri * 0.65, gardenRing, 0.52), foliageRing * (0.68 - 0.32 * blur));
+        vec3 earthBounce = vec3(0.38, 0.26, 0.16) * (0.82 + 0.28 * vnoise3(d * 3.5));
+        return mix(skyEnv, mix(hdri * 0.32, earthBounce, 0.82), smoothstep(0.14, -0.26, d.y));
     }
     vec3 env = mix(vec3(1.18,0.96,0.68), vec3(0.42,0.74,1.26), smoothstep(-0.04,0.88,R.y));
     if (R.y < 0.0)
@@ -714,6 +721,26 @@ void main() {
                 float cLuma = dot(albedo,vec3(0.2126,0.7152,0.0722));
                 albedo = mix(vec3(cLuma),albedo,1.10)*0.96;
                 rough = clamp(mix(rough, 0.62, 0.72), 0.50, 0.78);
+                if (u_hasChitinTex != 0) {
+                    // Phase 5: Bind-space triplanar real Macro Entomology Chitin Photo (zero swimming while walking!).
+                    vec3 bn = pow(abs(normalize(v_eyeNormal)) + vec3(1e-4), vec3(4.0));
+                    bn /= (bn.x + bn.y + bn.z);
+                    vec3 cp = v_localPos * 3.6;
+                    float chAlb = texture(u_photoAlbedoArr, vec3(cp.yz, 3.0)).r * bn.x
+                                + texture(u_photoAlbedoArr, vec3(cp.xz, 3.0)).r * bn.y
+                                + texture(u_photoAlbedoArr, vec3(cp.xy, 3.0)).r * bn.z;
+                    float chRgh = texture(u_photoRhArr, vec3(cp.yz, 3.0)).r * bn.x
+                                + texture(u_photoRhArr, vec3(cp.xz, 3.0)).r * bn.y
+                                + texture(u_photoRhArr, vec3(cp.xy, 3.0)).r * bn.z;
+                    vec3 nX = texture(u_photoNormalArr, vec3(cp.yz, 3.0)).xyz * 2.0 - 1.0;
+                    vec3 nY = texture(u_photoNormalArr, vec3(cp.xz, 3.0)).xyz * 2.0 - 1.0;
+                    vec3 nZ = texture(u_photoNormalArr, vec3(cp.xy, 3.0)).xyz * 2.0 - 1.0;
+                    vec3 triN = vec3(nY.x * bn.y + nZ.x * bn.z, nX.y * bn.x + nZ.y * bn.z, nX.x * bn.x + nY.y * bn.y);
+                    N = normalize(N + (triN - N * dot(triN, N)) * 0.24);
+                    // Preserve colony hue while adding genuine macro cellular micro-reticulation & micro-scuffs!
+                    albedo *= mix(0.84, 1.15, clamp(chAlb * 2.0, 0.0, 1.0));
+                    rough = clamp(rough + (chRgh - 0.50) * 0.24, 0.44, 0.78);
+                }
                 N_coat = N;
                 coatW = 0.0;
                 coatR = 0.55;
@@ -784,17 +811,41 @@ void main() {
             coatW = 0.0;
         }
         // Natural backyard foliage harmonization (matKind == 3): calm neon cartoon saturation to match real 2K soil & Garden HDRI.
+)GLSL" R"GLSL(
         if (matKind == 3) {
             float fLuma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
             albedo = mix(vec3(fLuma), albedo, 0.78) * vec3(0.94, 0.92, 0.86);
             rough = clamp(max(rough, 0.48), 0.48, 0.88);
         }
-        // Gravity-seated soil contact AO + subtle backyard dust patina on the bottom few mm of grounded props.
-        if (v_teamSlot == 0u && v_worldPos.y < 0.14) {
-            float contactMask = 1.0 - smoothstep(0.0, 0.095, max(v_worldPos.y, 0.0));
-            vec3 soilDust = vec3(0.42, 0.34, 0.24);
-            albedo = mix(albedo, soilDust, contactMask * 0.24) * mix(1.0, 0.72, contactMask);
-            rough = mix(rough, max(rough, 0.86), contactMask * 0.70);
+        // Phase 5: Outdoor Photographic Albedo Calibration (soft saturation roll-off on toy-store neon primaries
+        // + organic macro micro-grain variation so food, tins, tubes & ants belong to the exact same outdoor photograph!).
+        if (v_teamSlot != 4u && matKind < 7 && dot(matEmis.rgb, vec3(1.0)) < 0.20) {
+            float aMax = max(albedo.r, max(albedo.g, albedo.b));
+            float aMin = min(albedo.r, min(albedo.g, albedo.b));
+            float sat = (aMax > 1e-4) ? ((aMax - aMin) / aMax) : 0.0;
+            float aLuma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+            float targetSat = (v_teamSlot == 0u) ? 0.78 : 0.86;
+            float satRoll = mix(1.0, targetSat, smoothstep(0.58, 0.95, sat));
+            albedo = mix(vec3(aLuma), albedo, satRoll);
+            // Soft sunlit photographic upper albedo compression (real matte surfaces rarely exceed ~0.82 reflectance).
+            albedo = albedo / (vec3(1.0) + max(albedo - vec3(0.76), vec3(0.0)) * 0.45);
+            if (v_teamSlot == 0u) {
+                float pat = fbm3(v_worldPos * 14.5 + vec3(3.1, 1.7, 5.9));
+                float fine = vnoise3(v_worldPos * 46.0);
+                albedo *= mix(0.94, 1.04, pat) * mix(0.97, 1.03, fine);
+                rough = clamp(rough + (pat - 0.5) * 0.07 + (fine - 0.5) * 0.04, 0.08, 0.97);
+            }
+        }
+        // Phase 5: Noise-modulated backyard soil-dust patina near Y=0.0..0.10 on grounded food & props (never water/fire/eyes!).
+        if (v_teamSlot == 0u && matKind != 6 && matKind < 7 && dot(matEmis.rgb, vec3(1.0)) < 0.15 && v_worldPos.y < 0.15) {
+            float dNoise = fbm3(v_worldPos * 19.0) * 0.65 + vnoise3(v_worldPos * 54.0) * 0.35;
+            float hDust = smoothstep(0.105, 0.0, max(v_worldPos.y, 0.0) + (dNoise - 0.5) * 0.055);
+            float dustMask = hDust * smoothstep(0.20, 0.82, dNoise);
+            float seamAo = mix(0.66, 1.0, smoothstep(0.0, 0.060, max(v_worldPos.y, 0.0)));
+            vec3 soilDust = vec3(0.44, 0.34, 0.23) * mix(0.86, 1.12, dNoise);
+            albedo = mix(albedo, soilDust, dustMask * 0.36) * seamAo;
+            rough = mix(rough, max(rough, 0.88), dustMask * 0.78);
+            met *= (1.0 - dustMask * 0.48);
         }
         // Kaplanyan-Hill / Toksvig screen-space Specular AA: eliminates moving specular shimmer on high-poly meshes.
 )GLSL" R"GLSL(
@@ -915,6 +966,20 @@ void main() {
     PBR_MP float sunLitTerm = shadowVis * smoothstep(-0.12, 0.36, dot(N, u_keyDir));
     PBR_MP vec3 coolShadowTint = mix(vec3(0.84, 0.91, 1.12), vec3(1.0), sunLitTerm);
     PBR_MP vec3 ambDiff = mix(u_groundColor * 0.88, u_skyColor * 1.08, N.y * 0.5 + 0.5) * coolShadowTint * albedo * (1.0 - met) * 0.25 * u_lightMix.x * aoEff * geoAo;
+)GLSL" R"GLSL(
+#ifndef ANTS_WEBGL
+    if (u_hyperrealism != 0) {
+        // Phase 5: Warm Backyard Dirt Ground-Bounce GI + Real Outdoor Sky Hemisphere (replaces flat cool studio ambient!).
+        float skyW = smoothstep(-0.22, 0.78, N.y);
+        float bounceW = smoothstep(0.32, -0.65, N.y);
+        float sunExposure = mix(0.62, 1.18, shadowVis);
+        vec3 skyHemi = mix(vec3(0.56, 0.68, 0.84), u_skyColor * 0.95, 0.50);
+        vec3 bounceDirt = vec3(0.44, 0.29, 0.16) * sunExposure;
+        vec3 sideWarm = vec3(0.54, 0.44, 0.33) * (0.78 + 0.22 * sunLitTerm);
+        vec3 giIrrad = mix(sideWarm, skyHemi, skyW) + bounceDirt * (bounceW * 0.85 + (1.0 - skyW) * 0.22);
+        ambDiff = giIrrad * albedo * (1.0 - met) * 0.26 * u_lightMix.x * aoEff * geoAo;
+    }
+#endif
     PBR_MP float envAtten = (1.0 - rough) * (1.0 - rough);
     PBR_MP vec3 F_env = F0 + (max(vec3(1.0 - rough), F0) - F0) * omV5;
     PBR_MP float metalEnvBoost = mix(1.0, 1.38, metalPol);
@@ -979,6 +1044,24 @@ void main() {
                  : (isRainPoncho ? 0.08
                  : (matKind == 6 ? 0.34 : (matKind == 1 ? 0.28 : (matKind == 2 ? (u_hyperrealism != 0 ? 0.08 : 0.34) : (matKind == 3 ? 0.24 : (matKind == 5 ? 0.14 : mix(0.18, 0.32, metalPol))))))));
     PBR_MP vec3 rimGlow = rimTint * fresnelRim * rimMask * rimStr * (1.0 - 0.50 * rough) * u_rimBoost * aoEff * geoAo;
+#ifndef ANTS_WEBGL
+    if (u_hyperrealism != 0) {
+        // Kill fake studio cutout rim-light halo on food, props, foliage & ants; rely on real HDRI Fresnel + physical SSS!
+        rimGlow *= 0.22;
+        if (matKind == 4 && !isWinterFurJacket) {
+            // Warm golden-amber wrap + edge subsurface scattering on organic food (pizza, cheese, crust, potted meat, cracker).
+            float foodWrap = clamp((rawKeyN + 0.50) / 1.50, 0.0, 1.0);
+            float foodBack = pow(clamp(dot(V, -normalize(u_keyDir + N * 0.48)), 0.0, 1.0), 2.4);
+            vec3 foodSss = albedo * vec3(1.32, 0.96, 0.58) + vec3(0.025, 0.010, 0.002);
+            sssBounce += foodSss * u_keyColor * (foodWrap * (1.0 - keyDot * 0.78) * 0.16 + foodBack * 0.22) * aoEff * geoAo;
+        } else if (matKind == 3) {
+            // Living sunlit translucent petal & clover leaf subsurface glow.
+            float petalBack = pow(clamp(dot(V, -normalize(u_keyDir + N * 0.55)), 0.0, 1.0), 2.2);
+            vec3 botGlow = albedo * vec3(1.28, 1.24, 0.68) + vec3(0.015, 0.022, 0.004);
+            sssBounce += botGlow * u_keyColor * (petalBack * 0.32 + clamp((rawKeyN + 0.45) / 1.45, 0.0, 1.0) * (1.0 - keyDot) * 0.14) * aoEff * geoAo;
+        }
+    }
+#endif
 
 )GLSL" R"GLSL(
 #ifndef ANTS_WEBGL

@@ -595,13 +595,16 @@ private:
                            float shadow_texel, float shadow_strength, bool use_shadow,
                            gl::GLuint shadow_tex, float time_sec);
     void composite_hyper_hdr(int32_t x, int32_t y, const LayoutRect& clip,
-                             float depth_span, float near_plane, float far_plane, float radius, float time_sec);
+                             float depth_span, float near_plane, float far_plane, float radius,
+                             const float view_proj[16], float cx, float cz, const float key_dir[3],
+                             float time_sec);
     bool hyperrealism_preview_{false};
     bool hyper_active_{false};
     GlShaderProgram hyper_bloom_prog_, hyper_post_prog_, hyper_debris_prog_;
     gl::GLuint hyper_fbo_{}, hyper_color_tex_{}, hyper_depth_tex_{};
     gl::GLuint hyper_bloom_fbo_[2]{}, hyper_bloom_tex_[2]{};
     gl::GLuint hyper_hdri_tex_{}, hyper_photo_albedo_{}, hyper_photo_normal_{}, hyper_photo_rh_{};
+    bool hyper_has_chitin_photo_{false};
     gl::GLuint hyper_debris_vao_[3]{}, hyper_debris_vbo_[3]{}, hyper_debris_ibo_[3]{}, hyper_debris_inst_vbo_[3]{};
     uint32_t hyper_debris_index_count_[3]{}, hyper_debris_inst_count_[3]{};
     int32_t hyper_debris_grid_w_{0}, hyper_debris_grid_h_{0};
