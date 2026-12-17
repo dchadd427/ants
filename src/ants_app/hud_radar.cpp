@@ -130,27 +130,27 @@ inline void blend_rgba_px(std::vector<uint8_t>& rgba, int32_t rw, int32_t rh,
 }
 
 inline Rgb apply_fog_shroud(Rgb c, bool frontier) noexcept {
-    // Sleek deep-midnight desaturated shroud (#0D1218) preserving faint terrain/structure memory.
+    // Warm earth veil over desaturated terrain.
     const int32_t lum = (static_cast<int32_t>(c.r) * 77 + static_cast<int32_t>(c.g) * 150 + static_cast<int32_t>(c.b) * 29) >> 8;
     const Rgb desat{
         clamp_u8((static_cast<int32_t>(c.r) * 45 + lum * 55) / 100),
         clamp_u8((static_cast<int32_t>(c.g) * 45 + lum * 55) / 100),
         clamp_u8((static_cast<int32_t>(c.b) * 48 + lum * 52) / 100),
     };
-    constexpr Rgb kShroud{13, 18, 24};
-    return lerp_rgb(kShroud, desat, frontier ? 0.44f : 0.22f);
+    constexpr Rgb kShroud{16, 12, 8};
+    return lerp_rgb(kShroud, desat, frontier ? 0.44f : 0.32f);
 }
 
 inline Rgb apply_fog_explored_shroud(Rgb c, bool active_frontier) noexcept {
     // Tactical 3-state Explored Shroud (state 1): clearly readable remembered terrain & food,
-    // softly dimmed and slate-tinted relative to sunlit Active Vision (state 2).
+    // softly dimmed and sepia-tinted relative to sunlit Active Vision (state 2).
     const int32_t lum = (static_cast<int32_t>(c.r) * 77 + static_cast<int32_t>(c.g) * 150 + static_cast<int32_t>(c.b) * 29) >> 8;
     const Rgb desat{
         clamp_u8((static_cast<int32_t>(c.r) * 58 + lum * 42) / 100),
         clamp_u8((static_cast<int32_t>(c.g) * 60 + lum * 40) / 100),
         clamp_u8((static_cast<int32_t>(c.b) * 66 + lum * 34) / 100),
     };
-    constexpr Rgb kExploredTint{18, 26, 38};
+    constexpr Rgb kExploredTint{26, 20, 14};
     return lerp_rgb(kExploredTint, desat, active_frontier ? 0.72f : 0.56f);
 }
 
@@ -165,73 +165,39 @@ void draw_modern_anthill_emblem(std::vector<uint8_t>& rgba, int32_t rw, int32_t 
     const bool is_black = (t == 3u && !custom[3].has_value());
     const Rgb team_fill = to_rgb(team_colors::minimap_fill(team_id, custom));
     const Rgb team_rim = to_rgb(team_colors::minimap_rim(team_id, custom));
-    const Rgb team_deep = to_rgb(team_colors::minimap_deep(team_id, custom));
-    constexpr Rgb kOutline{7, 11, 16};
-    const uint8_t outline_a = in_fog ? uint8_t{205} : uint8_t{235};
+    constexpr Rgb kOutline{9, 11, 15};
+    const int32_t inner = std::clamp((std::min(rw, rh) * 7 + 52) / 104, 7, 11) | 1;
+    const int32_t half = inner / 2;
+    const int32_t radius = half + 1;
+    cx = rw < 2 * radius + 1 ? rw / 2 : std::clamp(cx, radius, rw - 1 - radius);
+    cy = rh < 2 * radius + 1 ? rh / 2 : std::clamp(cy, radius, rh - 1 - radius);
 
-    // Soft SE ground drop shadow beneath the raised anthill mound
-    const uint8_t shadow_a = in_fog ? uint8_t{60} : uint8_t{92};
-    const uint8_t penumbra_a = in_fog ? uint8_t{28} : uint8_t{44};
-    for (int32_t dy = -2; dy <= 2; ++dy) {
-        for (int32_t dx = -2; dx <= 2; ++dx) {
-            if (std::abs(dx) + std::abs(dy) > 3) continue;
-            blend_rgba_px(rgba, rw, rh, cx + dx + 2, cy + dy + 2, kOutline, penumbra_a);
-            blend_rgba_px(rgba, rw, rh, cx + dx + 1, cy + dy + 1, kOutline, shadow_a);
-        }
+    const Rgb edge = is_black ? team_rim : team_fill;
+    const Rgb light = lerp_rgb(edge, Rgb{255, 255, 255}, 82.0f / 255.0f);
+    const Rgb dark = lerp_rgb(edge, Rgb{0, 0, 0}, 77.0f / 255.0f);
+    // Only the east and south strips of the offset shadow are exposed.
+    for (int32_t i = 1 - radius; i <= radius + 1; ++i) {
+        blend_rgba_px(rgba, rw, rh, cx + i, cy + radius + 1, kOutline, 92u);
+        if (i <= radius) blend_rgba_px(rgba, rw, rh, cx + radius + 1, cy + i, kOutline, 92u);
     }
-
-    // 1px dark octagonal outline halo around 5x5 fort emblem
-    for (int32_t dy = -3; dy <= 3; ++dy) {
-        for (int32_t dx = -3; dx <= 3; ++dx) {
-            const int32_t adx = std::abs(dx);
-            const int32_t ady = std::abs(dy);
-            if (adx + ady > 4) continue;
-            if (adx <= 2 && ady <= 2 && adx + ady <= 3) continue;
-            blend_rgba_px(rgba, rw, rh, cx + dx, cy + dy, kOutline, outline_a);
-        }
-    }
-
-    // Crisp 5x5 octagonal fort/mound body
-    const Rgb fill = is_black ? team_rim : team_fill;
-    const Rgb inner = is_black ? team_fill : team_deep;
-    const Rgb hi = is_black ? Rgb{255, 255, 255} : team_rim;
-    const uint8_t body_a = in_fog ? uint8_t{218} : uint8_t{255};
-
-    for (int32_t dy = -2; dy <= 2; ++dy) {
-        for (int32_t dx = -2; dx <= 2; ++dx) {
-            const int32_t adx = std::abs(dx);
-            const int32_t ady = std::abs(dy);
-            if (adx + ady > 3) continue;
-            Rgb col = fill;
-            if (is_black) {
-                if (adx <= 1 && ady <= 1) {
-                    col = (dx == 0 && dy == 0) ? hi : inner;
-                }
-            } else {
-                if (dx == 0 && dy == 0) {
-                    col = inner;
-                } else if (dx <= 0 && dy <= 0 && (adx + ady) <= 2) {
-                    col = hi;
-                } else if (dx == 2 || dy == 2) {
-                    col = shade_rgb(fill, -26);
-                }
-            }
-            if (body_a == 255u) {
-                set_rgba_px(rgba, rw, rh, cx + dx, cy + dy, col);
-            } else {
-                blend_rgba_px(rgba, rw, rh, cx + dx, cy + dy, col, body_a);
-            }
+    for (int32_t dy = -radius; dy <= radius; ++dy) {
+        for (int32_t dx = -radius; dx <= radius; ++dx) {
+            Rgb col = team_fill;
+            if (std::abs(dx) == radius || std::abs(dy) == radius) col = kOutline;
+            else if (dy == -half || dx == -half) col = light;
+            else if (dy == half || dx == half) col = dark;
+            if (in_fog) col = lerp_rgb(col, kOutline, 0.15f);
+            set_rgba_px(rgba, rw, rh, cx + dx, cy + dy, col);
         }
     }
 }
 
 void draw_modern_ant_halo(std::vector<uint8_t>& rgba, int32_t rw, int32_t rh, int32_t cx, int32_t cy) noexcept {
-    constexpr Rgb kHalo{6, 10, 14};
+    constexpr Rgb kHalo{7, 9, 11};
     for (int32_t dy = -2; dy <= 2; ++dy) {
         for (int32_t dx = -2; dx <= 2; ++dx) {
-            if (std::abs(dx) == 2 && std::abs(dy) == 2) continue;
             if (std::abs(dx) <= 1 && std::abs(dy) <= 1) continue;
-            blend_rgba_px(rgba, rw, rh, cx + dx, cy + dy, kHalo, 198u);
+            set_rgba_px(rgba, rw, rh, cx + dx, cy + dy, kHalo);
         }
     }
 }
@@ -244,11 +210,10 @@ void draw_modern_ant_dot(std::vector<uint8_t>& rgba, int32_t rw, int32_t rh,
     const Rgb team_fill = to_rgb(team_colors::minimap_fill(team_id, custom));
     const Rgb team_rim = to_rgb(team_colors::minimap_rim(team_id, custom));
     const Rgb outer = is_black ? team_rim : team_fill;
-    const Rgb center = is_black ? team_fill : team_rim;
     for (int32_t dy = -1; dy <= 1; ++dy) {
         for (int32_t dx = -1; dx <= 1; ++dx) {
             const bool is_center = (dx == 0 && dy == 0);
-            const Rgb col = is_center ? center : ((dx == 1 || dy == 1) && !is_black ? shade_rgb(outer, -18) : outer);
+            const Rgb col = is_center ? team_fill : outer;
             set_rgba_px(rgba, rw, rh, cx + dx, cy + dy, col);
         }
     }
@@ -664,8 +629,8 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
                 !world.is_tile_visible(ant.px / 32, ant.py / 32)) {
                 continue;
             }
-            const int32_t ax = std::clamp(to_image_x(ant.px), 1, std::max(1, rw - 2));
-            const int32_t ay = std::clamp(to_image_y(ant.py), 1, std::max(1, rh - 2));
+            const int32_t ax = std::clamp(to_image_x(ant.px), 2, std::max(2, rw - 3));
+            const int32_t ay = std::clamp(to_image_y(ant.py), 2, std::max(2, rh - 3));
             radar_3d_visible_ants_.push_back(RadarAntDot{ax, ay, ant.player_id});
             const uint64_t dot_pack = static_cast<uint64_t>(static_cast<uint32_t>(ax)) |
                                       (static_cast<uint64_t>(static_cast<uint32_t>(ay)) << 16u) |
@@ -876,15 +841,15 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
                 const float mottle = n_macro * 0.52f + n_mid * 0.32f + n_fine * 0.16f;
                 const float coast_warp = (n_mid - 0.5f) * 0.12f + (n_fine - 0.5f) * 0.04f;
 
-                // Natural miniature-garden biome palette
-                Rgb earth_col = lerp_rgb(Rgb{130, 136, 98}, Rgb{144, 130, 102}, mottle);
+                // Painted Cartography: ochre earth, warm mud and cool slate
+                Rgb earth_col = lerp_rgb(Rgb{146, 132, 89}, Rgb{156, 130, 91}, mottle);
                 if (w_moss > 0.01f) {
-                    earth_col = lerp_rgb(earth_col, Rgb{100, 122, 82}, std::clamp(w_moss * 0.34f, 0.0f, 0.34f));
+                    earth_col = lerp_rgb(earth_col, Rgb{113, 125, 76}, std::clamp(w_moss * 0.34f, 0.0f, 0.34f));
                 }
-                Rgb gravel_col = lerp_rgb(Rgb{152, 138, 112}, Rgb{168, 154, 126}, mottle);
+                Rgb gravel_col = lerp_rgb(Rgb{162, 142, 104}, Rgb{181, 159, 121}, mottle);
                 gravel_col = shade_rgb(gravel_col, static_cast<int32_t>(std::lround((n_fine - 0.5f) * 10.0f)));
-                const Rgb mud_col = lerp_rgb(Rgb{68, 72, 77}, Rgb{85, 89, 95}, mottle);
-                const Rgb slate_col = lerp_rgb(Rgb{88, 97, 114}, Rgb{108, 118, 136}, n_mid * 0.55f + n_fine * 0.45f);
+                const Rgb mud_col = lerp_rgb(Rgb{73, 66, 63}, Rgb{90, 81, 78}, mottle);
+                const Rgb slate_col = lerp_rgb(Rgb{87, 91, 100}, Rgb{111, 116, 126}, n_mid * 0.55f + n_fine * 0.45f);
 
                 // Smooth sub-tile land biome blending (organic mud borders, paths, and stone ledges)
                 const float w_land_raw = w_earth + w_gravel + w_mud + w_slate;
@@ -909,7 +874,7 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
                 // Crisp wet-bank soil darkening along water shorelines
                 const float shore_wet = std::clamp(w_water * 1.45f + w_wet * 0.48f, 0.0f, 1.0f);
                 if (shore_wet > 0.02f) {
-                    land_col = lerp_rgb(land_col, Rgb{74, 72, 58}, shore_wet * 0.40f);
+                    land_col = lerp_rgb(land_col, Rgb{83, 67, 49}, shore_wet * 0.40f);
                 }
 
                 // Soft NW -> SE directional terrain relief shading from continuous bilinear elevation
@@ -930,8 +895,8 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
                     const float d_smooth = sample_water_dist(fx, fy);
                     const float t_mid = std::clamp((d_smooth - 0.45f) / 1.55f, 0.0f, 1.0f);
                     const float t_deep = std::clamp((d_smooth - 1.85f) / 1.95f, 0.0f, 1.0f);
-                    Rgb water_col = lerp_rgb(Rgb{52, 144, 198}, Rgb{30, 92, 160}, t_mid);
-                    water_col = lerp_rgb(water_col, Rgb{18, 52, 114}, t_deep);
+                    Rgb water_col = lerp_rgb(Rgb{61, 157, 193}, Rgb{32, 103, 157}, t_mid);
+                    water_col = lerp_rgb(water_col, Rgb{21, 61, 112}, t_deep);
 
                     if (d_smooth < 1.25f) {
                         const float foam = smoothstep_f(1.22f, 0.40f, d_smooth) * (0.16f + 0.24f * n_mid);
@@ -987,16 +952,15 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
                 show_object = (flags & sim::movement::kTileFlagPowerUp) == 0u &&
                               (id != sim::TILE_FIREWALL || allied_fire);
             }
-            if (!show_object) continue;
+            if (!show_object || is_anthill_tile(id)) continue;
 
             const bool is_bridge = sim::movement::is_bridge_tile(id);
             const bool is_fire = (id == sim::TILE_FIREWALL);
             const bool is_food = ((flags & sim::movement::kTileFlagFood) != 0u) || (id == sim::TILE_LUNCHBOX);
             const bool is_powerup = (flags & sim::movement::kTileFlagPowerUp) != 0u;
-            const bool is_hill = is_anthill_tile(id);
             const bool is_foliage = is_foliage_tile(id);
             const bool known_obj = minimap_object_entry(id) != 0u;
-            if (!is_bridge && !is_fire && !is_food && !is_powerup && !is_hill && !is_foliage && !known_obj) {
+            if (!is_bridge && !is_fire && !is_food && !is_powerup && !is_foliage && !known_obj) {
                 continue;  // Invisible placeholders (e.g. TILE_RESERVED) stay terrain-colored
             }
             vis_obj[static_cast<size_t>(y) * static_cast<size_t>(rw) + static_cast<size_t>(x)] = id;
@@ -1037,7 +1001,6 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
             const bool is_fire = (id == sim::TILE_FIREWALL);
             const bool is_food = ((flags & sim::movement::kTileFlagFood) != 0u) || (id == sim::TILE_LUNCHBOX);
             const bool is_powerup = (flags & sim::movement::kTileFlagPowerUp) != 0u;
-            const bool is_hill = is_anthill_tile(id);
             const bool is_foliage = is_foliage_tile(id);
 
             const float micro = hash2d_01(x, y, 31u);
@@ -1046,7 +1009,7 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
 
             if (is_bridge) {
                 const float plank = (((x + y) & 1) == 0) ? 0.65f : 0.35f;
-                Rgb col = lerp_rgb(Rgb{152, 112, 66}, Rgb{178, 136, 86}, micro * 0.55f + plank * 0.45f);
+                Rgb col = lerp_rgb(Rgb{165, 109, 55}, Rgb{196, 142, 79}, micro * 0.55f + plank * 0.45f);
                 if (nw_edge) col = shade_rgb(col, 14);
                 else if (se_edge) col = shade_rgb(col, -20);
                 set_rgba_px(rgba, rw, rh, x, y, col);
@@ -1063,10 +1026,6 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
             } else if (is_powerup) {
                 const Rgb col = nw_edge ? Rgb{156, 246, 252} : Rgb{74, 218, 236};
                 set_rgba_px(rgba, rw, rh, x, y, col);
-            } else if (is_hill) {
-                const uint8_t hill_team = static_cast<uint8_t>(248u - id);  // 248=Green(0),247=Red(1),246=Blue(2),245=Black(3)
-                const Rgb base = lerp_rgb(Rgb{106, 86, 62}, to_rgb(team_colors::minimap_fill(hill_team, custom_team_colors_)), 0.28f);
-                set_rgba_px(rgba, rw, rh, x, y, base);
             } else if (is_foliage) {
                 Rgb col = lerp_rgb(Rgb{52, 118, 56}, Rgb{76, 152, 72}, micro);
                 if (nw_edge) col = shade_rgb(col, 12);
@@ -1139,7 +1098,7 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         }
     }
 
-    // 4. 3-State Fog of War shroud (0 = deep-midnight Unexplored, 1 = dimmed Explored Shroud, 2 = Active Vision)
+    // 4. 3-State Fog of War shroud (0 = dark-earth Unexplored, 1 = dimmed Explored Shroud, 2 = Active Vision)
     if (fog) {
         auto pixel_vis = [&](int32_t x, int32_t y) -> uint8_t {
             const int32_t sx = std::clamp(x, 0, rw - 1);
@@ -1173,10 +1132,10 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         }
     }
 
-    // 5. High-contrast 5x5 octagonal Anthill fort/mound emblems (all colonies stay readable)
+    // 5. One square per colony, above the shroud.
     for (const auto& hill : world.anthills) {
-        const int32_t hx = std::clamp(to_image_x(static_cast<int64_t>(hill.x) * 32 + 64), 3, std::max(3, rw - 4));
-        const int32_t hy = std::clamp(to_image_y(static_cast<int64_t>(hill.y) * 32 + 64), 3, std::max(3, rh - 4));
+        const int32_t hx = to_image_x(static_cast<int64_t>(hill.x) * 32 + 64);
+        const int32_t hy = to_image_y(static_cast<int64_t>(hill.y) * 32 + 64);
         const bool hill_in_fog = fog && !world.is_tile_visible(static_cast<int32_t>(hill.x) + 1,
                                                                static_cast<int32_t>(hill.y) + 1);
         draw_modern_anthill_emblem(rgba, rw, rh, hx, hy, hill.team_id, hill_in_fog, custom_team_colors_);

@@ -1188,46 +1188,46 @@ void Hud3D::render(IRenderer& renderer,
         }
     }
 
-    // 5. Bottom-Right Framed Modern Tactical Minimap (chamfered gold bezel; NO +/- zoom buttons!)
+    // 5. Bottom-Right Framed Modern Tactical Minimap (warm bronze bezel; NO +/- zoom buttons!)
     {
         if (animating_in) {
             const int32_t d = static_cast<int32_t>(std::lround(24.0f * off));
             renderer.set_origin(d, d);
         }
         const LayoutRect& frame = layout_.minimap_frame;
-        draw_glass_panel(renderer, frame, ColorRGBA{12, 17, 22, 208}, ColorRGBA{154, 174, 196, 72});
+        draw_glass_panel(renderer, frame, ColorRGBA{24, 18, 10, 224}, ColorRGBA{90, 67, 41, 215});
 
         const LayoutRect& hdr = layout_.minimap_header;
         if (hdr.w > 16 && hdr.h >= 10) {
-            renderer.fill_rect(hdr.x, hdr.y, hdr.w, hdr.h, ColorRGBA{8, 12, 17, 205});
+            renderer.fill_rect(hdr.x, hdr.y, hdr.w, hdr.h, ColorRGBA{18, 13, 8, 225});
             const int32_t pip_y = hdr.y + (hdr.h - 3) / 2;
             renderer.fill_rect(hdr.x + 5, pip_y - 1, 5, 5, ColorRGBA{46, 210, 122, 60});
             renderer.fill_rect(hdr.x + 6, pip_y, 3, 3, kEmeraldFill);
             const int32_t label_x = hdr.x + 13;
             const int32_t label_y = hdr.y + (hdr.h - font_cell_height(FontSize::Px10)) / 2;
             renderer.draw_text_squeezed("TACTICAL MAP", label_x, label_y,
-                                        ColorRGBA{204, 214, 226, 215}, FontSize::Px10,
+                                        ColorRGBA{234, 222, 198, 232}, FontSize::Px10,
                                         std::max(20, hdr.right() - 6 - label_x));
             renderer.fill_rect(hdr.x + 3, hdr.bottom() - 1, hdr.w - 6, 1, with_alpha(kAmber, 58));
         }
 
         const LayoutRect& well = layout_.minimap_well;
-        renderer.fill_rect(well.x - 2, well.y - 2, well.w + 4, well.h + 4, ColorRGBA{3, 5, 9, 228});
-        renderer.fill_rect(well.x, well.y, well.w, well.h, ColorRGBA{7, 11, 16, 255});
+        renderer.fill_rect(well.x - 2, well.y - 2, well.w + 4, well.h + 4, ColorRGBA{10, 7, 4, 228});
+        renderer.fill_rect(well.x, well.y, well.w, well.h, ColorRGBA{16, 12, 8, 255});
         if (draw_radar_fn) {
             draw_radar_fn(layout_.minimap_radar);
         }
-        renderer.draw_rect(well.x - 1, well.y - 1, well.w + 2, well.h + 2, ColorRGBA{148, 168, 190, 74});
+        renderer.draw_rect(well.x - 1, well.y - 1, well.w + 2, well.h + 2, ColorRGBA{90, 67, 41, 190});
         if (layout_.minimap_radar.w > 2 && layout_.minimap_radar.h > 2) {
             renderer.draw_rect(layout_.minimap_radar.x, layout_.minimap_radar.y,
                                layout_.minimap_radar.w, layout_.minimap_radar.h,
-                               ColorRGBA{196, 212, 228, 56});
+                               ColorRGBA{196, 162, 106, 92});
         }
 
         draw_corner_brackets(renderer, frame, 9,
-                             with_alpha(kAmber, 218),
-                             ColorRGBA{255, 236, 174, 240},
-                             ColorRGBA{4, 7, 11, 185});
+                             ColorRGBA{187, 141, 76, 218},
+                             ColorRGBA{237, 206, 149, 240},
+                             ColorRGBA{12, 8, 4, 185});
     }
 
     // 6. Bottom-Center Unified 3D Replay & Live Spectate Control Dock + YouTube-Style Activity Scrubber Graph

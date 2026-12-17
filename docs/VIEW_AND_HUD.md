@@ -153,6 +153,10 @@ A small **-N** stands on an ant that loses hit points and a **+N** on an ant tha
 
 ## Minimap
 
+The 3D tactical map uses Painted Cartography. A bronze frame surrounds ochre soil, shaded blue water and timber bridges. Each colony has one solid team-colored square with a raised edge. Ants use smaller 3 x 3 squares. Both markers have dark outlines, and the default Black team has a silver rim. Unexplored terrain shows faintly through dark earth, explored terrain outside vision is sepia, and active vision shows full color.
+
+### Classic 2D minimap
+
 The 119 x 91 image is painted the way the original's painter does it ([`GAME_REVERSE_ENGINEERING.md`](GAME_REVERSE_ENGINEERING.md) 5.55):
 
 - Square maps (`cols == rows`) fill the full 119 x 91 slot at `(480 + dx, 35)`, identical to 1998. Non-square maps (`cols != rows`, `ScreenLayout::minimap_for_map`) adapt to the map's aspect ratio inside the slot: wide maps (`cols > rows`) use a top-aligned `119 x mh` rect (`mh = clamp(round(119 * rows / cols), 1, 91)`), tall maps (`cols < rows`) use a horizontally centered `mw x 91` rect (`mw = clamp(round(91 * cols / rows), 1, 119)`), and the surrounding `uishell` recessed bevel (`x458y22.bmp`, `x458y35.bmp`, `x599y35.bmp`, `x480y126.bmp`) hugs the resized minimap with HUD panel texture filling the unused strip.

@@ -1209,11 +1209,14 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(rec.rgba_images, 1);
         ASSERT_TRUE(rec.has_text("TACTICAL MAP") && rec.last_rgba_w > 50 && rec.last_rgba_h > 50);
 
+        auto pixel = [&](int32_t px, int32_t py) -> std::array<uint8_t, 3> {
+            const size_t i = (static_cast<size_t>(py) * static_cast<size_t>(rec.last_rgba_w) + static_cast<size_t>(px)) * 4u;
+            return {rec.last_rgba[i], rec.last_rgba[i + 1u], rec.last_rgba[i + 2u]};
+        };
         auto px_at_tile = [&](int32_t tx, int32_t ty) -> std::array<uint8_t, 3> {
             const int32_t px = std::clamp((tx * 32 + 16) * rec.last_rgba_w / (32 * 32), 0, rec.last_rgba_w - 1);
             const int32_t py = std::clamp((ty * 32 + 16) * rec.last_rgba_h / (32 * 32), 0, rec.last_rgba_h - 1);
-            const size_t i = (static_cast<size_t>(py) * static_cast<size_t>(rec.last_rgba_w) + static_cast<size_t>(px)) * 4u;
-            return {rec.last_rgba[i], rec.last_rgba[i + 1u], rec.last_rgba[i + 2u]};
+            return pixel(px, py);
         };
 
         const auto shore_w = px_at_tile(2, 6), deep_w = px_at_tile(8, 8);
@@ -1228,6 +1231,20 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(food[0] > 180u && food[1] > 130u && food[2] < 130u);
         ASSERT_TRUE(fire[0] > 210u && fire[1] > 90u && fire[2] < 90u);
 
+        const auto green = team_colors::minimap_fill(0u);
+        const std::array<uint8_t, 3> fill{green.r, green.g, green.b}, outline{9, 11, 15}, halo{7, 9, 11};
+        const int32_t hx = 4 * rec.last_rgba_w / 32, hy = 24 * rec.last_rgba_h / 32;
+        const int32_t ax = a_green.px * rec.last_rgba_w / 1024, ay = a_green.py * rec.last_rgba_h / 1024;
+        ASSERT_TRUE(pixel(hx, hy) == fill && pixel(hx, hy) == pixel(hx + 1, hy));
+        ASSERT_TRUE(pixel(hx - 3, hy - 3)[0] > pixel(hx + 3, hy + 3)[0]);
+        for (int32_t dy = -4; dy <= 4; ++dy) {
+            for (int32_t dx = -4; dx <= 4; ++dx) {
+                const int32_t radius = std::max(std::abs(dx), std::abs(dy));
+                if (radius == 4) { ASSERT_TRUE(pixel(hx + dx, hy + dy) == outline); }
+                if (radius <= 2) { ASSERT_TRUE(pixel(ax + dx, ay + dy) == (radius == 2 ? halo : fill)); }
+            }
+        }
+
         // Black team ant dot has bright silver-slate rim around dark obsidian core
         const int32_t bx = (14 * 32 + 16) * rec.last_rgba_w / (32 * 32);
         const int32_t by = (24 * 32 + 16) * rec.last_rgba_h / (32 * 32);
@@ -1235,7 +1252,16 @@ int main(int argc, char* argv[]) {
         const size_t bi_core = (static_cast<size_t>(by) * static_cast<size_t>(rec.last_rgba_w) + static_cast<size_t>(bx)) * 4u;
         ASSERT_TRUE(rec.last_rgba[bi_rim] > 195u && rec.last_rgba[bi_rim + 2u] > 210u && rec.last_rgba[bi_core] < 60u);
 
-        // Strict 1998 Fog of War fairness: hidden food, fire wall, and enemy ant leak ZERO pixels in fog!
+        // A colony footprint must add neither a second square nor an object shadow.
+        const auto base_only = rec.last_rgba;
+        for (int32_t y = 22; y < 26; ++y)
+            for (int32_t x = 2; x < 6; ++x) cell_at(x, y).interactive_id = 248u;
+        rec.clear();
+        hud.render(rec, archive, w, cam);
+        ASSERT_TRUE(rec.last_rgba == base_only);
+
+        // Strict 1998 Fog of War fairness: hidden food, fire wall, power-up, and enemy ant leak ZERO pixels in fog!
+        cell_at(28, 18).interactive_id = ants::sim::PU_COMBAT;
         w.fog_of_war_enabled = true;
         w.fog_revealed.assign(32u * 32u, 0u);
         for (int32_t y = 0; y < 32; ++y)
@@ -1247,6 +1273,7 @@ int main(int argc, char* argv[]) {
         for (int32_t y = 6; y <= 8; ++y)
             for (int32_t x = 22; x <= 24; ++x) { cell_at(x, y).interactive_id = ants::sim::TILE_EMPTY; cell_at(x, y).is_food = false; }
         cell_at(24, 16).interactive_id = ants::sim::TILE_EMPTY;
+        cell_at(28, 18).interactive_id = ants::sim::TILE_EMPTY;
         w.ants = {a_green, a_black};
         rec.clear();
         hud.render(rec, archive, w, cam);
@@ -1261,7 +1288,7 @@ int main(int argc, char* argv[]) {
         }
         ASSERT_EQ(fog_diffs, 0u);
         const auto shrouded = px_at_tile(20, 12);
-        ASSERT_TRUE(shrouded[0] < 60u && shrouded[1] < 65u && shrouded[2] < 75u);
+        ASSERT_TRUE(shrouded[0] >= shrouded[2] && shrouded[0] < 60u && shrouded[1] < 65u && shrouded[2] < 75u);
     } TEST_END();
 
     // 6b. 3D smooth edge-scrolling: full 12px border + 4 corners, uninterrupted top border, and dt spike clamp
