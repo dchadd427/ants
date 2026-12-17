@@ -194,6 +194,7 @@ class ShardState:
     public_lobby_count: int = 0
     live: tuple = ()
     sim_rules: int = None
+    protocol: int = None
     stats: dict = dataclasses.field(default_factory=dict)
     last_poll: float = float("-inf")
     last_ok: float = float("-inf")
@@ -456,6 +457,9 @@ class ShardDirectory:
             sr = live_res[1].get("sim_rules")
             if isinstance(sr, int) and not isinstance(sr, bool):
                 state.sim_rules = sr
+            proto = live_res[1].get("protocol")
+            if isinstance(proto, int) and not isinstance(proto, bool) and 1 <= proto <= 65535:
+                state.protocol = proto
         else:
             state.live = ()
 
@@ -487,6 +491,17 @@ class ShardDirectory:
 
     # ---- Aggregated views & placement --------------------------------------------------------------------------
 
+    def live_protocol(self, now=None):
+        """Return the live game protocol version reported by fresh shards (preferring ready non-draining shards)."""
+        now = self.clock() if now is None else now
+        fresh = [st for st in self.states if self._is_fresh(st, now) and st.protocol is not None]
+        if not fresh:
+            return None
+        for st in fresh:
+            if st.ready and not st.draining and st.restoring == 0:
+                return st.protocol
+        return fresh[0].protocol
+
     def merged_lobbies(self, now=None):
         """Merge public and private lobbies across all fresh reachable shards (including draining shards).
 
@@ -508,7 +523,11 @@ class ShardDirectory:
                     private_rows.append(tagged)
                 else:
                     public_rows.append(tagged)
-        return {"format": 1, "lobbies": public_rows + private_rows, "count": len(public_rows)}
+        out = {"format": 1, "lobbies": public_rows + private_rows, "count": len(public_rows)}
+        proto = self.live_protocol(now)
+        if proto is not None:
+            out["protocol"] = proto
+        return out
 
     def merged_live(self, now=None):
         """Merge live matches across all fresh reachable shards (including draining shards).
@@ -544,6 +563,9 @@ class ShardDirectory:
         out = {"count": len(rows), "live": rows}
         if sim_rules is not None:
             out["sim_rules"] = sim_rules
+        proto = self.live_protocol(now)
+        if proto is not None:
+            out["protocol"] = proto
         return out
 
     def aggregated_stats(self, now=None):
@@ -715,6 +737,12 @@ class ShardDoor:
             self.directory.stop()
             self.directory = None
         return outcome
+
+    def live_protocol(self):
+        """Return the live game protocol reported by configured shards, or None in single-shard mode."""
+        if self.directory is None:
+            return None
+        return self.directory.live_protocol(self.hub.clock())
 
     def status_snapshot(self):
         """Current directory status for both public `/hub/shards` and authenticated `/hub/admin/api/shards`."""

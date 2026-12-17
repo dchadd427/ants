@@ -812,6 +812,9 @@
         const buildInfo = buildApi && typeof buildApi.readDomBuildInfo === 'function'
           ? buildApi.readDomBuildInfo(root.document)
           : { buildNumber: '', buildId: '', buildDate: '' };
+        const clientProtocol = (root.AntsLobbyNet && Number.isInteger(root.AntsLobbyNet.PROTOCOL))
+          ? root.AntsLobbyNet.PROTOCOL
+          : null;
         return {
           os: 'web',
           arch: 'browser',
@@ -824,6 +827,7 @@
           devUser,
           appVersion: APP_VERSION,
           buildInfo,
+          clientProtocol,
           gameRunning: false,
         };
       },
@@ -1161,6 +1165,14 @@
         const lobbies = lobbiesRes.ok && lobbiesRes.data && Array.isArray(lobbiesRes.data.lobbies) ? lobbiesRes.data.lobbies : [];
         const live = liveRes.ok && liveRes.data && Array.isArray(liveRes.data.live) ? liveRes.data.live : [];
         const stats = statsRes.ok && statsRes.data && typeof statsRes.data === 'object' ? statsRes.data : null;
+        const guardApi = root.AntsProtocolGuard;
+        const serverProtocol = guardApi && typeof guardApi.extractServerProtocol === 'function'
+          ? guardApi.extractServerProtocol({
+              live: liveRes.ok ? liveRes.data : null,
+              lobbies: lobbiesRes.ok ? lobbiesRes.data : null,
+              stats,
+            })
+          : ((liveRes.ok && liveRes.data && Number.isInteger(liveRes.data.protocol)) ? liveRes.data.protocol : null);
         return {
           online,
           serverUrl: baseUrl,
@@ -1168,6 +1180,7 @@
           lobbies,
           live,
           stats,
+          serverProtocol,
           pool: computeLobbyPool(lobbies.length + live.length, 25, 10),
           fetchedAt: Date.now(),
           error: online ? '' : lobbiesRes.error || liveRes.error || statsRes.error || 'Offline',

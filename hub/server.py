@@ -739,6 +739,10 @@ class Hub:
         frame = self.chat.welcome(peer, **kwargs)
         frame["uptime"] = max(0, int(self.clock() - self.started_at))
         frame["join_leave_grace"] = self.join_leave_grace_seconds()
+        frame["client_proto"] = True
+        game_proto = self.shards.live_protocol() if getattr(self, "shards", None) is not None else None
+        if game_proto is not None:
+            frame["game_protocol"] = game_proto
         return frame
 
     def store_trouble(self, error):
