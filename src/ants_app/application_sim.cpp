@@ -95,7 +95,10 @@ void Application::update_simulation(float dt) {
     track_look_around();                                              // (the countdown card turns see-through while the view moves)
 
     // The damage and heal numbers' clock: real time, while the match or the replay runs (a pause stops it, so a number stays where it is)
-    if (state_ == AppState::Playing && !(replay_mode_ && replay_paused_) && !(network_active() && net_->paused())) health_clock_ms_ += static_cast<double>(std::min(dt, 0.1f)) * 1000.0;
+    if (state_ == AppState::Playing && !(replay_mode_ && replay_paused_) && !(network_active() && net_->paused())) {
+        health_clock_ms_ += static_cast<double>(std::min(dt, 0.1f)) * 1000.0;
+        hud_.set_attack_alert_clock_ms(static_cast<uint64_t>(std::max(0.0, health_clock_ms_)));
+    }
 
     if (replay_mode_) {
         run_replay(dt);
@@ -162,6 +165,16 @@ void Application::post_tick() {
         health_changes_.reset();
     } else {
         health_changes_.on_tick(sim_.get_world_state(), static_cast<uint32_t>(sim_.current_tick()), static_cast<int64_t>(health_clock_ms_), local_player_id_);
+    }
+    const uint64_t alert_now_ms = static_cast<uint64_t>(std::max(0.0, health_clock_ms_));
+    if (replay_mode_ || hud_.view_only() || replayed || catch_up_screen_active() || sim_.is_match_over()) {
+        hud_.reset_attack_alerts();
+    } else {
+        const bool play_alert_audio = hud_.observe_attack_alerts(
+            sim_.get_world_state(), static_cast<uint32_t>(sim_.current_tick()), alert_now_ms);
+        if (play_alert_audio && !background_stepping_) {
+            audio_mixer_.play_sfx(kAttackAlertSoundId, 0.55f, 185, false, 0);
+        }
     }
     std::vector<sim::NewsEvent> tutorial_news;
     hud_.poll_sim_events(sim_, replayed, tutorial_active() ? &tutorial_news : nullptr);      // (the news are the confirmed engine's: they are told once, whatever was shown before)

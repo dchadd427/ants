@@ -561,9 +561,14 @@ void HUD::render_radar_in_rect(IRenderer& renderer, const assets::AssetArchive& 
         }
     }
 
-    if (!tactical_pings_.empty()) {
+    if (!tactical_pings_.empty() || attack_alerts_.has_visible_pulse(attack_alert_clock_ms_)) {
         renderer.set_clip_rect(rx, ry, rw, rh);
-        render_radar_pings(renderer, rx, ry, rw, rh, world_w_px, world_h_px);
+        if (attack_alerts_.has_visible_pulse(attack_alert_clock_ms_)) {
+            render_radar_attack_alerts(renderer, rx, ry, rw, rh, world_w_px, world_h_px, false);
+        }
+        if (!tactical_pings_.empty()) {
+            render_radar_pings(renderer, rx, ry, rw, rh, world_w_px, world_h_px);
+        }
         renderer.clear_clip_rect();
     }
 }
@@ -1245,6 +1250,9 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
             }
         }
     }
+    if (attack_alerts_.has_visible_pulse(attack_alert_clock_ms_)) {
+        render_radar_attack_alerts(renderer, rx, ry, rw, rh, world_w_px, world_h_px, true);
+    }
     if (!tactical_pings_.empty()) {
         render_radar_pings(renderer, rx, ry, rw, rh, world_w_px, world_h_px);
     }
@@ -1286,6 +1294,111 @@ void HUD::render_radar_pings(IRenderer& renderer, int32_t rx, int32_t ry, int32_
         const uint8_t solid_a = static_cast<uint8_t>(std::lround(255.0f * fade));
         renderer.fill_rect(px - 2, py - 2, 5, 5, assets::ColorRGBA{4, 7, 10, static_cast<uint8_t>(std::lround(220.0f * fade))});
         renderer.fill_rect(px - 1, py - 1, 3, 3, assets::ColorRGBA{col.r, col.g, col.b, solid_a});
+    }
+}
+
+namespace {
+
+// Paint the difference between two centered scanlines. A half-width of -1
+// means an empty row, so the caps meet without double-blending the axis.
+void draw_alert_band(IRenderer& renderer, int32_t cx, int32_t row, int32_t inner, int32_t outer,
+                     assets::ColorRGBA color) {
+    if (outer <= inner || color.a == 0) return;
+    if (inner < 0) {
+        renderer.fill_rect(cx - outer, row, 2 * outer + 1, 1, color);
+    } else {
+        renderer.fill_rect(cx - outer, row, outer - inner, 1, color);
+        renderer.fill_rect(cx + inner + 1, row, outer - inner, 1, color);
+    }
+}
+
+void draw_alert_wave(IRenderer& renderer, int32_t cx, int32_t cy, double radius, int32_t stroke,
+                     assets::ColorRGBA core, assets::ColorRGBA rim) {
+    if (core.a == 0u) return;
+    const double stroke_d = static_cast<double>(stroke);
+    const double edge = radius + 0.5 * stroke_d;
+    const double outside = edge + 1.0;
+    const int32_t extent = static_cast<int32_t>(outside);
+    for (int32_t offset = -extent; offset <= extent; ++offset) {
+        const double offset_d = static_cast<double>(offset);
+        const double vertical_sq = offset_d * offset_d;
+        const auto half_width = [vertical_sq](double boundary) -> int32_t {
+            const double horizontal_sq = boundary * boundary - vertical_sq;
+            return horizontal_sq < 0.0 ? -1 : static_cast<int32_t>(std::sqrt(horizontal_sq));
+        };
+        const int32_t split = half_width(edge);
+        draw_alert_band(renderer, cx, cy + offset, half_width(edge - stroke_d), split, core);
+        draw_alert_band(renderer, cx, cy + offset, split, half_width(outside), rim);
+    }
+}
+
+}  // namespace
+
+void HUD::render_radar_attack_alerts(IRenderer& renderer, int32_t rx, int32_t ry, int32_t rw, int32_t rh,
+                                     int64_t world_w_px, int64_t world_h_px, bool modern_3d) const {
+    if (attack_alerts_.empty() || rw <= 0 || rh <= 0 || world_w_px <= 0 || world_h_px <= 0) return;
+    constexpr uint64_t kCycleMs = 1240u;
+    constexpr Rgb kInk{24, 10, 20};
+    const int32_t side = std::min(rw, rh);
+    const int32_t stroke = modern_3d ? std::clamp(side / 96, 1, 3) : 1;
+    const double reach = std::max(12.0, static_cast<double>(side) * (modern_3d ? 0.16 : 0.14));
+
+    // The tracker stores the newest cluster first. Give it priority at overlaps.
+    for (size_t remaining = attack_alerts_.count(); remaining > 0u; --remaining) {
+        const AttackAlert& alert = attack_alerts_.at(remaining - 1u);
+        if (!AttackAlertTracker::is_pulse_visible(alert, attack_alert_clock_ms_)) continue;
+
+        const int32_t cx = rx + std::clamp(static_cast<int32_t>(
+            (static_cast<int64_t>(alert.world_x) * static_cast<int64_t>(rw)) / world_w_px), 0, rw - 1);
+        const int32_t cy = ry + std::clamp(static_cast<int32_t>(
+            (static_cast<int64_t>(alert.world_y) * static_cast<int64_t>(rh)) / world_h_px), 0, rh - 1);
+        const Rgb signal = alert.is_ally ? Rgb{255, 185, 32} : Rgb{255, 57, 68};
+        const bool hill = alert.kind == AttackAlertKind::HillRaided || alert.kind == AttackAlertKind::HillFired;
+
+        // Fresh hits renew the envelope without restarting either wave.
+        const double age = static_cast<double>(attack_alert_clock_ms_ - alert.last_event_ms) /
+                           static_cast<double>(kAttackAlertPulseDurationMs);
+        const double tail = std::clamp((1.0 - age) / 0.30, 0.0, 1.0);
+        const double fade = tail * tail * (3.0 - 2.0 * tail);
+        const auto tint = [fade](Rgb rgb, double opacity) {
+            return assets::ColorRGBA{rgb.r, rgb.g, rgb.b,
+                                     clamp_u8(static_cast<int32_t>(std::lround(opacity * fade)))};
+        };
+        const uint64_t since_first_ms = (attack_alert_clock_ms_ >= alert.first_ms)
+            ? (attack_alert_clock_ms_ - alert.first_ms)
+            : 0u;
+        const uint64_t cycle_ms = since_first_ms % kCycleMs;
+        const double cycle = static_cast<double>(cycle_ms) / static_cast<double>(kCycleMs);
+        const int32_t marker = hill ? stroke + 2 : stroke;
+        const double start = static_cast<double>(marker) + 2.0 + 0.5 * static_cast<double>(stroke);
+        // Keep enough speed at the outer edge to separate both rims even on the classic map.
+        for (const double phase : {cycle, std::fmod(cycle + 0.5, 1.0)}) {
+            const double radius = start + (reach - start) * phase * (1.6 - 0.6 * phase);
+            const double strength = std::min(1.0, phase * 10.0) * (1.0 - phase * phase);
+            draw_alert_wave(renderer, cx, cy, radius, stroke,
+                            tint(signal, 255.0 * strength), tint(kInk, 184.0 * strength));
+        }
+
+        // A rounded beacon for units, a pointed diamond with a double-time glint for hills.
+        constexpr double kTwoPi = 6.283185307179586;
+        const double beat = 0.5 + 0.5 * std::cos(2.0 * kTwoPi * cycle);
+        const auto halo = tint(kInk, 235.0);
+        const auto beacon = tint(signal, hill ? 205.0 + 50.0 * beat : 255.0);
+        const auto glint = tint({255, 247, 194}, 170.0 + 85.0 * beat);
+        const int32_t border = marker + 1;
+        for (int32_t offset = -border; offset <= border; ++offset) {
+            const int32_t distance = std::abs(offset);
+            const auto profile = [hill, distance](int32_t size) {
+                if (hill) return std::max(-1, size - distance);
+                if (distance > size) return -1;
+                return distance == size ? size - 1 : size;
+            };
+            const int32_t highlight = hill ? profile(stroke - 1) : -1;
+            const int32_t body = profile(marker);
+            draw_alert_band(renderer, cx, cy + offset, body, profile(border), halo);
+            draw_alert_band(renderer, cx, cy + offset, highlight, body, beacon);
+            draw_alert_band(renderer, cx, cy + offset, -1, highlight, glint);
+        }
     }
 }
 

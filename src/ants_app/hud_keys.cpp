@@ -201,6 +201,12 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
         }
         return true;
     }
+    if (hk.matches(HotkeyAction::JumpAttackAlert, key, mod)) {
+        if (!view_only_ && !repeat) {
+            (void)jump_to_attack_alert(camera, world);
+        }
+        return true;
+    }
     const bool want_next = hk.matches(HotkeyAction::NextAnt, key, mod);
     const bool want_prev = !want_next && hk.matches(HotkeyAction::PrevAnt, key, mod);
     if (want_next || want_prev) {
@@ -252,6 +258,14 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
         }
     }
     return false;
+}
+
+bool HUD::jump_to_attack_alert(ViewportCamera& camera, const sim::WorldState& world) noexcept {
+    if (world.width == 0u || world.height == 0u) return false;
+    AttackAlert target{};
+    if (!attack_alerts_.next_jump_target(attack_alert_clock_ms_, target)) return false;
+    camera.center_on(target.world_x, target.world_y, world.width, world.height);
+    return true;
 }
 
 void HUD::handle_text_input(const std::string& text) {

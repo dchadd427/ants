@@ -26,6 +26,7 @@
 #include "ants_app/pedestal.hpp"
 #include "ants_app/screen_layout.hpp"
 #include "ants_app/shell_layout.hpp"
+#include "ants_app/attack_alerts.hpp"
 #include "ants_app/status_line.hpp"
 #include "ants_app/tactical_ping.hpp"
 
@@ -233,6 +234,28 @@ public:
     void cancel_ping_wheel() noexcept;
     const std::vector<TacticalPing>& tactical_pings() const noexcept { return tactical_pings_; }
     const PingWheelState& ping_wheel() const noexcept { return ping_wheel_; }
+
+    // Minimap under-attack alert tracking & Spacebar jump-to-alert (Issue #239)
+    void reset_attack_alerts() noexcept {
+        attack_alerts_.reset();
+    }
+    void set_attack_alert_clock_ms(uint64_t now_ms) noexcept {
+        attack_alert_clock_external_ = true;
+        attack_alert_clock_ms_ = now_ms;
+        attack_alerts_.prune(now_ms);
+    }
+    uint64_t attack_alert_clock_ms() const noexcept { return attack_alert_clock_ms_; }
+    bool observe_attack_alerts(const sim::WorldState& world, uint32_t tick, uint64_t now_ms) {
+        attack_alert_clock_external_ = true;
+        attack_alert_clock_ms_ = now_ms;
+        return attack_alerts_.on_tick(world, tick, now_ms, local_player_id_);
+    }
+    bool record_attack_alert(int32_t world_x, int32_t world_y, uint8_t team_id, bool is_ally,
+                             AttackAlertKind kind = AttackAlertKind::UnitDamaged) noexcept {
+        return attack_alerts_.record_alert(world_x, world_y, team_id, is_ally, kind, attack_alert_clock_ms_);
+    }
+    bool jump_to_attack_alert(ViewportCamera& camera, const sim::WorldState& world) noexcept;
+    const AttackAlertTracker& attack_alerts() const noexcept { return attack_alerts_; }
 
     // Chat System & Text Input: the chat box is always active while the option "Participate In Chat" is on (there is no focus)
     const std::string& get_chat_input() const noexcept { return chat_input_; }
@@ -1015,6 +1038,8 @@ private:
     void render_ping_wheel(IRenderer& renderer) const;
     void render_radar_pings(IRenderer& renderer, int32_t rx, int32_t ry, int32_t rw, int32_t rh,
                             int64_t world_w_px, int64_t world_h_px) const;
+    void render_radar_attack_alerts(IRenderer& renderer, int32_t rx, int32_t ry, int32_t rw, int32_t rh,
+                                    int64_t world_w_px, int64_t world_h_px, bool modern_3d) const;
     std::vector<TacticalPing> tactical_pings_;
     PingWheelState ping_wheel_{};
     bool quick_ping_armed_{false};
@@ -1022,6 +1047,11 @@ private:
     bool minimap_pan_locked_{false};
     uint64_t ping_clock_ms_{0};
     std::function<void(PingKind, float, float)> ping_cb_{nullptr};
+
+    // Minimap under-attack alert tracker & animation clock (Issue #239)
+    AttackAlertTracker attack_alerts_{};
+    uint64_t attack_alert_clock_ms_{0};
+    bool attack_alert_clock_external_{false};
 };
 
 } // namespace ants::app

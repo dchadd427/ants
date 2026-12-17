@@ -74,22 +74,24 @@ constexpr std::array<HotkeyMeta, kHotkeyActionCount> kCatalog = {{
     {HotkeyAction::QuickPing,    "hotkey_quick_ping",    "Quick tactical ping",    "G",      true},
     {HotkeyAction::OpenSettings, "hotkey_open_settings", "Open settings",          "Ctrl+O", false},
     {HotkeyAction::QuitDialog,   "hotkey_quit_dialog",   "Quit / Leave dialog",    "Ctrl+Q", false},
-    {HotkeyAction::VoteWait,     "hotkey_vote_wait",     "Vote: Wait for player",  "F2",     true},
-    {HotkeyAction::VoteContinue, "hotkey_vote_continue", "Vote: Continue match",   "F3",     true},
+    {HotkeyAction::VoteWait,        "hotkey_vote_wait",     "Vote: Wait for player",  "F2",     true},
+    {HotkeyAction::VoteContinue,    "hotkey_vote_continue", "Vote: Continue match",   "F3",     true},
+    {HotkeyAction::JumpAttackAlert, "hotkey_jump_alert",    "Jump to attack alert",   "Space",  true},
 }};
 
 constexpr std::array<HotkeyChord, kHotkeyActionCount> kDefaultChords = {{
-    {SDLK_a,  true,  false, false},  // SelectAll
-    {SDLK_h,  true,  false, false},  // HomeHill
-    {SDLK_n,  true,  false, false},  // NextAnt
-    {SDLK_p,  true,  false, false},  // PrevAnt
-    {SDLK_s,  true,  false, false},  // Stop
-    {SDLK_l,  true,  false, false},  // HealthMarks
-    {SDLK_g,  false, false, false},  // QuickPing
-    {SDLK_o,  true,  false, false},  // OpenSettings
-    {SDLK_q,  true,  false, false},  // QuitDialog
-    {SDLK_F2, false, false, false},  // VoteWait
-    {SDLK_F3, false, false, false},  // VoteContinue
+    {SDLK_a,     true,  false, false},  // SelectAll
+    {SDLK_h,     true,  false, false},  // HomeHill
+    {SDLK_n,     true,  false, false},  // NextAnt
+    {SDLK_p,     true,  false, false},  // PrevAnt
+    {SDLK_s,     true,  false, false},  // Stop
+    {SDLK_l,     true,  false, false},  // HealthMarks
+    {SDLK_g,     false, false, false},  // QuickPing
+    {SDLK_o,     true,  false, false},  // OpenSettings
+    {SDLK_q,     true,  false, false},  // QuitDialog
+    {SDLK_F2,    false, false, false},  // VoteWait
+    {SDLK_F3,    false, false, false},  // VoteContinue
+    {SDLK_SPACE, false, false, false},  // JumpAttackAlert
 }};
 
 int32_t normalize_sym(int32_t sym) noexcept {

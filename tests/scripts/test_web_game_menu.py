@@ -445,7 +445,7 @@ class TheTable(unittest.TestCase):
             self.assertEqual("chat" in keys, not watching)
             self.assertEqual("chat_filter" in keys, not watching)
             self.assertTrue(all(r["sec"] in [s["id"] for s in data["sections"]] for r in data["rows"]))
-            self.assertEqual(len(data["hotkeys"]), 11)
+            self.assertEqual(len(data["hotkeys"]), 12)
         match = json.loads(read(os.path.join(DATA, "game_menu_match.json")))
         self.assertEqual([r["key"] for r in match["rows"]], table_keys(web_only=True), "a match shows every web row, in the order of the table")
 
