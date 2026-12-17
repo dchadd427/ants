@@ -4,6 +4,7 @@
 
 #include "ants_app/png_decode.hpp"
 #include "ants_app/png_encode.hpp"
+#include "ants_app/render3d/items_3d.hpp"
 #include "cgltf.h"
 #include "test_assert.hpp"
 
@@ -193,6 +194,99 @@ int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
     std::cout << "=== test_gltf_loader ===\n";
+
+    TEST_CASE("Only owned footprint tiles discover a model and contribute to its fog lighting") {
+        using namespace ants::app;
+        using namespace ants::app::render3d;
+        ants::sim::WorldState world{};
+        world.width = 6u;
+        world.height = 2u;
+        world.fog_of_war_enabled = true;
+        world.fog_tactical = true;
+        world.cells.resize(12u);
+        world.cells[4].anchor_x = 0;
+        world.cells[4].anchor_y = 0;
+        SceneStructure object{};
+        object.team_or_kind = 2u;
+        const auto evaluate = [&]() { return evaluate_structure_fog(world, object, 0u); };
+        for (auto kind : {SceneStructureKind::Food, SceneStructureKind::StaticObject,
+                          SceneStructureKind::Anthill, SceneStructureKind::Bridge}) {
+            object.kind = kind;
+            world.fog_visibility.assign(12u, 0u);
+            world.fog_visibility[1] = 2u;  // Unrelated neighbor beside the hidden anchor.
+            ASSERT_TRUE(!evaluate().visible);
+            world.fog_visibility[4] = 1u;  // Owned body at the scan limit.
+            ASSERT_TRUE(evaluate().visible);
+            ASSERT_EQ(evaluate().instance_flags, 0.25f);
+            world.fog_visibility[4] = 2u;
+            ASSERT_TRUE(evaluate().visible);
+            ASSERT_EQ(evaluate().instance_flags, 0.75f);
+            world.fog_visibility[0] = 1u;
+            ASSERT_EQ(evaluate().instance_flags, 0.50f);
+            world.fog_visibility[4] = 0u;
+            ASSERT_EQ(evaluate().instance_flags, 0.25f);
+        }
+        world.fog_visibility.assign(12u, 0u);
+        object.kind = SceneStructureKind::Anthill;
+        object.team_or_kind = 0u;
+        ASSERT_TRUE(evaluate().visible);
+        ASSERT_EQ(evaluate().instance_flags, 0.75f);
+        object.team_or_kind = 1u;
+        ASSERT_TRUE(!evaluate().visible);
+        world.player_alliances[0] = 1u;
+        world.player_alliances[1] = 0u;
+        ASSERT_TRUE(evaluate().visible);
+        ASSERT_EQ(evaluate().instance_flags, 0.75f);
+        for (auto kind : {SceneStructureKind::FireWall, SceneStructureKind::Bomb,
+                          SceneStructureKind::Lunchbox, SceneStructureKind::PowerUp}) {
+            object.kind = kind;
+            ASSERT_TRUE(evaluate().visible);
+            ASSERT_EQ(evaluate().instance_flags, 1.0f);
+        }
+        // Negative anchor coordinates must never match unanchored (-1,-1) empty cells.
+        world.fog_visibility.assign(12u, 2u);
+        SceneStructure invalid_anchor{};
+        invalid_anchor.kind = SceneStructureKind::Food;
+        invalid_anchor.anchor_col = -1;
+        invalid_anchor.anchor_row = -1;
+        ASSERT_TRUE(!evaluate_structure_fog(world, invalid_anchor, 0u).visible);
+    } TEST_END();
+
+    TEST_CASE("Plant roots and anchor-only snapshots respect tactical, classic and disabled fog") {
+        using namespace ants::app::render3d;
+        ants::sim::WorldState world{};
+        world.width = 2u;
+        world.height = 1u;
+        world.fog_of_war_enabled = true;
+        world.fog_tactical = true;
+        world.fog_visibility = {0u, 2u};
+        const auto plant = [&]() { return evaluate_cell_fog(world, 0, 0); };
+        const auto prop = [&]() { return evaluate_structure_fog(world, {}, 0u); };
+        ASSERT_TRUE(!plant().visible && !prop().visible);
+        world.fog_visibility[0] = 1u;
+        ASSERT_TRUE(plant().visible && prop().visible);
+        ASSERT_EQ(plant().instance_flags, 0.25f);
+        ASSERT_EQ(prop().instance_flags, 0.25f);
+        world.fog_visibility[0] = 2u;
+        ASSERT_EQ(plant().instance_flags, 0.75f);
+        world.fog_tactical = false;
+        world.fog_revealed = {0u, 1u};
+        ASSERT_TRUE(!plant().visible && !prop().visible);
+        world.fog_revealed[0] = 1u;
+        ASSERT_TRUE(plant().visible && prop().visible);
+        ASSERT_EQ(plant().instance_flags, 0.75f);
+        ASSERT_EQ(prop().instance_flags, 0.75f);
+        world.fog_revealed.clear();
+        world.fog_of_war_enabled = false;
+        ASSERT_TRUE(plant().visible && prop().visible);
+        ASSERT_EQ(plant().instance_flags, 0.0f);
+        ASSERT_EQ(prop().instance_flags, 0.0f);
+        for (float active : {0.0f, 0.5f, 1.0f}) {
+            const float flag = encode_cohesive_fog_flag(active);
+            ASSERT_TRUE(flag > 0.05f && flag < 0.95f);
+            ASSERT_TRUE(flag > -0.5f && flag < 1.5f);
+        }
+    } TEST_END();
 
     TEST_CASE("cgltf parses and validates synthetic GLB triangle with material and node") {
         const std::vector<uint8_t> glb = build_synthetic_glb();

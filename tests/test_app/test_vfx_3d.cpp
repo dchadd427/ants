@@ -1543,6 +1543,18 @@ void run_cpu_tests() {
         ASSERT_TRUE(webgl_sh_vs.find("uniform int u_prepassMode;") != std::string::npos);
         ASSERT_TRUE(webgl_sh_fs.find("#define ANTS_WEBGL 1") != std::string::npos);
         ASSERT_TRUE(webgl_sh_fs.find("if (u_prepassMode != 0)") != std::string::npos);
+        ASSERT_TRUE(webgl_sh_fs.find("u_fogEnabled != 0 && v_fogExempt <= 0.05") != std::string::npos);
+        for (const auto* pbr : {&desktop_pbr, &webgl_pbr}) {
+            ASSERT_TRUE(pbr->find("v_fogExempt < 0.95") != std::string::npos);
+            ASSERT_TRUE(pbr->find("if (v_fogExempt <= 0.05)") != std::string::npos);
+            ASSERT_TRUE(pbr->find("if (fogSt.x < 0.005) discard;") != std::string::npos);
+            ASSERT_TRUE(pbr->find("(v_fogExempt - 0.25) / 0.50") != std::string::npos);
+            ASSERT_TRUE(pbr->find("float effRaw = max(rawFog, smoothRaw);") != std::string::npos);
+            ASSERT_TRUE(pbr->find("smoothstep(0.04, 0.44, effRaw)") != std::string::npos);
+            ASSERT_TRUE(pbr->find("smoothstep(0.56, 0.92, effRaw)") != std::string::npos);
+            ASSERT_TRUE(pbr->find("mix(0.64, 1.0, localExplored)") != std::string::npos);
+            ASSERT_TRUE(pbr->find("objActive <= 0.001 ? 0.0 : mix(objActive * 0.22, 1.0, localActive);") != std::string::npos);
+        }
 
         const std::string desktop_fxaa = preprocess_glsl(Renderer3D::fxaa_fs_source(), ShaderStage::Fragment, false);
         const std::string webgl_fxaa = preprocess_glsl(Renderer3D::fxaa_fs_source(), ShaderStage::Fragment, true);

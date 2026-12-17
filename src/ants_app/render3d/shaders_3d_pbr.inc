@@ -95,6 +95,7 @@ void main() {
         vec4 r1 = mix(texelFetch(u_poseTex, ivec2(baseX + 1, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 1, rB), 0), f);
         vec4 r2 = mix(texelFetch(u_poseTex, ivec2(baseX + 2, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 2, rB), 0), f);
 
+)GLSL" R"GLSL(
         vec4 lp4 = vec4(lp, 1.0);
         mp = vec3(dot(r0, lp4), dot(r1, lp4), dot(r2, lp4));
 
@@ -242,7 +243,7 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     float bias = max(0.00060 * (1.0 - max(dot(N, L), 0.0)), 0.00032) + 0.00014 * extraSpan;
     float z = proj.z - bias;
 #if defined(ANTS_WEBGL)
-    float staticSh;
+    float staticSh = 1.0;
     if (u_quality <= 0) {
         staticSh = texture(u_shadowMap, vec3(proj.xy, z));
     } else if (u_quality <= 2) {
@@ -262,6 +263,7 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     }
     if (u_quality == 1) {
         float s = u_shadowTexel * stepF;
+)GLSL" R"GLSL(
         float vis = texture(u_shadowMap, vec3(proj.xy + vec2( 0.65,  0.25) * s, z))
                   + texture(u_shadowMap, vec3(proj.xy + vec2(-0.65, -0.25) * s, z))
                   + texture(u_shadowMap, vec3(proj.xy + vec2(-0.25,  0.65) * s, z))
@@ -312,6 +314,7 @@ vec3 applyNormalMap(vec3 N, vec3 pos, vec2 uv, float normLayer, float normScale,
     vec3 dp1 = dFdx(pos), dp2 = dFdy(pos);
     vec2 duv1 = dFdx(uv), duv2 = dFdy(uv);
     float dpMax2 = max(dot(dp1, dp1), dot(dp2, dp2));
+)GLSL" R"GLSL(
     float uvMax2 = max(dot(duv1, duv1), dot(duv2, duv2));
     if (dpMax2 < 1e-30 || uvMax2 < 1e-30) return N;
     float dpScale = inversesqrt(dpMax2), uvScale = inversesqrt(uvMax2);
@@ -373,6 +376,7 @@ vec3 studioEnv(vec3 R, float rough) {
 )GLSL"
         + R"GLSL(    float rimSoft = smoothstep(0.68, 0.95, dot(R, u_rimDir)) * 0.52 + pow(max(dot(R, u_rimDir), 0.0), glintExp * 0.7) * 0.62 * sharp;
     return env + u_envKeyTint * (keySoft * sharp + (stripeA + stripeB) * (0.28 + 0.58 * sharp))
+)GLSL" R"GLSL(
                + u_envFillTint * (fillStrip * sharp + stripeB * 0.24)
                + u_envRimTint * rimSoft * sharp;
 }
@@ -423,16 +427,32 @@ float vnoise3(vec3 p) {
     return mix(mix(n00, n10, f.y), mix(n01, n11, f.y), f.z);
 }
 float fbm3(vec3 p) { return vnoise3(p) * 0.65 + vnoise3(p * 2.13 + vec3(13.7, 7.1, 4.3)) * 0.35; }
+)GLSL"
+        + R"GLSL(float sampleItemFog(vec2 xz) {
+    return texture(u_fogTex, clamp(xz / u_mapSize, vec2(0.001), vec2(0.999))).r;
+}
 
 void main() {
     if (v_allowUnderwater < 0.5 && v_worldPos.y < -0.035) discard;
 
     vec2 fogSt = vec2(1.0, 1.0);
-    if (u_fogEnabled != 0 && v_fogExempt < 0.5) {
-        float rawFog = texture(u_fogTex, clamp(v_worldPos.xz / u_mapSize, vec2(0.001), vec2(0.999))).r;
-        fogSt = vec2(smoothstep(0.08, 0.38, rawFog), smoothstep(0.60, 0.90, rawFog));
-        if (fogSt.x < 0.005) {
-            discard;
+    if (u_fogEnabled != 0 && v_fogExempt < 0.95) {
+        vec2 xz = v_worldPos.xz;
+        float rawFog = sampleItemFog(xz);
+        if (v_fogExempt <= 0.05) {
+            fogSt = vec2(smoothstep(0.08, 0.38, rawFog), smoothstep(0.60, 0.90, rawFog));
+            if (fogSt.x < 0.005) discard;
+        } else {
+            // CPU discovery keeps the mesh whole. Feather only its lighting without dimming active interiors.
+            vec2 d = vec2(0.50, 0.0);
+            float smoothRaw = 0.40 * rawFog + 0.15 * (sampleItemFog(xz + d) + sampleItemFog(xz - d)
+                                                      + sampleItemFog(xz + d.yx) + sampleItemFog(xz - d.yx));
+            float effRaw = max(rawFog, smoothRaw);
+            float objActive = clamp((v_fogExempt - 0.25) / 0.50, 0.0, 1.0);
+            float localExplored = smoothstep(0.04, 0.44, effRaw);
+            float localActive = smoothstep(0.56, 0.92, effRaw);
+            fogSt.x = mix(0.64, 1.0, localExplored);
+            fogSt.y = objActive <= 0.001 ? 0.0 : mix(objActive * 0.22, 1.0, localActive);
         }
     }
 
@@ -470,6 +490,7 @@ void main() {
     PBR_MP float metallic = matPbr.x;
     PBR_MP float roughness = matPbr.y;
     float normScale = matPbr.z;
+)GLSL" R"GLSL(
     int matKind = int(floor(matPbr.w + 0.5));
     int hasNorm = (matEmis.w > 0.5 && (v_flags & 1u) != 0u) ? 1 : 0;
 
@@ -586,6 +607,7 @@ void main() {
         ? mix(vec3(1.0), clamp(albedo * 1.7 + vec3(0.32), 0.0, 1.0), 0.24)
         : (metalPol > 0.001 ? mix(vec3(1.0), clamp(albedo * 1.45 + vec3(0.28), 0.0, 1.0), 0.55 * metalPol) : vec3(1.0));
 
+)GLSL" R"GLSL(
     float keyDot = max(dot(N, u_keyDir), 0.0);
     float spotFocus = mix(u_spotParams.x, u_spotParams.y, pow(keyDot, u_spotParams.z));
     float shadowVis = (u_useShadowMap != 0 && keyDot > 0.0) ? samplePbrShadow(v_worldPos, N, u_keyDir) : 1.0;
@@ -677,6 +699,7 @@ void main() {
         vec3 leafTint = albedo * vec3(1.22, 1.18, 0.72) + vec3(0.012, 0.018, 0.004);
         sssBounce = leafTint * (wrapLeaf * (1.0 - keyDot * 0.85) * 0.22 + backTrans * 0.34) * u_keyColor * 0.28 * aoEff * geoAo * min(u_lightMix.x, 1.2);
     } else if (matKind == 4) {
+)GLSL" R"GLSL(
         float wrapSoft = clamp((rawKeyN + 0.36) / 1.36, 0.0, 1.0);
         float velvet = pow(1.0 - NoV, 3.4) * rough * 0.15;
         vec3 warmSss = albedo * vec3(1.28, 1.06, 0.80) + vec3(0.014, 0.007, 0.003);
@@ -723,7 +746,7 @@ void main() {
         + R"GLSL(        float haze = clamp(max(distHaze * 0.86, edgeHaze), 0.0, 1.0) * u_flyoverFog.a;
         outCol = mix(outCol, u_flyoverFog.rgb, haze);
     }
-    if (u_fogEnabled != 0 && v_fogExempt < 0.5) {
+    if (u_fogEnabled != 0 && v_fogExempt < 0.95) {
         PBR_MP float fogLuma = dot(outCol, vec3(0.2126, 0.7152, 0.0722));
         PBR_MP vec3 shroudCol = mix(vec3(fogLuma), outCol, 0.44) * vec3(0.38, 0.43, 0.54);
         outCol = mix(shroudCol, outCol, fogSt.y) * fogSt.x;
@@ -826,7 +849,7 @@ void main() {
 #if defined(ANTS_WEBGL)
     if (u_prepassMode != 0) {
         if (v_allowUnderwater < 0.5 && v_worldY < -0.035) discard;
-        if (u_fogEnabled != 0 && v_fogExempt < 0.5) {
+        if (u_fogEnabled != 0 && v_fogExempt <= 0.05) {
             float rawFog = texture(u_fogTex, clamp(v_worldXZ / u_mapSize, vec2(0.001), vec2(0.999))).r;
             if (smoothstep(0.08, 0.38, rawFog) < 0.005) discard;
         }
