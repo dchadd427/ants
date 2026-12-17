@@ -210,6 +210,21 @@ void save(ants::app::Renderer& renderer, const fs::path& path, int w, int h) {
     require(file.good(), "Cannot write " + path.string());
 }
 
+void save_ppm(ants::app::Renderer& renderer, const fs::path& path, int w, int h) {
+    const SDL_Rect area{0, 0, w, h};
+    const size_t count = static_cast<size_t>(w) * static_cast<size_t>(h);
+    std::vector<uint8_t> rgba(count * 4u), rgb(count * 3u);
+    require(renderer.backend()->read_pixels_rgba(&area, rgba.data(), w * 4), "Readback failed");
+    for (size_t i = 0; i < count; ++i)
+        std::copy_n(rgba.data() + i * 4u, 3, rgb.data() + i * 3u);
+    std::ofstream file(path, std::ios::binary);
+    const std::string hdr = "P6\n" + std::to_string(w) + " " + std::to_string(h) + "\n255\n";
+    file.write(hdr.data(), static_cast<std::streamsize>(hdr.size()));
+    file.write(reinterpret_cast<const char*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
+    file.close();
+    require(file.good(), "Cannot write " + path.string());
+}
+
 void report(const std::string& label, double elapsed_ms, int frames) {
     const double ms = elapsed_ms / static_cast<double>(frames);
     std::cout << label << " (" << frames << " frames, GPU synchronized) "
@@ -220,11 +235,312 @@ struct Options {
     fs::path out;
     fs::path models_dir;
     fs::path photo_dir;
+    std::string mode{"default"};  // "default", "everything", "v51_closeup", "v51_small"
+    int width{1920};
+    int height{1080};
     bool run_before{true};
     bool run_after{true};
     bool run_clip{true};
     bool add_phone{false};
 };
+
+// Phase 5.1 Grand "Everything in One Frame" diorama: ALL 4 team anthills, ALL 6 ant classes (across all 4 teams),
+// and EVERY completed food & hero prop cleanly spaced in one sunlit arena with mud, pond water & fire!
+void capture_everything(SDL_Window* window, const Options& opt) {
+    const fs::path& out = opt.out;
+    fs::create_directories(out);
+    ants::assets::AssetArchive archive;
+    require(archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"),
+            "Missing animation metadata");
+    ants::assets::LevelData level;
+    require(level.load_from_file(std::string(ANTS_SOURCE_DIR) + "/assets/maps/TREASURE.LVL"), "Cannot load TREASURE");
+    SimulationEngine sim;
+    sim.init(level, 42u);
+    sim.set_fog_of_war_enabled(false);
+    auto& grid = sim.grid_mut();
+
+    // Use a spacious 24x24 sunny clearing near the center of TREASURE.LVL (with natural pond & mud nearby!)
+    const int32_t cx = static_cast<int32_t>(grid.width()) / 2;
+    const int32_t cy = static_cast<int32_t>(grid.height()) / 2;
+
+    // Clear existing interactive obstacles inside the showcase plaza [cx-10..cx+10, cy-9..cy+9]
+    for (int32_t y = cy - 9; y <= cy + 9; ++y) {
+        for (int32_t x = cx - 10; x <= cx + 10; ++x) {
+            if (!grid.in_bounds(x, y)) continue;
+            sim.clear_cell_interactive_silent({x, y});
+            auto& cell = grid.get_cell_mut({x, y});
+            cell.static_solid = false;
+            cell.interactive_id = 0u;
+            cell.base_owner_team = 255u;
+        }
+    }
+    // Remove pre-existing food schedules inside the plaza so nothing overlaps our curated diorama
+    level.food_schedules.erase(
+        std::remove_if(level.food_schedules.begin(), level.food_schedules.end(), [&](const auto& f) {
+            return std::abs(static_cast<int32_t>(f.x) - cx) <= 11 && std::abs(static_cast<int32_t>(f.y) - cy) <= 10;
+        }),
+        level.food_schedules.end());
+    level.anthill_spawns.erase(
+        std::remove_if(level.anthill_spawns.begin(), level.anthill_spawns.end(), [&](const auto& s) {
+            return std::abs(static_cast<int32_t>(s.x) - cx) <= 11 && std::abs(static_cast<int32_t>(s.y) - cy) <= 10;
+        }),
+        level.anthill_spawns.end());
+
+    auto place_item = [&](int dx, int dy, uint16_t chd_id, int fw, int fh) {
+        ants::sim::FoodObject obj{};
+        obj.col = static_cast<uint16_t>(cx + dx);
+        obj.row = static_cast<uint16_t>(cy + dy);
+        obj.units = 4u;
+        obj.value = 10u;
+        obj.remaining = 4u;
+        obj.thresholds = {4u};
+        obj.stage_tiles = {chd_id};
+        grid.add_food_object(obj);
+        for (int r = 0; r < fh; ++r) {
+            for (int c = 0; c < fw; ++c) {
+                const int32_t tx = static_cast<int32_t>(obj.col) + c - fw / 2;
+                const int32_t ty = static_cast<int32_t>(obj.row) + r - fh / 2;
+                if (!grid.in_bounds(tx, ty)) continue;
+                auto& cell = grid.get_cell_mut({tx, ty});
+                cell.static_solid = true;
+                cell.interactive_id = chd_id;
+                cell.anchor_x = static_cast<int16_t>(obj.col);
+                cell.anchor_y = static_cast<int16_t>(obj.row);
+            }
+        }
+        ants::assets::FoodSchedule anchor{};
+        anchor.x = obj.col;
+        anchor.y = obj.row;
+        level.food_schedules.push_back(anchor);
+    };
+
+    // ALL 4 Team Anthill Bases (Green 248, Red 247, Blue 246, Black 245) in the 4 quadrants!
+    place_item(-8, -6, 248u, 4, 4);  // Green Anthill (NW)
+    place_item(+7, -6, 247u, 4, 4);  // Red Anthill (NE)
+    place_item(-8, +6, 246u, 4, 4);  // Blue Anthill (SW)
+    place_item(+7, +6, 245u, 4, 4);  // Black Anthill (SE)
+
+    // Hero Food & Props Row 1 (Upper): Cracked Phone, Fire Wall, Mossy Boulder, Tall Grass
+    place_item(-3, -6, 276u, 3, 3);   // Half-buried Cracked Phone
+    for (int dx = -1; dx <= 2; ++dx)
+        grid.place_firewall(static_cast<uint32_t>(cx + dx), static_cast<uint32_t>(cy - 5), 1u);
+    place_item(+3, -6, 290u, 3, 3);   // Mossy Boulder (bigrock2)
+    place_item( 0, -8, 1325u, 3, 2);  // Tall Grass (grassbig1)
+
+    // Hero Food Row 2 (Mid-Upper): Pizza, Potted Meat, Cracker & Cheese, Pretzel, Lollipop
+    place_item(-6, -1, 390u, 2, 2);   // Wood-Fired Pizza (fdpizz1)
+    place_item(-3, -1, 357u, 2, 2);   // Potted Meat Tin (fdpmeat1)
+    place_item( 0, -1, 373u, 2, 2);   // Ritz Cracker & Cheese Whiz (fdcraks1)
+    place_item(+3, -1, 264u, 2, 2);   // Pretzel (fdpretz1)
+    place_item(+6, -1, 256u, 2, 2);   // Lollipop (fdsuckr1)
+
+    // Hero Props Row 3 (Lower): Sour Rings, Bobber, Hot-Pink Pen Cap, Pizza Tube
+    place_item(-5, +4, 280u, 2, 2);   // Sour Gummy Rings (fdfrl1)
+    place_item(-2, +4, 237u, 2, 2);   // Fishing Bobber (bobber)
+    place_item(+1, +4, 321u, 2, 1);   // Hot-Pink Pen Cap (pencal1)
+    place_item(+4, +4, 389u, 3, 1);   // Pizza in a Tube (pizzatube)
+
+    // Botanical Canopies (Bottom & Flanking): Clover Patch, Velvety Purple Lily, Dancing Flower Dropper
+    place_item(-4, +7, 404u, 2, 2);   // Dewy Clover Patch (clover1)
+    place_item( 0, +7, 414u, 2, 2);   // Velvety +30 deg Purple Lily (flower3a)
+    place_item(+4, +7, 420u, 2, 2);   // Dancing Oxeye-Daisy Flower Dropper (dflower1)
+    sim.mark_world_state_dirty();
+
+    // ALL 6 Playable Ant Classes across ALL 4 Teams in the sunny center stage (facing S/SE/SW for Dynamic Head Tilt!)
+    WorldState world = sim.get_world_state();
+    world.ants.clear();
+    auto pose = [&](AntType type, uint8_t team, int dx, int dy, uint8_t facing) {
+        ants::sim::AntSnapshot ant{};
+        ant.id = 9100u + static_cast<uint32_t>(world.ants.size());
+        ant.type = ant.raw_type = type;
+        ant.player_id = team;
+        ant.facing = facing;
+        ant.tile_x = cx + dx;
+        ant.tile_y = cy + dy;
+        ant.px = ant.tile_x * 32 + 16;
+        ant.py = ant.tile_y * 32 + 16;
+        world.ants.push_back(ant);
+    };
+    // Front Hero Lineup (all 6 classes across all 4 teams, facing South/SE/SW -> Dynamic Head Tilt #298!)
+    pose(AntType::Worker,  0u, -5, +1, 3u);
+    pose(AntType::Fire,    1u, -3, +1, 4u);
+    pose(AntType::Combat,  2u, -1, +1, 4u);
+    pose(AntType::Thief,   3u, +1, +1, 4u);
+    pose(AntType::Swimmer, 0u, +3, +1, 5u);
+    pose(AntType::Bomber,  1u, +5, +1, 5u);
+    // Secondary team-color proof row (Blue Worker, Black Fire, Green Combat, Red Thief, Blue Swimmer, Black Bomber)
+    pose(AntType::Worker,  2u, -4, -3, 4u);
+    pose(AntType::Fire,    3u, -2, -3, 3u);
+    pose(AntType::Combat,  0u,  0, -3, 4u);
+    pose(AntType::Thief,   1u, +2, -3, 5u);
+    pose(AntType::Swimmer, 2u, +4, -3, 4u);
+    pose(AntType::Bomber,  3u, +6, -3, 5u);
+
+    ants::app::Renderer renderer;
+    require(renderer.init(window, archive, ants::app::BackendKind::Gl2d), "OpenGL initialization failed");
+    SDL_GL_SetSwapInterval(0);
+    int32_t width = 0, height = 0;
+    require(renderer.get_output_size(width, height) && width > 0 && height > 0, "Unexpected drawable size");
+    renderer.set_canvas_size(width, height);
+    renderer.set_layout(ants::app::ScreenLayout::full_bleed_size(width, height));
+    const auto models = opt.models_dir.empty()
+        ? ants::app::render3d::discover_models_3d_dir({}, {})
+        : opt.models_dir.string();
+    require(!models.empty(), "Cannot find model pack");
+    std::string error;
+    if (!renderer.enable_view_3d(models, &error)) throw std::runtime_error(error);
+    renderer.set_level(level);
+    if (!opt.photo_dir.empty()) {
+        require(renderer.load_hyper_photo_assets(opt.photo_dir.string()), "Failed to load photogrammetry assets");
+    }
+    renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Day);
+    renderer.set_graphics_quality_3d(ants::app::render3d::GraphicsQuality::Ultra);
+    renderer.set_shadows_3d(true);
+
+    auto& cam = renderer.camera();
+    cam.zoom = 1.72f;
+    cam.center_on(cx * 32 + 16, cy * 32 + 16, sim.grid().width(), sim.grid().height());
+    cam.clamp_to_bounds(sim.grid().width(), sim.grid().height());
+
+    const bool hyper_on = opt.run_after && !opt.run_before;
+    renderer.set_hyperrealism_preview(hyper_on);
+    auto draw = [&](uint32_t clock_ms) {
+        renderer.pin_animation_clock(clock_ms);
+        const auto start = Clock::now();
+        renderer.begin_frame();
+        renderer.render_world(world, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+        renderer.backend()->flush_batch();
+        ants::gl::finish();
+        const double elapsed = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        require(ants::gl::get_error() == ants::gl::kNoError, "OpenGL frame failed");
+        return elapsed;
+    };
+    draw(1400u);
+    double total = 0.0;
+    for (int i = 0; i < 15; ++i) total += draw(1400u);
+    const std::string tag = hyper_on ? "everything_after" : "everything_before";
+    report(tag, total, 15);
+    save(renderer, out / (tag + ".png"), width, height);
+}
+
+// Phase 5.1 100% Hyperreal SMALL.LVL live gameplay still + 10.0s 1080p60 showcase video (600 frames)!
+void capture_v51_small(SDL_Window* window, const Options& opt) {
+    const fs::path& out = opt.out;
+    fs::create_directories(out / "frames_v51");
+    ants::assets::AssetArchive archive;
+    require(archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"),
+            "Missing animation metadata");
+    ants::assets::LevelData level;
+    require(level.load_from_file(std::string(ANTS_SOURCE_DIR) + "/assets/maps/SMALL.LVL"), "Cannot load SMALL.LVL");
+    SimulationEngine sim;
+    sim.init(level, 77u);
+    sim.set_fog_of_war_enabled(false);
+    const int32_t cx = static_cast<int32_t>(sim.grid().width()) / 2;
+    const int32_t cy = static_cast<int32_t>(sim.grid().height()) / 2;
+
+    // Spawn a lively 4-team all-6-class skirmish right in the sunny center of SMALL.LVL!
+    std::vector<uint32_t> team_a, team_b;
+    const AntType classes[6] = {
+        AntType::Combat, AntType::Fire, AntType::Bomber,
+        AntType::Thief, AntType::Swimmer, AntType::Worker
+    };
+    for (int i = 0; i < 6; ++i) {
+        const int dy = (i - 2);
+        const uint32_t a = sim.spawn_unit(static_cast<uint8_t>(i % 2), classes[i], {cx - 3, cy + dy});
+        const uint32_t b = sim.spawn_unit(static_cast<uint8_t>(2 + (i % 2)), classes[5 - i], {cx + 3, cy + dy});
+        if (a != 0u) team_a.push_back(a);
+        if (b != 0u) team_b.push_back(b);
+    }
+    auto step_skirmish = [&]() {
+        if (sim.current_tick() % 14u == 0u) {
+            const size_t n = std::min(team_a.size(), team_b.size());
+            for (size_t i = 0; i < n; ++i) {
+                ants::sim::AntOrder oa{}, ob{};
+                oa.ant_id = team_a[i]; oa.type = ants::sim::OrderType::Attack; oa.target_entity_id = static_cast<int32_t>(team_b[i]);
+                ob.ant_id = team_b[i]; ob.type = ants::sim::OrderType::Attack; ob.target_entity_id = static_cast<int32_t>(team_a[i]);
+                sim.issue_order(oa);
+                sim.issue_order(ob);
+            }
+        }
+        sim.tick();
+    };
+    for (int i = 0; i < 45; ++i) step_skirmish();
+
+    ants::app::Renderer renderer;
+    require(renderer.init(window, archive, ants::app::BackendKind::Gl2d), "OpenGL initialization failed");
+    SDL_GL_SetSwapInterval(0);
+    int32_t width = 0, height = 0;
+    require(renderer.get_output_size(width, height) && width == 1920 && height == 1080, "Unexpected drawable size");
+    renderer.set_canvas_size(width, height);
+    renderer.set_layout(ants::app::ScreenLayout::full_bleed_size(width, height));
+    const auto models = opt.models_dir.string();
+    std::string error;
+    if (!renderer.enable_view_3d(models, &error)) throw std::runtime_error(error);
+    renderer.set_level(level);
+    if (!opt.photo_dir.empty()) {
+        require(renderer.load_hyper_photo_assets(opt.photo_dir.string()), "Failed to load photogrammetry assets");
+    }
+    renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Day);
+    renderer.set_graphics_quality_3d(ants::app::render3d::GraphicsQuality::Ultra);
+    renderer.set_shadows_3d(true);
+    renderer.set_hyperrealism_preview(true);
+
+    auto frame_cam = [&](float zoom, float dx_px, float dy_px) {
+        auto& cam = renderer.camera();
+        cam.zoom = zoom;
+        cam.center_on(cx * 32 + 16 + static_cast<int32_t>(dx_px),
+                      cy * 32 + 16 + static_cast<int32_t>(dy_px),
+                      sim.grid().width(), sim.grid().height());
+        cam.clamp_to_bounds(sim.grid().width(), sim.grid().height());
+    };
+    auto draw = [&](const WorldState& world, uint32_t clock_ms, uint32_t sub_ms) {
+        renderer.pin_animation_clock(clock_ms);
+        const auto start = Clock::now();
+        renderer.begin_frame();
+        renderer.render_world(world, sim.grid(), -1, {}, false, false, -1, -1, -1,
+                              static_cast<float>(sub_ms) * 0.001f);
+        renderer.backend()->flush_batch();
+        ants::gl::finish();
+        const double elapsed = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        require(ants::gl::get_error() == ants::gl::kNoError, "OpenGL frame failed");
+        return elapsed;
+    };
+
+    // 1. Capture crisp 1920x1080 live gameplay hero still of 100% Hyperreal SMALL.LVL
+    frame_cam(1.68f, 0.0f, 0.0f);
+    draw(sim.get_world_state(), 2200u, 0u);
+    double total = 0.0;
+    for (int i = 0; i < 20; ++i) total += draw(sim.get_world_state(), 2200u, 0u);
+    report("v51_small_gameplay", total, 20);
+    save(renderer, out / "v51_gameplay.png", width, height);
+
+    if (!opt.run_clip) return;
+
+    // 2. Capture 10.0s @ 60 FPS (600 frames) sweeping 1080p60 showcase footage of 100% Hyperreal SMALL.LVL!
+    double clip_total = 0.0;
+    uint32_t ticks = 0;
+    constexpr uint32_t kClipFrames = 600u;
+    for (uint32_t i = 0; i < kClipFrames; ++i) {
+        SDL_PumpEvents();
+        const uint32_t ms = (i * 1000u + 30u) / 60u;
+        while (ticks < ms / ants::sim::TICK_MS) {
+            step_skirmish();
+            ++ticks;
+        }
+        const float t = static_cast<float>(i) / static_cast<float>(kClipFrames - 1u);
+        // Smooth S-curve figure-8 pan + gentle macro zoom-in across SMALL.LVL's anthills, pretzels, lollipops & skirmish!
+        const float ease = t * t * (3.0f - 2.0f * t);
+        const float pan_x = std::sin(t * 6.2831853f) * 76.0f;
+        const float pan_y = std::sin(t * 3.14159265f) * -36.0f + 16.0f;
+        const float zoom = 1.65f + 0.58f * ease;
+        frame_cam(zoom, pan_x, pan_y);
+        clip_total += draw(sim.get_world_state(), 2200u + ms, ms % ants::sim::TICK_MS);
+        std::ostringstream fn;
+        fn << "frame_" << std::setw(4) << std::setfill('0') << i << ".ppm";
+        save_ppm(renderer, out / "frames_v51" / fn.str(), width, height);
+    }
+    report("v51_small_clip", clip_total, static_cast<int>(kClipFrames));
+}
 
 void capture(SDL_Window* window, const Options& opt) {
     const fs::path& out = opt.out;
@@ -350,6 +666,12 @@ int main(int argc, char* argv[]) {
             opt.models_dir = argv[++i];
         } else if (arg == "--photo-dir" && i + 1 < argc) {
             opt.photo_dir = argv[++i];
+        } else if (arg == "--mode" && i + 1 < argc) {
+            opt.mode = argv[++i];
+        } else if (arg == "--width" && i + 1 < argc) {
+            opt.width = std::stoi(argv[++i]);
+        } else if (arg == "--height" && i + 1 < argc) {
+            opt.height = std::stoi(argv[++i]);
         } else if (arg == "--only-before") {
             opt.run_before = true;
             opt.run_after = false;
@@ -380,9 +702,15 @@ int main(int argc, char* argv[]) {
         ants::app::Gl2dBackend::configure_gl_attributes();
         std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
             SDL_CreateWindow("Hyperrealism preview", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
-                             1920, 1080, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN), SDL_DestroyWindow);
+                             opt.width, opt.height, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN), SDL_DestroyWindow);
         if (!window) throw std::runtime_error(SDL_GetError());
-        capture(window.get(), opt);
+        if (opt.mode == "everything") {
+            capture_everything(window.get(), opt);
+        } else if (opt.mode == "v51_small") {
+            capture_v51_small(window.get(), opt);
+        } else {
+            capture(window.get(), opt);
+        }
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         result = 1;

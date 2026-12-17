@@ -106,7 +106,7 @@ uint8_t extract_team_slot(const cgltf_data* data, const cgltf_material* mat, boo
     if (mat->name != nullptr) {
         const std::string_view n(mat->name);
         if (n == "chitin_team" || n == "chitin_gaster" || n == "weather_team_patch") return 1u;
-        if (n == "chitin_dark") return 2u;
+        if (starts_with(n, "chitin_dark")) return 2u;
         if (n == "item_hyper_soil_berm" || n == "anthill_mound_soil") return 4u;
         // Anthill-only custom colony recoloring slots (checked BEFORE extras.team_slot == 0,
         // and active in shader ONLY when seat has a custom color override):
@@ -160,17 +160,18 @@ float classify_mat_kind(std::string_view n, float metallic, float roughness, boo
     if (starts_with(n, "item_egg_") || n == "item_cola_spill" || n == "item_milk_spill" ||
         n == "item_nectar_gold" || starts_with(n, "item_jello") || n == "item_pizza_sauce" ||
         n == "item_water_puddle" || n == "Marinara" || n == "mat_dewdrop" ||
-        n == "macro_dewdrop" || n == "mat_raindrop" || starts_with(n, "Lime ") || starts_with(n, "Peach ")) {
+        n == "macro_dewdrop" || n == "mat_raindrop" || starts_with(n, "Lime ") || starts_with(n, "Peach ") ||
+        n == "mint" || n == "chip") {
         return 6.0f;
     }
-    if (n == "item_stone_granite" || n == "item_stone_quartz") return 5.0f;
+    if (n == "item_stone_granite" || n == "item_stone_quartz" || n == "granite") return 5.0f;
     if (n == "eye_white") return 7.0f;
     if (n == "eye_iris") return 8.0f;
     if (n == "eye_pupil") return 9.0f;
     if (starts_with(n, "eye_") || starts_with(n, "glass_") || starts_with(n, "item_tomato") ||
         starts_with(n, "item_candy") || n == "item_mustard" || n == "item_pickle" ||
         starts_with(n, "item_skit_") || n == "item_bowl_yellow" ||
-        starts_with(n, "rain_poncho_") ||
+        starts_with(n, "rain_poncho_") || n == "ivory" || n == "scarlet" || n == "pink" || n == "interior" ||
         (metallic < 0.35f && roughness < 0.24f && !has_normal_tex)) {
         return 1.0f;
     }
@@ -179,7 +180,7 @@ float classify_mat_kind(std::string_view n, float metallic, float roughness, boo
         n == "item_lettuce" || n == "item_stem_green" || n == "item_onion" ||
         starts_with(n, "mat_clover_") || starts_with(n, "lily_") || n == "mat_stem_leaf" ||
         n == "mat_calyx" || starts_with(n, "mat_petal_") || starts_with(n, "mat_pollen_") ||
-        n == "mat_stipule" || n == "meadow_grass") {
+        n == "mat_stipule" || n == "meadow_grass" || n == "blade") {
         return 3.0f;
     }
     if (starts_with(n, "item_bun") || starts_with(n, "item_chicken") || starts_with(n, "item_corndog") ||
@@ -195,7 +196,8 @@ float classify_mat_kind(std::string_view n, float metallic, float roughness, boo
         n == "item_pretzel_crust" || starts_with(n, "item_pez_") ||
         n == "Crust" || n == "Mozzarella" || n == "Salami" || n == "Pork" ||
         n == "cracker_baked" || n == "spray_cheese_cheddar" || n == "kosher_salt" ||
-        n == "mat_scarlet_cloth" || n == "mat_blue_cloth" || n == "mat_black_cloth" || n == "emerald_canvas") {
+        n == "mat_scarlet_cloth" || n == "mat_blue_cloth" || n == "mat_black_cloth" || n == "emerald_canvas" ||
+        n == "crust" || n == "crumb" || n == "rim" || n == "salt" || n == "paper") {
         return 4.0f;
     }
     return 0.0f;
@@ -640,9 +642,13 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             const bool is_eyelid_node = starts_with(node_lower, "eyelid_");
             bool is_winter_gear = starts_with(node_lower, "weather_winter_");
             bool is_rain_gear = starts_with(node_lower, "weather_rain_");
+            bool is_head_node = (node_lower == "move_face" || node_lower == "head_pivot" || node_lower == "head_root");
+            if (is_head_node) {
+                out.head_pivot = {wm.m[12], wm.m[13], wm.m[14]};
+            }
             int32_t cur_parent = rest[ref.node_idx].parent;
             for (uint32_t depth = 0u;
-                 cur_parent >= 0 && depth < node_count && !is_winter_gear && !is_rain_gear;
+                 cur_parent >= 0 && depth < node_count;
                  ++depth) {
                 const uint32_t up = static_cast<uint32_t>(cur_parent);
                 if (up >= node_count) break;
@@ -650,6 +656,10 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                     const std::string p_lower = lower_ascii(data->nodes[up].name);
                     if (starts_with(p_lower, "weather_winter_")) is_winter_gear = true;
                     else if (starts_with(p_lower, "weather_rain_")) is_rain_gear = true;
+                    if (!is_head_node && (p_lower == "move_face" || p_lower == "head_pivot" || p_lower == "head_root")) {
+                        is_head_node = true;
+                        out.head_pivot = {base_world[up].m[12], base_world[up].m[13], base_world[up].m[14]};
+                    }
                 }
                 cur_parent = rest[up].parent;
             }
@@ -658,7 +668,8 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                 (acc_uv != nullptr ? kRigidFlagHasUv : 0u) |
                 (is_eyelid_node ? kRigidFlagEyelid : 0u) |
                 (is_winter_gear ? kRigidFlagWeatherWinter : 0u) |
-                (is_rain_gear ? kRigidFlagWeatherRain : 0u));
+                (is_rain_gear ? kRigidFlagWeatherRain : 0u) |
+                (is_head_node ? kRigidFlagHead : 0u));
             for (size_t v = 0; v < v_count; ++v) {
                 RigidVertex rv{};
                 float p3[3] = {0.0f, 0.0f, 0.0f};

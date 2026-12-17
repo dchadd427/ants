@@ -696,6 +696,7 @@ void Renderer3D::draw_model_pass(const GlModelAsset& asset,
     const uint32_t pose_rows = asset.pose_rows();
     pbr_prog_.set_int("u_poseRows", static_cast<int32_t>(pose_rows));
     pbr_prog_.set_float("u_blinkAngle", asset.eyelid_closed_angle());
+    pbr_prog_.set_vec3("u_headPivot", asset.head_pivot().data());
     if (is_jello) {
         const float w = time_sec * 4.2f;
         const float sx = std::sin(w) * 0.042f + std::sin(w * 2.13f + 0.7f) * 0.015f;
@@ -763,6 +764,7 @@ void Renderer3D::draw_shadow_pass(size_t items_offset,
         if (!asset.valid() || count == 0u) return;
         const uint32_t pose_rows = asset.pose_rows();
         shadow_prog_.set_int("u_poseRows", static_cast<int32_t>(pose_rows));
+        shadow_prog_.set_vec3("u_headPivot", asset.head_pivot().data());
         gl::active_texture(gl::kTexture4);
         gl::bind_texture(gl::kTexture2D,
                          (pose_rows > 0u && asset.pose_tex() != 0u) ? asset.pose_tex() : tex_lib_.fallback_white());

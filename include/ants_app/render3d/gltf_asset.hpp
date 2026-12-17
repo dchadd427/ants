@@ -25,6 +25,7 @@ inline constexpr uint8_t kRigidFlagHasUv         = 1u << 0;  // 1u
 inline constexpr uint8_t kRigidFlagEyelid        = 1u << 1;  // 2u
 inline constexpr uint8_t kRigidFlagWeatherWinter = 1u << 2;  // 4u
 inline constexpr uint8_t kRigidFlagWeatherRain   = 1u << 3;  // 8u
+inline constexpr uint8_t kRigidFlagHead          = 1u << 4;  // 16u (head/neck assembly for dynamic head tilt #298)
 
 /// 40-byte tightly packed merged rigid-node vertex.
 struct RigidVertex {
@@ -110,6 +111,7 @@ struct BakedGltfCpu {
     bool has_blend{false};
     bool is_jello{false};
     float eyelid_closed_angle{0.0f};  // Max local +X eyelid closure radians extracted from "Blink" clip
+    std::array<float, 3> head_pivot{0.0f, 0.50f, 0.0f};  // Model-space neck/head pivot for dynamic head tilt (#298)
 
     const BakedClip* find_clip(std::string_view lower_name) const noexcept;
 };
@@ -210,6 +212,7 @@ public:
     bool has_blend() const noexcept { return has_blend_; }
     bool is_jello() const noexcept { return is_jello_; }
     float eyelid_closed_angle() const noexcept { return eyelid_closed_angle_; }
+    const std::array<float, 3>& head_pivot() const noexcept { return head_pivot_; }
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
 
     const BakedClip* find_clip(std::string_view lower_name) const noexcept;
@@ -235,6 +238,7 @@ private:
     bool has_blend_{false};
     bool is_jello_{false};
     float eyelid_closed_angle_{0.0f};
+    std::array<float, 3> head_pivot_{0.0f, 0.50f, 0.0f};
     uint64_t vram_bytes_{0};
 };
 

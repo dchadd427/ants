@@ -154,7 +154,7 @@ bool TextureLibrary3D::init(const ModelPack* textures_pack) {
 #if defined(__EMSCRIPTEN__)
         const uint32_t cap = std::clamp<uint32_t>(counts[k] + 4u, 8u, 128u);
 #else
-        const uint32_t cap = std::clamp<uint32_t>(counts[k] + 32u, 16u, 256u);
+        const uint32_t cap = std::clamp<uint32_t>(counts[k] + 192u, 16u, 512u);
 #endif
         arrays_[k] = create_empty_array(cap, kKindSrgb[k]);
         if (arrays_[k] == 0u) {
@@ -304,6 +304,7 @@ GlModelAsset::GlModelAsset(GlModelAsset&& other) noexcept
       has_blend_(other.has_blend_),
       is_jello_(other.is_jello_),
       eyelid_closed_angle_(other.eyelid_closed_angle_),
+      head_pivot_(other.head_pivot_),
       vram_bytes_(other.vram_bytes_) {
     other.vao_ = other.vbo_ = other.ibo_ = other.pose_tex_ = 0u;
     other.pose_rows_ = 0u;
@@ -337,6 +338,7 @@ GlModelAsset& GlModelAsset::operator=(GlModelAsset&& other) noexcept {
         has_blend_ = other.has_blend_;
         is_jello_ = other.is_jello_;
         eyelid_closed_angle_ = other.eyelid_closed_angle_;
+        head_pivot_ = other.head_pivot_;
         vram_bytes_ = other.vram_bytes_;
         other.vao_ = other.vbo_ = other.ibo_ = other.pose_tex_ = 0u;
         other.pose_rows_ = 0u;
@@ -485,6 +487,7 @@ bool GlModelAsset::upload(const BakedGltfCpu& cpu, TextureLibrary3D& tex_lib, gl
     has_blend_ = cpu.has_blend;
     is_jello_ = cpu.is_jello;
     eyelid_closed_angle_ = cpu.eyelid_closed_angle;
+    head_pivot_ = cpu.head_pivot;
     vram_bytes_ = vbo_bytes + ibo_bytes + sizeof(MaterialBlockUbo) + pose_bytes;
     return true;
 }
@@ -507,6 +510,7 @@ void GlModelAsset::destroy() noexcept {
     has_blend_ = false;
     is_jello_ = false;
     eyelid_closed_angle_ = 0.0f;
+    head_pivot_ = {0.0f, 0.50f, 0.0f};
     vram_bytes_ = 0u;
 }
 

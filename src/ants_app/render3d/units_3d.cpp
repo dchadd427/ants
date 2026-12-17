@@ -672,6 +672,14 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         const float base_tx = static_cast<float>(ant.draw_x) / 32.0f;
         const float base_tz = static_cast<float>(ant.draw_y) / 32.0f;
         const float target_yaw = kFacingYawRad[ant.facing & 7u];
+        // Issue #298: Calibrated dynamic head tilt toward 53-deg overhead camera on S/SE/SW facings
+        // (Fire Ant has -15.5 deg helmet brim -> S +6.0 deg, SE/SW +5.0 deg; other 5 classes -> S +14.0 deg, SE/SW +11.5 deg).
+        const uint8_t fdir = ant.facing & 7u;
+        const bool is_fire_ant = (ant.type == ants::sim::AntType::Fire);
+        constexpr float kDegToRad = 3.14159265f / 180.0f;
+        const float target_head_pitch = (fdir == 4u)
+            ? ((is_fire_ant ? 6.0f : 14.0f) * kDegToRad)
+            : ((fdir == 3u || fdir == 5u) ? ((is_fire_ant ? 5.0f : 11.5f) * kDegToRad) : 0.0f);
 
         // Per-ant distance-synchronized walk phase + presentation-only XZ/yaw smoothing between
         // discrete sim/sprite steps (zero moonwalking and zero tick-stepping jitter, never alters sim state).
@@ -686,6 +694,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             wt.smooth_tx = base_tx;
             wt.smooth_tz = base_tz;
             wt.smooth_yaw = target_yaw;
+            wt.smooth_head_pitch = target_head_pitch;
             wt.last_time = time_sec;
             wt.time_since_step = 0.0f;
             wt.est_speed = ant.is_on_mud ? 1.04f : 2.50f;
@@ -701,6 +710,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 wt.smooth_tx = base_tx;
                 wt.smooth_tz = base_tz;
                 wt.smooth_yaw = target_yaw;
+                wt.smooth_head_pitch = target_head_pitch;
             } else {
                 if (delta_dist > 1e-4f && is_walk_state) {
                     wt.accum_dist += static_cast<double>(delta_dist);
@@ -721,6 +731,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                     wt.smooth_tx = base_tx;
                     wt.smooth_tz = base_tz;
                     wt.smooth_yaw = target_yaw;
+                    wt.smooth_head_pitch = target_head_pitch;
                 } else {
                     constexpr float kPosSmoothRate = 22.0f;
                     const float pos_err = std::hypot(base_tx - wt.smooth_tx, base_tz - wt.smooth_tz);
@@ -747,6 +758,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                         wt.smooth_yaw += yaw_diff * yaw_alpha;
                         yaw_settled = false;
                     }
+                    const float pitch_alpha = 1.0f - std::exp(-dt / 0.10f);
+                    wt.smooth_head_pitch += (target_head_pitch - wt.smooth_head_pitch) * pitch_alpha;
                 }
             }
             const double smooth_dist = wt.accum_dist +
@@ -1264,7 +1277,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         inst.pose_row = pose_row;
         inst.clip_max_row = clip_max_row;
         inst.scale = ant_scale;
-        inst.extra = 0.0f;
+        inst.extra = (!is_land_death && !submerged && burrow_depth < 0.05f) ? wt.smooth_head_pitch : 0.0f;
         inst.team_id = static_cast<float>(ant.player_id & 3u);
         inst.allow_underwater = (in_water_pose || submerged) ? 1.0f : 0.0f;
         inst.flags = 1.0f;  // fog_exempt: ant already strictly gated by health::ant_drawn

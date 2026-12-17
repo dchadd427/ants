@@ -19,6 +19,7 @@ uniform mat4 u_viewProj;
 uniform sampler2D u_poseTex;
 uniform int u_poseRows;
 uniform float u_blinkAngle;   // max local +X eyelid closure radians for ant models (0 for non-blinking assets)
+uniform vec3 u_headPivot;     // model-space neck/head pivot for dynamic head tilt (#298)
 uniform int u_weatherGear;    // 0=off, 1=snow winter jacket, 2=rain storm poncho
 uniform vec4 u_jelloWobble; // xyz = shearX, shearZ, bellyBulge; w = enabled (>0)
 
@@ -107,6 +108,17 @@ void main() {
         if (abs(det) > 1e-10) {
             mn = normalize((n0 * ln.x + n1 * ln.y + n2 * ln.z) * sign(det));
         }
+    }
+
+    // Issue #298: Smoothed dynamic head tilt toward 53-deg overhead camera on S/SE/SW facings.
+    if (u_jelloWobble.w < 0.01 && i_teamMeta.z >= -0.5 && i_teamMeta.z <= 1.5 &&
+        (a_meta.w & 16u) != 0u && abs(i_animScale.w) > 0.0005) {
+        float hp = i_animScale.w;
+        float ch = cos(hp);
+        float sh = sin(hp);
+        vec3 dp = mp - u_headPivot;
+        mp = u_headPivot + vec3(dp.x, dp.y * ch + dp.z * sh, -dp.y * sh + dp.z * ch);
+        mn = vec3(mn.x, mn.y * ch + mn.z * sh, -mn.y * sh + mn.z * ch);
     }
 
     if (u_jelloWobble.w < 0.01 && (i_teamMeta.z < -0.5 || i_teamMeta.z > 1.5)) {
@@ -1117,6 +1129,7 @@ layout(location = 7) in vec4 i_teamMeta;
 uniform mat4 u_lightViewProj;
 uniform sampler2D u_poseTex;
 uniform int u_poseRows;
+uniform vec3 u_headPivot;
 uniform int u_weatherGear;
 #if defined(ANTS_WEBGL)
 uniform int u_prepassMode;
@@ -1158,6 +1171,13 @@ void main() {
 
         vec4 lp4 = vec4(a_pos, 1.0);
         mp = vec3(dot(r0, lp4), dot(r1, lp4), dot(r2, lp4));
+    }
+    if (i_teamMeta.z >= -0.5 && i_teamMeta.z <= 1.5 && (a_meta.w & 16u) != 0u && abs(i_animScale.w) > 0.0005) {
+        float hp = i_animScale.w;
+        float ch = cos(hp);
+        float sh = sin(hp);
+        vec3 dp = mp - u_headPivot;
+        mp = u_headPivot + vec3(dp.x, dp.y * ch + dp.z * sh, -dp.y * sh + dp.z * ch);
     }
     if (i_teamMeta.z < -0.5 || i_teamMeta.z > 1.5) {
         float pitchRad = i_animScale.w;
