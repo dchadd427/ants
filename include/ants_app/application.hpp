@@ -32,6 +32,7 @@
 #include "ants_replay/recorder.hpp"
 #include "ants_sim/sim_engine.hpp"
 #include "ants_app/renderer.hpp"
+#include "ants_app/win32_dwm_present.hpp"
 #include "ants_app/team_colors.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/scorecard.hpp"
@@ -436,6 +437,7 @@ public:
     /// tile where it is drawn (false: for the tests that measure what the aim is worth). Not a setting, not a command line option, not in the configuration.
     void set_others_aim_for_tests(bool on) noexcept { others_aim_ = on; }
     Renderer& renderer() noexcept { return *renderer_; }
+    Win32DwmCompositionPlan win32_dwm_composition_plan() const noexcept { return win32_dwm_plan_; }
     /// The geometry of the picture that the HUD, the renderer, the edge scroll and the pointer work in (screen_layout.hpp)
     const ScreenLayout& layout() const noexcept { return layout_; }
     /// The aspect the game runs in (the command line's, else the settings', else the platform's default: 16:9 on a desktop), the canvas that the window shows (SDL's logical size) and
@@ -1287,6 +1289,9 @@ private:
     void apply_match_zoom();                              // a match starts: the camera takes the remembered level if the kind of match and the map offer it, else 1
     void enforce_zoom_limits();                           // every frame: the camera's zoom inside zoom_limits() and the map's limit (no zoom while the offscreen target cannot be made), one report when that failure begins
     void request_swapchain_refresh(int frames) noexcept { swapchain_refresh_frames_ = std::max(swapchain_refresh_frames_, frames); }
+    void sync_win32_dwm_composition(bool force = false);
+    bool win32_dwm_state_initialized_{false};
+    Win32DwmCompositionPlan win32_dwm_plan_{};
     bool zoom_failure_reported_{false};                   // enforce_zoom_limits has said that the target cannot be made (for this failure)
     bool window_focused_{true};                           // false while another window / OS overlay (e.g. Windows Snipping Tool) has input focus
     int swapchain_refresh_frames_{0};                     // remaining frames to present with synchronous GPU flush (purges stale DWM/swapchain buffers)

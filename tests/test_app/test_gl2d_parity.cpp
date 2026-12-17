@@ -3,6 +3,8 @@
 // when a real video driver is active (pass --require-gl to fail if GL context cannot be opened).
 
 #include "ants_app/application.hpp"
+#include "ants_app/gl_api.hpp"
+#include "ants_app/win32_dwm_present.hpp"
 #include "ants_app/render_backend.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_assets/asset_archive.hpp"
@@ -17,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -50,6 +53,7 @@ using ants::app::ScaleMode;
 using ants::app::Sdl2dBackend;
 using ants::app::TextureAccess;
 using ants::app::TextureHandle;
+using ants::app::compute_win32_dwm_composition_plan;
 
 ApplicationConfig parse_cli(std::vector<std::string> args) {
     std::vector<std::string> full = {"ants"};
@@ -166,6 +170,25 @@ int main(int argc, char* argv[]) {
     // ------------------------------------------------------------------
     // Part 1: Pure coordinate math, CLI plumbing, and dummy fallback
     // ------------------------------------------------------------------
+    TEST_CASE("DWM frame extension requires interactive Windows OpenGL desktop fullscreen") {
+        const ants::app::Win32DwmCompositionPlan active{true, -1, true, true, true};
+        const ants::app::Win32DwmCompositionPlan inactive{false, 0, false, false, false};
+        ASSERT_TRUE(active != inactive);
+        for (bool windows : {false, true}) {
+            for (bool headless : {false, true}) {
+                for (bool opengl : {false, true}) {
+                    uint32_t flags = SDL_WINDOW_SHOWN;
+                    if (opengl) flags |= SDL_WINDOW_OPENGL;
+                    ASSERT_EQ(compute_win32_dwm_composition_plan(windows, headless, opengl, flags), inactive);
+                    ASSERT_EQ(compute_win32_dwm_composition_plan(windows, headless, opengl, flags | SDL_WINDOW_FULLSCREEN), inactive);
+                    const auto desktop = compute_win32_dwm_composition_plan(windows, headless, opengl, flags | SDL_WINDOW_FULLSCREEN_DESKTOP);
+                    ASSERT_EQ(desktop, (windows && !headless && opengl) ? active : inactive);
+                }
+            }
+        }
+        ASSERT_EQ(compute_win32_dwm_composition_plan(true, false, true, SDL_WINDOW_FULLSCREEN_DESKTOP), active);
+    } TEST_END();
+
     TEST_CASE("Gl2dBackend window_to_logical / logical_to_window handles 1x, 2x Retina, letterbox, pillarbox, and native mode") {
         float lx = 0.0f, ly = 0.0f;
         int32_t wx = 0, wy = 0;
@@ -486,6 +509,78 @@ int main(int argc, char* argv[]) {
                 ASSERT_NEAR(cy1, cy2, 0.004);
             } TEST_END();
 
+            TEST_CASE("Opaque presentation preserves default RGB and the bound offscreen framebuffer") {
+                Gl2dBackend::configure_gl_attributes();
+                std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+                    SDL_CreateWindow("gl_alpha", 0, 0, 320, 240, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN), SDL_DestroyWindow);
+                SDL_Window* win = window.get();
+                ASSERT_TRUE(win != nullptr);
+#if defined(_WIN32) && !defined(__EMSCRIPTEN__)
+                const auto desktop = compute_win32_dwm_composition_plan(true, false, true, SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN_DESKTOP);
+                ants::app::apply_win32_dwm_composition(win, desktop);
+                ASSERT_TRUE((SDL_GetWindowFlags(win) & SDL_WINDOW_HIDDEN) != 0);
+#endif
+                Gl2dBackend gl_b;
+                ASSERT_TRUE(gl_b.init(win));
+                ASSERT_FALSE(gl_b.opaque_backbuffer_alpha());
+                int32_t w = 0, h = 0;
+                gl_b.get_output_size(w, h);
+                ASSERT_TRUE(w >= 100 && h >= 80);
+                gl_b.set_logical_size(w, h);
+                gl_b.clear(18, 42, 99, 0);
+                gl_b.fill_rect(SDL_Rect{20, 20, 80, 60}, Color4u8{200, 110, 40, 64}, BlendMode::None);
+                const SDL_Rect clip{10, 10, 40, 40};
+                gl_b.set_clip_rect(&clip);
+                std::vector<uint8_t> pixels(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
+                ASSERT_TRUE(gl_b.read_pixels_rgba(nullptr, pixels.data(), w * 4));
+                auto expected = pixels;
+                for (size_t i = 0; i < expected.size(); i += 4u) {
+                    const size_t x = (i / 4u) % static_cast<size_t>(w);
+                    const size_t y = (i / 4u) / static_cast<size_t>(w);
+                    const bool inside = x >= 20u && x < 100u && y >= 20u && y < 80u;
+                    ASSERT_EQ(pixels[i], inside ? 200 : 18);
+                    ASSERT_EQ(pixels[i + 1u], inside ? 110 : 42);
+                    ASSERT_EQ(pixels[i + 2u], inside ? 40 : 99);
+                    ASSERT_EQ(pixels[i + 3u], inside ? 64 : 0);
+                    expected[i + 3u] = 255;
+                }
+
+                const auto target = gl_b.create_texture_rgba(8, 8, TextureAccess::Target);
+                ASSERT_TRUE(target && gl_b.set_render_target(target));
+                gl_b.clear(7, 8, 9, 17);
+                ants::gl::GLint before = 0, after = 0;
+                ants::gl::get_integerv(ants::gl::kFramebufferBinding, &before);
+                ASSERT_NE(before, 0);
+                // Target clear disables scissoring. Reinstate a real GL clip to exercise the full-surface clear.
+                ants::gl::enable(ants::gl::kScissorTest);
+                ants::gl::scissor(clip.x, clip.y, clip.w, clip.h);
+                gl_b.set_opaque_backbuffer_alpha(true);
+                ASSERT_TRUE(gl_b.opaque_backbuffer_alpha());
+                gl_b.enforce_opaque_default_backbuffer_alpha();
+                ants::gl::get_integerv(ants::gl::kFramebufferBinding, &after);
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_EQ(before, after);
+                ASSERT_EQ(gl_b.get_render_target(), target);
+                uint8_t offscreen[8 * 8 * 4]{};
+                ASSERT_TRUE(gl_b.read_pixels_rgba(nullptr, offscreen, 8 * 4));
+                for (size_t i = 3; i < sizeof(offscreen); i += 4u) ASSERT_EQ(offscreen[i], 17);
+                ASSERT_TRUE(gl_b.set_render_target(TextureHandle{}));
+                ASSERT_TRUE(gl_b.read_pixels_rgba(nullptr, pixels.data(), w * 4));
+                ASSERT_EQ(pixels, expected);
+                const int32_t interval = gl_b.swap_interval();
+                gl_b.set_present_sync(true);
+                gl_b.present();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_NE(gl_b.swap_interval(), -1);
+                ASSERT_EQ(gl_b.swap_interval(), interval);
+#if defined(_WIN32) && !defined(__EMSCRIPTEN__)
+                ants::app::apply_win32_dwm_composition(win, compute_win32_dwm_composition_plan(true, false, true, SDL_WINDOW_OPENGL));
+                ASSERT_TRUE((SDL_GetWindowFlags(win) & SDL_WINDOW_HIDDEN) != 0);
+#endif
+                gl_b.shutdown();
+                ASSERT_FALSE(gl_b.opaque_backbuffer_alpha());
+            } TEST_END();
+
             TEST_CASE("Real OpenGL Core Gl2dBackend initializes tear-free VSync (never adaptive -1) and supports swap interval re-apply") {
                 Gl2dBackend::configure_gl_attributes();
                 SDL_Window* win = SDL_CreateWindow("gl_vsync", 0, 0, 320, 240, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
@@ -528,6 +623,8 @@ int main(int argc, char* argv[]) {
         cfg.start_in_map_select = false;
         Application app;
         ASSERT_TRUE(app.init(cfg));
+        ASSERT_FALSE(app.win32_dwm_composition_plan().extend_frame);
+        ASSERT_FALSE(app.renderer().opaque_backbuffer_alpha());
         ASSERT_EQ(app.renderer().backend_kind(), BackendKind::Sdl2d);
         ASSERT_TRUE(app.renderer().get_sdl_renderer() != nullptr);
         ASSERT_TRUE(app.renderer().handles_event_scaling());

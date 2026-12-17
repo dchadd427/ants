@@ -402,6 +402,7 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
         }
     }
     if (we.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
+        sync_win32_dwm_composition(false);
         window_focused_ = true;
         wheel_.reset();
         set_app_active(true);
@@ -464,6 +465,7 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
     if (we.event == SDL_WINDOWEVENT_SIZE_CHANGED) cancel_touch();              // (a rotation, a fullscreen toggle, the address bar: the same spot of the glass is another pixel of the picture, and a finger that rests would become a drag)
     if (we.event == SDL_WINDOWEVENT_SIZE_CHANGED || we.event == SDL_WINDOWEVENT_RESIZED || we.event == SDL_WINDOWEVENT_MAXIMIZED ||
         we.event == SDL_WINDOWEVENT_RESTORED) {
+        sync_win32_dwm_composition(false);
         if (renderer_ && window_) {
             const uint32_t wf = SDL_GetWindowFlags(window_);
             config_.fullscreen = (wf & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
@@ -600,6 +602,8 @@ void Application::apply_match_fullscreen(bool enter) {
             SDL_SetWindowMouseGrab(window_, SDL_FALSE);
         }
         SDL_SetWindowFullscreen(window_, SDL_WINDOW_FULLSCREEN_DESKTOP);
+        sync_win32_dwm_composition(true);
+        request_swapchain_refresh(2);
         config_.fullscreen = true;
         display_mode_ = game_menu::DisplayMode::Borderless;
         auto_fullscreen_active_ = true;
@@ -614,6 +618,8 @@ void Application::apply_match_fullscreen(bool enter) {
                 SDL_SetWindowMouseGrab(window_, SDL_FALSE);
             }
             SDL_SetWindowFullscreen(window_, 0);
+            sync_win32_dwm_composition(true);
+            request_swapchain_refresh(2);
             config_.fullscreen = false;
             display_mode_ = game_menu::DisplayMode::Windowed;
             if (aspect_auto_) sync_auto_aspect_for_current_display();
@@ -624,6 +630,23 @@ void Application::apply_match_fullscreen(bool enter) {
 #else
     (void)enter;
 #endif
+}
+
+void Application::sync_win32_dwm_composition(bool force) {
+#if defined(_WIN32) && !defined(__EMSCRIPTEN__)
+    constexpr bool kIsWin32 = true;
+#else
+    constexpr bool kIsWin32 = false;
+#endif
+    const uint32_t wf = window_ ? SDL_GetWindowFlags(window_) : 0u;
+    const bool is_opengl = window_ != nullptr && (wf & SDL_WINDOW_OPENGL) != 0;
+    const auto plan = compute_win32_dwm_composition_plan(kIsWin32, config_.headless, is_opengl, wf);
+    if (renderer_) renderer_->set_opaque_backbuffer_alpha(plan.enforce_opaque_backbuffer_alpha);
+    if (window_ && (force || !win32_dwm_state_initialized_ || plan != win32_dwm_plan_)) {
+        apply_win32_dwm_composition(window_, plan);
+        win32_dwm_plan_ = plan;
+        win32_dwm_state_initialized_ = true;
+    }
 }
 
 game_menu::DisplayMode Application::current_display_mode() const noexcept {
@@ -973,6 +996,7 @@ bool Application::apply_display_mode(game_menu::DisplayMode mode, int32_t w, int
             }
         }
     }
+    sync_win32_dwm_composition(true);
     request_swapchain_refresh(2);
     apply_frame_pacing();
     if (aspect_auto_) sync_auto_aspect_for_current_display();
