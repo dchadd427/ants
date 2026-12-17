@@ -1248,7 +1248,7 @@ body.embed { padding: 0; }
 #vision-bar button[hidden] { display: none; }
 #vision-bar .vision-name { max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #vision-bar button:not([data-v="-1"])[aria-checked="true"] {
-  cursor: pointer;
+  touch-action: manipulation;
   color: var(--team);
   border-color: var(--team);
   background: color-mix(in srgb, var(--team) 14%, var(--bg-elev));

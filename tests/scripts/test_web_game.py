@@ -310,7 +310,7 @@ class TheLookIsTheFrontPages(PageCase):
             self.assertEqual(ours[name], button[name], name)
         self.assertEqual(ours["border"].split()[1:], button["border"].split()[1:], "the frame's style and color")
         self.assertEqual(ours["background"], "var(--input-bg)")
-        self.assertEqual(len(re.findall(r'<div class="seg[ "][^>]*role="radiogroup"', self.page)), 2)           # (the replay bar's speed + player-focus: TheReplayPage)
+        self.assertEqual(len(re.findall(r'<div class="seg[ "][^>]*role="radiogroup"', self.page)), 3)           # (the replay bar's speed + player-focus + solo vision: TheReplayPage)
 
     def test_the_black_boxes_are_the_front_pages(self):
         pbar = rule(self.player_css, ".progress-bar-container")
