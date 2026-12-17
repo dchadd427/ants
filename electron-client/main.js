@@ -722,7 +722,8 @@ async function assignShard() {
 async function fetchHubState() {
   const baseUrl = getActiveServerUrl();
   const now = Date.now();
-  const probeFresh = shardsEndpointProbeState.baseUrl === baseUrl && (now - shardsEndpointProbeState.checkedAt) < 60000;
+  const shardsProbeTtlMs = shardsEndpointProbeState.multi ? 60000 : 10 * 60 * 1000;
+  const probeFresh = shardsEndpointProbeState.baseUrl === baseUrl && (now - shardsEndpointProbeState.checkedAt) < shardsProbeTtlMs;
   let useShards = probeFresh ? Boolean(shardsEndpointProbeState.multi) : true;
   let lobbiesRes = null;
 

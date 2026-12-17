@@ -306,7 +306,7 @@
             try { if (win.top !== win) return; } catch (e) { return; }               // (a game in a frame of another page has no strip)
             var over = parseOver(text);
             if (!over) { tellHere('none'); return; }
-            var key = seatKey(local, over.room, over.seat);
+            var key = seatKey(local, over.room, over.seat) || seatKey(session, over.room, over.seat);
             if (!key) { tellHere('none'); return; }
             st.over = over;
             st.key = key;

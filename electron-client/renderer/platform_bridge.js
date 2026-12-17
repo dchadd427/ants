@@ -568,6 +568,41 @@
   function createWebBridge() {
     const statusListeners = new Set();
     let verifiedRejoinOffer = null;
+    const SHARDS_PROBE_STORAGE_KEY = 'ants.hub.shardsProbe.v1';
+    const SHARDS_ON_PROBE_TTL_MS = 60 * 1000;
+    const SHARDS_OFF_PROBE_TTL_MS = 10 * 60 * 1000;
+
+    function readShardsProbe(memProbe, baseUrl, now) {
+      const isFresh = (entry) => {
+        if (!entry || entry.baseUrl !== baseUrl || typeof entry.multi !== 'boolean' || typeof entry.checkedAt !== 'number') {
+          return false;
+        }
+        const ttl = entry.multi ? SHARDS_ON_PROBE_TTL_MS : SHARDS_OFF_PROBE_TTL_MS;
+        return now >= entry.checkedAt && (now - entry.checkedAt) < ttl;
+      };
+      if (isFresh(memProbe)) return memProbe;
+      try {
+        if (root.localStorage) {
+          const raw = root.localStorage.getItem(SHARDS_PROBE_STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (isFresh(parsed)) return parsed;
+          }
+        }
+      } catch (_err) {}
+      return null;
+    }
+
+    function writeShardsProbe(baseUrl, multi, now) {
+      const entry = { baseUrl, multi: Boolean(multi), checkedAt: now };
+      try {
+        if (root.localStorage) {
+          root.localStorage.setItem(SHARDS_PROBE_STORAGE_KEY, JSON.stringify(entry));
+        }
+      } catch (_err) {}
+      return entry;
+    }
+
     const REJOIN_PREFIX = 'ants.rejoin.';
     const REJOIN_MAX_AGE_MS = 3 * 60 * 60 * 1000;
     const REJOIN_FUTURE_MS = 60 * 1000;
@@ -1071,19 +1106,17 @@
       async fetchHubState() {
         const baseUrl = WEB_SERVER_URL;
         const now = Date.now();
-        const probeFresh =
-          this._shardsProbe &&
-          this._shardsProbe.baseUrl === baseUrl &&
-          (now - this._shardsProbe.checkedAt) < 60000;
-        let useShards = probeFresh ? Boolean(this._shardsProbe.multi) : true;
+        const cachedProbe = readShardsProbe(this._shardsProbe, baseUrl, now);
+        if (cachedProbe) this._shardsProbe = cachedProbe;
+        let useShards = cachedProbe ? Boolean(cachedProbe.multi) : true;
         let lobbiesRes = null;
 
         if (useShards) {
           lobbiesRes = await fetchJson(`${baseUrl}/hub/shards/lobbies`, 4000);
           if (lobbiesRes.ok && lobbiesRes.data && Array.isArray(lobbiesRes.data.lobbies)) {
-            this._shardsProbe = { baseUrl, multi: true, checkedAt: now };
+            this._shardsProbe = writeShardsProbe(baseUrl, true, now);
           } else if (lobbiesRes.status === 404 || lobbiesRes.status === 503) {
-            this._shardsProbe = { baseUrl, multi: false, checkedAt: now };
+            this._shardsProbe = writeShardsProbe(baseUrl, false, now);
             useShards = false;
             lobbiesRes = null;
           } else if (!lobbiesRes.ok && lobbiesRes.status === 0) {
@@ -1308,8 +1341,12 @@
           return { ok: true, match: null };
         }
 
+        const skipRoom = typeof opts.skipRoom === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(opts.skipRoom.trim())
+          ? opts.skipRoom.trim()
+          : '';
         combined.sort((a, b) => b.writtenMs - a.writtenMs);
         for (const cand of combined.slice(0, 4)) {
+          if (skipRoom && cand.room === skipRoom) continue;
           const probe = await probeWebRejoinCheck(baseUrl, cand.room, cand.key);
           if (!probe.authoritative) continue;
           if (probe.data.rejoinable === true) {
@@ -1596,6 +1633,11 @@
                 root.localStorage.setItem(opts.rejoinEntry.name, opts.rejoinEntry.text);
               }
             } catch (_err) {}
+            try {
+              if (root.sessionStorage) {
+                root.sessionStorage.setItem(opts.rejoinEntry.name, opts.rejoinEntry.text);
+              }
+            } catch (_err) {}
           } else if (
             typeof opts.seatKey === 'string' &&
             /^[0-9a-fA-F]{32}$/.test(opts.seatKey.trim()) &&
@@ -1606,17 +1648,22 @@
             opts.seat >= 0 &&
             opts.seat <= 3
           ) {
+            const joinPath = normalizeShardWsPath(opts.wsPath);
+            const wsAddr = baseUrl.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://') + joinPath;
+            const keyName = `ants.rejoin.${opts.room.trim()}.${opts.seat}`;
+            const keyPayload = JSON.stringify({
+              k: opts.seatKey.trim().toLowerCase(),
+              s: wsAddr,
+              t: Date.now(),
+            });
             try {
               if (root.localStorage) {
-                const joinPath = normalizeShardWsPath(opts.wsPath);
-                const wsAddr = baseUrl.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://') + joinPath;
-                const keyName = `ants.rejoin.${opts.room.trim()}.${opts.seat}`;
-                const keyPayload = JSON.stringify({
-                  k: opts.seatKey.trim().toLowerCase(),
-                  s: wsAddr,
-                  t: Date.now(),
-                });
                 root.localStorage.setItem(keyName, keyPayload);
+              }
+            } catch (_err) {}
+            try {
+              if (root.sessionStorage) {
+                root.sessionStorage.setItem(keyName, keyPayload);
               }
             } catch (_err) {}
           }

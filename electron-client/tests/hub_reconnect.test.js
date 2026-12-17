@@ -450,3 +450,31 @@ test('createHubWsController.nudgeIfOverdue recovers throttled background-tab tim
   assert.equal(ctrl.nudgeIfOverdue(), false);
   ctrl.disconnect();
 });
+
+test('Issue #233: renderer hydrates signed-in user from /hub/me before WS welcome and renders Offline/Private lobby badges clearly', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'styles.css'), 'utf8');
+
+  // 1. probeInitialHubAuth hydrates state.discordUser from res.you and updates profile/chat lock immediately
+  const probeIdx = appSrc.indexOf('async function probeInitialHubAuth()');
+  assert.ok(probeIdx !== -1);
+  const probeBody = appSrc.slice(probeIdx, probeIdx + 1200);
+  assert.match(probeBody, /parseHubYouPayload\(res\.you,\s*state\.discordUser\)/);
+  assert.match(probeBody, /updateProfileHeader\(\)/);
+
+  // 2. isKnownSignedIn keeps profile header & chat composer signed-in during connecting/reconnecting WS
+  assert.match(appSrc, /function isKnownSignedIn\(\)/);
+  assert.match(appSrc, /state\.wsAuthenticated \|\| state\.wsReconnecting \|\| state\.initialAuthSignedIn/);
+  assert.match(appSrc, /Connecting to chat\.\.\./);
+  assert.match(appSrc, /Reconnecting to chat\.\.\./);
+
+  // 3. Offline and Private lobby header badges are distinct and unmistakable
+  assert.match(appSrc, /visBadge\.className = 'badge offline'/);
+  assert.match(appSrc, /Offline \\u00b7 Local Only/);
+  assert.match(appSrc, /visBadge\.className = 'badge private'/);
+  assert.match(appSrc, /Private \\u00b7 Unlisted/);
+  assert.match(cssSrc, /\.badge\.private\s*\{/);
+  assert.match(cssSrc, /\.badge\.offline\s*\{/);
+});

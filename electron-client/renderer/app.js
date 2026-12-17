@@ -999,8 +999,16 @@
     };
   }
 
+  function isKnownSignedIn() {
+    return Boolean(
+      (state.wsAuthenticated || state.wsReconnecting || state.initialAuthSignedIn) &&
+      state.discordUser &&
+      state.discordUser.name
+    );
+  }
+
   function getActivePlayerName() {
-    if ((state.wsAuthenticated || state.wsReconnecting) && state.discordUser && state.discordUser.name) {
+    if (isKnownSignedIn()) {
       return state.discordUser.nick || state.discordUser.name;
     }
     if (state.platformInfo && state.platformInfo.devMode && state.devUser) {
@@ -1010,7 +1018,7 @@
   }
 
   function getActivePlayDisplayName() {
-    if ((state.wsAuthenticated || state.wsReconnecting) && state.discordUser && state.discordUser.name) {
+    if (isKnownSignedIn()) {
       if (state.playIdentity && state.playIdentity.name) {
         return state.playIdentity.name;
       }
@@ -1665,7 +1673,7 @@
     isHubOnline: () => state.hub.online,
     isDiscordSignedIn,
     getSignedInProfile: () => {
-      if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
+      if (isKnownSignedIn()) {
         const rawAvatarUrl = state.discordUser.avatarUrl ? String(state.discordUser.avatarUrl) : '';
         const avatarFailed =
           typeof isAvatarUrlFailed === 'function' && rawAvatarUrl ? isAvatarUrlFailed(rawAvatarUrl) : false;
@@ -1818,7 +1826,13 @@
           pass: typeof res.pass === 'string' ? res.pass : '',
           fetchedAt: Date.now(),
         };
+        if (res.you && typeof res.you === 'object' && typeof res.you.name === 'string' && res.you.name.trim()) {
+          state.discordUser = parseHubYouPayload(res.you, state.discordUser);
+          state.myGuestHandle = '';
+        }
         markInitialAuthResolved(true);
+        updateProfileHeader();
+        if (nameSheetCtrl) nameSheetCtrl.onYouUpdated();
         refreshRejoinMatchOffer(true);
       } else if (!state.wsAuthenticated) {
         markInitialAuthResolved(false);
@@ -2222,7 +2236,8 @@
     state.rejoinLastCheckAt = now;
     try {
       const authed = Boolean(state.wsAuthenticated || state.discordUser || state.initialAuthSignedIn);
-      const res = await platform.checkActiveMatch({ authed });
+      const skipRoom = state.activeView === 'lobby' && state.lobby.roomCode ? state.lobby.roomCode : '';
+      const res = await platform.checkActiveMatch({ authed, skipRoom });
       const nextOffer = res && res.ok && res.match && typeof res.match === 'object' && res.match.room
         ? res.match
         : null;
@@ -2381,8 +2396,8 @@
 
   function syncGlobalChatAuthLock() {
     const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
-    const reconnectingAuth = Boolean(!signedIn && state.wsReconnecting && state.discordUser && state.discordUser.name);
-    const showComposer = signedIn || reconnectingAuth;
+    const pendingAuth = Boolean(!signedIn && isKnownSignedIn());
+    const showComposer = signedIn || pendingAuth;
     const inLobby = state.activeView === 'lobby';
     const isRoom = state.activeChatTab === 'room' && inLobby;
     const form = $('globalChatForm');
@@ -2396,8 +2411,10 @@
 
     if (input) {
       input.disabled = !signedIn;
-      if (reconnectingAuth) {
-        input.placeholder = 'Reconnecting to chat...';
+      if (pendingAuth) {
+        input.placeholder = navigator.onLine === false
+          ? 'Chat offline...'
+          : (state.wsReconnecting ? 'Reconnecting to chat...' : 'Connecting to chat...');
       } else if (w <= 560) {
         input.placeholder = signedIn ? 'Message...' : 'Sign in to chat';
       } else if (w <= 860) {
@@ -2433,8 +2450,8 @@
     if (typeof modalsCtrl !== 'undefined' && modalsCtrl && typeof modalsCtrl.refreshProfileCard === 'function') {
       modalsCtrl.refreshProfileCard();
     }
-    const signedIn = Boolean((state.wsAuthenticated || state.wsReconnecting) && state.discordUser && state.discordUser.name);
-    const reconnectingAuth = Boolean(state.wsReconnecting && !state.wsConnected && state.discordUser && state.discordUser.name);
+    const signedIn = isKnownSignedIn();
+    const reconnectingAuth = Boolean(signedIn && !state.wsAuthenticated);
     const name = getActivePlayerName();
     const role = signedIn ? (state.discordUser.role || 'none') : 'none';
     const nameEl = $('profileName');
@@ -2503,7 +2520,9 @@
         else if (ch && ch.nodeType === 3 && ch.textContent !== avatarInitial) ch.textContent = avatarInitial;
       }
     }
-    let statusText = signedIn ? (reconnectingAuth ? (navigator.onLine === false ? 'Offline' : 'Reconnecting...') : 'Discord') : 'Guest';
+    let statusText = signedIn
+      ? (reconnectingAuth ? (navigator.onLine === false ? 'Offline' : (state.wsReconnecting ? 'Reconnecting...' : 'Connecting...')) : 'Discord')
+      : 'Guest';
     if (state.gameRunning) {
       statusText = (state.gameLaunchKind === 'spectate' || state.gameLaunchKind === 'replay') ? 'Spectating' : 'In Match';
     }
@@ -4672,16 +4691,16 @@
         state.lobby.connecting = false;
         state.lobby.serverRoom = null;
         if (state.activeView === 'lobby') {
+          renderLobbyView();
           $('roomChatSub').textContent = `Room ${code} \u00b7 Offline (Local launch ready)`;
-          updateLaunchSummary();
         }
         sendHubPresence(true);
       } else if (st === 'online') {
         clearTimeout(connectUnlockTimer);
         state.lobby.connecting = false;
         if (state.activeView === 'lobby') {
+          renderLobbyView();
           $('roomChatSub').textContent = `Room ${code} \u00b7 Live`;
-          updateLaunchSummary();
         }
       } else if (st === 'closed' || st === 'refused' || st === 'removed' || st === 'superseded') {
         clearTimeout(connectUnlockTimer);
@@ -4689,7 +4708,7 @@
         state.lobby.connecting = false;
         state.lobby.serverRoom = null;
         state.lobby.starting = false;
-        if (state.activeView === 'lobby') updateLaunchSummary();
+        if (state.activeView === 'lobby') renderLobbyView();
         sendHubPresence(true);
       }
     });
@@ -4996,10 +5015,18 @@
     }
 
     const visBadge = $('lobbyVisBadge');
+    const isOfflineRoom = !isConnected && !state.lobby.connecting;
     const connStateTag = state.lobby.connecting ? ' \u00b7 Connecting...' : (isConnected ? '' : ' \u00b7 Offline');
-    if (vis === 'public') {
+    if (isOfflineRoom) {
+      visBadge.className = 'badge offline';
+      visBadge.textContent = vis === 'public' ? 'Offline \u00b7 Local Only' : 'Offline \u00b7 Private';
+      $('lobbySubtitle').textContent = 'Not connected to game server — this room is NOT listed in Public Lobbies. Launch locally with bots or reconnect.';
+      $('roomCodePill').classList.remove('hidden');
+      $('roomCodeText').textContent = `CODE: ${state.lobby.roomCode}`;
+      $('roomChatSub').textContent = `Room ${state.lobby.roomCode} \u00b7 ${vis === 'public' ? 'Public' : 'Private'}${connStateTag}`;
+    } else if (vis === 'public') {
       visBadge.className = 'badge open';
-      visBadge.textContent = 'Public Game';
+      visBadge.textContent = state.lobby.connecting ? 'Public \u00b7 Connecting...' : 'Public Game';
       $('lobbySubtitle').textContent = isLeader
         ? 'Listed in Open & Waiting Rooms so players can join, or fill seats with bots.'
         : 'Joined public lobby — click READY when you are ready for the host to start.';
@@ -5007,11 +5034,11 @@
       $('roomCodeText').textContent = `CODE: ${state.lobby.roomCode}`;
       $('roomChatSub').textContent = `Room ${state.lobby.roomCode} \u00b7 Public${connStateTag}`;
     } else {
-      visBadge.className = 'badge locked';
-      visBadge.textContent = 'Private Game';
+      visBadge.className = 'badge private';
+      visBadge.textContent = state.lobby.connecting ? 'Private \u00b7 Connecting...' : 'Private \u00b7 Unlisted';
       $('lobbySubtitle').textContent = isLeader
-        ? 'Share the room code or invite link so friends can join, or fill seats with bots.'
-        : 'Joined private lobby — click READY when you are ready for the host to start.';
+        ? 'Private room (hidden from Public Lobbies) — share the room code or invite link so friends can join, or switch to Public.'
+        : 'Joined private unlisted lobby — click READY when you are ready for the host to start.';
       $('roomCodePill').classList.remove('hidden');
       $('roomCodeText').textContent = `CODE: ${state.lobby.roomCode}`;
       $('roomChatSub').textContent = `Room ${state.lobby.roomCode} \u00b7 Private${connStateTag}`;
@@ -7251,6 +7278,7 @@
       state.wsReconnecting = true;
     } else {
       state.wsReconnecting = false;
+      state.initialAuthSignedIn = false;
       state.discordUser = null;
     }
     state.myWhoRowId = null;
@@ -8067,6 +8095,7 @@
         state.wsConnected = false;
         state.wsAuthenticated = false;
         state.wsNextRetryAt = 0;
+        updateProfileHeader();
         renderGlobalChatStatus('connecting');
       },
       onOpen: (ws) => onGlobalChatOpen(ws),

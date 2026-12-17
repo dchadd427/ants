@@ -22,10 +22,10 @@ class Limits:
     violation_window: float = 60.0
     frame_burst: int = 10               # frames of any kind a socket may send at once ...
     frame_refill_seconds: float = 0.2   # ... then five a second
-    sockets_per_address: int = 8
+    sockets_per_address: int = 32
     sockets_total: int = 300            # sockets open in all. Measured with every socket stalled at the limit of `write_buffer_max` (the worst that they can hold): 300 sockets peaked at 135 MB of the process's memory, 500 at 175 to 200 MB, against the 192 MB of the container
     pending_total: int = 64             # connections that have not finished their handshake
-    pending_per_address: int = 8        # in-flight handshakes or body reads allowed concurrently per client address (or direct untrusted peer)
+    pending_per_address: int = 16       # in-flight handshakes or body reads allowed concurrently per client address (or direct untrusted peer)
     pending_health_reserve: int = 2     # loopback and trusted-proxy slots reserved for GET /hub/healthz even when pending_total is saturated
     health_deep_seconds: float = 2.0    # bounded database liveness timeout for GET /hub/healthz?deep=1
     ping_seconds: float = 25.0
@@ -47,7 +47,7 @@ class Limits:
     purge_chunk: int = 2000             # lines deleted at a time when they are past their 7 days
     purge_failure_seconds: float = 60.0         # how soon a purge that failed (a locked or full database) is tried again
     checkpoint_retry_seconds: float = 10.0      # how soon the database's log file is cut again when a reader held it
-    crowded_sockets: int = 6            # more sockets than this from one address group is logged (docs/HUB.md)
+    crowded_sockets: int = 24           # more sockets than this from one address group is logged (docs/HUB.md)
     crowded_log_seconds: float = 60.0
     who_rows_max: int = 200             # named people that the list of the front page carries (the rest are counted: `more`); moderators first, then the people who wait, who play, who look
     who_seconds: float = 2.0            # the list is sent to the pages that watch it when it changed, not sooner than this after the last send, whatever happens (changes in between are one change)
