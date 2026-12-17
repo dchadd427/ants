@@ -96,13 +96,13 @@ vec3 computeContactOcclusion(vec2 uv) {
         float exL = dzL + dot(slope, offL);
         macroOcc += smoothstep(0.018, 0.125, exL) * rcL * (1.0 - 0.38 * fi);
     }
-    float gtao = clamp(1.0 - microOcc * 0.098 - macroOcc * 0.072, 0.22, 1.0);
+    float gtao = clamp(1.0 - microOcc * 0.128 - macroOcc * 0.088, 0.18, 1.0);
 
     // 3. 10-step Screen-Space Ray-Marched Sun Contact Shadows (eliminates 2-4 px shadow-map bias light gap!).
     float sunOccl = 0.0;
     float sunLen = length(u_sunScreen.xy);
     if (sunLen > 1e-5) {
-        const float maxT = 0.26;
+        const float maxT = 0.28;
         for (int s = 0; s < 10; ++s) {
             float frac = (float(s) + 0.35 + 0.65 * bayer) / 10.0;
             float t = frac * maxT;
@@ -111,12 +111,12 @@ vec3 computeContactOcclusion(vec2 uv) {
             float rayZ = z + u_sunScreen.z * t;
             float surfZ = distanceAt(suv);
             float delta = rayZ - surfZ;
-            float hit = smoothstep(0.007, 0.025, delta) * (1.0 - smoothstep(0.14, 0.28, delta)) * (1.0 - 0.45 * frac);
+            float hit = smoothstep(0.006, 0.024, delta) * (1.0 - smoothstep(0.14, 0.28, delta)) * (1.0 - 0.42 * frac);
             sunOccl = max(sunOccl, hit);
         }
     }
-    float sscs = 1.0 - sunOccl * 0.54;
-    float occ = clamp(gtao * sscs, 0.16, 1.0);
+    float sscs = 1.0 - sunOccl * 0.62;
+    float occ = clamp(gtao * sscs, 0.14, 1.0);
     // Crisp neutral-cool outdoor sky shadow fill (zero terracotta/salmon shadow cast!).
     return pow(vec3(occ), vec3(1.03, 1.00, 0.96));
 }
@@ -298,7 +298,32 @@ void main() {
 }
 )GLSL";
 
-// GPU-Instanced 3D Micro-Debris Scatter shaders (organic pebbles, fallen twigs, micro grass sprouts).
+constexpr const char* kHyperDebrisShadowVs = R"GLSL(
+layout(location = 0) in vec3 a_pos;
+layout(location = 2) in vec4 i_posScale;
+layout(location = 3) in vec4 i_rotRough;
+layout(location = 4) in vec4 i_colorKind;
+uniform mat4 u_lightViewProj;
+uniform float u_time;
+void main() {
+    float cy = cos(i_rotRough.x), sy = sin(i_rotRough.x);
+    float ct = cos(i_rotRough.y), st = sin(i_rotRough.y);
+    vec3 p = a_pos;
+    p.y *= i_rotRough.z;
+    if (i_colorKind.w > 1.5 && i_colorKind.w < 2.5) {
+        p.x += sin(u_time * 2.1 + i_posScale.x * 1.9 + i_posScale.z * 1.3) * 0.14 * max(a_pos.y, 0.0);
+    }
+    vec3 pt = vec3(p.x, p.y * ct - p.z * st, p.y * st + p.z * ct);
+    vec3 pr = vec3(pt.x * cy + pt.z * sy, pt.y, -pt.x * sy + pt.z * cy);
+    gl_Position = u_lightViewProj * vec4(i_posScale.xyz + pr * i_posScale.w, 1.0);
+}
+)GLSL";
+
+constexpr const char* kHyperDebrisShadowFs = R"GLSL(
+void main() {}
+)GLSL";
+
+// GPU-Instanced 3D Micro-Debris Scatter shaders (organic pebbles, fallen twigs, micro grass sprouts, dirt clods).
 constexpr const char* kHyperDebrisVs = R"GLSL(
 layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec3 a_normal;
@@ -314,14 +339,15 @@ out vec3 v_normal;
 out vec3 v_albedo;
 out float v_rough;
 out float v_kind;
+out float v_localY;
 
 void main() {
     float cy = cos(i_rotRough.x), sy = sin(i_rotRough.x);
     float ct = cos(i_rotRough.y), st = sin(i_rotRough.y);
     vec3 p = a_pos;
     p.y *= i_rotRough.z;
-    // Gentle breeze sway on micro grass shoots.
-    if (i_colorKind.w > 1.5) {
+    // Gentle breeze sway on micro grass shoots (kind == 2).
+    if (i_colorKind.w > 1.5 && i_colorKind.w < 2.5) {
         float sway = sin(u_time * 2.1 + i_posScale.x * 1.9 + i_posScale.z * 1.3) * 0.14 * max(a_pos.y, 0.0);
         p.x += sway;
     }
@@ -336,6 +362,7 @@ void main() {
     v_albedo = i_colorKind.rgb;
     v_rough = i_rotRough.w;
     v_kind = i_colorKind.w;
+    v_localY = pr.y * i_posScale.w;
     gl_Position = u_viewProj * vec4(wp, 1.0);
 }
 )GLSL";
@@ -346,6 +373,7 @@ in vec3 v_normal;
 in vec3 v_albedo;
 in float v_rough;
 in float v_kind;
+in float v_localY;
 
 uniform mat4 u_lightViewProj;
 uniform sampler2DShadow u_shadowMap;
@@ -412,7 +440,7 @@ void main() {
         envSpec = hdri * fres * (1.0 - rough) * 0.45;
     }
 
-    float baseAo = mix(0.62, 1.0, smoothstep(-0.005, 0.045, v_worldPos.y));
+    float baseAo = mix(0.56, 1.0, smoothstep(-0.005, 0.042, v_localY));
     vec3 lit = v_albedo * (u_keyColor * (NoL * shMul * 0.34) + u_fillColor * (NoF * 0.14) + envDiff) * baseAo
              + u_keyColor * spec + envSpec * baseAo;
 
@@ -519,6 +547,43 @@ void build_twig_mesh(std::vector<DebrisVertex>& verts, std::vector<uint32_t>& id
     const uint32_t stride = static_cast<uint32_t>(ring + 1);
     for (int i = 0; i < segs; ++i) {
         for (int j = 0; j < ring; ++j) {
+            const uint32_t a = static_cast<uint32_t>(i) * stride + static_cast<uint32_t>(j);
+            const uint32_t b = a + stride;
+            idx.push_back(a); idx.push_back(b); idx.push_back(a + 1u);
+            idx.push_back(a + 1u); idx.push_back(b); idx.push_back(b + 1u);
+        }
+    }
+}
+
+void build_dirt_clod_mesh(std::vector<DebrisVertex>& verts, std::vector<uint32_t>& idx) {
+    // Craggy irregular 3D backyard soil crumb / dirt clod with faceted ridges that catch raking sun.
+    verts.clear();
+    idx.clear();
+    constexpr float kPi = 3.14159265f;
+    const int stacks = 4;
+    const int slices = 7;
+    for (int i = 0; i <= stacks; ++i) {
+        const float v = static_cast<float>(i) / static_cast<float>(stacks);
+        const float phi = v * kPi;
+        const float sp = std::sin(phi);
+        const float cp = std::cos(phi);
+        for (int j = 0; j <= slices; ++j) {
+            const float u = static_cast<float>(j) / static_cast<float>(slices);
+            const float theta = u * 2.0f * kPi;
+            const float nx = sp * std::cos(theta);
+            const float ny = cp;
+            const float nz = sp * std::sin(theta);
+            const float crag = 1.0f + 0.28f * std::sin(theta * 3.0f + phi * 2.1f) * sp
+                             + 0.16f * std::cos(theta * 5.0f - phi * 1.7f);
+            const float px = nx * crag * 1.15f;
+            const float py = (ny * 0.52f + 0.36f) * crag;
+            const float pz = nz * crag * 1.04f;
+            verts.push_back({px, py, pz, nx, ny, nz});
+        }
+    }
+    const uint32_t stride = static_cast<uint32_t>(slices + 1);
+    for (int i = 0; i < stacks; ++i) {
+        for (int j = 0; j < slices; ++j) {
             const uint32_t a = static_cast<uint32_t>(i) * stride + static_cast<uint32_t>(j);
             const uint32_t b = a + stride;
             idx.push_back(a); idx.push_back(b); idx.push_back(a + 1u);
@@ -686,7 +751,7 @@ void Renderer3D::destroy_hyper_photo_and_debris() noexcept {
         if (hyper_photo_albedo_ != 0u) gl::delete_textures(1, &hyper_photo_albedo_);
         if (hyper_photo_normal_ != 0u) gl::delete_textures(1, &hyper_photo_normal_);
         if (hyper_photo_rh_ != 0u) gl::delete_textures(1, &hyper_photo_rh_);
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 4; ++i) {
             if (hyper_debris_vao_[i] != 0u) gl::delete_vertex_arrays(1, &hyper_debris_vao_[i]);
             if (hyper_debris_vbo_[i] != 0u) gl::delete_buffers(1, &hyper_debris_vbo_[i]);
             if (hyper_debris_ibo_[i] != 0u) gl::delete_buffers(1, &hyper_debris_ibo_[i]);
@@ -695,7 +760,7 @@ void Renderer3D::destroy_hyper_photo_and_debris() noexcept {
     }
     hyper_hdri_tex_ = hyper_photo_albedo_ = hyper_photo_normal_ = hyper_photo_rh_ = 0u;
     hyper_has_chitin_photo_ = false;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
         hyper_debris_vao_[i] = hyper_debris_vbo_[i] = hyper_debris_ibo_[i] = hyper_debris_inst_vbo_[i] = 0u;
         hyper_debris_index_count_[i] = hyper_debris_inst_count_[i] = 0u;
     }
@@ -801,11 +866,16 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
         std::fprintf(stderr, "Hyperrealism debris shader unavailable: %s\n", err.c_str());
         return;
     }
+    if (!hyper_debris_shadow_prog_ &&
+        !hyper_debris_shadow_prog_.compile("hyper_debris_shadow", kHyperDebrisShadowVs, kHyperDebrisShadowFs, &err)) {
+        std::fprintf(stderr, "Hyperrealism debris shadow shader unavailable: %s\n", err.c_str());
+    }
 
-    std::vector<DebrisInstance> insts[3];
-    insts[0].reserve(2600u);
-    insts[1].reserve(700u);
-    insts[2].reserve(900u);
+    std::vector<DebrisInstance> insts[4];
+    insts[0].reserve(4800u);
+    insts[1].reserve(1400u);
+    insts[2].reserve(2200u);
+    insts[3].reserve(5600u);
 
     auto is_mud = [&](int32_t x, int32_t y) -> bool {
         if (!grid.in_bounds(x, y)) return false;
@@ -856,6 +926,7 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
             const auto& cell = grid.get_cell({x, y});
             if (cell.base_owner_team != 255u || cell.static_solid) continue;
             if (cell.terrain_type != ants::sim::TERRAIN_WALKABLE) continue;
+            if (cell.surface_type == ants::sim::SurfaceType::Slate) continue;
             if (is_water(x - 1, y) || is_water(x + 1, y) || is_water(x, y - 1) || is_water(x, y + 1)) continue;
 
             uint32_t rng = hash_u32(static_cast<uint32_t>(x * 73856093) ^ static_cast<uint32_t>(y * 19349663) ^ 0x51a7c3u);
@@ -869,72 +940,105 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
             const float c_field = cluster_noise(fx * 0.21f + 3.1f, fy * 0.21f + 7.4f) * 0.65f
                                 + cluster_noise(fx * 0.48f + 11.2f, fy * 0.48f + 2.9f) * 0.35f;
 
-            // 1. Natural irregular pebble clusters (NEVER evenly spaced polka dots!):
-            //    Concentrate clusters near mud banks, water edges, and anthill bases; leave ~75% of open dirt smooth!
-            const float cluster_prob = (mud_edge || water_bank) ? (c_field > 0.44f ? 0.52f : 0.08f)
-                                     : (hill_ring ? (c_field > 0.48f ? 0.42f : 0.06f)
-                                     : (mud_here ? 0.02f : (c_field > 0.72f ? 0.26f : 0.0f)));
-            if (insts[0].size() < 2200u && rand01(rng) < cluster_prob) {
-                const float cx = fx + 0.18f + rand01(rng) * 0.64f;
-                const float cz = fy + 0.18f + rand01(rng) * 0.64f;
-                const int cl_n = 2 + static_cast<int>(rand01(rng) * 4.5f);
-                for (int k = 0; k < cl_n && insts[0].size() < 2200u; ++k) {
+            // 1. Multi-scale 3D gravel & pebble clusters (diverse sedimentary/granite/sandstone/quartz hues).
+            const float cluster_prob = (mud_edge || water_bank) ? (c_field > 0.36f ? 0.68f : 0.16f)
+                                     : (hill_ring ? (c_field > 0.40f ? 0.56f : 0.14f)
+                                     : (mud_here ? 0.06f : (c_field > 0.52f ? 0.46f : 0.10f)));
+            if (insts[0].size() < 4800u && rand01(rng) < cluster_prob) {
+                const float cx = fx + 0.16f + rand01(rng) * 0.68f;
+                const float cz = fy + 0.16f + rand01(rng) * 0.68f;
+                const int cl_n = 2 + static_cast<int>(rand01(rng) * 5.0f);
+                for (int k = 0; k < cl_n && insts[0].size() < 4800u; ++k) {
                     const float ang = rand01(rng) * 6.2831853f;
-                    // First stone is anchor rock; satellites tuck tightly around it in an organic natural cluster!
-                    const float dist = (k == 0) ? 0.0f : (0.045f + rand01(rng) * 0.22f);
+                    const float dist = (k == 0) ? 0.0f : (0.04f + rand01(rng) * 0.26f);
                     const float wx = cx + std::cos(ang) * dist;
                     const float wz = cz + std::sin(ang) * dist;
-                    // Broad natural scale range (0.35x to 1.70x): tiny grit beside occasional chunky garden stones.
                     const float s_rnd = rand01(rng);
-                    const float scale_mul = (k == 0) ? (0.75f + s_rnd * 0.95f) : (0.35f + s_rnd * s_rnd * 0.95f);
-                    const float sc = 0.042f * scale_mul;
+                    const float scale_mul = (k == 0) ? (0.85f + s_rnd * 1.05f) : (0.36f + s_rnd * s_rnd * 0.95f);
+                    const float sc = 0.044f * scale_mul;
                     const float yaw = rand01(rng) * 6.2831853f;
-                    const float tilt = (rand01(rng) - 0.5f) * 0.34f;
-                    const float sq = 0.44f + rand01(rng) * 0.46f;
-                    const float rough = (mud_here || mud_edge) ? (0.32f + rand01(rng) * 0.26f) : (0.62f + rand01(rng) * 0.28f);
+                    const float tilt = (rand01(rng) - 0.5f) * 0.38f;
+                    const float sq = 0.46f + rand01(rng) * 0.48f;
+                    const float rough = (mud_here || mud_edge) ? (0.28f + rand01(rng) * 0.24f) : (0.58f + rand01(rng) * 0.30f);
                     const float tone = rand01(rng);
                     float r = 0.44f, g = 0.37f, b = 0.29f;
-                    if (tone < 0.34f) { r = 0.34f; g = 0.31f; b = 0.28f; }       // warm grey river pebble
-                    else if (tone < 0.72f) { r = 0.52f; g = 0.43f; b = 0.33f; }  // sunlit tan sandstone
-                    else { r = 0.64f; g = 0.57f; b = 0.47f; }                    // pale quartz gravel
-                    if (mud_here || mud_edge) { r *= 0.66f; g *= 0.62f; b *= 0.58f; }
-                    insts[0].push_back({wx, -0.005f, wz, sc, yaw, tilt, sq, rough, r, g, b, 0.0f});
+                    if (tone < 0.28f) { r = 0.28f; g = 0.27f; b = 0.26f; }       // dark granite/slate pebble
+                    else if (tone < 0.64f) { r = 0.46f; g = 0.40f; b = 0.32f; }  // earthy sandstone
+                    else { r = 0.60f; g = 0.56f; b = 0.48f; }                    // pale quartz gravel
+                    if (mud_here || mud_edge) { r *= 0.62f; g *= 0.58f; b *= 0.54f; }
+                    const float gy = terrain_.sample_hyper_height(wx, wz) - 0.006f;
+                    insts[0].push_back({wx, gy, wz, sc, yaw, tilt, sq, rough, r, g, b, 0.0f});
                 }
             }
 
-            // 2. Irregular fallen backyard twigs & bark splinters (near banks/mounds + rare open pockets).
-            const float twig_prob = (mud_edge || water_bank || hill_ring) ? (c_field > 0.45f ? 0.24f : 0.04f)
-                                  : (mud_here ? 0.02f : (c_field > 0.74f ? 0.10f : 0.0f));
-            if (insts[1].size() < 520u && rand01(rng) < twig_prob) {
-                const float wx = fx + 0.16f + rand01(rng) * 0.68f;
-                const float wz = fy + 0.16f + rand01(rng) * 0.68f;
-                const float sc = 0.044f + rand01(rng) * 0.048f;
-                const float yaw = rand01(rng) * 6.2831853f;
-                const float tilt = (rand01(rng) - 0.5f) * 0.14f;
-                insts[1].push_back({wx, -0.002f, wz, sc, yaw, tilt, 1.0f, 0.86f, 0.26f, 0.18f, 0.11f, 1.0f});
-            }
-
-            // 3. Organic micro 3D grass tufts tucked along mud edges, pond banks, and anthill skirts.
-            const float grass_prob = (mud_edge || water_bank) ? (c_field > 0.42f ? 0.34f : 0.05f)
-                                   : (hill_ring ? (c_field > 0.52f ? 0.22f : 0.03f) : 0.0f);
-            if (insts[2].size() < 700u && !mud_here && rand01(rng) < grass_prob) {
+            // 2. Fallen backyard twigs, bark splinters & dry golden straw stalks.
+            const float twig_prob = (mud_edge || water_bank || hill_ring) ? (c_field > 0.38f ? 0.36f : 0.10f)
+                                  : (mud_here ? 0.05f : (c_field > 0.54f ? 0.22f : 0.04f));
+            if (insts[1].size() < 1400u && rand01(rng) < twig_prob) {
                 const float wx = fx + 0.14f + rand01(rng) * 0.72f;
                 const float wz = fy + 0.14f + rand01(rng) * 0.72f;
-                const float sc = 0.064f + rand01(rng) * 0.068f;
+                const bool is_straw = rand01(rng) < 0.42f;
+                const float sc = is_straw ? (0.048f + rand01(rng) * 0.046f) : (0.046f + rand01(rng) * 0.052f);
                 const float yaw = rand01(rng) * 6.2831853f;
-                const float g_var = 0.82f + rand01(rng) * 0.34f;
-                insts[2].push_back({wx, -0.005f, wz, sc, yaw, 0.0f, 1.0f, 0.68f, 0.11f * g_var, 0.28f * g_var, 0.07f * g_var, 2.0f});
+                const float tilt = (rand01(rng) - 0.5f) * 0.16f;
+                const float gy = terrain_.sample_hyper_height(wx, wz) - 0.002f;
+                const float tr = is_straw ? 0.46f : 0.25f;
+                const float tg = is_straw ? 0.38f : 0.19f;
+                const float tb = is_straw ? 0.21f : 0.12f;
+                insts[1].push_back({wx, gy, wz, sc, yaw, tilt, is_straw ? 0.62f : 1.0f, 0.86f, tr, tg, tb, 1.0f});
+            }
+
+            // 3. Miniature 3D grass blades & moss/clover sprigs tucked along banks, edges & dirt patches.
+            const float grass_prob = (mud_edge || water_bank) ? (c_field > 0.32f ? 0.52f : 0.16f)
+                                   : (hill_ring ? (c_field > 0.42f ? 0.34f : 0.08f)
+                                   : (mud_here ? 0.0f : (c_field > 0.58f ? 0.24f : 0.04f)));
+            if (insts[2].size() < 2200u && !mud_here && rand01(rng) < grass_prob) {
+                const float wx = fx + 0.12f + rand01(rng) * 0.76f;
+                const float wz = fy + 0.12f + rand01(rng) * 0.76f;
+                const float sc = 0.068f + rand01(rng) * 0.078f;
+                const float yaw = rand01(rng) * 6.2831853f;
+                const float g_var = 0.76f + rand01(rng) * 0.36f;
+                const bool dry_blade = rand01(rng) < 0.24f;
+                const float gy = terrain_.sample_hyper_height(wx, wz) - 0.006f;
+                const float gr = (dry_blade ? 0.28f : 0.11f) * g_var;
+                const float gg = (dry_blade ? 0.25f : 0.24f) * g_var;
+                const float gb = (dry_blade ? 0.12f : 0.07f) * g_var;
+                insts[2].push_back({wx, gy, wz, sc, yaw, 0.0f, 1.0f, 0.70f, gr, gg, gb, 2.0f});
+            }
+
+            // 4. Layered 3D dirt clods / soil crumbs matched to local dry/wet earth so they rise right out of the ground!
+            const float clod_prob = mud_here ? 0.34f : ((mud_edge || hill_ring) ? 0.78f : 0.62f);
+            if (insts[3].size() < 5600u && rand01(rng) < clod_prob) {
+                const int clod_n = 2 + static_cast<int>(rand01(rng) * 3.5f);
+                for (int k = 0; k < clod_n && insts[3].size() < 5600u; ++k) {
+                    const float wx = fx + 0.08f + rand01(rng) * 0.84f;
+                    const float wz = fy + 0.08f + rand01(rng) * 0.84f;
+                    const float s_rnd = rand01(rng);
+                    const float sc = 0.026f + s_rnd * s_rnd * 0.056f;
+                    const float yaw = rand01(rng) * 6.2831853f;
+                    const float tilt = (rand01(rng) - 0.5f) * 0.42f;
+                    const float sq = 0.48f + rand01(rng) * 0.46f;
+                    const float tv = 0.86f + rand01(rng) * 0.26f;
+                    float cr = (mud_here ? 0.16f : 0.43f) * tv;
+                    float cg = (mud_here ? 0.13f : 0.37f) * tv;
+                    float cb = (mud_here ? 0.10f : 0.29f) * tv;
+                    if (mud_edge) { cr *= 0.78f; cg *= 0.76f; cb *= 0.74f; }
+                    const float rough = mud_here ? 0.42f : (0.84f + rand01(rng) * 0.12f);
+                    const float gy = terrain_.sample_hyper_height(wx, wz) - sc * 0.22f;
+                    insts[3].push_back({wx, gy, wz, sc, yaw, tilt, sq, rough, cr, cg, cb, 3.0f});
+                }
             }
         }
     }
 
-    std::vector<DebrisVertex> meshes_v[3];
-    std::vector<uint32_t> meshes_i[3];
+    std::vector<DebrisVertex> meshes_v[4];
+    std::vector<uint32_t> meshes_i[4];
     build_pebble_mesh(meshes_v[0], meshes_i[0]);
     build_twig_mesh(meshes_v[1], meshes_i[1]);
     build_grass_tuft_mesh(meshes_v[2], meshes_i[2]);
+    build_dirt_clod_mesh(meshes_v[3], meshes_i[3]);
 
-    for (int m = 0; m < 3; ++m) {
+    for (int m = 0; m < 4; ++m) {
         if (hyper_debris_vao_[m] == 0u) gl::gen_vertex_arrays(1, &hyper_debris_vao_[m]);
         if (hyper_debris_vbo_[m] == 0u) gl::gen_buffers(1, &hyper_debris_vbo_[m]);
         if (hyper_debris_ibo_[m] == 0u) gl::gen_buffers(1, &hyper_debris_ibo_[m]);
@@ -979,6 +1083,26 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
     hyper_debris_grid_w_ = gw;
     hyper_debris_grid_h_ = gh;
     hyper_debris_grid_hash_ = h;
+#endif
+}
+
+void Renderer3D::draw_hyper_debris_shadow(const float light_vp[16], float time_sec) {
+#if defined(__EMSCRIPTEN__)
+    (void)light_vp; (void)time_sec;
+#else
+    if (!hyper_debris_shadow_prog_) return;
+    gl::disable(gl::kCullFace);
+    hyper_debris_shadow_prog_.use();
+    hyper_debris_shadow_prog_.set_mat4("u_lightViewProj", light_vp);
+    hyper_debris_shadow_prog_.set_float("u_time", time_sec);
+    for (int m = 0; m < 4; ++m) {
+        if (hyper_debris_vao_[m] == 0u || hyper_debris_inst_count_[m] == 0u || hyper_debris_index_count_[m] == 0u) continue;
+        gl::bind_vertex_array(hyper_debris_vao_[m]);
+        gl::draw_elements_instanced(gl::kTriangles, static_cast<gl::GLsizei>(hyper_debris_index_count_[m]),
+                                    gl::kUnsignedInt, nullptr,
+                                    static_cast<gl::GLsizei>(hyper_debris_inst_count_[m]));
+    }
+    gl::bind_vertex_array(0u);
 #endif
 }
 
@@ -1041,7 +1165,7 @@ void Renderer3D::draw_hyper_debris(const float view_proj[16], const float light_
         gl::bind_texture(gl::kTexture2D, hyper_hdri_tex_);
     }
 
-    for (int m = 0; m < 3; ++m) {
+    for (int m = 0; m < 4; ++m) {
         if (hyper_debris_vao_[m] == 0u || hyper_debris_inst_count_[m] == 0u || hyper_debris_index_count_[m] == 0u) continue;
         gl::bind_vertex_array(hyper_debris_vao_[m]);
         gl::draw_elements_instanced(gl::kTriangles, static_cast<gl::GLsizei>(hyper_debris_index_count_[m]),

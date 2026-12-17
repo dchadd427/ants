@@ -831,6 +831,7 @@ void Renderer3D::draw_shadow_pass(size_t items_offset,
         }
     }
 
+    if (hyperrealism_preview_) draw_hyper_debris_shadow(light_view_proj, last_shadow_time_sec_ > 0.0f ? last_shadow_time_sec_ : 0.0f);
     gl::disable(gl::kPolygonOffsetFill);
     gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
     gl::bind_framebuffer(gl::kFramebuffer, 0u);
@@ -946,10 +947,12 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     }
 
     const bool is_mobile_web = web_is_mobile_gpu();
+    const TerrainRenderer3D* hyper_terrain_ptr = (!use_glsl_es300() && hyperrealism_preview_) ? &terrain_ : nullptr;
+    if (hyper_terrain_ptr != nullptr) ensure_hyper_debris_for_level(grid);
     units_.collect(scene, z, min_tx, max_tx, min_tz, max_tz, view.time_sec, ripples_, carried_lunchboxes_, &grid,
-                   static_cast<int32_t>(view.graphics_quality), is_mobile_web);
+                   static_cast<int32_t>(view.graphics_quality), is_mobile_web, hyper_terrain_ptr);
     items_.collect(bundle_, tex_lib_, instance_vbo_, world, archive, scene, view.hud_team_id,
-                   min_tx, max_tx, min_tz, max_tz, view.time_sec, carried_lunchboxes_);
+                   min_tx, max_tx, min_tz, max_tz, view.time_sec, carried_lunchboxes_, hyper_terrain_ptr);
 
     const bool is_gameplay_storm = !flyover && (view.lighting_preset == LightingPreset::Storm);
     const bool is_gameplay_snow = !flyover && (view.lighting_preset == LightingPreset::Snow);
@@ -1025,6 +1028,14 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         preset.rim_boost = sb_mood.rim_boost;
     } else {
         preset = make_lighting_preset(view.lighting_preset, solar_progress);
+        if (!use_glsl_es300() && hyperrealism_preview_ && view.lighting_preset == LightingPreset::Day) {
+            // Phase 5.2: Raking ~33 deg afternoon sun + crisp neutral ~5800K daylight so 3D soil relief & pebbles pop!
+            const float raking_az = 136.0f + 78.0f * solar_progress;
+            dir_from_az_el_deg(raking_az, 33.0f, preset.terrain.key_dir);
+            sync_fill_and_rim_from_key(preset, raking_az, 44.0f, 24.0f);
+            set3(preset.terrain.key_color, 3.42f, 3.30f, 3.12f);
+            preset.terrain.shadow_strength = 0.80f;
+        }
         if (view.lighting_preset == LightingPreset::Storm) {
             // Sheet-lightning & ground-strike flashes modulate ONLY color/rim/ambient uniforms (never key_dir -> zero 4K shadow map busts!).
             const float fl = is_gameplay_storm ? storm_lightning.flash : 0.0f;
@@ -1085,7 +1096,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                                     web_gpu_timer_.timings().supported;
     web_gpu_timer_.set_enabled(view.show_gpu_timings || web_dyn_res_active);
 #endif
-    const float shadow_half = std::clamp(std::max(half_w, half_h) * 1.15f + 3.5f, 8.0f, 38.0f);
+    const float shadow_half = std::clamp(std::max(half_w, half_h) * 1.25f + 8.5f, 12.0f, 46.0f);
     if (view.shadows_enabled && shadow_fbo_ != 0u && shadow_tex_ != 0u) {
         const size_t unit_count = units_.instances().size();
         const size_t item_count = items_.instances().size();
@@ -1096,9 +1107,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             std::fabs(preset.terrain.key_dir[0] - last_shadow_key_dir_[0]) +
             std::fabs(preset.terrain.key_dir[1] - last_shadow_key_dir_[1]) +
             std::fabs(preset.terrain.key_dir[2] - last_shadow_key_dir_[2]);
-        // Cap pan padding strictly inside items_.collect()'s 5-tile cull margin so newly revealed
-        // props/grass/items while panning already have shadows baked in shadow_tex_ (no pop-in).
-        constexpr float kMaxShadowPanPad = 3.5f;
+        // Cap pan padding strictly inside SceneList/items_.collect()'s 10-11 tile caster margin so off-screen
+        // tall props (Flower Dropper, Anthills, Rocks) NEVER pop their shadows when crossing the viewport edge!
+        constexpr float kMaxShadowPanPad = 5.5f;
         const float pad_x = std::clamp(shadow_half - half_w - 1.5f, 0.0f, kMaxShadowPanPad);
         const float pad_z = std::clamp(shadow_half - half_h - 1.5f, 0.0f, kMaxShadowPanPad);
         const float pan_dx = std::fabs(cx - last_shadow_cx_);
@@ -1362,7 +1373,6 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         1, view_proj, cached_light_vp_, view_dir, preset.terrain, shadow_bind_tex, shadow_texel, use_shadow,
         fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, use_shadow_dyn, hyper, has_photo, has_hdri);
     if (hyper) {
-        ensure_hyper_debris_for_level(grid);
         draw_hyper_debris(view_proj, cached_light_vp_, camera_pos, preset.terrain.key_dir, preset.terrain.key_color,
                           preset.terrain.fill_dir, preset.terrain.fill_color, preset.terrain.sky_color,
                           preset.terrain.ground_color, shadow_texel, preset.terrain.shadow_strength,

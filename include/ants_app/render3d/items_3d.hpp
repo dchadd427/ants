@@ -32,6 +32,8 @@ void fit_obstacle(const ants::sim::WorldState& world, const SceneStructure& obje
                   const std::array<float, 3>& lower, const std::array<float, 3>& size,
                   float& x, float& z, float& scale) noexcept;
 
+class TerrainRenderer3D;
+
 class ItemsRenderer3D {
 public:
     struct DrawGroup {
@@ -77,7 +79,8 @@ public:
                  float min_tx, float max_tx,
                  float min_tz, float max_tz,
                  float time_sec,
-                 const std::vector<InstanceData3D>& carried_lunchboxes);
+                 const std::vector<InstanceData3D>& carried_lunchboxes,
+                 const TerrainRenderer3D* hyper_terrain = nullptr);
 
     const std::vector<InstanceData3D>& instances() const noexcept { return flat_instances_; }
     const std::vector<DrawGroup>& draw_groups() const noexcept { return draw_groups_; }

@@ -246,7 +246,8 @@ void build_structure_layer(const ants::sim::WorldState& world,
                            const SceneInputs& inputs,
                            SceneList& out) {
     if (grid.width() == 0 || grid.height() == 0) return;
-    const CullBounds b = tile_cull_bounds(grid.width(), grid.height(), inputs, 3);
+    // Generous 10-tile caster margin prevents off-screen tall props/anthills/rocks from popping their 3D shadows.
+    const CullBounds b = tile_cull_bounds(grid.width(), grid.height(), inputs, 10);
 
     const bool fog = world.fog_of_war_enabled;
     auto explored = [&](int32_t c, int32_t r) { return !fog || world.is_tile_revealed(c, r); };
@@ -335,16 +336,19 @@ void build_entities(const ants::sim::WorldState& world,
                     const SceneLevelCache& cache,
                     const SceneInputs& inputs,
                     SceneList& out) {
-    // 1. Block-1 object-list plants (clovers, flowers)
+    // 1. Block-1 object-list plants (clovers, flowers) — generous 10-tile shadow margin prevents off-screen shadow pop!
+    constexpr int32_t kPlantShadowPadPx = 10 * kSceneTileSize;
     for (const auto& spr : cache.object_list_sprites) {
         if (inputs.cull_enabled) {
             const int32_t x0 = (inputs.archive != nullptr) ? spr.bounds.x0 : -160;
             const int32_t y0 = (inputs.archive != nullptr) ? spr.bounds.y0 : -160;
             const int32_t x1 = (inputs.archive != nullptr) ? spr.bounds.x1 : 160;
             const int32_t y1 = (inputs.archive != nullptr) ? spr.bounds.y1 : 160;
-            if ((inputs.archive != nullptr && !spr.bounds.valid) || spr.px + x1 <= inputs.cam_x ||
-                spr.px + x0 >= inputs.cam_x + inputs.view_w || spr.py + y1 <= inputs.cam_y ||
-                spr.py + y0 >= inputs.cam_y + inputs.view_h) {
+            if ((inputs.archive != nullptr && !spr.bounds.valid) ||
+                spr.px + x1 <= inputs.cam_x - kPlantShadowPadPx ||
+                spr.px + x0 >= inputs.cam_x + inputs.view_w + kPlantShadowPadPx ||
+                spr.py + y1 <= inputs.cam_y - kPlantShadowPadPx ||
+                spr.py + y0 >= inputs.cam_y + inputs.view_h + kPlantShadowPadPx) {
                 continue;
             }
         }

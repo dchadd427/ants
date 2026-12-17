@@ -122,6 +122,8 @@ public:
                        bool has_hdri = false);
 
     gl::GLuint fog_tex() const noexcept { return fog_tex_; }
+    /// Exact deterministic 3D terrain heightfield matching kTileGroundVs when Hyperrealism is active.
+    float sample_hyper_height(float wx, float wz) const noexcept;
     const std::vector<uint8_t>& fog_bytes() const noexcept { return fog_bytes_; }
     uint32_t map_cols() const noexcept { return cols_; }
     uint32_t map_rows() const noexcept { return rows_; }
@@ -189,6 +191,10 @@ private:
 
     gl::GLuint quad_vao_{0};
     gl::GLuint quad_vbo_{0};
+    gl::GLuint hyper_grid_vao_{0};
+    gl::GLuint hyper_grid_vbo_{0};
+    gl::GLuint hyper_grid_ibo_{0};
+    uint32_t hyper_grid_index_count_{0};
     gl::GLuint chunk_inst_vbo_{0};
     size_t chunk_inst_vbo_cap_{0u};
     gl::GLuint water_quad_vao_{0};

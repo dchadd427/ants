@@ -1,4 +1,5 @@
 #include "ants_app/render3d/items_3d.hpp"
+#include "ants_app/render3d/terrain_3d.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -323,7 +324,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                               float min_tx, float max_tx,
                               float min_tz, float max_tz,
                               float time_sec,
-                              const std::vector<InstanceData3D>& carried_lunchboxes) {
+                              const std::vector<InstanceData3D>& carried_lunchboxes,
+                              const TerrainRenderer3D* hyper_terrain) {
     for (int32_t id : active_item_order_) {
         buckets_[id].clear();
     }
@@ -375,7 +377,10 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         if (obstacle != nullptr && !m.is_plant && !skip_shadow_[uidx]) {
             fit_obstacle(world, *obstacle, asset->bbox_min(), asset->size(), wx, wz, sc);
         }
-        const float wy = -asset->bbox_min()[1] * sc + y_lift;
+        const float ground_y = (hyper_terrain != nullptr && skip_shadow_[uidx] == 0u)
+            ? hyper_terrain->sample_hyper_height(wx, wz)
+            : 0.0f;
+        const float wy = -asset->bbox_min()[1] * sc + y_lift + ground_y;
 
         float pose_row = 0.0f;
         float clip_max_row = 0.0f;
@@ -497,7 +502,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         }
         const float ac = static_cast<float>(s.anchor_col);
         const float ar = static_cast<float>(s.anchor_row);
-        if (ac < min_tx - 7.0f || ac > max_tx + 7.0f || ar < min_tz - 7.0f || ar > max_tz + 7.0f) continue;
+        if (ac < min_tx - 11.0f || ac > max_tx + 11.0f || ar < min_tz - 11.0f || ar > max_tz + 11.0f) continue;
 
         switch (s.kind) {
             case SceneStructureKind::StaticObject:
@@ -679,7 +684,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
     for (const ScenePlant& spr : scene.plants) {
         const float tx = static_cast<float>(spr.px) / 32.0f;
         const float tz = static_cast<float>(spr.py) / 32.0f;
-        if (tx < min_tx - 5.0f || tx > max_tx + 5.0f || tz < min_tz - 5.0f || tz > max_tz + 5.0f) continue;
+        if (tx < min_tx - 11.0f || tx > max_tx + 11.0f || tz < min_tz - 11.0f || tz > max_tz + 11.0f) continue;
 
         const int32_t cell_c = static_cast<int32_t>(spr.col);
         const int32_t cell_r = static_cast<int32_t>(spr.row);

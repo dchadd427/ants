@@ -632,7 +632,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                               std::vector<InstanceData3D>& carried_lunchboxes_out,
                               const ants::sim::Grid* grid,
                               int32_t quality,
-                              bool is_mobile_web) {
+                              bool is_mobile_web,
+                              const TerrainRenderer3D* hyper_terrain) {
     ++collect_epoch_;
 #if defined(__EMSCRIPTEN__)
     active_lod_ = web_lod_for(zoom, quality, is_mobile_web);
@@ -649,7 +650,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
     draw_groups_.clear();
     shadow_pose_hash_ = 14695981039346656037ull;
 
-    constexpr float kCullMargin = 4.5f;
+    constexpr float kCullMargin = 9.0f;
 
     // Collect active anthill mounds so ants climb ON TOP of the 3D volcano slope & enter/hatch via the top crater
     std::vector<AnthillSurface> anthills;
@@ -1261,8 +1262,11 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             continue;
         }
 
+        const float ground_y = (hyper_terrain != nullptr && !in_water_pose && !submerged)
+            ? hyper_terrain->sample_hyper_height(render_wx, render_wz)
+            : 0.0f;
         const float y_base = -model.bbox_min()[1] * ant_scale +
-                             ((in_water_pose || submerged) ? water_y_offset : hill_y) +
+                             ((in_water_pose || submerged) ? water_y_offset : (hill_y + ground_y)) +
                              morph_y_lift;
 
         const float wake_phase = std::fmod(static_cast<float>(ant.id) * 0.37f, 1.0f);
@@ -1272,7 +1276,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         inst.z = render_wz;
         // Undo model pivot compensation. Keep the tactical anchor at the feet or water surface.
         wt.anchor = (in_water_pose || submerged) ? Anchor{water_cx, 0.0f, water_cz}
-            : Anchor{inst.x, hill_y + morph_y_lift, inst.z - z_anchor_offset};
+            : Anchor{inst.x, hill_y + ground_y + morph_y_lift, inst.z - z_anchor_offset};
         inst.yaw = yaw;
         inst.pose_row = pose_row;
         inst.clip_max_row = clip_max_row;

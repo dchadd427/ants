@@ -318,14 +318,48 @@ layout(location = 2) in float a_chunkLayer;
 layout(location = 3) in vec2 a_maskOrigin;
 uniform mat4 u_viewProj;
 uniform float u_yOffset;
+uniform sampler2DArray u_maskArray;
+uniform float u_chunkHalo;
+uniform float u_chunkSpan;
+uniform int u_hyperrealism;
 out vec3 v_worldPos;
+out vec3 v_geoNormal;
 flat out vec2 v_chunkOrigin;
 flat out float v_chunkLayer;
 
+float hyperGroundHeight(vec2 xz, vec2 maskOrigin, float layer) {
+    float w1 = sin(xz.x * 0.43 + xz.y * 0.27 + 0.8) * cos(xz.x * 0.29 - xz.y * 0.41 + 1.4);
+    float w2 = sin(xz.x * 0.91 - xz.y * 0.67 + 2.3) * cos(xz.x * 0.58 + xz.y * 0.84 - 0.6);
+    float w3 = sin(xz.x * 1.73 + xz.y * 1.41 + 0.4) * cos(xz.x * 1.37 - xz.y * 1.62 + 1.9);
+    float w4 = sin(xz.x * 3.15 - xz.y * 2.45 + 1.1) * 0.5 + cos(xz.x * 2.65 + xz.y * 3.30 - 0.7) * 0.5;
+    float dirtH = w1 * 0.044 + w2 * 0.024 + w3 * 0.013 + w4 * 0.006;
+    vec2 uv = clamp((xz - maskOrigin + vec2(u_chunkHalo)) / max(u_chunkSpan, 1.0), vec2(0.002), vec2(0.998));
+    vec4 m = textureLod(u_maskArray, vec3(uv, layer), 0.0);
+    float mudDip = smoothstep(0.16, 0.86, m.r);
+    float mudBerm = smoothstep(0.04, 0.34, m.r) * (1.0 - smoothstep(0.42, 0.88, m.r));
+    float watDip = smoothstep(0.16, 0.54, m.a);
+    dirtH *= (1.0 - 0.55 * mudDip) * (1.0 - 0.90 * watDip);
+    return dirtH - 0.072 * mudDip + 0.026 * mudBerm - 0.022 * watDip;
+}
+
 void main() {
     vec2 xz = a_chunkRect.xy + a_unitPos * a_chunkRect.zw;
-    vec3 wp = vec3(xz.x, u_yOffset, xz.y);
+    float y = u_yOffset;
+    vec3 gN = vec3(0.0, 1.0, 0.0);
+#if !defined(ANTS_WEBGL)
+    if (u_hyperrealism != 0 && abs(u_yOffset) < 0.001) {
+        y = hyperGroundHeight(xz, a_maskOrigin, a_chunkLayer);
+        float eps = 0.14;
+        float hL = hyperGroundHeight(xz - vec2(eps, 0.0), a_maskOrigin, a_chunkLayer);
+        float hR = hyperGroundHeight(xz + vec2(eps, 0.0), a_maskOrigin, a_chunkLayer);
+        float hD = hyperGroundHeight(xz - vec2(0.0, eps), a_maskOrigin, a_chunkLayer);
+        float hU = hyperGroundHeight(xz + vec2(0.0, eps), a_maskOrigin, a_chunkLayer);
+        gN = normalize(vec3(hL - hR, 2.0 * eps, hD - hU));
+    }
+#endif
+    vec3 wp = vec3(xz.x, y, xz.y);
     v_worldPos = wp;
+    v_geoNormal = gN;
     v_chunkOrigin = a_maskOrigin;
     v_chunkLayer = a_chunkLayer;
     gl_Position = u_viewProj * vec4(wp, 1.0);
@@ -334,6 +368,7 @@ void main() {
 
 constexpr const char* kTileGroundFsPart1 = R"GLSL(
 in vec3 v_worldPos;
+in vec3 v_geoNormal;
 flat in vec2 v_chunkOrigin;
 flat in float v_chunkLayer;
 uniform sampler2D u_atlasTex;
@@ -1553,6 +1588,7 @@ void main() {
     float stormPuddle = 0.0;
     float stormPuddleRing = 0.0;
     float snowMask = 0.0;
+    float pomShadow = 1.0;
     vec3 hyperWetEnvSpec = vec3(0.0);
     if (u_pbrFloor != 0) {
         float wM0 = m0.r, wS0 = m0.g, wL0 = m0.b;
@@ -1871,13 +1907,15 @@ void main() {
             float pG = wG / bSum;
             float pDry = pS + pG;
 
-            // Gentle POM strictly on dry sandy backyard soil (ZERO rocky cobblestone POM on smooth wet mud!).
+            // Phase 5.2: High-step Steep Parallax Occlusion Mapping (12 steps) + Directional POM Self-Shadowing!
             vec3 Vpom = normalize(u_isOrtho != 0 ? u_viewDir : (u_cameraPos - v_worldPos));
-            vec2 dryUv = p * 0.24;
+            vec2 dryUv = p * 0.25;
             vec2 mudUv = p * 0.19;
+            float pomDepthScale = 0.068 * pDry * clamp(aaPeb * 1.15, 0.25, 1.0);
+            float pomHitH = 0.5;
             if (pDry > 0.05) {
-                vec2 pDir = (Vpom.xz / max(Vpom.y, 0.45)) * (0.032 * pDry);
-                const int kPomSteps = 6;
+                vec2 pDir = (Vpom.xz / max(Vpom.y, 0.42)) * pomDepthScale;
+                const int kPomSteps = 8;
                 float layerD = 1.0 / float(kPomSteps);
                 float curLayer = 0.0;
                 vec2 dUv = pDir * layerD;
@@ -1896,18 +1934,41 @@ void main() {
                 float beforeD = (1.0 - prevH) - (curLayer - layerD);
                 float pomW = clamp(afterD / max(afterD - beforeD, 1e-4), 0.0, 1.0);
                 dryUv = mix(curUv, prevUv, pomW);
+                pomHitH = mix(curH, prevH, pomW);
+
+                // 6-step directional POM self-shadowing along raking sunlight (tiny dirt crevices & gravel cast crisp micro-shadows!)
+                vec2 lDir = (u_keyDir.xz / max(u_keyDir.y, 0.30)) * pomDepthScale * 1.15;
+                float selfOcc = 0.0;
+                for (int si = 1; si <= 6; ++si) {
+                    float sf = float(si) / 6.0;
+                    float shH = texture(u_photoRhArr, vec3(dryUv + lDir * sf, 0.0)).g;
+                    float blocker = (shH - pomHitH) - sf * 0.44;
+                    selfOcc = max(selfOcc, blocker * (1.35 - 0.55 * sf));
+                }
+                pomShadow = clamp(1.0 - clamp(selfOcc * 2.15, 0.0, 0.58) * pDry, 0.42, 1.0);
             }
 
             // 3-tap Hex Stochastic Texture Bombing eliminates 100% of grid/tiling repetition!
+)GLSL" R"GLSL(
             vec3 albS, nrmS, rhS;
             vec3 albM, nrmM, rhM;
             tgHexBombPhoto(dryUv, 0.0, albS, nrmS, rhS);
             tgHexBombPhoto(mudUv * 1.45, 1.0, albM, nrmM, rhM);
 
-            // Macro low-frequency moisture & organic earth-tone variation across the yard
-            float macroSoil = tgNoise(p * 0.085 + vec2(4.7, 9.2)) * 0.60 + tgNoise(p * 0.21 + vec2(11.3, 2.8)) * 0.40;
-            vec3 soilTone = mix(vec3(0.91, 0.89, 0.85), vec3(1.10, 1.06, 0.99), macroSoil);
-            vec3 drySoil = albS * mix(vec3(1.26, 1.29, 1.24), vec3(1.36, 1.38, 1.31), pS) * soilTone;
+            // Phase 5.2: Domain-warped world-space macro soil variation (damp dark-loam pockets, dusty dry silt & organic earth flecks)
+            vec2 mWarp = vec2(tgNoise(p * 0.18 + vec2(3.1, 7.4)), tgNoise(p * 0.18 + vec2(11.7, 2.3))) - vec2(0.5);
+            float macroSoil = tgNoise((p + mWarp * 2.2) * 0.095 + vec2(4.7, 9.2)) * 0.55
+                            + tgNoise((p - mWarp * 1.4) * 0.24 + vec2(11.3, 2.8)) * 0.45;
+            float loamPocket = smoothstep(0.24, 0.62, tgNoise((p + mWarp * 1.8) * 0.34 + vec2(19.1, 6.4)));
+            float drySilt = smoothstep(0.58, 0.88, macroSoil);
+            float earthFleck = smoothstep(0.72, 0.90, tgNoise(p * 7.8 + mWarp * 2.6)) * aaPeb;
+            vec3 soilTone = mix(vec3(0.82, 0.80, 0.76), vec3(1.13, 1.09, 1.02), macroSoil);
+            soilTone *= mix(vec3(1.0), vec3(0.78, 0.75, 0.71), loamPocket * 0.52);
+            soilTone = mix(soilTone, soilTone * vec3(1.09, 1.08, 1.04), drySilt * 0.45);
+            vec3 drySoil = albS * mix(vec3(1.24, 1.27, 1.22), vec3(1.34, 1.36, 1.29), pS) * soilTone;
+            drySoil = mix(drySoil, drySoil * vec3(0.68, 0.64, 0.58), earthFleck * 0.45);
+            // Crevice self-AO inside POM troughs so soil grains & pebbles read with tactile 3D depth!
+            drySoil *= mix(0.76, 1.08, smoothstep(0.18, 0.84, rhS.g));
 
             // STAGE A: Real textured dark-brown organic wet backyard earth (blending real Poly Haven soil micro-granules
             // with damp dark-chocolate humus ridges & subtle glistening rain-sheen micro-troughs — ZERO grey spots!)
@@ -1948,16 +2009,20 @@ void main() {
             albedo = mix(albedo, wetMudCol * 1.08, dryCrumbs * 0.65);
             albedo *= mix(1.0, 0.76, dampSoak) * mix(1.0, 0.86, bankLip) * mix(1.0, 0.46, shoreWetRing);
 )GLSL" R"GLSL(
-            // Textured earthy damp-soil normals blending real 2K Poly Haven soil granules + wet mud squish ridges!
-            vec3 worldDryN = normalize(vec3(nrmS.x * 0.78, max(nrmS.z, 0.30), -nrmS.y * 0.78));
-            vec3 mudRawN = normalize(vec3(nrmM.x * 0.92, max(nrmM.z, 0.38), -nrmM.y * 0.92));
+            // Textured earthy damp-soil normals composed in true 3D displaced terrain tangent frame (v_geoNormal)!
+            vec3 worldDryN = normalize(vec3(nrmS.x * 1.12, max(nrmS.z, 0.26), -nrmS.y * 1.12));
+            vec3 mudRawN = normalize(vec3(nrmM.x * 0.96, max(nrmM.z, 0.36), -nrmM.y * 0.96));
             vec3 worldMudN = normalize(mix(worldDryN, mudRawN, 0.55));
             vec3 worldPhotoN = normalize(pDrySoft * worldDryN + pMsoft * worldMudN);
+            vec3 gN = normalize(v_geoNormal);
+            vec3 gT = normalize(vec3(1.0, -gN.x / max(gN.y, 0.25), 0.0));
+            vec3 gB = normalize(cross(gN, gT));
+            worldPhotoN = normalize(gT * worldPhotoN.x + gN * worldPhotoN.y + gB * worldPhotoN.z);
             // Gentle inward shoulder slope along mud bank lip so mud reads physically recessed below dry ground!
             float mGx = sampleMaskRaw(p + vec2(0.18, 0.0)).r - sampleMaskRaw(p - vec2(0.18, 0.0)).r;
             float mGz = sampleMaskRaw(p + vec2(0.0, 0.18)).r - sampleMaskRaw(p - vec2(0.0, 0.18)).r;
-            worldPhotoN = normalize(worldPhotoN + vec3(mGx, 0.0, mGz) * (0.42 * bankLip));
-            N = normalize(mix(N, worldPhotoN, maskNonSlate * 0.90 * (1.0 - snowMask)));
+            worldPhotoN = normalize(worldPhotoN + vec3(mGx, 0.0, mGz) * (0.48 * bankLip));
+            N = normalize(mix(N, worldPhotoN, maskNonSlate * 0.92 * (1.0 - snowMask)));
             // Subtle softening ONLY inside rain-sheen troughs so earthy damp granules stay crisp (ZERO flat grey spots!)
             float mudPuddle = clamp(mudTrough * pMsoft, 0.0, 1.0);
             float glossyWet = clamp(max(mudPuddle * 0.55, shoreWetRing * 0.85), 0.0, 1.0);
@@ -2055,8 +2120,9 @@ void main() {
     float NoL = max(dot(N, u_keyDir), 0.0);
     float NoF = max(dot(N, u_fillDir), 0.0);
     float keyNorm = max(u_keyDir.y, 0.28);
-    float sunFactor = (NoL / keyNorm) * mix(1.0 - u_shadowStrength, 1.0, sh) * dappleSun;
-    vec3 shadowCool = mix(vec3(0.72, 0.85, 1.22), vec3(1.0), sh);
+    float effSh = sh * pomShadow;
+    float sunFactor = (NoL / keyNorm) * mix(1.0 - u_shadowStrength, 1.0, effSh) * dappleSun;
+    vec3 shadowCool = mix(vec3(0.72, 0.85, 1.22), vec3(1.0), effSh);
     vec3 lit = albedo * (u_keyColor * dappleTint * sunFactor * 0.29 + u_skyColor * 0.20 * u_lightMix.x * shadowCool + u_fillColor * NoF * 0.14);
 
     if (u_pbrFloor != 0) {

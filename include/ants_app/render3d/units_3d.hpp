@@ -85,7 +85,8 @@ public:
                  std::vector<InstanceData3D>& carried_lunchboxes_out,
                  const ants::sim::Grid* grid = nullptr,
                  int32_t quality = 2,
-                 bool is_mobile_web = false);
+                 bool is_mobile_web = false,
+                 const TerrainRenderer3D* hyper_terrain = nullptr);
 
     /// WebGL2 ant LOD policy: Desktop Web Medium unlocks close-up LOD0 at zoom >= 0.55; Low & Mobile Medium keep LOD1.
     static constexpr uint32_t web_lod_for(float zoom, int32_t quality, bool is_mobile_web = false) noexcept {

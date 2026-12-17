@@ -30,6 +30,7 @@ out vec3 v_worldNormal;
 #ifndef ANTS_WEBGL
 out vec3 v_eyeNormal;
 out vec3 v_localPos;
+out float v_instBaseY;
 #endif
 out vec3 v_color;
 out vec2 v_uv;
@@ -45,6 +46,11 @@ void main() {
         (((a_meta.w & 8u) != 0u) && u_weatherGear != 2)) {
         v_worldPos = vec3(0.0);
         v_worldNormal = vec3(0.0, 1.0, 0.0);
+#ifndef ANTS_WEBGL
+        v_eyeNormal = vec3(0.0, 1.0, 0.0);
+        v_localPos = vec3(0.0);
+        v_instBaseY = 0.0;
+#endif
         v_color = vec3(1.0);
         v_uv = vec2(0.0);
         v_teamSlot = 0u;
@@ -162,6 +168,7 @@ void main() {
 #ifndef ANTS_WEBGL
     v_eyeNormal = a_normal;
     v_localPos = a_pos;
+    v_instBaseY = i_posYaw.y;
 #endif
     v_color = a_color.rgb;
     v_uv = a_uv;
@@ -200,6 +207,7 @@ uniform int u_hyperrealism;
 #ifndef ANTS_WEBGL
 in vec3 v_eyeNormal;
 in vec3 v_localPos;
+in float v_instBaseY;
 uniform sampler2D u_hdriTex;
 uniform sampler2DArray u_photoAlbedoArr;
 uniform sampler2DArray u_photoNormalArr;
@@ -573,7 +581,7 @@ vec3 amberIris(vec3 normal) {
 float fbm3(vec3 p) { return vnoise3(p) * 0.65 + vnoise3(p * 2.13 + vec3(13.7, 7.1, 4.3)) * 0.35; }
 )GLSL" R"GLSL(
 void main() {
-    if (v_allowUnderwater < 0.5 && v_worldPos.y < -0.035) discard;
+    if (v_allowUnderwater < 0.5 && v_worldPos.y < (u_hyperrealism != 0 ? -0.24 : -0.035)) discard;
 
     vec2 fogSt = vec2(1.0, 1.0);
     if (u_fogEnabled != 0 && v_fogExempt < 0.5) {
@@ -745,10 +753,19 @@ void main() {
             microCav *= trough;
             albedo *= trough;
             if (matKind == 2) {
-                // Organic matte-satin pebbled chitin (matches Studio R9.11 v7 proof: ZERO shiny latex/balloon clearcoat!).
-                float cLuma = dot(albedo,vec3(0.2126,0.7152,0.0722));
-                albedo = mix(vec3(cLuma),albedo,1.10)*0.96;
-                rough = clamp(mix(rough, 0.62, 0.72), 0.50, 0.78);
+                // Phase 5.2: Dirty Backyard Ant Grit, Organic Chitin Weathering & Earthier Natural Team Palette (#863).
+                float cLuma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+                albedo = mix(vec3(cLuma), albedo, 0.86) * 0.94;
+                rough = clamp(mix(rough, 0.66, 0.74), 0.50, 0.84);
+                // 3D high-frequency chitin micro-pitting, dust specks & scuff roughness breakup (zero toy-plastic highlights!).
+                float gritFine = vnoise3(v_localPos * 46.0 + vec3(2.3, 5.7, 1.9));
+                float gritSpeck = smoothstep(0.68, 0.92, vnoise3(v_localPos * 92.0 + vec3(7.1, 3.3, 8.5)));
+                float scuffN = fbm3(v_localPos * 18.0 + vec3(1.1, 4.2, 6.7));
+                rough = clamp(rough + (scuffN - 0.5) * 0.24 + (gritFine - 0.5) * 0.14 + gritSpeck * 0.14, 0.44, 0.94);
+                albedo = mix(albedo, vec3(0.36, 0.30, 0.22), gritSpeck * 0.18);
+                // Crevice grime darkening in concave joints (bakedAo & microCav).
+                float crevGrime = clamp(1.0 - vMax * microCav, 0.0, 1.0);
+                albedo = mix(albedo, vec3(0.14, 0.11, 0.08), crevGrime * 0.32);
                 if (u_hasChitinTex != 0) {
                     // Phase 5: Bind-space triplanar real Macro Entomology Chitin Photo (zero swimming while walking!).
                     vec3 bn = pow(abs(normalize(v_eyeNormal)) + vec3(1e-4), vec3(4.0));
@@ -764,11 +781,19 @@ void main() {
                     vec3 nY = texture(u_photoNormalArr, vec3(cp.xz, 3.0)).xyz * 2.0 - 1.0;
                     vec3 nZ = texture(u_photoNormalArr, vec3(cp.xy, 3.0)).xyz * 2.0 - 1.0;
                     vec3 triN = vec3(nY.x * bn.y + nZ.x * bn.z, nX.y * bn.x + nZ.y * bn.z, nX.x * bn.x + nY.y * bn.y);
-                    N = normalize(N + (triN - N * dot(triN, N)) * 0.24);
-                    // Preserve colony hue while adding genuine macro cellular micro-reticulation & micro-scuffs!
-                    albedo *= mix(0.84, 1.15, clamp(chAlb * 2.0, 0.0, 1.0));
-                    rough = clamp(rough + (chRgh - 0.50) * 0.24, 0.44, 0.78);
+                    N = normalize(N + (triN - N * dot(triN, N)) * 0.28);
+                    albedo *= mix(0.82, 1.14, clamp(chAlb * 2.0, 0.0, 1.0));
+                    rough = clamp(rough + (chRgh - 0.50) * 0.26, 0.44, 0.90);
                 }
+                // Dusty lower limbs, feet/tarsi & undersides: clumpy soil dust coating near ground (yAbove 0.00..0.20).
+                float antYAbove = max(v_worldPos.y - v_instBaseY, 0.0);
+                float dustN = fbm3(v_worldPos * 22.0 + vec3(3.7, 1.3, 6.1)) * 0.65 + gritFine * 0.35;
+                float footDust = smoothstep(0.20, 0.0, antYAbove + (dustN - 0.5) * 0.085);
+                float bellyDust = smoothstep(0.10, -0.55, N.y) * smoothstep(0.32, 0.02, antYAbove) * 0.48;
+                float limbDust = clamp(max(footDust * 0.72, bellyDust) * smoothstep(0.18, 0.78, dustN), 0.0, 0.78);
+                vec3 antSoilDust = vec3(0.38, 0.32, 0.24) * mix(0.84, 1.14, dustN);
+                albedo = mix(albedo, antSoilDust, limbDust * 0.62);
+                rough = mix(rough, max(rough, 0.90), limbDust * 0.85);
                 N_coat = N;
                 coatW = 0.0;
                 coatR = 0.55;
@@ -860,20 +885,27 @@ void main() {
             if (v_teamSlot == 0u) {
                 float pat = fbm3(v_worldPos * 14.5 + vec3(3.1, 1.7, 5.9));
                 float fine = vnoise3(v_worldPos * 46.0);
-                albedo *= mix(0.94, 1.04, pat) * mix(0.97, 1.03, fine);
-                rough = clamp(rough + (pat - 0.5) * 0.07 + (fine - 0.5) * 0.04, 0.08, 0.97);
+                float grimeSpeck = smoothstep(0.74, 0.94, vnoise3(v_worldPos * 78.0 + vec3(4.2, 8.1, 2.7)));
+                albedo *= mix(0.91, 1.04, pat) * mix(0.95, 1.03, fine);
+                albedo = mix(albedo, vec3(0.30, 0.24, 0.18), grimeSpeck * 0.22);
+                rough = clamp(rough + (pat - 0.5) * 0.14 + (fine - 0.5) * 0.08 + grimeSpeck * 0.16, 0.08, 0.97);
             }
         }
-        // Phase 5: Noise-modulated backyard soil-dust patina near Y=0.0..0.10 on grounded food & props (never water/fire/eyes!).
-        if (v_teamSlot == 0u && matKind != 6 && matKind < 7 && dot(matEmis.rgb, vec3(1.0)) < 0.15 && v_worldPos.y < 0.15) {
-            float dNoise = fbm3(v_worldPos * 19.0) * 0.65 + vnoise3(v_worldPos * 54.0) * 0.35;
-            float hDust = smoothstep(0.105, 0.0, max(v_worldPos.y, 0.0) + (dNoise - 0.5) * 0.055);
-            float dustMask = hDust * smoothstep(0.20, 0.82, dNoise);
-            float seamAo = mix(0.66, 1.0, smoothstep(0.0, 0.060, max(v_worldPos.y, 0.0)));
-            vec3 soilDust = vec3(0.44, 0.34, 0.23) * mix(0.86, 1.12, dNoise);
-            albedo = mix(albedo, soilDust, dustMask * 0.36) * seamAo;
-            rough = mix(rough, max(rough, 0.88), dustMask * 0.78);
-            met *= (1.0 - dustMask * 0.48);
+        // Phase 5.2: Dropped-in-the-backyard clumpy soil-crumb & dirt patina on ALL grounded food & props (#863)!
+        float propYAbove = max(v_worldPos.y - v_instBaseY, 0.0);
+        if (v_teamSlot == 0u && matKind < 7 && dot(matEmis.rgb, vec3(1.0)) < 0.15 && propYAbove < 0.20) {
+            float dNoise = fbm3(v_worldPos * 19.0) * 0.58 + vnoise3(v_worldPos * 56.0) * 0.42;
+            float crumbSpeck = smoothstep(0.64, 0.88, vnoise3(v_worldPos * 88.0 + vec3(2.1, 5.3, 1.7)));
+            float maxH = (matKind == 6) ? 0.115 : 0.155;
+            float hDust = smoothstep(maxH, 0.0, propYAbove + (dNoise - 0.5) * 0.075);
+            float dustMask = clamp(hDust * smoothstep(0.16, 0.78, dNoise) + hDust * crumbSpeck * 0.45, 0.0, 1.0);
+            float seamAo = mix(0.58, 1.0, smoothstep(0.0, 0.075, propYAbove));
+            vec3 soilDust = vec3(0.39, 0.32, 0.23) * mix(0.80, 1.12, dNoise);
+            float mixStr = (matKind == 6) ? 0.44 : 0.54;
+            albedo = mix(albedo, soilDust, dustMask * mixStr) * seamAo;
+            rough = mix(rough, max(rough, 0.92), dustMask * 0.86);
+            coatW *= (1.0 - dustMask * 0.85);
+            met *= (1.0 - dustMask * 0.55);
         }
         // Kaplanyan-Hill / Toksvig screen-space Specular AA: eliminates moving specular shimmer on high-poly meshes.
 )GLSL" R"GLSL(
@@ -997,14 +1029,15 @@ void main() {
 )GLSL" R"GLSL(
 #ifndef ANTS_WEBGL
     if (u_hyperrealism != 0) {
-        // Phase 5: Balanced Outdoor Daylight Sky Hemisphere + Subtle Earthy Soil Bounce GI (crisp ~5800K, zero red cast!).
+        // Phase 5.2: Balanced ~5800K Outdoor Sky Hemisphere + Stronger Warm-Taupe Soil Bounce GI onto undersides (#863).
         float skyW = smoothstep(-0.22, 0.78, N.y);
-        float bounceW = smoothstep(0.32, -0.65, N.y);
-        float sunExposure = mix(0.62, 1.12, shadowVis);
+        float bounceW = smoothstep(0.36, -0.60, N.y);
+        float sunExposure = mix(0.60, 1.14, shadowVis);
         vec3 skyHemi = mix(vec3(0.62, 0.76, 0.96), u_skyColor * 0.98, 0.45);
-        vec3 bounceDirt = vec3(0.32, 0.27, 0.21) * sunExposure;
-        vec3 sideWarm = vec3(0.48, 0.46, 0.42) * (0.80 + 0.20 * sunLitTerm);
-        vec3 giIrrad = mix(sideWarm, skyHemi, skyW) + bounceDirt * (bounceW * 0.68 + (1.0 - skyW) * 0.16);
+        vec3 bounceDirt = vec3(0.42, 0.35, 0.27) * sunExposure;
+        vec3 sideWarm = vec3(0.48, 0.45, 0.40) * (0.80 + 0.20 * sunLitTerm);
+        float dirtBoost = (matKind == 2) ? 0.96 : 0.74;
+        vec3 giIrrad = mix(sideWarm, skyHemi, skyW) + bounceDirt * (bounceW * dirtBoost + (1.0 - skyW) * 0.22);
         ambDiff = giIrrad * albedo * (1.0 - met) * 0.26 * u_lightMix.x * aoEff * geoAo;
     }
 #endif

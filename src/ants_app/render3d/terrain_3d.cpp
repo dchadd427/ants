@@ -419,6 +419,59 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
     };
     setup_chunk_vao(quad_vao_, chunk_inst_vbo_);
     setup_chunk_vao(water_quad_vao_, water_chunk_inst_vbo_);
+
+#if !defined(__EMSCRIPTEN__)
+    // Subdivided 128x128 terrain heightfield grid (4x4 quads per game tile in each 32x32 chunk) for Phase 5.2 Hyperrealism.
+    {
+        constexpr uint32_t kSub = 128u;
+        constexpr uint32_t kVertsPerSide = kSub + 1u;
+        std::vector<float> gv;
+        gv.reserve(static_cast<size_t>(kVertsPerSide) * static_cast<size_t>(kVertsPerSide) * 2u);
+        const float inv_sub = 1.0f / static_cast<float>(kSub);
+        for (uint32_t j = 0u; j <= kSub; ++j) {
+            const float v = static_cast<float>(j) * inv_sub;
+            for (uint32_t i = 0u; i <= kSub; ++i) {
+                gv.push_back(static_cast<float>(i) * inv_sub);
+                gv.push_back(v);
+            }
+        }
+        std::vector<uint32_t> gi;
+        gi.reserve(static_cast<size_t>(kSub) * static_cast<size_t>(kSub) * 6u);
+        for (uint32_t j = 0u; j < kSub; ++j) {
+            for (uint32_t i = 0u; i < kSub; ++i) {
+                const uint32_t v00 = j * kVertsPerSide + i;
+                const uint32_t v10 = v00 + 1u;
+                const uint32_t v01 = v00 + kVertsPerSide;
+                const uint32_t v11 = v01 + 1u;
+                // CCW winding matching kQuadVerts when viewed from +Y: (0,0)->(0,1)->(1,1) and (0,0)->(1,1)->(1,0)
+                gi.push_back(v00); gi.push_back(v11); gi.push_back(v10);
+                gi.push_back(v00); gi.push_back(v01); gi.push_back(v11);
+            }
+        }
+        gl::gen_vertex_arrays(1, &hyper_grid_vao_);
+        gl::gen_buffers(1, &hyper_grid_vbo_);
+        gl::gen_buffers(1, &hyper_grid_ibo_);
+        gl::bind_vertex_array(hyper_grid_vao_);
+        gl::bind_buffer(gl::kArrayBuffer, hyper_grid_vbo_);
+        gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(gv.size() * sizeof(float)), gv.data(), gl::kStaticDraw);
+        gl::enable_vertex_attrib_array(0);
+        gl::vertex_attrib_pointer(0, 2, gl::kFloat, gl::kFalse, 0, nullptr);
+        gl::bind_buffer(gl::kElementArrayBuffer, hyper_grid_ibo_);
+        gl::buffer_data(gl::kElementArrayBuffer, static_cast<gl::GLsizeiptr>(gi.size() * sizeof(uint32_t)), gi.data(), gl::kStaticDraw);
+        gl::bind_buffer(gl::kArrayBuffer, chunk_inst_vbo_);
+        const gl::GLsizei cstride = static_cast<gl::GLsizei>(sizeof(ChunkInstance));
+        gl::enable_vertex_attrib_array(1);
+        gl::vertex_attrib_pointer(1, 4, gl::kFloat, gl::kFalse, cstride, reinterpret_cast<const void*>(offsetof(ChunkInstance, ox)));
+        gl::vertex_attrib_divisor(1, 1);
+        gl::enable_vertex_attrib_array(2);
+        gl::vertex_attrib_pointer(2, 1, gl::kFloat, gl::kFalse, cstride, reinterpret_cast<const void*>(offsetof(ChunkInstance, layer)));
+        gl::vertex_attrib_divisor(2, 1);
+        gl::enable_vertex_attrib_array(3);
+        gl::vertex_attrib_pointer(3, 2, gl::kFloat, gl::kFalse, cstride, reinterpret_cast<const void*>(offsetof(ChunkInstance, mx)));
+        gl::vertex_attrib_divisor(3, 1);
+        hyper_grid_index_count_ = static_cast<uint32_t>(gi.size());
+    }
+#endif
     gl::bind_vertex_array(0u);
     gl::bind_buffer(gl::kArrayBuffer, 0u);
 
@@ -765,6 +818,9 @@ void TerrainRenderer3D::shutdown() noexcept {
         if (water_chunk_inst_vbo_ != 0u) gl::delete_buffers(1, &water_chunk_inst_vbo_);
         if (water_quad_vao_ != 0u) gl::delete_vertex_arrays(1, &water_quad_vao_);
         if (chunk_inst_vbo_ != 0u) gl::delete_buffers(1, &chunk_inst_vbo_);
+        if (hyper_grid_ibo_ != 0u) gl::delete_buffers(1, &hyper_grid_ibo_);
+        if (hyper_grid_vbo_ != 0u) gl::delete_buffers(1, &hyper_grid_vbo_);
+        if (hyper_grid_vao_ != 0u) gl::delete_vertex_arrays(1, &hyper_grid_vao_);
         if (quad_vbo_ != 0u) gl::delete_buffers(1, &quad_vbo_);
         if (quad_vao_ != 0u) gl::delete_vertex_arrays(1, &quad_vao_);
         if (empty_vao_ != 0u) gl::delete_vertex_arrays(1, &empty_vao_);
@@ -772,6 +828,8 @@ void TerrainRenderer3D::shutdown() noexcept {
     scratch_a_ = scratch_b_ = mask_fbo_ = 0u;
     atlas_tex_ = mask_atlas_tex_ = noise_tex_ = detail_lut_tex_ = water_chunk_inst_vbo_ = water_quad_vao_ = 0u;
     chunk_inst_vbo_ = quad_vbo_ = quad_vao_ = empty_vao_ = 0u;
+    hyper_grid_vao_ = hyper_grid_vbo_ = hyper_grid_ibo_ = 0u;
+    hyper_grid_index_count_ = 0u;
     chunk_inst_vbo_cap_ = 0u;
     water_chunk_inst_vbo_cap_ = 0u;
     land_prog_.destroy();
@@ -1653,8 +1711,14 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
 
     const auto& active_chunks = (pass == 0) ? chunk_instances_ : water_chunk_instances_;
     if (!active_chunks.empty()) {
-        gl::bind_vertex_array((pass == 0) ? quad_vao_ : water_quad_vao_);
-        gl::draw_arrays_instanced(gl::kTriangles, 0, 6, static_cast<gl::GLsizei>(active_chunks.size()));
+        if (pass == 0 && hyperrealism && hyper_grid_vao_ != 0u && hyper_grid_index_count_ > 0u) {
+            gl::bind_vertex_array(hyper_grid_vao_);
+            gl::draw_elements_instanced(gl::kTriangles, static_cast<gl::GLsizei>(hyper_grid_index_count_),
+                                        gl::kUnsignedInt, nullptr, static_cast<gl::GLsizei>(active_chunks.size()));
+        } else {
+            gl::bind_vertex_array((pass == 0) ? quad_vao_ : water_quad_vao_);
+            gl::draw_arrays_instanced(gl::kTriangles, 0, 6, static_cast<gl::GLsizei>(active_chunks.size()));
+        }
         ++draws;
     }
 
@@ -1693,6 +1757,56 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     gl::bind_vertex_array(0u);
     if (pass == 2) { gl::depth_func(gl::kLess); gl::depth_mask(gl::kTrue); }
     return draws;
+}
+
+float TerrainRenderer3D::sample_hyper_height(float wx, float wz) const noexcept {
+    if (cols_ == 0u || rows_ == 0u || map_rgba_.empty()) return 0.0f;
+    // Exact deterministic 5-octave organic backyard dirt relief (bit-for-bit matched to kTileGroundVs!).
+    const float w1 = std::sin(wx * 0.43f + wz * 0.27f + 0.8f) * std::cos(wx * 0.29f - wz * 0.41f + 1.4f);
+    const float w2 = std::sin(wx * 0.91f - wz * 0.67f + 2.3f) * std::cos(wx * 0.58f + wz * 0.84f - 0.6f);
+    const float w3 = std::sin(wx * 1.73f + wz * 1.41f + 0.4f) * std::cos(wx * 1.37f - wz * 1.62f + 1.9f);
+    const float w4 = std::sin(wx * 3.15f - wz * 2.45f + 1.1f) * 0.5f + std::cos(wx * 2.65f + wz * 3.30f - 0.7f) * 0.5f;
+    float dirt_h = w1 * 0.044f + w2 * 0.024f + w3 * 0.013f + w4 * 0.006f;
+
+    // Smoothly sample mud & water influence from map_rgba_ (3x3 Gaussian kernel matching blurred mask_array_).
+    auto tile_mw = [&](int32_t c, int32_t r, float& mud_out, float& wat_out) noexcept {
+        c = std::clamp(c, 0, static_cast<int32_t>(cols_) - 1);
+        r = std::clamp(r, 0, static_cast<int32_t>(rows_) - 1);
+        const uint8_t tid = map_rgba_[(static_cast<size_t>(r) * cols_ + static_cast<size_t>(c)) * 4u];
+        wat_out = (tid <= 7u || (tid >= 45u && tid <= 53u)) ? 1.0f : 0.0f;
+        mud_out = ((tid >= 8u && tid <= 44u) || (tid >= 229u && tid <= 237u)) ? 1.0f : 0.0f;
+    };
+    const float cx = wx - 0.5f;
+    const float cz = wz - 0.5f;
+    const int32_t ix = static_cast<int32_t>(std::floor(cx));
+    const int32_t iz = static_cast<int32_t>(std::floor(cz));
+    const float fx = cx - static_cast<float>(ix);
+    const float fz = cz - static_cast<float>(iz);
+    float mud_w = 0.0f;
+    float wat_w = 0.0f;
+    float w_sum = 0.0f;
+    for (int32_t dz = -1; dz <= 2; ++dz) {
+        const float dy = static_cast<float>(dz) - fz;
+        const float wy_k = std::exp(-0.5f * dy * dy * 1.45f);
+        for (int32_t dx = -1; dx <= 2; ++dx) {
+            const float ddx = static_cast<float>(dx) - fx;
+            const float k = wy_k * std::exp(-0.5f * ddx * ddx * 1.45f);
+            float tm = 0.0f, tw = 0.0f;
+            tile_mw(ix + dx, iz + dz, tm, tw);
+            mud_w += tm * k;
+            wat_w += tw * k;
+            w_sum += k;
+        }
+    }
+    if (w_sum > 1e-5f) {
+        mud_w /= w_sum;
+        wat_w /= w_sum;
+    }
+    const float mud_dip = lut_smoothstep(0.16f, 0.86f, mud_w);
+    const float mud_berm = lut_smoothstep(0.04f, 0.34f, mud_w) * (1.0f - lut_smoothstep(0.42f, 0.88f, mud_w));
+    const float wat_dip = lut_smoothstep(0.16f, 0.54f, wat_w);
+    dirt_h *= (1.0f - 0.55f * mud_dip) * (1.0f - 0.90f * wat_dip);
+    return dirt_h - 0.072f * mud_dip + 0.026f * mud_berm - 0.022f * wat_dip;
 }
 
 const char* TerrainRenderer3D::ground_fs_source() noexcept {
