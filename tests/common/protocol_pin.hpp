@@ -9,6 +9,6 @@
 
 namespace ants_test {
 inline constexpr uint16_t kPinnedProtocol = 37;
-inline constexpr uint16_t kPinnedSimRules = 25;
-inline constexpr uint16_t kPinnedSimRulesMode187 = 23;
+inline constexpr uint16_t kPinnedSimRules = 26;
+inline constexpr uint16_t kPinnedSimRulesMode187 = 27;
 }  // namespace ants_test

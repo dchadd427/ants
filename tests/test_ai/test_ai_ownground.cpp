@@ -556,6 +556,7 @@ void run_ownground_tests() {
                 if (b.kind == "turtle") return bench::make_bench_bot(b.kind, b.level);
                 return std::make_unique<StandardBot>(b.level, Style::Random, [rule](LevelPlan& p) {
                     without_thief_batch(p);                                                                  // (the subject is the counters' rule: the bots play the match as they did when the seeds were chosen)
+                    without_score_batch(p);
                     p.rescue_thief = false;                                                                  // (isolate own_ground_counters from separate trapped-Thief wall rescue, AI57.8 / rules 20 seed 4)
                     p.hazard_reposition = false;
                     p.own_ground_counters = rule;

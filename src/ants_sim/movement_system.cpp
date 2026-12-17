@@ -1368,7 +1368,11 @@ bool SimulationEngineImpl::adjust_goal(AntUnit& a, TileCoord& t, bool user_cmd) 
                      kFinalTile | kCheckClaims;
     if (t == home) flags |= kOwnHillOk;
     if (a.orig_order == AntUnit::kOrderAttack && a.orig_order_tile == t) flags |= kSkipQueueRules;
-    if (can_enter(a, t, flags)) return true;
+    const uint32_t initial_flags =
+        (attack_ignores_mate_claims_ && a.orig_order == AntUnit::kOrderAttack && a.orig_order_tile == t)
+            ? (flags & ~kCheckClaims)
+            : flags;
+    if (can_enter(a, t, initial_flags)) return true;
     if (home.x >= 0 && t == home) {
         const TileCoord save = t;
         t = TileCoord{home.x - 2, home.y + 2};                // player +0x46: entrance + (2, -2)

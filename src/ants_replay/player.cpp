@@ -183,6 +183,7 @@ void begin_match(sim::SimulationEngine& engine, const Replay& replay, const asse
     engine.set_clear_absent_hill_solid(clear_absent_hill_solid_rules(sim_rules_of(replay.head)));         // (a match recorded before the clear-absent-hill-solid loader rule keeps Layer-1 solid bits under absent teams' erased hills, in either mode)
     engine.set_cantgo_holding_returns_home(cantgo_holding_returns_home_rules(sim_rules_of(replay.head)));       // (a match recorded before rules 24 routes a holding ant finishing kActionCantGo on a special base tile to +0x42 as 1998 Ants.exe does)
     engine.set_fow_raid_hides_unseen_fire(fow_raid_hides_unseen_fire_rules(sim_rules_of(replay.head)));       // (a match recorded before rules 25 uses omniscient step_cost for Thief raids under Fog of War)
+    engine.set_attack_ignores_mate_claims(attack_ignores_mate_claims_rules(sim_rules_of(replay.head)));       // (a match recorded before rules 26/27 checks teammate claims on kOrderAttack targets as 1998 Ants.exe did)
     engine.init(level, replay.head.seed, replay.head.roster);
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
         engine.set_player_name(seat, ((replay.head.roster >> seat) & 1u) != 0 ? replay.head.names[seat] : std::string());

@@ -192,11 +192,23 @@ const sim::AntSnapshot* HUD::pick_ant_for_action(const sim::WorldState& world, i
     const sim::AntSnapshot* ant = pick_ant_at(world, world_x, world_y);
     if (!allow_attack_priority || ant == nullptr) return ant;
     if (panel != PanelMode::OneAnt && panel != PanelMode::Ants) return ant;
-    if (ant->player_id != local_player_id_) return ant;
-    const bool already_selected = (ant->id == selected_ant_id_) ||
-        std::find(selected_ant_ids_.begin(), selected_ant_ids_.end(), ant->id) != selected_ant_ids_.end();
-    if (!already_selected) return ant;
-    if (hill_at(world, world_x / 32, world_y / 32) != nullptr) return ant;
+    const uint8_t ally = local_player_id_ < world.player_alliances.size() ? world.player_alliances[local_player_id_] : uint8_t{255};
+    const assets::AnthillSpawn* click_hill = hill_at(world, world_x / 32, world_y / 32);
+    bool can_upgrade = false;
+    if (ant->player_id == local_player_id_) {
+        const bool already_selected = (ant->id == selected_ant_id_) ||
+            std::find(selected_ant_ids_.begin(), selected_ant_ids_.end(), ant->id) != selected_ant_ids_.end();
+        // On an own-hill edge pixel (e.g. an enemy's upper/right click box overhanging own hill row by+3 or col bx),
+        // evaluate_cursor_with_shift turns any own ant into own-hill Move rather than Select anyway, so prefer an
+        // overlapping attackable off-hill enemy rather than accidentally sending selected ants home (Issue #226).
+        const bool on_own_hill_click = (click_hill != nullptr && click_hill->team_id == local_player_id_);
+        can_upgrade = already_selected || on_own_hill_click;
+    } else if (ally < sim::MAX_PLAYERS && ant->player_id == ally) {
+        can_upgrade = true;
+    } else if (hill_at(world, ant->tile_x, ant->tile_y) != nullptr) {
+        can_upgrade = true;
+    }
+    if (!can_upgrade) return ant;
     if (const sim::AntSnapshot* enemy = pick_attackable_enemy_at(world, world_x, world_y)) {
         return enemy;
     }
