@@ -324,9 +324,12 @@ uint64_t hash_modern_terrain(const sim::WorldState& world) noexcept {
     return h;
 }
 
-uint64_t hash_modern_tactical(const sim::WorldState& world, uint64_t custom_hash) noexcept {
+uint64_t hash_modern_tactical(const sim::WorldState& world, uint64_t custom_hash, uint8_t local_player_id) noexcept {
     uint64_t h = 14695981039346656037ull;
     h = (h ^ custom_hash) * 1099511628211ull;
+    h = (h ^ local_player_id) * 1099511628211ull;
+    for (uint8_t team : world.player_alliances) h = (h ^ team) * 1099511628211ull;
+    for (uint8_t mask : world.player_alliance_masks) h = (h ^ mask) * 1099511628211ull;
     h = (h ^ world.width) * 1099511628211ull;
     h = (h ^ world.height) * 1099511628211ull;
     h = (h ^ static_cast<uint64_t>(world.fog_of_war_enabled ? 1u : 0u)) * 1099511628211ull;
@@ -334,7 +337,8 @@ uint64_t hash_modern_tactical(const sim::WorldState& world, uint64_t custom_hash
     for (const auto& cell : world.cells) {
         const uint32_t word = static_cast<uint32_t>(minimap_object_id(cell)) |
                               (static_cast<uint32_t>(modern_terrain_class(cell) & 0x0Fu) << 16u) |
-                              ((cell.terrain_type == sim::TERRAIN_OBSTACLE ? 1u : 0u) << 20u);
+                              ((cell.terrain_type == sim::TERRAIN_OBSTACLE ? 1u : 0u) << 20u) |
+                              (static_cast<uint32_t>(cell.interactive_owner) << 24u);
         h = (h ^ word) * 1099511628211ull;
     }
     const auto& fog_src = (world.fog_tactical && !world.fog_visibility.empty()) ? world.fog_visibility : world.fog_revealed;
@@ -642,7 +646,8 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         radar_3d_frame_custom_hash_ == custom_hash &&
         radar_3d_frame_plants_count_ == world.plants.size() &&
         radar_3d_frame_hills_count_ == world.anthills.size() &&
-        radar_3d_frame_alliances_ == world.player_alliances;
+        radar_3d_frame_alliances_ == world.player_alliances &&
+        radar_3d_frame_alliance_masks_ == world.player_alliance_masks;
 
     // Fast O(1) hit between 20 Hz simulation ticks; on tick boundaries check tactical layer +
     // quantized minimap ant pixel coordinates so sub-pixel movement skips upload completely, and
@@ -672,7 +677,7 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
                                       (static_cast<uint64_t>(ant.player_id) << 32u);
             ants_px_hash = (ants_px_hash ^ dot_pack) * 1099511628211ull;
         }
-        tactical_hash = hash_modern_tactical(world, custom_hash);
+        tactical_hash = hash_modern_tactical(world, custom_hash, local_player_id_);
         combined_hash = (tactical_hash ^ ants_px_hash) * 1099511628211ull;
         if (meta_match && radar_3d_frame_ants_hash_ == combined_hash) {
             radar_3d_frame_tick_ = sim_tick;
@@ -1206,6 +1211,7 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
     radar_3d_frame_plants_count_ = world.plants.size();
     radar_3d_frame_hills_count_ = world.anthills.size();
     radar_3d_frame_alliances_ = world.player_alliances;
+    radar_3d_frame_alliance_masks_ = world.player_alliance_masks;
     radar_3d_frame_ants_hash_ = combined_hash;
     radar_3d_frame_rev_ = next_radar_revision();
     radar_3d_frame_valid_ = true;

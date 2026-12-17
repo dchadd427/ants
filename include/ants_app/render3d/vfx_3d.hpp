@@ -17,6 +17,7 @@
 #include "ants_sim/ant_unit.hpp"
 #include "ants_sim/sim_engine.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -47,13 +48,17 @@ bool vfx_3d_handles_effect(std::string_view anim_name) noexcept;
 struct alignas(16) FireEmitter3D {
     float cx{0.0f}, min_y{0.0f}, cz{0.0f}, scale{1.0f};
     float half_x{0.23f}, h_span{0.87f}, half_z{0.18f}, time{0.0f};
+
+    // Pack shroud permission into the scale sign to preserve the two-vec4 GPU layout.
+    bool allows_shroud() const noexcept { return scale < 0.0f; }
+    float abs_scale() const noexcept { return std::fabs(scale); }
 };
 static_assert(sizeof(FireEmitter3D) == 32u, "FireEmitter3D must be 32 bytes");
 
 /// 32-byte instanced bomb-fuse sparkler emitter (2 x vec4, divisor = 1).
 struct alignas(16) SparkEmitter3D {
     float x{0.0f}, y{0.0f}, z{0.0f}, radius{0.06f};
-    float time{0.0f}, seed{0.0f}, intensity{1.0f}, pad{0.0f};
+    float time{0.0f}, seed{0.0f}, intensity{1.0f}, allow_shroud{0.0f};
 };
 static_assert(sizeof(SparkEmitter3D) == 32u, "SparkEmitter3D must be 32 bytes");
 
@@ -176,7 +181,8 @@ void collect_vfx_frame(const SceneList& scene,
                        const std::vector<SparkEmitter3D>* pre_sparks,
                        VfxFrameData& out,
                        bool include_pollen = true,
-                       int32_t quality = 2);
+                       int32_t quality = 2,
+                       uint8_t viewer_team_id = 0u);
 
 /// Appends zoom-stable world-space 3D slanted falling rain streaks, ground/water splash rings, and optional
 /// occasional cloud-to-ground 3D lightning bolts + ground-impact VFX for LightingPreset::Storm.

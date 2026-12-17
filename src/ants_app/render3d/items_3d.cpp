@@ -364,7 +364,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                          float fire_grow = 1.0f,
                          uint8_t team_id = 0u,
                          bool emit_sparks = true,
-                         const SceneStructure* obstacle = nullptr) {
+                         const SceneStructure* obstacle = nullptr,
+                         bool allow_shroud = false) {
         const GlModelAsset* asset = ensure_loaded(item_idx, bundle, tex_lib, shared_instance_vbo);
         if (asset == nullptr) return;
         const size_t uidx = static_cast<size_t>(item_idx);
@@ -407,7 +408,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             const float fhx = std::max(0.10f, 0.5f * (fmax[0] - fmin[0]) * sc * fg_xz);
             const float fhspan = std::max(0.25f, (fmax[1] - fmin[1]) * sc * fg_h);
             const float fhz = std::max(0.10f, 0.5f * (fmax[2] - fmin[2]) * sc * fg_xz);
-            fire_emitters_.push_back(FireEmitter3D{fcx, fminy, fcz, sc * fg_xz, fhx, fhspan, fhz, clip_time});
+            fire_emitters_.push_back(FireEmitter3D{fcx, fminy, fcz, (allow_shroud ? -sc : sc) * fg_xz, fhx, fhspan, fhz, clip_time});
         }
 
         if (emit_sparks && asset->has_spark_emitter()) {
@@ -421,7 +422,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             const float sz = wz + rz * sc;
             const float srad = std::max(0.085f, asset->spark_radius() * sc * 2.15f);
             const float seed = std::fmod(std::fabs(wx * 0.37f + wz * 0.71f), 1.0f);
-            spark_emitters_.push_back(SparkEmitter3D{sx, sy, sz, srad, time_sec, seed, 1.45f, 0.0f});
+            spark_emitters_.push_back(SparkEmitter3D{sx, sy, sz, srad, time_sec, seed, 1.45f, allow_shroud ? 1.0f : 0.0f});
         }
 
         if (!asset->batches().empty()) {
@@ -482,6 +483,14 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
     active_fires_.clear();
     active_bombs_.clear();
     for (const SceneStructure& s : scene.structures) {
+        bool in_vision = true;
+        bool allied_item = false;
+        if (s.kind == SceneStructureKind::FireWall || s.kind == SceneStructureKind::Bomb) {
+            in_vision = !world.fog_of_war_enabled || world.is_tile_visible(s.anchor_col, s.anchor_row);
+            const bool explored = !world.fog_of_war_enabled || world.is_tile_revealed(s.anchor_col, s.anchor_row);
+            allied_item = s.team_or_kind < ants::sim::MAX_PLAYERS && world.are_allies(hud_team_id, s.team_or_kind);
+            if (!in_vision && !(allied_item && explored)) continue;
+        }
         if (s.kind == SceneStructureKind::FireWall) {
             const uint64_t fkey = pack_cell_key(s.anchor_col, s.anchor_row);
             active_fires_.insert(fkey);
@@ -562,12 +571,17 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                     const float grow = smooth01(age / 0.30f);
                     const float bed_scale = lerpf(0.74f, 1.0f, grow);
                     const float phase = std::fmod(static_cast<float>(s.anchor_col * 5 + s.anchor_row * 11) * 0.31f, 2.0f);
-                    emit_item(item_idx, ac, ar, 0.0f, 0.0f, bed_scale, "idle", time_sec + phase, true, true, -1.0f, grow);
+                    emit_item(item_idx, ac, ar, 0.0f, 0.0f, bed_scale, "idle", time_sec + phase, in_vision,
+                              true, -1.0f, grow, 0u, true, nullptr, allied_item);
                 }
                 break;
             }
             case SceneStructureKind::Bomb: {
-                const size_t bteam = static_cast<size_t>(s.team_or_kind & 3u);
+                // Map bombs can be neutral while retaining their original team color.
+                const size_t bteam = static_cast<size_t>(
+                    s.tile_id >= ants::sim::BOMB_BLACK
+                        ? ((static_cast<uint32_t>(s.tile_id) - ants::sim::BOMB_BLACK) & 3u)
+                        : (s.team_or_kind & 3u));
                 const int32_t item_idx = bundle.find_item_index_by_chd_id(kBombChdId[bteam]);
                 if (item_idx >= 0) {
                     const uint64_t bkey = pack_cell_key(s.anchor_col, s.anchor_row);
@@ -598,8 +612,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                     // Subtle +24% readability scale (~0.46 tiles wide, cleanly within 1 tile) so team color pops at gameplay zoom
                     const float bomb_scale = 1.24f * settle * defuse_sc;
                     const float phase = std::fmod(static_cast<float>(s.anchor_col * 3 + s.anchor_row * 7) * 0.43f, 1.5f);
-                    emit_item(item_idx, ac, ar, 0.0f, y_off, bomb_scale, "idle", time_sec + phase, true,
-                              true, -1.0f, 1.0f, static_cast<uint8_t>(bteam), keep_sparks);
+                    emit_item(item_idx, ac, ar, 0.0f, y_off, bomb_scale, "idle", time_sec + phase, in_vision,
+                              true, -1.0f, 1.0f, static_cast<uint8_t>(bteam), keep_sparks, nullptr, allied_item);
                 }
                 break;
             }

@@ -310,11 +310,11 @@ void build_structure_layer(const ants::sim::WorldState& world,
                     SceneStructure{SceneStructureKind::Bridge, static_cast<int32_t>(cell.interactive_id), cell.interactive_id, c, r, 0u, false});
             } else if (cell.has_fire() && (visible(c, r) || (allied_owner(cell.interactive_owner) && explored(c, r)))) {
                 out.structures.push_back(
-                    SceneStructure{SceneStructureKind::FireWall, anim_fire, ants::sim::TILE_FIREWALL, c, r, 0u, false});
+                    SceneStructure{SceneStructureKind::FireWall, anim_fire, ants::sim::TILE_FIREWALL, c, r, cell.interactive_owner, false});
             } else if (cell.has_bomb() && (visible(c, r) || (allied_owner(cell.interactive_owner) && explored(c, r)))) {
                 const uint8_t team = static_cast<uint8_t>((cell.interactive_id - ants::sim::BOMB_BLACK) % 4u);
                 out.structures.push_back(
-                    SceneStructure{SceneStructureKind::Bomb, anim_bomb[team], cell.interactive_id, c, r, team, false});
+                    SceneStructure{SceneStructureKind::Bomb, anim_bomb[team], cell.interactive_id, c, r, cell.interactive_owner, false});
             } else if (cell.has_lunchbox() && explored(c, r)) {
                 out.structures.push_back(
                     SceneStructure{SceneStructureKind::Lunchbox, anim_lunchbox, ants::sim::TILE_LUNCHBOX, c, r, 0u, false});
