@@ -25,6 +25,7 @@ uniform vec3 u_keyDir;
 uniform float u_time;
 uniform vec3 u_skyTop;
 uniform vec3 u_skyHorizon;
+uniform int u_hyperrealism;
 out vec4 fragColor;
 
 float skyHash(vec2 p) {
@@ -99,6 +100,7 @@ void main() {
     skyCol = mix(skyCol, mix(horizonBase, vec3(1.00, 0.82, 0.58), 0.40), airmass * 0.58);
 
     // Henyey-Greenstein Mie forward scattering: warm solar aureole + inner corona + crisp solar disc
+)GLSL" R"GLSL(
     float g1 = 0.74;
     float mieBroad = (1.0 - g1 * g1) / pow(max(1.0 + g1 * g1 - 2.0 * g1 * sunCos, 0.08), 1.5);
     float g2 = 0.95;
@@ -156,7 +158,7 @@ void main() {
     skyCol = mix(skyCol, farHillCol, farMask * 0.82);
     skyCol = mix(skyCol, belowMist, nearMask);
 
-    vec3 outCol = skyToSrgb(skyAces(skyCol * 1.02));
+    vec3 outCol = u_hyperrealism != 0 ? skyCol * 1.02 : skyToSrgb(skyAces(skyCol * 1.02));
     fragColor = vec4(outCol, 1.0);
 }
 )GLSL";
@@ -190,6 +192,7 @@ uniform vec3 u_cityFarColor;
 uniform vec3 u_cityNearColor;
 uniform vec3 u_hillColor;
 uniform vec4 u_atmosphere;
+uniform int u_hyperrealism;
 out vec4 fragColor;
 
 const float kStartSkyTau = 6.28318530718;
@@ -352,6 +355,7 @@ SbCityHit sbEvalCityTier(float uAngle, float elev, float baseElev, float dAz, fl
         activeHalfW = ctHalfW;
         winUpperLimit = shaftTop - 0.002;
         if (elev > shaftTop - aaY && elev < capTop + aaY) {
+)GLSL" R"GLSL(
             float uCap = clamp((elev - shaftTop) / max(capTop - shaftTop, 0.002), 0.0, 1.0);
             float capHW = mix(ctHalfW * 0.92, 0.025, uCap);
             float cX = 1.0 - smoothstep(capHW - aaX, capHW + aaX, localX);
@@ -408,6 +412,7 @@ SbCityHit sbEvalCityTier(float uAngle, float elev, float baseElev, float dAz, fl
                 float dyEl = elev - spTop;
                 float dTip = sqrt(dxAng * dxAng + dyEl * dyEl);
                 float pulse = 0.55 + 0.45 * sin(t * 2.2 + cell * 2.13 + tierSeed);
+)GLSL" R"GLSL(
                 beacon = exp(-dTip * 540.0) * pulse * smoothstep(0.14, 0.72, cityLights);
             }
         }
@@ -467,6 +472,7 @@ SbCityHit sbEvalCityTier(float uAngle, float elev, float baseElev, float dAz, fl
         if (tierRole <= 1 && styleRnd > 0.66 && bldgH > maxHeight * 0.50) {
             float mastX = slopeDir * halfW * 0.46;
             float mastTop = baseElev + bldgH * 1.01 + maxHeight * 0.12;
+)GLSL" R"GLSL(
             float spHalfW = max(0.024, aaX * 0.80);
             float spX = 1.0 - smoothstep(spHalfW - aaX * 0.55, spHalfW + aaX * 0.85, abs(dx - mastX));
             float spY = 1.0 - smoothstep(mastTop - aaY, mastTop + aaY, elev);
@@ -522,6 +528,7 @@ SbCityHit sbEvalCityTier(float uAngle, float elev, float baseElev, float dAz, fl
 
         // Iconic parkside rooftop wooden water tower (tank + conical cap on narrow pedestal)
         if (tierRole == 2 && roofRnd < 0.28 && bldgH > maxHeight * 0.24) {
+)GLSL" R"GLSL(
             float wtOff = -sign(pentOff + 0.001) * halfW * 0.44;
             float wtX = abs(dx - wtOff);
             float legTop = mainTop + 0.0026;
@@ -609,6 +616,7 @@ SbCityHit sbEvalCityTier(float uAngle, float elev, float baseElev, float dAz, fl
         float isMechFloor = (floorIdx > 3.0 && mod(floorIdx + floor(styleRnd * 6.0), mechCycle) < 0.5) ? 1.0 : 0.0;
 
         float glassiness = mix(0.35, 1.00, smoothstep(0.16, 0.80, styleRnd));
+)GLSL" R"GLSL(
         float horizWeight = mix(0.50, 0.84, glassiness);
         float vertWeight = mix(0.72, 0.44, glassiness);
         // Subtle per-floor luminance variation breaks up uniform procedural bands
@@ -709,6 +717,7 @@ vec3 sbEvalDistantBridge(float uAngle, float elev, float baseElev, float dAz, fl
 
         float dTipU = distPylon * kStartSkyTau;
         float dTipY = elev - towerTop;
+)GLSL" R"GLSL(
         float dTip = sqrt(dTipU * dTipU + dTipY * dTipY);
         float pulse = 0.55 + 0.45 * sin(t * 2.0 + centerU * 19.0);
         beacon = exp(-dTip * 520.0) * pulse * smoothstep(0.16, 0.74, cityLights);
@@ -761,6 +770,7 @@ vec3 sbShadeCityHit(SbCityHit h, vec3 baseTint, vec3 horizonBase, vec3 midSkyCol
     vec3 winAmber = vec3(1.52, 0.86, 0.30);
     vec3 winWarmWhite = vec3(1.52, 1.30, 0.86);
     vec3 winCoolOffice = vec3(0.96, 1.20, 1.46);
+)GLSL" R"GLSL(
     vec3 winCol = (h.winTemp > 0.86) ? winCoolOffice : mix(winAmber, winWarmWhite, clamp(h.winTemp / 0.86, 0.0, 1.0));
     float winAtten = mix(0.50, 1.0, 1.0 - aerialVeil * 0.70);
     col += winCol * (h.winLit * winGain * winAtten);
@@ -844,6 +854,7 @@ void main() {
         if (r2 > 0.930) {
             vec2 jit2 = (vec2(sbHash(stCell2 + vec2(11.1, 2.3)), sbHash(stCell2 + vec2(7.7, 15.9))) - 0.5) * 0.62;
             float sd2 = length(stLoc2 - jit2);
+)GLSL" R"GLSL(
             float core2 = 1.0 - smoothstep(0.025, 0.11, sd2);
             float tw2 = 0.76 + 0.24 * sin(u_time * (2.4 + 2.5 * fract(r2 * 17.0)) + r2 * 64.0);
             skyCol += vec3(0.92, 0.94, 1.08) * (core2 * tw2 * elevMask * starVis * 0.65);
@@ -905,6 +916,7 @@ void main() {
         cloudOcc = max(cloudOcc, cirA * 0.30);
 
         // 4b. Low slow distant horizon cloud bank catching warm horizon glow
+)GLSL" R"GLSL(
         vec2 pLow = domeUv * vec2(1.35, 0.72) + vec2(u_time * 0.016, -u_time * 0.006) + vec2(15.2, -6.4);
         float lowRaw = sbNoise(pLow) * 0.62 + sbNoise(pLow * 2.10 + vec2(4.1, 7.9)) * 0.38;
         float lowBand = smoothstep(0.024, 0.075, elev) * (1.0 - smoothstep(0.13, 0.24, elev));
@@ -1005,6 +1017,7 @@ void main() {
         // Tier 2 (Near): parkside/waterfront mid-rise & rooftop tier tucked behind treeline (richest contrast, softly misted)
         float uNear = fract(uAngle + 0.0093);
         SbCityHit nearCity = sbEvalCityTier(uNear, elev, baseElev - 0.005, dAz, dEl,
+)GLSL" R"GLSL(
                                             104.0, 0.055, 89.0, 2,
                                             rayHzN, sunHzN, sunDiscStr, cityLights, u_time);
         if (nearCity.mask > 0.004) {
@@ -1034,7 +1047,7 @@ void main() {
     }
 
     // 7. ACES filmic tone map + sRGB conversion + seamless sRGB convergence into synchronized terrain fog below horizon
-    vec3 outCol = sbToSrgb(sbAces(skyCol * 1.02));
+    vec3 outCol = u_hyperrealism != 0 ? skyCol * 1.02 : sbToSrgb(sbAces(skyCol * 1.02));
     float seamBlend = smoothstep(0.026, -0.028, elev);
     outCol = mix(outCol, u_skyHorizon, seamBlend * 0.96);
     fragColor = vec4(outCol, 1.0);
@@ -1103,6 +1116,7 @@ uniform vec3 u_fillColor;
 uniform vec3 u_skyColor;
 uniform vec4 u_lightMix;
 uniform vec4 u_snowParams;
+uniform int u_hyperrealism;
 out vec4 fragColor;
 
 float maHash(vec2 p) {
@@ -1174,6 +1188,7 @@ void main() {
                 albedo = mix(albedo, petalCol, dotM * 0.52);
             }
         }
+)GLSL" R"GLSL(
     }
 
     // Crisp, tasteful playable-arena perimeter garden border (recessed dark soil furrow + beveled turf lip)
@@ -1212,7 +1227,7 @@ void main() {
         lit = mix(lit, lit * vec3(0.82, 0.89, 0.86), farCalm * 0.42);
     }
 
-    vec3 outCol = maToSrgb(maAces(lit * 1.06 * u_lightMix.z));
+    vec3 outCol = u_hyperrealism != 0 ? lit * 1.06 * u_lightMix.z : maToSrgb(maAces(lit * 1.06 * u_lightMix.z));
     float outAlpha = 1.0;
     if (u_flyoverFog.a > 0.001) {
         float camDist = length(v_worldPos - u_cameraPos);

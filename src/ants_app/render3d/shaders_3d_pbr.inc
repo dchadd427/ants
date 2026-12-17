@@ -24,6 +24,9 @@ uniform vec4 u_jelloWobble; // xyz = shearX, shearZ, bellyBulge; w = enabled (>0
 
 out vec3 v_worldPos;
 out vec3 v_worldNormal;
+#ifndef ANTS_WEBGL
+out vec3 v_eyeNormal;
+#endif
 out vec3 v_color;
 out vec2 v_uv;
 flat out uint v_teamSlot;
@@ -86,6 +89,7 @@ void main() {
         float f = fract(pr);
 
         vec4 r0 = mix(texelFetch(u_poseTex, ivec2(baseX + 0, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 0, rB), 0), f);
+)GLSL" R"GLSL(
         vec4 r1 = mix(texelFetch(u_poseTex, ivec2(baseX + 1, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 1, rB), 0), f);
         vec4 r2 = mix(texelFetch(u_poseTex, ivec2(baseX + 2, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 2, rB), 0), f);
 
@@ -126,6 +130,9 @@ void main() {
     vec3 wp = i_posYaw.xyz + rotP;
     v_worldPos = wp;
     v_worldNormal = rotN;
+#ifndef ANTS_WEBGL
+    v_eyeNormal = a_normal;
+#endif
     v_color = a_color.rgb;
     v_uv = a_uv;
     v_teamSlot = a_meta.y;
@@ -159,6 +166,10 @@ layout(std140) uniform MaterialBlock {
 
 in vec3 v_worldPos;
 in vec3 v_worldNormal;
+uniform int u_hyperrealism;
+#ifndef ANTS_WEBGL
+in vec3 v_eyeNormal;
+#endif
 in vec3 v_color;
 in vec2 v_uv;
 flat in uint v_teamSlot;
@@ -238,6 +249,7 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
         float shadowSize = 1.0 / max(u_shadowTexel, 1e-6);
         vec2 uv = proj.xy * shadowSize + 0.5;
         vec2 f = fract(uv);
+)GLSL" R"GLSL(
         float uw0 = 3.0 - 2.0 * f.x;
         float uw1 = 1.0 + 2.0 * f.x;
         float u0 = ((2.0 - f.x) / uw0 - 1.0 - f.x) * u_shadowTexel;
@@ -299,6 +311,7 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
                    + texture(u_shadowMap, vec3(proj.xy + vec2( s, -s), z))
                    + texture(u_shadowMap, vec3(proj.xy + vec2(-s,  s), z))
                    + texture(u_shadowMap, vec3(proj.xy + vec2( s,  s), z)))
+)GLSL" R"GLSL(
                   + (texture(u_shadowMap, vec3(proj.xy + vec2(0.0, -s), z))
                    + texture(u_shadowMap, vec3(proj.xy + vec2( -s, 0.0), z))
                    + texture(u_shadowMap, vec3(proj.xy + vec2(  s, 0.0), z))
@@ -369,6 +382,7 @@ vec3 F_Schlick(float c, vec3 F0) {
     return F0 + (1.0 - F0) * pow5(1.0 - c);
 }
 
+)GLSL" R"GLSL(
 vec3 studioEnv(vec3 R, float rough) {
     float sharp = (1.0 - rough) * (1.0 - rough);
     float upT = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);
@@ -437,6 +451,7 @@ float hash31(vec3 p) {
     return fract((q.x + q.y) * q.z);
 }
 float vnoise3(vec3 p) {
+)GLSL" R"GLSL(
     vec3 i = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
     float n00 = mix(hash31(i), hash31(i + vec3(1.0, 0.0, 0.0)), f.x);
@@ -445,6 +460,59 @@ float vnoise3(vec3 p) {
     float n11 = mix(hash31(i + vec3(0.0, 1.0, 1.0)), hash31(i + vec3(1.0, 1.0, 1.0)), f.x);
     return mix(mix(n00, n10, f.y), mix(n01, n11, f.y), f.z);
 }
+)GLSL" R"GLSL(
+#ifndef ANTS_WEBGL
+vec3 hyperGardenEnv(vec3 R, float rough) {
+    float blur = rough * rough;
+    vec3 env = mix(vec3(1.18,0.96,0.68), vec3(0.42,0.74,1.26), smoothstep(-0.04,0.88,R.y));
+    if (R.y < 0.0)
+        env = mix(env, vec3(0.34,0.22,0.13) * (0.82 + 0.30*vnoise3(R*3.2)), smoothstep(0.0,0.28,-R.y));
+    if (R.y > -0.02 && R.y < 0.42) {
+        float ring = smoothstep(-0.02,0.08,R.y) * (1.0-smoothstep(0.18,0.42,R.y));
+        float foliage = 0.65*vnoise3(R*3.2) + 0.35*vnoise3(R*6.5);
+        vec3 garden = mix(vec3(0.16,0.28,0.12), vec3(0.62,0.68,0.34), smoothstep(0.20,0.80,foliage));
+        env = mix(env, garden, ring*(0.62 - 0.36*blur));
+    }
+    float sun = pow(max(dot(R,u_keyDir),0.0), 1.0/(0.026+blur*0.36));
+    float windowLight = pow(max(dot(R,normalize(vec3(-0.44,0.76,0.48))),0.0), 1.0/(0.052+blur*0.44));
+    return env + (vec3(3.4,2.65,1.75)*sun + vec3(1.25,1.65,2.25)*windowLight)/(1.0+blur*12.0);
+}
+
+float cuticle(vec3 p) {
+    float dome = smoothstep(0.16,0.84,vnoise3(p * 14.0));
+    return 0.76*dome + 0.24*smoothstep(0.20,0.80,vnoise3(p * 28.0));
+}
+
+vec3 grainNormal(vec3 p, vec3 n, float height, float strength) {
+    const vec2 e = vec2(0.006,0.0);
+    vec3 grad = (vec3(cuticle(p+e.xyy),cuticle(p+e.yxy),cuticle(p+e.yyx))-height)/e.x;
+    return normalize(n-strength*(grad-n*dot(grad,n)));
+}
+
+// Air to wax/cornea, IOR 1.5. Bound the peak to keep subpixel glints stable in FP16.
+vec3 coatLight(vec3 L, vec3 color, vec3 N, vec3 V, float roughness) {
+    float nl = max(dot(N,L),0.0);
+    if (nl <= 0.0) return vec3(0.0);
+    vec3 H = normalize(L+V);
+    float nv = max(dot(N,V),0.0001);
+    float nh = clamp(dot(N,H),0.0,1.0);
+    float a = roughness*roughness;
+    float d = (1.0-nh*nh)+nh*nh*a*a;
+    float distribution = a*a/max(PI*d*d,1e-14);
+    float fresnel = 0.04+0.96*pow5(1.0-dot(H,V));
+    return color*min(4.8,distribution*G_Smith(nv,nl,roughness)*fresnel/(4.0*nv));
+}
+
+vec3 amberIris(vec3 normal) {
+    vec2 q = normalize(normal).xy;
+    float r = clamp(length(q)*1.16,0.0,1.0);
+    float a = atan(q.y,q.x+0.000001);
+    float fiber = 0.5+0.32*sin(73.0*a+3.0*r)+0.18*sin(139.0*a-6.0*r);
+    vec3 iris = mix(vec3(0.061,0.014,0.004),vec3(0.83,0.35,0.046),fiber*(1.0-0.52*r));
+    return mix(iris,vec3(0.016,0.006,0.002),smoothstep(0.81,0.91,r));
+}
+#endif
+)GLSL" R"GLSL(
 float fbm3(vec3 p) { return vnoise3(p) * 0.65 + vnoise3(p * 2.13 + vec3(13.7, 7.1, 4.3)) * 0.35; }
 )GLSL" R"GLSL(
 void main() {
@@ -493,10 +561,12 @@ void main() {
     PBR_MP float roughness = matPbr.y;
     float normScale = matPbr.z;
     int matKind = int(floor(matPbr.w + 0.5));
+    if (u_hyperrealism == 0 && matKind >= 7) matKind = 1;
     int hasNorm = (matEmis.w > 0.5 && (v_flags & 1u) != 0u) ? 1 : 0;
 
     vec3 N = normalize(v_worldNormal);
     if (!gl_FrontFacing) N = -N;
+    vec3 N_geo = N;
     float normSlope = 0.0;
     if (u_quality >= 1 && hasNorm == 1 && normScale > 0.0) {
         N = applyNormalMap(N, v_worldPos, v_uv, matLayers.y, normScale, normSlope);
@@ -520,6 +590,7 @@ void main() {
         float r0 = vnoise3(v_worldPos * 24.0);
         float ripX = vnoise3(v_worldPos * 24.0 + vec3(0.02, 0.0, 0.0)) - r0;
         float ripZ = vnoise3(v_worldPos * 24.0 + vec3(0.0, 0.0, 0.02)) - r0;
+)GLSL" R"GLSL(
         N = normalize(N + vec3(-ripX, 0.0, -ripZ) * 0.075);
     }
     vec3 V = (u_isOrtho != 0) ? normalize(u_viewDir) : normalize(u_cameraPos - v_worldPos);
@@ -580,6 +651,7 @@ void main() {
             met = mix(met, 0.0, snowCap * 0.85);
             coatW = max(coatW, snowCap * 0.16);
             coatR = mix(coatR, 0.28, snowCap * 0.60);
+)GLSL" R"GLSL(
         }
     }
     float metalPol = (matKind == 0) ? smoothstep(0.50, 0.82, met) * (1.0 - smoothstep(0.26, 0.56, rough)) : 0.0;
@@ -602,11 +674,60 @@ void main() {
         met = 0.0;
         coatW = 0.0;
     }
+)GLSL" R"GLSL(
+    vec3 N_coat = N;
+#ifndef ANTS_WEBGL
+    if (u_hyperrealism != 0) {
+        float edge = 1.0-clamp(dot(N,V),0.0,1.0);
+        if (matKind == 2 || matKind == 5 || matKind == 4) {
+            float grain = cuticle(v_worldPos);
+            float strength = matKind == 2 ? 0.0020 : (matKind == 5 ? 0.0036 : 0.0014);
+            N = grainNormal(v_worldPos,N,grain,strength);
+            rough = clamp(rough+(grain-0.5)*(matKind == 2 ? 0.10 : 0.06),0.10,0.98);
+            float trough = mix(0.92,1.02,smoothstep(0.14,0.78,grain));
+            microCav *= trough;
+            albedo *= trough;
+            if (matKind == 2) {
+                float cLuma = dot(albedo,vec3(0.2126,0.7152,0.0722));
+                albedo = mix(vec3(cLuma),albedo,1.16)*0.94;
+                N_coat = N_geo;
+                coatW = 0.90;
+                coatR = 0.115;
+                albedo += vec3(0.014,0.036,0.052)*edge*edge*(0.65+0.35*cos(edge*12.0));
+            }
+        } else if (matKind >= 7) {
+            coatW = 1.0;
+            met = 0.0;
+            N_coat = N_geo;
+            if (matKind == 7) {
+                albedo = vec3(0.92,0.85,0.74)*mix(vec3(1.0),vec3(0.65,0.40,0.31),pow(edge,1.8));
+                rough = 0.055;
+                coatR = 0.042;
+            } else if (matKind == 8) {
+                albedo = amberIris(v_eyeNormal)*1.20;
+                rough = 0.045;
+                coatR = 0.034;
+            } else {
+                albedo *= 0.05;
+                rough = 0.038;
+                coatR = 0.028;
+            }
+        }
+    }
+#endif
+)GLSL" R"GLSL(
     float keyCoat = matKind == 2 ? 0.36 * (1.0 - smoothstep(0.55, 0.88, rough)) : coatW;
     vec3 coatTint = matKind == 2
         ? mix(vec3(1.0), clamp(albedo * 1.7 + vec3(0.32), 0.0, 1.0), 0.24)
         : (metalPol > 0.001 ? mix(vec3(1.0), clamp(albedo * 1.45 + vec3(0.28), 0.0, 1.0), 0.55 * metalPol) : vec3(1.0));
 
+    // Evaluate the second dielectric interface separately on the smoother normal.
+    float layerWeight = 0.0;
+    if (u_hyperrealism != 0 && (matKind == 2 || matKind >= 7)) {
+        layerWeight = coatW;
+        keyCoat = 0.0;
+        coatW = 0.0;
+    }
     float keyDot = max(dot(N, u_keyDir), 0.0);
     float spotFocus = mix(u_spotParams.x, u_spotParams.y, pow(keyDot, u_spotParams.z));
     float shadowVis = (u_useShadowMap != 0 && keyDot > 0.0) ? samplePbrShadow(v_worldPos, N, u_keyDir) : 1.0;
@@ -651,11 +772,23 @@ void main() {
         Lo += u_keyColor * pow(max(dot(N, Hk), 0.0), 112.0) * glintMask * 0.28;
     }
 )GLSL" R"GLSL(
+#ifndef ANTS_WEBGL
+    if (layerWeight > 0.0) {
+        coatW = layerWeight;
+        vec3 layer = coatW*(coatLight(u_keyDir,u_keyColor*spotFocus*keyShadowMul,N_coat,V,coatR)
+                         + coatLight(u_fillDir,u_fillColor,N_coat,V,coatR)
+                         + coatLight(u_rimDir,u_rimColor,N_coat,V,coatR));
+        Lo = Lo*(1.0-coatW*(0.04+0.96*pow5(1.0-dot(V,N_coat)))) + layer;
+        specAcc += layer;
+    }
+#endif
     PBR_MP vec3 bakedAo = vec3(vMax);
     PBR_MP vec3 aoSoft = mix(vec3(1.0), bakedAo, 0.78);
+    if (u_hyperrealism != 0) aoSoft = pow(aoSoft,vec3(1.45));
     PBR_MP vec3 aoEff = mix(vec3(0.92), aoSoft, isGrayAo);
     PBR_MP float aoScalar = dot(aoEff, vec3(0.2126, 0.7152, 0.0722)) * min(microCav, 1.0);
     PBR_MP float geoAo = mix(0.68, 1.0, smoothstep(0.0, 0.28, v_worldPos.y)) * mix(0.74, 1.0, smoothstep(-0.48, 0.52, N.y));
+    if (u_hyperrealism != 0) geoAo *= mix(0.52,1.0,smoothstep(0.0,0.18,v_worldPos.y));
     PBR_MP vec3 directAo = mix(vec3(1.0), aoSoft, isGrayAo * (alpha < 0.99 ? 0.16 : 0.56));
 
     vec3 R = reflect(-V, N);
@@ -671,10 +804,14 @@ void main() {
     PBR_MP vec3 F_env = F0 + (max(vec3(1.0 - rough), F0) - F0) * omV5;
     PBR_MP float metalEnvBoost = mix(1.0, 1.38, metalPol);
     PBR_MP float outfitEnvMul = isWinterShearling ? 0.08 : (isWinterFurJacket ? 0.12 : (isRainPoncho ? 0.35 : 1.0));
+#if defined(ANTS_WEBGL)
     PBR_MP vec3 baseEnv = studioEnv(R, rough);
+#else
+    vec3 baseEnv = u_hyperrealism != 0 ? hyperGardenEnv(R,rough) : studioEnv(R, rough);
+#endif
     PBR_MP vec3 envSpec = baseEnv * F_env * mix(0.10, 0.84, envAtten) * mix(envAtten, 1.0, met) * metalEnvBoost * outfitEnvMul * specOccl * geoAo * u_lightMix.y;
     PBR_MP vec3 envCoat = vec3(0.0);
-    if (coatW > 0.005) {
+    if (coatW > 0.005 && u_hyperrealism == 0) {
 #if defined(ANTS_WEBGL)
         PBR_MP vec3 coatEnv = baseEnv * mix(1.0, 1.18, clamp(rough - coatR, 0.0, 1.0));
 #else
@@ -693,6 +830,7 @@ void main() {
         float wrapLeaf = clamp((rawKeyN + 0.38) / 1.38, 0.0, 1.0);
         vec3 backH = normalize(u_keyDir + N * 0.42);
         float backTrans = pow(clamp(dot(V, -backH), 0.0, 1.0), 2.8) * 0.45 + pow(clamp(dot(V, -u_rimDir), 0.0, 1.0), 3.0) * 0.28;
+)GLSL" R"GLSL(
         vec3 leafTint = albedo * vec3(1.22, 1.18, 0.72) + vec3(0.012, 0.018, 0.004);
         sssBounce = leafTint * (wrapLeaf * (1.0 - keyDot * 0.85) * 0.22 + backTrans * 0.34) * u_keyColor * 0.28 * aoEff * geoAo * min(u_lightMix.x, 1.2);
     } else if (matKind == 4) {
@@ -722,11 +860,27 @@ void main() {
                  : (matKind == 6 ? 0.34 : (matKind == 1 ? 0.28 : (matKind == 2 ? 0.34 : (matKind == 3 ? 0.24 : (matKind == 5 ? 0.14 : mix(0.18, 0.32, metalPol))))))));
     PBR_MP vec3 rimGlow = rimTint * fresnelRim * rimMask * rimStr * (1.0 - 0.50 * rough) * u_rimBoost * aoEff * geoAo;
 
-    PBR_MP vec3 outCol = linearToSrgb(acesFilm((Lo * directAo + ambDiff + envSpec + envCoat + sssBounce + rimGlow + matEmis.rgb) * u_lightMix.z));
+)GLSL" R"GLSL(
+#ifndef ANTS_WEBGL
+    if (u_hyperrealism != 0 && coatW > 0.005) {
+        float fc = 0.04+0.96*pow5(1.0-dot(V,N_coat));
+        envCoat = hyperGardenEnv(reflect(-V,N_coat),coatR)*fc*coatW*specOccl*u_lightMix.y;
+        envSpec *= 1.0-fc*coatW;
+        if (matKind == 2) {
+            float back = pow(clamp(dot(V,-normalize(u_keyDir+N*0.42)),0.0,1.0),2.8);
+            vec3 glow = albedo*vec3(1.58,1.15,1.22)+vec3(0.18,0.054,0.008);
+            sssBounce += glow*u_keyColor*back*(0.10+0.48*omV5)*aoEff*geoAo;
+        }
+    }
+#endif
+    PBR_MP vec3 hdrLinear = (Lo * directAo + ambDiff + envSpec + envCoat + sssBounce + rimGlow + matEmis.rgb) * u_lightMix.z;
+    PBR_MP vec3 outCol = u_hyperrealism != 0 ? hdrLinear : linearToSrgb(acesFilm(hdrLinear));
     float outAlpha = 1.0;
     if (alpha < 0.99) {
         float baseA = clamp(alpha * baseSample.a, 0.0, 1.0);
-        float specLuma = dot(acesFilm((specAcc * directAo + envSpec + envCoat + rimGlow) * 1.02), vec3(0.2126, 0.7152, 0.0722));
+        float specLuma = u_hyperrealism != 0
+            ? clamp(dot(specAcc * directAo + envSpec + envCoat + rimGlow, vec3(0.2126,0.7152,0.0722)),0.0,1.0)
+            : dot(acesFilm((specAcc * directAo + envSpec + envCoat + rimGlow) * 1.02), vec3(0.2126, 0.7152, 0.0722));
         outAlpha = clamp(baseA + pow(1.0 - NoV, 3.0) * 0.44 + specLuma * 0.58, 0.0, 0.90);
     }
     if (v_allowUnderwater > 0.5 && v_worldPos.y < 0.0) {

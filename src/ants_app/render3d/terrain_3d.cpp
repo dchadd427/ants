@@ -1528,7 +1528,8 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
                                       int quality,
                                       gl::GLuint shadow_dyn_tex,
                                       float shadow_dyn_texel,
-                                      bool use_shadow_dyn) {
+                                      bool use_shadow_dyn,
+                                      bool hyperrealism) {
     const int clamped_quality = std::clamp(quality, 0, 3);
 #if defined(__EMSCRIPTEN__)
     GlShaderProgram& prog = (pass == 0)
@@ -1585,6 +1586,7 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     prog.set_mat4("u_lightViewProj", light_view_proj);
     prog.set_float("u_yOffset", y_off);
     prog.set_int("u_useShadowMap", (use_shadow && shadow_tex != 0u) ? 1 : 0);
+    prog.set_int("u_hyperrealism", hyperrealism ? 1 : 0);
     prog.set_int("u_quality", clamped_quality);
     prog.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
     prog.set_int("u_pbrFloor", 1);
@@ -1650,6 +1652,7 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
         bank_prog_.set_mat4("u_viewProj", view_proj);
         bank_prog_.set_vec2("u_mapSize", static_cast<float>(cols_), static_cast<float>(rows_));
         bank_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
+        bank_prog_.set_int("u_hyperrealism", hyperrealism ? 1 : 0);
         bank_prog_.set_int("u_quality", clamped_quality);
         bank_prog_.set_float("u_time", time_sec);
         bank_prog_.set_vec3("u_cameraPos", fly_cam); bank_prog_.set_vec4("u_flyoverFog", fly_fog); bank_prog_.set_vec3("u_flyoverFogDist", fly_dist);

@@ -230,7 +230,8 @@ public:
                   gl::GLuint fog_tex,
                   float map_w, float map_h,
                   bool fog_enabled,
-                  uint32_t* fire_spark_draws_out = nullptr);
+                  uint32_t* fire_spark_draws_out = nullptr,
+                  bool hyperrealism = false);
 
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
     static const char* billboard_fs_source() noexcept;

@@ -138,6 +138,7 @@ struct ApplicationConfig {
     sim::FogMode fog_mode{sim::FogMode::Tactical3State}; // 3-state Tactical Fog (default) or Classic 2-State Fog
     float start_sky_phase{0.0f};                      // --start-sky-phase 0..1 (optional deterministic Start Menu diurnal sky phase)
     bool start_sky_phase_given{false};
+    bool hyperrealism{false};
     /// --quality low | medium | high | ultra (the settings key `graphics_quality` when the command line does not say): 3D graphics quality (0 = Low, 1 = Medium, 2 = High, 3 = Ultra).
     int32_t graphics_quality{game_menu::kDefaultGraphicsQuality};
     bool graphics_quality_given{false};

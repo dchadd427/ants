@@ -361,6 +361,9 @@ public:
               const std::string& override_dir = {},
               std::string* error_out = nullptr);
     void shutdown() noexcept;
+    void set_hyperrealism_preview(bool enabled) noexcept;
+    bool hyperrealism_preview() const noexcept;
+    bool hyper_hdr_active() const noexcept { return hyper_active_; }
     bool initialized() const noexcept { return initialized_; }
 
     void on_level_changed() noexcept;
@@ -579,6 +582,16 @@ private:
 #endif
 
     // Lazy offscreen 3D scene FBO for crisp macOS Retina / WebGL2 resolution-budget & FXAA scaling (2D HUD stays native)
+    bool ensure_hyper_hdr_fbo(int32_t w, int32_t h);
+    void destroy_hyper_hdr_fbo() noexcept;
+    void composite_hyper_hdr(int32_t x, int32_t y, const LayoutRect& clip,
+                             float depth_span, float near_plane, float far_plane, float radius);
+    bool hyperrealism_preview_{false};
+    bool hyper_active_{false};
+    GlShaderProgram hyper_bloom_prog_, hyper_post_prog_;
+    gl::GLuint hyper_fbo_{}, hyper_color_tex_{}, hyper_depth_tex_{};
+    gl::GLuint hyper_bloom_fbo_[2]{}, hyper_bloom_tex_[2]{};
+    int32_t hyper_w_{}, hyper_h_{};
     gl::GLuint scene_fbo_{0};
     gl::GLuint scene_color_tex_{0};
     gl::GLuint scene_depth_rbo_{0};

@@ -131,6 +131,8 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                     cfg.lighting_preset = Renderer::lighting_preset_id(parsed_preset);
                 }
             }
+        } else if (std::strcmp(argv[i], "--hyperrealism") == 0) {
+            cfg.hyperrealism = true;
         } else if (std::strcmp(argv[i], "--quality") == 0) {
             int32_t parsed_quality = game_menu::kDefaultGraphicsQuality;
             if (i + 1 >= argc || !game_menu::parse_graphics_quality(argv[i + 1], parsed_quality)) {

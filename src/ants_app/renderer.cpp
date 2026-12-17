@@ -171,6 +171,13 @@ Renderer::~Renderer() {
     shutdown();
 }
 
+void Renderer::set_hyperrealism_preview(bool enabled) noexcept {
+    hyperrealism_preview_ = enabled;
+    if (renderer_3d_) renderer_3d_->set_hyperrealism_preview(enabled);
+}
+
+bool Renderer::hyperrealism_preview() const noexcept { return hyperrealism_preview_; }
+
 bool Renderer::init(SDL_Window* window,
                     const ants::assets::AssetArchive& archive,
                     BackendKind backend_kind) {
@@ -346,6 +353,7 @@ bool Renderer::enable_view_3d(const std::string& override_models_dir, std::strin
     }
     if (!renderer_3d_) {
         renderer_3d_ = std::make_unique<render3d::Renderer3D>();
+        renderer_3d_->set_hyperrealism_preview(hyperrealism_preview_);
     }
     if (!renderer_3d_->initialized()) {
         if (!renderer_3d_->init(data_root_, override_models_dir, error_out)) {

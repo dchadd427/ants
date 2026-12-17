@@ -699,6 +699,8 @@ public:
     void set_storm_seed_3d(uint32_t seed) noexcept { storm_seed_3d_ = seed; }
     uint32_t storm_seed_3d() const noexcept { return storm_seed_3d_; }
     float animation_time_sec() const noexcept { return static_cast<float>(template_now_ms_) * 0.001f; }
+    void set_hyperrealism_preview(bool enabled) noexcept;
+    bool hyperrealism_preview() const noexcept;
     void set_graphics_quality_3d(render3d::GraphicsQuality quality) noexcept { graphics_quality_3d_ = quality; }
     render3d::GraphicsQuality graphics_quality_3d() const noexcept { return graphics_quality_3d_; }
     void set_shadows_3d(bool enabled) noexcept { shadows_enabled_3d_ = enabled; }
@@ -1050,6 +1052,7 @@ private:
     bool in_world_image_{false};
     render3d::LightingPreset lighting_preset_3d_{};
     uint32_t storm_seed_3d_{0u};
+    bool hyperrealism_preview_{false};
     render3d::GraphicsQuality graphics_quality_3d_{};
     int32_t web_target_w_3d_{0};
     int32_t web_target_h_3d_{0};

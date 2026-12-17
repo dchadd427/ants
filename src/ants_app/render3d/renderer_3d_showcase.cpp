@@ -721,6 +721,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
             rotate_xz(cam_fwd, ca, sa, sky_fwd);
 
             start_sky_prog_.use();
+            start_sky_prog_.set_int("u_hyperrealism", 0);
             start_sky_prog_.set_vec3("u_camRight", sky_right);
             start_sky_prog_.set_vec3("u_camUp", sky_up);
             start_sky_prog_.set_vec3("u_camFwd", sky_fwd);
@@ -744,6 +745,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
             start_sky_prog_.set_vec4("u_atmosphere", sky_mood.atmosphere_params);
         } else {
             sky_prog_.use();
+            sky_prog_.set_int("u_hyperrealism", 0);
             sky_prog_.set_vec3("u_camRight", frame.cam_right);
             sky_prog_.set_vec3("u_camUp", frame.cam_up);
             sky_prog_.set_vec3("u_camFwd", cam_fwd);
@@ -827,6 +829,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
 
         auto bind_pbr = [&]() {
             pbr_prog_.use();
+            pbr_prog_.set_int("u_hyperrealism", 0);
             pbr_prog_.set_mat4("u_viewProj", frame.view_proj.data());
             pbr_prog_.set_mat4("u_lightViewProj", light_vp);
             pbr_prog_.set_vec3("u_cameraPos", cam.eye);
@@ -1013,6 +1016,7 @@ void Renderer3D::render_ant_portraits(const std::vector<AntPortraitRequest>& req
     gl::depth_func(gl::kLess);
 
     pbr_prog_.use();
+    pbr_prog_.set_int("u_hyperrealism", 0);
     pbr_prog_.set_mat4("u_lightViewProj", identity);
     pbr_prog_.set_vec3("u_keyDir", lit.key_dir);
     pbr_prog_.set_vec3("u_fillDir", lit.fill_dir);
@@ -1203,6 +1207,7 @@ void Renderer3D::render_hud_lunchbox_icon(const LayoutRect& well,
     gl::clear(gl::kDepthBufferBit);
 
     pbr_prog_.use();
+    pbr_prog_.set_int("u_hyperrealism", 0);
     pbr_prog_.set_mat4("u_viewProj", frame.view_proj.data());
     pbr_prog_.set_mat4("u_lightViewProj", identity);
     pbr_prog_.set_vec3("u_cameraPos", cam.eye);

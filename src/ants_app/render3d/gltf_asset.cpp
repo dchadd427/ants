@@ -162,6 +162,9 @@ float classify_mat_kind(std::string_view n, float metallic, float roughness, boo
         return 6.0f;
     }
     if (n == "item_stone_granite" || n == "item_stone_quartz") return 5.0f;
+    if (n == "eye_white") return 7.0f;
+    if (n == "eye_iris") return 8.0f;
+    if (n == "eye_pupil") return 9.0f;
     if (starts_with(n, "eye_") || starts_with(n, "glass_") || starts_with(n, "item_tomato") ||
         starts_with(n, "item_candy") || n == "item_mustard" || n == "item_pickle" ||
         starts_with(n, "item_skit_") || n == "item_bowl_yellow" ||

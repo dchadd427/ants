@@ -410,7 +410,8 @@ uint32_t VfxRenderer3D::draw(const VfxFrameData& data,
                              gl::GLuint fog_tex,
                              float map_w, float map_h,
                              bool fog_enabled,
-                             uint32_t* fire_spark_draws_out) {
+                             uint32_t* fire_spark_draws_out,
+                             bool hyperrealism) {
     if (!initialized_) return 0u;
     uint32_t draws = 0u;
     uint32_t fs_draws = 0u;
@@ -436,6 +437,7 @@ uint32_t VfxRenderer3D::draw(const VfxFrameData& data,
     // 1. Ground-plane discs (scorch craters, shockwaves, power-up glow rings, water splash rings)
     if (!data.alpha_discs.empty() || !data.additive_discs.empty()) {
         disc_prog_.use();
+        disc_prog_.set_int("u_hyperrealism", hyperrealism ? 1 : 0);
         disc_prog_.set_mat4("u_viewProj", view_proj);
         disc_prog_.set_vec2("u_mapSize", map_w, map_h);
         disc_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
@@ -460,6 +462,7 @@ uint32_t VfxRenderer3D::draw(const VfxFrameData& data,
         stream_vbo(fire_inst_vbo_, fire_inst_cap_, data.fire_emitters.data(), data.fire_emitters.size() * sizeof(FireEmitter3D));
 
         fire_prog_.use();
+        fire_prog_.set_int("u_hyperrealism", hyperrealism ? 1 : 0);
         fire_prog_.set_mat4("u_viewProj", view_proj);
         fire_prog_.set_vec3("u_camRight", cam_right);
         fire_prog_.set_vec3("u_camUp", cam_up);
@@ -488,6 +491,7 @@ uint32_t VfxRenderer3D::draw(const VfxFrameData& data,
         stream_vbo(spark_inst_vbo_, spark_inst_cap_, data.spark_emitters.data(), data.spark_emitters.size() * sizeof(SparkEmitter3D));
 
         spark_prog_.use();
+        spark_prog_.set_int("u_hyperrealism", hyperrealism ? 1 : 0);
         spark_prog_.set_mat4("u_viewProj", view_proj);
         spark_prog_.set_vec3("u_camRight", cam_right);
         spark_prog_.set_vec3("u_camUp", cam_up);
@@ -514,6 +518,7 @@ uint32_t VfxRenderer3D::draw(const VfxFrameData& data,
     // 4. Instanced 3D Volumetric Billboards (explosions, smoke, battles, steam, splashes, burns, deaths, getpow, bump)
     if (!data.alpha_billboards.empty() || !data.additive_billboards.empty()) {
         billboard_prog_.use();
+        billboard_prog_.set_int("u_hyperrealism", hyperrealism ? 1 : 0);
         billboard_prog_.set_mat4("u_viewProj", view_proj);
         billboard_prog_.set_vec3("u_camRight", cam_right);
         billboard_prog_.set_vec3("u_camUp", cam_up);
@@ -555,6 +560,7 @@ uint32_t VfxRenderer3D::draw(const VfxFrameData& data,
     if (!data.overlay_discs.empty()) {
         gl::disable(gl::kDepthTest);
         disc_prog_.use();
+        disc_prog_.set_int("u_hyperrealism", hyperrealism ? 1 : 0);
         disc_prog_.set_mat4("u_viewProj", view_proj);
         disc_prog_.set_vec2("u_mapSize", map_w, map_h);
         disc_prog_.set_int("u_fogEnabled", 0);

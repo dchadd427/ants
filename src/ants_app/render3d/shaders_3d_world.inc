@@ -181,6 +181,7 @@ void main() {
     if (maxRaw < 0.994) {
         float edgeGrain = lbNoise(p * 7.2 + vec2(3.7, 9.1));
         float pebLift = gCoarse.x * gCoarse.y;
+)GLSL" R"GLSL(
         float hG = (med - 0.5) * 0.16 + (edgeGrain - 0.5) * 0.12 + (fine - 0.5) * 0.06;
         float hM = (0.5 - med) * 0.14 + (edgeGrain - 0.5) * 0.09 - pebLift * 0.14;
         float hS = (med - 0.5) * 0.16 + (edgeGrain - 0.5) * 0.13 + (fine - 0.5) * 0.07 + pebLift * 0.24;
@@ -233,6 +234,7 @@ void main() {
         float flowB = lbNoise(mR2 * vec2(1.85, 2.35) + vec2(-mudFlow0 * 0.75, broad * 0.42 + 5.1));
         float ooze = mudFlow0 * 0.54 + flowB * 0.46;
         float siltFine = fine * 0.48 + lbNoise(mR2 * 19.0 + vec2(mudFlow0 * 0.4, 3.1)) * 0.52;
+)GLSL" R"GLSL(
         float wetCurve = pow(deepCore, 1.15);
         mudWet = clamp(mix(0.16, 0.84, wetCurve) * (0.78 + 0.22 * ooze), 0.0, 1.0);
         vec3 bankCol = mix(vec3(0.080, 0.075, 0.069), vec3(0.102, 0.095, 0.086), clamp(broad * 0.26 + ooze * 0.74, 0.0, 1.0)) * (0.93 + 0.14 * siltFine);
@@ -282,6 +284,7 @@ void main() {
     float mudEdge = smoothstep(0.02, 0.30, wM0) * (1.0 - smoothstep(0.42, 0.82, wM0)) * (1.0 - smoothstep(0.25, 0.55, waterW));
     float mudDamp = smoothstep(0.05, 0.52, wM0) * (1.0 - wM) * (1.0 - wL) * (1.0 - smoothstep(0.25, 0.55, waterW));
     albedo = mix(albedo * (1.0 - slope * 0.15 - ledgeBaseAo * 0.24 - mudEdge * 0.05 - mudDamp * 0.16), vec3(0.068, 0.064, 0.060), mudEdge * 0.08);
+)GLSL" R"GLSL(
     rough = mix(rough, min(rough, 0.58), max(mudEdge * 0.20, mudDamp * 0.45));
     albedo = mix(albedo, vec3(0.145, 0.152, 0.215), ledgeFace * 0.38);
 
@@ -359,6 +362,7 @@ uniform float u_shadowTexel;
 uniform int u_pbrFloor;
 uniform int u_useShadowMap;
 uniform int u_quality;
+uniform int u_hyperrealism;
 uniform int u_fogEnabled;
 uniform int u_isOrtho;
 uniform vec3 u_cameraPos;
@@ -437,6 +441,7 @@ vec4 sampleMask(vec2 wp) {
     return sampleMaskRaw(wp + mw);
 }
 
+)GLSL" R"GLSL(
 float pbrMaskHeight(vec4 m) {
     float wM = m.r, wS = m.g, wL = m.b, wW = m.a;
     float wG = max(0.0, 1.0 - wM - wS - wL - wW);
@@ -519,6 +524,7 @@ vec3 tgWaterWaves(vec2 p, float t, float fineAa) {
     mat2 r1 = mat2(0.866, 0.500, -0.500, 0.866);
     vec2 s1 = vec2(0.125, 0.235);
     vec4 w1 = texture(u_detailLut, vec3((r1 * p) * s1 + vec2(t * 0.032, -t * 0.058), 2.0));
+)GLSL" R"GLSL(
     vec2 g1 = ((w1.gb * 2.0 - 1.0) * s1 * 7.2) * r1;
     if (u_quality <= 0) {
         return vec3(g1.x * 0.185, g1.y * 0.185, clamp(w1.r, 0.0, 1.0));
@@ -595,6 +601,7 @@ float tgWaterCaustics(vec2 p, float t) {
     mat2 cR2 = mat2(0.500, -0.866, 0.866, 0.500);
     float c1 = texture(u_detailLut, vec3((cR1 * p) * 0.175 + vec2(t * 0.022, -t * 0.015), 2.0)).a;
     float c2 = texture(u_detailLut, vec3((cR2 * p) * 0.215 + vec2(-t * 0.018, t * 0.024) + vec2(0.43, 0.29), 2.0)).a;
+)GLSL" R"GLSL(
     return clamp((max(c1, c2 * 0.85) * 0.65 + (c1 * c2) * 0.95) * 1.25, 0.0, 1.35);
 #else
     vec2 q = p * 1.38 + vec2(t * 0.14, -t * 0.09);
@@ -721,6 +728,7 @@ vec4 tgMudBubble(vec2 luv, vec2 ctr, float maxR, float per, float ph, float t) {
                     (rim * 0.10 - inD * dome * 0.12) * edgeF);
     }
     float p = (u - 0.54) / 0.46;
+)GLSL" R"GLSL(
     float pit = smoothstep(maxR * 0.94, maxR * 0.16, d) * (1.0 - smoothstep(0.0, 0.54, p)) * edgeF;
     float r1 = mix(maxR * 0.68, maxR * 1.94, p);
     float r2 = mix(maxR * 0.32, maxR * 1.44, p);
@@ -798,6 +806,7 @@ float sampleTileShadow(vec3 wp) {
     if (u_useShadowMap == 0) return 1.0;
     vec4 lp = u_lightViewProj * vec4(wp, 1.0);
     vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
+)GLSL" R"GLSL(
     if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
     float softRaw = max(u_shadowSoftness, 1.0);
 #if defined(ANTS_WEBGL)
@@ -860,6 +869,7 @@ float sampleTileShadow(vec3 wp) {
     } else {
         float ds = u_shadowDynTexel * clamp(softRaw * 0.65, 0.75, 1.45);
         dynSh = 0.25 * (texture(u_shadowDynMap, vec3(proj.xy + vec2( 0.65,  0.25) * ds, zDyn))
+)GLSL" R"GLSL(
                       + texture(u_shadowDynMap, vec3(proj.xy + vec2(-0.65, -0.25) * ds, zDyn))
                       + texture(u_shadowDynMap, vec3(proj.xy + vec2(-0.25,  0.65) * ds, zDyn))
                       + texture(u_shadowDynMap, vec3(proj.xy + vec2( 0.25, -0.65) * ds, zDyn)));
@@ -920,6 +930,7 @@ float sampleTileShadow(vec3 wp) {
                + texture(u_shadowMap, vec3(proj.xy + vec2(-s1,  s1), z3))
                + texture(u_shadowMap, vec3(proj.xy + vec2( s1,  s1), z3)))
               + (texture(u_shadowMap, vec3(proj.xy + vec2(-s0, -s1), z3))
+)GLSL" R"GLSL(
                + texture(u_shadowMap, vec3(proj.xy + vec2( s0, -s1), z3))
                + texture(u_shadowMap, vec3(proj.xy + vec2(-s1, -s0), z3))
                + texture(u_shadowMap, vec3(proj.xy + vec2( s1, -s0), z3))
@@ -1033,6 +1044,7 @@ void main() {
 
     float optD = mix(0.45, 2.55, bedDepth);
     vec3 trans = exp(-vec3(1.22, 0.42, 0.24) * optD);
+)GLSL" R"GLSL(
     vec3 scatterAlbedo = mix(vec3(0.012, 0.125, 0.155), vec3(0.004, 0.052, 0.118), bedDepth);
     if (u_snowParams.x > 0.001) {
         vec3 winterScatter = mix(vec3(0.010, 0.088, 0.168), vec3(0.004, 0.036, 0.126), bedDepth);
@@ -1040,8 +1052,9 @@ void main() {
     }
     vec3 scatterLight = u_keyColor * (0.16 * mix(0.50, 1.0, bedSh) * (0.48 + 0.52 * sunUp)) +
                         u_skyColor * 0.30 * u_lightMix.x + u_fillColor * 0.14;
+    if (u_hyperrealism != 0) bedLit += caustGlow*(bedAlbedo+vec3(0.035))*0.48;
     vec3 bedCol = bedLit * trans + scatterAlbedo * scatterLight * (1.0 - trans);
-    vec3 outBed = applyFog3State(applyFlyoverHaze(tgToSrgb(tgAces(bedCol * 1.12 * u_lightMix.z)), v_worldPos), fogSt);
+    vec3 outBed = applyFog3State(applyFlyoverHaze(u_hyperrealism != 0 ? bedCol * 1.12 * u_lightMix.z : tgToSrgb(tgAces(bedCol * 1.12 * u_lightMix.z)), v_worldPos), fogSt);
     fragColor = vec4(outBed, 1.0);
     return;
 
@@ -1100,6 +1113,7 @@ void main() {
             if (d < maxR) {
                 float collar = smoothstep(0.20, 0.05, d) * smoothstep(0.01, 0.04, d);
                 float r1 = fract(u_time * 0.92 + rp.z) * maxR;
+)GLSL" R"GLSL(
                 float r2 = fract(u_time * 0.92 + rp.z + 0.5) * maxR;
                 float ring1 = exp(-pow((d - r1) / 0.052, 2.0)) * (1.0 - r1 / maxR);
                 float ring2 = exp(-pow((d - r2) / 0.052, 2.0)) * (1.0 - r2 / maxR);
@@ -1164,6 +1178,7 @@ void main() {
     float rawTight = tgDggx(NoH, 0.072) * 0.042 * sh * (0.55 + 0.45 * aaPeb) * crestBreak;
     float rawBroad = tgDggx(NoH, 0.175) * 0.026 * sh * (0.65 + 0.35 * crestBreak);
     float specTight = rawTight / (1.0 + rawTight * 1.15);
+)GLSL" R"GLSL(
     float specBroad = rawBroad / (1.0 + rawBroad * 1.25);
     float specTotal = (specTight + specBroad) * smoothstep(0.46, 0.64, waterW) *
                       mix(1.0, 0.42, clamp(u_stormParams.x, 0.0, 1.0)) *
@@ -1205,7 +1220,9 @@ void main() {
     float surfAlpha = clamp(max(baseAlpha + shadowAlpha, reflAlpha) + specAlpha + wakeSheen * 0.32, 0.0, 0.90);
     float outAlpha = shoreAlpha * surfAlpha * fogSt.x;
 
-    vec3 outCol = applyFlyoverHaze(tgToSrgb(tgAces(surfaceLit * (1.16 / max(0.42, sqrt(max(surfAlpha, 0.10)))) * u_lightMix.z)), v_worldPos);
+    if (u_hyperrealism != 0)
+        surfaceLit += reflSky*(0.42*fres*u_lightMix.x)+u_keyColor*(0.63*specTotal);
+    vec3 outCol = applyFlyoverHaze(u_hyperrealism != 0 ? surfaceLit * (1.16 / max(0.42, sqrt(max(surfAlpha, 0.10)))) * u_lightMix.z : tgToSrgb(tgAces(surfaceLit * (1.16 / max(0.42, sqrt(max(surfAlpha, 0.10)))) * u_lightMix.z)), v_worldPos);
     if (u_gridAlpha > 0.001) {
         vec2 gridD = abs(fract(p - 0.5) - 0.5) / max(fwidth(p), vec2(1e-4));
         float line = 1.0 - clamp(min(gridD.x, gridD.y), 0.0, 1.0);
@@ -1277,6 +1294,7 @@ void main() {
             mediump vec4 dLut = texture(u_detailLut, vec3(p * 0.42, 0.0));
             mediump float micro = tgNoise(p * 14.5);
             mediump float grain = (dLut.g - 0.42) * 0.15 - dLut.b * 0.10 + (dLut.a - 0.5) * 0.10;
+)GLSL" R"GLSL(
             albedo *= mix(1.0, clamp(0.95 + 0.10 * micro + grain, 0.80, 1.22), detailW);
             rough = clamp(rough + (dLut.b - dLut.g) * 0.08 * detailW, 0.22, 0.96);
             mediump vec2 nOff = vec2((dLut.g - 0.5) * 0.22 + (dLut.a - 0.5) * 0.14,
@@ -1340,11 +1358,12 @@ void main() {
             float flick = 0.86 + 0.14 * sin(u_time * 10.5 + float(i) * 2.3);
             vec3 gDir = normalize(vec3(glw.x - p.x, 0.9, glw.y - p.y));
             float gWrap = 0.65 + 0.35 * max(gDir.y, 0.0);
+)GLSL" R"GLSL(
             lit += (albedo + vec3(0.05)) * u_glowColors[i] * exp(-d * d * 2.1) * glw.w * flick * gWrap;
         }
     }
 
-    mediump vec3 outCol = applyFlyoverHaze(tgToSrgb(tgAces(lit * 1.06 * u_lightMix.z)), v_worldPos);
+    mediump vec3 outCol = applyFlyoverHaze(u_hyperrealism != 0 ? lit * 1.06 * u_lightMix.z : tgToSrgb(tgAces(lit * 1.06 * u_lightMix.z)), v_worldPos);
     if (u_gridAlpha > 0.001) {
         vec2 gridD = abs(fract(p - 0.5) - 0.5) / max(fwidth(p), vec2(1e-4));
         float line = 1.0 - clamp(min(gridD.x, gridD.y), 0.0, 1.0);
@@ -1418,6 +1437,7 @@ void main() {
         }
         if (u_quality >= 1 && (wG0 > 0.005 || wS0 > 0.005)) {
             float gZone = smoothstep(0.24, 0.78, broad * 0.55 + patchTone * 0.45);
+)GLSL" R"GLSL(
             if (aaPeb > 0.005) gCoarse = tgGravelLayer(p * 5.2, mix(0.28, 0.76, gZone));
             stoneHeight = gCoarse.y * aaPeb * 0.28;
             stoneMask = clamp(gCoarse.x * aaPeb * 0.88, 0.0, 1.0);
@@ -1504,6 +1524,7 @@ void main() {
                         sampleMaskRaw(p + vec2(1.82, 0.0)).r + sampleMaskRaw(p + vec2(-1.82, 0.0)).r +
                         sampleMaskRaw(p + vec2(0.0, 1.82)).r + sampleMaskRaw(p + vec2(0.0, -1.82)).r);
                     mudDensity = wM0 * 0.14 + avg1 * 0.24 + avg2 * 0.30 + avg3 * 0.32;
+)GLSL" R"GLSL(
                     noWat = 1.0 - smoothstep(0.08, 0.56, max(waterW, avgW1)) * 0.65;
                 }
             }
@@ -1552,6 +1573,7 @@ void main() {
         }
 
         albedo = colDirt * wG + colMud * wM + colSand * wS + colSlate * wL;
+)GLSL" R"GLSL(
         rough = wG * mix(0.89, 0.66, stoneMask * 0.60) + wM * mix(0.74, 0.34, mudWet) +
                 wS * mix(0.83, 0.68, stoneMask * 0.45) + wL * mix(0.58, 0.88, slateFiss * 0.75);
         specBoost = wG * mix(0.020, 0.052, stoneMask * 0.55) + wM * mix(0.038, 0.145, mudWet) +
@@ -1652,6 +1674,7 @@ void main() {
             stormPuddle = smoothstep(0.60, 0.74, pField) * flatMask * sWet;
             albedo *= mix(1.0, 0.68, sWet * (1.0 - wM * 0.35));
             albedo = mix(albedo, albedo * vec3(0.44, 0.50, 0.60), stormPuddle);
+)GLSL" R"GLSL(
             rough = mix(rough, max(0.26, rough * 0.58), sWet);
             rough = mix(rough, 0.12, stormPuddle);
             specBoost = mix(specBoost, max(specBoost * 1.55, 0.12), sWet);
@@ -1701,6 +1724,22 @@ void main() {
         specBoost = 0.03;
     }
 
+    if (u_hyperrealism != 0) {
+        vec2 soilMacro = p*6.5;
+        vec2 soilFine = p*15.5;
+        float hMacro = tgNoise(soilMacro);
+        float hFine = tgNoise(soilFine);
+        vec2 gM = vec2(tgNoise(soilMacro+vec2(0.18,0.0)),tgNoise(soilMacro+vec2(0.0,0.18)))-hMacro;
+        vec2 gF = vec2(tgNoise(soilFine+vec2(0.18,0.0)),tgNoise(soilFine+vec2(0.0,0.18)))-hFine;
+        vec2 g = (gM*0.62 + gF*0.38)*0.42;
+        N = normalize(vec3(N.x-g.x, N.y, N.z-g.y));
+        float hSoil = hMacro*0.65 + hFine*0.35;
+        albedo = pow(max(albedo,vec3(0.0)),vec3(1.09))*mix(vec3(0.91,0.89,0.84),vec3(1.07,1.04,0.98),hSoil);
+)GLSL" R"GLSL(
+        float wetPebble = smoothstep(0.76,0.95,hFine)*smoothstep(0.45,0.85,hMacro);
+        rough = mix(rough,0.26,wetPebble);
+        specBoost += wetPebble*0.26;
+    }
     // Gentle slowly drifting sunlit cloud shadows & warm sunbeams synchronized with sky, apron & water
     mat2 cRot = mat2(0.80, 0.60, -0.60, 0.80);
     vec2 cloudP = cRot * (p * 0.046) - vec2(u_time * 0.030, u_time * 0.017);
@@ -1759,6 +1798,7 @@ void main() {
                     u_keyColor * (wetGlint * sWet)) * u_lightMix.x;
         }
         if (u_snowParams.x > 0.001 && snowMask > 0.06) {
+)GLSL" R"GLSL(
             float sCov = clamp(u_snowParams.x, 0.0, 1.0);
             float nh2w = NoH * NoH;
             float nh4w = nh2w * nh2w;
@@ -1783,7 +1823,7 @@ void main() {
         }
     }
 
-    vec3 outCol = applyFlyoverHaze(tgToSrgb(tgAces(lit * 1.06 * u_lightMix.z)), v_worldPos);
+    vec3 outCol = applyFlyoverHaze(u_hyperrealism != 0 ? lit * 1.06 * u_lightMix.z : tgToSrgb(tgAces(lit * 1.06 * u_lightMix.z)), v_worldPos);
     if (u_gridAlpha > 0.001) {
         vec2 gridD = abs(fract(p - 0.5) - 0.5) / max(fwidth(p), vec2(1e-4));
         float line = 1.0 - clamp(min(gridD.x, gridD.y), 0.0, 1.0);
@@ -1827,6 +1867,7 @@ uniform sampler2DArray u_detailLut;
 uniform vec2 u_mapSize;
 uniform int u_fogEnabled;
 uniform int u_quality;
+uniform int u_hyperrealism;
 uniform float u_time;
 uniform vec3 u_cameraPos;
 uniform vec4 u_flyoverFog;
@@ -1895,6 +1936,7 @@ void main() {
         mat2 cR1 = mat2(0.866, 0.500, -0.500, 0.866);
         mat2 cR2 = mat2(0.500, -0.866, 0.866, 0.500);
         float c1 = texture(u_detailLut, vec3((cR1 * cp) * 0.175 + vec2(u_time * 0.022, -u_time * 0.015), 2.0)).a;
+)GLSL" R"GLSL(
         float c2 = texture(u_detailLut, vec3((cR2 * cp) * 0.215 + vec2(-u_time * 0.018, u_time * 0.024) + vec2(0.43, 0.29), 2.0)).a;
         caust = clamp(max(c1, c2 * 0.85) * 0.65 + (c1 * c2) * 0.95, 0.0, 1.25) * smoothstep(0.18, 0.58, yDepth) * (0.22 + 0.78 * upFace);
 #else
@@ -1951,12 +1993,13 @@ void main() {
     vec3 trans = exp(-vec3(1.22, 0.42, 0.24) * optD);
     vec3 scatterAlbedo = mix(vec3(0.008, 0.082, 0.108), vec3(0.008, 0.088, 0.132), yDepth);
     if (u_snowParams.x > 0.001) {
+)GLSL" R"GLSL(
         vec3 winterBankScatter = mix(vec3(0.010, 0.078, 0.148), vec3(0.006, 0.056, 0.146), yDepth);
         scatterAlbedo = mix(scatterAlbedo, winterBankScatter, clamp(u_snowParams.x, 0.0, 1.0) * 0.72);
     }
     vec3 scatterLight = u_keyColor * (0.14 * (0.48 + 0.52 * sunUp)) + u_skyColor * 0.27 * u_lightMix.x + u_fillColor * 0.12;
     vec3 lit = bankLit * trans + scatterAlbedo * scatterLight * (1.0 - trans);
-    vec3 outCol = pbToSrgb(pbAces(lit * 1.08 * u_lightMix.z));
+    vec3 outCol = u_hyperrealism != 0 ? lit * 1.08 * u_lightMix.z : pbToSrgb(pbAces(lit * 1.08 * u_lightMix.z));
     if (u_flyoverFog.a > 0.001) {
         float camDist = length(v_worldPos - u_cameraPos);
         float distHaze = smoothstep(u_flyoverFogDist.x, u_flyoverFogDist.y, camDist);

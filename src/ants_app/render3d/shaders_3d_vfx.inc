@@ -82,6 +82,7 @@ void main() {
         radY = baseSz * szEnv * 1.85;
     }
 
+)GLSL" R"GLSL(
     float mScale = i_baseScale.w;
     vec3 wCenter = i_baseScale.xyz + lp * mScale;
     float spin = (kind < 2.5) ? (rnd - 0.5) * 0.36 + sin(t * 1.6 + ang0) * 0.12 : sin(age * 6.0 + ang0) * 0.40;
@@ -104,7 +105,12 @@ in vec3 v_worldPos;
 uniform sampler2D u_fogTex;
 uniform vec2 u_mapSize;
 uniform int u_fogEnabled;
+uniform int u_hyperrealism;
 out vec4 fragColor;
+vec4 effectColor(vec4 c, float energy) {
+    if (u_hyperrealism != 0) c.rgb = pow(max(c.rgb,vec3(0.0)),vec3(2.2))*energy;
+    return c;
+}
 
 float hash21(vec2 p) {
     vec2 q = fract(p * vec2(0.1031, 0.1030));
@@ -165,7 +171,7 @@ void main() {
         float fade = smoothstep(0.0, 0.24, age) * pow(1.0 - smoothstep(0.32, 1.0, age), 1.55);
         float a = mask * fade * 0.18 * groundMask * fogVis;
         if (a < 0.004) discard;
-        fragColor = vec4(mix(vec3(0.24, 0.13, 0.08), vec3(0.10, 0.10, 0.12), smoothstep(-0.5, 0.7, v_uv.y)), a);
+        fragColor = effectColor(vec4(mix(vec3(0.24, 0.13, 0.08), vec3(0.10, 0.10, 0.12), smoothstep(-0.5, 0.7, v_uv.y)), a), 1.0);
         return;
     }
     if (kind > 2.5) {
@@ -178,7 +184,7 @@ void main() {
         float fade = smoothstep(0.0, 0.08, age) * pow(1.0 - smoothstep(0.45, 1.0, age), 1.45);
         float a = clamp((core + halo) * fade * flicker * groundMask, 0.0, 0.96) * fogVis;
         if (a < 0.01) discard;
-        fragColor = vec4(blackbodyFire(clamp((1.0 - age * 0.75) * 0.72 + core * 0.36, 0.0, 1.0)), a);
+        fragColor = effectColor(vec4(blackbodyFire(clamp((1.0 - age * 0.75) * 0.72 + core * 0.36, 0.0, 1.0)), a), 1.65);
         return;
     }
 
@@ -188,6 +194,7 @@ void main() {
     if (r > 1.10) discard;
     vec2 nCoord = vec2(q.x * 2.5 + rnd * 19.7, q.y * 2.2 - age * 4.8 - t * 1.75);
     float n1 = fbm(nCoord);
+)GLSL" R"GLSL(
     float n2 = fbm(nCoord * 1.55 + vec2((n1 - 0.5) * 1.45, -age * 2.4));
     float rawD = (1.0 - smoothstep(0.05, 1.02, r)) + (n2 - 0.47) * mix(0.46, 0.96, age);
     float erodeLo = mix(0.18, 0.62, pow(age, 1.10));
@@ -197,11 +204,15 @@ void main() {
         float a = clamp(density * lifeFade * groundMask * 0.64, 0.0, 0.88) * fogVis;
         if (a < 0.008) discard;
         float temp = clamp((1.0 - clamp(age * 0.92 + max(0.0, q.y) * 0.26, 0.0, 1.0)) * 0.72 + density * 0.34 - r * 0.26, 0.0, 0.86);
-        fragColor = vec4(blackbodyFire(temp), a);
+        vec3 fc = blackbodyFire(temp);
+        if (u_hyperrealism != 0) fc *= vec3(1.0, 0.62, 0.35);
+        fragColor = effectColor(vec4(fc, a), 0.42);
     } else {
         float a = clamp(density * lifeFade * groundMask * 0.28, 0.0, 0.54) * fogVis;
         if (a < 0.006) discard;
-        fragColor = vec4(blackbodyFire(clamp((1.0 - age * 0.75) * 0.65 + density * 0.45 - r * 0.20, 0.35, 1.0)), a);
+        vec3 fc = blackbodyFire(clamp((1.0 - age * 0.75) * 0.65 + density * 0.45 - r * 0.20, 0.35, 1.0));
+        if (u_hyperrealism != 0) fc *= vec3(1.0, 0.76, 0.48);
+        fragColor = effectColor(vec4(fc, a), 0.68);
     }
 }
 )GLSL";
@@ -273,6 +284,7 @@ void main() {
         float burstId = floor(t * speed + a_dir.w + i_timeMeta.y);
         float jAng = fract(sin(burstId * 67.3 + rnd * 197.1) * 43758.5453) * 6.2831853;
         vec3 ejDir = normalize(a_dir.xyz + vec3(cos(jAng) * 0.35, 0.24, sin(jAng) * 0.35));
+)GLSL" R"GLSL(
         float dist = R * (0.85 + 1.45 * fract(rnd * 7.1)) * pow(age, 0.72);
         vec3 disp = ejDir * dist + vec3(0.0, -R * 1.1 * age * age, 0.0);
         float pop = smoothstep(0.0, 0.14, age) * (1.0 - smoothstep(0.26, 0.78, age));
@@ -301,7 +313,12 @@ in float v_intensity;
 uniform sampler2D u_fogTex;
 uniform vec2 u_mapSize;
 uniform int u_fogEnabled;
+uniform int u_hyperrealism;
 out vec4 fragColor;
+vec4 effectColor(vec4 c, float energy) {
+    if (u_hyperrealism != 0) c.rgb = pow(max(c.rgb,vec3(0.0)),vec3(2.2))*energy;
+    return c;
+}
 
 vec3 sparkColor(float heat) {
     float s = clamp(heat, 0.0, 1.0);
@@ -332,7 +349,7 @@ void main() {
         float fade = smoothstep(0.0, 0.22, age) * pow(1.0 - smoothstep(0.30, 1.0, age), 1.5);
         float a = puff * fade * 0.14 * fogVis;
         if (a < 0.005) discard;
-        fragColor = vec4(mix(vec3(0.42, 0.36, 0.30), vec3(0.20, 0.22, 0.26), age), a);
+        fragColor = effectColor(vec4(mix(vec3(0.42, 0.36, 0.30), vec3(0.20, 0.22, 0.26), age), a), 1.0);
         return;
     }
     if (kind < 1.5) {
@@ -345,7 +362,7 @@ void main() {
         float intensity = clamp(core * 1.25 + corona, 0.0, 1.0);
         if (intensity < 0.02) discard;
         float heat = clamp(core * 0.96 + corona * 0.52, 0.0, 1.0);
-        fragColor = vec4(sparkColor(heat), clamp(intensity * 0.88 * v_intensity, 0.0, 0.96) * fogVis);
+        fragColor = effectColor(vec4(sparkColor(heat), clamp(intensity * 0.88 * v_intensity, 0.0, 0.96) * fogVis), 7.0);
         return;
     }
     if (kind < 2.5) {
@@ -359,7 +376,7 @@ void main() {
         float a = clamp((head * 1.05 + body * 0.82) * life * flicker * v_intensity, 0.0, 0.96) * fogVis;
         if (a < 0.015) discard;
         float heat = clamp((1.0 - age * 0.72) * 0.64 + head * 0.46 + max(0.0, v_uv.y) * 0.16, 0.0, 1.0);
-        fragColor = vec4(sparkColor(heat), a);
+        fragColor = effectColor(vec4(sparkColor(heat), a), 7.0);
         return;
     }
 
@@ -371,7 +388,7 @@ void main() {
     float fade = smoothstep(0.0, 0.10, age) * (1.0 - smoothstep(0.28, 0.84, age));
     float a = clamp((dotC + star * 0.82) * fade * 0.94 * v_intensity, 0.0, 0.96) * fogVis;
     if (a < 0.02) discard;
-    fragColor = vec4(sparkColor(clamp(0.62 + dotC * 0.42 - age * 0.30, 0.0, 1.0)), a);
+    fragColor = effectColor(vec4(sparkColor(clamp(0.62 + dotC * 0.42 - age * 0.30, 0.0, 1.0)), a), 7.0);
 }
 )GLSL";
 
@@ -417,7 +434,12 @@ in vec3 v_worldPos;
 uniform sampler2D u_fogTex;
 uniform vec2 u_mapSize;
 uniform int u_fogEnabled;
+uniform int u_hyperrealism;
 out vec4 fragColor;
+vec4 effectColor(vec4 c, float energy) {
+    if (u_hyperrealism != 0) c.rgb = pow(max(c.rgb,vec3(0.0)),vec3(2.2))*energy;
+    return c;
+}
 
 float bbHash(vec2 p) {
     vec2 q = fract(p * vec2(0.1031, 0.1030));
@@ -481,7 +503,7 @@ void main() {
         if (a < 0.01) discard;
         float heat = clamp((1.0 - age * 0.78) * 0.72 + ridge * 0.38 - r * 0.32 + v_meta.y * 0.25, 0.0, 1.0);
         vec3 col = bbFireRamp(heat) * mix(vec3(1.0), v_color.rgb, 0.35);
-        fragColor = vec4(col, a);
+        fragColor = effectColor(vec4(col, a), 1.0);
         return;
     }
     if (kind < 1.5) {
@@ -496,7 +518,8 @@ void main() {
         vec3 fakeN = normalize(vec3(v_uv.x * 0.75, v_uv.y * 0.75 + 0.28, domeZ));
         float lit = clamp(dot(fakeN, normalize(vec3(-0.32, 0.82, 0.48))) * 0.5 + 0.62, 0.32, 1.18);
         vec3 warmRim = v_color.rgb * lit + vec3(0.12, 0.06, 0.02) * v_meta.y * (1.0 - r);
-        fragColor = vec4(warmRim, a);
+)GLSL" R"GLSL(
+        fragColor = effectColor(vec4(warmRim, a), 1.0);
         return;
     }
     if (kind < 2.5) {
@@ -511,7 +534,7 @@ void main() {
         float a = m * v_color.a * fogVis;
         if (a < 0.01) discard;
         vec3 col = mix(v_color.rgb, vec3(1.0, 0.99, 0.92), clamp(core * 0.85, 0.0, 1.0));
-        fragColor = vec4(col, a);
+        fragColor = effectColor(vec4(col, a), 1.0);
         return;
     }
     if (kind < 3.5) {
@@ -522,7 +545,7 @@ void main() {
         float a = clamp((head * 0.90 + width * tail * 0.72) * v_color.a, 0.0, 1.0) * fogVis;
         if (a < 0.015) discard;
         vec3 col = mix(v_color.rgb, vec3(1.0, 0.98, 0.90), clamp(head * 0.55, 0.0, 1.0));
-        fragColor = vec4(col, a);
+        fragColor = effectColor(vec4(col, a), 1.0);
         return;
     }
 
@@ -544,7 +567,7 @@ void main() {
             float a = intensity * v_color.a * fogVis;
             if (a < 0.01) discard;
             vec3 col = mix(v_color.rgb, vec3(1.0, 0.98, 0.90), clamp(rim * 0.18 + v_meta.y * 0.12, 0.0, 1.0));
-            fragColor = vec4(col, a);
+            fragColor = effectColor(vec4(col, a), 1.0);
             return;
         }
         float envY = smoothstep(-1.0, -0.30, v_uv.y) * smoothstep(1.0, 0.24, v_uv.y);
@@ -558,6 +581,7 @@ void main() {
         float frontB = 0.56 + 0.44 * cos(phaseB);
         float ribbonA = exp(-(dxA * dxA)) * frontA;
         float ribbonB = exp(-(dxB * dxB)) * frontB;
+)GLSL" R"GLSL(
         float stream = 0.84 + 0.16 * sin(v_uv.y * 8.5 - age * 22.0 + seed * 6.28318);
         float pillar = exp(-v_uv.x * v_uv.x * mix(6.8, 3.8, v_meta.y)) * envY * stream;
         float ribbons = (ribbonA + ribbonB) * 0.94 * envY;
@@ -566,7 +590,7 @@ void main() {
         if (a < 0.01) discard;
         vec3 col = mix(v_color.rgb, vec3(1.0, 0.98, 0.86),
                        clamp((ribbonA + ribbonB) * 0.24 + pillar * 0.16 + v_meta.y * 0.14, 0.0, 1.0));
-        fragColor = vec4(col, a);
+        fragColor = effectColor(vec4(col, a), 1.0);
         return;
     }
 
@@ -578,7 +602,7 @@ void main() {
         float a = clamp(coreW * lenMask * v_color.a, 0.0, 0.85) * fogVis;
         if (a < 0.01) discard;
         vec3 col = mix(v_color.rgb, vec3(0.94, 0.98, 1.00), clamp(coreW * (1.0 - along) * 0.48, 0.0, 1.0));
-        fragColor = vec4(col, a);
+        fragColor = effectColor(vec4(col, a), 1.0);
         return;
     }
 
@@ -593,7 +617,7 @@ void main() {
     float a = clamp((softDisc * 0.86 + crispCore * 0.34) * edgeFade * v_color.a, 0.0, 0.92) * fogVis;
     if (a < 0.01) discard;
     vec3 col = mix(v_color.rgb, vec3(1.0, 1.0, 1.0), clamp(crispCore * 0.65, 0.0, 1.0));
-    fragColor = vec4(col, a);
+    fragColor = effectColor(vec4(col, a), 1.0);
 }
 )GLSL";
 
@@ -636,7 +660,12 @@ in vec3 v_worldPos;
 uniform sampler2D u_fogTex;
 uniform vec2 u_mapSize;
 uniform int u_fogEnabled;
+uniform int u_hyperrealism;
 out vec4 fragColor;
+vec4 effectColor(vec4 c, float energy) {
+    if (u_hyperrealism != 0) c.rgb = pow(max(c.rgb,vec3(0.0)),vec3(2.2))*energy;
+    return c;
+}
 
 float gdHash(vec2 p) {
     vec2 q = fract(p * vec2(0.1031, 0.1030));
@@ -677,7 +706,7 @@ void main() {
         if (a < 0.01) discard;
         float ember = smoothstep(0.52, 0.12, rr) * smoothstep(0.42, 0.80, n2) * v_meta.y;
         vec3 col = mix(v_color.rgb, vec3(1.0, 0.42, 0.04), clamp(ember, 0.0, 1.0));
-        fragColor = vec4(col, a);
+        fragColor = effectColor(vec4(col, a), 1.0);
         return;
     }
     if (kind < 1.5) {
@@ -689,7 +718,7 @@ void main() {
         float a = m * v_color.a * fogVis;
         if (a < 0.01) discard;
         vec3 col = mix(v_color.rgb, vec3(1.0, 0.92, 0.52), clamp(ring * 0.78, 0.0, 1.0));
-        fragColor = vec4(col, a);
+        fragColor = effectColor(vec4(col, a), 1.0);
         return;
     }
     if (kind < 2.5) {
@@ -703,8 +732,9 @@ void main() {
         float core = max(ring, crossBar);
         float a = clamp(max(core, outline * 0.65) * v_color.a, 0.0, 0.96) * fogVis;
         if (a < 0.01) discard;
+)GLSL" R"GLSL(
         vec3 col = mix(vec3(0.06, 0.04, 0.02), mix(v_color.rgb, vec3(1.0, 0.98, 0.85), core * 0.35), smoothstep(0.15, 0.65, core));
-        fragColor = vec4(col, a);
+        fragColor = effectColor(vec4(col, a), 1.0);
         return;
     }
     if (kind < 3.5) {
@@ -716,7 +746,7 @@ void main() {
         float a = m * v_color.a * fogVis;
         if (a < 0.01) discard;
         vec3 col = mix(v_color.rgb, vec3(1.0, 0.98, 0.88), clamp(ring * 0.45, 0.0, 1.0));
-        fragColor = vec4(col, a);
+        fragColor = effectColor(vec4(col, a), 1.0);
         return;
     }
     if (kind < 4.5) {
@@ -726,7 +756,7 @@ void main() {
         float foam = 0.70 + 0.30 * gdNoise(vec2(cos(ang) * 2.6 + seed * 9.0, sin(ang) * 2.6 + age * 2.5));
         float a = clamp((r1 + r2) * foam * v_color.a, 0.0, 0.88) * fogVis;
         if (a < 0.01) discard;
-        fragColor = vec4(v_color.rgb, a);
+        fragColor = effectColor(vec4(v_color.rgb, a), 1.0);
         return;
     }
 
@@ -743,7 +773,7 @@ void main() {
             float a = m * v_color.a * fogVis;
             if (a < 0.01) discard;
             vec3 col = mix(v_color.rgb, vec3(1.0, 0.98, 0.90), clamp(ring * 0.36, 0.0, 1.0));
-            fragColor = vec4(col, a);
+            fragColor = effectColor(vec4(col, a), 1.0);
             return;
         }
         float dHalo = (r - 0.68) / thick;
@@ -751,7 +781,7 @@ void main() {
         float fill = exp(-r * r * 2.8) * 0.52;
         float a = clamp((ring + fill) * v_color.a, 0.0, 0.96) * fogVis;
         if (a < 0.01) discard;
-        fragColor = vec4(mix(v_color.rgb, vec3(1.0, 0.99, 0.86), clamp(ring * 0.6 + fill * 0.4, 0.0, 1.0)), a);
+        fragColor = effectColor(vec4(mix(v_color.rgb, vec3(1.0, 0.99, 0.86), clamp(ring * 0.6 + fill * 0.4, 0.0, 1.0)), a), 1.0);
         return;
     }
 
@@ -761,7 +791,7 @@ void main() {
     float wisp = smoothstep(0.96, 0.14, rr) * (0.65 + 0.35 * n1);
     float a = clamp(wisp * v_color.a, 0.0, 0.58) * fogVis;
     if (a < 0.01) discard;
-    fragColor = vec4(mix(v_color.rgb, vec3(0.96, 0.99, 1.0), clamp((1.0 - r) * 0.45, 0.0, 1.0)), a);
+    fragColor = effectColor(vec4(mix(v_color.rgb, vec3(0.96, 0.99, 1.0), clamp((1.0 - r) * 0.45, 0.0, 1.0)), a), 1.0);
 }
 )GLSL";
 

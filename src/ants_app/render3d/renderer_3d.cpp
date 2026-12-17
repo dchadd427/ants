@@ -541,6 +541,9 @@ void Renderer3D::shutdown() noexcept {
     sky_prog_.destroy();
     start_sky_prog_.destroy();
     apron_prog_.destroy();
+    destroy_hyper_hdr_fbo();
+    hyper_bloom_prog_.destroy();
+    hyper_post_prog_.destroy();
     fxaa_prog_.destroy();
     fsr1_prog_.destroy();
     web_dyn_res_.reset();
@@ -613,6 +616,8 @@ uint64_t Renderer3D::approx_vram_bytes() const noexcept {
     if (shadow_tex_ != 0u) {
         total += static_cast<uint64_t>(shadow_map_size_) * static_cast<uint64_t>(shadow_map_size_) * 4u;
     }
+    total += static_cast<uint64_t>(hyper_w_) * static_cast<uint64_t>(hyper_h_) * 12u
+           + static_cast<uint64_t>((hyper_w_ + 1) / 2) * static_cast<uint64_t>((hyper_h_ + 1) / 2) * 16u;
     if (scene_fbo_ != 0u && scene_fbo_w_ > 0 && scene_fbo_h_ > 0) {
         total += static_cast<uint64_t>(scene_fbo_w_) * static_cast<uint64_t>(scene_fbo_h_) * 8u;
     }
@@ -1200,6 +1205,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 
     // 3. Configure main viewport & hard GL scissor (or lazy offscreen scene FBO / WebGL2 MSAA FBO)
     if (!stats_.shadow_updated_this_frame) web_gpu_timer_.begin_frame();
+    const bool hyper = !use_glsl_es300() && hyperrealism_preview_ && ensure_hyper_hdr_fbo(gl_vp_w, gl_vp_h);
+    hyper_active_ = hyper;
     bool use_scene_fbo = false;
     bool use_scene_msaa_fbo = false;
     int32_t scene_render_w = gl_vp_w;
@@ -1252,7 +1259,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             case GraphicsQuality::High:   pixel_budget = 2400000; break;
             case GraphicsQuality::Ultra:  pixel_budget = 0; break;
         }
-        if (pixel_budget > 0 && vp_pixels > pixel_budget) {
+        if (!hyper && pixel_budget > 0 && vp_pixels > pixel_budget) {
             const double scale = std::sqrt(static_cast<double>(pixel_budget) / static_cast<double>(vp_pixels));
             const int32_t target_w = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(gl_vp_w) * scale)), 64, gl_vp_w);
             const int32_t target_h = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(gl_vp_h) * scale)), 64, gl_vp_h);
@@ -1264,8 +1271,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         }
     }
 #endif
-    if (use_scene_msaa_fbo || use_scene_fbo) {
-        gl::bind_framebuffer(gl::kFramebuffer, use_scene_msaa_fbo ? scene_msaa_fbo_ : scene_fbo_);
+    if (hyper || use_scene_msaa_fbo || use_scene_fbo) {
+        gl::bind_framebuffer(gl::kFramebuffer, hyper ? hyper_fbo_ : (use_scene_msaa_fbo ? scene_msaa_fbo_ : scene_fbo_));
         gl::viewport(0, 0, scene_render_w, scene_render_h);
         gl::enable(gl::kScissorTest);
         gl::scissor(0, 0, scene_render_w, scene_render_h);
@@ -1343,10 +1350,10 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 #endif
     stats_.terrain_draw_calls += terrain_.draw_pass(
         0, view_proj, cached_light_vp_, view_dir, preset.terrain, shadow_bind_tex, shadow_texel, use_shadow,
-        fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, use_shadow_dyn);
+        fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, use_shadow_dyn, hyper);
     stats_.terrain_draw_calls += terrain_.draw_pass(
         1, view_proj, cached_light_vp_, view_dir, preset.terrain, shadow_bind_tex, shadow_texel, use_shadow,
-        fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, use_shadow_dyn);
+        fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, use_shadow_dyn, hyper);
 
     auto draw_meadow_apron = [&](float span_tiles, bool alpha_feather) {
         if (!apron_prog_ || sky_vao_ == 0u) return;
@@ -1362,6 +1369,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::depth_func(gl::kLess);
         gl::disable(gl::kCullFace);
         apron_prog_.use();
+        apron_prog_.set_int("u_hyperrealism", hyper ? 1 : 0);
         apron_prog_.set_mat4("u_viewProj", view_proj);
         apron_prog_.set_vec2("u_mapSize", map_w, map_h);
         apron_prog_.set_float("u_apronSpan", span_tiles);
@@ -1417,6 +1425,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     // 5. Shared PBR program setup (binds texture arrays ONCE per pass!)
     const auto setup_pbr_program = [&]() {
         pbr_prog_.use();
+        pbr_prog_.set_int("u_hyperrealism", hyper ? 1 : 0);
         pbr_prog_.set_mat4("u_viewProj", view_proj);
         pbr_prog_.set_mat4("u_lightViewProj", cached_light_vp_);
         pbr_prog_.set_vec3("u_cameraPos", camera_pos);
@@ -1570,6 +1579,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         const bool use_start_sky = use_start_backdrop && static_cast<bool>(start_sky_prog_);
         if (use_start_sky) {
             start_sky_prog_.use();
+            start_sky_prog_.set_int("u_hyperrealism", hyper ? 1 : 0);
             start_sky_prog_.set_vec3("u_camRight", cam_right);
             start_sky_prog_.set_vec3("u_camUp", cam_up);
             start_sky_prog_.set_vec3("u_camFwd", cam_fwd);
@@ -1593,6 +1603,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             start_sky_prog_.set_vec4("u_atmosphere", sb_mood.atmosphere_params);
         } else {
             sky_prog_.use();
+            sky_prog_.set_int("u_hyperrealism", hyper ? 1 : 0);
             sky_prog_.set_vec3("u_camRight", cam_right);
             sky_prog_.set_vec3("u_camUp", cam_up);
             sky_prog_.set_vec3("u_camFwd", cam_fwd);
@@ -1617,7 +1628,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         WebGpuPassScope water_timer(web_gpu_timer_, WebGpuPass::Water);
         stats_.terrain_draw_calls += terrain_.draw_pass(
             2, view_proj, cached_light_vp_, view_dir, preset.terrain, shadow_bind_tex, shadow_texel, use_shadow,
-            fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, use_shadow_dyn);
+            fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, use_shadow_dyn, hyper);
     }
 
     // 8. Blend 3D Ants + Blend 3D Items (glass, translucent jelly)
@@ -1664,12 +1675,16 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         WebGpuPassScope vfx_timer(web_gpu_timer_, WebGpuPass::Vfx);
         stats_.vfx_draw_calls = vfx_.draw(
             vfx_data_, view_proj, cam_right, cam_up, fog_tex, map_w, map_h, fog_enabled,
-            &stats_.fire_spark_draw_calls);
+            &stats_.fire_spark_draw_calls, hyper);
     }
 
     // 9b. Resolve offscreen MSAA FBO (GL_RGBA8 -> matching single-sampled GL_RGBA8 resolve FBO with scissor disabled,
     //     then blit single-sampled resolve FBO -> FBO 0) or composite scene FBO into FBO 0 (never using FXAA as an upscaler on WebGL2)
-    if (use_scene_msaa_fbo) {
+    if (hyper) {
+        composite_hyper_hdr(gl_vp_x, gl_vp_y, {sc_x0, view.output_h - sc_y1, sc_w, sc_h},
+                            flyover ? 0.0f : 2.0f * cam3d.depth_r, view.flyover.near_plane, view.flyover.far_plane,
+                            std::clamp(6.0f * z, 4.0f, 18.0f));
+    } else if (use_scene_msaa_fbo) {
         WebGpuPassScope post_timer(web_gpu_timer_, WebGpuPass::Post);
         gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
         gl::disable(gl::kBlend);

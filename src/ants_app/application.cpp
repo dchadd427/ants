@@ -321,6 +321,7 @@ bool Application::init(const ApplicationConfig& config) {
             window_ = nullptr;
             return false;
         }
+        renderer_->set_hyperrealism_preview(config_.hyperrealism);
         return true;
     };
 

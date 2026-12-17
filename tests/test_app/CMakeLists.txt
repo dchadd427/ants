@@ -1288,6 +1288,28 @@ add_test(NAME test_gl3d_smoke COMMAND test_gl3d_smoke)
 set_tests_properties(test_gl3d_smoke PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
 # Instanced 3D VFX, natural tall-prop depth occlusion, and 540/Extended-map 3D sweep
+# Standalone hidden-window capture tool for #271. Deliberately outside CTest.
+if(NOT EMSCRIPTEN)
+    add_executable(hyperrealism_preview hyperrealism_preview.cpp)
+    target_include_directories(hyperrealism_preview PRIVATE ${CMAKE_SOURCE_DIR}/include)
+    target_link_libraries(hyperrealism_preview PRIVATE
+        ants_app ants_ai ants_net ants_sim ants_assets ants_test_paths)
+    if(APPLE)
+        target_link_libraries(hyperrealism_preview PRIVATE
+            "-framework AudioToolbox" "-framework CoreFoundation" "-framework CoreAudio")
+    endif()
+    if(WIN32)
+        target_link_libraries(hyperrealism_preview PRIVATE ws2_32 winmm)
+        foreach(dll IN ITEMS SDL2_DLL SDL2_TTF_DLL)
+            if(DEFINED ${dll})
+                add_custom_command(TARGET hyperrealism_preview POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${${dll}}"
+                            "$<TARGET_FILE_DIR:hyperrealism_preview>")
+            endif()
+        endforeach()
+    endif()
+endif()
+
 add_executable(test_vfx_3d
     test_vfx_3d.cpp
 )
