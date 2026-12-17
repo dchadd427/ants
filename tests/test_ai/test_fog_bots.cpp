@@ -440,6 +440,38 @@ int main(int argc, char* argv[]) {
         ASSERT_GT(sink.log.size(), size_t{0});
     } TEST_END();
 
+    TEST_CASE("Kills187 Fog of War: wounded (<5 HP) Hard bots still scout dark fog, locate each other, and score kills without stalling") {
+        ants::sim::SimulationEngine sim;
+        ASSERT_TRUE(load_level_sim(sim, "TINY.LVL", 25287u, 0x03u, true,
+                                   ants::sim::FogMode::Tactical3State, ants::sim::GameMode::Kills187));
+        for (const auto& a : sim.get_world_state().ants) {
+            sim.get_unit(a.id).hp = 3u;  // < 5 HP: previously disqualified 100% of ants from ExploreTask scouting
+        }
+        const uint32_t init0 = count_revealed(sim, 0u);
+        const uint32_t init1 = count_revealed(sim, 1u);
+
+        RecordingSink sink(sim);
+        ants::ai::BotController ctrl(sim, 25287ull);
+        for (uint8_t seat = 0u; seat < 2u; ++seat) {
+            ants::ai::BotSpec spec{};
+            spec.seat = seat;
+            spec.kind = "standard";
+            spec.level = ants::ai::Level::Hard;
+            std::string err;
+            ASSERT_TRUE(ctrl.add(spec, sink, err));
+        }
+
+        for (int t = 0; t < 2000; ++t) {
+            sim.tick();
+            ctrl.on_tick(sim);
+        }
+
+        ASSERT_GT(count_revealed(sim, 0u), init0 + 40u);
+        ASSERT_GT(count_revealed(sim, 1u), init1 + 40u);
+        const auto& ws = sim.get_world_state();
+        ASSERT_GE(ws.player_scores[0] + ws.player_scores[1], 2);
+    } TEST_END();
+
     TEST_CASE("Lifted Fog+Bot guards: check_setup, HostLobby, and RoomMsg wire encode/decode all allow Fog of War with bots") {
         ants::ai::SetupInfo info{};
         info.roster = 0x03u;
