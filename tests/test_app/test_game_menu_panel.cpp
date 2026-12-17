@@ -468,7 +468,20 @@ int test_menu_panel(int& checks) {
     {
         Rig rig;
         rig.tab(3);
-        check(find_item(rig.items(), Part::Slider) == nullptr && find_item(rig.items(), Part::Word) == nullptr && rig.panel.tab() == 3, "Controls: a list to read, nothing to press but the tabs");
+        check(find_item(rig.items(), Part::Slider) == nullptr && find_item(rig.items(), Part::Word) == nullptr && rig.panel.tab() == 3, "Controls: Mouse & Hotkeys sit at the top before scrolling to Controller settings");
+        for (int i = 0; i < 30; ++i) rig.panel.on_wheel(-1);
+        const std::vector<Item> scrolled_ctrl = rig.items();
+        check(find_item(scrolled_ctrl, Part::Slider, gm::kGamepadDeadzone) != nullptr &&
+              find_item(scrolled_ctrl, Part::Slider, gm::kGamepadSensitivity) != nullptr &&
+              find_item(scrolled_ctrl, Part::Word, gm::kGamepadGlyphs, 0) != nullptr,
+              "Controls, scrolled: Controller deadzone, sensitivity, and prompts live under Controls (Issue #249)");
+        rig.tab(2);
+        for (int i = 0; i < 30; ++i) rig.panel.on_wheel(-1);
+        const std::vector<Item> scrolled_iface = rig.items();
+        check(find_item(scrolled_iface, Part::Slider, gm::kGamepadDeadzone) == nullptr &&
+              find_item(scrolled_iface, Part::Slider, gm::kGamepadSensitivity) == nullptr &&
+              find_item(scrolled_iface, Part::Word, gm::kGamepadGlyphs, 0) == nullptr,
+              "Interface no longer contains controller settings");
         rig.tab(4);
         const std::vector<Item> list = rig.items();
         check(find_item(list, Part::Word, gm::kChat, 0) != nullptr &&

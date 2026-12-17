@@ -326,8 +326,9 @@
     }
 
     function setSettingsTab(tab) {
-      const valid = ['appearance', 'audio', 'video', 'interface', 'controls', 'gameplay', 'account', 'credits'];
-      settingsTab = valid.includes(tab) ? tab : 'appearance';
+      const valid = ['appearance', 'audio', 'video', 'interface', 'controls', 'gameplay', 'client', 'account', 'credits'];
+      const desktopOnly = tab === 'client' && !(ctx.platform && ctx.platform.isElectron);
+      settingsTab = valid.includes(tab) && !desktopOnly ? tab : 'appearance';
       if (hotkeysCtrl && settingsTab !== 'controls') {
         hotkeysCtrl.cancelCapture();
       }
@@ -340,6 +341,7 @@
       if ($('stabInterface')) $('stabInterface').classList.toggle('hidden', settingsTab !== 'interface');
       if ($('stabControls')) $('stabControls').classList.toggle('hidden', settingsTab !== 'controls');
       $('stabGameplay').classList.toggle('hidden', settingsTab !== 'gameplay');
+      if ($('stabClient')) $('stabClient').classList.toggle('hidden', settingsTab !== 'client');
       $('stabAccount').classList.toggle('hidden', settingsTab !== 'account');
       $('stabCredits').classList.toggle('hidden', settingsTab !== 'credits');
       if (settingsTab === 'controls' && hotkeysCtrl) {
@@ -484,7 +486,7 @@
       const st = detail || (root.AntsGamepadUI && typeof root.AntsGamepadUI.getStatus === 'function' ? root.AntsGamepadUI.getStatus() : null);
       if (st && st.connected) {
         const fam = st.prompts && st.prompts.family ? st.prompts.family : 'Xbox';
-        const name = st.controllerName ? String(st.controllerName).slice(0, 36) : 'Controller';
+        const name = st.controllerName ? String(st.controllerName) : 'Controller';
         badge.textContent = `${name} (${fam})`;
         badge.classList.add('is-connected');
       } else {
@@ -496,6 +498,9 @@
     function syncCloseActionVisual(rawVal) {
       const action = normalizeCloseAction(rawVal);
       const isDesktop = Boolean(ctx.platform && ctx.platform.isElectron);
+      const clientNav = $('sNavClient');
+      if (clientNav) clientNav.classList.toggle('hidden', !isDesktop);
+      if (!isDesktop && settingsTab === 'client') setSettingsTab('appearance');
       const row = $('gameplayCloseActionRow');
       if (row) {
         row.classList.toggle('hidden', !isDesktop);

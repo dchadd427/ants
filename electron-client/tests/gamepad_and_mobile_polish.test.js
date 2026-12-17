@@ -272,3 +272,43 @@ test('mobile portrait/landscape polish and gamepad assets are wired across rende
   assert.match(buildWeb, /gamepad_bridge\.js/);
   assert.match(buildSite, /gamepad_ui\.js/);
 });
+
+test('Issue #249: No controller detected badge wraps without clipping and Window/Launcher lifecycle moves to desktop-only Client tab', () => {
+  const rootDir = path.resolve(__dirname, '..', '..');
+  const styles = fs.readFileSync(path.join(rootDir, 'electron-client', 'renderer', 'styles.css'), 'utf8');
+  const html = fs.readFileSync(path.join(rootDir, 'electron-client', 'renderer', 'index.html'), 'utf8');
+  const modalsSrc = fs.readFileSync(path.join(rootDir, 'electron-client', 'renderer', 'ui_modals.js'), 'utf8');
+
+  // 1. Non-clipping badge & wrapping card header
+  assert.match(styles, /\.s-card-head\s*\{[^}]*flex-wrap:\s*wrap;/);
+  assert.match(styles, /\.s-card-head\s*>\s*div:first-child\s*\{[^}]*min-width:\s*0;/);
+  assert.match(styles, /\.gp-status-badge\s*\{[^}]*flex-shrink:\s*0;[^}]*white-space:\s*normal;[^}]*max-width:\s*100%;/s);
+  assert.doesNotMatch(styles, /\.gp-status-badge\s*\{[^}]*text-overflow:\s*ellipsis;/s);
+
+  // 2. Controller card lives in stabControls (not stabInterface)
+  const ifaceSlice = html.slice(html.indexOf('id="stabInterface"'), html.indexOf('id="stabControls"'));
+  const ctrlSlice = html.slice(html.indexOf('id="stabControls"'), html.indexOf('id="stabGameplay"'));
+  assert.doesNotMatch(ifaceSlice, /gamepadStatusBadge|sliderGamepadDeadzone/);
+  assert.match(ctrlSlice, /id="gamepadStatusBadge"/);
+  assert.match(ctrlSlice, /id="sliderGamepadDeadzone"/);
+
+  // 3. Window & Launcher (close action, auto-minimize, launchAtLogin) lives in stabClient, NOT stabGameplay
+  const gameplaySlice = html.slice(html.indexOf('id="stabGameplay"'), html.indexOf('id="stabClient"'));
+  const clientSlice = html.slice(html.indexOf('id="stabClient"'), html.indexOf('id="stabAccount"'));
+  assert.doesNotMatch(gameplaySlice, /gameplayWindowCard|toggleLaunchAtLogin|setCloseActionGroup/);
+  for (const id of [
+    'gameplayWindowCard',
+    'gameplayCloseActionRow',
+    'setCloseActionGroup',
+    'toggleAutoMinimize',
+    'gameplayLaunchAtLoginRow',
+    'launchAtLoginTitle',
+    'launchAtLoginDesc',
+    'toggleLaunchAtLogin',
+  ]) {
+    assert.ok(clientSlice.includes(`id="${id}"`), `expected ${id} inside #stabClient`);
+  }
+  assert.match(html, /id="sNavClient"[^>]*data-stab="client"/);
+  assert.match(modalsSrc, /'client'/);
+  assert.match(modalsSrc, /sNavClient/);
+});
