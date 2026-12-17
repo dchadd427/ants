@@ -26,6 +26,24 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## v0.30.1 - 2026-12-17 - Combat Alerts, Spectator Solo Vision, 3D Power-Ups, and Smarter Bots
+
+**For players:**
+- **Minimap Alerts, Radar & 3D Power-Ups:** Added minimap attack pulses, alert audio, `Space` jump, a Painted Cartography radar, new 3D power-ups with HUD badges, and new app icons.
+- **Spectator Solo Vision, Director & POTG:** Added per-player Fog-of-War Solo Vision, Auto-Follow **Lock Camera**, and restored **Watch POTG** with an auto-play toggle.
+- **3D Anthill, Fire Ant & Smarter Bots:** Added headfirst anthill Enter dives and backwards Hatch, updated Fire Ant sunbeam and red extinguisher VFX, improved Hard Bot mud-humping and Mode 187 aggression, and expanded bots to 420 names.
+- **Lobby, Ping & Settings:** Upgraded Live Now cards, added **FOW ON/OFF** badges, mobile/menu ping (`ms`), instant guest name sync, protocol prompts, shared tie ranks, and cleaner Controller/Client settings.
+
+**Rules / network:** network protocol 37: a v0.30.0 game cannot join (replay rules 25-27: Fog-of-War Thief raids ignore unseen fire walls and ants attack enemies along own-anthill SW/S borders).
+
+**Fixes:**
+- Fixed multi-tile Fog-of-War prop slicing, shrouded enemy fire walls, 3D reticle jitter, solid prop footprints, anthill shadows, Win11 Print Screen, Match History filter reset, and multi-tab false **Signed Out** states.
+
+**For operators:**
+- Added release-gated `live` branch promotion (`#206`), removed legacy Compose files (`#202`), and added `docs/BRAND_GUIDE.md` (`#286`).
+
+**Details:** [commits](https://github.com/dchadd427/ants/compare/95598c2d0...8a49e8b6a)
+
 ## v0.30.0 - 2026-12-16 - Smarter Hard Bots, Gamepad & Touch Polish, Hub Social, and Guided Windows Setup
 
 **For players:**
