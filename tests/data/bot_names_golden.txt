@@ -3,15 +3,15 @@
 #   digest picks N H1 H2   FNV-1a (32 bit, two start values) of the picks of N keys: key i is i for an even i and mix64(i) for an odd i, with i % 5 names, written as "Name,Name;" each
 #   digest fuzz N H1 H2    the same for N strings of tokens: parse, short form and reserved answer of each, as the two programs write them (see the tests)
 #   pick KEY COUNT NAMES   a key (16 hexadecimal digits), how many names, and the names it gives
-digest picks 10000 44a3ff23 e617182f
+digest picks 10000 84b779cc 17548f90
 digest fuzz 10000 3fca8df0 1f6fca6c
-pick 0000000000000000 2 Rowan,Pretzel
-pick 0000000000000001 3 Cora,Abel,Anton
-pick 0000000000000002 4 Hiro,Carys,Fenna,Daisy
-pick deadbeefcafef00d 2 Wim,Speck
-pick ffffffffffffffff 3 Rowan,Remy,Myrmex
-pick 8000000000000000 4 Imogen,Basil,Nadia,Seth
-pick 00000000ffffffff 2 Iris,Saga
-pick 0000000100000000 3 Dewdrop,Sugar,Vera
-pick 0123456789abcdef 4 Anton,Kai,Crumb,Comet
-pick 000000000000002a 2 Lars,Nutmeg
+pick 0000000000000000 2 Nebula,Foray
+pick 0000000000000001 3 Churro,Abel,Orson
+pick 0000000000000002 4 Hiro,Poppy,Fenna,Ridge
+pick deadbeefcafef00d 2 Asa,Lupine
+pick ffffffffffffffff 3 Toffee,Rowan,Hiro
+pick 8000000000000000 4 Snail,Frosty,Sandy,Wilma
+pick 00000000ffffffff 2 Onyx,Cricket
+pick 0000000100000000 3 Finn,Scone,Freya
+pick 0123456789abcdef 4 Orson,Kai,Xavi,Quentin
+pick 000000000000002a 2 Tendril,Nutmeg

@@ -3,6 +3,6 @@
 # four names by seat with '|' between them, " => ", and the labels of the list with '|' between them. The first line is a real match: a test of the game server records a lobby room's match of
 # Pia, Bob and a Medium bot (its name in the room rmt00021) and compares the list's labels, and makes every line's labels from its names with the server's own functions.
 # A check of the page reads every line: the front page's findReplay finds the match by these labels (the link "Stats and replay").
-Pia|Bob|Pioneer (bot, Medium)| => Green (Pia)|Red (Bob)|Blue (Pioneer (bot, Medium))
+Pia|Bob|Mandible (bot, Medium)| => Green (Pia)|Red (Bob)|Blue (Mandible (bot, Medium))
 Maple|Player 2|Q"x\y|Player 4 => Green (Maple)|Red|Blue (Q"x\y)|Black
 Player|Sam||Pip (bot, Hard) => Green|Red (Sam)|Black (Pip (bot, Hard))
