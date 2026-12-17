@@ -973,6 +973,9 @@
       const playName = resolveGuestDisplayNameSafe(clean);
       platform.saveSettings({ playerName: clean, usernameConfigured: true }).catch(() => {});
       platform.saveGameSettings({ name: playName }).catch(() => {});
+    } else {
+      state.settings.playerName = '';
+      platform.saveSettings({ playerName: '' }).catch(() => {});
     }
   }
 
@@ -1728,13 +1731,15 @@
         hideTutorialBanner: Boolean(state.settings.hideTutorialBanner),
       };
       const customGuest = !state.wsAuthenticated ? cleanCustomGuestNameSafe(state.settings.playerName) : '';
-      if (customGuest) {
-        try { localStorage.setItem(GUEST_NAME_STORAGE_KEY, customGuest); } catch (_err) {}
-        if (modalsCtrl && typeof modalsCtrl.markGuestWelcomeSeen === 'function') {
+      if (!state.wsAuthenticated) {
+        try {
+          if (customGuest) localStorage.setItem(GUEST_NAME_STORAGE_KEY, customGuest);
+          else localStorage.removeItem(GUEST_NAME_STORAGE_KEY);
+        } catch (_err) {}
+        if (customGuest && modalsCtrl && typeof modalsCtrl.markGuestWelcomeSeen === 'function') {
           modalsCtrl.markGuestWelcomeSeen();
         }
-      }
-      if (!state.wsAuthenticated) {
+        sendClientHello();
         sendHubPresence(true);
       }
       if (state.lobbyClient && state.lobbyClient.canAct()) {
@@ -7931,6 +7936,21 @@
       if (chatImagesCtrl) chatImagesCtrl.onLineReceived(msg);
     } else if (msg.t === 'guest' && typeof msg.h === 'string') {
       state.myGuestHandle = msg.h;
+      if (Number.isInteger(msg.i) && msg.i > 0) state.myWhoRowId = msg.i;
+      if (
+        typeof msg.name === 'string' &&
+        msg.name &&
+        Number.isInteger(state.myWhoRowId) &&
+        state.myWhoRowId > 0 &&
+        state.whoRowsById instanceof Map
+      ) {
+        const existing = state.whoRowsById.get(state.myWhoRowId);
+        if (existing && existing.name !== msg.name) {
+          state.whoRowsById.set(state.myWhoRowId, { ...existing, name: msg.name });
+          state.whoKnownNames.set(state.myWhoRowId, msg.name);
+          state.onlinePlayers = Array.from(state.whoRowsById.values());
+        }
+      }
       renderSidebarPlayers();
     } else if (msg.t === 'channels' && typeof msg.guild === 'string' && Array.isArray(msg.list)) {
       state.discordChannels = { guild: msg.guild, list: msg.list };
@@ -8035,9 +8055,9 @@
       state.wsPingWarmupTimer = null;
       if (ws === state.ws && state.wsConnected) sendHubPingOn(ws);
     }, 450);
-    try { ws.send(JSON.stringify({ t: 'who' })); } catch (_err) {}
     sendClientHello(ws);
     sendHubPresence(true);
+    try { ws.send(JSON.stringify({ t: 'who' })); } catch (_err) {}
     if (state.activeView === 'lobby' && state.lobby.roomCode) {
       if ((!state.lobby.connected || state.lobby.isLeader) && state.lobby.customColors.some(Boolean)) {
         broadcastRoomColors();

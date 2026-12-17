@@ -1277,3 +1277,105 @@ test('dev_stack.js /hub/ws presence matches hub/presence.py: priv, solo, watch, 
     await new Promise((resolve) => srv.close(resolve));
   }
 });
+
+test('Issue #231: guest rename updates Online Players sidebar live on who diff, guest ack, settings save, and WS open order', () => {
+  const applyWhoSrc = extractFunctionSource(APP_SRC, 'applyWhoRowsMessage');
+  const renderSidebarSrc = extractFunctionSource(APP_SRC, 'renderSidebarPlayers');
+  const onOpenSrc = extractFunctionSource(APP_SRC, 'onGlobalChatOpen');
+
+  // 1. onGlobalChatOpen sends client hello and presence BEFORE who so initial snapshot has custom guest name
+  const idxHello = onOpenSrc.indexOf('sendClientHello(ws)');
+  const idxPresence = onOpenSrc.indexOf('sendHubPresence(true)');
+  const idxWho = onOpenSrc.indexOf("t: 'who'");
+  assert.ok(idxHello !== -1 && idxPresence !== -1 && idxWho !== -1);
+  assert.ok(idxHello < idxWho && idxPresence < idxWho, 'client + here must be sent before who on WS open');
+
+  // 2. onSettingsSaved clears ants.guestname when empty and sends BOTH sendClientHello() and sendHubPresence(true)
+  const settingsBlockStart = APP_SRC.indexOf('onSettingsSaved: (nextSettings, nextGameSettings) => {');
+  assert.ok(settingsBlockStart !== -1);
+  const settingsBlock = APP_SRC.slice(settingsBlockStart, settingsBlockStart + 1200);
+  assert.ok(settingsBlock.includes('localStorage.removeItem(GUEST_NAME_STORAGE_KEY)'));
+  assert.ok(settingsBlock.includes('sendClientHello()'));
+  assert.ok(settingsBlock.includes('sendHubPresence(true)'));
+
+  // 3. Sidebar updates existing guest row live from "Guest 609181" -> "Sgeo" [GUEST] on non-full who diff
+  const playerList = new FakeNode('div');
+  const state = {
+    whoRowsById: new Map(),
+    whoKnownNames: new Map(),
+    onlinePlayers: [],
+    onlineCount: 0,
+    onlineGuests: 0,
+    myWhoRowId: 21,
+    sidebarFilter: 'all',
+    lastSidebarPlayersSig: '',
+    activeView: 'hub',
+    colorPopover: { el: null },
+    hub: { online: true, live: [], lobbies: [] },
+    wsConnected: true,
+    wsAuthenticated: false,
+    discordUser: null,
+    lobby: { roomCode: '' },
+    settings: { serverUrl: 'https://play.playants.org' },
+    myPingMs: null,
+  };
+  const ctx = {
+    state,
+    $: (id) => (id === 'playerList' ? playerList : null),
+    el: (tag, cls, text) => new FakeNode(tag, cls || '', text || ''),
+    document: { createTextNode: (t) => new FakeNode('#text', '', String(t)) },
+    clearNode: (n) => { n.children = []; },
+    normalizePingMs: (v) => (typeof v === 'number' ? v : null),
+    updateNavStats: () => {},
+    renderSeatCards: () => {},
+    appendGlobalChatLine: () => {},
+    resolvePlayerPresence: (p) => ({
+      dotCls: p.at === 'wait' ? 'wait' : 'look',
+      statusCls: p.at === 'wait' ? 'wait' : '',
+      isActive: p.at === 'wait',
+      detail: p.at === 'wait' ? 'In Lobby' : 'Looking for a game',
+      joinCode: '',
+      slot: 0,
+    }),
+    isAdminRole: () => false,
+    isModRole: () => false,
+    getActivePlayerName: () => 'Sgeo (Guest)',
+    platform: { normalizeServerUrl: (u) => u },
+    chatPlusCtrl: null,
+    isSelfWhoRow: (item) => Boolean(item && item.rowId === state.myWhoRowId),
+    lookupActiveLobbySeatPing: () => null,
+    resolveRenderableAvatarUrl: () => '',
+    getAvatarInitialSafe: (n) => String(n || '?').slice(0, 1).toUpperCase(),
+    buildPingBars: () => ({ node: new FakeNode('span'), tooltip: 'Ping' }),
+    appendNameWithTagSafe: (parent, name) => parent.appendChild(new FakeNode('#text', '', name)),
+    appendRoleBadge: () => {},
+    formatMapLabel: (m) => m || '',
+    parseRoomSlotSafe: () => 0,
+  };
+  vm.runInNewContext(
+    `${applyWhoSrc}\n${renderSidebarSrc}\nthis.applyWhoRowsMessage = applyWhoRowsMessage;\nthis.renderSidebarPlayers = renderSidebarPlayers;`,
+    ctx
+  );
+
+  ctx.applyWhoRowsMessage({
+    t: 'who',
+    full: true,
+    n: 1,
+    g: 1,
+    rows: [{ i: 21, name: 'Guest 609181', at: 'look', guest: true }],
+  });
+  let textBefore = collectNodes(playerList, () => true).map((n) => n.textContent).join(' ');
+  assert.ok(textBefore.includes('Guest 609181'));
+
+  ctx.applyWhoRowsMessage({
+    t: 'who',
+    full: false,
+    n: 1,
+    g: 1,
+    rows: [{ i: 21, name: 'Sgeo (Guest)', at: 'wait', guest: true }],
+    gone: [],
+  });
+  let textAfter = collectNodes(playerList, () => true).map((n) => n.textContent).join(' ');
+  assert.ok(textAfter.includes('Sgeo'), 'sidebar must display custom guest name after diff');
+  assert.equal(textAfter.includes('Guest 609181'), false, 'stale Guest XXXXXX label must be replaced');
+});
