@@ -68,7 +68,7 @@ TileCoord clearing(const ants::sim::Grid& grid) {
     return best;
 }
 
-void dress_scene(SimulationEngine& sim, ants::assets::LevelData& level, TileCoord p) {
+void dress_scene(SimulationEngine& sim, ants::assets::LevelData& level, TileCoord p, bool add_phone) {
     auto& grid = sim.grid_mut();
     for (int dx = -2; dx <= 2; ++dx)
         grid.place_firewall(static_cast<uint32_t>(p.x + dx), static_cast<uint32_t>(p.y - 2), 1u);
@@ -90,6 +90,22 @@ void dress_scene(SimulationEngine& sim, ants::assets::LevelData& level, TileCoor
         anchor.y = pile.row;
         level.food_schedules.push_back(anchor);
     }
+    if (add_phone) {
+        // Place stationary cracked smartphone (mapped to fdcola1 chd_id 276 in preview pack) on open left dirt!
+        ants::sim::FoodObject phone{};
+        phone.col = static_cast<uint16_t>(p.x - 4);
+        phone.row = static_cast<uint16_t>(p.y);
+        phone.units = 4u;
+        phone.value = 10u;
+        phone.remaining = 4u;
+        phone.thresholds = {4u};
+        phone.stage_tiles = {276u};
+        grid.add_food_object(phone);
+        ants::assets::FoodSchedule anchor{};
+        anchor.x = phone.col;
+        anchor.y = phone.row;
+        level.food_schedules.push_back(anchor);
+    }
     sim.mark_world_state_dirty();
 }
 
@@ -102,12 +118,6 @@ WorldState showcase(const SimulationEngine& sim, TileCoord center) {
         ant.type = ant.raw_type = type;
         ant.player_id = team;
         ant.facing = facing;
-        if (type == AntType::Combat) {
-            ant.state = ants::sim::UnitState::Attacking;
-            ant.action = 0x12u;
-            ant.anim_state = 1u;
-            ant.anim_frame = 2u;
-        }
         ant.tile_x = center.x + dx;
         ant.tile_y = center.y + dy;
         ant.px = ant.tile_x * 32 + 16;
@@ -195,6 +205,7 @@ struct Options {
     bool run_before{true};
     bool run_after{true};
     bool run_clip{true};
+    bool add_phone{false};
 };
 
 void capture(SDL_Window* window, const Options& opt) {
@@ -209,13 +220,13 @@ void capture(SDL_Window* window, const Options& opt) {
     sim.init(level, 42u);
     sim.set_fog_of_war_enabled(false);
     const TileCoord p = clearing(sim.grid());
-    dress_scene(sim, level, p);
+    dress_scene(sim, level, p, opt.add_phone);
 
     ants::app::Renderer renderer;
     require(renderer.init(window, archive, ants::app::BackendKind::Gl2d), "OpenGL initialization failed");
     SDL_GL_SetSwapInterval(0);
     int32_t width = 0, height = 0;
-    require(renderer.get_output_size(width, height) && width == 1280 && height == 720, "Unexpected drawable size");
+    require(renderer.get_output_size(width, height) && width == 1920 && height == 1080, "Unexpected drawable size");
     renderer.set_canvas_size(width, height);
     renderer.set_layout(ants::app::ScreenLayout::full_bleed_size(width, height));
     const auto models = opt.models_dir.empty()
@@ -275,39 +286,39 @@ void capture(SDL_Window* window, const Options& opt) {
         }
     };
 
-    compare(showcase(sim, p), "closeup", 3.15f, 1200u);
+    compare(showcase(sim, p), "closeup", 3.60f, 1200u);
     for (int i = 0; i < 80; ++i) sim.tick();
     Battle battle;
     battle.deploy(sim, p);
     for (int i = 0; i < 10; ++i) battle.advance(sim);
     require(sim.current_tick() == 90u, "Match stopped before tick 90");
-    compare(sim.get_world_state(), "gameplay", 1.30f, 4500u);
+    compare(sim.get_world_state(), "gameplay", 1.75f, 4500u);
 
     if (!opt.run_clip) return;
-    // Native 1280x720 HD viewport in the same hidden backbuffer for razor-sharp 24-bit H.264 MP4 capture.
+    // Native 1920x1080 (Full 1080p) @ 60 FPS (240 frames = 4.0 s) for silky shimmer-free desktop playback.
     renderer.set_layout(ants::app::ScreenLayout::full_bleed_size(width, height));
     renderer.set_picture({0, 0, width, height});
     renderer.set_hyperrealism_preview(true);
-    frame_camera(1.55f, -22.0f);
+    frame_camera(2.05f, -24.0f);
     draw(sim.get_world_state(), 4500u, 0u);
     double total = 0.0;
     uint32_t ticks = 0;
-    for (uint32_t i = 0; i < 120u; ++i) {
+    for (uint32_t i = 0; i < 240u; ++i) {
         SDL_PumpEvents();
-        const uint32_t ms = (i * 1000u + 15u) / 30u;
+        const uint32_t ms = (i * 1000u + 30u) / 60u;
         while (ticks < ms / ants::sim::TICK_MS) {
             battle.advance(sim);
             ++ticks;
         }
-        const float t = static_cast<float>(i) / 119.0f;
+        const float t = static_cast<float>(i) / 239.0f;
         const float ease = t * t * (3.0f - 2.0f * t);
-        frame_camera(1.55f + 0.30f * ease, 44.0f * ease - 22.0f);
+        frame_camera(2.05f + 0.35f * ease, 48.0f * ease - 24.0f);
         total += draw(sim.get_world_state(), 4500u + ms, ms % ants::sim::TICK_MS);
         std::ostringstream filename;
         filename << "frame_" << std::setw(3) << std::setfill('0') << i << ".png";
         save(renderer, out / "frames" / filename.str(), width, height);
     }
-    report("battle", total, 120);
+    report("battle", total, 240);
 }
 } // namespace
 
@@ -331,13 +342,15 @@ int main(int argc, char* argv[]) {
             opt.run_clip = true;
         } else if (arg == "--no-clip") {
             opt.run_clip = false;
+        } else if (arg == "--phone") {
+            opt.add_phone = true;
         } else {
-            std::cerr << "Usage: hyperrealism_preview --out <directory> [--models <dir>] [--only-before|--only-after] [--no-clip]\n";
+            std::cerr << "Usage: hyperrealism_preview --out <dir> [--models <dir>] [--photo-dir <dir>] [--only-before|--only-after] [--no-clip] [--phone]\n";
             return 2;
         }
     }
     if (opt.out.empty()) {
-        std::cerr << "Usage: hyperrealism_preview --out <directory> [--models <dir>] [--only-before|--only-after] [--no-clip]\n";
+        std::cerr << "Usage: hyperrealism_preview --out <dir> [--models <dir>] [--photo-dir <dir>] [--only-before|--only-after] [--no-clip] [--phone]\n";
         return 2;
     }
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
@@ -349,7 +362,7 @@ int main(int argc, char* argv[]) {
         ants::app::Gl2dBackend::configure_gl_attributes();
         std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
             SDL_CreateWindow("Hyperrealism preview", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
-                             1280, 720, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN), SDL_DestroyWindow);
+                             1920, 1080, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN), SDL_DestroyWindow);
         if (!window) throw std::runtime_error(SDL_GetError());
         capture(window.get(), opt);
     } catch (const std::exception& e) {

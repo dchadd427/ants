@@ -620,18 +620,33 @@ void Renderer3D::bind_hyper_terrain_textures(bool enabled) const noexcept {
 
 void Renderer3D::bind_hyper_pbr_extras(bool enabled, float time_sec) {
 #if !defined(__EMSCRIPTEN__)
+    // Always pin distinct texture units so sampler2D (u_hdriTex) never collides with sampler2DArray on unit 0.
+    pbr_prog_.set_int("u_hdriTex", 7);
+    pbr_prog_.set_int("u_photoAlbedoArr", 8);
+    pbr_prog_.set_int("u_photoNormalArr", 9);
+    pbr_prog_.set_int("u_photoRhArr", 10);
     if (!enabled) {
         pbr_prog_.set_int("u_glowCount", 0);
         pbr_prog_.set_int("u_hasHdri", 0);
+        pbr_prog_.set_int("u_hasPhotoTex", 0);
         return;
     }
-    pbr_prog_.set_int("u_hdriTex", 7);
     pbr_prog_.set_int("u_hasHdri", hyper_hdri_tex_ != 0u ? 1 : 0);
+    const bool has_photo = hyper_photo_albedo_ != 0u && hyper_photo_normal_ != 0u && hyper_photo_rh_ != 0u;
+    pbr_prog_.set_int("u_hasPhotoTex", has_photo ? 1 : 0);
     if (hyper_hdri_tex_ != 0u) {
         gl::active_texture(gl::kTexture7);
         gl::bind_texture(gl::kTexture2D, hyper_hdri_tex_);
-        gl::active_texture(gl::kTexture0);
     }
+    if (has_photo) {
+        gl::active_texture(gl::kTexture8);
+        gl::bind_texture(gl::kTexture2DArray, hyper_photo_albedo_);
+        gl::active_texture(gl::kTexture0 + 9u);
+        gl::bind_texture(gl::kTexture2DArray, hyper_photo_normal_);
+        gl::active_texture(gl::kTexture0 + 10u);
+        gl::bind_texture(gl::kTexture2DArray, hyper_photo_rh_);
+    }
+    gl::active_texture(gl::kTexture0);
     float glw_data[32] = {};
     float glw_col[24] = {};
     const int glw_count = static_cast<int>(std::min<size_t>(glows_.size(), 8u));

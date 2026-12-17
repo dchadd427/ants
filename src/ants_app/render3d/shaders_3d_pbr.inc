@@ -170,7 +170,11 @@ uniform int u_hyperrealism;
 #ifndef ANTS_WEBGL
 in vec3 v_eyeNormal;
 uniform sampler2D u_hdriTex;
+uniform sampler2DArray u_photoAlbedoArr;
+uniform sampler2DArray u_photoNormalArr;
+uniform sampler2DArray u_photoRhArr;
 uniform int u_hasHdri;
+uniform int u_hasPhotoTex;
 uniform vec4 u_glows[8];
 uniform vec3 u_glowColors[8];
 uniform int u_glowCount;
@@ -706,12 +710,13 @@ void main() {
             microCav *= trough;
             albedo *= trough;
             if (matKind == 2) {
+                // Organic matte-satin pebbled chitin (matches Studio R9.11 v7 proof: ZERO shiny latex/balloon clearcoat!).
                 float cLuma = dot(albedo,vec3(0.2126,0.7152,0.0722));
-                albedo = mix(vec3(cLuma),albedo,1.16)*0.94;
-                N_coat = N_geo;
-                coatW = 0.90;
-                coatR = 0.115;
-                albedo += vec3(0.014,0.036,0.052)*edge*edge*(0.65+0.35*cos(edge*12.0));
+                albedo = mix(vec3(cLuma),albedo,1.10)*0.96;
+                rough = clamp(mix(rough, 0.62, 0.72), 0.50, 0.78);
+                N_coat = N;
+                coatW = 0.0;
+                coatR = 0.55;
             }
         } else if (matKind >= 7) {
             coatW = 1.0;
@@ -731,7 +736,43 @@ void main() {
                 coatR = 0.028;
             }
         }
+)GLSL" R"GLSL(
+        // Seamless world-space terrain-to-anthill soil blending (v_teamSlot == 4u): anthill rises organically out of the 2K dirt!
+        if (v_teamSlot == 4u && u_hasPhotoTex != 0) {
+            vec2 wp = v_worldPos.xz;
+            vec2 baseUv = wp * 0.31;
+            vec2 altUv = mat2(0.80, -0.60, 0.60, 0.80) * (wp * 0.27) + vec2(0.37, 0.61);
+            float tBlend = smoothstep(0.30, 0.70, vnoise3(vec3(wp * 0.19, 1.3)));
+            vec3 groundSoil = mix(texture(u_photoAlbedoArr, vec3(baseUv, 0.0)).rgb,
+                                  texture(u_photoAlbedoArr, vec3(altUv, 0.0)).rgb, tBlend * 0.45) * vec3(1.48, 1.38, 1.18);
+            vec3 groundNrm = texture(u_photoNormalArr, vec3(baseUv, 0.0)).xyz * 2.0 - 1.0;
+            vec3 worldGroundN = normalize(vec3(groundNrm.x * 0.90, max(groundNrm.z, 0.25), -groundNrm.y * 0.90));
+            float groundRough = clamp(texture(u_photoRhArr, vec3(baseUv, 0.0)).r * 1.18, 0.52, 0.95);
+            float hNoise = (vnoise3(v_worldPos * 2.8) - 0.5) * 0.16;
+            // 100% seamless match at y=0 skirt, smoothly transitioning to slightly darker excavated mound earth higher up.
+            float skirtBlend = 1.0 - smoothstep(0.02, 0.56, v_worldPos.y + hNoise);
+            vec3 moundExcavated = mix(groundSoil * 0.76, groundSoil * mix(vec3(0.72), clamp(albedo * 1.9, 0.45, 1.15), 0.36), 0.55);
+            albedo = mix(moundExcavated, groundSoil, skirtBlend);
+            N = normalize(mix(normalize(mix(N, worldGroundN, 0.52)), worldGroundN, skirtBlend * 0.85));
+            rough = mix(clamp(groundRough * 0.96, 0.58, 0.96), groundRough, skirtBlend);
+            met = 0.0;
+            coatW = 0.0;
+        }
+        // Natural backyard foliage harmonization (matKind == 3): calm neon cartoon saturation to match real 2K soil & Garden HDRI.
+        if (matKind == 3) {
+            float fLuma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+            albedo = mix(vec3(fLuma), albedo, 0.78) * vec3(0.94, 0.92, 0.86);
+            rough = clamp(max(rough, 0.48), 0.48, 0.88);
+        }
+        // Gravity-seated soil contact AO + subtle backyard dust patina on the bottom few mm of grounded props.
+        if (v_teamSlot == 0u && v_worldPos.y < 0.14) {
+            float contactMask = 1.0 - smoothstep(0.0, 0.095, max(v_worldPos.y, 0.0));
+            vec3 soilDust = vec3(0.42, 0.34, 0.24);
+            albedo = mix(albedo, soilDust, contactMask * 0.24) * mix(1.0, 0.72, contactMask);
+            rough = mix(rough, max(rough, 0.86), contactMask * 0.70);
+        }
         // Kaplanyan-Hill / Toksvig screen-space Specular AA: eliminates moving specular shimmer on high-poly meshes.
+)GLSL" R"GLSL(
         vec3 dNdx = dFdx(N);
         vec3 dNdy = dFdy(N);
         float nVar = clamp(dot(dNdx, dNdx) + dot(dNdy, dNdy), 0.0, 1.0);
@@ -748,10 +789,13 @@ void main() {
         ? mix(vec3(1.0), clamp(albedo * 1.7 + vec3(0.32), 0.0, 1.0), 0.24)
         : (metalPol > 0.001 ? mix(vec3(1.0), clamp(albedo * 1.45 + vec3(0.28), 0.0, 1.0), 0.55 * metalPol) : vec3(1.0));
 
-    // Evaluate the second dielectric interface separately on the smoother normal.
+    // Evaluate the second dielectric interface strictly on wet glassy eyes (matKind >= 7); keep ant chitin natural matte-satin!
     float layerWeight = 0.0;
-    if (u_hyperrealism != 0 && (matKind == 2 || matKind >= 7)) {
+    if (u_hyperrealism != 0 && matKind >= 7) {
         layerWeight = coatW;
+        keyCoat = 0.0;
+        coatW = 0.0;
+    } else if (u_hyperrealism != 0 && matKind == 2) {
         keyCoat = 0.0;
         coatW = 0.0;
     }
@@ -822,7 +866,7 @@ void main() {
             vec3 fireCol = u_glowColors[gi] * vec3(1.50, 0.78, 0.28) * (2.8 * att);
             float wrap = clamp((dot(N, L) + 0.35) / 1.35, 0.0, 1.0);
             Lo += albedo * (1.0 - met) * (wrap / PI) * fireCol;
-            vec3 fSpec = coatLight(L, fireCol, N_coat, V, max(coatR, 0.15)) * max(coatW, 0.32);
+            vec3 fSpec = coatLight(L, fireCol, N_coat, V, matKind == 2 ? 0.48 : max(coatR, 0.15)) * (matKind == 2 ? 0.08 : max(coatW, 0.32));
             Lo += fSpec;
             specAcc += fSpec;
         }
@@ -856,6 +900,11 @@ void main() {
     vec3 baseEnv = u_hyperrealism != 0 ? hyperGardenEnv(R,rough) : studioEnv(R, rough);
 #endif
     PBR_MP vec3 envSpec = baseEnv * F_env * mix(0.10, 0.84, envAtten) * mix(envAtten, 1.0, met) * metalEnvBoost * outfitEnvMul * specOccl * geoAo * u_lightMix.y;
+#ifndef ANTS_WEBGL
+    if (u_hyperrealism != 0 && matKind == 2) {
+        envSpec *= 0.26;
+    }
+#endif
     PBR_MP vec3 envCoat = vec3(0.0);
     if (coatW > 0.005 && u_hyperrealism == 0) {
 #if defined(ANTS_WEBGL)
@@ -903,7 +952,7 @@ void main() {
     float rimStr = isWinterShearling ? 0.03
                  : (isWinterFurJacket ? 0.04
                  : (isRainPoncho ? 0.08
-                 : (matKind == 6 ? 0.34 : (matKind == 1 ? 0.28 : (matKind == 2 ? 0.34 : (matKind == 3 ? 0.24 : (matKind == 5 ? 0.14 : mix(0.18, 0.32, metalPol))))))));
+                 : (matKind == 6 ? 0.34 : (matKind == 1 ? 0.28 : (matKind == 2 ? (u_hyperrealism != 0 ? 0.08 : 0.34) : (matKind == 3 ? 0.24 : (matKind == 5 ? 0.14 : mix(0.18, 0.32, metalPol))))))));
     PBR_MP vec3 rimGlow = rimTint * fresnelRim * rimMask * rimStr * (1.0 - 0.50 * rough) * u_rimBoost * aoEff * geoAo;
 
 )GLSL" R"GLSL(
