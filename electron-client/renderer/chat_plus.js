@@ -1560,6 +1560,21 @@
       return null;
     }
 
+    function normalizeMenuPingMs(val) {
+      if (typeof val !== 'number' || !Number.isFinite(val) || val < 0 || val > 9999) return null;
+      return Math.round(val);
+    }
+
+    function formatMenuPing(pingMs) {
+      const rounded = normalizeMenuPingMs(pingMs);
+      if (rounded === null) return { text: 'Ping: unavailable', tier: 'ping-unknown' };
+      const msLabel = rounded === 0 ? '<1 ms' : `${rounded} ms`;
+      if (rounded <= 50) return { text: `Ping: ${msLabel} \u00b7 Good`, tier: 'ping-good' };
+      if (rounded <= 100) return { text: `Ping: ${msLabel} \u00b7 OK`, tier: 'ping-ok' };
+      if (rounded <= 180) return { text: `Ping: ${msLabel} \u00b7 Fair`, tier: 'ping-fair' };
+      return { text: `Ping: ${msLabel} \u00b7 Poor`, tier: 'ping-poor' };
+    }
+
     function enrichPlayer(playerInfo) {
       const base = typeof playerInfo === 'string' ? { name: playerInfo } : { ...(playerInfo || {}) };
       const name = String(base.name || '').trim();
@@ -1588,6 +1603,10 @@
         if (!base.clientVersion && typeof foundOnline.client_ver === 'string' && foundOnline.client_ver) {
           base.clientVersion = foundOnline.client_ver;
         }
+        if (normalizeMenuPingMs(base.pingMs) === null && normalizeMenuPingMs(foundOnline.ping) !== null) {
+          base.pingMs = normalizeMenuPingMs(foundOnline.ping);
+        }
+        base.isOnline = true;
       } else if (base.isGuest && ctx && typeof ctx.getOnlineGuests === 'function') {
         const guests = ctx.getOnlineGuests();
         const foundGuest = (Array.isArray(guests) ? guests : []).find(
@@ -1601,6 +1620,10 @@
           if (!base.clientVersion && typeof foundGuest.client_ver === 'string' && foundGuest.client_ver) {
             base.clientVersion = foundGuest.client_ver;
           }
+          if (normalizeMenuPingMs(base.pingMs) === null && normalizeMenuPingMs(foundGuest.ping) !== null) {
+            base.pingMs = normalizeMenuPingMs(foundGuest.ping);
+          }
+          base.isOnline = true;
         }
       }
 
@@ -2047,6 +2070,16 @@
       }
       meta.appendChild(nameRow);
       meta.appendChild(createEl('div', 'player-ctx-sub', enriched.detail || (enriched.isGuest ? 'Guest · Not signed in' : enriched.state === 'play' ? 'In Match' : enriched.state === 'wait' ? 'In Lobby' : 'Player')));
+      const resolvedPing = normalizeMenuPingMs(enriched.pingMs);
+      if (resolvedPing !== null || enriched.isOnline || enriched.isLobbySeat || enriched.rowId > 0) {
+        const pingMeta = formatMenuPing(resolvedPing);
+        const pingRow = createEl('div', `player-ctx-ping ${pingMeta.tier}`);
+        const pingDot = createEl('span', 'player-ctx-ping-dot');
+        pingDot.setAttribute('aria-hidden', 'true');
+        pingRow.appendChild(pingDot);
+        pingRow.appendChild(createEl('span', 'player-ctx-ping-text', pingMeta.text));
+        meta.appendChild(pingRow);
+      }
       if (isModRole(self.role) && enriched.clientPlatform) {
         const clientLabel = formatClientPlatform(enriched.clientPlatform, enriched.clientVersion || '');
         if (clientLabel) {
