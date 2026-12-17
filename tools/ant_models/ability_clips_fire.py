@@ -3,14 +3,14 @@
 Pure-stdlib safe on import (mirrors `hit_clips.py` / `thief_attack.py`) and keeps `ant_fire.py`
 compact while leaving `Idle`, `Attack`, `Hit`, `Blink`, and rest bounding box 100% unchanged:
 - `StartFire` (`afsf`, 22f, 1.76 s): pulls out Fire Ant's brass magnifying glass (`fire_mag_glass`,
-  reused directly from `ant_fire.build_magnifying_glass`), aims the horizontal lens forward while
+  reused directly from `ant_fire.build_magnifying_glass`), angles the lens forward while
   leaning in squinting at the focused sunbeam & glowing ember (`fire_spark`), ignites a bright
   flame burst on the ground, then stows the glass cleanly away.
 - `Extinguish` (`afxf`, 12f, 1.20 s): crouches to grab a handheld crimson/steel fire extinguisher
   (`fire_extinguisher`), braces back heroically on planted legs blasting a billowing frothy white
   foam plume (`fire_foam`) forward onto the fire, then stows it cleanly back to rest.
 
-All temporary prop/FX nodes (`fire_mag_glass`, `fire_spark`, `fire_extinguisher`, `fire_foam`) rest
+All temporary prop/FX nodes rest
 hidden at `_HIDE_SCALE = (1e-4, 1e-4, 1e-4)` so rest/Idle/Attack/Hit bounds change by 0.000 mm.
 """
 from __future__ import annotations
@@ -39,8 +39,9 @@ if np is not None:
             get_lod,
             quat_from_euler_xyz,
             quat_mul,
-            rounded_box,
-            sphere,
+            NodeTransform,
+            lathe,
+            swept_tube,
             torus_arc,
         )
     except ImportError:
@@ -58,8 +59,9 @@ if np is not None:
             get_lod,
             quat_from_euler_xyz,
             quat_mul,
-            rounded_box,
-            sphere,
+            NodeTransform,
+            lathe,
+            swept_tube,
             torus_arc,
         )
 
@@ -132,73 +134,41 @@ def _attach_fire_mag_glass(
     tmp = SceneBuilder(name="mag_tmp")
     mag_builder(tmp, (0.0, 0.0, 0.0), (0.0, 0.0, 1.0))
     raw_parts = tmp.nodes.get("magnifying_glass", [])
-    # Reorient cleanly in forearm_right space so extending the arm forward holds the brass rim
-    # flat horizontally (lens facing UP/DOWN) out over the ignition spot, matching 1998 `afsf901`!
-    placed_parts = [
-        MeshPart(
-            f"fire_{p.name}",
-            p.material,
-            p.positions.copy(),
-            p.normals.copy(),
-            p.indices.copy(),
-        )
-        .scale(1.18, 1.18, 1.18)
-        .rotate_xyz(rx=78.0, ry=8.0, rz=-14.0, degrees=True)
-        .translate(0.0, 0.010, 0.078)
-        for p in raw_parts
-    ]
-    rh = anchors["right_hand"]
-    er = anchors["elbow_right"]
-    hand_local: Vec3 = (float(rh[0] - er[0]), float(rh[1] - er[1]), float(rh[2] - er[2]))
-    scene.add("fire_mag_glass", placed_parts, parent="forearm_right")
+    # Undo the display pose from build_magnifying_glass before setting the wrist.
+    display = quat_from_euler_xyz(18, -12, 10, degrees=True)
+    undo = NodeTransform(rotation=_quat_conj(display)).to_matrix()
+    parts = []
+    for raw in raw_parts:
+        part = raw.transform(undo).scale(1.18, 1.18, 1.18)
+        part.name = "fire_" + raw.name
+        parts.append(part)
+    hand_local = tuple(float(a - b) for a, b in zip(anchors["right_hand"], anchors["elbow_right"]))
+    scene.add("fire_mag_glass", parts, parent="forearm_right")
     scene.set_node_transform("fire_mag_glass", translation=hand_local, scale=_HIDE_SCALE)
     return "fire_mag_glass", hand_local
 
 
-def _attach_fire_sunbeam(scene: SceneBuilder) -> str:
-    """Attach hidden focused golden-white sunbeam column + ground hotspot + rising smoke (`afsf f7-f17`)."""
-    lod = get_lod()
-    if lod == "lod1":
-        parts = [cylinder(0.022, 0.032, 0.45, radial_segs=8, bevel=0.0, axis="y", name="sunbeam_gold_shaft", material="gear_yellow_plastic").translate(0.0, 0.228, 0.0)]
-        scene.add("fire_sunbeam", parts)
-        scene.set_node_transform("fire_sunbeam", translation=_HIDE_POS, scale=_HIDE_SCALE)
-        return "fire_sunbeam"
-    if lod == "lod0":
-        parts = [
-            cylinder(0.018, 0.026, 0.452, radial_segs=10, bevel=0.0, axis="y", name="sunbeam_gold_shaft", material="gear_yellow_plastic").translate(0.0, 0.228, 0.0),
-            cylinder(0.028, 0.056, 0.456, radial_segs=10, bevel=0.0, axis="y", name="sunbeam_cone", material="glass_clear").translate(0.0, 0.231, 0.0),
-            ellipsoid(0.056, 0.016, 0.056, u_segs=10, v_segs=6, name="sunbeam_hotspot", material="eye_catchlight").translate(0.0, 0.015, 0.0),
-        ]
-        scene.add("fire_sunbeam", parts)
-        scene.set_node_transform("fire_sunbeam", translation=_HIDE_POS, scale=_HIDE_SCALE)
-        return "fire_sunbeam"
-    # Built in local coords with ground hotspot at Y = 0.0 and beam rising cleanly up to the held lens (`Y = 0.456`).
-    parts: List[MeshPart] = [
-        # Bright glowing white-hot solar inner core ray shooting straight down from lens center to ground.
-        cylinder(0.011, 0.014, 0.456, radial_segs=14, bevel=0.003, axis="y", name="sunbeam_core", material="eye_catchlight")
-        .translate(0.0, 0.231, 0.0),
-        # Warm golden sunlight shaft wrapping the white-hot core (`afsf901` iconic yellow-white ray!).
-        cylinder(0.019, 0.024, 0.450, radial_segs=16, bevel=0.003, axis="y", name="sunbeam_gold_shaft", material="gear_yellow_plastic")
-        .translate(0.0, 0.228, 0.0),
-        # Translucent outer focus beam halo tapering cleanly down from lens to focal spot.
-        cylinder(0.028, 0.056, 0.456, radial_segs=18, bevel=0.004, axis="y", name="sunbeam_cone", material="glass_clear")
-        .translate(0.0, 0.231, 0.0),
-        # Glowing golden solar hotspot ember disc + bright center spark right on the ground (`Y = 0.006`).
-        ellipsoid(0.056, 0.014, 0.056, u_segs=16, v_segs=10, name="sunbeam_hotspot", material="gear_yellow_plastic")
-        .translate(0.0, 0.014, 0.0),
-        ellipsoid(0.030, 0.018, 0.030, u_segs=12, v_segs=8, name="sunbeam_flash_core", material="eye_catchlight")
-        .translate(0.0, 0.018, 0.0),
-        # Delicate curling wisps of white smoke rising beside the beam toward the magnifying lens (`afsf f8-f16`).
-        ellipsoid(0.015, 0.022, 0.015, u_segs=10, v_segs=8, name="sunbeam_smoke_0", material="eye_white")
-        .translate(-0.028, 0.115, -0.014),
-        ellipsoid(0.019, 0.026, 0.019, u_segs=10, v_segs=8, name="sunbeam_smoke_1", material="eye_white")
-        .translate(+0.022, 0.250, +0.016),
-        ellipsoid(0.022, 0.024, 0.022, u_segs=10, v_segs=8, name="sunbeam_smoke_2", material="eye_white")
-        .translate(-0.018, 0.380, -0.018),
+def _attach_fire_sunbeam(scene: SceneBuilder, height: float, lens_frame: np.ndarray) -> None:
+    """Open tilted aperture in the actual lens plane, with one vertex at the ground focus."""
+    low = get_lod() in ("lod1", "web_ant")
+    count = 8 if low else 28
+    angles = np.arange(count) * (math.tau / count)
+    rim = np.column_stack((np.cos(angles), np.sin(angles))) @ lens_frame[:3, :2].T
+    top = np.array([0.0, height, 0.0])
+    verts = np.vstack(([0, 0, 0], top + 0.177 * rim))
+    faces = [(0, i + 1, (i + 1) % count + 1) for i in range(count)]
+    cone_part = MeshPart("sunbeam_cone", "glass_clear", verts, np.zeros_like(verts), faces).recompute_normals()
+    parts = [
+        cone_part,
+        lathe([(0.001, 0), (0.004, height)], 8, False, False,
+              name="sunbeam_core", material="eye_catchlight"),
     ]
+    for name, center, size in (("rim_glint", top + 0.19 * rim[0], 0.012),
+                               ("pinpoint", (0, 0.006, 0), 0.009)):
+        parts.append(lathe([(0, -0.006), (size, 0), (0, 0.006)], 8, False, False,
+                           name="sunbeam_" + name, material="eye_catchlight").translate(*center))
     scene.add("fire_sunbeam", parts)
     scene.set_node_transform("fire_sunbeam", translation=_HIDE_POS, scale=_HIDE_SCALE)
-    return "fire_sunbeam"
 
 
 def _attach_fire_spark(scene: SceneBuilder) -> str:
@@ -266,49 +236,94 @@ def _attach_fire_spark(scene: SceneBuilder) -> str:
 
 def _attach_fire_extinguisher_and_foam(scene: SceneBuilder) -> Tuple[str, str]:
     """Attach hidden handheld crimson fire extinguisher (`fire_extinguisher`) & billowing foam (`fire_foam`)."""
-    lod = get_lod()
-    if lod == "lod1":
-        ext_parts = [
-            cylinder(0.083, 0.083, 0.352, radial_segs=8, bevel=0.0, axis="z", name="ext_tank", material="gear_accent"),
-            cone(0.067, 0.152, radial_segs=6, name="ext_horn", material="gear_steel").rotate_xyz(rx=-90.0, degrees=True).translate(0.0, 0.0, +0.280),
-        ]
-        scene.add("fire_extinguisher", ext_parts, parent="upper_body")
-        scene.set_node_transform("fire_extinguisher", translation=(0.0, 0.05, 0.0), scale=_HIDE_SCALE)
-        scene.add("fire_foam", ellipsoid(0.10, 0.08, 0.18, u_segs=8, v_segs=6, name="ext_foam_0", material="eye_white").translate(0.0, 0.0, 0.20))
-        scene.set_node_transform("fire_foam", translation=_HIDE_POS, scale=_HIDE_SCALE)
-        return "fire_extinguisher", "fire_foam"
-    if lod == "lod0":
-        ext_parts = [
-            cylinder(0.083, 0.083, 0.336, radial_segs=12, bevel=0.022, axis="z", name="ext_tank", material="gear_accent"),
-            cylinder(0.035, 0.042, 0.070, radial_segs=10, bevel=0.0, axis="z", name="ext_valve", material="gear_gold_metal").translate(0.0, 0.0, +0.200),
-            cone(0.067, 0.152, radial_segs=10, name="ext_horn", material="gear_steel").rotate_xyz(rx=-90.0, degrees=True).translate(0.0, 0.0, +0.280),
-        ]
-        scene.add("fire_extinguisher", ext_parts, parent="upper_body")
-        scene.set_node_transform("fire_extinguisher", translation=(0.0, 0.05, 0.0), scale=_HIDE_SCALE)
-        foam_parts = [
-            ellipsoid(0.055, 0.052, 0.072, u_segs=8, v_segs=6, name="ext_foam_0", material="eye_white").translate(0.0, 0.0, 0.095),
-            ellipsoid(0.088, 0.078, 0.102, u_segs=8, v_segs=6, name="ext_foam_1", material="fuse_white").translate(0.0, 0.0, 0.235),
-            ellipsoid(0.098, 0.084, 0.108, u_segs=8, v_segs=6, name="ext_foam_2", material="eye_white").translate(0.0, 0.0, 0.350),
-        ]
-        scene.add("fire_foam", foam_parts)
-        scene.set_node_transform("fire_foam", translation=_HIDE_POS, scale=_HIDE_SCALE)
-        return "fire_extinguisher", "fire_foam"
-    ext_parts: List[MeshPart] = [
-        # Chunky ~1.6x crimson pressurized tank gripped horizontally/angled across hands (`afxf301`/`901 f4-f7`).
-        cylinder(0.083, 0.083, 0.296, radial_segs=18, bevel=0.019, axis="z", name="ext_tank", material="gear_accent"),
-        sphere(0.083, u_segs=14, v_segs=10, name="ext_dome_front", material="gear_accent").scale(1.0, 1.0, 0.65).translate(0.0, 0.0, +0.147),
-        sphere(0.083, u_segs=14, v_segs=10, name="ext_dome_back", material="gear_accent").scale(1.0, 1.0, 0.55).translate(0.0, 0.0, -0.147),
-        # Brass valve collar & steel trigger lever + flared discharge horn pointing straight +Z.
-        cylinder(0.035, 0.042, 0.067, radial_segs=14, bevel=0.006, axis="z", name="ext_valve", material="gear_gold_metal").translate(0.0, 0.0, +0.200),
-        torus_arc(0.051, 0.013, u_segs=16, v_segs=8, plane="yz", name="ext_handle", material="gear_steel").translate(0.0, +0.067, +0.112),
-        cone(0.067, 0.152, radial_segs=14, name="ext_horn", material="gear_steel").rotate_xyz(rx=-90.0, degrees=True).translate(0.0, 0.0, +0.280),
-    ]
-    scene.add("fire_extinguisher", ext_parts, parent="upper_body")
-    scene.set_node_transform("fire_extinguisher", translation=(0.0, 0.05, 0.0), scale=_HIDE_SCALE)
+    # Local +Z runs from foot to valve. The dial and discharge face -Y.
+    low = get_lod() in ("lod1", "web_ant")
+    red, steel, black = "gear_accent", "gear_steel", "gear_dark"
+    parts: List[MeshPart] = []
 
-    # Frothy multi-puff billowing white foam blast (`afxf301`/`901 f4-f7`), rooted at nozzle origin (0, 0, 0).
+    def body(name, mat, profile, segments=16, caps=False):
+        part = lathe(profile, segments, caps, caps, axis="z", name="ext_" + name, material=mat)
+        parts.append(part)
+
+    body("tank", red, [(0, -0.254), (0.084, -0.254), (0.087, -0.250),
+                       (0.084, -0.242), (0.084, 0.112)], 24)
+    shoulder = [(0.084, 0.112), (0.081, 0.128), (0.070, 0.141), (0.052, 0.149), (0.03, 0.152)]
+    body("dome", red, shoulder[::2] if low else shoulder, 24)
+    body("neck", red, [(0.032, 0.15), (0.032, 0.172)], 16)
+    body("valve", steel, [(0.029, 0.170), (0.029, 0.226)], 16, True)
+    body("strap", black, [(0.087, -0.049), (0.087, -0.030)], 24)
+
+    def pipe(name, mat, points, radius, smooth=0):
+        parts.append(swept_tube(points, radius, radial_segs=10, smooth_subdiv=smooth,
+                                cap_start=False, cap_end=False, name="ext_" + name, material=mat))
+
+    pipe("squeeze_lever", steel, [(0, 0, 0.218), (-0.145, 0, 0.254)], (0.011, 0.016))
+    pipe("carry_handle", steel, [(0, 0, 0.203), (-0.054, 0, 0.189),
+                                 (-0.139, 0, 0.119)], 0.013, 2)
+    pipe("pull_tab", steel, [(0, 0, 0.219), (-0.027, -0.034, 0.238)], 0.005)
+    ring = (lathe([(0.012, 0), (0.020, 0)], 24, False, False, name="ext_pin_ring", material=steel)
+            if low else torus_arc(0.016, 0.0035, u_segs=14, v_segs=6, plane="xz",
+                                  name="ext_pin_ring", material=steel))
+    parts.append(ring.translate(-0.038, -0.034, 0.249))
+
+    def front(name, mat, x, y, z, r, length, end=None):
+        if low and length <= 0.005:
+            parts.append(lathe([(0, 0), (r, 0)], 18, False, False, name="ext_" + name,
+                               material=mat).translate(x, y - length / 2, z))
+            return
+        parts.append(cylinder(r, r if end is None else end, length, radial_segs=18,
+                              cap_bottom=True, cap_top=False, name="ext_" + name,
+                              material=mat).translate(x, y, z))
+
+    front("gauge_bezel", red, 0, -0.035, 0.195, 0.033, 0.032)
+    front("dial", "eye_white", 0, -0.052, 0.195, 0.026, 0.004)
+    front("safe_zone", "gear_yellow_plastic", 0.011, -0.055, 0.209, 0.006, 0.002)
+    pipe("needle", "eye_pupil", [(0, -0.057, 0.195), (0.010, -0.057, 0.208)], 0.002)
+    front("dial_pin", "eye_pupil", 0, -0.057, 0.195, 0.004, 0.003)
+
+    # Open cylindrical patches, with the print slightly raised from the paper.
+    def patch(name, mat, a, b, bottom, top, radius, steps):
+        theta = np.linspace(a, b, steps + 1)
+        normals = np.column_stack((np.sin(theta), -np.cos(theta), np.zeros_like(theta)))
+        pts = np.vstack([radius * normals + (0, 0, h) for h in (bottom, top)])
+        k = steps + 1
+        faces = [[i, i+1, i+k, i+k, i+1, i+k+1] for i in range(steps)]
+        parts.append(MeshPart("ext_" + name, mat, pts, np.tile(normals, (2, 1)), faces))
+
+    steps = 6 if low else 16
+    patch("label", "eye_white", -1.24, 1.24, -0.018, 0.101, 0.087, steps)
+    patch("header", black, -1.04, 1.04, 0.077, 0.096, 0.089, steps)
+    for sign in (-1, 1):
+        patch(f"stripe_{sign}", "gear_yellow_plastic", sign * 1.14 - 0.09,
+              sign * 1.14 + 0.09, -0.018, 0.101, 0.090, 1)
+    for i in range(3):
+        z = 0.012 + i * 0.023
+        patch(f"symbol_{i}", black, -0.88, -0.61, z - 0.006, z + 0.007, 0.090, 1)
+        patch(f"line_{i}", black, -0.42, 0.81 - 0.12 * i, z, z + 0.005, 0.090, 2 if low else steps // 2)
+    for name, mat, size, y in (("diamond", "eye_white", 0.033, -0.085),
+                               ("emblem", red, 0.018, -0.086)):
+        pts = [(0, y, -0.18 - size/2), (size, y, -0.18), (0, y, -0.18 + size/2), (-size, y, -0.18)]
+        parts.append(MeshPart("ext_" + name, mat, pts, [(0, -1, 0)] * 4, [0, 1, 2, 0, 2, 3]))
+
+    pipe("upper_ferrule", steel, [(0.019, 0, 0.202), (0.062, 0, 0.202)], 0.020)
+    pipe("hose", black, [(0.059, 0, 0.202), (0.105, 0, 0.198), (0.139, 0, 0.165),
+                         (0.147, 0, 0.110), (0.144, 0, -0.037), (0.144, -0.012, -0.064),
+                         (0.144, -0.048, -0.076)], 0.014, 3)
+    pipe("hose_clip", black, [(0.078, 0, -0.04), (0.143, 0, -0.04)], 0.018)
+    front("retainer", black, 0.144, 0, -0.04, 0.022, 0.036)
+    front("lower_ferrule", steel, 0.144, -0.060, -0.076, 0.019, 0.032)
+    front("nozzle", black, 0.144, -0.128, -0.076, 0.036, 0.108, 0.017)
+    front("outlet", "eye_pupil", 0.144, -0.183, -0.076, 0.030, 0.002)
+    for part in parts:
+        if part.material == red:
+            part.colors[:] = (1.0, 0.49, 0.46)
+    scene.add("fire_extinguisher", parts, parent="upper_body")
+    scene.set_node_transform("fire_extinguisher", translation=(0, -0.047, 0.178),
+                             rotation=quat_from_euler_xyz(rx=-math.pi / 2), scale=_HIDE_SCALE)
+
+    # Local +Z along the jet. Parenting to the tank keeps the nozzle sealed through recoil.
     foam_specs = (
-        (0.000, 0.000, +0.065, 0.044, 0.042, 0.058, "eye_white"),
+        (0.000, 0.000, +0.058, 0.044, 0.042, 0.058, "eye_white"),
         (+0.032, +0.018, +0.145, 0.064, 0.058, 0.072, "fuse_white"),
         (-0.036, -0.012, +0.165, 0.062, 0.056, 0.070, "eye_white"),
         (+0.014, -0.020, +0.245, 0.088, 0.078, 0.096, "eye_white"),
@@ -316,39 +331,44 @@ def _attach_fire_extinguisher_and_foam(scene: SceneBuilder) -> Tuple[str, str]:
         (+0.056, +0.008, +0.325, 0.084, 0.076, 0.088, "eye_white"),
         (-0.018, -0.015, +0.355, 0.096, 0.082, 0.102, "fuse_white"),
     )
+    if low:
+        foam_specs = [(0, 0, 0.18, 0.10, 0.08, 0.18, "eye_white")]
+    elif get_lod() == "lod0":
+        foam_specs = foam_specs[::2]
     foam_parts: List[MeshPart] = [
-        ellipsoid(rx, ry, rz, u_segs=12, v_segs=8, name=f"ext_foam_{idx}", material=mat).translate(cx, cy, cz)
+        ellipsoid(rx, ry, rz, u_segs=8, v_segs=6, name=f"ext_foam_{idx}", material=mat).translate(cx, cy, cz)
         for idx, (cx, cy, cz, rx, ry, rz, mat) in enumerate(foam_specs)
     ]
-    scene.add("fire_foam", foam_parts)
-    scene.set_node_transform("fire_foam", translation=_HIDE_POS, scale=_HIDE_SCALE)
+    scene.add("fire_foam", foam_parts, parent="fire_extinguisher")
+    scene.set_node_transform("fire_foam", translation=(0.144, -0.184, -0.076),
+                             rotation=quat_from_euler_xyz(rx=math.pi / 2), scale=_HIDE_SCALE)
     return "fire_extinguisher", "fire_foam"
 
 
 def _add_start_fire(scene: SceneBuilder, hand_local: Vec3) -> AnimationClip:
     """Authentic `afsf` 1.76 s (22f): draw glass from belt -> focus golden sunbeam -> roar flame -> re-holster."""
-    # Exact 22f cadence = 1.76 s:
-    # f0..f2 (0.00-0.24s) reach to right-hip belt holster & draw magnifying glass (`fire_belt_mag_glass` hides)
-    # f3     (0.28-0.40s) flourish swing glass up-and-forward (`afsf f3`)
-    # f4..f6 (0.44-0.68s) lean forward holding lens horizontally level straight ahead (`afsf f4-f6`)
-    # f7..f16(0.70-1.26s) golden vertical sunbeam focuses onto ground hotspot with curling smoke (`afsf f7-f16`)
-    # f17    (1.30-1.36s) bright flash ignition at ground spot (`afsf f17`)
-    # f18..f21(1.38-1.76s) roaring campfire flame + smoke cloud, recoil & re-holster glass onto belt!
     # (t, dy, dz, ub_rx, ub_ry, head_rx, head_ry, gaster_rx, r_arm_rx, r_arm_ry, r_arm_rz, r_fore_rx, l_arm_rx, l_arm_rz, squint, belt_s, mag_s, beam_s, spark_s, spark_ry)
     is_game_lod = get_lod() != "showcase"
     rows = [
         (0.00, +0.000, +0.000, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 1.00, 1e-4, 1e-4, 1e-4, 0.00),
-        (0.14, -0.010, +0.006, +0.18, -0.34, +0.10, -0.22, +0.06, +0.52, -0.44, +0.28, -0.42, -0.06, +0.18, 0.08, 1.00, 1e-4, 1e-4, 1e-4, 0.00),  # f1: reach right hand to hip belt
-        (0.22, -0.014, +0.012, +0.20, -0.28, +0.08, -0.16, +0.06, +0.34, -0.32, +0.18, -0.36, -0.08, +0.22, 0.10, 1e-4, 0.94, 1e-4, 1e-4, 0.00),  # f2: unclip glass from belt!
-        (0.34, -0.010, +0.026, +0.16, -0.04, +0.06, -0.02, +0.05, -0.86, -0.14, -0.34, -0.14, -0.16, +0.30, 0.18, 1e-4, 1.06, 1e-4, 1e-4, 0.00),  # f3: flourish swing high & forward!
-        (0.48, -0.018, +0.044, +0.34, +0.10, +0.18, +0.06, +0.12, -0.68, +0.34, +0.12, -0.04, -0.22, +0.36, 0.38, 1e-4, 1.08, 0.55, 1e-4, 0.00),  # f4-f5: lean eagerly forward focusing lens!
-        (0.68, -0.022, +0.050, +0.36, +0.12, +0.20, +0.06, +0.14, -0.72, +0.36, +0.12, -0.04, -0.24, +0.38, 0.50, 1e-4, 1.08, 0.95, 1e-4, 0.00),  # f7: sunbeam strikes target tile!
-        (0.92, -0.024, +0.054, +0.38, +0.10, +0.22, +0.04, +0.15, -0.70, +0.34, +0.14, -0.03, -0.24, +0.40, 0.58, 1e-4, 1.08, 1.12, 1e-4, 0.40),  # f11: focused golden beam + smoke
-        (1.16, -0.026, +0.056, +0.40, +0.12, +0.24, +0.06, +0.16, -0.72, +0.36, +0.12, -0.04, -0.26, +0.42, 0.64, 1e-4, 1.08, 1.24, 1e-4, 1.20),  # f15: glowing hot ember!
-        (1.30, -0.020, +0.048, +0.32, +0.08, +0.18, +0.04, +0.12, -0.64, +0.34, +0.12, -0.06, -0.30, +0.48, 0.40, 1e-4, 1.06, 1.34, 0.38 if is_game_lod else 0.48, 2.20),  # f17: IGNITION FLASH!
-        (1.40, +0.016, -0.016, -0.24, -0.18, -0.16, -0.10, -0.12, -1.20, -0.34, -0.56, -0.36, -0.38, +0.60, 0.00, 1e-4, 0.96, 1e-4, 0.52 if is_game_lod else 1.16, 3.30),  # f18: WHOOSH! whip glass HIGH & BACK!
-        (1.50, +0.008, -0.010, -0.06, -0.36, -0.04, -0.22, -0.02, -0.42, -0.62, -0.32, -0.42, -0.20, +0.34, 0.00, 1e-4, 0.88, 1e-4, 0.24 if is_game_lod else 1.12, 4.30),  # f19: swing glass cleanly to hip
-        (1.58, +0.004, -0.004, +0.06, -0.26, +0.02, -0.14, +0.02, +0.34, -0.36, +0.18, -0.32, -0.10, +0.18, 0.00, 1.00, 1e-4, 1e-4, 1e-4 if is_game_lod else 1.08, 5.15),  # f20: glass clipped back on belt!
+        (0.14, -0.010, +0.006, +0.18, -0.34, +0.10, -0.22, +0.06, +1.10, +0.04, +0.13, -0.14, -0.06, +0.18, 0.08, 1.00, 1e-4, 1e-4, 1e-4, 0.00),  # f1: reach right hand to hip belt
+        (0.22, -0.014, +0.012, +0.20, -0.28, +0.08, -0.16, +0.06, +1.24, +0.00, +0.10, -0.14, -0.08, +0.22, 0.10, 1e-4, 0.47, 1e-4, 1e-4, 0.00),  # f2: unclip glass from belt!
+        (0.34, -0.010, +0.026, +0.16, -0.04, +0.06, -0.02, +0.05, -0.86, -0.14, -0.34, -0.14, -0.16, +0.30, 0.18, 1e-4, 0.90, 1e-4, 1e-4, 0.00),  # f3: flourish swing high & forward!
+        # Lock the shoulder and wrist through focus. Track the spot with the eyes and chin.
+        *[(t, -0.024, 0.054, 0.36, 0.14, pitch, -0.10, 0.13,
+           -0.75, 0.46, -0.15, -0.25, 0.38, 0.18, squint, 1e-4, 1.0, beam, spark, spin)
+          for t, pitch, squint, beam, spark, spin in (
+              (0.42, 0.19, 0.30, 1e-4, 1e-4, 0.0),
+              (0.48, 0.22, 0.42, 1.0, 1e-4, 0.0),
+              (0.68, 0.24, 0.50, 1.0, 1e-4, 0.0),
+              (0.92, 0.25, 0.58, 1.0, 1e-4, 0.4),
+              (1.16, 0.26, 0.64, 1.0, 1e-4, 1.2),
+              (1.28, 0.24, 0.61, 1.0, 0.22, 2.2),
+              (1.365, 0.18, 0.40, 1e-4, 0.38, 2.8),
+          )],
+        (1.38, +0.016, -0.016, -0.24, -0.18, -0.16, -0.10, -0.12, -1.20, -0.34, -0.56, -0.36, -0.38, +0.60, 0.00, 1e-4, 0.96, 1e-4, 0.52 if is_game_lod else 1.16, 3.30),  # f18: WHOOSH! whip glass HIGH & BACK!
+        (1.50, +0.008, -0.010, -0.06, -0.36, -0.04, -0.22, -0.02, -0.42, -0.62, -0.32, -0.42, -0.20, +0.34, 0.00, 1e-4, 0.58, 1e-4, 0.24 if is_game_lod else 1.12, 4.30),  # f19: swing glass cleanly to hip
+        (1.58, +0.004, -0.004, +0.06, -0.26, +0.02, -0.14, +0.02, +1.24, +0.00, +0.10, -0.14, -0.10, +0.18, 0.00, 1.00, 1e-4, 1e-4, 1e-4 if is_game_lod else 1.08, 5.15),  # f20: glass clipped back on belt!
         (1.70, +0.002, -0.002, -0.02, -0.04, -0.02, -0.02, +0.00, +0.06, -0.06, +0.04, -0.06, -0.04, +0.06, 0.00, 1.00, 1e-4, 1e-4, 1e-4 if is_game_lod else 0.82, 5.95),  # f21: admire burning fire
         (1.76, +0.000, +0.000, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 1.00, 1e-4, 1e-4, 1e-4, 6.2832),
     ]
@@ -362,7 +382,7 @@ def _add_start_fire(scene: SceneBuilder, hand_local: Vec3) -> AnimationClip:
     r_al0 = _rest_r(scene, "arm_left")
     r_fl0 = _rest_r(scene, "forearm_left")
 
-    # Target ground ignition spot mathematically aligned dead-center beneath the oversized `fire_mag_lens` during f7-f17!
+    # Ground anchor shared with the preview cone and the ignition burst.
     spot_pos: Vec3 = (0.012, 0.002, 0.648)
 
     channels: List[AnimationChannel] = [
@@ -374,18 +394,56 @@ def _add_start_fire(scene: SceneBuilder, hand_local: Vec3) -> AnimationClip:
         AnimationChannel("forearm_right", "rotation", list(times), _align_quats([quat_mul(r_fr0, quat_from_euler_xyz(rx=r[11])) for r in rows])),
         AnimationChannel("arm_left", "rotation", list(times), _align_quats([quat_mul(r_al0, quat_from_euler_xyz(rx=r[12], rz=r[13])) for r in rows])),
         AnimationChannel("forearm_left", "rotation", list(times), _align_quats([quat_mul(r_fl0, quat_from_euler_xyz(rx=-0.18 * (r[13] > 0.2))) for r in rows])),
-        AnimationChannel("fire_mag_glass", "translation", list(times), [hand_local for _ in rows]),
-        AnimationChannel("fire_mag_glass", "scale", list(times), [(r[16], r[16], r[16]) for r in rows]),
-        AnimationChannel("fire_sunbeam", "translation", list(times), [spot_pos if r[17] > 1e-3 else _HIDE_POS for r in rows]),
-        AnimationChannel("fire_sunbeam", "rotation", list(times), _align_quats([quat_from_euler_xyz(ry=r[19] * 1.5) for r in rows])),
-        AnimationChannel("fire_sunbeam", "scale", list(times), [(r[17], 1.0 if r[17] > 1e-3 else 1e-4, r[17]) for r in rows]),
-        AnimationChannel("fire_spark", "translation", list(times), [spot_pos if r[18] > 1e-3 else _HIDE_POS for r in rows]),
+        AnimationChannel("fire_mag_glass", "scale", list(times), [(r[16],) * 3 for r in rows], interpolation="STEP"),
+        AnimationChannel("fire_sunbeam", "translation", list(times), [spot_pos for _ in rows]),
+        AnimationChannel("fire_sunbeam", "scale", list(times), [(r[17],) * 3 for r in rows]),
+        AnimationChannel("fire_spark", "translation", list(times), [spot_pos for _ in rows]),
         AnimationChannel("fire_spark", "rotation", list(times), _align_quats([quat_from_euler_xyz(ry=r[19]) for r in rows])),
         AnimationChannel("fire_spark", "scale", list(times), [(r[18], r[18], r[18]) for r in rows]),
     ]
+    # Solve the wrist in model space at peak focus. The handle runs horizontally
+    # from the palm to the spot, with the lens rolled 39 degrees about that line.
+    peak = times.index(0.92)
+    pose = {(ch.target_node, ch.path): ch.values[peak] for ch in channels}
+    wrist = np.eye(4)
+    for node in ("upper_body", "arms", "arm_right", "forearm_right"):
+        wrist = wrist @ NodeTransform(pose.get((node, "translation"), _rest_t(scene, node)),
+                                      pose.get((node, "rotation"), _rest_r(scene, node))).to_matrix()
+    palm = (wrist @ (*hand_local, 1.0))[:3]
+    dx, dz = spot_pos[0] - palm[0], spot_pos[2] - palm[2]
+    frame = quat_mul(quat_from_euler_xyz(ry=math.atan2(dx, dz)),
+                     quat_from_euler_xyz(rx=90, rz=39, degrees=True))
+    lens_frame = NodeTransform(rotation=frame).to_matrix()
+    offset = math.hypot(dx, dz) - 0.284 * 1.18
+    scene.nodes["fire_mag_glass"] = [p.translate(0, offset, 0) for p in scene.nodes["fire_mag_glass"]]
+
+    # Pivot around the palm. Lift the glass upright along the belt loop, sweep
+    # outside the cheek and roll into focus. Reverse that path after the flash.
+    holster = quat_mul(quat_from_euler_xyz(rx=-32, rz=-6, degrees=True),
+                       quat_from_euler_xyz(ry=84, degrees=True))
+    swing = quat_from_euler_xyz(rx=56, ry=-40, rz=30, degrees=True)
+    recoil = quat_from_euler_xyz(rx=46, ry=-54, rz=38, degrees=True)
+    wrist_keys = []
+    for row in rows:
+        t = row[0]
+        if t in (0.0, 1.76):
+            wrist_keys.append(_rest_r(scene, "fire_mag_glass"))
+            continue
+        orientation = holster
+        if 0.42 <= t <= 1.365:
+            orientation = quat_mul(_quat_conj(pose["upper_body", "rotation"]), frame)
+        elif t == 0.34:
+            orientation = swing
+        elif 1.38 <= t <= 1.50:
+            orientation = recoil
+        upper = quat_mul(r_ar0, quat_from_euler_xyz(*row[8:11]))
+        fore = quat_mul(r_fr0, quat_from_euler_xyz(rx=row[11]))
+        wrist_keys.append(quat_mul(_quat_conj(quat_mul(upper, fore)), orientation))
+    channels.append(AnimationChannel("fire_mag_glass", "rotation", list(times), _align_quats(wrist_keys)))
+    _attach_fire_sunbeam(scene, float(palm[1] - spot_pos[1]), lens_frame)
     if "fire_belt_mag_glass" in scene.nodes:
         channels.append(
-            AnimationChannel("fire_belt_mag_glass", "scale", list(times), [(r[15], r[15], r[15]) for r in rows])
+            AnimationChannel("fire_belt_mag_glass", "scale", list(times), [(r[15],) * 3 for r in rows], interpolation="STEP")
         )
     channels.extend(_eyelid_channels(scene, times, [r[14] for r in rows]))
     clip = scene.add_animation("StartFire", channels, replace=True)
@@ -421,37 +479,26 @@ def _add_extinguish(scene: SceneBuilder) -> AnimationClip:
         AnimationChannel("upper_body", "rotation", list(times), _align_quats([quat_mul(r_ub0, quat_from_euler_xyz(rx=r[3])) for r in rows])),
         AnimationChannel("head_group", "rotation", list(times), _align_quats([quat_mul(r_hd0, quat_from_euler_xyz(rx=r[4])) for r in rows])),
         AnimationChannel("gaster_group", "rotation", list(times), _align_quats([quat_mul(r_gs0, quat_from_euler_xyz(rx=r[5])) for r in rows])),
-        # Handheld extinguisher sits tucked cleanly in front of Fire's gripped hands during f2..f8!
-        AnimationChannel("fire_extinguisher", "translation", list(times), [(0.0, 0.02, 0.295) if r[11] > 1e-3 else (0.0, 0.05, 0.0) for r in rows]),
-        AnimationChannel("fire_extinguisher", "rotation", list(times), _align_quats([quat_from_euler_xyz(rx=+0.22, ry=r[14]) for r in rows])),
+        # Counter the backward lean at the wrists to keep the jet pointed ahead.
+        AnimationChannel("fire_extinguisher", "rotation", list(times), _align_quats([
+            quat_from_euler_xyz(rx=-math.pi / 2 - r[3] + (0.12 if r[12] > 0.1 else 0), ry=r[14] * 0.35)
+            for r in rows])),
         AnimationChannel("fire_extinguisher", "scale", list(times), [(r[11], r[11], r[11]) for r in rows]),
-        # Frothy white foam blast shooting forward & downward toward the fire wall (`min_y >= 0.04`!).
-        AnimationChannel("fire_foam", "translation", list(times), [(0.0, 0.30, 0.52) if r[12] > 1e-3 else _HIDE_POS for r in rows]),
-        AnimationChannel("fire_foam", "rotation", list(times), _align_quats([quat_from_euler_xyz(rx=+0.34, ry=r[14]) for r in rows])),
         AnimationChannel("fire_foam", "scale", list(times), [(r[12], r[12], r[13]) for r in rows]),
     ]
-    for side_tag, s in (("left", +1.0), ("right", -1.0)):
-        arm_n, fore_n = f"arm_{side_tag}", f"forearm_{side_tag}"
-        if arm_n in scene.nodes:
-            r0_a = _rest_r(scene, arm_n)
-            channels.append(
-                AnimationChannel(
-                    arm_n,
-                    "rotation",
-                    list(times),
-                    _align_quats([quat_mul(r0_a, quat_from_euler_xyz(rx=r[6], ry=s * r[7], rz=s * r[8])) for r in rows]),
-                )
-            )
-        if fore_n in scene.nodes:
-            r0_f = _rest_r(scene, fore_n)
-            channels.append(
-                AnimationChannel(
-                    fore_n,
-                    "rotation",
-                    list(times),
-                    _align_quats([quat_mul(r0_f, quat_from_euler_xyz(rx=r[9])) for r in rows]),
-                )
-            )
+    # Grip the carry handle high on the right and steady the hose low on the left.
+    for side, sign in (("left", 1.0), ("right", -1.0)):
+        arm, fore = "arm_" + side, "forearm_" + side
+        upper_keys, lower_keys = [], []
+        for row in rows:
+            bracing = side == "left" and row[11] >= 1.0
+            upper = quat_from_euler_xyz(rx=0.32 if bracing else row[6],
+                                        ry=sign * row[7], rz=sign * row[8] * 0.70)
+            lower = quat_from_euler_xyz(rx=-0.10 if bracing else row[9])
+            upper_keys.append(quat_mul(_rest_r(scene, arm), upper))
+            lower_keys.append(quat_mul(_rest_r(scene, fore), lower))
+        channels.append(AnimationChannel(arm, "rotation", list(times), _align_quats(upper_keys)))
+        channels.append(AnimationChannel(fore, "rotation", list(times), _align_quats(lower_keys)))
     channels.extend(_eyelid_channels(scene, times, [r[10] for r in rows]))
     clip = scene.add_animation("Extinguish", channels, replace=True)
     sync_leg_flex_to_clip(scene, "Extinguish", swivel=0.0)
@@ -465,7 +512,6 @@ def add_fire_abilities(
 ) -> List[AnimationClip]:
     """Attach hidden Fire Ant ability props & both authentic 1998 clips (`StartFire`, `Extinguish`)."""
     _, hand_local = _attach_fire_mag_glass(scene, anchors, mag_builder)
-    _attach_fire_sunbeam(scene)
     _attach_fire_spark(scene)
     _attach_fire_extinguisher_and_foam(scene)
     clips = [
