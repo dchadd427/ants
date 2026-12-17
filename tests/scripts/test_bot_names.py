@@ -3,7 +3,7 @@
 
 The list is ONE file; tools/gen_bot_names.py makes the C++ table (src/ants_ai/bot_names_data.inc) and the JavaScript table (the generated block of web/front/bot_names.js) from it.
   - TheGenerator: the committed outputs are what the generator makes (`--check`), the generator refuses a list that breaks a rule, and `--check` fails on an output that was edited by hand.
-  - TheList: all printable ASCII letters, 3 to 8 of them, unique in any case, 240 to 260 names (the words that a name must not be or hold are held by a test of their own).
+  - TheList: all printable ASCII letters, 3 to 8 of them, unique in any case, 400 to 430 names (the words that a name must not be or hold are held by a test of their own).
   - TheScript: web/front/bot_names.js is a plain ES5 script that node and a page can load.
   - TheJavaScript: tests/scripts/web_bot_names_check.js runs it against the tables that the C++ test (tests/test_ai/test_ai_names.cpp) is held to as well (golden vectors, the digests of
     10,000 keys, the cases of the label, the parser and the reserved-name rule); a third, independent implementation of the picker in this file must agree with it on 3,000 keys; and
@@ -130,7 +130,7 @@ class TheGenerator(unittest.TestCase):
 class TheList(unittest.TestCase):
     def test_shape_size_and_uniqueness(self):
         names = names_of_list()
-        self.assertTrue(240 <= len(names) <= 260, len(names))
+        self.assertTrue(400 <= len(names) <= 430, len(names))
         for n in names:
             self.assertRegex(n, r"^[A-Z][a-z]{2,7}$", n)                         # printable ASCII letters only, 3 to 8 of them
             self.assertTrue(n.isascii() and n.isprintable())
