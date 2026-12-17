@@ -21,6 +21,12 @@ The generator in [`tools/ant_models/`](../tools/ant_models/) builds all six play
 
 All 88 animation clips match the original 1998 sprite durations from pixel-free animation metadata (`assets/metadata/anim_meta.bin`, exported by `tools/export_anim_meta.py` from `docs/chd_table4_animations.json`). Hidden effect props (stun stars, splashes, whip segments, fire sparks, foam) stay scaled to zero at rest so rest bounds remain grounded at `Y = 0`. Each class is built at two detail levels (`lod0` near-showcase and `lod1` <= 950 triangles) with `team_slot` material tags (`0`/`1`/`2`) for per-team recoloring.
 
+### Fire Ant abilities (#258)
+
+In `StartFire` (1.76 s), the ant leans forward and squints over a 39-degree lens, recoils at ignition and returns the glass to its belt. At 0.92 s the lens center is `(0.012, 0.414093, 0.648)` in model space. Keep this anchor in sync with `emit_fire_preignition` and `test_fire_ant_vfx.py`. Standalone GLBs show a translucent cone down to Y = 0.002. The game skips the preview cone and flame meshes so only the visible target receives the incoming shaft, three tapered beams, lens glint, sparks and starter flame. These instances share the lightning renderer without counting as storm strikes.
+
+In `Extinguish` (1.20 s), the right hand holds the carry handle and the left steadies the hose. The red tank has a silver valve, split levers, pull ring, dial, generic instruction band and retaining strap. Foam follows the flared nozzle through recoil at every detail level.
+
 ## Game packs (`ANTS3DPK` v1)
 
 `tools/ant_models/build_game_pack.py` compiles the procedural 3D assets into four deterministic flat binary archives, `.pack.gz` companions (`mtime=0`), and `manifest_3d.json` under `assets/models_3d/` (gitignored):
