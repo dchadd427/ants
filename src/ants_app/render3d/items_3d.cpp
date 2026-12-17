@@ -39,6 +39,65 @@ uint64_t pack_cell_key(int32_t c, int32_t r) noexcept {
 
 }  // namespace
 
+void fit_obstacle(const ants::sim::WorldState& world, const SceneStructure& object,
+                  const std::array<float, 3>& lower, const std::array<float, 3>& size,
+                  float& x, float& z, float& scale) noexcept {
+    constexpr int radius = 4;
+    constexpr int span = 2 * radius + 1;
+    constexpr float inset = 0.04f;
+    const int ax = object.anchor_col;
+    const int az = object.anchor_row;
+    if (world.cells.size() != static_cast<size_t>(world.width) * world.height ||
+        size[0] <= 0.0f || size[2] <= 0.0f) return;
+
+    // For each bottom row, each column can be the shortest column in
+    // a rectangle. Extend it sideways while all columns are tall enough.
+    std::array<int, span> heights{};
+    float best = 0.0f;
+    float best_distance = 0.0f;
+    float best_x = x;
+    float best_z = z;
+    const float mid_x = lower[0] + size[0] * 0.5f;
+    const float mid_z = lower[2] + size[2] * 0.5f;
+    for (int row = std::max(0, az - radius); row <= az + radius && row < static_cast<int>(world.height); ++row) {
+        for (size_t i = 0; i < heights.size(); ++i) {
+            const int col = ax - radius + static_cast<int>(i);
+            if (col < 0 || col >= static_cast<int>(world.width)) continue;
+            const auto& cell = world.cells[static_cast<size_t>(row) * world.width + static_cast<size_t>(col)];
+            const bool owned = (cell.anchor_x == ax && cell.anchor_y == az) || (col == ax && row == az);
+            heights[i] = owned && cell.static_solid && cell.interactive_id == object.tile_id ? heights[i] + 1 : 0;
+        }
+        for (size_t i = 0; i < heights.size(); ++i) {
+            const int h = heights[i];
+            if (h == 0) continue;
+            size_t left = i;
+            size_t right = i + 1u;
+            while (left > 0u && heights[left - 1u] >= h) --left;
+            while (right < heights.size() && heights[right] >= h) ++right;
+            const float w = static_cast<float>(right - left);
+            const float depth = static_cast<float>(h);
+            const float fit = std::min({scale, (w - 2.0f * inset) / size[0], (depth - 2.0f * inset) / size[2]});
+            const float cx = static_cast<float>(ax - radius + static_cast<int>(left)) + w * 0.5f;
+            const float cz = static_cast<float>(row + 1) - depth * 0.5f;
+            const float dx = cx - (x + mid_x * scale);
+            const float dz = cz - (z + mid_z * scale);
+            const float distance = dx * dx + dz * dz;
+            if (fit > best || (fit == best && distance < best_distance)) {
+                best = fit;
+                best_distance = distance;
+                best_x = cx - mid_x * fit;
+                best_z = cz - mid_z * fit;
+            }
+        }
+    }
+    // Passable decorations and snapshots without ownership retain pack placement.
+    if (best > 0.0f) {
+        x = best_x;
+        z = best_z;
+        scale = best;
+    }
+}
+
 ItemsRenderer3D::~ItemsRenderer3D() {
     shutdown();
 }
@@ -304,14 +363,18 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                          float max_clip_sec = -1.0f,
                          float fire_grow = 1.0f,
                          uint8_t team_id = 0u,
-                         bool emit_sparks = true) {
+                         bool emit_sparks = true,
+                         const SceneStructure* obstacle = nullptr) {
         const GlModelAsset* asset = ensure_loaded(item_idx, bundle, tex_lib, shared_instance_vbo);
         if (asset == nullptr) return;
         const size_t uidx = static_cast<size_t>(item_idx);
         const ItemMetric& m = bundle.item_metrics()[uidx];
-        const float wx = anchor_x + m.ox;
-        const float wz = anchor_z + m.oz;
-        const float sc = m.scale * scale_mul;
+        float wx = anchor_x + m.ox;
+        float wz = anchor_z + m.oz;
+        float sc = m.scale * scale_mul;
+        if (obstacle != nullptr && !m.is_plant && !skip_shadow_[uidx]) {
+            fit_obstacle(world, *obstacle, asset->bbox_min(), asset->size(), wx, wz, sc);
+        }
         const float wy = -asset->bbox_min()[1] * sc + y_lift;
 
         float pose_row = 0.0f;
@@ -465,7 +528,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                         dz_adj = -0.44f;
                         sc_adj = 0.94f;
                     }
-                    emit_item(item_idx, ac, ar + dz_adj, 0.0f, 0.0f, sc_adj, "idle", time_sec + phase, false);
+                    emit_item(item_idx, ac, ar + dz_adj, 0.0f, 0.0f, sc_adj, "idle", time_sec + phase, false,
+                              true, -1.0f, 1.0f, 0u, true, &s);
                 }
                 break;
             }

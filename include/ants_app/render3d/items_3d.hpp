@@ -24,6 +24,14 @@
 
 namespace ants::app::render3d {
 
+// Sprite projection includes height. Fit the actual ground-plane bounds to a
+// solid rectangle owned by this object, even when the anchor itself is open.
+// A local scan covers all official props (at most four cells from the anchor)
+// without a map-sized cache that can go stale as food stages change.
+void fit_obstacle(const ants::sim::WorldState& world, const SceneStructure& object,
+                  const std::array<float, 3>& lower, const std::array<float, 3>& size,
+                  float& x, float& z, float& scale) noexcept;
+
 class ItemsRenderer3D {
 public:
     struct DrawGroup {
