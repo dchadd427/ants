@@ -42,7 +42,7 @@ PAGES = [("/play", "play.html"), ("/changelog", "changelog.html"), ("/legal", "l
 # every path that the file hands to the game server, the chat hub or the admin page, and one under each prefix: none of them may be a page
 OTHER_PATHS = ["/ws", "/ws/s1", "/healthz", "/busy", "/stats", "/stats/local", "/replays", "/replays/x.antsrep", "/live", "/live/R-20260101-000000Z", "/lobbies", "/history", "/history/deaths", "/history/x", "/maps", "/maps/all", "/maps/files/A.LVL",
                "/maps/previews/a.webp", "/maps/previews_3d/TREASURE.LVL", "/submissions", "/submissions/abc", "/test-maps", "/admin", "/admin/", "/admin/api/me", "/admin/api/", "/hub/ws", "/hub/login", "/hub/callback", "/hub/me", "/hub/logout", "/hub/forget",
-               "/mapmaker_atlas_3d/atlas.json", "/favicon.ico", "/favicon.png", "/front/classic.css", "/web/front/lobby_net.js", "/src/themes.js", "/assets/ui_3d/app_icon_3d.png",
+               "/mapmaker_atlas_3d/atlas.json", "/favicon.ico", "/favicon.png", "/favicon-48.png", "/favicon-96.png", "/apple-touch-icon.png", "/front/classic.css", "/web/front/lobby_net.js", "/src/themes.js", "/assets/ui_3d/app_icon_3d.png",
                "/index.wasm", "/index.data", "/index.js", "/lvl_core.wasm"]
 
 

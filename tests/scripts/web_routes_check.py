@@ -161,7 +161,7 @@ def main():
         check(status == 200 and headers.get("content-type") == kind and marker in body and not GAME.search(body) and not LOBBY.search(body) and not NOT_FOUND.search(body), "%s is the file (%s, %s)" % (path, status, headers.get("content-type")))
         check(headers.get("cache-control") == "no-cache, must-revalidate" and names.count("cache-control") == 1 and headers.get("x-content-type-options") == "nosniff", "%s: Cache-Control is exactly one line, no-cache, must-revalidate, and nosniff is sent (%s)" % (path, headers.get("cache-control")))
         check("x-robots-tag" not in names, "%s is a file for crawlers and asks nothing of them: no X-Robots-Tag" % path)
-    for path in ("/favicon.png?v=0", "/favicon.png", "/favicon.ico?v=0"):
+    for path in ("/favicon.png?v=0", "/favicon.png", "/favicon-48.png?v=0", "/favicon-96.png?v=0", "/apple-touch-icon.png?v=0", "/favicon.ico?v=0"):
         status, headers, names, body = get(path)
         check(status == 200 and not GAME.search(body) and not LOBBY.search(body) and (body[1:4] == "PNG" if ".png" in path else True), "%s is the browser-tab icon, with or without ?v= (%s, %s)" % (path, status, headers.get("content-type")))
     for path in ("/changelog", "/legal"):

@@ -42,8 +42,8 @@ TOUCH_KEYS_BUDGET, TOUCH_KEYS_GZIP_BUDGET = 41_500, 13_000   # the hotkey button
 SCRIPT_BUDGET, SCRIPT_GZIP_BUDGET = 17_000, 5_600
 # the installable web app (web/app/, web/manifest.webmanifest): the four Cycles 3D icons together (measured 372,491 bytes) and the manifest
 APP_ICONS_BUDGET = 420_000
-# the browser-tab 3D icon (web/favicon.png + multi-size web/favicon.ico, measured 101,047 bytes)
-FAVICON_BUDGET = 120_000
+# the browser-tab & touch 3D icons (web/favicon.png + favicon-48.png + favicon-96.png + apple-touch-icon.png + multi-size web/favicon.ico, measured 146,645 bytes)
+FAVICON_BUDGET = 165_000
 # the update notice (web/update_notice.js and web/update_notice.css together: the strip and the "What's new" window that every page with the version stamped loads)
 UPDATE_NOTICE_BUDGET, UPDATE_NOTICE_GZIP_BUDGET = 26_500, 8_900
 
