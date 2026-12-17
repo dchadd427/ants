@@ -1,7 +1,7 @@
 """Authentic 1998 shared locomotion & action glTF clips across all 6 ant classes.
 
 Pure-stdlib safe on import (mirrors `hit_clips.py` / `thief_attack.py`) and hooked at the end
-of the 6 hit builders so zero `ant_*.py` geometry modules need edits:
+of the six hit builders:
 - `"Walk"`    (`*wg`, 12 frames, `0.60 s` on all 6 classes): alternating opposite-pair leg
   strides, hip bounce, counter-swinging arms (both standard & Combat rig), head stabilization,
   and seamless loop closure with stance soles planted on `Y = 0.0`.
@@ -9,11 +9,8 @@ of the 6 hit builders so zero `ant_*.py` geometry modules need edits:
   & mandible scoop-chomp, grounded soles, and upright recovery.
 - `"CantGo"`  (`*cg`, exact CHD durations `0.36..1.38 s`): class-specific 1998 head-shake,
   shrug, side-lean, and exasperated gestures with grounded soles.
-- `"Enter"`   (`*en`, exact CHD durations `0.50..1.24 s`): head-first dive into the anthill
-  burrow (skyward gaster + kicking hind legs shrinking flush to `Y = 0.0`, then reversing cleanly
-  back upright matching `agen301..afen301`).
-- `"Hatch"`   (`*hatch`, exact CHD durations `0.30..0.64 s`): energetic emergence popping out
-  of the ground burrow with squash-and-stretch and flailing arms into upright rest pose.
+- `"Enter"`   (0.50..1.24 s): full-size headfirst dive, deposit and reverse ascent.
+- `"Hatch"`   (0.30..0.64 s): full-size backwards climb, abdomen first, then upright landing.
 """
 from __future__ import annotations
 
@@ -150,12 +147,8 @@ def _visible_node_verts(scene: SceneBuilder) -> Dict[str, "np.ndarray"]:
     return out
 
 
-def _eval_pose_yz(
-    scene: SceneBuilder,
-    overrides: Dict[str, Dict[str, Tuple[float, ...]]],
-    node_verts: Dict[str, "np.ndarray"],
-) -> Tuple["np.ndarray", "np.ndarray"]:
-    """Return stacked world-space `(Y, Z)` arrays across all visible vertices for a single pose."""
+def _pose_matrices(scene: SceneBuilder, overrides, nodes) -> Dict[str, "np.ndarray"]:
+    """Resolve animated local transforms through the rig, including unkeyed parents."""
     world: Dict[str, "np.ndarray"] = {}
 
     def _get(n: str) -> "np.ndarray":
@@ -174,10 +167,22 @@ def _eval_pose_yz(
         world[n] = m
         return m
 
+    for node in nodes:
+        _get(node)
+    return world
+
+
+def _eval_pose_yz(
+    scene: SceneBuilder,
+    overrides: Dict[str, Dict[str, Tuple[float, ...]]],
+    node_verts: Dict[str, "np.ndarray"],
+) -> Tuple["np.ndarray", "np.ndarray"]:
+    """Return stacked world-space `(Y, Z)` arrays across all visible vertices for a single pose."""
+    world = _pose_matrices(scene, overrides, node_verts)
     ys_list: List["np.ndarray"] = []
     zs_list: List["np.ndarray"] = []
     for n, verts in node_verts.items():
-        m = _get(n)
+        m = world[n]
         ys_list.append(verts @ m[1, :3] + m[1, 3])
         zs_list.append(verts @ m[2, :3] + m[2, 3])
     if not ys_list:
@@ -648,8 +653,30 @@ def _add_cantgo_clip(scene: SceneBuilder, ant_class: str) -> AnimationClip:
 
 
 # ---------------------------------------------------------------------------
-# 4 & 5. Enter (`*en`) and Hatch (`*hatch`) — floor-clamped burrow dive & pop
+# 4 & 5. Enter (`*en`) and Hatch (`*hatch`) — headfirst dive and backwards climb
 # ---------------------------------------------------------------------------
+
+# Rigid equipment poses in each node's local frame: Euler angles, pivot,
+# offset. The raincoat and bomb pack are wider than the throat, so turn
+# their long axes along the shaft. Keep arm-mounted props on their arms.
+_BURROW_TUCKS = {
+    "combat": {
+        "gear_bandolier": ((-0.307, -0.118, -0.011), (0, 0.577, -0.002), (0.001, 0, 0)),
+        "weather_rain_body": ((0, -0.08, 1.411), (0, 0.483, -0.015), (-0.078, 0.001, 0.003)),
+        "gear_bow": ((0.728, 0.656, 0.103), (-0.404, 0.497, 0.076), (0.001, -0.005, -0.039)),
+    },
+    "thief": {
+        "bandana_tails": ((-0.044, 0.062, 0.251), (0, 0, 0), (-0.003, 0, 0.001)),
+        "bandana_tail_lower": ((-0.331, 0.965, 0.777), (0, 0, 0), (-0.011, -0.006, 0.026)),
+    },
+    "bomber": {
+        "dynamite_pack": ((0.123, 0.023, 1.342), (0, 0.504, -0.12), (0.028, -0.008, 0.064)),
+        "pack_bomb_center": ((0.178, 0, 0), (0, 0, 0), (0, 0, 0)),
+    },
+    "swimmer": {"shovel": ((1.132, 0.708, 0), (0, 0, 0), (0, 0.001, -0.031))},
+    "fire": {"fire_helmet": ((-0.367, 0.148, 0.016), (0, 0.816, -0.018), (0.001, -0.006, 0.015))},
+}
+
 
 def _build_burrow_clip(
     scene: SceneBuilder,
@@ -661,18 +688,14 @@ def _build_burrow_clip(
     *,
     close_loop: bool,
 ) -> AnimationClip:
-    """Full-size (`scale = 1.0`) face-down burrow dive (`"Enter"`) & hole emerge (`"Hatch"`) builder.
-
-    The ant never shrinks: it pitches face-down and plunges straight down through `Y = 0.0` into
-    the burrow hole (`sink_frac` 0.0 = grounded -> 1.04 = fully submerged below `Y = 0.0`), while
-    keeping every leg hip locked 0.000 mm onto `upper_body` and kicking skyward beside the gaster.
-
-    Row columns: `(u, sink_frac, ub_rx, hd_rx, gs_rx, arm_rx, arm_rz, leg_kick, air_w)`
-    """
+    """Rows give time, sink fraction, body/head/gaster pitch, arm pitch/roll, kick and tuck."""
     dur = _DURATIONS[clip_name][ant_class]
-    n_sub = 36
-    us = [i / n_sub for i in range(n_sub + 1)]
-    times = [round(dur * u, 5) for u in us]
+    # Key each 30 Hz runtime sample so independent glTF translation and
+    # rotation interpolation cannot separate the hips between authored poses.
+    intervals = math.ceil(float(np.float32(dur)) * 30)
+    n_sub = intervals * math.ceil(36 / intervals)
+    us = sorted({i / n_sub for i in range(n_sub + 1)} | {round(row[0], 6) for row in key_rows})
+    times = [dur * u for u in us]
     samples = [_interp_rows(key_rows, u) for u in us]
 
     bx, by, bz = _rest_t(scene, "upper_body")
@@ -692,12 +715,28 @@ def _build_burrow_clip(
     ant_rs: Dict[str, List[Quat]] = {n: [] for n in ant_nodes}
     leg_ts: Dict[str, List[Vec3]] = {info[0]: [] for info in legs}
     leg_rs: Dict[str, List[Quat]] = {info[0]: [] for info in legs}
-    leg_ss: Dict[str, List[Vec3]] = {info[0]: [] for info in legs}
+    # Combat's poncho is attached after the hit builder. Author its track
+    # against identity rest TRS even though its mesh is not attached yet.
+    tucks = _BURROW_TUCKS.get(ant_class, {})
+    extra = {}
+
+    # Some simplified soles end just above ground. Find the smallest inward
+    # rotation around each hip that brings an outward sole vertex to Y = 0.
+    stance = {}
+    for node, lt0, lr0, ls0, hip_loc, _, _, foot_low, _, side, _ in legs:
+        hip_y = lt0[1] + _quat_rotate(lr0, hip_loc * ls0)[1]
+        foot = _quat_rotate(lr0, (foot_low - hip_loc) * ls0)
+        radius = np.hypot(foot[:, 0], foot[:, 1])
+        reach = (side * foot[:, 0] > 0) & (radius >= hip_y)
+        angles = np.arctan2(side * foot[reach, 0], -foot[reach, 1]) - np.arccos(hip_y / radius[reach])
+        stance[node] = -side * float(angles.min()) if angles.size else 0.0
 
     for row in samples:
-        _, sink_frac, ub_rx, hd_rx, gs_rx, a_rx, a_rz, kick, air_w = row
+        u, sink_frac, ub_rx, hd_rx, gs_rx, a_rx, a_rz, kick, air_w = row
         t_ub = np.array([bx, by, bz], dtype=np.float64)
+        scramble = air_w * math.sin(math.tau * (5.0 if close_loop else 4.0) * u)
         q_ub = quat_mul(r_ub0, quat_from_euler_xyz(rx=ub_rx))
+        q_ub = quat_mul(quat_from_euler_xyz(ry=0.065 * scramble), q_ub)
         q_delta_ub = quat_mul(q_ub, _quat_conj(r_ub0))
         q_hd = quat_mul(r_hd0, quat_from_euler_xyz(rx=hd_rx))
 
@@ -712,7 +751,13 @@ def _build_burrow_clip(
         for a_n, f_n, side in arms:
             k = _arm_scale(ant_class, side)
             qa = quat_mul(r_arms[a_n], quat_from_euler_xyz(rx=a_rx * k, rz=side * a_rz * k))
-            ov[a_n] = {"rotation": qa}
+            ov[a_n] = {}
+            if ant_class == "combat":
+                qa = quat_mul(r_arms[a_n], quat_from_euler_xyz(rx=0.25 * air_w, rz=-side * 0.57 * air_w))
+                x, y, z = _rest_t(scene, a_n)
+                ov[a_n]["translation"] = (x - side * 0.10 * air_w, y, z)
+                extra.setdefault((a_n, "translation"), []).append(ov[a_n]["translation"])
+            ov[a_n]["rotation"] = qa
             arm_rs[a_n].append(qa)
             if f_n:
                 qf = quat_mul(r_arms[f_n], quat_from_euler_xyz(rx=-0.18 * abs(a_rx) * k))
@@ -724,68 +769,67 @@ def _build_burrow_clip(
             ov[an] = {"rotation": q_an}
             ant_rs[an].append(q_an)
 
+        for name, (angles, pivot, offset) in tucks.items():
+            turn = quat_from_euler_xyz(*(air_w * a for a in angles))
+            shift = np.asarray(pivot) - _quat_rotate(turn, np.asarray(pivot)) + air_w * np.asarray(offset)
+            ov[name] = {
+                "rotation": quat_mul(_rest_r(scene, name), turn),
+                "translation": tuple(float(c) for c in (_rest_t(scene, name) + shift)),
+            }
+            for path, value in ov[name].items():
+                extra.setdefault((name, path), []).append(value)
+
         # Lock every leg's hip onto full-size pitched `upper_body` (`0.000 mm` separation!).
         # Grounded at rest (`air_w == 0`), kicking skyward beside the vertical gaster during burrow dive!
-        frame_legs: Dict[str, Tuple[np.ndarray, Quat, np.ndarray]] = {}
-        for node, lt0, lr0, ls0, hip_loc, hip_in_ub, v_rest, foot_low, foot_rest_min_y, side, is_rear in legs:
+        frame_legs: Dict[str, Tuple[np.ndarray, Quat]] = {}
+        for node, _, lr0, ls0, hip_loc, hip_in_ub, *_, side, is_rear in legs:
             h_target = t_ub + _quat_rotate(q_ub, hip_in_ub)
-            if air_w <= 1e-4:
-                t_cur = np.array([lt0[0], 0.0, lt0[2]], dtype=np.float64)
-                d_vec = h_target - t_cur
-                s_rel = _solve_knee_scale(hip_loc * ls0, max(0.02, float(v_rest[1])), d_vec, knee_bow=1.2, splay=0.30)
-                s_use = ls0 * s_rel
-                q_use = quat_mul(_shortest_arc_quat(_quat_rotate(lr0, hip_loc * s_use), d_vec), lr0)
-                foot_now = _quat_rotate(q_use, foot_low * s_use)
-                t_cur[1] = -float(foot_now[:, 1].min())
-            else:
-                # Legs follow the face-down dive and tuck compactly behind/above the gaster so they never clip crater walls!
-                kick_rx = kick * (0.28 if is_rear else 0.14)
-                kick_rz = side * kick * (0.14 if is_rear else 0.18)
-                q_kick = quat_from_euler_xyz(rx=kick_rx, rz=kick_rz)
-                q_use = quat_mul(q_delta_ub, quat_mul(q_kick, lr0))
-                s_use = ls0.copy()
-                t_cur = h_target - _quat_rotate(q_use, hip_loc * s_use)
-            frame_legs[node] = (t_cur, q_use, s_use)
-            ov[node] = {"translation": tuple(float(c) for c in t_cur), "rotation": q_use, "scale": tuple(float(c) for c in s_use)}
+            # Rotate about the attached hip. Opposite pairs paddle in phase.
+            stroke = side * scramble * (1.0 if is_rear else -1.0)
+            kick_rx = kick * (0.28 if is_rear else 0.14) + 0.24 * stroke
+            if ant_class == "swimmer" and not is_rear:
+                kick_rx += 0.22 * air_w  # sweep the broad flippers in beside the body
+            kick_rz = stance[node] * (1.0 - air_w) - side * (0.25 * air_w + 0.09 * stroke)
+            q_kick = quat_from_euler_xyz(rx=kick_rx, rz=kick_rz)
+            q_use = quat_mul(q_delta_ub, quat_mul(q_kick, lr0))
+            t_cur = h_target - _quat_rotate(q_use, hip_loc * ls0)
+            frame_legs[node] = (t_cur, q_use)
+            ov[node] = {"translation": tuple(float(c) for c in t_cur), "rotation": q_use}
 
-        # Compute exact vertical shift: grounded at `sink_frac == 0`, plunging cleanly straight DOWN
-        # through the `Y = 0.0` hole rim (`sink_frac == 1.05` -> entire ant submerged below `Y = -0.04`).
+        # Pivot above the lip before translating down the shaft. Center the entire
+        # submerged silhouette, including gear well below the rim.
         ys, zs = _eval_pose_yz(scene, ov, node_verts)
-        cur_min_y, cur_max_y = float(ys.min()), float(ys.max())
-        if sink_frac <= 1e-4:
-            lift = -cur_min_y if (air_w > 1e-4 or cur_min_y < 0.0) else 0.0
-        else:
-            span_y = max(0.35, cur_max_y - cur_min_y)
-            lift = -cur_min_y - sink_frac * (span_y + 0.05)
-
-        # Center the ground-rim cross-section (`|y| <= 0.08`) directly over the hole at `Z = 0.0`
-        # so the clipped entry rim sits dead-center on the shadow with zero floating or overhang!
-        y_sh = ys + lift
-        rim = np.abs(y_sh) <= 0.08
-        if not np.any(rim):
-            rim = y_sh >= -0.006
-        if np.any(rim):
-            z_rim = 0.5 * (float(zs[rim].min()) + float(zs[rim].max()))
-        else:
-            z_rim = float(zs.mean())
-        z_comp = -min(1.0, max(0.0, sink_frac / 0.14)) * z_rim
+        lift = -float(ys.min()) - sink_frac * (float(np.ptp(ys)) + 0.05)
+        # Carry the head clear through the horizontal part of the pivot.
+        # Worker hoods are attached after clip generation and need extra room.
+        arc = 0.135 if ant_class == "worker" else 0.055
+        lift += arc * math.sin(math.pi * max(0.0, ub_rx) / 3.02)
+        sub = zs[ys + lift <= 0.14]
+        z_mid = 0.5 * (zs.min() + zs.max())
+        z_center = 0.5 * (sub.min() + sub.max())
+        pitch_w = min(1.0, abs(ub_rx) / 2.72)
+        pitch_w *= pitch_w * (3.0 - 2.0 * pitch_w)
+        # Keep the shaft axis stable as the extremal vertex changes from
+        # antenna to equipment to feet. Allow only a small fore/aft correction.
+        axis = {"combat": -0.01, "fire": -0.04}.get(ant_class, 0.0)
+        correction = -0.8 * z_mid - 0.2 * z_center - (axis - bz)
+        z_comp = pitch_w * (axis - bz + max(-0.005, min(0.005, correction)))
         t_ub[1] += lift
         t_ub[2] += z_comp
         ub_ts.append((float(t_ub[0]), float(t_ub[1]), float(t_ub[2])))
         ub_rs.append(q_ub)
         hd_rs.append(q_hd)
-        for node, (t_l, q_l, s_l) in frame_legs.items():
+        for node, (t_l, q_l) in frame_legs.items():
             t_l[1] += lift
             t_l[2] += z_comp
             leg_ts[node].append((float(t_l[0]), float(t_l[1]), float(t_l[2])))
             leg_rs[node].append(q_l)
-            leg_ss[node].append((float(s_l[0]), float(s_l[1]), float(s_l[2])))
 
     if close_loop:
         ub_ts[-1] = ub_ts[0]
         for info in legs:
             n = info[0]
-            leg_ts[n][-1], leg_ss[n][-1] = leg_ts[n][0], leg_ss[n][0]
+            leg_ts[n][-1] = leg_ts[n][0]
 
     channels: List[AnimationChannel] = [
         AnimationChannel("upper_body", "translation", list(times), ub_ts),
@@ -802,58 +846,42 @@ def _build_burrow_clip(
         n = info[0]
         channels.append(AnimationChannel(n, "translation", list(times), leg_ts[n]))
         channels.append(AnimationChannel(n, "rotation", list(times), _align_quats(leg_rs[n], close_loop=close_loop)))
-        channels.append(AnimationChannel(n, "scale", list(times), leg_ss[n]))
+    for (name, path), values in extra.items():
+        if path == "rotation":
+            values = _align_quats(values, close_loop=close_loop)
+        elif close_loop:
+            values[-1] = values[0]
+        channels.append(AnimationChannel(name, path, list(times), values))
     channels.extend(_hidden_prop_channels(scene, dur))
     return scene.add_animation(clip_name, channels, replace=True)
 
 
 def _add_enter_clip(scene: SceneBuilder, ant_class: str, node_verts: Dict[str, "np.ndarray"], legs: list) -> AnimationClip:
-    # Authentic `agen301..afen301`: stay FULL SIZE (1.0x!), dive face-down head-first straight into
-    # the burrow hole (gaster & legs pointing skyward as body descends below Y = 0.0!), pause inside,
-    # and reverse cleanly back out upright matching the 1998 deposit loop frame-for-frame!
-    # Columns: (u, sink_frac, ub_rx, hd_rx, gs_rx, arm_rx, arm_rz, leg_kick, air_w)
-    if ant_class == "fire":
-        # Compact head-first crater dive (`afen301`): stays centered inside crater lip and plunges cleanly below Y = 0!
-        rows = [
-            (0.00, 0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 0.00),
-            (0.10, 0.14, +0.58, +0.12, -0.10, +0.30, +0.06, 0.15, 0.00),
-            (0.24, 0.48, +1.55, +0.14, -0.44, +0.42, +0.10, 0.48, 1.00),
-            (0.43, 1.08, +2.35, +0.08, -0.82, +0.28, +0.08, 0.78, 1.00),
-            (0.57, 1.08, +2.35, +0.08, -0.82, +0.28, +0.08, 0.78, 1.00),
-            (0.76, 0.48, +1.55, +0.14, -0.44, +0.42, +0.10, 0.48, 1.00),
-            (0.90, 0.14, +0.58, +0.12, -0.10, +0.30, +0.06, 0.15, 0.00),
-            (1.00, 0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 0.00),
-        ]
-    else:
-        rows = [
-            (0.00, 0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 0.00),  # standing over crater rim
-            (0.08, 0.12, +0.54, +0.12, -0.10, +0.28, +0.06, 0.00, 0.00),  # leaning nose-down over hole
-            (0.18, 0.40, +1.48, +0.16, -0.46, +0.44, +0.12, 0.44, 1.00),  # compact vertical plunge into crater
-            (0.29, 0.68, +2.14, +0.12, -0.78, +0.36, +0.10, 0.68, 1.00),  # descending smoothly inside shaft
-            (0.38, 0.90, +2.32, +0.08, -0.86, +0.28, +0.08, 0.78, 1.00),  # gaster & tucked feet slipping in
-            (0.45, 1.08, +2.36, +0.06, -0.88, +0.24, +0.06, 0.82, 1.00),  # fully inside burrow!
-            (0.55, 1.08, +2.36, +0.06, -0.88, +0.24, +0.06, 0.82, 1.00),  # deposit / heal beat inside burrow
-            (0.62, 0.90, +2.32, +0.08, -0.86, +0.28, +0.08, 0.78, 1.00),  # emerging back up out of shaft
-            (0.71, 0.68, +2.14, +0.12, -0.78, +0.36, +0.10, 0.68, 1.00),
-            (0.82, 0.40, +1.48, +0.16, -0.46, +0.44, +0.12, 0.44, 1.00),
-            (0.92, 0.12, +0.54, +0.12, -0.10, +0.28, +0.06, 0.00, 0.00),
-            (1.00, 0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 0.00),  # upright on crater rim
-        ]
+    # Mirror the dive around the deposit beat, including the short Fire clip.
+    dive = [
+        (0.00, 0.00, 0.00, 0.00,  0.00, 0.00,  0.00, 0.00, 0.00),
+        (0.04, 0.00, 0.24, 0.10, -0.06, 0.12, -0.04, 0.10, 0.15),
+        (0.10, 0.00, 1.46, 0.16, -0.36, 0.28, -0.10, 0.35, 0.70),
+        (0.16, 0.00, 2.72, 0.08, -0.74, 0.24, -0.15, 0.55, 1.00),
+        (0.20, 0.00, 3.02, 0.04, -0.86, 0.22, -0.16, 0.70, 1.00),
+        (0.24, 0.10, 3.02, 0.04, -0.86, 0.22, -0.16, 0.80, 1.00),
+        (0.38, 1.00, 3.02, 0.04, -0.86, 0.22, -0.16, 0.70, 1.00),
+        (0.42, 1.18, 3.02, 0.04, -0.86, 0.22, -0.16, 0.55, 1.00),
+    ]
+    rows = dive + [(1.0 - row[0], *row[1:]) for row in reversed(dive)]
     return _build_burrow_clip(scene, ant_class, "Enter", rows, node_verts, legs, close_loop=True)
 
 
 def _add_hatch_clip(scene: SceneBuilder, ant_class: str, node_verts: Dict[str, "np.ndarray"], legs: list) -> AnimationClip:
-    # Authentic `*hatch` (`aghatch..afhatch`): separate 1-way exit/emerge animation — full-size (1.0x!)
-    # ant rises straight up out of the burrow hole from below Y = 0.0 and flips cleanly upright!
-    # Columns: (u, sink_frac, ub_rx, hd_rx, gs_rx, arm_rx, arm_rz, leg_kick, air_w)
     rows = [
-        (0.00, 1.08, +2.34, +0.06, -0.88, +0.24, +0.08, 0.80, 1.00),  # inside burrow below Y = 0
-        (0.18, 0.82, +2.24, +0.08, -0.82, +0.30, +0.10, 0.74, 1.00),  # rising inside shaft
-        (0.38, 0.52, +1.82, +0.14, -0.60, +0.42, +0.14, 0.56, 1.00),  # clearing crater mouth
-        (0.58, 0.22, +1.18, +0.16, -0.32, +0.44, +0.18, 0.32, 1.00),  # head & shoulders clearing rim
-        (0.76, 0.00, +0.46, +0.10, -0.08, +0.22, +0.14, 0.00, 0.00),  # landing upright on rim
-        (0.90, 0.00, -0.08, -0.06, +0.04, -0.12, +0.14, 0.00, 0.00),  # crisp upright settle
-        (1.00, 0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 0.00),  # exact upright rest pose
+        (0.00, 1.16, 3.02, 0.04, -0.86, 0.22, -0.16, 0.50, 1.00),
+        (0.08, 1.00, 3.02, 0.04, -0.86, 0.22, -0.16, 0.80, 1.00),
+        (0.48, 0.12, 3.02, 0.04, -0.86, 0.22, -0.16, 0.65, 1.00),
+        (0.56, 0.00, 3.02, 0.04, -0.86, 0.22, -0.16, 0.50, 1.00),
+        (0.60, 0.00, 2.72, 0.10, -0.70, 0.30, -0.10, 0.40, 0.90),
+        (0.74, 0.00, 1.34, 0.14, -0.30, 0.34,  0.08, 0.20, 0.50),
+        (0.88, 0.00, -0.08, -0.06, 0.04, -0.12,  0.14, 0.00, 0.00),
+        (1.00, 0.00, 0.00, 0.00,  0.00, 0.00,  0.00, 0.00, 0.00),
     ]
     return _build_burrow_clip(scene, ant_class, "Hatch", rows, node_verts, legs, close_loop=False)
 

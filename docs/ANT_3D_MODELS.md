@@ -27,6 +27,12 @@ In `StartFire` (1.76 s), the ant leans forward and squints over a 39-degree lens
 
 In `Extinguish` (1.20 s), the right hand holds the carry handle and the left steadies the hose. The red tank has a silver valve, split levers, pull ring, dial, generic instruction band and retaining strap. Foam follows the flared nozzle through recoil at every detail level.
 
+### Anthill entry and hatching (#250)
+
+All six classes keep their normal 3D scale and original clip durations. `Enter` pivots headfirst above the lip, descends vertically, stays submerged through the deposit or heal beat (43-57%), then reverses to standing. `Hatch` starts submerged and climbs backwards with the abdomen and alternating hind legs first. The ant rights itself only after its head clears the lip.
+
+The clips tuck equipment with rigid transforms and have no `upper_body` scale track. The renderer centers the shaft, seats the pose by up to 0.12 tiles and stops drawing only past 0.94 depth. The clearance test checks the sculpted outer walls with weather gear included, at authored keys and across interpolated 30 Hz poses for every heading.
+
 ## Game packs (`ANTS3DPK` v1)
 
 `tools/ant_models/build_game_pack.py` compiles the procedural 3D assets into four deterministic flat binary archives, `.pack.gz` companions (`mtime=0`), and `manifest_3d.json` under `assets/models_3d/` (gitignored):

@@ -2,6 +2,7 @@
 // (RGB color_type=2, Grayscale color_type=0, Grayscale+Alpha color_type=4, and RGBA color_type=6).
 // Runs cleanly under SDL_VIDEODRIVER=dummy with no GPU or window required.
 
+#include "../../src/ants_app/render3d/anthill_ambient.hpp"
 #include "ants_app/png_decode.hpp"
 #include "ants_app/png_encode.hpp"
 #include "cgltf.h"
@@ -361,6 +362,37 @@ int main(int argc, char* argv[]) {
 
         const std::vector<uint8_t> interlaced = build_png(4, 4, 2, 3, px, {0}, 8, 1);
         ASSERT_FALSE(ants::app::decode_png_rgba(interlaced.data(), interlaced.size(), out));
+    } TEST_END();
+
+    TEST_CASE("Anthill Enter and Hatch stay full size, centered and hidden only at depth") {
+        using namespace ants::app::render3d;
+        const auto hill = make_anthill_surface(4, 7, 0);
+        for (const bool hatch : {false, true}) {
+            for (int i = 0; i <= 1000; ++i) {
+                const float u = static_cast<float>(i) / 1000.0f;
+                const auto pose = eval_anthill_burrow_pose(hill, 4.5f, 7.5f, 0.16f, u, hatch);
+                ASSERT_EQ(pose.scale_mul, 1.0f);
+                ASSERT_TRUE(std::isfinite(pose.wx) && std::isfinite(pose.wz) && std::isfinite(pose.hill_y));
+                ASSERT_TRUE(pose.burrow_depth >= 0.0f && pose.burrow_depth <= 1.0f);
+                ASSERT_EQ(pose.wx, hill.crater_wx);
+                ASSERT_EQ(pose.wz, hill.crater_wz);
+                ASSERT_EQ(pose.hill_y, kHillCraterRimY + 0.02f - 0.12f * pose.burrow_depth);
+                if (hatch ? i <= 40 : (i >= 430 && i <= 570)) ASSERT_TRUE(pose.burrow_depth > 0.94f);
+                if (hatch ? i >= 50 : (i <= 420 || i >= 580)) ASSERT_TRUE(pose.burrow_depth <= 0.94f);
+                if (i == 1000 || (!hatch && i == 0)) ASSERT_EQ(pose.hill_y, kHillCraterRimY + 0.02f);
+
+                // Halfway up the approach, smoothstep gives exactly half the offset.
+                const auto offset = eval_anthill_burrow_pose(hill, 5.2f, 7.5f, 0.16f, u, hatch);
+                if (i == 1000 || (!hatch && i == 0)) {
+                    ASSERT_TRUE(std::abs(offset.wx - 0.5f * (5.2f + hill.crater_wx)) < 1e-5f);
+                    ASSERT_TRUE(std::abs(offset.wz - 0.5f * (7.66f + hill.crater_wz)) < 1e-5f);
+                }
+                if (hatch ? i <= 600 : (i >= 180 && i <= 820)) {
+                    ASSERT_EQ(offset.wx, hill.crater_wx);
+                    ASSERT_EQ(offset.wz, hill.crater_wz);
+                }
+            }
+        }
     } TEST_END();
 
     std::cout << "Summary: " << g_test_count << " tests, " << g_assert_count
