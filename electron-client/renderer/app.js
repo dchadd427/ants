@@ -2837,9 +2837,14 @@
     return el('div', 'map-thumb-fallback', formatMapLabel(mapName).slice(0, 2).toUpperCase());
   }
 
+  function appendSeatIdentity(container, player, color) {
+    container.appendChild(el('span', 'seat-dot dot-' + color));
+    const name = container.appendChild(el('span', 'seat-name'));
+    appendNameWithTagSafe(name, player.name || 'Player', '');
+    if (player.bot) container.appendChild(el('span', 'seat-bot-tag', 'BOT'));
+  }
+
   function buildLobbyRosterGrid(entries, maxSlots) {
-    const colors = ['g', 'r', 'b', 'k'];
-    const scoreCls = ['sc-g', 'sc-r', 'sc-b', 'sc-k'];
     const roster = el('div', 'card-roster');
     const total = Math.max(entries.length, Math.min(4, maxSlots || 0));
     for (let i = 0; i < total; i++) {
@@ -2852,29 +2857,13 @@
         continue;
       }
       const seatIdx = Number.isInteger(entry.seat) && entry.seat >= 0 ? entry.seat : i;
-      const chipCls = [
-        'seat-chip',
-        entry.bot ? 'bot-seat' : '',
-        entry.eliminated ? 'eliminated-seat' : '',
-      ].filter(Boolean).join(' ');
-      const chip = el('div', chipCls);
-      const baseTitle = entry.bot
-        ? entry.name + (entry.botDifficulty ? ' (BOT · ' + entry.botDifficulty + ')' : ' (BOT)')
-        : entry.name || 'Player';
-      chip.title = entry.scoreTitle ? `${baseTitle} — ${entry.scoreTitle}` : baseTitle;
-      chip.appendChild(el('span', `seat-dot dot-${colors[seatIdx % 4]}`));
-      const nameSpan = el('span', 'seat-name');
-      appendNameWithTagSafe(nameSpan, entry.name || 'Player', '');
-      chip.appendChild(nameSpan);
-      if (entry.bot) {
-        chip.appendChild(el('span', 'seat-bot-tag', 'BOT'));
-      } else if (entry.host) {
+      const chip = el('div', entry.bot ? 'seat-chip bot-seat' : 'seat-chip');
+      chip.title = entry.bot ? entry.name + ' (BOT)' : entry.name || 'Player';
+      appendSeatIdentity(chip, entry, 'grbk'[seatIdx % 4]);
+      if (!entry.bot && entry.host) {
         const star = el('span', 'seat-host-star', '\u2605');
         star.title = 'Host';
         chip.appendChild(star);
-      }
-      if (entry.scoreText) {
-        chip.appendChild(el('span', `seat-score ${scoreCls[seatIdx % 4]}`, entry.scoreText));
       }
       roster.appendChild(chip);
     }
@@ -3016,7 +3005,6 @@
     if (isYourRoom) {
       const returnBtn = el('button', 'btn-sm btn-gold-outline btn-return-room', 'RETURN');
       returnBtn.type = 'button';
-      returnBtn.style.cssText = 'height:24px;padding:0 10px;font-size:10px;';
       returnBtn.addEventListener('click', () => setActiveView('lobby'));
       footer.appendChild(returnBtn);
     } else if (isPrivate) {
@@ -3025,12 +3013,10 @@
       const statusBtn = el('button', 'btn-sm btn-ghost', status.actionLabel);
       statusBtn.type = 'button';
       statusBtn.disabled = true;
-      statusBtn.style.cssText = 'height:24px;padding:0 10px;font-size:10px;';
       footer.appendChild(statusBtn);
     } else {
       const joinBtn = el('button', 'btn-sm btn-emerald', 'Join');
       joinBtn.type = 'button';
-      joinBtn.style.cssText = 'height:24px;padding:0 10px;font-size:10px;';
       joinBtn.addEventListener('click', () => joinOnlineRoom(room.code, slotNum, { wsPath: room.ws_path || '' }));
       footer.appendChild(joinBtn);
     }
@@ -3054,7 +3040,7 @@
     listRow.appendChild(el('span', 'host-here-tag', '+ Host here'));
     slot.appendChild(listRow);
 
-    // Big square card (shown in Tiles view)
+    // Tiles view
     const tileHead = el('div', 'empty-slot-tile-head');
     const titleWrap = el('div', 'empty-slot-tile-title-wrap');
     titleWrap.appendChild(el('span', 'slot-num-pill', `#${slotNumber}`));
@@ -3063,19 +3049,17 @@
     tileHead.appendChild(el('span', 'slot-dormant-pill', '\u2022 OPEN'));
     slot.appendChild(tileHead);
 
-    const tileCenter = el('div', 'empty-slot-tile-center');
-    tileCenter.appendChild(el('div', 'slot-colony-label', 'OPEN COLONY'));
-    tileCenter.appendChild(el('div', 'slot-colony-sub', '4 Ant Slots Available'));
-    const hoverCta = el('div', 'slot-hover-cta');
-    hoverCta.appendChild(el('span', '', 'HOST LOBBY'));
-    tileCenter.appendChild(hoverCta);
+    const tileCenter = el('div', 'empty-slot-tile-center open-crest-center');
+    const crest = el('span', 'open-colony-crest');
+    crest.setAttribute('aria-hidden', 'true');
+    tileCenter.appendChild(crest);
+    tileCenter.appendChild(el('div', 'slot-colony-label', 'CLAIM THIS COLONY'));
+    tileCenter.appendChild(el('div', 'slot-colony-sub', 'Open room · Host a match'));
     slot.appendChild(tileCenter);
 
     const tileFoot = el('div', 'empty-slot-tile-foot');
-    const pips = el('div', 'seat-pips');
-    for (let s = 0; s < 4; s++) pips.appendChild(el('span', 'pip empty'));
-    tileFoot.appendChild(pips);
-    tileFoot.appendChild(el('span', 'slot-ants-count', '0/4 ANTS'));
+    tileFoot.appendChild(el('span', 'card-foot-note', 'Open lobby'));
+    tileFoot.appendChild(el('span', 'open-host-pill', '+ HOST'));
     slot.appendChild(tileFoot);
 
     const openHandler = () => modalsCtrl.openHostPrompt(slotNumber);
@@ -3103,7 +3087,7 @@
     };
   }
 
-  function renderLiveStatsPopoverContent(portal, match) {
+  function liveMatchStats(match) {
     const players = Array.isArray(match.players) ? match.players : [];
     const sides = Array.isArray(match.sides) ? match.sides.slice(0, players.length) : [];
     const teams = [...new Set(sides.filter((side, i) =>
@@ -3111,22 +3095,6 @@
     const hasTeams = teams.length > 0;
     const is187 = match.mode === '187';
     const hasIndividual = Array.isArray(match.individual_scores);
-    const head = el('div', 'lsp-head');
-    head.appendChild(el('strong', '', match.title?.trim() || formatMapLabel(match.map)));
-    head.appendChild(el('span', 'lsp-pill', is187 ? 'Mode 187' : 'Highest Score'));
-    if (hasTeams) head.appendChild(el('span', 'lsp-pill lsp-team', 'Allies'));
-    const clock = el('span', 'lsp-clock', formatMatchClock(match.seconds ?? match.turns / 20));
-    head.appendChild(clock);
-
-    const table = el('table', 'lsp-table');
-    const headers = table.appendChild(el('thead')).appendChild(el('tr'));
-    const columns = ['Kills', 'Deaths', 'Hatches', 'Ants'];
-    if (!is187) columns.unshift('Score');
-    for (const label of ['Player', ...columns]) {
-      headers.appendChild(el('th', '', label)).scope = 'col';
-    }
-    const body = table.appendChild(el('tbody'));
-
     const statOf = (key, i) => {
       let stat = match[key]?.[i];
       if (is187 && key === 'kills' && !Number.isFinite(stat) && Number.isFinite(match.scores?.[i])) {
@@ -3166,24 +3134,35 @@
       return any ? total : null;
     };
 
-    const groups = [];
-    if (hasTeams) {
-      const seenSides = new Map();
-      players.forEach((_, i) => {
-        const sideKey = Number.isInteger(sides[i]) ? sides[i] : 'solo:' + i;
-        let grp = seenSides.get(sideKey);
-        if (!grp) {
-          grp = { side: sideKey, teamIdx: teams.indexOf(sideKey), indices: [] };
-          seenSides.set(sideKey, grp);
-          groups.push(grp);
-        }
-        grp.indices.push(i);
-      });
-    } else {
-      players.forEach((_, i) => {
-        groups.push({ side: i, teamIdx: -1, indices: [i] });
-      });
+    const bySide = new Map();
+    const playerGroups = [];
+    players.forEach((_, i) => {
+      const side = Number.isInteger(sides[i]) ? sides[i] : 'solo:' + i;
+      if (!bySide.has(side)) bySide.set(side, { side, teamIdx: teams.indexOf(side), indices: [] });
+      playerGroups[i] = bySide.get(side);
+      playerGroups[i].indices.push(i);
+    });
+    const groups = [...bySide.values()];
+    return { players, groups, playerGroups, hasTeams, is187, statOf, scoreOf, teamCombinedScore, sumStat };
+  }
+
+  function renderLiveStatsPopoverContent(portal, match) {
+    const { players, groups, hasTeams, is187, statOf, scoreOf, teamCombinedScore, sumStat } = liveMatchStats(match);
+    const head = el('div', 'lsp-head');
+    head.appendChild(el('strong', '', match.title?.trim() || formatMapLabel(match.map)));
+    head.appendChild(el('span', 'lsp-pill', is187 ? 'Mode 187' : 'Highest Score'));
+    if (hasTeams) head.appendChild(el('span', 'lsp-pill lsp-team', 'Allies'));
+    const clock = el('span', 'lsp-clock', formatMatchClock(match.seconds ?? match.turns / 20));
+    head.appendChild(clock);
+
+    const table = el('table', 'lsp-table');
+    const headers = table.appendChild(el('thead')).appendChild(el('tr'));
+    const columns = ['Kills', 'Deaths', 'Hatches', 'Ants'];
+    if (!is187) columns.unshift('Score');
+    for (const label of ['Player', ...columns]) {
+      headers.appendChild(el('th', '', label)).scope = 'col';
     }
+    const body = table.appendChild(el('tbody'));
 
     const groupLeaderVal = (grp) => {
       if (is187) {
@@ -3370,7 +3349,11 @@
 
   function buildLiveMatchCard(match) {
     const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
-    const is187 = match.mode === '187';
+    const { players, groups, playerGroups, hasTeams, is187, statOf, teamCombinedScore, sumStat } = liveMatchStats(match);
+    // Repeated sides use the popover's numbering. Stable sort keeps solos in seat order.
+    const teamOrder = group => group.teamIdx < 0 ? groups.length : group.teamIdx;
+    groups.sort((a, b) => teamOrder(a) - teamOrder(b));
+    const format = groups.length === 2 || hasTeams ? groups.map(g => g.indices.length).join('v') : 'FFA';
     const card = el('div', is187 ? 'lobby-card live-card mode-187-card' : 'lobby-card live-card');
     bindLiveStats(card, match);
     card.appendChild(buildTileArtImg(slotNum));
@@ -3391,16 +3374,9 @@
     top.appendChild(titleGroup);
     headText.appendChild(top);
 
-    const players = Array.isArray(match.players) ? match.players : [];
-    const scores = Array.isArray(match.scores) ? match.scores : [];
-    const individualScores = Array.isArray(match.individual_scores) ? match.individual_scores : [];
-    const sides = Array.isArray(match.sides) ? match.sides.slice(0, players.length) : [];
-    const kills = Array.isArray(match.kills) ? match.kills : [];
-    const deaths = Array.isArray(match.deaths) ? match.deaths : [];
-    const ants = Array.isArray(match.ants) ? match.ants : [];
     const subParts = [];
     if (liveTitle) subParts.push(formatMapLabel(match.map));
-    subParts.push(is187 ? 'Mode 187' : 'Highest Score');
+    subParts.push(is187 ? 'Mode 187' : 'Highest Score', format);
     headText.appendChild(el('div', 'card-meta', subParts.join(' \u00b7 ')));
     header.appendChild(headText);
 
@@ -3412,73 +3388,71 @@
     header.appendChild(liveBadge);
     card.appendChild(header);
 
-    const rosterEntries = players.slice(0, 4).map((rawName, idx) => {
-      const player = parseLivePlayerEntry(rawName, idx);
-      const isLeft = idx < scores.length && scores[idx] === null;
-      let sc = '';
-      let scoreTitle = '';
-      let eliminated = isLeft;
-      if (is187) {
-        const kVal = idx < kills.length && typeof kills[idx] === 'number'
-          ? kills[idx]
-          : (idx < scores.length && typeof scores[idx] === 'number' ? scores[idx] : null);
-        const aVal = idx < ants.length && typeof ants[idx] === 'number' ? ants[idx] : null;
-        const isOut = !isLeft && aVal === 0 && Number(deaths[idx]) > 0;
-        const fmtKills = (n) => `${n.toLocaleString()} ${n === 1 ? 'kill' : 'kills'}`;
-        const fmtAnts = (n) => `${n.toLocaleString()} ${n === 1 ? 'ant' : 'ants'}`;
-        if (isOut) eliminated = true;
-        if (isLeft) {
-          sc = 'Left';
-          scoreTitle = 'Left match';
-        } else if (isOut) {
-          sc = kVal !== null ? `${fmtKills(kVal)} · OUT` : 'OUT';
-          scoreTitle = kVal !== null ? `${fmtKills(kVal)} · Eliminated` : 'Eliminated';
-        } else if (kVal !== null && aVal !== null) {
-          sc = `${fmtKills(kVal)} · ${fmtAnts(aVal)}`;
-          scoreTitle = `${fmtKills(kVal)} · ${fmtAnts(aVal)} alive`;
-        } else if (kVal !== null) {
-          sc = fmtKills(kVal);
-          scoreTitle = fmtKills(kVal);
-        } else if (aVal !== null) {
-          sc = fmtAnts(aVal);
-          scoreTitle = `${fmtAnts(aVal)} alive`;
-        }
-      } else if (isLeft) {
-        sc = 'Left';
-        scoreTitle = 'Left match';
-      } else if (idx < scores.length && typeof scores[idx] === 'number') {
-        sc = scores[idx].toLocaleString();
-        const sideVal = sides[idx];
-        const isAllied = Number.isInteger(sideVal) && sides.filter((s) => s === sideVal).length > 1;
-        const indivVal = idx < individualScores.length && typeof individualScores[idx] === 'number'
-          ? individualScores[idx]
-          : null;
-        scoreTitle = isAllied && indivVal !== null
-          ? `Score: ${indivVal.toLocaleString()} (Team: ${sc})`
-          : `Score: ${sc}`;
+    const left = i => match.scores?.[i] === null;
+    const out = i => is187 && !left(i) && match.ants?.[i] === 0 && Number(match.deaths?.[i]) > 0;
+    const inactive = i => left(i) || out(i);
+    const count = (n, unit) => n === null ? '' : n.toLocaleString() + ' ' + unit + (n === 1 ? '' : 's');
+    const combat = (kills, ants, eliminated = false) =>
+      [count(kills, 'kill'), eliminated ? 'OUT' : count(ants, 'ant')].filter(Boolean).join(' · ') || '—';
+
+    function sideScore(indices) {
+      if (!is187) return teamCombinedScore(indices)?.toLocaleString() ?? '—';
+      if (indices.every(inactive)) return indices.every(left) ? 'Left' : 'OUT';
+      return combat(sumStat('kills', indices), sumStat('ants', indices.filter(i => !left(i))));
+    }
+
+    function member(i, group, pod) {
+      const player = parseLivePlayerEntry(players[i], i);
+      const color = 'grbk'[player.seat];
+      const allied = group.teamIdx >= 0;
+      let value, detail;
+      if (left(i)) {
+        value = 'Left';
+        detail = 'Left match';
+      } else if (is187) {
+        const ants = statOf('ants', i);
+        value = combat(statOf('kills', i), ants, out(i));
+        detail = out(i) ? value.replace('OUT', 'Eliminated') : value + (ants !== null ? ' alive' : '');
+      } else {
+        const individual = allied ? statOf('individual_scores', i) : null;
+        value = (individual ?? statOf('scores', i))?.toLocaleString() ?? '—';
+        detail = 'Score: ' + value;
+        if (individual !== null) detail += ' (Team: ' + sideScore(group.indices) + ')';
       }
-      return {
-        ...player,
-        host: false,
-        eliminated,
-        scoreText: sc,
-        scoreTitle,
-      };
-    });
-    if (rosterEntries.length > 0) {
-      card.appendChild(buildLobbyRosterGrid(rosterEntries, rosterEntries.length));
+
+      const cls = pod ? 'seat-chip live-ffa-pod' : 'matchup-member';
+      const row = el('div', cls + (inactive(i) ? ' eliminated-seat' : '') + (player.bot ? ' bot-seat' : ''));
+      const bot = player.botDifficulty ? ' (BOT · ' + player.botDifficulty + ')' : ' (BOT)';
+      row.title = player.name + (player.bot ? bot : '') + ' — ' + detail;
+      const top = pod ? row.appendChild(el('div', 'seat-chip-top')) : row;
+      appendSeatIdentity(top, player, color);
+      if (pod && allied) top.appendChild(el('span', 'seat-team-tag', 'T' + (group.teamIdx + 1)));
+      const bottom = pod ? row.appendChild(el('div', 'seat-chip-sub')) : row;
+      bottom.appendChild(el('span', 'seat-score sc-' + color, value));
+      return row;
+    }
+
+    if (groups.length === 2) {
+      const matchup = card.appendChild(el('div', 'live-matchup'));
+      groups.forEach((group, index) => {
+        if (index) matchup.appendChild(el('span', 'matchup-vs', 'VS'));
+        const side = matchup.appendChild(el('div', 'matchup-side ' + (index ? 'side-right' : 'side-left')));
+        const head = side.appendChild(el('div', 'matchup-side-head'));
+        const label = group.teamIdx < 0 ? 'SOLO' : 'TEAM ' + (group.teamIdx + 1);
+        head.appendChild(el('span', 'matchup-side-label', label));
+        head.appendChild(el('strong', 'matchup-side-score', sideScore(group.indices)));
+        const rows = side.appendChild(el('div', 'matchup-side-rows'));
+        for (const i of group.indices) rows.appendChild(member(i, group, false));
+      });
+    } else {
+      const grid = card.appendChild(el('div', 'card-roster live-ffa-grid'));
+      players.forEach((_, i) => grid.appendChild(member(i, playerGroups[i], true)));
     }
 
     const footer = el('div', 'card-footer');
     if (is187) {
-      const totalCount = players.length || scores.length || 2;
-      const activeCount = players.length > 0 && (ants.length === players.length || scores.length === players.length)
-        ? players.filter((_, idx) => {
-          if (scores[idx] === null) return false;
-          if (idx < ants.length && typeof ants[idx] === 'number' && ants[idx] === 0 && Number(deaths[idx]) > 0) return false;
-          return true;
-        }).length
-        : totalCount;
+      const totalCount = players.length || match.scores?.length || 2;
+      const activeCount = totalCount - players.filter((_, i) => inactive(i)).length;
       const statusText = activeCount < totalCount
         ? `Last Colony \u00b7 ${activeCount}/${totalCount} active`
         : `Last Colony \u00b7 ${activeCount} active`;
@@ -3489,7 +3463,6 @@
 
     const specBtn = el('button', 'btn-sm btn-spectate');
     specBtn.type = 'button';
-    specBtn.style.cssText = 'height:24px;padding:0 10px;font-size:10px;';
     specBtn.appendChild(createEyeIconSvg());
     specBtn.appendChild(document.createTextNode('Spectate'));
     specBtn.addEventListener('click', () => spectateLiveMatch(match));

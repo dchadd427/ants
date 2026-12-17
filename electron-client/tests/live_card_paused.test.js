@@ -42,12 +42,12 @@ function sandbox() {
     parseLivePlayerEntry: (rawName, idx) => ({ seat: idx, name: String(rawName || 'Player'), bot: false }),
     createEyeIconSvg: () => node('svg'),
     buildMapThumb: () => node('img'),
-    buildLobbyRosterGrid: () => node('div'),
+    appendNameWithTagSafe: (name, text) => { name.textContent = text; },
     formatMapLabel: (map) => map || '',
     formatMatchClock: (seconds) => String(seconds),
   };
   vm.createContext(context);
-  for (const name of ['buildLiveMatchCard', 'buildLiveMatchCardSig']) {
+  for (const name of ['appendSeatIdentity', 'liveMatchStats', 'buildLiveMatchCard', 'buildLiveMatchCardSig']) {
     vm.runInContext(extractFunctionSource(APP_SRC, name), context);
   }
   return context;
