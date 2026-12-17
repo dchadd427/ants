@@ -1697,7 +1697,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     if (hyper) {
         composite_hyper_hdr(gl_vp_x, gl_vp_y, {sc_x0, view.output_h - sc_y1, sc_w, sc_h},
                             flyover ? 0.0f : 2.0f * cam3d.depth_r, view.flyover.near_plane, view.flyover.far_plane,
-                            std::clamp(6.0f * z, 4.0f, 18.0f));
+                            std::clamp(6.0f * z, 4.0f, 18.0f), view.time_sec);
     } else if (use_scene_msaa_fbo) {
         WebGpuPassScope post_timer(web_gpu_timer_, WebGpuPass::Post);
         gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);

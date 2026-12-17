@@ -38,7 +38,8 @@ vec3 tap(float offset) {
     vec3 c = texture(u_source,v_uv+offset*u_step).rgb;
     if (u_extract == 0) return c;
     float y = dot(c,vec3(0.2126,0.7152,0.0722));
-    return c*(smoothstep(1.05,1.55,y)*max(y-1.05,0.0)/max(y,0.001));
+    // Warm optical halation extraction: keeps fire glow tight & photographic without lane washout.
+    return c * vec3(1.08, 0.92, 0.74) * (smoothstep(1.12, 1.72, y) * max(y - 1.12, 0.0) / max(y, 0.001));
 }
 void main() {
     vec3 sum = tap(0.0)*0.227027;
@@ -59,6 +60,7 @@ uniform sampler2D u_bloom;
 uniform vec3 u_projection; // ortho depth span (zero for perspective), near, far
 uniform vec2 u_pixel;
 uniform float u_radius;
+uniform float u_time;
 float distanceAt(vec2 uv) {
     float d = texture(u_depth,uv).r;
     if (u_projection.x > 0.0) return d*u_projection.x;
@@ -98,11 +100,43 @@ float smoothedAO() {
     }
     return sum / wsum;
 }
+// Troy Sobotka AgX Filmic tone-mapping (returns LINEAR [0,1] for single final sRGB encode -> deep blacks + creamy highlights!).
+vec3 agxDefaultContrastApprox(vec3 x) {
+    vec3 x2 = x * x;
+    vec3 x4 = x2 * x2;
+    return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+}
+vec3 agxTone(vec3 val) {
+    // Column-major GLSL matrices (transpose of row-major Troy Sobotka AgX inset/outset)
+    const mat3 agx_mat = mat3(
+        0.842479062253094,  0.0784335999999992, 0.0792237451477643,
+        0.0423282422610123, 0.878468636469772,  0.0791661274605434,
+        0.0423756549057051, 0.0784336,          0.879142973793104);
+    const mat3 agx_mat_inv = mat3(
+        1.19687900512017,  -0.0980208811401368, -0.0990297440797205,
+       -0.0528968517574562, 1.15190312990417,   -0.0989611768448433,
+       -0.0529716355144438,-0.0980434501171241,  1.15107367264116);
+    val = max(val, vec3(1e-6));
+    val = agx_mat * val;
+    val = clamp((log2(val) - (-12.47393)) / (4.026069 - (-12.47393)), 0.0, 1.0);
+    val = agxDefaultContrastApprox(val);
+    val = clamp(agx_mat_inv * val, 0.0, 1.0);
+    // Convert AgX sRGB-domain curve back to linear so final sRGB encode runs ONCE (zero milky double-gamma!)
+    vec3 lin = pow(val, vec3(2.2));
+    // Punchy cinema AgX look: deep shadow floor + natural sunlit vibrancy
+    lin = pow(lin, vec3(1.04));
+    float l = dot(lin, vec3(0.2126, 0.7152, 0.0722));
+    return clamp(mix(vec3(l), lin, 1.14), 0.0, 1.0);
+}
 vec3 film(vec2 uv, float shade) {
     vec3 x = max(texture(u_scene, uv).rgb * shade + texture(u_bloom, uv).rgb * 0.24, vec3(0.0));
-    x *= vec3(1.022, 1.004, 0.978);
-    vec3 c = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-    return c + 0.068 * c * (1.0 - c) * (c - 0.5);
+    x *= vec3(1.032, 1.005, 0.964);
+    return agxTone(x * 1.48);
+}
+float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
 }
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 )GLSL" R"GLSL(
@@ -179,30 +213,60 @@ void main() {
     vec3 weight = -amp / (8.0 - 3.0 * 0.06) * (1.0 - edgeMask * 0.95);
     vec3 color = clamp((aa + weight * (n + s + w + e)) / (1.0 + 4.0 * weight), 0.0, 1.0);
 )GLSL" R"GLSL(
-    // Subtle miniature tilt-shift macro DoF: central combat band stays 100% tack-sharp.
+    // National Geographic 100mm Macro Cinema Lens Pass:
+    // 1. Optical edge & depth-based macro bokeh softening (tack-sharp central combat, organic glass falloff at outer edges!)
     float zCenter = distanceAt(vec2(0.5, 0.5));
     float zHere = distanceAt(v_uv);
-    float tiltBand = smoothstep(0.25, 0.55, abs(v_uv.y - 0.48));
-    float depthFactor = smoothstep(0.40, 2.50, abs(zHere - zCenter));
-    float coc = clamp(tiltBand * (0.68 + 0.32 * depthFactor), 0.0, 1.0) * 2.3;
-    if (coc > 0.14) {
+    vec2 lensP = (v_uv - vec2(0.5)) * vec2(1.14, 1.0);
+    float lensR = length(lensP);
+    float radialSoft = smoothstep(0.36, 0.94, lensR);
+    float tiltBand = smoothstep(0.24, 0.56, abs(v_uv.y - 0.48));
+    float depthFactor = smoothstep(0.35, 2.30, abs(zHere - zCenter));
+    float opticalBlur = max(radialSoft * 0.84, tiltBand * (0.60 + 0.40 * depthFactor));
+    float coc = clamp(opticalBlur, 0.0, 1.0) * 3.4;
+    if (coc > 0.12) {
         vec3 acc = color;
         float wsum = 1.0;
         float ang = 0.52;
-        for (int i = 0; i < 8; ++i) {
-            float rad = sqrt((float(i) + 0.5) / 8.0) * coc;
+        for (int i = 0; i < 12; ++i) {
+            float rad = sqrt((float(i) + 0.5) / 12.0) * coc;
             vec2 off = vec2(cos(ang), sin(ang)) * rad * u_pixel;
             ang += 2.39996323;
             vec2 suv = clamp(v_uv + off, vec2(0.001), vec2(0.999));
             float zs = distanceAt(suv);
-            float sw = 1.0 - 0.55 * smoothstep(0.18, 0.65, zHere - zs);
+            float sw = 1.0 - 0.52 * smoothstep(0.16, 0.62, zHere - zs);
             acc += film(suv, shade) * sw;
             wsum += sw;
         }
-        color = mix(color, acc / wsum, smoothstep(0.14, 0.85, coc));
+        color = mix(color, acc / wsum, smoothstep(0.12, 0.95, coc));
     }
+    // 2. Subtle outer-corner lateral chromatic aberration (strictly r > 0.50, max ~1.25 px — pure 100mm optical glass!)
+    float caW = smoothstep(0.48, 0.96, lensR);
+    if (caW > 0.005) {
+        vec2 caDir = normalize(lensP + vec2(1e-5)) * (caW * 1.25) * u_pixel;
+        float rCh = film(clamp(v_uv + caDir, vec2(0.001), vec2(0.999)), shade).r;
+        float bCh = film(clamp(v_uv - caDir, vec2(0.001), vec2(0.999)), shade).b;
+        color.r = mix(color.r, rCh, 0.72 * caW);
+        color.b = mix(color.b, bCh, 0.72 * caW);
+    }
+    // 3. Subtle sunlit floating pollen/dust motes drifting slowly across the backlit foreground macro lens plane.
+    vec3 dustGlow = vec3(0.0);
+    for (int dm = 0; dm < 5; ++dm) {
+        float fi = float(dm);
+        vec2 seed = vec2(fract(sin(fi * 91.7 + 12.3) * 43758.5), fract(sin(fi * 47.3 + 5.1) * 29137.3));
+        vec2 mPos = fract(seed + vec2(u_time * (0.012 + 0.004 * fi), -u_time * (0.007 + 0.002 * fi) + sin(u_time * 0.6 + fi * 2.1) * 0.015));
+        vec2 dp = (v_uv - mPos) * vec2(1.7778, 1.0);
+        float mRad = 0.010 + 0.007 * fract(fi * 0.37);
+        float d2 = dot(dp, dp) / (mRad * mRad);
+        float bokehDisc = smoothstep(1.35, 0.35, d2) * (0.55 + 0.45 * sin(u_time * 1.1 + fi * 3.1));
+        dustGlow += vec3(1.0, 0.90, 0.72) * bokehDisc * 0.038;
+    }
+    color = clamp(color + dustGlow, 0.0, 1.0);
+    // 4. Natural optical lens cos^4 vignette + ultra-fine cinema sensor grain (~0.8% luma).
     vec2 vp = v_uv * 2.0 - 1.0;
-    color *= clamp(1.0 - 0.075 * dot(vp, vp), 0.89, 1.0);
+    color *= clamp(1.0 - 0.14 * dot(vp, vp), 0.78, 1.0);
+    float grain = (hash12(gl_FragCoord.xy + vec2(fract(u_time * 11.7) * 173.0, fract(u_time * 5.3) * 97.0)) - 0.5) * 0.011;
+    color = clamp(color + vec3(grain), 0.0, 1.0);
     fragColor = vec4(mix(color * 12.92, 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055,
                          step(vec3(0.0031308), color)), 1.0);
 }
@@ -708,58 +772,114 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
         if (!grid.in_bounds(x, y)) return false;
         return grid.get_cell({x, y}).terrain_type == ants::sim::TERRAIN_WATER;
     };
+    auto near_anthill = [&](int32_t x, int32_t y) -> bool {
+        for (int32_t dy = -3; dy <= 3; ++dy) {
+            for (int32_t dx = -3; dx <= 3; ++dx) {
+                if (!grid.in_bounds(x + dx, y + dy)) continue;
+                if (grid.get_cell({x + dx, y + dy}).base_owner_team != 255u) return true;
+            }
+        }
+        return false;
+    };
+    auto near_water_ring = [&](int32_t x, int32_t y) -> bool {
+        for (int32_t dy = -2; dy <= 2; ++dy) {
+            for (int32_t dx = -2; dx <= 2; ++dx) {
+                if (std::abs(dx) <= 1 && std::abs(dy) <= 1) continue;
+                if (is_water(x + dx, y + dy)) return true;
+            }
+        }
+        return false;
+    };
+    // Smooth low-frequency cluster field -> large smooth open dirt zones + organic irregular pebble clusters!
+    auto cluster_noise = [](float fx, float fy) -> float {
+        auto v2 = [](int32_t ix, int32_t iy) -> float {
+            const uint32_t h0 = hash_u32(static_cast<uint32_t>(ix * 374761393) ^ static_cast<uint32_t>(iy * 668265263) ^ 0x93d765u);
+            return static_cast<float>(h0 & 0x00ffffffu) / static_cast<float>(0x01000000u);
+        };
+        const int32_t ix = static_cast<int32_t>(std::floor(fx));
+        const int32_t iy = static_cast<int32_t>(std::floor(fy));
+        const float tx = fx - static_cast<float>(ix);
+        const float ty = fy - static_cast<float>(iy);
+        const float ux = tx * tx * (3.0f - 2.0f * tx);
+        const float uy = ty * ty * (3.0f - 2.0f * ty);
+        const float a = v2(ix, iy) * (1.0f - ux) + v2(ix + 1, iy) * ux;
+        const float b = v2(ix, iy + 1) * (1.0f - ux) + v2(ix + 1, iy + 1) * ux;
+        return a * (1.0f - uy) + b * uy;
+    };
 
     for (int32_t y = 1; y < gh - 1; ++y) {
         for (int32_t x = 1; x < gw - 1; ++x) {
             const auto& cell = grid.get_cell({x, y});
             if (cell.base_owner_team != 255u || cell.static_solid) continue;
             if (cell.terrain_type != ants::sim::TERRAIN_WALKABLE) continue;
-            // Keep immediate shoreline clear of floating pebbles over recessed water.
             if (is_water(x - 1, y) || is_water(x + 1, y) || is_water(x, y - 1) || is_water(x, y + 1)) continue;
 
             uint32_t rng = hash_u32(static_cast<uint32_t>(x * 73856093) ^ static_cast<uint32_t>(y * 19349663) ^ 0x51a7c3u);
             const bool mud_here = (cell.is_mud || cell.surface_type == ants::sim::SurfaceType::Mud);
             const bool mud_edge = !mud_here && (is_mud(x - 1, y) || is_mud(x + 1, y) || is_mud(x, y - 1) || is_mud(x, y + 1));
+            const bool water_bank = !mud_here && near_water_ring(x, y);
+            const bool hill_ring = !mud_here && near_anthill(x, y);
 
-            // 1. Organic 3D river pebbles & dirt clods (2-3 per sand tile, 1-2 per mud tile).
-            const int peb_n = mud_edge ? 3 : (mud_here ? 1 : 2);
-            for (int k = 0; k < peb_n; ++k) {
-                if (insts[0].size() >= 2600u) break;
-                if (rand01(rng) > (mud_edge ? 0.82f : 0.42f)) continue;
-                const float wx = static_cast<float>(x) + 0.12f + rand01(rng) * 0.76f;
-                const float wz = static_cast<float>(y) + 0.12f + rand01(rng) * 0.76f;
-                const float sc = 0.030f + rand01(rng) * 0.048f;
-                const float yaw = rand01(rng) * 6.2831853f;
-                const float tilt = (rand01(rng) - 0.5f) * 0.28f;
-                const float sq = 0.50f + rand01(rng) * 0.42f;
-                const float rough = mud_here ? (0.26f + rand01(rng) * 0.24f) : (0.56f + rand01(rng) * 0.30f);
-                const float tone = rand01(rng);
-                float r = 0.44f, g = 0.38f, b = 0.30f;
-                if (tone < 0.33f) { r = 0.26f; g = 0.25f; b = 0.27f; }       // dark river slate
-                else if (tone < 0.68f) { r = 0.54f; g = 0.44f; b = 0.33f; }  // warm sandstone
-                else { r = 0.68f; g = 0.62f; b = 0.52f; }                    // pale quartz grit
-                if (mud_here) { r *= 0.62f; g *= 0.58f; b *= 0.54f; }
-                insts[0].push_back({wx, -0.004f, wz, sc, yaw, tilt, sq, rough, r, g, b, 0.0f});
+            const float fx = static_cast<float>(x);
+            const float fy = static_cast<float>(y);
+            const float c_field = cluster_noise(fx * 0.21f + 3.1f, fy * 0.21f + 7.4f) * 0.65f
+                                + cluster_noise(fx * 0.48f + 11.2f, fy * 0.48f + 2.9f) * 0.35f;
+
+            // 1. Natural irregular pebble clusters (NEVER evenly spaced polka dots!):
+            //    Concentrate clusters near mud banks, water edges, and anthill bases; leave ~75% of open dirt smooth!
+            const float cluster_prob = (mud_edge || water_bank) ? (c_field > 0.44f ? 0.52f : 0.08f)
+                                     : (hill_ring ? (c_field > 0.48f ? 0.42f : 0.06f)
+                                     : (mud_here ? 0.02f : (c_field > 0.72f ? 0.26f : 0.0f)));
+            if (insts[0].size() < 2200u && rand01(rng) < cluster_prob) {
+                const float cx = fx + 0.18f + rand01(rng) * 0.64f;
+                const float cz = fy + 0.18f + rand01(rng) * 0.64f;
+                const int cl_n = 2 + static_cast<int>(rand01(rng) * 4.5f);
+                for (int k = 0; k < cl_n && insts[0].size() < 2200u; ++k) {
+                    const float ang = rand01(rng) * 6.2831853f;
+                    // First stone is anchor rock; satellites tuck tightly around it in an organic natural cluster!
+                    const float dist = (k == 0) ? 0.0f : (0.045f + rand01(rng) * 0.22f);
+                    const float wx = cx + std::cos(ang) * dist;
+                    const float wz = cz + std::sin(ang) * dist;
+                    // Broad natural scale range (0.35x to 1.70x): tiny grit beside occasional chunky garden stones.
+                    const float s_rnd = rand01(rng);
+                    const float scale_mul = (k == 0) ? (0.75f + s_rnd * 0.95f) : (0.35f + s_rnd * s_rnd * 0.95f);
+                    const float sc = 0.042f * scale_mul;
+                    const float yaw = rand01(rng) * 6.2831853f;
+                    const float tilt = (rand01(rng) - 0.5f) * 0.34f;
+                    const float sq = 0.44f + rand01(rng) * 0.46f;
+                    const float rough = (mud_here || mud_edge) ? (0.32f + rand01(rng) * 0.26f) : (0.62f + rand01(rng) * 0.28f);
+                    const float tone = rand01(rng);
+                    float r = 0.44f, g = 0.37f, b = 0.29f;
+                    if (tone < 0.34f) { r = 0.34f; g = 0.31f; b = 0.28f; }       // warm grey river pebble
+                    else if (tone < 0.72f) { r = 0.52f; g = 0.43f; b = 0.33f; }  // sunlit tan sandstone
+                    else { r = 0.64f; g = 0.57f; b = 0.47f; }                    // pale quartz gravel
+                    if (mud_here || mud_edge) { r *= 0.66f; g *= 0.62f; b *= 0.58f; }
+                    insts[0].push_back({wx, -0.005f, wz, sc, yaw, tilt, sq, rough, r, g, b, 0.0f});
+                }
             }
 
-            // 2. Fallen dry backyard twigs & bark splinters.
-            if (insts[1].size() < 650u && rand01(rng) < (mud_edge ? 0.32f : 0.13f)) {
-                const float wx = static_cast<float>(x) + 0.18f + rand01(rng) * 0.64f;
-                const float wz = static_cast<float>(y) + 0.18f + rand01(rng) * 0.64f;
-                const float sc = 0.042f + rand01(rng) * 0.042f;
+            // 2. Irregular fallen backyard twigs & bark splinters (near banks/mounds + rare open pockets).
+            const float twig_prob = (mud_edge || water_bank || hill_ring) ? (c_field > 0.45f ? 0.24f : 0.04f)
+                                  : (mud_here ? 0.02f : (c_field > 0.74f ? 0.10f : 0.0f));
+            if (insts[1].size() < 520u && rand01(rng) < twig_prob) {
+                const float wx = fx + 0.16f + rand01(rng) * 0.68f;
+                const float wz = fy + 0.16f + rand01(rng) * 0.68f;
+                const float sc = 0.044f + rand01(rng) * 0.048f;
                 const float yaw = rand01(rng) * 6.2831853f;
-                const float tilt = (rand01(rng) - 0.5f) * 0.12f;
-                insts[1].push_back({wx, -0.002f, wz, sc, yaw, tilt, 1.0f, 0.84f, 0.24f, 0.16f, 0.10f, 1.0f});
+                const float tilt = (rand01(rng) - 0.5f) * 0.14f;
+                insts[1].push_back({wx, -0.002f, wz, sc, yaw, tilt, 1.0f, 0.86f, 0.26f, 0.18f, 0.11f, 1.0f});
             }
 
-            // 3. Micro 3D grass sprouts fringing mud/sand borders.
-            if (insts[2].size() < 800u && !mud_here && rand01(rng) < (mud_edge ? 0.36f : 0.08f)) {
-                const float wx = static_cast<float>(x) + 0.15f + rand01(rng) * 0.70f;
-                const float wz = static_cast<float>(y) + 0.15f + rand01(rng) * 0.70f;
-                const float sc = 0.068f + rand01(rng) * 0.062f;
+            // 3. Organic micro 3D grass tufts tucked along mud edges, pond banks, and anthill skirts.
+            const float grass_prob = (mud_edge || water_bank) ? (c_field > 0.42f ? 0.34f : 0.05f)
+                                   : (hill_ring ? (c_field > 0.52f ? 0.22f : 0.03f) : 0.0f);
+            if (insts[2].size() < 700u && !mud_here && rand01(rng) < grass_prob) {
+                const float wx = fx + 0.14f + rand01(rng) * 0.72f;
+                const float wz = fy + 0.14f + rand01(rng) * 0.72f;
+                const float sc = 0.064f + rand01(rng) * 0.068f;
                 const float yaw = rand01(rng) * 6.2831853f;
-                const float g_var = 0.85f + rand01(rng) * 0.35f;
-                insts[2].push_back({wx, -0.005f, wz, sc, yaw, 0.0f, 1.0f, 0.68f, 0.11f * g_var, 0.31f * g_var, 0.07f * g_var, 2.0f});
+                const float g_var = 0.82f + rand01(rng) * 0.34f;
+                insts[2].push_back({wx, -0.005f, wz, sc, yaw, 0.0f, 1.0f, 0.68f, 0.11f * g_var, 0.28f * g_var, 0.07f * g_var, 2.0f});
             }
         }
     }
@@ -963,7 +1083,7 @@ void Renderer3D::destroy_hyper_hdr_fbo() noexcept {
 }
 
 void Renderer3D::composite_hyper_hdr(int32_t x, int32_t y, const LayoutRect& clip,
-                                     float depth_span, float near_plane, float far_plane, float radius) {
+                                     float depth_span, float near_plane, float far_plane, float radius, float time_sec) {
     gl::disable(gl::kBlend);
     gl::disable(gl::kDepthTest);
     gl::disable(gl::kCullFace);
@@ -995,6 +1115,7 @@ void Renderer3D::composite_hyper_hdr(int32_t x, int32_t y, const LayoutRect& cli
     hyper_post_prog_.set_vec2("u_pixel", 1.0f / static_cast<float>(hyper_w_), 1.0f / static_cast<float>(hyper_h_));
     hyper_post_prog_.set_vec3("u_projection", depth_span, near_plane, far_plane);
     hyper_post_prog_.set_float("u_radius", radius);
+    hyper_post_prog_.set_float("u_time", time_sec);
     gl::bind_texture(gl::kTexture2D, hyper_color_tex_);
     gl::active_texture(gl::kTexture1);
     gl::bind_texture(gl::kTexture2D, hyper_depth_tex_);

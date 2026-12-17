@@ -107,6 +107,7 @@ uint8_t extract_team_slot(const cgltf_data* data, const cgltf_material* mat, boo
         const std::string_view n(mat->name);
         if (n == "chitin_team" || n == "weather_team_patch") return 1u;
         if (n == "chitin_dark") return 2u;
+        if (n == "item_hyper_soil_berm") return 4u;
         // Anthill-only custom colony recoloring slots (checked BEFORE extras.team_slot == 0,
         // and active in shader ONLY when seat has a custom color override):
         //   slot 3 = vivid waving colony banner flag, cap & primary team accents

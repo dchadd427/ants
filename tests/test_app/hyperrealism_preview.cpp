@@ -91,20 +91,38 @@ void dress_scene(SimulationEngine& sim, ants::assets::LevelData& level, TileCoor
         level.food_schedules.push_back(anchor);
     }
     if (add_phone) {
-        // Place stationary cracked smartphone (mapped to fdcola1 chd_id 276 in preview pack) on open left dirt!
-        ants::sim::FoodObject phone{};
-        phone.col = static_cast<uint16_t>(p.x - 4);
-        phone.row = static_cast<uint16_t>(p.y);
-        phone.units = 4u;
-        phone.value = 10u;
-        phone.remaining = 4u;
-        phone.thresholds = {4u};
-        phone.stage_tiles = {276u};
-        grid.add_food_object(phone);
-        ants::assets::FoodSchedule anchor{};
-        anchor.x = phone.col;
-        anchor.y = phone.row;
-        level.food_schedules.push_back(anchor);
+        // Place half-buried angled cracked smartphone + dirt berm (fdcola1, chd_id 276) on open upper-left dirt,
+        // plus Astra's brand-new hyper_pizza_tube (pizzatube, chd_id 389) on open lower-right dirt at full hero scale!
+        auto place_prop = [&](int dx, int dy, uint16_t chd_id, int fw, int fh) {
+            ants::sim::FoodObject obj{};
+            obj.col = static_cast<uint16_t>(p.x + dx);
+            obj.row = static_cast<uint16_t>(p.y + dy);
+            obj.units = 4u;
+            obj.value = 10u;
+            obj.remaining = 4u;
+            obj.thresholds = {4u};
+            obj.stage_tiles = {chd_id};
+            grid.add_food_object(obj);
+            // Reserve full multi-tile footprint so fit_obstacle preserves authentic 3D scale!
+            for (int r = 0; r < fh; ++r) {
+                for (int c = 0; c < fw; ++c) {
+                    const int32_t tx = static_cast<int32_t>(obj.col) + c - fw / 2;
+                    const int32_t ty = static_cast<int32_t>(obj.row) + r - fh / 2;
+                    if (!grid.in_bounds(tx, ty)) continue;
+                    auto& cell = grid.get_cell_mut({tx, ty});
+                    cell.static_solid = true;
+                    cell.interactive_id = chd_id;
+                    cell.anchor_x = static_cast<int16_t>(obj.col);
+                    cell.anchor_y = static_cast<int16_t>(obj.row);
+                }
+            }
+            ants::assets::FoodSchedule anchor{};
+            anchor.x = obj.col;
+            anchor.y = obj.row;
+            level.food_schedules.push_back(anchor);
+        };
+        place_prop(-4, -1, 276u, 3, 3);  // Angled half-buried cracked smartphone sticking out of seamless dirt mound
+        place_prop(4, 3, 389u, 3, 1);    // Astra hyper_pizza_tube.glb on lower-right sunny dirt (below Potted Meat!)
     }
     sim.mark_world_state_dirty();
 }

@@ -737,23 +737,48 @@ void main() {
             }
         }
 )GLSL" R"GLSL(
-        // Seamless world-space terrain-to-anthill soil blending (v_teamSlot == 4u): anthill rises organically out of the 2K dirt!
+        // Seamless world-space terrain-to-soil blending (v_teamSlot == 4u): anthills & half-buried phone berm
+        // rise organically out of the stochastic-bombed 2K Poly Haven dirt with ZERO repeating pattern!
         if (v_teamSlot == 4u && u_hasPhotoTex != 0) {
             vec2 wp = v_worldPos.xz;
-            vec2 baseUv = wp * 0.31;
-            vec2 altUv = mat2(0.80, -0.60, 0.60, 0.80) * (wp * 0.27) + vec2(0.37, 0.61);
-            float tBlend = smoothstep(0.30, 0.70, vnoise3(vec3(wp * 0.19, 1.3)));
-            vec3 groundSoil = mix(texture(u_photoAlbedoArr, vec3(baseUv, 0.0)).rgb,
-                                  texture(u_photoAlbedoArr, vec3(altUv, 0.0)).rgb, tBlend * 0.45) * vec3(1.48, 1.38, 1.18);
-            vec3 groundNrm = texture(u_photoNormalArr, vec3(baseUv, 0.0)).xyz * 2.0 - 1.0;
-            vec3 worldGroundN = normalize(vec3(groundNrm.x * 0.90, max(groundNrm.z, 0.25), -groundNrm.y * 0.90));
-            float groundRough = clamp(texture(u_photoRhArr, vec3(baseUv, 0.0)).r * 1.18, 0.52, 0.95);
-            float hNoise = (vnoise3(v_worldPos * 2.8) - 0.5) * 0.16;
-            // 100% seamless match at y=0 skirt, smoothly transitioning to slightly darker excavated mound earth higher up.
-            float skirtBlend = 1.0 - smoothstep(0.02, 0.56, v_worldPos.y + hNoise);
-            vec3 moundExcavated = mix(groundSoil * 0.76, groundSoil * mix(vec3(0.72), clamp(albedo * 1.9, 0.45, 1.15), 0.36), 0.55);
+            vec2 uv = wp * 0.24;
+            vec2 dx = dFdx(uv), dy = dFdy(uv);
+            vec2 s = mat2(1.0, 0.0, -0.57735027, 1.15470054) * uv;
+            vec2 hi = floor(s), hf = fract(s);
+            vec2 v1 = hi, v2 = hi + vec2(1.0, 1.0);
+            vec2 v3 = (hf.x > hf.y) ? (hi + vec2(1.0, 0.0)) : (hi + vec2(0.0, 1.0));
+            vec3 bw = pow(max(vec3(1.0 - max(hf.x, hf.y), min(hf.x, hf.y), abs(hf.x - hf.y)), vec3(1e-4)), vec3(2.6));
+            bw /= (bw.x + bw.y + bw.z);
+            vec2 verts[3] = vec2[3](v1, v2, v3);
+            float ws[3] = float[3](bw.x, bw.y, bw.z);
+            vec3 albS = vec3(0.0), nrmS = vec3(0.0);
+            float rS = 0.0;
+            for (int k = 0; k < 3; ++k) {
+                vec3 p3 = fract(vec3(verts[k].xyx) * vec3(0.1031, 0.1030, 0.0973));
+                p3 += dot(p3, p3.yzx + 33.33);
+                vec2 hh = fract((p3.xx + p3.yz) * p3.zy);
+                float ang = hh.x * 6.2831853;
+                float cs = cos(ang), sn = sin(ang);
+                mat2 rot = mat2(cs, -sn, sn, cs);
+                vec2 ruv = rot * uv + hh;
+                vec2 rdx = rot * dx, rdy = rot * dy;
+                albS += textureGrad(u_photoAlbedoArr, vec3(ruv, 0.0), rdx, rdy).rgb * ws[k];
+                vec3 nn = textureGrad(u_photoNormalArr, vec3(ruv, 0.0), rdx, rdy).xyz * 2.0 - 1.0;
+                nrmS += vec3(cs * nn.x + sn * nn.y, -sn * nn.x + cs * nn.y, nn.z) * ws[k];
+                rS += textureGrad(u_photoRhArr, vec3(ruv, 0.0), rdx, rdy).r * ws[k];
+            }
+            nrmS = normalize(nrmS);
+            float macroS = vnoise3(vec3(wp * 0.085 + vec2(4.7, 9.2), 0.5)) * 0.60
+                         + vnoise3(vec3(wp * 0.21 + vec2(11.3, 2.8), 0.5)) * 0.40;
+            vec3 groundSoil = albS * vec3(1.44, 1.34, 1.15) * mix(vec3(0.91, 0.89, 0.85), vec3(1.10, 1.06, 0.99), macroS);
+            vec3 worldGroundN = normalize(vec3(nrmS.x * 0.78, max(nrmS.z, 0.30), -nrmS.y * 0.78));
+            float groundRough = clamp(rS * 1.18, 0.54, 0.96);
+            float hNoise = (vnoise3(v_worldPos * 2.8) - 0.5) * 0.14;
+            // 100% seamless match at y=0 skirt, smoothly transitioning to freshly excavated darker earth up the slope.
+            float skirtBlend = 1.0 - smoothstep(0.015, 0.48, v_worldPos.y + hNoise);
+            vec3 moundExcavated = mix(groundSoil * 0.78, groundSoil * mix(vec3(0.74), clamp(albedo * 1.8, 0.48, 1.15), 0.32), 0.52);
             albedo = mix(moundExcavated, groundSoil, skirtBlend);
-            N = normalize(mix(normalize(mix(N, worldGroundN, 0.52)), worldGroundN, skirtBlend * 0.85));
+            N = normalize(mix(normalize(mix(N, worldGroundN, 0.54)), worldGroundN, skirtBlend * 0.88));
             rough = mix(clamp(groundRough * 0.96, 0.58, 0.96), groundRough, skirtBlend);
             met = 0.0;
             coatW = 0.0;
@@ -861,9 +886,9 @@ void main() {
             float dist = length(toL);
             vec3 L = toL / max(dist, 0.001);
             float flick = 0.80 + 0.14*sin(u_time*13.7 + float(gi)*2.3) + 0.08*sin(u_time*27.3 + float(gi)*5.1);
-            float rad = max(glw.z * 1.55, 0.70);
-            float att = exp(-(dist*dist)/(rad*rad*0.52)) * glw.w * flick;
-            vec3 fireCol = u_glowColors[gi] * vec3(1.50, 0.78, 0.28) * (2.8 * att);
+            float rad = max(glw.z * 1.18, 0.58);
+            float att = exp(-(dist*dist)/(rad*rad*0.48)) * glw.w * flick;
+            vec3 fireCol = u_glowColors[gi] * vec3(1.42, 0.74, 0.26) * (2.3 * att);
             float wrap = clamp((dot(N, L) + 0.35) / 1.35, 0.0, 1.0);
             Lo += albedo * (1.0 - met) * (wrap / PI) * fireCol;
             vec3 fSpec = coatLight(L, fireCol, N_coat, V, matKind == 2 ? 0.48 : max(coatR, 0.15)) * (matKind == 2 ? 0.08 : max(coatW, 0.32));

@@ -983,6 +983,49 @@ vec3 applyFlyoverHaze(vec3 col, vec3 wp) {
     float haze = clamp(max(distHaze * 0.86, edgeHaze), 0.0, 1.0) * u_flyoverFog.a;
     return mix(col, u_flyoverFog.rgb, haze);
 }
+#if !defined(ANTS_WEBGL)
+// Inigo Quilez 3-tap equilateral hex-lattice stochastic texture bombing:
+// rotates & translates each cell by random 0..360 deg (with exact inverse normal rotation & textureGrad!)
+// so ZERO repeating grid pattern is ever visible across the map.
+void tgHexBombPhoto(vec2 uv, float layer, out vec3 outAlb, out vec3 outNrm, out vec3 outRh) {
+    vec2 dx = dFdx(uv);
+    vec2 dy = dFdy(uv);
+    vec2 s = mat2(1.0, 0.0, -0.57735027, 1.15470054) * uv;
+    vec2 i = floor(s);
+    vec2 f = fract(s);
+    vec2 v1 = i;
+    vec2 v2 = i + vec2(1.0, 1.0);
+    vec2 v3 = (f.x > f.y) ? (i + vec2(1.0, 0.0)) : (i + vec2(0.0, 1.0));
+    float b1 = 1.0 - max(f.x, f.y);
+    float b2 = min(f.x, f.y);
+    float b3 = abs(f.x - f.y);
+    vec3 bw = pow(max(vec3(b1, b2, b3), vec3(1e-4)), vec3(2.6));
+    bw /= (bw.x + bw.y + bw.z);
+)GLSL" R"GLSL(
+    vec2 verts[3] = vec2[3](v1, v2, v3);
+    float ws[3] = float[3](bw.x, bw.y, bw.z);
+    outAlb = vec3(0.0);
+    outNrm = vec3(0.0);
+    outRh = vec3(0.0);
+    for (int k = 0; k < 3; ++k) {
+        vec2 h = tgHash2(verts[k] + vec2(layer * 17.3, layer * 9.1));
+        float ang = h.x * 6.2831853;
+        float cs = cos(ang), sn = sin(ang);
+        mat2 rot = mat2(cs, -sn, sn, cs);
+        vec2 ruv = rot * uv + h;
+        vec2 rdx = rot * dx;
+        vec2 rdy = rot * dy;
+        vec3 a = textureGrad(u_photoAlbedoArr, vec3(ruv, layer), rdx, rdy).rgb;
+        vec3 n = textureGrad(u_photoNormalArr, vec3(ruv, layer), rdx, rdy).xyz * 2.0 - 1.0;
+        vec2 nRot = vec2(cs * n.x + sn * n.y, -sn * n.x + cs * n.y);
+        vec3 rh = textureGrad(u_photoRhArr, vec3(ruv, layer), rdx, rdy).rgb;
+        outAlb += a * ws[k];
+        outNrm += vec3(nRot, n.z) * ws[k];
+        outRh += rh * ws[k];
+    }
+    outNrm = normalize(outNrm);
+}
+#endif
 )GLSL";
 
 constexpr const char* kTileGroundFsPart2 = R"GLSL(
@@ -1059,12 +1102,32 @@ void main() {
     }
     vec3 scatterLight = u_keyColor * (0.16 * mix(0.50, 1.0, bedSh) * (0.48 + 0.52 * sunUp)) +
                         u_skyColor * 0.30 * u_lightMix.x + u_fillColor * 0.14;
-    if (u_hyperrealism != 0) bedLit += caustGlow*(bedAlbedo+vec3(0.035))*0.48;
-    vec3 bedCol = bedLit * trans + scatterAlbedo * scatterLight * (1.0 - trans);
+    vec3 bedCol = vec3(0.0);
+    if (u_hyperrealism != 0) {
+        // Realistic shallow backyard puddle bed: darkened wet mud/pebble bed under clear-to-olive/brown
+        // Beer-Lambert shallow water -> deep reflective dark slate/olive center (NO cartoon cyan Voronoi web!).
+        vec3 hyperShallow = mix(vec3(0.085, 0.068, 0.044), vec3(0.165, 0.132, 0.088), bedTex);
+        vec3 hyperDeep = mix(vec3(0.016, 0.028, 0.026), vec3(0.032, 0.050, 0.044), bedTex);
+        vec3 hBedAlb = mix(hyperShallow, hyperDeep, smoothstep(0.06, 0.86, bedDepth));
+        if (u_quality >= 1 && aaPeb > 0.03) {
+            vec4 hPeb = tgGravelLayer(pRefr * 4.2, mix(0.74, 0.30, bedDepth));
+            vec3 hPebCol = tgGravelColor(hPeb.z) * vec3(0.46, 0.42, 0.34) * (0.80 + 0.30 * hPeb.y);
+            hBedAlb = mix(hBedAlb, hPebCol, hPeb.x * aaPeb * mix(0.62, 0.24, bedDepth));
+        }
+        // Ultra-subtle sunlit underwater dapple strictly near the shallow bank (zero bright cyan web!).
+        float softDapple = smoothstep(0.35, 0.82, tgNoise(pRefr * 1.9 + vec2(u_time * 0.08, -u_time * 0.06))) * bedSh * (1.0 - bedDepth) * 0.14;
+        vec3 hBedLit = hBedAlb * (bedLight * 0.92 + u_keyColor * vec3(1.0, 0.94, 0.78) * softDapple);
+        float hOptD = mix(0.24, 2.25, bedDepth);
+        vec3 hTrans = exp(-vec3(1.42, 0.96, 0.82) * hOptD);
+        vec3 hScatter = mix(vec3(0.036, 0.048, 0.032), vec3(0.010, 0.026, 0.032), bedDepth);
+        bedCol = hBedLit * hTrans + hScatter * scatterLight * (1.0 - hTrans);
+    } else {
+        bedCol = bedLit * trans + scatterAlbedo * scatterLight * (1.0 - trans);
+    }
     vec3 outBed = applyFog3State(applyFlyoverHaze(u_hyperrealism != 0 ? bedCol * 1.12 * u_lightMix.z : tgToSrgb(tgAces(bedCol * 1.12 * u_lightMix.z)), v_worldPos), fogSt);
     fragColor = vec4(outBed, 1.0);
     return;
-
+)GLSL" R"GLSL(
 #elif defined(TERRAIN_PASS_WATER)
     // Fast early-out for dry land pixels during translucent water pass (before fog/fwidth/noise!)
     float rawMaskW = sampleMaskRaw(p).a;
@@ -1229,21 +1292,52 @@ void main() {
 )GLSL" R"GLSL(
     if (u_hyperrealism != 0) {
 #if !defined(ANTS_WEBGL)
-        // Real Poly Haven Garden HDRI reflection + dancing animated sunlit underwater caustics + ripple micro-normals!
-        vec2 wuv1 = p * 2.4 + vec2(u_time * 0.16, -u_time * 0.11);
-        vec2 wuv2 = p * 3.9 + vec2(-u_time * 0.13, u_time * 0.19);
-        float c1 = tgNoise(wuv1);
-        float c2 = tgNoise(wuv2);
-        float caust = pow(clamp(1.0 - abs(c1 - c2) * 3.2, 0.0, 1.0), 3.0) * sh * smoothstep(0.18, 0.65, waterW);
-        vec3 hdriRefl = reflSky;
+        // Realistic shallow backyard puddle water: mirror-smooth Fresnel sky & Poly Haven Rose Garden canopy
+        // reflections, subtle realistic wind micro-ripples, dark olive-slate Beer-Lambert depth body, and crisp
+        // specular sun + warm firelight glints (ZERO fake cyan Voronoi fractal caustics!).
+        vec2 ripUv1 = p * 2.1 + vec2(u_time * 0.09, -u_time * 0.06);
+        vec2 ripUv2 = p * 4.3 + vec2(-u_time * 0.07, u_time * 0.11);
+        float r0 = tgNoise(ripUv1) * 0.65 + tgNoise(ripUv2) * 0.35;
+        float rx = tgNoise(ripUv1 + vec2(0.08, 0.0)) * 0.65 + tgNoise(ripUv2 + vec2(0.08, 0.0)) * 0.35 - r0;
+        float rz = tgNoise(ripUv1 + vec2(0.0, 0.08)) * 0.65 + tgNoise(ripUv2 + vec2(0.0, 0.08)) * 0.35 - r0;
+        vec3 Ncalm = normalize(vec3(-rx * 0.16 * shoreCalm - waveGrad.x * 0.22, 1.0, -rz * 0.16 * shoreCalm - waveGrad.y * 0.22));
+        vec3 Rcalm = reflect(-V, Ncalm);
+        float NoVc = clamp(dot(Ncalm, V), 0.02, 1.0);
+        float fresC = clamp(0.02 + 0.98 * pow(1.0 - NoVc, 5.0) + 0.26 * (1.0 - NoVc) * (1.0 - NoVc), 0.03, 0.92);
+
+        vec3 hdriRefl = reflSky * vec3(0.86, 0.92, 0.96);
         if (u_hasHdri != 0) {
-            vec3 rd = normalize(R);
+            vec3 rd = normalize(Rcalm);
             float hu = atan(rd.z, rd.x) * 0.15915494 + 0.5;
             float hv = acos(clamp(rd.y, -1.0, 1.0)) * 0.31830989;
-            hdriRefl = textureLod(u_hdriTex, vec2(hu, hv), 0.75).rgb;
-            hdriRefl = hdriRefl / (vec3(1.0) + hdriRefl * 0.18) * mix(0.55, 1.0, sh);
+            hdriRefl = textureLod(u_hdriTex, vec2(hu, hv), 0.35).rgb;
+            hdriRefl = hdriRefl / (vec3(1.0) + hdriRefl * 0.22) * mix(0.50, 1.0, sh);
         }
-        surfaceLit += hdriRefl * (0.58 * fres * u_lightMix.x) + u_keyColor * (0.48 * specTotal) + vec3(0.42, 0.72, 0.78) * caust * 0.24;
+        vec3 pBody = mix(vec3(0.024, 0.028, 0.018), vec3(0.009, 0.020, 0.024), smoothstep(0.08, 0.92, wDeep));
+)GLSL" R"GLSL(
+        vec3 Hc = normalize(u_keyDir + V);
+        float NoHc = max(dot(Ncalm, Hc), 0.0);
+        float sunGlint = tgDggx(NoHc, 0.026) * 0.030 * sh * smoothstep(0.46, 0.66, waterW);
+        sunGlint = sunGlint / (1.0 + sunGlint * 0.85);
+        vec3 fireRefl = vec3(0.0);
+        if (u_glowCount > 0) {
+            for (int fi = 0; fi < 8; ++fi) {
+                if (fi >= u_glowCount) break;
+                vec4 glw = u_glows[fi];
+                vec3 toF = vec3(glw.x, 0.42, glw.y) - v_worldPos;
+                float fd = length(toF);
+                vec3 Hf = normalize(toF / max(fd, 0.001) + V);
+                float fSpec = tgDggx(max(dot(Ncalm, Hf), 0.0), 0.055) * 0.045;
+                float flick = 0.82 + 0.18 * sin(u_time * 13.7 + float(fi) * 2.3);
+                fireRefl += u_glowColors[fi] * vec3(1.4, 0.78, 0.32) * exp(-(fd * fd) / max(glw.z * glw.z * 1.4, 0.5)) * glw.w * flick * (0.28 + fSpec);
+            }
+        }
+        surfaceLit = pBody * (u_keyColor * 0.20 * shShade + u_skyColor * 0.14 * u_lightMix.x)
+                   + hdriRefl * (fresC * 1.12 * u_lightMix.x)
+                   + u_keyColor * (sunGlint * 1.95)
+                   + fireRefl;
+        surfAlpha = clamp(mix(0.16, 0.46, wDeep) + fresC * 0.52 + clamp(sunGlint * 0.65, 0.0, 0.42), 0.0, 0.92);
+        outAlpha = shoreAlpha * surfAlpha * fogSt.x;
 #else
         surfaceLit += reflSky*(0.42*fres*u_lightMix.x)+u_keyColor*(0.63*specTotal);
 #endif
@@ -1436,6 +1530,7 @@ void main() {
     float stormPuddle = 0.0;
     float stormPuddleRing = 0.0;
     float snowMask = 0.0;
+    vec3 hyperWetEnvSpec = vec3(0.0);
     if (u_pbrFloor != 0) {
         float wM0 = m0.r, wS0 = m0.g, wL0 = m0.b;
         float wG0 = max(0.0, 1.0 - wM0 - wS0 - wL0 - waterW);
@@ -1745,83 +1840,95 @@ void main() {
         if (u_hyperrealism != 0) {
 #if !defined(ANTS_WEBGL)
         if (u_hasPhotoTex != 0) {
-            // Real 2K CC0 Poly Haven photogrammetry PBR ground + 8-step Parallax Occlusion Mapping (POM)!
+            // Inigo Quilez 3-tap Hex Stochastic Texture Bombing on 2K Poly Haven dirt + smooth glossy wet mud!
 )GLSL" R"GLSL(
-            vec2 baseUv = p * 0.31;
-            vec2 altUv = mat2(0.80, -0.60, 0.60, 0.80) * (p * 0.27) + vec2(0.37, 0.61);
-            float tileBlend = smoothstep(0.30, 0.70, tgNoise(p * 0.19 + vec2(3.1, 7.4)));
             float bSum = max(wS + wM + wG, 1e-4);
             float pS = wS / bSum;
             float pM = wM / bSum;
             float pG = wG / bSum;
-
-            // 8-step raymarched Parallax Occlusion Mapping along tangent view ray.
-            // Note: wG is the backyard sandy-soil walkable ground; map both wS & wG to real 2K scanned soil (layer 0)
-            // with warm backyard earth harmonization, and wM to real 2K scanned wet dark mud (layer 1).
             float pDry = pS + pG;
+
+            // Gentle POM strictly on dry sandy backyard soil (ZERO rocky cobblestone POM on smooth wet mud!).
             vec3 Vpom = normalize(u_isOrtho != 0 ? u_viewDir : (u_cameraPos - v_worldPos));
-            vec2 pDir = (Vpom.xz / max(Vpom.y, 0.42)) * 0.048;
-            const int kPomSteps = 8;
-            float layerD = 1.0 / float(kPomSteps);
-            float curLayer = 0.0;
-            vec2 dUv = pDir * layerD;
-            vec2 curUv = baseUv;
-            float curH = pDry * texture(u_photoRhArr, vec3(curUv, 0.0)).g
-                       + pM * texture(u_photoRhArr, vec3(curUv, 1.0)).g;
-            float prevH = curH;
-            for (int pi = 0; pi < kPomSteps; ++pi) {
-                if (curLayer >= 1.0 - curH) break;
-                prevH = curH;
-                curUv -= dUv;
-                curLayer += layerD;
-                curH = pDry * texture(u_photoRhArr, vec3(curUv, 0.0)).g
-                     + pM * texture(u_photoRhArr, vec3(curUv, 1.0)).g;
+            vec2 dryUv = p * 0.24;
+            vec2 mudUv = p * 0.19;
+            if (pDry > 0.05) {
+                vec2 pDir = (Vpom.xz / max(Vpom.y, 0.45)) * (0.032 * pDry);
+                const int kPomSteps = 6;
+                float layerD = 1.0 / float(kPomSteps);
+                float curLayer = 0.0;
+                vec2 dUv = pDir * layerD;
+                vec2 curUv = dryUv;
+                float curH = texture(u_photoRhArr, vec3(curUv, 0.0)).g;
+                float prevH = curH;
+                for (int pi = 0; pi < kPomSteps; ++pi) {
+                    if (curLayer >= 1.0 - curH) break;
+                    prevH = curH;
+                    curUv -= dUv;
+                    curLayer += layerD;
+                    curH = texture(u_photoRhArr, vec3(curUv, 0.0)).g;
+                }
+                vec2 prevUv = curUv + dUv;
+                float afterD = (1.0 - curH) - curLayer;
+                float beforeD = (1.0 - prevH) - (curLayer - layerD);
+                float pomW = clamp(afterD / max(afterD - beforeD, 1e-4), 0.0, 1.0);
+                dryUv = mix(curUv, prevUv, pomW);
             }
-            vec2 prevUv = curUv + dUv;
-            float afterD = (1.0 - curH) - curLayer;
-            float beforeD = (1.0 - prevH) - (curLayer - layerD);
-            float pomW = clamp(afterD / max(afterD - beforeD, 1e-4), 0.0, 1.0);
-            vec2 uvA = mix(curUv, prevUv, pomW);
-            vec2 uvB = altUv - (baseUv - uvA) * 0.85;
-)GLSL" R"GLSL(
-            // Sample real 2K photogrammetry albedo, OpenGL normal map, and roughness/height.
-            vec3 albS = mix(texture(u_photoAlbedoArr, vec3(uvA, 0.0)).rgb, texture(u_photoAlbedoArr, vec3(uvB, 0.0)).rgb, tileBlend * 0.45);
-            vec3 albM = mix(texture(u_photoAlbedoArr, vec3(uvA, 1.0)).rgb, texture(u_photoAlbedoArr, vec3(uvB, 1.0)).rgb, tileBlend * 0.45);
-            vec3 nrmS = texture(u_photoNormalArr, vec3(uvA, 0.0)).xyz * 2.0 - 1.0;
-            vec3 nrmM = texture(u_photoNormalArr, vec3(uvA, 1.0)).xyz * 2.0 - 1.0;
-            vec2 rhS  = texture(u_photoRhArr, vec3(uvA, 0.0)).rg;
-            vec2 rhM  = texture(u_photoRhArr, vec3(uvA, 1.0)).rg;
 
-            // Harmonize real scanned sunlit backyard sandy-soil & wet dark mud with TREASURE.LVL readability.
-            vec3 drySoil = albS * mix(vec3(1.48, 1.38, 1.18), vec3(1.62, 1.50, 1.28), pS);
-            vec3 wetEarth = albM * vec3(0.60, 0.54, 0.48);
-            vec3 photoAlb = pDry * drySoil + pM * wetEarth;
+            // 3-tap Hex Stochastic Texture Bombing eliminates 100% of grid/tiling repetition!
+            vec3 albS, nrmS, rhS;
+            vec3 albM, nrmM, rhM;
+            tgHexBombPhoto(dryUv, 0.0, albS, nrmS, rhS);
+            tgHexBombPhoto(mudUv, 1.0, albM, nrmM, rhM);
+
+            // Macro low-frequency moisture & organic earth-tone variation across the yard
+            float macroSoil = tgNoise(p * 0.085 + vec2(4.7, 9.2)) * 0.60 + tgNoise(p * 0.21 + vec2(11.3, 2.8)) * 0.40;
+            vec3 soilTone = mix(vec3(0.91, 0.89, 0.85), vec3(1.10, 1.06, 0.99), macroSoil);
+            vec3 drySoil = albS * mix(vec3(1.44, 1.34, 1.15), vec3(1.58, 1.46, 1.24), pS) * soilTone;
+            // Smooth viscous glossy wet dark-brown backyard mud (rich dark espresso/peat earth, ZERO grey washout or cobble!)
+            vec3 wetMudCol = albM * vec3(1.18, 1.02, 0.86) * mix(vec3(0.86, 0.82, 0.76), vec3(1.14, 1.08, 1.00), macroSoil);
+            vec3 photoAlb = pDry * drySoil + pM * wetMudCol;
             float maskNonSlate = clamp(1.0 - wL, 0.0, 1.0);
-            albedo = mix(albedo, mix(albedo * 0.22 + photoAlb * 0.84, photoAlb, 0.82), maskNonSlate * (1.0 - snowMask));
-            vec3 photoN = normalize(pDry * nrmS + pM * nrmM);
-            vec3 worldPhotoN = normalize(vec3(photoN.x * 0.92, max(photoN.z, 0.24), -photoN.y * 0.92));
-            N = normalize(mix(N, worldPhotoN, maskNonSlate * 0.88 * (1.0 - snowMask)));
+            albedo = mix(albedo, mix(albedo * 0.16 + photoAlb * 0.88, photoAlb, 0.88), maskNonSlate * (1.0 - snowMask));
 
-            float photoRough = pDry * clamp(rhS.r * 1.18, 0.50, 0.95)
-                             + pM * clamp(rhM.r * 0.70, 0.14, 0.88);
-            // Glossy wet mud puddles in photogrammetry displacement troughs!
-            float mudPuddle = smoothstep(0.60, 0.22, rhM.g) * smoothstep(0.25, 0.72, tgNoise(p * 0.55 + vec2(2.3, 5.1))) * wM;
-            albedo *= mix(1.0, 0.64, mudPuddle);
-            rough = mix(rough, mix(photoRough, 0.09, mudPuddle), maskNonSlate * (1.0 - snowMask));
-            specBoost = mix(specBoost, mix(0.14, 0.85, mudPuddle), maskNonSlate * (1.0 - snowMask));
-            // Specular AA on photogrammetry micro-normals to eliminate pan shimmer!
+            // Soft organic moisture transition rim where wet mud meets dry sand + ~0.25-tile wet mud water shoreline!
+            float mudRim = smoothstep(0.02, 0.48, wM0) * (1.0 - wM) * (1.0 - wL);
+            float shoreWetRing = smoothstep(0.01, 0.46, waterW + (macroSoil - 0.5) * 0.08) * (1.0 - wL);
+            float rimWet = clamp(max(mudRim * 0.78, shoreWetRing), 0.0, 1.0);
+            albedo *= mix(1.0, 0.46, rimWet);
 )GLSL" R"GLSL(
+            // Smooth liquid-like undulating normals on slick wet mud, crisp sandy grain on dry soil
+            vec3 worldDryN = normalize(vec3(nrmS.x * 0.78, max(nrmS.z, 0.30), -nrmS.y * 0.78));
+            vec3 worldMudN = normalize(vec3(nrmM.x * 0.72, max(nrmM.z, 0.48), -nrmM.y * 0.72));
+            vec3 worldPhotoN = normalize(pDry * worldDryN + pM * worldMudN);
+            N = normalize(mix(N, worldPhotoN, maskNonSlate * 0.90 * (1.0 - snowMask)));
+            // Flatten normals gently inside glossy pooled mud & wet water shoreline
+            float mudPuddle = clamp(max(rhM.b * 0.92 + smoothstep(0.46, 0.16, rhM.g) * 0.42, 0.36) * wM, 0.0, 1.0);
+            float glossyWet = clamp(max(mudPuddle, shoreWetRing * 0.88), 0.0, 1.0);
+            N = normalize(mix(N, vec3(0.0, 1.0, 0.0), glossyWet * 0.32));
+
+            float dryRough = clamp(rhS.r * 1.18, 0.54, 0.96);
+            float mudRough = clamp(mix(0.22, 0.08, mudPuddle), 0.08, 0.24);
+            float photoRough = pDry * dryRough + pM * mudRough;
+            photoRough = mix(photoRough, 0.11, rimWet * 0.90);
+            rough = mix(rough, photoRough, maskNonSlate * (1.0 - snowMask));
+            specBoost = mix(specBoost, mix(0.10, 1.35, clamp(pM * 0.88 + glossyWet * 0.65, 0.0, 1.0)), maskNonSlate * (1.0 - snowMask));
+            // Specular AA on photogrammetry micro-normals to eliminate pan shimmer!
             vec3 dTNx = dFdx(N); vec3 dTNy = dFdy(N);
             float tnVar = clamp(dot(dTNx, dTNx) + dot(dTNy, dTNy), 0.0, 1.0);
             rough = sqrt(clamp(rough * rough + tnVar * 0.55, 0.08, 0.98));
-            // Real Poly Haven Garden HDRI wet-mud sky bounce!
-            if (u_hasHdri != 0 && mudPuddle > 0.02) {
+            // Physical Fresnel specular sky & Poly Haven Rose Garden HDRI reflections on slick wet mud & water shoreline
+            // (accumulated as SPECULAR reflection in lit, NEVER added to diffuse albedo!).
+            if (u_hasHdri != 0 && (pM > 0.04 || rimWet > 0.04)) {
                 vec3 Rm = reflect(-Vpom, N);
                 float hu = atan(Rm.z, Rm.x) * 0.15915494 + 0.5;
                 float hv = acos(clamp(Rm.y, -1.0, 1.0)) * 0.31830989;
-                vec3 mudEnv = textureLod(u_hdriTex, vec2(hu, hv), clamp(rough * 6.0, 0.6, 5.5)).rgb;
-                mudEnv = mudEnv / (vec3(1.0) + mudEnv * 0.20);
-                albedo += mudEnv * mudPuddle * 0.18;
+                vec3 mudEnv = textureLod(u_hdriTex, vec2(hu, hv), clamp(rough * 3.8, 0.25, 3.2)).rgb;
+                mudEnv = mudEnv / (vec3(1.0) + mudEnv * 0.22);
+                float NoVm = clamp(dot(N, Vpom), 0.04, 1.0);
+                float fresM = 0.03 + 0.97 * pow(1.0 - NoVm, 5.0);
+                float wetReflW = clamp(pM * (0.45 + 0.55 * mudPuddle) + shoreWetRing * 0.78, 0.0, 1.0);
+                hyperWetEnvSpec = mudEnv * wetReflW * (0.095 + 0.62 * fresM) * mix(0.40, 1.0, sh);
             }
         } else {
             vec2 soilMacro = p*6.5;
@@ -1906,7 +2013,7 @@ void main() {
             ? (wS * smoothstep(0.86, 0.97, tgNoise(p * 62.0)) * nh32 * 0.42 * aaSpark)
             : 0.0;
         float mudGloss = mudSheen * (nh32 * nh4 * nh4 * nh4) * 0.11 * NoL;
-        lit += u_keyColor * (ggx * specBoost * 0.045 * NoL + sandSparkle + mudGloss) * sh;
+        lit += u_keyColor * (ggx * specBoost * 0.045 * NoL + sandSparkle + mudGloss) * sh + hyperWetEnvSpec * u_lightMix.x;
         lit += (u_skyColor * fres * specBoost * 0.08 + u_skyColor * vec3(0.75, 0.78, 0.80) * mudSheen * (0.008 * (0.40 + 0.60 * fres) * (0.45 + 0.55 * sh))) * u_lightMix.x;
         if (u_stormParams.x > 0.001) {
             float sWet = clamp(u_stormParams.x, 0.0, 1.0);
@@ -1944,8 +2051,8 @@ void main() {
                 : (0.86 + 0.14 * sin(u_time * 10.5 + float(i) * 2.3));
             vec3 gDir = normalize(vec3(glw.x - p.x, 0.9, glw.y - p.y));
             float gWrap = 0.65 + 0.35 * max(dot(N, gDir), 0.0);
-            float fall = u_hyperrealism != 0 ? exp(-d * d * 1.45) * 1.85 : exp(-d * d * 2.1);
-            vec3 gCol = u_hyperrealism != 0 ? u_glowColors[i] * vec3(1.38, 0.80, 0.34) : u_glowColors[i];
+            float fall = u_hyperrealism != 0 ? exp(-d * d * 2.15) * 1.45 : exp(-d * d * 2.1);
+            vec3 gCol = u_hyperrealism != 0 ? u_glowColors[i] * vec3(1.32, 0.74, 0.28) : u_glowColors[i];
             lit += (albedo + vec3(0.05)) * gCol * fall * glw.w * flick * gWrap;
         }
     }
@@ -2117,8 +2224,13 @@ void main() {
 
     // Seamless Beer-Lambert absorption matching Pass 1 pond floor right at y = -1.35
     float optD = mix(0.22, 1.52, yDepth);
-    vec3 trans = exp(-vec3(1.22, 0.42, 0.24) * optD);
-    vec3 scatterAlbedo = mix(vec3(0.008, 0.082, 0.108), vec3(0.008, 0.088, 0.132), yDepth);
+    vec3 trans = (u_hyperrealism != 0) ? exp(-vec3(1.48, 1.02, 0.86) * optD) : exp(-vec3(1.22, 0.42, 0.24) * optD);
+    vec3 scatterAlbedo = (u_hyperrealism != 0)
+        ? mix(vec3(0.030, 0.040, 0.026), vec3(0.012, 0.024, 0.028), yDepth)
+        : mix(vec3(0.008, 0.082, 0.108), vec3(0.008, 0.088, 0.132), yDepth);
+    if (u_hyperrealism != 0) {
+        bankLit = bankAlbedo * (bankLight * 0.86);
+    }
     if (u_snowParams.x > 0.001) {
 )GLSL" R"GLSL(
         vec3 winterBankScatter = mix(vec3(0.010, 0.078, 0.148), vec3(0.006, 0.056, 0.146), yDepth);

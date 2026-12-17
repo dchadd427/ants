@@ -595,7 +595,7 @@ private:
                            float shadow_texel, float shadow_strength, bool use_shadow,
                            gl::GLuint shadow_tex, float time_sec);
     void composite_hyper_hdr(int32_t x, int32_t y, const LayoutRect& clip,
-                             float depth_span, float near_plane, float far_plane, float radius);
+                             float depth_span, float near_plane, float far_plane, float radius, float time_sec);
     bool hyperrealism_preview_{false};
     bool hyper_active_{false};
     GlShaderProgram hyper_bloom_prog_, hyper_post_prog_, hyper_debris_prog_;

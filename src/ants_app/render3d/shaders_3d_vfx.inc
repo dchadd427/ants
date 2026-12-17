@@ -15,6 +15,7 @@ layout(location = 4) in vec4 i_extTime;   // xyz=(halfX, hSpan, halfZ), w=time
 uniform mat4 u_viewProj;
 uniform vec3 u_camRight;
 uniform vec3 u_camUp;
+uniform int u_hyperrealism;
 
 out vec2 v_uv;
 out vec4 v_info;
@@ -30,6 +31,16 @@ void main() {
 
     vec2 halfXZ = max(i_extTime.xz, vec2(0.08));
     float hSpan = max(i_extTime.y, 0.25);
+    float szMul = 1.0;
+    float ySzMul = 1.0;
+    if (u_hyperrealism != 0) {
+        // Exact 1998 wallup04 sprite bounds (29-31 x 31-33 px = 0.906-0.969 x 0.969-1.031 tiles):
+        // continuous cohesive 1-tile fire wall that stays crisply inside classic bounds without overspill!
+        halfXZ *= 0.78;
+        hSpan *= 0.70;
+        szMul = 0.74;
+        ySzMul = 0.68;
+    }
     float rnd = a_seed.w;
     float ang0 = rnd * 6.2831853;
     vec3 lp = vec3(0.0);
@@ -83,7 +94,12 @@ void main() {
     }
 
 )GLSL" R"GLSL(
-    float mScale = i_baseScale.w;
+    float mScale = (u_hyperrealism != 0) ? 1.0 : i_baseScale.w;
+    if (u_hyperrealism != 0) {
+        radX *= szMul;
+        radY *= ySzMul;
+        yLiftBias *= 0.72;
+    }
     vec3 wCenter = i_baseScale.xyz + lp * mScale;
     float spin = (kind < 2.5) ? (rnd - 0.5) * 0.36 + sin(t * 1.6 + ang0) * 0.12 : sin(age * 6.0 + ang0) * 0.40;
     float cs = cos(spin);
@@ -201,18 +217,18 @@ void main() {
     float density = smoothstep(erodeLo, erodeLo + mix(0.38, 0.24, age), rawD);
     float lifeFade = smoothstep(0.0, 0.10, age) * pow(1.0 - smoothstep(0.38, 1.0, age), 1.40);
     if (step(1.5, kind) < 0.5) {
-        float a = clamp(density * lifeFade * groundMask * 0.64, 0.0, 0.88) * fogVis;
+        float a = clamp(density * lifeFade * groundMask * (u_hyperrealism != 0 ? 0.76 : 0.64), 0.0, 0.92) * fogVis;
         if (a < 0.008) discard;
-        float temp = clamp((1.0 - clamp(age * 0.92 + max(0.0, q.y) * 0.26, 0.0, 1.0)) * 0.72 + density * 0.34 - r * 0.26, 0.0, 0.86);
+        float temp = clamp((1.0 - clamp(age * 0.92 + max(0.0, q.y) * 0.26, 0.0, 1.0)) * 0.72 + density * 0.34 - r * 0.26, 0.0, 0.88);
         vec3 fc = blackbodyFire(temp);
-        if (u_hyperrealism != 0) fc *= vec3(1.0, 0.62, 0.35);
-        fragColor = effectColor(vec4(fc, a), 0.42);
+        if (u_hyperrealism != 0) fc *= vec3(1.0, 0.64, 0.34);
+        fragColor = effectColor(vec4(fc, a), 0.54);
     } else {
-        float a = clamp(density * lifeFade * groundMask * 0.28, 0.0, 0.54) * fogVis;
+        float a = clamp(density * lifeFade * groundMask * (u_hyperrealism != 0 ? 0.36 : 0.28), 0.0, 0.58) * fogVis;
         if (a < 0.006) discard;
         vec3 fc = blackbodyFire(clamp((1.0 - age * 0.75) * 0.65 + density * 0.45 - r * 0.20, 0.35, 1.0));
-        if (u_hyperrealism != 0) fc *= vec3(1.0, 0.76, 0.48);
-        fragColor = effectColor(vec4(fc, a), 0.68);
+        if (u_hyperrealism != 0) fc *= vec3(1.0, 0.78, 0.48);
+        fragColor = effectColor(vec4(fc, a), 0.82);
     }
 }
 )GLSL";
@@ -227,6 +243,7 @@ layout(location = 4) in vec4 i_timeMeta; // x=time, y=seed, z=intensity, w=pad
 uniform mat4 u_viewProj;
 uniform vec3 u_camRight;
 uniform vec3 u_camUp;
+uniform int u_hyperrealism;
 
 out vec2 v_uv;
 out vec4 v_info;
@@ -402,6 +419,7 @@ layout(location = 4) in vec4 i_meta;    // x=kind, y=param0, z=param1, w=fogExem
 uniform mat4 u_viewProj;
 uniform vec3 u_camRight;
 uniform vec3 u_camUp;
+uniform int u_hyperrealism;
 
 out vec2 v_uv;
 out vec4 v_anim;
