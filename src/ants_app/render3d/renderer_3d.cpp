@@ -290,7 +290,7 @@ Renderer3D::~Renderer3D() {
 
 const char* Renderer3D::start_backdrop_sky_vs_source() noexcept { return kAtmosphereSkyVs; }
 const char* Renderer3D::start_backdrop_sky_fs_source() noexcept { return kStartBackdropSkyFs; }
-const char* Renderer3D::pbr_fs_source() noexcept { return kPbrInstancedFs; }
+const char* Renderer3D::pbr_fs_source() noexcept { return pbrInstancedFs(); }
 const char* Renderer3D::fxaa_fs_source() noexcept { return kSceneFxaaFs; }
 const char* Renderer3D::shadow_vs_source() noexcept { return kShadowInstancedVs; }
 const char* Renderer3D::shadow_fs_source() noexcept { return kShadowInstancedFs; }
@@ -385,7 +385,7 @@ bool Renderer3D::init(const std::string& data_root,
         return false;
     }
 
-    if (!pbr_prog_.compile("pbr_instanced", kPbrInstancedVs, kPbrInstancedFs, error_out) ||
+    if (!pbr_prog_.compile("pbr_instanced", pbrInstancedVs(), pbrInstancedFs(), error_out) ||
         !shadow_prog_.compile("shadow_instanced", kShadowInstancedVs, kShadowInstancedFs, error_out) ||
         !contact_shadow_prog_.compile("contact_shadow", kContactShadowVs, kContactShadowFs, error_out) ||
         !sky_prog_.compile("atmosphere_sky", kAtmosphereSkyVs, kAtmosphereSkyFs, error_out) ||
@@ -1097,9 +1097,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         const bool within_shadow_pad = (pan_dx <= pad_x) && (pan_dz <= pad_z);
         const bool is_panning = (pan_dx > 0.01f) || (pan_dz > 0.01f);
 #if defined(__EMSCRIPTEN__)
-        // Split WebGL2 shadows: static shadow_tex_ (hills, props, static items, grass) stays cached while
+        // Split WebGL2 shadows: static shadow_tex_ (props, static items, grass) stays cached while
         // within_shadow_pad is true (rebuilt only on leaving the pad); 1024^2 shadow_dyn_tex_ renders ants,
-        // carried lunchboxes, and spinning power-ups smoothly every frame without baking stale shadows.
+        // anthills, carried lunchboxes, and spinning power-ups every frame without baking stale shadows.
         const bool split_dyn = (shadow_dyn_fbo_ != 0u && shadow_dyn_tex_ != 0u);
         const size_t dyn_item_count = items_.dynamic_shadow_instance_count();
         const size_t static_item_count = split_dyn
@@ -1123,7 +1123,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             web_gpu_timer_.begin_frame();
             {
                 WebGpuPassScope shadow_timer(web_gpu_timer_, WebGpuPass::Shadow);
-                build_shadow_light_vp(preset.terrain.key_dir, cx, cz, shadow_half, shadow_map_size_, cached_light_vp_);
+                const int32_t snap_size = shadow_snap_resolution_for(shadow_map_size_, kWebDynShadowMapSize, split_dyn);
+                build_shadow_light_vp(preset.terrain.key_dir, cx, cz, shadow_half, snap_size, cached_light_vp_);
                 shadow_prog_.use();
                 shadow_prog_.set_int("u_weatherGear", weather_gear);
                 draw_shadow_pass(items_offset, cached_light_vp_, include_grass_shadows, high_detail_unit_shadows);
@@ -1159,8 +1160,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             : (last_shadow_match_ms_ - world.match_time_remaining_ms);
         const bool pan_dt_ok = throttle_pan && time_since_shadow < 0.100f;
         // Throttle 4K shadow rebuilds to ~10 Hz (100 ms) during active panning inside shadow padding
-        // ONLY when visible units and spinning power-ups have not moved/animated; always sync immediately
-        // on ant motion/pose steps or power-up spin/hover updates.
+        // only while visible units, anthills and spinning power-ups keep the same pose.
         const bool sim_unchanged = !dynamic_moved && ((world.match_time_remaining_ms > 0u)
             ? (last_shadow_match_ms_ != UINT32_MAX &&
                (throttle_pan ? (match_delta_ms < 100u && pan_dt_ok)

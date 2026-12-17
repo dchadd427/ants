@@ -1628,7 +1628,7 @@ void Renderer3D::draw_shadow_dyn_pass(size_t items_offset,
     gl::depth_mask(gl::kTrue);
     gl::depth_func(gl::kLess);
     gl::enable(gl::kPolygonOffsetFill);
-    gl::polygon_offset(1.1f, 1.5f);
+    gl::polygon_offset(1.25f, 1.8f);
     gl::color_mask(gl::kFalse, gl::kFalse, gl::kFalse, gl::kFalse);
     gl::clear_depth(1.0f);
     gl::clear(gl::kDepthBufferBit);

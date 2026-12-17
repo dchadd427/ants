@@ -3,9 +3,15 @@
 // 32-entry MaterialBlock UBO, directional PBR lighting + shadow map, and instanced shadow depth pass.
 // Included strictly by renderer_3d.cpp (never carries a #version line; gl_shader.cpp prepends the platform header).
 
+#include <string>
+
 namespace {
 
-constexpr const char* kPbrInstancedVs = R"GLSL(
+// Join long sources once at runtime. Adjacent literals count as one for -Woverlength-strings.
+#include "shaders_3d_shadow_pcf.inc"
+
+const char* pbrInstancedVs() {
+    static const std::string source = std::string(R"GLSL(
 layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec3 a_normal;
 layout(location = 2) in vec2 a_uv;
@@ -92,7 +98,8 @@ void main() {
         vec4 lp4 = vec4(lp, 1.0);
         mp = vec3(dot(r0, lp4), dot(r1, lp4), dot(r2, lp4));
 
-        vec3 c0 = vec3(r0.x, r1.x, r2.x);
+)GLSL")
+        + R"GLSL(        vec3 c0 = vec3(r0.x, r1.x, r2.x);
         vec3 c1 = vec3(r0.y, r1.y, r2.y);
         vec3 c2 = vec3(r0.z, r1.z, r2.z);
         vec3 n0 = cross(c1, c2);
@@ -137,8 +144,11 @@ void main() {
     gl_Position = u_viewProj * vec4(wp, 1.0);
 }
 )GLSL";
+    return source.c_str();
+}
 
-constexpr const char* kPbrInstancedFs = R"GLSL(
+const char* pbrInstancedFs() {
+    static const std::string source = std::string(R"GLSL(
 #if defined(ANTS_WEBGL)
 #define PBR_MP mediump
 #else
@@ -209,7 +219,9 @@ uniform int u_useShadowDynMap;
 #endif
 out vec4 fragColor;
 
-// Deterministic noise-free weighted PCF over hardware 2x2 bilinear depth compare (sampler2DShadow + GL_LINEAR).
+)GLSL")
+        + kWebShadowPcf
+        + R"GLSL(// Deterministic noise-free weighted PCF over hardware 2x2 bilinear depth compare (sampler2DShadow + GL_LINEAR).
 float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     float softRaw = max(u_shadowSoftness, 1.0);
     float stepF = 0.0;
@@ -230,56 +242,19 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     float bias = max(0.00060 * (1.0 - max(dot(N, L), 0.0)), 0.00032) + 0.00014 * extraSpan;
     float z = proj.z - bias;
 #if defined(ANTS_WEBGL)
-    // WebGL2 Castano bilinear-weighted PCF (1 tap Low, 4 taps Medium/High, 9 taps Ultra) + 1-tap bilinear dynamic ant shadow split.
-    float staticSh = 1.0;
+    float staticSh;
     if (u_quality <= 0) {
         staticSh = texture(u_shadowMap, vec3(proj.xy, z));
     } else if (u_quality <= 2) {
-        float shadowSize = 1.0 / max(u_shadowTexel, 1e-6);
-        vec2 uv = proj.xy * shadowSize + 0.5;
-        vec2 f = fract(uv);
-        float uw0 = 3.0 - 2.0 * f.x;
-        float uw1 = 1.0 + 2.0 * f.x;
-        float u0 = ((2.0 - f.x) / uw0 - 1.0 - f.x) * u_shadowTexel;
-        float u1 = (f.x / uw1 + 1.0 - f.x) * u_shadowTexel;
-        float vw0 = 3.0 - 2.0 * f.y;
-        float vw1 = 1.0 + 2.0 * f.y;
-        float v0 = ((2.0 - f.y) / vw0 - 1.0 - f.y) * u_shadowTexel;
-        float v1 = (f.y / vw1 + 1.0 - f.y) * u_shadowTexel;
-        float vis = uw0 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v0), z))
-                  + uw1 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v0), z))
-                  + uw0 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v1), z))
-                  + uw1 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v1), z));
-        staticSh = vis * (1.0 / 16.0);
+        staticSh = shadowPcf3(u_shadowMap, proj.xy, z, u_shadowTexel);
     } else {
-        float shadowSize = 1.0 / max(u_shadowTexel, 1e-6);
-        vec2 uv = proj.xy * shadowSize + 0.5;
-        vec2 f = fract(uv);
-        float uw0 = 4.0 - 3.0 * f.x;
-        float uw1 = 7.0;
-        float uw2 = 1.0 + 3.0 * f.x;
-        float u0 = ((3.0 - 2.0 * f.x) / uw0 - 2.0 - f.x) * u_shadowTexel;
-        float u1 = ((3.0 + f.x) / uw1 - f.x) * u_shadowTexel;
-        float u2 = (f.x / uw2 + 2.0 - f.x) * u_shadowTexel;
-        float vw0 = 4.0 - 3.0 * f.y;
-        float vw1 = 7.0;
-        float vw2 = 1.0 + 3.0 * f.y;
-        float v0 = ((3.0 - 2.0 * f.y) / vw0 - 2.0 - f.y) * u_shadowTexel;
-        float v1 = ((3.0 + f.y) / vw1 - f.y) * u_shadowTexel;
-        float v2 = (f.y / vw2 + 2.0 - f.y) * u_shadowTexel;
-        float vis = uw0 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v0), z))
-                  + uw1 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v0), z))
-                  + uw2 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v0), z))
-                  + uw0 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v1), z))
-                  + uw1 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v1), z))
-                  + uw2 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v1), z))
-                  + uw0 * vw2 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v2), z))
-                  + uw1 * vw2 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v2), z))
-                  + uw2 * vw2 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v2), z));
-        staticSh = vis * (1.0 / 144.0);
+        staticSh = shadowPcf5(u_shadowMap, proj.xy, z, u_shadowTexel);
     }
     if (u_useShadowDynMap == 0) return staticSh;
-    float dynSh = texture(u_shadowDynMap, vec3(proj.xy, z));
+    float zDyn = proj.z - (max(0.00085 * (1.0 - max(dot(N, L), 0.0)), 0.00050) + 0.00014 * extraSpan);
+    float dynSh = u_quality <= 0
+        ? texture(u_shadowDynMap, vec3(proj.xy, zDyn))
+        : shadowPcf3(u_shadowDynMap, proj.xy, zDyn, u_shadowDynTexel);
     return min(staticSh, dynSh);
 #else
     if (u_quality <= 0) {
@@ -317,7 +292,8 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
                + texture(u_shadowMap, vec3(proj.xy + vec2(-s1, -s0), z))
                + texture(u_shadowMap, vec3(proj.xy + vec2( s1, -s0), z))
                + texture(u_shadowMap, vec3(proj.xy + vec2(-s1,  s0), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1,  s0), z))
+)GLSL"
+        + R"GLSL(               + texture(u_shadowMap, vec3(proj.xy + vec2( s1,  s0), z))
                + texture(u_shadowMap, vec3(proj.xy + vec2(-s0,  s1), z))
                + texture(u_shadowMap, vec3(proj.xy + vec2( s0,  s1), z))) * 3.0
               + (texture(u_shadowMap, vec3(proj.xy + vec2(-s0, -s0), z))
@@ -394,7 +370,8 @@ vec3 studioEnv(vec3 R, float rough) {
     float stripeB = exp(-pow((R.y - 0.84) * 6.0, 2.0)) * 0.55;
     float keySoft = smoothstep(0.66, 0.96, dot(R, u_keyDir)) * 1.15 + pow(max(dot(R, u_keyDir), 0.0), glintExp) * 1.65 * sharp;
     float fillStrip = smoothstep(0.72, 0.96, dot(R, u_fillDir)) * 0.36;
-    float rimSoft = smoothstep(0.68, 0.95, dot(R, u_rimDir)) * 0.52 + pow(max(dot(R, u_rimDir), 0.0), glintExp * 0.7) * 0.62 * sharp;
+)GLSL"
+        + R"GLSL(    float rimSoft = smoothstep(0.68, 0.95, dot(R, u_rimDir)) * 0.52 + pow(max(dot(R, u_rimDir), 0.0), glintExp * 0.7) * 0.62 * sharp;
     return env + u_envKeyTint * (keySoft * sharp + (stripeA + stripeB) * (0.28 + 0.58 * sharp))
                + u_envFillTint * (fillStrip * sharp + stripeB * 0.24)
                + u_envRimTint * rimSoft * sharp;
@@ -446,7 +423,7 @@ float vnoise3(vec3 p) {
     return mix(mix(n00, n10, f.y), mix(n01, n11, f.y), f.z);
 }
 float fbm3(vec3 p) { return vnoise3(p) * 0.65 + vnoise3(p * 2.13 + vec3(13.7, 7.1, 4.3)) * 0.35; }
-)GLSL" R"GLSL(
+
 void main() {
     if (v_allowUnderwater < 0.5 && v_worldPos.y < -0.035) discard;
 
@@ -478,7 +455,8 @@ void main() {
     } else if (v_teamSlot == 3u && u_teamColors[tid].a > 0.5) {
         // Custom-colored anthill waving pennant flag & team trim accents
         PBR_MP vec3 tc = u_teamColors[tid].rgb;
-        PBR_MP float tLuma = dot(tc, vec3(0.2126, 0.7152, 0.0722));
+)GLSL"
+        + R"GLSL(        PBR_MP float tLuma = dot(tc, vec3(0.2126, 0.7152, 0.0722));
         baseCol = mix(vec3(tLuma), tc, 0.94);
     } else if (v_teamSlot == 4u && u_teamColors[tid].a > 0.5) {
         // Custom-colored anthill sculpted clay mound: neutralize classic soil tint, then harmonize with colony hue
@@ -553,7 +531,8 @@ void main() {
     PBR_MP vec3 vAlbedoMul = mix(bakedCol, vChroma, isGrayAo);
     PBR_MP vec3 albedo = max(baseCol * baseSample.rgb * vAlbedoMul * microCav, 0.0);
 
-    bool isWinterFurJacket = ((v_flags & 4u) != 0u) && (matKind == 4);
+)GLSL"
+        + R"GLSL(    bool isWinterFurJacket = ((v_flags & 4u) != 0u) && (matKind == 4);
     bool isWinterShearling = isWinterFurJacket && (matPbr.y > 0.93);
     bool isRainPoncho = ((v_flags & 8u) != 0u) && (matKind != 0);
 
@@ -618,7 +597,8 @@ void main() {
     vec3 specAcc = vec3(0.0);
     PBR_MP vec3 Lo = evalLight(u_keyDir, u_keyColor * spotFocus * keyShadowMul, N, V, albedo, met, rough, F0, keyCoat, coatR, coatTint, specAcc);
 #if defined(ANTS_WEBGL)
-    if (u_quality >= 3) {
+)GLSL"
+        + R"GLSL(    if (u_quality >= 3) {
         Lo += evalLight(u_fillDir, u_fillColor, N, V, albedo, met, rough, F0, coatW * 0.22, coatR, coatTint, specAcc)
             + evalLight(u_rimDir, u_rimColor, N, V, albedo, met, rough, F0, coatW * 0.28, coatR, coatTint, specAcc);
     } else if (u_quality == 2) {
@@ -650,7 +630,7 @@ void main() {
         float glintMask = smoothstep(0.82, 0.96, vnoise3(v_worldPos * 105.0));
         Lo += u_keyColor * pow(max(dot(N, Hk), 0.0), 112.0) * glintMask * 0.28;
     }
-)GLSL" R"GLSL(
+
     PBR_MP vec3 bakedAo = vec3(vMax);
     PBR_MP vec3 aoSoft = mix(vec3(1.0), bakedAo, 0.78);
     PBR_MP vec3 aoEff = mix(vec3(0.92), aoSoft, isGrayAo);
@@ -684,7 +664,8 @@ void main() {
                   (matKind == 2 ? 0.20 : (matKind == 6 ? 0.34 : 0.24)) * specOccl * u_lightMix.y;
     }
 
-    PBR_MP vec3 sssBounce = vec3(0.0);
+)GLSL"
+        + R"GLSL(    PBR_MP vec3 sssBounce = vec3(0.0);
     float rawKeyN = dot(N, u_keyDir);
     if (matKind == 2) {
         float wrapKey = clamp((rawKeyN + 0.30) / 1.30, 0.0, 1.0);
@@ -738,7 +719,8 @@ void main() {
         float distHaze = smoothstep(u_flyoverFogDist.x, u_flyoverFogDist.y, camDist);
         float edgeD = min(min(v_worldPos.x, u_mapSize.x - v_worldPos.x), min(v_worldPos.z, u_mapSize.y - v_worldPos.z));
         float edgeHaze = smoothstep(u_flyoverFogDist.z, 0.15, edgeD);
-        float haze = clamp(max(distHaze * 0.86, edgeHaze), 0.0, 1.0) * u_flyoverFog.a;
+)GLSL"
+        + R"GLSL(        float haze = clamp(max(distHaze * 0.86, edgeHaze), 0.0, 1.0) * u_flyoverFog.a;
         outCol = mix(outCol, u_flyoverFog.rgb, haze);
     }
     if (u_fogEnabled != 0 && v_fogExempt < 0.5) {
@@ -749,6 +731,8 @@ void main() {
     fragColor = vec4(outCol, outAlpha);
 }
 )GLSL";
+    return source.c_str();
+}
 
 constexpr const char* kShadowInstancedVs = R"GLSL(
 layout(location = 0) in vec3 a_pos;

@@ -191,6 +191,12 @@ public:
         return 1024;
     }
 
+    // The coarser grid also lands on whole texels of the finer power-of-two map.
+    static constexpr int32_t shadow_snap_resolution_for(int32_t static_size, int32_t dyn_size,
+                                                        bool split_dyn) noexcept {
+        return (split_dyn && dyn_size > 0) ? (static_size < dyn_size ? static_size : dyn_size) : static_size;
+    }
+
     static constexpr int32_t shadow_map_size_for(GraphicsQuality quality, bool is_mobile = false) noexcept {
 #if defined(__EMSCRIPTEN__)
         return web_shadow_map_size_for(quality, is_mobile);

@@ -313,13 +313,13 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
     if (!land_prog_.compile("terrain_land", kTileGroundVs, ground_fs, error_out, "#define TERRAIN_PASS_LAND 1") ||
         !bed_prog_.compile("terrain_bed", kTileGroundVs, ground_fs, error_out, "#define TERRAIN_PASS_BED 1") ||
         !water_prog_.compile("terrain_water", kTileGroundVs, ground_fs, error_out, "#define TERRAIN_PASS_WATER 1") ||
-        !bank_prog_.compile("terrain_pond_banks", kPondBankVs, kPondBankFs, error_out) ||
+        !bank_prog_.compile("terrain_pond_banks", kPondBankVs, pondBankFs(), error_out) ||
         !basin_prog_.compile("terrain_basin", kBasinSealVs, kBasinSealFs, error_out) ||
         !stitch_prog_.compile("terrain_mask_stitch", kMaskQuadVs, kMaskStitchFs, error_out) ||
         !blur_prog_.compile("terrain_mask_blur", kMaskQuadVs, kMaskBlurFs, error_out)
 #if defined(__EMSCRIPTEN__)
         || !land_prog_full_.compile("terrain_land_full", kTileGroundVs, ground_fs, error_out, "#define TERRAIN_PASS_LAND 1\n#define TERRAIN_LAND_FULL 1")
-        || !land_bake_prog_.compile("terrain_land_bake", kMaskQuadVs, kLandBakeFs, error_out)
+        || !land_bake_prog_.compile("terrain_land_bake", kMaskQuadVs, landBakeFs(), error_out)
         || !land_mip_prog_.compile("terrain_land_mip", kMaskQuadVs, land_mip_fs_source(), error_out)
 #endif
     ) {
@@ -1680,11 +1680,10 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
 }
 
 const char* TerrainRenderer3D::ground_fs_source() noexcept {
-    static const std::string kJoined = std::string(kTileGroundFsPart1) + kTileGroundFsPart2;
-    return kJoined.c_str();
+    return tileGroundFs();
 }
-const char* TerrainRenderer3D::pond_bank_fs_source() noexcept { return kPondBankFs; }
-const char* TerrainRenderer3D::land_bake_fs_source() noexcept { return kLandBakeFs; }
+const char* TerrainRenderer3D::pond_bank_fs_source() noexcept { return pondBankFs(); }
+const char* TerrainRenderer3D::land_bake_fs_source() noexcept { return landBakeFs(); }
 const char* TerrainRenderer3D::mask_quad_vs_source() noexcept { return kMaskQuadVs; }
 
 }  // namespace ants::app::render3d

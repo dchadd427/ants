@@ -112,9 +112,13 @@ bool ItemsRenderer3D::init(const ModelPackBundle& bundle,
     skip_shadow_.assign(n, 0u);
     is_grass_.assign(n, 0u);
     is_powerup_.assign(n, 0u);
+    is_anthill_.assign(n, 0u);
     is_canopy_.assign(n, 0u);
     for (size_t i = 0; i < n; ++i) {
         const ItemMetric& m = bundle.item_metrics()[i];
+        for (int32_t id : kHillChdId) {
+            if (m.chd_id == id) is_anthill_[i] = 1u;
+        }
         if (m.chd_id == kPowerupChdId[1] || m.chd_id == kPowerupChdId[2] ||
             m.chd_id == kPowerupChdId[3] || m.chd_id == kPowerupChdId[4] ||
             m.chd_id == kPowerupChdId[5]) {
@@ -146,6 +150,7 @@ void ItemsRenderer3D::shutdown() noexcept {
     skip_shadow_.clear();
     is_grass_.clear();
     is_powerup_.clear();
+    is_anthill_.clear();
     is_canopy_.clear();
     buckets_.clear();
     active_item_order_.clear();
@@ -706,9 +711,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
     }
 
     // Flatten static/map items into single frame instance vector for one GPU upload.
-    // Spinning power-ups are marked is_dynamic_shadow so WebGL2 renders them in shadow_dyn_tex_
-    // (never baking stale rotated shadows into the cached static shadow map) and both OpenGL 3.3
-    // and WebGL2 refresh their shadows smoothly every frame via dynamic_shadow_pose_hash_.
+    // Hash spinning power-ups and waving flags (including raids) for desktop cache invalidation
+    // and keep those groups out of the cached WebGL2 map.
     for (int32_t item_idx : active_item_order_) {
         const auto& vec = buckets_[item_idx];
         if (vec.empty()) continue;
@@ -720,7 +724,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         flat_instances_.insert(flat_instances_.end(), vec.begin(), vec.end());
         const bool skip_sh = skip_shadow_[uidx] != 0u;
         const bool is_pu = is_powerup_[uidx] != 0u;
-        const bool is_dyn = item_uses_dynamic_shadow(is_pu, skip_sh);
+        const bool is_hill = is_anthill_[uidx] != 0u;
+        const bool is_dyn = item_uses_dynamic_shadow(is_pu, skip_sh, is_hill);
         if (is_dyn) {
             dynamic_shadow_instances_ += vec.size();
             for (const InstanceData3D& inst : vec) {

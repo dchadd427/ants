@@ -2,7 +2,12 @@
 // translucent animated water surface, south-edge pond basin seal, and GPU chunk mask stitch/blur builder.
 // Included strictly by terrain_3d.cpp (never carries a #version line; gl_shader.cpp prepends the platform header).
 
+#include <string>
+
 namespace {
+
+// Join long sources once at runtime. Adjacent literals count as one for -Woverlength-strings.
+#include "shaders_3d_shadow_pcf.inc"
 
 constexpr const char* kMaskQuadVs = R"GLSL(
 out vec2 v_uv;
@@ -88,7 +93,8 @@ void main() {
 }
 )GLSL";
 
-constexpr const char* kLandBakeFs = R"GLSL(
+const char* landBakeFs() {
+    static const std::string source = std::string(R"GLSL(
 in vec2 v_uv;
 out vec4 fragColor;
 uniform sampler2D u_mapTex;
@@ -186,7 +192,8 @@ void main() {
         float hS = (med - 0.5) * 0.16 + (edgeGrain - 0.5) * 0.13 + (fine - 0.5) * 0.07 + pebLift * 0.24;
         float hL = (edgeGrain - 0.5) * 0.08 + (fine - 0.5) * 0.05;
         float sG = wG0 > 0.001 ? wG0 + 4.0 * wG0 * (1.0 - wG0) * hG : 0.0;
-        float sM = wM0 > 0.001 ? wM0 + 4.0 * wM0 * (1.0 - wM0) * hM : 0.0;
+)GLSL")
+        + R"GLSL(        float sM = wM0 > 0.001 ? wM0 + 4.0 * wM0 * (1.0 - wM0) * hM : 0.0;
         float sS = wS0 > 0.001 ? wS0 + 4.0 * wS0 * (1.0 - wS0) * hS : 0.0;
         float sL = wL0 > 0.001 ? wL0 + 4.0 * wL0 * (1.0 - wL0) * hL : 0.0;
         float topS = max(max(sG, sM), max(sS, sL));
@@ -241,7 +248,8 @@ void main() {
         colMud = mix(mix(bankCol, midMudCol, smoothstep(0.04, 0.68, deepCore)), poolCol, pow(smoothstep(0.28, 1.00, deepCore), 1.25));
     }
     if (wS > 0.005) {
-        float dune = 0.5 + 0.5 * sin(p.x * 4.6 + p.y * 2.9 + macro * 4.2 + broad * 2.8);
+)GLSL"
+        + R"GLSL(        float dune = 0.5 + 0.5 * sin(p.x * 4.6 + p.y * 2.9 + macro * 4.2 + broad * 2.8);
         float sMulch = smoothstep(0.76, 0.91, fine);
         vec3 sandWarm = mix(vec3(0.52, 0.46, 0.39), vec3(0.73, 0.66, 0.57), dune * 0.34 + macro * 0.42 + broad * 0.24);
         colSand = mix(sandWarm, vec3(0.56, 0.53, 0.49), smoothstep(0.42, 0.80, patchTone) * 0.35) * (0.94 + 0.12 * fine);
@@ -302,11 +310,14 @@ void main() {
         rough = mix(rough, 0.38, pMask);
     }
 
-    vec3 encAlbedo = sqrt(clamp(albedo, vec3(0.0), vec3(1.0)));
+)GLSL"
+        + R"GLSL(    vec3 encAlbedo = sqrt(clamp(albedo, vec3(0.0), vec3(1.0)));
     float encRough = (waterW > 0.54) ? 0.0 : (0.25 + 0.75 * clamp(rough, 0.0, 1.0));
     fragColor = vec4(encAlbedo, encRough);
 }
 )GLSL";
+    return source.c_str();
+}
 
 constexpr const char* kTileGroundVs = R"GLSL(
 layout(location = 0) in vec2 a_unitPos;
@@ -329,7 +340,8 @@ void main() {
 }
 )GLSL";
 
-constexpr const char* kTileGroundFsPart1 = R"GLSL(
+const char* tileGroundFs() {
+    static const std::string source = std::string(R"GLSL(
 in vec3 v_worldPos;
 flat in vec2 v_chunkOrigin;
 flat in float v_chunkLayer;
@@ -449,7 +461,8 @@ float tgDggx(float NoH, float a) {
     return a2 / (3.14159265 * d * d + 1e-5);
 }
 
-#if defined(TERRAIN_PASS_LAND) || defined(TERRAIN_PASS_WATER)
+)GLSL")
+        + R"GLSL(#if defined(TERRAIN_PASS_LAND) || defined(TERRAIN_PASS_WATER)
 // Bounded single-cell concentric double-ring raindrop ripples (zero neighbor loops, WebGL2 ES 3.00 safe).
 vec3 tgRainRippleLayer(vec2 q, mat2 rotM, float t, float speed) {
     vec2 ip = floor(q);
@@ -536,7 +549,8 @@ vec3 tgWaterWaves(vec2 p, float t, float fineAa) {
     if (fineAa > 0.02) {
         mat2 r3 = mat2(-0.788, 0.616, -0.616, -0.788);
         vec2 s3 = vec2(0.42, 0.72);
-        vec4 w3 = texture(u_detailLut, vec3((r3 * p) * s3 + vec2(t * 0.068, t * 0.092) + vec2(0.19, 0.73), 2.0));
+)GLSL"
+        + R"GLSL(        vec4 w3 = texture(u_detailLut, vec3((r3 * p) * s3 + vec2(t * 0.068, t * 0.092) + vec2(0.19, 0.73), 2.0));
         vec2 g3 = ((w3.gb * 2.0 - 1.0) * s3 * 6.0) * r3;
         grad += g3 * (0.036 * fineAa);
         hSum += w3.r * (0.12 * fineAa);
@@ -621,7 +635,8 @@ float tgWaterCaustics(vec2 p, float t) {
     vec2 qs = q - 0.5;
     vec2 ip = floor(qs);
     vec2 fp = fract(qs);
-    float d1 = 8.0, d2 = 8.0;
+)GLSL"
+        + R"GLSL(    float d1 = 8.0, d2 = 8.0;
     for (int j = 0; j <= 1; ++j) {
         for (int i = 0; i <= 1; ++i) {
             vec2 nb = vec2(float(i), float(j));
@@ -641,7 +656,7 @@ float tgWaterCaustics(vec2 p, float t) {
 }
 #endif
 
-)GLSL" R"GLSL(#if defined(TERRAIN_PASS_LAND) || defined(TERRAIN_PASS_BED)
+#if defined(TERRAIN_PASS_LAND) || defined(TERRAIN_PASS_BED)
 
 // Fast trig-free, 1-sqrt 2x2 jittered irregular mineral gravel stones: returns vec4(mask, domeH, hueId, rimAo)
 vec4 tgGravelLayer(vec2 q, float density) {
@@ -716,7 +731,8 @@ vec4 tgMudBubble(vec2 luv, vec2 ctr, float maxR, float per, float ph, float t) {
         float dome = sqrt(max(0.0, 1.0 - q * q));
         float inD = smoothstep(1.06, 0.74, q);
         float rim = exp(-pow((q - 1.04) / 0.24, 2.0));
-        return vec4(dir * (inD * (q / max(dome, 0.48)) * (0.36 + 0.38 * g) - rim * 0.14) * edgeF,
+)GLSL"
+        + R"GLSL(        return vec4(dir * (inD * (q / max(dome, 0.48)) * (0.36 + 0.38 * g) - rim * 0.14) * edgeF,
                     (smoothstep(1.18, 0.14, q) * (0.50 + 0.45 * g) + rim * 0.18) * edgeF,
                     (rim * 0.10 - inD * dome * 0.12) * edgeF);
     }
@@ -793,79 +809,32 @@ vec3 tgSlateSurface(vec2 wp) {
 }
 #endif
 
-// Deterministic noise-free weighted PCF over hardware 2x2 bilinear depth compare (sampler2DShadow + GL_LINEAR).
+)GLSL"
+        + kWebShadowPcf
+        + R"GLSL(// Deterministic noise-free weighted PCF over hardware 2x2 bilinear depth compare (sampler2DShadow + GL_LINEAR).
 float sampleTileShadow(vec3 wp) {
     if (u_useShadowMap == 0) return 1.0;
     vec4 lp = u_lightViewProj * vec4(wp, 1.0);
     vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
     if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
-    float softRaw = max(u_shadowSoftness, 1.0);
 #if defined(ANTS_WEBGL)
-    // WebGL2 Castano bilinear-weighted PCF (1 tap Low, 4 taps Medium, max 9 taps High/Ultra) + dynamic ant shadow split.
-    float staticSh = 1.0;
+    float z = proj.z - 0.00045;
+    float staticSh;
     if (u_quality <= 0) {
-        float z0 = proj.z - 0.00045;
-        staticSh = texture(u_shadowMap, vec3(proj.xy, z0));
+        staticSh = texture(u_shadowMap, vec3(proj.xy, z));
     } else if (u_quality == 1) {
-        float z1 = proj.z - 0.00045;
-        float shadowSize = 1.0 / max(u_shadowTexel, 1e-6);
-        vec2 uv = proj.xy * shadowSize + 0.5;
-        vec2 f = fract(uv);
-        float uw0 = 3.0 - 2.0 * f.x;
-        float uw1 = 1.0 + 2.0 * f.x;
-        float u0 = ((2.0 - f.x) / uw0 - 1.0 - f.x) * u_shadowTexel;
-        float u1 = (f.x / uw1 + 1.0 - f.x) * u_shadowTexel;
-        float vw0 = 3.0 - 2.0 * f.y;
-        float vw1 = 1.0 + 2.0 * f.y;
-        float v0 = ((2.0 - f.y) / vw0 - 1.0 - f.y) * u_shadowTexel;
-        float v1 = (f.y / vw1 + 1.0 - f.y) * u_shadowTexel;
-        float vis = uw0 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v0), z1))
-                  + uw1 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v0), z1))
-                  + uw0 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v1), z1))
-                  + uw1 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v1), z1));
-        staticSh = vis * (1.0 / 16.0);
+        staticSh = shadowPcf3(u_shadowMap, proj.xy, z, u_shadowTexel);
     } else {
-        float z2 = proj.z - 0.00045;
-        float shadowSize = 1.0 / max(u_shadowTexel, 1e-6);
-        vec2 uv = proj.xy * shadowSize + 0.5;
-        vec2 f = fract(uv);
-        float uw0 = 4.0 - 3.0 * f.x;
-        float uw1 = 7.0;
-        float uw2 = 1.0 + 3.0 * f.x;
-        float u0 = ((3.0 - 2.0 * f.x) / uw0 - 2.0 - f.x) * u_shadowTexel;
-        float u1 = ((3.0 + f.x) / uw1 - f.x) * u_shadowTexel;
-        float u2 = (f.x / uw2 + 2.0 - f.x) * u_shadowTexel;
-        float vw0 = 4.0 - 3.0 * f.y;
-        float vw1 = 7.0;
-        float vw2 = 1.0 + 3.0 * f.y;
-        float v0 = ((3.0 - 2.0 * f.y) / vw0 - 2.0 - f.y) * u_shadowTexel;
-        float v1 = ((3.0 + f.y) / vw1 - f.y) * u_shadowTexel;
-        float v2 = (f.y / vw2 + 2.0 - f.y) * u_shadowTexel;
-        float vis = uw0 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v0), z2))
-                  + uw1 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v0), z2))
-                  + uw2 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v0), z2))
-                  + uw0 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v1), z2))
-                  + uw1 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v1), z2))
-                  + uw2 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v1), z2))
-                  + uw0 * vw2 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v2), z2))
-                  + uw1 * vw2 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v2), z2))
-                  + uw2 * vw2 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v2), z2));
-        staticSh = vis * (1.0 / 144.0);
+        staticSh = shadowPcf5(u_shadowMap, proj.xy, z, u_shadowTexel);
     }
     if (u_useShadowDynMap == 0) return staticSh;
-    float zDyn = proj.z - 0.00055;
-    float dynSh = 1.0;
-    if (u_quality <= 0) {
-        dynSh = texture(u_shadowDynMap, vec3(proj.xy, zDyn));
-    } else {
-        float ds = u_shadowDynTexel * clamp(softRaw * 0.65, 0.75, 1.45);
-        dynSh = 0.25 * (texture(u_shadowDynMap, vec3(proj.xy + vec2( 0.65,  0.25) * ds, zDyn))
-                      + texture(u_shadowDynMap, vec3(proj.xy + vec2(-0.65, -0.25) * ds, zDyn))
-                      + texture(u_shadowDynMap, vec3(proj.xy + vec2(-0.25,  0.65) * ds, zDyn))
-                      + texture(u_shadowDynMap, vec3(proj.xy + vec2( 0.25, -0.65) * ds, zDyn)));
-    }
+    float zDyn = proj.z - 0.00065;
+    float dynSh = u_quality <= 0
+        ? texture(u_shadowDynMap, vec3(proj.xy, zDyn))
+        : shadowPcf3(u_shadowDynMap, proj.xy, zDyn, u_shadowDynTexel);
     return min(staticSh, dynSh);
 #else
+    float softRaw = max(u_shadowSoftness, 1.0);
     if (u_quality <= 0) {
         float z0 = proj.z - 0.00045;
         return texture(u_shadowMap, vec3(proj.xy, z0));
@@ -915,7 +884,8 @@ float sampleTileShadow(vec3 wp) {
     float z3 = proj.z - (0.00045 + 0.00016 * max(stepF - 0.70, 0.0));
     float s0 = u_shadowTexel * (0.5 * stepF);
     float s1 = u_shadowTexel * (1.5 * stepF);
-    float vis = (texture(u_shadowMap, vec3(proj.xy + vec2(-s1, -s1), z3))
+)GLSL"
+        + R"GLSL(    float vis = (texture(u_shadowMap, vec3(proj.xy + vec2(-s1, -s1), z3))
                + texture(u_shadowMap, vec3(proj.xy + vec2( s1, -s1), z3))
                + texture(u_shadowMap, vec3(proj.xy + vec2(-s1,  s1), z3))
                + texture(u_shadowMap, vec3(proj.xy + vec2( s1,  s1), z3)))
@@ -965,9 +935,7 @@ vec3 applyFlyoverHaze(vec3 col, vec3 wp) {
     float haze = clamp(max(distHaze * 0.86, edgeHaze), 0.0, 1.0) * u_flyoverFog.a;
     return mix(col, u_flyoverFog.rgb, haze);
 }
-)GLSL";
 
-constexpr const char* kTileGroundFsPart2 = R"GLSL(
 void main() {
     vec2 p = clamp(v_worldPos.xz, vec2(0.0), u_mapSize - vec2(1e-4));
 
@@ -994,7 +962,8 @@ void main() {
                 sampleMaskRaw(p + vec2(0.62, 0.44)).a + sampleMaskRaw(p - vec2(0.62, 0.44)).a +
                 sampleMaskRaw(p + vec2(-0.44, 0.62)).a + sampleMaskRaw(p - vec2(-0.44, 0.62)).a);
             float b2 = 0.25 * (
-                sampleMaskRaw(p + vec2(1.48, 0.72)).a + sampleMaskRaw(p - vec2(1.48, 0.72)).a +
+)GLSL"
+        + R"GLSL(                sampleMaskRaw(p + vec2(1.48, 0.72)).a + sampleMaskRaw(p - vec2(1.48, 0.72)).a +
                 sampleMaskRaw(p + vec2(-0.72, 1.48)).a + sampleMaskRaw(p - vec2(-0.72, 1.48)).a);
             rawDepth = b0 * 0.22 + b1 * 0.36 + b2 * 0.42;
         }
@@ -1061,7 +1030,8 @@ void main() {
     vec3 V = (u_isOrtho != 0) ? normalize(u_viewDir) : normalize(u_cameraPos - v_worldPos);
     float sh = sampleTileShadow(v_worldPos);
 
-    float w0 = rawMaskW;
+)GLSL"
+        + R"GLSL(    float w0 = rawMaskW;
     float wDeep = smoothstep(0.16, 0.96, w0);
     if (u_quality >= 1) {
         if (u_quality == 1) {
@@ -1132,7 +1102,8 @@ void main() {
     }
     waterBody *= (0.86 + 0.28 * wave.z);
 
-    float NoL = max(dot(N, u_keyDir), 0.0);
+)GLSL"
+        + R"GLSL(    float NoL = max(dot(N, u_keyDir), 0.0);
     float NoF = max(dot(N, u_fillDir), 0.0);
     float NoV = clamp(dot(N, V), 0.02, 1.0);
     float omV = 1.0 - NoV;
@@ -1198,7 +1169,8 @@ void main() {
         }
     }
 
-    float shadowAlpha = (1.0 - sh) * u_shadowStrength * 0.36;
+)GLSL"
+        + R"GLSL(    float shadowAlpha = (1.0 - sh) * u_shadowStrength * 0.36;
     float baseAlpha = mix(0.11, 0.26, wDeep);
     float reflAlpha = clamp(fres * 1.18, 0.0, 0.56);
     float specAlpha = clamp(specTotal * 0.36, 0.0, 0.32);
@@ -1214,7 +1186,7 @@ void main() {
     fragColor = vec4(applyFog3State(outCol, fogSt), outAlpha);
     return;
 
-)GLSL" R"GLSL(#else
+#else
     // TERRAIN_PASS_LAND: Opaque land Y=0 (discards recessed pond interiors so Pass 1 shows through)
 #if defined(ANTS_WEBGL) && !defined(TERRAIN_LAND_FULL)
     // replaces 10-25 per-frame procedural mask/noise/biome/gravel/slate operations.
@@ -1267,7 +1239,8 @@ void main() {
         specBoost = mix(specBoost, 0.10, snowMask);
     }
 
-    if (u_quality >= 1) {
+)GLSL"
+        + R"GLSL(    if (u_quality >= 1) {
         float fw = max(length(fwidth(p)), 1e-4);
         float aaFine = 1.0 - smoothstep(0.025, 0.095, fw);
         mediump float detailW = aaFine * (1.0 - snowMask * 0.85) * (1.0 - stormPuddle * 0.90);
@@ -1332,7 +1305,8 @@ void main() {
         }
     }
 
-    if (u_glowCount > 0) {
+)GLSL"
+        + R"GLSL(    if (u_glowCount > 0) {
         for (int i = 0; i < 8; ++i) {
             if (i >= u_glowCount) break;
             vec4 glw = u_glows[i];
@@ -1419,7 +1393,8 @@ void main() {
         if (u_quality >= 1 && (wG0 > 0.005 || wS0 > 0.005)) {
             float gZone = smoothstep(0.24, 0.78, broad * 0.55 + patchTone * 0.45);
             if (aaPeb > 0.005) gCoarse = tgGravelLayer(p * 5.2, mix(0.28, 0.76, gZone));
-            stoneHeight = gCoarse.y * aaPeb * 0.28;
+)GLSL"
+        + R"GLSL(            stoneHeight = gCoarse.y * aaPeb * 0.28;
             stoneMask = clamp(gCoarse.x * aaPeb * 0.88, 0.0, 1.0);
         }
 #else
@@ -1459,7 +1434,7 @@ void main() {
             float kSum = max(kG + kM + kS + kL, 1e-5);
             wG = kG / kSum; wM = kM / kSum; wS = kS / kSum; wL = kL / kSum;
         }
-)GLSL" R"GLSL(        if (wG > 0.005) {
+        if (wG > 0.005) {
             float mottle = macro * 0.55 + med * 0.45;
             float mulch = smoothstep(0.76, 0.91, fine) * aaFine;
             float edgeDist = min(min(p.x, u_mapSize.x - p.x), min(p.y, u_mapSize.y - p.y));
@@ -1476,7 +1451,8 @@ void main() {
             colDirt = mix(colDirt, vec3(0.135, 0.095, 0.070), mulch * 0.13 + crack * 0.13);
             colDirt = mix(colDirt, vec3(0.105, 0.195, 0.055), edgeMoss * 0.28) * (0.95 + 0.10 * fine);
         }
-        if (wM > 0.005) {
+)GLSL"
+        + R"GLSL(        if (wM > 0.005) {
             vec2 mR1 = mat2(0.84, 0.54, -0.54, 0.84) * p, mR2 = mat2(0.56, -0.83, 0.83, 0.56) * p;
             float slosh = u_time * 0.12;
             float mudVar = (tgNoise(mR1 * 0.62 + vec2(2.3, 5.1)) - 0.5) * 0.18 +
@@ -1525,7 +1501,8 @@ void main() {
             colMud = mix(mix(bankCol, midMudCol, deepMid), poolCol, deepRich);
         }
         if (wS > 0.005) {
-            dune = 0.5 + 0.5 * sin(p.x * 4.6 + p.y * 2.9 + macro * 4.2 + broad * 2.8);
+)GLSL"
+        + R"GLSL(            dune = 0.5 + 0.5 * sin(p.x * 4.6 + p.y * 2.9 + macro * 4.2 + broad * 2.8);
             float sMulch = smoothstep(0.76, 0.91, fine) * aaFine;
             vec3 sandWarm = mix(vec3(0.52, 0.46, 0.39), vec3(0.73, 0.66, 0.57), dune * 0.34 + macro * 0.42 + broad * 0.24);
             colSand = mix(sandWarm, vec3(0.56, 0.53, 0.49), smoothstep(0.42, 0.80, patchTone) * 0.35) * (0.94 + 0.12 * fine);
@@ -1586,7 +1563,8 @@ void main() {
         if (u_quality >= 2 && wM > 0.01) {
             float eM = 0.08, slosh = u_time * 0.12, wAmp = 0.32 * (0.45 + 0.55 * mudWet);
             mat2 mRot = mat2(0.84, 0.54, -0.54, 0.84);
-            vec2 mSc = vec2(1.45, 1.95), mWarp = vec2(broad * 0.55 + slosh, macro * 0.45 - slosh * 0.6 + 2.4);
+)GLSL"
+        + R"GLSL(            vec2 mSc = vec2(1.45, 1.95), mWarp = vec2(broad * 0.55 + slosh, macro * 0.45 - slosh * 0.6 + 2.4);
             float mXh = tgNoise((mRot * (p + vec2(eM, 0.0))) * mSc + mWarp), mZh = tgNoise((mRot * (p + vec2(0.0, eM))) * mSc + mWarp);
             N = normalize(N + vec3((mudFlow0 - mXh) * wAmp, 0.0, (mudFlow0 - mZh) * wAmp) * wM);
         }
@@ -1600,7 +1578,7 @@ void main() {
         specBoost = mix(specBoost, max(specBoost, 0.062), max(mudEdge * 0.20, mudDamp * 0.45));
         albedo = mix(albedo, vec3(0.145, 0.152, 0.215), ledgeFace * 0.38);
 
-)GLSL" R"GLSL(        if (((rawIdx > 8.5 && rawIdx < 12.5) || (rawIdx > 228.5 && rawIdx < 238.5)) && wM > 0.30) {
+        if (((rawIdx > 8.5 && rawIdx < 12.5) || (rawIdx > 228.5 && rawIdx < 238.5)) && wM > 0.30) {
             float h1 = tgHash(cell + vec2(rawIdx * 0.13, 1.7));
             float h2 = tgHash(cell + vec2(3.1, rawIdx * 0.19));
             vec4 bub;
@@ -1636,7 +1614,8 @@ void main() {
             specBoost = mix(specBoost, 0.14, pMask);
         }
 
-        // Fire-wall scorch bed darkening + glowing ash seam beneath active fire walls
+)GLSL"
+        + R"GLSL(        // Fire-wall scorch bed darkening + glowing ash seam beneath active fire walls
         if (scorchFlag > 0.5) {
             float dCtr = length(localUv - vec2(0.5));
             float scorch = smoothstep(0.62, 0.18, dCtr);
@@ -1683,7 +1662,8 @@ void main() {
             float fireMelt = (scorchFlag > 0.5) ? smoothstep(0.68, 0.22, length(localUv - vec2(0.5))) : 0.0;
             snowMask = clamp(max(baseSnow, iceShore * 0.84) * (1.0 - fireMelt) * sCov, 0.0, 0.94);
 
-            vec3 snowCol = mix(vec3(0.52, 0.64, 0.82), vec3(0.84, 0.90, 0.97),
+)GLSL"
+        + R"GLSL(            vec3 snowCol = mix(vec3(0.52, 0.64, 0.82), vec3(0.84, 0.90, 0.97),
                                clamp(driftBroad * 0.55 + driftMed * 0.30 + driftFine * 0.15, 0.0, 1.0));
             snowCol = mix(snowCol, vec3(0.70, 0.84, 0.96), iceShore * 0.55);
             albedo = mix(albedo, snowCol, snowMask);
@@ -1752,7 +1732,8 @@ void main() {
             vec3 wetSkyRefl = (u_skyColor * 0.20 + u_keyColor * (0.015 + 0.050 * sFlash)) * (0.28 + 0.72 * fres);
             float nh2s = NoH * NoH;
             float nh4s = nh2s * nh2s;
-            float nh16s = nh4s * nh4s * nh4s * nh4s;
+)GLSL"
+        + R"GLSL(            float nh16s = nh4s * nh4s * nh4s * nh4s;
             float wetGlint = (nh16s * nh16s * nh16s) * NoL * sh * (0.03 + 0.14 * stormPuddle);
             lit += (wetSkyRefl * (mix(0.05, 0.34, stormPuddle) * sWet * (0.55 + 0.45 * sh)) +
                     (u_skyColor * 0.22 + u_keyColor * (0.04 + 0.09 * sFlash)) * (stormPuddleRing * 0.48) +
@@ -1798,6 +1779,8 @@ void main() {
 #endif
 }
 )GLSL";
+    return source.c_str();
+}
 
 constexpr const char* kPondBankVs = R"GLSL(
 layout(location = 0) in vec3 a_pos;
@@ -1816,7 +1799,8 @@ void main() {
 }
 )GLSL";
 
-constexpr const char* kPondBankFs = R"GLSL(
+const char* pondBankFs() {
+    static const std::string source = std::string(R"GLSL(
 in vec3 v_worldPos;
 in vec3 v_worldNormal;
 in vec3 v_color;
@@ -1901,7 +1885,8 @@ void main() {
         vec2 cq = (xz + vec2(0.55, 0.45) * v_worldPos.y) * 1.38 + vec2(u_time * 0.14, -u_time * 0.09);
         float cEdge = 1.0;
         if (u_quality >= 2) {
-            cq += vec2(sin(cq.y * 2.5 + u_time * 0.88), cos(cq.x * 2.4 - u_time * 0.76)) * 0.14;
+)GLSL")
+        + R"GLSL(            cq += vec2(sin(cq.y * 2.5 + u_time * 0.88), cos(cq.x * 2.4 - u_time * 0.76)) * 0.14;
             vec2 cip = floor(cq), cfp = fract(cq);
             float cd1 = 8.0, cd2 = 8.0;
             for (int cj = -1; cj <= 1; ++cj) {
@@ -1963,7 +1948,8 @@ void main() {
         float edgeD = min(min(xz.x, u_mapSize.x - xz.x), min(xz.y, u_mapSize.y - xz.y));
         float edgeHaze = smoothstep(u_flyoverFogDist.z, 0.15, edgeD);
         float haze = clamp(max(distHaze * 0.86, edgeHaze), 0.0, 1.0) * u_flyoverFog.a;
-        outCol = mix(outCol, u_flyoverFog.rgb, haze);
+)GLSL"
+        + R"GLSL(        outCol = mix(outCol, u_flyoverFog.rgb, haze);
     }
     if (u_fogEnabled != 0) {
         float luma = dot(outCol, vec3(0.2126, 0.7152, 0.0722));
@@ -1973,6 +1959,8 @@ void main() {
     fragColor = vec4(outCol, 1.0);
 }
 )GLSL";
+    return source.c_str();
+}
 
 constexpr const char* kBasinSealVs = R"GLSL(
 layout(location = 0) in vec2 a_unitPos;
