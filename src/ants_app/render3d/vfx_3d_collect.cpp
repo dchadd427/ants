@@ -1086,46 +1086,46 @@ void emit_swimmer_head_peek_ripple(const SceneAnt& ant, float x, float z, float 
     const float local_t = clip_u * UnitsRenderer3D::kSwimmerIdleWaterDurationSec;
     const uint32_t seed = ant.id * 71u + 313u;
 
-    // Surfacing head-peek ring + tiny water droplets as head & goggles break above Y = +0.004 (2.88..3.42 s)
-    if (local_t >= 2.880f && local_t < 3.420f) {
-        const float u = clamp01((local_t - 2.880f) / 0.540f);
-        const float ra = smooth01(u / 0.14f) * (1.0f - smooth01((u - 0.30f) / 0.70f));
+    // Gentle surfacing ring + subtle water droplets as head & goggles smoothly rise through Y = 0
+    if (local_t >= 2.740f && local_t < 3.380f) {
+        const float u = clamp01((local_t - 2.740f) / 0.640f);
+        const float ra = smooth01(u / 0.18f) * (1.0f - smooth01((u - 0.34f) / 0.66f));
         if (ra > 0.02f) {
             out.alpha_discs.push_back(VfxGroundDisc3D{
-                x, 0.022f, z, lerpf(0.20f, 0.82f, std::pow(u, 0.65f)),
-                u, u * 0.7f, lerpf(0.14f, 0.05f, u), hash01(seed + 1u),
-                0.86f, 0.97f, 1.00f, ra * 0.72f,
+                x, 0.022f, z, lerpf(0.18f, 0.78f, std::pow(u, 0.68f)),
+                u, u * 0.7f, lerpf(0.13f, 0.045f, u), hash01(seed + 1u),
+                0.86f, 0.97f, 1.00f, ra * 0.62f,
                 4.0f, 0.0f, 0.0f, 0.0f
             });
         }
-        if (u < 0.75f) {
-            const float dt = u * 0.42f;
-            for (int i = 0; i < 4; ++i) {
-                const float ang = (static_cast<float>(i) / 4.0f) * kTwoPi +
+        if (u < 0.70f) {
+            const float dt = u * 0.38f;
+            for (int i = 0; i < 3; ++i) {
+                const float ang = (static_cast<float>(i) / 3.0f) * kTwoPi +
                                   hash01(seed + 11u + static_cast<uint32_t>(i)) * 0.7f;
-                const float spd_h = 0.42f + hash01(seed + 23u + static_cast<uint32_t>(i)) * 0.36f;
-                const float spd_y = 1.25f + hash01(seed + 37u + static_cast<uint32_t>(i)) * 0.45f;
-                const float py = 0.08f + spd_y * dt - 5.2f * dt * dt;
+                const float spd_h = 0.34f + hash01(seed + 23u + static_cast<uint32_t>(i)) * 0.28f;
+                const float spd_y = 0.95f + hash01(seed + 37u + static_cast<uint32_t>(i)) * 0.35f;
+                const float py = 0.07f + spd_y * dt - 4.8f * dt * dt;
                 if (py < 0.02f) continue;
-                const float vy = spd_y - 10.4f * dt;
+                const float vy = spd_y - 9.6f * dt;
                 out.alpha_billboards.push_back(VfxBillboard3D{
                     x + std::cos(ang) * spd_h * dt, py, z + std::sin(ang) * spd_h * dt,
-                    0.075f * (1.0f - u * 0.35f), u, 1.65f, std::atan2(std::cos(ang) * spd_h, vy),
+                    0.062f * (1.0f - u * 0.35f), u, 1.50f, std::atan2(std::cos(ang) * spd_h, vy),
                     hash01(seed + 53u + static_cast<uint32_t>(i)),
-                    0.86f, 0.97f, 1.00f, (1.0f - u / 0.75f) * 0.74f,
+                    0.86f, 0.97f, 1.00f, (1.0f - u / 0.70f) * 0.58f,
                     3.0f, 0.0f, 0.0f, 0.0f
                 });
             }
         }
-    } else if (local_t >= 4.185f) {
-        // Gentle closing collar ring when the Swimmer ducks back beneath the water
-        const float u = clamp01((local_t - 4.185f) / 0.180f);
-        const float ra = smooth01(u / 0.22f) * (1.0f - smooth01((u - 0.38f) / 0.62f));
+    } else if (local_t >= 3.860f && local_t < 4.340f) {
+        // Gentle closing collar ring when the Swimmer eases smoothly back beneath the water
+        const float u = clamp01((local_t - 3.860f) / 0.480f);
+        const float ra = smooth01(u / 0.24f) * (1.0f - smooth01((u - 0.40f) / 0.60f));
         if (ra > 0.02f) {
             out.alpha_discs.push_back(VfxGroundDisc3D{
-                x, 0.021f, z, lerpf(0.18f, 0.56f, std::pow(u, 0.70f)),
-                u, u * 0.6f, lerpf(0.12f, 0.05f, u), hash01(seed + 71u),
-                0.82f, 0.95f, 1.00f, ra * 0.48f,
+                x, 0.021f, z, lerpf(0.18f, 0.56f, std::pow(u, 0.72f)),
+                u, u * 0.6f, lerpf(0.12f, 0.045f, u), hash01(seed + 71u),
+                0.82f, 0.95f, 1.00f, ra * 0.44f,
                 4.0f, 0.0f, 0.0f, 0.0f
             });
         }

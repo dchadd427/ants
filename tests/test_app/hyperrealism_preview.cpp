@@ -108,7 +108,8 @@ void dress_scene(SimulationEngine& sim, ants::assets::LevelData& level, TileCoor
             obj.remaining = 4u;
             obj.thresholds = {4u};
             obj.stage_tiles = {chd_id};
-            grid.add_food_object(obj);
+            // Avoid stamping the original soda footprint over the Swimmer pickup.
+            grid.food_objects_mut().push_back(obj);
             // Reserve full multi-tile footprint so fit_obstacle preserves authentic 3D scale!
             for (int r = 0; r < fh; ++r) {
                 for (int c = 0; c < fw; ++c) {
@@ -116,7 +117,7 @@ void dress_scene(SimulationEngine& sim, ants::assets::LevelData& level, TileCoor
                     const int32_t ty = static_cast<int32_t>(obj.row) + r - fh / 2;
                     if (!grid.in_bounds(tx, ty)) continue;
                     auto& cell = grid.get_cell_mut({tx, ty});
-                    cell.static_solid = true;
+                    cell.static_solid = cell.is_food = true;
                     cell.interactive_id = chd_id;
                     cell.anchor_x = static_cast<int16_t>(obj.col);
                     cell.anchor_y = static_cast<int16_t>(obj.row);
@@ -138,7 +139,8 @@ void dress_scene(SimulationEngine& sim, ants::assets::LevelData& level, TileCoor
     sim.mark_world_state_dirty();
 }
 
-WorldState showcase(const SimulationEngine& sim, TileCoord center) {
+WorldState showcase(const SimulationEngine& sim, TileCoord center, ants::sim::Grid& grid,
+                    ants::assets::LevelData& level, bool phone) {
     WorldState world = sim.get_world_state();
     world.ants.clear();
     auto pose = [&](AntType type, uint8_t team, int dx, int dy, uint8_t facing) {
@@ -161,6 +163,34 @@ WorldState showcase(const SimulationEngine& sim, TileCoord center) {
     pose(AntType::Bomber, 3u, -2, -1, 3u);
     pose(AntType::Fire, 0u, 0, 0, 4u);
     pose(AntType::Thief, 1u, 2, -1, 5u);
+    // The simulation's original food sprites span up to 4x4. Reserve the smaller
+    // hero models only in the still snapshot so the live battle stays unchanged.
+    auto food = [&](int dx, int dy, uint16_t id) {
+        const int32_t x = center.x + dx, y = center.y + dy;
+        require(grid.in_bounds(x - 1, y - 1) && grid.in_bounds(x, y), "Food outside TREASURE");
+        for (int32_t row = y - 1; row <= y; ++row) {
+            for (int32_t col = x - 1; col <= x; ++col) {
+                auto& cell = grid.get_cell_mut({col, row});
+                require(cell.terrain_type == ants::sim::TERRAIN_WALKABLE && !cell.is_mud &&
+                        cell.surface_type == ants::sim::SurfaceType::Grass && cell.base_owner_team == 255u &&
+                        !cell.static_solid && cell.is_empty_overlay(), "Food overlaps terrain or prop");
+                for (const auto& ant : world.ants)
+                    require(ant.tile_x != col || ant.tile_y != row, "Food overlaps showcase ant");
+                cell.static_solid = cell.is_food = true;
+                cell.interactive_id = id;
+                cell.anchor_x = static_cast<int16_t>(x);
+                cell.anchor_y = static_cast<int16_t>(y);
+            }
+        }
+        ants::assets::FoodSchedule anchor{};
+        anchor.x = static_cast<uint16_t>(x);
+        anchor.y = static_cast<uint16_t>(y);
+        level.food_schedules.push_back(anchor);
+    };
+    food(-5, phone ? -3 : -1, 253u);  // Burger
+    food(-6, 3, 399u);                // Fried Chicken
+    food(7, 3, 361u);                 // Corn Dog
+    world.cells = grid.cells();
     return world;
 }
 
@@ -558,7 +588,7 @@ void capture_v51_small(SDL_Window* window, const Options& opt) {
     double total = 0.0;
     for (int i = 0; i < 20; ++i) total += draw(sim.get_world_state(), 2200u, 0u);
     report("v51_small_gameplay", total, 20);
-    save(renderer, out / "hyperrealism_v53_gameplay.png", width, height);
+    save(renderer, out / "hyperrealism_v54_gameplay.png", width, height);
 
     if (!opt.run_clip) return;
 
@@ -601,6 +631,8 @@ void capture(SDL_Window* window, const Options& opt) {
     sim.set_fog_of_war_enabled(false);
     const TileCoord p = clearing(sim.grid());
     dress_scene(sim, level, p, opt.add_phone);
+    auto closeup_grid = sim.grid();
+    const auto closeup = showcase(sim, p, closeup_grid, level, opt.add_phone);
 
     ants::app::Renderer renderer;
     require(renderer.init(window, archive, ants::app::BackendKind::Gl2d), "OpenGL initialization failed");
@@ -634,11 +666,11 @@ void capture(SDL_Window* window, const Options& opt) {
         cam.x += pan;
         cam.clamp_to_bounds(sim.grid().width(), sim.grid().height());
     };
-    auto draw = [&](const WorldState& world, uint32_t clock_ms, uint32_t sub_ms) {
+    auto draw = [&](const WorldState& world, const ants::sim::Grid& grid, uint32_t clock_ms, uint32_t sub_ms) {
         renderer.pin_animation_clock(clock_ms);
         const auto start = Clock::now();
         renderer.begin_frame();
-        renderer.render_world(world, sim.grid(), -1, {}, false, false, -1, -1, -1,
+        renderer.render_world(world, grid, -1, {}, false, false, -1, -1, -1,
                               static_cast<float>(sub_ms) * 0.001f);
         renderer.backend()->flush_batch();
         ants::gl::finish();
@@ -651,29 +683,29 @@ void capture(SDL_Window* window, const Options& opt) {
                 "HDR preview unavailable, refusing to save fallback");
         return elapsed;
     };
-    auto compare = [&](const WorldState& world, const std::string& name, float zoom, uint32_t ms) {
+    auto compare = [&](const WorldState& world, const ants::sim::Grid& grid, const std::string& name, float zoom, uint32_t ms) {
         frame_camera(zoom, 0.0f);
         for (bool enabled : {false, true}) {
             if (!enabled && !opt.run_before) continue;
             if (enabled && !opt.run_after) continue;
             renderer.set_hyperrealism_preview(enabled);
             const std::string label = name + (enabled ? "_after" : "_before");
-            draw(world, ms, 0u);
+            draw(world, grid, ms, 0u);
             double total = 0.0;
-            for (int i = 0; i < 20; ++i) total += draw(world, ms, 0u);
+            for (int i = 0; i < 20; ++i) total += draw(world, grid, ms, 0u);
             report(label, total, 20);
-            const std::string filename = enabled && name == "closeup" ? "hyperrealism_v53_closeup.png" : label + ".png";
+            const std::string filename = enabled && name == "closeup" ? "hyperrealism_v54_closeup.png" : label + ".png";
             save(renderer, out / filename, width, height);
         }
     };
 
-    compare(showcase(sim, p), "closeup", 3.60f, 1200u);
+    compare(closeup, closeup_grid, "closeup", 3.05f, 1200u);
     for (int i = 0; i < 80; ++i) sim.tick();
     Battle battle;
     battle.deploy(sim, p);
     for (int i = 0; i < 10; ++i) battle.advance(sim);
     require(sim.current_tick() == 90u, "Match stopped before tick 90");
-    compare(sim.get_world_state(), "gameplay", 1.75f, 4500u);
+    compare(sim.get_world_state(), sim.grid(), "gameplay", 1.75f, 4500u);
 
     if (!opt.run_clip) return;
     // Native 1920x1080 (Full 1080p) @ 60 FPS (240 frames = 4.0 s) for silky shimmer-free desktop playback.
@@ -681,7 +713,7 @@ void capture(SDL_Window* window, const Options& opt) {
     renderer.set_picture({0, 0, width, height});
     renderer.set_hyperrealism_preview(true);
     frame_camera(2.05f, -24.0f);
-    draw(sim.get_world_state(), 4500u, 0u);
+    draw(sim.get_world_state(), sim.grid(), 4500u, 0u);
     double total = 0.0;
     uint32_t ticks = 0;
     for (uint32_t i = 0; i < 240u; ++i) {
@@ -694,7 +726,7 @@ void capture(SDL_Window* window, const Options& opt) {
         const float t = static_cast<float>(i) / 239.0f;
         const float ease = t * t * (3.0f - 2.0f * t);
         frame_camera(2.05f + 0.35f * ease, 48.0f * ease - 24.0f);
-        total += draw(sim.get_world_state(), 4500u + ms, ms % ants::sim::TICK_MS);
+        total += draw(sim.get_world_state(), sim.grid(), 4500u + ms, ms % ants::sim::TICK_MS);
         std::ostringstream filename;
         filename << "frame_" << std::setw(3) << std::setfill('0') << i << ".png";
         save(renderer, out / "frames" / filename.str(), width, height);

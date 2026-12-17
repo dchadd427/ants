@@ -1621,7 +1621,9 @@ int main(int argc, char* argv[]) {
                 ASSERT_GT(vfx_swim.alpha_discs.size(), 0u);
                 ASSERT_EQ(vfx_swim.counts.dsplashes, 0u);
 
-                // IdleWater across all astw direction clips (1002..1006): snorkel-hover (1.20 s) vs head-peek (3.60 s)
+                // IdleWater across all astw direction clips (1002..1006):
+                // smooth buoyant ~0.48x cycle -> snorkel-hover (1.20 s), smooth mid-rise (5.45 s),
+                // head-peek float (6.90 s), plus organically varied cycle-to-cycle cadence.
                 wsc.ants[0].state = ants::sim::UnitState::Swimming;
                 wsc.ants[0].loco_clip = 1002u;  // astw201 (non-1006 direction must also select idlewater!)
                 rip.clear();
@@ -1633,8 +1635,14 @@ int main(int argc, char* argv[]) {
                 ASSERT_NEAR(hover_inst.y, UnitsRenderer3D::kSwimmerIdleHoverDepthFrac * sw_scale, 0.03f);
                 ASSERT_NEAR(hover_inst.z, 12.5f + UnitsRenderer3D::kSwimmerSubmergeParallaxZ - 0.415f * sw_scale, 0.02f);
 
+                // Smooth mid-rise check (not an abrupt 180 ms snap)
+                const float mid_peek = UnitsRenderer3D::eval_swimmer_idle_peek(
+                    UnitsRenderer3D::swimmer_idle_water_clip_u(0u, 5.45f));
+                ASSERT_GT(mid_peek, 0.25f);
+                ASSERT_LT(mid_peek, 0.80f);
+
                 rip.clear();
-                units_chk.collect(wsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 3.60f, rip, boxes);
+                units_chk.collect(wsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 6.90f, rip, boxes);
                 ASSERT_EQ(units_chk.instances().size(), 1u);
                 const auto peek_inst = units_chk.instances()[0];
                 ASSERT_GE(peek_inst.pose_row, static_cast<float>(idlew_clip->start_row));
@@ -1642,6 +1650,24 @@ int main(int argc, char* argv[]) {
                 ASSERT_NEAR(peek_inst.y, UnitsRenderer3D::kSwimmerIdlePeekDepthFrac * sw_scale, 0.03f);
                 ASSERT_GT(peek_inst.y, hover_inst.y + 0.20f);  // head + yellow goggles break cleanly dry above Y=+0.004
                 ASSERT_NEAR(peek_inst.z, 12.5f - 0.045f * sw_scale, 0.02f);
+
+                // Varied cycle cadence: cycle 1 and cycle 2 durations must differ organically
+                float prev_u = UnitsRenderer3D::swimmer_idle_water_clip_u(0u, 0.0f);
+                std::vector<float> wrap_times;
+                for (int step = 1; step <= 300; ++step) {
+                    const float cur_t = static_cast<float>(step) * 0.1f;
+                    const float cur_u = UnitsRenderer3D::swimmer_idle_water_clip_u(0u, cur_t);
+                    if (cur_u < prev_u) {
+                        wrap_times.push_back(cur_t);
+                    }
+                    prev_u = cur_u;
+                }
+                ASSERT_GE(wrap_times.size(), 2u);
+                const float cyc1 = wrap_times[0];
+                const float cyc2 = wrap_times[1] - wrap_times[0];
+                ASSERT_GT(cyc1, 7.0f);
+                ASSERT_GT(cyc2, 7.0f);
+                ASSERT_GT(std::fabs(cyc1 - cyc2), 0.35f);
 
                 // Shoreline clearance: pushes inward away from South/North/East/West land edges and
                 // cancels cleanly inside narrow 1-tile channels bordered on opposite sides!

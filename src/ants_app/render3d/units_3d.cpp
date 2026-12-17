@@ -53,6 +53,20 @@ constexpr float kFacingYawRad[8] = {
 
 float clamp01(float v) noexcept { return std::clamp(v, 0.0f, 1.0f); }
 float smooth01(float v) noexcept { const float c = clamp01(v); return c * c * (3.0f - 2.0f * c); }
+float quintic01(float v) noexcept {
+    const float c = clamp01(v);
+    return c * c * c * (c * (c * 6.0f - 15.0f) + 10.0f);
+}
+
+// Gentle continuous buoyant surface float (in scaled ant-height fractions) so an idle
+// Swimmer softly rides the water instead of freezing rigidly at hover or peek depth.
+float eval_swimmer_buoyant_bob(uint32_t ant_id, float time_sec, float idle_peek) noexcept {
+    const float t = std::max(0.0f, time_sec);
+    const float p1 = std::fmod(static_cast<float>(ant_id) * 2.3999632f, 6.2831853f);
+    const float p2 = std::fmod(static_cast<float>(ant_id) * 1.6180340f + 1.1f, 6.2831853f);
+    const float wave = 0.014f * std::sin(t * 1.25f + p1) + 0.007f * std::cos(t * 1.97f + p2);
+    return wave * (0.45f + 0.55f * idle_peek);
+}
 float lerpf(float a, float b, float u) noexcept { return a + (b - a) * u; }
 
 // Extracts per-pose-row model-space position of `"lunchbox_socket"` from the baked RGBA32F pose texture.
@@ -526,19 +540,31 @@ float UnitsRenderer3D::class_scale_mul(ants::sim::AntType type) noexcept {
 }
 
 float UnitsRenderer3D::swimmer_idle_water_clip_u(uint32_t ant_id, float time_sec) noexcept {
-    const float phase = std::fmod(static_cast<float>(ant_id) * 0.61803399f, 1.0f);
-    const float local_t = std::fmod(
-        std::max(0.0f, time_sec + phase * kSwimmerIdleWaterDurationSec),
-        kSwimmerIdleWaterDurationSec);
+    constexpr float kTwoPi = 6.2831853f;
+    const float t = std::max(0.0f, time_sec);
+    const float phase1 = std::fmod(static_cast<float>(ant_id) * 0.61803399f, 1.0f);
+    const float phase2 = std::fmod(static_cast<float>(ant_id) * 0.38196601f + 0.27f, 1.0f);
+    const float p1 = phase1 * kTwoPi;
+    const float p2 = phase2 * kTwoPi;
+    // Strictly monotonic organic time warp (~0.48x avg speed, ~9.1 s average cycle):
+    // two incommensurate slow frequencies vary each rise/submerge cadence naturally
+    // while keeping d(warped_t)/dt in [0.33, 0.63] > 0 so skeletal poses never reverse.
+    const float drift =
+        0.42f * (std::sin(t * 0.20f + p1) - std::sin(p1)) +
+        0.20f * (std::cos(t * 0.33f + p2) - std::cos(p2));
+    const float warped_t = std::max(0.0f, t * 0.48f + drift + phase1 * kSwimmerIdleWaterDurationSec);
+    const float local_t = std::fmod(warped_t, kSwimmerIdleWaterDurationSec);
     return clamp01(local_t / kSwimmerIdleWaterDurationSec);
 }
 
 float UnitsRenderer3D::eval_swimmer_idle_peek(float clip_u) noexcept {
+    // C2-smooth quintic buoyant rise (~1.3 s real) -> gentle surface float pause (~1.3 s real)
+    // -> smooth buoyant ease back underwater (~1.3 s real).
     const float t = clamp01(clip_u) * kSwimmerIdleWaterDurationSec;
-    if (t <= 2.880f) return 0.0f;
-    if (t < 3.060f) return smooth01((t - 2.880f) / 0.180f);
-    if (t <= 4.185f) return 1.0f;
-    return 1.0f - smooth01((t - 4.185f) / 0.180f);
+    if (t <= 2.500f) return 0.0f;
+    if (t < 3.120f) return quintic01((t - 2.500f) / 0.620f);
+    if (t <= 3.745f) return 1.0f;
+    return 1.0f - quintic01((t - 3.745f) / 0.620f);
 }
 
 namespace {
@@ -967,6 +993,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 const float elapsed_sec = static_cast<float>(ant.clip_elapsed_ms) * 0.001f;
                 const float local_t = std::fmod(std::max(0.0f, elapsed_sec), denom);
                 clip_u = std::clamp(local_t / denom, 0.0f, 1.0f);
+            } else if (clip->key_lower == "idlewater") {
+                clip_u = swimmer_idle_water_clip_u(ant.id, time_sec);
             } else if (loops) {
                 const float phase = std::fmod(static_cast<float>(ant.id) * 0.61803399f, 1.0f);
                 const float local_t = std::fmod(std::max(0.0f, time_sec + phase * clip->duration), clip->duration);
@@ -1058,7 +1086,9 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             z_anchor_offset = shore.parallax_z;
         } else if (clip_is_idlewater) {
             idle_peek = eval_swimmer_idle_peek(clip_u);
-            water_y_offset = lerpf(kSwimmerIdleHoverDepthFrac, kSwimmerIdlePeekDepthFrac, idle_peek) * ant_scale;
+            const float buoyant_bob = eval_swimmer_buoyant_bob(ant.id, time_sec, idle_peek);
+            water_y_offset =
+                (lerpf(kSwimmerIdleHoverDepthFrac, kSwimmerIdlePeekDepthFrac, idle_peek) + buoyant_bob) * ant_scale;
             com_back_frac = lerpf(0.415f, 0.045f, idle_peek);
             shore_w = 1.0f;
             z_anchor_offset = lerpf(shore.parallax_z, 0.0f, idle_peek);

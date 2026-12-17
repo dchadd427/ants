@@ -329,25 +329,36 @@ void main() {
     float w2 = sin(xz.x * 0.91 - xz.y * 0.67 + 2.3) * cos(xz.x * 0.58 + xz.y * 0.84 - 0.6);
     float w3 = sin(xz.x * 1.73 + xz.y * 1.41 + 0.4) * cos(xz.x * 1.37 - xz.y * 1.62 + 1.9);
     float w4 = sin(xz.x * 3.15 - xz.y * 2.45 + 1.1) * 0.5 + cos(xz.x * 2.65 + xz.y * 3.30 - 0.7) * 0.5;
-    vec2 shoreWarp = vec2(0.16*w2 + 0.07*w4, 0.15*w1 - 0.08*w3);
-    vec2 q = local + shoreWarp;
+    vec2 microWarp = vec2(0.032 * w2 + 0.016 * w4, 0.030 * w1 - 0.016 * w3);
+    vec2 q = local + microWarp;
     vec4 m = maskAt(local);
-    // Equal-area disk taps avoid giving the original tile contour a dominant center weight.
-    vec4 broad = vec4(0.0);
-    for (int j = 0; j < 48; ++j) {
+    vec4 tight = vec4(0.0);
+    float wDeep = 0.0;
+    for (int j = 0; j < 16; ++j) {
         float a = float(j) * 2.399963;
-        vec2 delta = vec2(cos(a), sin(a)) * sqrt((float(j)+0.5)/48.0);
-        broad += maskAt(q + delta * 0.94) / 48.0;
+        vec2 dir = vec2(cos(a), sin(a)) * sqrt(float(j) + 0.5);
+        tight += maskAt(q + dir * (0.26 / 4.0)) / 16.0;
     }
-    float wBroad = broad.a;
-    float mudDip = smoothstep(0.10, 0.91, mix(broad.r, m.r, 0.08));
+    // Opposite pairs keep the depth estimate symmetric at straight banks.
+    for (int j = 0; j < 6; ++j) {
+        float a = float(j) * 0.52359878;
+        vec2 offset = vec2(cos(a), sin(a)) * 0.55;
+        wDeep += (maskAt(local + offset).a + maskAt(local - offset).a) / 12.0;
+    }
+    float wShore = mix(tight.a, m.a, 0.48);
+    float mudDip = smoothstep(0.18, 0.84, mix(tight.r, m.r, 0.52));
     float relief = 0.022*w1 + 0.014*w2 + 0.009*w3 + 0.005*w4;
-    float earth = max(-0.052, 0.011 + relief * (1.0 - 0.78*mudDip) - 0.052*mudDip);
-    earth += 0.026 * smoothstep(0.18, 0.78, m.b);
-    float shelf = smoothstep(0.21, 0.87, wBroad);
-    float deep = pow(wBroad, 3.8);
-    float height = mix(earth, -0.21 + relief*0.6, shelf) - deep*(0.28 + 0.035*w2);
-    fragColor = vec4(height, wBroad, mudDip, 1.0);
+    float earth = max(-0.052, 0.011 + relief * (1.0 - 0.78*mudDip) - 0.044*mudDip);
+    earth += 0.026 * smoothstep(0.24, 0.76, m.b);
+    // Anchor the mask midpoint at the water plane. Only deepen the submerged shelf.
+    float bank = mix(earth, -0.055, smoothstep(0.0, 0.50, wShore));
+    float shelf = smoothstep(0.50, 1.0, wShore);
+    // Ease into the shelf so partly covered diagonal vertices stay near the water plane.
+    shelf *= mix(0.10, 1.0, shelf);
+    wDeep = clamp((wDeep - 0.42) / 0.58, 0.0, 1.0);
+    float deep = pow(wDeep, 2.4);
+    float height = mix(bank, -0.19 + relief*0.6 - deep*(0.27 + 0.035*w2), shelf);
+    fragColor = vec4(height, wShore, mudDip, 1.0);
 }
 )GLSL";
 #endif
@@ -1676,7 +1687,7 @@ void main() {
     float pores = 0.0, paving = 0.0;
     if (u_hyperrealism != 0) {
         pores = tgNoise(p*5.6)*0.60 + tgNoise(p*18.2)*0.40;
-        paving = smoothstep(0.12,0.93,m0.b + (pores-0.5)*0.30);
+        paving = smoothstep(0.28, 0.72, m0.b + (pores - 0.5) * 0.10);
     }
 #endif
     if (u_pbrFloor != 0) {
@@ -2071,29 +2082,27 @@ void main() {
             vec3 wetHumus = albM * vec3(1.12, 0.94, 0.76) * soilTone;
             vec3 wetMudCol = mix(wetHumus, wetRealSoil, 0.56) * mix(1.06, 0.64, mudTrough) * (0.84 + 0.32 * mudDetail);
 
-            // STAGE B: Wide (~0.60-0.85 tile) multi-stage organic mud-to-land mixing transition (ZERO sharp cutoff!)
 )GLSL" R"GLSL(
-            // 4 wide offset mask taps spread the mud seepage zone organically across the bank.
-            float mWide = 0.36 * wM0 + 0.16 * (
-                sampleMaskRaw(p + vec2( 0.56,  0.30)).r + sampleMaskRaw(p + vec2(-0.56, -0.30)).r +
-                sampleMaskRaw(p + vec2(-0.30,  0.56)).r + sampleMaskRaw(p + vec2( 0.30, -0.56)).r);
+            // Reuse the four taps for the damp fringe (0.18 tile radius).
+            const vec2 soak = vec2(0.14, 0.113);
+            const vec2 across = vec2(-soak.y, soak.x);
+            float mTight = 0.25 * (
+                sampleMaskRaw(p + soak).r + sampleMaskRaw(p - soak).r +
+                sampleMaskRaw(p + across).r + sampleMaskRaw(p - across).r);
             vec2 warp = vec2(tgNoise(p * 1.35 + vec2(2.1, 5.7)), tgNoise(p * 1.35 + vec2(9.3, 1.4))) - vec2(0.5);
             float mudFinger = tgNoise(p * 1.75 + warp * 1.15) * 0.52
                             + tgNoise(p * 4.60 - warp * 0.65) * 0.32
                             + tgNoise(p * 11.8 + vec2(3.1, 7.2)) * 0.16;
-            float mudField = mix(mWide, v_ground.z, 0.70);
-            // True height-map splat blending: wet dark mud fills low sand crevices first while dry high-spots poke up!
-            float heightBias = (rhM.g - rhS.g) * 0.44 + (mudFinger - 0.50) * 0.56;
-            float mudSplat = smoothstep(0.22, 0.76, mudField + heightBias);
-            float creviceMud = smoothstep(0.08, 0.46, mudField + (mudFinger - 0.50) * 0.38) * smoothstep(0.64, 0.24, rhS.g);
-            float pMsoft = clamp(max(mudSplat, creviceMud * 0.80) * (1.0 - wL), 0.0, 1.0);
+            float mudField = 0.70 * wM0 + 0.30 * mTight;
+            float heightBias = (rhM.g - rhS.g) * 0.14 + (mudFinger - 0.50) * 0.15;
+            float pMsoft = smoothstep(0.32, 0.68, mudField + heightBias) * (1.0 - wL);
             float pDrySoft = max(1.0 - pMsoft, 0.0);
 
             vec3 photoAlb = pDrySoft * drySoil + pMsoft * wetMudCol;
             albedo = mix(albedo, photoAlb, 1.0 - snowMask);
 
             // STAGE C: Outer damp earth moisture-soak halo + ragged drying mud crumbs fading into sunlit dry dirt
-            float dampSoak = smoothstep(0.02, 0.46, mWide + (mudFinger - 0.50) * 0.34) * pDrySoft * (1.0 - wL);
+            float dampSoak = smoothstep(0.02, 0.46, mTight * (0.90 + 0.20 * mudFinger)) * pDrySoft * (1.0 - wL);
             float dryCrumbs = smoothstep(0.68, 0.88, tgNoise(p * 17.5 + warp * 1.4)) * dampSoak * smoothstep(0.32, 0.72, rhS.g);
             albedo = mix(albedo, wetMudCol * 1.08, dryCrumbs * 0.65);
             albedo *= mix(1.0, 0.82, dampSoak);
@@ -2125,7 +2134,23 @@ void main() {
             vec3 dTNx = dFdx(N); vec3 dTNy = dFdy(N);
             float tnVar = clamp(dot(dTNx, dTNx) + dot(dTNy, dTNy), 0.0, 1.0);
             rough = sqrt(clamp(rough * rough + tnVar * 0.55, 0.14, 0.98));
-            // Subtle dark-tinted Fresnel specular sheen + crisp sunlit wet-earth glints (ZERO opaque flat grey puddles!)
+            // Slight moisture variation and shallow capillary troughs on the simulation grid.
+)GLSL" R"GLSL(
+            if (pMsoft > 0.32 && depth <= 0.0 && paving < 0.25) {
+                vec2 mudP = p + (vec2(pores, tgNoise(p * 6.7)) - 0.5) * 0.044;
+                vec2 tileF = abs(fract(mudP) - 0.5);
+                float tileSeam = smoothstep(0.415, 0.495, max(tileF.x, tileF.y));
+                float tileVar = tgHash(floor(p) + vec2(3.7, 9.1));
+                float mudRhythm = smoothstep(0.32, 0.78, pMsoft) * (1.0 - smoothstep(0.0, 0.03, depth))
+                                * (1.0 - paving) * (1.0 - snowMask);
+                albedo *= mix(1.0, 0.945 + 0.11 * tileVar, mudRhythm);
+                albedo *= mix(1.0, 0.85, tileSeam * mudRhythm);
+                rough = mix(rough, clamp(rough * 0.72, 0.10, 0.42), tileSeam * mudRhythm * 0.80);
+                vec2 seamDir = sign(fract(mudP) - 0.5) * step(tileF.yx, tileF.xy);
+                N.xz += seamDir * (0.10 * tileSeam * mudRhythm);
+                N = normalize(N);
+            }
+)GLSL" R"GLSL(
             if (u_hasHdri != 0 && pMsoft > 0.04) {
                 vec3 Rm = reflect(-Vpom, N);
                 float hu = atan(Rm.z, Rm.x) * 0.15915494 + 0.5;
@@ -2184,10 +2209,10 @@ void main() {
 #if !defined(ANTS_WEBGL)
     vec3 embers = vec3(0.0);
     if (u_hyperrealism != 0) {
-        float distanceOut = max(0.0,(0.43-v_ground.y)*1.46 + (pores-0.5)*0.28
-                              + (tgNoise(p*2.3+pores*0.7)-0.5)*0.24);
-        float damp = (1.0-smoothstep(0.0,0.72,distanceOut))*smoothstep(0.001,0.12,v_ground.y);
-        float slick = damp*(1.0-smoothstep(0.0,0.075,hAboveWater))*(1.0-smoothstep(0.0,0.34,distanceOut));
+        float distanceOut = max(0.0,(0.43-v_ground.y)*1.46 + (pores-0.5)*0.08
+                              + (tgNoise(p*3.8)-0.5)*0.06);
+        float damp = (1.0-smoothstep(0.0,0.48,distanceOut))*smoothstep(0.001,0.12,v_ground.y);
+        float slick = damp*(1.0-smoothstep(0.0,0.075,hAboveWater))*(1.0-smoothstep(0.0,0.24,distanceOut));
         if (paving > 0.005) {
             // Follow the view ray through the bevel and then trace toward the key light.
             vec2 ray = V.xz / max(V.y,0.38) * 0.085;
@@ -2233,7 +2258,7 @@ void main() {
             float moisture = smoothstep(0.56,0.86,tgNoise(hit*1.5)*0.72+pores*0.28+damp*0.3);
             float face = smoothstep(0.05,0.92,slab.x-moss*0.19);
             stone *= (0.72+0.32*rh.y+0.22*pores)*(1.0-0.26*moisture);
-            float grit = (1.0-smoothstep(0.32,1.0,m0.b))*smoothstep(0.30,0.73,pores);
+            float grit = (1.0-smoothstep(0.45,0.94,m0.b))*smoothstep(0.30,0.73,pores);
             albedo = mix(albedo,mix(joint,stone,face),paving*(1.0-grit));
             N = normalize(mix(N,faceN,paving));
             rough = mix(rough,mix(0.94,mix(0.56+0.24*rh.x,0.34,moisture),face),paving);

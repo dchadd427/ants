@@ -82,7 +82,11 @@ size_t align8(size_t n) noexcept {
     return rem == 0u ? n : n + (kPackPayloadAlign - rem);
 }
 
-constexpr size_t kMaxPackFileBytes = 1024u * 1024u * 1024u;  // 1 GiB ceiling for prototype 3D pack / manifest files
+#if defined(__EMSCRIPTEN__)
+constexpr uint64_t kMaxPackFileBytes = UINT64_C(1024) * 1024u * 1024u;  // 1 GiB on WebGL2
+#else
+constexpr uint64_t kMaxPackFileBytes = UINT64_C(2048) * 1024u * 1024u;  // 2 GiB on desktop
+#endif
 
 bool is_safe_pack_filename(const std::string& name) noexcept {
     if (name.empty() || name.size() > 128u) return false;
