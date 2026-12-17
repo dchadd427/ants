@@ -501,6 +501,7 @@ bool apply_tune(ai::LevelPlan& p, const std::string& key, int64_t v, std::string
     if (key == "iswarmidle") { p.island_swarm_idle = static_cast<uint32_t>(v); return true; }
     if (key == "iswarmhp") { p.island_swarm_hp = static_cast<uint32_t>(v); return true; }
     if (key == "iferrypile") { p.island_ferry_per_pile = static_cast<uint32_t>(v); return true; }
+    if (key == "mudhump") return flag(p.mud_hump);
     err = "unknown tuning key '" + key + "' (the keys are those of apply_tune in tools/bot_arena_tune.cpp)";
     return false;
 }

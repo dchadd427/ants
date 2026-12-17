@@ -10,6 +10,7 @@
 #include "ants_ai/bot_view.hpp"
 #include "ants_ai/defence.hpp"
 #include "ants_ai/map_info.hpp"
+#include "ants_ai/mud_hump.hpp"
 #include "ants_ai/standard_tasks.hpp"
 #include "ants_sim/grid.hpp"
 #include "ants_sim/movement_tables.hpp"
@@ -193,69 +194,14 @@ inline sim::TileCoord safe_escape_tile(const BotView& v, uint8_t seat, sim::Tile
     return best.x >= 0 ? best : preferred;
 }
 
-// Empirically measured optimal tick gap for HUD-parity rhythmic mud-humping via Orders::chain (saves 11-19% across consecutive mud tiles):
-//   Non-Combat (Fire/Thief/Bomber/Worker/Swimmer): E/S = 15, W/N = 16, Diagonal = 19
-//   Combat: E/S = 16, W/N = 17, Diagonal SE/NE = 20, NW/SW = 21
-inline uint32_t mud_hump_gap(sim::AntType type, int32_t dx, int32_t dy) noexcept {
-    const bool combat = type == sim::AntType::Combat;
-    if (dx != 0 && dy != 0) {
-        if (!combat) return 19u;
-        return (dx < 0 || dy < 0) ? 21u : 20u;
-    }
-    const bool neg = dx < 0 || dy < 0;
-    if (!combat) return neg ? 16u : 15u;
-    return neg ? 17u : 16u;
+// Delegates to exact empirically verified mud-hump cadence & chain builder in ants_ai/mud_hump.hpp (Issue #242).
+inline uint32_t mud_hump_gap(sim::AntType type, int32_t dx, int32_t dy, bool carrying = false) noexcept {
+    return ants::ai::mud_hump_gap(type, dx, dy, carrying);
 }
 
-// If `ant` stands on mud and has 2+ consecutive walkable mud tiles along the straight/diagonal heading toward `goal`,
-// emit a 2..4-step timed Orders::chain alternating two distinct valid destination tiles (`dest_a` / `dest_b`) so go_to() snaps
-// the ant forward to tile centre after each mud border crossing (100% HUD-parity GroupMove clicks, zero filtered orders).
 inline bool try_mud_hump_chain(TaskContext& c, const AntView& ant, sim::TileCoord goal) {
-    const BotView& v = c.view;
-    if (!v.has_grid()) return false;
-    const sim::Grid& grid = v.grid();
-    if (!grid.in_bounds(ant.tile) || grid.terrain_class_at(ant.tile) != sim::movement::kTerrainMud) return false;
-    const int32_t dx = sign_i32(goal.x - ant.tile.x);
-    const int32_t dy = sign_i32(goal.y - ant.tile.y);
-    if (dx == 0 && dy == 0) return false;
-    const auto tile_clear = [&](sim::TileCoord t) -> bool {
-        if (!grid.in_bounds(t) || v.powerup_at(t) != nullptr || grid.has_fire_at(t) || occupied(v, t)) return false;
-        if (grid.has_bomb_at(t)) return false;
-        return MapInfo::walkable(grid, c.seat, t, v.walk_context());
-    };
-    int32_t mud_steps = 0;
-    sim::TileCoord last_ok = ant.tile;
-    for (int32_t s = 1; s <= 4; ++s) {
-        const sim::TileCoord step_tile{ant.tile.x + dx * s, ant.tile.y + dy * s};
-        if (!tile_clear(step_tile)) break;
-        last_ok = step_tile;
-        if (grid.terrain_class_at(step_tile) == sim::movement::kTerrainMud) ++mud_steps;
-        else break;
-    }
-    if (mud_steps < 2 || last_ok == ant.tile) return false;
-    // Choose two distinct valid destination tiles along the same heading so group_click_skips never skips an alternating click.
-    const sim::TileCoord dest_a = last_ok;
-    sim::TileCoord dest_b{-1, -1};
-    const sim::TileCoord beyond{last_ok.x + dx, last_ok.y + dy};
-    if (tile_clear(beyond)) {
-        dest_b = beyond;
-    } else if (mud_steps >= 2) {
-        const sim::TileCoord prev{last_ok.x - dx, last_ok.y - dy};
-        if (prev != ant.tile && tile_clear(prev)) dest_b = prev;
-    }
-    if (dest_b.x < 0 || dest_b == dest_a) return false;
-    const uint32_t gap = mud_hump_gap(ant.type, dx, dy);
-    const size_t clicks = static_cast<size_t>(std::min<int32_t>(mud_steps, 4));
     std::vector<ChainStep> steps;
-    steps.reserve(clicks);
-    for (size_t i = 0; i < clicks; ++i) {
-        ChainStep cs;
-        cs.tile = (i % 2 == 0) ? dest_a : dest_b;
-        cs.pickup = false;
-        cs.gap_lo = i == 0 ? 0u : gap;
-        cs.gap_hi = i == 0 ? 0u : gap + 2u;
-        steps.push_back(cs);
-    }
+    if (!ants::ai::build_straight_mud_hump_chain(c.view, c.seat, ant, goal, steps)) return false;
     c.orders.chain(ant.id, steps, Priority::Urgent);
     return true;
 }
