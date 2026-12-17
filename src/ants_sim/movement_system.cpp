@@ -716,7 +716,7 @@ void SimulationEngineImpl::arrive(AntUnit& a, StepEvt& e, TileCoord cur) {
     // hidden defenses never leak immediate "Can't go there.". Once any fire wall on the remaining raid path enters
     // the Thief team's active vision, re-plan cleanly from `cur` so the Thief detours or triggers "Can't go there."
     // on sight without touching fire.
-    if (fow_raid_hides_unseen_fire_ && sim_fog_active() && a.orig_order == AntUnit::kOrderRaid &&
+    if (fow_raid_hides_unseen_fire_ && match_fog_of_war_ && a.orig_order == AntUnit::kOrderRaid &&
         type_of(a) != AntType::Fire) {
         bool saw_fire = false;
         for (size_t i = a.current_waypoint_idx; i < a.waypoints.size(); ++i) {

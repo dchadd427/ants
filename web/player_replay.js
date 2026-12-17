@@ -14,8 +14,8 @@
     var R = window.AntsReplay;
     var $ = function (id) { return document.getElementById(id); };
     var STATE = { playing: 2, paused: 3, jumping: 4, ended: 5, cut: 6, failed: 7 };
-    var VALUE = { state: 0, turn: 1, total: 2, speed: 3, jump: 4, failure: 5, target: 6, live: 7, limit: 8, complete: 9, camera: 10, taken: 11, follow: 12, lock: 13 };
-    var DO = { toggle: 0, paused: 1, speed: 2, seek: 3, again: 4, extend: 5, liveOver: 6, camera: 7, follow: 8, lock: 9 };
+    var VALUE = { state: 0, turn: 1, total: 2, speed: 3, jump: 4, failure: 5, target: 6, live: 7, limit: 8, complete: 9, camera: 10, taken: 11, follow: 12, lock: 13, vision: 14 };
+    var DO = { toggle: 0, paused: 1, speed: 2, seek: 3, again: 4, extend: 5, liveOver: 6, camera: 7, follow: 8, lock: 9, vision: 10 };
     var FAIL = { unreadable: 1, older: 2, newer: 3, nomap: 4, diverged: 5 };
     var TPS = 20;
 
@@ -134,7 +134,22 @@
         });
     }
 
+    function syncVisionNames() {
+        var colors = ['Green', 'Red', 'Blue', 'Black'];
+        var roster = info ? info.roster : 0;
+        var title = info && info.fog === false ? 'Solo Vision (Simulated FoW): ' : 'Solo Vision: ';
+        [].forEach.call(document.querySelectorAll('#vision-bar button'), function (btn) {
+            var seat = Number(btn.dataset.v);
+            if (seat < 0) return;
+            btn.hidden = !(roster & (1 << seat));
+            var name = info && info.names && info.names[seat] || colors[seat];
+            btn.querySelector('.vision-name').textContent = name;
+            btn.title = title + name + ' (Shift+' + (seat + 1) + ')';
+        });
+    }
+
     function setHeader() {
+        syncVisionNames();
         populateHeader();
         var meta = $('r-meta');
         if (shown !== 'over' && meta && meta.querySelector('.chip[data-seat]')) {
@@ -338,7 +353,8 @@
         waitingNow = liveOn && !startingNow && playing && gap < 0.5 && (feedFailed || stalled);
         var waitS = stalled ? Math.max(0, (nextFeedAt - Date.now()) / 1000) : undefined;
         var behindS = liveOn ? R.liveBehind(liveInfo, sinceMs, seconds * TPS) : null;
-        var key = [ready, state, speed, Math.floor(seconds * 4), total, jumping ? get(VALUE.jump) : '', dragging, liveOn, atNow, waitingNow, feedFailed, Math.floor(limit), overNote, startingNow, startingNow ? Math.floor(sinceMs / 500) : '', Math.floor(behindS === null ? -1 : behindS), waitS === undefined ? '' : Math.ceil(waitS)].join('|');
+        var visionSeat = ready ? get(VALUE.vision) : -1;
+        var key = [ready, state, speed, visionSeat, Math.floor(seconds * 4), total, jumping ? get(VALUE.jump) : '', dragging, liveOn, atNow, waitingNow, feedFailed, Math.floor(limit), overNote, startingNow, startingNow ? Math.floor(sinceMs / 500) : '', Math.floor(behindS === null ? -1 : behindS), waitS === undefined ? '' : Math.ceil(waitS)].join('|');
         if (key === lastKey) return;
         lastKey = key;
         paint(seconds, total, limit);
@@ -372,6 +388,12 @@
             b.setAttribute('aria-checked', String(Math.round(parseFloat(b.dataset.s) * 100) === speed));
         });
         syncFollowUi(ready ? get(VALUE.follow) : -1);
+        if (visionBar) {
+            visionBar.dataset.solo = visionSeat >= 0 ? String(visionSeat) : '';
+            [].forEach.call(visionBar.querySelectorAll('button[data-v]'), function (btn) {
+                btn.setAttribute('aria-checked', String(Number(btn.dataset.v) === visionSeat));
+            });
+        }
         $('rbar').style.opacity = ready ? '' : '.55';
         $('rbar').style.pointerEvents = ready ? '' : 'none';
         if (jumping) {
@@ -495,7 +517,7 @@
 
     window.antsReplayReport = function (report) {
         if (!report || typeof report !== 'object') return;
-        info = report;
+        info = Object.assign({}, report, { fog: typeof report.fog === 'boolean' ? report.fog : undefined });
         headPending = false;
         lastKey = '';
         setHeader();
@@ -614,7 +636,36 @@
         }
         wake();
         if (!shown && isReadyToPlay && !ev.ctrlKey && !ev.altKey && !ev.metaKey &&
-            !/^(INPUT|TEXTAREA|SELECT|BUTTON|A|SUMMARY)$/.test((ev.target && ev.target.tagName) || '')) {
+            !/^(INPUT|TEXTAREA|SELECT)$/.test((ev.target && ev.target.tagName) || '')) {
+            var roster = info ? info.roster : 0;
+            if (ev.shiftKey) {
+                var digit = /^(?:Digit|Numpad)[0-4]$/.test(ev.code || '') ? Number(ev.code.slice(-1)) :
+                    /^[0-4]$/.test(ev.key) ? Number(ev.key) : [')', '!', '@', '#', '$'].indexOf(ev.key);
+                if (digit >= 0) {
+                    if (digit === 0 || (roster & (1 << (digit - 1)))) {
+                        ev.preventDefault();
+                        ev.stopImmediatePropagation();
+                        if (!ev.repeat) selectVision(digit - 1);
+                    }
+                    return;
+                }
+            }
+            if (ev.key === 'v' || ev.key === 'V') {
+                ev.preventDefault();
+                ev.stopImmediatePropagation();
+                if (!ev.repeat) {
+                    var curV = get(VALUE.vision), curF = get(VALUE.follow);
+                    var target = curF >= 0 && curF !== curV ? curF : -1;
+                    if (curV < 0 && curF < 0) {
+                        for (var seat = 0; seat < 4; seat++) {
+                            if (roster & (1 << seat)) { target = seat; break; }
+                        }
+                    }
+                    setVision(target);
+                }
+                return;
+            }
+            if (/^(BUTTON|A|SUMMARY)$/.test((ev.target && ev.target.tagName) || '')) return;
             if (ev.key === ' ') {
                 ev.preventDefault();
                 ev.stopImmediatePropagation();
@@ -650,6 +701,24 @@
         command(DO.follow, target);
         lastKey = '';
         tick();
+    });
+
+    function setVision(target) {
+        command(DO.vision, target);
+        lastKey = '';
+        tick();
+    }
+
+    function selectVision(targetSeat) {
+        setVision(targetSeat < 0 || targetSeat === get(VALUE.vision) ? -1 : targetSeat);
+    }
+
+    var visionBar = $('vision-bar');
+    if (visionBar) visionBar.addEventListener('click', function (ev) {
+        var b = ev.target.closest('button[data-v]');
+        if (!b || b.hidden || !isReadyToPlay || shown) return;
+        var targetSeat = parseInt(b.dataset.v, 10);
+        selectVision(targetSeat);
     });
 
     var followBarEl = $('follow-bar');
@@ -792,7 +861,7 @@
         feedFailed = false;
         overNote = 'kept';
         headPending = true;
-        info = info ? { map: info.map, roster: info.roster, names: info.names, version: info.version, game: info.game } : null;
+        info = info ? { map: info.map, roster: info.roster, names: info.names, fog: info.fog, version: info.version, game: info.game } : null;
         latest = bytes;
         try { window.history.replaceState(null, '', window.location.pathname + '?replay=' + encodeURIComponent(file)); } catch (e) {}
         setHeader();

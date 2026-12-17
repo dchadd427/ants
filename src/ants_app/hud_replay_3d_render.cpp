@@ -422,6 +422,25 @@ void draw_hidpi_icon(IRenderer& renderer,
                                       cached_rev, kSlotIconBase + slot_offset);
 }
 
+void draw_vision_label(IRenderer& renderer, const LayoutRect& rect, ColorRGBA tint) {
+    const int32_t cx = rect.x + 9;
+    const int32_t cy = rect.y + rect.h / 2;
+    for (const int32_t side : {-1, 1}) {
+        renderer.fill_rect(cx - 2, cy + side * 4, 5, 1, tint);
+        for (const int32_t edge : {-1, 1}) {
+            renderer.fill_rect(cx + edge * 3 - (edge < 0 ? 1 : 0), cy + side * 3, 2, 1, tint);
+            renderer.fill_rect(cx + edge * 5, cy + side * 2, 1, 1, tint);
+            renderer.fill_rect(cx + edge * 6, cy + side, 1, 1, tint);
+        }
+        renderer.fill_rect(cx + side * 7, cy, 1, 1, tint);
+    }
+    renderer.fill_rect(cx - 1, cy - 2, 3, 5, tint);
+    renderer.fill_rect(cx - 2, cy - 1, 5, 3, tint);
+    renderer.fill_rect(cx - 1, cy - 1, 1, 1, kTextPrimary);
+    renderer.draw_text_squeezed("VISION", rect.x + 21, cy - font_cell_height(FontSize::Px10) / 2,
+                                kTextSecondary, FontSize::Px10, rect.w - 21);
+}
+
 std::string short_colony_label(uint8_t seat,
                                const std::array<std::string, 4>& team_names,
                                const CustomTeamColors& custom) {
@@ -474,17 +493,25 @@ void ReplayDock3D::render(IRenderer& renderer, const ReplayDockState& state, uin
         const int32_t ty = br.y + (br.h - font_cell_height(FontSize::Px10)) / 2;
         renderer.draw_text_squeezed(badge_text, tx, ty, state.is_live ? kLiveRedSoft : kGoldBright, FontSize::Px10, avail_w);
 
-        const auto draw_cam_pill = [&](const LayoutRect& r, Control ctrl, const std::string& label,
-                                       bool active, ColorRGBA accent, int team_dot) {
+        const auto draw_pill = [&](const LayoutRect& r, Control ctrl, const std::string& label,
+                                   bool active, ColorRGBA accent, int team_dot) {
             if (r.w <= 4 || r.h <= 4) return;
             const bool hov = (hovered_ == ctrl);
             const bool prs = (pressed_ == ctrl);
+            const bool solo = active && ctrl >= Control::VisionPlayer0 && ctrl <= Control::VisionPlayer3;
+            if (solo) {
+                renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, with_alpha(accent, 70));
+            }
             const ColorRGBA active_fill = (team_dot >= 0)
                 ? ColorRGBA{static_cast<uint8_t>(14 + accent.r / 6),
                             static_cast<uint8_t>(18 + accent.g / 6),
                             static_cast<uint8_t>(22 + accent.b / 6), 232}
                 : kBtnActiveGold;
             draw_pill_bg(renderer, r, hov, prs, active, accent, active_fill);
+            if (solo) {
+                renderer.fill_rect(r.x + 1, r.y + 2, r.w - 2, r.h - 3, with_alpha(accent, 42));
+                renderer.fill_rect(r.x + (r.w - 10) / 2, r.bottom() - 2, 10, 2, kTextPrimary);
+            }
 
             int32_t text_x = r.x + 4;
             if (team_dot >= 0) {
@@ -508,10 +535,10 @@ void ReplayDock3D::render(IRenderer& renderer, const ReplayDockState& state, uin
             renderer.draw_text_squeezed(label, draw_x, ty_p, col, FontSize::Px10, max_w);
         };
 
-        draw_cam_pill(layout_.btn_free, Control::Free, "Free",
-                      state.follow_target == FollowTarget::Free, kTextPrimary, -1);
-        draw_cam_pill(layout_.btn_auto, Control::Auto, "Auto",
-                      state.follow_target == FollowTarget::Auto, kGold, -1);
+        draw_pill(layout_.btn_free, Control::Free, "Free",
+                  state.follow_target == FollowTarget::Free, kTextPrimary, -1);
+        draw_pill(layout_.btn_auto, Control::Auto, "Auto",
+                  state.follow_target == FollowTarget::Auto, kGold, -1);
 
         if (layout_.btn_lock.w > 4 && layout_.btn_lock.h > 4) {
             const LayoutRect& lr = layout_.btn_lock;
@@ -544,17 +571,34 @@ void ReplayDock3D::render(IRenderer& renderer, const ReplayDockState& state, uin
             }
         }
 
+        // 1b. Vision shares the camera row's colony labels and team gems.
+        const ColorRGBA eye = state.vision_seat >= 0 && state.vision_seat < 4
+            ? team_colors::accent(static_cast<uint8_t>(state.vision_seat), custom_team_colors_) : kGoldBright;
+        draw_vision_label(renderer, layout_.vision_label, eye);
+        draw_pill(layout_.btn_vision_all, Control::VisionAll, "All",
+                  state.vision_seat == kReplayVisionAll, kGoldBright, -1);
+
         const LayoutRect& div_anchor = (layout_.btn_lock.w > 0) ? layout_.btn_lock : layout_.btn_auto;
-        if (div_anchor.w > 0) {
-            renderer.fill_rect(div_anchor.right() + 3, div_anchor.y + 3, 1, 14, kDivider);
+        if ((state.roster_mask & 0x0Fu) != 0u) {
+            if (div_anchor.w > 0) {
+                renderer.fill_rect(div_anchor.right() + 3, div_anchor.y + 3, 1, div_anchor.h - 6, kDivider);
+            }
+            if (layout_.btn_vision_all.w > 0) {
+                renderer.fill_rect(layout_.btn_vision_all.right() + 3, layout_.btn_vision_all.y + 3, 1,
+                                   layout_.btn_vision_all.h - 6, kDivider);
+            }
         }
         for (uint8_t s = 0; s < 4u; ++s) {
             if (((state.roster_mask >> s) & 1u) == 0) continue;
             const Control c = static_cast<Control>(static_cast<uint8_t>(Control::Player0) + s);
             const bool is_locked = (state.follow_target == static_cast<FollowTarget>(static_cast<int>(s)));
             const std::string lbl = short_colony_label(s, state.team_names, custom_team_colors_);
-            draw_cam_pill(layout_.btn_players[s], c, lbl, is_locked,
-                          team_colors::accent(s, custom_team_colors_), static_cast<int>(s));
+            const Control vision = static_cast<Control>(static_cast<uint8_t>(Control::VisionPlayer0) + s);
+            const ColorRGBA accent = team_colors::accent(s, custom_team_colors_);
+            const size_t idx = static_cast<size_t>(s);
+            draw_pill(layout_.btn_players[idx], c, lbl, is_locked, accent, static_cast<int>(s));
+            draw_pill(layout_.btn_vision_players[idx], vision, lbl,
+                      state.vision_seat == static_cast<int>(s), accent, static_cast<int>(s));
         }
     }
 
