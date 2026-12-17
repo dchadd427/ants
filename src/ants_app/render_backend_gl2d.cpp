@@ -811,9 +811,13 @@ void Gl2dBackend::clear(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
 }
 
 void Gl2dBackend::fill_rect(const SDL_Rect& rect, Color4u8 color, BlendMode blend) {
+    fill_rect_offset(rect, 0.0f, 0.0f, color, blend);
+}
+
+void Gl2dBackend::fill_rect_offset(const SDL_Rect& rect, float dx, float dy, Color4u8 color, BlendMode blend) {
     if (rect.w <= 0 || rect.h <= 0) return;
-    const float x0 = static_cast<float>(rect.x);
-    const float y0 = static_cast<float>(rect.y);
+    const float x0 = static_cast<float>(rect.x) + dx;
+    const float y0 = static_cast<float>(rect.y) + dy;
     push_quad(white_tex_, blend, ScaleMode::Nearest,
               x0, y0, x0 + static_cast<float>(rect.w), y0 + static_cast<float>(rect.h),
               0.0f, 0.0f, 1.0f, 1.0f, color);

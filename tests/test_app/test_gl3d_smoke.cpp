@@ -1457,6 +1457,26 @@ int main(int argc, char* argv[]) {
                 ASSERT_NEAR(units_chk.instances()[0].phase, 1.0f, 1e-4f);
                 bsc.ants[0].state = ants::sim::UnitState::Idle;
 
+                // Compare the HUD anchor to actual submitted mesh roots between simulation steps.
+                if (atype == ants::sim::AntType::Worker) {
+                    bsc.ants[0].state = ants::sim::UnitState::Walking;
+                    ++bsc.ants[0].draw_x;
+                    float last_x = units_chk.instances()[0].x;
+                    for (int frame = 1; frame <= 5; ++frame) {
+                        const float now = 0.09f + static_cast<float>(frame) * 0.01f;
+                        units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, now, rip, boxes);
+                        ASSERT_EQ(units_chk.instances().size(), 1u);
+                        const auto& mesh = units_chk.instances()[0];
+                        const auto* anchor = units_chk.overlay_anchor(ba.id);
+                        ASSERT_TRUE(anchor != nullptr);
+                        ASSERT_GT(anchor->x, last_x);
+                        ASSERT_NEAR(anchor->x, mesh.x, 1e-6f);
+                        ASSERT_NEAR(anchor->z + UnitsRenderer3D::kGroundAnchorZOffset, mesh.z, 1e-6f);
+                        last_x = mesh.x;
+                    }
+                    bsc.ants[0] = ba;
+                }
+
                 // Carrying a lunchbox keeps carryidle (never drops arms) AND still blinks analytically via inst.phase!
                 const BakedClip* cclip = amodel->find_clip("carryidle");
                 if (cclip != nullptr) {

@@ -27,6 +27,7 @@
 #include "ants_app/canvas_layout.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/render3d/camera_3d.hpp"
+#include "ants_app/render3d/units_3d.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/screen_layout.hpp"
 #include "ants_app/view_zoom.hpp"
@@ -660,11 +661,58 @@ void test_command_parity() {
     run_command_parity_scenario("extended-512x512 (32:9)", ext512, ScreenLayout::with_size(1920, 540), 505u, 120);
 }
 
+void test_overlay_motion() {
+    group("HUD", "Fractional viewport panning and 120 Hz tracking of 20 Hz ant targets");
+    for (float zoom_level : {0.55f, 1.0f, 1.75f}) {
+        OverlayProjection projection{{}, {27, 41, 1577, 1133}, 640.0f / 1920.0f, 480.0f / 1440.0f};
+        OverlayProjection::Point previous{};
+        for (int frame = 0; frame <= 32; ++frame) {
+            const double offset = static_cast<double>(frame) / 32.0;
+            projection.camera = Camera3D::from_2d(200.0 + offset, 220.0 + offset, zoom_level, {9, 14, 526, 378});
+            const auto p = projection.project(10.0f, 0.0f, 11.0f);
+            if (frame != 0) {
+                check(p.x < previous.x && p.y < previous.y, "stationary hill tracks every pan sample");
+                check(std::abs((previous.x - p.x) - zoom_level * 1577.0f / (526.0f * 96.0f)) < 0.0002f,
+                      "constant fractional pan speed");
+            }
+            previous = p;
+        }
+
+        // Collection runs the real walk filter before checking GPU model availability.
+        UnitsRenderer3D units;
+        SceneList scene{};
+        auto& ant = scene.ants.emplace_back();
+        ant.id = 17u;
+        ant.state = sim::UnitState::Walking;
+        ant.draw_x = 320;
+        ant.draw_y = 352;
+        std::vector<WaterRipple> ripples;
+        std::vector<InstanceData3D> boxes;
+        for (int frame = 0; frame <= 18; ++frame) {
+            if (frame % 6 == 1) ++ant.draw_x;
+            units.collect(scene, zoom_level, 0, 30, 0, 30, static_cast<float>(frame) / 120.0f, ripples, boxes);
+            const auto* a = units.overlay_anchor(ant.id);
+            check(a != nullptr, "current walk anchor");
+            if (!a) return;
+            const auto p = projection.project(a->x, a->y, a->z);
+            const auto clip = projection.camera.project_world_matrix(a->x, a->y, a->z);
+            check(std::abs(p.x * 3.0f - (27.0f + (clip.x + 1.0f) * 788.5f)) < 0.0002f,
+                  "same backing pixel as the mesh");
+            if (frame != 0) check(p.x > previous.x && p.x - previous.x < 0.5f, "continuous between ticks");
+            previous = p;
+        }
+        scene.ants.clear();
+        units.collect(scene, zoom_level, 0, 30, 0, 30, 0.2f, ripples, boxes);
+        check(!units.overlay_anchor(17u), "no stale anchor after disappearance");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
+    test_overlay_motion();
     test_constants_and_matrix();
     test_ground_bijection();
     test_depth_precision_extended();

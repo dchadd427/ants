@@ -2,6 +2,10 @@
 
 Procedural stylized 3D models (`glTF 2.0` `.glb`) for all six ant classes, 221 map items, and 239-tile PBR terrain of Ants 3D, compiled into deterministic `ANTS3DPK` v1 binary game packs loaded directly by the native and WebAssembly game engine.
 
+## Selection tracking (#215)
+
+Ant brackets and health bars follow the current walk, flight and terrain pose. Hill brackets use a fixed ground point. Both use the gameplay projection and actual viewport. Keep HUD translations fractional through GL batching to avoid logical-pixel jumps during pans. Classic sprites retain integer placement.
+
 ## Ant classes and animations
 
 The generator in [`tools/ant_models/`](../tools/ant_models/) builds all six playable unit classes on a shared articulated base rig (`base_ant.py`, `leg_rig.py`, `mesh_core.py`, `materials.py`, `textures.py`, `gltf_writer.py`, `lod_profiles.py`):

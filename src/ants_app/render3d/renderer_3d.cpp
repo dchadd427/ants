@@ -916,6 +916,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         cx = static_cast<float>(cam3d.center_x_tiles);   cz = static_cast<float>(cam3d.center_z_tiles);
         min_tx = cx - half_w; max_tx = cx + half_w; min_tz = cz - half_h; max_tz = cz + half_h;
         view_proj = cam3d.vp_world.data();
+        overlay_ = {cam3d, {vp_x0 - fit.viewport.x, vp_y0 - fit.viewport.y, gl_vp_w, gl_vp_h},
+                    static_cast<float>(log_w) / static_cast<float>(std::max(1, fit.viewport.w)),
+                    static_cast<float>(log_h) / static_cast<float>(std::max(1, fit.viewport.h))};
         const Vec3f vd = Camera3D::view_dir();
         view_dir[0] = vd.x; view_dir[1] = vd.y; view_dir[2] = vd.z;
         camera_pos[0] = cx; camera_pos[1] = 20.0f * kSinTheta; camera_pos[2] = cz + 20.0f * kCosTheta;

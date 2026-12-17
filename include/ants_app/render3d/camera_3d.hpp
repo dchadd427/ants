@@ -143,6 +143,20 @@ struct Camera3D {
     LayoutRect map_view_rect(uint32_t map_w_tiles, uint32_t map_h_tiles) const noexcept;
 };
 
+// Map the actual GL viewport (including rounded backing-pixel edges) into HUD canvas coordinates.
+struct OverlayProjection {
+    Camera3D camera{};
+    LayoutRect viewport{};
+    float canvas_per_pixel_x{1.0f}, canvas_per_pixel_y{1.0f};
+
+    struct Point { float x, y; };
+    Point project(float x, float y, float z) const noexcept {
+        const auto clip = camera.project_world_matrix(x, y, z);
+        return {(static_cast<float>(viewport.x) + (1.0f + clip.x) * 0.5f * static_cast<float>(viewport.w)) * canvas_per_pixel_x,
+                (static_cast<float>(viewport.y) + (1.0f - clip.y) * 0.5f * static_cast<float>(viewport.h)) * canvas_per_pixel_y};
+    }
+};
+
 /// Optional Start-Menu-only diurnal sky, 3-layer clouds, sun, and distant city skyline configuration.
 /// Default `enabled = false` guarantees zero behavior change for OnlineLobbies, MapSelect, Podium, gameplay, and replays.
 struct StartBackdropStyle {
