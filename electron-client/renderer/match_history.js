@@ -258,6 +258,7 @@
     let savedScrollTop = 0;
     let activeDetailHandle = null;
     let navListenersBound = false;
+    let refreshSeq = 0;
 
     function getHistoryView() {
       return document.getElementById('viewHistory');
@@ -378,6 +379,7 @@
     }
 
     function syncVisibility() {
+      if (typeof document === 'undefined' || !document) return;
       const list = document.getElementById('historyList');
       const head = getHistoryHeader();
       const detail = document.getElementById('historyDetail');
@@ -402,6 +404,7 @@
     }
 
     function syncFilterControlsUi() {
+      if (typeof document === 'undefined' || !document) return;
       const whoTabs = document.getElementById('historyWhoTabs');
       if (whoTabs) {
         whoTabs.querySelectorAll('button[data-who]').forEach((btn) => {
@@ -513,9 +516,15 @@
 
     function clearPlayerFilter() {
       if (!playerFilter) return;
+      const prev = playerFilter;
       playerFilter = '';
+      if (filters.who === 'mine') filters.who = 'all';
+      if (filters.q && filters.q.toLowerCase() === prev.toLowerCase()) filters.q = '';
       syncFilterControlsUi();
       render();
+      if (ctx && ctx.platform && typeof ctx.platform.fetchMatchHistory === 'function') {
+        return refresh();
+      }
     }
 
     function closeMatch() {
@@ -600,6 +609,7 @@
     async function refresh() {
       bindNavigationShortcuts();
       bindFilterControls();
+      const seq = ++refreshSeq;
       loading = true;
       lastError = '';
       render();
@@ -613,6 +623,7 @@
           q: playerFilter || filters.q,
         };
         const res = await ctx.platform.fetchMatchHistory(queryOpts);
+        if (seq !== refreshSeq) return;
         if (res && typeof res.serverUrl === 'string' && res.serverUrl.trim()) {
           serverUrl = res.serverUrl.trim().replace(/\/+$/, '');
         }
@@ -627,12 +638,15 @@
           lastError = (res && res.error) || 'Match history is unavailable.';
         }
       } catch (_err) {
+        if (seq !== refreshSeq) return;
         items = [];
         source = 'none';
         lastError = 'Could not load match history.';
       } finally {
-        loading = false;
-        render();
+        if (seq === refreshSeq) {
+          loading = false;
+          render();
+        }
       }
     }
 
@@ -820,6 +834,7 @@
     }
 
     function render() {
+      if (typeof document === 'undefined' || !document) return;
       bindFilterControls();
       syncFilterControlsUi();
       const list = document.getElementById('historyList');
