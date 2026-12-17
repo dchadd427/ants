@@ -1907,7 +1907,7 @@ void main() {
             // Macro low-frequency moisture & organic earth-tone variation across the yard
             float macroSoil = tgNoise(p * 0.085 + vec2(4.7, 9.2)) * 0.60 + tgNoise(p * 0.21 + vec2(11.3, 2.8)) * 0.40;
             vec3 soilTone = mix(vec3(0.91, 0.89, 0.85), vec3(1.10, 1.06, 0.99), macroSoil);
-            vec3 drySoil = albS * mix(vec3(1.44, 1.34, 1.15), vec3(1.58, 1.46, 1.24), pS) * soilTone;
+            vec3 drySoil = albS * mix(vec3(1.26, 1.29, 1.24), vec3(1.36, 1.38, 1.31), pS) * soilTone;
 
             // STAGE A: Real textured dark-brown organic wet backyard earth (blending real Poly Haven soil micro-granules
             // with damp dark-chocolate humus ridges & subtle glistening rain-sheen micro-troughs — ZERO grey spots!)
@@ -2113,8 +2113,8 @@ void main() {
                 : (0.86 + 0.14 * sin(u_time * 10.5 + float(i) * 2.3));
             vec3 gDir = normalize(vec3(glw.x - p.x, 0.9, glw.y - p.y));
             float gWrap = 0.65 + 0.35 * max(dot(N, gDir), 0.0);
-            float fall = u_hyperrealism != 0 ? exp(-d * d * 2.15) * 1.45 : exp(-d * d * 2.1);
-            vec3 gCol = u_hyperrealism != 0 ? u_glowColors[i] * vec3(1.32, 0.74, 0.28) : u_glowColors[i];
+            float fall = u_hyperrealism != 0 ? exp(-d * d * 5.8) * 0.72 : exp(-d * d * 2.1);
+            vec3 gCol = u_hyperrealism != 0 ? u_glowColors[i] * vec3(1.18, 0.78, 0.34) : u_glowColors[i];
             lit += (albedo + vec3(0.05)) * gCol * fall * glw.w * flick * gWrap;
         }
     }

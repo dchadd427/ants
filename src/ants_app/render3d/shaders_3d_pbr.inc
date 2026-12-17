@@ -512,13 +512,13 @@ vec3 hyperGardenEnv(vec3 R, float rough) {
         float v = acos(clamp(d.y, -1.0, 1.0)) * 0.31830989;
         float lod = clamp(rough * 6.4, 0.45, 6.4);
         vec3 hdri = textureLod(u_hdriTex, vec2(u, v), lod).rgb;
-        // Soft highlight knee + gentle warm outdoor sunlit sky balance (kills white studio-box sheen on chrome tins!).
-        hdri = (hdri / (vec3(1.0) + hdri * 0.22)) * vec3(1.02, 0.98, 0.90);
-        // Unified Rose Garden foliage ring + warm sunlit backyard dirt ground-plane IBL for side/downward reflections!
+        // Soft highlight knee + crisp ~5800K natural outdoor sky balance.
+        hdri = (hdri / (vec3(1.0) + hdri * 0.22)) * vec3(0.98, 0.99, 1.02);
+        // Unified Rose Garden foliage ring + natural earthy soil ground-plane IBL for side/downward reflections!
         float foliageRing = smoothstep(-0.08, 0.06, d.y) * (1.0 - smoothstep(0.14, 0.38, d.y));
-        vec3 gardenRing = mix(vec3(0.14, 0.22, 0.10), vec3(0.36, 0.32, 0.18), vnoise3(d * 4.5));
+        vec3 gardenRing = mix(vec3(0.14, 0.22, 0.12), vec3(0.30, 0.30, 0.22), vnoise3(d * 4.5));
         vec3 skyEnv = mix(hdri * 0.96, mix(hdri * 0.65, gardenRing, 0.52), foliageRing * (0.68 - 0.32 * blur));
-        vec3 earthBounce = vec3(0.38, 0.26, 0.16) * (0.82 + 0.28 * vnoise3(d * 3.5));
+        vec3 earthBounce = vec3(0.32, 0.27, 0.21) * (0.82 + 0.28 * vnoise3(d * 3.5));
         return mix(skyEnv, mix(hdri * 0.32, earthBounce, 0.82), smoothstep(0.14, -0.26, d.y));
     }
     vec3 env = mix(vec3(1.18,0.96,0.68), vec3(0.42,0.74,1.26), smoothstep(-0.04,0.88,R.y));
@@ -825,7 +825,7 @@ void main() {
             nrmS = normalize(nrmS);
             float macroS = vnoise3(vec3(wp * 0.085 + vec2(4.7, 9.2), 0.5)) * 0.60
                          + vnoise3(vec3(wp * 0.21 + vec2(11.3, 2.8), 0.5)) * 0.40;
-            vec3 groundSoil = albS * vec3(1.44, 1.34, 1.15) * mix(vec3(0.91, 0.89, 0.85), vec3(1.10, 1.06, 0.99), macroS);
+            vec3 groundSoil = albS * vec3(1.26, 1.29, 1.24) * mix(vec3(0.91, 0.89, 0.85), vec3(1.10, 1.06, 0.99), macroS);
             vec3 worldGroundN = normalize(vec3(nrmS.x * 0.78, max(nrmS.z, 0.30), -nrmS.y * 0.78));
             float groundRough = clamp(rS * 1.18, 0.54, 0.96);
             float hNoise = (vnoise3(v_worldPos * 2.8) - 0.5) * 0.14;
@@ -965,9 +965,9 @@ void main() {
             float dist = length(toL);
             vec3 L = toL / max(dist, 0.001);
             float flick = 0.80 + 0.14*sin(u_time*13.7 + float(gi)*2.3) + 0.08*sin(u_time*27.3 + float(gi)*5.1);
-            float rad = max(glw.z * 1.18, 0.58);
-            float att = exp(-(dist*dist)/(rad*rad*0.48)) * glw.w * flick;
-            vec3 fireCol = u_glowColors[gi] * vec3(1.42, 0.74, 0.26) * (2.3 * att);
+            float rad = max(glw.z * 0.72, 0.42);
+            float att = exp(-(dist*dist)/(rad*rad*0.36)) * glw.w * flick;
+            vec3 fireCol = u_glowColors[gi] * vec3(1.22, 0.78, 0.34) * (1.25 * att);
             float wrap = clamp((dot(N, L) + 0.35) / 1.35, 0.0, 1.0);
             Lo += albedo * (1.0 - met) * (wrap / PI) * fireCol;
             vec3 fSpec = coatLight(L, fireCol, N_coat, V, matKind == 2 ? 0.48 : max(coatR, 0.15)) * (matKind == 2 ? 0.08 : max(coatW, 0.32));
@@ -997,14 +997,14 @@ void main() {
 )GLSL" R"GLSL(
 #ifndef ANTS_WEBGL
     if (u_hyperrealism != 0) {
-        // Phase 5: Warm Backyard Dirt Ground-Bounce GI + Real Outdoor Sky Hemisphere (replaces flat cool studio ambient!).
+        // Phase 5: Balanced Outdoor Daylight Sky Hemisphere + Subtle Earthy Soil Bounce GI (crisp ~5800K, zero red cast!).
         float skyW = smoothstep(-0.22, 0.78, N.y);
         float bounceW = smoothstep(0.32, -0.65, N.y);
-        float sunExposure = mix(0.62, 1.18, shadowVis);
-        vec3 skyHemi = mix(vec3(0.56, 0.68, 0.84), u_skyColor * 0.95, 0.50);
-        vec3 bounceDirt = vec3(0.44, 0.29, 0.16) * sunExposure;
-        vec3 sideWarm = vec3(0.54, 0.44, 0.33) * (0.78 + 0.22 * sunLitTerm);
-        vec3 giIrrad = mix(sideWarm, skyHemi, skyW) + bounceDirt * (bounceW * 0.85 + (1.0 - skyW) * 0.22);
+        float sunExposure = mix(0.62, 1.12, shadowVis);
+        vec3 skyHemi = mix(vec3(0.62, 0.76, 0.96), u_skyColor * 0.98, 0.45);
+        vec3 bounceDirt = vec3(0.32, 0.27, 0.21) * sunExposure;
+        vec3 sideWarm = vec3(0.48, 0.46, 0.42) * (0.80 + 0.20 * sunLitTerm);
+        vec3 giIrrad = mix(sideWarm, skyHemi, skyW) + bounceDirt * (bounceW * 0.68 + (1.0 - skyW) * 0.16);
         ambDiff = giIrrad * albedo * (1.0 - met) * 0.26 * u_lightMix.x * aoEff * geoAo;
     }
 #endif

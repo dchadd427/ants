@@ -161,7 +161,8 @@ float classify_mat_kind(std::string_view n, float metallic, float roughness, boo
         n == "item_nectar_gold" || starts_with(n, "item_jello") || n == "item_pizza_sauce" ||
         n == "item_water_puddle" || n == "Marinara" || n == "mat_dewdrop" ||
         n == "macro_dewdrop" || n == "mat_raindrop" || starts_with(n, "Lime ") || starts_with(n, "Peach ") ||
-        n == "mint" || n == "chip") {
+        n == "mint" || n == "chip" ||
+        n == "Pork" || n == "Salami" || n == "Mozzarella" || n == "spray_cheese_cheddar") {
         return 6.0f;
     }
     if (n == "item_stone_granite" || n == "item_stone_quartz" || n == "granite") return 5.0f;
@@ -172,6 +173,7 @@ float classify_mat_kind(std::string_view n, float metallic, float roughness, boo
         starts_with(n, "item_candy") || n == "item_mustard" || n == "item_pickle" ||
         starts_with(n, "item_skit_") || n == "item_bowl_yellow" ||
         starts_with(n, "rain_poncho_") || n == "ivory" || n == "scarlet" || n == "pink" || n == "interior" ||
+        n == "kosher_salt" || n == "salt" ||
         (metallic < 0.35f && roughness < 0.24f && !has_normal_tex)) {
         return 1.0f;
     }
@@ -194,10 +196,9 @@ float classify_mat_kind(std::string_view n, float metallic, float roughness, boo
         n == "item_pb_swirl" || n == "item_steak_paste" || n == "item_fish_green" ||
         n == "item_potted_fill" || n == "item_pizza_dough" || n == "item_chocolate" ||
         n == "item_pretzel_crust" || starts_with(n, "item_pez_") ||
-        n == "Crust" || n == "Mozzarella" || n == "Salami" || n == "Pork" ||
-        n == "cracker_baked" || n == "spray_cheese_cheddar" || n == "kosher_salt" ||
+        n == "Crust" || n == "cracker_baked" ||
         n == "mat_scarlet_cloth" || n == "mat_blue_cloth" || n == "mat_black_cloth" || n == "emerald_canvas" ||
-        n == "crust" || n == "crumb" || n == "rim" || n == "salt" || n == "paper") {
+        n == "crust" || n == "crumb" || n == "rim" || n == "paper") {
         return 4.0f;
     }
     return 0.0f;

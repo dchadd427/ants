@@ -117,8 +117,8 @@ vec3 computeContactOcclusion(vec2 uv) {
     }
     float sscs = 1.0 - sunOccl * 0.54;
     float occ = clamp(gtao * sscs, 0.16, 1.0);
-    // Warm sunlit earth-bounce shadow tint (never muddy grey-cyan!).
-    return pow(vec3(occ), vec3(0.93, 1.00, 1.07));
+    // Crisp neutral-cool outdoor sky shadow fill (zero terracotta/salmon shadow cast!).
+    return pow(vec3(occ), vec3(1.03, 1.00, 0.96));
 }
 )GLSL" R"GLSL(
 // Troy Sobotka AgX Filmic tone-mapping (returns LINEAR [0,1] for single final sRGB encode -> deep blacks + creamy highlights!).
@@ -154,9 +154,10 @@ vec3 film(vec2 uv, vec3 shade) {
     // Protect bright emissive flames & sparks from contact occlusion darkening.
     float emProt = smoothstep(1.30, 2.35, max(raw.r, max(raw.g, raw.b)));
     vec3 effShade = mix(shade, vec3(1.0), emProt);
-    vec3 x = max(raw * effShade + texture(u_bloom, uv).rgb * 0.24, vec3(0.0));
-    x *= vec3(1.032, 1.005, 0.964);
-    return agxTone(x * 1.48);
+    vec3 x = max(raw * effShade + texture(u_bloom, uv).rgb * 0.22, vec3(0.0));
+    // Crisp ~5800K natural midday outdoor white balance (neutralizes reddish-warm bias!).
+    x *= vec3(0.972, 1.000, 1.036);
+    return agxTone(x * 1.46);
 }
 float hash12(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
