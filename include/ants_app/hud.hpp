@@ -165,6 +165,14 @@ public:
     /// `announce` false: no start news (the "Welcome" status text and the news flash "Game started!"): the screen of a match that this machine rejoins, which is not starting
     void init(uint8_t local_player_id = 0, bool announce = true);
     uint8_t local_player_id() const noexcept { return local_player_id_; }       // the seat that init() was given (the tests ask what a screen was left with)
+    /// Lightweight spectator POV switch for replays / live spectate: updates the HUD & minimap
+    /// perspective team without resetting chat history, replay dock state, or camera position.
+    void set_spectator_pov_team(uint8_t team_id) noexcept {
+        if (team_id < 4u && local_player_id_ != team_id) {
+            local_player_id_ = team_id;
+            radar_3d_frame_valid_ = false;
+        }
+    }
     void reset(bool announce = true);
 
     // Per-tick / per-frame update

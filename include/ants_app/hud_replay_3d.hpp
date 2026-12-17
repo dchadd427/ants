@@ -132,6 +132,8 @@ struct ReplayDockState {
     int speed_100{100};
     FollowTarget follow_target{FollowTarget::Auto};
     bool camera_locked{false};
+    int vision_seat{kReplayVisionAll};
+    bool match_has_fog{false};
     uint8_t roster_mask{0x0F};
     std::array<std::string, 4> team_names{};
     const ReplayActivityCurve* activity{nullptr};
@@ -148,6 +150,7 @@ enum class ReplayDockCommandKind : uint8_t {
     JumpToLive,
     SetFollowTarget,
     ToggleCameraLock,
+    SetVisionSeat,
 };
 
 struct ReplayDockCommand {
@@ -165,6 +168,9 @@ struct ReplayDockLayout {
     LayoutRect btn_auto{};
     LayoutRect btn_lock{};
     std::array<LayoutRect, 4> btn_players{};
+    LayoutRect vision_label{};
+    LayoutRect btn_vision_all{};
+    std::array<LayoutRect, 4> btn_vision_players{};
     LayoutRect activity_area{};
     LayoutRect scrubber_rail{};
     LayoutRect scrubber_hit{};
@@ -216,6 +222,11 @@ private:
         Player1,
         Player2,
         Player3,
+        VisionAll,
+        VisionPlayer0,
+        VisionPlayer1,
+        VisionPlayer2,
+        VisionPlayer3,
         Rewind,
         Play,
         Forward,

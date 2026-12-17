@@ -210,6 +210,7 @@ public:
     // Fog of War State
     bool fog_of_war_enabled_{false};
     bool match_fog_of_war_{false};
+    bool observer_all_vision_{false};
     FogMode fog_mode_{FogMode::Tactical3State};
     std::vector<uint8_t> fog_revealed_{};
     std::vector<uint8_t> fog_visibility_{};
@@ -233,7 +234,7 @@ public:
     }
 
     bool raid_hides_unseen_tile(const AntUnit& a, TileCoord t) const noexcept {
-        return fow_raid_hides_unseen_fire_ && sim_fog_active() &&
+        return fow_raid_hides_unseen_fire_ && match_fog_of_war_ &&
                a.orig_order == AntUnit::kOrderRaid &&
                !tile_visible_to_team(a.player_id, t);
     }

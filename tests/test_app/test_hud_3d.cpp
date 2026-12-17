@@ -1575,6 +1575,92 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(rec.has_text_substr("Hatch"));
     } TEST_END();
 
+    // 4b. Desktop 3D ReplayDock3D Solo Vision POV row: layout, zero overlap, toggle clicks, and rendering
+    TEST_CASE("ReplayDock3D renders and hit-tests the Solo Vision POV row with zero overlap across resolutions and rosters") {
+        using namespace ants::app;
+        const std::array<std::pair<int32_t, int32_t>, 4> sizes = {{
+            {640, 480}, {960, 540}, {1280, 720}, {1920, 1080}
+        }};
+        for (const auto& [w, h] : sizes) {
+            const ScreenLayout full = ScreenLayout::full_bleed_size(w, h);
+            const hud_3d::Layout l = hud_3d::Layout::compute(full, 60, 60, false, false, true, false, true);
+            ASSERT_EQ(l.replay_dock.h, 116);
+            ASSERT_TRUE(l.selection_card.bottom() <= l.replay_dock.y);
+            ASSERT_FALSE(rects_overlap(l.selection_card, l.replay_dock));
+            ASSERT_FALSE(rects_overlap(l.replay_dock, l.minimap_frame));
+
+            for (const uint8_t mask : {uint8_t{0x0Fu}, uint8_t{0x05u}, uint8_t{0x03u}}) {
+                const hud_3d::ReplayDockLayout dl = hud_3d::ReplayDockLayout::compute(l.replay_dock, mask, false);
+                ASSERT_GT(dl.vision_label.w, 0);
+                ASSERT_GT(dl.btn_vision_all.w, 0);
+                ASSERT_FALSE(rects_overlap(dl.vision_label, dl.btn_vision_all));
+                ASSERT_FALSE(rects_overlap(dl.badge, dl.vision_label));
+                ASSERT_FALSE(rects_overlap(dl.btn_vision_all, dl.activity_area));
+                ASSERT_FALSE(rects_overlap(dl.activity_area, dl.btn_play));
+                for (uint8_t s = 0; s < 4u; ++s) {
+                    if (((mask >> s) & 1u) != 0u) {
+                        ASSERT_GT(dl.btn_vision_players[s].w, 0);
+                        ASSERT_FALSE(rects_overlap(dl.btn_vision_all, dl.btn_vision_players[s]));
+                        ASSERT_FALSE(rects_overlap(dl.btn_vision_players[s], dl.btn_players[s]));
+                        ASSERT_FALSE(rects_overlap(dl.btn_vision_players[s], dl.activity_area));
+                    } else {
+                        ASSERT_EQ(dl.btn_vision_players[s].w, 0);
+                    }
+                }
+            }
+        }
+
+        // Interactive click toggling: clicking seat 1 -> SetVisionSeat(1); clicking seat 1 again -> SetVisionSeat(-1); clicking All -> SetVisionSeat(-1)
+        const ScreenLayout full = ScreenLayout::full_bleed_size(1280, 720);
+        const hud_3d::Layout l = hud_3d::Layout::compute(full, 60, 60, false, false, false, false, true);
+        hud_3d::ReplayDock3D dock;
+        dock.set_bounds(l.replay_dock, 0x0Fu, false);
+
+        hud_3d::ReplayDockState st;
+        st.visible = true;
+        st.roster_mask = 0x0Fu;
+        st.team_names = {"Alice", "Bob", "Cara", "Dan"};
+        st.vision_seat = kReplayVisionAll;
+
+        auto click_rect = [&](const LayoutRect& r, hud_3d::ReplayDockCommand& cmd) {
+            cmd = hud_3d::ReplayDockCommand{};
+            const int32_t cx = r.x + r.w / 2;
+            const int32_t cy = r.y + r.h / 2;
+            ASSERT_TRUE(dock.handle_mouse_down(cx, cy, SDL_BUTTON_LEFT, st, cmd));
+            ASSERT_TRUE(dock.handle_mouse_up(cx, cy, SDL_BUTTON_LEFT, st, cmd));
+        };
+
+        hud_3d::ReplayDockCommand cmd{};
+        click_rect(dock.layout().btn_vision_players[1], cmd);
+        ASSERT_EQ(cmd.kind, hud_3d::ReplayDockCommandKind::SetVisionSeat);
+        ASSERT_EQ(cmd.value, 1);
+
+        st.vision_seat = 1;
+        click_rect(dock.layout().btn_vision_players[1], cmd);
+        ASSERT_EQ(cmd.kind, hud_3d::ReplayDockCommandKind::SetVisionSeat);
+        ASSERT_EQ(cmd.value, kReplayVisionAll);
+
+        st.vision_seat = 2;
+        click_rect(dock.layout().btn_vision_all, cmd);
+        ASSERT_EQ(cmd.kind, hud_3d::ReplayDockCommandKind::SetVisionSeat);
+        ASSERT_EQ(cmd.value, kReplayVisionAll);
+
+        // Render check: draws VISION label, All pill, and custom team colors
+        CustomTeamColors custom{};
+        ASSERT_TRUE(team_colors::parse_spec("9b59b6,f59e0b,06b6d4,ec4899", custom));
+        dock.set_custom_team_colors(custom);
+        st.vision_seat = 2;
+        RecordingRenderer rec;
+        dock.render(rec, st, 2500u);
+        ASSERT_TRUE(rec.has_text("VISION"));
+        ASSERT_TRUE(rec.has_text("All"));
+        bool saw_cyan = false;
+        for (const auto& c : rec.filled_colors) {
+            if (c.r == 0x06u && c.g == 0xB6u && c.b == 0xD4u) { saw_cyan = true; break; }
+        }
+        ASSERT_TRUE(saw_cyan);
+    } TEST_END();
+
     // 5. Real live OpenGL 3.3 Core full-bleed 3D HUD render & screenshot captures
     if (!require_gl && is_dummy_driver_env()) {
         std::cout << "  [SKIP] live OpenGL 3D HUD render test skipped under SDL_VIDEODRIVER=dummy\n";

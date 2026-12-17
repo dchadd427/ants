@@ -239,7 +239,7 @@ Layout Layout::compute(const ScreenLayout& screen,
     // 4. Bottom-Center Unified 3D Replay & Live Spectate Control Dock (shown only in Replay / Live Spectate mode).
     //    Fits seamlessly between Bottom-Left Chat and Bottom-Right Minimap with zero overlap at all aspect ratios.
     if (replay_dock_visible) {
-        constexpr int32_t kDockH = 96;
+        constexpr int32_t kDockH = 116;
         const int32_t dock_y = H - kBottomMargin - kDockH;
         if (!compact) {
             // Keep read-only spectate chat compact so the centered dock has generous room without shifting on chat fade.

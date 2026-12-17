@@ -160,6 +160,7 @@ bool Application::load_match(const std::string& map_path, uint32_t seed, uint8_t
     if ((roster & 0x0Fu) != 0x0Fu) current_level_ = current_level_.for_roster(roster);      // no hill art for a team without a player
 
     sim_.set_fog_mode(network_active() ? sim::FogMode::Tactical3State : config_.fog_mode);
+    sim_.set_observer_all_vision(false);
     sim_.set_fog_of_war_enabled(fog);
     sim_.set_game_mode(static_cast<sim::GameMode>(game_mode));               // (before init, like the fog: the rules of the match, the same on every machine; the Start decoder and parse_arguments let no other byte through)
     sim_.set_viewing_player_id(local_player_id_);

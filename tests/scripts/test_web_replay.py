@@ -95,10 +95,24 @@ class ThePlayerPage(unittest.TestCase):
 
     def test_the_pieces_that_the_glue_finds_by_id_are_all_there(self):
         for ident in ("r-title", "r-meta", "all-btn", "copy-btn", "fullscreen-btn", "own-hold", "rtag", "endnote", "veil", "veil-t", "veil-f", "rm", "rm-title", "rm-body", "rbar", "b-play", "tl", "rail",
-                      "tl-fill", "tl-ticks", "tl-thumb", "t-now", "t-all", "speed", "b-fsx", "toast", "b-tab", "redge", "rnote", "b-cam", "cam-lbl", "camnote"):
+                      "tl-fill", "tl-ticks", "tl-thumb", "t-now", "t-all", "speed", "b-fsx", "toast", "b-tab", "redge", "rnote", "b-cam", "cam-lbl", "camnote", "vision-bar"):
             self.assertEqual(len(re.findall(r'\bid="%s"' % ident, self.page)), 1, ident)
         self.assertEqual(len(re.findall(r'data-s="(?:0\.5|1|2|4|8)"', self.page)), 5)
+        self.assertEqual(len(re.findall(r'data-v="(?:-1|0|1|2|3)"', self.page)), 5)
         self.assertIn('href="/matches"', self.page[self.page.index('id="all-btn"') - 120:self.page.index('id="all-btn"') + 20])
+
+    def test_solo_vision_bar_and_hotkeys_pass_node_check(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        res = subprocess.run(
+            [node, os.path.join(REPO, "tests", "scripts", "web_replay_vision_check.js"),
+             os.path.join(REPO, "web", "shell.html"),
+             os.path.join(REPO, "web", "player_replay.js"),
+             os.path.join(REPO, "include", "ants_app", "replay_view.hpp")],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
     def test_everything_of_the_replay_is_hidden_unless_the_address_asks_for_a_replay(self):
         self.assertIn("body:not(.replay) .rep-only { display: none !important; }", self.css)

@@ -644,6 +644,12 @@ public:
     /// drives deterministic per-team visibility updates without turning on the viewer's rendered fog overlay.
     void set_match_fog_of_war(bool enabled);
     bool match_fog_of_war() const noexcept;
+    /// Observer omniscient override for replays and live delayed spectating: when true, the engine
+    /// still tracks per-seat Fog of War grids (`team_fog_state_[0..3]`) every tick in the background
+    /// while publishing full All-Vision (`fog_of_war_enabled = false`) to the world snapshot.
+    /// Switching back to false immediately reveals the active viewing seat's full Fog-of-War history.
+    void set_observer_all_vision(bool all_vision);
+    bool is_observer_all_vision() const noexcept;
     void set_fog_mode(FogMode mode);
     FogMode fog_mode() const noexcept;
     void set_tactical_fog(bool enabled) { set_fog_mode(enabled ? FogMode::Tactical3State : FogMode::Classic2State); }
