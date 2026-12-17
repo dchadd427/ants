@@ -83,6 +83,7 @@ int main(int argc, char** argv) {
         run_fightplan_tests();
         run_strip_tests();
         run_fairness_hazard_tests();
+        run_mud_hump_tests();
     }
     if (ai_test::g_test_count == 0) {
         std::cout << "\n no test ran: the filter ANTS_TEST_FILTER matches no test of this suite (a misspelt or forgotten filter must not turn the suite green)\n";

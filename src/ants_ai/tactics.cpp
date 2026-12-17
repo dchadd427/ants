@@ -283,6 +283,7 @@ LevelPlan plan_for(Level level) noexcept {
             p.r3_tactics = true;
             p.r4_tactics = true;
             p.r5_tactics = true;
+            p.mud_hump = true;
             break;
     }
     // The food-gone batch (docs/BOT_TACTICS.md, "When the food is gone"): when no food is left to get, a bot gets points some other way, by stealing and by fighting, instead of standing. Every level has it, the weaker
@@ -385,6 +386,7 @@ void without_score_batch(LevelPlan& p) noexcept {
     p.r3_tactics = false;
     p.r4_tactics = false;
     p.r5_tactics = false;
+    p.mud_hump = false;
     p.thief_guard_unwalled = false;
     if (p.style != Style::Defensive) p.ally_help = false;
     if (p.level == Level::Hard) p.ally_help_radius = 10;

@@ -528,6 +528,7 @@ struct LevelPlan {
     bool r3_tactics{false};              // Hard Round 3 tactical upgrades (Issue #81): multi-ant chase leash, full-HP sabotage healing, protect-the-lead, cast-threat guard, sealed-in activity, self-defence & mud humping
     bool r5_tactics{false};
     bool r4_tactics{false};              // Hard Round 4 tactical upgrades (Issue #132): pursuit watch & Combat leash, adaptive anti-Thief/Fire raid defense (mines, sentinel, squad intercept), water-edge flanking defense
+    bool mud_hump{false};                // Hard real mud-humping across movement tasks (Issue #242): HUD-parity GroupMove timed chains across consecutive mud/bridge tiles with exact crossing cadence
     int32_t thief_guard_radius{14};      // ... a Thief this close to the own raid tile (Chebyshev) counts, when it comes nearer or stands
     uint32_t thief_guard_force{2};       // ... the strikers sent to it, at most (Combat Ants first): they wait on the column east of the hole and go at a Thief that stands
     uint32_t thief_guard_block{3};       // ... the blockers: one ant on each tile in front of the hole that the walls and bombs leave open shuts the hole (a raid order ends in "Can't go there.") while the Thief is near
