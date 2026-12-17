@@ -76,6 +76,17 @@ struct BakedBatch {
     bool double_sided{false};
 };
 
+/// Local-space open/closed pose of one translation/scale-driven eyelid node, captured from the model's "Blink" clip.
+/// Row-major 3x4 affine local matrices; the vertex shader blends them by the per-instance blink weight and composes
+/// the result with the parent node's current animated pose so the lid stays attached during any body clip.
+struct EyelidBlink {
+    int32_t node{-1};
+    int32_t parent{-1};
+    float open[12]{};
+    float closed[12]{};
+};
+inline constexpr size_t kMaxEyelidBlinks = 16;
+
 struct BakedClip {
     std::string name;
     std::string key_lower;
@@ -114,6 +125,7 @@ struct BakedGltfCpu {
     bool has_blend{false};
     bool is_jello{false};
     float eyelid_closed_angle{0.0f};  // Max local +X eyelid closure radians extracted from "Blink" clip
+    std::vector<EyelidBlink> eyelid_blinks;  // Translation/scale lids ("Closing lid N", "eyelid_left") from "Blink"
     std::array<float, 3> head_pivot{0.0f, 0.50f, 0.0f};  // Model-space neck/head pivot for dynamic head tilt (#298)
 
     const BakedClip* find_clip(std::string_view lower_name) const noexcept;
@@ -215,6 +227,9 @@ public:
     bool has_blend() const noexcept { return has_blend_; }
     bool is_jello() const noexcept { return is_jello_; }
     float eyelid_closed_angle() const noexcept { return eyelid_closed_angle_; }
+    const std::vector<EyelidBlink>& eyelid_blinks() const noexcept { return eyelid_blinks_; }
+    /// True when the per-ant procedural blink overlay can drive this model's eyelids.
+    bool has_eyelid_blink() const noexcept { return eyelid_closed_angle_ > 0.01f || !eyelid_blinks_.empty(); }
     const std::array<float, 3>& head_pivot() const noexcept { return head_pivot_; }
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
 
@@ -241,6 +256,7 @@ private:
     bool has_blend_{false};
     bool is_jello_{false};
     float eyelid_closed_angle_{0.0f};
+    std::vector<EyelidBlink> eyelid_blinks_;
     std::array<float, 3> head_pivot_{0.0f, 0.50f, 0.0f};
     uint64_t vram_bytes_{0};
 };

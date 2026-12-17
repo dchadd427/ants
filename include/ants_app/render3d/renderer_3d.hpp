@@ -513,6 +513,7 @@ private:
 #endif
     void upload_instances(size_t& items_offset_out);
     void bind_instance_attribs(const GlModelAsset& asset, uint32_t base_instance);
+    void upload_eyelid_uniforms(const GlModelAsset& asset);
     void draw_model_pass(const GlModelAsset& asset,
                          uint32_t base_instance,
                          uint32_t instance_count,

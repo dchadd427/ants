@@ -7,6 +7,7 @@
 //   - render_ant_portraits(): live animated real .glb ant portraits composited directly inside frosted-glass
 //     scorecard medallions via scoped glViewport + glScissor + depth-only clear.
 
+#include "ants_app/render3d/ant_blink.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/render3d/start_backdrop_mood.hpp"
 #include "ants_app/canvas_layout.hpp"
@@ -275,30 +276,6 @@ void sample_model_clip(const GlModelAsset& model,
     clip_max_out = static_cast<float>(clip->start_row + clip->frame_count - 1u);
 }
 
-// Smooth, collapse-free analytical eyelid blink closure weight in [0, 1] for podium ants & portraits
-// (single natural blink per cycle: 50 ms close, 130 ms crisp full-closed hold, 60 ms reopen).
-float eval_showcase_blink_envelope(float u) noexcept {
-    const float c = std::clamp(u, 0.0f, 1.0f);
-    if (c < 0.21f) {
-        const float t = c / 0.21f;
-        return t * t * (3.0f - 2.0f * t);
-    }
-    if (c <= 0.75f) return 1.0f;
-    const float t = (c - 0.75f) / 0.25f;
-    return 1.0f - t * t * (3.0f - 2.0f * t);
-}
-
-float eval_showcase_blink(float time_sec, float phase_offset, float period_sec) noexcept {
-    constexpr float kBlinkWindowSec = 0.24f;
-    const float period = std::max(1.0f, period_sec);
-    const float shifted = std::max(0.0f, time_sec + phase_offset);
-    const float cyc = std::fmod(shifted, period);
-    if (cyc < kBlinkWindowSec) {
-        return eval_showcase_blink_envelope(cyc / kBlinkWindowSec);
-    }
-    return 0.0f;
-}
-
 void restore_gl_state_after_showcase() noexcept {
     gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
     gl::depth_range(0.0f, 1.0f);
@@ -460,8 +437,8 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         float pose_row = 0.0f;
         float clip_max = 0.0f;
         sample_model_clip(*model, clip_name, fallback_clip, clip_t, ap.phase, pose_row, clip_max);
-        const float blink_w = (model->eyelid_closed_angle() > 0.01f)
-            ? eval_showcase_blink(t, ap.phase * 1.7f, celebrating ? 4.1f : 4.8f)
+        const float blink_w = model->has_eyelid_blink()
+            ? ant_blink::weight(static_cast<uint32_t>(std::lround(ap.phase * 977.0f)), t)
             : 0.0f;
 
         float bob = 0.0f;
@@ -964,8 +941,8 @@ void Renderer3D::render_ant_portraits(const std::vector<AntPortraitRequest>& req
         float pose_row = 0.0f;
         float clip_max = 0.0f;
         sample_model_clip(*model, primary, "idle", req.time_sec, req.phase_offset, pose_row, clip_max);
-        const float blink_w = (model->eyelid_closed_angle() > 0.01f)
-            ? eval_showcase_blink(req.time_sec, req.phase_offset * 1.9f, 4.2f)
+        const float blink_w = model->has_eyelid_blink()
+            ? ant_blink::weight(static_cast<uint32_t>(std::lround(req.phase_offset * 983.0f)), req.time_sec)
             : 0.0f;
 
         const float yaw_sway = std::sin(req.time_sec * 1.35f + req.phase_offset) * 0.14f;

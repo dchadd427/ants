@@ -1,4 +1,5 @@
 #include "ants_app/render3d/units_3d.hpp"
+#include "ants_app/render3d/ant_blink.hpp"
 #include "ants_app/render3d/death_skull_3d.hpp"
 #include "anthill_ambient.hpp"
 #include "ants_sim/effect_specs.hpp"
@@ -105,31 +106,6 @@ std::vector<std::array<float, 3>> extract_lunchbox_socket_rows(const uint8_t* gl
         rows[r] = {n[3], n[7], n[11]};
     }
     return rows;
-}
-
-constexpr float kBlinkWindowSec = 0.24f;
-
-// Smooth, collapse-free blink closure weight in [0, 1] over normalized u in [0, 1]:
-// 50 ms smooth close, 130 ms crisp full-closed hold (unmistakable at 40-60 FPS), 60 ms smooth reopen.
-float eval_blink_envelope(float u) noexcept {
-    const float c = clamp01(u);
-    if (c < 0.21f) return smooth01(c / 0.21f);
-    if (c <= 0.75f) return 1.0f;
-    return 1.0f - smooth01((c - 0.75f) / 0.25f);
-}
-
-// Deterministic staggered single-blink schedule (one clean 0.24 s blink every 3.80..4.40 s per ant_id).
-bool eval_idle_blink(uint32_t ant_id, float time_sec, float& blink_u_out) noexcept {
-    const float period = 3.80f + static_cast<float>(ant_id % 7u) * 0.10f;
-    const float offset = std::fmod(static_cast<float>(ant_id) * 1.37f, period);
-    const float shifted = std::max(0.0f, time_sec + offset);
-    const float cyc = std::fmod(shifted, period);
-    if (cyc < kBlinkWindowSec) {
-        blink_u_out = clamp01(cyc / kBlinkWindowSec);
-        return true;
-    }
-    blink_u_out = 0.0f;
-    return false;
 }
 
 constexpr bool is_swimmer_swim_clip(uint16_t loco_clip) noexcept {
@@ -1033,20 +1009,20 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             clip_max_row = static_cast<float>(clip->start_row + clip->frame_count - 1u);
         }
 
-        // Overlay analytical eyelid blink directly on top of calm loops (Idle, CarryIdle, Walk,
-        // CarryWalk, Swim, IdleWater) via vertex-shader hinge rotation so body motion never pops.
-        if (model.eyelid_closed_angle() > 0.01f && !is_land_death && !is_burn_overlay && !is_drowning &&
+        // Per-ant procedural blink (human-like irregular 2.6-8.2 s intervals, ~15% quick double blinks, seeded by the
+        // entity id so ants never blink in unison). Replays the model's Blink-clip eyelids in the vertex shader on top
+        // of any awake pose (Idle / Walk / Carry / Attack / Harvest / Swim), so body motion never pops.
+        if (model.has_eyelid_blink() && !is_land_death && !is_burn_overlay && !is_drowning &&
             !ant.is_powering_up()) {
-            const bool calm_state =
+            const bool awake_state =
                 (ant.state == ants::sim::UnitState::Idle ||
                  ant.state == ants::sim::UnitState::GuardIdle ||
                  ant.state == ants::sim::UnitState::Walking ||
-                 ant.state == ants::sim::UnitState::Swimming);
-            if (calm_state) {
-                float ov_u = 0.0f;
-                if (eval_idle_blink(ant.id, time_sec, ov_u)) {
-                    analytical_blink = eval_blink_envelope(ov_u);
-                }
+                 ant.state == ants::sim::UnitState::Swimming ||
+                 ant.state == ants::sim::UnitState::Attacking ||
+                 ant.state == ants::sim::UnitState::HarvestingFood);
+            if (awake_state) {
+                analytical_blink = ant_blink::weight(static_cast<uint32_t>(ant.id), time_sec);
             }
         }
 

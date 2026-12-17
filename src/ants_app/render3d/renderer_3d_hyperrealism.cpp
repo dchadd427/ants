@@ -232,11 +232,13 @@ void main() {
         else finalUv.x += finalOff * stepLen;
         aa = film(finalUv, shade);
     }
-    // Ultra-gentle non-edge micro-contrast (0.06) to preserve 2K photogrammetry grain without shimmering edges.
+    // Phase 5.5 contrast adaptive sharpening (CAS): min/max-limited plus kernel restores gameplay-zoom detail with
+    // no ringing (amp -> 0 near clipping) and no FXAA-edge halos (edgeMask). Strength adapts 0.42 -> 0.35 with contrast.
     vec3 lo = min(c, min(min(w, e), min(n, s)));
     vec3 hi = max(c, max(max(w, e), max(n, s)));
+    float casS = mix(0.42, 0.35, smoothstep(0.10, 0.45, luma(hi) - luma(lo)));
     vec3 amp = sqrt(clamp(min(lo, 1.0 - hi) / max(hi, vec3(0.001)), 0.0, 1.0));
-    vec3 weight = -amp / (8.0 - 3.0 * 0.06) * (1.0 - edgeMask * 0.95);
+    vec3 weight = -amp / mix(8.0, 5.0, casS) * (1.0 - edgeMask * 0.95);
     vec3 color = clamp((aa + weight * (n + s + w + e)) / (1.0 + 4.0 * weight), 0.0, 1.0);
 )GLSL" R"GLSL(
     // National Geographic 100mm Macro Cinema Lens Pass:
@@ -715,6 +717,28 @@ gl::GLuint upload_hdri_rgbf(const std::string& path) {
 }
 
 }  // namespace
+
+// Translation/scale eyelids captured from the model's Blink clip (per-ant procedural blink overlay).
+void Renderer3D::upload_eyelid_uniforms(const GlModelAsset& asset) {
+    float lid_ids[kMaxEyelidBlinks * 4u] = {};
+    float lid_open[kMaxEyelidBlinks * 12u] = {};
+    float lid_closed[kMaxEyelidBlinks * 12u] = {};
+    const std::vector<EyelidBlink>& lids = asset.eyelid_blinks();
+    const size_t lid_n = std::min(lids.size(), kMaxEyelidBlinks);
+    for (size_t i = 0; i < lid_n; ++i) {
+        lid_ids[i * 4u + 0u] = static_cast<float>(lids[i].node);
+        lid_ids[i * 4u + 1u] = static_cast<float>(lids[i].parent);
+        for (size_t k = 0; k < 12u; ++k) {
+            lid_open[i * 12u + k] = lids[i].open[k];
+            lid_closed[i * 12u + k] = lids[i].closed[k];
+        }
+    }
+    pbr_prog_.set_int("u_lidCount", static_cast<int32_t>(lid_n));
+    if (lid_n == 0u) return;
+    pbr_prog_.set_vec4_array("u_lidIds[0]", static_cast<gl::GLsizei>(kMaxEyelidBlinks), lid_ids);
+    pbr_prog_.set_vec4_array("u_lidOpen[0]", static_cast<gl::GLsizei>(kMaxEyelidBlinks * 3u), lid_open);
+    pbr_prog_.set_vec4_array("u_lidClosed[0]", static_cast<gl::GLsizei>(kMaxEyelidBlinks * 3u), lid_closed);
+}
 
 void Renderer3D::set_hyperrealism_preview(bool enabled) noexcept {
     hyperrealism_preview_ = enabled;

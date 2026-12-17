@@ -20,7 +20,11 @@ layout(location = 9) in vec4 a_weights;   // glTF linear blend skinning normaliz
 uniform mat4 u_viewProj;
 uniform sampler2D u_poseTex;
 uniform int u_poseRows;
-uniform float u_blinkAngle;   // max local +X eyelid closure radians for ant models (0 for non-blinking assets)
+)GLSL" R"GLSL(uniform float u_blinkAngle;   // max local +X eyelid closure radians for ant models (0 for non-blinking assets)
+uniform int u_lidCount;       // translation/scale eye parts replayed from the Blink clip (<= 16)
+uniform vec4 u_lidIds[16];    // x=eye-part node, y=parent node (-1 = none)
+uniform vec4 u_lidOpen[48];   // 3 row-major local 3x4 rows per eye part, open pose
+uniform vec4 u_lidClosed[48]; // same, fully closed pose
 uniform vec3 u_headPivot;     // model-space neck/head pivot for dynamic head tilt (#298)
 uniform int u_weatherGear;    // 0=off, 1=snow winter jacket, 2=rain storm poncho
 uniform vec4 u_jelloWobble; // xyz = shearX, shearZ, bellyBulge; w = enabled (>0)
@@ -115,6 +119,33 @@ void main() {
             r0 = mix(texelFetch(u_poseTex, ivec2(baseX + 0, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 0, rB), 0), f);
             r1 = mix(texelFetch(u_poseTex, ivec2(baseX + 1, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 1, rB), 0), f);
             r2 = mix(texelFetch(u_poseTex, ivec2(baseX + 2, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 2, rB), 0), f);
+)GLSL" R"GLSL(
+            // Per-ant eyelid blink: blend the lid's local open/closed pose by the blink weight and compose it with the
+            // parent's current animated pose, so the lid stays seated on the face during every body clip.
+            if ((a_meta.w & 2u) != 0u && u_lidCount > 0 && i_teamMeta.w > 0.001 &&
+                i_teamMeta.z >= -0.5 && i_teamMeta.z <= 1.5) {
+                for (int li = 0; li < 16; ++li) {
+                    if (li >= u_lidCount) break;
+                    if (int(floor(u_lidIds[li].x + 0.5)) != int(a_meta.x)) continue;
+                    float ph = clamp(i_teamMeta.w, 0.0, 1.0);
+                    vec4 l0 = mix(u_lidOpen[li * 3 + 0], u_lidClosed[li * 3 + 0], ph);
+                    vec4 l1 = mix(u_lidOpen[li * 3 + 1], u_lidClosed[li * 3 + 1], ph);
+                    vec4 l2 = mix(u_lidOpen[li * 3 + 2], u_lidClosed[li * 3 + 2], ph);
+                    vec4 p0 = vec4(1.0, 0.0, 0.0, 0.0), p1 = vec4(0.0, 1.0, 0.0, 0.0), p2 = vec4(0.0, 0.0, 1.0, 0.0);
+                    int pn = int(floor(u_lidIds[li].y + 0.5));
+                    if (pn >= 0) {
+                        int pb = pn * 3;
+                        p0 = mix(texelFetch(u_poseTex, ivec2(pb + 0, rA), 0), texelFetch(u_poseTex, ivec2(pb + 0, rB), 0), f);
+                        p1 = mix(texelFetch(u_poseTex, ivec2(pb + 1, rA), 0), texelFetch(u_poseTex, ivec2(pb + 1, rB), 0), f);
+                        p2 = mix(texelFetch(u_poseTex, ivec2(pb + 2, rA), 0), texelFetch(u_poseTex, ivec2(pb + 2, rB), 0), f);
+                    }
+                    vec3 lt = vec3(l0.w, l1.w, l2.w);
+                    r0 = vec4(p0.x * l0.xyz + p0.y * l1.xyz + p0.z * l2.xyz, dot(p0.xyz, lt) + p0.w);
+                    r1 = vec4(p1.x * l0.xyz + p1.y * l1.xyz + p1.z * l2.xyz, dot(p1.xyz, lt) + p1.w);
+                    r2 = vec4(p2.x * l0.xyz + p2.y * l1.xyz + p2.z * l2.xyz, dot(p2.xyz, lt) + p2.w);
+                    break;
+                }
+            }
         }
 
         vec4 lp4 = vec4(lp, 1.0);
@@ -132,6 +163,7 @@ void main() {
         }
     }
 
+)GLSL" R"GLSL(
     // Issue #298: Smoothed dynamic head tilt toward 53-deg overhead camera on S/SE/SW facings.
     if (u_jelloWobble.w < 0.01 && i_teamMeta.z >= -0.5 && i_teamMeta.z <= 1.5 &&
         (a_meta.w & 16u) != 0u && abs(i_animScale.w) > 0.0005) {
@@ -1148,7 +1180,27 @@ void main() {
         }
     }
 #endif
-    PBR_MP vec3 hdrLinear = (Lo * directAo + ambDiff + envSpec + envCoat + sssBounce + rimGlow + matEmis.rgb) * u_lightMix.z;
+)GLSL" R"GLSL(
+    // Phase 5.5 RTS-zoom readability: mip-safe meso-scale chitin contrast + cavity AO, and a distance-aware
+    // sky-Fresnel rim / grazing-specular lift. rtsFar is ~0 in close-ups, so macro realism is unchanged.
+    PBR_MP vec3 mesoMul = vec3(1.0);
+    PBR_MP vec3 rtsRim = vec3(0.0);
+    float wppPx = length(fwidth(v_worldPos));
+#ifndef ANTS_WEBGL
+    if (u_hyperrealism != 0 && alpha >= 0.99) {
+        float rtsFar = smoothstep(0.008, 0.020, wppPx);
+        float cav = clamp(aoScalar * 1.12, 0.0, 1.0);
+        float crown = smoothstep(0.05, 0.85, N.y) * (0.45 + 0.55 * sunLitTerm);
+        vec3 cavTone = mix(vec3(0.70, 0.71, 0.74), vec3(1.0), cav);
+        vec3 crownTone = mix(vec3(0.96, 0.97, 1.0), vec3(1.07, 1.03, 0.95), crown);
+        mesoMul = mix(vec3(1.0), cavTone * crownTone, rtsFar * 0.85);
+        float rimGr = pow(1.0 - NoV, 3.0) * smoothstep(-0.10, 0.70, N.y);
+        vec3 skyRimCol = mix(vec3(0.62, 0.76, 0.96), u_skyColor, 0.45);
+        rtsRim = skyRimCol * rimGr * (0.08 + 0.20 * (1.0 - rough)) * rtsFar * aoEff * geoAo * u_lightMix.x;
+        envSpec *= 1.0 + rtsFar * 0.30 * (1.0 - rough) * (0.35 + omV5);
+    }
+#endif
+    PBR_MP vec3 hdrLinear = ((Lo * directAo + ambDiff) * mesoMul + envSpec + envCoat + sssBounce + rimGlow + rtsRim + matEmis.rgb) * u_lightMix.z;
     PBR_MP vec3 outCol = u_hyperrealism != 0 ? hdrLinear : linearToSrgb(acesFilm(hdrLinear));
     float outAlpha = 1.0;
     if (alpha < 0.99) {

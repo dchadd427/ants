@@ -412,6 +412,7 @@ bool Renderer3D::init(const std::string& data_root,
     pbr_prog_.set_int("u_shadowDynMap", 6);
 #endif
     pbr_prog_.set_float("u_blinkAngle", 0.0f);
+    pbr_prog_.set_int("u_lidCount", 0);
     pbr_prog_.set_int("u_weatherGear", 0);
 
     shadow_prog_.use();
@@ -696,6 +697,7 @@ void Renderer3D::draw_model_pass(const GlModelAsset& asset,
     const uint32_t pose_rows = asset.pose_rows();
     pbr_prog_.set_int("u_poseRows", static_cast<int32_t>(pose_rows));
     pbr_prog_.set_float("u_blinkAngle", asset.eyelid_closed_angle());
+    upload_eyelid_uniforms(asset);
     pbr_prog_.set_vec3("u_headPivot", asset.head_pivot().data());
     if (is_jello) {
         const float w = time_sec * 4.2f;

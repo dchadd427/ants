@@ -358,7 +358,17 @@ void main() {
     wDeep = clamp((wDeep - 0.42) / 0.58, 0.0, 1.0);
     float deep = pow(wDeep, 2.4);
     float height = mix(bank, -0.19 + relief*0.6 - deep*(0.27 + 0.035*w2), shelf);
-    fragColor = vec4(height, wShore, mudDip, 1.0);
+    // Wide damp-bank field (b channel): nearest water within ~2.2 tiles, falling off with distance. The shaped mask
+    // is zero beyond ~0.3 tiles from the waterline, so probe rings of 8 directions instead.
+    float wetWide = m.a;
+    for (int j = 0; j < 8; ++j) {
+        float a = float(j) * 0.78539816;
+        vec2 dir = vec2(cos(a), sin(a));
+        wetWide = max(wetWide, 0.88 * maskAt(local + dir * 0.8).a);
+        wetWide = max(wetWide, 0.62 * maskAt(local + dir * 1.5).a);
+        wetWide = max(wetWide, 0.34 * maskAt(local + dir * 2.2).a);
+    }
+    fragColor = vec4(height, wShore, wetWide, 1.0);
 }
 )GLSL";
 #endif
@@ -383,7 +393,16 @@ flat out float v_chunkLayer;
 uniform sampler2DArray u_heightArray;
 out vec3 v_ground;
 vec3 hyperGroundHeight(ivec2 ij) {
-    return texelFetch(u_heightArray, ivec3(ij, int(a_chunkLayer)), 0).rgb;
+    return texelFetch(u_heightArray, ivec3(clamp(ij, ivec2(0), ivec2(129)), int(a_chunkLayer)), 0).rgb;
+}
+// Water instances cover tight sub-rectangles of a chunk, so index by world offset from the chunk origin
+// (4 texels per tile, 1 texel halo) instead of the instance-local unit position.
+vec3 hyperGroundAt(vec2 xz) {
+    vec2 t = (xz - a_maskOrigin) * 4.0 + 1.0;
+    ivec2 i0 = ivec2(floor(t));
+    vec2 f = fract(t);
+    return mix(mix(hyperGroundHeight(i0), hyperGroundHeight(i0 + ivec2(1, 0)), f.x),
+               mix(hyperGroundHeight(i0 + ivec2(0, 1)), hyperGroundHeight(i0 + ivec2(1, 1)), f.x), f.y);
 }
 #endif
 
@@ -394,13 +413,13 @@ void main() {
 #if !defined(ANTS_WEBGL)
     v_ground = vec3(0.0);
     if (u_hyperrealism != 0) {
-        ivec2 ij = ivec2(a_unitPos * 128.0) + 1;
-        v_ground = hyperGroundHeight(ij);
+        ivec2 ij = ivec2(floor((xz - a_maskOrigin) * 4.0 + 0.5)) + 1;
+        v_ground = hyperGroundAt(xz);
         if (abs(u_yOffset) < 0.001) {
             y = v_ground.x;
             float dx = hyperGroundHeight(ij - ivec2(1,0)).x - hyperGroundHeight(ij + ivec2(1,0)).x;
             float dz = hyperGroundHeight(ij - ivec2(0,1)).x - hyperGroundHeight(ij + ivec2(0,1)).x;
-            gN = normalize(vec3(dx * 64.0 / a_chunkRect.z, 1.0, dz * 64.0 / a_chunkRect.w));
+            gN = normalize(vec3(dx * 2.0, 1.0, dz * 2.0));
         }
     }
 #endif
@@ -645,9 +664,9 @@ vec3 tgWaterWaves(vec2 p, float t, float fineAa) {
     }
     return vec3(grad.x, grad.y, clamp(hSum, 0.0, 1.0));
 #else
-    // Octave 1: broad wind-elongated organic wavelets drifting ESE (stretched 2.1:1 along wave crests)
+    // Octave 1: broad isotropic organic wavelets drifting ESE (equal x/y frequency, no stretched bands)
     mat2 r1 = mat2(0.866, 0.500, -0.500, 0.866);
-    vec2 s1 = vec2(0.82, 1.72);
+    vec2 s1 = vec2(1.25);
     vec3 n1 = tgNoiseD((r1 * p) * s1 + vec2(t * 0.22, -t * 0.42));
     vec2 g1 = (n1.yz * s1) * r1;
     if (u_quality <= 0) {
@@ -656,7 +675,7 @@ vec3 tgWaterWaves(vec2 p, float t, float fineAa) {
 
     // Octave 2: intersecting cross-breeze ripples (rotated 38 deg — non-orthogonal so zero waffle grid!)
     mat2 r2 = mat2(0.454, 0.891, -0.891, 0.454);
-    vec2 s2 = vec2(1.48, 2.95);
+    vec2 s2 = vec2(2.15);
     vec3 n2 = tgNoiseD((r2 * p) * s2 + vec2(-t * 0.34, t * 0.52) + vec2(11.3, 4.7) + n1.yz * 0.32);
     vec2 g2 = (n2.yz * s2) * r2;
     if (u_quality == 1) {
@@ -669,7 +688,7 @@ vec3 tgWaterWaves(vec2 p, float t, float fineAa) {
 
     // Octave 3: crisp organic capillary wavelets catching liquid sky & sun glints
     mat2 r3 = mat2(-0.788, 0.616, -0.616, -0.788);
-    vec2 s3 = vec2(2.85, 5.20);
+    vec2 s3 = vec2(3.90);
     vec3 n3 = tgNoiseD((r3 * p) * s3 + vec2(t * 0.48, t * 0.68) + vec2(5.1, 17.9) - n2.yz * 0.22);
     vec2 g3 = (n3.yz * s3) * r3;
     grad += g3 * 0.044;
@@ -678,7 +697,7 @@ vec3 tgWaterWaves(vec2 p, float t, float fineAa) {
     // Octave 4: fine sparkling micro-ripples (smoothly AA-faded at far zoom)
     if (fineAa > 0.02) {
         mat2 r4 = mat2(0.951, -0.309, 0.309, 0.951);
-        vec2 s4 = vec2(5.40, 8.80);
+        vec2 s4 = vec2(6.90);
         vec3 n4 = tgNoiseD((r4 * p) * s4 + vec2(-t * 0.65, -t * 0.88) + vec2(21.7, 9.4));
         vec2 g4 = (n4.yz * s4) * r4;
         grad += g4 * (0.019 * fineAa);
@@ -1303,6 +1322,9 @@ void main() {
         vec3 energy = scatter*(1.0-trans)*(1.0-fres)*mix(0.58,1.0,sh)
                     + shoreFade*sky*(fres+0.05*wakeSheen)*u_lightMix.x
                     + shoreFade*u_keyColor*sh*(min(2.8,sun*0.018)+meniscus*0.009*tgNoise(p*7.6-vec2(0.69,0.32)*u_time));
+        // Isotropic backyard-pond ripple shimmer (equal x/z frequencies, zero stretched bands).
+        float rip = tgNoise(p*6.1+vec2(0.41,-0.29)*u_time)*0.6+tgNoise(p*11.7-vec2(0.33,0.47)*u_time)*0.4;
+        energy *= 0.90+0.20*rip;
         for (int i=0; i<8; ++i) {
             if (i >= u_glowCount) break;
             vec4 g = u_glows[i];
@@ -2264,22 +2286,32 @@ void main() {
             rough = mix(rough,mix(0.94,mix(0.56+0.24*rh.x,0.34,moisture),face),paving);
             specBoost = mix(specBoost,0.14+0.45*moisture,paving);
         }
+)GLSL" R"GLSL(
         albedo *= mix(1.0,0.72,damp)*mix(vec3(1.0),vec3(0.46,0.42,0.39),slick);
         rough = mix(mix(rough,0.30,damp),0.065+0.065*pores,slick);
         specBoost = mix(specBoost,1.05,slick);
+        // Damp capillary bank: wide probe-ring wetness (v_ground.z) darkens and glosses the ground around ponds.
+        float shoreWet = smoothstep(0.05,0.60,v_ground.z);
+        albedo = mix(albedo,albedo*vec3(0.50,0.41,0.34),shoreWet*0.85);
+        rough = mix(rough,0.40,shoreWet*0.6);
 )GLSL" R"GLSL(        N = normalize(mix(N,v_geoNormal,slick*0.24));
         if (depth > 0.0) {
             float submerged = smoothstep(0.0,0.065,depth);
             float deep = smoothstep(0.04,0.48,depth);
-            vec3 silt = mix(vec3(0.032,0.024,0.017),vec3(0.012,0.020,0.016),deep)*(0.72+0.48*pores);
-            float pebFade = exp(-depth*9.5)*smoothstep(0.012,0.055,depth);
-            vec4 gravel = tgGravelLayer(p*4.6,0.68);
-            vec3 wetPeb = mix(vec3(0.030,0.025,0.020),tgGravelColor(gravel.z)*vec3(0.13,0.11,0.09),0.72)
+            // Isotropic ripple refraction (equal x/z frequencies) displaces the submerged bed lookup.
+            vec2 rp = p + (vec2(tgNoise(p*5.3+u_time*0.31),tgNoise(p*5.3+vec2(7.3,2.9)-u_time*0.27))-0.5)*(0.035+0.07*deep);
+            vec3 silt = mix(vec3(0.118,0.094,0.062),vec3(0.016,0.042,0.040),deep)*(0.74+0.46*pores);
+            float pebFade = exp(-depth*5.5)*smoothstep(0.010,0.050,depth);
+            vec4 gravel = tgGravelLayer(rp*4.6,0.68);
+            vec3 wetPeb = mix(vec3(0.060,0.050,0.040),tgGravelColor(gravel.z)*vec3(0.30,0.26,0.21),0.72)
                         * (0.75+0.35*gravel.y);
-            silt = mix(silt,wetPeb,gravel.x*aaPeb*0.42*pebFade);
-            float caustic = abs(tgNoise(p*3.1+u_time*0.14)-tgNoise(p*4.4-u_time*0.11));
+            silt = mix(silt,wetPeb,gravel.x*aaPeb*0.55*pebFade);
+            float caustic = abs(tgNoise(rp*3.1+u_time*0.14)-tgNoise(rp*4.4-u_time*0.11));
             float causticFade = smoothstep(0.025,0.095,depth)*exp(-depth*5.2);
-            silt += vec3(0.018,0.015,0.009)*(1.0-smoothstep(0.0,0.046,caustic))*causticFade*sh;
+            silt += vec3(0.026,0.022,0.013)*(1.0-smoothstep(0.0,0.046,caustic))*causticFade*sh;
+            // Crisp wet foam line riding the waterline.
+            float foam = smoothstep(0.0,0.004,depth)*(1.0-smoothstep(0.008,0.026,depth))*(0.55+0.45*tgNoise(p*13.0+u_time*0.2));
+            silt = mix(silt,vec3(0.34,0.33,0.29)*(0.4+0.6*sh),foam*0.55);
             albedo = mix(albedo,silt,submerged);
             specBoost *= 1.0-submerged;
             hyperWetEnvSpec *= 1.0-submerged;

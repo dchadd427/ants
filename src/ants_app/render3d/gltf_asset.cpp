@@ -49,6 +49,16 @@ Mat4 mat4_mul(const Mat4& a, const Mat4& b) noexcept {
     return out;
 }
 
+/// Eyelid nodes whose closure is authored as translation/scale keys in the "Blink" clip (not a +X hinge rotation).
+bool is_blink_lid_name(std::string_view lower) noexcept {
+    static constexpr std::string_view kEyeParts[] = {"closing lid", "eyelid", "iris", "ivory", "pupil",
+                                                     "highlight", "catchlight", "glint", "eyes", "socket"};
+    for (const std::string_view part : kEyeParts) {
+        if (lower.find(part) != std::string_view::npos) return true;
+    }
+    return false;
+}
+
 Mat4 mat4_from_trs(const float t[3], const float q[4], const float s[3]) noexcept {
     const float x = q[0], y = q[1], z = q[2], w = q[3];
     const float xx = x * x, yy = y * y, zz = z * z;
@@ -410,6 +420,33 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
     };
     for (uint32_t i = 0; i < node_count; ++i) visit_node(visit_node, i);
 
+    // Eye parts (lids, eyeballs, glints) squash/inflate in the "Blink" clip via translation/scale keys. They are replayed
+    // by the per-ant procedural blink, so the same squash keys baked into "Idle" would blink every ant in unison.
+    bool has_legacy_eyelid = false;
+    for (uint32_t ni = 0; ni < node_count && ni < data->nodes_count; ++ni) {
+        if (data->nodes[ni].name != nullptr && starts_with(lower_ascii(data->nodes[ni].name), "eyelid_")) {
+            has_legacy_eyelid = true;
+            break;
+        }
+    }
+    std::vector<uint8_t> blink_node(node_count, 0u);
+    if (!has_legacy_eyelid) {
+        for (size_t ai = 0; ai < data->animations_count; ++ai) {
+            const cgltf_animation& anim = data->animations[ai];
+            if (anim.name == nullptr || lower_ascii(anim.name) != "blink") continue;
+            for (size_t ci = 0; ci < anim.channels_count; ++ci) {
+                const cgltf_animation_channel& ch = anim.channels[ci];
+                if (ch.target_node == nullptr || ch.target_node->name == nullptr) continue;
+                if (ch.target_path != cgltf_animation_path_type_translation &&
+                    ch.target_path != cgltf_animation_path_type_scale) continue;
+                const ptrdiff_t nid = ch.target_node - data->nodes;
+                if (nid >= 0 && static_cast<uint32_t>(nid) < node_count &&
+                    is_blink_lid_name(lower_ascii(ch.target_node->name))) {
+                    blink_node[static_cast<size_t>(nid)] = 1u;
+                }
+            }
+        }
+    }
     std::vector<Mat4> base_world(node_count);
     for (uint32_t ni : node_order) {
         const Mat4 local = rest[ni].has_matrix ? rest[ni].matrix : mat4_from_trs(rest[ni].t, rest[ni].r, rest[ni].s);
@@ -695,7 +732,8 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             const char* node_nm = (ref.node_idx < data->nodes_count && data->nodes[ref.node_idx].name != nullptr)
                 ? data->nodes[ref.node_idx].name : "";
             const std::string node_lower = lower_ascii(node_nm);
-            const bool is_eyelid_node = starts_with(node_lower, "eyelid_");
+            const bool is_eyelid_node = starts_with(node_lower, "eyelid_") ||
+                (ref.node_idx < node_count && blink_node[ref.node_idx] != 0u);
             bool is_winter_gear = starts_with(node_lower, "weather_winter_");
             bool is_rain_gear = starts_with(node_lower, "weather_rain_");
             bool is_head_node = (node_lower == "move_face" || node_lower == "head_pivot" || node_lower == "head_root");
@@ -940,6 +978,19 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             for (size_t k = 0; k < out_count; ++k) {
                 cgltf_accessor_read_float(ch.sampler->output, k, cs.values.data() + k * dim, dim);
             }
+            if (pc.meta.key_lower == "idle" && blink_node[static_cast<size_t>(nid)] != 0u &&
+                cs.path != cgltf_animation_path_type_rotation) {
+                // Drop the baked eye squash (scale -> ~0 / compensating translation) so Idle never blinks on its own.
+                bool squash = false;
+                for (const float v : cs.values) {
+                    if ((cs.path == cgltf_animation_path_type_scale && v < 0.05f) ||
+                        (cs.path == cgltf_animation_path_type_translation && std::fabs(v) > 0.3f)) {
+                        squash = true;
+                        break;
+                    }
+                }
+                if (squash) continue;
+            }
             if (pc.meta.key_lower == "blink" && cs.path == cgltf_animation_path_type_rotation) {
                 const char* tnm = (ch.target_node->name != nullptr) ? ch.target_node->name : "";
                 if (starts_with(lower_ascii(tnm), "eyelid_")) {
@@ -975,6 +1026,65 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         pc.meta.frame_count = frames;
         total_rows += frames;
         prepared.push_back(std::move(pc));
+    }
+
+    // Capture the open -> fully-closed local pose of every translation/scale-driven eyelid in the "Blink" clip so the
+    // GPU can replay it per ant (irregular human-like timing) on top of whatever body clip is playing.
+    for (const PreparedClip& pc : prepared) {
+        if (pc.meta.key_lower != "blink") continue;
+        for (uint32_t ni = 0; ni < node_count && out.eyelid_blinks.size() < kMaxEyelidBlinks; ++ni) {
+            if (blink_node[ni] == 0u) continue;
+            std::vector<const ChannelSample*> chans;
+            std::vector<float> key_times;
+            for (const ChannelSample& cs : pc.channels) {
+                if (cs.node_idx != ni) continue;
+                chans.push_back(&cs);
+                key_times.insert(key_times.end(), cs.times.begin(), cs.times.end());
+            }
+            if (chans.empty() || key_times.empty()) continue;
+            struct Trs { float t[3]; float r[4]; float s[3]; };
+            auto eval = [&](float time_s) noexcept {
+                Trs v{};
+                std::memcpy(v.t, rest[ni].t, sizeof(v.t));
+                std::memcpy(v.r, rest[ni].r, sizeof(v.r));
+                std::memcpy(v.s, rest[ni].s, sizeof(v.s));
+                for (const ChannelSample* cs : chans) {
+                    float tmp[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+                    sample_channel_at(*cs, time_s, tmp);
+                    if (cs->path == cgltf_animation_path_type_translation) std::memcpy(v.t, tmp, sizeof(v.t));
+                    else if (cs->path == cgltf_animation_path_type_rotation) std::memcpy(v.r, tmp, sizeof(v.r));
+                    else if (cs->path == cgltf_animation_path_type_scale) std::memcpy(v.s, tmp, sizeof(v.s));
+                }
+                return v;
+            };
+            const float t_open = *std::min_element(key_times.begin(), key_times.end());
+            const Trs open = eval(t_open);
+            Trs closed = open;
+            float best = 1e-4f;
+            for (const float kt : key_times) {
+                const Trs cand = eval(kt);
+                float dev = 0.0f;
+                for (int k = 0; k < 3; ++k) {
+                    dev += std::fabs(cand.t[k] - open.t[k]) + std::fabs(cand.s[k] - open.s[k]);
+                }
+                dev += 1.0f - std::fabs(cand.r[0] * open.r[0] + cand.r[1] * open.r[1] + cand.r[2] * open.r[2] + cand.r[3] * open.r[3]);
+                if (dev > best) { best = dev; closed = cand; }
+            }
+            if (best <= 1e-4f) continue;
+            EyelidBlink lid{};
+            lid.node = static_cast<int32_t>(ni);
+            lid.parent = rest[ni].parent;
+            const Mat4 mo = mat4_from_trs(open.t, open.r, open.s);
+            const Mat4 mc = mat4_from_trs(closed.t, closed.r, closed.s);
+            for (size_t row = 0; row < 3u; ++row) {
+                for (size_t col = 0; col < 4u; ++col) {
+                    lid.open[row * 4u + col] = mo.m[col * 4u + row];
+                    lid.closed[row * 4u + col] = mc.m[col * 4u + row];
+                }
+            }
+            out.eyelid_blinks.push_back(lid);
+        }
+        break;
     }
 
     if (prepared.empty()) {
