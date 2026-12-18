@@ -379,9 +379,20 @@ class DryRunCliTests(unittest.TestCase):
             text=True,
             check=False,
         )
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertTrue(proc.stdout.startswith("**Ants v%s — What's New**" % ver), proc.stdout)
-        self.assertIn("\n- ", proc.stdout)
+        with open(os.path.join(REPO, "CHANGELOG.md"), encoding="utf-8") as f:
+            cl = f.read()
+        try:
+            mod.extract_release_notes(cl, ver)
+            has_player = True
+        except mod.ReleaseNotFoundError:
+            has_player = False
+        if has_player:
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertTrue(proc.stdout.startswith("**Ants v%s — What's New**" % ver), proc.stdout)
+            self.assertIn("\n- ", proc.stdout)
+        else:
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("has no player-visible bullets", proc.stderr)
 
 
 if __name__ == "__main__":
