@@ -25,8 +25,8 @@ Functions g_funcs{};
 
 template <typename Fn>
 bool resolve_proc(const char* name, Fn& out, std::string* missing_out) {
-    static_assert(sizeof(Fn) == sizeof(void*), "function pointer size must match void*");
-    void* raw = SDL_GL_GetProcAddress(name);
+    static_assert(sizeof(Fn) == sizeof(SDL_FunctionPointer), "function pointer size must match SDL_FunctionPointer");
+    const SDL_FunctionPointer raw = SDL_GL_GetProcAddress(name);
     if (raw == nullptr) {
         out = nullptr;
         if (missing_out != nullptr) {
