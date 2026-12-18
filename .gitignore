@@ -39,6 +39,9 @@ Desktop.ini
 *.bmp
 *.png
 !web/favicon.png
+!web/favicon-48.png
+!web/favicon-96.png
+!web/apple-touch-icon.png
 !web/front/
 !web/front/**
 !assets/ui_3d/
@@ -53,6 +56,7 @@ Desktop.ini
 !assets/ui_3d/ants_3d.ico
 !assets/ui_3d/cursors/
 !assets/ui_3d/cursors/**
+!assets/ui_3d/emojis/*.png
 !assets/ui_3d/lobby_art/
 !assets/ui_3d/lobby_art/**
 !assets/ui_3d/mapmaker_atlas_3d/

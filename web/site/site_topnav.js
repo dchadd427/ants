@@ -186,7 +186,7 @@
         var emblemWrap = makeEl(doc, 'div', 'brand-emblem');
         var emblemImg = makeEl(doc, 'img');
         emblemImg.id = 'brandEmblemImg';
-        emblemImg.setAttribute('src', '/assets/ui_3d/app_icon_3d.png');
+        emblemImg.setAttribute('src', '/assets/ui_3d/app_icon_3d.png?v=5');
         emblemImg.setAttribute('alt', 'Ants & Uncles');
         emblemWrap.appendChild(emblemImg);
         brand.appendChild(emblemWrap);
@@ -367,7 +367,7 @@
         if (emblem) {
             var fallbackSrc = isSiteMode ? '/app/icon-192.png' : 'app/icon-192.png';
             emblem.onerror = function () { emblem.onerror = null; emblem.src = fallbackSrc; };
-            emblem.src = '/assets/ui_3d/app_icon_3d.png';
+            emblem.src = '/assets/ui_3d/app_icon_3d.png?v=5';
         }
 
         // 2. Hydrate /play static elements when in play mode

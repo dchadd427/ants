@@ -716,7 +716,7 @@ void SimulationEngineImpl::arrive(AntUnit& a, StepEvt& e, TileCoord cur) {
     // hidden defenses never leak immediate "Can't go there.". Once any fire wall on the remaining raid path enters
     // the Thief team's active vision, re-plan cleanly from `cur` so the Thief detours or triggers "Can't go there."
     // on sight without touching fire.
-    if (fow_raid_hides_unseen_fire_ && sim_fog_active() && a.orig_order == AntUnit::kOrderRaid &&
+    if (fow_raid_hides_unseen_fire_ && match_fog_of_war_ && a.orig_order == AntUnit::kOrderRaid &&
         type_of(a) != AntType::Fire) {
         bool saw_fire = false;
         for (size_t i = a.current_waypoint_idx; i < a.waypoints.size(); ++i) {
@@ -1368,7 +1368,11 @@ bool SimulationEngineImpl::adjust_goal(AntUnit& a, TileCoord& t, bool user_cmd) 
                      kFinalTile | kCheckClaims;
     if (t == home) flags |= kOwnHillOk;
     if (a.orig_order == AntUnit::kOrderAttack && a.orig_order_tile == t) flags |= kSkipQueueRules;
-    if (can_enter(a, t, flags)) return true;
+    const uint32_t initial_flags =
+        (attack_ignores_mate_claims_ && a.orig_order == AntUnit::kOrderAttack && a.orig_order_tile == t)
+            ? (flags & ~kCheckClaims)
+            : flags;
+    if (can_enter(a, t, initial_flags)) return true;
     if (home.x >= 0 && t == home) {
         const TileCoord save = t;
         t = TileCoord{home.x - 2, home.y + 2};                // player +0x46: entrance + (2, -2)

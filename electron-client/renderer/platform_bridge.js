@@ -1,7 +1,7 @@
 (function (root) {
   'use strict';
 
-  const APP_VERSION = '0.30.0';
+  const APP_VERSION = '0.30.2';
   const DEFAULT_SERVER_URL = 'https://play.playants.org';
   const IS_HTTP_ORIGIN = Boolean(root.location && /^https?:$/i.test(root.location.protocol) && root.location.origin);
   const WEB_SERVER_URL = IS_HTTP_ORIGIN ? root.location.origin.replace(/\/+$/, '') : DEFAULT_SERVER_URL;
@@ -181,6 +181,7 @@
     quit_dialog: 'Ctrl+Q',
     vote_wait: 'F2',
     vote_continue: 'F3',
+    jump_alert: 'Space',
   });
 
   function cloneDefaultHotkeys() {

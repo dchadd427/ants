@@ -178,7 +178,7 @@ void SurvivalTask::veto(TaskContext& c) const {
             const auto* a = standard_detail::find_ant(c.view.mine(), id);
             if (!a) return true;
             if (a->hp <= 3 && cmd.type == sim::CommandType::GroupSpecial) return true;
-            if (a->hp == 1 && !(hill.present && cmd.type == sim::CommandType::GroupMove && tile == hill.entrance)) {
+            if (c.view.hill_enterable() && a->hp == 1 && !(hill.present && cmd.type == sim::CommandType::GroupMove && tile == hill.entrance)) {
                 if (!hill.present || cmd.type != sim::CommandType::GroupAttack ||
                     std::none_of(c.view.others().begin(), c.view.others().end(), [&](const auto& e) {
                         return e.tile == tile && finish(c.view, hill, *a, e);

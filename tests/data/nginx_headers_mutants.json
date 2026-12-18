@@ -1470,6 +1470,20 @@
       "old": "location ~* ^/hub/.*\\.(html|css|js|txt)$ {",
       "new": "location ~* ^/hub/.*\\.(html|css|js)$ {",
       "test": "python3 -I tests/scripts/test_nginx_headers.py -f"
+    },
+    {
+      "id": "hsts_missing_in_the_ui_3d_block",
+      "file": "docker/nginx.conf",
+      "old": "    location ^~ /assets/ui_3d/ {\n        root /usr/share/nginx/html;\n        try_files $uri =404;\n        add_header Cache-Control \"no-cache, must-revalidate\" always;\n        add_header Cross-Origin-Opener-Policy \"same-origin\" always;\n        add_header Cross-Origin-Embedder-Policy \"require-corp\" always;\n        add_header X-Content-Type-Options \"nosniff\" always;\n        add_header Strict-Transport-Security \"max-age=604800\" always;\n    }\n",
+      "new": "    location ^~ /assets/ui_3d/ {\n        root /usr/share/nginx/html;\n        try_files $uri =404;\n        add_header Cache-Control \"no-cache, must-revalidate\" always;\n        add_header Cross-Origin-Opener-Policy \"same-origin\" always;\n        add_header Cross-Origin-Embedder-Policy \"require-corp\" always;\n        add_header X-Content-Type-Options \"nosniff\" always;\n    }\n",
+      "test": "python3 -I tests/scripts/test_nginx_headers.py -f"
+    },
+    {
+      "id": "ui_3d_assets_cached_for_a_week_instead_of_revalidated",
+      "file": "docker/nginx.conf",
+      "old": "    location ^~ /assets/ui_3d/ {\n        root /usr/share/nginx/html;\n        try_files $uri =404;\n        add_header Cache-Control \"no-cache, must-revalidate\" always;\n",
+      "new": "    location ^~ /assets/ui_3d/ {\n        root /usr/share/nginx/html;\n        try_files $uri =404;\n        add_header Cache-Control \"public, max-age=604800, no-transform\";\n",
+      "test": "python3 -I tests/scripts/test_nginx_headers.py -f"
     }
   ]
 }

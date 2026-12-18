@@ -6,6 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://play.playants.org https://cdn.discordapp.com http://127.0.0.1:* http://localhost:*; font-src 'self'; connect-src 'self' https://play.playants.org wss://play.playants.org http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; frame-src 'self' https://play.playants.org http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'self';" />
   <title>Ants &amp; Uncles</title>
   <meta name="description" content="Play the 1998 RTS classic Ants in 3D — free in your browser or on Windows, macOS, and Linux. Gather food, hatch your colony, grab power-ups, and battle rival colonies in Highest Score or 187." />
+  <meta name="robots" content="max-image-preview:large" />
   <meta property="og:site_name" content="Ants!" />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="Ants &amp; Uncles" />
@@ -16,6 +17,12 @@
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content="Ants &amp; Uncles — 3D Multiplayer RTS remake with four 3D ant classes" />
   <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="@@SITE_ORIGIN@@/front/og_banner.png" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96.png?v=89fbbb1d" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png?v=44b55c94" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png?v=4ccaafcc" />
+  <link rel="shortcut icon" href="/favicon.ico?v=b5583477" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=4a497fc3" />
   <meta name="theme-color" content="#070b10" />
   <link rel="stylesheet" href="../../web/front/topnav.css" />
   <link rel="stylesheet" href="styles.css" />
@@ -33,7 +40,7 @@
       <div class="nav-left">
         <div id="brandHome" class="brand-lockup" title="Ants &amp; Uncles Home">
           <div class="brand-emblem">
-            <img src="../../assets/ui_3d/app_icon_3d.png" alt="Ants &amp; Uncles" />
+            <img src="../../assets/ui_3d/app_icon_3d.png?v=5" alt="Ants &amp; Uncles" />
           </div>
           <span class="brand-word">Ants &amp; Uncles</span>
         </div>
@@ -93,7 +100,7 @@
         </div>
 
         <button id="btnMobilePlayers" class="btn-mobile-players" type="button" title="Online Players" aria-label="Toggle Online Players" aria-expanded="false">
-          <span aria-hidden="true">&#128101;</span>
+          <img src="../../assets/ui_3d/emojis/players.png" width="24" height="24" alt="" />
           <span id="mobileOnlineCount">0</span>
         </button>
 
@@ -604,7 +611,7 @@
           <span aria-hidden="true">&middot;</span>
           <a class="legal-link" href="/legal#terms" data-legal-path="/legal#terms" target="_blank" rel="noopener noreferrer">Terms</a>
           <span aria-hidden="true">&middot;</span>
-          <button id="btnFooterVersion" class="legal-link footer-version-btn" type="button" title="Check for updates" aria-label="App version — click to check for updates">v0.30.0</button>
+          <button id="btnFooterVersion" class="legal-link footer-version-btn" type="button" title="Check for updates" aria-label="App version — click to check for updates">v0.30.2</button>
         </footer>
       </aside>
     </div>
@@ -745,6 +752,10 @@
           <div class="settings-content">
             <!-- Appearance Tab -->
             <div id="stabAppearance" class="settings-pane">
+              <label class="s-card emoji-setting">
+                <span class="toggle-title">Animated Chat Emojis</span>
+                <input type="checkbox" role="switch" class="toggle-switch" id="animatedEmojis" checked />
+              </label>
               <div class="s-card">
                 <div class="s-card-head">
                   <div>
@@ -1245,7 +1256,7 @@
                 </div>
                 <div class="s-update-row">
                   <div>
-                    <div class="toggle-title">Ants &amp; Uncles <span id="settingsAppVersion" class="mono version-chip">v0.30.0</span></div>
+                    <div class="toggle-title">Ants &amp; Uncles <span id="settingsAppVersion" class="mono version-chip">v0.30.2</span></div>
                     <div id="settingsBuildMeta" class="toggle-sub mono build-meta-line hidden"></div>
                     <div id="updaterStatusLabel" class="toggle-sub">Automatic updates enabled for packaged releases.</div>
                   </div>

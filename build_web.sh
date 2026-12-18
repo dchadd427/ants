@@ -87,7 +87,7 @@ python3 "${SCRIPT_DIR}/tools/hash_game_assets.py" \
     --html "${DIST_DIR}/index.html" \
     --html "${DIST_DIR}/play.html" \
     --asset-origin "${ANTS_ASSET_ORIGIN:-}"
-cp -f "${SCRIPT_DIR}/web"/favicon.* "${DIST_DIR}/"
+cp -f "${SCRIPT_DIR}/web"/favicon.* "${SCRIPT_DIR}/web/favicon-48.png" "${SCRIPT_DIR}/web/favicon-96.png" "${SCRIPT_DIR}/web/apple-touch-icon.png" "${DIST_DIR}/"
 mkdir -p "${DIST_DIR}/front"
 cp -f "${SCRIPT_DIR}/web/front"/* "${DIST_DIR}/front/"            # the pages' pictures, font and scripts (the Map Maker's and the game page's), served at /front/
 if [ -d "${SCRIPT_DIR}/assets/ui_3d/mapmaker_atlas_3d" ]; then

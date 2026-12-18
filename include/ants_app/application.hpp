@@ -1011,6 +1011,7 @@ private:
     bool replay_jumping_{false};
     uint32_t replay_jump_target_{0};
     uint32_t replay_jump_from_{0};                        // the turn that the jump began at (0 after a restart)
+    int spectator_vision_seat_{kReplayVisionAll};         // -1 = All Vision (full map), 0..3 = Solo Fog-of-War POV of seat 0..3
     std::unique_ptr<sim::CommandSink> discard_sink_;      // where the HUD's orders go while a replay is watched: nowhere
     std::unique_ptr<sim::CommandSink> local_sink_;        // where the HUD's orders of a game on this computer go: into the engine and into the recording (a network game's go to net_)
     std::vector<uint8_t> last_replay_;                    // the file of the match that ended last, and its name (finish_recording)
@@ -1377,6 +1378,7 @@ private:
     void take_camera();                                   // the viewer moved the view by hand (the minimap, middle/right map drag, two fingers): Manual (no-op while Camera Lock is active)
     void rebuild_replay_activity_curve(bool start_stats_pass = true);
     void step_replay_activity_pass();
+    void apply_spectator_vision();
     void sync_replay_dock_hud();
     void handle_replay_dock_command(const hud_3d::ReplayDockCommand& cmd);
     bool handle_replay_key_down(const SDL_KeyboardEvent& key);

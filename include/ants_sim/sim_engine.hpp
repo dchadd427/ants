@@ -628,6 +628,12 @@ public:
     /// it to true) and before init(), which keeps it.
     void set_fow_raid_hides_unseen_fire(bool on);
     bool fow_raid_hides_unseen_fire() const noexcept;
+    /// The rules number of the recording that is being played (replay::kSimRulesBeforeAttackIgnoresMateClaims, kSimRulesMode187BeforeAttackIgnoresMateClaims and the numbers before them): with `on` (the default, the rules of a match played now,
+    /// replay::kSimRulesAttackIgnoresMateClaimsFirst = 26) an attack order (`kOrderAttack`) ignores teammate Move/Home tile claims (`kCheckClaims`) on the target enemy's own tile during `adjust_goal` (Issue #226), preventing returning mates
+    /// heading for the anthill SW waiting ring from silently downgrading an attack order into a plain Move to a shifted neighbor tile; with `on` unset, `adjust_goal` checks teammate claims on attack targets as 1998 Ants.exe did, keeping legacy
+    /// replay playback bit-identical. Chosen after set_game_mode (which resets it to true) and before init(), which keeps it.
+    void set_attack_ignores_mate_claims(bool on);
+    bool attack_ignores_mate_claims() const noexcept;
     /// Whether an ant of this match can enter its own hill: always in the original's game, in 187 only while the rule of the old recordings is set (set_hill_open_187)
     bool own_hill_enterable() const noexcept;
 
@@ -644,6 +650,12 @@ public:
     /// drives deterministic per-team visibility updates without turning on the viewer's rendered fog overlay.
     void set_match_fog_of_war(bool enabled);
     bool match_fog_of_war() const noexcept;
+    /// Observer omniscient override for replays and live delayed spectating: when true, the engine
+    /// still tracks per-seat Fog of War grids (`team_fog_state_[0..3]`) every tick in the background
+    /// while publishing full All-Vision (`fog_of_war_enabled = false`) to the world snapshot.
+    /// Switching back to false immediately reveals the active viewing seat's full Fog-of-War history.
+    void set_observer_all_vision(bool all_vision);
+    bool is_observer_all_vision() const noexcept;
     void set_fog_mode(FogMode mode);
     FogMode fog_mode() const noexcept;
     void set_tactical_fog(bool enabled) { set_fog_mode(enabled ? FogMode::Tactical3State : FogMode::Classic2State); }

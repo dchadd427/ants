@@ -266,6 +266,7 @@ void Application::load_replay(const std::vector<uint8_t>& bytes) {
     replay_failure_text_.clear();
     replay_file_.reset();
     replay_live_ = false;
+    spectator_vision_seat_ = kReplayVisionAll;
     auto replay = std::make_unique<replay::Replay>();
     std::string why;
     if (bytes.empty() || !replay::decode(bytes.data(), bytes.size(), *replay, why)) {
@@ -349,6 +350,7 @@ int Application::replay_value(ReplayValue what) const noexcept {
         case ReplayValue::CameraTaken: return camera_taken_;
         case ReplayValue::FollowPlayer: return auto_camera_.follow_player();
         case ReplayValue::CameraLock: return replay_camera_locked_ ? 1 : 0;
+        case ReplayValue::VisionSeat: return spectator_vision_seat_;
     }
     return 0;
 }
@@ -375,7 +377,13 @@ void Application::start_replay() {
     if ((roster & 0x0Fu) != 0x0Fu) {
         current_level_ = current_level_.for_roster(roster, replay::clear_absent_hill_solid_rules(replay::sim_rules_of(head)));
     }
-    replay::begin_match(sim_, *replay_file_, replay_level_, false);
+    replay::begin_match(sim_, *replay_file_, replay_level_, true);
+    if (!head.fog) {
+        // Non-FoW matches still track per-seat Tactical3State Fog of War in the background
+        // so observers can toggle Solo Vision for any player at any time.
+        sim_.set_fog_mode(sim::FogMode::Tactical3State);
+    }
+    sim_.set_observer_all_vision(spectator_vision_seat_ == kReplayVisionAll);
     local_roster_ = roster;
     player_name_ = head.names[seat];
     local_player_name_ = head.names[seat];
@@ -410,6 +418,7 @@ void Application::start_replay() {
         rebuild_replay_activity_curve(true);
     }
     enter_match(true);                                                     // (the HUD and the scorecard are new, the music starts, no start dialog and no start sound)
+    apply_spectator_vision();
     sync_replay_dock_hud();
 #if !defined(__EMSCRIPTEN__)
     if (replay_live_ && !config_.headless && !replay_live_initial_jump_done_) {
@@ -435,6 +444,7 @@ void Application::report_replay_to_page() {
     if (replay_file_) {
         const replay::Header& head = replay_file_->head;
         json += ",\"map\":" + json_text(head.map_name) + ",\"game\":" + json_text(head.game_version) + ",\"roster\":" + std::to_string(head.roster) +
+                ",\"fog\":" + (head.fog ? "true" : "false") +
                 ",\"turns\":" + std::to_string(replay_file_->total_turns) + ",\"complete\":" + (replay_file_->complete ? "true" : "false") + ",\"over\":" + (replay_file_->match_over ? "true" : "false") + ",\"names\":[";
         for (uint8_t p = 0; p < sim::MAX_PLAYERS; ++p) json += (p == 0 ? "" : ",") + json_text(head.names[p]);
         json += "]";
@@ -497,8 +507,79 @@ void Application::replay_control(ReplayControl what, int value) {
             }
             sync_replay_camera_guards();
             break;
+        case ReplayControl::SetVisionSeat:
+            if (value >= 0 && value < static_cast<int>(sim::MAX_PLAYERS)) {
+                if (((replay_file_->head.roster >> value) & 1u) != 0u) {
+                    spectator_vision_seat_ = value;
+                    apply_spectator_vision();
+                }
+            } else {
+                spectator_vision_seat_ = kReplayVisionAll;
+                apply_spectator_vision();
+            }
+            break;
     }
     sync_replay_dock_hud();
+}
+
+void Application::apply_spectator_vision() {
+    if (!replay_mode_ || !replay_file_ || replay_failure_ != ReplayFailure::None) return;
+    const uint8_t roster = replay_file_->head.roster;
+    if (spectator_vision_seat_ >= 0 && spectator_vision_seat_ < static_cast<int>(sim::MAX_PLAYERS)) {
+        if (((roster >> spectator_vision_seat_) & 1u) == 0u) {
+            spectator_vision_seat_ = kReplayVisionAll;
+        }
+    } else {
+        spectator_vision_seat_ = kReplayVisionAll;
+    }
+
+    uint8_t default_seat = 0u;
+    while (default_seat < 3u && ((roster >> default_seat) & 1u) == 0u) ++default_seat;
+
+    if (spectator_vision_seat_ >= 0) {
+        const uint8_t seat = static_cast<uint8_t>(spectator_vision_seat_);
+        sim_.set_viewing_player_id(seat);
+        sim_.set_observer_all_vision(false);
+        local_player_id_ = seat;
+        hud_.set_spectator_pov_team(seat);
+        if (renderer_) renderer_->set_hud_team(seat);
+
+        // Drop inspection of any enemy ant or enemy hill concealed by this seat's Fog of War.
+        const sim::WorldState& world = sim_.get_world_state();
+        if (world.fog_of_war_enabled) {
+            const uint32_t sel_ant = hud_.get_selected_ant_id();
+            if (sel_ant != 0u && hud_.get_selected_base_team_id() < 0) {
+                for (const auto& a : world.ants) {
+                    if (a.id == sel_ant) {
+                        if (a.player_id != seat && !world.are_allies(seat, a.player_id) &&
+                            !health::ant_drawn(world, seat, a)) {
+                            hud_.clear_selection();
+                        }
+                        break;
+                    }
+                }
+            }
+            const int32_t sel_base = hud_.get_selected_base_team_id();
+            if (sel_base >= 0 && sel_base != static_cast<int32_t>(seat) &&
+                !world.are_allies(seat, static_cast<uint8_t>(sel_base))) {
+                for (const auto& h : world.anthills) {
+                    if (static_cast<int32_t>(h.team_id) == sel_base) {
+                        const bool visible = world.fog_tactical
+                            ? world.is_tile_visible(static_cast<int32_t>(h.x) + 1, static_cast<int32_t>(h.y) + 1)
+                            : world.is_tile_revealed(static_cast<int32_t>(h.x) + 1, static_cast<int32_t>(h.y) + 1);
+                        if (!visible) hud_.clear_selection();
+                        break;
+                    }
+                }
+            }
+        }
+    } else {
+        sim_.set_viewing_player_id(default_seat);
+        sim_.set_observer_all_vision(true);
+        local_player_id_ = default_seat;
+        hud_.set_spectator_pov_team(default_seat);
+        if (renderer_) renderer_->set_hud_team(default_seat);
+    }
 }
 
 // The turns that may be played now: the file's end, and while the game follows a match that goes on, kLiveHoldTurns short of it (the picture would stand still between two copies of the match if it ran up to the newest turn)
@@ -725,6 +806,8 @@ void Application::sync_replay_dock_hud() {
     ds.at_live_edge = replay_live_ && ds.state == ReplayState::Playing && live_gap <= 60u;
     ds.follow_target = auto_camera_.follow_target();
     ds.camera_locked = replay_camera_locked_;
+    ds.vision_seat = spectator_vision_seat_;
+    ds.match_has_fog = replay_file_->head.fog;
     ds.roster_mask = replay_file_->head.roster;
     ds.team_names = replay_file_->head.names;
     ds.activity = &replay_activity_curve_;
@@ -765,6 +848,9 @@ void Application::handle_replay_dock_command(const hud_3d::ReplayDockCommand& cm
         case hud_3d::ReplayDockCommandKind::ToggleCameraLock:
             replay_control(ReplayControl::SetCameraLock, replay_camera_locked_ ? 0 : 1);
             break;
+        case hud_3d::ReplayDockCommandKind::SetVisionSeat:
+            replay_control(ReplayControl::SetVisionSeat, cmd.value);
+            break;
         case hud_3d::ReplayDockCommandKind::None:
             break;
     }
@@ -797,6 +883,48 @@ bool Application::handle_replay_key_down(const SDL_KeyboardEvent& key) {
         return true;
     }
     if (key.repeat == 0) {
+        const bool shift = (key.keysym.mod & KMOD_SHIFT) != 0;
+        auto toggle_vision_seat = [&](int seat) {
+            const int target = (spectator_vision_seat_ == seat) ? kReplayVisionAll : seat;
+            replay_control(ReplayControl::SetVisionSeat, target);
+        };
+        if (shift && (sym == SDLK_1 || sym == SDLK_KP_1)) {
+            toggle_vision_seat(0);
+            return true;
+        }
+        if (shift && (sym == SDLK_2 || sym == SDLK_KP_2)) {
+            toggle_vision_seat(1);
+            return true;
+        }
+        if (shift && (sym == SDLK_3 || sym == SDLK_KP_3)) {
+            toggle_vision_seat(2);
+            return true;
+        }
+        if (shift && (sym == SDLK_4 || sym == SDLK_KP_4)) {
+            toggle_vision_seat(3);
+            return true;
+        }
+        if (shift && (sym == SDLK_0 || sym == SDLK_KP_0)) {
+            replay_control(ReplayControl::SetVisionSeat, kReplayVisionAll);
+            return true;
+        }
+        if (sym == SDLK_v) {
+            const int follow = auto_camera_.follow_player();
+            if (spectator_vision_seat_ >= 0) {
+                if (follow >= 0 && follow != spectator_vision_seat_) {
+                    replay_control(ReplayControl::SetVisionSeat, follow);
+                } else {
+                    replay_control(ReplayControl::SetVisionSeat, kReplayVisionAll);
+                }
+            } else if (follow >= 0) {
+                replay_control(ReplayControl::SetVisionSeat, follow);
+            } else {
+                uint8_t first = 0u;
+                while (first < 3u && ((replay_file_->head.roster >> first) & 1u) == 0u) ++first;
+                replay_control(ReplayControl::SetVisionSeat, static_cast<int>(first));
+            }
+            return true;
+        }
         if (sym == SDLK_1 || sym == SDLK_KP_1) {
             replay_control(ReplayControl::SetFollowPlayer, 0);
             return true;

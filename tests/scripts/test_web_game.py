@@ -310,7 +310,7 @@ class TheLookIsTheFrontPages(PageCase):
             self.assertEqual(ours[name], button[name], name)
         self.assertEqual(ours["border"].split()[1:], button["border"].split()[1:], "the frame's style and color")
         self.assertEqual(ours["background"], "var(--input-bg)")
-        self.assertEqual(len(re.findall(r'<div class="seg[ "][^>]*role="radiogroup"', self.page)), 2)           # (the replay bar's speed + player-focus: TheReplayPage)
+        self.assertEqual(len(re.findall(r'<div class="seg[ "][^>]*role="radiogroup"', self.page)), 3)           # (the replay bar's speed + player-focus + solo vision: TheReplayPage)
 
     def test_the_black_boxes_are_the_front_pages(self):
         pbar = rule(self.player_css, ".progress-bar-container")
@@ -459,7 +459,7 @@ class TheFullscreenStageIsStillBlack(PageCase):
 class ThePicturesAndTheFont(PageCase):
     def test_every_picture_the_page_names_is_in_the_folder_and_every_img_has_the_size_of_its_file(self):
         named = set(re.findall(r"front/([\w.-]+\.(?:png|ttf))", self.page))
-        self.assertEqual(named, {"logo.png", "LibreFranklin-Medium.ttf", "preview_treasure.png"})       # (no legacy clay.png; the last is the share card image)
+        self.assertEqual(named, {"logo.png", "LibreFranklin-Medium.ttf", "og_banner.png"})       # (no legacy clay.png; the last is the 3D share card banner)
         for name in named:
             self.assertTrue(os.path.exists(os.path.join(FRONT, name)), name)
         tags = re.findall(r"<img [^>]*>", self.page)

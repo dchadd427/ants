@@ -256,8 +256,17 @@ class MadeUpFiles(unittest.TestCase):
         self.assertEqual(page.errors, [])
         self.assertEqual(page.stack, [])
         self.assertEqual([(l.get("rel"), l.get("href")) for l in page.links],
-                         [("canonical", "@@SITE_ORIGIN@@/changelog"), ("icon", "/favicon.png?v=0f8ec6d3"), ("preload", "/front/LibreFranklin-Medium.ttf"), ("stylesheet", "/front/classic.css"),
-                          ("stylesheet", "/update_notice.css"), ("stylesheet", "/site_theme.css"), ("stylesheet", "/front/topnav.css")])
+                         [("canonical", "@@SITE_ORIGIN@@/changelog"),
+                          ("icon", "/favicon-96.png?v=89fbbb1d"),
+                          ("icon", "/favicon-48.png?v=44b55c94"),
+                          ("icon", "/favicon.png?v=4ccaafcc"),
+                          ("shortcut icon", "/favicon.ico?v=b5583477"),
+                          ("apple-touch-icon", "/apple-touch-icon.png?v=4a497fc3"),
+                          ("preload", "/front/LibreFranklin-Medium.ttf"),
+                          ("stylesheet", "/front/classic.css"),
+                          ("stylesheet", "/update_notice.css"),
+                          ("stylesheet", "/site_theme.css"),
+                          ("stylesheet", "/front/topnav.css")])
         self.assertEqual([i.get("src") for i in page.imgs], [])
         self.assertEqual(page.scripts, ["script"] * 5)
         head = part(self.text, "head")

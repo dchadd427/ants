@@ -42,7 +42,7 @@ PAGES = [("/play", "play.html"), ("/changelog", "changelog.html"), ("/legal", "l
 # every path that the file hands to the game server, the chat hub or the admin page, and one under each prefix: none of them may be a page
 OTHER_PATHS = ["/ws", "/ws/s1", "/healthz", "/busy", "/stats", "/stats/local", "/replays", "/replays/x.antsrep", "/live", "/live/R-20260101-000000Z", "/lobbies", "/history", "/history/deaths", "/history/x", "/maps", "/maps/all", "/maps/files/A.LVL",
                "/maps/previews/a.webp", "/maps/previews_3d/TREASURE.LVL", "/submissions", "/submissions/abc", "/test-maps", "/admin", "/admin/", "/admin/api/me", "/admin/api/", "/hub/ws", "/hub/login", "/hub/callback", "/hub/me", "/hub/logout", "/hub/forget",
-               "/mapmaker_atlas_3d/atlas.json", "/favicon.ico", "/favicon.png", "/front/classic.css", "/web/front/lobby_net.js", "/src/themes.js", "/assets/ui_3d/app_icon_3d.png",
+               "/mapmaker_atlas_3d/atlas.json", "/favicon.ico", "/favicon.png", "/favicon-48.png", "/favicon-96.png", "/apple-touch-icon.png", "/front/classic.css", "/web/front/lobby_net.js", "/src/themes.js", "/assets/ui_3d/app_icon_3d.png",
                "/index.wasm", "/index.data", "/index.js", "/lvl_core.wasm"]
 
 
@@ -100,6 +100,8 @@ class TheText(unittest.TestCase):
         locations = {(m, p) for m, p, _ in location_headers()}
         for door in (("=", "/live"), ("^~", "/live/"), ("=", "/replays"), ("^~", "/replays/"), ("=", "/history"), ("^~", "/history/"), ("=", "/lobbies"), ("=", "/maps"), ("=", "/submissions"), ("=", "/admin"), ("^~", "/admin/api/")):
             self.assertIn(door, locations, door)
+        for ui_asset in ("/assets/ui_3d/app_icon_3d.png", "/assets/ui_3d/ants_logo.png"):
+            self.assertEqual(chosen(ui_asset), ("^~", "/assets/ui_3d/"), ui_asset)
 
     def test_the_old_addresses_of_the_page_of_the_matches_that_run_now_are_a_location_that_redirects_to_the_front_page_and_are_not_in_the_map(self):
         # (the server block's `if` runs before any location and keeps the query: an address in the map could not drop it. The old page took no query, and the front page acts on some, so none is passed on.)
