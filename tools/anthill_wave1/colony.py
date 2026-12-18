@@ -7,7 +7,7 @@ from scipy.interpolate import CubicSpline
 from scipy.ndimage import gaussian_filter1d
 from scipy.spatial.transform import Rotation
 
-N = 180
+N = 360
 a = np.arange(N) * 2 * np.pi / N
 s, c = np.sin(a), np.cos(a)
 X, Y, Z = np.eye(3)
@@ -39,6 +39,12 @@ def routes(q, groups):
         points = []
         normals = []
         for x, n in zip(p, d, strict=True):
+            if "Forest floor" in names and x[2] < 0.106:
+                lip = [0.243, 0.247, 0.255, 0.213][q]
+                h = 0.003 + 0.029 * np.exp(-(((x[2] - lip) / 0.087) ** 2))
+                points.append([x[0], h + 0.001, x[2]])
+                normals.append(Y)
+                continue
             hits = surface.ray_cast(x + n * reach, x - n * reach)
             assert hits, (names, x)
             points.append(hits[0].position)
@@ -98,15 +104,21 @@ def routes(q, groups):
         for phase in phases:
             result.append((np.roll(sampled, round(N * phase), axis=0), scale))
 
-    z = 0.238 + 0.135 * c
-    track(
-        ["Forest floor", "Main Entry Tunnel"],
-        [0.028 * np.tanh(3 * s), 0.024 + 0 * c, z],
-        Y,
-        0.78,
-        [0.015, 0.22, 0.48, 0.79],
-        0.024,
-    )
+    # Independent lanes converge behind the dark gallery, beyond the visible floor.
+    for i, phase in enumerate([0.032, 0.246, 0.538, 0.786]):
+        z = 0.18 + (0.192 + 0.009 * np.sin(i * 2 + q)) * c
+        depth = np.clip((0.24 - z) / 0.286, 0, 1)
+        x = 0.032 * depth**2 * np.sin(4.8 * depth)
+        x += (0.025 - 0.012 * depth**2) * np.tanh(5 * s)
+        x += np.clip((z - 0.27) * 10, 0, 1) * (0.019 * np.sin(4 * a + i) + 0.025 * s)
+        track(
+            ["Forest floor", "Main Entry Tunnel"],
+            [x, 0.024 + 0 * c, z],
+            Y,
+            0.78,
+            [phase],
+            0.024,
+        )
     if q == 0:
         track(
             ["Fired clay"], [0.081 * s, 0.408 + 0 * s, 0.081 * c], Y, 0.59, [0.14, 0.63]
@@ -223,12 +235,12 @@ def animate(doc, add, view, acc, scene, walks, yscale):
     clock = add(
         "accessors",
         dict(
-            bufferView=view(np.linspace(0, 6, N + 1, dtype="<f4").tobytes()),
+            bufferView=view(np.linspace(0, 12, N + 1, dtype="<f4").tobytes()),
             componentType=5126,
             count=N + 1,
             type="SCALAR",
             min=[0],
-            max=[6],
+            max=[12],
         ),
     )
 
@@ -247,17 +259,31 @@ def animate(doc, add, view, acc, scene, walks, yscale):
         )
 
     for index, node in enumerate(doc["nodes"]):
-        if node["name"] == "Team_Accent" and "translation" in node:
-            wave = 0.12 * np.sin(3 * a) + 0.034 * np.sin(7 * a)
-            channel(
-                index, "rotation", Rotation.from_rotvec(wave[:, None] * Y).as_quat()
-            )
+        if node["name"] != "Team_Accent":
+            continue
+        phase = 8 * a + 0.43 * np.sin(3 * a)
+        weights = np.c_[np.sin(phase), np.cos(phase), np.sin(17 * a), np.cos(17 * a)]
+        node["weights"] = weights[0].tolist()
+        values = np.vstack([weights, weights[0]]).astype("<f4")
+        output = add(
+            "accessors",
+            dict(
+                bufferView=view(values.tobytes()),
+                componentType=5126,
+                count=values.size,
+                type="SCALAR",
+            ),
+        )
+        clip["channels"].append(
+            dict(sampler=len(clip["samplers"]), target=dict(node=index, path="weights"))
+        )
+        clip["samplers"].append(dict(input=clock, output=output))
 
     # Share one native body and both articulated tripod meshes across all workers.
     meshes = []
     colors = [
-        [0.24, 0.042, 0.012],
-        [0.039, 0.012, 0.007],
+        [0.0086, 0.1946, 0.0395],
+        [0.00602, 0.13622, 0.02765],
         [0.068, 0.019, 0.007],
         [0.004, 0.002, 0.001],
     ]
@@ -268,15 +294,15 @@ def animate(doc, add, view, acc, scene, walks, yscale):
                 name=name,
                 pbrMetallicRoughness=dict(
                     baseColorFactor=rgb + [1],
-                    metallicFactor=0.06,
+                    metallicFactor=0.10,
                     roughnessFactor=rough,
                 ),
             ),
         )
         for name, rgb, rough in zip(
-            ["Russet chitin", "Gaster", "Tarsi", "Eyes"],
+            ["chitin_team", "chitin_gaster", "Tarsi", "Eyes"],
             colors,
-            [0.29, 0.21, 0.34, 0.14],
+            [0.22, 0.20, 0.34, 0.14],
             strict=True,
         )
     ]
@@ -312,7 +338,32 @@ def animate(doc, add, view, acc, scene, walks, yscale):
             "nodes", dict(name=name, mesh=meshes[0], children=legs, scale=[size] * 3)
         )
         doc["scenes"][0]["nodes"].append(root)
-        step = 18 * a + i * 1.73
+        # Warp a closed arc-length clock, including two short exploratory stops.
+        rng = np.random.default_rng(307 + i)
+        speed = 1 + 0.19 * np.sin(3 * a + i) + 0.09 * np.sin(5 * a + 2 * i)
+        pause = np.zeros(N)
+        for center in rng.uniform(0, 2 * np.pi, 2):
+            pause = np.maximum(
+                pause, np.exp(-(((1 - np.cos(a - center)) / 0.006) ** 2))
+            )
+        speed *= 1 - 0.999 * pause
+        u = np.r_[0, np.cumsum(speed[:-1])] / speed.sum()
+        f = u * N
+        k = f.astype(int)
+
+        def sample(v):
+            return v[k] + (f - k)[:, None] * (v[(k + 1) % N] - v[k])
+
+        p = sample(p)
+        normal = unit(sample(normal))
+        from scipy.spatial.transform import Slerp
+
+        rot = Slerp(np.arange(N + 1), Rotation.concatenate([rot, rot[0]]))(f)
+        rot = rot * Rotation.from_rotvec((pause * 0.15 * np.sin(33 * a))[:, None] * Y)
+        if i < 4:
+            visibility = np.clip((p[:, 2] - 0.021) / 0.044, 0, 1)
+            channel(root, "scale", np.repeat((size * visibility)[:, None], 3, 1))
+        step = (32 + i % 4) * 2 * np.pi * u + i * 1.73
         channel(
             root,
             "translation",
@@ -340,3 +391,34 @@ def animate(doc, add, view, acc, scene, walks, yscale):
                     0.0025 * np.sin(phase),
                 ],
             )
+
+
+def cloth(q, pos, norm, faces, acc, yscale):
+    """Two quadrature pairs carry primary billow and faster tip ripples."""
+    x, y, z = pos.T
+    y = y / yscale
+    if q == 1:
+        t = (0.121 - y + 0.21 * (x - 0.34)) / 0.06
+    elif q == 3:
+        t = (np.hypot(x, y - 0.318) - 0.013) / 0.045
+    else:
+        t = (x - 0.308) / 0.125 if q == 0 else (-x - 0.292) / 0.125
+    t = np.clip(t, 0, 1)
+    amp = [0.018, 0.010, 0.016, 0.009][q] * t**1.35
+    targets = []
+    for freq, strength in [(5.4, 1), (10.7, 0.25)]:
+        for offset in (0, np.pi / 2):
+            phase = offset - freq * t + 8 * (y - 0.3)
+            delta = (
+                amp[:, None]
+                * strength
+                * np.c_[0.09 * np.sin(phase), 0.23 * np.cos(phase), np.sin(phase)]
+            )
+
+            # Derive normal offsets from the deformed surface, preserving hard seams.
+            def normals(v):
+                return tr.Trimesh(v, faces, process=False).vertex_normals
+
+            dn = (normals(pos + delta) - normals(pos - delta)) / 2
+            targets.append(dict(POSITION=acc(delta, "VEC3"), NORMAL=acc(dn, "VEC3")))
+    return targets

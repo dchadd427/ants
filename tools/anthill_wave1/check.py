@@ -30,9 +30,11 @@ def check_motion(data, doc, ref):
     for ch in clip["channels"]:
         sampler = clip["samplers"][ch["sampler"]]
         clock = read(sampler["input"]).ravel()
-        assert clock[0] == 0 and clock[-1] == 6 and np.all(np.diff(clock) > 0)
+        assert clock[0] == 0 and clock[-1] == 12 and np.all(np.diff(clock) > 0)
         values = read(sampler["output"])
         target = ch["target"]
+        if target["path"] == "weights":
+            values = values.reshape(len(clock), 4)
         # Opposite quaternion signs encode the same orientation.
         if target["path"] == "rotation":
             assert np.isclose(abs(values[0] @ values[-1]), 1)
@@ -44,7 +46,12 @@ def check_motion(data, doc, ref):
         node = doc["nodes"][index]
         pos = tracks[index, "translation"]
         rot = Rotation.from_quat(tracks[index, "rotation"]).as_matrix()
-        matrix = rot * np.asarray(node.get("scale", [1] * 3))
+        matrix = (
+            rot
+            * tracks.get((index, "scale"), np.asarray([node.get("scale", [1] * 3)]))[
+                :, None, :
+            ]
+        )
         if parent is not None:
             offset, base = parent
             pos = offset + np.einsum("ijk,ik->ij", base, pos)
@@ -71,6 +78,28 @@ def check_motion(data, doc, ref):
         assert len(doc["nodes"][i]["children"]) == 2
         assert np.ptp(tracks[i, "translation"], axis=0).max() > 0.04
         check_node(i)
+    materials = {m["name"]: m["pbrMetallicRoughness"] for m in doc["materials"]}
+    assert "Team_Accent" in materials
+    for key, rough in [("chitin_team", 0.22), ("chitin_gaster", 0.20)]:
+        assert (
+            materials[key]["metallicFactor"] == 0.1
+            and materials[key]["roughnessFactor"] == rough
+        )
+    for i in workers[:4]:
+        z = tracks[i, "translation"][:-1, 2]
+        scale = tracks[i, "scale"][:-1, 0]
+        assert z.min() < 0 and (scale[z < 0.021] == 0).all()
+        # All inward-to-outward reversals take place while the entire worker is hidden.
+        turns = (z < np.roll(z, 1)) & (z <= np.roll(z, -1))
+        assert turns.sum() == 1 and (scale[turns] == 0).all()
+    flag = next(i for i, n in enumerate(doc["nodes"]) if n["name"] == "Team_Accent")
+    weights = tracks[flag, "weights"]
+    prim = doc["meshes"][doc["nodes"][flag]["mesh"]]["primitives"][0]
+    deltas = np.stack([read(t["POSITION"]) for t in prim["targets"]])
+    assert len(deltas) == 4 and np.linalg.matrix_rank(weights) == 4
+    shift = np.einsum("ij,jkl->ikl", weights, deltas)
+    assert np.ptp(shift[:, :, 2], axis=0).max() > 0.01
+    assert np.any(np.all(shift == 0, axis=(0, 2)))
     print(
         len(doc["animations"]),
         clip["name"],
@@ -103,7 +132,7 @@ for skin in ["flowerpot", "coffeemug", "acorn", "gingerbread"]:
         and {"baseColorTexture", "metallicRoughnessTexture"}
         <= set(m["pbrMetallicRoughness"])
         for m in d["materials"]
-        if m["name"] not in ("Russet chitin", "Tarsi", "Gaster", "Eyes")
+        if m["name"] not in ("chitin_team", "Tarsi", "chitin_gaster", "Eyes")
     )
     assert {
         "Steal_Lock_Cover",

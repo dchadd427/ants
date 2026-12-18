@@ -249,10 +249,6 @@ def export():
                 )
                 fade = 0.109
             shade = 0.00015 + 0.99 * np.clip(1 - depth / fade, 0, 1) ** 2.2
-        pivot = None
-        if q == 2 and name == "Team_Accent":
-            pivot = A([-0.292, 0.344 * 0.467476874 / height, 0.133])
-            pos = pos - pivot
         attrs = dict(
             POSITION=acc(pos, "VEC3"),
             NORMAL=acc(norm, "VEC3"),
@@ -265,8 +261,13 @@ def export():
         )
         mesh = add("meshes", dict(name=name, primitives=[prim]))
         node = dict(name=name, mesh=mesh)
-        if pivot is not None:
-            node["translation"] = pivot.tolist()
+        if name == "Team_Accent":
+            from colony import cloth
+
+            prim["targets"] = cloth(
+                q, pos, norm, idx.reshape(-1, 3), acc, 0.467476874 / height
+            )
+            D["meshes"][mesh]["weights"] = [0.0] * 4
         D["scenes"][0]["nodes"].append(add("nodes", node))
     animate(D, add, view, acc, scene, walks, 0.467476874 / height)
     D["buffers"] = [dict(byteLength=len(binary))]
@@ -784,9 +785,15 @@ def mug():
     )
     put(
         "silk",
-        rot(tr.creation.box([0.048, 0.06, 0.006]), 0.21, Z).apply_translation(
-            [0.34, 0.091, 0.193]
-        ),
+        rot(
+            tr.creation.box([0.048, 0.06, 0.006])
+            .subdivide()
+            .subdivide()
+            .subdivide()
+            .subdivide(),
+            0.21,
+            Z,
+        ).apply_translation([0.34, 0.091, 0.193]),
         "Team_Accent",
     )
 

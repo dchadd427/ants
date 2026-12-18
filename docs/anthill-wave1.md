@@ -11,30 +11,32 @@ python tools/anthill_wave1/build.py plate.jpg hyper_greenhill.glb exports/hyper 
 python tools/anthill_wave1/check.py hyper_greenhill.glb exports/hyper
 node tools/anthill_wave1/validate.cjs exports/hyper
 python tools/anthill_wave1/render.py 48 1800 0123 exports/hyper panels
-python tools/anthill_wave1/sheet.py hyper_anthill_wave1_v2_proof.png panels
+python tools/anthill_wave1/sheet.py hyper_anthill_wave1_v3_proof.png panels
 ~~~
 
 Each digit selects a quadrant in reading order. The generator samples surface patches, blends offset crops and adds relief, pores and local occlusion. It embeds PNG color, tangent normal and packed occlusion, roughness and metalness maps. The geometric assemblies have separate closed solids with overlapping details. Weld UV and shading splits for topology checks.
 
-The Greenhill shaft opens upward. The new ground arches face its downhill approach on +Z. All 168 ground perimeter points match, with radius 0.501538494, height 0.467476875 and minimum Y zero. Hide Steal_Lock_Cover to show the open state in the proof. Tint Team_Accent only. The gingerbread lamps use emissive strength with additional studio lighting in the proof.
+The Greenhill shaft opens upward. The new ground arches face its downhill approach on +Z. All 168 ground perimeter points match, with radius 0.501538494, height 0.467476875 and minimum Y zero. Hide Steal_Lock_Cover to show the open state in the proof. Tint Team_Accent, chitin_team and chitin_gaster together, retaining the darker abdomen. The gingerbread lamps use emissive strength with additional studio lighting in the proof.
 
 ## Living colony revision
 
-Greenhill supplies the worker body, eyes, antennae and alternating leg tripods. The reference has ten workers and three clips including an eight-second idle. Each Wave 1 GLB shares the worker geometry among eight instances with russet chitin. Play Idle_Colony on repeat for a six-second cycle. Four workers pass through the main arch. The others follow the upper port and nearby features. The acorn leaf pivots outward from its pole.
+Greenhill supplies the worker body, eyes, antennae and alternating leg tripods. The reference has ten workers and three clips including an eight-second idle. Wave 1 v3 instances eight workers on a 12-second Idle_Colony loop. Four workers follow staggered paths through the arch with separate approach lanes. They shrink to zero in the dark inner gallery before reversing. The others patrol the exterior. Seeded timing changes vary their stride and pause for small exploratory turns. Antennae move with the worker body.
+
+The old acorn pivot has been removed. All four accents have four position and normal morph targets. Two pairs of out-of-phase waves propagate down the fabric, fading to zero at the support. The mug tag uses sixteen subdivisions per edge. The flag and leaf have 28 stations. The bow uses its knot as the attachment. Playback needs animated morph weights and node scale. The studio proof applies example team colors in Blender. Runtime tint and animation support need separate integration testing.
 
 Both entrances have hollow tapered linings with uneven shelves, gravel, branching roots and vertex shading. The threshold rises above the forest floor so the passage can descend without breaking the ground plane. The proof uses local fill lights inside the openings. These lights are studio aids and are absent from the exported models.
 
-Initial gravel extended below ground. Limiting stone size by local height fixed the bounds. Motion probes exposed intersections with moss, cupule scales, sugar and the bank at the candy doorway. The revised paths use ray hits, periodic splines and extra body support samples over uneven surfaces. Five body probes per worker cleared the scenery at the sampled keys. This check does not guarantee continuous foot contact between keys.
+Initial gravel extended below ground. Limiting stone size by local height fixed the bounds. Motion probes exposed intersections with moss, cupule scales, sugar and the bank at the candy doorway. The revised paths use ray hits, periodic splines and extra body support samples over uneven surfaces. The earlier six-second cycle passed five body probes per worker. The v3 check covers transformed bounds at every key. This check does not guarantee continuous foot contact between keys.
 
 ## Verification for issue 307
 
-The first pass exposed degenerate pennant caps, an overhanging twig and coincident icing endpoints. Centered cap triangulation, shorter rear supports and offset icing starts resolved them. The second lighting pass improved vent shadows and porcelain crazing. Checked the decoded GLBs for positive closed volume, nondegenerate triangles, dimensions, material maps and named meshes. Khronos reported zero errors and warnings on every file. The proof uses 48 samples per panel at 1800 by 1440. Windows line endings affected the initial repository checks. All 200 mutant specs passed against LF-normalized sources.
+The first pass exposed degenerate pennant caps, an overhanging twig and coincident icing endpoints. Centered cap triangulation, shorter rear supports and offset icing starts resolved them. The second lighting pass improved vent shadows and porcelain crazing. Checked the decoded GLBs for positive closed volume, nondegenerate triangles, dimensions, material maps and named meshes. Khronos reported zero errors and warnings on every file. The combined review sheet uses 24 samples per hill panel and includes two cloth poses. Windows line endings affected the initial repository checks. All 200 mutant specs passed against LF-normalized sources.
 
-The checker verifies loop endpoints, two animated leg groups per worker and transformed worker bounds for 181 keys. Counts include all eight instances.
+The checker verifies loop endpoints, two animated leg groups per worker and transformed worker bounds for 361 keys, hidden gallery turns, the tint materials and cloth motion. Counts include all eight instances.
 
 | Skin | Triangles |
 | --- | ---: |
 | Flowerpot | 172942 |
-| Coffee mug | 184218 |
+| Coffee mug | 187278 |
 | Acorn | 263516 |
 | Gingerbread | 228006 |
