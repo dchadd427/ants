@@ -8,6 +8,7 @@ import trimesh as tm
 from PIL import Image
 from scipy.ndimage import gaussian_filter
 
+food_only = "--food-only" in sys.argv
 source, photo, dest = map(Path, sys.argv[1:4])
 names = ["hyper_corndog_s" + str(j) for j in range(1, 6)] + ["hyper_arm1", "hyper_arm2"]
 
@@ -30,9 +31,11 @@ def surfaces():
     mats = {
         g.visual.material.name: g.visual.material for g in original(names[1]).dump()
     }
-    skin = original(names[-1]).dump()[0].visual.material
-    mats["Vinyl"] = skin
+    if not food_only:
+        mats["Vinyl"] = original(names[-1]).dump()[0].visual.material
     for key in ["Vinyl", "Birch", "Butter crumb", "Cured meat", "Smoked casing"]:
+        if key == "Vinyl" and food_only:
+            continue
         m = mats[key]
         m.occlusionTexture = None
         m.metallicFactor = 0.0
@@ -48,19 +51,28 @@ def surfaces():
         if key == "Cured meat":
             m.roughnessFactor = 0.68
     im = Image.open(photo).convert("RGB")
-    assert im.size == (1248, 832)
-    tile = np.asarray(im.crop((1017, 542, 1182, 707)), float)
-    # Remove the softbox gradient before reflecting the edges for repeat sampling.
-    tile *= tile.mean((0, 1)) / gaussian_filter(tile, (23, 23, 0))
-    tile = np.pad(tile, ((0, 165), (0, 165), (0, 0)), mode="symmetric")
-    h = tile.mean(2)
-    h = (h - gaussian_filter(h, 9)) / 32
-    dy, dx = np.gradient(gaussian_filter(h, 0.67))
-    normal = np.stack([-dx * 0.92, dy * 0.92, np.ones_like(dx)], 2)
+    # Sample only the uncondimented diagonal strip of the supplied photograph.
+    from scipy.ndimage import map_coordinates
+
+    assert im.size == (1071, 778)
+    y, x = np.mgrid[-49:49, -49:49]
+    tile = np.stack(
+        [
+            map_coordinates(c, [529 + 0.8 * y - 0.6 * x, 621 + 0.6 * y + 0.8 * x])
+            for c in np.asarray(im, float).transpose(2, 0, 1)
+        ],
+        2,
+    )
+    tile -= gaussian_filter(tile, (15, 15, 0))
+    tile = np.pad(tile, ((0, 98), (0, 98), (0, 0)), mode="symmetric")
+    h = tile.mean(2) / 22
+    tile = np.array([224, 154, 56]) + tile * 0.69
+    dy, dx = np.gradient(gaussian_filter(h, 0.55))
+    normal = np.stack([-dx * 0.27, dy * 0.27, np.ones_like(dx)], 2)
     normal /= np.linalg.norm(normal, axis=2, keepdims=True)
-    orm = np.stack([np.full_like(h, 255), 118 - h * 28, np.zeros_like(h)], 2)
+    orm = np.stack([np.full_like(h, 255), 136 - h * 22, np.zeros_like(h)], 2)
     P = tm.visual.material.PBRMaterial
-    for k, factor in [("Fritter", [1.0, 0.955, 0.83]), ("Toast", [0.84, 0.75, 0.68])]:
+    for k, factor in [("Fritter", [1, 1, 1]), ("Toast", [0.84, 0.75, 0.68])]:
         mats[k] = P(
             name=k,
             baseColorTexture=rgb(tile * factor),
@@ -70,7 +82,7 @@ def surfaces():
             roughnessFactor=1.0,
         )
     for k, c, r in [
-        ("Mustard", [249, 174, 3], 0.25),
+        ("Mustard", [251, 154, 1], 0.21),
         ("Bearing", [226, 157, 111], 0.4),
         ("Recess", [134, 73, 47], 0.54),
         ("Snap", [244, 185, 137], 0.32),
@@ -83,6 +95,11 @@ def surfaces():
             roughnessFactor=r,
             metallicFactor=0.0,
         )
+    m = mats["Butter crumb"]
+    tile = np.asarray(m.baseColorTexture.convert("RGB"), float)
+    m.baseColorTexture = rgb(
+        [238, 183, 70] + (tile.mean(2, keepdims=True) - tile.mean()) * 0.66
+    )
     return mats
 
 
@@ -121,7 +138,7 @@ def rename(tree):
 
 def pack():
     mats = surfaces()
-    for name in names:
+    for name in names[:5] if food_only else names:
         d = np.load(name + "_mesh.npz")
         low, high = original(name).bounds
         keys = [k[2:] for k in d if k.startswith("v_")]
@@ -153,4 +170,4 @@ def pack():
 
 
 if __name__ == "__main__":
-    prep() if len(sys.argv) > 4 else pack()
+    prep() if "prep" in sys.argv else pack()

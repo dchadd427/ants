@@ -1,5 +1,6 @@
 """Run with Blender bpy. Local food axes are length, up and lateral."""
 
+import sys
 from collections import defaultdict
 
 import bpy
@@ -193,10 +194,10 @@ def food(s):
     rng = np.random.default_rng(312)
 
     def axis(x):
-        return 0.104 + 0.137 * np.minimum(x, 0) if s < 5 else 0 * x + 0.011
+        return 0.104 + 0.032 * np.minimum(x, 0) if s < 5 else 0 * x + 0.011
 
     def noise(x, a):
-        return (
+        return 0.31 * (
             0.0016 * sin(30 * x + 3 * a)
             + 0.0011 * sin(61 * x - 5 * a)
             + 0.0008 * cos(95 * x + 8 * a)
@@ -205,19 +206,19 @@ def food(s):
         )
 
     def radius(x, a):
-        base = 0.104 + 0.003 * sin(13 * x) + 0.0015 * cos(3 * a + 7 * x)
+        base = 0.093 + 0.0008 * sin(13 * x) + 0.0007 * cos(3 * a + 7 * x)
         return base * sqrt(
             np.maximum(
                 0.0001,
                 1
                 - (np.clip((0.108 - x) / 0.108, 0, 1)) ** 2
-                - (np.clip((x - 0.50) / 0.121, 0, 1)) ** 2,
+                - (np.clip((x - 0.709) / 0.101, 0, 1)) ** 2,
             )
         ) + noise(x, a)
 
     def bite(a):
         return (
-            [0, 0.621, 0.494, 0.303, 0.135][s]
+            [0, 0.81, 0.645, 0.392, 0.185][s]
             - [0, 0, 0.086, 0.038, 0.029][s] * cos(a)
             + 0.012 * sin(3 * a + 0.4)
             + 0.005 * cos(8 * a)
@@ -226,54 +227,26 @@ def food(s):
         )
 
     def radial(k, x, r, a, rev=False):
-        grid(k, xyz(x, axis(x) + r * cos(a), r * sin(a)), a * 0.43, x * 4.1, rev)
+        grid(k, xyz(x, axis(x) + r * cos(a), r * sin(a)), a * 0.7958, x * 8.5, rev)
 
     a = lin(96).T * 2 * pi
-    end = [0, 0.365, 0.365, 0.393, 0.391, 0.67][s]
-    x = np.array(
-        [
-            -0.48,
-            -0.4798,
-            -0.479,
-            -0.477,
-            -0.46,
-            -0.35,
-            -0.21,
-            -0.10,
-            0,
-            0.1,
-            0.25,
-            end - 0.045,
-            end - 0.019,
-            end - 0.003,
-            end,
-        ]
-    )[:, None]
-    r = np.array(
-        [
-            0.0001,
-            0.009,
-            0.0106,
-            0.011,
-            0.011,
-            0.011,
-            0.011,
-            0.011,
-            0.011,
-            0.011,
-            0.011,
-            0.011,
-            0.009,
-            0.007,
-            0.0001,
-        ]
-    )[:, None]
-    h = lin(32).T * 2 * pi
-    if s == 5:
-        x = x + np.clip((x - 0.60) * 20, 0, 1) * (
-            0.002 * sin(h * 5) + 0.001 * cos(h * 9)
-        )
-    grid("Birch", xyz(x, axis(x) + r * cos(h), r * sin(h)), h * 0.08, x * 1.6)
+    # Elliptical end rounding along the paddle, with a chamfered flat section.
+    end = 0.54
+    h = lin(64).T * 2 * pi
+
+    def flat(v):
+        return np.sign(v) * np.abs(v) ** 0.29
+
+    alpha = np.linspace(0, pi / 2 - 0.0001, 16)
+    x = np.r_[
+        -0.30 - 0.022 * sin(alpha[::-1]),
+        np.linspace(-0.29, 0.50, 60),
+        end + 0.022 * sin(alpha),
+    ][:, None]
+    width = np.r_[cos(alpha[::-1]), np.ones(60), cos(alpha)][:, None]
+    thick = 0.0068 * np.minimum(1, width * 3)
+    z = 0.023 * flat(sin(h)) * width
+    grid("Birch", xyz(x, axis(x) + thick * flat(cos(h)), z), h * 0.06, x * 1.4)
     # Tapered tail of the dipped batter.
     t = lin(32)
     x = (
@@ -282,9 +255,9 @@ def food(s):
         + 0.003 * cos(7 * a)
     )
     r = (
-        0.010 + 0.011 * t**0.38 + 0.044 * t**3
+        0.009 + 0.013 * abs(sin(a)) + 0.010 * t**0.38 + 0.044 * t**3
         if s < 5
-        else 0.010 + 0.009 * sin(pi * t) ** 0.4
+        else 0.007 + 0.016 * abs(sin(a)) + 0.010 * sin(pi * t) ** 0.4
     )
     radial(
         "Toast",
@@ -295,30 +268,24 @@ def food(s):
     )
     if s == 5:
         for i in range(37):
-            x = rng.uniform(-0.06, 0.63)
-            z = rng.choice([-1, 1]) * rng.uniform(0.018, 0.066)
+            x = rng.uniform(-0.06, 0.54)
+            z = rng.choice([-1, 1]) * rng.uniform(0.027, 0.051)
             r = rng.uniform(0.001, 0.004)
             fleck(
                 "Fritter" if i % 3 else "Crumb", [x, r, z], np.array([1.4, 1, 1.1]) * r
             )
         for i in range(16):
-            x = rng.uniform(-0.01, 0.61)
+            x = rng.uniform(-0.01, 0.53)
             h = rng.uniform(-1.3, 1.3)
             fleck(
                 "Toast",
-                [x, 0.011 + 0.011 * cos(h), 0.011 * sin(h)],
+                [x, 0.017, 0.021 * sin(h)],
                 rng.uniform(0.001, 0.003),
             )
-        t = lin(28)[:, 0]
-        tube(
-            "Mustard",
-            xyz(0.036 + 0.06 * t, 0.022 + 0.0004 * sin(11 * t), 0.003 * sin(6 * t)),
-            0.004 * sin(pi * t) ** 0.7 + 0.00005,
-        )
     else:
         t = lin(144)
         if s == 1:
-            x = 0.3105 * (1 - cos(0.001 + 3.139 * t))
+            x = 0.405 * (1 - cos(0.001 + 3.139 * t))
             r = (
                 radius(x, a) - noise(x, a) * (1 - np.minimum(1.0, (1 - t) * 10))
             ) * np.minimum(1, 100 * np.minimum(t, 1 - t) + 0.001)
@@ -326,7 +293,7 @@ def food(s):
             x = 0.0001 + (bite(a) - 0.0001) * t**1.18
             r = radius(x, a)
         radial(
-            "Fritter", x, r + rng.normal(0, 0.00068, r.shape) * sin(pi * t) ** 0.22, a
+            "Fritter", x, r + rng.normal(0, 0.00016, r.shape) * sin(pi * t) ** 0.22, a
         )
         if s > 1:
             b = lin(23)
@@ -338,13 +305,13 @@ def food(s):
                 + 0.004 * sin(a * 9 + b * 11) * sin(pi * b)
             )
             if s == 2:
-                x -= np.maximum(bite(a) - 0.505, 0) * b**1.6
+                x -= np.maximum(bite(a) - 0.676, 0) * b**1.6
             x += rng.normal(0, 0.0024, x.shape) * sin(pi * b) ** 0.4
             grid(
                 "Butter crumb",
                 xyz(x, axis(x) + r * cos(a), r * sin(a)),
-                a * 0.52,
-                b * 0.36,
+                a * 0.31831,
+                b * 0.20,
             )
             for i in range(250):
                 ii = rng.integers(1, 22)
@@ -358,13 +325,13 @@ def food(s):
                 )
             t = lin(52)
             if s == 2:
-                x = 0.276 + 0.284 * t
-                r = 0.056 * sqrt(1 - np.clip((x - 0.502) / 0.058, 0, 0.999999) ** 2)
+                x = 0.405 + 0.326 * t
+                r = 0.056 * sqrt(1 - np.clip((x - 0.673) / 0.058, 0, 0.999999) ** 2)
             else:
                 x = (
                     0.046
                     + (
-                        [0, 0, 0, 0.329, 0.158][s]
+                        [0, 0, 0, 0.422, 0.212][s]
                         - 0.046
                         - 0.014 * cos(a)
                         + 0.002 * sin(5 * a)
@@ -397,14 +364,14 @@ def food(s):
                 )
         if s <= 3:
             t = np.linspace(0, 1, 450)
-            x = 0.067 + t * ([0, 0.504, 0.39, 0.235][s])
-            h = 0.415 * sin(44 * x + 2.94) + 0.04 * sin(17 * x)
+            x = 0.068 + t * 0.677
+            h = 0.482 * sin(56 * x + 2.94) + 0.04 * sin(17 * x)
             if s > 1:
                 cut = np.where(x > np.array([bite(q) for q in h]) - 0.004)[0]
                 if len(cut):
                     x, h = x[: cut[0]], h[: cut[0]]
             r = radius(x, h) - noise(x, h) + 0.004 + 0.001 * sin(30 * x + 3 * h)
-            rad = 0.0117 * (1 + 0.05 * sin(76 * x))
+            rad = 0.0116 * (1 + 0.05 * sin(76 * x))
             p = xyz(x, axis(x) + r * cos(h), r * sin(h))
             length = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
             edge = np.minimum(length, length[-1] - length)
@@ -413,7 +380,8 @@ def food(s):
     save("hyper_corndog_s" + str(s), True)
 
 
-for j in [1, 2]:
-    arm(j)
+if "--food-only" not in sys.argv:
+    for j in [1, 2]:
+        arm(j)
 for j in range(1, 6):
     food(j)
