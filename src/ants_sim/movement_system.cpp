@@ -255,7 +255,30 @@ int SimulationEngineImpl::loco_step(AntUnit& a, uint32_t now) {
     p.cursor = next_cursor;
     const uint16_t cur = static_cast<uint16_t>(next_cursor - 1);
     // The enter clip's heal frame (event 5) lasts (10 - hp) * 200 ms instead of its native 40 ms (FUN_0101e20d)
-    p.next_ms += (p.evt5_ms != 0 && p.clip.event(cur) == 5) ? p.evt5_ms : p.clip.duration(cur);
+    uint16_t step_ms = (p.evt5_ms != 0 && p.clip.event(cur) == 5) ? p.evt5_ms : p.clip.duration(cur);
+    if (grid_.has_elevation() && a.loco_action == AntUnit::kActionWalk && !a.dive_flag && step_ms != 0u) {
+        const TileCoord cur_tile = pixel_tile(a);
+        const movement::TileDelta td = movement::dir_delta(p.dir);
+        TileCoord from_tile = cur_tile;
+        TileCoord to_tile{cur_tile.x + static_cast<int32_t>(td.dcol), cur_tile.y + static_cast<int32_t>(td.drow)};
+        if (a.current_waypoint_idx < a.waypoints.size()) {
+            const TileCoord wp = a.waypoints[a.current_waypoint_idx];
+            if (cur_tile != wp) {
+                from_tile = cur_tile;
+                to_tile = wp;
+            } else {
+                to_tile = wp;
+                from_tile = TileCoord{wp.x - static_cast<int32_t>(td.dcol), wp.y - static_cast<int32_t>(td.drow)};
+            }
+        }
+        if (grid_.in_bounds(from_tile) && grid_.in_bounds(to_tile)) {
+            const int32_t delta = static_cast<int32_t>(grid_.elevation_at(to_tile))
+                                - static_cast<int32_t>(grid_.elevation_at(from_tile));
+            const bool diag = (from_tile.x != to_tile.x && from_tile.y != to_tile.y);
+            step_ms = movement::slope_step_duration_ms(step_ms, delta, diag);
+        }
+    }
+    p.next_ms += step_ms;
     if (loco_trace_enabled_) trace_loco(LocoTraceEvent::Kind::Step, a, e.dx, e.dy);
     const int16_t snd = p.clip.sound(cur);               // FUN_0102bac8
     if (snd >= 0) {
@@ -1158,7 +1181,14 @@ terrain: {
             // fild / fmul qword [0x10049e0] (1.4) / __ftol: an IEEE double multiply, truncated
             s = static_cast<uint32_t>(static_cast<double>(s) * 1.4);
         }
-        return s >> 1;
+        uint32_t cost = s >> 1;
+        if (grid_.has_elevation()) {
+            const int32_t delta = static_cast<int32_t>(grid_.elevation_at(to))
+                                - static_cast<int32_t>(grid_.elevation_at(from));
+            const bool diag = (from.x != to.x && from.y != to.y);
+            cost = movement::slope_step_cost(cost, delta, diag, kBlockedCost);
+        }
+        return cost;
     }
 }
 

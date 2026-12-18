@@ -122,6 +122,9 @@ struct TileCell {
     // file, Block-4 entries and row 0, minus removable objects, which are tracked dynamically.
     bool     static_solid{false};
 
+    // Deterministic terrain elevation in millitiles (100 = 0.10 tile height, Issue #305). 0 = level ground.
+    int16_t  elevation{0};
+
     constexpr bool is_obstacle() const noexcept {
         return terrain_type == TERRAIN_OBSTACLE || is_obstacle_overlay;
     }
@@ -252,6 +255,7 @@ public:
             cell.static_solid = false;
         }
         exact_solid_bits_ = false;
+        has_elevation_ = false;
         graphic_kept_.clear();
         anthills_.clear();
         plants_.clear();
@@ -523,6 +527,41 @@ public:
         get_cell_mut(static_cast<uint32_t>(x), static_cast<uint32_t>(y)).flags = flags;
     }
 
+    bool has_elevation() const noexcept { return has_elevation_; }
+
+    int16_t elevation_at(int32_t x, int32_t y) const noexcept {
+        if (!in_bounds(x, y)) return 0;
+        return get_cell(static_cast<uint32_t>(x), static_cast<uint32_t>(y)).elevation;
+    }
+
+    int16_t elevation_at(TileCoord pos) const noexcept {
+        return elevation_at(pos.x, pos.y);
+    }
+
+    void set_elevation(int32_t x, int32_t y, int16_t elev_millitiles) noexcept {
+        if (!in_bounds(x, y)) return;
+        auto& cell = get_cell_mut(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+        const int16_t prev = cell.elevation;
+        cell.elevation = elev_millitiles;
+        if (elev_millitiles != 0) {
+            has_elevation_ = true;
+        } else if (prev != 0 && has_elevation_) {
+            bool any = false;
+            for (const auto& c : cells_) {
+                if (c.elevation != 0) { any = true; break; }
+            }
+            has_elevation_ = any;
+        }
+    }
+
+    void clear_elevation() noexcept {
+        for (auto& c : cells_) c.elevation = 0;
+        has_elevation_ = false;
+    }
+
+    /// Populates a deterministic integer backyard terrain heightfield (hills, sand berms, mud/water basins).
+    void generate_procedural_elevation() noexcept;
+
     bool has_powerup_at(TileCoord pos) const noexcept {
         if (!in_bounds(pos)) return false;
         return get_cell(pos).has_powerup();
@@ -550,6 +589,7 @@ private:
     std::vector<FoodObject> food_objects_;
     uint16_t default_ant_tile_{TILE_EMPTY};   // level+0x70 (block 3), 0x7FFE = none
     uint16_t rules_{0};                       // LevelData::rules (version 9; 0 for version 8), as played (rules_word_played)
+    bool     has_elevation_{false};           // true when any cell carries non-zero elevation (Issue #305)
 
     // The word that is played for a level's rules word: 0, 1 and 2 as they are; every other word (3 and up, which no reader accepts either) as 1, the extended rules that every word above 0 has always played as.
     static constexpr uint16_t rules_word_played(uint16_t word) noexcept { return word <= 2u ? word : uint16_t{1}; }

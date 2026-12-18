@@ -757,6 +757,13 @@ public:
     void set_tile_flags(int32_t x, int32_t y, uint16_t flags);
     void set_anthill(uint8_t team_id, TileCoord pos);
 
+    /// Terrain elevation API (millitiles; 100 = 0.10 tile rise = full slope grade, Issue #305).
+    void set_tile_elevation(int32_t x, int32_t y, int16_t elev_millitiles);
+    int16_t tile_elevation(TileCoord pos) const noexcept;
+    bool has_elevation() const noexcept;
+    void generate_procedural_elevation();
+    void clear_elevation();
+
     /// Hill waiting ring (ANTHILLQ): Order(home). The ant walks to the entrance or waits on the ring tiles.
     void join_base_queue(uint32_t ant_id);
     void leave_base_queue(uint32_t ant_id);

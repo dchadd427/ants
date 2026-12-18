@@ -260,6 +260,11 @@ StateHash SimulationEngine::state_hash() const {
         if (e.grid_.rules() != 0) h.u16(e.grid_.rules());
         h.size(e.grid_.cells().size());
         for (const TileCell& c : e.grid_.cells()) hash_cell(h, c);
+        // Elevation is mixed in only when a map carries non-zero elevation, keeping flat / 1998 parity hashes identical.
+        if (e.grid_.has_elevation()) {
+            h.boolean(true);
+            for (const TileCell& c : e.grid_.cells()) h.u16(static_cast<uint16_t>(c.elevation));
+        }
         h.size(e.grid_.anthills().size());
         for (const auto& a : e.grid_.anthills()) {
             h.u16(a.tile_id);

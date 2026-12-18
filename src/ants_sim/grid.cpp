@@ -17,6 +17,7 @@ bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_
     // fresh engine, which the lock-step state hash relies on)
     cells_.assign(static_cast<size_t>(width_ * height_), TileCell{});
     exact_solid_bits_ = false;
+    has_elevation_ = false;
 
     // Which templates the original has loaded (FUN_0100674e mode 0: the keep flag of an id is dictionary entry != ".", an entry past the dictionary is not kept; FUN_010068be: the 62 forced ids)
     graphic_kept_.assign(movement::kTileIdCount, 0);
@@ -653,6 +654,74 @@ void Grid::place_powerup(int32_t x, int32_t y, uint8_t powerup_type) noexcept {
     cell.powerup_type = powerup_type;
     cell.interactive_id = 0x8000u | static_cast<uint16_t>(powerup_type);
     cell.static_solid = true;                               // SetTile copies the power-up tile's flag 0x01 (ids 62 .. 66) to the layer-1 solid bit
+}
+
+namespace {
+
+// Pure deterministic 64-entry fixed-point sine table (values in [-1000, +1000]) for cross-platform elevation math.
+constexpr int16_t kSin64[64] = {
+       0,   98,  195,  290,  383,  471,  556,  634,
+     707,  773,  831,  882,  924,  957,  981,  995,
+    1000,  995,  981,  957,  924,  882,  831,  773,
+     707,  634,  556,  471,  383,  290,  195,   98,
+       0,  -98, -195, -290, -383, -471, -556, -634,
+    -707, -773, -831, -882, -924, -957, -981, -995,
+   -1000, -995, -981, -957, -924, -882, -831, -773,
+    -707, -634, -556, -471, -383, -290, -195,  -98
+};
+
+constexpr int32_t fixed_sin(int32_t phase) noexcept {
+    return static_cast<int32_t>(kSin64[static_cast<uint32_t>(phase) & 63u]);
+}
+
+constexpr int32_t fixed_cos(int32_t phase) noexcept {
+    return static_cast<int32_t>(kSin64[(static_cast<uint32_t>(phase) + 16u) & 63u]);
+}
+
+} // namespace
+
+void Grid::generate_procedural_elevation() noexcept {
+    if (width_ == 0 || height_ == 0 || cells_.empty()) {
+        has_elevation_ = false;
+        return;
+    }
+    bool any = false;
+    for (uint32_t y = 0; y < height_; ++y) {
+        for (uint32_t x = 0; x < width_; ++x) {
+            const int32_t ix = static_cast<int32_t>(x);
+            const int32_t iy = static_cast<int32_t>(y);
+            // Smooth multi-octave rolling backyard hills (pure integer arithmetic, zero float drift).
+            const int32_t w1 = (fixed_sin(ix * 4 + iy * 3 + 8) * fixed_cos(ix * 3 - iy * 4 + 14)) / 1000;
+            const int32_t w2 = (fixed_sin(ix * 9 - iy * 7 + 23) * fixed_cos(ix * 6 + iy * 8 - 6)) / 1000;
+            int32_t elev = (w1 * 95 + w2 * 45) / 1000;
+
+            const uint8_t tc = terrain_class_at(TileCoord{ix, iy});
+            if (tc == movement::kTerrainWater) {
+                elev = -120 + (elev / 4);
+            } else if (tc == movement::kTerrainMud) {
+                elev = -45 + (elev / 3);
+            } else if (tc == movement::kTerrainSand) {
+                elev += 35;
+            }
+
+            // Keep anthill mound footprints gently leveled near their entrance elevation.
+            for (const auto& ah : anthills_) {
+                const int32_t bx = static_cast<int32_t>(ah.x);
+                const int32_t by = static_cast<int32_t>(ah.y);
+                if (ix >= bx - 1 && ix <= bx + 4 && iy >= by - 1 && iy <= by + 4) {
+                    elev = (elev * 2) / 5;
+                    break;
+                }
+            }
+
+            if (elev > 300) elev = 300;
+            if (elev < -300) elev = -300;
+            const auto v = static_cast<int16_t>(elev);
+            get_cell_mut(x, y).elevation = v;
+            if (v != 0) any = true;
+        }
+    }
+    has_elevation_ = any;
 }
 
 } // namespace ants::sim
