@@ -138,7 +138,7 @@ jobs:
         with:
           arch: x64
 
-      # Link the C runtime statically (/MT) so players need no Visual C++ Redistributable; fall back to /MD with a visible warning and summary note if static linking with prebuilt SDL2 fails.
+      # Link the C runtime statically (/MT) so players need no Visual C++ Redistributable; fall back to /MD with a visible warning and summary note if static linking with prebuilt SDL3 fails.
       - name: Configure and build ants (Release, static C runtime)
         id: build
         run: |
@@ -152,7 +152,7 @@ jobs:
             {
               echo "### Windows installer built with dynamic C runtime"
               echo
-              echo "The static C runtime (/MT) did not build or link with the prebuilt SDL2 libraries, so ants.exe was built with the DLL runtime (/MD)."
+              echo "The static C runtime (/MT) did not build or link with the prebuilt SDL3 libraries, so ants.exe was built with the DLL runtime (/MD)."
             } >> "$GITHUB_STEP_SUMMARY"
             rm -rf build
             cmake -S . -B build $flags
@@ -169,8 +169,8 @@ jobs:
           echo "the build says: $RUNTIME; the imports say: $actual"
           [ "$actual" = "$RUNTIME" ] || { echo "::error::the build says the runtime is $RUNTIME, and the program's imports say $actual"; exit 1; }
           mkdir -p build/src/ants_app/Release
-          cp build/src/ants_app/ants.exe build/src/ants_app/SDL2.dll build/src/ants_app/SDL2_ttf.dll build/src/ants_app/Release/
-          for f in ants.exe SDL2.dll SDL2_ttf.dll; do
+          cp build/src/ants_app/ants.exe build/src/ants_app/SDL3.dll build/src/ants_app/SDL3_ttf.dll build/src/ants_app/Release/
+          for f in ants.exe SDL3.dll SDL3_ttf.dll; do
             [ -s "build/src/ants_app/Release/$f" ] || { echo "::error::missing build/src/ants_app/Release/$f"; exit 1; }
           done
           ls -l build/src/ants_app/Release/
@@ -241,25 +241,27 @@ jobs:
       - name: Install Ninja
         run: brew install ninja
 
-      - name: Build SDL2 2.32.10 and SDL2_ttf 2.24.0 from source (arm64 and x86_64)
+      - name: Build SDL3 3.2.30 and SDL3_ttf 3.2.2 from source (arm64 and x86_64)
         run: |
           mkdir -p "$RUNNER_TEMP/sdl-src" && cd "$RUNNER_TEMP/sdl-src"
-          curl -fsSL -o SDL2.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz
-          curl -fsSL -o SDL2_ttf.tar.gz https://github.com/libsdl-org/SDL_ttf/releases/download/release-2.24.0/SDL2_ttf-2.24.0.tar.gz
+          curl -fsSL -o SDL3.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.2.30/SDL3-3.2.30.tar.gz
+          curl -fsSL -o SDL3_ttf.tar.gz https://github.com/libsdl-org/SDL_ttf/releases/download/release-3.2.2/SDL3_ttf-3.2.2.tar.gz
           printf '%s  %s\n' \
-            '5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165' 'SDL2.tar.gz' \
-            '0b2bf1e7b6568adbdbc9bb924643f79d9dedafe061fa1ed687d1d9ac4e453bfd' 'SDL2_ttf.tar.gz' | shasum -a 256 -c -
-          tar xzf SDL2.tar.gz && tar xzf SDL2_ttf.tar.gz
-          cmake -S SDL2-2.32.10 -B sdl2-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl2" -DCMAKE_OSX_ARCHITECTURES="$ANTS_MACOS_ARCHITECTURES" -DSDL_TEST=OFF
-          cmake --build sdl2-build
-          cmake --install sdl2-build
-          cmake -S SDL2_ttf-2.24.0 -B ttf-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl2" -DCMAKE_PREFIX_PATH="$HOME/sdl2" -DCMAKE_OSX_ARCHITECTURES="$ANTS_MACOS_ARCHITECTURES" -DSDL2TTF_VENDORED=ON -DSDL2TTF_HARFBUZZ=ON -DSDL2TTF_SAMPLES=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+            '4c3b09330d866dc52eb65b66259a6684ad387252ca8c57901b3a2b534eb42e3d' 'SDL3.tar.gz' \
+            '63547d58d0185c833213885b635a2c0548201cc8f301e6587c0be1a67e1e045d' 'SDL3_ttf.tar.gz' | shasum -a 256 -c -
+          tar xzf SDL3.tar.gz && tar xzf SDL3_ttf.tar.gz
+          git clone --depth 1 --branch VER-2-13-2-SDL https://github.com/libsdl-org/freetype.git SDL3_ttf-3.2.2/external/freetype
+          git clone --depth 1 --branch 8.5.0-SDL https://github.com/libsdl-org/harfbuzz.git SDL3_ttf-3.2.2/external/harfbuzz
+          cmake -S SDL3-3.2.30 -B sdl3-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" -DCMAKE_OSX_ARCHITECTURES="$ANTS_MACOS_ARCHITECTURES" -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build sdl3-build
+          cmake --install sdl3-build
+          cmake -S SDL3_ttf-3.2.2 -B ttf-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" -DCMAKE_PREFIX_PATH="$HOME/sdl3" -DCMAKE_OSX_ARCHITECTURES="$ANTS_MACOS_ARCHITECTURES" -DSDLTTF_VENDORED=ON -DSDLTTF_HARFBUZZ=ON -DSDLTTF_PLUTOSVG=OFF -DSDLTTF_SAMPLES=OFF
           cmake --build ttf-build
           cmake --install ttf-build
 
       - name: Configure and build ants (Release, arm64 and x86_64)
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_RELEASE_BUILD=ON -DCMAKE_OSX_ARCHITECTURES="$ANTS_MACOS_ARCHITECTURES" -DCMAKE_PREFIX_PATH="$HOME/sdl2" -DBUILD_TESTS=OFF -DANTS_BUILD_TOOLS=OFF
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_RELEASE_BUILD=ON -DCMAKE_OSX_ARCHITECTURES="$ANTS_MACOS_ARCHITECTURES" -DCMAKE_PREFIX_PATH="$HOME/sdl3" -DBUILD_TESTS=OFF -DANTS_BUILD_TOOLS=OFF
           cmake --build build --target ants
           [ -x build/src/ants_app/ants ] || { echo "::error::missing build/src/ants_app/ants"; exit 1; }
           lipo -archs build/src/ants_app/ants
@@ -329,15 +331,31 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Install SDL2, SDL2_ttf and Ninja
+      - name: Install SDL3 build deps and Ninja
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libsdl2-dev libsdl2-ttf-dev ninja-build
+          sudo apt-get install -y --no-install-recommends ninja-build pkg-config libfreetype-dev libharfbuzz-dev libgl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev libwayland-dev libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
+
+      - name: Build SDL3 3.2.30 and SDL3_ttf 3.2.2 from source
+        run: |
+          mkdir -p "$RUNNER_TEMP/sdl-src" && cd "$RUNNER_TEMP/sdl-src"
+          curl -fsSL -o SDL3.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.2.30/SDL3-3.2.30.tar.gz
+          curl -fsSL -o SDL3_ttf.tar.gz https://github.com/libsdl-org/SDL_ttf/releases/download/release-3.2.2/SDL3_ttf-3.2.2.tar.gz
+          printf '%s  %s\n' \
+            '4c3b09330d866dc52eb65b66259a6684ad387252ca8c57901b3a2b534eb42e3d' 'SDL3.tar.gz' \
+            '63547d58d0185c833213885b635a2c0548201cc8f301e6587c0be1a67e1e045d' 'SDL3_ttf.tar.gz' | sha256sum -c -
+          tar xzf SDL3.tar.gz && tar xzf SDL3_ttf.tar.gz
+          cmake -S SDL3-3.2.30 -B sdl3-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build sdl3-build
+          cmake --install sdl3-build
+          cmake -S SDL3_ttf-3.2.2 -B ttf-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" -DCMAKE_PREFIX_PATH="$HOME/sdl3" -DSDLTTF_VENDORED=OFF -DSDLTTF_HARFBUZZ=ON -DSDLTTF_PLUTOSVG=OFF -DSDLTTF_SAMPLES=OFF
+          cmake --build ttf-build
+          cmake --install ttf-build
 
       - name: Configure and build ants (Release)
         run: |
           gcc --version | head -1
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_RELEASE_BUILD=ON -DBUILD_TESTS=OFF -DANTS_BUILD_TOOLS=OFF "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_RELEASE_BUILD=ON -DCMAKE_PREFIX_PATH="$HOME/sdl3" -DBUILD_TESTS=OFF -DANTS_BUILD_TOOLS=OFF "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc"
           cmake --build build --target ants
           [ -x build/src/ants_app/ants ] || { echo "::error::missing build/src/ants_app/ants"; exit 1; }
           ldd build/src/ants_app/ants

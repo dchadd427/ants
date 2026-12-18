@@ -158,7 +158,7 @@ class TheQuickWorkflow(unittest.TestCase):
         for word in ("secrets.", "vars.", "webhook", "deploy", "self-hosted"):
             self.assertNotIn(word, QUICK.code().lower())
         self.assertIn("persist-credentials: false", block)
-        for package in ("cmake", "libsdl2-dev", "libsdl2-ttf-dev", "python3-yaml"):
+        for package in ("cmake", "ninja-build", "libfreetype-dev", "libharfbuzz-dev", "python3-yaml"):
             self.assertRegex(block, r"apt-get install [^\n]* %s\b" % package)
         self.assertNotIn("./run_tests.sh", block, "Quick tier must not duplicate the full C++ + Python ./run_tests.sh run that ci.yml runs in parallel")
         self.assertNotIn("CMAKE_GENERATOR", block)
@@ -386,7 +386,7 @@ class TheReleaseInstallersWorkflow(unittest.TestCase):
         win_text = "\n".join(step.get("run", "") for step in jobs["windows"]["steps"])
         self.assertIn("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded", win_text)
         self.assertIn("dumpbin", win_text)
-        for dll in ("ants.exe", "SDL2.dll", "SDL2_ttf.dll"):
+        for dll in ("ants.exe", "SDL3.dll", "SDL3_ttf.dll"):
             self.assertIn(dll, win_text)
         self.assertIn("build/src/ants_app/Release", win_text)
 

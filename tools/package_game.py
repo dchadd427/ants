@@ -285,7 +285,10 @@ def check_data_names(names, root: Path | None = None) -> None:
 LICENSE_FILE_NAME = re.compile(r"^(LICEN[CS]E|UNLICENSE|COPYING|COPYRIGHT|NOTICE|LGPL|GPL|AGPL|MIT|BSD|APACHE)([-_.].*)?$", re.I)
 # The libraries that a library carries inside it (statically linked): the SDL2_ttf of the Visual C++ build and of the macOS build (SDL's own vendored FreeType and HarfBuzz) need their texts too. On
 # Linux the distribution's SDL2_ttf links them as libraries of their own, which are found by name.
-CARRIED_LIBRARIES = {"windows": {"SDL2_ttf": ("freetype", "harfbuzz")}, "macos": {"SDL2_ttf": ("freetype", "harfbuzz")}}
+CARRIED_LIBRARIES = {
+    "windows": {"SDL2_ttf": ("freetype", "harfbuzz"), "SDL3_ttf": ("freetype", "harfbuzz")},
+    "macos": {"SDL2_ttf": ("freetype", "harfbuzz"), "SDL3_ttf": ("freetype", "harfbuzz")},
+}
 
 
 def library_family(file_name: str) -> str:
