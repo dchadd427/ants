@@ -42,6 +42,10 @@ def check_motion(data, doc, ref):
             assert np.array_equal(values[0], values[-1])
         tracks[target["node"], target["path"]] = values
 
+    # Compare a conservative radial envelope of the complete rim patrol
+    # (including the tripod meshes) with the innermost point of each tuft.
+    patrol = []
+
     def check_node(index, parent=None):
         node = doc["nodes"][index]
         pos = tracks[index, "translation"]
@@ -59,6 +63,8 @@ def check_motion(data, doc, ref):
         for prim in doc["meshes"][node["mesh"]]["primitives"]:
             points = read(prim["attributes"]["POSITION"])
             world = pos[:, None, :] + points @ matrix.transpose(0, 2, 1)
+            if world[:, :, 1].min() > 0.41:
+                patrol.append(np.linalg.norm(world[:, :, [0, 2]], axis=2).max())
             assert (world >= ref.bounds[0]).all() and (world <= ref.bounds[1]).all(), (
                 node["name"],
                 world.min((0, 1)),
@@ -78,6 +84,14 @@ def check_motion(data, doc, ref):
         assert len(doc["nodes"][i]["children"]) == 2
         assert np.ptp(tracks[i, "translation"], axis=0).max() > 0.04
         check_node(i)
+    if skin == "flowerpot":
+        moss = s.geometry["moss"]
+        triangles = moss.triangles
+        top = triangles[triangles[:, :, 1].max(1) > 0.41]
+        direction = np.array([-np.sin(0.35), np.cos(0.35)])
+        clearance = (top[:, :, [0, 2]] @ direction).min() - max(patrol)
+        print("Rim radial clearance", clearance)
+        assert len(patrol) == 12 and clearance > 0.002
     materials = {m["name"]: m["pbrMetallicRoughness"] for m in doc["materials"]}
     assert "Team_Accent" in materials
     for key, rough in [("chitin_team", 0.22), ("chitin_gaster", 0.20)]:
@@ -113,7 +127,7 @@ def check_motion(data, doc, ref):
 ref = tr.load(sys.argv[1])
 rim = edge(ref)
 ok = True
-for skin in ["flowerpot", "coffeemug", "acorn", "gingerbread"]:
+for skin in sys.argv[3:] or ["flowerpot", "coffeemug", "acorn", "gingerbread"]:
     path = Path(sys.argv[2]) / ("hyper_hill_" + skin + ".glb")
     s = tr.load(path, process=False)
     v = s.to_geometry().vertices

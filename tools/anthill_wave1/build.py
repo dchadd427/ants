@@ -108,7 +108,12 @@ def maps(k):
         1.7,
     )[:, :, None]
     color *= np.broadcast_to(1 - cracks, (s, s))[:, :, None]
-    dy, dx = np.gradient(blur(h, 0.61, mode="wrap"))
+    relief = blur(h, 0.61, mode="wrap")
+    dy, dx = np.gradient(relief)
+    if q == 0 and k == "body":
+        dy, dx = [
+            (np.roll(relief, -1, i) - np.roll(relief, 1, i)) * 0.5 for i in (0, 1)
+        ]
     normal = np.stack([-dx, dy, np.ones_like(h)], 2)
     normal /= np.linalg.norm(normal, axis=2, keepdims=True)
     orm = np.stack(
@@ -213,17 +218,20 @@ def export():
         )
         # Split only at projection and hard shading boundaries.
         m = tr.graph.smooth_shade(m, angle=0.83)
-        axis = np.argmax(abs(m.face_normals), 1)
-        key, idx = np.unique(
-            (m.faces * 3 + axis[:, None]).flatten(), return_inverse=True
-        )
-        pos = m.vertices[key // 3]
-        norm = m.vertex_normals[key // 3]
-        u = np.eye(3)[A([2, 0, 0])[key % 3]]
-        v = np.eye(3)[A([1, 2, 1])[key % 3]]
-        uv = np.stack([(pos * u).sum(1), -(pos * v).sum(1)], 1) / dict(
-            body=0.225, earth=0.096, wood=0.105
-        ).get(k, 0.11)
+        if name == "Fired clay":
+            pos, norm, uv, u, v, idx = clay_wrap(m)
+        else:
+            axis = np.argmax(abs(m.face_normals), 1)
+            key, idx = np.unique(
+                (m.faces * 3 + axis[:, None]).flatten(), return_inverse=True
+            )
+            pos = m.vertices[key // 3]
+            norm = m.vertex_normals[key // 3]
+            u = np.eye(3)[A([2, 0, 0])[key % 3]]
+            v = np.eye(3)[A([1, 2, 1])[key % 3]]
+            uv = np.stack([(pos * u).sum(1), -(pos * v).sum(1)], 1) / dict(
+                body=0.225, earth=0.096, wood=0.105
+            ).get(k, 0.11)
         tangent = unit(u - norm * (norm * u).sum(1)[:, None])
         hand = np.where((np.cross(norm, tangent) * v).sum(1) > 0, -1, 1)
         shade = np.ones(len(pos))
@@ -239,10 +247,13 @@ def export():
                 inside = np.linalg.norm(delta + depth[:, None] * axis0, axis=1) < 0.049
                 shade[inside] *= np.clip(1 - depth[inside] * 23, 0.015, 1)
                 shade *= 0.52 + 0.48 * np.clip((y - 0.03) * 10, 0, 1)
+        if name == "Fired clay":
+            groove = fracture(np.arctan2(x, z), y * height / 0.467476874)
+            shade *= 1 - 0.94 * groove * (np.hypot(x, z) > 0.154)
         if name.startswith(("Main Entry", "Steal Opening")):
             if name.startswith("Main"):
                 depth = lip - pos[:, 2]
-                fade = 0.195
+                fade = 0.134 if q == 0 else 0.195
             else:
                 depth = -(
                     (pos / [1, 0.467476874 / height, 1] - opening[0]) @ opening[1]
@@ -392,6 +403,16 @@ def ground(x, z):
         + 0.005 * sin(97 * z + 130 * x)
         + 0.003 * sin(273 * x - 192 * z)
     )
+    # Continue the low floor behind the blind bend, beyond the last ring.
+    if q == 0 and -0.145 < z < 0.035 and abs(x) < 0.125:
+        mix = np.clip(
+            min((0.125 - abs(x)) / 0.031, (z + 0.145) / 0.042, (0.035 - z) / 0.032),
+            0,
+            1,
+        )
+        y = y * (1 - mix) + 0.002 * mix
+        if mix == 1:
+            return 0.002
     if abs(x) < 0.095 and z > -0.09:
         mix = np.clip(min((0.095 - abs(x)) / 0.03, (z + 0.09) / 0.05), 0, 1)
         y0 = 0.003 + 0.026 * exp(-(((z - lip) / 0.087) ** 2))
@@ -543,9 +564,20 @@ def shaft(upper):
         h = 0.029 * exp(-(((z - lip) / 0.087) ** 2)) + 0.003
         if outer:
             h -= 0.0015
+        if q == 0:
+            z += 0.018 * (1 - t) ** 6
+            # Bury the thin reveal under the approach, including both corners.
+            h -= (0.006 + (0.017 if outer else 0.0)) * exp(-((t / 0.08) ** 2))
         x = 0.032 * t**2 * sin(4.8 * t)
         w = 0.087 if outer else 0.077 - 0.05 * t**1.65 + 0.0023 * wave
         ceiling = 0.174 if outer else 0.164 - 0.117 * t**1.8 + 0.003 * wave
+        if q == 0:
+            if outer:
+                w += 0.013 * (1 - t**4) - 0.008 * exp(-((t / 0.042) ** 2))
+                ceiling += 0.019 * (1 - t**4) - 0.012 * exp(-((t / 0.042) ** 2))
+                z -= 0.009 * exp(-((t / 0.04) ** 2))
+            w += 0.009 * (1 - t) ** 5
+            ceiling += 0.013 * (1 - t) ** 5
         return A(
             [
                 x + w * cos(a),
@@ -628,6 +660,104 @@ def shaft(upper):
         )
 
 
+def fracture(a, y):
+    # Branches share their endpoints with the primary stress line.
+    groove = 0
+    for ys, angles, width in [
+        (
+            [
+                0.231,
+                0.247,
+                0.264,
+                0.279,
+                0.284,
+                0.303,
+                0.312,
+                0.331,
+                0.342,
+                0.361,
+                0.367,
+                0.386,
+                0.405,
+                0.417,
+                0.433,
+            ],
+            [
+                -0.627,
+                -0.656,
+                -0.651,
+                -0.704,
+                -0.694,
+                -0.742,
+                -0.739,
+                -0.794,
+                -0.78,
+                -0.832,
+                -0.827,
+                -0.875,
+                -0.889,
+                -0.913,
+                -0.91,
+            ],
+            0.0058,
+        ),
+        (
+            [0.277, 0.293, 0.298, 0.309, 0.315, 0.331],
+            [-0.956, -0.912, -0.916, -0.856, -0.851, -0.794],
+            0.0039,
+        ),
+        (
+            [0.241, 0.25, 0.263, 0.267, 0.284],
+            [-0.53, -0.55, -0.607, -0.609, -0.694],
+            0.0034,
+        ),
+    ]:
+        line = (
+            np.interp(y, ys, angles)
+            + 0.005 * np.sin(612 * y)
+            + 0.003 * np.sin(1103 * y)
+        )
+        taper = np.clip((y - ys[0]) / 0.034, 0, 1) ** 0.6
+        groove = np.maximum(
+            groove, (y <= ys[-1]) * taper * np.exp(-(((a - line) / width) ** 2))
+        )
+    return groove
+
+
+def clay_wrap(m):
+    # Split only the back meridian, offsetting both sides by whole repeats.
+    x, _y, z = m.vertices.T
+    a = np.arctan2(x, z)
+    face_a = a[m.faces]
+    wrap = (np.ptp(face_a, axis=1) > pi)[:, None] & (face_a < 0)
+    planar = (abs(m.face_normals[:, 1]) > 0.9999)[:, None] & (
+        np.ptp(m.triangles[:, :, 1], axis=1)[:, None] < 1e-6
+    )
+    key, idx = np.unique(
+        (3 * m.faces + np.where(planar, 2, wrap)).ravel(), return_inverse=True
+    )
+    ids = key // 3
+    cap = key % 3 == 2
+    pos = m.vertices[ids]
+    norm = m.vertex_normals[ids]
+    angle = a[ids]
+    radial = np.hypot(pos[:, 0], pos[:, 2])
+    # The rolled shoulder and inset rim continue along the vertical texture.
+    shoulder = np.clip((pos[:, 1] - 0.13) / 0.017, 0, 1)
+    v = -pos[:, 1] - 0.017 * shoulder
+    inner = (pos[:, 1] > 0.43) & (radial < 0.162)
+    v += np.where(pos[:, 1] > 0.43, np.minimum(radial - 0.175, 0), 0)
+    v += np.where(inner, 2 * (pos[:, 1] - 0.467476874), 0)
+    uv = np.column_stack([6 * (angle / tau + (key % 3 == 1)), v / 0.225])
+    u = np.column_stack([np.cos(angle), angle * 0, -np.sin(angle)])
+    down = np.broadcast_to([0.0, 1.0, 0.0], pos.shape).copy()
+    down[inner] = -down[inner]
+    uv[cap] = pos[cap][:, [0, 2]] * [1, -1] / 0.225
+    u[cap] = X
+    down[cap] = Z
+    return pos, norm, uv, u, down, idx
+
+
 def pot():
     profile = [
         (0.246, 0.022),
@@ -647,43 +777,39 @@ def pot():
         (0.144, 0.408),
     ]
     bore = hole([0, 0.408, 0], Y, 0.045)
-    clay = lathe(profile, 144, 0.002)
-    tools = [arch(0.088, 0.092, True), bore]
-    # Branching fractures with tapered undercuts.
-    for path in [
-        [
-            (0.018, 0.169),
-            (0.035, 0.212),
-            (0.06, 0.232),
-            (0.055, 0.266),
-            (0.095, 0.313),
-            (0.091, 0.334),
-            (0.113, 0.377),
-            (0.104, 0.435),
-        ],
-        [(0.055, 0.26), (0.023, 0.276), (-0.002, 0.314), (-0.024, 0.323)],
-        [
-            (-0.139, 0.431),
-            (-0.13, 0.389),
-            (-0.109, 0.349),
-            (-0.112, 0.328),
-            (-0.085, 0.287),
-        ],
-    ]:
-        p = A(path)
-        tools.append(
-            prism(np.vstack([p - [0.002, 0], p[::-1] + [0.0013, 0]]), 0.084, 0.31)
+    # Concentrate fine angular samples around the fracture.
+    angles = np.r_[
+        np.linspace(-1.02, -0.49, 187, endpoint=False),
+        np.linspace(-0.49, tau - 1.02, 180, endpoint=False),
+    ]
+    rings = []
+    for r, y in (
+        profile[:8]
+        + [
+            (0.226 - 0.051 * (y - 0.14) / 0.278, y)
+            for y in np.linspace(0.14, 0.418, 133)[1:-1]
+        ]
+        + profile[8:]
+    ):
+        radius = r * (1 + 0.002 * np.sin(11 * (pi / 2 - angles) + 18 * y))
+        if r >= 0.155 and y >= 0.14:
+            radius -= 0.00185 * fracture(angles, y)
+        rings.append(
+            np.stack(
+                [radius * np.sin(angles), angles * 0 + y, radius * np.cos(angles)], 1
+            )
         )
-    tools.append(prism([(-0.04, 0.154), (0.047, 0.139), (0.06, 0.235)], 0.146, 0.3))
-    put("body", cut(clay, *tools), "Fired clay")
+    # Reverse angular order to match lathe winding.
+    clay = solid(A(rings)[:, ::-1])
+    put("body", cut(clay, arch(0.094, 0.094), bore), "Fired clay")
     for a, y in [
         (-0.84, 0.133),
         (0.76, 0.135),
         (-1.29, 0.09),
         (1.28, 0.155),
-        (-0.35, 0.429),
+        (-0.35, 0.411),
     ]:
-        radius = 0.23 if y < 0.16 else 0.128
+        radius = 0.23 if y < 0.16 else 0.135
         moss(
             [sin(a) * radius, y, cos(a) * radius],
             [0.019, 0.023 if y < 0.4 else 0.004, 0.012],

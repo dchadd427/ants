@@ -36,7 +36,15 @@ The checker verifies loop endpoints, two animated leg groups per worker and tran
 
 | Skin | Triangles |
 | --- | ---: |
-| Flowerpot | 172942 |
+| Flowerpot | 273462 |
 | Coffee mug | 187278 |
 | Acorn | 263516 |
 | Gingerbread | 228006 |
+
+## Flowerpot cleanup for #307
+
+The earlier dominant-axis projection changed direction across the curved wall. The clay now uses six full repeats around the circumference with a whole-tile offset at the back. Color, normal and packed maps share the same coordinates. A denser sector follows a tapered, forked groove instead of subtracting deep prisms.
+
+Oblique WebGL views exposed terrain at the far end of the tunnel and small areas of clay inside the lining. The low floor now extends past the blind bend. The wider arch clears the flared earthen lining and its lower edge sits in the approach. The top moss touches the inset floor. Both patrols turn inward near the tuft.
+
+Use skin selector 0 for the builder and append flowerpot to the checker command for this asset alone. The checker compares all transformed body and leg vertices over 361 keys against a separating plane through the nearest upper moss vertex. The measured clearance was at least 0.0215 model units. All eight workers, the 12-second loop, hidden gallery reversals and four cloth targets passed. Reviewed the export in Three.js WebGL and Cycles OptiX. Khronos reported zero errors and warnings. Minimum Y was zero.

@@ -120,8 +120,13 @@ def routes(q, groups):
             0.024,
         )
     if q == 0:
+        radius = 0.081 - 0.009 * np.exp(-((s + 0.343) ** 2 + (c - 0.939) ** 2) / 0.14)
         track(
-            ["Fired clay"], [0.081 * s, 0.408 + 0 * s, 0.081 * c], Y, 0.59, [0.14, 0.63]
+            ["Fired clay"],
+            [radius * s, 0.408 + 0 * s, radius * c],
+            Y,
+            0.59,
+            [0.14, 0.63],
         )
         for side in (-1, 1):
             theta = side * (0.84 + 0.245 * s)
