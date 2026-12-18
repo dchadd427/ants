@@ -125,6 +125,9 @@ def unit(x):
 
 
 def export():
+    from colony import animate, routes
+
+    walks = routes(q, groups)
     D = dict(
         asset=dict(version="2.0", generator="Ants Wave 1"),
         scene=0,
@@ -176,7 +179,9 @@ def export():
                     )
                 )
                 for suffix, data in zip(
-                    ["color", "relief", "occlusion_roughness_metallic"], maps(k)
+                    ["color", "relief", "occlusion_roughness_metallic"],
+                    maps(k),
+                    strict=True,
                 )
             ]
             mat = dict(
@@ -234,6 +239,20 @@ def export():
                 inside = np.linalg.norm(delta + depth[:, None] * axis0, axis=1) < 0.049
                 shade[inside] *= np.clip(1 - depth[inside] * 23, 0.015, 1)
                 shade *= 0.52 + 0.48 * np.clip((y - 0.03) * 10, 0, 1)
+        if name.startswith(("Main Entry", "Steal Opening")):
+            if name.startswith("Main"):
+                depth = lip - pos[:, 2]
+                fade = 0.195
+            else:
+                depth = -(
+                    (pos / [1, 0.467476874 / height, 1] - opening[0]) @ opening[1]
+                )
+                fade = 0.109
+            shade = 0.00015 + 0.99 * np.clip(1 - depth / fade, 0, 1) ** 2.2
+        pivot = None
+        if q == 2 and name == "Team_Accent":
+            pivot = A([-0.292, 0.344 * 0.467476874 / height, 0.133])
+            pos = pos - pivot
         attrs = dict(
             POSITION=acc(pos, "VEC3"),
             NORMAL=acc(norm, "VEC3"),
@@ -245,7 +264,11 @@ def export():
             attributes=attrs, indices=acc(idx.flatten(), "SCALAR"), material=mats[k]
         )
         mesh = add("meshes", dict(name=name, primitives=[prim]))
-        D["scenes"][0]["nodes"].append(add("nodes", dict(name=name, mesh=mesh)))
+        node = dict(name=name, mesh=mesh)
+        if pivot is not None:
+            node["translation"] = pivot.tolist()
+        D["scenes"][0]["nodes"].append(add("nodes", node))
+    animate(D, add, view, acc, scene, walks, 0.467476874 / height)
     D["buffers"] = [dict(byteLength=len(binary))]
     j = json.dumps(D, separators=(",", ":")).encode()
     j += b" " * (-len(j) % 4)
@@ -357,7 +380,7 @@ def arch(w=0.08, h=0.095, chip=False):
         t = i * pi / 32
         r = w * (R.uniform(0.91, 1.1) if chip else 1)
         poly.append((r * cos(t), h + r * sin(t)))
-    return prism(poly, 0.054, 0.52)
+    return prism(poly, -0.062, 0.52)
 
 
 def ground(x, z):
@@ -368,6 +391,10 @@ def ground(x, z):
         + 0.005 * sin(97 * z + 130 * x)
         + 0.003 * sin(273 * x - 192 * z)
     )
+    if abs(x) < 0.095 and z > -0.09:
+        mix = np.clip(min((0.095 - abs(x)) / 0.03, (z + 0.09) / 0.05), 0, 1)
+        y0 = 0.003 + 0.026 * exp(-(((z - lip) / 0.087) ** 2))
+        return mix * y0 + (1 - mix) * max(0.004, y)
     return max(0.004, y) * (
         1 - 0.87 * exp(-((x / 0.085) ** 4)) * min(1, max(0, z * 10))
     )
@@ -401,7 +428,7 @@ def base():
                 [x, y * 0.89, z], [s, s * 0.78, s * 0.89], 1 if s > 0.007 else 0, 0.23
             ),
         )
-    for i in range(18):
+    for _ in range(18):
         a = R.random() * tau
         x = 0.351 * cos(a)
         z = 0.054 + 0.266 * sin(a)
@@ -416,20 +443,21 @@ def base():
 
 
 def moss(c, size, count):
-    for i in range(count):
+    for _i in range(count):
         d = rng.normal(0, 1, 3).clip(-1.65, 1.65)
         s = R.uniform(0.002, 0.006)
         put("moss", ball(c + d * A(size) * 0.48, s, 0, 0.23))
 
 
 def flag(x, y, z, leaf=False):
+    sign = -1 if leaf else 1
     put(
         "wood",
         tube(
             [
-                (x - 0.022, ground(x - 0.022, z) * 0.55, z),
+                (x - sign * 0.022, ground(x - sign * 0.022, z) * 0.55, z),
                 (x, y * 0.71, z + 0.008),
-                (x + 0.012, y, z),
+                (x + sign * 0.012, y, z),
             ],
             0.005,
             9,
@@ -443,7 +471,9 @@ def flag(x, y, z, leaf=False):
         loops.append(
             [
                 (
-                    x + 0.01 + 0.125 * t - (0.012 * t**4 if j == 0 and not leaf else 0),
+                    x
+                    + sign * (0.01 + 0.125 * t)
+                    - (0.012 * t**4 if j == 0 and not leaf else 0),
                     y - 0.048 + h * j - 0.024 * t + 0.005 * sin(t * 6),
                     z + 0.013 * sin(t * 8) + d,
                 )
@@ -458,7 +488,7 @@ def flag(x, y, z, leaf=False):
             tube(
                 [
                     (
-                        x + 0.01 + 0.123 * t,
+                        x + sign * (0.01 + 0.123 * t),
                         y - 0.048 - 0.024 * t + 0.005 * sin(t * 6),
                         z + 0.013 * sin(t * 8) + 0.002,
                     )
@@ -476,8 +506,9 @@ def hole(c, d, r):
     c = A(c)
     d = unit(A(d, float))
     opening = c, d
-    bore = tube([c - 0.12 * d, c + 0.11 * d], r, 48)
-    put("dark", tube([c - 0.056 * d, c - 0.046 * d], r * 1.015, 48), "Steal Opening")
+    bore = tube([c - 0.167 * d, c + 0.11 * d], r, 48)
+    global opening_radius
+    opening_radius = r
     put(
         "wood",
         tube(
@@ -490,20 +521,110 @@ def hole(c, d, r):
     return bore
 
 
-def tunnel():
-    put(
-        "dark",
-        prism(
-            [(-0.081, 0.007), (0.081, 0.007), (0.081, 0.099)]
-            + [
-                (0.081 * cos(t), 0.099 + 0.081 * sin(t))
-                for t in np.linspace(0.1, pi, 32)
-            ],
-            0.053,
-            0.059,
-        ),
-        "Main Entry Tunnel",
+def shaft(upper):
+    # Follow the entry floor, then pinch the passage into an offset gallery.
+    name = "Steal Opening" if upper else "Main Entry Tunnel"
+    c, d = opening
+    u = unit(np.cross(d, [0, 0, 1] if d[1] > 0.8 else [0, 1, 0]))
+    v = np.cross(d, u)
+    r = opening_radius
+
+    def wall(t, a, outer=False):
+        wave = (
+            sin(7 * a + 12 * t) + 0.5 * cos(13 * a - 22 * t) + 0.6 * sin(54 * t + 2 * a)
+        )
+        if upper:
+            bend = 0.36 * t**2 * sin(4 * t)
+            center = c - (0.002 + 0.152 * t) * d + r * (bend * u + 0.41 * t**2 * v)
+            width = 1.035 if outer else 0.977 - 0.66 * t**1.6 + 0.029 * wave
+            return center + r * width * (u * cos(a) + v * sin(a))
+        z = lip - (lip + 0.046) * t
+        h = 0.029 * exp(-(((z - lip) / 0.087) ** 2)) + 0.003
+        if outer:
+            h -= 0.0015
+        x = 0.032 * t**2 * sin(4.8 * t)
+        w = 0.087 if outer else 0.077 - 0.05 * t**1.65 + 0.0023 * wave
+        ceiling = 0.174 if outer else 0.164 - 0.117 * t**1.8 + 0.003 * wave
+        return A(
+            [
+                x + w * cos(a),
+                h
+                + (ceiling - h)
+                * (0.52 + 0.48 * sin(a) if sin(a) > 0 else 0.52 * (1 + sin(a)) ** 1.65),
+                z,
+            ]
+        )
+
+    rings = [
+        [wall(t, a) for a in np.arange(64) * tau / 64] for t in np.linspace(1, 0, 56)
+    ]
+    rings.extend(
+        [
+            [wall(t, a, True) for a in np.arange(64) * tau / 64]
+            for t in np.linspace(0, 1, 20)
+        ]
     )
+    # Offset outer back cap to leave a solid sump behind the blind bend.
+    rings[-1] = A(rings[-1]) - 0.003 * (d if upper else A(Z))
+    put("crumb", solid(rings), name)
+    if not upper:
+        # Pack rough loam around the reveal, leaving the walking lane clear.
+        for i in range(136):
+            angle = R.uniform(-1.02, pi + 1.02)
+            pt = wall(R.uniform(0.002, 0.046), angle, True)
+            pt[2] += R.uniform(0.001, 0.012)
+            size = R.uniform(0.002, 0.010)
+            put(
+                "earth" if i % 4 else "crumb",
+                ball(pt, [size, size, 0.82 * size], 1, 0.22),
+                name + " lip",
+            )
+    size = 0.48 if upper else 1
+    for i in range(12):
+        t = 0.045 + 0.052 * i
+        a = (i * 2.4 if upper else (pi + 0.31 if i % 2 else -0.31)) + 0.12 * sin(i)
+        pts = [
+            wall(t + 0.009 * sin(j * 5), a + j) for j in np.linspace(-0.34, 0.34, 15)
+        ]
+        put(
+            "earth",
+            tube(pts, lambda f: size * (0.001 + 0.004 * sin(pi * f)), 8),
+            name + " shelves",
+        )
+        for j in range(4):
+            pt = wall(t + 0.019 * j, a + 0.18 * cos(j))
+            put(
+                "stone" if j == 1 else "earth",
+                ball(pt, min(0.77 * pt[1], size * R.uniform(0.003, 0.008)), 1, 0.18),
+                name + " gravel",
+            )
+    for i in range(9):
+        a = i * 2.42 if upper else (0.23 + i * 0.32)
+        start = 0.025 + 0.047 * (i % 5)
+        pts = []
+        for f in np.linspace(0, 1, 17):
+            t = start + 0.17 * f
+            pt = wall(t, a + 0.19 * sin(6 * f + i))
+            inward = -unit(pt - (wall(t, a + 0.19 * sin(6 * f + i) + pi)))
+            pts.append(pt + size * (0.002 + 0.007 * sin(pi * f)) * inward)
+        put(
+            "wood",
+            tube(pts, lambda f: size * (0.0024 - 0.0021 * f), 7),
+            name + " roots",
+        )
+        put(
+            "wood",
+            tube(
+                [
+                    pts[7],
+                    pts[8] + size * A([0.003, -0.004, 0]),
+                    pts[10] + size * A([0.005, -0.011, 0.002]),
+                ],
+                lambda f: size * (0.0012 - 0.001 * f),
+                6,
+            ),
+            name + " roots",
+        )
 
 
 def pot():
@@ -522,9 +643,9 @@ def pot():
         (0.155, 0.43),
         (0.151, 0.425),
         (0.148, 0.42),
-        (0.144, 0.419),
+        (0.144, 0.408),
     ]
-    bore = hole([0, 0.419, 0], Y, 0.045)
+    bore = hole([0, 0.408, 0], Y, 0.045)
     clay = lathe(profile, 144, 0.002)
     tools = [arch(0.088, 0.092, True), bore]
     # Branching fractures with tapered undercuts.
@@ -638,7 +759,7 @@ def mug():
         [bank, tr.creation.box([1, 0.6, 1]).apply_translation([0, 0.302, 0])]
     )
     put("earth", cut(bank, arch()), "Packed clay")
-    for i in range(240):
+    for _i in range(240):
         t = R.uniform(0, pi)
         a = R.uniform(0.49, 1.48)
         x = 0.195 * cos(t) * cos(a)
@@ -683,7 +804,7 @@ def oak():
         124,
         0.044,
     )
-    put("earth", cut(bank, arch()), "Root cellar")
+
     pivot = [0, 0.25, 0]
 
     def lean(m):
@@ -691,13 +812,16 @@ def oak():
 
     nut = lean(ball([0, 0.293, 0], [0.18, 0.174, 0.18], 5, 0.002))
     bore = hole([0.009, 0.263, 0.18], [0, 0.22, 1], 0.041)
-    put("body", cut(nut, bore), "Oak kernel")
+    put("body", cut(nut, bore, arch()), "Oak kernel")
+    put("earth", cut(bank, arch(), bore), "Root cellar")
     # Staggered overlapping cupule scales
     cap = lathe(
         [
             (0.184, 0.329),
-            (0.2, 0.34),
-            (0.205, 0.362),
+            (0.205, 0.34),
+            (0.208, 0.352),
+            (0.21, 0.366),
+            (0.207, 0.375),
             (0.195, 0.389),
             (0.165, 0.422),
             (0.123, 0.443),
@@ -759,7 +883,11 @@ def oak():
                     r * cos(u),
                 ]
             )
-        put("wood", tube(p, lambda t: 0.023 - 0.008 * t, 10, 3))
+        put(
+            "wood",
+            tube(p, lambda t: 0.023 - 0.008 * t, 10, 3),
+            "Oak ladder" if i == 2 else "wood",
+        )
         if i % 2:
             put(
                 "wood",
@@ -775,7 +903,7 @@ def oak():
                 ),
             )
         moss(A(p[1]) + [0, 0.013, 0.003], [0.017, 0.012, 0.012], 65)
-    for i in range(160):
+    for _ in range(160):
         a = R.uniform(0.4, tau - 0.4)
         r = R.uniform(0.211, 0.287)
         put(
@@ -787,7 +915,7 @@ def oak():
                 0.2,
             ),
         )
-    flag(-0.27, 0.359, 0.092, True)
+    flag(-0.282, 0.392, 0.133, True)
 
 
 def house():
@@ -796,11 +924,12 @@ def house():
         -0.189,
         0.216,
     )
-    put("body", cut(body, arch()), "Gingerbread")
+
     chimney = tr.creation.box([0.101, 0.177, 0.101]).apply_translation(
         [0.123, 0.372, -0.045]
     )
     bore = hole([0.123, 0.461, -0.045], Y, 0.036)
+    put("body", cut(body, arch(), bore), "Gingerbread")
     put("body", cut(chimney, bore), "Chimney")
     for j in range(4):
         a = j * pi / 2
@@ -855,7 +984,7 @@ def house():
                     0.045,
                 ),
             )
-        for j in range(440):
+        for _ in range(440):
             t = R.random()
             put(
                 "icing",
@@ -863,7 +992,7 @@ def house():
                     [
                         side * (0.01 + 0.245 * t),
                         0.456 - 0.209 * t,
-                        R.uniform(-0.22, 0.25),
+                        R.uniform(-0.22, 0.165),
                     ],
                     R.uniform(0.0009, 0.0033),
                     0,
@@ -944,7 +1073,7 @@ def house():
             "Team_Accent",
         )
     put("silk", ball([0, 0.318, 0.238], 0.014), "Team_Accent")
-    for i in range(1450):
+    for _i in range(1450):
         a = R.random() * tau
         r = R.uniform(0.68, 0.955)
         x = 0.47 * r * cos(a)
@@ -985,7 +1114,9 @@ for q in map(int, sys.argv[4] or "0123"):
         candy=([178, 19, 31], 0.29, 0.12, [(676, 819, 685, 858)]),
         amber=([255, 176, 58], 0.22, 0.09, crops[q]),
     )
+    lip = [0.243, 0.247, 0.255, 0.213][q]
     base()
-    tunnel()
     [pot, mug, oak, house][q]()
+    shaft(False)
+    shaft(True)
     export()

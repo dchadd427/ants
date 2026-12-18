@@ -5,11 +5,80 @@ from pathlib import Path
 
 import numpy as np
 import trimesh as tr
+from scipy.spatial.transform import Rotation
 
 
 def edge(s):
     v = max(s.geometry.values(), key=lambda m: m.extents[0]).vertices
     return np.unique(v[(v[:, 1] == 0) & (np.linalg.norm(v, axis=1) > 0.2)], axis=0)
+
+
+def check_motion(data, doc, ref):
+    # The generator emits tightly packed float animation and position streams.
+    start = 28 + struct.unpack_from("<I", data, 12)[0]
+
+    def read(index):
+        a = doc["accessors"][index]
+        v = doc["bufferViews"][a["bufferView"]]
+        assert a["componentType"] == 5126
+        return np.frombuffer(
+            data, "<f4", v["byteLength"] // 4, start + v["byteOffset"]
+        ).reshape(a["count"], -1)
+
+    clip = next(x for x in doc["animations"] if x["name"] == "Idle_Colony")
+    tracks = {}
+    for ch in clip["channels"]:
+        sampler = clip["samplers"][ch["sampler"]]
+        clock = read(sampler["input"]).ravel()
+        assert clock[0] == 0 and clock[-1] == 6 and np.all(np.diff(clock) > 0)
+        values = read(sampler["output"])
+        target = ch["target"]
+        # Opposite quaternion signs encode the same orientation.
+        if target["path"] == "rotation":
+            assert np.isclose(abs(values[0] @ values[-1]), 1)
+        else:
+            assert np.array_equal(values[0], values[-1])
+        tracks[target["node"], target["path"]] = values
+
+    def check_node(index, parent=None):
+        node = doc["nodes"][index]
+        pos = tracks[index, "translation"]
+        rot = Rotation.from_quat(tracks[index, "rotation"]).as_matrix()
+        matrix = rot * np.asarray(node.get("scale", [1] * 3))
+        if parent is not None:
+            offset, base = parent
+            pos = offset + np.einsum("ijk,ik->ij", base, pos)
+            matrix = base @ matrix
+        for prim in doc["meshes"][node["mesh"]]["primitives"]:
+            points = read(prim["attributes"]["POSITION"])
+            world = pos[:, None, :] + points @ matrix.transpose(0, 2, 1)
+            assert (world >= ref.bounds[0]).all() and (world <= ref.bounds[1]).all(), (
+                node["name"],
+                world.min((0, 1)),
+                world.max((0, 1)),
+            )
+            assert np.linalg.norm(world[:, :, [0, 2]], axis=2).max() <= 0.501539
+        for child in node.get("children", []):
+            check_node(child, (pos, matrix))
+
+    workers = [
+        i
+        for i, n in enumerate(doc["nodes"])
+        if n["name"].startswith("Worker_") and "children" in n
+    ]
+    assert len(workers) == 8
+    for i in workers:
+        assert len(doc["nodes"][i]["children"]) == 2
+        assert np.ptp(tracks[i, "translation"], axis=0).max() > 0.04
+        check_node(i)
+    print(
+        len(doc["animations"]),
+        clip["name"],
+        len(workers),
+        "workers",
+        len(clock),
+        "keys",
+    )
 
 
 ref = tr.load(sys.argv[1])
@@ -27,12 +96,14 @@ for skin in ["flowerpot", "coffeemug", "acorn", "gingerbread"]:
     )
     data = path.read_bytes()
     d = json.loads(data[20 : 20 + struct.unpack_from("<I", data, 12)[0]])
+    check_motion(data, d, ref)
     assert all(i["mimeType"] == "image/png" and "bufferView" in i for i in d["images"])
     assert all(
         {"normalTexture", "occlusionTexture"} <= set(m)
         and {"baseColorTexture", "metallicRoughnessTexture"}
         <= set(m["pbrMetallicRoughness"])
         for m in d["materials"]
+        if m["name"] not in ("Russet chitin", "Tarsi", "Gaster", "Eyes")
     )
     assert {
         "Steal_Lock_Cover",

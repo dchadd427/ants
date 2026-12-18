@@ -80,10 +80,41 @@ for i, name in enumerate(["flowerpot", "coffeemug", "acorn", "gingerbread"]):
                 lamp.data.energy = 0.026
                 lamp.data.color = (1, 0.39, 0.044)
                 lamp.data.shadow_soft_size = 0.012
+    s.frame_set(1)
+    b.ops.object.light_add(
+        type="POINT", location=(0.01, -[0.202, 0.206, 0.214, 0.172][i], 0.097)
+    )
+    fill = b.context.object
+    fill.data.energy = 0.83
+    fill.data.color = (1, 0.76, 0.54)
+    fill.data.shadow_soft_size = 0.037
+    objs.append(fill)
+    if i != 2:
+        b.ops.object.light_add(
+            type="POINT",
+            location=[
+                (0, 0, 0.424),
+                (0.024, -0.086, 0.431),
+                None,
+                (0.123, 0.045, 0.437),
+            ][i],
+        )
+        top = b.context.object
+        top.data.energy = 0.095
+        top.data.shadow_soft_size = 0.016
+        top.data.color = (1, 0.81, 0.65)
+        objs.append(top)
+    if i == 2:
+        b.ops.object.light_add(type="POINT", location=(0.008, -0.163, 0.233))
+        small = b.context.object
+        small.data.energy = 0.24
+        small.data.color = (1, 0.77, 0.55)
+        small.data.shadow_soft_size = 0.022
+        objs.append(small)
     c.rotation_euler = (
-        math.radians([65, 68, 69, 68][i]),
+        math.radians([65, 66, 74, 67][i]),
         0,
-        math.radians([-18, 31, 15, 31][i]),
+        math.radians([-11, 24, 10, 20][i]),
     )
     R = c.rotation_euler.to_matrix()
     c.location = R @ Vector((0, 0.169, 4))
