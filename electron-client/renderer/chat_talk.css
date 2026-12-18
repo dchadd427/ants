@@ -472,3 +472,21 @@
     animation: none;
   }
 }
+
+.gt-pack {
+  flex: none;
+  padding: 6px 10px 8px;
+  border-bottom: 1px solid var(--border-gold);
+  background: linear-gradient(120deg, rgba(222, 162, 54, .09), transparent);
+}
+.gt-pack-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.gt-pack-header .gt-cap { color: var(--gold); font-size: 12px; padding: 0; }
+.gt-pack-header label { font-size: 12px; color: var(--text-dim); }
+.gt-pack .gt-grid { grid-template-columns: repeat(8, 1fr); gap: 2px; }
+.gt-pack-icon { width: 100%; height: 36px; background: transparent; border-color: transparent; }
+.gt-pack-icon .ants-emoji { width: 31px; height: 31px; }
+.gt-pick.gt-scroll { overflow-y: auto; overscroll-behavior: contain; }
+.gt-scroll .gt-body { min-height: 160px; }
+@media (max-width: 360px) {
+  .gt-pack .gt-grid { grid-template-columns: repeat(6, 1fr); }
+}
