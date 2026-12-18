@@ -18,7 +18,8 @@ namespace ants::app {
 
 enum class BackendKind : uint8_t {
     Sdl2d,
-    Gl2d
+    Gl2d,
+    Gpu2d
 };
 
 enum class BlendMode : uint8_t {
@@ -103,6 +104,7 @@ public:
     virtual int32_t max_texture_height() const noexcept = 0;
     virtual SDL_Renderer* sdl_renderer() const noexcept { return nullptr; }
     virtual SDL_GLContext gl_context() const noexcept { return nullptr; }
+    virtual SDL_GPUDevice* gpu_device() const noexcept { return nullptr; }
     virtual const std::string& last_error() const noexcept = 0;
 
     /// True when the backend installs an event watch that turns the mouse/touch events' window coordinates into the canvas's (Sdl2dBackend: SDL2's

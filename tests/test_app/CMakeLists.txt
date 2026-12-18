@@ -1662,3 +1662,37 @@ endif()
 
 add_test(NAME test_attack_alerts COMMAND test_attack_alerts)
 set_tests_properties(test_attack_alerts PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Epic #339 Stage 2: SDL_GPU 2D backend (shader format selection, CLI --backend gpu, and real DX12/Metal/Vulkan parity)
+add_executable(test_gpu2d_backend
+    test_gpu2d_backend.cpp
+)
+
+target_include_directories(test_gpu2d_backend PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_gpu2d_backend PRIVATE
+    ants_app
+    ants_ai
+    ants_net
+    ants_sim
+    ants_assets
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_gpu2d_backend PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_gpu2d_backend PRIVATE ws2_32 winmm crypt32)
+    ants_copy_sdl3_runtime(test_gpu2d_backend)
+endif()
+
+add_test(NAME test_gpu2d_backend COMMAND test_gpu2d_backend)
+set_tests_properties(test_gpu2d_backend PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

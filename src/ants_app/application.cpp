@@ -270,9 +270,9 @@ bool Application::init(const ApplicationConfig& config) {
     if (config_.headless)   base_win_flags = SDL_WINDOW_HIDDEN;
 
     window_created_ = initial_window_rect();                 // (the shape of the picture that it will show: no frame is ever shown in another shape)
-    auto create_window_and_renderer = [&](bool use_gl) -> bool {
+    auto create_window_and_renderer = [&](BackendKind chosen_backend) -> bool {
         SDL_WindowFlags win_flags = base_win_flags;
-        if (use_gl) {
+        if (chosen_backend == BackendKind::Gl2d) {
             Gl2dBackend::configure_gl_attributes();
             win_flags |= SDL_WINDOW_OPENGL;
         }
@@ -314,7 +314,7 @@ bool Application::init(const ApplicationConfig& config) {
         renderer_ = std::make_unique<Renderer>();
         renderer_->set_data_root(config_.data_root);
         renderer_->set_hardware_cursor_enabled(!config_.headless);
-        if (!renderer_->init(window_, assets_, use_gl ? BackendKind::Gl2d : BackendKind::Sdl2d)) {
+        if (!renderer_->init(window_, assets_, chosen_backend)) {
             renderer_.reset();
             SDL_DestroyWindow(window_);
             window_ = nullptr;
@@ -326,10 +326,19 @@ bool Application::init(const ApplicationConfig& config) {
 
     const char* sdl_driver = SDL_GetCurrentVideoDriver();
     const bool dummy_video = (sdl_driver != nullptr && std::strcmp(sdl_driver, "dummy") == 0);
-    const bool want_gl = !config_.headless && !dummy_video && config_.gl_backend;
-    if (!create_window_and_renderer(want_gl)) {
+    BackendKind desired_backend = BackendKind::Sdl2d;
+    if (!config_.headless && !dummy_video) {
+        if (config_.gpu_backend) desired_backend = BackendKind::Gpu2d;
+        else if (config_.gl_backend) desired_backend = BackendKind::Gl2d;
+    }
+    bool created_ok = create_window_and_renderer(desired_backend);
+    if (!created_ok && desired_backend == BackendKind::Gpu2d) {
+        std::cerr << "[Application] SDL_GPU backend unavailable; falling back to OpenGL backend" << std::endl;
+        created_ok = create_window_and_renderer(BackendKind::Gl2d);
+    }
+    if (!created_ok) {
         std::cerr << "[Application] Failed to initialize "
-                  << (want_gl ? "OpenGL 3D Window / Renderer" : "Headless Window / Renderer")
+                  << (desired_backend == BackendKind::Sdl2d ? "Headless Window / Renderer" : "Window / Renderer")
                   << ": " << SDL_GetError() << std::endl;
         return false;
     }
