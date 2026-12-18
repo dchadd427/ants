@@ -301,7 +301,12 @@ def _model_extent(doc: dict) -> float:
 
 
 def _eligible(doc: dict):
-    for mesh in doc.get("meshes", []):
+    # Collapsing the concave inner band cuts straight through the head at both LODs.
+    fitted = {n["mesh"] for n in doc.get("nodes", [])
+              if n.get("name") == "fire_helmet.001" and "mesh" in n}
+    for index, mesh in enumerate(doc.get("meshes", [])):
+        if index in fitted:
+            continue
         for prim in mesh.get("primitives", []):
             if prim.get("mode", 4) != 4 or "indices" not in prim or "POSITION" not in prim["attributes"]:
                 continue

@@ -126,6 +126,27 @@ def build_glb(doc: dict, binary: bytes) -> bytes:
             struct.pack("<II", len(binary), 0x004E4942) + binary)
 
 
+def check_bomber_walk(doc: dict, binary: bytes) -> None:
+    """Reject double-stride exports before they reach either pack."""
+    for name in ("Walk", "CarryWalk"):
+        clip = next(a for a in doc["animations"] if a["name"] == name)
+        channel = next(c for c in clip["channels"] if c["target"]["path"] == "translation"
+                       and doc["nodes"][c["target"]["node"]]["name"] == "Move_leg_mid_right_pad")
+        sampler = clip["samplers"][channel["sampler"]]
+        time = doc["accessors"][sampler["input"]]
+        pos = doc["accessors"][sampler["output"]]
+        if (time["count"] != 145 or pos["count"] != 145 or pos["componentType"] != 5126
+                or abs(time["max"][0] - 0.6) > 1e-5):
+            raise ValueError(f"Bomber {name} requires 145 keys in 0.6 seconds")
+        view = doc["bufferViews"][pos["bufferView"]]
+        offset = view.get("byteOffset", 0) + pos.get("byteOffset", 0)
+        z = [struct.unpack_from("<f", binary, offset + i * view.get("byteStride", 12) + 8)[0]
+             for i in range(pos["count"])]
+        mid = sum(z[:-1]) / (len(z) - 1)
+        if sum(a <= mid < b for a, b in zip(z, z[1:])) != 1 or abs(z[0] - z[-1]) >= 1e-4:
+            raise ValueError(f"Bomber {name} must loop a single stride")
+
+
 def shrink_png(png: bytes, cap: int) -> bytes:
     """Return ``png`` unchanged if within ``cap``; otherwise a LANCZOS-downscaled re-encode."""
     im = Image.open(io.BytesIO(png))
@@ -273,6 +294,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     ants: Dict[str, bytes] = {}
     for cls in HERO_ANTS:
         data = (args.exports / f"hyper_ant_{cls}_pbr.glb").read_bytes()
+        if cls in ("bomber", "fire"):
+            doc, binary = parse_glb(data)
+            if cls == "bomber":
+                check_bomber_walk(doc, binary)
+            # The mobile texture pass must preserve the fitted band and gait keys.
+            doc["asset"].setdefault("extras", {})["preserveAntRig"] = True
+            data = build_glb(doc, binary)
         ants[f"ant_{cls}_lod0.glb"] = ants[f"ant_{cls}_lod1.glb"] = data
 
     # --- items ---

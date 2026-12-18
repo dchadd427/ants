@@ -176,6 +176,7 @@ float classify_mat_kind(std::string_view n, float metallic, float roughness, boo
         return 6.0f;
     }
     if (n == "item_stone_granite" || n == "item_stone_quartz" || n == "granite") return 5.0f;
+    if (n == "solar veil" || n == "solar core" || n == "ember" || n == "sparkle") return 10.0f;
     if (n == "eye_white") return 7.0f;
     if (n == "eye_iris") return 8.0f;
     if (n == "eye_pupil") return 9.0f;
@@ -504,7 +505,7 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         }
     }
 
-    // 3. Extract materials into std140 MaterialBlockUbo (up to 32 per GLB).
+    // 3. Extract materials into std140 MaterialBlockUbo (up to 64 per GLB).
     struct MatInfo {
         uint8_t team_slot{0};
         bool is_blend{false};

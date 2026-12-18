@@ -36,7 +36,7 @@ out vec3 v_eyeNormal;
 out vec3 v_localPos;
 out float v_instBaseY;
 #endif
-out vec3 v_color;
+out vec4 v_color;
 out vec2 v_uv;
 flat out uint v_teamSlot;
 flat out uint v_matIdx;
@@ -55,7 +55,7 @@ void main() {
         v_localPos = vec3(0.0);
         v_instBaseY = 0.0;
 #endif
-        v_color = vec3(1.0);
+        v_color = vec4(1.0);
         v_uv = vec2(0.0);
         v_teamSlot = 0u;
         v_matIdx = 0u;
@@ -202,7 +202,7 @@ void main() {
     v_localPos = a_pos;
     v_instBaseY = i_posYaw.y;
 #endif
-    v_color = a_color.rgb;
+    v_color = a_color;
     v_uv = a_uv;
     v_teamSlot = a_meta.y;
     v_matIdx = a_meta.z;
@@ -227,10 +227,10 @@ layout(std140) uniform TeamColorBlock {
 };
 
 layout(std140) uniform MaterialBlock {
-    vec4 u_matBase[32];      // linear rgb + alpha
-    vec4 u_matPbr[32];       // metallic, roughness, normalScale, matKind
-    vec4 u_matEmissive[32];  // linear emissive rgb, hasNormalTex (0/1)
-    vec4 u_matTexLayers[32]; // baseLayer, normalLayer, mrLayer, unused
+    vec4 u_matBase[64];      // linear rgb + alpha
+    vec4 u_matPbr[64];       // metallic, roughness, normalScale, matKind
+    vec4 u_matEmissive[64];  // linear emissive rgb, hasNormalTex (0/1)
+    vec4 u_matTexLayers[64]; // baseLayer, normalLayer, mrLayer, unused
 };
 
 in vec3 v_worldPos;
@@ -253,7 +253,7 @@ uniform vec3 u_glowColors[8];
 uniform int u_glowCount;
 uniform float u_time;
 #endif
-in vec3 v_color;
+in vec4 v_color;
 in vec2 v_uv;
 flat in uint v_teamSlot;
 flat in uint v_matIdx;
@@ -628,7 +628,7 @@ void main() {
         }
     }
 
-    int mi = clamp(int(v_matIdx), 0, 31);
+    int mi = clamp(int(v_matIdx), 0, 63);
     vec4 matBase = u_matBase[mi];
     vec4 matPbr = u_matPbr[mi];
     vec4 matEmis = u_matEmissive[mi];
@@ -662,6 +662,7 @@ void main() {
     PBR_MP float roughness = matPbr.y;
     float normScale = matPbr.z;
     int matKind = int(floor(matPbr.w + 0.5));
+    bool luminous = matKind == 10 && alpha < 0.99;
     if (u_hyperrealism == 0 && matKind >= 7) matKind = 1;
     int hasNorm = (matEmis.w > 0.5 && (v_flags & 1u) != 0u) ? 1 : 0;
 
@@ -717,7 +718,7 @@ void main() {
         microCav *= mix(0.92, 1.05, vnoise3(v_worldPos * 32.0));
     }
 
-    PBR_MP vec3 bakedCol = clamp(v_color, 0.0, 1.0);
+    PBR_MP vec3 bakedCol = clamp(v_color.rgb, 0.0, 1.0);
     PBR_MP float vMax = max(max(bakedCol.r, bakedCol.g), bakedCol.b);
     PBR_MP float vMin = min(min(bakedCol.r, bakedCol.g), bakedCol.b);
     PBR_MP float isGrayAo = smoothstep(0.014, 0.003, vMax - vMin) * smoothstep(0.40, 0.46, vMax);
@@ -1201,9 +1202,14 @@ void main() {
     }
 #endif
     PBR_MP vec3 hdrLinear = ((Lo * directAo + ambDiff) * mesoMul + envSpec + envCoat + sssBounce + rimGlow + rtsRim + matEmis.rgb) * u_lightMix.z;
+)GLSL" R"GLSL(
+    // Painted light volumes use straight alpha and have no reflective surface.
+    if (luminous) hdrLinear = (matEmis.rgb + matBase.rgb) * v_color.rgb;
     PBR_MP vec3 outCol = u_hyperrealism != 0 ? hdrLinear : linearToSrgb(acesFilm(hdrLinear));
     float outAlpha = 1.0;
-    if (alpha < 0.99) {
+    if (luminous) {
+        outAlpha = alpha * v_color.a;
+    } else if (alpha < 0.99) {
         float baseA = clamp(alpha * baseSample.a, 0.0, 1.0);
         float specLuma = u_hyperrealism != 0
             ? clamp(dot(specAcc * directAo + envSpec + envCoat + rimGlow, vec3(0.2126,0.7152,0.0722)),0.0,1.0)
