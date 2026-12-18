@@ -11,15 +11,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(__has_include)
-  #if __has_include(<SDL.h>)
-    #include <SDL.h>
-  #elif __has_include(<SDL2/SDL.h>)
-    #include <SDL2/SDL.h>
-  #endif
-#else
-  #include <SDL2/SDL.h>
-#endif
+#include <SDL3/SDL.h>
 
 #include "ants_ai/bot.hpp"
 #include "ants_ai/bot_controller.hpp"
@@ -482,18 +474,19 @@ public:
     bool step_zoom(int direction, int32_t anchor_x, int32_t anchor_y);
     /// Is the pointer position one where the wheel and the middle button may zoom now? (A match is on, over the map view, no dialog, no captured press, no results screen.)
     bool view_zoom_allowed(int32_t x, int32_t y) const;
-    /// The wheel (SDL_MOUSEWHEEL): the precise deltas add up to whole steps (zoom::WheelAccumulator), one step is one level; public for the tests
+    /// The wheel (SDL_EVENT_MOUSE_WHEEL): the precise deltas add up to whole steps (zoom::WheelAccumulator), one step is one level; public for the tests
     void handle_mouse_wheel(const SDL_MouseWheelEvent& wheel);
+    void handle_trackpad_pinch(float distance_delta, uint32_t at_ms);   // trackpad pinch-to-zoom (SDL 3.4 SDL_EVENT_PINCH_UPDATE; SDL2 multigesture)
     /// The level that the player chose last (what the next match starts with: the nearest level that its map offers); the match's own level is `zoom()`
     float remembered_zoom() const noexcept { return zoom_wanted_; }
 
-    /// TOUCH CONTROLS (touch_control.hpp): a touch screen's fingers (SDL_FINGERDOWN, SDL_FINGERMOTION, SDL_FINGERUP: SDL's own touch-to-mouse emulation is switched off, so that nothing reaches the game
+    /// TOUCH CONTROLS (touch_control.hpp): a touch screen's fingers (SDL_EVENT_FINGER_DOWN, SDL_EVENT_FINGER_MOTION, SDL_EVENT_FINGER_UP: SDL's own touch-to-mouse emulation is switched off, so that nothing reaches the game
     /// twice) go to the model, which says what to do: the same mouse events that SDL's emulation made for the first finger (a tap, a drag), the right button for a hold, and for two fingers on the map view a pan
     /// (`pan_view`) and a zoom (`set_zoom`). Nothing here is a command that a mouse cannot give, and the simulation never sees any of it. Only the touch screens (SDL_TOUCH_DEVICE_DIRECT) count: a trackpad's
     /// touches are not positions on the picture. The model and its clock are public for the tests; the clock is SDL's millisecond ticks (the events' own), which a test replaces.
     const TouchControl& touch() const noexcept { return touch_; }
     void set_touch_clock(std::function<uint32_t()> clock) { touch_clock_ = std::move(clock); }
-    uint32_t touch_now() const { return touch_clock_ ? touch_clock_() : SDL_GetTicks(); }
+    uint32_t touch_now() const { return touch_clock_ ? touch_clock_() : ants::app::sdl::ticks_ms(); }
     /// How the picture is shown: its pixels for one CSS pixel of the game box (a page: the box that the browser shows the canvas in; a window: its size in points) and for one device pixel of the screen.
     /// The touch slop and the thickness of the health bars read it.
     struct CanvasDensity {
@@ -627,7 +620,7 @@ public:
     /// goes to it and the screen's own keys (S, Q, X, Enter, the arrows) do nothing; Enter sends the line to the room and closes the input, Esc closes it. Closed, the key is the screen's
     /// (MapSelectScreen::handle_key_down). A local game's screen and a room whose connection is gone have no chat: T does nothing there.
     void room_key_down(SDL_Keycode key, uint16_t modifiers, bool repeat);
-    /// Typed text (SDL_TEXTINPUT): goes into the chat input while it is open, else nowhere
+    /// Typed text (SDL_EVENT_TEXT_INPUT): goes into the chat input while it is open, else nowhere
     void room_text_input(const std::string& text);
     /// A left press on the setup screen: a click on the status line of a room opens the chat input (true: the click is that and nothing else); on the 16:9 setup screen, which has a chat box
     /// (room_chat_box), the places that open it are the box's INPUT box and its lines box, and the status line does not; while the input is open ANY left press closes
@@ -882,9 +875,9 @@ private:
     bool touch_late_press_still_fits(const TouchAction& action) const;
     void touch_feedback();                                   // the hold's feedback (a buzz where the browser has one)
     void render_touch_feedback();                            // the ring around a finger that may become a hold and the pulse after one (touch_feedback.hpp), over the match and under the pointer
-    void init_gamepad();                                     // initializes SDL_INIT_GAMECONTROLLER (non-fatal) and opens first controller
-    void shutdown_gamepad();                                 // closes open SDL_GameController cleanly
-    void open_first_gamepad();                               // opens the first available SDL_GameController
+    void init_gamepad();                                     // initializes SDL_INIT_GAMEPAD (non-fatal) and opens first controller
+    void shutdown_gamepad();                                 // closes open SDL_Gamepad cleanly
+    void open_first_gamepad();                               // opens the first available SDL_Gamepad
     void handle_gamepad_device_event(const SDL_Event& event);
     void cancel_gamepad_holds();
     void update_gamepad(float dt);
@@ -1098,7 +1091,7 @@ private:
     uint64_t last_hub_room_colors_gen_{0};                // last HubSnapshot::room_colors_generation applied
     std::string last_applied_play_pass_;                  // last Protocol 29 play.pass applied in-room
     std::string current_room_code_;                       // active server room code (host, join, rejoin, or --room)
-    uint32_t last_public_refresh_ms_{0};                  // SDL_GetTicks() of last 15-min public lobby visibility refresh
+    uint32_t last_public_refresh_ms_{0};                  // ants::app::sdl::ticks_ms() of last 15-min public lobby visibility refresh
     bool menu_enabled_{false};                            // this run shows the start menu: a network game that ends brings the player back to it
     struct MenuConnection {                               // the menu's join or host attempt
         enum class Stage : uint8_t { None, Lookup, BootstrapJoining, TakeoverJoining, Joining, InRoom };
@@ -1133,8 +1126,8 @@ private:
     std::function<uint32_t()> touch_clock_;                // set_touch_clock: a test's clock (empty: SDL's ticks)
     uint32_t touch_feedbacks_{0};
     GamepadModel gamepad_{};                               // SDL2 controller state machine (camera pan, virtual cursor, box-select, ping wheel, menu nav)
-    SDL_GameController* game_controller_{nullptr};
-    SDL_JoystickID gamepad_instance_id_{-1};
+    SDL_Gamepad* game_controller_{nullptr};
+    SDL_JoystickID gamepad_instance_id_{0};                // (0: none; SDL3 joystick IDs are never 0)
     bool catch_up_forced_{false};                          // force_catch_up_screen_for_test
     int32_t mouse_screen_x_{320};
     int32_t mouse_screen_y_{240};

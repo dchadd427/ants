@@ -9,6 +9,7 @@
 #include <iostream>
 
 #include "ants_app/application.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_app/edge_scroll.hpp"
 #include "ants_app/hud_3d.hpp"
 #include "ants_app/page_layout.hpp"
@@ -244,7 +245,7 @@ bool Application::view_zoom_allowed(int32_t x, int32_t y) const {
     return window_focused_ && menu_settings_.zoom_enabled && renderer_ != nullptr && state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !pointer_outside_ && hud_.view_zoom_allowed() && hud_.over_map(x, y) && !tutorial_shields_point(x, y);
 }
 
-// SDL_MOUSEWHEEL over the map view: in 3D mode applies continuous multiplicative zoom with silky log-space glide
+// SDL_EVENT_MOUSE_WHEEL over the map view: in 3D mode applies continuous multiplicative zoom with silky log-space glide
 // (zero notch discretization); in 2D Classic accumulates whole steps on the discrete zoom ladder.
 void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
     if (!window_focused_) {
@@ -255,14 +256,8 @@ void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
         int win_w = 0;
         int win_h = 0;
         SDL_GetWindowSize(window_, &win_w, &win_h);
-        int mx = -1;
-        int my = -1;
-#if SDL_VERSION_ATLEAST(2, 26, 0)
-        mx = wheel.mouseX;
-        my = wheel.mouseY;
-#else
-        SDL_GetMouseState(&mx, &my);
-#endif
+        const int mx = static_cast<int>(std::floor(wheel.mouse_x));
+        const int my = static_cast<int>(std::floor(wheel.mouse_y));
         if (mx >= 0 && my >= 0 && mx < win_w && my < win_h) {
             float lx = static_cast<float>(mx);
             float ly = static_cast<float>(my);
@@ -279,7 +274,7 @@ void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
         wheel_.reset();                                                   // (what the dialog or the panel gets is not half a notch for the map)
         return;
     }
-    double amount = zoom::wheel_amount(wheel.y, wheel.preciseY, wheel.direction == SDL_MOUSEWHEEL_FLIPPED);
+    double amount = zoom::wheel_amount(static_cast<int32_t>(wheel.y), wheel.y, wheel.direction == SDL_MOUSEWHEEL_FLIPPED);   // (SDL3's y is the precise amount)
     // MacBook / precision trackpads deliver fine fractional deltas (~0.02..0.15 per event) in SDL2;
     // gently boost micro-deltas (< 0.25) so natural two-finger vertical drags zoom smoothly without
     // altering standard >= 0.30 step accumulation or discrete mouse wheel notches.
@@ -309,7 +304,7 @@ void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
         }
         return;
     }
-    int steps = wheel_.feed(amount, wheel.timestamp);
+    int steps = wheel_.feed(amount, sdl::event_ms(wheel.timestamp));
     for (; steps > 0; --steps) step_zoom(+1, mouse_screen_x_, mouse_screen_y_);
     for (; steps < 0; ++steps) step_zoom(-1, mouse_screen_x_, mouse_screen_y_);
 }
@@ -325,17 +320,17 @@ void Application::handle_camera_panning(float dt) {
         // or over letterbox bars where WM_MOUSEMOTION may pause or a spurious WM_MOUSELEAVE could fire.
         if (window_ != nullptr && window_focused_ && state_ == AppState::Playing && mouse_has_moved_ &&
             !catch_up_screen_active() && !game_menu_open_ && !replay_edge_scroll_disabled()) {
-            const uint32_t wf = SDL_GetWindowFlags(window_);
-            const bool fs_grabbed = (wf & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0 &&
+            const SDL_WindowFlags wf = SDL_GetWindowFlags(window_);
+            const bool fs_grabbed = (wf & SDL_WINDOW_FULLSCREEN) != 0 &&
                                     (wf & SDL_WINDOW_INPUT_FOCUS) != 0 &&
                                     (wf & SDL_WINDOW_MOUSE_GRABBED) != 0;
             if (fs_grabbed) {
-                int mx = 0, my = 0;
+                float mx = 0.0f, my = 0.0f;
                 SDL_GetMouseState(&mx, &my);
-                float lx = static_cast<float>(mx);
-                float ly = static_cast<float>(my);
+                float lx = mx;
+                float ly = my;
                 if (!renderer_->handles_event_scaling()) {
-                    renderer_->window_to_logical(static_cast<float>(mx), static_cast<float>(my), lx, ly);
+                    renderer_->window_to_logical(mx, my, lx, ly);
                 }
                 const int32_t px = std::clamp(static_cast<int32_t>(std::floor(lx)) - picture_.x, 0, std::max(0, picture_.w - 1));
                 const int32_t py = std::clamp(static_cast<int32_t>(std::floor(ly)) - picture_.y, 0, std::max(0, picture_.h - 1));
@@ -713,7 +708,7 @@ void Application::sync_auto_aspect_for_current_display() {
     }
     if (target_w < 640 || target_h < 480) {
         SDL_DisplayMode dm{};
-        if (SDL_GetDesktopDisplayMode(effective_display_index(), &dm) == 0 && dm.w >= 640 && dm.h >= 480) {
+        if (sdl::desktop_display_mode(effective_display_index(), &dm) && dm.w >= 640 && dm.h >= 480) {
             target_w = dm.w;
             target_h = dm.h;
         }

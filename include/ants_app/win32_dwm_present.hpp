@@ -1,11 +1,7 @@
 #pragma once
 
 #include <cstdint>
-#if defined(__has_include) && __has_include(<SDL.h>)
-#include <SDL.h>
-#else
-#include <SDL2/SDL.h>
-#endif
+#include <SDL3/SDL.h>
 
 namespace ants::app {
 
@@ -25,9 +21,9 @@ struct Win32DwmCompositionPlan {
 };
 
 constexpr Win32DwmCompositionPlan compute_win32_dwm_composition_plan(
-    bool is_windows, bool headless, bool is_opengl, uint32_t sdl_window_flags) noexcept {
-    if (is_windows && !headless && is_opengl &&
-        (sdl_window_flags & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP) {
+    bool is_windows, bool headless, bool is_opengl, bool desktop_fullscreen) noexcept {
+    // desktop_fullscreen: borderless fullscreen at the desktop's mode (sdl::is_desktop_fullscreen; SDL2's SDL_WINDOW_FULLSCREEN_DESKTOP)
+    if (is_windows && !headless && is_opengl && desktop_fullscreen) {
         // Extend across the whole client area without resizing the window or exposing a one-pixel edge.
         return {true, -1, true, true, true};
     }

@@ -9,15 +9,7 @@
 #include <random>
 #include <utility>
 
-#if defined(__has_include)
-  #if __has_include(<SDL.h>)
-    #include <SDL.h>
-  #elif __has_include(<SDL2/SDL.h>)
-    #include <SDL2/SDL.h>
-  #endif
-#else
-  #include <SDL2/SDL.h>
-#endif
+#include <SDL3/SDL.h>
 
 #include "ants_app/start_menu.hpp"
 #include "ants_net/address.hpp"
@@ -51,7 +43,7 @@ std::string trim_ws(std::string_view sv) {
 bool default_open_url(const std::string& url) {
     if (!is_safe_external_url(url)) return false;
 #if !defined(__EMSCRIPTEN__) && SDL_VERSION_ATLEAST(2, 0, 14)
-    return SDL_OpenURL(url.c_str()) == 0;
+    return SDL_OpenURL(url.c_str());
 #else
     (void)url;
     return false;

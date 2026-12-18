@@ -1,35 +1,7 @@
-if(EMSCRIPTEN)
-    set(SDL2_INCLUDE_DIRS "")
-    set(SDL2_LIBRARIES "")
-else()
-    # SDL2 configuration
-    find_package(SDL2 QUIET)
-    if(NOT SDL2_FOUND AND NOT DEFINED SDL2_INCLUDE_DIRS)
-        find_path(SDL2_INCLUDE_DIRS SDL.h PATH_SUFFIXES SDL2 /opt/homebrew/include/SDL2 /opt/homebrew/opt/sdl2/include/SDL2)
-        find_library(SDL2_LIBRARIES NAMES SDL2 PATHS /opt/homebrew/lib /opt/homebrew/opt/sdl2/lib)
-    endif()
-
-    if(NOT SDL2_INCLUDE_DIRS)
-        set(SDL2_INCLUDE_DIRS "/opt/homebrew/opt/sdl2/include/SDL2")
-        set(SDL2_LIBRARIES "-L/opt/homebrew/opt/sdl2/lib -lSDL2")
-    endif()
-
-    # SDL2_ttf configuration
-    if(NOT DEFINED SDL2_TTF_INCLUDE_DIRS)
-        find_package(SDL2_ttf QUIET)
-        if(NOT SDL2_TTF_FOUND)
-            find_path(SDL2_TTF_INCLUDE_DIRS SDL_ttf.h PATH_SUFFIXES SDL2 /opt/homebrew/include/SDL2 /opt/homebrew/opt/sdl2_ttf/include/SDL2)
-            find_library(SDL2_TTF_LIBRARIES NAMES SDL2_ttf PATHS /opt/homebrew/lib /opt/homebrew/opt/sdl2_ttf/lib)
-        endif()
-
-        if(NOT SDL2_TTF_INCLUDE_DIRS AND EXISTS "/opt/homebrew/opt/sdl2_ttf/include/SDL2/SDL_ttf.h")
-            set(SDL2_TTF_INCLUDE_DIRS "/opt/homebrew/opt/sdl2_ttf/include/SDL2")
-            set(SDL2_TTF_LIBRARIES "-L/opt/homebrew/opt/sdl2_ttf/lib -lSDL2_ttf")
-        endif()
-    endif()
-endif()
+include(${PROJECT_SOURCE_DIR}/cmake/ants_sdl3.cmake)   # SDL3 + SDL3_ttf: the interface target ants_sdl3
 
 add_library(ants_app STATIC
+    sdl_platform.cpp     # SDL3 display IDs, fullscreen modes, event time and pixel reads (sdl_platform.hpp)
     audio_mixer.cpp
     audio_mixer_synth.cpp
     config_store.cpp
@@ -169,12 +141,6 @@ target_include_directories(ants_app PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../../include>
     $<INSTALL_INTERFACE:include>
 )
-if(SDL2_INCLUDE_DIRS)
-    target_include_directories(ants_app PUBLIC ${SDL2_INCLUDE_DIRS})
-endif()
-if(SDL2_TTF_INCLUDE_DIRS)
-    target_include_directories(ants_app PUBLIC ${SDL2_TTF_INCLUDE_DIRS})
-endif()
 
 target_link_libraries(ants_app PUBLIC
     ants_ai
@@ -187,13 +153,7 @@ target_link_libraries(ants_app PUBLIC
 if(TARGET ants_cgltf)
     target_link_libraries(ants_app PUBLIC ants_cgltf)
 endif()
-if(SDL2_LIBRARIES)
-    target_link_libraries(ants_app PUBLIC ${SDL2_LIBRARIES})
-endif()
-if(SDL2_TTF_LIBRARIES)
-    target_compile_definitions(ants_app PUBLIC ANTS_ENABLE_SDL_TTF=1)
-    target_link_libraries(ants_app PUBLIC ${SDL2_TTF_LIBRARIES})
-endif()
+target_link_libraries(ants_app PUBLIC ants_sdl3)
 
 if(APPLE AND NOT EMSCRIPTEN)
     target_link_libraries(ants_app PUBLIC
@@ -234,25 +194,15 @@ target_link_libraries(ants PRIVATE
     ants_app
 )
 
-if(WIN32 AND DEFINED SDL2_DLL)
-    add_custom_command(TARGET ants POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_DLL}" "$<TARGET_FILE_DIR:ants>"
-    )
-endif()
-if(WIN32 AND DEFINED SDL2_TTF_DLL)
-    add_custom_command(TARGET ants POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_TTF_DLL}" "$<TARGET_FILE_DIR:ants>"
-    )
-endif()
+ants_copy_sdl3_runtime(ants)
 
 if(EMSCRIPTEN)
     set(ANTS_WEBGL_FLAGS "-sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2" CACHE STRING "WebGL Emscripten link flags")
-    target_compile_definitions(ants_app PUBLIC ANTS_ENABLE_SDL_TTF=1)
-    target_compile_options(ants_app PUBLIC "-sUSE_SDL=2" "-sUSE_SDL_TTF=2" "-msimd128")
-    target_compile_options(ants PRIVATE "-sUSE_SDL=2" "-sUSE_SDL_TTF=2" "-msimd128")
+    target_compile_options(ants_app PUBLIC "-msimd128")   # SDL3 + SDL3_ttf ports: ants_sdl3 (cmake/ants_sdl3.cmake)
+    target_compile_options(ants PRIVATE "-msimd128")
     set_target_properties(ants PROPERTIES
         OUTPUT_NAME "index"
         SUFFIX ".html"
-        LINK_FLAGS "-sUSE_SDL=2 -sUSE_SDL_TTF=2 -msimd128 ${ANTS_WEBGL_FLAGS} -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=536870912 -sWASM=1 -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString','stringToUTF8','lengthBytesUTF8','stackSave','stackRestore','stackAlloc','ccall'] --preload-file ${CMAKE_SOURCE_DIR}/assets/maps@assets/maps --preload-file ${CMAKE_SOURCE_DIR}/assets/tutorial@assets/tutorial --preload-file ${CMAKE_SOURCE_DIR}/assets/audio@assets/audio --preload-file ${CMAKE_SOURCE_DIR}/assets/fonts@assets/fonts --preload-file ${CMAKE_SOURCE_DIR}/assets/metadata/anim_meta.bin@assets/metadata/anim_meta.bin --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/cursors@assets/ui_3d/cursors --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/ants_logo.png@assets/ui_3d/ants_logo.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/app_icon_3d.png@assets/ui_3d/app_icon_3d.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_icons.png@assets/ui_3d/btn_icons.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_primary_idle.png@assets/ui_3d/btn_primary_idle.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_primary_hover.png@assets/ui_3d/btn_primary_hover.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_secondary_idle.png@assets/ui_3d/btn_secondary_idle.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_secondary_hover.png@assets/ui_3d/btn_secondary_hover.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_rejoin_idle.png@assets/ui_3d/btn_rejoin_idle.png --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/manifest_3d.json@assets/models_3d/manifest_3d.json --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/textures_3d.pack@assets/models_3d/textures_3d.pack --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/ants_3d.pack@assets/models_3d/ants_3d.pack --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/items_3d.pack@assets/models_3d/items_3d.pack --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/terrain_3d.pack@assets/models_3d/terrain_3d.pack --shell-file ${CMAKE_SOURCE_DIR}/web/shell.html"
+        LINK_FLAGS "--use-port=sdl3 --use-port=sdl3_ttf -msimd128 ${ANTS_WEBGL_FLAGS} -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=536870912 -sWASM=1 -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString','stringToUTF8','lengthBytesUTF8','stackSave','stackRestore','stackAlloc','ccall'] --preload-file ${CMAKE_SOURCE_DIR}/assets/maps@assets/maps --preload-file ${CMAKE_SOURCE_DIR}/assets/tutorial@assets/tutorial --preload-file ${CMAKE_SOURCE_DIR}/assets/audio@assets/audio --preload-file ${CMAKE_SOURCE_DIR}/assets/fonts@assets/fonts --preload-file ${CMAKE_SOURCE_DIR}/assets/metadata/anim_meta.bin@assets/metadata/anim_meta.bin --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/cursors@assets/ui_3d/cursors --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/ants_logo.png@assets/ui_3d/ants_logo.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/app_icon_3d.png@assets/ui_3d/app_icon_3d.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_icons.png@assets/ui_3d/btn_icons.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_primary_idle.png@assets/ui_3d/btn_primary_idle.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_primary_hover.png@assets/ui_3d/btn_primary_hover.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_secondary_idle.png@assets/ui_3d/btn_secondary_idle.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_secondary_hover.png@assets/ui_3d/btn_secondary_hover.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_rejoin_idle.png@assets/ui_3d/btn_rejoin_idle.png --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/manifest_3d.json@assets/models_3d/manifest_3d.json --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/textures_3d.pack@assets/models_3d/textures_3d.pack --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/ants_3d.pack@assets/models_3d/ants_3d.pack --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/items_3d.pack@assets/models_3d/items_3d.pack --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/terrain_3d.pack@assets/models_3d/terrain_3d.pack --shell-file ${CMAKE_SOURCE_DIR}/web/shell.html"
     )
 endif()

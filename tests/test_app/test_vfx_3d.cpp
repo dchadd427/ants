@@ -1,6 +1,6 @@
 // 3D VFX, Natural Tall-Object Depth Occlusion, and 540/Extended-Map 3D Sweep tests.
 //
-// Part 1 (pure-CPU, always runs including under SDL_VIDEODRIVER=dummy):
+// Part 1 (pure-CPU, always runs including under SDL_VIDEO_DRIVER=dummy):
 //   - getpow 50% class morph timing & FD_* 0.78 s one-shot clamp
 //   - Full GAP-2 VFX emission + priority glow selection
 //   - Strict Fog-of-War gating (hidden bomb/fire/explosion/ant emits 0 VFX and 0 light)
@@ -55,7 +55,7 @@ void run_test_case(const char* name, Fn&& fn) {
 }
 
 bool is_dummy_driver_env() {
-    const char* drv = std::getenv("SDL_VIDEODRIVER");
+    const char* drv = std::getenv("SDL_VIDEO_DRIVER");
     return drv != nullptr && std::strcmp(drv, "dummy") == 0;
 }
 
@@ -1609,14 +1609,13 @@ void run_cpu_tests() {
 void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
     using namespace ants::app::render3d;
 
-    ASSERT_EQ(SDL_Init(SDL_INIT_VIDEO), 0);
+    ASSERT_TRUE(SDL_Init(SDL_INIT_VIDEO));
 
     ants::assets::AssetArchive archive;
     ASSERT_TRUE(archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"));
 
     ants::app::Gl2dBackend::configure_gl_attributes();
     SDL_Window* win = SDL_CreateWindow("ants_vfx_3d_test",
-                                       SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
                                        960, 540,
                                        SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL);
     ASSERT_TRUE(win != nullptr);
@@ -2379,7 +2378,7 @@ int main(int argc, char* argv[]) {
     run_cpu_tests();
 
     if (!require_gl && is_dummy_driver_env()) {
-        std::cout << "  [SKIP] real OpenGL 3D VFX & sweep tests skipped under SDL_VIDEODRIVER=dummy\n";
+        std::cout << "  [SKIP] real OpenGL 3D VFX & sweep tests skipped under SDL_VIDEO_DRIVER=dummy\n";
         std::cout << "test_vfx_3d: " << g_test_count << " tests, " << g_assert_count
                   << " assertions, " << g_test_failures << " failures\n";
         return g_test_failures == 0 ? 0 : 1;

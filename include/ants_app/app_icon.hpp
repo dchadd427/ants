@@ -23,7 +23,7 @@ std::vector<uint8_t> rgba(int32_t zoom);
 /// shown at 128 pixels or more, and a small one would be stretched.
 int32_t window_zoom();
 
-/// The icon as an SDL surface of 32 bits, RGBA in byte order (SDL_PIXELFORMAT_RGBA32), `zoom` as in rgba(). The surface owns its pixels: free it with SDL_FreeSurface. Null for a zoom outside 1 .. kMaxZoom or when SDL cannot make it.
+/// The icon as an SDL surface of 32 bits, RGBA in byte order (SDL_PIXELFORMAT_RGBA32), `zoom` as in rgba(). The surface owns its pixels: free it with SDL_DestroySurface. Null for a zoom outside 1 .. kMaxZoom or when SDL cannot make it.
 SDL_Surface* make_surface(int32_t zoom);
 
 /// Gives the window (and, where the system has one icon for the whole program, as macOS has in the Dock, the program) the icon, the surface of make_surface(window_zoom()). False when there is no window or the picture could not
@@ -31,7 +31,7 @@ SDL_Surface* make_surface(int32_t zoom);
 bool set_window_icon(SDL_Window* window);
 
 /// The original sculpted 3D app icon (`assets/ui_3d/app_icon_3d.png`, 512 x 512 RGBA) as an SDL surface (SDL_PIXELFORMAT_RGBA32), searching `data_root` first and falling back to the working directory.
-/// Falls back cleanly to make_surface(window_zoom()) if the PNG is absent or unreadable. Caller frees the returned surface with SDL_FreeSurface.
+/// Falls back cleanly to make_surface(window_zoom()) if the PNG is absent or unreadable. Caller frees the returned surface with SDL_DestroySurface.
 SDL_Surface* make_surface_3d(const std::string& data_root);
 
 /// Gives the window (and macOS Dock) the 3D sculpted app icon from make_surface_3d(data_root). False when there is no window or no surface could be created.

@@ -121,9 +121,9 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
 
     if (show_match_start_modal_) return handle_countdown_key(key, mod, repeat);          // (protocol 21: the countdown card takes the keys of the chat)
 
-    const bool ctrl = (mod & KMOD_CTRL) != 0 || (mod & KMOD_GUI) != 0;
-    const bool alt = (mod & KMOD_ALT) != 0;
-    const bool shift = (mod & KMOD_SHIFT) != 0;
+    const bool ctrl = (mod & SDL_KMOD_CTRL) != 0 || (mod & SDL_KMOD_GUI) != 0;
+    const bool alt = (mod & SDL_KMOD_ALT) != 0;
+    const bool shift = (mod & SDL_KMOD_SHIFT) != 0;
     const auto& world = world_of(sim);
     const HotkeyMap& hk = active_hotkeys();
 

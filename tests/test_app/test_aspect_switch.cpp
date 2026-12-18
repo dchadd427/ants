@@ -11,7 +11,7 @@
 //   * what a shape shows (the fairness numbers of docs/GAMEPLAY.md, "Picture shape"): the map view in tiles at the zoom 1 and the zoom-out limit of each shape, and that no shape changes anything but the view;
 //   * the guards: an application that was never started, and the shape it already has.
 // Usage: test_aspect_switch. Exit code 0 when every check passes.
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -76,7 +76,7 @@ std::string nm(Aspect aspect) { return aspect_name(aspect); }
 /// SDL's logical size of the application's renderer (what the canvas is as far as the window is concerned)
 bool logical_size_is(Application& app, int32_t w, int32_t h) {
     int lw = 0, lh = 0;
-    SDL_RenderGetLogicalSize(app.renderer().get_sdl_renderer(), &lw, &lh);
+    SDL_GetRenderLogicalPresentation(app.renderer().get_sdl_renderer(), &lw, &lh, nullptr);
     return lw == w && lh == h;
 }
 
@@ -125,7 +125,7 @@ bool black_outside(const Picture& p, const LayoutRect& inside_rect) {
 /// The pointer is parked at a point of the picture on screen (the game draws its own cursor there): a frame compared with another shape's must have it in the same place of the page
 void park_pointer(Application& app) {
     SDL_MouseMotionEvent motion{};
-    motion.type = SDL_MOUSEMOTION;
+    motion.type = SDL_EVENT_MOUSE_MOTION;
     motion.x = 10;
     motion.y = 10;
     app.handle_mouse_motion(motion);
@@ -458,7 +458,7 @@ void test_other_pages_and_pointer() {
         Application& app = rig.app;
         app.hud().dismiss_match_start_modal();
         SDL_MouseMotionEvent motion{};
-        motion.type = SDL_MOUSEMOTION;
+        motion.type = SDL_EVENT_MOUSE_MOTION;
         motion.x = 1200;
         motion.y = 500;
         app.handle_mouse_motion(motion);
@@ -477,7 +477,7 @@ void test_other_pages_and_pointer() {
         Application& app = rig.app;
         app.hud().dismiss_match_start_modal();
         SDL_MouseMotionEvent motion{};
-        motion.type = SDL_MOUSEMOTION;
+        motion.type = SDL_EVENT_MOUSE_MOTION;
         motion.x = 1900;
         motion.y = 530;
         app.handle_mouse_motion(motion);
@@ -493,7 +493,7 @@ void test_other_pages_and_pointer() {
         if (!rig.ok) return;
         Application& app = rig.app;
         SDL_MouseMotionEvent motion{};
-        motion.type = SDL_MOUSEMOTION;
+        motion.type = SDL_EVENT_MOUSE_MOTION;
         motion.x = 300;
         motion.y = 200;
         app.handle_mouse_motion(motion);
@@ -625,8 +625,8 @@ void test_guards() {
 int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;                                                 // SDL2main renames main to SDL_main(int, char**) on Windows: the signature must be this one
-    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);                      // (the environment survives SDL_Quit, which the end of an application calls; a hint does not): nothing is shown or heard
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);                      // (the environment survives SDL_Quit, which the end of an application calls; a hint does not): nothing is shown or heard
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
     SDL_Init(SDL_INIT_VIDEO);
     assets::AssetArchive arc;
     if (!arc.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin")) {

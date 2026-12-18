@@ -673,8 +673,8 @@
     {
       "id": "text_taken_while_open",
       "file": "src/ants_app/application_game_menu.cpp",
-      "old": "        case SDL_TEXTINPUT:\n        case SDL_TEXTEDITING:",
-      "new": "        case SDL_TEXTEDITING:",
+      "old": "        case SDL_EVENT_TEXT_INPUT:\n        case SDL_EVENT_TEXT_EDITING:",
+      "new": "        case SDL_EVENT_TEXT_EDITING:",
       "build": [
         "test_game_menu"
       ],
@@ -983,8 +983,8 @@
     {
       "id": "wheel_reaches_the_map",
       "file": "src/ants_app/application_game_menu.cpp",
-      "old": "        case SDL_MOUSEBUTTONDOWN:\n        case SDL_MOUSEWHEEL:\n",
-      "new": "        case SDL_MOUSEBUTTONDOWN:\n",
+      "old": "        case SDL_EVENT_MOUSE_BUTTON_DOWN:\n        case SDL_EVENT_MOUSE_WHEEL:\n",
+      "new": "        case SDL_EVENT_MOUSE_BUTTON_DOWN:\n",
       "build": [
         "test_game_menu"
       ],

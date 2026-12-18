@@ -202,7 +202,7 @@ bool Renderer::init(SDL_Window* window,
     texture_cache_ = std::make_unique<TextureCache>(backend_.get(), archive);
 
 #ifdef ANTS_ENABLE_SDL_TTF
-    if (TTF_Init() == 0) {
+    if (TTF_Init()) {
         ttf_initialized_ = true;
         // The bundled UI face is Libre Franklin Medium (SIL Open Font License, assets/fonts/LibreFranklin-OFL.txt).
         // System fonts serve as a fallback only if the bundled asset is absent.
@@ -225,14 +225,14 @@ bool Renderer::init(SDL_Window* window,
                 std::fclose(f);
                 // How tall is the font's cell (ascent + descent) in em? The original's labels are sized by that cell height (GDI lfHeight), so every
                 // FontSize is opened at the point size whose cell height, after the 2x supersampling, is the label's height.
-                TTF_Font* probe = TTF_OpenFont(path.c_str(), 200);
+                TTF_Font* probe = TTF_OpenFont(path.c_str(), 200.0f);
                 if (probe == nullptr) continue;
-                const double cell_ratio = static_cast<double>(TTF_FontAscent(probe) - TTF_FontDescent(probe)) / 200.0;
+                const double cell_ratio = static_cast<double>(TTF_GetFontAscent(probe) - TTF_GetFontDescent(probe)) / 200.0;
                 TTF_CloseFont(probe);
                 bool ok = cell_ratio > 0.5;
                 static constexpr FontSize kSizes[kFontSizes] = {FontSize::Px12, FontSize::Px14, FontSize::Px18, FontSize::Px20, FontSize::Px24, FontSize::Px35, FontSize::Px96, FontSize::Px27, FontSize::Px10};
                 for (size_t i = 0; ok && i < kFontSizes; ++i) {
-                    fonts_[i] = TTF_OpenFont(path.c_str(), ttf_point_size(font_cell_height(kSizes[i]), cell_ratio));
+                    fonts_[i] = TTF_OpenFont(path.c_str(), static_cast<float>(ttf_point_size(font_cell_height(kSizes[i]), cell_ratio)));
                     ok = fonts_[i] != nullptr;
                 }
                 if (ok) {
@@ -583,7 +583,7 @@ void Renderer::set_level(const ants::assets::LevelData& level) {
         anim_id_digit_[d] = scene_cache_.anim_id_digit[static_cast<size_t>(d)];
     }
 
-    map_epoch_ms_ = SDL_GetTicks();
+    map_epoch_ms_ = ants::app::sdl::ticks_ms();
     template_now_ms_ = 0;
     if (renderer_3d_ && !in_world_image_ && (!backend_ || !backend_->get_render_target())) {
         renderer_3d_->on_level_changed();
@@ -597,7 +597,7 @@ void Renderer::begin_frame() {
     if (!backend_) return;
     ++frame_counter_;
     template_now_ms_ = (anim_clock_pin_ms_ >= 0) ? static_cast<uint32_t>(anim_clock_pin_ms_)
-                                                 : SDL_GetTicks() - map_epoch_ms_;
+                                                 : ants::app::sdl::ticks_ms() - map_epoch_ms_;
     backend_->clear(0, 0, 0, 255);                   // Black letterbox / background
     origin_ = LayoutPoint{};                         // (a frame starts in the picture's own numbers, whatever window the last one left open)
     restore_clip();                                  // (the picture, when it is smaller than the canvas: nothing is drawn beyond it)
@@ -1269,10 +1269,10 @@ bool Renderer::save_screenshot(const std::string& path) {
         return static_cast<bool>(out);
     }
 
-    SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormatFrom(rgba.data(), area.w, area.h, 32, area.w * 4, SDL_PIXELFORMAT_RGBA32);
+    SDL_Surface* surf = SDL_CreateSurfaceFrom(area.w, area.h, SDL_PIXELFORMAT_RGBA32, rgba.data(), area.w * 4);
     if (!surf) return false;
-    const bool ok = SDL_SaveBMP(surf, path.c_str()) == 0;
-    SDL_FreeSurface(surf);
+    const bool ok = SDL_SaveBMP(surf, path.c_str());
+    SDL_DestroySurface(surf);
     return ok;
 }
 

@@ -393,7 +393,7 @@ CursorType HUD::evaluate_cursor_with_shift(int32_t screen_x, int32_t screen_y, c
 
 void HUD::flash_pedestal(int slot) noexcept {
     if (slot < 0 || slot > 2) return;
-    const uint32_t now = ticks_fn_ ? ticks_fn_() : SDL_GetTicks();
+    const uint32_t now = ticks_fn_ ? ticks_fn_() : ants::app::sdl::ticks_ms();
     btnpush_until_ms_[slot] = now + 125;                      // BTNPUSH (FUN_01028ffe): pressed for 125 ms
 }
 

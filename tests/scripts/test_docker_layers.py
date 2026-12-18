@@ -454,10 +454,13 @@ class TheFlagsOfThePreWarming(unittest.TestCase):
         cls.core_flags = re.search(r'LINK_FLAGS "([^"]*)"', read("CMakeLists.txt")).group(1)
 
     def test_the_ports_are_the_ones_of_the_game(self):
-        for flag in re.findall(r"-sUSE_\w+=\d", self.app_flags):
+        ports = r"-sUSE_\w+=\d|--use-port=[\w.:-]+"                         # (SDL2's -sUSE_SDL=2 settings, SDL3's --use-port=sdl3)
+        self.assertTrue(re.findall(ports, self.app_flags), "the game links no port?")
+        for flag in re.findall(ports, self.app_flags):
             self.assertIn(flag, self.game)
-        self.assertEqual(sorted(re.findall(r"-sUSE_\w+=\d", self.game)), sorted(re.findall(r"-sUSE_\w+=\d", self.app_flags)))
+        self.assertEqual(sorted(re.findall(ports, self.game)), sorted(re.findall(ports, self.app_flags)))
         self.assertNotIn("-sUSE_", self.core, "the map core uses no port")
+        self.assertNotIn("--use-port", self.core, "the map core uses no port")
 
     def test_the_options_that_change_the_libraries_are_the_ones_of_the_game(self):
         for flag in re.findall(r"-s(?:ALLOW_MEMORY_GROWTH|WASM|FORCE_FILESYSTEM|INITIAL_MEMORY|MAXIMUM_MEMORY)=\d+", self.app_flags):

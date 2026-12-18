@@ -8,7 +8,7 @@
 //     what the 4:3 application draws, moved by (160, 30); every screen is composed for the whole canvas: test_wide_pages; the plate in the canvas's corner), the pointer over the bars (it is
 //     the picture's nearest edge pixel, the map scrolls), Alt+Enter, the screenshot.
 // Usage: test_canvas_layout. Exit code 0 when every check passes.
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <array>
@@ -30,6 +30,7 @@
 #endif
 
 #include "ants_app/application.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_app/canvas_layout.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/screen_layout.hpp"
@@ -92,7 +93,7 @@ std::filesystem::path temp_path(const std::string& name) {
 }
 
 void ensure_sdl() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     if (SDL_WasInit(SDL_INIT_VIDEO) == 0) SDL_Init(SDL_INIT_VIDEO);
 }
 
@@ -211,14 +212,14 @@ void test_fit_against_sdl() {
     for (const CanvasLayout& canvas : {CanvasLayout::of(Aspect::Wide16x9), CanvasLayout::of(Aspect::Classic4x3)}) {
         for (const std::pair<int32_t, int32_t>& size : {std::pair<int32_t, int32_t>{1920, 1080}, {3840, 2160}, {2560, 1440}, {1280, 720}, {2880, 1800}, {1366, 768}, {1440, 900}, {1920, 1200},
                                                          {2560, 1080}, {960, 540}, {1280, 960}, {854, 480}, {640, 480}, {800, 600}, {600, 400}, {1001, 777}}) {
-            SDL_Window* win = SDL_CreateWindow("canvas-fit", 0, 0, size.first, size.second, SDL_WINDOW_HIDDEN);
+            SDL_Window* win = SDL_CreateWindow("canvas-fit", size.first, size.second, SDL_WINDOW_HIDDEN);
             if (win == nullptr) continue;
-            SDL_Renderer* sr = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
+            SDL_Renderer* sr = SDL_CreateRenderer(win, SDL_SOFTWARE_RENDERER);
             if (sr != nullptr) {
-                SDL_RenderSetLogicalSize(sr, canvas.width, canvas.height);
+                SDL_SetRenderLogicalPresentation(sr, canvas.width, canvas.height, SDL_LOGICAL_PRESENTATION_LETTERBOX);
                 int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-                SDL_RenderLogicalToWindow(sr, 0.0f, 0.0f, &x0, &y0);
-                SDL_RenderLogicalToWindow(sr, static_cast<float>(canvas.width), static_cast<float>(canvas.height), &x1, &y1);
+                ants::app::sdl::render_coordinates_to_window(sr, 0.0f, 0.0f, &x0, &y0);
+                ants::app::sdl::render_coordinates_to_window(sr, static_cast<float>(canvas.width), static_cast<float>(canvas.height), &x1, &y1);
                 const CanvasFit f = canvas.fit(size.first, size.second);
                 ++compared;
                 const bool same = std::abs(x0 - f.viewport.x) <= 1 && std::abs(y0 - f.viewport.y) <= 1 && std::abs(x1 - f.viewport.right()) <= 1 && std::abs(y1 - f.viewport.bottom()) <= 1;
@@ -548,12 +549,12 @@ struct AppFixture {
     // a motion at the pixel (cx, cy) of the canvas (its middle), through the application's own event loop
     void motion_at_canvas(int cx, int cy) {
         int wx = 0, wy = 0;
-        SDL_RenderLogicalToWindow(app.renderer().get_sdl_renderer(), static_cast<float>(cx) + 0.5f, static_cast<float>(cy) + 0.5f, &wx, &wy);
+        ants::app::sdl::render_coordinates_to_window(app.renderer().get_sdl_renderer(), static_cast<float>(cx) + 0.5f, static_cast<float>(cy) + 0.5f, &wx, &wy);
         SDL_Event e{};
-        e.type = SDL_MOUSEMOTION;
+        e.type = SDL_EVENT_MOUSE_MOTION;
         e.motion.windowID = SDL_GetWindowID(window);
-        e.motion.x = wx;
-        e.motion.y = wy;
+        e.motion.x = static_cast<float>(wx);
+        e.motion.y = static_cast<float>(wy);
         SDL_PushEvent(&e);
     }
     void deliver() { app.run_frame_with_delta(0.001f); }          // (a headless application stops after 10 frames: the tests deliver fewer)
@@ -588,7 +589,7 @@ void test_application_aspects() {
             int32_t ww = 0, wh = 0;
             f.window_size(ww, wh);
             int lw = 0, lh = 0;
-            SDL_RenderGetLogicalSize(f.app.renderer().get_sdl_renderer(), &lw, &lh);
+            SDL_GetRenderLogicalPresentation(f.app.renderer().get_sdl_renderer(), &lw, &lh, nullptr);
             check(f.app.aspect() == Aspect::Classic4x3 && f.app.canvas() == CanvasLayout{640, 480} && lw == 640 && lh == 480, "default: the aspect is 4:3 and SDL's logical size 640 x 480");
             check_rect(f.app.picture(), LayoutRect{0, 0, 640, 480}, "default: the picture is the whole canvas");
             check_rect(f.app.renderer().picture(), LayoutRect{0, 0, 640, 480}, "default: the renderer's picture too");
@@ -606,7 +607,7 @@ void test_application_aspects() {
             int32_t ww = 0, wh = 0;
             f.window_size(ww, wh);
             int lw = 0, lh = 0;
-            SDL_RenderGetLogicalSize(f.app.renderer().get_sdl_renderer(), &lw, &lh);
+            SDL_GetRenderLogicalPresentation(f.app.renderer().get_sdl_renderer(), &lw, &lh, nullptr);
             check(f.app.aspect() == Aspect::Wide16x9 && f.app.canvas() == CanvasLayout{960, 540} && lw == 960 && lh == 540, "16:9: SDL's logical size is 960 x 540");
             // (M3 rewrote these three: in M2 the match screen was still the classic picture, centred at (160, 30); it is the wide frame now and fills the canvas; the original's pages are
             // recomposed for the whole canvas too: test_wide_pages)
@@ -622,7 +623,7 @@ void test_application_aspects() {
         check(f.ok, "--aspect " + name + " starts");
         if (!f.ok) continue;
         int lw = 0, lh = 0;
-        SDL_RenderGetLogicalSize(f.app.renderer().get_sdl_renderer(), &lw, &lh);
+        SDL_GetRenderLogicalPresentation(f.app.renderer().get_sdl_renderer(), &lw, &lh, nullptr);
         check(f.app.aspect() == aspect && f.app.canvas() == CanvasLayout::of(aspect) && lw == canvas_width_of(aspect) && lh == canvas_height_of(aspect), name + ": SDL's logical size is the shape's canvas");
         check(f.app.layout() == ScreenLayout::with_size(canvas_width_of(aspect), canvas_height_of(aspect)) && f.app.renderer().layout() == f.app.layout() && f.app.hud().layout() == f.app.layout(),
               name + ": the match screen is the canvas's layout, in the application, the renderer and the HUD");
@@ -636,7 +637,7 @@ void test_application_aspects() {
             int32_t ww = 0, wh = 0;
             f.window_size(ww, wh);
             SDL_Rect area{0, 0, 0, 0};
-            const bool have_area = SDL_GetDisplayUsableBounds(0, &area) == 0 || SDL_GetDisplayBounds(0, &area) == 0;
+            const bool have_area = ants::app::sdl::display_usable_bounds(0, &area) || ants::app::sdl::display_bounds(0, &area);
             const WindowRect expected = default_canvas_window(WindowRect{area.x, area.y, area.w, area.h}, 960, 540, 0, 0, 0, 0);
             check(have_area && ww == expected.w && wh == expected.h, "16:9: the window is the largest multiple of 480 x 270 in the display's area (" + std::to_string(ww) + " x " + std::to_string(wh) + ")");
             check(ww % 480 == 0 && wh % 270 == 0 && ww / 480 == wh / 270 && ww >= 960, "... a step of 0.5, at least 1x");
@@ -687,7 +688,7 @@ void test_application_aspects() {
                     check(g.ok, what + ": a window in the grid starts");
                     if (!g.ok) continue;
                     SDL_Rect area{0, 0, 0, 0};                                                           // (asked while the application is up: that is when SDL's video is)
-                    const bool have_area = SDL_GetDisplayUsableBounds(0, &area) == 0 || SDL_GetDisplayBounds(0, &area) == 0;
+                    const bool have_area = ants::app::sdl::display_usable_bounds(0, &area) || ants::app::sdl::display_bounds(0, &area);
                     check(have_area && area.w > 0 && area.h > 0, what + ": a display to lay the grid on");
                     const WindowRect first = g.app.window_created_rect();
                     const WindowRect expected = grid_cell_window(WindowRect{area.x, area.y, area.w, area.h}, 2, 2, cell, 28, 0, 0, 0, canvas_width_of(aspect), canvas_height_of(aspect));
@@ -705,7 +706,7 @@ void test_application_aspects() {
             sized.grid_cell = 3;
             AppFixture gs("", sized, false);
             SDL_Rect area3{0, 0, 0, 0};
-            const bool have_area3 = gs.ok && (SDL_GetDisplayUsableBounds(0, &area3) == 0 || SDL_GetDisplayBounds(0, &area3) == 0);
+            const bool have_area3 = gs.ok && (ants::app::sdl::display_usable_bounds(0, &area3) || ants::app::sdl::display_bounds(0, &area3));
             const WindowRect cell3 = grid_cell_window(WindowRect{area3.x, area3.y, area3.w, area3.h}, 2, 2, 3, 28, 0, 0, 0, 960, 540);
             check(have_area3 && gs.app.window_created_rect() == cell3, "--grid with --window-size: the cell decides, from the first moment");
         }
@@ -722,9 +723,9 @@ void test_application_aspects() {
                 int32_t ww = 0, wh = 0;
                 f.window_size(ww, wh);
                 SDL_Rect area{0, 0, 0, 0};
-                const bool have_area = SDL_GetDisplayUsableBounds(0, &area) == 0 || SDL_GetDisplayBounds(0, &area) == 0;
+                const bool have_area = ants::app::sdl::display_usable_bounds(0, &area) || ants::app::sdl::display_bounds(0, &area);
                 int top = 0, left = 0, bottom = 0, right = 0;
-                if (SDL_GetWindowBordersSize(f.window, &top, &left, &bottom, &right) != 0) {
+                if (!SDL_GetWindowBordersSize(f.window, &top, &left, &bottom, &right)) {
                     top = 28;
                     left = bottom = right = 0;
                 }
@@ -746,7 +747,7 @@ void test_application_aspects() {
                 int32_t ww = 0, wh = 0;
                 f.window_size(ww, wh);
                 SDL_Rect area{0, 0, 0, 0};
-                const bool have_area = SDL_GetDisplayUsableBounds(0, &area) == 0 || SDL_GetDisplayBounds(0, &area) == 0;
+                const bool have_area = ants::app::sdl::display_usable_bounds(0, &area) || ants::app::sdl::display_bounds(0, &area);
                 const WindowRect expected = default_canvas_window(WindowRect{area.x, area.y, area.w, area.h}, 960, 540, 0, 0, 0, 0);
                 check(have_area && ww == expected.w && wh == expected.h && ww != 1280 && std::abs(wh * 16 - ww * 9) <= 16,
                       "16:9 with --fullscreen: the window to go back to is the canvas's default (" + std::to_string(ww) + " x " + std::to_string(wh) + "), 16:9, not 1280 x 960");
@@ -800,7 +801,7 @@ void test_settings_key() {
 std::vector<uint8_t> read_canvas(Application& app, int32_t x, int32_t y, int32_t w, int32_t h) {
     std::vector<uint8_t> px(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, 0);
     SDL_Rect r{x, y, w, h};
-    SDL_RenderReadPixels(app.renderer().get_sdl_renderer(), &r, SDL_PIXELFORMAT_RGBA32, px.data(), w * 4);
+    ants::app::sdl::read_pixels_rgba32(app.renderer().get_sdl_renderer(), &r, px.data(), w * 4);
     return px;
 }
 
@@ -925,10 +926,10 @@ void test_pointer_over_bars() {
         auto center = [&]() { f.app.renderer().camera().center_on(600, 600, f.app.sim().grid().width(), f.app.sim().grid().height()); };
         auto window_motion = [&](int wx, int wy) {
             SDL_Event e{};
-            e.type = SDL_MOUSEMOTION;
+            e.type = SDL_EVENT_MOUSE_MOTION;
             e.motion.windowID = SDL_GetWindowID(f.window);
-            e.motion.x = wx;
-            e.motion.y = wy;
+            e.motion.x = static_cast<float>(wx);
+            e.motion.y = static_cast<float>(wy);
             SDL_PushEvent(&e);
             f.deliver();
         };
@@ -955,10 +956,10 @@ void test_pointer_over_bars() {
         auto center = [&]() { f.app.renderer().camera().center_on(600, 600, f.app.sim().grid().width(), f.app.sim().grid().height()); };
         auto window_motion = [&](int wx, int wy) {
             SDL_Event e{};
-            e.type = SDL_MOUSEMOTION;
+            e.type = SDL_EVENT_MOUSE_MOTION;
             e.motion.windowID = SDL_GetWindowID(f.window);
-            e.motion.x = wx;
-            e.motion.y = wy;
+            e.motion.x = static_cast<float>(wx);
+            e.motion.y = static_cast<float>(wy);
             SDL_PushEvent(&e);
             f.deliver();
         };
@@ -990,10 +991,10 @@ void test_pointer_over_bars() {
             auto center = [&]() { f.app.renderer().camera().center_on(600, 600, f.app.sim().grid().width(), f.app.sim().grid().height()); };
             auto window_motion = [&](int wx, int wy) {
                 SDL_Event e{};
-                e.type = SDL_MOUSEMOTION;
+                e.type = SDL_EVENT_MOUSE_MOTION;
                 e.motion.windowID = SDL_GetWindowID(f.window);
-                e.motion.x = wx;
-                e.motion.y = wy;
+                e.motion.x = static_cast<float>(wx);
+                e.motion.y = static_cast<float>(wy);
                 SDL_PushEvent(&e);
                 f.deliver();
             };
@@ -1036,9 +1037,8 @@ void test_pointer_over_bars() {
             const int32_t gy = cam.world_y;
             window_motion(w / 2, 5);                                           // in the top bar again: scrolling
             SDL_Event leave{};
-            leave.type = SDL_WINDOWEVENT;
             leave.window.windowID = SDL_GetWindowID(f.window);
-            leave.window.event = SDL_WINDOWEVENT_LEAVE;
+            leave.type = SDL_EVENT_WINDOW_MOUSE_LEAVE;
             SDL_PushEvent(&leave);
             f.deliver();
             check(f.app.pointer_outside(), at + ": a pointer that left the window (SDL's LEAVE) is gone");
@@ -1059,10 +1059,10 @@ void test_pointer_over_bars() {
             auto center = [&]() { f.app.renderer().camera().center_on(600, 600, f.app.sim().grid().width(), f.app.sim().grid().height()); };
             auto window_motion = [&](int wx, int wy) {
                 SDL_Event e{};
-                e.type = SDL_MOUSEMOTION;
+                e.type = SDL_EVENT_MOUSE_MOTION;
                 e.motion.windowID = SDL_GetWindowID(f.window);
-                e.motion.x = wx;
-                e.motion.y = wy;
+                e.motion.x = static_cast<float>(wx);
+                e.motion.y = static_cast<float>(wy);
                 SDL_PushEvent(&e);
                 f.deliver();
             };
@@ -1122,17 +1122,17 @@ void test_alt_enter() {
         SDL_Event e{};
         e.type = type;
         e.key.windowID = SDL_GetWindowID(w);
-        e.key.state = type == SDL_KEYDOWN ? SDL_PRESSED : SDL_RELEASED;
+        e.key.down = type == SDL_EVENT_KEY_DOWN;
         e.key.repeat = repeat ? 1 : 0;
-        e.key.keysym.sym = sym;
-        e.key.keysym.scancode = SDL_GetScancodeFromKey(sym);
-        e.key.keysym.mod = mod;
+        e.key.key = sym;
+        e.key.scancode = SDL_GetScancodeFromKey(sym, nullptr);
+        e.key.mod = mod;
         SDL_PushEvent(&e);
     };
-    auto fullscreen_of = [](SDL_Window* w) { return (SDL_GetWindowFlags(w) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0; };
+    auto fullscreen_of = [](SDL_Window* w) { return (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN) != 0; };
     auto open = [&](Application& app, Aspect aspect, bool match) {
-        SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");                            // (SDL_Quit clears the hints: set before every start)
-        SDL_SetHint(SDL_HINT_AUDIODRIVER, "dummy");
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");                            // (SDL_Quit clears the hints: set before every start)
+        SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
         ApplicationConfig cfg;
         cfg.headless = false;                                                  // a real window (of SDL's dummy driver) that has a fullscreen state
         cfg.skip_intro = true;
@@ -1153,24 +1153,24 @@ void test_alt_enter() {
             check(app.toggle_fullscreen() && fullscreen_of(window), "toggle_fullscreen() enters fullscreen and says so");
             check(!app.toggle_fullscreen() && !fullscreen_of(window), "toggle_fullscreen() again leaves it");
             // the key
-            key_event(window, SDL_KEYDOWN, SDLK_RETURN, KMOD_LALT);
+            key_event(window, SDL_EVENT_KEY_DOWN, SDLK_RETURN, SDL_KMOD_LALT);
             app.run_frame_with_delta(0.001f);
             check(fullscreen_of(window), "Alt+Enter enters fullscreen");
             check(app.state() == AppState::MapSelect, "... and the setup screen did not see the Enter (it would have started the match)");
-            key_event(window, SDL_KEYDOWN, SDLK_RETURN, KMOD_LALT);
+            key_event(window, SDL_EVENT_KEY_DOWN, SDLK_RETURN, SDL_KMOD_LALT);
             app.run_frame_with_delta(0.001f);
             check(!fullscreen_of(window), "Alt+Enter again leaves it");
-            key_event(window, SDL_KEYDOWN, SDLK_KP_ENTER, KMOD_RALT);
+            key_event(window, SDL_EVENT_KEY_DOWN, SDLK_KP_ENTER, SDL_KMOD_RALT);
             app.run_frame_with_delta(0.001f);
             check(fullscreen_of(window), "the keypad's Enter with the right Alt does the same");
-            key_event(window, SDL_KEYDOWN, SDLK_RETURN, KMOD_LALT, true);       // a held key: the auto-repeat does nothing (one repeat, then three: an even number would toggle back)
+            key_event(window, SDL_EVENT_KEY_DOWN, SDLK_RETURN, SDL_KMOD_LALT, true);       // a held key: the auto-repeat does nothing (one repeat, then three: an even number would toggle back)
             app.run_frame_with_delta(0.001f);
             check(fullscreen_of(window), "a held Alt+Enter toggles once: a repeat does nothing");
-            for (int i = 0; i < 3; ++i) key_event(window, SDL_KEYDOWN, SDLK_RETURN, KMOD_LALT, true);
+            for (int i = 0; i < 3; ++i) key_event(window, SDL_EVENT_KEY_DOWN, SDLK_RETURN, SDL_KMOD_LALT, true);
             app.run_frame_with_delta(0.001f);
             check(fullscreen_of(window), "... nor do three");
-            key_event(window, SDL_KEYDOWN, SDLK_a, KMOD_LALT);
-            key_event(window, SDL_KEYDOWN, SDLK_ESCAPE, KMOD_LALT);
+            key_event(window, SDL_EVENT_KEY_DOWN, SDLK_A, SDL_KMOD_LALT);
+            key_event(window, SDL_EVENT_KEY_DOWN, SDLK_ESCAPE, SDL_KMOD_LALT);
             app.run_frame_with_delta(0.001f);
             check(fullscreen_of(window), "Alt with any other key does nothing");
             check(!app.toggle_fullscreen() && !fullscreen_of(window), "(back to a window)");
@@ -1182,7 +1182,7 @@ void test_alt_enter() {
         check(open(app, Aspect::Classic4x3, false), "the classic application opens");
         SDL_Window* window = find_window();
         if (window != nullptr) {
-            key_event(window, SDL_KEYDOWN, SDLK_RETURN, 0);
+            key_event(window, SDL_EVENT_KEY_DOWN, SDLK_RETURN, 0);
             app.run_frame_with_delta(0.001f);
             check(!fullscreen_of(window), "Enter without Alt does not change the window");
             check(app.state() == AppState::Playing, "... it is the setup screen's START: the match began");
@@ -1196,10 +1196,10 @@ void test_alt_enter() {
         if (window != nullptr) {
             app.hud().update(app.sim().get_world_state(), 100);
             app.hud().set_chat_input("hello");
-            key_event(window, SDL_KEYDOWN, SDLK_RETURN, KMOD_LALT);
+            key_event(window, SDL_EVENT_KEY_DOWN, SDLK_RETURN, SDL_KMOD_LALT);
             app.run_frame_with_delta(0.001f);
             check(fullscreen_of(window) && app.hud().get_chat_input() == "hello", "Alt+Enter in a match toggles fullscreen and does not send the chat text");
-            key_event(window, SDL_KEYDOWN, SDLK_RETURN, 0);
+            key_event(window, SDL_EVENT_KEY_DOWN, SDLK_RETURN, 0);
             app.run_frame_with_delta(0.001f);
             check(app.hud().get_chat_input().empty(), "(Enter alone sends it)");
         }
@@ -1232,7 +1232,7 @@ void test_screenshot(const assets::AssetArchive& arc) {
         {640, 480, 640, 480, 640, 480, "4:3 at scale 1"},
     };
     for (const Case& c : cases) {
-        SDL_Window* win = SDL_CreateWindow("screenshot", 0, 0, c.win_w, c.win_h, SDL_WINDOW_HIDDEN);
+        SDL_Window* win = SDL_CreateWindow("screenshot", c.win_w, c.win_h, SDL_WINDOW_HIDDEN);
         Renderer r;
         const bool up = win != nullptr && r.init(win, arc);
         check(up, std::string("a renderer for ") + c.note);
@@ -1254,7 +1254,7 @@ void test_screenshot(const assets::AssetArchive& arc) {
         if (shot != nullptr) {
             const std::string at = std::string(c.note) + ": ";
             check(shot->w == c.shot_w && shot->h == c.shot_h, at + "the file is " + std::to_string(c.shot_w) + " x " + std::to_string(c.shot_h) + ", not " + std::to_string(shot->w) + " x " + std::to_string(shot->h));
-            SDL_Surface* conv = SDL_ConvertSurfaceFormat(shot, SDL_PIXELFORMAT_RGBA32, 0);
+            SDL_Surface* conv = SDL_ConvertSurface(shot, SDL_PIXELFORMAT_RGBA32);
             if (conv != nullptr) {
                 auto pixel = [&](int32_t x, int32_t y) {
                     const uint8_t* p = static_cast<const uint8_t*>(conv->pixels) + static_cast<size_t>(y) * static_cast<size_t>(conv->pitch) + static_cast<size_t>(x) * 4u;
@@ -1268,9 +1268,9 @@ void test_screenshot(const assets::AssetArchive& arc) {
                 check(pixel(w - 1, 0) == std::array<int, 3>{255, 0, 0} && pixel(0, h - 1) == std::array<int, 3>{255, 0, 0} && pixel(w - 1, h - 1)[0] + pixel(w - 1, h - 1)[2] > 0 &&
                           pixel(w / 2, h / 2) == std::array<int, 3>{255, 0, 0},
                       at + "the other corners and the middle are the canvas's red: no black bar and no empty part");
-                SDL_FreeSurface(conv);
+                SDL_DestroySurface(conv);
             }
-            SDL_FreeSurface(shot);
+            SDL_DestroySurface(shot);
         }
         std::error_code ignore;
         std::filesystem::remove(file, ignore);
@@ -1287,7 +1287,7 @@ void test_renderer_picture(const assets::AssetArchive& arc) {
     group("picture", "a picture inside a bigger canvas: everything the renderer draws lands at the picture's corner and nothing leaves the picture");
     ensure_sdl();
     const QuietStdout quiet;
-    SDL_Window* win = SDL_CreateWindow("picture", 0, 0, 960, 540, SDL_WINDOW_HIDDEN);
+    SDL_Window* win = SDL_CreateWindow("picture", 960, 540, SDL_WINDOW_HIDDEN);
     Renderer r;
     const bool up = win != nullptr && r.init(win, arc);
     check(up, "a renderer over a 960 x 540 window");
@@ -1301,7 +1301,7 @@ void test_renderer_picture(const assets::AssetArchive& arc) {
     auto pixel = [&](int32_t x, int32_t y) {
         uint8_t px[4] = {0, 0, 0, 0};
         SDL_Rect rect{x, y, 1, 1};
-        SDL_RenderReadPixels(sr, &rect, SDL_PIXELFORMAT_RGBA32, px, 4);
+        ants::app::sdl::read_pixels_rgba32(sr, &rect, px, 4);
         return std::array<int, 3>{px[0], px[1], px[2]};
     };
     const std::array<int, 3> kBlack{0, 0, 0};

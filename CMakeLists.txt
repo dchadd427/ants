@@ -83,50 +83,6 @@ elseif(MSVC)
     endif()
 endif()
 
-# Automated SDL2 resolution for Windows (PC)
-if(WIN32)
-    find_package(SDL2 QUIET)
-    if(NOT SDL2_FOUND)
-        include(FetchContent)
-        if(POLICY CMP0169)
-            cmake_policy(SET CMP0169 OLD)
-        endif()
-        if(POLICY CMP0135)
-            cmake_policy(SET CMP0135 NEW)
-        endif()
-        FetchContent_Declare(
-            SDL2_prebuilt
-            URL https://github.com/libsdl-org/SDL/releases/download/release-2.30.12/SDL2-devel-2.30.12-VC.zip
-            URL_HASH SHA256=1ca980f9964fb44cf94be235c9818fa1dc8e3f76b08096d751b2d689e5e37d02
-            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-        )
-        FetchContent_GetProperties(SDL2_prebuilt)
-        if(NOT sdl2_prebuilt_POPULATED)
-            FetchContent_Populate(SDL2_prebuilt)
-            set(SDL2_INCLUDE_DIRS "${sdl2_prebuilt_SOURCE_DIR}/include" CACHE PATH "SDL2 include directory" FORCE)
-            set(SDL2_LIBRARIES "${sdl2_prebuilt_SOURCE_DIR}/lib/x64/SDL2.lib;${sdl2_prebuilt_SOURCE_DIR}/lib/x64/SDL2main.lib" CACHE STRING "SDL2 libraries" FORCE)
-            set(SDL2_DLL "${sdl2_prebuilt_SOURCE_DIR}/lib/x64/SDL2.dll" CACHE FILEPATH "SDL2 runtime DLL" FORCE)
-        endif()
-    endif()
-
-    find_package(SDL2_ttf QUIET)
-    if(NOT SDL2_TTF_FOUND)
-        FetchContent_Declare(
-            SDL2_ttf_prebuilt
-            URL https://github.com/libsdl-org/SDL_ttf/releases/download/release-2.22.0/SDL2_ttf-devel-2.22.0-VC.zip
-            URL_HASH SHA256=94548d889a44b5301181a1d7b620cf5eab85ea657fcaa2ab4e8700916306eac2
-            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-        )
-        FetchContent_GetProperties(SDL2_ttf_prebuilt)
-        if(NOT sdl2_ttf_prebuilt_POPULATED)
-            FetchContent_Populate(SDL2_ttf_prebuilt)
-            set(SDL2_TTF_INCLUDE_DIRS "${sdl2_ttf_prebuilt_SOURCE_DIR}/include" CACHE PATH "SDL2_ttf include directory" FORCE)
-            set(SDL2_TTF_LIBRARIES "${sdl2_ttf_prebuilt_SOURCE_DIR}/lib/x64/SDL2_ttf.lib" CACHE STRING "SDL2_ttf libraries" FORCE)
-            set(SDL2_TTF_DLL "${sdl2_ttf_prebuilt_SOURCE_DIR}/lib/x64/SDL2_ttf.dll" CACHE FILEPATH "SDL2_ttf runtime DLL" FORCE)
-        endif()
-    endif()
-endif()
-
 # Sanitizer Option
 option(ENABLE_ASAN "Enable AddressSanitizer" OFF)
 if(ENABLE_ASAN)
@@ -208,8 +164,8 @@ endif()
 add_subdirectory(src/ants_net)
 add_subdirectory(src/ants_ai)         # the computer players (virtual clients, docs/BOTS.md): no SDL, no sockets, no threads, so it builds for the web too
 add_subdirectory(src/ants_replay)     # the replay file, its recorder and player (docs/REPLAYS.md): no SDL, no sockets, no threads, so it builds for the web too
-# The game program needs SDL2 (window, audio, fonts); a build of the libraries and tools alone does not: -DANTS_BUILD_APP=OFF
-option(ANTS_BUILD_APP "Build the game program (needs SDL2)" ON)
+# The game program needs SDL3 + SDL3_ttf (window, audio, fonts; cmake/ants_sdl3.cmake); a build of the libraries and tools alone does not: -DANTS_BUILD_APP=OFF
+option(ANTS_BUILD_APP "Build the game program (needs SDL3)" ON)
 if(ANTS_BUILD_APP)
     add_subdirectory(src/ants_app)
 endif()

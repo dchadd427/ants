@@ -70,7 +70,7 @@ void run_test_case(const std::string& name, const std::function<void()>& fn) {
 }
 
 bool is_dummy_driver_env() {
-    const char* drv = std::getenv("SDL_VIDEODRIVER");
+    const char* drv = std::getenv("SDL_VIDEO_DRIVER");
     return drv != nullptr && std::strcmp(drv, "dummy") == 0;
 }
 
@@ -231,9 +231,9 @@ RecordedSample record_bot_sample(uint32_t turns = 420u) {
 
 void send_key(Application& app, SDL_Keycode sym, uint16_t mod = 0) {
     SDL_KeyboardEvent ev{};
-    ev.type = SDL_KEYDOWN;
-    ev.keysym.sym = sym;
-    ev.keysym.mod = mod;
+    ev.type = SDL_EVENT_KEY_DOWN;
+    ev.key = sym;
+    ev.mod = mod;
     ev.repeat = 0;
     app.handle_key_down(ev);
 }
@@ -522,12 +522,12 @@ int main(int argc, char* argv[]) {
             send_key(app, SDLK_ESCAPE);
             ASSERT_EQ(menu_opened, 1);  // Second Esc (no lock) opens settings menu!
 
-            send_key(app, SDLK_a);
+            send_key(app, SDLK_A);
             ASSERT_EQ(app.replay_value(ReplayValue::FollowPlayer), kReplayFollowAuto);
-            send_key(app, SDLK_k);
+            send_key(app, SDLK_K);
             ASSERT_EQ(app.replay_value(ReplayValue::CameraLock), 1);
             ASSERT_TRUE(app.hud().hud_3d().replay_dock_state().camera_locked);
-            send_key(app, SDLK_k);
+            send_key(app, SDLK_K);
             ASSERT_EQ(app.replay_value(ReplayValue::CameraLock), 0);
             ASSERT_FALSE(app.hud().hud_3d().replay_dock_state().camera_locked);
             send_key(app, SDLK_SPACE);
@@ -571,9 +571,9 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(app.replay_value(ReplayValue::FollowPlayer), 2);
             send_key(app, SDLK_0);
             ASSERT_EQ(app.replay_value(ReplayValue::FollowPlayer), kReplayFollowAuto);
-            send_key(app, SDLK_f);
+            send_key(app, SDLK_F);
             ASSERT_EQ(app.replay_value(ReplayValue::FollowPlayer), kReplayFollowFree);
-            send_key(app, SDLK_k);
+            send_key(app, SDLK_K);
             ASSERT_EQ(app.replay_value(ReplayValue::CameraLock), 1);
             ASSERT_EQ(app.replay_value(ReplayValue::FollowPlayer), kReplayFollowAuto);
             app.replay_control(ReplayControl::SetCameraLock, 0);
@@ -908,7 +908,7 @@ int main(int argc, char* argv[]) {
 
     // 6. Live OpenGL 3.3 Core 3D render & screenshot capture of Replay & Live Spectate Docks
     if (!require_gl && is_dummy_driver_env()) {
-        std::cout << "  [SKIP] live OpenGL 3D Replay Dock capture skipped under SDL_VIDEODRIVER=dummy\n";
+        std::cout << "  [SKIP] live OpenGL 3D Replay Dock capture skipped under SDL_VIDEO_DRIVER=dummy\n";
     } else {
         const std::string models_dir = render3d::discover_models_3d_dir({}, {});
         if (models_dir.empty()) {
@@ -921,11 +921,10 @@ int main(int argc, char* argv[]) {
             TEST_CASE("RD5.1 Live OpenGL 3.3 Core renders native 3D Replay & Live Spectate Docks with YouTube-style Activity Graph") {
                 assets::AssetArchive archive;
                 ASSERT_TRUE(archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"));
-                ASSERT_EQ(SDL_Init(SDL_INIT_VIDEO), 0);
+                ASSERT_TRUE(SDL_Init(SDL_INIT_VIDEO));
 
                 Gl2dBackend::configure_gl_attributes();
                 SDL_Window* win = SDL_CreateWindow("ants_replay_director_gl",
-                                                   SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
                                                    960, 540,
                                                    SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL);
                 ASSERT_TRUE(win != nullptr);

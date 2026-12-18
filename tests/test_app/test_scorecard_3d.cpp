@@ -51,7 +51,7 @@ namespace ui3d = ants::app::ui_3d;
 namespace r3d = ants::app::render3d;
 
 bool is_dummy_driver_env() {
-    const char* drv = std::getenv("SDL_VIDEODRIVER");
+    const char* drv = std::getenv("SDL_VIDEO_DRIVER");
     return drv != nullptr && std::strcmp(drv, "dummy") == 0;
 }
 
@@ -713,10 +713,10 @@ int main(int argc, char* argv[]) {
     // 3. Live OpenGL 3.3 Core Visual Verification & 6 Screenshot Captures using REAL .glb models
     TEST_CASE("Live OpenGL 3D Scorecard renders REAL .glb anthills & ant portraits with zero GL errors") {
         if (!require_gl && is_dummy_driver_env()) {
-            std::cout << "(skipped GL under SDL_VIDEODRIVER=dummy) ";
+            std::cout << "(skipped GL under SDL_VIDEO_DRIVER=dummy) ";
             return;
         }
-        if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+        if (!SDL_Init(SDL_INIT_VIDEO)) {
             if (require_gl) {
                 ASSERT_TRUE(false);
             }
@@ -726,7 +726,6 @@ int main(int argc, char* argv[]) {
 
         ants::app::Gl2dBackend::configure_gl_attributes();
         SDL_Window* win = SDL_CreateWindow("test_scorecard_3d",
-                                           SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
                                            1280, 720,
                                            SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
         if (!win) {
@@ -869,8 +868,8 @@ int main(int argc, char* argv[]) {
 
     // 4. End-to-end Standalone Local & External-Lobby Post-Match "Back to Lobby" Flow (dummy driver after GL pass)
     TEST_CASE("Post-match Back to Lobby returns standalone local 3D match to MapSelect preserving settings, and honors ANTS_EXTERNAL_LOBBY") {
-        SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
-        SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+        SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
+        SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
         SDL_Init(SDL_INIT_VIDEO);
 
         // (a) Standalone local 3D match launched from menus: room_choice_applies() is true;
@@ -905,7 +904,7 @@ int main(int argc, char* argv[]) {
         // (b) Launched from Electron client (ANTS_EXTERNAL_LOBBY=1): room_choice_applies() is true,
         // and back_to_room() exits cleanly (is_running() == false) instead of trapping inside native MapSelect.
         {
-            SDL_setenv("ANTS_EXTERNAL_LOBBY", "1", 1);
+            SDL_setenv_unsafe("ANTS_EXTERNAL_LOBBY", "1", 1);
 #if defined(_WIN32)
             _putenv_s("ANTS_EXTERNAL_LOBBY", "1");
 #endif
@@ -922,7 +921,7 @@ int main(int argc, char* argv[]) {
             ASSERT_TRUE(app.room_choice_applies());
             app.back_to_room();
             ASSERT_FALSE(app.is_running());
-            SDL_setenv("ANTS_EXTERNAL_LOBBY", "0", 1);
+            SDL_setenv_unsafe("ANTS_EXTERNAL_LOBBY", "0", 1);
 #if defined(_WIN32)
             _putenv_s("ANTS_EXTERNAL_LOBBY", "0");
 #endif

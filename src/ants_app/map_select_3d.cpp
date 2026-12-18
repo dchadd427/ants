@@ -1124,7 +1124,7 @@ MapSelect3DAction MapSelect3D::on_key(SDL_Keycode key, uint16_t modifiers, bool 
     if (hub_enabled_ && chat_tab_ == MatchChatTab::Hub && hub_chat_.is_input_focused()) {
         return translate_hub_action(hub_chat_.on_key(key, modifiers, repeat));
     }
-    const bool accel = (modifiers & (KMOD_CTRL | KMOD_GUI)) != 0;
+    const bool accel = (modifiers & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
 
     if (focus_ == Focus::Search) {
         if (key == SDLK_ESCAPE) {
@@ -1202,7 +1202,7 @@ MapSelect3DAction MapSelect3D::on_key(SDL_Keycode key, uint16_t modifiers, bool 
     }
 
     // Unfocused screen navigation keys.
-    if (!repeat && key == SDLK_t && !accel && (modifiers & KMOD_ALT) == 0) {
+    if (!repeat && key == SDLK_T && !accel && (modifiers & SDL_KMOD_ALT) == 0) {
         chat_tab_ = MatchChatTab::Room;
         focus_ = Focus::Chat;
         swallow_t_char_ = true;

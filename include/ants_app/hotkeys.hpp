@@ -80,7 +80,7 @@ const HotkeyMeta* hotkey_meta_by_id(int action_id) noexcept;
 /// True when `chord` uses an allowed base key and is not a reserved OS/menu chord.
 bool is_allowed_hotkey_chord(const HotkeyChord& chord) noexcept;
 
-/// Converts an SDL_Keycode + SDL_Keymod pair into a normalized HotkeyChord (unifying KMOD_GUI -> ctrl).
+/// Converts an SDL_Keycode + SDL_Keymod pair into a normalized HotkeyChord (unifying SDL_KMOD_GUI -> ctrl).
 /// Returns an invalid chord (key == 0) if the key or combination is reserved or unsupported.
 HotkeyChord hotkey_chord_from_sdl(int32_t sdl_sym, uint16_t sdl_mod) noexcept;
 

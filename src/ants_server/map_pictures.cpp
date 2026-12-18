@@ -297,8 +297,8 @@ MapPictures::Start MapPictures::start(const Job& job) {
     std::vector<char*> argv;
     for (const std::string& a : args) argv.push_back(const_cast<char*>(a.c_str()));
     argv.push_back(nullptr);
-    static char env_video[] = "SDL_VIDEODRIVER=dummy";
-    static char env_audio[] = "SDL_AUDIODRIVER=dummy";
+    static char env_video[] = "SDL_VIDEO_DRIVER=dummy";
+    static char env_audio[] = "SDL_AUDIO_DRIVER=dummy";
     static char env_render[] = "SDL_RENDER_DRIVER=software";
     char* envp[] = {env_video, env_audio, env_render, nullptr};
     long open_max = sysconf(_SC_OPEN_MAX);

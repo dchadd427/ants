@@ -952,7 +952,7 @@ bool MapSelect3D::handle_color_popover_mouse_up(const HitTarget& now, MapSelect3
 bool MapSelect3D::handle_color_popover_key(SDL_Keycode key, uint16_t modifiers, bool repeat,
                                            MapSelect3DAction& out_act) {
     if (!is_color_popover_open()) return false;
-    const bool accel = (modifiers & (KMOD_CTRL | KMOD_GUI)) != 0;
+    const bool accel = (modifiers & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
     if (!repeat && key == SDLK_ESCAPE) {
         close_color_popover();
         return true;
@@ -960,11 +960,11 @@ bool MapSelect3D::handle_color_popover_key(SDL_Keycode key, uint16_t modifiers, 
     if (focus_ != Focus::ColorHex) return false;
 
     const uint8_t seat = static_cast<uint8_t>(color_popover_seat_);
-    if (accel && key == SDLK_a) {
+    if (accel && key == SDLK_A) {
         color_hex_select_all_ = true;
         return true;
     }
-    if (accel && key == SDLK_v) {
+    if (accel && key == SDLK_V) {
         const std::string clip = clipboard_get_ ? clipboard_get_() : read_default_clipboard();
         const std::string clean = sanitize_pasted_hex(clip);
         if (!clean.empty()) {

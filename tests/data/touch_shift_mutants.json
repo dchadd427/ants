@@ -4,7 +4,7 @@
   {
    "id": "shift_not_read_at_the_release",
    "file": "src/ants_app/hud_pointer.cpp",
-   "old": "pointer_release(sim, camera, x, y, is_shift_held() || (mod & KMOD_SHIFT) != 0);",
+   "old": "pointer_release(sim, camera, x, y, is_shift_held() || (mod & SDL_KMOD_SHIFT) != 0);",
    "new": "pointer_release(sim, camera, x, y, (mod & 0) != 0);",
    "build": "test_touch_app",
    "test": "timeout 600 ./build/tests/test_app/test_touch_app"
