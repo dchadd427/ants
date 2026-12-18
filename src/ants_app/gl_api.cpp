@@ -254,6 +254,16 @@ bool load(std::string* missing_out) {
     load_one("glReadPixels", f.ReadPixels);
     load_one("glFinish", f.Finish);
     load_one("glFlush", f.Flush);
+    resolve_proc("glGenQueries", f.GenQueries, nullptr);
+    resolve_proc("glDeleteQueries", f.DeleteQueries, nullptr);
+    resolve_proc("glBeginQuery", f.BeginQuery, nullptr);
+    resolve_proc("glEndQuery", f.EndQuery, nullptr);
+    resolve_proc("glGetQueryObjectuiv", f.GetQueryObjectuiv, nullptr);
+    resolve_proc("glGetQueryObjectui64v", f.GetQueryObjectui64v, nullptr);
+    resolve_proc("glFenceSync", f.FenceSync, nullptr);
+    resolve_proc("glClientWaitSync", f.ClientWaitSync, nullptr);
+    resolve_proc("glDeleteSync", f.DeleteSync, nullptr);
+    resolve_proc("glGetBufferSubData", f.GetBufferSubData, nullptr);
 
     if (!ok) {
         g_funcs = Functions{};

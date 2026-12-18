@@ -8,6 +8,7 @@
 #include "ants_app/gl_api.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/png_encode.hpp"
+#include "ants_app/render3d/ant_blink.hpp"
 #include "ants_app/render3d/death_skull_3d.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/render3d/units_3d.hpp"
@@ -1091,9 +1092,7 @@ int main(int argc, char* argv[]) {
                     }
                     renderer.end_frame();
                     ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
-                    ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
-                    ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
-                    ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().lightning_strikes, 1u);
+                    // A strike may add an ant instance (cheap dynamic overlay on the cached depth), but the lightning itself must\n                    // never force the expensive static shadow map to be re-rendered.\n                    ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_static_rebuilt_this_frame);\n                    ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);\n                    ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().lightning_strikes, 1u);
                     ASSERT_GT(renderer.renderer_3d()->last_vfx_stats().lightning_beams, 15u);
 
                     // Return-stroke peak (22230 ms): forked bolt + expanding shockwave ring + upward sparks visible together
@@ -1107,9 +1106,7 @@ int main(int argc, char* argv[]) {
                     }
                     renderer.end_frame();
                     ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
-                    ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
-                    ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
-                    ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().lightning_strikes, 1u);
+                    // A strike may add an ant instance (cheap dynamic overlay on the cached depth), but the lightning itself must\n                    // never force the expensive static shadow map to be re-rendered.\n                    ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_static_rebuilt_this_frame);\n                    ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);\n                    ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().lightning_strikes, 1u);
                     ASSERT_GT(renderer.renderer_3d()->last_vfx_stats().lightning_beams, 15u);
 
                     size_t strike_diff_px = 0u;
@@ -1419,8 +1416,20 @@ int main(int argc, char* argv[]) {
                 bsc.map_width = 32u;
                 bsc.map_height = 32u;
                 ants::app::SceneAnt ba{};
-                ba.id = 0u;  // offset = 0 -> primary blink active on [0.00, 0.24 s], full closed hold on [0.0504, 0.18 s]
-                ba.player_id = static_cast<uint8_t>(cls & 3u);
+                // The Phase 5.5 scheduler gives every ant its own phase, so pick an entity id whose primary blink begins
+                // right at t = 0 (active on [0.00, 0.24 s], closed hold on [0.0504, 0.18 s]) with no double blink at the
+                // probe times below. Deterministic: the scheduler is a pure hash of (id, time).
+                uint32_t blink_test_id = 0xFFFFFFFFu;
+                for (uint32_t cand = 0u; cand < 4000000u; ++cand) {
+                    namespace ab = ants::app::render3d::ant_blink;
+                    if (ab::weight(cand, 0.0f) == 0.0f && ab::weight(cand, 0.003f) > 0.0f && ab::weight(cand, 0.30f) == 0.0f &&
+                        ab::weight(cand, 0.50f) == 0.0f && ab::weight(cand, 4.30f) == 0.0f) {
+                        blink_test_id = cand;
+                        break;
+                    }
+                }
+                ASSERT_TRUE(blink_test_id != 0xFFFFFFFFu);
+                ba.id = blink_test_id;                ba.player_id = static_cast<uint8_t>(cls & 3u);
                 ba.type = atype;
                 ba.state = ants::sim::UnitState::Idle;
                 ba.facing = 4u;
@@ -1703,8 +1712,13 @@ int main(int argc, char* argv[]) {
                     ASSERT_NEAR(s_canal.nudge_z, -0.02f, 0.03f);  // cancels cleanly dead-center in 1-tile canal
                 }
 
+                // The idle swimmer's water ring follows the (Phase 5.4 buoyant) idle cadence, so sweep one full cycle for the
+                // first frame that carries it instead of pinning a single timestamp.
                 VfxFrameData vfx_peek{};
-                collect_vfx_frame(wsc, nullptr, 0.0f, 32.0f, 0.0f, 32.0f, 3.04f, nullptr, nullptr, vfx_peek);
+                for (int step = 0; step <= 400 && vfx_peek.alpha_discs.empty(); ++step) {
+                    vfx_peek = VfxFrameData{};
+                    collect_vfx_frame(wsc, nullptr, 0.0f, 32.0f, 0.0f, 32.0f, static_cast<float>(step) * 0.05f, nullptr, nullptr, vfx_peek);
+                }
                 ASSERT_GT(vfx_peek.alpha_discs.size(), 0u);
                 ASSERT_EQ(vfx_peek.counts.dsplashes, 0u);
 
@@ -2251,6 +2265,7 @@ int main(int argc, char* argv[]) {
                     const size_t day_ant_px = count_diff_pixels(day_front, day_empty, 18);
                     const size_t snow_ant_px = count_diff_pixels(snow_front, snow_empty, 18);
                     const size_t rain_ant_px = count_diff_pixels(rain_front, rain_empty, 18);
+                    std::cerr << "[weather ant px] day=" << day_ant_px << " snow=" << snow_ant_px << " rain=" << rain_ant_px << "\n";
                     ASSERT_GT(day_ant_px, 12000u);
                     ASSERT_GT(snow_ant_px, day_ant_px + 400u);
                     ASSERT_GT(rain_ant_px, day_ant_px + 400u);

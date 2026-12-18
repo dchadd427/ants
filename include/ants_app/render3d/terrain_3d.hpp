@@ -200,6 +200,17 @@ private:
     std::vector<std::vector<float>> heights_;
     std::vector<bool> height_ready_;
     uint64_t height_revision_{0};
+    // Asynchronous chunk-height readback (PBO + fence): the bake never stalls the GPU pipeline.
+    struct HeightReadback {
+        gl::GLuint pbo{0};
+        void* sync{nullptr};
+        size_t heights_idx{0};
+        uint32_t epoch{0};
+    };
+    std::vector<HeightReadback> height_readbacks_;
+    uint32_t height_epoch_{0};
+    void poll_hyper_height_readbacks();
+    void drop_hyper_height_readbacks() noexcept;
 #endif
 #if defined(__EMSCRIPTEN__)
     GlShaderProgram land_prog_full_;

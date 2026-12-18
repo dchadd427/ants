@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Repack upgraded hyperreal GLBs into a size-capped ANTS3DPK v1 model pack (Phase 5.5).
+"""Repack upgraded hyperreal GLBs into a size-capped, triangle-budgeted ANTS3DPK v1 model pack (Phase 5.6).
+
+Phase 5.6 adds a per-model triangle budget (meshoptimizer decimation, see ``glb_decimate.py``): hero ants get a
+``--ant-lod0-tris`` main model and a much leaner ``--ant-lod1-tris`` model (zoomed-out view and shadow pass), hero
+props/anthills/foods get a few thousand triangles (normal maps carry the fine surface detail at RTS zoom) and
+repeated flora/rocks/clutter a lean count. Requires ``pip install meshoptimizer``; use ``--no-decimate`` for 5.5 output.
 
 Reads an existing pack directory (``ants_3d.pack``, ``items_3d.pack``, ``manifest_3d.json`` plus the
 terrain/texture packs), refreshes entries from a directory of master GLB exports, and writes a new pack
 directory in which every embedded PNG larger than a resolution cap is downscaled *during packing only*.
 Master GLB exports are never modified.
 
-* Props / foods / flora: embedded textures capped at ``--item-cap`` (default 512 px).
-* Hero ants and anthills: embedded textures capped at ``--hero-cap`` (default 1024 px).
+* Props / foods / flora: embedded textures capped at ``--item-cap`` (default 256 px).
+* Hero ants and anthills: embedded textures capped at ``--hero-cap`` (default 512 px).
 
 The runtime resamples every material layer into a 256 px texture array (``TextureLibrary3D::kArrayTexSize``),
-so a 512 px prop cap loses no on-screen detail.
+so these caps lose no on-screen detail.
 
 Usage::
 
@@ -173,9 +178,38 @@ def cap_glb_textures(data: bytes, cap: int) -> bytes:
     return build_glb(doc, bytes(out))
 
 
-def _job(args: Tuple[str, bytes, int]) -> Tuple[str, bytes]:
-    name, data, cap = args
+def _job(args: Tuple[str, bytes, int, int]) -> Tuple[str, bytes]:
+    name, data, cap, tris = args
+    if tris > 0:
+        import glb_decimate  # imported lazily so ``--no-decimate`` needs no meshoptimizer
+        data = glb_decimate.decimate_glb(data, tris, max_error=0.35 if tris <= 5000 else 0.2)
     return name, cap_glb_textures(data, cap)
+
+
+_FLORA = ("grass", "clover", "flower", "leaf", "plant", "ivy", "stick", "mush", "rock", "pin", "papclp", "lily",
+          "jacks", "screw", "bolt", "broken", "botcap", "cray", "wallup", "twig", "pebble", "stone")
+
+
+def item_tri_budget(name: str, args) -> int:
+    """Triangle budget for a pack item entry (0 = leave untouched)."""
+    stem = Path(name).stem.lower()
+    if stem in HERO_ITEM_STEMS:
+        return args.hill_tris
+    if stem.startswith("fd") or stem.startswith("pu_"):
+        return args.food_tris
+    if any(stem.startswith(f) or stem.startswith(f.upper()) for f in _FLORA):
+        return args.flora_tris
+    return args.prop_tris
+
+
+def _tri_count(data: bytes) -> int:
+    doc, _ = parse_glb(data)
+    n = 0
+    for mesh in doc.get("meshes", []):
+        for prim in mesh.get("primitives", []):
+            if "indices" in prim:
+                n += doc["accessors"][prim["indices"]]["count"] // 3
+    return n
 
 
 def aabb_footprint(data: bytes) -> Optional[float]:
@@ -217,9 +251,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--src-pack", type=Path, required=True, help="existing pack dir to start from")
     ap.add_argument("--exports", type=Path, required=True, help="master hyperreal GLB export dir (read only)")
     ap.add_argument("--out", type=Path, required=True, help="new pack dir")
-    ap.add_argument("--item-cap", type=int, default=512)
-    ap.add_argument("--hero-cap", type=int, default=1024)
-    ap.add_argument("--budget-mb", type=float, default=900.0, help="fail if items_3d.pack exceeds this")
+    ap.add_argument("--item-cap", type=int, default=256)
+    ap.add_argument("--hero-cap", type=int, default=512)
+    ap.add_argument("--budget-mb", type=float, default=450.0, help="fail if items_3d.pack exceeds this")
+    ap.add_argument("--no-decimate", action="store_true", help="skip triangle decimation (Phase 5.5 behaviour)")
+    ap.add_argument("--ant-lod0-tris", type=int, default=14000)
+    ap.add_argument("--ant-lod1-tris", type=int, default=4000)
+    ap.add_argument("--hill-tris", type=int, default=10000)
+    ap.add_argument("--food-tris", type=int, default=6000)
+    ap.add_argument("--prop-tris", type=int, default=5000)
+    ap.add_argument("--flora-tris", type=int, default=3000)
     ap.add_argument("--jobs", type=int, default=4)
     args = ap.parse_args(argv)
     if args.out.resolve() == args.src_pack.resolve() or args.exports.resolve() in args.out.resolve().parents:
@@ -257,27 +298,43 @@ def main(argv: Optional[List[str]] = None) -> int:
     def cap_for(name: str, hero: bool) -> int:
         return args.hero_cap if hero or Path(name).stem.lower() in HERO_ITEM_STEMS else args.item_cap
 
-    jobs: Dict[bytes, Tuple[str, bytes, int]] = {}
+    def tris_for(name: str, hero: bool) -> int:
+        if args.no_decimate:
+            return 0
+        if hero:
+            return args.ant_lod1_tris if name.endswith("_lod1.glb") else args.ant_lod0_tris
+        return item_tri_budget(name, args)
+
+    jobs: Dict[bytes, Tuple[str, bytes, int, int]] = {}
     plan: Dict[str, Tuple[bytes, int]] = {}
     for table, hero in ((ants, True), (items, False)):
         for name, data in table.items():
             if not name.endswith(".glb"):
                 continue
             cap = cap_for(name, hero)
-            digest = hashlib.sha256(data).digest() + cap.to_bytes(2, "big")
+            tris = tris_for(name, hero)
+            digest = hashlib.sha256(data).digest() + cap.to_bytes(2, "big") + tris.to_bytes(4, "big")
             plan[f"{'a' if hero else 'i'}:{name}"] = (digest, cap)
-            jobs.setdefault(digest, (name, data, cap))
-    print(f"[cap] {len(jobs)} unique GLB payloads -> item<={args.item_cap}px hero<={args.hero_cap}px")
+            jobs.setdefault(digest, (name, data, cap, tris))
+    print(f"[cap] {len(jobs)} unique GLB payloads -> item<={args.item_cap}px hero<={args.hero_cap}px "
+          f"decimate={'off' if args.no_decimate else 'on'}")
     results: Dict[bytes, bytes] = {}
     with ProcessPoolExecutor(max_workers=args.jobs) as pool:
         for (digest, _job_args), (name, out) in zip(jobs.items(), pool.map(_job, jobs.values(), chunksize=1)):
             results[digest] = out
-            print(f"  {name:28s} {len(_job_args[1]) / 1e6:7.2f} -> {len(out) / 1e6:7.2f} MB", flush=True)
+            tri_note = ""
+            if not args.no_decimate:
+                tri_note = f"  tris {_tri_count(_job_args[1]):>7d} -> {_tri_count(out):>6d}"
+            print(f"  {name:28s} {len(_job_args[1]) / 1e6:7.2f} -> {len(out) / 1e6:7.2f} MB{tri_note}", flush=True)
     for table, tag in ((ants, "a"), (items, "i")):
         for name in list(table):
             if name.endswith(".glb"):
                 table[name] = results[plan[f"{tag}:{name}"][0]]
 
+    if not args.no_decimate:
+        a_tris = sum(_tri_count(v) for k, v in ants.items() if k.endswith(".glb"))
+        i_tris = sum(_tri_count(v) for k, v in items.items() if k.endswith(".glb"))
+        print(f"[tris] ants {a_tris:,} | items {i_tris:,} (sum over entries)")
     ants_size, ants_sha = write_pack(args.out / "ants_3d.pack", ants)
     items_size, items_sha = write_pack(args.out / "items_3d.pack", items)
     manifest = json.loads((args.src_pack / "manifest_3d.json").read_text(encoding="utf-8"))

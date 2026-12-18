@@ -314,6 +314,18 @@ struct Functions {
     void (ANTS_GL_APIENTRY* ReadPixels)(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void* pixels) = nullptr;
     void (ANTS_GL_APIENTRY* Finish)() = nullptr;
     void (ANTS_GL_APIENTRY* Flush)() = nullptr;
+    // Optional (GL 3.3 core): timer queries for the desktop per-pass profiler; may stay null.
+    void (ANTS_GL_APIENTRY* GenQueries)(GLsizei n, GLuint* ids) = nullptr;
+    void (ANTS_GL_APIENTRY* DeleteQueries)(GLsizei n, const GLuint* ids) = nullptr;
+    void (ANTS_GL_APIENTRY* BeginQuery)(GLenum target, GLuint id) = nullptr;
+    void (ANTS_GL_APIENTRY* EndQuery)(GLenum target) = nullptr;
+    void (ANTS_GL_APIENTRY* GetQueryObjectuiv)(GLuint id, GLenum pname, GLuint* params) = nullptr;
+    void (ANTS_GL_APIENTRY* GetQueryObjectui64v)(GLuint id, GLenum pname, uint64_t* params) = nullptr;
+    // Optional (GL 3.2 / 1.5 core): fence sync + buffer readback for asynchronous PBO transfers; may stay null.
+    void* (ANTS_GL_APIENTRY* FenceSync)(GLenum condition, GLbitfield flags) = nullptr;
+    GLenum (ANTS_GL_APIENTRY* ClientWaitSync)(void* sync, GLbitfield flags, uint64_t timeout) = nullptr;
+    void (ANTS_GL_APIENTRY* DeleteSync)(void* sync) = nullptr;
+    void (ANTS_GL_APIENTRY* GetBufferSubData)(GLenum target, GLintptr offset, GLsizeiptr size, void* data) = nullptr;
 };
 
 const Functions& funcs() noexcept;
@@ -625,6 +637,39 @@ inline void renderbuffer_storage_multisample(GLenum target, GLsizei samples, GLe
 inline void read_pixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void* pixels) {
     ANTS_GL_CALL(ReadPixels)(x, y, width, height, format, type, pixels);
 }
+
+#if !defined(__EMSCRIPTEN__)
+// Desktop timer queries (GL 3.3 core). Entry points are optional: check query_timer_supported() first.
+inline constexpr GLenum kTimeElapsed          = 0x88BFu;
+inline constexpr GLenum kQueryResultAvailable = 0x8867u;
+inline constexpr GLenum kQueryResult          = 0x8866u;
+inline bool query_timer_supported() noexcept {
+    const Functions& f = funcs();
+    return f.GenQueries && f.DeleteQueries && f.BeginQuery && f.EndQuery && f.GetQueryObjectuiv && f.GetQueryObjectui64v;
+}
+inline void gen_queries(GLsizei n, GLuint* ids) { funcs().GenQueries(n, ids); }
+inline void delete_queries(GLsizei n, const GLuint* ids) { funcs().DeleteQueries(n, ids); }
+inline void begin_query(GLenum target, GLuint id) { funcs().BeginQuery(target, id); }
+inline void end_query(GLenum target) { funcs().EndQuery(target); }
+inline void get_query_objectuiv(GLuint id, GLenum pname, GLuint* params) { funcs().GetQueryObjectuiv(id, pname, params); }
+inline void get_query_objectui64v(GLuint id, GLenum pname, uint64_t* params) { funcs().GetQueryObjectui64v(id, pname, params); }
+
+// Asynchronous pixel readback: bind a kPixelPackBuffer, read_pixels(..., offset 0), fence, poll later.
+inline constexpr GLenum kPixelPackBuffer = 0x88EBu;
+inline constexpr GLenum kStreamRead      = 0x88E1u;
+inline bool async_readback_supported() noexcept {
+    const Functions& f = funcs();
+    return f.FenceSync && f.ClientWaitSync && f.DeleteSync && f.GetBufferSubData;
+}
+inline void* fence_sync() { return funcs().FenceSync(0x9117u /* GL_SYNC_GPU_COMMANDS_COMPLETE */, 0u); }
+/// True once the GPU has passed the fence (never blocks).
+inline bool fence_signaled(void* sync) {
+    const GLenum r = funcs().ClientWaitSync(sync, 0u, 0u);
+    return r == 0x911Au /* ALREADY_SIGNALED */ || r == 0x911Cu /* CONDITION_SATISFIED */;
+}
+inline void delete_sync(void* sync) { funcs().DeleteSync(sync); }
+inline void get_buffer_sub_data(GLenum target, GLintptr offset, GLsizeiptr size, void* data) { funcs().GetBufferSubData(target, offset, size, data); }
+#endif
 inline void finish() { ANTS_GL_CALL(Finish)(); }
 inline void flush() { ANTS_GL_CALL(Flush)(); }
 

@@ -51,7 +51,7 @@ void main() {
 }
 )GLSL";
 
-constexpr const char* kHyperPostFs = R"GLSL(
+constexpr const char* kHyperToneFs = R"GLSL(
 in vec2 v_uv;
 out vec4 fragColor;
 uniform sampler2D u_scene;
@@ -159,6 +159,27 @@ vec3 film(vec2 uv, vec3 shade) {
     x *= vec3(0.972, 1.000, 1.036);
     return agxTone(x * 1.46);
 }
+void main() {
+    vec3 c = film(v_uv, computeContactOcclusion(v_uv));
+    fragColor = vec4(c, dot(c, vec3(0.299, 0.587, 0.114)));
+}
+)GLSL";
+
+constexpr const char* kHyperPostFs = R"GLSL(
+in vec2 v_uv;
+out vec4 fragColor;
+uniform sampler2D u_tone;   // Pass A output: AO + bloom + AgX tone-mapped colour, alpha = luma
+uniform sampler2D u_depth;
+uniform vec3 u_projection;  // ortho depth span (zero for perspective), near, far
+uniform vec2 u_pixel;
+uniform float u_time;
+float distanceAt(vec2 uv) {
+    float d = texture(u_depth,uv).r;
+    if (u_projection.x > 0.0) return d*u_projection.x;
+    return u_projection.y*u_projection.z/mix(u_projection.z,u_projection.y,d);
+}
+vec3 film(vec2 uv) { return texture(u_tone, uv).rgb; }
+float filmLuma(vec2 uv) { return texture(u_tone, uv).a; }
 float hash12(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
@@ -167,18 +188,17 @@ float hash12(vec2 p) {
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 )GLSL" R"GLSL(
 void main() {
-    vec3 shade = computeContactOcclusion(v_uv);
     vec2 dx = vec2(u_pixel.x, 0.0), dy = vec2(0.0, u_pixel.y);
     // FXAA 3.11 quality edge & subpixel anti-aliasing (eliminates moving edge/grass shimmer).
-    vec3 c  = film(v_uv, shade);
-    vec3 n  = film(v_uv + dy, shade);
-    vec3 s  = film(v_uv - dy, shade);
-    vec3 e  = film(v_uv + dx, shade);
-    vec3 w  = film(v_uv - dx, shade);
-    vec3 nw = film(v_uv - dx + dy, shade);
-    vec3 ne = film(v_uv + dx + dy, shade);
-    vec3 sw = film(v_uv - dx - dy, shade);
-    vec3 se = film(v_uv + dx - dy, shade);
+    vec3 c  = film(v_uv);
+    vec3 n  = film(v_uv + dy);
+    vec3 s  = film(v_uv - dy);
+    vec3 e  = film(v_uv + dx);
+    vec3 w  = film(v_uv - dx);
+    vec3 nw = film(v_uv - dx + dy);
+    vec3 ne = film(v_uv + dx + dy);
+    vec3 sw = film(v_uv - dx - dy);
+    vec3 se = film(v_uv + dx - dy);
 
     float lC = luma(c), lN = luma(n), lS = luma(s), lE = luma(e), lW = luma(w);
     float lNW = luma(nw), lNE = luma(ne), lSW = luma(sw), lSE = luma(se);
@@ -208,14 +228,14 @@ void main() {
         vec2 stepDir = isHoriz ? vec2(u_pixel.x, 0.0) : vec2(0.0, u_pixel.y);
         vec2 uv1 = curUv - stepDir;
         vec2 uv2 = curUv + stepDir;
-        float end1 = luma(film(uv1, shade)) - lLocalAvg;
-        float end2 = luma(film(uv2, shade)) - lLocalAvg;
+        float end1 = filmLuma(uv1) - lLocalAvg;
+        float end2 = filmLuma(uv2) - lLocalAvg;
         bool reached1 = abs(end1) >= gScaled;
         bool reached2 = abs(end2) >= gScaled;
         for (int k = 0; k < 5; ++k) {
             if (reached1 && reached2) break;
-            if (!reached1) { uv1 -= stepDir * 1.5; end1 = luma(film(uv1, shade)) - lLocalAvg; reached1 = abs(end1) >= gScaled; }
-            if (!reached2) { uv2 += stepDir * 1.5; end2 = luma(film(uv2, shade)) - lLocalAvg; reached2 = abs(end2) >= gScaled; }
+            if (!reached1) { uv1 -= stepDir * 1.5; end1 = filmLuma(uv1) - lLocalAvg; reached1 = abs(end1) >= gScaled; }
+            if (!reached2) { uv2 += stepDir * 1.5; end2 = filmLuma(uv2) - lLocalAvg; reached2 = abs(end2) >= gScaled; }
         }
         float d1 = isHoriz ? (v_uv.x - uv1.x) : (v_uv.y - uv1.y);
         float d2 = isHoriz ? (uv2.x - v_uv.x) : (uv2.y - v_uv.y);
@@ -230,7 +250,7 @@ void main() {
         vec2 finalUv = v_uv;
 )GLSL" R"GLSL(        if (isHoriz) finalUv.y += finalOff * stepLen;
         else finalUv.x += finalOff * stepLen;
-        aa = film(finalUv, shade);
+        aa = film(finalUv);
     }
     // Phase 5.5 contrast adaptive sharpening (CAS): min/max-limited plus kernel restores gameplay-zoom detail with
     // no ringing (amp -> 0 near clipping) and no FXAA-edge halos (edgeMask). Strength adapts 0.42 -> 0.35 with contrast.
@@ -263,7 +283,7 @@ void main() {
             vec2 suv = clamp(v_uv + off, vec2(0.001), vec2(0.999));
             float zs = distanceAt(suv);
             float sw = 1.0 - 0.52 * smoothstep(0.16, 0.62, zHere - zs);
-            acc += film(suv, shade) * sw;
+            acc += film(suv) * sw;
             wsum += sw;
         }
         color = mix(color, acc / wsum, smoothstep(0.22, 0.95, coc));
@@ -272,8 +292,8 @@ void main() {
     float caW = smoothstep(0.48, 0.96, lensR);
     if (caW > 0.005) {
         vec2 caDir = normalize(lensP + vec2(1e-5)) * (caW * 1.25) * u_pixel;
-        float rCh = film(clamp(v_uv + caDir, vec2(0.001), vec2(0.999)), shade).r;
-        float bCh = film(clamp(v_uv - caDir, vec2(0.001), vec2(0.999)), shade).b;
+        float rCh = film(clamp(v_uv + caDir, vec2(0.001), vec2(0.999))).r;
+        float bCh = film(clamp(v_uv - caDir, vec2(0.001), vec2(0.999))).b;
         color.r = mix(color.r, rCh, 0.72 * caW);
         color.b = mix(color.b, bCh, 0.72 * caW);
     }
@@ -874,6 +894,15 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
     const int32_t gw = static_cast<int32_t>(grid.width());
     const int32_t gh = static_cast<int32_t>(grid.height());
     if (gw <= 0 || gh <= 0 || !gl::loaded()) return;
+    // The grid hash walks every cell, so re-check it at most once per second unless a chunk height bake landed
+    // (height_revision changes) or the level size changed.
+    const uint64_t height_rev = terrain_.height_revision();
+    if (hyper_debris_vao_[0] != 0u && hyper_debris_grid_w_ == gw && hyper_debris_grid_h_ == gh &&
+        height_rev == hyper_debris_height_rev_ && frame_id_ >= hyper_debris_check_frame_ &&
+        frame_id_ - hyper_debris_check_frame_ < 60u) {
+        return;
+    }
+    hyper_debris_check_frame_ = frame_id_;
     uint64_t h = UINT64_C(14695981039346656037);
     for (int32_t y = 0; y < gh; ++y) {
         for (int32_t x = 0; x < gw; ++x) {
@@ -896,6 +925,9 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
         std::fprintf(stderr, "Hyperrealism debris shadow shader unavailable: %s\n", err.c_str());
     }
 
+    // Culled per-cell draws make level-wide coverage affordable, so the old row-order caps (which starved the
+    // southern rows of big maps) are replaced by a global safety cap per kind.
+    constexpr size_t kDebrisSafetyCap = 250000u;
     std::vector<DebrisInstance> insts[4];
     insts[0].reserve(4800u);
     insts[1].reserve(1400u);
@@ -910,6 +942,16 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
     auto is_water = [&](int32_t x, int32_t y) -> bool {
         if (!grid.in_bounds(x, y)) return false;
         return grid.get_cell({x, y}).terrain_type == ants::sim::TERRAIN_WATER;
+    };
+    // Debris may straddle tile edges (no debris-free corridor along the grid); every spawn point is guarded so nothing
+    // lands in a wall, a base footprint, water or slate. The rand01 call count per tile is unchanged (deterministic).
+    auto placeable = [&](float wx, float wz) -> bool {
+        const int32_t ix = static_cast<int32_t>(std::floor(wx));
+        const int32_t iz = static_cast<int32_t>(std::floor(wz));
+        if (!grid.in_bounds(ix, iz)) return false;
+        const auto& c = grid.get_cell({ix, iz});
+        return !c.static_solid && c.base_owner_team == 255u && c.terrain_type == ants::sim::TERRAIN_WALKABLE &&
+               c.surface_type != ants::sim::SurfaceType::Slate;
     };
     auto near_anthill = [&](int32_t x, int32_t y) -> bool {
         for (int32_t dy = -3; dy <= 3; ++dy) {
@@ -963,7 +1005,7 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
                     if (gy < -0.12f || gy > 0.03f) continue;
                     const bool clod = k % 3 == 0;
                     auto& batch = insts[clod ? 3 : 0];
-                    if (batch.size() >= (clod ? 5600u : 4800u)) continue;
+                    if (batch.size() >= kDebrisSafetyCap) continue;
                     const float sc = 0.022f + rand01(rng) * 0.056f;
                     const float tone = 0.055f + 0.085f * rand01(rng);
                     const float wet = clod ? 0.16f + 0.14f * rand01(rng) : 0.12f + 0.12f * rand01(rng);
@@ -987,16 +1029,17 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
             const float cluster_prob = (mud_edge || water_bank) ? (c_field > 0.36f ? 0.68f : 0.16f)
                                      : (hill_ring ? (c_field > 0.40f ? 0.56f : 0.14f)
                                      : (mud_here ? 0.06f : (c_field > 0.52f ? 0.46f : 0.10f)));
-            if (insts[0].size() < 4800u && rand01(rng) < cluster_prob) {
-                const float cx = fx + 0.16f + rand01(rng) * 0.68f;
-                const float cz = fy + 0.16f + rand01(rng) * 0.68f;
+            if (insts[0].size() < kDebrisSafetyCap && rand01(rng) < cluster_prob) {
+                const float cx = fx + rand01(rng);
+                const float cz = fy + rand01(rng);
                 const int cl_n = 2 + static_cast<int>(rand01(rng) * 5.0f);
-                for (int k = 0; k < cl_n && insts[0].size() < 4800u; ++k) {
+                for (int k = 0; k < cl_n && insts[0].size() < kDebrisSafetyCap; ++k) {
                     const float ang = rand01(rng) * 6.2831853f;
                     const float dist = (k == 0) ? 0.0f : (0.04f + rand01(rng) * 0.26f);
                     const float wx = cx + std::cos(ang) * dist;
                     const float wz = cz + std::sin(ang) * dist;
                     const float s_rnd = rand01(rng);
+                    if (!placeable(wx, wz)) continue;
                     const float scale_mul = (k == 0) ? (0.85f + s_rnd * 1.05f) : (0.36f + s_rnd * s_rnd * 0.95f);
                     const float sc = 0.044f * scale_mul;
                     const float yaw = rand01(rng) * 6.2831853f;
@@ -1017,9 +1060,10 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
             // 2. Fallen backyard twigs, bark splinters & dry golden straw stalks.
             const float twig_prob = (mud_edge || water_bank || hill_ring) ? (c_field > 0.38f ? 0.36f : 0.10f)
                                   : (mud_here ? 0.05f : (c_field > 0.54f ? 0.22f : 0.04f));
-            if (insts[1].size() < 1400u && rand01(rng) < twig_prob) {
-                const float wx = fx + 0.14f + rand01(rng) * 0.72f;
-                const float wz = fy + 0.14f + rand01(rng) * 0.72f;
+            if (insts[1].size() < kDebrisSafetyCap && rand01(rng) < twig_prob) {
+                const float wx = fx + rand01(rng);
+                const float wz = fy + rand01(rng);
+                if (placeable(wx, wz)) {
                 const bool is_straw = rand01(rng) < 0.42f;
                 const float sc = is_straw ? (0.048f + rand01(rng) * 0.046f) : (0.046f + rand01(rng) * 0.052f);
                 const float yaw = rand01(rng) * 6.2831853f;
@@ -1029,15 +1073,17 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
                 const float tg = is_straw ? 0.38f : 0.19f;
                 const float tb = is_straw ? 0.21f : 0.12f;
                 insts[1].push_back({wx, gy, wz, sc, yaw, tilt, is_straw ? 0.62f : 1.0f, 0.86f, tr, tg, tb, 1.0f});
+                }
             }
 
             // 3. Miniature 3D grass blades & moss/clover sprigs tucked along banks, edges & dirt patches.
             const float grass_prob = (mud_edge || water_bank) ? (c_field > 0.32f ? 0.52f : 0.16f)
                                    : (hill_ring ? (c_field > 0.42f ? 0.34f : 0.08f)
                                    : (mud_here ? 0.0f : (c_field > 0.58f ? 0.24f : 0.04f)));
-            if (insts[2].size() < 2200u && !mud_here && rand01(rng) < grass_prob) {
-                const float wx = fx + 0.12f + rand01(rng) * 0.76f;
-                const float wz = fy + 0.12f + rand01(rng) * 0.76f;
+            if (insts[2].size() < kDebrisSafetyCap && !mud_here && rand01(rng) < grass_prob) {
+                const float wx = fx + rand01(rng);
+                const float wz = fy + rand01(rng);
+                if (placeable(wx, wz)) {
                 const float sc = 0.068f + rand01(rng) * 0.078f;
                 const float yaw = rand01(rng) * 6.2831853f;
                 const float g_var = 0.76f + rand01(rng) * 0.36f;
@@ -1047,15 +1093,17 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
                 const float gg = (dry_blade ? 0.25f : 0.24f) * g_var;
                 const float gb = (dry_blade ? 0.12f : 0.07f) * g_var;
                 insts[2].push_back({wx, gy, wz, sc, yaw, 0.0f, 1.0f, 0.70f, gr, gg, gb, 2.0f});
+                }
             }
 
             // 4. Layered 3D dirt clods / soil crumbs matched to local dry/wet earth so they rise right out of the ground!
             const float clod_prob = mud_here ? 0.34f : ((mud_edge || hill_ring) ? 0.78f : 0.62f);
-            if (insts[3].size() < 5600u && rand01(rng) < clod_prob) {
+            if (insts[3].size() < kDebrisSafetyCap && rand01(rng) < clod_prob) {
                 const int clod_n = 2 + static_cast<int>(rand01(rng) * 3.5f);
-                for (int k = 0; k < clod_n && insts[3].size() < 5600u; ++k) {
-                    const float wx = fx + 0.08f + rand01(rng) * 0.84f;
-                    const float wz = fy + 0.08f + rand01(rng) * 0.84f;
+                for (int k = 0; k < clod_n && insts[3].size() < kDebrisSafetyCap; ++k) {
+                    const float wx = fx - 0.10f + rand01(rng) * 1.20f;
+                    const float wz = fy - 0.10f + rand01(rng) * 1.20f;
+                    if (!placeable(wx, wz)) continue;
                     const float s_rnd = rand01(rng);
                     const float sc = 0.026f + s_rnd * s_rnd * 0.056f;
                     const float yaw = rand01(rng) * 6.2831853f;
@@ -1073,6 +1121,25 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
             }
         }
     }
+
+    // Bucket every kind into 8x8-tile cells (row-major) so draws can be culled to the view / shadow rectangle.
+    const int32_t cells_x = (gw + 7) / 8;
+    const int32_t cells_y = (gh + 7) / 8;
+    const auto cell_key = [&](const DebrisInstance& d) -> uint32_t {
+        const int32_t ix = std::clamp(static_cast<int32_t>(std::floor(d.x)), 0, gw - 1);
+        const int32_t iz = std::clamp(static_cast<int32_t>(std::floor(d.z)), 0, gh - 1);
+        return static_cast<uint32_t>((iz / 8) * cells_x + (ix / 8));
+    };
+    for (int m = 0; m < 4; ++m) {
+        std::stable_sort(insts[m].begin(), insts[m].end(),
+                         [&](const DebrisInstance& a, const DebrisInstance& b) { return cell_key(a) < cell_key(b); });
+        std::vector<uint32_t>& starts = hyper_debris_cell_start_[m];
+        starts.assign(static_cast<size_t>(cells_x) * static_cast<size_t>(cells_y) + 1u, 0u);
+        for (const DebrisInstance& d : insts[m]) ++starts[static_cast<size_t>(cell_key(d)) + 1u];
+        for (size_t i = 1; i < starts.size(); ++i) starts[i] += starts[i - 1u];
+    }
+    hyper_debris_cells_x_ = cells_x;
+    hyper_debris_cells_y_ = cells_y;
 
     std::vector<DebrisVertex> meshes_v[4];
     std::vector<uint32_t> meshes_i[4];
@@ -1126,12 +1193,60 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
     hyper_debris_grid_w_ = gw;
     hyper_debris_grid_h_ = gh;
     hyper_debris_grid_hash_ = h;
+    hyper_debris_height_rev_ = height_rev;
 #endif
 }
 
-void Renderer3D::draw_hyper_debris_shadow(const float light_vp[16], float time_sec) {
+void Renderer3D::draw_debris_cells(int kind, const float rect[4], bool shadow_pass) {
 #if defined(__EMSCRIPTEN__)
-    (void)light_vp; (void)time_sec;
+    (void)kind; (void)rect; (void)shadow_pass;
+#else
+    const size_t m = static_cast<size_t>(kind);
+    if (hyper_debris_vao_[m] == 0u || hyper_debris_inst_count_[m] == 0u || hyper_debris_index_count_[m] == 0u) return;
+    const std::vector<uint32_t>& starts = hyper_debris_cell_start_[m];
+    const int32_t cells_x = hyper_debris_cells_x_;
+    const int32_t cells_y = hyper_debris_cells_y_;
+    if (cells_x <= 0 || cells_y <= 0 || starts.size() != static_cast<size_t>(cells_x) * static_cast<size_t>(cells_y) + 1u) return;
+    const int32_t gw = hyper_debris_grid_w_;
+    const int32_t gh = hyper_debris_grid_h_;
+    const auto to_cell = [](float v, int32_t extent) {
+        return std::clamp(static_cast<int32_t>(std::floor(v)), 0, extent - 1) / 8;
+    };
+    if (rect[1] < 0.0f || rect[3] < 0.0f || rect[0] > static_cast<float>(gw) || rect[2] > static_cast<float>(gh)) return;
+    const int32_t cx0 = to_cell(rect[0], gw), cx1 = to_cell(rect[1], gw);
+    const int32_t cy0 = to_cell(rect[2], gh), cy1 = to_cell(rect[3], gh);
+    gl::bind_vertex_array(hyper_debris_vao_[m]);
+    gl::bind_buffer(gl::kArrayBuffer, hyper_debris_inst_vbo_[m]);
+    const gl::GLsizei stride = static_cast<gl::GLsizei>(sizeof(DebrisInstance));
+    const uint64_t tris_per_inst = hyper_debris_index_count_[m] / 3u;
+    for (int32_t cy = cy0; cy <= cy1; ++cy) {
+        const uint32_t first = starts[static_cast<size_t>(cy * cells_x + cx0)];
+        const uint32_t last = starts[static_cast<size_t>(cy * cells_x + cx1) + 1u];
+        if (last <= first) continue;
+        // GL 3.3 has no baseInstance: re-point the per-instance attributes at the run's byte offset.
+        const size_t base = static_cast<size_t>(first) * sizeof(DebrisInstance);
+        gl::vertex_attrib_pointer(2u, 4, gl::kFloat, gl::kFalse, stride,
+                                  reinterpret_cast<const void*>(base + offsetof(DebrisInstance, x)));
+        gl::vertex_attrib_pointer(3u, 4, gl::kFloat, gl::kFalse, stride,
+                                  reinterpret_cast<const void*>(base + offsetof(DebrisInstance, yaw)));
+        gl::vertex_attrib_pointer(4u, 4, gl::kFloat, gl::kFalse, stride,
+                                  reinterpret_cast<const void*>(base + offsetof(DebrisInstance, r)));
+        gl::draw_elements_instanced(gl::kTriangles, static_cast<gl::GLsizei>(hyper_debris_index_count_[m]),
+                                    gl::kUnsignedInt, nullptr, static_cast<gl::GLsizei>(last - first));
+        if (shadow_pass) {
+            ++stats_.shadow_draw_calls;
+            stats_.shadow_triangles += tris_per_inst * (last - first);
+        } else {
+            stats_.main_triangles += tris_per_inst * (last - first);
+        }
+    }
+    gl::bind_buffer(gl::kArrayBuffer, 0u);
+#endif
+}
+
+void Renderer3D::draw_hyper_debris_shadow(const float light_vp[16], float time_sec, uint32_t kind_mask, const float rect[4]) {
+#if defined(__EMSCRIPTEN__)
+    (void)light_vp; (void)time_sec; (void)kind_mask; (void)rect;
 #else
     if (!hyper_debris_shadow_prog_) return;
     gl::disable(gl::kCullFace);
@@ -1139,11 +1254,8 @@ void Renderer3D::draw_hyper_debris_shadow(const float light_vp[16], float time_s
     hyper_debris_shadow_prog_.set_mat4("u_lightViewProj", light_vp);
     hyper_debris_shadow_prog_.set_float("u_time", time_sec);
     for (int m = 0; m < 4; ++m) {
-        if (hyper_debris_vao_[m] == 0u || hyper_debris_inst_count_[m] == 0u || hyper_debris_index_count_[m] == 0u) continue;
-        gl::bind_vertex_array(hyper_debris_vao_[m]);
-        gl::draw_elements_instanced(gl::kTriangles, static_cast<gl::GLsizei>(hyper_debris_index_count_[m]),
-                                    gl::kUnsignedInt, nullptr,
-                                    static_cast<gl::GLsizei>(hyper_debris_inst_count_[m]));
+        if ((kind_mask & (1u << static_cast<uint32_t>(m))) == 0u) continue;
+        draw_debris_cells(m, rect, true);
     }
     gl::bind_vertex_array(0u);
 #endif
@@ -1153,8 +1265,9 @@ void Renderer3D::draw_hyper_debris(const float view_proj[16], const float light_
                                    const float key_dir[3], const float key_color[3], const float fill_dir[3],
                                    const float fill_color[3], const float sky_color[3], const float ground_color[3],
                                    float shadow_texel, float shadow_strength, bool use_shadow,
-                                   gl::GLuint shadow_tex, float time_sec) {
+                                   gl::GLuint shadow_tex, float time_sec, const float rect[4]) {
 #if defined(__EMSCRIPTEN__)
+    (void)rect;
     (void)view_proj; (void)light_vp; (void)camera_pos; (void)key_dir; (void)key_color;
     (void)fill_dir; (void)fill_color; (void)sky_color; (void)ground_color;
     (void)shadow_texel; (void)shadow_strength; (void)use_shadow; (void)shadow_tex; (void)time_sec;
@@ -1208,13 +1321,7 @@ void Renderer3D::draw_hyper_debris(const float view_proj[16], const float light_
         gl::bind_texture(gl::kTexture2D, hyper_hdri_tex_);
     }
 
-    for (int m = 0; m < 4; ++m) {
-        if (hyper_debris_vao_[m] == 0u || hyper_debris_inst_count_[m] == 0u || hyper_debris_index_count_[m] == 0u) continue;
-        gl::bind_vertex_array(hyper_debris_vao_[m]);
-        gl::draw_elements_instanced(gl::kTriangles, static_cast<gl::GLsizei>(hyper_debris_index_count_[m]),
-                                    gl::kUnsignedInt, nullptr,
-                                    static_cast<gl::GLsizei>(hyper_debris_inst_count_[m]));
-    }
+    for (int m = 0; m < 4; ++m) draw_debris_cells(m, rect, false);
     gl::bind_vertex_array(0u);
     gl::active_texture(gl::kTexture0);
 #endif
@@ -1226,6 +1333,7 @@ bool Renderer3D::ensure_hyper_hdr_fbo(int32_t w, int32_t h) {
     if (!sky_vao_ || w <= 0 || h <= 0) return false;
     std::string error;
     if ((!hyper_bloom_prog_ && !hyper_bloom_prog_.compile("hyper_bloom", kHyperFullscreenVs, kHyperBloomFs, &error)) ||
+        (!hyper_tone_prog_ && !hyper_tone_prog_.compile("hyper_tone", kHyperFullscreenVs, kHyperToneFs, &error)) ||
         (!hyper_post_prog_ && !hyper_post_prog_.compile("hyper_post", kHyperFullscreenVs, kHyperPostFs, &error))) {
         std::fprintf(stderr, "Hyperrealism preview unavailable: %s\n", error.c_str());
         hyperrealism_preview_ = false;
@@ -1235,6 +1343,8 @@ bool Renderer3D::ensure_hyper_hdr_fbo(int32_t w, int32_t h) {
     gl::gen_framebuffers(1, &hyper_fbo_);
     if (!hyper_fbo_) return false;
     gl::gen_framebuffers(2, hyper_bloom_fbo_);
+    gl::gen_framebuffers(1, &hyper_tone_fbo_);
+    gl::gen_textures(1, &hyper_tone_tex_);
     gl::gen_textures(1, &hyper_color_tex_);
     gl::gen_textures(1, &hyper_depth_tex_);
     gl::gen_textures(2, hyper_bloom_tex_);
@@ -1267,6 +1377,14 @@ bool Renderer3D::ensure_hyper_hdr_fbo(int32_t w, int32_t h) {
         attach(hyper_bloom_tex_[i], (w + 1) / 2, (h + 1) / 2, false);
         ok = gl::check_framebuffer_status(gl::kFramebuffer) == gl::kFramebufferComplete;
     }
+    if (ok) {
+        ok = hyper_tone_fbo_ && hyper_tone_tex_;
+        if (ok) {
+            gl::bind_framebuffer(gl::kFramebuffer, hyper_tone_fbo_);
+            attach(hyper_tone_tex_, w, h, false);
+            ok = gl::check_framebuffer_status(gl::kFramebuffer) == gl::kFramebufferComplete;
+        }
+    }
     gl::bind_texture(gl::kTexture2D, 0u);
     gl::bind_framebuffer(gl::kFramebuffer, 0u);
     if (!ok) {
@@ -1282,6 +1400,8 @@ void Renderer3D::destroy_hyper_hdr_fbo() noexcept {
     if (gl::loaded() && hyper_fbo_ != 0u) {
         gl::delete_framebuffers(1, &hyper_fbo_);
         gl::delete_framebuffers(2, hyper_bloom_fbo_);
+        if (hyper_tone_fbo_ != 0u) gl::delete_framebuffers(1, &hyper_tone_fbo_);
+        if (hyper_tone_tex_ != 0u) gl::delete_textures(1, &hyper_tone_tex_);
         gl::delete_textures(1, &hyper_color_tex_);
         gl::delete_textures(1, &hyper_depth_tex_);
         gl::delete_textures(2, hyper_bloom_tex_);
@@ -1289,6 +1409,7 @@ void Renderer3D::destroy_hyper_hdr_fbo() noexcept {
     hyper_fbo_ = hyper_color_tex_ = hyper_depth_tex_ = 0u;
     hyper_bloom_fbo_[0] = hyper_bloom_fbo_[1] = 0u;
     hyper_bloom_tex_[0] = hyper_bloom_tex_[1] = 0u;
+    hyper_tone_fbo_ = hyper_tone_tex_ = 0u;
     hyper_w_ = hyper_h_ = 0;
     hyper_active_ = false;
 }
@@ -1339,24 +1460,42 @@ void Renderer3D::composite_hyper_hdr(int32_t x, int32_t y, const LayoutRect& cli
                                              i == 1 ? 1.0f / static_cast<float>(bh) : 0.0f);
         gl::draw_arrays(gl::kTriangles, 0, 3);
     }
-    gl::bind_framebuffer(gl::kFramebuffer, 0u);
-    gl::viewport(x, y, hyper_w_, hyper_h_);
-    gl::enable(gl::kScissorTest);
-    gl::scissor(clip.x, clip.y, clip.w, clip.h);
-    hyper_post_prog_.use();
-    hyper_post_prog_.set_int("u_scene", 0);
-    hyper_post_prog_.set_int("u_depth", 1);
-    hyper_post_prog_.set_int("u_bloom", 2);
-    hyper_post_prog_.set_vec2("u_pixel", 1.0f / static_cast<float>(hyper_w_), 1.0f / static_cast<float>(hyper_h_));
-    hyper_post_prog_.set_vec3("u_projection", depth_span, near_plane, far_plane);
-    hyper_post_prog_.set_float("u_radius", radius);
-    hyper_post_prog_.set_vec3("u_sunScreen", sun_screen);
-    hyper_post_prog_.set_float("u_time", time_sec);
+    // Pass A: contact occlusion + bloom + AgX tone mapping, evaluated exactly once per pixel into an RGBA16F target
+    // (alpha = luma, so the AA stage never re-runs the tone curve per tap).
+    gl::bind_framebuffer(gl::kFramebuffer, hyper_tone_fbo_);
+    gl::viewport(0, 0, hyper_w_, hyper_h_);
+    hyper_tone_prog_.use();
+    hyper_tone_prog_.set_int("u_scene", 0);
+    hyper_tone_prog_.set_int("u_depth", 1);
+    hyper_tone_prog_.set_int("u_bloom", 2);
+    hyper_tone_prog_.set_vec2("u_pixel", 1.0f / static_cast<float>(hyper_w_), 1.0f / static_cast<float>(hyper_h_));
+    hyper_tone_prog_.set_vec3("u_projection", depth_span, near_plane, far_plane);
+    hyper_tone_prog_.set_float("u_radius", radius);
+    hyper_tone_prog_.set_vec3("u_sunScreen", sun_screen);
+    hyper_tone_prog_.set_float("u_time", time_sec);
     gl::bind_texture(gl::kTexture2D, hyper_color_tex_);
     gl::active_texture(gl::kTexture1);
     gl::bind_texture(gl::kTexture2D, hyper_depth_tex_);
     gl::active_texture(gl::kTexture2);
     gl::bind_texture(gl::kTexture2D, hyper_bloom_tex_[1]);
+    gl::draw_arrays(gl::kTriangles, 0, 3);
+
+    // Pass B: FXAA, contrast-adaptive sharpening, depth-of-field, chromatic aberration, dust, vignette and grain,
+    // each tap a single RGBA16F fetch of Pass A.
+    gl::bind_framebuffer(gl::kFramebuffer, 0u);
+    gl::viewport(x, y, hyper_w_, hyper_h_);
+    gl::enable(gl::kScissorTest);
+    gl::scissor(clip.x, clip.y, clip.w, clip.h);
+    hyper_post_prog_.use();
+    hyper_post_prog_.set_int("u_tone", 0);
+    hyper_post_prog_.set_int("u_depth", 1);
+    hyper_post_prog_.set_vec2("u_pixel", 1.0f / static_cast<float>(hyper_w_), 1.0f / static_cast<float>(hyper_h_));
+    hyper_post_prog_.set_vec3("u_projection", depth_span, near_plane, far_plane);
+    hyper_post_prog_.set_float("u_time", time_sec);
+    gl::active_texture(gl::kTexture0);
+    gl::bind_texture(gl::kTexture2D, hyper_tone_tex_);
+    gl::active_texture(gl::kTexture1);
+    gl::bind_texture(gl::kTexture2D, hyper_depth_tex_);
     gl::draw_arrays(gl::kTriangles, 0, 3);
     gl::bind_texture(gl::kTexture2D, 0u);
     gl::active_texture(gl::kTexture1);

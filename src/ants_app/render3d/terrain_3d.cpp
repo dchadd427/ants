@@ -770,6 +770,7 @@ void TerrainRenderer3D::destroy_map_resources() noexcept {
 #if !defined(__EMSCRIPTEN__)
     if (gl::loaded() && height_array_ != 0u) gl::delete_textures(1, &height_array_);
     height_array_ = 0u;
+    drop_hyper_height_readbacks();
     heights_.clear();
     height_ready_.clear();
 #endif
@@ -1185,6 +1186,7 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
         map_uploaded_ = true;
         if (terrain_changed) {
 #if !defined(__EMSCRIPTEN__)
+            drop_hyper_height_readbacks();
             heights_.clear();
             height_ready_.clear();
 #endif

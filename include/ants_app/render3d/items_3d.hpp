@@ -88,6 +88,9 @@ public:
     const std::vector<SparkEmitter3D>& spark_emitters() const noexcept { return spark_emitters_; }
     uint64_t dynamic_shadow_pose_hash() const noexcept { return dynamic_shadow_pose_hash_; }
     size_t dynamic_shadow_instance_count() const noexcept { return dynamic_shadow_instances_; }
+    /// FNV-style hash of every item instance that casts a non-moving shadow (asset, quantised pose/position/yaw/scale).
+    /// The desktop static shadow cache is rebuilt only when this changes.
+    uint64_t static_shadow_hash(bool include_grass) const noexcept;
 
     /// Returns true when a collected item group casts a continuously animated shadow (e.g. spinning
     /// power-up) and therefore belongs in the per-frame dynamic shadow pass.

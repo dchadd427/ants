@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -613,7 +614,8 @@ void capture_v51_small(SDL_Window* window, const Options& opt) {
         clip_total += draw(sim.get_world_state(), 2200u + ms, ms % ants::sim::TICK_MS);
         std::ostringstream fn;
         fn << "frame_" << std::setw(4) << std::setfill('0') << i << ".ppm";
-        save_ppm(renderer, out / "frames_v51" / fn.str(), width, height);
+        // ANTS_BENCH_NOSAVE=1 skips the 600 frame dumps so the clip is a pure GPU/CPU render benchmark.
+        if (std::getenv("ANTS_BENCH_NOSAVE") == nullptr) save_ppm(renderer, out / "frames_v51" / fn.str(), width, height);
     }
     report("v51_small_clip", clip_total, static_cast<int>(kClipFrames));
 }

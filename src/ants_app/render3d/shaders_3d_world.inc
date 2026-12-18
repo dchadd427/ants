@@ -393,7 +393,7 @@ flat out float v_chunkLayer;
 uniform sampler2DArray u_heightArray;
 out vec3 v_ground;
 vec3 hyperGroundHeight(ivec2 ij) {
-    return texelFetch(u_heightArray, ivec3(clamp(ij, ivec2(0), ivec2(129)), int(a_chunkLayer)), 0).rgb;
+    return texelFetch(u_heightArray, ivec3(clamp(ij, ivec2(0), ivec2(130)), int(a_chunkLayer)), 0).rgb;
 }
 // Water instances cover tight sub-rectangles of a chunk, so index by world offset from the chunk origin
 // (4 texels per tile, 1 texel halo) instead of the instance-local unit position.
@@ -2159,18 +2159,11 @@ void main() {
             // Slight moisture variation and shallow capillary troughs on the simulation grid.
 )GLSL" R"GLSL(
             if (pMsoft > 0.32 && depth <= 0.0 && paving < 0.25) {
-                vec2 mudP = p + (vec2(pores, tgNoise(p * 6.7)) - 0.5) * 0.044;
-                vec2 tileF = abs(fract(mudP) - 0.5);
-                float tileSeam = smoothstep(0.415, 0.495, max(tileF.x, tileF.y));
-                float tileVar = tgHash(floor(p) + vec2(3.7, 9.1));
+                // Continuous world-space moisture variation: no floor()/fract() lattice, so no tile seams.
                 float mudRhythm = smoothstep(0.32, 0.78, pMsoft) * (1.0 - smoothstep(0.0, 0.03, depth))
                                 * (1.0 - paving) * (1.0 - snowMask);
-                albedo *= mix(1.0, 0.945 + 0.11 * tileVar, mudRhythm);
-                albedo *= mix(1.0, 0.85, tileSeam * mudRhythm);
-                rough = mix(rough, clamp(rough * 0.72, 0.10, 0.42), tileSeam * mudRhythm * 0.80);
-                vec2 seamDir = sign(fract(mudP) - 0.5) * step(tileF.yx, tileF.xy);
-                N.xz += seamDir * (0.10 * tileSeam * mudRhythm);
-                N = normalize(N);
+                float moist = tgNoise(p * 0.83 + vec2(3.7, 9.1)) * 0.6 + tgNoise(p * 2.11 + vec2(5.3, 1.2)) * 0.4;
+                albedo *= mix(1.0, 0.945 + 0.11 * moist, mudRhythm);
             }
 )GLSL" R"GLSL(
             if (u_hasHdri != 0 && pMsoft > 0.04) {

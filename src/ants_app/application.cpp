@@ -1,4 +1,5 @@
 #include "ants_app/application.hpp"
+#include <cstdlib>
 #include "ants_app/app_icon.hpp"
 #include "ants_app/net_overlay.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
@@ -1248,10 +1249,22 @@ bool Application::should_run_web_frame(double now_ms) noexcept {
     return false;
 }
 
+namespace {
+/// Profiling aid: ANTS_BENCH_NOVSYNC=1 presents without VSync and without the software cap, so the log shows the
+/// renderer's true headroom instead of the display's refresh rate. Never set by the game itself.
+bool bench_uncapped() noexcept {
+    static const bool on = [] {
+        const char* env = std::getenv("ANTS_BENCH_NOVSYNC");
+        return env != nullptr && env[0] != '\0' && env[0] != '0';
+    }();
+    return on;
+}
+}  // namespace
+
 void Application::apply_frame_pacing() {
 #if !defined(__EMSCRIPTEN__)
     if (config_.headless || !renderer_) return;
-    renderer_->set_swap_interval(FramePacingPolicy::desired_swap_interval(menu_settings_.fps_limit));
+    renderer_->set_swap_interval(bench_uncapped() ? 0 : FramePacingPolicy::desired_swap_interval(menu_settings_.fps_limit));
 #endif
 }
 
@@ -1297,7 +1310,7 @@ int Application::run() {
 
         // User-selected frame rate cap (0 = Unlimited: tear-free VSync paces swaps at native refresh rate;
         // when the driver rejects VSync, fall back to software pacing at the active display's refresh rate).
-        if (!config_.headless && perf_freq > 0) {
+        if (!config_.headless && perf_freq > 0 && !bench_uncapped()) {
             const int32_t user_cap = menu_settings_.fps_limit;
             int32_t cap_fps = user_cap;
             if (cap_fps <= 0) {

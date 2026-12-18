@@ -1507,6 +1507,33 @@ bool Renderer3D::init_shadow_target(int32_t size, std::string* error_out) {
     shadow_map_size_ = target_size;
     shadow_target_failed_ = false;
     failed_shadow_size_ = 0;
+#if !defined(__EMSCRIPTEN__)
+    // Static shadow cache (best effort: when it cannot be created the renderer falls back to one combined pass).
+    gl::gen_textures(1, &shadow_static_tex_);
+    gl::gen_framebuffers(1, &shadow_static_fbo_);
+    bool static_ok = shadow_static_tex_ != 0u && shadow_static_fbo_ != 0u;
+    if (static_ok) {
+        gl::bind_texture(gl::kTexture2D, shadow_static_tex_);
+        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kNearest));
+        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kNearest));
+        gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kDepthComponent24),
+                         target_size, target_size, 0, gl::kDepthComponent, gl::kUnsignedInt, nullptr);
+        gl::bind_texture(gl::kTexture2D, 0u);
+        gl::bind_framebuffer(gl::kFramebuffer, shadow_static_fbo_);
+        gl::framebuffer_texture_2d(gl::kFramebuffer, gl::kDepthAttachment, gl::kTexture2D, shadow_static_tex_, 0);
+        gl::draw_buffers(1, &none_buf);
+        gl::read_buffer(gl::kNone);
+        static_ok = gl::check_framebuffer_status(gl::kFramebuffer) == gl::kFramebufferComplete;
+        gl::bind_framebuffer(gl::kFramebuffer, 0u);
+    }
+    if (!static_ok) {
+        if (shadow_static_fbo_ != 0u) gl::delete_framebuffers(1, &shadow_static_fbo_);
+        if (shadow_static_tex_ != 0u) gl::delete_textures(1, &shadow_static_tex_);
+        shadow_static_fbo_ = 0u;
+        shadow_static_tex_ = 0u;
+    }
+    shadow_static_valid_ = false;
+#endif
     return true;
 }
 
@@ -1514,9 +1541,14 @@ void Renderer3D::destroy_shadow_target() noexcept {
     if (gl::loaded()) {
         if (shadow_fbo_ != 0u) gl::delete_framebuffers(1, &shadow_fbo_);
         if (shadow_tex_ != 0u) gl::delete_textures(1, &shadow_tex_);
+        if (shadow_static_fbo_ != 0u) gl::delete_framebuffers(1, &shadow_static_fbo_);
+        if (shadow_static_tex_ != 0u) gl::delete_textures(1, &shadow_static_tex_);
     }
     shadow_fbo_ = 0u;
     shadow_tex_ = 0u;
+    shadow_static_fbo_ = 0u;
+    shadow_static_tex_ = 0u;
+    shadow_static_valid_ = false;
     shadow_valid_ = false;
     last_shadow_cx_ = last_shadow_cz_ = -1e9f;
     last_shadow_half_ = -1.0f;

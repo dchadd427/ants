@@ -188,6 +188,22 @@ uint64_t ItemsRenderer3D::mix_dynamic_shadow_instance(uint64_t hash,
     return hash;
 }
 
+uint64_t ItemsRenderer3D::static_shadow_hash(bool include_grass) const noexcept {
+    uint64_t hash = kDynamicShadowHashSeed;
+    for (const DrawGroup& g : draw_groups_) {
+        if (g.asset == nullptr || g.skip_shadow || g.is_dynamic_shadow || (!include_grass && g.is_grass)) continue;
+        const int32_t id = static_cast<int32_t>((reinterpret_cast<uintptr_t>(g.asset) >> 4u) & 0x7fffffffu);
+        const size_t end = static_cast<size_t>(g.base_instance) + static_cast<size_t>(g.instance_count);
+        for (size_t i = g.base_instance; i < end && i < flat_instances_.size(); ++i) {
+            // Pose rows (idle sway of static props) are deliberately NOT hashed: the shadow cache has always kept
+            // those shadows frozen until a prop is added, removed or moved.
+            InstanceData3D inst = flat_instances_[i];
+            inst.pose_row = 0.0f;
+            hash = mix_dynamic_shadow_instance(hash, id, inst);        }
+        hash ^= static_cast<uint64_t>(g.instance_count) * UINT64_C(0x9E3779B97F4A7C15);
+    }
+    return hash;
+}
 const GlModelAsset* ItemsRenderer3D::ensure_loaded(int32_t item_idx,
                                                    const ModelPackBundle& bundle,
                                                    TextureLibrary3D& tex_lib,

@@ -6,7 +6,11 @@
 // and exposes smoothed per-pass ms via `window.antsGetGpuTimings()` and `WebGpuTimings`.
 // On Desktop Native builds, every method compiles away to a zero-cost no-op.
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
+
+#include "ants_app/gl_api.hpp"
 
 #if defined(__EMSCRIPTEN__)
   #include <emscripten.h>
@@ -289,12 +293,35 @@ public:
         }
         timings_ = WebGpuTimings{};
         timings_.supported = (ants_web_gpu_timer_init_js() != 0);
+#else
+        shutdown();
+        if (!gl::query_timer_supported()) return;
+        for (Slot& s : slots_) {
+            gl::gen_queries(kNativePasses, s.queries);
+            for (int p = 0; p < kNativePasses; ++p) {
+                if (s.queries[p] == 0u) { shutdown(); return; }
+            }
+        }
+        have_queries_ = true;
+        timings_.supported = true;
 #endif
     }
 
     void shutdown() noexcept {
 #if defined(__EMSCRIPTEN__)
         ants_web_gpu_timer_shutdown_js();
+        timings_ = WebGpuTimings{};
+#else
+        if (have_queries_) {
+            if (active_pass_ >= 0) gl::end_query(gl::kTimeElapsed);
+            for (Slot& s : slots_) gl::delete_queries(kNativePasses, s.queries);
+        }
+        slots_ = {};
+        have_queries_ = false;
+        recording_ = false;
+        active_pass_ = -1;
+        has_sample_ = false;
+        smoothed_ = {};
         timings_ = WebGpuTimings{};
 #endif
     }
@@ -303,6 +330,57 @@ public:
     bool enabled() const noexcept { return enabled_; }
 
     void begin_frame() noexcept {
+#if !defined(__EMSCRIPTEN__)
+        if (!enabled_ || !have_queries_) return;
+        if (recording_) return;  // already begun this frame (shadow pass starts it before the main pass)
+        // Harvest finished slots (results arrive 2-3 frames late, so this never stalls the GPU).
+        for (Slot& s : slots_) {
+            if (!s.submitted) continue;
+            bool ready = true;
+            for (int p = 0; p < kNativePasses && ready; ++p) {
+                if (!s.used[static_cast<size_t>(p)]) continue;
+                gl::GLuint avail = 0u;
+                gl::get_query_objectuiv(s.queries[p], gl::kQueryResultAvailable, &avail);
+                ready = (avail != 0u);
+            }
+            if (!ready) continue;
+            const float alpha = has_sample_ ? 0.10f : 1.0f;
+            for (int p = 0; p < kNativePasses; ++p) {
+                float ms = 0.0f;
+                if (s.used[static_cast<size_t>(p)]) {
+                    uint64_t ns = 0u;
+                    gl::get_query_objectui64v(s.queries[p], gl::kQueryResult, &ns);
+                    ms = static_cast<float>(static_cast<double>(ns) * 1e-6);
+                }
+                float& sm = smoothed_[static_cast<size_t>(p)];
+                sm = sm * (1.0f - alpha) + ms * alpha;
+            }
+            s.submitted = false;
+            has_sample_ = true;
+        }
+        if (has_sample_) {
+            timings_.valid = true;
+            timings_.shadow_ms  = smoothed_[0];
+            timings_.ground_ms  = smoothed_[1];
+            timings_.models_ms  = smoothed_[2];
+            timings_.sky_ms     = smoothed_[3];
+            timings_.water_ms   = smoothed_[4];
+            timings_.blended_ms = smoothed_[5];
+            timings_.vfx_ms     = smoothed_[6];
+            timings_.post_ms    = smoothed_[7];
+            timings_.hud_ms     = smoothed_[8];
+            timings_.total_ms   = timings_.shadow_ms + timings_.ground_ms + timings_.models_ms + timings_.sky_ms +
+                                  timings_.water_ms + timings_.blended_ms + timings_.vfx_ms + timings_.post_ms +
+                                  timings_.hud_ms;
+        }
+        const size_t next = (write_idx_ + 1u) % slots_.size();
+        if (slots_[next].submitted) return;  // GPU still behind: skip timing this frame
+        write_idx_ = next;
+        slots_[write_idx_].used = {};
+        recording_ = true;
+        active_pass_ = -1;
+        return;
+#endif
 #if defined(__EMSCRIPTEN__)
         if (!enabled_ || !timings_.supported) return;
         const bool valid = (ants_web_gpu_timer_begin_frame_js() != 0);
@@ -328,7 +406,14 @@ public:
 #if defined(__EMSCRIPTEN__)
         if (enabled_ && timings_.supported) ants_web_gpu_timer_begin_pass_js(static_cast<int>(pass));
 #else
-        (void)pass;
+        if (!enabled_ || !recording_ || active_pass_ >= 0) return;
+        const int idx = static_cast<int>(pass);
+        if (idx < 0 || idx >= kNativePasses) return;
+        Slot& s = slots_[write_idx_];
+        if (s.used[static_cast<size_t>(idx)]) return;  // a pass may only be timed once per frame (queries cannot be re-begun)
+        gl::begin_query(gl::kTimeElapsed, s.queries[idx]);
+        s.used[static_cast<size_t>(idx)] = true;
+        active_pass_ = idx;
 #endif
     }
 
@@ -336,13 +421,26 @@ public:
 #if defined(__EMSCRIPTEN__)
         if (enabled_ && timings_.supported) ants_web_gpu_timer_end_pass_js(static_cast<int>(pass));
 #else
-        (void)pass;
+        if (!recording_ || active_pass_ != static_cast<int>(pass)) return;
+        gl::end_query(gl::kTimeElapsed);
+        active_pass_ = -1;
 #endif
     }
 
     void end_frame() noexcept {
 #if defined(__EMSCRIPTEN__)
         if (enabled_ && timings_.supported) ants_web_gpu_timer_end_frame_js();
+#else
+        if (!recording_) return;
+        if (active_pass_ >= 0) {
+            gl::end_query(gl::kTimeElapsed);
+            active_pass_ = -1;
+        }
+        Slot& s = slots_[write_idx_];
+        bool any = false;
+        for (bool u : s.used) any = any || u;
+        s.submitted = any;
+        recording_ = false;
 #endif
     }
 
@@ -351,6 +449,21 @@ public:
 private:
     WebGpuTimings timings_{};
     bool enabled_{false};
+#if !defined(__EMSCRIPTEN__)
+    static constexpr int kNativePasses = static_cast<int>(WebGpuPass::Count);
+    struct Slot {
+        gl::GLuint queries[kNativePasses]{};
+        std::array<bool, static_cast<size_t>(kNativePasses)> used{};
+        bool submitted{false};
+    };
+    std::array<Slot, 4> slots_{};
+    std::array<float, static_cast<size_t>(kNativePasses)> smoothed_{};
+    size_t write_idx_{0};
+    int active_pass_{-1};
+    bool recording_{false};
+    bool have_queries_{false};
+    bool has_sample_{false};
+#endif
 };
 
 class WebGpuPassScope {

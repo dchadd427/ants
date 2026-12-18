@@ -60,7 +60,12 @@ struct Render3DStats {
     uint32_t item_instances{0};
     uint32_t active_lod{0};
     uint64_t approx_vram_bytes{0};
+    uint64_t main_triangles{0};        // instanced model triangles submitted to the main colour pass (items + ants)
+    uint64_t shadow_triangles{0};      // triangles submitted to the shadow-map pass this frame (0 when the cached map is reused)
+    uint64_t terrain_triangles{0};     // terrain chunk triangles submitted this frame
+    uint32_t instance_attrib_binds{0}; // per-asset vertex-buffer/instance-attribute binds (main + shadow)
     bool shadow_updated_this_frame{false};
+    bool shadow_static_rebuilt_this_frame{false};  // desktop: the cached static shadow depth was re-rendered
 };
 
 enum class LightingPreset : uint8_t {
@@ -521,10 +526,14 @@ private:
                          bool is_jello,
                          float time_sec,
                          uint32_t& draw_calls_io);
+    // Combined = one pass with every caster (web / fallback). Static = non-moving items + static debris into
+    // shadow_static_tex_. Dynamic = ants, spinning power-ups and swaying grass on top of the blitted static depth.
+    enum class ShadowPassMode : uint8_t { Combined, Static, Dynamic };
     void draw_shadow_pass(size_t items_offset,
                           const float light_view_proj[16],
                           bool include_grass,
-                          bool high_detail_units = true);
+                          bool high_detail_units = true,
+                          ShadowPassMode mode = ShadowPassMode::Combined);
 
     ModelPackBundle bundle_;
     TextureLibrary3D tex_lib_;
@@ -553,6 +562,13 @@ private:
 
     gl::GLuint shadow_fbo_{0};
     gl::GLuint shadow_tex_{0};
+    // Desktop static shadow cache: depth of everything that does not move, blitted into shadow_tex_ each time
+    // an ant moves so only the dynamic casters are redrawn. Bit-identical to a single combined pass.
+    gl::GLuint shadow_static_fbo_{0};
+    gl::GLuint shadow_static_tex_{0};
+    bool shadow_static_valid_{false};
+    uint64_t last_static_hash_{0};
+    float shadow_cull_rect_[4]{0.0f, 1e6f, 0.0f, 1e6f};  // {x0, x1, z0, z1} tiles covered by the light box
     gl::GLuint shadow_fallback_tex_{0};
     int32_t shadow_map_size_{shadow_map_size_for(kDefaultGraphicsQuality)};
     float cached_light_vp_[16]{};
@@ -590,27 +606,34 @@ private:
     void bind_hyper_pbr_extras(bool enabled, float time_sec);
     void bind_hyper_terrain_textures(bool enabled) const noexcept;
     void ensure_hyper_debris_for_level(const ants::sim::Grid& grid);
-    void draw_hyper_debris_shadow(const float light_vp[16], float time_sec);
+    // rect = {x0, x1, z0, z1} in tiles: only the 8x8-tile cells touching it are drawn. Bit m of kind_mask selects debris kind m.
+    void draw_hyper_debris_shadow(const float light_vp[16], float time_sec, uint32_t kind_mask, const float rect[4]);
+    void draw_debris_cells(int kind, const float rect[4], bool shadow_pass);
     void draw_hyper_debris(const float view_proj[16], const float light_vp[16], const float camera_pos[3],
                            const float key_dir[3], const float key_color[3], const float fill_dir[3],
                            const float fill_color[3], const float sky_color[3], const float ground_color[3],
                            float shadow_texel, float shadow_strength, bool use_shadow,
-                           gl::GLuint shadow_tex, float time_sec);
+                           gl::GLuint shadow_tex, float time_sec, const float rect[4]);
     void composite_hyper_hdr(int32_t x, int32_t y, const LayoutRect& clip,
                              float depth_span, float near_plane, float far_plane, float radius,
                              const float view_proj[16], float cx, float cz, const float key_dir[3],
                              float time_sec);
     bool hyperrealism_preview_{false};
     bool hyper_active_{false};
-    GlShaderProgram hyper_bloom_prog_, hyper_post_prog_, hyper_debris_prog_, hyper_debris_shadow_prog_;
+    GlShaderProgram hyper_bloom_prog_, hyper_tone_prog_, hyper_post_prog_, hyper_debris_prog_, hyper_debris_shadow_prog_;
     gl::GLuint hyper_fbo_{}, hyper_color_tex_{}, hyper_depth_tex_{};
     gl::GLuint hyper_bloom_fbo_[2]{}, hyper_bloom_tex_[2]{};
+    gl::GLuint hyper_tone_fbo_{}, hyper_tone_tex_{};  // Pass A (AO + bloom + AgX once per pixel) feeding Pass B (AA / lens)
     gl::GLuint hyper_hdri_tex_{}, hyper_photo_albedo_{}, hyper_photo_normal_{}, hyper_photo_rh_{};
     bool hyper_has_chitin_photo_{false};
     gl::GLuint hyper_debris_vao_[4]{}, hyper_debris_vbo_[4]{}, hyper_debris_ibo_[4]{}, hyper_debris_inst_vbo_[4]{};
     uint32_t hyper_debris_index_count_[4]{}, hyper_debris_inst_count_[4]{};
     int32_t hyper_debris_grid_w_{0}, hyper_debris_grid_h_{0};
     uint64_t hyper_debris_grid_hash_{0};
+    uint64_t hyper_debris_height_rev_{0};
+    uint64_t hyper_debris_check_frame_{0};
+    std::vector<uint32_t> hyper_debris_cell_start_[4];  // prefix sums over 8x8-tile cells (row-major), per debris kind
+    int32_t hyper_debris_cells_x_{0}, hyper_debris_cells_y_{0};
     int32_t hyper_w_{}, hyper_h_{};
     gl::GLuint scene_fbo_{0};
     gl::GLuint scene_color_tex_{0};
@@ -632,6 +655,17 @@ private:
     int32_t failed_scene_fxaa_fbo_h_{0};
 #endif
     WebGpuTimerRing web_gpu_timer_{};
+    // Desktop profiler (ANTS_PERF_LOG=1): one summary line per ~2 s on stderr with the GPU pass split, draw calls and triangles.
+    struct PerfLogState {
+        bool checked{false};
+        bool enabled{false};
+        bool csv_header{false};
+        int64_t window_start_ns{0};
+        double cpu_ms_sum{0.0};
+        uint32_t frames{0};
+    } perf_log_{};
+    void perf_log_begin_frame() noexcept;
+    void perf_log_end_frame(double render_cpu_ms) noexcept;
     WebDynamicResController web_dyn_res_{};
     GraphicsQuality last_web_dyn_quality_{kDefaultGraphicsQuality};
 
