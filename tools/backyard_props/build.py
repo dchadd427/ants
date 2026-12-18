@@ -612,7 +612,7 @@ def bust():
     init("elvished")
     photo = plate("elvished")
     skin = mat("Painted vinyl", [1, 0.96, 0.91], 0.54, photo)
-    black = mat("Pomade", [0.008, 0.006, 0.0055], 0.28)
+    black = mat("Pomade", [0.008, 0.006, 0.0055], 0.35)
     ripple = mat("Brushed ridges", [0.013, 0.011, 0.01], 0.31)
     white = mat("Ivory glaze", [0.9, 0.865, 0.78], 0.37)
 
@@ -635,14 +635,18 @@ def bust():
     def shape(y):
         w = curve(
             [119, 194, 267, 331, 389, 431, 474, 497, 529, 545, 554],
-            [2, 96, 120, 123, 120, 114, 107, 94, 59, 34, 1],
+            [2, 96, 120, 123, 121, 116, 109, 97, 62, 35, 1],
             y,
         )
         z = curve(
-            [119, 220, 316, 402, 474, 522, 554], [5, 119, 141, 146, 144, 152, 136], y
+            [119, 220, 316, 402, 474, 518, 536, 548, 554],
+            [5, 119, 141, 146, 147, 155, 151, 140, 117],
+            y,
         )
         back = curve(
-            [119, 206, 297, 389, 470, 510, 554], [-7, -119, -144, -111, -33, 41, 132], y
+            [119, 206, 297, 389, 470, 510, 542, 554],
+            [-7, -131, -163, -140, -54, 22, 76, 115],
+            y,
         )
         return w, z, back
 
@@ -653,18 +657,18 @@ def bust():
             return exp(-(((X - a) / u) ** 2) - ((y - b) / v) ** 2)
 
         return (
-            31 * G(0, 383, 19, 54)
-            + 26 * G(0, 406, 22, 21)
+            26 * G(0, 382, 24, 62)
+            + 20 * G(0, 402, 25, 25)
             + 21 * G(22, 414, 12, 10)
             - 7 * G(19, 423, 7, 4)
             - 13 * G(58, 343, 42, 24)
             + 8 * G(58, 344, 22, 10)
             + 9 * G(61, 314, 44, 12)
             + 12 * G(73, 387, 32, 25)
-            - 9 * G(83, 440, 21, 33)
+            - 5 * G(83, 440, 21, 33)
             + 8 * G(0, 452, 53, 34)
-            + 7 * G(0, 459 - x * 0.045, 39, 6)
-            + 9 * G(0, 472 - x * 0.045, 34, 8)
+            + 5 * G(0, 459 - x * 0.045, 39, 6)
+            + 7 * G(0, 472 - x * 0.045, 34, 8)
             - 5 * G(0, 465 - x * 0.045, 43, 3)
             - 6 * G(0, 491, 32, 8)
             + 6 * G(0, 518, 30, 18)
@@ -673,86 +677,158 @@ def bust():
     def uv(x, y):
         return xyz((235 + x) / photo.width, y / photo.height)
 
-    a = np.linspace(-pi, pi, 257)
-    y = np.linspace(119, 554, 226)[:, None]
-    w, z, b = shape(y)
-    x = w * sin(a)
-    c = cos(a)
-    Z = (z + b) / 2 + (z - b) / 2 * c + np.maximum(c, 0) ** 2 * depth(x, y)
-    V = xyz(x, y, Z)
-    # Fade to a clean skin sample around the ears and nape
-    f = np.clip((c - 0.02) / 0.32, 0, 1)
-    u = uv(x * f + 82 * (1 - f), y * f + 385 * (1 - f))
-    grid(skin, V, u)
-    for s in [-1, 1]:
-        a = np.linspace(-pi, pi, 49)
-        t = np.linspace(-1.569, 1.569, 42)[:, None]
-        x = s * (124 + 26 * cos(t) * sin(a) + 6 * sin(t))
-        y = 375 - 51 * sin(t)
+    # Bake a portrait atlas so the front never projects across the temples.
+    from scipy.ndimage import map_coordinates
+
+    def face(a, y):
+        w, z, b = shape(y)
+        x = w * sin(a)
+        c = cos(a)
+        Z = (z + b) / 2 + (z - b) / 2 * c + np.maximum(c, 0) ** 2 * depth(x, y)
+        return xyz(x, y, Z)
+
+    def sample(x, y):
+        return np.stack(
+            [
+                map_coordinates(ch, [y, x], order=1, mode="nearest")
+                for ch in np.asarray(photo, float).transpose(2, 0, 1)
+            ],
+            2,
+        )
+
+    V = face(np.linspace(-pi, pi, 2048), np.linspace(119, 554, 896)[:, None])
+    x, y, z = V.transpose(2, 0, 1)
+    # Use the side cheek and jaw paint beyond the outside of each eye.
+    front = sample(235 + x, y)
+    # Remove the printed curl under the separate sculpted forelock.
+    patch = (
+        np.clip((y - 209) / 12, 0, 1)
+        * np.clip((292 - y) / 14, 0, 1)
+        * np.clip((41 - abs(x - 40)) / 9, 0, 1)
+    )
+    front += patch[:, :, None] * (sample(235 - abs(x), y) - front)
+    side = sample(
+        870 + 151 - 36 * np.tanh((z - 94) / 68), 80 + 324 + 63 * np.tanh((y - 407) / 90)
+    )
+    blend = np.clip((abs(np.linspace(-pi, pi, 2048)) - 0.77) / 0.54, 0, 1)[
+        None, :, None
+    ]
+    blend = blend * blend * (3 - 2 * blend)
+    atlas = Image.fromarray(((1 - blend) * front + blend * side).astype("uint8"))
+    portrait = mat("Portrait", [1, 0.96, 0.91], 0.62, atlas)
+    a = np.linspace(-pi, pi, 385)
+    y = np.linspace(119, 554, 291)[:, None]
+    grid(portrait, face(a, y), xyz((a + pi) / 2 / pi, (y - 119) / 435))
+
+    # Rolled helix surrounding a recessed concha and forked antihelix.
+    for sign in [-1, 1]:
+        a = np.linspace(-pi, pi, 145)
+        t = np.linspace(-1.569, 1.569, 105)[:, None]
+        r = cos(t)
+        h = r * sin(a)
+        d = r * cos(a)
+        y = 375 + 53 * h
+        z = -36 + 14 * h + 37 * d * (1 - 0.18 * h)
+
+        def bump(u, v, w, k, d=d, h=h):
+            return exp(-(((d - u) / w) ** 2) - ((h - v) / k) ** 2)
+
+        relief = 12 * exp(-(((r - 0.80) / 0.16) ** 2)) * (1 - 0.45 * h)
+        relief += 7.5 * exp(-(((r - 0.49) / 0.155) ** 2)) * np.clip(0.74 - d * 2, 0, 1)
+        relief += 6 * bump(0.04, -0.28, 0.34, 0.11) + 5 * bump(0.12, -0.46, 0.13, 0.25)
+        relief += 9 * bump(0.56, 0.1, 0.16, 0.22) + 6 * bump(0.13, 0.69, 0.39, 0.24)
+        relief -= 10 * bump(0.13, 0.08, 0.31, 0.3)
+        x = (
+            114
+            + 21 * sin(t)
+            + np.maximum(sin(t), 0) ** 1.5 * 1.6 * relief
+            - 5 * h
+            - 7 * d
+        )
         grid(
             skin,
-            xyz(x, y, 14 + 24 * cos(t) * cos(a)),
-            uv(s * (131 + 5 * cos(t) * sin(a)), 369 + 0.6 * (y - 375)),
-            flip=s > 0,
+            xyz(sign * x, y, z),
+            uv(870 + 286 - 26 * d + 10 * h - 235, 80 + 294 + 39 * h),
+            flip=sign > 0,
         )
-    a = np.linspace(-pi, pi, 161)
-    y = np.linspace(407, 666, 68)[:, None]
-    r = curve([407, 501, 579, 666], [79, 85, 89, 101], y)
+    a = np.linspace(-pi, pi, 193)
+    y = np.linspace(407, 666, 109)[:, None]
+    r = curve([407, 501, 579, 666], [85, 91, 88, 101], y)
+    band = exp(-(((abs(a) - (1.84 - 0.0054 * (y - 421))) / 0.205) ** 2))
+    r = r + 6 * band * sin(pi * (y - 407) / 259)
     grid(
-        skin, xyz(r * sin(a), y, 9 + r * cos(a)), uv(68 * sin(a), np.clip(y, 544, 648))
+        skin,
+        xyz(r * sin(a), y, 9 - 31 * np.clip((590 - y) / 163, 0, 1) + r * cos(a)),
+        uv(55 * sin(a), np.clip(y, 563, 624)),
     )
-    # Swept hair cap with cut-in temples and pointed sideburns
-    a = np.linspace(-pi, pi, 321)
-    t = np.linspace(0.001, 1, 103)[:, None]
+
+    # The crown sweeps across the temples, then turns down into the nape.
+    a = np.linspace(-pi, pi, 513)
+    t = np.linspace(0.001, 1, 213)[:, None]
     q = abs(a)
-    end = (
-        222
-        + 11 * exp(-((q / 0.19) ** 2))
-        + 97 * np.clip((q - 0.85) / 0.5, 0, 1)
-        + 99 * exp(-(((q - 1.26) / 0.115) ** 2))
-        + 150 * np.clip((q - 1.52) / 0.91, 0, 1)
+    end = curve(
+        [0, 0.48, 0.83, 0.98, 1.07, 1.26, 1.48, 1.76, 1.99, 2.19, 2.5, pi],
+        [231, 221, 222, 233, 280, 307, 329, 317, 347, 425, 473, 479],
+        q,
     )
     y = 91 + (end - 91) * t
     w = curve(
-        [91, 108, 156, 194, 230, 272, 315, 412, 475],
-        [2, 78, 127, 138, 144, 148, 140, 121, 91],
+        [91, 108, 156, 194, 230, 272, 315, 412, 480],
+        [2, 78, 127, 138, 144, 148, 139, 115, 89],
         y,
     )
     r = curve(
-        [91, 118, 173, 202, 237, 280, 350, 415, 475],
-        [2, 119, 174, 176, 146, 132, 121, 100, 86],
+        [91, 118, 173, 202, 237, 280, 350, 415, 480],
+        [2, 119, 174, 176, 146, 139, 131, 104, 92],
         y,
     )
+    rear = np.clip(-cos(a) * 1.9, 0, 1)
+    r += rear * curve([91, 160, 240, 311, 385, 480], [0, 1, 26, 36, 31, 8], y)
     phase = 34 * a + 4 * sin(y / 48 + 1.4) + 0.047 * y
-    ridge = 2.8 * sin(phase) + 1.05 * sin(phase * 2) + 0.22 * sin(phase * 3)
-    edge = 8 * np.clip((t - 0.94) / 0.06, 0, 1) ** 2
-    ridge *= np.clip(t * 6, 0, 1)
-    ridge += 1.4 * sin(phase * 3 + sin(phase * 1.25)) * sin(t * pi)
+    flow = (
+        0.163 * y
+        + 5 * sin(3.3 * q - 1.4 + 0.004 * y)
+        - 17 * np.maximum(q - 1.85, 0) ** 1.55
+    )
+    mix = np.clip((q - 0.82) / 0.44, 0, 1) * np.clip((y - 135) / 61, 0, 1)
+    mix = mix**2 * (3 - 2 * mix)
+    mix *= np.clip((pi - q) / 0.34, 0, 1)
+
+    def wave(p):
+        return 3.4 * sin(p) + 1.15 * sin(2 * p) + 0.54 * sin(4 * p) + 0.25 * sin(7 * p)
+
+    ridge = ((1 - mix) * wave(phase) + mix * wave(flow)) * np.clip(t * 7, 0, 1)
+    edge = 9 * np.clip((t - 0.945) / 0.055, 0, 1) ** 2
     x = (w + ridge - edge) * sin(a) - 29 * (1 - t) ** 3
     Z = (r + ridge - edge) * cos(a) - 13 + 26 * np.maximum(cos(a), 0) ** 2
-    Z += 16 * exp(-(((y - 164) / 42) ** 2)) * np.maximum(cos(a), 0) ** 2
-    y = y + 9 * sin(3 * a) * sin(t * pi) + 6 * sin(5 * a) * t**4
+    Z -= 26 * np.maximum(cos(a), 0) ** 2 * t**8
+    Z += 13 * exp(-(((y - 164) / 42) ** 2)) * np.maximum(cos(a), 0) ** 2
+    y = y + 8 * sin(3 * a) * sin(t * pi) + 4 * sin(5 * a) * t**4
     cap = xyz(x, y, Z)
     grid(black, cap)
     lip = cap[-1]
     inside = lip * [0.68, 1, 0.65] + [0, -34, 0]
     grid(black, np.stack([lip, inside, inside * [0.002, 1, 0.002] + [0, -64, 0]]))
     for sign in [-1, 1]:
-        t = np.linspace(0, 1, 40)
-        tube(
-            black,
-            xyz(sign * (126 - 15 * t), 263 + 151 * t, 37 + 21 * t),
-            (0.1 + 15 * (1 - t**10)) * (1 - 0.34 * t),
-            12,
-        )
+        a = np.linspace(-pi, pi, 97)
+        t = np.linspace(0, 1, 110)[:, None]
+        y = 274 + 139 * t + 4 * cos(a) * t
+        z = 27 + 8 * t + 13 * t**5 + (25 - 7 * sin(pi * t)) * cos(a)
+        w, front, back = shape(y)
+        x = w * np.sqrt(1 - ((2 * z - front - back) / (front - back)) ** 2)
+        bevel = np.clip((1 - t) * 20, 0.006, 1) ** 0.4
+        x += (
+            10 * sin(a) + 1.15 * sin(24 * t + z * 0.34) + 0.53 * sin(z * 0.94)
+        ) * bevel - 2
+        grid(black, xyz(sign * x, y, z), flip=sign < 0)
 
     # Rolled front wave, two tapered forelocks
     for i in range(2):
         t = np.linspace(0, 1, 46)
         p = xyz(
-            11 + 32 * sin(t * 2.68) + i * 14,
+            11 + 32 * sin(t * 2.68 + 0.23) + i * 14,
             220 - 19 * sin(t * 4.28) + 42 * t - i * 10,
-            148 + 21 * sin(t * 2.95) + 8 * t,
+            143 + 16 * sin(t * 2.95) - 14 * t,
         )
         tube(black, p, (1 - t**1.8) * (10 - 3 * i) + 0.45, 16)
         tube(
@@ -768,16 +844,16 @@ def bust():
     ]
     ht = 142 * np.clip(q / 1.05, 0, 1) ** 0.77 + 7
     r = (
-        np.array([115, 119, 119, 114, 117, 128, 132, 130, 122, 114, 97, 93, 115])[
+        np.array([115, 119, 119, 113, 128, 135, 132, 124, 110, 100, 97, 93, 115])[
             :, None
         ]
-        + 84 * exp(-(((q - 1.16) / 0.36) ** 2)) * v**3
+        + 76 * exp(-(((q - 1.16) / 0.36) ** 2)) * v**3
     )
     grid(
         white,
         xyz(
             r * sin(a),
-            668 - v * ht + 53 * exp(-(((q - 1.16) / 0.33) ** 2)) * v**4,
+            668 - v * ht + 72 * exp(-(((q - 1.16) / 0.33) ** 2)) * v**4,
             8 + r * cos(a),
         ),
     )
@@ -798,7 +874,8 @@ def bust():
     for g in parts.values():
         for V, F, N, u, col in g:
             if g is not parts[white]:
-                V[:, 0] *= 0.94 - 0.045 * np.clip((V[:, 1] - 398) / 118, 0, 1)
+                V[:, 0] *= 0.956 - 0.019 * np.clip((V[:, 1] - 398) / 118, 0, 1)
+                N[:, 0] /= 0.956 - 0.019 * np.clip((V[:, 1] - 398) / 118, 0, 1)
             V[:] = V @ R.T
             N[:] = N @ R.T
             F[:] = F.reshape(-1, 3)[:, ::-1].flatten()

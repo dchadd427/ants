@@ -18,3 +18,11 @@ Set ORIG to the four pre-edit native GLBs, OUT to a separate output directory an
 - Checked the projected 41 by 33 lunchbox sprite in mapmaker atlas entry 356. Shortened two straight spans by a combined 0.15664. Raised ribs and lid hardware move rigidly. Height changed from 0.712 to 0.55536. Combat clearance still needs an in-game check.
 - Added two capsule grips, oval rims, dust, loose strands and individual nylon pins. Revised the first clean finish with rim wear and lifted the cracked variant's pad. Dark recesses simulate empty sockets. The worn brush spans 0.816 by 0.328 and the broken pair spans about 0.6175 by 0.4832.
 - All six passed Khronos validation with zero errors and warnings and minimum Y exactly zero. All four replacements retained their original X and Z bounds. Review the cost of the individual plush fibers before runtime integration.
+
+## Figurine profile revision for #314
+
+The first profile stretched the frontal paint around a shallow skull. The new atlas blends frontal landmarks into side cheek and jaw samples from the same turnaround. The jaw gains moderate width, the chin rounds underneath and the neck has paired tapered muscle ridges. The ears have a raised rim, inner folds, a recessed bowl and lobes. Side waves turn into the nape and the sideburns follow the cheek surface.
+
+The first review showed a pointed chin, dark ear edges and a duplicate painted curl. Adjusted the lower profile and paint sampling and removed the extra curl from the atlas. Keeping a small radius at each sideburn tip eliminated two zero normals. Reviewed the front, three-quarter, rear and both strict profiles in Cycles OptiX. The 594,220-triangle standalone mesh retained the original bounds and zero minimum Y with zero Khronos errors and warnings. Check rendering cost before runtime integration.
+
+For an isolated build set PLATES and OUT as above and run python -c "import build; build.bust()" from the script directory. This seeds the surface wear independently of the brush builds.
