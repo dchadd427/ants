@@ -77,6 +77,7 @@ DATA = (
     ("assets/tutorial", ("TUTORIAL.LVL",)),
     ("assets/ui_3d", ("*.png",)),
     ("assets/ui_3d/cursors", ("*.png",)),
+    ("assets/ui_3d/emojis", ("*.png",)),
     ("assets/ui_3d/lobby_art", ("*.png",)),
     ("assets/ui_3d/map_previews_3d", ("*.png",)),
 )

@@ -100,7 +100,7 @@
         </div>
 
         <button id="btnMobilePlayers" class="btn-mobile-players" type="button" title="Online Players" aria-label="Toggle Online Players" aria-expanded="false">
-          <span aria-hidden="true">&#128101;</span>
+          <img src="../../assets/ui_3d/emojis/players.png" width="24" height="24" alt="" />
           <span id="mobileOnlineCount">0</span>
         </button>
 
@@ -611,7 +611,7 @@
           <span aria-hidden="true">&middot;</span>
           <a class="legal-link" href="/legal#terms" data-legal-path="/legal#terms" target="_blank" rel="noopener noreferrer">Terms</a>
           <span aria-hidden="true">&middot;</span>
-          <button id="btnFooterVersion" class="legal-link footer-version-btn" type="button" title="Check for updates" aria-label="App version — click to check for updates">v0.30.1</button>
+          <button id="btnFooterVersion" class="legal-link footer-version-btn" type="button" title="Check for updates" aria-label="App version — click to check for updates">v0.30.2</button>
         </footer>
       </aside>
     </div>
@@ -752,6 +752,10 @@
           <div class="settings-content">
             <!-- Appearance Tab -->
             <div id="stabAppearance" class="settings-pane">
+              <label class="s-card emoji-setting">
+                <span class="toggle-title">Animated Chat Emojis</span>
+                <input type="checkbox" role="switch" class="toggle-switch" id="animatedEmojis" checked />
+              </label>
               <div class="s-card">
                 <div class="s-card-head">
                   <div>
@@ -1251,7 +1255,7 @@
                 </div>
                 <div class="s-update-row">
                   <div>
-                    <div class="toggle-title">Ants &amp; Uncles <span id="settingsAppVersion" class="mono version-chip">v0.30.1</span></div>
+                    <div class="toggle-title">Ants &amp; Uncles <span id="settingsAppVersion" class="mono version-chip">v0.30.2</span></div>
                     <div id="settingsBuildMeta" class="toggle-sub mono build-meta-line hidden"></div>
                     <div id="updaterStatusLabel" class="toggle-sub">Automatic updates enabled for packaged releases.</div>
                   </div>

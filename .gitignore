@@ -57,6 +57,7 @@ Desktop.ini
 !assets/ui_3d/ants_3d.ico
 !assets/ui_3d/cursors/
 !assets/ui_3d/cursors/**
+!assets/ui_3d/emojis/*.png
 !assets/ui_3d/lobby_art/
 !assets/ui_3d/lobby_art/**
 !assets/ui_3d/mapmaker_atlas_3d/
