@@ -1657,6 +1657,7 @@ void Renderer3D::draw_shadow_dyn_pass(size_t items_offset,
         if (!shadow_model.valid() || count == 0u) return;
         const uint32_t pose_rows = shadow_model.pose_rows();
         shadow_prog_.set_int("u_poseRows", static_cast<int32_t>(pose_rows));
+        shadow_prog_.set_vec3("u_headPivot", shadow_model.head_pivot().data());
         gl::active_texture(gl::kTexture4);
         gl::bind_texture(gl::kTexture2D,
                          (pose_rows > 0u && shadow_model.pose_tex() != 0u) ? shadow_model.pose_tex() : tex_lib_.fallback_white());
@@ -1734,6 +1735,9 @@ void Renderer3D::draw_earlyz_prepass(size_t items_offset,
         if (!asset.valid() || count == 0u) return;
         const uint32_t pose_rows = asset.pose_rows();
         shadow_prog_.set_int("u_poseRows", static_cast<int32_t>(pose_rows));
+        // Must match the color pass: the head-tilt hinge pivots here. A stale pivot puts prepass depth
+        // of tilted ant heads at the wrong spot so the color pass fails depth test and leaves black holes.
+        shadow_prog_.set_vec3("u_headPivot", asset.head_pivot().data());
         gl::active_texture(gl::kTexture4);
         gl::bind_texture(gl::kTexture2D,
                          (pose_rows > 0u && asset.pose_tex() != 0u) ? asset.pose_tex() : tex_lib_.fallback_white());
