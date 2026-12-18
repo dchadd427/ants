@@ -158,6 +158,8 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                 ++i;
                 cfg.shadows_given = true;
             }
+        } else if (std::strcmp(argv[i], "--adaptive-vsync") == 0) {
+            cfg.adaptive_vsync = true;
         } else if (std::strcmp(argv[i], "--fps-limit") == 0) {
             int32_t parsed_fps = game_menu::kDefaultFpsLimit;
             if (i + 1 >= argc || !game_menu::parse_fps_limit(argv[i + 1], parsed_fps)) {

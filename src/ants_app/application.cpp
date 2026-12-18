@@ -1264,7 +1264,12 @@ bool bench_uncapped() noexcept {
 void Application::apply_frame_pacing() {
 #if !defined(__EMSCRIPTEN__)
     if (config_.headless || !renderer_) return;
-    renderer_->set_swap_interval(bench_uncapped() ? 0 : FramePacingPolicy::desired_swap_interval(menu_settings_.fps_limit));
+    const char* adaptive_env = std::getenv("ANTS_ADAPTIVE_VSYNC");
+    const bool adaptive = config_.adaptive_vsync ||
+                          (adaptive_env != nullptr && adaptive_env[0] != '\0' && adaptive_env[0] != '0');
+    const int32_t wanted = bench_uncapped() ? 0 : FramePacingPolicy::desired_swap_interval(menu_settings_.fps_limit, adaptive);
+    // Drivers without WGL/GLX_EXT_swap_control_tear reject -1: fall back to the standard tear-free VSync.
+    if (!renderer_->set_swap_interval(wanted) && wanted < 0) renderer_->set_swap_interval(1);
 #endif
 }
 

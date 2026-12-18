@@ -84,14 +84,14 @@ bool TerrainRenderer3D::prepare_hyper_heights() {
                     gl::gen_buffers(1, &rb.pbo);
                     gl::bind_buffer(gl::kPixelPackBuffer, rb.pbo);
                     gl::buffer_data(gl::kPixelPackBuffer,
-                                    static_cast<gl::GLsizeiptr>(static_cast<size_t>(side) * side * sizeof(float)),
+                                    static_cast<gl::GLsizeiptr>(static_cast<size_t>(side) * static_cast<size_t>(side) * sizeof(float)),
                                     nullptr, gl::kStreamRead);
                     gl::read_pixels(0, 0, side, side, gl::kRed, gl::kFloat, nullptr);
                     rb.sync = gl::fence_sync();
                     gl::bind_buffer(gl::kPixelPackBuffer, 0u);
                     height_readbacks_.push_back(rb);
                 } else {
-                    samples.resize(static_cast<size_t>(side) * side);
+                    samples.resize(static_cast<size_t>(side) * static_cast<size_t>(side));
                     gl::read_pixels(0, 0, side, side, gl::kRed, gl::kFloat, samples.data());
                     ++height_revision_;
                 }

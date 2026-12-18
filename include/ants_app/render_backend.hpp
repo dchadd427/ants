@@ -75,6 +75,13 @@ struct FramePacingPolicy {
         return 1;
     }
 
+    /// Opt-in variant (--adaptive-vsync or ANTS_ADAPTIVE_VSYNC=1): requests adaptive late-swap (-1) so a frame that
+    /// just misses vblank is shown at once (about 45 FPS) instead of waiting a whole refresh (30 FPS), at the price of an
+    /// occasional tear on those frames. Callers must fall back to 1 when the driver rejects -1.
+    static constexpr int32_t desired_swap_interval(int32_t fps_limit, bool adaptive) noexcept {
+        return adaptive ? -1 : desired_swap_interval(fps_limit);
+    }
+
     /// True when the active OpenGL swap interval guarantees vblank-synchronized, tear-free presentation.
     /// Both 0 (immediate) and negative values (-1 adaptive late-swap tearing) permit screen tearing.
     static constexpr bool swap_interval_is_tear_free(int32_t active_interval) noexcept {

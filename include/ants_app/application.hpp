@@ -151,6 +151,8 @@ struct ApplicationConfig {
     /// --fps-limit unlimited | 30 | 60 | 120 | 144 (the settings key `fps_limit` when the command line does not say): 0 = Unlimited (tear-free VSync).
     int32_t fps_limit{game_menu::kDefaultFpsLimit};
     bool fps_limit_given{false};
+    /// --adaptive-vsync (opt-in, off by default; also ANTS_ADAPTIVE_VSYNC=1): late-swap VSync that trades an occasional tear for no 30 FPS cliff on a missed vblank.
+    bool adaptive_vsync{false};
     /// --no-zoom / --zoom-enabled on | off (the settings key `zoom_enabled` when the command line does not say): allows map zoom (Off locks to original 1:1 FOV).
     bool zoom_enabled{true};
     bool zoom_enabled_given{false};

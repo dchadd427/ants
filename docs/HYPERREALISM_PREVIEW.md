@@ -8,6 +8,8 @@ The preview renders into `GL_RGBA16F` with a sampleable `GL_DEPTH_COMPONENT24` a
 
 See [pond water, blinks, RTS detail and pack size](phase-5-5-gameplay-detail.md).
 
+
+
 ## Phase 5.4
 
 See [tile readability and showcase checks](phase-5-4-tile-readability.md) for the current bank profile, mud cues and validation limits. [Phase 5.3](hyperrealism-v53.md) covers the underlying materials and fire.
