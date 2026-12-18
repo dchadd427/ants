@@ -802,7 +802,7 @@ def fries():
         0.044,
         0.08,
     )
-    plaid = mat("Two colour gingham", "ffffff", 0.65)
+    plaid = mat("Two color gingham", "ffffff", 0.65)
     u, v = uv(511, 511)
     d, s = (u + v) * 4, (u - v) * 4
     a, b = abs(d - np.round(d)), abs(s - np.round(s))
