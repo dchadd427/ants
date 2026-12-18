@@ -978,7 +978,7 @@ class ThePackagedGame(unittest.TestCase):
         os_name = pg.default_os()
         cls.licenses = []                                                                            # (the license texts that the libraries' own folders do not have: the DLLs of the Windows build lie beside the program, and nothing near them says what they are)
         if os_name == "windows":
-            make_licenses(os.path.join(cls.tmp.name, "license-texts"), ("SDL2", "SDL2_ttf", "freetype", "harfbuzz"))
+            make_licenses(os.path.join(cls.tmp.name, "license-texts"), ("SDL2", "SDL2_ttf", "SDL3", "SDL3_ttf", "freetype", "harfbuzz"))
             cls.licenses = ["--licenses", os.path.join(cls.tmp.name, "license-texts")]
         result = run_tool("package", "--os", os_name, "--build-dir", os.path.join(REPO, "build"), "--out", cls.out, "--stage-only", "--allow-dev-build", *cls.licenses)
         if result.returncode != 0:

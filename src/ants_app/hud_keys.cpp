@@ -252,12 +252,13 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
 
     // Legacy 2D Classic only: F1 quick help and F9-F12 quick chat (disabled in 3D mode)
     if (!modern_3d_hud_) {
-        if (key == SDLK_F1) {
+        const SDL_Keycode ukey = static_cast<SDL_Keycode>(key);
+        if (ukey == SDLK_F1) {
             open_quick_help();
             return true;
         }
-        if (key >= SDLK_F9 && key <= SDLK_F12) {
-            if (!repeat && chat_writable()) trigger_quick_chat(static_cast<size_t>(key - SDLK_F9));
+        if (ukey >= SDLK_F9 && ukey <= SDLK_F12) {
+            if (!repeat && chat_writable()) trigger_quick_chat(static_cast<size_t>(ukey - SDLK_F9));
             return true;
         }
     }

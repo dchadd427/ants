@@ -50,6 +50,8 @@ bool default_open_url(const std::string& url) {
 #endif
 }
 
+#if !defined(__EMSCRIPTEN__)
+
 bool valid_user_code(std::string_view code) noexcept {
     if (code.empty() || code.size() > 24u) return false;
     for (const char c : code) {
@@ -61,8 +63,6 @@ bool valid_user_code(std::string_view code) noexcept {
 
 constexpr const char* kProdHubOrigin = "https://play.playants.org";
 constexpr size_t kMaxHubPlainOutBytes = 4u * 1024u * 1024u;
-
-#if !defined(__EMSCRIPTEN__)
 
 double random_jitter_unit() noexcept {
     uint32_t raw = 0u;

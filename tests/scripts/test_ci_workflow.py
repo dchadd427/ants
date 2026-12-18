@@ -704,7 +704,7 @@ class TheChecksCanFail(unittest.TestCase):
                 self.assertTrue(any("runs no test" in p or "runs in no leg" in p or "no test step is selected" in p for p in problems), problems)
 
     def test_a_step_that_waits_for_a_build_that_is_not_there_never_runs(self):
-        for job, configure in (("linux_tests", "        run: |\n          gcc --version | head -1\n          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_WERROR=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"), ("macos_tests", '-DCMAKE_PREFIX_PATH="$HOME/sdl2"')):
+        for job, configure in (("linux_tests", "        run: |\n          gcc --version | head -1\n          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_WERROR=ON -DCMAKE_PREFIX_PATH=\"$HOME/sdl3\" -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"), ("macos_tests", '-DCMAKE_PREFIX_PATH="$HOME/sdl3"')):
             with self.subTest(job):
                 build = "\n\n      - name: Build the game and the test programs\n        id: build\n"
                 problems = self.judged(configure + build, configure + build.replace("id: build", "id: building"), problems_of_the_legs)

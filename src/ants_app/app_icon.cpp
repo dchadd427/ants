@@ -48,8 +48,9 @@ bool read_and_decode_png(const std::string& path, DecodedImage& out) {
     if (path.empty()) return false;
     std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in) return false;
-    const std::streamsize size = in.tellg();
-    if (size <= 0 || size > kMaxIconPngBytes) return false;
+    const std::streamoff raw_size = in.tellg();
+    if (raw_size <= 0 || raw_size > kMaxIconPngBytes) return false;
+    const std::streamsize size = static_cast<std::streamsize>(raw_size);
     in.seekg(0, std::ios::beg);
     std::vector<uint8_t> bytes(static_cast<size_t>(size));
     if (!in.read(reinterpret_cast<char*>(bytes.data()), size)) return false;

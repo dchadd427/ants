@@ -500,8 +500,9 @@ bool HUD::handle_countdown_key(int32_t key, uint16_t mod, bool repeat) {
             return true;
         }
     }
-    if (!modern_3d_hud_ && key >= SDLK_F9 && key <= SDLK_F12) {
-        if (!repeat && options_.chat) trigger_quick_chat(static_cast<size_t>(key - SDLK_F9));
+    const SDL_Keycode ukey = static_cast<SDL_Keycode>(key);
+    if (!modern_3d_hud_ && ukey >= SDLK_F9 && ukey <= SDLK_F12) {
+        if (!repeat && options_.chat) trigger_quick_chat(static_cast<size_t>(ukey - SDLK_F9));
         return true;
     }
     return true;

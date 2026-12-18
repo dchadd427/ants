@@ -676,7 +676,7 @@
     {
       "id": "listing_accepts_no_library_of_the_ports",
       "file": "tools/image_manifest.py",
-      "old": "\"SDL2_ttf\": (\"libSDL2_ttf.a\", 1), ",
+      "old": "\"SDL3_ttf\": (\"libSDL3_ttf.a\", 1), ",
       "new": "",
       "test": "python3 tests/scripts/test_image_files_diff.py",
       "expect": "test_a_listing_that_is_malformed_or_too_small_is_refused_not_compared"
@@ -1196,8 +1196,8 @@
     {
       "id": "the_arm64_compiler_is_another_release",
       "file": "Dockerfile",
-      "old": "emscripten/emsdk:3.1.74-arm64@",
-      "new": "emscripten/emsdk:3.1.73-arm64@",
+      "old": "emscripten/emsdk:5.0.7-arm64@",
+      "new": "emscripten/emsdk:5.0.6-arm64@",
       "test": "python3 tests/scripts/test_docker_layers.py",
       "expect": "test_the_compiler_image_is_the_same_release_for_each_processor"
     },

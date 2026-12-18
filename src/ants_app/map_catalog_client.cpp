@@ -19,9 +19,11 @@ namespace {
 
 namespace fs = std::filesystem;
 
+#if !defined(__EMSCRIPTEN__)
 constexpr size_t kMaxThumbQueueDepth = 256u;
 constexpr int kThumbPermanentRetrySec = 60;
 constexpr int kThumbTransientRetrySec = 12;
+#endif
 
 std::atomic<uint64_t> g_atomic_write_nonce{0u};
 
