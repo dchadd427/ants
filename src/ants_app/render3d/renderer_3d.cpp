@@ -1330,7 +1330,6 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             // Item additions/removals are caught by the static hash; the dynamic overlay only tracks the ants.
             const bool dyn_counts_unchanged = is_panning || unit_count == last_shadow_units_;
             const bool overlay_needed = !static_unchanged || flyover || !sim_unchanged || !dyn_counts_unchanged;
-            if (std::getenv("ANTS_SHADOW_DEBUG") != nullptr && overlay_needed) std::fprintf(stderr, "[shadowdbg] static_unch=%d fly=%d sim_unch=%d counts_unch=%d dyn_moved=%d pad=%d sun=%.4f half=%.3f valid=%d/%d units=%zu/%zu items=%zu/%zu\n", static_unchanged, flyover, sim_unchanged, counts_unchanged, dynamic_moved, within_shadow_pad, sun_delta, shadow_half - last_shadow_half_, shadow_valid_, shadow_static_valid_, unit_count, last_shadow_units_, item_count, last_shadow_items_);
             if (!static_unchanged) {
                 web_gpu_timer_.begin_frame();
                 WebGpuPassScope shadow_timer(web_gpu_timer_, WebGpuPass::Shadow);
