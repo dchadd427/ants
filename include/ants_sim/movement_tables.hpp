@@ -185,4 +185,49 @@ struct TileDelta {
 /// {drow, dcol} of a direction (table 0x1004950); {0, 0} for dir >= 8.
 TileDelta dir_delta(uint8_t dir) noexcept;
 
+/// Slope-based movement scaling constants (Issue #305).
+/// Elevation is stored in millitiles (100 millitiles = 0.10 tile rise across one orthogonal tile = full grade).
+inline constexpr int32_t  kSlopeFullDeltaMillitiles      = 100;
+inline constexpr uint32_t kSlopeBasePermille             = 1000u;
+inline constexpr uint32_t kSlopeMaxUphillPenaltyPermille = 250u;  ///< Up to -25% slower climbing uphill (750 permille).
+inline constexpr uint32_t kSlopeMaxDownhillBoostPermille = 100u;  ///< Up to +10% faster descending downhill (1100 permille).
+
+/// Deterministic fixed-point movement speed multiplier in permille [750..1100] (1000 = level ground).
+constexpr uint32_t slope_speed_permille(int32_t delta_elev_millitiles, bool diagonal) noexcept {
+    if (delta_elev_millitiles == 0) return kSlopeBasePermille;
+    const int32_t clamped_in = delta_elev_millitiles > 10000 ? 10000
+                             : (delta_elev_millitiles < -10000 ? -10000 : delta_elev_millitiles);
+    // Normalize diagonal strides by the engine's 1.4 diagonal distance factor (10 / 14).
+    const int32_t effective = diagonal ? ((clamped_in * 10) / 14) : clamped_in;
+    const int32_t clamped = effective > kSlopeFullDeltaMillitiles ? kSlopeFullDeltaMillitiles
+                          : (effective < -kSlopeFullDeltaMillitiles ? -kSlopeFullDeltaMillitiles : effective);
+    if (clamped > 0) {
+        const uint32_t penalty = (kSlopeMaxUphillPenaltyPermille * static_cast<uint32_t>(clamped))
+                               / static_cast<uint32_t>(kSlopeFullDeltaMillitiles);
+        return kSlopeBasePermille - penalty;
+    }
+    const uint32_t boost = (kSlopeMaxDownhillBoostPermille * static_cast<uint32_t>(-clamped))
+                         / static_cast<uint32_t>(kSlopeFullDeltaMillitiles);
+    return kSlopeBasePermille + boost;
+}
+
+/// Scales a walk-clip frame duration inversely with slope speed (exact base_ms on flat ground, >= 1 ms always).
+constexpr uint16_t slope_step_duration_ms(uint16_t base_ms, int32_t delta_elev_millitiles, bool diagonal) noexcept {
+    if (base_ms == 0u || delta_elev_millitiles == 0) return base_ms;
+    const uint32_t sp = slope_speed_permille(delta_elev_millitiles, diagonal);
+    const uint32_t scaled = (static_cast<uint32_t>(base_ms) * kSlopeBasePermille + (sp / 2u)) / sp;
+    if (scaled < 1u) return uint16_t{1u};
+    if (scaled > 65535u) return uint16_t{65535u};
+    return static_cast<uint16_t>(scaled);
+}
+
+/// Weights uphill A* edge costs proportionally to traversal time while keeping cost >= base_cost for heuristic admissibility.
+constexpr uint32_t slope_step_cost(uint32_t base_cost, int32_t delta_elev_millitiles, bool diagonal,
+                                   uint32_t blocked_cost = 8000u) noexcept {
+    if (base_cost >= blocked_cost || delta_elev_millitiles <= 0) return base_cost;
+    const uint32_t sp = slope_speed_permille(delta_elev_millitiles, diagonal);
+    const uint32_t scaled = (base_cost * kSlopeBasePermille + (sp / 2u)) / sp;
+    return scaled >= blocked_cost ? (blocked_cost - 1u) : scaled;
+}
+
 }  // namespace ants::sim::movement

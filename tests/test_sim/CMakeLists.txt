@@ -549,3 +549,19 @@ target_include_directories(test_group_specials PRIVATE
 )
 
 add_test(NAME test_group_specials COMMAND test_group_specials)
+
+# Slope-based movement speed scaling and A* uphill weighting (Issue #305)
+add_executable(test_slope_speed
+    test_slope_speed.cpp
+)
+
+target_link_libraries(test_slope_speed PRIVATE
+    ants_sim
+    ants_assets
+)
+
+target_include_directories(test_slope_speed PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+)
+
+add_test(NAME test_slope_speed COMMAND test_slope_speed)

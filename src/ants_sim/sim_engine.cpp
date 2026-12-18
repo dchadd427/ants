@@ -1570,6 +1570,29 @@ void SimulationEngine::set_anthill(uint8_t team_id, TileCoord pos) {
     impl_->grid_.set_anthill(team_id, pos);
 }
 
+void SimulationEngine::set_tile_elevation(int32_t x, int32_t y, int16_t elev_millitiles) {
+    impl_->grid_.set_elevation(x, y, elev_millitiles);
+    impl_->world_state_dirty_ = true;
+}
+
+int16_t SimulationEngine::tile_elevation(TileCoord pos) const noexcept {
+    return impl_->grid_.elevation_at(pos);
+}
+
+bool SimulationEngine::has_elevation() const noexcept {
+    return impl_->grid_.has_elevation();
+}
+
+void SimulationEngine::generate_procedural_elevation() {
+    impl_->grid_.generate_procedural_elevation();
+    impl_->world_state_dirty_ = true;
+}
+
+void SimulationEngine::clear_elevation() {
+    impl_->grid_.clear_elevation();
+    impl_->world_state_dirty_ = true;
+}
+
 // ------------------------------------------------------------------------------------------------
 // Hill waiting ring (ANTHILLQ, Ants.exe 0x10247f9). An ant that wants to enter is ordered to the entrance; when the
 // entrance is not free it waits on the ring tiles in front of the hill, one queued ant is sent in every 200 ms.
