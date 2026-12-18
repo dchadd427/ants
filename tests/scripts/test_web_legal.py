@@ -285,14 +285,14 @@ class TheLegalPage(unittest.TestCase):
 class TheReadme(unittest.TestCase):
     def test_the_license_section_opens_with_the_notice_and_links_the_page(self):
         text = plain(section(read("README.md"), "License"))
-        first = text[:text.index("The source code and the documents written for this project")]
+        first = text[:text.index("The source code, 3D models, textures, audio, UI artwork, and documents written for this project")]
         self.assertTrue(first.startswith(" ".join(NOTICE)), first)
         self.assertIn("The same notice, in plain words, is the site's Legal page; it is not legal advice.", first)
         self.assertIn("(%s)" % LEGAL_URL, section(read("README.md"), "License"))
 
     def test_the_mit_and_the_original_games_paragraphs_are_still_there(self):
         text = section(read("README.md"), "License")
-        for words in ("released under the **MIT License** ([`LICENSE`](LICENSE))", "**The original game is not part of that licence.**", "**The players' maps are not part of that licence either.**",
+        for words in ("**All Rights Reserved (Source-Available)** ([`LICENSE`](LICENSE))", "**The original game is not part of that licence.**", "**The players' maps are not part of that licence either.**",
                       "[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)"):
             self.assertIn(words, text, words)
 
