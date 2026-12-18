@@ -818,7 +818,7 @@
 
       // Profile & Updates
       renderSettingsProfileCard(s);
-      const appVer = (info && info.appVersion) || ctx.platform.APP_VERSION || '0.30.1';
+      const appVer = (info && info.appVersion) || ctx.platform.APP_VERSION || '0.30.2';
       $('settingsAppVersion').textContent = `v${appVer}`;
       const buildMetaEl = $('settingsBuildMeta');
       if (buildMetaEl) {
