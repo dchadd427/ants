@@ -26,13 +26,16 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
-## v0.30.2 - 2026-12-17 - All Rights Reserved License and Brand Icon Refresh
+## v0.30.2 - 2026-12-17 - Golden-Glass Chat Emojis and Brand Icon Refresh
+
+**For players:**
+- **Animated Golden-Glass Chat Emojis:** Added the 24-icon custom Ants Pack across shared chat, reactions, and `:shortcode:` autocomplete with subtle hover/click motion and local animation controls (`#344`).
 
 **For operators:**
 - Switched repository license to All Rights Reserved (Source-Available) (`#310`).
 - Cache-busted the 3D brand app icon (`#304`).
 
-**Details:** [commits](https://github.com/dchadd427/ants/compare/v0.30.1...c2cf0710d)
+**Details:** [commits](https://github.com/dchadd427/ants/compare/v0.30.1...dde3dae64)
 
 ## v0.30.1 - 2026-12-17 - Combat Alerts, Spectator Solo Vision, 3D Power-Ups, and Smarter Bots
 
