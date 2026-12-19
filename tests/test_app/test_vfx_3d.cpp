@@ -369,6 +369,25 @@ void run_cpu_tests() {
         ASSERT_EQ(vfx.counts.powerup_rings, 1u);
         ASSERT_EQ(vfx.counts.fire_preignitions, 1u);
         ASSERT_EQ(vfx.fire_emitters.size(), 2u);  // 1 FireWall + 1 target-tile starter flame
+        // #362: Fire Ant solar cone = ground-relative veil + core landing dead-center on the target tile (15, 13),
+        // never counted as storm lightning.
+        ASSERT_EQ(vfx.counts.lightning_beams, 0u);
+        ASSERT_EQ(vfx.lightning_beams.size(), 2u);
+        for (const VfxLightningBeam3D& bm : vfx.lightning_beams) {
+            ASSERT_NEAR(bm.x1, 15.5f, 1e-4f);
+            ASSERT_NEAR(bm.z1, 13.5f, 1e-4f);
+            ASSERT_NEAR(bm.y1, 0.03f, 1e-4f);
+            ASSERT_GT(bm.y0, 0.4f);
+            ASSERT_GT(bm.w0, bm.w1);
+            ASSERT_NEAR(bm.fog_exempt, 2.0f, 1e-4f);
+            ASSERT_NEAR(bm.strike_x, 15.5f, 1e-4f);  // lens-holder XZ (ant draw position)
+            ASSERT_NEAR(bm.strike_z, 12.5f, 1e-4f);
+            ASSERT_NEAR(bm.x0, 15.5f, 1e-4f);  // facing South: lens straight ahead of the ant
+            ASSERT_GT(bm.z0, 12.5f);
+        }
+        ASSERT_EQ(vfx.ground_fire_begin, 0u);  // synthesized FireWall + starter are ground-relative
+        ASSERT_NEAR(vfx.fire_emitters[1].cx, 15.5f, 1e-4f);
+        ASSERT_NEAR(vfx.fire_emitters[1].cz, 13.5f, 1e-4f);
         ASSERT_GT(vfx.alpha_billboards.size(), 30u);
         ASSERT_GT(vfx.additive_billboards.size(), 20u);
         ASSERT_GT(vfx.alpha_discs.size(), 3u);

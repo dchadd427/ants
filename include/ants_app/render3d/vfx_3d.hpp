@@ -111,6 +111,8 @@ struct StormLightningAnchor {
 };
 
 /// 64-byte instanced 3D camera-facing capsule beam segment for storm lightning bolts (4 x vec4, divisor = 1).
+/// `fog_exempt >= 1.5` marks a ground-relative Fire Ant solar beam: Y values are heights above terrain and
+/// `strike_x/z` hold the lens-holder XZ (renderer samples terrain there for p0 and at p1 XZ for p1).
 struct alignas(16) VfxLightningBeam3D {
     float x0{0.0f}, y0{0.0f}, z0{0.0f}, w0{0.12f};
     float x1{0.0f}, y1{0.0f}, z1{0.0f}, w1{0.12f};
@@ -159,6 +161,8 @@ struct VfxFrameData {
     std::vector<VfxGroundDisc3D> overlay_discs;
     std::vector<VfxGlowCandidate> glows;
     std::vector<WaterRipple> ripples;
+    /// Index of the first `fire_emitters` entry whose Y is ground-relative (renderer adds terrain height).
+    size_t ground_fire_begin{0u};
     VfxFrameStats counts{};
 
     void clear() noexcept;

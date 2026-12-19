@@ -1292,6 +1292,7 @@ void emit_swimmer_bridge_work(const SceneAnt& ant,
 }
 
 void emit_fire_preignition(const SceneAnt& ant,
+                           float ant_x, float ant_z,
                            float fx, float fz,
                            float time_sec,
                            int32_t target_col, int32_t target_row,
@@ -1313,6 +1314,36 @@ void emit_fire_preignition(const SceneAnt& ant,
             u, time_sec * 3.2f, 0.18f, hash01(base_seed + 3u),
             1.00f, lerpf(0.92f, 0.72f, focus), lerpf(0.42f, 0.14f, focus), beam_a * 0.92f,
             5.0f, 0.0f, 0.0f, 0.0f
+        });
+
+        // True world-space tapered solar cone from the raised magnifying-glass lens straight down to the exact
+        // target tile center (identical on all 8 facings; renderer adds terrain height to both endpoints so it
+        // stays aligned across ramps/plateaus). Not counted in `lightning_beams` (storm-only stat).
+        // `fog_exempt = 2` marks it ground-relative; strike_x/z carry the lens-holder XZ for ground sampling.
+        const size_t dir = static_cast<size_t>(ant.facing & 7u);
+        float dx = static_cast<float>(kFacingDx[dir]);
+        float dz = static_cast<float>(kFacingDz[dir]);
+        const float dlen = std::hypot(dx, dz);
+        if (dlen > 1e-4f) {
+            dx /= dlen;
+            dz /= dlen;
+        }
+        constexpr float kLensReach = 0.30f;
+        constexpr float kLensHeight = 0.64f;
+        const float lens_x = ant_x + dx * kLensReach;
+        const float lens_z = ant_z + dz * kLensReach;
+        const float flick = 0.94f + 0.06f * std::sin(time_sec * 31.0f + static_cast<float>(ant.id));
+        out.lightning_beams.push_back(VfxLightningBeam3D{
+            lens_x, kLensHeight, lens_z, lerpf(0.095f, 0.070f, focus),
+            fx, 0.03f, fz, lerpf(0.050f, 0.030f, focus),
+            1.00f, 0.80f, 0.30f, beam_a * 0.46f * flick,
+            2.4f, ant_x, ant_z, 2.0f
+        });
+        out.lightning_beams.push_back(VfxLightningBeam3D{
+            lens_x, kLensHeight, lens_z, lerpf(0.038f, 0.026f, focus),
+            fx, 0.03f, fz, lerpf(0.020f, 0.012f, focus),
+            1.00f, 0.96f, 0.72f, beam_a * 0.95f * flick,
+            10.0f, ant_x, ant_z, 2.0f
         });
     }
 
@@ -1378,7 +1409,7 @@ void emit_fire_preignition(const SceneAnt& ant,
         const float phase = std::fmod(static_cast<float>(target_col * 5 + target_row * 11) * 0.31f, 2.0f);
         const float sc = lerpf(0.22f, 0.72f, fu);
         const float hx = lerpf(0.08f, 0.20f, fu);
-        const float hs = lerpf(0.16f, 0.66f, fu);
+        const float hs = lerpf(0.16f, 0.94f, fu);
         const float hz = lerpf(0.07f, 0.16f, fu);
         out.fire_emitters.push_back(FireEmitter3D{fx, 0.04f, fz, sc, hx, hs, hz, time_sec + phase});
     }
@@ -1481,6 +1512,7 @@ void VfxFrameData::clear() noexcept {
     alpha_billboards.clear();
     additive_billboards.clear();
     lightning_beams.clear();
+    ground_fire_begin = 0u;
     alpha_discs.clear();
     additive_discs.clear();
     overlay_discs.clear();
@@ -1517,6 +1549,8 @@ void collect_vfx_frame(const SceneList& scene,
                 40.0f
             });
         }
+        // Pre-collected emitters already carry world-space Y; everything appended later is ground-relative.
+        out.ground_fire_begin = out.fire_emitters.size();
     } else {
         for (const SceneStructure& s : scene.structures) {
             if (s.kind != SceneStructureKind::FireWall) continue;
@@ -1524,7 +1558,7 @@ void collect_vfx_frame(const SceneList& scene,
             const float wz = static_cast<float>(s.anchor_row) + 0.62f;
             if (!in_view(wx, wz) || !tile_visible(world_fog_guard, wx, wz)) continue;
             const float phase = std::fmod(static_cast<float>(s.anchor_col * 5 + s.anchor_row * 11) * 0.31f, 2.0f);
-            out.fire_emitters.push_back(FireEmitter3D{wx, 0.04f, wz, 0.88f, 0.24f, 0.88f, 0.19f, time_sec + phase});
+            out.fire_emitters.push_back(FireEmitter3D{wx, 0.04f, wz, 0.88f, 0.24f, 1.25f, 0.19f, time_sec + phase});
             ++out.counts.fire_walls;
             out.glows.push_back(VfxGlowCandidate{
                 TerrainGlow{wx, wz, 2.25f, 0.82f, 1.95f, 0.70f, 0.16f},
@@ -1686,10 +1720,10 @@ void collect_vfx_frame(const SceneList& scene,
             const uint8_t dir = ant.facing & 7u;
             const int32_t tc = ant.tile_x + kFacingDx[dir];
             const int32_t tr = ant.tile_y + kFacingDz[dir];
-            const float fx = static_cast<float>(tc) + 0.4844f;
-            const float fz = static_cast<float>(tr) + 0.8019f;
+            const float fx = static_cast<float>(tc) + 0.5f;
+            const float fz = static_cast<float>(tr) + 0.5f;
             if (in_view(fx, fz) && tile_visible(world_fog_guard, fx, fz)) {
-                emit_fire_preignition(ant, fx, fz, time_sec, tc, tr, out);
+                emit_fire_preignition(ant, wx, wz, fx, fz, time_sec, tc, tr, out);
                 ++out.counts.fire_preignitions;
             }
         } else if (ant.state == ants::sim::UnitState::DefusingBomb) {
