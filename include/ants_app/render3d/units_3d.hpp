@@ -192,6 +192,9 @@ private:
     GlModelAsset combat_skeleton_model_;
     // Per-pose-row model-space position of `"lunchbox_socket"` under `forearm_left` (exact GPU hand grip lock).
     std::vector<std::array<float, 3>> lunchbox_sockets_[kAntClassCount][kLodCount];
+    // Per-pose-row visibility flag (1 = embedded `"Lunchbox"` mesh node scaled > 0) so we never emit a
+    // second standalone `lunchbox.glb` when the ant GLB already renders its own animated carry lunchbox (#378).
+    std::vector<uint8_t> lunchbox_embedded_vis_[kAntClassCount][kLodCount];
     GlUniformBuffer team_ubo_;
     CustomTeamColors custom_team_colors_{};
     std::array<std::vector<InstanceData3D>, kAntClassCount> buckets_;

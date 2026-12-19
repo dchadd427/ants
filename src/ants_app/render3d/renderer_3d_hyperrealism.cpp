@@ -36,6 +36,9 @@ uniform int u_extract;
 uniform vec2 u_step;
 vec3 tap(float offset) {
     vec3 c = texture(u_source,v_uv+offset*u_step).rgb;
+    // Issue #375: reject NaN/Inf HDR samples before the 9x9 half-res bloom kernel expands them into a yellow box.
+    if (!(c.r >= 0.0 && c.g >= 0.0 && c.b >= 0.0)) return vec3(0.0);
+    c = min(c, vec3(12.0));
     if (u_extract == 0) return c;
     float y = dot(c,vec3(0.2126,0.7152,0.0722));
     // Warm optical halation extraction: keeps fire glow tight & photographic without lane washout.
