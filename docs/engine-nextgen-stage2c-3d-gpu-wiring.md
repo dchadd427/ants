@@ -76,7 +76,7 @@ camera's elevation sampler reads the bridge's heightfield. Screenshots read the 
   packs are present.
 - Headless Direct3D 12 and Vulkan devices with validation on, real `ISLANDS.LVL` simulation frames: ants, items, water and VFX drawn, more
   than 2,000 distinct colors, one terrain upload across 12 frames, a second one after a terrain edit, bit-exact determinism, ants change the
-  image, FSR 1 at 0.75 close to native, Direct3D 12 / Vulkan parity (mean difference about 0.00003 / 255).
+  image, FSR 1 at 0.75 close to native, Direct3D 12 / Vulkan parity (mean difference about 0.000003 / 255).
 - Live hidden window per driver: a real `Renderer` on `SdlGpu2dBackend` boots the 3D view, renders 30 `TREASURE.LVL` simulation frames with
   the HUD drawn on top, reads the canvas back (world and HUD both present), checks the overlay projection and frame pacing.
 - Zero SDL GPU warnings or errors in all of the above.
