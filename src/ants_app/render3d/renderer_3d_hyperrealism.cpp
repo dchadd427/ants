@@ -735,6 +735,21 @@ gl::GLuint upload_hdri_rgbf(const std::string& path) {
     return tex;
 }
 
+// Issue #369: bombs, fire walls, bridges, power-ups, food and the invisible placement placeholder all toggle
+// `static_solid` at runtime. The micro-debris scatter (pebbles / tufts / clods) must depend ONLY on the static map,
+// otherwise planting or exploding a bomb changes the grid hash, forces a synchronous ~250k-instance rebuild (hitch)
+// and visibly reshuffles the tiny plants next to the bomb. Runtime objects are therefore masked out of the solid bit.
+static bool debris_static_solid(const ants::sim::TileCell& cell) noexcept {
+    if (!cell.static_solid) return false;
+    const uint16_t id = cell.interactive_id;
+    if (cell.has_bomb() || ants::sim::is_original_bomb_tile(id) || cell.has_fire() || cell.has_reserved() ||
+        cell.has_lunchbox() || id == ants::sim::TILE_BRIDGE4B || cell.has_any_bridge()) {
+        return false;
+    }
+    if (cell.has_powerup() || (cell.is_food && !cell.is_empty_overlay())) return false;
+    return true;
+}
+
 }  // namespace
 
 // Translation/scale eyelids captured from the model's Blink clip (per-ant procedural blink overlay).
@@ -915,7 +930,7 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
     for (int32_t y = 0; y < gh; ++y) {
         for (int32_t x = 0; x < gw; ++x) {
             const auto& cell = grid.get_cell({x, y});
-            h ^= static_cast<uint64_t>(cell.terrain_type) | (static_cast<uint64_t>(cell.static_solid ? 1u : 0u) << 8u);
+            h ^= static_cast<uint64_t>(cell.terrain_type) | (static_cast<uint64_t>(debris_static_solid(cell) ? 1u : 0u) << 8u);
             h *= UINT64_C(1099511628211);
         }
     }
@@ -958,7 +973,7 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
         const int32_t iz = static_cast<int32_t>(std::floor(wz));
         if (!grid.in_bounds(ix, iz)) return false;
         const auto& c = grid.get_cell({ix, iz});
-        return !c.static_solid && c.base_owner_team == 255u && c.terrain_type == ants::sim::TERRAIN_WALKABLE &&
+        return !debris_static_solid(c) && c.base_owner_team == 255u && c.terrain_type == ants::sim::TERRAIN_WALKABLE &&
                c.surface_type != ants::sim::SurfaceType::Slate;
     };
     auto near_anthill = [&](int32_t x, int32_t y) -> bool {
@@ -999,7 +1014,7 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
     for (int32_t y = 1; y < gh - 1; ++y) {
         for (int32_t x = 1; x < gw - 1; ++x) {
             const auto& cell = grid.get_cell({x, y});
-            if (cell.base_owner_team != 255u || cell.static_solid) continue;
+            if (cell.base_owner_team != 255u || debris_static_solid(cell)) continue;
             if (cell.terrain_type != ants::sim::TERRAIN_WALKABLE) continue;
             if (cell.surface_type == ants::sim::SurfaceType::Slate) continue;
             const bool shore = is_water(x - 1, y) || is_water(x + 1, y) || is_water(x, y - 1) || is_water(x, y + 1);

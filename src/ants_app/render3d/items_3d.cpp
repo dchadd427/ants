@@ -1,5 +1,6 @@
 #include "ants_app/render3d/items_3d.hpp"
 #include "ants_app/render3d/terrain_3d.hpp"
+#include "ants_sim/movement_tables.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -535,20 +536,44 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
     };
 
     // Determine if any visible/own enemy thief is actively infiltrating each hill (sync hill Raid clip to Thief!)
+    // Issue #369: the victim hill is `target_team_id` while the Thief raids, but a thief that arrived through any
+    // other path (or whose field was already reset) still stands on the hill's raid tile (anchor + 3, + 2), so fall
+    // back to that. The clip time comes from the raider's own sim clip cursor (exact, never fog-hidden), so the
+    // bottle cap opens even when the raider itself is not in the fog-gated scene ant list (e.g. the victim watching).
     std::array<bool, 4> hill_raided = {false, false, false, false};
     std::array<float, 4> hill_raid_sec = {0.0f, 0.0f, 0.0f, 0.0f};
     for (const auto& a : world.ants) {
-        if (a.state == ants::sim::UnitState::Infiltrating && a.target_team_id < 4u) {
-            if (!world.fog_of_war_enabled || a.player_id == hud_team_id || world.are_allies(hud_team_id, a.player_id) ||
-                a.target_team_id == hud_team_id || world.is_tile_visible(a.tile_x, a.tile_y)) {
-                hill_raided[a.target_team_id] = true;
-                for (const SceneAnt& sa : scene.ants) {
-                    if (sa.id == a.id) {
-                        hill_raid_sec[a.target_team_id] = static_cast<float>(sa.clip_elapsed_ms) * 0.001f;
-                        break;
-                    }
+        if (a.state != ants::sim::UnitState::Infiltrating) continue;
+        uint8_t victim = a.target_team_id;
+        if (victim >= 4u) {
+            for (const SceneStructure& s : scene.structures) {
+                if (s.kind == SceneStructureKind::Anthill && a.tile_x == s.anchor_col + 3 && a.tile_y == s.anchor_row + 2) {
+                    victim = static_cast<uint8_t>(s.team_or_kind & 3u);
+                    break;
                 }
             }
+        }
+        if (victim >= 4u) continue;
+        if (!world.fog_of_war_enabled || a.player_id == hud_team_id || world.are_allies(hud_team_id, a.player_id) ||
+            victim == hud_team_id || world.is_tile_visible(a.tile_x, a.tile_y)) {
+            hill_raided[victim] = true;
+            float sec = 0.0f;
+            const ants::sim::movement::MotionClip mc = ants::sim::movement::clip_by_chd(a.loco_clip, a.loco_mirrored);
+            if (mc.valid()) {
+                const uint16_t frame = std::min<uint16_t>(a.loco_frame, static_cast<uint16_t>(mc.count - 1u));
+                uint32_t prior = 0u;
+                for (uint16_t f = 0u; f < frame; ++f) prior += mc.duration(f);
+                const uint32_t cur = mc.duration(frame);
+                const uint32_t left = std::min<uint32_t>(a.loco_left_ms, cur);
+                sec = static_cast<float>(prior + cur - left) * 0.001f;
+            }
+            for (const SceneAnt& sa : scene.ants) {
+                if (sa.id == a.id) {
+                    sec = std::max(sec, static_cast<float>(sa.clip_elapsed_ms) * 0.001f);
+                    break;
+                }
+            }
+            hill_raid_sec[victim] = std::max(hill_raid_sec[victim], sec);
         }
     }
 

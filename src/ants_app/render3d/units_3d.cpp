@@ -974,6 +974,9 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         }
         bool flight_in_air = false;
         bool flight_cliff_fall = false;
+        bool flight_flip = false;  // sheer-cliff somersault; ramp-sized drops only get a gentle lean
+        float flight_drop_eff = 0.0f;
+        constexpr float kFlipDropTiles = 1.75f;
         float flight_u = 0.0f;
         float flight_y = base_ground_y;
         auto compute_flight_duration = [](bool is_kb, bool is_cliff, int16_t drop_elev, float drop_h) noexcept -> float {
@@ -983,7 +986,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 return base_dur + extra;
             }
             if (is_cliff) {
-                return base_dur + std::clamp(drop_h * 0.18f, 0.25f, 0.72f);
+                // Issue #369: fall time grows smoothly with sqrt(drop) (free-fall), so a modest ramp hop is brisk and a sheer cliff hangs.
+                return base_dur + std::clamp(0.14f + 0.30f * std::sqrt(std::max(0.0f, drop_h)), 0.25f, 0.76f);
             }
             return base_dur;
         };
@@ -1000,6 +1004,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 ft.target_tz = base_tz;
                 ft.target_y = base_ground_y;
                 ft.drop_h = std::max(0.0f, ft.start_y - ft.target_y);
+                ft.drop_eff = std::max(ft.drop_h, static_cast<float>(ant.flight_drop_elev) * 0.001f);
                 ft.is_knockback = (ant.state == ants::sim::UnitState::Knockback);
                 ft.is_cliff_fall = (ft.drop_h > 0.65f || ant.flight_drop_elev >= 200);
                 ft.start_time = time_sec;
@@ -1009,6 +1014,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 ft.target_tz = base_tz;
                 ft.target_y = base_ground_y;
                 ft.drop_h = std::max(0.0f, ft.start_y - ft.target_y);
+                ft.drop_eff = std::max(ft.drop_eff, std::max(ft.drop_h, static_cast<float>(ant.flight_drop_elev) * 0.001f));
                 if (!ft.is_cliff_fall && (ft.drop_h > 0.65f || ant.flight_drop_elev >= 200)) {
                     ft.is_cliff_fall = true;
                     ft.duration = std::max(ft.duration,
@@ -1019,17 +1025,20 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 const float elapsed = time_sec - ft.start_time;
                 if (elapsed >= ft.duration || elapsed < 0.0f) {
                     if (ft.is_cliff_fall && elapsed >= ft.duration) {
-                        emit_cliff_impact(ant.id, ft.target_tx, ft.target_y, ft.target_tz, ft.drop_h);
+                        emit_cliff_impact(ant.id, ft.target_tx, ft.target_y, ft.target_tz, ft.drop_eff);
                     }
                     ft.active = false;
                 } else {
                     flight_in_air = true;
                     flight_cliff_fall = ft.is_cliff_fall;
+                    flight_drop_eff = ft.drop_eff;
+                    flight_flip = ft.is_cliff_fall && ft.drop_eff >= kFlipDropTiles;
                     flight_u = std::clamp(elapsed / std::max(0.05f, ft.duration), 0.0f, 1.0f);
                     tx = lerpf(ft.start_tx, ft.target_tx, flight_u);
                     tz = lerpf(ft.start_tz, ft.target_tz, flight_u);
+                    // Issue #369: peak height scales smoothly with the drop (a ramp hop stays low, a sheer cliff arcs high).
                     const float arc_peak = ft.is_cliff_fall
-                        ? std::clamp(0.45f + ft.drop_h * 0.14f, 0.55f, 1.10f)
+                        ? std::clamp(0.22f + ft.drop_eff * 0.20f, 0.30f, 1.10f)
                         : (ft.is_knockback ? 0.45f : 0.18f);
                     // True parabolic gravity arc: launches up & out over cliff lip, hangs over abyss,
                     // then accelerates sharply downward under gravity (u*u) to slam onto target_y at u = 1.0.
@@ -1041,7 +1050,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             }
         } else {
             if (ft.active && ft.is_cliff_fall) {
-                emit_cliff_impact(ant.id, ft.target_tx, ft.target_y, ft.target_tz, ft.drop_h);
+                emit_cliff_impact(ant.id, ft.target_tx, ft.target_y, ft.target_tz, ft.drop_eff);
             }
             ft.active = false;
         }
@@ -1213,8 +1222,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         bool loops = true;
         const char* fallback_key = "idle";
         const char* clip_key = select_clip_name(ant, walk_grace, loops, fallback_key);
-        if (flight_in_air && flight_cliff_fall) {
-            // Dedicated midair tumbling/flailing pose during dramatic cliff falls.
+        if (flight_in_air && flight_flip) {
+            // Dedicated midair tumbling/flailing pose during dramatic (sheer) cliff falls.
             clip_key = "blownup";
             fallback_key = "blownback";
             loops = false;
@@ -1237,7 +1246,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         float clip_u = 0.0f;
         float analytical_blink = 0.0f;
         if (clip != nullptr && clip->frame_count > 1u && clip->duration > 1e-4f) {
-            if (flight_in_air && flight_cliff_fall) {
+            if (flight_in_air && flight_flip) {
                 // Frantic splayed-limb midair flailing oscillation while plummeting off a cliff!
                 clip_u = 0.25f + 0.50f * (0.5f + 0.5f * std::sin(flight_u * 14.0f));
             } else if (is_walk_clip) {
@@ -1567,10 +1576,23 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         float body_tilt_pitch = wt.smooth_slope_pitch;
         float body_tilt_roll = wt.smooth_slope_roll;
         if (flight_in_air && flight_cliff_fall) {
+            // Issue #369: every term below returns to exactly 0 (or a full 2*pi turn) at touchdown (u = 1) so the ant
+            // lands cleanly upright with no pop. Ramp-sized drops get a gentle back-lean + shoulder roll; only a sheer
+            // cliff (>= kFlipDropTiles) earns the head-over-heels somersault.
+            constexpr float kFallPi = 3.14159265f;
             const float spin_dir = ((ant.id & 1u) != 0u) ? 1.0f : -1.0f;
-            yaw += flight_u * 2.8f * spin_dir;
-            body_tilt_pitch = -0.45f - flight_u * 5.2f;
-            body_tilt_roll = 0.70f * std::sin(flight_u * 11.0f) * spin_dir;
+            const float su = std::sin(kFallPi * flight_u);
+            if (flight_flip) {
+                const float ease = smooth01(flight_u);
+                yaw += spin_dir * 1.2f * su;
+                body_tilt_pitch = -2.0f * kFallPi * ease;
+                body_tilt_roll = 0.45f * spin_dir * su * std::sin(4.0f * kFallPi * flight_u);
+            } else {
+                const float tl = smooth01((flight_drop_eff - 0.25f) / 1.5f);
+                yaw += spin_dir * (0.20f + 0.35f * tl) * su;
+                body_tilt_pitch = -(0.28f + 0.42f * tl) * su;
+                body_tilt_roll = (0.10f + 0.22f * tl) * spin_dir * su * std::sin(2.0f * kFallPi * flight_u);
+            }
             use_body_tilt = true;
         }
 
@@ -1588,9 +1610,15 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         inst.scale = ant_scale;
         inst.team_id = static_cast<float>(ant.player_id & 3u);
         inst.allow_underwater = (in_water_pose || submerged) ? 1.0f : 0.0f;
+        // Issue #369: the S/SE/SW head tilt (#298) must survive slope tilt. Level ants carry it in `extra`; slope ants
+        // already spend `extra` on body pitch and `phase` on roll, so their head pitch rides in the fraction of the
+        // tilt flag (2.0 + pitch, pitch in [0, 0.5] rad) which the shaders decode. This keeps the head seated on the
+        // neck and removes the pop that happened when the ant crossed the slope threshold.
+        const float head_pitch_out = (!is_land_death && !submerged && burrow_depth < 0.05f && !flight_flip)
+            ? std::clamp(wt.smooth_head_pitch, 0.0f, 0.5f) : 0.0f;
         if (use_body_tilt) {
             inst.extra = body_tilt_pitch;
-            inst.flags = 2.0f;  // > 1.5 activates full-body pitch/roll while >= 0.5 preserves fog_exempt
+            inst.flags = 2.0f + head_pitch_out;  // > 1.5 activates full-body pitch/roll while >= 0.5 preserves fog_exempt
             inst.phase = body_tilt_roll;
         } else {
             inst.extra = (!is_land_death && !submerged && burrow_depth < 0.05f) ? wt.smooth_head_pitch : 0.0f;

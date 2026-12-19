@@ -1812,7 +1812,9 @@ void collect_cliff_impact_vfx(const std::vector<CliffImpactVfx>& impacts,
         if (!tile_visible(world_fog_guard, imp.x, imp.z)) continue;
 
         const float u = clamp01(imp.elapsed / kDurationSec);
-        const float scale = std::clamp(0.85f + imp.drop_h * 0.16f, 0.90f, 1.48f);
+        // Issue #369: dust scales smoothly with the real drop (a ramp hop kicks a small puff, a sheer cliff a big burst)
+        // and sits on the actual landing height so it never hides under elevated terrain.
+        const float scale = std::clamp(0.55f + imp.drop_h * 0.20f, 0.62f, 1.48f);
         const uint32_t seed = (imp.ant_id * 73u + static_cast<uint32_t>(std::lround(imp.x * 29.0f))) ^
                               (static_cast<uint32_t>(std::lround(imp.z * 53.0f)) << 9u);
 
@@ -1820,7 +1822,7 @@ void collect_cliff_impact_vfx(const std::vector<CliffImpactVfx>& impacts,
         const float ring_a = smooth01((u + 0.03f) / 0.10f) * std::pow(1.0f - smooth01((u - 0.24f) / 0.76f), 1.25f);
         if (ring_a > 0.02f) {
             out.alpha_discs.push_back(VfxGroundDisc3D{
-                imp.x, 0.024f, imp.z, lerpf(0.26f, 1.32f, std::pow(u, 0.56f)) * scale,
+                imp.x, imp.y + 0.024f, imp.z, lerpf(0.26f, 1.32f, std::pow(u, 0.56f)) * scale,
                 u, u * 0.7f, lerpf(0.18f, 0.07f, u), hash01(seed + 3u),
                 0.76f, 0.67f, 0.53f, ring_a * 0.84f,
                 1.0f, 0.0f, 0.0f, 0.0f
@@ -1832,7 +1834,7 @@ void collect_cliff_impact_vfx(const std::vector<CliffImpactVfx>& impacts,
             const float ra = smooth01((ru + 0.04f) / 0.14f) * (1.0f - smooth01((ru - 0.25f) / 0.75f));
             if (ra > 0.02f) {
                 out.additive_discs.push_back(VfxGroundDisc3D{
-                    imp.x, 0.028f, imp.z, lerpf(0.24f, 1.18f, std::pow(ru, 0.52f)) * scale,
+                    imp.x, imp.y + 0.028f, imp.z, lerpf(0.24f, 1.18f, std::pow(ru, 0.52f)) * scale,
                     ru, -ru * 0.9f, lerpf(0.14f, 0.06f, ru), hash01(seed + 11u),
                     0.96f, 0.80f, 0.56f, ra * 0.48f,
                     1.0f, 0.0f, 0.0f, 0.0f
@@ -1844,7 +1846,7 @@ void collect_cliff_impact_vfx(const std::vector<CliffImpactVfx>& impacts,
             const uint32_t s = seed + 37u + static_cast<uint32_t>(i) * 17u;
             const float ang = (static_cast<float>(i) / 10.0f) * kTwoPi + (hash01(s) - 0.5f) * 0.34f;
             const float rad = lerpf(0.14f, (0.95f + hash01(s + 1u) * 0.32f) * scale, std::pow(u, 0.60f));
-            const float py = 0.12f + (0.44f + hash01(s + 2u) * 0.24f) * std::sin(clamp01(u * 1.08f) * kPi * 0.78f);
+            const float py = imp.y + 0.12f + (0.44f + hash01(s + 2u) * 0.24f) * std::sin(clamp01(u * 1.08f) * kPi * 0.78f);
             const float env = smooth01((u + 0.04f) / 0.16f) * std::pow(1.0f - smooth01((u - 0.34f) / 0.66f), 1.30f);
             if (env < 0.025f) continue;
             const float tone = lerpf(0.64f, 0.80f, hash01(s + 3u));
@@ -1863,8 +1865,9 @@ void collect_cliff_impact_vfx(const std::vector<CliffImpactVfx>& impacts,
             const float ang = (static_cast<float>(i) / 6.0f) * kTwoPi + hash01(s) * 0.55f;
             const float spd_h = (1.15f + hash01(s + 1u) * 1.15f) * scale;
             const float spd_y = (1.85f + hash01(s + 2u) * 1.15f) * scale;
-            const float py = 0.08f + spd_y * dt - 5.4f * dt * dt;
-            if (py < 0.02f) continue;
+            const float rel_py = 0.08f + spd_y * dt - 5.4f * dt * dt;
+            if (rel_py < 0.02f) continue;
+            const float py = imp.y + rel_py;
             const float vy = spd_y - 10.8f * dt;
             const float spin = std::atan2(std::cos(ang) * spd_h, vy);
             out.alpha_billboards.push_back(VfxBillboard3D{

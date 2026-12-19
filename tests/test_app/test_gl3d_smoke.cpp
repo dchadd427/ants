@@ -1620,6 +1620,16 @@ int main(int argc, char* argv[]) {
                 ASSERT_FALSE(imp_vfx.alpha_discs.empty());
                 ASSERT_FALSE(imp_vfx.alpha_billboards.empty());
 
+                // Issue #369: a ramp-sized knock-off (drop ~0.25 tile) gets a gentle back-lean, never the head-over-heels
+                // somersault (the tilt terms all return to level at touchdown, so there is no landing pop).
+                units_chk.reset_flight_tracks();
+                run_fall_frame(30.00f, 7, ants::sim::UnitState::Idle, 0, fall_inst);
+                run_fall_frame(30.05f, 8, ants::sim::UnitState::Knockback, 250, fall_inst);
+                run_fall_frame(30.36f, 8, ants::sim::UnitState::Knockback, 250, fall_inst);
+                ASSERT_NEAR(fall_inst.flags, 2.0f, 1e-4f);
+                ASSERT_LT(fall_inst.extra, -0.10f);
+                ASSERT_GT(fall_inst.extra, -0.60f);
+
                 elev_terrain.shutdown();
             }
 

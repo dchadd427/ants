@@ -1122,9 +1122,6 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     if (!flyover && view.tutorial_beacons != nullptr && !view.tutorial_beacons->empty()) {
         collect_tutorial_beacons_vfx(*view.tutorial_beacons, view.time_sec, vfx_data_);
     }
-    if (!units_.cliff_impacts().empty()) {
-        collect_cliff_impact_vfx(units_.cliff_impacts(), min_tx, max_tx, min_tz, max_tz, &world, vfx_data_);
-    }
     {
         // Ground-relative collector emitters (pre-ignition starter flames / fallback walls) + Fire Ant solar beams
         // follow terrain so they never bury on plateaus/ramps; pre-collected item emitters are already world-Y.
@@ -1154,6 +1151,11 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         for (VfxBillboard3D& b : vfx_data_.additive_billboards) {
             if (b.kind < 4.5f) b.y += terrain_.sample_sim_elevation(b.x, b.z);
         }
+    }
+    // Issue #369: cliff impact dust already carries the full terrain height (sample_hyper_height -> imp.y),
+    // so collect it after the sim-elevation lift loop to avoid double-elevating elevated landings.
+    if (!units_.cliff_impacts().empty()) {
+        collect_cliff_impact_vfx(units_.cliff_impacts(), min_tx, max_tx, min_tz, max_tz, &world, vfx_data_);
     }
     select_top_terrain_glows(vfx_data_.glows, cx, cz, 8u, glows_);
 

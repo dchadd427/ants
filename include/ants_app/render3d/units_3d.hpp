@@ -143,6 +143,7 @@ private:
         float target_tz{0.0f};
         float target_y{0.0f};
         float drop_h{0.0f};
+        float drop_eff{0.0f};  // max(terrain drop, sim-reported drop) latched over the flight: scales tumble, arc and dust
         float start_time{0.0f};
         float duration{0.35f};
         bool active{false};
