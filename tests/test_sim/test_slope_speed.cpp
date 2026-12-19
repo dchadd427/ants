@@ -396,6 +396,63 @@ int main() {
         ASSERT_EQ(pu_cell.powerup_type, static_cast<uint8_t>(AntType::Combat));
     });
 
+    run_test_case("SS8. RAMPDEMO.LVL pond + creek with a 1-tile walkable muddy beach (Issue #370)", [] {
+        std::string map_path;
+        for (const char* cand : {
+                 "assets/maps/RAMPDEMO.LVL",
+                 "../assets/maps/RAMPDEMO.LVL",
+                 "../../assets/maps/RAMPDEMO.LVL",
+                 "../../../assets/maps/RAMPDEMO.LVL"}) {
+            if (std::filesystem::exists(cand)) {
+                map_path = cand;
+                break;
+            }
+        }
+        ASSERT_FALSE(map_path.empty());
+        ants::assets::LevelData lvl;
+        ASSERT_TRUE(lvl.load_from_file(map_path));
+
+        SimulationEngine eng;
+        eng.init(lvl, 370u);
+        eng.generate_ramp_demo_elevation();
+        const auto& grid = eng.grid();
+
+        // Pond core + creek are lethal water; the shore ring is walkable mud.
+        ASSERT_EQ(grid.get_cell(33u, 25u).terrain_type, ants::sim::TERRAIN_WATER);
+        ASSERT_EQ(grid.get_cell(36u, 23u).terrain_type, ants::sim::TERRAIN_WATER);
+        ASSERT_EQ(grid.get_cell(36u, 22u).terrain_type, ants::sim::TERRAIN_WATER);
+        ASSERT_EQ(eng.tile_elevation(TileCoord{33, 25}), -120);
+        ASSERT_EQ(grid.get_cell(28u, 25u).terrain_type, ants::sim::TERRAIN_WALKABLE);
+        ASSERT_TRUE(grid.get_cell(28u, 25u).is_mud);
+        ASSERT_TRUE(grid.get_cell(37u, 25u).is_mud);
+
+        // Every water tile is ringed by water or walkable mud only (a clean 1-tile beach, never bare grass or a wall),
+        // and the pond stays clear of the Big Cliff Overlook, the ramps and the four anthills.
+        uint32_t water_tiles = 0u;
+        for (int32_t y = 0; y < static_cast<int32_t>(grid.height()); ++y) {
+            for (int32_t x = 0; x < static_cast<int32_t>(grid.width()); ++x) {
+                const auto& c = grid.get_cell(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+                if (c.terrain_type != ants::sim::TERRAIN_WATER) continue;
+                ++water_tiles;
+                ASSERT_GE(x, 27);
+                ASSERT_GE(y, 21);
+                ASSERT_LE(y, 28);
+                ASSERT_FALSE(c.static_solid);
+                for (int32_t dy = -1; dy <= 1; ++dy) {
+                    for (int32_t dx = -1; dx <= 1; ++dx) {
+                        const auto& n = grid.get_cell(static_cast<uint32_t>(x + dx), static_cast<uint32_t>(y + dy));
+                        ASSERT_TRUE(n.terrain_type == ants::sim::TERRAIN_WATER ||
+                                    (n.terrain_type == ants::sim::TERRAIN_WALKABLE && n.is_mud));
+                    }
+                }
+            }
+        }
+        ASSERT_GE(water_tiles, 40u);
+        // The north cliff, ramps and food are untouched.
+        ASSERT_EQ(eng.tile_elevation(TileCoord{15, 5}), 720);
+        ASSERT_EQ(lvl.food_schedules().size(), 8u);
+    });
+
     std::cout << "\nSummary: " << g_test_count << " cases, " << g_assert_count << " assertions, "
               << g_test_failures << " failures.\n";
     return g_test_failures == 0 ? 0 : 1;

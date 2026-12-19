@@ -168,9 +168,10 @@ void main() {
 
 )GLSL" R"GLSL(
     // Issue #298: Smoothed dynamic head tilt toward 53-deg overhead camera on S/SE/SW facings.
-    if (u_jelloWobble.w < 0.01 && i_teamMeta.z >= -0.5 && i_teamMeta.z <= 1.5 &&
-        (a_meta.w & 16u) != 0u && abs(i_animScale.w) > 0.0005) {
-        float hp = i_animScale.w;
+    // Issue #369: slope ants carry body pitch in i_animScale.w, so their head pitch rides in the tilt flag (2.0 + pitch).
+    bool bodyTilt = (i_teamMeta.z < -0.5 || i_teamMeta.z > 1.5);
+    float hp = bodyTilt ? ((i_teamMeta.z > 1.5) ? (i_teamMeta.z - 2.0) : 0.0) : i_animScale.w;
+    if (u_jelloWobble.w < 0.01 && (a_meta.w & 16u) != 0u && abs(hp) > 0.0005) {
         float ch = cos(hp);
         float sh = sin(hp);
         vec3 dp = mp - u_headPivot;
@@ -178,7 +179,7 @@ void main() {
         mn = vec3(mn.x, mn.y * ch + mn.z * sh, -mn.y * sh + mn.z * ch);
     }
 
-    if (u_jelloWobble.w < 0.01 && (i_teamMeta.z < -0.5 || i_teamMeta.z > 1.5)) {
+    if (u_jelloWobble.w < 0.01 && bodyTilt) {
         float pitchRad = i_animScale.w;
         float rollRad = i_teamMeta.w;
         float cr = cos(rollRad);
@@ -1420,14 +1421,15 @@ void main() {
         vec4 lp4 = vec4(a_pos, 1.0);
         mp = vec3(dot(r0, lp4), dot(r1, lp4), dot(r2, lp4));
     }
-    if (i_teamMeta.z >= -0.5 && i_teamMeta.z <= 1.5 && (a_meta.w & 16u) != 0u && abs(i_animScale.w) > 0.0005) {
-        float hp = i_animScale.w;
+    bool bodyTilt = (i_teamMeta.z < -0.5 || i_teamMeta.z > 1.5);
+    float hp = bodyTilt ? ((i_teamMeta.z > 1.5) ? (i_teamMeta.z - 2.0) : 0.0) : i_animScale.w;
+    if ((a_meta.w & 16u) != 0u && abs(hp) > 0.0005) {
         float ch = cos(hp);
         float sh = sin(hp);
         vec3 dp = mp - u_headPivot;
         mp = u_headPivot + vec3(dp.x, dp.y * ch + dp.z * sh, -dp.y * sh + dp.z * ch);
     }
-    if (i_teamMeta.z < -0.5 || i_teamMeta.z > 1.5) {
+    if (bodyTilt) {
         float pitchRad = i_animScale.w;
         float rollRad = i_teamMeta.w;
 )GLSL" R"GLSL(        float cr = cos(rollRad);

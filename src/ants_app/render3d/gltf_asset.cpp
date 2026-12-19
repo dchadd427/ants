@@ -753,9 +753,22 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                 (ref.node_idx < node_count && blink_node[ref.node_idx] != 0u);
             bool is_winter_gear = starts_with(node_lower, "weather_winter_");
             bool is_rain_gear = starts_with(node_lower, "weather_rain_");
+            // Issue #369: the animated `Move_face` node compensates its `Neck pivot` parent, so its own rest origin sits
+            // near the FLOOR (y ~ 0..0.1) while the neck is ~0.5 above it. Tilting the head about the floor origin swung
+            // the whole skull (and antennae) forward and tore it off the neck on S/SE/SW facings, so a `Move_face` head
+            // tilts about its parent neck joint instead; explicit `head_pivot`/`head_root` nodes keep their own origin.
+            auto head_pivot_of = [&](uint32_t head_node) -> std::array<float, 3> {
+                uint32_t pivot_node = head_node;
+                if (head_node < data->nodes_count && data->nodes[head_node].name != nullptr &&
+                    lower_ascii(data->nodes[head_node].name) == "move_face" && rest[head_node].parent >= 0 &&
+                    static_cast<uint32_t>(rest[head_node].parent) < node_count) {
+                    pivot_node = static_cast<uint32_t>(rest[head_node].parent);
+                }
+                return {base_world[pivot_node].m[12], base_world[pivot_node].m[13], base_world[pivot_node].m[14]};
+            };
             bool is_head_node = (node_lower == "move_face" || node_lower == "head_pivot" || node_lower == "head_root");
             if (is_head_node) {
-                out.head_pivot = {wm.m[12], wm.m[13], wm.m[14]};
+                out.head_pivot = head_pivot_of(ref.node_idx);
             }
             auto check_head_ancestors = [&](uint32_t start_node) -> bool {
                 int32_t cur = static_cast<int32_t>(start_node);
@@ -765,7 +778,7 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                     if (up < data->nodes_count && data->nodes[up].name != nullptr) {
                         const std::string p_lower = lower_ascii(data->nodes[up].name);
                         if (p_lower == "move_face" || p_lower == "head_pivot" || p_lower == "head_root") {
-                            out.head_pivot = {base_world[up].m[12], base_world[up].m[13], base_world[up].m[14]};
+                            out.head_pivot = head_pivot_of(up);
                             return true;
                         }
                     }
@@ -785,7 +798,7 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                     else if (starts_with(p_lower, "weather_rain_")) is_rain_gear = true;
                     if (!is_head_node && (p_lower == "move_face" || p_lower == "head_pivot" || p_lower == "head_root")) {
                         is_head_node = true;
-                        out.head_pivot = {base_world[up].m[12], base_world[up].m[13], base_world[up].m[14]};
+                        out.head_pivot = head_pivot_of(up);
                     }
                 }
                 cur_parent = rest[up].parent;
