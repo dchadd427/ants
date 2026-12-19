@@ -465,15 +465,15 @@ bool Gpu3DWorldRenderer::build_frame(const ants::sim::WorldState& world, const a
     } else {
         const Camera3D cam = Camera3D::from_2d(static_cast<double>(view.cam_x_px), static_cast<double>(view.cam_y_px),
                                                view.zoom,
-                                               LayoutRect{view.view_x, view.view_y, view.viewport_w, view.viewport_h});
+                                               LayoutRect{view.view_x, view.view_y, view.viewport_w, view.viewport_h}, view.tilt);
         f.view_proj = mat4_mul(placement_.crop, mat4_mul(gl_clip_to_gpu_clip(cam.vp_world), translate_y(-lift)));
         cx = static_cast<float>(cam.center_x_tiles);
         cz = static_cast<float>(cam.center_z_tiles);
-        f.eye = Vec3f{cx, 40.0f * kSinTheta + lift, cz + 40.0f * kCosTheta};
+        f.eye = Vec3f{cx, 40.0f * cam.pitch.sine + lift, cz + 40.0f * cam.pitch.cosine};
         f.cam_right = Vec3f{1.0f, 0.0f, 0.0f};
-        f.cam_up = Vec3f{0.0f, kCosTheta, -kSinTheta};
+        f.cam_up = Vec3f{0.0f, cam.pitch.cosine, -cam.pitch.sine};
         const float hw = static_cast<float>(cam.half_w_tiles);
-        const float hh = static_cast<float>(cam.half_h_tiles);
+        const float hh = static_cast<float>(cam.half_h_tiles) + 6.0f * std::max(0.0f, cam.lift() - kLift);
         radius = std::sqrt(hw * hw + hh * hh) + 2.0f;
         overlay_ = OverlayProjection{cam, placement_.overlay_viewport, placement_.canvas_per_pixel_x,
                                      placement_.canvas_per_pixel_y};
@@ -484,7 +484,7 @@ bool Gpu3DWorldRenderer::build_frame(const ants::sim::WorldState& world, const a
     f.light.fog_density = flyover ? 0.012f : 0.0f;
     f.shadows = view.shadows;
     f.shadow_center = Vec3f{cx, lift, cz};
-    f.shadow_radius = std::clamp(radius, 6.0f, 96.0f);
+    f.shadow_radius = std::max(radius, 6.0f);
     f.render_scale = std::clamp(view.render_scale, 0.5f, 1.0f);
     f.sharpness = 0.25f;
     f.terrain.height_tex = &height_tex_;

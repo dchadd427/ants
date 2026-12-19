@@ -537,10 +537,10 @@ void test_offered_levels() {
           "a match on a map that the remembered level goes beyond starts at the map's limit; 0.5 is 0.5 where it is offered");
     check(zoom::level_for_match(0.3f, fit_of(MapSize{"12x12", 384, 384}, kViews[1]), any) == 1.0f, "a map that the view covers at 1 starts at 1, whatever was remembered");
 
-    // 3D macro zoom ceiling (4.0x) vs 2D Classic zoom ceiling (2.0x) — Issue #361
+    // 3D macro zoom ceiling (16.0x) vs 2D Classic zoom ceiling (2.0x) — Issue #421
     {
-        check(zoom::kIn == 2.0f && zoom::kIn3D == 4.0f, "2D max zoom stays 2.0x while 3D macro zoom ceiling is 4.0x");
-        check(zoom::Limits::any().max_zoom == 2.0f && zoom::Limits::any_3d().max_zoom == 4.0f, "Limits::any_3d unlocks 4.0x while Limits::any stays 2.0x");
+        check(zoom::kIn == 2.0f && zoom::kIn3D == 16.0f, "2D max zoom stays 2.0x while 3D macro zoom ceiling is 16.0x");
+        check(zoom::Limits::any().max_zoom == 2.0f && zoom::Limits::any_3d().max_zoom == 16.0f, "Limits::any_3d unlocks 16.0x while Limits::any stays 2.0x");
         const MapSize treasure{"TREASURE", 1920, 1920};
         zoom::Fit fit_2d = fit_of(treasure, kViews[1]);
         fit_2d.whole_map_3d = false;
@@ -552,11 +552,11 @@ void test_offered_levels() {
         zoom::Fit fit_3d = fit_of(treasure, kViews[1]);
         fit_3d.whole_map_3d = true;
         const std::vector<float> list_3d = zoom::levels(fit_3d, zoom::Limits::any_3d());
-        check(list_3d.size() >= 9u && list_3d.front() == 4.0f && list_3d[4] == 2.0f && list_3d[8] == 1.0f,
-              "3D levels reach 4.0x (k=8..0 in 4-per-doubling steps): " + list_text(list_3d));
+        check(list_3d.size() >= 17u && list_3d.front() == 16.0f && list_3d[12] == 2.0f && list_3d[16] == 1.0f,
+              "3D levels reach 16.0x (k=16..0 in 4-per-doubling steps): " + list_text(list_3d));
         check(zoom::step(2.0f, +1, fit_3d, zoom::Limits::any_3d()) == ref_series(5) &&
-                  zoom::step(4.0f, +1, fit_3d, zoom::Limits::any_3d()) == 4.0f,
-              "3D zoom steps cleanly past 2.0x up to 4.0x");
+                  zoom::step(16.0f, +1, fit_3d, zoom::Limits::any_3d()) == 16.0f,
+              "3D zoom steps cleanly past 2.0x up to 16.0x");
         float parsed_z = 0.0f;
         std::string why;
         check(zoom::parse_level("4", parsed_z, why, zoom::kIn3D) && parsed_z == 4.0f, "parse_level accepts 4.0x when max_zoom is kIn3D");

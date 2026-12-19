@@ -169,7 +169,7 @@ void test_constants_and_matrix() {
     check(kCosTheta == 0.6018150f, "cos(53 deg) == 0.6018150f");
     check(kLift == 0.7535541f, "kLift == cot(53 deg) == 0.7535541f");
     check(kIsOrtho == 1 && Camera3D::is_ortho() == 1, "u_isOrtho == 1");
-    check(Camera3D::view_dir().x == 0.0f && Camera3D::view_dir().y == kSinTheta && Camera3D::view_dir().z == kCosTheta,
+    check(Camera3D{}.view_dir().x == 0.0f && Camera3D{}.view_dir().y == kSinTheta && Camera3D{}.view_dir().z == kCosTheta,
           "u_viewDir == {0, 0.7986355f, 0.6018150f}");
     check(std::fabs(kSinTheta * kSinTheta + kCosTheta * kCosTheta - 1.0f) < 1e-6f, "sin^2 + cos^2 == 1");
     check(std::fabs(kLift - (kCosTheta / kSinTheta)) < 1e-6f, "kLift == cos/sin");
@@ -215,6 +215,40 @@ void test_constants_and_matrix() {
 // ============================================================================
 // 2. Exact Y = 0 ground bijection across all aspects, zooms, and map sizes
 // ============================================================================
+void test_zoom_tilt() {
+    const LayoutRect view{7, 13, 960, 540};
+    auto fit = SmoothZoom::make_fit(view, 60u, 60u);
+    fit.whole_map_3d = true;
+    const auto levels = SmoothZoom::offered_levels(fit, zoom::Limits::any_3d());
+    check(levels.front() == 16.0f && std::abs(levels.back() - 0.2025f) < 1e-6f, "expanded 3D range");
+    check(zoom::Tilt{}.at(zoom::kDefault3D).lift == kLift, "unchanged match start");
+    for (int preset : {0, 1, 2}) {
+        const zoom::Tilt tilt{true, preset};
+        const zoom::Tilt locked{false, preset};
+        float last = tilt.at(2.0f).sine;
+        for (int i = 1; i <= 140; ++i) {
+            const float s = tilt.at(2.0f + static_cast<float>(i) * 0.1f).sine;
+            check(s <= last && last - s < 0.02f, "pitch changes continuously toward horizon");
+            last = s;
+        }
+        check(last < tilt.at(1.0f).sine && tilt.at(1.0f).sine == tilt.at(levels.back()).sine, "overhead restored");
+        check(locked.at(16.0f).lift == locked.at(0.2f).lift, "fixed pitch");
+        for (const float z : {levels.back(), 1.0f, 5.5f, 16.0f}) {
+            const auto cam = Camera3D::from_2d(110.25, 240.75, z, view, tilt);
+            const double x = cam.center_x_tiles;
+            for (const double h : {0.0, 1.9, 3.912, 5.0}) {
+                const double wz = cam.center_z_tiles + h * cam.lift();
+                const auto clip = cam.project_world(x, h, wz);
+                check(std::abs(clip.y) < 1e-5f && std::abs(clip.z) < 1.0f, "elevated ray in depth range");
+                double sx, sy, gx, gz;
+                cam.world_to_screen_3d(x, h, wz, sx, sy);
+                check(cam.screen_to_world_ground(sx, sy, gx, gz) && std::abs(gx - x) < 1e-6 &&
+                      std::abs(gz + h * cam.lift() - wz) < 1e-6, "inverse tilted ray");
+            }
+        }
+    }
+}
+
 void test_ground_bijection() {
     group("bijection", "exact Y=0 screen_to_world / world_to_screen bijection across 4:3..32:9, all zooms, 20x20..1024x256");
 
@@ -714,6 +748,7 @@ int main(int argc, char* argv[]) {
     (void)argv;
     test_overlay_motion();
     test_constants_and_matrix();
+    test_zoom_tilt();
     test_ground_bijection();
     test_depth_precision_extended();
     test_smooth_zoom_and_fairness();

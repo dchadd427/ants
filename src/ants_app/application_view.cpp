@@ -411,9 +411,9 @@ void Application::show_start_view() {
         const int64_t map_px_w = static_cast<int64_t>(current_level_.width()) * TILE_SIZE;
         const int64_t map_px_h = static_cast<int64_t>(current_level_.height()) * TILE_SIZE;
         const double vis_w = zoom::visible_exact(view.w, camera.zoom);
-        const double vis_h = zoom::visible_exact(view.h, camera.zoom);
+        const double vis_h = zoom::visible_exact(view.h, camera.zoom_y());
         const double ox = zoom::clamp_origin(focus_wx - vis_w * 0.5, camera.zoom, view.w, map_px_w, camera.centre_small_maps);
-        const double oy = zoom::clamp_origin(focus_wy - vis_h * 0.5, camera.zoom, view.h, map_px_h, camera.centre_small_maps);
+        const double oy = zoom::clamp_origin(focus_wy - vis_h * 0.5, camera.zoom_y(), view.h, map_px_h, camera.centre_small_maps);
         camera.x = 0.0f;
         camera.y = 0.0f;
         camera.set_origin(ox, oy, current_level_.width(), current_level_.height());
@@ -529,7 +529,7 @@ void Application::update_auto_camera(float dt) {
     if (!replay_mode_ || !renderer_ || state_ != AppState::Playing) return;
     ViewportCamera& camera = renderer_->camera();
     const double view_w = zoom::visible_exact(camera.viewport_w, camera.zoom);
-    const double view_h = zoom::visible_exact(camera.viewport_h, camera.zoom);
+    const double view_h = zoom::visible_exact(camera.viewport_h, camera.zoom_y());
     const bool zoomed = camera.zoom != camera_zoom_seen_;
     camera_zoom_seen_ = camera.zoom;
     AutoCamera::Point out;
@@ -562,7 +562,7 @@ bool Application::set_aspect(Aspect aspect) {
     if (aspect == aspect_) return true;
     ViewportCamera& camera = renderer_->camera();
     const double middle_x = static_cast<double>(camera.x) + zoom::visible_exact(camera.viewport_w, camera.zoom) / 2.0;
-    const double middle_y = static_cast<double>(camera.y) + zoom::visible_exact(camera.viewport_h, camera.zoom) / 2.0;
+    const double middle_y = static_cast<double>(camera.y) + zoom::visible_exact(camera.viewport_h, camera.zoom_y()) / 2.0;
     aspect_ = aspect;
     renderer_->set_canvas_size(canvas_width_of(aspect_), canvas_height_of(aspect_));       // (this forgets the picture: the picture that the application remembers is set again, update_picture compares with it)
     const bool want_3d_hud = renderer_->is_view_3d_active() && !hud_3d::classic_hud_env_override();
@@ -588,7 +588,7 @@ bool Application::set_aspect(Aspect aspect) {
         zoom_target_ = level;
         smooth_zoom_active_ = false;
         const double ox = middle_x - zoom::visible_exact(view.w, level) / 2.0;
-        const double oy = middle_y - zoom::visible_exact(view.h, level) / 2.0;
+        const double oy = middle_y - zoom::visible_exact(view.h, camera.zoom_y()) / 2.0;
         camera.set_origin(level == zoom::kNormal ? std::floor(ox + 0.5) : ox, level == zoom::kNormal ? std::floor(oy + 0.5) : oy, current_level_.width(), current_level_.height());
     }
     return true;

@@ -61,6 +61,7 @@ void Renderer::render_world_gpu3d(const ants::sim::WorldState& world, const ants
     v.viewport_h = flyover ? picture_.h : camera_.viewport_h;
     v.cam_x_px = camera_.x;
     v.cam_y_px = camera_.y;
+    v.tilt = camera_.tilt;
     v.zoom = camera_.zoom;
     v.hud_team_id = hud_team_id_;
     v.time_sec = static_cast<float>(template_now_ms_) * 0.001f;
@@ -85,7 +86,6 @@ void Renderer::render_world_gpu3d(const ants::sim::WorldState& world, const ants
     if (gpu_world_3d_->has_sim_elevation()) {
         camera_.elevation_sampler = &sample_gpu_world_elevation;
         camera_.elevation_ctx = gpu_world_3d_.get();
-        camera_.elevation_lift = render3d::kLift;
     } else {
         camera_.elevation_sampler = nullptr;
         camera_.elevation_ctx = nullptr;

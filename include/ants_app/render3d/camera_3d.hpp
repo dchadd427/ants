@@ -1,14 +1,14 @@
 #pragma once
 
-// Fixed 53-degree League-of-Legends-style oblique orthographic 3D camera (pure C++17, zero SDL/GL headers).
+// Zoom-dependent oblique orthographic 3D camera (pure C++17, zero SDL/GL headers).
 //
 // Design invariants:
-//   - Fixed pitch theta = 53.0 deg (NO rotation, NO orbit):
+//   - Default tactical pitch theta = 53.0 deg:
 //       sin(theta) = 0.7986355f, cos(theta) = 0.6018150f, kLift = cot(53 deg) = 0.7535541f
 //       u_isOrtho  = 1, u_viewDir = {0.0f, 0.7986355f, 0.6018150f}
 //   - World scale: 1.0 unit = 1 tile = 32 world pixels; Y = 0 is the ground plane; +X east, +Y up, +Z south.
 //   - Camera-relative projection matrix M_vp centered at (center_x, 0, center_z) with depth half-range
-//       depth_r = max(half_h * cos(theta) + 16.0f, 32.0f)
+//       depth_r = max(half_h * cos(theta) + max(16, 7 / sin(theta)), 32)
 //     preserving uniform 24-bit depth precision up to 2048x2048 Extended maps.
 //   - Exact Y = 0 ground bijection matching ViewportCamera::world_x_at / world_y_at bit-for-bit across all zooms,
 //     aspects (4:3..32:9), and map sizes (20x20..512x512..1024x256..2048x2048).
@@ -69,7 +69,9 @@ struct Camera3D {
     double center_z_tiles{0.0};  // Ground center Z (tiles)
     double half_w_tiles{0.0};    // Half visible width (tiles)
     double half_h_tiles{0.0};    // Half visible height (tiles)
-    float depth_r{32.0f};        // max(half_h * cos(theta) + 16.0f, 32.0f)
+    zoom::Pitch pitch{};
+    float zoom_y() const noexcept { return zoom * pitch.scale; }
+    float depth_r{32.0f};        // max(half_h * cos(theta) + max(16, 7 / sin(theta)), 32)
 
     // Column-major OpenGL projection matrices
     Mat4f vp_relative{};         // M_vp for camera-relative coords (x - center_x, y, z - center_z)
@@ -79,30 +81,30 @@ struct Camera3D {
     static Camera3D from_2d(double origin_x,
                             double origin_y,
                             float zoom_val,
-                            const LayoutRect& view_rect) noexcept;
+                            const LayoutRect& view_rect, zoom::Tilt tilt = {}) noexcept;
 
     /// Build directly from ViewportCamera (header-only template so camera_3d.hpp has zero SDL dependency).
     template <typename ViewportCam>
     static Camera3D from_viewport_camera(const ViewportCam& cam) noexcept {
         const double ox =
-            (cam.zoom == zoom::kNormal) ? static_cast<double>(cam.world_x) : static_cast<double>(cam.x);
+            (cam.zoom == zoom::kNormal && cam.overscroll_px == 0) ? static_cast<double>(cam.world_x) : static_cast<double>(cam.x);
         const double oy =
-            (cam.zoom == zoom::kNormal) ? static_cast<double>(cam.world_y) : static_cast<double>(cam.y);
-        Camera3D out = from_2d(ox, oy, cam.zoom, LayoutRect{cam.view_x, cam.view_y, cam.viewport_w, cam.viewport_h});
-        if (cam.zoom == zoom::kNormal) {
+            (cam.zoom == zoom::kNormal && cam.overscroll_px == 0) ? static_cast<double>(cam.world_y) : static_cast<double>(cam.y);
+        Camera3D out = from_2d(ox, oy, cam.zoom, LayoutRect{cam.view_x, cam.view_y, cam.viewport_w, cam.viewport_h}, cam.tilt);
+        if (cam.zoom == zoom::kNormal && cam.overscroll_px == 0) {
             out.origin_world_x = cam.world_x;
             out.origin_world_y = cam.world_y;
         }
         return out;
     }
 
-    /// Locked shader uniforms
+    /// Shader uniforms
     Vec3f cam_origin() const noexcept {
         return Vec3f{static_cast<float>(center_x_tiles), 0.0f, static_cast<float>(center_z_tiles)};
     }
-    static constexpr Vec3f view_dir() noexcept { return kViewDir; }
+    Vec3f view_dir() const noexcept { return {0.0f, pitch.sine, pitch.cosine}; }
     static constexpr int32_t is_ortho() noexcept { return kIsOrtho; }
-    static constexpr float lift() noexcept { return kLift; }
+    float lift() const noexcept { return pitch.lift; }
 
     /// 24-bit depth buffer step size in world tiles (uniform across the whole map).
     double depth_step_24bit_tiles() const noexcept {

@@ -113,11 +113,11 @@ void Application::tutorial_apply_camera_request(const TutorialCameraRequest& req
     const int64_t map_px_w = static_cast<int64_t>(current_level_.width()) * TILE_SIZE;
     const int64_t map_px_h = static_cast<int64_t>(current_level_.height()) * TILE_SIZE;
     const double vis_w = zoom::visible_exact(view.w, cam.zoom);
-    const double vis_h = zoom::visible_exact(view.h, cam.zoom);
+    const double vis_h = zoom::visible_exact(view.h, cam.zoom_y());
     const double focus_wx = static_cast<double>(req.target_tile_x) * static_cast<double>(TILE_SIZE);
     const double focus_wy = static_cast<double>(req.target_tile_y) * static_cast<double>(TILE_SIZE);
     const double dst_x = zoom::clamp_origin(focus_wx - vis_w * 0.5, cam.zoom, view.w, map_px_w, cam.centre_small_maps);
-    const double dst_y = zoom::clamp_origin(focus_wy - vis_h * 0.5, cam.zoom, view.h, map_px_h, cam.centre_small_maps);
+    const double dst_y = zoom::clamp_origin(focus_wy - vis_h * 0.5, cam.zoom_y(), view.h, map_px_h, cam.centre_small_maps);
 
     if (req.snap || config_.headless) {
         tutorial_cam_glide_.active = false;

@@ -35,11 +35,37 @@ inline constexpr float kNormal = 1.0f;
 /// Wider tactical default zoom for 3D matches (series(-2) = 2^(-2/4) = 1/sqrt(2) ~= 0.7071)
 inline constexpr float kDefault3D = 0.70710677f;
 /// Framing scale when zooming all the way out in 3D mode (shows 100% of map surrounded by lush meadow apron)
-inline constexpr double kMeadowFrameScale3D = 0.85;
+inline constexpr double kMeadowFrameScale3D = 0.72;
 /// The most that the view zooms in (2D Classic): a world pixel is a crisp 2 x 2 square
 inline constexpr float kIn = 2.0f;
-/// Deeper macro close-up ceiling in 3D mode (4.0x = two full doublings past 1.0x)
-inline constexpr float kIn3D = 4.0f;
+/// Deeper macro close-up ceiling in 3D mode (16x = four full doublings past 1.0x)
+inline constexpr float kIn3D = 16.0f;
+
+// One orthographic basis for drawing, culling, minimap and inverse picking.
+// Preserve the original ground scale at 53 degrees. At shallow angles compress
+// the ground instead of stretching the ant vertically by cot(pitch).
+struct Pitch {
+    float sine{0.7986355f};
+    float cosine{0.6018150f};
+    float lift{0.7535541f};
+    float scale{1.0f};
+};
+struct Tilt {
+    bool dynamic{true};
+    int preset{1};
+
+    Pitch at(float z) const noexcept {
+        const float t = dynamic ? std::clamp(std::log2(std::max(z, 2.0f) / 2.0f) / 3.0f, 0.0f, 1.0f) : 0.0f;
+        if (preset == 1 && t == 0.0f) return {};
+        const float blend = t * t * (3.0f - 2.0f * t);
+        const float start = preset == 0 ? 64.0f : preset == 2 ? 38.0f : 53.0f;
+        const float end = preset == 0 ? 38.0f : preset == 2 ? 9.0f : 13.0f;
+        const float radians = (start + (end - start) * blend) * 0.01745329252f;
+        const float s = std::sin(radians);
+        const float c = std::cos(radians);
+        return {s, c, c / s, s / Pitch{}.sine};
+    }
+};
 /// The levels are the series 2^(k/4): four to a doubling
 inline constexpr int kStepsPerDoubling = 4;
 /// The smallest zoom that the settings key and --zoom accept (the map's own limit is never smaller than this: a 128 tile map over the original's picture needs 0.11)
@@ -118,7 +144,7 @@ struct Fit {
 };
 
 /// The smallest zoom that never shows anything outside the map (2D Classic): max(view_w / map_w, view_h / map_h), raised to what the target can hold, never below kSmallest and never above 1 (a map
-/// that the view covers at 1 has no zoom-out). In 3D mode (`whole_map_3d`), allows zooming out all the way to min(view_w / map_w, view_h / map_h) * 0.85 so 100% of the map fits on screen framed by the
+/// that the view covers at 1 has no zoom-out). In 3D mode (`whole_map_3d`), allows zooming out all the way to min(view_w / map_w, view_h / map_h) * 0.72 so 100% of the map fits on screen framed by the
 /// decorative grassy meadow extension.
 inline float floor_zoom(const Fit& fit) noexcept {
     if (fit.map_w <= 0 || fit.map_h <= 0 || fit.view_w <= 0 || fit.view_h <= 0) return kNormal;
@@ -155,7 +181,7 @@ inline std::vector<float> levels(const Fit& fit, const Limits& limits) {
     std::vector<float> out;
     const float max_cap = fit.whole_map_3d ? kIn3D : kIn;
     const float top = std::min(limits.max_zoom, max_cap);
-    const int top_k = fit.whole_map_3d ? (kStepsPerDoubling * 2) : kStepsPerDoubling;
+    const int top_k = fit.whole_map_3d ? (kStepsPerDoubling * 4) : kStepsPerDoubling;
     for (int k = top_k; k >= 0; --k) {
         const float z = series(k);
         if (k == 0 || z <= top * (1.0f + 1e-6f)) out.push_back(z);
@@ -396,7 +422,7 @@ inline bool parse_level(const std::string& text, float& out, std::string& why, f
         }
     }
     why = (max_zoom > kIn + 1e-3f)
-        ? ("\"" + text + "\": a zoom from 0.05 to 4")
+        ? ("\"" + text + "\": a zoom from 0.05 to 16")
         : ("\"" + text + "\": a zoom from 0.05 to 2");
     return false;
 }

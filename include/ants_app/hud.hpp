@@ -115,7 +115,8 @@ public:
     }
     /// The point is on the map's ground: in the view, and not on the black around a map that is smaller than the view (the camera's origin is negative there). Nothing on the black
     /// acts: no order, no selection, no marker; the pointer over it is the plain arrow.
-    bool over_ground(int32_t x, int32_t y, const ViewportCamera& camera, const sim::Grid& grid) const noexcept;
+    bool over_ground(int32_t x, int32_t y, const ViewportCamera& camera, const sim::Grid& grid,
+                     const sim::WorldState* projected_units = nullptr) const noexcept;
     /// Where the numbers of the open window (the quick help) are moved to in this picture: layout().quick_help_offset(), (0, 0) in the original's own picture. Every pointer handler,
     /// the 50 ms poll of update() and the drawing use this one place.
     LayoutPoint open_window_offset() const noexcept { return layout_.quick_help_offset(); }

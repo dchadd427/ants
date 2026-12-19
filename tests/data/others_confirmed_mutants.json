@@ -103,8 +103,8 @@
     {
       "id": "click_picks_from_engine",
       "file": "src/ants_app/hud_input.cpp",
-      "old": "bool shift) {\n    const auto& world = world_of(sim);\n    if (!over_ground(x, y, camera, sim.grid())) return;",
-      "new": "bool shift) {\n    const auto& world = sim.get_world_state();\n    if (!over_ground(x, y, camera, sim.grid())) return;",
+      "old": "bool shift) {\n    const auto& world = world_of(sim);\n    if (!over_ground(x, y, camera, sim.grid(), &world)) return;",
+      "new": "bool shift) {\n    const auto& world = sim.get_world_state();\n    if (!over_ground(x, y, camera, sim.grid(), &world)) return;",
       "build": [
         "test_others_view"
       ],

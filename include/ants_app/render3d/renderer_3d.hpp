@@ -108,6 +108,7 @@ struct Render3DViewParams {
     int32_t view_y{0};
     int32_t viewport_w{442};
     int32_t viewport_h{440};
+    zoom::Tilt tilt{};
     float cam_x_px{0.0f};
     float cam_y_px{0.0f};
     float zoom{1.0f};

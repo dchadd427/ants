@@ -628,7 +628,7 @@ void capture_cliff361(SDL_Window* window, const Options& opt) {
             "Missing animation metadata");
     ants::assets::LevelData level;
     const bool flail = opt.mode == "fall376";
-    const bool canyon = flail || opt.mode == "canyon379";
+    const bool canyon = opt.mode == "zoom421" || flail || opt.mode == "canyon379";
     require(level.load_from_file(std::string(ANTS_SOURCE_DIR) +
             (canyon ? "/assets/maps/GRANDCANYON.LVL" : "/assets/maps/RAMPDEMO.LVL")), "Cannot load cliff level");
     SimulationEngine sim;
@@ -737,6 +737,37 @@ void capture_cliff361(SDL_Window* window, const Options& opt) {
         if (sync) ants::gl::finish();
         require(ants::gl::get_error() == ants::gl::kNoError, "OpenGL frame failed");
     };
+
+    if (opt.mode == "zoom421") {
+        auto& cam = renderer.camera();
+        const auto w = sim.grid().width();
+        const auto h = sim.grid().height();
+        auto fit = ants::app::render3d::SmoothZoom::make_fit(ants::app::LayoutRect{0, 0, width, height}, w, h);
+        fit.whole_map_3d = true;
+        cam.set_zoom(ants::app::zoom::floor_zoom(fit), width / 2, height / 2, w, h);
+        cam.center_on(cx * 32, cy * 32, w, h);
+        for (int n = 0; n < 5; ++n) draw_once(1600u);
+        save(renderer, out / "proof_421_wide_zoom_out.png", width, height);
+
+        ants::sim::AntSnapshot hero{};
+        hero.id = 602u;
+        hero.type = hero.raw_type = AntType::Combat;
+        hero.player_id = 1u;
+        hero.facing = 3u;
+        hero.tile_x = 10;
+        hero.tile_y = 1;
+        hero.px = hero.tile_x * 32 + 16;
+        hero.py = hero.tile_y * 32 + 16;
+        hero.hp = hero.max_hp = 10u;
+        hero.loco_clip = 0x7ffeu;
+        world.ants = {hero};
+        cam.set_zoom(14.5f, width / 2, height / 2, w, h);
+        cam.center_on(hero.px, hero.py - cam.elevation_lift_px(hero.px, hero.py)
+                          - static_cast<int>(std::lround(18.0f * cam.pitch().lift)), w, h);
+        for (int n = 0; n < 5; ++n) draw_once(1600u);
+        save(renderer, out / "proof_421_ant_closeup_tilted.png", width, height);
+        return;
+    }
 
     if (flail) {
         auto& cam = renderer.camera();
@@ -870,7 +901,7 @@ void capture_cliff361(SDL_Window* window, const Options& opt) {
     // Shot 2: 4.0x 3D macro zoom directly on the upright +30 deg 8-petal flower dropper at (24, 9).
     {
         auto& cam = renderer.camera();
-        cam.zoom = ants::app::zoom::kIn3D;  // 4.0x
+        cam.zoom = 4.0f;
         const double vis_w = static_cast<double>(width) / static_cast<double>(cam.zoom);
         const double vis_h = static_cast<double>(height) / static_cast<double>(cam.zoom);
         cam.x = static_cast<float>(24.0 * 32.0 - vis_w * 0.5);
@@ -1004,7 +1035,7 @@ int main(int argc, char* argv[]) {
         const std::string arg = argv[i];
         if (arg == "--out" && i + 1 < argc) {
             opt.out = argv[++i];
-        } else if (arg == "--models" && i + 1 < argc) {
+        } else if ((arg == "--models" || arg == "--models-dir") && i + 1 < argc) {
             opt.models_dir = argv[++i];
         } else if (arg == "--photo-dir" && i + 1 < argc) {
             opt.photo_dir = argv[++i];
@@ -1050,7 +1081,7 @@ int main(int argc, char* argv[]) {
             capture_everything(window.get(), opt);
         } else if (opt.mode == "v51_small") {
             capture_v51_small(window.get(), opt);
-        } else if (opt.mode == "cliff361" || opt.mode == "canyon379" || opt.mode == "fall376" || opt.mode == "center396" || opt.mode == "edge401") {
+        } else if (opt.mode == "cliff361" || opt.mode == "canyon379" || opt.mode == "fall376" || opt.mode == "center396" || opt.mode == "edge401" || opt.mode == "zoom421") {
             capture_cliff361(window.get(), opt);
         } else {
             capture(window.get(), opt);
