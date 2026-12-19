@@ -617,6 +617,32 @@ void HUD::stop_selected(sim::SimulationEngine& sim) {
     special_queue_.release_ants(own);
 }
 
+bool HUD::emote_selected(sim::SimulationEngine& sim, sim::EmoteKind kind) {
+    if (view_only_ || kind == sim::EmoteKind::None) return false;
+    const uint32_t now = clock_ms();
+    if (emote_sent_once_ && now - last_emote_ms_ < kEmoteThrottleMs) return false;
+    std::vector<uint32_t> ids = selected_ant_ids_;
+    if (ids.empty() && selected_ant_id_ != 0) ids.push_back(selected_ant_id_);
+    const auto& world = sim.get_world_state();
+    std::vector<uint32_t> idle_ants;
+    for (uint32_t aid : ids) {                                                    // only the idle own ants: an emote never queues behind an order
+        for (const auto& a : world.ants) {
+            if (a.id != aid) continue;
+            if (a.player_id == local_player_id_ && a.hp > 0 && (a.state == sim::UnitState::Idle || a.state == sim::UnitState::GuardIdle || a.state == sim::UnitState::Swimming)) idle_ants.push_back(aid);
+            break;
+        }
+    }
+    if (idle_ants.empty()) return false;
+    sim::Command cmd;
+    cmd.type = sim::CommandType::Emote;
+    cmd.issuer = local_player_id_;
+    cmd.other_player = static_cast<uint8_t>(kind);
+    (void)submit_in_chunks(sim, cmd, idle_ants);
+    last_emote_ms_ = now;
+    emote_sent_once_ = true;
+    return true;
+}
+
 uint32_t HUD::issue_multi_thief_raid(sim::SimulationEngine& sim, sim::TileCoord tile) {
     const auto& world = sim.get_world_state();
     std::vector<uint32_t> raw = selected_ant_ids_;

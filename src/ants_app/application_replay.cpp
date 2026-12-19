@@ -884,6 +884,8 @@ bool Application::handle_replay_key_down(const SDL_KeyboardEvent& key) {
     }
     if (key.repeat == 0) {
         const bool shift = (key.mod & SDL_KMOD_SHIFT) != 0;
+        // Ctrl+1 .. Ctrl+4 are the match emotes (Issue #422): a recording has none, and the plain digits below must not fire with Ctrl held
+        if ((key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0 && ((sym >= SDLK_1 && sym <= SDLK_4) || (sym >= SDLK_KP_1 && sym <= SDLK_KP_4))) return true;
         auto toggle_vision_seat = [&](int seat) {
             const int target = (spectator_vision_seat_ == seat) ? kReplayVisionAll : seat;
             replay_control(ReplayControl::SetVisionSeat, target);

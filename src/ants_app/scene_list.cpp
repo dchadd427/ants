@@ -384,7 +384,7 @@ void build_entities(const ants::sim::WorldState& world,
             a.hp, a.max_hp, a.anim_state, a.loco_clip, static_cast<uint16_t>(pred.frame),
             a.loco_mirrored, a.loco_left_ms, pred.sub_frame_ms, pred.frame_dur_ms, pred.clip_elapsed_ms,
             a.is_holding, a.carried_points, a.is_stunned, a.is_swimming, a.is_drowning, a.is_on_mud,
-            a.frozen, a.burn_elapsed_ms, a.flight_drop_elev});
+            a.frozen, a.burn_elapsed_ms, a.flight_drop_elev, a.emote_kind, a.emote_elapsed_ticks});
         out.sorted_entities.push_back(SceneSortEntry{draw_y, SceneSortKind::Ant, idx});
 
         if (inputs.health_setting.style == health::Style::Bar &&

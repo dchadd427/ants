@@ -183,6 +183,8 @@ private:
         float smooth_slope_pitch{0.0f};
         float smooth_slope_roll{0.0f};
         float last_time{0.0f};
+        uint8_t emote_kind{0};            // Ctrl+1..4 emote being drawn (Issue #422) and the render clock at which it began
+        float emote_start{0.0f};
         float last_move_time{-10.0f};
         float time_since_step{0.0f};
         float est_speed{2.45f};

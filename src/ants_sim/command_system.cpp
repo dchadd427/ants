@@ -6,10 +6,50 @@
 #include "ants_sim/sim_engine.hpp"
 #include "sim_engine_impl.hpp"
 
+#include "ants_sim/emote.hpp"
+
 #include <algorithm>
 #include <cstdlib>
 
 namespace ants::sim {
+
+namespace {
+// Steam v1 per-class emote voice bark (`Vo<Class>Emote1..4`, #430/#432) and emote foley SFX (`EmoteWave..EmoteDance`).
+uint32_t emote_voice_sound(EmoteKind kind, AntType type) noexcept {
+    const uint8_t raw_kind = static_cast<uint8_t>(kind);
+    const uint32_t slot = (raw_kind >= kEmoteKindFirst && raw_kind <= kEmoteKindLast)
+        ? static_cast<uint32_t>(raw_kind - kEmoteKindFirst)
+        : 0u;
+    uint32_t base = SoundID::VoWorkerEmote1;
+    switch (type) {
+        case AntType::Combat:  base = SoundID::VoCombatEmote1; break;
+        case AntType::Bomber:  base = SoundID::VoBomberEmote1; break;
+        case AntType::Fire:    base = SoundID::VoFireEmote1; break;
+        case AntType::Thief:   base = SoundID::VoThiefEmote1; break;
+        case AntType::Swimmer: base = SoundID::VoSwimmerEmote1; break;
+        case AntType::Worker:  base = SoundID::VoWorkerEmote1; break;
+    }
+    return base + slot;
+}
+
+uint32_t emote_sfx_sound(EmoteKind kind) noexcept {
+    switch (kind) {
+        case EmoteKind::Wave:  return SoundID::EmoteWave;
+        case EmoteKind::Cheer: return SoundID::EmoteCheer;
+        case EmoteKind::Taunt: return SoundID::EmoteTaunt;
+        case EmoteKind::Dance: return SoundID::EmoteDance;
+        case EmoteKind::None:  break;
+    }
+    return SoundID::EmoteWave;
+}
+
+bool ant_can_emote(const AntUnit& a) noexcept {
+    if (a.removed || a.hp == 0 || a.frozen) return false;
+    if (a.state == UnitState::Idle || a.state == UnitState::GuardIdle) return a.waypoints.empty();
+    const bool no_target = a.orig_order_tile.x < 0 || (a.orig_order_tile.x == AntUnit::kClassicNoOrderTileX && a.orig_order_tile.y == AntUnit::kClassicNoOrderTileY);
+    return a.state == UnitState::Swimming && a.waypoints.empty() && no_target;      // an idle swimmer afloat
+}
+}  // namespace
 
 CommandResult SimulationEngine::apply_command(const Command& cmd) {
     using Status = CommandResult::Status;
@@ -59,6 +99,7 @@ CommandResult SimulationEngine::apply_command(const Command& cmd) {
                 res.status = Status::Ignored;
                 return res;
             }
+            for (uint32_t id : own) cancel_emote(id);                  // an order always wins over a flourish: no delay for the ant
             const TileCoord tile{cmd.tile_x, cmd.tile_y};
             if (cmd.type == CommandType::GroupMove) res.ack_ant = issue_group_move_order(own, tile, &res.needing_order);
             else if (cmd.type == CommandType::GroupSpecial) res.ack_ant = issue_group_special_order(own, tile, &res.needing_order);
@@ -77,7 +118,35 @@ CommandResult SimulationEngine::apply_command(const Command& cmd) {
                 return res;
             }
             for (uint32_t id : own) {
+                cancel_emote(id);
                 if (stop_ant(id)) ++res.ants_ordered;
+            }
+            res.status = Status::Applied;
+            return res;
+        }
+        case CommandType::Emote: {
+            const EmoteKind kind = emote_kind_from_byte(cmd.other_player);
+            if (kind == EmoteKind::None || cmd.ants.empty() || cmd.ants.size() > kMaxCommandAnts) {
+                res.status = Status::RejectedMalformed;
+                return res;
+            }
+            const std::vector<uint32_t> own = own_ants(cmd);
+            if (own.empty()) {
+                res.status = Status::Ignored;
+                return res;
+            }
+            uint32_t voice_ant = 0;
+            for (uint32_t id : own) {
+                if (start_emote(id, kind)) {
+                    if (res.ants_ordered++ == 0) voice_ant = id;       // one cue per command, never a choir for a big selection
+                }
+            }
+            if (voice_ant != 0) {
+                const AntUnit* v = impl_->find_unit(voice_ant);
+                const AntType vtype = impl_->type_of(*v);
+                impl_->audio_queue_.push_back(AudioEvent{emote_voice_sound(kind, vtype), v->pixel_x, v->pixel_y, 1, 255});
+                impl_->audio_queue_.push_back(AudioEvent{emote_sfx_sound(kind), v->pixel_x, v->pixel_y, 1, 180});
+                res.ack_ant = voice_ant;
             }
             res.status = Status::Applied;
             return res;
@@ -135,6 +204,46 @@ CommandResult SimulationEngine::apply_command(const Command& cmd) {
     }
     res.status = Status::RejectedMalformed;
     return res;
+}
+
+// ---- Ctrl+1 .. Ctrl+4 emotes (Issue #422) ------------------------------------------------------------------------------------------------
+// Cosmetic only: no rule reads the emote fields and the state hash leaves them out, so an emote can never change the outcome of a match. It plays on an
+// idle ant (or an idle swimmer afloat) that is not in its 0.4 s cooldown, and ends the moment the ant stops being idle or loses hp.
+
+
+bool SimulationEngine::start_emote(uint32_t ant_id, EmoteKind kind) {
+    AntUnit* a = impl_->find_unit(ant_id);
+    if (a == nullptr || kind == EmoteKind::None || a->emote_cooldown_ticks > 0 || !ant_can_emote(*a)) return false;
+    a->emote_kind = static_cast<uint8_t>(kind);
+    a->emote_ticks_total = emote_duration_ticks(kind);
+    a->emote_ticks_left = a->emote_ticks_total;
+    a->emote_hp = a->hp;
+    a->emote_cooldown_ticks = kEmoteCooldownTicks;
+    return true;
+}
+
+void SimulationEngine::cancel_emote(uint32_t ant_id) {
+    AntUnit* a = impl_->find_unit(ant_id);
+    if (a == nullptr) return;
+    a->emote_kind = 0;
+    a->emote_ticks_left = 0;
+    a->emote_ticks_total = 0;
+}
+
+void SimulationEngine::tick_emotes() {
+    for (auto& ant_ptr : impl_->ants_) {
+        AntUnit* a = ant_ptr.get();
+        if (a == nullptr) continue;
+        if (a->emote_cooldown_ticks > 0) --a->emote_cooldown_ticks;
+        if (a->emote_kind == 0) continue;
+        if (!ant_can_emote(*a) || a->hp < a->emote_hp || a->emote_ticks_left <= 1) {
+            a->emote_kind = 0;
+            a->emote_ticks_left = 0;
+            a->emote_ticks_total = 0;
+        } else {
+            --a->emote_ticks_left;
+        }
+    }
 }
 
 // FUN_0100d03b: a team leaves the match (Ants.exe 0x100d03b, docs 5.47). Nothing happens for a team that is not in the match or has already

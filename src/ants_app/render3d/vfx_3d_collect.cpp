@@ -1,6 +1,8 @@
 #include "ants_app/render3d/vfx_3d.hpp"
+#include "ants_app/render3d/emote_pose_3d.hpp"
 #include "ants_app/render3d/units_3d.hpp"
 #include "ants_sim/effect_specs.hpp"
+#include "ants_sim/emote.hpp"
 
 #include <algorithm>
 #include <array>
@@ -487,6 +489,168 @@ void emit_bump_spark(float x, float z, uint32_t elapsed_ms, uint32_t duration_ms
             1.00f, 0.82f, 0.24f, (1.0f - u) * 0.86f,
             3.0f, 0.0f, 0.0f, 0.0f
         });
+    }
+}
+
+// Ctrl+1..4 emote accents (Issue #422): zero additive bloom orbs, overhead halos, or ground light blobs so the 3D ant
+// models and skeletal/procedural poses read 100% crisp and unwashed; Ctrl+3 adds only tight, realistically scaled physical
+// class-trait accents where warranted (Fire Ant candle-sized fingertip flame, Bomber rucksack fuse pinprick sparks & faint
+// smoke wisp, Swimmer translucent aqua snorkel droplets).
+void emit_emote_cue(const SceneAnt& ant, float x, float z, float time_sec, VfxFrameData& out) {
+    const uint8_t kind = ant.emote_kind;
+    const float dur = static_cast<float>(ants::sim::emote_duration_ticks(static_cast<ants::sim::EmoteKind>(kind))) * 0.05f;
+    if (dur <= 0.0f) return;
+    const float age = static_cast<float>(ant.emote_elapsed_ticks) * 0.05f;
+    const float env = std::min(smooth01(age / 0.18f), smooth01((dur - age) / 0.25f));
+    if (env <= 0.01f || kind != 3u) return;
+
+    // Exact 3D model-to-world anchor transform matching UnitsRenderer3D::collect (roll -> pitch -> yaw -> scale -> translate)
+    static constexpr float kFacingYaw[8] = {
+        3.14159265f, 2.35619449f, 1.57079633f, 0.78539816f,
+        0.00000000f, -0.78539816f, -1.57079633f, -2.35619449f
+    };
+    static constexpr float kClassMul[UnitsRenderer3D::kAntClassCount] = {
+        1.015f, 0.985f, 0.960f, 0.985f, 0.945f, 0.960f
+    };
+    const size_t cls_idx = static_cast<size_t>(ant.type) < UnitsRenderer3D::kAntClassCount
+        ? static_cast<size_t>(ant.type) : 0u;
+    const EmotePose ep = eval_emote_pose(ants::sim::EmoteKind::Taunt, ant.type, age);
+    const float base_scale = UnitsRenderer3D::kAntScale * kClassMul[cls_idx];
+    const float ant_scale = base_scale * ep.scale_mul;
+    const float yaw = kFacingYaw[ant.facing & 7u] + ep.yaw;
+    const bool submerged = ant.is_swimming || ant.state == ants::sim::UnitState::Swimming;
+    const float anchor_z = submerged ? 0.0f : UnitsRenderer3D::kGroundAnchorZOffset;
+    const float base_y = (submerged ? (UnitsRenderer3D::kSwimmerIdleHoverDepthFrac * base_scale) : 0.0f) + ep.hop * base_scale;
+
+    auto to_world = [&](float mx, float my, float mz, float& ox, float& oy, float& oz) noexcept {
+        const float bcr = std::cos(ep.roll), bsr = std::sin(ep.roll);
+        const float xr = mx * bcr - my * bsr;
+        const float yr = mx * bsr + my * bcr;
+        const float bcp = std::cos(ep.pitch), bsp = std::sin(ep.pitch);
+        const float yp = yr * bcp + mz * bsp;
+        const float zp = -yr * bsp + mz * bcp;
+        const float cs = std::cos(yaw), sn = std::sin(yaw);
+        ox = x + (xr * cs + zp * sn) * ant_scale;
+        oy = base_y + yp * ant_scale;
+        oz = (z + anchor_z) + (-xr * sn + zp * cs) * ant_scale;
+    };
+
+    switch (ant.type) {
+        case ants::sim::AntType::Fire: {
+            // Small, tight, crisp candle-sized flame rising upward off Fire Ant's outstretched front-left fingertip (alpha-only: zero HDR bloom washout)
+            float fx_w = 0.0f, fy_w = 0.0f, fz_w = 0.0f;
+            to_world(0.296f, 0.352f, 0.152f, fx_w, fy_w, fz_w);
+            const float flick = 0.90f + 0.10f * std::sin(time_sec * 19.0f + static_cast<float>(ant.id));
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                fx_w, fy_w + 0.088f, fz_w, 0.076f * (0.45f + 0.55f * env) * flick,
+                0.16f + 0.06f * std::sin(time_sec * 11.0f), 1.55f,
+                std::sin(time_sec * 7.5f) * 0.08f, hash01(ant.id * 41u + 7u),
+                1.00f, 0.68f, 0.14f, env * 0.94f,
+                0.0f, 0.26f, 0.0f, 0.0f
+            });
+            for (int i = 0; i < 3; ++i) {
+                const float cyc = std::fmod(time_sec * 2.3f + static_cast<float>(i) * 0.3333f, 1.0f);
+                const float f_env = smooth01(cyc / 0.20f) * (1.0f - smooth01((cyc - 0.46f) / 0.54f)) * env;
+                if (f_env <= 0.02f) continue;
+                const float sway_x = std::sin(time_sec * 7.5f + cyc * 3.8f + static_cast<float>(i)) * 0.009f * cyc;
+                const float sway_z = std::cos(time_sec * 6.8f + cyc * 3.4f + static_cast<float>(i)) * 0.007f * cyc;
+                out.alpha_billboards.push_back(VfxBillboard3D{
+                    fx_w + sway_x, fy_w + 0.084f + cyc * 0.096f, fz_w + sway_z,
+                    lerpf(0.082f, 0.056f, cyc) * (0.88f + 0.12f * flick),
+                    cyc, 1.58f, std::sin(time_sec * 5.5f + static_cast<float>(i)) * 0.12f,
+                    hash01(ant.id * 59u + static_cast<uint32_t>(i) * 13u),
+                    1.00f, lerpf(0.66f, 0.26f, cyc), lerpf(0.12f, 0.02f, cyc), f_env * 0.92f,
+                    0.0f, lerpf(0.22f, 0.05f, cyc), 0.0f, 0.0f
+                });
+            }
+            break;
+        }
+        case ants::sim::AntType::Bomber: {
+            // 2-3 tiny pinprick orange sparks & faint wisp of grey smoke right at the rucksack center bomb fuse tip (zero chest orb)
+            float bx_w = 0.0f, by_w = 0.0f, bz_w = 0.0f;
+            to_world(-0.005f, 0.674f, -0.324f, bx_w, by_w, bz_w);
+            for (int i = 0; i < 3; ++i) {
+                const float cyc = std::fmod(time_sec * 3.8f + static_cast<float>(i) * 0.3333f, 1.0f);
+                const float s_env = smooth01(cyc / 0.12f) * (1.0f - cyc) * env;
+                if (s_env <= 0.02f) continue;
+                const float ang = static_cast<float>(i) * 2.094f + time_sec * 3.6f;
+                const float rad = 0.012f + cyc * 0.064f;
+                const float py = by_w + 0.010f + 0.072f * cyc - 0.088f * cyc * cyc;
+                out.alpha_billboards.push_back(VfxBillboard3D{
+                    bx_w + std::cos(ang) * rad, py, bz_w + std::sin(ang) * rad,
+                    0.042f * (1.0f - 0.28f * cyc), cyc, 1.75f, ang,
+                    hash01(ant.id * 67u + static_cast<uint32_t>(i)),
+                    1.00f, lerpf(0.52f, 0.24f, cyc), 0.03f, s_env * 0.94f,
+                    3.0f, 0.0f, 0.0f, 0.0f
+                });
+            }
+            for (int i = 0; i < 2; ++i) {
+                const float cyc = std::fmod(time_sec * 1.45f + static_cast<float>(i) * 0.50f, 1.0f);
+                const float p_env = smooth01(cyc / 0.22f) * (1.0f - smooth01((cyc - 0.44f) / 0.56f)) * env;
+                if (p_env <= 0.02f) continue;
+                const float ang = static_cast<float>(i) * 3.14f + time_sec * 1.2f;
+                out.alpha_billboards.push_back(VfxBillboard3D{
+                    bx_w + std::cos(ang) * (0.014f + cyc * 0.052f),
+                    by_w + 0.036f + cyc * 0.175f,
+                    bz_w + std::sin(ang) * (0.014f + cyc * 0.052f),
+                    lerpf(0.056f, 0.110f, cyc), cyc, 0.98f, cyc * 1.3f,
+                    hash01(ant.id * 73u + static_cast<uint32_t>(i)),
+                    0.26f, 0.26f, 0.28f, p_env * 0.42f,
+                    1.0f, 0.0f, 0.0f, 0.0f
+                });
+            }
+            break;
+        }
+        case ants::sim::AntType::Swimmer: {
+            // Small translucent aqua water droplets / subtle bubble beads arching out of Swimmer's orange snorkel tip
+            float mx = 0.292f, my = 0.935f, mz = 0.195f;
+            if (ep.clip_u <= 0.16f) {
+                const float u = clamp01(ep.clip_u / 0.16f);
+                mx = lerpf(0.292f, 0.405f, u);
+                my = lerpf(0.935f, 0.848f, u);
+                mz = lerpf(0.195f, 0.130f, u);
+            } else {
+                const float u = clamp01((ep.clip_u - 0.16f) / 0.18f);
+                mx = lerpf(0.405f, 0.210f, u);
+                my = lerpf(0.848f, 0.985f, u);
+                mz = lerpf(0.130f, 0.210f, u);
+            }
+            const uint8_t fdir = ant.facing & 7u;
+            const float hp = (!submerged && fdir == 4u) ? 0.244346f
+                : ((!submerged && (fdir == 3u || fdir == 5u)) ? 0.200713f : 0.0f);
+            if (hp > 0.0f) {
+                const float ch = std::cos(hp), sh = std::sin(hp);
+                const float dy = my - 0.513f, dz = mz - 0.017f;
+                my = 0.513f + dy * ch + dz * sh;
+                mz = 0.017f - dy * sh + dz * ch;
+            }
+            float sx_w = 0.0f, sy_w = 0.0f, sz_w = 0.0f;
+            to_world(mx, my, mz, sx_w, sy_w, sz_w);
+            const float cs = std::cos(yaw), sn = std::sin(yaw);
+            for (int i = 0; i < 5; ++i) {
+                const float cyc = std::fmod(time_sec * 2.1f + static_cast<float>(i) * 0.20f, 1.0f);
+                const float b_env = smooth01(cyc / 0.16f) * (1.0f - smooth01((cyc - 0.48f) / 0.52f)) * env;
+                if (b_env <= 0.02f) continue;
+                const float lat = 0.018f + cyc * 0.19f;
+                const float fwd = (static_cast<float>(i % 3) - 1.0f) * 0.038f * cyc;
+                const float bx = sx_w + (lat * cs + fwd * sn);
+                const float bz = sz_w + (-lat * sn + fwd * cs);
+                const float by = sy_w + 0.024f + 0.24f * cyc - 0.22f * cyc * cyc;
+                out.alpha_billboards.push_back(VfxBillboard3D{
+                    bx, by, bz, lerpf(0.038f, 0.054f, cyc),
+                    cyc, 1.08f, cyc * 1.6f, hash01(ant.id * 127u + static_cast<uint32_t>(i)),
+                    0.18f, 0.76f, 0.96f, b_env * 0.60f,
+                    3.0f, 0.0f, 0.0f, 0.0f
+                });
+            }
+            break;
+        }
+        case ants::sim::AntType::Combat:
+        case ants::sim::AntType::Thief:
+        case ants::sim::AntType::Worker:
+        default:
+            // Pure expressive 3D body animation with zero glowing orbs or light spots
+            break;
     }
 }
 
@@ -1791,6 +1955,16 @@ void collect_vfx_frame(const SceneList& scene,
                 emit_bomb_defuse(ant, bx, bz, time_sec, out);
             }
         }
+    }
+
+    // 6b. Ctrl+1..4 emote cues over the ant's head (Issue #422)
+    for (const SceneAnt& ant : scene.ants) {
+        if (ant.emote_kind == 0 || ant.frozen) continue;
+        const float wx = static_cast<float>(ant.draw_x) / 32.0f;
+        const float wz = static_cast<float>(ant.draw_y) / 32.0f;
+        if (!in_view(wx, wz) || !tile_visible(world_fog_guard, wx, wz)) continue;
+        emit_emote_cue(ant, wx, wz, time_sec, out);
+        ++out.counts.emotes;
     }
 
     // 7. Crisp 3D ground target ring/cross (`xmarks` click indicator; fog-exempt client feedback)

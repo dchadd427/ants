@@ -652,16 +652,40 @@ void AudioMixer::ingest_simulation_events(const std::vector<ants::sim::AudioEven
             }
         }
 
+        uint32_t eff_sound_id = ev.sound_id;
+        if (eff_sound_id >= ants::sim::SoundID::VoWorkerEmote1 &&
+            eff_sound_id <= ants::sim::SoundID::VoSwimmerEmote4 &&
+            sound_variant_count(eff_sound_id) == 0u) {
+            // Classic-only install without assets/audio_v1/: fall back cleanly to classic class Ready/Attack/Chime cues.
+            const uint32_t rel = eff_sound_id - ants::sim::SoundID::VoWorkerEmote1;
+            const uint32_t cls = rel / 4u;
+            const uint32_t slot = rel % 4u;
+            constexpr uint32_t kReadyFallback[6] = {
+                ants::sim::SoundID::GeneralReady, ants::sim::SoundID::CombatReady1,
+                ants::sim::SoundID::BomberReady,  ants::sim::SoundID::FireReady,
+                ants::sim::SoundID::ThiefReady,   ants::sim::SoundID::BridgeReady
+            };
+            constexpr uint32_t kTauntFallback[6] = {
+                ants::sim::SoundID::GeneralAttack, ants::sim::SoundID::CombatAttack1,
+                ants::sim::SoundID::BomberAttack,  ants::sim::SoundID::FireAttack,
+                ants::sim::SoundID::ThiefAttack,   ants::sim::SoundID::BridgeAttack
+            };
+            if (slot == 0u) eff_sound_id = kReadyFallback[cls < 6u ? cls : 0u];
+            else if (slot == 1u) eff_sound_id = ants::sim::SoundID::PowerUpChime;
+            else if (slot == 2u) eff_sound_id = kTauntFallback[cls < 6u ? cls : 0u];
+            else eff_sound_id = ants::sim::SoundID::BaseScoreUp;
+        }
+
         if ((ev.world_x == 0 && ev.world_y == 0) ||
-            ev.sound_id == ants::sim::SoundID::BaseScoreUp ||
-            ev.sound_id == ants::sim::SoundID::BaseScoreDn) {
+            eff_sound_id == ants::sim::SoundID::BaseScoreUp ||
+            eff_sound_id == ants::sim::SoundID::BaseScoreDn) {
             const uint8_t eff_prio =
-                (ev.sound_id == ants::sim::SoundID::BaseScoreUp || ev.sound_id == ants::sim::SoundID::BaseScoreDn)
+                (eff_sound_id == ants::sim::SoundID::BaseScoreUp || eff_sound_id == ants::sim::SoundID::BaseScoreDn)
                     ? std::max<uint8_t>(ev.priority, 2u)
                     : ev.priority;
-            play_sfx(ev.sound_id, event_gain, eff_prio, false, ev.owner);
+            play_sfx(eff_sound_id, event_gain, eff_prio, false, ev.owner);
         } else if (spatial_3d_simulation()) {
-            play_sfx_at(ev.sound_id,
+            play_sfx_at(eff_sound_id,
                         static_cast<float>(ev.world_x) / 32.0f,
                         static_cast<float>(ev.world_y) / 32.0f,
                         event_gain,
@@ -669,7 +693,7 @@ void AudioMixer::ingest_simulation_events(const std::vector<ants::sim::AudioEven
                         false,
                         ev.owner);
         } else {
-            play_spatial(ev.sound_id, ev.world_x, ev.world_y, ev.priority, event_gain, false, ev.owner);
+            play_spatial(eff_sound_id, ev.world_x, ev.world_y, ev.priority, event_gain, false, ev.owner);
         }
     }
 }

@@ -356,6 +356,7 @@ const char* order_name(sim::CommandType type) noexcept {
         case sim::CommandType::GroupSpecial: return "special";
         case sim::CommandType::GroupAttack: return "attack";
         case sim::CommandType::Stop: return "stop";
+        case sim::CommandType::Emote: return "emote";
         case sim::CommandType::Hatch: return "hatch";
         case sim::CommandType::AllianceInvite: return "team offer";
         case sim::CommandType::AllianceAccept: return "team accept";

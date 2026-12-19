@@ -320,6 +320,16 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
             if (whole_number(argv[++i], -1, INT_MAX, ant)) cfg.select_ant_id = static_cast<int>(ant);
             else refuse_number(cfg, "--select-ant", argv[i], "the number of an ant");
             mode_given = true;
+        } else if (std::strcmp(argv[i], "--emote") == 0 && i + 1 < argc) {
+            long long kind = 0;
+            if (whole_number(argv[++i], 1, 4, kind)) cfg.emote_kind = static_cast<int>(kind);
+            else refuse_number(cfg, "--emote", argv[i], "an emote number from 1 to 4");
+        } else if (std::strcmp(argv[i], "--emote-lead") == 0 && i + 1 < argc) {
+            long long lead = 0;
+            if (whole_number(argv[++i], 1, 100000, lead)) cfg.emote_lead_frames = static_cast<int>(lead);
+            else refuse_number(cfg, "--emote-lead", argv[i], "a whole number of frames");
+        } else if (std::strcmp(argv[i], "--emote-lineup") == 0) {
+            cfg.emote_lineup = true;
         } else if (std::strcmp(argv[i], "--select-base") == 0 && i + 1 < argc) {
             long long team = 0;
             if (whole_number(argv[++i], -1, INT_MAX, team)) cfg.select_base_team = static_cast<int>(team);

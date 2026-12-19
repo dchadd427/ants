@@ -191,6 +191,12 @@ public:
     bool        knock_flag{false};           // +0xb4: dud (bomb) or cornered (knock) flag of the flight order 0xA / 0xC
     TileCoord   flight_tile{-1, -1};         // +0xb0 of a flight: the landing tile (the ant is put on its centre at the end)
     int16_t     flight_drop_elev{0};         // cliff drop elevation in millitiles for current knockback/blast flight (0 on flat maps)
+    // Ctrl+1..4 emote (Issue #422): cosmetic only, neither hashed nor read by any rule of the game.
+    uint8_t     emote_kind{0};               // EmoteKind (0 = none)
+    uint16_t    emote_ticks_left{0};         // ticks until the emote ends
+    uint16_t    emote_ticks_total{0};
+    uint16_t    emote_hp{0};                 // hp when it started: a lower hp (damage) ends it
+    uint16_t    emote_cooldown_ticks{0};     // spam throttle: no new emote while > 0
     bool        removed{false};              // the ant object is gone (RemoveAnt); the entry stays for its id
     bool        audio_tracked{false};        // audio only (not hashed): the ant has started a clip sound that a clip change or the removal must stop (tracked sounds)
     uint32_t    burn_end_ms{0};              // end time of the dud burn overlay that freezes the ant (0 = none)

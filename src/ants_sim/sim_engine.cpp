@@ -445,6 +445,9 @@ void SimulationEngine::tick() {
         }
     }
 
+    // 4.5 Cosmetic emotes (Issue #422) end here, before any ant moves, when their ant is no longer idle
+    tick_emotes();
+
     // 4.9 Original locomotion (Ants.exe): animation-driven walking, tile blocking with ANTPAUSE waits and
     // the PATHMGR path task, processed in exact millisecond order across all ants.
     impl_->movement_tick();
@@ -982,6 +985,10 @@ void SimulationEngineImpl::snapshot_ants(std::vector<AntSnapshot>& out) const {
         }
         s.target_team_id = a->target_team_id;
         s.flight_drop_elev = a->flight_drop_elev;
+        if (a->emote_kind != 0) {
+            s.emote_kind = a->emote_kind;
+            s.emote_elapsed_ticks = static_cast<uint16_t>(a->emote_ticks_total - std::min(a->emote_ticks_total, a->emote_ticks_left));
+        }
         if (a->loco_action != AntUnit::kActionNone && a->loco.clip.valid()) {
             s.loco_clip = a->loco.clip.chd_index;
             s.loco_frame = (a->loco.cursor > 0) ? static_cast<uint16_t>(a->loco.cursor - 1) : 0;

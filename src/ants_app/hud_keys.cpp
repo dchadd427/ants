@@ -207,6 +207,15 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
         }
         return true;
     }
+    // Ctrl+1 .. Ctrl+4: the emotes of the selected ants (Issue #422). Free of every rebindable action and of the replay's digits (those never carry Ctrl); a held key is not a stream of commands
+    const SDL_Keycode emote_key = static_cast<SDL_Keycode>(key);
+    if (ctrl && !alt && !shift && ((emote_key >= SDLK_1 && emote_key <= SDLK_4) || (emote_key >= SDLK_KP_1 && emote_key <= SDLK_KP_4))) {
+        if (!view_only_ && !repeat) {
+            const int32_t digit = (emote_key >= SDLK_KP_1 && emote_key <= SDLK_KP_4) ? static_cast<int32_t>(emote_key - SDLK_KP_1) : static_cast<int32_t>(emote_key - SDLK_1);
+            (void)emote_selected(sim, static_cast<sim::EmoteKind>(digit + 1));
+        }
+        return true;
+    }
     const bool want_next = hk.matches(HotkeyAction::NextAnt, key, mod);
     const bool want_prev = !want_next && hk.matches(HotkeyAction::PrevAnt, key, mod);
     if (want_next || want_prev) {

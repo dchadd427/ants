@@ -9,6 +9,7 @@
 #include "ants_assets/lvl_parser.hpp"
 #include "ants_sim/prng.hpp"
 #include "ants_sim/command.hpp"
+#include "ants_sim/emote.hpp"
 #include "ants_sim/match_stats.hpp"
 #include "ants_sim/game_mode.hpp"
 #include "ants_sim/grid.hpp"
@@ -321,6 +322,9 @@ struct AntSnapshot {
     uint16_t loco_left_ms{0};
     // Vertical cliff elevation drop (millitiles, >0 when falling off elevated terrain) during knockback/blast flights.
     int16_t  flight_drop_elev{0};
+    // Ctrl+1..4 emote (Issue #422), cosmetic: EmoteKind (0 = none) and the ticks it has played so far.
+    uint8_t  emote_kind{0};
+    uint16_t emote_elapsed_ticks{0};
 };
 
 /**
@@ -546,6 +550,10 @@ public:
     /// not on the hill entrance or the tile above it and has a walk or a target is sent to its own tile as an ordinary move
     /// (no player flag, so a power-up under it is an obstacle and not a pick-up). Returns true when the order was given.
     bool stop_ant(uint32_t ant_id);
+    /// Ctrl+1..4 (Issue #422): starts the cosmetic emote `kind` on one ant. Only an idle (or idle swimmer afloat) ant that is not in its 0.4 s cooldown plays it; the
+    /// emote ends at once when the ant stops being idle or loses hp, and cancel_emote ends it on demand. Never part of the state hash.
+    bool start_emote(uint32_t ant_id, EmoteKind kind);
+    void cancel_emote(uint32_t ant_id);
     /// Result of a click on the hatch pedestal (Ants.exe FUN_01010aca): the reason a click did nothing.
     enum class HatchResult : uint8_t { Started, NoEggs, AlreadyHatching, NotEnoughPoints, NotAvailable };
     /// Starts an 8000 ms incubation (cost min(score, 200), one egg); `force` skips the 200 point rule (auto-hatch).
@@ -879,6 +887,7 @@ public:
     void mark_world_state_dirty();
 
 private:
+    void tick_emotes();     // Issue #422: counts the emotes down and ends those whose ant is no longer idle
     friend struct SimulationEngineTestAccess;   // (defined by tests/test_sim/test_engine_event_heal.cpp only: it reaches the heap of the next timed events of an engine)
     uint32_t group_order(const std::vector<uint32_t>& ant_ids, TileCoord target, bool special, uint32_t* needed);
     std::unique_ptr<SimulationEngineImpl> impl_;

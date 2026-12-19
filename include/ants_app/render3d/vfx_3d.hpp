@@ -162,6 +162,7 @@ struct VfxFrameStats {
     uint32_t lightning_beams{0};
     uint32_t snow_flakes{0};
     uint32_t snow_puffs{0};
+    uint32_t emotes{0};     // ants showing a Ctrl+1..4 emote cue (Issue #422)
 };
 
 /// Pure-CPU per-frame collected 3D VFX data (zero GL dependencies).

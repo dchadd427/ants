@@ -1849,3 +1849,36 @@ endif()
 
 add_test(NAME test_audio_dynamic_430 COMMAND test_audio_dynamic_430)
 set_tests_properties(test_audio_dynamic_430 PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Ctrl+1 .. Ctrl+4 emotes and taunts (Issue #422): wire form, deterministic cosmetic sim state, HUD key dispatch, procedural 3D pose, overhead VFX cue
+add_executable(test_emotes_422
+    test_emotes_422.cpp
+)
+
+target_include_directories(test_emotes_422 PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_emotes_422 PRIVATE
+    ants_app
+    ants_ai
+    ants_net
+    ants_sim
+    ants_assets
+)
+
+if(APPLE)
+    target_link_libraries(test_emotes_422 PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_emotes_422 PRIVATE ws2_32 winmm)
+    ants_copy_sdl3_runtime(test_emotes_422)
+endif()
+
+add_test(NAME test_emotes_422 COMMAND test_emotes_422)
+set_tests_properties(test_emotes_422 PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

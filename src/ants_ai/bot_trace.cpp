@@ -148,6 +148,7 @@ const char* bot_trace_cmd_name(sim::CommandType type) noexcept {
         case sim::CommandType::AllianceBreak: return "alliance_break";
         case sim::CommandType::Quit: return "quit";
         case sim::CommandType::Drop: return "drop";
+        case sim::CommandType::Emote: return "emote";
     }
     return "unknown";
 }

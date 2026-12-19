@@ -217,6 +217,8 @@ struct SceneAnt {
     bool frozen{false};
     int32_t burn_elapsed_ms{-1};
     int16_t flight_drop_elev{0};
+    uint8_t emote_kind{0};              // Ctrl+1..4 emote (Issue #422): EmoteKind, 0 = none
+    uint16_t emote_elapsed_ticks{0};    // 50 ms ticks it has played so far
 
     bool is_powering_up() const noexcept {
         return state == ants::sim::UnitState::PoweringUp || loco_clip == kGetPowClipId;
