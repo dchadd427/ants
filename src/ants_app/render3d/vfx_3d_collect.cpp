@@ -1842,10 +1842,10 @@ void collect_cliff_impact_vfx(const std::vector<CliffImpactVfx>& impacts,
             }
         }
         // 3. Radial billowing dirt dust cloud puffs fanning outward in 360 deg
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i < 14; ++i) {
             const uint32_t s = seed + 37u + static_cast<uint32_t>(i) * 17u;
-            const float ang = (static_cast<float>(i) / 10.0f) * kTwoPi + (hash01(s) - 0.5f) * 0.34f;
-            const float rad = lerpf(0.14f, (0.95f + hash01(s + 1u) * 0.32f) * scale, std::pow(u, 0.60f));
+            const float ang = (static_cast<float>(i) / 14.0f) * kTwoPi + (hash01(s) - 0.5f) * 0.34f;
+            const float rad = lerpf(0.24f * scale, (0.95f + hash01(s + 1u) * 0.32f) * scale, std::pow(u, 0.60f));
             const float py = imp.y + 0.12f + (0.44f + hash01(s + 2u) * 0.24f) * std::sin(clamp01(u * 1.08f) * kPi * 0.78f);
             const float env = smooth01((u + 0.04f) / 0.16f) * std::pow(1.0f - smooth01((u - 0.34f) / 0.66f), 1.30f);
             if (env < 0.025f) continue;
@@ -1859,10 +1859,10 @@ void collect_cliff_impact_vfx(const std::vector<CliffImpactVfx>& impacts,
             });
         }
         // 4. Ballistic dirt clod pebbles kicking up around impact crater
-        const float dt = u * 0.52f;
-        for (int i = 0; i < 6; ++i) {
+        const float dt = u * kDurationSec;
+        for (int i = 0; i < 10; ++i) {
             const uint32_t s = seed + 211u + static_cast<uint32_t>(i) * 19u;
-            const float ang = (static_cast<float>(i) / 6.0f) * kTwoPi + hash01(s) * 0.55f;
+            const float ang = (static_cast<float>(i) / 10.0f) * kTwoPi + hash01(s) * 0.55f;
             const float spd_h = (1.15f + hash01(s + 1u) * 1.15f) * scale;
             const float spd_y = (1.85f + hash01(s + 2u) * 1.15f) * scale;
             const float rel_py = 0.08f + spd_y * dt - 5.4f * dt * dt;
@@ -1872,7 +1872,7 @@ void collect_cliff_impact_vfx(const std::vector<CliffImpactVfx>& impacts,
             const float spin = std::atan2(std::cos(ang) * spd_h, vy);
             out.alpha_billboards.push_back(VfxBillboard3D{
                 imp.x + std::cos(ang) * spd_h * dt, py, imp.z + std::sin(ang) * spd_h * dt,
-                0.095f * (1.0f - 0.35f * u) * scale, u, 1.65f, spin, hash01(s + 3u),
+                (0.06f + 0.06f * hash01(s + 4u)) * (1.0f - 0.35f * u) * scale, u, 1.65f, spin, hash01(s + 3u),
                 0.56f, 0.45f, 0.34f, (1.0f - u * 0.75f) * 0.90f,
                 3.0f, 0.0f, 0.0f, 0.0f
             });
