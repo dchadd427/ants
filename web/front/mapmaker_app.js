@@ -3,7 +3,7 @@
 (function () {
     'use strict';
     var doc = document, win = window;
-    var NEEDED = ['LvlCore', 'createLvlCore', 'MapFile', 'MapTiles', 'MapSolid', 'MapEdit', 'MapBlocks', 'MapObjects', 'MapPalette', 'MapView', 'MapSizes', 'MapChecks', 'MapDialog', 'MapProps', 'MapStore', 'MapMine', 'MapMini', 'MapCanvas', 'MapTools'];
+    var NEEDED = ['LvlCore', 'createLvlCore', 'MapFile', 'MapTiles', 'MapSolid', 'MapEdit', 'MapBlocks', 'MapObjects', 'MapPalette', 'MapView', 'MapSizes', 'MapChecks', 'MapDialog', 'MapProps', 'MapStore', 'MapMine', 'MapMini', 'MapCanvas', 'MapTools', 'MapElevation', 'MapElevationUI'];
     var GROUND = 485, EGGS = 6, MINUTES = 10;          // a new map: plain grass (docs/MAP_FORMAT.md, "The blank map"), 6 eggs a team, 10 minutes
     var NEW_NAME = 'My map';
 
@@ -11,7 +11,7 @@
     function el(tag, cls, text) { var n = doc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
 
     var opening = 0;
-    var core = null, limits = null, mine = null, mineEnvironment = null, dialogs = null, canvas = null, tools = null, store = null, map = null, sprites = null, checkTimer = 0, summed = null;
+    var elev = null, core = null, limits = null, mine = null, mineEnvironment = null, dialogs = null, canvas = null, tools = null, store = null, map = null, sprites = null, checkTimer = 0, summed = null;
     var keepTimer = 0, keepReady = false, keepPending = false, keepEdits = 0;      // the unsaved work kept in the browser: a rest of 1.5 s after a change, and not before the work of the last visit was dealt with
     var siteChanges = [], siteMenu = [];                       // what a site's own part (AntsSite.mapMaker, web/site_hooks.js) asked for: to be told of every change of the map, and lines of the phone's File menu
     function siteChanged() { siteChanges.forEach(function (f) { f(); }); }
@@ -177,6 +177,7 @@
         showFacts();
         canvas.setFile(file);
         tools.setMap(file);
+        if (elev) elev.setMap(file, name);
         keepSoon();
         if (mine) mine.hide();                               // (the list of My maps gives way to the map that took the screen)
         siteChanged();
@@ -489,6 +490,8 @@
             },
             loadAnts: loadAnts, loadPick: loadPick, loadFill: loadFill, about: antsAbout, props: function () { ACTIONS.props(); }, convert: function () { ACTIONS.convert(); }, file: function () { return map.file; }, rebase: rebase, onEdit: edited, busy: function () { return dialogs.isOpen() || !$('crop').hidden || !$('mine').hidden; }, dialogs: dialogs, say: function (t, m) { dialogs.message(t, m); }
         });
+        // The Elevation panel (mapmaker_elevation_ui.js): heights, ramps and moving platforms kept in a sidecar file, never in the map's bytes; a page without the script has no panel
+        if (win.MapElevationUI && win.MapElevation) elev = win.MapElevationUI.create({ doc: doc, win: win, canvas: canvas, map: $('map'), host: $('cv'), panelHost: doc.querySelector('aside.tools'), file: function () { return map ? map.file : null; }, name: function () { return map ? map.name : 'map'; } });
         // The page asks before it is closed only when the work is not safe in the browser (the browser keeps nothing, or the last change has not been written yet)
         win.addEventListener('beforeunload', function (e) { if (map && !tools.isSaved() && (store.status() !== 'ready' || keepPending)) { e.preventDefault(); e.returnValue = ''; } });
         doc.addEventListener('visibilitychange', function () { if (doc.visibilityState === 'hidden') keepNow(); });
