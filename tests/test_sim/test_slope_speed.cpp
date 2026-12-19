@@ -453,6 +453,69 @@ int main() {
         ASSERT_EQ(lvl.food_schedules().size(), 8u);
     });
 
+    run_test_case("SS9. Classic maps (ISLANDS.LVL, SMALL.LVL) load 100% flat while RAMPDEMO.LVL & GRANDCANYON.LVL auto-scope elevation (#405)", [] {
+        auto find_map = [](const char* rel) -> std::string {
+            for (const char* prefix : {"", "../", "../../", "../../../"}) {
+                std::string p = std::string(prefix) + rel;
+                if (std::filesystem::exists(p)) return p;
+            }
+            return {};
+        };
+
+        const std::string islands_path = find_map("Original-Ants/Maps/ISLANDS.LVL");
+        const std::string small_path = find_map("Original-Ants/Maps/SMALL.LVL");
+        const std::string ramp_path = find_map("assets/maps/RAMPDEMO.LVL");
+        const std::string canyon_path = find_map("assets/maps/GRANDCANYON.LVL");
+        ASSERT_FALSE(islands_path.empty());
+        ASSERT_FALSE(small_path.empty());
+        ASSERT_FALSE(ramp_path.empty());
+        ASSERT_FALSE(canyon_path.empty());
+
+        ants::assets::LevelData islands_lvl, small_lvl, ramp_lvl, canyon_lvl;
+        ASSERT_TRUE(islands_lvl.load_from_file(islands_path));
+        ASSERT_TRUE(small_lvl.load_from_file(small_path));
+        ASSERT_TRUE(ramp_lvl.load_from_file(ramp_path));
+        ASSERT_TRUE(canyon_lvl.load_from_file(canyon_path));
+
+        SimulationEngine eng;
+
+        // 1. Fresh ISLANDS.LVL is 100% flat.
+        eng.init(islands_lvl, 405u);
+        ASSERT_FALSE(eng.has_elevation());
+        ASSERT_FALSE(eng.grid().has_elevation());
+        ASSERT_FALSE(eng.grid().canyon());
+
+        // 2. Loading RAMPDEMO.LVL auto-activates its custom ramp/cliff elevation from level metadata alone.
+        eng.init(ramp_lvl, 405u);
+        ASSERT_TRUE(eng.has_elevation());
+        ASSERT_TRUE(eng.grid().has_elevation());
+        ASSERT_FALSE(eng.grid().canyon());
+        ASSERT_EQ(eng.tile_elevation(TileCoord{15, 5}), 720);
+
+        // 3. Returning from RAMPDEMO.LVL to ISLANDS.LVL resets 100% flat (zero leftover cliffs/elevation).
+        eng.init(islands_lvl, 405u);
+        ASSERT_FALSE(eng.has_elevation());
+        ASSERT_FALSE(eng.grid().has_elevation());
+        ASSERT_FALSE(eng.grid().canyon());
+        for (uint32_t y = 0; y < eng.grid().height(); ++y) {
+            for (uint32_t x = 0; x < eng.grid().width(); ++x) {
+                ASSERT_EQ(eng.grid().get_cell(x, y).elevation, 0);
+            }
+        }
+
+        // 4. Loading GRANDCANYON.LVL auto-activates its canyon cliffs + 3 moving platforms.
+        eng.init(canyon_lvl, 405u);
+        ASSERT_TRUE(eng.has_elevation());
+        ASSERT_TRUE(eng.grid().canyon());
+        ASSERT_GT(eng.grid().platforms()[0].row, 0);
+
+        // 5. Returning from GRANDCANYON.LVL to SMALL.LVL / ISLANDS.LVL resets 100% flat and clears platforms.
+        eng.init(small_lvl, 405u);
+        ASSERT_FALSE(eng.has_elevation());
+        ASSERT_FALSE(eng.grid().canyon());
+        ASSERT_EQ(eng.grid().platforms()[0].row, 0);
+    });
+
     std::cout << "\nSummary: " << g_test_count << " cases, " << g_assert_count << " assertions, "
               << g_test_failures << " failures.\n";
     return g_test_failures == 0 ? 0 : 1;

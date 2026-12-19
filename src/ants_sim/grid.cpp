@@ -18,6 +18,8 @@ bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_
     cells_.assign(static_cast<size_t>(width_ * height_), TileCell{});
     exact_solid_bits_ = false;
     has_elevation_ = false;
+    canyon_ = false;
+    platforms_ = {};
 
     // Which templates the original has loaded (FUN_0100674e mode 0: the keep flag of an id is dictionary entry != ".", an entry past the dictionary is not kept; FUN_010068be: the 62 forced ids)
     graphic_kept_.assign(movement::kTileIdCount, 0);
@@ -302,6 +304,8 @@ bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_
         for (const auto& p : platforms_)
             drop_lunchbox(static_cast<uint32_t>(p.col() + 1), static_cast<uint32_t>(p.row),
                           p.row == 17 ? 100u : 50u);
+    } else if (level.description == "3D Plateau & Ramps Demo") {
+        generate_ramp_demo_elevation();
     }
     exact_solid_bits_ = true;
 
