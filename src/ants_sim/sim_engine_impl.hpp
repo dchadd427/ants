@@ -717,6 +717,7 @@ public:
     void occ_move(AntUnit& a, TileCoord nt);
     void occ_move_registration(AntUnit& a, TileCoord nt, uint32_t slot);
     /// The full refresh: every ant in the order of the table (the public contract: it also puts right what a test moved or removed by hand)
+    void advance_platforms();
     void occ_refresh();
     void occ_refresh_ant(AntUnit& a);
     /// What go_to calls first. In a tick (occ_in_tick_) only the ants that the writers marked (occ_dirty_), in the order of the table: the ants that the full refresh would change are

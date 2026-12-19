@@ -49,6 +49,7 @@ std::vector<sim::TileCoord> queue_starts(const std::vector<uint8_t>& mask, int w
 bool MapInfo::walkable(const sim::Grid& grid, uint8_t team, sim::TileCoord tile, const WalkContext& ctx) noexcept {
     if (!grid.in_bounds(tile)) return false;
     if (in_sentinel_row(grid, tile)) return false;
+    if (grid.canyon() && grid.elevation_at(tile) == 0) return false;
     if (!sim::movement::terrain_walkable(grid.terrain_class_at(tile))) return false;          // R1: water, unless a bridge stands on it (a bridge piece is mud)
     for (const assets::AnthillSpawn& ah : grid.anthills()) {
         const int32_t bx = static_cast<int32_t>(ah.x);
@@ -63,6 +64,7 @@ bool MapInfo::walkable(const sim::Grid& grid, uint8_t team, sim::TileCoord tile,
 
 bool MapInfo::can_step_onto(const sim::Grid& grid, uint8_t team, sim::TileCoord cell, const WalkContext& ctx) noexcept {
     if (!grid.in_bounds(cell) || in_sentinel_row(grid, cell)) return false;
+    if (grid.canyon() && grid.elevation_at(cell) == 0) return false;
     if (!sim::movement::terrain_walkable(grid.terrain_class_at(cell))) return false;          // water (step_cost: a weight of 8000 on either tile is a blocked step)
     for (const assets::AnthillSpawn& ah : grid.anthills()) {
         const int32_t bx = static_cast<int32_t>(ah.x);
@@ -77,6 +79,7 @@ uint32_t MapInfo::step_cost(const sim::Grid& grid, sim::TileCoord from, sim::Til
     const uint32_t ca = sim::movement::terrain_step_weight(grid.terrain_class_at(from), false);
     const uint32_t cb = sim::movement::terrain_step_weight(grid.terrain_class_at(to), false);
     constexpr uint32_t kBlocked = static_cast<uint32_t>(kPathCostLimit);                      // the engine's kBlockedCost: the weight of water for a walker
+    if (grid.separated(from, to)) return kBlocked;
     if (ca == kBlocked || cb == kBlocked) return kBlocked;
     uint32_t s = ca + cb;
     if (from.x != to.x && from.y != to.y) {
@@ -96,6 +99,7 @@ std::vector<uint8_t> MapInfo::walkable_mask(const sim::Grid& grid, uint8_t team,
         if (in_sentinel_row(grid, sim::TileCoord{0, y})) continue;
         for (int x = 0; x < w; ++x) {
             const sim::TileCoord tile{x, y};
+            if (grid.canyon() && grid.elevation_at(tile) == 0) continue;
             if (!sim::movement::terrain_walkable(grid.terrain_class_at(tile))) continue;
             if (grid.is_solid_object(tile)) continue;
             const sim::TileCell& cell = grid.get_cell(tile);

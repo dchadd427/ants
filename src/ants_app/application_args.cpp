@@ -268,6 +268,10 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
             } else {
                 cfg.map_cache_dir = argv[++i];
             }
+        } else if (std::strcmp(argv[i], "--canyon-demo") == 0) {
+            cfg.default_map_path = "assets/maps/GRANDCANYON.LVL";
+            cfg.start_in_map_select = false;
+            mode_given = direct_match = true;
         } else if (std::strcmp(argv[i], "--map") == 0 && i + 1 < argc) {
             cfg.default_map_path = argv[++i];
             cfg.start_in_map_select = false;

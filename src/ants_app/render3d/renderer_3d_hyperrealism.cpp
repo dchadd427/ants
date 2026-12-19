@@ -1017,6 +1017,7 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
     for (int32_t y = 1; y < gh - 1; ++y) {
         for (int32_t x = 1; x < gw - 1; ++x) {
             const auto& cell = grid.get_cell({x, y});
+            if (grid.canyon() && cell.elevation == 0) continue;
             if (cell.base_owner_team != 255u || debris_static_solid(cell)) continue;
             if (cell.terrain_type != ants::sim::TERRAIN_WALKABLE) continue;
             if (cell.surface_type == ants::sim::SurfaceType::Slate) continue;

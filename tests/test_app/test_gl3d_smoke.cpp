@@ -2971,6 +2971,12 @@ int main(int argc, char* argv[]) {
             // is tested cleanly without animated dynamic shadow casters in the viewport.
             ants::sim::Grid pan_grid = sim.grid();
             pan_grid.anthills_mut().clear();
+            // Cola and meat also have animated shadows. The meat enters
+            // the caster margin on frame four. Keep the sweep below intact.
+            for (const auto& food : pan_grid.food_objects()) {
+                if (food.stage_tile() == 276u || food.stage_tile() == 357u)
+                    pan_grid.set_food_tile({food.col, food.row}, ants::sim::TILE_EMPTY);
+            }
             for (uint32_t gy = 0u; gy < pan_grid.height(); ++gy) {
                 for (uint32_t gx = 0u; gx < pan_grid.width(); ++gx) {
                     if (pan_grid.get_cell(gx, gy).is_powerup) {
@@ -3065,6 +3071,31 @@ int main(int argc, char* argv[]) {
                     ASSERT_EQ(renderer.renderer_3d()->loaded_item_model_count(), gauntlet_models);
                     ASSERT_EQ(renderer.renderer_3d()->last_terrain_chunks_baked(), 0u);
                 }
+            }
+        }
+
+        // #379: a live deck changes position within one logical cell.
+        // Terrain sampling and pointer projection must follow it every tick.
+        {
+            ants::assets::LevelData canyon;
+            ASSERT_TRUE(canyon.load_from_file(std::string(ANTS_SOURCE_DIR) + "/assets/maps/GRANDCANYON.LVL"));
+            ants::sim::SimulationEngine ferry;
+            ferry.init(canyon, 379u);
+            ferry.set_fog_of_war_enabled(false);
+            renderer.set_level(canyon);
+            auto& cam = renderer.camera();
+            cam.center_on(22 * 32, 16 * 32, canyon.width, canyon.height);
+            for (int frame = 1; frame <= 10; ++frame) {
+                ferry.tick();
+                renderer.begin_frame();
+                renderer.render_world(ferry.get_world_state(), ferry.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                const auto& p = ferry.grid().platforms()[1];
+                const float x = static_cast<float>(p.x256) / 256.0f;
+                ASSERT_GT(cam.sample_elevation_tiles(x + .01f, 17.5f), 3.9f);
+                ASSERT_EQ(cam.sample_elevation_tiles(x - .01f, 17.5f), 0.0f);
+                ASSERT_EQ(cam.decks[1].x256, p.x256);
             }
         }
 

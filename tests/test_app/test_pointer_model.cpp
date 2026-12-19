@@ -2516,6 +2516,33 @@ void test_melee_clickbox_attack_priority() {
 }
 
 void test_elevated_3d_picking_and_rampdemo() {
+    {
+        Fixture f;
+        f.look_at(21, 17);
+        f.cam.x = static_cast<float>(f.cam.world_x);
+        f.cam.y = static_cast<float>(f.cam.world_y);
+        f.cam.elevation_lift = 0.7535541f;
+        f.cam.elevation_sampler = [](const void*, float, float) noexcept { return 3.912f; };
+        const auto p = sim::MovingPlatform::at(1, 6);
+        f.cam.decks[1] = p;
+        f.spawn(0, AntType::Worker, p.col(), p.row + 1);
+        f.settle();
+        for (int x : {1, 16, 48, 95}) {
+            int sx = 0, sy = 0, wx = 0, wy = 0;
+            const int px = p.col() * 32 + x;
+            const int py = p.row * 32 + 48;
+            f.cam.world_to_screen_elevated(px, py, sx, sy);
+            check(sx == f.sx(px + p.offset256() / 8), "deck projection follows sub-tile offset");
+            f.cam.pick_ground_at_offset(sx - f.cam.view_x, sy - f.cam.view_y, wx, wy);
+            check(wx == px && wy == py, "deck projection/pick round trip");
+            if (x == 16) {
+                expect_cursor("rider hover", f.cursor_px(sx, sy), CursorType::Select);
+                expect_cursor("moving edge of rider", f.cursor_px(sx + 18, sy), CursorType::Select);
+                f.click(sx, sy);
+                check(f.selected(1u), "rider selected at projected position");
+            }
+        }
+    }
     // 1. Flat parity & elevated plateau/ramp oblique picking (#358)
     {
         Fixture f;

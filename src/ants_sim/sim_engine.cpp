@@ -255,6 +255,52 @@ void SimulationEngine::init_test_world(uint32_t width, uint32_t height, uint32_t
 }
 
 
+void SimulationEngineImpl::advance_platforms() {
+    const auto previous = grid_.platforms();
+    grid_.update_platforms(current_tick_);
+    for (size_t i = 0; i < previous.size(); ++i) {
+        const auto& old = previous[i];
+        const int dx = grid_.platforms()[i].col() - old.col();
+        if (dx == 0) continue;
+        auto shift = [&](TileCoord& t) {
+            if (old.contains(t.x, t.y)) t.x += dx;
+        };
+        // Preserve the food object ID used by harvest actions. Clear all old
+        // anchors before writing adjacent boxes into their new cells.
+        auto& food = grid_.food_objects_mut();
+        for (auto& f : food) {
+            if (f.remaining && old.contains(f.col, f.row))
+                grid_.set_food_tile({f.col, f.row}, TILE_EMPTY);
+        }
+        for (auto& f : food) {
+            if (!f.remaining || !old.contains(f.col, f.row)) continue;
+            f.col = static_cast<uint16_t>(f.col + dx);
+            grid_.set_food_tile({f.col, f.row}, f.stage_tile());
+        }
+        for (auto& unit : ants_) {
+            if (!unit || unit->removed) continue;
+            auto& a = *unit;
+            if (a.loco_action == AntUnit::kActionDrown) continue;
+            shift(a.orig_food_tile);
+            shift(a.harvest_origin);
+            if (a.loco_action == AntUnit::kActionHit || a.loco_action == AntUnit::kActionBlown ||
+                a.loco_action == AntUnit::kActionBlast) {
+                if (a.flight_drop_elev == 0) shift(a.flight_tile);
+                continue;
+            }
+            if (!old.contains(a.pos.x, a.pos.y)) continue;
+            set_position(a, a.pixel_x + dx * 32, a.pixel_y);
+            for (auto& wp : a.waypoints) shift(wp);
+            shift(a.final_dest);
+            TileCoord order = a.orig_order_tile;
+            shift(order);
+            if (order != a.orig_order_tile) set_order_tile(a, order);
+            shift(a.pending_tile);
+            shift(a.ae_target);
+        }
+    }
+}
+
 void SimulationEngine::tick() {
     if (impl_->match_state_ == MatchState::GameOver) {
         return;
@@ -273,6 +319,7 @@ void SimulationEngine::tick() {
     // 2. The match clock runs on (GetClock: limit - time played); it may go below 0 until CHECKGO notices
     impl_->set_match_clock_running(impl_->match_clock_ms_ - 50);
     impl_->current_tick_++;
+    if (impl_->grid_.canyon()) impl_->advance_platforms();
     impl_->world_state_dirty_ = true;
 
     // Step Active Visual Effects (e.g. bomb explosion)
@@ -1585,11 +1632,13 @@ bool SimulationEngine::has_elevation() const noexcept {
 }
 
 void SimulationEngine::generate_procedural_elevation() {
+    if (impl_->grid_.canyon()) return;
     impl_->grid_.generate_procedural_elevation();
     impl_->world_state_dirty_ = true;
 }
 
 void SimulationEngine::generate_ramp_demo_elevation() {
+    if (impl_->grid_.canyon()) return;
     impl_->grid_.generate_ramp_demo_elevation();
     impl_->world_state_dirty_ = true;
 }

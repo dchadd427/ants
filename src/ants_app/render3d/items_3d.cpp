@@ -741,7 +741,10 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             }
             case SceneStructureKind::Lunchbox: {
                 if (lunchbox_item_idx_ >= 0) {
-                    emit_item(lunchbox_item_idx_, ac, ar, 0.0f, 0.0f, 1.0f, nullptr, 0.0f, fog.instance_flags);
+                    const float dx = hyper_terrain ? hyper_terrain->deck_offset(ac, ar) : 0.0f;
+                    const bool cargo = hyper_terrain && hyper_terrain->on_deck(ac, ar);
+                    emit_item(lunchbox_item_idx_, ac + dx, ar, 0.0f, 0.0f, cargo ? 1.65f : 1.0f,
+                              nullptr, 0.0f, fog.instance_flags);
                 }
                 break;
             }

@@ -475,6 +475,7 @@ void main() {
         float sdz = (simElevAt(xz - vec2(0.0, se)) - simElevAt(xz + vec2(0.0, se))) / (2.0 * se);
         gN = normalize(vec3(gN.x / max(gN.y, 0.25) + sdx, 1.0, gN.z / max(gN.y, 0.25) + sdz));
     }
+    if (u_hasSimElev == 2) { y = 3.912; gN = vec3(0,1,0); }
     vec3 wp = vec3(xz.x, y, xz.y);
     v_worldPos = wp;
     v_geoNormal = gN;
@@ -501,6 +502,7 @@ uniform sampler2DShadow u_shadowMap;
 uniform sampler2D u_fogTex;
 uniform sampler2D u_noiseTex;
 uniform int u_hasSimElev;
+uniform sampler2D u_elevTex;
 #if defined(ANTS_WEBGL)
 uniform sampler2DArray u_detailLut;
 uniform sampler2DArray u_bakedLandArray;
@@ -1158,8 +1160,8 @@ float pondOpticalDepth(float depth, float viewY) {
 void main() {
     vec2 p = clamp(v_worldPos.xz, vec2(0.0), u_mapSize - vec2(1e-4));
 
+    if (u_hasSimElev == 2 && texelFetch(u_elevTex, ivec2(p), 0).r < 0.1) discard;
 #if defined(TERRAIN_PASS_BED)
-    // Zero discard statements in TERRAIN_PASS_BED -> 100% hardware Early-Z culling of Pass 0 opaque dry land!
     vec2 fogSt = sampleFogState(p);
     if (u_fogEnabled != 0 && fogSt.x < 0.005) {
         fragColor = vec4(0.0, 0.0, 0.0, 1.0);

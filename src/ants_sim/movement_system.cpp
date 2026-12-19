@@ -361,6 +361,10 @@ void SimulationEngineImpl::loco_on_step(AntUnit& a, StepEvt& e) {
                 const int16_t drop_elev = a.flight_drop_elev;
                 a.flight_drop_elev = 0;
                 set_position(a, centre_x(land), centre_y(land));
+                if (grid_.canyon() && (drop_elev >= 450 || grid_.elevation_at(land) == 0)) {
+                    drown(a, land);
+                    break;
+                }
                 if (drop_elev >= 200) {
                     take_hit(a, a.killer_team);
                     if (drop_elev >= 450) take_hit(a, a.killer_team);
@@ -385,6 +389,10 @@ void SimulationEngineImpl::loco_on_step(AntUnit& a, StepEvt& e) {
                 const int16_t drop_elev = a.flight_drop_elev;
                 a.flight_drop_elev = 0;
                 set_position(a, centre_x(land), centre_y(land));
+                if (grid_.canyon() && (drop_elev >= 450 || grid_.elevation_at(land) == 0)) {
+                    drown(a, land);
+                    break;
+                }
                 if (drop_elev >= 200) {
                     take_hit(a, a.killer_team);
                     if (drop_elev >= 450) take_hit(a, a.killer_team);
@@ -712,6 +720,16 @@ void SimulationEngineImpl::walk_step(AntUnit& a, StepEvt& e) {
     TileCoord nt{nx / kTile, ny / kTile};
     const bool new_tile = (nt != cur);
     const TileCoord wp = a.waypoints[a.current_waypoint_idx];
+    // Revalidate a queued boarding or exit step at the instant of
+    // departure, including harvest/contact before the tile crossing.
+    if (grid_.canyon() && (grid_.separated(cur, wp) || grid_.elevation_at(wp) == 0 ||
+                           grid_.separated(cur, nt) || grid_.elevation_at(nt) == 0)) {
+        clear_path_of(a);
+        e.dx = cx - a.pixel_x;
+        e.dy = cy - a.pixel_y;
+        set_action(a, AntUnit::kActionIdle, static_cast<uint8_t>(a.facing), -1, -1, false);
+        return;
+    }
     const bool off_path = !new_tile && (nt != wp);
     if (a.orig_order == AntUnit::kOrderHarvest && a.pixel_x == cx && a.pixel_y == cy) {
         const int32_t food = food_object_at(wp);
@@ -1003,6 +1021,7 @@ void SimulationEngineImpl::pause_fire(AntUnit& a) {
 int SimulationEngineImpl::try_enter_tile(AntUnit& a, TileCoord nt) {
     const TileCoord own = pixel_tile(a);
     const bool was_home = (a.home_state == 1);
+    if (grid_.separated(own, nt)) return 0;
     AntUnit* occ = occupant_at(nt);
 
     // A. contact with the attack target: the melee starts (the walk step then snaps the attacker back to its tile).
@@ -1107,6 +1126,7 @@ bool SimulationEngineImpl::can_enter_attack_step(const AntUnit& a, TileCoord t, 
 
 bool SimulationEngineImpl::can_enter(const AntUnit& a, TileCoord t, uint32_t flags) {
     if (!grid_.in_bounds(t)) return false;
+    if (grid_.canyon() && grid_.elevation_at(t) == 0) return false;
     const auto& cell = grid_.get_cell(t);
     // R1 terrain (0x10049b8): water only for swimmers
     const uint8_t terr = grid_.terrain_class_at(t);
@@ -1272,6 +1292,7 @@ terrain: {
         }
         uint32_t cost = s >> 1;
         if (grid_.has_elevation()) {
+            if (grid_.separated(from, to)) return kBlockedCost;
             const int32_t delta = static_cast<int32_t>(grid_.elevation_at(to))
                                 - static_cast<int32_t>(grid_.elevation_at(from));
             const bool diag = (from.x != to.x && from.y != to.y);
@@ -1295,6 +1316,7 @@ bool SimulationEngineImpl::occupied_stationary(TileCoord t) {
 // nothing on layer 2, not solid, not one of the hill's special tiles, and no ant (the order asks with `stationary_only`:
 // only an ant that stands still blocks it; the start at the target's neighbour asks with any ant).
 bool SimulationEngineImpl::valid_ground(TileCoord t, bool stationary_only) {
+    if (grid_.canyon() && grid_.in_bounds(t) && grid_.get_cell(t).elevation == 0) return false;
     if (!grid_.in_bounds(t)) return false;
     const uint8_t terr = grid_.terrain_class_at(t);
     if (!(terr == movement::kTerrainGrass || terr == movement::kTerrainSand || terr == movement::kTerrainDirt)) return false;

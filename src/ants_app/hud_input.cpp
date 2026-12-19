@@ -1,3 +1,4 @@
+#include "deck_projection.hpp"
 // The pointer model of the match screen (Ants.exe INPUT task): the cursor decision table (FUN_01026aa3), the ant under the pointer
 // (FUN_01026904 / FUN_01026a39), the release of the left button with its rubber band (FUN_01027530), the click by cursor mode
 // (FUN_010277f4), the right button (FUN_01027b51), the group order dispatch (FUN_010287b5) and the command pedestals (FUN_010274be /
@@ -135,16 +136,17 @@ const sim::AntSnapshot* HUD::pick_ant_at(const sim::WorldState& world, int32_t w
                     !health::ant_drawn(world, local_player_id_, ant)) {
                     continue;
                 }
-                const int32_t lift = has_elev ? camera->elevation_lift_px(ant.px, ant.py) : 0;
+                const int32_t vis_px = has_elev ? deck_pixel_x(*camera, ant.px, ant.py) : ant.px;
+                const int32_t lift = has_elev ? camera->elevation_lift_px(vis_px, ant.py) : 0;
                 const int32_t vis_py = ant.py - lift;
                 const bool combat = (ant.raw_type == sim::AntType::Combat);          // the ant's own type field (cmp word ptr [ecx + 0x54], 4 at 0x1026a3d), not the getter
-                const int32_t left = ant.px - (combat ? 24 : 20);
-                const int32_t right = ant.px + (combat ? 24 : 20);
+                const int32_t left = vis_px - (combat ? 24 : 20);
+                const int32_t right = vis_px + (combat ? 24 : 20);
                 const int32_t top = vis_py - (combat ? 38 : 32);
                 const int32_t bottom = vis_py + 16;
                 if (world_x >= left && world_x < right && world_y >= top && world_y < bottom) {
                     const int32_t center_y = (top + bottom) / 2;
-                    const int64_t ox = static_cast<int64_t>(world_x) - static_cast<int64_t>(ant.px);
+                    const int64_t ox = static_cast<int64_t>(world_x) - static_cast<int64_t>(vis_px);
                     const int64_t oy = static_cast<int64_t>(world_y) - static_cast<int64_t>(center_y);
                     const int64_t d2 = ox * ox + oy * oy;
                     if (hit == nullptr || d2 <= best_d2) {
@@ -178,16 +180,17 @@ const sim::AntSnapshot* HUD::pick_attackable_enemy_at(const sim::WorldState& wor
                     !health::ant_drawn(world, local_player_id_, ant)) {
                     continue;
                 }
-                const int32_t lift = has_elev ? camera->elevation_lift_px(ant.px, ant.py) : 0;
+                const int32_t vis_px = has_elev ? deck_pixel_x(*camera, ant.px, ant.py) : ant.px;
+                const int32_t lift = has_elev ? camera->elevation_lift_px(vis_px, ant.py) : 0;
                 const int32_t vis_py = ant.py - lift;
                 const bool combat = (ant.raw_type == sim::AntType::Combat);
-                const int32_t left = ant.px - (combat ? 24 : 20);
-                const int32_t right = ant.px + (combat ? 24 : 20);
+                const int32_t left = vis_px - (combat ? 24 : 20);
+                const int32_t right = vis_px + (combat ? 24 : 20);
                 const int32_t top = vis_py - (combat ? 38 : 32);
                 const int32_t bottom = vis_py + 16;
                 if (world_x >= left && world_x < right && world_y >= top && world_y < bottom) {
                     const int32_t center_y = (top + bottom) / 2;
-                    const int64_t ox = static_cast<int64_t>(world_x) - static_cast<int64_t>(ant.px);
+                    const int64_t ox = static_cast<int64_t>(world_x) - static_cast<int64_t>(vis_px);
                     const int64_t oy = static_cast<int64_t>(world_y) - static_cast<int64_t>(center_y);
                     const int64_t d2 = ox * ox + oy * oy;
                     if (hit == nullptr || d2 <= best_d2) {

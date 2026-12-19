@@ -1,6 +1,7 @@
 // The selection and the mouse of the match screen (hud.hpp): selecting ants and bases, the rubber band, the mouse buttons, the pointer's motion and the step of the edge scroll.
 #include "ants_app/hud.hpp"
 #include "ants_app/renderer.hpp"
+#include "deck_projection.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -90,11 +91,12 @@ void HUD::select_ants_in_rect(int32_t x1, int32_t y1, int32_t x2, int32_t y2, co
     std::vector<uint32_t> picked;
     for (const auto& ant : world.ants) {
         if (ant.player_id != local_player_id_) continue;
-        const int32_t lift = has_elev ? camera->elevation_lift_px(ant.px, ant.py) : 0;
+        const int32_t vis_px = has_elev ? deck_pixel_x(*camera, ant.px, ant.py) : ant.px;
+        const int32_t lift = has_elev ? camera->elevation_lift_px(vis_px, ant.py) : 0;
         const int32_t vis_py = ant.py - lift;
         const bool combat = (ant.raw_type == sim::AntType::Combat);       // the own type field, as the hit box reads it (0x1026a3d)
-        const int32_t al = ant.px - (combat ? 24 : 20);
-        const int32_t ar = ant.px + (combat ? 24 : 20);
+        const int32_t al = vis_px - (combat ? 24 : 20);
+        const int32_t ar = vis_px + (combat ? 24 : 20);
         const int32_t at = vis_py - (combat ? 38 : 32);
         const int32_t ab = vis_py + 16;
         if (std::max(rl, al) < std::min(rr, ar) && std::max(rt, at) < std::min(rb, ab)) picked.push_back(ant.id);

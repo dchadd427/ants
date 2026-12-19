@@ -1,4 +1,5 @@
 #include "ants_app/renderer.hpp"
+#include "deck_projection.hpp"
 #include "ants_app/render_backend_gpu.hpp"
 #include "ants_app/canvas_layout.hpp"
 #include "ants_app/png_encode.hpp"
@@ -200,6 +201,17 @@ void ViewportCamera::pick_ground_at_offset(int32_t off_x, int32_t off_y, int32_t
     const double wx_tiles = (static_cast<double>(wx) + 0.5) * inv_tile;
     const double wz0 = (static_cast<double>(wy) + 0.5) * inv_tile;
     const double k = static_cast<double>(elevation_lift);
+    // Intersect the horizontal deck before tracing the bed below. Return
+    // logical coordinates for all existing tile, food and ant hit tests.
+    const int deck_y = wy + static_cast<int>(std::lround(k * 3.912 * TILE_SIZE));
+    for (const auto& p : decks) {
+        const int logical_x = wx - p.offset256() / 8;
+        if (p.x256 && p.contains(logical_x / TILE_SIZE, deck_y / TILE_SIZE)) {
+            wx = logical_x;
+            wy = deck_y;
+            return;
+        }
+    }
     constexpr double kMaxElevTiles = 4.50;
     constexpr int kSteps = 56;
     const double wz_hi = wz0 + k * kMaxElevTiles;
@@ -250,6 +262,7 @@ bool ViewportCamera::screen_to_world_ground(int32_t sx, int32_t sy, int32_t& wx,
 }
 
 bool ViewportCamera::world_to_screen_elevated(int32_t wx, int32_t wy, int32_t& sx, int32_t& sy) const noexcept {
+    if (has_elevation()) wx = deck_pixel_x(*this, wx, wy);
     return world_to_screen(wx, wy - elevation_lift_px(wx, wy), sx, sy);
 }
 
@@ -843,6 +856,7 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         vp.tutorial_beacons = flyover ? nullptr : tutorial_beacons_;
 
         renderer_3d_->render_world(world, grid, archive_, scene_cache_, scene_list_, vp);
+        camera_.decks = grid.canyon() ? grid.platforms() : decltype(camera_.decks){};
         if (renderer_3d_->terrain().has_sim_elevation()) {
             camera_.elevation_sampler = &sample_renderer3d_sim_elevation;
             camera_.elevation_ctx = renderer_3d_.get();

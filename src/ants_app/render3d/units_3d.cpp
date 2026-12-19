@@ -892,8 +892,9 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             last_normal_type_[ant.id] = ant.type;
         }
 
-        const float base_tx = static_cast<float>(ant.draw_x) / 32.0f;
+        float base_tx = static_cast<float>(ant.draw_x) / 32.0f;
         const float base_tz = static_cast<float>(ant.draw_y) / 32.0f;
+        if (hyper_terrain) base_tx += hyper_terrain->deck_offset(base_tx, base_tz);
         const float target_yaw = kFacingYawRad[ant.facing & 7u];
         // Issue #298: Calibrated dynamic head tilt toward 53-deg overhead camera on S/SE/SW facings
         // (Fire Ant has -15.5 deg helmet brim -> S +6.0 deg, SE/SW +5.0 deg; other 5 classes -> S +14.0 deg, SE/SW +11.5 deg).

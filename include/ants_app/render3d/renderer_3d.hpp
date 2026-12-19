@@ -589,6 +589,9 @@ private:
     GlShaderProgram sky_prog_;
     GlShaderProgram start_sky_prog_;
     GlShaderProgram apron_prog_;
+    GlShaderProgram canyon_prog_;
+    gl::GLuint canyon_vao_{0}, canyon_vbo_{0};
+    gl::GLsizei canyon_count_{0};
     GlShaderProgram fxaa_prog_;
     GlShaderProgram fsr1_prog_;
     gl::GLuint sky_vao_{0};

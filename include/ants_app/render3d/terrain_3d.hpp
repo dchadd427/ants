@@ -135,6 +135,17 @@ public:
     gl::GLuint fog_tex() const noexcept { return fog_tex_; }
     gl::GLuint elev_tex() const noexcept { return elev_tex_; }
     gl::GLuint noise_tex() const noexcept { return noise_tex_; }
+    const sim::MovingPlatform* on_deck(float x, float z) const noexcept {
+        if (canyon_) for (const auto& p : decks_) {
+            if (p.contains(static_cast<int>(x), static_cast<int>(z)))
+                return &p;
+        }
+        return nullptr;
+    }
+    float deck_offset(float x, float z) const noexcept {
+        const auto* p = on_deck(x, z);
+        return p ? static_cast<float>(p->offset256()) / 256.0f : 0.0f;
+    }
     bool has_sim_elevation() const noexcept { return has_sim_elevation_; }
     bool hyperrealism_active() const noexcept { return hyperrealism_active_; }
     /// Exact deterministic 3D terrain heightfield matching kTileGroundVs (Hyperrealism micro-relief + simulation rolling hills).
@@ -293,6 +304,8 @@ private:
     bool map_uploaded_{false};
     bool fog_uploaded_{false};
     bool elev_uploaded_{false};
+    bool canyon_{false};
+    std::array<sim::MovingPlatform, 3> decks_{};
     bool has_sim_elevation_{false};
     bool hyperrealism_active_{false};
     uint64_t sim_elev_sig_{0u};
