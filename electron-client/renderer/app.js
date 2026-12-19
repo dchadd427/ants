@@ -8823,7 +8823,7 @@
   }
 
   function getCurrentAppVersion() {
-    return (state.platformInfo && state.platformInfo.appVersion) || platform.APP_VERSION || '0.30.2';
+    return (state.platformInfo && state.platformInfo.appVersion) || platform.APP_VERSION || '0.30.3';
   }
 
   function getCurrentBuildInfo() {
