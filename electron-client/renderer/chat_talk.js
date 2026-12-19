@@ -11,10 +11,11 @@
     var BUBBLE = 6000;                                         // ms that the line of words stays
     var LIMIT = 1000;                                          // code points of a chat line (the hub's own, and the dock's)
     var COLS = 8;                                              // emoji in a row, where the page cannot be asked how many there are (a fake page)
+    var hosts = [];                                            // the mounted pickers that can also open in reaction mode (the chat's reaction "+" borrows the one picker)
     var RECENT = 16, SHOWN = 160, KEY = 'ants.emoji.recent';   // the picks that are kept, the search results that are drawn, and where the picks are kept (this browser only)
     var TEXT = {
         emoji: 'Emoji', emojiList: 'Emoji: choose one to add it to your message', find: 'Search emoji (cat, heart, ant...)', findLabel: 'Search emoji', clear: 'Clear search', groups: 'Emoji groups', recent: 'Recently used',
-        pickOne: 'Pick an emoji', noRecent: 'Emoji that you pick show up here.', none: 'No emoji found. Try another word.',
+        pickOne: 'Pick an emoji', react: 'Add reaction', noRecent: 'Emoji that you pick show up here.', none: 'No emoji found. Try another word.',
         voice: 'Voice to text: your browser\'s speech service hears you',
         asking: 'Your browser\'s speech service hears you. Allow the microphone if it asks.', listening: 'Listening. Press the microphone again to stop. Then press Send.',
         full: 'The message is full.', nothing: 'No speech was heard. Press the microphone and speak.', blocked: 'The microphone is blocked for this site. Allow it in your browser\'s site settings, then try again.', service: 'The browser\'s speech service is not available.', policy: 'This page does not allow the microphone.', mic: 'No microphone was found.',
@@ -300,6 +301,7 @@
         var say = el('p', 'gt-say'); say.setAttribute('role', 'status'); say.setAttribute('aria-live', 'polite'); say.hidden = true;
         var pick = el('div', 'gt-pick'); pick.id = pickId; pick.setAttribute('role', 'group'); pick.setAttribute('aria-label', TEXT.emojiList); pick.hidden = true;
         var T = withEmoji ? table() : null, cells = [], shown = [], tabBtns = [], recent = null, tab = 1, query = '', found = [], at = 0, mode = '';
+        var packBtns = [], reactCap = null, react = null, plus = null;
         var lastW = 0, held = null, q = null, clear = null, body = null, recentBox = null, recentGrid = null, pageCap = null, pageGrid = null, big = null, nm = null, kw = null;
         if (withEmoji) {
             var top = el('div', 'gt-top'), tabs = el('div', 'gt-tabs'), find = el('div', 'gt-find'), page = el('div', 'gt-page'), foot = el('div', 'gt-foot'), grab = el('span', 'gt-grab'), lens = icon('lens');
@@ -317,7 +319,8 @@
             clear = el('button', 'gt-x'); clear.type = 'button'; clear.setAttribute('aria-label', TEXT.clear); clear.setAttribute('title', TEXT.clear); clear.hidden = true; clear.appendChild(icon('cross'));
             find.appendChild(lens); find.appendChild(q); find.appendChild(clear);
             pick.appendChild(grab);
-            var plus = win.AntsChatPlus;
+            reactCap = el('p', 'gt-react-cap', TEXT.react); reactCap.hidden = true; pick.appendChild(reactCap);
+            plus = win.AntsChatPlus;
             if (plus) {
                 var pack = el('section', 'gt-pack'), header = el('div', 'gt-pack-header'), grid = el('div', 'gt-grid');
                 var motion = el('label', 'emoji-setting', 'Animate'), check = el('input');
@@ -334,7 +337,7 @@
                     plus.appendEmojiText(b, code);
                     b.addEventListener('pointerdown', stay);
                     b.addEventListener('click', function () { choose(code); });
-                    grid.appendChild(b);
+                    grid.appendChild(b); packBtns.push({ b: b, ok: !!(plus.emojiUnicode && plus.emojiUnicode(name) && T.by[plus.emojiUnicode(name)]) });
                 });
                 pack.appendChild(grid);
                 pick.appendChild(pack);
@@ -376,7 +379,7 @@
             var noTools = !withEmoji && !micBtn;
             var off = noTools || !!field.disabled || !!(dock.off && dock.off());
             tools.hidden = off;
-            if (off || form.hidden || (form.classList && form.classList.contains('hidden'))) { drop(); close(false); }
+            if (off || form.hidden || (form.classList && form.classList.contains('hidden'))) { drop(); if (!react) close(false); }
         }
         // ---- the picker
         function stay(e) { if (e && e.preventDefault) e.preventDefault(); }       // (a press on a tab, an emoji or the clear button keeps the focus where it is)
@@ -393,7 +396,22 @@
             recent = [ch].concat(recent.filter(function (x) { return x !== ch; })).slice(0, RECENT);
             if (s) try { s.setItem(KEY, recent.map(hex).join(' ')); } catch (e) { /* refused: kept for the visit */ }
         }
-        function show(it) { big.textContent = it ? it.ch : ''; nm.textContent = it ? it.name : TEXT.pickOne; kw.textContent = it ? it.keys.join(' / ') : ''; }
+        function emojiText(node, text) {                       // (an emoji that the Ants Pack also draws shows its animated golden-glass icon, in every grid and in the preview; the rest stay text)
+            if (plus && typeof plus.appendEmojiText === 'function') plus.appendEmojiText(node, text); else node.textContent = text;
+        }
+        function packFind(query) {                             // the Ants Pack's shortcode-only art (no Unicode of its own) that answers every word of the search, by its name, aliases or search words
+            var t = words(query), out = [];
+            if (react || !plus || !plus.emojiNames || !t.length) return out;
+            plus.emojiNames.forEach(function (name) {
+                var u = plus.emojiUnicode ? plus.emojiUnicode(name) : '';
+                if (u && T.by[u]) return;                      // (the table already draws that one as its golden-glass icon)
+                var terms = plus.emojiKeywords ? plus.emojiKeywords(name) : [name];
+                var ok = t.every(function (w) { return terms.some(function (m) { return m === w || (w.length > 1 && m.indexOf(w) === 0); }); });
+                if (ok) out.push({ ch: ':' + name + ':', name: ':' + name + ':', keys: terms.filter(function (x) { return x !== name; }).slice(0, 4), nw: [name], kw: terms });
+            });
+            return out;
+        }
+        function show(it) { big.textContent = ''; if (it) emojiText(big, it.ch); nm.textContent = it ? it.name : TEXT.pickOne; kw.textContent = it ? it.keys.join(' / ') : ''; }
         function perRow() {                                    // how many emoji make one row of the grid (the page says; COLS where it cannot)
             var s = win.getComputedStyle && win.getComputedStyle(recentGrid), t = s ? String(s.gridTemplateColumns || '') : '';
             return /^[0-9.]+px( [0-9.]+px)*$/.test(t) ? t.split(' ').length : COLS;
@@ -402,7 +420,8 @@
         function fill(grid, list) {
             grid.textContent = '';
             list.forEach(function (it) {
-                var k = cells.length, b = el('button', 'gt-e', it.ch);
+                var k = cells.length, b = el('button', 'gt-e');
+                emojiText(b, it.ch);
                 b.type = 'button'; b.tabIndex = -1; b.setAttribute('aria-label', it.name);
                 b.addEventListener('pointerdown', stay); b.addEventListener('click', function () { at = k; choose(it.ch); });
                 b.addEventListener('mouseover', function () { show(it); }); b.addEventListener('focus', function () { at = k; show(it); });
@@ -416,7 +435,7 @@
             tabBtns.forEach(function (b, k) { b.setAttribute('aria-selected', k === tab ? 'true' : 'false'); b.tabIndex = k === tab ? 0 : -1; b.className = 'gt-tab' + (k === tab && !searching ? ' gt-sel' : ''); });
             clear.hidden = !searching;
             recentBox.hidden = searching || tab === 0 || !mine.length;
-            if (searching) { found = search(T, query); list = found.slice(0, SHOWN); pageCap.textContent = !found.length ? TEXT.none : found.length > SHOWN ? 'Showing ' + SHOWN + ' of ' + found.length + ' results. Type more to narrow them down.' : found.length + (found.length === 1 ? ' result' : ' results'); }
+            if (searching) { found = packFind(query).concat(search(T, query)); list = found.slice(0, SHOWN); pageCap.textContent = !found.length ? TEXT.none : found.length > SHOWN ? 'Showing ' + SHOWN + ' of ' + found.length + ' results. Type more to narrow them down.' : found.length + (found.length === 1 ? ' result' : ' results'); }
             else if (tab === 0) { found = []; list = mine; pageCap.textContent = mine.length ? TEXT.recent : TEXT.noRecent; }
             else { found = []; list = g.items; pageCap.textContent = g.name; }
             if (recentBox.hidden) recentGrid.textContent = ''; else fill(recentGrid, mine.slice(0, perRow()));
@@ -445,13 +464,21 @@
             if (s && s.setProperty) s.setProperty('--gt-sheet', (h + lift) + 'px');
         }
         function unsheet() { var h = doc.documentElement; if (h && h.classList) h.classList.remove('gt-sheet-open'); if (h && h.style && h.style.removeProperty) h.style.removeProperty('--gt-sheet'); }
+        function viewRect() { var iw = win.innerWidth || 1280, ih = win.innerHeight || 800; return { left: 8, top: ih - 6, width: iw - 16 }; }       // (reaction mode: the whole window is the room that a low window or a sheet takes)
+        function reactBox() {                                  // a box of the picker's size over (or, with no room, under) the reaction button that asked for it
+            var iw = win.innerWidth || 1280, ih = win.innerHeight || 800, s = pick.style, a = react.anchor && react.anchor.getBoundingClientRect ? react.anchor.getBoundingClientRect() : { left: 16, right: 320, top: 320, bottom: 340 };
+            var w = Math.min(380, iw - 16), ph = Math.max(120, Math.min(400, ih - 16)), top = a.top - ph - 6;
+            if (top < 8) top = Math.min(ih - ph - 8, a.bottom + 6);
+            s.width = w + 'px'; s.height = ph + 'px'; s.left = Math.round(Math.max(8, Math.min(iw - w - 8, a.right - w))) + 'px'; s.top = Math.round(Math.max(8, top)) + 'px';
+        }
         function place() {                                     // where the picker stands: a box above the field at the right (a wide window), a row of the window's width above it (a low window: a phone held sideways), or the sheet at the bottom
-            var m = mode || modeNow(), s = pick.style, r = form.getBoundingClientRect(), h;
+            var m = mode || modeNow(), s = pick.style, r = react ? viewRect() : form.getBoundingClientRect(), h;
             s.left = ''; s.right = ''; s.top = ''; s.bottom = ''; s.width = ''; s.height = '';
             ['pop', 'low', 'sheet'].forEach(function (k) { pick.classList[k === m ? 'add' : 'remove']('gt-' + k); });
             if (m === 'sheet') { if (doc.documentElement && doc.documentElement.classList) doc.documentElement.classList.add('gt-sheet-open'); sheetFit(); }
             else unsheet();
-            if (m === 'pop') { s.height = Math.max(120, Math.min(400, Math.floor(r.top - 20))) + 'px'; }
+            if (m === 'pop' && react) reactBox();
+            else if (m === 'pop') { s.height = Math.max(120, Math.min(400, Math.floor(r.top - 20))) + 'px'; }
             else if (m === 'low') { h = Math.max(96, Math.floor(r.top - 12)); s.left = Math.round(r.left) + 'px'; s.width = Math.round(r.width) + 'px'; s.top = '6px'; s.height = h + 'px'; pick.classList[h < 220 ? 'add' : 'remove']('gt-tight'); }
             pick.classList[parseFloat(s.height) < 370 || win.innerWidth < 400 ? 'add' : 'remove']('gt-scroll');
             mode = m;
@@ -459,10 +486,33 @@
         function close(back) {
             if (!open) return;
             open = false; pick.hidden = true; emojiBtn.setAttribute('aria-expanded', 'false');
+            if (react) { unreact(); return; }
             if (mode === 'sheet') keepEnd(unsheet);
             mode = ''; held = null;
             if (back && field.focus) field.focus();
         }
+        function packShow() { packBtns.forEach(function (p) { p.b.hidden = !!react && !p.ok; }); }       // (a reaction is a Unicode emoji: the shortcode-only art is not offered there)
+        function unreact() {                                   // the picker goes back to its composer
+            var was = react;
+            react = null; mode = ''; held = null; unsheet();
+            pick.classList.remove('gt-react'); ['pop', 'low', 'sheet'].forEach(function (k) { pick.classList.remove('gt-' + k); });
+            pick.style.left = ''; pick.style.right = ''; pick.style.top = ''; pick.style.bottom = ''; pick.style.width = ''; pick.style.height = '';
+            if (reactCap) reactCap.hidden = true;
+            packShow(); form.insertBefore(pick, say.nextSibling);
+            if (was && typeof was.onClose === 'function') was.onClose();
+        }
+        function openReact(opts) {                             // the same picker, opened for a reaction: opts = { anchor, label, onPick(ch), onClose() }; false where this mount has no emoji
+            if (!withEmoji || !opts || typeof opts.onPick !== 'function') return false;
+            if (open) close(false);
+            react = opts; (doc.body || form).appendChild(pick); pick.classList.add('gt-react');
+            reactCap.textContent = opts.label || TEXT.react; reactCap.hidden = false; packShow();
+            open = true; pick.hidden = false; pick.scrollTop = 0;
+            if (!recent) recent = loadRecent();
+            query = ''; q.value = ''; mode = ''; lastW = win.innerWidth; place(); render();
+            if (q.focus) q.focus();
+            return true;
+        }
+        function closeReact() { if (react) close(false); }
         function toggle() {
             if (open) { close(true); return; }
             open = true; pick.hidden = false; pick.scrollTop = 0; emojiBtn.setAttribute('aria-expanded', 'true'); if (!run) note('');
@@ -472,7 +522,14 @@
             if (byPointer) { if (mode === 'sheet' && doc.activeElement === field && field.blur) field.blur(); }       // (a press: a sheet takes the place of the keyboard; a box leaves the focus, and the keyboard, where they are)
             else if (q.focus) q.focus();                       // (the keyboard: the search field first; Down goes into the emoji)
         }
+        function reactPick(text) {                             // a pick in reaction mode: the Unicode emoji itself (a pack icon gives the one it is drawn over)
+            var m = /^:([a-z0-9+]+):$/.exec(text), ch = m ? (plus && plus.emojiUnicode ? plus.emojiUnicode(m[1]) : '') : text, cb = react.onPick;
+            if (!ch || !T.by[ch]) return;
+            remember(ch); close(false);
+            cb(ch);
+        }
         function choose(text) {
+            if (react) { reactPick(text); return; }
             var r = insert(field.value, held ? held.a : field.selectionStart, held ? held.b : field.selectionEnd, text, max);       // (a field that has no focus has lost its caret to the press on an emoji: the caret it had when it lost the focus is used)
             if (!r) { note(TEXT.full); return; }
             note(''); field.value = r.value; grown(); notifyFieldChanged();
@@ -547,6 +604,7 @@
                 if (e.preventDefault) e.preventDefault();
                 if (to >= 0 && to < cells.length) rove(to);
             });
+            pick.addEventListener('keydown', function (e) { if (react && e && e.key === 'Escape') { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); close(false); } });
             pick.addEventListener('mouseleave', function () { show(doc.activeElement === cells[at] ? shown[at] : null); });
             field.addEventListener('blur', function () { if (open) held = { a: field.selectionStart, b: field.selectionEnd }; });       // (the picker is open and the focus goes to the search field or nowhere: the caret is kept)
             field.addEventListener('focus', function () { held = null; if (open && mode === 'sheet') close(false); });       // (the keyboard comes for the field: the sheet gives its place)
@@ -560,13 +618,19 @@
         form.addEventListener('submit', function () { drop(); close(false); note(''); });
         field.addEventListener('input', function () { if (updatingField) return; if (run) drop(); else note(''); });
         doc.addEventListener('visibilitychange', function () { if (doc.hidden) { drop(); close(false); } });
-        doc.addEventListener('pointerdown', function (e) { if (open && e && e.target && !form.contains(e.target)) close(false); });
+        doc.addEventListener('pointerdown', function (e) { if (open && e && e.target && !form.contains(e.target) && !pick.contains(e.target)) close(false); });
         win.addEventListener('pagehide', function () { drop(); });
         win.addEventListener('resize', function () { if (!open) return; var was = mode; if (win.innerWidth !== lastW) { lastW = win.innerWidth; mode = ''; } keepEnd(place); if (mode !== was) render(); });
         if (dock.tap) dock.tap(function () { sync(); });
         sync();
-        return { root: tools, pick: pick, say: say, emoji: withEmoji ? emojiBtn : null, mic: micBtn, field: field, drop: drop, close: close, sync: sync };
+        var ctrl = { root: tools, pick: pick, say: say, emoji: withEmoji ? emojiBtn : null, mic: micBtn, field: field, drop: drop, close: close, sync: sync, react: openReact, closeReact: closeReact };
+        if (withEmoji) hosts.push(ctrl);
+        return ctrl;
     }
 
-    return { LIMIT: LIMIT, TEXT: TEXT, ERR: ERR, GROUPS: GROUPS, emoji: emoji, table: table, search: search, points: points, head: head, insert: insert, speak: speak, recognition: recognition, policyBlocks: policyBlocks, mount: mount };
+    function canReact() { return hosts.length > 0; }
+    function openReaction(opts) { for (var i = hosts.length - 1; i >= 0; i--) if (hosts[i].react(opts)) return true; return false; }
+    function closeReaction() { hosts.forEach(function (h) { h.closeReact(); }); }
+
+    return { LIMIT: LIMIT, TEXT: TEXT, ERR: ERR, GROUPS: GROUPS, emoji: emoji, table: table, search: search, points: points, head: head, insert: insert, speak: speak, recognition: recognition, policyBlocks: policyBlocks, mount: mount, canReact: canReact, openReaction: openReaction, closeReaction: closeReaction };
 });

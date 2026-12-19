@@ -135,6 +135,32 @@
   align-self: flex-end;
 }
 
+/* Reaction mode: the same picker, lifted out of the composer and placed at the message's reaction button */
+.gt-react {
+  position: fixed;
+  right: auto;
+  bottom: auto;
+  margin: 0;
+  z-index: 270;
+}
+
+.gt-react-cap {
+  flex: none;
+  margin: 0;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--gold);
+  border-bottom: 1px solid var(--border-gold);
+}
+
+.gt-react-cap[hidden],
+.gt-pack-icon[hidden] {
+  display: none;
+}
+
 .gt-low {
   position: fixed;
   right: auto;
@@ -330,6 +356,24 @@
   min-width: 44px;
   min-height: 44px;
   font-size: 26px;
+}
+
+.gt-e .ants-emoji {
+  display: block;
+  width: 28px;
+  height: 28px;
+  margin: auto;
+}
+
+.gt-sheet .gt-e .ants-emoji {
+  width: 32px;
+  height: 32px;
+}
+
+.gt-big .ants-emoji {
+  display: block;
+  width: 28px;
+  height: 28px;
 }
 
 .gt-e:hover {

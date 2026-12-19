@@ -11,7 +11,10 @@
 
   // Only this local table supplies image filenames. Reaction payloads stay Unicode.
   const pack = new Map([
-    ['thumbsup', '👍'], ['fire', '🔥'], ['lol', '😂'], ['ant', '🐜'], ['trophy', '🏆'], ['skull', '💀'],
+    ['thumbsup', '👍'], ['fire', '🔥'], ['lol', '😂'], ['ant', '🐜'],
+    // Ant-class heads: shortcode-only (no Unicode), so reactions never offer them.
+    ['bomberant', ''], ['fireant', ''], ['swimmerant', ''], ['soldierant', ''],
+    ['trophy', '🏆'], ['skull', '💀'],
     ['heart', '❤️'], ['cool', '😎'], ['cry', '😢'], ['angry', '😡'], ['think', '🤔'], ['wow', '🤯'],
     ['clap', '👏'], ['wave', '👋'], ['gg', ''], ['crown', '👑'], ['bomb', '💣'], ['pizza', '🍕'],
     ['fight', '⚔️'], ['shield', '🛡️'], ['star', '⭐'], ['splash', '💧'],
@@ -22,10 +25,29 @@
     [':+1:', 'thumbsup'], [':)', 'lol'], [':-)', 'lol'], [':D', 'lol'], [':-D', 'lol'],
     ['<3', 'heart'], [':(', 'cry'], [':-(', 'cry'], ['B)', 'cool'], ['>:(', 'angry'],
     [':O', 'wow'], [';)', 'cool'],
+    [':bomber:', 'bomberant'], [':soldier:', 'soldierant'], [':combatant:', 'soldierant'],
+    [':swimmer:', 'swimmerant'], [':firefighter:', 'fireant'],
   ]);
   for (const [name, ch] of pack) {
     aliases.set(':' + name + ':', name);
     if (ch) aliases.set(ch.replace('\ufe0f', ''), name);
+  }
+
+  // Extra search words per Ants Pack entry (the unified picker also searches the shortcode names and aliases).
+  const packWords = Object.freeze({
+    thumbsup: ['thumbs', 'like', 'yes'], fire: ['flame', 'hot'], lol: ['laugh', 'funny'], ant: ['ants', 'colony', 'bug'],
+    bomberant: ['ant', 'ants', 'bomber', 'bomb', 'goggles', 'pilot', 'class'], fireant: ['ant', 'ants', 'fire', 'firefighter', 'helmet', 'hat', 'class'],
+    swimmerant: ['ant', 'ants', 'swimmer', 'swim', 'snorkel', 'mask', 'goggles', 'class'], soldierant: ['ant', 'ants', 'soldier', 'combat', 'combatant', 'helmet', 'army', 'class'],
+    gg: ['good', 'game', 'glhf'], fight: ['battle', 'swords'], shield: ['defend', 'guard'], wow: ['shock', 'mindblown'],
+  });
+  function emojiUnicode(name) { return pack.get(name) || ''; }
+  function emojiKeywords(name) {
+    const out = [name];
+    for (const [token, target] of aliases) {
+      if (target === name && /^:[a-z0-9+]+:$/.test(token)) out.push(token.slice(1, -1));
+    }
+    for (const word of packWords[name] || []) out.push(word);
+    return [...new Set(out)];
   }
 
   // Skip URLs and leave compound emoji (skin tones, joined sequences) intact.
@@ -1276,6 +1298,7 @@
     let activeMenuEl = null;
     let activeMenuCleanup = null;
     let activeReactPickerEl = null;
+    let unifiedReactOpen = false; // the one emoji picker (chat_talk.js) is open in reaction mode
     let activeLongPressRow = null;
     let armedDelete = null; // { msgId, btn, row, timer }
     let suppressClickUntil = 0;
@@ -1706,6 +1729,11 @@
         activeReactPickerEl.parentNode.removeChild(activeReactPickerEl);
       }
       activeReactPickerEl = null;
+      if (unifiedReactOpen) {
+        unifiedReactOpen = false;
+        const talk = root.AntsChatTalk;
+        if (talk && typeof talk.closeReaction === 'function') talk.closeReaction();
+      }
     }
 
     function closePlayerMenu() {
@@ -2932,172 +2960,6 @@
     }
 
     // ==================== RICH MESSAGE RENDERING ====================
-    function openFullReactEmojiPicker(msgId, anchorBtn) {
-      closeReactPicker();
-      if (!Number.isInteger(msgId) || msgId <= 0) return;
-      const talkApi = root.AntsChatTalk;
-      if (!talkApi || typeof talkApi.table !== 'function') return;
-      const tabData = talkApi.table();
-      const RECENT_KEY = 'ants.emoji.recent';
-      const loadRecent = () => {
-        const out = [];
-        try {
-          const raw = typeof localStorage !== 'undefined' ? String(localStorage.getItem(RECENT_KEY) || '') : '';
-          for (const h of raw.slice(0, 120).split(' ')) {
-            if (!/^[0-9A-F]{4,5}$/.test(h)) continue;
-            const ch = String.fromCodePoint(parseInt(h, 16));
-            if (tabData.by[ch] && !out.includes(ch) && out.length < 16) out.push(ch);
-          }
-        } catch (_err) {}
-        return out;
-      };
-      const saveRecent = (ch) => {
-        try {
-          const cur = [ch].concat(loadRecent().filter((x) => x !== ch)).slice(0, 16);
-          if (typeof localStorage !== 'undefined') {
-            localStorage.setItem(RECENT_KEY, cur.map((c) => c.codePointAt(0).toString(16).toUpperCase()).join(' '));
-          }
-        } catch (_err) {}
-      };
-
-      const pop = createEl('div', 'chat-react-full-picker');
-      pop.setAttribute('role', 'dialog');
-      pop.setAttribute('aria-label', 'Choose reaction emoji');
-
-      const searchWrap = createEl('div', 'chat-react-full-search');
-      const searchInput = createEl('input', 'chat-react-full-q');
-      searchInput.type = 'text';
-      searchInput.placeholder = 'Search emoji (fire, ant, heart...)';
-      searchInput.setAttribute('aria-label', 'Search reaction emoji');
-      searchInput.maxLength = 40;
-      searchWrap.appendChild(searchInput);
-      pop.appendChild(searchWrap);
-
-      const tabsRow = createEl('div', 'chat-react-full-tabs');
-      tabsRow.setAttribute('role', 'tablist');
-      const tabDefs = [{ id: 'recent', label: 'Recent', icon: '\ud83d\udd52' }].concat(
-        tabData.groups.map((g, idx) => ({
-          id: g.id,
-          label: g.name,
-          icon: (g.list && g.list[0]) || '\u263a',
-          groupIdx: idx,
-        }))
-      );
-      let activeTabIdx = 1;
-      const tabButtons = [];
-
-      const gridWrap = createEl('div', 'chat-react-full-body');
-      const capEl = createEl('div', 'chat-react-full-cap');
-      const gridEl = createEl('div', 'chat-react-full-grid');
-      gridWrap.appendChild(capEl);
-      gridWrap.appendChild(gridEl);
-
-      const pickEmoji = (ch) => {
-        saveRecent(ch);
-        closeReactPicker();
-        if (ctx && typeof ctx.toggleReaction === 'function') {
-          ctx.toggleReaction(msgId, ch);
-        }
-      };
-
-      const renderGrid = () => {
-        clearEl(gridEl);
-        const q = searchInput.value.trim();
-        let items = [];
-        if (q && typeof talkApi.search === 'function') {
-          items = talkApi.search(tabData, q).slice(0, 120);
-          capEl.textContent = items.length ? `${items.length} result${items.length === 1 ? '' : 's'}` : 'No emoji found.';
-        } else if (activeTabIdx === 0) {
-          items = loadRecent().map((ch) => tabData.by[ch]).filter(Boolean);
-          capEl.textContent = items.length ? 'Recently used' : 'Emoji you pick show up here.';
-        } else {
-          const g = tabData.groups[activeTabIdx - 1];
-          items = g ? g.items : [];
-          capEl.textContent = g ? g.name : '';
-        }
-        tabButtons.forEach((b, i) => {
-          b.classList.toggle('is-active', !q && i === activeTabIdx);
-          b.setAttribute('aria-selected', !q && i === activeTabIdx ? 'true' : 'false');
-        });
-        for (const it of items) {
-          const btn = createEl('button', 'chat-react-full-btn');
-          appendEmojiText(btn, it.ch);
-          btn.type = 'button';
-          btn.title = it.name;
-          btn.setAttribute('aria-label', it.name);
-          btn.addEventListener('click', (ev) => {
-            ev.stopPropagation();
-            pickEmoji(it.ch);
-          });
-          gridEl.appendChild(btn);
-        }
-        gridWrap.scrollTop = 0;
-      };
-
-      tabDefs.forEach((td, idx) => {
-        const b = createEl('button', 'chat-react-full-tab', td.icon);
-        b.type = 'button';
-        b.title = td.label;
-        b.setAttribute('aria-label', td.label);
-        b.setAttribute('role', 'tab');
-        b.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          activeTabIdx = idx;
-          searchInput.value = '';
-          renderGrid();
-        });
-        tabButtons.push(b);
-        tabsRow.appendChild(b);
-      });
-
-      pop.appendChild(tabsRow);
-      pop.appendChild(gridWrap);
-      document.body.appendChild(pop);
-      activeReactPickerEl = pop;
-      renderGrid();
-
-      const aRect = anchorBtn && typeof anchorBtn.getBoundingClientRect === 'function'
-        ? anchorBtn.getBoundingClientRect()
-        : { left: 16, right: 320, top: 320, bottom: 340 };
-      const pRect = pop.getBoundingClientRect();
-      const left = Math.max(8, Math.min(window.innerWidth - pRect.width - 8, aRect.right - pRect.width));
-      const top = Math.max(8, Math.min(window.innerHeight - pRect.height - 8, aRect.top - pRect.height - 6));
-      pop.style.left = `${Math.round(left)}px`;
-      pop.style.top = `${Math.round(top)}px`;
-
-      searchInput.addEventListener('input', renderGrid);
-      searchInput.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Escape') {
-          ev.preventDefault();
-          closeReactPicker();
-        } else if (ev.key === 'Enter') {
-          const first = gridEl.querySelector('button');
-          if (first) {
-            ev.preventDefault();
-            first.click();
-          }
-        }
-      });
-      if (typeof searchInput.focus === 'function') searchInput.focus();
-
-      const onDocDown = (ev) => {
-        if (activeReactPickerEl && !activeReactPickerEl.contains(ev.target)) {
-          closeReactPicker();
-          document.removeEventListener('mousedown', onDocDown, true);
-          document.removeEventListener('keydown', onDocKey, true);
-        }
-      };
-      const onDocKey = (ev) => {
-        if (ev.key === 'Escape' && activeReactPickerEl) {
-          closeReactPicker();
-          document.removeEventListener('mousedown', onDocDown, true);
-          document.removeEventListener('keydown', onDocKey, true);
-        }
-      };
-      document.addEventListener('mousedown', onDocDown, true);
-      document.addEventListener('keydown', onDocKey, true);
-    }
-
     function openReactPicker(msgId, anchorBtn) {
       closeReactPicker();
       if (!Number.isInteger(msgId) || msgId <= 0) return;
@@ -3119,14 +2981,25 @@
         });
         picker.appendChild(btn);
       }
-      if (root.AntsChatTalk && typeof root.AntsChatTalk.table === 'function') {
+      const talk = root.AntsChatTalk;
+      if (talk && typeof talk.canReact === 'function' && talk.canReact()) {
         const moreBtn = createEl('button', 'chat-react-opt chat-react-more-btn', '+');
         moreBtn.type = 'button';
         moreBtn.title = 'More emoji';
         moreBtn.setAttribute('aria-label', 'More emoji');
         moreBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          openFullReactEmojiPicker(msgId, anchorBtn);
+          closeReactPicker();
+          // The one unified picker, in reaction mode: Unicode entries only (shortcode-only Ants Pack art is filtered out).
+          unifiedReactOpen = talk.openReaction({
+            anchor: anchorBtn,
+            label: 'Add reaction',
+            onPick: (ch) => {
+              unifiedReactOpen = false;
+              if (ctx && typeof ctx.toggleReaction === 'function') ctx.toggleReaction(msgId, ch);
+            },
+            onClose: () => { unifiedReactOpen = false; },
+          });
         });
         picker.appendChild(moreBtn);
       }
@@ -3744,7 +3617,7 @@
 
   return {
     ALLOWED_REACTIONS,
-    emojiNames, appendEmojiText, bindEmojiMotion,
+    emojiNames, emojiUnicode, emojiKeywords, appendEmojiText, bindEmojiMotion,
     COMMANDS,
     IGNORED_STORAGE_KEY,
     isAdminRole,
