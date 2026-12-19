@@ -274,7 +274,12 @@ void Application::render_frame() {
 void Application::start_intro_music() {
     if (state_ == AppState::Playing) return;
     music_open_ = true;
-    audio_mixer_.play_music(config_.data_root + "assets/audio/music/INTRO.mp3", false);
+    (void)audio_mixer_.set_biome_ambience(AudioBiome::None);
+    audio_mixer_.reset_music_intensity();
+    const std::string menu_track = audio_mixer_.resolve_music_route_track(MusicRoute::Menu);
+    audio_mixer_.play_music(
+        menu_track.empty() ? (config_.data_root + "assets/audio/music/INTRO.mp3") : menu_track,
+        false);
     if (config_.headless) {
         midi_player_.load_file(config_.midi_path);
         midi_player_.play(false);
@@ -297,13 +302,40 @@ void Application::play_next_ingame_music() {
         "ANTSFUN3"
     };
 
+    const AudioBiome biome = (state_ == AppState::Playing)
+                                 ? detect_map_biome(current_level_, sim_.grid().canyon(), config_.default_map_path)
+                                 : AudioBiome::Backyard;
+    const MusicRoute route = music_route_for_biome(biome);
+
+    // Prefer dedicated Steam v1 biome music (`assets/audio_v1/music/{backyard,grand_canyon,volcano}*`)
+    // when present on disk; otherwise preserve classic 3-track non-repeating shuffle (with `audio_v1` per-track overlay).
+    int route_idx = last_music_track_;
+    const std::string routed = audio_mixer_.resolve_music_route_track(route, &route_idx);
+    const bool has_dedicated_biome_track =
+        !routed.empty() &&
+        routed.find("ANTS2A") == std::string::npos &&
+        routed.find("ANTS2B") == std::string::npos &&
+        routed.find("ANTSFUN3") == std::string::npos;
+
+    music_open_ = true;
+    if (has_dedicated_biome_track) {
+        last_music_track_ = route_idx;
+        audio_mixer_.play_music(routed, false);
+        if (config_.headless) {
+            const int fallback_idx = (last_music_track_ >= 0 && last_music_track_ < 3) ? last_music_track_ : 0;
+            midi_player_.load_file(config_.data_root + "assets/audio/midi/" + IN_GAME_TRACKS[fallback_idx] + ".MID");
+            midi_player_.play(false);
+        }
+        if (music_held_) hold_music(true);
+        return;
+    }
+
     int track = std::rand() % 3;
     if (track == last_music_track_) {
         track = (track + 1) % 3;
     }
     last_music_track_ = track;
 
-    music_open_ = true;
     audio_mixer_.play_music(config_.data_root + "assets/audio/music/" + IN_GAME_TRACKS[track] + ".mp3", false);
     if (config_.headless) {
         midi_player_.load_file(config_.data_root + "assets/audio/midi/" + IN_GAME_TRACKS[track] + ".MID");

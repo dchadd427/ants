@@ -139,9 +139,12 @@ void Application::update_simulation(float dt) {
         }
     }
 
-    // Update spatial audio listener position
+    // Update spatial audio listener position & 3D Camera zoom/extent listener (#430)
     audio_mixer_.set_listener_position(renderer_->camera().centre_world_x(),
                                        renderer_->camera().centre_world_y());      // (the middle of the world that the view shows, at any zoom: the exact middle, not the world pixel under a pixel's centre)
+    if (renderer_ != nullptr && renderer_->is_view_3d_active()) {
+        audio_mixer_.update_listener_3d(render3d::Camera3D::from_viewport_camera(renderer_->camera()));
+    }
 
     if (renderer_) {
         renderer_->update_transient_effects(dt);
@@ -174,6 +177,7 @@ void Application::post_tick() {
             sim_.get_world_state(), static_cast<uint32_t>(sim_.current_tick()), alert_now_ms);
         if (play_alert_audio && !background_stepping_) {
             audio_mixer_.play_sfx(kAttackAlertSoundId, 0.55f, 185, false, 0);
+            audio_mixer_.notify_combat_intensity(0.55f);
         }
     }
     std::vector<sim::NewsEvent> tutorial_news;
@@ -225,6 +229,9 @@ void Application::post_tick() {
     if (!background_stepping_) {                             // a background step makes no sound: its events are dropped, not saved up
         audio_mixer_.ingest_simulation_events(predicted_cues, local_player_id_);
         audio_mixer_.ingest_simulation_events(audio_events, local_player_id_);
+        const bool timed_match = (sim_.game_mode() == sim::GameMode::HighestScore);
+        audio_mixer_.update_match_music_state(
+            sim_.get_match_time_remaining_ms(), timed_match, !sim_.is_match_over(), 0.050f);
     }
 
 #if defined(__EMSCRIPTEN__)
@@ -255,8 +262,18 @@ void Application::open_match_scorecard(const sim::MatchResult& result,
     scorecard_.set_room_choice(room_choice);                     // (a lobby room's match, on the page itself: "Back to the room" and "Back to Ants & Uncles" in place of Leave Game)
     scorecard_.show(result, seat, mode);                         // "Waiting for scores..."; the cue plays when the rows appear (update_scorecard)
     update_picture();                                            // the results are the whole canvas (their wide page, or the original's own page)
-    if (background_stepping_) pending_music_ = PendingMusic::Closed;     // (a hidden page changes no sound: the music closes when the page is shown)
-    else close_music();                                          // FUN_010226da closes the music sequencer at once (0x1022714); nothing restarts it
+    (void)audio_mixer_.set_biome_ambience(AudioBiome::None);
+    audio_mixer_.reset_music_intensity();
+    const MusicRoute end_route = result.is_winner(seat) ? MusicRoute::Victory : MusicRoute::Defeat;
+    if (background_stepping_) {
+        pending_music_ = PendingMusic::Closed;                   // (a hidden page changes no sound: the music closes when the page is shown)
+    } else if (audio_mixer_.has_music_route_track(end_route)) {
+        music_open_ = false;
+        midi_player_.stop();
+        (void)audio_mixer_.play_music_route(end_route, 0.35f);
+    } else {
+        close_music();                                           // FUN_010226da closes the music sequencer at once (0x1022714); nothing restarts it
+    }
     music_resume_on_activate_ = false;
 }
 
@@ -296,8 +313,18 @@ void Application::check_match_over() {
     scorecard_.set_room_choice(room_choice);                     // (a lobby room's match, on the page itself: "Back to the room" and "Back to Ants & Uncles" in place of Leave Game; checked while the seat is still known)
     scorecard_.show(world.match_result, local_player_id_, world.game_mode);       // "Waiting for scores..."; the cue plays when the rows appear (update_scorecard)
     update_picture();                                            // the results are the whole canvas (their wide page, or the original's own page)
-    if (background_stepping_) pending_music_ = PendingMusic::Closed;     // (a hidden page changes no sound: the music closes when the page is shown)
-    else close_music();                                          // FUN_010226da closes the music sequencer at once (0x1022714); nothing restarts it
+    (void)audio_mixer_.set_biome_ambience(AudioBiome::None);
+    audio_mixer_.reset_music_intensity();
+    const MusicRoute end_route = world.match_result.is_winner(local_player_id_) ? MusicRoute::Victory : MusicRoute::Defeat;
+    if (background_stepping_) {
+        pending_music_ = PendingMusic::Closed;                   // (a hidden page changes no sound: the music closes when the page is shown)
+    } else if (audio_mixer_.has_music_route_track(end_route)) {
+        music_open_ = false;
+        midi_player_.stop();
+        (void)audio_mixer_.play_music_route(end_route, 0.35f);
+    } else {
+        close_music();                                           // FUN_010226da closes the music sequencer at once (0x1022714); nothing restarts it
+    }
     music_resume_on_activate_ = false;
 }
 

@@ -114,6 +114,45 @@ namespace SoundID {
     constexpr uint32_t BaseScoreDn    = 88; // scoredn.wav
     constexpr uint32_t NavButtonClick = 89; // navbuttonclick.wav (11kHz, 0.13s, UI button click)
     constexpr uint32_t BombPick       = 90; // bombpick.wav
+
+    // Steam v1 elevation, moving platform, volcano hazard, and selected-ant emote cues (#430)
+    constexpr uint32_t CliffFall      = 91; // cliff_fall.wav
+    constexpr uint32_t CliffSplat     = 92; // cliff_splat.wav
+    constexpr uint32_t PlatformGlide  = 93; // platform_glide.wav
+    constexpr uint32_t PlatformDock   = 94; // platform_dock.wav
+    constexpr uint32_t VolcanoWarning = 95; // volcano_warning.wav
+    constexpr uint32_t VolcanoErupt   = 96; // volcano_erupt.wav
+    constexpr uint32_t LavaBurn       = 97; // lava_burn.wav
+    constexpr uint32_t EmoteWave      = 98; // emote_wave.wav
+    constexpr uint32_t EmoteCheer     = 99; // emote_cheer.wav
+    constexpr uint32_t EmoteTaunt     = 100; // emote_taunt.wav
+    constexpr uint32_t EmoteDance     = 101; // emote_dance.wav
+
+    // Optional per-class Steam v1 emote/taunt voice bark slots (`vo_<class>_emote1..4.wav`, #430/#432)
+    constexpr uint32_t VoWorkerEmote1  = 102;
+    constexpr uint32_t VoWorkerEmote2  = 103;
+    constexpr uint32_t VoWorkerEmote3  = 104;
+    constexpr uint32_t VoWorkerEmote4  = 105;
+    constexpr uint32_t VoCombatEmote1  = 106;
+    constexpr uint32_t VoCombatEmote2  = 107;
+    constexpr uint32_t VoCombatEmote3  = 108;
+    constexpr uint32_t VoCombatEmote4  = 109;
+    constexpr uint32_t VoBomberEmote1  = 110;
+    constexpr uint32_t VoBomberEmote2  = 111;
+    constexpr uint32_t VoBomberEmote3  = 112;
+    constexpr uint32_t VoBomberEmote4  = 113;
+    constexpr uint32_t VoFireEmote1    = 114;
+    constexpr uint32_t VoFireEmote2    = 115;
+    constexpr uint32_t VoFireEmote3    = 116;
+    constexpr uint32_t VoFireEmote4    = 117;
+    constexpr uint32_t VoThiefEmote1   = 118;
+    constexpr uint32_t VoThiefEmote2   = 119;
+    constexpr uint32_t VoThiefEmote3   = 120;
+    constexpr uint32_t VoThiefEmote4   = 121;
+    constexpr uint32_t VoSwimmerEmote1 = 122;
+    constexpr uint32_t VoSwimmerEmote2 = 123;
+    constexpr uint32_t VoSwimmerEmote3 = 124;
+    constexpr uint32_t VoSwimmerEmote4 = 125;
 }
 
 // The voices of the ordering commands (Ants.exe FUN_0101b5f9 ready, FUN_0101b67b go, FUN_0101b711 attack, FUN_0101b78a special).

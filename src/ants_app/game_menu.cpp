@@ -524,7 +524,11 @@ const char* MenuSettings::key(int row_id) noexcept {
 
 void MenuSettings::load(const ConfigStore& store) {
     master = store.get_int(key(kMaster), 100, 0, kMasterMax + 1);                         // (0 .. 100: the original's reader takes [min, max), so max is one more)
-    weather_volume = store.get_int(key(kWeatherVolume), 50, 0, 101);                      // (0 .. 100: default 50)
+    if (store.has(key(kWeatherVolume))) {
+        weather_volume = store.get_int(key(kWeatherVolume), 50, 0, 101);                  // (0 .. 100: default 50)
+    } else {
+        weather_volume = store.get_int("ambience_volume", 50, 0, 101);                    // alias for persisted Ambience Volume (#430)
+    }
     cant_go_volume = store.get_int(key(kCantGoVolume), 50, 0, 101);                       // (0 .. 100: default 50)
     mute = store.get_string(key(kMute), "off", 8) == "on";
     display_mode = DisplayMode::Borderless;
@@ -661,7 +665,7 @@ void MenuSettings::reset_all_to_defaults(ConfigStore& store) {
     web_resolution = kDefaultWebResolution;
     static constexpr const char* kResetKeys[] = {
         // Audio
-        "master", "Music Volume", "Sound Volume", "weather_volume", "cant_go_volume", "mute",
+        "master", "Music Volume", "Sound Volume", "weather_volume", "ambience_volume", "cant_go_volume", "mute",
         // Video
         "display_mode", "fullscreen", "monitor", "resolution", "web_resolution", "graphics_quality", "shadows", "dynamic_zoom_tilt", "camera_tilt", "fps_limit", "aspect",
         // Interface
