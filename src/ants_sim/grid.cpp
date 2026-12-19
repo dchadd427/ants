@@ -289,6 +289,20 @@ bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_
     for (const auto& ah : anthills_) {
         clear_anthill_entrance_solid(TileCoord{static_cast<int32_t>(ah.x), static_cast<int32_t>(ah.y)});
     }
+    canyon_ = width_ == 44u && height_ == 36u && level.description == "Grand Canyon";
+    if (canyon_) {
+        update_platforms(0);
+        for (int y = 0; y < 36; ++y) {
+            const int edge = MovingPlatform::bank(y);
+            for (int x = 0; x < edge; ++x) {
+                set_elevation(x, y, MovingPlatform::rim);
+                set_elevation(43 - x, y, MovingPlatform::rim);
+            }
+        }
+        for (const auto& p : platforms_)
+            drop_lunchbox(static_cast<uint32_t>(p.col() + 1), static_cast<uint32_t>(p.row),
+                          p.row == 17 ? 100u : 50u);
+    }
     exact_solid_bits_ = true;
 
     return true;

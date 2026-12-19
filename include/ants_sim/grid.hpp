@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <vector>
+#include <array>
+#include "ants_sim/moving_platform.hpp"
 #include <algorithm>
 
 #include "ants_assets/lvl_parser.hpp"
@@ -255,6 +257,7 @@ public:
             cell.static_solid = false;
         }
         exact_solid_bits_ = false;
+        canyon_ = false;
         has_elevation_ = false;
         graphic_kept_.clear();
         anthills_.clear();
@@ -527,10 +530,28 @@ public:
         get_cell_mut(static_cast<uint32_t>(x), static_cast<uint32_t>(y)).flags = flags;
     }
 
+    bool canyon() const noexcept { return canyon_; }
+    const auto& platforms() const noexcept { return platforms_; }
+    void update_platforms(uint64_t tick) noexcept {
+        for (size_t i = 0; i < platforms_.size(); ++i)
+            platforms_[i] = MovingPlatform::at(i, tick);
+    }
+    const MovingPlatform* deck_at(TileCoord t) const noexcept {
+        if (canyon_) for (const auto& p : platforms_) if (p.contains(t.x, t.y)) return &p;
+        return nullptr;
+    }
+    bool separated(TileCoord a, TileCoord b) const noexcept {
+        if (!canyon_) return false;
+        const auto* p = deck_at(a);
+        const auto* q = deck_at(b);
+        return p != q && ((p && !p->docked()) || (q && !q->docked()));
+    }
+
     bool has_elevation() const noexcept { return has_elevation_; }
 
     int16_t elevation_at(int32_t x, int32_t y) const noexcept {
         if (!in_bounds(x, y)) return 0;
+        if (deck_at({x, y})) return MovingPlatform::rim;
         return get_cell(static_cast<uint32_t>(x), static_cast<uint32_t>(y)).elevation;
     }
 
@@ -556,6 +577,7 @@ public:
 
     void clear_elevation() noexcept {
         for (auto& c : cells_) c.elevation = 0;
+        canyon_ = false;
         has_elevation_ = false;
     }
 
@@ -592,6 +614,8 @@ private:
     std::vector<FoodObject> food_objects_;
     uint16_t default_ant_tile_{TILE_EMPTY};   // level+0x70 (block 3), 0x7FFE = none
     uint16_t rules_{0};                       // LevelData::rules (version 9; 0 for version 8), as played (rules_word_played)
+    bool canyon_{false};
+    std::array<MovingPlatform, 3> platforms_{};
     bool     has_elevation_{false};           // true when any cell carries non-zero elevation (Issue #305)
 
     // The word that is played for a level's rules word: 0, 1 and 2 as they are; every other word (3 and up, which no reader accepts either) as 1, the extended rules that every word above 0 has always played as.

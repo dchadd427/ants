@@ -18,6 +18,8 @@ namespace ants::app::render3d {
 
 namespace {
 
+#include "canyon_3d.inc"
+
 constexpr uint32_t kTeamUboBinding = 1u;
 constexpr uint32_t kMaterialUboBinding = 2u;
 
@@ -400,6 +402,7 @@ bool Renderer3D::init(const std::string& data_root,
         !contact_shadow_prog_.compile("contact_shadow", kContactShadowVs, kContactShadowFs, error_out) ||
         !sky_prog_.compile("atmosphere_sky", kAtmosphereSkyVs, kAtmosphereSkyFs, error_out) ||
         !start_sky_prog_.compile("start_backdrop_sky", kAtmosphereSkyVs, kStartBackdropSkyFs, error_out) ||
+        !canyon_prog_.compile("canyon", kCanyonVs, kCanyonFs, error_out) ||
         !apron_prog_.compile("meadow_apron", kMeadowApronVs, kMeadowApronFs, error_out) ||
         (!use_glsl_es300() && !podium_ground_prog_.compile("podium_ground", kPodiumVs, kPodiumFs, error_out)) ||
         !fxaa_prog_.compile("scene_fxaa", kSceneFxaaVs, kSceneFxaaFs, error_out) ||
@@ -593,6 +596,12 @@ void Renderer3D::shutdown() noexcept {
     start_sky_prog_.destroy();
     apron_prog_.destroy();
     podium_ground_prog_.destroy();
+    canyon_prog_.destroy();
+    if (gl::loaded()) {
+        if (canyon_vao_) gl::delete_vertex_arrays(1, &canyon_vao_);
+        if (canyon_vbo_) gl::delete_buffers(1, &canyon_vbo_);
+    }
+    canyon_vao_ = canyon_vbo_ = 0;
     destroy_hyper_hdr_fbo();
     destroy_hyper_photo_and_debris();
     hyper_bloom_prog_.destroy();
@@ -1841,6 +1850,41 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     stats_.terrain_draw_calls += terrain_.draw_pass(
         1, view_proj, cached_light_vp_, view_dir, preset.terrain, shadow_bind_tex, shadow_texel, use_shadow,
         fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, use_shadow_dyn, hyper, has_photo, has_hdri);
+
+    if (grid.canyon()) {
+        if (!canyon_vao_) {
+            const auto mesh = canyon_mesh();
+            canyon_count_ = static_cast<gl::GLsizei>(mesh.size());
+            gl::gen_vertex_arrays(1, &canyon_vao_);
+            gl::gen_buffers(1, &canyon_vbo_);
+            gl::bind_vertex_array(canyon_vao_);
+            gl::bind_buffer(gl::kArrayBuffer, canyon_vbo_);
+            gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(mesh.size() * sizeof(CanyonVertex)),
+                            mesh.data(), gl::kStaticDraw);
+            for (unsigned a = 0; a < 2; ++a) {
+                gl::enable_vertex_attrib_array(a);
+                gl::vertex_attrib_pointer(a, 3, gl::kFloat, gl::kFalse, sizeof(CanyonVertex),
+                                          reinterpret_cast<const void*>(a * 3u * sizeof(float)));
+            }
+        }
+        gl::disable(gl::kCullFace);
+        gl::disable(gl::kBlend);
+        gl::enable(gl::kDepthTest);
+        gl::depth_mask(gl::kTrue);
+        gl::depth_func(gl::kLess);
+        canyon_prog_.use();
+        canyon_prog_.set_mat4("u_viewProj", view_proj);
+        canyon_prog_.set_int("u_photo", has_photo ? 8 : 6);
+        canyon_prog_.set_int("u_photos", has_photo ? 1 : 0);
+        canyon_prog_.set_int("u_fog", 4);
+        canyon_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
+        const auto& decks = grid.platforms();
+        canyon_prog_.set_vec3("u_decks", static_cast<float>(decks[0].x256)/256.0f,
+                              static_cast<float>(decks[1].x256)/256.0f, static_cast<float>(decks[2].x256)/256.0f);
+        gl::bind_vertex_array(canyon_vao_);
+        gl::draw_arrays(gl::kTriangles, 0, canyon_count_);
+        ++stats_.terrain_draw_calls;
+    }
 
     auto draw_meadow_apron = [&](float span_tiles, bool alpha_feather) {
         if (!apron_prog_ || sky_vao_ == 0u) return;

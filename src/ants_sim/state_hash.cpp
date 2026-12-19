@@ -197,6 +197,12 @@ StateHash SimulationEngine::state_hash() const {
         if (e.hill_closed()) h.u8(1);
         h.u32(e.quitter_);
         h.u64(e.current_tick_);
+        if (e.grid_.canyon()) {
+            for (const auto& p : e.grid_.platforms()) {
+                h.i32(p.phase);
+                h.i32(p.x256);
+            }
+        }
         h.u32(e.match_limit_ms_);
         h.i64(e.match_clock_ms_);
         h.i64(e.checkgo_next_ms_);

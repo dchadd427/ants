@@ -931,6 +931,8 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
     const uint32_t rows = grid.height();
     if (cols == 0u || rows == 0u) return;
 
+    canyon_ = grid.canyon();
+    if (canyon_) decks_ = grid.platforms();
     const uintptr_t grid_data = reinterpret_cast<uintptr_t>(grid.cells().data());
     const uintptr_t tile_anim_data = reinterpret_cast<uintptr_t>(tile_anim_id.data());
     const size_t tile_anim_size = tile_anim_id.size();
@@ -1500,6 +1502,11 @@ void TerrainRenderer3D::sync_sim_elevation(const ants::sim::Grid& grid) {
         }
     }
 
+    if (canyon_) {
+        for (size_t i = 0; i < total; ++i)
+            sim_elev_tiles_[i] = grid.cells()[i].elevation == 0 ? 0.0f : 3.912f;
+    }
+
     // Encode [0..4.5] world tiles as linear 16-bit R+G RGBA8 (GL_LINEAR is algebraically exact on R*65280 + G*255).
     elev_rgba_.resize(total * 4u);
     for (size_t i = 0u; i < total; ++i) {
@@ -1929,7 +1936,7 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     gl::active_texture(gl::kTexture0 + 12u);
     gl::bind_texture(gl::kTexture2D, elev_bind_tex);
 #endif
-    prog.set_int("u_hasSimElev", has_sim_elevation_ ? 1 : 0);
+    prog.set_int("u_hasSimElev", canyon_ ? 2 : (has_sim_elevation_ ? 1 : 0));
     prog.set_vec2("u_mapSizeVs", static_cast<float>(cols_), static_cast<float>(rows_));
 
     prog.set_mat4("u_viewProj", view_proj);
@@ -2062,6 +2069,15 @@ float TerrainRenderer3D::sample_sim_elevation(float wx, float wz) const noexcept
         sim_elev_tiles_.size() != static_cast<size_t>(cols_) * static_cast<size_t>(rows_)) {
         return 0.0f;
     }
+    if (canyon_) {
+        for (const auto& p : decks_) {
+            const float x = wx - static_cast<float>(p.x256) / 256.0f;
+            const float z = wz - static_cast<float>(p.row);
+            if (x >= 0 && x < 3 && z >= 0 && z < 2) return 3.912f;
+        }
+        const int edge = sim::MovingPlatform::bank(static_cast<int>(wz));
+        return wx < static_cast<float>(edge) || wx >= static_cast<float>(44 - edge) ? 3.912f : 0.0f;
+    }
     const float max_x = static_cast<float>(cols_ - 1u);
     const float max_z = static_cast<float>(rows_ - 1u);
     const float fx = std::clamp(wx - 0.5f, 0.0f, max_x);
@@ -2085,6 +2101,7 @@ float TerrainRenderer3D::sample_sim_elevation(float wx, float wz) const noexcept
 float TerrainRenderer3D::sample_hyper_height(float wx, float wz) const noexcept {
     if (cols_ == 0u || rows_ == 0u || map_rgba_.empty()) return 0.0f;
     const float sim_h = sample_sim_elevation(wx, wz);
+    if (canyon_) return sim_h;
 #if !defined(__EMSCRIPTEN__)
     if (!hyperrealism_active_ || heights_.empty()) return sim_h;
     const int cx = std::clamp(static_cast<int>(wx) / kChunkTiles, 0, chunks_x_ - 1);

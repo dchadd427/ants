@@ -154,6 +154,7 @@ struct ViewportCamera {
     /// Optional read-only 3D terrain elevation query (world tiles -> height in tiles) wired when 3D elevation is active.
     /// Null in 2D Classic and flat 3D maps so flat picking stays 100% bit-exact with zero overhead.
     using ElevationSamplerFn = float (*)(const void* ctx, float wx_tiles, float wz_tiles) noexcept;
+    std::array<sim::MovingPlatform, 3> decks{};
     ElevationSamplerFn elevation_sampler{nullptr};
     const void* elevation_ctx{nullptr};
     float elevation_lift{0.7535541f};  // cot(53 deg), matches render3d::kLift

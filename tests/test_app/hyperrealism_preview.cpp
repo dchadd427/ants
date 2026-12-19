@@ -627,19 +627,29 @@ void capture_cliff361(SDL_Window* window, const Options& opt) {
     require(archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"),
             "Missing animation metadata");
     ants::assets::LevelData level;
-    require(level.load_from_file(std::string(ANTS_SOURCE_DIR) + "/assets/maps/RAMPDEMO.LVL"),
-            "Cannot load RAMPDEMO.LVL");
+    const bool canyon = opt.mode == "canyon379";
+    require(level.load_from_file(std::string(ANTS_SOURCE_DIR) +
+            (canyon ? "/assets/maps/GRANDCANYON.LVL" : "/assets/maps/RAMPDEMO.LVL")), "Cannot load cliff level");
     SimulationEngine sim;
     sim.init(level, 361u);
-    sim.generate_ramp_demo_elevation();
+    if (!canyon) sim.generate_ramp_demo_elevation();
     sim.set_fog_of_war_enabled(false);
 
-    // Stage ants on the sheer cliff summit, on the East ramp, in the valley canyon, and beside the flower dropper
-    // so the 3.91-tile vertical scale and 4.0x macro detail read clearly in both proof shots.
-    sim.spawn_unit(0u, AntType::Combat, TileCoord{17, 5});
-    sim.spawn_unit(0u, AntType::Worker, TileCoord{13, 5});
-    sim.spawn_unit(1u, AntType::Worker, TileCoord{17, 8});
-    sim.spawn_unit(0u, AntType::Worker, TileCoord{23, 10});
+    if (canyon) {
+        for (const auto& p : sim.grid().platforms()) {
+            sim.spawn_unit(0u, AntType::Worker, {p.col(), p.row + 1});
+            sim.spawn_unit(1u, AntType::Worker, {p.col() + 2, p.row + 1});
+            sim.spawn_unit(2u, AntType::Combat, {15, p.row});
+            sim.spawn_unit(3u, AntType::Worker, {28, p.row});
+        }
+    } else {
+        // Stage ants on the sheer cliff summit, on the East ramp, in the valley canyon, and beside the flower dropper
+        // so the 3.91-tile vertical scale and 4.0x macro detail read clearly in both proof shots.
+        sim.spawn_unit(0u, AntType::Combat, TileCoord{17, 5});
+        sim.spawn_unit(0u, AntType::Worker, TileCoord{13, 5});
+        sim.spawn_unit(1u, AntType::Worker, TileCoord{17, 8});
+        sim.spawn_unit(0u, AntType::Worker, TileCoord{23, 10});
+    }
     for (int i = 0; i < 4; ++i) sim.tick();
 
     ants::app::Renderer renderer;
@@ -672,6 +682,26 @@ void capture_cliff361(SDL_Window* window, const Options& opt) {
         require(ants::gl::get_error() == ants::gl::kNoError, "OpenGL frame failed");
     };
 
+    if (canyon) {
+        auto shot = [&](float zoom, const char* file) {
+            auto& cam = renderer.camera();
+            cam.zoom = zoom;
+            cam.x = 22.0f * 32.0f - 960.0f / zoom;
+            cam.y = 15.3f * 32.0f - 540.0f / zoom;
+            for (int n = 0; n < 6; ++n) draw_once(1600u);
+            const auto& deck = sim.grid().platforms()[1];
+            const float x = static_cast<float>(deck.x256) / 256.0f;
+            require(cam.sample_elevation_tiles(x + 1.5f, 17.5f) > 3.9f &&
+                    cam.sample_elevation_tiles(x - .1f, 17.5f) == 0.0f &&
+                    cam.sample_elevation_tiles(16.99f, 17.5f) > 3.9f,
+                    "Canyon render/pick surfaces disagree");
+            save(renderer, out / file, width, height);
+        };
+        shot(1.12f, "proof_379_grand_canyon_overview.png");
+        shot(3.65f, "proof_379_grand_canyon_platform_closeup.png");
+        return;
+    }
+
     // Shot 1: Big dramatic sheer cliff overlook + both E/W summit ramps + 2 cliff-edge pretzels +
     // Combat Ant power-up + upright 8-petal flower dropper at (24, 9).
     {
@@ -680,8 +710,8 @@ void capture_cliff361(SDL_Window* window, const Options& opt) {
         const double vis_w = static_cast<double>(width) / static_cast<double>(cam.zoom);
         const double vis_h = static_cast<double>(height) / static_cast<double>(cam.zoom);
         // Aim center slightly north of (17.5, 6.0) so the +3.91-tile lifted cliff summit has crisp headroom.
-        cam.x = 17.5 * 32.0 - vis_w * 0.5;
-        cam.y = 5.4 * 32.0 - vis_h * 0.5;
+        cam.x = static_cast<float>(17.5 * 32.0 - vis_w * 0.5);
+        cam.y = static_cast<float>(5.4 * 32.0 - vis_h * 0.5);
         draw_once(1600u);
         draw_once(1600u);
         save(renderer, out / "proof_361_big_cliff.png", width, height);
@@ -693,8 +723,8 @@ void capture_cliff361(SDL_Window* window, const Options& opt) {
         cam.zoom = ants::app::zoom::kIn3D;  // 4.0x
         const double vis_w = static_cast<double>(width) / static_cast<double>(cam.zoom);
         const double vis_h = static_cast<double>(height) / static_cast<double>(cam.zoom);
-        cam.x = 24.0 * 32.0 - vis_w * 0.5;
-        cam.y = 9.0 * 32.0 - vis_h * 0.5;
+        cam.x = static_cast<float>(24.0 * 32.0 - vis_w * 0.5);
+        cam.y = static_cast<float>(9.0 * 32.0 - vis_h * 0.5);
         draw_once(1800u);
         draw_once(1800u);
         save(renderer, out / "proof_361_flower_upright_4x.png", width, height);
@@ -870,7 +900,7 @@ int main(int argc, char* argv[]) {
             capture_everything(window.get(), opt);
         } else if (opt.mode == "v51_small") {
             capture_v51_small(window.get(), opt);
-        } else if (opt.mode == "cliff361") {
+        } else if (opt.mode == "cliff361" || opt.mode == "canyon379") {
             capture_cliff361(window.get(), opt);
         } else {
             capture(window.get(), opt);
