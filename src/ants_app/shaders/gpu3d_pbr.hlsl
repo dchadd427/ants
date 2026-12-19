@@ -26,7 +26,7 @@ struct ModelIn {
     [[vk::location(4)]] uint4  meta       : TEXCOORD4;  // x = node, y = team slot (0 none, 1 primary, 2 dark), z = material, w = flags (bit0 has uv)
     [[vk::location(5)]] float4 pos_yaw    : TEXCOORD5;  // xyz = world position, w = yaw (radians)
     [[vk::location(6)]] float4 anim_scale : TEXCOORD6;  // x = pose row (fractional), y = last row of the clip, z = scale, w = unused
-    [[vk::location(7)]] float4 team_meta  : TEXCOORD7;  // x = team id (0..3), y = tint strength, z, w = unused
+    [[vk::location(7)]] float4 team_meta  : TEXCOORD7;  // x = team id (0..3), y = tint strength, z = underwater tint allowed (0/1), w = local water surface y
 };
 
 struct ModelOut {
@@ -37,7 +37,7 @@ struct ModelOut {
     [[vk::location(3)]] float2 uv         : TEXCOORD3;
     [[vk::location(4)]] float4 light_clip : TEXCOORD4;
     [[vk::location(5)]] nointerpolation uint4 meta : TEXCOORD5;
-    [[vk::location(6)]] float2 team       : TEXCOORD6;
+    [[vk::location(6)]] float4 team       : TEXCOORD6;
 };
 
 float4 pose_texel(float x, float row) {
@@ -83,7 +83,7 @@ ModelOut vs_model(ModelIn input) {
     o.color = input.color;
     o.uv = input.uv;
     o.meta = input.meta;
-    o.team = input.team_meta.xy;
+    o.team = input.team_meta;
     o.light_clip = mul(u_light_view_proj, float4(wp, 1.0f));
     o.position = mul(u_view_proj, float4(wp, 1.0f));
     return o;
@@ -98,8 +98,13 @@ float4 vs_model_shadow(ModelIn input) : SV_Position {
 float4 ps_model(ModelOut input) : SV_Target0 {
     float4 mat = u_materials[input.meta.z & 7u];
     float3 albedo = input.color.rgb;
-    if ((input.meta.w & 1u) != 0u && mat.w >= 0.0f) {
-        albedo *= u_model_albedo.Sample(u_model_albedo_samp, float3(input.uv, mat.w)).rgb;
+    if ((input.meta.w & 1u) != 0u) {
+        float layer = (input.meta.w >= 2u) ? float((input.meta.w >> 1u) - 1u) : mat.w;
+        if (layer >= 0.0f) {
+            float4 tex = u_model_albedo.Sample(u_model_albedo_samp, float3(input.uv, layer));
+            clip(tex.a - 0.35f);
+            albedo *= tex.rgb;
+        }
     }
     if (input.meta.y != 0u) {
         float3 team = u_team_colors[uint(input.team.x) & 3u].rgb;
@@ -110,5 +115,14 @@ float4 ps_model(ModelOut input) : SV_Target0 {
     float3 v = normalize(u_eye_pos.xyz - input.world_pos);
     float shadow = gpu3d_shadow(input.light_clip, dot(n, normalize(u_key_dir.xyz)));
     float3 color = gpu3d_shade(albedo, n, v, mat.x, mat.y, shadow) + albedo * mat.z;
+    // Submerged swimmers (#406 parity): a light aqua cast and gentle chromatic residual only, so the body, oxygen
+    // tank, snorkel and flippers stay readable through the clear pond.
+    if (input.team.z > 0.5f && input.world_pos.y < input.team.w) {
+        float depth = min(input.team.w - input.world_pos.y, 1.2f);
+        color *= exp(-float3(0.85f, 0.30f, 0.0f) * depth);
+        float k = clamp(0.05f + (1.0f - exp(-depth * 1.6f)) * 0.30f, 0.0f, 0.42f);
+        color = lerp(color * float3(0.72f, 0.93f, 1.10f), float3(0.06f, 0.26f, 0.60f) * (u_sky_color.rgb + 0.35f), k);
+        color *= 0.85f + 0.5f * gpu3d_caustics(input.world_pos.xz, u_scene_fs.y) * exp(-depth * 2.0f);
+    }
     return float4(gpu3d_apply_fog(color, input.world_pos), 1.0f);
 }

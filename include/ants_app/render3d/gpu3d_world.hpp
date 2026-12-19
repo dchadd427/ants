@@ -30,9 +30,11 @@
 #include "ants_app/render3d/gpu3d_scene.hpp"
 #include "ants_app/scene_list.hpp"
 #include "ants_app/team_colors.hpp"
+#include "ants_sim/moving_platform.hpp"
 
 namespace ants::app::render3d {
 struct BakedGltfCpu;
+struct ItemMetric;
 class ModelPackBundle;
 }  // namespace ants::app::render3d
 
@@ -42,8 +44,15 @@ namespace ants::app::render3d::gpu {
 // Pure helpers (no GPU)
 // ------------------------------------------------------------------------------------------------
 inline constexpr uint32_t kGpuWorldAntClasses = 6u;
-inline constexpr float kGpuWorldWaterDepth = 0.20f;   // basin depth under water tiles (tiles)
-inline constexpr float kGpuWorldGlbAntScale = 1.40f;  // UnitsRenderer3D::kAntScale
+inline constexpr uint32_t kGpuWorldTerrainLayers = 8u;
+inline constexpr float kGpuWorldWaterDepth = 0.20f;           // basin depth under water tiles (tiles)
+inline constexpr float kGpuWorldGlbAntScale = 1.40f;          // UnitsRenderer3D::kAntScale
+inline constexpr float kGpuWorldCanyonRim = 3.912f;           // Grand Canyon mesa / moving-platform height (tiles)
+inline constexpr float kGpuWorldSurroundMargin = 12.0f;       // outer backyard / canyon surround extension (tiles)
+inline constexpr float kGpuWorldOverheadMinHeight = 0.60f;    // ItemsRenderer3D::kOverheadMinHeight (#406)
+inline constexpr float kGpuWorldSwimmerSwimDepthFrac = -0.40f;   // #406 visible underwater swim depth
+inline constexpr float kGpuWorldSwimmerHoverDepthFrac = -0.38f;  // #406 visible underwater idle hover depth
+inline constexpr float kGpuWorldSwimmerPeekDepthFrac = -0.16f;   // #406 visible underwater idle peek depth
 
 /// One clip of a baked animation (rows in the pose texture).
 struct Gpu3DClip {
@@ -86,18 +95,45 @@ Gpu3DMeshCpu make_procedural_ant_mesh(uint32_t ant_class);
 /// Procedural map item (footprint about one tile, base at y = 0).
 Gpu3DMeshCpu make_procedural_item_mesh(Gpu3DItemShape shape);
 
-/// Decoded base-color texture lookup (by material index) used when baking GLB textures into vertex colors.
+/// Decoded base-color texture lookup (by material index) used when converting GLB assets.
 struct Gpu3DBakeTexture {
     int32_t width{0};
     int32_t height{0};
     const uint8_t* rgba{nullptr};  // sRGB RGBA8, rows from the top
 };
 
-/// Converts a CPU-baked GLB into the RHI layout: material base color (and, when given, the base texture
-/// sampled at each vertex UV) is baked into the vertex color, team slots keep a neutral base so the
-/// team color reads exactly, materials map onto the 8-entry frame table, opaque batches only.
+/// Per-mesh RGBA8 sRGB 2D-array texture pack built from GLB base-color textures (Stage 2D per-pixel PBR).
+struct Gpu3DTextureArrayCpu {
+    uint32_t width{0};
+    uint32_t height{0};
+    uint32_t layers{0};
+    std::vector<uint8_t> rgba;  // layers * width * height * 4 (sRGB RGBA8)
+
+    bool valid() const noexcept {
+        return width > 0u && height > 0u && layers > 0u &&
+               rgba.size() == static_cast<size_t>(width) * height * layers * 4u;
+    }
+};
+
+/// Converts a CPU-baked GLB into the RHI layout. When `out_textures` is provided and any material carries a
+/// base-color texture, those textures are packed into a per-mesh 2D array for crisp per-pixel sampling in
+/// ps_model (setting vertex meta[3]); otherwise textures are sampled into vertex colors as a lightweight fallback.
 bool convert_baked_glb(const BakedGltfCpu& cpu, const std::vector<Gpu3DBakeTexture>& material_textures,
-                       Gpu3DMeshCpu& out);
+                       Gpu3DMeshCpu& out, Gpu3DTextureArrayCpu* out_textures = nullptr);
+
+/// True for tall foliage/props (grass, flowers, clovers, mushrooms, or >= 0.6 tiles tall) that occlude power-ups
+/// and ants underneath (exact #406 parity with ItemsRenderer3D::is_overhead_prop).
+bool gpu_is_overhead_prop(const ItemMetric& metric) noexcept;
+
+/// Organic outer surround berm height (gameplay tiles) past the playable map bounds (matches vs_terrain).
+float gpu_surround_berm(float x_tiles, float z_tiles, float map_w, float map_h, bool is_canyon,
+                        float base_h_gameplay) noexcept;
+
+/// Procedural PBR Grand Canyon 4x3 moving platform deck (timber planks, black iron rails, brass rivets; #400).
+Gpu3DMeshCpu make_canyon_deck_mesh();
+
+/// Procedural PBR Grand Canyon dock piers for the three crossing lanes (stone bases, iron bollards, brass caps).
+Gpu3DMeshCpu make_canyon_piers_mesh();
 
 /// Quantised material slot (index into Gpu3DFrame::materials) for a glTF metallic / roughness / emissive triple.
 uint16_t material_slot_for(float metallic, float roughness, float emissive_luma) noexcept;
@@ -115,18 +151,20 @@ const char* ant_clip_key(const SceneAnt& ant, bool& loops) noexcept;
 /// Fractional pose row of a clip at `elapsed_sec` (wrapped when looping, clamped otherwise).
 float clip_pose_row(const Gpu3DClip& clip, float elapsed_sec, bool loops) noexcept;
 
-/// Heightfield + water mask of a level in render space (render y = gameplay y + lift).
+/// Heightfield + rounded material/shoreline mask + water rects of a level in render space (y = gameplay y + lift).
 struct Gpu3DHeightfield {
     uint32_t width{0};   // texels = map tiles
     uint32_t height{0};
-    std::vector<uint16_t> texels;  // R16_UNORM, row-major from row 0 (north)
-    float height_scale{1.0f};      // render y = texel / 65535 * height_scale
-    float lift{kGpuWorldWaterDepth};  // render y of gameplay y = 0
-    float water_level{0.0f};       // render y below which the terrain shader blends sand
-    float water_surface{0.0f};     // render y of the water rectangles
-    std::vector<Gpu3DWaterRect> water;  // merged per-row runs of water tiles
+    std::vector<uint16_t> texels;        // R16_UNORM, row-major from row 0 (north)
+    std::vector<uint8_t> material_rgba;  // RGBA8_UNORM rounded per-tile map: R dirt/sand, G mud, B slate, A shore/wet
+    float height_scale{1.0f};            // render y = texel / 65535 * height_scale
+    float lift{kGpuWorldWaterDepth};     // render y of gameplay y = 0
+    float water_level{0.0f};             // render y below which fallback terrain blends sand
+    float water_surface{0.0f};           // render y of the water rectangles
+    std::vector<Gpu3DWaterRect> water;   // merged per-row runs of water tiles
     uint64_t signature{0};
     bool has_elevation{false};
+    bool canyon{false};
 
     /// Bilinear render-space height at (x, z) in tiles, matching the GPU's linear-clamp sample.
     float sample(float x_tiles, float z_tiles) const noexcept;
@@ -136,10 +174,11 @@ struct Gpu3DHeightfield {
 
 /// Hash of every cell's terrain type, surface and elevation (dirty tracking of the static terrain).
 uint64_t terrain_signature(const ants::sim::Grid& grid) noexcept;
-/// Builds the heightfield and the water rectangles of a level.
+/// Builds the heightfield, rounded organic material/shoreline map, and water rectangles of a level.
 void build_heightfield(const ants::sim::Grid& grid, Gpu3DHeightfield& out);
 
-/// Procedural tiling albedo layer (grass 0, dirt 1, rock 2, sand 3), `size` x `size` sRGB RGBA8.
+/// Procedural tiling albedo layer (0 grass, 1 dirt, 2 rock, 3 sand, 4 mud, 5 slate, 6 canyon mesa, 7 moss),
+/// `size` x `size` sRGB RGBA8.
 std::vector<uint8_t> make_terrain_albedo_layer(uint32_t layer, uint32_t size);
 
 /// Where the 3D world lands in the composite target, and the matching overlay projection.
@@ -185,8 +224,12 @@ struct Gpu3DWorldView {
 struct Gpu3DWorldStats {
     uint32_t terrain_uploads{0};   // cumulative heightfield uploads (dirty tracking)
     uint32_t mesh_uploads{0};      // cumulative mesh uploads
+    uint32_t textured_meshes{0};   // cumulative GLB meshes with per-pixel Texture2DArray uploaded
     uint32_t ant_instances{0};
     uint32_t item_instances{0};    // structures + plants + power-ups + food
+    uint32_t overhead_instances{0};  // tall foliage/props in Overhead layer (#406)
+    uint32_t canyon_decks{0};      // Grand Canyon 4x3 moving platforms (#379/#400)
+    uint32_t surround_instances{0};  // backyard / canyon outer surround props
     uint32_t water_rects{0};
     uint32_t billboards{0};
     uint32_t discs{0};
@@ -256,7 +299,9 @@ private:
     MeshGpu* ant_mesh(uint32_t ant_class);
     MeshGpu* item_mesh_by_index(int32_t item_idx);
     MeshGpu* shape_mesh(Gpu3DItemShape shape);
-    bool upload_mesh(const Gpu3DMeshCpu& cpu, MeshGpu& out, const char* name);
+    bool upload_mesh(const Gpu3DMeshCpu& cpu, const Gpu3DTextureArrayCpu* textures, MeshGpu& out, const char* name);
+    const ants::sim::MovingPlatform* on_deck(float wx_tiles, float wz_tiles) const noexcept;
+    float deck_offset(float wx_tiles, float wz_tiles) const noexcept;
 
     Gpu3DDevice device_;
     Gpu3DSceneRenderer scene_;
@@ -265,7 +310,9 @@ private:
     SDL_GPUTextureFormat composite_format_{SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM};
 
     Gpu3DHeightfield heightfield_{};
+    std::array<ants::sim::MovingPlatform, 3> decks_{};
     GpuTexture height_tex_;
+    GpuTexture material_tex_;
     GpuTexture terrain_albedo_;
     bool terrain_dirty_{true};
     uint32_t frames_since_signature_{0};

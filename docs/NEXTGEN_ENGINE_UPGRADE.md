@@ -7,7 +7,7 @@ commercial use. The work is split into stages. Each stage builds, passes every t
 | Stage | What | State |
 |---|---|---|
 | 1 | SDL2 + SDL2_ttf -> SDL3 + SDL3_ttf (same renderers: SDL_Renderer 2D, OpenGL 2D/3D) | done: PR #350 open (149/149 ctest + Emscripten 5.0.7 Clang `-Werror` + Quick tier green) |
-| 2 | SDL_GPU render backend beside the OpenGL one | Milestone A (2D backend + DXIL/SPIR-V/MSL shaders + `--backend gpu` + parity test): PR #351. Milestone B (3D RHI + terrain / PBR / water / VFX / FSR 1 composite passes, [details](engine-nextgen-stage2b-3d-gpu.md)): PR #385. Milestone C (live gameplay, menus and HUD on the 3D RHI with `--gpu-backend sdl-gpu`, [details](engine-nextgen-stage2c-3d-gpu-wiring.md)): done on its branch. Visual parity with the OpenGL world next |
+| 2 | SDL_GPU render backend beside the OpenGL one | Milestone A (2D backend + DXIL/SPIR-V/MSL shaders + `--backend gpu` + parity test): PR #351. Milestone B (3D RHI + terrain / PBR / water / VFX / FSR 1 composite passes, [details](engine-nextgen-stage2b-3d-gpu.md)): PR #385. Milestone C (live gameplay, menus and HUD on the 3D RHI with `--gpu-backend sdl-gpu`, [details](engine-nextgen-stage2c-3d-gpu-wiring.md)): PR #412. Milestone D (Hyperrealism PBR visual parity on SDL_GPU — rounded multi-layer terrain, clear pond water & Swimmer visibility, overhead foliage depth ordering, Grand Canyon cliffs & moving platforms, AgX tone mapping, backyard outer surround, [details](engine-nextgen-stage2d-sdl-gpu-hyperreal.md)): done on branch (#414) |
 | 3 | WebGPU in the browser, WebGL2 kept as the fallback | planned |
 | 4 | KTX2 (BC7 / ASTC) textures, meshoptimizer | planned |
 | 5 | ozz-animation, Jolt, Tracy | planned |
@@ -120,4 +120,12 @@ over the changed translation units. The real check is still the Linux/macOS CI b
   `SdlGpu2dBackend`; `Gpu3DWorldRenderer` turns the `SceneList`, the level `Grid` and `Camera3D` into Stage 2B frames (dirty-tracked heightfield
   and water, GLB or procedural ant / item meshes with team colors, facing, pose rows, VFX) and composites them under the HUD in the shared
   canvas, with FSR 1 render scale and the menu fly-over (`test_gpu3d_gameplay`, suite 3.61, Direct3D 12 and Vulkan).
+
+### Milestone D: Hyperrealism PBR visual parity on SDL_GPU
+
+- See [Stage 2 Milestone D: Hyperrealism PBR visual parity on SDL_GPU](engine-nextgen-stage2d-sdl-gpu-hyperreal.md): upgrades all 18 DXIL /
+  SPIR-V / MSL shaders and `Gpu3DWorldRenderer` with 8-layer procedural terrain, rounded corner-smoothed material and wet-bank shoreline
+  transitions, clear animated backyard pond water with Voronoi caustics and #406 Swimmer underwater visibility, per-pixel GLB `Texture2DArray`
+  sampling, #406 overhead prop/foliage depth ordering, Grand Canyon rounded sandstone cliffs + `4x3` moving platforms + centerpiece pizza,
+  Troy Sobotka AgX filmic tone mapping, and organic outer backyard/canyon surround framing.
 

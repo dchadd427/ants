@@ -682,7 +682,9 @@ int main(int argc, char* argv[]) {
               SDL_GPU_SHADERFORMAT_SPIRV);
         CHECK(!select_gpu3d_shader(Gpu3DShaderId::TerrainPs, 0u).valid());
         CHECK(!select_gpu3d_shader(Gpu3DShaderId::Count, SDL_GPU_SHADERFORMAT_DXIL).valid());
-        CHECK(select_gpu3d_shader(Gpu3DShaderId::TerrainPs, SDL_GPU_SHADERFORMAT_DXIL).num_samplers == 2u);
+        CHECK(select_gpu3d_shader(Gpu3DShaderId::TerrainVs, SDL_GPU_SHADERFORMAT_DXIL).num_samplers == 2u);
+        CHECK(select_gpu3d_shader(Gpu3DShaderId::TerrainPs, SDL_GPU_SHADERFORMAT_DXIL).num_samplers == 3u);
+        CHECK(select_gpu3d_shader(Gpu3DShaderId::WaterPs, SDL_GPU_SHADERFORMAT_DXIL).num_samplers == 3u);
         CHECK(select_gpu3d_shader(Gpu3DShaderId::ModelVs, SDL_GPU_SHADERFORMAT_DXIL).num_samplers == 1u);
         CHECK(select_gpu3d_shader(Gpu3DShaderId::DepthOnlyPs, SDL_GPU_SHADERFORMAT_DXIL).num_uniform_buffers == 0u);
     }

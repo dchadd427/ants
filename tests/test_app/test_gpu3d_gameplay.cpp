@@ -107,10 +107,13 @@ struct Options {
     std::string dump_dir;
     std::string models_dir;
     std::string proof_path;
+    std::string proof_islands;
+    std::string proof_canyon;
 };
 
 bool load_level(const char* name, ants::assets::LevelData& out) {
-    return out.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/" + name);
+    if (out.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/" + name)) return true;
+    return out.load_from_file(std::string(ANTS_SOURCE_DIR) + "/assets/maps/" + name);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -239,13 +242,82 @@ void test_pure(const Options& opt) {
     const Vec4f e = mat4_transform(pc.crop, 0.0f, 0.0f, 0.0f);
     CHECK(near_f(e.x, 1.0f, 1e-3f));
 
-    // Terrain albedo layers.
+    // Terrain albedo layers (8 Hyperrealism layers) and Stage 2D pure helpers.
     const auto g = make_terrain_albedo_layer(0u, 32u);
     const auto r = make_terrain_albedo_layer(2u, 32u);
-    CHECK(g.size() == 32u * 32u * 4u && g != r);
+    const auto mud = make_terrain_albedo_layer(4u, 32u);
+    const auto mesa = make_terrain_albedo_layer(6u, 32u);
+    CHECK(g.size() == 32u * 32u * 4u && g != r && mud != mesa);
     CHECK(g[1] > g[0] && g[1] > g[2]);  // grass is green
+    CHECK(mesa[0] > mesa[2]);           // sandstone mesa is warm ochre
 
-    // Real GLB conversion when a models_3d pack is installed.
+    // Rounded organic material & shoreline map on ISLANDS.LVL.
+    CHECK(hf.material_rgba.size() == static_cast<size_t>(hf.width) * hf.height * 4u);
+    bool has_water_alpha = false;
+    bool has_shore_grad = false;
+    bool has_dry_inland = false;
+    for (size_t i = 0u; i < static_cast<size_t>(hf.width) * hf.height; ++i) {
+        const uint8_t alpha = hf.material_rgba[i * 4u + 3u];
+        if (alpha >= 230u) has_water_alpha = true;
+        else if (alpha > 15u && alpha < 230u) has_shore_grad = true;
+        else if (alpha == 0u) has_dry_inland = true;
+    }
+    CHECK(has_water_alpha && has_shore_grad && has_dry_inland);
+
+    // #406 overhead prop/foliage classification parity.
+    {
+        ItemMetric m{};
+        m.scale = 1.0f;
+        m.size[1] = 0.2f;
+        m.key_lower = "flower01";
+        CHECK(gpu_is_overhead_prop(m));
+        m.key_lower = "grassmed1";
+        CHECK(gpu_is_overhead_prop(m));
+        m.key_lower = "clover02";
+        CHECK(gpu_is_overhead_prop(m));
+        m.key_lower = "mush01";
+        CHECK(gpu_is_overhead_prop(m));
+        m.key_lower = "bolt01";
+        m.size[1] = 0.9f;
+        CHECK(!gpu_is_overhead_prop(m));
+        m.key_lower = "screw02";
+        CHECK(!gpu_is_overhead_prop(m));
+        m.key_lower = "bridge_h";
+        m.is_bridge = true;
+        CHECK(!gpu_is_overhead_prop(m));
+        m.is_bridge = false;
+        m.key_lower = "rockbig";
+        m.size[1] = 0.75f;
+        CHECK(gpu_is_overhead_prop(m));
+        m.size[1] = 0.30f;
+        CHECK(!gpu_is_overhead_prop(m));
+    }
+
+    // Outer surround berm (0 inside map, rises outside, keeps Grand Canyon gorge open).
+    CHECK(near_f(gpu_surround_berm(10.0f, 10.0f, 44.0f, 36.0f, false, 0.0f), 0.0f, 1e-5f));
+    CHECK(gpu_surround_berm(-4.0f, 10.0f, 44.0f, 36.0f, false, 0.0f) > 0.15f);
+    CHECK(near_f(gpu_surround_berm(22.0f, -4.0f, 44.0f, 36.0f, true, 0.0f), 0.0f, 1e-5f));
+    CHECK(gpu_surround_berm(-4.0f, 10.0f, 44.0f, 36.0f, true, kGpuWorldCanyonRim) > 0.05f);
+
+    // Grand Canyon 4x3 moving platform deck, piers, and heightfield (#379/#400/#417).
+    {
+        const Gpu3DMeshCpu deck = make_canyon_deck_mesh();
+        const Gpu3DMeshCpu piers = make_canyon_piers_mesh();
+        CHECK(deck.valid() && piers.valid());
+        CHECK(deck.bbox_max[0] - deck.bbox_min[0] > 3.9f && deck.bbox_max[2] - deck.bbox_min[2] > 2.9f);
+        ants::assets::LevelData canyon_lvl;
+        CHECK(load_level("GRANDCANYON.LVL", canyon_lvl));
+        ants::sim::SimulationEngine sim_c;
+        sim_c.init(canyon_lvl, 7u);
+        Gpu3DHeightfield chf;
+        build_heightfield(sim_c.grid(), chf);
+        CHECK(chf.canyon && chf.has_elevation && chf.water.empty());
+        CHECK(near_f(chf.sample_gameplay(4.5f, 10.5f), kGpuWorldCanyonRim, 0.05f));
+        CHECK(near_f(chf.sample_gameplay(22.5f, 18.5f), 0.0f, 0.05f));
+        CHECK(near_f(chf.sample_gameplay(16.5f, 8.5f), kGpuWorldCanyonRim, 0.05f));  // flush dock berth
+    }
+
+    // Real GLB conversion + Stage 2D per-pixel Texture2DArray packing when a models_3d pack is installed.
     const std::string dir = discover_models_3d_dir(ANTS_SOURCE_DIR, opt.models_dir);
     ModelPackBundle bundle;
     if (!dir.empty() && bundle.load_from_dir(dir, false, nullptr)) {
@@ -261,6 +333,13 @@ void test_pure(const Options& opt) {
         bool team = false;
         for (const Gpu3DModelVertex& v : mesh.vertices) team = team || v.meta[1] != 0u;
         CHECK(team);
+        // Synthetic texture pack check on a real GLB item.
+        const std::vector<uint8_t> synth(16u * 16u * 4u, 200u);
+        std::vector<Gpu3DBakeTexture> btex(cpu.material_count, Gpu3DBakeTexture{16, 16, synth.data()});
+        Gpu3DMeshCpu tmesh;
+        Gpu3DTextureArrayCpu tarr;
+        CHECK(convert_baked_glb(cpu, btex, tmesh, &tarr));
+        CHECK(tarr.valid() && tarr.layers >= 1u);
         std::cout << "[test_gpu3d_gameplay] GLB worker: " << mesh.vertices.size() << " vertices, " << mesh.pose_rows
                   << " pose rows, " << mesh.clips.size() << " clips\n";
     } else {
@@ -348,6 +427,7 @@ HeadlessResult run_headless(const char* driver, const Options& opt, const ants::
     CHECK(st.terrain_uploads == 1u);  // static terrain uploaded once across 12 frames
     CHECK(st.ant_instances > 0u);
     CHECK(st.item_instances > 0u);
+    CHECK(st.surround_instances > 0u);
     CHECK(st.water_rects > 0u);
     CHECK(st.passes == 3u && st.draws >= 4u);  // shadow, scene, composite
     world.device().wait_idle();
@@ -393,9 +473,41 @@ HeadlessResult run_headless(const char* driver, const Options& opt, const ants::
     for (int i = 0; i < 61; ++i) CHECK(world.build_frame(sim.get_world_state(), edited, scene, &archive, view, kW, kH));
     CHECK(world.stats().terrain_uploads == 2u);
 
+    // Grand Canyon headless rendering (#379/#400): sandstone cliffs + 3 moving 4x3 decks + centerpiece pizza.
+    {
+        ants::assets::LevelData canyon_lvl;
+        CHECK(load_level("GRANDCANYON.LVL", canyon_lvl));
+        ants::sim::SimulationEngine sim_c;
+        sim_c.init(canyon_lvl, 42u);
+        for (int t = 0; t < 110; ++t) sim_c.tick();  // move platforms mid-gorge
+        const SceneLevelCache ccache = SceneLevelCache::build(canyon_lvl, &archive);
+        SceneList cscene;
+        const int32_t ccx = 22 * 32 - 480;
+        const int32_t ccy = 18 * 32 - 270;
+        build_scene(sim_c, ccache, archive, ccx, ccy, cscene);
+        Gpu3DWorldView cview = view;
+        cview.cam_x_px = static_cast<float>(ccx);
+        cview.cam_y_px = static_cast<float>(ccy);
+        cview.render_scale = 1.0f;
+        world.on_level_changed();
+        CHECK(world.render_world(sim_c.get_world_state(), sim_c.grid(), cscene, &archive, cview, tgt));
+        world.device().wait_idle();
+        const Gpu3DWorldStats cst = world.stats();
+        CHECK(cst.canyon_decks == 3u);
+        CHECK(cst.item_instances > 0u);
+        const auto& decks = sim_c.grid().platforms();
+        const float deck_cx = static_cast<float>(decks[1].x256) / 256.0f + 2.0f;
+        const float deck_cz = static_cast<float>(decks[1].row) + 1.5f;
+        CHECK(near_f(world.sample_sim_elevation(deck_cx, deck_cz), kGpuWorldCanyonRim, 0.05f));
+        std::vector<uint8_t> cpx(static_cast<size_t>(kW) * kH * 4u, 0u);
+        CHECK(world.device().read_texture(target, 0u, cpx.data(), cpx.size()));
+        CHECK(distinct_colors(cpx, kW, SDL_Rect{0, 0, kW, kH}) > 2000u);
+    }
+
     if (!opt.dump_dir.empty()) write_png(opt.dump_dir + "/gpu3d_gameplay_headless_" + driver + ".png", res.pixels, kW, kH);
     std::cout << "[test_gpu3d_gameplay] headless " << world.device().driver_name() << ": " << st.ant_instances << " ants, "
-              << st.item_instances << " items, " << st.water_rects << " water rects, " << st.billboards << " billboards, "
+              << st.item_instances << " items (" << st.overhead_instances << " overhead), " << st.surround_instances
+              << " surround, " << st.water_rects << " water rects, " << st.billboards << " billboards, "
               << st.model_batches << " batches, " << st.draws << " draws, " << colors << " colors, FSR diff " << diff
               << (st.glb_models ? ", GLB packs" : ", procedural meshes") << "\n";
     world.shutdown();
@@ -406,7 +518,8 @@ HeadlessResult run_headless(const char* driver, const Options& opt, const ants::
 // 3. Live hidden window: Renderer + SdlGpu2dBackend + HUD
 // ------------------------------------------------------------------------------------------------
 void run_live(const char* driver, const Options& opt, const ants::assets::AssetArchive& archive, int32_t win_w,
-              int32_t win_h, const std::string& proof_path) {
+              int32_t win_h, const std::string& proof_path, const char* level_name = "TREASURE.LVL",
+              bool showcase_swimmer = false) {
     SDL_SetHint(SDL_HINT_GPU_DRIVER, driver);
     SDL_Window* win = SDL_CreateWindow("ants_gpu3d_gameplay", win_w, win_h, SDL_WINDOW_HIDDEN);
     if (win == nullptr) {
@@ -427,13 +540,27 @@ void run_live(const char* driver, const Options& opt, const ants::assets::AssetA
         const ScreenLayout layout = ScreenLayout::with_size(960, 540);
         renderer.set_layout(layout);
         ants::assets::LevelData level;
-        CHECK(load_level("TREASURE.LVL", level));
+        CHECK(load_level(level_name, level));
         ants::sim::SimulationEngine sim;
         sim.init(level, 42u);
-        for (int t = 0; t < 20; ++t) sim.tick();
+        const int warmup_ticks = sim.grid().canyon() ? 115 : 20;
+        for (int t = 0; t < warmup_ticks; ++t) sim.tick();
         renderer.set_level(level);
-        const auto& snap0 = sim.get_world_state();
-        if (!snap0.ants.empty()) renderer.camera().center_on(snap0.ants[0].px, snap0.ants[0].py, level.width, level.height);
+        if (sim.grid().canyon()) {
+            // Frame Grand Canyon gorge, sandstone cliffs, and mid-crossing 4x3 moving platform + centerpiece pizza.
+            renderer.camera().zoom = 0.95f;
+            renderer.camera().center_on(22 * 32, 18 * 32, level.width, level.height);
+        } else if (showcase_swimmer) {
+            // ISLANDS.LVL: frame outer backyard surround + lush island + smooth rounded shoreline + clear pond + Swimmer + flowers + foods.
+            renderer.camera().zoom = 0.86f;
+            const auto& snap0 = sim.get_world_state();
+            if (!snap0.ants.empty()) {
+                renderer.camera().center_on(snap0.ants[0].px + 72, snap0.ants[0].py + 48, level.width, level.height);
+            }
+        } else {
+            const auto& snap0 = sim.get_world_state();
+            if (!snap0.ants.empty()) renderer.camera().center_on(snap0.ants[0].px, snap0.ants[0].py, level.width, level.height);
+        }
         std::string err;
         const bool ok3d = renderer.enable_view_3d(opt.models_dir, &err);
         if (!ok3d) std::cerr << "enable_view_3d: " << err << "\n";
@@ -452,11 +579,66 @@ void run_live(const char* driver, const Options& opt, const ants::assets::AssetA
         hud.set_layout(layout);
         hud.init(0);
 
+        // Locate a clear pond water tile near the camera centre for the ISLANDS.LVL Swimmer visibility proof.
+        int32_t swim_px = 0;
+        int32_t swim_py = 0;
+        bool has_swim_spot = false;
+        if (showcase_swimmer) {
+            const int32_t cx_t = static_cast<int32_t>((renderer.camera().x + static_cast<float>(renderer.camera().viewport_w) * 0.5f) / 32.0f);
+            const int32_t cy_t = static_cast<int32_t>((renderer.camera().y + static_cast<float>(renderer.camera().viewport_h) * 0.5f) / 32.0f);
+            int32_t best_d2 = 999999;
+            for (uint32_t r = 1u; r + 1u < sim.grid().height(); ++r) {
+                for (uint32_t c = 1u; c + 1u < sim.grid().width(); ++c) {
+                    const auto& cell = sim.grid().get_cell(c, r);
+                    if (cell.terrain_type != ants::sim::TERRAIN_WATER) continue;
+                    // Prefer an interior pond cell next to a shoreline so water clarity + shore bank read together.
+                    bool adj_land = false;
+                    for (int dr = -2; dr <= 2; ++dr) {
+                        for (int dc = -2; dc <= 2; ++dc) {
+                            const int32_t nc = static_cast<int32_t>(c) + dc;
+                            const int32_t nr = static_cast<int32_t>(r) + dr;
+                            if (sim.grid().in_bounds(nc, nr) &&
+                                sim.grid().get_cell(static_cast<uint32_t>(nc), static_cast<uint32_t>(nr)).terrain_type != ants::sim::TERRAIN_WATER) {
+                                adj_land = true;
+                            }
+                        }
+                    }
+                    if (!adj_land) continue;
+                    const int32_t dx = static_cast<int32_t>(c) - cx_t;
+                    const int32_t dy = static_cast<int32_t>(r) - cy_t;
+                    const int32_t d2 = dx * dx + dy * dy;
+                    if (d2 < best_d2) {
+                        best_d2 = d2;
+                        swim_px = static_cast<int32_t>(c) * 32 + 16;
+                        swim_py = static_cast<int32_t>(r) * 32 + 16;
+                        has_swim_spot = true;
+                    }
+                }
+            }
+        }
+
         constexpr int kFrames = 30;
         std::vector<double> frame_ms;
         for (int f = 0; f < kFrames; ++f) {
             sim.tick();
-            const auto& snap = sim.get_world_state();
+            ants::sim::WorldState snap = sim.get_world_state();
+            if (showcase_swimmer && has_swim_spot) {
+                ants::sim::AntSnapshot swimmer{};
+                swimmer.id = 99001u;
+                swimmer.player_id = 0u;
+                swimmer.type = ants::sim::AntType::Swimmer;
+                swimmer.raw_type = ants::sim::AntType::Swimmer;
+                swimmer.state = ants::sim::UnitState::Swimming;
+                swimmer.is_swimming = true;
+                swimmer.facing = 3u;  // SE facing shows snorkel, goggles, oxygen tank & flippers clearly
+                swimmer.px = swim_px;
+                swimmer.py = swim_py;
+                swimmer.tile_x = swim_px / 32;
+                swimmer.tile_y = swim_py / 32;
+                swimmer.hp = 10u;
+                swimmer.max_hp = 10u;
+                snap.ants.push_back(swimmer);
+            }
             const auto t0 = std::chrono::steady_clock::now();
             renderer.pin_animation_clock(static_cast<uint32_t>(1000 + f * 33));
             renderer.begin_frame();
@@ -468,7 +650,11 @@ void run_live(const char* driver, const Options& opt, const ants::assets::AssetA
             frame_ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
         }
         const Gpu3DWorldStats& st = renderer.gpu_world_3d()->stats();
-        CHECK(st.ant_instances > 0u);
+        if (sim.grid().canyon()) {
+            CHECK(st.canyon_decks == 3u);
+        } else {
+            CHECK(st.ant_instances > 0u);
+        }
         CHECK(st.item_instances > 0u);
         CHECK(st.passes == 3u);
         CHECK(st.terrain_uploads == 1u);
@@ -488,9 +674,9 @@ void run_live(const char* driver, const Options& opt, const ants::assets::AssetA
         const SDL_Rect hud_rect{0, hud_y, ow, std::max(1, oh - hud_y)};
         const size_t hud_colors = hud_rect.h > 4 ? distinct_colors(px, ow, hud_rect) : 0u;
         CHECK(hud_colors > 16u);
-        // Overlay projection: the selected ant projects inside the 3D view (canvas units).
+        // Overlay projection: when centred on ants[0], the selected ant projects inside the 3D view (canvas units).
         const auto& snap = sim.get_world_state();
-        if (!snap.ants.empty()) {
+        if (!sim.grid().canyon() && !showcase_swimmer && !snap.ants.empty()) {
             const auto pt = renderer.gpu_world_3d()->ant_point(snap.ants[0].id, snap.ants[0].px, snap.ants[0].py);
             CHECK(pt.x > 0.0f && pt.x < 960.0f && pt.y > 0.0f && pt.y < 540.0f);
         }
@@ -517,6 +703,8 @@ int main(int argc, char** argv) {
         if (std::strcmp(argv[i], "--dump") == 0 && i + 1 < argc) opt.dump_dir = argv[++i];
         else if (std::strcmp(argv[i], "--models") == 0 && i + 1 < argc) opt.models_dir = argv[++i];
         else if (std::strcmp(argv[i], "--proof") == 0 && i + 1 < argc) opt.proof_path = argv[++i];
+        else if (std::strcmp(argv[i], "--proof-islands") == 0 && i + 1 < argc) opt.proof_islands = argv[++i];
+        else if (std::strcmp(argv[i], "--proof-canyon") == 0 && i + 1 < argc) opt.proof_canyon = argv[++i];
     }
     std::cout << "=== test_gpu3d_gameplay (suite 3.61) ===\n";
     test_pure(opt);
@@ -544,6 +732,12 @@ int main(int argc, char** argv) {
             run_live("direct3d12", opt, archive, 960, 540, {});
             run_live("vulkan", opt, archive, 960, 540, {});
             if (!opt.proof_path.empty()) run_live("direct3d12", opt, archive, 1920, 1080, opt.proof_path);
+            if (!opt.proof_islands.empty()) {
+                run_live("direct3d12", opt, archive, 1920, 1080, opt.proof_islands, "ISLANDS.LVL", true);
+            }
+            if (!opt.proof_canyon.empty()) {
+                run_live("direct3d12", opt, archive, 1920, 1080, opt.proof_canyon, "GRANDCANYON.LVL", false);
+            }
         } else {
             std::cout << "[test_gpu3d_gameplay] dummy video driver: live window checks skipped\n";
         }

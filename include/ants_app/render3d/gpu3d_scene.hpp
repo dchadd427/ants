@@ -28,21 +28,23 @@ struct Gpu3DFrameVS {
     float cam_up[4];     // w = map height (tiles)
     float terrain[4];    // height scale, grid cells, 1/height_w, 1/height_h
     float pose[4];       // width, rows, 1/width, 1/rows
+    float world[4];      // surround margin, is_canyon (0/1), water surface y, lift
 };
-static_assert(sizeof(Gpu3DFrameVS) == 208u, "Gpu3DFrameVS must match HLSL cbuffer Gpu3dFrameVS");
+static_assert(sizeof(Gpu3DFrameVS) == 224u, "Gpu3DFrameVS must match HLSL cbuffer Gpu3dFrameVS");
 
 struct Gpu3DFrameFS {
     float key_dir[4];
     float key_color[4];
     float sky_color[4];
-    float ground_color[4];
+    float ground_color[4];  // w = lift
     float fog_color[4];
     float eye_pos[4];
-    float scene[4];
+    float scene[4];         // height scale, time, map_w, map_h
     float team_colors[4][4];
     float materials[8][4];
+    float world_fs[4];      // surround margin, is_canyon (0/1), water surface y, hyper_fx (0..1)
 };
-static_assert(sizeof(Gpu3DFrameFS) == 304u, "Gpu3DFrameFS must match HLSL cbuffer Gpu3dFrameFS");
+static_assert(sizeof(Gpu3DFrameFS) == 320u, "Gpu3DFrameFS must match HLSL cbuffer Gpu3dFrameFS");
 
 struct Gpu3DCompositeFS {
     float src_size[4];
@@ -91,6 +93,15 @@ struct Gpu3DBeam {
     float color[4];
 };
 
+/// Scene draw order matching OpenGL #406 (Ground -> PowerUp -> Unit -> Overhead foliage/props).
+enum class Gpu3DModelLayer : uint8_t {
+    Ground = 0u,
+    PowerUp = 1u,
+    Unit = 2u,
+    Overhead = 3u,
+    Count = 4u
+};
+
 /// One instanced mesh draw (ants, items, props). Buffers / textures are owned by the caller.
 struct Gpu3DModelBatch {
     const GpuBuffer* vertices{nullptr};   // Gpu3DModelVertex
@@ -101,8 +112,9 @@ struct Gpu3DModelBatch {
     uint32_t instance_count{0};
     const GpuTexture* pose_tex{nullptr};  // RGBA32F, 3 texels per node, one row per frame (nullptr = rest pose)
     uint32_t pose_rows{0};
-    const GpuTexture* albedo_array{nullptr};  // optional R8G8B8A8_UNORM_SRGB 2D array (layer = material .w)
+    const GpuTexture* albedo_array{nullptr};  // optional R8G8B8A8_UNORM_SRGB 2D array (layer = meta.w or material .w)
     bool casts_shadow{true};
+    Gpu3DModelLayer layer{Gpu3DModelLayer::Ground};
 };
 
 struct Gpu3DLighting {
@@ -119,12 +131,18 @@ struct Gpu3DLighting {
 
 struct Gpu3DTerrain {
     const GpuTexture* height_tex{nullptr};    // R16_UNORM, covers the whole map
-    const GpuTexture* albedo_array{nullptr};  // R8G8B8A8_UNORM_SRGB 2D array, 4 layers: grass, dirt, rock, sand
+    const GpuTexture* albedo_array{nullptr};  // R8G8B8A8_UNORM_SRGB 2D array, 8 layers (grass/dirt/rock/sand/mud/slate/mesa/moss)
+    const GpuTexture* material_tex{nullptr};  // optional R8G8B8A8_UNORM rounded per-tile map (R sand/dirt, G mud, B slate, A shore/wet)
     float height_scale{1.0f};
     uint32_t grid_cells{128};                 // cells per side of the displaced grid
     float map_w_tiles{64.0f};
     float map_h_tiles{64.0f};
     float water_level{-1.0f};
+    float water_surface{0.0f};                // render y of water surface (for underwater bed caustics)
+    float lift{0.0f};                         // render y of gameplay y = 0
+    float surround_margin{0.0f};              // outer backyard/canyon surround extension (tiles past map edge)
+    bool is_canyon{false};                    // Grand Canyon sandstone strata + meandering gorge river
+    float hyper_fx{0.0f};                     // wet-bank darkening + sunlit caustics + shoreline foam (0..1)
 };
 
 struct Gpu3DFrame {
@@ -239,7 +257,8 @@ private:
     int32_t target_h_{0};
 
     GpuTexture flat_height_;      // 1x1 R16_UNORM zero
-    GpuTexture white_array_;      // 1x1x4 RGBA8 white
+    GpuTexture default_mat_;      // 1x1 RGBA8 zero (no material mask / no wet bank)
+    GpuTexture white_array_;      // 1x1x8 RGBA8 white
     GpuTexture identity_pose_;    // 3x1 RGBA32F identity rows
 
     GpuBuffer quad01_vb_;         // 6 corners in [0, 1]^2 (water)

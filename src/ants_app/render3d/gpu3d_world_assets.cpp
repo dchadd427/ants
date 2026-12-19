@@ -7,9 +7,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string_view>
 
 #include "ants_app/canvas_layout.hpp"
 #include "ants_app/render3d/gltf_asset.hpp"
+#include "ants_app/render3d/model_pack.hpp"
 
 namespace ants::app::render3d::gpu {
 namespace {
@@ -218,6 +220,69 @@ float value_noise(float x, float y, uint32_t period, uint32_t seed) noexcept {
     return a + (b - a) * sy;
 }
 
+float smoothstep_f(float e0, float e1, float x) noexcept {
+    const float t = std::clamp((x - e0) / std::max(e1 - e0, 1e-6f), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+bool starts_with_sv(std::string_view s, std::string_view prefix) noexcept {
+    return s.size() >= prefix.size() && s.substr(0u, prefix.size()) == prefix;
+}
+
+void resample_rgba_bilinear(const uint8_t* src, uint32_t sw, uint32_t sh, uint8_t* dst, uint32_t dw,
+                            uint32_t dh) noexcept {
+    if (sw == dw && sh == dh) {
+        std::memcpy(dst, src, static_cast<size_t>(dw) * dh * 4u);
+        return;
+    }
+    for (uint32_t y = 0u; y < dh; ++y) {
+        const float fy = (static_cast<float>(y) + 0.5f) * static_cast<float>(sh) / static_cast<float>(dh) - 0.5f;
+        const float cy = std::clamp(fy, 0.0f, static_cast<float>(sh - 1u));
+        const uint32_t y0 = static_cast<uint32_t>(cy);
+        const uint32_t y1 = std::min(y0 + 1u, sh - 1u);
+        const float ty = cy - static_cast<float>(y0);
+        for (uint32_t x = 0u; x < dw; ++x) {
+            const float fx = (static_cast<float>(x) + 0.5f) * static_cast<float>(sw) / static_cast<float>(dw) - 0.5f;
+            const float cx = std::clamp(fx, 0.0f, static_cast<float>(sw - 1u));
+            const uint32_t x0 = static_cast<uint32_t>(cx);
+            const uint32_t x1 = std::min(x0 + 1u, sw - 1u);
+            const float tx = cx - static_cast<float>(x0);
+            const size_t o00 = (static_cast<size_t>(y0) * sw + x0) * 4u;
+            const size_t o10 = (static_cast<size_t>(y0) * sw + x1) * 4u;
+            const size_t o01 = (static_cast<size_t>(y1) * sw + x0) * 4u;
+            const size_t o11 = (static_cast<size_t>(y1) * sw + x1) * 4u;
+            const size_t od = (static_cast<size_t>(y) * dw + x) * 4u;
+            for (size_t c = 0u; c < 4u; ++c) {
+                const float a = static_cast<float>(src[o00 + c]) +
+                                (static_cast<float>(src[o10 + c]) - static_cast<float>(src[o00 + c])) * tx;
+                const float b = static_cast<float>(src[o01 + c]) +
+                                (static_cast<float>(src[o11 + c]) - static_cast<float>(src[o01 + c])) * tx;
+                dst[od + c] = static_cast<uint8_t>(std::clamp(a + (b - a) * ty + 0.5f, 0.0f, 255.0f));
+            }
+        }
+    }
+}
+
+void smooth_channel_3x3(std::vector<float>& buf, uint32_t w, uint32_t h) {
+    std::vector<float> tmp(buf.size(), 0.0f);
+    for (uint32_t z = 0u; z < h; ++z) {
+        const uint32_t zu = z > 0u ? z - 1u : 0u;
+        const uint32_t zd = z + 1u < h ? z + 1u : h - 1u;
+        for (uint32_t x = 0u; x < w; ++x) {
+            const size_t i = static_cast<size_t>(z) * w + x;
+            const uint32_t xl = x > 0u ? x - 1u : 0u;
+            const uint32_t xr = x + 1u < w ? x + 1u : w - 1u;
+            const float sum = 4.0f * buf[i] +
+                              2.0f * (buf[static_cast<size_t>(z) * w + xl] + buf[static_cast<size_t>(z) * w + xr] +
+                                      buf[static_cast<size_t>(zu) * w + x] + buf[static_cast<size_t>(zd) * w + x]) +
+                              (buf[static_cast<size_t>(zu) * w + xl] + buf[static_cast<size_t>(zu) * w + xr] +
+                               buf[static_cast<size_t>(zd) * w + xl] + buf[static_cast<size_t>(zd) * w + xr]);
+            tmp[i] = sum * (1.0f / 16.0f);
+        }
+    }
+    buf.swap(tmp);
+}
+
 }  // namespace
 
 // ------------------------------------------------------------------------------------------------
@@ -343,6 +408,91 @@ Gpu3DMeshCpu make_procedural_item_mesh(Gpu3DItemShape shape) {
     return m;
 }
 
+Gpu3DMeshCpu make_canyon_deck_mesh() {
+    // 4x3 timber-and-iron moving platform deck (#400 / canyon_3d.inc parity), origin at deck SW corner on rim y = 0.
+    Gpu3DMeshCpu m;
+    MeshBuilder b(m);
+    const Rgb iron = lin(0.14f, 0.15f, 0.17f);
+    const Rgb iron_dark = lin(0.10f, 0.11f, 0.13f);
+    const Rgb brass = lin(0.95f, 0.72f, 0.32f);
+    // Underside iron chassis frame.
+    b.box(Vec3f{0.08f, -0.39f, 0.06f}, Vec3f{3.92f, -0.14f, 2.96f}, iron_dark, 0u, 2u);
+    // 13 weathered timber deck planks with subtle plank-to-plank shade variation.
+    for (int j = 0; j < 13; ++j) {
+        const float dz = static_cast<float>(j) * 0.2305f;
+        const float tone = 0.84f + 0.07f * static_cast<float>((j * 7) % 5);
+        const Rgb wood = lin(0.56f * tone, 0.34f * tone, 0.17f * tone);
+        b.box(Vec3f{0.01f, -0.165f, dz}, Vec3f{3.99f, 0.0f, dz + 0.208f}, wood, 0u, 3u);
+    }
+    // East & west structural iron runner beams + brass deck rivets.
+    for (float x : {0.16f, 3.68f}) {
+        b.box(Vec3f{x, -0.48f, -0.02f}, Vec3f{x + 0.16f, 0.03f, 3.02f}, iron, 0u, 2u);
+        for (float dz : {0.09f, 0.80f, 2.10f, 2.85f}) {
+            b.box(Vec3f{x + 0.045f, 0.03f, dz}, Vec3f{x + 0.115f, 0.055f, dz + 0.07f}, brass, 0u, 2u);
+        }
+    }
+    // North & south timber guard curbs + iron brackets + brass bolts.
+    for (float dz : {-0.03f, 2.94f}) {
+        b.box(Vec3f{0.02f, -0.24f, dz}, Vec3f{3.98f, 0.07f, dz + 0.09f}, lin(0.50f, 0.29f, 0.14f), 0u, 3u);
+        for (float x : {0.10f, 1.95f, 3.73f}) {
+            b.box(Vec3f{x, -0.32f, dz - 0.01f}, Vec3f{x + 0.17f, 0.085f, dz + 0.11f}, iron, 0u, 2u);
+            b.box(Vec3f{x + 0.05f, -0.11f, dz + 0.11f}, Vec3f{x + 0.12f, -0.04f, dz + 0.13f}, brass, 0u, 2u);
+        }
+    }
+    finish_bbox(m);
+    return m;
+}
+
+Gpu3DMeshCpu make_canyon_piers_mesh() {
+    // 6 carved stone dock piers with iron bollards and brass caps at the three crossing lanes (canyon_3d.inc parity).
+    Gpu3DMeshCpu m;
+    MeshBuilder b(m);
+    const Rgb stone = lin(0.56f, 0.44f, 0.32f);
+    const Rgb iron = lin(0.14f, 0.15f, 0.17f);
+    const Rgb brass = lin(0.96f, 0.72f, 0.32f);
+    for (int i = 0; i < 3; ++i) {
+        const float z = 7.0f + static_cast<float>(i) * 10.0f;
+        for (float x : {16.0f, 27.0f}) {
+            for (float dz : {-0.22f, 3.0f}) {
+                b.box(Vec3f{x, 0.0f, z + dz}, Vec3f{x + 1.0f, 0.14f, z + dz + 0.22f}, stone, 0u, 3u);
+                for (float dx : {0.04f, 0.78f}) {
+                    b.box(Vec3f{x + dx, 0.0f, z + dz}, Vec3f{x + dx + 0.18f, 0.39f, z + dz + 0.20f}, iron, 0u, 2u);
+                    b.box(Vec3f{x + dx, 0.39f, z + dz}, Vec3f{x + dx + 0.18f, 0.435f, z + dz + 0.20f}, brass, 0u, 2u);
+                }
+            }
+        }
+    }
+    finish_bbox(m);
+    return m;
+}
+
+bool gpu_is_overhead_prop(const ItemMetric& m) noexcept {
+    const std::string_view key = m.key_lower;
+    if (starts_with_sv(key, "bolt") || starts_with_sv(key, "screw") || starts_with_sv(key, "puddle") ||
+        starts_with_sv(key, "spill") || starts_with_sv(key, "bridge") || m.is_bridge) {
+        return false;
+    }
+    if (starts_with_sv(key, "flower") || starts_with_sv(key, "dflower") || starts_with_sv(key, "clover") ||
+        starts_with_sv(key, "grass") || starts_with_sv(key, "mush")) {
+        return true;
+    }
+    return m.size[1] * m.scale >= kGpuWorldOverheadMinHeight;
+}
+
+float gpu_surround_berm(float x_tiles, float z_tiles, float map_w, float map_h, bool is_canyon,
+                        float base_h_gameplay) noexcept {
+    const float dx = std::max(std::max(-x_tiles, x_tiles - map_w), 0.0f);
+    const float dz = std::max(std::max(-z_tiles, z_tiles - map_h), 0.0f);
+    const float d = std::hypot(dx, dz);
+    const float und = 0.10f * std::sin(x_tiles * 0.61f + 1.3f) * std::sin(z_tiles * 0.53f + 0.4f) +
+                      0.06f * std::sin(x_tiles * 1.7f + z_tiles * 1.1f);
+    if (is_canyon) {
+        const float mesa = smoothstep_f(1.5f, 3.5f, base_h_gameplay);
+        return (0.30f * smoothstep_f(0.5f, 5.0f, d) + und * 1.3f * smoothstep_f(0.0f, 2.0f, d)) * mesa;
+    }
+    return 0.42f * smoothstep_f(0.5f, 5.0f, d) + und * smoothstep_f(0.0f, 2.0f, d);
+}
+
 // ------------------------------------------------------------------------------------------------
 // GLB conversion
 // ------------------------------------------------------------------------------------------------
@@ -366,9 +516,54 @@ std::array<Vec4f, 8> world_material_table() noexcept {
 }
 
 bool convert_baked_glb(const BakedGltfCpu& cpu, const std::vector<Gpu3DBakeTexture>& material_textures,
-                       Gpu3DMeshCpu& out) {
+                       Gpu3DMeshCpu& out, Gpu3DTextureArrayCpu* out_textures) {
     out = Gpu3DMeshCpu{};
+    if (out_textures != nullptr) *out_textures = Gpu3DTextureArrayCpu{};
     if (cpu.vertices.empty() || cpu.indices.empty()) return false;
+
+    // Optional per-pixel Texture2DArray packing (Stage 2D): collect unique non-empty base-color textures across
+    // the asset's materials and pack them into one shared-size RGBA8_SRGB 2D array (capped at 512x512).
+    std::array<int32_t, kMaxMaterialsPerAsset> mat_layer{};
+    mat_layer.fill(-1);
+    if (out_textures != nullptr && !material_textures.empty()) {
+        std::vector<const Gpu3DBakeTexture*> unique;
+        uint32_t max_w = 0u;
+        uint32_t max_h = 0u;
+        const size_t nm = std::min<size_t>(material_textures.size(), kMaxMaterialsPerAsset);
+        for (size_t mi = 0u; mi < nm; ++mi) {
+            const Gpu3DBakeTexture& t = material_textures[mi];
+            if (t.rgba == nullptr || t.width <= 0 || t.height <= 0) continue;
+            int32_t found = -1;
+            for (size_t k = 0u; k < unique.size(); ++k) {
+                if (unique[k]->rgba == t.rgba && unique[k]->width == t.width && unique[k]->height == t.height) {
+                    found = static_cast<int32_t>(k);
+                    break;
+                }
+            }
+            if (found < 0) {
+                found = static_cast<int32_t>(unique.size());
+                unique.push_back(&t);
+                max_w = std::max<uint32_t>(max_w, static_cast<uint32_t>(t.width));
+                max_h = std::max<uint32_t>(max_h, static_cast<uint32_t>(t.height));
+            }
+            mat_layer[mi] = found;
+        }
+        if (!unique.empty()) {
+            const uint32_t tw = std::clamp<uint32_t>(max_w, 4u, 512u);
+            const uint32_t th = std::clamp<uint32_t>(max_h, 4u, 512u);
+            out_textures->width = tw;
+            out_textures->height = th;
+            out_textures->layers = static_cast<uint32_t>(unique.size());
+            const size_t layer_bytes = static_cast<size_t>(tw) * th * 4u;
+            out_textures->rgba.resize(layer_bytes * unique.size());
+            for (size_t k = 0u; k < unique.size(); ++k) {
+                const Gpu3DBakeTexture& t = *unique[k];
+                resample_rgba_bilinear(t.rgba, static_cast<uint32_t>(t.width), static_cast<uint32_t>(t.height),
+                                       out_textures->rgba.data() + k * layer_bytes, tw, th);
+            }
+        }
+    }
+
     const size_t nv = cpu.vertices.size();
     out.vertices.resize(nv);
     for (size_t i = 0; i < nv; ++i) {
@@ -389,7 +584,9 @@ bool convert_baked_glb(const BakedGltfCpu& cpu, const std::vector<Gpu3DBakeTextu
         float r = bc[0] * static_cast<float>(s.cr) / 255.0f;
         float g = bc[1] * static_cast<float>(s.cg) / 255.0f;
         float b = bc[2] * static_cast<float>(s.cb) / 255.0f;
-        if ((s.flags & kRigidFlagHasUv) != 0u && mi < material_textures.size()) {
+        const bool has_uv = (s.flags & kRigidFlagHasUv) != 0u;
+        const int32_t tex_layer = (has_uv && mat_layer[mi] >= 0) ? mat_layer[mi] : -1;
+        if (tex_layer < 0 && has_uv && mi < material_textures.size()) {
             const Gpu3DBakeTexture& t = material_textures[mi];
             if (t.rgba != nullptr && t.width > 0 && t.height > 0) {
                 const float fu = s.u - std::floor(s.u);
@@ -412,7 +609,8 @@ bool convert_baked_glb(const BakedGltfCpu& cpu, const std::vector<Gpu3DBakeTextu
         d.meta[1] = static_cast<uint16_t>(std::min<uint8_t>(s.team_slot, 2u));
         const float em_luma = 0.2126f * em[0] + 0.7152f * em[1] + 0.0722f * em[2];
         d.meta[2] = team ? uint16_t{4u} : material_slot_for(pbr[0], pbr[1], em_luma);
-        d.meta[3] = 0u;  // textures are baked into the vertex color
+        // Bit 0: sample u_model_albedo per pixel; bits 1..15: (layer + 1). Team slots stay solid team-tinted chitin.
+        d.meta[3] = (!team && tex_layer >= 0) ? to_u16(1u | (static_cast<uint32_t>(tex_layer + 1) << 1u)) : uint16_t{0u};
     }
     // Opaque batches only (blend batches - glass, wings - would need sorting the Stage 2B model pass lacks).
     for (const BakedBatch& bt : cpu.batches) {
@@ -531,42 +729,188 @@ void build_heightfield(const ants::sim::Grid& grid, Gpu3DHeightfield& out) {
     out.width = w;
     out.height = hgt;
     out.has_elevation = grid.has_elevation();
+    out.canyon = grid.canyon();
     out.signature = terrain_signature(grid);
     if (w == 0u || hgt == 0u) return;
 
     const size_t n = static_cast<size_t>(w) * hgt;
     std::vector<float> ys(n, 0.0f);
     std::vector<uint8_t> water(n, 0u);
+    std::vector<float> ch_sand(n, 0.0f);
+    std::vector<float> ch_mud(n, 0.0f);
+    std::vector<float> ch_slate(n, 0.0f);
     float lo = 0.0f;
     float hi = 0.0f;
     bool any_water = false;
-    for (uint32_t z = 0; z < hgt; ++z) {
-        for (uint32_t x = 0; x < w; ++x) {
+    for (uint32_t z = 0u; z < hgt; ++z) {
+        for (uint32_t x = 0u; x < w; ++x) {
             const ants::sim::TileCell& c = grid.get_cell(x, z);
             const size_t i = static_cast<size_t>(z) * w + x;
-            const bool wet = c.terrain_type == ants::sim::TERRAIN_WATER || c.surface_type == ants::sim::SurfaceType::Water;
+            const bool wet = !out.canyon &&
+                             (c.terrain_type == ants::sim::TERRAIN_WATER || c.surface_type == ants::sim::SurfaceType::Water);
             water[i] = wet ? 1u : 0u;
             any_water = any_water || wet;
-            const float elev = static_cast<float>(c.elevation) * 0.001f;
-            ys[i] = elev - (wet ? kGpuWorldWaterDepth : 0.0f);
+            if (!wet) {
+                if (c.is_mud || c.surface_type == ants::sim::SurfaceType::Mud) ch_mud[i] = 1.0f;
+                else if (c.surface_type == ants::sim::SurfaceType::Slate) ch_slate[i] = 1.0f;
+                else if (c.surface_type == ants::sim::SurfaceType::Gravel) ch_sand[i] = 1.0f;
+            }
+            if (out.canyon) {
+                ys[i] = c.elevation != 0 ? kGpuWorldCanyonRim : 0.0f;
+            } else {
+                const float elev = c.elevation != 0 ? static_cast<float>(c.elevation) * 0.0048f : 0.0f;
+                ys[i] = elev - (wet ? kGpuWorldWaterDepth : 0.0f);
+            }
             lo = std::min(lo, ys[i]);
             hi = std::max(hi, ys[i]);
         }
     }
+
+    // Grand Canyon rounded cliff contours (#417 art direction): soften 90-degree inward/outward rim corners along
+    // the recessed sandstone bays while keeping flat mesa interiors and the three straight platform dock berths flush.
+    if (out.canyon) {
+        auto is_dock_berth = [](uint32_t x, uint32_t z) noexcept {
+            const bool dock_row = (z >= 7u && z <= 9u) || (z >= 17u && z <= 19u) || (z >= 27u && z <= 29u);
+            return dock_row && ((x >= 15u && x <= 18u) || (x >= 25u && x <= 28u));
+        };
+        std::vector<float> smooth_y = ys;
+        for (uint32_t z = 0u; z < hgt; ++z) {
+            const uint32_t zu = z > 0u ? z - 1u : 0u;
+            const uint32_t zd = z + 1u < hgt ? z + 1u : hgt - 1u;
+            for (uint32_t x = 0u; x < w; ++x) {
+                if (is_dock_berth(x, z)) continue;
+                const uint32_t xl = x > 0u ? x - 1u : 0u;
+                const uint32_t xr = x + 1u < w ? x + 1u : w - 1u;
+                float mn = ys[static_cast<size_t>(z) * w + x];
+                float mx = mn;
+                for (uint32_t nz : {zu, z, zd}) {
+                    for (uint32_t nx : {xl, x, xr}) {
+                        const float v = ys[static_cast<size_t>(nz) * w + nx];
+                        mn = std::min(mn, v);
+                        mx = std::max(mx, v);
+                    }
+                }
+                if (mx - mn > 0.5f) {
+                    const size_t i = static_cast<size_t>(z) * w + x;
+                    smooth_y[i] = (4.0f * ys[i] +
+                                   2.0f * (ys[static_cast<size_t>(z) * w + xl] + ys[static_cast<size_t>(z) * w + xr] +
+                                           ys[static_cast<size_t>(zu) * w + x] + ys[static_cast<size_t>(zd) * w + x]) +
+                                   (ys[static_cast<size_t>(zu) * w + xl] + ys[static_cast<size_t>(zu) * w + xr] +
+                                    ys[static_cast<size_t>(zd) * w + xl] + ys[static_cast<size_t>(zd) * w + xr])) *
+                                  (1.0f / 16.0f);
+                }
+            }
+        }
+        ys.swap(smooth_y);
+    }
+
+    // Distance-graded shore wetness (0 = water, 1..3 = damp shoreline bank falloff) + 3x3 corner-rounding smoothing
+    // so every terrain material pair (grass/dirt/sand/mud/slate/water) curves organically with zero grid staircase.
+    std::vector<uint8_t> water_dist(n, 4u);
+    for (size_t i = 0u; i < n; ++i) {
+        if (water[i] != 0u) water_dist[i] = 0u;
+    }
+    for (uint32_t z = 0u; z < hgt; ++z) {
+        for (uint32_t x = 0u; x < w; ++x) {
+            const size_t i = static_cast<size_t>(z) * w + x;
+            uint8_t d = water_dist[i];
+            if (d == 0u) continue;
+            if (x > 0u) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[i - 1u] + 1u));
+            if (z > 0u) {
+                const size_t up = i - w;
+                d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[up] + 1u));
+                if (x > 0u) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[up - 1u] + 1u));
+                if (x + 1u < w) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[up + 1u] + 1u));
+            }
+            water_dist[i] = d;
+        }
+    }
+    for (uint32_t zz = hgt; zz > 0u; --zz) {
+        const uint32_t z = zz - 1u;
+        for (uint32_t xx = w; xx > 0u; --xx) {
+            const uint32_t x = xx - 1u;
+            const size_t i = static_cast<size_t>(z) * w + x;
+            uint8_t d = water_dist[i];
+            if (d == 0u) continue;
+            if (x + 1u < w) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[i + 1u] + 1u));
+            if (z + 1u < hgt) {
+                const size_t dn = i + w;
+                d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[dn] + 1u));
+                if (x > 0u) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[dn - 1u] + 1u));
+                if (x + 1u < w) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[dn + 1u] + 1u));
+            }
+            water_dist[i] = d;
+        }
+    }
+    // Signed distance-like shore field centered at 0.50 (waterline):
+    //   deep water (>= 2 tiles from land) = 1.00, water edge = 0.82, land shore = 0.18, 2 tiles inland = 0.05, inland = 0.00.
+    // Two passes of 3x3 corner-rounding smoothing turn every 90-degree island/pond corner into a smooth organic curve!
+    std::vector<uint8_t> land_dist(n, 3u);
+    for (size_t i = 0u; i < n; ++i) {
+        if (water[i] == 0u) land_dist[i] = 0u;
+    }
+    for (uint32_t z = 0u; z < hgt; ++z) {
+        for (uint32_t x = 0u; x < w; ++x) {
+            const size_t i = static_cast<size_t>(z) * w + x;
+            uint8_t d = land_dist[i];
+            if (d == 0u) continue;
+            if (x > 0u) d = std::min<uint8_t>(d, static_cast<uint8_t>(land_dist[i - 1u] + 1u));
+            if (z > 0u) d = std::min<uint8_t>(d, static_cast<uint8_t>(land_dist[i - w] + 1u));
+            land_dist[i] = d;
+        }
+    }
+    for (uint32_t zz = hgt; zz > 0u; --zz) {
+        const uint32_t z = zz - 1u;
+        for (uint32_t xx = w; xx > 0u; --xx) {
+            const uint32_t x = xx - 1u;
+            const size_t i = static_cast<size_t>(z) * w + x;
+            uint8_t d = land_dist[i];
+            if (d == 0u) continue;
+            if (x + 1u < w) d = std::min<uint8_t>(d, static_cast<uint8_t>(land_dist[i + 1u] + 1u));
+            if (z + 1u < hgt) d = std::min<uint8_t>(d, static_cast<uint8_t>(land_dist[i + w] + 1u));
+            land_dist[i] = d;
+        }
+    }
+    std::vector<float> ch_wet(n, 0.0f);
+    for (size_t i = 0u; i < n; ++i) {
+        if (water[i] != 0u) {
+            ch_wet[i] = (land_dist[i] >= 2u) ? 1.0f : 0.82f;
+        } else {
+            const uint8_t d = water_dist[i];
+            ch_wet[i] = (d == 1u) ? 0.18f : (d == 2u ? 0.05f : 0.0f);
+        }
+    }
+    smooth_channel_3x3(ch_sand, w, hgt);
+    smooth_channel_3x3(ch_sand, w, hgt);
+    smooth_channel_3x3(ch_mud, w, hgt);
+    smooth_channel_3x3(ch_mud, w, hgt);
+    smooth_channel_3x3(ch_slate, w, hgt);
+    smooth_channel_3x3(ch_slate, w, hgt);
+    smooth_channel_3x3(ch_wet, w, hgt);
+    smooth_channel_3x3(ch_wet, w, hgt);
+
+    out.material_rgba.resize(n * 4u);
+    for (size_t i = 0u; i < n; ++i) {
+        out.material_rgba[i * 4u + 0u] = static_cast<uint8_t>(std::clamp(ch_sand[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+        out.material_rgba[i * 4u + 1u] = static_cast<uint8_t>(std::clamp(ch_mud[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+        out.material_rgba[i * 4u + 2u] = static_cast<uint8_t>(std::clamp(ch_slate[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+        out.material_rgba[i * 4u + 3u] = static_cast<uint8_t>(std::clamp(ch_wet[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+    }
+
     out.lift = -lo;
-    // At least one tile: the terrain shader blends dirt above 55 % of the scale, so flat land stays grass.
+    // At least one tile so flat land stays well-normalised in R16_UNORM.
     out.height_scale = std::max(hi + out.lift, 1.0f);
     out.texels.resize(n);
-    for (size_t i = 0; i < n; ++i) {
+    for (size_t i = 0u; i < n; ++i) {
         const float v = (ys[i] + out.lift) / out.height_scale;
         out.texels[i] = encode_height_unorm16(v);
     }
     out.water_surface = out.lift - 0.05f;
     out.water_level = any_water ? out.lift - 0.14f : -1.0f;
 
-    // Merge horizontal runs of water tiles with the same elevation into rectangles.
-    for (uint32_t z = 0; z < hgt; ++z) {
-        uint32_t x = 0;
+    // Merge horizontal runs of water tiles with the same elevation into clear backyard pond rectangles (#406: 0.20 deep alpha).
+    for (uint32_t z = 0u; z < hgt; ++z) {
+        uint32_t x = 0u;
         while (x < w) {
             const size_t i = static_cast<size_t>(z) * w + x;
             if (water[i] == 0u) {
@@ -581,9 +925,9 @@ void build_heightfield(const ants::sim::Grid& grid, Gpu3DHeightfield& out) {
             r.rect[1] = static_cast<float>(z);
             r.rect[2] = static_cast<float>(end - x);
             r.rect[3] = 1.0f;
-            r.params[0] = static_cast<float>(e) * 0.001f + out.water_surface;
-            r.params[1] = 0.012f;
-            r.params[2] = 0.90f;
+            r.params[0] = (e != 0 ? static_cast<float>(e) * 0.0048f : 0.0f) + out.water_surface;
+            r.params[1] = 0.014f;
+            r.params[2] = 0.20f;
             r.params[3] = 0.0f;
             out.water.push_back(r);
             x = end;
@@ -594,24 +938,54 @@ void build_heightfield(const ants::sim::Grid& grid, Gpu3DHeightfield& out) {
 std::vector<uint8_t> make_terrain_albedo_layer(uint32_t layer, uint32_t size) {
     const uint32_t s = std::max(size, 4u);
     std::vector<uint8_t> px(static_cast<size_t>(s) * s * 4u);
-    static constexpr float kBase[4][3] = {{0.36f, 0.50f, 0.20f},   // grass
-                                          {0.48f, 0.36f, 0.22f},   // dirt
-                                          {0.52f, 0.50f, 0.46f},   // rock
-                                          {0.78f, 0.70f, 0.50f}};  // sand
-    const uint32_t l = layer & 3u;
+    static constexpr float kBase[kGpuWorldTerrainLayers][3] = {
+        {0.21f, 0.43f, 0.11f},  // 0 grass (lush saturated emerald backyard lawn)
+        {0.37f, 0.26f, 0.14f},  // 1 dirt (rich dark garden soil loam)
+        {0.44f, 0.42f, 0.38f},  // 2 rock (weathered fieldstone)
+        {0.68f, 0.58f, 0.39f},  // 3 sand (warm golden shoreline sand / gravel)
+        {0.19f, 0.13f, 0.08f},  // 4 mud (dark damp backyard mud)
+        {0.47f, 0.46f, 0.43f},  // 5 slate (mineral stone paving)
+        {0.68f, 0.36f, 0.17f},  // 6 canyon mesa (warm terracotta-ochre sandstone)
+        {0.18f, 0.32f, 0.10f},  // 7 moss (deep velvety backyard surround)
+    };
+    const uint32_t l = layer % kGpuWorldTerrainLayers;
     const float cells = 8.0f;
-    for (uint32_t y = 0; y < s; ++y) {
-        for (uint32_t x = 0; x < s; ++x) {
+    for (uint32_t y = 0u; y < s; ++y) {
+        for (uint32_t x = 0u; x < s; ++x) {
             const float u = static_cast<float>(x) / static_cast<float>(s) * cells;
             const float v = static_cast<float>(y) / static_cast<float>(s) * cells;
-            const float n1 = value_noise(u, v, 8u, l * 7u + 1u);
-            const float n2 = value_noise(u * 4.0f, v * 4.0f, 32u, l * 7u + 2u);
-            const float speck = static_cast<float>(hash2(x, y, l + 11u) & 0xFFu) / 255.0f;
-            const float k = 0.78f + 0.28f * n1 + 0.14f * (n2 - 0.5f) + (l == 0u ? 0.10f : 0.06f) * (speck - 0.5f);
+            const float n1 = value_noise(u, v, 8u, l * 13u + 1u);
+            const float n2 = value_noise(u * 3.0f, v * 3.0f, 24u, l * 13u + 2u);
+            const float n3 = value_noise(u * 8.0f, v * 8.0f, 64u, l * 13u + 3u);
+            const float speck = static_cast<float>(hash2(x, y, l + 19u) & 0xFFu) / 255.0f;
+            float detail = 0.0f;
+            if (l == 0u || l == 7u) {
+                // Fine organic grass / moss blade streaks.
+                const float blade = value_noise(u * 12.0f, v * 3.0f, 96u, l * 13u + 5u);
+                detail = 0.16f * (blade - 0.5f) + 0.09f * (speck - 0.5f);
+            } else if (l == 1u || l == 4u) {
+                // Crumbly soil clods and dark humus grains.
+                const float clod = value_noise(u * 6.0f, v * 6.0f, 48u, l * 13u + 6u);
+                detail = 0.22f * (clod - 0.5f) + 0.12f * (speck - 0.5f);
+            } else if (l == 3u) {
+                // Silica sand sparkles and tiny shoreline pebbles.
+                const float peb = speck > 0.92f ? 0.18f : (speck < 0.08f ? -0.14f : (speck - 0.5f) * 0.10f);
+                detail = 0.12f * (n3 - 0.5f) + peb;
+            } else if (l == 6u) {
+                // Wind-swept sandstone striations.
+                const float strat = value_noise(u * 2.0f, v * 10.0f, 80u, l * 13u + 7u);
+                detail = 0.20f * (strat - 0.5f) + 0.08f * (speck - 0.5f);
+            } else {
+                // Mineral rock / slate grain.
+                detail = 0.16f * (n3 - 0.5f) + 0.08f * (speck - 0.5f);
+            }
+            const float k = 0.78f + 0.28f * n1 + 0.14f * (n2 - 0.5f) + detail;
             const size_t o = (static_cast<size_t>(y) * s + x) * 4u;
-            for (uint32_t c = 0; c < 3u; ++c) {
+            for (uint32_t c = 0u; c < 3u; ++c) {
                 float cv = kBase[l][c] * k;
-                if (l == 0u && c == 1u) cv += 0.06f * (n2 - 0.5f);  // grass hue variation
+                if (l == 0u && c == 1u) cv += 0.07f * (n2 - 0.5f);
+                if (l == 1u && c == 0u) cv += 0.04f * (n3 - 0.5f);
+                if (l == 6u && c == 0u) cv += 0.05f * (n2 - 0.5f);
                 px[o + c] = static_cast<uint8_t>(std::clamp(cv, 0.0f, 1.0f) * 255.0f + 0.5f);
             }
             px[o + 3u] = 255u;
@@ -672,6 +1046,69 @@ Gpu3DWorldPlacement compute_world_placement(int32_t canvas_w, int32_t canvas_h, 
     }
     p.valid = true;
     return p;
+}
+
+float smoothstep_f(float e0, float e1, float x) noexcept {
+    const float t = std::clamp((x - e0) / std::max(e1 - e0, 1e-6f), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+bool starts_with_sv(std::string_view s, std::string_view prefix) noexcept {
+    return s.size() >= prefix.size() && s.substr(0u, prefix.size()) == prefix;
+}
+
+void resample_rgba_bilinear(const uint8_t* src, uint32_t sw, uint32_t sh, uint8_t* dst, uint32_t dw,
+                            uint32_t dh) noexcept {
+    if (sw == dw && sh == dh) {
+        std::memcpy(dst, src, static_cast<size_t>(dw) * dh * 4u);
+        return;
+    }
+    for (uint32_t y = 0u; y < dh; ++y) {
+        const float fy = (static_cast<float>(y) + 0.5f) * static_cast<float>(sh) / static_cast<float>(dh) - 0.5f;
+        const float cy = std::clamp(fy, 0.0f, static_cast<float>(sh - 1u));
+        const uint32_t y0 = static_cast<uint32_t>(cy);
+        const uint32_t y1 = std::min(y0 + 1u, sh - 1u);
+        const float ty = cy - static_cast<float>(y0);
+        for (uint32_t x = 0u; x < dw; ++x) {
+            const float fx = (static_cast<float>(x) + 0.5f) * static_cast<float>(sw) / static_cast<float>(dw) - 0.5f;
+            const float cx = std::clamp(fx, 0.0f, static_cast<float>(sw - 1u));
+            const uint32_t x0 = static_cast<uint32_t>(cx);
+            const uint32_t x1 = std::min(x0 + 1u, sw - 1u);
+            const float tx = cx - static_cast<float>(x0);
+            const size_t o00 = (static_cast<size_t>(y0) * sw + x0) * 4u;
+            const size_t o10 = (static_cast<size_t>(y0) * sw + x1) * 4u;
+            const size_t o01 = (static_cast<size_t>(y1) * sw + x0) * 4u;
+            const size_t o11 = (static_cast<size_t>(y1) * sw + x1) * 4u;
+            const size_t od = (static_cast<size_t>(y) * dw + x) * 4u;
+            for (size_t c = 0u; c < 4u; ++c) {
+                const float a = static_cast<float>(src[o00 + c]) +
+                                (static_cast<float>(src[o10 + c]) - static_cast<float>(src[o00 + c])) * tx;
+                const float b = static_cast<float>(src[o01 + c]) +
+                                (static_cast<float>(src[o11 + c]) - static_cast<float>(src[o01 + c])) * tx;
+                dst[od + c] = static_cast<uint8_t>(std::clamp(a + (b - a) * ty + 0.5f, 0.0f, 255.0f));
+            }
+        }
+    }
+}
+
+void smooth_channel_3x3(std::vector<float>& buf, uint32_t w, uint32_t h) {
+    std::vector<float> tmp(buf.size(), 0.0f);
+    for (uint32_t z = 0u; z < h; ++z) {
+        const uint32_t zu = z > 0u ? z - 1u : 0u;
+        const uint32_t zd = z + 1u < h ? z + 1u : h - 1u;
+        for (uint32_t x = 0u; x < w; ++x) {
+            const size_t i = static_cast<size_t>(z) * w + x;
+            const uint32_t xl = x > 0u ? x - 1u : 0u;
+            const uint32_t xr = x + 1u < w ? x + 1u : w - 1u;
+            const float sum = 4.0f * buf[i] +
+                              2.0f * (buf[static_cast<size_t>(z) * w + xl] + buf[static_cast<size_t>(z) * w + xr] +
+                                      buf[static_cast<size_t>(zu) * w + x] + buf[static_cast<size_t>(zd) * w + x]) +
+                              (buf[static_cast<size_t>(zu) * w + xl] + buf[static_cast<size_t>(zu) * w + xr] +
+                               buf[static_cast<size_t>(zd) * w + xl] + buf[static_cast<size_t>(zd) * w + xr]);
+            tmp[i] = sum * (1.0f / 16.0f);
+        }
+    }
+    buf.swap(tmp);
 }
 
 }  // namespace ants::app::render3d::gpu

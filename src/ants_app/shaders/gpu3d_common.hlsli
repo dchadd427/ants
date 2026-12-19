@@ -26,6 +26,7 @@ cbuffer Gpu3dFrameVS : register(b0, space1) {
     float4 u_cam_up;             // xyz = billboard up axis, w = map height (tiles)
     float4 u_terrain;            // x = height scale, y = grid cells per side, z = 1/height_tex_w, w = 1/height_tex_h
     float4 u_pose;               // x = pose texture width (texels), y = pose rows, z = 1/width, w = 1/rows
+    float4 u_world;              // x = surround margin (tiles), y = Grand Canyon (0/1), z = water surface y, w = lift
 };
 
 [[vk::binding(0, 3)]]
@@ -33,12 +34,13 @@ cbuffer Gpu3dFrameFS : register(b0, space3) {
     float4 u_key_dir;            // xyz = unit vector towards the key light, w = shadow strength
     float4 u_key_color;          // rgb = key radiance, w = shadow map texel size (1/size)
     float4 u_sky_color;          // rgb = hemispheric sky ambient, w = shadows enabled (0/1)
-    float4 u_ground_color;       // rgb = hemispheric ground ambient, w = unused
+    float4 u_ground_color;       // rgb = hemispheric ground ambient, w = lift (render y of gameplay y = 0)
     float4 u_fog_color;          // rgb = distance fog color, w = fog density
     float4 u_eye_pos;            // xyz = eye position, w = water level
-    float4 u_scene_fs;           // x = terrain height scale, y = time (seconds), z, w = unused
+    float4 u_scene_fs;           // x = terrain height scale, y = time (seconds), z = map width, w = map height (tiles)
     float4 u_team_colors[4];     // rgb = team tint, w = unused
     float4 u_materials[8];       // x = metallic, y = roughness, z = emissive, w = albedo array layer (< 0: none)
+    float4 u_world_fs;           // x = surround margin (tiles), y = Grand Canyon (0/1), z = water surface y, w = wet bank + caustics
 };
 
 static const float kPi = 3.14159265f;
@@ -48,7 +50,7 @@ float3 gpu3d_hemi_ambient(float3 n) {
     return lerp(u_ground_color.rgb, u_sky_color.rgb, t);
 }
 
-// GGX / Smith-Schlick / Fresnel-Schlick directional key light plus hemispheric ambient.
+// GGX / Smith-Schlick / Fresnel-Schlick directional key light plus cool outdoor sky ambient & rim (Stage 2D).
 float3 gpu3d_shade(float3 albedo, float3 n, float3 v, float metallic, float roughness, float shadow) {
     float3 l = normalize(u_key_dir.xyz);
     float3 h = normalize(l + v);
@@ -67,8 +69,14 @@ float3 gpu3d_shade(float3 albedo, float3 n, float3 v, float metallic, float roug
     float3 spec = (d * g) * f / max(4.0f * n_l * n_v, 1e-4f);
     float3 kd = (1.0f - f) * (1.0f - metallic);
     float3 direct = (kd * albedo / kPi + spec) * u_key_color.rgb * n_l * shadow;
-    float3 ambient = gpu3d_hemi_ambient(n) * albedo * (1.0f - 0.5f * metallic);
-    return direct * kPi + ambient;
+    // Cool outdoor sky shadow fill + subtle grazing Fresnel sky reflection (Hyperrealism outdoor feel).
+    float3 shadow_cool = lerp(float3(0.90f, 0.96f, 1.06f), float3(1.0f, 1.0f, 1.0f), shadow);
+    float3 ambient = gpu3d_hemi_ambient(n) * shadow_cool * albedo * (1.0f - 0.5f * metallic);
+    float fres_env = pow(1.0f - n_v, 5.0f) * (1.0f - roughness) * (1.0f - roughness);
+    float3 env_spec = lerp(u_ground_color.rgb, u_sky_color.rgb * 1.15f, saturate(n.y * 0.5f + 0.5f)) *
+                      lerp(f0, float3(1.0f, 1.0f, 1.0f), fres_env) * (0.28f + 0.42f * metallic) *
+                      (1.0f - roughness * 0.65f);
+    return direct * kPi + ambient + env_spec;
 }
 
 float3 gpu3d_apply_fog(float3 color, float3 world_pos) {
@@ -81,6 +89,55 @@ float gpu3d_hash12(float2 p) {
     float3 p3 = frac(float3(p.xyx) * 0.1031f);
     p3 += dot(p3, p3.yzx + 33.33f);
     return frac((p3.x + p3.y) * p3.z);
+}
+
+// Smooth value noise in [0, 1] and a 3-octave fBm (Stage 2D organic terrain detail).
+float gpu3d_noise(float2 p) {
+    float2 i = floor(p);
+    float2 f = frac(p);
+    f = f * f * (3.0f - 2.0f * f);
+    float a = gpu3d_hash12(i);
+    float b = gpu3d_hash12(i + float2(1.0f, 0.0f));
+    float c = gpu3d_hash12(i + float2(0.0f, 1.0f));
+    float d = gpu3d_hash12(i + float2(1.0f, 1.0f));
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+float gpu3d_fbm(float2 p) {
+    return gpu3d_noise(p) * 0.55f + gpu3d_noise(p * 2.03f + 7.1f) * 0.30f + gpu3d_noise(p * 4.11f + 3.7f) * 0.15f;
+}
+
+// Soft Voronoi / cellular sunlit underwater caustics (Stage 2D): delicate shimmering web in [0, 1], zero harsh lines.
+float gpu3d_voronoi_web(float2 p) {
+    float2 n = floor(p);
+    float2 f = frac(p);
+    float md1 = 8.0f;
+    float md2 = 8.0f;
+    [unroll] for (int j = -1; j <= 1; ++j) {
+        [unroll] for (int i = -1; i <= 1; ++i) {
+            float2 g = float2(float(i), float(j));
+            float h1 = gpu3d_hash12(n + g);
+            float h2 = gpu3d_hash12(n + g + 31.7f);
+            float2 o = 0.15f + 0.70f * float2(h1, h2);
+            float2 r = g + o - f;
+            float d = dot(r, r);
+            if (d < md1) {
+                md2 = md1;
+                md1 = d;
+            } else if (d < md2) {
+                md2 = d;
+            }
+        }
+    }
+    float edge = sqrt(md2) - sqrt(md1);
+    return 1.0f - smoothstep(0.0f, 0.24f, edge);
+}
+
+float gpu3d_caustics(float2 p, float t) {
+    float2 q1 = p * 1.35f + float2(t * 0.22f, -t * 0.17f);
+    float2 q2 = p * 1.95f + float2(-t * 0.18f, t * 0.24f) + 5.3f;
+    float c = gpu3d_voronoi_web(q1) * 0.62f + gpu3d_voronoi_web(q2) * 0.45f;
+    return saturate(c * c);
 }
 
 // Light clip position -> shadow map UV (top-left origin) and depth.
