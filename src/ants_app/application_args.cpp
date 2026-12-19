@@ -77,16 +77,19 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
             cfg.gl_backend = true;
             cfg.gpu_backend = false;
             backend_explicit = true;
-        } else if (std::strcmp(argv[i], "--backend") == 0 || std::strncmp(argv[i], "--backend=", 10) == 0) {
+        } else if (std::strcmp(argv[i], "--backend") == 0 || std::strncmp(argv[i], "--backend=", 10) == 0 ||
+                   std::strcmp(argv[i], "--gpu-backend") == 0 || std::strncmp(argv[i], "--gpu-backend=", 14) == 0) {
+            // --gpu-backend sdl-gpu|gl|sdl is the Epic #339 Stage 2B spelling of --backend gpu|gl|sdl.
+            const size_t flag_len = (argv[i][2] == 'g') ? 13u : 9u;
             const char* raw = nullptr;
-            if (argv[i][9] == '=') {
-                raw = argv[i] + 10;
+            if (argv[i][flag_len] == '=') {
+                raw = argv[i] + flag_len + 1u;
             } else if (i + 1 < argc) {
                 raw = argv[++i];
             }
             if (raw == nullptr || *raw == '\0') {
                 if (cfg.startup_error.empty()) cfg.startup_error = "--backend needs gpu, gl or sdl";
-            } else if (std::strcmp(raw, "gpu") == 0 || std::strcmp(raw, "sdl_gpu") == 0) {
+            } else if (std::strcmp(raw, "gpu") == 0 || std::strcmp(raw, "sdl_gpu") == 0 || std::strcmp(raw, "sdl-gpu") == 0) {
                 cfg.gpu_backend = true;
                 cfg.gl_backend = false;
                 backend_explicit = true;

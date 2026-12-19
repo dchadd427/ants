@@ -30,6 +30,8 @@ add_library(ants_app STATIC
     render3d/renderer_3d_hyperrealism.cpp
     render3d/renderer_3d_showcase.cpp
     render3d/start_backdrop_mood.cpp
+    render3d/gpu3d_device.cpp
+    render3d/gpu3d_scene.cpp
     renderer.cpp
     renderer_textures.cpp
     renderer_health.cpp

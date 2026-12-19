@@ -145,6 +145,7 @@ These options are for the tests and for screenshots. `--say` (in the Network tab
 | Option | Argument | Default | Meaning |
 |---|---|---|---|
 | `--headless` | none | off | A hidden window with the dummy video driver and no sound device (used by the tests). A headless run without `--screenshot` ends by itself after 10 frames. |
+| `--backend`, `--gpu-backend` | `gl`, `gpu` (also `sdl-gpu`, `sdl_gpu`), `sdl` | `gl` | The render backend of an interactive run: OpenGL 3.3 / WebGL2 (the 3D game), SDL_GPU (Direct3D 12 / Vulkan / Metal; the match is drawn in 2D until the 3D world moves over, see [Stage 2B](engine-nextgen-stage2b-3d-gpu.md)) or the SDL renderer. When `gpu` cannot create a device the game falls back to `gl`. `--headless` always uses `sdl`. |
 | `--screenshot` | `FILE` | none | Save a screenshot after `--frames` frames and exit. The file is a BMP of the picture without the bars, at the size that it has in the window (960 x 540 in a headless 16:9 run). A name ending in `.png` is saved as `.bmp` and converted only when `python3` with Pillow is installed; otherwise the `.bmp` stays and nothing is said (`--screenshot menu.png` leaves `menu.bmp`). |
 | `--frames` | `N` | `5` | How many frames a `--screenshot` run lasts: the screenshot is taken one frame before the last, then the game exits. With 1 no screenshot is taken. |
 | `--start-sky-phase` | `0..1` | random timelapse | Pin the Start Menu 3D diurnal sky phase (`0` Bright Day, `0.40` Golden Sunset, `0.64` Twilight Dusk) for deterministic testing and screenshots. |

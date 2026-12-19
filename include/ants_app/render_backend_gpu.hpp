@@ -101,6 +101,13 @@ public:
     int32_t swap_interval() const noexcept override { return swap_interval_; }
     void present() override;
 
+    /// Epic #339 Stage 2B: the 3D RHI (render3d::gpu::Gpu3DDevice::attach) shares this backend's device.
+    /// Flushes pending 2D batches and returns the active color target (the HUD canvas, or the bound
+    /// TextureAccess::Target texture) so 3D passes composite into it before the HUD draws on top and
+    /// present() blits one canvas to one native swapchain. Returns nullptr when unavailable.
+    SDL_GPUTexture* begin_external_target(int32_t& out_w, int32_t& out_h);
+    static constexpr SDL_GPUTextureFormat canvas_format() noexcept { return SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM; }
+
 private:
     struct GpuTexture {
         SDL_GPUTexture* gpu_tex{nullptr};

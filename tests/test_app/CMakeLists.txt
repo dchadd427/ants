@@ -1718,3 +1718,37 @@ endif()
 
 add_test(NAME test_gpu2d_backend COMMAND test_gpu2d_backend)
 set_tests_properties(test_gpu2d_backend PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Epic #339 Stage 2B: SDL_GPU 3D RHI + shader pipeline (catalogue, clip/light math, FSR plan, native DX12/Vulkan/Metal 3D frames, shared swapchain)
+add_executable(test_gpu3d_rhi
+    test_gpu3d_rhi.cpp
+)
+
+target_include_directories(test_gpu3d_rhi PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_gpu3d_rhi PRIVATE
+    ants_app
+    ants_ai
+    ants_net
+    ants_sim
+    ants_assets
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_gpu3d_rhi PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_gpu3d_rhi PRIVATE ws2_32 winmm crypt32)
+    ants_copy_sdl3_runtime(test_gpu3d_rhi)
+endif()
+
+add_test(NAME test_gpu3d_rhi COMMAND test_gpu3d_rhi)
+set_tests_properties(test_gpu3d_rhi PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
