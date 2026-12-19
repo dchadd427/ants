@@ -1,0 +1,445 @@
+{
+  "schema_version": 1,
+  "description": "Ants HQ Voices Tab (voice_lab) recipe registry and active Steam v1 adult tactical cast (#432).",
+  "selected": {
+    "worker": "worker_v3",
+    "fire": "fire_v4",
+    "combat": "combat_v2",
+    "thief": "thief_v12",
+    "swimmer": "swimmer_v5",
+    "bomber": "bomber_v2"
+  },
+  "steam_v1_gritty_candidates": {
+    "worker": "worker_v7",
+    "fire": "fire_v7",
+    "combat": "combat_v7",
+    "thief": "thief_v13",
+    "swimmer": "swimmer_v7",
+    "bomber": "bomber_v6"
+  },
+  "candidates": {
+    "worker_v1": {
+      "ant_class": "worker",
+      "title": "Classic Chipper Helper",
+      "voice": "en-US-GuyNeural",
+      "rate": "+12%",
+      "pitch": "+16Hz",
+      "formantScale": 1.09,
+      "eq": "highpass=f=120,equalizer=f=3200:t=q:w=1.2:g=3,acompressor=threshold=-18dB:ratio=3:attack=8:release=80"
+    },
+    "worker_v2": {
+      "ant_class": "worker",
+      "title": "Plucky Young Scout",
+      "voice": "en-US-AnaNeural",
+      "rate": "+10%",
+      "pitch": "+4Hz",
+      "formantScale": 1.0,
+      "eq": "highpass=f=140,equalizer=f=2800:t=q:w=1.2:g=2.5,acompressor=threshold=-18dB:ratio=2.8:attack=10:release=90"
+    },
+    "worker_v3": {
+      "ant_class": "worker",
+      "title": "Warm Folksy Harvester",
+      "voice": "en-US-AndrewMultilingualNeural",
+      "rate": "+4%",
+      "pitch": "+6Hz",
+      "formantScale": 1.03,
+      "eq": "highpass=f=100,equalizer=f=260:t=q:w=1.0:g=2,equalizer=f=2600:t=q:w=1.2:g=1.5,acompressor=threshold=-19dB:ratio=2.5:attack=12:release=100"
+    },
+    "worker_v4": {
+      "ant_class": "worker",
+      "title": "Proper British Apprentice",
+      "voice": "en-GB-OliverNeural",
+      "rate": "+8%",
+      "pitch": "+8Hz",
+      "formantScale": 1.04,
+      "eq": "highpass=f=110,equalizer=f=2700:t=q:w=1.2:g=2.5,acompressor=threshold=-18dB:ratio=2.8:attack=10:release=90"
+    },
+    "worker_v5": {
+      "ant_class": "worker",
+      "title": "Hyper Tiny Ant-Squeak",
+      "voice": "en-US-JennyNeural",
+      "rate": "+18%",
+      "pitch": "+20Hz",
+      "formantScale": 1.15,
+      "eq": "highpass=f=160,equalizer=f=3600:t=q:w=1.2:g=3,acompressor=threshold=-17dB:ratio=3.2:attack=6:release=70"
+    },
+    "worker_v6": {
+      "ant_class": "worker",
+      "title": "\u2b50 Bomber-v5 Style Cartoon Base",
+      "voice": "en-US-MichelleNeural",
+      "rate": "+18%",
+      "pitch": "+20Hz",
+      "formantScale": 1.15,
+      "eq": "highpass=f=150,equalizer=f=3600:t=q:w=1.2:g=3,acompressor=threshold=-16dB:ratio=3.5:attack=5:release=70"
+    },
+    "fire_v1": {
+      "ant_class": "fire",
+      "title": "Manic Match-Striker",
+      "voice": "en-US-RogerNeural",
+      "rate": "+18%",
+      "pitch": "+16Hz",
+      "formantScale": 1.08,
+      "eq": "highpass=f=130,equalizer=f=3500:t=q:w=1.2:g=3.5,acompressor=threshold=-17dB:ratio=3.4:attack=6:release=75"
+    },
+    "fire_v2": {
+      "ant_class": "fire",
+      "title": "Southern Hothead",
+      "voice": "en-US-ChristopherNeural",
+      "rate": "+6%",
+      "pitch": "-2Hz",
+      "formantScale": 0.98,
+      "eq": "highpass=f=100,equalizer=f=450:t=q:w=1.0:g=3,equalizer=f=2200:t=q:w=1.2:g=2.5,acompressor=threshold=-18dB:ratio=3:attack=8:release=85"
+    },
+    "fire_v3": {
+      "ant_class": "fire",
+      "title": "Crackling Cinder Imp",
+      "voice": "en-US-EmmaMultilingualNeural",
+      "rate": "+15%",
+      "pitch": "+16Hz",
+      "formantScale": 1.11,
+      "eq": "highpass=f=150,equalizer=f=4200:t=q:w=1.3:g=4,acompressor=threshold=-17dB:ratio=3.2:attack=7:release=75"
+    },
+    "fire_v4": {
+      "ant_class": "fire",
+      "title": "Cool Confident Blaze",
+      "voice": "en-US-SteffanNeural",
+      "rate": "+4%",
+      "pitch": "-4Hz",
+      "formantScale": 0.97,
+      "eq": "highpass=f=95,equalizer=f=180:t=q:w=1.1:g=2.5,equalizer=f=2500:t=q:w=1.2:g=2,acompressor=threshold=-18dB:ratio=3:attack=10:release=95"
+    },
+    "fire_v5": {
+      "ant_class": "fire",
+      "title": "Aussie Bushfire Spark",
+      "voice": "en-AU-WilliamMultilingualNeural",
+      "rate": "+12%",
+      "pitch": "+6Hz",
+      "formantScale": 1.02,
+      "eq": "highpass=f=110,equalizer=f=2800:t=q:w=1.2:g=2.5,acompressor=threshold=-18dB:ratio=3:attack=8:release=85"
+    },
+    "fire_v6": {
+      "ant_class": "fire",
+      "title": "\u2b50 Bomber-v5 Style Cartoon Base",
+      "voice": "en-US-MichelleNeural",
+      "rate": "+18%",
+      "pitch": "+20Hz",
+      "formantScale": 1.15,
+      "eq": "highpass=f=150,equalizer=f=3600:t=q:w=1.2:g=3,acompressor=threshold=-16dB:ratio=3.5:attack=5:release=70"
+    },
+    "combat_v1": {
+      "ant_class": "combat",
+      "title": "Gruff Drill Sergeant",
+      "voice": "en-US-EricNeural",
+      "rate": "+6%",
+      "pitch": "-16Hz",
+      "formantScale": 0.94,
+      "eq": "highpass=f=110,equalizer=f=190:t=q:w=1.0:g=3.5,equalizer=f=2400:t=q:w=1.3:g=2.5,acompressor=threshold=-16dB:ratio=3.8:attack=5:release=70"
+    },
+    "combat_v2": {
+      "ant_class": "combat",
+      "title": "Heavy Armored Brawler",
+      "voice": "en-US-ChristopherNeural",
+      "rate": "-4%",
+      "pitch": "-22Hz",
+      "formantScale": 0.89,
+      "eq": "highpass=f=85,equalizer=f=140:t=q:w=1.0:g=4.5,lowpass=f=5600,acompressor=threshold=-16dB:ratio=3.6:attack=6:release=85"
+    },
+    "combat_v3": {
+      "ant_class": "combat",
+      "title": "Action-Hero Commando",
+      "voice": "en-US-GuyNeural",
+      "rate": "+8%",
+      "pitch": "-6Hz",
+      "formantScale": 0.97,
+      "eq": "highpass=f=100,equalizer=f=200:t=q:w=1.0:g=2,equalizer=f=3000:t=q:w=1.2:g=2.5,acompressor=threshold=-17dB:ratio=3.2:attack=7:release=80"
+    },
+    "combat_v4": {
+      "ant_class": "combat",
+      "title": "Pint-Sized Napoleon",
+      "voice": "en-NZ-MitchellNeural",
+      "rate": "+14%",
+      "pitch": "+14Hz",
+      "formantScale": 1.08,
+      "eq": "highpass=f=130,equalizer=f=2500:t=q:w=1.2:g=3.5,acompressor=threshold=-16dB:ratio=3.8:attack=5:release=70"
+    },
+    "combat_v5": {
+      "ant_class": "combat",
+      "title": "British Royal Guard",
+      "voice": "en-GB-OliverNeural",
+      "rate": "+2%",
+      "pitch": "-10Hz",
+      "formantScale": 0.95,
+      "eq": "highpass=f=95,equalizer=f=220:t=q:w=1.0:g=2.5,equalizer=f=2600:t=q:w=1.2:g=2,acompressor=threshold=-17dB:ratio=3.2:attack=8:release=85"
+    },
+    "combat_v6": {
+      "ant_class": "combat",
+      "title": "\u2b50 Bomber-v5 Style Cartoon Base",
+      "voice": "en-US-MichelleNeural",
+      "rate": "+18%",
+      "pitch": "+20Hz",
+      "formantScale": 1.15,
+      "eq": "highpass=f=150,equalizer=f=3600:t=q:w=1.2:g=3,acompressor=threshold=-16dB:ratio=3.5:attack=5:release=70"
+    },
+    "thief_v1": {
+      "ant_class": "thief",
+      "title": "Sly Street Pickpocket",
+      "voice": "en-US-SteffanNeural",
+      "rate": "+14%",
+      "pitch": "+4Hz",
+      "formantScale": 1.02,
+      "eq": "highpass=f=130,equalizer=f=180:t=q:w=1.0:g=2.5,equalizer=f=4500:t=q:w=1.4:g=3.5,acompressor=threshold=-18dB:ratio=3.2:attack=6:release=75"
+    },
+    "thief_v2": {
+      "ant_class": "thief",
+      "title": "Cheeky Cockney Rogue",
+      "voice": "en-GB-OliverNeural",
+      "rate": "+14%",
+      "pitch": "+14Hz",
+      "formantScale": 1.07,
+      "eq": "highpass=f=130,equalizer=f=3200:t=q:w=1.2:g=3,acompressor=threshold=-17dB:ratio=3.2:attack=7:release=80"
+    },
+    "thief_v3": {
+      "ant_class": "thief",
+      "title": "Irish Trickster",
+      "voice": "en-IE-ConnorNeural",
+      "rate": "+14%",
+      "pitch": "+8Hz",
+      "formantScale": 1.03,
+      "eq": "highpass=f=120,equalizer=f=2900:t=q:w=1.2:g=2.5,acompressor=threshold=-18dB:ratio=3:attack=8:release=85"
+    },
+    "thief_v4": {
+      "ant_class": "thief",
+      "title": "Squeaky Mischief Goblin",
+      "voice": "en-US-RogerNeural",
+      "rate": "+18%",
+      "pitch": "+20Hz",
+      "formantScale": 1.14,
+      "eq": "highpass=f=160,equalizer=f=3600:t=q:w=1.2:g=3.5,acompressor=threshold=-17dB:ratio=3.4:attack=5:release=70"
+    },
+    "thief_v5": {
+      "ant_class": "thief",
+      "title": "Smooth Velvet Bandit",
+      "voice": "en-US-AriaNeural",
+      "rate": "+10%",
+      "pitch": "+2Hz",
+      "formantScale": 1.01,
+      "eq": "highpass=f=120,equalizer=f=3400:t=q:w=1.2:g=2.5,acompressor=threshold=-18dB:ratio=2.8:attack=9:release=90"
+    },
+    "thief_v6": {
+      "ant_class": "thief",
+      "title": "\u2b50 Bomber-v5 Style Cartoon Base",
+      "voice": "en-US-MichelleNeural",
+      "rate": "+18%",
+      "pitch": "+20Hz",
+      "formantScale": 1.15,
+      "eq": "highpass=f=150,equalizer=f=3600:t=q:w=1.2:g=3,acompressor=threshold=-16dB:ratio=3.5:attack=5:release=70"
+    },
+    "thief_v7": {
+      "ant_class": "thief",
+      "title": "Sneaky Tiny Cartoon Imp (Kokoro)",
+      "voice": "kokoro:af_sky",
+      "rate": "1.22",
+      "pitch": "+0Hz",
+      "formantScale": 1.16,
+      "eq": "highpass=f=160,equalizer=f=3800:t=q:w=1.2:g=3.5,acompressor=threshold=-16dB:ratio=3.4:attack=5:release=65"
+    },
+    "thief_v8": {
+      "ant_class": "thief",
+      "title": "Raspy Back-Alley Weasel (Kokoro)",
+      "voice": "kokoro:am_fenrir",
+      "rate": "1.18",
+      "pitch": "+0Hz",
+      "formantScale": 1.14,
+      "eq": "highpass=f=150,equalizer=f=1450:t=q:w=1.3:g=4,equalizer=f=3600:t=q:w=1.2:g=3,acompressor=threshold=-16dB:ratio=3.6:attack=5:release=70"
+    },
+    "thief_v9": {
+      "ant_class": "thief",
+      "title": "Sly British Cat-Burglar (Kokoro)",
+      "voice": "kokoro:bf_lily",
+      "rate": "1.16",
+      "pitch": "+0Hz",
+      "formantScale": 1.09,
+      "eq": "highpass=f=140,equalizer=f=4200:t=q:w=1.3:g=3.5,acompressor=threshold=-17dB:ratio=3.2:attack=6:release=75"
+    },
+    "thief_v10": {
+      "ant_class": "thief",
+      "title": "Theatrical Heist Mastermind (Kokoro)",
+      "voice": "kokoro:bm_george",
+      "rate": "1.15",
+      "pitch": "+0Hz",
+      "formantScale": 1.06,
+      "eq": "highpass=f=120,equalizer=f=2400:t=q:w=1.2:g=3,equalizer=f=4600:t=q:w=1.4:g=2.5,acompressor=threshold=-17dB:ratio=3.2:attack=6:release=75"
+    },
+    "thief_v11": {
+      "ant_class": "thief",
+      "title": "Mischievous Pint-Sized Gremlin",
+      "voice": "en-GB-MaisieNeural",
+      "rate": "+20%",
+      "pitch": "+12Hz",
+      "formantScale": 1.08,
+      "eq": "highpass=f=160,equalizer=f=3400:t=q:w=1.2:g=3,acompressor=threshold=-16dB:ratio=3.4:attack=5:release=65"
+    },
+    "thief_v12": {
+      "ant_class": "thief",
+      "title": "Hushed Stealth Shadow (Kokoro)",
+      "voice": "kokoro:bm_daniel",
+      "rate": "1.08",
+      "pitch": "+0Hz",
+      "formantScale": 0.97,
+      "eq": "highpass=f=110,equalizer=f=190:t=q:w=1.0:g=3,equalizer=f=5200:t=q:w=1.4:g=4,acompressor=threshold=-18dB:ratio=3.2:attack=6:release=80"
+    },
+    "swimmer_v1": {
+      "ant_class": "swimmer",
+      "title": "Chill Beach Surfer",
+      "voice": "en-US-AndrewNeural",
+      "rate": "+2%",
+      "pitch": "+2Hz",
+      "formantScale": 1.01,
+      "eq": "highpass=f=100,equalizer=f=240:t=q:w=1.0:g=2,equalizer=f=2800:t=q:w=1.2:g=1.5,acompressor=threshold=-19dB:ratio=2.5:attack=12:release=100"
+    },
+    "swimmer_v2": {
+      "ant_class": "swimmer",
+      "title": "Snorkel-Mask Diver",
+      "voice": "en-US-BrianMultilingualNeural",
+      "rate": "+8%",
+      "pitch": "+4Hz",
+      "formantScale": 1.0,
+      "eq": "highpass=f=280,lowpass=f=3000,equalizer=f=950:t=q:w=1.4:g=3.5,acompressor=threshold=-17dB:ratio=3.2:attack=8:release=85"
+    },
+    "swimmer_v3": {
+      "ant_class": "swimmer",
+      "title": "Aussie Reef Explorer",
+      "voice": "en-AU-NatashaNeural",
+      "rate": "+8%",
+      "pitch": "+4Hz",
+      "formantScale": 1.01,
+      "eq": "highpass=f=120,equalizer=f=2600:t=q:w=1.2:g=2,acompressor=threshold=-18dB:ratio=2.8:attack=10:release=90"
+    },
+    "swimmer_v4": {
+      "ant_class": "swimmer",
+      "title": "Bubbly Miniature Splash",
+      "voice": "en-US-AvaMultilingualNeural",
+      "rate": "+14%",
+      "pitch": "+14Hz",
+      "formantScale": 1.1,
+      "eq": "highpass=f=140,equalizer=f=3200:t=q:w=1.2:g=2.5,acompressor=threshold=-17dB:ratio=3:attack=8:release=80"
+    },
+    "swimmer_v5": {
+      "ant_class": "swimmer",
+      "title": "Calm Deep-Sea Specialist",
+      "voice": "en-CA-LiamNeural",
+      "rate": "+4%",
+      "pitch": "-4Hz",
+      "formantScale": 0.98,
+      "eq": "highpass=f=105,equalizer=f=2100:t=q:w=1.2:g=2,acompressor=threshold=-18dB:ratio=2.8:attack=10:release=95"
+    },
+    "swimmer_v6": {
+      "ant_class": "swimmer",
+      "title": "\u2b50 Bomber-v5 Style Cartoon Base",
+      "voice": "en-US-MichelleNeural",
+      "rate": "+18%",
+      "pitch": "+20Hz",
+      "formantScale": 1.15,
+      "eq": "highpass=f=150,equalizer=f=3600:t=q:w=1.2:g=3,acompressor=threshold=-16dB:ratio=3.5:attack=5:release=70"
+    },
+    "bomber_v1": {
+      "ant_class": "bomber",
+      "title": "Unhinged Mad Sapper",
+      "voice": "en-US-RogerNeural",
+      "rate": "+18%",
+      "pitch": "+18Hz",
+      "formantScale": 1.1,
+      "eq": "highpass=f=140,equalizer=f=3400:t=q:w=1.2:g=3.5,acompressor=threshold=-16dB:ratio=3.6:attack=5:release=70"
+    },
+    "bomber_v2": {
+      "ant_class": "bomber",
+      "title": "Grizzled Demo Veteran",
+      "voice": "en-ZA-LukeNeural",
+      "rate": "-2%",
+      "pitch": "-16Hz",
+      "formantScale": 0.92,
+      "eq": "highpass=f=90,equalizer=f=170:t=q:w=1.0:g=3.5,equalizer=f=2100:t=q:w=1.2:g=2,acompressor=threshold=-17dB:ratio=3.2:attack=8:release=85"
+    },
+    "bomber_v3": {
+      "ant_class": "bomber",
+      "title": "Irish Powder-Keg",
+      "voice": "en-IE-ConnorNeural",
+      "rate": "+14%",
+      "pitch": "+10Hz",
+      "formantScale": 1.04,
+      "eq": "highpass=f=120,equalizer=f=2900:t=q:w=1.2:g=2.5,acompressor=threshold=-17dB:ratio=3.2:attack=7:release=80"
+    },
+    "bomber_v4": {
+      "ant_class": "bomber",
+      "title": "Deadpan Boom Specialist",
+      "voice": "en-GB-HollieNeural",
+      "rate": "+2%",
+      "pitch": "-4Hz",
+      "formantScale": 0.98,
+      "eq": "highpass=f=110,equalizer=f=2400:t=q:w=1.2:g=2,acompressor=threshold=-18dB:ratio=2.8:attack=10:release=90"
+    },
+    "bomber_v5": {
+      "ant_class": "bomber",
+      "title": "Cartoon Squeak-Dynamite",
+      "voice": "en-US-MichelleNeural",
+      "rate": "+18%",
+      "pitch": "+20Hz",
+      "formantScale": 1.15,
+      "eq": "highpass=f=150,equalizer=f=3600:t=q:w=1.2:g=3,acompressor=threshold=-16dB:ratio=3.5:attack=5:release=70"
+    },
+    "worker_v7": {
+      "ant_class": "worker",
+      "title": "Steam v1 Gritty Adult \u2014 Blue-Collar Grunt",
+      "voice": "en-US-GuyNeural",
+      "rate": "+2%",
+      "pitch": "-10Hz",
+      "formantScale": 0.95,
+      "eq": "highpass=f=95,equalizer=f=185:t=q:w=1.0:g=2.8,equalizer=f=2500:t=q:w=1.2:g=2,acompressor=threshold=-17dB:ratio=3.2:attack=8:release=85"
+    },
+    "fire_v7": {
+      "ant_class": "fire",
+      "title": "Steam v1 Gritty Adult \u2014 Cold Pyromaniac",
+      "voice": "en-US-EricNeural",
+      "rate": "-2%",
+      "pitch": "-14Hz",
+      "formantScale": 0.93,
+      "eq": "highpass=f=90,equalizer=f=165:t=q:w=1.0:g=3.2,equalizer=f=2650:t=q:w=1.2:g=2.2,acompressor=threshold=-17dB:ratio=3.4:attack=8:release=85"
+    },
+    "combat_v7": {
+      "ant_class": "combat",
+      "title": "Steam v1 Gritty Adult \u2014 Heavy Frontline Bruiser",
+      "voice": "en-US-ChristopherNeural",
+      "rate": "-4%",
+      "pitch": "-22Hz",
+      "formantScale": 0.89,
+      "eq": "highpass=f=85,equalizer=f=140:t=q:w=1.0:g=4.5,lowpass=f=5600,acompressor=threshold=-16dB:ratio=3.6:attack=6:release=85"
+    },
+    "thief_v13": {
+      "ant_class": "thief",
+      "title": "Steam v1 Gritty Adult \u2014 Cynical Heist Operator",
+      "voice": "en-US-SteffanNeural",
+      "rate": "+6%",
+      "pitch": "-8Hz",
+      "formantScale": 0.96,
+      "eq": "highpass=f=105,equalizer=f=185:t=q:w=1.0:g=2.5,equalizer=f=3400:t=q:w=1.3:g=2.8,acompressor=threshold=-18dB:ratio=3.2:attack=6:release=80"
+    },
+    "swimmer_v7": {
+      "ant_class": "swimmer",
+      "title": "Steam v1 Gritty Adult \u2014 Combat Frogman",
+      "voice": "en-CA-LiamNeural",
+      "rate": "+2%",
+      "pitch": "-8Hz",
+      "formantScale": 0.96,
+      "eq": "highpass=f=135,lowpass=f=4800,equalizer=f=540:t=q:w=1.3:g=2.4,equalizer=f=2150:t=q:w=1.2:g=2.0,acompressor=threshold=-17dB:ratio=3.1:attack=8:release=85"
+    },
+    "bomber_v6": {
+      "ant_class": "bomber",
+      "title": "Steam v1 Gritty Adult \u2014 Grizzled Demo Sapper",
+      "voice": "en-ZA-LukeNeural",
+      "rate": "-2%",
+      "pitch": "-16Hz",
+      "formantScale": 0.92,
+      "eq": "highpass=f=90,equalizer=f=170:t=q:w=1.0:g=3.5,equalizer=f=2100:t=q:w=1.2:g=2,acompressor=threshold=-17dB:ratio=3.2:attack=8:release=85"
+    }
+  }
+}

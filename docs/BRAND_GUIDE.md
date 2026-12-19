@@ -134,7 +134,7 @@ Each of the six ant classes owns one distinct, comedic-animated vocal persona so
 | **Swimmer** | Breezy, laid-back surfer/diver — cool under pressure |
 
 ### Voice & UI Audio Standards
-- **Locked Voice Recipes:** Every generated character voice line must log its exact synthesis model, voice ID, acting direction prompt, and post-processing DSP chain in `docs/AUDIO_VOICES.md` so future lines match the established cast seamlessly.
+- **Locked Voice Recipes:** Every generated character voice line must log its exact synthesis model, voice ID, acting direction prompt, and post-processing DSP chain in [`assets/audio_v1/manifest.json`](../assets/audio_v1/manifest.json) and the [Steam v1 48 kHz SFX & 6-Class Voice Pipeline](steam-v1-audio-sfx-voices-432.md) guide so future lines match the established cast seamlessly.
 - **UI & Lobby Soundscape:** Use rich multi-note harmonic chime packs with clean decay tails for lobby joins, ready-ups, countdowns, and tactical pings — avoiding harsh single-oscillator beeps.
 
 ---
