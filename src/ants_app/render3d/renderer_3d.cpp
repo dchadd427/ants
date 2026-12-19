@@ -1823,7 +1823,33 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         apron_prog_.set_vec4("u_lightMix", preset.terrain.light_mix);
         apron_prog_.set_vec4("u_snowParams", preset.terrain.snow_params);
         gl::bind_vertex_array(sky_vao_);
-        gl::draw_arrays(gl::kTriangles, 0, 24);
+        // Terrain leaves the repeating detail LUT on unit 6 and optional grass photos on 8.
+        apron_prog_.set_int("u_turf", has_photo ? 8 : 6);
+        apron_prog_.set_int("u_photo", has_photo ? 1 : 0);
+        if (alpha_feather) {
+            gl::draw_arrays(gl::kTriangles, 0, 24);
+        } else {
+            apron_prog_.set_int("u_vista", 1);
+            gl::draw_arrays_instanced(gl::kTriangles, 0, 96 * 24 * 6, 4);
+
+            // Projected bounds are axis aligned. Submit only visible one-tile sections plus
+            // padding for the widest crowns and their vertical lift at the screen margins.
+            const auto draw_side = [&](int side, float lo, float hi, float length) {
+                const float first = std::max(-5.0f, std::floor(lo - 3.0f));
+                const float end = std::min(length + 5.0f, std::ceil(hi + 6.0f));
+                if (first >= end) return;
+                apron_prog_.set_int("u_vista", 2 + side);
+                apron_prog_.set_float("u_first", first);
+                // 96 blades/petals, 32 stone, 10 twig, 10 fence and 96 shrub triangles.
+                gl::draw_arrays_instanced(gl::kTriangles, 0, 244 * 3, static_cast<gl::GLsizei>(end - first));
+                ++stats_.terrain_draw_calls;
+            };
+            if (min_tz < 0.0f) draw_side(0, min_tx, max_tx, map_w);
+            if (max_tz > map_h) draw_side(1, min_tx, max_tx, map_w);
+            if (min_tx < 0.0f) draw_side(2, min_tz, max_tz, map_h);
+            if (max_tx > map_w) draw_side(3, min_tz, max_tz, map_h);
+            apron_prog_.set_int("u_vista", 0); // shared by showcase and flyover
+        }
         ++stats_.terrain_draw_calls;
         gl::bind_vertex_array(0u);
         if (alpha_feather) { gl::depth_mask(gl::kTrue); gl::disable(gl::kBlend); }
@@ -1831,7 +1857,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 
     // 4a. Gameplay mode: opaque sunlit grassy backyard perimeter apron outside [0..map_w, 0..map_h]
     if (!flyover && (min_tx < 0.05f || max_tx > map_w - 0.05f || min_tz < 0.05f || max_tz > map_h - 0.05f)) {
-        draw_meadow_apron(64.0f, false);
+        draw_meadow_apron(std::max({64.0f, -min_tx, max_tx - map_w, -min_tz, max_tz - map_h}) + 3.0f, false);
     }
 
     // 4b. Soft grounded contact shadow AO directly beneath visible ants (1 instanced draw call)
