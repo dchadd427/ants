@@ -570,6 +570,7 @@ void run_stand_tests() {
             build(sim, 100, 900, 700);                                                                       // a match of 700 ticks: 400 are left at tick 300
             LevelPlan p = plan;
             p.rush_min_left = 800;
+            p.rush_desperate_deficit = 0;                                                                    // (the comeback of (g) halves the cutoff: this is the plain gate)
             Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(p), 4, 4);
             rig.run(400);
             ASSERT_EQ(rig.as<StandardBot>().rush().rushes_started(), 0u);
@@ -608,6 +609,36 @@ void run_stand_tests() {
                 ASSERT_TRUE(rush.active());
                 ASSERT_EQ(rush.force(), 4u);
             }
+        }
+        {   // (g) the comeback (Issue #219): a Hard bot that is 400 or more points down in the last three minutes commits to a rush that the mid-match gates would refuse: with three typed ants (four
+            //     otherwise), and in the last 400 ticks (down to the last 200); a bot that is only 200 points down, or whose plan has no comeback, keeps the gates
+            ASSERT_EQ(plan_for(Level::Hard).rush_desperate_deficit, 400u);
+            const auto started = [&](uint32_t desperate_deficit, int32_t leader, bool three_typed, uint32_t match_ticks, uint32_t run_ticks, uint32_t after) {
+                sim::SimulationEngine sim;
+                build(sim, 100, leader, match_ticks);
+                if (three_typed) {
+                    sim.spawn_unit(0, sim::AntType::Combat, TileCoord{11, 14});
+                    sim.spawn_unit(0, sim::AntType::Bomber, TileCoord{13, 14});
+                } else {
+                    sim.spawn_unit(0, sim::AntType::Combat, TileCoord{11, 14});
+                    sim.spawn_unit(0, sim::AntType::Combat, TileCoord{12, 14});
+                    sim.spawn_unit(0, sim::AntType::Bomber, TileCoord{13, 14});
+                }
+                LevelPlan p = plan;
+                p.rush_workers = false;
+                p.rush_desperate_deficit = desperate_deficit;
+                p.rush_after = after;
+                Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(p), 4, 4);
+                rig.run(run_ticks);
+                return rig.as<StandardBot>().rush().rushes_started();
+            };
+            ASSERT_EQ(started(0, 900, true, 3000, 200, 100), 0u);                                          // three typed ants: no rush without the comeback ...
+            ASSERT_EQ(started(400, 900, true, 3000, 200, 100), 1u);                                        // ... and a rush with it (the Combat Ant, the Combat Ant and the Bomber; the Thief is the raids')
+            ASSERT_EQ(started(400, 500, true, 3000, 200, 100), 1u);                                        // exactly 400 down (500 against 100) is enough ...
+            ASSERT_EQ(started(400, 400, true, 3000, 200, 100), 0u);                                        // ... 300 down is not
+            ASSERT_EQ(started(400, 900, true, 14400, 200, 100), 0u);                                       // early in a long match (more than three minutes left) the gates hold
+            ASSERT_EQ(started(0, 900, false, 700, 400, 350), 0u);                                          // 300 ticks left: not in the last 400 ...
+            ASSERT_EQ(started(400, 900, false, 700, 400, 350), 1u);                                        // ... unless it is the comeback (the last 200 ticks)
         }
     } TEST_END();
 

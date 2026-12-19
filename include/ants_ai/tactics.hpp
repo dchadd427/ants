@@ -493,6 +493,8 @@ struct LevelPlan {
     uint32_t rush_after{3600};           // ... not before this tick, and not in the last rush_min_left ticks (nothing to gain)
     uint32_t rush_min_left{400};
     uint32_t rush_ticks{3600};           // a rush lasts at most this long
+    uint32_t rush_desperate_deficit{0};  // the comeback: with a deficit of at least this many points (0: off) in the last rush_desperate_left ticks the gates of a rush are eased (see RushTask::step) ...
+    uint32_t rush_desperate_left{3600};  // ... a rush may begin in the last rush_min_left / 2 ticks, with three ants, against a hill whose defenders are worth half of the force, and a refused rush is asked again after 10 seconds
     bool rush_workers{false};            // ... Workers go too (they kill nothing above two hit points and leave the piles: that cost 30 to 75 points a match for no win); false: the typed ants only
     bool water_hunt{false};              // a non-Swimmer enemy near unbridged water (1..4 knockback blows from drowning) is hunted at any hit points, and non-Combat ants finish the chain
     bool vicinity_hunt{false};           // (Medium, Hard) a low-health enemy (1..3 hit points) anywhere within hunt_reach on the same walker component is hunted and chained in succession

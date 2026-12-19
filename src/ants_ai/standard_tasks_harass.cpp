@@ -56,7 +56,12 @@ void SabotageTask::step(TaskContext& c) {
         const auto fires = std::count_if(v.mine().begin(), v.mine().end(), [](const auto& a) { return a.type == sim::AntType::Fire; });
         const bool pause = tactics_.base_fire_in || fires <= 1 || v.mine().size() <= 4u;
         if (caster && c.ledger.owner(ant_) == id()) {
-            if (pause && caster->state == sim::UnitState::Walking) c.orders.stop({ant_}, Priority::Urgent);
+            if (pause && (caster->state == sim::UnitState::Walking || caster->idle())) {
+                // Issue #219: a stop here left the Fire Ant standing idle in the open field (the idle jobs skip Fire Ants), and so did a pause that found it at rest there: it walks home instead, to the walls and the defence of its own hill
+                const HillInfo& own_hill = c.map.hill(c.seat);
+                if (own_hill.present && caster->tile.chebyshev_dist(own_hill.entrance) > 1) c.orders.move({ant_}, own_hill.entrance, Priority::Urgent);
+                else if (caster->state == sim::UnitState::Walking) c.orders.stop({ant_}, Priority::Urgent);
+            }
             else if (job_tile_.x >= 0 && v.has_grid() && !v.grid().has_fire_at(job_tile_) &&
                      abort_walk_in(c, *caster, job_tile_)) cast_after_ = now + 24u;
         }

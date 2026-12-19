@@ -822,6 +822,10 @@ constexpr uint64_t kGatherTicks = 1500;             // the force does not wait l
 constexpr int32_t kRushRadius = 18;                 // the ants of the leader within this many tiles of his queue row are the targets
 constexpr uint32_t kRushPauseTicks = 1800;          // the next rush begins after this long at the earliest
 constexpr uint64_t kRushLastTicks = 100;            // no rush in the last ticks of the match
+constexpr size_t kDesperateMinForce = 3;            // the comeback (plan.rush_desperate_deficit, Issue #219): a rush begins with this many ants ...
+constexpr uint32_t kDesperateBeginPercent = 50;     // ... against a hill whose defenders are worth up to twice the force (80 percent otherwise: the force must be at least that of the defenders) ...
+constexpr uint32_t kDesperateAssaultPercent = 40;   // ... and an assault goes on until the force is worth 40 percent of the defenders (60 otherwise)
+constexpr uint32_t kDesperatePauseTicks = 200;      // ... and a rush that was refused or ended is asked again after ten seconds (1,800 ticks otherwise)
 
 // A tile on the way from the own hill to the leader's where his walk from his hill costs kRallyCost: the cost field of the leader is walked downhill from the own hill's waiting tile
 sim::TileCoord rally_tile(TaskContext& c, uint8_t target) {
@@ -905,13 +909,18 @@ void RushTask::step(TaskContext& c) {
     const HillInfo* foe_hill = st.leader >= 0 ? &c.map.hill(static_cast<uint8_t>(st.leader)) : nullptr;
     const bool leader_ok = foe_hill != nullptr && foe_hill->present && !v.rows()[static_cast<size_t>(st.leader)].dropped;
     const bool deficit_ok = st.war >= plan.rush_tier && st.deficit >= static_cast<int32_t>(plan.rush_deficit);
+    // The comeback (Issue #219): far behind in the last minutes, a bot does not concede the clock. The gates that keep a rush safe in the middle of a match (the last 400 ticks, four ants, a force that matches the
+    // defenders, 90 seconds between rushes) are eased; the war tier, the reserve and the guard stance still hold.
+    const bool desperate = plan.rush_desperate_deficit > 0 && st.deficit >= static_cast<int32_t>(plan.rush_desperate_deficit) && v.ticks_left() <= plan.rush_desperate_left;
+    if (desperate) paused_until_ = std::min<uint64_t>(paused_until_, now + kDesperatePauseTicks);
+    const uint32_t min_left = desperate ? plan.rush_min_left / 2u : plan.rush_min_left;
     if (active_) {                                                                    // is it over?
         const bool caught_up = st.war < plan.rush_tier && st.deficit < static_cast<int32_t>(plan.rush_deficit / 2);
         if (!leader_ok || st.leader != target_ || caught_up || now > started_ + plan.rush_ticks || v.ticks_left() <= kRushLastTicks) {
             disband(c, now);
             return;
         }
-    } else if (!leader_ok || !deficit_ok || now < plan.rush_after || now < paused_until_ || v.ticks_left() < plan.rush_min_left) {
+    } else if (!leader_ok || !deficit_ok || now < plan.rush_after || now < paused_until_ || v.ticks_left() < min_left) {
         if (!force_.empty()) disband(c, now);
         return;
     }
@@ -949,7 +958,7 @@ void RushTask::step(TaskContext& c) {
         return theirs;
     };
     if (!active_) {
-        if (force_.size() + cands.size() < kRushMinForce) return;
+        if (force_.size() + cands.size() < (desperate ? kDesperateMinForce : kRushMinForce)) return;
         Strength own;
         for (const auto& m : force_) {
             const AntView* a = find_ant(v.mine(), m.first);
@@ -957,8 +966,8 @@ void RushTask::step(TaskContext& c) {
         }
         for (const AntView* a : cands) own.add(a->hp, blow_damage(a->type));
         const Strength theirs = hill_defenders(*foe_hill, static_cast<uint8_t>(st.leader));
-        if (plan.score_discipline && theirs.n > 0 && own.value() * 100u < theirs.value() * 80u) {
-            paused_until_ = now + kRushPauseTicks;
+        if (plan.score_discipline && theirs.n > 0 && own.value() * 100u < theirs.value() * (desperate ? kDesperateBeginPercent : 80u)) {
+            paused_until_ = now + (desperate ? kDesperatePauseTicks : kRushPauseTicks);
             return;
         }
         const sim::TileCoord rally = rally_tile(c, static_cast<uint8_t>(st.leader));
@@ -1001,7 +1010,7 @@ void RushTask::step(TaskContext& c) {
             if (a != nullptr) own.add(a->hp, blow_damage(a->type));
         }
         const Strength theirs = hill_defenders(hill, static_cast<uint8_t>(target_));
-        if (plan.score_discipline && theirs.n > 0 && own.value() * 100u < theirs.value() * 60u) {
+        if (plan.score_discipline && theirs.n > 0 && own.value() * 100u < theirs.value() * (desperate ? kDesperateAssaultPercent : 60u)) {
             disband(c, now);
             return;
         }
