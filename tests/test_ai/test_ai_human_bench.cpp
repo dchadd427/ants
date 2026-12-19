@@ -1298,4 +1298,37 @@ void run_human_bench_tests() {
         ASSERT_TRUE(result.seats[1].banked > 0u);
         ASSERT_TRUE(result.seats[1].fires_lit >= 3u);
     } TEST_END();
+
+    TEST_CASE("AI62.31 Issue #219: A Sabotage Fire Ant Whose Fire-In Is Paused Mid-Transit Walks Home Instead Of Standing Idle In The Open Field") {
+        sim::SimulationEngine sim;
+        empty_field(sim, 6231);
+        const TileCoord own = kFightHills[0];
+        sim.set_player_score(1, 400);
+        const uint32_t fire = sim.spawn_unit(0, sim::AntType::Fire, TileCoord{own.x + 5, own.y + 5});
+        const uint32_t spare = sim.spawn_unit(0, sim::AntType::Fire, TileCoord{own.x + 6, own.y + 5});
+        for (int i = 0; i < 5; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{own.x + 3 + i, own.y + 7});
+        sim.spawn_unit(1, sim::AntType::Worker, TileCoord{kFightHills[1].x + 2, kFightHills[1].y + 6});
+        LevelPlan plan = plan_for(Level::Hard);                                                    // (the shipped Round-5 plan: the pause belongs to it)
+        plan.sabotage = true;
+        plan.sabotage_after = 0;
+        plan.sabotage_spare_keeper = false;
+        plan.sabotage_escort = 0;
+        plan.chore_worth = false;
+        Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+        int guard = 0;
+        while (rig.as<StandardBot>().sabotage().working() == 0u && guard++ < 400) rig.run(1);
+        ASSERT_EQ(rig.as<StandardBot>().sabotage().working(), 1u);
+        rig.run(60);                                                                               // out on the open ground, on the way to the enemy gate
+        const uint32_t caster = rig.as<StandardBot>().ledger().owner(fire) == StandardBot::kSabotage ? fire : spare;
+        ASSERT_TRUE(alive(sim, caster));
+        ASSERT_TRUE(sim.get_unit(caster).state == sim::UnitState::Walking);
+        const uint32_t other = caster == fire ? spare : fire;
+        sim.remove_unit_silent(other);                                                             // one Fire Ant is left: the fire-in pauses (fires <= 1)
+        const int32_t start_dist = sim.get_unit(caster).pos.chebyshev_dist(own);
+        ASSERT_TRUE(start_dist > 8);
+        rig.run(200);
+        ASSERT_TRUE(alive(sim, caster));
+        ASSERT_TRUE(sim.get_unit(caster).pos.chebyshev_dist(own) < start_dist - 4);               // (a stop left it where it stood)
+        ASSERT_TRUE(rig.as<StandardBot>().ledger().owner(caster) != StandardBot::kSabotage);
+    } TEST_END();
 }

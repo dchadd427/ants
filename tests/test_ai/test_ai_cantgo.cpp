@@ -405,6 +405,7 @@ void run_cantgo_tests() {
                         without_thief_batch(p);
                         p.hazard_reposition = false;
                         p.r5_tactics = false;
+                        p.rush_desperate_deficit = 0;                                          // (the comeback rush of Issue #219 is of a later round: it moves the orders of both arms, not the rules under test)
                         p.cantgo_aware = aware;
                     });
                 };
