@@ -1448,7 +1448,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             z_anchor_offset = lerpf(kGroundAnchorZOffset, shore.parallax_z, plunge);
         } else if (is_exiting) {
             const float rise = smooth01(clip_u / 0.45f);
-            water_y_offset = lerpf(-0.56f * ant_scale, 0.0f, rise);
+            water_y_offset = lerpf(kSwimmerExitStartDepthFrac * ant_scale, 0.0f, rise);
             shore_w = 1.0f - rise;
             z_anchor_offset = lerpf(shore.parallax_z, kGroundAnchorZOffset, smooth01(clip_u / 0.55f));
         } else if (is_water_work) {

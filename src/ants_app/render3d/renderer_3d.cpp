@@ -1775,8 +1775,10 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                             g.main_instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
         }
 
-        // 6b. Power-ups: punch a far-plane depth hole strictly over 6a ground props/bolts, then render at real
-        // low depth so power-ups sit cleanly above bolts while remaining strictly under ants and overhead canopies.
+        // 6b. Power-ups: punch a far-plane depth hole strictly over the LOW 6a ground props (bolts, screws, pebbles,
+        // flat food), then render at real depth so power-ups sit cleanly above them. Everything tall (grass, flowers,
+        // rocks, toys; see ItemsRenderer3D::is_overhead_prop) skipped 6a and is drawn in 6d, so the hole can never
+        // erase it and a power-up can never be drawn over a tuft or prop that stands in front of it.
         if (has_powerups) {
             gl::color_mask(gl::kFalse, gl::kFalse, gl::kFalse, gl::kFalse);
             gl::depth_mask(gl::kTrue);
@@ -1816,8 +1818,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             }
         }
 
-        // 6d. Tall overhead canopy plants (flowers, clovers) with normal GL_LESS depth so overhead blossoms
-        //     occlude ground power-ups & ants underneath like a true 3D canopy while stems sort naturally.
+        // 6d. Tall overhead props (all grass, flowers, clovers, mushrooms, tall plants, rocks and big toys) with
+        //     normal GL_LESS depth so they occlude ground power-ups & ants standing behind or beneath them like a
+        //     true 3D canopy while stems sort naturally.
         if (has_canopy) {
             active_pbr().set_vec4("u_snowParams", preset.terrain.snow_params);
             for (const auto& g : items_.draw_groups()) {

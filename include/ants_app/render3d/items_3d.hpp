@@ -124,6 +124,14 @@ public:
         return (is_powerup || is_anthill) && !skip_shadow;
     }
 
+    /// Props that stand tall enough to hide a power-up or an ant behind them (flowers, clovers, every grass
+    /// tuft, mushrooms, leaves, tall plants, and any solid prop at least `kOverheadMinHeight` tall). They are
+    /// drawn after the power-ups and ants with ordinary GL_LESS depth, so they occlude what stands behind or
+    /// beneath them instead of being punched through by the power-up depth pass. Low ground props (bolts,
+    /// screws, pebbles, crayons, flat food) return false: power-ups deliberately sit on top of those.
+    static constexpr float kOverheadMinHeight = 0.60f;
+    static bool is_overhead_prop(const ItemMetric& metric) noexcept;
+
     /// Mixes one dynamic-shadow item instance into an FNV-1a pose hash so shadow caches stay
     /// synchronized with smooth per-frame rotation, hover, and motion.
     static uint64_t mix_dynamic_shadow_instance(uint64_t hash,
