@@ -510,6 +510,13 @@ int main() {
         ASSERT_GT(eng.grid().platforms()[0].row, 0);
 
         // 5. Returning from GRANDCANYON.LVL to SMALL.LVL / ISLANDS.LVL resets 100% flat and clears platforms.
+        ants::assets::LevelData treasure;
+        ASSERT_TRUE(treasure.load_from_file(find_map("Original-Ants/Maps/TREASURE.LVL")));
+        eng.init(treasure, 405u);
+        ASSERT_FALSE(eng.has_elevation());
+        ASSERT_FALSE(eng.grid().has_elevation());
+        ASSERT_FALSE(eng.grid().canyon());
+
         eng.init(small_lvl, 405u);
         ASSERT_FALSE(eng.has_elevation());
         ASSERT_FALSE(eng.grid().canyon());

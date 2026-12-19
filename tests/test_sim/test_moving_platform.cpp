@@ -1,3 +1,4 @@
+#include "ants_sim/canyon_rim.hpp"
 #include "ants_sim/sim_engine.hpp"
 #include "ants_ai/bot_controller.hpp"
 #include "ants_assets/lvl_parser.hpp"
@@ -21,6 +22,34 @@ static TileCoord location(const SimulationEngine& sim, uint32_t id) {
 }
 
 int main() {
+    // The visual contour can round both sides of a step, but never
+    // recategorise a tile centre or open a gap across a dock.
+    constexpr int steps = canyon_rim::kSteps;
+    for (int side = 0; side < 2; ++side) {
+        for (int row = 0; row < 36; ++row) {
+            const float edge = static_cast<float>(MovingPlatform::bank(row));
+            const float x = canyon_rim::extent(row * steps + steps / 2, side);
+            require(x > edge - 0.5f && x < edge + 0.5f, "rim crossed a tile centre");
+        }
+        for (std::size_t lane = 0; lane < 3u; ++lane) {
+            const int start = MovingPlatform::at(lane, 0).row * steps;
+            for (int j = 0; j <= MovingPlatform::depth * steps; ++j)
+                require(canyon_rim::extent(start + j, side) == 17.0f, "dock not flush");
+        }
+        const float bend = canyon_rim::extent(3 * steps, side);
+        require(bend > 14.5f && bend < 15.5f, "rim still stepped");
+        // Rows 11..13 climb one tile per row. A straight diagonal advances
+        // 0.5 tile across the middle half of row 12. A square step jumps
+        // a full tile across the middle quarter of either transition.
+        const auto rim = [side](int sample) { return canyon_rim::extent(sample, side); };
+        require(rim(12 * steps + 3 * steps / 4) - rim(12 * steps + steps / 4) < 0.30f,
+                "diagonal lost its tile shoulder");
+        for (int row : {12, 13}) {
+            const float rise = rim(row * steps + steps / 8) - rim(row * steps - steps / 8);
+            require(rise > 0.35f && rise < 0.85f, "diagonal fillet too flat or abrupt");
+        }
+    }
+
     ants::assets::LevelData level;
     require(level.load_from_file("assets/maps/GRANDCANYON.LVL"), "load Grand Canyon");
     SimulationEngine a, b;

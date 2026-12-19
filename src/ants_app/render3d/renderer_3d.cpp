@@ -1,4 +1,5 @@
 #define ANTS_DEFINE_WEB_GPU_TIMER_IMPL
+#include "ants_sim/canyon_rim.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/render3d/start_backdrop_mood.hpp"
 #include "ants_app/canvas_layout.hpp"
