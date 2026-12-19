@@ -1,4 +1,5 @@
 // The settings menu of the desktop game (game_menu_panel.hpp): one walk over the panel that draws it and lists its places, the input, and the rules of what a press does.
+#include "backyard_3d.hpp"
 #include "ants_app/game_menu_panel.hpp"
 
 #include <algorithm>
@@ -23,7 +24,7 @@ constexpr int32_t kSwitchW = 100, kSliderW = 160, kCycleW = 224, kButtonH = 26;
 constexpr int32_t kFootY = kInB - 26;
 constexpr int32_t kDropRowH = 26, kDropPadY = 4, kDropMaxVisible = 7;
 
-// Frosted dark-glass 3D UI layout constants (720 x 484 logical units, matching StartMenu3D / MapSelect3D / Hud3D / Scorecard3D)
+// Backyard 3D UI layout constants (720 x 484 logical units, matching StartMenu3D / MapSelect3D / Hud3D / Scorecard3D)
 constexpr int32_t kHeadH3D = 50;
 constexpr int32_t kSideX3D = 18, kSideY3D = 64, kSideW3D = 148, kTabH3D = 34, kTabPitch3D = 40;
 constexpr int32_t kWellX3D = 180, kWellY3D = 64, kWellW3D = 522, kWellH3D = 352;
@@ -31,32 +32,32 @@ constexpr int32_t kFootTop3D = 428, kFootBtnH3D = 30, kFootBtnY3D = 441;
 constexpr int32_t kSliderW3D = 170, kThumbW3D = 14, kSwitchW3D = 104, kCycleW3D = 224, kBtnH3D = 26;
 
 constexpr ColorRGBA kVeil3D{6, 10, 14, 156};
-constexpr ColorRGBA kGlassCard3D{14, 19, 24, 224};
-constexpr ColorRGBA kGlassHead3D{18, 25, 33, 218};
-constexpr ColorRGBA kGlassDeep3D{9, 13, 18, 236};
-constexpr ColorRGBA kGlassShadow3D{4, 7, 10, 188};
-constexpr ColorRGBA kGlassBorder3D{160, 178, 198, 72};
-constexpr ColorRGBA kGlassGlint3D{255, 255, 255, 30};
-constexpr ColorRGBA kDivider3D{148, 166, 186, 46};
+constexpr ColorRGBA kPanelCard3D{36, 32, 23, 224};
+constexpr ColorRGBA kPanelHead3D{66, 43, 23, 218};
+constexpr ColorRGBA kPanelDeep3D{21, 22, 16, 236};
+constexpr ColorRGBA kPanelShadow3D{15, 9, 3, 188};
+constexpr ColorRGBA kPanelBorder3D{221, 177, 104, 72};
+constexpr ColorRGBA kPanelGlint3D{255, 255, 255, 30};
+constexpr ColorRGBA kDivider3D{207, 172, 113, 46};
 
 constexpr ColorRGBA kGold3D{240, 188, 86, 255};
 constexpr ColorRGBA kGoldRim3D{240, 188, 86, 118};
-constexpr ColorRGBA kEmeraldIdle3D{22, 138, 74, 244};
-constexpr ColorRGBA kEmeraldHover3D{32, 168, 92, 252};
-constexpr ColorRGBA kEmeraldPress3D{16, 108, 58, 252};
-constexpr ColorRGBA kEmeraldRim3D{112, 244, 168, 235};
-constexpr ColorRGBA kEmeraldActiveBg3D{22, 68, 46, 224};
+constexpr ColorRGBA kEmeraldIdle3D{76, 117, 39, 244};
+constexpr ColorRGBA kEmeraldHover3D{104, 148, 50, 252};
+constexpr ColorRGBA kEmeraldPress3D{48, 81, 28, 252};
+constexpr ColorRGBA kEmeraldRim3D{188, 218, 104, 235};
+constexpr ColorRGBA kEmeraldActiveBg3D{58, 74, 29, 224};
 
-constexpr ColorRGBA kBtnIdle3D{20, 28, 36, 214};
-constexpr ColorRGBA kBtnHover3D{32, 44, 56, 236};
-constexpr ColorRGBA kBtnPress3D{11, 16, 22, 244};
+constexpr ColorRGBA kBtnIdle3D{53, 40, 26, 214};
+constexpr ColorRGBA kBtnHover3D{91, 66, 35, 236};
+constexpr ColorRGBA kBtnPress3D{29, 21, 14, 244};
 constexpr ColorRGBA kCrimsonRim3D{226, 86, 92, 218};
 constexpr ColorRGBA kCrimsonBg3D{56, 18, 24, 230};
 constexpr ColorRGBA kCrimsonHover3D{82, 24, 32, 242};
 
-constexpr ColorRGBA kTextPrimary3D{244, 247, 250, 255};
-constexpr ColorRGBA kTextSecondary3D{184, 196, 210, 235};
-constexpr ColorRGBA kTextMuted3D{132, 146, 162, 208};
+constexpr ColorRGBA kTextPrimary3D{255, 245, 219, 255};
+constexpr ColorRGBA kTextSecondary3D{226, 210, 176, 235};
+constexpr ColorRGBA kTextMuted3D{194, 180, 151, 208};
 
 const ColorRGBA kCream{244, 236, 226, 255};
 const ColorRGBA kDim{168, 194, 184, 255};
@@ -323,7 +324,7 @@ void draw_and_collect_dropdown(const Tools& t,
             t.fill(list_x - 3, list_y - 2, list_w + 6, list_h + 6, ColorRGBA{2, 5, 8, 205});
             t.fill(list_x, list_y, list_w, list_h, ColorRGBA{11, 17, 24, 248});
             t.outline(list_x, list_y, list_w, list_h, ColorRGBA{240, 188, 86, 200});
-            t.fill(list_x + 1, list_y + 1, list_w - 2, 1, kGlassGlint3D);
+            t.fill(list_x + 1, list_y + 1, list_w - 2, 1, kPanelGlint3D);
         } else {
             t.fill(list_x - 2, list_y - 2, list_w + 4, list_h + 4, ColorRGBA{0, 0, 0, 190});
             t.fill(list_x, list_y, list_w, list_h, kGround);
@@ -779,11 +780,11 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
     const auto is_pressed = [&](Part part, int row, int word) {
         return pressing_ && pressed_.part == part && pressed_.row == row && pressed_.word == word;
     };
-    const auto draw_glass_btn = [&](int32_t ux, int32_t uy, int32_t uw, int32_t uh, const std::string& label,
+    const auto draw_framed_btn = [&](int32_t ux, int32_t uy, int32_t uw, int32_t uh, const std::string& label,
                                     bool active, bool hovered, bool pressed, bool primary, bool destructive, double em) {
         if (renderer == nullptr) return;
         ColorRGBA bg = kBtnIdle3D;
-        ColorRGBA bd = kGlassBorder3D;
+        ColorRGBA bd = kPanelBorder3D;
         ColorRGBA fg = kTextPrimary3D;
         if (primary) {
             if (!pressed) t.fill(ux - 2, uy - 2, uw + 4, uh + 4, ColorRGBA{42, 214, 118, hovered ? uint8_t{64} : uint8_t{36}});
@@ -808,6 +809,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
             fg = ColorRGBA{255, 255, 255, 255};
         }
         t.fill(ux, uy, uw, uh, bg);
+        backyard::surface(*renderer, s.rect(ux, uy, uw, uh));
         if (primary && !pressed && uh > 8) {
             t.fill(ux + 1, uy + 1, uw - 2, uh / 2 - 1, ColorRGBA{164, 255, 202, hovered ? uint8_t{42} : uint8_t{26}});
         }
@@ -824,17 +826,19 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
     const bool drop_open = dropdown_row_ >= 0 && !question;
     const bool hover_blocked = question || drop_open;
 
-    // 1. Backdrop veil & frosted dark-glass modal card
+    // 1. Backdrop veil & weathered modal card
     if (renderer != nullptr) {
         renderer->fill_rect(0, 0, picture_w_, picture_h_, kVeil3D);
-        t.fill(-2, -2, kMenuPanelW + 4, kMenuPanelH + 4, kGlassShadow3D);
+        t.fill(-2, -2, kMenuPanelW + 4, kMenuPanelH + 4, kPanelShadow3D);
         t.fill(4, kMenuPanelH, kMenuPanelW - 8, 4, ColorRGBA{3, 5, 8, 130});
-        t.fill(0, 0, kMenuPanelW, kMenuPanelH, kGlassCard3D);
+        t.fill(0, 0, kMenuPanelW, kMenuPanelH, kPanelCard3D);
+        backyard::surface(*renderer, s.rect(0, 0, kMenuPanelW, kMenuPanelH));
         t.outline(0, 0, kMenuPanelW, kMenuPanelH, kGoldRim3D);
-        t.fill(1, 1, kMenuPanelW - 2, 1, kGlassGlint3D);
+        t.fill(1, 1, kMenuPanelW - 2, 1, kPanelGlint3D);
 
         // Header bar
-        t.fill(1, 1, kMenuPanelW - 2, kHeadH3D, kGlassHead3D);
+        t.fill(1, 1, kMenuPanelW - 2, kHeadH3D, kPanelHead3D);
+        backyard::surface(*renderer, s.rect(1, 1, kMenuPanelW - 2, kHeadH3D));
         t.fill(18, kHeadH3D + 1, kMenuPanelW - 36, 1, ColorRGBA{240, 188, 86, 92});
         t.text("SETTINGS", 25, 34, ColorRGBA{4, 8, 12, 200}, 20.0, 0);
         t.text("SETTINGS", 24, 33, kGold3D, 20.0, 0);
@@ -862,7 +866,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
     if (renderer != nullptr) {
         const bool hov = over(close_r) && !hover_blocked;
         const bool prs = is_pressed(Part::Close, 0, 0);
-        draw_glass_btn(kMenuPanelW - 44, 13, 26, 26, "X", false, hov, prs, false, hov || prs, 12.0);
+        draw_framed_btn(kMenuPanelW - 44, 13, 26, 26, "X", false, hov, prs, false, hov || prs, 12.0);
     }
 
     // 2. Left navigation sidebar
@@ -878,6 +882,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
             const ColorRGBA bd = active ? ColorRGBA{240, 188, 86, 175}
                                : (hov ? ColorRGBA{160, 178, 198, 125} : ColorRGBA{160, 178, 198, 52});
             t.fill(kSideX3D, uy, kSideW3D, kTabH3D, bg);
+            backyard::surface(*renderer, s.rect(kSideX3D, uy, kSideW3D, kTabH3D));
             t.outline(kSideX3D, uy, kSideW3D, kTabH3D, bd);
             if (active) {
                 t.fill(kSideX3D + 1, uy + 1, 3, kTabH3D - 2, kGold3D);
@@ -897,8 +902,8 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
 
     // 3. Right content well
     if (renderer != nullptr) {
-        t.fill(kWellX3D, kWellY3D, kWellW3D, kWellH3D, kGlassDeep3D);
-        t.outline(kWellX3D, kWellY3D, kWellW3D, kWellH3D, kGlassBorder3D);
+        t.fill(kWellX3D, kWellY3D, kWellW3D, kWellH3D, kPanelDeep3D);
+        t.outline(kWellX3D, kWellY3D, kWellW3D, kWellH3D, kPanelBorder3D);
         t.fill(kWellX3D + 1, kWellY3D + 1, kWellW3D - 2, 1, ColorRGBA{255, 255, 255, 18});
     }
     const LayoutRect pane = s.rect(kWellX3D + 2, kWellY3D + 5, kWellW3D - 4, kWellH3D - 10);
@@ -991,18 +996,20 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                         const bool held = dragging_ && pressed_.row == id;
                         const bool hov = !hover_blocked && (held || over(track));
 
-                        t.fill(tx, ty + 7, kSliderW3D, 6, ColorRGBA{20, 30, 40, 240});
+                        t.fill(tx, ty + 7, kSliderW3D, 6, ColorRGBA{22, 16, 10, 240});
                         if (fill_w > 0) {
-                            t.fill(tx, ty + 7, fill_w, 6, ColorRGBA{28, 178, 98, 255});
-                            t.fill(tx + 1, ty + 7, std::max(0, fill_w - 2), 1, ColorRGBA{112, 244, 168, 190});
+                            t.fill(tx, ty + 7, fill_w, 6, ColorRGBA{121, 147, 57, 255});
+                            t.fill(tx + 1, ty + 7, std::max(0, fill_w - 2), 1, ColorRGBA{209, 226, 121, 190});
                         }
-                        t.outline(tx, ty + 7, kSliderW3D, 6, ColorRGBA{160, 178, 198, 70});
+                        t.outline(tx, ty + 7, kSliderW3D, 6, ColorRGBA{217, 171, 99, 110});
 
                         if (held || hov) {
                             t.fill(thumb_x - 2, ty, kThumbW3D + 4, 20, ColorRGBA{240, 188, 86, held ? uint8_t{90} : uint8_t{52}});
                         }
-                        t.fill(thumb_x, ty + 2, kThumbW3D, 16, held ? kGold3D : ColorRGBA{238, 244, 250, 255});
-                        t.outline(thumb_x, ty + 2, kThumbW3D, 16, held ? ColorRGBA{255, 242, 196, 255} : kEmeraldRim3D);
+                        t.fill(thumb_x, ty + 2, kThumbW3D, 16, held ? kGold3D : ColorRGBA{84, 55, 25, 255});
+                        t.outline(thumb_x, ty + 2, kThumbW3D, 16, held ? ColorRGBA{255, 242, 196, 255} : kGold3D);
+                        const LayoutRect thumb = s.rect(thumb_x, ty + 2, kThumbW3D, 16);
+                        backyard::stud(*renderer, thumb.x + thumb.w / 2, thumb.y + thumb.h / 2, thumb.w);
                         t.text(std::to_string(shown_value), right, ty + 14, kGold3D, 13.5, 2);
                     }
                     break;
@@ -1018,14 +1025,14 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                     }
                     if (renderer != nullptr && shown) {
                         t.fill(sx, cy, kSwitchW3D, kBtnH3D, ColorRGBA{12, 18, 24, 236});
-                        t.outline(sx, cy, kSwitchW3D, kBtnH3D, kGlassBorder3D);
+                        t.outline(sx, cy, kSwitchW3D, kBtnH3D, kPanelBorder3D);
                         const bool off_hov = !hover_blocked && over(off_rect);
                         const bool on_hov = !hover_blocked && over(on_rect);
                         const bool off_prs = is_pressed(Part::Word, id, 0);
                         const bool on_prs = is_pressed(Part::Word, id, 1);
 
                         if (!on) {
-                            t.fill(sx + 2, cy + 2, 49, kBtnH3D - 4, off_prs ? kBtnPress3D : ColorRGBA{38, 48, 60, 236});
+                            t.fill(sx + 2, cy + 2, 49, kBtnH3D - 4, off_prs ? kBtnPress3D : ColorRGBA{72, 53, 32, 236});
                             t.outline(sx + 2, cy + 2, 49, kBtnH3D - 4, ColorRGBA{184, 196, 210, 175});
                         } else if (off_hov) {
                             t.fill(sx + 2, cy + 2, 49, kBtnH3D - 4, kBtnHover3D);
@@ -1052,7 +1059,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                             const bool active = static_cast<int>(i) == now;
                             const bool hov = over(r) && !hover_blocked;
                             const bool prs = is_pressed(Part::Word, id, static_cast<int>(i));
-                            draw_glass_btn(x, cy, word_w[i], kBtnH3D, words[i], active, hov, prs, false, false, 12.0);
+                            draw_framed_btn(x, cy, word_w[i], kBtnH3D, words[i], active, hov, prs, false, false, 12.0);
                         }
                         x -= 4;
                     }
@@ -1082,13 +1089,14 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                                            : (hov ? kBtnHover3D : ColorRGBA{14, 21, 30, 236})));
                         const ColorRGBA bd = !interactive ? ColorRGBA{120, 134, 150, 44}
                                            : (is_open || prs ? kGold3D
-                                           : (hov ? ColorRGBA{240, 188, 86, 190} : kGlassBorder3D));
+                                           : (hov ? ColorRGBA{240, 188, 86, 190} : kPanelBorder3D));
                         const ColorRGBA fg = !interactive ? kTextMuted3D
                                            : (is_open || prs ? kGold3D
                                            : (hov ? ColorRGBA{255, 255, 255, 255} : kTextPrimary3D));
                         const ColorRGBA chev_col = !interactive ? ColorRGBA{132, 146, 162, 110}
                                                  : (is_open || hov || prs ? kGold3D : kTextSecondary3D);
                         t.fill(cx, cy, kCycleW3D, kBtnH3D, bg);
+                        backyard::surface(*renderer, s.rect(cx, cy, kCycleW3D, kBtnH3D));
                         t.outline(cx, cy, kCycleW3D, kBtnH3D, bd);
                         if (interactive && !prs) {
                             t.fill(cx + 1, cy + 1, kCycleW3D - 2, 1, ColorRGBA{255, 255, 255, hov || is_open ? uint8_t{36} : uint8_t{18}});
@@ -1119,7 +1127,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                         } else {
                             const bool hov = over(r) && !hover_blocked;
                             const bool prs = is_pressed(Part::Button, id, 0);
-                            draw_glass_btn(right - w, cy, w, kBtnH3D, word, false, hov, prs, false, false, 12.0);
+                            draw_framed_btn(right - w, cy, w, kBtnH3D, word, false, hov, prs, false, false, 12.0);
                         }
                     }
                     break;
@@ -1167,9 +1175,9 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
             t.text("Changes are saved automatically.", 22, kFootBtnY3D + 19, kTextMuted3D, 11.5);
             const bool rhov = over(reset_r) && !hover_blocked;
             const bool rprs = is_pressed(Part::ResetAll, 0, 0);
-            draw_glass_btn(reset_x, kFootBtnY3D, reset_w, kFootBtnH3D, "Reset Defaults",
+            draw_framed_btn(reset_x, kFootBtnY3D, reset_w, kFootBtnH3D, "Reset Defaults",
                            false, rhov, rprs, false, rhov || rprs, 12.0);
-            draw_glass_btn(done_x, kFootBtnY3D, 128, kFootBtnH3D, "Done",
+            draw_framed_btn(done_x, kFootBtnY3D, 128, kFootBtnH3D, "Done",
                            false, over(done_r) && !hover_blocked, is_pressed(Part::Resume, 0, 0), true, false, 13.5);
         }
     } else {
@@ -1190,9 +1198,9 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
             add(Part::RestartTutorial, restart_all_r, 0, 0);
             add(Part::RestartLesson, restart_r, 0, 0);
             if (renderer != nullptr) {
-                draw_glass_btn(restart_all_x, kFootBtnY3D, 126, kFootBtnH3D, "Restart Tutorial",
+                draw_framed_btn(restart_all_x, kFootBtnY3D, 126, kFootBtnH3D, "Restart Tutorial",
                                false, over(restart_all_r) && !hover_blocked, is_pressed(Part::RestartTutorial, 0, 0), false, false, 11.5);
-                draw_glass_btn(restart_x, kFootBtnY3D, 120, kFootBtnH3D, "Restart Lesson",
+                draw_framed_btn(restart_x, kFootBtnY3D, 120, kFootBtnH3D, "Restart Lesson",
                                false, over(restart_r) && !hover_blocked, is_pressed(Part::RestartLesson, 0, 0), false, false, 11.5);
             }
         }
@@ -1201,15 +1209,15 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
         if (renderer != nullptr) {
             const bool rhov = over(reset_r) && !hover_blocked;
             const bool rprs = is_pressed(Part::ResetAll, 0, 0);
-            draw_glass_btn(18, kFootBtnY3D, reset_w, kFootBtnH3D, "Reset Defaults",
+            draw_framed_btn(18, kFootBtnY3D, reset_w, kFootBtnH3D, "Reset Defaults",
                            false, rhov, rprs, false, rhov || rprs, 11.5);
             if (!in_tut) {
                 t.text(watching_ ? "The replay keeps playing." : "The game keeps running.",
                        18 + reset_w + 12, kFootBtnY3D + 19, kTextMuted3D, 11.0);
             }
-            draw_glass_btn(resume_x, kFootBtnY3D, resume_w, kFootBtnH3D, "Resume",
+            draw_framed_btn(resume_x, kFootBtnY3D, resume_w, kFootBtnH3D, "Resume",
                            false, over(resume_r) && !hover_blocked, is_pressed(Part::Resume, 0, 0), true, false, 13.5);
-            draw_glass_btn(leave_x, kFootBtnY3D, 128, kFootBtnH3D, in_tut ? "Exit Tutorial" : "Leave game",
+            draw_framed_btn(leave_x, kFootBtnY3D, 128, kFootBtnH3D, in_tut ? "Exit Tutorial" : "Leave game",
                            false, over(leave_r) && !hover_blocked, is_pressed(Part::Leave, 0, 0), false, true, 13.0);
         }
     }
@@ -1233,12 +1241,13 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
         const game_menu::LeaveWords words = game_menu::leave_words(static_cast<game_menu::LeaveKind>(ask_kind_));
         if (renderer != nullptr) {
             t.fill(0, 0, kMenuPanelW, kMenuPanelH, ColorRGBA{4, 7, 10, 172});
-            t.fill(cx - 2, cyy - 2, cw + 4, ch + 4, kGlassShadow3D);
+            t.fill(cx - 2, cyy - 2, cw + 4, ch + 4, kPanelShadow3D);
             t.fill(cx, cyy, cw, ch, ColorRGBA{14, 19, 24, 246});
+            backyard::surface(*renderer, s.rect(cx, cyy, cw, ch));
             t.fill(cx + 1, cyy + 1, cw - 2, 42, kCrimsonBg3D);
             t.fill(cx + 14, cyy + 43, cw - 28, 1, ColorRGBA{226, 86, 92, 120});
             t.outline(cx, cyy, cw, ch, kCrimsonRim3D);
-            t.fill(cx + 1, cyy + 1, cw - 2, 1, kGlassGlint3D);
+            t.fill(cx + 1, cyy + 1, cw - 2, 1, kPanelGlint3D);
             t.text(words.title, cx + 20, cyy + 29, ColorRGBA{255, 174, 174, 255}, 18.0);
             const std::vector<std::string> body = wrap_hint(t, words.body, cw - 40, 13.0);
             for (size_t i = 0; i < body.size(); ++i) {
@@ -1252,9 +1261,9 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
         add(Part::Stay, stay, 0, 0);
         add(Part::Go, go, 0, 0);
         if (renderer != nullptr) {
-            draw_glass_btn(cx + 20, cyy + ch - 42, 170, kFootBtnH3D, "Stay in the game",
+            draw_framed_btn(cx + 20, cyy + ch - 42, 170, kFootBtnH3D, "Stay in the game",
                            false, over(stay), is_pressed(Part::Stay, 0, 0), true, false, 13.0);
-            draw_glass_btn(cx + cw - 20 - 140, cyy + ch - 42, 140, kFootBtnH3D, words.go,
+            draw_framed_btn(cx + cw - 20 - 140, cyy + ch - 42, 140, kFootBtnH3D, words.go,
                            false, over(go), is_pressed(Part::Go, 0, 0), false, true, 13.0);
         }
     }

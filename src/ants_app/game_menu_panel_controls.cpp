@@ -1,4 +1,5 @@
 // Interactive Controls tab (click-to-rebind hotkeys, per-row Reset, Reset Hotkeys) and Master Reset All Settings
+#include "backyard_3d.hpp"
 // confirmation flow for GameMenuPanel. Split from game_menu_panel.cpp to keep every UI source file compact and modular.
 
 #include "ants_app/game_menu_panel.hpp"
@@ -23,27 +24,27 @@ constexpr int32_t kRowPad = 14, kButtonH = 26;
 constexpr int32_t kWellX3D = 180, kWellY3D = 64, kWellW3D = 522;
 constexpr int32_t kFootBtnH3D = 30;
 
-constexpr ColorRGBA kGlassShadow3D{4, 7, 10, 188};
-constexpr ColorRGBA kGlassBorder3D{160, 178, 198, 72};
-constexpr ColorRGBA kGlassGlint3D{255, 255, 255, 30};
-constexpr ColorRGBA kDivider3D{148, 166, 186, 46};
+constexpr ColorRGBA kPanelShadow3D{15, 9, 3, 188};
+constexpr ColorRGBA kPanelBorder3D{221, 177, 104, 72};
+constexpr ColorRGBA kPanelGlint3D{255, 255, 255, 30};
+constexpr ColorRGBA kDivider3D{207, 172, 113, 46};
 
 constexpr ColorRGBA kGold3D{240, 188, 86, 255};
-constexpr ColorRGBA kEmeraldIdle3D{22, 138, 74, 244};
-constexpr ColorRGBA kEmeraldHover3D{32, 168, 92, 252};
-constexpr ColorRGBA kEmeraldPress3D{16, 108, 58, 252};
-constexpr ColorRGBA kEmeraldRim3D{112, 244, 168, 235};
+constexpr ColorRGBA kEmeraldIdle3D{76, 117, 39, 244};
+constexpr ColorRGBA kEmeraldHover3D{104, 148, 50, 252};
+constexpr ColorRGBA kEmeraldPress3D{48, 81, 28, 252};
+constexpr ColorRGBA kEmeraldRim3D{188, 218, 104, 235};
 
-constexpr ColorRGBA kBtnIdle3D{20, 28, 36, 214};
-constexpr ColorRGBA kBtnHover3D{32, 44, 56, 236};
-constexpr ColorRGBA kBtnPress3D{11, 16, 22, 244};
+constexpr ColorRGBA kBtnIdle3D{53, 40, 26, 214};
+constexpr ColorRGBA kBtnHover3D{91, 66, 35, 236};
+constexpr ColorRGBA kBtnPress3D{29, 21, 14, 244};
 constexpr ColorRGBA kCrimsonRim3D{226, 86, 92, 218};
 constexpr ColorRGBA kCrimsonBg3D{56, 18, 24, 230};
 constexpr ColorRGBA kCrimsonHover3D{82, 24, 32, 242};
 
-constexpr ColorRGBA kTextPrimary3D{244, 247, 250, 255};
-constexpr ColorRGBA kTextSecondary3D{184, 196, 210, 235};
-constexpr ColorRGBA kTextMuted3D{132, 146, 162, 208};
+constexpr ColorRGBA kTextPrimary3D{255, 245, 219, 255};
+constexpr ColorRGBA kTextSecondary3D{226, 210, 176, 235};
+constexpr ColorRGBA kTextMuted3D{194, 180, 151, 208};
 
 const ColorRGBA kCream{244, 236, 226, 255};
 const ColorRGBA kDim{168, 194, 184, 255};
@@ -105,7 +106,7 @@ struct DrawCtx {
                    bool highlighted, bool hovered, bool pressed, bool primary, bool destructive, double em) const {
         if (draw == nullptr) return;
         ColorRGBA bg = kBtnIdle3D;
-        ColorRGBA bd = kGlassBorder3D;
+        ColorRGBA bd = kPanelBorder3D;
         ColorRGBA fg = kTextPrimary3D;
         if (primary) {
             if (!pressed) fill(ux - 2, uy - 2, uw + 4, uh + 4, ColorRGBA{42, 214, 118, hovered ? uint8_t{64} : uint8_t{36}});
@@ -546,12 +547,13 @@ void GameMenuPanel::paint_reset_all_modal_3d(IRenderer* renderer, const IRendere
     const int32_t cw = 446, ch = 186, cx = (kMenuPanelW - cw) / 2, cyy = (kMenuPanelH - ch) / 2;
     if (renderer != nullptr) {
         t.fill(0, 0, kMenuPanelW, kMenuPanelH, ColorRGBA{4, 7, 10, 172});
-        t.fill(cx - 2, cyy - 2, cw + 4, ch + 4, kGlassShadow3D);
+        t.fill(cx - 2, cyy - 2, cw + 4, ch + 4, kPanelShadow3D);
         t.fill(cx, cyy, cw, ch, ColorRGBA{14, 19, 24, 246});
+        backyard::surface(*renderer, s.rect(cx, cyy, cw, ch));
         t.fill(cx + 1, cyy + 1, cw - 2, 42, kCrimsonBg3D);
         t.fill(cx + 14, cyy + 43, cw - 28, 1, ColorRGBA{226, 86, 92, 120});
         t.outline(cx, cyy, cw, ch, kCrimsonRim3D);
-        t.fill(cx + 1, cyy + 1, cw - 2, 1, kGlassGlint3D);
+        t.fill(cx + 1, cyy + 1, cw - 2, 1, kPanelGlint3D);
         t.text("Reset all settings?", cx + 20, cyy + 29, ColorRGBA{255, 174, 174, 255}, 18.0);
         const std::vector<std::string> body = wrap_lines(
             t, "Resets audio, video, interface, gameplay, and all hotkeys to defaults. Your player name and server are kept.",

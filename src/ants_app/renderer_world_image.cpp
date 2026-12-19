@@ -46,6 +46,10 @@ bool Renderer::render_world_image(const ants::assets::LevelData& level, const an
         return false;
     };
     if (!backend_ || archive_ == nullptr) return fail("the renderer is not up");
+    // Match MapSelect3D's fallback to a terrain preview when sprite pixels are unavailable.
+    if (is_view_3d_active() && archive_->is_metadata_only()) {
+        return fail("metadata-only archive has no 2D sprite pixels");
+    }
     if (!backend_->supports_render_targets()) return fail("the device has no render targets");
     const int64_t cols = level.width();
     const int64_t rows = level.height();

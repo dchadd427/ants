@@ -1,4 +1,5 @@
 #include "ants_app/hud_replay_3d.hpp"
+#include "backyard_3d.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,11 +16,11 @@ namespace {
 
 using assets::ColorRGBA;
 
-// Obsidian-and-gold 3D HUD palette (harmonized with hud_3d_render.cpp; zero 1998 sprite reuse).
-constexpr ColorRGBA kDockGlass{10, 15, 21, 226};
+// Slate and brass 3D HUD palette (harmonized with hud_3d_render.cpp; zero 1998 sprite reuse).
+constexpr ColorRGBA kDockSlate{36, 32, 23, 226};
 constexpr ColorRGBA kDockDeep{7, 11, 16, 220};
 constexpr ColorRGBA kDockShadow{3, 5, 8, 186};
-constexpr ColorRGBA kDockBorder{162, 182, 204, 74};
+constexpr ColorRGBA kDockBorder{221, 177, 104, 96};
 constexpr ColorRGBA kDockTopGlint{255, 255, 255, 30};
 constexpr ColorRGBA kDivider{148, 166, 186, 50};
 
@@ -28,12 +29,12 @@ constexpr ColorRGBA kGoldBright{255, 226, 138, 255};
 constexpr ColorRGBA kLiveRed{234, 68, 78, 255};
 constexpr ColorRGBA kLiveRedSoft{255, 132, 138, 255};
 
-constexpr ColorRGBA kTextPrimary{242, 246, 252, 255};
-constexpr ColorRGBA kTextSecondary{178, 192, 208, 235};
-constexpr ColorRGBA kTextMuted{122, 136, 154, 200};
+constexpr ColorRGBA kTextPrimary{255, 245, 219, 255};
+constexpr ColorRGBA kTextSecondary{226, 210, 176, 235};
+constexpr ColorRGBA kTextMuted{194, 180, 151, 200};
 
-constexpr ColorRGBA kBtnIdle{20, 28, 36, 214};
-constexpr ColorRGBA kBtnHover{34, 46, 60, 236};
+constexpr ColorRGBA kBtnIdle{53, 40, 26, 214};
+constexpr ColorRGBA kBtnHover{91, 66, 35, 236};
 constexpr ColorRGBA kBtnPress{10, 16, 22, 244};
 constexpr ColorRGBA kBtnActiveGold{54, 42, 18, 236};
 constexpr ColorRGBA kBtnActiveRed{64, 20, 26, 236};
@@ -219,6 +220,7 @@ void draw_dock_panel(IRenderer& renderer, const LayoutRect& r, ColorRGBA fill, C
     renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, kDockShadow);
     renderer.fill_rect(r.x + 1, r.bottom(), r.w - 2, 2, ColorRGBA{3, 5, 8, 130});
     renderer.fill_rect(r.x, r.y, r.w, r.h, fill);
+    backyard::surface(renderer, r);
     renderer.draw_rect(r.x, r.y, r.w, r.h, border);
     if (r.w > 4) {
         renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, kDockTopGlint);
@@ -263,6 +265,7 @@ void draw_pill_bg(IRenderer& renderer,
         border = with_alpha(accent, 195);
     }
     renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
+    backyard::surface(renderer, r);
     renderer.draw_rect(r.x, r.y, r.w, r.h, border);
     if (active && r.w > 4) {
         renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, with_alpha(accent, 220));
@@ -407,7 +410,7 @@ void ReplayDock3D::render(IRenderer& renderer, const ReplayDockState& state, uin
 
     const LayoutRect& p = layout_.panel;
     const ColorRGBA frame_accent = state.is_live ? with_alpha(kLiveRed, 160) : with_alpha(kGold, 155);
-    draw_dock_panel(renderer, p, kDockGlass, kDockBorder);
+    draw_dock_panel(renderer, p, kDockSlate, kDockBorder);
     draw_dock_corners(renderer, p, 8, frame_accent);
 
     // 1. Top Row: REPLAY / LIVE Badge + Player Action Follow-Cam Pills

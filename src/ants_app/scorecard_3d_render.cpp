@@ -1,10 +1,9 @@
-// Frosted-glass 3D Scorecard & Match Stats renderer using 100% original procedural 3D UI + REAL live .glb models
-// (zero baked/AI images, zero 1998 ants.chd sprites).
-
+// Carved slate scorecard with live 3D portraits.
 #include "ants_app/scorecard_3d.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/scorecard.hpp"
+#include "backyard_3d.hpp"
 
 #include <algorithm>
 #include <array>
@@ -20,14 +19,14 @@ using assets::ColorRGBA;
 using Look = ScorecardModal::Look;
 using Page = ScorecardModal::Page;
 
-// Cohesive dark frosted-glass 3D UI palette (#0B121B translucent slate, warm gold #F4C858, emerald #2ECC71).
-constexpr ColorRGBA kGlassBase{11, 18, 27, 214};
-constexpr ColorRGBA kGlassDeep{8, 13, 20, 232};
-constexpr ColorRGBA kGlassTile{16, 24, 36, 212};
-constexpr ColorRGBA kGlassShadow{3, 6, 10, 170};
-constexpr ColorRGBA kGlassRim{164, 186, 210, 74};
-constexpr ColorRGBA kGlassTopGlint{255, 255, 255, 34};
-constexpr ColorRGBA kDivider{154, 178, 204, 46};
+// Weathered stone, brass and moss.
+constexpr ColorRGBA kPanelBase{38, 33, 24, 214};
+constexpr ColorRGBA kPanelDeep{21, 22, 16, 232};
+constexpr ColorRGBA kPanelTile{52, 45, 32, 212};
+constexpr ColorRGBA kPanelShadow{15, 9, 3, 170};
+constexpr ColorRGBA kPanelRim{221, 177, 104, 74};
+constexpr ColorRGBA kPanelTopGlint{255, 227, 158, 34};
+constexpr ColorRGBA kDivider{207, 172, 113, 46};
 constexpr ColorRGBA kRowSep{154, 178, 204, 86};
 
 constexpr ColorRGBA kGold{244, 200, 88, 255};
@@ -35,18 +34,18 @@ constexpr ColorRGBA kCrimson{240, 106, 106, 255};
 constexpr ColorRGBA kCrimsonBg{68, 22, 28, 215};
 constexpr ColorRGBA kAmberBg{66, 48, 18, 220};
 
-constexpr ColorRGBA kEmeraldIdle{30, 156, 86, 242};
-constexpr ColorRGBA kEmeraldHover{42, 186, 104, 250};
-constexpr ColorRGBA kEmeraldDown{20, 122, 66, 250};
-constexpr ColorRGBA kEmeraldRim{118, 246, 172, 230};
+constexpr ColorRGBA kEmeraldIdle{76, 117, 39, 242};
+constexpr ColorRGBA kEmeraldHover{104, 148, 50, 250};
+constexpr ColorRGBA kEmeraldDown{48, 81, 28, 250};
+constexpr ColorRGBA kEmeraldRim{188, 218, 104, 230};
 
-constexpr ColorRGBA kSlateIdle{18, 27, 38, 220};
-constexpr ColorRGBA kSlateHover{30, 44, 60, 238};
-constexpr ColorRGBA kSlateDown{12, 18, 26, 242};
+constexpr ColorRGBA kSlateIdle{53, 40, 26, 220};
+constexpr ColorRGBA kSlateHover{91, 66, 35, 238};
+constexpr ColorRGBA kSlateDown{29, 21, 14, 242};
 
-constexpr ColorRGBA kTextPrimary{244, 248, 252, 255};
-constexpr ColorRGBA kTextSecondary{186, 200, 216, 240};
-constexpr ColorRGBA kTextMuted{136, 152, 172, 210};
+constexpr ColorRGBA kTextPrimary{255, 245, 219, 255};
+constexpr ColorRGBA kTextSecondary{226, 210, 176, 240};
+constexpr ColorRGBA kTextMuted{194, 180, 151, 210};
 
 constexpr std::array<ColorRGBA, 4> kTeamAccent = {{
     ColorRGBA{62, 214, 126, 255},   // 0: Green
@@ -115,15 +114,16 @@ void draw_text_right(IRenderer& r, const std::string& text, int32_t right_x, int
     draw_text_shadowed(r, text, right_x - tw, y, col, font, max_w);
 }
 
-void draw_glass_panel(IRenderer& r, const LayoutRect& rect,
-                      ColorRGBA fill = kGlassBase, ColorRGBA border = kGlassRim) {
+void draw_framed_panel(IRenderer& r, const LayoutRect& rect,
+                      ColorRGBA fill = kPanelBase, ColorRGBA border = kPanelRim) {
     if (rect.w <= 2 || rect.h <= 2) return;
-    r.fill_rect(rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 2, kGlassShadow);
+    r.fill_rect(rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 2, kPanelShadow);
     r.fill_rect(rect.x + 2, rect.bottom(), std::max(0, rect.w - 4), 3, ColorRGBA{2, 4, 8, 120});
     r.fill_rect(rect.x, rect.y, rect.w, rect.h, fill);
+    backyard::surface(r, rect);
     r.draw_rect(rect.x, rect.y, rect.w, rect.h, border);
     if (rect.w > 4) {
-        r.fill_rect(rect.x + 1, rect.y + 1, rect.w - 2, 1, kGlassTopGlint);
+        r.fill_rect(rect.x + 1, rect.y + 1, rect.w - 2, 1, kPanelTopGlint);
     }
 }
 
@@ -150,19 +150,21 @@ void draw_action_button(IRenderer& r, const LayoutRect& rect, const std::string&
         }
         const ColorRGBA bg = down ? kEmeraldDown : (hover ? kEmeraldHover : kEmeraldIdle);
         const ColorRGBA rim = down ? kEmeraldRim : (hover ? ColorRGBA{168, 255, 204, 245} : ColorRGBA{88, 224, 146, 220});
-        r.fill_rect(rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 2, kGlassShadow);
+        r.fill_rect(rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 2, kPanelShadow);
         r.fill_rect(rect.x, rect.y, rect.w, rect.h, bg);
+        backyard::surface(r, rect);
         if (!down && rect.h > 8) {
             r.fill_rect(rect.x + 1, rect.y + 1, rect.w - 2, rect.h / 2 - 1, ColorRGBA{180, 255, 212, hover ? uint8_t{42} : uint8_t{26}});
         }
         r.draw_rect(rect.x, rect.y, rect.w, rect.h, rim);
         r.fill_rect(rect.x + 1, rect.y + 1, rect.w - 2, 1, ColorRGBA{225, 255, 236, down ? uint8_t{40} : uint8_t{110}});
     } else {
-        const ColorRGBA accent = gold_accent ? kGold : kGlassRim;
+        const ColorRGBA accent = gold_accent ? kGold : kPanelRim;
         const ColorRGBA bg = down ? kSlateDown : (hover ? kSlateHover : kSlateIdle);
         const ColorRGBA rim = down ? accent : (hover ? with_alpha(gold_accent ? kGold : kTextPrimary, 210) : with_alpha(accent, gold_accent ? uint8_t{165} : uint8_t{110}));
-        r.fill_rect(rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 2, kGlassShadow);
+        r.fill_rect(rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 2, kPanelShadow);
         r.fill_rect(rect.x, rect.y, rect.w, rect.h, bg);
+        backyard::surface(r, rect);
         r.draw_rect(rect.x, rect.y, rect.w, rect.h, rim);
         if (!down && rect.w > 4) {
             r.fill_rect(rect.x + 1, rect.y + 1, rect.w - 2, 1, ColorRGBA{255, 255, 255, hover ? uint8_t{44} : uint8_t{26}});
@@ -187,7 +189,7 @@ void draw_medallion_well(IRenderer& r, const LayoutRect& rect, uint8_t team_id, 
     const ColorRGBA accent = kTeamAccent[team_id & 3u];
     const ColorRGBA glow = kTeamGlow[team_id & 3u];
 
-    r.fill_rect(rect.x, rect.y, rect.w, rect.h, kGlassDeep);
+    r.fill_rect(rect.x, rect.y, rect.w, rect.h, kPanelDeep);
     // Subtle studio backdrop gradient inside the medallion so the 3D ant silhouette separates cleanly
     const int32_t bands = 6;
     for (int32_t i = 0; i < bands; ++i) {
@@ -325,8 +327,8 @@ void draw_honors_section(IRenderer& r,
     for (size_t i = 0; i < 3; ++i) {
         const LayoutRect& card = l.honor_cards[i];
         const MatchReport::Honor& h = *defs[i].honor;
-        const ColorRGBA rim = h.present ? with_alpha(kTeamAccent[h.seat & 3u], 130) : kGlassRim;
-        draw_glass_panel(r, card, kGlassBase, rim);
+        const ColorRGBA rim = h.present ? with_alpha(kTeamAccent[h.seat & 3u], 130) : kPanelRim;
+        draw_framed_panel(r, card, kPanelBase, rim);
 
         // Top accent bar
         r.fill_rect(card.x + 1, card.y + 1, card.w - 2, 2,
@@ -338,7 +340,7 @@ void draw_honors_section(IRenderer& r,
 
         const LayoutRect& pr = l.honor_portraits[i];
         if (!h.present) {
-            r.fill_rect(pr.x, pr.y, pr.w, pr.h, kGlassDeep);
+            r.fill_rect(pr.x, pr.y, pr.w, pr.h, kPanelDeep);
             r.draw_rect(pr.x, pr.y, pr.w, pr.h, ColorRGBA{120, 136, 154, 48});
             draw_text_centered(r, "None", LayoutRect{card.x, pr.bottom() + 6, card.w, 16}, kTextMuted, FontSize::Px12);
             continue;
@@ -368,7 +370,7 @@ void draw_play_section(IRenderer& r,
     const MatchReport::Play& play = m.report().play;
     const ColorRGBA team_col = kTeamAccent[play.seat & 3u];
 
-    draw_glass_panel(r, l.play_card, kGlassBase, with_alpha(kGold, 145));
+    draw_framed_panel(r, l.play_card, kPanelBase, with_alpha(kGold, 145));
     r.fill_rect(l.play_card.x + 1, l.play_card.y + 1, 3, l.play_card.h - 2, kGold);
 
     draw_medallion_well(r, l.play_portrait, play.seat, true);
@@ -490,7 +492,7 @@ void draw_podium_panels(IRenderer& r,
 
     // 1. #1 Winner Spotlight Card
     const ColorRGBA win_accent = kTeamAccent[win.first & 3u];
-    draw_glass_panel(r, l.winner_card, kGlassBase, with_alpha(kGold, 165));
+    draw_framed_panel(r, l.winner_card, kPanelBase, with_alpha(kGold, 165));
     r.fill_rect(l.winner_card.x + 1, l.winner_card.y + 1, l.winner_card.w - 2, 2, kGold);
 
     // Top ribbon label + badges
@@ -571,7 +573,7 @@ void draw_podium_panels(IRenderer& r,
     if (counted) tiles.push_back({scorecard_grouped_number(static_cast<int64_t>(row_damage(rep, win))), "DAMAGE"});
     for (size_t i = 0; i < tiles.size() && i < l.winner_tile_count; ++i) {
         const LayoutRect& tr = l.winner_tiles[i];
-        r.fill_rect(tr.x, tr.y, tr.w, tr.h, kGlassTile);
+        r.fill_rect(tr.x, tr.y, tr.w, tr.h, kPanelTile);
         r.draw_rect(tr.x, tr.y, tr.w, tr.h, ColorRGBA{150, 174, 198, 48});
         draw_text_centered(r, tiles[i].first, LayoutRect{tr.x, tr.y + 3, tr.w, 16}, kTextPrimary, FontSize::Px14, tr.y + 3);
         draw_text_centered(r, tiles[i].second, LayoutRect{tr.x, tr.y + 20, tr.w, 11}, kTextMuted, FontSize::Px10, tr.y + 20);
@@ -579,7 +581,7 @@ void draw_podium_panels(IRenderer& r,
 
     // 2. #2..#4 Ranked Colonies Panel
     if (l.other_count > 0 && l.others_panel.w > 0) {
-        draw_glass_panel(r, l.others_panel, kGlassBase, kGlassRim);
+        draw_framed_panel(r, l.others_panel, kPanelBase, kPanelRim);
         draw_text_shadowed(r, "COLONY STANDINGS", l.others_panel.x + 12, l.others_panel.y + 6, kTextSecondary, FontSize::Px10);
 
         int32_t top_score = 1;
@@ -606,7 +608,7 @@ void draw_podium_panels(IRenderer& r,
             }
 
             // Rank pill
-            r.fill_rect(rr.rank_pill.x, rr.rank_pill.y, rr.rank_pill.w, rr.rank_pill.h, kGlassTile);
+            r.fill_rect(rr.rank_pill.x, rr.rank_pill.y, rr.rank_pill.w, rr.rank_pill.h, kPanelTile);
             r.draw_rect(rr.rank_pill.x, rr.rank_pill.y, rr.rank_pill.w, rr.rank_pill.h, ColorRGBA{150, 174, 198, 56});
             draw_text_centered(r, "#" + std::to_string(i + 2), rr.rank_pill, is_you ? kGold : kTextSecondary, FontSize::Px12);
 
@@ -740,7 +742,7 @@ void draw_stats_panels(IRenderer& r,
         col_best[c] = best;
     }
 
-    draw_glass_panel(r, l.stats_table, ColorRGBA{10, 16, 25, 224}, kGlassRim);
+    draw_framed_panel(r, l.stats_table, ColorRGBA{10, 16, 25, 224}, kPanelRim);
     r.fill_rect(l.stats_table.x + 1, l.stats_table.y + 1, l.stats_table.w - 2, 2, with_alpha(kGold, 190));
 
     // Group headers (COMBAT, ECONOMY, SPECIALS)
@@ -810,7 +812,7 @@ void draw_stats_panels(IRenderer& r,
 }
 
 void draw_waiting_panel(IRenderer& r, const ScorecardModal& m, const Scorecard3DLayout& l) {
-    draw_glass_panel(r, l.waiting_card, ColorRGBA{10, 16, 25, 224}, with_alpha(kGold, 165));
+    draw_framed_panel(r, l.waiting_card, ColorRGBA{10, 16, 25, 224}, with_alpha(kGold, 165));
     r.fill_rect(l.waiting_card.x + 1, l.waiting_card.y + 1, l.waiting_card.w - 2, 2, kGold);
 
     draw_text_centered(r, "GAME OVER", LayoutRect{l.waiting_card.x, l.waiting_card.y + 18, l.waiting_card.w, 30},
@@ -920,7 +922,7 @@ void render_scorecard_3d(IRenderer& renderer,
         draw_action_button(renderer, layout.leave_btn, lbl, modal.leave_look(), true, false);
     }
 
-    // 4. Frosted-glass page panels + collect all live 3D .glb ant portrait requests
+    // 4. Slate page panels + collect all live 3D .glb ant portrait requests
     std::vector<render3d::AntPortraitRequest> portraits;
     portraits.reserve(12u);
 

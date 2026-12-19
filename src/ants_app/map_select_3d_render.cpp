@@ -1,4 +1,5 @@
 #include "ants_app/map_select_3d.hpp"
+#include "backyard_3d.hpp"
 
 #include <algorithm>
 #include <array>
@@ -14,29 +15,29 @@ namespace {
 
 using assets::ColorRGBA;
 
-// Cohesive dark-glass + warm gold + emerald palette matching StartMenu3D and Hud3D.
-constexpr ColorRGBA kGlassCard{14, 19, 24, 214};        // rgba(14, 19, 24, 0.84)
-constexpr ColorRGBA kGlassDeep{9, 13, 18, 236};
-constexpr ColorRGBA kGlassBorder{160, 178, 198, 72};
-constexpr ColorRGBA kGlassTopGlint{255, 255, 255, 28};
-constexpr ColorRGBA kGlassShadow{4, 7, 10, 176};
-constexpr ColorRGBA kDivider{148, 166, 186, 46};
+// Cohesive slate + warm gold + emerald palette matching StartMenu3D and Hud3D.
+constexpr ColorRGBA kPanelCard{36, 32, 23, 214};
+constexpr ColorRGBA kPanelDeep{21, 22, 16, 236};
+constexpr ColorRGBA kPanelBorder{221, 177, 104, 72};
+constexpr ColorRGBA kPanelTopGlint{255, 227, 158, 28};
+constexpr ColorRGBA kPanelShadow{15, 9, 3, 176};
+constexpr ColorRGBA kDivider{207, 172, 113, 46};
 
 constexpr ColorRGBA kGold{240, 188, 86, 255};
-constexpr ColorRGBA kEmeraldBase{22, 138, 74, 244};
-constexpr ColorRGBA kEmeraldHover{32, 168, 92, 252};
-constexpr ColorRGBA kEmeraldPress{16, 108, 58, 252};
-constexpr ColorRGBA kEmeraldRim{112, 244, 168, 235};
-constexpr ColorRGBA kEmeraldGlow{42, 214, 118, 74};
+constexpr ColorRGBA kEmeraldBase{76, 117, 39, 244};
+constexpr ColorRGBA kEmeraldHover{104, 148, 50, 252};
+constexpr ColorRGBA kEmeraldPress{48, 81, 28, 252};
+constexpr ColorRGBA kEmeraldRim{188, 218, 104, 235};
+constexpr ColorRGBA kEmeraldGlow{160, 198, 65, 74};
 constexpr ColorRGBA kEmeraldRowFill{26, 152, 86, 68};
 
-constexpr ColorRGBA kBtnIdle{20, 28, 36, 214};
-constexpr ColorRGBA kBtnHover{32, 44, 56, 236};
-constexpr ColorRGBA kBtnPress{11, 16, 22, 244};
+constexpr ColorRGBA kBtnIdle{53, 40, 26, 214};
+constexpr ColorRGBA kBtnHover{91, 66, 35, 236};
+constexpr ColorRGBA kBtnPress{29, 21, 14, 244};
 
-constexpr ColorRGBA kTextPrimary{244, 247, 250, 255};
-constexpr ColorRGBA kTextSecondary{182, 196, 210, 235};
-constexpr ColorRGBA kTextMuted{126, 140, 156, 200};
+constexpr ColorRGBA kTextPrimary{255, 245, 219, 255};
+constexpr ColorRGBA kTextSecondary{226, 210, 176, 235};
+constexpr ColorRGBA kTextMuted{194, 180, 151, 200};
 
 ColorRGBA with_alpha(ColorRGBA c, uint8_t a) noexcept { return ColorRGBA{c.r, c.g, c.b, a}; }
 
@@ -126,13 +127,14 @@ ColorRGBA plan_kind_color(net::PlanKind kind) noexcept {
     return kTextMuted;
 }
 
-void draw_glass_card(IRenderer& renderer, const LayoutRect& r, ColorRGBA fill = kGlassCard, ColorRGBA border = kGlassBorder) {
+void draw_framed_card(IRenderer& renderer, const LayoutRect& r, ColorRGBA fill = kPanelCard, ColorRGBA border = kPanelBorder) {
     if (r.w <= 2 || r.h <= 2) return;
-    renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, kGlassShadow);
+    renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, kPanelShadow);
     renderer.fill_rect(r.x + 1, r.bottom(), r.w - 2, 2, ColorRGBA{3, 5, 8, 124});
     renderer.fill_rect(r.x, r.y, r.w, r.h, fill);
+    backyard::surface(renderer, r);
     renderer.draw_rect(r.x, r.y, r.w, r.h, border);
-    if (r.w > 4) renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, kGlassTopGlint);
+    if (r.w > 4) renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, kPanelTopGlint);
 }
 
 void draw_pill_btn(IRenderer& renderer, const LayoutRect& r, const std::string& label,
@@ -140,7 +142,7 @@ void draw_pill_btn(IRenderer& renderer, const LayoutRect& r, const std::string& 
                    ColorRGBA accent = kEmeraldRim, FontSize font = FontSize::Px12) {
     if (r.w <= 2 || r.h <= 2) return;
     ColorRGBA bg = kBtnIdle;
-    ColorRGBA bd = kGlassBorder;
+    ColorRGBA bd = kPanelBorder;
     ColorRGBA tc = kTextPrimary;
     if (!enabled) {
         bg = ColorRGBA{14, 19, 24, 148};
@@ -160,6 +162,7 @@ void draw_pill_btn(IRenderer& renderer, const LayoutRect& r, const std::string& 
         tc = ColorRGBA{255, 255, 255, 255};
     }
     renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
+    backyard::surface(renderer, r);
     renderer.draw_rect(r.x, r.y, r.w, r.h, bd);
     if (enabled && !pressed && r.w > 4) {
         renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, ColorRGBA{255, 255, 255, hovered ? uint8_t{36} : uint8_t{18}});
@@ -255,6 +258,7 @@ void draw_emerald_start_btn(IRenderer& renderer, const LayoutRect& r, const std:
 
     const ColorRGBA bg = pressed ? kEmeraldPress : lerp_color(kEmeraldBase, kEmeraldHover, glow);
     renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
+    backyard::surface(renderer, r);
     if (!pressed && r.h > 8) {
         renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, r.h / 2 - 1, ColorRGBA{164, 255, 202, static_cast<uint8_t>(std::lround(26.0f + 22.0f * glow))});
     }
@@ -294,7 +298,7 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
     const bool caret_on = (static_cast<uint32_t>(clock_ms_) / 350u) % 2u == 0u;
 
     // 2. Top Header Bar: "MATCH SETUP" (gold) + Lobby #N / Code / Copy / Visibility + Discord Pill + "Back".
-    draw_glass_card(renderer, lay.header_bar, kGlassCard, with_alpha(kGold, 96));
+    draw_framed_card(renderer, lay.header_bar, kPanelCard, with_alpha(kGold, 96));
     const int32_t head_ty = lay.header_bar.y + (lay.header_bar.h - font_cell_height(FontSize::Px20)) / 2;
     renderer.draw_text("MATCH SETUP", lay.header_bar.x + 14, head_ty, kGold, FontSize::Px20);
 
@@ -321,9 +325,9 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
         // Code: <code> [Copy] pill
         if (!lobby_meta_.room_code.empty()) {
             renderer.fill_rect(lay.header_code_pill.x, lay.header_code_pill.y,
-                               lay.header_code_pill.w, lay.header_code_pill.h, kGlassDeep);
+                               lay.header_code_pill.w, lay.header_code_pill.h, kPanelDeep);
             renderer.draw_rect(lay.header_code_pill.x, lay.header_code_pill.y,
-                               lay.header_code_pill.w, lay.header_code_pill.h, kGlassBorder);
+                               lay.header_code_pill.w, lay.header_code_pill.h, kPanelBorder);
             const std::string code_txt = "Code: " + lobby_meta_.room_code;
             const int32_t code_max = std::max(28, lay.btn_copy_code.x - lay.header_code_pill.x - 10);
             renderer.draw_text_squeezed(code_txt, lay.header_code_pill.x + 8,
@@ -368,7 +372,7 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
                   true, kGold, FontSize::Px12);
 
     // 3. Left Column: Map Browser Card (Original | Community | Extended, Search, Scrollable List)
-    draw_glass_card(renderer, lay.left_card);
+    draw_framed_card(renderer, lay.left_card);
     static constexpr std::array<const char*, 3> kTabLabels = {{"Original", "Community", "Extended"}};
     for (int i = 0; i < 3; ++i) {
         const MapCategory cat = static_cast<MapCategory>(i);
@@ -383,9 +387,9 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
     }
 
     // Live Search box
-    renderer.fill_rect(lay.search_box.x, lay.search_box.y, lay.search_box.w, lay.search_box.h, kGlassDeep);
+    renderer.fill_rect(lay.search_box.x, lay.search_box.y, lay.search_box.w, lay.search_box.h, kPanelDeep);
     renderer.draw_rect(lay.search_box.x, lay.search_box.y, lay.search_box.w, lay.search_box.h,
-                       focus_ == Focus::Search ? kEmeraldRim : kGlassBorder);
+                       focus_ == Focus::Search ? kEmeraldRim : kPanelBorder);
     const int32_t search_ty = lay.search_box.y + (lay.search_box.h - font_cell_height(FontSize::Px12)) / 2;
     const int32_t search_max_w = std::max(16, lay.search_box.w - (search_query_.empty() ? 16 : 32));
     if (search_query_.empty() && focus_ != Focus::Search) {
@@ -461,14 +465,14 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
     }
 
     // 4. Center Top: Map Preview Card (+ optional lobby Room Title strip)
-    draw_glass_card(renderer, lay.preview_card);
+    draw_framed_card(renderer, lay.preview_card);
     const bool show_room_title = room_.networked && lobby_meta_.lobby;
     const LayoutRect& active_preview_well = show_room_title ? lay.preview_well_lobby : lay.preview_well;
     if (show_room_title) {
         const bool can_edit_title = leads_open_lobby();
         const bool title_focused = can_edit_title && (focus_ == Focus::RoomTitle);
         const bool title_hov = can_edit_title && (hovered_.kind == HitKind::RoomTitleBox);
-        const ColorRGBA tb_bg = can_edit_title ? kGlassDeep : ColorRGBA{12, 18, 24, 188};
+        const ColorRGBA tb_bg = can_edit_title ? kPanelDeep : ColorRGBA{12, 18, 24, 188};
         const ColorRGBA tb_bd = title_focused ? kEmeraldRim
                               : (title_hov ? with_alpha(kGold, 190) : ColorRGBA{140, 160, 182, 72});
         renderer.fill_rect(lay.room_title_box.x, lay.room_title_box.y, lay.room_title_box.w, lay.room_title_box.h, tb_bg);
@@ -494,7 +498,7 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
                                         FontSize::Px12, title_max);
         }
     }
-    renderer.fill_rect(active_preview_well.x, active_preview_well.y, active_preview_well.w, active_preview_well.h, kGlassDeep);
+    renderer.fill_rect(active_preview_well.x, active_preview_well.y, active_preview_well.w, active_preview_well.h, kPanelDeep);
     renderer.draw_rect(active_preview_well.x, active_preview_well.y, active_preview_well.w, active_preview_well.h, ColorRGBA{140, 160, 182, 58});
 
     const MapCatalogEntry* sel = selected_entry();
@@ -568,7 +572,7 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
     }
 
     // 5. Center Bottom: 2-Tab Chat Card ([Room Chat · Open] | [Ants & Uncles Hub]) or solo ROOM CHAT
-    draw_glass_card(renderer, lay.chat_card);
+    draw_framed_card(renderer, lay.chat_card);
     if (hub_enabled_) {
         const bool on_room = (chat_tab_ == MatchChatTab::Room);
         const LayoutRect& tr = lay.chat_tab_room;
@@ -637,7 +641,7 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
             feed_r.h = std::max(24, lay.chat_rate_toast.y - feed_r.y - 4);
         }
 
-        renderer.fill_rect(feed_r.x, feed_r.y, feed_r.w, feed_r.h, kGlassDeep);
+        renderer.fill_rect(feed_r.x, feed_r.y, feed_r.w, feed_r.h, kPanelDeep);
         renderer.draw_rect(feed_r.x, feed_r.y, feed_r.w, feed_r.h, ColorRGBA{140, 158, 178, 46});
 
         renderer.set_clip_rect(feed_r.x + 2, feed_r.y + 2, std::max(1, feed_r.w - 4), std::max(1, feed_r.h - 4));
@@ -671,9 +675,9 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
         }
 
         // Chat input field + Send button (always open to guests and signed-in users!)
-        renderer.fill_rect(lay.chat_input.x, lay.chat_input.y, lay.chat_input.w, lay.chat_input.h, kGlassDeep);
+        renderer.fill_rect(lay.chat_input.x, lay.chat_input.y, lay.chat_input.w, lay.chat_input.h, kPanelDeep);
         renderer.draw_rect(lay.chat_input.x, lay.chat_input.y, lay.chat_input.w, lay.chat_input.h,
-                           focus_ == Focus::Chat ? kEmeraldRim : kGlassBorder);
+                           focus_ == Focus::Chat ? kEmeraldRim : kPanelBorder);
         const int32_t chat_ty = lay.chat_input.y + (lay.chat_input.h - font_cell_height(FontSize::Px12)) / 2;
         const int32_t chat_max_w = std::max(20, lay.chat_input.w - 14);
         if (chat_input_.empty() && focus_ != Focus::Chat) {
@@ -689,7 +693,7 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
     }
 
     // 6. Right Column: Match Settings Card (PLAYERS & BOTS + RULES + START MATCH)
-    draw_glass_card(renderer, lay.right_card);
+    draw_framed_card(renderer, lay.right_card);
     renderer.draw_text("PLAYERS & BOTS", lay.right_card.x + 12, lay.right_card.y + 10, kGold, FontSize::Px12);
     if (can_edit_custom_colors()) {
         const std::string hint = "Pick color";
@@ -1021,7 +1025,7 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
     const std::string time_txt = std::to_string(display_minutes) + " min";
     const LayoutRect time_pill{lay.btn_mode_score.x, lay.rule_time_row.y + 1,
                                lay.btn_mode_187.right() - lay.btn_mode_score.x, lay.rule_time_row.h - 2};
-    renderer.fill_rect(time_pill.x, time_pill.y, time_pill.w, time_pill.h, kGlassDeep);
+    renderer.fill_rect(time_pill.x, time_pill.y, time_pill.w, time_pill.h, kPanelDeep);
     renderer.draw_rect(time_pill.x, time_pill.y, time_pill.w, time_pill.h, ColorRGBA{140, 158, 178, 52});
     const int32_t ttw = std::min(time_pill.w - 8, renderer.get_text_width(time_txt, FontSize::Px12));
     renderer.draw_text_squeezed(time_txt, time_pill.x + (time_pill.w - ttw) / 2,
@@ -1112,7 +1116,7 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
 
     // 7. Ambience dropdown popover and Custom Colony Color Popover overlay when active
     if (lighting_menu_open_ && can_change_lighting()) {
-        draw_glass_card(renderer, lay.lighting_menu_card, ColorRGBA{12, 17, 24, 246}, kGold);
+        draw_framed_card(renderer, lay.lighting_menu_card, ColorRGBA{12, 17, 24, 246}, kGold);
         for (size_t i = 0; i < lay.lighting_menu_rows.size(); ++i) {
             const LayoutRect& mr = lay.lighting_menu_rows[i];
             const auto preset = static_cast<render3d::LightingPreset>(i);

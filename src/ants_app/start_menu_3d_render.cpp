@@ -1,4 +1,5 @@
 #include "ants_app/start_menu_3d.hpp"
+#include "backyard_3d.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,29 +13,29 @@ namespace {
 
 using assets::ColorRGBA;
 
-// Cohesive dark-glass + warm gold + emerald + earthy terracotta palette matching Hud3D & sculpted 3D plaques.
-constexpr ColorRGBA kGlassCard{14, 19, 24, 224};
-constexpr ColorRGBA kGlassDeep{9, 13, 18, 238};
-constexpr ColorRGBA kGlassBorder{160, 178, 198, 72};
-constexpr ColorRGBA kGlassTopGlint{255, 255, 255, 30};
-constexpr ColorRGBA kGlassShadow{4, 7, 10, 188};
+// Cohesive slate + warm gold + emerald + earthy terracotta palette matching Hud3D & sculpted 3D plaques.
+constexpr ColorRGBA kPanelCard{36, 32, 23, 224};
+constexpr ColorRGBA kPanelDeep{21, 22, 16, 238};
+constexpr ColorRGBA kPanelBorder{221, 177, 104, 72};
+constexpr ColorRGBA kPanelTopGlint{255, 227, 158, 30};
+constexpr ColorRGBA kPanelShadow{15, 9, 3, 188};
 
 constexpr ColorRGBA kGold{240, 188, 86, 255};
-constexpr ColorRGBA kEmeraldBase{22, 138, 74, 244};
-constexpr ColorRGBA kEmeraldHover{32, 168, 92, 252};
-constexpr ColorRGBA kEmeraldPress{16, 108, 58, 252};
-constexpr ColorRGBA kEmeraldRim{112, 244, 168, 235};
-constexpr ColorRGBA kEmeraldGlow{42, 214, 118, 78};
+constexpr ColorRGBA kEmeraldBase{76, 117, 39, 244};
+constexpr ColorRGBA kEmeraldHover{104, 148, 50, 252};
+constexpr ColorRGBA kEmeraldPress{48, 81, 28, 252};
+constexpr ColorRGBA kEmeraldRim{188, 218, 104, 235};
+constexpr ColorRGBA kEmeraldGlow{160, 198, 65, 78};
 
-constexpr ColorRGBA kBtnIdle{14, 19, 24, 214};
-constexpr ColorRGBA kBtnHover{26, 36, 46, 236};
-constexpr ColorRGBA kBtnPress{10, 14, 19, 244};
+constexpr ColorRGBA kBtnIdle{53, 40, 26, 214};
+constexpr ColorRGBA kBtnHover{91, 66, 35, 236};
+constexpr ColorRGBA kBtnPress{29, 21, 14, 244};
 constexpr ColorRGBA kCrimsonRim{226, 86, 92, 215};
 constexpr ColorRGBA kTerracottaAccent{208, 84, 66, 255};
 
-constexpr ColorRGBA kTextPrimary{244, 247, 250, 255};
-constexpr ColorRGBA kTextSecondary{184, 196, 210, 235};
-constexpr ColorRGBA kTextMuted{132, 146, 162, 200};
+constexpr ColorRGBA kTextPrimary{255, 245, 219, 255};
+constexpr ColorRGBA kTextSecondary{226, 210, 176, 235};
+constexpr ColorRGBA kTextMuted{194, 180, 151, 200};
 
 constexpr std::array<ColorRGBA, 4> kTeamAccent = {{
     ColorRGBA{56, 208, 118, 255},
@@ -55,15 +56,16 @@ ColorRGBA lerp_color(ColorRGBA a, ColorRGBA b, float t) noexcept {
     return ColorRGBA{ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b), ch(a.a, b.a)};
 }
 
-void draw_glass_panel(IRenderer& renderer, const LayoutRect& r,
-                      ColorRGBA fill = kGlassCard, ColorRGBA border = kGlassBorder) {
+void draw_framed_panel(IRenderer& renderer, const LayoutRect& r,
+                      ColorRGBA fill = kPanelCard, ColorRGBA border = kPanelBorder) {
     if (r.w <= 2 || r.h <= 2) return;
-    renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, kGlassShadow);
+    renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, kPanelShadow);
     renderer.fill_rect(r.x + 2, r.bottom(), r.w - 4, 3, ColorRGBA{3, 5, 8, 130});
     renderer.fill_rect(r.x, r.y, r.w, r.h, fill);
+    backyard::surface(renderer, r);
     renderer.draw_rect(r.x, r.y, r.w, r.h, border);
     if (r.w > 4) {
-        renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, kGlassTopGlint);
+        renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, kPanelTopGlint);
     }
 }
 
@@ -76,10 +78,10 @@ void draw_fallback_backdrop(IRenderer& renderer, int32_t cw, int32_t ch) {
 void draw_left_scrim(IRenderer& renderer, int32_t cw, int32_t ch) {
     // Smooth horizontal dark gradient scrim across the left 46% for effortless contrast behind logo + buttons.
     const int32_t scrim_w = std::min(cw, std::max(280, (cw * 46) / 100));
-    renderer.draw_gradient_h(0, 0, scrim_w, ch, ColorRGBA{6, 10, 14, 196});
+    renderer.draw_gradient_h(0, 0, scrim_w, ch, ColorRGBA{34, 19, 6, 176});
     // Subtle bottom edge vignette strip.
     const int32_t bot_h = std::max(36, ch / 10);
-    renderer.draw_gradient_v(0, ch - bot_h, cw, bot_h, ColorRGBA{4, 7, 10, 96}, true);
+    renderer.draw_gradient_v(0, ch - bot_h, cw, bot_h, ColorRGBA{22, 12, 4, 100}, true);
 }
 
 void draw_team_dot(IRenderer& renderer, int32_t cx, int32_t cy, uint8_t team) {
@@ -102,6 +104,7 @@ void draw_primary_button(IRenderer& renderer, const LayoutRect& r, const std::st
 
     const ColorRGBA bg = pressed ? kEmeraldPress : lerp_color(kEmeraldBase, kEmeraldHover, glow);
     renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
+    backyard::surface(renderer, r);
     if (!pressed && r.h > 8) {
         const uint8_t sheen_a = static_cast<uint8_t>(std::lround(26.0f + 22.0f * glow));
         renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, r.h / 2 - 1, ColorRGBA{164, 255, 202, sheen_a});
@@ -186,7 +189,7 @@ void draw_visibility_segmented_row(IRenderer& renderer, const SubControlLayout& 
             renderer.fill_rect(sr.x - 2, sr.y - 2, sr.w + 4, sr.h + 4, halo);
         }
         ColorRGBA bg = kBtnIdle;
-        ColorRGBA bd = kGlassBorder;
+        ColorRGBA bd = kPanelBorder;
         ColorRGBA fg = kTextMuted;
         if (active) {
             if (priv_style) {
@@ -201,7 +204,7 @@ void draw_visibility_segmented_row(IRenderer& renderer, const SubControlLayout& 
             }
         } else {
             bg = pressed ? kBtnPress : (hovered ? kBtnHover : kBtnIdle);
-            bd = hovered ? ColorRGBA{168, 186, 206, 128} : kGlassBorder;
+            bd = hovered ? ColorRGBA{168, 186, 206, 128} : kPanelBorder;
             fg = hovered ? kTextSecondary : kTextMuted;
         }
         renderer.fill_rect(sr.x, sr.y, sr.w, sr.h, bg);
@@ -236,7 +239,7 @@ void draw_visibility_segmented_row(IRenderer& renderer, const SubControlLayout& 
     draw_seg(c.seg_right, is_private, true, hover_priv, press_priv, "Private");
 }
 
-void draw_glass_menu_button(IRenderer& renderer, const LayoutRect& r, const std::string& label,
+void draw_framed_menu_button(IRenderer& renderer, const LayoutRect& r, const std::string& label,
                             float glow, bool pressed, bool accent_gold, bool destructive, FontSize font,
                             bool accent_emerald = false, const std::string& badge = {},
                             bool center_text = false) {
@@ -249,8 +252,9 @@ void draw_glass_menu_button(IRenderer& renderer, const LayoutRect& r, const std:
     const ColorRGBA bg = pressed ? kBtnPress : lerp_color(kBtnIdle, kBtnHover, glow);
     const ColorRGBA border = pressed
         ? accent
-        : lerp_color((accent_gold || accent_emerald) ? with_alpha(accent, 175) : kGlassBorder, with_alpha(accent, 225), glow);
+        : lerp_color((accent_gold || accent_emerald) ? with_alpha(accent, 175) : kPanelBorder, with_alpha(accent, 225), glow);
     renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
+    backyard::surface(renderer, r);
     renderer.draw_rect(r.x, r.y, r.w, r.h, border);
     if (glow > 0.05f || accent_gold || accent_emerald) {
         const uint8_t bar_a = (accent_gold || accent_emerald) ? uint8_t{230} : static_cast<uint8_t>(std::lround(230.0f * glow));
@@ -408,7 +412,7 @@ void draw_sculpted_main_button(IRenderer& renderer,
         if (b.primary) {
             draw_primary_button(renderer, r, b.label, glow, pressed, pulse, FontSize::Px18);
         } else {
-            draw_glass_menu_button(renderer, r, b.label, glow, pressed, b.accent_gold, b.destructive, FontSize::Px14,
+            draw_framed_menu_button(renderer, r, b.label, glow, pressed, b.accent_gold, b.destructive, FontSize::Px14,
                                    b.accent_emerald, b.badge);
         }
         return;
@@ -434,6 +438,13 @@ void draw_sculpted_main_button(IRenderer& renderer,
             renderer.fill_rect(r.x + 6, r.y + 4, r.w - 12, 2, with_alpha(kGold, rim_a));
         }
     }
+
+    // Seat the carved plaques on the same oak and brass as the match bar.
+    const int32_t inset = r.w / 16;
+    const int32_t pin = std::clamp(r.h / 6, 5, 10);
+    backyard::surface(renderer, {r.x + inset, r.y + r.h / 5, r.w - 2 * inset, r.h / 2});
+    backyard::stud(renderer, r.x + inset, r.y + r.h * 9 / 20, pin);
+    backyard::stud(renderer, r.right() - inset, r.y + r.h * 9 / 20, pin);
 
     // Inner recessed face bounds (accounting for chunky 3D extruded muddy underside along bottom).
     const int32_t inner_x = r.x + std::max(14, (r.w * 7) / 100);
@@ -587,7 +598,7 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
 
         // Optional status / disconnect notice banner below buttons.
         if (notice.w > 0 && notice.h > 0 && !menu.message().empty()) {
-            draw_glass_panel(renderer, notice, ColorRGBA{36, 16, 20, 224}, with_alpha(kCrimsonRim, 185));
+            draw_framed_panel(renderer, notice, ColorRGBA{36, 16, 20, 224}, with_alpha(kCrimsonRim, 185));
             const int32_t ty = notice.y + (notice.h - font_cell_height(FontSize::Px12)) / 2;
             renderer.draw_text_squeezed(menu.message(), notice.x + 12, ty, ColorRGBA{255, 214, 214, 255},
                                         FontSize::Px12, std::max(16, notice.w - 24));
@@ -599,9 +610,9 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
         const int32_t hint_th = font_cell_height(FontSize::Px12);
         const LayoutRect hint_pill{std::max(12, logo.x), canvas_h - 24, hint_tw + 16, 18};
         renderer.fill_rect(hint_pill.x, hint_pill.y, hint_pill.w, hint_pill.h, ColorRGBA{10, 15, 20, 198});
-        renderer.draw_rect(hint_pill.x, hint_pill.y, hint_pill.w, hint_pill.h, ColorRGBA{160, 178, 198, 68});
+        backyard::surface(renderer, hint_pill);
         const int32_t hint_ty = hint_pill.y + (hint_pill.h - hint_th) / 2;
-        renderer.draw_text(nav_hint, hint_pill.x + 8, hint_ty, ColorRGBA{204, 214, 224, 240}, FontSize::Px12);
+        renderer.draw_text(nav_hint, hint_pill.x + 8, hint_ty, ColorRGBA{244, 226, 188, 240}, FontSize::Px12);
 
         renderer.set_origin(0, 0);
         renderer.set_alpha_scale(255);
@@ -617,12 +628,12 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
             renderer.set_alpha_scale(255);
         }
 
-        // Subtle dark-glass version pill bottom-right aligned cleanly behind CornerPlate's version text.
+        // Subtle slate version pill bottom-right aligned cleanly behind CornerPlate's version text.
         if (!version_text_.empty()) {
             const int32_t vw = renderer.get_text_width(version_text_, FontSize::Px12);
             const LayoutRect pill{canvas_w - vw - 14, canvas_h - 16, vw + 12, 16};
             renderer.fill_rect(pill.x, pill.y, pill.w, pill.h, ColorRGBA{10, 15, 20, 186});
-            renderer.draw_rect(pill.x, pill.y, pill.w, pill.h, ColorRGBA{160, 178, 198, 60});
+            backyard::surface(renderer, pill);
         }
 
         // 5. Full-screen Discord Sign-In Handoff Modal overlay when active (Preview 4).
@@ -633,7 +644,7 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
     }
 
     // Sub-panels (Host Online, Join with Code, Single, Connecting, Room Code):
-    // Dim the backdrop cleanly and draw a crisp frosted dark-glass modal card.
+    // Dim the backdrop cleanly and draw a crisp weathered modal card.
     renderer.fill_rect(0, 0, canvas_w, canvas_h, ColorRGBA{6, 10, 14, 156});
 
     LayoutRect card{};
@@ -644,7 +655,7 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
     renderer.set_origin(slide_dx, 0);
     renderer.set_alpha_scale(panel_alpha);
 
-    draw_glass_panel(renderer, card, kGlassCard, with_alpha(kGold, 118));
+    draw_framed_panel(renderer, card, kPanelCard, with_alpha(kGold, 118));
 
     renderer.fill_rect(card.x + 1, card.y + 1, card.w - 2, 44, ColorRGBA{18, 25, 33, 215});
     renderer.fill_rect(card.x + 16, card.y + 45, card.w - 32, 1, ColorRGBA{240, 188, 86, 86});
@@ -671,13 +682,14 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
                 const ColorRGBA bg = (c.tone == MenuTone::Bad) ? ColorRGBA{48, 18, 22, 228} : ColorRGBA{24, 34, 46, 224};
                 const ColorRGBA bd = (c.tone == MenuTone::Bad) ? with_alpha(kCrimsonRim, 195) : with_alpha(kGold, 140);
                 renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
+                backyard::surface(renderer, r);
                 renderer.draw_rect(r.x, r.y, r.w, r.h, bd);
                 const int32_t ty = r.y + (r.h - font_cell_height(FontSize::Px12)) / 2;
                 renderer.draw_text_squeezed(c.text, r.x + 12, ty, kTextPrimary, FontSize::Px12, std::max(16, r.w - 24));
                 break;
             }
             case MenuKind::Code: {
-                renderer.fill_rect(r.x, r.y, r.w, r.h, kGlassDeep);
+                renderer.fill_rect(r.x, r.y, r.w, r.h, kPanelDeep);
                 renderer.draw_rect(r.x, r.y, r.w, r.h, with_alpha(kGold, 200));
                 const int32_t cw_text = std::min(r.w - 24, renderer.get_text_width(c.text, FontSize::Px27));
                 const int32_t cx = r.x + (r.w - cw_text) / 2;
@@ -692,8 +704,8 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
                 const std::string lbl = (c.id == MenuId::Code) ? "Room Code" : "Player Name";
                 renderer.draw_text_squeezed(lbl, r.x + 2, ly, kTextSecondary, FontSize::Px14, label_w - 8);
 
-                renderer.fill_rect(well.x, well.y, well.w, well.h, kGlassDeep);
-                renderer.draw_rect(well.x, well.y, well.w, well.h, c.selected ? kEmeraldRim : kGlassBorder);
+                renderer.fill_rect(well.x, well.y, well.w, well.h, kPanelDeep);
+                renderer.draw_rect(well.x, well.y, well.w, well.h, c.selected ? kEmeraldRim : kPanelBorder);
                 const int32_t ty = well.y + (well.h - font_cell_height(FontSize::Px14)) / 2;
                 if (c.all_selected && !c.text.empty()) {
                     const int32_t sw = std::min(well.w - 16, renderer.get_text_width(c.text, FontSize::Px14));
@@ -718,8 +730,9 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
                     break;
                 }
                 const ColorRGBA bg = c.pressed ? kBtnPress : (c.selected ? kBtnHover : kBtnIdle);
-                const ColorRGBA bd = c.selected ? with_alpha(kGold, 210) : kGlassBorder;
+                const ColorRGBA bd = c.selected ? with_alpha(kGold, 210) : kPanelBorder;
                 renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
+                backyard::surface(renderer, r);
                 renderer.draw_rect(r.x, r.y, r.w, r.h, bd);
                 int32_t text_x = r.x + 12;
                 if (c.team < 4) {
@@ -739,7 +752,7 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
                 } else {
                     const bool is_copy_ok = (c.id == MenuId::Copy && menu.copied());
                     const bool center_sub = (menu.panel() == MenuPanel::Host || menu.panel() == MenuPanel::Join);
-                    draw_glass_menu_button(renderer, r, c.text, c.selected ? 1.0f : 0.0f, c.pressed,
+                    draw_framed_menu_button(renderer, r, c.text, c.selected ? 1.0f : 0.0f, c.pressed,
                                            is_copy_ok, c.id == MenuId::Cancel || (!center_sub && c.id == MenuId::Back),
                                            FontSize::Px14, false, {}, center_sub);
                 }

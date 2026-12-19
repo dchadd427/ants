@@ -1,4 +1,5 @@
 #include "ants_app/hud_3d.hpp"
+#include "backyard_3d.hpp"
 #include "ants_app/hud.hpp"
 
 #include <algorithm>
@@ -15,40 +16,41 @@ namespace {
 
 using assets::ColorRGBA;
 
-// Sleek dark translucent glass palette (modern floating RTS HUD aesthetic).
-constexpr ColorRGBA kGlassFill{14, 19, 24, 204};        // rgba(14, 19, 24, 0.80)
-constexpr ColorRGBA kGlassDeep{9, 13, 18, 224};         // recessed wells / input box
-constexpr ColorRGBA kGlassShadow{4, 7, 10, 170};        // crisp outer halo
-constexpr ColorRGBA kGlassBorder{160, 178, 198, 66};    // thin frosted glass edge
-constexpr ColorRGBA kGlassTopGlint{255, 255, 255, 28};  // subtle inner top highlight
-constexpr ColorRGBA kDivider{148, 166, 186, 44};
+// Sun-warmed slate, oak and brass.
+constexpr ColorRGBA kPanelFill{38, 35, 26, 204};
+constexpr ColorRGBA kPanelDeep{21, 22, 16, 224};         // recessed wells / input box
+constexpr ColorRGBA kPanelShadow{15, 9, 3, 170};        // crisp outer halo
+constexpr ColorRGBA kPanelBorder{221, 177, 104, 66};    // thin brass edge
+constexpr ColorRGBA kPanelTopGlint{255, 227, 158, 28};  // subtle inner top highlight
+constexpr ColorRGBA kDivider{207, 172, 113, 44};
 
 constexpr ColorRGBA kAmber{240, 188, 86, 255};
-constexpr ColorRGBA kTextPrimary{240, 245, 250, 255};
-constexpr ColorRGBA kTextMuted{122, 136, 152, 190};
+constexpr ColorRGBA kTextPrimary{255, 245, 219, 255};
+constexpr ColorRGBA kTextMuted{194, 180, 151, 190};
 
 constexpr ColorRGBA kEmeraldFill{28, 178, 98, 255};
 constexpr ColorRGBA kAllyBadgeText{134, 246, 188, 255};
 
-constexpr ColorRGBA kBtnIdle{22, 30, 38, 210};
-constexpr ColorRGBA kBtnHover{34, 46, 58, 232};
-constexpr ColorRGBA kBtnPress{12, 18, 24, 240};
+constexpr ColorRGBA kBtnIdle{53, 40, 26, 210};
+constexpr ColorRGBA kBtnHover{91, 66, 35, 232};
+constexpr ColorRGBA kBtnPress{29, 21, 14, 240};
 constexpr ColorRGBA kBtnActive{52, 42, 22, 228};
 
 ColorRGBA with_alpha(ColorRGBA c, uint8_t a) noexcept {
     return ColorRGBA{c.r, c.g, c.b, a};
 }
 
-/// Draws a sleek dark-glass floating panel with outer drop shadow, thin border, and inner top glint.
-void draw_glass_panel(IRenderer& renderer, const LayoutRect& r, ColorRGBA fill = kGlassFill,
-                      ColorRGBA border = kGlassBorder) {
+/// Draws a sleek slate floating panel with outer drop shadow, thin border, and inner top glint.
+void draw_framed_panel(IRenderer& renderer, const LayoutRect& r, ColorRGBA fill = kPanelFill,
+                      ColorRGBA border = kPanelBorder) {
     if (r.w <= 2 || r.h <= 2) return;
-    renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, kGlassShadow);
+    renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, kPanelShadow);
     renderer.fill_rect(r.x + 1, r.bottom(), r.w - 2, 2, ColorRGBA{3, 5, 8, 120});
     renderer.fill_rect(r.x, r.y, r.w, r.h, fill);
+    backyard::surface(renderer, r);
     renderer.draw_rect(r.x, r.y, r.w, r.h, border);
     if (r.w > 4) {
-        renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, kGlassTopGlint);
+        renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, kPanelTopGlint);
     }
 }
 
@@ -259,6 +261,7 @@ void draw_gear_button(IRenderer& renderer, const LayoutRect& r, bool hovered, bo
     }
 
     renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
+    backyard::surface(renderer, r);
     renderer.draw_rect(r.x, r.y, r.w, r.h, border);
     if (!pressed && r.w > 4) {
         renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1,
@@ -328,7 +331,7 @@ void draw_corner_brackets(IRenderer& renderer, const LayoutRect& r, int32_t arm,
 }
 
 /// Draws a sleek interactive pill button with hover/press/active amber states.
-void draw_glass_button(IRenderer& renderer,
+void draw_framed_button(IRenderer& renderer,
                        const LayoutRect& r,
                        const std::string& label,
                        bool hovered,
@@ -339,7 +342,7 @@ void draw_glass_button(IRenderer& renderer,
                        ColorRGBA accent = kAmber) {
     if (r.w <= 2 || r.h <= 2) return;
     ColorRGBA bg = kBtnIdle;
-    ColorRGBA border = kGlassBorder;
+    ColorRGBA border = kPanelBorder;
     ColorRGBA text_col = kTextPrimary;
     if (!enabled) {
         bg = ColorRGBA{14, 19, 24, 150};
@@ -360,6 +363,7 @@ void draw_glass_button(IRenderer& renderer,
     }
 
     renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
+    backyard::surface(renderer, r);
     renderer.draw_rect(r.x, r.y, r.w, r.h, border);
     if (enabled && !pressed && r.w > 4) {
         renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, ColorRGBA{255, 255, 255, hovered ? uint8_t{40} : uint8_t{20}});
@@ -395,7 +399,7 @@ void draw_team_dot(IRenderer& renderer, int32_t cx, int32_t cy, uint8_t team, bo
 void draw_anthill_emblem(IRenderer& renderer, const LayoutRect& box, uint8_t team,
                          const CustomTeamColors& custom) {
     const ColorRGBA accent = team_colors::accent(team, custom);
-    renderer.fill_rect(box.x, box.y, box.w, box.h, kGlassDeep);
+    renderer.fill_rect(box.x, box.y, box.w, box.h, kPanelDeep);
     renderer.draw_rect(box.x, box.y, box.w, box.h, with_alpha(accent, 180));
     renderer.fill_rect(box.x + 1, box.y + 1, 3, box.h - 2, accent);
     renderer.fill_rect(box.x + 4, box.y + 1, box.w - 5, 1, ColorRGBA{255, 255, 255, 26});
@@ -471,7 +475,7 @@ std::string fit_player_label(const IRenderer& renderer,
     return fit_name(renderer, base_name, max_w - suffix_w, FontSize::Px12) + suffix;
 }
 
-/// Renders the esports-glass Individual Scores hover popover anchored cleanly below `layout.top_bar`.
+/// Renders the slate Individual Scores hover popover anchored cleanly below `layout.top_bar`.
 void draw_score_hover_popover(IRenderer& renderer,
                               const Layout& layout,
                               const sim::WorldState& world,
@@ -603,10 +607,11 @@ void draw_score_hover_popover(IRenderer& renderer,
     const int32_t card_x = std::clamp(layout.top_bar.right() - card_w, 6, std::max(6, canvas_w - 6 - card_w));
     const LayoutRect card{card_x, card_y, card_w, card_h};
 
-    // Outer drop shadow + frosted dark esports-glass card.
+    // Outer drop shadow + frosted dark slate card.
     renderer.fill_rect(card.x - 1, card.y - 1, card.w + 2, card.h + 2, ColorRGBA{3, 6, 10, 195});
     renderer.fill_rect(card.x + 1, card.bottom(), card.w - 2, 3, ColorRGBA{3, 5, 8, 130});
     renderer.fill_rect(card.x, card.y, card.w, card.h, ColorRGBA{12, 17, 22, 236});
+    backyard::surface(renderer, card);
     renderer.draw_rect(card.x, card.y, card.w, card.h, ColorRGBA{165, 185, 208, 95});
     if (card.w > 4) {
         renderer.fill_rect(card.x + 1, card.y + 1, card.w - 2, 1, ColorRGBA{255, 255, 255, 34});
@@ -819,7 +824,7 @@ void Hud3D::render(IRenderer& renderer,
     {
         if (animating_in) renderer.set_origin(0, -static_cast<int32_t>(std::lround(24.0f * off)));
         const LayoutRect& tb = layout_.top_bar;
-        draw_glass_panel(renderer, tb, ColorRGBA{12, 17, 22, 214}, ColorRGBA{160, 178, 198, 72});
+        draw_framed_panel(renderer, tb, kPanelFill, kPanelBorder);
 
         const bool spectating_dock = replay_dock_state_.visible;
         const int followed_seat = static_cast<int>(replay_dock_state_.follow_target);
@@ -985,7 +990,7 @@ void Hud3D::render(IRenderer& renderer,
             const bool group_mode = (carry.selected_friendly >= 2u);
             const LayoutRect& badge = group_mode ? layout_.carry_badge_group : layout_.carry_badge_single;
             const LayoutRect& well = group_mode ? layout_.carry_icon_group : layout_.carry_icon_single;
-            draw_glass_panel(renderer, badge, ColorRGBA{12, 17, 22, 218}, with_alpha(kAmber, 210));
+            draw_framed_panel(renderer, badge, ColorRGBA{12, 17, 22, 218}, with_alpha(kAmber, 210));
             if (badge.w > 4) {
                 renderer.fill_rect(badge.x + 2, badge.bottom() - 2, badge.w - 4, 1, with_alpha(kAmber, 95));
             }
@@ -1018,7 +1023,7 @@ void Hud3D::render(IRenderer& renderer,
 
             const bool active_chat = chat_input_open_ || chat_hovered_ || !params.chat_input.empty();
             const uint8_t panel_alpha = active_chat ? uint8_t{208} : uint8_t{168};
-            draw_glass_panel(renderer, layout_.chat_panel, ColorRGBA{14, 19, 24, panel_alpha});
+            draw_framed_panel(renderer, layout_.chat_panel, ColorRGBA{14, 19, 24, panel_alpha});
 
             const LayoutRect& feed = layout_.chat_feed;
             if (params.chat_items != nullptr && !params.chat_items->empty()) {
@@ -1072,15 +1077,15 @@ void Hud3D::render(IRenderer& renderer,
             if (params.chat_writable && chat_input_open_) {
                 const bool to_team = chat_target_team(params.is_on_team);
                 const ColorRGBA channel_accent = to_team ? kAllyBadgeText : kAmber;
-                draw_glass_button(renderer, layout_.btn_chat_all, "All",
+                draw_framed_button(renderer, layout_.btn_chat_all, "All",
                                   hovered_ == Control::ChatAll, pressed_ == Control::ChatAll, !to_team,
                                   true, FontSize::Px10, kAmber);
-                draw_glass_button(renderer, layout_.btn_chat_team, "Team",
+                draw_framed_button(renderer, layout_.btn_chat_team, "Team",
                                   hovered_ == Control::ChatTeam, pressed_ == Control::ChatTeam, to_team,
                                   params.is_on_team, FontSize::Px10, kAllyBadgeText);
 
                 const LayoutRect& inp = layout_.chat_input;
-                renderer.fill_rect(inp.x, inp.y, inp.w, inp.h, kGlassDeep);
+                renderer.fill_rect(inp.x, inp.y, inp.w, inp.h, kPanelDeep);
                 renderer.draw_rect(inp.x, inp.y, inp.w, inp.h, with_alpha(channel_accent, 195));
                 const int32_t iy = inp.y + (inp.h - font_cell_height(FontSize::Px12)) / 2;
                 if (params.chat_input.empty()) {
@@ -1113,8 +1118,8 @@ void Hud3D::render(IRenderer& renderer,
             ? static_cast<uint8_t>(params.selected_base_team_id)
             : params.local_team;
         const ColorRGBA team_acc = team_colors::accent(card_team, custom_team_colors_);
-        draw_glass_panel(renderer, card, kGlassFill,
-                         spectator_inspect ? with_alpha(team_acc, 180u) : kGlassBorder);
+        draw_framed_panel(renderer, card, kPanelFill,
+                         spectator_inspect ? with_alpha(team_acc, 180u) : kPanelBorder);
         if (spectator_inspect) {
             renderer.fill_rect(card.x + 1, card.y + 1, card.w - 2, 2, with_alpha(team_acc, 225u));
         }
@@ -1152,8 +1157,8 @@ void Hud3D::render(IRenderer& renderer,
         renderer.draw_text_squeezed(sub, info_x, card.y + 23, eggs > 0 ? kAmber : kTextMuted, FontSize::Px10, info_w);
 
         const LayoutRect bar{info_x, card.y + 37, info_w, 9};
-        renderer.fill_rect(bar.x, bar.y, bar.w, bar.h, kGlassDeep);
-        renderer.draw_rect(bar.x, bar.y, bar.w, bar.h, kGlassBorder);
+        renderer.fill_rect(bar.x, bar.y, bar.w, bar.h, kPanelDeep);
+        renderer.draw_rect(bar.x, bar.y, bar.w, bar.h, kPanelBorder);
         const uint32_t shown_eggs = std::min<uint32_t>(eggs, 9u);
         const int32_t inner_w = bar.w - 4;
         const int32_t pip_gap = 2;
@@ -1168,11 +1173,11 @@ void Hud3D::render(IRenderer& renderer,
             const bool can_hatch = (eggs > 0);
             const bool hatch_pressed = (pressed_ == Control::Hatch) || (params.now_ms < hatch_flash_until_ms_);
             const LayoutRect& hb = layout_.btn_hatch;
-            draw_glass_panel(renderer, hb,
+            draw_framed_panel(renderer, hb,
                              !can_hatch ? ColorRGBA{14, 19, 24, 165}
-                                        : (hatch_pressed ? kBtnPress : (hovered_ == Control::Hatch ? kBtnHover : kGlassFill)),
+                                        : (hatch_pressed ? kBtnPress : (hovered_ == Control::Hatch ? kBtnHover : kPanelFill)),
                              can_hatch ? (hovered_ == Control::Hatch || hatch_pressed ? kAmber : kEmeraldFill)
-                                       : kGlassBorder);
+                                       : kPanelBorder);
             const int32_t ex = hb.x + hb.w / 2;
             const int32_t ey = hb.y + 17;
             const ColorRGBA egg_col = can_hatch ? kAmber : kTextMuted;
@@ -1195,18 +1200,20 @@ void Hud3D::render(IRenderer& renderer,
             renderer.set_origin(d, d);
         }
         const LayoutRect& frame = layout_.minimap_frame;
-        draw_glass_panel(renderer, frame, ColorRGBA{12, 17, 22, 208}, ColorRGBA{154, 174, 196, 72});
+        draw_framed_panel(renderer, frame, kPanelFill, kPanelBorder);
 
         const LayoutRect& hdr = layout_.minimap_header;
         if (hdr.w > 16 && hdr.h >= 10) {
-            renderer.fill_rect(hdr.x, hdr.y, hdr.w, hdr.h, ColorRGBA{8, 12, 17, 205});
+            renderer.fill_rect(hdr.x, hdr.y, hdr.w, hdr.h, ColorRGBA{57, 36, 16, 232});
+            backyard::surface(renderer, hdr);
+            if (hdr.w > 120) backyard::stud(renderer, hdr.right() - 7, hdr.y + hdr.h / 2, 7);
             const int32_t pip_y = hdr.y + (hdr.h - 3) / 2;
             renderer.fill_rect(hdr.x + 5, pip_y - 1, 5, 5, ColorRGBA{46, 210, 122, 60});
             renderer.fill_rect(hdr.x + 6, pip_y, 3, 3, kEmeraldFill);
             const int32_t label_x = hdr.x + 13;
             const int32_t label_y = hdr.y + (hdr.h - font_cell_height(FontSize::Px10)) / 2;
             renderer.draw_text_squeezed("TACTICAL MAP", label_x, label_y,
-                                        ColorRGBA{204, 214, 226, 215}, FontSize::Px10,
+                                        kTextPrimary, FontSize::Px10,
                                         std::max(20, hdr.right() - 6 - label_x));
             renderer.fill_rect(hdr.x + 3, hdr.bottom() - 1, hdr.w - 6, 1, with_alpha(kAmber, 58));
         }
@@ -1382,7 +1389,7 @@ void HUD::render_tactical_pings(IRenderer& renderer, const ViewportCamera& camer
                                ping_with_alpha(col, static_cast<uint8_t>(std::lround(165.0f * fade))));
         }
 
-        // Frosted dark-glass beacon badge with colored rim
+        // Backyard beacon badge with colored rim
         constexpr int32_t kBadgeW = 24;
         constexpr int32_t kBadgeH = 24;
         const int32_t bx = sx - kBadgeW / 2;
@@ -1443,7 +1450,7 @@ void HUD::render_ping_wheel(IRenderer& renderer) const {
         }
     }
 
-    // 5 directional frosted dark-glass slice cards (clockwise from Top):
+    // 5 directional weathered slice cards (clockwise from Top):
     // Top=Danger, Upper-Right=Assistance, Lower-Right=OnMyWay, Lower-Left=Attack, Upper-Left=Missing
     struct SliceCard {
         PingKind kind;
@@ -1469,6 +1476,7 @@ void HUD::render_ping_wheel(IRenderer& renderer) const {
 
         renderer.fill_rect(x - 1, y - 1, kSliceW + 2, kSliceH + 2, ColorRGBA{4, 7, 10, selected ? uint8_t{215} : uint8_t{160}});
         renderer.fill_rect(x, y, kSliceW, kSliceH, selected ? ColorRGBA{24, 34, 44, 238} : ColorRGBA{12, 17, 22, 206});
+        backyard::surface(renderer, {x, y, kSliceW, kSliceH});
         renderer.draw_rect(x, y, kSliceW, kSliceH, selected ? col : ColorRGBA{150, 168, 188, 90});
         if (selected) {
             renderer.fill_rect(x + 1, y + 1, kSliceW - 2, 2, ping_with_alpha(col, 190));

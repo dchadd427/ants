@@ -1,4 +1,5 @@
 #include "ants_app/online_lobbies_3d.hpp"
+#include "backyard_3d.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -15,12 +16,12 @@ namespace {
 
 using assets::ColorRGBA;
 
-// Approved dark-glass navy + gold + emerald + amber + slate palette (Preview 2 v2).
-constexpr ColorRGBA kCardBg{13, 20, 29, 232};          // #0d141d
-constexpr ColorRGBA kSurfaceBg{19, 28, 39, 224};       // #131c27
-constexpr ColorRGBA kDeepWell{9, 14, 21, 240};
+// Carved slate + gold + emerald + amber + slate palette (Preview 2 v2).
+constexpr ColorRGBA kCardBg{36, 32, 23, 232};
+constexpr ColorRGBA kSurfaceBg{56, 43, 27, 224};
+constexpr ColorRGBA kDeepWell{21, 22, 16, 240};
 constexpr ColorRGBA kShadow{4, 7, 10, 186};
-constexpr ColorRGBA kBorder{148, 170, 194, 72};
+constexpr ColorRGBA kBorder{221, 177, 104, 96};
 constexpr ColorRGBA kTopGlint{255, 255, 255, 24};
 
 constexpr ColorRGBA kGold{232, 184, 75, 255};          // #e8b84b
@@ -95,10 +96,11 @@ std::string format_mm_ss(uint32_t seconds) {
     return std::string(buf);
 }
 
-void draw_glass_panel(IRenderer& renderer, const LayoutRect& r, ColorRGBA fill, ColorRGBA border) {
+void draw_framed_panel(IRenderer& renderer, const LayoutRect& r, ColorRGBA fill, ColorRGBA border) {
     if (r.w <= 2 || r.h <= 2) return;
     renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, kShadow);
     renderer.fill_rect(r.x, r.y, r.w, r.h, fill);
+    backyard::surface(renderer, r);
     renderer.draw_rect(r.x, r.y, r.w, r.h, border);
     if (r.w > 4) renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, kTopGlint);
 }
@@ -560,7 +562,7 @@ void OnlineLobbies3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canv
     renderer.set_alpha_scale(panel_alpha);
 
     // 1. Header Bar: "ONLINE LOBBIES" + "Cross-Play · Desktop & Web" + Discord Pill + Refresh + Back
-    draw_glass_panel(renderer, lay.header_bar, kCardBg, with_alpha(kGold, 96));
+    draw_framed_panel(renderer, lay.header_bar, kCardBg, with_alpha(kGold, 96));
     const int32_t title_ty = lay.header_bar.y + (lay.header_bar.h - font_cell_height(FontSize::Px20)) / 2;
     renderer.draw_text("ONLINE LOBBIES", lay.header_bar.x + 14, title_ty, kGold, FontSize::Px20);
 
@@ -658,7 +660,7 @@ void OnlineLobbies3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canv
 
     if (directory_.cards.empty()) {
         const LayoutRect empty_card{lay.cards_viewport.x, lay.cards_viewport.y, lay.cards_viewport.w, 64};
-        draw_glass_panel(renderer, empty_card, kCardBg, kBorder);
+        draw_framed_panel(renderer, empty_card, kCardBg, kBorder);
         const std::string msg = !directory_.error_text.empty()
             ? directory_.error_text
             : (directory_.loading
@@ -683,7 +685,7 @@ void OnlineLobbies3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canv
                 ? with_alpha(kEmerald, 175)
                 : ((card.kind == LobbyCardKind::LiveMatch) ? with_alpha(kAmber, 150) : with_alpha(kSlateRim, 118));
 
-            draw_glass_panel(renderer, cr, kCardBg, card_bd);
+            draw_framed_panel(renderer, cr, kCardBg, card_bd);
             renderer.fill_rect(cr.x + 1, cr.y + 1, 4, cr.h - 2, accent);
 
             // Map Thumbnail (resolve cached/fetched 640x640 HD PNG first, then bundled preview, else fallback box)
@@ -698,7 +700,7 @@ void OnlineLobbies3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canv
                 draw_fallback_thumb(renderer, thumb, card.map_title.empty() ? "MAP" : card.map_title,
                                     card.kind == LobbyCardKind::LiveMatch);
             } else {
-                renderer.draw_rect(thumb.x, thumb.y, thumb.w, thumb.h, ColorRGBA{148, 170, 194, 72});
+                renderer.draw_rect(thumb.x, thumb.y, thumb.w, thumb.h, ColorRGBA{221, 177, 104, 96});
             }
 
             // Right Action Zone & 4 Seat Pips

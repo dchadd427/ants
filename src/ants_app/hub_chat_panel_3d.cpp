@@ -1,4 +1,5 @@
 #include "ants_app/hub_chat_panel_3d.hpp"
+#include "backyard_3d.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,12 +13,12 @@ namespace {
 
 using assets::ColorRGBA;
 
-// Approved dark-glass navy + warm gold + emerald + Discord blurple palette (Previews 1-4).
-constexpr ColorRGBA kCardBg{13, 20, 29, 232};          // #0d141d
-constexpr ColorRGBA kSurfaceBg{19, 28, 39, 224};       // #131c27
-constexpr ColorRGBA kDeepWell{9, 14, 21, 240};         // recessed feed / input well
+// Carved slate + warm gold + emerald + Discord blurple palette (Previews 1-4).
+constexpr ColorRGBA kCardBg{36, 32, 23, 232};
+constexpr ColorRGBA kSurfaceBg{56, 43, 27, 224};
+constexpr ColorRGBA kDeepWell{21, 22, 16, 240};         // recessed feed / input well
 constexpr ColorRGBA kShadow{4, 7, 10, 186};
-constexpr ColorRGBA kBorder{148, 170, 194, 72};
+constexpr ColorRGBA kBorder{221, 177, 104, 96};
 constexpr ColorRGBA kTopGlint{255, 255, 255, 26};
 constexpr ColorRGBA kDivider{148, 170, 194, 46};
 
@@ -25,7 +26,7 @@ constexpr ColorRGBA kGold{232, 184, 75, 255};          // #e8b84b
 constexpr ColorRGBA kEmerald{44, 182, 106, 255};       // #2cb66a
 constexpr ColorRGBA kEmeraldHover{58, 204, 122, 255};
 constexpr ColorRGBA kEmeraldPress{28, 142, 80, 255};
-constexpr ColorRGBA kEmeraldRim{110, 242, 168, 235};
+constexpr ColorRGBA kEmeraldRim{189, 218, 118, 245};
 constexpr ColorRGBA kEmeraldBadgeBg{18, 66, 42, 224};
 
 constexpr ColorRGBA kBlurple{88, 101, 242, 255};       // #5865F2
@@ -38,9 +39,9 @@ constexpr ColorRGBA kAmberBg{42, 30, 14, 238};
 constexpr ColorRGBA kAmberBorder{232, 184, 75, 205};
 constexpr ColorRGBA kAmberText{248, 214, 134, 255};
 
-constexpr ColorRGBA kTextPrimary{244, 247, 250, 255};
-constexpr ColorRGBA kTextSecondary{186, 198, 214, 238};
-constexpr ColorRGBA kTextMuted{130, 146, 166, 210};
+constexpr ColorRGBA kTextPrimary{255, 245, 219, 255};
+constexpr ColorRGBA kTextSecondary{226, 210, 176, 238};
+constexpr ColorRGBA kTextMuted{194, 180, 151, 225};
 
 constexpr ColorRGBA kTagWeb{118, 224, 164, 255};
 constexpr ColorRGBA kTagDesktop{234, 192, 98, 255};
@@ -85,10 +86,11 @@ ColorRGBA platform_tag_color(HubClientPlatform p) noexcept {
     return kTextMuted;
 }
 
-void draw_glass_box(IRenderer& renderer, const LayoutRect& r, ColorRGBA fill, ColorRGBA border) {
+void draw_framed_box(IRenderer& renderer, const LayoutRect& r, ColorRGBA fill, ColorRGBA border) {
     if (r.w <= 2 || r.h <= 2) return;
     renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, kShadow);
     renderer.fill_rect(r.x, r.y, r.w, r.h, fill);
+    backyard::surface(renderer, r);
     renderer.draw_rect(r.x, r.y, r.w, r.h, border);
     if (r.w > 4) renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, kTopGlint);
 }
@@ -605,7 +607,8 @@ void HubChatPanel3D::render_discord_pill(IRenderer& renderer, const DiscordPillL
         const ColorRGBA bg = prs_main ? kBlurplePress : (hov_main ? kBlurpleHover : kBlurple);
         renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, kShadow);
         renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
-        renderer.draw_rect(r.x, r.y, r.w, r.h, kBlurpleRim);
+        backyard::surface(renderer, r);
+        renderer.draw_rect(r.x, r.y, r.w, r.h, with_alpha(kGold, 180));
         if (!prs_main && r.w > 4) {
             renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, ColorRGBA{255, 255, 255, 58});
         }
@@ -619,7 +622,7 @@ void HubChatPanel3D::render_discord_pill(IRenderer& renderer, const DiscordPillL
         return;
     }
 
-    draw_glass_box(renderer, r, kCardBg, with_alpha(kBlurpleRim, 118));
+    draw_framed_box(renderer, r, kCardBg, with_alpha(kBlurpleRim, 118));
     const int32_t icon_sz = std::min(18, r.h - 8);
     draw_discord_badge(renderer, r.x + 7, r.y + (r.h - icon_sz) / 2, icon_sz, false);
 
@@ -656,7 +659,8 @@ void HubChatPanel3D::render_panel(IRenderer& renderer, const LayoutRect& bounds,
     const bool caret_on = (static_cast<uint32_t>(clock_ms_) / 380u) % 2u == 0u;
 
     if (style == HubChatPanelStyle::DockedCard) {
-        draw_glass_box(renderer, lay.card, kCardBg, kBorder);
+        draw_framed_box(renderer, lay.card, kCardBg, kBorder);
+        backyard::surface(renderer, lay.header);
 
         // Header: "ANTS & UNCLES LOBBY" + status pill (emerald online count OR amber Offline/Connecting pill).
         const FontSize head_font = (bounds.w >= 340) ? FontSize::Px18 : FontSize::Px14;
@@ -699,15 +703,15 @@ void HubChatPanel3D::render_panel(IRenderer& renderer, const LayoutRect& bounds,
         const bool narrow_tabs = (bounds.w < 310);
         const std::string t0 = narrow_tabs ? "Chat" : "Lobby Chat";
         const std::string t1 = narrow_tabs ? (std::to_string(online_n) + " Online") : "Online Players";
-        renderer.fill_rect(lay.tab_chat.x + 1, lay.tab_chat.y, bounds.w - 2, lay.tab_chat.h, ColorRGBA{16, 24, 34, 196});
+        renderer.fill_rect(lay.tab_chat.x + 1, lay.tab_chat.y, bounds.w - 2, lay.tab_chat.h, ColorRGBA{35, 28, 18, 196});
         renderer.fill_rect(bounds.x + 1, lay.tab_chat.bottom() - 1, bounds.w - 2, 1, kDivider);
 
         auto draw_tab = [&](const LayoutRect& tr, const std::string& lbl, bool active, bool hov) {
             if (active) {
-                renderer.fill_rect(tr.x + 1, tr.y, tr.w - 2, tr.h - 2, ColorRGBA{20, 32, 44, 210});
-                renderer.fill_rect(tr.x + 1, tr.bottom() - 2, tr.w - 2, 2, kEmerald);
+                renderer.fill_rect(tr.x + 1, tr.y, tr.w - 2, tr.h - 2, ColorRGBA{57, 63, 30, 210});
+                renderer.fill_rect(tr.x + 1, tr.bottom() - 2, tr.w - 2, 2, kGold);
             } else if (hov) {
-                renderer.fill_rect(tr.x + 1, tr.y, tr.w - 2, tr.h - 2, ColorRGBA{24, 35, 48, 175});
+                renderer.fill_rect(tr.x + 1, tr.y, tr.w - 2, tr.h - 2, ColorRGBA{98, 74, 39, 175});
             }
             const int32_t max_w = std::max(16, tr.w - 10);
             const int32_t tw = std::min(max_w, renderer.get_text_width(lbl, FontSize::Px12));
@@ -1023,8 +1027,8 @@ void HubChatPanel3D::render_panel(IRenderer& renderer, const LayoutRect& bounds,
         }
     } else if (lay.guest_box.w > 0 && lay.guest_box.h > 0) {
         // Guest lock box with amber-to-blurple accent border matching Preview 4!
-        renderer.fill_rect(lay.guest_box.x, lay.guest_box.y, lay.guest_box.w, lay.guest_box.h, ColorRGBA{17, 23, 33, 236});
-        renderer.draw_rect(lay.guest_box.x, lay.guest_box.y, lay.guest_box.w, lay.guest_box.h, with_alpha(kBlurpleRim, 170));
+        renderer.fill_rect(lay.guest_box.x, lay.guest_box.y, lay.guest_box.w, lay.guest_box.h, ColorRGBA{36, 30, 19, 236});
+        renderer.draw_rect(lay.guest_box.x, lay.guest_box.y, lay.guest_box.w, lay.guest_box.h, with_alpha(kGold, 145));
         // Warm gold top & left highlight edge for amber/blurple moderation styling.
         renderer.fill_rect(lay.guest_box.x, lay.guest_box.y, lay.guest_box.w, 1, with_alpha(kGold, 200));
         renderer.fill_rect(lay.guest_box.x, lay.guest_box.y, 2, lay.guest_box.h / 2, with_alpha(kGold, 185));
@@ -1046,7 +1050,8 @@ void HubChatPanel3D::render_panel(IRenderer& renderer, const LayoutRect& bounds,
         const LayoutRect& sb = lay.guest_signin_btn;
         const ColorRGBA sbg = prs_si ? kBlurplePress : (hov_si ? kBlurpleHover : kBlurple);
         renderer.fill_rect(sb.x, sb.y, sb.w, sb.h, sbg);
-        renderer.draw_rect(sb.x, sb.y, sb.w, sb.h, kBlurpleRim);
+        backyard::surface(renderer, sb);
+        renderer.draw_rect(sb.x, sb.y, sb.w, sb.h, with_alpha(kGold, 180));
         if (!prs_si && sb.w > 4) {
             renderer.fill_rect(sb.x + 1, sb.y + 1, sb.w - 2, 1, ColorRGBA{255, 255, 255, 62});
         }
@@ -1069,7 +1074,7 @@ void HubChatPanel3D::render_login_modal(IRenderer& renderer, int32_t canvas_w, i
 
     const HubLoginModalLayout lay = compute_login_modal_layout(canvas_w, canvas_h);
     const LayoutRect& c = lay.card;
-    draw_glass_box(renderer, c, kCardBg, with_alpha(kBlurpleRim, 130));
+    draw_framed_box(renderer, c, kCardBg, with_alpha(kBlurpleRim, 130));
     renderer.fill_rect(c.x + 1, c.y + 1, c.w - 2, 2, with_alpha(kGold, 155));
 
     // Title centered: "SIGN IN WITH DISCORD"
