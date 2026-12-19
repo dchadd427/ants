@@ -7,7 +7,7 @@ commercial use. The work is split into stages. Each stage builds, passes every t
 | Stage | What | State |
 |---|---|---|
 | 1 | SDL2 + SDL2_ttf -> SDL3 + SDL3_ttf (same renderers: SDL_Renderer 2D, OpenGL 2D/3D) | done: PR #350 open (149/149 ctest + Emscripten 5.0.7 Clang `-Werror` + Quick tier green) |
-| 2 | SDL_GPU render backend beside the OpenGL one | Milestone A (2D backend + DXIL/SPIR-V/MSL shaders + `--backend gpu` + parity test): PR #351. Milestone B (3D RHI + terrain / PBR / water / VFX / FSR 1 composite passes, [details](engine-nextgen-stage2b-3d-gpu.md)): done on its stacked branch. Milestone C (game `SceneList` on the 3D RHI) next |
+| 2 | SDL_GPU render backend beside the OpenGL one | Milestone A (2D backend + DXIL/SPIR-V/MSL shaders + `--backend gpu` + parity test): PR #351. Milestone B (3D RHI + terrain / PBR / water / VFX / FSR 1 composite passes, [details](engine-nextgen-stage2b-3d-gpu.md)): PR #385. Milestone C (live gameplay, menus and HUD on the 3D RHI with `--gpu-backend sdl-gpu`, [details](engine-nextgen-stage2c-3d-gpu-wiring.md)): done on its branch. Visual parity with the OpenGL world next |
 | 3 | WebGPU in the browser, WebGL2 kept as the fallback | planned |
 | 4 | KTX2 (BC7 / ASTC) textures, meshoptimizer | planned |
 | 5 | ozz-animation, Jolt, Tracy | planned |
@@ -113,4 +113,11 @@ over the changed translation units. The real check is still the Linux/macOS CI b
 - See [Stage 2 Milestone B: SDL_GPU 3D RHI and shader pipeline](engine-nextgen-stage2b-3d-gpu.md): `Gpu3DDevice` / `Gpu3DContext` / RAII resources sharing the
   `SdlGpu2dBackend` device, 18 HLSL shaders (DXIL + SPIR-V via `dxc`, MSL via `spirv-cross`), terrain heightfield, instanced PBR with pose textures,
   shadows, water, billboards, ground discs, lightning beams and the FSR 1 composite into the shared HUD canvas (`test_gpu3d_rhi`, suite 3.60).
+
+### Milestone C: live gameplay on the 3D RHI
+
+- See [Stage 2 Milestone C: live 3D gameplay on the SDL_GPU RHI](engine-nextgen-stage2c-3d-gpu-wiring.md): `Renderer::enable_view_3d` runs on
+  `SdlGpu2dBackend`; `Gpu3DWorldRenderer` turns the `SceneList`, the level `Grid` and `Camera3D` into Stage 2B frames (dirty-tracked heightfield
+  and water, GLB or procedural ant / item meshes with team colors, facing, pose rows, VFX) and composites them under the HUD in the shared
+  canvas, with FSR 1 render scale and the menu fly-over (`test_gpu3d_gameplay`, suite 3.61, Direct3D 12 and Vulkan).
 

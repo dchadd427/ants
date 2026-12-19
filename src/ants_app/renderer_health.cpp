@@ -47,11 +47,11 @@ void Renderer::draw_bars() {
     const double zoom = static_cast<double>(camera_.zoom);
     const LayoutRect view = layout_.view();
     const health::Rect screen{view.x, view.y, view.w, view.h};
-    const bool in_3d = view_3d_active_ && renderer_3d_ && renderer_3d_->initialized() &&
+    const bool in_3d = view_3d_active_ && ((renderer_3d_ && renderer_3d_->initialized()) || gpu_world_3d_ready()) &&
                        !in_world_image_ && !backend_->get_render_target();
     for (const SceneHealthMark& m : scene_list_.health_marks) {
         if (in_3d) {
-            const auto center = renderer_3d_->ant_point(m.ant_id, m.x, m.y);
+            const auto center = overlay_ant_point_3d(m.ant_id, m.x, m.y);
             const auto bar = health::bar(0, 0, m.hp, m.max_hp, zoom, health_thick_);
             const auto& bounds = bar.framed ? bar.outline : bar.track;
             const float left = center.x + static_cast<float>(bounds.x);

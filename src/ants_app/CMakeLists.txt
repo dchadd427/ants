@@ -32,7 +32,10 @@ add_library(ants_app STATIC
     render3d/start_backdrop_mood.cpp
     render3d/gpu3d_device.cpp
     render3d/gpu3d_scene.cpp
+    render3d/gpu3d_world.cpp
+    render3d/gpu3d_world_assets.cpp
     renderer.cpp
+    renderer_gpu3d.cpp
     renderer_textures.cpp
     renderer_health.cpp
     renderer_art.cpp

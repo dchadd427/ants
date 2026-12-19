@@ -396,11 +396,12 @@ bool Application::init(const ApplicationConfig& config) {
     renderer_->set_storm_seed_3d(storm_session_seed_);
     renderer_->set_custom_team_colors(config_.custom_team_colors);
 
-    if (!config_.headless && (!dummy_video || !config_.gl_backend)) {
+    // (Under the dummy video driver the GL / SDL_GPU backends fall back to Sdl2dBackend, which has no 3D view: the match runs in 2D.)
+    if (!config_.headless && (!dummy_video || (!config_.gl_backend && !config_.gpu_backend))) {
         std::string err_3d;
         if (!renderer_->enable_view_3d(config_.models_dir, &err_3d)) {
             std::cerr << "[Application] Failed to initialize 3D view (" << err_3d
-                      << "); ensure OpenGL 3.3 Core / WebGL2 and assets/models_3d/ packs are installed."
+                      << "); ensure OpenGL 3.3 Core / WebGL2 (or SDL_GPU with --gpu-backend sdl-gpu) and assets/models_3d/ packs are installed."
                       << std::endl;
             shutdown();
             return false;
