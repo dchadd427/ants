@@ -724,4 +724,59 @@ void Grid::generate_procedural_elevation() noexcept {
     has_elevation_ = any;
 }
 
+void Grid::generate_ramp_demo_elevation() noexcept {
+    if (width_ == 0 || height_ == 0 || cells_.empty()) {
+        has_elevation_ = false;
+        return;
+    }
+    const int32_t w = static_cast<int32_t>(width_);
+    const int32_t h = static_cast<int32_t>(height_);
+    constexpr int32_t kLow = -95;
+    constexpr int32_t kMid = 180;
+    constexpr int32_t kHigh = 300;
+    bool any = false;
+
+    for (int32_t y = 0; y < h; ++y) {
+        for (int32_t x = 0; x < w; ++x) {
+            const int32_t lx = (x * 40) / w;
+            const int32_t ly = (y * 40) / h;
+            int32_t elev = kLow;
+
+            if (lx >= 14 && lx <= 25 && ly >= 14 && ly <= 25) elev = kHigh;
+            if (lx >= 18 && lx <= 21 && ly >= 8 && ly <= 14) {
+                const int32_t r = kLow + ((ly - 8) * (kHigh - kLow)) / 6;
+                if (r > elev) elev = r;
+            }
+            if (lx >= 18 && lx <= 21 && ly >= 25 && ly <= 31) {
+                const int32_t r = kLow + ((31 - ly) * (kHigh - kLow)) / 6;
+                if (r > elev) elev = r;
+            }
+            if (ly >= 18 && ly <= 21 && lx >= 8 && lx <= 14) {
+                const int32_t r = kLow + ((lx - 8) * (kHigh - kLow)) / 6;
+                if (r > elev) elev = r;
+            }
+            if (ly >= 18 && ly <= 21 && lx >= 25 && lx <= 31) {
+                const int32_t r = kLow + ((31 - lx) * (kHigh - kLow)) / 6;
+                if (r > elev) elev = r;
+            }
+            if (lx >= 29 && lx <= 36 && ly >= 3 && ly <= 9 && kMid > elev) elev = kMid;
+            if (ly >= 4 && ly <= 7 && lx >= 24 && lx <= 29) {
+                const int32_t r = kLow + ((lx - 24) * (kMid - kLow)) / 5;
+                if (r > elev) elev = r;
+            }
+            if (lx >= 3 && lx <= 9 && ly >= 29 && ly <= 36 && kMid > elev) elev = kMid;
+            if (ly >= 31 && ly <= 34 && lx >= 9 && lx <= 14) {
+                const int32_t r = kLow + ((14 - lx) * (kMid - kLow)) / 5;
+                if (r > elev) elev = r;
+            }
+            if (terrain_class_at(TileCoord{x, y}) == movement::kTerrainWater) elev = -120;
+
+            const auto v = static_cast<int16_t>(elev);
+            get_cell_mut(static_cast<uint32_t>(x), static_cast<uint32_t>(y)).elevation = v;
+            if (v != 0) any = true;
+        }
+    }
+    has_elevation_ = any;
+}
+
 } // namespace ants::sim

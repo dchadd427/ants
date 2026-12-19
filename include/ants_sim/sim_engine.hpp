@@ -762,6 +762,7 @@ public:
     int16_t tile_elevation(TileCoord pos) const noexcept;
     bool has_elevation() const noexcept;
     void generate_procedural_elevation();
+    void generate_ramp_demo_elevation();
     void clear_elevation();
 
     /// Hill waiting ring (ANTHILLQ): Order(home). The ant walks to the entrance or waits on the ring tiles.

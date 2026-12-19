@@ -347,25 +347,38 @@ void main() {
         vec2 offset = vec2(cos(a), sin(a)) * 0.55;
         wDeep += (maskAt(local + offset).a + maskAt(local - offset).a) / 12.0;
     }
-    // Sample inside the four quadrants at grid vertices. Both convex and concave
-    // corners share the same rim height as straight banks, including narrow channels.
-    vec2 d = vec2(0.125);
+    // Smooth 16-tap Vogel-disk average across the last walkable tile (~1.08-tile radius) so the
+    // shoreline beach curves smoothly down across walkable mud with zero ring steps or cliffs (#352).
+    float beachAvg = 0.0;
+    for (int j = 0; j < 16; ++j) {
+        float a = float(j) * 2.399963;
+        vec2 dir = vec2(cos(a), sin(a)) * (sqrt(float(j) + 0.5) * (1.08 / 4.0));
+        beachAvg += maskAt(q + dir).a;
+    }
+    beachAvg /= 16.0;
+    float beachSlope = smoothstep(0.02, 0.54, beachAvg);
+)GLSL" R"GLSL(
+    // Softly rounded shoreline coverage keeps the waterline locked to the water-tile edge while
+    // eliminating boxy 90-degree cliff corners.
+    vec2 d = vec2(0.14);
     vec4 sides = vec4(maskAt(local+d).a, maskAt(local-d).a,
                       maskAt(local+vec2(d.x,-d.y)).a, maskAt(local+vec2(-d.x,d.y)).a);
-    float coverage = dot(step(vec4(0.5), sides), vec4(0.25));
-    float wShore = (coverage > 0.0 && coverage < 1.0) ? 0.5 : coverage;
+    float coverage = dot(smoothstep(vec4(0.18), vec4(0.82), sides), vec4(0.25));
+    float wShore = clamp(mix(m.a, coverage, 0.75), 0.0, 1.0);
     float mudDip = smoothstep(0.18, 0.84, mix(tight.r, m.r, 0.52));
     float relief = 0.022*w1 + 0.014*w2 + 0.009*w3 + 0.005*w4;
     float earth = max(-0.052, 0.011 + relief * (1.0 - 0.78*mudDip) - 0.044*mudDip);
     earth += 0.026 * smoothstep(0.24, 0.76, m.b);
-    // Start the slope half a tile inland. The rim sits just under the water
-    // plane (-0.055), then the first submerged vertex drops to the pond bed.
-    float bank = mix(earth, -0.047, smoothstep(0.0, 0.48, wDeep));
-    bank = mix(bank, -0.064, smoothstep(0.0, 0.5, wShore));
-    float shelf = smoothstep(0.5, 1.0, wShore);
-    wDeep = clamp((wDeep - 0.42) / 0.58, 0.0, 1.0);
-    float deep = pow(wDeep, 2.4);
-    float height = mix(bank, -0.27 + relief*0.4 - deep*(0.19 + 0.035*w2), shelf);
+    // Walkable shore tile slopes gently from earth down to -0.136 (above u_waterY = -0.145),
+    // crosses the waterline right at the water-tile boundary (wShore = 0.5 -> -0.152), and
+    // continues smoothly into the pond basin with zero vertical cliff.
+    float bank = mix(earth, -0.136 + relief * 0.16, beachSlope);
+    bank = mix(bank, -0.152 + relief * 0.10, smoothstep(0.08, 0.52, wShore));
+    float shelf = smoothstep(0.46, 1.0, wShore);
+    float wDeepIn = clamp((wDeep - 0.30) / 0.70, 0.0, 1.0);
+    float deep = pow(wDeepIn, 1.50);
+    float bedH = mix(-0.185, -0.45, deep) + relief * 0.30 - 0.030 * w2 * deep;
+    float height = mix(bank, bedH, shelf);
     // Wide damp-bank field (b channel): nearest water within ~2.2 tiles, falling off with distance. The shaped mask
     // is zero beyond ~0.3 tiles from the waterline, so probe rings of 8 directions instead.
     float wetWide = m.a;
@@ -475,6 +488,7 @@ uniform sampler2DArray u_maskArray;
 uniform sampler2DShadow u_shadowMap;
 uniform sampler2D u_fogTex;
 uniform sampler2D u_noiseTex;
+uniform int u_hasSimElev;
 #if defined(ANTS_WEBGL)
 uniform sampler2DArray u_detailLut;
 uniform sampler2DArray u_bakedLandArray;
@@ -2203,6 +2217,20 @@ constexpr const char* kTileGroundFsPart3 = R"GLSL(
                     albedo *= mix(1.0, 0.82, dampSoak);
                 }
             }
+            if (u_hasSimElev != 0) {
+                vec3 elevN = normalize(v_geoNormal);
+                float slopeMag = length(elevN.xz) / max(elevN.y, 0.22);
+                float elevH = max(v_worldPos.y, 0.0);
+                float cliffW = smoothstep(0.36, 0.72, slopeMag) * smoothstep(0.22, 0.50, elevH) * (1.0 - paving * 0.90) * (1.0 - snowMask);
+                if (cliffW > 0.005) {
+                    float strata = 0.76 + 0.36 * sin(elevH * 17.5 + mudFinger * 3.0) * (0.75 + 0.25 * tgNoise(p * 8.5));
+                    float toeAo = mix(0.48, 1.0, smoothstep(0.02, 0.55, elevH));
+                    vec3 cliffRock = vec3(0.21, 0.175, 0.145) * strata * toeAo;
+                    albedo = mix(albedo, cliffRock, cliffW * 0.88);
+                }
+                float altLift = mix(0.89, 1.11, smoothstep(0.10, 1.70, elevH));
+                albedo *= altLift;
+            }
 )GLSL" R"GLSL(
             // Textured earthy damp-soil normals composed in true 3D displaced terrain tangent frame (v_geoNormal)!
             vec3 worldDryN = normalize(vec3(nrmS.x * 1.12, max(nrmS.z, 0.26), -nrmS.y * 1.12));
@@ -2312,7 +2340,10 @@ constexpr const char* kTileGroundFsPart3 = R"GLSL(
         float distanceOut = max(0.0,(0.43-v_ground.y)*1.46 + (pores-0.5)*0.08
                               + (tgNoise(p*3.8)-0.5)*0.06);
         float damp = (1.0-smoothstep(0.0,0.48,distanceOut))*smoothstep(0.001,0.12,v_ground.y);
-        float slick = damp*(1.0-smoothstep(0.0,0.075,hAboveWater))*(1.0-smoothstep(0.0,0.24,distanceOut));
+        float beachDamp = smoothstep(0.22, 0.90, v_ground.z) * (1.0 - smoothstep(0.0, 0.135, hAboveWater)) * (1.0 - smoothstep(0.48, 0.62, v_ground.y));
+        damp = max(damp, beachDamp * 0.85);
+        float slick = max(damp*(1.0-smoothstep(0.0,0.060,hAboveWater))*(1.0-smoothstep(0.0,0.28,distanceOut)),
+                          beachDamp*(1.0-smoothstep(0.0,0.048,hAboveWater))*0.85);
         if (paving > 0.005) {
             // Follow the view ray through the bevel and then trace toward the key light.
             vec2 ray = V.xz / max(V.y,0.38) * 0.085;

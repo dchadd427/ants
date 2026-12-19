@@ -1375,7 +1375,7 @@ void TerrainRenderer3D::sync_sim_elevation(const ants::sim::Grid& grid) {
 
     constexpr float kElevBaseline = 95.0f;
     constexpr float kElevVisualScale = 0.0048f;
-    constexpr float kElevMaxTiles = 1.35f;
+    constexpr float kElevMaxTiles = 1.92f;
     constexpr float kElevTexRange = 2.0f;
 
     sim_elev_tiles_.assign(total, 0.0f);
@@ -1438,8 +1438,16 @@ void TerrainRenderer3D::sync_sim_elevation(const ants::sim::Grid& grid) {
         }
     }
 
-    // Two separable 3-tap Gaussian passes for organic rolling hillsides while keeping water shores & edges flush at 0.
-    for (int pass = 0; pass < 2; ++pass) {
+    // Keep engineered plateau/ramp cliff faces crisp with 1 smooth pass while organic rolling hills keep 2 passes.
+    float max_tile_step = 0.0f;
+    for (uint32_t r = 0u; r < rows_; ++r) {
+        const size_t ro = static_cast<size_t>(r) * static_cast<size_t>(cols_);
+        for (uint32_t c = 0u; c + 1u < cols_; ++c) {
+            max_tile_step = std::max(max_tile_step, std::abs(sim_elev_tiles_[ro + c + 1u] - sim_elev_tiles_[ro + c]));
+        }
+    }
+    const int blur_passes = (max_tile_step > 0.25f) ? 1 : 2;
+    for (int pass = 0; pass < blur_passes; ++pass) {
         for (uint32_t r = 0u; r < rows_; ++r) {
             const size_t ro = static_cast<size_t>(r) * static_cast<size_t>(cols_);
             for (uint32_t c = 0u; c < cols_; ++c) {

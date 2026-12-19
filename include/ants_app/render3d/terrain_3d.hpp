@@ -18,7 +18,7 @@
 
 namespace ants::app::render3d {
 
-inline constexpr float kHyperWaterY = -0.055f;
+inline constexpr float kHyperWaterY = -0.145f;
 
 struct TerrainLighting {
     float key_dir[3]{-0.6080f, 0.6428f, -0.4660f};

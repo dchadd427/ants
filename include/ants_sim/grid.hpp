@@ -562,6 +562,9 @@ public:
     /// Populates a deterministic integer backyard terrain heightfield (hills, sand berms, mud/water basins).
     void generate_procedural_elevation() noexcept;
 
+    /// Populates a deterministic stepped-plateau and 4-ramp tactical elevation demo layout.
+    void generate_ramp_demo_elevation() noexcept;
+
     bool has_powerup_at(TileCoord pos) const noexcept {
         if (!in_bounds(pos)) return false;
         return get_cell(pos).has_powerup();

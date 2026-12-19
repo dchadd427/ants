@@ -135,6 +135,9 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
             cfg.hyperrealism = true;
         } else if (std::strcmp(argv[i], "--hills") == 0 || std::strcmp(argv[i], "--elevation") == 0) {
             cfg.rolling_hills = true;
+        } else if (std::strcmp(argv[i], "--ramp-demo") == 0 || std::strcmp(argv[i], "--ramps") == 0) {
+            cfg.ramp_demo = true;
+            cfg.rolling_hills = true;
         } else if (std::strcmp(argv[i], "--models-dir") == 0) {
             if (i + 1 < argc) cfg.models_dir = argv[++i];
         } else if (std::strcmp(argv[i], "--photo-dir") == 0) {

@@ -1549,6 +1549,11 @@ void SimulationEngine::generate_procedural_elevation() {
     impl_->world_state_dirty_ = true;
 }
 
+void SimulationEngine::generate_ramp_demo_elevation() {
+    impl_->grid_.generate_ramp_demo_elevation();
+    impl_->world_state_dirty_ = true;
+}
+
 void SimulationEngine::clear_elevation() {
     impl_->grid_.clear_elevation();
     impl_->world_state_dirty_ = true;

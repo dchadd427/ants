@@ -140,6 +140,7 @@ struct ApplicationConfig {
     bool start_sky_phase_given{false};
     bool hyperrealism{false};
     bool rolling_hills{false};                        // --hills / --elevation: procedural 3D rolling hills & slope speed scaling (#353)
+    bool ramp_demo{false};                            // --ramp-demo: stepped high-ground plateau + 4 cardinal tactical ramps demo
     std::string models_dir;
     std::string photo_dir;
     float render_scale{1.0f};                         // --render-scale 0.5..1.0: desktop 3D scene internal resolution scale (FSR1 upscale, crisp native HUD)

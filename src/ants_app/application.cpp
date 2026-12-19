@@ -235,6 +235,16 @@ bool Application::init(const ApplicationConfig& config) {
     } else {
         sim_.init(current_level_, config_.random_seed);
     }
+    if (config_.replay_path.empty() && !config_.tutorial) {
+        std::string lower_map = config_.default_map_path;
+        for (char& ch : lower_map) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        const bool is_ramp_map = config_.ramp_demo || (lower_map.find("rampdemo") != std::string::npos);
+        if (is_ramp_map) {
+            sim_.generate_ramp_demo_elevation();
+        } else if (config_.rolling_hills) {
+            sim_.generate_procedural_elevation();
+        }
+    }
 
     // 5. Initialize Audio Subsystem from standalone assets/audio/{sfx,music,midi}/
     audio_mixer_.set_headless_mode(config_.headless);
@@ -437,6 +447,16 @@ bool Application::init(const ApplicationConfig& config) {
         } else {
             sim_.init(current_level_, config_.random_seed + 1);
             begin_local_recording(config_.random_seed + 1, false);
+        }
+        {
+            std::string lower_map = config_.default_map_path;
+            for (char& ch : lower_map) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            const bool is_ramp_map = config_.ramp_demo || (lower_map.find("rampdemo") != std::string::npos);
+            if (is_ramp_map) {
+                sim_.generate_ramp_demo_elevation();
+            } else if (config_.rolling_hills) {
+                sim_.generate_procedural_elevation();
+            }
         }
         match_over_handled_ = false;
         hud_.reset();
