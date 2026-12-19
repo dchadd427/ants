@@ -967,6 +967,7 @@ void main() {
 
     // 5. 360-degree seamless 3-tier macro-clustered distant cityscape with preserved atmospheric perspective
 )GLSL" R"GLSL(
+    vec3 openSky = skyCol;
     float baseElev = 0.022;
     if (elev > -0.02 && elev < 0.24) {
         float sunWrap = pow(0.5 + 0.5 * sunAz, 4.0);
@@ -1039,6 +1040,14 @@ void main() {
                        * (1.0 - smoothstep(0.003, 0.012, dAz));
     float ridge = 0.032 + 0.0085 * sin(az * 3.0 + 0.7) + 0.0055 * sin(az * 7.0 - 1.4)
                 + 0.0028 * cos(az * 13.0 + 2.1) + canopyDetail;
+    if (u_hyperrealism != 0) {
+        // Leave the skyline just visible through two overlapping sunlit ridges.
+        skyCol = mix(openSky, skyCol, 0.24);
+        float farRidge = 0.072+0.014*sin(az*6.0)+0.008*cos(az*11.0)+canopyDetail;
+        vec3 distant = mix(u_hillColor,horizonBase,0.60);
+        skyCol = mix(skyCol,distant,0.85*(1.0-smoothstep(farRidge-0.006,farRidge+0.006,elev)));
+        ridge += 0.019+0.008*sin(az*9.0);
+    }
     float ridgeMask = 1.0 - smoothstep(ridge - max(dEl * 2.2, 0.004), ridge + max(dEl * 2.2, 0.004), elev);
     if (ridgeMask > 0.002) {
         vec3 hillCol = mix(u_hillColor, horizonBase, 0.30);
@@ -1055,7 +1064,7 @@ void main() {
 )GLSL";
 
 // Seamless decorative sunlit grassy backyard perimeter apron surrounding [0..u_mapSize] on all 4 sides.
-// Gameplay uses four mitered strips. The flyover and showcase retain their flat, feathered apron.
+// Gameplay and the HDR start flyover use mitered strips. Other views retain a feathered apron.
 constexpr const char* kMeadowApronVs = R"GLSL(
 uniform mat4 u_viewProj;
 uniform vec2 u_mapSize;
@@ -1298,7 +1307,14 @@ void main() {
         color = mix(color,vec3(0.72,0.81,0.92),u_snowParams.x*0.55);
         color *= u_keyColor*0.26 + u_skyColor*0.25*u_lightMix.x;
         color = mix(color,haze,mist)*u_lightMix.z;
-        fragColor = vec4(u_hyperrealism!=0 ? color : maToSrgb(maAces(color)),1.0);
+        float opacity = 1.0;
+        if (u_flyoverFog.a > 0.0) {
+            float fog = smoothstep(u_flyoverFogDist.x, u_flyoverFogDist.y, length(v_worldPos-u_cameraPos));
+            color = mix(color, u_flyoverFog.rgb, fog*0.82);
+            opacity = 1.0-smoothstep(0.65,1.0,fog);
+            if (opacity < 0.01) discard;
+        }
+        fragColor = vec4(u_hyperrealism!=0 ? color : maToSrgb(maAces(color)),opacity);
         return;
     }
 )GLSL" R"GLSL(

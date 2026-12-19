@@ -589,6 +589,7 @@ private:
     GlShaderProgram sky_prog_;
     GlShaderProgram start_sky_prog_;
     GlShaderProgram apron_prog_;
+    GlShaderProgram podium_ground_prog_;
     GlShaderProgram fxaa_prog_;
     GlShaderProgram fsr1_prog_;
     gl::GLuint sky_vao_{0};

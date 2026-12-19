@@ -2967,14 +2967,19 @@ int main(int argc, char* argv[]) {
             ants::sim::WorldState pan_world = snap;
             pan_world.fog_of_war_enabled = false;
             pan_world.match_time_remaining_ms = 600000u;
-            // Clear pre-placed spinning power-ups on a local grid copy so the 10 Hz no-motion pan throttle
-            // is tested cleanly without animated dynamic shadow casters in the viewport.
+            // Animated food (including the cola), power-ups and idle ants invalidate the
+            // dynamic shadow hash. Keep the map's static scenery for this no-motion pan.
+            pan_world.ants.clear();
             ants::sim::Grid pan_grid = sim.grid();
             pan_grid.anthills_mut().clear();
             for (uint32_t gy = 0u; gy < pan_grid.height(); ++gy) {
                 for (uint32_t gx = 0u; gx < pan_grid.width(); ++gx) {
-                    if (pan_grid.get_cell(gx, gy).is_powerup) {
+                    auto& cell = pan_grid.get_cell_mut(gx, gy);
+                    if (cell.is_powerup) {
                         pan_grid.clear_powerup(static_cast<int32_t>(gx), static_cast<int32_t>(gy));
+                    } else if (cell.has_food()) {
+                        cell.interactive_id = ants::sim::TILE_EMPTY;
+                        cell.is_food = false;
                     }
                 }
             }
@@ -3170,6 +3175,30 @@ int main(int argc, char* argv[]) {
                     }
                 }
             }
+        }
+
+        // Exercise the real HDR transitions even when the optional photos are absent.
+        renderer.set_hyperrealism_preview(true);
+        renderer.set_level(level);
+        ants::app::render3d::FlyoverCamera3D fly{};
+        fly.active = true;
+        fly.start_backdrop.enabled = true;
+        renderer.set_flyover_camera(fly);
+        renderer.begin_frame();
+        renderer.render_world(snap, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+        renderer.end_frame();
+        renderer.clear_flyover_camera();
+        ASSERT_TRUE(renderer.renderer_3d()->hyper_hdr_active());
+        ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+        for (bool win_stage : {true, false}) {
+            ants::app::render3d::PodiumStageParams stage{};
+            stage.victory = win_stage;
+            if (win_stage) stage.winner_team_b = 1u;
+            renderer.begin_frame();
+            ASSERT_TRUE(renderer.render_3d_podium_stage(stage));
+            renderer.end_frame();
+            ASSERT_TRUE(renderer.renderer_3d()->hyper_hdr_active());
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
         }
 
         renderer.shutdown();

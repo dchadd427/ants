@@ -338,11 +338,13 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
     const int32_t gl_vp_h = std::max(1, vp_y1 - vp_y0);
     const float aspect = static_cast<float>(gl_vp_w) / static_cast<float>(std::max(1, gl_vp_h));
 
+    const bool hyper = hyperrealism_preview_ && podium_ground_prog_ && ensure_hyper_hdr_fbo(gl_vp_w, gl_vp_h);
+    hyper_active_ = hyper;
     const bool allied = (params.winner_team_b < 4u) && (params.winner_team_b != params.winner_team_a);
     const float t = params.time_sec;
 
     // 1. Heroic low-angle perspective podium camera framing the celebrating ants, anthill(s),
-    //    flanking park/backyard props, and the towering procedural cityscape skyline rising behind them.
+    //    flanking backyard props and distant ridges.
     FlyoverCamera3D cam{};
     cam.active = true;
     cam.fov_y_deg = allied ? 39.0f : 37.5f;
@@ -359,6 +361,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
 
     cam.eye[0] = shift_x + sway_x;
     cam.eye[1] = (allied ? 1.70f : 1.50f) + sway_y;
+    if (hyper) cam.eye[1] += 1.10f;
     cam.eye[2] = cam_dist;
     cam.target[0] = shift_x * 0.98f;
     cam.target[1] = std::clamp(0.84f - params.stage_focus_y * half_h * 0.98f, -0.55f, 1.85f);
@@ -375,14 +378,18 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
     // 2. Gather REAL .glb podium instances: celebrating ants, winner anthill(s), and curated park/backyard props
     std::vector<InstanceData3D> instances;
     std::vector<ShowcaseBatch> batches;
-    instances.reserve(48u);
+    instances.reserve(hyper ? 448u : 48u);
     batches.reserve(40u);
 
     auto push_single = [&](const GlModelAsset* asset, const InstanceData3D& inst, bool skip_shadow) {
         if (asset == nullptr || !asset->valid() || asset->batches().empty()) return;
         const uint32_t base = static_cast<uint32_t>(instances.size());
         instances.push_back(inst);
-        batches.push_back(ShowcaseBatch{asset, base, 1u, skip_shadow});
+        if (!batches.empty() && batches.back().asset == asset && batches.back().skip_shadow == skip_shadow) {
+            ++batches.back().count;
+        } else {
+            batches.push_back(ShowcaseBatch{asset, base, 1u, skip_shadow});
+        }
     };
 
     // 2a. Celebrating real .glb ant squad(s) FIRST so contact_shadow_prog_ covers [0..grounded_shadow_count)
@@ -605,6 +612,30 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         for (const DioramaProp& dp : defeat_accents) add_diorama_prop(dp);
     }
 
+    if (hyper) {
+        // Group each species into one instanced draw. Keep the nearest blades below the dancers.
+        struct Scatter { const char* name; int count; float scale; };
+        constexpr Scatter scatter[] = {
+            {"smlrock2", 90, 0.15f}, {"smlrock4", 55, 0.11f}, {"stick1", 24, 0.10f},
+            {"grass3", 112, 0.105f}, {"clover2", 48, 0.11f}
+        };
+        uint32_t seed = 386u;
+        const auto sample = [&seed]() {
+            seed = seed * 1664525u + 1013904223u;
+            return static_cast<float>(seed >> 8u) / 16777216.0f;
+        };
+        for (const auto& kind : scatter) {
+            for (int i = 0; i < kind.count; ++i) {
+                const float z = sample() * 11.0f - 4.0f;
+                const float x = (sample() - 0.5f) * 13.0f + std::min(z, 0.0f) * 0.15f
+                              + shift_x * std::max(z, 0.0f) / cam_dist;
+                if (std::abs(x) < 2.0f + flank && z < 1.55f && z > -2.5f) continue;
+                const float size = kind.scale * (0.32f + 1.28f * sample()) * (z > 1.5f ? 0.68f : 1.0f);
+                add_diorama_prop({kind.name, x, z, sample() * 360.0f, size});
+            }
+        }
+    }
+
     if (!instances.empty()) {
         upload_showcase_instances(instance_vbo_, instance_vbo_cap_, instances.data(), instances.size());
     }
@@ -667,10 +698,15 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
     }
 
     // 4. Main perspective viewport & scissor
-    gl::bind_framebuffer(gl::kFramebuffer, 0u);
-    gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
-    gl::enable(gl::kScissorTest);
-    gl::scissor(sc_x0, params.output_h - sc_y1, sc_w, sc_h);
+    gl::bind_framebuffer(gl::kFramebuffer, hyper ? hyper_fbo_ : 0u);
+    gl::viewport(hyper ? 0 : gl_vp_x, hyper ? 0 : gl_vp_y, gl_vp_w, gl_vp_h);
+    if (hyper) {
+        gl::disable(gl::kScissorTest);
+    } else {
+        gl::enable(gl::kScissorTest);
+        gl::scissor(sc_x0, params.output_h - sc_y1, sc_w, sc_h);
+    }
+    gl::depth_mask(gl::kTrue);
     gl::clear_depth(1.0f);
     gl::clear(gl::kDepthBufferBit);
 
@@ -698,7 +734,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
             rotate_xz(cam_fwd, ca, sa, sky_fwd);
 
             start_sky_prog_.use();
-            start_sky_prog_.set_int("u_hyperrealism", 0);
+            start_sky_prog_.set_int("u_hyperrealism", hyper ? 1 : 0);
             start_sky_prog_.set_vec3("u_camRight", sky_right);
             start_sky_prog_.set_vec3("u_camUp", sky_up);
             start_sky_prog_.set_vec3("u_camFwd", sky_fwd);
@@ -722,7 +758,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
             start_sky_prog_.set_vec4("u_atmosphere", sky_mood.atmosphere_params);
         } else {
             sky_prog_.use();
-            sky_prog_.set_int("u_hyperrealism", 0);
+            sky_prog_.set_int("u_hyperrealism", hyper ? 1 : 0);
             sky_prog_.set_vec3("u_camRight", frame.cam_right);
             sky_prog_.set_vec3("u_camUp", frame.cam_up);
             sky_prog_.set_vec3("u_camFwd", cam_fwd);
@@ -739,7 +775,38 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
     }
 
     // 4b. Lush sunlit/dusk grassy backyard podium apron feathering seamlessly into the park treeline & cityscape mist
-    if (apron_prog_ && sky_vao_ != 0u) {
+    if (hyper && sky_vao_ != 0u) {
+        gl::enable(gl::kBlend);
+        gl::blend_func_separate(gl::kSrcAlpha, gl::kOneMinusSrcAlpha, gl::kOne, gl::kOneMinusSrcAlpha);
+        gl::enable(gl::kDepthTest);
+        gl::depth_func(gl::kLess);
+        gl::depth_mask(gl::kTrue);
+        gl::disable(gl::kCullFace);
+        bind_hyper_terrain_textures(true);
+        gl::active_texture(gl::kTexture3);
+        gl::bind_texture(gl::kTexture2D, use_shadow ? shadow_tex_ : shadow_fallback_tex_);
+        auto& ground = podium_ground_prog_;
+        ground.use();
+        ground.set_mat4("u_viewProj", frame.view_proj.data());
+        ground.set_mat4("u_lightVP", light_vp);
+        ground.set_vec3("u_eye", cam.eye);
+        ground.set_vec3("u_key", lit.key_dir);
+        ground.set_vec3("u_sun", lit.key_color);
+        ground.set_vec3("u_sky", lit.sky_color);
+        ground.set_vec3("u_mist", sky_mood.fog_color_srgb);
+        ground.set_int("u_shadow", 3);
+        ground.set_int("u_garden", 7);
+        ground.set_int("u_albedo", 8);
+        ground.set_int("u_normal", 9);
+        ground.set_int("u_rh", 10);
+        ground.set_int("u_hasShadow", use_shadow ? 1 : 0);
+        ground.set_int("u_hasGarden", hyper_hdri_tex_ != 0u ? 1 : 0);
+        ground.set_int("u_hasPhoto", hyper_photo_albedo_ && hyper_photo_normal_ && hyper_photo_rh_ ? 1 : 0);
+        ground.set_float("u_texel", 1.0f / static_cast<float>(std::max(1, shadow_map_size_)));
+        gl::bind_vertex_array(sky_vao_);
+        gl::draw_arrays(gl::kTriangles, 0, 192 * 96 * 6);
+        gl::bind_vertex_array(0u);
+    } else if (apron_prog_ && sky_vao_ != 0u) {
         gl::enable(gl::kBlend);
         gl::blend_func_separate(gl::kSrcAlpha, gl::kOneMinusSrcAlpha, gl::kOne, gl::kOneMinusSrcAlpha);
         gl::disable(gl::kDepthTest);
@@ -760,6 +827,8 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
             4.0f
         };
         apron_prog_.use();
+        apron_prog_.set_int("u_hyperrealism", 0);
+        apron_prog_.set_int("u_vista", 0);
         apron_prog_.set_mat4("u_viewProj", frame.view_proj.data());
         apron_prog_.set_vec2("u_mapSize", 0.0f, 0.0f);
         apron_prog_.set_float("u_apronSpan", 18.0f);
@@ -789,6 +858,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         contact_shadow_prog_.use();
         contact_shadow_prog_.set_mat4("u_viewProj", frame.view_proj.data());
         contact_shadow_prog_.set_int("u_fogEnabled", 0);
+        contact_shadow_prog_.set_int("u_hasSimElev", 0);  // Never sample the previous match's heightfield.
         contact_shadow_prog_.set_vec2("u_mapSize", 16.0f, 16.0f);
         contact_shadow_prog_.set_float("u_contactAlpha", params.victory ? 0.34f : 0.28f);
         gl::active_texture(gl::kTexture5);
@@ -806,7 +876,9 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
 
         auto bind_pbr = [&]() {
             pbr_prog_.use();
-            pbr_prog_.set_int("u_hyperrealism", 0);
+            pbr_prog_.set_int("u_hyperrealism", hyper ? 1 : 0);
+            bind_hyper_pbr_extras(hyper, t);
+            pbr_prog_.set_float("u_waterY", kHyperWaterY);
             pbr_prog_.set_mat4("u_viewProj", frame.view_proj.data());
             pbr_prog_.set_mat4("u_lightViewProj", light_vp);
             pbr_prog_.set_vec3("u_cameraPos", cam.eye);
@@ -889,6 +961,11 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         }
     }
 
+    if (hyper) {
+        composite_hyper_hdr(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h, {sc_x0, params.output_h - sc_y1, sc_w, sc_h},
+                            0.0f, cam.near_plane, cam.far_plane, 8.0f, frame.view_proj.data(),
+                            0.0f, 0.0f, lit.key_dir, t);
+    }
     restore_gl_state_after_showcase();
 }
 

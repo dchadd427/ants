@@ -763,7 +763,24 @@ void main() {
     PBR_MP vec3 vChroma = vMax > 1e-4 ? (bakedCol / vMax) : vec3(1.0);
     PBR_MP vec3 vAlbedoMul = mix(bakedCol, vChroma, isGrayAo);
     PBR_MP vec3 albedo = max(baseCol * baseSample.rgb * vAlbedoMul * microCav, 0.0);
-
+)GLSL" R"GLSL(
+#ifdef PBR_HYPER_ONLY
+    // Out-of-focus flyover geometry retains textured diffuse and shadowing.
+    // Coat, microstructure and transmission are subpixel beyond the focal band.
+    if (u_flyoverFog.a > 0.0 && alpha >= 0.99 && !sunbeam) {
+        float dist = length(v_worldPos-u_cameraPos);
+        if (dist > 20.0) {
+            float ndl = max(dot(N,u_keyDir),0.0);
+            float vis = u_useShadowMap != 0 && ndl > 0.0 ? samplePbrShadow(v_worldPos,N,u_keyDir) : 1.0;
+            vec3 diff = u_skyColor*0.35+u_keyColor*ndl*mix(1.0-u_shadowStrength,1.0,vis)*0.32;
+            float mist = smoothstep(u_flyoverFogDist.x,u_flyoverFogDist.y,dist)*0.86;
+            vec2 edge = min(v_worldPos.xz,u_mapSize-v_worldPos.xz);
+            mist = max(mist,1.0-smoothstep(0.15,u_flyoverFogDist.z,min(edge.x,edge.y)));
+            fragColor = vec4(mix(albedo*diff,u_flyoverFog.rgb,mist),1.0);
+            return;
+        }
+    }
+#endif
 )GLSL"
         + R"GLSL(    bool isWinterFurJacket = ((v_flags & 4u) != 0u) && (matKind == 4);
     bool isWinterShearling = isWinterFurJacket && (matPbr.y > 0.93);
