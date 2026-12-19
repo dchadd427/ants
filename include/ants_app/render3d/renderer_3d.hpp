@@ -596,6 +596,15 @@ private:
     GlShaderProgram canyon_prog_;
     gl::GLuint canyon_vao_{0}, canyon_vbo_{0};
     gl::GLsizei canyon_count_{0};
+    // VOLCANO.LVL (#418): re-skinned caldera + vent cones, and the dynamic telegraph / lava pool decals.
+    GlShaderProgram volcano_prog_;
+    GlShaderProgram lava_fx_prog_;
+    gl::GLuint volcano_vao_{0}, volcano_vbo_{0};
+    gl::GLsizei volcano_count_{0};
+    gl::GLuint lava_fx_vao_{0}, lava_fx_vbo_{0};
+    uint64_t hazard_clock_key_{~uint64_t{0}};
+    float hazard_clock_t0_{0.0f};
+    float hazard_tick_frac(const ants::sim::Grid& grid, float time_sec);
     GlShaderProgram fxaa_prog_;
     GlShaderProgram fsr1_prog_;
     gl::GLuint sky_vao_{0};

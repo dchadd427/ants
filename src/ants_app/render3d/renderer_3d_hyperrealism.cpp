@@ -1,4 +1,5 @@
 #include "ants_app/render3d/renderer_3d.hpp"
+#include "volcano_rim.hpp"
 
 #include "ants_app/gl_api.hpp"
 #include "ants_app/png_decode.hpp"
@@ -942,6 +943,7 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
         }
     }
     h ^= terrain_.height_revision();
+    h ^= grid.volcano() ? UINT64_C(0x418418418) : UINT64_C(0);
     if (hyper_debris_vao_[0] != 0u && hyper_debris_grid_w_ == gw && hyper_debris_grid_h_ == gh && hyper_debris_grid_hash_ == h) {
         return;
     }
@@ -1149,6 +1151,28 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
                     const float gy = terrain_.sample_hyper_height(wx, wz) - sc * 0.22f;
                     insts[3].push_back({wx, gy, wz, sc, yaw, tilt, sq, rough, cr, cg, cb, 3.0f});
                 }
+            }
+        }
+    }
+    if (grid.volcano()) {
+        // VOLCANO.LVL (#418): no grass or straw on the basalt terraces; pebbles and clods become dark
+        // vesicular basalt and scoria with the odd rust-red cinder.
+        insts[1].clear();
+        insts[2].clear();
+        for (int m : {0, 3}) {
+            // Nothing floats past the rounded rim (volcano_rim.hpp).
+            insts[m].erase(std::remove_if(insts[m].begin(), insts[m].end(),
+                                          [](const DebrisInstance& d) { return volcano_rim_field(d.x, d.z) < 0.62f; }),
+                           insts[m].end());
+            for (DebrisInstance& d : insts[m]) {
+                const float luma = 0.299f * d.r + 0.587f * d.g + 0.114f * d.b;
+                const uint32_t s = hash_u32(static_cast<uint32_t>(d.x * 977.0f) ^ static_cast<uint32_t>(d.z * 613.0f));
+                const bool cinder = (s & 7u) == 0u;
+                const float v = 0.030f + 0.32f * luma;
+                d.r = cinder ? v * 1.9f : v;
+                d.g = cinder ? v * 0.72f : v * 0.94f;
+                d.b = cinder ? v * 0.50f : v * 0.92f;
+                d.rough = std::max(d.rough, 0.78f);
             }
         }
     }

@@ -234,6 +234,18 @@ void collect_cliff_impact_vfx(const std::vector<CliffImpactVfx>& impacts,
                               const ants::sim::WorldState* world_fog_guard,
                               VfxFrameData& out);
 
+/// Height of the VOLCANO.LVL vent cones above their terrace, in tiles (#418; shared by the cone mesh and the VFX).
+inline constexpr float kVolcanoConeHeight = 2.3f;
+
+/// VOLCANO.LVL hazard VFX (#418): crater fire, warning flares, globule arcs, splash bursts, burning ants, steam,
+/// deck updraft glow and terrain glows, all derived from `grid.hazards()`. `tick_frac` in [0, 1] smooths the 20 Hz
+/// phase clock between simulation ticks. Every Y is ground-relative. Appends nothing on any other map.
+void collect_volcano_vfx(const ants::sim::Grid& grid,
+                         const ants::sim::WorldState* world,
+                         float time_sec,
+                         float tick_frac,
+                         VfxFrameData& out);
+
 /// Selects the top `max_glows` (<= 8) highest-priority glows closest to `(cam_cx, cam_cz)`.
 void select_top_terrain_glows(const std::vector<VfxGlowCandidate>& candidates,
                               float cam_cx, float cam_cz,

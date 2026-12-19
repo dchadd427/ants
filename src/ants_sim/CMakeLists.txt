@@ -22,6 +22,7 @@ add_library(ants_sim STATIC
     order_claims.cpp
     tutorial_hooks.cpp
     group_special.cpp
+    map_hazard.cpp
 )
 
 target_include_directories(ants_sim PUBLIC

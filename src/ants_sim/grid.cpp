@@ -19,6 +19,8 @@ bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_
     exact_solid_bits_ = false;
     has_elevation_ = false;
     canyon_ = false;
+    volcano_ = false;
+    hazards_.reset();
     platforms_ = {};
 
     // Which templates the original has loaded (FUN_0100674e mode 0: the keep flag of an id is dictionary entry != ".", an entry past the dictionary is not kept; FUN_010068be: the 62 forced ids)
@@ -291,7 +293,9 @@ bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_
     for (const auto& ah : anthills_) {
         clear_anthill_entrance_solid(TileCoord{static_cast<int32_t>(ah.x), static_cast<int32_t>(ah.y)});
     }
-    canyon_ = width_ == 44u && height_ == 36u && level.description == "Grand Canyon";
+    // VOLCANO.LVL (#418) shares the canyon layout: basalt terraces at 720, a molten caldera at 0 and the same three flying decks.
+    volcano_ = width_ == 44u && height_ == 36u && level.description == "Volcano";
+    canyon_ = width_ == 44u && height_ == 36u && (level.description == "Grand Canyon" || volcano_);
     if (canyon_) {
         update_platforms(0);
         for (int y = 0; y < 36; ++y) {
@@ -314,6 +318,15 @@ bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_
             pizza.thresholds = {4, 3, 2, 1, 0};
             pizza.stage_tiles = {390, 391, 392, 393, 0x7FFEu};
             add_food_object(std::move(pizza));
+        }
+        if (volcano_) {
+            // The 2x2 vent cones are rock: nothing walks into a crater.
+            hazards_.configure_volcano();
+            for (const auto& v : MapHazardSystem::volcano_vents())
+                for (int dy = 0; dy < 2; ++dy)
+                    for (int dx = 0; dx < 2; ++dx)
+                        if (in_bounds(v.cone.x + dx, v.cone.y + dy))
+                            get_cell_mut(static_cast<uint32_t>(v.cone.x + dx), static_cast<uint32_t>(v.cone.y + dy)).static_solid = true;
         }
     } else if (level.description == "3D Plateau & Ramps Demo") {
         generate_ramp_demo_elevation();

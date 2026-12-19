@@ -305,6 +305,7 @@ private:
     bool fog_uploaded_{false};
     bool elev_uploaded_{false};
     bool canyon_{false};
+    bool volcano_{false};   // VOLCANO.LVL (#418): canyon geometry with basalt terraces
     std::array<sim::MovingPlatform, 3> decks_{};
     bool has_sim_elevation_{false};
     bool hyperrealism_active_{false};

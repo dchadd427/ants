@@ -473,7 +473,7 @@ void main() {
         float sdz = (simElevAt(xz - vec2(0.0, se)) - simElevAt(xz + vec2(0.0, se))) / (2.0 * se);
         gN = normalize(vec3(gN.x / max(gN.y, 0.25) + sdx, 1.0, gN.z / max(gN.y, 0.25) + sdz));
     }
-    if (u_hasSimElev == 2) { y = 3.912; gN = vec3(0,1,0); }
+    if (u_hasSimElev >= 2) { y = 3.912; gN = vec3(0,1,0); }
     vec3 wp = vec3(xz.x, y, xz.y);
     v_worldPos = wp;
     v_geoNormal = gN;
@@ -1177,10 +1177,23 @@ float pondOpticalDepth(float depth, float viewY) {
     return (path + 0.085*smoothstep(0.0,0.092,depth)*(1.0-smoothstep(0.10,0.26,depth))) / max(viewY,0.45);
 }
 #endif
+// VOLCANO.LVL (#418): the rounded terrace rim, the 0.5 iso-line of the four-tap bilinear rim field
+// (volcano_rim.hpp computes the same field for the cliff walls).
+float volcanoRim(vec2 p) {
+    vec2 sz = max(u_mapSize, vec2(1.0));
+    float s = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        vec2 o = vec2((i == 0 || i == 2) ? -0.42 : 0.42, i < 2 ? -0.42 : 0.42);
+        vec2 e = texture(u_elevTex, (p + o) / sz).rg;
+        s += (e.x * 65280.0 + e.y * 255.0) * (4.5 / 65535.0);
+    }
+    return s * 0.25 / 3.912;
+}
 void main() {
     vec2 p = clamp(v_worldPos.xz, vec2(0.0), u_mapSize - vec2(1e-4));
 
     if (u_hasSimElev == 2 && texelFetch(u_elevTex, ivec2(p), 0).r < 0.1) discard;
+    if (u_hasSimElev == 3 && volcanoRim(v_worldPos.xz) < 0.5) discard;
 #if defined(TERRAIN_PASS_BED)
     vec2 fogSt = sampleFogState(p);
     if (u_fogEnabled != 0 && fogSt.x < 0.005) {
@@ -2489,6 +2502,39 @@ void main() {
             emberMask *= emberMask;
             embers = vec3(1.25,0.135,0.009)*emberMask*heat*(coal+0.18*(1.0-smoothstep(0.0,0.029,cracks)));
         }
+    }
+)GLSL" R"GLSL(
+    if (u_hasSimElev == 3) {
+        // VOLCANO.LVL (#418): charred vesicular basalt, drifted grey ash, rust cinders and a network of thin
+        // magma fissures that glow through the crust; the terrace lip catches the caldera's heat from below.
+        vec2 q = p + 0.45*vec2(tgNoise(p*0.61), tgNoise(p*0.61+vec2(5.1,2.3)));
+        float ashF = smoothstep(0.46, 0.80, tgNoise(q*0.42)*0.72 + tgNoise(q*2.6)*0.28);
+        float vesic = tgNoise(q*26.0);
+        float plate = tgNoise(q*5.2);
+        vec3 basalt = mix(vec3(0.020,0.019,0.021), vec3(0.074,0.068,0.064), plate);
+        basalt *= 0.70 + 0.42*smoothstep(0.22,0.78,vesic);
+        float rust = smoothstep(0.64, 0.90, tgNoise(q*1.25+vec2(11.0,4.0)));
+        basalt = mix(basalt, vec3(0.120,0.046,0.024), rust*0.58);
+        vec3 ash = mix(vec3(0.090,0.085,0.081), vec3(0.165,0.155,0.146), tgNoise(q*9.0));
+        float shade = mix(1.0, clamp(dot(albedo, vec3(0.333))*2.2, 0.62, 1.22), 0.35);
+        albedo = mix(basalt, ash, ashF*0.78) * shade;
+        rough = mix(0.90, 0.58, (1.0-ashF)*smoothstep(0.55,0.92,vesic));
+        specBoost = mix(specBoost, 0.22, 1.0-ashF);
+        // Ridged noise fissures, sparse and away from the ash drifts.
+        float r1 = abs(tgNoise(q*0.95) - 0.5);
+        float r2 = abs(tgNoise(q*2.7+vec2(3.7,8.1)) - 0.5);
+        float fis = 1.0 - smoothstep(0.004, 0.030 + 0.020*plate, r1 + 0.16*r2);
+        float mask = smoothstep(0.38, 0.62, tgNoise(q*0.33+vec2(17.0,9.0))) * (1.0-ashF*0.85);
+        float pulse = 0.78 + 0.22*sin(u_time*1.7 + tgNoise(q*0.5)*9.0);
+        float core = 1.0 - smoothstep(0.0, 0.012, r1 + 0.16*r2);
+        vec3 emis = (vec3(1.35,0.24,0.025)*fis + vec3(1.6,0.95,0.30)*core) * mask * pulse;
+        albedo = mix(albedo, vec3(0.012,0.006,0.004), fis*mask*0.85);
+        // Rim heat: a narrow warm band along the rounded lip where the caldera's glow spills over.
+        float rim = 1.0 - smoothstep(0.5, 0.74, volcanoRim(v_worldPos.xz));
+        albedo *= 1.0 - 0.35*rim;
+        emis += vec3(0.30,0.07,0.010) * rim * (0.75+0.25*sin(u_time*0.9+p.y*0.7));
+        if (u_hyperrealism != 0) embers += emis;
+        else albedo += emis * 0.35;
     }
 #endif
     // Gentle slowly drifting sunlit cloud shadows & warm sunbeams synchronized with sky, apron & water

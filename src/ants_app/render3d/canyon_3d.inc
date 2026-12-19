@@ -81,7 +81,8 @@ void main() {
 
 struct CanyonVertex { float x, y, z, kind, shade, lane; };
 
-std::vector<CanyonVertex> canyon_mesh() {
+// `banks` = false leaves out the per-row mesa blocks (VOLCANO.LVL draws its own rounded walls, #418).
+std::vector<CanyonVertex> canyon_mesh(bool banks = true) {
     using Deck = sim::MovingPlatform;
     std::vector<CanyonVertex> mesh;
     mesh.reserve(56000);
@@ -100,7 +101,7 @@ std::vector<CanyonVertex> canyon_mesh() {
     };
     constexpr float top = 3.912f;
     box(12, 0, 0, 20, 0, 36, 0, 1);
-    for (int r = 0; r < 36; ++r) {
+    for (int r = 0; banks && r < 36; ++r) {
         const float z = static_cast<float>(r);
         const float edge = static_cast<float>(Deck::bank(r));
         for (int side : {0, 1}) {

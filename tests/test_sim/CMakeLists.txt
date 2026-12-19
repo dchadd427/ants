@@ -570,3 +570,8 @@ add_executable(test_moving_platform test_moving_platform.cpp)
 target_link_libraries(test_moving_platform PRIVATE ants_ai ants_sim ants_assets)
 add_test(NAME test_moving_platform COMMAND test_moving_platform)
 set_tests_properties(test_moving_platform PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(test_volcano_hazards test_volcano_hazards.cpp)
+target_link_libraries(test_volcano_hazards PRIVATE ants_ai ants_sim ants_assets)
+add_test(NAME test_volcano_hazards COMMAND test_volcano_hazards)
+set_tests_properties(test_volcano_hazards PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
