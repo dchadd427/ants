@@ -297,6 +297,25 @@ void run_cpu_tests() {
         ASSERT_FALSE(vfx_3d_handles_effect("flower1"));
     } TEST_END();
 
+    TEST_CASE("Extinguisher foam reaches the elevated wall and disappears with it") {
+        ants::app::SceneList scene{};
+        auto& ant = scene.ants.emplace_back();
+        ant.state = ants::sim::UnitState::ExtinguishingFire;
+        ant.type = ants::sim::AntType::Fire;
+        ant.tile_x = ant.tile_y = 3;
+        ant.draw_x = ant.draw_y = 112;
+        ant.facing = 2u;
+        VfxFrameData frame;
+        collect_extinguisher_spray(scene, nullptr, nullptr, 1.0f, frame);
+        ASSERT_TRUE(frame.alpha_billboards.empty());
+        frame.fire_emitters.push_back({4.5f, 0.5f, 3.65f, 1.0f, 0.2f, 1.25f, 0.2f, 0.0f});
+        collect_extinguisher_spray(scene, nullptr, nullptr, 1.0f, frame);
+        ASSERT_FALSE(frame.alpha_billboards.empty());
+        ASSERT_NEAR(frame.alpha_billboards.front().y, 0.78f, 0.01f);
+        ASSERT_GT(frame.alpha_billboards.back().y, 1.4f);
+        ASSERT_GT(frame.alpha_billboards[16].y, frame.alpha_billboards.back().y);
+    } TEST_END();
+
     TEST_CASE("Tactical fog gates fire, bomb fuses and ground light for both emitter sources") {
         ants::sim::WorldState world{};
         world.width = world.height = 8u;
@@ -657,7 +676,7 @@ void run_cpu_tests() {
         ASSERT_LT(low_n, med_n);
         ASSERT_LT(med_n, high_n);
 
-        // 4. Distinct class-themed energy accents (Swimmer cyan vs Bomber magenta vs Fire orange vs Thief emerald)
+        // 4. Distinct class-themed energy accents (Swimmer cyan vs Bomber orange vs Fire embers vs Thief violet)
         auto mean_rgb = [](const VfxFrameData& f) {
             double r = 0.0, g = 0.0, b = 0.0;
             for (const VfxBillboard3D& bb : f.additive_billboards) {
@@ -673,8 +692,9 @@ void run_cpu_tests() {
         const auto rgb_fire = mean_rgb(run_morph(ants::sim::AntType::Fire, 430u, 2));
         const auto rgb_thief = mean_rgb(run_morph(ants::sim::AntType::Thief, 430u, 2));
         ASSERT_GT(rgb_swimmer[2], rgb_fire[2] + 0.15);   // Swimmer aqua-cyan has significantly stronger blue than Fire
-        ASSERT_GT(rgb_bomber[2], rgb_fire[2] + 0.10);    // Bomber electric magenta has stronger blue than Fire
-        ASSERT_GT(rgb_thief[1], rgb_bomber[1] + 0.05);   // Thief emerald-gold has stronger green than Bomber
+        ASSERT_GT(rgb_bomber[0], rgb_bomber[2] + 0.20);
+        ASSERT_GT(rgb_thief[2], rgb_thief[1] + 0.15);
+        ASSERT_FALSE(run_morph(ants::sim::AntType::Thief, 510u, 2).alpha_billboards.empty());
 
         // 5. Strict FoW gating
         ants::sim::WorldState shrouded{};

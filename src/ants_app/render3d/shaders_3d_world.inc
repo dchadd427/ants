@@ -501,8 +501,10 @@ uniform sampler2DShadow u_shadowMap;
 uniform sampler2D u_fogTex;
 uniform sampler2D u_noiseTex;
 uniform int u_hasSimElev;
-#if defined(ANTS_WEBGL)
+#if defined(ANTS_WEBGL) || defined(TERRAIN_HYPER_PHOTO_FAST)
 uniform sampler2DArray u_detailLut;
+#endif
+#if defined(ANTS_WEBGL)
 uniform sampler2DArray u_bakedLandArray;
 uniform sampler2DShadow u_shadowDynMap;
 uniform float u_shadowDynTexel;
@@ -583,6 +585,8 @@ float tgNoise(vec2 p) {
     vec2 u = f * f * (3.0 - 2.0 * f);
 #if defined(ANTS_WEBGL) || defined(ANTS_MACOS_GL)
     return texture(u_noiseTex, (i + u + 0.5) * (1.0 / 256.0)).r;
+#elif defined(TERRAIN_HYPER_PHOTO_FAST)
+    return soilNoise(p);
 #else
     return mix(mix(tgHash(i), tgHash(i + vec2(1.0, 0.0)), u.x),
                mix(tgHash(i + vec2(0.0, 1.0)), tgHash(i + vec2(1.0, 1.0)), u.x), u.y);
@@ -935,7 +939,7 @@ vec3 tgSlateSurface(vec2 wp) {
     vec2 warp = (vec2(tgNoise(sp * 2.2 + vec2(1.7, 5.3)), tgNoise(sp * 2.2 + vec2(8.3, 2.9))) - 0.5) * 0.16;
     vec2 q = sp + warp;
     float d1 = 8.0, d2 = 8.0;
-    float bestId = 0.5;
+    vec2 bestHash = vec2(0.0);
     vec2 bestO = vec2(0.0);
     if (u_quality >= 2) {
         vec2 cell = floor(q);
@@ -946,8 +950,11 @@ vec3 tgSlateSurface(vec2 wp) {
                 vec2 h = tgHash2(cell + g);
                 vec2 o = g + 0.16 + 0.68 * h - f;
                 float d = dot(o, o);
-                if (d < d1) { d2 = d1; d1 = d; bestId = fract(h.x * 7.31 + h.y * 13.17); bestO = o; }
-                else if (d < d2) { d2 = d; }
+                // Keep the two nearest distances without divergent candidate branches.
+                bestHash = d < d1 ? h : bestHash;
+                bestO = d < d1 ? o : bestO;
+                d2 = min(d2, max(d1, d));
+                d1 = min(d1, d);
             }
         }
     } else {
@@ -960,11 +967,15 @@ vec3 tgSlateSurface(vec2 wp) {
                 vec2 h = tgHash2(cell + g);
                 vec2 o = g + (h - 0.5) * 0.58 - f;
                 float d = dot(o, o);
-                if (d < d1) { d2 = d1; d1 = d; bestId = fract(h.x * 7.31 + h.y * 13.17); bestO = o; }
-                else if (d < d2) { d2 = d; }
+                // Keep the two nearest distances without divergent candidate branches.
+                bestHash = d < d1 ? h : bestHash;
+                bestO = d < d1 ? o : bestO;
+                d2 = min(d2, max(d1, d));
+                d1 = min(d1, d);
             }
         }
     }
+    float bestId = fract(bestHash.x * 7.31 + bestHash.y * 13.17);
     float edge = sqrt(d2) - sqrt(d1);
     if (u_hyperrealism != 0) {
         edge += 0.031*(tgNoise(wp*26.0)-0.5) + 0.019*(tgNoise(wp*63.0)-0.5);
@@ -2083,7 +2094,8 @@ void main() {
 #if !defined(ANTS_WEBGL)
         paving *= 1.0-snowMask;
         if (u_hasPhotoTex != 0) {
-            if (depth <= 0.065) {
+            // Fully opaque, grit-free paving replaces all soil material channels.
+            if (depth <= 0.065 && !(paving == 1.0 && m0.b >= 0.94 && m0.r == 0.0)) {
             // Inigo Quilez 3-tap Hex Stochastic Texture Bombing on 2K Poly Haven dirt + smooth glossy wet mud!
 )GLSL" R"GLSL(
             float bSum = max(wS + wM + wG, 1e-4);
@@ -2122,15 +2134,23 @@ void main() {
                 float curLayer = 0.0;
                 vec2 dUv = pDir * layerD;
                 vec2 curUv = dryUv;
-                float curH = texture(u_photoRhArr, vec3(curUv, 0.0)).g;
-                float prevH = curH;
-                for (int pi = 0; pi < kPomSteps; ++pi) {
-                    if (curLayer >= 1.0 - curH) break;
-                    prevH = curH;
-                    curUv -= dUv;
-                    curLayer += layerD;
-                    curH = texture(u_photoRhArr, vec3(curUv, 0.0)).g;
-                }
+                // Issue the independent ray samples together. Select the first
+                // intersection in depth order without divergent texture fetches.
+                vec2 uv1 = curUv - dUv, uv2 = uv1 - dUv, uv3 = uv2 - dUv;
+                vec2 uv4 = uv3 - dUv, uv5 = uv4 - dUv;
+                float h0 = texture(u_photoRhArr, vec3(curUv, 0.0)).g;
+                float h1 = texture(u_photoRhArr, vec3(uv1, 0.0)).g;
+                float h2 = texture(u_photoRhArr, vec3(uv2, 0.0)).g;
+                float h3 = texture(u_photoRhArr, vec3(uv3, 0.0)).g;
+                float h4 = texture(u_photoRhArr, vec3(uv4, 0.0)).g;
+                float h5 = texture(u_photoRhArr, vec3(uv5, 0.0)).g;
+                float curH = h0, prevH = h0;
+                if (curLayer < 1.0 - curH) { prevH = curH; curH = h1; curLayer += layerD; curUv = uv1; }
+                if (curLayer < 1.0 - curH) { prevH = curH; curH = h2; curLayer += layerD; curUv = uv2; }
+                if (curLayer < 1.0 - curH) { prevH = curH; curH = h3; curLayer += layerD; curUv = uv3; }
+                if (curLayer < 1.0 - curH) { prevH = curH; curH = h4; curLayer += layerD; curUv = uv4; }
+                if (curLayer < 1.0 - curH) { prevH = curH; curH = h5; curLayer += layerD; curUv = uv5; }
+)GLSL" R"GLSL(
                 vec2 prevUv = curUv + dUv;
                 float afterD = (1.0 - curH) - curLayer;
                 float beforeD = (1.0 - prevH) - (curLayer - layerD);

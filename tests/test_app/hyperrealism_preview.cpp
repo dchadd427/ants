@@ -642,11 +642,62 @@ void capture_cliff361(SDL_Window* window, const Options& opt) {
     sim.spawn_unit(0u, AntType::Worker, TileCoord{23, 10});
     for (int i = 0; i < 4; ++i) sim.tick();
 
+    const int32_t cx = static_cast<int32_t>(sim.grid().width()) / 2;
+    const int32_t cy = static_cast<int32_t>(sim.grid().height()) / 2;
+    if (opt.mode == "center396") {
+        auto& grid = sim.grid_mut();
+        for (auto& cell : level.layer2_interactive) {
+            if (cell.tile_index == 248u) cell = {};
+        }
+        auto& hill = level.layer2_interactive[static_cast<size_t>(cy + 1) * level.width +
+                                              static_cast<size_t>(cx - 3)];
+        hill.tile_index = 248u;
+        hill.flags = 1u;
+        level.anthill_spawns.push_back({420u, static_cast<uint16_t>(cy + 1),
+                                       static_cast<uint16_t>(cx + 4), 255u, 0u});
+        grid.place_firewall(static_cast<uint32_t>(cx + 1), static_cast<uint32_t>(cy + 2), 1u);
+        sim.mark_world_state_dirty();
+    }
+    WorldState world = sim.get_world_state();
+    const size_t staged = world.ants.size();
+    if (opt.mode == "center396") {
+        auto pose = [&](AntType type, uint8_t team, int dx, int dy, uint8_t facing) {
+            ants::sim::AntSnapshot ant{};
+            ant.id = 9100u + static_cast<uint32_t>(world.ants.size());
+            ant.type = ant.raw_type = type;
+            ant.player_id = team;
+            ant.facing = facing;
+            ant.tile_x = cx + dx;
+            ant.tile_y = cy + dy;
+            ant.px = ant.tile_x * 32 + 16;
+            ant.py = ant.tile_y * 32 + 16;
+            world.ants.push_back(ant);
+        };
+        using namespace ants::sim::movement;
+        auto action = [&](ActionClip kind, uint8_t type, uint16_t percent) {
+            auto& ant = world.ants.back();
+            const auto clip = action_clip(kind, type, ant.facing, false);
+            require(clip.valid(), "Missing center action clip");
+            ant.loco_clip = clip.chd_index;
+            ant.loco_frame = static_cast<uint16_t>(clip.count * percent / 100);
+            ant.loco_left_ms = clip.duration(ant.loco_frame);
+        };
+        pose(AntType::Worker, 0u, -3, 1, 4u);
+        action(ActionClip::Enter, 0u, 30u);
+        world.ants.back().state = ants::sim::UnitState::EnteringBase;
+        pose(AntType::Fire, 0u, 0, 2, 2u);
+        action(ActionClip::Extinguish, kAntFire, 50u);
+        world.ants.back().state = ants::sim::UnitState::ExtinguishingFire;
+        pose(AntType::Combat, 1u, 3, -1, 4u);
+        pose(AntType::Thief, 2u, -5, 3, 3u);
+        pose(AntType::Bomber, 3u, 1, -1, 5u);
+    }
+
     ants::app::Renderer renderer;
     require(renderer.init(window, archive, ants::app::BackendKind::Gl2d), "OpenGL initialization failed");
     SDL_GL_SetSwapInterval(0);
     int32_t width = 0, height = 0;
-    require(renderer.get_output_size(width, height) && width == 1920 && height == 1080, "Unexpected drawable size");
+    require(renderer.get_output_size(width, height) && width == opt.width && height == opt.height, "Unexpected drawable size");
     renderer.set_canvas_size(width, height);
     renderer.set_layout(ants::app::ScreenLayout::full_bleed_size(width, height));
     const std::string models = !opt.models_dir.empty()
@@ -663,14 +714,54 @@ void capture_cliff361(SDL_Window* window, const Options& opt) {
     renderer.set_shadows_3d(true);
     renderer.set_hyperrealism_preview(true);
 
-    auto draw_once = [&](uint32_t clock_ms) {
+    auto draw_once = [&](uint32_t clock_ms, bool sync = true) {
         renderer.pin_animation_clock(clock_ms);
         renderer.begin_frame();
-        renderer.render_world(sim.get_world_state(), sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+        renderer.render_world(world, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
         renderer.backend()->flush_batch();
-        ants::gl::finish();
+        if (sync) ants::gl::finish();
         require(ants::gl::get_error() == ants::gl::kNoError, "OpenGL frame failed");
     };
+
+    if (opt.mode == "center396") {
+        auto& cam = renderer.camera();
+        cam.zoom = 2.0f;
+        cam.x = static_cast<float>(16.0 * sim.grid().width() - 0.5 * width / cam.zoom);
+        cam.y = static_cast<float>(16.0 * sim.grid().height() - 0.5 * height / cam.zoom);
+        for (uint32_t i = 0; i < 40; ++i) draw_once(1000u + i * 10u);
+        const auto start = Clock::now();
+        for (uint32_t i = 0; i < 180; ++i) draw_once(1400u + i * 10u);
+        report("RAMPDEMO center", std::chrono::duration<double, std::milli>(Clock::now() - start).count(), 180);
+        save(renderer, out / "center.png", width, height);
+        const auto batch = Clock::now();
+        int overlays = 0, rebuilds = 0;
+        for (uint32_t i = 0; i < 360; ++i) {
+            draw_once(3200u + i * 7u, false);
+            const auto& stats = renderer.renderer_3d()->last_stats();
+            if (stats.shadow_updated_this_frame) ++overlays;
+            if (stats.shadow_static_rebuilt_this_frame) ++rebuilds;
+        }
+        ants::gl::finish();
+        report("RAMPDEMO center, one fence per batch",
+               std::chrono::duration<double, std::milli>(Clock::now() - batch).count(), 360);
+        std::cout << "Shadow updates " << overlays << ", static rebuilds " << rebuilds << '\n';
+        // Inspect a shallower approach separately, outside the timed interval.
+        auto& entering = world.ants[staged];
+        entering.loco_frame = static_cast<uint16_t>(entering.loco_frame * 2u / 3u);
+        entering.loco_left_ms = ants::sim::movement::clip_by_chd(entering.loco_clip).duration(entering.loco_frame);
+        draw_once(5720u);
+        save(renderer, out / "entry.png", width, height);
+        auto& pickup = world.ants[staged + 2u];
+        pickup.state = ants::sim::UnitState::PoweringUp;
+        pickup.loco_clip = ants::app::kGetPowClipId;
+        const auto morph = ants::sim::movement::clip_by_chd(pickup.loco_clip);
+        require(morph.valid(), "Missing pickup clip");
+        pickup.loco_frame = static_cast<uint16_t>(morph.count * 56u / 100u);
+        pickup.loco_left_ms = morph.duration(pickup.loco_frame);
+        draw_once(5730u);
+        save(renderer, out / "pickup.png", width, height);
+        return;
+    }
 
     // Shot 1: Big dramatic sheer cliff overlook + both E/W summit ramps + 2 cliff-edge pretzels +
     // Combat Ant power-up + upright 8-petal flower dropper at (24, 9).
@@ -680,8 +771,8 @@ void capture_cliff361(SDL_Window* window, const Options& opt) {
         const double vis_w = static_cast<double>(width) / static_cast<double>(cam.zoom);
         const double vis_h = static_cast<double>(height) / static_cast<double>(cam.zoom);
         // Aim center slightly north of (17.5, 6.0) so the +3.91-tile lifted cliff summit has crisp headroom.
-        cam.x = 17.5 * 32.0 - vis_w * 0.5;
-        cam.y = 5.4 * 32.0 - vis_h * 0.5;
+        cam.x = static_cast<float>(17.5 * 32.0 - vis_w * 0.5);
+        cam.y = static_cast<float>(5.4 * 32.0 - vis_h * 0.5);
         draw_once(1600u);
         draw_once(1600u);
         save(renderer, out / "proof_361_big_cliff.png", width, height);
@@ -693,8 +784,8 @@ void capture_cliff361(SDL_Window* window, const Options& opt) {
         cam.zoom = ants::app::zoom::kIn3D;  // 4.0x
         const double vis_w = static_cast<double>(width) / static_cast<double>(cam.zoom);
         const double vis_h = static_cast<double>(height) / static_cast<double>(cam.zoom);
-        cam.x = 24.0 * 32.0 - vis_w * 0.5;
-        cam.y = 9.0 * 32.0 - vis_h * 0.5;
+        cam.x = static_cast<float>(24.0 * 32.0 - vis_w * 0.5);
+        cam.y = static_cast<float>(9.0 * 32.0 - vis_h * 0.5);
         draw_once(1800u);
         draw_once(1800u);
         save(renderer, out / "proof_361_flower_upright_4x.png", width, height);
@@ -870,7 +961,7 @@ int main(int argc, char* argv[]) {
             capture_everything(window.get(), opt);
         } else if (opt.mode == "v51_small") {
             capture_v51_small(window.get(), opt);
-        } else if (opt.mode == "cliff361") {
+        } else if (opt.mode == "cliff361" || opt.mode == "center396") {
             capture_cliff361(window.get(), opt);
         } else {
             capture(window.get(), opt);

@@ -151,6 +151,16 @@ int main(int argc, char* argv[]) {
         // shadow pose hash smoothly on every frame rather than stalling at ~1 Hz.
         ASSERT_EQ(frame_changes, 59);
 
+        // An anchored flower can advance less than 1/8 of a row on a 144 Hz display.
+        InstanceData3D flower{};
+        uint64_t previous = 0;
+        for (int frame = 0; frame < 144; ++frame) {
+            flower.pose_row = static_cast<float>(frame) / 12.0f;
+            const auto pose = ItemsRenderer3D::mix_dynamic_shadow_instance(kItemSeed, 420, flower);
+            ASSERT_TRUE(frame == 0 || previous != pose);
+            previous = pose;
+        }
+
         // Identical static pose produces an identical hash (no spurious shadow rebuilds when paused).
         InstanceData3D paused{};
         paused.x = 24.0f;
@@ -2971,6 +2981,12 @@ int main(int argc, char* argv[]) {
             // is tested cleanly without animated dynamic shadow casters in the viewport.
             ants::sim::Grid pan_grid = sim.grid();
             pan_grid.anthills_mut().clear();
+            // Cola and meat also have animated shadows. The meat enters
+            // the caster margin on frame four. Keep the sweep below intact.
+            for (const auto& food : pan_grid.food_objects()) {
+                if (food.stage_tile() == 276u || food.stage_tile() == 357u)
+                    pan_grid.set_food_tile({food.col, food.row}, ants::sim::TILE_EMPTY);
+            }
             for (uint32_t gy = 0u; gy < pan_grid.height(); ++gy) {
                 for (uint32_t gx = 0u; gx < pan_grid.width(); ++gx) {
                     if (pan_grid.get_cell(gx, gy).is_powerup) {

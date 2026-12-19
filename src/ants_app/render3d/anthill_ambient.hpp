@@ -28,7 +28,7 @@ struct AnthillSurface {
 
 inline constexpr float kHillScale = 4.0f;
 inline constexpr float kHillCraterX = -0.140f;
-inline constexpr float kHillCraterZ = 0.122f;
+inline constexpr float kHillCraterZ = -0.020f;
 inline constexpr float kHillCapX = 0.365f;
 inline constexpr float kHillCapZ = 0.158f;
 inline constexpr float kHillCapRad = 0.112f;
@@ -147,7 +147,8 @@ inline AnthillSurface make_anthill_surface(int32_t anchor_col, int32_t anchor_ro
     h.anchor_r = ar;
     h.origin_x = ac + 1.0f;
     h.origin_z = ar + 1.0f;
-    h.crater_wx = h.origin_x + kHillCraterX * kHillScale;
+    // The green mesh has its own shaft. The other three share the same center.
+    h.crater_wx = h.origin_x + (h.team_id == 0u ? -0.110f : kHillCraterX) * kHillScale;
     h.crater_wz = h.origin_z + kHillCraterZ * kHillScale;
     h.cap_wx = h.origin_x + kHillCapX * kHillScale;
     h.cap_wz = h.origin_z + kHillCapZ * kHillScale;
@@ -165,7 +166,7 @@ inline float anthill_eval_height(const AnthillSurface& h,
                                  bool apply_hatch_pocket) noexcept {
     const float lx = (wx - h.origin_x) / kHillScale;
     const float lz = (wz - h.origin_z) / kHillScale;
-    const float dx = lx - kHillCraterX;
+    const float dx = (wx - h.crater_wx) / kHillScale;
     const float dz = lz - kHillCraterZ;
     const float r_world = std::hypot(dx, dz);
     if (r_world > 0.68f) {
@@ -233,10 +234,10 @@ inline AnthillBurrowPose eval_anthill_burrow_pose(const AnthillSurface& hill, fl
     const float u = anthill_detail::clamp01(clip_u);
     const float phase = is_hatch ? 1.0f - u : std::min(u, 1.0f - u);
     const float center = smooth01(phase / (is_hatch ? 0.40f : 0.18f));
-    // The clip supplies the plunge. Seat it slightly lower and cull only at
-    // depth > 0.94 (Enter ~0.427..0.573, Hatch through ~0.042).
-    const float depth = is_hatch ? 1.0f - smooth01(u / 0.28f)
-                                 : smooth01((phase - 0.24f) / 0.22f);
+    // The one-way Enter and Hatch clips carry the full pitch and plunge.
+    // Hide at the bottom of the shaft, including a stretched healing frame.
+    const float plunge = is_hatch ? phase : 2.0f * phase;
+    const float depth = smooth01((plunge - 0.36f) / 0.40f);
     return {lerpf(ax, hill.crater_wx, center), lerpf(az, hill.crater_wz, center),
             lerpf(arrival_y, kHillCraterRimY + 0.02f, center) - 0.12f * depth, depth};
 }
@@ -275,6 +276,7 @@ inline AmbientBugPose eval_ambient_bug_pose(const AnthillSurface& hill, int bug_
     // Stay strictly inside `0.88 * 0.344 = 0.30272` model radius on all azimuths.
     const float max_r_orig = anthill_detail::lerpf(0.205f, 0.292f, phase1);
 
+    const float crater_x = (hill.crater_wx - hill.origin_x) / kHillScale;
     auto eval_path_model = [&](float t_eval, float& out_lx, float& out_lz, float& out_r_orig) noexcept {
         const float cyc = std::fmod(std::max(0.0f, t_eval / period + phase0), 1.0f);
         // Smooth radial out-and-back foraging loop: deep dark crater throat (0.0605) -> rim (0.114) -> mound -> back in.
@@ -293,7 +295,7 @@ inline AmbientBugPose eval_ambient_bug_pose(const AnthillSurface& hill, int bug_
         const float r_eff = std::min(r_raw * cap_trim, kAmbientBugRoamSkirtMul * kHillSkirtR);
 
         const float r_w = r_eff * anthill_shoulder_wobble(ang, r_eff, ang_cap, hill.ph_a, hill.ph_b);
-        float lx = kHillCraterX + std::cos(ang) * r_w;
+        float lx = crater_x + std::cos(ang) * r_w;
         float lz = kHillCraterZ + std::sin(ang) * r_w;
 
         // Belt-and-suspenders smooth circular deflection guaranteeing `d_cap >= 1.38 * kHillCapRad` at every instant.
@@ -317,7 +319,7 @@ inline AmbientBugPose eval_ambient_bug_pose(const AnthillSurface& hill, int bug_
 
         out_lx = lx;
         out_lz = lz;
-        const float ddx = lx - kHillCraterX;
+        const float ddx = lx - crater_x;
         const float ddz = lz - kHillCraterZ;
         out_r_orig = anthill_invert_r_orig(hill, std::hypot(ddx, ddz), std::atan2(ddz, ddx), ang_cap);
     };

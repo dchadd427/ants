@@ -132,13 +132,32 @@ inline uint8_t lut_u8(float v) noexcept {
     return static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
 }
 
-gl::GLuint create_detail_lut_256x3() {
-    const std::vector<uint8_t> data = TerrainRenderer3D::build_detail_lut_256x3();
+gl::GLuint create_detail_lut() {
     gl::GLuint tex = 0u;
     gl::gen_textures(1, &tex);
     if (tex == 0u) return 0u;
     gl::bind_texture(gl::kTexture2DArray, tex);
     gl::pixel_store_i(gl::kUnpackAlignment, 1);
+#if !defined(__EMSCRIPTEN__) && !defined(__APPLE__)
+    // Cache the desktop soilHash lattice, including a margin for warped UVs.
+    // One hardware bilinear sample replaces four hash evaluations per octave.
+    constexpr int32_t kN = 2048;
+    std::vector<float> px(static_cast<size_t>(kN) * kN);
+    const auto fract = [](float v) { return v - std::floor(v); };
+    for (int32_t y = 0; y < kN; ++y) {
+        const float b = fract(static_cast<float>(y - 64) * 0.1030f);
+        for (int32_t x = 0; x < kN; ++x) {
+            const float a = fract(static_cast<float>(x - 64) * 0.1031f);
+            const float h = a * (b + 33.33f) + b * (a + 33.33f);
+            px[static_cast<size_t>(y) * kN + static_cast<size_t>(x)] = fract(((a + h) + (b + h)) * (a + h));
+        }
+    }
+    constexpr gl::GLint kR16F = 0x822D;
+    gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kLinear));
+    gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kLinear));
+    gl::tex_image_3d(gl::kTexture2DArray, 0, kR16F, kN, kN, 1, 0, gl::kRed, gl::kFloat, px.data());
+#else
+    const std::vector<uint8_t> data = TerrainRenderer3D::build_detail_lut_256x3();
     gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kLinearMipmapLinear));
     gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kLinear));
     gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kRepeat));
@@ -149,6 +168,7 @@ gl::GLuint create_detail_lut_256x3() {
                      TerrainRenderer3D::kDetailLutLayers, 0,
                      gl::kRgba, gl::kUnsignedByte, data.data());
     gl::generate_mipmap(gl::kTexture2DArray);
+#endif
     gl::bind_texture(gl::kTexture2DArray, 0u);
     return tex;
 }
@@ -356,7 +376,7 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
     atlas_tex_ = create_rgba_tex_linear(g_img.rgba.data(), g_img.width, g_img.height);
     mask_atlas_tex_ = create_rgba_tex_linear(m_img.rgba.data(), m_img.width, m_img.height);
     noise_tex_ = create_noise_lut_256();
-    detail_lut_tex_ = create_detail_lut_256x3();
+    detail_lut_tex_ = create_detail_lut();
     if (atlas_tex_ == 0u || mask_atlas_tex_ == 0u || noise_tex_ == 0u || detail_lut_tex_ == 0u) {
         if (error_out != nullptr) *error_out = "failed to upload terrain PNG atlases";
         shutdown();
@@ -517,8 +537,12 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
         static_cast<uint64_t>(g_img.width) * static_cast<uint64_t>(g_img.height) * 4ull +
         static_cast<uint64_t>(m_img.width) * static_cast<uint64_t>(m_img.height) * 4ull +
         256ull * 256ull * 4ull +
+#if !defined(__EMSCRIPTEN__) && !defined(__APPLE__)
+        2048ull * 2048ull * 2ull +
+#else
         (static_cast<uint64_t>(kDetailLutSize) * static_cast<uint64_t>(kDetailLutSize) *
          static_cast<uint64_t>(kDetailLutLayers) * 4ull * 4ull) / 3ull +
+#endif
         static_cast<uint64_t>(kScratchSize) * static_cast<uint64_t>(kScratchSize) * 8ull;
     vram_bytes_ = static_vram_bytes_;
     return true;
