@@ -20,9 +20,9 @@ using Look = ScorecardModal::Look;
 using Page = ScorecardModal::Page;
 
 // Weathered stone, brass and moss.
-constexpr ColorRGBA kPanelBase{38, 33, 24, 214};
+constexpr ColorRGBA kPanelBase{12, 23, 26, 248};
 constexpr ColorRGBA kPanelDeep{21, 22, 16, 232};
-constexpr ColorRGBA kPanelTile{52, 45, 32, 212};
+constexpr ColorRGBA kPanelTile{12, 20, 22, 209};
 constexpr ColorRGBA kPanelShadow{15, 9, 3, 170};
 constexpr ColorRGBA kPanelRim{221, 177, 104, 74};
 constexpr ColorRGBA kPanelTopGlint{255, 227, 158, 34};
@@ -34,18 +34,9 @@ constexpr ColorRGBA kCrimson{240, 106, 106, 255};
 constexpr ColorRGBA kCrimsonBg{68, 22, 28, 215};
 constexpr ColorRGBA kAmberBg{66, 48, 18, 220};
 
-constexpr ColorRGBA kEmeraldIdle{76, 117, 39, 242};
-constexpr ColorRGBA kEmeraldHover{104, 148, 50, 250};
-constexpr ColorRGBA kEmeraldDown{48, 81, 28, 250};
-constexpr ColorRGBA kEmeraldRim{188, 218, 104, 230};
-
-constexpr ColorRGBA kSlateIdle{53, 40, 26, 220};
-constexpr ColorRGBA kSlateHover{91, 66, 35, 238};
-constexpr ColorRGBA kSlateDown{29, 21, 14, 242};
-
 constexpr ColorRGBA kTextPrimary{255, 245, 219, 255};
 constexpr ColorRGBA kTextSecondary{226, 210, 176, 240};
-constexpr ColorRGBA kTextMuted{194, 180, 151, 210};
+constexpr ColorRGBA kTextMuted{229, 215, 186, 255};
 
 constexpr std::array<ColorRGBA, 4> kTeamAccent = {{
     ColorRGBA{62, 214, 126, 255},   // 0: Green
@@ -120,11 +111,22 @@ void draw_framed_panel(IRenderer& r, const LayoutRect& rect,
     r.fill_rect(rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 2, kPanelShadow);
     r.fill_rect(rect.x + 2, rect.bottom(), std::max(0, rect.w - 4), 3, ColorRGBA{2, 4, 8, 120});
     r.fill_rect(rect.x, rect.y, rect.w, rect.h, fill);
-    backyard::surface(r, rect);
+    backyard::stamp<backyard::Finish::Slate, 512, 384>(r, rect);
     r.draw_rect(rect.x, rect.y, rect.w, rect.h, border);
     if (rect.w > 4) {
         r.fill_rect(rect.x + 1, rect.y + 1, rect.w - 2, 1, kPanelTopGlint);
     }
+}
+
+// Rails use the menu grain even on narrow scorecards. Keep the slate visible
+// between the fasteners and the portrait pass.
+void cedar_rail(IRenderer& r, LayoutRect box) {
+    r.fill_rect(box.x, box.y, box.w, box.h, ColorRGBA{86, 40, 16, 255});
+    backyard::surface(r, box);
+    r.draw_rect(box.x, box.y, box.w, box.h, ColorRGBA{202, 146, 75, 224});
+    const int32_t y = box.y + box.h / 2;
+    backyard::stud(r, box.x + 8, y, 8);
+    backyard::stud(r, box.right() - 8, y, 8);
 }
 
 void draw_pill_badge(IRenderer& r, int32_t x, int32_t y, const std::string& label,
@@ -144,32 +146,16 @@ void draw_action_button(IRenderer& r, const LayoutRect& rect, const std::string&
     const bool hover = (look == Look::Hover);
     const bool down = (look == Look::Down);
 
-    if (primary) {
-        if (hover && !down) {
-            r.fill_rect(rect.x - 2, rect.y - 2, rect.w + 4, rect.h + 4, ColorRGBA{46, 204, 113, 62});
-        }
-        const ColorRGBA bg = down ? kEmeraldDown : (hover ? kEmeraldHover : kEmeraldIdle);
-        const ColorRGBA rim = down ? kEmeraldRim : (hover ? ColorRGBA{168, 255, 204, 245} : ColorRGBA{88, 224, 146, 220});
-        r.fill_rect(rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 2, kPanelShadow);
-        r.fill_rect(rect.x, rect.y, rect.w, rect.h, bg);
-        backyard::surface(r, rect);
-        if (!down && rect.h > 8) {
-            r.fill_rect(rect.x + 1, rect.y + 1, rect.w - 2, rect.h / 2 - 1, ColorRGBA{180, 255, 212, hover ? uint8_t{42} : uint8_t{26}});
-        }
-        r.draw_rect(rect.x, rect.y, rect.w, rect.h, rim);
-        r.fill_rect(rect.x + 1, rect.y + 1, rect.w - 2, 1, ColorRGBA{225, 255, 236, down ? uint8_t{40} : uint8_t{110}});
-    } else {
-        const ColorRGBA accent = gold_accent ? kGold : kPanelRim;
-        const ColorRGBA bg = down ? kSlateDown : (hover ? kSlateHover : kSlateIdle);
-        const ColorRGBA rim = down ? accent : (hover ? with_alpha(gold_accent ? kGold : kTextPrimary, 210) : with_alpha(accent, gold_accent ? uint8_t{165} : uint8_t{110}));
-        r.fill_rect(rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 2, kPanelShadow);
-        r.fill_rect(rect.x, rect.y, rect.w, rect.h, bg);
-        backyard::surface(r, rect);
-        r.draw_rect(rect.x, rect.y, rect.w, rect.h, rim);
-        if (!down && rect.w > 4) {
-            r.fill_rect(rect.x + 1, rect.y + 1, rect.w - 2, 1, ColorRGBA{255, 255, 255, hover ? uint8_t{44} : uint8_t{26}});
-        }
+    const ColorRGBA rim = hover ? kTextPrimary : (primary || gold_accent ? kGold : kPanelRim);
+    r.fill_rect(rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 3, kPanelShadow);
+    r.fill_rect(rect.x, rect.y, rect.w, rect.h, primary ? ColorRGBA{124, 66, 23, 255}
+                                                      : ColorRGBA{64, 37, 16, 255});
+    backyard::surface(r, rect);
+    if (hover || down) {
+        r.fill_rect(rect.x, rect.y, rect.w, rect.h, down ? kPanelShadow : with_alpha(kGold, 48));
     }
+    r.draw_rect(rect.x, rect.y, rect.w, rect.h, rim);
+    if (hover) r.draw_rect(rect.x - 2, rect.y - 2, rect.w + 4, rect.h + 4, kGold);
 
     constexpr FontSize font = FontSize::Px12;
     const ColorRGBA fg = primary
@@ -178,6 +164,10 @@ void draw_action_button(IRenderer& r, const LayoutRect& rect, const std::string&
     const int32_t max_w = std::max(8, rect.w - 14);
     const std::string fitted = fit_text(r, label, max_w, font);
     const int32_t tw = std::min(max_w, r.get_text_width(fitted, font));
+    if (rect.w - tw >= 30) {
+        backyard::stud(r, rect.x + 7, rect.y + rect.h / 2, 7);
+        backyard::stud(r, rect.right() - 7, rect.y + rect.h / 2, 7);
+    }
     const int32_t th = font_cell_height(font);
     const int32_t tx = rect.x + (rect.w - tw) / 2;
     const int32_t ty = rect.y + (rect.h - th) / 2 + (down ? 1 : 0);
@@ -189,6 +179,10 @@ void draw_medallion_well(IRenderer& r, const LayoutRect& rect, uint8_t team_id, 
     const ColorRGBA accent = kTeamAccent[team_id & 3u];
     const ColorRGBA glow = kTeamGlow[team_id & 3u];
 
+    if (champion) {
+        r.fill_rect(rect.x - 3, rect.y - 3, rect.w + 6, rect.h + 6, ColorRGBA{123, 78, 32, 255});
+        r.draw_rect(rect.x - 3, rect.y - 3, rect.w + 6, rect.h + 6, kGold);
+    }
     r.fill_rect(rect.x, rect.y, rect.w, rect.h, kPanelDeep);
     // Subtle studio backdrop gradient inside the medallion so the 3D ant silhouette separates cleanly
     const int32_t bands = 6;
@@ -206,7 +200,7 @@ void draw_medallion_well(IRenderer& r, const LayoutRect& rect, uint8_t team_id, 
     r.draw_rect(rect.x, rect.y, rect.w, rect.h, champion ? with_alpha(kGold, 190) : with_alpha(accent, 145));
 }
 
-void draw_medallion_glass_rim(IRenderer& r, const LayoutRect& rect, uint8_t team_id, bool champion = false) {
+void draw_medallion_rim(IRenderer& r, const LayoutRect& rect, uint8_t team_id, bool champion = false) {
     if (rect.w <= 4 || rect.h <= 4) return;
     const ColorRGBA accent = kTeamAccent[team_id & 3u];
     r.draw_rect(rect.x, rect.y, rect.w, rect.h, champion ? with_alpha(kGold, 210) : with_alpha(accent, 165));
@@ -493,15 +487,16 @@ void draw_podium_panels(IRenderer& r,
     // 1. #1 Winner Spotlight Card
     const ColorRGBA win_accent = kTeamAccent[win.first & 3u];
     draw_framed_panel(r, l.winner_card, kPanelBase, with_alpha(kGold, 165));
-    r.fill_rect(l.winner_card.x + 1, l.winner_card.y + 1, l.winner_card.w - 2, 2, kGold);
+    cedar_rail(r, {l.winner_card.x, l.winner_card.y, l.winner_card.w, 24});
 
     // Top ribbon label + badges
-    std::string ribbon = is_187 && m.result().standing < sim::MAX_PLAYERS
+    const bool tied = scorecard_row_is_tied(m, 0u);
+    const std::string ribbon = tied ? "#1  SHARED FIRST PLACE" : is_187 && m.result().standing < sim::MAX_PLAYERS
         ? "#1  LAST COLONY STANDING"
         : (win.has_second() ? "#1  ALLIED VICTORS" : "#1  MATCH WINNER");
-    draw_text_shadowed(r, ribbon, l.winner_card.x + 12, l.winner_card.y + 8, kGold, FontSize::Px10);
+    draw_text_shadowed(r, ribbon, l.winner_card.x + 19, l.winner_card.y + 5, kGold, FontSize::Px12);
 
-    int32_t badge_x = l.winner_card.right() - 10;
+    int32_t badge_x = l.winner_card.right() - 18;
     if (m.viewer_rank() == 0) {
         const std::string tag = "YOU";
         const int32_t bw = r.get_text_width(tag, FontSize::Px10) + 10;
@@ -510,7 +505,7 @@ void draw_podium_panels(IRenderer& r,
         draw_pill_badge(r, badge_x, l.winner_card.y + 6, tag, ColorRGBA{38, 62, 48, 225}, with_alpha(win_accent, 210), kTextPrimary, used);
         badge_x -= 6;
     }
-    if (scorecard_row_is_tied(m, 0u)) {
+    if (tied) {
         const std::string tag = "TIE";
         const int32_t bw = r.get_text_width(tag, FontSize::Px10) + 10;
         badge_x -= bw;
@@ -529,36 +524,24 @@ void draw_podium_panels(IRenderer& r,
     }
 
     // Winner name(s) + giant warm-gold score
-    int32_t wy = l.winner_card.y + 28;
-    if (win.has_third()) {
-        const std::string n1 = fit_text(r, win.name_first + ", " + win.name_second + " &", l.winner_info_w, FontSize::Px18);
-        const std::string n2 = fit_text(r, win.name_third, l.winner_info_w, FontSize::Px18);
-        draw_text_shadowed(r, n1, l.winner_info_x, wy, kTextPrimary, FontSize::Px18, l.winner_info_w);
-        wy += 19;
-        draw_text_shadowed(r, n2, l.winner_info_x, wy, kTextPrimary, FontSize::Px18, l.winner_info_w);
-        wy += 22;
-    } else if (win.has_second()) {
-        const std::string n1 = fit_text(r, win.name_first + " &", l.winner_info_w, FontSize::Px18);
-        const std::string n2 = fit_text(r, win.name_second, l.winner_info_w, FontSize::Px18);
-        draw_text_shadowed(r, n1, l.winner_info_x, wy, kTextPrimary, FontSize::Px18, l.winner_info_w);
-        wy += 19;
-        draw_text_shadowed(r, n2, l.winner_info_x, wy, kTextPrimary, FontSize::Px18, l.winner_info_w);
-        wy += 22;
+    const int32_t middle = (l.winner_card.y + 24 + l.winner_tiles[0].y) / 2;
+    const int32_t score_w = l.winner_info_w * 39 / 100;
+    const int32_t name_w = l.winner_info_w - score_w - 8;
+    const int32_t right = l.winner_info_x + l.winner_info_w;
+    if (win.has_second()) {
+        const auto first = win.has_third() ? win.name_first + ", " + win.name_second : win.name_first;
+        draw_text_shadowed(r, fit_text(r, first, name_w, FontSize::Px18), l.winner_info_x,
+                           middle - 22, win_accent, FontSize::Px18, name_w);
+        const auto partner = win.has_third() ? win.third : win.second;
+        const auto second = win.has_third() ? win.name_third : win.name_second;
+        draw_text_shadowed(r, fit_text(r, "& " + second, name_w, FontSize::Px18), l.winner_info_x,
+                           middle, kTeamAccent[partner & 3u], FontSize::Px18, name_w);
     } else {
-        const std::string nm = fit_text(r, win.name, l.winner_info_w, FontSize::Px20);
-        draw_text_shadowed(r, nm, l.winner_info_x, wy + 2, kTextPrimary, FontSize::Px20, l.winner_info_w);
-        wy += 28;
+        draw_text_shadowed(r, fit_text(r, win.name, name_w, FontSize::Px20), l.winner_info_x,
+                           middle - 12, win_accent, FontSize::Px20, name_w);
     }
-
-    const std::string score_str = scorecard_grouped_number(win.score_value);
-    const std::string unit_str = is_187 ? "KILLS" : "SCORE";
-    const int32_t unit_w = r.get_text_width(unit_str, FontSize::Px10) + 10;
-    const int32_t score_room = std::max(40, l.winner_info_w - unit_w);
-    const FontSize score_font = win.has_second() ? FontSize::Px27 : FontSize::Px35;
-    draw_text_shadowed(r, score_str, l.winner_info_x, wy, kGold, score_font, score_room);
-    const int32_t drawn_sw = std::min(score_room, r.get_text_width(score_str, score_font));
-    const int32_t unit_y = wy + font_cell_height(score_font) - font_cell_height(FontSize::Px10) - 5;
-    draw_text_shadowed(r, unit_str, l.winner_info_x + drawn_sw + 7, unit_y, kTextMuted, FontSize::Px10);
+    draw_text_right(r, is_187 ? "KILLS" : "SCORE", right, middle - 26, score_w, kTextSecondary, FontSize::Px10);
+    draw_text_right(r, scorecard_grouped_number(win.score_value), right, middle - 14, score_w, kGold, FontSize::Px35);
 
     // Winner stat mini-tiles
     std::vector<std::pair<std::string, std::string>> tiles;
@@ -574,7 +557,7 @@ void draw_podium_panels(IRenderer& r,
     for (size_t i = 0; i < tiles.size() && i < l.winner_tile_count; ++i) {
         const LayoutRect& tr = l.winner_tiles[i];
         r.fill_rect(tr.x, tr.y, tr.w, tr.h, kPanelTile);
-        r.draw_rect(tr.x, tr.y, tr.w, tr.h, ColorRGBA{150, 174, 198, 48});
+        r.draw_rect(tr.x, tr.y, tr.w, tr.h, with_alpha(kGold, 96));
         draw_text_centered(r, tiles[i].first, LayoutRect{tr.x, tr.y + 3, tr.w, 16}, kTextPrimary, FontSize::Px14, tr.y + 3);
         draw_text_centered(r, tiles[i].second, LayoutRect{tr.x, tr.y + 20, tr.w, 11}, kTextMuted, FontSize::Px10, tr.y + 20);
     }
@@ -582,7 +565,8 @@ void draw_podium_panels(IRenderer& r,
     // 2. #2..#4 Ranked Colonies Panel
     if (l.other_count > 0 && l.others_panel.w > 0) {
         draw_framed_panel(r, l.others_panel, kPanelBase, kPanelRim);
-        draw_text_shadowed(r, "COLONY STANDINGS", l.others_panel.x + 12, l.others_panel.y + 6, kTextSecondary, FontSize::Px10);
+        cedar_rail(r, {l.others_panel.x, l.others_panel.y, l.others_panel.w, 23});
+        draw_text_shadowed(r, "COLONY STANDINGS", l.others_panel.x + 19, l.others_panel.y + 5, kTextPrimary, FontSize::Px12);
 
         int32_t top_score = 1;
         for (const auto& row : rows) top_score = std::max(top_score, row.score_value);
@@ -609,8 +593,8 @@ void draw_podium_panels(IRenderer& r,
 
             // Rank pill
             r.fill_rect(rr.rank_pill.x, rr.rank_pill.y, rr.rank_pill.w, rr.rank_pill.h, kPanelTile);
-            r.draw_rect(rr.rank_pill.x, rr.rank_pill.y, rr.rank_pill.w, rr.rank_pill.h, ColorRGBA{150, 174, 198, 56});
-            draw_text_centered(r, "#" + std::to_string(i + 2), rr.rank_pill, is_you ? kGold : kTextSecondary, FontSize::Px12);
+            r.draw_rect(rr.rank_pill.x, rr.rank_pill.y, rr.rank_pill.w, rr.rank_pill.h, team_col);
+            draw_text_centered(r, "#" + std::to_string(i + 2), rr.rank_pill, is_you ? kGold : team_col, FontSize::Px12);
 
             // Live 3D portrait(s)
             draw_medallion_well(r, rr.portrait_a, row.first, false);
@@ -656,7 +640,7 @@ void draw_podium_panels(IRenderer& r,
                                    rr.text_x, top_y + 11, kTextPrimary, FontSize::Px12, name_room);
             } else {
                 draw_text_shadowed(r, fit_text(r, row.name, name_room, FontSize::Px14),
-                                   rr.text_x, top_y, is_left ? kTextSecondary : kTextPrimary, FontSize::Px14, name_room);
+                                   rr.text_x, top_y, is_left ? kTextSecondary : team_col, FontSize::Px14, name_room);
             }
 
             // Animated score bar
@@ -683,11 +667,10 @@ void draw_podium_panels(IRenderer& r,
             : (win.has_second()
                 ? (win.name_first + " & " + win.name_second)
                 : (win.name + " Colony"));
-        const int32_t cap_w = std::min(l.stage_window.w - 24, r.get_text_width(cap, FontSize::Px12) + 26);
+        const int32_t cap_w = std::min(l.stage_window.w - 24, r.get_text_width(cap, FontSize::Px12) + 38);
         const LayoutRect pill{l.stage_window.x + (l.stage_window.w - cap_w) / 2, l.stage_window.bottom() - 24, cap_w, 20};
-        r.fill_rect(pill.x, pill.y, pill.w, pill.h, ColorRGBA{8, 14, 22, 168});
-        r.draw_rect(pill.x, pill.y, pill.w, pill.h, with_alpha(kGold, 130));
-        draw_text_centered(r, cap, pill, kGold, FontSize::Px12);
+        cedar_rail(r, pill);
+        draw_text_centered(r, cap, {pill.x + 12, pill.y, pill.w - 24, pill.h}, kGold, FontSize::Px12);
     }
 
     // 4. Honors & Play of the Game in lower-right (when report.ok)
@@ -743,7 +726,7 @@ void draw_stats_panels(IRenderer& r,
     }
 
     draw_framed_panel(r, l.stats_table, ColorRGBA{10, 16, 25, 224}, kPanelRim);
-    r.fill_rect(l.stats_table.x + 1, l.stats_table.y + 1, l.stats_table.w - 2, 2, with_alpha(kGold, 190));
+    cedar_rail(r, {l.stats_table.x, l.stats_table.y, l.stats_table.w, 25});
 
     // Group headers (COMBAT, ECONOMY, SPECIALS)
     static constexpr const char* kGroupsStd[3] = {"COMBAT", "ECONOMY", "SPECIALS"};
@@ -813,9 +796,9 @@ void draw_stats_panels(IRenderer& r,
 
 void draw_waiting_panel(IRenderer& r, const ScorecardModal& m, const Scorecard3DLayout& l) {
     draw_framed_panel(r, l.waiting_card, ColorRGBA{10, 16, 25, 224}, with_alpha(kGold, 165));
-    r.fill_rect(l.waiting_card.x + 1, l.waiting_card.y + 1, l.waiting_card.w - 2, 2, kGold);
+    cedar_rail(r, {l.waiting_card.x, l.waiting_card.y, l.waiting_card.w, 46});
 
-    draw_text_centered(r, "GAME OVER", LayoutRect{l.waiting_card.x, l.waiting_card.y + 18, l.waiting_card.w, 30},
+    draw_text_centered(r, "GAME OVER", LayoutRect{l.waiting_card.x, l.waiting_card.y + 8, l.waiting_card.w, 30},
                        kGold, FontSize::Px24);
     draw_text_centered(r, "GAME OVER \xE2\x80\x94 Tallying colony scores...",
                        LayoutRect{l.waiting_card.x + 12, l.waiting_card.y + 54, l.waiting_card.w - 24, 20},
@@ -886,6 +869,8 @@ void render_scorecard_3d(IRenderer& renderer,
         if (stats_page) {
             title = "MATCH STATS";
             title_col = kGold;
+        } else if (scorecard_row_is_tied(modal, 0u)) {
+            title = "TIE";
         } else if (rank == 0) {
             title = "VICTORY!";
             title_col = kGold;
@@ -896,14 +881,22 @@ void render_scorecard_3d(IRenderer& renderer,
             title = "GAME OVER";
             title_col = kGold;
         }
-        draw_text_shadowed(renderer, title, layout.header_box.x, layout.header_box.y - 2,
-                           title_col, FontSize::Px35, layout.header_box.w);
-        const std::string sub = scorecard_subtitle(modal);
-        if (!sub.empty()) {
-            const int32_t sub_w = stats_page ? layout.subtitle_box.w : std::max(layout.winner_card.w, layout.header_box.w);
-            draw_text_shadowed(renderer, fit_text(renderer, sub, sub_w, FontSize::Px14),
-                               layout.subtitle_box.x, layout.subtitle_box.y + 1, kTextPrimary, FontSize::Px14, sub_w);
+        const LayoutRect& banner = layout.banner;
+        renderer.fill_rect(banner.x - 1, banner.y - 1, banner.w + 2, banner.h + 4, kPanelShadow);
+        cedar_rail(renderer, banner);
+        const int32_t inner = banner.w - 34;
+        const FontSize size = renderer.get_text_width(title, FontSize::Px35) <= inner ? FontSize::Px35 : FontSize::Px24;
+        const int32_t tw = std::min(inner, renderer.get_text_width(title, size));
+        const int32_t tx = banner.x + (banner.w - tw) / 2;
+        const int32_t rule = tx - banner.x - 30;
+        if (rule > 0) {
+            renderer.fill_rect(banner.x + 20, banner.y + 19, rule, 1, kPanelRim);
+            renderer.fill_rect(tx + tw + 10, banner.y + 19, rule, 1, kPanelRim);
         }
+        draw_text_shadowed(renderer, title, tx, banner.y + (36 - font_cell_height(size)) / 2,
+                           title_col, size, inner);
+        draw_text_centered(renderer, scorecard_subtitle(modal),
+                           {banner.x + 13, banner.bottom() - 20, banner.w - 26, 18}, kTextPrimary, FontSize::Px14);
     }
 
     // Action buttons (top-right): All stats <-> Back to results, Back to Ants & Uncles / Main Menu, Back to Lobby / Leave Game
@@ -934,7 +927,7 @@ void render_scorecard_3d(IRenderer& renderer,
         draw_podium_panels(renderer, modal, layout, time_sec, portraits);
     }
 
-    // 5. Render ALL real live animated 3D .glb ant portraits inside their frosted-glass medallions!
+    // 5. Render ALL real live animated 3D .glb ant portraits inside their brass medallions!
     if (!portraits.empty()) {
         const bool rendered_3d = renderer.render_3d_ant_portraits(portraits);
         for (const auto& req : portraits) {
@@ -942,7 +935,7 @@ void render_scorecard_3d(IRenderer& renderer,
                 draw_fallback_portrait_emblem(renderer, req.rect, req.team_id);
             }
             const bool champ = (req.rect == layout.winner_portrait_a || req.rect == layout.winner_portrait_b || req.rect == layout.play_portrait);
-            draw_medallion_glass_rim(renderer, req.rect, req.team_id, champ);
+            draw_medallion_rim(renderer, req.rect, req.team_id, champ);
         }
     }
 }

@@ -255,8 +255,8 @@ int main(int argc, char* argv[]) {
 
     // 1. Exhaustive layout containment & non-overlap sweep across aspect ratios and all variations
     TEST_CASE("3D Scorecard layout has zero overlap and full containment across 4:3, 16:9, 21:9, and all 6 variations") {
-        const std::array<std::pair<int32_t, int32_t>, 4> sizes = {{
-            {640, 480}, {960, 540}, {1280, 720}, {1260, 540}
+        const std::array<std::pair<int32_t, int32_t>, 7> sizes = {{
+            {640, 480}, {960, 540}, {1280, 720}, {1260, 540}, {1920, 1080}, {2560, 1440}, {3840, 2160}
         }};
         for (const auto& [cw, ch] : sizes) {
             for (const bool waiting : {false, true}) {
@@ -293,6 +293,9 @@ int main(int argc, char* argv[]) {
                                     ASSERT_FALSE(overlaps(l.header_box, l.link_btn));
                                 }
                                 ASSERT_FALSE(overlaps(l.header_box, l.leave_btn));
+                                ASSERT_FALSE(overlaps(l.banner, l.leave_btn));
+                                ASSERT_FALSE(overlaps(l.banner, l.hub_btn));
+                                ASSERT_FALSE(overlaps(l.banner, l.link_btn));
 
                                 if (waiting) {
                                     ASSERT_TRUE(inside(l.waiting_card, cw, ch));
@@ -491,6 +494,8 @@ int main(int argc, char* argv[]) {
         rec.clear();
         sc.render(rec, dummy_archive);
         ASSERT_TRUE(rec.has_substr("TIE"));
+        ASSERT_TRUE(rec.has_substr("SHARED FIRST PLACE"));
+        ASSERT_FALSE(rec.has_substr("VICTORY!"));
         ASSERT_TRUE(rec.has_substr("LEFT"));
         ASSERT_TRUE(rec.has_substr("Back to the room"));
         ASSERT_TRUE(rec.has_substr("Back to Ants & Uncles"));
