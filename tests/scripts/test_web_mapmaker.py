@@ -58,7 +58,7 @@ SWEEP = os.path.join(REPO, os.environ.get("BUILD_DIR", "build"), "map_sweep")
 PICKUP_CHECK = os.path.join(REPO, "tests", "scripts", "web_mapmaker_pickup_check.js")
 LINE_CHECK = os.path.join(REPO, "tests", "scripts", "web_mapmaker_line_check.js")
 MINIMAP_CHECK = os.path.join(REPO, "tests", "scripts", "web_mapmaker_minimap_check.js")
-SCRIPTS = ("mapmaker_file.js", "mapmaker_tiles.js", "mapmaker_solid.js", "mapmaker_edit.js", "mapmaker_blocks.js", "mapmaker_objects.js", "mapmaker_palette.js", "mapmaker_view.js", "mapmaker_sizes.js", "mapmaker_checks.js", "mapmaker_dialog.js", "mapmaker_props.js", "mapmaker_store.js", "mapmaker_mine.js", "mapmaker_minimap.js", "mapmaker_canvas.js", "mapmaker_tools.js", "mapmaker_app.js")
+SCRIPTS = ("mapmaker_file.js", "mapmaker_tiles.js", "mapmaker_solid.js", "mapmaker_edit.js", "mapmaker_blocks.js", "mapmaker_objects.js", "mapmaker_palette.js", "mapmaker_view.js", "mapmaker_sizes.js", "mapmaker_checks.js", "mapmaker_dialog.js", "mapmaker_props.js", "mapmaker_store.js", "mapmaker_mine.js", "mapmaker_minimap.js", "mapmaker_canvas.js", "mapmaker_tools.js", "mapmaker_elevation.js", "mapmaker_elevation_ui.js", "mapmaker_app.js")
 LAZY_SCRIPTS = ("mapmaker_ground.js", "mapmaker_sprites.js", "mapmaker_edges.js", "mapmaker_ants.js", "mapmaker_pickup.js", "mapmaker_convert.js", "mapmaker_crop.js")                      # loaded by the app after the page is up (mapmaker_app.js, loadParts; the last two on first use: convertOr): not tags of the page, but the checks and the broken copies need them
 ALL_SCRIPTS = SCRIPTS + LAZY_SCRIPTS
 
