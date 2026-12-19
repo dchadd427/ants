@@ -108,7 +108,7 @@ struct Options {
     std::string models_dir;
     std::string proof_path;
     std::string proof_islands;
-    std::string proof_canyon;
+    std::string proof_canyon, proof_volcano, photo_dir;
 };
 
 bool load_level(const char* name, ants::assets::LevelData& out) {
@@ -248,7 +248,7 @@ void test_pure(const Options& opt) {
     const auto mud = make_terrain_albedo_layer(4u, 32u);
     const auto mesa = make_terrain_albedo_layer(6u, 32u);
     CHECK(g.size() == 32u * 32u * 4u && g != r && mud != mesa);
-    CHECK(g[1] > g[0] && g[1] > g[2]);  // grass is green
+    CHECK(g[0] > g[1] && g[1] > g[2]);  // dry grass and loam stay earthy without photos
     CHECK(mesa[0] > mesa[2]);           // sandstone mesa is warm ochre
 
     // Rounded organic material & shoreline map on ISLANDS.LVL.
@@ -466,6 +466,14 @@ HeadlessResult run_headless(const char* driver, const Options& opt, const ants::
     diff /= static_cast<double>(fsr.size());
     CHECK(diff < 12.0);
 
+    // The same dynamic pitch drives the near-camera projection and sky uniforms.
+    Gpu3DWorldView closeup = view;
+    closeup.zoom = 16.0f;
+    CHECK(world.render_world(sim.get_world_state(), sim.grid(), scene, &archive, closeup, tgt));
+    world.device().wait_idle();
+    CHECK(near_f(world.frame().cam_up.y, closeup.tilt.at(16.0f).cosine, 0.0001f));
+    CHECK(world.frame().cam_up.y > 0.95f);
+
     // Dirty tracking: a terrain edit is picked up by the periodic signature check.
     ants::sim::Grid edited = sim.grid();
     edited.set_terrain(1, 1, edited.get_cell(1u, 1u).terrain_type == ants::sim::TERRAIN_WATER ? ants::sim::TERRAIN_WALKABLE
@@ -504,6 +512,30 @@ HeadlessResult run_headless(const char* driver, const Options& opt, const ants::
         CHECK(distinct_colors(cpx, kW, SDL_Rect{0, 0, kW, kH}) > 2000u);
     }
 
+    // The first splash overlaps the second vent's telegraph. Exercise both even without photo assets.
+    {
+        ants::assets::LevelData vent_level;
+        CHECK(load_level("VOLCANO.LVL", vent_level));
+        ants::sim::SimulationEngine volcano;
+        volcano.init(vent_level, 42u);
+        for (int tick = 0; tick < ants::sim::MapHazardSystem::kStartDelay + 102; ++tick) volcano.tick();
+        const SceneLevelCache vent_cache = SceneLevelCache::build(vent_level, &archive);
+        SceneList list;
+        build_scene(volcano, vent_cache, archive, 0, 0, list);
+        world.on_level_changed();
+        CHECK(world.render_world(volcano.get_world_state(), volcano.grid(), list, &archive, view, tgt));
+        world.device().wait_idle();
+        CHECK(world.frame().terrain.volcano && world.frame().water.empty());
+        CHECK(world.stats().canyon_decks == 3u);
+        bool pool = false;
+        bool warning = false;
+        for (const auto& disc : world.frame().discs) {
+            pool |= disc.params[2] == 2.0f && near_f(disc.pos_radius[0], 4.5f, 0.01f);
+            warning |= disc.params[2] == 0.0f && near_f(disc.pos_radius[2], 20.5f, 0.01f);
+        }
+        CHECK(pool && warning);
+    }
+
     if (!opt.dump_dir.empty()) write_png(opt.dump_dir + "/gpu3d_gameplay_headless_" + driver + ".png", res.pixels, kW, kH);
     std::cout << "[test_gpu3d_gameplay] headless " << world.device().driver_name() << ": " << st.ant_instances << " ants, "
               << st.item_instances << " items (" << st.overhead_instances << " overhead), " << st.surround_instances
@@ -537,18 +569,18 @@ void run_live(const char* driver, const Options& opt, const ants::assets::AssetA
         CHECK(gpu->driver_name() == driver);
         gpu->set_swap_interval(0);
         renderer.set_canvas_size(960, 540);
-        const ScreenLayout layout = ScreenLayout::with_size(960, 540);
+        const ScreenLayout layout = ScreenLayout::full_bleed_size(960, 540);
         renderer.set_layout(layout);
         ants::assets::LevelData level;
         CHECK(load_level(level_name, level));
         ants::sim::SimulationEngine sim;
         sim.init(level, 42u);
-        const int warmup_ticks = sim.grid().canyon() ? 115 : 20;
+        const int warmup_ticks = sim.grid().volcano() ? ants::sim::MapHazardSystem::kStartDelay + 72 : (sim.grid().canyon() ? 115 : 20);
         for (int t = 0; t < warmup_ticks; ++t) sim.tick();
         renderer.set_level(level);
         if (sim.grid().canyon()) {
             // Frame Grand Canyon gorge, sandstone cliffs, and mid-crossing 4x3 moving platform + centerpiece pizza.
-            renderer.camera().zoom = 0.95f;
+            renderer.camera().zoom = sim.grid().volcano() ? 0.46f : 0.55f;
             renderer.camera().center_on(22 * 32, 18 * 32, level.width, level.height);
         } else if (showcase_swimmer) {
             // ISLANDS.LVL: frame outer backyard surround + lush island + smooth rounded shoreline + clear pond + Swimmer + flowers + foods.
@@ -576,7 +608,14 @@ void run_live(const char* driver, const Options& opt, const ants::assets::AssetA
 
         HUD hud;
         hud.set_text_metrics(&renderer);
+        hud.set_modern_3d_hud(true);
+        hud.set_map_name(level.description);
         hud.set_layout(layout);
+        CHECK(!renderer.load_hyper_photo_assets(""));
+        if (!opt.photo_dir.empty()) {
+            CHECK(renderer.load_hyper_photo_assets(opt.photo_dir));
+            CHECK(!renderer.load_hyper_photo_assets(opt.photo_dir + "/missing"));
+        }
         hud.init(0);
 
         // Locate a clear pond water tile near the camera centre for the ISLANDS.LVL Swimmer visibility proof.
@@ -656,6 +695,7 @@ void run_live(const char* driver, const Options& opt, const ants::assets::AssetA
             CHECK(st.ant_instances > 0u);
         }
         CHECK(st.item_instances > 0u);
+        if (!opt.photo_dir.empty()) CHECK(renderer.gpu_world_3d()->frame().terrain.photos != nullptr);
         CHECK(st.passes == 3u);
         CHECK(st.terrain_uploads == 1u);
 
@@ -669,8 +709,8 @@ void run_live(const char* driver, const Options& opt, const ants::assets::AssetA
         CHECK(pl.valid && pl.dst.w > 0 && pl.dst.h > 0);
         const size_t world_colors = distinct_colors(px, ow, pl.dst);
         CHECK(world_colors > 1500u);
-        // The HUD chrome below / beside the 3D view is drawn by the 2D path on the same canvas.
-        const int32_t hud_y = std::min(oh - 1, pl.dst.y + pl.dst.h);
+        CHECK(hud.modern_3d_hud() && pl.dst.h == oh);
+        const int32_t hud_y = oh - oh / 6;
         const SDL_Rect hud_rect{0, hud_y, ow, std::max(1, oh - hud_y)};
         const size_t hud_colors = hud_rect.h > 4 ? distinct_colors(px, ow, hud_rect) : 0u;
         CHECK(hud_colors > 16u);
@@ -704,6 +744,8 @@ int main(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--models") == 0 && i + 1 < argc) opt.models_dir = argv[++i];
         else if (std::strcmp(argv[i], "--proof") == 0 && i + 1 < argc) opt.proof_path = argv[++i];
         else if (std::strcmp(argv[i], "--proof-islands") == 0 && i + 1 < argc) opt.proof_islands = argv[++i];
+        else if (std::strcmp(argv[i], "--photo-dir") == 0 && i + 1 < argc) opt.photo_dir = argv[++i];
+        else if (std::strcmp(argv[i], "--proof-volcano") == 0 && i + 1 < argc) opt.proof_volcano = argv[++i];
         else if (std::strcmp(argv[i], "--proof-canyon") == 0 && i + 1 < argc) opt.proof_canyon = argv[++i];
     }
     std::cout << "=== test_gpu3d_gameplay (suite 3.61) ===\n";
@@ -734,6 +776,9 @@ int main(int argc, char** argv) {
             if (!opt.proof_path.empty()) run_live("direct3d12", opt, archive, 1920, 1080, opt.proof_path);
             if (!opt.proof_islands.empty()) {
                 run_live("direct3d12", opt, archive, 1920, 1080, opt.proof_islands, "ISLANDS.LVL", true);
+            }
+            if (!opt.proof_volcano.empty()) {
+                run_live("direct3d12", opt, archive, 1920, 1080, opt.proof_volcano, "VOLCANO.LVL", false);
             }
             if (!opt.proof_canyon.empty()) {
                 run_live("direct3d12", opt, archive, 1920, 1080, opt.proof_canyon, "GRANDCANYON.LVL", false);

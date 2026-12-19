@@ -28,7 +28,7 @@ struct Gpu3DFrameVS {
     float cam_up[4];     // w = map height (tiles)
     float terrain[4];    // height scale, grid cells, 1/height_w, 1/height_h
     float pose[4];       // width, rows, 1/width, 1/rows
-    float world[4];      // surround margin, is_canyon (0/1), water surface y, lift
+    float world[4];      // surround margin, biome (garden/canyon/volcano), water surface y, lift
 };
 static_assert(sizeof(Gpu3DFrameVS) == 224u, "Gpu3DFrameVS must match HLSL cbuffer Gpu3dFrameVS");
 
@@ -42,9 +42,10 @@ struct Gpu3DFrameFS {
     float scene[4];         // height scale, time, map_w, map_h
     float team_colors[4][4];
     float materials[8][4];
-    float world_fs[4];      // surround margin, is_canyon (0/1), water surface y, hyper_fx (0..1)
+    float environment[4];  // photo set loaded, camera up Y, reserved
+    float world_fs[4];      // surround margin, biome (garden/canyon/volcano), water surface y, hyper_fx (0..1)
 };
-static_assert(sizeof(Gpu3DFrameFS) == 320u, "Gpu3DFrameFS must match HLSL cbuffer Gpu3dFrameFS");
+static_assert(sizeof(Gpu3DFrameFS) == 336u, "Gpu3DFrameFS must match HLSL cbuffer Gpu3dFrameFS");
 
 struct Gpu3DCompositeFS {
     float src_size[4];
@@ -66,7 +67,7 @@ static_assert(sizeof(Gpu3DModelVertex) == 56u, "Gpu3DModelVertex layout");
 struct Gpu3DModelInstance {
     float pos_yaw[4];     // xyz world, w yaw (radians)
     float anim_scale[4];  // pose row, last row of clip, scale, unused
-    float team_meta[4];   // team id, tint strength, unused, unused
+    float team_meta[4];   // team id, tint strength, surface effect, water Y or custom item color flag
 };
 static_assert(sizeof(Gpu3DModelInstance) == 48u, "Gpu3DModelInstance layout");
 
@@ -84,7 +85,7 @@ struct Gpu3DBillboard {
 struct Gpu3DDisc {
     float pos_radius[4];
     float color[4];
-    float params[4];  // thickness, spin, kind (0 ring, 1 aura), dash count
+    float params[4];  // thickness, spin, kind (0 ring, 1 aura, 2 lava), dash count
 };
 
 struct Gpu3DBeam {
@@ -129,7 +130,13 @@ struct Gpu3DLighting {
     float exposure{1.0f};
 };
 
+struct Gpu3DPhotoSet {
+    GpuTexture albedo, normal, rh, garden;
+};
+
 struct Gpu3DTerrain {
+    const Gpu3DPhotoSet* photos{nullptr};
+    bool volcano{false};
     const GpuTexture* height_tex{nullptr};    // R16_UNORM, covers the whole map
     const GpuTexture* albedo_array{nullptr};  // R8G8B8A8_UNORM_SRGB 2D array, 8 layers (grass/dirt/rock/sand/mud/slate/mesa/moss)
     const GpuTexture* material_tex{nullptr};  // optional R8G8B8A8_UNORM rounded per-tile map (R sand/dirt, G mud, B slate, A shore/wet)
@@ -233,6 +240,7 @@ private:
     SDL_GPUTextureFormat composite_format_{SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM};
     SDL_GPUTextureFormat hdr_format_{SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT};
 
+    GpuPipeline sky_pso_;
     GpuPipeline terrain_pso_;
     GpuPipeline terrain_shadow_pso_;
     GpuPipeline model_pso_;

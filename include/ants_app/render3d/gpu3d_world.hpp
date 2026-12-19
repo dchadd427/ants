@@ -5,8 +5,8 @@
 //
 //   Gpu3DWorldRenderer  - owns the per-world GPU resources on a device it borrows from SdlGpu2dBackend
 //                         (or a headless device for tests):
-//                         * terrain: R16_UNORM heightfield (sim elevation + water basins) and a procedural
-//                           4-layer albedo array, re-uploaded only when the level or its terrain signature changes
+//                         * terrain: R16_UNORM heightfield (sim elevation + water basins) and 2K PBR arrays with
+//                           eight procedural fallback layers, re-uploaded only when the level or its terrain signature changes
 //                         * water: merged per-row water rectangles from the Grid water mask
 //                         * meshes: ant classes and map items from the models_3d GLB packs (baked to per-vertex
 //                           color, rigid-node pose textures) or procedural fallbacks when no pack is installed
@@ -86,6 +86,7 @@ enum class Gpu3DItemShape : uint8_t {
     Bomb,      // team-tinted sphere
     FireBed,   // ember bed under fire walls
     Bridge,    // plank deck
+    Hedge,     // clustered perimeter foliage
     Count
 };
 
@@ -252,6 +253,7 @@ public:
 
     /// Borrows `shared_device` (SdlGpu2dBackend::gpu_device()). `models_dir` empty = auto-discover the
     /// models_3d packs under `data_root`; no packs = procedural meshes (never an error).
+    bool load_photos(const std::string& dir);
     bool init(SDL_GPUDevice* shared_device, SDL_GPUTextureFormat composite_format, const std::string& data_root,
               const std::string& models_dir, std::string* error_out = nullptr);
     /// Creates and owns a window-less device (tests, offscreen renders).
@@ -314,6 +316,7 @@ private:
     std::array<ants::sim::MovingPlatform, 3> decks_{};
     GpuTexture height_tex_;
     GpuTexture material_tex_;
+    Gpu3DPhotoSet photos_;
     GpuTexture terrain_albedo_;
     bool terrain_dirty_{true};
     uint32_t frames_since_signature_{0};

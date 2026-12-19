@@ -71,9 +71,7 @@ float4 ps_water(WaterOut input) : SV_Target0 {
     // rounded shoreline contour in u_water_mat_tex.a, with crystal-clear pond transparency (alpha 0.10..0.20),
     // crisp sunlit aqua tint, subtle Voronoi shimmer, and a delicate organic shoreline meniscus.
     float2 map = float2(max(u_scene_fs.z, 1.0f), max(u_scene_fs.w, 1.0f));
-    float2 shore_warp = (float2(gpu3d_noise(p * 0.75f), gpu3d_noise(p * 0.75f + 17.3f)) - 0.5f) * 0.52f +
-                        (float2(gpu3d_noise(p * 2.4f + 5.1f), gpu3d_noise(p * 2.4f + 9.7f)) - 0.5f) * 0.16f;
-    float mat_w = u_water_mat_tex.SampleLevel(u_water_mat_samp, (p + shore_warp) / map, 0.0f).a;
+    float mat_w = u_water_mat_tex.SampleLevel(u_water_mat_samp, gpu3d_bank(p) / map, 0.0f).a;
     float depth;
     float shore_feather = 1.0f;
     if (u_world_fs.w > 0.5f) {
@@ -199,6 +197,18 @@ DiscOut vs_disc(DiscIn input) {
 float4 ps_disc(DiscOut input) : SV_Target0 {
     float r = length(input.corner);
     float a;
+    if (input.params.z > 1.5f) {
+        float2 p = input.world_pos.xz;
+        float t = input.params.y;
+        float d = lerp(max(abs(input.corner.x), abs(input.corner.y)), r, 0.28f);
+        float boil = gpu3d_fbm(p * 3.2f + 0.35f * sin(t + p.yx));
+        float bubble = length(frac(p * 2.7f) - 0.5f);
+        float phase = frac(t * 0.78f + gpu3d_hash12(floor(p * 2.7f)));
+        float rim = (1.0f - smoothstep(0.02f, 0.065f, abs(bubble - phase * 0.36f))) * (1.0f - phase);
+        float heat = saturate(boil + rim - 0.2f * d);
+        float3 lava = float3(5.6f, 0.48f, 0.008f) * heat + float3(3, 2, 0.12f) * pow(heat, 4.0f);
+        return float4(lava, input.color.a * (1.0f - smoothstep(0.89f, 1.03f, d + 0.12f * (boil - 0.5f))));
+    }
     if (input.params.z < 0.5f) {
         float th = max(input.params.x, 0.01f);
         float edge = fwidth(r) * 1.5f;

@@ -6,6 +6,9 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <fstream>
+
+#include "ants_sim/map_hazard.hpp"
 #include <unordered_set>
 
 #include "ants_app/png_decode.hpp"
@@ -217,6 +220,71 @@ bool Gpu3DWorldRenderer::init_headless(const char* driver, bool debug_mode, SDL_
     return finish_init(composite_format, data_root, models_dir, error_out);
 }
 
+// Publish only complete sets. A damaged replacement must leave the previous bindings valid.
+bool Gpu3DWorldRenderer::load_photos(const std::string& dir) {
+    if (dir.empty() || !device_.raw()) return false;
+    const std::string root = dir + "/";
+    std::ifstream hdr(root + "garden_hdri_512x256.rgbf", std::ios::binary);
+    uint32_t dims[2]{};
+    if (!hdr.read(reinterpret_cast<char*>(dims), sizeof(dims)) || dims[0] != 512u || dims[1] != 256u) return false;
+    constexpr size_t pixels = 512u * 256u;
+    std::vector<float> rgb(pixels * 3u);
+    if (!hdr.read(reinterpret_cast<char*>(rgb.data()), static_cast<std::streamsize>(rgb.size() * sizeof(float)))) {
+        return false;
+    }
+    // Filterable HDR on Metal as well as Vulkan and D3D12. Radiance is non-negative.
+    std::vector<uint16_t> rgba(pixels * 4u, 0x3c00u);
+    for (size_t j = 0; j < rgb.size(); ++j) {
+        if (!std::isfinite(rgb[j])) return false;
+        const float v = std::clamp(rgb[j], 0.0f, 65504.0f);
+        int exponent = 0;
+        const float fraction = std::frexp(v, &exponent);
+        const int bits = v < 0x1p-14f ? static_cast<int>(v * 0x1p24f + 0.5f)
+                                     : (exponent + 13) * 1024 + static_cast<int>(fraction * 2048.0f + 0.5f);
+        rgba[j / 3u * 4u + j % 3u] = static_cast<uint16_t>(bits);
+    }
+    Gpu3DPhotoSet next;
+    Gpu3DTextureDesc d{};
+    d.usage |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;  // SDL generates mip chains with filtered blits.
+    d.width = dims[0];
+    d.height = dims[1];
+    d.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    d.levels = 10u;
+    d.name = "garden radiance";
+    next.garden = device_.create_texture(d);
+    if (!next.garden || !device_.upload_texture(next.garden, 0u, rgba.data(), rgba.size() * sizeof(uint16_t)) ||
+        !device_.generate_mips(next.garden)) return false;
+
+    d.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
+    d.layers = 4u;
+    d.width = d.height = 2048u;
+    d.levels = 12u;
+    const auto plates = [&](GpuTexture& tex, const char* suffix, bool srgb) {
+        d.format = srgb ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        d.name = suffix;
+        tex = device_.create_texture(d);
+        if (!tex) return false;
+        uint32_t layer = 0;
+        for (const char* material : {"sand", "mud", "grass", "chitin"}) {
+            std::ifstream file(root + material + suffix, std::ios::binary | std::ios::ate);
+            const std::streamsize bytes = file.tellg();
+            if (bytes <= 0 || bytes > 32 * 1024 * 1024) return false;
+            file.seekg(0);
+            std::vector<uint8_t> data(static_cast<size_t>(bytes));
+            DecodedImage img;
+            if (!file.read(reinterpret_cast<char*>(data.data()), bytes) ||
+                !decode_png_rgba(data.data(), data.size(), img) || img.width != 2048 || img.height != 2048 ||
+                !device_.upload_texture(tex, layer++, img.rgba.data(), img.rgba.size())) return false;
+        }
+        return device_.generate_mips(tex);
+    };
+    if (!plates(next.albedo, "_albedo.png", true) || !plates(next.normal, "_normal.png", false) ||
+        !plates(next.rh, "_rh.png", false)) return false;
+    photos_ = std::move(next);
+    SDL_Log("SDL_GPU loaded 4 x 2048 photo materials and garden HDRI");
+    return true;
+}
+
 bool Gpu3DWorldRenderer::finish_init(SDL_GPUTextureFormat composite_format, const std::string& data_root,
                                      const std::string& models_dir, std::string* error_out) {
     composite_format_ = composite_format;
@@ -289,6 +357,7 @@ void Gpu3DWorldRenderer::shutdown() noexcept {
     }
     height_tex_.reset();
     material_tex_.reset();
+    photos_ = {};
     terrain_albedo_.reset();
     scene_.shutdown();
     device_.shutdown();
@@ -609,14 +678,14 @@ bool Gpu3DWorldRenderer::build_frame(const ants::sim::WorldState& world, const a
     f.time_sec = view.time_sec;
     f.light = Gpu3DLighting{};
     if (heightfield_.canyon) {
-        f.light.dir_to_light = Vec3f{0.42f, 0.80f, 0.42f};
+        f.light.dir_to_light = Vec3f{-0.42f, 0.80f, 0.42f};
         f.light.key_color = Vec3f{1.65f, 1.46f, 1.24f};
         f.light.sky_color = Vec3f{0.34f, 0.42f, 0.56f};
         f.light.ground_color = Vec3f{0.20f, 0.13f, 0.08f};
         f.light.clear_color = Vec3f{0.085f, 0.055f, 0.040f};
         f.light.fog_color = Vec3f{0.72f, 0.58f, 0.46f};
     } else {
-        f.light.dir_to_light = Vec3f{0.36f, 0.84f, 0.40f};
+        f.light.dir_to_light = Vec3f{-0.42f, 0.79f, 0.48f};
         f.light.key_color = Vec3f{1.58f, 1.48f, 1.32f};
         f.light.sky_color = Vec3f{0.32f, 0.40f, 0.52f};
         f.light.ground_color = Vec3f{0.13f, 0.12f, 0.08f};
@@ -631,11 +700,13 @@ bool Gpu3DWorldRenderer::build_frame(const ants::sim::WorldState& world, const a
     f.shadow_radius = std::max(radius, 6.0f);
     f.render_scale = std::clamp(view.render_scale, 0.5f, 1.0f);
     f.sharpness = 0.25f;
+    f.terrain.volcano = grid.volcano();
+    f.terrain.photos = photos_.garden ? &photos_ : nullptr;
     f.terrain.height_tex = &height_tex_;
     f.terrain.material_tex = &material_tex_;
     f.terrain.albedo_array = &terrain_albedo_;
     f.terrain.height_scale = heightfield_.height_scale;
-    f.terrain.grid_cells = std::clamp<uint32_t>(4u * std::max(grid.width(), grid.height()), 160u, 512u);
+    f.terrain.grid_cells = std::clamp<uint32_t>(6u * std::max(grid.width(), grid.height()), grid.volcano() ? 448u : 256u, 512u);
     f.terrain.map_w_tiles = map_w;
     f.terrain.map_h_tiles = map_h;
     f.terrain.water_level = heightfield_.water_level;
@@ -682,6 +753,38 @@ bool Gpu3DWorldRenderer::build_frame(const ants::sim::WorldState& world, const a
         f.discs.push_back(Gpu3DDisc{{x, y, z, r}, {col.x, col.y, col.z, col.w}, {thickness, spin, kind, dashes}});
     };
 
+    if (grid.volcano()) {
+        const auto& hazards = grid.hazards();
+        for (size_t j = 0; j < hazards.vent_count(); ++j) {
+            const auto& s = hazards.vent(j);
+            const auto cone = hazards.vent_layout(j).cone;
+            const float vx = static_cast<float>(cone.x) + 1.0f;
+            const float vz = static_cast<float>(cone.y) + 1.0f;
+            const float x = static_cast<float>(s.target.x) + 0.5f;
+            const float z = static_cast<float>(s.target.y) + 0.5f;
+            const float y = lift + kGpuWorldCanyonRim;
+            const float p = static_cast<float>(s.phase_tick) / static_cast<float>(std::max(1, s.phase_length));
+            const float pulse = 0.5f + 0.5f * std::sin(12.0f * t);
+            add_smoke(vx, y + 2.0f + pulse, vz, 0.64f, std::fmod(t * 0.6f, 1.0f), vx);
+            if (s.phase == sim::HazardPhase::Warning || s.phase == sim::HazardPhase::Erupting) {
+                add_disc(x, y, z, 1.55f, {4.0f, 0.36f, 0.02f, 0.68f + 0.32f * pulse}, 0.10f, t, 0.0f, 12.0f);
+                add_disc(x, y, z, 1.42f, {3.0f, 0.12f, 0.01f, 0.6f}, 0.05f, t, 0.0f, 0.0f);
+                add_flame(vx, y + 1.9f, vz, 0.42f + pulse * 0.22f, vz);
+            }
+            if (s.phase == sim::HazardPhase::Erupting) {
+                for (int k = 0; k < 9; ++k) {
+                    const float a = std::max(0.0f, p - 0.025f * static_cast<float>(k));
+                    add_flame(vx + (x - vx) * a, y + (1.0f - a) * (1.8f + 12.0f * a),
+                              vz + (z - vz) * a, 0.36f - 0.028f * static_cast<float>(k), a);
+                }
+            }
+            if (s.phase == sim::HazardPhase::ActiveLava || s.phase == sim::HazardPhase::Cooling) {
+                const float heat = s.phase == sim::HazardPhase::Cooling ? 1.0f - p : 1.0f;
+                add_disc(x, y, z, 1.54f, {1.0f, 0.3f, 0.02f, heat}, heat, t, 2.0f, 0.0f);
+            }
+        }
+    }
+
     // Places one item instance. GLB items use the pack metrics (offset, scale, feet on the ground) like
     // ItemsRenderer3D; procedural shapes sit centred on the anchor tile.
     const auto emit_item = [&](int32_t item_idx, Gpu3DItemShape shape, float col_f, float row_f, float yaw,
@@ -720,6 +823,7 @@ bool Gpu3DWorldRenderer::build_frame(const ants::sim::WorldState& world, const a
         inst.anim_scale[1] = row_cap;
         inst.anim_scale[2] = sc;
         inst.team_meta[0] = static_cast<float>(team & 3u);
+        inst.team_meta[3] = team_overrides_[team & 3u].has_value() ? 1.0f : 0.0f;
         inst.team_meta[1] = 1.0f;
         impl_->push(mesh, inst);
         ++stats_.item_instances;
@@ -859,22 +963,28 @@ bool Gpu3DWorldRenderer::build_frame(const ants::sim::WorldState& world, const a
         const int32_t mw = static_cast<int32_t>(grid.width());
         const int32_t mh = static_cast<int32_t>(grid.height());
         constexpr int32_t kBand = 9;
-        for (int32_t rz = -kBand; rz < mh + kBand; rz += 2) {
-            for (int32_t rx = -kBand; rx < mw + kBand; rx += 2) {
+        for (int32_t rz = -kBand; rz < mh + kBand; ++rz) {
+            for (int32_t rx = -kBand; rx < mw + kBand; ++rx) {
                 if (rx >= 0 && rx < mw && rz >= 0 && rz < mh) continue;
                 const uint32_t seed = static_cast<uint32_t>(rx + 256) * 73856093u ^
                                       static_cast<uint32_t>(rz + 256) * 19349663u;
                 const float r0 = hash01(seed);
-                if (r0 > (heightfield_.canyon ? 0.14f : 0.28f)) continue;
-                const float wx = static_cast<float>(rx) + 0.3f + hash01(seed + 1u) * 1.4f;
-                const float wz = static_cast<float>(rz) + 0.3f + hash01(seed + 2u) * 1.4f;
+                // Two irregular closed ranks, including the quarter circles outside each corner.
+                const float dist = std::hypot(static_cast<float>(std::max({-rx, rx - mw + 1, 0})),
+                                              static_cast<float>(std::max({-rz, rz - mh + 1, 0})));
+                const bool hedge = !grid.volcano() && (std::abs(dist - 5.0f) < 0.56f || std::abs(dist - 7.0f) < 0.56f);
+                if (!hedge && r0 > (grid.volcano() ? 0.12f : 0.35f)) continue;
+                const float wx = static_cast<float>(rx) + 0.10f + hash01(seed + 1u) * 0.8f;
+                const float wz = static_cast<float>(rz) + 0.10f + hash01(seed + 2u) * 0.8f;
                 const float base_render = heightfield_.sample(wx, wz);
                 const float base_game = base_render - lift;
                 if (heightfield_.canyon && base_game < 2.0f) continue;  // keep canyon gorge ends clear
                 const float wy_surf = base_render + gpu_surround_berm(wx, wz, map_w, map_h, heightfield_.canyon, base_game);
                 int32_t pidx = -1;
                 Gpu3DItemShape fallback = Gpu3DItemShape::Plant;
-                if (heightfield_.canyon || r0 < 0.07f) {
+                if (hedge) {
+                    fallback = Gpu3DItemShape::Hedge;
+                } else if (grid.volcano() || r0 < 0.11f) {
                     fallback = Gpu3DItemShape::Rock;
                     if (!impl_->surround_rock_ids.empty()) {
                         pidx = impl_->surround_rock_ids[seed % impl_->surround_rock_ids.size()];
@@ -885,7 +995,7 @@ bool Gpu3DWorldRenderer::build_frame(const ants::sim::WorldState& world, const a
                     pidx = impl_->surround_flower_ids[seed % impl_->surround_flower_ids.size()];
                 }
                 MeshGpu* mesh = item_mesh_by_index(pidx);
-                float sc = 0.85f + hash01(seed + 3u) * 0.55f;
+                float sc = hedge ? 0.77f + 0.66f * r0 + 0.34f * (dist - 5.0f) : 0.48f + hash01(seed + 3u) * 0.66f;
                 if (mesh != nullptr) {
                     sc *= impl_->bundle.item_metrics()[static_cast<size_t>(pidx)].scale;
                 } else {
@@ -899,6 +1009,7 @@ bool Gpu3DWorldRenderer::build_frame(const ants::sim::WorldState& world, const a
                 inst.pos_yaw[3] = hash01(seed + 4u) * 6.2831853f;
                 inst.anim_scale[2] = sc;
                 inst.team_meta[1] = 0.0f;
+                inst.team_meta[2] = hedge ? -1.0f : (grid.volcano() ? -2.0f : 0.0f);
                 impl_->push(mesh, inst);
                 ++stats_.surround_instances;
             }

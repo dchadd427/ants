@@ -38,22 +38,23 @@ constexpr SDL_GPUShaderStage kPs = SDL_GPU_SHADERSTAGE_FRAGMENT;
 const ShaderEntry kShaders[kGpu3DShaderCount] = {
     ANTS_GPU3D_SHADER(TerrainVs, "vs_terrain", kVs, 2u, 1u),
     ANTS_GPU3D_SHADER(TerrainShadowVs, "vs_terrain_shadow", kVs, 2u, 1u),
-    ANTS_GPU3D_SHADER(TerrainPs, "ps_terrain", kPs, 3u, 1u),
+    ANTS_GPU3D_SHADER(TerrainPs, "ps_terrain", kPs, 7u, 1u),
     ANTS_GPU3D_SHADER(ModelVs, "vs_model", kVs, 1u, 1u),
     ANTS_GPU3D_SHADER(ModelShadowVs, "vs_model_shadow", kVs, 1u, 1u),
-    ANTS_GPU3D_SHADER(ModelPs, "ps_model", kPs, 2u, 1u),
+    ANTS_GPU3D_SHADER(ModelPs, "ps_model", kPs, 6u, 1u),
     ANTS_GPU3D_SHADER(DepthOnlyPs, "ps_depth_only", kPs, 0u, 0u),
     ANTS_GPU3D_SHADER(WaterVs, "vs_water", kVs, 0u, 1u),
     ANTS_GPU3D_SHADER(WaterPs, "ps_water", kPs, 3u, 1u),
     ANTS_GPU3D_SHADER(BillboardVs, "vs_billboard", kVs, 0u, 1u),
     ANTS_GPU3D_SHADER(BillboardPs, "ps_billboard", kPs, 0u, 1u),
     ANTS_GPU3D_SHADER(DiscVs, "vs_disc", kVs, 0u, 1u),
-    ANTS_GPU3D_SHADER(DiscPs, "ps_disc", kPs, 0u, 0u),
+    ANTS_GPU3D_SHADER(DiscPs, "ps_disc", kPs, 0u, 1u),
     ANTS_GPU3D_SHADER(BeamVs, "vs_beam", kVs, 0u, 1u),
     ANTS_GPU3D_SHADER(BeamPs, "ps_beam", kPs, 0u, 0u),
     ANTS_GPU3D_SHADER(FullscreenVs, "vs_fullscreen", kVs, 0u, 0u),
     ANTS_GPU3D_SHADER(CompositeEasuPs, "ps_composite_easu", kPs, 1u, 1u),
     ANTS_GPU3D_SHADER(CompositeBlitPs, "ps_composite_blit", kPs, 1u, 1u),
+    ANTS_GPU3D_SHADER(SkyPs, "ps_sky", kPs, 1u, 1u),
 };
 
 #undef ANTS_GPU3D_SHADER
@@ -451,7 +452,7 @@ GpuTexture Gpu3DDevice::create_texture(const Gpu3DTextureDesc& desc) {
     info.width = desc.width;
     info.height = desc.height;
     info.layer_count_or_depth = desc.layers;
-    info.num_levels = 1u;
+    info.num_levels = desc.levels;
     info.sample_count = SDL_GPU_SAMPLECOUNT_1;
     SDL_GPUTexture* tex = SDL_CreateGPUTexture(device_, &info);
     if (tex == nullptr) {
@@ -597,6 +598,13 @@ bool Gpu3DDevice::upload_buffer(const GpuBuffer& dst, const void* data, uint32_t
         return false;
     }
     return ctx.submit(false);
+}
+
+bool Gpu3DDevice::generate_mips(const GpuTexture& texture) {
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
+    if (!cmd) return false;
+    SDL_GenerateMipmapsForGPUTexture(cmd, texture.get());
+    return SDL_SubmitGPUCommandBuffer(cmd);
 }
 
 bool Gpu3DDevice::upload_texture(const GpuTexture& dst, uint32_t layer, const void* pixels, size_t byte_size) {

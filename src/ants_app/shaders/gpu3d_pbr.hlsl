@@ -5,6 +5,7 @@
 // Entry points: vs_model, vs_model_shadow, ps_model.
 
 #include "gpu3d_shadow.hlsli"
+#include "gpu3d_photo.hlsli"
 
 [[vk::combinedImageSampler]][[vk::binding(0, 0)]]
 Texture2D<float4> u_pose_tex : register(t0, space0);
@@ -106,15 +107,50 @@ float4 ps_model(ModelOut input) : SV_Target0 {
             albedo *= tex.rgb;
         }
     }
-    if (input.meta.y != 0u) {
+    // Temper the saturated green in the grass/clover GLBs before the AgX vibrance lift.
+    if (input.meta.y == 0u && input.team.y == 0.0f && input.team.z == 0.0f) {
+        float leaf = smoothstep(0.015f, 0.12f, albedo.g - max(albedo.r, albedo.b));
+        float luma = dot(albedo, float3(0.2126f, 0.7152f, 0.0722f));
+        albedo = lerp(albedo, lerp(albedo, luma.xxx, 0.31f) * float3(0.63f, 0.49f, 0.42f), leaf);
+    }
+    bool shell = input.meta.y == 1u || input.meta.y == 2u;
+    if (shell) {
         float3 team = u_team_colors[uint(input.team.x) & 3u].rgb;
         if (input.meta.y == 2u) team *= 0.45f;
         albedo = lerp(albedo, albedo * team * 1.6f, saturate(input.team.y));
     }
+    if (input.meta.y == 3u && input.team.w > 0.5f) albedo = u_team_colors[uint(input.team.x) & 3u].rgb;
+    if (input.meta.y == 4u) {
+        float3 soilUV = float3(input.world_pos.xz * 0.37f + input.world_pos.y * 0.18f, 0);
+        if (input.team.w > 0.5f) albedo = lerp(albedo, u_team_colors[uint(input.team.x) & 3u].rgb, 0.32f);
+        if (u_environment.x > 0.5f) albedo *= 0.43f + 3.0f * plates.Sample(plates_s, soilUV).rgb;
+        mat.y = 0.88f;
+    }
     float3 n = normalize(input.normal);
+    if (input.team.z < -0.5f) {
+        float2 uv = (input.world_pos.xz + float2(0.53f, 0.82f) * input.world_pos.y) * 0.55f;
+        float grain = gpu3d_noise(uv * 48.0f);
+        albedo *= 0.45f + grain;
+        if (input.team.z < -1.5f) albedo *= float3(0.22f, 0.18f, 0.17f);
+        else if (u_environment.x > 0.5f) {
+            albedo *= 0.52f + 8.0f * plates.Sample(plates_s, float3(uv, 2)).rgb;
+            float2 leaves = normals.Sample(normals_s, float3(uv, 2)).xy - 0.5f;
+            n = normalize(n + float3(leaves.x, 0.0f, leaves.y));
+        }
+    }
     float3 v = normalize(u_eye_pos.xyz - input.world_pos);
+    if (u_environment.x > 0.5f && shell) {
+        float3 uv = float3(input.uv * 3.0f, 3.0f);
+        float3 grain = normals.Sample(normals_s, uv).xyz * 2.0f - 1.0f;
+        float3 axis = abs(n.y) < 0.95f ? float3(0,1,0) : float3(1,0,0);
+        float3 tangent = normalize(cross(n, axis));
+        n = normalize(n + (grain.x * tangent + grain.y * cross(n, tangent)) * 0.22f);
+        albedo *= 0.72f + 0.56f * plates.Sample(plates_s, uv).rgb;
+        mat.y = lerp(mat.y, surfaces.Sample(surfaces_s, uv).r, 0.52f);
+    }
     float shadow = gpu3d_shadow(input.light_clip, dot(n, normalize(u_key_dir.xyz)));
     float3 color = gpu3d_shade(albedo, n, v, mat.x, mat.y, shadow) + albedo * mat.z;
+    if (u_environment.x > 0.5f) color += garden_ibl(n, v, mat.y, albedo);
     // Submerged swimmers (#406 parity): a light aqua cast and gentle chromatic residual only, so the body, oxygen
     // tank, snorkel and flippers stay readable through the clear pond.
     if (input.team.z > 0.5f && input.world_pos.y < input.team.w) {
