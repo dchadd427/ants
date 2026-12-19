@@ -1,56 +1,38 @@
-# Combat Ant stocky neck (#402)
+# Combat Ant close-up sculpt (#402, #424)
 
-**TL;DR** The hyperreal Combat Ant held his heavy head high and forward on a narrow `Cervical collar`, which read as a thin, long neck. A GLB patch tool now drops the head 10 cm onto the shoulders, thickens the collar and eases the harness straps clear of the head, for both LODs and every clip. The procedural (repo-built) Combat Ant already tucks its head between the shoulders and is unchanged.
+**TL;DR** Rebuild both Combat LODs from the clean studio masters. The head sits low over a rounded, body-mounted collar. The harness clears the upper body throughout all 19 authored clips. The eyes stay spherical while the lids rotate.
 
-## What was wrong
+## Why the first pass changed
 
-The studio-sculpted `ant_combat_lod0.glb` / `ant_combat_lod1.glb` in the hyperreal `ants_3d.pack` hang the whole head rig off one static node, `Combat neck seat`:
+The #402 shear gave the neck an angular back edge. Its strap check sampled head rotations and tested vertices only. That missed the thorax, the moving collar and triangles spanning the shell. Widening the neck also exposed the original low-resolution eye whites and pointed iris mounts.
 
-```
-Combat neck seat            (static, never animated)
-  Neck pivot                (every clip animates its rotation: Idle, Walk, Attack, Hit, Carry, Fall ...)
-    Move_face               (head shell, eyes, eyelids, mandibles, feelers)
-    Cervical collar         (team-colored throat column)
-```
+## Sculpt and rig
 
-The head hull sat 4.4 cm clear of the harness and well above the shoulder line, with a narrow collar (0.22 m wide against a 0.49 m head) bridging the gap.
+- The seat moves down 90 mm and forward 14 mm. The extra room lets the harness pass behind the head during turns. The thorax crown rolls down into the shoulders. The collar is a tilted 366 mm wide ellipsoid attached to the body, so it stays seated during head turns.
+- Both shoulder loops follow the lower crown. The fit moves cloth, leather, canvas and brass together and keeps the upper pockets rigid. Neighboring points carry the original material normals and tangents through the deformation.
+- The eye whites have a 75 mm radius. Iris and pupil caps share their center and rotate with the gaze. The lower rim stays seated. The upper lid follows the original closure timing on the renderer's local X hinge. Independent gameplay blinks replace synchronized Idle squashes. The Blink clip remains available.
+- The patch rejects the #402 marker and an unexpected seat. Running it again on #424 returns the same bytes. Other ant entries and embedded textures stay intact. The three companion packs are copied separately.
 
-## The fix
+## Rebuild and check
 
-`tools/ant_models/combat_neck_stocky.py` patches the two Combat GLBs in place. Textures, rig and all 19 clips are untouched.
+The tool needs NumPy and SciPy. Use a separate output directory. If restoring Combat from an older pack, first confirm that applying #402 to both clean entries reproduces the previous Combat bytes. Keep the current non-Combat entries.
 
-| Change | Value |
-|---|---|
-| `Combat neck seat` translation | `(0, 0.091, 0.012)` to `(0, -0.009, 0.012)` (head 10 cm lower, same depth) |
-| `Cervical collar` vertices | 2.05x wider, 1.30x taller, 1.10x deeper about its centroid, plus a backward shear toward the lower end so the column buries into the chest instead of jutting out in front of the harness (POSITION, NORMAL and TANGENT updated, indices unchanged) |
-| Harness straps | vertices that would enter the head's swept volume are eased outward (radial, smooth 5 cm falloff, 4 mm margin; largest offset 2.4 cm on LOD0) |
-
-Because only the static seat moves, head, eyelids, mandibles and feelers stay rigid in every clip and the Neck pivot head-tilt and blink compose exactly as before. The patch carries `extras.stocky_neck_402` on the collar node and is idempotent.
-
-Lowering the head straight down was chosen over also pulling it back: a rearward shift drives the rear of the head into the shoulder straps whenever the head yaws in Idle or Attack (up to 5.7 cm), while a pure drop stays within about 1 cm of clean.
-
-## Verification
-
-`python -m tools.ant_models.combat_neck_stocky --verify --src-pack <dir>` samples the Neck pivot rotation keys of every clip and reports the smallest clearance (meters, negative means interpenetration) between the head hull and the harness / shoulder plates.
-
-| | Straps (LOD0) | Straps (LOD1) | Shoulder plates |
-|---|---:|---:|---:|
-| Before | +0.044 | +0.076 | +0.109 |
-| After | +0.004 | +0.025 | +0.063 |
-
-No pose of any clip (Idle, Walk, Blink, Attack, Hit, Harvest, CantGo, Enter, Hatch, BlownBack, BlownUp, Stunned, Drown, CarryWalk, CarryIdle, Death1-4) interpenetrates. Scorecard podium ants use the same GLBs. The in-game before/after was captured on the scorecard podium at 8K and cropped to 1080p.
-
-## Usage
-
-```
-# repack the combat entries of an existing hyperreal pack directory
-python -m tools.ant_models.combat_neck_stocky --src-pack <pack dir> --out <new pack dir>
-# patch one GLB
-python -m tools.ant_models.combat_neck_stocky --glb ant_combat_lod0.glb --out patched.glb
+```sh
+python -m tools.ant_models.combat_neck_stocky --src-pack <clean-pack> --out <output>
+python -m tools.ant_models.combat_neck_stocky --verify --src-pack <output>
+python -m unittest tests.scripts.test_combat_neck_stocky
 ```
 
-The repack rewrites only `ants_3d.pack` and `manifest_3d.json` (Combat entries and the pack digest); other packs are hard-linked or copied. Load the result with `--models-dir <new pack dir>`. The strap relief needs `scipy` at tool time only; `tests.scripts.test_combat_neck_stocky` skips those cases without it.
+Set `COMBAT_PACK_DIR` to the output directory for the two-LOD integration test. Without it the suite uses a synthetic rig. Load the output with `--models-dir` for visual review.
 
-## Procedural pack
+The verifier builds a swept head hull from every neck rotation key and bounds the arcs between keys with a radius-based allowance. It checks the remaining relative transforms for unexpected motion. Each gear triangle must have all three corners beyond a common supporting plane for each obstacle. This bounds the entire triangle, including its interior.
 
-`tools/ant_models/ant_combat.py` builds the CI and installer Combat Ant with a 0.154 x 0.110 x 0.150 `neck_collar` superellipsoid and the head sunk between the pauldrons, so it never showed a thin neck and needs no change.
+| Minimum separation in mm, rounded down | LOD0 | LOD1 |
+|---|---:|---:|
+| Harness to swept head | 4.00 | 4.05 |
+| Harness to thorax | 4.23 | 4.15 |
+| Harness to collar | 8.11 | 12.01 |
+| Harness to shoulder plates | 4.99 | 5.00 |
+| Shoulder plates to swept head | 75.21 | 75.52 |
+
+These bounds cover the authored GLB clips, including all four death variants. Additional camera-dependent poses applied by the renderer are outside this calculation. Review the front, three-quarter and rear views and full blink closure in the SDL3 podium renderer. Keep the captures and playtest packs outside Git.
