@@ -579,7 +579,7 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
             renderer.draw_text("ants!", logo.x + 12, logo.y + 18, kGold, FontSize::Px35);
         }
 
-        // 3. Left-third sculpted 3D button stack with tactile hover nudge, press sink, carved icons & crossfade glow.
+        // 3. Sculpted button stack and header Quit button with tactile hover nudge, press sink, carved icons & crossfade glow.
         const float pulse = 0.5f + 0.5f * std::sin(pulse_sec_ * 2.4f);
         for (const MainButtonLayout& b : buttons) {
             const float glow = hover_glow(b.id);
@@ -587,6 +587,9 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
             const LayoutRect draw_r{b.rect.x + hover_nudge_px(b.id), b.rect.y + press_sink_px(b.id),
                                     b.rect.w, b.rect.h};
             draw_sculpted_main_button(renderer, *this, b, draw_r, glow, is_pressed, pulse, panel_alpha);
+            if (b.id == MainButtonId::Quit && selected_main_ == b.id) {
+                renderer.draw_rect(draw_r.x - 2, draw_r.y - 2, draw_r.w + 4, draw_r.h + 4, kTerracottaAccent);
+            }
         }
         if (panel_alpha > 0) {
             const LayoutRect logo_draw{draw_x, draw_y, draw_w, draw_h};

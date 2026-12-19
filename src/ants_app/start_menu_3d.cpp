@@ -153,13 +153,19 @@ void StartMenu3D::ensure_valid_main_selection(const StartMenu& menu) noexcept {
     }
 }
 
+static LayoutRect quit_rect(int32_t canvas_w, int32_t canvas_h) noexcept {
+    const int32_t right = canvas_w - std::max(14, canvas_w / 52);
+    constexpr int32_t width = 100;
+    return {right - width, 14, width, std::clamp(canvas_h / 16, 28, 36)};
+}
+
 void StartMenu3D::compute_hub_layout(int32_t canvas_w, int32_t canvas_h,
                                      DiscordPillLayout& out_pill,
                                      LayoutRect& out_panel,
                                      const IRenderer* metrics) const noexcept {
     const int32_t margin_r = std::max(14, canvas_w / 52);
-    const int32_t pill_h = std::clamp(canvas_h / 16, 28, 36);
-    out_pill = hub_chat_.compute_discord_pill(canvas_w - margin_r, 14, pill_h, false, metrics);
+    const LayoutRect quit = quit_rect(canvas_w, canvas_h);
+    out_pill = hub_chat_.compute_discord_pill(quit.x - 10, quit.y, quit.h, false, metrics);
 
     const int32_t panel_w = std::clamp((canvas_w * 45) / 100, 300, 520);
     const int32_t panel_x = std::max(canvas_w / 2, canvas_w - panel_w - margin_r);
@@ -188,7 +194,7 @@ void StartMenu3D::compute_main_layout(int32_t canvas_w, int32_t canvas_h, const 
     const int32_t btn_h = std::clamp(canvas_h / (online_hub_enabled_ ? 15 : 14), 30, 39);
     const int32_t gap = std::clamp(canvas_h / (online_hub_enabled_ ? 64 : 54), 6, 11);
 
-    const int32_t secondary_count = online_hub_enabled_ ? 6 : 5;
+    const int32_t secondary_count = online_hub_enabled_ ? 5 : 4;
     int32_t y = out_logo.bottom() + std::clamp(canvas_h / 28, 12, 24);
     const int32_t total_stack_h = (has_rejoin ? (btn_h + gap) : 0) + primary_h + gap +
                                   secondary_count * (btn_h + gap) - gap;
@@ -233,9 +239,8 @@ void StartMenu3D::compute_main_layout(int32_t canvas_w, int32_t canvas_h, const 
                                            "Options", {}, false, false, false, false, {}});
     y += btn_h + gap;
 
-    out_buttons.push_back(MainButtonLayout{MainButtonId::Quit, LayoutRect{left_x, y, stack_w, btn_h},
+    out_buttons.push_back(MainButtonLayout{MainButtonId::Quit, quit_rect(canvas_w, canvas_h),
                                            "Quit", {}, false, false, true, false, {}});
-    y += btn_h + gap;
 
     if (!menu.message().empty()) {
         const int32_t notice_w = std::min(canvas_w - left_x * 2, stack_w + 90);

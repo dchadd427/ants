@@ -223,6 +223,58 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         }
     } TEST_END();
 
+    TEST_CASE("StartMenu3D keeps Quit above chat to the right of Discord and ends the left stack at Options") {
+        using namespace ants::app::ui_3d;
+        for (const int32_t w : {1280, 1920, 2560, 3840}) {
+            const int32_t h = w * 9 / 16;
+            for (const bool signed_in : {false, true}) {
+                ants::app::StartMenu menu;
+                StartMenu3D ui;
+                HubAccountView account{};
+                account.signed_in = signed_in;
+                account.verified = signed_in;
+                account.display_name = signed_in ? "Long verified player display name" : "";
+                ui.set_hub_account(account);
+                ui.enter(menu, false);
+                for (int i = 0; i < 12; ++i) ui.update(0.05f, menu);
+
+                ants::app::LayoutRect logo{}, notice{}, version{}, chat{};
+                DiscordPillLayout pill{};
+                std::vector<MainButtonLayout> buttons;
+                ui.compute_main_layout(w, h, menu, logo, buttons, notice, version);
+                ui.compute_hub_layout(w, h, pill, chat);
+                ASSERT_EQ(buttons.size(), size_t{7});
+                ASSERT_EQ(buttons[5].id, MainButtonId::Options);
+                ASSERT_EQ(buttons.back().id, MainButtonId::Quit);
+                const auto options = buttons[5].rect;
+                const auto q = buttons.back().rect;
+                ASSERT_TRUE(options.right() < w / 2 && q.x > w / 2 && q.right() <= w);
+                ASSERT_TRUE(q.y >= 0 && q.bottom() < chat.y && q.bottom() < h / 2);
+                ASSERT_TRUE(pill.pill.right() < q.x);
+                if (signed_in) ASSERT_TRUE(pill.sign_out.right() < q.x);
+                ASSERT_TRUE(!ui.on_mouse_down(options.x + 20, options.bottom() + 20, SDL_BUTTON_LEFT, w, h, menu));
+
+                ui.on_key(SDLK_UP, 0, false, menu);
+                ASSERT_EQ(ui.selected_main(), MainButtonId::Quit);
+                ui.on_key(SDLK_TAB, KMOD_SHIFT, false, menu);
+                ASSERT_EQ(ui.selected_main(), MainButtonId::Options);
+                ui.on_key(SDLK_DOWN, 0, false, menu);
+                ASSERT_EQ(ui.on_key(SDLK_RETURN, 0, false, menu), StartMenuAction::Quit);
+                ASSERT_EQ(ui.on_key(SDLK_SPACE, 0, false, menu), StartMenuAction::Quit);
+                ui.on_key(SDLK_TAB, 0, false, menu);
+                ASSERT_EQ(ui.selected_main(), MainButtonId::SinglePlayer);
+                ASSERT_EQ(ui.on_key(SDLK_ESCAPE, 0, false, menu), StartMenuAction::Quit);
+
+                const int32_t x = q.x + q.w / 2;
+                const int32_t y = q.y + q.h / 2;
+                ui.on_mouse_move(x, y, w, h, menu);
+                ASSERT_EQ(ui.hovered_main(), MainButtonId::Quit);
+                ASSERT_TRUE(ui.on_mouse_down(x, y, SDL_BUTTON_LEFT, w, h, menu));
+                ASSERT_EQ(ui.on_mouse_up(x, y, SDL_BUTTON_LEFT, w, h, menu), StartMenuAction::Quit);
+            }
+        }
+    } TEST_END();
+
     TEST_CASE("StartMenu3D draws sculpted plaques, hover crossfade, 6 carved icons, fallback, tactile nudge/sink, bursts, and hint pill") {
         ants::app::StartMenu base;
         base.set_wide_layout(true);
