@@ -4,11 +4,22 @@ Part of [Home and the Room](HOME_SCREEN.md), the front page, with the room insid
 
 ## Ants Pack
 
-The top of the global chat picker offers 22 golden-glass icons. Picking one inserts its plain-text shortcode at the caret. Type a colon and the first letters of a name, then use the arrow keys and Tab to complete it. Existing emoji groups, search and recent Unicode picks remain available below the pack.
+The top of the global chat picker offers 26 golden-glass icons. Picking one inserts its plain-text shortcode at the caret. Type a colon and the first letters of a name, then use the arrow keys and Tab to complete it. Existing emoji groups, search and recent Unicode picks remain available below the pack.
+
+Four of the icons are ant-class heads with no Unicode twin: `:bomberant:` (alias `:bomber:`), `:fireant:`, `:swimmerant:` and `:soldierant:` (aliases `:soldier:`, `:combatant:`). `:bomb:` is the cylindrical Ants bomb. Each has its own motion class in `chat_plus.css`.
+
+### One unified picker
+
+There is one emoji picker (`chat_talk.js`, styled by `chat_talk.css`). It opens in two modes:
+
+- **Composer mode** (the emoji button): picks go into the message at the caret.
+- **Reaction mode** (the `+` on the six-button quick reaction bar): the same picker is lifted out of the composer and placed at the message's reaction button; a pick is sent as a reaction and the picker returns to the composer. Reactions stay Unicode, so the shortcode-only icons (the four ant-class heads, `:gg:`, and any icon without a Unicode twin) are hidden in this mode and in its search, and the hub needs no change. Room chat keeps its ASCII-only line and has no picker of its own.
+
+Every grid (Recent, categories, search results) and the hover preview draw an emoji that the pack also covers (thumbs up, fire, bomb, laughing, ant, trophy, skull, cool, crying, angry, thinking, clapping, waving, crown, pizza, star, splash) as its animated golden-glass icon; every other emoji stays text. Search also matches pack names, aliases and keywords (`ant`, `bomber`, `fire`, `swimmer`, `soldier`, `gg`, ...) and lists shortcode-only icons first.
 
 The shared renderer converts recognized shortcodes, standalone faces and matching Unicode into images only in displayed text. It leaves links alone. Copying restores the original tokens. Quick reactions keep their six Unicode keys so older clients see the same counts. The picker and **Settings > Appearance > Animated Chat Emojis** share the local preference `ants_animated_emojis` (off is `0`, on is `1` or absent). System reduced motion always suppresses animation.
 
-The web image and desktop packages include `assets/ui_3d/emojis/`. The Players button and unlocked minimap control use the two non-chat icons. Run `node --test electron-client/tests/chat_emojis.test.js` for token, URL, markup and preference coverage. In a browser, check that the picker inserts `:ant:`, a reaction click sends its original key, and disabling motion stops both picker and feed animations.
+The web image and desktop packages include `assets/ui_3d/emojis/`. The Players button and unlocked minimap control use the two non-chat icons. Run `node --test electron-client/tests/chat_emojis.test.js` for token, URL, markup, preference and unified-picker coverage. In a browser, check that the picker inserts `:ant:`, a reaction click sends its original key, and disabling motion stops both picker and feed animations.
 
 
 ## The chat dock

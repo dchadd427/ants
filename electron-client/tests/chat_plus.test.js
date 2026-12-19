@@ -1405,7 +1405,7 @@ test('#95 & #107 client platform formatter, guest menu actions, and wiring check
   assert.deepEqual(guestMenuInLobby, ['invite', 'copy']);
 
   const chatPlusSrc = readClientFile('renderer/chat_plus.js');
-  assert.ok(chatPlusSrc.includes('chat-react-more-btn') && chatPlusSrc.includes('openFullReactEmojiPicker'), '#105 expanded reaction picker wired');
+  assert.ok(chatPlusSrc.includes('chat-react-more-btn') && chatPlusSrc.includes('openReaction') && !chatPlusSrc.includes('openFullReactEmojiPicker'), '#105 expanded reaction picker wired to the one unified picker (#363)');
   assert.ok(chatPlusSrc.includes('player-ctx-client'), '#95 Admin/Mod-only client platform header wired');
 
   const appSrc = readClientFile('renderer/app.js');
