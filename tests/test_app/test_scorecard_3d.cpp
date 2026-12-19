@@ -775,6 +775,10 @@ int main(int argc, char* argv[]) {
             sc.show(make_solo_result(), 0, ants::sim::GameMode::HighestScore);
             sc.update(0.85f);
             render_shot(sc, "SoloVictory", "p11_scorecard_solo_victory.png");
+            // Exercise direct sRGB output for both the podium and the portrait wells.
+            renderer.set_hyperrealism_preview(true);
+            render_shot(sc, "GardenVictory", "scorecard_garden_victory.png");
+            renderer.set_hyperrealism_preview(false);
         }
 
         // Shot 2: Solo Defeat (Moody twilight-amber dusk atmosphere + Red victory stage, local player came 2nd)

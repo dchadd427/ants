@@ -253,7 +253,7 @@ layout(std140) uniform MaterialBlock {
 
 in vec3 v_worldPos;
 in vec3 v_worldNormal;
-uniform int u_hyperrealism;
+uniform int u_hyperrealism; // 0 standard, 1 linear HDR scene, 2 direct sRGB showcase
 #ifndef ANTS_WEBGL
 in vec3 v_eyeNormal;
 in vec3 v_localPos;
@@ -1329,7 +1329,7 @@ void main() {
         hdrLinear = (matEmis.rgb + matBase.rgb) * v_color.rgb;
     }
 )GLSL" R"GLSL(
-    PBR_MP vec3 outCol = u_hyperrealism != 0 ? hdrLinear : linearToSrgb(acesFilm(hdrLinear));
+    PBR_MP vec3 outCol = u_hyperrealism == 1 ? hdrLinear : linearToSrgb(acesFilm(hdrLinear));
     float outAlpha = 1.0;
     if (sunbeam) {
         outAlpha = min(beamAlpha, 0.72);

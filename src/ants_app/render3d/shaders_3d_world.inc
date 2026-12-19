@@ -380,15 +380,13 @@ void main() {
     float relief = 0.022*w1 + 0.014*w2 + 0.009*w3 + 0.005*w4;
     float earth = max(-0.052, 0.011 + relief * (1.0 - 0.78*mudDip) - 0.044*mudDip);
     earth += 0.026 * smoothstep(0.24, 0.76, m.b);
-    // Walkable shore tile slopes gently from earth down to -0.136 (above u_waterY = -0.145),
-    // crosses the waterline right at the water-tile boundary (wShore = 0.5 -> -0.152), and
-    // continues smoothly into the pond basin with zero vertical cliff.
-    float bank = mix(earth, -0.136 + relief * 0.16, beachSlope);
-    bank = mix(bank, -0.152 + relief * 0.10, smoothstep(0.08, 0.52, wShore));
-    float shelf = smoothstep(0.46, 1.0, wShore);
-    float wDeepIn = clamp((wDeep - 0.30) / 0.70, 0.0, 1.0);
-    float deep = pow(wDeepIn, 1.50);
-    float bedH = mix(-0.185, -0.45, deep) + relief * 0.30 - 0.030 * w2 * deep;
+    // Blend the broad footprint into the precise tile contour only at the waterline.
+    // Keep even a single-tile channel deep enough to read as water.
+    float bank = mix(earth, -0.124 + relief*0.12, beachSlope);
+    bank = mix(bank, -0.145, smoothstep(0.02,0.50,wShore));
+    float shelf = smoothstep(0.50,0.99,wShore);
+    float basin = smoothstep(0.52,1.0,0.68*beachAvg+0.32*wDeep);
+    float bedH = -0.190 - 0.250*basin + relief*0.24;
     float height = mix(bank, bedH, shelf);
     // Wide damp-bank field (b channel): nearest water within ~2.2 tiles, falling off with distance. The shaped mask
     // is zero beyond ~0.3 tiles from the waterline, so probe rings of 8 directions instead.
@@ -1163,7 +1161,7 @@ float pondHeight(vec2 p) {
 // The short wet lip leads into blue water even in one-tile channels.
 float pondOpticalDepth(float depth, float viewY) {
     float path = depth * mix(1.0, 3.4, smoothstep(0.09,0.46,depth));
-    return max(path, 0.16 * smoothstep(0.001,0.009,depth)) / max(viewY,0.45);
+    return (path + 0.085*smoothstep(0.0,0.092,depth)*(1.0-smoothstep(0.10,0.26,depth))) / max(viewY,0.45);
 }
 #endif
 void main() {
@@ -1331,7 +1329,7 @@ void main() {
         vec3 trans = exp(-vec3(2.4,1.5,1.1)*optD);
         vec3 scatter = mix(vec3(0.018,0.013,0.007), vec3(0.004,0.022,0.026), smoothstep(0.0,0.14,optD));
         scatter = mix(scatter,vec3(0.002,0.014,0.022),smoothstep(0.14,0.48,depth));
-        float shoreFade = smoothstep(0.001,0.009,depth);
+        float shoreFade = smoothstep(0.0,0.040,depth);
         float meniscus = smoothstep(0.003,0.010,depth)*(1.0-smoothstep(0.010,0.024,depth));
         float sun = tgDggx(max(dot(N,normalize(V+u_keyDir)),0.0),0.034);
         vec3 energy = scatter*(1.0-trans)*(1.0-fres)*mix(0.58,1.0,sh)
@@ -2094,7 +2092,7 @@ void main() {
 #if !defined(ANTS_WEBGL)
         paving *= 1.0-snowMask;
         if (u_hasPhotoTex != 0) {
-            if (depth <= 0.065) {
+            if (depth <= 0.12) {
             // Inigo Quilez 3-tap Hex Stochastic Texture Bombing on 2K Poly Haven dirt + smooth glossy wet mud!
 )GLSL" R"GLSL(
             float bSum = max(wS + wM + wG, 1e-4);
@@ -2109,7 +2107,9 @@ void main() {
             float mTight = 0.25 * (
                 sampleMaskRaw(p + soak).r + sampleMaskRaw(p - soak).r +
                 sampleMaskRaw(p + across).r + sampleMaskRaw(p - across).r);
-            float mudField = 0.70 * wM0 + 0.30 * mTight;
+            // Carry the bank material under the shallows until silt takes over.
+            float mudField = max(0.70*wM0+0.30*mTight,
+                                 smoothstep(0.12,0.64,waterW));
             bool needMudPhoto = (mudField > 0.09 || mTight > 0.015);
             vec2 warp = vec2(0.0);
             float mudFinger = pores;
@@ -2242,7 +2242,7 @@ void main() {
             rough = sqrt(clamp(rough * rough + tnVar * 0.55, 0.14, 0.98));
             // Slight moisture variation and shallow capillary troughs on the simulation grid.
 )GLSL" R"GLSL(
-            if (pMsoft > 0.32 && depth <= 0.0 && paving < 0.25) {
+            if (pMsoft > 0.32 && depth < 0.03 && paving < 0.25) {
                 // Continuous world-space moisture variation: no floor()/fract() lattice, so no tile seams.
                 float mudRhythm = smoothstep(0.32, 0.78, pMsoft) * (1.0 - smoothstep(0.0, 0.03, depth))
                                 * (1.0 - paving) * (1.0 - snowMask);
@@ -2347,13 +2347,8 @@ void main() {
 #if !defined(ANTS_WEBGL)
     vec3 embers = vec3(0.0);
     if (u_hyperrealism != 0) {
-        float distanceOut = max(0.0,(0.43-v_ground.y)*1.46 + (pores-0.5)*0.08
-                              + (tgNoise(p*3.8)-0.5)*0.06);
-        float damp = (1.0-smoothstep(0.0,0.48,distanceOut))*smoothstep(0.001,0.12,v_ground.y);
-        float beachDamp = smoothstep(0.22, 0.90, v_ground.z) * (1.0 - smoothstep(0.0, 0.135, hAboveWater)) * (1.0 - smoothstep(0.48, 0.62, v_ground.y));
-        damp = max(damp, beachDamp * 0.85);
-        float slick = max(damp*(1.0-smoothstep(0.0,0.060,hAboveWater))*(1.0-smoothstep(0.0,0.28,distanceOut)),
-                          beachDamp*(1.0-smoothstep(0.0,0.048,hAboveWater))*0.85);
+        float damp = bankMoisture(hAboveWater,v_ground.z,pores);
+        float slick = damp*(1.0-smoothstep(0.0,0.070,abs(hAboveWater)))*0.52;
         if (paving > 0.005) {
             // Follow the view ray through the bevel and then trace toward the key light.
             vec2 ray = V.xz / max(V.y,0.38) * 0.085;
@@ -2409,13 +2404,12 @@ void main() {
         albedo *= mix(1.0,0.72,damp)*mix(vec3(1.0),vec3(0.46,0.42,0.39),slick);
         rough = mix(mix(rough,0.30,damp),0.065+0.065*pores,slick);
         specBoost = mix(specBoost,1.05,slick);
-        // Damp capillary bank: wide probe-ring wetness (v_ground.z) darkens and glosses the ground around ponds.
-        float shoreWet = smoothstep(0.30,0.88,v_ground.z) * (1.0 - smoothstep(0.45,0.60,v_ground.y));
-        albedo = mix(albedo,albedo*vec3(0.50,0.41,0.34),shoreWet*0.85);
-        rough = mix(rough,0.40,shoreWet*0.6);
+        rough = mix(rough,0.36+0.09*pores,damp*0.72);
 )GLSL" R"GLSL(        N = normalize(mix(N,v_geoNormal,slick*0.24));
         if (depth > 0.0) {
-            float submerged = smoothstep(0.0,0.065,depth);
+            float submerged = smoothstep(0.0,0.115,depth);
+            N = normalize(mix(N,v_geoNormal,submerged));
+            mudSheen *= 1.0-submerged;
             float deep = smoothstep(0.04,0.48,depth);
             // Isotropic ripple refraction (equal x/z frequencies) displaces the submerged bed lookup.
             vec2 rp = p + (vec2(tgNoise(p*5.3+u_time*0.31),tgNoise(p*5.3+vec2(7.3,2.9)-u_time*0.27))-0.5)*(0.035+0.07*deep);
@@ -2430,17 +2424,19 @@ void main() {
             silt += vec3(0.026,0.022,0.013)*(1.0-smoothstep(0.0,0.046,caustic))*causticFade*sh;
             // Crisp wet foam line riding the waterline.
             float foam = smoothstep(0.0,0.004,depth)*(1.0-smoothstep(0.008,0.026,depth))*(0.55+0.45*tgNoise(p*13.0+u_time*0.2));
-            silt = mix(silt,vec3(0.34,0.33,0.29)*(0.4+0.6*sh),foam*0.55);
+            silt = mix(silt,vec3(0.34,0.33,0.29)*(0.4+0.6*sh),foam*0.25);
             albedo = mix(albedo,silt,submerged);
             specBoost *= 1.0-submerged;
             hyperWetEnvSpec *= 1.0-submerged;
-        } else if (u_hasHdri != 0 && damp > 0.001) {
+        }
+        if (u_hasHdri != 0 && damp > 0.001 && depth < 0.055) {
+            float reflection = 1.0-smoothstep(0.0,0.055,depth);
             vec3 R = reflect(-V,N);
             vec2 uv = vec2(atan(R.z,R.x)*0.15915494+0.5,acos(clamp(R.y,-1.0,1.0))*0.31830989);
             vec3 sky = textureLod(u_hdriTex,uv,rough*4.0).rgb;
             float fresWet = 0.03+0.97*pow(1.0-clamp(dot(N,V),0.04,1.0),5.0);
-            hyperWetEnvSpec += sky/(1.0+sky*0.20)*(0.045*damp+(0.065+0.32*fresWet)*slick)*mix(0.45,1.0,sh);
-            hyperWetEnvSpec += u_keyColor*tgDggx(max(dot(N,normalize(V+u_keyDir)),0.0),0.032)*0.025*sh*slick;
+            hyperWetEnvSpec += reflection*sky/(1.0+sky*0.20)*(0.045*damp+(0.065+0.32*fresWet)*slick)*mix(0.45,1.0,sh);
+            hyperWetEnvSpec += reflection*u_keyColor*tgDggx(max(dot(N,normalize(V+u_keyDir)),0.0),0.032)*0.025*sh*slick;
         }
 )GLSL" R"GLSL(
         float scorch = 0.0;

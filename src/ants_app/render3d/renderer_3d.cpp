@@ -1890,7 +1890,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                 if (first >= end) return;
                 apron_prog_.set_int("u_vista", 2 + side);
                 apron_prog_.set_float("u_first", first);
-                // 96 blades/petals, 32 stone, 10 twig, 10 fence and 96 shrub triangles.
+                // 96 blades/petals, 32 stone, 20 root and 96 shrub triangles.
                 gl::draw_arrays_instanced(gl::kTriangles, 0, 244 * 3, static_cast<gl::GLsizei>(end - first));
                 ++stats_.terrain_draw_calls;
             };
