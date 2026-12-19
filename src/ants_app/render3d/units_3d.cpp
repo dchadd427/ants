@@ -687,6 +687,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
     }
     const bool clock_rewound = (has_collect_time_ && time_sec + 0.05f < last_collect_time_);
     if (map_changed || clock_rewound) {
+        flights_.clear();
         linger_deaths_.clear();
         cliff_impacts_.clear();
         has_collect_time_ = false;
@@ -705,6 +706,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
     constexpr float kLingerSkelRiseEndSec = 1.32f;
     constexpr float kLingerSkelHoldEndSec = 2.30f;
     constexpr float kLingerSkelEndSec = 3.15f;
+    constexpr float kSplatSec = 0.30f;
     constexpr float kCliffImpactDurSec = 0.72f;
 
     if (live_frame) {
@@ -1039,11 +1041,18 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             }
             return base_dur;
         };
+        auto touch_down = [&]() {
+            emit_cliff_impact(ant.id, ft.target_tx, ft.target_y, ft.target_tz, ft.drop_eff);
+            ft.impact_time = time_sec;
+            tx = wt.smooth_tx = ft.target_tx;
+            tz = wt.smooth_tz = ft.target_tz;
+        };
         if (is_flight_state) {
             const float jump = std::hypot(base_tx - ft.prev_tx, base_tz - ft.prev_tz);
             const bool trigger_flight =
                 !ft.active && (jump > 0.55f || (ant.flight_drop_elev >= 200 && jump > 0.25f));
             if (trigger_flight) {
+                ft.impact_time = -10.0f;
                 ft.active = true;
                 ft.start_tx = ft.prev_tx;
                 ft.start_tz = ft.prev_tz;
@@ -1073,7 +1082,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 const float elapsed = time_sec - ft.start_time;
                 if (elapsed >= ft.duration || elapsed < 0.0f) {
                     if (ft.is_cliff_fall && elapsed >= ft.duration) {
-                        emit_cliff_impact(ant.id, ft.target_tx, ft.target_y, ft.target_tz, ft.drop_eff);
+                        touch_down();
                     }
                     ft.active = false;
                 } else {
@@ -1098,7 +1107,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             }
         } else {
             if (ft.active && ft.is_cliff_fall) {
-                emit_cliff_impact(ant.id, ft.target_tx, ft.target_y, ft.target_tz, ft.drop_eff);
+                touch_down();
             }
             ft.active = false;
         }
@@ -1109,9 +1118,14 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         wt.anchor = {tx, flight_in_air ? flight_y : base_ground_y, tz};
 
         const bool is_drowning = ant.is_drowning || ant.state == ants::sim::UnitState::Drowning;
-        const bool is_land_death =
-            (ant.state == ants::sim::UnitState::Dead || (ant.loco_clip >= 102u && ant.loco_clip <= 105u)) &&
-            !is_drowning;
+        const float impact_age = time_sec - ft.impact_time;
+        const bool splatting = impact_age >= 0.0f && impact_age < kSplatSec;
+        // Canyon knock-offs end as Drowning in the sim. Keep ordinary swimming deaths untouched.
+        const bool canyon_fatal = is_drowning && grid && grid->canyon() &&
+            (impact_age < kLingerSkelEndSec || linger_deaths_.count(ant.id) != 0u);
+        const bool is_land_death = canyon_fatal ||
+            ((ant.state == ants::sim::UnitState::Dead || (ant.loco_clip >= 102u && ant.loco_clip <= 105u)) &&
+             !is_drowning);
         if (!is_land_death) {
             linger_deaths_.erase(ant.id);
         }
@@ -1121,7 +1135,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             continue;
         }
 
-        // Two-stage land-death transformation (UnitState::Drowning stays 100% untouched):
+        // Two-stage land death, also used after a fatal canyon drop.
         // - Live gameplay (dt > 0 or already tracked in linger_deaths_): presentation-only unhurried
         //   choreography that persists cleanly after world.ants removes the ant at kDeathMs:
         //     Stage 1 (0.00..1.32 s): full Death1..Death4 lay-down over 1.05 s, hides carried lunchbox
@@ -1146,7 +1160,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 : 0.0f;
 
             auto ldit = linger_deaths_.find(ant.id);
-            if (ldit != linger_deaths_.end() || live_frame) {
+            if (ldit != linger_deaths_.end() || live_frame || splatting) {
                 if (ldit == linger_deaths_.end()) {
                     LingerDeath ld{};
                     ld.id = ant.id;
@@ -1159,7 +1173,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                     ld.hill_y = sk_hill_y;
                     ld.ground_y = sk_ground_y;
                     ld.is_holding = ant.is_holding;
-                    ld.elapsed = std::clamp(static_cast<float>(ant.clip_elapsed_ms) * 0.001f, 0.0f, 0.15f);
+                    if (splatting) ld.splat_age = impact_age;
+                    ld.elapsed = splatting ? 0.0f : std::clamp(static_cast<float>(ant.clip_elapsed_ms) * 0.001f, 0.0f, 0.15f);
                     ld.last_sim_epoch = collect_epoch_;
                     linger_deaths_.emplace(ant.id, ld);
                 } else {
@@ -1270,11 +1285,14 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         bool loops = true;
         const char* fallback_key = "idle";
         const char* clip_key = select_clip_name(ant, walk_grace, loops, fallback_key);
-        if (flight_in_air && flight_flip) {
-            // Dedicated midair tumbling/flailing pose during dramatic (sheer) cliff falls.
-            clip_key = "blownup";
-            fallback_key = "blownback";
-            loops = false;
+        const bool flailing = flight_in_air && flight_cliff_fall;
+        const bool recovering = splatting && !flight_in_air && !is_drowning && !ant.is_swimming &&
+            !is_burn_overlay && !ant.is_powering_up() && model.find_clip("splat") != nullptr;
+        if (flailing) {
+            clip_key = "fall";
+            fallback_key = "blownup";
+        } else if (recovering) {
+            clip_key = "splat";
         }
         const BakedClip* clip = model.find_clip(clip_key);
         if (clip == nullptr && fallback_key != nullptr) {
@@ -1294,9 +1312,10 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         float clip_u = 0.0f;
         float analytical_blink = 0.0f;
         if (clip != nullptr && clip->frame_count > 1u && clip->duration > 1e-4f) {
-            if (flight_in_air && flight_flip) {
-                // Frantic splayed-limb midair flailing oscillation while plummeting off a cliff!
-                clip_u = 0.25f + 0.50f * (0.5f + 0.5f * std::sin(flight_u * 14.0f));
+            if (flailing) {
+                clip_u = std::fmod(flight_u * ft.duration / clip->duration, 1.0f);
+            } else if (recovering) {
+                clip_u = impact_age / kSplatSec;
             } else if (is_walk_clip) {
                 clip_u = walk_phase;
             } else if (is_bridge_work) {
@@ -1352,7 +1371,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         // Per-ant procedural blink (human-like irregular 2.6-8.2 s intervals, ~15% quick double blinks, seeded by the
         // entity id so ants never blink in unison). Replays the model's Blink-clip eyelids in the vertex shader on top
         // of any awake pose (Idle / Walk / Carry / Attack / Harvest / Swim), so body motion never pops.
-        if (model.has_eyelid_blink() && !is_land_death && !is_burn_overlay && !is_drowning &&
+        if (model.has_eyelid_blink() && !recovering && !is_land_death && !is_burn_overlay && !is_drowning &&
             !ant.is_powering_up()) {
             const bool awake_state =
                 (ant.state == ants::sim::UnitState::Idle ||
@@ -1662,14 +1681,14 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         // already spend `extra` on body pitch and `phase` on roll, so their head pitch rides in the fraction of the
         // tilt flag (2.0 + pitch, pitch in [0, 0.5] rad) which the shaders decode. This keeps the head seated on the
         // neck and removes the pop that happened when the ant crossed the slope threshold.
-        const float head_pitch_out = (!is_land_death && !submerged && burrow_depth < 0.05f && !flight_flip)
+        const float head_pitch_out = (!is_land_death && !submerged && burrow_depth < 0.05f && !flailing && !recovering)
             ? std::clamp(wt.smooth_head_pitch, 0.0f, 0.5f) : 0.0f;
         if (use_body_tilt) {
             inst.extra = body_tilt_pitch;
             inst.flags = 2.0f + head_pitch_out;  // > 1.5 activates full-body pitch/roll while >= 0.5 preserves fog_exempt
             inst.phase = body_tilt_roll;
         } else {
-            inst.extra = (!is_land_death && !submerged && burrow_depth < 0.05f) ? wt.smooth_head_pitch : 0.0f;
+            inst.extra = head_pitch_out;
             inst.flags = 1.0f;  // fog_exempt: ant already strictly gated by health::ant_drawn
             inst.phase = analytical_blink;  // [0..1] analytical local +X eyelid blink closure in vertex shader
         }
@@ -1680,7 +1699,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         const bool ant_is_static_idle =
             (ant.state == S::Idle || ant.state == S::GuardIdle) &&
             !walk_grace && !ant.is_powering_up() && !is_burn_overlay &&
-            !is_land_death && !ft.active && !submerged && pos_settled && yaw_settled;
+            !is_land_death && !ft.active && !recovering && !submerged && pos_settled && yaw_settled;
         const uint64_t qx = static_cast<uint64_t>(static_cast<int32_t>(std::floor(render_wx * 64.0f)));
         const uint64_t qy = static_cast<uint64_t>(static_cast<int32_t>(std::floor(y_base * 64.0f)));
         const uint64_t qz = static_cast<uint64_t>(static_cast<int32_t>(std::floor(render_wz * 64.0f)));
@@ -1750,7 +1769,14 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 const BakedClip* clip = model.find_clip(kDeathClipKeys[ld.variant & 3u]);
                 if (clip == nullptr) clip = model.find_clip("blownup");
                 if (clip == nullptr) clip = model.find_clip("idle");
-                const float clip_u = clamp01(ld.elapsed / kLingerLaydownSec);
+                // Fit the impact into the lay-down stage without shifting the skeleton or sink timing.
+                const BakedClip* splat = ld.splat_age >= 0.0f ? model.find_clip("splat") : nullptr;
+                const float delay = splat ? kSplatSec - ld.splat_age : 0.0f;
+                float clip_u = clamp01((ld.elapsed - delay) / (kLingerLaydownSec - delay));
+                if (ld.elapsed < delay) {
+                    clip = splat;
+                    clip_u = (ld.elapsed + ld.splat_age) / kSplatSec;
+                }
                 float pose_row = 0.0f;
                 float clip_max_row = 0.0f;
                 if (clip != nullptr && clip->frame_count > 1u) {

@@ -21,6 +21,7 @@
 #include "ants_sim/sim_engine.hpp"
 #include "ants_test_paths.hpp"
 #include "test_assert.hpp"
+#include "cgltf.h"
 
 #include <algorithm>
 #include <chrono>
@@ -457,6 +458,80 @@ int main(int argc, char* argv[]) {
 
     const std::string models_dir = ants::app::render3d::discover_models_3d_dir({}, {});
     if (!models_dir.empty()) {
+        TEST_CASE("Issue #376: both ant LODs flail, loop seamlessly and squash at impact") {
+            using namespace ants::app::render3d;
+            ModelPackBundle pack;
+            ASSERT_TRUE(pack.load_from_dir(models_dir, false, nullptr));
+            for (const std::string kind : {"worker", "combat", "bomber", "fire", "swimmer", "thief"}) {
+                for (const char* lod : {"_lod0.glb", "_lod1.glb"}) {
+                    const uint8_t* bytes = nullptr;
+                    size_t len = 0u;
+                    ASSERT_TRUE(pack.ants_pack().read_entry("ant_" + kind + lod, bytes, len));
+                    BakedGltfCpu cpu;
+                    ASSERT_TRUE(bake_glb_cpu(bytes, len, true, cpu));
+                    const auto* fall = cpu.find_clip("fall");
+                    const auto* splat = cpu.find_clip("splat");
+                    ASSERT_TRUE(fall && splat);
+                    ASSERT_GT(fall->frame_count, 4u);
+                    const size_t stride = 12u * cpu.node_count;
+                    auto row = [&](uint32_t r) { return cpu.pose_rgba32f.data() + r * stride; };
+                    const float* first = row(fall->start_row);
+                    ASSERT_TRUE(std::equal(first, first + stride, row(fall->start_row + fall->frame_count - 1u)));
+                    cgltf_options options{};
+                    cgltf_data* data = nullptr;
+                    ASSERT_TRUE(cgltf_parse(&options, bytes, len, &data) == cgltf_result_success);
+                    // Track a point on each moving segment. Joint origins alone can be fixed pivots.
+                    auto displacement = [&](const char* rigid, const char* articulated, float y, float z) {
+                        float peak = 0.0f;
+                        for (size_t n = 0; n < data->nodes_count; ++n) {
+                            const std::string_view name = data->nodes[n].name ? data->nodes[n].name : "";
+                            if (name != rigid && name != articulated) continue;
+                            for (uint32_t f = 1; f < fall->frame_count; ++f) {
+                                const float* next = row(fall->start_row + f);
+                                float d2 = 0.0f;
+                                for (size_t axis = 0; axis < 3u; ++axis) {
+                                    const size_t k = n * 12u + axis * 4u;
+                                    const float d = (next[k+1] - first[k+1]) * y +
+                                        (next[k+2] - first[k+2]) * z + next[k+3] - first[k+3];
+                                    d2 += d * d;
+                                }
+                                peak = std::max(peak, std::sqrt(d2));
+                            }
+                        }
+                        return peak;
+                    };
+                    const float arm = displacement("forearm_left", "Elbow left", 0.0f, 0.18f);
+                    const float leg = displacement("leg_mid_right", "Ankle_mid_right", 0.0f, 0.0f);
+                    const float feeler = displacement("antenna_left", "Move_feel_left", 0.16f, 0.06f);
+                    float neck_drop = 0.0f;
+                    for (size_t n = 0; n < data->nodes_count; ++n) {
+                        const std::string_view name = data->nodes[n].name ? data->nodes[n].name : "";
+                        if (name == "head_group" || name == "Neck pivot")
+                            neck_drop = row(0)[12u*n+7u] - row(splat->start_row)[12u*n+7u];
+                    }
+                    cgltf_free(data);
+                    ASSERT_GT(arm, 0.10f);
+                    ASSERT_GT(leg, 0.10f);
+                    if (kind != "fire") ASSERT_GT(feeler, 0.035f);
+                    ASSERT_GT(neck_drop, 0.20f);
+
+                    if (kind == "worker" && std::string_view(lod) == "_lod0.glb") {
+                        // Rename Walk in an in-memory GLB copy to exercise a partially authored pack.
+                        std::vector<uint8_t> authored(bytes, bytes + len);
+                        const std::string walk = "\"Walk\"";
+                        auto name = std::search(authored.begin(), authored.end(), walk.begin(), walk.end());
+                        ASSERT_TRUE(name != authored.end());
+                        std::memcpy(&*name, "\"Fall\"", walk.size());
+                        BakedGltfCpu custom;
+                        ASSERT_TRUE(bake_glb_cpu(authored.data(), authored.size(), true, custom));
+                        ASSERT_EQ(custom.clips.size(), cpu.clips.size() - 1u);
+                        ASSERT_TRUE(custom.find_clip("splat") && custom.find_clip("fall") && cpu.find_clip("walk"));
+                        ASSERT_EQ(custom.find_clip("fall")->start_row, cpu.find_clip("walk")->start_row);
+                    }
+                }
+            }
+        } TEST_END();
+
         TEST_CASE("Issue #217: packed obstacle bounds stay inside official solid tiles") {
             using namespace ants::app::render3d;
             ModelPackBundle pack;
@@ -1570,27 +1645,29 @@ int main(int argc, char* argv[]) {
 
                 // Cliff-fall parabolic gravity arc + head-over-heels tumbling + impact dust burst VFX
                 units_chk.reset_flight_tracks();
+                const ants::sim::Grid* drop_grid = &elev_sim.grid();
+                int32_t drop_x = 15;
                 auto run_fall_frame = [&](float t_f, int32_t tile_y, ants::sim::UnitState st, int16_t drop_e,
                                           InstanceData3D& inst_out) {
                     ants::app::SceneList sc{};
-                    sc.map_width = 32u;
-                    sc.map_height = 32u;
+                    sc.map_width = drop_grid->width();
+                    sc.map_height = drop_grid->height();
                     ants::app::SceneAnt sa{};
                     sa.id = 602u;
                     sa.player_id = 1u;
                     sa.type = ants::sim::AntType::Worker;
                     sa.state = st;
                     sa.facing = 0u;
-                    sa.draw_x = 15 * 32 + 16;
+                    sa.draw_x = drop_x * 32 + 16;
                     sa.draw_y = tile_y * 32 + 16;
-                    sa.tile_x = 15;
+                    sa.tile_x = drop_x;
                     sa.tile_y = tile_y;
                     sa.flight_drop_elev = drop_e;
                     sc.ants.push_back(sa);
                     std::vector<WaterRipple> rip;
                     std::vector<InstanceData3D> boxes;
                     units_chk.collect(sc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, t_f, rip, boxes,
-                                      &elev_sim.grid(), 2, false, &elev_terrain);
+                                      drop_grid, 2, false, &elev_terrain);
                     inst_out = InstanceData3D{};
                     for (const auto& dg : units_chk.draw_groups()) {
                         if (dg.asset == w_asset && dg.instance_count > 0u) {
@@ -1599,6 +1676,11 @@ int main(int argc, char* argv[]) {
                     }
                 };
                 InstanceData3D fall_inst{};
+                auto playing = [&](const char* key) {
+                    const auto* clip = w_asset->find_clip(key);
+                    return clip && fall_inst.pose_row >= static_cast<float>(clip->start_row) &&
+                        fall_inst.pose_row <= static_cast<float>(clip->start_row + clip->frame_count - 1u);
+                };
                 // Frame 0: ant standing on top of sheer cliff (y=5, summit_h > 2.5)
                 run_fall_frame(20.00f, 5, ants::sim::UnitState::Idle, 0, fall_inst);
                 ASSERT_GT(fall_inst.y, 2.50f);
@@ -1609,15 +1691,23 @@ int main(int argc, char* argv[]) {
                 ASSERT_GT(fall_inst.y, 1.50f);
                 ASSERT_NEAR(fall_inst.flags, 2.0f, 1e-4f);
                 ASSERT_LT(fall_inst.extra, -1.0f);
+                ASSERT_TRUE(playing("fall"));
+                const float first_cycle = fall_inst.pose_row;
+                run_fall_frame(20.80f, 8, ants::sim::UnitState::Knockback, 815, fall_inst);
+                ASSERT_NEAR(first_cycle, fall_inst.pose_row, 0.001f);
                 const auto* fall_anchor = units_chk.overlay_anchor(602u);
                 ASSERT_TRUE(fall_anchor != nullptr && fall_anchor->y > 1.50f);
                 // Touchdown (+1.25 s): impact dust burst event emitted and collected into VFX discs & dust puffs
                 run_fall_frame(21.30f, 8, ants::sim::UnitState::Idle, 0, fall_inst);
-                ASSERT_FALSE(units_chk.cliff_impacts().empty());
+                ASSERT_TRUE(playing("splat"));
+                ASSERT_EQ(units_chk.cliff_impacts().size(), 1u);
                 VfxFrameData imp_vfx{};
                 collect_cliff_impact_vfx(units_chk.cliff_impacts(), 0.0f, 32.0f, 0.0f, 32.0f, nullptr, imp_vfx);
                 ASSERT_FALSE(imp_vfx.alpha_discs.empty());
-                ASSERT_FALSE(imp_vfx.alpha_billboards.empty());
+                ASSERT_GE(imp_vfx.alpha_billboards.size(), 24u);
+                run_fall_frame(21.65f, 8, ants::sim::UnitState::Idle, 0, fall_inst);
+                ASSERT_FALSE(playing("splat"));
+                ASSERT_EQ(units_chk.cliff_impacts().size(), 1u);
 
                 // Issue #369: a ramp-sized knock-off (drop ~0.25 tile) gets a gentle back-lean, never the head-over-heels
                 // somersault (the tilt terms all return to level at touchdown, so there is no landing pop).
@@ -1628,6 +1718,35 @@ int main(int argc, char* argv[]) {
                 ASSERT_NEAR(fall_inst.flags, 2.0f, 1e-4f);
                 ASSERT_LT(fall_inst.extra, -0.10f);
                 ASSERT_GT(fall_inst.extra, -0.60f);
+                ASSERT_TRUE(playing("fall"));
+                run_fall_frame(30.70f, 8, ants::sim::UnitState::Dead, 0, fall_inst);
+                ASSERT_TRUE(playing("splat"));
+                for (int k = 1; k <= 4; ++k)
+                    run_fall_frame(30.70f + static_cast<float>(k) * 0.1f, 8, ants::sim::UnitState::Dead, 0, fall_inst);
+                ASSERT_TRUE(playing("death3"));
+
+                // A deck knock-off ends in sim Drowning, but still gets the cliff death presentation.
+                ants::assets::LevelData gorge;
+                ASSERT_TRUE(gorge.load_from_file(std::string(ANTS_SOURCE_DIR) + "/assets/maps/GRANDCANYON.LVL"));
+                ants::sim::SimulationEngine crossing;
+                crossing.init(gorge, 376u);
+                drop_grid = &crossing.grid();
+                const auto& deck = drop_grid->platforms()[1];
+                drop_x = deck.col() + 1;
+                elev_terrain.sync_map_and_fog(*drop_grid, crossing.get_world_state(), {}, false);
+                units_chk.reset_flight_tracks();
+                run_fall_frame(40.0f, deck.row, ants::sim::UnitState::Idle, 0, fall_inst);
+                ASSERT_GT(fall_inst.y, 3.8f);
+                run_fall_frame(40.1f, deck.row + 4, ants::sim::UnitState::Knockback, 720, fall_inst);
+                run_fall_frame(40.6f, deck.row + 4, ants::sim::UnitState::Knockback, 720, fall_inst);
+                ASSERT_TRUE(playing("fall"));
+                ASSERT_GT(fall_inst.y, 3.0f);
+                run_fall_frame(41.2f, deck.row + 4, ants::sim::UnitState::Drowning, 0, fall_inst);
+                ASSERT_TRUE(playing("splat"));
+                for (int k = 1; k <= 4; ++k)
+                    run_fall_frame(41.2f + static_cast<float>(k) * 0.1f, deck.row + 4,
+                                   ants::sim::UnitState::Drowning, 0, fall_inst);
+                ASSERT_TRUE(playing("death3"));
 
                 elev_terrain.shutdown();
             }

@@ -239,6 +239,124 @@ struct NodeRest {
     float s[3]{1.0f, 1.0f, 1.0f};
 };
 
+// Model-space rotations keep mirrored limbs symmetric even under differently oriented parents.
+using Pivot = std::array<float, 3>;
+Mat4 swing(const Pivot& p, float pitch, float yaw, float roll) {
+    const float x = std::sin(pitch), y = std::sin(yaw), z = std::sin(roll);
+    const float a = std::cos(pitch), b = std::cos(yaw), c = std::cos(roll);
+    Mat4 m{{b*c, b*z, -y, 0, x*y*c-a*z, x*y*z+a*c, x*b, 0,
+            a*y*c+x*z, a*y*z-x*c, a*b, 0, 0, 0, 0, 1}};
+    for (size_t k = 0; k < 3u; ++k)
+        m.m[12u+k] = p[k] - m.m[k]*p[0] - m.m[4u+k]*p[1] - m.m[8u+k]*p[2];
+    return m;
+}
+
+// #376. Build deltas about bind-pose pivots, then inherit the parent delta before skinning.
+// The compact rig has foot-origin rigid legs. The articulated rig has independent foot targets.
+struct FallRig {
+    std::map<std::string, uint32_t> nodes;
+    std::vector<Pivot> pivots;
+    std::vector<Mat4> delta;
+    std::vector<std::pair<uint32_t, uint32_t>> foot_targets;
+
+    void prepare(const cgltf_data& data, const std::vector<Mat4>& bind, const BakedGltfCpu& cpu) {
+        pivots.resize(bind.size());
+        delta.resize(bind.size());
+        for (uint32_t i = 0; i < bind.size(); ++i) {
+            if (data.nodes[i].name) nodes.emplace(lower_ascii(data.nodes[i].name), i);
+            pivots[i] = {bind[i].m[12], bind[i].m[13], bind[i].m[14]};
+        }
+        for (const char* leg : {"mid_left", "mid_right", "rear_left", "rear_right"}) {
+            auto knee = nodes.find(std::string("knee_") + leg);
+            if (knee == nodes.end()) continue;
+            for (const auto& target : {std::string("ankle_") + leg, std::string("move_leg_") + leg + "_pad"}) {
+                auto foot = nodes.find(target);
+                if (foot == nodes.end()) continue;
+                for (uint32_t i = 0; i < bind.size(); ++i) {
+                    if (i == foot->second || data.nodes[i].parent == &data.nodes[foot->second])
+                        foot_targets.emplace_back(i, knee->second);
+                }
+            }
+        }
+        // Find the actual mesh attachment for rigid hips and model-origin feeler controls.
+        for (const auto& [name, i] : nodes) {
+            const bool hip = starts_with(name, "leg_");
+            if (!hip && !starts_with(name, "move_feel_")) continue;
+            float best = -std::numeric_limits<float>::max();
+            for (const auto& v : cpu.vertices) {
+                const uint32_t j = v.node_idx;
+                if (j != i && data.nodes[j].parent != &data.nodes[i]) continue;
+                const auto& m = bind[j].m;
+                const float y = m[1]*v.px + m[5]*v.py + m[9]*v.pz + m[13];
+                const float score = hip ? y : -y;
+                if (score <= best) continue;
+                best = score;
+                pivots[i] = {m[0]*v.px + m[4]*v.py + m[8]*v.pz + m[12], y,
+                             m[2]*v.px + m[6]*v.py + m[10]*v.pz + m[14]};
+            }
+        }
+    }
+
+    void pose(float u, bool splat, float floor_y, const std::vector<NodeRest>& rest,
+              const std::vector<uint32_t>& order, const std::vector<Mat4>& bind,
+              std::vector<Mat4>& world) {
+        std::fill(delta.begin(), delta.end(), Mat4{});
+        auto turn = [&](const std::string& name, float x, float y, float z) {
+            auto it = nodes.find(name);
+            if (it != nodes.end()) delta[it->second] = swing(pivots[it->second], x, y, z);
+        };
+        constexpr float tau = 6.28318531f;
+        const float phase = tau * (u == 1.0f ? 0.0f : u);
+        const float wave = std::sin(phase);
+        const float beat = std::cos(phase);
+        const float settle = 1.0f - u;
+        const float tilt = splat ? 0.55f * settle : -0.38f + 0.16f * beat;
+        for (const char* head : {"head_group", "neck pivot"})
+            turn(head, tilt, 0.0f, splat ? wave * settle * 0.4f : wave * 0.2f);
+        const float twist = 0.44f * wave * (splat ? settle : 1.0f);
+        turn("upper_body", 0.0f, twist, 0.18f * wave);
+        turn("move_body", 0.0f, twist, 0.0f);
+        for (float side : {-1.0f, 1.0f}) {
+            const std::string hand = side > 0 ? "left" : "right";
+            // The bind forearms point forward and inward. Open them out before sweeping
+            // the shoulders so the hands stay visible on either side of the face.
+            const float reach = splat ? 0.40f * settle : 0.74f + 0.42f * beat + 0.68f * side * wave;
+            const float sweep = splat ? 0.0f : 0.72f * side * wave;
+            turn("arm_" + hand, sweep, splat ? 0.0f : 0.64f * wave, side * reach);
+            turn("shoulder " + hand, sweep, splat ? 0.0f : 0.64f * wave, side * reach);
+            const float bend = splat ? 0.0f : -0.12f + 0.44f * side * wave;
+            const float spread = side * (splat ? 1.86f * settle : 1.95f + 0.24f * side * wave);
+            turn("forearm_" + hand, bend, spread, 0.0f);
+            turn("elbow " + hand, bend, spread, 0.0f);
+            for (const char* prefix : {"antenna_", "move_feel_"})
+                turn(prefix + hand, splat ? settle : -0.55f + side * 0.36f * wave, 0.0f,
+                     -side * (splat ? settle : 0.22f + 0.16f * beat));
+            for (bool rear : {false, true}) {
+                const std::string leg = (rear ? "rear_" : "mid_") + hand;
+                const float kick = side * (rear ? -1.0f : 1.0f);
+                const float pedal = splat ? 0.0f : (rear ? 0.42f : -0.60f) + kick * (0.78f * wave + 0.52f * beat);
+                const float out = side * (splat ? 0.65f * settle : 0.37f + kick * (0.22f * beat - 0.14f * wave));
+                turn("leg_" + leg, pedal, 0.0f, out);
+                turn("move_leg_" + leg, pedal, 0.0f, out);
+                turn("knee_" + leg, splat ? 0.0f : 0.55f * kick * beat, 0.0f, 0.0f);
+            }
+        }
+        for (uint32_t i : order) {
+            if (rest[i].parent >= 0)
+                delta[i] = mat4_mul(delta[static_cast<uint32_t>(rest[i].parent)], delta[i]);
+        }
+        for (const auto& [foot, knee] : foot_targets) delta[foot] = delta[knee];
+        Mat4 squash{};
+        if (splat) {
+            const float compression = 0.78f * settle * settle * std::cos(1.5f * tau * u);
+            squash.m[0] = squash.m[10] = 1.0f + 0.48f * compression;
+            squash.m[5] = 1.0f - compression;
+            squash.m[13] = floor_y * compression + 0.085f * std::max(0.0f, wave);
+        }
+        for (uint32_t i : order) world[i] = mat4_mul(squash, mat4_mul(delta[i], bind[i]));
+    }
+};
+
 struct ChannelSample {
     uint32_t node_idx{0};
     cgltf_animation_path_type path{cgltf_animation_path_type_invalid};
@@ -979,9 +1097,11 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
     struct PreparedClip {
         BakedClip meta;
         std::vector<ChannelSample> channels;
+        bool synthetic{false};
     };
     std::vector<PreparedClip> prepared;
     prepared.reserve(data->animations_count);
+    constexpr uint32_t kMaxTotalPoseRows = 4096u;
     uint32_t total_rows = 1u;  // Row 0 = rest pose
 
     for (size_t ai = 0; ai < data->animations_count; ++ai) {
@@ -1071,7 +1191,6 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             const double clamped = std::clamp(raw_frames, 2.0, 128.0);
             frames = static_cast<uint32_t>(clamped);
         }
-        constexpr uint32_t kMaxTotalPoseRows = 4096u;
         if (frames > kMaxTotalPoseRows - total_rows) {
             if (error_out != nullptr) *error_out = "glTF animation pose table exceeds row limit";
             return false;
@@ -1080,6 +1199,32 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         pc.meta.frame_count = frames;
         total_rows += frames;
         prepared.push_back(std::move(pc));
+    }
+
+    FallRig rig;
+    if (!prepared.empty() && std::any_of(data->nodes, data->nodes + node_count, [](const cgltf_node& node) {
+            const std::string_view name = node.name ? node.name : "";
+            return name == "upper_body" || name == "Move_body";
+        })) {
+        rig.prepare(*data, base_world, out);
+        if (rig.nodes.count("arm_left") || rig.nodes.count("shoulder left")) {
+            auto append = [&](const char* key, float duration) {
+                for (const auto& existing : prepared)
+                    if (existing.meta.key_lower == key) return;
+                PreparedClip pc{};
+                pc.synthetic = true;
+                pc.meta.name = pc.meta.key_lower = key;
+                pc.meta.sample_fps = fps;
+                pc.meta.duration = duration;
+                pc.meta.frame_count = 1u + static_cast<uint32_t>(std::ceil(duration * fps));
+                if (pc.meta.frame_count > kMaxTotalPoseRows - total_rows) return;
+                pc.meta.start_row = total_rows;
+                total_rows += pc.meta.frame_count;
+                prepared.push_back(std::move(pc));
+            };
+            append("fall", 0.40f);
+            append("splat", 0.30f);
+        }
     }
 
     // Capture the open -> fully-closed local pose of every translation/scale-driven eyelid in the "Blink" clip so the
@@ -1213,11 +1358,25 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
     std::vector<Mat4> frame_world(node_count);
     std::vector<Mat4> frame_full_pose(total_pose_slots);
 
+    auto store_frame = [&](uint32_t row) {
+        for (uint32_t ni = 0; ni < node_count; ++ni) frame_full_pose[ni] = frame_world[ni];
+        for (size_t s = 0; s < skin_slots.size(); ++s) {
+            frame_full_pose[node_count + static_cast<uint32_t>(s)] =
+                mat4_mul(frame_world[skin_slots[s].joint_node], skin_slots[s].ibm);
+        }
+        write_pose_row(out.pose_rgba32f, row, total_pose_slots, frame_full_pose);
+    };
+
     for (const PreparedClip& pc : prepared) {
         out.clips.push_back(pc.meta);
         const uint32_t frames = pc.meta.frame_count;
         for (uint32_t fi = 0; fi < frames; ++fi) {
             const float u = (frames > 1u) ? (static_cast<float>(fi) / static_cast<float>(frames - 1u)) : 0.0f;
+            if (pc.synthetic) {
+                rig.pose(u, pc.meta.key_lower == "splat", out.bbox_min[1], rest, node_order, base_world, frame_world);
+                store_frame(pc.meta.start_row + fi);
+                continue;
+            }
             const float sample_t = u * pc.meta.duration;
 
             for (uint32_t ni = 0; ni < node_count; ++ni) {
@@ -1260,12 +1419,7 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                     ? mat4_mul(frame_world[static_cast<uint32_t>(rest[ni].parent)], local)
                     : local;
             }
-            for (uint32_t ni = 0; ni < node_count; ++ni) frame_full_pose[ni] = frame_world[ni];
-            for (size_t s = 0; s < skin_slots.size(); ++s) {
-                frame_full_pose[node_count + static_cast<uint32_t>(s)] =
-                    mat4_mul(frame_world[skin_slots[s].joint_node], skin_slots[s].ibm);
-            }
-            write_pose_row(out.pose_rgba32f, pc.meta.start_row + fi, total_pose_slots, frame_full_pose);
+            store_frame(pc.meta.start_row + fi);
         }
     }
 

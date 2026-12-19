@@ -627,7 +627,8 @@ void capture_cliff361(SDL_Window* window, const Options& opt) {
     require(archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"),
             "Missing animation metadata");
     ants::assets::LevelData level;
-    const bool canyon = opt.mode == "canyon379";
+    const bool flail = opt.mode == "fall376";
+    const bool canyon = flail || opt.mode == "canyon379";
     require(level.load_from_file(std::string(ANTS_SOURCE_DIR) +
             (canyon ? "/assets/maps/GRANDCANYON.LVL" : "/assets/maps/RAMPDEMO.LVL")), "Cannot load cliff level");
     SimulationEngine sim;
@@ -673,14 +674,43 @@ void capture_cliff361(SDL_Window* window, const Options& opt) {
     renderer.set_shadows_3d(true);
     renderer.set_hyperrealism_preview(true);
 
+    auto world = sim.get_world_state();
     auto draw_once = [&](uint32_t clock_ms) {
         renderer.pin_animation_clock(clock_ms);
         renderer.begin_frame();
-        renderer.render_world(sim.get_world_state(), sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+        renderer.render_world(world, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
         renderer.backend()->flush_batch();
         ants::gl::finish();
         require(ants::gl::get_error() == ants::gl::kNoError, "OpenGL frame failed");
     };
+
+    if (flail) {
+        auto& cam = renderer.camera();
+        cam.zoom = 14.0f;
+        cam.x = 19.5f * 32.0f - 960.0f / cam.zoom;
+        cam.y = 17.1f * 32.0f - 540.0f / cam.zoom;
+        ants::sim::AntSnapshot hero{};
+        hero.id = 602u;
+        hero.player_id = 1u;
+        hero.facing = 3u;
+        hero.tile_x = 16;
+        hero.tile_y = 19;
+        hero.px = 16 * 32 + 16;
+        hero.py = 19 * 32 + 16;
+        world.ants = {hero};
+        for (int n = 0; n < 4; ++n) draw_once(1600u);
+        require(cam.sample_elevation_tiles(16.5f, 19.5f) > 3.9f &&
+                cam.sample_elevation_tiles(20.5f, 19.5f) == 0.0f, "Expected a sheer canyon drop");
+        auto& ant = world.ants.front();
+        ant.tile_x = 20;
+        ant.px = 20 * 32 + 16;
+        ant.state = ants::sim::UnitState::Knockback;
+        ant.flight_drop_elev = 720;
+        draw_once(1650u);
+        draw_once(2450u);  // Descending, facing the camera, both arms raised.
+        save(renderer, out / "proof_376_flailing_fall.png", width, height);
+        return;
+    }
 
     if (canyon) {
         auto shot = [&](float zoom, const char* file) {
@@ -900,7 +930,7 @@ int main(int argc, char* argv[]) {
             capture_everything(window.get(), opt);
         } else if (opt.mode == "v51_small") {
             capture_v51_small(window.get(), opt);
-        } else if (opt.mode == "cliff361" || opt.mode == "canyon379") {
+        } else if (opt.mode == "cliff361" || opt.mode == "canyon379" || opt.mode == "fall376") {
             capture_cliff361(window.get(), opt);
         } else {
             capture(window.get(), opt);

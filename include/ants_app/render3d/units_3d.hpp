@@ -149,6 +149,7 @@ private:
         bool active{false};
         bool is_knockback{false};
         bool is_cliff_fall{false};
+        float impact_time{-10.0f};
         uint64_t last_seen{0};
     };
 
@@ -163,6 +164,7 @@ private:
         float hill_y{0.0f};
         float ground_y{0.0f};
         bool is_holding{false};
+        float splat_age{-1.0f};
         float elapsed{0.0f};
         uint64_t last_sim_epoch{0};
     };
