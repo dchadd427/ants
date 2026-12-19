@@ -1948,13 +1948,19 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             gl::draw_arrays(gl::kTriangles, 0, 24);
         } else {
             apron_prog_.set_int("u_vista", 1);
-            gl::draw_arrays_instanced(gl::kTriangles, 0, 96 * 24 * 6, 4);
+            // Each side carries a 96 x 32 lawn strip and one 32 x 32 corner.
+            gl::draw_arrays_instanced(gl::kTriangles, 0, 128 * 32 * 6, 4);
 
             // Projected bounds are axis aligned. Submit only visible one-tile sections plus
             // padding for the widest crowns and their vertical lift at the screen margins.
             const auto draw_side = [&](int side, float lo, float hi, float length) {
-                const float first = std::max(-5.0f, std::floor(lo - 4.0f));
-                const float end = std::min(length + 5.0f, std::ceil(hi + 8.0f));
+                // A 22-tile hedge plus jitter spans up to 23 sections past
+                // either end. Bending the arc pulls anchors inward by up to 7.
+                constexpr float extent = 23.0f;
+                const float start = std::floor(lo - 4.0f);
+                const float stop = std::ceil(hi + 8.0f);
+                const float first = std::max(-extent, start < 0.0f ? start - 7.0f : start);
+                const float end = std::min(length + extent, stop > length ? stop + 7.0f : stop);
                 if (first >= end) return;
                 apron_prog_.set_int("u_vista", 2 + side);
                 apron_prog_.set_float("u_first", first);
