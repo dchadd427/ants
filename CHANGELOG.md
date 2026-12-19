@@ -26,6 +26,16 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## v0.30.3 - 2026-12-19 - Hard Bot Fire Ant and Comeback Fixes
+
+**For players:**
+- **Smarter Hard Bot Endgames:** Hard Bot Fire Ants now return home to defend instead of freezing idle when a sabotage run aborts, and trailing Hard Bots commit to late-game comeback rushes (`#219`, `#382`).
+
+**Fixes:**
+- Hard Bot Fire Ants now return home to defend instead of standing idle in the open when a sabotage run aborts, and trailing Hard Bots now commit to late-game comeback rushes (`#219`, `#382`).
+
+**Details:** [commits](https://github.com/dchadd427/ants/compare/v0.30.2...54c68cc8c)
+
 ## v0.30.2 - 2026-12-17 - Golden-Glass Chat Emojis and Brand Icon Refresh
 
 **For players:**
