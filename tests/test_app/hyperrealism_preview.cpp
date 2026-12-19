@@ -620,6 +620,87 @@ void capture_v51_small(SDL_Window* window, const Options& opt) {
     report("v51_small_clip", clip_total, static_cast<int>(kClipFrames));
 }
 
+void capture_cliff361(SDL_Window* window, const Options& opt) {
+    const fs::path& out = opt.out;
+    fs::create_directories(out);
+    ants::assets::AssetArchive archive;
+    require(archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"),
+            "Missing animation metadata");
+    ants::assets::LevelData level;
+    require(level.load_from_file(std::string(ANTS_SOURCE_DIR) + "/assets/maps/RAMPDEMO.LVL"),
+            "Cannot load RAMPDEMO.LVL");
+    SimulationEngine sim;
+    sim.init(level, 361u);
+    sim.generate_ramp_demo_elevation();
+    sim.set_fog_of_war_enabled(false);
+
+    // Stage ants on the sheer cliff summit, on the East ramp, in the valley canyon, and beside the flower dropper
+    // so the 3.91-tile vertical scale and 4.0x macro detail read clearly in both proof shots.
+    sim.spawn_unit(0u, AntType::Combat, TileCoord{17, 5});
+    sim.spawn_unit(0u, AntType::Worker, TileCoord{13, 5});
+    sim.spawn_unit(1u, AntType::Worker, TileCoord{17, 8});
+    sim.spawn_unit(0u, AntType::Worker, TileCoord{23, 10});
+    for (int i = 0; i < 4; ++i) sim.tick();
+
+    ants::app::Renderer renderer;
+    require(renderer.init(window, archive, ants::app::BackendKind::Gl2d), "OpenGL initialization failed");
+    SDL_GL_SetSwapInterval(0);
+    int32_t width = 0, height = 0;
+    require(renderer.get_output_size(width, height) && width == 1920 && height == 1080, "Unexpected drawable size");
+    renderer.set_canvas_size(width, height);
+    renderer.set_layout(ants::app::ScreenLayout::full_bleed_size(width, height));
+    const std::string models = !opt.models_dir.empty()
+        ? opt.models_dir.string()
+        : ants::app::render3d::discover_models_3d_dir({}, {});
+    std::string error;
+    if (!renderer.enable_view_3d(models, &error)) throw std::runtime_error(error);
+    renderer.set_level(level);
+    if (!opt.photo_dir.empty()) {
+        require(renderer.load_hyper_photo_assets(opt.photo_dir.string()), "Failed to load photogrammetry assets");
+    }
+    renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Day);
+    renderer.set_graphics_quality_3d(ants::app::render3d::GraphicsQuality::Ultra);
+    renderer.set_shadows_3d(true);
+    renderer.set_hyperrealism_preview(true);
+
+    auto draw_once = [&](uint32_t clock_ms) {
+        renderer.pin_animation_clock(clock_ms);
+        renderer.begin_frame();
+        renderer.render_world(sim.get_world_state(), sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+        renderer.backend()->flush_batch();
+        ants::gl::finish();
+        require(ants::gl::get_error() == ants::gl::kNoError, "OpenGL frame failed");
+    };
+
+    // Shot 1: Big dramatic sheer cliff overlook + both E/W summit ramps + 2 cliff-edge pretzels +
+    // Combat Ant power-up + upright 8-petal flower dropper at (24, 9).
+    {
+        auto& cam = renderer.camera();
+        cam.zoom = 2.0f;
+        const double vis_w = static_cast<double>(width) / static_cast<double>(cam.zoom);
+        const double vis_h = static_cast<double>(height) / static_cast<double>(cam.zoom);
+        // Aim center slightly north of (17.5, 6.0) so the +3.91-tile lifted cliff summit has crisp headroom.
+        cam.x = 17.5 * 32.0 - vis_w * 0.5;
+        cam.y = 5.4 * 32.0 - vis_h * 0.5;
+        draw_once(1600u);
+        draw_once(1600u);
+        save(renderer, out / "proof_361_big_cliff.png", width, height);
+    }
+
+    // Shot 2: 4.0x 3D macro zoom directly on the upright +30 deg 8-petal flower dropper at (24, 9).
+    {
+        auto& cam = renderer.camera();
+        cam.zoom = ants::app::zoom::kIn3D;  // 4.0x
+        const double vis_w = static_cast<double>(width) / static_cast<double>(cam.zoom);
+        const double vis_h = static_cast<double>(height) / static_cast<double>(cam.zoom);
+        cam.x = 24.0 * 32.0 - vis_w * 0.5;
+        cam.y = 9.0 * 32.0 - vis_h * 0.5;
+        draw_once(1800u);
+        draw_once(1800u);
+        save(renderer, out / "proof_361_flower_upright_4x.png", width, height);
+    }
+}
+
 void capture(SDL_Window* window, const Options& opt) {
     const fs::path& out = opt.out;
     fs::create_directories(out / "frames");
@@ -789,6 +870,8 @@ int main(int argc, char* argv[]) {
             capture_everything(window.get(), opt);
         } else if (opt.mode == "v51_small") {
             capture_v51_small(window.get(), opt);
+        } else if (opt.mode == "cliff361") {
+            capture_cliff361(window.get(), opt);
         } else {
             capture(window.get(), opt);
         }

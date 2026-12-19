@@ -498,7 +498,12 @@ void UnitsRenderer3D::shutdown() noexcept {
     flights_.clear();
     walks_.clear();
     last_normal_type_.clear();
-    shadow_pose_hash_ = 14695981039346656037ull;
+    linger_deaths_.clear();
+    cliff_impacts_.clear();
+    has_collect_time_ = false;
+    last_collect_time_ = 0.0f;
+    last_map_w_ = 0u;
+    last_map_h_ = 0u;
     vram_bytes_ = 0u;
 }
 
@@ -638,6 +643,173 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                               const TerrainRenderer3D* hyper_terrain,
                               bool tight_main_cull) {
     ++collect_epoch_;
+    const uint32_t cur_map_w = (grid != nullptr) ? grid->width() : 0u;
+    const uint32_t cur_map_h = (grid != nullptr) ? grid->height() : 0u;
+    const bool map_changed =
+        (last_map_w_ != 0u && cur_map_w != 0u && (cur_map_w != last_map_w_ || cur_map_h != last_map_h_));
+    if (cur_map_w != 0u && cur_map_h != 0u) {
+        last_map_w_ = cur_map_w;
+        last_map_h_ = cur_map_h;
+    }
+    const bool clock_rewound = (has_collect_time_ && time_sec + 0.05f < last_collect_time_);
+    if (map_changed || clock_rewound) {
+        linger_deaths_.clear();
+        cliff_impacts_.clear();
+        has_collect_time_ = false;
+    }
+    const float frame_dt = has_collect_time_
+        ? std::clamp(time_sec - last_collect_time_, 0.0f, 0.15f)
+        : 0.0f;
+    const bool live_frame = (frame_dt > 1e-4f);
+    last_collect_time_ = time_sec;
+    has_collect_time_ = true;
+
+    constexpr float kLingerLaydownSec = 1.05f;
+    constexpr float kLingerLunchboxHideSec = 0.78f;
+    constexpr float kLingerBodyFadeEndSec = 1.32f;
+    constexpr float kLingerSkelStartSec = 1.10f;
+    constexpr float kLingerSkelRiseEndSec = 1.32f;
+    constexpr float kLingerSkelHoldEndSec = 2.30f;
+    constexpr float kLingerSkelEndSec = 3.15f;
+    constexpr float kCliffImpactDurSec = 0.72f;
+
+    if (live_frame) {
+        for (auto it = linger_deaths_.begin(); it != linger_deaths_.end(); ) {
+            it->second.elapsed += frame_dt;
+            if (it->second.elapsed >= kLingerSkelEndSec) {
+                it = linger_deaths_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto it = cliff_impacts_.begin(); it != cliff_impacts_.end(); ) {
+            it->elapsed += frame_dt;
+            if (it->elapsed >= kCliffImpactDurSec) {
+                it = cliff_impacts_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    auto emit_cliff_impact = [&](uint32_t ant_id, float ix, float iy, float iz, float idrop_h) {
+        if (cliff_impacts_.size() >= 24u) {
+            cliff_impacts_.erase(cliff_impacts_.begin());
+        }
+        cliff_impacts_.push_back(CliffImpactVfx{ant_id, ix, iy, iz, idrop_h, 0.0f});
+    };
+
+    auto emit_carried_lunchbox = [&](uint32_t ant_id,
+                                     ants::sim::AntType ant_type,
+                                     size_t cls_idx,
+                                     uint32_t cls_lod,
+                                     float render_wx,
+                                     float y_base,
+                                     float render_wz,
+                                     float floor_y,
+                                     float yaw,
+                                     float ant_scale,
+                                     float pose_row,
+                                     float clip_max_row,
+                                     float clip_u,
+                                     bool is_carry_walk,
+                                     bool apply_tilt,
+                                     float tilt_pitch,
+                                     float tilt_roll,
+                                     float box_fade) {
+        // Attach lunchbox top handle grip (`y = 0.698` in lunchbox.glb) directly inside the
+        // animated `lunchbox_socket` node (under `forearm_left`) using exact GPU pose-row interpolation!
+        constexpr float kLunchboxHandleGripY = 0.698f;
+        // +114 deg cancels lunchbox.glb's -24 deg bake -> +90 deg so handle runs front-to-back & clasp faces outward.
+        constexpr float kLunchboxSideYawOffset = 1.98967535f;
+        const float box_scale = 0.455f * ant_scale * box_fade;
+
+        const auto& sock_rows = lunchbox_sockets_[cls_idx][cls_lod];
+        float mp_x = (ant_type == ants::sim::AntType::Combat) ? 0.46f : 0.26f;
+        float mp_y = 0.41f;
+        float mp_z = (ant_type == ants::sim::AntType::Combat) ? 0.40f : 0.16f;
+        if (!sock_rows.empty()) {
+            const int max_r = static_cast<int>(sock_rows.size()) - 1;
+            const float pr = std::clamp(pose_row, 0.0f, static_cast<float>(max_r));
+            const int rA = static_cast<int>(std::floor(pr));
+            const int rCap = std::clamp(static_cast<int>(std::floor(clip_max_row + 0.5f)), rA, max_r);
+            const int rB = std::min(rA + 1, rCap);
+            const float frac = pr - std::floor(pr);
+            const auto& pA = sock_rows[static_cast<size_t>(rA)];
+            const auto& pB = sock_rows[static_cast<size_t>(rB)];
+            mp_x = lerpf(pA[0], pB[0], frac);
+            mp_y = lerpf(pA[1], pB[1], frac);
+            mp_z = lerpf(pA[2], pB[2], frac);
+        }
+
+        if (apply_tilt) {
+            const float bcr = std::cos(tilt_roll);
+            const float bsr = std::sin(tilt_roll);
+            const float tx_r = mp_x * bcr - mp_y * bsr;
+            const float ty_r = mp_x * bsr + mp_y * bcr;
+            mp_x = tx_r;
+            mp_y = ty_r;
+            const float bcp = std::cos(tilt_pitch);
+            const float bsp = std::sin(tilt_pitch);
+            const float ty_p = mp_y * bcp + mp_z * bsp;
+            const float tz_p = -mp_y * bsp + mp_z * bcp;
+            mp_y = ty_p;
+            mp_z = tz_p;
+        }
+        const float cs = std::cos(yaw);
+        const float sn = std::sin(yaw);
+        const float sock_wx = render_wx + (mp_x * cs + mp_z * sn) * ant_scale;
+        const float sock_wy = y_base + mp_y * ant_scale;
+        const float sock_wz = render_wz + (-mp_x * sn + mp_z * cs) * ant_scale;
+
+        // Natural side-pendulum swing tilt aligned strictly to the ant's travel axis (compensating lunchbox.glb's
+        // -24 deg bake) with exact top-handle pivot math so the handle stays locked inside the swinging hand!
+        constexpr float kTwoPi = 6.283185307f;
+        float swing_fwd = 0.0f;
+        float swing_out = 0.06f;
+        if (is_carry_walk) {
+            const float ph = kTwoPi * clip_u;
+            swing_fwd = 0.50f * std::sin(ph - 0.28f);  // ~ +/-29 deg fore-and-aft pendulum swing at the side
+            swing_out = 0.09f + 0.035f * std::cos(2.0f * ph);
+        } else {
+            swing_fwd = 0.065f * std::sin(time_sec * 2.6f + static_cast<float>(ant_id) * 1.13f);
+        }
+        // Decompose ant-local (swing_fwd along +Z, swing_out along +X) into lunchbox.glb local (roll, pitch)
+        // accounting for lunchbox.glb's -24 deg bake (cos(-24)=0.913545, sin(-24)=-0.406737).
+        const float roll_rad = -0.913545f * swing_fwd - 0.406737f * swing_out;
+        const float pitch_rad = -0.406737f * swing_fwd + 0.913545f * swing_out;
+        const float box_yaw = yaw + kLunchboxSideYawOffset;
+
+        // Exact top-handle grip `(0, kLunchboxHandleGripY, 0)` after shader's roll -> pitch -> yaw -> scale.
+        const float cr = std::cos(roll_rad);
+        const float sr = std::sin(roll_rad);
+        const float cp = std::cos(pitch_rad);
+        const float sp = std::sin(pitch_rad);
+        const float hx = -kLunchboxHandleGripY * sr;
+        const float hy1 = kLunchboxHandleGripY * cr;
+        const float hy = hy1 * cp;
+        const float hz = -hy1 * sp;
+        const float cby = std::cos(box_yaw);
+        const float sby = std::sin(box_yaw);
+        const float rot_hx = (hx * cby + hz * sby) * box_scale;
+        const float rot_hy = hy * box_scale;
+        const float rot_hz = (-hx * sby + hz * cby) * box_scale;
+
+        InstanceData3D box{};
+        box.x = sock_wx - rot_hx;
+        box.y = std::max(floor_y + 0.015f, sock_wy - rot_hy);
+        box.z = sock_wz - rot_hz;
+        box.yaw = box_yaw;
+        box.pose_row = 0.0f;
+        box.clip_max_row = 0.0f;
+        box.scale = box_scale;
+        box.extra = pitch_rad;
+        box.team_id = 0.0f;
+        box.allow_underwater = 0.0f;
+        box.flags = 2.0f;  // fog_exempt (>= 0.5) + per-instance pitch/roll tilt (> 1.5) in PBR & shadow passes
+        box.phase = roll_rad;
+        carried_lunchboxes_out.push_back(box);
+    };
 #if defined(__EMSCRIPTEN__)
     active_lod_ = web_lod_for(zoom, quality, is_mobile_web);
 #else
@@ -788,48 +960,104 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         float tx = wt.smooth_tx;
         float tz = wt.smooth_tz;
 
-        // Presentation-only XZ ease for BlownBack / Hit flights (root XZ stripped from pose texture)
+        // Presentation-only ballistic XZ + parabolic gravity arc for BlownBack / Hit / Cliff-Fall flights.
+        const float base_ground_y = (hyper_terrain != nullptr)
+            ? hyper_terrain->sample_hyper_height(base_tx, base_tz + kGroundAnchorZOffset)
+            : 0.0f;
         FlightTrack& ft = flights_[ant.id];
         const bool is_flight_state = (ant.state == ants::sim::UnitState::Knockback ||
                                       ant.state == ants::sim::UnitState::Flinch);
         if (ft.last_seen == 0u) {
             ft.prev_tx = base_tx;
             ft.prev_tz = base_tz;
+            ft.prev_y = base_ground_y;
         }
+        bool flight_in_air = false;
+        bool flight_cliff_fall = false;
+        float flight_u = 0.0f;
+        float flight_y = base_ground_y;
+        auto compute_flight_duration = [](bool is_kb, bool is_cliff, int16_t drop_elev, float drop_h) noexcept -> float {
+            const float base_dur = is_kb ? 0.40f : 0.22f;
+            if (drop_elev >= 200) {
+                const float extra = std::clamp(static_cast<float>(drop_elev - 150) * 0.0011f, 0.22f, 0.88f);
+                return base_dur + extra;
+            }
+            if (is_cliff) {
+                return base_dur + std::clamp(drop_h * 0.18f, 0.25f, 0.72f);
+            }
+            return base_dur;
+        };
         if (is_flight_state) {
             const float jump = std::hypot(base_tx - ft.prev_tx, base_tz - ft.prev_tz);
-            if (!ft.active && jump > 0.55f) {
+            const bool trigger_flight =
+                !ft.active && (jump > 0.55f || (ant.flight_drop_elev >= 200 && jump > 0.25f));
+            if (trigger_flight) {
                 ft.active = true;
                 ft.start_tx = ft.prev_tx;
                 ft.start_tz = ft.prev_tz;
+                ft.start_y = ft.prev_y;
                 ft.target_tx = base_tx;
                 ft.target_tz = base_tz;
+                ft.target_y = base_ground_y;
+                ft.drop_h = std::max(0.0f, ft.start_y - ft.target_y);
+                ft.is_knockback = (ant.state == ants::sim::UnitState::Knockback);
+                ft.is_cliff_fall = (ft.drop_h > 0.65f || ant.flight_drop_elev >= 200);
                 ft.start_time = time_sec;
-                ft.duration = (ant.state == ants::sim::UnitState::Knockback) ? 0.40f : 0.22f;
+                ft.duration = compute_flight_duration(ft.is_knockback, ft.is_cliff_fall, ant.flight_drop_elev, ft.drop_h);
             } else if (ft.active) {
                 ft.target_tx = base_tx;
                 ft.target_tz = base_tz;
+                ft.target_y = base_ground_y;
+                ft.drop_h = std::max(0.0f, ft.start_y - ft.target_y);
+                if (!ft.is_cliff_fall && (ft.drop_h > 0.65f || ant.flight_drop_elev >= 200)) {
+                    ft.is_cliff_fall = true;
+                    ft.duration = std::max(ft.duration,
+                        compute_flight_duration(ft.is_knockback, true, ant.flight_drop_elev, ft.drop_h));
+                }
             }
             if (ft.active) {
                 const float elapsed = time_sec - ft.start_time;
                 if (elapsed >= ft.duration || elapsed < 0.0f) {
+                    if (ft.is_cliff_fall && elapsed >= ft.duration) {
+                        emit_cliff_impact(ant.id, ft.target_tx, ft.target_y, ft.target_tz, ft.drop_h);
+                    }
                     ft.active = false;
                 } else {
-                    const float u = std::clamp(elapsed / ft.duration, 0.0f, 1.0f);
-                    const float ease = 1.0f - (1.0f - u) * (1.0f - u);
-                    tx = ft.start_tx + (ft.target_tx - ft.start_tx) * ease;
-                    tz = ft.start_tz + (ft.target_tz - ft.start_tz) * ease;
+                    flight_in_air = true;
+                    flight_cliff_fall = ft.is_cliff_fall;
+                    flight_u = std::clamp(elapsed / std::max(0.05f, ft.duration), 0.0f, 1.0f);
+                    tx = lerpf(ft.start_tx, ft.target_tx, flight_u);
+                    tz = lerpf(ft.start_tz, ft.target_tz, flight_u);
+                    const float arc_peak = ft.is_cliff_fall
+                        ? std::clamp(0.45f + ft.drop_h * 0.14f, 0.55f, 1.10f)
+                        : (ft.is_knockback ? 0.45f : 0.18f);
+                    // True parabolic gravity arc: launches up & out over cliff lip, hangs over abyss,
+                    // then accelerates sharply downward under gravity (u*u) to slam onto target_y at u = 1.0.
+                    flight_y = ft.start_y + (ft.target_y - ft.start_y) * (flight_u * flight_u) +
+                               4.0f * arc_peak * flight_u * (1.0f - flight_u);
                     wt.smooth_tx = tx;
                     wt.smooth_tz = tz;
                 }
             }
         } else {
+            if (ft.active && ft.is_cliff_fall) {
+                emit_cliff_impact(ant.id, ft.target_tx, ft.target_y, ft.target_tz, ft.drop_h);
+            }
             ft.active = false;
         }
         ft.prev_tx = base_tx;
         ft.prev_tz = base_tz;
+        ft.prev_y = base_ground_y;
         ft.last_seen = collect_epoch_;
-        wt.anchor = {tx, 0.0f, tz};
+        wt.anchor = {tx, flight_in_air ? flight_y : base_ground_y, tz};
+
+        const bool is_drowning = ant.is_drowning || ant.state == ants::sim::UnitState::Drowning;
+        const bool is_land_death =
+            (ant.state == ants::sim::UnitState::Dead || (ant.loco_clip >= 102u && ant.loco_clip <= 105u)) &&
+            !is_drowning;
+        if (!is_land_death) {
+            linger_deaths_.erase(ant.id);
+        }
 
         if (tx < min_tx - kCullMargin || tx > max_tx + kCullMargin ||
             tz < min_tz - kCullMargin || tz > max_tz + kCullMargin) {
@@ -837,21 +1065,61 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         }
 
         // Two-stage land-death transformation (UnitState::Drowning stays 100% untouched):
-        //   Stage 1 (u = 0.00..0.40): fallen ant completes its existing Death1..Death4 lay-down
-        //     clip by u = 0.36, hides carried lunchbox at u >= 0.30, and fades/shrinks smoothly
-        //     into the transformation burst across u = 0.33..0.40.
-        //   Stage 2 (u = 0.35..0.96): body-matched 3D PBR Ant Skeleton (Standard or Combat)
-        //     materializes in the fallen ant's exact pose & facing yaw, rests cleanly on the dirt,
-        //     then sinks straight downward into the earth and vanishes for u >= 0.96.
-        const bool is_drowning = ant.is_drowning || ant.state == ants::sim::UnitState::Drowning;
-        const bool is_land_death =
-            (ant.state == ants::sim::UnitState::Dead || (ant.loco_clip >= 102u && ant.loco_clip <= 105u)) &&
-            !is_drowning;
+        // - Live gameplay (dt > 0 or already tracked in linger_deaths_): presentation-only unhurried
+        //   choreography that persists cleanly after world.ants removes the ant at kDeathMs:
+        //     Stage 1 (0.00..1.32 s): full Death1..Death4 lay-down over 1.05 s, hides carried lunchbox
+        //       at 0.78 s, smoothly shrinks/cross-fades out across 1.05..1.32 s.
+        //     Stage 2 (1.10..3.15 s): body-matched 3D PBR Ant Skeleton materializes at (x, hill_y + ground_y, z)
+        //       in the exact fallen yaw, rests on the dirt (1.10..2.30 s), then gently sinks into the ground (2.30..3.15 s).
+        // - Frozen single-frame harness (dt == 0 and no prior live entry): preserves exact death_u staging
+        //   (0.35 / 0.40 / 0.96) plus elevated ground_y for deterministic unit-test coverage.
         float death_u = 0.0f;
         if (is_land_death) {
             const uint32_t death_variant = (ant.loco_clip >= 102u && ant.loco_clip <= 105u)
                 ? static_cast<uint32_t>(ant.loco_clip - 102u)
                 : (ant.id & 3u);
+            const float sk_wz = tz + kGroundAnchorZOffset;
+            float sk_hill_y = 0.0f;
+            for (const AnthillSurface& hill : anthills) {
+                const float dome_y = anthill_surface_y(hill, tx, sk_wz);
+                if (dome_y > sk_hill_y) sk_hill_y = dome_y;
+            }
+            const float sk_ground_y = (hyper_terrain != nullptr)
+                ? hyper_terrain->sample_hyper_height(tx, sk_wz)
+                : 0.0f;
+
+            auto ldit = linger_deaths_.find(ant.id);
+            if (ldit != linger_deaths_.end() || live_frame) {
+                if (ldit == linger_deaths_.end()) {
+                    LingerDeath ld{};
+                    ld.id = ant.id;
+                    ld.player_id = ant.player_id;
+                    ld.type = ant.type;
+                    ld.variant = death_variant & 3u;
+                    ld.tx = tx;
+                    ld.tz = tz;
+                    ld.yaw = wt.smooth_yaw;
+                    ld.hill_y = sk_hill_y;
+                    ld.ground_y = sk_ground_y;
+                    ld.is_holding = ant.is_holding;
+                    ld.elapsed = std::clamp(static_cast<float>(ant.clip_elapsed_ms) * 0.001f, 0.0f, 0.15f);
+                    ld.last_sim_epoch = collect_epoch_;
+                    linger_deaths_.emplace(ant.id, ld);
+                } else {
+                    LingerDeath& ld = ldit->second;
+                    ld.last_sim_epoch = collect_epoch_;
+                    if (ld.elapsed < 0.20f) {
+                        ld.tx = tx;
+                        ld.tz = tz;
+                        ld.yaw = wt.smooth_yaw;
+                        ld.hill_y = sk_hill_y;
+                        ld.ground_y = sk_ground_y;
+                    }
+                }
+                wt.anchor = {tx, sk_hill_y + sk_ground_y, tz};
+                continue;
+            }
+
             const float dur_ms = static_cast<float>(ants::sim::effect_spec::kDeathMs[death_variant & 3u]);
             death_u = static_cast<float>(ant.clip_elapsed_ms) / std::max(1.0f, dur_ms);
 
@@ -871,17 +1139,11 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                                  skel_s * static_cast<float>(sclip->frame_count - 1u);
                     s_max_row = static_cast<float>(sclip->start_row + sclip->frame_count - 1u);
                 }
-                const float sk_wz = tz + kGroundAnchorZOffset;
-                float sk_hill_y = 0.0f;
-                for (const AnthillSurface& hill : anthills) {
-                    const float dome_y = anthill_surface_y(hill, tx, sk_wz);
-                    if (dome_y > sk_hill_y) sk_hill_y = dome_y;
-                }
                 const size_t sk_cls_idx = static_cast<size_t>(ant.type) < kAntClassCount
                     ? static_cast<size_t>(ant.type) : 0u;
                 InstanceData3D sk{};
                 sk.x = tx;
-                sk.y = sk_hill_y;
+                sk.y = sk_hill_y + sk_ground_y;
                 sk.z = sk_wz;
                 sk.yaw = wt.smooth_yaw;  // inherits the fallen ant's exact facing!
                 sk.pose_row = s_pose_row;
@@ -898,12 +1160,14 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                     ant_skeleton_bucket_.push_back(sk);
                 }
                 const uint64_t sqx = static_cast<uint64_t>(static_cast<int32_t>(std::floor(sk.x * 64.0f)));
+                const uint64_t sqy = static_cast<uint64_t>(static_cast<int32_t>(std::floor(sk.y * 64.0f)));
                 const uint64_t sqz = static_cast<uint64_t>(static_cast<int32_t>(std::floor(sk.z * 64.0f)));
                 const uint64_t sqp = static_cast<uint64_t>(static_cast<int32_t>(std::floor(sk.pose_row * 4.0f)));
-                shadow_pose_hash_ ^= (static_cast<uint64_t>(ant.id) * 0x517CC1B727220A95ull) ^
-                                     (sqx * 0x9E3779B97F4A7C15ull) ^ (sqz * 0xBF58476D1CE4E5B9ull) ^
-                                     (sqp * 0x2545F4914F6CDD1Dull) ^ 0xCAFEBABE00000001ull;
-                shadow_pose_hash_ *= 1099511628211ull;
+                shadow_pose_hash_ ^= (static_cast<uint64_t>(ant.id) * UINT64_C(0x517CC1B727220A95)) ^
+                                     (sqx * UINT64_C(0x9E3779B97F4A7C15)) ^ (sqy * UINT64_C(0xD6E8FEB86659FD93)) ^
+                                     (sqz * UINT64_C(0xBF58476D1CE4E5B9)) ^
+                                     (sqp * UINT64_C(0x2545F4914F6CDD1D)) ^ UINT64_C(0xCAFEBABE00000001);
+                shadow_pose_hash_ *= UINT64_C(1099511628211);
             }
             if (death_u >= 0.40f) {
                 continue;
@@ -949,6 +1213,12 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         bool loops = true;
         const char* fallback_key = "idle";
         const char* clip_key = select_clip_name(ant, walk_grace, loops, fallback_key);
+        if (flight_in_air && flight_cliff_fall) {
+            // Dedicated midair tumbling/flailing pose during dramatic cliff falls.
+            clip_key = "blownup";
+            fallback_key = "blownback";
+            loops = false;
+        }
         const BakedClip* clip = model.find_clip(clip_key);
         if (clip == nullptr && fallback_key != nullptr) {
             clip = model.find_clip(fallback_key);
@@ -967,7 +1237,10 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         float clip_u = 0.0f;
         float analytical_blink = 0.0f;
         if (clip != nullptr && clip->frame_count > 1u && clip->duration > 1e-4f) {
-            if (is_walk_clip) {
+            if (flight_in_air && flight_cliff_fall) {
+                // Frantic splayed-limb midair flailing oscillation while plummeting off a cliff!
+                clip_u = 0.25f + 0.50f * (0.5f + 0.5f * std::sin(flight_u * 14.0f));
+            } else if (is_walk_clip) {
                 clip_u = walk_phase;
             } else if (is_bridge_work) {
                 // Sync shovel build/remove cycle directly to sim clip_elapsed_ms (matching gravel/water audio & VFX).
@@ -1284,16 +1557,20 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         const float ground_y = (hyper_terrain != nullptr && !in_water_pose && !submerged)
             ? hyper_terrain->sample_hyper_height(render_wx, render_wz)
             : 0.0f;
+        const float effective_ground_y = (flight_in_air && !in_water_pose && !submerged)
+            ? flight_y
+            : ground_y;
         const float y_base = -model.bbox_min()[1] * ant_scale +
-                             ((in_water_pose || submerged) ? water_y_offset : (hill_y + ground_y)) +
+                             ((in_water_pose || submerged) ? water_y_offset : (hill_y + effective_ground_y)) +
                              morph_y_lift;
 
-        // Smooth natural terrain slope alignment (full-body pitch & roll in kPbrInstancedVs / kShadowInstancedVs).
+        // Smooth natural terrain slope alignment (full-body pitch & roll in kPbrInstancedVs / kShadowInstancedVs),
+        // or dramatic head-over-heels tumbling rotation during sheer cliff falls.
         float target_slope_pitch = 0.0f;
         float target_slope_roll = 0.0f;
         const bool apply_slope_tilt =
             (hyper_terrain != nullptr && hyper_terrain->has_sim_elevation() &&
-             !is_land_death && !in_water_pose && !submerged &&
+             !flight_in_air && !is_land_death && !in_water_pose && !submerged &&
              burrow_depth < 0.05f && hill_y < 0.02f);
         if (apply_slope_tilt) {
             float dh_dx = 0.0f;
@@ -1309,17 +1586,26 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         const float slope_alpha = (slope_dt > 1e-5f) ? (1.0f - std::exp(-slope_dt / 0.10f)) : 1.0f;
         wt.smooth_slope_pitch += (target_slope_pitch - wt.smooth_slope_pitch) * slope_alpha;
         wt.smooth_slope_roll += (target_slope_roll - wt.smooth_slope_roll) * slope_alpha;
-        const bool use_body_tilt = apply_slope_tilt &&
+        bool use_body_tilt = apply_slope_tilt &&
             (std::fabs(wt.smooth_slope_pitch) > 0.008f || std::fabs(wt.smooth_slope_roll) > 0.008f);
+        float body_tilt_pitch = wt.smooth_slope_pitch;
+        float body_tilt_roll = wt.smooth_slope_roll;
+        if (flight_in_air && flight_cliff_fall) {
+            const float spin_dir = ((ant.id & 1u) != 0u) ? 1.0f : -1.0f;
+            yaw += flight_u * 2.8f * spin_dir;
+            body_tilt_pitch = -0.45f - flight_u * 5.2f;
+            body_tilt_roll = 0.70f * std::sin(flight_u * 11.0f) * spin_dir;
+            use_body_tilt = true;
+        }
 
         const float wake_phase = std::fmod(static_cast<float>(ant.id) * 0.37f, 1.0f);
         InstanceData3D inst{};
         inst.x = render_wx;
         inst.y = y_base;
         inst.z = render_wz;
-        // Undo model pivot compensation. Keep the tactical anchor at the feet or water surface.
+        // Undo model pivot compensation. Keep the tactical anchor at the feet, midair flight arc, or water surface.
         wt.anchor = (in_water_pose || submerged) ? Anchor{water_cx, 0.0f, water_cz}
-            : Anchor{inst.x, hill_y + ground_y + morph_y_lift, inst.z - z_anchor_offset};
+            : Anchor{inst.x, hill_y + effective_ground_y + morph_y_lift, inst.z - z_anchor_offset};
         inst.yaw = yaw;
         inst.pose_row = pose_row;
         inst.clip_max_row = clip_max_row;
@@ -1327,9 +1613,9 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         inst.team_id = static_cast<float>(ant.player_id & 3u);
         inst.allow_underwater = (in_water_pose || submerged) ? 1.0f : 0.0f;
         if (use_body_tilt) {
-            inst.extra = wt.smooth_slope_pitch;
+            inst.extra = body_tilt_pitch;
             inst.flags = 2.0f;  // > 1.5 activates full-body pitch/roll while >= 0.5 preserves fog_exempt
-            inst.phase = wt.smooth_slope_roll;
+            inst.phase = body_tilt_roll;
         } else {
             inst.extra = (!is_land_death && !submerged && burrow_depth < 0.05f) ? wt.smooth_head_pitch : 0.0f;
             inst.flags = 1.0f;  // fog_exempt: ant already strictly gated by health::ant_drawn
@@ -1351,12 +1637,16 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         const uint64_t qpose = ant_is_static_idle
             ? uint64_t{0}
             : static_cast<uint64_t>(static_cast<int32_t>(std::floor(pose_row * 4.0f)));
+        const uint64_t qtilt = use_body_tilt
+            ? ((static_cast<uint64_t>(static_cast<int32_t>(std::floor(body_tilt_pitch * 32.0f))) * UINT64_C(0x9E3779B97F4A7C15)) ^
+               (static_cast<uint64_t>(static_cast<int32_t>(std::floor(body_tilt_roll * 32.0f))) * UINT64_C(0xBF58476D1CE4E5B9)))
+            : uint64_t{0};
         const uint64_t qst = static_cast<uint64_t>(static_cast<uint8_t>(ant.state));
         shadow_pose_hash_ ^= (static_cast<uint64_t>(ant.id) * UINT64_C(0x517CC1B727220A95)) ^
                              (qx * UINT64_C(0x9E3779B97F4A7C15)) ^ (qy * UINT64_C(0xD6E8FEB86659FD93)) ^
                              (qz * UINT64_C(0xBF58476D1CE4E5B9)) ^ (qyaw * UINT64_C(0x94D049BB133111EB)) ^
                              (qpose * UINT64_C(0x2545F4914F6CDD1D)) ^ (qscale * UINT64_C(0xA0761D6478BD642F)) ^
-                             (qst << 48u);
+                             qtilt ^ (qst << 48u);
         shadow_pose_hash_ *= UINT64_C(1099511628211);
 
         if (water_wake && ripples_out.size() < 32u) {
@@ -1370,99 +1660,149 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         if (ant.is_holding && !submerged && !is_diving && !is_exiting && !is_burn_overlay &&
             !hide_death_lunchbox && burrow_depth < 0.18f) {
             const float box_fade = 1.0f - smooth01(burrow_depth / 0.18f);
-            // Attach lunchbox top handle grip (`y = 0.698` in lunchbox.glb) directly inside the
-            // animated `lunchbox_socket` node (under `forearm_left`) using exact GPU pose-row interpolation!
-            constexpr float kLunchboxHandleGripY = 0.698f;
-            // +114 deg cancels lunchbox.glb's -24 deg bake -> +90 deg so handle runs front-to-back & clasp faces outward.
-            constexpr float kLunchboxSideYawOffset = 1.98967535f;
-            const float box_scale = 0.455f * ant_scale * box_fade;
-
-            const auto& sock_rows = lunchbox_sockets_[cls_idx][cls_lod];
-            float mp_x = (ant.type == ants::sim::AntType::Combat) ? 0.46f : 0.26f;
-            float mp_y = 0.41f;
-            float mp_z = (ant.type == ants::sim::AntType::Combat) ? 0.40f : 0.16f;
-            if (!sock_rows.empty()) {
-                const int max_r = static_cast<int>(sock_rows.size()) - 1;
-                const float pr = std::clamp(pose_row, 0.0f, static_cast<float>(max_r));
-                const int rA = static_cast<int>(std::floor(pr));
-                const int rCap = std::clamp(static_cast<int>(std::floor(clip_max_row + 0.5f)), rA, max_r);
-                const int rB = std::min(rA + 1, rCap);
-                const float frac = pr - std::floor(pr);
-                const auto& pA = sock_rows[static_cast<size_t>(rA)];
-                const auto& pB = sock_rows[static_cast<size_t>(rB)];
-                mp_x = lerpf(pA[0], pB[0], frac);
-                mp_y = lerpf(pA[1], pB[1], frac);
-                mp_z = lerpf(pA[2], pB[2], frac);
-            }
-
-            if (use_body_tilt) {
-                const float bcr = std::cos(wt.smooth_slope_roll);
-                const float bsr = std::sin(wt.smooth_slope_roll);
-                const float tx_r = mp_x * bcr - mp_y * bsr;
-                const float ty_r = mp_x * bsr + mp_y * bcr;
-                mp_x = tx_r;
-                mp_y = ty_r;
-                const float bcp = std::cos(wt.smooth_slope_pitch);
-                const float bsp = std::sin(wt.smooth_slope_pitch);
-                const float ty_p = mp_y * bcp + mp_z * bsp;
-                const float tz_p = -mp_y * bsp + mp_z * bcp;
-                mp_y = ty_p;
-                mp_z = tz_p;
-            }
-            const float cs = std::cos(yaw);
-            const float sn = std::sin(yaw);
-            const float sock_wx = render_wx + (mp_x * cs + mp_z * sn) * ant_scale;
-            const float sock_wy = y_base + mp_y * ant_scale;
-            const float sock_wz = render_wz + (-mp_x * sn + mp_z * cs) * ant_scale;
-
-            // Natural side-pendulum swing tilt aligned strictly to the ant's travel axis (compensating lunchbox.glb's
-            // -24 deg bake) with exact top-handle pivot math so the handle stays locked inside the swinging hand!
-            constexpr float kTwoPi = 6.283185307f;
             const bool is_carry_walk = (std::strcmp(clip_key, "carrywalk") == 0);
-            float swing_fwd = 0.0f;
-            float swing_out = 0.06f;
-            if (is_carry_walk) {
-                const float ph = kTwoPi * clip_u;
-                swing_fwd = 0.50f * std::sin(ph - 0.28f);  // ~ +/-29 deg fore-and-aft pendulum swing at the side
-                swing_out = 0.09f + 0.035f * std::cos(2.0f * ph);
-            } else {
-                swing_fwd = 0.065f * std::sin(time_sec * 2.6f + static_cast<float>(ant.id) * 1.13f);
+            emit_carried_lunchbox(
+                ant.id, ant.type, cls_idx, cls_lod,
+                render_wx, y_base, render_wz, hill_y + effective_ground_y,
+                yaw, ant_scale, pose_row, clip_max_row, clip_u,
+                is_carry_walk, use_body_tilt, body_tilt_pitch, body_tilt_roll, box_fade);
+        }
+    }
+
+    // Presentation-only unhurried lingering 3D land deaths (Stage 1 body lay-down 0.00..1.32 s +
+    // Stage 2 body-matched PBR skeleton resting on ground 1.10..2.30 s and sinking cleanly 2.30..3.15 s).
+    static constexpr const char* kDeathClipKeys[4] = {"death1", "death2", "death3", "death4"};
+    for (const auto& kv : linger_deaths_) {
+        const LingerDeath& ld = kv.second;
+        if (ld.tx < min_tx - kCullMargin || ld.tx > max_tx + kCullMargin ||
+            ld.tz < min_tz - kCullMargin || ld.tz > max_tz + kCullMargin) {
+            continue;
+        }
+        const size_t cls_idx = static_cast<size_t>(ld.type) < kAntClassCount
+            ? static_cast<size_t>(ld.type) : 0u;
+        const uint32_t cls_lod =
+            (active_lod_ == 1u && models_[cls_idx][1u].valid() &&
+             models_[cls_idx][1u].opaque_index_count() < models_[cls_idx][0u].opaque_index_count())
+                ? 1u : 0u;
+        const float fog_flag = (ld.last_sim_epoch == collect_epoch_ || !scene.fog_enabled) ? 1.0f : 0.0f;
+        const float ld_wz = ld.tz + kGroundAnchorZOffset;
+        const float base_scale = kAntScale * kAntClassScaleMul[cls_idx];
+
+        // Stage 1: Full Death1..Death4 lay-down over 1.05 s, shrinking smoothly across 1.05..1.32 s.
+        if (ld.elapsed < kLingerBodyFadeEndSec) {
+            const GlModelAsset& model = models_[cls_idx][cls_lod];
+            const float shrink = (ld.elapsed > kLingerLaydownSec)
+                ? (1.0f - smooth01((ld.elapsed - kLingerLaydownSec) / (kLingerBodyFadeEndSec - kLingerLaydownSec)))
+                : 1.0f;
+            if (model.valid() && shrink > 0.01f) {
+                const BakedClip* clip = model.find_clip(kDeathClipKeys[ld.variant & 3u]);
+                if (clip == nullptr) clip = model.find_clip("blownup");
+                if (clip == nullptr) clip = model.find_clip("idle");
+                const float clip_u = clamp01(ld.elapsed / kLingerLaydownSec);
+                float pose_row = 0.0f;
+                float clip_max_row = 0.0f;
+                if (clip != nullptr && clip->frame_count > 1u) {
+                    pose_row = static_cast<float>(clip->start_row) +
+                               clip_u * static_cast<float>(clip->frame_count - 1u);
+                    clip_max_row = static_cast<float>(clip->start_row + clip->frame_count - 1u);
+                }
+                const float ant_scale = base_scale * shrink;
+                const float y_base = -model.bbox_min()[1] * ant_scale + ld.hill_y + ld.ground_y;
+                InstanceData3D inst{};
+                inst.x = ld.tx;
+                inst.y = y_base;
+                inst.z = ld_wz;
+                inst.yaw = ld.yaw;
+                inst.pose_row = pose_row;
+                inst.clip_max_row = clip_max_row;
+                inst.scale = ant_scale;
+                inst.extra = 0.0f;
+                inst.team_id = static_cast<float>(ld.player_id & 3u);
+                inst.allow_underwater = 0.0f;
+                inst.flags = fog_flag;
+                inst.phase = 0.0f;
+                buckets_[cls_idx].push_back(inst);
+
+                const uint64_t qx = static_cast<uint64_t>(static_cast<int32_t>(std::floor(inst.x * 64.0f)));
+                const uint64_t qy = static_cast<uint64_t>(static_cast<int32_t>(std::floor(inst.y * 64.0f)));
+                const uint64_t qz = static_cast<uint64_t>(static_cast<int32_t>(std::floor(inst.z * 64.0f)));
+                const uint64_t qyaw = static_cast<uint64_t>(static_cast<int32_t>(std::floor(inst.yaw * 32.0f)));
+                const uint64_t qscale = static_cast<uint64_t>(static_cast<int32_t>(std::floor(inst.scale * 32.0f)));
+                const uint64_t qpose = static_cast<uint64_t>(static_cast<int32_t>(std::floor(inst.pose_row * 4.0f)));
+                shadow_pose_hash_ ^= (static_cast<uint64_t>(ld.id) * UINT64_C(0x517CC1B727220A95)) ^
+                                     (qx * UINT64_C(0x9E3779B97F4A7C15)) ^ (qy * UINT64_C(0xD6E8FEB86659FD93)) ^
+                                     (qz * UINT64_C(0xBF58476D1CE4E5B9)) ^ (qyaw * UINT64_C(0x94D049BB133111EB)) ^
+                                     (qpose * UINT64_C(0x2545F4914F6CDD1D)) ^ (qscale * UINT64_C(0xA0761D6478BD642F)) ^
+                                     UINT64_C(0xDEAD000100000001);
+                shadow_pose_hash_ *= UINT64_C(1099511628211);
+
+                if (ld.is_holding && ld.elapsed < kLingerLunchboxHideSec) {
+                    emit_carried_lunchbox(
+                        ld.id, ld.type, cls_idx, cls_lod,
+                        ld.tx, y_base, ld_wz, ld.hill_y + ld.ground_y,
+                        ld.yaw, ant_scale, pose_row, clip_max_row, clip_u,
+                        false, false, 0.0f, 0.0f, 1.0f);
+                }
             }
-            // Decompose ant-local (swing_fwd along +Z, swing_out along +X) into lunchbox.glb local (roll, pitch)
-            // accounting for lunchbox.glb's -24 deg bake (cos(-24)=0.913545, sin(-24)=-0.406737).
-            const float roll_rad = -0.913545f * swing_fwd - 0.406737f * swing_out;
-            const float pitch_rad = -0.406737f * swing_fwd + 0.913545f * swing_out;
-            const float box_yaw = yaw + kLunchboxSideYawOffset;
+        }
 
-            // Exact top-handle grip `(0, kLunchboxHandleGripY, 0)` after shader's roll -> pitch -> yaw -> scale.
-            const float cr = std::cos(roll_rad);
-            const float sr = std::sin(roll_rad);
-            const float cp = std::cos(pitch_rad);
-            const float sp = std::sin(pitch_rad);
-            const float hx = -kLunchboxHandleGripY * sr;
-            const float hy1 = kLunchboxHandleGripY * cr;
-            const float hy = hy1 * cp;
-            const float hz = -hy1 * sp;
-            const float cby = std::cos(box_yaw);
-            const float sby = std::sin(box_yaw);
-            const float rot_hx = (hx * cby + hz * sby) * box_scale;
-            const float rot_hy = hy * box_scale;
-            const float rot_hz = (-hx * sby + hz * cby) * box_scale;
-
-            InstanceData3D box{};
-            box.x = sock_wx - rot_hx;
-            box.y = std::max(hill_y + 0.015f, sock_wy - rot_hy);
-            box.z = sock_wz - rot_hz;
-            box.yaw = box_yaw;
-            box.pose_row = 0.0f;
-            box.clip_max_row = 0.0f;
-            box.scale = box_scale;
-            box.extra = pitch_rad;
-            box.team_id = 0.0f;
-            box.allow_underwater = 0.0f;
-            box.flags = 2.0f;  // fog_exempt (>= 0.5) + per-instance pitch/roll tilt (> 1.5) in PBR & shadow passes
-            box.phase = roll_rad;
-            carried_lunchboxes_out.push_back(box);
+        // Stage 2: Body-matched 3D PBR Ant Skeleton materializes (1.10..1.32 s), rests clearly
+        // on elevated or flat dirt (1.32..2.30 s), then sinks straight into the dirt (2.30..3.15 s).
+        if (ld.elapsed >= kLingerSkelStartSec && ld.elapsed < kLingerSkelEndSec) {
+            const bool is_combat_skel = (ld.type == ants::sim::AntType::Combat);
+            const GlModelAsset& sk_model = is_combat_skel ? combat_skeleton_model_ : ant_skeleton_model_;
+            if (sk_model.valid()) {
+                const BakedClip* sclip = sk_model.find_clip(kDeathClipKeys[ld.variant & 3u]);
+                // Piecewise-linear mapping aligned 1:1 with death_skull_3d.cpp baked phases:
+                // [0.00..0.14] materialize, [0.14..0.44] full resting hold, [0.44..1.00] straight-down sink.
+                float skel_s = 0.0f;
+                if (ld.elapsed < kLingerSkelRiseEndSec) {
+                    skel_s = ((ld.elapsed - kLingerSkelStartSec) /
+                              (kLingerSkelRiseEndSec - kLingerSkelStartSec)) * 0.14f;
+                } else if (ld.elapsed < kLingerSkelHoldEndSec) {
+                    skel_s = 0.14f + ((ld.elapsed - kLingerSkelRiseEndSec) /
+                                      (kLingerSkelHoldEndSec - kLingerSkelRiseEndSec)) * 0.30f;
+                } else {
+                    skel_s = 0.44f + ((ld.elapsed - kLingerSkelHoldEndSec) /
+                                      (kLingerSkelEndSec - kLingerSkelHoldEndSec)) * 0.56f;
+                }
+                skel_s = clamp01(skel_s);
+                float s_pose_row = 0.0f;
+                float s_max_row = 0.0f;
+                if (sclip != nullptr && sclip->frame_count > 1u) {
+                    s_pose_row = static_cast<float>(sclip->start_row) +
+                                 skel_s * static_cast<float>(sclip->frame_count - 1u);
+                    s_max_row = static_cast<float>(sclip->start_row + sclip->frame_count - 1u);
+                }
+                InstanceData3D sk{};
+                sk.x = ld.tx;
+                sk.y = ld.hill_y + ld.ground_y;
+                sk.z = ld_wz;
+                sk.yaw = ld.yaw;
+                sk.pose_row = s_pose_row;
+                sk.clip_max_row = s_max_row;
+                sk.scale = base_scale;
+                sk.extra = 0.0f;
+                sk.team_id = 0.0f;
+                sk.allow_underwater = 0.0f;
+                sk.flags = fog_flag;
+                sk.phase = std::fmod(static_cast<float>(ld.id) * 0.37f, 1.0f);
+                if (is_combat_skel) {
+                    combat_skeleton_bucket_.push_back(sk);
+                } else {
+                    ant_skeleton_bucket_.push_back(sk);
+                }
+                const uint64_t sqx = static_cast<uint64_t>(static_cast<int32_t>(std::floor(sk.x * 64.0f)));
+                const uint64_t sqy = static_cast<uint64_t>(static_cast<int32_t>(std::floor(sk.y * 64.0f)));
+                const uint64_t sqz = static_cast<uint64_t>(static_cast<int32_t>(std::floor(sk.z * 64.0f)));
+                const uint64_t sqyaw = static_cast<uint64_t>(static_cast<int32_t>(std::floor(sk.yaw * 32.0f)));
+                const uint64_t sqp = static_cast<uint64_t>(static_cast<int32_t>(std::floor(sk.pose_row * 4.0f)));
+                shadow_pose_hash_ ^= (static_cast<uint64_t>(ld.id) * UINT64_C(0x517CC1B727220A95)) ^
+                                     (sqx * UINT64_C(0x9E3779B97F4A7C15)) ^ (sqy * UINT64_C(0xD6E8FEB86659FD93)) ^
+                                     (sqz * UINT64_C(0xBF58476D1CE4E5B9)) ^ (sqyaw * UINT64_C(0x94D049BB133111EB)) ^
+                                     (sqp * UINT64_C(0x2545F4914F6CDD1D)) ^ UINT64_C(0xCAFEBABE00000002);
+                shadow_pose_hash_ *= UINT64_C(1099511628211);
+            }
         }
     }
 

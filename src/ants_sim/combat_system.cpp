@@ -65,6 +65,65 @@ bool SimulationEngineImpl::landing_ok(TileCoord k) const {
     return true;
 }
 
+bool SimulationEngineImpl::path_hits_uphill_cliff(TileCoord from, uint8_t dir, int32_t range) const noexcept {
+    if (!grid_.has_elevation() || dir >= movement::kDirectionCount || range <= 0 || !grid_.in_bounds(from)) {
+        return false;
+    }
+    int32_t prev_elev = static_cast<int32_t>(grid_.elevation_at(from));
+    for (int32_t r = 1; r <= range; ++r) {
+        const TileCoord cur = step_toward(from, dir, r);
+        if (!grid_.in_bounds(cur)) return true;
+        const int32_t cur_elev = static_cast<int32_t>(grid_.elevation_at(cur));
+        if (cur_elev - prev_elev >= movement::kCliffStepBlockDeltaMillitiles) return true;
+        prev_elev = cur_elev;
+    }
+    return false;
+}
+
+TileCoord SimulationEngineImpl::resolve_cliff_landing(TileCoord from, uint8_t dir, int32_t range, bool& ok_out) const {
+    const TileCoord base = step_toward(from, dir, range);
+    if (!grid_.has_elevation() || dir >= movement::kDirectionCount || range <= 0 || !grid_.in_bounds(from)) {
+        ok_out = landing_ok(base);
+        return base;
+    }
+    const int32_t from_elev = static_cast<int32_t>(grid_.elevation_at(from));
+    if (landing_ok(base)) {
+        if (path_hits_uphill_cliff(from, dir, range)) {
+            ok_out = false;
+            return base;
+        }
+        const int32_t base_elev = static_cast<int32_t>(grid_.elevation_at(base));
+        if (from_elev - base_elev >= movement::kCliffStepBlockDeltaMillitiles) {
+            const TileCoord prev_t = step_toward(from, dir, range - 1);
+            const bool right_at_cliff_toe = grid_.in_bounds(prev_t) &&
+                (static_cast<int32_t>(grid_.elevation_at(prev_t)) - base_elev >=
+                 movement::kCliffStepBlockDeltaMillitiles);
+            if (right_at_cliff_toe) {
+                const TileCoord nudged = step_toward(base, dir, 1);
+                if (landing_ok(nudged) &&
+                    static_cast<int32_t>(grid_.elevation_at(nudged)) <= base_elev) {
+                    ok_out = true;
+                    return nudged;
+                }
+            }
+        }
+        ok_out = true;
+        return base;
+    }
+    for (int32_t extra = 1; extra <= 2; ++extra) {
+        const TileCoord cand = step_toward(from, dir, range + extra);
+        if (!landing_ok(cand)) continue;
+        const int32_t cand_elev = static_cast<int32_t>(grid_.elevation_at(cand));
+        if (from_elev - cand_elev >= movement::kCliffStepBlockDeltaMillitiles &&
+            !path_hits_uphill_cliff(from, dir, range + extra)) {
+            ok_out = true;
+            return cand;
+        }
+    }
+    ok_out = false;
+    return base;
+}
+
 // FUN_0101d8ed: the direction a victim is thrown, from the attacker's tile through the victim's tile; the directions
 // dir, +1, -1, +2, -2 are tried at the same range, 8 = cornered (no flight).
 uint8_t SimulationEngineImpl::knock_dir(TileCoord target, TileCoord attacker, int32_t range) const {
@@ -72,7 +131,9 @@ uint8_t SimulationEngineImpl::knock_dir(TileCoord target, TileCoord attacker, in
     static constexpr int kOffsets[5] = {0, 1, -1, 2, -2};
     for (int attempt = 0; attempt < 5; ++attempt) {
         const uint8_t d = static_cast<uint8_t>((d0 + kOffsets[attempt] + 8) % 8);
-        if (landing_ok(step_toward(target, d, range))) return d;
+        bool ok = false;
+        (void)resolve_cliff_landing(target, d, range, ok);
+        if (ok) return d;
     }
     return 8;
 }
@@ -91,8 +152,9 @@ TileCoord SimulationEngineImpl::pick_landing(const AntUnit& self, TileCoord from
     const uint32_t step = cardinal ? 2u : 1u;
     for (int i = 0; i < tries; ++i) {
         if (!(excl && excl[d])) {
-            const TileCoord k = step_toward(from, static_cast<uint8_t>(d), range);
-            if (landing_ok(k)) {
+            bool ok = false;
+            const TileCoord k = resolve_cliff_landing(from, static_cast<uint8_t>(d), range, ok);
+            if (ok) {
                 if (excl) excl[d] = true;
                 return k;
             }
@@ -128,6 +190,11 @@ bool SimulationEngineImpl::can_be_attacked_from(const AntUnit& t, TileCoord atta
     }
     if (grid_.terrain_class_at(attacker_tile) == movement::kTerrainWater) return false;
     if (grid_.terrain_class_at(tt) == movement::kTerrainWater) return false;
+    if (grid_.has_elevation() && grid_.in_bounds(attacker_tile) && grid_.in_bounds(tt)) {
+        const int32_t elev_diff = static_cast<int32_t>(grid_.elevation_at(tt)) -
+                                  static_cast<int32_t>(grid_.elevation_at(attacker_tile));
+        if (std::abs(elev_diff) >= movement::kCliffStepBlockDeltaMillitiles) return false;
+    }
     return true;
 }
 
@@ -204,7 +271,18 @@ void SimulationEngineImpl::deliver_pending_hit(AntUnit& a) {
 void SimulationEngineImpl::start_knock_flight(AntUnit& t, uint8_t kdir, uint8_t range, TileCoord tile) {
     const uint8_t face = static_cast<uint8_t>((kdir + 4) % 8);
     set_position(t, centre_x(tile), centre_y(tile));
-    const TileCoord land = step_toward(tile, kdir, range);
+    bool resolved_ok = false;
+    const TileCoord land = (kdir < movement::kDirectionCount)
+        ? resolve_cliff_landing(tile, kdir, static_cast<int32_t>(range), resolved_ok)
+        : step_toward(tile, kdir, range);
+    int16_t drop_elev = 0;
+    if (grid_.has_elevation() && grid_.in_bounds(tile) && grid_.in_bounds(land)) {
+        const int32_t d = static_cast<int32_t>(grid_.elevation_at(tile)) -
+                          static_cast<int32_t>(grid_.elevation_at(land));
+        if (d > 0) drop_elev = static_cast<int16_t>(std::min<int32_t>(d, 32000));
+    }
+    t.flight_tile = land;
+    t.flight_drop_elev = drop_elev;
     if (range == 1) {
         set_action(t, AntUnit::kActionHit, face, -1, -1, false);
     } else if (range == 4) {
@@ -213,6 +291,7 @@ void SimulationEngineImpl::start_knock_flight(AntUnit& t, uint8_t kdir, uint8_t 
     set_order_tile(t, land);
     t.flight_tile = land;
     set_order_kind(t, 0x0C);
+    t.flight_drop_elev = drop_elev;
     t.knock_flag = (kdir == 8);
 }
 
@@ -327,10 +406,19 @@ void SimulationEngineImpl::blast_hit(AntUnit& a, TileCoord at, TileCoord dest, u
     const uint8_t d = static_cast<uint8_t>((dir_from_to(at, dest) + 4) % 8);
     if (dmg) take_hit(a, src);
     set_position(a, centre_x(at), centre_y(at));
+    int16_t drop_elev = 0;
+    if (grid_.has_elevation() && at != dest && grid_.in_bounds(at) && grid_.in_bounds(dest)) {
+        const int32_t diff = static_cast<int32_t>(grid_.elevation_at(at)) -
+                             static_cast<int32_t>(grid_.elevation_at(dest));
+        if (diff > 0) drop_elev = static_cast<int16_t>(std::min<int32_t>(diff, 32000));
+    }
+    a.flight_tile = dest;
+    a.flight_drop_elev = drop_elev;
     set_action(a, AntUnit::kActionHit, d, -1, -1, false);
     set_order_kind(a, 0x0C);
     set_order_tile(a, dest);
     a.flight_tile = dest;
+    a.flight_drop_elev = drop_elev;
     a.knock_flag = (at == dest);
 }
 
@@ -398,6 +486,7 @@ void SimulationEngineImpl::tick_battle_clouds() {
 
 // FUN_0101c2e2 Drown (message 0x15): the ant plays the drowning clip on the tile; its hit points do not change.
 void SimulationEngineImpl::drown(AntUnit& a, TileCoord t) {
+    a.flight_drop_elev = 0;
     set_position(a, centre_x(t), centre_y(t));
     set_action(a, AntUnit::kActionDrown, static_cast<uint8_t>(a.facing), -1, -1, false);
     set_order_kind(a, AntUnit::kOrderNone);
@@ -478,7 +567,15 @@ void SimulationEngineImpl::bomb_victim(AntUnit& a, TileCoord at, TileCoord to) {
     a.flight_tile = to;
     a.knock_flag = (at == to);
     set_order_kind(a, AntUnit::kOrderBomb);
+    int16_t drop_elev = 0;
+    if (!a.knock_flag && grid_.has_elevation() && grid_.in_bounds(at) && grid_.in_bounds(to)) {
+        const int32_t diff = static_cast<int32_t>(grid_.elevation_at(at)) -
+                             static_cast<int32_t>(grid_.elevation_at(to));
+        if (diff > 0) drop_elev = static_cast<int16_t>(std::min<int32_t>(diff, 32000));
+    }
+    a.flight_drop_elev = drop_elev;
     set_action(a, AntUnit::kActionBlast, d, -1, -1, false);
+    a.flight_drop_elev = drop_elev;
     const uint32_t boom_owner = new_audio_owner();                            // the explosion sprite owns bombexp.wav (1144 ms) and is removed after 680 ms
     spawn_tile_effect("bombex", at.x, at.y, effect_spec::kBombexMs, boom_owner);
     audio_queue_.push_back(AudioEvent{SoundID::BombDetonate, centre_x(at), centre_y(at), 2, 255, boom_owner});
@@ -577,6 +674,7 @@ void SimulationEngineImpl::remove_ant(AntUnit& a) {
     claim_note(a);                                            // (a removed ant claims nothing)
     occ_note(a);                                              // (a removed ant that is still registered is out of step: deliver_pending_hit above may have put it back)
     a.hp = 0;
+    a.flight_drop_elev = 0;
     a.state = UnitState::Dead;
     a.death_status = (drowned ? DeathStatus::Drowned : DeathStatus::CombatKilled);
     a.loco_action = AntUnit::kActionNone;

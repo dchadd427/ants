@@ -530,7 +530,7 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
             std::string why;
             if (i + 1 >= argc) {
                 if (cfg.startup_error.empty()) cfg.startup_error = "--zoom needs a number from 0.05 to 2";
-            } else if (zoom::parse_level(argv[++i], cfg.zoom, why)) {
+            } else if (zoom::parse_level(argv[++i], cfg.zoom, why, zoom::kIn3D)) {
                 cfg.zoom_given = true;
             } else if (cfg.startup_error.empty()) {
                 cfg.startup_error = "--zoom " + why;

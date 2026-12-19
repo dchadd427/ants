@@ -1117,6 +1117,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     if (!flyover && view.tutorial_beacons != nullptr && !view.tutorial_beacons->empty()) {
         collect_tutorial_beacons_vfx(*view.tutorial_beacons, view.time_sec, vfx_data_);
     }
+    if (!units_.cliff_impacts().empty()) {
+        collect_cliff_impact_vfx(units_.cliff_impacts(), min_tx, max_tx, min_tz, max_tz, &world, vfx_data_);
+    }
     if (terrain_.has_sim_elevation()) {
         for (VfxGroundDisc3D& d : vfx_data_.alpha_discs) {
             d.y += terrain_.sample_sim_elevation(d.x, d.z);

@@ -74,6 +74,12 @@ public:
         flights_.clear();
         walks_.clear();
         last_normal_type_.clear();
+        linger_deaths_.clear();
+        cliff_impacts_.clear();
+        has_collect_time_ = false;
+        last_collect_time_ = 0.0f;
+        last_map_w_ = 0u;
+        last_map_h_ = 0u;
     }
 
     /// Collects all fog-visible, frustum-culled 3D ant instances from SceneList (single source of truth).
@@ -120,6 +126,7 @@ public:
                                                              float tx, float tz) noexcept;
     const std::vector<InstanceData3D>& instances() const noexcept { return flat_instances_; }
     const std::vector<DrawGroup>& draw_groups() const noexcept { return draw_groups_; }
+    const std::vector<CliffImpactVfx>& cliff_impacts() const noexcept { return cliff_impacts_; }
     uint64_t shadow_pose_hash() const noexcept { return shadow_pose_hash_; }
     uint32_t active_lod() const noexcept { return active_lod_; }
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
@@ -128,14 +135,35 @@ private:
     struct FlightTrack {
         float prev_tx{0.0f};
         float prev_tz{0.0f};
+        float prev_y{0.0f};
         float start_tx{0.0f};
         float start_tz{0.0f};
+        float start_y{0.0f};
         float target_tx{0.0f};
         float target_tz{0.0f};
+        float target_y{0.0f};
+        float drop_h{0.0f};
         float start_time{0.0f};
         float duration{0.35f};
         bool active{false};
+        bool is_knockback{false};
+        bool is_cliff_fall{false};
         uint64_t last_seen{0};
+    };
+
+    struct LingerDeath {
+        uint32_t id{0};
+        uint8_t player_id{0};
+        ants::sim::AntType type{ants::sim::AntType::Worker};
+        uint32_t variant{0};
+        float tx{0.0f};
+        float tz{0.0f};
+        float yaw{0.0f};
+        float hill_y{0.0f};
+        float ground_y{0.0f};
+        bool is_holding{false};
+        float elapsed{0.0f};
+        uint64_t last_sim_epoch{0};
     };
 
     struct WalkTrack {
@@ -174,6 +202,12 @@ private:
     std::unordered_map<uint32_t, FlightTrack> flights_;
     std::unordered_map<uint32_t, WalkTrack> walks_;
     std::unordered_map<uint32_t, ants::sim::AntType> last_normal_type_;
+    std::unordered_map<uint32_t, LingerDeath> linger_deaths_;
+    std::vector<CliffImpactVfx> cliff_impacts_;
+    float last_collect_time_{0.0f};
+    bool has_collect_time_{false};
+    uint32_t last_map_w_{0};
+    uint32_t last_map_h_{0};
     uint64_t collect_epoch_{0};
     uint64_t shadow_pose_hash_{14695981039346656037ull};
     uint32_t active_lod_{0};

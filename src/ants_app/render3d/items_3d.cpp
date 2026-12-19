@@ -720,7 +720,9 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             // petal z-fighting when a community map places identical flowers side-by-side.
             const int32_t stagger_idx = ((cell_c * 3 + cell_r * 5) & 3);
             const float canopy_scale = 0.985f + 0.012f * static_cast<float>(stagger_idx);
-            emit_item(item_idx, tx - 0.5f, tz - 0.5f, 0.0f, 0.0f, canopy_scale, "idle", time_sec + phase, false);
+            // Play `"dance"` for dancing plants (420 dflower1) when available, `"idle"` for resting plants.
+            const char* plant_clip = (spr.anim_id == 420u) ? "dance" : "idle";
+            emit_item(item_idx, tx - 0.5f, tz - 0.5f, 0.0f, 0.0f, canopy_scale, plant_clip, time_sec + phase, false);
         }
     }
 
@@ -776,7 +778,16 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         const uint32_t count = static_cast<uint32_t>(vec.size());
         const bool skip_sh = skip_shadow_[uidx] != 0u;
         const bool is_pu = is_powerup_[uidx] != 0u;
-        const bool is_dyn = item_uses_dynamic_shadow(is_pu, skip_sh);
+        bool has_anim = false;
+        if (!skip_sh && !is_pu && !is_grass_[uidx]) {
+            for (const InstanceData3D& inst : vec) {
+                if (inst.clip_max_row > 0.0f) {
+                    has_anim = true;
+                    break;
+                }
+            }
+        }
+        const bool is_dyn = item_uses_dynamic_shadow(is_pu || has_anim, skip_sh);
         if (is_dyn) {
             dynamic_shadow_instances_ += vec.size();
             for (const InstanceData3D& inst : vec) {

@@ -215,6 +215,7 @@ struct SceneAnt {
     bool is_on_mud{false};
     bool frozen{false};
     int32_t burn_elapsed_ms{-1};
+    int16_t flight_drop_elev{0};
 
     bool is_powering_up() const noexcept {
         return state == ants::sim::UnitState::PoweringUp || loco_clip == kGetPowClipId;

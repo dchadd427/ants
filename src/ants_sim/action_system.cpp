@@ -122,8 +122,12 @@ bool SimulationEngineImpl::action_cleanup(AntUnit& a, uint8_t old_action, uint8_
             if (new_action == AntUnit::kActionDeath || new_action == AntUnit::kActionDrown ||
                 new_action == AntUnit::kActionHit || new_action == AntUnit::kActionBlown ||
                 new_action == AntUnit::kActionBlast) {
+                if (new_action == AntUnit::kActionDeath || new_action == AntUnit::kActionDrown) {
+                    a.flight_drop_elev = 0;
+                }
                 break;                 // one flight replaces another without any ending
             }
+            a.flight_drop_elev = 0;
             if (!flag) {
                 const size_t sound_mark = audio_queue_.size();
                 const bool r = stun_or_die(a);          // 0x101e68c -> FUN_0102151a(1)

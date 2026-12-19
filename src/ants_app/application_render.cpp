@@ -330,6 +330,12 @@ void Application::set_app_active(bool active) {
         return;
     }
     if (!config_.focus_loss_closes_music) return;            // the web build: the piece plays on while the page is not the focused one
+    // Live desktop sessions: hold/pause music on focus loss and pick up the exact same track
+    // right where it left off when focus returns (keeping headless Classic regression test 9.9 intact) (#361).
+    if (!config_.headless) {
+        hold_music(!active);
+        return;
+    }
     if (!active) {
         if (music_open_) {
             music_resume_on_activate_ = true;

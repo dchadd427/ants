@@ -870,6 +870,8 @@ public:
     static uint8_t dir_from_to(TileCoord from, TileCoord to) noexcept;         // FUN_01017531 / FUN_01017560
     static TileCoord step_toward(TileCoord t, uint8_t dir, int32_t r) noexcept; // FUN_0101d9f7
     bool landing_ok(TileCoord k) const;
+    bool path_hits_uphill_cliff(TileCoord from, uint8_t dir, int32_t range) const noexcept;
+    TileCoord resolve_cliff_landing(TileCoord from, uint8_t dir, int32_t range, bool& ok_out) const;
     uint8_t knock_dir(TileCoord target, TileCoord attacker, int32_t range) const;   // FUN_0101d8ed
     TileCoord pick_landing(const AntUnit& self, TileCoord from, int32_t range, bool cardinal, bool* excl, bool use_rand);   // FUN_0101df5d
     void take_hit(AntUnit& t, uint8_t source_team);                             // FUN_01021627

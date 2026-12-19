@@ -1375,8 +1375,8 @@ void TerrainRenderer3D::sync_sim_elevation(const ants::sim::Grid& grid) {
 
     constexpr float kElevBaseline = 95.0f;
     constexpr float kElevVisualScale = 0.0048f;
-    constexpr float kElevMaxTiles = 1.92f;
-    constexpr float kElevTexRange = 2.0f;
+    constexpr float kElevMaxTiles = 4.20f;
+    constexpr float kElevTexRange = 4.50f;
 
     sim_elev_tiles_.assign(total, 0.0f);
     std::vector<float> tmp(total, 0.0f);
@@ -1491,7 +1491,7 @@ void TerrainRenderer3D::sync_sim_elevation(const ants::sim::Grid& grid) {
         }
     }
 
-    // Encode [0..2.0] world tiles as linear 16-bit R+G RGBA8 (GL_LINEAR is algebraically exact on R*65280 + G*255).
+    // Encode [0..4.5] world tiles as linear 16-bit R+G RGBA8 (GL_LINEAR is algebraically exact on R*65280 + G*255).
     elev_rgba_.resize(total * 4u);
     for (size_t i = 0u; i < total; ++i) {
         const float norm = std::clamp(sim_elev_tiles_[i] / kElevTexRange, 0.0f, 1.0f);

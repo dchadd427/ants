@@ -2529,7 +2529,7 @@ void test_elevated_3d_picking_and_rampdemo() {
               "screen_to_world_ground on +1.90 plateau resolves exact tile (20, 20)");
     }
 
-    // 2. RAMPDEMO.LVL food schedules: all 4 plateau pretzels + center lollipop are edible & ramps stay clear (#358)
+    // 2. RAMPDEMO.LVL food schedules: all 4 plateau pretzels + center lollipop + 2 sheer cliff-edge pretzels + 1 original = 8 edible foods (#358, #361)
     {
         assets::LevelData lvl;
         assets::LevelValidation rep;
@@ -2541,17 +2541,19 @@ void test_elevated_3d_picking_and_rampdemo() {
         if (rep.playable) {
             sim::Grid grid;
             check(grid.init_from_level(lvl), "RAMPDEMO.LVL initializes Grid cleanly");
-            check(grid.food_objects().size() == 6u, "RAMPDEMO.LVL has all 6 Block-2 food objects");
-            // Center lollipop (19..20, 19..20) and 4 middle plateau pretzels
+            check(grid.food_objects().size() == 8u, "RAMPDEMO.LVL has all 8 Block-2 food objects (incl. 2 cliff-edge pretzels)");
+            // Center lollipop (19..20, 19..20), 4 middle plateau pretzels, and 2 north sheer cliff summit pretzels
             const TileCoord food_cells[] = {
                 {19, 19}, {20, 19}, {19, 20}, {20, 20},
                 {16, 15}, {17, 15}, {16, 16}, {17, 16},
                 {22, 15}, {23, 15}, {22, 16}, {23, 16},
                 {16, 22}, {17, 22}, {16, 23}, {17, 23},
                 {22, 22}, {23, 22}, {22, 23}, {23, 23},
+                {14, 4},  {15, 4},  {14, 5},  {15, 5},
+                {18, 4},  {19, 4},  {18, 5},  {19, 5},
             };
             for (const TileCoord& c : food_cells) {
-                check(grid.food_object_at_cell(c) >= 0, "RAMPDEMO plateau lollipop/pretzel cell is edible food");
+                check(grid.food_object_at_cell(c) >= 0, "RAMPDEMO plateau/cliff lollipop/pretzel cell is edible food");
             }
             // Verify accidental SMALL.LVL ramp-blocking pretzels are gone
             check(grid.food_object_at_cell(TileCoord{31, 20}) < 0 &&
@@ -2560,6 +2562,28 @@ void test_elevated_3d_picking_and_rampdemo() {
                   grid.food_object_at_cell(TileCoord{21, 10}) < 0,
                   "RAMPDEMO slate ramps have no stray SMALL.LVL pretzels");
         }
+    }
+
+    // 3. 3.91-tile sheer cliff summit elevated oblique picking (#361)
+    {
+        Fixture f;
+        f.look_at(16, 6);
+        auto cliff_elev = [](const void*, float wx, float wz) noexcept -> float {
+            return (wx >= 12.0f && wx <= 22.0f && wz >= 2.0f && wz <= 7.0f) ? 3.91f : 0.0f;
+        };
+        f.cam.elevation_sampler = cliff_elev;
+        f.cam.elevation_ctx = nullptr;
+        f.cam.elevation_lift = 0.7535541f;
+
+        const uint32_t own = f.spawn(0, AntType::Worker, 16, 5);
+        f.settle();
+        const int32_t lift_px = f.cam.elevation_lift_px(16 * 32 + 16, 5 * 32 + 16);
+        check(lift_px >= 90 && lift_px <= 98, "3.91-tile sheer cliff lift is ~94 world px");
+        const int32_t vis_sy = f.sy(5 * 32 + 16 - lift_px);
+        expect_cursor("hover 3.91-tile cliff summit ant at lifted visual Y shows Select",
+                      f.cursor_px(f.sx(16 * 32 + 16), vis_sy), CursorType::Select);
+        f.click(f.sx(16 * 32 + 16), vis_sy);
+        check(f.selected(own), "clicking 3.91-tile cliff summit ant selects it pixel-exact");
     }
 }
 
