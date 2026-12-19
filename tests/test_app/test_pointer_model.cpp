@@ -2527,7 +2527,7 @@ void test_elevated_3d_picking_and_rampdemo() {
         f.cam.decks[1] = p;
         f.spawn(0, AntType::Worker, p.col(), p.row + 1);
         f.settle();
-        for (int x : {1, 16, 48, 95}) {
+        for (int x : {1, 16, 48, 95, 127}) {
             int sx = 0, sy = 0, wx = 0, wy = 0;
             const int px = p.col() * 32 + x;
             const int py = p.row * 32 + 48;

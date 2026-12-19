@@ -301,9 +301,20 @@ bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_
                 set_elevation(43 - x, y, MovingPlatform::rim);
             }
         }
-        for (const auto& p : platforms_)
-            drop_lunchbox(static_cast<uint32_t>(p.col() + 1), static_cast<uint32_t>(p.row),
-                          p.row == 17 ? 100u : 50u);
+        // Centerpiece (#400): a four-bite pizza whose 2x2 footprint sits in the middle of each 4x3 deck.
+        for (size_t id = 390; id <= 393; ++id)                         // (the map's tile dictionary does not name the pizza stages)
+            if (id < graphic_kept_.size()) graphic_kept_[id] = 1;
+        for (const auto& p : platforms_) {
+            FoodObject pizza;
+            pizza.row = static_cast<uint16_t>(p.row + 1);
+            pizza.col = static_cast<uint16_t>(p.col() + 2);
+            pizza.units = 4;
+            pizza.value = static_cast<uint16_t>(p.row == 17 ? 50 : 30);
+            pizza.remaining = 4;
+            pizza.thresholds = {4, 3, 2, 1, 0};
+            pizza.stage_tiles = {390, 391, 392, 393, 0x7FFEu};
+            add_food_object(std::move(pizza));
+        }
     } else if (level.description == "3D Plateau & Ramps Demo") {
         generate_ramp_demo_elevation();
     }

@@ -638,8 +638,12 @@ void capture_cliff361(SDL_Window* window, const Options& opt) {
 
     if (canyon) {
         for (const auto& p : sim.grid().platforms()) {
-            sim.spawn_unit(0u, AntType::Worker, {p.col(), p.row + 1});
-            sim.spawn_unit(1u, AntType::Worker, {p.col() + 2, p.row + 1});
+            // Five riders ring the 2x2 pizza of each 4x3 deck (#400).
+            sim.spawn_unit(0u, AntType::Worker, {p.col(), p.row});
+            sim.spawn_unit(1u, AntType::Worker, {p.col() + 3, p.row});
+            sim.spawn_unit(0u, AntType::Worker, {p.col(), p.row + 2});
+            sim.spawn_unit(1u, AntType::Combat, {p.col() + 3, p.row + 2});
+            sim.spawn_unit(2u, AntType::Worker, {p.col() + 1, p.row + 2});
             sim.spawn_unit(2u, AntType::Combat, {15, p.row});
             sim.spawn_unit(3u, AntType::Worker, {28, p.row});
         }

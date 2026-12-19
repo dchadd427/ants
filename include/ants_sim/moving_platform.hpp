@@ -5,11 +5,13 @@
 
 namespace ants::sim {
 
+// Spacious 4x3 deck (#400): room for 4-5 riders around a 2x2 centerpiece. The
+// east berth is column 23 so the deck ends flush with the east rim (x >= 27).
 // The logical footprint moves at half-cell crossings. The signed remainder
 // belongs to the entire deck (riders, cargo and pointer projection alike).
 struct MovingPlatform {
     static constexpr int16_t rim = 720;
-    static constexpr int west = 17, east = 24, width = 3, depth = 2;
+    static constexpr int west = 17, east = 23, width = 4, depth = 3;
     static constexpr int dwell = 80, travel = 112, half = dwell + travel;
     int row{};
     int phase{};

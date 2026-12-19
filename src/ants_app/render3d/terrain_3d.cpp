@@ -2098,7 +2098,7 @@ float TerrainRenderer3D::sample_sim_elevation(float wx, float wz) const noexcept
         for (const auto& p : decks_) {
             const float x = wx - static_cast<float>(p.x256) / 256.0f;
             const float z = wz - static_cast<float>(p.row);
-            if (x >= 0 && x < 3 && z >= 0 && z < 2) return 3.912f;
+            if (x >= 0 && x < static_cast<float>(sim::MovingPlatform::width) && z >= 0 && z < static_cast<float>(sim::MovingPlatform::depth)) return 3.912f;
         }
         const int edge = sim::MovingPlatform::bank(static_cast<int>(wz));
         return wx < static_cast<float>(edge) || wx >= static_cast<float>(44 - edge) ? 3.912f : 0.0f;

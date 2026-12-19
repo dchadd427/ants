@@ -662,7 +662,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                         dz_adj = -0.44f;
                         sc_adj = 0.94f;
                     }
-                    emit_item(item_idx, ac, ar + dz_adj, 0.0f, 0.0f, sc_adj, "idle", time_sec + phase, fog.instance_flags,
+                    const float deck_dx = hyper_terrain ? hyper_terrain->deck_offset(ac, ar) : 0.0f;   // (#400: the pizza rides its deck)
+                    emit_item(item_idx, ac + deck_dx, ar + dz_adj, 0.0f, 0.0f, sc_adj, "idle", time_sec + phase, fog.instance_flags,
                               true, -1.0f, 1.0f, 0u, true, &s);
                 }
                 break;
