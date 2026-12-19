@@ -71,6 +71,8 @@ float distanceAt(vec2 uv) {
 vec3 computeContactOcclusion(vec2 uv) {
     float z = distanceAt(uv);
     vec2 slope = clamp(vec2(dFdx(z), dFdy(z)), vec2(-0.045), vec2(0.045));
+    // Beyond the perspective focal plane adjacent pixels span too much depth for contact AO.
+    if (u_projection.x == 0.0 && z >= 22.0) return vec3(1.0);
     // Static 4x4 Bayer phase prevents temporal shimmer during camera pans.
     ivec2 px = ivec2(mod(floor(uv / max(u_pixel, vec2(1e-6))), 4.0));
     float bayer = float((px.x + px.y * 4) % 16) / 16.0;
@@ -121,6 +123,7 @@ vec3 computeContactOcclusion(vec2 uv) {
     float sscs = 1.0 - sunOccl * 0.62;
     float occ = clamp(gtao * sscs, 0.14, 1.0);
     // Crisp neutral-cool outdoor sky shadow fill (zero terracotta/salmon shadow cast!).
+    if (u_projection.x == 0.0) occ = mix(occ,1.0,smoothstep(15.0,22.0,z));
     return pow(vec3(occ), vec3(1.03, 1.00, 0.96));
 }
 )GLSL" R"GLSL(
@@ -269,12 +272,13 @@ void main() {
     float lensR = length(lensP);
     float radialSoft = smoothstep(0.36, 0.94, lensR);
     float tiltBand = smoothstep(0.24, 0.56, abs(v_uv.y - 0.48));
-    if (radialSoft > 0.001 || tiltBand > 0.001) {
+    float distant = u_projection.x == 0.0 ? smoothstep(16.0,26.0,distanceAt(v_uv)) : 0.0;
+    if (radialSoft > 0.001 || tiltBand > 0.001 || distant > 0.001) {
         float zCenter = distanceAt(vec2(0.5, 0.5));
         float zHere = distanceAt(v_uv);
         float depthFactor = smoothstep(0.35, 2.30, abs(zHere - zCenter));
         float opticalBlur = max(radialSoft * 0.84, tiltBand * (0.60 + 0.40 * depthFactor));
-        float coc = clamp(opticalBlur, 0.0, 1.0) * 3.4;
+        float coc = clamp(max(opticalBlur,distant), 0.0, 1.0) * 3.4;
         if (coc > 0.22) {
             const vec2 kBokehTaps[8] = vec2[8](
                 vec2(+0.216955, +0.124220),

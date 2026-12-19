@@ -4,6 +4,7 @@
 #include "ants_app/canvas_layout.hpp"
 #include "shaders_3d_pbr.inc"
 #include "shaders_3d_sky.inc"
+#include "shaders_3d_podium.inc"
 
 #include <algorithm>
 #include <chrono>
@@ -289,7 +290,8 @@ void build_shadow_light_vp(const float key_dir[3],
 
 float Renderer3D::shadow_half_extent(float half_w, float half_h) noexcept {
     // A rotated light basis can project the full viewport diagonal onto one axis.
-    return std::max(8.0f, std::hypot(half_w, half_h) + kShadowEdgeGuard + kMaxShadowPanPad);
+    // The cache accepts motion on both axes at once, including diagonal flyovers.
+    return std::max(8.0f, std::hypot(half_w + kMaxShadowPanPad, half_h + kMaxShadowPanPad) + kShadowEdgeGuard);
 }
 
 Renderer3D::~Renderer3D() {
@@ -399,6 +401,7 @@ bool Renderer3D::init(const std::string& data_root,
         !sky_prog_.compile("atmosphere_sky", kAtmosphereSkyVs, kAtmosphereSkyFs, error_out) ||
         !start_sky_prog_.compile("start_backdrop_sky", kAtmosphereSkyVs, kStartBackdropSkyFs, error_out) ||
         !apron_prog_.compile("meadow_apron", kMeadowApronVs, kMeadowApronFs, error_out) ||
+        (!use_glsl_es300() && !podium_ground_prog_.compile("podium_ground", kPodiumVs, kPodiumFs, error_out)) ||
         !fxaa_prog_.compile("scene_fxaa", kSceneFxaaVs, kSceneFxaaFs, error_out) ||
         !fsr1_prog_.compile("scene_fsr1", kSceneFxaaVs, kWebFsr1Fs, error_out)) {
         shutdown();
@@ -589,6 +592,7 @@ void Renderer3D::shutdown() noexcept {
     sky_prog_.destroy();
     start_sky_prog_.destroy();
     apron_prog_.destroy();
+    podium_ground_prog_.destroy();
     destroy_hyper_hdr_fbo();
     destroy_hyper_photo_and_debris();
     hyper_bloom_prog_.destroy();
@@ -1057,7 +1061,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             min_tx = std::max(0.0f, mid_x - 36.0f); max_tx = std::min(map_w, mid_x + 36.0f);
             min_tz = std::max(0.0f, mid_z - 36.0f); max_tz = std::min(map_h, mid_z + 36.0f);
         }
-        half_w = half_h = 18.0f;
+        // Concentrate the menu shadow atlas on the focal colony. Beyond this
+        // range the perspective pass already blends into atmospheric haze.
+        half_w = half_h = view.flyover.start_backdrop.enabled && hyperrealism_preview_ ? 9.5f : 18.0f;
     } else {
         cam3d = Camera3D::from_2d(static_cast<double>(view.cam_x_px), static_cast<double>(view.cam_y_px),
                                   view.zoom, LayoutRect{view.view_x, view.view_y, view.viewport_w, view.viewport_h});
@@ -1194,6 +1200,10 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     if (use_start_backdrop) {
         sb_mood = evaluate_start_backdrop_mood(view.flyover.start_backdrop.diurnal_phase);
         preset.terrain = sb_mood.terrain;
+        if (hyper_terrain_ptr != nullptr) {
+            preset.terrain.shadow_strength = std::min(0.86f, preset.terrain.shadow_strength * 1.12f);
+            preset.terrain.shadow_softness *= 0.78f;
+        }
         std::memcpy(preset.rim_dir, sb_mood.rim_dir, sizeof(preset.rim_dir));
         std::memcpy(preset.rim_color, sb_mood.rim_color, sizeof(preset.rim_color));
         std::memcpy(preset.env_key_tint, sb_mood.env_key_tint, sizeof(preset.env_key_tint));
@@ -1252,7 +1262,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     const bool include_grass_shadows = (view.graphics_quality >= GraphicsQuality::High);
     const bool high_detail_unit_shadows = (view.graphics_quality >= GraphicsQuality::High);
     if (view.shadows_enabled) {
-        const int32_t desired_shadow_size = shadow_map_size_for(view.graphics_quality, is_mobile_web);
+        const int32_t requested = shadow_map_size_for(view.graphics_quality, is_mobile_web);
+        const int32_t desired_shadow_size = use_start_backdrop && hyper_terrain_ptr != nullptr
+            ? std::min(requested, 2048) : requested;
         const bool failed_this_size = shadow_target_failed_ && failed_shadow_size_ == desired_shadow_size;
         if (!failed_this_size && (shadow_fbo_ == 0u || shadow_tex_ == 0u || shadow_map_size_ != desired_shadow_size)) {
             std::string shadow_err;
@@ -1271,6 +1283,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                                     (web_target_w_ <= 0 || web_target_h_ <= 0) &&
                                     web_gpu_timer_.timings().supported;
     web_gpu_timer_.set_enabled(view.show_gpu_timings || web_dyn_res_active);
+#else
+    const bool adapt_menu = use_start_backdrop && hyper_terrain_ptr && fsr1_prog_ && view.render_scale >= 0.999f;
+    web_gpu_timer_.set_enabled(perf_log_.enabled || adapt_menu);
 #endif
     const float shadow_half = shadow_half_extent(half_w, half_h);
     if (view.shadows_enabled && shadow_fbo_ != 0u && shadow_tex_ != 0u) {
@@ -1405,8 +1420,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                 (hyper_debris_grid_hash_ * UINT64_C(0xD6E8FEB86659FD93)) ^
                 (hyperrealism_preview_ ? UINT64_C(0xA5A5A5A5) : UINT64_C(0));
             const bool static_unchanged =
-                shadow_static_valid_ && shadow_valid_ && !flyover && within_shadow_pad &&
-                (is_panning || static_key == last_static_hash_) &&
+                shadow_static_valid_ && shadow_valid_ && (!flyover || use_start_backdrop) && within_shadow_pad &&
+                ((!flyover && is_panning) || static_key == last_static_hash_) &&
                 world.fog_of_war_enabled == last_shadow_fog_ && view.hud_team_id == last_shadow_hud_team_ &&
                 view.lighting_preset == last_shadow_lighting_ && view.graphics_quality == last_shadow_quality_ &&
                 include_grass_shadows == last_shadow_grass_ && sun_delta <= 0.003f &&
@@ -1464,7 +1479,15 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     // 3. Configure main viewport & hard GL scissor (or lazy offscreen scene FBO / WebGL2 MSAA FBO)
     if (!stats_.shadow_updated_this_frame) web_gpu_timer_.begin_frame();
 #if !defined(__EMSCRIPTEN__)
-    const float req_render_scale = std::isfinite(view.render_scale) ? std::clamp(view.render_scale, 0.5f, 1.0f) : 1.0f;
+    float req_render_scale = std::isfinite(view.render_scale) ? std::clamp(view.render_scale, 0.5f, 1.0f) : 1.0f;
+    if (adapt_menu) {
+        // The flyover timer ends before the full-resolution lobby and menu draw.
+        // Reserve 6 ms for them in the shared controller's 14 ms GPU budget.
+        const auto& timing = web_gpu_timer_.timings();
+        req_render_scale = web_dyn_res_.update(timing.total_ms + 6.0f, timing.valid);
+    } else {
+        web_dyn_res_.reset();
+    }
     const int32_t scaled_vp_w = (req_render_scale < 0.999f)
         ? std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(gl_vp_w) * static_cast<double>(req_render_scale))), 64, gl_vp_w)
         : gl_vp_w;
@@ -1796,12 +1819,20 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 #endif
     if (hyper) {
         // Opaque debris is drawn before the (expensive) terrain shader so early-Z rejects covered ground fragments.
-        const float debris_rect[4]{min_tx - 1.0f, max_tx + 1.0f, min_tz - 1.0f, max_tz + 1.0f};
+        float debris_rect[4]{min_tx - 1.0f, max_tx + 1.0f, min_tz - 1.0f, max_tz + 1.0f};
+        if (use_start_backdrop) {
+            // Beyond the focus range individual pebbles are subpixel.
+            debris_rect[0] = camera_pos[0] - 24.0f;
+            debris_rect[1] = camera_pos[0] + 24.0f;
+            debris_rect[2] = camera_pos[2] - 24.0f;
+            debris_rect[3] = camera_pos[2] + 24.0f;
+        }
         draw_hyper_debris(view_proj, cached_light_vp_, camera_pos, preset.terrain.key_dir, preset.terrain.key_color,
                           preset.terrain.fill_dir, preset.terrain.fill_color, preset.terrain.sky_color,
                           preset.terrain.ground_color, shadow_texel, preset.terrain.shadow_strength,
                           use_shadow, shadow_bind_tex, view.time_sec, debris_rect);
-    }    bind_hyper_terrain_textures(hyper);
+    }
+    bind_hyper_terrain_textures(hyper);
     const bool has_photo = hyper && hyper_photo_albedo_ != 0u && hyper_photo_normal_ != 0u && hyper_photo_rh_ != 0u;
     const bool has_hdri = hyper && hyper_hdri_tex_ != 0u;
     stats_.terrain_draw_calls += terrain_.draw_pass(
@@ -1844,7 +1875,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         // Terrain leaves the repeating detail LUT on unit 6 and optional grass photos on 8.
         apron_prog_.set_int("u_turf", has_photo ? 8 : 6);
         apron_prog_.set_int("u_photo", has_photo ? 1 : 0);
-        if (alpha_feather) {
+        const bool scenic = alpha_feather && use_start_backdrop && hyper;
+        if (alpha_feather && !scenic) {
             gl::draw_arrays(gl::kTriangles, 0, 24);
         } else {
             apron_prog_.set_int("u_vista", 1);
@@ -1862,6 +1894,19 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                 gl::draw_arrays_instanced(gl::kTriangles, 0, 244 * 3, static_cast<gl::GLsizei>(end - first));
                 ++stats_.terrain_draw_calls;
             };
+            // Flyover bounds are clamped to the map. Include the rim at equality and
+            // limit distant submissions to the camera's atmospheric range.
+            if (scenic) {
+                const float reach = view.flyover.fog_end;
+                const auto rim = [&](int side, float distance, float along, float length) {
+                    if (distance < reach) draw_side(side, along - reach, along + reach, length);
+                };
+                gl::depth_mask(gl::kTrue);
+                rim(0, camera_pos[2], camera_pos[0], map_w);
+                rim(1, map_h - camera_pos[2], camera_pos[0], map_w);
+                rim(2, camera_pos[0], camera_pos[2], map_h);
+                rim(3, map_w - camera_pos[0], camera_pos[2], map_h);
+            }
             if (min_tz < 0.0f) draw_side(0, min_tx, max_tx, map_w);
             if (max_tz > map_h) draw_side(1, min_tx, max_tx, map_w);
             if (min_tx < 0.0f) draw_side(2, min_tz, max_tz, map_h);

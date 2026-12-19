@@ -118,6 +118,7 @@ void MenuBackdrop3D::reset_demo_match(uint32_t prewarm_ticks) {
     sim_.set_game_mode(sim::GameMode::HighestScore);
     sim_.set_viewing_player_id(0u);
     sim_.init(level_, seed_, roster_mask_);
+    if (mode_ == Mode::StartMenu) sim_.generate_procedural_elevation();
     tick_accumulator_ = 0.0f;
 
     if (!bots_allowed_) return;
@@ -187,7 +188,8 @@ bool MenuBackdrop3D::activate(const std::string& map_path, Mode mode, uint32_t s
     }
 
     if (level_loaded_ && !map_path.empty() && map_path == loaded_map_path_) {
-        if (bots_allowed_ && sim_.current_tick() < 20u) {
+        if ((prev_mode != mode && (prev_mode == Mode::StartMenu || mode == Mode::StartMenu)) ||
+            (bots_allowed_ && sim_.current_tick() < 20u)) {
             reset_demo_match((mode == Mode::StartMenu) ? kStartMenuPrewarmTicks : kMapSelectPrewarmTicks);
         }
         return true;
@@ -199,8 +201,13 @@ bool MenuBackdrop3D::activate(const std::string& map_path, Mode mode, uint32_t s
 }
 
 bool MenuBackdrop3D::select_map(const std::string& map_path, Mode mode) {
+    const bool was_start = mode_ == Mode::StartMenu;
     mode_ = mode;
     active_ = true;
+    if (level_loaded_ && was_start != (mode == Mode::StartMenu) &&
+        (map_path.empty() || map_path == loaded_map_path_)) {
+        reset_demo_match(was_start ? kMapSelectPrewarmTicks : kStartMenuPrewarmTicks);
+    }
     if (map_path.empty()) return level_loaded_;
     if (level_loaded_ && map_path == loaded_map_path_) {
         return true;
@@ -371,7 +378,14 @@ bool MenuBackdrop3D::render(Renderer& renderer, int32_t canvas_w, int32_t canvas
     renderer.set_health_marks(health::Setting{health::When::Off, health::Style::Bar}, 1.0, false);
     renderer.set_health_changes(nullptr, 0);
 
-    const render3d::FlyoverCamera3D fly = current_flyover_camera();
+    render3d::FlyoverCamera3D fly = current_flyover_camera();
+    if (fly.start_backdrop.enabled && renderer.hyperrealism_preview()) {
+        // Keep the colony below the horizon and the nearest meadow in clear focus.
+        fly.target[1] -= 0.65f;
+        fly.fog_start += 4.0f;
+        fly.fog_end += 6.0f;
+        fly.edge_fade_tiles = 0.55f;
+    }
     renderer.set_flyover_camera(fly);
     renderer.render_world(sim_.get_world_state(), sim_.grid(), -1, {}, false, false, -1, -1, -1, tick_accumulator_);
     renderer.clear_flyover_camera();

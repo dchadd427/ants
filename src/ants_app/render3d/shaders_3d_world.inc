@@ -1094,6 +1094,17 @@ vec3 applyFlyoverHaze(vec3 col, vec3 wp) {
 void tgHexBombPhoto(vec2 uv, float layer, out vec3 outAlb, out vec3 outNrm, out vec3 outRh) {
     vec2 dx = dFdx(uv);
     vec2 dy = dFdy(uv);
+    // A grazing flyover spans many texels per pixel. Sample the footprint mip
+    // directly to avoid anisotropic fan-out on every layer.
+    if (u_isOrtho == 0) {
+        float footprint = max(length(dx),length(dy))*float(textureSize(u_photoAlbedoArr,0).x);
+        float lod = max(0.0,log2(max(footprint,1.0))-0.85);
+        vec3 st = vec3(uv,layer);
+        outAlb = textureLod(u_photoAlbedoArr,st,lod).rgb;
+        outNrm = normalize(textureLod(u_photoNormalArr,st,lod).xyz*2.0-1.0);
+        outRh = textureLod(u_photoRhArr,st,lod).rgb;
+        return;
+    }
     vec2 s = mat2(1.0, 0.0, -0.57735027, 1.15470054) * uv;
     vec2 i = floor(s);
     vec2 f = fract(s);
@@ -2115,7 +2126,10 @@ void main() {
             vec2 mudUv = p * 0.19;
             float pomDepthScale = 0.068 * pDry * clamp(aaPeb * 1.15, 0.25, 1.0);
             float pomHitH = 0.5;
-            if (pDry > 0.05 && paving < 0.92 && depth < 0.04 && mudField < 0.85) {
+            if (u_isOrtho == 0) {
+                float h = textureLod(u_photoRhArr,vec3(dryUv,0.0),2.5).g;
+                dryUv -= Vpom.xz*pomDepthScale*(0.5-h);
+            } else if (pDry > 0.05 && paving < 0.92 && depth < 0.04 && mudField < 0.85) {
                 vec2 pDir = (Vpom.xz / max(Vpom.y, 0.42)) * pomDepthScale;
                 const int kPomSteps = 5;
                 float layerD = 1.0 / float(kPomSteps);
