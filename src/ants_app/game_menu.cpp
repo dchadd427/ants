@@ -79,11 +79,11 @@ struct SectionName {
     bool in_watch;
 };
 constexpr std::array<SectionName, 5> kSections = {{
-    {Section::Sound, "sound", "Sound", true},
+    {Section::Sound, "sound", "Audio", true},
     {Section::Video, "video", "Video", true},
     {Section::Interface, "interface", "Interface", true},
     {Section::Controls, "controls", "Controls", true},
-    {Section::Game, "game", "Game", false},
+    {Section::Game, "game", "Gameplay", false},
 }};
 
 constexpr std::array<ControlLine, 6> kMouse = {{{"Left click", "Select, order", false}, {"Right click", "Special order, move", false}, {"Drag", "Rubber band", false}, {"Wheel", "Zoom", false},

@@ -151,8 +151,14 @@ class TheStates(unittest.TestCase):
 
     @needs("web/game_menu.css")
     def test_the_leave_button_and_sheen(self):
-        leave = re.search(r"\.gm-leave \{([^}]*)\}", strip(read("web/game_menu.css"))).group(1)
-        self.assertIn("box-shadow: var(--bevel), ", leave)
+        menu_css = strip(read("web/game_menu.css"))
+        leave = re.search(r"\.gm-leave \{([^}]*)\}", menu_css).group(1)
+        self.assertIn("var(--danger-bg", leave)
+        self.assertIn("var(--danger-border", leave)
+        self.assertIn("var(--danger-text", leave)
+        self.assertNotIn("#9d0d17", menu_css.lower())
+        back = re.search(r"\.gm-back[^{]*\{([^}]*)\}", menu_css).group(1)
+        self.assertIn("var(--glass-card", back)
         self.assertIn("rgba(255, 255, 255, 0) 18%", token(read(REFERENCE), "sheen"))
 
     def test_focus_is_as_it_was_on_the_pages_that_this_tree_has(self):
