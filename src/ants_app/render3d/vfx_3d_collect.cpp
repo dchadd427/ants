@@ -492,55 +492,17 @@ void emit_bump_spark(float x, float z, uint32_t elapsed_ms, uint32_t duration_ms
     }
 }
 
-// Ctrl+1..4 emote cue (Issue #422): an overhead comic halo with orbiting flash-stars (wave gold, cheer white, taunt class-tinted, dance pink),
-// plus bespoke 3D class-trait taunt VFX on Ctrl+3 (Fire Ant fingertip flame, Bomber fuse sparkler & powder puffs, Combat double-bicep flex glints,
-// Thief mischievous gold-crumb sparkles, Swimmer snorkel water-bubble jet & flipper splash, Worker antenna salute starbursts & hop halo).
+// Ctrl+1..4 emote accents (Issue #422): zero additive bloom orbs, overhead halos, or ground light blobs so the 3D ant
+// models and skeletal/procedural poses read 100% crisp and unwashed; Ctrl+3 adds only tight, realistically scaled physical
+// class-trait accents where warranted (Fire Ant candle-sized fingertip flame, Bomber rucksack fuse pinprick sparks & faint
+// smoke wisp, Swimmer translucent aqua snorkel droplets).
 void emit_emote_cue(const SceneAnt& ant, float x, float z, float time_sec, VfxFrameData& out) {
     const uint8_t kind = ant.emote_kind;
     const float dur = static_cast<float>(ants::sim::emote_duration_ticks(static_cast<ants::sim::EmoteKind>(kind))) * 0.05f;
     if (dur <= 0.0f) return;
     const float age = static_cast<float>(ant.emote_elapsed_ticks) * 0.05f;
     const float env = std::min(smooth01(age / 0.18f), smooth01((dur - age) / 0.25f));
-    if (env <= 0.01f) return;
-    float rgb[3] = {1.0f, 0.86f, 0.30f};
-    int stars = 4;
-    switch (kind) {
-        case 1: break;                                                              // wave: warm gold
-        case 2: rgb[0] = 1.0f; rgb[1] = 0.97f; rgb[2] = 0.74f; stars = 6; break;    // cheer: bright white-gold burst
-        case 3:
-            switch (ant.type) {
-                case ants::sim::AntType::Fire:    rgb[0] = 1.00f; rgb[1] = 0.56f; rgb[2] = 0.12f; break;
-                case ants::sim::AntType::Bomber:  rgb[0] = 1.00f; rgb[1] = 0.44f; rgb[2] = 0.16f; break;
-                case ants::sim::AntType::Combat:  rgb[0] = 1.00f; rgb[1] = 0.26f; rgb[2] = 0.36f; break;
-                case ants::sim::AntType::Thief:   rgb[0] = 1.00f; rgb[1] = 0.86f; rgb[2] = 0.22f; break;
-                case ants::sim::AntType::Swimmer: rgb[0] = 0.32f; rgb[1] = 0.90f; rgb[2] = 1.00f; break;
-                default:                          rgb[0] = 1.00f; rgb[1] = 0.84f; rgb[2] = 0.28f; break;
-            }
-            stars = 3;
-            break;
-        default: rgb[0] = 1.0f; rgb[1] = 0.45f; rgb[2] = 0.86f; stars = 5; break;   // dance: party pink
-    }
-    const float bob = 0.04f * std::sin(time_sec * 7.0f + hash01(ant.id * 13u + 5u) * 6.28f);
-    const float head_y = 1.18f + bob;
-    out.additive_billboards.push_back(VfxBillboard3D{
-        x, head_y, z, 0.32f * (0.7f + 0.3f * env),
-        age, 1.0f, 0.0f, hash01(ant.id * 29u + 3u),
-        rgb[0], rgb[1], rgb[2], 0.30f * env,
-        2.0f, 6.0f, 0.55f, 0.0f
-    });
-    for (int i = 0; i < stars; ++i) {
-        const float ang = time_sec * (kind == 4 ? 5.2f : 3.1f) + static_cast<float>(i) * (6.2831853f / static_cast<float>(stars));
-        const float rad = 0.26f + 0.05f * std::sin(time_sec * 4.0f + static_cast<float>(i));
-        const float tw = 0.5f + 0.5f * std::sin(time_sec * 9.0f + static_cast<float>(i) * 1.7f);
-        out.additive_billboards.push_back(VfxBillboard3D{
-            x + std::cos(ang) * rad, head_y + 0.05f * std::sin(ang * 2.0f), z + std::sin(ang) * rad,
-            0.10f + 0.06f * tw, age, 2.0f, ang, 0.17f * static_cast<float>(i),
-            rgb[0], rgb[1], rgb[2], env * (0.52f + 0.4f * tw),
-            3.0f, 0.0f, 0.0f, 0.0f
-        });
-    }
-
-    if (kind != 3u) return;
+    if (env <= 0.01f || kind != 3u) return;
 
     // Exact 3D model-to-world anchor transform matching UnitsRenderer3D::collect (roll -> pitch -> yaw -> scale -> translate)
     static constexpr float kFacingYaw[8] = {
@@ -575,220 +537,120 @@ void emit_emote_cue(const SceneAnt& ant, float x, float z, float time_sec, VfxFr
 
     switch (ant.type) {
         case ants::sim::AntType::Fire: {
-            // Flickering pyromancer flame dancing right off Fire Ant's outstretched front-left fingertip
+            // Small, tight, crisp candle-sized flame rising upward off Fire Ant's outstretched front-left fingertip (alpha-only: zero HDR bloom washout)
             float fx_w = 0.0f, fy_w = 0.0f, fz_w = 0.0f;
-            to_world(0.215f, 0.495f, 0.195f, fx_w, fy_w, fz_w);
-            const float flick = 0.88f + 0.12f * std::sin(time_sec * 23.0f + static_cast<float>(ant.id));
-            // Hot bright golden-white inner flame core right on the fingertip
-            out.additive_billboards.push_back(VfxBillboard3D{
-                fx_w, fy_w + 0.055f, fz_w, 0.22f * env * flick,
-                std::fmod(time_sec * 2.4f, 1.0f), 1.45f, std::sin(time_sec * 9.0f) * 0.16f,
-                hash01(ant.id * 41u + 7u),
-                1.00f, 0.94f, 0.56f, env * 0.98f,
-                2.0f, 4.0f, 0.72f, 0.0f
+            to_world(0.296f, 0.352f, 0.152f, fx_w, fy_w, fz_w);
+            const float flick = 0.90f + 0.10f * std::sin(time_sec * 19.0f + static_cast<float>(ant.id));
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                fx_w, fy_w + 0.088f, fz_w, 0.076f * (0.45f + 0.55f * env) * flick,
+                0.16f + 0.06f * std::sin(time_sec * 11.0f), 1.55f,
+                std::sin(time_sec * 7.5f) * 0.08f, hash01(ant.id * 41u + 7u),
+                1.00f, 0.68f, 0.14f, env * 0.94f,
+                0.0f, 0.26f, 0.0f, 0.0f
             });
-            // Layered curling FBM flame tongues dancing upward off his fingertip
-            for (int i = 0; i < 5; ++i) {
-                const float cyc = std::fmod(time_sec * (2.5f + static_cast<float>(i) * 0.32f) + static_cast<float>(i) * 0.20f, 1.0f);
-                const float f_env = smooth01(cyc / 0.16f) * (1.0f - smooth01((cyc - 0.38f) / 0.62f)) * env;
-                const float sway_x = std::sin(time_sec * 8.5f + cyc * 4.2f + static_cast<float>(i)) * 0.026f * cyc;
-                const float sway_z = std::cos(time_sec * 7.3f + cyc * 3.8f + static_cast<float>(i)) * 0.020f * cyc;
+            for (int i = 0; i < 3; ++i) {
+                const float cyc = std::fmod(time_sec * 2.3f + static_cast<float>(i) * 0.3333f, 1.0f);
+                const float f_env = smooth01(cyc / 0.20f) * (1.0f - smooth01((cyc - 0.46f) / 0.54f)) * env;
+                if (f_env <= 0.02f) continue;
+                const float sway_x = std::sin(time_sec * 7.5f + cyc * 3.8f + static_cast<float>(i)) * 0.009f * cyc;
+                const float sway_z = std::cos(time_sec * 6.8f + cyc * 3.4f + static_cast<float>(i)) * 0.007f * cyc;
                 out.alpha_billboards.push_back(VfxBillboard3D{
-                    fx_w + sway_x, fy_w + 0.035f + cyc * 0.25f, fz_w + sway_z,
-                    lerpf(0.18f, 0.26f, cyc) * (0.70f + 0.30f * flick),
-                    cyc, 1.52f, std::sin(time_sec * 6.0f + static_cast<float>(i)) * 0.22f,
+                    fx_w + sway_x, fy_w + 0.084f + cyc * 0.096f, fz_w + sway_z,
+                    lerpf(0.082f, 0.056f, cyc) * (0.88f + 0.12f * flick),
+                    cyc, 1.58f, std::sin(time_sec * 5.5f + static_cast<float>(i)) * 0.12f,
                     hash01(ant.id * 59u + static_cast<uint32_t>(i) * 13u),
-                    1.00f, lerpf(0.86f, 0.34f, cyc), lerpf(0.28f, 0.03f, cyc), f_env * 0.96f,
-                    0.0f, lerpf(0.72f, 0.24f, cyc), 0.0f, 0.0f
+                    1.00f, lerpf(0.66f, 0.26f, cyc), lerpf(0.12f, 0.02f, cyc), f_env * 0.92f,
+                    0.0f, lerpf(0.22f, 0.05f, cyc), 0.0f, 0.0f
                 });
             }
-            // Tiny golden micro-sparks drifting off the flame tip
-            for (int i = 0; i < 4; ++i) {
-                const float cyc = std::fmod(time_sec * 2.9f + static_cast<float>(i) * 0.25f, 1.0f);
-                const float ang = static_cast<float>(i) * 1.57f + time_sec * 3.2f;
-                const float s_env = smooth01(cyc / 0.14f) * (1.0f - cyc) * env;
-                out.additive_billboards.push_back(VfxBillboard3D{
-                    fx_w + std::cos(ang) * (0.028f + cyc * 0.08f),
-                    fy_w + 0.10f + cyc * 0.28f,
-                    fz_w + std::sin(ang) * (0.028f + cyc * 0.08f),
-                    0.065f * (1.0f - 0.35f * cyc), cyc, 2.2f, ang,
-                    hash01(ant.id * 83u + static_cast<uint32_t>(i)),
-                    1.00f, 0.80f, 0.22f, s_env * 0.94f,
-                    3.0f, 0.0f, 0.0f, 0.0f
-                });
-            }
-            out.glows.push_back(VfxGlowCandidate{
-                TerrainGlow{fx_w, fz_w, 1.55f, 0.62f * env * flick, 1.90f, 0.78f, 0.18f},
-                62.0f
-            });
             break;
         }
         case ants::sim::AntType::Bomber: {
-            // Showy spark-fuse mini-bomb & comic gunpowder smoke puffs right on Bomber's held cup-bomb
-            const float hold_env = smooth01((ep.clip_u - 0.08f) / 0.14f) * env;
-            if (hold_env > 0.02f) {
-                float bx_w = 0.0f, by_w = 0.0f, bz_w = 0.0f;
-                to_world(0.015f, 0.545f, 0.285f, bx_w, by_w, bz_w);
-                const float sizzle = 0.80f + 0.20f * std::sin(time_sec * 37.0f + static_cast<float>(ant.id));
-                out.additive_billboards.push_back(VfxBillboard3D{
-                    bx_w, by_w, bz_w, 0.22f * hold_env * sizzle,
-                    std::fmod(time_sec * 4.0f, 1.0f), 1.0f, time_sec * 8.5f,
-                    hash01(ant.id * 47u + 11u),
-                    1.00f, 0.86f, 0.32f, hold_env * 0.96f,
-                    2.0f, 8.0f, 0.48f, 0.0f
-                });
-                for (int i = 0; i < 6; ++i) {
-                    const float cyc = std::fmod(time_sec * 4.4f + static_cast<float>(i) * 0.17f, 1.0f);
-                    const float ang = static_cast<float>(i) * 1.047f + time_sec * 5.0f;
-                    const float dt = cyc * 0.22f;
-                    const float py = by_w + 0.55f * dt - 3.6f * dt * dt;
-                    out.additive_billboards.push_back(VfxBillboard3D{
-                        bx_w + std::cos(ang) * (0.03f + cyc * 0.16f),
-                        py,
-                        bz_w + std::sin(ang) * (0.03f + cyc * 0.16f),
-                        0.068f * (1.0f - 0.45f * cyc), cyc, 2.4f, ang,
-                        hash01(ant.id * 67u + static_cast<uint32_t>(i)),
-                        1.00f, lerpf(0.92f, 0.42f, cyc), 0.12f, (1.0f - cyc) * hold_env * 0.92f,
-                        3.0f, 0.0f, 0.0f, 0.0f
-                    });
-                }
-                for (int i = 0; i < 4; ++i) {
-                    const float cyc = std::fmod(time_sec * 1.85f + static_cast<float>(i) * 0.25f, 1.0f);
-                    const float p_env = smooth01(cyc / 0.18f) * (1.0f - smooth01((cyc - 0.35f) / 0.65f)) * hold_env;
-                    const float ang = static_cast<float>(i) * 1.57f + time_sec * 1.9f;
-                    out.alpha_billboards.push_back(VfxBillboard3D{
-                        bx_w + std::cos(ang) * (0.04f + cyc * 0.14f),
-                        by_w + 0.04f + cyc * 0.36f,
-                        bz_w + std::sin(ang) * (0.04f + cyc * 0.14f),
-                        lerpf(0.14f, 0.28f, cyc), cyc, 0.96f, cyc * 1.8f,
-                        hash01(ant.id * 73u + static_cast<uint32_t>(i)),
-                        0.34f, 0.32f, 0.33f, p_env * 0.64f,
-                        1.0f, std::max(0.0f, 0.45f - cyc), 0.0f, 0.0f
-                    });
-                }
-                out.glows.push_back(VfxGlowCandidate{
-                    TerrainGlow{bx_w, bz_w, 1.35f, 0.42f * hold_env * sizzle, 1.80f, 0.68f, 0.16f},
-                    58.0f
+            // 2-3 tiny pinprick orange sparks & faint wisp of grey smoke right at the rucksack center bomb fuse tip (zero chest orb)
+            float bx_w = 0.0f, by_w = 0.0f, bz_w = 0.0f;
+            to_world(-0.005f, 0.674f, -0.324f, bx_w, by_w, bz_w);
+            for (int i = 0; i < 3; ++i) {
+                const float cyc = std::fmod(time_sec * 3.8f + static_cast<float>(i) * 0.3333f, 1.0f);
+                const float s_env = smooth01(cyc / 0.12f) * (1.0f - cyc) * env;
+                if (s_env <= 0.02f) continue;
+                const float ang = static_cast<float>(i) * 2.094f + time_sec * 3.6f;
+                const float rad = 0.012f + cyc * 0.064f;
+                const float py = by_w + 0.010f + 0.072f * cyc - 0.088f * cyc * cyc;
+                out.alpha_billboards.push_back(VfxBillboard3D{
+                    bx_w + std::cos(ang) * rad, py, bz_w + std::sin(ang) * rad,
+                    0.042f * (1.0f - 0.28f * cyc), cyc, 1.75f, ang,
+                    hash01(ant.id * 67u + static_cast<uint32_t>(i)),
+                    1.00f, lerpf(0.52f, 0.24f, cyc), 0.03f, s_env * 0.94f,
+                    3.0f, 0.0f, 0.0f, 0.0f
                 });
             }
-            break;
-        }
-        case ants::sim::AntType::Combat: {
-            // Hulking double-bicep & chest-beat flex with crisp metallic impact glints and brawler ground ring
-            const float beat = std::fabs(std::sin(kTwoPi * 1.5f * age));
-            const float glint = std::pow(beat, 2.2f) * env;
-            const float anchors[3][3] = {{-0.39f, 0.58f, 0.14f}, {0.39f, 0.58f, 0.14f}, {0.0f, 0.52f, 0.24f}};
-            for (int k = 0; k < 3; ++k) {
-                float gx = 0.0f, gy = 0.0f, gz = 0.0f;
-                to_world(anchors[k][0], anchors[k][1], anchors[k][2], gx, gy, gz);
-                const float sz = (k == 2 ? 0.26f : 0.21f) * (0.35f + 0.65f * glint);
-                out.additive_billboards.push_back(VfxBillboard3D{
-                    gx, gy, gz, sz,
-                    age, 1.0f, time_sec * (k == 1 ? -3.2f : 3.2f) + static_cast<float>(k),
-                    hash01(ant.id * 97u + static_cast<uint32_t>(k) * 17u),
-                    1.00f, k == 2 ? 0.42f : 0.88f, k == 2 ? 0.48f : 0.44f, (0.28f + 0.70f * glint) * env,
-                    2.0f, 6.0f, 0.44f, 0.0f
-                });
-            }
-            const float ring_u = std::fmod(age * 1.5f, 1.0f);
-            const float ring_a = smooth01(ring_u / 0.14f) * (1.0f - smooth01((ring_u - 0.26f) / 0.74f)) * env;
-            if (ring_a > 0.02f) {
-                out.additive_discs.push_back(VfxGroundDisc3D{
-                    x, 0.024f, z + anchor_z, lerpf(0.28f, 0.82f, std::pow(ring_u, 0.62f)),
-                    ring_u, -ring_u * 1.2f, lerpf(0.14f, 0.06f, ring_u), hash01(ant.id * 103u),
-                    1.00f, 0.36f, 0.44f, ring_a * 0.66f,
+            for (int i = 0; i < 2; ++i) {
+                const float cyc = std::fmod(time_sec * 1.45f + static_cast<float>(i) * 0.50f, 1.0f);
+                const float p_env = smooth01(cyc / 0.22f) * (1.0f - smooth01((cyc - 0.44f) / 0.56f)) * env;
+                if (p_env <= 0.02f) continue;
+                const float ang = static_cast<float>(i) * 3.14f + time_sec * 1.2f;
+                out.alpha_billboards.push_back(VfxBillboard3D{
+                    bx_w + std::cos(ang) * (0.014f + cyc * 0.052f),
+                    by_w + 0.036f + cyc * 0.175f,
+                    bz_w + std::sin(ang) * (0.014f + cyc * 0.052f),
+                    lerpf(0.056f, 0.110f, cyc), cyc, 0.98f, cyc * 1.3f,
+                    hash01(ant.id * 73u + static_cast<uint32_t>(i)),
+                    0.26f, 0.26f, 0.28f, p_env * 0.42f,
                     1.0f, 0.0f, 0.0f, 0.0f
                 });
             }
             break;
         }
-        case ants::sim::AntType::Thief: {
-            // Sneaky beckon with mischievous tossing gold-crumb & coin-glint sparkles
-            for (int i = 0; i < 5; ++i) {
-                const float cyc = std::fmod(time_sec * 1.9f + static_cast<float>(i) * 0.20f, 1.0f);
-                const float side = ((i & 1) == 0) ? 1.0f : -1.0f;
-                const float mx = side * lerpf(0.19f, 0.06f, cyc);
-                const float my = 0.44f + 0.34f * std::sin(cyc * kPi);
-                const float mz = 0.22f + 0.06f * std::sin(cyc * kTwoPi);
-                float cx_w = 0.0f, cy_w = 0.0f, cz_w = 0.0f;
-                to_world(mx, my, mz, cx_w, cy_w, cz_w);
-                const float g_env = std::sin(cyc * kPi) * env;
-                out.additive_billboards.push_back(VfxBillboard3D{
-                    cx_w, cy_w, cz_w, (0.13f + 0.05f * g_env),
-                    cyc, 1.0f, time_sec * 4.5f + static_cast<float>(i),
-                    hash01(ant.id * 113u + static_cast<uint32_t>(i)),
-                    1.00f, 0.88f, 0.24f, g_env * 0.94f,
-                    2.0f, 4.0f, 0.50f, 0.0f
-                });
-            }
-            break;
-        }
         case ants::sim::AntType::Swimmer: {
-            // Playful arcing fountain jet of glistening water bubbles & mist out of Swimmer's snorkel + flipper splash ring
+            // Small translucent aqua water droplets / subtle bubble beads arching out of Swimmer's orange snorkel tip
+            float mx = 0.292f, my = 0.935f, mz = 0.195f;
+            if (ep.clip_u <= 0.16f) {
+                const float u = clamp01(ep.clip_u / 0.16f);
+                mx = lerpf(0.292f, 0.405f, u);
+                my = lerpf(0.935f, 0.848f, u);
+                mz = lerpf(0.195f, 0.130f, u);
+            } else {
+                const float u = clamp01((ep.clip_u - 0.16f) / 0.18f);
+                mx = lerpf(0.405f, 0.210f, u);
+                my = lerpf(0.848f, 0.985f, u);
+                mz = lerpf(0.130f, 0.210f, u);
+            }
+            const uint8_t fdir = ant.facing & 7u;
+            const float hp = (!submerged && fdir == 4u) ? 0.244346f
+                : ((!submerged && (fdir == 3u || fdir == 5u)) ? 0.200713f : 0.0f);
+            if (hp > 0.0f) {
+                const float ch = std::cos(hp), sh = std::sin(hp);
+                const float dy = my - 0.513f, dz = mz - 0.017f;
+                my = 0.513f + dy * ch + dz * sh;
+                mz = 0.017f - dy * sh + dz * ch;
+            }
             float sx_w = 0.0f, sy_w = 0.0f, sz_w = 0.0f;
-            to_world(0.145f, 0.96f, 0.045f, sx_w, sy_w, sz_w);
+            to_world(mx, my, mz, sx_w, sy_w, sz_w);
             const float cs = std::cos(yaw), sn = std::sin(yaw);
-            for (int i = 0; i < 7; ++i) {
-                const float cyc = std::fmod(time_sec * 2.5f + static_cast<float>(i) * 0.143f, 1.0f);
-                const float spread = (static_cast<float>(i % 3) - 1.0f) * 0.11f;
-                const float fwd = 0.04f + cyc * 0.26f;
-                const float lat = spread * cyc;
+            for (int i = 0; i < 5; ++i) {
+                const float cyc = std::fmod(time_sec * 2.1f + static_cast<float>(i) * 0.20f, 1.0f);
+                const float b_env = smooth01(cyc / 0.16f) * (1.0f - smooth01((cyc - 0.48f) / 0.52f)) * env;
+                if (b_env <= 0.02f) continue;
+                const float lat = 0.018f + cyc * 0.19f;
+                const float fwd = (static_cast<float>(i % 3) - 1.0f) * 0.038f * cyc;
                 const float bx = sx_w + (lat * cs + fwd * sn);
                 const float bz = sz_w + (-lat * sn + fwd * cs);
-                const float by = sy_w + 0.48f * cyc - 0.34f * cyc * cyc;
-                const float b_env = smooth01(cyc / 0.14f) * (1.0f - smooth01((cyc - 0.45f) / 0.55f)) * env;
+                const float by = sy_w + 0.024f + 0.24f * cyc - 0.22f * cyc * cyc;
                 out.alpha_billboards.push_back(VfxBillboard3D{
-                    bx, by, bz, lerpf(0.085f, 0.145f, cyc),
-                    cyc, 1.25f, cyc * 2.4f, hash01(ant.id * 127u + static_cast<uint32_t>(i)),
-                    0.82f, 0.96f, 1.00f, b_env * 0.90f,
+                    bx, by, bz, lerpf(0.038f, 0.054f, cyc),
+                    cyc, 1.08f, cyc * 1.6f, hash01(ant.id * 127u + static_cast<uint32_t>(i)),
+                    0.18f, 0.76f, 0.96f, b_env * 0.60f,
                     3.0f, 0.0f, 0.0f, 0.0f
                 });
-                out.additive_billboards.push_back(VfxBillboard3D{
-                    bx, by + 0.015f, bz, 0.075f * b_env,
-                    cyc, 1.0f, time_sec * 3.0f, hash01(ant.id * 131u + static_cast<uint32_t>(i)),
-                    0.72f, 0.96f, 1.00f, b_env * 0.65f,
-                    2.0f, 4.0f, 0.62f, 0.0f
-                });
-            }
-            const float tap_u = std::fmod(age * 1.5f, 1.0f);
-            const float tap_a = smooth01(tap_u / 0.14f) * (1.0f - smooth01((tap_u - 0.28f) / 0.72f)) * env;
-            if (tap_a > 0.02f) {
-                out.alpha_discs.push_back(VfxGroundDisc3D{
-                    x, 0.022f, z + anchor_z, lerpf(0.20f, 0.68f, std::pow(tap_u, 0.65f)),
-                    tap_u, tap_u * 0.8f, lerpf(0.13f, 0.05f, tap_u), hash01(ant.id * 137u),
-                    0.82f, 0.96f, 1.00f, tap_a * 0.74f,
-                    4.0f, 0.0f, 0.0f, 0.0f
-                });
             }
             break;
         }
+        case ants::sim::AntType::Combat:
+        case ants::sim::AntType::Thief:
         case ants::sim::AntType::Worker:
-        default: {
-            // Plucky mandible/antenna salute starbursts + energetic golden sparkle hop halo
-            for (int side = -1; side <= 1; side += 2) {
-                float ax = 0.0f, ay = 0.0f, az = 0.0f;
-                to_world(static_cast<float>(side) * 0.125f, 0.92f, 0.18f, ax, ay, az);
-                const float tw = 0.55f + 0.45f * std::sin(time_sec * 11.0f + static_cast<float>(side));
-                out.additive_billboards.push_back(VfxBillboard3D{
-                    ax, ay, az, 0.16f * tw * env,
-                    age, 1.0f, time_sec * 4.0f * static_cast<float>(side),
-                    hash01(ant.id * 149u + static_cast<uint32_t>(side + 2)),
-                    1.00f, 0.90f, 0.34f, env * (0.65f + 0.30f * tw),
-                    2.0f, 5.0f, 0.50f, 0.0f
-                });
-            }
-            const float hop_u = std::fmod(age * 2.0f, 1.0f);
-            const float hop_a = smooth01(hop_u / 0.16f) * (1.0f - smooth01((hop_u - 0.30f) / 0.70f)) * env;
-            if (hop_a > 0.02f) {
-                out.additive_discs.push_back(VfxGroundDisc3D{
-                    x, 0.022f, z + anchor_z, lerpf(0.22f, 0.64f, std::pow(hop_u, 0.65f)),
-                    hop_u, time_sec * 2.5f, 0.16f, hash01(ant.id * 151u),
-                    1.00f, 0.88f, 0.30f, hop_a * 0.68f,
-                    5.0f, 0.0f, 0.0f, 0.0f
-                });
-            }
+        default:
+            // Pure expressive 3D body animation with zero glowing orbs or light spots
             break;
-        }
     }
 }
 

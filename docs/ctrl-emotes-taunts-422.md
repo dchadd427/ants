@@ -6,12 +6,12 @@
 
 | Key | Emote | Body motion & 3D VFX | Cue sound |
 |---|---|---|---|
-| `Ctrl+1` | Wave / greet | rears up with raised waving arms, head tilts side to side, small bounces + warm gold halo | the ant's class "ready" voice |
-| `Ctrl+2` | Victory cheer | two big celebratory jumps, crouch before, stretch in the air, a twist each + white-gold starburst | power-up chime |
-| `Ctrl+3` | Class taunt | **Fire:** holds bare hand out front with a flickering flame dancing off his fingertip. **Bomber:** draws cup-bomb out front with sizzling fuse sparks and gunpowder smoke puffs. **Combat:** hulking double-bicep & chest-beat flex with crisp metallic impact glints and brawler ground ring. **Thief:** sneaky come-at-me beckon with mischievous gold-crumb sparkles. **Swimmer:** blows an arcing fountain jet of water bubbles & mist out of his snorkel + flipper splash tap. **Worker:** plucky mandible/antenna salute starbursts + energetic golden sparkle hop | the ant's class "attack" voice |
-| `Ctrl+4` | Silly dance | side-to-side boogie, head bob, one full spin at the end + party-pink halo | score jingle |
+| `Ctrl+1` | Wave / greet | rears up with raised waving arms, head tilts side to side, small bounces | the ant's class "ready" voice |
+| `Ctrl+2` | Victory cheer | two big celebratory jumps, crouch before, stretch in the air, a twist each | power-up chime |
+| `Ctrl+3` | Class taunt | **Fire:** holds bare hand out front with a small, crisp candle-sized flame at his fingertip. **Bomber:** cocky demolitions swagger with 2-3 tiny pinprick orange sparks & faint wisp of grey smoke at his rucksack bomb fuse tip. **Swimmer:** playful snorkel nod with small translucent aqua water droplets / bubble beads arching out of his snorkel tip. **Combat:** hulking double-bicep & chest-beat flex. **Thief:** sneaky come-at-me beckon. **Worker:** plucky mandible/antenna salute + hop | the ant's class "attack" voice |
+| `Ctrl+4` | Silly dance | side-to-side boogie, head bob, one full spin at the end | score jingle |
 
-A gold / white / red / pink halo with orbiting flash-stars floats over every emoting ant, so an emote reads from the tactical height as well as in the close-up zoom.
+Emotes never emit additive bloom halos, overhead stars, or ground light blobs, keeping the 3D ant models crisp and naturally lit at every zoom level.
 
 The keys are fixed: they cannot be rebound and no rebindable action can take them (`is_allowed_hotkey_chord`). The Controls tab lists them under the rebindable rows, and [`CONTROLS.md`](CONTROLS.md) has them in the hotkey table. In a recording they do nothing, and the plain `1` - `4` keys still choose the seat to follow (Shift+`1` - `4` the vision seat); with Ctrl held the replay ignores the digits.
 
@@ -30,7 +30,7 @@ Lengths: wave 1.8 s, cheer 1.5 s, taunt 2.0 s, dance 3.0 s.
 |---|---|
 | `ants_sim` | `include/ants_sim/emote.hpp` (kinds, lengths, cooldown); `CommandType::Emote = 13` (`Drop` stays 12, `Last = Emote`), the kind rides in `other_player`, the ants in the ordinary ant list (`has_ant_list`), a client command; `AntUnit` emote fields; `SimulationEngine::start_emote` / `cancel_emote` and a per-tick `tick_emotes`; `AntSnapshot::emote_kind` / `emote_elapsed_ticks`; the cue goes out as an ordinary audio event |
 | `ants_net` / `ants_replay` | no new message: the command takes the existing command path (sequencer budget, vetting of the ant list, turns, recorder). A recording names it "emote" |
-| `ants_app` | `HUD::emote_selected` and the `Ctrl+1..4` handler in `hud_keys.cpp`; `SceneAnt` carries the emote; `render3d/emote_pose_3d.hpp` (pure pose functions: yaw, pitch, roll, hop, squash-and-stretch per kind and ant class); `units_3d.cpp` applies it to the ant instance and keeps the shadow cache honest; `vfx_3d_collect.cpp` draws the halo and stars |
+| `ants_app` | `HUD::emote_selected` and the `Ctrl+1..4` handler in `hud_keys.cpp`; `SceneAnt` carries the emote; `render3d/emote_pose_3d.hpp` (pure pose functions: yaw, pitch, roll, hop, squash-and-stretch per kind and ant class); `units_3d.cpp` applies it to the ant instance and keeps the shadow cache honest; `vfx_3d_collect.cpp` emits subtle physical `Ctrl+3` accents on Fire, Bomber, and Swimmer |
 
 Compatibility: the wire layout of a command is unchanged (a new type number only), so recordings made before this change play as they were. A build that does not know type 13 refuses the command, so mixed old/new builds in one room should not be used; the protocol number was not bumped because nothing about the simulation's state or hash changed. Decide at release whether the next protocol bump should carry it.
 

@@ -77,14 +77,14 @@ inline EmotePose eval_emote_pose(ants::sim::EmoteKind kind, ants::sim::AntType t
                     break;
                 }
                 case ants::sim::AntType::Bomber: {
-                    // Showy spark-fuse mini-bomb swagger: draws cup-bomb from rucksack into both hands & glances left/right
+                    // Cocky demolitions swagger: glances left/right while his rucksack bomb fuse sputters
                     const float sw = 0.5f - 0.5f * std::cos(kTau * 0.85f * t);
                     p.yaw = 0.28f * std::sin(kTau * 0.85f * t) * env;
                     p.roll = 0.13f * std::sin(kTau * 1.7f * t + 1.0f) * env;
                     p.hop = 0.08f * std::pow(std::sin(kTau * 0.85f * t), 2.0f) * env;
                     p.pitch = -0.11f * env;
-                    p.clip_key = "plantbomb";
-                    p.clip_u = env * (0.28f + 0.20f * sw);
+                    p.clip_key = "cantgo";
+                    p.clip_u = env * (0.20f + 0.14f * sw);
                     break;
                 }
                 case ants::sim::AntType::Fire: {

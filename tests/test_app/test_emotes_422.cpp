@@ -323,7 +323,7 @@ void test_pose() {
 
 void test_vfx_cue() {
     g_group = "vfx";
-    std::printf("[vfx] an emoting ant gets an overhead cue, a quiet ant gets none\n");
+    std::printf("[vfx] emotes never spam bright additive bloom blobs; Ctrl+3 emits only crisp physical class-trait accents\n");
     ants::app::SceneList scene{};
     scene.map_width = 32u;
     scene.map_height = 32u;
@@ -332,26 +332,25 @@ void test_vfx_cue() {
     quiet.draw_x = 10 * 32 + 16;
     quiet.draw_y = 10 * 32 + 16;
     scene.ants.push_back(quiet);
-    // (the collector also emits weather and ambient billboards elsewhere in the view: only those over this ant's head count)
-    auto over_head = [](const ants::app::render3d::VfxFrameData& v) {
-        size_t n = 0;
-        for (const auto& bb : v.additive_billboards) n += (std::fabs(bb.x - 10.5f) < 0.45f && std::fabs(bb.z - 10.5f) < 0.45f && bb.y > 0.9f && bb.y < 1.6f) ? 1u : 0u;
-        return n;
-    };
+
     ants::app::render3d::VfxFrameData none{};
-    ants::app::render3d::collect_vfx_frame(scene, nullptr, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, nullptr, nullptr, none);
-    check(none.counts.emotes == 0u && over_head(none) == 0u, "no emote, no cue");
-    for (uint8_t k = 1; k <= 4; ++k) {
+    ants::app::render3d::collect_vfx_frame(scene, nullptr, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, nullptr, nullptr, none, false);
+    check(none.counts.emotes == 0u && none.additive_billboards.empty() && none.alpha_billboards.empty(), "no emote, no cue");
+
+    // Ctrl+1 (Wave), Ctrl+2 (Cheer), and Ctrl+4 (Dance) use pure 3D body animation with zero bright light blobs
+    for (uint8_t k : {uint8_t{1}, uint8_t{2}, uint8_t{4}}) {
         scene.ants.clear();
         ants::app::SceneAnt a = quiet;
         a.emote_kind = k;
         a.emote_elapsed_ticks = 10;
         scene.ants.push_back(a);
         ants::app::render3d::VfxFrameData v{};
-        ants::app::render3d::collect_vfx_frame(scene, nullptr, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, nullptr, nullptr, v);
-        check(v.counts.emotes == 1u && over_head(v) >= 4u, "emote " + std::to_string(k) + " floats a halo and stars over the ant's head");
+        ants::app::render3d::collect_vfx_frame(scene, nullptr, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, nullptr, nullptr, v, false);
+        check(v.counts.emotes == 1u && v.additive_billboards.empty() && v.additive_discs.empty() && v.glows.empty(),
+              "emote " + std::to_string(k) + " is counted and emits zero bright additive blobs or ground glows");
     }
-    // Ctrl+3 class taunt showcases each class's signature 3D VFX accent
+
+    // Ctrl+3 class taunt: crisp physical accents only on Fire/Bomber/Swimmer, zero light spots on Combat/Thief/Worker
     auto collect_taunt = [&](AntType t) {
         scene.ants.clear();
         ants::app::SceneAnt a = quiet;
@@ -365,39 +364,55 @@ void test_vfx_cue() {
         ants::app::render3d::collect_vfx_frame(scene, nullptr, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, nullptr, nullptr, v, false);
         return v;
     };
+
     const auto v_fire = collect_taunt(AntType::Fire);
-    bool has_fire_tongue = false;
-    for (const auto& b : v_fire.alpha_billboards) has_fire_tongue = has_fire_tongue || (std::fabs(b.kind - 0.0f) < 1e-3f && b.y > 0.45f && b.y < 1.15f);
-    check(has_fire_tongue && !v_fire.glows.empty(), "Fire Ant Ctrl+3 emits a flickering fingertip flame and warm glow");
+    bool has_candle_flame = !v_fire.alpha_billboards.empty();
+    bool tight_flame = true;
+    for (const auto& b : v_fire.alpha_billboards) {
+        tight_flame = tight_flame && std::fabs(b.kind - 0.0f) < 1e-3f && b.size <= 0.12f && b.y > 0.35f && b.y < 0.90f;
+    }
+    check(has_candle_flame && tight_flame && v_fire.additive_billboards.empty() && v_fire.glows.empty(),
+          "Fire Ant Ctrl+3 emits a small tight candle-sized fingertip flame with zero additive bloom halo");
 
     const auto v_bomber = collect_taunt(AntType::Bomber);
-    bool has_powder_puff = false;
-    for (const auto& b : v_bomber.alpha_billboards) has_powder_puff = has_powder_puff || (std::fabs(b.kind - 1.0f) < 1e-3f);
-    check(has_powder_puff && v_bomber.additive_billboards.size() >= 10u && !v_bomber.glows.empty(), "Bomber Ant Ctrl+3 emits fuse sparks and gunpowder smoke puffs");
-
-    const auto v_combat = collect_taunt(AntType::Combat);
-    check(v_combat.additive_billboards.size() >= 7u && !v_combat.additive_discs.empty(), "Combat Ant Ctrl+3 emits bicep/chest flex glints and power ring");
-
-    const auto v_thief = collect_taunt(AntType::Thief);
-    check(v_thief.additive_billboards.size() >= 8u, "Thief Ant Ctrl+3 emits mischievous gold-crumb sparkles");
+    bool has_pinprick_spark = false;
+    bool has_smoke_wisp = false;
+    bool at_rucksack_fuse = true;
+    for (const auto& b : v_bomber.alpha_billboards) {
+        if (std::fabs(b.kind - 3.0f) < 1e-3f && b.size <= 0.05f) has_pinprick_spark = true;
+        if (std::fabs(b.kind - 1.0f) < 1e-3f && b.a <= 0.48f) has_smoke_wisp = true;
+        if (b.z > 10.45f) at_rucksack_fuse = false;  // fuse tip is behind shoulders (-Z when facing South), never on chest
+    }
+    check(has_pinprick_spark && has_smoke_wisp && at_rucksack_fuse && v_bomber.additive_billboards.empty() && v_bomber.glows.empty(),
+          "Bomber Ant Ctrl+3 emits tiny pinprick orange sparks and faint grey smoke at rucksack fuse tip with zero chest orb");
 
     const auto v_swimmer = collect_taunt(AntType::Swimmer);
-    bool has_snorkel_jet = false;
-    for (const auto& b : v_swimmer.alpha_billboards) has_snorkel_jet = has_snorkel_jet || (std::fabs(b.kind - 3.0f) < 1e-3f && b.y > 1.10f);
-    check(has_snorkel_jet && !v_swimmer.alpha_discs.empty(), "Swimmer Ant Ctrl+3 shoots snorkel water-bubble jet and flipper splash ring");
+    bool has_aqua_droplets = !v_swimmer.alpha_billboards.empty();
+    bool clean_droplets = true;
+    for (const auto& b : v_swimmer.alpha_billboards) {
+        clean_droplets = clean_droplets && std::fabs(b.kind - 3.0f) < 1e-3f && b.size <= 0.06f && b.a <= 0.65f && b.r < 0.40f && b.b > 0.85f;
+    }
+    check(has_aqua_droplets && clean_droplets && v_swimmer.additive_billboards.empty() && v_swimmer.alpha_discs.empty() && v_swimmer.glows.empty(),
+          "Swimmer Ant Ctrl+3 emits clean small translucent aqua snorkel droplets with zero mask glow");
 
-    const auto v_worker = collect_taunt(AntType::Worker);
-    check(v_worker.additive_billboards.size() >= 6u && !v_worker.additive_discs.empty(), "Worker Ant Ctrl+3 emits antenna salute starbursts and golden hop halo");
+    for (AntType pure_cls : {AntType::Combat, AntType::Thief, AntType::Worker}) {
+        const auto v_pure = collect_taunt(pure_cls);
+        check(v_pure.additive_billboards.empty() && v_pure.alpha_billboards.empty() &&
+              v_pure.additive_discs.empty() && v_pure.alpha_discs.empty() && v_pure.glows.empty(),
+              "class " + std::to_string(static_cast<int>(pure_cls)) + " Ctrl+3 emits zero glowing orbs or light spots");
+    }
 
-    // the cue is gone when the emote has run out (elapsed = whole duration)
+    // no particles once the emote has played out (elapsed = whole duration)
     scene.ants.clear();
     ants::app::SceneAnt done = quiet;
-    done.emote_kind = 1;
-    done.emote_elapsed_ticks = sim::emote_duration_ticks(EmoteKind::Wave);
+    done.type = AntType::Fire;
+    done.raw_type = AntType::Fire;
+    done.emote_kind = 3u;
+    done.emote_elapsed_ticks = sim::emote_duration_ticks(EmoteKind::Taunt);
     scene.ants.push_back(done);
     ants::app::render3d::VfxFrameData fin{};
-    ants::app::render3d::collect_vfx_frame(scene, nullptr, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, nullptr, nullptr, fin);
-    check(over_head(fin) == 0u, "no cue once the emote has played out");
+    ants::app::render3d::collect_vfx_frame(scene, nullptr, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, nullptr, nullptr, fin, false);
+    check(fin.alpha_billboards.empty() && fin.additive_billboards.empty(), "no cue once the emote has played out");
 }
 
 }  // namespace
