@@ -104,3 +104,6 @@ When packaging an Electron installer locally (`cd electron-client && npm run dis
 
 - Procedural 3D model and `ANTS3DPK` v1 pack unit tests: `python3 -m unittest tests.scripts.test_ant_models`.
 - Docker build stage and layer caching checks: `tests/scripts/test_docker_layers.py`.
+
+
+The hyperreal playtest Combat Ant neck is patched by 	ools/ant_models/combat_neck_stocky.py (see [combat-ant-stocky-neck-402.md](combat-ant-stocky-neck-402.md)).
