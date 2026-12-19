@@ -257,7 +257,7 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
 
                 ui.on_key(SDLK_UP, 0, false, menu);
                 ASSERT_EQ(ui.selected_main(), MainButtonId::Quit);
-                ui.on_key(SDLK_TAB, KMOD_SHIFT, false, menu);
+                ui.on_key(SDLK_TAB, SDL_KMOD_SHIFT, false, menu);
                 ASSERT_EQ(ui.selected_main(), MainButtonId::Options);
                 ui.on_key(SDLK_DOWN, 0, false, menu);
                 ASSERT_EQ(ui.on_key(SDLK_RETURN, 0, false, menu), StartMenuAction::Quit);

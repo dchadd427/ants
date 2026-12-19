@@ -6,8 +6,8 @@ commercial use. The work is split into stages. Each stage builds, passes every t
 
 | Stage | What | State |
 |---|---|---|
-| 1 | SDL2 + SDL2_ttf -> SDL3 + SDL3_ttf (same renderers: SDL_Renderer 2D, OpenGL 2D/3D) | done: builds, all tests pass (MSVC / Ninja) |
-| 2 | SDL_GPU render backend beside the OpenGL one | next |
+| 1 | SDL2 + SDL2_ttf -> SDL3 + SDL3_ttf (same renderers: SDL_Renderer 2D, OpenGL 2D/3D) | done: PR #350 open (149/149 ctest + Emscripten 5.0.7 Clang `-Werror` + Quick tier green) |
+| 2 | SDL_GPU render backend beside the OpenGL one | Milestone A (2D backend + DXIL/SPIR-V/MSL shaders + `--backend gpu` + parity test) in progress; Milestone B (3D `render3d/` RHI) next |
 | 3 | WebGPU in the browser, WebGL2 kept as the fallback | planned |
 | 4 | KTX2 (BC7 / ASTC) textures, meshoptimizer | planned |
 | 5 | ozz-animation, Jolt, Tracy | planned |
@@ -94,11 +94,20 @@ MSVC builds this project with `/wd4244`, so it does not report the narrowing tha
 reject. To check the changed files locally, run a syntax-only MSVC pass with those warnings turned back on (`/Zs /w14244 /w14242 /w14267 /w15219`)
 over the changed translation units. The real check is still the Linux/macOS CI builds with `ANTS_WERROR=ON`.
 
-## Stage 2: SDL_GPU (next)
+## Stage 2: SDL_GPU (Milestone A: 2D Backend + Multi-API Shader Pipeline)
 
-- Add an `SdlGpuBackend` beside `Gl2dBackend` / `Sdl2dBackend` behind the existing `IRenderBackend2D` (`include/ants_app/render_backend.hpp`). For
-  the 3D renderer (`render3d/`), add an equivalent device abstraction so that `renderer_3d.cpp` no longer calls GL directly.
-- Shaders: one HLSL source compiled offline with SDL_shadercross to DXIL / SPIR-V / MSL, with the compiled blobs checked in or generated at build
-  time.
-- Selection: `--backend=gpu|gl|sdl`. The default stays GL until the GPU backend passes the pixel-parity tests (`test_gl2d_parity`, `test_gl3d_smoke`)
-  on all three desktop APIs.
+### Architecture (`include/ants_app/render_backend_gpu.hpp`, `src/ants_app/render_backend_gpu.cpp`)
+
+- **`SdlGpu2dBackend`** implements `IRenderBackend2D` alongside `Gl2dBackend` and `Sdl2dBackend`, exposed as `BackendKind::Gpu2d`.
+- **Native API coverage:** creates an `SDL_GPUDevice` supporting **Direct3D 12** (DXIL on Windows), **Vulkan** (SPIR-V on Linux/Windows), and **Metal** (MSL on macOS), claiming the window swapchain via `SDL_ClaimWindowForGPUDevice`.
+- **Offscreen RGBA8 canvas target:** renders all 2D batches and user `TextureAccess::Target` surfaces into `SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM` targets using three prebuilt pipelines (`BlendMode::None`, `BlendMode::Blend`, `BlendMode::Add`), then blits the canvas to the swapchain via `SDL_BlitGPUTexture` on `present()`. This avoids swapchain format divergence (`BGRA8` vs. `RGBA8`) and keeps `read_pixels_rgba()` top-down and accurate even on hidden test windows.
+- **Multi-API shader pipeline (`src/ants_app/shaders/gpu2d.hlsl`, `gpu2d.metal`, `tools/compile_gpu_shaders.py`):**
+  - Single HLSL 6.0 source (`gpu2d.hlsl`) compiles offline via `dxc` into embedded **DXIL** (`vs_6_0`/`ps_6_0`) and **SPIR-V** (`-spirv`), paired with **MSL** (`gpu2d.metal`) in `src/ants_app/gpu2d_shaders.inc` (no runtime shader compiler dependency).
+  - Follows SDL3's `SDL_CreateGPUShader` binding convention: vertex uniforms in `(b0, space1)` / SPIR-V `(set 1, binding 0)` / MSL `[[buffer(0)]]`; fragment texture + sampler in `(t0/s0, space2)` / SPIR-V combined image sampler `(set 2, binding 0)` / MSL `[[texture(0)]]` + `[[sampler(0)]]`.
+- **CLI selection:** `--backend gpu|gl|sdl` (or `--backend=...`). Default stays `gl` until both 2D and 3D `SDL_GPU` passes reach full parity on Windows, macOS, and Linux. When `--backend gpu` cannot create a GPU device (such as under `SDL_VIDEO_DRIVER=dummy`), `Application` logs a message and falls back to OpenGL / SDL cleanly.
+- **Verification (`tests/test_app/test_gpu2d_backend.cpp`, suite `3.59`):** verifies embedded DXIL/SPIR-V/MSL magic headers and format priority, CLI `--backend` parsing, headless safety, and live native hardware pixel parity against `Sdl2dBackend` (clear, blend modes, lines, clipping, modulated textures, offscreen render targets, and swapchain present).
+  - Verified on Windows x64 hardware: **Direct3D 12 (DXIL)** `max_rgb_diff=0` (`40/40` pass), **Vulkan (SPIR-V)** `max_rgb_diff=0` (`40/40` pass), `SDL_VIDEO_DRIVER=dummy` (`33/33` pass), `test_gl2d_parity` (`10/10`, `307,444` assertions), and Clang 21 `-Wall -Wextra -Wconversion -Wsign-conversion -Wshadow -Werror` (`0` warnings across all Stage 2 files).
+
+### Next (Stage 2 Milestone B: 3D Renderer RHI)
+
+- Extract a narrow 3D GPU device interface beneath `src/ants_app/render3d/` so terrain, skinned GLB ants, shadows, and instanced VFX can target `SDL_GPU` (and WebGPU in Stage 3) without direct OpenGL calls.

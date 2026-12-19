@@ -1,4 +1,5 @@
 #include "ants_app/renderer.hpp"
+#include "ants_app/render_backend_gpu.hpp"
 #include "ants_app/canvas_layout.hpp"
 #include "ants_app/png_encode.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
@@ -286,7 +287,15 @@ bool Renderer::init(SDL_Window* window,
     sdl_window_ = window;
     archive_ = &archive;
 
-    if (backend_kind == BackendKind::Gl2d) {
+    if (backend_kind == BackendKind::Gpu2d) {
+        auto gpu = std::make_unique<SdlGpu2dBackend>();
+        if (!gpu->init(window)) {
+            std::cerr << "[Renderer] Failed to initialize SdlGpu2dBackend: " << gpu->last_error() << std::endl;
+            archive_ = nullptr;
+            return false;
+        }
+        backend_ = std::move(gpu);
+    } else if (backend_kind == BackendKind::Gl2d) {
         auto gl = std::make_unique<Gl2dBackend>();
         if (!gl->init(window)) {
             std::cerr << "[Renderer] Failed to initialize Gl2dBackend: " << gl->last_error() << std::endl;

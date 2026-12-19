@@ -66,13 +66,43 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
     bool mode_given = false;
     bool menu_forced = false;
     bool direct_match = false;                                                 // --map, --open-menu, --scorecard: a match starts at once (the menu cannot come first)
+    bool backend_explicit = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--headless") == 0) {
             cfg.headless = true;
             cfg.gl_backend = false;
+            cfg.gpu_backend = false;
             mode_given = true;
         } else if (std::strcmp(argv[i], "--gl-backend") == 0) {
             cfg.gl_backend = true;
+            cfg.gpu_backend = false;
+            backend_explicit = true;
+        } else if (std::strcmp(argv[i], "--backend") == 0 || std::strncmp(argv[i], "--backend=", 10) == 0) {
+            const char* raw = nullptr;
+            if (argv[i][9] == '=') {
+                raw = argv[i] + 10;
+            } else if (i + 1 < argc) {
+                raw = argv[++i];
+            }
+            if (raw == nullptr || *raw == '\0') {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--backend needs gpu, gl or sdl";
+            } else if (std::strcmp(raw, "gpu") == 0 || std::strcmp(raw, "sdl_gpu") == 0) {
+                cfg.gpu_backend = true;
+                cfg.gl_backend = false;
+                backend_explicit = true;
+            } else if (std::strcmp(raw, "gl") == 0) {
+                cfg.gl_backend = true;
+                cfg.gpu_backend = false;
+                backend_explicit = true;
+            } else if (std::strcmp(raw, "sdl") == 0) {
+                cfg.gl_backend = false;
+                cfg.gpu_backend = false;
+                backend_explicit = true;
+            } else {
+                if (cfg.startup_error.empty()) {
+                    cfg.startup_error = "--backend needs gpu, gl or sdl, not \"" + std::string(raw) + "\"";
+                }
+            }
         } else if (std::strcmp(argv[i], "--view") == 0) {
             if (i + 1 >= argc || std::strcmp(argv[i + 1], "3d") != 0) {
                 if (cfg.startup_error.empty()) cfg.startup_error = "--view 2d has been retired: Ants runs in 3D mode only";
@@ -622,8 +652,14 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
     }
     if (cfg.alone && !cfg.bots.empty() && cfg.startup_error.empty()) cfg.startup_error = "--alone cannot be used with --bot: a game for one has no other player.";
     if (cfg.play_at_once) cfg.start_in_map_select = true;                      // (--map names the map; it would start it at once, without the screens and without the START's own path)
-    // Interactive launches (desktop and Emscripten, without --headless) unconditionally use 3D mode (Gl2dBackend + Renderer3D).
-    cfg.gl_backend = !cfg.headless;
+    // Interactive launches default to Gl2dBackend unless --backend gpu|sdl was explicitly requested; --headless always locks to Sdl2dBackend.
+    if (cfg.headless) {
+        cfg.gl_backend = false;
+        cfg.gpu_backend = false;
+    } else if (!backend_explicit) {
+        cfg.gl_backend = true;
+        cfg.gpu_backend = false;
+    }
 #if !defined(__EMSCRIPTEN__)
     // Interactive desktop launches default to a 10-second pre-match countdown card (matching solo server rooms & web) unless overridden.
     if (!cfg.headless && !cfg.start_card_seconds_given && !cfg.tutorial && cfg.startup_error.empty()) {

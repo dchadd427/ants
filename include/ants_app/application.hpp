@@ -125,8 +125,9 @@ struct ApplicationConfig {
     bool show_fps{false};
     bool show_fps_given{false};
     bool headless{false};
-    /// --gl-backend: always true for interactive 3D launches (Gl2dBackend + Renderer3D on GL 3.3 Core / WebGL2; --headless uses SDL dummy stub).
+    /// --gl-backend / --backend gl|gpu|sdl: interactive launches default to Gl2dBackend; --backend gpu opts into SDL_GPU (DX12/Metal/Vulkan).
     bool gl_backend{true};
+    bool gpu_backend{false};
     std::string lighting_preset{"day"};               // --lighting / --ambience day|sunset|night|twilight|overcast|storm|snow (3D world ambience preset)
     bool fog_of_war{false};                           // --fog / --fog-mode tactical|classic|off: Fog of War for local/direct matches
     sim::FogMode fog_mode{sim::FogMode::Tactical3State}; // 3-state Tactical Fog (default) or Classic 2-State Fog
