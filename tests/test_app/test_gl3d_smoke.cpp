@@ -2967,14 +2967,19 @@ int main(int argc, char* argv[]) {
             ants::sim::WorldState pan_world = snap;
             pan_world.fog_of_war_enabled = false;
             pan_world.match_time_remaining_ms = 600000u;
-            // Clear pre-placed spinning power-ups on a local grid copy so the 10 Hz no-motion pan throttle
-            // is tested cleanly without animated dynamic shadow casters in the viewport.
+            // Animated food (including the cola), power-ups and idle ants invalidate the
+            // dynamic shadow hash. Keep the map's static scenery for this no-motion pan.
+            pan_world.ants.clear();
             ants::sim::Grid pan_grid = sim.grid();
             pan_grid.anthills_mut().clear();
             for (uint32_t gy = 0u; gy < pan_grid.height(); ++gy) {
                 for (uint32_t gx = 0u; gx < pan_grid.width(); ++gx) {
-                    if (pan_grid.get_cell(gx, gy).is_powerup) {
+                    auto& cell = pan_grid.get_cell_mut(gx, gy);
+                    if (cell.is_powerup) {
                         pan_grid.clear_powerup(static_cast<int32_t>(gx), static_cast<int32_t>(gy));
+                    } else if (cell.has_food()) {
+                        cell.interactive_id = ants::sim::TILE_EMPTY;
+                        cell.is_food = false;
                     }
                 }
             }

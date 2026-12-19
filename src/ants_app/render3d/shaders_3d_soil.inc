@@ -12,6 +12,10 @@ float soilNoise(vec2 p) {
     return mix(mix(soilHash(i),soilHash(i+vec2(1,0)),f.x),
                mix(soilHash(i+vec2(0,1)),soilHash(i+1.0),f.x),f.y);
 }
+float bankMoisture(float aboveWater, float wet, float pores) {
+    float rise = aboveWater + 0.016*(pores-0.5);
+    return smoothstep(0.20,0.62,wet)*(1.0-smoothstep(0.0,0.118,rise));
+}
 vec3 gardenSoil(vec2 p, vec3 mineral, float height, out vec3 tone) {
     vec2 warp = vec2(soilNoise(p*0.18+3.1),soilNoise(p*0.18+11.7))-0.5;
     float silt = soilNoise((p+warp*2.2)*0.12)*0.55 + soilNoise((p-warp)*0.31)*0.45;

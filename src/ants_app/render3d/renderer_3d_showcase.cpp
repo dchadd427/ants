@@ -207,7 +207,7 @@ ShowcaseLighting make_podium_lighting(bool victory) noexcept {
         L.sky_top[0] = 0.24f; L.sky_top[1] = 0.52f; L.sky_top[2] = 0.90f;
         L.fog_color[0] = 0.73f; L.fog_color[1] = 0.75f; L.fog_color[2] = 0.66f;
         L.light_mix[0] = 0.94f; L.light_mix[1] = 0.96f; L.light_mix[2] = 1.08f; L.light_mix[3] = 0.0f;
-        L.rim_boost = 1.24f;
+        L.rim_boost = 0.72f;
     } else {
         // Dramatic twilight-amber dusk lighting for Defeat: moody indigo sky bounce + warm dusk key & sunset rim
         L.key_dir[0] = -0.68f; L.key_dir[1] = 0.44f; L.key_dir[2] = 0.58f;
@@ -224,7 +224,7 @@ ShowcaseLighting make_podium_lighting(bool victory) noexcept {
         L.sky_top[0] = 0.08f; L.sky_top[1] = 0.11f; L.sky_top[2] = 0.28f;
         L.fog_color[0] = 0.54f; L.fog_color[1] = 0.40f; L.fog_color[2] = 0.46f;
         L.light_mix[0] = 0.82f; L.light_mix[1] = 0.90f; L.light_mix[2] = 0.94f; L.light_mix[3] = 0.0f;
-        L.rim_boost = 1.26f;
+        L.rim_boost = 0.82f;
     }
     normalize3(L.key_dir);
     normalize3(L.fill_dir);
@@ -233,7 +233,7 @@ ShowcaseLighting make_podium_lighting(bool victory) noexcept {
 }
 
 ShowcaseLighting make_portrait_lighting() noexcept {
-    // Crisp 3-point studio portrait lighting aimed cleanly at the front-facing (+Z) ant face & carapace
+    // Warm sunlight and cooler sky fill on the front-facing (+Z) ant.
     ShowcaseLighting L{};
     L.key_dir[0] = -0.44f; L.key_dir[1] = 0.56f; L.key_dir[2] = 0.70f;
     L.fill_dir[0] = 0.70f; L.fill_dir[1] = 0.34f; L.fill_dir[2] = 0.63f;
@@ -247,8 +247,8 @@ ShowcaseLighting make_portrait_lighting() noexcept {
     L.env_fill_tint[0] = 0.56f; L.env_fill_tint[1] = 0.74f; L.env_fill_tint[2] = 1.05f;
     L.env_rim_tint[0] = 0.94f; L.env_rim_tint[1] = 0.98f; L.env_rim_tint[2] = 1.14f;
     L.spot_params[0] = 0.90f; L.spot_params[1] = 1.16f; L.spot_params[2] = 1.15f;
-    L.light_mix[0] = 1.04f; L.light_mix[1] = 1.02f; L.light_mix[2] = 1.14f; L.light_mix[3] = 0.0f;
-    L.rim_boost = 1.22f;
+    L.light_mix[0] = 0.91f; L.light_mix[1] = 0.76f; L.light_mix[2] = 1.02f; L.light_mix[3] = 0.0f;
+    L.rim_boost = 0.64f;
     normalize3(L.key_dir);
     normalize3(L.fill_dir);
     normalize3(L.rim_dir);
@@ -760,6 +760,8 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
             4.0f
         };
         apron_prog_.use();
+        apron_prog_.set_int("u_hyperrealism", 0);
+        apron_prog_.set_int("u_vista", 0);
         apron_prog_.set_mat4("u_viewProj", frame.view_proj.data());
         apron_prog_.set_vec2("u_mapSize", 0.0f, 0.0f);
         apron_prog_.set_float("u_apronSpan", 18.0f);
@@ -787,6 +789,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         gl::depth_mask(gl::kFalse);
         gl::disable(gl::kCullFace);
         contact_shadow_prog_.use();
+        contact_shadow_prog_.set_int("u_hasSimElev", 0);  // Never sample the previous match's heightfield.
         contact_shadow_prog_.set_mat4("u_viewProj", frame.view_proj.data());
         contact_shadow_prog_.set_int("u_fogEnabled", 0);
         contact_shadow_prog_.set_vec2("u_mapSize", 16.0f, 16.0f);
@@ -806,7 +809,11 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
 
         auto bind_pbr = [&]() {
             pbr_prog_.use();
-            pbr_prog_.set_int("u_hyperrealism", 0);
+            const bool garden = hyperrealism_preview_ && !use_glsl_es300();
+            pbr_prog_.set_int("u_hyperrealism", garden ? 2 : 0);
+            bind_hyper_pbr_extras(garden, t);
+            pbr_prog_.set_int("u_glowCount", 0);
+            pbr_prog_.set_float("u_waterY", kHyperWaterY);
             pbr_prog_.set_mat4("u_viewProj", frame.view_proj.data());
             pbr_prog_.set_mat4("u_lightViewProj", light_vp);
             pbr_prog_.set_vec3("u_cameraPos", cam.eye);
@@ -993,7 +1000,11 @@ void Renderer3D::render_ant_portraits(const std::vector<AntPortraitRequest>& req
     gl::depth_func(gl::kLess);
 
     pbr_prog_.use();
-    pbr_prog_.set_int("u_hyperrealism", 0);
+    const bool garden = hyperrealism_preview_ && !use_glsl_es300();
+    pbr_prog_.set_int("u_hyperrealism", garden ? 2 : 0);
+    bind_hyper_pbr_extras(garden, requests.front().time_sec);
+    pbr_prog_.set_int("u_glowCount", 0);
+    pbr_prog_.set_float("u_waterY", kHyperWaterY);
     pbr_prog_.set_mat4("u_lightViewProj", identity);
     pbr_prog_.set_vec3("u_keyDir", lit.key_dir);
     pbr_prog_.set_vec3("u_fillDir", lit.fill_dir);

@@ -610,11 +610,11 @@ void TerrainRenderer3D::rebuild_pond_banks(const ants::sim::Grid& grid) {
     // 5 curved shoreline stations: [inwardOffset, y, slopeH, slopeY, r, g, b]; Ring 0 tucks -0.26 under Pass 0 land
     // so curved concave water bays never expose pinhole gaps to the sky clear color behind the bank rim.
     static constexpr float kRings[5][7] = {
-        {-0.26f, -0.012f, 0.72f, 0.69f, 0.036f, 0.032f, 0.028f},
-        {-0.01f, -0.180f, 0.86f, 0.51f, 0.024f, 0.028f, 0.038f},
-        { 0.09f, -0.520f, 0.88f, 0.47f, 0.014f, 0.028f, 0.066f},
-        { 0.18f, -0.960f, 0.74f, 0.67f, 0.008f, 0.025f, 0.088f},
-        { 0.26f, -1.370f, 0.35f, 0.94f, 0.006f, 0.024f, 0.098f},
+        {-0.26f, -0.012f, 0.06f, 1.00f, 0.067f, 0.048f, 0.030f},
+        {-0.01f, -0.037f, 0.13f, 0.99f, 0.053f, 0.042f, 0.030f},
+        { 0.16f, -0.086f, 0.36f, 0.93f, 0.030f, 0.037f, 0.042f},
+        { 0.34f, -0.205f, 0.63f, 0.78f, 0.014f, 0.030f, 0.067f},
+        { 0.49f, -0.385f, 0.73f, 0.68f, 0.006f, 0.024f, 0.098f},
     };
     static constexpr int8_t kMsTable[16][2] = {
         {-1, -1}, { 0,  3}, { 1,  0}, { 1,  3}, { 2,  1}, {-1, -1}, { 2,  0}, { 2,  3},
