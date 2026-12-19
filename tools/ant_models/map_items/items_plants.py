@@ -38,9 +38,11 @@ if np is not None:
             superellipsoid,
             torus_arc,
         )
+        from .hero_textures import ORGANIC_ATLAS_BOXES, atlas_uv
         from .item_materials import gradient_y_tint, register_item_materials, tint_part
         from .items_toys import _finalize_item
     except ImportError:
+        from map_items.hero_textures import ORGANIC_ATLAS_BOXES, atlas_uv  # type: ignore
         from map_items.item_materials import gradient_y_tint, register_item_materials, tint_part  # type: ignore
         from map_items.items_toys import _finalize_item  # type: ignore
         from mesh_core import (  # type: ignore
@@ -76,7 +78,8 @@ def _curved_grass_blade(
     sway: float = 0.0,
     shade_mult: float = 1.0,
     hue_shift: Tuple[float, float, float] = (1.0, 1.0, 1.0),
-    segs: int = 4,
+    dry_tip: bool = False,
+    segs: int = 5,
 ) -> MeshPart:
     """Build one realistic broad V-ribbed, gracefully arching & flexing 3D grass blade with rich root-to-tip chlorophyll gradient."""
     bx, bz = base_xz
@@ -88,7 +91,8 @@ def _curved_grass_blade(
 
     # 3 vertices across blade width (left edge, recessed V-midrib center, right edge) -> genuine sculpted 3D blade!
     for i in range(segs + 1):
-        u = i / float(segs)
+        # Retain the original quarter stations and refine the pointed end.
+        u = (0, 0.25, 0.5, 0.625, 0.75, 1)[i] if segs == 5 else i / float(segs)
         horiz = lean * (u ** 1.24) + droop * (u ** 2.30)
         lat_bend = sway * math.sin(u * math.pi * 1.15) * (u ** 1.1)
         vy = base_y + height * (u - 0.28 * max(0.0, droop) * (u ** 2.55))
@@ -102,11 +106,12 @@ def _curved_grass_blade(
 
         cx_w = bx + sy * horiz + cy * lat_bend
         cz_w = bz + cy * horiz - sy * lat_bend
-        # Deep shaded forest-emerald base -> rich lush lawn green -> sunlit chartreuse-lime tips!
-        r_c = (0.24 + 0.66 * (u ** 1.08)) * hue_shift[0] * shade_mult
-        g_c = (0.52 + 0.48 * (u ** 0.68)) * hue_shift[1] * shade_mult
-        b_c = (0.18 + 0.18 * (u ** 1.35)) * hue_shift[2] * shade_mult
-
+        # Compensate for the green albedo of item_grass_blade.
+        sun = u ** 3
+        straw = max(0.0, (u - 0.53) / 0.47) if dry_tip else 0.0
+        r_c = (0.29 + 0.44*u + 0.30*sun + 0.35*straw) * hue_shift[0] * shade_mult
+        g_c = (0.18 + 0.54*u**0.74 - 0.38*straw) * hue_shift[1] * shade_mult
+        b_c = (0.15 + 0.39*u - 0.21*straw) * hue_shift[2] * shade_mult
         for j, (s_w, rib) in enumerate(((-0.5, 0.0), (0.0, -v_crease), (+0.5, 0.0))):
             lat = s_w * w
             px = cx_w + cy * (lat * ct) + sy * (rib - lat * st * 0.28)
@@ -114,7 +119,7 @@ def _curved_grass_blade(
             py = max(0.0, vy + abs(s_w) * v_crease * 0.58)
             verts.append((px, py, pz))
             uvs.append((j * 0.5, u * 2.4))
-            rib_shade = 0.82 if j == 1 else 1.02
+            rib_shade = (0.96, 0.87, 1.02)[j]
             cols.append((min(1.0, r_c * rib_shade), min(1.0, g_c * rib_shade), min(1.0, b_c * rib_shade)))
 
     for i in range(segs):
@@ -153,6 +158,10 @@ def _build_grass_cluster(
     register_item_materials()
     sc = SceneBuilder(name=name)
     rng = np.random.default_rng(seed)
+
+    pad = ellipsoid(0.52*spread_x, 0.012, 0.52*spread_z, u_segs=14, v_segs=6,
+                    name="grass_thatch", material="item_soil_mound").translate(0, 0.012, 0)
+    sc.add("grass", tint_part(pad, lambda p, n: np.tile((0.32, 0.38, 0.17), (len(p), 1))))
 
     # Group blades into natural botanical root culms/rosettes so tufts read rich, clustered & organic!
     culms: List[Tuple[float, float, float]] = [(0.0, 0.0, 1.0)]
@@ -218,7 +227,7 @@ def _build_grass_cluster(
                 sway=sway,
                 shade_mult=shade_m,
                 hue_shift=hue,
-                segs=4,
+                dry_tip=(k * 37 + seed) % 100 < 12,
             ),
         )
     return _finalize_item(sc, target_span=0.96)
@@ -277,7 +286,7 @@ def _build_grass_lobes(
                 sway=sway,
                 shade_mult=sh_m,
                 hue_shift=hue,
-                segs=4,
+                dry_tip=(k * 37 + seed) % 100 < 12,
             ),
         )
     return _finalize_item(sc, target_span=0.96)
@@ -377,7 +386,7 @@ def _build_grass_strip(
                 sway=sway,
                 shade_mult=sh_m,
                 hue_shift=hue,
-                segs=4,
+                dry_tip=(k * 37 + seed) % 100 < 12,
             ),
         )
     return _finalize_item(sc, target_span=0.96)
@@ -459,24 +468,21 @@ def _heart_leaflet(name: str, *, scale: float = 1.0) -> MeshPart:
         p[:, 0] *= np.clip(desired_w / raw_env, 0.0, 2.8) * 1.00 * scale
         p[:, 2] = (0.014 + u * 0.272) * scale
         # Crisp botanical heart cleavage notch separating the twin rounded outer cheeks (`strip_clovers.png`)!
-        notch = 0.072 * scale * np.exp(-((p[:, 0] / (0.040 * scale)) ** 2)) * (u ** 2.1)
+        notch = 0.084 * scale * np.exp(-((p[:, 0] / (0.034 * scale)) ** 2)) * u**2.6
         p[:, 2] -= notch
+        edge = np.abs(p[:, 0]) / (0.135 * scale)
+        p[:, 1] *= scale * (1 + 0.38 * np.sin(math.pi * edge))
+        p[:, 1] += scale * 0.003 * edge**2 * np.sin(23*u + 14*p[:, 0])
         # Natural botanical V-fold along midrib + gentle downward curl at tips
         p[:, 1] += 0.020 * scale * np.abs(p[:, 0]) / max(1e-4, 0.12 * scale) - 0.018 * scale * (u ** 2.0)
         return p
 
-    leaf = ellipsoid(0.124, 0.008, 0.14, u_segs=30, v_segs=14, name=name, material="item_leaf_rich").deform(_heart)
-
-    def _clover_chevron(pos: np.ndarray, _nrm: np.ndarray) -> np.ndarray:
-        r = np.hypot(pos[:, 0] * 1.05, pos[:, 2] - 0.03 * scale)
-        # Signature bright sunlit lime-green inner chevron band + deep shaded emerald base & rims (`strip_clovers.png`)!
-        band = np.exp(-(((r - 0.148 * scale) / (0.036 * scale)) ** 2))[:, None]
-        edge_dark = np.clip(1.0 - 0.34 * (r / (0.30 * scale)), 0.56, 1.0)[:, None]
-        base = np.array([[0.64, 0.92, 0.44]], dtype=np.float64) * edge_dark
-        chev = np.array([[0.94, 1.00, 0.66]], dtype=np.float64)
-        return base * (1.0 - 0.62 * band) + chev * (0.62 * band)
-
-    return tint_part(leaf, _clover_chevron)
+    leaf = ellipsoid(0.124, 0.008, 0.14, u_segs=28, v_segs=14, name=name, material="item_clover_leaf").deform(_heart)
+    x, _, z = leaf.positions.T
+    u = np.clip(0.5 + 0.48 * x / (0.135 * scale), 0.0, 1.0)
+    v = np.clip((z - 0.01 * scale) / (0.275 * scale), 0.0, 1.0)
+    leaf.uvs = atlas_uv(np.column_stack((u, v)), ORGANIC_ATLAS_BOXES["clover"])
+    return tint_part(leaf, lambda p, n: np.repeat((0.91 + 0.08*v)[:, None], 3, axis=1))
 
 
 def _build_single_clover_parts(
@@ -504,13 +510,19 @@ def _build_single_clover_parts(
     for k, deg in enumerate(leaf_angles_deg):
         ang = math.radians(deg)
         pitch = 0.13 + 0.04 * (k % 2)
-        lf = (
-            _heart_leaflet(f"{prefix}_leaf_{k}", scale=leaf_scale - 0.03 * (k % 2))
-            .rotate_xyz(rx=pitch, ry=ang)
-            .rotate_xyz(rx=tilt_rx, rz=tilt_rz)
-            .translate(hx, hy + 0.005 * (k % 2), hz)
-        )
-        parts.append(lf)
+        leaf = _heart_leaflet(f"{prefix}_leaf_{k}", scale=leaf_scale - 0.03 * (k % 2))
+        local = [leaf]
+        if prefix in ("clover2", "clover4", "c2") and k in (0, 2):
+            # Seat the contact patch on the actual upper cheek before tilting.
+            p = leaf.positions
+            d = (p[:, 0] - 0.052)**2 + (p[:, 2] - 0.143)**2
+            x, y, z = p[np.argmin(np.where(p[:, 1] > 0, d, np.inf))]
+            r = 0.015 if k == 0 else 0.011
+            local.append(ellipsoid(r, 0.86*r, r, u_segs=12, v_segs=8, name=f"{prefix}_dew_{k}",
+                                   material="item_dewdrop").translate(x, y + 0.53*r, z))
+        for part in local:
+            parts.append(part.rotate_xyz(rx=pitch, ry=ang).rotate_xyz(rx=tilt_rx, rz=tilt_rz)
+                         .translate(hx, hy + 0.005 * (k % 2), hz))
     return parts
 
 
@@ -817,6 +829,17 @@ def _build_daisy_stem_leaf(
     return leaf.rotate_xyz(rz=+side * face_tilt).rotate_xyz(rx=pitch, ry=side * yaw_mag)
 
 
+def _sepal_bracts(count: int) -> List[MeshPart]:
+    bracts = []
+    for k in range(count):
+        a = math.tau * k / count
+        blade = ellipsoid(0.016, 0.006, 0.038, u_segs=8, v_segs=6,
+                          name=f"calyx_sepal_{k}", material="item_stem_green")
+        blade = blade.rotate_xyz(rx=-0.40).translate(0, -0.026, 0.054).rotate_xyz(ry=a)
+        bracts.append(tint_part(blade, lambda p, n: np.tile((0.47, 0.61, 0.32), (len(p), 1))))
+    return bracts
+
+
 def _build_daisy_base(
     sc: SceneBuilder,
     *,
@@ -848,6 +871,16 @@ def _build_daisy_base(
 
     calyx = superellipsoid(0.068, 0.038, 0.068, e1=0.80, e2=0.95, u_segs=20, v_segs=10, name="daisy_calyx", material="item_stem_green").translate(0.0, -0.020, 0.0)
     head_parts.append(calyx)
+    head_parts.extend(_sepal_bracts(10))
+    # Golden-angle disc florets hug the shoulders of the pollen dome.
+    for k in range(36):
+        a = k * math.pi * (3 - math.sqrt(5))
+        r = math.sqrt(0.045**2 + 0.0025 * k / 36)
+        y = 0.014 + 0.038 * (1 - (r / 0.076)**2.56)**0.39 - 0.004 * max(0, -math.sin(a))
+        bud = ellipsoid(0.005, 0.005, 0.005, u_segs=7, v_segs=5,
+                        name=f"daisy_floret_{k}", material="item_pollen_gold")
+        bud = bud.translate(r*math.cos(a), y, r*math.sin(a))
+        head_parts.append(tint_part(bud, lambda p, n: np.tile((1, 0.68, 0.33), (len(p), 1))))
 
     # 12 long slender separated strap petals with broad rounded blunt tips & crisp airy gaps (`flower1a_f0`, `flower1b_f0`)!
     for k in range(petal_count):
@@ -952,6 +985,16 @@ def _build_groucho_daisy(name: str, *, animated: bool) -> SceneBuilder:
     head_parts: List[MeshPart] = []
     calyx = superellipsoid(0.068, 0.036, 0.068, e1=0.80, e2=0.95, u_segs=20, v_segs=10, name="dflower_calyx", material="item_stem_green").translate(0.0, -0.020, 0.0)
     head_parts.append(calyx)
+    head_parts.extend(_sepal_bracts(10))
+    # Golden-angle disc florets hug the shoulders of the pollen dome.
+    for k in range(36):
+        a = k * math.pi * (3 - math.sqrt(5))
+        r = math.sqrt(0.045**2 + 0.0025 * k / 36)
+        y = 0.014 + 0.038 * (1 - (r / 0.076)**2.56)**0.39 - 0.004 * max(0, -math.sin(a))
+        bud = ellipsoid(0.005, 0.005, 0.005, u_segs=7, v_segs=5,
+                        name=f"daisy_floret_{k}", material="item_pollen_gold")
+        bud = bud.translate(r*math.cos(a), y, r*math.sin(a))
+        head_parts.append(tint_part(bud, lambda p, n: np.tile((1, 0.68, 0.33), (len(p), 1))))
 
     # 8 gracefully curved, cupped white daisy petals (`12:00..10:30`) arching gently forward then curving softly back & sideways!
     petal_sweeps = (0.018, -0.024, +0.022, -0.020, +0.026, -0.022, +0.020, -0.018)
@@ -999,7 +1042,9 @@ def _build_groucho_daisy(name: str, *, animated: bool) -> SceneBuilder:
             name=f"groucho_arm_{tag}",
             material="gear_dark",
         )
-        head_parts.extend([frame, lens, glint, temple])
+        spark = ellipsoid(0.006, 0.004, 0.004, u_segs=8, v_segs=6, name=f"groucho_spark_{tag}",
+                          material="eye_catchlight").translate(side * 0.078, 0.070, -0.037)
+        head_parts.extend([frame, lens, glint, spark, temple])
     bridge = rounded_box(0.050, 0.018, 0.020, bevel=0.005, segs=2, name="groucho_bridge", material="gear_dark").translate(0.0, 0.056, -0.042)
     head_parts.append(bridge)
 
@@ -1012,7 +1057,10 @@ def _build_groucho_daisy(name: str, *, animated: bool) -> SceneBuilder:
     head_parts.append(nose)
     for side, tag in ((+1.0, "r"), (-1.0, "l")):
         nostril = ellipsoid(0.020, 0.016, 0.018, u_segs=12, v_segs=8, name=f"groucho_nostril_{tag}", material="item_groucho_nose").translate(side * 0.028, 0.054, +0.040)
-        head_parts.append(nostril)
+        def _crease(p, n):
+            shadow = np.exp(-((p[:, 2] - 0.052) / 0.006)**2 - ((p[:, 1] - 0.055) / 0.009)**2)
+            return 1 - shadow[:, None] * np.array([0.54, 0.77, 0.80])
+        head_parts.append(tint_part(nostril, _crease))
     sc.add("dflower_head", head_parts)
 
     # Full, bushy, cheerful broom-style black Groucho mustache clearly visible below the nose (level-to-upward corners, never sad!)
@@ -1032,6 +1080,10 @@ def _build_groucho_daisy(name: str, *, animated: bool) -> SceneBuilder:
             .translate(tx, ty, tz + 0.024)
         )
         stache_parts.append(tuft)
+        if k < 4:
+            wisp = ellipsoid(0.008, 0.006, 0.031, u_segs=8, v_segs=6,
+                             name=f"groucho_stache_layer_{k+4}", material="item_dark_stitch")
+            stache_parts.append(wisp.rotate_xyz(rx=0.18, ry=u*0.36).translate(tx+0.009, ty+0.011, tz+0.030))
     sc.add("dflower_stache", stache_parts)
 
     if animated:

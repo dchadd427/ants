@@ -28,6 +28,7 @@ if np is not None:
             cylinder,
             ellipsoid,
             get_lod,
+            lod_profile,
             lathe,
             recompute_smooth_normals,
             rounded_box,
@@ -35,10 +36,12 @@ if np is not None:
             superellipsoid,
             torus_arc,
         )
+        from .hero_textures import ORGANIC_ATLAS_BOXES, atlas_uv
         from .item_materials import gradient_y_tint, register_item_materials, tint_part
         from .items_food_savory import extrude_star_piped_ribbon
         from .items_toys import _finalize_item
     except ImportError:
+        from map_items.hero_textures import ORGANIC_ATLAS_BOXES, atlas_uv  # type: ignore
         from map_items.item_materials import gradient_y_tint, register_item_materials, tint_part  # type: ignore
         from map_items.items_food_savory import extrude_star_piped_ribbon  # type: ignore
         from map_items.items_toys import _finalize_item  # type: ignore
@@ -50,6 +53,7 @@ if np is not None:
             cylinder,
             ellipsoid,
             get_lod,
+            lod_profile,
             lathe,
             recompute_smooth_normals,
             rounded_box,
@@ -212,7 +216,7 @@ def _bend_peeled_lid_point(s: float, thickness_off: float, *, bend_r: float = 0.
 
 def _build_half_peeled_aluminum_lid(name: str, *, r_lid: float, y_seat: float, crease_yaw_deg: float = +24.0) -> List[MeshPart]:
     """Authentic 1998 half-peeled aluminum pull-tab lid: right half sealed flat inside rim, left half bent cleanly up with D-ring pull-tab!"""
-    n_s, n_t = 40, 32
+    n_s, n_t = 28, 18
     half_th = 0.0044
     verts, uvs, cols, tris = [], [], [], []
     s_vals = np.linspace(-1.0, 1.0, n_s + 1)
@@ -229,21 +233,23 @@ def _build_half_peeled_aluminum_lid(name: str, *, r_lid: float, y_seat: float, c
                 rad = math.hypot(s_disc, t_disc)
                 # Stamped concentric aluminum expansion grooves on the lid (`r ~ 0.56, 0.78`)
                 ridge = (
-                    0.0048 * math.exp(-(((rad / r_lid - 0.78) / 0.060) ** 2))
-                    + 0.0036 * math.exp(-(((rad / r_lid - 0.56) / 0.055) ** 2))
+                    0.0064 * math.exp(-(((rad / r_lid - 0.78) / 0.060) ** 2))
+                    + 0.0052 * math.exp(-(((rad / r_lid - 0.56) / 0.055) ** 2))
                 )
                 # Crisp slightly upturned torn aluminum score edge along the outer rim of the peeled half (`s < 0`)
                 tear_lip = 0.0052 * max(0.0, (rad / r_lid - 0.87) / 0.13) if s_disc < 0.0 else 0.0
+                tear_lip *= 1.0 + 0.38 * math.sin(91 * math.atan2(t_disc, s_disc))
                 th_off = sgn * half_th + ridge + tear_lip
                 s_b, y_b = _bend_peeled_lid_point(s_disc, th_off)
                 verts.append((s_b, y_b, t_disc))
-                uvs.append((0.5 + 0.5 * sv, 0.5 + 0.5 * tv))
+                uvs.append((0.5 + 0.5 * sv, 0.5 + 0.5 * t_disc / r_lid))
                 if is_top:
-                    crease_sh = 1.0 - 0.24 * math.exp(-((s_disc / 0.036) ** 2))
+                    crease_sh = 1.0 - 0.42 * math.exp(-((s_disc / 0.024) ** 2))
+                    crease_sh *= 0.88 + 17 * ridge + 0.035 * math.sin(173 * t_disc)
                     c_v = (0.94 * crease_sh, 0.96 * crease_sh, 0.99 * crease_sh)
                 else:
                     # Distinct cool shaded gunmetal-silver underside along the peeled-up lid (`strip_pmeat.png`!)
-                    und = 0.44 + 0.22 * min(1.0, abs(s_disc) / r_lid)
+                    und = 0.37 + 23 * ridge + 0.34 * min(1.0, abs(s_disc) / r_lid)
                     c_v = (0.80 * und, 0.83 * und, 0.88 * und)
                 cols.append(c_v)
 
@@ -278,31 +284,27 @@ def _build_half_peeled_aluminum_lid(name: str, *, r_lid: float, y_seat: float, c
         colors=np.asarray(cols, dtype=np.float32),
     )
 
-    # Stamped metal pull-tab rivet + sleek elongated oval aluminum finger pull-ring hugging the upper-left crest & sweeping down-right (`strip_pmeat.png`!)
-    sa, ya = _bend_peeled_lid_point(-0.188, +0.008)
-    rivet = cylinder(0.014, 0.016, 0.016, radial_segs=14, bevel=0.003, axis="x", name=f"{name}_rivet", material="item_chrome_polished").translate(sa + 0.003, ya + 0.006, -0.055)
-    # Sculpted stamped pull-tab hinge tongue bridging the rivet to the oval finger loop!
-    tab_nose = rounded_box(0.010, 0.044, 0.058, bevel=0.003, segs=2, name=f"{name}_tab_nose", material="item_chrome_polished").rotate_xyz(rx=36.0, ry=-16.0, rz=-18.0, degrees=True).translate(sa + 0.012, ya + 0.018, -0.042)
-    # Sleek elongated flat-profile stamped aluminum D-ring loop tilted steeply down-right matching `#357..360`!
-    ring_pts: List[Tuple[float, float, float]] = []
-    n_rp = 28
-    for i in range(n_rp + 1):
-        a = 2.0 * math.pi * i / float(n_rp)
-        ring_pts.append((0.080 * math.cos(a), 0.044 * math.sin(a), 0.0))
-    pull_ring = curved_tube(
-        ring_pts,
-        [0.0110] * len(ring_pts),
-        samples_per_seg=2,
-        radial_segs=12,
-        cap_start=False,
-        cap_end=False,
-        name=f"{name}_pull_ring",
-        material="item_chrome_polished",
-    ).scale(1.0, 1.0, 0.50).rotate_xyz(rx=48.0, ry=-56.0, rz=-48.0, degrees=True).translate(sa + 0.048, ya + 0.008, +0.022)
+    # Form the annular stamping in the plane of the upright sheet. The broad
+    # faces and short chamfers catch separate highlights around the finger hole.
+    sa, ya = _bend_peeled_lid_point(-0.168, 0.010)
+    chrome = "item_chrome_polished"
+    rivet = cylinder(0.016, 0.019, 0.014, radial_segs=20, bevel=0.003, axis="x",
+                     name=f"{name}_rivet", material=chrome).translate(sa, ya, -0.054)
+    button = ellipsoid(0.005, 0.011, 0.011, u_segs=14, v_segs=10,
+                       name=f"{name}_button", material="item_tin_aluminum").translate(sa + 0.007, ya, -0.054)
+    tab_nose = rounded_box(0.009, 0.041, 0.064, bevel=0.004, segs=2,
+                           name=f"{name}_tab_nose", material=chrome).rotate_xyz(rx=0.29, ry=-0.12)
+    tab_nose = tab_nose.translate(sa, ya - 0.003, -0.044)
+    profile = [(0.033, -0.005), (0.048, -0.005), (0.051, -0.002), (0.051, 0.002),
+               (0.048, 0.005), (0.033, 0.005), (0.030, 0.002), (0.030, -0.002), (0.033, -0.005)]
+    pull_ring = lathe(profile, radial_segs=24, cap_bottom=False, cap_top=False,
+                      axis="y", name=f"{name}_pull_ring", material=chrome)
+    pull_ring = pull_ring.scale(1, 1, 1.48).rotate_xyz(rz=-math.pi / 2).rotate_xyz(rx=0.29, ry=0.10)
+    pull_ring = pull_ring.translate(sa + 0.010, ya - 0.023, 0.030)
 
     return [
         p.rotate_xyz(ry=crease_yaw_deg, degrees=True).translate(0.0, y_seat, 0.0)
-        for p in (lid_sheet, rivet, tab_nose, pull_ring)
+        for p in (lid_sheet, rivet, button, tab_nose, pull_ring)
     ]
 
 
@@ -346,109 +348,93 @@ def _build_potted_meat(name: str, stage: int) -> SceneBuilder:
         (0.000, 0.005),
         (r_bot - 0.022, 0.005),
         (r_bot - 0.012, 0.001),
-        (r_bot + 0.004, 0.006),
-        (r_bot + 0.006, 0.022),
-        (r_bot, 0.025),
-        (r_top, h_can - 0.022),
-        (r_top + 0.011, h_can - 0.012),
-        (r_top + 0.012, h_can + 0.006),
-        (r_top + 0.002, h_can + 0.013),
-        (r_top - 0.008, h_can + 0.008),
-        (r_top - 0.010, h_can - 0.010),
+        (0.231, 0.003), (0.234, 0.008), (0.232, 0.012),
+        (0.231, 0.014), (0.235, 0.017), (0.235, 0.020), (0.228, 0.023),
+        (0.236, 0.255), (0.242, 0.258), (0.242, 0.261), (0.237, 0.264),
+        (0.237, 0.266), (0.246, 0.268), (0.248, 0.272), (0.245, 0.276),
+        (0.248, 0.279), (0.248, 0.286), (0.245, 0.290), (0.238, 0.291),
+        (0.230, 0.289), (0.226, 0.284), (0.226, 0.268),
         (r_top - 0.018, h_can - 0.016),
         (r_bot - 0.014, 0.032),
         (r_bot - 0.036, 0.022),
         (r_bot - 0.048, 0.027),
         (r_bot - 0.068, 0.021),
+        (0.151, 0.021), (0.146, 0.025), (0.140, 0.025), (0.135, 0.021),
+        (0.092, 0.021), (0.087, 0.025), (0.081, 0.025), (0.076, 0.021),
         (0.000, 0.021),
     ]
-    tin_shell = lathe(tin_prof, radial_segs=48, cap_bottom=False, cap_top=False, axis="y", name=f"{name}_tin", material="item_tin_aluminum")
+    # Preserve each narrow stamping station through game LOD reduction.
+    with lod_profile('showcase'):
+        tin_shell = lathe(tin_prof, radial_segs=36, cap_bottom=False, cap_top=False, axis="y", name=f"{name}_tin", material="item_tin_aluminum")
     can_parts.append(tin_shell)
 
     # 3. Authentic half-peeled stamped aluminum top lid + D-ring pull-tab angled on exact 11:00 -> 5:00 diagonal (`+24 deg`)!
     can_parts.extend(_build_half_peeled_aluminum_lid(name, r_lid=r_top - 0.010, y_seat=h_can - 0.011, crease_yaw_deg=+24.0))
     sc.add("can", can_parts)
 
-    # 4. Authentic speckled rosy-pink & savory brown-flecked minced potted meat hash (`stage 1..3`; `stage 4` empty!)
-    def _spam_tint(pos: np.ndarray, _n: np.ndarray) -> np.ndarray:
-        # Warm rosy ham-pink base (`item_bun_crumb`) speckled richly with savory roasted brown flecks & pale pork-fat dots (`strip_pmeat.png`)!
-        grain_a = np.sin(pos[:, 0] * 135.0 + pos[:, 2] * 118.0) * np.cos(pos[:, 1] * 125.0 - pos[:, 0] * 92.0)
-        grain_b = np.sin(pos[:, 0] * 210.0 - pos[:, 2] * 195.0) * np.cos(pos[:, 2] * 175.0 + pos[:, 1] * 140.0)
-        savory = (grain_a < -0.32).astype(np.float64)
-        fat = (grain_b > 0.50).astype(np.float64)
-        hi = np.clip((pos[:, 1] - 0.06) / 0.22, 0.0, 1.0)
-        r_c = 0.86 + 0.12 * hi - 0.36 * savory + 0.12 * fat
-        g_c = 0.48 + 0.14 * hi - 0.26 * savory + 0.34 * fat
-        b_c = 0.38 + 0.12 * hi - 0.22 * savory + 0.32 * fat
-        return np.clip(np.column_stack([r_c, g_c, b_c]), 0.16, 1.0)
+    # Planar cuts across the mince keep the speckles at the same physical
+    # scale on loose crumbs. Retain cylindrical mapping on the loaf wall.
+    fill = "item_potted_meat_fill"
+    meat_parts: List[MeshPart] = []
+    ca, sa = math.cos(math.radians(24)), math.sin(math.radians(24))
 
-    def _meat_morsel(tag: str, mx: float, my: float, mz: float, mr: float, seed: float) -> MeshPart:
-        m = ellipsoid(mr, mr * 0.62, mr * 0.80, u_segs=10, v_segs=7, name=tag, material="item_bun_crumb")
-        pm = m.positions.astype(np.float64)
-        ang = np.arctan2(pm[:, 2], pm[:, 0])
-        jag = 1.0 + 0.22 * np.sin(ang * 3.0 + seed) + 0.14 * np.cos(ang * 5.0 - seed * 1.7)
-        pm[:, 0] *= jag
-        pm[:, 2] *= jag
-        m.positions = pm.astype(np.float32)
-        m.normals = recompute_smooth_normals(m.positions, m.indices)
-        return tint_part(m.rotate_xyz(rx=seed * 19.0, ry=seed * 37.0, degrees=True).translate(mx, my, mz), _spam_tint)
+    def _morsel(k, x, y, z, radius):
+        m = ellipsoid(radius, radius * 0.64, radius * 0.83, u_segs=8, v_segs=5,
+                      name=f"{name}_morsel_{k}", material=fill)
+        def _ragged(p):
+            a = np.arctan2(p[:, 2], p[:, 0])
+            p[:, (0, 2)] *= (1 + 0.19 * np.sin(3*a + k) + 0.13 * np.cos(5*a - k))[:, None]
+            return p
+        m = m.deform(_ragged).rotate_xyz(rx=0.28 * k, ry=1.7 * k).translate(x, y, z)
+        m.uvs = atlas_uv((m.positions[:, (0, 2)] + 0.22) / 0.44, ORGANIC_ATLAS_BOXES["meat"])
+        meat_parts.append(m)
 
-    if stage <= 3:
-        meat_parts: List[MeshPart] = []
-        y_cap = h_can - 0.024
-        # Signed distance to the `+24 deg` diagonal crease (`s_perp < 0` is the open left half!)
-        ca, sa_c = math.cos(math.radians(24.0)), math.sin(math.radians(24.0))
-        if stage == 1:
-            loaf = cylinder(r_top - 0.022, r_bot - 0.018, h_can - 0.054, radial_segs=38, bevel=0.014, axis="y", name=f"{name}_loaf", material="item_bun_crumb").translate(0.0, 0.136, 0.0)
-            pm = loaf.positions.astype(np.float64)
-            s_perp = pm[:, 0] * ca - pm[:, 2] * sa_c
-            top = pm[:, 1] > 0.20
-            open_mask = np.clip((-s_perp[top] + 0.02) / 0.07, 0.0, 1.0)
-            pm[top, 1] += open_mask * (
-                0.018 * np.sin(pm[top, 0] * 58.0) * np.cos(pm[top, 2] * 62.0)
-                + 0.012 * np.cos(pm[top, 0] * 98.0 - pm[top, 2] * 88.0)
-            )
-            pm[:, 1] = np.minimum(pm[:, 1], y_cap + 0.010 * np.clip((-s_perp - 0.01) / 0.07, 0.0, 1.0))
-            loaf.positions = pm.astype(np.float32)
-            loaf.normals = recompute_smooth_normals(loaf.positions, loaf.indices)
-            meat_parts.append(tint_part(loaf, _spam_tint))
-            for k in range(22):
-                a = math.pi * 0.42 + (k / 21.0) * (math.pi * 1.02) + 0.14 * math.sin(k * 2.7)
-                rr = 0.040 + 0.148 * math.sqrt(((k * 7 + 3) % 22 + 0.5) / 22.0)
-                mx, mz = rr * math.cos(a), rr * math.sin(a)
-                if mx * ca - mz * sa_c < -0.022:
-                    meat_parts.append(_meat_morsel(f"{name}_morsel_{k}", mx, y_cap, mz, 0.025 + 0.006 * (k % 3), 1.3 + k * 1.1))
-        elif stage == 2:
-            # Scooped lower (~68% full) matching `358:fdpmeat2`: clear minced meat mound on open left half!
-            loaf = cylinder(r_top - 0.024, r_bot - 0.018, 0.195, radial_segs=36, bevel=0.014, axis="y", name=f"{name}_loaf", material="item_bun_crumb").translate(0.0, 0.120, 0.0)
-            pm = loaf.positions.astype(np.float64)
-            top = pm[:, 1] > 0.18
-            pm[top, 1] += 0.016 * np.sin(pm[top, 0] * 56.0) * np.cos(pm[top, 2] * 52.0) - 0.020 * np.clip((-pm[top, 2] + 0.16) / 0.34, 0.0, 1.0)
-            loaf.positions = pm.astype(np.float32)
-            loaf.normals = recompute_smooth_normals(loaf.positions, loaf.indices)
-            meat_parts.append(tint_part(loaf, _spam_tint))
-            for k in range(16):
-                a = math.pi * 0.44 + (k / 15.0) * (math.pi * 0.98)
-                rr = 0.038 + 0.135 * math.sqrt(((k * 5 + 2) % 16 + 0.5) / 16.0)
-                mx, mz = rr * math.cos(a), rr * math.sin(a)
-                if mx * ca - mz * sa_c < -0.022:
-                    meat_parts.append(_meat_morsel(f"{name}_morsel_{k}", mx, 0.212 - 0.012 * (-mz + 0.12), mz, 0.024, 2.2 + k * 1.3))
-        else:
-            # Nearly empty low mound nestled in front-left of gleaming aluminum cup (`359:fdpmeat3`)!
-            loaf = ellipsoid(0.160, 0.095, 0.155, u_segs=24, v_segs=12, name=f"{name}_loaf", material="item_bun_crumb").translate(-0.058, 0.105, +0.048)
-            pm = loaf.positions.astype(np.float64)
-            pm[:, 1] = np.maximum(pm[:, 1], 0.024)
-            pm[:, 1] += 0.015 * np.sin(pm[:, 0] * 58.0) * np.cos(pm[:, 2] * 54.0)
-            loaf.positions = pm.astype(np.float32)
-            loaf.normals = recompute_smooth_normals(loaf.positions, loaf.indices)
-            meat_parts.append(tint_part(loaf, _spam_tint))
-            for k in range(10):
-                a = k * 2.4 + 0.8
-                rr = 0.018 + 0.088 * math.sqrt((k + 0.5) / 10.0)
-                mx, mz = -0.068 + rr * math.cos(a), +0.052 + rr * math.sin(a)
-                if mx * ca - mz * sa_c < -0.022:
-                    meat_parts.append(_meat_morsel(f"{name}_morsel_{k}", mx, 0.168, mz, 0.023, 3.1 + k * 1.5))
-        sc.add("meat_fill", meat_parts, parent="can")
+    if stage <= 2:
+        # Closely spaced radial stations resolve the spoon bowl and its raised rim.
+        def _surface(x, z):
+            grain = 0.007 * np.sin(71*x + 12*z) * np.cos(84*z) + 0.004 * np.cos(96*x - 57*z)
+            if stage == 1:
+                return 0.246 + grain * np.clip((-x*ca + z*sa - 0.012) / 0.065, 0, 1)
+            d = ((x + 0.091) / 0.092)**2 + ((z - 0.038) / 0.127)**2
+            return 0.202 + grain - 0.084 * np.exp(-2*d) + 0.013 * np.exp(-12*(d - 1)**2)
+
+        profile = [(0.0, 0.025), (0.202, 0.025), (0.209, 0.034), (0.210, 0.18),
+                   (0.208, 0.19)] + [(i * 0.011, 0.2) for i in reversed(range(19))]
+        def _scoop(p):
+            top = p[:, 1] > 0.17
+            x, y, z = p[top].T
+            p[top, 1] = _surface(x, z) + y - 0.2
+            return p
+        loaf = lathe(profile, radial_segs=32, cap_bottom=False, cap_top=False, axis="y",
+                     name=f"{name}_loaf", material=fill).deform(_scoop)
+        loaf.uvs = atlas_uv((loaf.positions[:, (0, 2)] + 0.22) / 0.44, ORGANIC_ATLAS_BOXES["meat"])
+        meat_parts.append(loaf)
+        for k in range(23):
+            a = 1.27 + 2.76 * k / 22
+            r = 0.055 + 0.122 * math.sqrt((7*k % 23) / 23)
+            x, z = r * math.cos(a), r * math.sin(a)
+            if x*ca - z*sa < -0.052 and (stage == 1 or math.hypot(x + 0.091, z - 0.038) > 0.088):
+                _morsel(k, x, _surface(x, z), z, 0.018 + 0.004 * (k % 3))
+    elif stage == 3:
+        loaf = ellipsoid(0.096, 0.060, 0.090, u_segs=24, v_segs=14,
+                         name=f"{name}_loaf", material=fill).translate(-0.093, 0.066, 0.057)
+        def _scrape(p):
+            x, y, z = p.T
+            p[:, 1] = np.maximum(0.022, y + 0.014 * np.sin(79*x) * np.cos(68*z))
+            return p
+        loaf = loaf.deform(_scrape)
+        loaf.uvs = atlas_uv((loaf.positions[:, (0, 2)] + 0.22) / 0.44, ORGANIC_ATLAS_BOXES["meat"])
+        meat_parts.append(loaf)
+        for k in range(14):
+            a = 1.42 + 0.18*k
+            _morsel(k, 0.197*math.cos(a), 0.038 + 0.009*(k % 3), 0.197*math.sin(a), 0.019 + 0.005*(k % 2))
+
+    if stage >= 3:
+        for k in range(19 if stage == 3 else 5):
+            a = 1.36 + (k * 1.73) % 2.58
+            r = (0.062, 0.114, 0.159, 0.183)[k % 4]
+            _morsel(20+k, r*math.cos(a), 0.028 if r > 0.17 else 0.023, r*math.sin(a), 0.005 + 0.002*(k % 3))
+    sc.add("meat_fill", meat_parts, parent="can")
 
     # Stage 1 (`357:fdpmeat1`) subtle creeping/throbbing potted-meat idle animation staying cleanly beneath sealed lid!
     if stage == 1:

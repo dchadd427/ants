@@ -207,11 +207,13 @@ def _build_anthill_base(
     def _tint(pos: np.ndarray, nrm: np.ndarray) -> np.ndarray:
         r = np.hypot(pos[:, 0] - mx, pos[:, 2] - mz)
         ang = np.arctan2(pos[:, 2] - mz, pos[:, 0] - mx)
-        hole_dark = np.clip((r - 0.072) / 0.058, 0.08, 1.0)[:, None]
+        hole_dark = np.clip((r - 0.076) / 0.062, 0.045, 1.0)[:, None]
         hw = np.clip(pos[:, 1] / 0.22, 0.0, 1.0)[:, None]
-        gully_shade = (0.95 + 0.06 * np.sin(ang * 9.0 + ph_a))[:, None]
+        runnel = (0.5 + 0.5*np.cos(13*ang + ph_b + 3*r + 0.7*np.sin(5*ang)))**4
+        gully_shade = (0.98 + 0.06*np.sin(ang*9 + ph_a) - 0.22*runnel)[:, None]
+        gully_shade *= 0.68 + 0.32*np.clip(pos[:, 1:2] / 0.058, 0, 1)
         mottle = (0.05 * np.sin(pos[:, 0] * 34.0 + pos[:, 2] * 30.0 + seed) + 0.03 * np.cos(pos[:, 0] * 56.0 - pos[:, 2] * 52.0))[:, None]
-        rim_sun = 1.0 + 0.06 * np.clip(nrm[:, 1], 0.0, 1.0)[:, None]
+        rim_sun = 1.0 + np.clip(nrm[:, 1:2], 0, 1) * hw * np.array([0.18, 0.11, 0.04])
         lo = np.asarray(loam_lo, dtype=np.float64)[None, :]
         hi = np.asarray(loam_hi, dtype=np.float64)[None, :]
         return np.clip(((lo * (1.0 - hw) + hi * hw) * gully_shade + mottle) * hole_dark * rim_sun, 0.05, 1.0)
@@ -244,12 +246,13 @@ def _build_anthill_base(
         peb_rot = ellipsoid(pr * 1.24, pr * 0.56, pr * 0.96, u_segs=10, v_segs=6, name=f"hill_pebble_{k}", material=mat).rotate_xyz(
             rx=float(rng.uniform(-0.22, 0.22)), ry=ang, rz=float(rng.uniform(-0.22, 0.22))
         )
-        py = max(-float(peb_rot.bounds()[0][1]) + 0.0005, _surface_y(px, pz) + pr * 0.10)
+        py = max(-float(peb_rot.bounds()[0][1]) + 0.0022, _surface_y(px, pz) + pr * 0.10)
         peb = tint_part(
             peb_rot.translate(px, py, pz),
             lambda pos, _n, shade=float(rng.uniform(0.64, 1.02)): np.full((len(pos), 3), shade, dtype=np.float64),
         )
-        sc.add("anthill", peb)
+        if math.hypot(px - HILL_CAP_X, pz - HILL_CAP_Z) >= HILL_CAP_RAD * 1.40 + pr * 1.25:
+            sc.add("anthill", peb)
 
     # Authentic scattered northern/southeastern soil clods inside the 4x4 dirt pad (matching 1998 sprite corners!).
     corner_pebbles = (
@@ -263,21 +266,56 @@ def _build_anthill_base(
             continue
         mat = "item_stone_granite" if (idx % 2 == 0) else soil_mat
         peb_rot = ellipsoid(cr * 1.20, cr * 0.42, cr * 0.95, u_segs=10, v_segs=6, name=f"hill_pad_peb_{idx}", material=mat).rotate_xyz(ry=idx * 1.1)
-        py = max(-float(peb_rot.bounds()[0][1]) + 0.0005, _surface_y(jx, jz) + cr * 0.08)
+        py = max(-float(peb_rot.bounds()[0][1]) + 0.0022, _surface_y(jx, jz) + cr * 0.08)
         peb = tint_part(
             peb_rot.translate(jx, py, jz),
             lambda pos, _n, shade=float(rng.uniform(0.62, 0.92)): np.full((len(pos), 3), shade, dtype=np.float64),
         )
-        sc.add("anthill", peb)
+        if math.hypot(jx - HILL_CAP_X, jz - HILL_CAP_Z) >= HILL_CAP_RAD * 1.40 + cr * 1.25:
+            sc.add("anthill", peb)
 
-    # Earthen clumps nestled around the upper crater rim.
-    for k in range(8):
-        ang = 2.0 * math.pi * k / 8.0 + float(rng.uniform(-0.2, 0.2))
-        rad = float(rng.uniform(0.125, 0.185))
-        cx, cz = mx + rad * math.cos(ang), mz + rad * math.sin(ang)
-        cr = float(rng.uniform(0.016, 0.028))
-        clump = ellipsoid(cr * 1.25, cr * 0.60, cr * 1.05, u_segs=10, v_segs=6, name=f"hill_clod_{k}", material=soil_mat).rotate_xyz(ry=ang).translate(cx, _surface_y(cx, cz) + cr * 0.14, cz)
-        sc.add("anthill", clump)
+    # Seat small fragments on the deformed triangles, including erosion
+    # relief that can exceed the diameter of a loose grain.
+    triangles = mound.positions[mound.indices.reshape(-1, 3)].astype(np.float64)
+    origin, b, c = triangles.transpose(1, 0, 2)
+    e, f = b - origin, c - origin
+    det = e[:, 0]*f[:, 2] - e[:, 2]*f[:, 0]
+    inv = np.divide(1, det, out=np.zeros_like(det), where=np.abs(det) > 1e-10)
+
+    def _seat(x, z):
+        dx, dz = x - origin[:, 0], z - origin[:, 2]
+        u = (dx*f[:, 2] - dz*f[:, 0])*inv
+        v = (dz*e[:, 0] - dx*e[:, 2])*inv
+        inside = (inv != 0) & (u >= 0) & (v >= 0) & (u+v <= 1)
+        return float(np.max((origin[:, 1] + u*e[:, 1] + v*f[:, 1])[inside], initial=0))
+
+    # Staggered clusters of spoil at the lip and sorted gravel at the foot.
+    mineral = {245: (0.36, 0.38, 0.43), 246: (0.68, 0.77, 0.86)}
+    for k in range(16):
+        collar = k < 9
+        a = k * 2.39996 + rng.uniform(-0.13, 0.13)
+        radius = rng.uniform(0.158, 0.19) if collar else rng.uniform(0.244, 0.313)
+        for j in range(3):
+            r = rng.uniform(0.014, 0.022) if not j else rng.uniform(0.006, 0.013)
+            t = a + (0, -0.15, 0.16)[j]
+            d = radius + rng.uniform(-0.014, 0.014)
+            x, z = mx + d*math.cos(t), mz + d*math.sin(t)
+            if d < 0.13 + 1.4*r or x + 1.4*r > 0.485 or math.hypot(x-HILL_CAP_X, z-HILL_CAP_Z) < 1.4*(HILL_CAP_RAD+r):
+                continue
+            stone = not collar and (j != 2 or k % 2)
+            mat = "item_stone_granite" if stone else soil_mat
+            color = mineral.get(seed, (0.82, 0.76, 0.65)) if stone else loam_hi
+            if seed == 247 and collar:
+                color = (1.0, 0.57, 0.36)
+            shade = np.array(color) * rng.uniform(0.74, 1.0)
+            chip = ellipsoid(1.16*r, 0.68*r, 0.89*r, u_segs=6, v_segs=4,
+                             name=f"hill_spoil_{k}_{j}", material=mat)
+            def _chip(p):
+                p[:, 0] += 0.24*p[:, 1]
+                p[:, 1] = np.minimum(p[:, 1], 0.48*r if stone else 0.61*r)
+                return p
+            chip = chip.deform(_chip).rotate_xyz(ry=t).translate(x, max(0.0022 + 0.69*r, _seat(x, z) + 0.13*r), z)
+            sc.add("anthill", tint_part(chip, lambda p, n: shade * (0.80 + 0.20*n[:, 1:2])))
     return _surface_y
 
 
@@ -587,7 +625,10 @@ def build_blackhill() -> SceneBuilder:
     )
     nail_head = cylinder(0.052, 0.048, 0.018, radial_segs=20, bevel=0.004, axis="y", name="bh_nail_head", material="item_machined_steel").rotate_xyz(rx=-0.38, rz=0.52).translate(nx - 0.125, ny + 0.20, nz - 0.075)
     nail_slot = rounded_box(0.068, 0.008, 0.011, bevel=0.002, segs=1, name="bh_nail_slot", material="item_steel_dark").rotate_xyz(rx=-0.38, rz=0.52).translate(nx - 0.130, ny + 0.209, nz - 0.078)
-    sc.add("anthill", [nail_shaft, nail_head, nail_slot])
+    collar = cylinder(0.046, 0.029, 0.014, radial_segs=20, bevel=0.003, axis="y",
+                      name="bh_nail_collar", material="item_tin_aluminum")
+    collar = collar.translate(0, -0.013, 0).rotate_xyz(rx=-0.38, rz=0.52).translate(nx - 0.125, ny + 0.20, nz - 0.075)
+    sc.add("anthill", [nail_shaft, nail_head, nail_slot, collar])
 
     _add_waving_flag(
         sc,
@@ -630,6 +671,14 @@ def build_blackhill() -> SceneBuilder:
         slot_a = rounded_box(rad * 1.18, 0.009, 0.012, bevel=0.002, segs=1, name=f"bh_slot_a_{idx}", material="item_steel_dark").rotate_xyz(rx=rx, rz=rz).translate(sx, sy + 0.021, sz)
         slot_b = rounded_box(0.012, 0.009, rad * 1.18, bevel=0.002, segs=1, name=f"bh_slot_b_{idx}", material="item_steel_dark").rotate_xyz(rx=rx, rz=rz).translate(sx, sy + 0.021, sz)
         sc.add("anthill", [shaft, head, slot_a, slot_b])
+        collar = cylinder(rad*0.92, rad*0.57, 0.012, radial_segs=20, bevel=0.003, axis="y",
+                          name=f"bh_collar_{idx}", material="item_tin_aluminum")
+        sc.add("anthill", collar.translate(0, -0.016, 0).rotate_xyz(rx=rx, rz=rz).translate(sx, sy+0.008, sz))
+        thread = [(rad*0.39*math.cos(t), 0.009 - 0.0015*t, rad*0.39*math.sin(t))
+                  for t in np.linspace(0, math.tau*3, 19)]
+        ridge = curved_tube(thread, [0.002]*len(thread), samples_per_seg=1, radial_segs=5,
+                            name=f"bh_thread_{idx}", material="item_machined_steel")
+        sc.add("anthill", ridge.rotate_xyz(rx=rx, rz=rz).translate(sx, sy-0.020, sz))
         if with_nut:
             nut = cylinder(0.076, 0.080, 0.032, radial_segs=6, bevel=0.006, axis="y", name="bh_center_nut", material="item_machined_steel").rotate_xyz(rx=rx, rz=rz).translate(sx, sy - 0.008, sz)
             sc.add("anthill", nut)
@@ -657,12 +706,19 @@ def build_bluehill() -> SceneBuilder:
     surf_y = _build_anthill_base(sc, soil_mat="item_soil_mound", seed=246, loam_lo=(0.74, 0.70, 0.64), loam_hi=(1.02, 0.96, 0.88), pebble_count=26)
 
     # 1. Iconic sky-blue plastic cocktail sword plunged blade-down into front-center right crater lip (`246:BLUEHILL`)!
-    sx, sz = mx + 0.055, mz + 0.105
+    sx, sz = mx + 0.055, mz + 0.120
     sy = surf_y(sx, sz) + 0.010
     sword_blade = rounded_box(0.024, 0.17, 0.008, bevel=0.002, segs=2, name="bl_sword_blade", material="item_sword_blue").rotate_xyz(rx=0.18, ry=0.20, rz=-0.10).translate(sx, sy + 0.05, sz)
     sword_hilt = cylinder(0.014, 0.014, 0.075, radial_segs=12, bevel=0.003, axis="y", name="bl_sword_hilt", material="item_sword_blue").rotate_xyz(rx=0.18, ry=0.20, rz=-0.10).translate(sx + 0.012, sy + 0.16, sz + 0.020)
     sword_guard = torus_arc(0.032, 0.008, u_segs=18, v_segs=8, plane="xy", name="bl_sword_guard", material="item_sword_blue").rotate_xyz(rx=0.18, ry=0.20, rz=-0.10).translate(sx - 0.015, sy + 0.140, sz + 0.016)
     sc.add("anthill", [sword_blade, sword_hilt, sword_guard])
+    grip = [ellipsoid(0.022, 0.014, 0.022, u_segs=14, v_segs=8, name="bl_pommel",
+                      material="item_sword_blue").translate(0, 0.039, 0)]
+    for k in range(5):
+        grip.append(torus_arc(0.014, 0.0025, u_segs=14, v_segs=6, plane="xz",
+                              name=f"bl_grip_{k}", material="item_sword_blue").translate(0, 0.012*k-0.024, 0))
+    for part in grip:
+        sc.add("anthill", part.rotate_xyz(rx=0.18, ry=0.20, rz=-0.10).translate(sx+0.012, sy+0.16, sz+0.020))
 
     _add_waving_flag(
         sc,
@@ -716,7 +772,10 @@ def build_bluehill() -> SceneBuilder:
         ty = surf_y(tx, tz) + 0.018
         pin = cylinder(0.006, 0.003, 0.082, radial_segs=8, axis="y", name=f"bl_pin_s_{idx}", material="item_aluminum").rotate_xyz(rx=rx, rz=rz).translate(tx, ty + 0.015, tz)
         knob = cylinder(0.032, 0.024, 0.021, radial_segs=16, bevel=0.004, axis="y", name=f"bl_pin_h_{idx}", material=mat).rotate_xyz(rx=rx, rz=rz).translate(tx - 0.036 * math.sin(rz), ty + 0.038 * math.cos(rz), tz + 0.028 * math.sin(rx))
-        sc.add("anthill", [pin, knob])
+        fleck = ellipsoid(0.008, 0.0015, 0.003, u_segs=8, v_segs=6,
+                          name=f"bl_polish_{idx}", material="eye_catchlight").translate(-0.009, 0.0105, 0.009)
+        fleck = fleck.rotate_xyz(rx=rx, rz=rz).translate(tx - 0.036*math.sin(rz), ty + 0.038*math.cos(rz), tz + 0.028*math.sin(rx))
+        sc.add("anthill", [pin, knob, fleck])
 
     # 5. Gleaming silver bent wire paperclips hooked cleanly across the front rubber collar (`246:BLUEHILL`)!
     for idx, (px, pz, ry, sc_clip) in enumerate(((mx + 0.030, mz + 0.325, 0.06, 1.12), (mx + 0.220, mz + 0.265, -0.42, 0.85), (mx - 0.270, mz + 0.195, 1.35, 0.72))):
@@ -773,6 +832,8 @@ def build_redhill() -> SceneBuilder:
     for idx, (cx, cz, rad, rx, ry, rz) in enumerate(cap_specs):
         cy = max(HILL_CAP_Y if idx == 2 else 0.028, surf_y(cx, cz) + (0.008 if idx == 2 else 0.022))
         parts = _crimped_bottle_cap(f"rd_cap_{idx}", "item_cap_soda", radius=rad, planar_top_uv=True)
+        parts.append(torus_arc(rad*0.91, 0.003, u_segs=36, v_segs=6, plane="xz",
+                               name=f"rd_roll_{idx}", material="item_chrome_polished").translate(0, 0.017, 0))
         if idx == 2:
             _add_hatch_bottle_cap(sc, prefix="rd", cap_parts=parts, pos=(cx, cy, cz), rot_rad=(rx, ry, rz), radius=rad, soil_mat="item_soil_pink")
         else:

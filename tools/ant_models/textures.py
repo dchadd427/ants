@@ -24,7 +24,7 @@ DEFAULT_TEXTURE_SIZE = 256
 FAMILY_TEXTURE_SIZES: Dict[str, int] = {
     "chitin": 256,
     "cloth": 128,
-    "metal": 128,
+    "metal": 256,
     "rubber": 128,
     "fur": 128,
     "bread": 128,
@@ -32,10 +32,10 @@ FAMILY_TEXTURE_SIZES: Dict[str, int] = {
     "white_crumb": 128,
     "beef_seared": 256,
     "lettuce_leaf": 128,
-    "foliage": 128,
-    "leaf_vein": 128,
-    "stone": 128,
-    "soil": 128,
+    "foliage": 256,
+    "leaf_vein": 256,
+    "stone": 256,
+    "soil": 256,
     "wood": 128,
     "bark_wood": 256,
     "vinyl_rubber": 128,
@@ -371,26 +371,19 @@ def _build_cloth_pack(size: int) -> TexturePack:
     )
 
 
-def _build_metal_pack(size: int) -> TexturePack:
-    """Crisp directional brushed metallic sheen with fine anisotropic grain and edge patina."""
-    brush_a = _tile_noise(size, 3, 60, seed=301)
-    brush_b = _tile_noise(size, 6, 72, seed=302)
-    cross_scratch = _tile_noise(size, 40, 5, seed=303)
-    patina = _tile_noise(size, 10, 10, seed=304)
-    pitting = _tile_pores(size, 22, seed=305)
-    pit_mask = _smoothstep(0.12, 0.32, pitting)
+def _relief(family, size, tone, height, strength, rough, metal=None):
+    return TexturePack(family, size, _gray_to_rgb_png(tone),
+                       _encode_png_rgb(_height_to_normal_rgb(height, strength)),
+                       _mr_to_rgb_png(rough, metal))
 
-    height = 0.48 * brush_a + 0.28 * brush_b + 0.13 * cross_scratch + 0.11 * pit_mask
-    albedo = 0.78 + 0.13 * brush_a + 0.04 * brush_b + 0.05 * patina
-    rough_mult = 0.50 + 0.26 * (1.0 - brush_a) + 0.16 * (1.0 - patina) + 0.10 * (1.0 - pit_mask)
-    metal_mult = 0.88 + 0.12 * pit_mask
-    return TexturePack(
-        family="metal",
-        size=size,
-        base_color_png=_gray_to_rgb_png(np.clip(albedo, 0.75, 1.0)),
-        normal_png=_encode_png_rgb(_height_to_normal_rgb(height, strength=3.9)),
-        metallic_roughness_png=_mr_to_rgb_png(np.clip(rough_mult, 0.50, 1.0), np.clip(metal_mult, 0.86, 1.0)),
-    )
+
+def _build_metal_pack(size: int) -> TexturePack:
+    brush = _tile_noise(size, 7, 217, 413)
+    lathe = _tile_noise(size, 3, 61, 414)
+    scratch = _smoothstep(.86, .99, _tile_noise(size, 14, 187, 415))
+    grain = .7 * brush + .3 * lathe
+    return _relief("metal", size, .82 + .18*grain - .12*scratch,
+                   .11*grain - .08*scratch, 2.8, .63 + .28*grain + .09*scratch, 1-.1*scratch)
 
 
 def _build_rubber_pack(size: int) -> TexturePack:
@@ -544,82 +537,56 @@ def _build_lettuce_leaf_pack(size: int) -> TexturePack:
 
 
 def _build_foliage_pack(size: int) -> TexturePack:
-    """Botanical grass/leaf venation: fine parallel veins, cellular ribbing, subtle waxy sheen."""
-    t = np.linspace(0.0, 2.0 * math.pi, size, endpoint=False, dtype=np.float32)
-    u, v = np.meshgrid(t, t)
-    ribs = 0.5 + 0.5 * np.cos(u * 18.0 + 0.35 * np.sin(v * 3.0))
-    micro_rib = 0.5 + 0.5 * np.cos(u * 44.0)
-    varieg = _tile_noise(size, 6, 12, seed=701)
-    cells = _tile_noise(size, 36, 20, seed=702)
-    height = np.clip(0.50 * ribs + 0.22 * micro_rib + 0.18 * cells + 0.10 * varieg, 0.0, 1.0)
-    albedo = 0.80 + 0.10 * ribs + 0.06 * varieg + 0.04 * cells
-    rough_mult = 0.56 + 0.24 * (1.0 - ribs) + 0.12 * (1.0 - varieg)
-    return TexturePack(
-        family="foliage",
-        size=size,
-        base_color_png=_gray_to_rgb_png(np.clip(albedo, 0.76, 1.0)),
-        normal_png=_encode_png_rgb(_height_to_normal_rgb(height, strength=3.4)),
-        metallic_roughness_png=_mr_to_rgb_png(np.clip(rough_mult, 0.52, 1.0)),
-    )
+    v, u = np.indices((size, size)) / size
+    cell = _tile_noise(size, 82, 46, 491)
+    sap = _tile_noise(size, 29, 6, 492)
+    phase = 2*np.pi*u + .012*np.sin(2*np.pi*v) + .018*(sap-.5)
+    ribs = (.5+.5*np.cos(15*phase))**4
+    trough = np.exp(-((u-.5)/.023)**2)
+    height = .18*ribs + .09*cell - .21*trough + .19*sap
+    return _relief("foliage", size, .71+.14*sap+.09*cell+.06*ribs-.13*trough,
+                   height, 3.6, .79-.27*ribs+.12*trough+.08*cell)
 
 
 def _build_leaf_vein_pack(size: int) -> TexturePack:
-    """Velvety broadleaf epidermis: organic reticulated micro-veinlets & soft chlorophyll mottle (zero grass stripes!)."""
-    f1_a, edge_a = _tile_voronoi_f1_f2(size, 14, seed=731)
-    f1_b, edge_b = _tile_voronoi_f1_f2(size, 32, seed=732)
-    vein_a = 1.0 - _smoothstep(0.02, 0.16, edge_a)
-    vein_b = 1.0 - _smoothstep(0.02, 0.22, edge_b)
-    mottle = _tile_noise(size, 8, 8, seed=733)
-    cells = _tile_noise(size, 36, 36, seed=734)
-    height = np.clip(0.36 * vein_a + 0.20 * vein_b + 0.24 * (1.0 - f1_a) + 0.20 * cells, 0.0, 1.0)
-    albedo = 0.84 + 0.08 * vein_a + 0.05 * mottle + 0.03 * cells
-    rough_mult = 0.68 + 0.18 * (1.0 - vein_a) + 0.08 * (1.0 - mottle)
-    return TexturePack(
-        family="leaf_vein",
-        size=size,
-        base_color_png=_gray_to_rgb_png(np.clip(albedo, 0.80, 1.0)),
-        normal_png=_encode_png_rgb(_height_to_normal_rgb(height, strength=2.0)),
-        metallic_roughness_png=_mr_to_rgb_png(np.clip(rough_mult, 0.60, 0.90)),
-    )
+    v, u = np.indices((size, size)) / size
+    d = abs(u-.5)
+    cell = _tile_noise(size, 61, 57, 493)
+    sap = _tile_noise(size, 14, 9, 494)
+    phase = v-.92*d+.69*d*d+.021*(sap-.5)
+    primary = np.exp(-(d/.016)**2)
+    lateral = np.maximum(np.cos(16*np.pi*phase), 0)**13
+    branch = np.maximum(np.cos(42*np.pi*(phase+.38*d+.012*cell)), 0)**8
+    veins = .39*primary + .24*lateral*(1-d) + .09*branch
+    return _relief("leaf_vein", size, .68+.15*sap+.09*cell+.42*veins,
+                   veins+.12*cell+.12*sap, 3.4, .56+.19*cell+.12*sap-.24*veins)
 
 
 def _build_stone_pack(size: int) -> TexturePack:
-    """Natural weathered granite & river-stone micro-grain: fine mineral speckles, subtle strata & organic grit (zero cobble tiles)."""
-    macro = _tile_noise(size, 6, 6, seed=804)
-    mid = _tile_noise(size, 16, 14, seed=801)
-    fine = _tile_noise(size, 36, 36, seed=803)
-    speck = _tile_noise(size, 56, 56, seed=805)
-    pores = _tile_pores(size, 34, seed=802)
-    pit = _smoothstep(0.10, 0.34, pores)
-    height = np.clip(0.32 * macro + 0.28 * mid + 0.22 * fine + 0.18 * pit, 0.0, 1.0)
-    albedo = 0.74 + 0.11 * macro + 0.08 * mid + 0.05 * speck + 0.04 * pit
-    rough_mult = 0.68 + 0.18 * (1.0 - pit) + 0.14 * (1.0 - speck)
-    return TexturePack(
-        family="stone",
-        size=size,
-        base_color_png=_gray_to_rgb_png(np.clip(albedo, 0.68, 1.0)),
-        normal_png=_encode_png_rgb(_height_to_normal_rgb(height, strength=3.4)),
-        metallic_roughness_png=_mr_to_rgb_png(np.clip(rough_mult, 0.62, 1.0)),
-    )
+    matrix = _tile_noise(size, 9, 12, 501)
+    mica = _tile_noise(size, 103, 94, 502)
+    quartz = _smoothstep(.65, .91, _tile_noise(size, 65, 59, 503))
+    pit = _smoothstep(.75, .94, mica)
+    tone = .67+.17*matrix+.12*mica+.19*quartz-.27*pit
+    return _relief("stone", size, tone, .26*matrix+.14*mica+.11*quartz-.22*pit,
+                   4.1, .82+.12*mica-.27*quartz)
 
 
 def _build_soil_pack(size: int) -> TexturePack:
-    """Granular packed earth & anthill loam: pebble grains, crumbly clods, matte humus breakup."""
-    peb_a = _tile_pores(size, 22, seed=901)
-    peb_b = _tile_pores(size, 46, seed=902)
-    clod = _tile_noise(size, 10, 10, seed=903)
-    sand = _tile_noise(size, 52, 52, seed=904)
-    grains = 0.55 * (1.0 - peb_a) + 0.45 * (1.0 - peb_b)
-    height = np.clip(0.54 * grains + 0.26 * clod + 0.20 * sand, 0.0, 1.0)
-    albedo = 0.72 + 0.14 * clod + 0.08 * grains + 0.06 * sand
-    rough_mult = 0.82 + 0.18 * (1.0 - grains)
-    return TexturePack(
-        family="soil",
-        size=size,
-        base_color_png=_gray_to_rgb_png(np.clip(albedo, 0.68, 1.0)),
-        normal_png=_encode_png_rgb(_height_to_normal_rgb(height, strength=5.8)),
-        metallic_roughness_png=_mr_to_rgb_png(np.clip(rough_mult, 0.80, 1.0)),
-    )
+    v, u = np.indices((size, size), dtype=float)
+    for axis, seed in ((u, 510), (v, 512)):
+        axis += size*(.063*(_tile_noise(size, 9, 9, seed)-.5)
+                      + .019*(_tile_noise(size, 38, 38, seed+1)-.5))
+    def clods(count, seed):
+        edge = _tile_voronoi_f1_f2(size, count, seed)[1]
+        return _sample_periodic_bilinear(edge, u, v)**.62
+    loam = .54*clods(14, 514)+.29*clods(37, 515)+.17*_tile_noise(size, 79, 79, 516)
+    sand = _tile_noise(size, 166, 173, 517)
+    quartz = _smoothstep(.78, .97, sand)
+    humus = 1-_smoothstep(.12, .37, loam)
+    tone = .53+.4*loam+.12*sand-.23*humus+.21*quartz
+    return _relief("soil", size, tone, .59*loam+.16*sand+.1*quartz-.08*humus,
+                   6.4, .86+.11*loam-.31*quartz)
 
 
 def _build_wood_pack(size: int) -> TexturePack:
