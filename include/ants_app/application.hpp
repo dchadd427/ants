@@ -32,9 +32,11 @@
 #include "ants_replay/recorder.hpp"
 #include "ants_sim/sim_engine.hpp"
 #include "ants_app/renderer.hpp"
+#include "ants_app/win32_dwm_present.hpp"
 #include "ants_app/team_colors.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/scorecard.hpp"
+#include "ants_app/potg_overlay_3d.hpp"
 #include "ants_app/screen_button.hpp"
 #include "ants_app/audio_mixer.hpp"
 #include "ants_app/auto_camera.hpp"
@@ -196,6 +198,7 @@ struct ApplicationConfig {
     bool open_menu{false};
     bool show_tile_grid{false};
     bool show_scorecard{false};
+    bool auto_play_potg_in_headless{false};     // Test hook: allow post-match Auto-Play POTG to run in headless mode (default false so existing headless tests remain instant)
     uint8_t local_player_id{0};
     /// Network play: host a room, or join one (the room is the setup screen; see docs/NETWORK_PORT.md)
     enum class NetRole : uint8_t { None, Host, Join };
@@ -418,11 +421,14 @@ public:
     /// honors, the Play of the game with Watch, Match stats). Leave Game from there is what it is in a viewer: the program ends.
     bool can_watch_play() const noexcept;
     void watch_play(uint32_t turn, int32_t tile_x = -1, int32_t tile_y = -1);        // (a tile that is not on the map, -1: the view is left to the Auto camera)
+    bool potg_active() const noexcept { return potg_active_; }
+    void skip_potg();
+    const ui_3d::PotgOverlayState& potg_overlay() const noexcept { return potg_overlay_; }
     /// The recording of the match that is being played (null: none is made, or the match has ended)
     const replay::Recorder* recorder() const noexcept { return recorder_.get(); }
     /// The numbers of the results screen besides the original's four (match_report.hpp), counted while the match was played on the confirmed engine, whole or not at all: valid from the end of a match until the next one begins, and
     /// `ok` is false for a match that was not counted from its first turn to its last (the screen then shows the original's numbers only). A viewer of a recording counts nothing. Made in check_match_over, before the results open.
-    const MatchReport& match_report() const noexcept { return live_stats_.report(); }
+    const MatchReport& match_report() const noexcept { return watching_own_match_ ? watched_report_ : live_stats_.report(); }
     /// The count itself, for the tests (what the pass counted in the match whose report that is)
     const LiveMatchStats& live_stats() const noexcept { return live_stats_; }
     /// The engine that the match screen SHOWS and that the HUD asks (the picture, the minimap, the panel, the selection, the pointer's cursor, what a click picks): `sim()`, the confirmed
@@ -435,7 +441,7 @@ public:
     /// engines themselves. Made once for a moment (a frame, the pointer and the keys share it).
     const ants::sim::WorldState& shown_world();
     /// Whether the picture is being made of both engines now: the prediction runs
-    bool others_view_active() const noexcept { return net_ != nullptr && net_->predicting(); }
+    bool others_view_active() const noexcept { return !replay_mode_ && net_ != nullptr && net_->predicting(); }
     /// How many worlds of both engines were made (the cost that the tests count)
     uint64_t others_worlds_made() const noexcept { return others_view_.made(); }
     /// Whether a world of both engines is kept for the next ask (a match's start and end let go of it: no match is shown the world of the one before; the tests look)
@@ -444,6 +450,7 @@ public:
     /// tile where it is drawn (false: for the tests that measure what the aim is worth). Not a setting, not a command line option, not in the configuration.
     void set_others_aim_for_tests(bool on) noexcept { others_aim_ = on; }
     Renderer& renderer() noexcept { return *renderer_; }
+    Win32DwmCompositionPlan win32_dwm_composition_plan() const noexcept { return win32_dwm_plan_; }
     /// The geometry of the picture that the HUD, the renderer, the edge scroll and the pointer work in (screen_layout.hpp)
     const ScreenLayout& layout() const noexcept { return layout_; }
     /// The aspect the game runs in (the command line's, else the settings', else the platform's default: 16:9 on a desktop), the canvas that the window shows (SDL's logical size) and
@@ -976,6 +983,12 @@ private:
     float replay_speed_{1.0f};
     AutoCamera auto_camera_;                              // the camera of a replay (auto_camera.hpp): Auto locks on the biggest action and follows it, Manual leaves the view where the viewer put it
     int camera_taken_{0};                                 // how many times the viewer has taken the camera from Auto (ReplayValue::CameraTaken)
+    bool replay_camera_locked_{false};                    // hands-free dual-monitor lock in replay/spectate (disables edge-scroll, mouse grab, and accidental camera takeover)
+    bool replay_map_dragging_{false};                     // deliberate middle- or right-mouse map drag while watching a replay (when unlocked)
+    uint8_t replay_drag_button_{0u};
+    bool replay_drag_moved_{false};
+    int32_t replay_drag_x_{0};
+    int32_t replay_drag_y_{0};
     bool look_seen_{false};                               // track_look_around: the view's place at the last frame of the countdown card
     float look_x_{0.0f};
     float look_y_{0.0f};
@@ -987,12 +1000,26 @@ private:
     bool watch_focus_{false};                             // the view goes to this tile when the jump of Watch is over (focus_watched_tile)
     int32_t watch_focus_x_{0};
     int32_t watch_focus_y_{0};
-    bool watching_own_match_{false};                      // the viewer shows the match that was just played here (the results' Watch): its end page is the match's Podium again, from the report that was kept
+    bool watching_own_match_{false};                      // the viewer shows the match that was just played here (the results' Watch or Auto-Play POTG): its end page is the match's Podium again, from the report that was kept
     MatchReport watched_report_{};
+    sim::MatchResult watched_match_result_{};
+    sim::GameMode watched_game_mode_{sim::GameMode::HighestScore};
+    uint8_t watched_local_seat_{0};
+    bool watched_room_choice_{false};
+    ants::assets::LevelData last_match_raw_level_;        // pre-roster-filtered map of the match currently/last played (in-memory fallback for Web/custom maps on Watch & Auto-POTG)
+    bool has_last_match_raw_level_{false};
+    bool replay_use_last_match_level_{false};             // true only while decoding last_replay_ for Watch / Auto-POTG so standalone --replay still enforces disk/embedded map checks
+    bool potg_active_{false};                             // active Play of the Game highlight clip playback (auto-triggered on match end or manual Watch)
+    bool potg_auto_triggered_{false};
+    uint32_t potg_start_turn_{0u};
+    uint32_t potg_end_turn_{0u};
+    ui_3d::PotgOverlayState potg_overlay_{};
+    ui_3d::PotgOverlayLayout potg_layout_{};
     bool replay_cut_{false};                              // the end of a recording that stops before its match did is reached
     bool replay_jumping_{false};
     uint32_t replay_jump_target_{0};
     uint32_t replay_jump_from_{0};                        // the turn that the jump began at (0 after a restart)
+    int spectator_vision_seat_{kReplayVisionAll};         // -1 = All Vision (full map), 0..3 = Solo Fog-of-War POV of seat 0..3
     std::unique_ptr<sim::CommandSink> discard_sink_;      // where the HUD's orders go while a replay is watched: nowhere
     std::unique_ptr<sim::CommandSink> local_sink_;        // where the HUD's orders of a game on this computer go: into the engine and into the recording (a network game's go to net_)
     std::vector<uint8_t> last_replay_;                    // the file of the match that ended last, and its name (finish_recording)
@@ -1268,6 +1295,15 @@ private:
     void replay_ends();                                                // the last turn is played: the results (the match was over) or the note (it was not)
     void replay_jump_to(uint32_t turn);
     void focus_watched_tile();                                         // the view of the viewer is put on the tile of the moment that Watch opened (the Auto camera takes over from there with the action that comes)
+    bool should_auto_play_potg(const MatchReport& report) const noexcept;
+    bool start_potg_playback(const MatchReport::Play& play, bool auto_triggered, std::optional<uint32_t> explicit_start_turn = std::nullopt);
+    void finish_potg_to_scorecard();
+    void open_match_scorecard(const sim::MatchResult& result, uint8_t seat, sim::GameMode mode, const MatchReport& report, bool room_choice);
+    void reset_potg_and_replay_watch();
+    void render_potg_overlay();
+    bool handle_potg_key_down(const SDL_KeyboardEvent& key);
+    bool handle_potg_mouse_motion(int32_t x, int32_t y);
+    bool handle_potg_mouse_button(const SDL_MouseButtonEvent& button);
     uint32_t replay_limit() const noexcept;                            // the last turn that may be played now (the file's end; while following, kLiveHoldTurns short of it)
     void replay_extend();                                              // --replay-live: the file is read again, and taken when it is the same match with more turns
     void replay_diverged(uint32_t turn);
@@ -1295,6 +1331,9 @@ private:
     void apply_match_zoom();                              // a match starts: the camera takes the remembered level if the kind of match and the map offer it, else 1
     void enforce_zoom_limits();                           // every frame: the camera's zoom inside zoom_limits() and the map's limit (no zoom while the offscreen target cannot be made), one report when that failure begins
     void request_swapchain_refresh(int frames) noexcept { swapchain_refresh_frames_ = std::max(swapchain_refresh_frames_, frames); }
+    void sync_win32_dwm_composition(bool force = false);
+    bool win32_dwm_state_initialized_{false};
+    Win32DwmCompositionPlan win32_dwm_plan_{};
     bool zoom_failure_reported_{false};                   // enforce_zoom_limits has said that the target cannot be made (for this failure)
     bool window_focused_{true};                           // false while another window / OS overlay (e.g. Windows Snipping Tool) has input focus
     int swapchain_refresh_frames_{0};                     // remaining frames to present with synchronous GPU flush (purges stale DWM/swapchain buffers)
@@ -1341,9 +1380,13 @@ private:
     bool button_outside_window(const SDL_MouseButtonEvent& button) const;   // the position SDL delivered (before the clamp) lies outside the window, not merely the picture
     void track_look_around();                             // the countdown card: when the view moved since the last frame the card turns see-through (application_view.cpp)
     void update_auto_camera(float dt);                    // a replay's frame: the camera model moves the view (Auto) and the minimap's ring shows the busiest place (application_view.cpp)
-    void take_camera();                                   // the viewer moved the view by hand (the edge of the screen, the minimap, two fingers): Manual
+    bool replay_camera_locked() const noexcept { return replay_mode_ && replay_camera_locked_; }
+    bool replay_edge_scroll_disabled() const noexcept { return replay_mode_ && (replay_camera_locked_ || auto_camera_.mode() == CameraMode::Auto); }
+    void sync_replay_camera_guards();                     // syncs HUD edge-scroll/minimap lock flags and window mouse grab with replay camera state
+    void take_camera();                                   // the viewer moved the view by hand (the minimap, middle/right map drag, two fingers): Manual (no-op while Camera Lock is active)
     void rebuild_replay_activity_curve(bool start_stats_pass = true);
     void step_replay_activity_pass();
+    void apply_spectator_vision();
     void sync_replay_dock_hud();
     void handle_replay_dock_command(const hud_3d::ReplayDockCommand& cmd);
     bool handle_replay_key_down(const SDL_KeyboardEvent& key);

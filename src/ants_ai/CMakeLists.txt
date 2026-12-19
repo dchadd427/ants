@@ -12,6 +12,7 @@ add_library(ants_ai STATIC
     refusal_memory.cpp
     pursuit_watch.cpp
     bomb_detour.cpp
+    mud_hump.cpp
     gate_info.cpp
     gate_goal.cpp
     gate_task.cpp

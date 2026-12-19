@@ -69,6 +69,7 @@ public:
     std::vector<int32_t> alpha_scales;
     std::vector<ants::assets::ColorRGBA> filled_colors;
     std::vector<ants::app::LayoutRect> lunchbox_wells;
+    std::vector<std::pair<ants::app::LayoutRect, uint8_t>> powerup_icons;
     int32_t last_rgba_w{0};
     int32_t last_rgba_h{0};
     int sprite_draws{0};
@@ -93,6 +94,9 @@ public:
     void set_alpha_scale(int32_t alpha) override { alpha_scales.push_back(alpha); }
     void draw_hud_lunchbox_icon(const ants::app::LayoutRect& well, float) override {
         lunchbox_wells.push_back(well);
+    }
+    void draw_hud_powerup_icon(const ants::app::LayoutRect& well, uint8_t powerup_type, float) override {
+        powerup_icons.emplace_back(well, powerup_type);
     }
     void draw_rgba_image(int32_t, int32_t, int32_t w, int32_t h, const uint8_t* rgba) override {
         ++rgba_images;
@@ -125,6 +129,7 @@ public:
         alpha_scales.clear();
         filled_colors.clear();
         lunchbox_wells.clear();
+        powerup_icons.clear();
         last_rgba_w = 0;
         last_rgba_h = 0;
         sprite_draws = 0;
@@ -1209,11 +1214,14 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(rec.rgba_images, 1);
         ASSERT_TRUE(rec.has_text("TACTICAL MAP") && rec.last_rgba_w > 50 && rec.last_rgba_h > 50);
 
+        auto pixel = [&](int32_t px, int32_t py) -> std::array<uint8_t, 3> {
+            const size_t i = (static_cast<size_t>(py) * static_cast<size_t>(rec.last_rgba_w) + static_cast<size_t>(px)) * 4u;
+            return {rec.last_rgba[i], rec.last_rgba[i + 1u], rec.last_rgba[i + 2u]};
+        };
         auto px_at_tile = [&](int32_t tx, int32_t ty) -> std::array<uint8_t, 3> {
             const int32_t px = std::clamp((tx * 32 + 16) * rec.last_rgba_w / (32 * 32), 0, rec.last_rgba_w - 1);
             const int32_t py = std::clamp((ty * 32 + 16) * rec.last_rgba_h / (32 * 32), 0, rec.last_rgba_h - 1);
-            const size_t i = (static_cast<size_t>(py) * static_cast<size_t>(rec.last_rgba_w) + static_cast<size_t>(px)) * 4u;
-            return {rec.last_rgba[i], rec.last_rgba[i + 1u], rec.last_rgba[i + 2u]};
+            return pixel(px, py);
         };
 
         const auto shore_w = px_at_tile(2, 6), deep_w = px_at_tile(8, 8);
@@ -1228,6 +1236,20 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(food[0] > 180u && food[1] > 130u && food[2] < 130u);
         ASSERT_TRUE(fire[0] > 210u && fire[1] > 90u && fire[2] < 90u);
 
+        const auto green = team_colors::minimap_fill(0u);
+        const std::array<uint8_t, 3> fill{green.r, green.g, green.b}, outline{9, 11, 15}, halo{7, 9, 11};
+        const int32_t hx = 4 * rec.last_rgba_w / 32, hy = 24 * rec.last_rgba_h / 32;
+        const int32_t ax = a_green.px * rec.last_rgba_w / 1024, ay = a_green.py * rec.last_rgba_h / 1024;
+        ASSERT_TRUE(pixel(hx, hy) == fill && pixel(hx, hy) == pixel(hx + 1, hy));
+        ASSERT_TRUE(pixel(hx - 3, hy - 3)[0] > pixel(hx + 3, hy + 3)[0]);
+        for (int32_t dy = -4; dy <= 4; ++dy) {
+            for (int32_t dx = -4; dx <= 4; ++dx) {
+                const int32_t radius = std::max(std::abs(dx), std::abs(dy));
+                if (radius == 4) { ASSERT_TRUE(pixel(hx + dx, hy + dy) == outline); }
+                if (radius <= 2) { ASSERT_TRUE(pixel(ax + dx, ay + dy) == (radius == 2 ? halo : fill)); }
+            }
+        }
+
         // Black team ant dot has bright silver-slate rim around dark obsidian core
         const int32_t bx = (14 * 32 + 16) * rec.last_rgba_w / (32 * 32);
         const int32_t by = (24 * 32 + 16) * rec.last_rgba_h / (32 * 32);
@@ -1235,7 +1257,16 @@ int main(int argc, char* argv[]) {
         const size_t bi_core = (static_cast<size_t>(by) * static_cast<size_t>(rec.last_rgba_w) + static_cast<size_t>(bx)) * 4u;
         ASSERT_TRUE(rec.last_rgba[bi_rim] > 195u && rec.last_rgba[bi_rim + 2u] > 210u && rec.last_rgba[bi_core] < 60u);
 
-        // Strict 1998 Fog of War fairness: hidden food, fire wall, and enemy ant leak ZERO pixels in fog!
+        // A colony footprint must add neither a second square nor an object shadow.
+        const auto base_only = rec.last_rgba;
+        for (int32_t y = 22; y < 26; ++y)
+            for (int32_t x = 2; x < 6; ++x) cell_at(x, y).interactive_id = 248u;
+        rec.clear();
+        hud.render(rec, archive, w, cam);
+        ASSERT_TRUE(rec.last_rgba == base_only);
+
+        // Strict 1998 Fog of War fairness: hidden food, fire wall, power-up, and enemy ant leak ZERO pixels in fog!
+        cell_at(28, 18).interactive_id = ants::sim::PU_COMBAT;
         w.fog_of_war_enabled = true;
         w.fog_revealed.assign(32u * 32u, 0u);
         for (int32_t y = 0; y < 32; ++y)
@@ -1247,6 +1278,7 @@ int main(int argc, char* argv[]) {
         for (int32_t y = 6; y <= 8; ++y)
             for (int32_t x = 22; x <= 24; ++x) { cell_at(x, y).interactive_id = ants::sim::TILE_EMPTY; cell_at(x, y).is_food = false; }
         cell_at(24, 16).interactive_id = ants::sim::TILE_EMPTY;
+        cell_at(28, 18).interactive_id = ants::sim::TILE_EMPTY;
         w.ants = {a_green, a_black};
         rec.clear();
         hud.render(rec, archive, w, cam);
@@ -1261,7 +1293,7 @@ int main(int argc, char* argv[]) {
         }
         ASSERT_EQ(fog_diffs, 0u);
         const auto shrouded = px_at_tile(20, 12);
-        ASSERT_TRUE(shrouded[0] < 60u && shrouded[1] < 65u && shrouded[2] < 75u);
+        ASSERT_TRUE(shrouded[0] >= shrouded[2] && shrouded[0] < 60u && shrouded[1] < 65u && shrouded[2] < 75u);
     } TEST_END();
 
     // 6b. 3D smooth edge-scrolling: full 12px border + 4 corners, uninterrupted top border, and dt spike clamp
@@ -1543,6 +1575,92 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(rec.has_text_substr("Hatch"));
     } TEST_END();
 
+    // 4b. Desktop 3D ReplayDock3D Solo Vision POV row: layout, zero overlap, toggle clicks, and rendering
+    TEST_CASE("ReplayDock3D renders and hit-tests the Solo Vision POV row with zero overlap across resolutions and rosters") {
+        using namespace ants::app;
+        const std::array<std::pair<int32_t, int32_t>, 4> sizes = {{
+            {640, 480}, {960, 540}, {1280, 720}, {1920, 1080}
+        }};
+        for (const auto& [w, h] : sizes) {
+            const ScreenLayout full = ScreenLayout::full_bleed_size(w, h);
+            const hud_3d::Layout l = hud_3d::Layout::compute(full, 60, 60, false, false, true, false, true);
+            ASSERT_EQ(l.replay_dock.h, 116);
+            ASSERT_TRUE(l.selection_card.bottom() <= l.replay_dock.y);
+            ASSERT_FALSE(rects_overlap(l.selection_card, l.replay_dock));
+            ASSERT_FALSE(rects_overlap(l.replay_dock, l.minimap_frame));
+
+            for (const uint8_t mask : {uint8_t{0x0Fu}, uint8_t{0x05u}, uint8_t{0x03u}}) {
+                const hud_3d::ReplayDockLayout dl = hud_3d::ReplayDockLayout::compute(l.replay_dock, mask, false);
+                ASSERT_GT(dl.vision_label.w, 0);
+                ASSERT_GT(dl.btn_vision_all.w, 0);
+                ASSERT_FALSE(rects_overlap(dl.vision_label, dl.btn_vision_all));
+                ASSERT_FALSE(rects_overlap(dl.badge, dl.vision_label));
+                ASSERT_FALSE(rects_overlap(dl.btn_vision_all, dl.activity_area));
+                ASSERT_FALSE(rects_overlap(dl.activity_area, dl.btn_play));
+                for (uint8_t s = 0; s < 4u; ++s) {
+                    if (((mask >> s) & 1u) != 0u) {
+                        ASSERT_GT(dl.btn_vision_players[s].w, 0);
+                        ASSERT_FALSE(rects_overlap(dl.btn_vision_all, dl.btn_vision_players[s]));
+                        ASSERT_FALSE(rects_overlap(dl.btn_vision_players[s], dl.btn_players[s]));
+                        ASSERT_FALSE(rects_overlap(dl.btn_vision_players[s], dl.activity_area));
+                    } else {
+                        ASSERT_EQ(dl.btn_vision_players[s].w, 0);
+                    }
+                }
+            }
+        }
+
+        // Interactive click toggling: clicking seat 1 -> SetVisionSeat(1); clicking seat 1 again -> SetVisionSeat(-1); clicking All -> SetVisionSeat(-1)
+        const ScreenLayout full = ScreenLayout::full_bleed_size(1280, 720);
+        const hud_3d::Layout l = hud_3d::Layout::compute(full, 60, 60, false, false, false, false, true);
+        hud_3d::ReplayDock3D dock;
+        dock.set_bounds(l.replay_dock, 0x0Fu, false);
+
+        hud_3d::ReplayDockState st;
+        st.visible = true;
+        st.roster_mask = 0x0Fu;
+        st.team_names = {"Alice", "Bob", "Cara", "Dan"};
+        st.vision_seat = kReplayVisionAll;
+
+        auto click_rect = [&](const LayoutRect& r, hud_3d::ReplayDockCommand& cmd) {
+            cmd = hud_3d::ReplayDockCommand{};
+            const int32_t cx = r.x + r.w / 2;
+            const int32_t cy = r.y + r.h / 2;
+            ASSERT_TRUE(dock.handle_mouse_down(cx, cy, SDL_BUTTON_LEFT, st, cmd));
+            ASSERT_TRUE(dock.handle_mouse_up(cx, cy, SDL_BUTTON_LEFT, st, cmd));
+        };
+
+        hud_3d::ReplayDockCommand cmd{};
+        click_rect(dock.layout().btn_vision_players[1], cmd);
+        ASSERT_EQ(cmd.kind, hud_3d::ReplayDockCommandKind::SetVisionSeat);
+        ASSERT_EQ(cmd.value, 1);
+
+        st.vision_seat = 1;
+        click_rect(dock.layout().btn_vision_players[1], cmd);
+        ASSERT_EQ(cmd.kind, hud_3d::ReplayDockCommandKind::SetVisionSeat);
+        ASSERT_EQ(cmd.value, kReplayVisionAll);
+
+        st.vision_seat = 2;
+        click_rect(dock.layout().btn_vision_all, cmd);
+        ASSERT_EQ(cmd.kind, hud_3d::ReplayDockCommandKind::SetVisionSeat);
+        ASSERT_EQ(cmd.value, kReplayVisionAll);
+
+        // Render check: draws VISION label, All pill, and custom team colors
+        CustomTeamColors custom{};
+        ASSERT_TRUE(team_colors::parse_spec("9b59b6,f59e0b,06b6d4,ec4899", custom));
+        dock.set_custom_team_colors(custom);
+        st.vision_seat = 2;
+        RecordingRenderer rec;
+        dock.render(rec, st, 2500u);
+        ASSERT_TRUE(rec.has_text("VISION"));
+        ASSERT_TRUE(rec.has_text("All"));
+        bool saw_cyan = false;
+        for (const auto& c : rec.filled_colors) {
+            if (c.r == 0x06u && c.g == 0xB6u && c.b == 0xD4u) { saw_cyan = true; break; }
+        }
+        ASSERT_TRUE(saw_cyan);
+    } TEST_END();
+
     // 5. Real live OpenGL 3.3 Core full-bleed 3D HUD render & screenshot captures
     if (!require_gl && is_dummy_driver_env()) {
         std::cout << "  [SKIP] live OpenGL 3D HUD render test skipped under SDL_VIDEODRIVER=dummy\n";
@@ -1668,6 +1786,37 @@ int main(int argc, char* argv[]) {
         }
         renderer.end_frame();
         ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+        // Capture 2b: Live OpenGL 3.3 Core verification of all 5 3D power-up HUD class badges (1..5)
+        // + simultaneous dual-badge rendering (Power-Up Class Badge cleanly shifted left of Carry Badge)
+        {
+            const std::array<ants::sim::AntType, 5> kSpecialistTypes = {{
+                ants::sim::AntType::Bomber,
+                ants::sim::AntType::Fire,
+                ants::sim::AntType::Thief,
+                ants::sim::AntType::Combat,
+                ants::sim::AntType::Swimmer,
+            }};
+            for (size_t pi = 0; pi < kSpecialistTypes.size(); ++pi) {
+                for (auto& a : snap.ants) {
+                    if (a.id == sel_id) {
+                        a.type = kSpecialistTypes[pi];
+                        a.is_holding = (pi == 1u);  // Fire ant carrying food -> dual top-right badges!
+                        break;
+                    }
+                }
+                hud.update(snap, 1);
+                renderer.pin_animation_clock(650u + static_cast<uint32_t>(pi) * 200u);
+                renderer.begin_frame();
+                renderer.render_world(snap, sim.grid(), static_cast<int32_t>(sel_id), {sel_id}, false, false, -1, -1, -1, 0.0f);
+                hud.render(renderer, archive, snap, renderer.camera());
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/hud_3d_powerup_badge_" + std::to_string(pi + 1u) + ".png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            }
+        }
 
         // Capture 3: Full-bleed floating 3D HUD on ISLANDS.LVL (with water & bridges)
         ants::assets::LevelData islands;
@@ -2448,6 +2597,142 @@ int main(int argc, char* argv[]) {
         }
 
         g_fake_clock_ms = 1000u;
+    } TEST_END();
+
+    // 12. Ultra-compact top-right real 3D Power-Up Class Badge (Issue #214)
+    TEST_CASE("Ultra-compact top-right power-up class badge renders real 3D power-up GLBs with zero overlap") {
+        using namespace ants::app;
+        const std::array<std::pair<int32_t, int32_t>, 4> sizes = {{
+            {640, 480}, {960, 540}, {1260, 540}, {1920, 540}
+        }};
+        for (const auto& [w, h] : sizes) {
+            const ScreenLayout full = ScreenLayout::full_bleed_size(w, h);
+            const hud_3d::Layout l = hud_3d::Layout::compute(full, 60, 60, true, false, false, false);
+            ASSERT_EQ(l.powerup_badge_single.w, 36);
+            ASSERT_EQ(l.powerup_badge_single.h, 34);
+            ASSERT_EQ(l.powerup_badge_single.right(), l.top_bar.right());
+            ASSERT_EQ(l.powerup_badge_single.y, l.top_bar.bottom() + 6);
+            ASSERT_EQ(l.powerup_badge_group.w, 70);
+            ASSERT_EQ(l.powerup_badge_group.h, 34);
+            ASSERT_EQ(l.powerup_badge_group.right(), l.top_bar.right());
+            ASSERT_EQ(l.powerup_badge_group.y, l.top_bar.bottom() + 6);
+            ASSERT_FALSE(rects_overlap(l.powerup_badge_group, l.top_bar));
+            ASSERT_FALSE(rects_overlap(l.powerup_badge_group, l.minimap_frame));
+            // Purely informational: does not shield battlefield clicks
+            ASSERT_FALSE(l.shields_point(l.powerup_badge_single.x + 18, l.powerup_badge_single.y + 17,
+                                         true, false, false, false, false));
+        }
+
+        const ScreenLayout full = ScreenLayout::full_bleed_size(960, 540);
+        hud_3d::Hud3D hud3d;
+        hud3d.sync_layout_only(full, 60, 60, 0u, true, false, false, -1);
+
+        ants::sim::WorldState w{};
+        w.width = 32u;
+        w.height = 32u;
+        auto make_ant = [](uint32_t id, uint8_t team, ants::sim::AntType ty, bool holding = false,
+                           uint16_t hp = 10u, ants::sim::UnitState st = ants::sim::UnitState::Idle) {
+            ants::sim::AntSnapshot a{};
+            a.id = id;
+            a.player_id = team;
+            a.type = ty;
+            a.hp = hp;
+            a.max_hp = 10u;
+            a.state = st;
+            a.is_holding = holding;
+            return a;
+        };
+        w.ants.push_back(make_ant(301u, 0u, ants::sim::AntType::Worker, false));
+        w.ants.push_back(make_ant(302u, 0u, ants::sim::AntType::Bomber, false));
+        w.ants.push_back(make_ant(303u, 0u, ants::sim::AntType::Bomber, false));
+        w.ants.push_back(make_ant(304u, 0u, ants::sim::AntType::Fire, false));
+        w.ants.push_back(make_ant(305u, 0u, ants::sim::AntType::Thief, true));    // carrying Thief!
+        w.ants.push_back(make_ant(306u, 0u, ants::sim::AntType::Combat, false));
+        w.ants.push_back(make_ant(307u, 0u, ants::sim::AntType::Combat, false));
+        w.ants.push_back(make_ant(308u, 0u, ants::sim::AntType::Swimmer, false));
+        w.ants.push_back(make_ant(309u, 0u, ants::sim::AntType::Fire, false, 0u, ants::sim::UnitState::Dead));
+        w.ants.push_back(make_ant(401u, 1u, ants::sim::AntType::Combat, false));  // enemy Combat ant
+
+        RecordingRenderer rec;
+        auto render_sel = [&](const std::vector<uint32_t>& ids, uint32_t single_id, int32_t base_team) {
+            rec.clear();
+            hud_3d::RenderParams rp{};
+            rp.local_team = 0u;
+            rp.roster_mask = 0x0Fu;
+            rp.selected_ant_id = single_id;
+            rp.selected_ant_ids = ids.empty() ? nullptr : &ids;
+            rp.selected_base_team_id = base_team;
+            rp.now_ms = 3200u;
+            hud3d.render(rec, w, rp, {});
+        };
+
+        // Unselected & plain Worker -> hidden
+        render_sel({}, 0u, -1);
+        ASSERT_EQ(rec.powerup_icons.size(), 0u);
+        render_sel({301u}, 301u, -1);
+        ASSERT_EQ(rec.powerup_icons.size(), 0u);
+
+        // Single selected specialist of each class -> exact powerup_type 1..5 at icon-only single well
+        const std::array<std::pair<uint32_t, uint8_t>, 5> kSingleExpect = {{
+            {302u, 1u},  // Bomber -> pu_bomb
+            {304u, 2u},  // Fire -> pu_mason
+            {305u, 3u},  // Thief (carrying!) -> pu_thief
+            {306u, 4u},  // Combat -> pu_comb
+            {308u, 5u},  // Swimmer -> pu_swim
+        }};
+        for (const auto& [aid, exp_type] : kSingleExpect) {
+            render_sel({aid}, aid, -1);
+            ASSERT_EQ(rec.powerup_icons.size(), 1u);
+            ASSERT_EQ(rec.powerup_icons[0].second, exp_type);
+            if (aid == 305u) {
+                // Thief carrying food -> both badges visible; power-up badge shifted left of carry_badge with 6px gap!
+                ASSERT_EQ(rec.lunchbox_wells.size(), 1u);
+                const int32_t shift = hud3d.layout().carry_badge_single.w + 6;
+                ASSERT_EQ(rec.powerup_icons[0].first.x, hud3d.layout().powerup_icon_single.x - shift);
+                ASSERT_FALSE(rects_overlap(rec.powerup_icons[0].first, rec.lunchbox_wells[0]));
+            } else {
+                ASSERT_EQ(rec.lunchbox_wells.size(), 0u);
+                ASSERT_EQ(rec.powerup_icons[0].first.x, hud3d.layout().powerup_icon_single.x);
+                ASSERT_EQ(rec.powerup_icons[0].first.y, hud3d.layout().powerup_icon_single.y);
+                ASSERT_EQ(rec.powerup_icons[0].first.w, hud3d.layout().powerup_icon_single.w);
+            }
+            ASSERT_FALSE(rec.has_text_substr("/"));
+        }
+
+        // Fallback via selected_ant_id only (no selected_ant_ids vector)
+        render_sel({}, 304u, -1);
+        ASSERT_EQ(rec.powerup_icons.size(), 1u);
+        ASSERT_EQ(rec.powerup_icons[0].second, 2u);
+
+        // Multi-select pure Bomber squad (2/2) -> 70x34 group pill with count "2" (no "/")
+        render_sel({302u, 303u}, 302u, -1);
+        ASSERT_EQ(rec.powerup_icons.size(), 1u);
+        ASSERT_EQ(rec.powerup_icons[0].second, 1u);
+        ASSERT_EQ(rec.powerup_icons[0].first.x, hud3d.layout().powerup_icon_group.x);
+        ASSERT_TRUE(rec.has_text("2"));
+        ASSERT_FALSE(rec.has_text_substr("/"));
+
+        // Multi-select mixed squad (2 Combat + 1 Worker + 1 carrying Thief) -> dominant Combat (4) with "2/4",
+        // shifted cleanly left of the 70x34 carry badge ("1/4")!
+        render_sel({301u, 305u, 306u, 307u}, 306u, -1);
+        ASSERT_EQ(rec.powerup_icons.size(), 1u);
+        ASSERT_EQ(rec.powerup_icons[0].second, 4u);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 1u);
+        ASSERT_TRUE(rec.has_text("2/4"));
+        ASSERT_TRUE(rec.has_text("1/4"));
+        {
+            const int32_t shift = hud3d.layout().carry_badge_group.w + 6;
+            ASSERT_EQ(rec.powerup_icons[0].first.x, hud3d.layout().powerup_icon_group.x - shift);
+            ASSERT_FALSE(rects_overlap(rec.powerup_icons[0].first, rec.lunchbox_wells[0]));
+        }
+
+        // Enemy, dead, or anthill selected -> hidden
+        render_sel({401u}, 401u, -1);
+        ASSERT_EQ(rec.powerup_icons.size(), 0u);
+        render_sel({309u}, 309u, -1);
+        ASSERT_EQ(rec.powerup_icons.size(), 0u);
+        render_sel({306u}, 306u, 0);
+        ASSERT_EQ(rec.powerup_icons.size(), 0u);
     } TEST_END();
 
     std::cout << "test_hud_3d: " << g_test_count << " tests, " << g_assert_count

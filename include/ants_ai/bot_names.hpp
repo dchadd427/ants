@@ -1,6 +1,6 @@
 #pragma once
 
-// The names of the computer players (docs/BOTS.md, "Names"): a list of about 250 short names, the picker that draws distinct ones from a key, and the label that a bot is shown
+// The names of the computer players (docs/BOTS.md, "Names"): a list of about 420 short names, the picker that draws distinct ones from a key, and the label that a bot is shown
 // under ("Pip (bot, Hard)"), with the parser and the reserved-name rule that go with it. A room (a dedicated server's, a LAN host's, a local game) fixes a NAME KEY when it is made and
 // names the bot of seat s with bot_seat_name(key, s); key 0 means "no key": the legacy "Bot (Level)" of bot_display_name. web/front/bot_names.js is the same code in JavaScript:
 // tests/scripts/test_bot_names.py runs both over 10,000 keys and compares.

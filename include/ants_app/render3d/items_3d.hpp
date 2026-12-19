@@ -2,7 +2,7 @@
 
 // Instanced 3D renderer for all 221 map items (anthills, food stages, power-ups, rocks, plants,
 // toys, bombs, fire walls, lunchboxes, and all 5 bridges bridge1..4 / bridge4b) using item_metrics.json
-// at kLift = 0.7535541, lazy GLB loading, strict 2D-identical fog-of-war gating, volumetric fire/spark
+// at kLift = 0.7535541, lazy GLB loading, footprint-based fog discovery, volumetric fire/spark
 // emitter extraction, and graceful fallback for custom community map IDs.
 
 #include "ants_app/gl_api.hpp"
@@ -24,6 +24,24 @@
 
 namespace ants::app::render3d {
 
+// InstanceData3D::flags (i_teamMeta.z). Keep in sync with kPbrInstancedFs.
+// Legacy flags <= 0.05 clip per fragment and >= 0.95 bypass fog.
+inline constexpr float kInstanceFlagCohesiveFogMin = 0.25f;
+inline constexpr float kInstanceFlagCohesiveFogSpan = 0.50f;
+
+constexpr float encode_cohesive_fog_flag(float active_fraction) noexcept {
+    return kInstanceFlagCohesiveFogMin + kInstanceFlagCohesiveFogSpan * active_fraction;
+}
+
+struct ObjectFogEval {
+    bool visible{true};
+    float instance_flags{0.0f};
+};
+
+ObjectFogEval evaluate_structure_fog(const ants::sim::WorldState& world,
+                                     const SceneStructure& structure, uint8_t hud_team_id) noexcept;
+ObjectFogEval evaluate_cell_fog(const ants::sim::WorldState& world, int32_t col, int32_t row) noexcept;
+
 // Sprite projection includes height. Fit the actual ground-plane bounds to a
 // solid rectangle owned by this object, even when the anchor itself is open.
 // A local scan covers all official props (at most four cells from the anchor)
@@ -36,6 +54,12 @@ class TerrainRenderer3D;
 
 class ItemsRenderer3D {
 public:
+    // Reserve room for cached shadow pans plus footprint and sway. South also needs oblique lift.
+    static constexpr float kStructureCullMarginX = 9.0f;  // Also north
+    static constexpr float kStructureCullMarginSouth = 10.0f;
+    static constexpr float kPlantCullMarginX = 7.5f;  // Also north
+    static constexpr float kPlantCullMarginSouth = 8.5f;
+
     struct DrawGroup {
         const GlModelAsset* asset{nullptr};
         uint32_t base_instance{0};
@@ -94,10 +118,10 @@ public:
     /// The desktop static shadow cache is rebuilt only when this changes.
     uint64_t static_shadow_hash(bool include_grass) const noexcept;
 
-    /// Returns true when a collected item group casts a continuously animated shadow (e.g. spinning
-    /// power-up) and therefore belongs in the per-frame dynamic shadow pass.
-    static constexpr bool item_uses_dynamic_shadow(bool is_powerup, bool skip_shadow) noexcept {
-        return is_powerup && !skip_shadow;
+    /// Only sparse animated props join the dynamic pass. Dense flower canopies stay cached.
+    static constexpr bool item_uses_dynamic_shadow(bool is_powerup, bool skip_shadow,
+                                                   bool is_anthill = false) noexcept {
+        return (is_powerup || is_anthill) && !skip_shadow;
     }
 
     /// Mixes one dynamic-shadow item instance into an FNV-1a pose hash so shadow caches stay
@@ -133,6 +157,7 @@ private:
     std::vector<uint8_t> skip_shadow_;
     std::vector<uint8_t> is_grass_;
     std::vector<uint8_t> is_powerup_;
+    std::vector<uint8_t> is_anthill_;
     std::vector<uint8_t> is_canopy_;
     std::unordered_map<int32_t, std::vector<InstanceData3D>> buckets_;
     std::vector<int32_t> active_item_order_;

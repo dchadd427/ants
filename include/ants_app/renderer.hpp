@@ -166,6 +166,26 @@ struct ViewportCamera {
     /// between the screen and the world reads it.
     float zoom{zoom::kNormal};
 
+    /// Optional read-only 3D terrain elevation query (world tiles -> height in tiles) wired when 3D elevation is active.
+    /// Null in 2D Classic and flat 3D maps so flat picking stays 100% bit-exact with zero overhead.
+    using ElevationSamplerFn = float (*)(const void* ctx, float wx_tiles, float wz_tiles) noexcept;
+    ElevationSamplerFn elevation_sampler{nullptr};
+    const void* elevation_ctx{nullptr};
+    float elevation_lift{0.7535541f};  // cot(53 deg), matches render3d::kLift
+
+    bool has_elevation() const noexcept { return elevation_sampler != nullptr; }
+    float sample_elevation_tiles(float wx_tiles, float wz_tiles) const noexcept {
+        return elevation_sampler != nullptr ? elevation_sampler(elevation_ctx, wx_tiles, wz_tiles) : 0.0f;
+    }
+    /// Vertical screen-upward shift (in world pixels) induced by terrain height at (wx_px, wy_px).
+    int32_t elevation_lift_px(int32_t wx_px, int32_t wy_px) const noexcept;
+    /// Height-aware ground intersection at view-relative screen offset (off_x, off_y) -> world pixels (wx, wy).
+    void pick_ground_at_offset(int32_t off_x, int32_t off_y, int32_t& wx, int32_t& wy) const noexcept;
+    /// Height-aware ground intersection at absolute screen pixel (sx, sy) -> world pixels (wx, wy).
+    bool screen_to_world_ground(int32_t sx, int32_t sy, int32_t& wx, int32_t& wy) const noexcept;
+    /// Projects world pixels (wx, wy) onto screen pixels including terrain elevation lift.
+    bool world_to_screen_elevated(int32_t wx, int32_t wy, int32_t& sx, int32_t& sy) const noexcept;
+
     /// The view of a layout (ScreenLayout::view()): its origin on the screen and its size
     void set_view(const LayoutRect& view) noexcept {
         view_x = view.x;
@@ -443,6 +463,13 @@ public:
         (void)well;
         (void)time_sec;
     }
+    /// Draws a real 3D power-up model (`1=Bomber, 2=Fire, 3=Thief, 4=Combat, 5=Swimmer`) inside a HUD badge well
+    /// using scoped studio lighting (overridden by Renderer when Renderer3D is active; default no-op in 2D/headless).
+    virtual void draw_hud_powerup_icon(const LayoutRect& well, uint8_t powerup_type, float time_sec) {
+        (void)well;
+        (void)powerup_type;
+        (void)time_sec;
+    }
 };
 
 /**
@@ -564,6 +591,8 @@ public:
     void end_frame();
     /// Requests a synchronous GPU flush on the next backend present() (e.g. after focus/expose/countdown transitions).
     void set_present_sync(bool sync) noexcept { if (backend_) backend_->set_present_sync(sync); }
+    void set_opaque_backbuffer_alpha(bool opaque) noexcept { if (backend_) backend_->set_opaque_backbuffer_alpha(opaque); }
+    bool opaque_backbuffer_alpha() const noexcept { return backend_ && backend_->opaque_backbuffer_alpha(); }
     bool set_swap_interval(int32_t interval) { return backend_ ? backend_->set_swap_interval(interval) : false; }
     int32_t swap_interval() const noexcept { return backend_ ? backend_->swap_interval() : 0; }
 
@@ -736,6 +765,15 @@ public:
     }
     void request_screenshot(const std::string& path) { pending_screenshot_ = path; }
     bool save_screenshot(const std::string& path);
+    /// Captures the live rendered backbuffer right before swap and copies it to the OS clipboard (with optional composited cursor).
+    void request_clipboard_screenshot(bool with_cursor = true) noexcept {
+        pending_clipboard_screenshot_ = true;
+        pending_clipboard_with_cursor_ = with_cursor;
+    }
+    bool pending_clipboard_screenshot() const noexcept { return pending_clipboard_screenshot_; }
+    bool pending_clipboard_with_cursor() const noexcept { return pending_clipboard_with_cursor_; }
+    void set_on_clipboard_screenshot(std::function<void(bool, bool)> cb) { on_clipboard_screenshot_ = std::move(cb); }
+    bool copy_screenshot_to_clipboard();
     /// IRenderer::render_world_image with the game's own drawing (render_world) into render-target textures: the level is set up as for a new match (set_level), the camera shows a window
     /// of the world, and the pixels are read back. A world that fits the device's texture size (and `max_side`, 0 = no limit of its own; at most 2048) is drawn in one go, a bigger one in
     /// tiles of 1536 pixels with 256 pixels of the neighbours around each (an object is drawn when its anchor is near the view, so that what crosses a seam is drawn by both
@@ -745,6 +783,7 @@ public:
     bool render_3d_podium_stage(const render3d::PodiumStageParams& params) override;
     bool render_3d_ant_portraits(const std::vector<render3d::AntPortraitRequest>& requests) override;
     void draw_hud_lunchbox_icon(const LayoutRect& well, float time_sec) override;
+    void draw_hud_powerup_icon(const LayoutRect& well, uint8_t powerup_type, float time_sec) override;
     static size_t get_anim_subitem_by_time(const ants::assets::AnimationSequence& seq, uint32_t now_ms);
 
     // Template animation clock (terrain, objects). It starts at set_level(); tests can pin it to a fixed ms value.
@@ -908,6 +947,9 @@ private:
     int32_t anim_id_minus_{-1};
     int32_t anim_id_digit_[10]{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     std::string pending_screenshot_;
+    bool pending_clipboard_screenshot_{false};
+    bool pending_clipboard_with_cursor_{true};
+    std::function<void(bool, bool)> on_clipboard_screenshot_;
     uint8_t hud_team_id_{0};
     health::Setting health_{health::When::Off, health::Style::Bar};
     bool health_thick_{false};

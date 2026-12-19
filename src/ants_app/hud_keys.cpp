@@ -40,10 +40,14 @@ bool HUD::input_tick(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int
     const int32_t rate = options_.scroll_speed;       // the profile's Scroll Speed 0 .. 99 (FUN_01027329: the half extent is rate + 10)
     EdgeScroll step;
     if (is_radar_dragging_) {
+        if (minimap_pan_locked_) {
+            is_radar_dragging_ = false;
+            return false;
+        }
         step = minimap_scroll_step_px(mouse_x, mouse_y, camera.origin_screen_x(), camera.origin_screen_y(), zoom::map_screen(static_cast<int64_t>(map_w) * 32, camera.zoom),
                                       zoom::map_screen(static_cast<int64_t>(map_h) * 32, camera.zoom), layout_,
                                       minimap_rect_for_map(static_cast<int32_t>(map_w), static_cast<int32_t>(map_h)));
-    } else if (!is_input_captured() && !(modern_3d_hud_ && hud_3d_.shields_point(mouse_x, mouse_y))) {
+    } else if (!edge_scroll_disabled_ && !is_input_captured() && !(modern_3d_hud_ && hud_3d_.shields_point(mouse_x, mouse_y))) {
         step = edge_step(camera, mouse_x, mouse_y, rate, static_cast<int32_t>(map_w), static_cast<int32_t>(map_h));
     }
     if (step.dx == 0 && step.dy == 0) return false;
@@ -54,12 +58,16 @@ bool HUD::input_tick(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int
 bool HUD::input_tick_smooth(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int32_t mouse_x, int32_t mouse_y, float dt) {
     if ((is_modal_open() && !countdown_takes_camera()) || map_w == 0 || map_h == 0 || dt <= 0.0f) return false;
     if (is_radar_dragging_) {
+        if (minimap_pan_locked_) {
+            is_radar_dragging_ = false;
+            return false;
+        }
         const float was_x = camera.x;
         const float was_y = camera.y;
         pan_camera_to_minimap(camera, map_w, map_h, mouse_x, mouse_y);
         return camera.x != was_x || camera.y != was_y;
     }
-    if (is_input_captured() || (modern_3d_hud_ && hud_3d_.shields_edge_scroll(mouse_x, mouse_y))) return false;
+    if (edge_scroll_disabled_ || is_input_captured() || (modern_3d_hud_ && hud_3d_.shields_edge_scroll(mouse_x, mouse_y))) return false;
     const int32_t rate = options_.scroll_speed;
     const EdgeScroll step = edge_step(camera, mouse_x, mouse_y, rate, static_cast<int32_t>(map_w), static_cast<int32_t>(map_h),
                                       detail::kBandWidth);
@@ -193,6 +201,12 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
         }
         return true;
     }
+    if (hk.matches(HotkeyAction::JumpAttackAlert, key, mod)) {
+        if (!view_only_ && !repeat) {
+            (void)jump_to_attack_alert(camera, world);
+        }
+        return true;
+    }
     const bool want_next = hk.matches(HotkeyAction::NextAnt, key, mod);
     const bool want_prev = !want_next && hk.matches(HotkeyAction::PrevAnt, key, mod);
     if (want_next || want_prev) {
@@ -244,6 +258,14 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
         }
     }
     return false;
+}
+
+bool HUD::jump_to_attack_alert(ViewportCamera& camera, const sim::WorldState& world) noexcept {
+    if (world.width == 0u || world.height == 0u) return false;
+    AttackAlert target{};
+    if (!attack_alerts_.next_jump_target(attack_alert_clock_ms_, target)) return false;
+    camera.center_on(target.world_x, target.world_y, world.width, world.height);
+    return true;
 }
 
 void HUD::handle_text_input(const std::string& text) {

@@ -47,7 +47,7 @@ LIST = read("docker", "trusted-proxies.conf")
 CONF = sub.CONF
 DIRECTIVES = [l.strip() for l in strip_comments(LIST).splitlines() if l.strip()]
 RANGES = [re.fullmatch(r"set_real_ip_from (\S+);", l).group(1) for l in DIRECTIVES if l.startswith("set_real_ip_from ")]
-COMPOSE_FILES = ("docker-compose.stack.yml", "docker-compose.yml")
+COMPOSE_FILES = ("docker-compose.stack.yml",)
 MOUNT = "${ANTS_TRUSTED_PROXIES_FILE:-/dev/null}:/etc/nginx/ants-trusted-proxies.d/own.conf:ro"
 
 TRUSTED = ["127.0.0.1", "127.0.0.2", "127.255.255.255", "10.0.0.0", "10.1.2.3", "10.255.255.255", "172.16.0.0", "172.17.0.1", "172.18.0.5", "172.31.255.255", "192.168.0.0", "192.168.1.1", "192.168.255.255",
@@ -58,7 +58,7 @@ OUTSIDE = ["0.0.0.0", "1.1.1.1", "8.8.8.8", "9.255.255.255", "11.0.0.0", "100.64
 PRIVATE = ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7")
 
 
-WEB_PORTS = (("docker-compose.stack.yml", "ANTS_PORT", "19980"), ("docker-compose.yml", "ANTS_PORT", "19980"))
+WEB_PORTS = (("docker-compose.stack.yml", "ANTS_PORT", "19980"),)
 
 
 def server_section():
@@ -478,11 +478,11 @@ class TheOperatorsFileRuns(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("nginx"), "nginx is not installed: the shipped list was NOT run in front of the chat hub (tests/scripts/test_nginx_trusted_proxies.py)")
 class TheHubRuns(unittest.TestCase):
-    """The real hub (eight sockets for each address) behind the real docker/nginx.conf: the address that it counts by is the one that nginx settled on."""
+    """The real hub (configured with eight sockets per address to stay within nginx's burst=10 handshake rate limit) behind the real docker/nginx.conf: the address that it counts by is the one that nginx settled on."""
 
     def sockets(self, trusted, visitors):
         """The status of one chat socket for each of the visitors (an X-Forwarded-For each) through a proxy at 127.0.0.1; the sockets stay open until the end of the test."""
-        hub = hub_rig.Rig()
+        hub = hub_rig.Rig(sockets_per_address=8)
         hub.__enter__()
         self.addCleanup(hub.__exit__, None, None, None)
         rig = sub.Rig(trusted=trusted, hub_port=hub.port)

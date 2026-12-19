@@ -154,9 +154,13 @@ bool Application::load_match(const std::string& map_path, uint32_t seed, uint8_t
         return false;
     }
     config_.default_map_path = map_path;
+    last_match_raw_level_ = current_level_;
+    has_last_match_raw_level_ = true;
+    reset_potg_and_replay_watch();
     if ((roster & 0x0Fu) != 0x0Fu) current_level_ = current_level_.for_roster(roster);      // no hill art for a team without a player
 
-    sim_.set_fog_mode(config_.fog_mode);
+    sim_.set_fog_mode(network_active() ? sim::FogMode::Tactical3State : config_.fog_mode);
+    sim_.set_observer_all_vision(false);
     sim_.set_fog_of_war_enabled(fog);
     sim_.set_game_mode(static_cast<sim::GameMode>(game_mode));               // (before init, like the fog: the rules of the match, the same on every machine; the Start decoder and parse_arguments let no other byte through)
     sim_.set_viewing_player_id(local_player_id_);
@@ -494,7 +498,7 @@ void Application::leave_network_match() {
 
 bool Application::room_choice_applies() const noexcept {
 #if !defined(__EMSCRIPTEN__)
-    if (!on_back_to_room_ && !on_back_to_hub_ && !replay_mode_) {
+    if (!on_back_to_room_ && !on_back_to_hub_ && (!replay_mode_ || watching_own_match_)) {
         if (launched_from_external_lobby()) return true;
         if (menu_enabled_) return true;
         if (!config_.headless && config_.start_in_map_select) return true;
@@ -504,6 +508,7 @@ bool Application::room_choice_applies() const noexcept {
 }
 
 void Application::back_to_room() {
+    reset_potg_and_replay_watch();
     if (on_back_to_room_ && on_back_to_room_()) return;        // (the page took the tab to the room: the seat is kept there for the rematch)
 #if !defined(__EMSCRIPTEN__)
     if (!on_back_to_room_ && !on_back_to_hub_) {
@@ -669,6 +674,7 @@ void Application::back_to_room() {
 
 void Application::back_to_hub() {
     leave_network_match();
+    reset_potg_and_replay_watch();
 #if !defined(__EMSCRIPTEN__)
     if (!on_back_to_room_ && !on_back_to_hub_) {
         if (launched_from_external_lobby()) {
@@ -696,7 +702,7 @@ void Application::connect_page_exits() {
 #endif
 
 void Application::quit() {
-    if (replay_mode_) {                                        // (the results' Leave Game, the quit dialog's Yes: back to the page's list of matches)
+    if (replay_mode_ && !watching_own_match_) {                                        // (the results' Leave Game, the quit dialog's Yes: back to the page's list of matches)
         leave_replay();
         return;
     }
@@ -807,6 +813,7 @@ void Application::show_opening_screens() {
 }
 
 void Application::return_to_map_select() {
+    reset_potg_and_replay_watch();
     stop_bots();
     if (network_active() || (net_ && map_select_.room().networked)) {
         net_end_session(net_notice_);                     // leaving a match leaves the room: the local setup screen follows (and the match's file is made there); the setup screen after a room is the local game's: also when the room was left first

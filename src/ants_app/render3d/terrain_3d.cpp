@@ -19,11 +19,14 @@ inline constexpr uint8_t kAtlasSand = 56u;
 inline constexpr uint8_t kAtlasSlate = 140u;
 
 inline uint32_t pack_terrain_cell_sig(const ants::sim::TileCell& cell) noexcept {
+    const uint32_t fire_tag = cell.has_fire()
+        ? 1u + (cell.interactive_owner < 4u ? static_cast<uint32_t>(cell.interactive_owner) : 4u)
+        : 0u;
     return static_cast<uint32_t>(cell.terrain_id) |
            (static_cast<uint32_t>(cell.terrain_type) << 16u) |
            (cell.is_mud ? (1u << 24u) : 0u) |
            ((static_cast<uint32_t>(cell.surface_type) & 0x0Fu) << 25u) |
-           (cell.has_fire() ? (1u << 29u) : 0u);
+           (fire_tag << 29u);
 }
 
 gl::GLuint create_rgba_tex_linear(const uint8_t* rgba, int32_t w, int32_t h) {
@@ -313,7 +316,7 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
     if (!land_prog_.compile("terrain_land", kTileGroundVs, ground_fs, error_out, "#define TERRAIN_PASS_LAND 1") ||
         !bed_prog_.compile("terrain_bed", kTileGroundVs, ground_fs, error_out, "#define TERRAIN_PASS_BED 1") ||
         !water_prog_.compile("terrain_water", kTileGroundVs, ground_fs, error_out, "#define TERRAIN_PASS_WATER 1") ||
-        !bank_prog_.compile("terrain_pond_banks", kPondBankVs, kPondBankFs, error_out) ||
+        !bank_prog_.compile("terrain_pond_banks", kPondBankVs, pondBankFs(), error_out) ||
         !basin_prog_.compile("terrain_basin", kBasinSealVs, kBasinSealFs, error_out) ||
         !stitch_prog_.compile("terrain_mask_stitch", kMaskQuadVs, kMaskStitchFs, error_out) ||
         !blur_prog_.compile("terrain_mask_blur", kMaskQuadVs, kMaskBlurFs, error_out)
@@ -324,7 +327,7 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
 #endif
 #if defined(__EMSCRIPTEN__)
         || !land_prog_full_.compile("terrain_land_full", kTileGroundVs, ground_fs, error_out, "#define TERRAIN_PASS_LAND 1\n#define TERRAIN_LAND_FULL 1")
-        || !land_bake_prog_.compile("terrain_land_bake", kMaskQuadVs, kLandBakeFs, error_out)
+        || !land_bake_prog_.compile("terrain_land_bake", kMaskQuadVs, landBakeFs(), error_out)
         || !land_mip_prog_.compile("terrain_land_mip", kMaskQuadVs, land_mip_fs_source(), error_out)
 #endif
     ) {
@@ -939,7 +942,11 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
         : (use_tactical_fog ? world.fog_visibility.size() : world.fog_revealed.size());
 
     const bool resized = (cols != cols_ || rows != rows_);
-    if (!resized && map_uploaded_ && fog_uploaded_ && elev_uploaded_ &&
+    const bool same_alliances = last_sync_alliances_ == world.player_alliances &&
+                                last_sync_alliance_masks_ == world.player_alliance_masks;
+    // Fog bytes and fire owners can change in place even at a frozen match clock.
+    // With fog enabled, always reach the raw byte comparison and cell signature scan.
+    if (!world.fog_of_war_enabled && same_alliances && !resized && map_uploaded_ && fog_uploaded_ && elev_uploaded_ &&
         grid.has_elevation() == has_sim_elevation_ &&
         world.match_time_remaining_ms > 0u &&
         world.match_time_remaining_ms == last_sync_match_ms_ &&
@@ -1074,7 +1081,7 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
     // 2. Fast flat dirty scan of terrain + fire signatures: skip full map_rgba_ rebuild when unchanged.
     const auto& cells_vec = grid.cells();
     bool skip_map_rebuild = false;
-    if (!resized && map_uploaded_ &&
+    if (!resized && same_alliances && map_uploaded_ &&
         cached_cell_sig_.size() == total_cells &&
         cells_vec.size() == total_cells &&
         level_set == last_sync_level_set_ &&
@@ -1277,6 +1284,8 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
     last_sync_fog_tactical_ = use_tactical_fog;
     last_sync_level_set_ = level_set;
     last_sync_hud_team_ = hud_team_id;
+    last_sync_alliances_ = world.player_alliances;
+    last_sync_alliance_masks_ = world.player_alliance_masks;
     last_sync_grid_data_ = grid_data;
     last_sync_tile_anim_data_ = tile_anim_data;
     last_sync_tile_anim_size_ = tile_anim_size;
@@ -1649,6 +1658,15 @@ void TerrainRenderer3D::generate_baked_land_layer_mips(int32_t slot) {
 #if !defined(__EMSCRIPTEN__)
 #include "terrain_3d_hyperrealism.inc"
 #endif
+TerrainRenderer3D::ChunkRange TerrainRenderer3D::visible_chunk_bounds(
+    float min_tx, float max_tx, float min_tz, float max_tz, int32_t chunks_x, int32_t chunks_y) noexcept {
+    const auto chunk = [](float coord, int32_t count) {
+        const auto index = static_cast<int32_t>(std::floor(coord / static_cast<float>(kChunkTiles)));
+        return std::clamp(index, 0, std::max(0, count - 1));
+    };
+    return {chunk(min_tx - kChunkCullMarginX, chunks_x), chunk(max_tx + kChunkCullMarginX, chunks_x),
+            chunk(min_tz - kChunkCullMarginNorth, chunks_y), chunk(max_tz + kChunkCullMarginSouth, chunks_y)};
+}
 
 void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float min_tz, float max_tz,
                                                uint64_t frame_id, gl::GLuint restore_fbo, bool hyperrealism) {
@@ -1658,10 +1676,7 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
 
     const int32_t chunks_x = std::max<int32_t>(1, (static_cast<int32_t>(cols_) + kChunkTiles - 1) / kChunkTiles);
     const int32_t chunks_y = std::max<int32_t>(1, (static_cast<int32_t>(rows_) + kChunkTiles - 1) / kChunkTiles);
-    const int32_t cx0 = std::clamp(static_cast<int32_t>(std::floor(min_tx)) / kChunkTiles, 0, chunks_x - 1);
-    const int32_t cx1 = std::clamp(static_cast<int32_t>(std::floor(max_tx)) / kChunkTiles, 0, chunks_x - 1);
-    const int32_t cy0 = std::clamp(static_cast<int32_t>(std::floor(min_tz)) / kChunkTiles, 0, chunks_y - 1);
-    const int32_t cy1 = std::clamp(static_cast<int32_t>(std::floor(max_tz)) / kChunkTiles, 0, chunks_y - 1);
+    const auto [cx0, cx1, cy0, cy1] = visible_chunk_bounds(min_tx, max_tx, min_tz, max_tz, chunks_x, chunks_y);
 
     bool baked_any = false;
     if (prebake_pending_) {
@@ -1690,12 +1705,13 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
         }
         return -1;
     };
-    auto find_evict_slot = [&](bool allow_current_frame) -> int32_t {
+    auto find_evict_slot = [&]() -> int32_t {
         int32_t oldest_slot = -1;
         uint64_t oldest_frame = UINT64_MAX;
         for (int32_t s = 0; s < mask_slots_allocated_; ++s) {
             const ChunkSlot& cs = lru_[static_cast<size_t>(s)];
-            if (!allow_current_frame && cs.last_used == frame_id) continue;
+            if (cs.cx < 0) return s;
+            if (cs.last_used == frame_id) continue;
             if (cs.last_used < oldest_frame) {
                 oldest_frame = cs.last_used;
                 oldest_slot = s;
@@ -1704,6 +1720,9 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
         return oldest_slot;
     };
 
+    // If padding alone would exhaust the array, give actual viewport intersections priority.
+    const bool over_capacity = (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > mask_slots_allocated_;
+
     // 1. Touch all already-cached visible chunks first so none are evicted during this frame's bakes.
     struct PendingChunk { int32_t cx; int32_t cy; float dist2; };
     std::vector<PendingChunk> missing_visible;
@@ -1711,6 +1730,11 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
     const float center_cy = 0.5f * (min_tz + max_tz) / static_cast<float>(kChunkTiles);
     for (int32_t cy = cy0; cy <= cy1; ++cy) {
         for (int32_t cx = cx0; cx <= cx1; ++cx) {
+            if (over_capacity &&
+                (static_cast<float>((cx + 1) * kChunkTiles) <= min_tx || static_cast<float>(cx * kChunkTiles) >= max_tx ||
+                 static_cast<float>((cy + 1) * kChunkTiles) <= min_tz || static_cast<float>(cy * kChunkTiles) >= max_tz)) {
+                continue;
+            }
             const int32_t found = find_cached(cx, cy);
             if (found >= 0) {
                 lru_[static_cast<size_t>(found)].last_used = frame_id;
@@ -1723,15 +1747,13 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
         }
     }
 
-    // 2. Bake at most kMaxChunkBakesPerFrame missing visible chunks (closest to camera center first).
+    // 2. Fill all available slots immediately, without overwriting chunks queued for this draw.
     int32_t bakes_this_frame = 0;
     if (!missing_visible.empty()) {
         std::sort(missing_visible.begin(), missing_visible.end(),
                   [](const PendingChunk& a, const PendingChunk& b) { return a.dist2 < b.dist2; });
         for (const PendingChunk& pc : missing_visible) {
-            if (bakes_this_frame >= kMaxChunkBakesPerFrame) break;
-            int32_t slot = find_evict_slot(false);
-            if (slot < 0) slot = find_evict_slot(true);
+            const int32_t slot = find_evict_slot();
             if (slot < 0) break;
             bake_chunk_into_slot(pc.cx, pc.cy, slot);
             lru_[static_cast<size_t>(slot)].cx = pc.cx;
@@ -1754,7 +1776,7 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
             for (int32_t rx = rx0; rx <= rx1 && bakes_this_frame < kMaxChunkBakesPerFrame; ++rx) {
                 if (rx >= cx0 && rx <= cx1 && ry >= cy0 && ry <= cy1) continue;
                 if (find_cached(rx, ry) >= 0) continue;
-                const int32_t slot = find_evict_slot(false);
+                const int32_t slot = find_evict_slot();
                 if (slot < 0) break;
                 bake_chunk_into_slot(rx, ry, slot);
                 lru_[static_cast<size_t>(slot)].cx = rx;
@@ -1798,8 +1820,8 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
         if (chunks_x_ > 0 && vc.cx >= 0 && vc.cx < chunks_x_ && vc.cy >= 0 && vc.cy < chunks_y_) {
             const auto& spans = chunk_water_spans_[static_cast<size_t>(vc.cy) * static_cast<size_t>(chunks_x_) + static_cast<size_t>(vc.cx)];
             for (const WaterSpan& sp : spans) {
-                if (sp.ox + sp.sw < min_tx - 1.5f || sp.ox > max_tx + 1.5f ||
-                    sp.oy + sp.sh < min_tz - 2.5f || sp.oy > max_tz + 2.5f) {
+                if (sp.ox + sp.sw < min_tx - 3.0f || sp.ox > max_tx + 3.0f ||
+                    sp.oy + sp.sh < min_tz - 3.5f || sp.oy > max_tz + 4.5f) {
                     continue;
                 }
                 water_chunk_instances_.push_back(ChunkInstance{sp.ox, sp.oy, sp.sw, sp.sh, slot_f, ox, oy});
@@ -2103,11 +2125,10 @@ void TerrainRenderer3D::sample_slope_gradient(float wx, float wz, float& dh_dx, 
 }
 
 const char* TerrainRenderer3D::ground_fs_source() noexcept {
-    static const std::string kJoined = std::string(kTileGroundFsPart1) + kTileGroundFsPart2 + kTileGroundFsPart3;
-    return kJoined.c_str();
+    return tileGroundFs();
 }
-const char* TerrainRenderer3D::pond_bank_fs_source() noexcept { return kPondBankFs; }
-const char* TerrainRenderer3D::land_bake_fs_source() noexcept { return kLandBakeFs; }
+const char* TerrainRenderer3D::pond_bank_fs_source() noexcept { return pondBankFs(); }
+const char* TerrainRenderer3D::land_bake_fs_source() noexcept { return landBakeFs(); }
 const char* TerrainRenderer3D::mask_quad_vs_source() noexcept { return kMaskQuadVs; }
 
 }  // namespace ants::app::render3d

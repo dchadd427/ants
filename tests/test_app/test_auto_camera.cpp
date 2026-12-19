@@ -1087,6 +1087,267 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(Cam::kMostEvents, 400u);
     } TEST_END();
 
+    TEST_CASE("AC16.1 RTS Broadcast Director: corroborated anthill Thief raid and fire-trap crisis outrank equal off-hill action (Issue #256)") {
+        // Part A: Corroborated Thief raid at seat 0's hill beats an equal off-hill pair of events
+        {
+            Rig r;
+            r.cam.set_hills({Pt{300.0, 300.0}, Pt{2800.0, 2800.0}});
+            r.ant(1, 1, 310, 300);  // enemy thief at seat 0's hill
+            r.ant(2, 0, 290, 310);  // defender at seat 0's hill
+            r.ant(3, 0, 2400, 600);
+            r.ant(4, 1, 2420, 600);
+            r.see();
+            // Hill raid at (300, 300): ThiefDive (6) + BaseScoreDn (6) + BaseAlarmSiren (3) = 15 base * hill crisis bonus
+            r.cam.observe_cue(cue(S::ThiefDive, 300, 300, 1));
+            r.cam.observe_cue(cue(S::BaseScoreDn, 300, 300, 0, 0));
+            r.cam.observe_cue(cue(S::BaseAlarmSiren, 0, 0, 0, 0));
+            // Equal base-weight off-hill action at (2400, 600): 15 base without hill crisis
+            r.cam.observe_cue(cue(S::BombDetonate, 2400, 600));
+            r.cam.observe_cue(cue(S::FireBeam, 2400, 600));
+            r.run(200.0);
+            ASSERT_TRUE(r.cam.locked());
+            ASSERT_TRUE(is_near(r.target(), 300.0, 300.0, 35.0));
+            ASSERT_EQ(static_cast<int>(r.cam.focus_reason()), static_cast<int>(FocusReason::HillRaid));
+        }
+        // Part B: Fire trap at seat 1's hill beats an identical off-hill fire
+        {
+            Rig r;
+            r.cam.set_hills({Pt{300.0, 300.0}, Pt{2800.0, 2800.0}});
+            r.ant(1, 0, 2800, 2800);
+            r.ant(2, 1, 2816, 2800);
+            r.ant(3, 0, 600, 2400);
+            r.ant(4, 1, 616, 2400);
+            r.see();
+            r.cam.observe_cue(cue(S::FireBeam, 2800, 2800, 1));
+            r.cam.observe_cue(cue(S::FireErupt, 2800, 2800, 1));
+            r.hurt(2, 5);
+            r.cam.observe_cue(cue(S::FireBeam, 600, 2400, 3));
+            r.cam.observe_cue(cue(S::FireErupt, 600, 2400, 3));
+            r.hurt(4, 5);
+            r.run(200.0);
+            ASSERT_TRUE(r.cam.locked());
+            ASSERT_TRUE(is_near(r.target(), 2800.0, 2800.0, 35.0));
+            ASSERT_EQ(static_cast<int>(r.cam.focus_reason()), static_cast<int>(FocusReason::FireTrap));
+        }
+    } TEST_END();
+
+    TEST_CASE("AC16.2 RTS Broadcast Director: contested power-up pickups and food-pile clashes beat passive harvesting and lone workers (Issue #256)") {
+        // Part A: Contested power-up transformation (Worker -> Combat with opposing ant nearby) beats passive economy
+        {
+            Rig r;
+            r.ant(1, 0, 1200, 1200);
+            r.ant(2, 1, 1240, 1210);
+            r.ant(3, 0, 3400, 3400);
+            r.ant(4, 0, 3430, 3400);
+            r.see();
+            // Team 0 worker grabs a combat power-up while team 1 contests it
+            r.find(1)->type = sim::AntType::Combat;
+            r.cam.observe_cue(cue(S::PowerUpDrop, 1200, 1200));
+            r.blow(1);
+            r.hurt(2);
+            r.blow(2);
+            r.hurt(1);
+            // Distant passive workers gathering and banking food (uncontested)
+            for (int i = 0; i < 6; ++i) {
+                r.cam.observe_cue(cue(S::FoodGrab, 3400, 3400, 3));
+                r.cam.observe_cue(cue(S::FoodHarvest, 3430, 3400, 4));
+            }
+            r.cam.observe_cue(cue(S::BaseScoreUp, 3400, 3400));
+            r.run(200.0);
+            ASSERT_TRUE(r.cam.locked());
+            ASSERT_TRUE(is_near(r.target(), 1200.0, 1200.0, 60.0));
+            ASSERT_EQ(static_cast<int>(r.cam.focus_reason()), static_cast<int>(FocusReason::ObjectiveContest));
+        }
+        // Part B: Multi-sided combat erupting over a food pile outranks equal combat away from food
+        {
+            Rig r;
+            // Food-pile clash at (1800, 900): two teams fighting around food carriers
+            r.ant(1, 0, 1800, 900).carried_points = 5;
+            r.ant(2, 1, 1824, 900).carried_points = 5;
+            r.ant(3, 0, 1800, 924);
+            r.ant(4, 1, 1824, 924);
+            // Plain skirmish at (3200, 2600): identical team counts and blows, no food
+            r.ant(5, 0, 3200, 2600);
+            r.ant(6, 1, 3224, 2600);
+            r.ant(7, 0, 3200, 2624);
+            r.ant(8, 1, 3224, 2624);
+            r.see();
+            r.cam.observe_cue(cue(S::FoodGrab, 1800, 900, 1));
+            for (int round = 0; round < 2; ++round) {
+                for (uint32_t id : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u}) {
+                    r.blow(id);
+                    r.hurt(id);
+                }
+            }
+            r.run(200.0);
+            ASSERT_TRUE(r.cam.locked());
+            ASSERT_TRUE(is_near(r.target(), 1800.0, 900.0, 50.0));
+            ASSERT_EQ(static_cast<int>(r.cam.focus_reason()), static_cast<int>(FocusReason::FoodClash));
+        }
+    } TEST_END();
+
+    TEST_CASE("AC16.3 RTS Broadcast Director: comeback lead-change swings and final-minute pushes receive priority (Issue #256)") {
+        // Part A: Lead change boosts the title contenders' fight (seat 0 vs seat 1) over an identical bottom-table fight (seat 2 vs seat 3)
+        {
+            Rig r;
+            r.world.player_scores = {500, 480, 100, 100};
+            r.ant(1, 2, 800, 800);
+            r.ant(2, 3, 824, 800);
+            r.ant(3, 1, 3200, 2400);
+            r.ant(4, 0, 3224, 2400);
+            r.see();
+            // Seat 1 surges past seat 0 to take the lead!
+            r.world.player_scores = {500, 530, 100, 100};
+            r.see();
+            // Identical skirmishes erupt on both fronts
+            for (int round = 0; round < 3; ++round) {
+                r.blow(1); r.hurt(2); r.blow(2); r.hurt(1);
+                r.blow(3); r.hurt(4); r.blow(4); r.hurt(3);
+            }
+            r.run(200.0);
+            ASSERT_TRUE(r.cam.locked());
+            ASSERT_TRUE(is_near(r.target(), 3200.0, 2400.0, 40.0));
+            ASSERT_EQ(static_cast<int>(r.cam.focus_reason()), static_cast<int>(FocusReason::LeadSwing));
+        }
+        // Part B: Final-minute push (<= 60s left) boosts decisive clashes and reports FocusReason::LatePush
+        {
+            Rig early;
+            early.world.match_time_remaining_ms = 180000u;
+            early.ant(1, 0, 2200, 1600);
+            early.ant(2, 1, 2224, 1600);
+            early.see();
+            // 4 blows (4) + 3 distinct hit ticks (6) = 10.0 * 1.12 = 11.2 (< kEngageScore = 12.0) early in match
+            early.blow(1); early.hurt(2); early.see();
+            early.blow(2); early.hurt(1); early.see();
+            early.blow(1); early.hurt(2); early.see();
+            early.blow(2);
+            early.run(200.0);
+            ASSERT_FALSE(early.cam.locked());
+
+            Rig late;
+            late.world.match_time_remaining_ms = 45000u;  // 45s left!
+            late.ant(1, 0, 2200, 1600);
+            late.ant(2, 1, 2224, 1600);
+            late.see();
+            // Same skirmish in final minute: ~11.2 * 1.25 = 14.0 >= 12.0!
+            late.blow(1); late.hurt(2); late.see();
+            late.blow(2); late.hurt(1); late.see();
+            late.blow(1); late.hurt(2); late.see();
+            late.blow(2);
+            late.run(200.0);
+            ASSERT_TRUE(late.cam.locked());
+            ASSERT_TRUE(is_near(late.target(), 2200.0, 1600.0, 30.0));
+            ASSERT_EQ(static_cast<int>(late.cam.focus_reason()), static_cast<int>(FocusReason::LatePush));
+        }
+    } TEST_END();
+
+    TEST_CASE("AC16.4 RTS Broadcast Director: combat-biased cluster framing ignores fringe harvesters and payoff hold preserves kills/bombs before cutting away (Issue #256)") {
+        // Part A: Fringe economy events within kRadius do not drag camera centroid off the combat core
+        {
+            Rig r;
+            r.ant(1, 0, 1500, 1500);
+            r.ant(2, 1, 1516, 1500);
+            r.ant(3, 0, 1680, 1500);  // 180 px east (still inside kRadius = 224)
+            r.see();
+            r.kill(2);
+            for (int i = 0; i < 4; ++i) r.cam.observe_cue(cue(S::BaseScoreUp, 1680, 1500, 3));
+            r.run(200.0);
+            ASSERT_TRUE(r.cam.locked());
+            ASSERT_LT(r.target().x, 1535.0);  // Combat centroid stays tight on the kill, not pulled halfway to 1680
+        }
+        // Part B: Payoff hold keeps camera on a watched kill for kPayoffHoldMs (1.5s) even after kDwellMs, then switches smoothly
+        {
+            Rig r;
+            r.ant(1, 0, 1000, 1000);
+            r.ant(2, 1, 1024, 1000);
+            r.ant(3, 0, 1012, 1020);
+            r.see();
+            Stream a{4.0, S::BombPick, 1000, 1000};
+            for (int i = 0; i < 160; ++i) {  // 8 s on A: past kDwellMs (7s)
+                a.give(r);
+                r.frame();
+            }
+            ASSERT_TRUE(r.cam.locked());
+            ASSERT_TRUE(is_near(r.target(), 1000.0, 1000.0, 20.0));
+            // Fresh kill lands at A right as a much busier bomb barrage erupts at B (3600, 2600)
+            r.kill(2);
+            Stream b{14.0, S::BombPick, 3600, 2600};
+            for (int i = 0; i < 16; ++i) {  // 0.8 s (< kPayoffHoldMs = 1.5s)
+                b.give(r);
+                r.frame();
+            }
+            ASSERT_EQ(r.cam.locks(), 1u);
+            ASSERT_TRUE(is_near(r.target(), 1000.0, 1000.0, 30.0));  // Still holding for the kill payoff!
+            for (int i = 0; i < 40; ++i) {  // 2.0 s more (well past kPayoffHoldMs)
+                b.give(r);
+                r.frame();
+            }
+            ASSERT_EQ(r.cam.locks(), 2u);
+            ASSERT_TRUE(is_near(r.target(), 3600.0, 2600.0, 30.0));
+            ASSERT_LE(r.biggest_step, Cam::kMaxSpeed * kFrame / 1000.0 + 0.01);  // Smooth pan, zero whip-snap
+        }
+    } TEST_END();
+
+    TEST_CASE("AC16.5 RTS Broadcast Director: honors Fog of War and Focused Player lock without leaking hidden action (Issue #256)") {
+        // Part A: Fog of War hides unrevealed hill raids and bombs even during late-match & lead swings
+        {
+            Rig r;
+            r.world.width = 100;
+            r.world.height = 100;
+            r.world.fog_of_war_enabled = true;
+            r.world.fog_revealed.assign(100u * 100u, 0u);
+            for (int ty = 10; ty < 20; ++ty) {
+                for (int tx = 10; tx < 20; ++tx) r.world.fog_revealed[static_cast<size_t>(ty * 100 + tx)] = 1u;
+            }
+            r.world.match_time_remaining_ms = 30000u;
+            r.world.player_scores = {100, 120, 0, 0};
+            r.cam.set_hills({Pt{450.0, 450.0}, Pt{2600.0, 2600.0}});
+            r.ant(1, 0, 450, 450);
+            r.ant(2, 1, 470, 450);
+            r.ant(3, 0, 2600, 2600);
+            r.ant(4, 1, 2620, 2600);
+            r.see();
+            r.world.player_scores = {100, 250, 0, 0};
+            // Huge hidden raid + bombs in the fog at (2600, 2600)
+            r.cam.observe_cue(cue(S::ThiefDive, 2600, 2600, 3));
+            r.cam.observe_cue(cue(S::BombDetonate, 2600, 2600));
+            r.cam.observe_cue(cue(S::BombDetonate, 2600, 2600));
+            r.kill(4);
+            r.see();
+            ASSERT_EQ(r.cam.events(), 0u);
+            r.run(300.0);
+            ASSERT_FALSE(r.cam.locked());
+            // Revealed action at (450, 450) engages normally
+            r.kill(2);
+            r.run(200.0);
+            ASSERT_TRUE(r.cam.locked());
+            ASSERT_TRUE(is_near(r.target(), 450.0, 450.0, 40.0));
+        }
+        // Part B: Focused Player lock ignores unrelated big battles and reports FocusReason::PlayerLock
+        {
+            Rig r;
+            r.cam.set_hills({Pt{300.0, 300.0}, Pt{3200.0, 3200.0}, Pt{900.0, 900.0}});
+            r.cam.set_follow_target(FollowTarget::Player2);
+            r.ant(1, 0, 3200, 3200);
+            r.ant(2, 1, 3220, 3200);
+            r.ant(3, 2, 900, 900);
+            r.ant(4, 3, 924, 900);
+            r.see();
+            // Massive battle between seats 0 & 1 far away
+            for (int i = 0; i < 4; ++i) r.cam.observe_cue(cue(S::BombDetonate, 3200, 3200));
+            r.kill(1);
+            // Modest action involving watched player 2
+            r.blow(3);
+            r.hurt(4, 5);
+            r.blow(4);
+            r.hurt(3, 5);
+            r.run(300.0);
+            ASSERT_TRUE(r.cam.locked());
+            ASSERT_TRUE(is_near(r.target(), 900.0, 900.0, 50.0));
+            ASSERT_EQ(static_cast<int>(r.cam.focus_reason()), static_cast<int>(FocusReason::PlayerLock));
+        }
+    } TEST_END();
+
     std::cout << "\n" << g_test_count << " test cases, " << g_assert_count << " assertions, " << g_test_failures << " failures\n";
     return g_test_failures == 0 ? 0 : 1;
 }

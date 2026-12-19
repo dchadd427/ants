@@ -331,6 +331,26 @@ Scorecard3DLayout compute_scorecard_3d_layout(const ScorecardModal& modal,
     return compute_scorecard_3d_layout(in);
 }
 
+namespace {
+
+bool scorecard_row_is_standing(const ScorecardModal& modal, size_t index) noexcept {
+    if (modal.game_mode() != sim::GameMode::Kills187) return false;
+    const uint8_t st = modal.result().standing;
+    if (st >= sim::MAX_PLAYERS) return false;
+    const auto& rows = modal.rows();
+    return index < rows.size() && rows[index].contains(st);
+}
+
+bool scorecard_rows_tie(const ScorecardModal& modal, size_t a, size_t b) noexcept {
+    const auto& rows = modal.rows();
+    if (a >= rows.size() || b >= rows.size()) return false;
+    if (scorecard_row_is_quitter(modal, a) || scorecard_row_is_quitter(modal, b)) return false;
+    if (scorecard_row_is_standing(modal, a) != scorecard_row_is_standing(modal, b)) return false;
+    return rows[a].score_value == rows[b].score_value;
+}
+
+}  // namespace
+
 bool scorecard_row_is_quitter(const ScorecardModal& modal, size_t index) noexcept {
     const auto& rows = modal.rows();
     if (index >= rows.size()) return false;
@@ -343,21 +363,19 @@ bool scorecard_row_is_quitter(const ScorecardModal& modal, size_t index) noexcep
 bool scorecard_row_is_tied(const ScorecardModal& modal, size_t index) noexcept {
     const auto& rows = modal.rows();
     if (index >= rows.size() || scorecard_row_is_quitter(modal, index)) return false;
-    const auto is_standing = [&](size_t idx) noexcept -> bool {
-        if (modal.game_mode() != sim::GameMode::Kills187) return false;
-        const uint8_t st = modal.result().standing;
-        if (st >= sim::MAX_PLAYERS) return false;
-        const auto& r = rows[idx];
-        return r.contains(st);
-    };
-    const int32_t sc = rows[index].score_value;
-    const bool st_i = is_standing(index);
     for (size_t j = 0; j < rows.size(); ++j) {
-        if (j == index || scorecard_row_is_quitter(modal, j)) continue;
-        if (is_standing(j) != st_i) continue;
-        if (rows[j].score_value == sc) return true;
+        if (j != index && scorecard_rows_tie(modal, index, j)) return true;
     }
     return false;
+}
+
+size_t scorecard_row_rank(const ScorecardModal& modal, size_t index) noexcept {
+    const auto& rows = modal.rows();
+    if (index >= rows.size() || scorecard_row_is_quitter(modal, index)) return index + 1u;
+    for (size_t j = 0; j < index; ++j) {
+        if (scorecard_rows_tie(modal, j, index)) return j + 1u;
+    }
+    return index + 1u;
 }
 
 std::string scorecard_grouped_number(int64_t value) {
@@ -391,11 +409,14 @@ std::string scorecard_subtitle(const ScorecardModal& modal) {
     const int rank = modal.viewer_rank();
     std::string tail;
     if (rank > 0) {
-        const int place = rank + 1;
-        const int tens = place % 100;
-        const char* suf = (tens >= 11 && tens <= 13) ? "th"
-                        : (place % 10 == 1) ? "st" : (place % 10 == 2) ? "nd" : (place % 10 == 3) ? "rd" : "th";
-        tail = "   You came " + std::to_string(place) + suf + ".";
+        const size_t idx = static_cast<size_t>(rank);
+        const size_t place = scorecard_row_rank(modal, idx);
+        const size_t tens = place % 100u;
+        const char* suf = (tens >= 11u && tens <= 13u) ? "th"
+                        : (place % 10u == 1u) ? "st" : (place % 10u == 2u) ? "nd" : (place % 10u == 3u) ? "rd" : "th";
+        tail = scorecard_row_is_tied(modal, idx)
+            ? ("   You tied for " + std::to_string(place) + suf + ".")
+            : ("   You came " + std::to_string(place) + suf + ".");
     } else if (rank == 0 && modal.report().ok) {
         tail = "   \xC2\xB7   " + scorecard_format_clock(modal.report().turns) + " played";
     }

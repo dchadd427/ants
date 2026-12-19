@@ -1481,6 +1481,11 @@ window.antsStartDataDownload = function () {
             if (!ROOM_RE.test(r) || !isFinite(s) || Math.floor(s) !== s || s < 0 || s > 3) return;
             var raw = window.localStorage.getItem('ants.rejoin.' + r + '.' + s);
             if (!raw) return;
+            try {
+                if (window.sessionStorage) {
+                    window.sessionStorage.setItem('ants.rejoin.' + r + '.' + s, raw);
+                }
+            } catch (e) {}
             var parsed = JSON.parse(raw);
             if (!parsed || typeof parsed.k !== 'string' || !KEY_RE.test(parsed.k) || /^0+$/.test(parsed.k)) return;
             var payload = {
@@ -1509,6 +1514,14 @@ window.antsStartDataDownload = function () {
             if (typeof window.fetch !== 'function') return;
             var r = typeof room === 'string' ? room.trim() : '';
             if (!ROOM_RE.test(r)) return;
+            var s = Number(seat);
+            if (isFinite(s) && Math.floor(s) === s && s >= 0 && s <= 3) {
+                try {
+                    if (window.sessionStorage) {
+                        window.sessionStorage.removeItem('ants.rejoin.' + r + '.' + s);
+                    }
+                } catch (e) {}
+            }
             window.fetch('/hub/active-match', {
                 method: 'DELETE',
                 credentials: 'same-origin',

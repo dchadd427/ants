@@ -181,7 +181,7 @@ void ExploreTask::step(TaskContext& context) {
     const size_t total_ants = view.mine().size();
     if (view.game_mode() == sim::GameMode::Kills187) {
         if (!any_visible_enemy && total_ants >= 1u) {
-            want_scouts = std::min<size_t>(2u, std::max<size_t>(1u, total_ants / 2u));
+            want_scouts = std::min<size_t>(4u, std::max<size_t>(1u, total_ants / 2u));
         }
     } else if (!any_reachable_food) {
         // No food known yet (or all known food exhausted): prioritize fanning out into dark fog!
@@ -206,7 +206,7 @@ void ExploreTask::step(TaskContext& context) {
             continue;
         }
         const AntView& ant = *ait->second;
-        if (ant.holding || ant.carried_points > 0 || ant.hp < 5u || !ant.takes_orders()) {
+        if (ant.holding || ant.carried_points > 0 || (view.hill_enterable() && ant.hp < 5u) || !ant.takes_orders()) {
             context.ledger.release(ant_id, id_);
             it = scouts_.erase(it);
             continue;
@@ -258,7 +258,7 @@ void ExploreTask::step(TaskContext& context) {
     std::vector<const AntView*> candidates;
     for (const AntView& a : view.mine()) {
         if (scouts_.count(a.id) != 0u) continue;
-        if (a.holding || a.carried_points > 0 || a.hp < 5u || !a.takes_orders()) continue;
+        if (a.holding || a.carried_points > 0 || (view.hill_enterable() && a.hp < 5u) || !a.takes_orders()) continue;
         if (view.powerup_at(a.tile) != nullptr) continue;
         const TaskId cur_owner = context.ledger.owner(a.id);
         if (cur_owner != kNoTask && cur_owner != id_ && context.ledger.rank(cur_owner) >= my_rank) continue;

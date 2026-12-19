@@ -526,6 +526,22 @@ class TheSocketLimits(RigTest):
         self.assertEqual(refused.status.split()[1], "503")
         self.assertEqual(refused.reply_headers["retry-after"], "30")
 
+    def test_default_limits_allow_multi_tab_sockets_up_to_32_per_address(self):
+        with hub_rig.Rig() as rig:
+            opened = []
+            try:
+                for _ in range(32):
+                    c = hc.Client(rig.port, headers={"X-Client-Address": "203.0.113.42"})
+                    opened.append(c)
+                    self.assertTrue(c.ok, c.status)
+                refused = hc.Client(rig.port, headers={"X-Client-Address": "203.0.113.42"})
+                opened.append(refused)
+                self.assertEqual(refused.status.split()[1], "429")
+                self.assertEqual(refused.reply_headers["retry-after"], "10")
+            finally:
+                for c in opened:
+                    c.close()
+
     def test_trusted_proxies_setting_governs_x_client_address_and_direct_pending_cap(self):
         self.assertEqual(configmod.load({}).trusted_proxies, limitmod.INTERNAL_NETWORKS)
         self.assertEqual(configmod.load({"ANTS_HUB_TRUSTED_PROXIES": "none"}).trusted_proxies, ())

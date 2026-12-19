@@ -62,7 +62,16 @@ public:
     static constexpr int32_t kChunkTexSize = (kChunkTiles + kChunkHalo * 2) * kChunkPpt;  // 864
     static constexpr int32_t kMaxDesktopSlots = 26;  // 26 x 864x864x4 = 74.0 MiB; covers <= 26 chunks at 4K zoom-out + pan buffer within 256 MiB VRAM budget (incl. 4096 shadow map)
     static constexpr int32_t kMaxWebSlots = 20;  // 20 x (864^2*4 + 512^2*4*4/3) = 83.6 MiB; leaves room for WebGL2 MSAA FBO within 256 MiB budget
-    static constexpr int32_t kPrebakeMaxChunks = 9;
+    static constexpr int32_t kPrebakeMaxChunks = 16;
+    static constexpr float kChunkCullMarginX = 2.0f;
+    static constexpr float kChunkCullMarginNorth = 2.0f;
+    static constexpr float kChunkCullMarginSouth = 3.0f;
+
+    struct ChunkRange { int32_t cx0, cx1, cy0, cy1; };  // Inclusive
+    static ChunkRange visible_chunk_bounds(float min_tx, float max_tx, float min_tz, float max_tz,
+                                           int32_t chunks_x, int32_t chunks_y) noexcept;
+
+    // Prefetch budget only. A camera cut may need more visible chunks immediately.
     static constexpr int32_t kMaxChunkBakesPerFrame = 2;
     static constexpr int32_t kDetailLutSize = 256;
     static constexpr int32_t kDetailLutLayers = 3;
@@ -296,6 +305,8 @@ private:
     bool last_sync_fog_tactical_{false};
     bool last_sync_level_set_{false};
     uint8_t last_sync_hud_team_{255u};
+    std::array<uint8_t, ants::sim::MAX_PLAYERS> last_sync_alliances_{};
+    std::array<uint8_t, ants::sim::MAX_PLAYERS> last_sync_alliance_masks_{};
     uintptr_t last_sync_grid_data_{0u};
     uintptr_t last_sync_tile_anim_data_{0u};
     size_t last_sync_tile_anim_size_{0u};

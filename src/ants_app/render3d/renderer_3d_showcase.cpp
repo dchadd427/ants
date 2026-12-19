@@ -1094,16 +1094,20 @@ void Renderer3D::render_ant_portraits(const std::vector<AntPortraitRequest>& req
     restore_gl_state_after_showcase();
 }
 
-void Renderer3D::render_hud_lunchbox_icon(const LayoutRect& well,
-                                          float time_sec,
-                                          int32_t canvas_w,
-                                          int32_t canvas_h,
-                                          int32_t output_w,
-                                          int32_t output_h,
-                                          const LayoutRect& picture) {
-    if (!initialized_ || well.w <= 2 || well.h <= 2 || output_w <= 0 || output_h <= 0) return;
+void Renderer3D::render_hud_item_icon(const char* item_name,
+                                      float base_yaw,
+                                      float eye_pitch_rad,
+                                      float dist_mul,
+                                      const LayoutRect& well,
+                                      float time_sec,
+                                      int32_t canvas_w,
+                                      int32_t canvas_h,
+                                      int32_t output_w,
+                                      int32_t output_h,
+                                      const LayoutRect& picture) {
+    if (!initialized_ || item_name == nullptr || well.w <= 2 || well.h <= 2 || output_w <= 0 || output_h <= 0) return;
 
-    const GlModelAsset* model = items_.load_item_asset_by_name("lunchbox", bundle_, tex_lib_, instance_vbo_);
+    const GlModelAsset* model = items_.load_item_asset_by_name(item_name, bundle_, tex_lib_, instance_vbo_);
     if (model == nullptr || !model->valid() || model->batches().empty()) return;
 
     const int32_t log_w = std::max(1, canvas_w);
@@ -1125,13 +1129,12 @@ void Renderer3D::render_hud_lunchbox_icon(const LayoutRect& well,
     const int32_t sc_h = std::max(0, sc_y1 - sc_y0);
     if (sc_w <= 2 || sc_h <= 2) return;
 
-    // `lunchbox.glb` is baked at -24 deg so yaw ~= +0.06 rad shows its yellow dome lid, handle, and brass clasp at 3/4.
     const float sway = std::sin(time_sec * 1.15f) * 0.12f;
     InstanceData3D inst{};
     inst.x = 0.0f;
     inst.y = -model->bbox_min()[1];
     inst.z = 0.0f;
-    inst.yaw = 0.06f + sway;
+    inst.yaw = base_yaw + sway;
     inst.pose_row = 0.0f;
     inst.clip_max_row = 0.0f;
     inst.scale = 1.0f;
@@ -1163,14 +1166,14 @@ void Renderer3D::render_hud_lunchbox_icon(const LayoutRect& well,
     const float tan_h = std::tan(cam.fov_y_deg * 0.5f * kDegToRad);
     const float dist_v = (mh * 1.14f * 0.5f) / tan_h;
     const float dist_h = (mw * 1.24f * 0.5f) / std::max(0.15f, tan_h * aspect);
-    const float dist = std::max(dist_v, dist_h) + mw * 0.34f;
-    const float target_y = mh * 0.48f;
+    const float radius = (std::max(dist_v, dist_h) + mw * 0.34f) * dist_mul;
+    const float target_y = mh * 0.46f;
     cam.target[0] = 0.0f;
     cam.target[1] = target_y;
     cam.target[2] = 0.0f;
     cam.eye[0] = 0.0f;
-    cam.eye[1] = target_y + mh * 0.30f;
-    cam.eye[2] = dist;
+    cam.eye[1] = target_y + radius * std::sin(eye_pitch_rad);
+    cam.eye[2] = radius * std::cos(eye_pitch_rad);
     const FlyoverFrame3D frame = build_flyover_frame(cam, aspect);
 
     gl::bind_framebuffer(gl::kFramebuffer, 0u);
@@ -1247,6 +1250,40 @@ void Renderer3D::render_hud_lunchbox_icon(const LayoutRect& well,
     }
 
     restore_gl_state_after_showcase();
+}
+
+void Renderer3D::render_hud_lunchbox_icon(const LayoutRect& well,
+                                          float time_sec,
+                                          int32_t canvas_w,
+                                          int32_t canvas_h,
+                                          int32_t output_w,
+                                          int32_t output_h,
+                                          const LayoutRect& picture) {
+    render_hud_item_icon("lunchbox", 0.06f, 0.14f, 1.00f, well, time_sec, canvas_w, canvas_h, output_w, output_h, picture);
+}
+
+void Renderer3D::render_hud_powerup_icon(const LayoutRect& well,
+                                         uint8_t powerup_type,
+                                         float time_sec,
+                                         int32_t canvas_w,
+                                         int32_t canvas_h,
+                                         int32_t output_w,
+                                         int32_t output_h,
+                                         const LayoutRect& picture) {
+    // 1=Bomber, 2=Fire, 3=Thief, 4=Combat, 5=Swimmer
+    const char* name = nullptr;
+    float base_yaw = 0.14f;
+    float pitch_rad = 0.56f;
+    float dist_mul = 0.86f;
+    switch (powerup_type) {
+        case 1u: name = "pu_bomb";  base_yaw = 0.08f;  pitch_rad = 0.52f; dist_mul = 0.88f; break;
+        case 2u: name = "pu_mason"; base_yaw = -0.10f; pitch_rad = 0.64f; dist_mul = 0.80f; break;
+        case 3u: name = "pu_thief"; base_yaw = 0.06f;  pitch_rad = 0.56f; dist_mul = 0.84f; break;
+        case 4u: name = "pu_comb";  base_yaw = 0.00f;  pitch_rad = 1.06f; dist_mul = 0.80f; break;
+        case 5u: name = "pu_swim";  base_yaw = -0.06f; pitch_rad = 0.56f; dist_mul = 0.86f; break;
+        default: return;
+    }
+    render_hud_item_icon(name, base_yaw, pitch_rad, dist_mul, well, time_sec, canvas_w, canvas_h, output_w, output_h, picture);
 }
 
 bool Renderer3D::ensure_scene_fbo(int32_t width, int32_t height) {
@@ -1642,7 +1679,7 @@ void Renderer3D::draw_shadow_dyn_pass(size_t items_offset,
     gl::depth_mask(gl::kTrue);
     gl::depth_func(gl::kLess);
     gl::enable(gl::kPolygonOffsetFill);
-    gl::polygon_offset(1.1f, 1.5f);
+    gl::polygon_offset(1.25f, 1.8f);
     gl::color_mask(gl::kFalse, gl::kFalse, gl::kFalse, gl::kFalse);
     gl::clear_depth(1.0f);
     gl::clear(gl::kDepthBufferBit);

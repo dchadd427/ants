@@ -468,7 +468,20 @@ int test_menu_panel(int& checks) {
     {
         Rig rig;
         rig.tab(3);
-        check(find_item(rig.items(), Part::Slider) == nullptr && find_item(rig.items(), Part::Word) == nullptr && rig.panel.tab() == 3, "Controls: a list to read, nothing to press but the tabs");
+        check(find_item(rig.items(), Part::Slider) == nullptr && find_item(rig.items(), Part::Word) == nullptr && rig.panel.tab() == 3, "Controls: Mouse & Hotkeys sit at the top before scrolling to Controller settings");
+        for (int i = 0; i < 30; ++i) rig.panel.on_wheel(-1);
+        const std::vector<Item> scrolled_ctrl = rig.items();
+        check(find_item(scrolled_ctrl, Part::Slider, gm::kGamepadDeadzone) != nullptr &&
+              find_item(scrolled_ctrl, Part::Slider, gm::kGamepadSensitivity) != nullptr &&
+              find_item(scrolled_ctrl, Part::Word, gm::kGamepadGlyphs, 0) != nullptr,
+              "Controls, scrolled: Controller deadzone, sensitivity, and prompts live under Controls (Issue #249)");
+        rig.tab(2);
+        for (int i = 0; i < 30; ++i) rig.panel.on_wheel(-1);
+        const std::vector<Item> scrolled_iface = rig.items();
+        check(find_item(scrolled_iface, Part::Slider, gm::kGamepadDeadzone) == nullptr &&
+              find_item(scrolled_iface, Part::Slider, gm::kGamepadSensitivity) == nullptr &&
+              find_item(scrolled_iface, Part::Word, gm::kGamepadGlyphs, 0) == nullptr,
+              "Interface no longer contains controller settings");
         rig.tab(4);
         const std::vector<Item> list = rig.items();
         check(find_item(list, Part::Word, gm::kChat, 0) != nullptr &&
@@ -568,8 +581,9 @@ int test_menu_panel(int& checks) {
         const int bottom = rig.panel.scroll();
         const std::vector<Item> bot_items = rig.items();
         const Item* chat_team = find_item(bot_items, Part::Word, gm::kChatFilter, 1);
-        check(bottom > 0 && find_item(bot_items, Part::Slider, gm::kCursorSize) != nullptr && chat_team != nullptr,
-              "scrolled to the end: Cursor size and Match chat are there");
+        const Item* potg_off = find_item(bot_items, Part::Word, gm::kAutoPlayPotg, 0);
+        check(bottom > 0 && chat_team != nullptr && potg_off != nullptr,
+              "scrolled to the end: Match chat and Auto-play Play of the Game are there");
         if (chat_team != nullptr) {
             rig.host.sets.clear();
             click(rig.panel, chat_team->rect);

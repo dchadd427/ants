@@ -1,6 +1,6 @@
 # Downloads: the packages of a release
 
-What a release's downloads are, how the game finds its data in one, how a release makes them and how to test one. The three downloads are built by the public repository's own workflow, from the source of the release's tag, with one tool, [`tools/package_game.py`](../tools/package_game.py). They are **not signed** (see below).
+What a release's downloads are, how the game finds its data in one, how a release makes them and how to test one. For synchronized desktop installer and production `live` branch promotion, see [`RELEASE_PROMOTION.md`](RELEASE_PROMOTION.md). The three downloads are built by the public repository's own workflow, from the source of the release's tag, with one tool, [`tools/package_game.py`](../tools/package_game.py). They are **not signed** (see below).
 
 ## The three downloads
 

@@ -11,6 +11,13 @@ namespace ants::app::render3d {
 
 namespace {
 
+constexpr int kFootprintRadius = 4;
+
+bool owns_cell(const SceneStructure& object, const ants::sim::TileCell& cell, int col, int row) noexcept {
+    return (col == object.anchor_col && row == object.anchor_row) ||
+           (cell.anchor_x == object.anchor_col && cell.anchor_y == object.anchor_row);
+}
+
 // CHD Table-4 animation IDs for dynamic runtime items
 constexpr int32_t kHillChdId[4] = {248, 247, 246, 245};       // 0=GREENHILL, 1=REDHILL, 2=BLUEHILL, 3=BLACKHILL
 constexpr int32_t kBombChdId[4] = {130, 129, 132, 131};       // 0=greenbomb, 1=redbomb, 2=bluebomb, 3=blackbomb
@@ -40,10 +47,61 @@ uint64_t pack_cell_key(int32_t c, int32_t r) noexcept {
 
 }  // namespace
 
+ObjectFogEval evaluate_cell_fog(const ants::sim::WorldState& world, int32_t col, int32_t row) noexcept {
+    if (!world.fog_of_war_enabled) return {};
+    const uint8_t vis = world.tile_visibility(col, row);
+    if (vis == 0u) return {false, 0.0f};
+    return {true, encode_cohesive_fog_flag(vis >= 2u ? 1.0f : 0.0f)};
+}
+
+ObjectFogEval evaluate_structure_fog(const ants::sim::WorldState& world,
+                                     const SceneStructure& structure, uint8_t hud_team_id) noexcept {
+    switch (structure.kind) {
+        case SceneStructureKind::Food:
+        case SceneStructureKind::StaticObject:
+        case SceneStructureKind::Anthill:
+        case SceneStructureKind::Bridge:
+            break;
+        default:
+            return {true, 1.0f};  // Runtime items already gated by SceneList.
+    }
+    if (!world.fog_of_war_enabled) return {};
+    if (structure.kind == SceneStructureKind::Anthill &&
+        (structure.team_or_kind == hud_team_id || world.are_allies(hud_team_id, structure.team_or_kind))) {
+        return {true, encode_cohesive_fog_flag(1.0f)};
+    }
+
+    const int ax = structure.anchor_col;
+    const int az = structure.anchor_row;
+    if (ax < 0 || az < 0) return {false, 0.0f};
+    if (world.cells.size() != static_cast<size_t>(world.width) * static_cast<size_t>(world.height) ||
+        world.cells.empty()) {
+        return evaluate_cell_fog(world, ax, az);
+    }
+
+    // Only discovered footprint cells contribute to the active fraction.
+    int revealed = 0;
+    int active = 0;
+    const int last_row = std::min(az + kFootprintRadius, static_cast<int>(world.height) - 1);
+    const int last_col = std::min(ax + kFootprintRadius, static_cast<int>(world.width) - 1);
+    for (int row = std::max(0, az - kFootprintRadius); row <= last_row; ++row) {
+        for (int col = std::max(0, ax - kFootprintRadius); col <= last_col; ++col) {
+            const auto& cell = world.cells[static_cast<size_t>(row) * static_cast<size_t>(world.width) +
+                                           static_cast<size_t>(col)];
+            if (!owns_cell(structure, cell, col, row)) continue;
+            const uint8_t vis = world.tile_visibility(col, row);
+            if (vis != 0u) ++revealed;
+            if (vis >= 2u) ++active;
+        }
+    }
+    if (revealed == 0) return {false, 0.0f};
+    return {true, encode_cohesive_fog_flag(static_cast<float>(active) / static_cast<float>(revealed))};
+}
+
 void fit_obstacle(const ants::sim::WorldState& world, const SceneStructure& object,
                   const std::array<float, 3>& lower, const std::array<float, 3>& size,
                   float& x, float& z, float& scale) noexcept {
-    constexpr int radius = 4;
+    constexpr int radius = kFootprintRadius;
     constexpr int span = 2 * radius + 1;
     constexpr float inset = 0.04f;
     const int ax = object.anchor_col;
@@ -65,7 +123,7 @@ void fit_obstacle(const ants::sim::WorldState& world, const SceneStructure& obje
             const int col = ax - radius + static_cast<int>(i);
             if (col < 0 || col >= static_cast<int>(world.width)) continue;
             const auto& cell = world.cells[static_cast<size_t>(row) * world.width + static_cast<size_t>(col)];
-            const bool owned = (cell.anchor_x == ax && cell.anchor_y == az) || (col == ax && row == az);
+            const bool owned = owns_cell(object, cell, col, row);
             heights[i] = owned && cell.static_solid && cell.interactive_id == object.tile_id ? heights[i] + 1 : 0;
         }
         for (size_t i = 0; i < heights.size(); ++i) {
@@ -113,9 +171,13 @@ bool ItemsRenderer3D::init(const ModelPackBundle& bundle,
     skip_shadow_.assign(n, 0u);
     is_grass_.assign(n, 0u);
     is_powerup_.assign(n, 0u);
+    is_anthill_.assign(n, 0u);
     is_canopy_.assign(n, 0u);
     for (size_t i = 0; i < n; ++i) {
         const ItemMetric& m = bundle.item_metrics()[i];
+        for (int32_t id : kHillChdId) {
+            if (m.chd_id == id) is_anthill_[i] = 1u;
+        }
         if (m.chd_id == kPowerupChdId[1] || m.chd_id == kPowerupChdId[2] ||
             m.chd_id == kPowerupChdId[3] || m.chd_id == kPowerupChdId[4] ||
             m.chd_id == kPowerupChdId[5]) {
@@ -147,6 +209,7 @@ void ItemsRenderer3D::shutdown() noexcept {
     skip_shadow_.clear();
     is_grass_.clear();
     is_powerup_.clear();
+    is_anthill_.clear();
     is_canopy_.clear();
     buckets_.clear();
     active_item_order_.clear();
@@ -379,14 +442,15 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                          float anchor_x, float anchor_z,
                          float yaw, float y_lift, float scale_mul,
                          const char* clip_name, float clip_time,
-                         bool fog_exempt,
+                         float instance_flags,
                          bool loop_clip = true,
                          float max_clip_sec = -1.0f,
                          float fire_grow = 1.0f,
                          uint8_t team_id = 0u,
                          bool emit_sparks = true,
                          const SceneStructure* obstacle = nullptr,
-                         SceneStructureKind kind = SceneStructureKind::StaticObject) {
+                         SceneStructureKind kind = SceneStructureKind::StaticObject,
+                         bool allow_shroud = false) {
         const GlModelAsset* asset = ensure_loaded(item_idx, bundle, tex_lib, shared_instance_vbo);
         if (asset == nullptr) return;
         const size_t uidx = static_cast<size_t>(item_idx);
@@ -434,7 +498,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             const float fhx = std::max(0.10f, 0.5f * (fmax[0] - fmin[0]) * sc * fg_xz);
             const float fhspan = std::max(0.25f, (fmax[1] - fmin[1]) * sc * fg_h);
             const float fhz = std::max(0.10f, 0.5f * (fmax[2] - fmin[2]) * sc * fg_xz);
-            fire_emitters_.push_back(FireEmitter3D{fcx, fminy, fcz, sc * fg_xz, fhx, fhspan, fhz, clip_time});
+            fire_emitters_.push_back(FireEmitter3D{fcx, fminy, fcz, (allow_shroud ? -sc : sc) * fg_xz, fhx, fhspan, fhz, clip_time});
         }
 
         if (fire_only) return;
@@ -449,7 +513,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             const float sz = wz + rz * sc;
             const float srad = std::max(0.085f, asset->spark_radius() * sc * 2.15f);
             const float seed = std::fmod(std::fabs(wx * 0.37f + wz * 0.71f), 1.0f);
-            spark_emitters_.push_back(SparkEmitter3D{sx, sy, sz, srad, time_sec, seed, 1.45f, 0.0f});
+            spark_emitters_.push_back(SparkEmitter3D{sx, sy, sz, srad, time_sec, seed, 1.45f, allow_shroud ? 1.0f : 0.0f});
         }
 
         if (!asset->batches().empty()) {
@@ -464,7 +528,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             inst.extra = asset->is_jello() ? std::max(0.12f, asset->size()[1]) : 0.0f;
             inst.team_id = static_cast<float>(team_id & 3u);
             inst.allow_underwater = 0.0f;
-            inst.flags = fog_exempt ? 1.0f : 0.0f;
+            inst.flags = instance_flags;
             inst.phase = 0.0f;
             push_instance(item_idx, inst);
         }
@@ -505,11 +569,19 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         defusing_bombs.emplace_back(pack_cell_key(tc, tr), du);
     }
 
-    // 1. Layer-2 structures & runtime items strictly from SceneList (single source of truth for fog + quirks)
+    // 1. Gate structures before emitting geometry, shadows or embedded effects.
     emitted_anchors_.clear();
     active_fires_.clear();
     active_bombs_.clear();
     for (const SceneStructure& s : scene.structures) {
+        bool in_vision = true;
+        bool allied_item = false;
+        if (s.kind == SceneStructureKind::FireWall || s.kind == SceneStructureKind::Bomb) {
+            in_vision = !world.fog_of_war_enabled || world.is_tile_visible(s.anchor_col, s.anchor_row);
+            const bool explored = !world.fog_of_war_enabled || world.is_tile_revealed(s.anchor_col, s.anchor_row);
+            allied_item = s.team_or_kind < ants::sim::MAX_PLAYERS && world.are_allies(hud_team_id, s.team_or_kind);
+            if (!in_vision && !(allied_item && explored)) continue;
+        }
         if (s.kind == SceneStructureKind::FireWall) {
             const uint64_t fkey = pack_cell_key(s.anchor_col, s.anchor_row);
             active_fires_.insert(fkey);
@@ -525,7 +597,10 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         }
         const float ac = static_cast<float>(s.anchor_col);
         const float ar = static_cast<float>(s.anchor_row);
-        if (ac < min_tx - 11.0f || ac > max_tx + 11.0f || ar < min_tz - 11.0f || ar > max_tz + 11.0f) continue;
+        if (ac < min_tx - kStructureCullMarginX || ac > max_tx + kStructureCullMarginX ||
+            ar < min_tz - kStructureCullMarginX || ar > max_tz + kStructureCullMarginSouth) continue;
+        const auto fog = evaluate_structure_fog(world, s, hud_team_id);
+        if (!fog.visible) continue;
 
         switch (s.kind) {
             case SceneStructureKind::StaticObject:
@@ -556,7 +631,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                         dz_adj = -0.44f;
                         sc_adj = 0.94f;
                     }
-                    emit_item(item_idx, ac, ar + dz_adj, 0.0f, 0.0f, sc_adj, "idle", time_sec + phase, false,
+                    emit_item(item_idx, ac, ar + dz_adj, 0.0f, 0.0f, sc_adj, "idle", time_sec + phase, fog.instance_flags,
                               true, -1.0f, 1.0f, 0u, true, &s);
                 }
                 break;
@@ -570,7 +645,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                     emit_item(item_idx, ac, ar, 0.0f, 0.0f, 1.0f,
                               hill_raided[t] ? "raid" : "idle",
                               hill_raided[t] ? hill_raid_sec[t] : (time_sec + static_cast<float>(t) * 0.4f),
-                              false, !hill_raided[t], -1.0f, 1.0f, static_cast<uint8_t>(t));
+                              fog.instance_flags, !hill_raided[t], -1.0f, 1.0f, static_cast<uint8_t>(t));
                 }
                 break;
             }
@@ -578,7 +653,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                 const int32_t item_idx = bundle.find_item_index_by_chd_id(static_cast<int32_t>(s.tile_id));
                 if (item_idx >= 0) {
                     const float lift = (hyper_terrain != nullptr && hyper_terrain->hyperrealism_active()) ? (kHyperWaterY - 0.012f) : 0.012f;
-                    emit_item(item_idx, ac, ar, 0.0f, lift, 1.0f, nullptr, 0.0f, false,
+                    emit_item(item_idx, ac, ar, 0.0f, lift, 1.0f, nullptr, 0.0f, fog.instance_flags,
                               true, -1.0f, 1.0f, 0u, true, nullptr, s.kind);
                 }
                 break;
@@ -591,12 +666,17 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                     const float grow = smooth01(age / 0.30f);
                     const float bed_scale = lerpf(0.74f, 1.0f, grow);
                     const float phase = std::fmod(static_cast<float>(s.anchor_col * 5 + s.anchor_row * 11) * 0.31f, 2.0f);
-                    emit_item(item_idx, ac, ar, 0.0f, 0.0f, bed_scale, "idle", time_sec + phase, true, true, -1.0f, grow, 0u, true, nullptr, s.kind);
+                    emit_item(item_idx, ac, ar, 0.0f, 0.0f, bed_scale, "idle", time_sec + phase,
+                              in_vision ? 1.0f : 0.0f, true, -1.0f, grow, 0u, true, nullptr, s.kind, allied_item);
                 }
                 break;
             }
             case SceneStructureKind::Bomb: {
-                const size_t bteam = static_cast<size_t>(s.team_or_kind & 3u);
+                // Map bombs can be neutral while retaining their original team color.
+                const size_t bteam = static_cast<size_t>(
+                    s.tile_id >= ants::sim::BOMB_BLACK
+                        ? ((static_cast<uint32_t>(s.tile_id) - ants::sim::BOMB_BLACK) & 3u)
+                        : (s.team_or_kind & 3u));
                 const int32_t item_idx = bundle.find_item_index_by_chd_id(kBombChdId[bteam]);
                 if (item_idx >= 0) {
                     const uint64_t bkey = pack_cell_key(s.anchor_col, s.anchor_row);
@@ -627,14 +707,15 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                     // Subtle +24% readability scale (~0.46 tiles wide, cleanly within 1 tile) so team color pops at gameplay zoom
                     const float bomb_scale = 1.24f * settle * defuse_sc;
                     const float phase = std::fmod(static_cast<float>(s.anchor_col * 3 + s.anchor_row * 7) * 0.43f, 1.5f);
-                    emit_item(item_idx, ac, ar, 0.0f, y_off, bomb_scale, "idle", time_sec + phase, true,
-                              true, -1.0f, 1.0f, static_cast<uint8_t>(bteam), keep_sparks);
+                    emit_item(item_idx, ac, ar, 0.0f, y_off, bomb_scale, "idle", time_sec + phase,
+                              in_vision ? 1.0f : 0.0f, true, -1.0f, 1.0f, static_cast<uint8_t>(bteam),
+                              keep_sparks, nullptr, s.kind, allied_item);
                 }
                 break;
             }
             case SceneStructureKind::Lunchbox: {
                 if (lunchbox_item_idx_ >= 0) {
-                    emit_item(lunchbox_item_idx_, ac, ar, 0.0f, 0.0f, 1.0f, nullptr, 0.0f, true);
+                    emit_item(lunchbox_item_idx_, ac, ar, 0.0f, 0.0f, 1.0f, nullptr, 0.0f, fog.instance_flags);
                 }
                 break;
             }
@@ -649,7 +730,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                     const float phase = std::fmod(static_cast<float>(s.anchor_col * 11 + s.anchor_row * 17) * 0.71f, 6.28318f);
                     const float hover_y = 0.08f + 0.055f * std::sin(time_sec * 2.8f + phase);
                     const float spin_yaw = time_sec * 1.15f + phase;
-                    emit_item(item_idx, ac, ar, spin_yaw, hover_y, 1.0f, "idle", time_sec + phase, true);
+                    emit_item(item_idx, ac, ar, spin_yaw, hover_y, 1.0f, "idle", time_sec + phase, fog.instance_flags);
                 }
                 break;
             }
@@ -684,7 +765,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         if (world.fog_of_war_enabled && !world.is_tile_visible(tc, tr)) continue;
         const float ftc = static_cast<float>(tc);
         const float ftr = static_cast<float>(tr);
-        if (ftc < min_tx - 5.0f || ftc > max_tx + 5.0f || ftr < min_tz - 5.0f || ftr > max_tz + 5.0f) continue;
+        if (ftc < min_tx - kPlantCullMarginX || ftc > max_tx + kPlantCullMarginX ||
+            ftr < min_tz - kPlantCullMarginX || ftr > max_tz + kPlantCullMarginSouth) continue;
 
         const size_t bteam = static_cast<size_t>(ant.player_id & 3u);
         const int32_t item_idx = bundle.find_item_index_by_chd_id(kBombChdId[bteam]);
@@ -700,7 +782,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         const float y_lift = 0.24f * rem * rem + 0.04f * std::sin(du * 3.14159265f);
         const float sc_mul = lerpf(0.96f, 1.24f, ease);
         const float phase = std::fmod(static_cast<float>(tc * 3 + tr * 7) * 0.43f, 1.5f);
-        emit_item(item_idx, anchor_x, anchor_z, 0.0f, y_lift, sc_mul, "idle", time_sec + phase, true,
+        emit_item(item_idx, anchor_x, anchor_z, 0.0f, y_lift, sc_mul, "idle", time_sec + phase, 1.0f,
                   true, -1.0f, 1.0f, static_cast<uint8_t>(bteam));
     }
 
@@ -709,10 +791,13 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
     for (const ScenePlant& spr : scene.plants) {
         const float tx = static_cast<float>(spr.px) / 32.0f;
         const float tz = static_cast<float>(spr.py) / 32.0f;
-        if (tx < min_tx - 11.0f || tx > max_tx + 11.0f || tz < min_tz - 11.0f || tz > max_tz + 11.0f) continue;
+        if (tx < min_tx - kPlantCullMarginX || tx > max_tx + kPlantCullMarginX ||
+            tz < min_tz - kPlantCullMarginX || tz > max_tz + kPlantCullMarginSouth) continue;
 
         const int32_t cell_c = static_cast<int32_t>(spr.col);
         const int32_t cell_r = static_cast<int32_t>(spr.row);
+        const auto fog = evaluate_cell_fog(world, cell_c, cell_r);
+        if (!fog.visible) continue;
         const int32_t item_idx = resolve_item_index(spr.anim_id, bundle, archive);
         if (item_idx >= 0) {
             const float phase = std::fmod(static_cast<float>(cell_c * 9 + cell_r * 5) * 0.37f, 2.0f);
@@ -720,7 +805,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             // petal z-fighting when a community map places identical flowers side-by-side.
             const int32_t stagger_idx = ((cell_c * 3 + cell_r * 5) & 3);
             const float canopy_scale = 0.985f + 0.012f * static_cast<float>(stagger_idx);
-            emit_item(item_idx, tx - 0.5f, tz - 0.5f, 0.0f, 0.0f, canopy_scale, "idle", time_sec + phase, false);
+            emit_item(item_idx, tx - 0.5f, tz - 0.5f, 0.0f, 0.0f, canopy_scale, "idle", time_sec + phase, fog.instance_flags);
         }
     }
 
@@ -731,7 +816,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         if (item_idx >= 0) {
             emit_item(item_idx, static_cast<float>(fd.drop_col), static_cast<float>(fd.drop_row),
                       0.0f, 0.0f, 1.0f, "idle", clamp_flower_dropper_time_sec(fd.elapsed_ms),
-                      true, false /* loop_clip */, kFlowerDropperClampSec);
+                      1.0f, false /* loop_clip */, kFlowerDropperClampSec);
         }
     }
 
@@ -764,6 +849,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             main_out = static_cast<uint32_t>(src.size());
         }
     };
+    // Hash spinning power-ups and waving flags (including raids) for desktop cache invalidation
+    // and keep those groups out of the cached WebGL2 map.
     for (int32_t item_idx : active_item_order_) {
         const auto& vec = buckets_[item_idx];
         if (vec.empty()) continue;
@@ -776,7 +863,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         const uint32_t count = static_cast<uint32_t>(vec.size());
         const bool skip_sh = skip_shadow_[uidx] != 0u;
         const bool is_pu = is_powerup_[uidx] != 0u;
-        const bool is_dyn = item_uses_dynamic_shadow(is_pu, skip_sh);
+        const bool is_hill = is_anthill_[uidx] != 0u;
+        const bool is_dyn = item_uses_dynamic_shadow(is_pu, skip_sh, is_hill);
         if (is_dyn) {
             dynamic_shadow_instances_ += vec.size();
             for (const InstanceData3D& inst : vec) {

@@ -2862,6 +2862,9 @@ function createDevHub(hubOpts) {
           info.clientPlatform = plat;
           info.clientVer = DEV_CLIENT_VER_RE.test(ver) ? ver : '';
         }
+        if (Number.isInteger(msg.protocol) && msg.protocol >= 1 && msg.protocol <= 65535) {
+          info.clientProto = msg.protocol;
+        }
         if (!info.user && typeof msg.guestName === 'string') {
           const cleanGuest = msg.guestName.replace(/[\x00-\x1f]/g, '').trim().slice(0, 24);
           if (cleanGuest) info.guestName = cleanGuest;
@@ -4332,7 +4335,7 @@ function createDevHub(hubOpts) {
       const BOOL_KEYS = new Set([
         'hideTutorialBanner', 'uiAudioMuted', 'notifyJoinSound', 'notifyLeaveSound',
         'notifyLobbyChatSound', 'chatChimeMuted', 'mute', 'zoomEnabled',
-        'showFps', 'showPing', 'healthChanges', 'chat',
+        'showFps', 'showPing', 'healthChanges', 'autoPlayPotg', 'chat',
       ]);
       const INT_RANGES = {
         uiAudioVolume: [0, 100], master: [0, 100], soundVolume: [0, 100],
@@ -4348,6 +4351,7 @@ function createDevHub(hubOpts) {
       const HOTKEY_KEYS = new Set([
         'select_all', 'home_hill', 'next_ant', 'prev_ant', 'stop', 'health_marks',
         'quick_ping', 'open_settings', 'quit_dialog', 'vote_wait', 'vote_continue',
+        'jump_alert',
       ]);
       const replace = parsed.replace === true;
       if (parsed.replace !== undefined && typeof parsed.replace !== 'boolean') {
@@ -5819,6 +5823,7 @@ async function main() {
       p === '/src/settings_ini.js' ||
       p === '/src/lobby_pool.js' ||
       p === '/src/lobby_teams.js' ||
+      p === '/src/protocol_guard.js' ||
       p === '/src/map_catalog.js' ||
       p === '/src/build_info.js' ||
       p === '/src/hub_reconnect.js'

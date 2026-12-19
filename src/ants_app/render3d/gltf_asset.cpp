@@ -643,6 +643,10 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
     for (uint32_t ni = 0; ni < node_count; ++ni) {
         const cgltf_node& cn = data->nodes[ni];
         if (cn.mesh == nullptr) continue;
+        // Standalone StartFire previews use model-local FX. In gameplay only the
+        // collector knows the target tile and whether it is visible through fog.
+        const std::string_view node_name = cn.name != nullptr ? cn.name : "";
+        if (node_name == "fire_sunbeam" || node_name == "fire_spark") continue;
         for (size_t pi = 0; pi < cn.mesh->primitives_count; ++pi) {
             const cgltf_primitive& prm = cn.mesh->primitives[pi];
             if (prm.type != cgltf_primitive_type_triangles) continue;
@@ -665,6 +669,12 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             // Procedural Fire LODs share opaque materials with the body. Only override
             // their beam primitives. Imported solar materials can share kind 10 with sparks.
             const std::string_view name = prm.material && prm.material->name ? prm.material->name : "";
+            // Skip glass-refraction dewdrop/meniscus proxy blobs on plants: OpenGL PBR has no screen-space
+            // transmission, so they otherwise render as opaque white/grey bumps on flower petals (#358).
+            if (name == "mat_dewdrop" || name == "item_dewdrop" || name == "macro_dewdrop" ||
+                name == "mat_meniscus" || name == "item_meniscus") {
+                continue;
+            }
             const bool legacy = cn.name && std::string_view(cn.name) == "fire_sunbeam" && name != "eye_white";
             const bool beam = legacy || name == "solar veil" || name == "solar core";
             const bool core = name == "solar core" || name == "eye_catchlight";

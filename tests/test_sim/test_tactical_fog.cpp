@@ -1,6 +1,7 @@
 #include "ants_assets/lvl_parser.hpp"
 #include "ants_replay/player.hpp"
 #include "ants_replay/replay.hpp"
+#include "ants_sim/game_strings.hpp"
 #include "ants_sim/sim_engine.hpp"
 #include "ants_test_paths.hpp"
 
@@ -341,6 +342,356 @@ void test_copy_and_adopt_explored_ground() {
     ASSERT_EQ(predicted.tile_visibility(0, 10, 10), static_cast<uint8_t>(TileVisibility::Visible));
 }
 
+void test_fow_thief_raid_unexplored_and_shroud_no_leak() {
+    auto setup = [&](SimulationEngine& sim, bool shroud_first, bool place_fire, uint32_t& out_thief) {
+        sim.init_test_world(60, 60, 77, 720000);
+        sim.set_fog_mode(FogMode::Tactical3State);
+        sim.set_fog_of_war_enabled(true);
+        sim.set_viewing_player_id(0);
+        sim.set_anthill(0, TileCoord{4, 20});
+        sim.set_anthill(1, TileCoord{36, 20});
+        sim.set_player_score(1, 200);
+        out_thief = sim.spawn_unit(0, AntType::Thief, TileCoord{14, 22});
+        sim.tick();
+
+        if (shroud_first) {
+            // Scout reveals Red's base and east approach, then teleports away so it decays to Shroud (1).
+            const uint32_t scout = sim.spawn_unit(0, AntType::Worker, TileCoord{40, 22});
+            sim.tick();
+            ASSERT_EQ(sim.tile_visibility(0, 40, 22), static_cast<uint8_t>(TileVisibility::Visible));
+            sim.kill_unit(scout);
+            for (int t = 0; t < 40; ++t) sim.tick();
+            ASSERT_EQ(sim.tile_visibility(0, 40, 22), static_cast<uint8_t>(TileVisibility::Shroud));
+        } else {
+            ASSERT_EQ(sim.tile_visibility(0, 40, 21), static_cast<uint8_t>(TileVisibility::Unexplored));
+            ASSERT_EQ(sim.tile_visibility(0, 40, 22), static_cast<uint8_t>(TileVisibility::Unexplored));
+            ASSERT_EQ(sim.tile_visibility(0, 40, 23), static_cast<uint8_t>(TileVisibility::Unexplored));
+        }
+
+        if (place_fire) {
+            sim.grid_mut().place_firewall(40, 21, 1);
+            sim.grid_mut().place_firewall(40, 22, 1);
+            sim.grid_mut().place_firewall(40, 23, 1);
+        }
+        sim.clear_news_events();
+    };
+
+    for (const bool shroud_first : {false, true}) {
+        SimulationEngine sim_fire;
+        SimulationEngine sim_clear;
+        uint32_t t_fire = 0;
+        uint32_t t_clear = 0;
+        setup(sim_fire, shroud_first, true, t_fire);
+        setup(sim_clear, shroud_first, false, t_clear);
+        ASSERT_NE(t_fire, 0u);
+        ASSERT_NE(t_clear, 0u);
+
+        Command cmd;
+        cmd.type = shroud_first ? CommandType::GroupSpecial : CommandType::GroupMove;
+        cmd.issuer = 0;
+        cmd.tile_x = 37;
+        cmd.tile_y = 21;
+        cmd.ants = {t_fire};
+        ASSERT_EQ(sim_fire.apply_command(cmd).ack_ant, t_fire);
+        cmd.ants = {t_clear};
+        ASSERT_EQ(sim_clear.apply_command(cmd).ack_ant, t_clear);
+
+        // Zero-leak guarantee: before entering Active Vision of (40,21..23), Thief behavior is bit-identical!
+        bool saw_fire_vision = false;
+        int cant_go_tick = -1;
+        for (int tick = 1; tick <= 260; ++tick) {
+            sim_fire.tick();
+            sim_clear.tick();
+            const bool any_fire_visible =
+                sim_fire.tile_visibility(0, 40, 21) == static_cast<uint8_t>(TileVisibility::Visible) ||
+                sim_fire.tile_visibility(0, 40, 22) == static_cast<uint8_t>(TileVisibility::Visible) ||
+                sim_fire.tile_visibility(0, 40, 23) == static_cast<uint8_t>(TileVisibility::Visible);
+            if (!saw_fire_vision && !any_fire_visible) {
+                ASSERT_FALSE(sim_fire.has_news_event(0, strings::kCantGoThere));
+                ASSERT_EQ(sim_fire.get_unit(t_fire).pixel_x, sim_clear.get_unit(t_clear).pixel_x);
+                ASSERT_EQ(sim_fire.get_unit(t_fire).pixel_y, sim_clear.get_unit(t_clear).pixel_y);
+                ASSERT_EQ(sim_fire.get_unit(t_fire).loco_action, sim_clear.get_unit(t_clear).loco_action);
+            } else {
+                saw_fire_vision = true;
+            }
+            if (cant_go_tick < 0 && sim_fire.has_news_event(0, strings::kCantGoThere)) {
+                cant_go_tick = tick;
+                ASSERT_TRUE(saw_fire_vision);
+            }
+        }
+        // Fire-walled world: Thief marched into vision, then stopped with "Can't go there." and zero fire damage.
+        ASSERT_TRUE(saw_fire_vision);
+        ASSERT_GT(cant_go_tick, 20);
+        ASSERT_EQ(sim_fire.get_unit(t_fire).hp, AntUnit::MAX_HP);
+        ASSERT_FALSE(sim_fire.get_unit(t_fire).is_holding());
+
+        // Clear world: Thief steals cleanly under Shroud / Unexplored without obstruction.
+        bool stole = sim_clear.has_news_event(0, strings::kFoodStolen) || sim_clear.get_unit(t_clear).is_holding();
+        for (int tick = 0; tick < 160 && !stole; ++tick) {
+            sim_clear.tick();
+            stole = sim_clear.has_news_event(0, strings::kFoodStolen) || sim_clear.get_unit(t_clear).is_holding();
+        }
+        ASSERT_TRUE(stole);
+    }
+}
+
+void test_fow_thief_raid_partial_visible_and_friendly_fire() {
+    // 1. Partial hidden fire wall under Shroud: (40,22) and (40,23) on fire, (40,21) open -> detours on sight & steals!
+    {
+        SimulationEngine sim;
+        sim.init_test_world(60, 60, 81, 720000);
+        sim.set_fog_mode(FogMode::Tactical3State);
+        sim.set_fog_of_war_enabled(true);
+        sim.set_anthill(0, TileCoord{4, 20});
+        sim.set_anthill(1, TileCoord{36, 20});
+        sim.set_player_score(1, 200);
+        const uint32_t thief = sim.spawn_unit(0, AntType::Thief, TileCoord{14, 22});
+        sim.tick();
+        sim.grid_mut().place_firewall(40, 22, 1);
+        sim.grid_mut().place_firewall(40, 23, 1);
+        sim.clear_news_events();
+
+        Command cmd;
+        cmd.type = CommandType::GroupSpecial;
+        cmd.issuer = 0;
+        cmd.tile_x = 37;
+        cmd.tile_y = 21;
+        cmd.ants = {thief};
+        ASSERT_EQ(sim.apply_command(cmd).ack_ant, thief);
+
+        bool stole = false;
+        for (int tick = 0; tick < 360 && !stole; ++tick) {
+            sim.tick();
+            stole = sim.has_news_event(0, strings::kFoodStolen) || sim.get_unit(thief).is_holding();
+        }
+        ASSERT_TRUE(stole);
+        ASSERT_EQ(sim.get_unit(thief).hp, AntUnit::MAX_HP);
+    }
+
+    // 2. Already-visible fire wall (scout has Active Vision of 40,21..23): immediate "Can't go there."
+    {
+        SimulationEngine sim;
+        sim.init_test_world(60, 60, 82, 720000);
+        sim.set_fog_mode(FogMode::Tactical3State);
+        sim.set_fog_of_war_enabled(true);
+        sim.set_anthill(0, TileCoord{4, 20});
+        sim.set_anthill(1, TileCoord{36, 20});
+        sim.set_player_score(1, 200);
+        const uint32_t thief = sim.spawn_unit(0, AntType::Thief, TileCoord{14, 22});
+        const uint32_t scout = sim.spawn_unit(0, AntType::Worker, TileCoord{42, 22});
+        sim.grid_mut().place_firewall(40, 21, 1);
+        sim.grid_mut().place_firewall(40, 22, 1);
+        sim.grid_mut().place_firewall(40, 23, 1);
+        sim.tick();
+        ASSERT_EQ(sim.tile_visibility(0, 40, 22), static_cast<uint8_t>(TileVisibility::Visible));
+        sim.clear_news_events();
+
+        Command cmd;
+        cmd.type = CommandType::GroupSpecial;
+        cmd.issuer = 0;
+        cmd.tile_x = 37;
+        cmd.tile_y = 21;
+        cmd.ants = {thief};
+        ASSERT_EQ(sim.apply_command(cmd).ack_ant, thief);
+        bool cant_go = false;
+        for (int i = 0; i < 10 && !cant_go; ++i) {
+            sim.tick();
+            cant_go = sim.has_news_event(0, strings::kCantGoThere);
+        }
+        ASSERT_TRUE(cant_go);
+        ASSERT_EQ(sim.get_unit(thief).pixel_x, 14 * 32 + 16);
+        ASSERT_EQ(sim.get_unit(thief).pixel_y, 22 * 32 + 16);
+        (void)scout;
+    }
+
+    // 3. Own/allied fire wall under Shroud: player always sees their own fires -> immediate "Can't go there."
+    {
+        SimulationEngine sim;
+        sim.init_test_world(60, 60, 83, 720000);
+        sim.set_fog_mode(FogMode::Tactical3State);
+        sim.set_fog_of_war_enabled(true);
+        sim.set_anthill(0, TileCoord{4, 20});
+        sim.set_anthill(1, TileCoord{36, 20});
+        sim.set_player_score(1, 200);
+        const uint32_t thief = sim.spawn_unit(0, AntType::Thief, TileCoord{14, 22});
+        sim.grid_mut().place_firewall(40, 21, 0);
+        sim.grid_mut().place_firewall(40, 22, 0);
+        sim.grid_mut().place_firewall(40, 23, 0);
+        sim.tick();
+        sim.clear_news_events();
+
+        Command cmd;
+        cmd.type = CommandType::GroupSpecial;
+        cmd.issuer = 0;
+        cmd.tile_x = 37;
+        cmd.tile_y = 21;
+        cmd.ants = {thief};
+        ASSERT_EQ(sim.apply_command(cmd).ack_ant, thief);
+        bool cant_go = false;
+        for (int i = 0; i < 10 && !cant_go; ++i) {
+            sim.tick();
+            cant_go = sim.has_news_event(0, strings::kCantGoThere);
+        }
+        ASSERT_TRUE(cant_go);
+        ASSERT_EQ(sim.get_unit(thief).pixel_x, 14 * 32 + 16);
+        ASSERT_EQ(sim.get_unit(thief).pixel_y, 22 * 32 + 16);
+    }
+}
+
+void test_fow_thief_raid_multi_classic_replay_and_legacy() {
+    // 1. Multi-selected Thieves raiding a hidden fire-walled base under Tactical3State FoW: zero tick-1 leak.
+    {
+        SimulationEngine sim;
+        sim.init_test_world(60, 60, 84, 720000);
+        sim.set_fog_mode(FogMode::Tactical3State);
+        sim.set_fog_of_war_enabled(true);
+        sim.set_anthill(0, TileCoord{4, 20});
+        sim.set_anthill(1, TileCoord{36, 20});
+        sim.set_player_score(1, 200);
+        const uint32_t t1 = sim.spawn_unit(0, AntType::Thief, TileCoord{14, 21});
+        const uint32_t t2 = sim.spawn_unit(0, AntType::Thief, TileCoord{14, 22});
+        const uint32_t t3 = sim.spawn_unit(0, AntType::Thief, TileCoord{14, 23});
+        sim.grid_mut().place_firewall(40, 21, 1);
+        sim.grid_mut().place_firewall(40, 22, 1);
+        sim.grid_mut().place_firewall(40, 23, 1);
+        sim.tick();
+        sim.clear_news_events();
+
+        Command cmd;
+        cmd.type = CommandType::GroupMove;
+        cmd.issuer = 0;
+        cmd.tile_x = 37;
+        cmd.tile_y = 21;
+        cmd.ants = {t1, t2, t3};
+        ASSERT_NE(sim.apply_command(cmd).ack_ant, 0u);
+        for (int i = 0; i < 15; ++i) {
+            sim.tick();
+            ASSERT_FALSE(sim.has_news_event(0, strings::kCantGoThere));
+        }
+        bool stopped = false;
+        for (int i = 0; i < 240; ++i) {
+            sim.tick();
+            if (sim.has_news_event(0, strings::kCantGoThere)) stopped = true;
+        }
+        ASSERT_TRUE(stopped);
+        ASSERT_EQ(sim.get_unit(t1).hp, AntUnit::MAX_HP);
+        ASSERT_EQ(sim.get_unit(t2).hp, AntUnit::MAX_HP);
+        ASSERT_EQ(sim.get_unit(t3).hp, AntUnit::MAX_HP);
+    }
+
+    // 2. Classic 2-State FoW: Unexplored enemy fire walls do not leak on click, and trigger Can't Go once revealed.
+    {
+        SimulationEngine sim;
+        sim.init_test_world(60, 60, 85, 720000);
+        sim.set_fog_mode(FogMode::Classic2State);
+        sim.set_fog_of_war_enabled(true);
+        sim.set_anthill(0, TileCoord{4, 20});
+        sim.set_anthill(1, TileCoord{36, 20});
+        sim.set_player_score(1, 200);
+        const uint32_t thief = sim.spawn_unit(0, AntType::Thief, TileCoord{14, 22});
+        sim.grid_mut().place_firewall(40, 21, 1);
+        sim.grid_mut().place_firewall(40, 22, 1);
+        sim.grid_mut().place_firewall(40, 23, 1);
+        sim.tick();
+        sim.clear_news_events();
+
+        Command cmd;
+        cmd.type = CommandType::GroupMove;
+        cmd.issuer = 0;
+        cmd.tile_x = 37;
+        cmd.tile_y = 21;
+        cmd.ants = {thief};
+        ASSERT_EQ(sim.apply_command(cmd).ack_ant, thief);
+        for (int i = 0; i < 15; ++i) {
+            sim.tick();
+            ASSERT_FALSE(sim.has_news_event(0, strings::kCantGoThere));
+        }
+        bool stopped = false;
+        for (int i = 0; i < 240 && !stopped; ++i) {
+            sim.tick();
+            stopped = sim.has_news_event(0, strings::kCantGoThere);
+        }
+        ASSERT_TRUE(stopped);
+        ASSERT_EQ(sim.get_unit(thief).hp, AntUnit::MAX_HP);
+    }
+
+    // 3. Replay spectator bit-identity: match_fog_of_war(true) with visual fog_of_war_enabled(false) stays bit-identical!
+    {
+        SimulationEngine live;
+        SimulationEngine spectator;
+        for (SimulationEngine* s : {&live, &spectator}) {
+            s->init_test_world(60, 60, 86, 720000);
+            s->set_fog_mode(FogMode::Tactical3State);
+        }
+        live.set_fog_of_war_enabled(true);
+        spectator.set_fog_of_war_enabled(false);
+        spectator.set_match_fog_of_war(true);
+        ASSERT_FALSE(spectator.is_fog_of_war_enabled());
+        ASSERT_TRUE(spectator.match_fog_of_war());
+        for (SimulationEngine* s : {&live, &spectator}) {
+            s->set_anthill(0, TileCoord{4, 20});
+            s->set_anthill(1, TileCoord{36, 20});
+            s->set_player_score(1, 200);
+            s->spawn_unit(0, AntType::Thief, TileCoord{14, 22});
+            s->grid_mut().place_firewall(40, 21, 1);
+            s->grid_mut().place_firewall(40, 22, 1);
+            s->grid_mut().place_firewall(40, 23, 1);
+            s->tick();
+        }
+        Command cmd;
+        cmd.type = CommandType::GroupSpecial;
+        cmd.issuer = 0;
+        cmd.tile_x = 37;
+        cmd.tile_y = 21;
+        cmd.ants = {1};
+        live.apply_command(cmd);
+        spectator.apply_command(cmd);
+        for (int i = 0; i < 240; ++i) {
+            live.tick();
+            spectator.tick();
+            ASSERT_EQ(live.state_hash().total, spectator.state_hash().total);
+        }
+    }
+
+    // 4. Legacy replay compatibility (rules <= 24): set_fow_raid_hides_unseen_fire(false) preserves omniscient tick-1 Can't Go.
+    {
+        SimulationEngine sim;
+        sim.set_fow_raid_hides_unseen_fire(false);
+        ASSERT_FALSE(sim.fow_raid_hides_unseen_fire());
+        sim.init_test_world(60, 60, 87, 720000);
+        sim.set_fog_mode(FogMode::Tactical3State);
+        sim.set_fog_of_war_enabled(true);
+        sim.set_anthill(0, TileCoord{4, 20});
+        sim.set_anthill(1, TileCoord{36, 20});
+        sim.set_player_score(1, 200);
+        const uint32_t thief = sim.spawn_unit(0, AntType::Thief, TileCoord{14, 22});
+        sim.grid_mut().place_firewall(40, 21, 1);
+        sim.grid_mut().place_firewall(40, 22, 1);
+        sim.grid_mut().place_firewall(40, 23, 1);
+        sim.tick();
+        sim.clear_news_events();
+
+        SimulationEngine copy(sim);
+        ASSERT_FALSE(copy.fow_raid_hides_unseen_fire());
+
+        Command cmd;
+        cmd.type = CommandType::GroupSpecial;
+        cmd.issuer = 0;
+        cmd.tile_x = 37;
+        cmd.tile_y = 21;
+        cmd.ants = {thief};
+        ASSERT_EQ(copy.apply_command(cmd).ack_ant, thief);
+        bool cant_go = false;
+        for (int i = 0; i < 10 && !cant_go; ++i) {
+            copy.tick();
+            cant_go = copy.has_news_event(0, strings::kCantGoThere);
+        }
+        ASSERT_TRUE(cant_go);
+        ASSERT_EQ(copy.get_unit(thief).pixel_x, 14 * 32 + 16);
+        ASSERT_EQ(copy.get_unit(thief).pixel_y, 22 * 32 + 16);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -351,6 +702,9 @@ int main() {
     run_test_case("TF1.5 Ant Death Decays Active Vision To Explored Shroud", test_death_decays_active_vision_to_shroud);
     run_test_case("TF1.6 Replay State Hash Bit-Identity & Legacy Fog Mode Preservation", test_replay_determinism_and_legacy_fog_mode);
     run_test_case("TF1.7 Deep Copy & adopt_explored_ground_of Preserve 3-State Grids", test_copy_and_adopt_explored_ground);
+    run_test_case("TF1.8 FoW Thief Raid Unexplored & Shroud Fire-Walled Base Zero-Leak (Issue #228)", test_fow_thief_raid_unexplored_and_shroud_no_leak);
+    run_test_case("TF1.9 FoW Thief Raid Partial Fire Wall Detour, Visible Fire Wall & Own Fire Wall", test_fow_thief_raid_partial_visible_and_friendly_fire);
+    run_test_case("TF1.10 FoW Thief Raid Multi-Thief, Classic2State, Replay Spectator & Legacy Rules", test_fow_thief_raid_multi_classic_replay_and_legacy);
 
     std::cout << "\nTactical Fog tests: " << g_tests_run << " run, " << g_assert_count << " assertions, "
               << g_test_failures << " failures.\n";

@@ -34,7 +34,7 @@ A self-hosted **Discord MCP (Streamable HTTP) + REST bridge** built into `ants-h
 
 ## Server Configuration
 
-Set the following environment variables on `ants-hub` (e.g. in your server `.env` file used with `docker-compose.stack.yml` or `docker-compose.staging.yml`; never commit tokens to git):
+Set the following environment variables on `ants-hub` (e.g. in your server `.env` file used with `docker-compose.stack.yml`; never commit tokens to git):
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |

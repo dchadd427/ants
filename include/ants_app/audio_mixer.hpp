@@ -195,6 +195,7 @@ private:
     const ants::assets::SoundClip* lookup_clip(uint32_t sound_id) const noexcept;
     void init_synth_ping_clips();
     void init_synth_tutorial_clips();
+    void init_synth_attack_alert_clips();
     void apply_law(MixerChannel& ch, bool snap = true) const;       // the caller holds the mutex; `snap`: the mixed gains take the law's at once (a sound's start, the option), else they ramp there
     bool any_ambience_active_locked() const noexcept;               // caller holds mixer_mutex_
     std::shared_ptr<const std::vector<uint8_t>> load_music_bytes(const std::string& filepath, std::string* resolved_path = nullptr);
@@ -204,6 +205,7 @@ private:
     std::vector<ants::assets::SoundClip> owned_clips_;
     std::array<ants::assets::SoundClip, 5> synth_ping_clips_{};
     std::array<ants::assets::SoundClip, 3> synth_tutorial_clips_{};
+    std::array<ants::assets::SoundClip, 1> synth_attack_alert_clips_{};
     uint32_t output_sample_rate_{AUDIO_DEFAULT_SAMPLE_RATE};
     std::array<MixerChannel, AUDIO_MIXER_MAX_CHANNELS> channels_{};
 

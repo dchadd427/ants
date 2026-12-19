@@ -1,36 +1,53 @@
-MIT License
+All Rights Reserved (Source-Available License)
 
-Copyright (c) 2026 The Ants remake contributors
+Copyright (c) 2026 David Chadd. All Rights Reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+This repository is made publicly viewable for inspection, learning, bug
+reporting, and community feedback. Viewing this repository does NOT grant an
+open-source license.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. Restrictions
+   Unless you have explicit prior written permission from the copyright holder
+   (David Chadd), you may NOT:
+   - Copy, redistribute, republish, mirror, or host the software, source code,
+     3D models, textures, audio, voice lines, artwork, maps, or documentation;
+   - Compile, package, upload, or publish any part of this project to Steam,
+     app stores, game portals, or any other distribution platform;
+   - Use any part of this project for commercial purposes, monetization,
+     derivative games, or competing services.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+   You may clone or build this repository locally strictly for personal
+   evaluation, bug testing, or preparing a pull request back to this
+   repository.
 
-This licence covers the source code and the documents that the project's
-contributors wrote (the folders include/, src/, tests/, tools/, web/, docs/,
-docker/, hub/, imgconv/, electron-client/, ai_skills/, ci/, and the build and
-start files). It does NOT cover the data of the
-original 1998 game that the repository holds - the archive
-Original-Ants/ants.chd (artwork, animations, sounds), the maps
-Original-Ants/Maps/*.LVL and their copies in assets/maps/*.LVL, the music
-Original-Ants/*.mp3 and *.MID and their copies in assets/audio/music/*.mp3,
-and the sound effects decoded from ants.chd in assets/audio/sfx/*.wav - nor what the build packs from them: they belong to
-their copyright holders and are not the project's to license. The original
-game's program is not part of the repository. Nor does it cover the third-party
-components listed in THIRD_PARTY_NOTICES.md (among them the fonts in
-Original-Ants/ and assets/fonts/), which keep their own licences. See "License"
-in the README.
+2. Contributions
+   By submitting a pull request, patch, issue attachment, or other contribution
+   to this repository, you grant David Chadd a perpetual, worldwide,
+   irrevocable, royalty-free, transferable, sublicensable license to use,
+   reproduce, modify, distribute, sell, and commercially publish your
+   contribution as part of this project on any platform (including Steam).
+
+3. No Warranty
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY
+   ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE.
+
+4. Scope & Third-Party Notices
+   This notice governs all source code, 3D models, textures, audio, UI assets,
+   and documentation created for this project (including include/, src/,
+   tests/, tools/, web/, docs/, docker/, hub/, imgconv/, electron-client/,
+   ai_skills/, ci/, assets/ui_3d/, assets/models_3d/, and build files).
+   Prior commits published before this license change remain subject to the
+   license in effect at the time of those commits; all changes, assets, and
+   releases from this point forward are strictly All Rights Reserved.
+
+   This notice does NOT claim ownership of retained reference audio or map
+   layouts from the original 1998 game (assets/audio/sfx/*.wav,
+   assets/audio/music/*.mp3, assets/audio/midi/*.MID, Original-Ants/Maps/*.LVL,
+   and assets/maps/*.LVL), which belong to their respective copyright holders
+   and are excluded from commercial Steam releases. Third-party open-source
+   components listed in THIRD_PARTY_NOTICES.md (including SDL2, dr_mp3,
+   Mbed TLS, cgltf, SQLite, Electron, Three.js, and fonts) retain their
+   respective licenses.

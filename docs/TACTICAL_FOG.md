@@ -45,10 +45,21 @@ Lockstep determinism is preserved: `state_hash()` does not hash fog state, and `
 
 ## 3D Renderer, Shaders, Minimap & HUD Gating
 
-- **3D Terrain & Props (`src/ants_app/render3d/`):** `Terrain3D::sync_from_grid()` uploads R8 `fogTex` values `0 / 128 / 255`. Fragment shaders (`shaders_3d_world.inc`, `shaders_3d_pbr.inc`, `shaders_3d_vfx.inc`) sample `fogTex` with smooth transitions (`applyFog3State`) across both Desktop OpenGL 3.3 Core and WebGL2: `0.0` renders unexplored darkness, `0.5` renders cool slate shroud, and `1.0` renders full sunlit lighting; live VFX fade out cleanly below Active Vision (`smoothstep(0.58, 0.88, ...)`).
+- **Terrain and props** use the R8 fog texture uploaded by `TerrainRenderer3D::sync_map_and_fog`. Desktop OpenGL and WebGL2 use the same three values of 0, 128 and 255. Both read the visibility-filtered scorch channel even when no nearby lights are active.
+- **Multi-tile food, static props, bridges, and enemy anthills** appear only after discovery of their anchor or an owned footprint tile (plants use their root tile). Undiscovered objects emit no geometry, shadows, or embedded effects. Discovered models stay whole across fog boundaries, with lighting feathered by nearby fog and the fraction of discovered tiles in Active Vision; own and allied anthills always count as active.
 - **Entity, VFX & Auto-Camera Gating:** `scene_list.cpp`, `health_changes.hpp`, `items_3d.cpp`, `vfx_3d_collect.cpp`, `vfx_3d_weather.cpp`, and `auto_camera.cpp` require Active Vision (`is_tile_visible`) for live enemy ants, enemy/neutral bombs, enemy fire walls, power-ups, flower droppers, burn overlays, and fog-gated VFX.
 - **HUD Input (`hud_input.cpp`, `hud.cpp`):** Under `fog_tactical`, `pick_ant_at()` ignores hidden/shrouded enemy ants, `special_target()` suppresses enemy bomb/fire `Target` cursor leaks on shrouded tiles, and `HUD::update()` drops inspection if an inspected enemy ant moves into shroud.
 - **Minimap (`hud_radar.cpp`):** Draws Unexplored tiles black, Explored Shroud tiles darkened/cool-tinted, and hides enemy ants, power-ups, and enemy fire blips outside Active Vision.
+
+### Fire walls and bomb fuses (#229)
+
+The gameplay and scorecard views set the viewer team before building the scene. Fire walls and bombs carry their owner through the scene list. A map bomb can keep its team color while its owner is neutral. Hidden enemy and neutral items never start a spawn timer or contribute geometry, particles, light or scorch.
+
+In shroud, friendly coal beds and bombs take the terrain tint. Flames and fuse sparks sample fog at the emitter footprint so the top of a billboard cannot cross a vision boundary independently. Shrouded friendly particles retain 64% opacity. Fire glow falls from a radius of 2.25 tiles and intensity of 0.82 to 1.85 tiles and 0.48. Unexplored tiles suppress both effects.
+
+Terrain compares fog bytes and owner signatures even when the match clock is paused. Viewer, alliances and alliance masks affect terrain and radar reuse. The tactical radar hash also includes cell ownership.
+
+`test_scene_list` and `test_vfx_3d` cover ownership, both emitter sources and the three visibility states. The hidden-window `test_vfx_3d --require-gl --dump-screenshots <dir>` case compares the enemy side of a frozen frame against empty ground, checks warm pixels above the friendly coal bed and exercises visibility, alliance and owner changes. It writes `fow_shroud_fire_test.png` to the requested directory.
 
 ## CLI & Lobby Integration
 

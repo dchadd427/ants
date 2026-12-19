@@ -455,7 +455,7 @@ void HUD::render_match_start_modal(IRenderer& renderer, const assets::AssetArchi
             }
         }
     }
-    renderer.set_hud_team(0);
+    renderer.set_hud_team(local_player_id_);
 
     // Footer: "Waiting for others..." (string 104): a centered label of 24 px letters in the box (30, 190) 240 x 20
     draw_label(renderer, "Waiting for others...", mx + 30, my + 190, 240, ColorRGBA{31, 23, 51, 255}, FontSize::Px24, true);

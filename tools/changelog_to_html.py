@@ -239,18 +239,24 @@ PAGE = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>What\u2019s new \u2014 Ants!</title>
 <meta name="description" content="What changed in each version of Ants!: new features, fixes and changes to the rules, newest first.">
+<meta name="robots" content="max-image-preview:large">
 <link rel="canonical" href="@@SITE_ORIGIN@@/changelog">
 <meta property="og:site_name" content="Ants!">
 <meta property="og:type" content="website">
 <meta property="og:title" content="What\u2019s new \u2014 Ants!">
 <meta property="og:description" content="What changed in each version of Ants!: new features, fixes and changes to the rules, newest first.">
 <meta property="og:url" content="@@SITE_ORIGIN@@/changelog">
-<meta property="og:image" content="@@SITE_ORIGIN@@/front/preview_treasure.png">
-<meta property="og:image:width" content="300">
-<meta property="og:image:height" content="300">
-<meta property="og:image:alt" content="The Treasure map of Ants, seen from above.">
-<meta name="twitter:card" content="summary">
-<link rel="icon" type="image/png" href="/favicon.png?v=0f8ec6d3">
+<meta property="og:image" content="@@SITE_ORIGIN@@/front/og_banner.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Ants &amp; Uncles \u2014 3D Multiplayer RTS remake with four 3D ant classes">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="@@SITE_ORIGIN@@/front/og_banner.png">
+<link rel="icon" type="image/png" sizes="96x96" href="/favicon-96.png?v=89fbbb1d">
+<link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png?v=44b55c94">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon.png?v=4ccaafcc">
+<link rel="shortcut icon" href="/favicon.ico?v=b5583477">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=4a497fc3">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#070b10">
 <link rel="preload" href="/front/LibreFranklin-Medium.ttf" as="font" type="font/ttf" crossorigin>

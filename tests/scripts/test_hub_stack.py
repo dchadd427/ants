@@ -165,8 +165,6 @@ class TheServices(unittest.TestCase):
         server = service(stack, "ants-server")
         for line in ("mem_limit: 1536m", "cpus: 2"):
             self.assertIn(line, server, line)
-        local = code(read(os.path.join(REPO, "docker-compose.local.yml")))
-        self.assertNotIn("ANTS_HUB_TEST_LOGIN", local)
 
     def test_its_volume_and_network_are_its_own(self):
         stack = self.files["stack"]
@@ -219,7 +217,7 @@ class TheServices(unittest.TestCase):
         self.assertIn("ANTS_HUB_PUBLIC_URL: ${ANTS_HUB_PUBLIC_URL:-https://beta.playants.org}", service(self.files["stack"], "ants-hub"))
 
     def test_the_test_login_and_the_secrets_are_in_no_deployment(self):
-        for path in ("docker-compose.stack.yml", "docker-compose.yml", "docker-compose.server.yml", "Dockerfile", "Dockerfile.server", "Dockerfile.hub",
+        for path in ("docker-compose.stack.yml", "docker-compose.scale.yml", "docker-compose.worker.yml", "Dockerfile", "Dockerfile.server", "Dockerfile.hub",
                      os.path.join("docker", "nginx.conf"), os.path.join(".github", "workflows", "ci.yml")):
             text = code(read(os.path.join(REPO, path)))
             self.assertNotIn("ANTS_HUB_TEST_LOGIN", text, path)
@@ -425,14 +423,14 @@ class TheCode(unittest.TestCase):
         for needle in ("10 lines a second (a burst of 100)", "64 MB", "2,000 lines", "closed with output still unsent is cut after 5 seconds", "5 seconds to answer", "5 new sockets a second"):
             self.assertIn(needle, doc, needle)
         self.assertEqual((defaults.global_burst, defaults.global_refill_seconds, defaults.db_max_bytes, defaults.purge_chunk, defaults.close_grace_seconds, defaults.identify_seconds,
-                          defaults.checkpoint_retry_seconds, defaults.crowded_sockets), (100, 0.1, 64 * 1024 * 1024, 2000, 5.0, 5.0, 10.0, 6))
-        for needle in ("16 KB", "1,000 code points", "4,000 bytes", "burst of 10, then one line every half second", "30 seconds", "20 within a minute", "8 for each client address", "300 in all", "every 25 seconds",
+                          defaults.checkpoint_retry_seconds, defaults.crowded_sockets), (100, 0.1, 64 * 1024 * 1024, 2000, 5.0, 5.0, 10.0, 24))
+        for needle in ("16 KB", "1,000 code points", "4,000 bytes", "burst of 10, then one line every half second", "30 seconds", "20 within a minute", "32 for each client address", "300 in all", "every 25 seconds",
                        "60 seconds", "last 50 lines", "7 days", "256 KB"):
             self.assertIn(needle, doc, needle)
         self.assertEqual((defaults.frame_max, defaults.line_code_points, defaults.line_bytes, defaults.history_lines, defaults.retention_days, defaults.burst, defaults.refill_seconds,
                           defaults.duplicate_seconds, defaults.violations, defaults.violation_window, defaults.sockets_per_address, defaults.sockets_total, defaults.ping_seconds,
                           defaults.silence_seconds, defaults.write_buffer_max),
-                         (32768, 2000, 8000, 50, 7, 10, 0.5, 30.0, 20, 60.0, 8, 300, 25.0, 60.0, 524288))
+                         (32768, 2000, 8000, 50, 7, 10, 0.5, 30.0, 20, 60.0, 32, 300, 25.0, 60.0, 524288))
 
     def test_the_documented_limits_of_the_pictures_are_the_ones_in_the_code(self):
         doc = read(os.path.join(REPO, "docs", "HUB_PICTURES.md"))

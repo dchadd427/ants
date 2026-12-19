@@ -258,7 +258,6 @@ class TheLocations(unittest.TestCase):
 
     def test_the_stack_files_say_what_is_kept_which_port_to_leave_alone_and_who_can_reach_the_door(self):
         for name, needles in (("docker-compose.stack.yml", ("ran 30 seconds or more", "Leave it at 4020", "or set 0", "restarts again and again", "is not published on the host at all", "put only containers you trust on it")),
-                              ("docker-compose.server.yml", ("ran 30 seconds or more", "put only containers you trust on it")),
                               ("Dockerfile.server", ("do not publish it either", "five-second cache"))):
             text = " ".join(re.sub(r"(?m)^\s*#\s?", "", read(name)).split())                    # (a comment broken over lines reads as one)
             for needle in needles:

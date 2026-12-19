@@ -13,6 +13,7 @@ Complete index of player, operator, contributor, and reverse-engineering documen
 - [Home's games](HOME_GAMES.md): Games list, Quick join, Quick host, and public rooms
 - [How the game plays](GAMEPLAY.md): 20 Hz simulation, six ant classes, movement, food, power-ups, combat, anthills, and Fog of War
 - [3-State Tactical Fog of War](TACTICAL_FOG.md): Unexplored / Shroud / Active Vision grid, sight modifiers, 3D shaders, replay compatibility, and lobby/CLI controls
+- [Lobby Fog of War badges](LOBBY_FOW.md): `FOW ON` / `FOW OFF` indicator pills on waiting and live lobby cards across all 15 themes
 - [View and HUD](VIEW_AND_HUD.md): 16:9 viewport, zoom, edge scrolling, minimap, HUD, chat log, results screen, and audio
 - [Controls](CONTROLS.md): start menu, setup screen, options, mouse controls, tactical pings, and keyboard bindings
 - [The settings menu](GAME_MENU.md): in-match Esc menu, settings table, and browser panel parity
@@ -66,6 +67,7 @@ Complete index of player, operator, contributor, and reverse-engineering documen
 ## Architecture, Maps, Bots & Reverse Engineering
 
 - [Architecture](ARCHITECTURE.md): source tree layout and C++17 library dependency layers
+- [Brand Identity & Style Guide](BRAND_GUIDE.md): official visual identity, app icon system, color tokens, typography, 3D hyperrealism direction, unit voices, and Steam IP guardrails
 - [The original program](ORIGINAL_PROGRAM.md): reverse-engineering method, local binary rules, and intentional remake additions
 - [Game reverse engineering](GAME_REVERSE_ENGINEERING.md): system-by-system specification of the 1998 original
 - [Network port](NETWORK_PORT.md): network design and lock-step protocol history by version

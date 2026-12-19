@@ -18,4 +18,22 @@ bool SimulationEngine::path_answers_after_commands() const noexcept {
     return impl_->path_answers_after_commands_;
 }
 
+void SimulationEngine::set_fow_raid_hides_unseen_fire(bool on) {
+    impl_->fow_raid_hides_unseen_fire_ = on;
+    impl_->world_state_dirty_ = true;
+}
+
+bool SimulationEngine::fow_raid_hides_unseen_fire() const noexcept {
+    return impl_->fow_raid_hides_unseen_fire_;
+}
+
+void SimulationEngine::set_attack_ignores_mate_claims(bool on) {
+    impl_->attack_ignores_mate_claims_ = on;
+    impl_->world_state_dirty_ = true;
+}
+
+bool SimulationEngine::attack_ignores_mate_claims() const noexcept {
+    return impl_->attack_ignores_mate_claims_;
+}
+
 }  // namespace ants::sim

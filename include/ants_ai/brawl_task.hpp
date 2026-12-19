@@ -60,6 +60,9 @@ private:
     struct Fight {
         uint64_t ordered{0};
         sim::TileCoord tile{-1, -1};     // the tile that order named (where the victim stood)
+        uint8_t last_hp{0};              // victim hp when damage progress was last observed
+        uint64_t hp_tick{0};             // tick when victim hp last dropped (or the fight began)
+        uint32_t reorders{0};            // consecutive re-orders without victim hp dropping
     };
     struct Refusal {
         uint32_t count{0};

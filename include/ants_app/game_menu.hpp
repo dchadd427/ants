@@ -52,6 +52,7 @@ enum RowId : int {
     kGamepadDeadzone = 40,  // Controller analog stick deadzone percent (5..45, default 15), both desktop and web, remembered under `gamepad_deadzone`
     kGamepadSensitivity = 41, // Controller camera & virtual cursor sensitivity (10..100, default 50), both desktop and web, remembered under `gamepad_sensitivity`
     kGamepadGlyphs = 42,    // Controller button prompt glyph family (Auto, Xbox, PlayStation, Nintendo), both desktop and web, remembered under `gamepad_glyphs`
+    kAutoPlayPotg = 43,     // Automatically play Play of the Game highlight clip on match end (default On), both desktop and web, remembered under `auto_play_potg`
 };
 inline constexpr const char* kDefaultWebResolution = "auto";
 inline constexpr int32_t kDefaultFpsLimit = 0;  // 0 = Unlimited (tear-free VSync on desktop, native rAF on web)
@@ -211,6 +212,7 @@ struct MenuSettings {
     ChatFilter chat_filter{ChatFilter::All};            // match chat display filter: All chat or Team only (News Flashes stay visible)
     bool hide_tutorial_banner{false};                   // lobby top-bar Interactive Tutorial button dismissed (settings.ini key `hide_tutorial_banner=on|off`)
     GamepadSettings gamepad{};                          // controller deadzone (5..45%), sensitivity (10..100), and button prompt glyphs (Auto/Xbox/PS/Nintendo)
+    bool auto_play_potg{true};                          // automatically play Play of the Game highlight clip when a match ends (`auto_play_potg=on|off`)
 
     static const char* key(int row_id) noexcept;                        // settings.ini key for MenuSettings rows ("" for any other row)
     /// An old `hp_numbers=off` (the numbers that this setting replaces) is read as Off when `ant_health` was never written; every other old value, and none, is the default (hurt ants, a bar)

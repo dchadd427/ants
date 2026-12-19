@@ -280,7 +280,7 @@ void Application::dispatch_gamepad_action(const GamepadAction& action) {
         case GamepadActionKind::CameraPan:
             if (state_ == AppState::Playing && !scorecard_.is_open() && renderer_ != nullptr) {
                 if (opening_fly_in_.active()) interrupt_opening_fly_in();
-                if (!hud_.is_modal_open() || hud_.countdown_takes_camera()) {
+                if (!replay_camera_locked() && (!hud_.is_modal_open() || hud_.countdown_takes_camera())) {
                     renderer_->camera().scroll_screen_f(action.dx, action.dy, current_level_.width(), current_level_.height());
                     if (replay_mode_) take_camera();
                 }

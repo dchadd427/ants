@@ -2,14 +2,34 @@
 #include "ants_app/canvas_layout.hpp"
 #include "ants_app/png_encode.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <cstdio>
 #include <cctype>
 
 namespace ants::app {
+
+namespace {
+
+float sample_renderer3d_sim_elevation(const void* ctx, float wx_tiles, float wz_tiles) noexcept {
+    const auto* r3d = static_cast<const render3d::Renderer3D*>(ctx);
+    if (r3d == nullptr || !r3d->terrain().has_sim_elevation()) return 0.0f;
+    return r3d->terrain().sample_sim_elevation(wx_tiles, wz_tiles);
+}
+
+}  // namespace
 
 void apply_authentic_hud_palette(std::array<ants::assets::ColorRGBA, 256>& pal, uint8_t team_id);
 
@@ -157,6 +177,79 @@ bool ViewportCamera::screen_to_world(int32_t sx, int32_t sy, int32_t& wx, int32_
         wy = zoom::world_at(static_cast<double>(y), zoom, sy - view_y);
     }
     return true;
+}
+
+int32_t ViewportCamera::elevation_lift_px(int32_t wx_px, int32_t wy_px) const noexcept {
+    if (elevation_sampler == nullptr) return 0;
+    const float h = elevation_sampler(elevation_ctx,
+                                      static_cast<float>(wx_px) / static_cast<float>(TILE_SIZE),
+                                      static_cast<float>(wy_px) / static_cast<float>(TILE_SIZE));
+    return static_cast<int32_t>(std::lround(static_cast<double>(h) * static_cast<double>(elevation_lift) *
+                                            static_cast<double>(TILE_SIZE)));
+}
+
+void ViewportCamera::pick_ground_at_offset(int32_t off_x, int32_t off_y, int32_t& wx, int32_t& wy) const noexcept {
+    wx = world_x_at(off_x);
+    wy = world_y_at(off_y);
+    if (elevation_sampler == nullptr) return;
+
+    // Invert oblique projection: wz - kLift * H(wx, wz) = wz0, scanning front-to-back (+Z -> -Z)
+    // so steep ridges/cliffs always pick the frontmost visible surface under the cursor (#358).
+    const double inv_tile = 1.0 / static_cast<double>(TILE_SIZE);
+    const double wx_tiles = (static_cast<double>(wx) + 0.5) * inv_tile;
+    const double wz0 = (static_cast<double>(wy) + 0.5) * inv_tile;
+    const double k = static_cast<double>(elevation_lift);
+    constexpr double kMaxElevTiles = 2.15;
+    constexpr int kSteps = 34;
+    const double wz_hi = wz0 + k * kMaxElevTiles;
+    const double wz_lo = wz0 - 0.05;
+    const double step = (wz_hi - wz_lo) / static_cast<double>(kSteps);
+
+    auto residual = [&](double wz) noexcept -> double {
+        const double h = static_cast<double>(elevation_sampler(elevation_ctx,
+                                                               static_cast<float>(wx_tiles),
+                                                               static_cast<float>(wz)));
+        return wz - k * h - wz0;
+    };
+
+    double prev_z = wz_hi;
+    double prev_f = residual(prev_z);
+    double hit_z = wz0;
+    bool found = false;
+    for (int i = 1; i <= kSteps; ++i) {
+        const double curr_z = wz_hi - step * static_cast<double>(i);
+        const double curr_f = residual(curr_z);
+        if (curr_f <= 0.0 && prev_f >= 0.0) {
+            double lo = curr_z;
+            double hi = prev_z;
+            for (int b = 0; b < 6; ++b) {
+                const double mid = 0.5 * (lo + hi);
+                if (residual(mid) <= 0.0) lo = mid;
+                else hi = mid;
+            }
+            hit_z = 0.5 * (lo + hi);
+            found = true;
+            break;
+        }
+        prev_z = curr_z;
+        prev_f = curr_f;
+    }
+    if (found) {
+        wy = static_cast<int32_t>(std::floor(hit_z * static_cast<double>(TILE_SIZE)));
+    }
+}
+
+bool ViewportCamera::screen_to_world_ground(int32_t sx, int32_t sy, int32_t& wx, int32_t& wy) const noexcept {
+    if (sx < view_x || sx >= view_x + viewport_w ||
+        sy < view_y || sy >= view_y + viewport_h) {
+        return false;
+    }
+    pick_ground_at_offset(sx - view_x, sy - view_y, wx, wy);
+    return true;
+}
+
+bool ViewportCamera::world_to_screen_elevated(int32_t wx, int32_t wy, int32_t& sx, int32_t& sy) const noexcept {
+    return world_to_screen(wx, wy - elevation_lift_px(wx, wy), sx, sy);
 }
 
 
@@ -350,6 +443,8 @@ void Renderer::shutdown() {
     }
     view_3d_active_ = false;
     camera_.overscroll_px = 0;
+    camera_.elevation_sampler = nullptr;
+    camera_.elevation_ctx = nullptr;
     backend_.reset();
     archive_ = nullptr;
 }
@@ -390,6 +485,8 @@ void Renderer::disable_view_3d() noexcept {
     restore_default_cursor();
     camera_.centre_small_maps = !layout_.is_classic();
     camera_.overscroll_px = 0;
+    camera_.elevation_sampler = nullptr;
+    camera_.elevation_ctx = nullptr;
     if (map_width_ > 0 && map_height_ > 0) camera_.clamp_to_bounds(map_width_, map_height_);
 }
 
@@ -527,6 +624,21 @@ void Renderer::draw_hud_lunchbox_icon(const LayoutRect& well, float time_sec) {
     restore_clip();
 }
 
+void Renderer::draw_hud_powerup_icon(const LayoutRect& well, uint8_t powerup_type, float time_sec) {
+    if (well.w <= 2 || well.h <= 2 || powerup_type < 1u || powerup_type > 5u || alpha_scale_ < 32 ||
+        !backend_ || !view_3d_active_ || !renderer_3d_ || !renderer_3d_->initialized() ||
+        in_world_target_ || backend_->get_render_target()) {
+        return;
+    }
+    backend_->flush_batch();
+    int32_t out_w = 0;
+    int32_t out_h = 0;
+    backend_->get_output_size(out_w, out_h);
+    const LayoutRect shifted{well.x + origin_.x, well.y + origin_.y, well.w, well.h};
+    renderer_3d_->render_hud_powerup_icon(shifted, powerup_type, time_sec, canvas_w_, canvas_h_, out_w, out_h, picture_);
+    restore_clip();
+}
+
 void Renderer::set_canvas_size(int32_t w, int32_t h) {
     canvas_w_ = std::max(w, 1);
     canvas_h_ = std::max(h, 1);
@@ -657,6 +769,7 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         // Build pure-C++ fog-gated SceneList once (single source of truth for 3D entities & 2D overlays).
         const bool flyover = flyover_camera_.active;
         SceneInputs inputs{};
+        inputs.cull_margin_tiles = kScene3DCullMarginTiles;
         if (flyover) {
             if (grid.width() <= 128u && grid.height() <= 128u) {
                 inputs.cull_enabled = false;
@@ -721,6 +834,14 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         vp.tutorial_beacons = flyover ? nullptr : tutorial_beacons_;
 
         renderer_3d_->render_world(world, grid, archive_, scene_cache_, scene_list_, vp);
+        if (renderer_3d_->terrain().has_sim_elevation()) {
+            camera_.elevation_sampler = &sample_renderer3d_sim_elevation;
+            camera_.elevation_ctx = renderer_3d_.get();
+            camera_.elevation_lift = render3d::kLift;
+        } else {
+            camera_.elevation_sampler = nullptr;
+            camera_.elevation_ctx = nullptr;
+        }
 
         if (flyover) {
             restore_clip();
@@ -946,8 +1067,9 @@ void Renderer::render_tile_grid(const ants::sim::Grid& grid, int32_t mouse_x, in
     int32_t hover_tx = -1;
     int32_t hover_ty = -1;
     if (view.contains(mouse_x, mouse_y)) {
-        int32_t world_x = camera_.world_x_at(mouse_x - view.x);
-        int32_t world_y = camera_.world_y_at(mouse_y - view.y);
+        int32_t world_x = 0;
+        int32_t world_y = 0;
+        camera_.pick_ground_at_offset(mouse_x - view.x, mouse_y - view.y, world_x, world_y);
         hover_tx = std::clamp(world_x / TILE_SIZE, 0, static_cast<int32_t>(grid.width()) - 1);
         hover_ty = std::clamp(world_y / TILE_SIZE, 0, static_cast<int32_t>(grid.height()) - 1);
     } else {
@@ -1021,6 +1143,15 @@ void Renderer::end_frame() {
         if (!pending_screenshot_.empty()) {
             save_screenshot(pending_screenshot_);
             pending_screenshot_.clear();
+        }
+        if (pending_clipboard_screenshot_) {
+            const bool with_cursor = pending_clipboard_with_cursor_;
+            pending_clipboard_screenshot_ = false;
+            pending_clipboard_with_cursor_ = true;
+            const bool copied = copy_screenshot_to_clipboard();
+            if (on_clipboard_screenshot_) {
+                on_clipboard_screenshot_(copied, with_cursor);
+            }
         }
 #ifdef ANTS_ENABLE_SDL_TTF
         ++text_frame_counter_;
@@ -1275,6 +1406,76 @@ bool Renderer::save_screenshot(const std::string& path) {
     const bool ok = SDL_SaveBMP(surf, path.c_str()) == 0;
     SDL_FreeSurface(surf);
     return ok;
+}
+
+bool Renderer::copy_screenshot_to_clipboard() {
+#if defined(_WIN32)
+    if (!backend_) return false;
+    int32_t out_w = 0, out_h = 0;
+    backend_->get_output_size(out_w, out_h);
+    if (out_w <= 0 || out_h <= 0) { out_w = canvas_w_; out_h = canvas_h_; }
+    const CanvasFit fit = CanvasLayout{canvas_w_, canvas_h_}.fit(out_w, out_h);
+    const SDL_Rect area = { fit.viewport.x, fit.viewport.y, fit.viewport.w, fit.viewport.h };
+    if (area.w <= 0 || area.h <= 0) return false;
+
+    const size_t w = static_cast<size_t>(area.w);
+    const size_t h = static_cast<size_t>(area.h);
+    std::vector<uint8_t> rgba(w * h * 4u, 0u);
+    if (!backend_->read_pixels_rgba(&area, rgba.data(), area.w * 4)) {
+        return false;
+    }
+
+    // Standard bottom-up 32-bit BGRA CF_DIB works natively with Windows Clipboard, Chat, Discord, Paint, and Snipping Tool.
+    const size_t pixel_bytes = w * h * 4u;
+    const size_t total_bytes = sizeof(BITMAPINFOHEADER) + pixel_bytes;
+    HGLOBAL hmem = GlobalAlloc(GMEM_MOVEABLE, total_bytes);
+    if (hmem == nullptr) return false;
+    auto* dst = static_cast<uint8_t*>(GlobalLock(hmem));
+    if (dst == nullptr) {
+        GlobalFree(hmem);
+        return false;
+    }
+
+    BITMAPINFOHEADER bih{};
+    bih.biSize = sizeof(BITMAPINFOHEADER);
+    bih.biWidth = static_cast<LONG>(area.w);
+    bih.biHeight = static_cast<LONG>(area.h);  // positive = bottom-up DIB (maximally compatible)
+    bih.biPlanes = 1;
+    bih.biBitCount = 32;
+    bih.biCompression = BI_RGB;
+    bih.biSizeImage = static_cast<DWORD>(pixel_bytes);
+    std::memcpy(dst, &bih, sizeof(bih));
+
+    uint8_t* dib_px = dst + sizeof(BITMAPINFOHEADER);
+    const size_t row_bytes = w * 4u;
+    for (size_t row = 0u; row < h; ++row) {
+        const uint8_t* src_row = rgba.data() + (h - 1u - row) * row_bytes;
+        uint8_t* dst_row = dib_px + row * row_bytes;
+        for (size_t col = 0u; col < w; ++col) {
+            const size_t o = col * 4u;
+            dst_row[o + 0u] = src_row[o + 2u];  // B
+            dst_row[o + 1u] = src_row[o + 1u];  // G
+            dst_row[o + 2u] = src_row[o + 0u];  // R
+            dst_row[o + 3u] = 255u;             // opaque alpha for clipboard viewers
+        }
+    }
+    GlobalUnlock(hmem);
+
+    if (!OpenClipboard(nullptr)) {
+        GlobalFree(hmem);
+        return false;
+    }
+    EmptyClipboard();
+    if (SetClipboardData(CF_DIB, hmem) == nullptr) {
+        CloseClipboard();
+        GlobalFree(hmem);
+        return false;
+    }
+    CloseClipboard();
+    return true;
+#else
+    return false;
+#endif
 }
 
 } // namespace ants::app

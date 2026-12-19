@@ -96,6 +96,7 @@ add_library(ants_app STATIC
     scorecard.cpp
     scorecard_3d.cpp
     scorecard_3d_render.cpp
+    potg_overlay_3d.cpp
     match_report.cpp
     live_match_stats.cpp
     map_select.cpp

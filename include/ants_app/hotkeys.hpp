@@ -1,6 +1,6 @@
 #pragma once
 
-// Customizable keyboard hotkeys (11 rebindable match/UI actions, shared 1-to-1 with settings.ini,
+// Customizable keyboard hotkeys (12 rebindable match/UI actions, shared 1-to-1 with settings.ini,
 // Desktop Settings -> Controls, Electron Lobby, and Web /play). Zero simulation impact: binds live
 // strictly in the app/HUD layer and preserve 100% 1998 default bindings out of the box.
 
@@ -13,20 +13,21 @@ namespace ants::app {
 
 class ConfigStore;
 
-/// The 11 rebindable keyboard actions (exact shared contract across C++, Electron, and Web).
+/// The 12 rebindable keyboard actions (exact shared contract across C++, Electron, and Web).
 enum class HotkeyAction : uint8_t {
-    SelectAll = 0,     // hotkey_select_all    (Ctrl+A, playOnly)
-    HomeHill = 1,      // hotkey_home_hill     (Ctrl+H, playOnly)
-    NextAnt = 2,       // hotkey_next_ant      (Ctrl+N, playOnly)
-    PrevAnt = 3,       // hotkey_prev_ant      (Ctrl+P, playOnly)
-    Stop = 4,          // hotkey_stop          (Ctrl+S, playOnly)
-    HealthMarks = 5,   // hotkey_health_marks  (Ctrl+L, !playOnly)
-    QuickPing = 6,     // hotkey_quick_ping    (G,      playOnly)
-    OpenSettings = 7,  // hotkey_open_settings (Ctrl+O, !playOnly)
-    QuitDialog = 8,    // hotkey_quit_dialog   (Ctrl+Q, !playOnly)
-    VoteWait = 9,      // hotkey_vote_wait     (F2,     playOnly)
-    VoteContinue = 10, // hotkey_vote_continue (F3,     playOnly)
-    Count = 11
+    SelectAll = 0,       // hotkey_select_all    (Ctrl+A, playOnly)
+    HomeHill = 1,        // hotkey_home_hill     (Ctrl+H, playOnly)
+    NextAnt = 2,         // hotkey_next_ant      (Ctrl+N, playOnly)
+    PrevAnt = 3,         // hotkey_prev_ant      (Ctrl+P, playOnly)
+    Stop = 4,            // hotkey_stop          (Ctrl+S, playOnly)
+    HealthMarks = 5,     // hotkey_health_marks  (Ctrl+L, !playOnly)
+    QuickPing = 6,       // hotkey_quick_ping    (G,      playOnly)
+    OpenSettings = 7,    // hotkey_open_settings (Ctrl+O, !playOnly)
+    QuitDialog = 8,      // hotkey_quit_dialog   (Ctrl+Q, !playOnly)
+    VoteWait = 9,        // hotkey_vote_wait     (F2,     playOnly)
+    VoteContinue = 10,   // hotkey_vote_continue (F3,     playOnly)
+    JumpAttackAlert = 11,// hotkey_jump_alert    (Space,  playOnly)
+    Count = 12
 };
 
 inline constexpr size_t kHotkeyActionCount = static_cast<size_t>(HotkeyAction::Count);
@@ -71,7 +72,7 @@ struct HotkeyBindResult {
     HotkeyAction swapped_with{HotkeyAction::Count};
 };
 
-/// Static metadata catalog for all 11 rebindable actions.
+/// Static metadata catalog for all 12 rebindable actions.
 const std::array<HotkeyMeta, kHotkeyActionCount>& hotkey_catalog() noexcept;
 const HotkeyMeta* hotkey_meta(HotkeyAction action) noexcept;
 const HotkeyMeta* hotkey_meta_by_id(int action_id) noexcept;
@@ -99,7 +100,7 @@ std::string format_hotkey_chord(const HotkeyChord& chord);
 /// Also accepts Cmd/Command/Meta as Ctrl and Option as Alt. Leaves `out` unchanged on failure.
 bool parse_hotkey_chord(const std::string& text, HotkeyChord& out) noexcept;
 
-/// Active 11-action keybinding map with duplicate-swap conflict resolution and ConfigStore persistence.
+/// Active 12-action keybinding map with duplicate-swap conflict resolution and ConfigStore persistence.
 class HotkeyMap {
 public:
     HotkeyMap() noexcept;

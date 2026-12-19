@@ -150,14 +150,26 @@ void Application::handle_events() {
 
         if (event.type == SDL_WINDOWEVENT) handle_window_event(event.window);
 
-        // Bypass Print Screen / SysReq key (both press and release, scancode or keycode) so the OS
-        // screenshot / Snipping Tool handles it unimpeded and nothing in-game reacts to it.
+        // Print Screen / SysReq & F12 (3D/menus or Ctrl+F12): capture the live rendered backbuffer
+        // directly to the OS clipboard with the active cursor composited at its hotspot (Shift omits cursor),
+        // bypassing stale NVIDIA OpenGL DWM surfaces (#358).
         if ((event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) &&
             (event.key.keysym.scancode == SDL_SCANCODE_PRINTSCREEN ||
              event.key.keysym.sym == SDLK_PRINTSCREEN ||
              event.key.keysym.sym == SDLK_SYSREQ)) {
-            if (event.type == SDL_KEYDOWN) {
+            if (event.type == SDL_KEYDOWN && event.key.repeat == 0) {
                 request_swapchain_refresh(2);
+                if (renderer_) {
+                    renderer_->request_clipboard_screenshot((event.key.keysym.mod & KMOD_SHIFT) == 0);
+                }
+            }
+            continue;
+        }
+        if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_F12 &&
+            renderer_ != nullptr &&
+            (renderer_->is_view_3d_active() || (event.key.keysym.mod & KMOD_CTRL) != 0 || state_ != AppState::Playing)) {
+            if (event.key.repeat == 0) {
+                renderer_->request_clipboard_screenshot((event.key.keysym.mod & KMOD_SHIFT) == 0);
             }
             continue;
         }
@@ -384,6 +396,8 @@ bool Application::button_outside_window(const SDL_MouseButtonEvent& button) cons
 void Application::handle_window_event(const SDL_WindowEvent& we) {
     if (we.event == SDL_WINDOWEVENT_FOCUS_LOST) {
         window_focused_ = false;
+        pointer_outside_ = true;                                               // unfocused window must never edge-scroll when cursor crosses onto another monitor
+        replay_map_dragging_ = false;
         cancel_touch();                                                        // (a finger whose lift will never be heard of must not hold a press, nor block the next ones)
         cancel_gamepad_holds();
         wheel_.reset();                                                        // drop partial wheel/trackpad scroll accumulator across OS overlay / focus transitions
@@ -402,6 +416,7 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
         }
     }
     if (we.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
+        sync_win32_dwm_composition(false);
         window_focused_ = true;
         wheel_.reset();
         set_app_active(true);
@@ -464,6 +479,7 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
     if (we.event == SDL_WINDOWEVENT_SIZE_CHANGED) cancel_touch();              // (a rotation, a fullscreen toggle, the address bar: the same spot of the glass is another pixel of the picture, and a finger that rests would become a drag)
     if (we.event == SDL_WINDOWEVENT_SIZE_CHANGED || we.event == SDL_WINDOWEVENT_RESIZED || we.event == SDL_WINDOWEVENT_MAXIMIZED ||
         we.event == SDL_WINDOWEVENT_RESTORED) {
+        sync_win32_dwm_composition(false);
         if (renderer_ && window_) {
             const uint32_t wf = SDL_GetWindowFlags(window_);
             config_.fullscreen = (wf & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
@@ -600,6 +616,8 @@ void Application::apply_match_fullscreen(bool enter) {
             SDL_SetWindowMouseGrab(window_, SDL_FALSE);
         }
         SDL_SetWindowFullscreen(window_, SDL_WINDOW_FULLSCREEN_DESKTOP);
+        sync_win32_dwm_composition(true);
+        request_swapchain_refresh(2);
         config_.fullscreen = true;
         display_mode_ = game_menu::DisplayMode::Borderless;
         auto_fullscreen_active_ = true;
@@ -614,6 +632,8 @@ void Application::apply_match_fullscreen(bool enter) {
                 SDL_SetWindowMouseGrab(window_, SDL_FALSE);
             }
             SDL_SetWindowFullscreen(window_, 0);
+            sync_win32_dwm_composition(true);
+            request_swapchain_refresh(2);
             config_.fullscreen = false;
             display_mode_ = game_menu::DisplayMode::Windowed;
             if (aspect_auto_) sync_auto_aspect_for_current_display();
@@ -624,6 +644,23 @@ void Application::apply_match_fullscreen(bool enter) {
 #else
     (void)enter;
 #endif
+}
+
+void Application::sync_win32_dwm_composition(bool force) {
+#if defined(_WIN32) && !defined(__EMSCRIPTEN__)
+    constexpr bool kIsWin32 = true;
+#else
+    constexpr bool kIsWin32 = false;
+#endif
+    const uint32_t wf = window_ ? SDL_GetWindowFlags(window_) : 0u;
+    const bool is_opengl = window_ != nullptr && (wf & SDL_WINDOW_OPENGL) != 0;
+    const auto plan = compute_win32_dwm_composition_plan(kIsWin32, config_.headless, is_opengl, wf);
+    if (renderer_) renderer_->set_opaque_backbuffer_alpha(plan.enforce_opaque_backbuffer_alpha);
+    if (window_ && (force || !win32_dwm_state_initialized_ || plan != win32_dwm_plan_)) {
+        apply_win32_dwm_composition(window_, plan);
+        win32_dwm_plan_ = plan;
+        win32_dwm_state_initialized_ = true;
+    }
 }
 
 game_menu::DisplayMode Application::current_display_mode() const noexcept {
@@ -973,6 +1010,7 @@ bool Application::apply_display_mode(game_menu::DisplayMode mode, int32_t w, int
             }
         }
     }
+    sync_win32_dwm_composition(true);
     request_swapchain_refresh(2);
     apply_frame_pacing();
     if (aspect_auto_) sync_auto_aspect_for_current_display();
@@ -1014,6 +1052,7 @@ bool Application::relocate_window_to_target_monitor() {
 bool Application::active_match_windowed_grab() const noexcept {
     const bool in_grid = config_.grid_cols > 0 && config_.grid_rows > 0;
     if (config_.headless || in_grid) return false;
+    if (replay_edge_scroll_disabled()) return false;
     if (state_ != AppState::Playing || game_menu_open_ || scorecard_.is_open() || catch_up_screen_active()) return false;
     return !hud_.is_modal_open() || hud_.is_match_start_modal_active();
 }
@@ -1027,7 +1066,8 @@ void Application::update_mouse_grab() {
     const uint32_t flags = SDL_GetWindowFlags(window_);
     const bool sdl_fullscreen = (flags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
     const bool space = !config_.headless && os_fullscreen(window_);                          // (a headless run asks nothing of the window system)
-    const bool want = wants_mouse_grab(sdl_fullscreen, space, config_.headless, active_match_windowed_grab());
+    const bool want = !replay_camera_locked() &&
+                      wants_mouse_grab(sdl_fullscreen, space, config_.headless, active_match_windowed_grab());
     const bool asked = (flags & SDL_WINDOW_MOUSE_GRABBED) != 0;                              // the request (SDL_GetWindowMouseGrab is its effect: no while unfocused)
     if (asked != want) SDL_SetWindowMouseGrab(window_, want ? SDL_TRUE : SDL_FALSE);
 #if defined(__APPLE__)
@@ -1196,6 +1236,8 @@ void Application::handle_key_down(const SDL_KeyboardEvent& key) {
         return;
     }
 
+    if (handle_potg_key_down(key)) return;
+
     if (handle_way_back_key(key)) return;                    // Esc on the way back asks to leave; nothing else works on the catch-up screen
     if (handle_vote_key(key)) return;                        // F2 and F3 are the vote block's keys while a vote is open (the original's keys are F1 and F9 - F12)
 
@@ -1253,6 +1295,10 @@ void Application::handle_mouse_motion(const SDL_MouseMotionEvent& motion) {
         return;
     }
 
+    if (handle_potg_mouse_motion(motion.x, motion.y)) {
+        return;
+    }
+
     if (hud_.is_ping_wheel_active()) {
         hud_.update_ping_wheel(motion.x, motion.y);
         return;
@@ -1262,7 +1308,31 @@ void Application::handle_mouse_motion(const SDL_MouseMotionEvent& motion) {
         return;
     }
 
+    if (replay_map_dragging_) {
+        if (!replay_mode_ || replay_camera_locked_ || hud_.is_modal_open() || game_menu_open_ || !renderer_) {
+            replay_map_dragging_ = false;
+        } else {
+            const int32_t dx = motion.x - replay_drag_x_;
+            const int32_t dy = motion.y - replay_drag_y_;
+            if (replay_drag_moved_ || std::abs(dx) + std::abs(dy) >= 4) {
+                replay_drag_moved_ = true;
+                replay_drag_x_ = motion.x;
+                replay_drag_y_ = motion.y;
+                ViewportCamera& cam = renderer_->camera();
+                const float bx = cam.x, by = cam.y;
+                cam.scroll_screen(-dx, -dy, current_level_.width(), current_level_.height());
+                if (cam.x != bx || cam.y != by) take_camera();
+            }
+            return;
+        }
+    }
+
+    const float pre_x = renderer_ ? renderer_->camera().x : 0.0f;
+    const float pre_y = renderer_ ? renderer_->camera().y : 0.0f;
     hud_.handle_mouse_motion(motion.x, motion.y, input_sim(), renderer_->camera());
+    if (replay_mode_ && renderer_ && (renderer_->camera().x != pre_x || renderer_->camera().y != pre_y)) {
+        take_camera();
+    }
 }
 
 void Application::handle_mouse_button(const SDL_MouseButtonEvent& button) {
@@ -1282,6 +1352,8 @@ void Application::handle_mouse_button(const SDL_MouseButtonEvent& button) {
         }
         return;
     }
+
+    if (handle_potg_mouse_button(button)) return;
 
     if (catch_up_screen_active() && !hud_.is_quit_dialog_open()) return;  // (no match is on the screen: a click would give orders to a map that nobody sees)
     if (handle_connections_mouse(button)) return;                        // the corner's ping text opens and closes the list of connections
@@ -1311,11 +1383,46 @@ void Application::handle_mouse_button(const SDL_MouseButtonEvent& button) {
                 handle_key_down(synth);
                 return;
             }
-            if (button.button == SDL_BUTTON_MIDDLE && view_zoom_allowed(button.x, button.y)) {
+            if (button.button == SDL_BUTTON_MIDDLE) {
+                if (replay_mode_ && !replay_camera_locked_ && !hud_.is_modal_open() &&
+                    hud_.over_map(button.x, button.y) && !(hud_.modern_3d_hud() && hud_.hud_3d().shields_point(button.x, button.y))) {
+                    replay_map_dragging_ = true;
+                    replay_drag_button_ = SDL_BUTTON_MIDDLE;
+                    replay_drag_moved_ = false;
+                    replay_drag_x_ = button.x;
+                    replay_drag_y_ = button.y;
+                } else if (view_zoom_allowed(button.x, button.y)) {
+                    set_zoom(zoom::kNormal, button.x, button.y);
+                }
+            }
+        } else if (button.type == SDL_MOUSEBUTTONUP && replay_map_dragging_ && button.button == replay_drag_button_) {
+            const bool moved = replay_drag_moved_;
+            replay_map_dragging_ = false;
+            replay_drag_button_ = 0u;
+            replay_drag_moved_ = false;
+            if (!moved && button.button == SDL_BUTTON_MIDDLE && view_zoom_allowed(button.x, button.y)) {
                 set_zoom(zoom::kNormal, button.x, button.y);
             }
         }
         return;
+    }
+
+    if (replay_mode_ && button.button == SDL_BUTTON_RIGHT) {
+        if (button.type == SDL_MOUSEBUTTONDOWN && !replay_camera_locked_ && !hud_.is_modal_open() &&
+            hud_.over_map(button.x, button.y) && !(hud_.modern_3d_hud() && hud_.hud_3d().shields_point(button.x, button.y))) {
+            replay_map_dragging_ = true;
+            replay_drag_button_ = SDL_BUTTON_RIGHT;
+            replay_drag_moved_ = false;
+            replay_drag_x_ = button.x;
+            replay_drag_y_ = button.y;
+            return;
+        }
+        if (button.type == SDL_MOUSEBUTTONUP && replay_map_dragging_ && replay_drag_button_ == SDL_BUTTON_RIGHT) {
+            replay_map_dragging_ = false;
+            replay_drag_button_ = 0u;
+            replay_drag_moved_ = false;
+            return;
+        }
     }
 
     uint16_t mod = static_cast<uint16_t>(SDL_GetModState());
@@ -1351,7 +1458,7 @@ void Application::handle_mouse_button(const SDL_MouseButtonEvent& button) {
             } else {
                 int32_t iwx = 0;
                 int32_t iwy = 0;
-                renderer_->camera().screen_to_world(button.x, button.y, iwx, iwy);
+                renderer_->camera().screen_to_world_ground(button.x, button.y, iwx, iwy);
                 wx = std::clamp(static_cast<float>(iwx), 0.0f, mw);
                 wy = std::clamp(static_cast<float>(iwy), 0.0f, mh);
             }
@@ -1388,10 +1495,15 @@ void Application::handle_mouse_button(const SDL_MouseButtonEvent& button) {
         }
     }
 
+    const float pre_x = renderer_ ? renderer_->camera().x : 0.0f;
+    const float pre_y = renderer_ ? renderer_->camera().y : 0.0f;
     if (button.type == SDL_MOUSEBUTTONDOWN) {
         hud_.handle_mouse_down(button.x, button.y, button.button, input_sim(), renderer_->camera(), mod);
     } else if (button.type == SDL_MOUSEBUTTONUP) {
         hud_.handle_mouse_up(button.x, button.y, button.button, input_sim(), renderer_->camera(), mod);
+    }
+    if (replay_mode_ && renderer_ && (renderer_->camera().x != pre_x || renderer_->camera().y != pre_y)) {
+        take_camera();
     }
 }
 

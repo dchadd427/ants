@@ -63,7 +63,7 @@ class Head(html.parser.HTMLParser):
             self.metas.append(a)
         elif tag == "link":
             self.links.append(a)
-            if a.get("rel") in ("stylesheet", "icon", "preload", "shortcut icon") and a.get("href"):
+            if a.get("rel") in ("stylesheet", "icon", "preload", "shortcut icon", "apple-touch-icon") and a.get("href"):
                 self.loads.append(a["href"])
         elif tag == "script":
             self.script_type, self.script_text = a.get("type", ""), []
@@ -203,8 +203,14 @@ class ThePages(unittest.TestCase):
             self.assertEqual(head.meta("property", "og:description"), head.meta("name", "description"), where)
             self.assertEqual(head.meta("property", "og:type"), ["website"], where)
             self.assertEqual(head.meta("property", "og:site_name"), ["Ants!"], where)
-            expected_card = "summary_large_image" if where == "/" else "summary"
-            self.assertEqual(head.meta("name", "twitter:card"), [expected_card], where)    # (/ uses the 1200x630 wide banner; other pages use a 300x300 square summary card)
+            self.assertEqual(head.meta("name", "twitter:card"), ["summary_large_image"], where)    # (all generic pages use the 1200x630 wide 3D banner)
+            self.assertEqual(head.meta("name", "twitter:image"), head.meta("property", "og:image"), where)
+            icon_sizes = [l.get("sizes") for l in head.links if l.get("rel") == "icon"]
+            self.assertIn("96x96", icon_sizes, where)
+            self.assertIn("48x48", icon_sizes, where)
+            self.assertTrue(any(l.get("rel") == "apple-touch-icon" for l in head.links), where)
+            if where in LISTED:
+                self.assertTrue(any("max-image-preview:large" in c for c in head.meta("name", "robots")), where)
             image = head.meta("property", "og:image")
             self.assertEqual(len(image), 1, where)
             self.assertTrue(image[0].startswith(PLACEHOLDER + "/"), image)             # (an absolute address: the card is read by a program that is not on the site)
@@ -286,7 +292,7 @@ class TheFiles(unittest.TestCase):
                     path = path[3:]
                 path = path if path.startswith("/") else "/" + path
                 self.assertTrue(crawler_may_fetch(robots, path), "%s loads %s" % (address, loaded))
-        for address in ("/front/classic.css", "/styles.css", "/app.js", "/src/themes.js", "/web/front/lobby_net.js", "/assets/ui_3d/app_icon_3d.png", "/site_nav.js", "/update_notice.js", "/favicon.png", "/favicon.ico",
+        for address in ("/front/classic.css", "/styles.css", "/app.js", "/src/themes.js", "/web/front/lobby_net.js", "/assets/ui_3d/app_icon_3d.png", "/site_nav.js", "/update_notice.js", "/favicon.png", "/favicon-48.png", "/favicon-96.png", "/apple-touch-icon.png", "/favicon.ico",
                         "/mapmaker_atlas_3d/atlas.json", "/index.js", "/index.wasm", "/index.data", "/lvl_core.wasm", "/whats_new.json", "/sitemap.xml", "/robots.txt", "/front/preview_treasure.png", "/maps/previews/a.webp", "/maps/previews/%21Crossed%20Lake.webp",
                         "/map/treasure", "/map-library", "/map-library?page=2", "/map_library_data.js", "/map_pages.css", "/map_library.js", "/map_plays.js"):
             self.assertTrue(crawler_may_fetch(robots, address), address)

@@ -23,7 +23,7 @@
   const VALID_CHAT_FILTERS = new Set(['all', 'team']);
   const VALID_GAMEPAD_GLYPHS = new Set(['auto', 'xbox', 'playstation', 'nintendo']);
 
-  // Canonical 11-action hotkey contract shared across C++ engine, Electron, and Web.
+  // Canonical 12-action hotkey contract shared across C++ engine, Electron, and Web.
   const HOTKEY_ACTIONS = Object.freeze([
     Object.freeze({ id: 0, action: 'select_all', iniKey: 'hotkey_select_all', label: 'Select all ants', group: 'units', defaultChord: 'Ctrl+A', playOnly: true }),
     Object.freeze({ id: 1, action: 'home_hill', iniKey: 'hotkey_home_hill', label: 'Home anthill', group: 'units', defaultChord: 'Ctrl+H', playOnly: true }),
@@ -36,6 +36,7 @@
     Object.freeze({ id: 8, action: 'quit_dialog', iniKey: 'hotkey_quit_dialog', label: 'Quit / Leave dialog', group: 'system', defaultChord: 'Ctrl+Q', playOnly: false }),
     Object.freeze({ id: 9, action: 'vote_wait', iniKey: 'hotkey_vote_wait', label: 'Vote: Wait for player', group: 'system', defaultChord: 'F2', playOnly: true }),
     Object.freeze({ id: 10, action: 'vote_continue', iniKey: 'hotkey_vote_continue', label: 'Vote: Continue match', group: 'system', defaultChord: 'F3', playOnly: true }),
+    Object.freeze({ id: 11, action: 'jump_alert', iniKey: 'hotkey_jump_alert', label: 'Jump to attack alert', group: 'hud', defaultChord: 'Space', playOnly: true }),
   ]);
 
   const DEFAULT_HOTKEYS = Object.freeze(
@@ -45,20 +46,20 @@
     }, {})
   );
 
-  // All 38 engine settings.ini keys erased during Master Reset All Settings (preserving name & server).
+  // All 39 engine settings.ini keys erased during Master Reset All Settings (preserving name & server).
   const ENGINE_RESET_KEYS = Object.freeze([
     // Audio (6)
     'master', 'Music Volume', 'Sound Volume', 'weather_volume', 'cant_go_volume', 'mute',
     // Video (9)
     'display_mode', 'fullscreen', 'monitor', 'resolution', 'web_resolution', 'graphics_quality', 'shadows', 'fps_limit', 'aspect',
-    // Interface (15)
+    // Interface (16)
     'ant_health', 'hp_numbers', 'ant_health_style', 'health_changes', 'show_fps', 'show_ping',
     'Scroll Speed', 'zoom_enabled', 'zoom', 'cursor_size', 'chat_filter', 'hide_tutorial_banner',
-    'gamepad_deadzone', 'gamepad_sensitivity', 'gamepad_glyphs',
+    'gamepad_deadzone', 'gamepad_sensitivity', 'gamepad_glyphs', 'auto_play_potg',
     // Game (6)
     'Participate In Chat', 'Show Quick Help at Startup',
     'Quick Chat F9', 'Quick Chat F10', 'Quick Chat F11', 'Quick Chat F12',
-    // Hotkeys (11)
+    // Hotkeys (12)
     ...HOTKEY_ACTIONS.map((item) => item.iniKey),
   ]);
 
@@ -404,6 +405,7 @@
     gamepadDeadzone: 15,
     gamepadSensitivity: 50,
     gamepadGlyphs: 'auto',
+    autoPlayPotg: true,
     // Game
     chat: true,
     // Hotkeys
@@ -568,6 +570,9 @@
       gamepadDeadzone,
       gamepadSensitivity,
       gamepadGlyphs,
+      autoPlayPotg: map.has('auto_play_potg')
+        ? !['off', '0', 'false'].includes(String(map.get('auto_play_potg') || '').trim().toLowerCase())
+        : DEFAULT_GAME_SETTINGS.autoPlayPotg,
       chat: map.has('Participate In Chat') ? map.get('Participate In Chat') !== '0' : DEFAULT_GAME_SETTINGS.chat,
       hotkeys,
     };
@@ -657,6 +662,7 @@
       const gg = normalizeGamepadGlyphs(patch.gamepadGlyphs, '');
       if (VALID_GAMEPAD_GLYPHS.has(gg)) map.set('gamepad_glyphs', gg);
     }
+    if (patch.autoPlayPotg !== undefined) map.set('auto_play_potg', patch.autoPlayPotg ? 'on' : 'off');
     if (patch.chat !== undefined) map.set('Participate In Chat', patch.chat ? '1' : '0');
     if (typeof patch.name === 'string' && patch.name.trim()) {
       map.set('name', sanitizePrintable(patch.name.trim(), 32));

@@ -6,7 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { pathToFileURL } = require('url');
-const { spawn, spawnSync } = require('child_process');
+const { spawn, spawnSync, execFile } = require('child_process');
 const { app, BrowserWindow, ipcMain, dialog, Menu, nativeImage, powerMonitor, screen, session, shell, Tray } = require('electron');
 const { computeLobbyPool, DEFAULT_BASE_SIZE, DEFAULT_STEP_SIZE } = require('./src/lobby_pool');
 const {
@@ -31,6 +31,7 @@ const {
 const { DEFAULT_SERVER_URL, isLoopbackUrl, isPinnedOriginUrl, resolveServerPolicy } = require('./src/server_policy');
 const { DEFAULT_THEME_ID, normalizeThemeId } = require('./src/themes');
 const { normalizeBuildInfo } = require('./src/build_info');
+const { parseBinaryProtocolVersion, extractServerProtocol } = require('./src/protocol_guard');
 const {
   THUMB_SIZE,
   validMapName,
@@ -722,7 +723,8 @@ async function assignShard() {
 async function fetchHubState() {
   const baseUrl = getActiveServerUrl();
   const now = Date.now();
-  const probeFresh = shardsEndpointProbeState.baseUrl === baseUrl && (now - shardsEndpointProbeState.checkedAt) < 60000;
+  const shardsProbeTtlMs = shardsEndpointProbeState.multi ? 60000 : 10 * 60 * 1000;
+  const probeFresh = shardsEndpointProbeState.baseUrl === baseUrl && (now - shardsEndpointProbeState.checkedAt) < shardsProbeTtlMs;
   let useShards = probeFresh ? Boolean(shardsEndpointProbeState.multi) : true;
   let lobbiesRes = null;
 
@@ -785,6 +787,11 @@ async function fetchHubState() {
       ? liveRes.data.live
       : [];
   const stats = statsRes.ok && statsRes.data && typeof statsRes.data === 'object' ? statsRes.data : null;
+  const serverProtocol = extractServerProtocol({
+    live: liveRes.ok ? liveRes.data : null,
+    lobbies: lobbiesRes.ok ? lobbiesRes.data : null,
+    stats,
+  });
 
   const takenCount = lobbies.length + live.length;
   const pool = computeLobbyPool(takenCount, DEFAULT_BASE_SIZE || 25, DEFAULT_STEP_SIZE || 10);
@@ -800,6 +807,7 @@ async function fetchHubState() {
     lobbies,
     live,
     stats,
+    serverProtocol,
     pool,
     fetchedAt: Date.now(),
     error: online ? '' : lobbiesRes.error || liveRes.error || statsRes.error || 'Offline',
@@ -2017,6 +2025,40 @@ function getBuildInfo() {
   return cachedBuildInfo;
 }
 
+const binaryProtocolCache = { key: '', value: null };
+function probeBinaryProtocol(binPath) {
+  return new Promise((resolve) => {
+    if (!binPath || !isExistingFile(binPath)) {
+      resolve(null);
+      return;
+    }
+    let cacheKey = binPath;
+    try {
+      const st = fs.statSync(binPath);
+      cacheKey = `${binPath}|${st.size}|${st.mtimeMs}`;
+    } catch (_err) {
+      resolve(null);
+      return;
+    }
+    if (binaryProtocolCache.key === cacheKey) {
+      resolve(binaryProtocolCache.value);
+      return;
+    }
+    try {
+      execFile(binPath, ['--version'], { timeout: 2500, windowsHide: true, maxBuffer: 16384 }, (_err, stdout, stderr) => {
+        const parsed = parseBinaryProtocolVersion(`${stdout || ''}\n${stderr || ''}`);
+        if (parsed !== null) {
+          binaryProtocolCache.key = cacheKey;
+          binaryProtocolCache.value = parsed;
+        }
+        resolve(parsed);
+      });
+    } catch (_err) {
+      resolve(null);
+    }
+  });
+}
+
 async function getPlatformInfo() {
   const settings = loadSettings();
   const primaryDisplay = screen.getPrimaryDisplay();
@@ -2046,12 +2088,14 @@ async function getPlatformInfo() {
 
   const serverUrl = getActiveServerUrl();
   const devUser = IS_DEV_SERVER ? await getDevAuthUser(serverUrl) : '';
+  const binaryPath = findGameBinary(IS_PACKAGED ? '' : settings.gameBinaryPath);
+  const clientProtocol = await probeBinaryProtocol(binaryPath);
 
   return {
     os: process.platform,
     arch: process.arch,
     displays,
-    binaryPath: findGameBinary(IS_PACKAGED ? '' : settings.gameBinaryPath),
+    binaryPath,
     dataRoot: IS_PACKAGED ? app.getPath('userData') : REPO_ROOT,
     settingsIniPath: getGameSettingsIniPath(),
     serverUrl,
@@ -2059,6 +2103,7 @@ async function getPlatformInfo() {
     devUser,
     appVersion: app.getVersion(),
     buildInfo: getBuildInfo(),
+    clientProtocol,
     gameRunning: Boolean(activeGameChild),
   };
 }

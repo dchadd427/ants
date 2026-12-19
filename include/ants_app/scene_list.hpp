@@ -30,6 +30,7 @@
 namespace ants::app {
 
 inline constexpr int32_t kSceneTileSize = ants::sim::TILE_PIXELS;
+inline constexpr int32_t kScene3DCullMarginTiles = 6;
 inline constexpr uint16_t kGetPowClipId = 55u;
 
 /// Client-side transient visual effect (e.g. xmarks ground click indicator).
@@ -160,7 +161,7 @@ struct SceneStructure {
     uint16_t tile_id{0x7FFEu};
     int32_t anchor_col{0};
     int32_t anchor_row{0};
-    uint8_t team_or_kind{0};     // team 0..3 for Anthill/Bomb; powerup_type 1..5 for PowerUp; 0 otherwise
+    uint8_t team_or_kind{0};     // Anthill team or Bomb/FireWall owner (255 for neutral); powerup_type 1..5 for PowerUp; 0 otherwise
     bool from_body_cell{false};  // True when emitted by explored body cell of unexplored anchor under fog
 };
 
@@ -383,6 +384,7 @@ struct SceneInputs {
     bool include_entities{true};
     bool include_fog{true};
     bool include_overlays{true};
+    int32_t cull_margin_tiles{0};  // Extra structure and plant coverage for oblique meshes and cached shadows.
 };
 
 /// Complete render-agnostic per-frame scene output.

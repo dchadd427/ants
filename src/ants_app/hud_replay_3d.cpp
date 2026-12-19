@@ -430,8 +430,10 @@ ReplayDockLayout ReplayDockLayout::compute(const LayoutRect& bounds,
     const int32_t inner_w = std::max(80, bounds.w - pad_x * 2);
 
     // Row 1 (Top): Status badge + Follow-Cam pills (Free | Auto | Active Colonies)
-    const int32_t top_y = bounds.y + 6;
-    constexpr int32_t kRowH = 20;
+    // Short panels must still fit three button rows, the graph and the rail.
+    const int32_t pad_y = bounds.h < 96 ? 1 : 6;
+    const int32_t kRowH = bounds.h < 96 ? std::min(20, (bounds.h - 31) / 3) : 20;
+    const int32_t top_y = bounds.y + pad_y;
     const int32_t badge_w = is_live ? 60 : 66;
     out.badge = LayoutRect{inner_x, top_y, badge_w, kRowH};
 
@@ -442,12 +444,14 @@ ReplayDockLayout ReplayDockLayout::compute(const LayoutRect& bounds,
 
     constexpr int32_t kPillGap = 3;
     constexpr int32_t kDividerGap = 7;
-    const int32_t free_w = (inner_w < 420) ? 32 : 36;
-    const int32_t auto_w = (inner_w < 420) ? 36 : 40;
+    const int32_t free_w = (inner_w < 420) ? 30 : 36;
+    const int32_t auto_w = (inner_w < 420) ? 34 : 40;
+    const int32_t lock_w = (inner_w < 460) ? 22 : 48;
     const int32_t cam_avail = std::max(80, inner_w - badge_w - 8);
-    const int32_t fixed_w = free_w + kPillGap + auto_w + (active_seats > 0 ? (kDividerGap + (active_seats - 1) * kPillGap) : 0);
+    const int32_t gaps = active_seats > 0 ? kDividerGap + (active_seats - 1) * kPillGap : 0;
+    const int32_t fixed_w = free_w + kPillGap + auto_w + kPillGap + lock_w + gaps;
     const int32_t seat_w = (active_seats > 0)
-        ? std::clamp((cam_avail - fixed_w) / active_seats, 42, 74)
+        ? std::clamp((cam_avail - fixed_w) / active_seats, 36, 74)
         : 0;
     const int32_t total_cam_w = fixed_w + active_seats * seat_w;
     int32_t cx = inner_x + inner_w - total_cam_w;
@@ -456,7 +460,9 @@ ReplayDockLayout ReplayDockLayout::compute(const LayoutRect& bounds,
     out.btn_free = LayoutRect{cx, top_y, free_w, kRowH};
     cx = out.btn_free.right() + kPillGap;
     out.btn_auto = LayoutRect{cx, top_y, auto_w, kRowH};
-    cx = out.btn_auto.right() + kDividerGap;
+    cx = out.btn_auto.right() + kPillGap;
+    out.btn_lock = LayoutRect{cx, top_y, lock_w, kRowH};
+    cx = out.btn_lock.right() + kDividerGap;
 
     for (uint8_t s = 0; s < 4u; ++s) {
         if (((roster_mask >> s) & 1u) != 0 && seat_w > 0) {
@@ -467,17 +473,35 @@ ReplayDockLayout ReplayDockLayout::compute(const LayoutRect& bounds,
         }
     }
 
-    // Row 2 (Middle): YouTube "Most Replayed" smooth filled activity curve directly above scrubber rail
-    const int32_t graph_y = top_y + kRowH + 4;
-    const int32_t graph_h = std::max(20, bounds.h - 68);
-    const int32_t rail_y = graph_y + graph_h;
+    // Row 1b: Vision is independent of the follow camera.
+    const int32_t vision_y = top_y + kRowH + 3;
+    const int32_t kVisionH = std::min(18, kRowH);
+    out.vision_label = LayoutRect{inner_x, vision_y, badge_w, kVisionH};
+    const int32_t all_w = free_w;
+    const int32_t vision_w = active_seats > 0
+        ? std::clamp((cam_avail - all_w - gaps) / active_seats, 1, seat_w) : 0;
+    int32_t vx = inner_x + inner_w - all_w - gaps - active_seats * vision_w;
+    out.btn_vision_all = LayoutRect{vx, vision_y, all_w, kVisionH};
+    vx += all_w + kDividerGap;
+    for (size_t s = 0; s < out.btn_vision_players.size(); ++s) {
+        if ((roster_mask & (1u << s)) == 0u) continue;
+        out.btn_vision_players[s] = LayoutRect{vx, vision_y, vision_w, kVisionH};
+        vx += vision_w + kPillGap;
+    }
+
+    // Row 2: Reserve the rail and its two-pixel hit padding before sizing the graph.
+    const int32_t bot_y = bounds.bottom() - pad_y - kRowH;
+    const int32_t graph_y = vision_y + kVisionH + 4;
     constexpr int32_t kRailH = 10;
+    const int32_t available_h = bot_y - kRailH - graph_y;
+    const int32_t graph_h = bounds.h < 96 ? std::max(10, available_h - 4)
+        : std::min(available_h - 2, std::max(18, bounds.h - 89));
+    const int32_t rail_y = graph_y + graph_h;
     out.activity_area = LayoutRect{inner_x, graph_y, inner_w, graph_h};
     out.scrubber_rail = LayoutRect{inner_x, rail_y, inner_w, kRailH};
     out.scrubber_hit = LayoutRect{inner_x - 4, graph_y - 2, inner_w + 8, graph_h + kRailH + 4};
 
     // Row 3 (Bottom): Video transport (-10s, Play/Pause, +10s/Go Live) + Clock + Speed pills
-    const int32_t bot_y = bounds.bottom() - 6 - kRowH;
     const int32_t rw_w = (inner_w < 430) ? 38 : 42;
     const int32_t play_w = 30;
     const int32_t fwd_w = is_live ? ((inner_w < 430) ? 52 : 58) : rw_w;
@@ -535,10 +559,16 @@ LayoutRect ReplayDock3D::control_rect(Control ctrl) const noexcept {
     switch (ctrl) {
         case Control::Free:     return layout_.btn_free;
         case Control::Auto:     return layout_.btn_auto;
+        case Control::Lock:     return layout_.btn_lock;
         case Control::Player0:  return layout_.btn_players[0];
         case Control::Player1:  return layout_.btn_players[1];
         case Control::Player2:  return layout_.btn_players[2];
         case Control::Player3:  return layout_.btn_players[3];
+        case Control::VisionAll:     return layout_.btn_vision_all;
+        case Control::VisionPlayer0: return layout_.btn_vision_players[0];
+        case Control::VisionPlayer1: return layout_.btn_vision_players[1];
+        case Control::VisionPlayer2: return layout_.btn_vision_players[2];
+        case Control::VisionPlayer3: return layout_.btn_vision_players[3];
         case Control::Rewind:   return layout_.btn_rewind;
         case Control::Play:     return layout_.btn_play;
         case Control::Forward:  return layout_.btn_forward;
@@ -564,8 +594,14 @@ ReplayDock3D::Control ReplayDock3D::hit_control(int32_t x, int32_t y, uint8_t ro
     }
     if (layout_.btn_free.contains(x, y)) return Control::Free;
     if (layout_.btn_auto.contains(x, y)) return Control::Auto;
+    if (layout_.btn_lock.contains(x, y)) return Control::Lock;
+    if (layout_.btn_vision_all.contains(x, y)) return Control::VisionAll;
     for (uint8_t s = 0; s < 4u; ++s) {
-        if (((roster_mask >> s) & 1u) != 0 && layout_.btn_players[s].contains(x, y)) {
+        if ((roster_mask & (1u << s)) == 0u) continue;
+        if (layout_.btn_vision_players[static_cast<size_t>(s)].contains(x, y)) {
+            return static_cast<Control>(static_cast<uint8_t>(Control::VisionPlayer0) + s);
+        }
+        if (layout_.btn_players[s].contains(x, y)) {
             return static_cast<Control>(static_cast<uint8_t>(Control::Player0) + s);
         }
     }
@@ -671,12 +707,27 @@ bool ReplayDock3D::handle_mouse_up(int32_t x, int32_t y, uint8_t button,
         case Control::Auto:
             out_cmd = ReplayDockCommand{ReplayDockCommandKind::SetFollowTarget, static_cast<int>(FollowTarget::Auto)};
             return true;
+        case Control::Lock:
+            out_cmd = ReplayDockCommand{ReplayDockCommandKind::ToggleCameraLock, state.camera_locked ? 0 : 1};
+            return true;
         case Control::Player0:
         case Control::Player1:
         case Control::Player2:
         case Control::Player3: {
             const int seat = static_cast<int>(static_cast<uint8_t>(was_pressed) - static_cast<uint8_t>(Control::Player0));
             out_cmd = ReplayDockCommand{ReplayDockCommandKind::SetFollowTarget, seat};
+            return true;
+        }
+        case Control::VisionAll:
+            out_cmd = ReplayDockCommand{ReplayDockCommandKind::SetVisionSeat, kReplayVisionAll};
+            return true;
+        case Control::VisionPlayer0:
+        case Control::VisionPlayer1:
+        case Control::VisionPlayer2:
+        case Control::VisionPlayer3: {
+            const int seat = static_cast<int>(was_pressed) - static_cast<int>(Control::VisionPlayer0);
+            out_cmd = ReplayDockCommand{ReplayDockCommandKind::SetVisionSeat,
+                                        state.vision_seat == seat ? kReplayVisionAll : seat};
             return true;
         }
         case Control::Scrubber:

@@ -212,7 +212,7 @@ void SimulationEngine::init(const ants::assets::LevelData& level_in, uint32_t ra
 
     impl_->started_mask_ = impl_->alive_mask();
     impl_->reset_fog_grids(static_cast<size_t>(impl_->grid_.width()) * static_cast<size_t>(impl_->grid_.height()));
-    if (impl_->fog_of_war_enabled_) {
+    if (impl_->sim_fog_active()) {
         impl_->update_fog_of_war();
     }
 }
@@ -249,7 +249,7 @@ void SimulationEngine::init_test_world(uint32_t width, uint32_t height, uint32_t
     impl_->started_mask_ = 0x0Fu;                       // (every team of a test world has its eggs and is in the match, whether a hill could hatch them or not)
 
     impl_->reset_fog_grids(static_cast<size_t>(impl_->grid_.width()) * static_cast<size_t>(impl_->grid_.height()));
-    if (impl_->fog_of_war_enabled_) {
+    if (impl_->sim_fog_active()) {
         impl_->update_fog_of_war();
     }
 }
@@ -355,7 +355,7 @@ void SimulationEngine::tick() {
 
     // 7. The flower droppers (FDTASK poll, drop effect cue and landing) run in movement_tick() on the original's own clock.
 
-    if (impl_->fog_of_war_enabled_) {
+    if (impl_->sim_fog_active()) {
         impl_->update_fog_of_war();
     }
 
@@ -767,7 +767,7 @@ void SimulationEngine::accept_alliance(uint8_t responding_player, uint8_t propos
     if (responding_player >= MAX_PLAYERS || proposing_player >= MAX_PLAYERS) return;
     impl_->stats_.set_alliance(responding_player, proposing_player);
     impl_->stats_.clear_pending_invite(responding_player);
-    if (impl_->fog_of_war_enabled_ && impl_->fog_mode_ == FogMode::Tactical3State) {
+    if (impl_->sim_fog_active() && impl_->fog_mode_ == FogMode::Tactical3State) {
         impl_->update_fog_of_war();
     }
     impl_->world_state_dirty_ = true;
@@ -797,7 +797,7 @@ void SimulationEngine::break_alliance(uint8_t player_id) {
     if (player_id >= MAX_PLAYERS) return;
     const uint8_t old_ally = impl_->stats_.get_alliance(player_id);
     impl_->stats_.break_alliance(player_id);
-    if (impl_->fog_of_war_enabled_ && impl_->fog_mode_ == FogMode::Tactical3State) {
+    if (impl_->sim_fog_active() && impl_->fog_mode_ == FogMode::Tactical3State) {
         impl_->update_fog_of_war();
     }
     impl_->world_state_dirty_ = true;
@@ -812,7 +812,7 @@ void SimulationEngine::break_alliance(uint8_t p1, uint8_t p2) {
     if (p1 >= MAX_PLAYERS || p2 >= MAX_PLAYERS) return;
     const bool were_allied = impl_->stats_.are_allies(p1, p2) && p1 != p2;
     impl_->stats_.break_alliance(p1, p2);
-    if (impl_->fog_of_war_enabled_ && impl_->fog_mode_ == FogMode::Tactical3State) {
+    if (impl_->sim_fog_active() && impl_->fog_mode_ == FogMode::Tactical3State) {
         impl_->update_fog_of_war();
     }
     impl_->world_state_dirty_ = true;
@@ -835,7 +835,7 @@ void SimulationEngine::form_alliance(uint8_t p1, uint8_t p2) {
 
 void SimulationEngine::form_team_group(uint8_t mask) {
     impl_->stats_.set_team_group(mask);
-    if (impl_->fog_of_war_enabled_ && impl_->fog_mode_ == FogMode::Tactical3State) {
+    if (impl_->sim_fog_active() && impl_->fog_mode_ == FogMode::Tactical3State) {
         impl_->update_fog_of_war();
     }
     impl_->world_state_dirty_ = true;
@@ -950,10 +950,16 @@ const WorldState& SimulationEngine::get_world_state() const {
         impl_->world_state_cache_.dropped_mask = impl_->dropped_mask_;
         impl_->world_state_cache_.match_result = impl_->make_match_result();
         impl_->world_state_cache_.game_mode = impl_->game_mode_;
-        impl_->world_state_cache_.fog_of_war_enabled = impl_->fog_of_war_enabled_;
-        impl_->world_state_cache_.fog_tactical = impl_->fog_of_war_enabled_ && (impl_->fog_mode_ == FogMode::Tactical3State);
-        impl_->world_state_cache_.fog_revealed = impl_->fog_revealed_;
-        impl_->world_state_cache_.fog_visibility = impl_->fog_visibility_;
+        const bool expose_fog = impl_->fog_of_war_enabled_ && !impl_->observer_all_vision_;
+        impl_->world_state_cache_.fog_of_war_enabled = expose_fog;
+        impl_->world_state_cache_.fog_tactical = expose_fog && (impl_->fog_mode_ == FogMode::Tactical3State);
+        if (expose_fog) {
+            impl_->world_state_cache_.fog_revealed = impl_->fog_revealed_;
+            impl_->world_state_cache_.fog_visibility = impl_->fog_visibility_;
+        } else {
+            impl_->world_state_cache_.fog_revealed.clear();
+            impl_->world_state_cache_.fog_visibility.clear();
+        }
         impl_->world_state_dirty_ = false;
     }
     return impl_->world_state_cache_;
@@ -979,7 +985,7 @@ void SimulationEngine::set_match_time_remaining_ms(uint32_t ms) {
 
 void SimulationEngine::set_game_mode(GameMode mode) {
     impl_->game_mode_ = mode;
-    impl_->hill_open_187_ = false; impl_->end_fix_187_ = true; impl_->no_drops_187_ = true; impl_->last_side_rule_ = true; impl_->fire_wall_as_original_ = true; impl_->ignore_orphan_water_block4_ = true; impl_->file_bombs_neutral_ = true; impl_->ignore_orphan_block4_all_ = true; impl_->clear_absent_hill_solid_ = true; impl_->bite_skips_empty_record_ = true; impl_->path_answers_after_commands_ = true; impl_->cantgo_holding_returns_home_ = true;       // (the rules of a match that is played now; the player of an old recording says otherwise after this: set_hill_open_187, set_end_fix_187, set_no_drops_187, set_last_side_rule, set_fire_wall_as_original, set_ignore_orphan_water_block4, set_file_bombs_neutral, set_ignore_orphan_block4_all, set_clear_absent_hill_solid, set_bite_skips_empty_record, set_path_answers_after_commands, set_cantgo_holding_returns_home)
+    impl_->hill_open_187_ = false; impl_->end_fix_187_ = true; impl_->no_drops_187_ = true; impl_->last_side_rule_ = true; impl_->fire_wall_as_original_ = true; impl_->ignore_orphan_water_block4_ = true; impl_->file_bombs_neutral_ = true; impl_->ignore_orphan_block4_all_ = true; impl_->clear_absent_hill_solid_ = true; impl_->bite_skips_empty_record_ = true; impl_->path_answers_after_commands_ = true; impl_->cantgo_holding_returns_home_ = true; impl_->fow_raid_hides_unseen_fire_ = true; impl_->attack_ignores_mate_claims_ = true;       // (the rules of a match that is played now; the player of an old recording says otherwise after this: set_hill_open_187, set_end_fix_187, set_no_drops_187, set_last_side_rule, set_fire_wall_as_original, set_ignore_orphan_water_block4, set_file_bombs_neutral, set_ignore_orphan_block4_all, set_clear_absent_hill_solid, set_bite_skips_empty_record, set_path_answers_after_commands, set_cantgo_holding_returns_home, set_fow_raid_hides_unseen_fire, set_attack_ignores_mate_claims)
     impl_->world_state_dirty_ = true;
 }
 
@@ -989,14 +995,37 @@ GameMode SimulationEngine::game_mode() const noexcept {
 
 void SimulationEngine::set_fog_of_war_enabled(bool enabled) {
     impl_->fog_of_war_enabled_ = enabled;
-    if (enabled) {
+    impl_->match_fog_of_war_ = enabled;
+    if (impl_->sim_fog_active()) {
         impl_->update_fog_of_war();
     }
     impl_->world_state_dirty_ = true;
 }
 
 bool SimulationEngine::is_fog_of_war_enabled() const {
-    return impl_->fog_of_war_enabled_;
+    return impl_->fog_of_war_enabled_ && !impl_->observer_all_vision_;
+}
+
+void SimulationEngine::set_observer_all_vision(bool all_vision) {
+    if (impl_->observer_all_vision_ == all_vision) return;
+    impl_->observer_all_vision_ = all_vision;
+    impl_->world_state_dirty_ = true;
+}
+
+bool SimulationEngine::is_observer_all_vision() const noexcept {
+    return impl_->observer_all_vision_;
+}
+
+void SimulationEngine::set_match_fog_of_war(bool enabled) {
+    impl_->match_fog_of_war_ = enabled;
+    if (impl_->sim_fog_active()) {
+        impl_->update_fog_of_war();
+    }
+    impl_->world_state_dirty_ = true;
+}
+
+bool SimulationEngine::match_fog_of_war() const noexcept {
+    return impl_->match_fog_of_war_;
 }
 
 void SimulationEngine::set_fog_mode(FogMode mode) {
@@ -1004,7 +1033,7 @@ void SimulationEngine::set_fog_mode(FogMode mode) {
     impl_->fog_mode_ = mode;
     const size_t total_tiles = static_cast<size_t>(impl_->grid_.width()) * static_cast<size_t>(impl_->grid_.height());
     impl_->reset_fog_grids(total_tiles);
-    if (impl_->fog_of_war_enabled_) {
+    if (impl_->sim_fog_active()) {
         impl_->update_fog_of_war();
     }
     impl_->world_state_dirty_ = true;
@@ -1037,8 +1066,12 @@ const std::vector<uint8_t>& SimulationEngine::team_visibility_grid(uint8_t team_
 }
 
 void SimulationEngine::adopt_explored_ground_of(const SimulationEngine& other) {
-    if (!impl_->fog_of_war_enabled_) return;
+    if (!impl_->sim_fog_active() && !other.impl_->sim_fog_active()) return;
     bool changed = false;
+    if (impl_->match_fog_of_war_ != other.impl_->match_fog_of_war_) {
+        impl_->match_fog_of_war_ = other.impl_->match_fog_of_war_;
+        changed = true;
+    }
     if (impl_->fog_mode_ != other.impl_->fog_mode_) {
         impl_->fog_mode_ = other.impl_->fog_mode_;
         changed = true;
@@ -1061,11 +1094,17 @@ void SimulationEngine::adopt_explored_ground_of(const SimulationEngine& other) {
 void SimulationEngine::set_viewing_player_id(uint8_t player_id) {
     impl_->viewing_player_id_ = player_id;
     if (impl_->fog_mode_ == FogMode::Classic2State) {
-        for (auto& ant : impl_->ants_) {                       // a new viewer looks at its ants afresh (as a program that starts as that team would)
-            if (ant) ant->fog_tile_x = ant->fog_tile_y = -1;
-        }
         if (impl_->fog_of_war_enabled_) {
-            impl_->update_fog_of_war();
+            const size_t total_tiles = static_cast<size_t>(impl_->grid_.width()) * static_cast<size_t>(impl_->grid_.height());
+            const uint8_t viewer = (player_id < MAX_PLAYERS) ? player_id : uint8_t{0};
+            if (impl_->team_fog_state_[viewer].size() == total_tiles && total_tiles > 0u) {
+                impl_->sync_viewer_fog_from_team();
+            } else {
+                for (auto& ant : impl_->ants_) {                       // a new viewer looks at its ants afresh (as a program that starts as that team would)
+                    if (ant) ant->fog_tile_x = ant->fog_tile_y = -1;
+                }
+                impl_->update_fog_of_war();
+            }
         }
     } else if (impl_->fog_of_war_enabled_) {
         const size_t total_tiles = static_cast<size_t>(impl_->grid_.width()) * static_cast<size_t>(impl_->grid_.height());

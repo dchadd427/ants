@@ -26,6 +26,7 @@
 #include "ants_app/pedestal.hpp"
 #include "ants_app/screen_layout.hpp"
 #include "ants_app/shell_layout.hpp"
+#include "ants_app/attack_alerts.hpp"
 #include "ants_app/status_line.hpp"
 #include "ants_app/tactical_ping.hpp"
 
@@ -165,6 +166,14 @@ public:
     /// `announce` false: no start news (the "Welcome" status text and the news flash "Game started!"): the screen of a match that this machine rejoins, which is not starting
     void init(uint8_t local_player_id = 0, bool announce = true);
     uint8_t local_player_id() const noexcept { return local_player_id_; }       // the seat that init() was given (the tests ask what a screen was left with)
+    /// Lightweight spectator POV switch for replays / live spectate: updates the HUD & minimap
+    /// perspective team without resetting chat history, replay dock state, or camera position.
+    void set_spectator_pov_team(uint8_t team_id) noexcept {
+        if (team_id < 4u && local_player_id_ != team_id) {
+            local_player_id_ = team_id;
+            radar_3d_frame_valid_ = false;
+        }
+    }
     void reset(bool announce = true);
 
     // Per-tick / per-frame update
@@ -233,6 +242,28 @@ public:
     void cancel_ping_wheel() noexcept;
     const std::vector<TacticalPing>& tactical_pings() const noexcept { return tactical_pings_; }
     const PingWheelState& ping_wheel() const noexcept { return ping_wheel_; }
+
+    // Minimap under-attack alert tracking & Spacebar jump-to-alert (Issue #239)
+    void reset_attack_alerts() noexcept {
+        attack_alerts_.reset();
+    }
+    void set_attack_alert_clock_ms(uint64_t now_ms) noexcept {
+        attack_alert_clock_external_ = true;
+        attack_alert_clock_ms_ = now_ms;
+        attack_alerts_.prune(now_ms);
+    }
+    uint64_t attack_alert_clock_ms() const noexcept { return attack_alert_clock_ms_; }
+    bool observe_attack_alerts(const sim::WorldState& world, uint32_t tick, uint64_t now_ms) {
+        attack_alert_clock_external_ = true;
+        attack_alert_clock_ms_ = now_ms;
+        return attack_alerts_.on_tick(world, tick, now_ms, local_player_id_);
+    }
+    bool record_attack_alert(int32_t world_x, int32_t world_y, uint8_t team_id, bool is_ally,
+                             AttackAlertKind kind = AttackAlertKind::UnitDamaged) noexcept {
+        return attack_alerts_.record_alert(world_x, world_y, team_id, is_ally, kind, attack_alert_clock_ms_);
+    }
+    bool jump_to_attack_alert(ViewportCamera& camera, const sim::WorldState& world) noexcept;
+    const AttackAlertTracker& attack_alerts() const noexcept { return attack_alerts_; }
 
     // Chat System & Text Input: the chat box is always active while the option "Participate In Chat" is on (there is no focus)
     const std::string& get_chat_input() const noexcept { return chat_input_; }
@@ -362,7 +393,8 @@ public:
     int32_t get_selected_base_team_id() const noexcept { return selected_base_team_id_; }
     bool is_ant_selected(uint32_t id) const noexcept;
     void select_all_friendly(const sim::WorldState& world);
-    void select_ants_in_rect(int32_t x1, int32_t y1, int32_t x2, int32_t y2, const sim::WorldState& world, bool additive = false);
+    void select_ants_in_rect(int32_t x1, int32_t y1, int32_t x2, int32_t y2, const sim::WorldState& world,
+                             bool additive = false, const ViewportCamera* camera = nullptr);
     bool is_multi_select() const noexcept { return is_multi_select_mode_ || selected_ant_ids_.size() > 1; }
 
     // Input task (Ants.exe INPUT, every 50 ms): edge scrolling with the pointer and the minimap drag; see edge_scroll.hpp. `map_w` / `map_h`
@@ -402,6 +434,16 @@ public:
     /// sets it (Application::start_replay): a match that is played is the same.
     void set_view_only(bool on) noexcept { view_only_ = on; view_only_pressed_ = false; }
     bool view_only() const noexcept { return view_only_; }
+    /// Disables screen-edge scrolling and edge-scroll cursor arrows (e.g. while Auto-Follow or Camera Lock is active in replay/spectate).
+    void set_edge_scroll_disabled(bool on) noexcept { edge_scroll_disabled_ = on; }
+    bool edge_scroll_disabled() const noexcept { return edge_scroll_disabled_; }
+    /// Prevents minimap clicks/drags from panning the camera (while hands-free Camera Lock is active in replay/spectate).
+    void set_minimap_pan_locked(bool on) noexcept {
+        minimap_pan_locked_ = on;
+        if (on) is_radar_dragging_ = false;
+    }
+    bool minimap_pan_locked() const noexcept { return minimap_pan_locked_; }
+    bool is_radar_dragging() const noexcept { return is_radar_dragging_; }
     /// The ring on the minimap that shows where the busiest place is now (the camera of a replay, docs/REPLAYS.md "The camera"; not always the place that the camera is locked on): solid when the camera is Auto, dashed when it is only a hint
     void set_camera_ring(bool shown, int32_t world_x, int32_t world_y, bool solid) noexcept {
         ring_shown_ = shown;
@@ -495,7 +537,8 @@ public:
     /// [x-20, x+20) x [y-32, y+16)); overlaps tie-break by squared distance to the hitbox center (px, (top + bottom) / 2).
     /// There is no filter: dying, flying, drowning, scuffling and underground ants are hit as well, and tactical fog hides
     /// undrawn ants.
-    const sim::AntSnapshot* pick_ant_at(const sim::WorldState& world, int32_t world_x, int32_t world_y) const;
+    const sim::AntSnapshot* pick_ant_at(const sim::WorldState& world, int32_t world_x, int32_t world_y,
+                                        const ViewportCamera* camera = nullptr) const;
 
 
     // Pedestal Action Buttons
@@ -786,10 +829,12 @@ private:
                                                              sim::GroupSpecialKind kind,
                                                              const std::vector<sim::TileCoord>& tiles) const;
     /// Closest attackable enemy ant (non-own, non-ally, not standing on a hill, visible under tactical fog) whose click box contains (world_x, world_y).
-    const sim::AntSnapshot* pick_attackable_enemy_at(const sim::WorldState& world, int32_t world_x, int32_t world_y) const;
+    const sim::AntSnapshot* pick_attackable_enemy_at(const sim::WorldState& world, int32_t world_x, int32_t world_y,
+                                                     const ViewportCamera* camera = nullptr) const;
     /// Picks the ant for cursor/click resolution: when friendly ant(s) are selected and `allow_attack_priority` is true, an overlapping attackable enemy ant takes precedence over an already-selected friendly ant.
     const sim::AntSnapshot* pick_ant_for_action(const sim::WorldState& world, int32_t world_x, int32_t world_y,
-                                                PanelMode panel, bool allow_attack_priority) const;
+                                                PanelMode panel, bool allow_attack_priority,
+                                                const ViewportCamera* camera = nullptr) const;
     /// Shared cursor evaluation used by evaluate_cursor() (`shift = false`) and pointer_click() (respecting `shift` for friendly toggle).
     CursorType evaluate_cursor_with_shift(int32_t screen_x, int32_t screen_y,
                                           const sim::WorldState& world,
@@ -851,6 +896,7 @@ private:
     size_t radar_3d_frame_plants_count_{0};
     size_t radar_3d_frame_hills_count_{0};
     std::array<uint8_t, sim::MAX_PLAYERS> radar_3d_frame_alliances_{};
+    std::array<uint8_t, sim::MAX_PLAYERS> radar_3d_frame_alliance_masks_{};
     uint8_t radar_3d_frame_local_player_{0};
     bool radar_3d_frame_fog_{false};
     bool radar_3d_frame_fog_tactical_{false};
@@ -1004,11 +1050,20 @@ private:
     void render_ping_wheel(IRenderer& renderer) const;
     void render_radar_pings(IRenderer& renderer, int32_t rx, int32_t ry, int32_t rw, int32_t rh,
                             int64_t world_w_px, int64_t world_h_px) const;
+    void render_radar_attack_alerts(IRenderer& renderer, int32_t rx, int32_t ry, int32_t rw, int32_t rh,
+                                    int64_t world_w_px, int64_t world_h_px, bool modern_3d) const;
     std::vector<TacticalPing> tactical_pings_;
     PingWheelState ping_wheel_{};
     bool quick_ping_armed_{false};
+    bool edge_scroll_disabled_{false};
+    bool minimap_pan_locked_{false};
     uint64_t ping_clock_ms_{0};
     std::function<void(PingKind, float, float)> ping_cb_{nullptr};
+
+    // Minimap under-attack alert tracker & animation clock (Issue #239)
+    AttackAlertTracker attack_alerts_{};
+    uint64_t attack_alert_clock_ms_{0};
+    bool attack_alert_clock_external_{false};
 };
 
 } // namespace ants::app

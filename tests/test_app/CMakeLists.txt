@@ -1723,3 +1723,46 @@ endif()
 
 add_test(NAME test_group_specials_hud COMMAND test_group_specials_hud)
 set_tests_properties(test_group_specials_hud PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Issue #239: Minimap under-attack pulse alerts, audio throttle & Spacebar camera jump tests
+add_executable(test_attack_alerts
+    test_attack_alerts.cpp
+)
+
+target_include_directories(test_attack_alerts PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_attack_alerts PRIVATE
+    ants_app
+    ants_ai
+    ants_net
+    ants_sim
+    ants_assets
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_attack_alerts PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_attack_alerts PRIVATE ws2_32 winmm crypt32)
+    if(DEFINED SDL2_DLL)
+        add_custom_command(TARGET test_attack_alerts POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_DLL}" "$<TARGET_FILE_DIR:test_attack_alerts>"
+        )
+    endif()
+    if(DEFINED SDL2_TTF_DLL)
+        add_custom_command(TARGET test_attack_alerts POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_TTF_DLL}" "$<TARGET_FILE_DIR:test_attack_alerts>"
+        )
+    endif()
+endif()
+
+add_test(NAME test_attack_alerts COMMAND test_attack_alerts)
+set_tests_properties(test_attack_alerts PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

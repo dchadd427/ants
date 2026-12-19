@@ -607,10 +607,13 @@ void draw_podium_panels(IRenderer& r,
                 r.fill_rect(rr.row_box.x, rr.row_box.y + 2, 2, rr.row_box.h - 4, team_col);
             }
 
-            // Rank pill
+            // Rank pill (standard competition ranking: tied rows share their earliest 1-based rank)
+            const size_t row_rank = scorecard_row_rank(m, i + 1u);
             r.fill_rect(rr.rank_pill.x, rr.rank_pill.y, rr.rank_pill.w, rr.rank_pill.h, kPanelTile);
-            r.draw_rect(rr.rank_pill.x, rr.rank_pill.y, rr.rank_pill.w, rr.rank_pill.h, ColorRGBA{150, 174, 198, 56});
-            draw_text_centered(r, "#" + std::to_string(i + 2), rr.rank_pill, is_you ? kGold : kTextSecondary, FontSize::Px12);
+            r.draw_rect(rr.rank_pill.x, rr.rank_pill.y, rr.rank_pill.w, rr.rank_pill.h,
+                        row_rank == 1u ? with_alpha(kGold, 140) : ColorRGBA{150, 174, 198, 56});
+            draw_text_centered(r, "#" + std::to_string(row_rank), rr.rank_pill,
+                               (is_you || row_rank == 1u) ? kGold : kTextSecondary, FontSize::Px12);
 
             // Live 3D portrait(s)
             draw_medallion_well(r, rr.portrait_a, row.first, false);

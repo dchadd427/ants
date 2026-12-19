@@ -174,6 +174,8 @@ public:
     virtual void flush_batch() {}
     /// Requests a synchronous GPU flush on the next present() so DWM / OS screenshot tools capture a fresh frame.
     virtual void set_present_sync(bool sync) { (void)sync; }
+    virtual void set_opaque_backbuffer_alpha(bool opaque) noexcept { (void)opaque; }
+    virtual bool opaque_backbuffer_alpha() const noexcept { return false; }
     /// Sets the OpenGL swap interval (1 = tear-free VSync, 0 = immediate). Returns true on success.
     virtual bool set_swap_interval(int32_t interval) { (void)interval; return false; }
     /// Returns the active swap interval (1+ = tear-free VSync, 0 = immediate/unavailable, -1 = adaptive tear).
@@ -318,6 +320,9 @@ public:
     void copy_f(TextureHandle tex, const SDL_Rect* src, const SDL_FRect* dst) override;
     bool read_pixels_rgba(const SDL_Rect* area, uint8_t* out_rgba, int32_t pitch) override;
     void set_present_sync(bool sync) override { present_sync_ = sync; }
+    void set_opaque_backbuffer_alpha(bool opaque) noexcept override { opaque_backbuffer_alpha_ = opaque; }
+    bool opaque_backbuffer_alpha() const noexcept override { return opaque_backbuffer_alpha_; }
+    void enforce_opaque_default_backbuffer_alpha();
     bool set_swap_interval(int32_t interval) override;
     int32_t swap_interval() const noexcept override;
     void flush_batch() override { flush(); }
@@ -388,6 +393,7 @@ private:
     BlendMode batch_blend_{BlendMode::None};
     ScaleMode batch_scale_{ScaleMode::Nearest};
     bool present_sync_{false};
+    bool opaque_backbuffer_alpha_{false};
     std::string last_error_;
 };
 

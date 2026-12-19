@@ -128,7 +128,7 @@ const GameMenuPanel::Item* find_part(const std::vector<GameMenuPanel::Item>& lis
 
 void test_defaults_and_catalog() {
     const auto& cat = hotkey_catalog();
-    ASSERT_EQ(cat.size(), size_t{11});
+    ASSERT_EQ(cat.size(), size_t{12});
 
     struct Expected {
         HotkeyAction action;
@@ -137,23 +137,24 @@ void test_defaults_and_catalog() {
         const char* def;
         bool play_only;
     };
-    const Expected expected[11] = {
-        {HotkeyAction::SelectAll,    "hotkey_select_all",    "Select all ants",       "Ctrl+A", true},
-        {HotkeyAction::HomeHill,     "hotkey_home_hill",     "Home anthill",          "Ctrl+H", true},
-        {HotkeyAction::NextAnt,      "hotkey_next_ant",      "Next ant",              "Ctrl+N", true},
-        {HotkeyAction::PrevAnt,      "hotkey_prev_ant",      "Previous ant",          "Ctrl+P", true},
-        {HotkeyAction::Stop,         "hotkey_stop",          "Stop ants",             "Ctrl+S", true},
-        {HotkeyAction::HealthMarks,  "hotkey_health_marks",  "Health marks",          "Ctrl+L", false},
-        {HotkeyAction::QuickPing,    "hotkey_quick_ping",    "Quick tactical ping",   "G",      true},
-        {HotkeyAction::OpenSettings, "hotkey_open_settings", "Open settings",         "Ctrl+O", false},
-        {HotkeyAction::QuitDialog,   "hotkey_quit_dialog",   "Quit / Leave dialog",   "Ctrl+Q", false},
-        {HotkeyAction::VoteWait,     "hotkey_vote_wait",     "Vote: Wait for player", "F2",     true},
-        {HotkeyAction::VoteContinue, "hotkey_vote_continue", "Vote: Continue match",  "F3",     true},
+    const Expected expected[12] = {
+        {HotkeyAction::SelectAll,       "hotkey_select_all",    "Select all ants",       "Ctrl+A", true},
+        {HotkeyAction::HomeHill,        "hotkey_home_hill",     "Home anthill",          "Ctrl+H", true},
+        {HotkeyAction::NextAnt,         "hotkey_next_ant",      "Next ant",              "Ctrl+N", true},
+        {HotkeyAction::PrevAnt,         "hotkey_prev_ant",      "Previous ant",          "Ctrl+P", true},
+        {HotkeyAction::Stop,            "hotkey_stop",          "Stop ants",             "Ctrl+S", true},
+        {HotkeyAction::HealthMarks,     "hotkey_health_marks",  "Health marks",          "Ctrl+L", false},
+        {HotkeyAction::QuickPing,       "hotkey_quick_ping",    "Quick tactical ping",   "G",      true},
+        {HotkeyAction::OpenSettings,    "hotkey_open_settings", "Open settings",         "Ctrl+O", false},
+        {HotkeyAction::QuitDialog,      "hotkey_quit_dialog",   "Quit / Leave dialog",   "Ctrl+Q", false},
+        {HotkeyAction::VoteWait,        "hotkey_vote_wait",     "Vote: Wait for player", "F2",     true},
+        {HotkeyAction::VoteContinue,    "hotkey_vote_continue", "Vote: Continue match",  "F3",     true},
+        {HotkeyAction::JumpAttackAlert, "hotkey_jump_alert",    "Jump to attack alert",  "Space",  true},
     };
 
     HotkeyMap map;
     ASSERT_FALSE(map.any_modified());
-    for (size_t i = 0; i < 11; ++i) {
+    for (size_t i = 0; i < 12; ++i) {
         ASSERT_TRUE(cat[i].action == expected[i].action);
         ASSERT_EQ(std::string(cat[i].ini_key), std::string(expected[i].key));
         ASSERT_EQ(std::string(cat[i].label), std::string(expected[i].label));
@@ -163,7 +164,7 @@ void test_defaults_and_catalog() {
         ASSERT_FALSE(map.is_modified(expected[i].action));
     }
     ASSERT_TRUE(hotkey_meta_by_id(-1) == nullptr);
-    ASSERT_TRUE(hotkey_meta_by_id(11) == nullptr);
+    ASSERT_TRUE(hotkey_meta_by_id(12) == nullptr);
 }
 
 void test_parse_format_and_reserved() {
@@ -377,6 +378,7 @@ void test_describe_json_hotkeys() {
     ASSERT_TRUE(json.find("\"hotkeys\":[") != std::string::npos);
     ASSERT_TRUE(json.find("{\"id\":4,\"key\":\"hotkey_stop\",\"label\":\"Stop ants\",\"chord\":\"Space\",\"def\":\"Ctrl+S\",\"playOnly\":1}") != std::string::npos);
     ASSERT_TRUE(json.find("{\"id\":6,\"key\":\"hotkey_quick_ping\",\"label\":\"Quick tactical ping\",\"chord\":\"G\",\"def\":\"G\",\"playOnly\":1}") != std::string::npos);
+    ASSERT_TRUE(json.find("{\"id\":11,\"key\":\"hotkey_jump_alert\",\"label\":\"Jump to attack alert\",\"chord\":\"Ctrl+S\",\"def\":\"Space\",\"playOnly\":1}") != std::string::npos);
 }
 
 void test_tutorial_hint_formatter_dynamic() {

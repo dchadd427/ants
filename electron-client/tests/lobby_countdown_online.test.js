@@ -49,8 +49,8 @@ test('Issue #165: index.html Countdown selector defaults to 10s with 0/5/10/15/3
   assert.match(block, /<option value="30">30 seconds<\/option>/);
 });
 
-test('Issue #165: AntsLobbyNet Protocol 36 encodes and decodes host-controlled countdown', () => {
-  assert.equal(NET.PROTOCOL, 36);
+test('Issue #165: AntsLobbyNet Protocol 36+ encodes and decodes host-controlled countdown', () => {
+  assert.ok(NET.PROTOCOL >= 36, `Expected NET.PROTOCOL >= 36, got ${NET.PROTOCOL}`);
   assert.equal(NET.DEFAULT_COUNTDOWN, 10);
   assert.equal(NET.MAX_COUNTDOWN, 60);
   assert.equal(NET.COUNTDOWN_UNSET, 255);

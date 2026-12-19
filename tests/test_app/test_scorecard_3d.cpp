@@ -11,6 +11,7 @@
 #include "ants_app/renderer.hpp"
 #include "ants_app/scorecard.hpp"
 #include "ants_app/scorecard_3d.hpp"
+#include "ants_app/potg_overlay_3d.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_test_paths.hpp"
 #include "test_assert.hpp"
@@ -76,6 +77,7 @@ public:
     int png_draws{0};
     int rect_fills{0};
     std::vector<std::string> texts;
+    std::vector<std::string> fg_texts;
     std::vector<r3d::PodiumStageParams> stages;
     std::vector<r3d::AntPortraitRequest> portraits;
 
@@ -88,9 +90,21 @@ public:
     }
     void fill_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA) override { ++rect_fills; }
     void draw_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA) override {}
-    void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA) override { texts.push_back(text); }
-    void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA, ants::app::FontSize) override { texts.push_back(text); }
-    void draw_text_squeezed(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA, ants::app::FontSize, int32_t) override { texts.push_back(text); }
+    static bool is_shadow(ants::assets::ColorRGBA col) noexcept {
+        return col.r == 4 && col.g == 8 && col.b == 12 && col.a == 195;
+    }
+    void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA col) override {
+        texts.push_back(text);
+        if (!is_shadow(col)) fg_texts.push_back(text);
+    }
+    void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA col, ants::app::FontSize) override {
+        texts.push_back(text);
+        if (!is_shadow(col)) fg_texts.push_back(text);
+    }
+    void draw_text_squeezed(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA col, ants::app::FontSize, int32_t) override {
+        texts.push_back(text);
+        if (!is_shadow(col)) fg_texts.push_back(text);
+    }
     void set_hud_team(uint8_t) override {}
 
     bool render_3d_podium_stage(const r3d::PodiumStageParams& params) override {
@@ -108,9 +122,17 @@ public:
         }
         return false;
     }
+    size_t count_exact(const std::string& needle) const {
+        size_t n = 0u;
+        for (const auto& t : fg_texts) {
+            if (t == needle) ++n;
+        }
+        return n;
+    }
     void clear() {
         sprite_draws = png_draws = rect_fills = 0;
         texts.clear();
+        fg_texts.clear();
         stages.clear();
         portraits.clear();
     }
@@ -542,6 +564,152 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(rec.portraits.back().ant_type, ants::sim::AntType::Thief);
     } TEST_END();
 
+    // 2i. Standard competition ranking for tied rows on the 3D Scorecard (Issue #222)
+    TEST_CASE("Tied colonies share competition rank (#3/#3, #1/#1/#3/#4, #1/#2/#2/#4, #1/#1/#1/#1) while quitters & 187 last-standing stay distinct") {
+        ants::assets::AssetArchive dummy_archive;
+        RecordingScorecardRenderer rec;
+
+        auto show_scores = [&](ScorecardModal& sc,
+                               std::array<int32_t, 4> scores,
+                               uint8_t local_seat = 0u,
+                               uint16_t quitter = ants::sim::NO_QUITTER,
+                               ants::sim::GameMode mode = ants::sim::GameMode::HighestScore,
+                               uint8_t standing = ants::sim::PLAYER_NEUTRAL) {
+            ants::sim::MatchResult mr{};
+            mr.is_over = true;
+            mr.present_mask = 0x0Fu;
+            mr.quitter = quitter;
+            mr.standing = standing;
+            for (size_t i = 0; i < 4; ++i) {
+                mr.stats[i].score = scores[i];
+                mr.stats[i].enemy_killed = static_cast<uint32_t>(std::max(0, scores[i]));
+                mr.final_scores[i] = scores[i];
+                if (standing == static_cast<uint8_t>(i)) mr.ants_left[i] = 5u;
+            }
+            mr.decide_winners();
+            sc.set_mode_3d(true);
+            sc.set_screen(960, 540, 1.0);
+            sc.set_player_names({"Green", "Red", "Blue", "Black"});
+            sc.set_report(make_full_report(mode == ants::sim::GameMode::Kills187, 0u));
+            sc.show(mr, local_seat, mode);
+            sc.update(0.35f);
+        };
+
+        // Case 1: 1495 / 1430 / 1055 / 1055 -> #1, #2, #3, #3 (exact Issue #222 repro)
+        {
+            ScorecardModal sc;
+            show_scores(sc, {1495, 1430, 1055, 1055}, 0u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 0u), 1u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 1u), 2u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 2u), 3u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 3u), 3u);
+            ASSERT_FALSE(ui3d::scorecard_row_is_tied(sc, 0u));
+            ASSERT_FALSE(ui3d::scorecard_row_is_tied(sc, 1u));
+            ASSERT_TRUE(ui3d::scorecard_row_is_tied(sc, 2u));
+            ASSERT_TRUE(ui3d::scorecard_row_is_tied(sc, 3u));
+
+            rec.clear();
+            sc.render(rec, dummy_archive);
+            ASSERT_EQ(rec.count_exact("#2"), 1u);
+            ASSERT_EQ(rec.count_exact("#3"), 2u);
+            ASSERT_EQ(rec.count_exact("#4"), 0u);
+
+            // Viewer tied for 3rd sees "You tied for 3rd." (not "You came 4th.") — even when placed at row index 3
+            show_scores(sc, {1495, 1430, 1055, 1055}, 3u);
+            const std::string sub_tied = ui3d::scorecard_subtitle(sc);
+            ASSERT_TRUE(sub_tied.find("You tied for 3rd.") != std::string::npos);
+            ASSERT_TRUE(sub_tied.find("4th") == std::string::npos);
+
+            // Untied 3rd-place viewer still sees "You came 3rd."
+            show_scores(sc, {1495, 1430, 1055, 900}, 2u);
+            const std::string sub_solo = ui3d::scorecard_subtitle(sc);
+            ASSERT_TRUE(sub_solo.find("You came 3rd.") != std::string::npos);
+        }
+
+        // Case 2: 1500 / 1500 / 1200 / 900 -> #1, #1, #3, #4 (2-way tie for 1st)
+        {
+            ScorecardModal sc;
+            show_scores(sc, {1500, 1500, 1200, 900}, 0u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 0u), 1u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 1u), 1u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 2u), 3u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 3u), 4u);
+
+            rec.clear();
+            sc.render(rec, dummy_archive);
+            ASSERT_EQ(rec.count_exact("#1"), 1u);  // row 1 in standings panel (#1 spotlight card uses "#1  MATCH WINNER")
+            ASSERT_EQ(rec.count_exact("#2"), 0u);
+            ASSERT_EQ(rec.count_exact("#3"), 1u);
+            ASSERT_EQ(rec.count_exact("#4"), 1u);
+        }
+
+        // Case 3: 1500 / 1200 / 1200 / 900 -> #1, #2, #2, #4 (2-way tie for 2nd)
+        {
+            ScorecardModal sc;
+            show_scores(sc, {1500, 1200, 1200, 900}, 0u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 0u), 1u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 1u), 2u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 2u), 2u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 3u), 4u);
+
+            rec.clear();
+            sc.render(rec, dummy_archive);
+            ASSERT_EQ(rec.count_exact("#2"), 2u);
+            ASSERT_EQ(rec.count_exact("#3"), 0u);
+            ASSERT_EQ(rec.count_exact("#4"), 1u);
+        }
+
+        // Case 4: 1500 / 1500 / 1500 / 1500 -> #1, #1, #1, #1 (4-way tie)
+        {
+            ScorecardModal sc;
+            show_scores(sc, {1500, 1500, 1500, 1500}, 0u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 0u), 1u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 1u), 1u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 2u), 1u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 3u), 1u);
+
+            rec.clear();
+            sc.render(rec, dummy_archive);
+            ASSERT_EQ(rec.count_exact("#1"), 3u);
+            ASSERT_EQ(rec.count_exact("#2"), 0u);
+            ASSERT_EQ(rec.count_exact("#3"), 0u);
+            ASSERT_EQ(rec.count_exact("#4"), 0u);
+        }
+
+        // Case 5: Quitter row with equal score does NOT tie with non-quitter -> #1, #2, #3, #4
+        {
+            ScorecardModal sc;
+            show_scores(sc, {1495, 1430, 1055, 1055}, 0u, 3u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 0u), 1u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 1u), 2u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 2u), 3u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 3u), 4u);
+            ASSERT_FALSE(ui3d::scorecard_row_is_tied(sc, 2u));
+            ASSERT_FALSE(ui3d::scorecard_row_is_tied(sc, 3u));
+            ASSERT_TRUE(ui3d::scorecard_row_is_quitter(sc, 3u));
+
+            rec.clear();
+            sc.render(rec, dummy_archive);
+            ASSERT_EQ(rec.count_exact("#2"), 1u);
+            ASSERT_EQ(rec.count_exact("#3"), 1u);
+            ASSERT_EQ(rec.count_exact("#4"), 1u);
+        }
+
+        // Case 6: Mode 187 last-standing row never ties with non-standing rows of equal kills -> #1, #2, #2, #4
+        {
+            ScorecardModal sc;
+            show_scores(sc, {18, 18, 18, 9}, 2u, ants::sim::NO_QUITTER, ants::sim::GameMode::Kills187, 2u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 0u), 1u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 1u), 2u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 2u), 2u);
+            ASSERT_EQ(ui3d::scorecard_row_rank(sc, 3u), 4u);
+            ASSERT_FALSE(ui3d::scorecard_row_is_tied(sc, 0u));
+            ASSERT_TRUE(ui3d::scorecard_row_is_tied(sc, 1u));
+            ASSERT_TRUE(ui3d::scorecard_row_is_tied(sc, 2u));
+            ASSERT_FALSE(ui3d::scorecard_row_is_tied(sc, 3u));
+        }
+    } TEST_END();
+
     // 3. Live OpenGL 3.3 Core Visual Verification & 6 Screenshot Captures using REAL .glb models
     TEST_CASE("Live OpenGL 3D Scorecard renders REAL .glb anthills & ant portraits with zero GL errors") {
         if (!require_gl && is_dummy_driver_env()) {
@@ -760,6 +928,75 @@ int main(int argc, char* argv[]) {
 #endif
         }
         SDL_Quit();
+    } TEST_END();
+
+    // 5. Play of the Game broadcast overlay banner layout, formatting, Skip hit-test, and zero-sprite rendering (Issue #225)
+    TEST_CASE("POTG broadcast overlay layout has zero overlap across 4:3/16:9/21:9, clean summaries, and responsive Skip hit-testing") {
+        const std::array<std::pair<int32_t, int32_t>, 4> sizes = {{
+            {640, 480}, {960, 540}, {1280, 720}, {1260, 540}
+        }};
+        for (const auto& [cw, ch] : sizes) {
+            const ui3d::PotgOverlayLayout l = ui3d::compute_potg_overlay_layout(cw, ch);
+            ASSERT_TRUE(inside(l.banner, cw, ch));
+            ASSERT_LE(l.banner.bottom(), ch - 24);
+            const std::array<LayoutRect, 6> parts = {{
+                l.accent_bar, l.eyebrow_box, l.name_box, l.summary_box, l.skip_btn, l.progress_track
+            }};
+            for (size_t i = 0; i < parts.size(); ++i) {
+                ASSERT_TRUE(contains(l.banner, parts[i]));
+                for (size_t j = i + 1; j < parts.size(); ++j) {
+                    ASSERT_FALSE(overlaps(parts[i], parts[j]));
+                }
+            }
+            ASSERT_TRUE(ui3d::potg_overlay_hit_skip(l, l.skip_btn.x, l.skip_btn.y));
+            ASSERT_TRUE(ui3d::potg_overlay_hit_skip(l, l.skip_btn.right() - 1, l.skip_btn.bottom() - 1));
+            ASSERT_FALSE(ui3d::potg_overlay_hit_skip(l, l.skip_btn.x - 1, l.skip_btn.y));
+            ASSERT_FALSE(ui3d::potg_overlay_hit_skip(l, l.skip_btn.right(), l.skip_btn.y));
+        }
+
+        // Pure heist summary never shows "0 kills"
+        MatchReport::Play heist{};
+        heist.present = true;
+        heist.kills = 0u;
+        heist.loot_stolen = 1250;
+        heist.raids = 3u;
+        heist.seconds = 4u;
+        heist.bonuses = MatchReport::kBigHeist | MatchReport::kClutchSwing;
+        const std::string heist_sum = ui3d::format_potg_summary(heist, "");
+        ASSERT_TRUE(heist_sum.find("1,250 pts") != std::string::npos);
+        ASSERT_TRUE(heist_sum.find("3-Thief heist") != std::string::npos);
+        ASSERT_TRUE(heist_sum.find("0 kills") == std::string::npos);
+
+        // Multi-kill + knockout summary
+        MatchReport::Play quad{};
+        quad.present = true;
+        quad.kills = 4u;
+        quad.seconds = 2u;
+        quad.bonuses = MatchReport::kMultiBurst | MatchReport::kKnockedOut;
+        const std::string quad_sum = ui3d::format_potg_summary(quad, "Obsidian");
+        ASSERT_TRUE(quad_sum.find("quad kill in 2 secs") != std::string::npos);
+        ASSERT_TRUE(quad_sum.find("knocked out Obsidian") != std::string::npos);
+
+        // Headless render verification (zero 1998 sprites, draws PLAY OF THE GAME + player + summary + Skip)
+        RecordingScorecardRenderer rec;
+        ui3d::PotgOverlayState st{};
+        st.active = true;
+        st.auto_triggered = true;
+        st.team_id = 2u;
+        st.player_name = "Azure";
+        st.summary_line = quad_sum;
+        st.clock_label = "7:00";
+        st.progress = 0.45f;
+        st.anim_time_sec = 0.5f;
+        st.skip_hovered = true;
+        const ui3d::PotgOverlayLayout lay = ui3d::compute_potg_overlay_layout(960, 540);
+        ui3d::render_potg_overlay_3d(rec, st, lay);
+        ASSERT_EQ(rec.sprite_draws, 0);
+        ASSERT_EQ(rec.png_draws, 0);
+        ASSERT_TRUE(rec.has_substr("PLAY OF THE GAME"));
+        ASSERT_TRUE(rec.has_substr("7:00"));
+        ASSERT_TRUE(rec.has_substr("Azure"));
+        ASSERT_TRUE(rec.has_substr("Skip"));
     } TEST_END();
 
     std::cout << "test_scorecard_3d: " << g_test_count << " tests, " << g_assert_count

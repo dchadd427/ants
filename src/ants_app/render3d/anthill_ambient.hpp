@@ -212,6 +212,35 @@ inline float anthill_mound_y(const AnthillSurface& h, float wx, float wz) noexce
     return anthill_eval_height(h, wx, wz, true, true);
 }
 
+struct AnthillBurrowPose {
+    float wx;
+    float wz;
+    float hill_y;
+    float burrow_depth;
+    float scale_mul{1.0f};
+};
+
+inline AnthillBurrowPose eval_anthill_burrow_pose(const AnthillSurface& hill, float tx, float tz,
+                                                  float ground_anchor_z_offset, float clip_u,
+                                                  bool is_hatch) noexcept {
+    using anthill_detail::lerpf;
+    using anthill_detail::smooth01;
+    const float dist = std::hypot(tx - (hill.anchor_c + 0.5f), tz - (hill.anchor_r + 0.5f));
+    const float climb = 1.0f - smooth01(dist / 1.40f);
+    const float ax = lerpf(tx, hill.crater_wx, climb);
+    const float az = lerpf(tz + ground_anchor_z_offset, hill.crater_wz, climb);
+    const float arrival_y = lerpf(anthill_surface_y(hill, ax, az), kHillCraterRimY, climb) + 0.02f * climb;
+    const float u = anthill_detail::clamp01(clip_u);
+    const float phase = is_hatch ? 1.0f - u : std::min(u, 1.0f - u);
+    const float center = smooth01(phase / (is_hatch ? 0.40f : 0.18f));
+    // The clip supplies the plunge. Seat it slightly lower and cull only at
+    // depth > 0.94 (Enter ~0.427..0.573, Hatch through ~0.042).
+    const float depth = is_hatch ? 1.0f - smooth01(u / 0.28f)
+                                 : smooth01((phase - 0.24f) / 0.22f);
+    return {lerpf(ax, hill.crater_wx, center), lerpf(az, hill.crater_wz, center),
+            lerpf(arrival_y, kHillCraterRimY + 0.02f, center) - 0.12f * depth, depth};
+}
+
 struct AmbientBugPose {
     bool visible{false};
     float x{0.0f};
