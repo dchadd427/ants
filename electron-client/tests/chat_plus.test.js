@@ -931,14 +931,14 @@ test('Section 26: Mobile long-press reveals out-of-flow actions, cancels on move
   assert.equal(row1.classList.contains('is-actions-open'), false, 'Escape dismisses open actions');
 });
 
-test('Section 26: chat_talk.js 879-emoji kit + voice-to-text mount, ASCII room limit, and mic hiding', () => {
+test('Section 26: chat_talk.js 61-icon golden-glass pack + voice-to-text mount, ASCII room limit, and mic hiding', () => {
   const talk = require(path.join(CLIENT_DIR, 'renderer', 'chat_talk.js'));
   const tab = talk.table();
-  assert.equal(tab.all.length, 879, 'chat_talk must carry all 879 Unicode 9 single-codepoint emojis');
-  assert.equal(tab.groups.length, 8, 'chat_talk must have 8 emoji categories');
+  assert.equal(tab.all.length, 61, 'chat_talk must carry all 61 custom Nano Banana golden-glass emojis');
+  assert.equal(tab.groups.length, 3, 'chat_talk must have 3 golden-glass emoji categories (ants, reactions, hype)');
 
   const antResults = talk.search(tab, 'ant');
-  assert.ok(antResults.some((e) => e.name === 'Ant'), 'keyword search finds Ant emoji');
+  assert.ok(antResults.some((e) => e.id === 'ant') && antResults.some((e) => e.id === 'thiefant'), 'keyword search finds all ant-class golden-glass emojis');
 
   // Room chat ASCII-only speak strips non-ASCII and respects 100-char limit
   const spoken = talk.speak('hi', 'hello \u{1F41C} world <script>', '', 100, true);
@@ -1405,7 +1405,7 @@ test('#95 & #107 client platform formatter, guest menu actions, and wiring check
   assert.deepEqual(guestMenuInLobby, ['invite', 'copy']);
 
   const chatPlusSrc = readClientFile('renderer/chat_plus.js');
-  assert.ok(chatPlusSrc.includes('chat-react-more-btn') && chatPlusSrc.includes('openFullReactEmojiPicker'), '#105 expanded reaction picker wired');
+  assert.ok(chatPlusSrc.includes('chat-react-more-btn') && chatPlusSrc.includes('openReaction') && !chatPlusSrc.includes('openFullReactEmojiPicker'), '#105 expanded reaction picker wired to the one unified picker (#363)');
   assert.ok(chatPlusSrc.includes('player-ctx-client'), '#95 Admin/Mod-only client platform header wired');
 
   const appSrc = readClientFile('renderer/app.js');

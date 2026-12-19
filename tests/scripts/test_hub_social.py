@@ -39,35 +39,19 @@ def make_world(limits=None):
 
 
 def extract_chat_talk_emojis():
-    """Decode all single-codepoint emojis from electron-client/renderer/chat_talk.js GROUPS table."""
+    """Decode all reactable Unicode emojis from electron-client/renderer/chat_talk.js GROUPS table."""
     talk_path = os.path.join(REPO, "electron-client", "renderer", "chat_talk.js")
     with open(talk_path, "r", encoding="utf-8") as fh:
         src = fh.read()
     m = re.search(r"var GROUPS = \[(.*?)\n    \];", src, re.DOTALL)
     assert m, "GROUPS table not found in chat_talk.js"
-    # Concatenate string literals inside each group entry
-    strings = re.findall(r"'((?:[^'\\]|\\.)*)'", m.group(1))
-    emojis = []
-    cp = 0
-    for s in strings:
-        if ";" not in s:
-            continue
-        for token in s.split(";"):
-            token = token.strip()
-            if not token:
-                continue
-            if token.startswith("@"):
-                cp = int(token[1:], 16)
-            else:
-                emojis.append(chr(cp))
-                cp += 1
-    return emojis
+    return [uni for uni in re.findall(r"\['[a-z0-9]+',\s*'[^']+',\s*'([^']*)'", m.group(1)) if uni]
 
 
 class TheReactions(unittest.TestCase):
     def test_valid_reaction_emoji_accepts_catalog_and_rejects_abuse(self):
         emojis = extract_chat_talk_emojis()
-        self.assertGreater(len(emojis), 500)
+        self.assertEqual(len(emojis), 50)
         for em in emojis:
             self.assertTrue(react_mod.valid_reaction_emoji(em), "catalog emoji rejected: U+%04X %r" % (ord(em[0]), em))
         # Valid compound emojis: skin tone, ZWJ, regional flag, keycap, VS16.

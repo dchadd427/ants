@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Ants & Uncles — 879-Emoji Picker & Browser Voice-to-Text (chat_talk.js)
+   Ants & Uncles — Nano Banana Golden-Glass Emoji Picker & Voice-to-Text (chat_talk.js)
    100% Theme-Aware CSS Custom Properties (All 15 Dark & Light Themes)
    ========================================================================== */
 
@@ -22,7 +22,6 @@
 .gt-tools[hidden],
 .gt-pick[hidden],
 .gt-say[hidden],
-.gt-recent[hidden],
 .gt-x[hidden] {
   display: none;
 }
@@ -109,9 +108,9 @@
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
 }
 
-/* Emoji Picker Panel (desktop pop, landscape low, portrait mobile sheet) */
+/* Nano Banana Golden-Glass Emoji Picker Panel */
 .gt-pick {
-  --gt-c: 40px;
+  --gt-c: 44px;
   position: absolute;
   top: auto;
   right: 10px;
@@ -121,18 +120,87 @@
   display: flex;
   flex-direction: column;
   width: min(380px, calc(100% - 20px));
-  height: 400px;
+  height: 410px;
   margin-bottom: 6px;
   overflow: hidden;
   color: var(--text);
   background: var(--bg-elev, var(--glass-solid, #0e151f));
   border: 1px solid var(--border-gold);
-  border-radius: 10px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  border-radius: 12px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
 }
 
 .gt-pop {
   align-self: flex-end;
+}
+
+/* Reaction mode: same unified picker, lifted out of composer and anchored to reaction button */
+.gt-react {
+  position: fixed;
+  right: auto;
+  bottom: auto;
+  margin: 0;
+  z-index: 270;
+}
+
+.gt-react-cap {
+  flex: none;
+  margin: 0;
+  padding: 5px 10px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold);
+  border-bottom: 1px solid var(--border);
+  background: rgba(222, 162, 54, 0.08);
+}
+
+.gt-react-cap[hidden] {
+  display: none;
+}
+
+/* Branded Ants Pack Header + Animate Toggle */
+.gt-pack-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 7px;
+  border-bottom: 1px solid var(--border-gold);
+  background: linear-gradient(120deg, rgba(222, 162, 54, 0.14), rgba(222, 162, 54, 0.03) 65%, transparent);
+}
+
+.gt-pack-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.gt-pack-header .gt-cap {
+  color: var(--gold);
+  font-size: 12px;
+  padding: 0;
+}
+
+.gt-pack-badge {
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--gold);
+  background: rgba(222, 162, 54, 0.14);
+  border: 1px solid var(--border-gold);
+  white-space: nowrap;
+}
+
+.gt-pack-header label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-dim);
 }
 
 .gt-low {
@@ -144,7 +212,7 @@
 }
 
 .gt-sheet {
-  --gt-c: 44px;
+  --gt-c: 48px;
   position: fixed;
   left: 0;
   right: 0;
@@ -154,7 +222,7 @@
   z-index: 260;
   padding-bottom: env(safe-area-inset-bottom);
   border-width: 1px 0 0;
-  border-radius: 12px 12px 0 0;
+  border-radius: 14px 14px 0 0;
   box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.55);
 }
 
@@ -180,13 +248,15 @@
   display: flex;
   padding: 0 4px;
   border-bottom: 1px solid var(--border);
+  background: var(--glass-card);
 }
 
 .gt-tab {
   flex: 1 1 0;
   min-width: 0;
-  min-height: 36px;
-  padding: 0;
+  min-height: 34px;
+  padding: 0 3px;
+  gap: 4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -195,13 +265,22 @@
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: 0;
+  font-size: 11px;
+  font-weight: 700;
   cursor: pointer;
   transition: color 0.12s ease, border-color 0.12s ease;
 }
 
 .gt-tab .gt-ico {
-  width: 18px;
-  height: 18px;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.gt-tab-lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .gt-tab:hover {
@@ -229,7 +308,7 @@
   height: 34px;
   padding: 0 10px 0 34px;
   font: inherit;
-  font-size: 13px;
+  font-size: 12.5px;
   text-overflow: ellipsis;
   color: var(--text);
   background: var(--bg-deep, rgba(7, 11, 16, 0.85));
@@ -293,7 +372,13 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0 8px 6px;
+  padding: 0 8px 8px;
+  border-top: 1px solid var(--border);
+}
+
+.gt-sec + .gt-sec {
+  margin-top: 4px;
+  padding-top: 4px;
   border-top: 1px solid var(--border);
 }
 
@@ -311,30 +396,50 @@
 .gt-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--gt-c), 1fr));
+  gap: 3px;
 }
 
 .gt-e {
-  min-width: 38px;
-  min-height: 38px;
+  min-width: 42px;
+  min-height: 42px;
   padding: 0;
-  font-size: 22px;
-  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--text);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 8px;
   cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.12s ease;
 }
 
 .gt-sheet .gt-e {
-  min-width: 44px;
-  min-height: 44px;
-  font-size: 26px;
+  min-width: 46px;
+  min-height: 46px;
+}
+
+.gt-e .ants-emoji {
+  display: block;
+  width: 32px;
+  height: 32px;
+  margin: auto;
+}
+
+.gt-sheet .gt-e .ants-emoji {
+  width: 36px;
+  height: 36px;
+}
+
+.gt-big .ants-emoji {
+  display: block;
+  width: 30px;
+  height: 30px;
 }
 
 .gt-e:hover {
   background: var(--glass-hover);
-  border-color: var(--border);
+  border-color: var(--border-gold);
 }
 
 .gt-e:focus-visible,
@@ -366,8 +471,7 @@
 
 .gt-big {
   flex: none;
-  min-width: 28px;
-  font-size: 24px;
+  min-width: 30px;
   line-height: 1;
   text-align: center;
 }
@@ -379,7 +483,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text);
 }
 
@@ -391,7 +495,8 @@
   white-space: nowrap;
   text-align: right;
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--gold);
+  opacity: 0.9;
 }
 
 .gt-low .gt-top {
@@ -410,8 +515,17 @@
 }
 
 .gt-tight .gt-foot,
-.gt-tight .gt-cap {
+.gt-tight .gt-pack-header {
   display: none;
+}
+
+.gt-pick.gt-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.gt-scroll .gt-body {
+  min-height: 150px;
 }
 
 /* Light themes shadow refinement */
@@ -467,26 +581,17 @@
   }
 }
 
+@media (max-width: 360px) {
+  .gt-tab-lbl {
+    font-size: 10px;
+  }
+  .gt-pack-badge {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .gt-btn.gt-hot {
     animation: none;
   }
-}
-
-.gt-pack {
-  flex: none;
-  padding: 6px 10px 8px;
-  border-bottom: 1px solid var(--border-gold);
-  background: linear-gradient(120deg, rgba(222, 162, 54, .09), transparent);
-}
-.gt-pack-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
-.gt-pack-header .gt-cap { color: var(--gold); font-size: 12px; padding: 0; }
-.gt-pack-header label { font-size: 12px; color: var(--text-dim); }
-.gt-pack .gt-grid { grid-template-columns: repeat(8, 1fr); gap: 2px; }
-.gt-pack-icon { width: 100%; height: 36px; background: transparent; border-color: transparent; }
-.gt-pack-icon .ants-emoji { width: 31px; height: 31px; }
-.gt-pick.gt-scroll { overflow-y: auto; overscroll-behavior: contain; }
-.gt-scroll .gt-body { min-height: 160px; }
-@media (max-width: 360px) {
-  .gt-pack .gt-grid { grid-template-columns: repeat(6, 1fr); }
 }
