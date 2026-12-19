@@ -1064,7 +1064,7 @@ void main() {
 )GLSL";
 
 // Seamless decorative sunlit grassy backyard perimeter apron surrounding [0..u_mapSize] on all 4 sides.
-// Gameplay and the HDR start flyover use mitered strips. Other views retain a feathered apron.
+// Gameplay and the HDR start flyover use a shared grid at each corner. Other views retain a feathered apron.
 constexpr const char* kMeadowApronVs = R"GLSL(
 uniform mat4 u_viewProj;
 uniform vec2 u_mapSize;
@@ -1085,12 +1085,13 @@ vec2 radial(float a) { return vec2(cos(a),sin(a)); }
 
 float lawn(vec2 p) {
     vec2 d = max(-p,p-u_mapSize);
-    float r = max(d.x,d.y);
+    float r = length(max(d,vec2(0)));
     float swell = sin(p.x*0.67+p.y*0.31) * sin(p.y*0.84-p.x*0.23);
     float mound = sin(p.x*1.31+1.7*sin(p.y*0.53))*sin(p.y*1.07-1.3*sin(p.x*0.61));
-    return -0.002 + smoothstep(0.4,4.5,r)*(0.24 + 0.32*swell)
+    float relief = -0.002 + smoothstep(0.4,4.5,r)*(0.24 + 0.32*swell)
                   + smoothstep(2.5,9.0,r)*0.30*mound
                   + smoothstep(4.5,18.0,r)*(0.7+0.66*sin(p.x*0.28+p.y*0.23));
+    return mix(relief,0.94,smoothstep(16.0,20.0,r));
 }
 
 // Slow noise along the boundary. Shared by the earthen crest and the hedge/rock gating.
@@ -1116,6 +1117,18 @@ vec2 onSide(int side, float s, float r) {
     return vec2(u_mapSize.x+r,s);
 }
 
+)GLSL" R"GLSL(
+// Match the corner grid to every strip vertex. Stretch only beyond the hedges.
+float yardKnot(float row) {
+    if (row<=1.0) return 0.095*row;
+    if (row==2.0) return 0.25;
+    if (row==3.0) return 0.39;
+    if (row<=15.0) return (row-3.0)*0.5;
+    float reach = min(20.0,u_apronSpan);
+    if (row<=29.0) return mix(6.0,reach,(row-15.0)/14.0);
+    return mix(reach,u_apronSpan,(row-29.0)/3.0);
+}
+
 void main() {
     int id = gl_VertexID;
     int q = id/6;
@@ -1127,23 +1140,25 @@ void main() {
     if (u_vista <= 1) {
         int side = u_vista == 0 ? q : gl_InstanceID;
         float len = side<2 ? u_mapSize.x : u_mapSize.y;
-        float t = uv.x;
         float r = uv.y*u_apronSpan;
-        if (u_vista == 1) {
-            t = (float(q%96)+uv.x)/96.0;
-            float row = float(q/96)+uv.y;
-            // Keep a low, irregular earthen crest outside the playable rectangle.
-            if (row<=1.0) r = 0.001+0.095*row;
-            else if (row==2.0) r = 0.25;
-            else if (row==3.0) r = 0.39;
-            else if (row<=15.0) r = (row-3.0)*0.5;
-            else r = 6.0+(u_apronSpan-6.0)*pow((row-15.0)/9.0,2.0);
+        if (u_vista == 0) {
+            p = onSide(side,mix(-r,len+r,uv.x),r);
+        } else {
+            // Each instance owns a 96-column strip and one 32-column quadrant.
+            int col = q%128;
+            r = yardKnot(float(q/128)+uv.y);
+            if (col<96) {
+                p = onSide(side,len*((float(col)+uv.x)/96.0),r);
+            } else {
+                float x = yardKnot(float(col-96)+uv.x);
+                p = onSide(side%2,side<2 ? -x : u_mapSize.x+x,r);
+                r = length(vec2(x,r));
+            }
         }
-        p = onSide(side,mix(-r,len+r,t),r);
         y = u_vista==0 ? -0.002 : lawn(p);
         if (u_vista==1 && r<0.95) {
             float crest = 0.16+0.11*sin(dot(p,vec2(4.1,3.3)))+0.055*sin(dot(p,vec2(9,11)));
-            float wob = edgeWobble(side<2 ? p.x : p.y);
+            float wob = edgeWobble(dot(clamp(p,vec2(0),u_mapSize),vec2(1)));
             crest *= 0.35+1.5*wob;
             y += crest*smoothstep(0.01,0.26,r)*(1.0-smoothstep(0.26,0.87+0.9*wob,r));
         }
@@ -1155,6 +1170,14 @@ void main() {
         float len = side<2 ? u_mapSize.x : u_mapSize.y;
         int tri = id/3;
         int k = id%3;
+        // Outside the mid yard only the two hedge lobes can reach the arc.
+        float section = max(-s,s+1.0-len);
+        if ((section>12.0 && (tri<388 || tri>=452)) ||
+            (section>5.0 && (tri<148 || (tri>=244 && tri<276))) ||
+            (section>9.0 && tri<244)) {
+            gl_Position = vec4(2,2,2,1);
+            return;
+        }
         float h = 0.0;
         vec2 offset = vec2(0.0);
         float along = s+0.5;
@@ -1323,7 +1346,23 @@ void main() {
             h = -0.045+arch*(0.23+0.065*a-0.095*abs(crossRoot));
             v_tint = mix(vec3(0.19,0.092,0.038),vec3(0.047,0.021,0.009),abs(crossRoot));
         }
-        // Horizontal strips own the corner gardens.
+        // Split each quadrant on the diagonal. Cull whole props by anchor,
+        // never individual vertices (the root ribbon varies in both axes).
+        float beyond = max(-along,along-len);
+        bool root = tri>=128 && tri<148;
+        float anchor = root ? max(-s-0.5,s+0.5-len) : beyond;
+        float depth = root ? 0.6 : r;
+        if (side<2 ? anchor>depth : anchor>=depth) {
+            gl_Position = vec4(2,2,2,1);
+            return;
+        }
+        // Bend the two half-strips through 45 degrees each. Keep the prop
+        // offsets in world space so crowns and flowers retain their shape.
+        if (beyond>0.0 && !root) {
+            vec2 arc = radial(0.78539816*beyond/r)*r;
+            along = along<0.0 ? -arc.y : len+arc.y;
+            r = arc.x;
+        }
         p = onSide(side,along,r);
         y = lawn(p)+h;
         p += offset;
@@ -1332,10 +1371,6 @@ void main() {
         if (side==1) p.y=max(p.y,u_mapSize.y+0.015);
         if (side==2) p.x=min(p.x,-0.015);
         if (side==3) p.x=max(p.x,u_mapSize.x+0.015);
-        if (side>=2 && (s<0.0 || s>=len)) {
-            gl_Position = vec4(2,2,2,1);
-            return;
-        }
         // Cap the projected lift at the south rim, even at the very tip of a swaying blade.
         if (side==1) y=min(y,(p.y-u_mapSize.y-0.35)*1.30);
     }
@@ -1443,14 +1478,13 @@ void main() {
     vec2 outDelta = max(max(-p, p - u_mapSize), vec2(0.0));
     float borderDist = length(outDelta);
 
-    float distanceOut = max(outDelta.x,outDelta.y);
     vec3 haze = vec3(0.62,0.61,0.42) * (u_skyColor * 0.52 + u_keyColor * 0.15);
-    float mist = 0.28*smoothstep(4.0,9.5,distanceOut)+0.72*smoothstep(8.0,34.0,distanceOut);
+    float mist = 0.28*smoothstep(4.0,9.5,borderDist)+0.72*smoothstep(8.0,34.0,borderDist);
     if (u_vista>=2) {
         vec3 color = v_tint;
         vec2 rockUV = p+v_worldPos.y*vec2(0.58,0.89);
         float grit = maNoise(rockUV*31.0);
-        if (distanceOut<2.0) {
+        if (borderDist<2.0) {
             float seam = abs(maNoise(rockUV*5.3+0.23*grit)-0.5);
             color *= (0.56+0.88*grit)*(0.48+0.52*smoothstep(0.0,0.052,seam));
             if (color.r>color.g && color.b>0.55*color.g)
@@ -1460,8 +1494,8 @@ void main() {
         }
         color = mix(color,vec3(0.72,0.81,0.92),u_snowParams.x*0.55);
         color *= u_keyColor*0.26 + u_skyColor*0.25*u_lightMix.x;
-        color = mix(color,haze,mist*mix(1.0,0.2,smoothstep(8.0,12.0,distanceOut)))*u_lightMix.z;
-        color *= 1.0-0.3*smoothstep(10.0,26.0,distanceOut);
+        color = mix(color,haze,mist*mix(1.0,0.2,smoothstep(8.0,12.0,borderDist)))*u_lightMix.z;
+        color *= 1.0-0.3*smoothstep(10.0,26.0,borderDist);
         float opacity = 1.0;
         if (u_flyoverFog.a > 0.0) {
             float fog = smoothstep(u_flyoverFogDist.x, u_flyoverFogDist.y, length(v_worldPos-u_cameraPos));
@@ -1483,22 +1517,25 @@ void main() {
         float lod = max(0.0,log2(fw*0.22*float(textureSize(u_turf,0).x)));
         float patchNoise = maNoise(p*1.56);
         float grit = maNoise(p*8.2);
-        float edge = distanceOut+0.55*(patchNoise-0.5)+0.45*(grit-0.5)+edgeWarp(p);
+        // The maximum combined warp is 1.4 tiles. Skip both warp noises
+        // beyond the bank and leaf hashes past the last visible litter.
+        float edge = borderDist;
+        if (borderDist<3.0) edge += 0.55*(patchNoise-0.5)+0.45*(grit-0.5)+edgeWarp(p);
         vec3 turf = textureLod(u_turf,vec3(p*0.24,2.0),lod).rgb;
         vec3 base = turf*vec3(0.89,1.26,0.66)+vec3(0.029,0.05,0.009);
-        base = midYard(p,base,distanceOut);
+        base = midYard(p,base,borderDist);
         if (edge<1.6) {
             vec3 dirt = textureLod(u_turf,vec3(p*0.31,1.0),lod).rgb;
             dirt = bankGravel(p,dirt*vec3(1.19,1.02,0.91),aaFine);
-            dirt = dampSoil(p,dirt,distanceOut,aaFine);
-            dirt *= 0.31+0.65*smoothstep(0.0,0.31,distanceOut);
+            dirt = dampSoil(p,dirt,borderDist,aaFine);
+            dirt *= 0.31+0.65*smoothstep(0.0,0.31,borderDist);
             base = mix(dirt,base,smoothstep(0.59,1.51,edge));
         }
-        base = leafLitter(p,base,distanceOut,aaFine);
+        if (borderDist<11.0) base = leafLitter(p,base,borderDist,aaFine);
         float shade = 0.43+0.64*patchNoise+0.35*grit;
         vec3 lit = base*shade*(u_keyColor*0.25+u_skyColor*0.23*u_lightMix.x);
         lit = mix(lit,vec3(0.65,0.74,0.86),u_snowParams.x*0.85);
-        lit = deepShade(lit,distanceOut);
+        lit = deepShade(lit,borderDist);
         fragColor = vec4(mix(lit,haze*0.5,mist*0.55)*u_lightMix.z,1.0);
         return;
     }
@@ -1551,10 +1588,10 @@ void main() {
         albedo *= (0.69+0.55*clump+0.36*(blades-0.5))*(0.70+0.42*sweep);
         vec3 dirt = texture(u_turf,vec3(p2*0.38,0.0)).rgb;
         dirt = vec3(0.14,0.077,0.039)*(0.6+dirt.r);
-        dirt = dampSoil(p,bankGravel(p,dirt,aaFine),distanceOut,aaFine);
-        dirt *= 0.31+0.69*smoothstep(0.0,0.26,distanceOut);
-        albedo = mix(dirt,midYard(p,albedo,distanceOut),smoothstep(0.52,1.43,distanceOut+0.57*(tuft+blades-1.0)+edgeWarp(p)));
-        albedo = leafLitter(p,albedo,distanceOut,aaFine);
+        dirt = dampSoil(p,bankGravel(p,dirt,aaFine),borderDist,aaFine);
+        dirt *= 0.31+0.69*smoothstep(0.0,0.26,borderDist);
+        albedo = mix(dirt,midYard(p,albedo,borderDist),smoothstep(0.52,1.43,borderDist+0.57*(tuft+blades-1.0)+edgeWarp(p)));
+        albedo = leafLitter(p,albedo,borderDist,aaFine);
         // Local contact occlusion stays on the lawn and never enters the gameplay shadow atlas.
         bool horizontal = p.y<0.0 || p.y>u_mapSize.y;
         float side = horizontal ? step(0.0,p.y) : 2.0+step(0.0,p.x);
@@ -1607,7 +1644,7 @@ void main() {
         lit = mix(lit, lit * vec3(0.82, 0.89, 0.86), farCalm * 0.42);
     }
 
-    if (u_vista==1) lit = mix(deepShade(lit,distanceOut),haze,mist);
+    if (u_vista==1) lit = mix(deepShade(lit,borderDist),haze,mist);
     vec3 outCol = u_hyperrealism != 0 ? lit * 1.06 * u_lightMix.z : maToSrgb(maAces(lit * 1.06 * u_lightMix.z));
     float outAlpha = 1.0;
     if (u_flyoverFog.a > 0.001) {
