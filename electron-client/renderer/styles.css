@@ -2146,6 +2146,26 @@ button.ping-bars:focus-visible {
   border-color: #52df8f; box-shadow: 0 4px 20px rgba(22, 138, 74, 0.45);
 }
 
+/* Ready-up (#234): READY UP is the one clear call to action until you are ready; the host's START press adds a pulse (host card + guest buttons). */
+.launch-btn-ready:not(.is-ready):not(:disabled) { color: #fff7dc; border-color: #fbbf24; }
+.seat-ready-toggle-btn:not(.is-ready):not(:disabled) { color: #fff7dc; background: rgba(245, 158, 11, 0.34); border-color: #fbbf24; }
+@keyframes ready-nudge-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.75); transform: none; }
+  50% { box-shadow: 0 0 0 8px rgba(251, 191, 36, 0); transform: scale(1.04); }
+}
+.launch-btn-ready.is-nudged,
+.seat-ready-toggle-btn.is-nudged,
+.badge.not-ready.is-nudged {
+  border-color: #fde68a;
+  animation: ready-nudge-pulse 1s ease-in-out infinite;
+}
+.badge.not-ready.is-nudged { color: #fff7dc; background: rgba(245, 158, 11, 0.4); }
+@media (prefers-reduced-motion: reduce) {
+  .launch-btn-ready.is-nudged,
+  .seat-ready-toggle-btn.is-nudged,
+  .badge.not-ready.is-nudged { animation: none; outline: 2px solid #fde68a; outline-offset: 2px; }
+}
+
 /* ==================== VIEW 4: EMBEDDED MAP MAKER ==================== */
 .mapmaker-stage { padding: 0; overflow: hidden; }
 .mapmaker-frame { width: 100%; height: 100%; flex: 1; border: none; display: block; background: var(--bg-deep); }

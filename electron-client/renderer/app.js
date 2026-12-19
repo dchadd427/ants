@@ -4491,6 +4491,8 @@
       const isSelf = ev.sender === state.lobby.youSeat;
       const kind = isSelf ? 'gold' : 'blue';
       appendRoomChatLine(author, ev.text, kind);
+      const nudged = handleReadyNudgeChat(author, ev.text, isSelf);
+      if (nudged) return;
       if (!isSelf && chatPlusCtrl && typeof chatPlusCtrl.playLobbyChatChime === 'function') {
         chatPlusCtrl.playLobbyChatChime({ isSelf: false });
       }
@@ -5269,6 +5271,63 @@
     renderRoomChat();
     updateLaunchSummary();
     syncActiveRoomBar();
+  }
+
+  // ---- Ready-up nudge (#234): see docs/READY_UP.md. The host's START press with people not ready says so in the room chat;
+  // the unready people's clients show a banner, a chime and a pulsing READY button.
+  const READY_NUDGE_PULSE_MS = 8000;
+
+  function readyNudgeActive(side) {
+    return Date.now() < Number(state.lobby[side === 'host' ? 'hostNudgeUntil' : 'guestNudgeUntil'] || 0);
+  }
+
+  function markReadyNudge(side) {
+    state.lobby[side === 'host' ? 'hostNudgeUntil' : 'guestNudgeUntil'] = Date.now() + READY_NUDGE_PULSE_MS;
+    const repaint = () => {
+      if (state.activeView !== 'lobby') return;
+      renderSeatCards();
+      updateLaunchSummary();
+    };
+    repaint();
+    setTimeout(repaint, READY_NUDGE_PULSE_MS + 50);
+  }
+
+  function sendReadyNudge(waitingNames) {
+    const api = getTeamsApi();
+    const client = state.lobbyClient;
+    if (!api || typeof api.buildReadyNudgeText !== 'function' || !client || !client.canAct()) return 'unsupported';
+    const now = Date.now();
+    if (!api.canSendReadyNudge(state.lobby.lastNudgeSentAt, now)) return 'throttled';
+    if (!client.say(api.buildReadyNudgeText(getActivePlayerName(), waitingNames))) return 'failed';
+    state.lobby.lastNudgeSentAt = now;
+    return 'sent';
+  }
+
+  function handleReadyNudgeChat(author, text, isSelf) {
+    if (isSelf) return false;
+    const api = getTeamsApi();
+    if (!api || typeof api.isReadyNudgeText !== 'function' || !api.isReadyNudgeText(text)) return false;
+    const room = state.lobby.serverRoom;
+    const leaderSlot = room && room.slots ? room.slots[room.leader] : null;
+    const me = state.lobby.seats[state.lobby.youSeat];
+    const now = Date.now();
+    const show = api.shouldShowReadyNudge({
+      text,
+      author,
+      leaderName: leaderSlot ? leaderSlot.name : '',
+      isLeader: state.lobby.isLeader,
+      isReady: state.lobby.ready,
+      mustReady: Boolean(me && me.mustReady),
+      lastShownAt: state.lobby.lastNudgeShownAt,
+      now,
+    });
+    if (!show) return false;
+    state.lobby.lastNudgeShownAt = now;
+    showToast(`${author} wants to start the match \u2014 click READY UP!`, true);
+    if (chatPlusCtrl && typeof chatPlusCtrl.playInviteChime === 'function') chatPlusCtrl.playInviteChime();
+    if (chatPlusCtrl && typeof chatPlusCtrl.notifyAttention === 'function') chatPlusCtrl.notifyAttention('invite', 'Host wants to start \u2014 click READY UP!');
+    markReadyNudge('guest');
+    return true;
   }
 
   function toggleGuestReady() {
@@ -6251,10 +6310,11 @@
         } else if (seat.role === 'you' && isConnected && !isLeader && seat.mustReady) {
           const rowReadyBtn = el(
             'button',
-            `seat-ready-toggle-btn${seat.ready ? ' is-ready' : ''}`,
+            `seat-ready-toggle-btn${seat.ready ? ' is-ready' : ''}${!seat.ready && readyNudgeActive('guest') ? ' is-nudged' : ''}`,
             seat.ready ? 'READY \u2713' : 'READY UP'
           );
           rowReadyBtn.type = 'button';
+          rowReadyBtn.setAttribute('aria-pressed', seat.ready ? 'true' : 'false');
           rowReadyBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting || ownProtoBlocked;
           rowReadyBtn.title = ownProtoBlocked
             ? ((state.protocolGuard && state.protocolGuard.detail) || 'Update required before readying up')
@@ -6267,7 +6327,7 @@
         } else if (seat.ready) {
           headRight.appendChild(el('span', 'badge open seat-status-badge is-ready', 'Ready \u2713'));
         } else if (seat.mustReady) {
-          headRight.appendChild(el('span', 'badge not-ready seat-status-badge', 'Not Ready'));
+          headRight.appendChild(el('span', `badge not-ready seat-status-badge${readyNudgeActive('host') ? ' is-nudged' : ''}`, 'Not Ready'));
         } else {
           const [bCls, bLbl] = badgeMap[seat.role] || badgeMap.empty;
           headRight.appendChild(el('span', `${bCls} seat-status-badge`, bLbl));
@@ -7018,6 +7078,9 @@
         readyBtn.classList.remove('hidden');
         readyBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting || ownProtoMismatch;
         readyBtn.classList.toggle('is-ready', Boolean(state.lobby.ready));
+        readyBtn.classList.toggle('is-nudged', !state.lobby.ready && readyNudgeActive('guest'));
+        readyBtn.setAttribute('aria-pressed', state.lobby.ready ? 'true' : 'false');
+        readyBtn.title = state.lobby.ready ? 'You are ready. Click to cancel.' : 'Click to tell the host you are ready';
         if (readyLbl) readyLbl.textContent = state.lobby.ready ? 'READY \u2713' : 'READY UP';
       }
       if (!state.gameRunning && !state.gameLaunching) {
@@ -7098,7 +7161,10 @@
           const unready = NET.waitingFor(state.lobby.serverRoom);
           if (unready.length > 0) {
             const names = unready.map((s) => (state.lobby.serverRoom.slots[s] && state.lobby.serverRoom.slots[s].name) || SEAT_META[s].name);
-            showToast(`Waiting for ${names.join(', ')} to Ready up.`, true);
+            const nudge = sendReadyNudge(names);
+            const note = nudge === 'sent' ? ' They have been nudged.' : nudge === 'throttled' ? ' (Nudged a moment ago.)' : '';
+            markReadyNudge('host');
+            showToast(`Waiting for ${names.join(', ')} to Ready up.${note}`, true);
             return;
           }
         }
