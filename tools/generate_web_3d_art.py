@@ -4,7 +4,8 @@
 Generates exclusively from our original Blender Cycles 3D renders, 3D map
 previews, 3D app icon, and sculpted 3D logo (ZERO 1998 pixels):
   - web/front/logo.png                 (sculpted 3D `ants!` logo)
-  - web/favicon.png, web/favicon.ico   (3D browser favicons from app_icon_3d.png)
+  - web/favicon-96.png, web/favicon-48.png, web/favicon.png, web/apple-touch-icon.png,
+    web/favicon.ico, assets/ui_3d/ants_3d.ico  (3D browser & OS icons from app_icon_3d.png)
   - web/front/preview_*.png            (6 official 300x300 3D map previews)
   - web/front/clay.png                 (128x128 seamless procedural PBR backdrop tile)
   - web/front/ants.png                 (672x656 7x4 HiDPI animated 3D team ant sheet)
@@ -104,14 +105,40 @@ def generate_logo_and_icons() -> Dict[str, str]:
     shutil.copyfile(logo_src, logo_dst)
     hashes["front/logo.png"] = sha256_8(logo_dst)
 
-    # 2. Browser favicons
+    # 2. Browser favicons, Apple touch icon, and multi-size Windows/browser ICO from app_icon_3d.png
     icon_src = Image.open(UI3D_DIR / "app_icon_3d.png").convert("RGBA")
     ico_src = UI3D_DIR / "ants_3d.ico"
+
+    # Regenerate multi-size ants_3d.ico (16/32/48/64/256) directly from app_icon_3d.png so Win32/Electron/web stay in lockstep
+    library_guard.require_writable(str(ico_src), inputs=[str(UI3D_DIR / "app_icon_3d.png")])
+    icon_src.save(
+        ico_src,
+        format="ICO",
+        sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (256, 256)],
+    )
+
+    fav96_png = WEB_DIR / "favicon-96.png"
+    library_guard.require_writable(str(fav96_png))
+    icon_src.resize((96, 96), Image.Resampling.LANCZOS).save(fav96_png, optimize=True)
+    hashes["favicon-96.png"] = sha256_8(fav96_png)
+
+    fav48_png = WEB_DIR / "favicon-48.png"
+    library_guard.require_writable(str(fav48_png))
+    icon_src.resize((48, 48), Image.Resampling.LANCZOS).save(fav48_png, optimize=True)
+    hashes["favicon-48.png"] = sha256_8(fav48_png)
 
     fav_png = WEB_DIR / "favicon.png"
     library_guard.require_writable(str(fav_png))
     icon_src.resize((32, 32), Image.Resampling.LANCZOS).save(fav_png, optimize=True)
     hashes["favicon.png"] = sha256_8(fav_png)
+
+    apple_png = WEB_DIR / "apple-touch-icon.png"
+    library_guard.require_writable(str(apple_png))
+    apple_canvas = Image.new("RGBA", (180, 180), (14, 10, 8, 255))  # #0e0a08 dark backdrop for iOS rounded mask
+    apple_fg = icon_src.resize((160, 160), Image.Resampling.LANCZOS)
+    apple_canvas.alpha_composite(apple_fg, (10, 10))
+    apple_canvas.convert("RGB").save(apple_png, optimize=True)
+    hashes["apple-touch-icon.png"] = sha256_8(apple_png)
 
     fav_ico = WEB_DIR / "favicon.ico"
     library_guard.require_writable(str(fav_ico))
@@ -221,17 +248,23 @@ def generate_ants_sheet() -> str:
 
 
 def update_web_cache_busters(hashes: Dict[str, str]) -> int:
-    """Update ?v=<8hex> cache-busters across web HTML, CSS, and changelog generator."""
+    """Update ?v=<8hex> cache-busters across web HTML, CSS, Electron HTML, and changelog generator."""
     replacements = [
+        (r"(/favicon-96\.png)\?v=[0-9a-f]{8}", rf"\1?v={hashes['favicon-96.png']}"),
+        (r"(/favicon-48\.png)\?v=[0-9a-f]{8}", rf"\1?v={hashes['favicon-48.png']}"),
         (r"(/favicon\.png)\?v=[0-9a-f]{8}", rf"\1?v={hashes['favicon.png']}"),
+        (r"(/apple-touch-icon\.png)\?v=[0-9a-f]{8}", rf"\1?v={hashes['apple-touch-icon.png']}"),
         (r"(/favicon\.ico)\?v=[0-9a-f]{8}", rf"\1?v={hashes['favicon.ico']}"),
-        (r"(clay\.png)\?v=[0-9a-f]{8}", rf"\1?v={hashes['front/clay.png']}"),
-        (r"(ants\.png)\?v=[0-9a-f]{8}", rf"\1?v={hashes['front/ants.png']}"),
     ]
+    if "front/clay.png" in hashes:
+        replacements.append((r"(clay\.png)\?v=[0-9a-f]{8}", rf"\1?v={hashes['front/clay.png']}"))
+    if "front/ants.png" in hashes:
+        replacements.append((r"(ants\.png)\?v=[0-9a-f]{8}", rf"\1?v={hashes['front/ants.png']}"))
     targets: List[Path] = [
         FRONT_DIR / "classic.css",
         WEB_DIR / "map_pages" / "page.html",
         REPO_ROOT / "tools" / "changelog_to_html.py",
+        REPO_ROOT / "electron-client" / "renderer" / "index.html",
     ] + sorted(WEB_DIR.glob("*.html"))
 
     changed = 0

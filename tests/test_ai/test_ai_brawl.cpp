@@ -22,6 +22,9 @@
 //   AI30.15  an ally is skipped for the next seat of the ring (its ant stands nearer than the next seat's, which is still the victim)
 //   AI30.16  every seat's view works out the same ring, on the six maps for three and four seats: the shortest way round, a tie to the first in the order of the seat numbers
 //   AI30.17  an enemy that walks with one hit point is ordered upon again and again by a pack within two tiles of it, not by one farther off; one with more hit points is not
+//   AI30.18  large-map opposite-corner engagement (> 40 tiles): both Hard bots actively hunt across the map, clash, and score kills instead of idling at opposite corners
+//   AI30.19  closed-hill 1-HP duel under r5_tactics: 1-HP Hard ants are not frozen or forced to flee by SurvivalTask and fight to a kill
+//   AI30.20  walking-enemy closing march and 1v1 Hard TREASURE seed 9 decisive completion (no close-range orbit deadlock, bit-identical replay)
 #include <algorithm>
 #include <array>
 #include <map>
@@ -701,5 +704,136 @@ void run_brawl_tests() {
         ASSERT_TRUE(beside >= 3u);                                                                // the pack beside it is ordered again at every look it is due
         ASSERT_TRUE(behind <= 1u);                                                                // a pack far behind does not run after it
         ASSERT_TRUE(healthy <= 2u);                                                               // an enemy with its hit points that walks is not followed by an order at every step
+    } TEST_END();
+
+    TEST_CASE("AI30.18 Large-Map Opposite-Corner Engagement (> 40 Tiles): Two Hard 187 Bots Actively Close Across A 96x80 Map, Clash, And Score Kills Instead Of Idling") {
+        sim::SimulationEngine sim;
+        sim.set_game_mode(sim::GameMode::Kills187);
+        sim.init_test_world(96u, 80u, 25201u, 14400u * sim::TICK_MS);
+        sim.grid_mut().set_anthill(0u, TileCoord{4, 4});
+        sim.grid_mut().set_anthill(1u, TileCoord{88, 72});
+        for (int i = 0; i < 4; ++i) {
+            sim.spawn_unit(0u, sim::AntType::Worker, TileCoord{10 + i, 10});
+            sim.spawn_unit(1u, sim::AntType::Worker, TileCoord{82 - i, 66});
+        }
+        RecordingSink sink(sim, true);
+        BotController ctl(sim, 25201u);
+        ctl.set_start_hold(0u);
+        for (uint8_t seat = 0; seat < 2; ++seat) {
+            BotSpec spec;
+            spec.seat = seat;
+            spec.kind = "standard";
+            spec.level = Level::Hard;
+            std::string why;
+            ASSERT_TRUE(ctl.add(spec, std::make_unique<StandardBot>(Level::Hard), sink, why));
+        }
+        int32_t min_dist = 999;
+        size_t early_cmds[2] = {0u, 0u};
+        for (uint32_t t = 0; t < 2600u; ++t) {
+            const size_t before = sink.log.size();
+            sim.tick();
+            ctl.on_tick(sim);
+            sim.clear_news_events();
+            sim.clear_audio_events();
+            if (t < 200u) {
+                for (size_t i = before; i < sink.log.size(); ++i) {
+                    if (sink.log[i].second.issuer < 2u) ++early_cmds[sink.log[i].second.issuer];
+                }
+            }
+            const auto& ants = sim.get_world_state().ants;
+            for (const auto& a : ants) {
+                if (a.player_id != 0u) continue;
+                for (const auto& b : ants) {
+                    if (b.player_id != 1u) continue;
+                    const int32_t d = std::max(std::abs(a.tile_x - b.tile_x), std::abs(a.tile_y - b.tile_y));
+                    min_dist = std::min(min_dist, d);
+                }
+            }
+        }
+        ASSERT_TRUE(early_cmds[0] >= 1u);                                                         // both bots act right away despite 72-tile separation (> reach_tiles=40)
+        ASSERT_TRUE(early_cmds[1] >= 1u);
+        ASSERT_TRUE(min_dist <= 2);                                                               // ants crossed the map and engaged in melee
+        const auto& ws = sim.get_world_state();
+        ASSERT_TRUE(ws.player_scores[0] + ws.player_scores[1] >= 2);                              // real kills scored on opposite-corner large map
+    } TEST_END();
+
+    TEST_CASE("AI30.19 Closed-Hill 1-HP Duel Under r5_tactics: 1-HP Hard Ants Are Not Paralyzed Or Forced To Flee By SurvivalTask And Fight To A Kill") {
+        sim::SimulationEngine sim;
+        sim.set_game_mode(sim::GameMode::Kills187);
+        empty_field(sim, 25202u);
+        const uint32_t a0 = sim.spawn_unit(0u, sim::AntType::Worker, TileCoord{24, 24});
+        const uint32_t a1 = sim.spawn_unit(1u, sim::AntType::Worker, TileCoord{30, 24});
+        sim.get_unit(a0).hp = 1u;
+        sim.get_unit(a1).hp = 1u;
+        RecordingSink sink(sim, true);
+        BotController ctl(sim, 25202u);
+        ctl.set_start_hold(0u);
+        for (uint8_t seat = 0; seat < 2; ++seat) {
+            LevelPlan plan = brawl_plan(Level::Hard);
+            ASSERT_TRUE(plan.r5_tactics);                                                         // Hard Round-5 survival task is enabled in the plan
+            BotSpec spec;
+            spec.seat = seat;
+            spec.kind = "standard";
+            spec.level = Level::Hard;
+            std::string why;
+            ASSERT_TRUE(ctl.add(spec, std::make_unique<StandardBot>(plan), sink, why));
+        }
+        for (uint32_t t = 0; t < 400u; ++t) {
+            sim.tick();
+            ctl.on_tick(sim);
+            sim.clear_news_events();
+            sim.clear_audio_events();
+        }
+        size_t attacks[2] = {0u, 0u};
+        for (const auto& entry : sink.log) {
+            const Command& c = entry.second;
+            if (c.issuer < 2u && c.type == CommandType::GroupAttack) ++attacks[c.issuer];
+            if (c.issuer < 2u && c.type == CommandType::GroupMove) {
+                const HillInfo& own = ctl.map().hill(c.issuer);
+                ASSERT_FALSE(c.tile_x == own.entrance.x && c.tile_y == own.entrance.y);           // no closed-hill retreat move
+            }
+        }
+        ASSERT_TRUE(attacks[0] >= 1u);
+        ASSERT_TRUE(attacks[1] >= 1u);
+        const auto& ws = sim.get_world_state();
+        ASSERT_TRUE(ws.player_scores[0] + ws.player_scores[1] >= 1);                              // decisive kill, not a 1-HP freeze
+    } TEST_END();
+
+    TEST_CASE("AI30.20 Walking-Enemy Closing March And 1v1 Hard TREASURE Seed 9 Decisive Completion (No Close-Range Orbit Deadlock, Bit-Identical Replay)") {
+        {   // walking foe far away (> 2 tiles): bot actively issues closing GroupMove orders, intercepts, and damages it
+            Fight f(sim::GameMode::Kills187, 3, {TileCoord{30, 12}}, TileCoord{12, 12}, 25203u);
+            f.sim.apply_command(command_of(CommandType::GroupMove, 1, {f.foes[0]}, 30, 48));
+            tick_all(f.sim, 20);
+            Rig rig(f.sim, 0, Level::Hard, std::make_unique<StandardBot>(brawl_plan(Level::Hard)), 4, 8);
+            uint16_t least = 10u;
+            for (int t = 0; t < 500; ++t) {
+                rig.tick();
+                const sim::AntSnapshot* v = snapshot_of(f.sim, f.foes[0]);
+                if (v != nullptr) least = std::min<uint16_t>(least, v->hp);
+            }
+            ASSERT_TRUE(rig.proposed_count(CommandType::GroupMove) >= 1u);
+            ASSERT_TRUE(rig.proposed_count(CommandType::GroupAttack) >= 1u);
+            ASSERT_TRUE(least < 10u);
+        }
+        {   // full 1v1 Hard TREASURE seed 9 finishes decisively well before the 14,400-tick clock and replays bit-identically
+            ArenaSpec s;
+            s.level = &level_of("TREASURE");
+            s.seed = 9u;
+            s.game_mode = sim::GameMode::Kills187;
+            s.record = true;
+            for (uint8_t seat = 0; seat < 2; ++seat) {
+                BotSpec b;
+                b.seat = seat;
+                b.level = Level::Hard;
+                s.bots.push_back(b);
+            }
+            const ArenaResult r = play_match(s);
+            ASSERT_TRUE(r.error.empty());
+            ASSERT_TRUE(r.ticks < 14400u);
+            ASSERT_EQ(std::max(r.seats[0].kills, r.seats[1].kills), 15u);
+            const ReplayResult replay = replay_commands(s, r);
+            ASSERT_TRUE(replay.ok);
+            ASSERT_EQ(replay.hash, r.hash);
+        }
     } TEST_END();
 }

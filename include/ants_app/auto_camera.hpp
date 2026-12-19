@@ -43,6 +43,20 @@ inline constexpr FollowTarget follow_player_target(uint8_t seat) noexcept {
     return seat < sim::MAX_PLAYERS ? static_cast<FollowTarget>(static_cast<int>(seat)) : FollowTarget::Auto;
 }
 
+/// High-level broadcast director reason explaining why AutoCamera chose the current hot zone.
+enum class FocusReason : uint8_t {
+    Idle = 0,
+    Skirmish,
+    HillRaid,
+    FireTrap,
+    BombBlast,
+    ObjectiveContest,
+    FoodClash,
+    LeadSwing,
+    LatePush,
+    PlayerLock,
+};
+
 class AutoCamera {
 public:
     // ---- The numbers (the one place that tunes the camera) ---------------------------------------------------------------------------------------------------------------------------------------
@@ -105,7 +119,22 @@ public:
     static constexpr float kBank = 2.0f;             // food was banked at a hill (a hill's score went up)
     static constexpr float kCarry = 0.4f;            // an ant picked food up (it is carried home: the ant is followed)
     static constexpr float kPowerUp = 1.5f;          // a power-up dropped
+    static constexpr float kPowerUpPickup = 4.0f;    // a worker picked up a power-up and transformed
     static constexpr float kBridge = 0.25f;          // a swimmer shovelled (a bridge goes up, a shovel at a time)
+
+    /// RTS Broadcast Director multi-front scoring & framing tuning (Issue #256)
+    static constexpr double kHillZonePx = 160.0;             // 5 tiles around a hill: anthill raid / fire-trap crisis zone
+    static constexpr double kContestRadiusPx = 160.0;        // 5 tiles for detecting opposing teams contesting a power-up or food pile
+    static constexpr double kHillCrisisBonus = 0.35;         // +35% priority for corroborated raids, fire traps, bombs, or fights at a hill
+    static constexpr double kComboBonus = 0.20;              // +20% per extra distinct high-impact category in a multi-sided clash (up to +40%)
+    static constexpr double kContestedObjectiveBonus = 5.5;  // bonus when >= 2 opposing teams contest a flower / power-up
+    static constexpr double kFoodClashBonus = 0.25;          // +25% bonus for multi-sided combat erupting over food piles / carriers
+    static constexpr double kLeadSwingMs = 6000.0;           // comeback / lead-change momentum boost window (viewer's milliseconds)
+    static constexpr double kLeadSwingBonus = 0.30;          // +30% boost for action involving a colony driving a lead change / comeback
+    static constexpr uint32_t kLateMatchWindowMs = 60000u;   // final 60 seconds of a timed match
+    static constexpr double kLateMatchBonus = 0.25;          // +25% urgency boost for decisive combat/raids/bombs/fires in the final minute
+    static constexpr double kPayoffHoldMs = 1500.0;          // grace hold after a kill, bomb blast, or theft inside the watched fight
+    static constexpr double kPassiveEconomyScale = 0.25;     // reduced centroid pull for fringe economy events when framing an active clash
 
     // ---- The model ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -169,14 +198,27 @@ public:
     size_t events() const noexcept { return events_.size(); }
     /// How many deaths the camera has seen in this match (an ant that died, not one that drowned)
     uint32_t deaths() const noexcept { return deaths_; }
+    /// Why the broadcast director chose the current locked focus (Idle when unlocked/manual)
+    FocusReason focus_reason() const noexcept { return focus_reason_; }
 
 private:
+    enum class EventKind : uint8_t {
+        Economy = 0,
+        Combat,
+        Raid,
+        Fire,
+        Bomb,
+        Objective,
+    };
     struct Event {
         uint32_t ant{0};          // 0: a place; else the ant it belongs to (it moves with it while it is in the world)
         double x{0.0};
         double y{0.0};
         float weight{0.0f};
         bool fight{false};        // a hit, a blow or a kill: the ants of it are fighters
+        bool payoff{false};       // a kill, bomb blast, or hill steal: hold through the payoff briefly
+        bool hill_threat{false};  // corroborated threat (fire/bomb/theft/score-drop/death/brawl), not a lone alarm
+        EventKind kind{EventKind::Economy};
         uint8_t team{255};
         uint8_t secondary_team{255};  // optional second involved seat (e.g. thief raiding a hill)
         double at_ms{0.0};
@@ -186,6 +228,8 @@ private:
         int32_t x{0};
         int32_t y{0};
         uint8_t team{255};
+        sim::AntType raw_type{sim::AntType::Worker};
+        int32_t carried_points{0};
         bool dead{false};
         bool drowning{false};
         bool moving{false};
@@ -198,7 +242,11 @@ private:
         double y{0.0};
         double score{0.0};
         double fight{0.0};        // the part of the score that is fighting
+        double latest_payoff_ms{-1e9};
         uint8_t team{255};
+        uint8_t secondary_team{255};
+        uint8_t kind_mask{0};     // bitmask of (1u << EventKind)
+        bool hill_threat{false};
         bool ant{false};
     };
     /// A circle of kRadius around a place: its action
@@ -206,23 +254,31 @@ private:
         double score{0.0};
         double cx{0.0};           // the middle of its action (its sources weighed by their score)
         double cy{0.0};
+        FocusReason reason{FocusReason::Idle};
+        bool recent_payoff{false};
         bool any{false};
     };
 
     void add(const Event& e, bool big);
     void add_at(uint32_t ant, double x, double y, float weight, bool fight, bool big,
-                uint8_t team_hint = 255, uint8_t secondary_hint = 255);
+                uint8_t team_hint = 255, uint8_t secondary_hint = 255,
+                EventKind kind = EventKind::Economy, bool payoff = false, bool hill_threat = false);
     void add_player_order(const Event& e);
     bool visible(double x, double y) const noexcept;
+    bool are_allies(uint8_t a, uint8_t b) const noexcept;
+    bool has_hostile_pair(uint32_t team_mask) const noexcept;
+    bool near_hill(double x, double y, double radius) const noexcept;
+    uint32_t alive_teams_near(double x, double y, double radius, int* out_carriers = nullptr) const noexcept;
     double influence(const Event& e) const noexcept;
     bool near_player_presence(double x, double y, uint8_t player) const noexcept;
     bool event_belongs_to_player(const Event& e, uint8_t player) const noexcept;
     bool player_fallback_point(uint8_t player, Point& out) const noexcept;
+    void observe_scores(const sim::WorldState& world);
     void gather();                              // the sources now
     Disc disc(double x, double y) const noexcept;
     bool best_disc(Disc& out, Point& at) const;
     void look(const Point& cam);                // every kEvalMs: the places, and the decision
-    void lock_on(const Point& at, const Point& cam);
+    void lock_on(const Point& at, const Point& cam, FocusReason reason);
     void chase(double dt_s);
 
     CameraMode mode_{CameraMode::Auto};
@@ -237,6 +293,14 @@ private:
     std::vector<Point> hills_;
     std::unordered_map<uint32_t, Seen> seen_;
     std::unordered_map<uint32_t, Seen> next_;
+    std::array<uint8_t, sim::MAX_PLAYERS> alliances_{{255, 255, 255, 255}};
+    std::array<uint8_t, sim::MAX_PLAYERS> alliance_masks_{};
+    bool has_score_baseline_{false};
+    std::array<int32_t, sim::MAX_PLAYERS> prev_scores_{};
+    uint8_t prev_leader_{255};
+    double lead_swing_until_ms_{-1.0};
+    uint32_t lead_swing_mask_{0u};
+    uint32_t match_time_remaining_ms_{0u};
     bool fog_{false};
     bool fog_tactical_{false};
     uint32_t fog_w_{0};
@@ -251,6 +315,7 @@ private:
     Point best_at_;
     // the lock
     bool locked_{false};
+    FocusReason focus_reason_{FocusReason::Idle};
     Point anchor_;                              // the middle of the action that is watched, followed
     double lock_since_ms_{0.0};
     double quiet_since_ms_{-1.0};

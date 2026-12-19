@@ -482,7 +482,7 @@ class Chat:
         elif kind == "whisper":
             await self.whispers.on_frame_async(peer, msg, run_db)
         elif kind == "client":
-            self.presence.on_client(peer, msg)
+            await self.presence.on_client_async(peer, msg, run_db)
         elif kind in messagesmod.FRAMES:
             await self.messages.on_frame_async(peer, kind, msg, run_db)
         elif kind == "pics" and self.pictures is not None:
@@ -501,6 +501,7 @@ class Chat:
             self.presence.where[peer] = presencemod.guest_where(where)
             self.presence.rooms.pop(peer, None)
             if name_present:
+                prev_name = self.presence.guest_name_of(peer)
                 if not raw_name or not raw_name.strip():
                     self.presence.guest_names.pop(peer, None)
                 else:
@@ -509,6 +510,11 @@ class Chat:
                         resolved = await run_db(self.presence.resolve_guest_name, raw_name)
                         if self.presence.alive(peer):
                             self.presence.guest_names[peer] = (raw_name, resolved)
+                if self.presence.alive(peer) and self.presence.guest_name_of(peer) != prev_name:
+                    self.presence.sent_bytes = None
+                    self.presence.sent_staff_bytes = None
+                    if self.presence.watchers:
+                        await self.presence.refresh_async(self.clock(), run_db)
             return
         self.presence.where[peer] = where
         if room is None:

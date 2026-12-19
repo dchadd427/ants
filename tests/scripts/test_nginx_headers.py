@@ -189,6 +189,20 @@ class TheText(unittest.TestCase):
         found = [words for words, _ in locations() if "whats_new" in words]
         self.assertEqual(found, ["= /whats_new.json"])                                             # (an exact location: the file or a plain 404, never the page of an address that is nothing)
 
+    def test_unhashed_3d_ui_assets_are_revalidated_with_security_headers(self):
+        found = [words for words, _ in locations() if "assets/ui_3d" in words]
+        self.assertEqual(found, ["^~ /assets/ui_3d/"])
+        block = stats.block_of(CONF, "location ^~ /assets/ui_3d/ ")
+        self.assertIn("try_files $uri =404;", block)
+        self.assertEqual(block.count("add_header Cache-Control"), 1)
+        self.assertIn('add_header Cache-Control "no-cache, must-revalidate" always;', block)
+        self.assertIn('add_header Cross-Origin-Opener-Policy "same-origin" always;', block)
+        self.assertIn('add_header Cross-Origin-Embedder-Policy "require-corp" always;', block)
+        self.assertIn('add_header X-Content-Type-Options "nosniff" always;', block)
+        self.assertIn(HSTS_LINE, block)
+        for forbidden in ("expires", "no-store", "max-age=604800, no-transform"):
+            self.assertNotIn(forbidden, block)
+
     def test_server_level_limits_and_lobby_csp_without_unsafe_inline_scripts(self):
         srv = server_level()
         for directive in ("client_max_body_size 16k;", "client_header_timeout 15s;", "client_body_timeout 15s;", "send_timeout 30s;"):
@@ -448,11 +462,16 @@ LIVE_ROWS = [
     ("the lobby shared script", "GET", "/src/themes.js", (), 200, "plain"),
     ("a front script via web/front", "GET", "/web/front/lobby_net.js", (), 200, "plain"),
     ("the 3D lobby icon", "GET", "/assets/ui_3d/app_icon_3d.png", (), 200, "plain"),
+    ("the 3D lobby icon, versioned", "GET", "/assets/ui_3d/app_icon_3d.png?v=5", (), 200, "plain"),
+    ("the 3D logo", "GET", "/assets/ui_3d/ants_logo.png", (), 200, "plain"),
     ("a 3D map preview", "GET", "/maps/previews_3d/TREASURE.LVL", (), 200, "plain"),
     ("a picture", "GET", "/front/logo.png", (), 200, "plain"),
     ("the update notice's data file", "GET", "/whats_new.json", (), 200, "data"),
     ("the update notice's data file with a query", "GET", "/whats_new.json?x=1", (), 200, "data"),
     ("the favicon", "GET", "/favicon.png", (), 200, "plain"),
+    ("the 48px favicon", "GET", "/favicon-48.png", (), 200, "plain"),
+    ("the 96px favicon", "GET", "/favicon-96.png", (), 200, "plain"),
+    ("the apple touch icon", "GET", "/apple-touch-icon.png", (), 200, "plain"),
     ("the old favicon", "GET", "/favicon.ico", (), 200, "plain"),
     ("a sound", "GET", "/front/click.wav", (), 200, "plain"),
     ("the game's code", "GET", "/index.wasm", (), 200, "plain"),
@@ -544,8 +563,8 @@ def docroot_files():
     files.update({"404.html": stats.read("web", "404.html"), "50x.html": stats.read("web", "50x.html")})                  # (the real error pages)
     files.update({"robots.txt": seo_files.robots_txt(SITE_ORIGIN), "sitemap.xml": seo_files.sitemap_xml(SITE_ORIGIN), "sitemap-library.xml": seo_files.sitemap_xml(SITE_ORIGIN, ["/map-library", "/map/treasure"])})   # (the real files' text, as the build makes them)
     files.update({"front/classic.css": "body { color: #222; }\n" * 80, "front/big.css": ".a { color: red; }\n" * 400, "shapes.js": "var shapes = 1;\n" * 80, "styles.css": "body { margin: 0; }\n" * 80, "app.js": "var app = 1;\n" * 80, "auth_popup_done.js": "var done = 1;\n" * 80, "src/themes.js": "var themes = 1;\n" * 80, "front/lobby_net.js": "var net = 1;\n" * 80,
-                  "assets/ui_3d/app_icon_3d.png": "\x89PNG stand-in", "assets/ui_3d/map_previews_3d/preview_treasure.png": "\x89PNG stand-in",
-                  "front/logo.png": "\x89PNG stand-in", "front/LibreFranklin-OFL.txt": "a stand-in for a font's licence text\n", "whats_new.json": WHATS_NEW, "favicon.png": "\x89PNG stand-in", "favicon.ico": "ico stand-in", "front/click.wav": "RIFF stand-in", "mapmaker_atlas_3d/atlas.json": '{"v":1}', "mapmaker_atlas_3d/ground.png": "\x89PNG stand-in",
+                  "assets/ui_3d/app_icon_3d.png": "\x89PNG stand-in", "assets/ui_3d/ants_logo.png": "\x89PNG stand-in", "assets/ui_3d/map_previews_3d/preview_treasure.png": "\x89PNG stand-in",
+                  "front/logo.png": "\x89PNG stand-in", "front/LibreFranklin-OFL.txt": "a stand-in for a font's licence text\n", "whats_new.json": WHATS_NEW, "favicon.png": "\x89PNG stand-in", "favicon-48.png": "\x89PNG stand-in", "favicon-96.png": "\x89PNG stand-in", "apple-touch-icon.png": "\x89PNG stand-in", "favicon.ico": "ico stand-in", "front/click.wav": "RIFF stand-in", "mapmaker_atlas_3d/atlas.json": '{"v":1}', "mapmaker_atlas_3d/ground.png": "\x89PNG stand-in",
                   "lvl_core.wasm": "\0asm stand-in", "index.js": big[:50000], "index.wasm": big[:120000], "index.data": big})
     return files
 
@@ -815,6 +834,21 @@ class TheFileRuns(unittest.TestCase):
         again = fetch(self.live.port, "/matches", headers=(("If-None-Match", first.get("etag")),))
         self.assertEqual(again.status, 304)
         self.check("the 304", again, "page")
+
+    def test_unhashed_3d_ui_brand_assets_are_revalidated_via_etag(self):
+        for path in ("/assets/ui_3d/app_icon_3d.png", "/assets/ui_3d/app_icon_3d.png?v=5", "/assets/ui_3d/ants_logo.png", "/assets/ui_3d/map_previews_3d/preview_treasure.png"):
+            first = fetch(self.live.port, path)
+            self.assertEqual(first.status, 200, path)
+            self.assertEqual(first.get("cache-control"), "no-cache, must-revalidate", path)
+            self.assertEqual(first.names().count("cache-control"), 1, path)
+            self.assertIn("etag", first.names(), path)
+            self.check(path, first, "plain")
+            again = fetch(self.live.port, path, headers=(("If-None-Match", first.get("etag")),))
+            self.assertEqual(again.status, 304, path)
+            self.assertEqual(again.get("cache-control"), "no-cache, must-revalidate", path)
+            self.check("304 " + path, again, "plain")
+        missing = fetch(self.live.port, "/assets/ui_3d/nothing.png")
+        self.assertEqual(missing.status, 404)
 
     # ---- the three routes that the page of another site reads --------------------------------------------------------------------------------------------
     @staticmethod

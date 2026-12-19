@@ -4,7 +4,7 @@ did not (a project decision). The C++ suites test the setup screen's highlight (
 test_start_menu_app A4.6) and a LAN host's room (test_network_app N5.3b). What no C++ test reaches is read here, from the files themselves:
 
   - docker-compose.stack.yml: the map of a public room whose create block names none (`--demo-map ${ANTS_DEMO_MAP:-TREASURE.LVL}`), the six maps that a create block may choose, and the comments that
-    say what the default is; the commented example of docker-compose.server.yml. (A real server started with these options makes a Treasure room for a create block that names no map:
+    say what the default is; and docker-compose.worker.yml's shard command. (A real server started with these options makes a Treasure room for a create block that names no map:
     tests/scripts/test_ants_server.sh.) An ANTS_DEMO_MAP set in the environment of a stack replaces the default; the file's own default is what is read here. The number of
     demo rooms and the size of a room's turn log are read too: their product stays under the budget that all the logs share.
   - web/front/lobby_rules.js and web/lobby.html (the front page, a lobby room on the game server): the list of maps (MAPS) and the default (DEFAULT_MAP_KEY) are the rules script's and the page takes both from
@@ -69,13 +69,11 @@ class StackFile(unittest.TestCase):
         for old in ("ANTS_DEMO_MAP=TINY.LVL", "ANTS_DEMO_MAP (default TINY.LVL)", "(default TINY.LVL)"):
             self.assertNotIn(old, self.text)
 
-    def test_the_example_of_the_server_file_names_it_too(self):
-        text = read("docker-compose.server.yml")
-        match = re.search(r"^\s*#\s*command:\s*(\[[^\n]*--demo-rooms[^\n]*\])\s*$", text, re.MULTILINE)
-        self.assertIsNotNone(match, "the commented demo example is gone from docker-compose.server.yml")
-        args = json.loads(match.group(1))
-        self.assertEqual(args[args.index("--demo-map") + 1], "TREASURE.LVL")
-        self.assertEqual(sorted(args[args.index("--demo-maps") + 1].split(",")), sorted(SIX_MAPS))
+    def test_the_worker_file_names_it_too(self):
+        args = stack_command.server_command(read("docker-compose.worker.yml"))
+        options = stack_command.demo_options(args)
+        self.assertEqual(options.get("--demo-map"), "TREASURE.LVL")
+        self.assertEqual(sorted(options["--demo-maps"].split(",")), sorted(SIX_MAPS))
 
 
 class PlayOnlinePage(unittest.TestCase):

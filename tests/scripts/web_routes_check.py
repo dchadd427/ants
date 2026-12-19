@@ -141,11 +141,18 @@ def main():
         status, headers, names, body = get(path)
         check(status == 200 and kind in headers.get("content-type", "") and not GAME.search(body) and not LOBBY.search(body), "%s is served as %s (%s, %s)" % (path, kind, status, headers.get("content-type")))
         check(headers.get("cache-control") == "no-cache, must-revalidate" and names.count("cache-control") == 1 and "etag" in headers, "%s: Cache-Control is exactly one line, no-cache, must-revalidate, with an ETag (%s)" % (path, headers.get("cache-control")))
-    for path in ("/assets/ui_3d/app_icon_3d.png", "/assets/ui_3d/ants_logo.png", "/assets/ui_3d/lobby_art/ant_worker_green_l.png", "/assets/ui_3d/map_previews_3d/preview_treasure.png", "/web/front/preview_treasure.png",
+    for path in ("/assets/ui_3d/app_icon_3d.png", "/assets/ui_3d/app_icon_3d.png?v=5", "/assets/ui_3d/ants_logo.png", "/assets/ui_3d/lobby_art/ant_worker_green_l.png", "/assets/ui_3d/map_previews_3d/preview_treasure.png", "/web/front/preview_treasure.png",
                  "/maps/previews_3d/TREASURE.LVL", "/maps/previews_3d/GAUNTLET.LVL", "/maps/previews_3d/ISLANDS.LVL", "/maps/previews_3d/MEDIUM.LVL", "/maps/previews_3d/SMALL.LVL", "/maps/previews_3d/TINY.LVL",
                  "/maps/previews_3d/treasure.lvl", "/maps/previews_3d/preview_treasure.png", "/maps/previews_3d/PREVIEW_GAUNTLET.PNG", "/maps/previews_3d/Easy%20jungle.lvl"):
         status, headers, names, body = get(path)
         check(status == 200 and headers.get("content-type", "").split(";")[0] == "image/png" and not GAME.search(body), "%s is served as image/png (%s, %s)" % (path, status, headers.get("content-type")))
+    for path in ("/assets/ui_3d/app_icon_3d.png", "/assets/ui_3d/app_icon_3d.png?v=5", "/assets/ui_3d/ants_logo.png", "/assets/ui_3d/lobby_art/ant_worker_green_l.png", "/assets/ui_3d/map_previews_3d/preview_treasure.png"):
+        status, headers, names, body = get(path)
+        check(headers.get("cache-control") == "no-cache, must-revalidate" and names.count("cache-control") == 1 and "etag" in headers, "%s: Cache-Control is exactly one line, no-cache, must-revalidate, with an ETag (%s)" % (path, headers.get("cache-control")))
+        tag = headers.get("etag")
+        check(bool(tag) and get(path, {"If-None-Match": tag})[0] == 304, "%s: unchanged 3D UI asset answers 304 to If-None-Match" % path)
+    status, headers, names, body = get("/assets/ui_3d/nothing.png")
+    check(status == 404 and not GAME.search(body), "/assets/ui_3d/nothing.png is a 404 (%s)" % status)
     status, headers, names, body = get("/web/front/LibreFranklin-Medium.ttf")
     check(status == 200 and not headers.get("content-type", "").startswith("text/html"), "/web/front/LibreFranklin-Medium.ttf is the font (%s, %s)" % (status, headers.get("content-type")))
     print("[web routes] the map maker's 3D graphics atlas: its index and two sheets are files of the site, revalidated (never the week that other PNG files get), and an unknown name in the folder is a 404")
@@ -161,7 +168,7 @@ def main():
         check(status == 200 and headers.get("content-type") == kind and marker in body and not GAME.search(body) and not LOBBY.search(body) and not NOT_FOUND.search(body), "%s is the file (%s, %s)" % (path, status, headers.get("content-type")))
         check(headers.get("cache-control") == "no-cache, must-revalidate" and names.count("cache-control") == 1 and headers.get("x-content-type-options") == "nosniff", "%s: Cache-Control is exactly one line, no-cache, must-revalidate, and nosniff is sent (%s)" % (path, headers.get("cache-control")))
         check("x-robots-tag" not in names, "%s is a file for crawlers and asks nothing of them: no X-Robots-Tag" % path)
-    for path in ("/favicon.png?v=0", "/favicon.png", "/favicon.ico?v=0"):
+    for path in ("/favicon.png?v=0", "/favicon.png", "/favicon-48.png?v=0", "/favicon-96.png?v=0", "/apple-touch-icon.png?v=0", "/favicon.ico?v=0"):
         status, headers, names, body = get(path)
         check(status == 200 and not GAME.search(body) and not LOBBY.search(body) and (body[1:4] == "PNG" if ".png" in path else True), "%s is the browser-tab icon, with or without ?v= (%s, %s)" % (path, status, headers.get("content-type")))
     for path in ("/changelog", "/legal"):

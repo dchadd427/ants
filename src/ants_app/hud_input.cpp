@@ -207,13 +207,26 @@ const sim::AntSnapshot* HUD::pick_ant_for_action(const sim::WorldState& world, i
     const sim::AntSnapshot* ant = pick_ant_at(world, world_x, world_y, camera);
     if (!allow_attack_priority || ant == nullptr) return ant;
     if (panel != PanelMode::OneAnt && panel != PanelMode::Ants) return ant;
-    if (ant->player_id != local_player_id_) return ant;
-    const bool already_selected = (ant->id == selected_ant_id_) ||
-        std::find(selected_ant_ids_.begin(), selected_ant_ids_.end(), ant->id) != selected_ant_ids_.end();
-    if (!already_selected) return ant;
-    const int32_t check_tx = (camera != nullptr && camera->has_elevation()) ? ant->tile_x : (world_x / 32);
-    const int32_t check_ty = (camera != nullptr && camera->has_elevation()) ? ant->tile_y : (world_y / 32);
-    if (hill_at(world, check_tx, check_ty) != nullptr) return ant;
+    const bool elevated = (camera != nullptr && camera->has_elevation());
+    const int32_t check_tx = elevated ? ant->tile_x : (world_x / 32);
+    const int32_t check_ty = elevated ? ant->tile_y : (world_y / 32);
+    const uint8_t ally = local_player_id_ < world.player_alliances.size() ? world.player_alliances[local_player_id_] : uint8_t{255};
+    const assets::AnthillSpawn* click_hill = hill_at(world, check_tx, check_ty);
+    bool can_upgrade = false;
+    if (ant->player_id == local_player_id_) {
+        const bool already_selected = (ant->id == selected_ant_id_) ||
+            std::find(selected_ant_ids_.begin(), selected_ant_ids_.end(), ant->id) != selected_ant_ids_.end();
+        // On an own-hill edge pixel (e.g. an enemy's upper/right click box overhanging own hill row by+3 or col bx),
+        // evaluate_cursor_with_shift turns any own ant into own-hill Move rather than Select anyway, so prefer an
+        // overlapping attackable off-hill enemy rather than accidentally sending selected ants home (Issue #226).
+        const bool on_own_hill_click = (click_hill != nullptr && click_hill->team_id == local_player_id_);
+        can_upgrade = already_selected || on_own_hill_click;
+    } else if (ally < sim::MAX_PLAYERS && ant->player_id == ally) {
+        can_upgrade = true;
+    } else if (hill_at(world, ant->tile_x, ant->tile_y) != nullptr) {
+        can_upgrade = true;
+    }
+    if (!can_upgrade) return ant;
     if (const sim::AntSnapshot* enemy = pick_attackable_enemy_at(world, world_x, world_y, camera)) {
         return enemy;
     }
@@ -287,8 +300,8 @@ CursorType HUD::evaluate_cursor_with_shift(int32_t screen_x, int32_t screen_y, c
         return current_cursor_;
     }
 
-    // 2. The eight edge strips (mode 6): the scroll arrows (edge_scroll.hpp); not while a button is captured or hovering an interactive 3D HUD panel
-    if (!is_input_captured() && !(modern_3d_hud_ && hud_3d_.shields_edge_scroll(screen_x, screen_y))) {
+    // 2. The eight edge strips (mode 6): the scroll arrows (edge_scroll.hpp); not while edge scroll is disabled, a button is captured, or hovering an interactive 3D HUD panel
+    if (!edge_scroll_disabled_ && !is_input_captured() && !(modern_3d_hud_ && hud_3d_.shields_edge_scroll(screen_x, screen_y))) {
         const EdgeScroll strip = edge_step(camera, screen_x, screen_y, 0, static_cast<int32_t>(grid.width()), static_cast<int32_t>(grid.height()));
         if (strip.dir >= 0) {
             static const CursorType kArrows[8] = {CursorType::ScrollN, CursorType::ScrollNE, CursorType::ScrollE, CursorType::ScrollSE,

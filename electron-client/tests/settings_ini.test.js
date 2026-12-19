@@ -408,3 +408,20 @@ test('Issue #173: saveGameSettingsIni preserves unrelated persisted keys and ref
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('auto_play_potg defaults to true, round-trips on/off, and resets cleanly on Master Reset', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-potg-'));
+  const iniPath = path.join(dir, 'settings.ini');
+  try {
+    assert.equal(loadGameSettingsIni(iniPath).autoPlayPotg, true);
+    saveGameSettingsIni(iniPath, { autoPlayPotg: false });
+    assert.equal(loadGameSettingsIni(iniPath).autoPlayPotg, false);
+    assert.match(fs.readFileSync(iniPath, 'utf8'), /^auto_play_potg=off$/m);
+
+    saveGameSettingsIni(iniPath, { autoPlayPotg: true });
+    assert.equal(loadGameSettingsIni(iniPath).autoPlayPotg, true);
+    assert.match(fs.readFileSync(iniPath, 'utf8'), /^auto_play_potg=on$/m);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

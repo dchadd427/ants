@@ -38,12 +38,17 @@ enum class ReplayControl : int {
     Extend = 5,          // a recording that is still being made (--replay-live): the page has put a newer copy of the same match in the file; the game reads it again (a copy that is not the same match, or shorter, is ignored)
     LiveOver = 6,        // no newer copy will come: the game stops waiting for more and plays to the end of what it holds
     SetCamera = 7,       // value 1 is the Auto camera (the view locks on the biggest action and follows it), 0 the Manual camera (the view stays where the viewer put it)
-    SetFollowPlayer = 8  // value: -2 = Free (Manual), -1 = Auto Director (all players), 0..3 = Lock onto colony seat 0..3 (Green/Red/Blue/Black)
+    SetFollowPlayer = 8, // value: -2 = Free (Manual), -1 = Auto Director (all players), 0..3 = Lock onto colony seat 0..3 (Green/Red/Blue/Black)
+    SetCameraLock = 9,   // value 1 locks Auto-Follow hands-free (disables edge-scroll & accidental camera takeover for dual-monitor spectating), 0 unlocks
+    SetVisionSeat = 10   // value: -1 = All Vision (full map), 0..3 = Solo Fog-of-War POV of colony seat 0..3
 };
 
 /// Special values for ReplayControl::SetFollowPlayer and ReplayValue::FollowPlayer
 inline constexpr int kReplayFollowFree = -2;
 inline constexpr int kReplayFollowAuto = -1;
+
+/// Special value for ReplayControl::SetVisionSeat and ReplayValue::VisionSeat
+inline constexpr int kReplayVisionAll = -1;
 
 /// What the page reads (Application::replay_value)
 enum class ReplayValue : int {
@@ -59,7 +64,9 @@ enum class ReplayValue : int {
     Complete = 9,    // 1 when the file holds its end (the match is over and the file is whole)
     Camera = 10,     // 1 while the camera director is active (Auto or locked on a player), 0 while Manual/Free
     CameraTaken = 11,// how many times the viewer has taken the camera from Auto/Player lock (the pointer at the edge, the minimap, two fingers): the page tells the viewer once
-    FollowPlayer = 12// -2 = Free (Manual), -1 = Auto Director (all players), 0..3 = locked colony seat (Green/Red/Blue/Black)
+    FollowPlayer = 12,// -2 = Free (Manual), -1 = Auto Director (all players), 0..3 = locked colony seat (Green/Red/Blue/Black)
+    CameraLock = 13, // 1 while Auto-Follow Camera Lock is active (hands-free dual-monitor lock), else 0
+    VisionSeat = 14  // -1 = All Vision (full map), 0..3 = active Solo Fog-of-War POV seat (Green/Red/Blue/Black)
 };
 
 /// A following game keeps this many turns (2 seconds) of the recording unplayed: the copies of a match that is going on come every few seconds, and a picture that ran up to the newest turn would stand still

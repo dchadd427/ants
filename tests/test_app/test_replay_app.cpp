@@ -368,9 +368,9 @@ private:
     replay::Recorder& rec_;
 };
 
-// (seed 6: the Hard bots eat contested food first since v0.12.54, and in the 4,000 turns of seed 5 nobody died any more; seed 6 has the deaths, blows, thieves, fires and alarms
+// (seed 7: the Hard bots eat contested food first since v0.12.54, in the 4,000 turns of seed 5 nobody died any more, and under rules 26 seed 6 has 0 deaths in the auto-camera window; seed 7 has the deaths, blows, thieves, fires and alarms
 // that the cases ask for)
-BotMatch make_bot_match(uint32_t turns, const char* map = "TREASURE.LVL", uint32_t seed = 6) {
+BotMatch make_bot_match(uint32_t turns, const char* map = "TREASURE.LVL", uint32_t seed = 7) {
     BotMatch out;
     assets::LevelData level;
     const std::string path = maps_dir() + "/" + map;
@@ -1979,16 +1979,24 @@ int main(int argc, char* argv[]) {
         return false;
     };
 
-    TEST_CASE("RA8.11 Taking the camera: the pointer at the screen edge moves the view and makes it Manual (told once to the page), an edge that cannot scroll takes nothing, and the button's Auto glides back to the last action") {
+    TEST_CASE("RA8.11 Edge-pan guard & taking the camera (Issue #257): screen-edge proximity never breaks Auto-Follow; deliberate map drag takes Manual where focused edge-scroll works (but never while unfocused); Auto glides back") {
         ASSERT_FALSE(bot_match().bytes.empty());
         Viewer v(bot_match().bytes);
         ASSERT_TRUE(v.ok);
         v.app.replay_control(ReplayControl::SetSpeed, 200);
         v.frames(500);                                                              // (the view has been to a place or two)
         ASSERT_EQ(v.value(ReplayValue::Camera), 1);
-        {   // an edge that cannot scroll takes nothing: a Viewer of its own, its view put at the map's top left corner (a test's own doing, not the viewer's), the pointer at the left edge
+        ASSERT_TRUE(v.app.hud().edge_scroll_disabled());
+        // While Auto-Follow is active, hovering any screen edge NEVER pans or cancels Auto-Follow (dual-monitor safe)
+        ASSERT_FALSE(scroll_by_edge(v.app));
+        ASSERT_EQ(v.value(ReplayValue::Camera), 1);
+        ASSERT_EQ(v.value(ReplayValue::CameraTaken), 0);
+        {   // Manual mode edge-scroll checks: an edge that cannot scroll does nothing; an edge that can scroll pans only while focused
             Viewer w(bot_match().bytes);
             ASSERT_TRUE(w.ok);
+            w.app.replay_control(ReplayControl::SetCamera, 0);
+            ASSERT_EQ(w.value(ReplayValue::Camera), 0);
+            ASSERT_FALSE(w.app.hud().edge_scroll_disabled());
             ViewportCamera& c = w.app.renderer().camera();
             c.set_origin(0.0, 0.0, w.app.sim().get_world_state().width, w.app.sim().get_world_state().height);
             ASSERT_TRUE(c.world_x == 0 && c.world_y == 0);
@@ -2001,20 +2009,60 @@ int main(int argc, char* argv[]) {
             w.app.handle_mouse_motion(m);
             for (int i = 0; i < 10; ++i) w.app.handle_camera_panning(0.060f);
             ASSERT_TRUE(c.world_x == 0 && c.world_y == 0);
-            ASSERT_EQ(w.value(ReplayValue::Camera), 1);
-            ASSERT_EQ(w.value(ReplayValue::CameraTaken), 0);
-            m.y = height - 2;                                                       // (the bottom edge can scroll: that one takes it)
+            // Focus loss stops edge-scroll immediately even at a scrollable edge
+            SDL_WindowEvent blur{};
+            blur.type = SDL_WINDOWEVENT;
+            blur.event = SDL_WINDOWEVENT_FOCUS_LOST;
+            w.app.handle_window_event(blur);
             m.x = width / 2;
+            m.y = height - 2;
+            w.app.handle_mouse_motion(m);
+            for (int i = 0; i < 10; ++i) w.app.handle_camera_panning(0.060f);
+            ASSERT_TRUE(c.world_y == 0);
+            // Regaining focus restores normal Manual edge-scroll
+            SDL_WindowEvent focus{};
+            focus.type = SDL_WINDOWEVENT;
+            focus.event = SDL_WINDOWEVENT_FOCUS_GAINED;
+            w.app.handle_window_event(focus);
             w.app.handle_mouse_motion(m);
             for (int i = 0; i < 10; ++i) w.app.handle_camera_panning(0.060f);
             ASSERT_TRUE(c.world_y > 0);
-            ASSERT_EQ(w.value(ReplayValue::Camera), 0);
             w.app.shutdown();
         }
-        ASSERT_TRUE(scroll_by_edge(v.app));
+        // Deliberate middle-mouse drag on the map pans the view and switches Auto-Follow to Manual cleanly
+        const ViewportCamera& cam = v.app.renderer().camera();
+        const LayoutRect view = v.app.layout().view();
+        const float pre_x = cam.x;
+        const float pre_y = cam.y;
+        const auto drag_map = [&](int32_t dx, int32_t dy) {
+            const int32_t sx = view.x + view.w / 2;
+            const int32_t sy = view.y + view.h / 2;
+            SDL_MouseMotionEvent m{};
+            m.type = SDL_MOUSEMOTION;
+            m.x = sx;
+            m.y = sy;
+            v.app.handle_mouse_motion(m);
+            SDL_MouseButtonEvent dn{};
+            dn.type = SDL_MOUSEBUTTONDOWN;
+            dn.button = SDL_BUTTON_RIGHT;
+            dn.x = sx;
+            dn.y = sy;
+            v.app.handle_mouse_button(dn);
+            m.x = sx + dx;
+            m.y = sy + dy;
+            v.app.handle_mouse_motion(m);
+            SDL_MouseButtonEvent up = dn;
+            up.type = SDL_MOUSEBUTTONUP;
+            up.x = m.x;
+            up.y = m.y;
+            v.app.handle_mouse_button(up);
+        };
+        drag_map(-60, -40);
+        if (cam.x == pre_x && cam.y == pre_y) drag_map(60, 40);
+        ASSERT_TRUE(cam.x != pre_x || cam.y != pre_y);
         ASSERT_EQ(v.value(ReplayValue::Camera), 0);
         ASSERT_EQ(v.value(ReplayValue::CameraTaken), 1);
-        const ViewportCamera& cam = v.app.renderer().camera();
+        ASSERT_FALSE(v.app.hud().edge_scroll_disabled());
         const float held_x = cam.x;
         const float held_y = cam.y;
         v.frames(400);                                                              // (more happens, and the view stays where the viewer put it)
@@ -2022,6 +2070,7 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(v.value(ReplayValue::CameraTaken), 1);
         v.app.replay_control(ReplayControl::SetCamera, 1);                          // the button
         ASSERT_EQ(v.value(ReplayValue::Camera), 1);
+        ASSERT_TRUE(v.app.hud().edge_scroll_disabled());
         v.frames(40);
         ASSERT_TRUE(cam.x != held_x || cam.y != held_y);                            // (it glides back ...)
         v.frames(60);
@@ -2199,6 +2248,92 @@ int main(int argc, char* argv[]) {
         ASSERT_NEAR(v.app.auto_camera().now_ms() - before, 250.0, 0.001);
         v.app.update_simulation(0.05f);
         ASSERT_NEAR(v.app.auto_camera().now_ms() - before, 300.0, 0.001);
+        v.app.shutdown();
+    } TEST_END();
+
+    TEST_CASE("RA8.18 Lock Auto-Follow (Issue #257): SetCameraLock engages Auto from Free, blocks edge-pan, minimap pan, map drag, and touch pan; K key toggles lock and Free clears it") {
+        ASSERT_FALSE(bot_match().bytes.empty());
+        Viewer v(bot_match().bytes);
+        ASSERT_TRUE(v.ok);
+        v.app.replay_control(ReplayControl::SetSpeed, 200);
+        v.frames(300);
+        ASSERT_EQ(v.value(ReplayValue::CameraLock), 0);
+
+        // Switching to Free then locking engages Auto-Follow automatically
+        v.app.replay_control(ReplayControl::SetCamera, 0);
+        ASSERT_EQ(v.value(ReplayValue::Camera), 0);
+        v.app.replay_control(ReplayControl::SetCameraLock, 1);
+        ASSERT_EQ(v.value(ReplayValue::CameraLock), 1);
+        ASSERT_EQ(v.value(ReplayValue::Camera), 1);
+        ASSERT_TRUE(v.app.hud().edge_scroll_disabled());
+        ASSERT_TRUE(v.app.hud().minimap_pan_locked());
+
+        // While locked, edge proximity, touch pan, minimap clicks, and right-mouse drags CANNOT take manual control
+        const ViewportCamera& cam = v.app.renderer().camera();
+        const float start_x = cam.x;
+        const float start_y = cam.y;
+        ASSERT_FALSE(scroll_by_edge(v.app));
+        v.app.pan_view(48, 32);
+        ASSERT_TRUE(cam.x == start_x && cam.y == start_y);
+        ASSERT_EQ(v.value(ReplayValue::Camera), 1);
+        ASSERT_EQ(v.value(ReplayValue::CameraTaken), 0);
+
+        // Minimap click & drag blocked while locked
+        const LayoutRect mini = v.app.layout().minimap();
+        SDL_MouseMotionEvent mm{};
+        mm.type = SDL_MOUSEMOTION;
+        mm.x = mini.x + 2;
+        mm.y = mini.y + 2;
+        v.app.handle_mouse_motion(mm);
+        SDL_MouseButtonEvent mp{};
+        mp.type = SDL_MOUSEBUTTONDOWN;
+        mp.button = SDL_BUTTON_LEFT;
+        mp.x = mm.x;
+        mp.y = mm.y;
+        v.app.handle_mouse_button(mp);
+        for (int i = 0; i < 6; ++i) v.app.handle_camera_panning(0.060f);
+        mp.type = SDL_MOUSEBUTTONUP;
+        v.app.handle_mouse_button(mp);
+        ASSERT_TRUE(cam.x == start_x && cam.y == start_y);
+        ASSERT_EQ(v.value(ReplayValue::Camera), 1);
+        ASSERT_EQ(v.value(ReplayValue::CameraTaken), 0);
+
+        // Right-mouse map drag blocked while locked
+        const LayoutRect view = v.app.layout().view();
+        mm.x = view.x + view.w / 2;
+        mm.y = view.y + view.h / 2;
+        v.app.handle_mouse_motion(mm);
+        SDL_MouseButtonEvent rd{};
+        rd.type = SDL_MOUSEBUTTONDOWN;
+        rd.button = SDL_BUTTON_RIGHT;
+        rd.x = mm.x;
+        rd.y = mm.y;
+        v.app.handle_mouse_button(rd);
+        mm.x += 50;
+        mm.y += 40;
+        v.app.handle_mouse_motion(mm);
+        rd.type = SDL_MOUSEBUTTONUP;
+        rd.x = mm.x;
+        rd.y = mm.y;
+        v.app.handle_mouse_button(rd);
+        ASSERT_TRUE(cam.x == start_x && cam.y == start_y);
+        ASSERT_EQ(v.value(ReplayValue::Camera), 1);
+
+        // K hotkey toggles Lock off and back on; explicit SetCamera(0) clears Lock
+        press(v.app, SDLK_k);
+        ASSERT_EQ(v.value(ReplayValue::CameraLock), 0);
+        ASSERT_FALSE(v.app.hud().minimap_pan_locked());
+        press(v.app, SDLK_k);
+        ASSERT_EQ(v.value(ReplayValue::CameraLock), 1);
+        v.app.replay_control(ReplayControl::SetCamera, 0);
+        ASSERT_EQ(v.value(ReplayValue::CameraLock), 0);
+        ASSERT_EQ(v.value(ReplayValue::Camera), 0);
+
+        // Once unlocked and back in Auto, deliberate two-finger pan works again
+        v.app.replay_control(ReplayControl::SetCamera, 1);
+        v.app.pan_view(40, 0);
+        ASSERT_EQ(v.value(ReplayValue::Camera), 0);
+        ASSERT_EQ(v.value(ReplayValue::CameraTaken), 1);
         v.app.shutdown();
     } TEST_END();
 
@@ -2595,6 +2730,247 @@ int main(int argc, char* argv[]) {
         std::cout << "(" << on.sim().current_tick() << " ticks played, numbers on " << frames_with_numbers << " frames, file " << on.last_replay().size() << " bytes)\n";
         on.shutdown();
         off.shutdown();
+    } TEST_END();
+
+    TEST_CASE("RA11.1 Spectator Solo Vision toggles per-seat Fog of War (Tactical3State & Classic2State) and preserves POV across backward seeking") {
+        auto build_fow_replay = [](sim::FogMode mode, bool fog_on, uint8_t roster, const sim::StartTeams* teams) {
+            Handmade out;
+            assets::LevelData level;
+            const std::string path = maps_dir() + "/TREASURE.LVL";
+            uint64_t map_hash = 0;
+            if (!level.load_from_file(path) || !net::hash_file(path, map_hash)) return out;
+            level = level.for_roster(roster);
+            replay::Header head;
+            head.game_version = "v0.0.0";
+            head.build_id = "test";
+            head.venue = "local game";
+            head.map_name = "TREASURE.LVL";
+            head.map_hash = map_hash;
+            head.seed = 31;
+            head.roster = roster;
+            head.fog = fog_on;
+            head.fog_mode = static_cast<uint8_t>(mode);
+            head.names = {"Green", "Red", "Blue", "Black"};
+            if (teams && teams->set) head.teams = *teams;
+            sim::SimulationEngine engine;
+            engine.set_fog_mode(mode);
+            engine.set_fog_of_war_enabled(fog_on);
+            engine.init(level, head.seed, roster);
+            if (teams && teams->set) sim::apply_start_teams(engine, *teams);
+            replay::Recorder rec(head);
+            for (uint32_t turn = 0; turn < 90; ++turn) {
+                if (turn == 10 || turn == 40) {
+                    const uint8_t issuer = static_cast<uint8_t>(turn == 10 ? 0 : 1);
+                    const std::vector<uint32_t> own = ants_of(engine, issuer);
+                    if (!own.empty()) {
+                        Command c;
+                        c.type = CommandType::GroupMove;
+                        c.issuer = issuer;
+                        c.tile_x = static_cast<int16_t>(issuer == 0 ? 18 : 42);
+                        c.tile_y = static_cast<int16_t>(issuer == 0 ? 18 : 42);
+                        c.ants = {own[0]};
+                        rec.on_command(c);
+                        engine.apply_command(c);
+                    }
+                }
+                engine.tick();
+                engine.clear_news_events();
+                engine.clear_audio_events();
+                rec.on_tick(engine);
+            }
+            std::string error;
+            out.bytes = rec.finish(engine, error);
+            if (!out.bytes.empty() && !replay::decode(out.bytes.data(), out.bytes.size(), out.file, error)) out.bytes.clear();
+            return out;
+        };
+
+        auto hill_center = [](const sim::WorldState& w, uint8_t seat) -> std::pair<int32_t, int32_t> {
+            for (const auto& h : w.anthills) {
+                if (h.team_id == seat) return {static_cast<int32_t>(h.x) + 1, static_cast<int32_t>(h.y) + 1};
+            }
+            return {-1, -1};
+        };
+
+        // 1. Tactical3State FoW replay: All Vision default -> Solo Seat 0 -> Solo Seat 1 -> Seek back -> Restore All
+        {
+            const Handmade rec = build_fow_replay(sim::FogMode::Tactical3State, true, 0x03, nullptr);
+            ASSERT_FALSE(rec.bytes.empty());
+            Viewer v(rec.bytes);
+            ASSERT_TRUE(v.ok);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
+            ASSERT_FALSE(v.app.sim().is_fog_of_war_enabled());
+            ASSERT_FALSE(v.app.sim().get_world_state().fog_of_war_enabled);
+            v.frames(80);
+            ASSERT_EQ(v.turn(), 80u);
+
+            const auto [h0x, h0y] = hill_center(v.app.sim().get_world_state(), 0u);
+            const auto [h1x, h1y] = hill_center(v.app.sim().get_world_state(), 1u);
+            ASSERT_TRUE(h0x >= 0 && h1x >= 0);
+
+            // Switch to Solo Seat 0: sees Seat 0 hill, cannot see distant Seat 1 hill
+            v.app.replay_control(ReplayControl::SetVisionSeat, 0);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), 0);
+            ASSERT_TRUE(v.app.sim().is_fog_of_war_enabled());
+            {
+                const auto& w0 = v.app.sim().get_world_state();
+                ASSERT_TRUE(w0.fog_of_war_enabled);
+                ASSERT_TRUE(w0.fog_tactical);
+                ASSERT_TRUE(w0.is_tile_visible(h0x, h0y));
+                ASSERT_FALSE(w0.is_tile_revealed(h1x, h1y));
+                ASSERT_EQ(v.app.hud().local_player_id(), 0u);
+            }
+
+            // Switch to Solo Seat 1: sees ONLY Seat 1 hill (zero leakage from Seat 0)
+            v.app.replay_control(ReplayControl::SetVisionSeat, 1);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), 1);
+            {
+                const auto& w1 = v.app.sim().get_world_state();
+                ASSERT_TRUE(w1.fog_of_war_enabled);
+                ASSERT_TRUE(w1.fog_tactical);
+                ASSERT_TRUE(w1.is_tile_visible(h1x, h1y));
+                ASSERT_FALSE(w1.is_tile_revealed(h0x, h0y));
+                ASSERT_EQ(v.app.hud().local_player_id(), 1u);
+            }
+
+            // Seek backward to turn 20: preserves Solo Seat 1 and accurately replays its historical fog
+            v.app.replay_control(ReplayControl::Seek, 20);
+            for (int i = 0; i < 10 && v.state() == ReplayState::Jumping; ++i) v.frames(1);
+            ASSERT_EQ(v.turn(), 20u);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), 1);
+            {
+                const auto& wb = v.app.sim().get_world_state();
+                ASSERT_TRUE(wb.fog_of_war_enabled);
+                ASSERT_TRUE(wb.is_tile_visible(h1x, h1y));
+                ASSERT_FALSE(wb.is_tile_revealed(h0x, h0y));
+            }
+
+            // Absent seat (seat 2 on roster 0x03) is ignored safely
+            v.app.replay_control(ReplayControl::SetVisionSeat, 2);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), 1);
+
+            // Restore All Vision
+            v.app.replay_control(ReplayControl::SetVisionSeat, kReplayVisionAll);
+            ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
+            ASSERT_FALSE(v.app.sim().is_fog_of_war_enabled());
+            ASSERT_FALSE(v.app.sim().get_world_state().fog_of_war_enabled);
+            v.app.shutdown();
+        }
+
+        // 2. Classic2State FoW replay: per-seat isolation with zero cross-seat tile leakage
+        {
+            const Handmade rec = build_fow_replay(sim::FogMode::Classic2State, true, 0x03, nullptr);
+            ASSERT_FALSE(rec.bytes.empty());
+            Viewer v(rec.bytes);
+            ASSERT_TRUE(v.ok);
+            v.frames(60);
+
+            const auto& ants = v.app.sim().get_world_state().ants;
+            int32_t a0x = -1, a0y = -1, a1x = -1, a1y = -1;
+            for (const auto& a : ants) {
+                if (a.player_id == 0u && a0x < 0) { a0x = a.tile_x; a0y = a.tile_y; }
+                if (a.player_id == 1u && a1x < 0) { a1x = a.tile_x; a1y = a.tile_y; }
+            }
+            ASSERT_TRUE(a0x >= 0 && a1x >= 0);
+
+            v.app.replay_control(ReplayControl::SetVisionSeat, 0);
+            {
+                const auto& w0 = v.app.sim().get_world_state();
+                ASSERT_TRUE(w0.fog_of_war_enabled);
+                ASSERT_FALSE(w0.fog_tactical);
+                ASSERT_TRUE(w0.is_tile_revealed(a0x, a0y));
+                ASSERT_FALSE(w0.is_tile_revealed(a1x, a1y));
+            }
+            v.app.replay_control(ReplayControl::SetVisionSeat, 1);
+            {
+                const auto& w1 = v.app.sim().get_world_state();
+                ASSERT_TRUE(w1.fog_of_war_enabled);
+                ASSERT_FALSE(w1.fog_tactical);
+                ASSERT_TRUE(w1.is_tile_revealed(a1x, a1y));
+                ASSERT_FALSE(w1.is_tile_revealed(a0x, a0y));
+            }
+            v.app.shutdown();
+        }
+
+        // 3. Non-FoW replay simulates Tactical3State Solo Vision AND honors allied shared vision
+        {
+            sim::StartTeams teams{};
+            teams.set = true;
+            teams.a = 0;
+            teams.b = 1;
+            const Handmade rec = build_fow_replay(sim::FogMode::Classic2State, false, 0x0F, &teams);
+            ASSERT_FALSE(rec.bytes.empty());
+            Viewer v(rec.bytes);
+            ASSERT_TRUE(v.ok);
+            v.frames(10);
+            ASSERT_FALSE(v.app.sim().get_world_state().fog_of_war_enabled);
+
+            const auto [h0x, h0y] = hill_center(v.app.sim().get_world_state(), 0u);
+            const auto [h1x, h1y] = hill_center(v.app.sim().get_world_state(), 1u);
+            const auto [h2x, h2y] = hill_center(v.app.sim().get_world_state(), 2u);
+            const auto [h3x, h3y] = hill_center(v.app.sim().get_world_state(), 3u);
+            ASSERT_TRUE(h0x >= 0 && h1x >= 0 && h2x >= 0 && h3x >= 0);
+
+            // Solo Seat 0 on non-FoW replay -> simulates Tactical3State and shares vision with allied Seat 1
+            v.app.replay_control(ReplayControl::SetVisionSeat, 0);
+            {
+                const auto& w0 = v.app.sim().get_world_state();
+                ASSERT_TRUE(w0.fog_of_war_enabled);
+                ASSERT_TRUE(w0.fog_tactical);
+                ASSERT_TRUE(w0.is_tile_visible(h0x, h0y));
+                ASSERT_TRUE(w0.is_tile_visible(h1x, h1y));
+                ASSERT_FALSE(w0.is_tile_revealed(h2x, h2y));
+                ASSERT_FALSE(w0.is_tile_revealed(h3x, h3y));
+            }
+            // Solo Seat 2 -> sees Seat 2 & allied Seat 3, hides Seat 0 & Seat 1
+            v.app.replay_control(ReplayControl::SetVisionSeat, 2);
+            {
+                const auto& w2 = v.app.sim().get_world_state();
+                ASSERT_TRUE(w2.fog_of_war_enabled);
+                ASSERT_TRUE(w2.fog_tactical);
+                ASSERT_TRUE(w2.is_tile_visible(h2x, h2y));
+                ASSERT_TRUE(w2.is_tile_visible(h3x, h3y));
+                ASSERT_FALSE(w2.is_tile_revealed(h0x, h0y));
+                ASSERT_FALSE(w2.is_tile_revealed(h1x, h1y));
+            }
+            v.app.shutdown();
+        }
+    } TEST_END();
+
+    TEST_CASE("RA11.2 Spectator Solo Vision hotkeys (Shift+1..4, Shift+0, V) toggle POV cleanly without colliding with Follow Player (1..4, 0)") {
+        const Handmade rec = make_handmade(40, false);
+        ASSERT_FALSE(rec.bytes.empty());
+        Viewer v(rec.bytes);
+        ASSERT_TRUE(v.ok);
+        ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
+
+        // Plain '1' follows Seat 0 without changing VisionSeat
+        press(v.app, SDLK_1);
+        ASSERT_EQ(v.value(ReplayValue::FollowPlayer), 0);
+        ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
+
+        // Shift+2 switches Solo Vision to Seat 1 without disturbing FollowPlayer
+        press(v.app, SDLK_2, KMOD_LSHIFT);
+        ASSERT_EQ(v.value(ReplayValue::FollowPlayer), 0);
+        ASSERT_EQ(v.value(ReplayValue::VisionSeat), 1);
+
+        // Pressing Shift+2 again toggles back to All Vision
+        press(v.app, SDLK_2, KMOD_LSHIFT);
+        ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
+
+        // Pressing V while following Seat 0 activates Solo Vision for Seat 0; V again restores All Vision
+        press(v.app, SDLK_v);
+        ASSERT_EQ(v.value(ReplayValue::VisionSeat), 0);
+        press(v.app, SDLK_v);
+        ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
+
+        // Shift+1 -> Seat 0; Shift+0 -> All Vision; absent Seat 3 (Shift+4 on 0x03 roster) -> ignored
+        press(v.app, SDLK_1, KMOD_RSHIFT);
+        ASSERT_EQ(v.value(ReplayValue::VisionSeat), 0);
+        press(v.app, SDLK_4, KMOD_LSHIFT);
+        ASSERT_EQ(v.value(ReplayValue::VisionSeat), 0);
+        press(v.app, SDLK_0, KMOD_LSHIFT);
+        ASSERT_EQ(v.value(ReplayValue::VisionSeat), kReplayVisionAll);
+        v.app.shutdown();
     } TEST_END();
 
     std::cout << "\nreplay application tests: " << g_test_count << " cases, " << g_assert_count << " assertions, " << g_test_failures << " failed\n";

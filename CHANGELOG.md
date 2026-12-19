@@ -26,6 +26,35 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## v0.30.2 - 2026-12-17 - Golden-Glass Chat Emojis and Brand Icon Refresh
+
+**For players:**
+- **Animated Golden-Glass Chat Emojis:** Added the 24-icon custom Ants Pack across shared chat, reactions, and `:shortcode:` autocomplete with subtle hover/click motion and local animation controls (`#344`).
+
+**For operators:**
+- Switched repository license to All Rights Reserved (Source-Available) (`#310`).
+- Cache-busted the 3D brand app icon (`#304`).
+
+**Details:** [commits](https://github.com/dchadd427/ants/compare/v0.30.1...dde3dae64)
+
+## v0.30.1 - 2026-12-17 - Combat Alerts, Spectator Solo Vision, 3D Power-Ups, and Smarter Bots
+
+**For players:**
+- **Minimap Alerts, Radar & 3D Power-Ups:** Added minimap attack pulses, alert audio, `Space` jump, a Painted Cartography radar, new 3D power-ups with HUD badges, and new app icons.
+- **Spectator Solo Vision, Director & POTG:** Added per-player Fog-of-War Solo Vision, Auto-Follow **Lock Camera**, and restored **Watch POTG** with an auto-play toggle.
+- **3D Anthill, Fire Ant & Smarter Bots:** Added headfirst anthill Enter dives and backwards Hatch, updated Fire Ant sunbeam and red extinguisher VFX, improved Hard Bot mud-humping and Mode 187 aggression, and expanded bots to 420 names.
+- **Lobby, Ping & Settings:** Upgraded Live Now cards, added **FOW ON/OFF** badges, mobile/menu ping (`ms`), instant guest name sync, protocol prompts, shared tie ranks, and cleaner Controller/Client settings.
+
+**Rules / network:** network protocol 37: a v0.30.0 game cannot join (replay rules 25-27: Fog-of-War Thief raids ignore unseen fire walls and ants attack enemies along own-anthill SW/S borders).
+
+**Fixes:**
+- Fixed multi-tile Fog-of-War prop slicing, shrouded enemy fire walls, 3D reticle jitter, solid prop footprints, anthill shadows, Win11 Print Screen, Match History filter reset, and multi-tab false **Signed Out** states.
+
+**For operators:**
+- Added release-gated `live` branch promotion (`#206`), removed legacy Compose files (`#202`), and added `docs/BRAND_GUIDE.md` (`#286`).
+
+**Details:** [commits](https://github.com/dchadd427/ants/compare/95598c2d0...8a49e8b6a)
+
 ## v0.30.0 - 2026-12-16 - Smarter Hard Bots, Gamepad & Touch Polish, Hub Social, and Guided Windows Setup
 
 **For players:**
@@ -744,17 +773,6 @@ Work that is not released yet is written in the same template under a heading th
 
 **Details:** [commits](https://github.com/dchadd427/ants-cross-platform/compare/da6092fb...443b5fbb)
 
-## v0.17.1 - 2026-11-16 - Longer chat lines, bold numbers on every results column, computer players defend better against Thieves
+## Older versions (v0.17.1 and before)
 
-**For players:**
-- **Longer chat lines and a faster pace.** A line in the front page chat can be 1,000 characters (was 200). You can send 10 lines at once and then two a second, up to 600 lines an hour and 3,000 a day. The emoji picker follows the new length. The room chat in a game is unchanged.
-- **Every number on the results page is bold.** Ants lost, ants killed and hatched now use the same bold face with an outline as the score, on the normal and the 187 results page. In the narrow columns of the classic page a three-digit number is squeezed to fit, where the old face cut off its last digit.
-- **Computer players defend better against Thieves.** A Thief on its way to a raid looks again: when walls, bombs or a closed way meet it, it turns to another hill; a Fire Ant is no longer sent to a bank it cannot walk home from.
-
-**Rules / network:** none: network protocol 24 and the rules numbers are unchanged, so a v0.17.0 page or game still joins. Under the hood: the chat server (it reconnects by itself within seconds), the game server and the web pages are rebuilt.
-
-**Details:** [commits](https://github.com/dchadd427/ants-cross-platform/compare/d63874e8...4a74eadd)
-
-## Older versions (v0.17.0 and before)
-
-Every release before v0.17.1, and the long notes of v0.17.0, v0.16.11, v0.16.10, v0.16.9, v0.16.8, v0.16.7, v0.16.6, v0.16.5, v0.16.4, v0.16.3, v0.16.2, v0.16.1, v0.16.0, v0.15.1, v0.15.0, v0.14.1, v0.14.0, v0.13.2, v0.13.1, v0.13.0, v0.12.152 - v0.12.69, v0.12.59 - v0.12.55, v0.12.53 - v0.12.48, v0.12.46 - v0.12.35, v0.12.33 - v0.12.26, v0.12.24 - v0.12.18, v0.12.16 - v0.12.0, v0.11.0, v0.10.0, v0.9.1, v0.9.0, v0.8.3, v0.8.2, v0.8.1, v0.8.0, v0.7.0, v0.6.0, v0.5.1, v0.5.0, v0.4.0, v0.3.0, v0.2.0, v0.1.3, v0.1.2, v0.1.1, v0.1.0 and v0.0.99 - v0.0.90, are only in the git history.
+Every release before v0.17.2, and the long notes of v0.17.0, v0.16.11, v0.16.10, v0.16.9, v0.16.8, v0.16.7, v0.16.6, v0.16.5, v0.16.4, v0.16.3, v0.16.2, v0.16.1, v0.16.0, v0.15.1, v0.15.0, v0.14.1, v0.14.0, v0.13.2, v0.13.1, v0.13.0, v0.12.152 - v0.12.69, v0.12.59 - v0.12.55, v0.12.53 - v0.12.48, v0.12.46 - v0.12.35, v0.12.33 - v0.12.26, v0.12.24 - v0.12.18, v0.12.16 - v0.12.0, v0.11.0, v0.10.0, v0.9.1, v0.9.0, v0.8.3, v0.8.2, v0.8.1, v0.8.0, v0.7.0, v0.6.0, v0.5.1, v0.5.0, v0.4.0, v0.3.0, v0.2.0, v0.1.3, v0.1.2, v0.1.1, v0.1.0 and v0.0.99 - v0.0.90, are only in the git history.

@@ -287,13 +287,18 @@ void build_shadow_light_vp(const float key_dir[3],
 
 }  // namespace
 
+float Renderer3D::shadow_half_extent(float half_w, float half_h) noexcept {
+    // A rotated light basis can project the full viewport diagonal onto one axis.
+    return std::max(8.0f, std::hypot(half_w, half_h) + kShadowEdgeGuard + kMaxShadowPanPad);
+}
+
 Renderer3D::~Renderer3D() {
     shutdown();
 }
 
 const char* Renderer3D::start_backdrop_sky_vs_source() noexcept { return kAtmosphereSkyVs; }
 const char* Renderer3D::start_backdrop_sky_fs_source() noexcept { return kStartBackdropSkyFs; }
-const char* Renderer3D::pbr_fs_source() noexcept { return kPbrInstancedFs; }
+const char* Renderer3D::pbr_fs_source() noexcept { return pbrInstancedFs(); }
 const char* Renderer3D::fxaa_fs_source() noexcept { return kSceneFxaaFs; }
 const char* Renderer3D::shadow_vs_source() noexcept { return kShadowInstancedVs; }
 const char* Renderer3D::shadow_fs_source() noexcept { return kShadowInstancedFs; }
@@ -388,7 +393,7 @@ bool Renderer3D::init(const std::string& data_root,
         return false;
     }
 
-    if (!pbr_prog_.compile("pbr_instanced", kPbrInstancedVs, kPbrInstancedFs, error_out) ||
+    if (!pbr_prog_.compile("pbr_instanced", pbrInstancedVs(), pbrInstancedFs(), error_out) ||
         !shadow_prog_.compile("shadow_instanced", kShadowInstancedVs, kShadowInstancedFs, error_out) ||
         !contact_shadow_prog_.compile("contact_shadow", kContactShadowVs, kContactShadowFs, error_out) ||
         !sky_prog_.compile("atmosphere_sky", kAtmosphereSkyVs, kAtmosphereSkyFs, error_out) ||
@@ -427,8 +432,8 @@ bool Renderer3D::init(const std::string& data_root,
 #if !defined(__EMSCRIPTEN__)
     {
         std::string fast_err;
-        const std::string hyper_vs = std::string("#define PBR_CLIP_UNDERWATER 1\n") + kPbrInstancedVs;
-        const std::string hyper_fs = std::string("#define PBR_NO_DISCARD 1\n#define PBR_HYPER_ONLY 1\n") + kPbrInstancedFs;
+        const std::string hyper_vs = std::string("#define PBR_CLIP_UNDERWATER 1\n") + pbrInstancedVs();
+        const std::string hyper_fs = std::string("#define PBR_NO_DISCARD 1\n#define PBR_HYPER_ONLY 1\n") + pbrInstancedFs();
         if (pbr_hyper_prog_.compile("pbr_hyper_fast", hyper_vs.c_str(), hyper_fs.c_str(), &fast_err)) {
             pbr_hyper_prog_.bind_uniform_block("TeamColorBlock", kTeamUboBinding);
             pbr_hyper_prog_.bind_uniform_block("MaterialBlock", kMaterialUboBinding);
@@ -1044,7 +1049,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         cz = view.flyover.target[2];
         z = 1.25f;
         is_ortho = 0;
-        if (grid.width() <= 96u && grid.height() <= 96u) {
+        if (grid.width() <= 128u && grid.height() <= 128u) {
             min_tx = 0.0f; max_tx = map_w; min_tz = 0.0f; max_tz = map_h;
         } else {
             const float mid_x = 0.5f * (view.flyover.eye[0] + view.flyover.target[0]);
@@ -1102,7 +1107,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     collect_vfx_frame(scene, &world, min_tx, max_tx, min_tz, max_tz, view.time_sec,
                       &items_.fire_emitters(), &items_.spark_emitters(), vfx_data_,
                       !is_gameplay_storm && !is_gameplay_snow,
-                      static_cast<int32_t>(view.graphics_quality));
+                      static_cast<int32_t>(view.graphics_quality), view.hud_team_id);
     if (is_gameplay_storm) {
         collect_storm_rain_vfx(min_tx, max_tx, min_tz, max_tz, map_w, map_h, view.time_sec,
                                static_cast<int32_t>(view.graphics_quality), storm_lightning.flash, &world, vfx_data_,
@@ -1249,7 +1254,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                                     web_gpu_timer_.timings().supported;
     web_gpu_timer_.set_enabled(view.show_gpu_timings || web_dyn_res_active);
 #endif
-    const float shadow_half = std::clamp(std::max(half_w, half_h) * 1.25f + 8.5f, 12.0f, 46.0f);
+    const float shadow_half = shadow_half_extent(half_w, half_h);
     if (view.shadows_enabled && shadow_fbo_ != 0u && shadow_tex_ != 0u) {
         const size_t unit_count = units_.instances().size();
         const size_t item_count = items_.instances().size();
@@ -1260,19 +1265,17 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             std::fabs(preset.terrain.key_dir[0] - last_shadow_key_dir_[0]) +
             std::fabs(preset.terrain.key_dir[1] - last_shadow_key_dir_[1]) +
             std::fabs(preset.terrain.key_dir[2] - last_shadow_key_dir_[2]);
-        // Cap pan padding strictly inside SceneList/items_.collect()'s 10-11 tile caster margin so off-screen
-        // tall props (Flower Dropper, Anthills, Rocks) NEVER pop their shadows when crossing the viewport edge!
-        constexpr float kMaxShadowPanPad = 5.5f;
-        const float pad_x = std::clamp(shadow_half - half_w - 1.5f, 0.0f, kMaxShadowPanPad);
-        const float pad_z = std::clamp(shadow_half - half_h - 1.5f, 0.0f, kMaxShadowPanPad);
+        // Stay inside the collectors' caster margins and the cached light square, even on
+        // diagonal pans. Use its actual size since small zoom changes may reuse the cache.
         const float pan_dx = std::fabs(cx - last_shadow_cx_);
         const float pan_dz = std::fabs(cz - last_shadow_cz_);
-        const bool within_shadow_pad = (pan_dx <= pad_x) && (pan_dz <= pad_z);
+        const bool within_shadow_pad = pan_dx <= kMaxShadowPanPad && pan_dz <= kMaxShadowPanPad &&
+            std::hypot(half_w + pan_dx, half_h + pan_dz) + kShadowEdgeGuard <= last_shadow_half_;
         const bool is_panning = (pan_dx > 0.01f) || (pan_dz > 0.01f);
 #if defined(__EMSCRIPTEN__)
-        // Split WebGL2 shadows: static shadow_tex_ (hills, props, static items, grass) stays cached while
+        // Split WebGL2 shadows: static shadow_tex_ (props, static items, grass) stays cached while
         // within_shadow_pad is true (rebuilt only on leaving the pad); 1024^2 shadow_dyn_tex_ renders ants,
-        // carried lunchboxes, and spinning power-ups smoothly every frame without baking stale shadows.
+        // anthills, carried lunchboxes, and spinning power-ups every frame without baking stale shadows.
         const bool split_dyn = (shadow_dyn_fbo_ != 0u && shadow_dyn_tex_ != 0u);
         const size_t dyn_item_count = items_.dynamic_shadow_instance_count();
         const size_t static_item_count = split_dyn
@@ -1296,7 +1299,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             web_gpu_timer_.begin_frame();
             {
                 WebGpuPassScope shadow_timer(web_gpu_timer_, WebGpuPass::Shadow);
-                build_shadow_light_vp(preset.terrain.key_dir, cx, cz, shadow_half, shadow_map_size_, cached_light_vp_);
+                const int32_t snap_size = shadow_snap_resolution_for(shadow_map_size_, kWebDynShadowMapSize, split_dyn);
+                build_shadow_light_vp(preset.terrain.key_dir, cx, cz, shadow_half, snap_size, cached_light_vp_);
                 shadow_prog_.use();
                 shadow_prog_.set_int("u_weatherGear", weather_gear);
                 draw_shadow_pass(items_offset, cached_light_vp_, include_grass_shadows, high_detail_unit_shadows);
@@ -1332,8 +1336,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             : (last_shadow_match_ms_ - world.match_time_remaining_ms);
         const bool pan_dt_ok = throttle_pan && time_since_shadow < 0.100f;
         // Throttle 4K shadow rebuilds to ~10 Hz (100 ms) during active panning inside shadow padding
-        // ONLY when visible units and spinning power-ups have not moved/animated; always sync immediately
-        // on ant motion/pose steps or power-up spin/hover updates.
+        // only while visible units, anthills and spinning power-ups keep the same pose.
         const bool sim_unchanged = !dynamic_moved && ((world.match_time_remaining_ms > 0u)
             ? (last_shadow_match_ms_ != UINT32_MAX &&
                (throttle_pan ? (match_delta_ms < 100u && pan_dt_ok)

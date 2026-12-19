@@ -313,6 +313,8 @@ bool Application::init(const ApplicationConfig& config) {
             apply_display_mode(game_menu::DisplayMode::Fullscreen, resolution_w_, resolution_h_, false);
         }
 #endif
+        // Snipping Tool can capture before SDL delivers any input. Configure the HWND before WGL starts.
+        sync_win32_dwm_composition(true);
         if (!config_.headless) {
             SDL_RaiseWindow(window_);
             update_mouse_grab();
@@ -334,6 +336,7 @@ bool Application::init(const ApplicationConfig& config) {
         }
         renderer_->set_hyperrealism_preview(config_.hyperrealism);
         renderer_->set_render_scale_3d(config_.render_scale);
+        sync_win32_dwm_composition(true);
         return true;
     };
 

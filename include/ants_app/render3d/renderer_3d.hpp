@@ -178,6 +178,9 @@ public:
     static constexpr float kSin53 = kSinTheta;
     static constexpr float kCos53 = kCosTheta;
     static constexpr float kLift = render3d::kLift;
+    static constexpr float kMaxShadowPanPad = 3.5f;
+    static constexpr float kShadowEdgeGuard = 1.5f;
+    static float shadow_half_extent(float half_w, float half_h) noexcept;
     static constexpr int32_t kShadowMapSize = 4096;
     static constexpr int32_t kWebDynShadowMapSize = 1024;
 
@@ -199,6 +202,12 @@ public:
             case GraphicsQuality::Ultra:  return 2048;
         }
         return 1024;
+    }
+
+    // The coarser grid also lands on whole texels of the finer power-of-two map.
+    static constexpr int32_t shadow_snap_resolution_for(int32_t static_size, int32_t dyn_size,
+                                                        bool split_dyn) noexcept {
+        return (split_dyn && dyn_size > 0) ? (static_size < dyn_size ? static_size : dyn_size) : static_size;
     }
 
     static constexpr int32_t shadow_map_size_for(GraphicsQuality quality, bool is_mobile = false) noexcept {
@@ -417,6 +426,17 @@ public:
                                   int32_t output_h,
                                   const LayoutRect& picture);
 
+    /// Renders a real 3D power-up pickup model (`1=pu_bomb`, `2=pu_mason`, `3=pu_thief`, `4=pu_comb`, `5=pu_swim`)
+    /// inside a compact HUD badge well with studio 3-point lighting (Issue #214).
+    void render_hud_powerup_icon(const LayoutRect& well,
+                                 uint8_t powerup_type,
+                                 float time_sec,
+                                 int32_t canvas_w,
+                                 int32_t canvas_h,
+                                 int32_t output_w,
+                                 int32_t output_h,
+                                 const LayoutRect& picture);
+
     const Render3DStats& last_stats() const noexcept { return stats_; }
     const VfxFrameStats& last_vfx_stats() const noexcept { return vfx_data_.counts; }
     const std::vector<uint8_t>& terrain_fog_bytes() const noexcept { return terrain_.fog_bytes(); }
@@ -522,6 +542,17 @@ private:
         gl::use_program(0u);
     }
     void upload_instances(size_t& items_offset_out);
+    void render_hud_item_icon(const char* item_name,
+                              float base_yaw,
+                              float eye_pitch_rad,
+                              float dist_mul,
+                              const LayoutRect& well,
+                              float time_sec,
+                              int32_t canvas_w,
+                              int32_t canvas_h,
+                              int32_t output_w,
+                              int32_t output_h,
+                              const LayoutRect& picture);
     void bind_instance_attribs(const GlModelAsset& asset, uint32_t base_instance);
     void upload_eyelid_uniforms(const GlModelAsset& asset);
     void draw_model_pass(const GlModelAsset& asset,

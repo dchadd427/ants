@@ -1119,37 +1119,13 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 const float dist_cap = std::hypot(dx_cap, dz_cap);
 
                 if (is_entering && dist_ent < 1.60f) {
-                    // Lock cleanly onto the top volcano crater mouth so Enter/Hatch dives straight
-                    // DOWN the center of the dark circular hole without clipping the crater lip!
-                    // Note: the baked `Enter` / `Hatch` glTF clips ALREADY plunge below `Y = 0`
-                    // (`sink_frac: 0 -> 1.08`), so we do NOT double-sink `hill_y` while leaning in!
-                    const bool is_hatch = (ant.action == ants::sim::AntUnit::kActionHatch);
-                    if (is_hatch) {
-                        // Emerge cleanly straight up out of the dark crater center, then step onto rim
-                        const float settle_xz = smooth01((clip_u - 0.72f) / 0.28f);
-                        render_wx = lerpf(hill.crater_wx, tx, settle_xz * 0.25f);
-                        render_wz = lerpf(hill.crater_wz, tz + kGroundAnchorZOffset, settle_xz * 0.25f);
-                        burrow_depth = 1.0f - smooth01((clip_u - 0.04f) / 0.44f);
-                        ant_scale *= lerpf(1.0f, 0.86f, burrow_depth * burrow_depth);
-                        hill_y = kHillCraterRimY + 0.03f - 0.08f * burrow_depth;
-                    } else {
-                        // Smoothly center over the dark crater throat before pitching nose-down,
-                        // keep head/shoulders clear of the rim lip, then slip cleanly inside!
-                        const float center_in = smooth01(clip_u / 0.14f);
-                        const float center_out = 1.0f - smooth01((clip_u - 0.86f) / 0.14f);
-                        const float center_w = std::min(center_in, center_out);
-                        render_wx = lerpf(tx, hill.crater_wx, center_w);
-                        render_wz = lerpf(tz + kGroundAnchorZOffset, hill.crater_wz, center_w);
-
-                        // Sync `burrow_depth` strictly to the deep shaft window (`u = 0.22..0.78`)
-                        // so the ant stays full-sized & above the lip during lean-in (`0.00..0.22`),
-                        // vanishes cleanly while completely submerged (`0.43..0.57`), and rises cleanly out!
-                        const float d_in = smooth01((clip_u - 0.20f) / 0.23f);
-                        const float d_out = 1.0f - smooth01((clip_u - 0.57f) / 0.23f);
-                        burrow_depth = std::min(d_in, d_out);
-                        ant_scale *= lerpf(1.0f, 0.82f, burrow_depth * burrow_depth);
-                        hill_y = kHillCraterRimY + 0.035f - 0.09f * burrow_depth;
-                    }
+                    const auto pose = eval_anthill_burrow_pose(hill, tx, tz, kGroundAnchorZOffset, clip_u,
+                        ant.action == ants::sim::AntUnit::kActionHatch);
+                    render_wx = pose.wx;
+                    render_wz = pose.wz;
+                    hill_y = pose.hill_y;
+                    burrow_depth = pose.burrow_depth;
+                    ant_scale *= pose.scale_mul;
                     break;
                 }
                 if (is_infiltrating && dist_cap < 2.25f) {
@@ -1261,10 +1237,10 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 }
                 // 360-degree smooth volcano climb/descent for own-team ants approaching or leaving the entrance crater!
                 if ((ant.player_id & 3u) == hill.team_id && dist_ent < 1.40f) {
-                    const float climb = 1.0f - smooth01(dist_ent / 1.40f);
-                    render_wx = lerpf(tx, hill.crater_wx, climb);
-                    render_wz = lerpf(tz + kGroundAnchorZOffset, hill.crater_wz, climb);
-                    hill_y = std::max(hill_y, anthill_surface_y(hill, render_wx, render_wz) + 0.02f * climb);
+                    const auto arrival = eval_anthill_burrow_pose(hill, tx, tz, kGroundAnchorZOffset, 0.0f, false);
+                    render_wx = arrival.wx;
+                    render_wz = arrival.wz;
+                    hill_y = std::max(hill_y, arrival.hill_y);
                     break;
                 }
                 // Any other ant (including raiding Thief walking up to/away from the bottlecap) rides on the mound surface!

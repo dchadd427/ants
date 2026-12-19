@@ -1031,6 +1031,7 @@ void Application::menu_start_single(const MenuRequest& request) {
 
 // A network game is over, left or lost: nothing of it stays (the room, the match, the bots of a host, the results screen, the names of its players), and the player is at the menu again
 void Application::return_to_start_menu(const std::string& notice_in) {
+    reset_potg_and_replay_watch();
     const std::string notice = notice_in;                                    // (a copy: the caller may pass net_notice_ or the status text of the net, which this function clears and destroys)
     if (net_) {
         net_end_session(std::string());                                      // (it stops the bots of the room)

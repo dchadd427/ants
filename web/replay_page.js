@@ -897,7 +897,109 @@
         };
     }
 
-    var api = { barPointer: barPointer, barZone: barZone, ZONE_PX: ZONE_PX, ZONE_GAP: ZONE_GAP, gapOf: gapOf, ZONE_REST_PX: ZONE_REST_PX, ZONE_DWELL_MS: ZONE_DWELL_MS, ZONE_LEAVE_MS: ZONE_LEAVE_MS, REWIND_SECONDS: REWIND_SECONDS, rewindTurn: rewindTurn, rewindControl: rewindControl, CAM_KEY: CAM_KEY, CAM_NOTE_MS: CAM_NOTE_MS, camLoad: camLoad, camSave: camSave, camLabel: camLabel, camTitle: camTitle, camNoteDue: camNoteDue, cameraControl: cameraControl, FILE_RE: FILE_RE, LIVE_RE: LIVE_RE, LIVE_SHARD_RE: LIVE_SHARD_RE, SEATS: SEATS, LIVE_LAG: LIVE_LAG, AT_LIVE: AT_LIVE, FOLLOW_SLACK: FOLLOW_SLACK, fileOf: fileOf, liveIdOf: liveIdOf, liveUrlOf: liveUrlOf, liveMap: liveMap, startedOf: startedOf, endedOf: endedOf, startedText: startedText,
+    // ---- Hands-free Auto-Follow Lock toggle (Issue #257: dual-monitor spectating) ----
+    var CAM_LOCK_KEY = 'ants.cam.lock';
+    function camLockLoad(storage) {
+        try { return !!(storage && storage.getItem(CAM_LOCK_KEY) === 'on'); } catch (e) { return false; }
+    }
+    function camLockSave(storage, locked) {
+        try {
+            if (!storage) return false;
+            storage.setItem(CAM_LOCK_KEY, locked ? 'on' : 'off');
+            return true;
+        } catch (e) { return false; }
+    }
+    function camLockLabel(locked) { return locked ? 'Locked' : 'Lock'; }
+    function camLockTitle(locked) {
+        return locked ? 'Auto-Follow locked (key K): edge-panning and accidental drags are disabled for dual-monitor viewing. Press to unlock.'
+                      : 'Lock Auto-Follow (key K): keeps the broadcast camera locked hands-free and releases pointer lock for dual-monitor viewing.';
+    }
+    function lockControl(env) {
+        var ns = 'http://www.w3.org/2000/svg';
+        var pref = camLockLoad(env.storage), sent = false, painted = null;
+        var camBtn = env.doc.getElementById('b-cam');
+        var group = env.doc.createElement('div');
+        group.className = 'camgrp';
+        group.id = 'cam-grp';
+        var b = env.doc.createElement('button');
+        b.className = 'btn sm camlock';
+        b.type = 'button';
+        b.id = 'b-cam-lock';
+        b.setAttribute('aria-label', 'Lock Auto-Follow');
+        function makeLockSvg(cls, shacklePath) {
+            var svg = env.doc.createElementNS(ns, 'svg');
+            svg.setAttribute('class', cls);
+            svg.setAttribute('viewBox', '0 0 24 24');
+            svg.setAttribute('aria-hidden', 'true');
+            var rect = env.doc.createElementNS(ns, 'rect');
+            rect.setAttribute('x', '4'); rect.setAttribute('y', '10');
+            rect.setAttribute('width', '16'); rect.setAttribute('height', '12');
+            rect.setAttribute('rx', '2.5');
+            var path = env.doc.createElementNS(ns, 'path');
+            path.setAttribute('d', shacklePath);
+            var pin = env.doc.createElementNS(ns, 'path');
+            pin.setAttribute('d', 'M11.2 16.4a1.8 1.8 0 1 1 1.6 0L13.2 19h-2.4Z');
+            pin.setAttribute('fill', 'currentColor');
+            pin.setAttribute('stroke', 'none');
+            svg.appendChild(path);
+            svg.appendChild(rect);
+            svg.appendChild(pin);
+            return svg;
+        }
+        b.appendChild(makeLockSvg('ic-lock', 'M7.5 10V7a4.5 4.5 0 0 1 9 0v3'));
+        b.appendChild(makeLockSvg('ic-unlock', 'M7.5 10L8.5 6C9.8 0.5 17 0.8 18 6.5'));
+        var lbl = env.doc.createElement('span');
+        lbl.className = 'lbl';
+        lbl.id = 'cam-lock-lbl';
+        b.appendChild(lbl);
+        if (camBtn && camBtn.parentNode) {
+            camBtn.parentNode.insertBefore(group, camBtn);
+            group.appendChild(camBtn);
+            group.appendChild(b);
+        }
+        function paint(locked) {
+            if (painted === locked) return;
+            painted = locked;
+            b.setAttribute('data-locked', locked ? '1' : '0');
+            b.setAttribute('aria-pressed', locked ? 'true' : 'false');
+            b.title = camLockTitle(locked);
+            lbl.textContent = camLockLabel(locked);
+        }
+        paint(pref);
+        var api = {
+            button: b,
+            group: group,
+            look: function (ready) {
+                if (!ready) return;
+                if (!sent) {
+                    sent = true;
+                    if (pref) env.command(env.DO.lock, 1);
+                }
+                paint(env.get(env.VALUE.lock) === 1);
+            },
+            press: function () {
+                var next = env.get(env.VALUE.lock) !== 1;
+                env.command(env.DO.lock, next ? 1 : 0);
+                pref = next;
+                camLockSave(env.storage, next);
+                paint(next);
+                if (typeof env.onToggle === 'function') env.onToggle(next);
+            },
+            wire: function (after) {
+                b.addEventListener('click', function () { api.press(); after(); });
+                b.addEventListener('keydown', function (ev) {
+                    if (ev.key !== 'Enter' && ev.key !== ' ') return;
+                    ev.preventDefault();
+                    if (!ev.repeat) b.click();
+                });
+                b.addEventListener('keyup', function (ev) { if (ev.key === ' ') ev.preventDefault(); });
+            },
+            pref: function () { return pref; }
+        };
+        return api;
+    }
+
+    var api = { barPointer: barPointer, barZone: barZone, ZONE_PX: ZONE_PX, ZONE_GAP: ZONE_GAP, gapOf: gapOf, ZONE_REST_PX: ZONE_REST_PX, ZONE_DWELL_MS: ZONE_DWELL_MS, ZONE_LEAVE_MS: ZONE_LEAVE_MS, REWIND_SECONDS: REWIND_SECONDS, rewindTurn: rewindTurn, rewindControl: rewindControl, CAM_KEY: CAM_KEY, CAM_NOTE_MS: CAM_NOTE_MS, camLoad: camLoad, camSave: camSave, camLabel: camLabel, camTitle: camTitle, camNoteDue: camNoteDue, cameraControl: cameraControl, CAM_LOCK_KEY: CAM_LOCK_KEY, camLockLoad: camLockLoad, camLockSave: camLockSave, camLockLabel: camLockLabel, camLockTitle: camLockTitle, lockControl: lockControl, FILE_RE: FILE_RE, LIVE_RE: LIVE_RE, LIVE_SHARD_RE: LIVE_SHARD_RE, SEATS: SEATS, LIVE_LAG: LIVE_LAG, AT_LIVE: AT_LIVE, FOLLOW_SLACK: FOLLOW_SLACK, fileOf: fileOf, liveIdOf: liveIdOf, liveUrlOf: liveUrlOf, liveMap: liveMap, startedOf: startedOf, endedOf: endedOf, startedText: startedText,
                 lengthText: lengthText, mapKey: mapKey, mapTitle: mapTitle, speedText: speedText, liveVerdict: liveVerdict, tooShort: tooShort, liveInfoOf: liveInfoOf, liveNowTurn: liveNowTurn, liveBehind: liveBehind, delayText: delayText, FEED_MS: FEED_MS, standbyOf: standbyOf, STALL_MS: STALL_MS, HOLD_TURNS: HOLD_TURNS, atLive: atLive, liveTag: liveTag, parsePlayer: parsePlayer, playersOf: playersOf, chipsOf: chipsOf,
                 LOCAL_MAX_BYTES: LOCAL_MAX_BYTES, HEAD_MAX_BYTES: HEAD_MAX_BYTES, crc32: crc32, localSizeOk: localSizeOk, localCheck: localCheck, ownName: ownName, sizeText: sizeText,
                 OWN_KEEP_MS: OWN_KEEP_MS, ownIdOf: ownIdOf, ownRandomId: ownRandomId, ownStore: ownStore, ownStoreOf: ownStoreOf, ownOpen: ownOpen,

@@ -168,6 +168,7 @@ void begin_match(sim::SimulationEngine& engine, const Replay& replay, const asse
                             ? sim::FogMode::Tactical3State
                             : sim::FogMode::Classic2State);
     engine.set_fog_of_war_enabled(fog);
+    engine.set_match_fog_of_war(replay.head.fog);       // (replay spectators disable the visual veil while keeping deterministic team visibility grids for rules 25+ FoW raid pathing)
     engine.set_game_mode(static_cast<sim::GameMode>(replay.head.mode));       // (before init, like every machine of the match did; plays_here and the head's checks have made sure that the mode is one this build knows)
     engine.set_hill_open_187(replay.head.mode == static_cast<uint8_t>(sim::GameMode::Kills187) && sim_rules_of(replay.head) == kSimRulesMode187Heal);       // (a 187 match recorded before the closed hill plays with the hill that works)
     engine.set_end_fix_187(!(replay.head.mode == static_cast<uint8_t>(sim::GameMode::Kills187) && sim_rules_of(replay.head) < kSimRulesMode187BeforeNoDrops));       // (a 187 match recorded before the end-rule fixes, 6, 7 or 10, counts the seats of the roster and any egg)
@@ -181,6 +182,8 @@ void begin_match(sim::SimulationEngine& engine, const Replay& replay, const asse
     engine.set_ignore_orphan_block4_all(ignore_orphan_block4_all_rules(sim_rules_of(replay.head)));       // (a match recorded before the orphan-block4-all loader rule keeps non-water orphaned Block-4 cells solid as 1998 Ants.exe does, in either mode)
     engine.set_clear_absent_hill_solid(clear_absent_hill_solid_rules(sim_rules_of(replay.head)));         // (a match recorded before the clear-absent-hill-solid loader rule keeps Layer-1 solid bits under absent teams' erased hills, in either mode)
     engine.set_cantgo_holding_returns_home(cantgo_holding_returns_home_rules(sim_rules_of(replay.head)));       // (a match recorded before rules 24 routes a holding ant finishing kActionCantGo on a special base tile to +0x42 as 1998 Ants.exe does)
+    engine.set_fow_raid_hides_unseen_fire(fow_raid_hides_unseen_fire_rules(sim_rules_of(replay.head)));       // (a match recorded before rules 25 uses omniscient step_cost for Thief raids under Fog of War)
+    engine.set_attack_ignores_mate_claims(attack_ignores_mate_claims_rules(sim_rules_of(replay.head)));       // (a match recorded before rules 26/27 checks teammate claims on kOrderAttack targets as 1998 Ants.exe did)
     engine.init(level, replay.head.seed, replay.head.roster);
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
         engine.set_player_name(seat, ((replay.head.roster >> seat) & 1u) != 0 ? replay.head.names[seat] : std::string());

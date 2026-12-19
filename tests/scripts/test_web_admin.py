@@ -239,7 +239,7 @@ class TheOnlyWayIsTheTypedAddress(unittest.TestCase):
         self.assertIn('data-topnav-page="admin"', bar)
         self.assertIn('data-version="@@GAME_VERSION@@" data-build="@@BUILD_ID@@" data-built="@@BUILD_DATE@@"', bar)
         self.assertEqual(len(re.findall(r"<a\b", page)), 0)                                               # (no static links in admin.html; topbar is built by site_topnav.js)
-        self.assertEqual(re.findall(r'(?:href|src)="([^"]+)"', page.replace(bar, "")), ["/favicon.png?v=0f8ec6d3", "/site_theme_sync.js", "/front/classic.css", "/update_notice.css", "admin.css", "admin_analytics.css", "/site_theme.css", "/front/topnav.css", "/local_time.js", "/site_topnav.js", "/update_notice.js", "admin_map_pick.js", "admin_bots.js", "admin_rooms.js", "admin_analytics.js", "admin_discord.js", "admin_page.js"])
+        self.assertEqual(re.findall(r'(?:href|src)="([^"]+)"', page.replace(bar, "")), ["/favicon-96.png?v=89fbbb1d", "/favicon-48.png?v=44b55c94", "/favicon.png?v=4ccaafcc", "/favicon.ico?v=b5583477", "/apple-touch-icon.png?v=4a497fc3", "/site_theme_sync.js", "/front/classic.css", "/update_notice.css", "admin.css", "admin_analytics.css", "/site_theme.css", "/front/topnav.css", "/local_time.js", "/site_topnav.js", "/update_notice.js", "admin_map_pick.js", "admin_bots.js", "admin_rooms.js", "admin_analytics.js", "admin_discord.js", "admin_page.js"])
         self.assertIn('<meta name="robots" content="noindex, nofollow">', page)
         self.assertNotRegex(page, r"<script>|<style|style=|onclick|onload|javascript:")
         self.assertEqual(len(re.findall(r'<div id="app"></div>', page)), 1)

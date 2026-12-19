@@ -9,7 +9,7 @@ constexpr const char* kFireInstancedVs = R"GLSL(
 layout(location = 0) in vec2 a_corner;
 layout(location = 1) in vec4 a_seed;      // x=phase, y=bx, z=bz, w=rnd
 layout(location = 2) in vec4 a_meta;      // x=kind (0=smoke, 1=main, 2=core, 3=spark), y=speed, z=baseSz, w=riseMax
-layout(location = 3) in vec4 i_baseScale; // xyz=(cx, minY, cz), w=scale
+layout(location = 3) in vec4 i_baseScale; // xyz=(cx, minY, cz), w=signed scale (negative allows shroud)
 layout(location = 4) in vec4 i_extTime;   // xyz=(halfX, hSpan, halfZ), w=time
 
 uniform mat4 u_viewProj;
@@ -21,6 +21,7 @@ out vec2 v_uv;
 out vec4 v_info;
 out vec3 v_worldPos;
 out float v_baseY;
+flat out vec3 v_emitterFog;
 
 void main() {
     float kind = a_meta.x;
@@ -95,7 +96,8 @@ void main() {
     }
 
 )GLSL" R"GLSL(
-    float mScale = (u_hyperrealism != 0) ? 1.0 : i_baseScale.w;
+    float mScale = (u_hyperrealism != 0) ? 1.0 : abs(i_baseScale.w);
+    v_emitterFog = vec3(i_baseScale.x, i_baseScale.z, i_baseScale.w < 0.0 ? 1.0 : 0.0);
     if (u_hyperrealism != 0) {
         radX *= szMul;
         radY *= ySzMul;
@@ -120,6 +122,7 @@ in vec2 v_uv;
 in vec4 v_info;
 in vec3 v_worldPos;
 in float v_baseY;
+flat in vec3 v_emitterFog;
 
 uniform sampler2D u_fogTex;
 uniform vec2 u_mapSize;
@@ -171,7 +174,14 @@ vec3 blackbodyFire(float t) {
 void main() {
     float fogVis = 1.0;
     if (u_fogEnabled != 0) {
-        fogVis = smoothstep(0.58, 0.88, texture(u_fogTex, clamp(v_worldPos.xz / u_mapSize, vec2(0.001), vec2(0.999))).r);
+        float rawFog = texture(u_fogTex, clamp(v_emitterFog.xy / u_mapSize, vec2(0.001), vec2(0.999))).r;
+        if (v_emitterFog.z < 0.5) {
+            fogVis = smoothstep(0.58, 0.88, rawFog);
+        } else {
+            float explored = smoothstep(0.08, 0.38, rawFog);
+            float activeVis = smoothstep(0.60, 0.90, rawFog);
+            fogVis = explored * mix(0.64, 1.0, activeVis);
+        }
         if (fogVis < 0.01) discard;
     }
 
@@ -258,7 +268,7 @@ layout(location = 0) in vec2 a_corner;
 layout(location = 1) in vec4 a_dir;      // xyz=unit ejection dir, w=phase
 layout(location = 2) in vec4 a_meta;     // x=kind (0=smoke, 1=core, 2=streak, 3=crackle), y=speed, z=size, w=rnd
 layout(location = 3) in vec4 i_posRad;   // xyz=world fuse tip, w=radius
-layout(location = 4) in vec4 i_timeMeta; // x=time, y=seed, z=intensity, w=pad
+layout(location = 4) in vec4 i_timeMeta; // x=time, y=seed, z=intensity, w=allowShroud
 
 uniform mat4 u_viewProj;
 uniform vec3 u_camRight;
@@ -267,7 +277,7 @@ uniform int u_hyperrealism;
 
 out vec2 v_uv;
 out vec4 v_info;
-out vec3 v_worldPos;
+flat out vec3 v_emitterFog;
 out float v_intensity;
 
 void main() {
@@ -336,7 +346,7 @@ void main() {
     gl_Position = u_viewProj * vec4(wPos, 1.0);
     v_uv = a_corner;
     v_info = vec4(age, kind, rnd, t);
-    v_worldPos = wPos;
+    v_emitterFog = vec3(i_posRad.xz, i_timeMeta.w);
     v_intensity = i_timeMeta.z;
 }
 )GLSL";
@@ -344,7 +354,7 @@ void main() {
 constexpr const char* kSparkInstancedFs = R"GLSL(
 in vec2 v_uv;
 in vec4 v_info;
-in vec3 v_worldPos;
+flat in vec3 v_emitterFog;
 in float v_intensity;
 
 uniform sampler2D u_fogTex;
@@ -371,7 +381,14 @@ vec3 sparkColor(float heat) {
 void main() {
     float fogVis = 1.0;
     if (u_fogEnabled != 0) {
-        fogVis = smoothstep(0.58, 0.88, texture(u_fogTex, clamp(v_worldPos.xz / u_mapSize, vec2(0.001), vec2(0.999))).r);
+        float rawFog = texture(u_fogTex, clamp(v_emitterFog.xy / u_mapSize, vec2(0.001), vec2(0.999))).r;
+        if (v_emitterFog.z < 0.5) {
+            fogVis = smoothstep(0.58, 0.88, rawFog);
+        } else {
+            float explored = smoothstep(0.08, 0.38, rawFog);
+            float activeVis = smoothstep(0.60, 0.90, rawFog);
+            fogVis = explored * mix(0.64, 1.0, activeVis);
+        }
         if (fogVis < 0.01) discard;
     }
 

@@ -2098,6 +2098,42 @@ class IndividualGuests(WorldTest):
         asyncio.run(self.w.chat.on_text_async(g, json.dumps({"t": "here", "at": "wait", "inv": {"code": "r1", "map": "TINY.LVL", "n": 1, "of": 4}}), run_db))
         self.assertEqual(g.codes()[-1:], ["here"])
 
+    def test_guest_rename_via_async_here_and_client_invalidates_cache_and_broadcasts_who_diff(self):
+        import asyncio
+        alice = self.w.join(person(1, "alice"))
+        guest = self.w.join(None)
+        watcher = self.w.watch(alice).update()
+        gid = self.w.presence.guest_row_id(guest)
+        default_label = watcher.rows[gid]["name"]
+        self.assertRegex(default_label, r"^Guest [1-9][0-9]{5}\Z")
+
+        async def run_db(fn, *args, **kwargs):
+            return fn(*args, **kwargs)
+
+        # Advance past who_seconds so an immediate presence diff is permitted
+        self.w.advance(2.5)
+        self.w.presence.snapshot(self.w.presence.clock())
+        self.assertIsNotNone(self.w.presence.sent_bytes)
+
+        # Rename guest via async `here` -> immediately refreshes & broadcasts diff to watchers without waiting for next tick
+        asyncio.run(self.w.chat.on_text_async(guest, json.dumps({"t": "here", "at": "wait", "name": "Sgeo"}), run_db))
+        rows = watcher.update().rows
+        self.assertEqual(rows[gid]["name"], "Sgeo (Guest)")
+        self.assertEqual(rows[gid]["at"], "wait")
+        self.assertTrue(rows[gid]["guest"])
+
+        # Rename again via async `client` -> sends updated `guest` ack and refreshes watchers
+        self.w.advance(2.5)
+        asyncio.run(self.w.chat.on_text_async(guest, json.dumps({"t": "client", "platform": "web", "guestName": "Nova (Guest)"}), run_db))
+        guest_acks = [m for m in (json.loads(x) if isinstance(x, str) else x for x in guest.sent) if isinstance(m, dict) and m.get("t") == "guest"]
+        self.assertEqual(guest_acks[-1]["name"], "Nova (Guest)")
+        self.assertEqual(watcher.update().rows[gid]["name"], "Nova (Guest)")
+
+        # Clearing guest name via empty `name` on async `here` reverts to default Guest XXXXXX and broadcasts diff
+        self.w.advance(2.5)
+        asyncio.run(self.w.chat.on_text_async(guest, json.dumps({"t": "here", "at": "look", "name": ""}), run_db))
+        self.assertEqual(watcher.update().rows[gid]["name"], default_label)
+
     def test_guests_prioritized_below_signed_in_active_and_above_non_mod_away(self):
         w = World(limits=dataclasses.replace(LIMITS, away_seconds=600.0, who_rows_max=3))
         self.addCleanup(w.close)
@@ -2173,6 +2209,31 @@ class ServerMeasuredRttOnTheWire(ths.RigTest):
         self.assertIsInstance(measured, int)
         self.assertGreaterEqual(measured, 0)
         self.assertLess(measured, 200, "RFC 6455 PONG RTT must override throttled 540 ms client ping")
+
+    def test_client_protocol_is_advertised_and_shared_in_who_without_leaking_client_platform(self):
+        watcher, w_welcome = self.login("1002:bob")
+        self.assertTrue(w_welcome.get("client_proto"))
+        send_json(watcher, t="who")
+        sees = Model()
+        sees.take(who_frames(watcher, 0.25))
+
+        alice, a_welcome = self.login("1001:alice")
+        send_json(alice, t="client", platform="electron-windows", version="0.28.0", protocol=35)
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            sees.take(who_frames(watcher, 0.25))
+            if sees.rows.get(a_welcome["me"], {}).get("proto") == 35:
+                break
+        row = sees.rows.get(a_welcome["me"], {})
+        self.assertEqual(row.get("proto"), 35)
+        self.assertNotIn("client", row, "platform must remain staff-only")
+        self.assertNotIn("client_ver", row, "app version must remain staff-only")
+
+        # Invalid protocol values are rejected cleanly
+        send_json(alice, t="client", platform="electron-windows", version="0.28.0", protocol=0)
+        err = alice.recv_reply(1.0)
+        self.assertEqual(err.get("t"), "err")
+        self.assertEqual(err.get("code"), "bad")
 
 
 if __name__ == "__main__":

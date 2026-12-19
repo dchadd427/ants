@@ -138,8 +138,8 @@
   {
    "id": "number_20_is_not_played",
    "file": "include/ants_replay/replay.hpp",
-   "old": "(rules == kSimRules || rules == kSimRulesBeforeCantGoHolding || rules == kSimRulesBeforeClearAbsentHillSolid || rules == kSimRulesBeforeOrphanBlock4All",
-   "new": "(rules == kSimRules || rules == kSimRulesBeforeCantGoHolding || rules == kSimRulesBeforeOrphanBlock4All",
+   "old": "(rules == kSimRules || rules == kSimRulesBeforeAttackIgnoresMateClaims || rules == kSimRulesBeforeFowRaidHidesFire || rules == kSimRulesBeforeCantGoHolding || rules == kSimRulesBeforeClearAbsentHillSolid || rules == kSimRulesBeforeOrphanBlock4All",
+   "new": "(rules == kSimRules || rules == kSimRulesBeforeAttackIgnoresMateClaims || rules == kSimRulesBeforeFowRaidHidesFire || rules == kSimRulesBeforeCantGoHolding || rules == kSimRulesBeforeOrphanBlock4All",
    "build": "test_rules_clear_absent_hill_solid",
    "test": "timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid",
    "expect": "RP21.1"
@@ -147,7 +147,7 @@
   {
    "id": "number_21_of_187_is_not_played",
    "file": "include/ants_replay/replay.hpp",
-   "old": "(rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeClearAbsentHillSolid || rules == kSimRulesMode187BeforeOrphanBlock4All",
+   "old": "(rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeAttackIgnoresMateClaims || rules == kSimRulesMode187BeforeClearAbsentHillSolid || rules == kSimRulesMode187BeforeOrphanBlock4All",
    "new": "(rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeOrphanBlock4All",
    "build": "test_rules_clear_absent_hill_solid",
    "test": "timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid",
@@ -156,7 +156,7 @@
   {
    "id": "head_refuses_187_under_21",
    "file": "src/ants_replay/replay.cpp",
-   "old": "(h.sim_rules == kSimRulesMode187 || h.sim_rules == kSimRulesMode187BeforeClearAbsentHillSolid || h.sim_rules == kSimRulesMode187BeforeOrphanBlock4All",
+   "old": "(h.sim_rules == kSimRulesMode187 || h.sim_rules == kSimRulesMode187BeforeAttackIgnoresMateClaims || h.sim_rules == kSimRulesMode187BeforeClearAbsentHillSolid || h.sim_rules == kSimRulesMode187BeforeOrphanBlock4All",
    "new": "(h.sim_rules == kSimRulesMode187 || h.sim_rules == kSimRulesMode187BeforeOrphanBlock4All",
    "build": "test_rules_clear_absent_hill_solid",
    "test": "timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid",
@@ -165,8 +165,8 @@
   {
    "id": "head_refuses_the_original_under_20",
    "file": "src/ants_replay/replay.cpp",
-   "old": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeCantGoHolding || h.sim_rules == kSimRulesBeforeClearAbsentHillSolid || h.sim_rules == kSimRulesBeforeOrphanBlock4All",
-   "new": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeCantGoHolding || h.sim_rules == kSimRulesBeforeOrphanBlock4All",
+   "old": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeAttackIgnoresMateClaims || h.sim_rules == kSimRulesBeforeFowRaidHidesFire || h.sim_rules == kSimRulesBeforeCantGoHolding || h.sim_rules == kSimRulesBeforeClearAbsentHillSolid || h.sim_rules == kSimRulesBeforeOrphanBlock4All",
+   "new": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeAttackIgnoresMateClaims || h.sim_rules == kSimRulesBeforeFowRaidHidesFire || h.sim_rules == kSimRulesBeforeCantGoHolding || h.sim_rules == kSimRulesBeforeOrphanBlock4All",
    "build": "test_rules_clear_absent_hill_solid",
    "test": "timeout 900 ./build/tests/test_replay/test_rules_clear_absent_hill_solid",
    "expect": "RP21.1"

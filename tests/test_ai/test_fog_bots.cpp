@@ -440,6 +440,38 @@ int main(int argc, char* argv[]) {
         ASSERT_GT(sink.log.size(), size_t{0});
     } TEST_END();
 
+    TEST_CASE("Kills187 Fog of War: wounded (<5 HP) Hard bots still scout dark fog, locate each other, and score kills without stalling") {
+        ants::sim::SimulationEngine sim;
+        ASSERT_TRUE(load_level_sim(sim, "TINY.LVL", 25287u, 0x03u, true,
+                                   ants::sim::FogMode::Tactical3State, ants::sim::GameMode::Kills187));
+        for (const auto& a : sim.get_world_state().ants) {
+            sim.get_unit(a.id).hp = 3u;  // < 5 HP: previously disqualified 100% of ants from ExploreTask scouting
+        }
+        const uint32_t init0 = count_revealed(sim, 0u);
+        const uint32_t init1 = count_revealed(sim, 1u);
+
+        RecordingSink sink(sim);
+        ants::ai::BotController ctrl(sim, 25287ull);
+        for (uint8_t seat = 0u; seat < 2u; ++seat) {
+            ants::ai::BotSpec spec{};
+            spec.seat = seat;
+            spec.kind = "standard";
+            spec.level = ants::ai::Level::Hard;
+            std::string err;
+            ASSERT_TRUE(ctrl.add(spec, sink, err));
+        }
+
+        for (int t = 0; t < 2000; ++t) {
+            sim.tick();
+            ctrl.on_tick(sim);
+        }
+
+        ASSERT_GT(count_revealed(sim, 0u), init0 + 40u);
+        ASSERT_GT(count_revealed(sim, 1u), init1 + 40u);
+        const auto& ws = sim.get_world_state();
+        ASSERT_GE(ws.player_scores[0] + ws.player_scores[1], 2);
+    } TEST_END();
+
     TEST_CASE("Lifted Fog+Bot guards: check_setup, HostLobby, and RoomMsg wire encode/decode all allow Fog of War with bots") {
         ants::ai::SetupInfo info{};
         info.roster = 0x03u;
@@ -519,6 +551,93 @@ int main(int argc, char* argv[]) {
         explore.step(ctx1);
         ASSERT_EQ(explore.active_scouts(), size_t{0});
         ASSERT_EQ(ledger.owner(ant_id), ants::ai::kNoTask);
+    } TEST_END();
+
+    TEST_CASE("Issue #228: FoW bot raiding a shrouded enemy base behaves bit-identically with or without hidden fire walls until entering active vision") {
+        auto make_world = [&](ants::sim::SimulationEngine& sim) -> std::pair<uint32_t, uint32_t> {
+            sim.init_test_world(60u, 60u, 22801u, 720000u);
+            sim.set_fog_mode(ants::sim::FogMode::Tactical3State);
+            sim.set_fog_of_war_enabled(true);
+            sim.set_anthill(0u, {4, 20});
+            sim.set_anthill(1u, {36, 20});
+            sim.set_player_score(1u, 250);
+            const uint32_t thief = sim.spawn_unit(0u, ants::sim::AntType::Thief, {14, 22});
+            const uint32_t scout = sim.spawn_unit(0u, ants::sim::AntType::Worker, {39, 22});
+            sim.tick();
+            return {thief, scout};
+        };
+
+        ants::sim::SimulationEngine sim_clear;
+        ants::sim::SimulationEngine sim_fire;
+        const auto [t_clear, s_clear] = make_world(sim_clear);
+        const auto [t_fire, s_fire] = make_world(sim_fire);
+
+        RecordingSink sink_clear(sim_clear);
+        RecordingSink sink_fire(sim_fire);
+        ants::ai::BotController ctrl_clear(sim_clear, 22802ull);
+        ants::ai::BotController ctrl_fire(sim_fire, 22802ull);
+        ctrl_clear.set_start_hold(48u);
+        ctrl_fire.set_start_hold(48u);
+
+        ants::ai::BotSpec spec{};
+        spec.seat = 0u;
+        spec.kind = "standard";
+        spec.level = ants::ai::Level::Hard;
+        std::string err_c, err_f;
+        ASSERT_TRUE(ctrl_clear.add(spec, sink_clear, err_c));
+        ASSERT_TRUE(ctrl_fire.add(spec, sink_fire, err_f));
+
+        // 1. Both bots sync FogMemory while the scout is alive at Red's base (discovering Red's clear anthill).
+        sim_clear.tick();
+        ctrl_clear.on_tick(sim_clear);
+        sim_fire.tick();
+        ctrl_fire.on_tick(sim_fire);
+
+        // 2. Remove the scout in both worlds so Red's anthill decays to Explored Shroud (1), then Red fire-walls its hole in sim_fire ONLY.
+        sim_clear.kill_unit(s_clear);
+        sim_fire.kill_unit(s_fire);
+        for (int t = 0; t < 45; ++t) {
+            sim_clear.tick();
+            ctrl_clear.on_tick(sim_clear);
+            sim_fire.tick();
+            ctrl_fire.on_tick(sim_fire);
+        }
+        ASSERT_EQ(sim_clear.tile_visibility(0u, 40, 22), static_cast<uint8_t>(ants::sim::TileVisibility::Shroud));
+        ASSERT_EQ(sim_fire.tile_visibility(0u, 40, 22), static_cast<uint8_t>(ants::sim::TileVisibility::Shroud));
+        sim_fire.grid_mut().place_firewall(40u, 21u, 1u);
+        sim_fire.grid_mut().place_firewall(40u, 22u, 1u);
+        sim_fire.grid_mut().place_firewall(40u, 23u, 1u);
+
+        // 3. Start hold expires at tick 48: bot raids Red's shrouded hill; both worlds must stay bit-identical until Active Vision!
+        bool issued_raid = false;
+        bool saw_fire = false;
+        for (int tick = 0; tick < 240; ++tick) {
+            sim_clear.tick();
+            ctrl_clear.on_tick(sim_clear);
+            sim_fire.tick();
+            ctrl_fire.on_tick(sim_fire);
+
+            const bool any_vis =
+                sim_fire.tile_visibility(0u, 40, 21) == static_cast<uint8_t>(ants::sim::TileVisibility::Visible) ||
+                sim_fire.tile_visibility(0u, 40, 22) == static_cast<uint8_t>(ants::sim::TileVisibility::Visible) ||
+                sim_fire.tile_visibility(0u, 40, 23) == static_cast<uint8_t>(ants::sim::TileVisibility::Visible);
+            if (!saw_fire && !any_vis) {
+                ASSERT_EQ(sink_clear.log.size(), sink_fire.log.size());
+                for (size_t i = 0; i < sink_clear.log.size(); ++i) {
+                    ASSERT_TRUE(sink_clear.log[i] == sink_fire.log[i]);
+                }
+                ASSERT_EQ(sim_clear.get_unit(t_clear).pixel_x, sim_fire.get_unit(t_fire).pixel_x);
+                ASSERT_EQ(sim_clear.get_unit(t_clear).pixel_y, sim_fire.get_unit(t_fire).pixel_y);
+            } else {
+                saw_fire = true;
+            }
+            for (const auto& cmd : sink_fire.log) {
+                if (cmd.type == static_cast<uint8_t>(ants::sim::CommandType::GroupSpecial)) issued_raid = true;
+            }
+        }
+        ASSERT_TRUE(issued_raid);
+        ASSERT_TRUE(saw_fire);
+        ASSERT_EQ(sim_fire.get_unit(t_fire).hp, ants::sim::AntUnit::MAX_HP);
     } TEST_END();
 
     std::cout << "\nResults: " << g_test_count << " test cases, " << g_assert_count << " assertions, " << g_test_failures << " failures\n";

@@ -113,6 +113,7 @@ The gestures and their numbers are in [`TOUCH.md`](TOUCH.md#the-gestures-and-why
 ## The HUD
 
 - In 2D Classic mode, the frame and the right panel are the original's art, one animation (`uishell`, [`GAME_REVERSE_ENGINEERING.md`](GAME_REVERSE_ENGINEERING.md) 5.34). In 3D mode (`--view 3d`), the match renders full-bleed with the modern floating 3D HUD (`hud_3d.*`).
+- In 3D mode, selecting own living specialist ants (`Bomber`, `Fire`, `Thief`, `Combat`, `Swimmer`) displays an ultra-compact informational **Power-Up Class Badge** (`36 x 34` icon-only for a single ant; `70 x 34` icon + count/fraction for a multi-ant squad) directly beneath the top-right status bar, rendering the live Studio R9.11 3D power-up pickup GLB (`pu_bomb`, `pu_mason`, `pu_thief`, `pu_comb`, `pu_swim`) with class-colored accent trim. When the selected ants are also carrying food, the Power-Up Class Badge shifts cleanly `6 px` left of the 3D lunchbox Carry Badge with zero overlap. Plain Workers, enemies, dead ants, and anthill selections hide the badge; clicks pass straight through to the battlefield, and 2D Classic mode is untouched.
 - Besides the clock, the score boxes, the minimap and the chat, the HUD shows the card under the minimap with the two command pedestals (see [`CONTROLS.md`](CONTROLS.md)).
 - On your own hill the egg count is an egg tray, `egg1` to `egg9` (ten or more eggs show nine).
 - Every selected ant wears health-colored selection ears: `dogears` at 9 or more hit points, `yelears` at 3 to 8, `redears` at 2 or fewer. The health bars over the ants use the same colors.
@@ -153,6 +154,10 @@ A small **-N** stands on an ant that loses hit points and a **+N** on an ant tha
 
 ## Minimap
 
+The 3D tactical map uses Painted Cartography. A bronze frame surrounds ochre soil, shaded blue water and timber bridges. Each colony has one solid team-colored square with a raised edge. Ants use smaller 3 x 3 squares. Both markers have dark outlines, and the default Black team has a silver rim. Unexplored terrain shows faintly through dark earth, explored terrain outside vision is sepia, and active vision shows full color.
+
+### Classic 2D minimap
+
 The 119 x 91 image is painted the way the original's painter does it ([`GAME_REVERSE_ENGINEERING.md`](GAME_REVERSE_ENGINEERING.md) 5.55):
 
 - Square maps (`cols == rows`) fill the full 119 x 91 slot at `(480 + dx, 35)`, identical to 1998. Non-square maps (`cols != rows`, `ScreenLayout::minimap_for_map`) adapt to the map's aspect ratio inside the slot: wide maps (`cols > rows`) use a top-aligned `119 x mh` rect (`mh = clamp(round(119 * rows / cols), 1, 91)`), tall maps (`cols < rows`) use a horizontally centered `mw x 91` rect (`mw = clamp(round(91 * cols / rows), 1, 119)`), and the surrounding `uishell` recessed bevel (`x458y22.bmp`, `x458y35.bmp`, `x599y35.bmp`, `x480y126.bmp`) hugs the resized minimap with HUD panel texture filling the unused strip.
@@ -160,7 +165,7 @@ The 119 x 91 image is painted the way the original's painter does it ([`GAME_REV
 - Bombs show the terrain. In fog only power-ups, food and fire walls fall back to the fog color, while rocks, toys, bridges and every colony's hill keep theirs. Fire walls show as yellow. There are no dots per object cell.
 - The dots are rectangles on top of the image: flowers and clovers (3 x 3 on a 60 x 60 map) and the ants, each at its pixel position (2 x 2 on a 60 x 60 map, 3 x 2 on 31 x 31). Every ant has its dot until it is removed, dying and drowning ants too. In fog your own ants and your ally's show, enemies only on explored ground.
 - The view frame is (251, 251, 255). Its size is the world that the view shows (442 x 440 in the 4:3 picture, 762 x 500 in the 16:9 one, divided by the zoom) divided by the scale (world pixels per image pixel), plus one pixel. It stands at the view's origin divided by the scale and is kept inside the image. On an axis where the view is bigger than the map, it is the whole image.
-- The original's flash of the dot of an own or allied ant that was hit in the last 5 seconds is not ported.
+- **Under-attack alerts (`attack_alerts.hpp`, `hud_radar.cpp`, Issue #239).** Whenever own or allied ants take combat, fire, or bomb damage — or an own or allied anthill is raided by a Thief or fired around its perimeter (strictly from visible/allied state, zero Fog of War peeking) — the minimap renders temporary staggered expanding pulse rings (3.5 s duration, coral-red for own colony, amber-gold for allies, with a pulsing diamond marker for hill emergencies) on both the 3D modern radar and classic 2D minimap, paired with a brief cooldown-throttled (3 s) synthesized audio cue. Up to 4 recent alert clusters (coalesced within 6 tiles, retained for 8 s) can be jumped to immediately during live play via **`Space`** (rebindable `hotkey_jump_alert`; repeated presses within 2.5 s cycle through recent alerts; disabled while typing in chat, inside menus/modals, or in replays/live spectate where `Space` remains Play/Pause).
 
 ## Numbers in the game's font
 
@@ -277,6 +282,15 @@ The application library (`ants_app`, `src/ants_app/`) draws the picture and play
 
 - The face is the original's "Franklin Gothic Medium" when a copy of that font is found next to the game or in the Windows fonts folder. Otherwise it is the bundled Libre Franklin Medium (a free interpretation of the same Franklin Gothic, SIL Open Font License).
 - The health numbers are digits of the original's fixed system font (an 8 x 15 pixel cell), white, as the original prints them ([Ant health marks](#ant-health-marks)).
+
+### 3D viewport culling and chunk streaming
+
+In 3D mode (`--view 3d`), multi-tile props (`grassmed1..4`, logs, rocks, food piles), Block-1 plants (clovers, flowers), tall oblique-lifted meshes (`kLift`), and WebGL2's cached static shadow pan pad (`kMaxShadowPanPad = 3.5` tiles) require wider offscreen retention than 2D Classic:
+
+- **SceneList margins (`include/ants_app/scene_list.hpp`, `src/ants_app/scene_list.cpp`, `src/ants_app/renderer.cpp`):** `SceneInputs::cull_margin_tiles` defaults to `0` (preserving 2D Classic byte-for-byte) and is set to `kScene3DCullMarginTiles` (`6`) in the 3D world pass, expanding Layer-2 structure bounds to `3 + 6 = 9` tiles and Block-1 plant bounds by `6` tiles (`192` px) with floor division on negative 3D overscroll coordinates.
+- **3D collector & shadow bounds (`items_3d.*`, `units_3d.cpp`, `vfx_3d_collect.cpp`, `renderer_3d.*`):** Layer-2 structures cull at `9.0` tiles X/N and `10.0` tiles S, Block-1 plants/planting bombs at `7.5` tiles X/N and `8.5` tiles S, units at `6.5` tiles, and VFX at `6.0` tiles. `Renderer3D::shadow_half_extent(half_w, half_h)` covers the full viewport half-diagonal plus edge guard and pan pad (preventing shadow edge clipping on zoomed-out and mobile portrait views), and flyover whole-map inclusion is unified at `<= 128 x 128`.
+- **Terrain chunk prebaking & streaming (`terrain_3d.*`):** Maps up to `16` chunks (`128 x 128`) prebake on load (`kPrebakeMaxChunks = 16`). `visible_chunk_bounds` pads chunk selection by `2` tiles X/N and `3` tiles S (water spans by `3` X, `3.5` N, `4.5` S), fills all missing visible slots immediately without evicting chunks queued for the current frame, prioritizes direct viewport intersections if padding exceeds slot capacity, and keeps the 1-chunk prefetch ring throttled to `kMaxChunkBakesPerFrame = 2`.
+- **Tests:** `test_scene_list` (`edge-culling`: Classic bounds vs 3D margins, mobile portrait/zoomed-out viewports, and negative overscroll) and `test_gl3d_smoke` (padded chunk seams, shadow extent coverage, and collector margins).
 
 ### Sound and music
 

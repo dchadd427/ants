@@ -1160,6 +1160,13 @@
 [data-theme="glacier-daylight"],
 [data-theme="honeycomb-ivory"],
 [data-theme="lavender-mist"] {
+  --fow-on-text: #073868;
+  --fow-on-bg: #d9efff;
+  --fow-on-border: #2976ad;
+  --fow-off-text: #394857;
+  --fow-off-bg: #eef1f4;
+  --fow-off-border: #98a5b2;
+
   --team-left-accent: #854d08;
   --team-left-bg: #fff7df;
   --team-left-border: #d6a649;

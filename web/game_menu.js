@@ -471,8 +471,16 @@
             pane.textContent = '';
             state.fsButton = null;
             state.tab = id;
-            if (id === 'controls') { pane.appendChild(controlsList(watching)); return; }
             var n = 0;
+            if (id === 'controls') {
+                pane.appendChild(controlsList(watching));
+                var ctrlRows = info.rows.filter(function (row) { return row.sec === 'controls'; });
+                if (ctrlRows.length) {
+                    pane.appendChild(el('h3', 'gm-gh', 'CONTROLLER'));
+                    ctrlRows.forEach(function (row) { var line = rowOf(row, ++n); if (line) pane.appendChild(line); });
+                }
+                return;
+            }
             info.rows.forEach(function (row) { if (row.sec === id) { var line = rowOf(row, ++n); if (line) pane.appendChild(line); } });
         }
 

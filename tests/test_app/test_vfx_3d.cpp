@@ -248,6 +248,33 @@ void build_synthetic_extended_world(uint32_t width, uint32_t height, uint32_t an
 void run_cpu_tests() {
     using namespace ants::app::render3d;
 
+    TEST_CASE("Animated anthills invalidate shadows on fractional flag poses and reuse paused poses") {
+        ASSERT_TRUE(ItemsRenderer3D::item_uses_dynamic_shadow(false, false, true));
+        ASSERT_FALSE(ItemsRenderer3D::item_uses_dynamic_shadow(false, true, true));
+        ASSERT_TRUE(ItemsRenderer3D::item_uses_dynamic_shadow(true, false, false));
+        ASSERT_FALSE(ItemsRenderer3D::item_uses_dynamic_shadow(false, false, false));
+
+        constexpr uint64_t seed = UINT64_C(14695981039346656037);
+        InstanceData3D hill{};
+        uint64_t previous = ItemsRenderer3D::mix_dynamic_shadow_instance(seed, 0, hill);
+        for (int frame = 1; frame < 60; ++frame) {
+            hill.pose_row = static_cast<float>(frame) * 24.0f / 60.0f;
+            const uint64_t current = ItemsRenderer3D::mix_dynamic_shadow_instance(seed, 0, hill);
+            ASSERT_NE(current, previous);
+            ASSERT_EQ(ItemsRenderer3D::mix_dynamic_shadow_instance(seed, 0, hill), current);
+            previous = current;
+        }
+    } TEST_END();
+
+    TEST_CASE("Split shadow grids snap to the coarser map only when both maps are active") {
+        ASSERT_EQ(Renderer3D::shadow_snap_resolution_for(2048, 1024, true), 1024);
+        ASSERT_EQ(Renderer3D::shadow_snap_resolution_for(1024, 1024, true), 1024);
+        ASSERT_EQ(Renderer3D::shadow_snap_resolution_for(1024, 2048, true), 1024);
+        ASSERT_EQ(Renderer3D::shadow_snap_resolution_for(2048, 0, true), 2048);
+        ASSERT_EQ(Renderer3D::shadow_snap_resolution_for(2048, 1024, false), 2048);
+        ASSERT_EQ(Renderer3D::shadow_snap_resolution_for(4096, 1024, false), 4096);
+    } TEST_END();
+
     TEST_CASE("getpow 50% class morph swap, FD_* 0.78 s clamp, and effect classification") {
         using ants::sim::AntType;
         ASSERT_EQ(resolve_getpow_render_class(AntType::Worker, AntType::Bomber, 0u), AntType::Worker);
@@ -268,6 +295,50 @@ void run_cpu_tests() {
         ASSERT_TRUE(vfx_3d_handles_effect("bump"));
         ASSERT_FALSE(vfx_3d_handles_effect("hillears"));
         ASSERT_FALSE(vfx_3d_handles_effect("flower1"));
+    } TEST_END();
+
+    TEST_CASE("Tactical fog gates fire, bomb fuses and ground light for both emitter sources") {
+        ants::sim::WorldState world{};
+        world.width = world.height = 8u;
+        world.fog_of_war_enabled = true;
+        world.fog_tactical = true;
+        world.player_alliances.fill(255u);
+        world.player_alliance_masks[1] = 4u;
+        world.player_alliance_masks[2] = 2u;
+        ants::app::SceneList scene{};
+        scene.map_width = scene.map_height = 8u;
+        using ants::app::SceneStructureKind;
+        for (const uint8_t owner : {uint8_t{0}, uint8_t{255}, uint8_t{1}, uint8_t{2}}) {
+            const bool allied = owner == 1u || owner == 2u;
+            scene.structures.clear();
+            scene.structures.push_back(ants::app::SceneStructure{SceneStructureKind::FireWall, -1, 134u, 3, 3, owner, false});
+            scene.structures.push_back(ants::app::SceneStructure{SceneStructureKind::Bomb, -1, 100u, 4, 3, owner, false});
+            const std::vector<FireEmitter3D> fires{{3.5f, 0.04f, 3.5f, allied ? -0.88f : 0.88f}};
+            const std::vector<SparkEmitter3D> sparks{{4.5f, 0.58f, 3.5f, 0.1f, 1.0f, 0.0f, 1.45f, allied ? 1.0f : 0.0f}};
+            for (const bool prepared : {false, true}) {
+                for (const uint8_t vis : {uint8_t{0}, uint8_t{1}, uint8_t{2}}) {
+                    world.fog_visibility.assign(64u, vis);
+                    world.fog_revealed.assign(64u, vis == 0u ? uint8_t{0} : uint8_t{1});
+                    VfxFrameData frame{};
+                    collect_vfx_frame(scene, &world, 0.0f, 8.0f, 0.0f, 8.0f, 1.0f,
+                                      prepared ? &fires : nullptr, prepared ? &sparks : nullptr, frame, false, 2, 1u);
+                    if (vis == 0u || (vis == 1u && !allied)) {
+                        ASSERT_TRUE(frame.fire_emitters.empty());
+                        ASSERT_TRUE(frame.spark_emitters.empty());
+                        ASSERT_TRUE(frame.glows.empty());
+                        continue;
+                    }
+                    ASSERT_EQ(frame.fire_emitters.size(), 1u);
+                    ASSERT_EQ(frame.spark_emitters.size(), 1u);
+                    ASSERT_EQ(frame.glows.size(), 2u);
+                    ASSERT_EQ(frame.fire_emitters.front().allows_shroud(), allied);
+                    ASSERT_EQ(frame.fire_emitters.front().abs_scale(), 0.88f);
+                    ASSERT_EQ(frame.spark_emitters.front().allow_shroud, allied ? 1.0f : 0.0f);
+                    ASSERT_EQ(frame.glows.front().glow.radius, vis == 1u ? 1.85f : 2.25f);
+                    ASSERT_EQ(frame.glows.front().glow.intensity, vis == 1u ? 0.48f : 0.82f);
+                }
+            }
+        }
     } TEST_END();
 
     TEST_CASE("collect_vfx_frame emits full GAP-2 VFX suite and strict Fog-of-War gating") {
@@ -413,6 +484,91 @@ void run_cpu_tests() {
         scene.transient_sprites.clear();
         collect_vfx_frame(scene, &shrouded, 0.0f, 32.0f, 0.0f, 32.0f, 1.5f, nullptr, nullptr, vfx);
         ASSERT_TRUE(vfx.overlay_discs.empty());
+    } TEST_END();
+
+    TEST_CASE("PlacingFire focuses through the held lens in all eight directions and respects target fog") {
+        ants::app::SceneList scene{};
+        scene.map_width = scene.map_height = 32u;
+        auto& ant = scene.ants.emplace_back();
+        ant.type = ants::sim::AntType::Fire;
+        ant.state = ants::sim::UnitState::PlacingFire;
+        ant.tile_x = 15;
+        ant.tile_y = 12;
+        ant.draw_x = 15 * 32 + 16;
+        ant.draw_y = 12 * 32 + 16;
+        ants::sim::WorldState fog{};
+        fog.width = fog.height = 32u;
+        fog.fog_of_war_enabled = true;
+        fog.fog_tactical = true;
+        VfxFrameData frame{};
+        const auto collect = [&] {
+            collect_vfx_frame(scene, &fog, 0.0f, 32.0f, 0.0f, 32.0f, 1.5f, nullptr, nullptr, frame, false);
+        };
+        for (uint8_t dir = 0u; dir < 8u; ++dir) {
+            ant.facing = dir;
+            const float yaw = (4.0f - static_cast<float>(dir)) * 0.785398163f;
+            const float sn = std::sin(yaw);
+            const float cs = std::cos(yaw);
+            const float fx = 15.4844f + std::round(sn);
+            const float fz = 12.8019f + std::round(cs);
+            fog.fog_visibility.assign(32u * 32u, static_cast<uint8_t>(ants::sim::TileVisibility::Visible));
+            for (const uint32_t elapsed : {400u, 1380u}) {
+                ant.clip_elapsed_ms = elapsed;
+                collect();
+                ASSERT_TRUE(frame.lightning_beams.empty());
+            }
+            ant.clip_elapsed_ms = 920u;
+            collect();
+            ASSERT_EQ(frame.lightning_beams.size(), 4u);
+            ASSERT_EQ(frame.counts.lightning_beams, 0u);
+            const auto& incoming = frame.lightning_beams.front();
+            ASSERT_GT(incoming.y0, incoming.y1);
+            ASSERT_NEAR(incoming.x1, 15.5f + 1.344f * (0.012f * cs + 0.648f * sn), 1e-5f);
+            ASSERT_NEAR(incoming.y1, 1.344f * 0.414093f, 1e-5f);
+            ASSERT_NEAR(incoming.z1, 12.66f + 1.344f * (0.648f * cs - 0.012f * sn), 1e-5f);
+            for (const auto& beam : frame.lightning_beams) {
+                ASSERT_NEAR(beam.strike_x, fx, 1e-5f);
+                ASSERT_NEAR(beam.strike_z, fz, 1e-5f);
+                ASSERT_EQ(beam.fog_exempt, 0.0f);
+                ASSERT_GT(beam.a, 0.0f);
+                if (&beam == &incoming) continue;
+                ASSERT_GT(beam.w0, beam.w1);
+                ASSERT_GT(beam.y0, 0.35f);
+                ASSERT_EQ(beam.x0, incoming.x1);
+                ASSERT_EQ(beam.y0, incoming.y1);
+                ASSERT_EQ(beam.z0, incoming.z1);
+                ASSERT_NEAR(beam.x1, fx, 1e-5f);
+                ASSERT_NEAR(beam.y1, 0.028f, 1e-5f);
+                ASSERT_NEAR(beam.z1, fz, 1e-5f);
+            }
+            bool glint = false, core = false, spark = false;
+            for (const auto& bb : frame.additive_billboards) {
+                ASSERT_EQ(bb.fog_exempt, 0.0f);
+                if (bb.kind == 3.0f && bb.a > 0.0f) spark = true;
+                if (bb.kind != 2.0f || bb.a <= 0.0f) continue;
+                if (bb.x == incoming.x1 && bb.y == incoming.y1 && bb.z == incoming.z1) glint = true;
+                if (std::abs(bb.x - fx) < 1e-5f && bb.y == 0.04f && std::abs(bb.z - fz) < 1e-5f) core = true;
+            }
+            ASSERT_TRUE(glint && core && spark);
+            ASSERT_EQ(frame.additive_discs.size(), 2u);
+            ASSERT_EQ(frame.fire_emitters.size(), 1u);
+            ASSERT_NEAR(frame.fire_emitters.front().cx, fx, 1e-5f);
+            ASSERT_NEAR(frame.fire_emitters.front().cz, fz, 1e-5f);
+            ASSERT_FALSE(frame.glows.empty());
+            ASSERT_FALSE(frame.alpha_billboards.empty());
+
+            // Keep the caster visible and hide only the adjacent target.
+            fog.fog_visibility[static_cast<size_t>(fz) * 32u + static_cast<size_t>(fx)] =
+                static_cast<uint8_t>(ants::sim::TileVisibility::Shroud);
+            collect();
+            ASSERT_EQ(frame.counts.fire_preignitions, 0u);
+            ASSERT_TRUE(frame.lightning_beams.empty());
+            ASSERT_TRUE(frame.alpha_billboards.empty());
+            ASSERT_TRUE(frame.additive_billboards.empty());
+            ASSERT_TRUE(frame.additive_discs.empty());
+            ASSERT_TRUE(frame.fire_emitters.empty());
+            ASSERT_TRUE(frame.glows.empty());
+        }
     } TEST_END();
 
     TEST_CASE("Class-themed power-up morph aura, shockwave, celebratory burst, quality scaling, and FoW gating") {
@@ -1364,13 +1520,18 @@ void run_cpu_tests() {
         ASSERT_TRUE(webgl_pbr.find("#define ANTS_WEBGL 1") != std::string::npos);
         ASSERT_TRUE(webgl_pbr.find("bool doProcNoise = false;") != std::string::npos);
         ASSERT_TRUE(webgl_pbr.find("#define PBR_MP mediump") != std::string::npos);
-        // Phase 2 WebGL2 Castano PCF (max 9 taps) + dynamic ant shadow split (Desktop 330 Core untouched)
-        ASSERT_TRUE(webgl_land.find("uniform sampler2DShadow u_shadowDynMap;") != std::string::npos);
-        ASSERT_TRUE(webgl_land.find("staticSh = vis * (1.0 / 144.0);") != std::string::npos);
-        ASSERT_TRUE(webgl_land.find("return min(staticSh, dynSh);") != std::string::npos);
-        ASSERT_TRUE(webgl_pbr.find("uniform sampler2DShadow u_shadowDynMap;") != std::string::npos);
-        ASSERT_TRUE(webgl_pbr.find("staticSh = vis * (1.0 / 144.0);") != std::string::npos);
-        ASSERT_TRUE(webgl_pbr.find("return min(staticSh, dynSh);") != std::string::npos);
+        for (const auto* shader : {&webgl_land, &webgl_pbr}) {
+            ASSERT_TRUE(shader->find("precision highp sampler2DShadow;") != std::string::npos);
+            ASSERT_TRUE(shader->find("uniform sampler2DShadow u_shadowDynMap;") != std::string::npos);
+            ASSERT_TRUE(shader->find("uw0 * vw0 * texture(depthMap,") != std::string::npos);
+            ASSERT_TRUE(shader->find("return vis * (1.0 / 16.0);") != std::string::npos);
+            ASSERT_TRUE(shader->find("return vis * (1.0 / 144.0);") != std::string::npos);
+            ASSERT_TRUE(shader->find("shadowPcf3(u_shadowMap, proj.xy, z, u_shadowTexel)") != std::string::npos);
+            ASSERT_TRUE(shader->find("shadowPcf5(u_shadowMap, proj.xy, z, u_shadowTexel)") != std::string::npos);
+            ASSERT_TRUE(shader->find("shadowPcf3(u_shadowDynMap, proj.xy, zDyn, u_shadowDynTexel)") != std::string::npos);
+            ASSERT_TRUE(shader->find("vec2( 0.65,  0.25) * ds") == std::string::npos);
+            ASSERT_TRUE(shader->find("return min(staticSh, dynSh);") != std::string::npos);
+        }
         // Phase 2 WebGL2 Early-Z depth prepass shader preprocessing (Desktop 330 Core leaves ANTS_WEBGL undefined)
         const std::string desktop_sh_vs = preprocess_glsl(Renderer3D::shadow_vs_source(), ShaderStage::Vertex, false);
         const std::string webgl_sh_vs = preprocess_glsl(Renderer3D::shadow_vs_source(), ShaderStage::Vertex, true);
@@ -1382,6 +1543,18 @@ void run_cpu_tests() {
         ASSERT_TRUE(webgl_sh_vs.find("uniform int u_prepassMode;") != std::string::npos);
         ASSERT_TRUE(webgl_sh_fs.find("#define ANTS_WEBGL 1") != std::string::npos);
         ASSERT_TRUE(webgl_sh_fs.find("if (u_prepassMode != 0)") != std::string::npos);
+        ASSERT_TRUE(webgl_sh_fs.find("u_fogEnabled != 0 && v_fogExempt <= 0.05") != std::string::npos);
+        for (const auto* pbr : {&desktop_pbr, &webgl_pbr}) {
+            ASSERT_TRUE(pbr->find("v_fogExempt < 0.95") != std::string::npos);
+            ASSERT_TRUE(pbr->find("if (v_fogExempt <= 0.05)") != std::string::npos);
+            ASSERT_TRUE(pbr->find("if (fogSt.x < 0.005) discard;") != std::string::npos);
+            ASSERT_TRUE(pbr->find("(v_fogExempt - 0.25) / 0.50") != std::string::npos);
+            ASSERT_TRUE(pbr->find("float effRaw = max(rawFog, smoothRaw);") != std::string::npos);
+            ASSERT_TRUE(pbr->find("smoothstep(0.04, 0.44, effRaw)") != std::string::npos);
+            ASSERT_TRUE(pbr->find("smoothstep(0.56, 0.92, effRaw)") != std::string::npos);
+            ASSERT_TRUE(pbr->find("mix(0.64, 1.0, localExplored)") != std::string::npos);
+            ASSERT_TRUE(pbr->find("objActive <= 0.001 ? 0.0 : mix(objActive * 0.22, 1.0, localActive);") != std::string::npos);
+        }
 
         const std::string desktop_fxaa = preprocess_glsl(Renderer3D::fxaa_fs_source(), ShaderStage::Fragment, false);
         const std::string webgl_fxaa = preprocess_glsl(Renderer3D::fxaa_fs_source(), ShaderStage::Fragment, true);
@@ -1709,6 +1882,58 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
         ASSERT_EQ(count_diff_pixels(px_fog_enemy, px_fog_empty, out_w, out_h, 1), 0u);
     } TEST_END();
 
+    TEST_CASE("A lone waving anthill refreshes desktop shadows every frame and caches an unchanged clock") {
+        ants::assets::LevelData level;
+        ASSERT_TRUE(level.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/MEDIUM.LVL"));
+        level = level.for_roster(1u);
+        ants::sim::SimulationEngine sim;
+        sim.init(level, 42u);
+        auto& grid = sim.grid_mut();
+        for (uint32_t y = 0u; y < grid.height(); ++y) {
+            for (uint32_t x = 0u; x < grid.width(); ++x) {
+                if (grid.get_cell(x, y).is_powerup) {
+                    grid.clear_powerup(static_cast<int32_t>(x), static_cast<int32_t>(y));
+                }
+            }
+        }
+        sim.mark_world_state_dirty();
+        const auto* hill = grid.find_anthill(0u);
+        ASSERT_TRUE(hill != nullptr);
+        if (hill == nullptr) return;
+        auto snap = sim.get_world_state();
+        snap.ants.clear();
+        snap.fog_of_war_enabled = false;
+        snap.match_time_remaining_ms = 600000u;
+        renderer.set_level(level);
+        renderer.camera().set_zoom(2.0f, layout.view().w / 2, layout.view().h / 2, level.width, level.height);
+        renderer.camera().center_on(static_cast<int32_t>(hill->x + 2u) * 32,
+                                    static_cast<int32_t>(hill->y + 2u) * 32, level.width, level.height);
+
+        auto render_hill = [&](uint32_t clock_ms) {
+            renderer.pin_animation_clock(clock_ms);
+            renderer.begin_frame();
+            renderer.render_world(snap, grid, -1, {}, false, false, -1, -1, -1, 0.0f);
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            ASSERT_EQ(renderer.renderer_3d()->last_dynamic_shadow_item_count(), 1u);
+        };
+        render_hill(800u);
+        ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+        uint64_t previous = renderer.renderer_3d()->last_dynamic_shadow_item_hash();
+        for (uint32_t step = 1u; step <= 4u; ++step) {
+            const uint32_t clock_ms = 800u + step * 16u;
+            render_hill(clock_ms);
+            ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+            const uint64_t current = renderer.renderer_3d()->last_dynamic_shadow_item_hash();
+            ASSERT_NE(current, previous);
+            previous = current;
+
+            render_hill(clock_ms);
+            ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+            ASSERT_EQ(renderer.renderer_3d()->last_dynamic_shadow_item_hash(), current);
+        }
+    } TEST_END();
+
     // ------------------------------------------------------------------------
     // GL Test 2b: 3D click indicator (`xmarks`) always renders unoccluded on top of 3D items, ants & border tiles
     // ------------------------------------------------------------------------
@@ -2017,6 +2242,129 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
         // The projection starts from the desktop figure, which has grown with the Phase 5 hyperreal item/unit GL models
         // (the live web pack is far lighter), so this guard is a 512 MiB regression ceiling, not the 256 MiB device budget.
         ASSERT_LT(web_projected_vram, 512ull * 1024ull * 1024ull);
+    } TEST_END();
+
+    TEST_CASE("Issue #229: 3-State Tactical Fog Shroud hides enemy/neutral fire walls 100% while rendering own/allied fire cleanly") {
+        constexpr uint32_t side = 32u;
+        constexpr uint32_t fire_row = 16u;
+        constexpr uint32_t own_col = 13u;
+        constexpr uint32_t enemy_col = 19u;
+        constexpr size_t enemy_idx = static_cast<size_t>(fire_row) * side + enemy_col;
+        ants::assets::LevelData fire_level{};
+        fire_level.version = ants::assets::LVL_EXPECTED_VERSION;
+        fire_level.game_mode = ants::assets::LVL_GAME_MODE_STANDARD;
+        fire_level.width.val = side;
+        fire_level.height.val = side;
+        fire_level.tile_type_count = 500u;
+        fire_level.tile_dictionary.assign(500u, ".");
+        fire_level.tile_dictionary[1] = "grass1";
+        fire_level.layer1_terrain.assign(static_cast<size_t>(side) * side, ants::assets::MapCell{1u, 0u, 0u});
+        fire_level.layer2_interactive.assign(static_cast<size_t>(side) * side, ants::assets::MapCell{ants::assets::LVL_EMPTY_TILE, 0u, 0u});
+        ants::sim::Grid fire_grid;
+        ASSERT_TRUE(fire_grid.init_from_level(fire_level));
+        ants::sim::WorldState fire_world{};
+        fire_world.width = side;
+        fire_world.height = side;
+        fire_world.match_time_remaining_ms = 60000u;
+        fire_world.fog_of_war_enabled = true;
+        fire_world.fog_tactical = true;
+        fire_world.player_alliances.fill(255u);
+        fire_world.fog_revealed.assign(static_cast<size_t>(side) * side, 1u);
+        fire_world.fog_visibility.assign(static_cast<size_t>(side) * side, 1u);
+
+        int32_t out_w = 0, out_h = 0;
+        renderer.backend()->get_output_size(out_w, out_h);
+        ASSERT_GT(out_w, 0);
+        ASSERT_GT(out_h, 0);
+        const size_t frame_bytes = static_cast<size_t>(out_w) * static_cast<size_t>(out_h) * 4u;
+
+        renderer.set_layout(ants::app::ScreenLayout::full_bleed_size(960, 540));
+        renderer.set_level(fire_level);
+        renderer.set_hud_team(1u);
+        renderer.camera().set_zoom(2.5f, 480, 270, side, side);
+        renderer.camera().center_on(16 * 32 + 16, 16 * 32 + 16, side, side);
+        const auto capture_fire = [&](bool dump) {
+            fire_world.cells = fire_grid.cells();
+            std::vector<uint8_t> pixels(frame_bytes);
+            renderer.begin_frame();
+            renderer.render_world(fire_world, fire_grid, -1, {}, false, false, -1, -1, -1, 0.0f);
+            const bool read_ok = renderer.backend()->read_pixels_rgba(nullptr, pixels.data(), out_w * 4);
+            if (dump && !dump_dir.empty()) {
+                renderer.request_screenshot(dump_dir + "/fow_shroud_fire_test.png");
+            }
+            renderer.end_frame();
+            if (!read_ok || ants::gl::get_error() != ants::gl::kNoError) pixels.clear();
+            return pixels;
+        };
+        // Let the spawn transition finish, then freeze both clocks for exact pixel comparison.
+        renderer.pin_animation_clock(100u);
+        fire_grid.place_firewall(own_col, fire_row, 1u);
+        ASSERT_FALSE(capture_fire(false).empty());
+        renderer.pin_animation_clock(1500u);
+        const auto baseline = capture_fire(false);
+        ASSERT_EQ(baseline.size(), frame_bytes);
+        ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().fire_walls, 1u);
+        fire_grid.place_firewall(enemy_col, fire_row, 0u);
+        const auto hidden = capture_fire(true);
+        ASSERT_EQ(hidden.size(), frame_bytes);
+        ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().fire_walls, 1u);
+
+        // Compare the entire right half, including full glow radius, coals, scorch, and embers.
+        const auto right_diff = [&](const std::vector<uint8_t>& pixels) {
+            size_t changed = 0u;
+            for (int32_t y = 0; y < out_h; ++y) {
+                for (int32_t x = out_w / 2; x < out_w; ++x) {
+                    const size_t offset = (static_cast<size_t>(y) * static_cast<size_t>(out_w) +
+                                           static_cast<size_t>(x)) * 4u;
+                    if (std::memcmp(&baseline[offset], &pixels[offset], 4u) != 0) ++changed;
+                }
+            }
+            return changed;
+        };
+        ASSERT_EQ(right_diff(hidden), 0u);
+
+        // Sample above the own coal bed in Shroud: rising flames must render warm orange/gold pixels.
+        const auto foot = renderer.renderer_3d()->ground_point(static_cast<int32_t>(own_col) * 32 + 16,
+                                                               static_cast<int32_t>(fire_row) * 32 + 16);
+        size_t warm_pixels = 0u;
+        for (int32_t y = 0; y < out_h; ++y) {
+            const float dy = foot.y - static_cast<float>(y) * 540.0f / static_cast<float>(out_h);
+            if (dy < 4.0f || dy > 36.0f) continue;
+            for (int32_t x = 0; x < out_w / 2; ++x) {
+                const float dx = foot.x - static_cast<float>(x) * 960.0f / static_cast<float>(out_w);
+                if (std::fabs(dx) > 28.0f) continue;
+                const size_t offset = (static_cast<size_t>(y) * static_cast<size_t>(out_w) +
+                                       static_cast<size_t>(x)) * 4u;
+                const int red = hidden[offset];
+                const int green = hidden[offset + 1u];
+                const int blue = hidden[offset + 2u];
+                if (red > 145 && red > green + 24 && green > blue + 12) ++warm_pixels;
+            }
+        }
+        ASSERT_GE(warm_pixels, 20u);
+
+        // Positive control and same-tick cache regressions (visibility, alliance, neutral owner).
+        fire_world.fog_visibility[enemy_idx] = 2u;
+        const auto visible_fire = capture_fire(false);
+        ASSERT_EQ(visible_fire.size(), frame_bytes);
+        ASSERT_GT(right_diff(visible_fire), 0u);
+        ASSERT_GT(renderer.renderer_3d()->terrain_fog_bytes().size(), enemy_idx);
+        ASSERT_EQ(renderer.renderer_3d()->terrain_fog_bytes()[enemy_idx], 255u);
+        fire_world.fog_visibility[enemy_idx] = 1u;
+        const auto reshrouded = capture_fire(false);
+        ASSERT_EQ(reshrouded.size(), frame_bytes);
+        ASSERT_EQ(right_diff(reshrouded), 0u);
+        ASSERT_EQ(renderer.renderer_3d()->terrain_fog_bytes()[enemy_idx], 128u);
+        fire_world.player_alliance_masks[0] = 2u;
+        fire_world.player_alliance_masks[1] = 1u;
+        const auto allied_fire = capture_fire(false);
+        ASSERT_EQ(allied_fire.size(), frame_bytes);
+        ASSERT_GT(right_diff(allied_fire), 0u);
+        fire_grid.get_cell_mut(enemy_col, fire_row).interactive_owner = 255u;
+        const auto neutral_fire = capture_fire(false);
+        ASSERT_EQ(neutral_fire.size(), frame_bytes);
+        ASSERT_EQ(right_diff(neutral_fire), 0u);
+        renderer.set_hud_team(0u);
     } TEST_END();
 
     renderer.shutdown();

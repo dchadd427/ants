@@ -315,8 +315,11 @@ RUN cp /usr/share/nginx/html/index.html /usr/share/nginx/html/play.html && \
 COPY --from=builder /src/build_web/lvl_core/lvl_core.js /src/build_web/lvl_core/lvl_core.wasm /usr/share/nginx/html/
 COPY web/lvl_core_api.js /usr/share/nginx/html/lvl_core_api.js
 
-# Copy favicon assets
+# Copy favicon & Apple touch icon assets
 COPY web/favicon.* /usr/share/nginx/html/
+COPY web/favicon-48.png /usr/share/nginx/html/favicon-48.png
+COPY web/favicon-96.png /usr/share/nginx/html/favicon-96.png
+COPY web/apple-touch-icon.png /usr/share/nginx/html/apple-touch-icon.png
 
 # The pictures and the font of the front page (web/front/, served at /front/): the game's own art, made by tools/front_page_art/make_art.py, and its own font with its licence
 COPY web/front/ /usr/share/nginx/html/front/
@@ -327,8 +330,9 @@ COPY web/404.html web/50x.html /usr/share/nginx/html/
 COPY --from=builder /src/lobby.html /usr/share/nginx/html/lobby.html
 COPY electron-client/renderer/styles.css electron-client/renderer/themes.css electron-client/renderer/map_picker.css electron-client/renderer/match_detail.css electron-client/renderer/chat_plus.css electron-client/renderer/chat_images.css electron-client/renderer/chat_talk.css /usr/share/nginx/html/
 COPY electron-client/renderer/app.js electron-client/renderer/platform_bridge.js electron-client/renderer/auth_popup_done.js electron-client/renderer/name_sheet.js electron-client/renderer/match_detail.js electron-client/renderer/match_history.js electron-client/renderer/map_picker.js electron-client/renderer/chat_plus.js electron-client/renderer/chat_images.js electron-client/renderer/chat_talk.js electron-client/renderer/ui_modals.js electron-client/renderer/hotkeys_ui.js electron-client/renderer/gamepad_ui.js /usr/share/nginx/html/
-COPY electron-client/src/themes.js electron-client/src/lobby_pool.js electron-client/src/lobby_teams.js electron-client/src/map_catalog.js electron-client/src/settings_ini.js electron-client/src/build_info.js /usr/share/nginx/html/src/
+COPY electron-client/src/themes.js electron-client/src/lobby_pool.js electron-client/src/lobby_teams.js electron-client/src/map_catalog.js electron-client/src/settings_ini.js electron-client/src/build_info.js electron-client/src/protocol_guard.js /usr/share/nginx/html/src/
 COPY assets/ui_3d/app_icon_3d.png assets/ui_3d/ants_logo.png /usr/share/nginx/html/assets/ui_3d/
+COPY assets/ui_3d/emojis/ /usr/share/nginx/html/assets/ui_3d/emojis/
 COPY assets/ui_3d/lobby_art/ /usr/share/nginx/html/assets/ui_3d/lobby_art/
 COPY assets/ui_3d/map_previews_3d/ /usr/share/nginx/html/assets/ui_3d/map_previews_3d/
 

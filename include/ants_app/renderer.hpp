@@ -463,6 +463,13 @@ public:
         (void)well;
         (void)time_sec;
     }
+    /// Draws a real 3D power-up model (`1=Bomber, 2=Fire, 3=Thief, 4=Combat, 5=Swimmer`) inside a HUD badge well
+    /// using scoped studio lighting (overridden by Renderer when Renderer3D is active; default no-op in 2D/headless).
+    virtual void draw_hud_powerup_icon(const LayoutRect& well, uint8_t powerup_type, float time_sec) {
+        (void)well;
+        (void)powerup_type;
+        (void)time_sec;
+    }
 };
 
 /**
@@ -584,6 +591,8 @@ public:
     void end_frame();
     /// Requests a synchronous GPU flush on the next backend present() (e.g. after focus/expose/countdown transitions).
     void set_present_sync(bool sync) noexcept { if (backend_) backend_->set_present_sync(sync); }
+    void set_opaque_backbuffer_alpha(bool opaque) noexcept { if (backend_) backend_->set_opaque_backbuffer_alpha(opaque); }
+    bool opaque_backbuffer_alpha() const noexcept { return backend_ && backend_->opaque_backbuffer_alpha(); }
     bool set_swap_interval(int32_t interval) { return backend_ ? backend_->set_swap_interval(interval) : false; }
     int32_t swap_interval() const noexcept { return backend_ ? backend_->swap_interval() : 0; }
 
@@ -774,6 +783,7 @@ public:
     bool render_3d_podium_stage(const render3d::PodiumStageParams& params) override;
     bool render_3d_ant_portraits(const std::vector<render3d::AntPortraitRequest>& requests) override;
     void draw_hud_lunchbox_icon(const LayoutRect& well, float time_sec) override;
+    void draw_hud_powerup_icon(const LayoutRect& well, uint8_t powerup_type, float time_sec) override;
     static size_t get_anim_subitem_by_time(const ants::assets::AnimationSequence& seq, uint32_t now_ms);
 
     // Template animation clock (terrain, objects). It starts at set_level(); tests can pin it to a fixed ms value.

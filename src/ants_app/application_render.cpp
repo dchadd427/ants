@@ -100,6 +100,7 @@ void Application::render_frame() {
         } else if (use_ui_3d() && scorecard_vignette_.active()) {
             sim::SimulationEngine& view = view_sim();
             const auto& world = shown_world();
+            renderer_->set_hud_team(local_player_id_);
             renderer_->render_world(world, view.grid(), -1, {}, false, false, -1, -1, -1, tick_accumulator_);
             renderer_->fill_rect(0, 0, picture_.w, picture_.h,
                                  ants::assets::ColorRGBA{5, 8, 12, scorecard_vignette_.vignette_alpha()});
@@ -136,6 +137,7 @@ void Application::render_frame() {
 #if defined(__EMSCRIPTEN__)
         renderer_->set_web_gpu_timing_flags(menu_settings_.show_fps, true);
 #endif
+        renderer_->set_hud_team(local_player_id_);
         renderer_->render_world(world, view.grid(), static_cast<int32_t>(hud_.get_selected_ant_id()),
                                 hud_.get_selected_ant_ids(), false, show_tile_grid_,
                                 mouse_screen_x_, mouse_screen_y_,
@@ -147,6 +149,7 @@ void Application::render_frame() {
         if (replay_mode_) sync_replay_dock_hud();
         hud_.render(*renderer_, assets_, world, renderer_->camera());
         render_tutorial_overlay();
+        render_potg_overlay();
         render_net_overlay();
         render_game_menu_panel();                            // (the desktop's settings menu, over everything of the match)
     }
@@ -222,7 +225,7 @@ void Application::render_frame() {
     render_gamepad_overlay();                                // (virtual cursor reticle + contextual glyph hints when a controller is driving input)
     CursorType cur = CursorType::Normal;
     if (state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !game_menu_open_) {         // (the catch-up screen has no map to point at, nor has a settings panel)
-        if (tutorial_shields_point(mouse_screen_x_, mouse_screen_y_)) {
+        if (potg_active_ || tutorial_shields_point(mouse_screen_x_, mouse_screen_y_)) {
             cur = CursorType::Normal;
         } else if (hud_.is_quick_ping_armed() || hud_.is_ping_wheel_active()) {
             cur = CursorType::Ping;

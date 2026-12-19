@@ -549,8 +549,20 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
     int32_t content = 0;
     OpenDropdownInfo open_drop{};
     if (section == game_menu::Section::Controls) {
-        content = paint_controls_section_2d(renderer, metrics, pane, hover_blocked, items);
-    } else {
+        const int32_t controls_h = paint_controls_section_2d(renderer, metrics, pane, hover_blocked, items);
+        y += controls_h;
+        const auto ctrl_rows = game_menu::rows_for(section, watching_, false);
+        if (!ctrl_rows.empty()) {
+            y += 6;
+            const LayoutRect hdr_rect = s.rect(kWellX, y, kWellW, 24);
+            if (renderer != nullptr && visible(hdr_rect)) {
+                t.text("CONTROLLER", left, y + 13, kGold, 11.0);
+                t.fill(left, y + 17, right - left, 1, kRule);
+            }
+            y += 22;
+        }
+    }
+    {
         bool first = true;
         for (const game_menu::Row* row : game_menu::rows_for(section, watching_, false)) {
             // what the row needs at its right, to know how much room the words of its hint have
@@ -913,8 +925,20 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
     OpenDropdownInfo open_drop{};
 
     if (section == game_menu::Section::Controls) {
-        content = paint_controls_section_3d(renderer, metrics, pane, hover_blocked, items);
-    } else {
+        const int32_t controls_h = paint_controls_section_3d(renderer, metrics, pane, hover_blocked, items);
+        y += controls_h;
+        const auto ctrl_rows = game_menu::rows_for(section, watching_, false);
+        if (!ctrl_rows.empty()) {
+            y += 8;
+            const LayoutRect hdr_rect = s.rect(kWellX3D, y, kWellW3D, 24);
+            if (renderer != nullptr && visible(hdr_rect)) {
+                t.text("CONTROLLER", left, y + 13, kGold3D, 11.0);
+                t.fill(left, y + 17, right - left, 1, kDivider3D);
+            }
+            y += 23;
+        }
+    }
+    {
         bool first = true;
         for (const game_menu::Row* row : game_menu::rows_for(section, watching_, false)) {
             std::vector<int32_t> word_w;

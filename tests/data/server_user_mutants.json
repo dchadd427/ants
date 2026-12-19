@@ -33,8 +33,8 @@
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_server_user"
     },
     {
-      "id": "server_stack_runs_as_root",
-      "file": "docker-compose.server.yml",
+      "id": "worker_stack_runs_as_root",
+      "file": "docker-compose.worker.yml",
       "old": "    pids_limit: 64\n",
       "new": "    pids_limit: 64\n    user: \"0\"\n",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_server_user"

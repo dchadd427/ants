@@ -138,6 +138,9 @@ void HUD::init(uint8_t local_player_id, bool announce) {
     ping_wheel_ = PingWheelState{};
     quick_ping_armed_ = false;
     ping_clock_ms_ = 0;
+    attack_alerts_.reset();
+    attack_alert_clock_ms_ = 0;
+    attack_alert_clock_external_ = false;
 
     apply_layout();
 }
@@ -285,6 +288,10 @@ void HUD::update(const sim::WorldState& world, uint32_t delta_ticks) {
                    world.player_alliances[local_player_id_] < sim::MAX_PLAYERS &&
                    world.player_alliances[local_player_id_] != local_player_id_);
     ping_clock_ms_ += static_cast<uint64_t>(delta_ticks) * 50u;
+    if (!attack_alert_clock_external_) {
+        attack_alert_clock_ms_ += static_cast<uint64_t>(delta_ticks) * 50u;
+        attack_alerts_.prune(attack_alert_clock_ms_);
+    }
     if (!tactical_pings_.empty()) {
         tactical_pings_.erase(
             std::remove_if(tactical_pings_.begin(), tactical_pings_.end(),

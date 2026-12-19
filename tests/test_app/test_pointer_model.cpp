@@ -2464,6 +2464,55 @@ void test_melee_clickbox_attack_priority() {
         (void)ally;
         (void)hill_foe;
     }
+    {   // 4. Issue #226: enemy standing on own anthill SW/S border [36..39, 20..23] overlapping a friendly ant
+        //    on a pointer pixel inside the own-hill edge row (y=23) or west col (x=36) must still pick Attack
+        //    (never fall back to own-hill Move / kOrderHome!).
+        Fixture f;
+        f.sim.grid_mut().set_anthill(0, TileCoord{36, 20});              // TREASURE.LVL Green hill [36..39, 20..23]
+        f.sim.grid_mut().set_anthill(1, TileCoord{21, 34});
+        // 4a. Selected Combat Ant on (36, 24) overlapping enemy Combat Ant on (37, 24):
+        //     click at (36*32 + 28, 23*32 + 20) = (1180, 756) lies in hill tile (36, 23) AND in both boxes:
+        //     own Combat (36,24): px=1168, py=784, box [1144,1192) x [746,800), center=(1168,773), d2=12^2+17^2=433
+        //     foe Combat (37,24): px=1200, py=784, box [1176,1224) x [746,800), center=(1200,773), d2=20^2+17^2=689
+        //     raw pick_ant_at chooses own Combat Ant; pick_ant_for_action must upgrade to foe even though (36,23) is on own hill!
+        const uint32_t own_combat = f.spawn(0, AntType::Combat, 36, 24);
+        const uint32_t foe_south = f.spawn(1, AntType::Combat, 37, 24);
+        // 4b. Unselected returning Worker on (35, 23) overlapping enemy Worker on (35, 22) along west/SW hill edge:
+        //     click at (36*32 + 2, 22*32 + 28) = (1154, 732) lies in hill tile (36, 22) AND in both boxes:
+        //     unselected Worker (35,23): px=1136, py=752, box [1116,1156) x [720,768), center=(1136,744), d2=18^2+12^2=468
+        //     foe Worker (35,22):        px=1136, py=720, box [1116,1156) x [688,736), center=(1136,712), d2=18^2+20^2=724
+        const uint32_t unsel_worker = f.spawn(0, AntType::Worker, 35, 23);
+        const uint32_t foe_west = f.spawn(1, AntType::Worker, 35, 22);
+        f.settle();
+        f.look_at(36, 23);
+        f.hud.select_ant(own_combat);
+
+        check(f.hud.pick_ant_at(f.world(), 1180, 756) != nullptr && f.hud.pick_ant_at(f.world(), 1180, 756)->id == own_combat,
+              "S-border own-hill overlap raw pick_ant_at prefers closer selected Combat Ant");
+        expect_cursor("S-border own-hill overlap with selected Combat Ant shows Attack (not Move home)",
+                      f.cursor_px(f.sx(1180), f.sy(756)), CursorType::Attack);
+        f.click(f.sx(1180), f.sy(756));
+        check(f.unit(own_combat).orig_order == sim::AntUnit::kOrderAttack &&
+                  f.unit(own_combat).orig_order_tile == (TileCoord{37, 24}),
+              "S-border own-hill overlap left-click issues Attack on enemy at (37,24), not Move home");
+        stop_ants(f, {own_combat});
+        f.click(f.sx(1180), f.sy(756), SDL_BUTTON_RIGHT);
+        check(f.unit(own_combat).orig_order == sim::AntUnit::kOrderAttack &&
+                  f.unit(own_combat).orig_order_tile == (TileCoord{37, 24}),
+              "S-border own-hill overlap right-click issues Attack on enemy at (37,24), not Move home");
+
+        stop_ants(f, {own_combat});
+        check(f.hud.pick_ant_at(f.world(), 1154, 732) != nullptr && f.hud.pick_ant_at(f.world(), 1154, 732)->id == unsel_worker,
+              "W/SW-border own-hill overlap raw pick_ant_at prefers closer unselected friendly worker");
+        expect_cursor("W/SW-border own-hill overlap with unselected friendly worker shows Attack (not Move home)",
+                      f.cursor_px(f.sx(1154), f.sy(732)), CursorType::Attack);
+        f.click(f.sx(1154), f.sy(732));
+        check(f.unit(own_combat).orig_order == sim::AntUnit::kOrderAttack &&
+                  f.unit(own_combat).orig_order_tile == (TileCoord{35, 22}),
+              "W/SW-border own-hill overlap left-click issues Attack on enemy at (35,22), not Move home");
+        (void)foe_south;
+        (void)foe_west;
+    }
 }
 
 void test_elevated_3d_picking_and_rampdemo() {

@@ -326,8 +326,9 @@
     }
 
     function setSettingsTab(tab) {
-      const valid = ['appearance', 'audio', 'video', 'interface', 'controls', 'gameplay', 'account', 'credits'];
-      settingsTab = valid.includes(tab) ? tab : 'appearance';
+      const valid = ['appearance', 'audio', 'video', 'interface', 'controls', 'gameplay', 'client', 'account', 'credits'];
+      const desktopOnly = tab === 'client' && !(ctx.platform && ctx.platform.isElectron);
+      settingsTab = valid.includes(tab) && !desktopOnly ? tab : 'appearance';
       if (hotkeysCtrl && settingsTab !== 'controls') {
         hotkeysCtrl.cancelCapture();
       }
@@ -340,6 +341,7 @@
       if ($('stabInterface')) $('stabInterface').classList.toggle('hidden', settingsTab !== 'interface');
       if ($('stabControls')) $('stabControls').classList.toggle('hidden', settingsTab !== 'controls');
       $('stabGameplay').classList.toggle('hidden', settingsTab !== 'gameplay');
+      if ($('stabClient')) $('stabClient').classList.toggle('hidden', settingsTab !== 'client');
       $('stabAccount').classList.toggle('hidden', settingsTab !== 'account');
       $('stabCredits').classList.toggle('hidden', settingsTab !== 'credits');
       if (settingsTab === 'controls' && hotkeysCtrl) {
@@ -484,7 +486,7 @@
       const st = detail || (root.AntsGamepadUI && typeof root.AntsGamepadUI.getStatus === 'function' ? root.AntsGamepadUI.getStatus() : null);
       if (st && st.connected) {
         const fam = st.prompts && st.prompts.family ? st.prompts.family : 'Xbox';
-        const name = st.controllerName ? String(st.controllerName).slice(0, 36) : 'Controller';
+        const name = st.controllerName ? String(st.controllerName) : 'Controller';
         badge.textContent = `${name} (${fam})`;
         badge.classList.add('is-connected');
       } else {
@@ -496,6 +498,9 @@
     function syncCloseActionVisual(rawVal) {
       const action = normalizeCloseAction(rawVal);
       const isDesktop = Boolean(ctx.platform && ctx.platform.isElectron);
+      const clientNav = $('sNavClient');
+      if (clientNav) clientNav.classList.toggle('hidden', !isDesktop);
+      if (!isDesktop && settingsTab === 'client') setSettingsTab('appearance');
       const row = $('gameplayCloseActionRow');
       if (row) {
         row.classList.toggle('hidden', !isDesktop);
@@ -781,6 +786,10 @@
       $('setAntHealth').value = g.antHealth || 'hurt';
       $('setHealthStyle').value = g.antHealthStyle || 'bar';
       setSwitchVisual($('toggleHealthChanges'), g.healthChanges !== false);
+      const toggleAutoPotgEl = $('toggleAutoPlayPotg');
+      if (toggleAutoPotgEl) {
+        setSwitchVisual(toggleAutoPotgEl, g.autoPlayPotg !== false);
+      }
       syncChatFilterVisual(
         g.chatFilter !== undefined ? g.chatFilter : ctx.platform.DEFAULT_GAME_SETTINGS.chatFilter
       );
@@ -809,7 +818,7 @@
 
       // Profile & Updates
       renderSettingsProfileCard(s);
-      const appVer = (info && info.appVersion) || ctx.platform.APP_VERSION || '0.30.0';
+      const appVer = (info && info.appVersion) || ctx.platform.APP_VERSION || '0.30.2';
       $('settingsAppVersion').textContent = `v${appVer}`;
       const buildMetaEl = $('settingsBuildMeta');
       if (buildMetaEl) {
@@ -1182,6 +1191,7 @@
         antHealth: $('setAntHealth').value,
         antHealthStyle: $('setHealthStyle').value,
         healthChanges: Boolean(gameSettingsDraft.healthChanges),
+        autoPlayPotg: gameSettingsDraft.autoPlayPotg !== false,
         chatFilter: normalizeChatFilter(gameSettingsDraft.chatFilter),
         gamepadDeadzone: $('sliderGamepadDeadzone')
           ? Math.max(5, Math.min(45, Math.round(Number($('sliderGamepadDeadzone').value) || 15)))
@@ -1338,10 +1348,22 @@
 
     function syncHostPromptOnline() {
       const online = Boolean(ctx.isHubOnline());
+      const protoGuard = ctx && typeof ctx.getProtocolGuard === 'function' ? ctx.getProtocolGuard() : null;
+      const protoBlocked = Boolean(protoGuard && protoGuard.mismatch);
+      const notice = $('hostProtocolNotice');
+      if (notice) {
+        if (protoBlocked) {
+          notice.textContent = protoGuard.detail || 'Update required before hosting online matches.';
+          notice.classList.remove('hidden');
+        } else {
+          notice.textContent = '';
+          notice.classList.add('hidden');
+        }
+      }
       const btnPublic = $('btnHostPublic');
-      if (btnPublic) btnPublic.disabled = !online;
+      if (btnPublic) btnPublic.disabled = !online || protoBlocked;
       const btnPrivate = $('btnHostPrivate');
-      if (btnPrivate) btnPrivate.disabled = !online;
+      if (btnPrivate) btnPrivate.disabled = !online || protoBlocked;
     }
 
     function openHostPrompt(slotNumber) {
@@ -1702,6 +1724,13 @@
         gameSettingsDraft.healthChanges = !gameSettingsDraft.healthChanges;
         setSwitchVisual($('toggleHealthChanges'), gameSettingsDraft.healthChanges);
       });
+      const toggleAutoPotgBtn = $('toggleAutoPlayPotg');
+      if (toggleAutoPotgBtn) {
+        toggleAutoPotgBtn.addEventListener('click', () => {
+          gameSettingsDraft.autoPlayPotg = gameSettingsDraft.autoPlayPotg === false;
+          setSwitchVisual(toggleAutoPotgBtn, gameSettingsDraft.autoPlayPotg);
+        });
+      }
       const antHealthEl = $('setAntHealth');
       if (antHealthEl) {
         antHealthEl.addEventListener('change', (ev) => {

@@ -316,13 +316,36 @@
             q.setAttribute('autocomplete', 'off'); q.setAttribute('autocapitalize', 'none'); q.setAttribute('autocorrect', 'off'); q.setAttribute('spellcheck', 'false'); q.setAttribute('enterkeyhint', 'search');
             clear = el('button', 'gt-x'); clear.type = 'button'; clear.setAttribute('aria-label', TEXT.clear); clear.setAttribute('title', TEXT.clear); clear.hidden = true; clear.appendChild(icon('cross'));
             find.appendChild(lens); find.appendChild(q); find.appendChild(clear);
+            pick.appendChild(grab);
+            var plus = win.AntsChatPlus;
+            if (plus) {
+                var pack = el('section', 'gt-pack'), header = el('div', 'gt-pack-header'), grid = el('div', 'gt-grid');
+                var motion = el('label', 'emoji-setting', 'Animate'), check = el('input');
+                check.type = 'checkbox';
+                check.className = 'toggle-switch';
+                check.setAttribute('role', 'switch');
+                check.checked = !doc.documentElement.classList.contains('no-emoji-anim');
+                motion.appendChild(check);
+                header.appendChild(el('strong', 'gt-cap', 'Ants Pack'));
+                header.appendChild(motion);
+                pack.appendChild(header);
+                plus.emojiNames.forEach(function (name) {
+                    var code = ':' + name + ':', b = button('gt-pack-icon', code);
+                    plus.appendEmojiText(b, code);
+                    b.addEventListener('pointerdown', stay);
+                    b.addEventListener('click', function () { choose(code); });
+                    grid.appendChild(b);
+                });
+                pack.appendChild(grid);
+                pick.appendChild(pack);
+            }
             top.appendChild(tabs); top.appendChild(find);
             body = el('div', 'gt-body'); body.setAttribute('role', 'tabpanel');
             recentBox = el('div', 'gt-recent'); recentGrid = el('div', 'gt-grid'); recentBox.appendChild(el('p', 'gt-cap', TEXT.recent)); recentBox.appendChild(recentGrid);
             pageCap = el('p', 'gt-cap'); pageCap.setAttribute('role', 'status'); pageGrid = el('div', 'gt-grid'); page.appendChild(pageCap); page.appendChild(pageGrid);
             body.appendChild(recentBox); body.appendChild(page);
             big = el('span', 'gt-big'); nm = el('span', 'gt-nm', TEXT.pickOne); kw = el('span', 'gt-kw'); foot.appendChild(big); foot.appendChild(nm); foot.appendChild(kw);
-            pick.appendChild(grab); pick.appendChild(top); pick.appendChild(body); pick.appendChild(foot);
+            pick.appendChild(top); pick.appendChild(body); pick.appendChild(foot);
         }
         form.insertBefore(say, form.children[0] || null); if (withEmoji) form.insertBefore(pick, say.nextSibling);
         if (send) form.insertBefore(tools, send); else form.appendChild(tools);
@@ -430,6 +453,7 @@
             else unsheet();
             if (m === 'pop') { s.height = Math.max(120, Math.min(400, Math.floor(r.top - 20))) + 'px'; }
             else if (m === 'low') { h = Math.max(96, Math.floor(r.top - 12)); s.left = Math.round(r.left) + 'px'; s.width = Math.round(r.width) + 'px'; s.top = '6px'; s.height = h + 'px'; pick.classList[h < 220 ? 'add' : 'remove']('gt-tight'); }
+            pick.classList[parseFloat(s.height) < 370 || win.innerWidth < 400 ? 'add' : 'remove']('gt-scroll');
             mode = m;
         }
         function close(back) {
@@ -441,7 +465,7 @@
         }
         function toggle() {
             if (open) { close(true); return; }
-            open = true; pick.hidden = false; emojiBtn.setAttribute('aria-expanded', 'true'); if (!run) note('');
+            open = true; pick.hidden = false; pick.scrollTop = 0; emojiBtn.setAttribute('aria-expanded', 'true'); if (!run) note('');
             if (!recent) recent = loadRecent();
             query = ''; q.value = '';
             mode = ''; lastW = win.innerWidth; keepEnd(place); render();
@@ -454,7 +478,7 @@
             note(''); field.value = r.value; grown(); notifyFieldChanged();
             if (field.setSelectionRange) field.setSelectionRange(r.caret, r.caret);
             if (held) held = { a: r.caret, b: r.caret };
-            remember(text);
+            if (T.by[text]) remember(text);
         }
         // ---- voice
         function paint(me, words) { if (micBtn) { micBtn.setAttribute('aria-pressed', run === me && !me.over ? 'true' : 'false'); micBtn.className = 'gt-btn gt-mic' + (run === me && !me.over ? ' gt-hot' : ''); } note(words); }

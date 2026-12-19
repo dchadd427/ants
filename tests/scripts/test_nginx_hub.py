@@ -83,8 +83,8 @@ class TheText(unittest.TestCase):
         self.assertLess(CONF.index(zone.group(0)), CONF.index("server {"))        # http context
         limit = re.search(r"limit_conn ants_hub_conn (\d+);", HUB)
         self.assertIsNotNone(limit)
-        self.assertGreaterEqual(int(limit.group(1)), 8)                           # (the hub's own eight for each address must be reachable)
-        self.assertLessEqual(int(limit.group(1)), 32)
+        self.assertGreaterEqual(int(limit.group(1)), 32)                          # (the hub's own 32 for each address must be reachable)
+        self.assertLessEqual(int(limit.group(1)), 128)
         self.assertIn("limit_conn_status 429;", HUB)
 
     def test_new_sockets_are_limited_in_rate_for_each_address(self):
@@ -254,7 +254,7 @@ class TheBlockRuns(unittest.TestCase):
             cls.rig.hub.sessions = cls.recorder
             cls.rig.hub.chat.login = True
             cls.front, cls.proc = cls.start_nginx(cls.rig.port, drop=("limit_req zone=ants_hub_req burst=10 nodelay;",))        # (the rate limit is tested apart: these tests open many sockets quickly)
-            cls.fast, cls.fast_proc = cls.start_nginx(cls.rig.port, drop=("limit_conn ants_hub_conn 16;",))
+            cls.fast, cls.fast_proc = cls.start_nginx(cls.rig.port, drop=("limit_conn ants_hub_conn 64;",))
             cls.dead, cls.dead_proc = cls.start_nginx(free_port(), drop=("limit_req zone=ants_hub_req burst=10 nodelay;",))
         except BaseException:
             cls.rig.__exit__(None, None, None)
@@ -370,8 +370,8 @@ class TheBlockRuns(unittest.TestCase):
             s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")           # (the rest of the site is untouched)
             self.assertEqual(hc.read_head(s)[0].split()[1], "200")
 
-    def test_the_seventeenth_socket_of_an_address_is_429(self):
-        open_ones = [self.connect() for _ in range(16)]
+    def test_the_sixty_fifth_socket_of_an_address_is_429(self):
+        open_ones = [self.connect() for _ in range(64)]
         for c in open_ones:
             self.assertTrue(c.ok)
         extra = self.connect()

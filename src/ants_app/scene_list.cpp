@@ -199,11 +199,15 @@ struct CullBounds {
 CullBounds tile_cull_bounds(uint32_t w, uint32_t h, const SceneInputs& inputs, int32_t margin) noexcept {
     CullBounds b{0, static_cast<int32_t>(w) - 1, 0, static_cast<int32_t>(h) - 1};
     if (inputs.cull_enabled) {
-        const int32_t pad = (margin == 0) ? 31 : 0;
-        b.c0 = std::max(0, inputs.cam_x / kSceneTileSize - margin);
-        b.c1 = std::min(b.c1, (inputs.cam_x + inputs.view_w + pad) / kSceneTileSize + margin);
-        b.r0 = std::max(0, inputs.cam_y / kSceneTileSize - margin);
-        b.r1 = std::min(b.r1, (inputs.cam_y + inputs.view_h + pad) / kSceneTileSize + margin);
+        // Overscroll can put either end of the viewport at a negative pixel coordinate.
+        const auto floor_tile = [](int32_t px) noexcept {
+            return px / kSceneTileSize - (px % kSceneTileSize < 0 ? 1 : 0);
+        };
+        const int32_t pad = (margin == 0) ? kSceneTileSize - 1 : 0;
+        b.c0 = std::max(0, floor_tile(inputs.cam_x) - margin);
+        b.c1 = std::min(b.c1, floor_tile(inputs.cam_x + inputs.view_w + pad) + margin);
+        b.r0 = std::max(0, floor_tile(inputs.cam_y) - margin);
+        b.r1 = std::min(b.r1, floor_tile(inputs.cam_y + inputs.view_h + pad) + margin);
     }
     return b;
 }
@@ -246,8 +250,8 @@ void build_structure_layer(const ants::sim::WorldState& world,
                            const SceneInputs& inputs,
                            SceneList& out) {
     if (grid.width() == 0 || grid.height() == 0) return;
-    // Generous 10-tile caster margin prevents off-screen tall props/anthills/rocks from popping their 3D shadows.
-    const CullBounds b = tile_cull_bounds(grid.width(), grid.height(), inputs, 10);
+    const int32_t margin = 3 + std::max<int32_t>(0, inputs.cull_margin_tiles);
+    const CullBounds b = tile_cull_bounds(grid.width(), grid.height(), inputs, margin);
 
     const bool fog = world.fog_of_war_enabled;
     auto explored = [&](int32_t c, int32_t r) { return !fog || world.is_tile_revealed(c, r); };
@@ -306,11 +310,11 @@ void build_structure_layer(const ants::sim::WorldState& world,
                     SceneStructure{SceneStructureKind::Bridge, static_cast<int32_t>(cell.interactive_id), cell.interactive_id, c, r, 0u, false});
             } else if (cell.has_fire() && (visible(c, r) || (allied_owner(cell.interactive_owner) && explored(c, r)))) {
                 out.structures.push_back(
-                    SceneStructure{SceneStructureKind::FireWall, anim_fire, ants::sim::TILE_FIREWALL, c, r, 0u, false});
+                    SceneStructure{SceneStructureKind::FireWall, anim_fire, ants::sim::TILE_FIREWALL, c, r, cell.interactive_owner, false});
             } else if (cell.has_bomb() && (visible(c, r) || (allied_owner(cell.interactive_owner) && explored(c, r)))) {
                 const uint8_t team = static_cast<uint8_t>((cell.interactive_id - ants::sim::BOMB_BLACK) % 4u);
                 out.structures.push_back(
-                    SceneStructure{SceneStructureKind::Bomb, anim_bomb[team], cell.interactive_id, c, r, team, false});
+                    SceneStructure{SceneStructureKind::Bomb, anim_bomb[team], cell.interactive_id, c, r, cell.interactive_owner, false});
             } else if (cell.has_lunchbox() && explored(c, r)) {
                 out.structures.push_back(
                     SceneStructure{SceneStructureKind::Lunchbox, anim_lunchbox, ants::sim::TILE_LUNCHBOX, c, r, 0u, false});
@@ -336,8 +340,8 @@ void build_entities(const ants::sim::WorldState& world,
                     const SceneLevelCache& cache,
                     const SceneInputs& inputs,
                     SceneList& out) {
-    // 1. Block-1 object-list plants (clovers, flowers) — generous 10-tile shadow margin prevents off-screen shadow pop!
-    constexpr int32_t kPlantShadowPadPx = 10 * kSceneTileSize;
+    // 1. Block-1 object-list plants (clovers, flowers)
+    const int32_t pad_px = std::max<int32_t>(0, inputs.cull_margin_tiles) * kSceneTileSize;
     for (const auto& spr : cache.object_list_sprites) {
         if (inputs.cull_enabled) {
             const int32_t x0 = (inputs.archive != nullptr) ? spr.bounds.x0 : -160;
@@ -345,10 +349,8 @@ void build_entities(const ants::sim::WorldState& world,
             const int32_t x1 = (inputs.archive != nullptr) ? spr.bounds.x1 : 160;
             const int32_t y1 = (inputs.archive != nullptr) ? spr.bounds.y1 : 160;
             if ((inputs.archive != nullptr && !spr.bounds.valid) ||
-                spr.px + x1 <= inputs.cam_x - kPlantShadowPadPx ||
-                spr.px + x0 >= inputs.cam_x + inputs.view_w + kPlantShadowPadPx ||
-                spr.py + y1 <= inputs.cam_y - kPlantShadowPadPx ||
-                spr.py + y0 >= inputs.cam_y + inputs.view_h + kPlantShadowPadPx) {
+                spr.px + x1 <= inputs.cam_x - pad_px || spr.px + x0 >= inputs.cam_x + inputs.view_w + pad_px ||
+                spr.py + y1 <= inputs.cam_y - pad_px || spr.py + y0 >= inputs.cam_y + inputs.view_h + pad_px) {
                 continue;
             }
         }

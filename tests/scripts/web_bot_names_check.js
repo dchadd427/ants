@@ -68,7 +68,7 @@ check('the golden file has ten vectors', golden.filter((l) => l.indexOf('pick ')
 
 // ---- the list ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 const N = B.NAMES;
-check('240 to 260 names', N.length >= 240 && N.length <= 260 && B.count() === N.length, N.length);
+check('400 to 430 names', N.length >= 400 && N.length <= 430 && B.count() === N.length, N.length);
 check('every name is a capital letter and 2 to 7 small ASCII letters (3 to 8 letters)', N.every((n) => /^[A-Z][a-z]{2,7}$/.test(n)));
 check('no two names are the same in any case', new Set(N.map((n) => n.toLowerCase())).size === N.length);
 check('every name makes a label that fits a player name (32 characters) and the HUD short form fits 15', N.every((n) => B.botLabel(n, 'medium').length <= 32 && B.botShortLabel(B.botLabel(n, 'hard')).length <= 15));

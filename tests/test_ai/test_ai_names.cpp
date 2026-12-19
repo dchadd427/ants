@@ -126,9 +126,9 @@ std::string render(const BotLabel& p) { return p.name + "|" + p.tag + "|" + (p.l
 }  // namespace
 
 void run_name_tests() {
-    TEST_CASE("AI2.40 Names: The List Is 240 To 260 Short ASCII Names, Unique In Any Case") {
+    TEST_CASE("AI2.40 Names: The List Is 400 To 430 Short ASCII Names, Unique In Any Case") {
         const size_t n = bot_name_count();
-        ASSERT_TRUE(n >= 240 && n <= 260);
+        ASSERT_TRUE(n >= 400 && n <= 430);
         ASSERT_EQ(std::string(bot_name_at(n)), std::string());
         ASSERT_EQ(std::string(bot_name_at(100000)), std::string());
         std::set<std::string> seen;
@@ -166,7 +166,7 @@ void run_name_tests() {
             reached += c > 0 ? 1u : 0u;
             most = std::max(most, c);
         }
-        ASSERT_TRUE(reached * 10 >= bot_name_count() * 9);          // (the first name of 2,000 keys reaches 90% of the list, none is far above the average of 8)
+        ASSERT_TRUE(reached * 10 >= bot_name_count() * 9);          // (the first name of 2,000 keys reaches 90% of the list, none is far above average)
         ASSERT_TRUE(most <= 30);
         // the golden file: the same vectors and digests as the JavaScript twin gives
         size_t vectors = 0;

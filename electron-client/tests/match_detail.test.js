@@ -1108,6 +1108,7 @@ test('MatchHistoryController defaults to self filter on tab open, clears to all 
     const showAllBtn = historyList.byTag('button').find((b) => b.textContent === 'Show All Matches');
     assert.ok(showAllBtn, 'Empty filtered state must offer Show All Matches');
     showAllBtn.click();
+    await new Promise((r) => setImmediate(r));
     assert.equal(ctrl.getPlayerFilter(), '');
     assert.equal(historyList.byClass('history-row').length, 3);
 
@@ -1272,4 +1273,97 @@ test('Issue #54: Match History rows include direct Copy Link button alongside Wa
   assert.ok(webMatchesHtml.includes("el('button', 'btn sm copy-link', 'Copy Link')"), 'web/matches.html must render Copy Link button on cards');
   assert.ok(webMatchesHtml.includes("'Copied!'"), 'web/matches.html must display Copied! feedback');
   assert.ok(webMatchesCss.includes('.m .copy-link'), 'web/matches.css must style .copy-link above the full-card link overlay');
+});
+
+test('Issue #255: clicking × Clear on the player filter banner clears playerFilter and refreshes all unfiltered matches', async () => {
+  const { doc } = createFakeDocument();
+  const viewHistory = doc.createElement('main');
+  viewHistory.id = 'viewHistory';
+  const head = doc.createElement('div');
+  head.className = 'section-head';
+  const historyList = doc.createElement('div');
+  historyList.id = 'historyList';
+  viewHistory.appendChild(head);
+  viewHistory.appendChild(historyList);
+  doc.body.appendChild(viewHistory);
+
+  const recDawgy = {
+    ...makeRichRecord(),
+    id: 'ants-TREASURE-20261216-010000Z',
+    seats: [
+      { name: 'dAwGy', kind: 'human', winner: true, score: 1500 },
+      { name: 'Arlo', kind: 'bot', winner: false, score: 900 },
+    ],
+  };
+  const recOther = {
+    ...makeRichRecord(),
+    id: 'ants-RING-20261216-020000Z',
+    map: 'RING.LVL',
+    seats: [
+      { name: 'Maple', kind: 'human', winner: true, score: 1700 },
+      { name: 'Wren', kind: 'human', winner: false, score: 1200 },
+    ],
+  };
+
+  const queries = [];
+  const prevDoc = global.document;
+  global.document = doc;
+  try {
+    const ctrl = MH.createMatchHistoryController({
+      platform: {
+        async fetchMatchHistory(opts) {
+          queries.push({ ...opts });
+          const filtered = opts && opts.q === 'dAwGy' ? [recDawgy] : [recDawgy, recOther];
+          return {
+            ok: true,
+            source: 'history',
+            serverUrl: 'https://play.playants.org',
+            items: filtered,
+            total: filtered.length,
+          };
+        },
+        async launchGame() { return { ok: true }; },
+      },
+      toImageSrc: () => '',
+      formatMapLabel: (m) => MD.mapTitle(m),
+      showToast: () => {},
+      buildDisplayLaunchOpts: () => ({}),
+    });
+
+    // 1. Enter Match History filtered to self/player ("dAwGy")
+    ctrl.setPlayerFilter('dAwGy');
+    await ctrl.refresh();
+    assert.equal(queries.length, 1);
+    assert.equal(queries[0].q, 'dAwGy');
+    assert.equal(historyList.byClass('history-row').length, 1);
+
+    const filterBar = doc.getElementById('historyPlayerFilterBar');
+    assert.ok(filterBar && !filterBar.classList.contains('hidden'), 'player filter banner must be visible');
+    const clearBannerBtn = filterBar.byClass('history-filter-clear')[0];
+    assert.ok(clearBannerBtn, '× Clear button must render inside the player filter banner');
+
+    // 2. Click × Clear on the banner -> clears playerFilter AND refreshes full unfiltered match list
+    clearBannerBtn.click();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(ctrl.getPlayerFilter(), '');
+    assert.equal(queries.length, 2, 'banner × Clear must trigger fetchMatchHistory refresh');
+    assert.equal(queries[1].q, '');
+    assert.equal(queries[1].who, 'all');
+    assert.equal(queries[1].limit, 50);
+    assert.equal(filterBar.classList.contains('hidden'), true, 'banner must hide after clearing');
+    assert.equal(historyList.byClass('history-row').length, 2, 'all unfiltered matches must render');
+
+    // 3. Empty-state "Show All Matches" button also refreshes unfiltered matches
+    ctrl.setPlayerFilter('NobodyHere');
+    await ctrl.refresh();
+    assert.equal(historyList.byClass('history-row').length, 0);
+    const emptyShowAll = historyList.byTag('button').find((b) => b.textContent === 'Show All Matches');
+    assert.ok(emptyShowAll, 'Show All Matches button must appear in empty player-filtered state');
+    emptyShowAll.click();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(ctrl.getPlayerFilter(), '');
+    assert.equal(historyList.byClass('history-row').length, 2);
+  } finally {
+    global.document = prevDoc;
+  }
 });

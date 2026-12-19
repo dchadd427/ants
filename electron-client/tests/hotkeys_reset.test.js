@@ -279,8 +279,8 @@ class StubNode {
   }
 }
 
-test('settings_ini UMD: 11-action hotkey contract, normalization, conflict swap, and 38-key Master Reset', () => {
-  assert.equal(settingsIni.HOTKEY_ACTIONS.length, 11);
+test('settings_ini UMD: 12-action hotkey contract, normalization, conflict swap, and 39-key Master Reset', () => {
+  assert.equal(settingsIni.HOTKEY_ACTIONS.length, 12);
   assert.deepEqual(
     settingsIni.HOTKEY_ACTIONS.map((a) => [a.id, a.iniKey, a.defaultChord, a.playOnly]),
     [
@@ -295,6 +295,7 @@ test('settings_ini UMD: 11-action hotkey contract, normalization, conflict swap,
       [8, 'hotkey_quit_dialog', 'Ctrl+Q', false],
       [9, 'hotkey_vote_wait', 'F2', true],
       [10, 'hotkey_vote_continue', 'F3', true],
+      [11, 'hotkey_jump_alert', 'Space', true],
     ]
   );
 
@@ -379,7 +380,7 @@ test('settings_ini UMD: 11-action hotkey contract, normalization, conflict swap,
   browserWin.window = browserWin;
   vm.runInNewContext(readClient('src/settings_ini.js'), browserWin);
   assert.ok(browserWin.AntsSettingsIni, 'UMD attaches window.AntsSettingsIni in browser');
-  assert.equal(browserWin.AntsSettingsIni.HOTKEY_ACTIONS.length, 11);
+  assert.equal(browserWin.AntsSettingsIni.HOTKEY_ACTIONS.length, 12);
 });
 
 test('main.js live IPC: settings:resetAll atomically resets client JSON + settings.ini while preserving name, server, and binaryPath', async () => {
@@ -669,7 +670,7 @@ test('hotkeys_ui.js & ui_modals.js: Controls tab capture/Esc/swap, Weather Volum
   assert.equal(domById.get('valWeatherVol').textContent, '20%');
 
   const keycaps = () => domById.get('hotkeysListContainer').querySelectorAll('.hk-keycap');
-  assert.equal(keycaps().length, 11, 'Controls tab renders all 11 hotkey rows');
+  assert.equal(keycaps().length, 12, 'Controls tab renders all 12 hotkey rows');
 
   // Click Stop ants -> press Escape -> cancels capture WITHOUT closing Settings modal
   const stopBtn = () => domById.get('hotkeysListContainer').querySelectorAll('[data-hotkey-action="stop"]')[0];
@@ -1097,6 +1098,7 @@ test('Web persistence regression: /play writes to ants.settings survive launchGa
     'hotkey_quit_dialog=Ctrl+Alt+Q',
     'hotkey_vote_wait=F6',
     'hotkey_vote_continue=F7',
+    'hotkey_jump_alert=F8',
   ].join('\n') + '\n';
   localStore.set('ants.settings', fullPlayIni);
   // Stale pointerLock inside ants_uncles_settings_v2 must never leak out of loadSettings
@@ -1135,6 +1137,7 @@ test('Web persistence regression: /play writes to ants.settings survive launchGa
   assert.equal(afterPartialMap.get('Sound Volume'), '37');
   assert.equal(afterPartialMap.get('hotkey_stop'), 'T');
   assert.equal(afterPartialMap.get('hotkey_vote_continue'), 'F7');
+  assert.equal(afterPartialMap.get('hotkey_jump_alert'), 'F8');
   const mirrorAfterPartial = JSON.parse(localStore.get('ants_uncles_game_settings_v1'));
   assert.equal(mirrorAfterPartial.master, 42);
   assert.equal(mirrorAfterPartial.hotkeys.stop, 'T');

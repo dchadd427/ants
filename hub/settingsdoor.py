@@ -43,6 +43,7 @@ HOTKEY_ACTIONS = frozenset((
     "quit_dialog",
     "vote_wait",
     "vote_continue",
+    "jump_alert",
 ))
 
 BOOL_KEYS = frozenset((
@@ -57,6 +58,7 @@ BOOL_KEYS = frozenset((
     "showFps",
     "showPing",
     "healthChanges",
+    "autoPlayPotg",
     "chat",
 ))
 

@@ -448,7 +448,7 @@ class TheRealDockerfileReplayed(Scratch):
         for name in ("lobby.html", "matches.html", "match.html", "legal.html", "mapmaker.html", "index.html", "play.html", "changelog.html"):
             self.assertNotIn("@@SITE_ORIGIN@@", self.page("plain", name), name)
         self.assertIn('<link rel="canonical" href="%s/legal">' % origin, self.page("plain", "legal.html"))
-        self.assertIn('<meta property="og:image" content="%s/front/preview_treasure.png">' % origin, self.page("plain", "index.html"))
+        self.assertIn('<meta property="og:image" content="%s/front/og_banner.png">' % origin, self.page("plain", "index.html"))
         self.assertIn("<loc>%s/</loc>" % origin, self.page("plain", "sitemap.xml"))
         self.assertIn("Sitemap: %s/sitemap.xml" % origin, self.page("plain", "robots.txt"))
 

@@ -11,15 +11,19 @@
     <meta property="og:type" content="website">
     <meta property="og:title" content="Play — Ants!">
     <meta property="og:description" content="The game page of Ants!: play a match, or watch a live match or a replay, in your browser.">
-    <meta property="og:image" content="@@SITE_ORIGIN@@/front/preview_treasure.png">
-    <meta property="og:image:width" content="300">
-    <meta property="og:image:height" content="300">
-    <meta property="og:image:alt" content="The Treasure map of Ants, seen from above.">
-    <meta name="twitter:card" content="summary">
-    <link rel="icon" type="image/png" href="/favicon.png?v=0f8ec6d3">
+    <meta property="og:image" content="@@SITE_ORIGIN@@/front/og_banner.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Ants &amp; Uncles — 3D Multiplayer RTS remake with four 3D ant classes">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:image" content="@@SITE_ORIGIN@@/front/og_banner.png">
+    <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96.png?v=89fbbb1d">
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png?v=44b55c94">
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png?v=4ccaafcc">
+    <link rel="shortcut icon" href="/favicon.ico?v=b5583477">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=4a497fc3">
     <meta name="color-scheme" content="dark light">
     <meta name="theme-color" content="#070b10">
-    <link rel="shortcut icon" href="/favicon.ico?v=5b339b19">
     <link rel="preload" href="front/LibreFranklin-Medium.ttf" as="font" type="font/ttf" crossorigin>
     <script src="site_theme_sync.js"></script>
     <link rel="stylesheet" href="site_theme.css">
@@ -39,7 +43,7 @@
         <div class="nav-left">
             <a id="brandHome" class="brand-lockup" href="/" data-nav-href="/" data-nav-label="Ants &amp; Uncles Home" title="Ants &amp; Uncles Home">
                 <div class="brand-emblem">
-                    <img id="brandEmblemImg" src="assets/ui_3d/app_icon_3d.png" alt="Ants &amp; Uncles">
+                    <img id="brandEmblemImg" src="assets/ui_3d/app_icon_3d.png?v=5" alt="Ants &amp; Uncles">
                 </div>
                 <span class="brand-word">Ants &amp; Uncles</span>
             </a>
@@ -161,6 +165,7 @@
             <div class="clock" id="clock"><b id="t-now">0:00</b> <small id="t-all">/ 0:00</small></div>
             <button class="btn sm camb" type="button" id="b-cam" data-mode="auto" aria-label="Auto camera" aria-pressed="true" title="Auto camera: the picture follows the action. Press for Manual camera: the picture stays where you put it."><svg class="ic-auto" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/><circle cx="12" cy="12" r="1.6"/></svg><svg class="ic-man" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg><span class="lbl" id="cam-lbl">Auto camera</span></button>
             <div class="seg follow" role="radiogroup" aria-label="Focus player" id="follow-bar" title="Follow a player (keys 1-4) or all players (key 0)"><button type="button" role="radio" data-f="-1" aria-checked="true">All</button><button type="button" role="radio" data-f="0" aria-checked="false"><span class="fdot f0"></span><span class="follow-name"></span></button><button type="button" role="radio" data-f="1" aria-checked="false"><span class="fdot f1"></span><span class="follow-name"></span></button><button type="button" role="radio" data-f="2" aria-checked="false"><span class="fdot f2"></span><span class="follow-name"></span></button><button type="button" role="radio" data-f="3" aria-checked="false"><span class="fdot f3"></span><span class="follow-name"></span></button></div>
+            <div class="seg vision" role="radiogroup" aria-label="Vision" id="vision-bar" title="Fog of War Vision (Shift+1-4, Shift+0 for All, V to toggle)"><span class="vision-lbl" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Vision</span></span><button type="button" role="radio" data-v="-1" aria-checked="true">All</button><button type="button" role="radio" data-v="0" aria-checked="false" hidden><span class="fdot f0"></span><span class="vision-name"></span></button><button type="button" role="radio" data-v="1" aria-checked="false" hidden><span class="fdot f1"></span><span class="vision-name"></span></button><button type="button" role="radio" data-v="2" aria-checked="false" hidden><span class="fdot f2"></span><span class="vision-name"></span></button><button type="button" role="radio" data-v="3" aria-checked="false" hidden><span class="fdot f3"></span><span class="vision-name"></span></button></div>
             <div class="livebox" id="livebox"><span class="livenow" id="livenow" hidden>Live</span><button class="btn sm jtl" type="button" id="b-live" hidden>Jump to live</button></div>
             <div class="seg speed" role="radiogroup" aria-label="Speed" id="speed"><button type="button" role="radio" data-s="0.5" aria-checked="false">&frac12;&times;</button><button type="button" role="radio" data-s="1" aria-checked="true">1&times;</button><button type="button" role="radio" data-s="2" aria-checked="false">2&times;</button><button type="button" role="radio" data-s="4" aria-checked="false">4&times;</button><button type="button" role="radio" data-s="8" aria-checked="false">8&times;</button></div>
             <div class="picwrap" id="picwrap"><button class="btn sm" type="button" id="picbtn" aria-haspopup="true" aria-expanded="false" aria-controls="picpop" title="The shape of the picture">Picture &#9652;</button><div class="picpop" id="picpop" role="group" aria-labelledby="picpop-h" hidden><h3 id="picpop-h">Picture</h3><span class="pick" id="pic-pick"><span class="fit-note" id="pic-note" hidden></span></span></div></div>

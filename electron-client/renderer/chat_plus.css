@@ -1270,6 +1270,30 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.player-ctx-ping {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #cbd5e1;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+.player-ctx-ping-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: rgba(148, 163, 184, 0.65);
+}
+.player-ctx-ping.ping-good .player-ctx-ping-dot { background: #22c55e; }
+.player-ctx-ping.ping-ok .player-ctx-ping-dot { background: #84cc16; }
+.player-ctx-ping.ping-fair .player-ctx-ping-dot { background: #f59e0b; }
+.player-ctx-ping.ping-poor .player-ctx-ping-dot { background: #ef4444; }
+.player-ctx-item {
+  touch-action: manipulation;
+}
 
 /* ==================== EXPANDED REACTION PICKER (+ FULL EMOJI) ==================== */
 .chat-react-more-btn {
@@ -1512,3 +1536,43 @@
   color: var(--text);
   border-color: var(--border);
 }
+
+.ants-emoji {
+  width: 1.55em;
+  height: 1.55em;
+  vertical-align: -0.38em;
+  object-fit: contain;
+  pointer-events: none;
+}
+.chat-react-emoji .ants-emoji { width: 17px; height: 17px; }
+.chat-react-opt .ants-emoji { width: 23px; height: 23px; }
+.emoji-setting { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; }
+.emoji-setting input { appearance: none; margin: 0; cursor: pointer; }
+.emoji-setting input:checked { background: var(--gold); border-color: var(--border-gold); }
+.emoji-setting input:checked::after { background: var(--bg, #101620); transform: translateX(20px); }
+.emoji-setting input:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.no-emoji-anim) .ants-emoji {
+    animation: var(--motion, emoji-bob) var(--period, 3.6s) ease-in-out infinite;
+  }
+}
+.emoji-fire { --motion: emoji-flicker; --period: 1.5s; transform-origin: bottom; }
+.emoji-ant, .emoji-thumbsup, .emoji-gg { --period: 2.8s; }
+.emoji-lol, .emoji-wow, .emoji-clap { --motion: emoji-chuckle; --period: 2.4s; }
+.emoji-trophy, .emoji-crown, .emoji-star, .emoji-shield { --motion: emoji-shine; }
+.emoji-heart { --motion: emoji-beat; --period: 2.2s; }
+.emoji-bomb, .emoji-angry, .emoji-fight { --motion: emoji-wiggle; --period: 2.7s; }
+.emoji-wave { --motion: emoji-wiggle; transform-origin: 75% 90%; }
+.emoji-think, .emoji-cool, .emoji-pizza, .emoji-skull { --motion: emoji-tilt; }
+.emoji-cry, .emoji-splash { --period: 4.2s; }
+@keyframes emoji-bob { 45% { transform: translateY(-7%); } }
+@keyframes emoji-flicker {
+  25%, 70% { transform: scale(.97, 1.06) rotate(3deg); filter: brightness(1.12); }
+  48% { transform: scale(1.04, .97) rotate(-3deg); }
+}
+@keyframes emoji-chuckle { 12%, 34% { transform: translateY(-9%) rotate(-5deg); } 23%, 46% { transform: none; } }
+@keyframes emoji-shine { 35%, 65% { filter: none; } 50% { filter: brightness(1.26); } }
+@keyframes emoji-beat { 15%, 36% { transform: scale(1.1); } 26%, 48% { transform: none; } }
+@keyframes emoji-wiggle { 12%, 36% { transform: rotate(9deg); } 24% { transform: rotate(-9deg); } 48% { transform: none; } }
+@keyframes emoji-tilt { 50% { transform: rotate(-7deg); } }

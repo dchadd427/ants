@@ -88,6 +88,36 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(r3d.initialized());
     } TEST_END();
 
+    TEST_CASE("Issue #244: terrain seams and cached shadow casters stay covered during pans") {
+        using ants::app::render3d::ItemsRenderer3D;
+        using ants::app::render3d::Renderer3D;
+        using ants::app::render3d::TerrainRenderer3D;
+        static_assert(TerrainRenderer3D::kPrebakeMaxChunks >= 16);
+        static_assert(TerrainRenderer3D::kMaxChunkBakesPerFrame == 2);
+        const auto edge = TerrainRenderer3D::visible_chunk_bounds(-4.5f, 30.0f, -0.5f, 29.0f, 4, 4);
+        ASSERT_EQ(edge.cx0, 0);
+        ASSERT_EQ(edge.cy0, 0);
+        ASSERT_EQ(edge.cx1, 1);
+        ASSERT_EQ(edge.cy1, 1);
+        const auto back = TerrainRenderer3D::visible_chunk_bounds(33.5f, 140.0f, 33.5f, 130.0f, 4, 4);
+        ASSERT_EQ(back.cx0, 0);
+        ASSERT_EQ(back.cy0, 0);
+        ASSERT_EQ(back.cx1, 3);
+        ASSERT_EQ(back.cy1, 3);
+        const auto inside = TerrainRenderer3D::visible_chunk_bounds(3.0f, 29.9f, 4.0f, 28.9f, 4, 4);
+        ASSERT_EQ(inside.cx1, 0);
+        ASSERT_EQ(inside.cy1, 0);
+
+        constexpr float pan = Renderer3D::kMaxShadowPanPad;
+        constexpr float lift = 1.5f * Renderer3D::kLift;
+        static_assert(ItemsRenderer3D::kStructureCullMarginX > pan + 5.0f);
+        static_assert(ItemsRenderer3D::kStructureCullMarginSouth > pan + 5.0f + lift);
+        static_assert(ItemsRenderer3D::kPlantCullMarginX > pan + 3.5f);
+        static_assert(ItemsRenderer3D::kPlantCullMarginSouth > pan + 3.5f + lift);
+        ASSERT_TRUE(Renderer3D::shadow_half_extent(18.0f, 48.0f) >=
+                    std::hypot(18.0f, 48.0f) + pan + Renderer3D::kShadowEdgeGuard);
+    } TEST_END();
+
     TEST_CASE("Issue #118: Spinning power-ups opt into dynamic shadow pass and advance shadow hash every frame") {
         using ants::app::render3d::InstanceData3D;
         using ants::app::render3d::ItemsRenderer3D;
@@ -1036,8 +1066,10 @@ int main(int argc, char* argv[]) {
                 ASSERT_GT(storm_diff_px, 5000u);
 
                 // Advance into an active sheet-lightning flash peak: shadow map MUST remain cached (never busted by flash!)
-                // Clear any pre-placed spinning power-ups on a local grid copy so this isolates lightning-only cache stability.
+                // Exclude waving flags and spinning power-ups from the lightning-only cache check.
+                renderer.set_level(islands.for_roster(0u));
                 ants::sim::Grid storm_static_grid = g_isl;
+                storm_static_grid.anthills_mut().clear();  // Also disable the scene's fallback hill list.
                 for (uint32_t gy = 0u; gy < storm_static_grid.height(); ++gy) {
                     for (uint32_t gx = 0u; gx < storm_static_grid.width(); ++gx) {
                         if (storm_static_grid.get_cell(gx, gy).is_powerup) {
@@ -1053,7 +1085,11 @@ int main(int argc, char* argv[]) {
                     }
                 }
                 ASSERT_GT(ants::app::render3d::evaluate_storm_lightning(static_cast<float>(flash_ms) * 0.001f, 42u).flash, 0.65f);
-                // Warm cache right before the flash, then step 100 ms into peak flash
+                // Settle WalkTracker after set_level(), warm cache right before the flash, then step 120 ms into peak flash
+                renderer.pin_animation_clock(flash_ms - 240u);
+                renderer.begin_frame();
+                renderer.render_world(storm_world, storm_static_grid, -1, {}, false, false, -1, -1, -1, 0.0f);
+                renderer.end_frame();
                 renderer.pin_animation_clock(flash_ms - 120u);
                 renderer.begin_frame();
                 renderer.render_world(storm_world, storm_static_grid, -1, {}, false, false, -1, -1, -1, 0.0f);
@@ -1119,6 +1155,7 @@ int main(int argc, char* argv[]) {
                     ASSERT_GT(strike_diff_px, 2000u);
                 }
 
+                renderer.set_level(islands);
                 // Switching to Snow Storm preset: active falling snowflakes, 0 rain drops, crisp winter frost look, <= 150 draws
                 renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Snow);
                 renderer.pin_animation_clock(1200u);
@@ -2727,7 +2764,7 @@ int main(int argc, char* argv[]) {
         {
             const ants::app::ScreenLayout full_pan = ants::app::ScreenLayout::full_bleed_size(960, 540);
             renderer.set_layout(full_pan);
-            renderer.set_level(level);  // TREASURE.LVL (60x60 = 4 chunks <= 9)
+            renderer.set_level(level.for_roster(0u));  // Exclude waving flags from the no-motion pan.
 
             ants::sim::WorldState pan_world = snap;
             pan_world.fog_of_war_enabled = false;
@@ -2735,6 +2772,7 @@ int main(int argc, char* argv[]) {
             // Clear pre-placed spinning power-ups on a local grid copy so the 10 Hz no-motion pan throttle
             // is tested cleanly without animated dynamic shadow casters in the viewport.
             ants::sim::Grid pan_grid = sim.grid();
+            pan_grid.anthills_mut().clear();
             for (uint32_t gy = 0u; gy < pan_grid.height(); ++gy) {
                 for (uint32_t gx = 0u; gx < pan_grid.width(); ++gx) {
                     if (pan_grid.get_cell(gx, gy).is_powerup) {

@@ -735,6 +735,29 @@ void SimulationEngineImpl::arrive(AntUnit& a, StepEvt& e, TileCoord cur) {
         path_complete(a, e);
         return;
     }
+    // Issue #228 (rules 25+): a Thief raiding under Fog of War ignored unseen enemy fire walls at click time so
+    // hidden defenses never leak immediate "Can't go there.". Once any fire wall on the remaining raid path enters
+    // the Thief team's active vision, re-plan cleanly from `cur` so the Thief detours or triggers "Can't go there."
+    // on sight without touching fire.
+    if (fow_raid_hides_unseen_fire_ && match_fog_of_war_ && a.orig_order == AntUnit::kOrderRaid &&
+        type_of(a) != AntType::Fire) {
+        bool saw_fire = false;
+        for (size_t i = a.current_waypoint_idx; i < a.waypoints.size(); ++i) {
+            const TileCoord wp = a.waypoints[i];
+            if (grid_.in_bounds(wp) && grid_.get_cell(wp).has_fire() && tile_visible_to_team(a.player_id, wp)) {
+                saw_fire = true;
+                break;
+            }
+        }
+        if (saw_fire) {
+            const TileCoord raid_goal = a.waypoints.back();
+            set_position(a, centre_x(cur), centre_y(cur));
+            go_to(a, raid_goal, false, false);
+            e.dx = 0;
+            e.dy = 0;
+            return;
+        }
+    }
     const TileCoord next = a.waypoints[a.current_waypoint_idx];
     const uint8_t dir = dir_between(cur, next);
     set_action(a, AntUnit::kActionWalk, dir,
@@ -1137,7 +1160,9 @@ uint32_t SimulationEngineImpl::step_cost(const AntUnit& a, TileCoord from, TileC
                 }
             } else if (!(a.orig_order == AntUnit::kOrderAttack && a.orig_target_team == occ->player_id &&
                          a.orig_target_ant == occ->id)) {
-                return kBlockedCost;
+                if (!(raid_hides_unseen_tile(a, to) && !stats_.are_allies(lt, occ->player_id))) {
+                    return kBlockedCost;
+                }
             }
         }
         if (hill_team >= 0) {
@@ -1159,10 +1184,14 @@ uint32_t SimulationEngineImpl::step_cost(const AntUnit& a, TileCoord from, TileC
         }
         if (grid_.is_solid_object(to)) {
             const int32_t food = food_object_at(to);
+            const bool hidden_enemy_fire = cell.has_fire() && !cell.is_obstacle_overlay &&
+                                           raid_hides_unseen_tile(a, to) &&
+                                           !is_friendly_fire_owner(cell.interactive_owner, lt);
             const bool ok = (a.orig_order_tile == to && cell.has_powerup() && a.orig_order == AntUnit::kOrderPowerUp) ||
                             (food >= 0 && a.orig_order == AntUnit::kOrderHarvest && a.orig_food_id == food) ||
                             (a.orig_order_tile == to && a.orig_order == AntUnit::kOrderRaid) ||
-                            (cell.has_fire() && type_of(a) == AntType::Fire);                            // 0x1020b48
+                            (cell.has_fire() && type_of(a) == AntType::Fire) ||
+                            hidden_enemy_fire;                            // 0x1020b48
             if (!ok) return kBlockedCost;
         }
         if (!(a.orig_order == AntUnit::kOrderBomb && a.orig_order_tile == to) && cell.has_bomb()) {
@@ -1369,7 +1398,11 @@ bool SimulationEngineImpl::adjust_goal(AntUnit& a, TileCoord& t, bool user_cmd) 
                      kFinalTile | kCheckClaims;
     if (t == home) flags |= kOwnHillOk;
     if (a.orig_order == AntUnit::kOrderAttack && a.orig_order_tile == t) flags |= kSkipQueueRules;
-    if (can_enter(a, t, flags)) return true;
+    const uint32_t initial_flags =
+        (attack_ignores_mate_claims_ && a.orig_order == AntUnit::kOrderAttack && a.orig_order_tile == t)
+            ? (flags & ~kCheckClaims)
+            : flags;
+    if (can_enter(a, t, initial_flags)) return true;
     if (home.x >= 0 && t == home) {
         const TileCoord save = t;
         t = TileCoord{home.x - 2, home.y + 2};                // player +0x46: entrance + (2, -2)

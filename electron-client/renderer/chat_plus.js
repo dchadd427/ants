@@ -9,14 +9,76 @@
 })(typeof self !== 'undefined' ? self : globalThis, function (root) {
   'use strict';
 
-  const ALLOWED_REACTIONS = Object.freeze([
-    '\ud83d\udc4d', // 👍
-    '\ud83d\udd25', // 🔥
-    '\ud83d\ude02', // 😂
-    '\ud83d\udc1c', // 🐜
-    '\ud83c\udfc6', // 🏆
-    '\ud83d\udc80', // 💀
+  // Only this local table supplies image filenames. Reaction payloads stay Unicode.
+  const pack = new Map([
+    ['thumbsup', '👍'], ['fire', '🔥'], ['lol', '😂'], ['ant', '🐜'], ['trophy', '🏆'], ['skull', '💀'],
+    ['heart', '❤️'], ['cool', '😎'], ['cry', '😢'], ['angry', '😡'], ['think', '🤔'], ['wow', '🤯'],
+    ['clap', '👏'], ['wave', '👋'], ['gg', ''], ['crown', '👑'], ['bomb', '💣'], ['pizza', '🍕'],
+    ['fight', '⚔️'], ['shield', '🛡️'], ['star', '⭐'], ['splash', '💧'],
   ]);
+  const ALLOWED_REACTIONS = Object.freeze(['thumbsup', 'fire', 'lol', 'ant', 'trophy', 'skull'].map(name => pack.get(name)));
+  const emojiNames = Object.freeze([...pack.keys()]);
+  const aliases = new Map([
+    [':+1:', 'thumbsup'], [':)', 'lol'], [':-)', 'lol'], [':D', 'lol'], [':-D', 'lol'],
+    ['<3', 'heart'], [':(', 'cry'], [':-(', 'cry'], ['B)', 'cool'], ['>:(', 'angry'],
+    [':O', 'wow'], [';)', 'cool'],
+  ]);
+  for (const [name, ch] of pack) {
+    aliases.set(':' + name + ':', name);
+    if (ch) aliases.set(ch.replace('\ufe0f', ''), name);
+  }
+
+  // Skip URLs and leave compound emoji (skin tones, joined sequences) intact.
+  const emojiPattern = /\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s]+|:[a-z0-9+]+:|(?<![\p{L}\p{N}_/])(?:>:\(|:-?[()D]|<3|B\)|:O|;\))(?=$|[\s.,!?;)\]])|(?<!\u200d)\p{Extended_Pictographic}\ufe0f?(?![\ufe0f\u200d\p{Emoji_Modifier}])/gu;
+
+  function appendEmojiText(container, text) {
+    const doc = container.ownerDocument || document;
+    let start = 0;
+    for (const match of text.matchAll(emojiPattern)) {
+      const token = match[0];
+      const name = aliases.get(token.replace('\ufe0f', ''));
+      if (!name) continue;
+      if (match.index > start) container.appendChild(doc.createTextNode(text.slice(start, match.index)));
+      const img = doc.createElement('img');
+      img.className = 'ants-emoji emoji-' + name;
+      img.src = '../../assets/ui_3d/emojis/' + name + '.png';
+      img.alt = token;
+      img.title = ':' + name + ':';
+      container.appendChild(img);
+      start = match.index + token.length;
+    }
+    if (start < text.length) container.appendChild(doc.createTextNode(text.slice(start)));
+  }
+
+  function bindEmojiMotion(win) {
+    const key = 'ants_animated_emojis';
+    const doc = win.document;
+    let enabled = true;
+    try { enabled = win.localStorage.getItem(key) !== '0'; } catch (_) {}
+    function sync() {
+      doc.documentElement.classList.toggle('no-emoji-anim', !enabled);
+      for (const input of doc.querySelectorAll('.emoji-setting input')) input.checked = enabled;
+    }
+    sync();
+    doc.addEventListener('change', (event) => {
+      if (!event.target.matches('.emoji-setting input')) return;
+      enabled = event.target.checked;
+      try { win.localStorage.setItem(key, enabled ? '1' : '0'); } catch (_) {}
+      sync();
+    });
+    // Browsers can omit image alt text when copying a selection.
+    doc.addEventListener('copy', (event) => {
+      const selection = win.getSelection();
+      if (!event.clipboardData || !selection || selection.isCollapsed || !selection.rangeCount) return;
+      const fragment = selection.getRangeAt(0).cloneContents();
+      if (!fragment.querySelector('img.ants-emoji')) return;
+      for (const img of fragment.querySelectorAll('img')) img.replaceWith(img.alt);
+      for (const row of fragment.querySelectorAll('.chat-line, br')) row.after('\n');
+      event.clipboardData.setData('text/plain', fragment.textContent);
+      event.preventDefault();
+    });
+  }
+  if (root.document?.getElementById?.('animatedEmojis')) bindEmojiMotion(root);
 
   const IGNORED_STORAGE_KEY = 'ants_chat_ignored_v1';
   const MAX_INPUT_HISTORY = 50;
@@ -273,6 +335,11 @@
           };
         }
       }
+    }
+
+    const shortcode = /(?:^|\s):([a-z+0-9]{1,12})$/.exec(before);
+    if (shortcode) {
+      return { kind: 'emoji', query: shortcode[1], replaceStart: pos - shortcode[1].length - 1, replaceEnd: pos };
     }
 
     // 3. Inline @mention completion
@@ -1560,6 +1627,21 @@
       return null;
     }
 
+    function normalizeMenuPingMs(val) {
+      if (typeof val !== 'number' || !Number.isFinite(val) || val < 0 || val > 9999) return null;
+      return Math.round(val);
+    }
+
+    function formatMenuPing(pingMs) {
+      const rounded = normalizeMenuPingMs(pingMs);
+      if (rounded === null) return { text: 'Ping: unavailable', tier: 'ping-unknown' };
+      const msLabel = rounded === 0 ? '<1 ms' : `${rounded} ms`;
+      if (rounded <= 50) return { text: `Ping: ${msLabel} \u00b7 Good`, tier: 'ping-good' };
+      if (rounded <= 100) return { text: `Ping: ${msLabel} \u00b7 OK`, tier: 'ping-ok' };
+      if (rounded <= 180) return { text: `Ping: ${msLabel} \u00b7 Fair`, tier: 'ping-fair' };
+      return { text: `Ping: ${msLabel} \u00b7 Poor`, tier: 'ping-poor' };
+    }
+
     function enrichPlayer(playerInfo) {
       const base = typeof playerInfo === 'string' ? { name: playerInfo } : { ...(playerInfo || {}) };
       const name = String(base.name || '').trim();
@@ -1588,6 +1670,10 @@
         if (!base.clientVersion && typeof foundOnline.client_ver === 'string' && foundOnline.client_ver) {
           base.clientVersion = foundOnline.client_ver;
         }
+        if (normalizeMenuPingMs(base.pingMs) === null && normalizeMenuPingMs(foundOnline.ping) !== null) {
+          base.pingMs = normalizeMenuPingMs(foundOnline.ping);
+        }
+        base.isOnline = true;
       } else if (base.isGuest && ctx && typeof ctx.getOnlineGuests === 'function') {
         const guests = ctx.getOnlineGuests();
         const foundGuest = (Array.isArray(guests) ? guests : []).find(
@@ -1601,6 +1687,10 @@
           if (!base.clientVersion && typeof foundGuest.client_ver === 'string' && foundGuest.client_ver) {
             base.clientVersion = foundGuest.client_ver;
           }
+          if (normalizeMenuPingMs(base.pingMs) === null && normalizeMenuPingMs(foundGuest.ping) !== null) {
+            base.pingMs = normalizeMenuPingMs(foundGuest.ping);
+          }
+          base.isOnline = true;
         }
       }
 
@@ -2047,6 +2137,16 @@
       }
       meta.appendChild(nameRow);
       meta.appendChild(createEl('div', 'player-ctx-sub', enriched.detail || (enriched.isGuest ? 'Guest · Not signed in' : enriched.state === 'play' ? 'In Match' : enriched.state === 'wait' ? 'In Lobby' : 'Player')));
+      const resolvedPing = normalizeMenuPingMs(enriched.pingMs);
+      if (resolvedPing !== null || enriched.isOnline || enriched.isLobbySeat || enriched.rowId > 0) {
+        const pingMeta = formatMenuPing(resolvedPing);
+        const pingRow = createEl('div', `player-ctx-ping ${pingMeta.tier}`);
+        const pingDot = createEl('span', 'player-ctx-ping-dot');
+        pingDot.setAttribute('aria-hidden', 'true');
+        pingRow.appendChild(pingDot);
+        pingRow.appendChild(createEl('span', 'player-ctx-ping-text', pingMeta.text));
+        meta.appendChild(pingRow);
+      }
       if (isModRole(self.role) && enriched.clientPlatform) {
         const clientLabel = formatClientPlatform(enriched.clientPlatform, enriched.clientVersion || '');
         if (clientLabel) {
@@ -2264,6 +2364,8 @@
           insertion = `${formatPlayerTarget(item.name)} `;
         } else if (acContext.kind === 'cmd-theme') {
           insertion = `${item.id}`;
+        } else if (acContext.kind === 'emoji') {
+          insertion = ':' + item.name + ': ';
         } else if (acContext.kind === 'mention') {
           insertion = `@${item.name} `;
         } else if (acContext.kind === 'channel') {
@@ -2299,7 +2401,7 @@
             ? `Select Player for /${acContext.cmd}`
             : acContext.kind === 'channel'
             ? 'Discord Channels'
-            : 'Mention Player';
+            : acContext.kind === 'emoji' ? 'Ants Pack' : 'Mention Player';
 
         const head = createEl('div', 'chat-ac-head');
         head.appendChild(createEl('span', 'chat-ac-title', headerLabel));
@@ -2338,6 +2440,10 @@
               swWrap.appendChild(dot);
             }
             row.appendChild(swWrap);
+          } else if (acContext.kind === 'emoji') {
+            const code = ':' + item.name + ':';
+            appendEmojiText(row, code);
+            row.appendChild(createEl('span', 'chat-ac-cmd', code));
           } else if (acContext.kind === 'channel') {
             row.appendChild(createEl('span', 'chat-ac-ch-hash', '#'));
             const left = createEl('div', 'chat-ac-main');
@@ -2406,6 +2512,8 @@
           items = allThemes
             .filter((t) => !q || t.id.toLowerCase().includes(q) || t.name.toLowerCase().includes(q))
             .slice(0, 10);
+        } else if (detected.kind === 'emoji') {
+          items = emojiNames.concat('+1').filter(name => name.startsWith(detected.query)).map(name => ({ name }));
         } else if (detected.kind === 'channel') {
           const dc = ctx && typeof ctx.getDiscordChannels === 'function' ? ctx.getDiscordChannels() : null;
           items = matchChannelCandidates(detected.query, dc);
@@ -2912,7 +3020,8 @@
           b.setAttribute('aria-selected', !q && i === activeTabIdx ? 'true' : 'false');
         });
         for (const it of items) {
-          const btn = createEl('button', 'chat-react-full-btn', it.ch);
+          const btn = createEl('button', 'chat-react-full-btn');
+          appendEmojiText(btn, it.ch);
           btn.type = 'button';
           btn.title = it.name;
           btn.setAttribute('aria-label', it.name);
@@ -2997,7 +3106,8 @@
       picker.setAttribute('role', 'toolbar');
       picker.setAttribute('aria-label', 'Add reaction');
       for (const emoji of ALLOWED_REACTIONS) {
-        const btn = createEl('button', 'chat-react-opt', emoji);
+        const btn = createEl('button', 'chat-react-opt');
+        appendEmojiText(btn, emoji);
         btn.type = 'button';
         btn.title = `React with ${emoji}`;
         btn.addEventListener('click', (ev) => {
@@ -3093,7 +3203,7 @@
       const segs = tokenizeMessageText(text, knownNames, selfName, dc);
       for (const seg of segs) {
         if (seg.type === 'text') {
-          container.appendChild(document.createTextNode(seg.text));
+          appendEmojiText(container, seg.text);
         } else if (seg.type === 'discord-channel') {
           const pill = createEl('a', 'chat-channel-pill', seg.text);
           pill.href = seg.href;
@@ -3360,7 +3470,9 @@
           const pill = createEl('button', `chat-react-pill${isMine ? ' is-mine' : ''}`);
           pill.type = 'button';
           pill.title = `${users.join(', ')} reacted with ${emoji}`;
-          pill.appendChild(createEl('span', 'chat-react-emoji', emoji));
+          const icon = createEl('span', 'chat-react-emoji');
+          appendEmojiText(icon, emoji);
+          pill.appendChild(icon);
           pill.appendChild(createEl('span', 'chat-react-count', String(users.length)));
           pill.addEventListener('click', (ev) => {
             ev.stopPropagation();
@@ -3632,6 +3744,7 @@
 
   return {
     ALLOWED_REACTIONS,
+    emojiNames, appendEmojiText, bindEmojiMotion,
     COMMANDS,
     IGNORED_STORAGE_KEY,
     isAdminRole,

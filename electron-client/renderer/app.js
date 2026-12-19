@@ -307,10 +307,133 @@
     return 'ping-poor';
   }
 
-  function buildPingBars(pingMs, unknownLabel) {
+  function pingQualityLabel(pingMs) {
+    const rounded = normalizePingMs(pingMs);
+    if (rounded === null) return '';
+    if (rounded <= 50) return 'Good';
+    if (rounded <= 100) return 'OK';
+    if (rounded <= 180) return 'Fair';
+    return 'Poor';
+  }
+
+  function formatPingPopoverText(pingMs, unknownLabel) {
+    const rounded = normalizePingMs(pingMs);
+    if (rounded === null) {
+      return unknownLabel || 'Ping unavailable';
+    }
+    const msText = rounded === 0 ? '<1 ms' : `${rounded} ms`;
+    return `${msText} \u00b7 ${pingQualityLabel(rounded)}`;
+  }
+
+  const PING_POPOVER_AUTO_DISMISS_MS = 3500;
+  let activePingPopover = null;
+
+  function closePingPopover() {
+    if (!activePingPopover) return;
+    const prev = activePingPopover;
+    activePingPopover = null;
+    if (prev.timer && typeof clearTimeout === 'function') clearTimeout(prev.timer);
+    if (typeof prev.cleanup === 'function') {
+      try { prev.cleanup(); } catch (_err) {}
+    }
+    if (prev.anchor && prev.anchor.setAttribute) {
+      try { prev.anchor.setAttribute('aria-expanded', 'false'); } catch (_err) {}
+    }
+    if (prev.el && prev.el.parentNode) {
+      try { prev.el.parentNode.removeChild(prev.el); } catch (_err) {}
+    }
+  }
+
+  function togglePingPopover(anchorEl, info) {
+    if (activePingPopover && activePingPopover.anchor === anchorEl) {
+      closePingPopover();
+      return;
+    }
+    closePingPopover();
+    if (!anchorEl || typeof document === 'undefined' || !document.body) return;
+    const opts = info && typeof info === 'object' ? info : {};
+    const rounded = normalizePingMs(opts.pingMs);
+    const tier = pingBarTier(rounded);
+    const pop = el('div', `ping-popover ${tier}`);
+    pop.setAttribute('role', 'status');
+    pop.setAttribute('aria-live', 'polite');
+
+    const dot = el('span', 'ping-popover-dot');
+    dot.setAttribute('aria-hidden', 'true');
+    pop.appendChild(dot);
+
+    const textWrap = el('span', 'ping-popover-text');
+    const cleanName = typeof opts.playerName === 'string' ? opts.playerName.trim() : '';
+    const latencyLabel = formatPingPopoverText(rounded, opts.unknownLabel || 'Ping unavailable');
+    textWrap.textContent = cleanName ? `${cleanName}: ${latencyLabel}` : latencyLabel;
+    pop.appendChild(textWrap);
+
+    document.body.appendChild(pop);
+    if (anchorEl.setAttribute) anchorEl.setAttribute('aria-expanded', 'true');
+
+    // Anchor cleanly above (or below if near top) the tapped ping bars, clamped inside viewport.
+    if (typeof anchorEl.getBoundingClientRect === 'function' && pop.style) {
+      const rect = anchorEl.getBoundingClientRect();
+      const popRect = typeof pop.getBoundingClientRect === 'function' ? pop.getBoundingClientRect() : { width: 150, height: 28 };
+      const vw = (typeof window !== 'undefined' && window.innerWidth) || 360;
+      const vh = (typeof window !== 'undefined' && window.innerHeight) || 640;
+      const pad = 8;
+      const popW = popRect.width || 150;
+      const popH = popRect.height || 28;
+      let left = rect.left + rect.width / 2 - popW / 2;
+      if (left + popW > vw - pad) left = vw - popW - pad;
+      if (left < pad) left = pad;
+      let top = rect.top - popH - 8;
+      if (top < pad) top = rect.bottom + 8;
+      if (top + popH > vh - pad) top = Math.max(pad, vh - popH - pad);
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(top)}px`;
+    }
+
+    const onOutside = (ev) => {
+      if (!activePingPopover) return;
+      const target = ev && ev.target;
+      if (target && (pop.contains(target) || (anchorEl.contains && anchorEl.contains(target)))) return;
+      closePingPopover();
+    };
+    const onKey = (ev) => {
+      if (ev && ev.key === 'Escape') closePingPopover();
+    };
+    const onDismiss = () => closePingPopover();
+    const attachTimer = setTimeout(() => {
+      if (!activePingPopover || activePingPopover.el !== pop) return;
+      document.addEventListener('pointerdown', onOutside, true);
+      document.addEventListener('click', onOutside, true);
+      document.addEventListener('keydown', onKey, true);
+      window.addEventListener('scroll', onDismiss, true);
+      window.addEventListener('resize', onDismiss);
+      window.addEventListener('blur', onDismiss);
+    }, 0);
+    const autoTimer = setTimeout(() => {
+      if (activePingPopover && activePingPopover.el === pop) closePingPopover();
+    }, PING_POPOVER_AUTO_DISMISS_MS);
+
+    activePingPopover = {
+      el: pop,
+      anchor: anchorEl,
+      timer: autoTimer,
+      cleanup: () => {
+        clearTimeout(attachTimer);
+        document.removeEventListener('pointerdown', onOutside, true);
+        document.removeEventListener('click', onOutside, true);
+        document.removeEventListener('keydown', onKey, true);
+        window.removeEventListener('scroll', onDismiss, true);
+        window.removeEventListener('resize', onDismiss);
+        window.removeEventListener('blur', onDismiss);
+      },
+    };
+  }
+
+  function buildPingBars(pingMs, unknownLabel, opts) {
     const rounded = normalizePingMs(pingMs);
     const cls = pingBarTier(rounded);
-    const wrap = el('span', `ping-bars ${cls}`);
+    const wrap = el('button', `ping-bars ${cls}`);
+    wrap.type = 'button';
     const tooltip =
       rounded !== null
         ? rounded === 0
@@ -318,8 +441,20 @@
           : `Ping: ${rounded} ms`
         : unknownLabel || 'Measuring ping...';
     wrap.title = tooltip;
-    wrap.setAttribute('aria-label', tooltip);
+    wrap.setAttribute('aria-label', `${tooltip} (tap for latency details)`);
+    wrap.setAttribute('aria-expanded', 'false');
     for (let i = 0; i < 4; i++) wrap.appendChild(document.createElement('i'));
+    if (typeof wrap.addEventListener === 'function') {
+      const playerName = opts && typeof opts.playerName === 'string' ? opts.playerName : '';
+      const fallbackUnknown = unknownLabel || 'Ping unavailable';
+      wrap.addEventListener('click', (ev) => {
+        if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        if (typeof togglePingPopover === 'function') {
+          togglePingPopover(wrap, { pingMs: rounded, playerName, unknownLabel: fallbackUnknown });
+        }
+      });
+    }
     return { node: wrap, tooltip };
   }
 
@@ -356,6 +491,25 @@
     lobbyPassTimer: null,
     lobbyConnectSeq: 0,
     updaterStatus: { status: 'idle', version: '' },
+    protocolGuard: {
+      status: 'unknown',
+      mismatch: false,
+      reason: 'unknown',
+      clientProtocol: null,
+      serverProtocol: null,
+      binaryProtocol: null,
+      lobbyProtocol: null,
+      headline: '',
+      detail: '',
+      shortBadge: '',
+      canHostOnline: true,
+      canJoinOnline: true,
+      canReadyOrStartOnline: true,
+    },
+    protocolRejectedMismatch: false,
+    protocolAutoUpdateKey: '',
+    hubSupportsClientProto: false,
+    hubGameProtocol: null,
     gameLaunching: false,
     gameRunning: false,
     gameLaunchKind: '',
@@ -383,6 +537,7 @@
       lobbies: [],
       live: [],
       stats: null,
+      serverProtocol: null,
       pool: platform.computeLobbyPool(0, POOL_BASE_SIZE, POOL_STEP_SIZE),
       layout: computeSlotLayoutSafe([], []),
       error: '',
@@ -973,6 +1128,9 @@
       const playName = resolveGuestDisplayNameSafe(clean);
       platform.saveSettings({ playerName: clean, usernameConfigured: true }).catch(() => {});
       platform.saveGameSettings({ name: playName }).catch(() => {});
+    } else {
+      state.settings.playerName = '';
+      platform.saveSettings({ playerName: '' }).catch(() => {});
     }
   }
 
@@ -999,8 +1157,16 @@
     };
   }
 
+  function isKnownSignedIn() {
+    return Boolean(
+      (state.wsAuthenticated || state.wsReconnecting || state.initialAuthSignedIn) &&
+      state.discordUser &&
+      state.discordUser.name
+    );
+  }
+
   function getActivePlayerName() {
-    if ((state.wsAuthenticated || state.wsReconnecting) && state.discordUser && state.discordUser.name) {
+    if (isKnownSignedIn()) {
       return state.discordUser.nick || state.discordUser.name;
     }
     if (state.platformInfo && state.platformInfo.devMode && state.devUser) {
@@ -1010,7 +1176,7 @@
   }
 
   function getActivePlayDisplayName() {
-    if ((state.wsAuthenticated || state.wsReconnecting) && state.discordUser && state.discordUser.name) {
+    if (isKnownSignedIn()) {
       if (state.playIdentity && state.playIdentity.name) {
         return state.playIdentity.name;
       }
@@ -1663,9 +1829,10 @@
     getSettings: () => state.settings,
     getPlatformInfo: () => state.platformInfo,
     isHubOnline: () => state.hub.online,
+    getProtocolGuard: () => state.protocolGuard,
     isDiscordSignedIn,
     getSignedInProfile: () => {
-      if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
+      if (isKnownSignedIn()) {
         const rawAvatarUrl = state.discordUser.avatarUrl ? String(state.discordUser.avatarUrl) : '';
         const avatarFailed =
           typeof isAvatarUrlFailed === 'function' && rawAvatarUrl ? isAvatarUrlFailed(rawAvatarUrl) : false;
@@ -1728,13 +1895,15 @@
         hideTutorialBanner: Boolean(state.settings.hideTutorialBanner),
       };
       const customGuest = !state.wsAuthenticated ? cleanCustomGuestNameSafe(state.settings.playerName) : '';
-      if (customGuest) {
-        try { localStorage.setItem(GUEST_NAME_STORAGE_KEY, customGuest); } catch (_err) {}
-        if (modalsCtrl && typeof modalsCtrl.markGuestWelcomeSeen === 'function') {
+      if (!state.wsAuthenticated) {
+        try {
+          if (customGuest) localStorage.setItem(GUEST_NAME_STORAGE_KEY, customGuest);
+          else localStorage.removeItem(GUEST_NAME_STORAGE_KEY);
+        } catch (_err) {}
+        if (customGuest && modalsCtrl && typeof modalsCtrl.markGuestWelcomeSeen === 'function') {
           modalsCtrl.markGuestWelcomeSeen();
         }
-      }
-      if (!state.wsAuthenticated) {
+        sendClientHello();
         sendHubPresence(true);
       }
       if (state.lobbyClient && state.lobbyClient.canAct()) {
@@ -1818,7 +1987,13 @@
           pass: typeof res.pass === 'string' ? res.pass : '',
           fetchedAt: Date.now(),
         };
+        if (res.you && typeof res.you === 'object' && typeof res.you.name === 'string' && res.you.name.trim()) {
+          state.discordUser = parseHubYouPayload(res.you, state.discordUser);
+          state.myGuestHandle = '';
+        }
         markInitialAuthResolved(true);
+        updateProfileHeader();
+        if (nameSheetCtrl) nameSheetCtrl.onYouUpdated();
         refreshRejoinMatchOffer(true);
       } else if (!state.wsAuthenticated) {
         markInitialAuthResolved(false);
@@ -1898,6 +2073,7 @@
     }
     if (typeof g.mute === 'boolean') snap.mute = g.mute;
     if (typeof g.healthChanges === 'boolean') snap.healthChanges = g.healthChanges;
+    if (typeof g.autoPlayPotg === 'boolean') snap.autoPlayPotg = g.autoPlayPotg;
     if (typeof g.chat === 'boolean') snap.chat = g.chat;
     if (g.antHealth === 'hurt' || g.antHealth === 'all' || g.antHealth === 'off') snap.antHealth = g.antHealth;
     if (g.antHealthStyle === 'bar' || g.antHealthStyle === 'number') snap.antHealthStyle = g.antHealthStyle;
@@ -1943,7 +2119,7 @@
       const GAME_KEYS = [
         'master', 'mute', 'soundVolume', 'musicVolume', 'weatherVolume', 'cantGoVolume',
         'scrollSpeed', 'cursorSize', 'zoomEnabled', 'showFps', 'showPing', 'antHealth',
-        'antHealthStyle', 'healthChanges', 'chatFilter', 'chat', 'hideTutorialBanner', 'hotkeys',
+        'antHealthStyle', 'healthChanges', 'autoPlayPotg', 'chatFilter', 'chat', 'hideTutorialBanner', 'hotkeys',
       ];
       for (const k of CLIENT_KEYS) {
         if (cloud[k] !== undefined) clientPatch[k] = cloud[k];
@@ -2222,7 +2398,8 @@
     state.rejoinLastCheckAt = now;
     try {
       const authed = Boolean(state.wsAuthenticated || state.discordUser || state.initialAuthSignedIn);
-      const res = await platform.checkActiveMatch({ authed });
+      const skipRoom = state.activeView === 'lobby' && state.lobby.roomCode ? state.lobby.roomCode : '';
+      const res = await platform.checkActiveMatch({ authed, skipRoom });
       const nextOffer = res && res.ok && res.match && typeof res.match === 'object' && res.match.room
         ? res.match
         : null;
@@ -2288,6 +2465,7 @@
     }
     setMobilePlayersDrawer(false);
     if (chatPlusCtrl) chatPlusCtrl.closePlayerMenu();
+    closePingPopover();
     state.activeView = view;
     $('viewHub').classList.toggle('hidden', view !== 'hub');
     $('viewLobby').classList.toggle('hidden', view !== 'lobby');
@@ -2381,8 +2559,8 @@
 
   function syncGlobalChatAuthLock() {
     const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
-    const reconnectingAuth = Boolean(!signedIn && state.wsReconnecting && state.discordUser && state.discordUser.name);
-    const showComposer = signedIn || reconnectingAuth;
+    const pendingAuth = Boolean(!signedIn && isKnownSignedIn());
+    const showComposer = signedIn || pendingAuth;
     const inLobby = state.activeView === 'lobby';
     const isRoom = state.activeChatTab === 'room' && inLobby;
     const form = $('globalChatForm');
@@ -2396,8 +2574,10 @@
 
     if (input) {
       input.disabled = !signedIn;
-      if (reconnectingAuth) {
-        input.placeholder = 'Reconnecting to chat...';
+      if (pendingAuth) {
+        input.placeholder = navigator.onLine === false
+          ? 'Chat offline...'
+          : (state.wsReconnecting ? 'Reconnecting to chat...' : 'Connecting to chat...');
       } else if (w <= 560) {
         input.placeholder = signedIn ? 'Message...' : 'Sign in to chat';
       } else if (w <= 860) {
@@ -2433,8 +2613,8 @@
     if (typeof modalsCtrl !== 'undefined' && modalsCtrl && typeof modalsCtrl.refreshProfileCard === 'function') {
       modalsCtrl.refreshProfileCard();
     }
-    const signedIn = Boolean((state.wsAuthenticated || state.wsReconnecting) && state.discordUser && state.discordUser.name);
-    const reconnectingAuth = Boolean(state.wsReconnecting && !state.wsConnected && state.discordUser && state.discordUser.name);
+    const signedIn = isKnownSignedIn();
+    const reconnectingAuth = Boolean(signedIn && !state.wsAuthenticated);
     const name = getActivePlayerName();
     const role = signedIn ? (state.discordUser.role || 'none') : 'none';
     const nameEl = $('profileName');
@@ -2503,7 +2683,9 @@
         else if (ch && ch.nodeType === 3 && ch.textContent !== avatarInitial) ch.textContent = avatarInitial;
       }
     }
-    let statusText = signedIn ? (reconnectingAuth ? (navigator.onLine === false ? 'Offline' : 'Reconnecting...') : 'Discord') : 'Guest';
+    let statusText = signedIn
+      ? (reconnectingAuth ? (navigator.onLine === false ? 'Offline' : (state.wsReconnecting ? 'Reconnecting...' : 'Connecting...')) : 'Discord')
+      : 'Guest';
     if (state.gameRunning) {
       statusText = (state.gameLaunchKind === 'spectate' || state.gameLaunchKind === 'replay') ? 'Spectating' : 'In Match';
     }
@@ -2650,6 +2832,10 @@
         takenCount: layout.takenCount,
         emptySlots: layout.emptySlots,
       };
+      const serverProtocol =
+        (window.AntsProtocolGuard && typeof window.AntsProtocolGuard.extractServerProtocol === 'function')
+          ? window.AntsProtocolGuard.extractServerProtocol(result)
+          : (Number.isInteger(result.serverProtocol) ? result.serverProtocol : null);
       state.hub = {
         online: Boolean(result.online),
         serverUrl: result.serverUrl || state.settings.serverUrl,
@@ -2657,6 +2843,7 @@
         lobbies,
         live,
         stats: result.stats || null,
+        serverProtocol,
         pool,
         layout,
         error: result.error || '',
@@ -2664,6 +2851,7 @@
     } catch (_err) {
       state.hub.online = false;
     }
+    syncProtocolMismatchGuard();
     if (modalsCtrl && typeof modalsCtrl.syncHostPromptOnline === 'function') {
       modalsCtrl.syncHostPromptOnline();
     }
@@ -2924,6 +3112,15 @@
     return { isPrivate, isStarting, isReserved, isFull, freeSeats, filled, size, joinable, badgeText, badgeCls, footerNote, actionLabel };
   }
 
+  function buildFowBadge(enabled) {
+    const badge = el('span', enabled ? 'badge fow-on' : 'badge fow-off', enabled ? 'FOW ON' : 'FOW OFF');
+    const label = enabled ? 'Fog of War: On' : 'Fog of War: Off';
+    badge.setAttribute('role', 'img');
+    badge.setAttribute('title', label);
+    badge.setAttribute('aria-label', label);
+    return badge;
+  }
+
   function buildOpenRoomCard(room, myRoomCodeLower) {
     const status = describeListedLobbyStatusSafe(room);
     const isPrivate = status.isPrivate;
@@ -2964,7 +3161,6 @@
     const subParts = [];
     if (customTitle) subParts.push(formatMapLabel(room.map));
     subParts.push(modeLabel);
-    if (room.fog) subParts.push('Fog of War');
     headText.appendChild(el('div', 'card-meta', subParts.join(' \u00b7 ')));
     header.appendChild(headText);
 
@@ -3000,6 +3196,7 @@
     card.appendChild(buildLobbyRosterGrid(rosterEntries, size));
 
     const footer = el('div', 'card-footer');
+    footer.appendChild(buildFowBadge(room.fog));
     footer.appendChild(el('span', 'card-foot-note', status.footerNote));
 
     if (isYourRoom) {
@@ -3450,6 +3647,7 @@
     }
 
     const footer = el('div', 'card-footer');
+    if (typeof match.fog === 'boolean') footer.appendChild(buildFowBadge(match.fog));
     if (is187) {
       const totalCount = players.length || match.scores?.length || 2;
       const activeCount = totalCount - players.filter((_, i) => inactive(i)).length;
@@ -3567,6 +3765,7 @@
       title,
       match.map || '',
       match.mode || '',
+      typeof match.fog === 'boolean' ? (match.fog ? 1 : 0) : -1,
       formatMatchClock(secs),
       match.paused === true ? 1 : 0,
       stats,
@@ -4647,6 +4846,10 @@
         [NET.REJECT.MatchRunning]: `Match in "${code}" is already in progress.`,
       };
       const isVersionMismatch = reason === NET.REJECT.VersionMismatch;
+      if (isVersionMismatch) {
+        state.protocolRejectedMismatch = true;
+        if (typeof syncProtocolMismatchGuard === 'function') syncProtocolMismatchGuard();
+      }
       const errMsg = reasonMessages[reason] || (ev && ev.error) || `Could not connect to room ${code}.`;
       showToast(errMsg, true);
       if (isJoining || isVersionMismatch) {
@@ -4657,10 +4860,15 @@
         renderLobbyView();
       }
       sendHubPresence(true);
-      if (isVersionMismatch && platform && typeof platform.checkForUpdates === 'function') {
-        Promise.resolve(platform.checkForUpdates())
-          .then((res) => { if (res) applyUpdaterStatus(res); })
-          .catch(() => {});
+      if (isVersionMismatch) {
+        if (typeof focusProtocolMismatchBanner === 'function') focusProtocolMismatchBanner();
+        if (typeof triggerUpdateCheck === 'function') {
+          triggerUpdateCheck({ openSettings: false }).catch(() => {});
+        } else if (platform && typeof platform.checkForUpdates === 'function') {
+          Promise.resolve(platform.checkForUpdates())
+            .then((res) => { if (res && typeof applyUpdaterStatus === 'function') applyUpdaterStatus(res); })
+            .catch(() => {});
+        }
       }
     });
 
@@ -4672,16 +4880,16 @@
         state.lobby.connecting = false;
         state.lobby.serverRoom = null;
         if (state.activeView === 'lobby') {
+          renderLobbyView();
           $('roomChatSub').textContent = `Room ${code} \u00b7 Offline (Local launch ready)`;
-          updateLaunchSummary();
         }
         sendHubPresence(true);
       } else if (st === 'online') {
         clearTimeout(connectUnlockTimer);
         state.lobby.connecting = false;
         if (state.activeView === 'lobby') {
+          renderLobbyView();
           $('roomChatSub').textContent = `Room ${code} \u00b7 Live`;
-          updateLaunchSummary();
         }
       } else if (st === 'closed' || st === 'refused' || st === 'removed' || st === 'superseded') {
         clearTimeout(connectUnlockTimer);
@@ -4689,7 +4897,7 @@
         state.lobby.connecting = false;
         state.lobby.serverRoom = null;
         state.lobby.starting = false;
-        if (state.activeView === 'lobby') updateLaunchSummary();
+        if (state.activeView === 'lobby') renderLobbyView();
         sendHubPresence(true);
       }
     });
@@ -4756,6 +4964,16 @@
     state.lobby.wsPath = typeof options.wsPath === 'string' && /^\/ws(?:\/[a-z0-9_-]{1,32})?$/.test(options.wsPath.trim()) ? options.wsPath.trim() : '/ws';
 
     const canConnectOnline = Boolean(window.AntsLobbyNet) && (state.hub.online || state.wsConnected || isJoining);
+    if (canConnectOnline && typeof isOnlineProtocolMismatched === 'function' && isOnlineProtocolMismatched()) {
+      const msg = (state.protocolGuard && state.protocolGuard.detail)
+        || 'Update required — your client protocol does not match the live server.';
+      showToast(msg, true);
+      if (typeof focusProtocolMismatchBanner === 'function') focusProtocolMismatchBanner();
+      if (platform && platform.isElectron && typeof triggerUpdateCheck === 'function') {
+        triggerUpdateCheck({ openSettings: false }).catch(() => {});
+      }
+      return;
+    }
     if (canConnectOnline) {
       connectLobbyClient({
         code,
@@ -4996,10 +5214,18 @@
     }
 
     const visBadge = $('lobbyVisBadge');
+    const isOfflineRoom = !isConnected && !state.lobby.connecting;
     const connStateTag = state.lobby.connecting ? ' \u00b7 Connecting...' : (isConnected ? '' : ' \u00b7 Offline');
-    if (vis === 'public') {
+    if (isOfflineRoom) {
+      visBadge.className = 'badge offline';
+      visBadge.textContent = vis === 'public' ? 'Offline \u00b7 Local Only' : 'Offline \u00b7 Private';
+      $('lobbySubtitle').textContent = 'Not connected to game server — this room is NOT listed in Public Lobbies. Launch locally with bots or reconnect.';
+      $('roomCodePill').classList.remove('hidden');
+      $('roomCodeText').textContent = `CODE: ${state.lobby.roomCode}`;
+      $('roomChatSub').textContent = `Room ${state.lobby.roomCode} \u00b7 ${vis === 'public' ? 'Public' : 'Private'}${connStateTag}`;
+    } else if (vis === 'public') {
       visBadge.className = 'badge open';
-      visBadge.textContent = 'Public Game';
+      visBadge.textContent = state.lobby.connecting ? 'Public \u00b7 Connecting...' : 'Public Game';
       $('lobbySubtitle').textContent = isLeader
         ? 'Listed in Open & Waiting Rooms so players can join, or fill seats with bots.'
         : 'Joined public lobby — click READY when you are ready for the host to start.';
@@ -5007,11 +5233,11 @@
       $('roomCodeText').textContent = `CODE: ${state.lobby.roomCode}`;
       $('roomChatSub').textContent = `Room ${state.lobby.roomCode} \u00b7 Public${connStateTag}`;
     } else {
-      visBadge.className = 'badge locked';
-      visBadge.textContent = 'Private Game';
+      visBadge.className = 'badge private';
+      visBadge.textContent = state.lobby.connecting ? 'Private \u00b7 Connecting...' : 'Private \u00b7 Unlisted';
       $('lobbySubtitle').textContent = isLeader
-        ? 'Share the room code or invite link so friends can join, or fill seats with bots.'
-        : 'Joined private lobby — click READY when you are ready for the host to start.';
+        ? 'Private room (hidden from Public Lobbies) — share the room code or invite link so friends can join, or switch to Public.'
+        : 'Joined private unlisted lobby — click READY when you are ready for the host to start.';
       $('roomCodePill').classList.remove('hidden');
       $('roomCodeText').textContent = `CODE: ${state.lobby.roomCode}`;
       $('roomChatSub').textContent = `Room ${state.lobby.roomCode} \u00b7 Private${connStateTag}`;
@@ -5047,6 +5273,11 @@
 
   function toggleGuestReady() {
     if (!state.lobbyClient || !state.lobbyClient.canAct()) return;
+    if (isOnlineProtocolMismatched()) {
+      showToast((state.protocolGuard && state.protocolGuard.detail) || 'Update required before readying up for online matches.', true);
+      focusProtocolMismatchBanner();
+      return;
+    }
     const ok = state.lobbyClient.setReady(!state.lobby.ready);
     if (!ok) showToast('Wait a moment before toggling Ready again.', true);
   }
@@ -5282,6 +5513,211 @@
       }
     }
     return null;
+  }
+
+  function lookupHubPlayerProtocol(playerName) {
+    const target = stripPlayerNameDecoration(playerName);
+    if (!target) return null;
+    const guardApi = window.AntsProtocolGuard;
+    const norm = guardApi && typeof guardApi.normalizeProtocolNumber === 'function'
+      ? guardApi.normalizeProtocolNumber
+      : (v) => (Number.isInteger(v) && v >= 1 && v <= 65535 ? v : null);
+    const lists = [state.onlinePlayers, state.hub && state.hub.players];
+    for (const list of lists) {
+      if (!Array.isArray(list)) continue;
+      for (const p of list) {
+        if (p && typeof p.name === 'string' && stripPlayerNameDecoration(p.name) === target) {
+          const proto = norm(p.proto !== undefined ? p.proto : p.protocol);
+          if (proto !== null) return proto;
+        }
+      }
+    }
+    return null;
+  }
+
+  function getClientProtocolSnapshot() {
+    const guardApi = window.AntsProtocolGuard;
+    const lobbyProtocol = (window.AntsLobbyNet && Number.isInteger(window.AntsLobbyNet.PROTOCOL))
+      ? window.AntsLobbyNet.PROTOCOL
+      : null;
+    const rawInfoProto = state.platformInfo && state.platformInfo.clientProtocol !== undefined
+      ? state.platformInfo.clientProtocol
+      : null;
+    if (guardApi && typeof guardApi.resolveClientProtocol === 'function') {
+      return guardApi.resolveClientProtocol({
+        isElectron: Boolean(platform && platform.isElectron),
+        binaryProtocol: platform && platform.isElectron ? rawInfoProto : null,
+        lobbyProtocol,
+      });
+    }
+    const protocol = (platform && platform.isElectron && Number.isInteger(rawInfoProto)) ? rawInfoProto : lobbyProtocol;
+    return {
+      protocol,
+      binaryProtocol: platform && platform.isElectron && Number.isInteger(rawInfoProto) ? rawInfoProto : null,
+      lobbyProtocol,
+      binaryLobbyMismatch: false,
+    };
+  }
+
+  function getEffectiveServerProtocol() {
+    const guardApi = window.AntsProtocolGuard;
+    const norm = guardApi && typeof guardApi.normalizeProtocolNumber === 'function'
+      ? guardApi.normalizeProtocolNumber
+      : (v) => (Number.isInteger(v) && v >= 1 && v <= 65535 ? v : null);
+    const fromHub = norm(state.hub && state.hub.serverProtocol);
+    if (fromHub !== null) return fromHub;
+    return norm(state.hubGameProtocol);
+  }
+
+  function isOnlineProtocolMismatched() {
+    return Boolean(state.protocolGuard && state.protocolGuard.mismatch);
+  }
+
+  function getSeatProtocolForDisplay(seat) {
+    if (!seat || (seat.role !== 'you' && seat.role !== 'human')) return null;
+    if (seat.role === 'you') {
+      return getClientProtocolSnapshot().protocol;
+    }
+    return lookupHubPlayerProtocol(seat.name || '');
+  }
+
+  function getLobbySeatProtocolMismatches() {
+    const serverProto = getEffectiveServerProtocol();
+    const guardApi = window.AntsProtocolGuard;
+    if (!guardApi || typeof guardApi.findMismatchedLobbySeats !== 'function' || serverProto === null) {
+      return [];
+    }
+    return guardApi.findMismatchedLobbySeats(state.lobby.seats, serverProto, (seat) => getSeatProtocolForDisplay(seat));
+  }
+
+  function renderProtocolMismatchBanner() {
+    const bar = $('protocolMismatchBar');
+    if (!bar) return;
+    const guard = state.protocolGuard;
+    if (!guard || !guard.mismatch) {
+      bar.classList.add('hidden');
+      bar.classList.remove('is-pulse');
+      return;
+    }
+    const titleEl = $('protocolMismatchTitle');
+    const detailEl = $('protocolMismatchDetail');
+    const actionBtn = $('btnProtocolUpdateAction');
+    const webBtn = $('btnProtocolPlayWeb');
+    if (titleEl) titleEl.textContent = guard.headline || 'Update required';
+    if (detailEl) detailEl.textContent = guard.detail || 'Your client protocol does not match the live server.';
+    if (actionBtn) {
+      actionBtn.classList.remove('is-ready');
+      if (!platform || !platform.isElectron) {
+        actionBtn.disabled = false;
+        actionBtn.textContent = '\u21bb Reload Page';
+        actionBtn.title = 'Reload this page to get the latest web client';
+      } else {
+        const up = state.updaterStatus || { status: 'idle' };
+        if (up.status === 'downloaded') {
+          actionBtn.disabled = false;
+          actionBtn.textContent = '\u21bb Update & Restart';
+          actionBtn.title = 'Restart now to install the downloaded update';
+          actionBtn.classList.add('is-ready');
+        } else if (up.status === 'available' && up.manualDownload) {
+          actionBtn.disabled = false;
+          actionBtn.textContent = 'Download Update';
+          actionBtn.title = 'Download the latest release from GitHub';
+          actionBtn.classList.add('is-ready');
+        } else if (up.status === 'downloading') {
+          const pct = Number.isFinite(Number(up.percent)) ? Math.max(0, Math.min(100, Math.round(Number(up.percent)))) : 0;
+          actionBtn.disabled = true;
+          actionBtn.textContent = `Downloading Update (${pct}%)...`;
+          actionBtn.title = 'Downloading update in the background';
+        } else if (up.status === 'checking' || up.status === 'available') {
+          actionBtn.disabled = true;
+          actionBtn.textContent = 'Checking for Updates...';
+          actionBtn.title = 'Checking for desktop client updates';
+        } else {
+          actionBtn.disabled = false;
+          actionBtn.textContent = 'Check for Updates';
+          actionBtn.title = 'Check for desktop client updates now';
+        }
+      }
+    }
+    if (webBtn) {
+      webBtn.classList.toggle('hidden', !(platform && platform.isElectron));
+    }
+    bar.classList.remove('hidden');
+  }
+
+  let protocolBannerPulseTimer = null;
+  function focusProtocolMismatchBanner() {
+    renderProtocolMismatchBanner();
+    const bar = $('protocolMismatchBar');
+    if (!bar || bar.classList.contains('hidden')) return;
+    bar.classList.remove('is-pulse');
+    void bar.offsetWidth;
+    bar.classList.add('is-pulse');
+    if (protocolBannerPulseTimer) clearTimeout(protocolBannerPulseTimer);
+    protocolBannerPulseTimer = setTimeout(() => {
+      protocolBannerPulseTimer = null;
+      bar.classList.remove('is-pulse');
+    }, 1600);
+  }
+
+  function syncProtocolMismatchGuard() {
+    const guardApi = window.AntsProtocolGuard;
+    const snap = getClientProtocolSnapshot();
+    const serverProtocol = getEffectiveServerProtocol();
+    if (
+      state.protocolRejectedMismatch &&
+      snap.protocol !== null &&
+      serverProtocol !== null &&
+      snap.protocol === serverProtocol &&
+      !snap.binaryLobbyMismatch
+    ) {
+      state.protocolRejectedMismatch = false;
+    }
+    const prevMismatch = Boolean(state.protocolGuard && state.protocolGuard.mismatch);
+    const nextGuard = (guardApi && typeof guardApi.evaluateProtocolCompatibility === 'function')
+      ? guardApi.evaluateProtocolCompatibility({
+          isElectron: Boolean(platform && platform.isElectron),
+          online: Boolean(state.hub.online || state.wsConnected || state.lobby.connected),
+          clientProtocol: snap.protocol,
+          binaryProtocol: snap.binaryProtocol,
+          lobbyProtocol: snap.lobbyProtocol,
+          serverProtocol,
+          rejectedVersionMismatch: state.protocolRejectedMismatch,
+        })
+      : {
+          status: 'unknown',
+          mismatch: false,
+          reason: 'unknown',
+          clientProtocol: snap.protocol,
+          serverProtocol,
+          binaryProtocol: snap.binaryProtocol,
+          lobbyProtocol: snap.lobbyProtocol,
+          headline: '',
+          detail: '',
+          shortBadge: '',
+          canHostOnline: true,
+          canJoinOnline: true,
+          canReadyOrStartOnline: true,
+        };
+    state.protocolGuard = nextGuard;
+    renderProtocolMismatchBanner();
+    if (modalsCtrl && typeof modalsCtrl.syncHostPromptOnline === 'function') {
+      modalsCtrl.syncHostPromptOnline();
+    }
+    if (nextGuard.mismatch && platform && platform.isElectron) {
+      const triggerKey = `${nextGuard.clientProtocol || 'none'}:${nextGuard.serverProtocol || 'none'}:${nextGuard.reason}`;
+      if (state.protocolAutoUpdateKey !== triggerKey) {
+        state.protocolAutoUpdateKey = triggerKey;
+        triggerUpdateCheck({ openSettings: false }).catch(() => {});
+      }
+    } else if (!nextGuard.mismatch) {
+      state.protocolAutoUpdateKey = '';
+    }
+    if (state.activeView === 'lobby' && (prevMismatch !== nextGuard.mismatch || nextGuard.mismatch)) {
+      if (!state.colorPopover.el) renderSeatCards();
+      updateLaunchSummary();
+    }
+    return nextGuard;
   }
 
   function isSelfWhoRow(item, myNameLower) {
@@ -5785,15 +6221,31 @@
       }
 
       let seatPingTooltip = '';
+      let seatPingVal = null;
       if (seat.role === 'you' || seat.role === 'human') {
         const directPing = normalizePingMs(seat.rtt);
         const ownPing = seat.role === 'you' ? normalizePingMs(state.myPingMs) : null;
         const hubPing = lookupHubPlayerPing(seat.name || (seat.role === 'you' ? playerName : ''));
         const pingVal = directPing !== null ? directPing : (ownPing !== null ? ownPing : hubPing);
-        const { node: bars, tooltip } = buildPingBars(pingVal, 'Ping: measuring...');
+        seatPingVal = pingVal;
+        const seatLabelName = seat.name || (seat.role === 'you' ? playerName : '');
+        const { node: bars, tooltip } = buildPingBars(pingVal, 'Ping: measuring...', { playerName: seatLabelName });
         seatPingTooltip = tooltip;
         card.title = tooltip;
+        if (card.dataset) card.dataset.pingMs = pingVal !== null ? String(pingVal) : '';
         headRight.appendChild(bars);
+        const seatServerProto = (isConnected && typeof getEffectiveServerProtocol === 'function') ? getEffectiveServerProtocol() : null;
+        const protoGuardApi = typeof window !== 'undefined' && window ? window.AntsProtocolGuard : null;
+        const seatProtoCheck = (protoGuardApi && typeof protoGuardApi.evaluateSeatProtocol === 'function' && seatServerProto !== null && typeof getSeatProtocolForDisplay === 'function')
+          ? protoGuardApi.evaluateSeatProtocol(getSeatProtocolForDisplay(seat), seatServerProto)
+          : { mismatch: false, badgeText: '', tooltip: '' };
+        const ownProtoBlocked = typeof isOnlineProtocolMismatched === 'function' && isOnlineProtocolMismatched();
+        if (seatProtoCheck.mismatch) {
+          const protoBadge = el('span', 'badge proto-mismatch seat-proto-mismatch-badge', `\u26a0 ${seatProtoCheck.badgeText}`);
+          protoBadge.title = seatProtoCheck.tooltip;
+          headRight.appendChild(protoBadge);
+          card.title = seatProtoCheck.tooltip;
+        }
         if (isHostSeat) {
           headRight.appendChild(el('span', 'badge host-crown seat-status-badge', seat.role === 'you' ? '\u2655 Host \u00b7 You' : '\u2655 Host'));
         } else if (seat.role === 'you' && isConnected && !isLeader && seat.mustReady) {
@@ -5803,8 +6255,10 @@
             seat.ready ? 'READY \u2713' : 'READY UP'
           );
           rowReadyBtn.type = 'button';
-          rowReadyBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting;
-          rowReadyBtn.title = seat.ready ? 'Click to unready' : 'Click to signal the host you are ready';
+          rowReadyBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting || ownProtoBlocked;
+          rowReadyBtn.title = ownProtoBlocked
+            ? ((state.protocolGuard && state.protocolGuard.detail) || 'Update required before readying up')
+            : (seat.ready ? 'Click to unready' : 'Click to signal the host you are ready');
           rowReadyBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
             toggleGuestReady();
@@ -5820,10 +6274,11 @@
         }
       } else {
         card.title = '';
+        if (card.dataset) card.dataset.pingMs = '';
         const [bCls, bLbl] = badgeMap[seat.role] || badgeMap.empty;
         headRight.appendChild(el('span', `${bCls} seat-status-badge`, bLbl));
       }
-      return seatPingTooltip;
+      return { tooltip: seatPingTooltip, pingVal: seatPingVal };
     };
 
     const existingCards = Array.from(grid.children || []);
@@ -5921,7 +6376,9 @@
       head.appendChild(colorWrap);
 
       const headRight = el('div', 'seat-head-right');
-      const seatPingTooltip = populateHeadRight(headRight, card, idx, seat, isHostSeat);
+      const seatPingInfo = populateHeadRight(headRight, card, idx, seat, isHostSeat);
+      const seatPingTooltip = seatPingInfo && typeof seatPingInfo === 'object' ? seatPingInfo.tooltip : (seatPingInfo || '');
+      const seatPingVal = seatPingInfo && typeof seatPingInfo === 'object' ? seatPingInfo.pingVal : null;
       head.appendChild(headRight);
       card.appendChild(head);
 
@@ -5937,6 +6394,7 @@
           detail: 'In your lobby',
           isLobbySeat: true,
           seatIndex: idx,
+          pingMs: seatPingVal,
         };
         card.classList.add('has-player-menu');
         card.addEventListener('contextmenu', (ev) => {
@@ -6015,7 +6473,7 @@
           card.addEventListener('contextmenu', (ev) => {
             ev.preventDefault();
             ev.stopPropagation();
-            chatPlusCtrl.openPlayerMenu({ name: selfSeatName, state: 'wait', detail: 'In your lobby (You)', isLobbySeat: true, seatIndex: idx }, ev);
+            chatPlusCtrl.openPlayerMenu({ name: selfSeatName, state: 'wait', detail: 'In your lobby (You)', isLobbySeat: true, seatIndex: idx, pingMs: seatPingVal }, ev);
           });
         }
         const labelMap = {
@@ -6054,7 +6512,9 @@
         ev.preventDefault();
         ev.stopPropagation();
         const selfSeatName = curSeat.name || getActivePlayDisplayName();
-        chatPlusCtrl.openPlayerMenu({ name: selfSeatName, state: 'wait', detail: 'In your lobby (You)', isLobbySeat: true, seatIndex: idx }, ev);
+        const rawDatasetPing = card.dataset && card.dataset.pingMs !== '' ? Number(card.dataset.pingMs) : null;
+        const selfSeatPing = normalizePingMs(rawDatasetPing !== null ? rawDatasetPing : state.myPingMs);
+        chatPlusCtrl.openPlayerMenu({ name: selfSeatName, state: 'wait', detail: 'In your lobby (You)', isLobbySeat: true, seatIndex: idx, pingMs: selfSeatPing }, ev);
       });
 
       const sel = el('select', 'ui-select');
@@ -6548,16 +7008,22 @@
       }
     }
 
+    const ownProtoMismatch = isConnected && typeof isOnlineProtocolMismatched === 'function' && isOnlineProtocolMismatched();
+    const seatProtoMismatches = (isConnected && typeof getLobbySeatProtocolMismatches === 'function') ? getLobbySeatProtocolMismatches() : [];
+    const anyProtoMismatch = ownProtoMismatch || seatProtoMismatches.length > 0;
+
     if (isConnected && !isLeader) {
       startBtn.classList.add('hidden');
       if (readyBtn) {
         readyBtn.classList.remove('hidden');
-        readyBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting;
+        readyBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting || ownProtoMismatch;
         readyBtn.classList.toggle('is-ready', Boolean(state.lobby.ready));
         if (readyLbl) readyLbl.textContent = state.lobby.ready ? 'READY \u2713' : 'READY UP';
       }
       if (!state.gameRunning && !state.gameLaunching) {
-        $('launchStatusBadge').textContent = state.lobby.ready ? 'Ready! Waiting for host to start...' : 'Click READY UP to signal host';
+        $('launchStatusBadge').textContent = ownProtoMismatch
+          ? `Update required (${(state.protocolGuard && state.protocolGuard.shortBadge) || 'Protocol mismatch'})`
+          : (state.lobby.ready ? 'Ready! Waiting for host to start...' : 'Click READY UP to signal host');
       }
     } else {
       startBtn.classList.remove('hidden');
@@ -6567,7 +7033,7 @@
         const waitSeats = window.AntsLobbyNet.waitingFor(state.lobby.serverRoom);
         waitingNames = waitSeats.map((s) => (state.lobby.serverRoom.slots[s] && state.lobby.serverRoom.slots[s].name) || SEAT_META[s].name);
       }
-      const nowAllReady = Boolean(isConnected && isLeader && readyInfo.totalGuests > 0 && readyInfo.allReady);
+      const nowAllReady = Boolean(isConnected && isLeader && readyInfo.totalGuests > 0 && readyInfo.allReady && !anyProtoMismatch);
       if (nowAllReady && !state.lobby.wasAllGuestsReady) {
         if (chatPlusCtrl && typeof chatPlusCtrl.playAllReadyChime === 'function') {
           chatPlusCtrl.playAllReadyChime();
@@ -6578,11 +7044,18 @@
       }
       state.lobby.wasAllGuestsReady = nowAllReady;
 
-      startBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting || state.lobby.connecting;
+      startBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting || state.lobby.connecting || anyProtoMismatch;
       if (!state.gameRunning && !state.gameLaunching) {
-        $('launchStatusBadge').textContent = waitingNames.length
-          ? `Waiting for Ready: ${waitingNames.join(', ')}`
-          : (isConnected && readyInfo.totalGuests > 0 ? 'All players Ready \u2014 click START GAME!' : 'Returns to lobby on exit');
+        if (ownProtoMismatch) {
+          $('launchStatusBadge').textContent = `Update required (${(state.protocolGuard && state.protocolGuard.shortBadge) || 'Protocol mismatch'})`;
+        } else if (seatProtoMismatches.length > 0) {
+          const names = seatProtoMismatches.map((m) => `${m.name} (v${m.peerProtocol})`).join(', ');
+          $('launchStatusBadge').textContent = `Blocked \u2014 outdated client: ${names}`;
+        } else {
+          $('launchStatusBadge').textContent = waitingNames.length
+            ? `Waiting for Ready: ${waitingNames.join(', ')}`
+            : (isConnected && readyInfo.totalGuests > 0 ? 'All players Ready \u2014 click START GAME!' : 'Returns to lobby on exit');
+        }
       }
     }
   }
@@ -6604,6 +7077,17 @@
 
     // Connected to live server lobby over /ws
     if (state.lobbyClient && state.lobbyClient.canAct()) {
+      if (typeof isOnlineProtocolMismatched === 'function' && isOnlineProtocolMismatched()) {
+        showToast((state.protocolGuard && state.protocolGuard.detail) || 'Update required before starting online matches.', true);
+        if (typeof focusProtocolMismatchBanner === 'function') focusProtocolMismatchBanner();
+        return;
+      }
+      const seatMismatches = typeof getLobbySeatProtocolMismatches === 'function' ? getLobbySeatProtocolMismatches() : [];
+      if (seatMismatches.length > 0) {
+        const summary = seatMismatches.map((m) => `${m.name} (Protocol v${m.peerProtocol})`).join(', ');
+        showToast(`Cannot start — outdated client in lobby: ${summary}.`, true);
+        return;
+      }
       if (!state.lobbyClient.isLeader()) {
         showToast('Only the lobby leader can start the match.', true);
         return;
@@ -6757,6 +7241,14 @@
   async function joinOnlineRoom(code, slotNumber, joinOpts) {
     const clean = String(code || '').trim().toLowerCase().replace(/\s+/g, '-');
     if (!clean) { showToast('Enter a room code to join.', true); return; }
+    if (isOnlineProtocolMismatched()) {
+      showToast((state.protocolGuard && state.protocolGuard.detail) || 'Update required before joining online rooms.', true);
+      focusProtocolMismatchBanner();
+      if (platform && platform.isElectron) {
+        triggerUpdateCheck({ openSettings: false }).catch(() => {});
+      }
+      return;
+    }
     const fromExternal = Boolean(joinOpts && joinOpts.fromExternal);
     const joinWsPath = joinOpts && typeof joinOpts.wsPath === 'string' ? joinOpts.wsPath : '';
     if (window.AntsLobbyNet) {
@@ -7003,6 +7495,7 @@
           ...(!isGuest && typeof row.code === 'string' && row.code ? { code: row.code } : {}),
           ...(typeof row.client === 'string' && row.client ? { client: row.client } : {}),
           ...(typeof row.client_ver === 'string' && row.client_ver ? { client_ver: row.client_ver } : {}),
+          ...(Number.isInteger(row.proto) && row.proto >= 1 && row.proto <= 65535 ? { proto: row.proto } : {}),
           ...(rowPing !== null ? { ping: rowPing } : {}),
         });
       }
@@ -7251,6 +7744,7 @@
       state.wsReconnecting = true;
     } else {
       state.wsReconnecting = false;
+      state.initialAuthSignedIn = false;
       state.discordUser = null;
     }
     state.myWhoRowId = null;
@@ -7301,6 +7795,12 @@
     }
     const payload = { t: 'client', platform: clientPlatform };
     if (version && /^[0-9A-Za-z._-]{1,24}$/.test(version)) payload.version = version;
+    if (state.hubSupportsClientProto) {
+      const clientProto = getClientProtocolSnapshot().protocol;
+      if (Number.isInteger(clientProto) && clientProto >= 1 && clientProto <= 65535) {
+        payload.protocol = clientProto;
+      }
+    }
     if (!state.wsAuthenticated && !state.discordUser) {
       const gname = resolveGuestDisplayNameSafe(loadStoredGuestName());
       if (gname) payload.guestName = gname;
@@ -7739,6 +8239,14 @@
       }
       if (msg.login === false) state.hubLoginDisabled = true;
       else if (msg.login === true) state.hubLoginDisabled = false;
+      state.hubSupportsClientProto = msg.client_proto === true;
+      state.hubGameProtocol = (Number.isInteger(msg.game_protocol) && msg.game_protocol >= 1 && msg.game_protocol <= 65535)
+        ? msg.game_protocol
+        : null;
+      if (typeof syncProtocolMismatchGuard === 'function') syncProtocolMismatchGuard();
+      if (state.hubSupportsClientProto && typeof sendClientHello === 'function' && state.ws && state.ws.readyState === WebSocket.OPEN) {
+        sendClientHello(state.ws);
+      }
       state.wsReconnecting = false;
       state.myWhoRowId = Number.isInteger(msg.me) && msg.me > 0 ? msg.me : null;
       state.wsAuthenticated = Boolean(msg.you && msg.you.name);
@@ -7931,6 +8439,21 @@
       if (chatImagesCtrl) chatImagesCtrl.onLineReceived(msg);
     } else if (msg.t === 'guest' && typeof msg.h === 'string') {
       state.myGuestHandle = msg.h;
+      if (Number.isInteger(msg.i) && msg.i > 0) state.myWhoRowId = msg.i;
+      if (
+        typeof msg.name === 'string' &&
+        msg.name &&
+        Number.isInteger(state.myWhoRowId) &&
+        state.myWhoRowId > 0 &&
+        state.whoRowsById instanceof Map
+      ) {
+        const existing = state.whoRowsById.get(state.myWhoRowId);
+        if (existing && existing.name !== msg.name) {
+          state.whoRowsById.set(state.myWhoRowId, { ...existing, name: msg.name });
+          state.whoKnownNames.set(state.myWhoRowId, msg.name);
+          state.onlinePlayers = Array.from(state.whoRowsById.values());
+        }
+      }
       renderSidebarPlayers();
     } else if (msg.t === 'channels' && typeof msg.guild === 'string' && Array.isArray(msg.list)) {
       state.discordChannels = { guild: msg.guild, list: msg.list };
@@ -8035,9 +8558,9 @@
       state.wsPingWarmupTimer = null;
       if (ws === state.ws && state.wsConnected) sendHubPingOn(ws);
     }, 450);
-    try { ws.send(JSON.stringify({ t: 'who' })); } catch (_err) {}
     sendClientHello(ws);
     sendHubPresence(true);
+    try { ws.send(JSON.stringify({ t: 'who' })); } catch (_err) {}
     if (state.activeView === 'lobby' && state.lobby.roomCode) {
       if ((!state.lobby.connected || state.lobby.isLeader) && state.lobby.customColors.some(Boolean)) {
         broadcastRoomColors();
@@ -8067,6 +8590,7 @@
         state.wsConnected = false;
         state.wsAuthenticated = false;
         state.wsNextRetryAt = 0;
+        updateProfileHeader();
         renderGlobalChatStatus('connecting');
       },
       onOpen: (ws) => onGlobalChatOpen(ws),
@@ -8299,7 +8823,7 @@
   }
 
   function getCurrentAppVersion() {
-    return (state.platformInfo && state.platformInfo.appVersion) || platform.APP_VERSION || '0.30.0';
+    return (state.platformInfo && state.platformInfo.appVersion) || platform.APP_VERSION || '0.30.2';
   }
 
   function getCurrentBuildInfo() {
@@ -8504,6 +9028,7 @@
       setSettingsButtons('idle');
       setFooterVerState('idle', formatFooterVersionTooltip({ status: 'idle', version: currentVer }));
     }
+    renderProtocolMismatchBanner();
   }
 
   async function triggerUpdateCheck({ openSettings = false } = {}) {
@@ -8953,7 +9478,7 @@
         if (rowInteractive) {
           row.setAttribute('tabindex', '0');
         }
-        const { node: pingBars, tooltip: pingTooltip } = buildPingBars(r.pingVal);
+        const { node: pingBars, tooltip: pingTooltip } = buildPingBars(r.pingVal, 'Ping unavailable', { playerName: r.displayName });
         row.title = rowInteractive
           ? `${r.pres.detail} \u00b7 ${pingTooltip} \u00b7 Right-click for options`
           : `${r.pres.detail} \u00b7 ${pingTooltip}`;
@@ -8961,6 +9486,8 @@
           name: r.displayName,
           tag: r.tag,
           role: r.role,
+          isOnline: true,
+          pingMs: r.pingVal,
           ...(r.isSelfRow ? { isSelf: true } : {}),
           ...(r.isGuest ? { guest: true, isGuest: true, ...(r.rowId > 0 ? { guestHandle: `g${r.rowId}` } : {}) } : {}),
           state: r.pres.dotCls,
@@ -8976,6 +9503,11 @@
             ev.preventDefault();
             ev.stopPropagation();
             chatPlusCtrl.openPlayerMenu(playerMenuPayload, ev);
+          });
+          row.addEventListener('click', (ev) => {
+            if (ev && ev.target && typeof ev.target.closest === 'function' && ev.target.closest('button, a')) return;
+            ev.stopPropagation();
+            chatPlusCtrl.openPlayerMenu(playerMenuPayload, row);
           });
           row.addEventListener('keydown', (ev) => {
             if ((ev.shiftKey && ev.key === 'F10') || ev.key === 'ContextMenu') {
@@ -10033,6 +10565,34 @@
     $('btnUpdateReady').addEventListener('click', () => { platform.installUpdate(); });
     const settingsInstallBtn = $('btnSettingsInstallUpdate');
     if (settingsInstallBtn) settingsInstallBtn.addEventListener('click', () => { platform.installUpdate(); });
+    const protoActionBtn = $('btnProtocolUpdateAction');
+    if (protoActionBtn) {
+      protoActionBtn.addEventListener('click', () => {
+        if (!platform || !platform.isElectron) {
+          if (typeof window !== 'undefined' && window.location && typeof window.location.reload === 'function') {
+            window.location.reload();
+          }
+          return;
+        }
+        const up = state.updaterStatus || { status: 'idle' };
+        if (up.status === 'downloaded' || (up.status === 'available' && up.manualDownload)) {
+          platform.installUpdate();
+        } else {
+          triggerUpdateCheck({ openSettings: false }).catch(() => {});
+        }
+      });
+    }
+    const protoWebBtn = $('btnProtocolPlayWeb');
+    if (protoWebBtn) {
+      protoWebBtn.addEventListener('click', () => {
+        const target = (state.settings && state.settings.serverUrl)
+          || (state.platformInfo && state.platformInfo.serverUrl)
+          || 'https://play.playants.org';
+        if (platform && typeof platform.openExternal === 'function') {
+          Promise.resolve(platform.openExternal(target)).catch(() => {});
+        }
+      });
+    }
     platform.onUpdaterStatus(applyUpdaterStatus);
 
     $('globalChatForm').addEventListener('submit', (ev) => {
@@ -10429,6 +10989,7 @@
 
     state.platformInfo = info || state.platformInfo;
     state.devUser = (state.platformInfo && state.platformInfo.devUser) || '';
+    syncProtocolMismatchGuard();
     state.settings = { ...platform.DEFAULT_SETTINGS, ...(loadedSettings || {}) };
     state.settings.theme = applyTheme(state.settings.theme);
     state.lobby.countdown = Number.isInteger(state.settings.startCardSeconds) ? state.settings.startCardSeconds : 10;
