@@ -70,42 +70,73 @@ float eval_swimmer_buoyant_bob(uint32_t ant_id, float time_sec, float idle_peek)
 }
 float lerpf(float a, float b, float u) noexcept { return a + (b - a) * u; }
 
-// Extracts per-pose-row model-space position of `"lunchbox_socket"` from the baked RGBA32F pose texture.
-std::vector<std::array<float, 3>> extract_lunchbox_socket_rows(const uint8_t* glb_bytes,
-                                                               size_t glb_size,
-                                                               const BakedGltfCpu& cpu) {
-    std::vector<std::array<float, 3>> rows;
+struct LunchboxRigInfo {
+    std::vector<std::array<float, 3>> socket_rows;
+    std::vector<uint8_t> embedded_vis_rows;
+};
+
+// Extracts per-pose-row model-space position of `"lunchbox_socket"` (legacy packs) AND per-pose-row visibility
+// of an embedded animated `"Lunchbox"` mesh node (hyperreal packs) from the baked RGBA32F pose texture (#378).
+LunchboxRigInfo extract_lunchbox_rig_info(const uint8_t* glb_bytes,
+                                          size_t glb_size,
+                                          const BakedGltfCpu& cpu) {
+    LunchboxRigInfo info{};
     if (glb_bytes == nullptr || glb_size < 20u || cpu.node_count == 0u || cpu.pose_rows == 0u) {
-        return rows;
+        return info;
     }
     cgltf_options opts{};
     cgltf_data* data = nullptr;
     if (cgltf_parse(&opts, glb_bytes, glb_size, &data) != cgltf_result_success || data == nullptr) {
-        return rows;
+        return info;
     }
+    auto eq_ci_str = [](const char* a, const char* b) noexcept -> bool {
+        if (a == nullptr || b == nullptr) return false;
+        while (*a != '\0' && *b != '\0') {
+            unsigned char ca = static_cast<unsigned char>(*a++);
+            unsigned char cb = static_cast<unsigned char>(*b++);
+            if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca + ('a' - 'A'));
+            if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb + ('a' - 'A'));
+            if (ca != cb) return false;
+        }
+        return *a == '\0' && *b == '\0';
+    };
     int32_t sock_idx = -1;
+    int32_t embedded_idx = -1;
     const size_t limit = std::min<size_t>(data->nodes_count, cpu.node_count);
     for (size_t i = 0; i < limit; ++i) {
-        if (data->nodes[i].name != nullptr && std::strcmp(data->nodes[i].name, "lunchbox_socket") == 0) {
+        const char* nm = data->nodes[i].name;
+        if (nm == nullptr) continue;
+        if (sock_idx < 0 && std::strcmp(nm, "lunchbox_socket") == 0) {
             sock_idx = static_cast<int32_t>(i);
-            break;
+        }
+        if (embedded_idx < 0 && data->nodes[i].mesh != nullptr && eq_ci_str(nm, "lunchbox")) {
+            embedded_idx = static_cast<int32_t>(i);
         }
     }
     cgltf_free(data);
-    if (sock_idx < 0) {
-        return rows;
-    }
     const size_t row_floats = static_cast<size_t>(cpu.node_count) * 12u;
-    const size_t node_off = static_cast<size_t>(sock_idx) * 12u;
     if (cpu.pose_rgba32f.size() < static_cast<size_t>(cpu.pose_rows) * row_floats) {
-        return rows;
+        return info;
     }
-    rows.resize(cpu.pose_rows);
-    for (uint32_t r = 0; r < cpu.pose_rows; ++r) {
-        const float* n = cpu.pose_rgba32f.data() + static_cast<size_t>(r) * row_floats + node_off;
-        rows[r] = {n[3], n[7], n[11]};
+    if (sock_idx >= 0) {
+        const size_t node_off = static_cast<size_t>(sock_idx) * 12u;
+        info.socket_rows.resize(cpu.pose_rows);
+        for (uint32_t r = 0; r < cpu.pose_rows; ++r) {
+            const float* n = cpu.pose_rgba32f.data() + static_cast<size_t>(r) * row_floats + node_off;
+            info.socket_rows[r] = {n[3], n[7], n[11]};
+        }
     }
-    return rows;
+    if (embedded_idx >= 0) {
+        const size_t node_off = static_cast<size_t>(embedded_idx) * 12u;
+        info.embedded_vis_rows.assign(cpu.pose_rows, 0u);
+        for (uint32_t r = 0; r < cpu.pose_rows; ++r) {
+            const float* n = cpu.pose_rgba32f.data() + static_cast<size_t>(r) * row_floats + node_off;
+            // First column of 3x4 affine matrix carries X basis length == effective node scale.
+            const float sx = std::sqrt(n[0] * n[0] + n[4] * n[4] + n[8] * n[8]);
+            info.embedded_vis_rows[r] = (sx > 0.05f) ? 1u : 0u;
+        }
+    }
+    return info;
 }
 
 constexpr bool is_swimmer_swim_clip(uint16_t loco_clip) noexcept {
@@ -451,7 +482,9 @@ bool UnitsRenderer3D::init(const ModelPack& ants_pack,
                 shutdown();
                 return false;
             }
-            lunchbox_sockets_[cls][lod] = extract_lunchbox_socket_rows(ptr, sz, cpu);
+            LunchboxRigInfo lb_info = extract_lunchbox_rig_info(ptr, sz, cpu);
+            lunchbox_sockets_[cls][lod] = std::move(lb_info.socket_rows);
+            lunchbox_embedded_vis_[cls][lod] = std::move(lb_info.embedded_vis_rows);
             vram_bytes_ += models_[cls][lod].approx_vram_bytes();
         }
     }
@@ -482,6 +515,7 @@ void UnitsRenderer3D::shutdown() noexcept {
         for (size_t lod = 0; lod < kLodCount; ++lod) {
             models_[cls][lod].destroy();
             lunchbox_sockets_[cls][lod].clear();
+            lunchbox_embedded_vis_[cls][lod].clear();
         }
         buckets_[cls].clear();
     }
@@ -717,6 +751,19 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                                      float tilt_pitch,
                                      float tilt_roll,
                                      float box_fade) {
+        // Issue #378: never draw a second standalone `lunchbox.glb` when the ant's own embedded
+        // animated `"Lunchbox"` mesh node is already visible at this pose row (all 6 hyperreal classes).
+        const auto& emb = lunchbox_embedded_vis_[cls_idx][cls_lod];
+        if (!emb.empty()) {
+            const int max_r = static_cast<int>(emb.size()) - 1;
+            const float pr = std::clamp(pose_row, 0.0f, static_cast<float>(max_r));
+            const int rA = static_cast<int>(std::floor(pr));
+            const int rCap = std::clamp(static_cast<int>(std::floor(clip_max_row + 0.5f)), rA, max_r);
+            const int rB = std::min(rA + 1, rCap);
+            if (emb[static_cast<size_t>(rA)] != 0u || emb[static_cast<size_t>(rB)] != 0u) {
+                return;
+            }
+        }
         // Attach lunchbox top handle grip (`y = 0.698` in lunchbox.glb) directly inside the
         // animated `lunchbox_socket` node (under `forearm_left`) using exact GPU pose-row interpolation!
         constexpr float kLunchboxHandleGripY = 0.698f;

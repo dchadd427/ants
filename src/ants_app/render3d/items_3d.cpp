@@ -400,7 +400,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         }
         const bool fire_only = hyper_terrain != nullptr && hyper_terrain->hyperrealism_active() && kind == SceneStructureKind::FireWall;
         const bool bridge = hyper_terrain != nullptr && kind == SceneStructureKind::Bridge;
-        const float ground_y = (hyper_terrain != nullptr && !bridge && skip_shadow_[uidx] == 0u)
+        const bool is_firewall = (kind == SceneStructureKind::FireWall);
+        const float ground_y = (hyper_terrain != nullptr && !bridge && (skip_shadow_[uidx] == 0u || is_firewall))
             ? hyper_terrain->sample_hyper_height(wx, wz)
             : 0.0f;
         const float wy = -asset->bbox_min()[1] * sc + y_lift + ground_y;
@@ -695,7 +696,13 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
     // 1b. Smooth set-down handoff for Bombers currently in PlantingBomb (hands release at u=0.62 -> ground at u=1.0)
     for (const SceneAnt& ant : scene.ants) {
         if (ant.frozen || ant.state != ants::sim::UnitState::PlantingBomb) continue;
-        const float u = clamp01(static_cast<float>(ant.clip_elapsed_ms) / 1360.0f);
+        // Issue #375: use actual sim clip duration (1360 ms N/S, 1400 ms E/W) so u reaches 1.0 accurately.
+        const ants::sim::movement::MotionClip plant_mc =
+            ants::sim::movement::clip_by_chd(ant.loco_clip, ant.loco_mirrored);
+        const float plant_dur_ms = (plant_mc.valid() && plant_mc.total_duration_ms() > 0u)
+            ? static_cast<float>(plant_mc.total_duration_ms())
+            : 1360.0f;
+        const float u = clamp01(static_cast<float>(ant.clip_elapsed_ms) / plant_dur_ms);
         if (u < 0.62f) continue;
         const uint8_t dir = ant.facing & 7u;
         const int32_t tc = ant.tile_x + kFacingDx[dir];
@@ -722,7 +729,19 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         const float start_z = static_cast<float>(ant.tile_y) + static_cast<float>(kFacingDz[dir]) * 0.44f;
         const float anchor_x = lerpf(start_x, ftc, ease);
         const float anchor_z = lerpf(start_z, ftr, ease);
-        const float y_lift = 0.24f * rem * rem + 0.04f * std::sin(du * 3.14159265f);
+        const float arc_y = 0.24f * rem * rem + 0.04f * std::sin(du * 3.14159265f);
+        float y_lift = arc_y;
+        // Issue #375: interpolate linearly from the Bomber's standing surface to the exact target bomb surface
+        // (tc + bm.ox, tr + bm.oz) so the handoff onto a sloped ramp has zero vertical kink or placement snap.
+        const size_t b_uidx = static_cast<size_t>(item_idx);
+        if (hyper_terrain != nullptr && skip_shadow_[b_uidx] == 0u) {
+            const ItemMetric& bm = bundle.item_metrics()[b_uidx];
+            const float start_ground_y = hyper_terrain->sample_hyper_height(
+                static_cast<float>(ant.tile_x) + 0.5f, static_cast<float>(ant.tile_y) + 0.5f);
+            const float end_ground_y = hyper_terrain->sample_hyper_height(ftc + bm.ox, ftr + bm.oz);
+            const float cur_ground_y = hyper_terrain->sample_hyper_height(anchor_x + bm.ox, anchor_z + bm.oz);
+            y_lift = (lerpf(start_ground_y, end_ground_y, ease) + arc_y) - cur_ground_y;
+        }
         const float sc_mul = lerpf(0.96f, 1.24f, ease);
         const float phase = std::fmod(static_cast<float>(tc * 3 + tr * 7) * 0.43f, 1.5f);
         emit_item(item_idx, anchor_x, anchor_z, 0.0f, y_lift, sc_mul, "idle", time_sec + phase, true,

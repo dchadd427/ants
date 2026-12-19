@@ -127,7 +127,7 @@ uniform int u_fogEnabled;
 uniform int u_hyperrealism;
 out vec4 fragColor;
 vec4 effectColor(vec4 c, float energy) {
-    if (u_hyperrealism != 0) c.rgb = pow(max(c.rgb,vec3(0.0)),vec3(2.2))*energy;
+    if (u_hyperrealism != 0) c.rgb = pow(max(c.rgb,vec3(1e-5)),vec3(2.2))*energy;
     return c;
 }
 
@@ -179,7 +179,7 @@ void main() {
     float kind = v_info.y;
     float rnd = v_info.z;
     float t = v_info.w;
-    float groundMask = smoothstep(0.012, 0.072, v_worldPos.y);
+    float groundMask = smoothstep(0.012, 0.072, v_worldPos.y - v_baseY + 0.04);
 #if !defined(ANTS_WEBGL)
     if (u_hyperrealism != 0) {
         float relY = v_worldPos.y - v_baseY;
@@ -195,7 +195,7 @@ void main() {
         if (r > 1.0) discard;
         float n = fbm(v_uv * 2.1 + vec2(rnd * 13.1, -age * 2.6 - t * 0.45));
         float mask = smoothstep(0.98, 0.16, r + (n - 0.5) * 0.52);
-        float fade = smoothstep(0.0, 0.24, age) * pow(1.0 - smoothstep(0.32, 1.0, age), 1.55);
+        float fade = smoothstep(0.0, 0.24, age) * pow(max(1.0 - smoothstep(0.32, 1.0, age), 1e-5), 1.55);
         float a = mask * fade * 0.18 * groundMask * fogVis;
         if (a < 0.004) discard;
         fragColor = effectColor(vec4(mix(vec3(0.24, 0.13, 0.08), vec3(0.10, 0.10, 0.12), smoothstep(-0.5, 0.7, v_uv.y)), a), 1.0);
@@ -208,7 +208,7 @@ void main() {
         float core = exp(-r2 * 8.5);
         float halo = exp(-r2 * 2.2) * 0.42;
         float flicker = 0.62 + 0.38 * sin(t * 24.0 + rnd * 53.0);
-)GLSL" R"GLSL(        float fade = smoothstep(0.0, 0.08, age) * pow(1.0 - smoothstep(0.45, 1.0, age), 1.45);
+)GLSL" R"GLSL(        float fade = smoothstep(0.0, 0.08, age) * pow(max(1.0 - smoothstep(0.45, 1.0, age), 1e-5), 1.45);
         float a = clamp((core + halo) * fade * flicker * groundMask, 0.0, 0.96) * fogVis;
         if (a < 0.01) discard;
         fragColor = effectColor(vec4(blackbodyFire(clamp((1.0 - age * 0.75) * 0.72 + core * 0.36, 0.0, 1.0)), a), 1.65);
@@ -235,7 +235,7 @@ void main() {
     float rawD = (1.0 - smoothstep(0.05, 1.02, r)) + (n2 - 0.47) * mix(0.46, 0.96, age);
     float erodeLo = mix(0.18, 0.62, pow(age, 1.10));
     float density = smoothstep(erodeLo, erodeLo + mix(0.38, 0.24, age), rawD);
-    float lifeFade = smoothstep(0.0, 0.10, age) * pow(1.0 - smoothstep(0.38, 1.0, age), 1.40);
+    float lifeFade = smoothstep(0.0, 0.10, age) * pow(max(1.0 - smoothstep(0.38, 1.0, age), 1e-5), 1.40);
     if (step(1.5, kind) < 0.5) {
         float a = clamp(density * lifeFade * groundMask * (u_hyperrealism != 0 ? 0.76 : 0.64), 0.0, 0.92) * fogVis;
         if (a < 0.008) discard;
@@ -353,7 +353,7 @@ uniform int u_fogEnabled;
 uniform int u_hyperrealism;
 out vec4 fragColor;
 vec4 effectColor(vec4 c, float energy) {
-    if (u_hyperrealism != 0) c.rgb = pow(max(c.rgb,vec3(0.0)),vec3(2.2))*energy;
+    if (u_hyperrealism != 0) c.rgb = pow(max(c.rgb,vec3(1e-5)),vec3(2.2))*energy;
     return c;
 }
 
@@ -383,7 +383,7 @@ void main() {
         float r = length(v_uv);
         if (r > 1.0) discard;
         float puff = smoothstep(1.0, 0.14, r);
-        float fade = smoothstep(0.0, 0.22, age) * pow(1.0 - smoothstep(0.30, 1.0, age), 1.5);
+        float fade = smoothstep(0.0, 0.22, age) * pow(max(1.0 - smoothstep(0.30, 1.0, age), 1e-5), 1.5);
         float a = puff * fade * 0.14 * fogVis;
         if (a < 0.005) discard;
         fragColor = effectColor(vec4(mix(vec3(0.42, 0.36, 0.30), vec3(0.20, 0.22, 0.26), age), a), 1.0);
@@ -393,7 +393,7 @@ void main() {
         float r = length(v_uv);
         if (r > 1.0) discard;
         float ang = atan(v_uv.y, v_uv.x);
-        float rays = pow(abs(cos(ang * 3.0 + rnd * 6.283)), 10.0) * 0.42 + pow(abs(cos(ang * 5.0 - t * 7.5)), 14.0) * 0.30;
+        float rays = pow(max(abs(cos(ang * 3.0 + rnd * 6.283)), 1e-5), 10.0) * 0.42 + pow(max(abs(cos(ang * 5.0 - t * 7.5)), 1e-5), 14.0) * 0.30;
         float core = exp(-r * r * 11.5);
         float corona = exp(-r * r * 3.6) * (0.58 + rays);
         float intensity = clamp(core * 1.25 + corona, 0.0, 1.0);
@@ -409,7 +409,7 @@ void main() {
         float body = widthMask * tailProfile;
         float head = exp(-headDist * headDist * 5.5);
         float flicker = 0.68 + 0.32 * sin(t * 36.0 + rnd * 89.0);
-        float life = smoothstep(0.0, 0.06, age) * pow(1.0 - smoothstep(0.38, 1.0, age), 1.35);
+        float life = smoothstep(0.0, 0.06, age) * pow(max(1.0 - smoothstep(0.38, 1.0, age), 1e-5), 1.35);
         float a = clamp((head * 1.05 + body * 0.82) * life * flicker * v_intensity, 0.0, 0.96) * fogVis;
         if (a < 0.015) discard;
         float heat = clamp((1.0 - age * 0.72) * 0.64 + head * 0.46 + max(0.0, v_uv.y) * 0.16, 0.0, 1.0);
@@ -475,7 +475,7 @@ uniform int u_fogEnabled;
 uniform int u_hyperrealism;
 out vec4 fragColor;
 vec4 effectColor(vec4 c, float energy) {
-    if (u_hyperrealism != 0) c.rgb = pow(max(c.rgb,vec3(0.0)),vec3(2.2))*energy;
+    if (u_hyperrealism != 0) c.rgb = pow(max(c.rgb,vec3(1e-5)),vec3(2.2))*energy;
     return c;
 }
 
@@ -565,7 +565,7 @@ void main() {
         if (r > 1.0) discard;
         float ang = atan(v_uv.y, v_uv.x);
         float raysN = max(4.0, v_meta.y);
-        float spikes = pow(abs(cos(ang * raysN * 0.5 + seed * 6.283)), mix(3.5, 9.0, v_meta.z));
+        float spikes = pow(max(abs(cos(ang * raysN * 0.5 + seed * 6.283)), 1e-5), mix(3.5, 9.0, v_meta.z));
         float core = exp(-r * r * 7.5);
         float halo = exp(-r * r * 2.6) * (0.35 + 0.65 * spikes);
         float m = clamp(core * 1.15 + halo * (1.0 - smoothstep(0.65, 1.0, r)), 0.0, 1.0);
@@ -701,7 +701,7 @@ uniform int u_fogEnabled;
 uniform int u_hyperrealism;
 out vec4 fragColor;
 vec4 effectColor(vec4 c, float energy) {
-    if (u_hyperrealism != 0) c.rgb = pow(max(c.rgb,vec3(0.0)),vec3(2.2))*energy;
+    if (u_hyperrealism != 0) c.rgb = pow(max(c.rgb,vec3(1e-5)),vec3(2.2))*energy;
     return c;
 }
 

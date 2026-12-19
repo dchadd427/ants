@@ -1133,6 +1133,12 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         for (VfxBillboard3D& b : vfx_data_.additive_billboards) {
             if (b.kind < 4.5f) b.y += terrain_.sample_sim_elevation(b.x, b.z);
         }
+        // Issue #375: pre-ignition FireEmitter3Ds (appended after items_.fire_emitters()) start at hardcoded y=0.04f;
+        // lift only those so elevated Fire Ant casts stay seated on ramps/cliffs without double-elevating fire walls.
+        for (size_t fi = vfx_data_.counts.fire_walls; fi < vfx_data_.fire_emitters.size(); ++fi) {
+            FireEmitter3D& fe = vfx_data_.fire_emitters[fi];
+            fe.min_y += terrain_.sample_sim_elevation(fe.cx, fe.cz);
+        }
     }
     // Issue #369: cliff impact dust already carries the full terrain height (sample_hyper_height -> imp.y),
     // so collect it after the sim-elevation lift loop to avoid double-elevating elevated landings.
