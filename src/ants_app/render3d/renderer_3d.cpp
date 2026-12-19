@@ -1950,13 +1950,13 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             // Projected bounds are axis aligned. Submit only visible one-tile sections plus
             // padding for the widest crowns and their vertical lift at the screen margins.
             const auto draw_side = [&](int side, float lo, float hi, float length) {
-                const float first = std::max(-5.0f, std::floor(lo - 3.0f));
-                const float end = std::min(length + 5.0f, std::ceil(hi + 6.0f));
+                const float first = std::max(-5.0f, std::floor(lo - 4.0f));
+                const float end = std::min(length + 5.0f, std::ceil(hi + 8.0f));
                 if (first >= end) return;
                 apron_prog_.set_int("u_vista", 2 + side);
                 apron_prog_.set_float("u_first", first);
-                // 96 blades/petals, 32 stone, 20 root and 96 shrub triangles.
-                gl::draw_arrays_instanced(gl::kTriangles, 0, 244 * 3, static_cast<gl::GLsizei>(end - first));
+                // 96 blades/petals, 32 stone, 20 root, 96 shrub and 244 deep-yard triangles (mound, rocks, clover, hedges, twigs, leaves).
+                gl::draw_arrays_instanced(gl::kTriangles, 0, 488 * 3, static_cast<gl::GLsizei>(end - first));
                 ++stats_.terrain_draw_calls;
             };
             // Flyover bounds are clamped to the map. Include the rim at equality and

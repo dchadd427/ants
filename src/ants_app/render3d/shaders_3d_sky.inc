@@ -1087,8 +1087,26 @@ float lawn(vec2 p) {
     vec2 d = max(-p,p-u_mapSize);
     float r = max(d.x,d.y);
     float swell = sin(p.x*0.67+p.y*0.31) * sin(p.y*0.84-p.x*0.23);
+    float mound = sin(p.x*1.31+1.7*sin(p.y*0.53))*sin(p.y*1.07-1.3*sin(p.x*0.61));
     return -0.002 + smoothstep(0.4,4.5,r)*(0.24 + 0.32*swell)
+                  + smoothstep(2.5,9.0,r)*0.30*mound
                   + smoothstep(4.5,18.0,r)*(0.7+0.66*sin(p.x*0.28+p.y*0.23));
+}
+
+// Slow noise along the boundary. Shared by the earthen crest and the hedge/rock gating.
+float edgeWobble(float s) {
+    return 0.5+0.5*sin(s*0.83+1.9*sin(s*0.37+2.0))*sin(s*0.29+0.7);
+}
+
+// Smooth 16-face, two-tier lump. Used for mounds, boulders and hedge crowns.
+vec3 lump(int tri0, int tri, vec2 uv, float variation, float size, float squash, float b) {
+    int face = ((tri-tri0)/2)%16;
+    float tier = float(face/8)+uv.y;
+    face %= 8;
+    vec2 dir = radial((float(face)+uv.x)*0.785398+variation);
+    vec2 off = dir*size*(tier<1.0 ? 0.94 : (tier<2.0 ? 0.76 : 0.0));
+    off *= vec2(1.0,0.72+0.26*b)*(0.91+0.15*sin(dir.x*17.0+variation));
+    return vec3(off,mix(-0.09,size*squash,tier==1.0 ? 0.73 : tier*0.5));
 }
 
 vec2 onSide(int side, float s, float r) {
@@ -1125,7 +1143,9 @@ void main() {
         y = u_vista==0 ? -0.002 : lawn(p);
         if (u_vista==1 && r<0.95) {
             float crest = 0.16+0.11*sin(dot(p,vec2(4.1,3.3)))+0.055*sin(dot(p,vec2(9,11)));
-            y += crest*smoothstep(0.01,0.26,r)*(1.0-smoothstep(0.26,0.87,r));
+            float wob = edgeWobble(side<2 ? p.x : p.y);
+            crest *= 0.35+1.5*wob;
+            y += crest*smoothstep(0.01,0.26,r)*(1.0-smoothstep(0.26,0.87+0.9*wob,r));
         }
     } else {
         // Each instance owns a one-tile section. Stable seeds keep the plants rooted during pans.
@@ -1140,7 +1160,100 @@ void main() {
         float along = s+0.5;
         float r = 0.0;
 )GLSL" R"GLSL(
-        if (tri < 96) {
+        if (tri >= 244) {
+            // Deep backyard: crest mounds, mid-yard rocks and flowers, hedgerow crowns, twigs and leaves.
+            int n = tri-244;
+            float a = randYard(seed+float(n/32)*41.0+19.7);
+            float b = randYard(seed+float(n/32)*17.0+3.9);
+            if (n < 32) {
+                // One clumped dirt mound just outside the crest.
+                float variation = seed+500.0;
+                vec3 l = lump(244,tri,uv,variation,0.30+0.55*a,0.34,b);
+                along += (b-0.5)*0.7;
+                r = 0.25+0.95*a*b;
+                offset = l.xy*vec2(1.0,0.8);
+                h = l.z;
+                v_tint = mix(vec3(0.16,0.10,0.06),vec3(0.07,0.047,0.03),a)*(0.45+0.5*uv.y+0.25*l.x);
+            } else if (n < 96) {
+                // Two weathered fieldstones, gated per tile so they stay scattered.
+                int lobe = (n-32)/32;
+                float variation = seed+620.0+float(lobe)*31.0;
+                float g = randYard(variation+3.3);
+                if (g < 0.42) { gl_Position = vec4(2,2,2,1); return; }
+                vec3 l = lump(244+32+lobe*32,tri,uv,variation,0.38+0.80*a*a,0.62+0.3*b,b);
+                along += (b-0.5)*0.9;
+                r = 2.6+7.4*b;
+                offset = l.xy;
+                h = l.z;
+                v_tint = mix(vec3(0.24,0.21,0.17),vec3(0.13,0.145,0.10),a)*max(0.12,0.28+0.5*uv.y+0.4*l.x/(0.4+a));
+)GLSL" R"GLSL(
+            } else if (n < 144) {
+                // Clover tufts with wildflower crowns across the mid yard.
+                int m = n-96;
+                float plant = seed*13.0+311.0+float(m/6);
+                float pa = randYard(plant);
+                float pb = randYard(plant+23.6);
+                float blade = float(m%6);
+                along = s+randYard(plant+1.17);
+                r = 2.4+8.0*pb;
+                float size = 0.30+0.55*randYard(plant+5.3);
+                vec2 dir = radial(blade*1.0472+6.28*pa);
+                float tip = k==2 ? 1.0 : 0.0;
+                if (pa>0.55 && m%6!=5) {
+                    // Petals of a clover/wildflower head: white, yellow or lilac.
+                    h = size*(0.62+0.07*tip);
+                    offset = (dir*0.15+vec2(-dir.y,dir.x)*(float(k)-0.5)*0.15)*size*(1.0-tip);
+                    vec3 petal = pb<0.4 ? vec3(0.92,0.9,0.82) : (pb<0.75 ? vec3(0.95,0.72,0.1) : vec3(0.55,0.4,0.75));
+                    v_tint = mix(petal,petal*0.7,tip);
+                } else {
+                    float lean = randYard(plant+blade*7.7);
+                    h = mix(-0.06,size*(0.8-0.4*lean),tip);
+                    offset = dir*size*(0.06+tip*(0.12+0.25*lean))+vec2(-dir.y,dir.x)*(float(k)-0.5)*0.08*(1.0-tip);
+                    offset.x += tip*0.04*sin(u_time*1.4+s+r);
+                    v_tint = mix(vec3(0.012,0.04,0.008),vec3(0.07+0.1*pb,0.26+0.12*pa,0.05),tip);
+                }
+            } else if (n < 208) {
+                // Layered hedgerow crowns, two ranks deep, darkening with distance.
+                int lobe = (n-144)/32;
+                float variation = seed+910.0+float(lobe)*37.0;
+                // Hedge lobes start at tri 144, so n/32 would split a lobe. Seed per lobe instead.
+                a = randYard(variation+19.7);
+                b = randYard(variation+3.9);
+                vec3 l = lump(244+144+lobe*32,tri,uv,variation,lobe==0 ? 0.85+0.75*a : 1.25+0.9*a,0.8+0.2*b,b);
+                along += (a-0.5)*1.5;
+                r = lobe==0 ? 10.5+3.2*b : 15.0+7.0*b;
+                offset = l.xy;
+                h = l.z+(lobe==0 ? 0.05 : 0.3)+0.12*sin(variation+l.x*9.0+l.y*5.0);
+                v_tint = mix(vec3(0.006,0.03,0.018),vec3(0.032,0.075,0.022),b)*max(0.08,0.42+0.18*uv.y+0.3*l.x)*(lobe==0 ? 1.0 : 0.75);
+            } else if (n < 232) {
+                // Fallen twigs and bark strips lying flat on the soil.
+                int tq = (n-208)/2;
+                float ts = seed*3.0+float(tq)*13.7+777.0;
+                float ta = randYard(ts);
+                float tb = randYard(ts+4.4);
+                vec2 dir = radial(6.283*ta);
+                float len = 0.30+0.75*tb;
+                along = s+randYard(ts+1.3);
+                r = 0.15+9.0*tb*tb*tb;
+                offset = dir*(uv.x-0.5)*len+vec2(-dir.y,dir.x)*(uv.y-0.5)*(0.035+0.03*ta);
+                h = 0.03+0.05*uv.x*tb;
+                v_tint = mix(vec3(0.20,0.15,0.09),vec3(0.07,0.04,0.02),ta)*(0.7+0.5*uv.x);
+            } else {
+                // Dried leaves: flat diamonds in russet and ochre.
+                int lq = (n-232)/2;
+                float ls = seed*5.0+float(lq)*9.1+991.0;
+                float la = randYard(ls);
+                float lb = randYard(ls+6.6);
+                vec2 dir = radial(6.283*la);
+                float len = 0.045+0.06*lb;
+                along = s+randYard(ls+2.2);
+                r = 0.1+8.5*lb*lb;
+                offset = dir*(uv.x-0.5)*len*2.0+vec2(-dir.y,dir.x)*(uv.y-0.5)*len;
+                h = 0.025+0.03*uv.y;
+                v_tint = mix(vec3(0.26,0.13,0.035),vec3(0.13,0.07,0.025),la)*(0.75+0.5*lb);
+            }
+)GLSL" R"GLSL(
+        } else if (tri < 96) {
             // Sixteen tufts of six tapered blades. Occasional crowns of pale petals.
             float plant = seed*17.0+float(tri/6);
             float a = randYard(plant);
@@ -1289,6 +1402,41 @@ vec3 bankGravel(vec2 p, vec3 dirt, float aa) {
     float mask = smoothstep(0.47,0.93,a)*(1.0-smoothstep(0.04,0.17+0.13*a,length(peb)));
     return mix(dirt,vec3(0.17,0.134,0.105)*(0.83-peb.y+0.52*jitter.x),mask*aa);
 }
+
+// Pushes the soil/turf boundary in and out so the playable rectangle never meets a ruled line.
+float edgeWarp(vec2 p) {
+    return 1.25*(maNoise(p*0.55+vec2(4.7,1.3))-0.5)+0.55*(maNoise(p*1.9+vec2(9.1,6.2))-0.5);
+}
+
+// Damp, darkened soil with moss patches along the boundary.
+vec3 dampSoil(vec2 p, vec3 dirt, float dist, float aa) {
+    float damp = smoothstep(2.6,0.2,dist)*(0.55+0.45*maNoise(p*2.3));
+    dirt *= 1.0-0.38*damp;
+    float moss = smoothstep(0.58,0.78,maNoise(p*3.7+vec2(2.1,8.8)))*smoothstep(3.2,0.3,dist);
+    return mix(dirt,vec3(0.045,0.085,0.018)*(0.7+0.6*maNoise(p*17.0)),moss*0.78*aa);
+}
+
+// Clover-rich patches in the mid yard.
+vec3 midYard(vec2 p, vec3 base, float dist) {
+    float clover = smoothstep(0.60,0.74,maNoise(p*0.9+vec2(6.2,1.1)))*smoothstep(2.5,5.0,dist);
+    return mix(base,base*vec3(0.74,1.14,0.70)+vec3(0.0,0.02,0.0),clover*0.7);
+}
+
+// Scattered dried leaves on soil and turf out to the hedgerow.
+vec3 leafLitter(vec2 p, vec3 col, float dist, float aa) {
+    vec2 cell = mat2(0.6,-0.8,0.8,0.6)*p*7.3;
+    vec2 id = floor(cell);
+    float h = maHash(id+17.0);
+    vec2 jj = vec2(maHash(id+3.1),maHash(id-5.9))-0.5;
+    vec2 q = (fract(cell)-0.5-0.4*jj)*vec2(1.0,2.2);
+    float leaf = step(0.82,h)*(1.0-smoothstep(0.05,0.2,length(q)))*smoothstep(11.0,0.5,dist)*aa;
+    return mix(col,mix(vec3(0.27,0.13,0.04),vec3(0.13,0.075,0.03),maHash(id+8.0)),leaf*0.8);
+}
+
+// Cool, shaded falloff toward the hedgerow so the arena sits inside a larger yard.
+vec3 deepShade(vec3 lit, float dist) {
+    return lit*mix(vec3(1.0),vec3(0.40,0.50,0.46),smoothstep(8.0,38.0,dist));
+}
 )GLSL" R"GLSL(
 void main() {
     vec2 p = v_worldPos.xz;
@@ -1312,7 +1460,8 @@ void main() {
         }
         color = mix(color,vec3(0.72,0.81,0.92),u_snowParams.x*0.55);
         color *= u_keyColor*0.26 + u_skyColor*0.25*u_lightMix.x;
-        color = mix(color,haze,mist)*u_lightMix.z;
+        color = mix(color,haze,mist*mix(1.0,0.2,smoothstep(8.0,12.0,distanceOut)))*u_lightMix.z;
+        color *= 1.0-0.3*smoothstep(10.0,26.0,distanceOut);
         float opacity = 1.0;
         if (u_flyoverFog.a > 0.0) {
             float fog = smoothstep(u_flyoverFogDist.x, u_flyoverFogDist.y, length(v_worldPos-u_cameraPos));
@@ -1334,19 +1483,23 @@ void main() {
         float lod = max(0.0,log2(fw*0.22*float(textureSize(u_turf,0).x)));
         float patchNoise = maNoise(p*1.56);
         float grit = maNoise(p*8.2);
-        float edge = distanceOut+0.55*(patchNoise-0.5)+0.45*(grit-0.5);
+        float edge = distanceOut+0.55*(patchNoise-0.5)+0.45*(grit-0.5)+edgeWarp(p);
         vec3 turf = textureLod(u_turf,vec3(p*0.24,2.0),lod).rgb;
         vec3 base = turf*vec3(0.89,1.26,0.66)+vec3(0.029,0.05,0.009);
-        if (distanceOut<2.0) {
+        base = midYard(p,base,distanceOut);
+        if (edge<1.6) {
             vec3 dirt = textureLod(u_turf,vec3(p*0.31,1.0),lod).rgb;
             dirt = bankGravel(p,dirt*vec3(1.19,1.02,0.91),aaFine);
+            dirt = dampSoil(p,dirt,distanceOut,aaFine);
             dirt *= 0.31+0.65*smoothstep(0.0,0.31,distanceOut);
             base = mix(dirt,base,smoothstep(0.59,1.51,edge));
         }
+        base = leafLitter(p,base,distanceOut,aaFine);
         float shade = 0.43+0.64*patchNoise+0.35*grit;
         vec3 lit = base*shade*(u_keyColor*0.25+u_skyColor*0.23*u_lightMix.x);
         lit = mix(lit,vec3(0.65,0.74,0.86),u_snowParams.x*0.85);
-        fragColor = vec4(mix(lit,haze,mist)*u_lightMix.z,1.0);
+        lit = deepShade(lit,distanceOut);
+        fragColor = vec4(mix(lit,haze*0.5,mist*0.55)*u_lightMix.z,1.0);
         return;
     }
 )GLSL" R"GLSL(
@@ -1398,9 +1551,10 @@ void main() {
         albedo *= (0.69+0.55*clump+0.36*(blades-0.5))*(0.70+0.42*sweep);
         vec3 dirt = texture(u_turf,vec3(p2*0.38,0.0)).rgb;
         dirt = vec3(0.14,0.077,0.039)*(0.6+dirt.r);
-        dirt = bankGravel(p,dirt,aaFine);
+        dirt = dampSoil(p,bankGravel(p,dirt,aaFine),distanceOut,aaFine);
         dirt *= 0.31+0.69*smoothstep(0.0,0.26,distanceOut);
-        albedo = mix(dirt,albedo,smoothstep(0.52,1.43,distanceOut+0.57*(tuft+blades-1.0)));
+        albedo = mix(dirt,midYard(p,albedo,distanceOut),smoothstep(0.52,1.43,distanceOut+0.57*(tuft+blades-1.0)+edgeWarp(p)));
+        albedo = leafLitter(p,albedo,distanceOut,aaFine);
         // Local contact occlusion stays on the lawn and never enters the gameplay shadow atlas.
         bool horizontal = p.y<0.0 || p.y>u_mapSize.y;
         float side = horizontal ? step(0.0,p.y) : 2.0+step(0.0,p.x);
@@ -1453,7 +1607,7 @@ void main() {
         lit = mix(lit, lit * vec3(0.82, 0.89, 0.86), farCalm * 0.42);
     }
 
-    if (u_vista==1) lit = mix(lit,haze,mist);
+    if (u_vista==1) lit = mix(deepShade(lit,distanceOut),haze,mist);
     vec3 outCol = u_hyperrealism != 0 ? lit * 1.06 * u_lightMix.z : maToSrgb(maAces(lit * 1.06 * u_lightMix.z));
     float outAlpha = 1.0;
     if (u_flyoverFog.a > 0.001) {
