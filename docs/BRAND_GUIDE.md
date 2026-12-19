@@ -145,7 +145,7 @@ Each of the six ant classes owns one distinct, comedic-animated vocal persona so
 Commercial storefront builds (Steam and desktop installers) must ship **exclusively 100% original assets and code**:
 - Original procedural/sculpted 3D models and PBR textures
 - Original maps and terrain packs
-- Original music, sound effects, and voice lines
+- Original music, sound effects, and voice lines (see [Steam v1 Original Dynamic Biome Soundtrack & Ambience](steam-v1-music-soundtrack-431.md))
 - Original engine, simulation, UI, and networking codebase
 
 ### Clean Storefront Copy Rules
