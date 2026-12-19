@@ -251,8 +251,8 @@ uniform int u_hasChitinTex;
 uniform vec4 u_glows[8];
 uniform vec3 u_glowColors[8];
 uniform int u_glowCount;
-uniform float u_time;
 #endif
+uniform float u_time;
 in vec4 v_color;
 in vec2 v_uv;
 flat in uint v_teamSlot;
@@ -662,6 +662,7 @@ void main() {
     PBR_MP float roughness = matPbr.y;
     float normScale = matPbr.z;
     int matKind = int(floor(matPbr.w + 0.5));
+    bool sunbeam = (v_flags & 64u) != 0u;
     bool luminous = matKind == 10 && alpha < 0.99;
     if (u_hyperrealism == 0 && matKind >= 7) matKind = 1;
     int hasNorm = (matEmis.w > 0.5 && (v_flags & 1u) != 0u) ? 1 : 0;
@@ -1203,11 +1204,36 @@ void main() {
 #endif
     PBR_MP vec3 hdrLinear = ((Lo * directAo + ambDiff) * mesoMul + envSpec + envCoat + sssBounce + rimGlow + rtsRim + matEmis.rgb) * u_lightMix.z;
 )GLSL" R"GLSL(
-    // Painted light volumes use straight alpha and have no reflective surface.
-    if (luminous) hdrLinear = (matEmis.rgb + matBase.rgb) * v_color.rgb;
+    // Two translucent faces approximate the optical path through a tapered shaft.
+    float beamAlpha = 0.0;
+    if (sunbeam) {
+        float t = clamp(v_uv.x, 0.0, 1.0);
+        float endDist = min(t, 1.0 - t);
+        float cap = smoothstep(0.0, 0.065, endDist);
+        float focus = exp(-9.0 * endDist);
+        vec3 radial = normalize(v_worldNormal);
+        float facing = clamp(abs(dot(radial, V)), 0.0, 1.0);
+        float feather = pow(facing, 2.4);
+        float core = mix(0.28, 1.0, v_uv.y) * feather;
+        // Continuous angular bands without an atan seam. Filter out subpixel glints.
+        float phase = dot(radial, vec3(12.0, 7.0, -9.0)) + 0.7 * sin(u_time * 3.1 + t * 4.0);
+        float detail = 1.0 - smoothstep(0.7, 3.0, fwidth(phase));
+        float ray = pow(0.5 + 0.5 * cos(phase), 5.0) * detail;
+        float dust = ray * smoothstep(0.93, 1.0, sin(61.0 * t - 4.0 * u_time + phase));
+        float heat = clamp(0.76 * focus + 0.56 * core + 0.16 * ray, 0.0, 1.0);
+        vec3 gold = mix(vec3(1.0, 0.42, 0.065), vec3(1.0, 0.92, 0.68), heat);
+        hdrLinear = gold * (1.25 + 2.6 * heat + 0.55 * ray + 2.0 * dust);
+        beamAlpha = min(alpha, 0.65) * v_color.a * cap * feather
+                  * (0.32 + 0.30 * core + 0.50 * focus + 0.20 * ray + 0.45 * dust);
+    } else if (luminous) {
+        hdrLinear = (matEmis.rgb + matBase.rgb) * v_color.rgb;
+    }
+)GLSL" R"GLSL(
     PBR_MP vec3 outCol = u_hyperrealism != 0 ? hdrLinear : linearToSrgb(acesFilm(hdrLinear));
     float outAlpha = 1.0;
-    if (luminous) {
+    if (sunbeam) {
+        outAlpha = min(beamAlpha, 0.72);
+    } else if (luminous) {
         outAlpha = alpha * v_color.a;
     } else if (alpha < 0.99) {
         float baseA = clamp(alpha * baseSample.a, 0.0, 1.0);

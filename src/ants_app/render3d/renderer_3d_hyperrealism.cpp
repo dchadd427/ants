@@ -834,6 +834,7 @@ void Renderer3D::bind_hyper_terrain_textures(bool enabled) const noexcept {
 }
 
 void Renderer3D::bind_hyper_pbr_extras(bool enabled, float time_sec) {
+    pbr_prog_.set_float("u_time", time_sec);
 #if !defined(__EMSCRIPTEN__)
     // Always pin distinct texture units so sampler2D (u_hdriTex) never collides with sampler2DArray on unit 0.
     pbr_prog_.set_int("u_hdriTex", 7);
@@ -880,10 +881,8 @@ void Renderer3D::bind_hyper_pbr_extras(bool enabled, float time_sec) {
     pbr_prog_.set_vec4_array("u_glows[0]", 8, glw_data);
     pbr_prog_.set_vec3_array("u_glowColors[0]", 8, glw_col);
     pbr_prog_.set_int("u_glowCount", glw_count);
-    pbr_prog_.set_float("u_time", time_sec);
 #else
     (void)enabled;
-    (void)time_sec;
 #endif
 }
 
@@ -999,10 +998,10 @@ void Renderer3D::ensure_hyper_debris_for_level(const ants::sim::Grid& grid) {
             uint32_t rng = hash_u32(static_cast<uint32_t>(x) * 73856093u ^ static_cast<uint32_t>(y) * 19349663u ^ 0x51a7c3u);
             if (shore) {
                 for (int k = 0; k < 12; ++k) {
-                    const float wx = static_cast<float>(x) - 0.18f + rand01(rng) * 1.36f;
-                    const float wz = static_cast<float>(y) - 0.18f + rand01(rng) * 1.36f;
+                    const float wx = static_cast<float>(x) + 0.08f + rand01(rng) * 0.84f;
+                    const float wz = static_cast<float>(y) + 0.08f + rand01(rng) * 0.84f;
                     const float gy = terrain_.sample_hyper_height(wx, wz);
-                    if (gy < -0.12f || gy > 0.03f) continue;
+                    if (gy < kHyperWaterY || gy > 0.03f) continue;
                     const bool clod = k % 3 == 0;
                     auto& batch = insts[clod ? 3 : 0];
                     if (batch.size() >= kDebrisSafetyCap) continue;

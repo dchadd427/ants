@@ -262,7 +262,6 @@ private:
     uint32_t cols_{0};
     uint32_t rows_{0};
     bool has_south_water_{false};
-    std::array<uint8_t, 240u * 16u> tile_water_4x4_{};
     std::vector<uint8_t> map_rgba_;
     std::vector<uint8_t> scratch_map_rgba_;
     std::vector<uint32_t> cached_cell_sig_;

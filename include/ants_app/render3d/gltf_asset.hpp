@@ -26,6 +26,7 @@ inline constexpr uint8_t kRigidFlagEyelid        = 1u << 1;  // 2u
 inline constexpr uint8_t kRigidFlagWeatherWinter = 1u << 2;  // 4u
 inline constexpr uint8_t kRigidFlagWeatherRain   = 1u << 3;  // 8u
 inline constexpr uint8_t kRigidFlagHead          = 1u << 4;  // 16u (head/neck assembly for dynamic head tilt #298)
+inline constexpr uint8_t kRigidFlagSunbeam      = 1u << 6;  // UV stores axial position and core weight
 inline constexpr uint8_t kRigidFlagSkinned       = 1u << 5;  // 32u (glTF linear blend skinning via a_joints/a_weights)
 
 /// 52-byte tightly packed merged rigid + skinned vertex.
@@ -37,7 +38,7 @@ struct RigidVertex {
     uint8_t node_idx{0};                     // location 4.x: rigid node index
     uint8_t team_slot{0};                    // location 4.y: 0=fixed, 1=chitin_team, 2=chitin_dark
     uint8_t mat_idx{0};                      // location 4.z: index into MaterialBlock[64]
-    uint8_t flags{0};                        // location 4.w: bit 0=has_uv, 1=eyelid, 2=winter, 3=rain, 4=head, 5=skinned
+    uint8_t flags{0};                        // location 4.w: bit 0=has_uv, 1=eyelid, 2=winter, 3=rain, 4=head, 5=skinned, 6=sunbeam
     uint16_t j0{0}, j1{0}, j2{0}, j3{0};     // location 8: uvec4 a_joints (pose texture slot indices)
     uint8_t w0{255}, w1{0}, w2{0}, w3{0};    // location 9: normalized vec4 a_weights
 };

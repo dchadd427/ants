@@ -30,14 +30,16 @@ void main() {
     vec2 luv = fract(clampedWp);
     vec2 lo = vec2(0.5 / 64.0);
     vec2 hi = vec2(63.5 / 64.0);
-    float idx = floor(texture(u_mapTex, (cell + 0.5) / u_mapSize).r * 255.0 + 0.5);
+    vec4 tile = texture(u_mapTex, (cell + 0.5) / u_mapSize);
+    float idx = floor(tile.r * 255.0 + 0.5);
     float o = 1.0 / 64.0;
     vec2 ac = vec2(mod(idx, u_atlasGrid.x), floor(idx / u_atlasGrid.x));
     vec4 s0 = texture(u_atlasMask, (ac + clamp(luv + vec2(-o, -o), lo, hi)) / u_atlasGrid);
     vec4 s1 = texture(u_atlasMask, (ac + clamp(luv + vec2( o, -o), lo, hi)) / u_atlasGrid);
     vec4 s2 = texture(u_atlasMask, (ac + clamp(luv + vec2(-o,  o), lo, hi)) / u_atlasGrid);
     vec4 s3 = texture(u_atlasMask, (ac + clamp(luv + vec2( o,  o), lo, hi)) / u_atlasGrid);
-    fragColor = 0.25 * (s0 + s1 + s2 + s3);
+    // Blur the gameplay water footprint, independent of painted atlas shallows.
+    fragColor = vec4(0.25 * (s0 + s1 + s2 + s3).rgb, tile.a);
 }
 )GLSL";
 
@@ -265,8 +267,8 @@ void main() {
                   wS * mix(0.83, 0.68, stoneMask * 0.45) + wL * mix(0.58, 0.88, slateFiss * 0.75);
 
     float wetNoise = (macro * 0.60 + med * 0.40 - 0.5) * 0.07;
-    float wetBank = smoothstep(0.01, 0.50, waterW + wetNoise);
-    float wetGloss = smoothstep(0.18, 0.53, waterW + wetNoise * 0.5);
+    float wetBank = smoothstep(0.005, 0.32, waterW + wetNoise);
+    float wetGloss = smoothstep(0.07, 0.40, waterW + wetNoise * 0.5);
     albedo *= mix(1.0, 0.72, wetBank);
     rough = mix(rough, min(rough, 0.30), wetGloss);
 
@@ -281,8 +283,8 @@ void main() {
     float slope = clamp(length(N.xz), 0.0, 1.0);
     float ledgeFace = smoothstep(0.08, 0.45, wL0) * (1.0 - smoothstep(0.56, 0.92, wL0));
     float ledgeBaseAo = smoothstep(0.01, 0.16, wL0) * (1.0 - smoothstep(0.22, 0.50, wL0));
-    float mudEdge = smoothstep(0.02, 0.30, wM0) * (1.0 - smoothstep(0.42, 0.82, wM0)) * (1.0 - smoothstep(0.25, 0.55, waterW));
-    float mudDamp = smoothstep(0.05, 0.52, wM0) * (1.0 - wM) * (1.0 - wL) * (1.0 - smoothstep(0.25, 0.55, waterW));
+    float mudEdge = smoothstep(0.02, 0.30, wM0) * (1.0 - smoothstep(0.42, 0.82, wM0)) * (1.0 - smoothstep(0.16, 0.48, waterW));
+    float mudDamp = smoothstep(0.05, 0.52, wM0) * (1.0 - wM) * (1.0 - wL) * (1.0 - smoothstep(0.16, 0.48, waterW));
     albedo = mix(albedo * (1.0 - slope * 0.15 - ledgeBaseAo * 0.24 - mudEdge * 0.05 - mudDamp * 0.16), vec3(0.068, 0.064, 0.060), mudEdge * 0.08);
 )GLSL" R"GLSL(
     rough = mix(rough, min(rough, 0.58), max(mudEdge * 0.20, mudDamp * 0.45));
@@ -306,7 +308,7 @@ void main() {
     }
 
     vec3 encAlbedo = sqrt(clamp(albedo, vec3(0.0), vec3(1.0)));
-    float encRough = (waterW > 0.54) ? 0.0 : (0.25 + 0.75 * clamp(rough, 0.0, 1.0));
+    float encRough = (waterW > 0.50) ? 0.0 : (0.25 + 0.75 * clamp(rough, 0.0, 1.0));
     fragColor = vec4(encAlbedo, encRough);
 }
 )GLSL";
@@ -345,19 +347,25 @@ void main() {
         vec2 offset = vec2(cos(a), sin(a)) * 0.55;
         wDeep += (maskAt(local + offset).a + maskAt(local - offset).a) / 12.0;
     }
-    float wShore = mix(tight.a, m.a, 0.48);
+    // Sample inside the four quadrants at grid vertices. Both convex and concave
+    // corners share the same rim height as straight banks, including narrow channels.
+    vec2 d = vec2(0.125);
+    vec4 sides = vec4(maskAt(local+d).a, maskAt(local-d).a,
+                      maskAt(local+vec2(d.x,-d.y)).a, maskAt(local+vec2(-d.x,d.y)).a);
+    float coverage = dot(step(vec4(0.5), sides), vec4(0.25));
+    float wShore = (coverage > 0.0 && coverage < 1.0) ? 0.5 : coverage;
     float mudDip = smoothstep(0.18, 0.84, mix(tight.r, m.r, 0.52));
     float relief = 0.022*w1 + 0.014*w2 + 0.009*w3 + 0.005*w4;
     float earth = max(-0.052, 0.011 + relief * (1.0 - 0.78*mudDip) - 0.044*mudDip);
     earth += 0.026 * smoothstep(0.24, 0.76, m.b);
-    // Anchor the mask midpoint at the water plane. Only deepen the submerged shelf.
-    float bank = mix(earth, -0.055, smoothstep(0.0, 0.50, wShore));
-    float shelf = smoothstep(0.50, 1.0, wShore);
-    // Ease into the shelf so partly covered diagonal vertices stay near the water plane.
-    shelf *= mix(0.10, 1.0, shelf);
+    // Start the slope half a tile inland. The rim sits just under the water
+    // plane (-0.055), then the first submerged vertex drops to the pond bed.
+    float bank = mix(earth, -0.047, smoothstep(0.0, 0.48, wDeep));
+    bank = mix(bank, -0.064, smoothstep(0.0, 0.5, wShore));
+    float shelf = smoothstep(0.5, 1.0, wShore);
     wDeep = clamp((wDeep - 0.42) / 0.58, 0.0, 1.0);
     float deep = pow(wDeep, 2.4);
-    float height = mix(bank, -0.19 + relief*0.6 - deep*(0.27 + 0.035*w2), shelf);
+    float height = mix(bank, -0.27 + relief*0.4 - deep*(0.19 + 0.035*w2), shelf);
     // Wide damp-bank field (b channel): nearest water within ~2.2 tiles, falling off with distance. The shaped mask
     // is zero beyond ~0.3 tiles from the waterline, so probe rings of 8 directions instead.
     float wetWide = m.a;
@@ -380,7 +388,6 @@ layout(location = 2) in float a_chunkLayer;
 layout(location = 3) in vec2 a_maskOrigin;
 uniform mat4 u_viewProj;
 uniform float u_yOffset;
-uniform sampler2DArray u_maskArray;
 uniform float u_chunkHalo;
 uniform float u_chunkSpan;
 uniform int u_hyperrealism;
@@ -553,7 +560,7 @@ vec4 sampleMask(vec2 wp) {
     float total = raw.r + raw.g + raw.b + raw.a;
     if (total < 0.002 || max(max(raw.r, raw.g), max(raw.b, raw.a)) > 0.998) return raw;
     vec2 mw = (vec2(tgNoise(wp * 1.65 + vec2(3.1, 1.7)), tgNoise(wp * 1.65 + vec2(11.4, 7.9))) - 0.5) * 0.055;
-    return sampleMaskRaw(wp + mw);
+    return vec4(sampleMaskRaw(wp + mw).rgb, raw.a);
 }
 
 )GLSL" R"GLSL(
@@ -1152,6 +1159,14 @@ float pondHeight(vec2 p) {
 }
 #endif
 )GLSL" R"GLSL(
+#if !defined(ANTS_WEBGL)
+// Keep surface transmission and the submerged bed's chromatic attenuation in sync.
+// The short wet lip leads into blue water even in one-tile channels.
+float pondOpticalDepth(float depth, float viewY) {
+    float path = depth * mix(1.0, 3.4, smoothstep(0.09,0.46,depth));
+    return max(path, 0.16 * smoothstep(0.001,0.009,depth)) / max(viewY,0.45);
+}
+#endif
 void main() {
     vec2 p = clamp(v_worldPos.xz, vec2(0.0), u_mapSize - vec2(1e-4));
 
@@ -1312,11 +1327,11 @@ void main() {
         float canopy = smoothstep(0.40,0.72,tgNoise(p*0.52+R.xz*1.7));
         sky *= mix(vec3(1.0), vec3(0.42,0.55,0.37), canopy);
         float fres = 0.02 + 0.98 * pow(1.0-clamp(dot(N,V),0.0,1.0),5.0);
-        float optD = depth * mix(1.0, 3.4, smoothstep(0.09,0.46,depth)) / max(V.y,0.45);
+        float optD = pondOpticalDepth(depth, V.y);
         vec3 trans = exp(-vec3(2.4,1.5,1.1)*optD);
-        vec3 scatter = mix(vec3(0.018,0.013,0.007), vec3(0.004,0.022,0.026), smoothstep(0.0,0.14,depth));
+        vec3 scatter = mix(vec3(0.018,0.013,0.007), vec3(0.004,0.022,0.026), smoothstep(0.0,0.14,optD));
         scatter = mix(scatter,vec3(0.002,0.014,0.022),smoothstep(0.14,0.48,depth));
-        float shoreFade = smoothstep(0.002,0.045,depth);
+        float shoreFade = smoothstep(0.001,0.009,depth);
         float meniscus = smoothstep(0.003,0.010,depth)*(1.0-smoothstep(0.010,0.024,depth));
         float sun = tgDggx(max(dot(N,normalize(V+u_keyDir)),0.0),0.034);
         vec3 energy = scatter*(1.0-trans)*(1.0-fres)*mix(0.58,1.0,sh)
@@ -1339,19 +1354,18 @@ void main() {
             vec2 d = abs(fract(p-0.5)-0.5)/max(fwidth(p),vec2(1e-4));
             color = mix(color,u_gridColor,(1.0-clamp(min(d.x,d.y),0.0,1.0))*u_gridAlpha);
         }
-        fragColor = vec4(applyFog3State(color,fogSt),opacity*smoothstep(0.0,0.022,depth)*fogSt.x);
+        fragColor = vec4(applyFog3State(color,fogSt),opacity*shoreFade*fogSt.x);
         return;
     }
 #endif
     // Fast early-out for dry land pixels during translucent water pass (before fog/fwidth/noise!)
     float rawMaskW = sampleMaskRaw(p).a;
-    if (rawMaskW < 0.22) discard;
+    if (rawMaskW < 0.30) discard;
 
     vec2 fogSt = sampleFogState(p);
     if (u_fogEnabled != 0 && fogSt.x < 0.005) discard;
 
-)GLSL" R"GLSL(    float waterW = sampleMask(p).a;
-    if (waterW < 0.36) discard;
+)GLSL" R"GLSL(    float waterW = rawMaskW;
 
     float fw = max(length(fwidth(p)), 1e-4);
     float aaPeb = 1.0 - smoothstep(0.040, 0.140, fw);
@@ -1378,7 +1392,7 @@ void main() {
     }
 
     vec3 wave = tgWaterWaves(p, u_time, aaPeb);
-    float shoreCalm = mix(0.36, 1.0, smoothstep(0.46, 0.84, waterW));
+    float shoreCalm = mix(0.52, 1.0, smoothstep(0.32, 0.62, waterW));
     vec2 waveGrad = wave.xy * (0.86 * shoreCalm);
     vec3 N = normalize(vec3(-waveGrad.x, 1.0, -waveGrad.y));
 
@@ -1414,8 +1428,8 @@ void main() {
     }
 
     float lapWave = (wave.z - 0.45) * 0.024;
-    float shoreAlpha = smoothstep(0.45, 0.57, waterW + lapWave);
-    float meniscus = smoothstep(0.47, 0.54, waterW + lapWave) * (1.0 - smoothstep(0.56, 0.65, waterW + lapWave));
+    float shoreAlpha = smoothstep(0.32, 0.48, waterW + lapWave);
+    float meniscus = smoothstep(0.33, 0.43, waterW + lapWave) * (1.0 - smoothstep(0.46, 0.54, waterW + lapWave));
 
     vec3 shallowTint = vec3(0.008, 0.088, 0.112);
     vec3 midTint = vec3(0.004, 0.052, 0.104);
@@ -1464,7 +1478,7 @@ void main() {
     float specTight = rawTight / (1.0 + rawTight * 1.15);
 )GLSL" R"GLSL(
     float specBroad = rawBroad / (1.0 + rawBroad * 1.25);
-    float specTotal = (specTight + specBroad) * smoothstep(0.46, 0.64, waterW) *
+    float specTotal = (specTight + specBroad) * smoothstep(0.34, 0.52, waterW) *
                       mix(1.0, 0.42, clamp(u_stormParams.x, 0.0, 1.0)) *
                       mix(1.0, 0.68, clamp(u_snowParams.x, 0.0, 1.0));
 
@@ -1498,7 +1512,7 @@ void main() {
     }
 
     float shadowAlpha = (1.0 - sh) * u_shadowStrength * 0.36;
-    float baseAlpha = mix(0.11, 0.26, wDeep);
+    float baseAlpha = mix(0.11, 0.26, max(wDeep, 0.78 * shoreAlpha));
     float reflAlpha = clamp(fres * 1.18, 0.0, 0.56);
     float specAlpha = clamp(specTotal * 0.36, 0.0, 0.32);
     float surfAlpha = clamp(max(baseAlpha + shadowAlpha, reflAlpha) + specAlpha + wakeSheen * 0.32, 0.0, 0.90);
@@ -1673,7 +1687,7 @@ void main() {
 #if !defined(ANTS_WEBGL)
     if (u_hyperrealism == 0)
 #endif
-    if (waterW > 0.54) discard;
+    if (waterW > 0.50) discard;
 
     float fw = max(length(fwidth(p)), 1e-4);
     float aaFine = 1.0 - smoothstep(0.025, 0.095, fw);
@@ -1891,8 +1905,8 @@ void main() {
 #endif
         {
             float wetNoise = (macro * 0.60 + med * 0.40 - 0.5) * 0.07;
-            float wetBank = smoothstep(0.01, 0.50, waterW + wetNoise);
-            float wetGloss = smoothstep(0.18, 0.53, waterW + wetNoise * 0.5);
+            float wetBank = smoothstep(0.005, 0.32, waterW + wetNoise);
+            float wetGloss = smoothstep(0.07, 0.40, waterW + wetNoise * 0.5);
             albedo *= mix(1.0, 0.72, wetBank);
             rough = mix(rough, min(rough, 0.30), wetGloss);
             specBoost = mix(specBoost, max(specBoost, 0.14), wetGloss);
@@ -1926,8 +1940,8 @@ void main() {
         float slope = clamp(length(N.xz), 0.0, 1.0);
         float ledgeFace = smoothstep(0.08, 0.45, wL0) * (1.0 - smoothstep(0.56, 0.92, wL0));
         float ledgeBaseAo = smoothstep(0.01, 0.16, wL0) * (1.0 - smoothstep(0.22, 0.50, wL0));
-        float mudEdge = smoothstep(0.02, 0.30, wM0) * (1.0 - smoothstep(0.42, 0.82, wM0)) * (1.0 - smoothstep(0.25, 0.55, waterW));
-        float mudDamp = smoothstep(0.05, 0.52, wM0) * (1.0 - wM) * (1.0 - wL) * (1.0 - smoothstep(0.25, 0.55, waterW));
+        float mudEdge = smoothstep(0.02, 0.30, wM0) * (1.0 - smoothstep(0.42, 0.82, wM0)) * (1.0 - smoothstep(0.16, 0.48, waterW));
+        float mudDamp = smoothstep(0.05, 0.52, wM0) * (1.0 - wM) * (1.0 - wL) * (1.0 - smoothstep(0.16, 0.48, waterW));
         albedo = mix(albedo * (1.0 - slope * 0.15 - ledgeBaseAo * 0.24 - mudEdge * 0.05 - mudDamp * 0.16), vec3(0.068, 0.064, 0.060), mudEdge * 0.08);
         rough = mix(rough, min(rough, 0.58), max(mudEdge * 0.20, mudDamp * 0.45));
         specBoost = mix(specBoost, max(specBoost, 0.062), max(mudEdge * 0.20, mudDamp * 0.45));
@@ -2284,7 +2298,7 @@ void main() {
         rough = mix(mix(rough,0.30,damp),0.065+0.065*pores,slick);
         specBoost = mix(specBoost,1.05,slick);
         // Damp capillary bank: wide probe-ring wetness (v_ground.z) darkens and glosses the ground around ponds.
-        float shoreWet = smoothstep(0.05,0.60,v_ground.z);
+        float shoreWet = smoothstep(0.30,0.88,v_ground.z) * (1.0 - smoothstep(0.45,0.60,v_ground.y));
         albedo = mix(albedo,albedo*vec3(0.50,0.41,0.34),shoreWet*0.85);
         rough = mix(rough,0.40,shoreWet*0.6);
 )GLSL" R"GLSL(        N = normalize(mix(N,v_geoNormal,slick*0.24));
@@ -2438,7 +2452,7 @@ void main() {
 #if !defined(ANTS_WEBGL)
     if (u_hyperrealism != 0) {
         float d = max(0.0,u_waterY-v_worldPos.y);
-        float optD = d*mix(1.0,3.4,smoothstep(0.09,0.46,d))/max(V.y,0.45);
+        float optD = pondOpticalDepth(d, V.y);
         lit = lit * exp(-vec3(1.3,0.4,0.0)*optD) + embers;
     }
 #endif

@@ -605,6 +605,8 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         uint32_t node_idx;
         uint32_t mat_idx;
         const cgltf_primitive* prim;
+        bool sunbeam;
+        bool core;
     };
     std::map<BatchKey, std::vector<PrimRef>> grouped;
 
@@ -660,7 +662,15 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             if (minfo.is_spark_volume) {
                 continue;
             }
-            grouped[BatchKey{minfo.is_blend, minfo.double_sided}].push_back(PrimRef{ni, mi, &prm});
+            // Procedural Fire LODs share opaque materials with the body. Only override
+            // their beam primitives. Imported solar materials can share kind 10 with sparks.
+            const std::string_view name = prm.material && prm.material->name ? prm.material->name : "";
+            const bool legacy = cn.name && std::string_view(cn.name) == "fire_sunbeam" && name != "eye_white";
+            const bool beam = legacy || name == "solar veil" || name == "solar core";
+            const bool core = name == "solar core" || name == "eye_catchlight";
+            const BatchKey key{minfo.is_blend || beam, minfo.double_sided || beam};
+            grouped[key].push_back(PrimRef{ni, mi, &prm, beam, core});
+            if (beam) out.has_blend = true;
         }
     }
 
@@ -788,7 +798,20 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                 }
             }
             const bool include_in_bounds = (is_skinned || sx_len > 0.01f) && !is_winter_gear && !is_rain_gear;
+            // glTF POSITION bounds give a stable axis even when a beam is animated,
+            // rotated or authored without UVs. The procedural shaft runs along +Y.
+            size_t axis = 1u;
+            float origin = 0.0f;
+            float span = 0.456f;
+            if (ref.sunbeam && acc_pos->has_min && acc_pos->has_max) {
+                for (size_t k = 0u; k < 3u; ++k) {
+                    if (acc_pos->max[k] - acc_pos->min[k] > acc_pos->max[axis] - acc_pos->min[axis]) axis = k;
+                }
+                origin = acc_pos->min[axis];
+                span = std::max(1.0e-6f, acc_pos->max[axis] - origin);
+            }
             const uint8_t flags = static_cast<uint8_t>(
+                (ref.sunbeam ? kRigidFlagSunbeam : 0u) |
                 (acc_uv != nullptr ? kRigidFlagHasUv : 0u) |
                 (is_eyelid_node ? kRigidFlagEyelid : 0u) |
                 (is_winter_gear ? kRigidFlagWeatherWinter : 0u) |
@@ -810,6 +833,10 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                     float uv2[2] = {0.0f, 0.0f};
                     cgltf_accessor_read_float(acc_uv, v, uv2, 2u);
                     rv.u = uv2[0]; rv.v = uv2[1];
+                }
+                if (ref.sunbeam) {
+                    rv.u = (p3[axis] - origin) / span;
+                    rv.v = ref.core ? 1.0f : 0.0f;
                 }
                 if (acc_col != nullptr) {
                     float c4[4] = {1.0f, 1.0f, 1.0f, 1.0f};

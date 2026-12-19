@@ -361,32 +361,6 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
     gl::apply_anisotropy(gl::kTexture2D, 8.0f);
     gl::bind_texture(gl::kTexture2D, 0u);
 
-    // Downsample per-tile water alpha from ground_masks.png (16x15 tiles) to 4x4 sub-cells for smooth iso-contour banks
-    tile_water_4x4_.fill(0u);
-    if (m_img.width >= 64 && m_img.height >= 60) {
-        const int32_t tw = m_img.width / 16, th = m_img.height / 15;
-        const int32_t sw = std::max<int32_t>(1, tw / 4), sh = std::max<int32_t>(1, th / 4);
-        for (int32_t tid = 0; tid < 240; ++tid) {
-            const int32_t bx = (tid % 16) * tw, by = (tid / 16) * th;
-            for (int32_t sr = 0; sr < 4; ++sr) {
-                for (int32_t sc = 0; sc < 4; ++sc) {
-                    uint32_t sum = 0u, cnt = 0u;
-                    for (int32_t dy = 0; dy < sh; ++dy) {
-                        const int32_t py = by + sr * sh + dy;
-                        if (py >= m_img.height) continue;
-                        const size_t ro = static_cast<size_t>(py) * static_cast<size_t>(m_img.width);
-                        for (int32_t dx = 0; dx < sw; ++dx) {
-                            const int32_t px = bx + sc * sw + dx;
-                            if (px < m_img.width) { sum += m_img.rgba[(ro + static_cast<size_t>(px)) * 4u + 3u]; ++cnt; }
-                        }
-                    }
-                    tile_water_4x4_[static_cast<size_t>(tid) * 16u + static_cast<size_t>(sr * 4 + sc)] =
-                        cnt > 0u ? static_cast<uint8_t>((sum + cnt / 2u) / cnt) : 0u;
-                }
-            }
-        }
-    }
-
     // Unit quad [0,1]^2 + instanced chunk buffer (locations 1 & 2, divisor 1)
     static constexpr float kQuadVerts[12] = {
         0.0f, 0.0f,  1.0f, 1.0f,  1.0f, 0.0f,
@@ -556,8 +530,7 @@ void TerrainRenderer3D::rebuild_pond_banks(const ants::sim::Grid& grid) {
     std::vector<uint8_t> tile_row_water(rows_, 0u);
     for (uint32_t r = 0u; r < rows_; ++r) {
         for (uint32_t c = 0u; c < cols_; ++c) {
-            const uint8_t tid = map_rgba_[(static_cast<size_t>(r) * cols_ + c) * 4u];
-            if (tid <= 7u || (tid >= 45u && tid <= 53u) || grid.get_cell(c, r).terrain_type == ants::sim::TERRAIN_WATER) {
+            if (grid.get_cell(c, r).terrain_type == ants::sim::TERRAIN_WATER) {
                 any_water = true;
                 tile_row_water[r] = 1u;
                 break;
@@ -572,11 +545,6 @@ void TerrainRenderer3D::rebuild_pond_banks(const ants::sim::Grid& grid) {
         fx = std::clamp(fx, 0, max_fx);
         fz = std::clamp(fz, 0, max_fz);
         const uint32_t tc = static_cast<uint32_t>(fx / 4), tr = static_cast<uint32_t>(fz / 4);
-        const uint8_t tid = map_rgba_[(static_cast<size_t>(tr) * cols_ + tc) * 4u];
-        if ((tid <= 7u || (tid >= 45u && tid <= 53u)) && tid < 240u) {
-            const size_t idx = static_cast<size_t>(tid) * 16u + static_cast<size_t>((fz % 4) * 4 + (fx % 4));
-            return static_cast<float>(tile_water_4x4_[idx]) * (1.0f / 255.0f);
-        }
         return (grid.get_cell(tc, tr).terrain_type == ants::sim::TERRAIN_WATER) ? 1.0f : 0.0f;
     };
 
@@ -855,7 +823,6 @@ void TerrainRenderer3D::shutdown() noexcept {
 #endif
     static_vram_bytes_ = 0u;
     vram_bytes_ = 0u;
-    tile_water_4x4_.fill(0u);
 }
 
 void TerrainRenderer3D::invalidate_map() noexcept {
@@ -1139,7 +1106,7 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
                 else if (cell.surface_type == ants::sim::SurfaceType::Slate) atlas_idx = kAtlasSlate;
                 else if (cell.surface_type == ants::sim::SurfaceType::Gravel) atlas_idx = kAtlasSand;
             }
-            if (is_south_row && (atlas_idx == kAtlasWater || cell.terrain_type == ants::sim::TERRAIN_WATER)) south_water = true;
+            if (is_south_row && cell.terrain_type == ants::sim::TERRAIN_WATER) south_water = true;
             const bool has_fire = cell.has_fire();
             if (has_fire) any_fire = true;
             bool fire_visible = false;
@@ -1160,9 +1127,13 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
             scratch_map_rgba_[o + 0u] = atlas_idx;
             scratch_map_rgba_[o + 1u] = fire_u8;
             scratch_map_rgba_[o + 2u] = static_cast<uint8_t>((c * 31u + r * 17u) & 0xFFu);
-            scratch_map_rgba_[o + 3u] = 255u;
-            if (!terrain_changed && map_rgba_[o + 0u] != atlas_idx) { terrain_changed = true; any_map_change = true; }
-            else if (!any_map_change && map_rgba_[o + 1u] != fire_u8) { any_map_change = true; }
+            // Match the bank mesh even when the artwork depicts a partly dry water tile.
+            const uint8_t water = cell.terrain_type == ants::sim::TERRAIN_WATER ? 255u : 0u;
+            scratch_map_rgba_[o + 3u] = water;
+            if (!terrain_changed && (map_rgba_[o] != atlas_idx || map_rgba_[o + 3u] != water)) {
+                terrain_changed = true;
+                any_map_change = true;
+            } else if (!any_map_change && map_rgba_[o + 1u] != fire_u8) { any_map_change = true; }
         }
     }
     has_south_water_ = south_water;
@@ -1197,8 +1168,7 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
             std::vector<uint8_t> water_pad(total_cells, 0u);
             for (uint32_t r = 0u; r < rows; ++r) {
                 for (uint32_t c = 0u; c < cols; ++c) {
-                    const uint8_t tid = map_rgba_[(static_cast<size_t>(r) * cols + c) * 4u];
-                    if (tid <= 7u || (tid >= 45u && tid <= 53u) || grid.get_cell(c, r).terrain_type == ants::sim::TERRAIN_WATER) {
+                    if (grid.get_cell(c, r).terrain_type == ants::sim::TERRAIN_WATER) {
                         const int32_t c0 = std::max<int32_t>(0, static_cast<int32_t>(c) - 1);
                         const int32_t c1 = std::min<int32_t>(static_cast<int32_t>(cols) - 1, static_cast<int32_t>(c) + 1);
                         const int32_t r0 = std::max<int32_t>(0, static_cast<int32_t>(r) - 2);
