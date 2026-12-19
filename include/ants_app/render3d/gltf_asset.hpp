@@ -176,13 +176,36 @@ public:
     gl::GLuint fallback_white() const noexcept { return white_tex_; }
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
 
+    /// Layers currently allocated / handed out per array (layer 0 is the solid fallback and is never handed out).
+    uint32_t layer_capacity(TextureKind3D kind) const noexcept { return array_cap_[static_cast<size_t>(kind) % 3u]; }
+    uint32_t layers_used(TextureKind3D kind) const noexcept { return next_layer_[static_cast<size_t>(kind) % 3u] - 1u; }
+    /// Times a decodable texture could not get its own layer and silently fell back to layer 0 (solid white albedo).
+    /// The arrays now grow on demand, so this stays 0 unless the driver refuses to allocate a larger array.
+    uint32_t overflow_count() const noexcept { return overflow_count_; }
+    /// Number of times an array was re-allocated larger because the library ran out of layers.
+    uint32_t grow_count() const noexcept { return grow_count_; }
+    /// The next capacity the library would grow to from `cap` layers (0 when `cap` already is the limit).
+    static constexpr uint32_t next_array_capacity(uint32_t cap, uint32_t max_layers) noexcept {
+        if (cap >= max_layers) return 0u;
+        const uint32_t step = cap / 2u > 64u ? cap / 2u : 64u;
+        return cap + step < max_layers ? cap + step : max_layers;
+    }
+
 private:
     bool upload_rgba_to_layer(TextureKind3D kind, uint32_t layer, const uint8_t* rgba, int32_t w, int32_t h);
+    void fill_fallback_layer(size_t ki);
+    bool grow_array(size_t ki);
 
     const ModelPack* pack_{nullptr};
     gl::GLuint arrays_[3]{0u, 0u, 0u};
     uint32_t array_cap_[3]{0u, 0u, 0u};
     uint32_t next_layer_[3]{1u, 1u, 1u};
+    uint32_t max_layers_{256u};
+    uint32_t overflow_count_{0u};
+    uint32_t grow_count_{0u};
+    // Source PNG of every handed-out layer (index = layer; layer 0 is empty) so an array that outgrows its
+    // capacity can be re-created larger and refilled without touching the model packs again.
+    std::vector<std::vector<uint8_t>> layer_png_[3];
     gl::GLuint white_tex_{0u};
     std::unordered_map<std::string, uint32_t> layer_cache_;
     uint64_t vram_bytes_{0u};

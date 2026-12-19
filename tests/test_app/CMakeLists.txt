@@ -1259,6 +1259,35 @@ endif()
 add_test(NAME test_gl3d_smoke COMMAND test_gl3d_smoke)
 set_tests_properties(test_gl3d_smoke PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
+# Issue #406: ISLANDS.LVL power-ups vs tall props, texture arrays that grow (no white foods), visible Swimmer
+add_executable(test_islands_render_406
+    test_islands_render_406.cpp
+)
+
+target_include_directories(test_islands_render_406 PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_islands_render_406 PRIVATE
+    ants_app
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_islands_render_406 PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_islands_render_406 PRIVATE ws2_32 winmm)
+endif()
+
+add_test(NAME test_islands_render_406 COMMAND test_islands_render_406)
+set_tests_properties(test_islands_render_406 PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
 # Instanced 3D VFX, natural tall-prop depth occlusion, and 540/Extended-map 3D sweep
 # Standalone hidden-window capture tool for #271. Deliberately outside CTest.
 if(NOT EMSCRIPTEN)

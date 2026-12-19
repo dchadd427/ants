@@ -1347,13 +1347,15 @@ void main() {
         // The water pass supplies common attenuation. Apply only the chromatic residual here.
         if (v_allowUnderwater > 0.5) {
             float depth = max(0.0,u_waterY-v_worldPos.y);
-            outCol *= exp(-vec3(1.3,0.4,0.0)*depth);
+            // Clear pond water: gentle chromatic residual so a submerged swimmer keeps its green body, tank and goggles.
+            outCol *= exp(-vec3(0.85,0.30,0.0)*depth);
         }
     } else
 #endif
     if (v_allowUnderwater > 0.5 && v_worldPos.y < 0.0) {
         float depth = clamp(-v_worldPos.y, 0.0, 1.2);
-        outCol = mix(outCol * vec3(0.55, 0.86, 1.16), vec3(0.06, 0.26, 0.60), clamp(0.24 + (1.0 - exp(-depth * 1.45)) * 0.44, 0.0, 0.76));
+        // Light aqua cast only (the old deep-blue mix swallowed submerged swimmers whole).
+        outCol = mix(outCol * vec3(0.72, 0.93, 1.10), vec3(0.06, 0.26, 0.60), clamp(0.05 + (1.0 - exp(-depth * 1.6)) * 0.30, 0.0, 0.42));
     }
     if (u_flyoverFog.a > 0.001) {
         float camDist = length(v_worldPos - u_cameraPos);

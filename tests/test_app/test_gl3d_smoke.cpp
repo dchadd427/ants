@@ -2021,7 +2021,7 @@ int main(int argc, char* argv[]) {
                 ASSERT_GE(peek_inst.pose_row, static_cast<float>(idlew_clip->start_row));
                 ASSERT_LE(peek_inst.pose_row, static_cast<float>(idlew_clip->start_row + idlew_clip->frame_count - 1u));
                 ASSERT_NEAR(peek_inst.y, UnitsRenderer3D::kSwimmerIdlePeekDepthFrac * sw_scale, 0.03f);
-                ASSERT_GT(peek_inst.y, hover_inst.y + 0.20f);  // head + yellow goggles break cleanly dry above Y=+0.004
+                ASSERT_GT(peek_inst.y, hover_inst.y + 0.20f);  // head + shoulders surface above the waterline
                 ASSERT_NEAR(peek_inst.z, 12.5f - 0.045f * sw_scale, 0.02f);
 
                 // Varied cycle cadence: cycle 1 and cycle 2 durations must differ organically
@@ -2094,13 +2094,13 @@ int main(int argc, char* argv[]) {
                 ASSERT_NEAR(units_chk.instances()[0].y, 0.0f, 0.02f);
                 wsc.ants[0].clip_elapsed_ms = 980u;
                 units_chk.collect(wsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, rip, boxes);
-                ASSERT_LT(units_chk.instances()[0].y, -0.90f);
+                ASSERT_LT(units_chk.instances()[0].y, -0.45f);
 
                 wsc.ants[0].state = ants::sim::UnitState::ExitingWater;
                 wsc.ants[0].loco_clip = 992u;  // asgo301 (420 ms)
                 wsc.ants[0].clip_elapsed_ms = 10u;
                 units_chk.collect(wsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, rip, boxes);
-                ASSERT_LT(units_chk.instances()[0].y, -0.60f);
+                ASSERT_LT(units_chk.instances()[0].y, -0.35f);
                 wsc.ants[0].clip_elapsed_ms = 340u;
                 units_chk.collect(wsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, rip, boxes);
                 ASSERT_NEAR(units_chk.instances()[0].y, 0.0f, 0.02f);
@@ -2120,9 +2120,15 @@ int main(int argc, char* argv[]) {
                 wsc.ants[0].clip_elapsed_ms = 320u;
                 units_chk.collect(wsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 7.25f, rip, boxes);
                 ASSERT_GT(units_chk.instances()[0].pose_row, row_early + 2.0f);
-                ASSERT_NEAR(UnitsRenderer3D::kSwimmerSwimDepthFrac, -0.98f, 1e-4f);
-                ASSERT_NEAR(UnitsRenderer3D::kSwimmerIdleHoverDepthFrac, -0.92f, 1e-4f);
-                ASSERT_NEAR(UnitsRenderer3D::kSwimmerWorkDepthFrac, -0.98f, 1e-4f);
+                // Issue #406: the swimmer rides just under the surface (body + tank + snorkel visible). The old
+                // -0.98 / -0.92 depths sank it a full ant-height, hiding everything but the snorkel and splash.
+                ASSERT_NEAR(UnitsRenderer3D::kSwimmerSwimDepthFrac, -0.40f, 1e-4f);
+                ASSERT_NEAR(UnitsRenderer3D::kSwimmerIdleHoverDepthFrac, -0.38f, 1e-4f);
+                ASSERT_NEAR(UnitsRenderer3D::kSwimmerWorkDepthFrac, -0.40f, 1e-4f);
+                // A swimming ant's whole body stays within half an ant-height of the surface.
+                ASSERT_GT(UnitsRenderer3D::kSwimmerSwimDepthFrac, -0.5f);
+                ASSERT_GT(UnitsRenderer3D::kSwimmerIdleHoverDepthFrac, -0.5f);
+                ASSERT_GT(UnitsRenderer3D::kSwimmerWorkDepthFrac, -0.5f);
             }
 
             units_chk.shutdown();

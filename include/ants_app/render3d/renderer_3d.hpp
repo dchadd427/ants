@@ -441,6 +441,9 @@ public:
     const VfxFrameStats& last_vfx_stats() const noexcept { return vfx_data_.counts; }
     const std::vector<uint8_t>& terrain_fog_bytes() const noexcept { return terrain_.fog_bytes(); }
     size_t loaded_item_model_count() const noexcept { return items_.loaded_model_count(); }
+    /// Shared PBR texture arrays (layer usage / growth / fallback-overflow counters for diagnostics and tests).
+    const TextureLibrary3D& texture_library() const noexcept { return tex_lib_; }
+    const ItemsRenderer3D& items() const noexcept { return items_; }
     size_t last_dynamic_shadow_item_count() const noexcept { return items_.dynamic_shadow_instance_count(); }
     uint64_t last_dynamic_shadow_item_hash() const noexcept { return items_.dynamic_shadow_pose_hash(); }
     uint32_t last_terrain_chunks_baked() const noexcept { return terrain_.last_chunks_baked(); }

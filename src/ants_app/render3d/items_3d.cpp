@@ -163,6 +163,21 @@ ItemsRenderer3D::~ItemsRenderer3D() {
     shutdown();
 }
 
+bool ItemsRenderer3D::is_overhead_prop(const ItemMetric& m) noexcept {
+    const std::string_view key = m.key_lower;
+    // Power-ups sit on bolts and screws on purpose; bridges, spills and puddles are flat ground decals.
+    if (starts_with(key, "bolt") || starts_with(key, "screw") || starts_with(key, "puddle") ||
+        starts_with(key, "spill") || starts_with(key, "bridge") || m.is_bridge) {
+        return false;
+    }
+    if (starts_with(key, "flower") || starts_with(key, "dflower") || starts_with(key, "clover") ||
+        starts_with(key, "grass") || starts_with(key, "mush")) {
+        return true;
+    }
+    const float height = m.size[1] * m.scale;
+    return height >= kOverheadMinHeight;
+}
+
 bool ItemsRenderer3D::init(const ModelPackBundle& bundle,
                            TextureLibrary3D& /*tex_lib*/,
                            gl::GLuint /*shared_instance_vbo*/) {
@@ -185,9 +200,9 @@ bool ItemsRenderer3D::init(const ModelPackBundle& bundle,
             m.chd_id == kPowerupChdId[5]) {
             is_powerup_[i] = 1u;
         }
-        if (starts_with(m.key_lower, "flower") ||
-            starts_with(m.key_lower, "dflower") ||
-            starts_with(m.key_lower, "clover")) {
+        // Anthills and power-ups keep their dedicated passes; every other tall prop (all flowers, clovers and
+        // grass tufts, mushrooms, tall leaves/plants, big toys and food) is an overhead occluder.
+        if (is_anthill_[i] == 0u && is_powerup_[i] == 0u && is_overhead_prop(m)) {
             is_canopy_[i] = 1u;
         }
         if (starts_with(m.key_lower, "grass")) {

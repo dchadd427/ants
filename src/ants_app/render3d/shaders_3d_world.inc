@@ -1526,7 +1526,7 @@ void main() {
 
 )GLSL"
         + R"GLSL(    float shadowAlpha = (1.0 - sh) * u_shadowStrength * 0.36;
-    float baseAlpha = mix(0.11, 0.26, max(wDeep, 0.78 * shoreAlpha));
+    float baseAlpha = mix(0.10, 0.20, max(wDeep, 0.78 * shoreAlpha));
     float reflAlpha = clamp(fres * 1.18, 0.0, 0.56);
     float specAlpha = clamp(specTotal * 0.36, 0.0, 0.32);
     float surfAlpha = clamp(max(baseAlpha + shadowAlpha, reflAlpha) + specAlpha + wakeSheen * 0.32, 0.0, 0.90);
