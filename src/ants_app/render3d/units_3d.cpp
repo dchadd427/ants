@@ -1,6 +1,7 @@
 #include "ants_app/render3d/units_3d.hpp"
 #include "ants_app/render3d/ant_blink.hpp"
 #include "ants_app/render3d/death_skull_3d.hpp"
+#include "ants_app/render3d/emote_pose_3d.hpp"
 #include "anthill_ambient.hpp"
 #include "ants_sim/effect_specs.hpp"
 #include "ants_sim/movement_tables.hpp"
@@ -1687,10 +1688,39 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             use_body_tilt = true;
         }
 
+        // Ctrl+1..4 emotes (Issue #422): procedural yaw / hop / lean / squash on top of the idle pose. The sim ends an emote the tick the ant stops being idle,
+        // so nothing here can delay an order; the render clock is restarted whenever the kind changes or the sim restarts the emote.
+        float emote_hop = 0.0f;
+        float emote_scale_mul = 1.0f;
+        const bool emote_ok = ant.emote_kind != 0 && !flight_in_air && !is_land_death && !is_burn_overlay && !recovering && !is_diving && !is_exiting && !ant.is_powering_up();
+        if (emote_ok) {
+            const float sim_age = static_cast<float>(ant.emote_elapsed_ticks) * 0.05f;
+            if (wt.emote_kind != ant.emote_kind || time_sec - wt.emote_start < sim_age - 0.12f || time_sec - wt.emote_start > sim_age + 0.25f) {
+                wt.emote_kind = ant.emote_kind;
+                wt.emote_start = time_sec - sim_age;
+            }
+            const EmotePose ep = eval_emote_pose(static_cast<ants::sim::EmoteKind>(ant.emote_kind), ant.type, time_sec - wt.emote_start);
+            yaw += ep.yaw;
+            body_tilt_pitch += ep.pitch;
+            body_tilt_roll += ep.roll;
+            use_body_tilt = true;
+            emote_hop = ep.hop * ant_scale;
+            emote_scale_mul = ep.scale_mul;
+            if (ep.clip_key != nullptr && !in_water_pose && !submerged && !ant.is_holding) {
+                if (const BakedClip* eclip = model.find_clip(ep.clip_key); eclip != nullptr && eclip->frame_count > 1u) {
+                    const float su = std::clamp(ep.clip_u, 0.0f, 1.0f);
+                    pose_row = static_cast<float>(eclip->start_row) + su * static_cast<float>(eclip->frame_count - 1u);
+                    clip_max_row = static_cast<float>(eclip->start_row + eclip->frame_count - 1u);
+                }
+            }
+        } else {
+            wt.emote_kind = 0;
+        }
+
         const float wake_phase = std::fmod(static_cast<float>(ant.id) * 0.37f, 1.0f);
         InstanceData3D inst{};
         inst.x = render_wx;
-        inst.y = y_base;
+        inst.y = y_base + emote_hop;
         inst.z = render_wz;
         // Undo model pivot compensation. Keep the tactical anchor at the feet, midair flight arc, or water surface.
         wt.anchor = (in_water_pose || submerged) ? Anchor{water_cx, 0.0f, water_cz}
@@ -1698,7 +1728,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         inst.yaw = yaw;
         inst.pose_row = pose_row;
         inst.clip_max_row = clip_max_row;
-        inst.scale = ant_scale;
+        inst.scale = ant_scale * emote_scale_mul;
         inst.team_id = static_cast<float>(ant.player_id & 3u);
         inst.allow_underwater = (in_water_pose || submerged) ? 1.0f : 0.0f;
         // Issue #369: the S/SE/SW head tilt (#298) must survive slope tilt. Level ants carry it in `extra`; slope ants
@@ -1721,7 +1751,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         // Hash rendered 3D pose for shadow synchronization: idle settled ants omit pose_row so subtle
         // idle breathing never busts the shadow cache, while moving/turning/acting ants lock 1:1.
         const bool ant_is_static_idle =
-            (ant.state == S::Idle || ant.state == S::GuardIdle) &&
+            (ant.state == S::Idle || ant.state == S::GuardIdle) && ant.emote_kind == 0 &&
             !walk_grace && !ant.is_powering_up() && !is_burn_overlay &&
             !is_land_death && !ft.active && !recovering && !submerged && pos_settled && yaw_settled;
         const uint64_t qx = static_cast<uint64_t>(static_cast<int32_t>(std::floor(render_wx * 64.0f)));

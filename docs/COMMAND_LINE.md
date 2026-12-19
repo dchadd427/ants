@@ -150,6 +150,9 @@ These options are for the tests and for screenshots. `--say` (in the Network tab
 | `--frames` | `N` | `5` | How many frames a `--screenshot` run lasts: the screenshot is taken one frame before the last, then the game exits. With 1 no screenshot is taken. |
 | `--start-sky-phase` | `0..1` | random timelapse | Pin the Start Menu 3D diurnal sky phase (`0` Bright Day, `0.40` Golden Sunset, `0.64` Twilight Dusk) for deterministic testing and screenshots. |
 | `--select-ant` | `ID` | none | Start with the ant of this id selected (for screenshots). |
+| `--emote` | `1` - `4` | none | With `--screenshot`: select all your ants and press `Ctrl+1` - `Ctrl+4` (wave, cheer, taunt, dance) `--emote-lead` frames before the picture (for screenshots). |
+| `--emote-lead` | `FRAMES` | 45 | How many frames before the `--screenshot` picture `--emote` fires. |
+| `--emote-lineup` | none | off | With `--screenshot --emote`: stage all six ant classes facing South in an open close-up lineup for visual verification. |
 | `--select-base` | `TEAM` | none | Start with the hill of this team selected (for screenshots). |
 | `--open-menu` | none | off | Open the [settings menu](GAME_MENU.md) over the match. The match starts at once. |
 | `--show-grid` | none | off | Show the tile grid. |

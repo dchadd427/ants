@@ -504,6 +504,7 @@ public:
     /// 64 commands from a player in a turn (net::Sequencer::Config::max_commands_per_turn), shared with the player's other commands of that turn; a click stays well below it. Ants beyond
     /// kMaxAntsPerClick are not ordered (for a move or an attack the selection is sorted nearest the clicked tile first before the budget cuts it, so those are the farthest), and the status line says so. A special order (steal, bomb, fire, bridge) is never chunked: one command, as the original gives it.
     static constexpr size_t kMaxCommandsPerClick = 48;
+    static constexpr uint32_t kEmoteThrottleMs = 400;       // Ctrl+1..4: at most one emote command per 0.4 s (Issue #422)
     static constexpr size_t kMaxAntsPerClick = kMaxCommandsPerClick * sim::kMaxCommandAnts;
     /// The group order of the original (FUN_010287b5) for the selected own ants: `special` and `attack` are its two flags. Returns the ant that
     /// acknowledged (0 = none).
@@ -517,6 +518,9 @@ public:
     void pointer_release(sim::SimulationEngine& sim, ViewportCamera& camera, int32_t x, int32_t y, bool shift);
     /// The stop order of the selected own ants (FUN_01028a60) with its status text.
     void stop_selected(sim::SimulationEngine& sim);
+    /// Ctrl+1 .. Ctrl+4 (Issue #422): the selected own ants play the cosmetic emote `kind` (1 wave, 2 cheer, 3 class taunt, 4 dance). A fresh press only, and at most one
+    /// command per kEmoteThrottleMs, so a held or hammered key cannot flood the sequencer; returns whether a command was sent.
+    bool emote_selected(sim::SimulationEngine& sim, sim::EmoteKind kind);
     /// Group special commands (Issue #79): multi-Thief simultaneous raid and cooperative Fire Ant / Bomber tile painting & queueing.
     bool is_special_painting() const noexcept { return special_paint_.active(); }
     const GroupSpecialPaintState& special_paint() const noexcept { return special_paint_; }
@@ -1037,6 +1041,8 @@ private:
     std::function<void(int32_t)> on_sfx_volume_{nullptr};
     std::function<void(int32_t)> on_music_volume_{nullptr};
     std::function<void(uint32_t)> on_play_sfx_{nullptr};
+    uint32_t last_emote_ms_{0};             // clock_ms() of the last emote command sent (the throttle of emote_selected); 0 = never
+    bool emote_sent_once_{false};
     std::function<void(int32_t, int32_t)> on_spawn_click_marker_{nullptr};
     mutable CursorType current_cursor_{CursorType::Normal};
     bool modern_3d_hud_{false};

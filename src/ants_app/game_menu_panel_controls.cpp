@@ -377,9 +377,11 @@ int32_t GameMenuPanel::paint_controls_section_2d(IRenderer* renderer, const IRen
 
     y += 6;
     if (renderer != nullptr) {
-        t.text(std::string("Fixed: Esc (deselect / menu), Enter (chat). ") + game_menu::controls_note(), left, y + 12, kDim, 10.5);
+        t.text("Fixed: Esc (deselect / menu), Enter (chat).", left, y + 12, kDim, 10.5);
+        t.text("Emotes (selected ants): Ctrl+1 wave, Ctrl+2 cheer, Ctrl+3 taunt, Ctrl+4 dance.", left, y + 28, kDim, 10.5);
+        t.text(game_menu::controls_note(), left, y + 44, kDim, 10.5);
     }
-    y += 20;
+    y += 52;
     return y - (kWellY + 6 - scroll_);
 }
 
@@ -490,10 +492,11 @@ int32_t GameMenuPanel::paint_controls_section_3d(IRenderer* renderer, const IRen
 
     y += 8;
     if (renderer != nullptr) {
-        t.text(std::string("Fixed: Esc (deselect / menu), Enter (chat). ") + game_menu::controls_note(),
-               left, y + 12, kTextMuted3D, 10.5);
+        t.text("Fixed: Esc (deselect / menu), Enter (chat).", left, y + 12, kTextMuted3D, 10.5);
+        t.text("Emotes (selected ants): Ctrl+1 wave, Ctrl+2 cheer, Ctrl+3 taunt, Ctrl+4 dance.", left, y + 28, kTextMuted3D, 10.5);
+        t.text(game_menu::controls_note(), left, y + 44, kTextMuted3D, 10.5);
     }
-    y += 22;
+    y += 54;
     return y - (kWellY3D + 8 - scroll_);
 }
 

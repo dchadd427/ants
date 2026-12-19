@@ -886,6 +886,75 @@ void Application::run_frame_with_delta(float delta_time) {
     update_mouse_grab();
 
     if (!config_.screenshot_path.empty()) {
+        if (config_.emote_kind > 0 && config_.screenshot_frames == config_.emote_lead_frames + 1 && renderer_) {
+            if (config_.emote_lineup && !net_) {
+                if (opening_fly_in_.active()) {
+                    opening_fly_in_.reset();
+                    hud_.set_hud_3d_entrance_progress(1.0f);
+                }
+                const sim::Grid& g = sim_.grid();
+                int32_t ax = static_cast<int32_t>(g.width()) / 2;
+                int32_t ay = static_cast<int32_t>(g.height()) / 2;
+                for (const auto& a : sim_.get_world_state().ants) {
+                    if (a.player_id == config_.local_player_id && a.hp > 0) { ax = a.tile_x; ay = a.tile_y; break; }
+                }
+                auto clear_tile = [&](int32_t tx, int32_t ty) noexcept {
+                    if (!g.in_bounds(tx, ty)) return false;
+                    const sim::TileCell& cell = g.get_cell(sim::TileCoord{tx, ty});
+                    return cell.terrain_type == sim::TERRAIN_WALKABLE && !cell.static_solid && !cell.is_obstacle() &&
+                           cell.is_empty_overlay() && cell.occupant_ant_id < 0 && cell.base_owner_team == 255u;
+                };
+                int32_t best_x = ax, best_y = ay, best_score = -1;
+                const int32_t gw = static_cast<int32_t>(g.width());
+                const int32_t gh = static_cast<int32_t>(g.height());
+                for (int32_t cy = 4; cy + 4 < gh; ++cy) {
+                    for (int32_t cx = 6; cx + 6 < gw; ++cx) {
+                        int32_t score = 0;
+                        for (int32_t ry = -1; ry <= 1; ++ry) {
+                            for (int32_t rx = -5; rx <= 5; ++rx) {
+                                if (clear_tile(cx + rx, cy + ry)) {
+                                    score += 4;
+                                    if (g.get_cell(sim::TileCoord{cx + rx, cy + ry}).surface_type == sim::SurfaceType::Grass) score += 3;
+                                }
+                            }
+                        }
+                        const int32_t dist = std::abs(cx - ax) + std::abs(cy - ay);
+                        score -= dist / 4;
+                        if (score > best_score) { best_score = score; best_x = cx; best_y = cy; }
+                    }
+                }
+                static constexpr sim::AntType kLineupTypes[6] = {
+                    sim::AntType::Swimmer, sim::AntType::Fire, sim::AntType::Combat,
+                    sim::AntType::Bomber, sim::AntType::Thief, sim::AntType::Worker
+                };
+                static constexpr int32_t kOffX[6] = {-5, -3, -1, 1, 3, 5};
+                static constexpr int32_t kOffY[6] = { 0,  0,  0, 0, 0, 0};
+                for (int k = 0; k < 6; ++k) {
+                    int32_t sx = best_x + kOffX[k], sy = best_y + kOffY[k];
+                    if (!clear_tile(sx, sy)) {
+                        for (int r = 1; r <= 4 && !clear_tile(sx, sy); ++r) {
+                            for (int oy = -r; oy <= r && !clear_tile(sx, sy); ++oy) {
+                                for (int ox = -r; ox <= r && !clear_tile(sx, sy); ++ox) {
+                                    if (clear_tile(best_x + ox, best_y + oy)) { sx = best_x + ox; sy = best_y + oy; }
+                                }
+                            }
+                        }
+                    }
+                    const uint32_t uid = sim_.spawn_unit(config_.local_player_id, kLineupTypes[k], sim::TileCoord{sx, sy});
+                    if (uid != 0u) {
+                        sim_.get_unit(uid).facing = sim::Direction::South;  // South (facing camera)
+                    }
+                }
+                sim_.mark_world_state_dirty();
+                hud_.select_ants_in_rect((best_x - 6) * 32, (best_y - 2) * 32, (best_x + 7) * 32, (best_y + 3) * 32, sim_.get_world_state(), false, nullptr);
+                renderer_->camera().center_on(best_x * 32 + 16, best_y * 32 + 16, current_level_.width(), current_level_.height());
+                hud_.handle_key_down(static_cast<int32_t>('0' + config_.emote_kind), input_sim(), renderer_->camera(), SDL_KMOD_CTRL, false);
+            } else {
+                // Test hook (--emote K): the player's own ants are selected and Ctrl+K is pressed, as a keyboard would, so the picture shows the real emote
+                hud_.handle_key_down('a', input_sim(), renderer_->camera(), SDL_KMOD_CTRL, false);
+                hud_.handle_key_down(static_cast<int32_t>('0' + config_.emote_kind), input_sim(), renderer_->camera(), SDL_KMOD_CTRL, false);
+            }
+        }
         if (--config_.screenshot_frames == 1) {
             renderer_->request_screenshot(config_.screenshot_path);
         } else if (config_.screenshot_frames <= 0) {

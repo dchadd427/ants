@@ -187,6 +187,9 @@ bool is_allowed_hotkey_chord(const HotkeyChord& chord) noexcept {
     if (key_name_for_sym(sym) == nullptr) return false;
     // Reject OS window-close chord Alt+F4 (Escape, Enter, Backspace, PrintScreen, and bare modifiers are already excluded above).
     if (chord.alt && sym == SDLK_F4) return false;
+    // Ctrl+1 .. Ctrl+4 are the fixed emote keys of the selected ants (Issue #422): wave, cheer, class taunt, dance
+    const SDL_Keycode ksym = static_cast<SDL_Keycode>(sym);
+    if (chord.ctrl && !chord.alt && !chord.shift && ((ksym >= SDLK_1 && ksym <= SDLK_4) || (ksym >= SDLK_KP_1 && ksym <= SDLK_KP_4))) return false;
     return true;
 }
 

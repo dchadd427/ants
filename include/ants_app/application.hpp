@@ -187,6 +187,9 @@ struct ApplicationConfig {
     std::string screenshot_path{""};
     int screenshot_frames{5};
     int select_ant_id{-1};
+    int emote_kind{0};              // --emote K (1..4): with --screenshot, select all own ants and press Ctrl+K `emote_lead_frames` frames before the picture (Issue #422)
+    int emote_lead_frames{45};
+    bool emote_lineup{false};       // --emote-lineup: with --screenshot --emote, stage all six classes facing South in a close-up lineup
     int select_base_team{-1};
     bool open_menu{false};
     bool show_tile_grid{false};

@@ -35,7 +35,8 @@ enum class CommandType : uint8_t {
                             // issuer's row goes last on every results screen; otherwise the issuer's team drops out
     Drop = 12,              // FUN_0100d03b: the issuer's team drops out of the match. A SYSTEM command: only the sequencer creates it (a peer
                             // that left or stopped answering); a client cannot send it (is_client_command)
-    Last = Drop
+    Emote = 13,             // Issue #422 (Ctrl+1 .. Ctrl+4): the issuer's listed idle ants play the cosmetic emote `other_player` (EmoteKind 1 .. 4, emote.hpp). Never part of the state hash
+    Last = Emote
 };
 
 /// The most ants one command may name. A bigger selection goes out as several commands (the HUD's click, hud.hpp kMaxCommandsPerClick); what the original does beyond its drag select
@@ -63,9 +64,9 @@ enum class DecodeError : uint8_t { None = 0, Truncated, UnknownType, BadCount };
 inline bool is_group_order(CommandType t) noexcept {
     return t == CommandType::GroupMove || t == CommandType::GroupSpecial || t == CommandType::GroupAttack;
 }
-inline bool has_ant_list(CommandType t) noexcept { return is_group_order(t) || t == CommandType::Stop; }
+inline bool has_ant_list(CommandType t) noexcept { return is_group_order(t) || t == CommandType::Stop || t == CommandType::Emote; }
 /// The commands a player may send: everything except the system command Drop.
-inline bool is_client_command(CommandType t) noexcept { return t != CommandType::None && t < CommandType::Drop; }
+inline bool is_client_command(CommandType t) noexcept { return t != CommandType::None && t != CommandType::Drop && t <= CommandType::Last; }
 
 inline size_t encoded_size(const Command& c) noexcept { return kCommandHeaderBytes + 4 * c.ants.size(); }
 
