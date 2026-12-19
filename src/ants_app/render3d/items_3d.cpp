@@ -496,7 +496,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             const float fg_xz = lerpf(0.84f, 1.0f, fire_grow);
             const float fg_h = lerpf(0.76f, 1.0f, fire_grow);
             const float fhx = std::max(0.10f, 0.5f * (fmax[0] - fmin[0]) * sc * fg_xz);
-            const float fhspan = std::max(0.25f, (fmax[1] - fmin[1]) * sc * fg_h);
+            const float fhspan = std::max(0.25f, (fmax[1] - fmin[1]) * sc * fg_h * 1.42f);
             const float fhz = std::max(0.10f, 0.5f * (fmax[2] - fmin[2]) * sc * fg_xz);
             fire_emitters_.push_back(FireEmitter3D{fcx, fminy, fcz, (allow_shroud ? -sc : sc) * fg_xz, fhx, fhspan, fhz, clip_time});
         }

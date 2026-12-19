@@ -675,12 +675,15 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                 name == "mat_meniscus" || name == "item_meniscus") {
                 continue;
             }
-            const bool legacy = cn.name && std::string_view(cn.name) == "fire_sunbeam" && name != "eye_white";
-            const bool beam = legacy || name == "solar veil" || name == "solar core";
-            const bool core = name == "solar core" || name == "eye_catchlight";
-            const BatchKey key{minfo.is_blend || beam, minfo.double_sided || beam};
-            grouped[key].push_back(PrimRef{ni, mi, &prm, beam, core});
-            if (beam) out.has_blend = true;
+            // Fire Ant magnifying-glass sunbeam is emitted as a true world-space cone by the VFX collector
+            // (#362); the baked mesh is short/crooked on facings and ramps, so drop it entirely.
+            if ((cn.name && std::string_view(cn.name) == "fire_sunbeam") ||
+                name == "solar veil" || name == "solar core") {
+                continue;
+            }
+            const bool core = name == "eye_catchlight";
+            const BatchKey key{minfo.is_blend, minfo.double_sided};
+            grouped[key].push_back(PrimRef{ni, mi, &prm, false, core});
         }
     }
 

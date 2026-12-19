@@ -1087,7 +1087,7 @@ void Hud3D::render(IRenderer& renderer,
             badge.x -= carry_right_shift;
             well.x -= carry_right_shift;
             const ColorRGBA accent = powerup_badge_accent(pu.dominant_type);
-            draw_glass_panel(renderer, badge, ColorRGBA{12, 17, 22, 218}, with_alpha(accent, 215));
+            draw_framed_panel(renderer, badge, ColorRGBA{12, 17, 22, 218}, with_alpha(accent, 215));
             if (badge.w > 4) {
                 renderer.fill_rect(badge.x + 2, badge.bottom() - 2, badge.w - 4, 1, with_alpha(accent, 105));
             }

@@ -39,9 +39,9 @@ void main() {
         // Exact 1998 wallup04 sprite bounds (29-31 x 31-33 px = 0.906-0.969 x 0.969-1.031 tiles):
         // continuous cohesive 1-tile fire wall that stays crisply inside classic bounds without overspill!
         halfXZ *= 0.78;
-        hSpan *= 0.84;
+        hSpan *= 0.90;
         szMul = 0.74;
-        ySzMul = 0.82;
+        ySzMul = 0.94;
     }
     float rnd = a_seed.w;
     float ang0 = rnd * 6.2831853;

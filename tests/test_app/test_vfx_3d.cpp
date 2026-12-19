@@ -440,6 +440,25 @@ void run_cpu_tests() {
         ASSERT_EQ(vfx.counts.powerup_rings, 1u);
         ASSERT_EQ(vfx.counts.fire_preignitions, 1u);
         ASSERT_EQ(vfx.fire_emitters.size(), 2u);  // 1 FireWall + 1 target-tile starter flame
+        // #362: Fire Ant solar cone = ground-relative veil + core landing dead-center on the target tile (15, 13),
+        // never counted as storm lightning.
+        ASSERT_EQ(vfx.counts.lightning_beams, 0u);
+        ASSERT_EQ(vfx.lightning_beams.size(), 2u);
+        for (const VfxLightningBeam3D& bm : vfx.lightning_beams) {
+            ASSERT_NEAR(bm.x1, 15.5f, 1e-4f);
+            ASSERT_NEAR(bm.z1, 13.5f, 1e-4f);
+            ASSERT_NEAR(bm.y1, 0.03f, 1e-4f);
+            ASSERT_GT(bm.y0, 0.4f);
+            ASSERT_GT(bm.w0, bm.w1);
+            ASSERT_NEAR(bm.fog_exempt, 2.0f, 1e-4f);
+            ASSERT_NEAR(bm.strike_x, 15.5f, 1e-4f);  // lens-holder XZ (ant draw position)
+            ASSERT_NEAR(bm.strike_z, 12.5f, 1e-4f);
+            ASSERT_NEAR(bm.x0, 15.5f, 1e-4f);  // facing South: lens straight ahead of the ant
+            ASSERT_GT(bm.z0, 12.5f);
+        }
+        ASSERT_EQ(vfx.ground_fire_begin, 0u);  // synthesized FireWall + starter are ground-relative
+        ASSERT_NEAR(vfx.fire_emitters[1].cx, 15.5f, 1e-4f);
+        ASSERT_NEAR(vfx.fire_emitters[1].cz, 13.5f, 1e-4f);
         ASSERT_GT(vfx.alpha_billboards.size(), 30u);
         ASSERT_GT(vfx.additive_billboards.size(), 20u);
         ASSERT_GT(vfx.alpha_discs.size(), 3u);
@@ -509,47 +528,37 @@ void run_cpu_tests() {
             const float yaw = (4.0f - static_cast<float>(dir)) * 0.785398163f;
             const float sn = std::sin(yaw);
             const float cs = std::cos(yaw);
-            const float fx = 15.4844f + std::round(sn);
-            const float fz = 12.8019f + std::round(cs);
+            const float fx = 15.5f + std::round(sn);
+            const float fz = 12.5f + std::round(cs);
             fog.fog_visibility.assign(32u * 32u, static_cast<uint8_t>(ants::sim::TileVisibility::Visible));
-            for (const uint32_t elapsed : {400u, 1380u}) {
+            for (const uint32_t elapsed : {360u, 1680u}) {
                 ant.clip_elapsed_ms = elapsed;
                 collect();
                 ASSERT_TRUE(frame.lightning_beams.empty());
             }
             ant.clip_elapsed_ms = 920u;
             collect();
-            ASSERT_EQ(frame.lightning_beams.size(), 4u);
+            ASSERT_EQ(frame.lightning_beams.size(), 2u);
             ASSERT_EQ(frame.counts.lightning_beams, 0u);
-            const auto& incoming = frame.lightning_beams.front();
-            ASSERT_GT(incoming.y0, incoming.y1);
-            ASSERT_NEAR(incoming.x1, 15.5f + 1.344f * (0.012f * cs + 0.648f * sn), 1e-5f);
-            ASSERT_NEAR(incoming.y1, 1.344f * 0.414093f, 1e-5f);
-            ASSERT_NEAR(incoming.z1, 12.66f + 1.344f * (0.648f * cs - 0.012f * sn), 1e-5f);
             for (const auto& beam : frame.lightning_beams) {
-                ASSERT_NEAR(beam.strike_x, fx, 1e-5f);
-                ASSERT_NEAR(beam.strike_z, fz, 1e-5f);
-                ASSERT_EQ(beam.fog_exempt, 0.0f);
+                ASSERT_NEAR(beam.strike_x, 15.5f, 1e-4f);
+                ASSERT_NEAR(beam.strike_z, 12.5f, 1e-4f);
+                ASSERT_NEAR(beam.fog_exempt, 2.0f, 1e-4f);
                 ASSERT_GT(beam.a, 0.0f);
-                if (&beam == &incoming) continue;
                 ASSERT_GT(beam.w0, beam.w1);
-                ASSERT_GT(beam.y0, 0.35f);
-                ASSERT_EQ(beam.x0, incoming.x1);
-                ASSERT_EQ(beam.y0, incoming.y1);
-                ASSERT_EQ(beam.z0, incoming.z1);
-                ASSERT_NEAR(beam.x1, fx, 1e-5f);
-                ASSERT_NEAR(beam.y1, 0.028f, 1e-5f);
-                ASSERT_NEAR(beam.z1, fz, 1e-5f);
+                ASSERT_NEAR(beam.x0, 15.5f + sn * 0.30f, 1e-4f);
+                ASSERT_NEAR(beam.y0, 0.64f, 1e-4f);
+                ASSERT_NEAR(beam.z0, 12.5f + cs * 0.30f, 1e-4f);
+                ASSERT_NEAR(beam.x1, fx, 1e-4f);
+                ASSERT_NEAR(beam.y1, 0.03f, 1e-4f);
+                ASSERT_NEAR(beam.z1, fz, 1e-4f);
             }
-            bool glint = false, core = false, spark = false;
+            bool spark = false;
             for (const auto& bb : frame.additive_billboards) {
                 ASSERT_EQ(bb.fog_exempt, 0.0f);
                 if (bb.kind == 3.0f && bb.a > 0.0f) spark = true;
-                if (bb.kind != 2.0f || bb.a <= 0.0f) continue;
-                if (bb.x == incoming.x1 && bb.y == incoming.y1 && bb.z == incoming.z1) glint = true;
-                if (std::abs(bb.x - fx) < 1e-5f && bb.y == 0.04f && std::abs(bb.z - fz) < 1e-5f) core = true;
             }
-            ASSERT_TRUE(glint && core && spark);
+            ASSERT_TRUE(spark);
             ASSERT_EQ(frame.additive_discs.size(), 2u);
             ASSERT_EQ(frame.fire_emitters.size(), 1u);
             ASSERT_NEAR(frame.fire_emitters.front().cx, fx, 1e-5f);

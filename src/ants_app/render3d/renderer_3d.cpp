@@ -1125,6 +1125,19 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     if (!units_.cliff_impacts().empty()) {
         collect_cliff_impact_vfx(units_.cliff_impacts(), min_tx, max_tx, min_tz, max_tz, &world, vfx_data_);
     }
+    {
+        // Ground-relative collector emitters (pre-ignition starter flames / fallback walls) + Fire Ant solar beams
+        // follow terrain so they never bury on plateaus/ramps; pre-collected item emitters are already world-Y.
+        for (size_t i = vfx_data_.ground_fire_begin; i < vfx_data_.fire_emitters.size(); ++i) {
+            FireEmitter3D& e = vfx_data_.fire_emitters[i];
+            e.min_y += terrain_.sample_hyper_height(e.cx, e.cz);
+        }
+        for (VfxLightningBeam3D& bm : vfx_data_.lightning_beams) {
+            if (bm.fog_exempt < 1.5f) continue;
+            bm.y0 += terrain_.sample_hyper_height(bm.strike_x, bm.strike_z);
+            bm.y1 += terrain_.sample_hyper_height(bm.x1, bm.z1);
+        }
+    }
     if (terrain_.has_sim_elevation()) {
         for (VfxGroundDisc3D& d : vfx_data_.alpha_discs) {
             d.y += terrain_.sample_sim_elevation(d.x, d.z);
