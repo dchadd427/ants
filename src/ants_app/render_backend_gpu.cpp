@@ -695,6 +695,14 @@ SDL_GPUTexture* SdlGpu2dBackend::active_color_target(int32_t& out_w, int32_t& ou
     return canvas_tex_;
 }
 
+SDL_GPUTexture* SdlGpu2dBackend::begin_external_target(int32_t& out_w, int32_t& out_h) {
+    out_w = 0;
+    out_h = 0;
+    if (device_ == nullptr) return nullptr;
+    flush();
+    return active_color_target(out_w, out_h);
+}
+
 void SdlGpu2dBackend::compute_viewport_and_scissor(int32_t target_w, int32_t target_h,
                                                    int32_t& proj_w, int32_t& proj_h,
                                                    SDL_GPUViewport& vp, SDL_Rect& scissor) const noexcept {
