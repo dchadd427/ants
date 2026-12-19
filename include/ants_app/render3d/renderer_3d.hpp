@@ -116,6 +116,7 @@ struct Render3DViewParams {
     bool show_tile_grid{false};
     LightingPreset lighting_preset{LightingPreset::Day};
     GraphicsQuality graphics_quality{kDefaultGraphicsQuality};
+    float render_scale{1.0f};
 #if defined(__EMSCRIPTEN__)
     bool shadows_enabled{false};
 #else
@@ -497,9 +498,10 @@ private:
         scene_fxaa_fbo_w_ = 0; scene_fxaa_fbo_h_ = 0;
         scene_fxaa_fbo_failed_ = false; failed_scene_fxaa_fbo_w_ = 0; failed_scene_fxaa_fbo_h_ = 0;
     }
-    void draw_web_fsr1_upscale(gl::GLuint src_tex, int32_t src_w, int32_t src_h,
-                               int32_t vp_x, int32_t vp_y, int32_t vp_w, int32_t vp_h,
-                               float sharpness = 0.25f) noexcept {
+#endif
+    void draw_fsr1_upscale(gl::GLuint src_tex, int32_t src_w, int32_t src_h,
+                           int32_t vp_x, int32_t vp_y, int32_t vp_w, int32_t vp_h,
+                           float sharpness = 0.25f) noexcept {
         gl::bind_framebuffer(gl::kFramebuffer, 0u);
         gl::viewport(vp_x, vp_y, vp_w, vp_h);
         fsr1_prog_.use();
@@ -515,7 +517,6 @@ private:
         gl::bind_texture(gl::kTexture2D, 0u);
         gl::use_program(0u);
     }
-#endif
     void upload_instances(size_t& items_offset_out);
     void bind_instance_attribs(const GlModelAsset& asset, uint32_t base_instance);
     void upload_eyelid_uniforms(const GlModelAsset& asset);
@@ -545,6 +546,9 @@ private:
     VfxRenderer3D vfx_;
 
     GlShaderProgram pbr_prog_;
+    GlShaderProgram pbr_hyper_prog_;  // desktop Early-Z zero-discard hyperrealism PBR variant (uses gl_ClipDistance[0])
+    GlShaderProgram* active_pbr_prog_{&pbr_prog_};
+    GlShaderProgram& active_pbr() noexcept { return active_pbr_prog_ != nullptr ? *active_pbr_prog_ : pbr_prog_; }
     GlShaderProgram shadow_prog_;
     GlShaderProgram contact_shadow_prog_;
     GlShaderProgram sky_prog_;
@@ -601,6 +605,7 @@ private:
 
     // Lazy offscreen 3D scene FBO for crisp macOS Retina / WebGL2 resolution-budget & FXAA scaling (2D HUD stays native)
     bool ensure_hyper_hdr_fbo(int32_t w, int32_t h);
+    bool ensure_hyper_upscale_fbo(int32_t w, int32_t h);
     void destroy_hyper_hdr_fbo() noexcept;
     void destroy_hyper_photo_and_debris() noexcept;
     void bind_hyper_pbr_extras(bool enabled, float time_sec);
@@ -614,7 +619,7 @@ private:
                            const float fill_color[3], const float sky_color[3], const float ground_color[3],
                            float shadow_texel, float shadow_strength, bool use_shadow,
                            gl::GLuint shadow_tex, float time_sec, const float rect[4]);
-    void composite_hyper_hdr(int32_t x, int32_t y, const LayoutRect& clip,
+    void composite_hyper_hdr(int32_t x, int32_t y, int32_t dst_w, int32_t dst_h, const LayoutRect& clip,
                              float depth_span, float near_plane, float far_plane, float radius,
                              const float view_proj[16], float cx, float cz, const float key_dir[3],
                              float time_sec);
@@ -624,6 +629,8 @@ private:
     gl::GLuint hyper_fbo_{}, hyper_color_tex_{}, hyper_depth_tex_{};
     gl::GLuint hyper_bloom_fbo_[2]{}, hyper_bloom_tex_[2]{};
     gl::GLuint hyper_tone_fbo_{}, hyper_tone_tex_{};  // Pass A (AO + bloom + AgX once per pixel) feeding Pass B (AA / lens)
+    gl::GLuint hyper_upscale_fbo_{}, hyper_upscale_tex_{};  // Lazy RGBA8 Pass B target when render_scale < 1.0 (feeds FSR1)
+    int32_t hyper_upscale_w_{0}, hyper_upscale_h_{0};
     gl::GLuint hyper_hdri_tex_{}, hyper_photo_albedo_{}, hyper_photo_normal_{}, hyper_photo_rh_{};
     bool hyper_has_chitin_photo_{false};
     gl::GLuint hyper_debris_vao_[4]{}, hyper_debris_vbo_[4]{}, hyper_debris_ibo_[4]{}, hyper_debris_inst_vbo_[4]{};

@@ -194,13 +194,15 @@ uint64_t ItemsRenderer3D::static_shadow_hash(bool include_grass) const noexcept 
         if (g.asset == nullptr || g.skip_shadow || g.is_dynamic_shadow || (!include_grass && g.is_grass)) continue;
         const int32_t id = static_cast<int32_t>((reinterpret_cast<uintptr_t>(g.asset) >> 4u) & 0x7fffffffu);
         const size_t end = static_cast<size_t>(g.base_instance) + static_cast<size_t>(g.instance_count);
+        uint64_t group_xor = 0u;
         for (size_t i = g.base_instance; i < end && i < flat_instances_.size(); ++i) {
-            // Pose rows (idle sway of static props) are deliberately NOT hashed: the shadow cache has always kept
-            // those shadows frozen until a prop is added, removed or moved.
+            // Order-independent XOR per group so main-pass on-screen partitioning never busts the static shadow cache.
             InstanceData3D inst = flat_instances_[i];
             inst.pose_row = 0.0f;
-            hash = mix_dynamic_shadow_instance(hash, id, inst);        }
-        hash ^= static_cast<uint64_t>(g.instance_count) * UINT64_C(0x9E3779B97F4A7C15);
+            group_xor ^= mix_dynamic_shadow_instance(kDynamicShadowHashSeed, id, inst);
+        }
+        hash ^= group_xor ^ (static_cast<uint64_t>(g.instance_count) * UINT64_C(0x9E3779B97F4A7C15));
+        hash *= UINT64_C(1099511628211);
     }
     return hash;
 }
@@ -341,7 +343,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                               float min_tz, float max_tz,
                               float time_sec,
                               const std::vector<InstanceData3D>& carried_lunchboxes,
-                              const TerrainRenderer3D* hyper_terrain) {
+                              const TerrainRenderer3D* hyper_terrain,
+                              bool tight_main_cull) {
     for (int32_t id : active_item_order_) {
         buckets_[id].clear();
     }
@@ -736,15 +739,41 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
     // Spinning power-ups are marked is_dynamic_shadow so WebGL2 renders them in shadow_dyn_tex_
     // (never baking stale rotated shadows into the cached static shadow map) and both OpenGL 3.3
     // and WebGL2 refresh their shadows smoothly every frame via dynamic_shadow_pose_hash_.
+    auto item_in_main_view = [&](const InstanceData3D& inst) noexcept -> bool {
+        if (!tight_main_cull) return true;
+        return inst.x >= min_tx - 3.5f && inst.x <= max_tx + 3.5f &&
+               inst.z >= min_tz - 2.5f && inst.z <= max_tz + 5.0f;
+    };
+    auto append_partitioned = [&](const std::vector<InstanceData3D>& src, uint32_t& base_out, uint32_t& main_out) {
+        base_out = static_cast<uint32_t>(flat_instances_.size());
+        if (tight_main_cull) {
+            main_out = 0u;
+            for (const InstanceData3D& inst : src) {
+                if (item_in_main_view(inst)) {
+                    flat_instances_.push_back(inst);
+                    ++main_out;
+                }
+            }
+            for (const InstanceData3D& inst : src) {
+                if (!item_in_main_view(inst)) {
+                    flat_instances_.push_back(inst);
+                }
+            }
+        } else {
+            flat_instances_.insert(flat_instances_.end(), src.begin(), src.end());
+            main_out = static_cast<uint32_t>(src.size());
+        }
+    };
     for (int32_t item_idx : active_item_order_) {
         const auto& vec = buckets_[item_idx];
         if (vec.empty()) continue;
         const size_t uidx = static_cast<size_t>(item_idx);
         const GlModelAsset* asset = models_[uidx].get();
         if (asset == nullptr) continue;
-        const uint32_t base = static_cast<uint32_t>(flat_instances_.size());
+        uint32_t base = 0u;
+        uint32_t main_count = 0u;
+        append_partitioned(vec, base, main_count);
         const uint32_t count = static_cast<uint32_t>(vec.size());
-        flat_instances_.insert(flat_instances_.end(), vec.begin(), vec.end());
         const bool skip_sh = skip_shadow_[uidx] != 0u;
         const bool is_pu = is_powerup_[uidx] != 0u;
         const bool is_dyn = item_uses_dynamic_shadow(is_pu, skip_sh);
@@ -758,6 +787,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             asset,
             base,
             count,
+            main_count,
             skip_sh,
             is_grass_[uidx] != 0u,
             asset->is_jello(),
@@ -773,9 +803,10 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
     if (!carried_lunchboxes.empty() && lunchbox_item_idx_ >= 0) {
         const GlModelAsset* asset = ensure_loaded(lunchbox_item_idx_, bundle, tex_lib, shared_instance_vbo);
         if (asset != nullptr) {
-            const uint32_t base = static_cast<uint32_t>(flat_instances_.size());
+            uint32_t base = 0u;
+            uint32_t main_count = 0u;
+            append_partitioned(carried_lunchboxes, base, main_count);
             const uint32_t count = static_cast<uint32_t>(carried_lunchboxes.size());
-            flat_instances_.insert(flat_instances_.end(), carried_lunchboxes.begin(), carried_lunchboxes.end());
             const bool lb_skip = skip_shadow_[static_cast<size_t>(lunchbox_item_idx_)] != 0u;
             const bool lb_dyn = !lb_skip;
             if (lb_dyn) {
@@ -788,6 +819,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                 asset,
                 base,
                 count,
+                main_count,
                 lb_skip,
                 false,
                 asset->is_jello(),

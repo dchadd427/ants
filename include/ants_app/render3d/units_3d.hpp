@@ -49,6 +49,7 @@ public:
         const GlModelAsset* shadow_asset{nullptr};
         uint32_t base_instance{0};
         uint32_t instance_count{0};
+        uint32_t main_instance_count{0};
         bool is_ambient_bug{false};
     };
 
@@ -86,7 +87,8 @@ public:
                  const ants::sim::Grid* grid = nullptr,
                  int32_t quality = 2,
                  bool is_mobile_web = false,
-                 const TerrainRenderer3D* hyper_terrain = nullptr);
+                 const TerrainRenderer3D* hyper_terrain = nullptr,
+                 bool tight_main_cull = false);
 
     /// WebGL2 ant LOD policy: Desktop Web Medium unlocks close-up LOD0 at zoom >= 0.55; Low & Mobile Medium keep LOD1.
     static constexpr uint32_t web_lod_for(float zoom, int32_t quality, bool is_mobile_web = false) noexcept {

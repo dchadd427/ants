@@ -142,6 +142,7 @@ struct ApplicationConfig {
     bool rolling_hills{false};                        // --hills / --elevation: procedural 3D rolling hills & slope speed scaling (#353)
     std::string models_dir;
     std::string photo_dir;
+    float render_scale{1.0f};                         // --render-scale 0.5..1.0: desktop 3D scene internal resolution scale (FSR1 upscale, crisp native HUD)
     /// --quality low | medium | high | ultra (the settings key `graphics_quality` when the command line does not say): 3D graphics quality (0 = Low, 1 = Medium, 2 = High, 3 = Ultra).
     int32_t graphics_quality{game_menu::kDefaultGraphicsQuality};
     bool graphics_quality_given{false};

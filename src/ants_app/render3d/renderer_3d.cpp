@@ -413,10 +413,46 @@ bool Renderer3D::init(const std::string& data_root,
     pbr_prog_.set_int("u_fogTex", 5);
 #if defined(__EMSCRIPTEN__)
     pbr_prog_.set_int("u_shadowDynMap", 6);
+#else
+    pbr_prog_.set_int("u_hdriTex", 7);
+    pbr_prog_.set_int("u_photoAlbedoArr", 8);
+    pbr_prog_.set_int("u_photoNormalArr", 9);
+    pbr_prog_.set_int("u_photoRhArr", 10);
+    pbr_prog_.set_int("u_pbrNoiseTex", 11);
+    pbr_prog_.set_int("u_hasNoiseTex", 0);
 #endif
     pbr_prog_.set_float("u_blinkAngle", 0.0f);
     pbr_prog_.set_int("u_lidCount", 0);
     pbr_prog_.set_int("u_weatherGear", 0);
+#if !defined(__EMSCRIPTEN__)
+    {
+        std::string fast_err;
+        const std::string hyper_vs = std::string("#define PBR_CLIP_UNDERWATER 1\n") + kPbrInstancedVs;
+        const std::string hyper_fs = std::string("#define PBR_NO_DISCARD 1\n#define PBR_HYPER_ONLY 1\n") + kPbrInstancedFs;
+        if (pbr_hyper_prog_.compile("pbr_hyper_fast", hyper_vs.c_str(), hyper_fs.c_str(), &fast_err)) {
+            pbr_hyper_prog_.bind_uniform_block("TeamColorBlock", kTeamUboBinding);
+            pbr_hyper_prog_.bind_uniform_block("MaterialBlock", kMaterialUboBinding);
+            pbr_hyper_prog_.use();
+            pbr_hyper_prog_.set_int("u_baseArray", 0);
+            pbr_hyper_prog_.set_int("u_normalArray", 1);
+            pbr_hyper_prog_.set_int("u_mrArray", 2);
+            pbr_hyper_prog_.set_int("u_shadowMap", 3);
+            pbr_hyper_prog_.set_int("u_poseTex", 4);
+            pbr_hyper_prog_.set_int("u_fogTex", 5);
+            pbr_hyper_prog_.set_int("u_hdriTex", 7);
+            pbr_hyper_prog_.set_int("u_photoAlbedoArr", 8);
+            pbr_hyper_prog_.set_int("u_photoNormalArr", 9);
+            pbr_hyper_prog_.set_int("u_photoRhArr", 10);
+            pbr_hyper_prog_.set_int("u_pbrNoiseTex", 11);
+            pbr_hyper_prog_.set_int("u_hasNoiseTex", 0);
+            pbr_hyper_prog_.set_float("u_blinkAngle", 0.0f);
+            pbr_hyper_prog_.set_int("u_lidCount", 0);
+            pbr_hyper_prog_.set_int("u_weatherGear", 0);
+        } else {
+            pbr_hyper_prog_.destroy();
+        }
+    }
+#endif
 
     shadow_prog_.use();
     shadow_prog_.set_int("u_poseTex", 4);
@@ -541,6 +577,8 @@ void Renderer3D::shutdown() noexcept {
 #endif
     web_gpu_timer_.shutdown();
     pbr_prog_.destroy();
+    pbr_hyper_prog_.destroy();
+    active_pbr_prog_ = &pbr_prog_;
     shadow_prog_.destroy();
     contact_shadow_prog_.destroy();
     sky_prog_.destroy();
@@ -549,8 +587,10 @@ void Renderer3D::shutdown() noexcept {
     destroy_hyper_hdr_fbo();
     destroy_hyper_photo_and_debris();
     hyper_bloom_prog_.destroy();
+    hyper_tone_prog_.destroy();
     hyper_post_prog_.destroy();
     hyper_debris_prog_.destroy();
+    hyper_debris_shadow_prog_.destroy();
     fxaa_prog_.destroy();
     fsr1_prog_.destroy();
     web_dyn_res_.reset();
@@ -630,6 +670,9 @@ uint64_t Renderer3D::approx_vram_bytes() const noexcept {
     }
     total += static_cast<uint64_t>(hyper_w_) * static_cast<uint64_t>(hyper_h_) * 20u
            + static_cast<uint64_t>((hyper_w_ + 1) / 2) * static_cast<uint64_t>((hyper_h_ + 1) / 2) * 16u;
+    if (hyper_upscale_fbo_ != 0u && hyper_upscale_w_ > 0 && hyper_upscale_h_ > 0) {
+        total += static_cast<uint64_t>(hyper_upscale_w_) * static_cast<uint64_t>(hyper_upscale_h_) * 4u;
+    }
     if (scene_fbo_ != 0u && scene_fbo_w_ > 0 && scene_fbo_h_ > 0) {
         total += static_cast<uint64_t>(scene_fbo_w_) * static_cast<uint64_t>(scene_fbo_h_) * 8u;
     }
@@ -703,19 +746,20 @@ void Renderer3D::draw_model_pass(const GlModelAsset& asset,
     if (!any_matching) return;
 
     asset.material_ubo().bind_base(kMaterialUboBinding);
+    GlShaderProgram& prog = active_pbr();
     const uint32_t pose_rows = asset.pose_rows();
-    pbr_prog_.set_int("u_poseRows", static_cast<int32_t>(pose_rows));
-    pbr_prog_.set_float("u_blinkAngle", asset.eyelid_closed_angle());
+    prog.set_int("u_poseRows", static_cast<int32_t>(pose_rows));
+    prog.set_float("u_blinkAngle", asset.eyelid_closed_angle());
     upload_eyelid_uniforms(asset);
-    pbr_prog_.set_vec3("u_headPivot", asset.head_pivot().data());
+    prog.set_vec3("u_headPivot", asset.head_pivot().data());
     if (is_jello) {
         const float w = time_sec * 4.2f;
         const float sx = std::sin(w) * 0.042f + std::sin(w * 2.13f + 0.7f) * 0.015f;
         const float sz = std::cos(w * 0.91f) * 0.036f;
         const float bulge = std::sin(w * 1.82f) * 0.025f;
-        pbr_prog_.set_vec4("u_jelloWobble", sx, sz, bulge, 1.0f);
+        prog.set_vec4("u_jelloWobble", sx, sz, bulge, 1.0f);
     } else {
-        pbr_prog_.set_vec4("u_jelloWobble", 0.0f, 0.0f, 0.0f, 0.0f);
+        prog.set_vec4("u_jelloWobble", 0.0f, 0.0f, 0.0f, 0.0f);
     }
 
     gl::active_texture(gl::kTexture4);
@@ -1042,9 +1086,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     const TerrainRenderer3D* ground_terrain_ptr = (hyper_terrain_ptr != nullptr || terrain_.has_sim_elevation()) ? &terrain_ : nullptr;
     if (hyper_terrain_ptr != nullptr) ensure_hyper_debris_for_level(grid);
     units_.collect(scene, z, min_tx, max_tx, min_tz, max_tz, view.time_sec, ripples_, carried_lunchboxes_, &grid,
-                   static_cast<int32_t>(view.graphics_quality), is_mobile_web, ground_terrain_ptr);
+                   static_cast<int32_t>(view.graphics_quality), is_mobile_web, ground_terrain_ptr, !flyover);
     items_.collect(bundle_, tex_lib_, instance_vbo_, world, archive, scene, view.hud_team_id,
-                   min_tx, max_tx, min_tz, max_tz, view.time_sec, carried_lunchboxes_, ground_terrain_ptr);
+                   min_tx, max_tx, min_tz, max_tz, view.time_sec, carried_lunchboxes_, ground_terrain_ptr, !flyover);
 
     const bool is_gameplay_storm = !flyover && (view.lighting_preset == LightingPreset::Storm);
     const bool is_gameplay_snow = !flyover && (view.lighting_preset == LightingPreset::Snow);
@@ -1381,12 +1425,24 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 
     // 3. Configure main viewport & hard GL scissor (or lazy offscreen scene FBO / WebGL2 MSAA FBO)
     if (!stats_.shadow_updated_this_frame) web_gpu_timer_.begin_frame();
-    const bool hyper = !use_glsl_es300() && hyperrealism_preview_ && ensure_hyper_hdr_fbo(gl_vp_w, gl_vp_h);
+#if !defined(__EMSCRIPTEN__)
+    const float req_render_scale = std::isfinite(view.render_scale) ? std::clamp(view.render_scale, 0.5f, 1.0f) : 1.0f;
+    const int32_t scaled_vp_w = (req_render_scale < 0.999f)
+        ? std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(gl_vp_w) * static_cast<double>(req_render_scale))), 64, gl_vp_w)
+        : gl_vp_w;
+    const int32_t scaled_vp_h = (req_render_scale < 0.999f)
+        ? std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(gl_vp_h) * static_cast<double>(req_render_scale))), 64, gl_vp_h)
+        : gl_vp_h;
+#else
+    const int32_t scaled_vp_w = gl_vp_w;
+    const int32_t scaled_vp_h = gl_vp_h;
+#endif
+    const bool hyper = !use_glsl_es300() && hyperrealism_preview_ && ensure_hyper_hdr_fbo(scaled_vp_w, scaled_vp_h);
     hyper_active_ = hyper;
     bool use_scene_fbo = false;
     bool use_scene_msaa_fbo = false;
-    int32_t scene_render_w = gl_vp_w;
-    int32_t scene_render_h = gl_vp_h;
+    int32_t scene_render_w = hyper ? scaled_vp_w : gl_vp_w;
+    int32_t scene_render_h = hyper ? scaled_vp_h : gl_vp_h;
 #if defined(__EMSCRIPTEN__)
     {
         const bool is_mobile = web_is_mobile_gpu();
@@ -1444,6 +1500,15 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                 scene_render_w = target_w;
                 scene_render_h = target_h;
             }
+        }
+    }
+#endif
+#if !defined(__EMSCRIPTEN__)
+    if (!hyper && !use_scene_fbo && (scaled_vp_w < gl_vp_w || scaled_vp_h < gl_vp_h)) {
+        if (ensure_scene_fbo(scaled_vp_w, scaled_vp_h)) {
+            use_scene_fbo = true;
+            scene_render_w = scaled_vp_w;
+            scene_render_h = scaled_vp_h;
         }
     }
 #endif
@@ -1520,44 +1585,51 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     };
 
     // 5. Shared PBR program setup (binds texture arrays ONCE per pass!)
-    const auto setup_pbr_program = [&]() {
-        pbr_prog_.use();
-        pbr_prog_.set_int("u_hyperrealism", hyper ? 1 : 0);
 #if !defined(__EMSCRIPTEN__)
-        if (hyper) pbr_prog_.set_float("u_waterY", kHyperWaterY);
+    const bool use_hyper_pbr = hyper && !fog_enabled && static_cast<bool>(pbr_hyper_prog_);
+#else
+    const bool use_hyper_pbr = false;
+#endif
+    const auto setup_pbr_program = [&]() {
+        active_pbr_prog_ = use_hyper_pbr ? &pbr_hyper_prog_ : &pbr_prog_;
+        GlShaderProgram& prog = active_pbr();
+        prog.use();
+        prog.set_int("u_hyperrealism", hyper ? 1 : 0);
+#if !defined(__EMSCRIPTEN__)
+        if (hyper) prog.set_float("u_waterY", kHyperWaterY);
 #endif
         bind_hyper_pbr_extras(hyper, view.time_sec);
-        pbr_prog_.set_mat4("u_viewProj", view_proj);
-        pbr_prog_.set_mat4("u_lightViewProj", cached_light_vp_);
-        pbr_prog_.set_vec3("u_cameraPos", camera_pos);
-        pbr_prog_.set_vec3("u_viewDir", view_dir);
-        pbr_prog_.set_vec3("u_keyDir", preset.terrain.key_dir);
-        pbr_prog_.set_vec3("u_fillDir", preset.terrain.fill_dir);
-        pbr_prog_.set_vec3("u_rimDir", preset.rim_dir);
-        pbr_prog_.set_vec3("u_skyColor", preset.terrain.sky_color);
-        pbr_prog_.set_vec3("u_groundColor", preset.terrain.ground_color);
-        pbr_prog_.set_vec3("u_keyColor", preset.terrain.key_color);
-        pbr_prog_.set_vec3("u_fillColor", preset.terrain.fill_color);
-        pbr_prog_.set_vec3("u_rimColor", preset.rim_color);
-        pbr_prog_.set_vec3("u_envKeyTint", preset.env_key_tint);
-        pbr_prog_.set_vec3("u_envFillTint", preset.env_fill_tint);
-        pbr_prog_.set_vec3("u_envRimTint", preset.env_rim_tint);
-        pbr_prog_.set_vec3("u_spotParams", preset.spot_params);
-        pbr_prog_.set_vec4("u_lightMix", preset.light_mix[0], preset.light_mix[1], preset.light_mix[2], preset.light_mix[3]);
-        pbr_prog_.set_float("u_rimBoost", preset.rim_boost);
-        pbr_prog_.set_float("u_shadowTexel", shadow_texel);
-        pbr_prog_.set_float("u_shadowStrength", preset.terrain.shadow_strength);
-        pbr_prog_.set_float("u_shadowSoftness", preset.terrain.shadow_softness);
-        pbr_prog_.set_int("u_isOrtho", is_ortho);
-        pbr_prog_.set_int("u_useShadowMap", use_shadow ? 1 : 0);
-        pbr_prog_.set_int("u_quality", quality_int);
-        pbr_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
-        pbr_prog_.set_vec2("u_mapSize", map_w, map_h);
-        pbr_prog_.set_vec4("u_flyoverFog", fly_fog4);
-        pbr_prog_.set_vec3("u_flyoverFogDist", fly_dist3);
-        pbr_prog_.set_vec4("u_stormParams", preset.terrain.storm_params);
-        pbr_prog_.set_vec4("u_snowParams", preset.terrain.snow_params);
-        pbr_prog_.set_int("u_weatherGear", weather_gear);
+        prog.set_mat4("u_viewProj", view_proj);
+        prog.set_mat4("u_lightViewProj", cached_light_vp_);
+        prog.set_vec3("u_cameraPos", camera_pos);
+        prog.set_vec3("u_viewDir", view_dir);
+        prog.set_vec3("u_keyDir", preset.terrain.key_dir);
+        prog.set_vec3("u_fillDir", preset.terrain.fill_dir);
+        prog.set_vec3("u_rimDir", preset.rim_dir);
+        prog.set_vec3("u_skyColor", preset.terrain.sky_color);
+        prog.set_vec3("u_groundColor", preset.terrain.ground_color);
+        prog.set_vec3("u_keyColor", preset.terrain.key_color);
+        prog.set_vec3("u_fillColor", preset.terrain.fill_color);
+        prog.set_vec3("u_rimColor", preset.rim_color);
+        prog.set_vec3("u_envKeyTint", preset.env_key_tint);
+        prog.set_vec3("u_envFillTint", preset.env_fill_tint);
+        prog.set_vec3("u_envRimTint", preset.env_rim_tint);
+        prog.set_vec3("u_spotParams", preset.spot_params);
+        prog.set_vec4("u_lightMix", preset.light_mix[0], preset.light_mix[1], preset.light_mix[2], preset.light_mix[3]);
+        prog.set_float("u_rimBoost", preset.rim_boost);
+        prog.set_float("u_shadowTexel", shadow_texel);
+        prog.set_float("u_shadowStrength", preset.terrain.shadow_strength);
+        prog.set_float("u_shadowSoftness", preset.terrain.shadow_softness);
+        prog.set_int("u_isOrtho", is_ortho);
+        prog.set_int("u_useShadowMap", use_shadow ? 1 : 0);
+        prog.set_int("u_quality", quality_int);
+        prog.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
+        prog.set_vec2("u_mapSize", map_w, map_h);
+        prog.set_vec4("u_flyoverFog", fly_fog4);
+        prog.set_vec3("u_flyoverFogDist", fly_dist3);
+        prog.set_vec4("u_stormParams", preset.terrain.storm_params);
+        prog.set_vec4("u_snowParams", preset.terrain.snow_params);
+        prog.set_int("u_weatherGear", weather_gear);
 
         units_.team_ubo().bind_base(kTeamUboBinding);
         gl::active_texture(gl::kTexture0);
@@ -1571,8 +1643,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::active_texture(gl::kTexture5);
         gl::bind_texture(gl::kTexture2D, fog_tex);
 #if defined(__EMSCRIPTEN__)
-        pbr_prog_.set_float("u_shadowDynTexel", shadow_dyn_texel);
-        pbr_prog_.set_int("u_useShadowDynMap", use_shadow_dyn ? 1 : 0);
+        prog.set_float("u_shadowDynTexel", shadow_dyn_texel);
+        prog.set_int("u_useShadowDynMap", use_shadow_dyn ? 1 : 0);
         gl::active_texture(gl::kTexture6);
         gl::bind_texture(gl::kTexture2D, shadow_dyn_bind_tex);
 #endif
@@ -1591,12 +1663,15 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::depth_func(gl::kLess);
 #endif
         setup_pbr_program();
+#if !defined(__EMSCRIPTEN__)
+        if (use_hyper_pbr) gl::enable(gl::kClipDistance0);
+#endif
 
         // 6a. Ground/static props & structures (bolts, food, hills, grass, bombs, firewall, lunchboxes)
         bool has_powerups = false;
         bool has_canopy = false;
         for (const auto& g : items_.draw_groups()) {
-            if (g.asset == nullptr) continue;
+            if (g.asset == nullptr || g.main_instance_count == 0u) continue;
             if (g.is_powerup) {
                 has_powerups = true;
                 continue;
@@ -1606,7 +1681,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                 continue;
             }
             draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
-                            g.instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
+                            g.main_instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
         }
 
         // 6b. Power-ups: punch a far-plane depth hole strictly over 6a ground props/bolts, then render at real
@@ -1618,9 +1693,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             gl::depth_range(1.0f, 1.0f);
             uint32_t punch_draws = 0u;
             for (const auto& g : items_.draw_groups()) {
-                if (g.asset != nullptr && g.is_powerup) {
+                if (g.asset != nullptr && g.is_powerup && g.main_instance_count > 0u) {
                     draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
-                                    g.instance_count, false, g.is_jello, view.time_sec, punch_draws);
+                                    g.main_instance_count, false, g.is_jello, view.time_sec, punch_draws);
                 }
             }
             gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
@@ -1631,9 +1706,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 #endif
             gl::depth_range(0.0f, 1.0f);
             for (const auto& g : items_.draw_groups()) {
-                if (g.asset != nullptr && g.is_powerup) {
+                if (g.asset != nullptr && g.is_powerup && g.main_instance_count > 0u) {
                     draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
-                                    g.instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
+                                    g.main_instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
                 }
             }
         }
@@ -1641,11 +1716,11 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         // 6c. Opaque 3D Ants (win depth over power-ups while occluding normally against hills/walls;
         //     zero static-prop snow frost dusting so living ants' helmets, flippers & class gear stay vivid)
         if (!units_.draw_groups().empty()) {
-            pbr_prog_.set_vec4("u_snowParams", 0.0f, preset.terrain.snow_params[1],
-                               preset.terrain.snow_params[2], preset.terrain.snow_params[3]);
+            active_pbr().set_vec4("u_snowParams", 0.0f, preset.terrain.snow_params[1],
+                                  preset.terrain.snow_params[2], preset.terrain.snow_params[3]);
             for (const auto& g : units_.draw_groups()) {
-                if (g.asset != nullptr) {
-                    draw_model_pass(*g.asset, g.base_instance, g.instance_count, false, false, view.time_sec, stats_.unit_draw_calls);
+                if (g.asset != nullptr && g.main_instance_count > 0u) {
+                    draw_model_pass(*g.asset, g.base_instance, g.main_instance_count, false, false, view.time_sec, stats_.unit_draw_calls);
                 }
             }
         }
@@ -1653,17 +1728,20 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         // 6d. Tall overhead canopy plants (flowers, clovers) with normal GL_LESS depth so overhead blossoms
         //     occlude ground power-ups & ants underneath like a true 3D canopy while stems sort naturally.
         if (has_canopy) {
-            pbr_prog_.set_vec4("u_snowParams", preset.terrain.snow_params);
+            active_pbr().set_vec4("u_snowParams", preset.terrain.snow_params);
             for (const auto& g : items_.draw_groups()) {
-                if (g.asset != nullptr && g.is_canopy) {
+                if (g.asset != nullptr && g.is_canopy && g.main_instance_count > 0u) {
                     draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
-                                    g.instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
+                                    g.main_instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
                 }
             }
         }
 #if defined(__EMSCRIPTEN__)
         gl::depth_func(gl::kLess);
+#else
+        if (use_hyper_pbr) gl::disable(gl::kClipDistance0);
 #endif
+        active_pbr_prog_ = &pbr_prog_;
     }
     };
 
@@ -1841,11 +1919,11 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     if (!combined_instances_.empty()) {
         bool any_blend = false;
         for (const auto& g : units_.draw_groups()) {
-            if (g.asset != nullptr && g.asset->has_blend()) { any_blend = true; break; }
+            if (g.asset != nullptr && g.main_instance_count > 0u && g.asset->has_blend()) { any_blend = true; break; }
         }
         if (!any_blend) {
             for (const auto& g : items_.draw_groups()) {
-                if (g.asset != nullptr && g.asset->has_blend()) { any_blend = true; break; }
+                if (g.asset != nullptr && g.main_instance_count > 0u && g.asset->has_blend()) { any_blend = true; break; }
             }
         }
         if (any_blend) {
@@ -1856,23 +1934,30 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             gl::depth_mask(gl::kFalse);
             gl::depth_func(gl::kLess);
             setup_pbr_program();
+#if !defined(__EMSCRIPTEN__)
+            if (use_hyper_pbr) gl::enable(gl::kClipDistance0);
+#endif
 
             if (!units_.draw_groups().empty()) {
-                pbr_prog_.set_vec4("u_snowParams", 0.0f, preset.terrain.snow_params[1],
-                                   preset.terrain.snow_params[2], preset.terrain.snow_params[3]);
+                active_pbr().set_vec4("u_snowParams", 0.0f, preset.terrain.snow_params[1],
+                                      preset.terrain.snow_params[2], preset.terrain.snow_params[3]);
                 for (const auto& g : units_.draw_groups()) {
-                    if (g.asset != nullptr && g.asset->has_blend()) {
-                        draw_model_pass(*g.asset, g.base_instance, g.instance_count, true, false, view.time_sec, stats_.unit_draw_calls);
+                    if (g.asset != nullptr && g.main_instance_count > 0u && g.asset->has_blend()) {
+                        draw_model_pass(*g.asset, g.base_instance, g.main_instance_count, true, false, view.time_sec, stats_.unit_draw_calls);
                     }
                 }
-                pbr_prog_.set_vec4("u_snowParams", preset.terrain.snow_params);
+                active_pbr().set_vec4("u_snowParams", preset.terrain.snow_params);
             }
             for (const auto& g : items_.draw_groups()) {
-                if (g.asset != nullptr && g.asset->has_blend()) {
+                if (g.asset != nullptr && g.main_instance_count > 0u && g.asset->has_blend()) {
                     draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
-                                    g.instance_count, true, g.is_jello, view.time_sec, stats_.item_draw_calls);
+                                    g.main_instance_count, true, g.is_jello, view.time_sec, stats_.item_draw_calls);
                 }
             }
+#if !defined(__EMSCRIPTEN__)
+            if (use_hyper_pbr) gl::disable(gl::kClipDistance0);
+#endif
+            active_pbr_prog_ = &pbr_prog_;
         }
     }
 
@@ -1888,7 +1973,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     //     then blit single-sampled resolve FBO -> FBO 0) or composite scene FBO into FBO 0 (never using FXAA as an upscaler on WebGL2)
     if (hyper) {
         WebGpuPassScope hyper_post_timer(web_gpu_timer_, WebGpuPass::Post);
-        composite_hyper_hdr(gl_vp_x, gl_vp_y, {sc_x0, view.output_h - sc_y1, sc_w, sc_h},
+        composite_hyper_hdr(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h, {sc_x0, view.output_h - sc_y1, sc_w, sc_h},
                             flyover ? 0.0f : 2.0f * cam3d.depth_r, view.flyover.near_plane, view.flyover.far_plane,
                             std::clamp(6.0f * z, 4.0f, 18.0f), view_proj, cx, cz, preset.terrain.key_dir, view.time_sec);
     } else if (use_scene_msaa_fbo) {
@@ -1908,7 +1993,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::scissor(sc_x0, view.output_h - sc_y1, sc_w, sc_h);
 #if defined(__EMSCRIPTEN__)
         if ((scene_render_w < gl_vp_w || scene_render_h < gl_vp_h) && fsr1_prog_ && sky_vao_ != 0u && scene_msaa_resolve_tex_ != 0u) {
-            draw_web_fsr1_upscale(scene_msaa_resolve_tex_, scene_render_w, scene_render_h, gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
+            draw_fsr1_upscale(scene_msaa_resolve_tex_, scene_render_w, scene_render_h, gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
         } else {
 #endif
         gl::bind_framebuffer(gl::kReadFramebuffer, scene_msaa_resolve_fbo_);
@@ -1973,7 +2058,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                 blit_src_tex = scene_fxaa_color_tex_;
             }
             if (is_upscaling && fsr1_prog_ && sky_vao_ != 0u && blit_src_tex != 0u) {
-                draw_web_fsr1_upscale(blit_src_tex, scene_render_w, scene_render_h, gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
+                draw_fsr1_upscale(blit_src_tex, scene_render_w, scene_render_h, gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
             } else {
                 gl::bind_framebuffer(gl::kReadFramebuffer, blit_src_fbo);
                 gl::bind_framebuffer(gl::kDrawFramebuffer, 0u);
@@ -1985,7 +2070,10 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             }
         }
 #else
-        if (use_fxaa) {
+        const bool is_upscaling = (scene_render_w < gl_vp_w || scene_render_h < gl_vp_h);
+        if (is_upscaling && fsr1_prog_ && sky_vao_ != 0u && scene_color_tex_ != 0u) {
+            draw_fsr1_upscale(scene_color_tex_, scene_render_w, scene_render_h, gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
+        } else if (use_fxaa) {
             gl::bind_framebuffer(gl::kFramebuffer, 0u);
             gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
             fxaa_prog_.use();
@@ -2021,6 +2109,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     gl::depth_func(gl::kLess);
     gl::disable(gl::kBlend);
     gl::disable(gl::kScissorTest);
+#if !defined(__EMSCRIPTEN__)
+    gl::disable(gl::kClipDistance0);
+#endif
     gl::bind_framebuffer(gl::kFramebuffer, 0u);
     gl::bind_vertex_array(0u);
     gl::bind_buffer(gl::kArrayBuffer, 0u);

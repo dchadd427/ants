@@ -182,6 +182,10 @@ bool Renderer::load_hyper_photo_assets(const std::string& dir) {
 
 bool Renderer::hyperrealism_preview() const noexcept { return hyperrealism_preview_; }
 
+void Renderer::set_render_scale_3d(float scale) noexcept {
+    render_scale_3d_ = std::isfinite(scale) ? std::clamp(scale, 0.5f, 1.0f) : 1.0f;
+}
+
 bool Renderer::init(SDL_Window* window,
                     const ants::assets::AssetArchive& archive,
                     BackendKind backend_kind) {
@@ -708,6 +712,7 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         vp.show_tile_grid = show_tile_grid;
         vp.lighting_preset = lighting_preset_3d_;
         vp.graphics_quality = graphics_quality_3d_;
+        vp.render_scale = render_scale_3d_;
         vp.shadows_enabled = shadows_enabled_3d_;
         vp.storm_seed = storm_seed_3d_;
         vp.show_gpu_timings = show_gpu_timings_3d_;

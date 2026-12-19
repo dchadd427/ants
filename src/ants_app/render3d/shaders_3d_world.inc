@@ -1040,62 +1040,40 @@ float sampleTileShadow(vec3 wp) {
                   + texture(u_shadowMap, vec3(proj.xy + vec2( 0.25, -0.65) * s, z1));
         return vis * 0.25;
     }
-    // Soft overcast/snow/storm/night presets (softRaw > 2.2): 29-tap circular 7x7 disk (x^2+y^2 <= 9)
-    // whose tap step stays strictly within hardware 2x2 bilinear overlap (<= 1.50 High, <= 1.35 Ultra),
-    // giving wide velvety soft penumbras with zero IGN noise and zero thin-caster ghosting.
-    if (softRaw > 2.2) {
-        float stepW = (u_quality == 2) ? clamp(softRaw * 0.31, 0.75, 1.50) : clamp(softRaw * 0.28, 0.70, 1.35);
-        float zW = proj.z - (0.00045 + 0.00010 * max(stepW * 3.0 - 0.75, 0.0));
-        float s = u_shadowTexel * stepW;
-        float vis = 0.0;
-        for (int iy = -3; iy <= 3; ++iy) {
-            for (int ix = -3; ix <= 3; ++ix) {
-                if (ix * ix + iy * iy > 9) continue;
-                vis += texture(u_shadowMap, vec3(proj.xy + vec2(float(ix), float(iy)) * s, zW));
-            }
-        }
-        return vis * (1.0 / 29.0);
-    }
-    if (u_quality == 2) {
-        float stepF = clamp(softRaw * 0.72, 0.75, 1.50);
-        float z2 = proj.z - (0.00045 + 0.00012 * max(stepF - 0.75, 0.0));
-        float s = u_shadowTexel * stepF;
-        float vis = (texture(u_shadowMap, vec3(proj.xy + vec2(-s, -s), z2))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2( s, -s), z2))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2(-s,  s), z2))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2( s,  s), z2)))
-                  + (texture(u_shadowMap, vec3(proj.xy + vec2(0.0, -s), z2))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2( -s, 0.0), z2))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2(  s, 0.0), z2))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2(0.0,  s), z2))) * 2.0
-                  +  texture(u_shadowMap, vec3(proj.xy, z2)) * 4.0;
-        return vis * (1.0 / 16.0);
-    }
-    float stepF = clamp(softRaw * 0.65, 0.70, 1.35);
-    float z3 = proj.z - (0.00045 + 0.00016 * max(stepF - 0.70, 0.0));
-    float s0 = u_shadowTexel * (0.5 * stepF);
-    float s1 = u_shadowTexel * (1.5 * stepF);
-    float vis = (texture(u_shadowMap, vec3(proj.xy + vec2(-s1, -s1), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1, -s1), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s1,  s1), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1,  s1), z3)))
-              + (texture(u_shadowMap, vec3(proj.xy + vec2(-s0, -s1), z3))
-)GLSL" R"GLSL(
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0, -s1), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s1, -s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1, -s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s1,  s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1,  s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s0,  s1), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0,  s1), z3))) * 3.0
-              + (texture(u_shadowMap, vec3(proj.xy + vec2(-s0, -s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0, -s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s0,  s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0,  s0), z3))) * 9.0;
-    return vis * (1.0 / 64.0);
+    // Castano 9-tap bilinear-weighted PCF (5x5 smooth B-spline footprint in 9 taps vs 16/29 taps).
+    float sStep = (softRaw > 2.2)
+        ? ((u_quality == 2) ? clamp(softRaw * 0.44, 1.0, 1.45) : clamp(softRaw * 0.42, 1.0, 1.40))
+        : clamp(softRaw * 0.65, 1.0, 1.35);
+    float zc = proj.z - (0.00045 + 0.00014 * max(sStep - 1.0, 0.0));
+    float shadowSize = 1.0 / max(u_shadowTexel, 1e-6);
+    float texStep = u_shadowTexel * sStep;
+    vec2 uv = proj.xy * shadowSize + 0.5;
+    vec2 f = fract(uv);
+    float uw0 = 4.0 - 3.0 * f.x;
+    float uw1 = 7.0;
+    float uw2 = 1.0 + 3.0 * f.x;
+    float u0 = ((3.0 - 2.0 * f.x) / uw0 - 2.0 - f.x) * texStep;
+    float u1 = ((3.0 + f.x) / uw1 - f.x) * texStep;
+    float u2 = (f.x / uw2 + 2.0 - f.x) * texStep;
+    float vw0 = 4.0 - 3.0 * f.y;
+    float vw1 = 7.0;
+    float vw2 = 1.0 + 3.0 * f.y;
+    float v0 = ((3.0 - 2.0 * f.y) / vw0 - 2.0 - f.y) * texStep;
+    float v1 = ((3.0 + f.y) / vw1 - f.y) * texStep;
+    float v2 = (f.y / vw2 + 2.0 - f.y) * texStep;
+    float vis = uw0 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v0), zc))
+              + uw1 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v0), zc))
+              + uw2 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v0), zc))
+              + uw0 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v1), zc))
+              + uw1 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v1), zc))
+              + uw2 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v1), zc))
+              + uw0 * vw2 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v2), zc))
+              + uw1 * vw2 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v2), zc))
+              + uw2 * vw2 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v2), zc));
+    return vis * (1.0 / 144.0);
 #endif
 }
-
+)GLSL" R"GLSL(
 // 3-State Tactical Fog sampling: R8 fogTex encodes 0.0 (Unexplored), ~0.5 (Explored Shroud), 1.0 (Active Vision).
 // Returns vec2(exploredMask, activeVisionMask) with smooth organic edge transitions.
 vec2 sampleFogState(vec2 wp) {
@@ -1142,7 +1120,8 @@ void tgHexBombPhoto(vec2 uv, float layer, out vec3 outAlb, out vec3 outNrm, out 
     float b1 = 1.0 - max(f.x, f.y);
     float b2 = min(f.x, f.y);
     float b3 = abs(f.x - f.y);
-    vec3 bw = pow(max(vec3(b1, b2, b3), vec3(1e-4)), vec3(2.6));
+    vec3 bRaw = max(vec3(b1, b2, b3), vec3(1e-4));
+    vec3 bw = bRaw * bRaw * sqrt(bRaw);
     bw /= (bw.x + bw.y + bw.z);
 )GLSL" R"GLSL(
     vec2 verts[3] = vec2[3](v1, v2, v3);
@@ -1150,7 +1129,9 @@ void tgHexBombPhoto(vec2 uv, float layer, out vec3 outAlb, out vec3 outNrm, out 
     outAlb = vec3(0.0);
     outNrm = vec3(0.0);
     outRh = vec3(0.0);
+    float wSum = 0.0;
     for (int k = 0; k < 3; ++k) {
+        if (ws[k] < 0.008) continue;
         vec2 h = tgHash2(verts[k] + vec2(layer * 17.3, layer * 9.1));
         float ang = h.x * 6.2831853;
         float cs = cos(ang), sn = sin(ang);
@@ -1165,7 +1146,11 @@ void tgHexBombPhoto(vec2 uv, float layer, out vec3 outAlb, out vec3 outNrm, out 
         outAlb += a * ws[k];
         outNrm += vec3(nRot, n.z) * ws[k];
         outRh += rh * ws[k];
+        wSum += ws[k];
     }
+    float invW = 1.0 / max(wSum, 1e-4);
+    outAlb *= invW;
+    outRh *= invW;
     outNrm = normalize(outNrm);
 }
 #endif
@@ -1708,10 +1693,12 @@ constexpr const char* kTileGroundFsPart3 = R"GLSL(
 
     vec4 m0 = sampleMask(p);
     float waterW = m0.a;
+#if !defined(TERRAIN_HYPER_NODISCARD)
 #if !defined(ANTS_WEBGL)
     if (u_hyperrealism == 0)
 #endif
     if (waterW > 0.50) discard;
+#endif
 
     float fw = max(length(fwidth(p)), 1e-4);
     float aaFine = 1.0 - smoothstep(0.025, 0.095, fw);
@@ -1756,7 +1743,26 @@ constexpr const char* kTileGroundFsPart3 = R"GLSL(
         float wSum0 = max(wG0 + wM0 + wS0 + wL0, 1e-4);
         wG0 /= wSum0; wM0 /= wSum0; wS0 /= wSum0; wL0 /= wSum0;
         float maxRaw = max(max(wG0, wM0), max(wS0, wL0));
-
+        float wG = wG0, wM = wM0, wL = wL0;
+        wS = wS0;
+#if defined(TERRAIN_HYPER_PHOTO_FAST)
+        N = normalize(v_geoNormal);
+        if (u_stormParams.x > 0.001) {
+            float sWet = clamp(u_stormParams.x, 0.0, 1.0);
+            float pField = tgNoise(p * 0.62 + vec2(3.7, 8.9)) * 0.62 + tgNoise(p * 1.52 + vec2(14.1, 2.3)) * 0.38;
+            float flatMask = (1.0 - wL0 * 0.82) * (1.0 - smoothstep(0.30, 0.52, waterW)) * (1.0 - clamp(scorchFlag, 0.0, 1.0));
+            stormPuddle = smoothstep(0.60, 0.74, pField) * flatMask * sWet;
+            if (stormPuddle > 0.04 && u_stormParams.w > 0.001) {
+                stormPuddleRing = tgRainRipples(p * 1.24, u_stormParams.z, stormPuddle * u_stormParams.w).z;
+            }
+        }
+#else
+#if !defined(ANTS_WEBGL)
+        bool hyperPhotoFast = (u_hyperrealism != 0 && u_hasPhotoTex != 0 && u_snowParams.x <= 0.001);
+#else
+        bool hyperPhotoFast = false;
+#endif
+        if (!hyperPhotoFast) {
         float broad = tgNoise(p * 0.14 + vec2(5.3, 2.7));
         float patchTone = tgNoise(p * 0.31 + vec2(13.1, 8.4));
         float macro = tgNoise(p * 0.44) * 0.68 + tgNoise(p * 0.96 + vec2(7.1, 3.9)) * 0.32;
@@ -1796,8 +1802,6 @@ constexpr const char* kTileGroundFsPart3 = R"GLSL(
 #endif
 
         // Per-screen-pixel height-modulated organic biome blending on transition pixels (eliminates stair-stepping)
-        float wG = wG0, wM = wM0, wL = wL0;
-        wS = wS0;
         if (maxRaw < 0.994) {
             float edgeGrain = tgNoise(p * 7.2 + vec2(3.7, 9.1));
             float pebLift = gCoarse.x * gCoarse.y * aaPeb;
@@ -2072,10 +2076,24 @@ constexpr const char* kTileGroundFsPart3 = R"GLSL(
                                          (driftFine - 0.5) * 0.14 - (driftMed - 0.5) * 0.14));
             N = normalize(mix(N, driftN, snowMask * 0.62));
         }
+        } else {
+            N = normalize(v_geoNormal);
+            if (u_stormParams.x > 0.001) {
+                float sWet = clamp(u_stormParams.x, 0.0, 1.0);
+                float pField = tgNoise(p * 0.62 + vec2(3.7, 8.9)) * 0.62 + tgNoise(p * 1.52 + vec2(14.1, 2.3)) * 0.38;
+                float flatMask = (1.0 - wL0 * 0.82) * (1.0 - smoothstep(0.30, 0.52, waterW)) * (1.0 - clamp(scorchFlag, 0.0, 1.0));
+                stormPuddle = smoothstep(0.60, 0.74, pField) * flatMask * sWet;
+                if (stormPuddle > 0.04 && u_stormParams.w > 0.001) {
+                    stormPuddleRing = tgRainRipples(p * 1.24, u_stormParams.z, stormPuddle * u_stormParams.w).z;
+                }
+            }
+        }
+#endif
         if (u_hyperrealism != 0) {
 #if !defined(ANTS_WEBGL)
         paving *= 1.0-snowMask;
         if (u_hasPhotoTex != 0) {
+            if (depth <= 0.065) {
             // Inigo Quilez 3-tap Hex Stochastic Texture Bombing on 2K Poly Haven dirt + smooth glossy wet mud!
 )GLSL" R"GLSL(
             float bSum = max(wS + wM + wG, 1e-4);
@@ -2084,15 +2102,32 @@ constexpr const char* kTileGroundFsPart3 = R"GLSL(
             float pG = wG / bSum;
             float pDry = pS + pG;
 
-            // Skip dry-soil parallax and its shadow ray under stone and submerged silt.
+            // Compute mud mask FIRST so dry-only pixels (~75% of map) skip mud hex-bombing & warp/finger noise!
+            const vec2 soak = vec2(0.14, 0.113);
+            const vec2 across = vec2(-soak.y, soak.x);
+            float mTight = 0.25 * (
+                sampleMaskRaw(p + soak).r + sampleMaskRaw(p - soak).r +
+                sampleMaskRaw(p + across).r + sampleMaskRaw(p - across).r);
+            float mudField = 0.70 * wM0 + 0.30 * mTight;
+            bool needMudPhoto = (mudField > 0.09 || mTight > 0.015);
+            vec2 warp = vec2(0.0);
+            float mudFinger = pores;
+            if (needMudPhoto) {
+                warp = vec2(tgNoise(p * 1.35 + vec2(2.1, 5.7)), tgNoise(p * 1.35 + vec2(9.3, 1.4))) - vec2(0.5);
+                mudFinger = tgNoise(p * 1.75 + warp * 1.15) * 0.52
+                          + tgNoise(p * 4.60 - warp * 0.65) * 0.32
+                          + tgNoise(p * 11.8 + vec2(3.1, 7.2)) * 0.16;
+            }
+
+            // Skip dry-soil parallax and its shadow ray under stone, deep mud, and submerged silt.
             vec3 Vpom = normalize(u_isOrtho != 0 ? u_viewDir : (u_cameraPos - v_worldPos));
             vec2 dryUv = p * 0.25;
             vec2 mudUv = p * 0.19;
             float pomDepthScale = 0.068 * pDry * clamp(aaPeb * 1.15, 0.25, 1.0);
             float pomHitH = 0.5;
-            if (pDry > 0.05 && paving < 0.92 && depth < 0.04) {
+            if (pDry > 0.05 && paving < 0.92 && depth < 0.04 && mudField < 0.85) {
                 vec2 pDir = (Vpom.xz / max(Vpom.y, 0.42)) * pomDepthScale;
-                const int kPomSteps = 8;
+                const int kPomSteps = 5;
                 float layerD = 1.0 / float(kPomSteps);
                 float curLayer = 0.0;
                 vec2 dUv = pDir * layerD;
@@ -2113,66 +2148,70 @@ constexpr const char* kTileGroundFsPart3 = R"GLSL(
                 dryUv = mix(curUv, prevUv, pomW);
                 pomHitH = mix(curH, prevH, pomW);
 
-                // 6-step directional POM self-shadowing along raking sunlight (tiny dirt crevices & gravel cast crisp micro-shadows!)
-                vec2 lDir = (u_keyDir.xz / max(u_keyDir.y, 0.30)) * pomDepthScale * 1.15;
-                float selfOcc = 0.0;
-                for (int si = 1; si <= 6; ++si) {
-                    float sf = float(si) / 6.0;
-                    float shH = texture(u_photoRhArr, vec3(dryUv + lDir * sf, 0.0)).g;
-                    float blocker = (shH - pomHitH) - sf * 0.44;
-                    selfOcc = max(selfOcc, blocker * (1.35 - 0.55 * sf));
+                // 3-step directional POM self-shadowing (skipped completely when already in cast shadow!).
+                if (sh > 0.04) {
+                    vec2 lDir = (u_keyDir.xz / max(u_keyDir.y, 0.30)) * pomDepthScale * 1.15;
+                    float selfOcc = 0.0;
+                    for (int si = 1; si <= 3; ++si) {
+                        float sf = float(si) / 3.0;
+                        float shH = texture(u_photoRhArr, vec3(dryUv + lDir * sf, 0.0)).g;
+                        float blocker = (shH - pomHitH) - sf * 0.44;
+                        selfOcc = max(selfOcc, blocker * (1.35 - 0.55 * sf));
+                    }
+                    pomShadow = clamp(1.0 - clamp(selfOcc * 2.15, 0.0, 0.58) * pDry, 0.42, 1.0);
                 }
-                pomShadow = clamp(1.0 - clamp(selfOcc * 2.15, 0.0, 0.58) * pDry, 0.42, 1.0);
             }
 
             // 3-tap Hex Stochastic Texture Bombing eliminates 100% of grid/tiling repetition!
 )GLSL" R"GLSL(
             vec3 albS, nrmS, rhS;
-            vec3 albM, nrmM, rhM;
             tgHexBombPhoto(dryUv, 0.0, albS, nrmS, rhS);
-            tgHexBombPhoto(mudUv * 1.45, 1.0, albM, nrmM, rhM);
-
             vec3 soilTone;
             vec3 drySoil = gardenSoil(p, albS, rhS.g, soilTone);
 
-            // STAGE A: Real textured dark-brown organic wet backyard earth (blending real Poly Haven soil micro-granules
-            // with damp dark-chocolate humus ridges & subtle glistening rain-sheen micro-troughs — ZERO grey spots!)
-            float mudTrough = clamp(rhM.b, 0.0, 1.0);
-            float mudDetail = tgNoise(p * 4.5 + vec2(6.1, 2.3)) * 0.55 + tgNoise(p * 11.2 + vec2(1.9, 9.4)) * 0.45;
-            vec3 wetRealSoil = albS * vec3(0.52, 0.43, 0.33) * soilTone;
-            vec3 wetHumus = albM * vec3(1.12, 0.94, 0.76) * soilTone;
-            vec3 wetMudCol = mix(wetHumus, wetRealSoil, 0.56) * mix(1.06, 0.64, mudTrough) * (0.84 + 0.32 * mudDetail);
-
-)GLSL" R"GLSL(
-            // Reuse the four taps for the damp fringe (0.18 tile radius).
-            const vec2 soak = vec2(0.14, 0.113);
-            const vec2 across = vec2(-soak.y, soak.x);
-            float mTight = 0.25 * (
-                sampleMaskRaw(p + soak).r + sampleMaskRaw(p - soak).r +
-                sampleMaskRaw(p + across).r + sampleMaskRaw(p - across).r);
-            vec2 warp = vec2(tgNoise(p * 1.35 + vec2(2.1, 5.7)), tgNoise(p * 1.35 + vec2(9.3, 1.4))) - vec2(0.5);
-            float mudFinger = tgNoise(p * 1.75 + warp * 1.15) * 0.52
-                            + tgNoise(p * 4.60 - warp * 0.65) * 0.32
-                            + tgNoise(p * 11.8 + vec2(3.1, 7.2)) * 0.16;
-            float mudField = 0.70 * wM0 + 0.30 * mTight;
-            float heightBias = (rhM.g - rhS.g) * 0.14 + (mudFinger - 0.50) * 0.15;
-            float pMsoft = smoothstep(0.32, 0.68, mudField + heightBias) * (1.0 - wL);
+            vec3 albM = albS, nrmM = nrmS, rhM = rhS;
+            vec3 wetMudCol = vec3(0.0);
+            float mudTrough = 0.0;
+            float pMsoft = 0.0;
+            float dampSoak = 0.0;
+            if (needMudPhoto) {
+                tgHexBombPhoto(mudUv * 1.45, 1.0, albM, nrmM, rhM);
+                mudTrough = clamp(rhM.b, 0.0, 1.0);
+                float mudDetail = tgNoise(p * 4.5 + vec2(6.1, 2.3)) * 0.55 + tgNoise(p * 11.2 + vec2(1.9, 9.4)) * 0.45;
+                vec3 wetRealSoil = albS * vec3(0.52, 0.43, 0.33) * soilTone;
+                vec3 wetHumus = albM * vec3(1.12, 0.94, 0.76) * soilTone;
+                wetMudCol = mix(wetHumus, wetRealSoil, 0.56) * mix(1.06, 0.64, mudTrough) * (0.84 + 0.32 * mudDetail);
+                float heightBias = (rhM.g - rhS.g) * 0.14 + (mudFinger - 0.50) * 0.15;
+                pMsoft = smoothstep(0.32, 0.68, mudField + heightBias) * (1.0 - wL);
+#if defined(TERRAIN_HYPER_PHOTO_FAST)
+                mudSheen = pMsoft * clamp(mudTrough * 0.55, 0.0, 0.55);
+#else
+                if (hyperPhotoFast) mudSheen = pMsoft * clamp(mudTrough * 0.55, 0.0, 0.55);
+#endif
+            }
             float pDrySoft = max(1.0 - pMsoft, 0.0);
 
             vec3 photoAlb = pDrySoft * drySoil + pMsoft * wetMudCol;
             albedo = mix(albedo, photoAlb, 1.0 - snowMask);
 
             // STAGE C: Outer damp earth moisture-soak halo + ragged drying mud crumbs fading into sunlit dry dirt
-            float dampSoak = smoothstep(0.02, 0.46, mTight * (0.90 + 0.20 * mudFinger)) * pDrySoft * (1.0 - wL);
-            float dryCrumbs = smoothstep(0.68, 0.88, tgNoise(p * 17.5 + warp * 1.4)) * dampSoak * smoothstep(0.32, 0.72, rhS.g);
-            albedo = mix(albedo, wetMudCol * 1.08, dryCrumbs * 0.65);
-            albedo *= mix(1.0, 0.82, dampSoak);
+            if (needMudPhoto) {
+                dampSoak = smoothstep(0.02, 0.46, mTight * (0.90 + 0.20 * mudFinger)) * pDrySoft * (1.0 - wL);
+                if (dampSoak > 0.005) {
+                    float dryCrumbs = smoothstep(0.68, 0.88, tgNoise(p * 17.5 + warp * 1.4)) * dampSoak * smoothstep(0.32, 0.72, rhS.g);
+                    albedo = mix(albedo, wetMudCol * 1.08, dryCrumbs * 0.65);
+                    albedo *= mix(1.0, 0.82, dampSoak);
+                }
+            }
 )GLSL" R"GLSL(
             // Textured earthy damp-soil normals composed in true 3D displaced terrain tangent frame (v_geoNormal)!
             vec3 worldDryN = normalize(vec3(nrmS.x * 1.12, max(nrmS.z, 0.26), -nrmS.y * 1.12));
-            vec3 mudRawN = normalize(vec3(nrmM.x * 0.96, max(nrmM.z, 0.36), -nrmM.y * 0.96));
-            vec3 worldMudN = normalize(mix(worldDryN, mudRawN, 0.55));
-            vec3 worldPhotoN = normalize(pDrySoft * worldDryN + pMsoft * worldMudN);
+            vec3 worldPhotoN = worldDryN;
+            if (pMsoft > 0.005) {
+                vec3 mudRawN = normalize(vec3(nrmM.x * 0.96, max(nrmM.z, 0.36), -nrmM.y * 0.96));
+                vec3 worldMudN = normalize(mix(worldDryN, mudRawN, 0.55));
+                worldPhotoN = normalize(pDrySoft * worldDryN + pMsoft * worldMudN);
+            }
             vec3 gN = normalize(v_geoNormal);
             vec3 gT = normalize(vec3(1.0, -gN.x / max(gN.y, 0.25), 0.0));
             vec3 gB = normalize(cross(gN, gT));
@@ -2181,7 +2220,9 @@ constexpr const char* kTileGroundFsPart3 = R"GLSL(
             // Subtle softening ONLY inside rain-sheen troughs so earthy damp granules stay crisp (ZERO flat grey spots!)
             float mudPuddle = clamp(mudTrough * pMsoft, 0.0, 1.0);
             float glossyWet = clamp(mudPuddle * 0.55, 0.0, 1.0);
-            N = normalize(mix(N, vec3(0.0, 1.0, 0.0), glossyWet * 0.38));
+            if (glossyWet > 0.005) {
+                N = normalize(mix(N, vec3(0.0, 1.0, 0.0), glossyWet * 0.38));
+            }
 
             // Dual-regime mud roughness: crumbly humus ridges (0.46-0.66) vs damp rain-sheen micro-troughs (0.16-0.26)!
 )GLSL" R"GLSL(
@@ -2219,6 +2260,11 @@ constexpr const char* kTileGroundFsPart3 = R"GLSL(
                 puddleGlint = puddleGlint / (1.0 + puddleGlint * 0.85);
                 hyperWetEnvSpec = mudEnv * vec3(0.76, 0.72, 0.68) * wetReflW * (0.035 + 0.28 * fresM) * mix(0.35, 1.0, sh)
                                 + u_keyColor * (puddleGlint * 1.40);
+            }
+            } else {
+                N = normalize(v_geoNormal);
+                rough = 0.86;
+                specBoost = 0.0;
             }
         } else {
             vec2 soilMacro = p*6.5;

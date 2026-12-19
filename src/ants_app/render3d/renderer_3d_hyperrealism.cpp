@@ -79,22 +79,24 @@ vec3 computeContactOcclusion(vec2 uv) {
     float macroOcc = 0.0;
     float microRad = clamp(u_radius * 0.42, 2.2, 6.8);
     float macroRad = clamp(u_radius * 1.45, 7.0, 24.0);
+    const mat2 kGoldenRot = mat2(-0.73736888, 0.67549029, -0.67549029, -0.73736888);
+    vec2 dir = vec2(cos(ang), sin(ang));
     for (int i = 0; i < 6; ++i) {
         float fi = (float(i) + 0.5) / 6.0;
-        vec2 dir = vec2(cos(ang), sin(ang));
-        ang += 2.39996323;
+        float sfi = sqrt(fi);
         // 1. Tight micro-crevice tap (2-6 px): pins ant feet, pizza crust, tin base & pebbles into soil with 0-px gap!
-        vec2 offM = dir * (0.35 + 0.65 * sqrt(fi)) * microRad;
+        vec2 offM = dir * (0.35 + 0.65 * sfi) * microRad;
         float dzM = z - distanceAt(clamp(uv + offM * u_pixel, vec2(0.001), vec2(0.999)));
         float rcM = 1.0 - smoothstep(0.09, 0.28, abs(dzM));
         float exM = dzM + dot(slope, offM);
         microOcc += smoothstep(0.005, 0.046, exM) * rcM * (1.0 - 0.25 * fi);
         // 2. Medium ambient cavity tap (7-24 px): soft bounce darkening under overhangs, anthills & food clusters.
-        vec2 offL = dir * (0.42 + 0.58 * sqrt(fi)) * macroRad;
+        vec2 offL = dir * (0.42 + 0.58 * sfi) * macroRad;
         float dzL = z - distanceAt(clamp(uv + offL * u_pixel, vec2(0.001), vec2(0.999)));
         float rcL = 1.0 - smoothstep(0.24, 0.72, abs(dzL));
         float exL = dzL + dot(slope, offL);
         macroOcc += smoothstep(0.018, 0.125, exL) * rcL * (1.0 - 0.38 * fi);
+        dir = kGoldenRot * dir;
     }
     float gtao = clamp(1.0 - microOcc * 0.170 - macroOcc * 0.117, 0.18, 1.0);
 
@@ -113,6 +115,7 @@ vec3 computeContactOcclusion(vec2 uv) {
             float delta = rayZ - surfZ;
             float hit = smoothstep(0.006, 0.024, delta) * (1.0 - smoothstep(0.14, 0.28, delta)) * (1.0 - 0.42 * frac);
             sunOccl = max(sunOccl, hit);
+            if (sunOccl > 0.98) break;
         }
     }
     float sscs = 1.0 - sunOccl * 0.62;
@@ -142,10 +145,8 @@ vec3 agxTone(vec3 val) {
     val = clamp((log2(val) - (-12.47393)) / (4.026069 - (-12.47393)), 0.0, 1.0);
     val = agxDefaultContrastApprox(val);
     val = clamp(agx_mat_inv * val, 0.0, 1.0);
-    // Convert AgX sRGB-domain curve back to linear so final sRGB encode runs ONCE (zero milky double-gamma!)
-    vec3 lin = pow(val, vec3(2.2));
-    // Punchy cinema AgX look: deep shadow floor + natural sunlit vibrancy
-    lin = pow(lin, vec3(1.04));
+    // Convert AgX sRGB-domain curve back to linear with cinema contrast boost in one pow (2.2 * 1.04 = 2.288).
+    vec3 lin = pow(val, vec3(2.288));
     float l = dot(lin, vec3(0.2126, 0.7152, 0.0722));
     return clamp(mix(vec3(l), lin, 1.14), 0.0, 1.0);
 }
@@ -173,6 +174,8 @@ uniform sampler2D u_depth;
 uniform vec3 u_projection;  // ortho depth span (zero for perspective), near, far
 uniform vec2 u_pixel;
 uniform float u_time;
+uniform float u_lensScale;
+uniform vec4 u_dustMotes[5]; // xy=uv pos, z=invRadSq, w=intensity
 float distanceAt(vec2 uv) {
     float d = texture(u_depth,uv).r;
     if (u_projection.x > 0.0) return d*u_projection.x;
@@ -189,19 +192,14 @@ float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 )GLSL" R"GLSL(
 void main() {
     vec2 dx = vec2(u_pixel.x, 0.0), dy = vec2(0.0, u_pixel.y);
-    // FXAA 3.11 quality edge & subpixel anti-aliasing (eliminates moving edge/grass shimmer).
-    vec3 c  = film(v_uv);
-    vec3 n  = film(v_uv + dy);
-    vec3 s  = film(v_uv - dy);
-    vec3 e  = film(v_uv + dx);
-    vec3 w  = film(v_uv - dx);
-    vec3 nw = film(v_uv - dx + dy);
-    vec3 ne = film(v_uv + dx + dy);
-    vec3 sw = film(v_uv - dx - dy);
-    vec3 se = film(v_uv + dx - dy);
-
-    float lC = luma(c), lN = luma(n), lS = luma(s), lE = luma(e), lW = luma(w);
-    float lNW = luma(nw), lNE = luma(ne), lSW = luma(sw), lSE = luma(se);
+    // FXAA 3.11 quality edge & subpixel anti-aliasing (reuses Pass A alpha luma; diagonal taps fetched only on edges!).
+    vec4 c4  = texture(u_tone, v_uv);
+    vec4 n4  = texture(u_tone, v_uv + dy);
+    vec4 s4  = texture(u_tone, v_uv - dy);
+    vec4 e4  = texture(u_tone, v_uv + dx);
+    vec4 w4  = texture(u_tone, v_uv - dx);
+    vec3 c = c4.rgb, n = n4.rgb, s = s4.rgb, e = e4.rgb, w = w4.rgb;
+    float lC = c4.a, lN = n4.a, lS = s4.a, lE = e4.a, lW = w4.a;
     float lMin = min(lC, min(min(lN, lS), min(lE, lW)));
     float lMax = max(lC, max(max(lN, lS), max(lE, lW)));
     float lRange = lMax - lMin;
@@ -209,6 +207,10 @@ void main() {
     vec3 aa = c;
     float edgeMask = 0.0;
     if (lRange >= max(0.0312, lMax * 0.10)) {
+        float lNW = filmLuma(v_uv - dx + dy);
+        float lNE = filmLuma(v_uv + dx + dy);
+        float lSW = filmLuma(v_uv - dx - dy);
+        float lSE = filmLuma(v_uv + dx - dy);
         edgeMask = smoothstep(0.035, 0.14, lRange);
         float edgeH = abs(lNW + lNE - 2.0 * lN) + 2.0 * abs(lW + lE - 2.0 * lC) + abs(lSW + lSE - 2.0 * lS);
         float edgeV = abs(lNW + lSW - 2.0 * lW) + 2.0 * abs(lN + lS - 2.0 * lC) + abs(lNE + lSE - 2.0 * lE);
@@ -262,54 +264,58 @@ void main() {
     vec3 color = clamp((aa + weight * (n + s + w + e)) / (1.0 + 4.0 * weight), 0.0, 1.0);
 )GLSL" R"GLSL(
     // National Geographic 100mm Macro Cinema Lens Pass:
-    // 1. Optical edge & depth-based macro bokeh softening (tack-sharp central combat, organic glass falloff at outer edges!)
-    float zCenter = distanceAt(vec2(0.5, 0.5));
-    float zHere = distanceAt(v_uv);
+    // 1. Optical edge & depth-based macro bokeh softening (skip depth fetches across the tack-sharp center!).
     vec2 lensP = (v_uv - vec2(0.5)) * vec2(1.14, 1.0);
     float lensR = length(lensP);
     float radialSoft = smoothstep(0.36, 0.94, lensR);
     float tiltBand = smoothstep(0.24, 0.56, abs(v_uv.y - 0.48));
-    float depthFactor = smoothstep(0.35, 2.30, abs(zHere - zCenter));
-    float opticalBlur = max(radialSoft * 0.84, tiltBand * (0.60 + 0.40 * depthFactor));
-    float coc = clamp(opticalBlur, 0.0, 1.0) * 3.4;
-    if (coc > 0.22) {
-        vec3 acc = color;
-        float wsum = 1.0;
-        float ang = 0.52;
-        for (int i = 0; i < 8; ++i) {
-            float rad = sqrt((float(i) + 0.5) / 8.0) * coc;
-            vec2 off = vec2(cos(ang), sin(ang)) * rad * u_pixel;
-            ang += 2.39996323;
-            vec2 suv = clamp(v_uv + off, vec2(0.001), vec2(0.999));
-            float zs = distanceAt(suv);
-            float sw = 1.0 - 0.52 * smoothstep(0.16, 0.62, zHere - zs);
-            acc += film(suv) * sw;
-            wsum += sw;
+    if (radialSoft > 0.001 || tiltBand > 0.001) {
+        float zCenter = distanceAt(vec2(0.5, 0.5));
+        float zHere = distanceAt(v_uv);
+        float depthFactor = smoothstep(0.35, 2.30, abs(zHere - zCenter));
+        float opticalBlur = max(radialSoft * 0.84, tiltBand * (0.60 + 0.40 * depthFactor));
+        float coc = clamp(opticalBlur, 0.0, 1.0) * 3.4;
+        if (coc > 0.22) {
+            const vec2 kBokehTaps[8] = vec2[8](
+                vec2(+0.216955, +0.124220),
+                vec2(-0.422421, +0.095185),
+                vec2(+0.319113, -0.458984),
+                vec2(+0.088428, +0.655500),
+                vec2(-0.576004, -0.480332),
+                vec2(+0.828258, -0.038587),
+                vec2(-0.635599, +0.639151),
+                vec2(+0.039671, -0.967433)
+            );
+            vec2 tapScale = (coc * u_lensScale) * u_pixel;
+            vec3 acc = color;
+            float wsum = 1.0;
+            for (int i = 0; i < 8; ++i) {
+                vec2 suv = clamp(v_uv + kBokehTaps[i] * tapScale, vec2(0.001), vec2(0.999));
+                float zs = distanceAt(suv);
+                float sw = 1.0 - 0.52 * smoothstep(0.16, 0.62, zHere - zs);
+                acc += film(suv) * sw;
+                wsum += sw;
+            }
+            color = mix(color, acc / wsum, smoothstep(0.22, 0.95, coc));
         }
-        color = mix(color, acc / wsum, smoothstep(0.22, 0.95, coc));
     }
     // 2. Subtle outer-corner lateral chromatic aberration (strictly r > 0.50, max ~1.25 px — pure 100mm optical glass!)
     float caW = smoothstep(0.48, 0.96, lensR);
     if (caW > 0.005) {
-        vec2 caDir = normalize(lensP + vec2(1e-5)) * (caW * 1.25) * u_pixel;
+        vec2 caDir = normalize(lensP + vec2(1e-5)) * (caW * 1.25 * u_lensScale) * u_pixel;
         float rCh = film(clamp(v_uv + caDir, vec2(0.001), vec2(0.999))).r;
         float bCh = film(clamp(v_uv - caDir, vec2(0.001), vec2(0.999))).b;
         color.r = mix(color.r, rCh, 0.72 * caW);
         color.b = mix(color.b, bCh, 0.72 * caW);
     }
     // 3. Subtle sunlit floating pollen/dust motes drifting slowly across the backlit foreground macro lens plane.
-    vec3 dustGlow = vec3(0.0);
+    float dustAmt = 0.0;
     for (int dm = 0; dm < 5; ++dm) {
-        float fi = float(dm);
-        vec2 seed = vec2(fract(sin(fi * 91.7 + 12.3) * 43758.5), fract(sin(fi * 47.3 + 5.1) * 29137.3));
-        vec2 mPos = fract(seed + vec2(u_time * (0.012 + 0.004 * fi), -u_time * (0.007 + 0.002 * fi) + sin(u_time * 0.6 + fi * 2.1) * 0.015));
-        vec2 dp = (v_uv - mPos) * vec2(1.7778, 1.0);
-        float mRad = 0.010 + 0.007 * fract(fi * 0.37);
-        float d2 = dot(dp, dp) / (mRad * mRad);
-        float bokehDisc = smoothstep(1.35, 0.35, d2) * (0.55 + 0.45 * sin(u_time * 1.1 + fi * 3.1));
-        dustGlow += vec3(1.0, 0.90, 0.72) * bokehDisc * 0.038;
+        vec4 m = u_dustMotes[dm];
+        vec2 dp = (v_uv - m.xy) * vec2(1.7778, 1.0);
+        dustAmt += smoothstep(1.35, 0.35, dot(dp, dp) * m.z) * m.w;
     }
-    color = clamp(color + dustGlow, 0.0, 1.0);
+    color = clamp(color + vec3(1.0, 0.90, 0.72) * dustAmt, 0.0, 1.0);
     // 4. Natural optical lens cos^4 vignette + ultra-fine cinema sensor grain (~0.8% luma).
     vec2 vp = v_uv * 2.0 - 1.0;
     color *= clamp(1.0 - 0.14 * dot(vp, vp), 0.78, 1.0);
@@ -422,14 +428,7 @@ float sampleDebrisShadow(vec3 wp, vec3 N) {
     vec4 ls = u_lightViewProj * vec4(wp + N * 0.012, 1.0);
     vec3 proj = ls.xyz / max(ls.w, 1e-5) * 0.5 + 0.5;
     if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0 || proj.z > 1.0) return 1.0;
-    float s = u_shadowTexel * 1.4;
-    float z = proj.z - 0.0005;
-    float vis = 0.0;
-    vis += texture(u_shadowMap, vec3(proj.xy + vec2(-s, -s), z));
-    vis += texture(u_shadowMap, vec3(proj.xy + vec2( s, -s), z));
-    vis += texture(u_shadowMap, vec3(proj.xy + vec2(-s,  s), z));
-    vis += texture(u_shadowMap, vec3(proj.xy + vec2( s,  s), z));
-    return vis * 0.25;
+    return texture(u_shadowMap, vec3(proj.xy, proj.z - 0.0005));
 }
 
 void main() {
@@ -452,7 +451,7 @@ void main() {
 
     vec3 envDiff = mix(u_groundColor * 0.85, u_skyColor * 1.05, N.y * 0.5 + 0.5) * 0.26;
     vec3 envSpec = vec3(0.0);
-    if (u_hasHdri != 0) {
+    if (u_hasHdri != 0 && rough < 0.72) {
         vec3 R = reflect(-V, N);
         float hu = atan(R.z, R.x) * 0.15915494 + 0.5;
         float hv = acos(clamp(R.y, -1.0, 1.0)) * 0.31830989;
@@ -511,8 +510,8 @@ float rand01(uint32_t& state) noexcept {
 
 void build_pebble_mesh(std::vector<DebrisVertex>& verts, std::vector<uint32_t>& idx) {
     // Organic river-worn 3D pebble (subdivided octahedron with deterministic asymmetric flattening).
-    const int stacks = 5;
-    const int slices = 8;
+    const int stacks = 4;
+    const int slices = 6;
     verts.clear();
     idx.clear();
     constexpr float kPi = 3.14159265f;
@@ -582,8 +581,8 @@ void build_dirt_clod_mesh(std::vector<DebrisVertex>& verts, std::vector<uint32_t
     verts.clear();
     idx.clear();
     constexpr float kPi = 3.14159265f;
-    const int stacks = 4;
-    const int slices = 7;
+    const int stacks = 3;
+    const int slices = 5;
     for (int i = 0; i <= stacks; ++i) {
         const float v = static_cast<float>(i) / static_cast<float>(stacks);
         const float phi = v * kPi;
@@ -699,7 +698,7 @@ gl::GLuint upload_photo_array_4(const std::array<std::string, 4>& paths, bool sr
     gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kLinear));
     gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kRepeat));
     gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kRepeat));
-    gl::tex_parameter_f(gl::kTexture2DArray, gl::kTextureMaxAnisotropy, 16.0f);
+    gl::tex_parameter_f(gl::kTexture2DArray, gl::kTextureMaxAnisotropy, 8.0f);
     gl::bind_texture(gl::kTexture2DArray, 0u);
     return tex;
 }
@@ -753,11 +752,12 @@ void Renderer3D::upload_eyelid_uniforms(const GlModelAsset& asset) {
             lid_closed[i * 12u + k] = lids[i].closed[k];
         }
     }
-    pbr_prog_.set_int("u_lidCount", static_cast<int32_t>(lid_n));
+    GlShaderProgram& prog = active_pbr();
+    prog.set_int("u_lidCount", static_cast<int32_t>(lid_n));
     if (lid_n == 0u) return;
-    pbr_prog_.set_vec4_array("u_lidIds[0]", static_cast<gl::GLsizei>(kMaxEyelidBlinks), lid_ids);
-    pbr_prog_.set_vec4_array("u_lidOpen[0]", static_cast<gl::GLsizei>(kMaxEyelidBlinks * 3u), lid_open);
-    pbr_prog_.set_vec4_array("u_lidClosed[0]", static_cast<gl::GLsizei>(kMaxEyelidBlinks * 3u), lid_closed);
+    prog.set_vec4_array("u_lidIds[0]", static_cast<gl::GLsizei>(kMaxEyelidBlinks), lid_ids);
+    prog.set_vec4_array("u_lidOpen[0]", static_cast<gl::GLsizei>(kMaxEyelidBlinks * 3u), lid_open);
+    prog.set_vec4_array("u_lidClosed[0]", static_cast<gl::GLsizei>(kMaxEyelidBlinks * 3u), lid_closed);
 }
 
 void Renderer3D::set_hyperrealism_preview(bool enabled) noexcept {
@@ -834,24 +834,33 @@ void Renderer3D::bind_hyper_terrain_textures(bool enabled) const noexcept {
 }
 
 void Renderer3D::bind_hyper_pbr_extras(bool enabled, float time_sec) {
-    pbr_prog_.set_float("u_time", time_sec);
+    GlShaderProgram& prog = active_pbr();
+    prog.set_float("u_time", time_sec);
 #if !defined(__EMSCRIPTEN__)
-    // Always pin distinct texture units so sampler2D (u_hdriTex) never collides with sampler2DArray on unit 0.
-    pbr_prog_.set_int("u_hdriTex", 7);
-    pbr_prog_.set_int("u_photoAlbedoArr", 8);
-    pbr_prog_.set_int("u_photoNormalArr", 9);
-    pbr_prog_.set_int("u_photoRhArr", 10);
+    // Always pin distinct texture units so sampler2D (u_hdriTex, u_pbrNoiseTex) never collides with sampler2DArray on unit 0.
+    prog.set_int("u_hdriTex", 7);
+    prog.set_int("u_photoAlbedoArr", 8);
+    prog.set_int("u_photoNormalArr", 9);
+    prog.set_int("u_photoRhArr", 10);
+    prog.set_int("u_pbrNoiseTex", 11);
+    const gl::GLuint noise_tex = terrain_.noise_tex();
+    prog.set_int("u_hasNoiseTex", noise_tex != 0u ? 1 : 0);
+    if (noise_tex != 0u) {
+        gl::active_texture(gl::kTexture0 + 11u);
+        gl::bind_texture(gl::kTexture2D, noise_tex);
+    }
     if (!enabled) {
-        pbr_prog_.set_int("u_glowCount", 0);
-        pbr_prog_.set_int("u_hasHdri", 0);
-        pbr_prog_.set_int("u_hasPhotoTex", 0);
-        pbr_prog_.set_int("u_hasChitinTex", 0);
+        prog.set_int("u_glowCount", 0);
+        prog.set_int("u_hasHdri", 0);
+        prog.set_int("u_hasPhotoTex", 0);
+        prog.set_int("u_hasChitinTex", 0);
+        gl::active_texture(gl::kTexture0);
         return;
     }
-    pbr_prog_.set_int("u_hasHdri", hyper_hdri_tex_ != 0u ? 1 : 0);
+    prog.set_int("u_hasHdri", hyper_hdri_tex_ != 0u ? 1 : 0);
     const bool has_photo = hyper_photo_albedo_ != 0u && hyper_photo_normal_ != 0u && hyper_photo_rh_ != 0u;
-    pbr_prog_.set_int("u_hasPhotoTex", has_photo ? 1 : 0);
-    pbr_prog_.set_int("u_hasChitinTex", (has_photo && hyper_has_chitin_photo_) ? 1 : 0);
+    prog.set_int("u_hasPhotoTex", has_photo ? 1 : 0);
+    prog.set_int("u_hasChitinTex", (has_photo && hyper_has_chitin_photo_) ? 1 : 0);
     if (hyper_hdri_tex_ != 0u) {
         gl::active_texture(gl::kTexture7);
         gl::bind_texture(gl::kTexture2D, hyper_hdri_tex_);
@@ -878,9 +887,9 @@ void Renderer3D::bind_hyper_pbr_extras(bool enabled, float time_sec) {
         glw_col[i * 3 + 1] = g.g;
         glw_col[i * 3 + 2] = g.b;
     }
-    pbr_prog_.set_vec4_array("u_glows[0]", 8, glw_data);
-    pbr_prog_.set_vec3_array("u_glowColors[0]", 8, glw_col);
-    pbr_prog_.set_int("u_glowCount", glw_count);
+    prog.set_vec4_array("u_glows[0]", 8, glw_data);
+    prog.set_vec3_array("u_glowColors[0]", 8, glw_col);
+    prog.set_int("u_glowCount", glw_count);
 #else
     (void)enabled;
 #endif
@@ -1395,28 +1404,80 @@ bool Renderer3D::ensure_hyper_hdr_fbo(int32_t w, int32_t h) {
     return true;
 }
 
+bool Renderer3D::ensure_hyper_upscale_fbo(int32_t w, int32_t h) {
+    if (hyper_upscale_fbo_ != 0u && hyper_upscale_tex_ != 0u &&
+        hyper_upscale_w_ == w && hyper_upscale_h_ == h) {
+        return true;
+    }
+    if (gl::loaded()) {
+        if (hyper_upscale_fbo_ != 0u) gl::delete_framebuffers(1, &hyper_upscale_fbo_);
+        if (hyper_upscale_tex_ != 0u) gl::delete_textures(1, &hyper_upscale_tex_);
+    }
+    hyper_upscale_fbo_ = hyper_upscale_tex_ = 0u;
+    hyper_upscale_w_ = hyper_upscale_h_ = 0;
+    if (!gl::loaded() || w <= 0 || h <= 0) return false;
+
+    gl::gen_framebuffers(1, &hyper_upscale_fbo_);
+    gl::gen_textures(1, &hyper_upscale_tex_);
+    if (hyper_upscale_fbo_ == 0u || hyper_upscale_tex_ == 0u) {
+        if (hyper_upscale_fbo_ != 0u) gl::delete_framebuffers(1, &hyper_upscale_fbo_);
+        if (hyper_upscale_tex_ != 0u) gl::delete_textures(1, &hyper_upscale_tex_);
+        hyper_upscale_fbo_ = hyper_upscale_tex_ = 0u;
+        return false;
+    }
+    gl::active_texture(gl::kTexture0);
+    gl::bind_texture(gl::kTexture2D, hyper_upscale_tex_);
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kLinear));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kLinear));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kClampToEdge));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kClampToEdge));
+    gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba8),
+                     w, h, 0, gl::kRgba, gl::kUnsignedByte, nullptr);
+    gl::bind_framebuffer(gl::kFramebuffer, hyper_upscale_fbo_);
+    gl::framebuffer_texture_2d(gl::kFramebuffer, gl::kColorAttachment0, gl::kTexture2D, hyper_upscale_tex_, 0);
+    const bool ok = (gl::check_framebuffer_status(gl::kFramebuffer) == gl::kFramebufferComplete);
+    gl::bind_texture(gl::kTexture2D, 0u);
+    gl::bind_framebuffer(gl::kFramebuffer, 0u);
+    if (!ok) {
+        gl::delete_framebuffers(1, &hyper_upscale_fbo_);
+        gl::delete_textures(1, &hyper_upscale_tex_);
+        hyper_upscale_fbo_ = hyper_upscale_tex_ = 0u;
+        return false;
+    }
+    hyper_upscale_w_ = w;
+    hyper_upscale_h_ = h;
+    return true;
+}
+
 void Renderer3D::destroy_hyper_hdr_fbo() noexcept {
-    if (gl::loaded() && hyper_fbo_ != 0u) {
-        gl::delete_framebuffers(1, &hyper_fbo_);
-        gl::delete_framebuffers(2, hyper_bloom_fbo_);
-        if (hyper_tone_fbo_ != 0u) gl::delete_framebuffers(1, &hyper_tone_fbo_);
-        if (hyper_tone_tex_ != 0u) gl::delete_textures(1, &hyper_tone_tex_);
-        gl::delete_textures(1, &hyper_color_tex_);
-        gl::delete_textures(1, &hyper_depth_tex_);
-        gl::delete_textures(2, hyper_bloom_tex_);
+    if (gl::loaded()) {
+        if (hyper_fbo_ != 0u) {
+            gl::delete_framebuffers(1, &hyper_fbo_);
+            gl::delete_framebuffers(2, hyper_bloom_fbo_);
+            if (hyper_tone_fbo_ != 0u) gl::delete_framebuffers(1, &hyper_tone_fbo_);
+            if (hyper_tone_tex_ != 0u) gl::delete_textures(1, &hyper_tone_tex_);
+            gl::delete_textures(1, &hyper_color_tex_);
+            gl::delete_textures(1, &hyper_depth_tex_);
+            gl::delete_textures(2, hyper_bloom_tex_);
+        }
+        if (hyper_upscale_fbo_ != 0u) gl::delete_framebuffers(1, &hyper_upscale_fbo_);
+        if (hyper_upscale_tex_ != 0u) gl::delete_textures(1, &hyper_upscale_tex_);
     }
     hyper_fbo_ = hyper_color_tex_ = hyper_depth_tex_ = 0u;
     hyper_bloom_fbo_[0] = hyper_bloom_fbo_[1] = 0u;
     hyper_bloom_tex_[0] = hyper_bloom_tex_[1] = 0u;
     hyper_tone_fbo_ = hyper_tone_tex_ = 0u;
+    hyper_upscale_fbo_ = hyper_upscale_tex_ = 0u;
+    hyper_upscale_w_ = hyper_upscale_h_ = 0;
     hyper_w_ = hyper_h_ = 0;
     hyper_active_ = false;
 }
 
-void Renderer3D::composite_hyper_hdr(int32_t x, int32_t y, const LayoutRect& clip,
+void Renderer3D::composite_hyper_hdr(int32_t x, int32_t y, int32_t dst_w, int32_t dst_h, const LayoutRect& clip,
                                      float depth_span, float near_plane, float far_plane, float radius,
                                      const float view_proj[16], float cx, float cz, const float key_dir[3],
                                      float time_sec) {
+    const float res_scale = static_cast<float>(hyper_h_) / static_cast<float>(std::max(1, dst_h));
     float sun_screen[3]{0.0f, 0.0f, 0.0f};
     if (view_proj != nullptr && key_dir != nullptr) {
         auto proj_pt = [&](float wx, float wy, float wz, float& u, float& v, float& dist) {
@@ -1469,7 +1530,7 @@ void Renderer3D::composite_hyper_hdr(int32_t x, int32_t y, const LayoutRect& cli
     hyper_tone_prog_.set_int("u_bloom", 2);
     hyper_tone_prog_.set_vec2("u_pixel", 1.0f / static_cast<float>(hyper_w_), 1.0f / static_cast<float>(hyper_h_));
     hyper_tone_prog_.set_vec3("u_projection", depth_span, near_plane, far_plane);
-    hyper_tone_prog_.set_float("u_radius", radius);
+    hyper_tone_prog_.set_float("u_radius", radius * res_scale);
     hyper_tone_prog_.set_vec3("u_sunScreen", sun_screen);
     hyper_tone_prog_.set_float("u_time", time_sec);
     gl::bind_texture(gl::kTexture2D, hyper_color_tex_);
@@ -1479,29 +1540,64 @@ void Renderer3D::composite_hyper_hdr(int32_t x, int32_t y, const LayoutRect& cli
     gl::bind_texture(gl::kTexture2D, hyper_bloom_tex_[1]);
     gl::draw_arrays(gl::kTriangles, 0, 3);
 
-    // Pass B: FXAA, contrast-adaptive sharpening, depth-of-field, chromatic aberration, dust, vignette and grain,
-    // each tap a single RGBA16F fetch of Pass A.
-    gl::bind_framebuffer(gl::kFramebuffer, 0u);
-    gl::viewport(x, y, hyper_w_, hyper_h_);
-    gl::enable(gl::kScissorTest);
-    gl::scissor(clip.x, clip.y, clip.w, clip.h);
+    // Precompute the 5 floating backlit pollen/dust motes once on CPU (eliminates 20 sin() calls per fragment).
+    float dust_motes[20] = {};
+    auto fract_f = [](float v) -> float { return v - std::floor(v); };
+    for (int dm = 0; dm < 5; ++dm) {
+        const float fi = static_cast<float>(dm);
+        const float sx = fract_f(std::sin(fi * 91.7f + 12.3f) * 43758.5f);
+        const float sy = fract_f(std::sin(fi * 47.3f + 5.1f) * 29137.3f);
+        const float mx = fract_f(sx + time_sec * (0.012f + 0.004f * fi));
+        const float my = fract_f(sy - time_sec * (0.007f + 0.002f * fi) + std::sin(time_sec * 0.6f + fi * 2.1f) * 0.015f);
+        const float mrad = 0.010f + 0.007f * fract_f(fi * 0.37f);
+        const float pulse = (0.55f + 0.45f * std::sin(time_sec * 1.1f + fi * 3.1f)) * 0.038f;
+        dust_motes[dm * 4 + 0] = mx;
+        dust_motes[dm * 4 + 1] = my;
+        dust_motes[dm * 4 + 2] = 1.0f / (mrad * mrad);
+        dust_motes[dm * 4 + 3] = pulse;
+    }
+
+    // Pass B: FXAA, contrast-adaptive sharpening, depth-of-field, chromatic aberration, dust, vignette and grain.
+    // At native resolution (render_scale == 1.0), writes straight into FBO 0. When scaled (< 1.0), writes into a
+    // lazy RGBA8 intermediate and upscales cleanly to native output via FSR 1 (EASU + RCAS) while 2D HUD stays native.
+    const bool use_fsr = (hyper_w_ < dst_w || hyper_h_ < dst_h) &&
+                         fsr1_prog_ && ensure_hyper_upscale_fbo(hyper_w_, hyper_h_);
+    if (use_fsr) {
+        gl::bind_framebuffer(gl::kFramebuffer, hyper_upscale_fbo_);
+        gl::viewport(0, 0, hyper_w_, hyper_h_);
+        gl::disable(gl::kScissorTest);
+    } else {
+        gl::bind_framebuffer(gl::kFramebuffer, 0u);
+        gl::viewport(x, y, dst_w, dst_h);
+        gl::enable(gl::kScissorTest);
+        gl::scissor(clip.x, clip.y, clip.w, clip.h);
+    }
     hyper_post_prog_.use();
     hyper_post_prog_.set_int("u_tone", 0);
     hyper_post_prog_.set_int("u_depth", 1);
     hyper_post_prog_.set_vec2("u_pixel", 1.0f / static_cast<float>(hyper_w_), 1.0f / static_cast<float>(hyper_h_));
     hyper_post_prog_.set_vec3("u_projection", depth_span, near_plane, far_plane);
     hyper_post_prog_.set_float("u_time", time_sec);
+    hyper_post_prog_.set_float("u_lensScale", res_scale);
+    hyper_post_prog_.set_vec4_array("u_dustMotes[0]", 5, dust_motes);
     gl::active_texture(gl::kTexture0);
     gl::bind_texture(gl::kTexture2D, hyper_tone_tex_);
     gl::active_texture(gl::kTexture1);
     gl::bind_texture(gl::kTexture2D, hyper_depth_tex_);
     gl::draw_arrays(gl::kTriangles, 0, 3);
+    gl::active_texture(gl::kTexture2);
     gl::bind_texture(gl::kTexture2D, 0u);
     gl::active_texture(gl::kTexture1);
     gl::bind_texture(gl::kTexture2D, 0u);
     gl::active_texture(gl::kTexture0);
     gl::bind_texture(gl::kTexture2D, 0u);
-    gl::use_program(0u);
+    if (use_fsr) {
+        gl::enable(gl::kScissorTest);
+        gl::scissor(clip.x, clip.y, clip.w, clip.h);
+        draw_fsr1_upscale(hyper_upscale_tex_, hyper_w_, hyper_h_, x, y, dst_w, dst_h, 0.14f);
+    } else {
+        gl::use_program(0u);
+    }
 }
 
 }  // namespace ants::app::render3d

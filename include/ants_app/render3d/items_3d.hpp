@@ -40,6 +40,7 @@ public:
         const GlModelAsset* asset{nullptr};
         uint32_t base_instance{0};
         uint32_t instance_count{0};
+        uint32_t main_instance_count{0};
         bool skip_shadow{false};
         bool is_grass{false};
         bool is_jello{false};
@@ -80,7 +81,8 @@ public:
                  float min_tz, float max_tz,
                  float time_sec,
                  const std::vector<InstanceData3D>& carried_lunchboxes,
-                 const TerrainRenderer3D* hyper_terrain = nullptr);
+                 const TerrainRenderer3D* hyper_terrain = nullptr,
+                 bool tight_main_cull = false);
 
     const std::vector<InstanceData3D>& instances() const noexcept { return flat_instances_; }
     const std::vector<DrawGroup>& draw_groups() const noexcept { return draw_groups_; }

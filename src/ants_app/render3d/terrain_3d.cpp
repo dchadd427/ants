@@ -57,7 +57,7 @@ gl::GLuint create_noise_lut_256() {
             const uint32_t ux = static_cast<uint32_t>(x);
             const size_t o = (static_cast<size_t>(y) * static_cast<size_t>(kN) + static_cast<size_t>(x)) * 4u;
             px[o + 0u] = hash_u8(ux, uy, 1u);
-            px[o + 1u] = hash_u8((ux + 37u) & 255u, (uy + 17u) & 255u, 2u);
+            px[o + 1u] = hash_u8((ux + 37u) & 255u, (uy + 17u) & 255u, 1u);
             px[o + 2u] = hash_u8((ux + 91u) & 255u, (uy + 113u) & 255u, 3u);
             px[o + 3u] = hash_u8((ux + 173u) & 255u, (uy + 53u) & 255u, 4u);
         }
@@ -318,6 +318,8 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
         !stitch_prog_.compile("terrain_mask_stitch", kMaskQuadVs, kMaskStitchFs, error_out) ||
         !blur_prog_.compile("terrain_mask_blur", kMaskQuadVs, kMaskBlurFs, error_out)
 #if !defined(__EMSCRIPTEN__)
+        || !hyper_land_prog_.compile("terrain_land_hyper", kTileGroundVs, ground_fs, error_out,
+                                     "#define TERRAIN_PASS_LAND 1\n#define TERRAIN_HYPER_NODISCARD 1\n#define TERRAIN_HYPER_PHOTO_FAST 1")
         || !height_prog_.compile("terrain_height", kMaskQuadVs, kHyperHeightFs, error_out)
 #endif
 #if defined(__EMSCRIPTEN__)
@@ -474,6 +476,9 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
         prog.set_vec2("u_atlasGrid", 16.0f, 15.0f);
     };
     init_ground_samplers(land_prog_);
+#if !defined(__EMSCRIPTEN__)
+    init_ground_samplers(hyper_land_prog_);
+#endif
 #if defined(__EMSCRIPTEN__)
     init_ground_samplers(land_prog_full_);
 #endif
@@ -826,6 +831,7 @@ void TerrainRenderer3D::shutdown() noexcept {
     stitch_prog_.destroy();
     blur_prog_.destroy();
 #if !defined(__EMSCRIPTEN__)
+    hyper_land_prog_.destroy();
     height_prog_.destroy();
 #endif
 #if defined(__EMSCRIPTEN__)
@@ -1840,7 +1846,10 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
         ? ((clamped_quality >= 2 && land_prog_full_) ? land_prog_full_ : land_prog_)
         : (pass == 1 ? bed_prog_ : water_prog_);
 #else
-    GlShaderProgram& prog = (pass == 0) ? land_prog_ : (pass == 1 ? bed_prog_ : water_prog_);
+    const bool use_hyper_fast = hyperrealism && has_photo_tex && (lighting.snow_params[0] <= 0.001f) && hyper_land_prog_;
+    GlShaderProgram& prog = (pass == 0)
+        ? (use_hyper_fast ? hyper_land_prog_ : land_prog_)
+        : (pass == 1 ? bed_prog_ : water_prog_);
 #endif
     if (visible_chunks_.empty() || !prog) return 0u;
     if (pass != 0 && water_chunk_instances_.empty()) return 0u;

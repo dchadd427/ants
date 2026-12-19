@@ -63,6 +63,9 @@ void main() {
         v_teamId = 0.0;
         v_allowUnderwater = 0.0;
         v_fogExempt = 0.0;
+#ifdef PBR_CLIP_UNDERWATER
+        gl_ClipDistance[0] = -1.0;
+#endif
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
     }
@@ -210,6 +213,9 @@ void main() {
     v_teamId = i_teamMeta.x;
     v_allowUnderwater = i_teamMeta.y;
     v_fogExempt = i_teamMeta.z;
+#ifdef PBR_CLIP_UNDERWATER
+    gl_ClipDistance[0] = (i_teamMeta.y < 0.5) ? (wp.y + 0.24) : 1.0;
+#endif
     gl_Position = u_viewProj * vec4(wp, 1.0);
 }
 )GLSL";
@@ -245,9 +251,11 @@ uniform sampler2D u_hdriTex;
 uniform sampler2DArray u_photoAlbedoArr;
 uniform sampler2DArray u_photoNormalArr;
 uniform sampler2DArray u_photoRhArr;
+uniform sampler2D u_pbrNoiseTex;
 uniform int u_hasHdri;
 uniform int u_hasPhotoTex;
 uniform int u_hasChitinTex;
+uniform int u_hasNoiseTex;
 uniform vec4 u_glows[8];
 uniform vec3 u_glowColors[8];
 uniform int u_glowCount;
@@ -377,7 +385,7 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     float dynSh = texture(u_shadowDynMap, vec3(proj.xy, z));
     return min(staticSh, dynSh);
 #else
-    if (u_quality <= 0) {
+)GLSL" R"GLSL(    if (u_quality <= 0) {
         return texture(u_shadowMap, vec3(proj.xy, z));
     }
     if (u_quality == 1) {
@@ -388,42 +396,37 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
                   + texture(u_shadowMap, vec3(proj.xy + vec2( 0.25, -0.65) * s, z));
         return vis * 0.25;
     }
-    if (u_quality == 2) {
-        float s = u_shadowTexel * stepF;
-        float vis = (texture(u_shadowMap, vec3(proj.xy + vec2(-s, -s), z))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2( s, -s), z))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2(-s,  s), z))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2( s,  s), z)))
-)GLSL" R"GLSL(
-                  + (texture(u_shadowMap, vec3(proj.xy + vec2(0.0, -s), z))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2( -s, 0.0), z))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2(  s, 0.0), z))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2(0.0,  s), z))) * 2.0
-                  +  texture(u_shadowMap, vec3(proj.xy, z)) * 4.0;
-        return vis * (1.0 / 16.0);
-    }
-    float s0 = u_shadowTexel * (0.5 * stepF);
-    float s1 = u_shadowTexel * (1.5 * stepF);
-    float vis = (texture(u_shadowMap, vec3(proj.xy + vec2(-s1, -s1), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1, -s1), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s1,  s1), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1,  s1), z)))
-              + (texture(u_shadowMap, vec3(proj.xy + vec2(-s0, -s1), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0, -s1), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s1, -s0), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1, -s0), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s1,  s0), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1,  s0), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s0,  s1), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0,  s1), z))) * 3.0
-              + (texture(u_shadowMap, vec3(proj.xy + vec2(-s0, -s0), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0, -s0), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s0,  s0), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0,  s0), z))) * 9.0;
-    return vis * (1.0 / 64.0);
+    // Desktop High/Ultra: Castano 9-tap bilinear-weighted PCF (5x5 smooth B-spline footprint in 9 taps vs 16 taps).
+    float sStep = clamp(stepF, 0.85, 1.35);
+    float shadowSize = 1.0 / max(u_shadowTexel, 1e-6);
+    float texStep = u_shadowTexel * sStep;
+    vec2 uv = proj.xy * shadowSize + 0.5;
+    vec2 f = fract(uv);
+    float uw0 = 4.0 - 3.0 * f.x;
+    float uw1 = 7.0;
+    float uw2 = 1.0 + 3.0 * f.x;
+    float u0 = ((3.0 - 2.0 * f.x) / uw0 - 2.0 - f.x) * texStep;
+    float u1 = ((3.0 + f.x) / uw1 - f.x) * texStep;
+    float u2 = (f.x / uw2 + 2.0 - f.x) * texStep;
+    float vw0 = 4.0 - 3.0 * f.y;
+    float vw1 = 7.0;
+    float vw2 = 1.0 + 3.0 * f.y;
+    float v0 = ((3.0 - 2.0 * f.y) / vw0 - 2.0 - f.y) * texStep;
+    float v1 = ((3.0 + f.y) / vw1 - f.y) * texStep;
+    float v2 = (f.y / vw2 + 2.0 - f.y) * texStep;
+    float vis = uw0 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v0), z))
+              + uw1 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v0), z))
+              + uw2 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v0), z))
+              + uw0 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v1), z))
+              + uw1 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v1), z))
+              + uw2 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v1), z))
+              + uw0 * vw2 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v2), z))
+              + uw1 * vw2 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v2), z))
+              + uw2 * vw2 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v2), z));
+    return vis * (1.0 / 144.0);
 #endif
 }
-
+)GLSL" R"GLSL(
 vec3 applyNormalMap(vec3 N, vec3 pos, vec2 uv, float normLayer, float normScale, out float slope) {
     vec3 mapN = texture(u_normalArray, vec3(uv, normLayer)).xyz * 2.0 - 1.0;
     vec2 scaledXY = mapN.xy * normScale;
@@ -540,6 +543,13 @@ float vnoise3(vec3 p) {
 )GLSL" R"GLSL(
     vec3 i = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
+#ifndef ANTS_WEBGL
+    if (u_hasNoiseTex != 0) {
+        vec2 uv = (i.xy + vec2(37.0, 17.0) * i.z) + f.xy;
+        vec2 rg = textureLod(u_pbrNoiseTex, (uv + 0.5) * (1.0 / 256.0), 0.0).rg;
+        return mix(rg.x, rg.y, f.z);
+    }
+#endif
     float n00 = mix(hash31(i), hash31(i + vec3(1.0, 0.0, 0.0)), f.x);
     float n10 = mix(hash31(i + vec3(0.0, 1.0, 0.0)), hash31(i + vec3(1.0, 1.0, 0.0)), f.x);
     float n01 = mix(hash31(i + vec3(0.0, 0.0, 1.0)), hash31(i + vec3(1.0, 0.0, 1.0)), f.x);
@@ -559,11 +569,18 @@ vec3 hyperGardenEnv(vec3 R, float rough) {
         // Soft highlight knee + crisp ~5800K natural outdoor sky balance.
         hdri = (hdri / (vec3(1.0) + hdri * 0.22)) * vec3(0.98, 0.99, 1.02);
         // Unified Rose Garden foliage ring + natural earthy soil ground-plane IBL for side/downward reflections!
+        vec3 skyEnv = hdri * 0.96;
         float foliageRing = smoothstep(-0.08, 0.06, d.y) * (1.0 - smoothstep(0.14, 0.38, d.y));
-        vec3 gardenRing = mix(vec3(0.14, 0.22, 0.12), vec3(0.30, 0.30, 0.22), vnoise3(d * 4.5));
-        vec3 skyEnv = mix(hdri * 0.96, mix(hdri * 0.65, gardenRing, 0.52), foliageRing * (0.68 - 0.32 * blur));
-        vec3 earthBounce = vec3(0.32, 0.27, 0.21) * (0.82 + 0.28 * vnoise3(d * 3.5));
-        return mix(skyEnv, mix(hdri * 0.32, earthBounce, 0.82), smoothstep(0.14, -0.26, d.y));
+        if (foliageRing > 0.005) {
+            vec3 gardenRing = mix(vec3(0.14, 0.22, 0.12), vec3(0.30, 0.30, 0.22), vnoise3(d * 4.5));
+            skyEnv = mix(skyEnv, mix(hdri * 0.65, gardenRing, 0.52), foliageRing * (0.68 - 0.32 * blur));
+        }
+        float earthW = smoothstep(0.14, -0.26, d.y);
+        if (earthW > 0.005) {
+            vec3 earthBounce = vec3(0.32, 0.27, 0.21) * (0.82 + 0.28 * vnoise3(d * 3.5));
+            return mix(skyEnv, mix(hdri * 0.32, earthBounce, 0.82), earthW);
+        }
+        return skyEnv;
     }
     vec3 env = mix(vec3(1.18,0.96,0.68), vec3(0.42,0.74,1.26), smoothstep(-0.04,0.88,R.y));
     if (R.y < 0.0)
@@ -585,9 +602,18 @@ float cuticle(vec3 p) {
 }
 
 vec3 grainNormal(vec3 p, vec3 n, float height, float strength) {
-    const vec2 e = vec2(0.006,0.0);
-    vec3 grad = (vec3(cuticle(p+e.xyy),cuticle(p+e.yxy),cuticle(p+e.yyx))-height)/e.x;
-    return normalize(n-strength*(grad-n*dot(grad,n)));
+    vec3 dPdx = dFdx(p);
+    vec3 dPdy = dFdy(p);
+    float dHdx = dFdx(height);
+    float dHdy = dFdy(height);
+    vec3 r1 = cross(dPdy, n);
+    vec3 r2 = cross(n, dPdx);
+    float det = dot(dPdx, r1);
+    if (abs(det) < 1e-10) return n;
+    vec3 pert = (sign(det) * (dHdx * r1 + dHdy * r2)) / max(abs(det), 1e-5);
+    float pLen = length(pert);
+    if (pLen > 45.0) pert *= 45.0 / pLen;
+    return normalize(n - strength * pert);
 }
 
 // Air to wax/cornea, IOR 1.5. Bound the peak to keep subpixel glints stable in FP16.
@@ -617,9 +643,12 @@ vec3 amberIris(vec3 normal) {
 float fbm3(vec3 p) { return vnoise3(p) * 0.65 + vnoise3(p * 2.13 + vec3(13.7, 7.1, 4.3)) * 0.35; }
 )GLSL" R"GLSL(
 void main() {
+#ifndef PBR_NO_DISCARD
     if (v_allowUnderwater < 0.5 && v_worldPos.y < (u_hyperrealism != 0 ? -0.24 : -0.035)) discard;
+#endif
 
     vec2 fogSt = vec2(1.0, 1.0);
+#ifndef PBR_NO_DISCARD
     if (u_fogEnabled != 0 && v_fogExempt < 0.5) {
         float rawFog = texture(u_fogTex, clamp(v_worldPos.xz / u_mapSize, vec2(0.001), vec2(0.999))).r;
         fogSt = vec2(smoothstep(0.08, 0.38, rawFog), smoothstep(0.60, 0.90, rawFog));
@@ -627,6 +656,7 @@ void main() {
             discard;
         }
     }
+#endif
 
     int mi = clamp(int(v_matIdx), 0, 63);
     vec4 matBase = u_matBase[mi];
@@ -684,17 +714,26 @@ void main() {
     if (doProcNoise && matKind == 5) {
         stoneGrain = fbm3(v_worldPos * 16.0);
         stoneFine = vnoise3(v_worldPos * 48.0);
+#ifndef ANTS_WEBGL
+        float pert = mix(0.0085, 0.0038, 1.0 - smoothstep(0.38, 0.72, roughness));
+        N = grainNormal(v_worldPos, N, stoneGrain, pert);
+#else
         float g0 = vnoise3(v_worldPos * 22.0);
         float gx = vnoise3(v_worldPos * 22.0 + vec3(0.02, 0.0, 0.0)) - g0;
         float gz = vnoise3(v_worldPos * 22.0 + vec3(0.0, 0.0, 0.02)) - g0;
         float pert = mix(0.32, 0.14, 1.0 - smoothstep(0.38, 0.72, roughness));
         N = normalize(N + vec3(-gx, 0.0, -gz) * pert);
+#endif
     } else if (doProcNoise && matKind == 6) {
         float r0 = vnoise3(v_worldPos * 24.0);
+#ifndef ANTS_WEBGL
+        N = grainNormal(v_worldPos, N, r0, 0.0022);
+#else
         float ripX = vnoise3(v_worldPos * 24.0 + vec3(0.02, 0.0, 0.0)) - r0;
         float ripZ = vnoise3(v_worldPos * 24.0 + vec3(0.0, 0.0, 0.02)) - r0;
 )GLSL" R"GLSL(
         N = normalize(N + vec3(-ripX, 0.0, -ripZ) * 0.075);
+#endif
     }
     vec3 V = (u_isOrtho != 0) ? normalize(u_viewDir) : normalize(u_cameraPos - v_worldPos);
 
@@ -804,37 +843,57 @@ void main() {
                 // Crevice grime darkening in concave joints (bakedAo & microCav).
                 float crevGrime = clamp(1.0 - vMax * microCav, 0.0, 1.0);
                 albedo = mix(albedo, vec3(0.14, 0.11, 0.08), crevGrime * 0.32);
-                if (u_hasChitinTex != 0) {
+)GLSL" R"GLSL(                if (u_hasChitinTex != 0) {
                     // Phase 5: Bind-space triplanar real Macro Entomology Chitin Photo (zero swimming while walking!).
-                    vec3 bn = pow(abs(normalize(v_eyeNormal)) + vec3(1e-4), vec3(4.0));
+                    vec3 an = abs(normalize(v_eyeNormal)) + vec3(1e-4);
+                    vec3 an2 = an * an;
+                    vec3 bn = an2 * an2;
                     bn /= (bn.x + bn.y + bn.z);
                     vec3 cp = v_localPos * 3.6;
-                    float chAlb = texture(u_photoAlbedoArr, vec3(cp.yz, 3.0)).r * bn.x
-                                + texture(u_photoAlbedoArr, vec3(cp.xz, 3.0)).r * bn.y
-                                + texture(u_photoAlbedoArr, vec3(cp.xy, 3.0)).r * bn.z;
-                    float chRgh = texture(u_photoRhArr, vec3(cp.yz, 3.0)).r * bn.x
-                                + texture(u_photoRhArr, vec3(cp.xz, 3.0)).r * bn.y
-                                + texture(u_photoRhArr, vec3(cp.xy, 3.0)).r * bn.z;
-                    vec3 nX = texture(u_photoNormalArr, vec3(cp.yz, 3.0)).xyz * 2.0 - 1.0;
-                    vec3 nY = texture(u_photoNormalArr, vec3(cp.xz, 3.0)).xyz * 2.0 - 1.0;
-                    vec3 nZ = texture(u_photoNormalArr, vec3(cp.xy, 3.0)).xyz * 2.0 - 1.0;
-                    vec3 triN = vec3(nY.x * bn.y + nZ.x * bn.z, nX.y * bn.x + nZ.y * bn.z, nX.x * bn.x + nY.y * bn.y);
+                    vec3 dcpX = dFdx(cp), dcpY = dFdy(cp);
+                    float chAlb = 0.0, chRgh = 0.0, bnSum = 0.0;
+                    vec3 triN = vec3(0.0);
+                    if (bn.x > 0.035) {
+                        chAlb += textureGrad(u_photoAlbedoArr, vec3(cp.yz, 3.0), dcpX.yz, dcpY.yz).r * bn.x;
+                        chRgh += textureGrad(u_photoRhArr, vec3(cp.yz, 3.0), dcpX.yz, dcpY.yz).r * bn.x;
+                        vec3 nX = textureGrad(u_photoNormalArr, vec3(cp.yz, 3.0), dcpX.yz, dcpY.yz).xyz * 2.0 - 1.0;
+                        triN += vec3(0.0, nX.y, nX.x) * bn.x;
+                        bnSum += bn.x;
+                    }
+                    if (bn.y > 0.035) {
+                        chAlb += textureGrad(u_photoAlbedoArr, vec3(cp.xz, 3.0), dcpX.xz, dcpY.xz).r * bn.y;
+                        chRgh += textureGrad(u_photoRhArr, vec3(cp.xz, 3.0), dcpX.xz, dcpY.xz).r * bn.y;
+                        vec3 nY = textureGrad(u_photoNormalArr, vec3(cp.xz, 3.0), dcpX.xz, dcpY.xz).xyz * 2.0 - 1.0;
+                        triN += vec3(nY.x, 0.0, nY.y) * bn.y;
+                        bnSum += bn.y;
+                    }
+                    if (bn.z > 0.035) {
+                        chAlb += textureGrad(u_photoAlbedoArr, vec3(cp.xy, 3.0), dcpX.xy, dcpY.xy).r * bn.z;
+                        chRgh += textureGrad(u_photoRhArr, vec3(cp.xy, 3.0), dcpX.xy, dcpY.xy).r * bn.z;
+                        vec3 nZ = textureGrad(u_photoNormalArr, vec3(cp.xy, 3.0), dcpX.xy, dcpY.xy).xyz * 2.0 - 1.0;
+                        triN += vec3(nZ.x, nZ.y, 0.0) * bn.z;
+                        bnSum += bn.z;
+                    }
+                    float invBn = 1.0 / max(bnSum, 1e-4);
+                    chAlb *= invBn; chRgh *= invBn; triN *= invBn;
                     N = normalize(N + (triN - N * dot(triN, N)) * 0.28);
                     albedo *= mix(0.82, 1.14, clamp(chAlb * 2.0, 0.0, 1.0));
 )GLSL" R"GLSL(                    rough = clamp(rough + (chRgh - 0.50) * 0.26, 0.44, 0.90);
                 }
-                // Dusty lower limbs, feet/tarsi & undersides: clumpy soil dust coating near ground (yAbove 0.00..0.20).
+                // Dusty lower limbs, feet/tarsi & undersides: clumpy soil dust coating near ground (yAbove 0.00..0.24).
                 float antYAbove = max(v_worldPos.y - v_instBaseY, 0.0);
-                float dustN = fbm3(v_worldPos * 22.0 + vec3(3.7, 1.3, 6.1)) * 0.65 + gritFine * 0.35;
-                float footDust = smoothstep(0.20, 0.0, antYAbove + (dustN - 0.5) * 0.085);
-                float bellyDust = smoothstep(0.10, -0.55, N.y) * smoothstep(0.32, 0.02, antYAbove) * 0.48;
-                float limbDust = clamp(max(footDust * 0.72, bellyDust) * smoothstep(0.18, 0.78, dustN), 0.0, 0.78);
-                vec3 antSoilDust = vec3(0.31, 0.26, 0.19) * mix(0.84, 1.14, dustN);
-                albedo = mix(albedo, antSoilDust, limbDust * 0.62);
-                rough = mix(rough, max(rough, 0.90), limbDust * 0.85);
-                float dampFeet = footDust * (1.0-smoothstep(0.0,0.065,antYAbove)) * dustN;
-                albedo *= 1.0-0.32*dampFeet;
-                rough = mix(rough,0.34,dampFeet);
+                if (antYAbove < 0.25 || (antYAbove < 0.32 && N.y < 0.10)) {
+                    float dustN = fbm3(v_worldPos * 22.0 + vec3(3.7, 1.3, 6.1)) * 0.65 + gritFine * 0.35;
+                    float footDust = smoothstep(0.20, 0.0, antYAbove + (dustN - 0.5) * 0.085);
+                    float bellyDust = smoothstep(0.10, -0.55, N.y) * smoothstep(0.32, 0.02, antYAbove) * 0.48;
+                    float limbDust = clamp(max(footDust * 0.72, bellyDust) * smoothstep(0.18, 0.78, dustN), 0.0, 0.78);
+                    vec3 antSoilDust = vec3(0.31, 0.26, 0.19) * mix(0.84, 1.14, dustN);
+                    albedo = mix(albedo, antSoilDust, limbDust * 0.62);
+                    rough = mix(rough, max(rough, 0.90), limbDust * 0.85);
+                    float dampFeet = footDust * (1.0-smoothstep(0.0,0.065,antYAbove)) * dustN;
+                    albedo *= 1.0-0.32*dampFeet;
+                    rough = mix(rough,0.34,dampFeet);
+                }
                 N_coat = N;
                 coatW = 0.0;
                 coatR = 0.55;
@@ -868,13 +927,15 @@ void main() {
             vec2 hi = floor(s), hf = fract(s);
             vec2 v1 = hi, v2 = hi + vec2(1.0, 1.0);
             vec2 v3 = (hf.x > hf.y) ? (hi + vec2(1.0, 0.0)) : (hi + vec2(0.0, 1.0));
-            vec3 bw = pow(max(vec3(1.0 - max(hf.x, hf.y), min(hf.x, hf.y), abs(hf.x - hf.y)), vec3(1e-4)), vec3(2.6));
+            vec3 bRaw = max(vec3(1.0 - max(hf.x, hf.y), min(hf.x, hf.y), abs(hf.x - hf.y)), vec3(1e-4));
+            vec3 bw = bRaw * bRaw * sqrt(bRaw);
             bw /= (bw.x + bw.y + bw.z);
             vec2 verts[3] = vec2[3](v1, v2, v3);
             float ws[3] = float[3](bw.x, bw.y, bw.z);
             vec3 albS = vec3(0.0), nrmS = vec3(0.0);
-            float rS = 0.0, heightS = 0.0;
+            float rS = 0.0, heightS = 0.0, wSum = 0.0;
             for (int k = 0; k < 3; ++k) {
+                if (ws[k] < 0.008) continue;
                 vec3 p3 = fract(vec3(verts[k].xyx) * vec3(0.1031, 0.1030, 0.0973));
                 p3 += dot(p3, p3.yzx + 33.33);
                 vec2 hh = fract((p3.xx + p3.yz) * p3.zy);
@@ -889,7 +950,10 @@ void main() {
                 vec2 rh = textureGrad(u_photoRhArr, vec3(ruv, 0.0), rdx, rdy).rg;
                 rS += rh.r * ws[k];
                 heightS += rh.g * ws[k];
+                wSum += ws[k];
             }
+            float invW = 1.0 / max(wSum, 1e-4);
+            albS *= invW; rS *= invW; heightS *= invW;
             nrmS = normalize(nrmS);
             vec3 soilTone;
             vec3 groundSoil = gardenSoil(wp, albS, heightS, soilTone);
@@ -914,6 +978,8 @@ void main() {
         }
         // Phase 5: Outdoor Photographic Albedo Calibration (soft saturation roll-off on toy-store neon primaries
         // + organic macro micro-grain variation so food, tins, tubes & ants belong to the exact same outdoor photograph!).
+        float propPat = 0.5, propFine = 0.5, propSpeckRaw = 0.0;
+        bool hasPropNoise = false;
         if (v_teamSlot != 4u && matKind < 7 && dot(matEmis.rgb, vec3(1.0)) < 0.20) {
             float aMax = max(albedo.r, max(albedo.g, albedo.b));
             float aMin = min(albedo.r, min(albedo.g, albedo.b));
@@ -925,19 +991,22 @@ void main() {
             // Soft sunlit photographic upper albedo compression (real matte surfaces rarely exceed ~0.82 reflectance).
             albedo = albedo / (vec3(1.0) + max(albedo - vec3(0.76), vec3(0.0)) * 0.45);
             if (v_teamSlot == 0u) {
-                float pat = fbm3(v_worldPos * 14.5 + vec3(3.1, 1.7, 5.9));
-                float fine = vnoise3(v_worldPos * 46.0);
-                float grimeSpeck = smoothstep(0.74, 0.94, vnoise3(v_worldPos * 78.0 + vec3(4.2, 8.1, 2.7)));
-                albedo *= mix(0.91, 1.04, pat) * mix(0.95, 1.03, fine);
+                propPat = (doProcNoise && matKind == 5) ? stoneGrain : fbm3(v_worldPos * 14.5 + vec3(3.1, 1.7, 5.9));
+                propFine = (doProcNoise && matKind == 5) ? stoneFine : vnoise3(v_worldPos * 46.0);
+                propSpeckRaw = vnoise3(v_worldPos * 78.0 + vec3(4.2, 8.1, 2.7));
+                hasPropNoise = true;
+                float grimeSpeck = smoothstep(0.74, 0.94, propSpeckRaw);
+                albedo *= mix(0.91, 1.04, propPat) * mix(0.95, 1.03, propFine);
                 albedo = mix(albedo, vec3(0.30, 0.24, 0.18), grimeSpeck * 0.22);
-                rough = clamp(rough + (pat - 0.5) * 0.14 + (fine - 0.5) * 0.08 + grimeSpeck * 0.16, 0.08, 0.97);
+                rough = clamp(rough + (propPat - 0.5) * 0.14 + (propFine - 0.5) * 0.08 + grimeSpeck * 0.16, 0.08, 0.97);
             }
         }
         // Phase 5.2: Dropped-in-the-backyard clumpy soil-crumb & dirt patina on ALL grounded food & props (#863)!
         float propYAbove = max(v_worldPos.y - v_instBaseY, 0.0);
-        if (v_teamSlot == 0u && matKind < 7 && dot(matEmis.rgb, vec3(1.0)) < 0.15 && propYAbove < 0.20) {
-            float dNoise = fbm3(v_worldPos * 19.0) * 0.58 + vnoise3(v_worldPos * 56.0) * 0.42;
-            float crumbSpeck = smoothstep(0.64, 0.88, vnoise3(v_worldPos * 88.0 + vec3(2.1, 5.3, 1.7)));
+        float maxDustH = (matKind == 6) ? 0.155 : 0.195;
+        if (v_teamSlot == 0u && matKind < 7 && dot(matEmis.rgb, vec3(1.0)) < 0.15 && propYAbove < maxDustH) {
+            float dNoise = hasPropNoise ? (propPat * 0.58 + propFine * 0.42) : (fbm3(v_worldPos * 19.0) * 0.58 + vnoise3(v_worldPos * 56.0) * 0.42);
+            float crumbSpeck = smoothstep(0.64, 0.88, hasPropNoise ? propSpeckRaw : vnoise3(v_worldPos * 88.0 + vec3(2.1, 5.3, 1.7)));
             float maxH = (matKind == 6) ? 0.115 : 0.155;
             float hDust = smoothstep(maxH, 0.0, propYAbove + (dNoise - 0.5) * 0.075);
             float dustMask = clamp(hDust * smoothstep(0.16, 0.78, dNoise) + hDust * crumbSpeck * 0.45, 0.0, 1.0);
@@ -1092,8 +1161,16 @@ void main() {
     PBR_MP float outfitEnvMul = isWinterShearling ? 0.08 : (isWinterFurJacket ? 0.12 : (isRainPoncho ? 0.35 : 1.0));
 #if defined(ANTS_WEBGL)
     PBR_MP vec3 baseEnv = studioEnv(R, rough);
+#elif defined(PBR_HYPER_ONLY)
+    vec3 baseEnv = (met < 0.05 && rough > 0.72)
+        ? mix(vec3(0.15, 0.14, 0.12), vec3(0.45, 0.56, 0.72), clamp(R.y * 0.5 + 0.5, 0.0, 1.0))
+        : hyperGardenEnv(R, rough);
 #else
-    vec3 baseEnv = u_hyperrealism != 0 ? hyperGardenEnv(R,rough) : studioEnv(R, rough);
+    vec3 baseEnv = u_hyperrealism != 0
+        ? ((met < 0.05 && rough > 0.72)
+               ? mix(vec3(0.15, 0.14, 0.12), vec3(0.45, 0.56, 0.72), clamp(R.y * 0.5 + 0.5, 0.0, 1.0))
+               : hyperGardenEnv(R, rough))
+        : studioEnv(R, rough);
 #endif
     PBR_MP vec3 envSpec = baseEnv * F_env * mix(0.10, 0.84, envAtten) * mix(envAtten, 1.0, met) * metalEnvBoost * outfitEnvMul * specOccl * geoAo * u_lightMix.y;
 #ifndef ANTS_WEBGL
@@ -1102,6 +1179,7 @@ void main() {
     }
 #endif
     PBR_MP vec3 envCoat = vec3(0.0);
+#ifndef PBR_HYPER_ONLY
     if (coatW > 0.005 && u_hyperrealism == 0) {
 #if defined(ANTS_WEBGL)
         PBR_MP vec3 coatEnv = baseEnv * mix(1.0, 1.18, clamp(rough - coatR, 0.0, 1.0));
@@ -1111,6 +1189,7 @@ void main() {
         envCoat = coatEnv * coatTint * ((0.04 + 0.96 * omV5) * coatW) *
                   (matKind == 2 ? 0.20 : (matKind == 6 ? 0.34 : 0.24)) * specOccl * u_lightMix.y;
     }
+#endif
 
     PBR_MP vec3 sssBounce = vec3(0.0);
     float rawKeyN = dot(N, u_keyDir);

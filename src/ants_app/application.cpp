@@ -323,6 +323,7 @@ bool Application::init(const ApplicationConfig& config) {
             return false;
         }
         renderer_->set_hyperrealism_preview(config_.hyperrealism);
+        renderer_->set_render_scale_3d(config_.render_scale);
         return true;
     };
 

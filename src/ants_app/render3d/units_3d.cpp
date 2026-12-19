@@ -635,7 +635,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                               const ants::sim::Grid* grid,
                               int32_t quality,
                               bool is_mobile_web,
-                              const TerrainRenderer3D* hyper_terrain) {
+                              const TerrainRenderer3D* hyper_terrain,
+                              bool tight_main_cull) {
     ++collect_epoch_;
 #if defined(__EMSCRIPTEN__)
     active_lod_ = web_lod_for(zoom, quality, is_mobile_web);
@@ -937,7 +938,12 @@ void UnitsRenderer3D::collect(const SceneList& scene,
 
         const size_t cls_idx = static_cast<size_t>(render_type) < kAntClassCount
             ? static_cast<size_t>(render_type) : 0u;
-        const GlModelAsset& model = models_[cls_idx][active_lod_];
+        // Guard against inverted-polycount LOD1 packs: only use LOD1 when it is actually lighter than LOD0.
+        const uint32_t cls_lod =
+            (active_lod_ == 1u && models_[cls_idx][1u].valid() &&
+             models_[cls_idx][1u].opaque_index_count() < models_[cls_idx][0u].opaque_index_count())
+                ? 1u : 0u;
+        const GlModelAsset& model = models_[cls_idx][cls_lod];
         if (!model.valid()) continue;
 
         bool loops = true;
@@ -1371,7 +1377,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             constexpr float kLunchboxSideYawOffset = 1.98967535f;
             const float box_scale = 0.455f * ant_scale * box_fade;
 
-            const auto& sock_rows = lunchbox_sockets_[cls_idx][active_lod_];
+            const auto& sock_rows = lunchbox_sockets_[cls_idx][cls_lod];
             float mp_x = (ant.type == ants::sim::AntType::Combat) ? 0.46f : 0.26f;
             float mp_y = 0.41f;
             float mp_z = (ant.type == ants::sim::AntType::Combat) ? 0.40f : 0.16f;
@@ -1520,38 +1526,64 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         }
     }
 
+    auto in_main_view = [&](const InstanceData3D& inst) noexcept -> bool {
+        if (!tight_main_cull) return true;
+        return inst.x >= min_tx - 2.2f && inst.x <= max_tx + 2.2f &&
+               inst.z >= min_tz - 1.8f && inst.z <= max_tz + 3.2f;
+    };
+    auto append_group = [&](const std::vector<InstanceData3D>& vec,
+                            const GlModelAsset* main_asset,
+                            const GlModelAsset* shadow_asset,
+                            bool is_ambient_bug) {
+        if (vec.empty() || main_asset == nullptr) return;
+        const uint32_t base = static_cast<uint32_t>(flat_instances_.size());
+        const uint32_t count = static_cast<uint32_t>(vec.size());
+        uint32_t main_count = 0u;
+        if (tight_main_cull) {
+            for (const InstanceData3D& inst : vec) {
+                if (in_main_view(inst)) {
+                    flat_instances_.push_back(inst);
+                    ++main_count;
+                }
+            }
+            for (const InstanceData3D& inst : vec) {
+                if (!in_main_view(inst)) {
+                    flat_instances_.push_back(inst);
+                }
+            }
+        } else {
+            flat_instances_.insert(flat_instances_.end(), vec.begin(), vec.end());
+            main_count = count;
+        }
+        draw_groups_.push_back(DrawGroup{main_asset, shadow_asset, base, count, main_count, is_ambient_bug});
+    };
+
     for (size_t cls = 0; cls < kAntClassCount; ++cls) {
         if (!buckets_[cls].empty()) {
-            const uint32_t base = static_cast<uint32_t>(flat_instances_.size());
-            const uint32_t count = static_cast<uint32_t>(buckets_[cls].size());
-            flat_instances_.insert(flat_instances_.end(), buckets_[cls].begin(), buckets_[cls].end());
-            const GlModelAsset* main_asset = &models_[cls][active_lod_];
+            const uint32_t cls_lod =
+                (active_lod_ == 1u && models_[cls][1u].valid() &&
+                 models_[cls][1u].opaque_index_count() < models_[cls][0u].opaque_index_count())
+                    ? 1u : 0u;
+            const GlModelAsset* main_asset = &models_[cls][cls_lod];
 #if defined(__EMSCRIPTEN__)
             const GlModelAsset* shadow_asset =
-                (quality >= 2 || !models_[cls][1u].valid()) ? main_asset : &models_[cls][1u];
+                (quality >= 2 || !models_[cls][1u].valid() ||
+                 models_[cls][1u].opaque_index_count() >= models_[cls][0u].opaque_index_count())
+                    ? main_asset : &models_[cls][1u];
 #else
             const GlModelAsset* shadow_asset = main_asset;
 #endif
-            draw_groups_.push_back(DrawGroup{main_asset, shadow_asset, base, count, false});
+            append_group(buckets_[cls], main_asset, shadow_asset, false);
         }
     }
     if (!ambient_bug_bucket_.empty() && ambient_bug_model_.valid()) {
-        const uint32_t base = static_cast<uint32_t>(flat_instances_.size());
-        const uint32_t count = static_cast<uint32_t>(ambient_bug_bucket_.size());
-        flat_instances_.insert(flat_instances_.end(), ambient_bug_bucket_.begin(), ambient_bug_bucket_.end());
-        draw_groups_.push_back(DrawGroup{&ambient_bug_model_, &ambient_bug_model_, base, count, true});
+        append_group(ambient_bug_bucket_, &ambient_bug_model_, &ambient_bug_model_, true);
     }
     if (!ant_skeleton_bucket_.empty() && ant_skeleton_model_.valid()) {
-        const uint32_t base = static_cast<uint32_t>(flat_instances_.size());
-        const uint32_t count = static_cast<uint32_t>(ant_skeleton_bucket_.size());
-        flat_instances_.insert(flat_instances_.end(), ant_skeleton_bucket_.begin(), ant_skeleton_bucket_.end());
-        draw_groups_.push_back(DrawGroup{&ant_skeleton_model_, &ant_skeleton_model_, base, count, false});
+        append_group(ant_skeleton_bucket_, &ant_skeleton_model_, &ant_skeleton_model_, false);
     }
     if (!combat_skeleton_bucket_.empty() && combat_skeleton_model_.valid()) {
-        const uint32_t base = static_cast<uint32_t>(flat_instances_.size());
-        const uint32_t count = static_cast<uint32_t>(combat_skeleton_bucket_.size());
-        flat_instances_.insert(flat_instances_.end(), combat_skeleton_bucket_.begin(), combat_skeleton_bucket_.end());
-        draw_groups_.push_back(DrawGroup{&combat_skeleton_model_, &combat_skeleton_model_, base, count, false});
+        append_group(combat_skeleton_bucket_, &combat_skeleton_model_, &combat_skeleton_model_, false);
     }
 }
 

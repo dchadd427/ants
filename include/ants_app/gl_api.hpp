@@ -105,6 +105,7 @@ inline constexpr GLenum kCullFace          = 0x0B44u;
 inline constexpr GLenum kDepthTest         = 0x0B71u;
 inline constexpr GLenum kBlend             = 0x0BE2u;
 inline constexpr GLenum kScissorTest       = 0x0C11u;
+inline constexpr GLenum kClipDistance0     = 0x3000u;
 inline constexpr GLenum kPolygonOffsetFill = 0x8037u;
 
 // Queries & pixel store

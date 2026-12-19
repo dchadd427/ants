@@ -139,6 +139,21 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
             if (i + 1 < argc) cfg.models_dir = argv[++i];
         } else if (std::strcmp(argv[i], "--photo-dir") == 0) {
             if (i + 1 < argc) cfg.photo_dir = argv[++i];
+        } else if (std::strcmp(argv[i], "--render-scale") == 0) {
+            if (i + 1 >= argc) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--render-scale needs a number from 0.5 to 1.0";
+            } else {
+                const char* raw = argv[++i];
+                char* end = nullptr;
+                const float parsed = std::strtof(raw, &end);
+                if (end == raw || *end != '\0' || !std::isfinite(parsed) || parsed < 0.5f || parsed > 1.0f) {
+                    if (cfg.startup_error.empty()) {
+                        cfg.startup_error = "--render-scale needs a number from 0.5 to 1.0, not \"" + std::string(raw) + "\"";
+                    }
+                } else {
+                    cfg.render_scale = parsed;
+                }
+            }
         } else if (std::strcmp(argv[i], "--quality") == 0) {
             int32_t parsed_quality = game_menu::kDefaultGraphicsQuality;
             if (i + 1 >= argc || !game_menu::parse_graphics_quality(argv[i + 1], parsed_quality)) {

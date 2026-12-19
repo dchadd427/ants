@@ -125,6 +125,7 @@ public:
 
     gl::GLuint fog_tex() const noexcept { return fog_tex_; }
     gl::GLuint elev_tex() const noexcept { return elev_tex_; }
+    gl::GLuint noise_tex() const noexcept { return noise_tex_; }
     bool has_sim_elevation() const noexcept { return has_sim_elevation_; }
     bool hyperrealism_active() const noexcept { return hyperrealism_active_; }
     /// Exact deterministic 3D terrain heightfield matching kTileGroundVs (Hyperrealism micro-relief + simulation rolling hills).
@@ -203,6 +204,7 @@ private:
     GlShaderProgram blur_prog_;
 #if !defined(__EMSCRIPTEN__)
     bool prepare_hyper_heights();
+    GlShaderProgram hyper_land_prog_;
     GlShaderProgram height_prog_;
     gl::GLuint height_array_{0};
     std::vector<std::vector<float>> heights_;
