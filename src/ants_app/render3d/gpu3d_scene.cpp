@@ -124,6 +124,8 @@ Gpu3DFrameVS Gpu3DSceneRenderer::pack_frame_vs(const Gpu3DFrame& frame, const Ma
     } else {
         set4(vs.pose, 1.0f, 0.0f, 1.0f, 1.0f);
     }
+    set4(vs.world, std::max(frame.terrain.surround_margin, 0.0f), frame.terrain.is_canyon ? 1.0f : 0.0f,
+         frame.terrain.water_surface, frame.terrain.lift);
     return vs;
 }
 
@@ -134,16 +136,19 @@ Gpu3DFrameFS Gpu3DSceneRenderer::pack_frame_fs(const Gpu3DFrame& frame) noexcept
     set4(fs.key_dir, kd.x, kd.y, kd.z, std::clamp(l.shadow_strength, 0.0f, 1.0f));
     set4(fs.key_color, l.key_color.x, l.key_color.y, l.key_color.z, 1.0f / static_cast<float>(kShadowMapSize));
     set4(fs.sky_color, l.sky_color.x, l.sky_color.y, l.sky_color.z, frame.shadows ? 1.0f : 0.0f);
-    set4(fs.ground_color, l.ground_color.x, l.ground_color.y, l.ground_color.z, 0.0f);
+    set4(fs.ground_color, l.ground_color.x, l.ground_color.y, l.ground_color.z, frame.terrain.lift);
     set4(fs.fog_color, l.fog_color.x, l.fog_color.y, l.fog_color.z, std::max(l.fog_density, 0.0f));
     set4(fs.eye_pos, frame.eye.x, frame.eye.y, frame.eye.z, frame.terrain.water_level);
-    set4(fs.scene, std::max(frame.terrain.height_scale, 1e-3f), frame.time_sec, 0.0f, 0.0f);
+    set4(fs.scene, std::max(frame.terrain.height_scale, 1e-3f), frame.time_sec,
+         std::max(frame.terrain.map_w_tiles, 1.0f), std::max(frame.terrain.map_h_tiles, 1.0f));
     for (size_t i = 0; i < 4u; ++i) {
         set4(fs.team_colors[i], frame.team_colors[i].x, frame.team_colors[i].y, frame.team_colors[i].z, 1.0f);
     }
     for (size_t i = 0; i < 8u; ++i) {
         set4(fs.materials[i], frame.materials[i].x, frame.materials[i].y, frame.materials[i].z, frame.materials[i].w);
     }
+    set4(fs.world_fs, std::max(frame.terrain.surround_margin, 0.0f), frame.terrain.is_canyon ? 1.0f : 0.0f,
+         frame.terrain.water_surface, std::clamp(frame.terrain.hyper_fx, 0.0f, 1.0f));
     return fs;
 }
 
@@ -314,14 +319,21 @@ bool Gpu3DSceneRenderer::init(Gpu3DDevice& device, SDL_GPUTextureFormat composit
         const uint16_t zero = 0u;
         if (!flat_height_ || !device.upload_texture(flat_height_, 0u, &zero, sizeof(zero))) return fail("flat height");
 
+        Gpu3DTextureDesc dm{};
+        dm.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        dm.name = "gpu3d_default_mat";
+        default_mat_ = device.create_texture(dm);
+        const uint8_t zeros[4] = {0u, 0u, 0u, 0u};
+        if (!default_mat_ || !device.upload_texture(default_mat_, 0u, zeros, sizeof(zeros))) return fail("default mat");
+
         t.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
         t.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
-        t.layers = 4u;
+        t.layers = 8u;
         t.name = "gpu3d_white_array";
         white_array_ = device.create_texture(t);
         const uint8_t white[4] = {255u, 255u, 255u, 255u};
         if (!white_array_) return fail("white array");
-        for (uint32_t layer = 0; layer < 4u; ++layer) {
+        for (uint32_t layer = 0; layer < 8u; ++layer) {
             if (!device.upload_texture(white_array_, layer, white, sizeof(white))) return fail("white array upload");
         }
 
@@ -376,6 +388,7 @@ void Gpu3DSceneRenderer::shutdown() {
     scene_color_.reset();
     scene_depth_.reset();
     flat_height_.reset();
+    default_mat_.reset();
     white_array_.reset();
     identity_pose_.reset();
     quad01_vb_.reset();
@@ -491,6 +504,8 @@ bool Gpu3DSceneRenderer::render(Gpu3DContext& ctx, const Gpu3DFrame& frame, cons
     const Mat4f light_vp = directional_light_view_proj(frame.light.dir_to_light, frame.shadow_center, frame.shadow_radius);
     const GpuTexture& height = (frame.terrain.height_tex != nullptr && *frame.terrain.height_tex) ? *frame.terrain.height_tex
                                                                                                  : flat_height_;
+    const GpuTexture& mat_tex =
+        (frame.terrain.material_tex != nullptr && *frame.terrain.material_tex) ? *frame.terrain.material_tex : default_mat_;
     const GpuTexture& terrain_albedo =
         (frame.terrain.albedo_array != nullptr && *frame.terrain.albedo_array) ? *frame.terrain.albedo_array : white_array_;
     const Gpu3DFrameVS base_vs = pack_frame_vs(frame, light_vp, 0.0f, 0.0f, height.width(), height.height());
@@ -504,35 +519,42 @@ bool Gpu3DSceneRenderer::render(Gpu3DContext& ctx, const Gpu3DFrame& frame, cons
     };
     auto draw_models = [&](bool shadow_pass) {
         ctx.bind_pipeline(shadow_pass ? model_shadow_pso_ : model_pso_);
-        for (uint32_t i = 0; i < frame.model_count; ++i) {
-            const Gpu3DModelBatch& b = frame.models[i];
-            if (!batch_ok(b) || (shadow_pass && !b.casts_shadow)) continue;
-            const bool posed = b.pose_tex != nullptr && *b.pose_tex && b.pose_rows > 0u;
-            const Gpu3DFrameVS vs =
-                posed ? pack_frame_vs(frame, light_vp, static_cast<float>(b.pose_tex->width()),
-                                      static_cast<float>(std::min(b.pose_rows, b.pose_tex->height())), height.width(),
-                                      height.height())
-                      : base_vs;
-            ctx.push_vertex_uniforms(0u, &vs, kVsSize);
-            ctx.bind_vertex_texture(0u, posed ? b.pose_tex->get() : identity_pose_.get(), point_clamp_);
-            if (!shadow_pass) {
-                ctx.bind_fragment_texture(0u, shadow_map_.get(), shadow_cmp_);
-                const GpuTexture& alb = (b.albedo_array != nullptr && *b.albedo_array) ? *b.albedo_array : white_array_;
-                ctx.bind_fragment_texture(1u, alb.get(), linear_repeat_);
+        const uint8_t first_layer = 0u;
+        const uint8_t last_layer = shadow_pass ? 0u : static_cast<uint8_t>(Gpu3DModelLayer::Count) - 1u;
+        for (uint8_t pass_layer = first_layer; pass_layer <= last_layer; ++pass_layer) {
+            for (uint32_t i = 0; i < frame.model_count; ++i) {
+                const Gpu3DModelBatch& b = frame.models[i];
+                if (!batch_ok(b) || (shadow_pass && !b.casts_shadow)) continue;
+                if (!shadow_pass && static_cast<uint8_t>(b.layer) != pass_layer) continue;
+                const bool posed = b.pose_tex != nullptr && *b.pose_tex && b.pose_rows > 0u;
+                const Gpu3DFrameVS vs =
+                    posed ? pack_frame_vs(frame, light_vp, static_cast<float>(b.pose_tex->width()),
+                                          static_cast<float>(std::min(b.pose_rows, b.pose_tex->height())), height.width(),
+                                          height.height())
+                          : base_vs;
+                ctx.push_vertex_uniforms(0u, &vs, kVsSize);
+                ctx.bind_vertex_texture(0u, posed ? b.pose_tex->get() : identity_pose_.get(), point_clamp_);
+                if (!shadow_pass) {
+                    ctx.bind_fragment_texture(0u, shadow_map_.get(), shadow_cmp_);
+                    const GpuTexture& alb = (b.albedo_array != nullptr && *b.albedo_array) ? *b.albedo_array : white_array_;
+                    ctx.bind_fragment_texture(1u, alb.get(), linear_repeat_);
+                }
+                ctx.bind_vertex_buffer(0u, *b.vertices);
+                ctx.bind_vertex_buffer(1u, *b.instances);
+                ctx.bind_index_buffer(*b.indices, b.index32);
+                ctx.draw_indexed(b.index_count, b.instance_count);
             }
-            ctx.bind_vertex_buffer(0u, *b.vertices);
-            ctx.bind_vertex_buffer(1u, *b.instances);
-            ctx.bind_index_buffer(*b.indices, b.index32);
-            ctx.draw_indexed(b.index_count, b.instance_count);
         }
     };
     auto draw_terrain = [&](bool shadow_pass) {
         ctx.bind_pipeline(shadow_pass ? terrain_shadow_pso_ : terrain_pso_);
         ctx.push_vertex_uniforms(0u, &base_vs, kVsSize);
         ctx.bind_vertex_texture(0u, height.get(), linear_clamp_);
+        ctx.bind_vertex_texture(1u, mat_tex.get(), linear_clamp_);
         if (!shadow_pass) {
             ctx.bind_fragment_texture(0u, shadow_map_.get(), shadow_cmp_);
             ctx.bind_fragment_texture(1u, terrain_albedo.get(), linear_repeat_);
+            ctx.bind_fragment_texture(2u, mat_tex.get(), linear_clamp_);
         }
         ctx.bind_vertex_buffer(0u, grid_vb_);
         ctx.bind_index_buffer(grid_ib_, true);
@@ -576,6 +598,8 @@ bool Gpu3DSceneRenderer::render(Gpu3DContext& ctx, const Gpu3DFrame& frame, cons
         if (!frame.water.empty()) {
             ctx.bind_pipeline(water_pso_);
             ctx.bind_fragment_texture(0u, shadow_map_.get(), shadow_cmp_);
+            ctx.bind_fragment_texture(1u, height.get(), linear_clamp_);
+            ctx.bind_fragment_texture(2u, mat_tex.get(), linear_clamp_);
             ctx.bind_vertex_buffer(0u, quad01_vb_);
             ctx.bind_vertex_buffer(1u, water_inst_);
             ctx.draw(6u, static_cast<uint32_t>(frame.water.size()));

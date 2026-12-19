@@ -8,6 +8,18 @@
 // ---------------------------------------------------------------------------------------------
 // Water
 // ---------------------------------------------------------------------------------------------
+[[vk::combinedImageSampler]][[vk::binding(1, 2)]]
+Texture2D<float4> u_bed_tex : register(t1, space2);
+
+[[vk::combinedImageSampler]][[vk::binding(1, 2)]]
+SamplerState u_bed_samp : register(s1, space2);
+
+[[vk::combinedImageSampler]][[vk::binding(2, 2)]]
+Texture2D<float4> u_water_mat_tex : register(t2, space2);
+
+[[vk::combinedImageSampler]][[vk::binding(2, 2)]]
+SamplerState u_water_mat_samp : register(s2, space2);
+
 struct WaterIn {
     [[vk::location(0)]] float2 corner : TEXCOORD0;  // [0, 1]^2
     [[vk::location(1)]] float4 rect   : TEXCOORD1;  // x0, z0, width, depth (tiles)
@@ -36,23 +48,63 @@ float4 ps_water(WaterOut input) : SV_Target0 {
     float t = u_scene_fs.y;
     float2 p = input.world_pos.xz;
     float amp = input.params.x;
-    // Sum of four directional sine waves -> analytic surface gradient.
+    // Sum of four directional sine waves plus two drifting noise ripple layers -> analytic-ish surface gradient.
     float2 g = float2(0.0f, 0.0f);
     g += float2(0.83f, 0.56f) * cos(dot(p, float2(0.83f, 0.56f)) * 3.1f + t * 1.7f) * 3.1f;
     g += float2(-0.42f, 0.91f) * cos(dot(p, float2(-0.42f, 0.91f)) * 4.7f + t * 2.3f) * 4.7f * 0.6f;
     g += float2(0.97f, -0.24f) * cos(dot(p, float2(0.97f, -0.24f)) * 7.9f + t * 3.1f) * 7.9f * 0.3f;
     g += float2(-0.66f, -0.75f) * cos(dot(p, float2(-0.66f, -0.75f)) * 11.3f + t * 4.2f) * 11.3f * 0.15f;
+    float2 rp = p * 6.0f + float2(t * 0.35f, -t * 0.27f);
+    float r0 = gpu3d_noise(rp);
+    g += float2(gpu3d_noise(rp + float2(0.15f, 0.0f)) - r0, gpu3d_noise(rp + float2(0.0f, 0.15f)) - r0) * 26.0f;
     float3 n = normalize(float3(-g.x * amp, 1.0f, -g.y * amp));
     float3 v = normalize(u_eye_pos.xyz - input.world_pos);
     float3 l = normalize(u_key_dir.xyz);
     float fresnel = 0.02f + 0.98f * pow(1.0f - saturate(dot(n, v)), 5.0f);
     float3 r = reflect(-v, n);
     float3 sky = lerp(u_ground_color.rgb, u_sky_color.rgb * 1.15f, saturate(r.y * 0.5f + 0.5f));
-    float3 deep = float3(0.035f, 0.11f, 0.13f);
     float shadow = gpu3d_shadow(input.light_clip, dot(n, l));
     float spec = pow(saturate(dot(r, l)), 180.0f) * 6.0f * shadow;
-    float3 color = lerp(deep * (0.55f + 0.45f * shadow), sky, fresnel) + u_key_color.rgb * spec;
-    float alpha = saturate(input.params.y + fresnel * 0.35f);
+
+    // Water depth over the rounded organic terrain bed (#388/#406/#417 parity):
+    // When hyper_fx is active (live gameplay), the single water sheet conforms seamlessly to the domain-warped
+    // rounded shoreline contour in u_water_mat_tex.a, with crystal-clear pond transparency (alpha 0.10..0.20),
+    // crisp sunlit aqua tint, subtle Voronoi shimmer, and a delicate organic shoreline meniscus.
+    float2 map = float2(max(u_scene_fs.z, 1.0f), max(u_scene_fs.w, 1.0f));
+    float2 shore_warp = (float2(gpu3d_noise(p * 0.75f), gpu3d_noise(p * 0.75f + 17.3f)) - 0.5f) * 0.52f +
+                        (float2(gpu3d_noise(p * 2.4f + 5.1f), gpu3d_noise(p * 2.4f + 9.7f)) - 0.5f) * 0.16f;
+    float mat_w = u_water_mat_tex.SampleLevel(u_water_mat_samp, (p + shore_warp) / map, 0.0f).a;
+    float depth;
+    float shore_feather = 1.0f;
+    if (u_world_fs.w > 0.5f) {
+        if (mat_w < 0.44f) discard;
+        shore_feather = smoothstep(0.44f, 0.54f, mat_w);
+        float basin = smoothstep(0.42f, 0.62f, mat_w);
+        float deep = smoothstep(0.62f, 0.94f, mat_w);
+        float bed_y = u_ground_color.w - basin * 0.24f - deep * 0.26f;
+        depth = max(input.world_pos.y - bed_y, 0.0f);
+    } else {
+        float bed = u_bed_tex.SampleLevel(u_bed_samp, p / map, 0.0f).r * u_scene_fs.x;
+        depth = max(input.world_pos.y - bed, 0.0f);
+    }
+    float d01 = saturate(depth / 0.45f);
+    float3 tint = lerp(float3(0.20f, 0.72f, 0.70f), float3(0.035f, 0.28f, 0.36f), d01);
+    float caust = gpu3d_caustics(p, t) * 0.14f * shadow * (1.0f - d01 * 0.35f) * u_world_fs.w;
+    float3 body = tint * (u_key_color.rgb * (0.22f + 0.26f * shadow) + u_sky_color.rgb * 0.50f) +
+                  float3(0.32f, 0.78f, 0.76f) * caust;
+    float3 color = lerp(body, sky, fresnel * 0.85f) + u_key_color.rgb * spec;
+    float foam_n = gpu3d_noise(p * 7.0f + float2(t * 0.4f, t * 0.3f));
+    float foam = (1.0f - smoothstep(0.0f, 0.055f, depth + (foam_n - 0.5f) * 0.03f)) * (0.45f + 0.55f * foam_n) *
+                 shore_feather * u_world_fs.w;
+    color = lerp(color, (u_key_color.rgb * shadow + u_sky_color.rgb) * 0.72f, foam * 0.48f);
+    float deep_a = clamp(input.params.y, 0.10f, 0.90f);
+    float shallow_a = min(0.10f, deep_a);
+    float base_alpha = lerp(shallow_a, deep_a, d01);
+    float shadow_alpha = (1.0f - shadow) * u_key_dir.w * 0.24f;
+    float refl_alpha = clamp(fresnel * 0.95f, 0.0f, 0.45f);
+    float spec_alpha = clamp(spec * 0.34f, 0.0f, 0.30f);
+    float alpha = clamp(max(base_alpha + shadow_alpha, refl_alpha) + spec_alpha + foam * 0.32f, 0.0f, 0.88f);
+    alpha *= smoothstep(0.0f, 0.015f, depth) * shore_feather;
     return float4(gpu3d_apply_fog(color, input.world_pos), alpha);
 }
 

@@ -36,15 +36,15 @@ constexpr SDL_GPUShaderStage kPs = SDL_GPU_SHADERSTAGE_FRAGMENT;
 
 // Order matches Gpu3DShaderId. Sampler / uniform counts mirror the HLSL declarations each entry uses.
 const ShaderEntry kShaders[kGpu3DShaderCount] = {
-    ANTS_GPU3D_SHADER(TerrainVs, "vs_terrain", kVs, 1u, 1u),
-    ANTS_GPU3D_SHADER(TerrainShadowVs, "vs_terrain_shadow", kVs, 1u, 1u),
-    ANTS_GPU3D_SHADER(TerrainPs, "ps_terrain", kPs, 2u, 1u),
+    ANTS_GPU3D_SHADER(TerrainVs, "vs_terrain", kVs, 2u, 1u),
+    ANTS_GPU3D_SHADER(TerrainShadowVs, "vs_terrain_shadow", kVs, 2u, 1u),
+    ANTS_GPU3D_SHADER(TerrainPs, "ps_terrain", kPs, 3u, 1u),
     ANTS_GPU3D_SHADER(ModelVs, "vs_model", kVs, 1u, 1u),
     ANTS_GPU3D_SHADER(ModelShadowVs, "vs_model_shadow", kVs, 1u, 1u),
     ANTS_GPU3D_SHADER(ModelPs, "ps_model", kPs, 2u, 1u),
     ANTS_GPU3D_SHADER(DepthOnlyPs, "ps_depth_only", kPs, 0u, 0u),
     ANTS_GPU3D_SHADER(WaterVs, "vs_water", kVs, 0u, 1u),
-    ANTS_GPU3D_SHADER(WaterPs, "ps_water", kPs, 1u, 1u),
+    ANTS_GPU3D_SHADER(WaterPs, "ps_water", kPs, 3u, 1u),
     ANTS_GPU3D_SHADER(BillboardVs, "vs_billboard", kVs, 0u, 1u),
     ANTS_GPU3D_SHADER(BillboardPs, "ps_billboard", kPs, 0u, 1u),
     ANTS_GPU3D_SHADER(DiscVs, "vs_disc", kVs, 0u, 1u),

@@ -967,7 +967,7 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
     const uint32_t rows = grid.height();
     if (cols == 0u || rows == 0u) return;
 
-    if (canyon_ != grid.canyon()) elev_uploaded_ = false;
+    if (canyon_ != grid.canyon() || volcano_ != grid.volcano()) elev_uploaded_ = false;
     canyon_ = grid.canyon();
     volcano_ = grid.volcano();
     if (canyon_) decks_ = grid.platforms();

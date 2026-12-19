@@ -31,9 +31,39 @@ FullscreenOut vs_fullscreen(uint vid : SV_VertexID) {
     return o;
 }
 
+// Troy Sobotka AgX Filmic tone mapping (Stage 2D Hyperrealism parity with renderer_3d_hyperrealism.cpp):
+// deep blacks, creamy sunlit highlights, crisp ~5800K natural midday outdoor white balance, single sRGB encode.
+float3 agx_default_contrast(float3 x) {
+    float3 x2 = x * x;
+    float3 x4 = x2 * x2;
+    return 15.5f * x4 * x2 - 40.14f * x4 * x + 31.96f * x4 - 6.868f * x2 * x + 0.4298f * x2 + 0.1191f * x - 0.00232f;
+}
+
+float3 agx_tonemap(float3 val) {
+    // Row-major HLSL matrices (each row sums to 1.0, inset * outset == I).
+    static const float3x3 kAgxInset = float3x3(
+        0.842479062253094f,  0.0784335999999992f, 0.0792237451477643f,
+        0.0423282422610123f, 0.878468636469772f,  0.0791661274605434f,
+        0.0423756549057051f, 0.0784336f,          0.879142973793104f);
+    static const float3x3 kAgxOutset = float3x3(
+        1.19687900512017f,  -0.0980208811401368f, -0.0990297440797205f,
+       -0.0528968517574562f, 1.15190312990417f,   -0.0989611768448433f,
+       -0.0529716355144438f,-0.0980434501171241f,  1.15107367264116f);
+    val = max(val, float3(1e-6f, 1e-6f, 1e-6f));
+    val = mul(kAgxInset, val);
+    val = saturate((log2(val) - (-12.47393f)) / (4.026069f - (-12.47393f)));
+    val = agx_default_contrast(val);
+    val = saturate(mul(kAgxOutset, val));
+    // AgX sRGB-domain curve back to linear with cinema contrast boost (2.2 * 1.04 = 2.288) and subtle vibrance lift.
+    float3 lin = pow(max(val, 1e-6f), 2.288f);
+    float l = dot(lin, float3(0.2126f, 0.7152f, 0.0722f));
+    return saturate(lerp(float3(l, l, l), lin, 1.14f));
+}
+
 float3 tonemap_encode(float3 hdr) {
-    float3 x = max(hdr * u_post.y, 0.0f);
-    float3 mapped = saturate((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f));
+    // Natural ~5800K midday outdoor white balance + AgX exposure calibrated for rich sunlit midtones.
+    float3 x = max(hdr * u_post.y * 0.92f, 0.0f) * float3(0.972f, 1.000f, 1.036f);
+    float3 mapped = agx_tonemap(x);
     float3 lo = mapped * 12.92f;
     float3 hi = 1.055f * pow(max(mapped, 1e-6f), 1.0f / 2.4f) - 0.055f;
     return lerp(lo, hi, step(0.0031308f, mapped));
