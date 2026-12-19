@@ -13,6 +13,8 @@
   #include <thread>
 #endif
 
+#include "ants_app/audio_dynamic.hpp"
+#include "ants_app/render3d/camera_3d.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_sim/sim_engine.hpp"
 
@@ -46,18 +48,24 @@ struct MixerChannel {
     bool active{false};
     const ants::assets::SoundClip* clip{nullptr};
     double cursor{0.0};       // Fractional sample index in clip
-    double rate_step{1.0};    // clip_rate / mixer_rate
-    float vol_left{1.0f};     // 0.0 .. 1.0, the dB law of the original applied (see AudioMixer::apply_law): where the gain is going
-    float vol_right{1.0f};    // 0.0 .. 1.0
-    float mix_left{1.0f};     // the gains that are mixed now: the sound's start is at its law at once; a move of the listener takes AUDIO_GAIN_RAMP_MS to get there (no step in the wave)
+    double rate_step{1.0};    // (clip_rate / mixer_rate) * pitch_scale
+    float pitch_scale{1.0f};  // Subtle per-trigger pitch factor (~0.94 .. 1.06)
+    float gain_jitter{1.0f};  // Subtle per-trigger gain variance
+    float vol_left{1.0f};     // 0.0 .. 1.5, target left gain
+    float vol_right{1.0f};    // 0.0 .. 1.5, target right gain
+    float mix_left{1.0f};     // Ramped left gain mixed now (reaches vol_left over AUDIO_GAIN_RAMP_MS)
     float mix_right{1.0f};
-    float event_gain{1.0f};   // the `volume` argument of play_sfx / play_spatial (1.0 for everything the game plays)
+    float event_gain{1.0f};   // the `volume` argument of play_sfx / play_spatial / play_sfx_at
+    uint32_t sound_id{0};
     uint32_t owner{0};        // the sprite that started the sound (tracked sounds): stop_owner() cuts it; 0 = nobody
     uint8_t priority{0};      // 0..255 (255 = critical/uninterruptible)
     bool loop{false};
     bool spatial{false};
+    bool spatial_3d{false};   // true: 3D Camera equal-power pan [-0.85, +0.85] + zoom/distance attenuation
     int32_t world_x{0};
     int32_t world_y{0};
+    float world_x_tiles{0.0f};
+    float world_z_tiles{0.0f};
 };
 
 /**
@@ -73,12 +81,12 @@ enum class NatureAmbience : uint8_t {
 };
 
 /**
- * @brief 32-channel real-time software PCM audio mixer.
- *
- * Ingests 8-bit unsigned mono PCM clips (11025/22050 Hz) from AssetArchive,
- * resamples with linear interpolation, applies the original's sound law (distance percent, pan and the
- * Sound Volume option as DirectSound attenuations in hundredths of a dB, Ants.exe 0x102e8e4 / 0x102d803),
- * priority preemption, and outputs 44100 Hz 16-bit stereo PCM.
+ * @brief 32-channel real-time software PCM audio mixer with Steam v1 dynamic audio systems (#430):
+ * - Multi-variant SFX lookup (`name_v1.wav`..`name_v4.wav`) + no-immediate-repeat ring buffer & subtle pitch/gain variation
+ * - 3D Camera equal-power stereo panning `[-0.85, +0.85]` & zoom/distance attenuation (`0.05x .. 16x`)
+ * - Smoothly crossfading per-biome looping ambient soundscape bus (`Backyard`, `GrandCanyon`, `Volcano`, `None`)
+ * - Per-biome music routing + adaptive combat & final-60s intensity stem/crossfade transitions
+ * - Steam v1 `assets/audio_v1/` overlay priority with 100% fallback to `assets/audio/` (8/16/24/32f WAV & MP3 up to 48+ kHz)
  */
 class AudioMixer {
 public:
@@ -90,61 +98,82 @@ public:
     AudioMixer(AudioMixer&&) noexcept;
     AudioMixer& operator=(AudioMixer&&) noexcept;
 
-    // Initialization
+    // Initialization & Steam v1 Overlay Hook
+    void set_audio_data_root(const std::string& data_root);
+    std::string audio_data_root() const;
     bool init(const ants::assets::AssetArchive& archive, uint32_t output_sample_rate = AUDIO_DEFAULT_SAMPLE_RATE);
-    /// Load standalone 8-bit PCM WAV files (`sound_NNN_*.wav`) directly from a directory, with zero `ants.chd` dependency.
+    /// Load standalone PCM WAV files from `sfx_dir` (automatically overlaying sibling `assets/audio_v1/sfx` when present).
     bool init_from_directory(const std::string& sfx_dir, uint32_t output_sample_rate = AUDIO_DEFAULT_SAMPLE_RATE);
+    /// Explicitly load SFX looking first in `primary_v1_sfx_dir` (when present) and falling back per-cue to `fallback_sfx_dir`.
+    bool init_with_overlay(const std::string& primary_v1_sfx_dir,
+                           const std::string& fallback_sfx_dir,
+                           uint32_t output_sample_rate = AUDIO_DEFAULT_SAMPLE_RATE);
     bool init_sdl_audio(uint16_t buffer_samples = 1024);
     void shutdown_sdl_audio();
 
     // Playback Controls
     int play_sfx(uint32_t sound_id, float volume = 1.0f, uint8_t priority = 128, bool loop = false, uint32_t owner = 0);
     int play_spatial(uint32_t sound_id, int32_t world_x, int32_t world_y, uint8_t priority = 128, float volume = 1.0f, bool loop = false, uint32_t owner = 0);
+    /// 3D world-space spatial SFX playback in world tiles (+X east, +Z south) using equal-power stereo pan [-0.85, +0.85] and zoom attenuation.
+    int play_sfx_at(uint32_t sound_id, float world_x_tiles, float world_z_tiles, float volume = 1.0f, uint8_t priority = 128, bool loop = false, uint32_t owner = 0);
     void stop_all();
     /// StopTracked (FUN_0102bdab): every sound that `owner` started and that still plays is cut (the owner's clip was replaced, or the owner was removed)
     void stop_owner(uint32_t owner);
+
+    // Multi-Variant SFX & Pitch/Gain Randomization Controls
+    void register_sound_variants(uint32_t sound_id, std::vector<ants::assets::SoundClip> variants);
+    size_t sound_variant_count(uint32_t sound_id) const;
+    size_t last_variant_played(uint32_t sound_id) const;
+    void set_sfx_randomization_enabled(bool enabled);
+    bool sfx_randomization_enabled() const;
+    void set_sfx_variation_profile(uint32_t sound_id, const SfxVariationProfile& profile);
+    SfxVariationProfile sfx_variation_profile(uint32_t sound_id) const;
+    float channel_pitch_scale(int channel_id) const;
+    float channel_gain_jitter(int channel_id) const;
 
     // Queries
     bool is_channel_active(int channel_id) const;
     size_t active_channel_count() const;
     uint32_t sound_count() const noexcept;
     size_t sound_sample_count(uint32_t sound_id) const noexcept;
+    uint32_t output_sample_rate() const noexcept { return output_sample_rate_; }
 
-    // Listener / Spatial Positioning
+    // Listener / Spatial Positioning (2D classic pixels & 3D Camera world tiles + zoom)
     void set_listener_position(int32_t world_x, int32_t world_y);
     int32_t listener_x() const noexcept { return listener_x_; }
     int32_t listener_y() const noexcept { return listener_y_; }
+    void set_listener_3d(float center_x_tiles, float center_z_tiles, float zoom, float half_w_tiles = 12.0f, float half_h_tiles = 8.0f);
+    void update_listener_3d(const render3d::Camera3D& cam);
+    Listener3DState listener_3d() const;
+    void set_spatial_3d_simulation(bool enabled);
+    bool spatial_3d_simulation() const;
     /// The gains of a source at a world position for the current listener and Sound Volume (the dB law below), times `base_vol`.
     void calculate_spatial_pan(int32_t world_x, int32_t world_y, float base_vol, float& out_vol_l, float& out_vol_r) const;
+    /// Computes 3D world-tile spatial gains for the current 3D listener (equal-power pan * zoom/distance * Sound Volume * base_vol).
+    void calculate_spatial_pan_3d(float world_x_tiles, float world_z_tiles, uint32_t sound_id, float base_vol, float& out_vol_l, float& out_vol_r, float* out_pan = nullptr) const;
 
     // The original's sound law. Distances are world pixels; everything is integer arithmetic as in the binary.
-    /// FUN_0102e8e4: the volume percent of a source (dx, dy) away from the listener: 100 - trunc(max(|dx|, |dy|) * 100 / 2500) (Chebyshev), 0 beyond the radius
     static int32_t distance_percent(int32_t dx, int32_t dy) noexcept;
-    /// FUN_0102e8e4: the pan in hundredths of a dB, 25 * trunc(dx * 100 / 2500); positive = the source is right of the listener and the LEFT channel is attenuated by it
     static int32_t pan_centibels(int32_t dx) noexcept;
-    /// FUN_0102d803: the DirectSound volume in hundredths of a dB: 25 * ((SV * pct / 100) - 100), SV = the Sound Volume option 0..100; SV 0 = -10000 (mute)
     static int32_t attenuation_centibels(int32_t sound_volume, int32_t pct) noexcept;
-    /// DirectSound: amplitude = 10^(centibels / 2000); -10000 and below is silence
     static float gain_from_centibels(int32_t centibels) noexcept;
 
-    // Volume Controls. The Sound Volume option is an integer 0..100 (default 100) that enters the law of EVERY sound (non-positional ones too) and is applied to the
-    // sounds that are playing (FUN_0102f777); the game sets it when the options slider is released.
+    // Volume Controls
     void set_sound_volume(int32_t sound_volume);
     int32_t sound_volume() const noexcept { return sound_volume_; }
     void set_sfx_volume(float volume);          // volume 0.0 .. 1.0 -> Sound Volume 0 .. 100
-    /// The settings menu's Master volume and Mute (game_menu.hpp): one gain, 0.0 .. 1.0, on everything that is heard (sounds and music). It is reached by a short ramp, so that a slider that is dragged makes no click.
-    /// The Sound Volume and the Music Volume stay as they are; 1.0 (the start) changes nothing of the mix.
     void set_output_gain(float gain);
     float output_gain() const;                  // where it is set to (not where its ramp is)
-    /// Ant "can't-go" volume (0..100, default 50): 0 mutes all simulation ant CantGo cues; 1..100 plays each unit's first cue after a >= 3.5s quiet gap at 1.0 and ducks consecutive repeats from that same unit within 3.5s by cant_go_volume / 100.
     void set_cant_go_volume(int32_t volume);
     int32_t cant_go_volume() const;
-    /// Ambient sound volume (0..100, default 50): scales nature, rain, snow wind, and thunder ambience independently from SFX volume (0 mutes ambience completely), while still obeying Master volume and Mute.
+    /// Persisted Ambience Volume (0..100, default 50; Settings UI "Ambient sound" / `weather_volume`):
+    /// scales both the Per-Biome Ambient Soundscape bus and procedural weather/nature ambience independently from SFX,
+    /// while obeying Master volume and Mute (0 mutes ambience completely).
     void set_weather_volume(int32_t volume);
     int32_t weather_volume() const;
-    /// Deterministic sample clock (mixed output frames since init); used for repeat-ducking timing.
+    void set_ambience_volume(int32_t volume) { set_weather_volume(volume); }
+    int32_t ambience_volume() const { return weather_volume(); }
     uint64_t sample_clock() const;
-    /// The gains of a playing channel (inspection)
     bool channel_volumes(int channel_id, float& left, float& right) const;
 
     // Simulation Audio Ingestion
@@ -154,8 +183,20 @@ public:
     void mix_samples_i16(int16_t* out_stereo, size_t num_frames);
     std::vector<int16_t> render_frames(size_t num_frames); // Headless testing helper
 
-    // Background Music (Streaming MP3)
+    // Background Music & Adaptive Biome / Combat / Final-Minute Music Routing
     bool play_music(const std::string& filepath, bool loop = true);
+    bool crossfade_music(const std::string& filepath, bool loop = true, float crossfade_sec = 0.8f);
+    bool play_music_route(MusicRoute route, float crossfade_sec = 0.8f);
+    bool has_music_route_track(MusicRoute route) const;
+    std::string resolve_music_route_track(MusicRoute route, int* inout_last_index = nullptr) const;
+    MusicRoute current_music_route() const;
+    bool has_active_intensity_stem() const;
+    void notify_combat_intensity(float impulse);
+    void update_match_music_state(uint32_t match_time_remaining_ms, bool timed_match, bool match_active, float dt);
+    void set_music_intensity_slew(float attack_sec, float release_sec);
+    void reset_music_intensity();
+    MusicIntensity music_intensity() const;
+    float music_intensity_level() const;
     void preload_music_async(std::vector<std::string> filepaths);
     void stop_music();
     void pause_music();
@@ -163,13 +204,17 @@ public:
     void set_music_volume(float volume);
     float get_music_volume() const noexcept;
     bool is_music_playing() const;
-    /// The file that the music stream was started with ("" when nothing was), and whether it loops (inspection)
     std::string music_filepath() const;
+    std::string resolved_music_filepath() const;
     bool music_loops() const;
     void fade_out_music(float duration_sec);
     void update_music(float dt);
 
-    // Procedural Weather & Nature Ambience (Rain Storm, Snow Storm, and 5 backyard nature presets; scaled by weather_volume_, mixed pre-limiter)
+    // Per-Biome Looping Ambient Soundscape Bus + Procedural Weather & Nature Ambience
+    bool set_biome_ambience(AudioBiome biome, float crossfade_sec = 1.2f);
+    AudioBiome biome_ambience() const;
+    bool is_biome_ambience_file_active() const;
+    std::string biome_ambience_filepath() const;
     void set_storm_ambience(bool enabled);
     bool storm_ambience_enabled() const;
     void trigger_storm_thunder(float intensity = 0.75f);
@@ -181,7 +226,7 @@ public:
     // Headless / Mock Mode
     void set_headless_mode(bool headless) noexcept { headless_mode_ = headless; }
 
-    /// Inspection (tests): every sound that is given a channel is appended to `log` (null: none). A sound that is dropped (no channel, volume 0) is not a start.
+    /// Inspection (tests): every sound that is given a channel is appended to `log` (null: none).
     struct SoundStart {
         uint32_t sound_id{0};
         uint32_t owner{0};
@@ -195,41 +240,79 @@ public:
 private:
     int allocate_channel(uint8_t priority);
     const ants::assets::SoundClip* lookup_clip(uint32_t sound_id) const noexcept;
+    const ants::assets::SoundClip* select_clip_and_variation_locked(uint32_t sound_id,
+                                                                    float& out_pitch,
+                                                                    float& out_gain_jitter);
+    SfxVariationProfile variation_profile_locked(uint32_t sound_id) const noexcept;
     void init_synth_ping_clips();
     void init_synth_tutorial_clips();
     void init_synth_attack_alert_clips();
-    void apply_law(MixerChannel& ch, bool snap = true) const;       // the caller holds the mutex; `snap`: the mixed gains take the law's at once (a sound's start, the option), else they ramp there
-    bool any_ambience_active_locked() const noexcept;               // caller holds mixer_mutex_
+    void apply_law(MixerChannel& ch, bool snap = true) const;
+    void apply_law_3d(MixerChannel& ch, bool snap = true) const;
+    bool any_ambience_active_locked() const noexcept;
+    void mix_ambience_bus_locked(float* out_stereo_f32, size_t num_frames, float ramp_step);
+    void mix_music_bus_locked(float* out_stereo_f32, size_t num_frames, bool& out_has_music);
     std::shared_ptr<const std::vector<uint8_t>> load_music_bytes(const std::string& filepath, std::string* resolved_path = nullptr);
+    std::shared_ptr<const std::vector<uint8_t>> load_companion_intensity_bytes(const std::string& resolved_base_path,
+                                                                               std::string* out_stem_path = nullptr);
+    std::string resolve_overlay_file(const std::string& subdir,
+                                     const std::vector<std::string>& stem_names,
+                                     const std::string& data_root_copy) const;
     void stop_music_preload() noexcept;
 
     const ants::assets::AssetArchive* archive_{nullptr};
     std::vector<ants::assets::SoundClip> owned_clips_;
+    std::vector<std::vector<ants::assets::SoundClip>> variant_clips_;
+    mutable std::unordered_map<uint32_t, VariantRingBuffer> variant_rings_;
+    std::unordered_map<uint32_t, SfxVariationProfile> custom_variation_profiles_;
+    uint32_t variation_rng_{0x9E3779B9u};
+    bool sfx_randomization_enabled_{true};
+    std::string audio_data_root_{};
+
     std::array<ants::assets::SoundClip, 5> synth_ping_clips_{};
     std::array<ants::assets::SoundClip, 3> synth_tutorial_clips_{};
     std::array<ants::assets::SoundClip, 1> synth_attack_alert_clips_{};
     uint32_t output_sample_rate_{AUDIO_DEFAULT_SAMPLE_RATE};
     std::array<MixerChannel, AUDIO_MIXER_MAX_CHANNELS> channels_{};
 
-    std::vector<SoundStart>* start_log_{nullptr};  // (inspection; the caller holds the mutex when it is written)
+    std::vector<SoundStart>* start_log_{nullptr};
     int32_t listener_x_{0};
     int32_t listener_y_{0};
+    Listener3DState listener_3d_{};
+    bool spatial_3d_simulation_{false};
 
     float master_volume_{1.0f};
-    float output_gain_target_{1.0f};              // set_output_gain
-    float output_gain_now_{1.0f};                 // where the ramp to it is (the mixing thread)
-    float limiter_env_{0.0f};                     // stereo-linked bus peak limiter envelope (fast attack, smooth release)
-    int32_t sound_volume_{100};                   // the Sound Volume option, 0 .. 100
-    int32_t weather_volume_{50};                  // Ambient sound volume, 0 .. 100 (default 50; 0 = mute nature/rain/snow/thunder)
-    int32_t cant_go_volume_{50};                  // ant can't-go per-unit repeat-ducking volume, 0 .. 100 (0 = mute all ant CantGo)
-    uint64_t sample_clock_{0};                    // output frames mixed so far (deterministic clock for repeat-ducking)
-    std::unordered_map<uint32_t, uint64_t> cant_go_last_sample_by_owner_;  // per-unit (ev.owner) sample_clock_ of previous simulation ant CantGo cue
+    float output_gain_target_{1.0f};
+    float output_gain_now_{1.0f};
+    float limiter_env_{0.0f};
+    int32_t sound_volume_{100};
+    int32_t weather_volume_{50};
+    int32_t cant_go_volume_{50};
+    uint64_t sample_clock_{0};
+    std::unordered_map<uint32_t, uint64_t> cant_go_last_sample_by_owner_;
 
     bool headless_mode_{false};
-    SDL_AudioStream* sdl_audio_stream_{nullptr};   // SDL3's playback stream on the default device (its callback mixes; nullptr: no audio)
+    SDL_AudioStream* sdl_audio_stream_{nullptr};
 
     struct MusicStream;
     std::unique_ptr<MusicStream> music_stream_;
+    std::unique_ptr<MusicStream> outgoing_music_stream_;
+
+    struct MusicDirectorState {
+        MusicRoute current_route{MusicRoute::Menu};
+        MusicIntensity intensity_state{MusicIntensity::Calm};
+        float combat_heat{0.0f};
+        bool final_minute_latched{false};
+        float intensity_target{0.0f};
+        float intensity_now{0.0f};
+        float attack_sec{1.0f};
+        float release_sec{3.2f};
+        mutable int last_route_track_idx{-1};
+    };
+    MusicDirectorState music_director_{};
+
+    struct BiomeAmbientState;
+    std::unique_ptr<BiomeAmbientState> biome_ambient_;
 
     struct StormSynthState {
         bool enabled{false};

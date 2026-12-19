@@ -237,9 +237,12 @@ bool Application::init(const ApplicationConfig& config) {
         }
     }
 
-    // 5. Initialize Audio Subsystem from standalone assets/audio/{sfx,music,midi}/
+    // 5. Initialize Audio Subsystem with Steam v1 `assets/audio_v1/` overlay priority (#430)
     audio_mixer_.set_headless_mode(config_.headless);
-    (void)audio_mixer_.init_from_directory(config_.data_root + "assets/audio/sfx");
+    audio_mixer_.set_audio_data_root(config_.data_root);
+    audio_mixer_.set_spatial_3d_simulation(!config_.headless);
+    (void)audio_mixer_.init_with_overlay(config_.data_root + "assets/audio_v1/sfx",
+                                         config_.data_root + "assets/audio/sfx");
     if (!config_.headless) {
         audio_mixer_.init_sdl_audio(1024);
         auto pick_music = [&](const char* filename) {
@@ -782,6 +785,7 @@ void Application::shutdown() {
     if (net_) net_->leave();                              // the others see a clean goodbye, not a dead connection
 
     midi_player_.shutdown();
+    audio_mixer_.set_biome_ambience(AudioBiome::None, 0.0f);
     audio_mixer_.set_storm_ambience(false);
     audio_mixer_.set_snow_ambience(false);
     audio_mixer_.set_nature_ambience(NatureAmbience::None);
@@ -935,6 +939,10 @@ void Application::update_storm_atmosphere(float dt) {
             case render3d::LightingPreset::Snow:     snow_active = true; break;
         }
     }
+    const AudioBiome active_biome =
+        gameplay_3d ? detect_map_biome(current_level_, sim_.grid().canyon(), config_.default_map_path)
+                    : AudioBiome::None;
+    (void)audio_mixer_.set_biome_ambience(active_biome);
     audio_mixer_.set_storm_ambience(storm_active);
     audio_mixer_.set_snow_ambience(snow_active);
     audio_mixer_.set_nature_ambience(nature_mode);

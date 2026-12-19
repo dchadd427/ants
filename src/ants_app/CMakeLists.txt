@@ -3,7 +3,9 @@ include(${PROJECT_SOURCE_DIR}/cmake/ants_sdl3.cmake)   # SDL3 + SDL3_ttf: the in
 add_library(ants_app STATIC
     sdl_platform.cpp     # SDL3 display IDs, fullscreen modes, event time and pixel reads (sdl_platform.hpp)
     audio_mixer.cpp
+    audio_mixer_ambience.cpp
     audio_mixer_synth.cpp
+    audio_dynamic.cpp
     config_store.cpp
     data_root.cpp
     rejoin_store.cpp

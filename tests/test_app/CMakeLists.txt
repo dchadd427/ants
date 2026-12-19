@@ -1815,3 +1815,37 @@ endif()
 
 add_test(NAME test_gpu3d_gameplay COMMAND test_gpu3d_gameplay)
 set_tests_properties(test_gpu3d_gameplay PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Steam v1 Dynamic SDL3 Audio Engine (#430): equal-power 3D stereo panning, zoom attenuation, multi-variant ring buffer + pitch/gain variance, biome ambient bus, adaptive music intensity, audio_v1 overlay, and SDL_AUDIO_DRIVER=dummy multithreaded stability
+add_executable(test_audio_dynamic_430
+    test_audio_dynamic_430.cpp
+)
+
+target_include_directories(test_audio_dynamic_430 PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_audio_dynamic_430 PRIVATE
+    ants_app
+    ants_ai
+    ants_net
+    ants_sim
+    ants_assets
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_audio_dynamic_430 PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_audio_dynamic_430 PRIVATE ws2_32 winmm crypt32)
+    ants_copy_sdl3_runtime(test_audio_dynamic_430)
+endif()
+
+add_test(NAME test_audio_dynamic_430 COMMAND test_audio_dynamic_430)
+set_tests_properties(test_audio_dynamic_430 PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

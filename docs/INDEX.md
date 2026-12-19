@@ -68,6 +68,7 @@ Complete index of player, operator, contributor, and reverse-engineering documen
 
 - [Architecture](ARCHITECTURE.md): source tree layout and C++17 library dependency layers
 - [Next-generation engine upgrade](NEXTGEN_ENGINE_UPGRADE.md): Epic #339 roadmap and Stage 1 SDL3 + SDL3_ttf migration notes
+- [Steam v1 dynamic SDL3 audio engine](dynamic-audio-engine-430.md): multi-variant 48 kHz SFX, 3D equal-power panning & zoom attenuation, biome ambient bus, adaptive music intensity, and `assets/audio_v1/` overlay
 - [Brand Identity & Style Guide](BRAND_GUIDE.md): official visual identity, app icon system, color tokens, typography, 3D hyperrealism direction, unit voices, and Steam IP guardrails
 - [The original program](ORIGINAL_PROGRAM.md): reverse-engineering method, local binary rules, and intentional remake additions
 - [Game reverse engineering](GAME_REVERSE_ENGINEERING.md): system-by-system specification of the 1998 original
