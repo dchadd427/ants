@@ -7,6 +7,7 @@ add_library(ants_assets STATIC
     asset_archive.cpp
     object_footprint.cpp
     lvl_core.cpp
+    elevation_sidecar.cpp
 )
 
 target_include_directories(ants_assets PUBLIC

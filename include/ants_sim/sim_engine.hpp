@@ -17,6 +17,7 @@
 namespace ants::sim {
 
 constexpr uint32_t TICK_MS      = 50u;
+static_assert(TICK_MS == static_cast<uint32_t>(kDeckTickMs), "a sidecar deck counts its pauses and trips in simulation ticks");
 
 /// The start of a match. The original opens every match with the "Get ready to play!" dialog (string 105): its constructor (Ants.exe 0x1017127) adds the task KWFO, delay 5000 ms and
 /// interval 200 ms (0x10174a9, body 0x10254b0), which closes the dialog at the first run that finds it released, so it stays up at least 5 s. While it is up it is the top window and

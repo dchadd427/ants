@@ -203,6 +203,13 @@ StateHash SimulationEngine::state_hash() const {
                 h.i32(p.x256);
             }
         }
+        if (e.grid_.has_decks()) {        // (the decks of a Map Maker sidecar, #416: only a map that has some mixes them in)
+            for (const auto& d : e.grid_.decks()) {
+                h.i32(d.phase);
+                h.i32(d.x256);
+                h.i32(d.y256);
+            }
+        }
         h.u32(e.match_limit_ms_);
         h.i64(e.match_clock_ms_);
         h.i64(e.checkgo_next_ms_);

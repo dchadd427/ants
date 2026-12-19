@@ -51,6 +51,16 @@ Click **Dock A**, then **Dock B** across the gap; the preview shows the deck at 
 - Sidecar shape: `{ format: "ants-elevation", version: 1, rows, columns, heights: [[row, column, run, height]], slate: [[row, column, run]], platforms: [{ id, a, b, length, depth, dwellMs, travelMs, food }] }`. Heights of 0 are left out. It names the map's size, so it is refused on a map of another size. A file that is wrong in any part is refused whole; nothing is half-applied.
 - The elevation is not stored inside the `.LVL`. Downloading the map gives the same bytes as without this layer.
 
+## Engine loading contract (C++ sidecar loader, #416)
+
+The game engine reads the sidecar when it loads a custom map, so a map drawn with Elevation plays with its heights, ramps, cliffs and moving platforms.
+
+- **Where it looks:** next to the `.LVL` that is loaded (`LevelData::load_from_file`), for `<stem>.elev.json`, then `<stem>.elevation.json`, then the same two with the stem written as the Map Maker's download name writes it (every run of characters outside `A-Z a-z 0-9 . _ space -` becomes one `_`). A path that does not end in `.lvl` (any case) and a level read from memory never have one.
+- **No sidecar = flat.** A map without a sidecar (every classic map: `ISLANDS.LVL`, `SMALL.LVL`, ...) stays 100 % flat (`!Grid::has_elevation()`, no platforms), and `Grid::init_from_level` clears elevation, decks and the Grand Canyon layout on every load, so going from a sidecar map back to a classic map leaves nothing behind. `GRANDCANYON.LVL` and `RAMPDEMO.LVL` keep their built-in layouts; a sidecar next to a map replaces them.
+- **Strict, all or nothing.** The reader (`src/ants_assets/elevation_sidecar.cpp`) applies the same checks as the Map Maker's own import: `format`, `version` 1, the map's size, whole-number runs inside the map, heights 0 to 2000, deck sizes 2 x 2 / 3 x 2 / 4 x 3 / 5 x 3, docks in one row or column, level ground under a dock, no crossing paths, at most 16 platforms, ids and food (`lunchbox50`, `lunchbox100` or none). A file wrong in any part, over 1 MiB, nested deeper than 8 levels or in the wrong size is refused whole: one line goes to stderr and the map plays flat. Loading never throws and never reads out of bounds.
+- **What the engine does with it:** heights become the cell elevations (the usual slope-speed and sheer-cliff rules apply: a step of 220 or more is a cliff that blocks walking and knocks a victim off); slate runs take the slate surface; each platform becomes a deck (`LinkDeck`) that waits `dwellMs` and travels `travelMs` (rounded to 50 ms ticks) between its docks, carries every ant and food on it, and carries its lunchbox on the middle cell. Decks are part of the state hash, so lockstep and replays see them.
+- **Tests:** `test_elevation_sidecar` (fixture `tests/data/elevation_sidecar/mm_fixture.elev.json`, made by `node tests/scripts/gen_elevation_sidecar_fixture.js` with the Map Maker's own controller; `--check` verifies it is current) covers loading, tiers, ramps, cliffs, the four decks with riders and food, malformed / oversized / wrong-size files, and the flat classic maps.
+
 ## Panning while Elevation is on
 
 Hold **Shift**, or use the middle or right button, to pan as usual. The wheel and the zoom buttons work as always. Turn Elevation off to get the other tools back.

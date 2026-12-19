@@ -6,6 +6,9 @@
 #include <string>
 #include <vector>
 #include <array>
+#include <memory>
+
+#include "ants_assets/elevation_sidecar.hpp"
 
 namespace ants::assets {
 
@@ -304,6 +307,9 @@ public:
     std::vector<Waypoint> waypoints;          // Block 4
     uint16_t boundary_param{0};               // f_last (final parameter before EOF: per-player egg stock; 0 when the file ends before it)
     std::vector<LevelProblem> load_notes;     // what the loader noticed while reading (never Fatal: a file with a Fatal problem does not load); see validate()
+    /// The Map Maker's elevation sidecar found next to the file by load_from_file (#416, docs/MAP_MAKER_ELEVATION.md); null for a map without one (every classic map: flat, #405),
+    /// for a sidecar that was refused, and for a level read from memory.
+    std::shared_ptr<const ElevationSidecar> elevation_sidecar;
 
     constexpr uint16_t initial_eggs() const noexcept { return boundary_param; }
 
@@ -317,7 +323,7 @@ public:
         layer2_interactive(o.layer2_interactive), anthill_spawns(o.anthill_spawns),
         food_schedules(o.food_schedules), ambient_flag(o.ambient_flag),
         ambient_tile_or_sound(o.ambient_tile_or_sound), waypoints(o.waypoints),
-        boundary_param(o.boundary_param), load_notes(o.load_notes) {
+        boundary_param(o.boundary_param), load_notes(o.load_notes), elevation_sidecar(o.elevation_sidecar) {
         layer1_terrain.parent = this;
     }
     LevelData(LevelData&& o) noexcept : version(o.version), format_flags(o.format_flags), rules(o.rules), game_mode(o.game_mode),
@@ -327,7 +333,7 @@ public:
         layer2_interactive(std::move(o.layer2_interactive)), anthill_spawns(std::move(o.anthill_spawns)),
         food_schedules(std::move(o.food_schedules)), ambient_flag(o.ambient_flag),
         ambient_tile_or_sound(o.ambient_tile_or_sound), waypoints(std::move(o.waypoints)),
-        boundary_param(o.boundary_param), load_notes(std::move(o.load_notes)) {
+        boundary_param(o.boundary_param), load_notes(std::move(o.load_notes)), elevation_sidecar(std::move(o.elevation_sidecar)) {
         layer1_terrain.parent = this;
     }
     LevelData& operator=(const LevelData& o) {
@@ -339,7 +345,7 @@ public:
             layer2_interactive = o.layer2_interactive; anthill_spawns = o.anthill_spawns;
             food_schedules = o.food_schedules; ambient_flag = o.ambient_flag;
             ambient_tile_or_sound = o.ambient_tile_or_sound; waypoints = o.waypoints;
-            boundary_param = o.boundary_param; load_notes = o.load_notes;
+            boundary_param = o.boundary_param; load_notes = o.load_notes; elevation_sidecar = o.elevation_sidecar;
         }
         return *this;
     }
@@ -352,7 +358,7 @@ public:
             layer2_interactive = std::move(o.layer2_interactive); anthill_spawns = std::move(o.anthill_spawns);
             food_schedules = std::move(o.food_schedules); ambient_flag = o.ambient_flag;
             ambient_tile_or_sound = o.ambient_tile_or_sound; waypoints = std::move(o.waypoints);
-            boundary_param = o.boundary_param; load_notes = std::move(o.load_notes);
+            boundary_param = o.boundary_param; load_notes = std::move(o.load_notes); elevation_sidecar = std::move(o.elevation_sidecar);
         }
         return *this;
     }

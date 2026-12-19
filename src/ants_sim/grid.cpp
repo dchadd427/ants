@@ -20,6 +20,7 @@ bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_
     has_elevation_ = false;
     canyon_ = false;
     platforms_ = {};
+    decks_.clear();
 
     // Which templates the original has loaded (FUN_0100674e mode 0: the keep flag of an id is dictionary entry != ".", an entry past the dictionary is not kept; FUN_010068be: the 62 forced ids)
     graphic_kept_.assign(movement::kTileIdCount, 0);
@@ -291,7 +292,10 @@ bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_
     for (const auto& ah : anthills_) {
         clear_anthill_entrance_solid(TileCoord{static_cast<int32_t>(ah.x), static_cast<int32_t>(ah.y)});
     }
-    canyon_ = width_ == 44u && height_ == 36u && level.description == "Grand Canyon";
+    // A Map Maker elevation sidecar next to the file (#416) is the map's own elevation and replaces the built-in layouts below; a map without one (every classic map) is
+    // flat, and the Grand Canyon and the ramp demo keep their built-in layouts (#405).
+    const bool has_sidecar = level.elevation_sidecar && !level.elevation_sidecar->empty();
+    canyon_ = !has_sidecar && width_ == 44u && height_ == 36u && level.description == "Grand Canyon";
     if (canyon_) {
         update_platforms(0);
         for (int y = 0; y < 36; ++y) {
@@ -315,6 +319,8 @@ bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_
             pizza.stage_tiles = {390, 391, 392, 393, 0x7FFEu};
             add_food_object(std::move(pizza));
         }
+    } else if (has_sidecar) {
+        apply_elevation_sidecar(*level.elevation_sidecar);
     } else if (level.description == "3D Plateau & Ramps Demo") {
         generate_ramp_demo_elevation();
     }
@@ -708,6 +714,56 @@ constexpr int32_t fixed_cos(int32_t phase) noexcept {
 }
 
 } // namespace
+
+void Grid::apply_elevation_sidecar(const ants::assets::ElevationSidecar& sc) {
+    if (width_ == 0 || height_ == 0 || sc.columns != width_ || sc.rows != height_) return;
+    const size_t n = static_cast<size_t>(width_) * static_cast<size_t>(height_);
+    if (sc.heights.size() != n || sc.slate.size() != n) return;
+
+    bool any = false;
+    for (uint32_t y = 0; y < height_; ++y) {
+        for (uint32_t x = 0; x < width_; ++x) {
+            const size_t i = static_cast<size_t>(y) * width_ + x;
+            TileCell& c = get_cell_mut(x, y);
+            c.elevation = sc.heights[i];
+            if (c.elevation != 0) any = true;
+            // The slate ramp surface: sand terrain class (its own walk pace and the slate look). Water and walls stay what they are.
+            if (sc.slate[i] != 0 && c.terrain_type == TERRAIN_WALKABLE && c.surface_type != SurfaceType::Water) {
+                c.surface_type = SurfaceType::Slate;
+                c.is_mud = false;
+            }
+        }
+    }
+
+    decks_.clear();
+    const auto dock_height = [&](int32_t row, int32_t col, int32_t rows, int32_t cols) {
+        int16_t hi = 0;
+        for (int32_t r = row; r < row + rows; ++r) {
+            for (int32_t c = col; c < col + cols; ++c) hi = std::max(hi, sc.height_at(static_cast<uint32_t>(r), static_cast<uint32_t>(c)));
+        }
+        return hi;
+    };
+    for (const ants::assets::SidecarPlatform& p : sc.platforms) {
+        const bool vertical = p.a_col == p.b_col && p.a_row != p.b_row;
+        LinkDeck d;
+        d.rows = vertical ? p.length : p.depth;
+        d.cols = vertical ? p.depth : p.length;
+        d.row_a = p.a_row; d.col_a = p.a_col; d.row_b = p.b_row; d.col_b = p.b_col;
+        d.dwell = (p.dwell_ms + kDeckTickMs / 2) / kDeckTickMs;
+        d.travel = std::max(1, (p.travel_ms + kDeckTickMs / 2) / kDeckTickMs);
+        d.elev_a = dock_height(p.a_row, p.a_col, d.rows, d.cols);
+        d.elev_b = dock_height(p.b_row, p.b_col, d.rows, d.cols);
+        d.food_points = p.food_points;
+        d.update(0);
+        decks_.push_back(d);
+    }
+    // The lunchbox of a deck lies on its middle cell and rides with it (the engine moves a deck's food with its riders).
+    if (graphic_kept_.size() > TILE_LUNCHBOX) graphic_kept_[TILE_LUNCHBOX] = 1;
+    for (const LinkDeck& d : decks_) {
+        if (d.food_points > 0) drop_lunchbox(static_cast<uint32_t>(d.col() + d.cols / 2), static_cast<uint32_t>(d.row() + d.rows / 2), static_cast<uint32_t>(d.food_points));
+    }
+    has_elevation_ = any || !decks_.empty();
+}
 
 void Grid::generate_procedural_elevation() noexcept {
     if (width_ == 0 || height_ == 0 || cells_.empty()) {

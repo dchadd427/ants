@@ -570,3 +570,10 @@ add_executable(test_moving_platform test_moving_platform.cpp)
 target_link_libraries(test_moving_platform PRIVATE ants_ai ants_sim ants_assets)
 add_test(NAME test_moving_platform COMMAND test_moving_platform)
 set_tests_properties(test_moving_platform PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# The Map Maker elevation sidecar loader (#416): a real sidecar, bad sidecars, classic maps stay flat
+add_executable(test_elevation_sidecar test_elevation_sidecar.cpp)
+target_link_libraries(test_elevation_sidecar PRIVATE ants_sim ants_assets)
+target_include_directories(test_elevation_sidecar PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
+add_test(NAME test_elevation_sidecar COMMAND test_elevation_sidecar)
+set_tests_properties(test_elevation_sidecar PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

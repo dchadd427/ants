@@ -3,6 +3,8 @@
 #include <cctype>
 #include <fstream>
 #include <cstring>
+#include <cstdio>
+#include <memory>
 #include <iterator>
 #include <limits>
 #include <utility>
@@ -406,6 +408,25 @@ LevelValidation LevelData::validate(uint8_t roster_mask, const LevelLimits& limi
     return v;
 }
 
+namespace {
+
+// #416: a custom map may have the Map Maker's elevation sidecar next to its file. A classic map has none and stays flat (#405); a sidecar that cannot be used is
+// reported on stderr and ignored, so that the map plays flat as it always did.
+void attach_elevation_sidecar(const std::string& filepath, LevelData& level) {
+    level.elevation_sidecar.reset();
+    if (level.width() == 0u || level.height() == 0u) return;
+    ElevationSidecar sidecar;
+    std::string message;
+    const SidecarLoad result = load_elevation_sidecar(filepath, level.height(), level.width(), sidecar, &message);
+    if (result == SidecarLoad::Loaded && !sidecar.empty()) {
+        level.elevation_sidecar = std::make_shared<const ElevationSidecar>(std::move(sidecar));
+    } else if (result == SidecarLoad::Rejected) {
+        std::fprintf(stderr, "[map] elevation sidecar ignored, the map stays flat: %s\n", message.c_str());
+    }
+}
+
+} // namespace
+
 bool LevelData::load_from_file(const std::string& filepath, LevelValidation* report, const LevelLimits& limits) {
     return LVLParser::load_from_file(filepath, *this, report, limits);
 }
@@ -445,7 +466,9 @@ bool LVLParser::load_from_file(const std::string& filepath, LevelData& out_level
             return false;
         }
 
-        return load_from_memory(buffer.data(), buffer.size(), out_level, report, limits);
+        const bool loaded = load_from_memory(buffer.data(), buffer.size(), out_level, report, limits);
+        if (loaded) attach_elevation_sidecar(filepath, out_level);
+        return loaded;
     } catch (...) {
         out_level = LevelData{};
         if (report) {
