@@ -782,6 +782,32 @@ void capture_cliff361(SDL_Window* window, const Options& opt) {
         return;
     }
 
+    if (opt.mode == "edge401") {
+        // Issue #401: north-edge close view and a zoomed-out north-west corner pan. Also times the apron.
+        auto& cam = renderer.camera();
+        const float mw = static_cast<float>(sim.grid().width());
+        const float mh = static_cast<float>(sim.grid().height());
+        auto aim = [&](float zoom, float tile_x, float tile_y, float sx, float sy) {
+            cam.zoom = zoom;
+            cam.x = tile_x * 32.0f - sx * static_cast<float>(width) / zoom;
+            cam.y = tile_y * 32.0f - sy * static_cast<float>(height) / zoom;
+        };
+        aim(2.0f, mw * 0.35f, 1.0f, 0.5f, 0.28f);
+        for (uint32_t i = 0; i < 300; ++i) draw_once(1000u + i * 10u);
+        const auto start = Clock::now();
+        for (uint32_t i = 0; i < 120; ++i) draw_once(1400u + i * 10u);
+        report("RAMPDEMO north edge", std::chrono::duration<double, std::milli>(Clock::now() - start).count(), 120);
+        save(renderer, out / "edge.png", width, height);
+        aim(1.0f, 0.0f, 0.0f, 0.55f, 0.55f);
+        for (uint32_t i = 0; i < 300; ++i) draw_once(2000u + i * 10u);
+        const auto corner = Clock::now();
+        for (uint32_t i = 0; i < 120; ++i) draw_once(2400u + i * 10u);
+        report("RAMPDEMO NW corner", std::chrono::duration<double, std::milli>(Clock::now() - corner).count(), 120);
+        save(renderer, out / "corner.png", width, height);
+        (void)mh;
+        return;
+    }
+
     if (opt.mode == "center396") {
         auto& cam = renderer.camera();
         cam.zoom = 2.0f;
@@ -1020,7 +1046,7 @@ int main(int argc, char* argv[]) {
             capture_everything(window.get(), opt);
         } else if (opt.mode == "v51_small") {
             capture_v51_small(window.get(), opt);
-        } else if (opt.mode == "cliff361" || opt.mode == "canyon379" || opt.mode == "fall376" || opt.mode == "center396") {
+        } else if (opt.mode == "cliff361" || opt.mode == "canyon379" || opt.mode == "fall376" || opt.mode == "center396" || opt.mode == "edge401") {
             capture_cliff361(window.get(), opt);
         } else {
             capture(window.get(), opt);
