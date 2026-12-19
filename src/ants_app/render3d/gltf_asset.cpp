@@ -665,6 +665,12 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             // Procedural Fire LODs share opaque materials with the body. Only override
             // their beam primitives. Imported solar materials can share kind 10 with sparks.
             const std::string_view name = prm.material && prm.material->name ? prm.material->name : "";
+            // Skip glass-refraction dewdrop/meniscus proxy blobs on plants: OpenGL PBR has no screen-space
+            // transmission, so they otherwise render as opaque white/grey bumps on flower petals (#358).
+            if (name == "mat_dewdrop" || name == "item_dewdrop" || name == "macro_dewdrop" ||
+                name == "mat_meniscus" || name == "item_meniscus") {
+                continue;
+            }
             const bool legacy = cn.name && std::string_view(cn.name) == "fire_sunbeam" && name != "eye_white";
             const bool beam = legacy || name == "solar veil" || name == "solar core";
             const bool core = name == "solar core" || name == "eye_catchlight";

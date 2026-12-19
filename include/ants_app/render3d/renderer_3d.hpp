@@ -161,8 +161,12 @@ struct AntPortraitRequest {
 
 class Renderer3D {
 public:
+    const TerrainRenderer3D& terrain() const noexcept { return terrain_; }
     OverlayProjection::Point ground_point(int32_t px, int32_t py) const noexcept {
-        return overlay_.project(static_cast<float>(px) / 32.0f, 0.0f, static_cast<float>(py) / 32.0f);
+        const float wx = static_cast<float>(px) / 32.0f;
+        const float wz = static_cast<float>(py) / 32.0f;
+        const float wy = terrain_.has_sim_elevation() ? terrain_.sample_sim_elevation(wx, wz) : 0.0f;
+        return overlay_.project(wx, wy, wz);
     }
     OverlayProjection::Point ant_point(uint32_t id, int32_t px, int32_t py) const noexcept {
         const auto* a = units_.overlay_anchor(id);

@@ -362,7 +362,8 @@ public:
     int32_t get_selected_base_team_id() const noexcept { return selected_base_team_id_; }
     bool is_ant_selected(uint32_t id) const noexcept;
     void select_all_friendly(const sim::WorldState& world);
-    void select_ants_in_rect(int32_t x1, int32_t y1, int32_t x2, int32_t y2, const sim::WorldState& world, bool additive = false);
+    void select_ants_in_rect(int32_t x1, int32_t y1, int32_t x2, int32_t y2, const sim::WorldState& world,
+                             bool additive = false, const ViewportCamera* camera = nullptr);
     bool is_multi_select() const noexcept { return is_multi_select_mode_ || selected_ant_ids_.size() > 1; }
 
     // Input task (Ants.exe INPUT, every 50 ms): edge scrolling with the pointer and the minimap drag; see edge_scroll.hpp. `map_w` / `map_h`
@@ -495,7 +496,8 @@ public:
     /// [x-20, x+20) x [y-32, y+16)); overlaps tie-break by squared distance to the hitbox center (px, (top + bottom) / 2).
     /// There is no filter: dying, flying, drowning, scuffling and underground ants are hit as well, and tactical fog hides
     /// undrawn ants.
-    const sim::AntSnapshot* pick_ant_at(const sim::WorldState& world, int32_t world_x, int32_t world_y) const;
+    const sim::AntSnapshot* pick_ant_at(const sim::WorldState& world, int32_t world_x, int32_t world_y,
+                                        const ViewportCamera* camera = nullptr) const;
 
 
     // Pedestal Action Buttons
@@ -786,10 +788,12 @@ private:
                                                              sim::GroupSpecialKind kind,
                                                              const std::vector<sim::TileCoord>& tiles) const;
     /// Closest attackable enemy ant (non-own, non-ally, not standing on a hill, visible under tactical fog) whose click box contains (world_x, world_y).
-    const sim::AntSnapshot* pick_attackable_enemy_at(const sim::WorldState& world, int32_t world_x, int32_t world_y) const;
+    const sim::AntSnapshot* pick_attackable_enemy_at(const sim::WorldState& world, int32_t world_x, int32_t world_y,
+                                                     const ViewportCamera* camera = nullptr) const;
     /// Picks the ant for cursor/click resolution: when friendly ant(s) are selected and `allow_attack_priority` is true, an overlapping attackable enemy ant takes precedence over an already-selected friendly ant.
     const sim::AntSnapshot* pick_ant_for_action(const sim::WorldState& world, int32_t world_x, int32_t world_y,
-                                                PanelMode panel, bool allow_attack_priority) const;
+                                                PanelMode panel, bool allow_attack_priority,
+                                                const ViewportCamera* camera = nullptr) const;
     /// Shared cursor evaluation used by evaluate_cursor() (`shift = false`) and pointer_click() (respecting `shift` for friendly toggle).
     CursorType evaluate_cursor_with_shift(int32_t screen_x, int32_t screen_y,
                                           const sim::WorldState& world,

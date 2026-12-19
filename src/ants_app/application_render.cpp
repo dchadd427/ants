@@ -232,9 +232,15 @@ void Application::render_frame() {
             cur = hud_.evaluate_cursor(mouse_screen_x_, mouse_screen_y_, shown_world(), view.grid(), renderer_->camera());
         }
     }
+    const bool bake_cursor = renderer_->pending_clipboard_screenshot() &&
+                             renderer_->pending_clipboard_with_cursor() &&
+                             !pointer_outside_;
     if (renderer_->uses_hardware_cursor_3d()) {
         if (!pointer_outside_) {
             renderer_->apply_hardware_cursor_3d(cur);
+            if (bake_cursor) {
+                renderer_->render_software_cursor(cur, mouse_screen_x_, mouse_screen_y_, static_cast<uint32_t>(sim_.current_tick()));
+            }
         } else {
             renderer_->restore_default_cursor();
         }

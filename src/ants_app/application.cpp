@@ -499,6 +499,17 @@ bool Application::init(const ApplicationConfig& config) {
             renderer_->spawn_transient_effect("xmarks", wx, wy);
         }
     });
+    if (renderer_) {
+        renderer_->set_on_clipboard_screenshot([this](bool ok, bool with_cursor) {
+            if (ok) {
+                hud_.post_status(with_cursor ? "Screenshot copied to clipboard (with cursor)"
+                                             : "Screenshot copied to clipboard",
+                                 false);
+            } else {
+                hud_.post_status("Screenshot clipboard copy unavailable", true);
+            }
+        });
+    }
 
     audio_mixer_.set_sound_volume(hud_.get_sound_volume());
     audio_mixer_.set_music_volume(music_volume_of(hud_.get_music_volume()));

@@ -1117,6 +1117,23 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     if (!flyover && view.tutorial_beacons != nullptr && !view.tutorial_beacons->empty()) {
         collect_tutorial_beacons_vfx(*view.tutorial_beacons, view.time_sec, vfx_data_);
     }
+    if (terrain_.has_sim_elevation()) {
+        for (VfxGroundDisc3D& d : vfx_data_.alpha_discs) {
+            d.y += terrain_.sample_sim_elevation(d.x, d.z);
+        }
+        for (VfxGroundDisc3D& d : vfx_data_.additive_discs) {
+            d.y += terrain_.sample_sim_elevation(d.x, d.z);
+        }
+        for (VfxGroundDisc3D& d : vfx_data_.overlay_discs) {
+            d.y += terrain_.sample_sim_elevation(d.x, d.z);
+        }
+        for (VfxBillboard3D& b : vfx_data_.alpha_billboards) {
+            if (b.kind < 4.5f) b.y += terrain_.sample_sim_elevation(b.x, b.z);
+        }
+        for (VfxBillboard3D& b : vfx_data_.additive_billboards) {
+            if (b.kind < 4.5f) b.y += terrain_.sample_sim_elevation(b.x, b.z);
+        }
+    }
     select_top_terrain_glows(vfx_data_.glows, cx, cz, 8u, glows_);
 
     // Merge splash ripples with active swimmer wakes, keeping the 8 closest to camera center

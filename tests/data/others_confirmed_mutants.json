@@ -180,8 +180,8 @@
     {
       "id": "band_reads_the_engine_not_the_picture",
       "file": "src/ants_app/hud_input.cpp",
-      "old": "                        world_of(sim), shift);",
-      "new": "                        sim.get_world_state(), shift);",
+      "old": "                        world_of(sim), shift, &camera);",
+      "new": "                        sim.get_world_state(), shift, &camera);",
       "build": [
         "test_others_view"
       ],

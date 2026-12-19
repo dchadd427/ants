@@ -2466,6 +2466,103 @@ void test_melee_clickbox_attack_priority() {
     }
 }
 
+void test_elevated_3d_picking_and_rampdemo() {
+    // 1. Flat parity & elevated plateau/ramp oblique picking (#358)
+    {
+        Fixture f;
+        f.look_at(20, 20);
+        // Flat camera (no elevation_sampler): pick_ground_at_offset equals world_x_at / world_y_at bit-for-bit
+        int32_t gx = 0, gy = 0;
+        f.cam.pick_ground_at_offset(120, 140, gx, gy);
+        check(gx == f.cam.world_x_at(120) && gy == f.cam.world_y_at(140),
+              "flat camera pick_ground_at_offset matches world_x_at/world_y_at bit-exact");
+
+        // Constant +1.90-tile plateau elevation sampler matching RAMPDEMO central fortress
+        auto plateau_elev = [](const void*, float wx, float wz) noexcept -> float {
+            return (wx >= 14.0f && wx <= 26.0f && wz >= 14.0f && wz <= 26.0f) ? 1.90f : 0.0f;
+        };
+        f.cam.elevation_sampler = plateau_elev;
+        f.cam.elevation_ctx = nullptr;
+        f.cam.elevation_lift = 0.7535541f;
+
+        const uint32_t own = f.spawn(0, AntType::Worker, 18, 19);
+        const uint32_t foe = f.spawn(1, AntType::Worker, 20, 19);
+        f.settle();
+        const int32_t lift_px = f.cam.elevation_lift_px(18 * 32 + 16, 19 * 32 + 16);
+        check(lift_px >= 44 && lift_px <= 48, "1.90-tile plateau lift is ~46 world px");
+
+        // Clicking directly ON the elevated own ant selects it; clicking the ground tile at its flat y=0 feet does NOT!
+        const int32_t own_vis_sy = f.sy(19 * 32 + 16 - lift_px);
+        const int32_t own_flat_sy = f.sy(19 * 32 + 16);
+        expect_cursor("hover elevated own ant at lifted visual Y shows Select", f.cursor_px(f.sx(18 * 32 + 16), own_vis_sy), CursorType::Select);
+        f.click(f.sx(18 * 32 + 16), own_vis_sy);
+        check(f.selected(own), "clicking lifted visual position selects elevated own ant");
+
+        // Clicking below the elevated ant's visual feet (red-circle regression!) shows Move, NOT Select!
+        expect_cursor("hover tile below elevated own ant shows Move (does not grab ant)", f.cursor_px(f.sx(18 * 32 + 16), own_flat_sy), CursorType::Move);
+
+        // Clicking directly ON the elevated enemy ant's visual position shows Attack and issues Attack order!
+        const int32_t foe_vis_sy = f.sy(19 * 32 + 16 - lift_px);
+        expect_cursor("hover elevated enemy ant at lifted visual Y shows Attack", f.cursor_px(f.sx(20 * 32 + 16), foe_vis_sy), CursorType::Attack);
+        f.click(f.sx(20 * 32 + 16), foe_vis_sy);
+        check(f.unit(own).orig_order == sim::AntUnit::kOrderAttack && f.unit(own).orig_order_tile == (TileCoord{20, 19}),
+              "clicking elevated enemy ant issues Attack order on its true tile");
+
+        // Rubber-band box select around elevated visual position selects own ant; box below feet selects nothing
+        f.hud.clear_selection();
+        f.hud.select_ants_in_rect(18 * 32 - 8, 19 * 32 + 16 - lift_px - 24,
+                                  18 * 32 + 40, 19 * 32 + 16 - lift_px + 12,
+                                  f.world(), false, &f.cam);
+        check(f.selected(own), "rubber-band drag around elevated ant visual box selects it");
+        f.hud.select_ants_in_rect(18 * 32 - 8, 19 * 32 + 4,
+                                  18 * 32 + 40, 19 * 32 + 30,
+                                  f.world(), false, &f.cam);
+        check(!f.selected(own), "rubber-band drag below elevated ant feet does not select it");
+        (void)foe;
+
+        // Ground pick on elevated plateau recovers the exact visible tile (20, 20) from lifted screen coordinates
+        int32_t p_wx = 0, p_wy = 0;
+        const int32_t lifted_sy = f.sy(20 * 32 + 16 - lift_px);
+        check(f.cam.screen_to_world_ground(f.sx(20 * 32 + 16), lifted_sy, p_wx, p_wy),
+              "screen_to_world_ground succeeds inside view");
+        check(p_wx / 32 == 20 && p_wy / 32 == 20,
+              "screen_to_world_ground on +1.90 plateau resolves exact tile (20, 20)");
+    }
+
+    // 2. RAMPDEMO.LVL food schedules: all 4 plateau pretzels + center lollipop are edible & ramps stay clear (#358)
+    {
+        assets::LevelData lvl;
+        assets::LevelValidation rep;
+        std::string map_path = "assets/maps/RAMPDEMO.LVL";
+        if (!assets::LVLParser::load_from_file(map_path, lvl, &rep)) {
+            map_path = "../../assets/maps/RAMPDEMO.LVL";
+            (void)assets::LVLParser::load_from_file(map_path, lvl, &rep);
+        }
+        if (rep.playable) {
+            sim::Grid grid;
+            check(grid.init_from_level(lvl), "RAMPDEMO.LVL initializes Grid cleanly");
+            check(grid.food_objects().size() == 6u, "RAMPDEMO.LVL has all 6 Block-2 food objects");
+            // Center lollipop (19..20, 19..20) and 4 middle plateau pretzels
+            const TileCoord food_cells[] = {
+                {19, 19}, {20, 19}, {19, 20}, {20, 20},
+                {16, 15}, {17, 15}, {16, 16}, {17, 16},
+                {22, 15}, {23, 15}, {22, 16}, {23, 16},
+                {16, 22}, {17, 22}, {16, 23}, {17, 23},
+                {22, 22}, {23, 22}, {22, 23}, {23, 23},
+            };
+            for (const TileCoord& c : food_cells) {
+                check(grid.food_object_at_cell(c) >= 0, "RAMPDEMO plateau lollipop/pretzel cell is edible food");
+            }
+            // Verify accidental SMALL.LVL ramp-blocking pretzels are gone
+            check(grid.food_object_at_cell(TileCoord{31, 20}) < 0 &&
+                  grid.food_object_at_cell(TileCoord{10, 20}) < 0 &&
+                  grid.food_object_at_cell(TileCoord{20, 31}) < 0 &&
+                  grid.food_object_at_cell(TileCoord{21, 10}) < 0,
+                  "RAMPDEMO slate ramps have no stray SMALL.LVL pretzels");
+        }
+    }
+}
+
 }  // namespace
 
 
@@ -2496,6 +2593,7 @@ int main(int argc, char* argv[]) {
     test_tactical_3state_fog_input();
     test_big_selection();
     test_nearest_first();
+    test_elevated_3d_picking_and_rampdemo();
     std::printf("pointer model: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

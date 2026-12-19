@@ -920,6 +920,7 @@ vec3 tgSlateSurface(vec2 wp) {
     vec2 q = sp + warp;
     float d1 = 8.0, d2 = 8.0;
     float bestId = 0.5;
+    vec2 bestO = vec2(0.0);
     if (u_quality >= 2) {
         vec2 cell = floor(q);
         vec2 f = fract(q);
@@ -929,7 +930,7 @@ vec3 tgSlateSurface(vec2 wp) {
                 vec2 h = tgHash2(cell + g);
                 vec2 o = g + 0.16 + 0.68 * h - f;
                 float d = dot(o, o);
-                if (d < d1) { d2 = d1; d1 = d; bestId = fract(h.x * 7.31 + h.y * 13.17); }
+                if (d < d1) { d2 = d1; d1 = d; bestId = fract(h.x * 7.31 + h.y * 13.17); bestO = o; }
                 else if (d < d2) { d2 = d; }
             }
         }
@@ -943,7 +944,7 @@ vec3 tgSlateSurface(vec2 wp) {
                 vec2 h = tgHash2(cell + g);
                 vec2 o = g + (h - 0.5) * 0.58 - f;
                 float d = dot(o, o);
-                if (d < d1) { d2 = d1; d1 = d; bestId = fract(h.x * 7.31 + h.y * 13.17); }
+                if (d < d1) { d2 = d1; d1 = d; bestId = fract(h.x * 7.31 + h.y * 13.17); bestO = o; }
                 else if (d < d2) { d2 = d; }
             }
         }
@@ -952,7 +953,7 @@ vec3 tgSlateSurface(vec2 wp) {
     if (u_hyperrealism != 0) {
         edge += 0.031*(tgNoise(wp*26.0)-0.5) + 0.019*(tgNoise(wp*63.0)-0.5);
         float face = smoothstep(0.010, 0.062, edge);
-        float tilt = dot(fract(q)-0.5,vec2(bestId-0.5,0.35-bestId))*0.13;
+        float tilt = dot(-bestO,vec2(bestId-0.5,0.35-bestId))*0.13;
         float cleavage = tgNoise(wp*vec2(3.0,17.0)+bestId*9.0);
         return vec3(face,bestId,mix(0.055,0.72+bestId*0.12+tilt+0.09*cleavage,face));
     }
