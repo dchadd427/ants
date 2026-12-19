@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <unordered_set>
 #include <utility>
 
@@ -242,7 +243,11 @@ uint64_t ItemsRenderer3D::mix_dynamic_shadow_instance(uint64_t hash,
     const uint64_t qy = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.y * 64.0f))));
     const uint64_t qz = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.z * 64.0f))));
     const uint64_t qyaw = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.yaw * 64.0f))));
-    const uint64_t qpose = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.pose_row * 8.0f))));
+    // Match the fractional pose sampled by both vertex shaders, even between
+    // animation keys. Static casters explicitly zero this field before hashing.
+    uint32_t pose_bits = 0u;
+    std::memcpy(&pose_bits, &inst.pose_row, sizeof(pose_bits));
+    const uint64_t qpose = pose_bits;
     const uint64_t qscale = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.scale * 32.0f))));
     hash ^= (qid * UINT64_C(0x517CC1B727220A95)) ^
             (qx * UINT64_C(0x9E3779B97F4A7C15)) ^ (qy * UINT64_C(0xD6E8FEB86659FD93)) ^

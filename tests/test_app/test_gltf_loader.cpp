@@ -471,8 +471,8 @@ int main(int argc, char* argv[]) {
                 ASSERT_EQ(pose.wx, hill.crater_wx);
                 ASSERT_EQ(pose.wz, hill.crater_wz);
                 ASSERT_EQ(pose.hill_y, kHillCraterRimY + 0.02f - 0.12f * pose.burrow_depth);
-                if (hatch ? i <= 40 : (i >= 430 && i <= 570)) ASSERT_TRUE(pose.burrow_depth > 0.94f);
-                if (hatch ? i >= 50 : (i <= 420 || i >= 580)) ASSERT_TRUE(pose.burrow_depth <= 0.94f);
+                if (hatch ? i <= 280 : (i >= 360 && i <= 640)) ASSERT_TRUE(pose.burrow_depth > 0.94f);
+                if (hatch ? i >= 310 : (i <= 340 || i >= 660)) ASSERT_TRUE(pose.burrow_depth <= 0.94f);
                 if (i == 1000 || (!hatch && i == 0)) ASSERT_EQ(pose.hill_y, kHillCraterRimY + 0.02f);
 
                 // Halfway up the approach, smoothstep gives exactly half the offset.

@@ -1155,7 +1155,19 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             d.y += terrain_.sample_sim_elevation(d.x, d.z);
         }
         for (VfxGroundDisc3D& d : vfx_data_.additive_discs) {
-            d.y += terrain_.sample_sim_elevation(d.x, d.z);
+            if (d.kind == 5.0f && d.param0 == 1.0f) {
+                // Follow the local ramp plane. A cliff discontinuity is not a ramp.
+                float gx = 0.0f, gz = 0.0f;
+                terrain_.sample_slope_gradient(d.x, d.z, gx, gz);
+                d.y += terrain_.sample_hyper_height(d.x, d.z);
+                if (std::hypot(gx, gz) < 1.99f) {
+                    // Two signed slopes in one exact 24-bit float integer.
+                    d.param1 = std::round(gx * 1024.0f) + 2048.0f +
+                               (std::round(gz * 1024.0f) + 2048.0f) * 4096.0f;
+                }
+            } else {
+                d.y += terrain_.sample_sim_elevation(d.x, d.z);
+            }
         }
         for (VfxGroundDisc3D& d : vfx_data_.overlay_discs) {
             d.y += terrain_.sample_sim_elevation(d.x, d.z);
@@ -1171,6 +1183,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     // so collect it after the sim-elevation lift loop to avoid double-elevating elevated landings.
     if (!units_.cliff_impacts().empty()) {
         collect_cliff_impact_vfx(units_.cliff_impacts(), min_tx, max_tx, min_tz, max_tz, &world, vfx_data_);
+    }
+    if (!vfx_data_.fire_emitters.empty()) {
+        collect_extinguisher_spray(scene, &world, ground_terrain_ptr, view.time_sec, vfx_data_);
     }
     select_top_terrain_glows(vfx_data_.glows, cx, cz, 8u, glows_);
 
@@ -1435,9 +1450,15 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                 view.lighting_preset == last_shadow_lighting_ && view.graphics_quality == last_shadow_quality_ &&
                 include_grass_shadows == last_shadow_grass_ && sun_delta <= 0.003f &&
                 std::fabs(shadow_half - last_shadow_half_) <= 0.08f;
-            // Item additions/removals are caught by the static hash; the dynamic overlay only tracks the ants.
+            // A swaying canopy can move while the simulation tick and camera
+            // stay fixed. Refresh only the live depth, even on a repeated pose.
+            const bool canopy_advanced = view.time_sec != last_shadow_time_sec_ &&
+                std::any_of(items_.draw_groups().begin(), items_.draw_groups().end(), [](const auto& group) {
+                    return group.is_dynamic_shadow && group.is_canopy && !group.is_grass;
+                });
             const bool dyn_counts_unchanged = is_panning || unit_count == last_shadow_units_;
-            const bool overlay_needed = !static_unchanged || flyover || !sim_unchanged || !dyn_counts_unchanged;
+            const bool overlay_needed = !static_unchanged || flyover || canopy_advanced ||
+                                        !sim_unchanged || !dyn_counts_unchanged;
             if (!static_unchanged) {
                 web_gpu_timer_.begin_frame();
                 WebGpuPassScope shadow_timer(web_gpu_timer_, WebGpuPass::Shadow);

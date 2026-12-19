@@ -198,6 +198,10 @@ void collect_vfx_frame(const SceneList& scene,
                        int32_t quality = 2,
                        uint8_t viewer_team_id = 0u);
 
+/// Append after terrain lifting. Both the jet and its target use world-space heights.
+void collect_extinguisher_spray(const SceneList& scene, const ants::sim::WorldState* world,
+                                const TerrainRenderer3D* terrain, float time_sec, VfxFrameData& out);
+
 /// Appends zoom-stable world-space 3D slanted falling rain streaks, ground/water splash rings, and optional
 /// occasional cloud-to-ground 3D lightning bolts + ground-impact VFX for LightingPreset::Storm.
 /// Batched directly into `out` (zero extra draw calls when no ground bolt is active; +1 instanced draw during a bolt).

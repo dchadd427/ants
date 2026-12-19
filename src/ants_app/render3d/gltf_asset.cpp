@@ -647,9 +647,11 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
     };
 
     bool is_anthill_model = false;
+    bool has_spray_horn = false;
     for (size_t ni = 0; ni < data->nodes_count; ++ni) {
         if (data->nodes[ni].name != nullptr) {
             const std::string_view nn(data->nodes[ni].name);
+            if (nn == "Spray horn") has_spray_horn = true;
             if (nn == "anthill" || nn == "item_greenhill" || nn == "item_redhill" ||
                 nn == "item_bluehill" || nn == "item_blackhill") {
                 is_anthill_model = true;
@@ -764,7 +766,10 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         // Standalone StartFire previews use model-local FX. In gameplay only the
         // collector knows the target tile and whether it is visible through fog.
         const std::string_view node_name = cn.name != nullptr ? cn.name : "";
-        if (node_name == "fire_sunbeam" || node_name == "fire_spark") continue;
+        // World-space effects replace the Fire Ant's fixed, ground-level foam meshes.
+        if (node_name == "fire_sunbeam" || node_name == "fire_spark" ||
+            (has_spray_horn && starts_with(node_name, "Foam ") && node_name.size() > 5u &&
+             node_name[5] >= '0' && node_name[5] <= '9')) continue;
         for (size_t pi = 0; pi < cn.mesh->primitives_count; ++pi) {
             const cgltf_primitive& prm = cn.mesh->primitives[pi];
             if (prm.type != cgltf_primitive_type_triangles) continue;

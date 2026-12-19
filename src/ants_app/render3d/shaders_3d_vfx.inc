@@ -696,6 +696,10 @@ void main() {
     float sn = sin(i_anim.y);
     vec2 rc = vec2(a_corner.x * cs - a_corner.y * sn, a_corner.x * sn + a_corner.y * cs) * i_posRad.w;
     vec3 wPos = vec3(i_posRad.x + rc.x, i_posRad.y, i_posRad.z + rc.y);
+    if (i_meta.x == 5.0 && i_meta.y == 1.0 && i_meta.z > 0.0) {
+        vec2 slope = vec2(mod(i_meta.z, 4096.0), floor(i_meta.z / 4096.0));
+        wPos.y += dot(rc, (slope - 2048.0) / 1024.0);
+    }
     gl_Position = u_viewProj * vec4(wPos, 1.0);
     v_uv = a_corner;
     v_anim = i_anim;

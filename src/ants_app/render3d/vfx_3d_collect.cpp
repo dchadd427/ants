@@ -624,22 +624,15 @@ GetPowPalette getpow_palette_for(ants::sim::AntType type) noexcept {
     using ants::sim::AntType;
     switch (type) {
         case AntType::Combat:
-            // Blazing radiant gold + hot magenta rim sparks
+            // Warm brass with a white-gold specular glint.
             return GetPowPalette{
-                {1.00f, 0.84f, 0.28f},
-                {1.00f, 0.28f, 0.64f},
-                {1.00f, 0.90f, 0.34f},
-                {1.00f, 0.32f, 0.68f},
-                {2.25f, 1.54f, 0.62f}
+                {1.00f, 0.84f, 0.28f}, {1.00f, 0.62f, 0.10f},
+                {1.00f, 0.90f, 0.34f}, {1.00f, 0.98f, 0.74f}, {2.25f, 1.54f, 0.62f}
             };
         case AntType::Bomber:
-            // Electric magenta-pink + warm gold sparks
             return GetPowPalette{
-                {1.00f, 0.56f, 0.72f},
-                {1.00f, 0.22f, 0.74f},
-                {1.00f, 0.88f, 0.30f},
-                {1.00f, 0.28f, 0.78f},
-                {2.18f, 1.12f, 1.48f}
+                {1.00f, 0.56f, 0.12f}, {1.00f, 0.34f, 0.04f},
+                {1.00f, 0.72f, 0.12f}, {1.00f, 0.46f, 0.06f}, {2.18f, 0.94f, 0.18f}
             };
         case AntType::Fire:
             // Bright solar orange-gold + crimson ember sparks
@@ -651,13 +644,9 @@ GetPowPalette getpow_palette_for(ants::sim::AntType type) noexcept {
                 {2.35f, 1.26f, 0.26f}
             };
         case AntType::Thief:
-            // Rich emerald-gold / electric amber-gold shimmer
             return GetPowPalette{
-                {0.72f, 0.96f, 0.40f},
-                {0.18f, 0.94f, 0.54f},
-                {1.00f, 0.86f, 0.24f},
-                {0.24f, 0.98f, 0.58f},
-                {1.42f, 2.08f, 0.82f}
+                {0.49f, 0.25f, 0.82f}, {0.34f, 0.09f, 0.64f},
+                {0.66f, 0.45f, 0.96f}, {0.44f, 0.16f, 0.86f}, {0.68f, 0.19f, 1.28f}
             };
         case AntType::Swimmer:
             // Vivid aqua-cyan + sunlit gold shimmer
@@ -930,7 +919,9 @@ void emit_getpow_cocoon(const SceneAnt& ant, float x, float z, int32_t quality, 
 
             const float sector = kTwoPi / static_cast<float>(burst_count);
             const float ang = static_cast<float>(i) * sector + (h2 - 0.5f) * sector * 0.60f;
-            const int pkind = i % 3;  // 0: 4-point star flare, 1: tapered spark streak, 2: fluttering mote
+            using ants::sim::AntType;
+            const int pkind = ant.type == AntType::Bomber ? 1 :
+                              ant.type == AntType::Combat ? 0 : i % 3;  // 0: 4-point star flare, 1: tapered spark streak, 2: fluttering mote
 
             float spd_h = 2.45f + 1.45f * h3;
             float spd_y = 2.40f + 1.55f * h4;
@@ -948,6 +939,10 @@ void emit_getpow_cocoon(const SceneAnt& ant, float x, float z, int32_t quality, 
                 drag = 3.1f;
             }
 
+            if (ant.type == AntType::Swimmer) {
+                grav = 25.0f;
+                spd_y = 2.8f + h4 * 1.6f;
+            }
             const float dt = bu * span_u * clip_sec;
             const float drag_t = (1.0f - std::exp(-dt * drag)) / drag;
             const float drag_v = std::exp(-dt * drag);
@@ -979,7 +974,22 @@ void emit_getpow_cocoon(const SceneAnt& ant, float x, float z, int32_t quality, 
             const float cg = lerpf(bcol[1], 0.98f, hot_launch);
             const float cb = lerpf(bcol[2], 0.86f, hot_launch);
 
-            if (pkind == 0) {
+            if (ant.type == AntType::Thief) {
+                out.alpha_billboards.push_back(VfxBillboard3D{
+                    px, py, pz, 0.28f + 0.52f * bu, bu, 1.1f, ang + bu, h6,
+                    0.19f, 0.07f, 0.32f, alpha * 0.86f, 1.0f, 0.0f, 0.0f, 0.0f
+                });
+            } else if (ant.type == AntType::Swimmer) {
+                out.additive_billboards.push_back(VfxBillboard3D{
+                    px, py, pz, 0.12f + 0.08f * h5, bu, 1.35f, std::atan2(-std::cos(ang), vy), h6,
+                    0.35f, 0.86f, 1.0f, alpha, 3.0f, 0.0f, 0.0f, 0.0f
+                });
+            } else if (ant.type == AntType::Fire) {
+                out.additive_billboards.push_back(VfxBillboard3D{
+                    px, py + bu * 0.35f, pz, 0.11f + 0.08f * h5, bu, 1.45f, fl_x, h6,
+                    cr, cg, cb, alpha, 0.0f, 0.0f, 0.0f, 0.0f
+                });
+            } else if (pkind == 0) {
                 // Shimmering mini 4-point star flare
                 const float spin = (((i & 2) == 0) ? 1.0f : -1.0f) * bu * 2.4f + h6 * kPi;
                 out.additive_billboards.push_back(VfxBillboard3D{
@@ -1519,6 +1529,45 @@ void VfxFrameData::clear() noexcept {
     glows.clear();
     ripples.clear();
     counts = VfxFrameStats{};
+}
+
+void collect_extinguisher_spray(const SceneList& scene, const ants::sim::WorldState* world,
+                                const TerrainRenderer3D* terrain, float time_sec, VfxFrameData& out) {
+    for (const SceneAnt& ant : scene.ants) {
+        if (ant.frozen || ant.state != ants::sim::UnitState::ExtinguishingFire) continue;
+        const float x = static_cast<float>(ant.draw_x) / 32.0f;
+        const float z = static_cast<float>(ant.draw_y) / 32.0f;
+        if (!tile_visible(world, x, z)) continue;
+        const size_t dir = ant.facing & 7u;
+        const float tx = static_cast<float>(ant.tile_x + kFacingDx[dir]);
+        const float tz = static_cast<float>(ant.tile_y + kFacingDz[dir]);
+        const auto it = std::find_if(out.fire_emitters.begin(), out.fire_emitters.end(),
+            [tx, tz](const FireEmitter3D& e) { return std::floor(e.cx) == tx && std::floor(e.cz) == tz; });
+        if (it == out.fire_emitters.end() || !tile_visible(world, it->cx, it->cz)) continue;
+
+        const float az = z + UnitsRenderer3D::kGroundAnchorZOffset;
+        const float dx = it->cx - x, dz = it->cz - az;
+        const float reach = 0.38f / std::max(0.40f, std::hypot(dx, dz));
+        const float nozzle = 0.78f + (terrain ? terrain->sample_hyper_height(x, az) : 0.0f);
+        // h_span already includes the tall wall multiplier. Keep the plume in
+        // the upper third even when the two feet are on different terraces.
+        const float impact = it->min_y + 0.82f * it->h_span;
+        const float arc = 0.28f + 0.50f * std::abs(impact - nozzle);
+        for (uint32_t i = 0; i < 24u; ++i) {
+            const float u = (static_cast<float>(i) + std::fmod(time_sec * 96.0f, 1.0f)) / 24.0f;
+            const float seed = hash01(ant.id * 31u + i);
+            const float spread = (0.012f + 0.19f * u * u) * seed;
+            const float a = seed * kTwoPi + time_sec * 13.0f;
+            const float t = lerpf(reach, 1.0f, u);
+            const float px = x + dx * t + spread * std::cos(a);
+            const float pz = az + dz * t + spread * std::sin(a);
+            const float py = lerpf(nozzle, impact, u) + 4.0f * arc * u * (1.0f - u);
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                px, py, pz, 0.055f + 0.105f * u, u, 1.0f, a, seed,
+                0.83f, 0.95f, 1.0f, 0.82f, 3.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+    }
 }
 
 void collect_vfx_frame(const SceneList& scene,

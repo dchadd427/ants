@@ -1364,7 +1364,19 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 const float approx_sec = static_cast<float>(ant.clip_elapsed_ms) * 0.001f;
                 clip_u = std::clamp(approx_sec / std::max(0.05f, sim_dur), 0.0f, 1.0f);
             }
-            pose_row = static_cast<float>(clip->start_row) + clip_u * static_cast<float>(clip->frame_count - 1u);
+            float sample_u = clip_u;
+            if (ant.state == ants::sim::UnitState::EnteringBase &&
+                ant.action != ants::sim::AntUnit::kActionHatch) {
+                // A delivery has two halves. Only switch clips while fully hidden.
+                sample_u = 2.0f * std::min(clip_u, 1.0f - clip_u);
+                if (clip_u > 0.5f) {
+                    if (const auto* hatch = model.find_clip("hatch"); hatch && hatch->frame_count > 0u) {
+                        clip = hatch;
+                        sample_u = 1.0f - sample_u;
+                    }
+                }
+            }
+            pose_row = static_cast<float>(clip->start_row) + sample_u * static_cast<float>(clip->frame_count - 1u);
             clip_max_row = static_cast<float>(clip->start_row + clip->frame_count - 1u);
         }
 
@@ -1454,6 +1466,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         float render_wx = water_cx - std::sin(yaw) * (com_back_frac * ant_scale);
         float render_wz = water_cz + z_anchor_offset - std::cos(yaw) * (com_back_frac * ant_scale);
         float hill_y = 0.0f;
+        const AnthillSurface* support = nullptr;
         float burrow_depth = 0.0f;
 
         if (!submerged && !anthills.empty()) {
@@ -1474,6 +1487,15 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                     render_wz = pose.wz;
                     hill_y = pose.hill_y;
                     burrow_depth = pose.burrow_depth;
+                    support = &hill;
+                    // Restore the negative local Z stripped from the root as the
+                    // body pitches into the shaft. Combat has a longer pivot.
+                    const float plunge = ant.action == ants::sim::AntUnit::kActionHatch
+                        ? 1.0f - clip_u : 2.0f * std::min(clip_u, 1.0f - clip_u);
+                    const float travel = render_type == ants::sim::AntType::Combat ? 0.53f : 0.389f;
+                    const float offset = travel * ant_scale * smooth01(plunge / 0.53f);
+                    render_wx -= std::sin(yaw) * offset;
+                    render_wz -= std::cos(yaw) * offset;
                     ant_scale *= pose.scale_mul;
                     break;
                 }
@@ -1589,6 +1611,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                     const auto arrival = eval_anthill_burrow_pose(hill, tx, tz, kGroundAnchorZOffset, 0.0f, false);
                     render_wx = arrival.wx;
                     render_wz = arrival.wz;
+                    support = &hill;
                     hill_y = std::max(hill_y, arrival.hill_y);
                     break;
                 }
@@ -1607,7 +1630,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             water_y_offset += kHyperWaterY;
         }
         const float ground_y = (hyper_terrain != nullptr && !in_water_pose && !submerged)
-            ? hyper_terrain->sample_hyper_height(render_wx, render_wz)
+            ? hyper_terrain->sample_hyper_height(support ? support->origin_x : render_wx,
+                                                 support ? support->origin_z : render_wz)
             : 0.0f;
         const float effective_ground_y = (flight_in_air && !in_water_pose && !submerged)
             ? flight_y
