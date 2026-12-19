@@ -1,3 +1,4 @@
+#include "ants_sim/canyon_rim.hpp"
 #include "ants_app/render3d/terrain_3d.hpp"
 #include "ants_app/png_decode.hpp"
 #include "shaders_3d_world.inc"
@@ -585,9 +586,8 @@ void TerrainRenderer3D::rebuild_pond_banks(const ants::sim::Grid& grid) {
         return (grid.get_cell(tc, tr).terrain_type == ants::sim::TERRAIN_WATER) ? 1.0f : 0.0f;
     };
 
-    // Continuous 0.25-tile (4x) water field + GPU-matched 3-tap Gaussian [0.0724, 0.8552, 0.0724]
-    // (sigma = 2.70 / 24 = 0.1125 tiles = 0.45 cells) + smoothstep(0.22, 0.78) so Pass 1 concave
-    // pond corners match Pass 0's kChunkPpt=24 land cutout with zero exposed 45-degree corner triangles.
+    // Coarse quarter-tile shoreline. At sigma ~0.20 tiles the immediate
+    // neighbours of a Gaussian sample have ~46% of the central weight.
     const int32_t sw = cols_i * 4 + 1, sh = rows_i * 4 + 1;
     const size_t sw_sz = static_cast<size_t>(sw), gcount = sw_sz * static_cast<size_t>(sh);
     std::vector<uint8_t> gz_active(static_cast<size_t>(sh), 0u);
@@ -614,7 +614,7 @@ void TerrainRenderer3D::rebuild_pond_banks(const ants::sim::Grid& grid) {
         for (int32_t gx = 0; gx < sw; ++gx) {
             const size_t xl = static_cast<size_t>(std::max(0, gx - 1)), xc = static_cast<size_t>(gx);
             const size_t xr = static_cast<size_t>(std::min(sw - 1, gx + 1));
-            tmp[ro + xc] = 0.0724f * field[ro + xl] + 0.8552f * field[ro + xc] + 0.0724f * field[ro + xr];
+            tmp[ro + xc] = 0.24f * field[ro + xl] + 0.52f * field[ro + xc] + 0.24f * field[ro + xr];
         }
     }
     for (int32_t gz = 0; gz < sh; ++gz) {
@@ -624,7 +624,7 @@ void TerrainRenderer3D::rebuild_pond_banks(const ants::sim::Grid& grid) {
         const size_t yd = static_cast<size_t>(std::min(sh - 1, gz + 1)) * sw_sz;
         for (int32_t gx = 0; gx < sw; ++gx) {
             const size_t x = static_cast<size_t>(gx);
-            const float s = 0.0724f * tmp[yu + x] + 0.8552f * tmp[yc + x] + 0.0724f * tmp[yd + x];
+            const float s = 0.24f * tmp[yu + x] + 0.52f * tmp[yc + x] + 0.24f * tmp[yd + x];
             const float u = std::clamp((s - 0.22f) * (1.0f / 0.56f), 0.0f, 1.0f);
             sm[yc + x] = u * u * (3.0f - 2.0f * u);
         }
@@ -677,6 +677,18 @@ void TerrainRenderer3D::rebuild_pond_banks(const ants::sim::Grid& grid) {
         float ex[2] = {ax, bx}, ez[2] = {az, bz}, eix[2] = {fb_x, fb_x}, eiz[2] = {fb_z, fb_z};
         inward_dir(ax, az, fb_x, fb_z, eix[0], eiz[0]);
         inward_dir(bx, bz, fb_x, fb_z, eix[1], eiz[1]);
+        // Approximate the inverse of edgeWarp at mesh resolution. The
+        // outer ring covers the finer octaves and interpolation error.
+        for (int i = 0; i < 2; ++i) {
+            using sim::canyon_rim::value_noise;
+            const float x = ex[i], z = ez[i];
+            const float dx0 = value_noise(x * 0.83f, z * 0.83f, 0) - 0.5f;
+            const float dz0 = value_noise(x * 0.83f, z * 0.83f, 1) - 0.5f;
+            const float qx = (0.8f * x - 0.6f * z + 0.24f * dx0) * 2.37f;
+            const float qz = (0.6f * x + 0.8f * z + 0.24f * dz0) * 2.37f;
+            ex[i] -= 0.335f * dx0 + 0.172f * (value_noise(qx, qz, 0) - 0.5f);
+            ez[i] -= 0.335f * dz0 + 0.172f * (value_noise(qx, qz, 1) - 0.5f);
+        }
         const uint32_t base_v = static_cast<uint32_t>(verts.size());
         for (int ri = 0; ri < 5; ++ri) {
             const float off = kRings[ri][0], y = kRings[ri][1], sh_n = kRings[ri][2], sy_n = kRings[ri][3];
@@ -955,6 +967,7 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
     const uint32_t rows = grid.height();
     if (cols == 0u || rows == 0u) return;
 
+    if (canyon_ != grid.canyon()) elev_uploaded_ = false;
     canyon_ = grid.canyon();
     if (canyon_) decks_ = grid.platforms();
     else decks_ = {};
@@ -1365,6 +1378,33 @@ void TerrainRenderer3D::sync_sim_elevation(const ants::sim::Grid& grid) {
         return;
     }
 
+    if (canyon_) {
+        // Both flat mesas share one height. Repurpose the linear elevation
+        // texture for their extents instead (west RG, east BA, unsigned 8.8).
+        namespace rim = sim::canyon_rim;
+        sim_elev_tiles_.assign(total, 0.0f);
+        elev_rgba_.resize(4u * (rim::kSegments + 1u));
+        for (int i = 0; i <= rim::kSegments; ++i) {
+            for (int side : {0, 1}) {
+                const auto q = static_cast<uint32_t>(std::lround(rim::extent(i, side) * 256.0f));
+                const auto offset = static_cast<size_t>(4 * i + 2 * side);
+                elev_rgba_[offset] = static_cast<uint8_t>(q >> 8u);
+                elev_rgba_[offset + 1u] = static_cast<uint8_t>(q & 255u);
+            }
+        }
+        gl::active_texture(gl::kTexture0);
+        gl::bind_texture(gl::kTexture2D, elev_tex_);
+        gl::pixel_store_i(gl::kUnpackAlignment, 1);
+        gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba8), 1, rim::kSegments + 1, 0,
+                         gl::kRgba, gl::kUnsignedByte, elev_rgba_.data());
+        gl::bind_texture(gl::kTexture2D, 0u);
+        has_sim_elevation_ = elev_uploaded_ = true;
+#if !defined(__EMSCRIPTEN__)
+        ++height_revision_;
+#endif
+        return;
+    }
+
     // Two-pass Chebyshev distance to TERRAIN_WATER (capped at 4) so ponds and their 1-tile shore ring stay
     // flat at y = 0.0f while dry hills rise smoothly above the water table.
     std::vector<uint8_t> water_dist(total, 4u);
@@ -1479,6 +1519,9 @@ void TerrainRenderer3D::sync_sim_elevation(const ants::sim::Grid& grid) {
     for (uint32_t r = 0u; r < rows_; ++r) {
         const size_t ro = static_cast<size_t>(r) * static_cast<size_t>(cols_);
         for (uint32_t c = 0u; c + 1u < cols_; ++c) {
+            if (r + 1u < rows_) {
+                max_tile_step = std::max(max_tile_step, std::abs(sim_elev_tiles_[ro + c + cols_] - sim_elev_tiles_[ro + c]));
+            }
             max_tile_step = std::max(max_tile_step, std::abs(sim_elev_tiles_[ro + c + 1u] - sim_elev_tiles_[ro + c]));
         }
     }
@@ -1507,7 +1550,18 @@ void TerrainRenderer3D::sync_sim_elevation(const ants::sim::Grid& grid) {
                     sim_elev_tiles_[idx] = 0.0f;
                 } else {
                     const size_t cs = static_cast<size_t>(c);
-                    sim_elev_tiles_[idx] = 0.25f * tmp[ru + cs] + 0.50f * tmp[rc + cs] + 0.25f * tmp[rd + cs];
+                    // Vary the rounding radius only at steep changes. The
+                    // CPU ground query and GPU mesh consume the same result.
+                    const float mid = tmp[rc + cs];
+                    const float bend = tmp[ru + cs] + tmp[rd + cs] - 2.0f * mid;
+                    const float horizontal = mid - sim_elev_tiles_[idx];
+                    float height = mid + 0.25f * bend;
+                    if (std::abs(horizontal) + std::abs(bend) > 0.24f) {
+                        const float variation = sim::canyon_rim::value_noise(
+                            static_cast<float>(c) * 0.73f, static_cast<float>(r) * 0.73f, 31) - 0.5f;
+                        height += variation * (0.14f * bend - 0.36f * horizontal);
+                    }
+                    sim_elev_tiles_[idx] = height;
                 }
             }
         }
@@ -1525,11 +1579,6 @@ void TerrainRenderer3D::sync_sim_elevation(const ants::sim::Grid& grid) {
                 sim_elev_tiles_[idx] = sim_elev_tiles_[idx] * (1.0f - w) + hp.h * w;
             }
         }
-    }
-
-    if (canyon_) {
-        for (size_t i = 0; i < total; ++i)
-            sim_elev_tiles_[i] = grid.cells()[i].elevation == 0 ? 0.0f : 3.912f;
     }
 
     // Encode [0..4.5] world tiles as linear 16-bit R+G RGBA8 (GL_LINEAR is algebraically exact on R*65280 + G*255).
@@ -1611,6 +1660,8 @@ void TerrainRenderer3D::bake_chunk_into_slot(int32_t cx, int32_t cy, int32_t slo
     blur_prog_.set_vec2("u_uvScale", crop_scale, crop_scale);
     blur_prog_.set_vec2("u_uvBias", crop_bias, crop_bias);
     blur_prog_.set_vec2("u_step", 0.0f, inv_s);
+    blur_prog_.set_vec2("u_worldMin", origin_x - kTotalHalo, origin_y - kTotalHalo);
+    blur_prog_.set_float("u_span", kScratchTiles);
     blur_prog_.set_int("u_final", 1);
     gl::bind_texture(gl::kTexture2D, scratch_b_);
     gl::draw_arrays(gl::kTriangles, 0, 3);

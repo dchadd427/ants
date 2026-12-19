@@ -82,7 +82,7 @@ void main() {
 struct CanyonVertex { float x, y, z, kind, shade, lane; };
 
 std::vector<CanyonVertex> canyon_mesh() {
-    using Deck = sim::MovingPlatform;
+    namespace rim = sim::canyon_rim;
     std::vector<CanyonVertex> mesh;
     mesh.reserve(56000);
     float lane = -1.0f;
@@ -100,41 +100,29 @@ std::vector<CanyonVertex> canyon_mesh() {
     };
     constexpr float top = 3.912f;
     box(12, 0, 0, 20, 0, 36, 0, 1);
-    for (int r = 0; r < 36; ++r) {
-        const float z = static_cast<float>(r);
-        const float edge = static_cast<float>(Deck::bank(r));
-        for (int side : {0, 1}) {
-            const float x = side ? 44 - edge : 0;
-            box(x, 0, z, edge, top - .008f, 1, 1, 1);
-            // Narrow rock spurs below the sheer lip expose the flanks
-            // even when looking straight along the axis of the gorge.
-            const float sign = side ? -1.0f : 1.0f;
-            const float rim = side ? x : edge;
-            auto flank = [&](int step, int level) {
-                const float t = static_cast<float>(level) / 12.0f;
-                const float dz = static_cast<float>(step) / 8.0f;
-                const float seed = (z+dz)*4.2f + static_cast<float>(side)*15.0f;
+    // Join successive sections directly so there are no internal row end caps.
+    for (int side : {0, 1}) {
+        const float sign = side ? -1.0f : 1.0f;
+        CanyonVertex previous[14]{};
+        for (int j = 0; j <= rim::kSegments; ++j) {
+            const float z = static_cast<float>(j) / static_cast<float>(rim::kSteps);
+            const float x = (side ? rim::kWidth : 0.0f) + sign * rim::extent(j, side);
+            const float seed = z * 4.2f + static_cast<float>(side) * 15.0f;
+            CanyonVertex section[14]{};
+            // Tuck a thin bevel into the plateau to seal subpixel rounding.
+            section[0] = {x - sign * .085f, top - .012f, z, 1, 1.36f, -1};
+            for (int k = 0; k <= 12; ++k) {
+                const float t = static_cast<float>(k) / 12.0f;
                 const float relief = 1.48f + .24f*std::sin(seed) + .13f*std::sin(seed*2.7f)
                                      + .16f*std::sin(37.0f*t+seed*.37f);
-                return CanyonVertex{rim + sign * (.025f + relief * t), top*(1-t), z + dz,
-                                    1, 1, -1};
-            };
-            for (int k = 0; k < 12; ++k) {
-                for (int j = 0; j < 8; ++j) {
-                    const auto a = flank(j, k);
-                    const auto b = flank(j+1, k);
-                    const auto c = flank(j, k+1);
-                    const auto d = flank(j+1, k+1);
-                    mesh.insert(mesh.end(), {a,b,c,c,b,d});
-                    if (j == 7) {
-                        auto left = b, right = d;
-                        left.x = right.x = rim;
-                        mesh.insert(mesh.end(), {left,b,right,right,b,d});
-                    }
-                }
+                section[k+1] = {x + sign * relief * t, (top + .018f)*(1-t), z,
+                                1, k == 0 ? 1.25f : 1.0f, -1};
             }
-            const float lip = side ? x : edge - .12f;
-            box(lip, top-.12f, z, .12f, .15f, 1, 1, 1.35f);
+            for (int k = 0; j > 0 && k < 13; ++k) {
+                mesh.insert(mesh.end(), {previous[k], section[k], previous[k+1],
+                                         previous[k+1], section[k], section[k+1]});
+            }
+            std::copy_n(section, 14, previous);
         }
     }
     for (int i = 0; i < 3; ++i) {
