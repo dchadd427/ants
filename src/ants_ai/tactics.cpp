@@ -266,6 +266,7 @@ LevelPlan plan_for(Level level) noexcept {
             p.home_first = false;
             p.rush = true;
             p.rush_deficit = 200;
+            p.rush_desperate_deficit = 400;          // (Issue #219: a Hard bot that is 400 points down in the last three minutes commits to a comeback push instead of conceding the clock)
             p.water_hunt = true;
             p.vicinity_hunt = true;
             p.smart_counters = true;
