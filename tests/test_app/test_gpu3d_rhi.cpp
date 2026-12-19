@@ -1,6 +1,6 @@
 // Epic #339 Stage 2 Milestone B: SDL_GPU 3D RHI + shader pipeline suite.
 // Part 1 always runs (including SDL_VIDEO_DRIVER=dummy CI): embedded DXIL / SPIR-V / MSL catalogue for all
-// 18 3D shaders, GL -> SDL_GPU clip conversion, light / projection math, FSR render-scale planning,
+// 19 3D shaders, GL -> SDL_GPU clip conversion, light / projection math, FSR render-scale planning,
 // heightfield encoding, constant-block packing, unit meshes, --gpu-backend parsing and uninitialised safety.
 // Part 2 runs for every native driver that can be created (Direct3D 12, Vulkan, Metal): device init (debug
 // / validation mode when the layers exist), all 11 pipelines, offscreen 3D frames (shadow + scene +
@@ -380,7 +380,7 @@ void run_part2_driver(const char* driver) {
     const bool init_ok = renderer.init(dev);
     if (!init_ok) std::cerr << "[test_gpu3d_rhi] init failed: " << renderer.last_error() << "\n";
     CHECK(init_ok);
-    CHECK(renderer.pipeline_count() == 11u);
+    CHECK(renderer.pipeline_count() == 12u);
     if (!init_ok) return;
 
     TestScene scene;
@@ -408,8 +408,8 @@ void run_part2_driver(const char* driver) {
     CHECK(render_offscreen(dev, renderer, full, ref));
     const Gpu3DSceneStats st = renderer.stats();
     CHECK(st.passes == 3u);
-    // terrain + model shadows, terrain, models, water, discs, alpha + additive billboards, beams, composite
-    CHECK(st.draws == 10u);
+    // terrain + model shadows, sky, terrain, models, water, discs, alpha + additive billboards, beams, composite
+    CHECK(st.draws == 11u);
     CHECK(st.render_w == static_cast<int32_t>(kW) && st.render_h == static_cast<int32_t>(kH));
     CHECK(!st.upscaled);
     {
@@ -674,7 +674,7 @@ int main(int argc, char* argv[]) {
             CHECK(is_vs == (any.stage == SDL_GPU_SHADERSTAGE_VERTEX));
             if (is_vs) ++vertex_count;
         }
-        CHECK(kGpu3DShaderCount == 18u);
+        CHECK(kGpu3DShaderCount == 19u);
         CHECK(vertex_count == 9u);
         CHECK(select_gpu3d_shader(Gpu3DShaderId::TerrainPs, gpu3d_supported_shader_formats()).format ==
               SDL_GPU_SHADERFORMAT_DXIL);
@@ -683,7 +683,9 @@ int main(int argc, char* argv[]) {
         CHECK(!select_gpu3d_shader(Gpu3DShaderId::TerrainPs, 0u).valid());
         CHECK(!select_gpu3d_shader(Gpu3DShaderId::Count, SDL_GPU_SHADERFORMAT_DXIL).valid());
         CHECK(select_gpu3d_shader(Gpu3DShaderId::TerrainVs, SDL_GPU_SHADERFORMAT_DXIL).num_samplers == 2u);
-        CHECK(select_gpu3d_shader(Gpu3DShaderId::TerrainPs, SDL_GPU_SHADERFORMAT_DXIL).num_samplers == 3u);
+        CHECK(select_gpu3d_shader(Gpu3DShaderId::TerrainPs, SDL_GPU_SHADERFORMAT_DXIL).num_samplers == 7u);
+        CHECK(select_gpu3d_shader(Gpu3DShaderId::SkyPs, SDL_GPU_SHADERFORMAT_DXIL).num_samplers == 1u);
+        CHECK(select_gpu3d_shader(Gpu3DShaderId::ModelPs, SDL_GPU_SHADERFORMAT_DXIL).num_samplers == 6u);
         CHECK(select_gpu3d_shader(Gpu3DShaderId::WaterPs, SDL_GPU_SHADERFORMAT_DXIL).num_samplers == 3u);
         CHECK(select_gpu3d_shader(Gpu3DShaderId::ModelVs, SDL_GPU_SHADERFORMAT_DXIL).num_samplers == 1u);
         CHECK(select_gpu3d_shader(Gpu3DShaderId::DepthOnlyPs, SDL_GPU_SHADERFORMAT_DXIL).num_uniform_buffers == 0u);
@@ -785,6 +787,10 @@ int main(int argc, char* argv[]) {
         CHECK(near_f(fs.key_color[3], 1.0f / static_cast<float>(Gpu3DSceneRenderer::kShadowMapSize)));
         CHECK(near_f(fs.eye_pos[3], 1.5f) && near_f(fs.scene[0], 6.0f) && near_f(fs.scene[1], 3.5f));
         CHECK(near_f(fs.materials[2][0], 0.9f));
+        CHECK(near_f(fs.environment[0], 0.0f));
+        f.terrain.volcano = true;
+        CHECK(near_f(Gpu3DSceneRenderer::pack_frame_fs(f).world_fs[1], 2.0f));
+        CHECK(near_f(Gpu3DSceneRenderer::pack_frame_vs(f, mat4_identity(), 0, 0, 1u, 1u).world[1], 2.0f));
 
         const std::vector<float> gv = Gpu3DSceneRenderer::make_terrain_grid_vertices(2u);
         const std::vector<uint32_t> gi = Gpu3DSceneRenderer::make_terrain_grid_indices(2u);

@@ -277,7 +277,7 @@ void smooth_channel_3x3(std::vector<float>& buf, uint32_t w, uint32_t h) {
                                       buf[static_cast<size_t>(zu) * w + x] + buf[static_cast<size_t>(zd) * w + x]) +
                               (buf[static_cast<size_t>(zu) * w + xl] + buf[static_cast<size_t>(zu) * w + xr] +
                                buf[static_cast<size_t>(zd) * w + xl] + buf[static_cast<size_t>(zd) * w + xr]);
-            tmp[i] = sum * (1.0f / 16.0f);
+            tmp[i] = 0.70f * buf[i] + 0.30f * sum * (1.0f / 16.0f);
         }
     }
     buf.swap(tmp);
@@ -357,6 +357,17 @@ Gpu3DMeshCpu make_procedural_item_mesh(Gpu3DItemShape shape) {
             b.frustum(Vec3f{0.0f, 0.75f, 0.0f}, 0.30f, 0.12f, 0.12f, lin(0.20f, 0.15f, 0.10f), 0u, 3u, 12u);
             b.segment(Vec3f{0.35f, 0.70f, 0.0f}, Vec3f{0.35f, 1.55f, 0.0f}, 0.03f, lin(0.45f, 0.35f, 0.20f), 0u, 0u);
             b.box(Vec3f{0.37f, 1.22f, -0.02f}, Vec3f{0.85f, 1.52f, 0.02f}, lin(1.0f, 1.0f, 1.0f), 1u, 0u);  // team flag
+            break;
+        }
+        case Gpu3DItemShape::Hedge: {
+            for (int j = 0; j < 19; ++j) {
+                const float a = static_cast<float>(j) * 2.39996f;
+                const float r = 0.21f * std::sqrt(static_cast<float>(j));
+                const float green = 0.18f + 0.07f * std::sin(3.7f * a);
+                b.ellipsoid({r * std::cos(a), 0.82f - r * 0.48f, r * std::sin(a)},
+                            {0.48f, 0.72f + 0.18f * std::cos(a), 0.44f},
+                            lin(green * 0.76f, green, green * 0.41f), 0u, 3u, 6u, 4u);
+            }
             break;
         }
         case Gpu3DItemShape::Plant: {
@@ -490,7 +501,7 @@ float gpu_surround_berm(float x_tiles, float z_tiles, float map_w, float map_h, 
         const float mesa = smoothstep_f(1.5f, 3.5f, base_h_gameplay);
         return (0.30f * smoothstep_f(0.5f, 5.0f, d) + und * 1.3f * smoothstep_f(0.0f, 2.0f, d)) * mesa;
     }
-    return 0.42f * smoothstep_f(0.5f, 5.0f, d) + und * smoothstep_f(0.0f, 2.0f, d);
+    return 0.74f * smoothstep_f(0.2f, 3.8f, d) + und * 1.8f * smoothstep_f(0.0f, 2.0f, d);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -599,14 +610,15 @@ bool convert_baked_glb(const BakedGltfCpu& cpu, const std::vector<Gpu3DBakeTextu
                 b *= srgb_to_linear(static_cast<float>(t.rgba[o + 2u]) / 255.0f);
             }
         }
-        const bool team = s.team_slot != 0u;
+        // Slots 3 and 4 are painted pennants and clay. Preserve their authored colors and textures.
+        const bool team = s.team_slot == 1u || s.team_slot == 2u;
         d.color[0] = team ? kTeamNeutral : r;
         d.color[1] = team ? kTeamNeutral : g;
         d.color[2] = team ? kTeamNeutral : b;
         d.color[3] = 1.0f;
         const bool skinned = (s.flags & kRigidFlagSkinned) != 0u;
         d.meta[0] = skinned ? s.j0 : static_cast<uint16_t>(s.node_idx);
-        d.meta[1] = static_cast<uint16_t>(std::min<uint8_t>(s.team_slot, 2u));
+        d.meta[1] = static_cast<uint16_t>(std::min<uint8_t>(s.team_slot, 4u));
         const float em_luma = 0.2126f * em[0] + 0.7152f * em[1] + 0.0722f * em[2];
         d.meta[2] = team ? uint16_t{4u} : material_slot_for(pbr[0], pbr[1], em_luma);
         // Bit 0: sample u_model_albedo per pixel; bits 1..15: (layer + 1). Team slots stay solid team-tinted chitin.
@@ -801,7 +813,7 @@ void build_heightfield(const ants::sim::Grid& grid, Gpu3DHeightfield& out) {
                 }
             }
         }
-        ys.swap(smooth_y);
+        for (size_t i = 0; i < n; ++i) ys[i] += (smooth_y[i] - ys[i]) * 0.25f;
     }
 
     // Distance-graded shore wetness (0 = water, 1..3 = damp shoreline bank falloff) + 3x3 corner-rounding smoothing
@@ -844,7 +856,7 @@ void build_heightfield(const ants::sim::Grid& grid, Gpu3DHeightfield& out) {
     }
     // Signed distance-like shore field centered at 0.50 (waterline):
     //   deep water (>= 2 tiles from land) = 1.00, water edge = 0.82, land shore = 0.18, 2 tiles inland = 0.05, inland = 0.00.
-    // Two passes of 3x3 corner-rounding smoothing turn every 90-degree island/pond corner into a smooth organic curve!
+    // Retain the tile centre through diagonals. The shader rounds the shoulders at sub-tile resolution.
     std::vector<uint8_t> land_dist(n, 3u);
     for (size_t i = 0u; i < n; ++i) {
         if (water[i] == 0u) land_dist[i] = 0u;
@@ -881,12 +893,8 @@ void build_heightfield(const ants::sim::Grid& grid, Gpu3DHeightfield& out) {
         }
     }
     smooth_channel_3x3(ch_sand, w, hgt);
-    smooth_channel_3x3(ch_sand, w, hgt);
-    smooth_channel_3x3(ch_mud, w, hgt);
     smooth_channel_3x3(ch_mud, w, hgt);
     smooth_channel_3x3(ch_slate, w, hgt);
-    smooth_channel_3x3(ch_slate, w, hgt);
-    smooth_channel_3x3(ch_wet, w, hgt);
     smooth_channel_3x3(ch_wet, w, hgt);
 
     out.material_rgba.resize(n * 4u);
@@ -939,14 +947,14 @@ std::vector<uint8_t> make_terrain_albedo_layer(uint32_t layer, uint32_t size) {
     const uint32_t s = std::max(size, 4u);
     std::vector<uint8_t> px(static_cast<size_t>(s) * s * 4u);
     static constexpr float kBase[kGpuWorldTerrainLayers][3] = {
-        {0.21f, 0.43f, 0.11f},  // 0 grass (lush saturated emerald backyard lawn)
+        {0.36f, 0.30f, 0.21f},  // 0 grass (dry grass and loam)
         {0.37f, 0.26f, 0.14f},  // 1 dirt (rich dark garden soil loam)
         {0.44f, 0.42f, 0.38f},  // 2 rock (weathered fieldstone)
         {0.68f, 0.58f, 0.39f},  // 3 sand (warm golden shoreline sand / gravel)
         {0.19f, 0.13f, 0.08f},  // 4 mud (dark damp backyard mud)
         {0.47f, 0.46f, 0.43f},  // 5 slate (mineral stone paving)
         {0.68f, 0.36f, 0.17f},  // 6 canyon mesa (warm terracotta-ochre sandstone)
-        {0.18f, 0.32f, 0.10f},  // 7 moss (deep velvety backyard surround)
+        {0.23f, 0.26f, 0.14f},  // 7 moss (deep velvety backyard surround)
     };
     const uint32_t l = layer % kGpuWorldTerrainLayers;
     const float cells = 8.0f;
@@ -1105,7 +1113,7 @@ void smooth_channel_3x3(std::vector<float>& buf, uint32_t w, uint32_t h) {
                                       buf[static_cast<size_t>(zu) * w + x] + buf[static_cast<size_t>(zd) * w + x]) +
                               (buf[static_cast<size_t>(zu) * w + xl] + buf[static_cast<size_t>(zu) * w + xr] +
                                buf[static_cast<size_t>(zd) * w + xl] + buf[static_cast<size_t>(zd) * w + xr]);
-            tmp[i] = sum * (1.0f / 16.0f);
+            tmp[i] = 0.70f * buf[i] + 0.30f * sum * (1.0f / 16.0f);
         }
     }
     buf.swap(tmp);

@@ -57,7 +57,7 @@ Gpu3DSceneRenderer::~Gpu3DSceneRenderer() {
 }
 
 uint32_t Gpu3DSceneRenderer::pipeline_count() const noexcept {
-    const GpuPipeline* all[] = {&terrain_pso_, &terrain_shadow_pso_, &model_pso_, &model_shadow_pso_,
+    const GpuPipeline* all[] = {&sky_pso_, &terrain_pso_, &terrain_shadow_pso_, &model_pso_, &model_shadow_pso_,
                                 &water_pso_, &disc_pso_, &billboard_alpha_pso_, &billboard_add_pso_,
                                 &beam_pso_, &composite_easu_pso_, &composite_blit_pso_};
     uint32_t n = 0u;
@@ -124,7 +124,7 @@ Gpu3DFrameVS Gpu3DSceneRenderer::pack_frame_vs(const Gpu3DFrame& frame, const Ma
     } else {
         set4(vs.pose, 1.0f, 0.0f, 1.0f, 1.0f);
     }
-    set4(vs.world, std::max(frame.terrain.surround_margin, 0.0f), frame.terrain.is_canyon ? 1.0f : 0.0f,
+    set4(vs.world, std::max(frame.terrain.surround_margin, 0.0f), frame.terrain.volcano ? 2.0f : (frame.terrain.is_canyon ? 1.0f : 0.0f),
          frame.terrain.water_surface, frame.terrain.lift);
     return vs;
 }
@@ -147,7 +147,8 @@ Gpu3DFrameFS Gpu3DSceneRenderer::pack_frame_fs(const Gpu3DFrame& frame) noexcept
     for (size_t i = 0; i < 8u; ++i) {
         set4(fs.materials[i], frame.materials[i].x, frame.materials[i].y, frame.materials[i].z, frame.materials[i].w);
     }
-    set4(fs.world_fs, std::max(frame.terrain.surround_margin, 0.0f), frame.terrain.is_canyon ? 1.0f : 0.0f,
+    set4(fs.environment, frame.terrain.photos ? 1.0f : 0.0f, frame.cam_up.y, 0.0f, 0.0f);
+    set4(fs.world_fs, std::max(frame.terrain.surround_margin, 0.0f), frame.terrain.volcano ? 2.0f : (frame.terrain.is_canyon ? 1.0f : 0.0f),
          frame.terrain.water_surface, std::clamp(frame.terrain.hyper_fx, 0.0f, 1.0f));
     return fs;
 }
@@ -173,6 +174,18 @@ bool Gpu3DSceneRenderer::init(Gpu3DDevice& device, SDL_GPUTextureFormat composit
     linear_repeat_ = device.create_sampler(GpuSamplerKind::LinearRepeat);
     shadow_cmp_ = device.create_sampler(GpuSamplerKind::ShadowCompare);
     if (!point_clamp_ || !linear_clamp_ || !linear_repeat_ || !shadow_cmp_) return fail("samplers");
+
+    {
+        Gpu3DPipelineDesc d{};
+        d.vs = Gpu3DShaderId::FullscreenVs;
+        d.ps = Gpu3DShaderId::SkyPs;
+        d.color_format = hdr_format_;
+        d.depth_format = depth;
+        d.depth_test = d.depth_write = false;
+        d.name = "gpu3d_sky";
+        sky_pso_ = device.create_pipeline(d);
+        if (!sky_pso_) return fail("sky pipeline");
+    }
 
     // --- Terrain ---------------------------------------------------------------------------------
     {
@@ -369,6 +382,7 @@ bool Gpu3DSceneRenderer::init(Gpu3DDevice& device, SDL_GPUTextureFormat composit
 
 void Gpu3DSceneRenderer::shutdown() {
     if (device_ != nullptr) device_->wait_idle();
+    sky_pso_.reset();
     terrain_pso_.reset();
     terrain_shadow_pso_.reset();
     model_pso_.reset();
@@ -517,6 +531,14 @@ bool Gpu3DSceneRenderer::render(Gpu3DContext& ctx, const Gpu3DFrame& frame, cons
         return b.vertices != nullptr && *b.vertices && b.indices != nullptr && *b.indices && b.instances != nullptr &&
                *b.instances && b.index_count > 0u && b.instance_count > 0u;
     };
+    const auto* photos = frame.terrain.photos;
+    const auto garden = photos ? photos->garden.get() : mat_tex.get();
+    const auto bind_photos = [&](uint32_t slot) {
+        ctx.bind_fragment_texture(slot, photos ? photos->albedo.get() : white_array_.get(), linear_repeat_);
+        ctx.bind_fragment_texture(slot + 1u, photos ? photos->normal.get() : white_array_.get(), linear_repeat_);
+        ctx.bind_fragment_texture(slot + 2u, photos ? photos->rh.get() : white_array_.get(), linear_repeat_);
+        ctx.bind_fragment_texture(slot + 3u, garden, linear_repeat_);
+    };
     auto draw_models = [&](bool shadow_pass) {
         ctx.bind_pipeline(shadow_pass ? model_shadow_pso_ : model_pso_);
         const uint8_t first_layer = 0u;
@@ -538,6 +560,7 @@ bool Gpu3DSceneRenderer::render(Gpu3DContext& ctx, const Gpu3DFrame& frame, cons
                     ctx.bind_fragment_texture(0u, shadow_map_.get(), shadow_cmp_);
                     const GpuTexture& alb = (b.albedo_array != nullptr && *b.albedo_array) ? *b.albedo_array : white_array_;
                     ctx.bind_fragment_texture(1u, alb.get(), linear_repeat_);
+                    bind_photos(2u);
                 }
                 ctx.bind_vertex_buffer(0u, *b.vertices);
                 ctx.bind_vertex_buffer(1u, *b.instances);
@@ -554,6 +577,7 @@ bool Gpu3DSceneRenderer::render(Gpu3DContext& ctx, const Gpu3DFrame& frame, cons
         if (!shadow_pass) {
             ctx.bind_fragment_texture(0u, shadow_map_.get(), shadow_cmp_);
             ctx.bind_fragment_texture(1u, terrain_albedo.get(), linear_repeat_);
+            bind_photos(3u);
             ctx.bind_fragment_texture(2u, mat_tex.get(), linear_clamp_);
         }
         ctx.bind_vertex_buffer(0u, grid_vb_);
@@ -591,6 +615,9 @@ bool Gpu3DSceneRenderer::render(Gpu3DContext& ctx, const Gpu3DFrame& frame, cons
         }
         ctx.set_viewport(0.0f, 0.0f, static_cast<float>(plan.render_w), static_cast<float>(plan.render_h));
         ctx.push_fragment_uniforms(0u, &fs, kFsSize);
+        ctx.bind_pipeline(sky_pso_);
+        ctx.bind_fragment_texture(0u, garden, linear_repeat_);
+        ctx.draw(3u);
         draw_terrain(false);
         draw_models(false);
 

@@ -23,3 +23,4 @@
 #include "gpu3d_shaders/vs_fullscreen.inc"
 #include "gpu3d_shaders/ps_composite_easu.inc"
 #include "gpu3d_shaders/ps_composite_blit.inc"
+#include "gpu3d_shaders/ps_sky.inc"

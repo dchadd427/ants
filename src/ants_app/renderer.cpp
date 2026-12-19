@@ -307,7 +307,8 @@ void Renderer::set_hyperrealism_preview(bool enabled) noexcept {
 }
 
 bool Renderer::load_hyper_photo_assets(const std::string& dir) {
-    return renderer_3d_ ? renderer_3d_->load_hyper_photo_assets(dir) : false;
+    if (gpu_world_3d_) return gpu_world_3d_->load_photos(dir);
+    return renderer_3d_ && renderer_3d_->load_hyper_photo_assets(dir);
 }
 
 bool Renderer::hyperrealism_preview() const noexcept { return hyperrealism_preview_; }

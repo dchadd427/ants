@@ -1,13 +1,7 @@
-// Stage 2B terrain pass, upgraded to Hyperrealism parity in Stage 2D (Epic #339 Milestone D).
-// Heightfield grid displaced in the vertex stage from an R16_UNORM elevation texture, extended past the map by an
-// organic backyard surround (u_world.x tiles), with organic wobble on drowned banks and canyon walls. The pixel
-// stage blends an 8-layer procedural albedo array (grass, dirt, rock, sand, mud, slate, sandstone, moss) through a
-// per-tile material texture (R sand / gravel, G mud, B slate, A shore wetness) sampled with a domain warp, so every
-// material boundary is rounded and organic instead of following the tile grid. Wet banks darken and gloss towards
-// the water, pond beds get animated sunlit caustics, Grand Canyon walls get banded sandstone strata.
-// Entry points: vs_terrain, vs_terrain_shadow, ps_terrain.
-
+// Native heightfield, photo materials, backyard perimeter and volcanic terrain.
+#define PHOTO_TERRAIN
 #include "gpu3d_shadow.hlsli"
+#include "gpu3d_photo.hlsli"
 
 [[vk::combinedImageSampler]][[vk::binding(0, 0)]]
 Texture2D<float4> u_height_tex : register(t0, space0);
@@ -63,7 +57,7 @@ float terrain_berm(float2 xz, float base_h) {
         float mesa = smoothstep(1.5f, 3.5f, base_h - u_world.w);
         return (0.30f * smoothstep(0.5f, 5.0f, d) + und * 1.3f * smoothstep(0.0f, 2.0f, d)) * mesa;
     }
-    return 0.42f * smoothstep(0.5f, 5.0f, d) + und * smoothstep(0.0f, 2.0f, d);
+    return 0.74f * smoothstep(0.2f, 3.8f, d) + und * 1.8f * smoothstep(0.0f, 2.0f, d);
 }
 
 float terrain_base_height(float2 xz) {
@@ -71,11 +65,10 @@ float terrain_base_height(float2 xz) {
     return u_height_tex.SampleLevel(u_height_samp, uv, 0.0f).r * u_terrain.x;
 }
 
-// Shared domain warp so terrain shoreline & water sheet share the exact same smooth rounded curve.
-float2 terrain_shore_warp(float2 xz) {
-    float2 w = float2(gpu3d_noise(xz * 0.75f), gpu3d_noise(xz * 0.75f + 17.3f)) - 0.5f;
-    w = w * 0.52f + (float2(gpu3d_noise(xz * 2.4f + 5.1f), gpu3d_noise(xz * 2.4f + 9.7f)) - 0.5f) * 0.16f;
-    return w;
+// The four mirrored vents are centred on the 2x2 blocked corner cells of Volcano.
+float vent_radius(float2 p, float2 map) {
+    float2 q = min(p, map - p) - 2.0f;
+    return length(q) * (0.88f + 0.24f * gpu3d_noise(p * 4.5f));
 }
 
 // Full visual height: heightfield + surround berm + smooth rounded pond basin sculpting & organic canyon wall relief.
@@ -84,14 +77,18 @@ float terrain_height_at(float2 xz) {
     float2 map = terrain_map_size();
     float outside = terrain_outside(xz);
     float inside_mask = 1.0f - smoothstep(0.0f, 0.8f, outside);
-    float h = terrain_base_height(xz);
+    float h = terrain_base_height(u_world.y > 0.5f ? gpu3d_shoulders(xz) : xz);
     if (u_world.y > 0.5f) {
+        if (u_world.y > 1.5f) {
+            float r = vent_radius(xz, map);
+            h += 1.86f * pow(saturate((1.68f - r) / 1.16f), 1.35f) - 0.53f * (1.0f - smoothstep(0.23f, 0.52f, r));
+        }
         float h01 = saturate((h - u_world.w) / 3.912f);
         float wall = 4.0f * h01 * (1.0f - h01);
         h += ((gpu3d_noise(xz * 2.1f + 5.0f) - 0.5f) * 0.95f + (gpu3d_noise(xz * 5.7f) - 0.5f) * 0.28f) * wall;
     } else if (u_world.w > 0.001f) {
         // Smooth rounded pond contour driven by corner-rounded u_mat_vs_tex.a (0.50 = waterline).
-        float wet = u_mat_vs_tex.SampleLevel(u_mat_vs_samp, (xz + terrain_shore_warp(xz)) / map, 0.0f).a;
+        float wet = u_mat_vs_tex.SampleLevel(u_mat_vs_samp, gpu3d_bank(xz) / map, 0.0f).a;
         float basin = smoothstep(0.42f, 0.62f, wet);
         float deep = smoothstep(0.62f, 0.94f, wet);
         float target_y = u_world.w - basin * 0.24f - deep * 0.26f;
@@ -157,7 +154,7 @@ float4 ps_terrain(TerrainOut input) : SV_Target0 {
     bool canyon = u_world_fs.y > 0.5f;
 
     // Domain-warped material lookup: rounded, noise-feathered boundaries instead of straight tile seams.
-    float2 warp = terrain_shore_warp(xz);
+    float2 warp = gpu3d_bank(xz) - xz;
     float4 mat = u_mat_tex.Sample(u_mat_samp, (xz + warp) / map);
     float edge_n = gpu3d_noise(xz * 6.5f) - 0.5f;
     float w_sand = smoothstep(0.28f, 0.72f, mat.r + edge_n * 0.28f);
@@ -214,7 +211,7 @@ float4 ps_terrain(TerrainOut input) : SV_Target0 {
         float d = abs(xz.x - map.x * 0.5f - 1.52f * sin(0.53f * xz.y) - 0.58f * sin(xz.y * 1.18f) - 0.46f * silt);
         float w_river = (1.0f - smoothstep(0.67f, 0.92f, d)) * (1.0f - smoothstep(0.4f, 1.4f, y));
         float rip = 0.78f + 0.34f * gpu3d_noise(xz * float2(9.0f, 38.0f) + float2(0.0f, -t * 1.8f));
-        float3 river = float3(0.045f, 0.24f, 0.29f) * rip;
+        float3 river = float3(0.022f, 0.135f, 0.16f) * rip;
         float foam_r = (1.0f - smoothstep(0.0f, 0.11f, abs(d - 0.78f))) * silt * (1.0f - smoothstep(0.4f, 1.4f, y));
         floor_c = lerp(floor_c, river, w_river) + float3(0.18f, 0.24f, 0.24f) * foam_r;
         floor_c *= 0.42f + 0.58f * smoothstep(0.0f, 4.2f, 6.0f - abs(xz.x - map.x * 0.5f));
@@ -249,6 +246,101 @@ float4 ps_terrain(TerrainOut input) : SV_Target0 {
     albedo = lerp(albedo, albedo * float3(0.50f, 0.47f, 0.42f), saturate(wet_bank * 0.95f));
     roughness = lerp(roughness, 0.26f, saturate(wet_bank));
 
+    // Physical scale and channels match the garden plates (R roughness, G height, B trough).
+    float2 dry = xz * 0.25f;
+    float grain = gpu3d_noise(xz * 24.0f);
+    float pores = gpu3d_noise(xz * 53.0f);
+    float grit = (grain - 0.5f) * 0.38f + (pores - 0.5f) * 0.24f;
+    if (u_environment.x > 0.5f) {
+        float height = surfaces.Sample(surfaces_s, float3(dry, 0)).g;
+        dry += (height - 0.5f) * v.xz * 0.028f;
+        float3 soilUV = float3(dry, 0);
+        float3 mudUV = float3(xz * 0.2755f, 1);
+        float3 grassUV = float3(xz * 0.21f, 2);
+        // Crossfade a rotated secondary patch across low-frequency soil regions.
+        float3 rotated = float3(-dry.y * 0.74f + 0.23f, dry.x * 0.74f, 0);
+        float blend = smoothstep(0.26f, 0.72f, gpu3d_noise(xz * 0.42f));
+        float3 mineral = lerp(plates.Sample(plates_s, soilUV).rgb, plates.Sample(plates_s, rotated).rgb, blend);
+        float3 humus = plates.Sample(plates_s, mudUV).rgb;
+        float3 blades = plates.Sample(plates_s, grassUV).rgb;
+        float3 srh = lerp(surfaces.Sample(surfaces_s, soilUV).rgb, surfaces.Sample(surfaces_s, rotated).rgb, blend);
+        float3 mrh = surfaces.Sample(surfaces_s, mudUV).rgb;
+        float damp = smoothstep(0.22f, 0.74f, max(w_mud, wet_bank * 0.84f) + 0.14f * (mrh.g - srh.g));
+        float cover = smoothstep(0.56f, 0.75f, patch + grit * 0.22f) * 0.38f;
+        cover = max(cover, smoothstep(0.42f, 2.2f, outside) * 0.83f);
+        float3 soil = mineral * float3(0.86f, 0.78f, 0.68f) * (0.6f + 0.72f * patch);
+        soil = lerp(soil, blades * float3(0.86f, 2.42f, 1.38f), cover);
+        soil = lerp(soil, mineral * 1.25f, w_sand);
+        soil = lerp(soil, lerp(humus, mineral * 0.44f, 0.56f) * (1.06f - 0.42f * mrh.b), damp);
+        float3 rotatedN = normals.Sample(normals_s, rotated).xyz;
+        rotatedN.xy = float2(1.0f - rotatedN.y, rotatedN.x);
+        float3 ntex = lerp(normals.Sample(normals_s, soilUV).xyz, rotatedN, blend);
+        ntex = lerp(ntex, normals.Sample(normals_s, grassUV).xyz, cover);
+        ntex = lerp(ntex, normals.Sample(normals_s, mudUV).xyz, damp) * 2.0f - 1.0f;
+        float3 detail = float3(ntex.x, 0, -ntex.y);
+        n = normalize(n + (detail - n * dot(n, detail)) * 1.12f);
+        float rough = lerp(srh.r, surfaces.Sample(surfaces_s, grassUV).r, cover);
+        rough = lerp(rough, mrh.r * (0.92f - 0.35f * mrh.b), damp);
+        roughness = lerp(roughness, clamp(rough, 0.21f, 0.94f), 0.86f * (1.0f - river_spec));
+        sand = mineral;
+        mud = humus;
+        if (canyon) {
+            float mesa = smoothstep(3.1f, 3.89f, wp.y - lift);
+            float3 silt = lerp(soil, mineral * float3(1.85f, 1.92f, 2.0f), w_sand);
+            albedo = lerp(albedo, silt, mesa * 0.86f);
+            float moss = smoothstep(0.0f, 1.3f, outside) * mesa;
+            albedo = lerp(albedo, blades * float3(0.82f, 1.92f, 0.94f), moss);
+            albedo *= lerp(1.0f, 0.51f + 2.18f * mineral, 0.86f * (1.0f - river_spec));
+        } else {
+            albedo = lerp(soil, rock * (0.55f + mineral * 2.5f), w_rock);
+            albedo *= 1.0f - smoothstep(1.0f, 9.0f, outside) * 0.68f;
+        }
+    }
+    // Staggered split flagstones with dark dirt in the joints.
+    float2 paving = xz + 0.042f * edge_n;
+    paving.x += 0.5f * (floor(paving.y) % 2.0f);
+    float2 joint = abs(frac(paving) - 0.5f);
+    float face = 1.0f - smoothstep(0.436f, 0.5f, max(joint.x, joint.y));
+    float stone = 0.68f + 0.4f * gpu3d_hash12(floor(paving)) + grit;
+    albedo = lerp(albedo, slate * stone * (0.26f + 0.74f * face), w_slate * in_map);
+    // Small embedded stones with an occluded lip, fading below the pixel footprint.
+    float2 pebble = xz * 6.0f;
+    float2 pc = floor(pebble);
+    float pick = gpu3d_hash12(pc);
+    float2 local = frac(pebble) - 0.5f + 0.38f * (float2(gpu3d_hash12(pc + 4), gpu3d_hash12(pc + 9)) - 0.5f);
+    float peb = length(local * float2(1.0f, 1.34f));
+    float amount = smoothstep(0.78f, 0.94f, pick) * (1.0f - smoothstep(0.28f, 0.68f, fwidth(pebble.x)));
+    amount *= (1.0f - w_slate) * (1.0f - river_spec);
+    float lip = 1.0f - smoothstep(0.19f, 0.33f, peb);
+    float cap = 1.0f - smoothstep(0.13f, 0.22f, peb);
+    albedo *= (1.0f + grit) * (1.0f - amount * lip * 0.56f);
+    albedo = lerp(albedo, rock * (0.48f + pick * 0.68f), amount * cap);
+    n = normalize(n + float3(local.x, 0, local.y) * (amount * cap * 4.0f));
+
+    float3 emission = 0.0f;
+    if (u_world_fs.y > 1.5f) {
+        float y = wp.y - lift;
+        float r = vent_radius(xz, map);
+        float2 q = xz + 0.23f * gpu3d_fbm(xz * 1.9f + t * 0.08f);
+        float crack = abs(gpu3d_noise(q * 1.6f) - 0.5f);
+        float fissure = 1.0f - smoothstep(0.012f, 0.068f, crack);
+        float melt = 1.0f - smoothstep(0.15f, 0.87f, y);
+        float crater = 1.0f - smoothstep(0.30f, 0.52f, r);
+        float flow = gpu3d_fbm(q * 2.7f + float2(t * 0.16f, -t * 0.31f));
+        // Convecting crust. Narrow white-hot seams sit inside a broader orange edge glow.
+        float2 drift = float2(0.35f * sin(t * 0.05f + q.y * 0.11f), t * 0.045f);
+        float seam = gpu3d_voronoi_web(q * 0.46f + drift);
+        float heat = saturate(melt * (0.06f + smoothstep(0.71f, 0.99f, seam) + 0.18f * fissure
+                            + smoothstep(0.65f, 0.88f, flow)) + crater);
+        heat += fissure * (0.20f * slope + 0.36f * smoothstep(4.1f, 5.6f, y));
+        float3 basalt = (0.012f + 0.068f * flow) * float3(1.05f, 0.82f, 0.72f) * (0.48f + sand * 3.0f);
+        albedo = basalt * (1.0f + grit) * (1.0f - 0.42f * fissure) * (1.0f - 0.65f * melt);
+        albedo *= 0.65f + 0.66f * gpu3d_noise(xz * 0.72f);
+        emission = float3(3.4f, 0.18f, 0.002f) * heat * heat + float3(3.0f, 1.12f, 0.035f) * pow(heat, 5.0f);
+        emission += float3(0.34f, 0.039f, 0.004f) * (seam * seam + 0.13f) * exp(-max(0.0f, y) * 0.72f);
+        roughness = 0.48f + 0.24f * flow;
+        river_spec = 0.0f;
+    }
     float n_l = dot(n, normalize(u_key_dir.xyz));
     float shadow = gpu3d_shadow(input.light_clip, n_l);
 
@@ -259,7 +351,7 @@ float4 ps_terrain(TerrainOut input) : SV_Target0 {
     if (under > 0.5f) {
         float d01 = saturate(depth / 0.45f);
         float3 bed_mat = lerp(sand * 0.75f, lerp(mud, rock, 0.45f) * 0.68f, d01 * 0.65f);
-        float3 aqua = lerp(float3(0.55f, 0.86f, 0.82f), float3(0.14f, 0.50f, 0.56f), d01);
+        float3 aqua = lerp(float3(0.41f, 0.76f, 0.86f), float3(0.065f, 0.33f, 0.60f), d01);
         albedo = bed_mat * aqua;
         float caust = gpu3d_caustics(xz, t) * exp(-depth * 1.1f) * 0.42f * u_world_fs.w;
         color = gpu3d_shade(albedo, n, v, 0.0f, 0.76f, shadow) +
@@ -274,5 +366,10 @@ float4 ps_terrain(TerrainOut input) : SV_Target0 {
             color += u_key_color.rgb * rspec;
         }
     }
+    if (u_environment.x > 0.5f) color += garden_ibl(n, v, roughness, albedo);
+    color += emission;
+    float haze = smoothstep(7.5f, 11.95f, outside);
+    color = lerp(color, u_fog_color.rgb, max(smoothstep(11.0f, 11.96f, outside),
+                                           haze * smoothstep(0.78f, 0.96f, u_environment.y)));
     return float4(gpu3d_apply_fog(color, wp), 1.0f);
 }

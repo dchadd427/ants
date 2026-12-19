@@ -47,6 +47,7 @@ enum class Gpu3DShaderId : uint8_t {
     FullscreenVs,
     CompositeEasuPs,
     CompositeBlitPs,
+    SkyPs,
     Count
 };
 
@@ -145,6 +146,7 @@ struct Gpu3DTextureDesc {
     SDL_GPUTextureUsageFlags usage{SDL_GPU_TEXTUREUSAGE_SAMPLER};
     uint32_t width{1};
     uint32_t height{1};
+    uint32_t levels{1};
     uint32_t layers{1};  // array layers for SDL_GPU_TEXTURETYPE_2D_ARRAY
     const char* name{nullptr};
 };
@@ -287,6 +289,7 @@ public:
 
     /// Immediate (own command buffer) uploads for load-time data. Rows are tightly packed.
     bool upload_buffer(const GpuBuffer& dst, const void* data, uint32_t size, uint32_t offset = 0u);
+    bool generate_mips(const GpuTexture& texture);
     bool upload_texture(const GpuTexture& dst, uint32_t layer, const void* pixels, size_t byte_size);
     /// Synchronous download of one layer (tests / screenshots). Rows are tightly packed.
     bool read_texture(const GpuTexture& src, uint32_t layer, void* out_pixels, size_t byte_size);

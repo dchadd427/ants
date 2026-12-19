@@ -24,7 +24,7 @@ float gpu3d_shadow(float4 light_clip, float n_dot_l) {
     float3 sc = gpu3d_shadow_coord(light_clip);
     if (sc.x <= 0.0f || sc.x >= 1.0f || sc.y <= 0.0f || sc.y >= 1.0f || sc.z >= 1.0f) return 1.0f;
     float texel = u_key_color.w;
-    float bias = 0.0012f + 0.0030f * (1.0f - saturate(n_dot_l));
+    float bias = 0.00048f + 0.0012f * (1.0f - saturate(n_dot_l));
     float z = sc.z - bias;
     float vis = u_shadow_map.SampleCmpLevelZero(u_shadow_samp, sc.xy, z) * 2.0f;
     [unroll] for (int i = 0; i < 12; ++i) {

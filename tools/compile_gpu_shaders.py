@@ -55,6 +55,7 @@ SHADERS_3D = [
     ("FullscreenVs",     "gpu3d_composite.hlsl", "vs_fullscreen",     "vs"),
     ("CompositeEasuPs",  "gpu3d_composite.hlsl", "ps_composite_easu", "ps"),
     ("CompositeBlitPs",  "gpu3d_composite.hlsl", "ps_composite_blit", "ps"),
+    ("SkyPs",            "gpu3d_sky.hlsl",       "ps_sky",            "ps"),
 ]
 
 

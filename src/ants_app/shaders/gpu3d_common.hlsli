@@ -26,7 +26,7 @@ cbuffer Gpu3dFrameVS : register(b0, space1) {
     float4 u_cam_up;             // xyz = billboard up axis, w = map height (tiles)
     float4 u_terrain;            // x = height scale, y = grid cells per side, z = 1/height_tex_w, w = 1/height_tex_h
     float4 u_pose;               // x = pose texture width (texels), y = pose rows, z = 1/width, w = 1/rows
-    float4 u_world;              // x = surround margin (tiles), y = Grand Canyon (0/1), z = water surface y, w = lift
+    float4 u_world;              // x = surround margin (tiles), y = biome (0 garden, 1 canyon, 2 volcano), z = water surface y, w = lift
 };
 
 [[vk::binding(0, 3)]]
@@ -40,7 +40,8 @@ cbuffer Gpu3dFrameFS : register(b0, space3) {
     float4 u_scene_fs;           // x = terrain height scale, y = time (seconds), z = map width, w = map height (tiles)
     float4 u_team_colors[4];     // rgb = team tint, w = unused
     float4 u_materials[8];       // x = metallic, y = roughness, z = emissive, w = albedo array layer (< 0: none)
-    float4 u_world_fs;           // x = surround margin (tiles), y = Grand Canyon (0/1), z = water surface y, w = wet bank + caustics
+    float4 u_environment;        // photo set loaded, camera up Y, reserved
+    float4 u_world_fs;           // x = surround margin (tiles), y = biome (0 garden, 1 canyon, 2 volcano), z = water surface y, w = wet bank + caustics
 };
 
 static const float kPi = 3.14159265f;
@@ -101,6 +102,18 @@ float gpu3d_noise(float2 p) {
     float c = gpu3d_hash12(i + float2(0.0f, 1.0f));
     float d = gpu3d_hash12(i + float2(1.0f, 1.0f));
     return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+// Narrow the interpolation zone between cell centres without shifting straight banks.
+float2 gpu3d_shoulders(float2 p) {
+    float2 c = floor(p - 0.5f) + 0.5f;
+    float r = 0.32f + 0.10f * gpu3d_noise(p * 0.73f);
+    return c + smoothstep(0.5f - r, 0.5f + r, p - c);
+}
+
+float2 gpu3d_bank(float2 p) {
+    float2 warp = float2(gpu3d_noise(p * 0.75f), gpu3d_noise(p * 0.75f + 17.3f)) - 0.5f;
+    return gpu3d_shoulders(p + warp * 0.24f);
 }
 
 float gpu3d_fbm(float2 p) {
