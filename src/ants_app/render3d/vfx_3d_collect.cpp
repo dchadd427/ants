@@ -1786,6 +1786,87 @@ void collect_vfx_frame(const SceneList& scene,
     }
 }
 
+void collect_cliff_impact_vfx(const std::vector<CliffImpactVfx>& impacts,
+                              float min_tx, float max_tx,
+                              float min_tz, float max_tz,
+                              const ants::sim::WorldState* world_fog_guard,
+                              VfxFrameData& out) {
+    constexpr float kDurationSec = 0.72f;
+    constexpr float kMargin = 3.5f;
+    for (const CliffImpactVfx& imp : impacts) {
+        if (imp.elapsed < 0.0f || imp.elapsed >= kDurationSec) continue;
+        if (imp.x < min_tx - kMargin || imp.x > max_tx + kMargin ||
+            imp.z < min_tz - kMargin || imp.z > max_tz + kMargin) {
+            continue;
+        }
+        if (!tile_visible(world_fog_guard, imp.x, imp.z)) continue;
+
+        const float u = clamp01(imp.elapsed / kDurationSec);
+        const float scale = std::clamp(0.85f + imp.drop_h * 0.16f, 0.90f, 1.48f);
+        const uint32_t seed = (imp.ant_id * 73u + static_cast<uint32_t>(std::lround(imp.x * 29.0f))) ^
+                              (static_cast<uint32_t>(std::lround(imp.z * 53.0f)) << 9u);
+
+        // 1. Expanding earthy ground impact dust shockwave ring (crisp immediate slam punch at u = 0)
+        const float ring_a = smooth01((u + 0.03f) / 0.10f) * std::pow(1.0f - smooth01((u - 0.24f) / 0.76f), 1.25f);
+        if (ring_a > 0.02f) {
+            out.alpha_discs.push_back(VfxGroundDisc3D{
+                imp.x, 0.024f, imp.z, lerpf(0.26f, 1.32f, std::pow(u, 0.56f)) * scale,
+                u, u * 0.7f, lerpf(0.18f, 0.07f, u), hash01(seed + 3u),
+                0.76f, 0.67f, 0.53f, ring_a * 0.84f,
+                1.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+        // 2. Crisp brief bright rim shockwave right at slam touchdown
+        if (u < 0.46f) {
+            const float ru = u / 0.46f;
+            const float ra = smooth01((ru + 0.04f) / 0.14f) * (1.0f - smooth01((ru - 0.25f) / 0.75f));
+            if (ra > 0.02f) {
+                out.additive_discs.push_back(VfxGroundDisc3D{
+                    imp.x, 0.028f, imp.z, lerpf(0.24f, 1.18f, std::pow(ru, 0.52f)) * scale,
+                    ru, -ru * 0.9f, lerpf(0.14f, 0.06f, ru), hash01(seed + 11u),
+                    0.96f, 0.80f, 0.56f, ra * 0.48f,
+                    1.0f, 0.0f, 0.0f, 0.0f
+                });
+            }
+        }
+        // 3. Radial billowing dirt dust cloud puffs fanning outward in 360 deg
+        for (int i = 0; i < 10; ++i) {
+            const uint32_t s = seed + 37u + static_cast<uint32_t>(i) * 17u;
+            const float ang = (static_cast<float>(i) / 10.0f) * kTwoPi + (hash01(s) - 0.5f) * 0.34f;
+            const float rad = lerpf(0.14f, (0.95f + hash01(s + 1u) * 0.32f) * scale, std::pow(u, 0.60f));
+            const float py = 0.12f + (0.44f + hash01(s + 2u) * 0.24f) * std::sin(clamp01(u * 1.08f) * kPi * 0.78f);
+            const float env = smooth01((u + 0.04f) / 0.16f) * std::pow(1.0f - smooth01((u - 0.34f) / 0.66f), 1.30f);
+            if (env < 0.025f) continue;
+            const float tone = lerpf(0.64f, 0.80f, hash01(s + 3u));
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                imp.x + std::cos(ang) * rad, py, imp.z + std::sin(ang) * rad,
+                (0.24f + hash01(s + 4u) * 0.18f) * lerpf(0.55f, 1.25f, u) * scale,
+                u, 0.94f, (i % 2 == 0 ? 1.0f : -1.0f) * u * 1.9f + ang, hash01(s + 5u),
+                tone, tone * 0.88f, tone * 0.72f, env * 0.74f,
+                1.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+        // 4. Ballistic dirt clod pebbles kicking up around impact crater
+        const float dt = u * 0.52f;
+        for (int i = 0; i < 6; ++i) {
+            const uint32_t s = seed + 211u + static_cast<uint32_t>(i) * 19u;
+            const float ang = (static_cast<float>(i) / 6.0f) * kTwoPi + hash01(s) * 0.55f;
+            const float spd_h = (1.15f + hash01(s + 1u) * 1.15f) * scale;
+            const float spd_y = (1.85f + hash01(s + 2u) * 1.15f) * scale;
+            const float py = 0.08f + spd_y * dt - 5.4f * dt * dt;
+            if (py < 0.02f) continue;
+            const float vy = spd_y - 10.8f * dt;
+            const float spin = std::atan2(std::cos(ang) * spd_h, vy);
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                imp.x + std::cos(ang) * spd_h * dt, py, imp.z + std::sin(ang) * spd_h * dt,
+                0.095f * (1.0f - 0.35f * u) * scale, u, 1.65f, spin, hash01(s + 3u),
+                0.56f, 0.45f, 0.34f, (1.0f - u * 0.75f) * 0.90f,
+                3.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+    }
+}
+
 void select_top_terrain_glows(const std::vector<VfxGlowCandidate>& candidates,
                               float cam_cx, float cam_cz,
                               size_t max_glows,

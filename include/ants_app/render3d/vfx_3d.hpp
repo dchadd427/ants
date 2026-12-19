@@ -129,6 +129,16 @@ struct VfxGlowCandidate {
     float priority{0.0f};
 };
 
+/// Presentation-only cliff-fall touchdown dust & shockwave event emitted by UnitsRenderer3D.
+struct CliffImpactVfx {
+    uint32_t ant_id{0};
+    float x{0.0f};
+    float y{0.0f};
+    float z{0.0f};
+    float drop_h{0.0f};
+    float elapsed{0.0f};
+};
+
 struct VfxFrameStats {
     uint32_t fire_walls{0};
     uint32_t bomb_sparks{0};
@@ -208,6 +218,13 @@ void collect_snow_storm_vfx(float min_tx, float max_tx,
                             float wind_gust,
                             const ants::sim::WorldState* world_fog_guard,
                             VfxFrameData& out);
+
+/// Appends ground impact dust bursts & shockwave rings for ants slamming onto terrain after a cliff fall (#361).
+void collect_cliff_impact_vfx(const std::vector<CliffImpactVfx>& impacts,
+                              float min_tx, float max_tx,
+                              float min_tz, float max_tz,
+                              const ants::sim::WorldState* world_fog_guard,
+                              VfxFrameData& out);
 
 /// Selects the top `max_glows` (<= 8) highest-priority glows closest to `(cam_cx, cam_cz)`.
 void select_top_terrain_glows(const std::vector<VfxGlowCandidate>& candidates,

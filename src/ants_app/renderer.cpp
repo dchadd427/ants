@@ -199,8 +199,8 @@ void ViewportCamera::pick_ground_at_offset(int32_t off_x, int32_t off_y, int32_t
     const double wx_tiles = (static_cast<double>(wx) + 0.5) * inv_tile;
     const double wz0 = (static_cast<double>(wy) + 0.5) * inv_tile;
     const double k = static_cast<double>(elevation_lift);
-    constexpr double kMaxElevTiles = 2.15;
-    constexpr int kSteps = 34;
+    constexpr double kMaxElevTiles = 4.50;
+    constexpr int kSteps = 56;
     const double wz_hi = wz0 + k * kMaxElevTiles;
     const double wz_lo = wz0 - 0.05;
     const double step = (wz_hi - wz_lo) / static_cast<double>(kSteps);

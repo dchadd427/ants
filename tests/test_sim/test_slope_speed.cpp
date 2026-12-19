@@ -1,9 +1,11 @@
-// Unit and integration tests for Issue #305: slope-based movement speed scaling and A* uphill weighting.
+// Unit and integration tests for Issue #305 (slope speed) and Issue #361 (sheer cliffs, knock-off falls, RAMPDEMO).
+#include "ants_assets/lvl_parser.hpp"
 #include "ants_sim/movement_tables.hpp"
 #include "ants_sim/sim_engine.hpp"
 #include "../common/test_assert.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <iomanip>
 #include <iostream>
@@ -180,6 +182,218 @@ int main() {
         SimulationEngine copy_eng(eng1);
         ASSERT_TRUE(copy_eng.has_elevation());
         ASSERT_EQ(copy_eng.state_hash().grid, eng1.state_hash().grid);
+    });
+
+    run_test_case("SS5. Sheer cliff blocking (|delta| >= 220) forces A* down ramp instead of cliff wall", [] {
+        // Pure cost table contract: sheer cliff steps blocked both up and down; ramp steps passable.
+        ASSERT_EQ(movement::slope_step_cost(20u, 220, false), 8000u);
+        ASSERT_EQ(movement::slope_step_cost(20u, -220, false), 8000u);
+        ASSERT_EQ(movement::slope_step_cost(20u, 815, false), 8000u);
+        ASSERT_EQ(movement::slope_step_cost(20u, -815, false), 8000u);
+        ASSERT_TRUE(movement::slope_step_cost(20u, 165, false) < 8000u);
+        ASSERT_EQ(movement::slope_step_cost(20u, -165, false), 20u);
+
+        // Build a sheer plateau x=4..9, y=2..5 (elev 720) with an east ramp x=10..14, y=3..4 down to -95.
+        SimulationEngine eng;
+        eng.init_test_world(20, 14, 361u, 600000u);
+        for (int32_t y = 0; y < 14; ++y) {
+            for (int32_t x = 0; x < 20; ++x) {
+                eng.set_tile_elevation(x, y, -95);
+            }
+        }
+        for (int32_t y = 2; y <= 5; ++y) {
+            for (int32_t x = 4; x <= 9; ++x) {
+                eng.set_tile_elevation(x, y, 720);
+            }
+        }
+        for (int32_t y = 3; y <= 4; ++y) {
+            for (int32_t x = 10; x <= 14; ++x) {
+                const int32_t step = 720 - ((x - 9) * (720 + 95)) / 5;
+                eng.set_tile_elevation(x, y, static_cast<int16_t>(step));
+            }
+        }
+
+        const uint32_t aid = eng.spawn_unit(0, AntType::Worker, TileCoord{6, 5});
+        eng.issue_move_order(aid, TileCoord{6, 7});
+        bool crossed_sheer_wall = false;
+        bool reached_valley = false;
+        int32_t prev_x = 6, prev_y = 5;
+        for (uint32_t t = 0u; t < 450u; ++t) {
+            eng.tick();
+            for (const auto& ant : eng.get_ant_snapshots()) {
+                if (ant.id != aid) continue;
+                if (ant.tile_x != prev_x || ant.tile_y != prev_y) {
+                    const int32_t de = std::abs(static_cast<int32_t>(eng.tile_elevation(TileCoord{ant.tile_x, ant.tile_y})) -
+                                                static_cast<int32_t>(eng.tile_elevation(TileCoord{prev_x, prev_y})));
+                    if (de >= movement::kCliffStepBlockDeltaMillitiles) {
+                        crossed_sheer_wall = true;
+                    }
+                    prev_x = ant.tile_x;
+                    prev_y = ant.tile_y;
+                }
+                if (ant.tile_x == 6 && ant.tile_y == 7 && ant.state != UnitState::Walking) {
+                    reached_valley = true;
+                }
+            }
+            if (reached_valley) break;
+        }
+        ASSERT_FALSE(crossed_sheer_wall);
+        ASSERT_TRUE(reached_valley);
+    });
+
+    run_test_case("SS6. Knockback over sheer cliff stretches flight, deals fall damage, blocks uphill knock", [] {
+        auto run_knock_case = [](int16_t top_elev, int16_t low_elev, AntType attacker_type, int32_t victim_hp,
+                                 uint32_t& air_ticks_out, int16_t& max_drop_out, int32_t& end_y_out,
+                                 int32_t& end_hp_out, bool& victim_died_out) {
+            SimulationEngine eng;
+            eng.init_test_world(20, 16, 42u, 600000u);
+            if (top_elev != low_elev) {
+                for (int32_t y = 0; y < 16; ++y) {
+                    for (int32_t x = 0; x < 20; ++x) {
+                        eng.set_tile_elevation(x, y, (y <= 5) ? top_elev : low_elev);
+                    }
+                }
+            }
+            const uint32_t atk = eng.spawn_unit(0, attacker_type, TileCoord{8, 4});
+            const uint32_t vic = eng.spawn_unit(1, AntType::Combat, TileCoord{8, 5});
+            eng.set_unit_hp_for_scenario(vic, victim_hp);
+            eng.execute_melee_attack(atk, vic);
+
+            air_ticks_out = 0u;
+            max_drop_out = 0;
+            end_y_out = 5;
+            end_hp_out = victim_hp;
+            victim_died_out = false;
+            for (uint32_t t = 0u; t < 160u; ++t) {
+                eng.tick();
+                bool found = false;
+                for (const auto& a : eng.get_ant_snapshots()) {
+                    if (a.id != vic) continue;
+                    found = true;
+                    if (a.flight_drop_elev > max_drop_out) max_drop_out = a.flight_drop_elev;
+                    if (a.state == UnitState::Knockback || a.state == UnitState::Flinch) {
+                        ++air_ticks_out;
+                    }
+                    end_y_out = a.tile_y;
+                    end_hp_out = static_cast<int32_t>(a.hp);
+                    if (a.state == UnitState::Dead) victim_died_out = true;
+                }
+                if (!found) {
+                    victim_died_out = true;
+                    end_hp_out = 0;
+                    break;
+                }
+            }
+        };
+
+        // 1. Flat knockback baseline vs massive 4-tile cliff knock-off (delta = 815 >= 450 -> +2 extra fall HP dmg)
+        uint32_t flat_air = 0u, cliff_air = 0u, mid_air = 0u;
+        int16_t flat_drop = 0, cliff_drop = 0, mid_drop = 0;
+        int32_t flat_y = 0, cliff_y = 0, mid_y = 0;
+        int32_t flat_hp = 0, cliff_hp = 0, mid_hp = 0;
+        bool flat_dead = false, cliff_dead = false, mid_dead = false;
+
+        run_knock_case(0, 0, AntType::Worker, 6, flat_air, flat_drop, flat_y, flat_hp, flat_dead);
+        run_knock_case(720, -95, AntType::Worker, 6, cliff_air, cliff_drop, cliff_y, cliff_hp, cliff_dead);
+        run_knock_case(300, 0, AntType::Worker, 6, mid_air, mid_drop, mid_y, mid_hp, mid_dead);
+
+        ASSERT_EQ(flat_drop, 0);
+        ASSERT_EQ(flat_hp, 5);            // 1 melee dmg, 0 fall dmg
+        ASSERT_GE(cliff_drop, 450);       // recorded sheer drop elevation
+        ASSERT_GT(cliff_air, flat_air);   // stretched midair cliff plummet
+        ASSERT_GE(cliff_y, 7);            // nudged cleanly past cliff toe onto open valley floor
+        ASSERT_EQ(cliff_hp, 3);           // 1 melee dmg + 2 massive cliff fall dmg = 3 HP lost!
+        ASSERT_GE(mid_drop, 200);
+        ASSERT_EQ(mid_hp, 4);             // 1 melee dmg + 1 medium cliff fall dmg = 2 HP lost!
+
+        // 2. Lethal cliff fall: 3-HP victim punched by Worker (1 melee + 2 fall = 3) dies on impact!
+        uint32_t lethal_air = 0u;
+        int16_t lethal_drop = 0;
+        int32_t lethal_y = 0, lethal_hp = 0;
+        bool lethal_dead = false;
+        run_knock_case(720, -95, AntType::Worker, 3, lethal_air, lethal_drop, lethal_y, lethal_hp, lethal_dead);
+        ASSERT_TRUE(lethal_dead);
+
+        // 3. Uphill sheer-cliff knockback is blocked (cannot punch a victim UP a sheer cliff wall)
+        SimulationEngine up_eng;
+        up_eng.init_test_world(20, 16, 42u, 600000u);
+        for (int32_t y = 0; y < 16; ++y) {
+            for (int32_t x = 0; x < 20; ++x) {
+                up_eng.set_tile_elevation(x, y, static_cast<int16_t>((y <= 5) ? 720 : -95));
+            }
+        }
+        const uint32_t up_atk = up_eng.spawn_unit(0, AntType::Combat, TileCoord{8, 7});
+        const uint32_t up_vic = up_eng.spawn_unit(1, AntType::Combat, TileCoord{8, 6});
+        up_eng.execute_melee_attack(up_atk, up_vic);
+        for (uint32_t t = 0u; t < 60u; ++t) up_eng.tick();
+        for (const auto& a : up_eng.get_ant_snapshots()) {
+            if (a.id == up_vic) {
+                ASSERT_GE(a.tile_y, 6);  // NEVER launched up onto sheer cliff y <= 5!
+            }
+        }
+    });
+
+    run_test_case("SS7. RAMPDEMO.LVL sheer cliff summit, walkable E/W ramps, 8 edible foods & Combat power-up", [] {
+        std::string map_path;
+        for (const char* cand : {
+                 "assets/maps/RAMPDEMO.LVL",
+                 "../assets/maps/RAMPDEMO.LVL",
+                 "../../assets/maps/RAMPDEMO.LVL",
+                 "../../../assets/maps/RAMPDEMO.LVL"}) {
+            if (std::filesystem::exists(cand)) {
+                map_path = cand;
+                break;
+            }
+        }
+        ASSERT_FALSE(map_path.empty());
+
+        ants::assets::LevelData lvl;
+        ASSERT_TRUE(lvl.load_from_file(map_path));
+        ASSERT_EQ(lvl.food_schedules().size(), 8u);
+
+        SimulationEngine eng;
+        eng.init(lvl, 361u);
+        eng.generate_ramp_demo_elevation();
+        ASSERT_TRUE(eng.has_elevation());
+
+        // Big sheer cliff summit at x=12..21, y=2..6 (720) dropping to valley floor (-95) at y=7..9
+        ASSERT_EQ(eng.tile_elevation(TileCoord{15, 5}), 720);
+        ASSERT_EQ(eng.tile_elevation(TileCoord{19, 5}), 720);
+        ASSERT_EQ(eng.tile_elevation(TileCoord{15, 6}), 720);
+        ASSERT_EQ(eng.tile_elevation(TileCoord{15, 7}), -95);
+        ASSERT_EQ(eng.tile_elevation(TileCoord{15, 8}), -95);
+        ASSERT_GE(static_cast<int32_t>(eng.tile_elevation(TileCoord{15, 6})) -
+                  static_cast<int32_t>(eng.tile_elevation(TileCoord{15, 7})),
+                  movement::kCliffStepBlockDeltaMillitiles);
+
+        // Both East (21..26) and West (7..12) summit ramps are smoothly walkable (every step |delta| < 220)
+        for (int32_t x = 21; x < 26; ++x) {
+            const int32_t d = std::abs(static_cast<int32_t>(eng.tile_elevation(TileCoord{x + 1, 4})) -
+                                       static_cast<int32_t>(eng.tile_elevation(TileCoord{x, 4})));
+            ASSERT_LT(d, movement::kCliffStepBlockDeltaMillitiles);
+        }
+        for (int32_t x = 7; x < 12; ++x) {
+            const int32_t d = std::abs(static_cast<int32_t>(eng.tile_elevation(TileCoord{x + 1, 4})) -
+                                       static_cast<int32_t>(eng.tile_elevation(TileCoord{x, 4})));
+            ASSERT_LT(d, movement::kCliffStepBlockDeltaMillitiles);
+        }
+
+        // Verify all 8 edible foods exist in sim grid, including both cliff-edge pretzels at (15,5) and (19,5)
+        const auto& foods = eng.grid().food_objects();
+        ASSERT_EQ(foods.size(), 8u);
+        bool has_west_pretzel = false;
+        bool has_east_pretzel = false;
+        for (const auto& f : foods) {
+            if (f.col == 15u && f.row == 5u && f.remaining > 0u) has_west_pretzel = true;
+            if (f.col == 19u && f.row == 5u && f.remaining > 0u) has_east_pretzel = true;
+        }
+        ASSERT_TRUE(has_west_pretzel);
+        ASSERT_TRUE(has_east_pretzel);
+
+        // Verify Combat Ant power-up placed near Green's East ramp exit at (27, 6)
+        const auto& pu_cell = eng.grid().get_cell(27u, 6u);
+        ASSERT_TRUE(pu_cell.has_powerup());
+        ASSERT_EQ(pu_cell.powerup_type, static_cast<uint8_t>(AntType::Combat));
     });
 
     std::cout << "\nSummary: " << g_test_count << " cases, " << g_assert_count << " assertions, "

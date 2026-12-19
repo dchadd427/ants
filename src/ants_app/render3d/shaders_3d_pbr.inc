@@ -1508,7 +1508,7 @@ void main() {
         vec2 sz = max(u_mapSize, vec2(1.0));
         vec2 euv = clamp(xz / sz, vec2(0.5) / sz, vec2(1.0) - vec2(0.5) / sz);
         vec2 ev = texture(u_elevTex, euv).rg;
-        gy += (ev.x * 65280.0 + ev.y * 255.0) * (2.0 / 65535.0);
+        gy += (ev.x * 65280.0 + ev.y * 255.0) * (4.5 / 65535.0);
     }
     v_local = a_unitQuad;
     v_worldXZ = xz;

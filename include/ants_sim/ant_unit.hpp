@@ -190,6 +190,7 @@ public:
     uint32_t    last_order_ms{0xFFFF0000u};  // +0x98: time of the last Order (auto-engage waits 2 s; the original's clock is large)
     bool        knock_flag{false};           // +0xb4: dud (bomb) or cornered (knock) flag of the flight order 0xA / 0xC
     TileCoord   flight_tile{-1, -1};         // +0xb0 of a flight: the landing tile (the ant is put on its centre at the end)
+    int16_t     flight_drop_elev{0};         // cliff drop elevation in millitiles for current knockback/blast flight (0 on flat maps)
     bool        removed{false};              // the ant object is gone (RemoveAnt); the entry stays for its id
     bool        audio_tracked{false};        // audio only (not hashed): the ant has started a clip sound that a clip change or the removal must stop (tracked sounds)
     uint32_t    burn_end_ms{0};              // end time of the dud burn overlay that freezes the ant (0 = none)

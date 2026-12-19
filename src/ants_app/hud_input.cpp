@@ -124,7 +124,7 @@ const sim::AntSnapshot* HUD::pick_ant_at(const sim::WorldState& world, int32_t w
     const sim::AntSnapshot* hit = nullptr;
     int64_t best_d2 = 0;
     const bool has_elev = (camera != nullptr && camera->has_elevation());
-    const int32_t max_dy = has_elev ? 3 : 1;
+    const int32_t max_dy = has_elev ? 5 : 1;
     const int32_t base_tx = world_x / 32;
     const int32_t base_ty = world_y / 32;
     for (int32_t dy = -1; dy <= max_dy; ++dy) {
@@ -164,7 +164,7 @@ const sim::AntSnapshot* HUD::pick_attackable_enemy_at(const sim::WorldState& wor
     const sim::AntSnapshot* hit = nullptr;
     int64_t best_d2 = 0;
     const bool has_elev = (camera != nullptr && camera->has_elevation());
-    const int32_t max_dy = has_elev ? 3 : 1;
+    const int32_t max_dy = has_elev ? 5 : 1;
     const int32_t base_tx = world_x / 32;
     const int32_t base_ty = world_y / 32;
     for (int32_t dy = -1; dy <= max_dy; ++dy) {

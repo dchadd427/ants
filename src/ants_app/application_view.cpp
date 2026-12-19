@@ -26,7 +26,7 @@ void Application::choose_zoom() {
         const std::string text = config_store_.get_string("zoom", "", 16);
         std::string why;
         float from_settings = zoom_wanted_;
-        if (zoom::parse_level(text, from_settings, why)) zoom_wanted_ = from_settings;
+        if (zoom::parse_level(text, from_settings, why, zoom::kIn3D)) zoom_wanted_ = from_settings;
         else std::cerr << "[Application] settings: zoom=" << why << " (ignored)" << std::endl;
     }
 }
@@ -52,7 +52,7 @@ void Application::apply_match_zoom() {
     const zoom::Limits limits = zoom_limits();
     if (renderer_->is_view_3d_active()) {
         const float bottom = std::max(zoom::floor_zoom(fit), limits.min_zoom);
-        const float top = std::min(limits.max_zoom, zoom::kIn);
+        const float top = limits.max_zoom;
         const float desired = std::isfinite(zoom_wanted_) && zoom_wanted_ > 0.0f ? zoom_wanted_ : zoom::kNormal;
         const float target = std::clamp(desired, std::min(bottom, top), top);
         renderer_->camera().zoom = target;
@@ -69,7 +69,7 @@ void Application::apply_match_zoom() {
 zoom::Limits Application::zoom_limits() const noexcept {
     if (!menu_settings_.zoom_enabled) return zoom::Limits::only_normal();
     if (renderer_ && renderer_->world_target_failed()) return zoom::Limits::only_normal();      // (a zoom is drawn through the target: with none there is only the original's picture)
-    return zoom::Limits::any();
+    return (renderer_ && renderer_->is_view_3d_active()) ? zoom::Limits::any_3d() : zoom::Limits::any();
 }
 
 void Application::apply_zoom_preference() {
@@ -95,7 +95,7 @@ void Application::apply_zoom_preference() {
         const zoom::Fit fit = zoom_fit();
         const zoom::Limits limits = zoom_limits();
         const float bottom = std::max(zoom::floor_zoom(fit), limits.min_zoom);
-        const float top = std::min(limits.max_zoom, zoom::kIn);
+        const float top = limits.max_zoom;
         const float desired = renderer_->is_view_3d_active()
             ? std::clamp(std::isfinite(zoom_wanted_) && zoom_wanted_ > 0.0f ? zoom_wanted_ : zoom::kNormal,
                          std::min(bottom, top), top)
@@ -116,7 +116,7 @@ void Application::update_smooth_zoom(float dt) {
     ViewportCamera& camera = renderer_->camera();
     const zoom::Limits limits = zoom_limits();
     const float bottom = std::max(zoom::floor_zoom(zoom_fit()), limits.min_zoom);
-    const float top = std::min(limits.max_zoom, zoom::kIn);
+    const float top = limits.max_zoom;
     const float target = std::clamp(zoom_target_, std::min(bottom, top), top);
     zoom_target_ = target;
     const float cur = camera.zoom;
@@ -172,7 +172,7 @@ void Application::enforce_zoom_limits() {
     ViewportCamera& camera = renderer_->camera();
     const zoom::Limits limits = zoom_limits();
     const float bottom = std::max(zoom::floor_zoom(zoom_fit()), limits.min_zoom);
-    const float top = std::min(limits.max_zoom, zoom::kIn);
+    const float top = limits.max_zoom;
     const float held = std::clamp(camera.zoom, std::min(bottom, top), top);
     if (held == camera.zoom) return;
     smooth_zoom_active_ = false;
@@ -198,7 +198,7 @@ bool Application::set_zoom(float level, int32_t anchor_x, int32_t anchor_y) {
     float target = zoom::kNormal;
     if (renderer_->is_view_3d_active()) {
         const float bottom = std::max(zoom::floor_zoom(fit), limits.min_zoom);
-        const float top = std::min(limits.max_zoom, zoom::kIn);
+        const float top = limits.max_zoom;
         target = std::clamp(level, std::min(bottom, top), top);
     } else {
         target = zoom::nearest(level, zoom::levels(fit, limits));
@@ -290,7 +290,7 @@ void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
         if (std::isfinite(amount) && std::fabs(amount) > 1e-6) {
             const zoom::Limits limits = zoom_limits();
             const float bottom = std::max(zoom::floor_zoom(zoom_fit()), limits.min_zoom);
-            const float top = std::min(limits.max_zoom, zoom::kIn);
+            const float top = limits.max_zoom;
             const float base = smooth_zoom_active_ ? zoom_target_ : renderer_->camera().zoom;
             const double factor = std::pow(2.0, std::clamp(amount, -6.0, 6.0) * 0.18);
             const float next = std::clamp(static_cast<float>(static_cast<double>(base) * factor),
@@ -584,7 +584,7 @@ bool Application::set_aspect(Aspect aspect) {
         const zoom::Limits limits = zoom_limits();
         const zoom::Fit fit = zoom_fit();
         const float bottom = std::max(zoom::floor_zoom(fit), limits.min_zoom);
-        const float top = std::min(limits.max_zoom, zoom::kIn);
+        const float top = limits.max_zoom;
         const float level = renderer_->is_view_3d_active()
             ? std::clamp(std::isfinite(zoom_wanted_) && zoom_wanted_ > 0.0f ? zoom_wanted_ : zoom::kNormal,
                          std::min(bottom, top), top)

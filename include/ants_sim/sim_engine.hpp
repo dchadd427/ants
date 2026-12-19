@@ -279,6 +279,8 @@ struct AntSnapshot {
     // Milliseconds until the current clip frame ends (the sim state is at a 50 ms tick boundary; the original's player runs on
     // the real clock, so the renderer predicts the frames and displacements that end before the next tick).
     uint16_t loco_left_ms{0};
+    // Vertical cliff elevation drop (millitiles, >0 when falling off elevated terrain) during knockback/blast flights.
+    int16_t  flight_drop_elev{0};
 };
 
 /**

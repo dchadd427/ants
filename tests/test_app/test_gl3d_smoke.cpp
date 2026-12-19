@@ -1102,7 +1102,9 @@ int main(int argc, char* argv[]) {
                 }
                 renderer.end_frame();
                 ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
-                ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+                // Animated non-grass flowers intentionally refresh the cheap dynamic shadow overlay,
+                // while sheet-lightning flashes MUST never rebuild the expensive cached static shadow map.
+                ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_static_rebuilt_this_frame);
 
                 // Advance into an active 3D cloud-to-ground lightning strike (seed 42 -> cycle 2 at 22.090 s primary peak
                 // & 22.230 s return-stroke peak): bolt + impact shockwave + sparks render cleanly without shadow busts!
@@ -1433,6 +1435,193 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(ant_cnt, 1u);
             ASSERT_EQ(std_cnt, 0u);
             ASSERT_EQ(cbt_cnt, 0u);
+
+            // Issue #361: Live-frame unhurried 3D death choreography + elevated cliff skeleton + cliff-fall
+            // parabolic gravity arc, tumbling animation, and touchdown impact dust VFX.
+            {
+                ants::sim::SimulationEngine elev_sim;
+                elev_sim.init_test_world(32u, 32u, 361u, 600000u);
+                for (int32_t y = 0; y < 32; ++y) {
+                    for (int32_t x = 0; x < 32; ++x) {
+                        elev_sim.set_tile_elevation(x, y, static_cast<int16_t>((y >= 3 && y <= 6 && x >= 10 && x <= 20) ? 720 : -95));
+                    }
+                }
+                elev_sim.tick();
+
+                TerrainRenderer3D elev_terrain;
+                std::string terr_err;
+                ASSERT_TRUE(elev_terrain.init(u_bundle.terrain_pack(), &terr_err));
+                elev_terrain.sync_map_and_fog(elev_sim.grid(), elev_sim.get_world_state(), {}, false);
+                ASSERT_TRUE(elev_terrain.has_sim_elevation());
+                const float summit_h = elev_terrain.sample_hyper_height(15.5f, 5.5f + UnitsRenderer3D::kGroundAnchorZOffset);
+                ASSERT_GT(summit_h, 2.50f);
+
+                units_chk.reset_flight_tracks();
+                const GlModelAsset* w_asset = units_chk.model(ants::sim::AntType::Worker, 0u);
+                const GlModelAsset* std_sk = units_chk.ant_skeleton_model();
+                ASSERT_TRUE(w_asset != nullptr && std_sk != nullptr);
+
+                auto step_live_death = [&](float t_sec, bool include_sim_ant, uint32_t sim_elapsed_ms,
+                                           uint32_t& out_ant, uint32_t& out_sk, size_t& out_boxes,
+                                           float& out_sk_y, uint64_t& out_hash) {
+                    ants::app::SceneList sc{};
+                    sc.map_width = 32u;
+                    sc.map_height = 32u;
+                    if (include_sim_ant) {
+                        ants::app::SceneAnt sa{};
+                        sa.id = 601u;
+                        sa.player_id = 0u;
+                        sa.type = ants::sim::AntType::Worker;
+                        sa.state = ants::sim::UnitState::Dead;
+                        sa.facing = 2u;
+                        sa.draw_x = 15 * 32 + 16;
+                        sa.draw_y = 5 * 32 + 16;
+                        sa.tile_x = 15;
+                        sa.tile_y = 5;
+                        sa.loco_clip = 102u;
+                        sa.clip_elapsed_ms = sim_elapsed_ms;
+                        sa.is_holding = true;
+                        sc.ants.push_back(sa);
+                    }
+                    std::vector<WaterRipple> rip;
+                    std::vector<InstanceData3D> boxes;
+                    units_chk.collect(sc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, t_sec, rip, boxes,
+                                      &elev_sim.grid(), 2, false, &elev_terrain);
+                    out_ant = 0u;
+                    out_sk = 0u;
+                    out_sk_y = -99.0f;
+                    for (const auto& dg : units_chk.draw_groups()) {
+                        if (dg.asset == w_asset) out_ant += dg.instance_count;
+                        if (dg.asset == std_sk) {
+                            out_sk += dg.instance_count;
+                            if (dg.instance_count > 0u) out_sk_y = units_chk.instances()[dg.base_instance].y;
+                        }
+                    }
+                    out_boxes = boxes.size();
+                    out_hash = units_chk.shadow_pose_hash();
+                };
+
+                uint32_t d_ant = 0u, d_sk = 0u;
+                size_t d_box = 0u;
+                float d_sk_y = 0.0f;
+                uint64_t h_a = 0ull, h_b = 0ull;
+                // Prime live clock at t = 10.00 s, then advance in smooth 0.05 s frames.
+                float t_cur = 10.00f;
+                step_live_death(t_cur, false, 0u, d_ant, d_sk, d_box, d_sk_y, h_a);
+                // Frame 0 of death at t = 10.05 s (live_frame = true -> registers linger_deaths_[601] with elapsed = 0.0)
+                t_cur += 0.05f;
+                step_live_death(t_cur, true, 0u, d_ant, d_sk, d_box, d_sk_y, h_a);
+                ASSERT_EQ(d_ant, 1u);
+                ASSERT_EQ(d_sk, 0u);
+                ASSERT_EQ(d_box, 1u);
+
+                // Advance to elapsed = 0.50 s: lay-down still playing slowly, lunchbox still held, 0 skeletons
+                for (int i = 0; i < 10; ++i) {
+                    t_cur += 0.05f;
+                    step_live_death(t_cur, true, static_cast<uint32_t>((i + 1) * 50), d_ant, d_sk, d_box, d_sk_y, h_a);
+                }
+                ASSERT_EQ(d_ant, 1u);
+                ASSERT_EQ(d_sk, 0u);
+                ASSERT_EQ(d_box, 1u);
+
+                // Advance to elapsed = 0.90 s: ant still laying down (1.05 s), lunchbox now hidden (>= 0.78 s)
+                for (int i = 0; i < 8; ++i) {
+                    t_cur += 0.05f;
+                    step_live_death(t_cur, true, static_cast<uint32_t>(500 + (i + 1) * 50), d_ant, d_sk, d_box, d_sk_y, h_a);
+                }
+                ASSERT_EQ(d_ant, 1u);
+                ASSERT_EQ(d_sk, 0u);
+                ASSERT_EQ(d_box, 0u);
+
+                // Sim removes the ant at kDeathMs (~0.95 s), advance to elapsed = 1.20 s:
+                // BOTH cross-fading ant body (< 1.32 s) AND elevated cliff skeleton (>= 1.10 s) render!
+                for (int i = 0; i < 6; ++i) {
+                    t_cur += 0.05f;
+                    step_live_death(t_cur, false, 0u, d_ant, d_sk, d_box, d_sk_y, h_a);
+                }
+                ASSERT_EQ(d_ant, 1u);
+                ASSERT_EQ(d_sk, 1u);
+                ASSERT_NEAR(d_sk_y, summit_h, 0.05f);
+
+                // Advance to elapsed = 1.80 s: body gone (>= 1.32 s), skeleton resting on elevated cliff summit!
+                for (int i = 0; i < 12; ++i) {
+                    t_cur += 0.05f;
+                    step_live_death(t_cur, false, 0u, d_ant, d_sk, d_box, d_sk_y, h_a);
+                }
+                ASSERT_EQ(d_ant, 0u);
+                ASSERT_EQ(d_sk, 1u);
+                ASSERT_NEAR(d_sk_y, summit_h, 0.05f);
+
+                // Advance into ground-sink phase (elapsed = 2.75 s): skeleton still active & shadow hash updates
+                for (int i = 0; i < 19; ++i) {
+                    t_cur += 0.05f;
+                    step_live_death(t_cur, false, 0u, d_ant, d_sk, d_box, d_sk_y, h_b);
+                }
+                ASSERT_EQ(d_ant, 0u);
+                ASSERT_EQ(d_sk, 1u);
+                ASSERT_NE(h_a, h_b);
+
+                // Advance past 3.15 s (elapsed = 3.25 s): skeleton cleanly vanished
+                for (int i = 0; i < 10; ++i) {
+                    t_cur += 0.05f;
+                    step_live_death(t_cur, false, 0u, d_ant, d_sk, d_box, d_sk_y, h_b);
+                }
+                ASSERT_EQ(d_ant, 0u);
+                ASSERT_EQ(d_sk, 0u);
+
+                // Cliff-fall parabolic gravity arc + head-over-heels tumbling + impact dust burst VFX
+                units_chk.reset_flight_tracks();
+                auto run_fall_frame = [&](float t_f, int32_t tile_y, ants::sim::UnitState st, int16_t drop_e,
+                                          InstanceData3D& inst_out) {
+                    ants::app::SceneList sc{};
+                    sc.map_width = 32u;
+                    sc.map_height = 32u;
+                    ants::app::SceneAnt sa{};
+                    sa.id = 602u;
+                    sa.player_id = 1u;
+                    sa.type = ants::sim::AntType::Worker;
+                    sa.state = st;
+                    sa.facing = 0u;
+                    sa.draw_x = 15 * 32 + 16;
+                    sa.draw_y = tile_y * 32 + 16;
+                    sa.tile_x = 15;
+                    sa.tile_y = tile_y;
+                    sa.flight_drop_elev = drop_e;
+                    sc.ants.push_back(sa);
+                    std::vector<WaterRipple> rip;
+                    std::vector<InstanceData3D> boxes;
+                    units_chk.collect(sc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, t_f, rip, boxes,
+                                      &elev_sim.grid(), 2, false, &elev_terrain);
+                    inst_out = InstanceData3D{};
+                    for (const auto& dg : units_chk.draw_groups()) {
+                        if (dg.asset == w_asset && dg.instance_count > 0u) {
+                            inst_out = units_chk.instances()[dg.base_instance];
+                        }
+                    }
+                };
+                InstanceData3D fall_inst{};
+                // Frame 0: ant standing on top of sheer cliff (y=5, summit_h > 2.5)
+                run_fall_frame(20.00f, 5, ants::sim::UnitState::Idle, 0, fall_inst);
+                ASSERT_GT(fall_inst.y, 2.50f);
+                // Frame 1: knocked over sheer cliff to valley floor (y=8, height ~ 0.0)
+                run_fall_frame(20.05f, 8, ants::sim::UnitState::Knockback, 815, fall_inst);
+                // Mid-flight (+0.35 s into ~1.13 s plummet): still high in midair & tumbling head-over-heels!
+                run_fall_frame(20.40f, 8, ants::sim::UnitState::Knockback, 815, fall_inst);
+                ASSERT_GT(fall_inst.y, 1.50f);
+                ASSERT_NEAR(fall_inst.flags, 2.0f, 1e-4f);
+                ASSERT_LT(fall_inst.extra, -1.0f);
+                const auto* fall_anchor = units_chk.overlay_anchor(602u);
+                ASSERT_TRUE(fall_anchor != nullptr && fall_anchor->y > 1.50f);
+                // Touchdown (+1.25 s): impact dust burst event emitted and collected into VFX discs & dust puffs
+                run_fall_frame(21.30f, 8, ants::sim::UnitState::Idle, 0, fall_inst);
+                ASSERT_FALSE(units_chk.cliff_impacts().empty());
+                VfxFrameData imp_vfx{};
+                collect_cliff_impact_vfx(units_chk.cliff_impacts(), 0.0f, 32.0f, 0.0f, 32.0f, nullptr, imp_vfx);
+                ASSERT_FALSE(imp_vfx.alpha_discs.empty());
+                ASSERT_FALSE(imp_vfx.alpha_billboards.empty());
+
+                elev_terrain.shutdown();
+            }
 
             // Verify 3D analytical ant eye blinking across all 6 ant classes (Idle, Walking, Carrying):
             // eyelid_closed_angle() > 0 drives collapse-free local +X eyelid hinge rotation via inst.phase in [0, 1].

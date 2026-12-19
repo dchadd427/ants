@@ -277,6 +277,24 @@ int SimulationEngineImpl::loco_step(AntUnit& a, uint32_t now) {
             const bool diag = (from_tile.x != to_tile.x && from_tile.y != to_tile.y);
             step_ms = movement::slope_step_duration_ms(step_ms, delta, diag);
         }
+    } else if (grid_.has_elevation() && a.flight_drop_elev >= 200 && step_ms != 0u &&
+               (a.loco_action == AntUnit::kActionHit || a.loco_action == AntUnit::kActionBlown ||
+                a.loco_action == AntUnit::kActionBlast)) {
+        uint16_t impact_frame = p.clip.count;
+        for (uint16_t k = 1u; k < p.clip.count; ++k) {
+            if (p.clip.event(k) == 3u) {
+                impact_frame = k;
+                break;
+            }
+        }
+        if (impact_frame > 1u && cur >= 1u && cur < impact_frame) {
+            const uint32_t air_frames = static_cast<uint32_t>(impact_frame - 1u);
+            const int32_t excess = std::max<int32_t>(0, static_cast<int32_t>(a.flight_drop_elev) - 150);
+            const uint32_t extra_air_ms = std::clamp<uint32_t>(
+                static_cast<uint32_t>((excess * 11) / 10), 220u, 880u);
+            const uint32_t add_ms = (extra_air_ms + air_frames / 2u) / air_frames;
+            step_ms = static_cast<uint16_t>(std::min<uint32_t>(65535u, static_cast<uint32_t>(step_ms) + add_ms));
+        }
     }
     p.next_ms += step_ms;
     if (loco_trace_enabled_) trace_loco(LocoTraceEvent::Kind::Step, a, e.dx, e.dy);
@@ -328,19 +346,49 @@ void SimulationEngineImpl::loco_on_step(AntUnit& a, StepEvt& e) {
         case AntUnit::kActionHit:                        // 0x101f5c1: a flight is walked by the clip's displacement
         case AntUnit::kActionBlown:
             if (e.status != 2) {
+                if (a.flight_drop_elev >= 200 && e.status == 1 && grid_.in_bounds(a.flight_tile)) {
+                    if (a.loco.cursor == 1u) {
+                        e.dx = centre_x(a.flight_tile) - a.pixel_x;
+                        e.dy = centre_y(a.flight_tile) - a.pixel_y;
+                    } else {
+                        e.dx = 0;
+                        e.dy = 0;
+                    }
+                }
                 walk_step(a, e);
             } else {                                     // the landing tile centre, then idle (the cleanup checks hp)
                 const TileCoord land = a.flight_tile;
+                const int16_t drop_elev = a.flight_drop_elev;
+                a.flight_drop_elev = 0;
                 set_position(a, centre_x(land), centre_y(land));
+                if (drop_elev >= 200) {
+                    take_hit(a, a.killer_team);
+                    if (drop_elev >= 450) take_hit(a, a.killer_team);
+                }
                 set_action(a, AntUnit::kActionIdle, static_cast<uint8_t>(a.facing), -1, -1, false);
             }
             break;
         case AntUnit::kActionBlast:                      // 0x101f624: bomb flight, the end is stun (or death, or retreat)
             if (e.status != 2) {
+                if (a.flight_drop_elev >= 200 && e.status == 1 && grid_.in_bounds(a.flight_tile)) {
+                    if (a.loco.cursor == 1u) {
+                        e.dx = centre_x(a.flight_tile) - a.pixel_x;
+                        e.dy = centre_y(a.flight_tile) - a.pixel_y;
+                    } else {
+                        e.dx = 0;
+                        e.dy = 0;
+                    }
+                }
                 walk_step(a, e);
             } else {
                 const TileCoord land = a.flight_tile;
+                const int16_t drop_elev = a.flight_drop_elev;
+                a.flight_drop_elev = 0;
                 set_position(a, centre_x(land), centre_y(land));
+                if (drop_elev >= 200) {
+                    take_hit(a, a.killer_team);
+                    if (drop_elev >= 450) take_hit(a, a.killer_team);
+                }
                 stun_or_die(a);
             }
             break;
@@ -886,6 +934,7 @@ void SimulationEngineImpl::path_complete(AntUnit& a, StepEvt& e) {
 
 void SimulationEngineImpl::loco_release(AntUnit& a) {
     a.loco_action = AntUnit::kActionNone;
+    a.flight_drop_elev = 0;
     a.pause_active = false;
     a.dive_flag = false;
     event_refresh(a);
@@ -971,7 +1020,10 @@ int SimulationEngineImpl::try_enter_tile(AntUnit& a, TileCoord nt) {
     if (a.orig_order == AntUnit::kOrderHome || own == ent || (ent.x >= 0 && own == TileCoord{ent.x, ent.y - 1})) {
         flags |= kOwnHillOk;
     }
-    if (can_enter(a, nt, flags)) return 1;
+    const bool cliff_blocked = grid_.has_elevation() && grid_.in_bounds(own) && grid_.in_bounds(nt) &&
+        (std::abs(static_cast<int32_t>(grid_.elevation_at(nt)) -
+                  static_cast<int32_t>(grid_.elevation_at(own))) >= movement::kCliffStepBlockDeltaMillitiles);
+    if (!cliff_blocked && can_enter(a, nt, flags)) return 1;
 
     // C. blocked
     const TileCoord final_tile = a.waypoints.empty() ? nt : a.waypoints.back();
@@ -1042,6 +1094,14 @@ int SimulationEngineImpl::try_enter_tile(AntUnit& a, TileCoord nt) {
 
 // CanEnter as AttackTile asks it (mask 0x40, and 0x140 for the step onto the target's own tile).
 bool SimulationEngineImpl::can_enter_attack_step(const AntUnit& a, TileCoord t, bool last) {
+    if (grid_.has_elevation()) {
+        const TileCoord own = pixel_tile(a);
+        if (grid_.in_bounds(own) && grid_.in_bounds(t) &&
+            std::abs(static_cast<int32_t>(grid_.elevation_at(t)) -
+                     static_cast<int32_t>(grid_.elevation_at(own))) >= movement::kCliffStepBlockDeltaMillitiles) {
+            return false;
+        }
+    }
     return can_enter(a, t, kIgnoreOccupant | (last ? kSkipQueueRules : 0u));
 }
 

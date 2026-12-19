@@ -36,8 +36,10 @@ inline constexpr float kNormal = 1.0f;
 inline constexpr float kDefault3D = 0.70710677f;
 /// Framing scale when zooming all the way out in 3D mode (shows 100% of map surrounded by lush meadow apron)
 inline constexpr double kMeadowFrameScale3D = 0.85;
-/// The most that the view zooms in: a world pixel is a crisp 2 x 2 square
+/// The most that the view zooms in (2D Classic): a world pixel is a crisp 2 x 2 square
 inline constexpr float kIn = 2.0f;
+/// Deeper macro close-up ceiling in 3D mode (4.0x = two full doublings past 1.0x)
+inline constexpr float kIn3D = 4.0f;
 /// The levels are the series 2^(k/4): four to a doubling
 inline constexpr int kStepsPerDoubling = 4;
 /// The smallest zoom that the settings key and --zoom accept (the map's own limit is never smaller than this: a 128 tile map over the original's picture needs 0.11)
@@ -97,6 +99,7 @@ struct Limits {
     float max_zoom{kIn};
 
     static constexpr Limits any() noexcept { return Limits{0.0f, kIn}; }
+    static constexpr Limits any_3d() noexcept { return Limits{0.0f, kIn3D}; }
     /// Only the original's picture: what a renderer that cannot make the offscreen target of a zoom can draw (a zoom, in or out, is drawn through it)
     static constexpr Limits only_normal() noexcept { return Limits{kNormal, kNormal}; }
     constexpr bool operator==(const Limits& o) const noexcept { return min_zoom == o.min_zoom && max_zoom == o.max_zoom; }
@@ -150,8 +153,10 @@ inline float floor_zoom(const Fit& fit) noexcept {
 /// picture), then the series below 1 as far as the map's limit allows, and the limit itself as the last level.
 inline std::vector<float> levels(const Fit& fit, const Limits& limits) {
     std::vector<float> out;
-    const float top = std::min(limits.max_zoom, kIn);
-    for (int k = kStepsPerDoubling; k >= 0; --k) {
+    const float max_cap = fit.whole_map_3d ? kIn3D : kIn;
+    const float top = std::min(limits.max_zoom, max_cap);
+    const int top_k = fit.whole_map_3d ? (kStepsPerDoubling * 2) : kStepsPerDoubling;
+    for (int k = top_k; k >= 0; --k) {
         const float z = series(k);
         if (k == 0 || z <= top * (1.0f + 1e-6f)) out.push_back(z);
     }
@@ -372,7 +377,7 @@ inline std::string level_name(float z) {
 
 /// The text of the key `zoom` (and of `--zoom`): a number from kSmallest (0.05) to 2 in digits and one point (also .5, 0.50, 1.0 ...: nothing else); any such number is a zoom, and the
 /// level that a match starts with is the nearest one that its view offers. False with a message for anything else.
-inline bool parse_level(const std::string& text, float& out, std::string& why) {
+inline bool parse_level(const std::string& text, float& out, std::string& why, float max_zoom = kIn) {
     bool plain = !text.empty();
     int points = 0;
     int digits = 0;
@@ -385,12 +390,14 @@ inline bool parse_level(const std::string& text, float& out, std::string& why) {
         char* end = nullptr;
         const double v = std::strtod(text.c_str(), &end);
         const float f = static_cast<float>(v);
-        if (end != nullptr && *end == '\0' && f >= kSmallest && f <= kIn) {
+        if (end != nullptr && *end == '\0' && f >= kSmallest && f <= max_zoom) {
             out = f;
             return true;
         }
     }
-    why = "\"" + text + "\": a zoom from 0.05 to 2";
+    why = (max_zoom > kIn + 1e-3f)
+        ? ("\"" + text + "\": a zoom from 0.05 to 4")
+        : ("\"" + text + "\": a zoom from 0.05 to 2");
     return false;
 }
 

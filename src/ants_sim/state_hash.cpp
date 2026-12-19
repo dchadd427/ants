@@ -125,6 +125,7 @@ void hash_ant(Fnv& h, const AntUnit& a, uint16_t rules) {
     h.u32(a.last_order_ms);
     h.boolean(a.knock_flag);
     h.tile(a.flight_tile);
+    if (a.flight_drop_elev != 0) h.u16(static_cast<uint16_t>(a.flight_drop_elev));
     h.boolean(a.removed);
     h.u32(a.burn_end_ms);
     h.boolean(a.auto_engage);

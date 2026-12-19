@@ -121,6 +121,7 @@ bool SimulationEngine::reset_unit_for_scenario(uint32_t ant_id, AntType type, Ti
     a->ability_target = TileCoord{-1, -1};
     a->knock_flag = false;
     a->flight_tile = TileCoord{-1, -1};
+    a->flight_drop_elev = 0;
     a->dive_flag = false;
     a->killer_team = 7;
     a->arrived_this_tick = false;

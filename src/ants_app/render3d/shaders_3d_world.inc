@@ -427,7 +427,7 @@ float simElevAt(vec2 xz) {
     vec2 sz = max(u_mapSizeVs, vec2(1.0));
     vec2 uv = clamp(xz / sz, vec2(0.5) / sz, vec2(1.0) - vec2(0.5) / sz);
     vec2 e = texture(u_elevTex, uv).rg;
-    return (e.x * 65280.0 + e.y * 255.0) * (2.0 / 65535.0);
+    return (e.x * 65280.0 + e.y * 255.0) * (4.5 / 65535.0);
 }
 
 #if !defined(ANTS_WEBGL)
@@ -2193,20 +2193,6 @@ void main() {
                     albedo *= mix(1.0, 0.82, dampSoak);
                 }
             }
-            if (u_hasSimElev != 0) {
-                vec3 elevN = normalize(v_geoNormal);
-                float slopeMag = length(elevN.xz) / max(elevN.y, 0.22);
-                float elevH = max(v_worldPos.y, 0.0);
-                float cliffW = smoothstep(0.36, 0.72, slopeMag) * smoothstep(0.22, 0.50, elevH) * (1.0 - paving * 0.90) * (1.0 - snowMask);
-                if (cliffW > 0.005) {
-                    float strata = 0.76 + 0.36 * sin(elevH * 17.5 + mudFinger * 3.0) * (0.75 + 0.25 * tgNoise(p * 8.5));
-                    float toeAo = mix(0.48, 1.0, smoothstep(0.02, 0.55, elevH));
-                    vec3 cliffRock = vec3(0.21, 0.175, 0.145) * strata * toeAo;
-                    albedo = mix(albedo, cliffRock, cliffW * 0.88);
-                }
-                float altLift = mix(0.89, 1.11, smoothstep(0.10, 1.70, elevH));
-                albedo *= altLift;
-            }
 )GLSL" R"GLSL(
             // Textured earthy damp-soil normals composed in true 3D displaced terrain tangent frame (v_geoNormal)!
             vec3 worldDryN = normalize(vec3(nrmS.x * 1.12, max(nrmS.z, 0.26), -nrmS.y * 1.12));
@@ -2301,6 +2287,40 @@ void main() {
         rough = mix(rough,0.26,wetPebble);
         specBoost += wetPebble*0.26;
 #endif
+        }
+)GLSL" R"GLSL(
+        if (u_hasSimElev != 0) {
+            vec3 elevN = normalize(v_geoNormal);
+            float slopeMag = length(elevN.xz) / max(elevN.y, 0.20);
+            float elevH = max(v_worldPos.y, 0.0);
+            float cliffW = smoothstep(0.38, 0.78, slopeMag) * smoothstep(0.14, 0.48, elevH) *
+                           (1.0 - paving * 0.94) * (1.0 - snowMask);
+            if (cliffW > 0.005) {
+                // Triplanar-style horizontal + vertical rock-face coordinates (zero vertical UV stretching!)
+                float horizCoord = p.x * 1.10 + p.y * 0.55;
+                float rockWarp = tgNoise(vec2(horizCoord * 1.65, elevH * 0.85));
+                float bandA = sin(elevH * 11.5 + rockWarp * 3.6);
+                float bandB = sin(elevH * 23.0 - rockWarp * 2.1 + tgNoise(vec2(horizCoord * 3.8, elevH * 1.9)) * 2.4);
+                float ledgeCrevice = smoothstep(0.68, 0.97, abs(bandA));
+                float crackVert = tgNoise(vec2(horizCoord * 4.4 + bandA * 0.18, elevH * 1.15));
+                float fineGrit = tgNoise(vec2(horizCoord * 11.0, elevH * 6.5));
+                float strata = (0.72 + 0.24 * bandA + 0.14 * bandB) * (0.78 + 0.22 * fineGrit);
+                strata *= mix(1.0, 0.54, ledgeCrevice * 0.65);
+                strata *= mix(0.76, 1.08, smoothstep(0.28, 0.76, crackVert));
+                float toeAo = mix(0.42, 1.0, smoothstep(0.04, 0.90, elevH));
+                vec3 darkBasalt = vec3(0.145, 0.128, 0.112);
+                vec3 warmSandstone = vec3(0.305, 0.248, 0.195);
+                vec3 cliffRock = mix(darkBasalt, warmSandstone, clamp(0.45 + 0.35 * bandA + 0.22 * (crackVert - 0.5), 0.0, 1.0));
+                cliffRock *= strata * toeAo;
+                albedo = mix(albedo, cliffRock, cliffW * 0.93);
+                // Craggy triplanar rock normal so sunlight catches sedimentary rock ledges & vertical fractures
+                vec3 rockN = normalize(elevN + vec3((crackVert - 0.5) * 0.58, bandB * 0.34, (fineGrit - 0.5) * 0.42));
+                N = normalize(mix(N, rockN, cliffW * 0.86));
+                rough = mix(rough, clamp(0.84 - 0.14 * fineGrit, 0.66, 0.92), cliffW * 0.90);
+                specBoost = mix(specBoost, 0.08, cliffW * 0.85);
+            }
+            float altLift = mix(0.90, 1.12, smoothstep(0.10, 3.60, elevH));
+            albedo *= altLift;
         }
     } else {
         vec2 pxUv = clamp(localUv, vec2(0.5 / 64.0), vec2(63.5 / 64.0));

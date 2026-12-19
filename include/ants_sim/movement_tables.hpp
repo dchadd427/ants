@@ -188,6 +188,7 @@ TileDelta dir_delta(uint8_t dir) noexcept;
 /// Slope-based movement scaling constants (Issue #305).
 /// Elevation is stored in millitiles (100 millitiles = 0.10 tile rise across one orthogonal tile = full grade).
 inline constexpr int32_t  kSlopeFullDeltaMillitiles      = 100;
+inline constexpr int32_t  kCliffStepBlockDeltaMillitiles = 220;   ///< Sheer vertical cliff step impassable to normal walking (#361).
 inline constexpr uint32_t kSlopeBasePermille             = 1000u;
 inline constexpr uint32_t kSlopeMaxUphillPenaltyPermille = 250u;  ///< Up to -25% slower climbing uphill (750 permille).
 inline constexpr uint32_t kSlopeMaxDownhillBoostPermille = 100u;  ///< Up to +10% faster descending downhill (1100 permille).
@@ -222,9 +223,13 @@ constexpr uint16_t slope_step_duration_ms(uint16_t base_ms, int32_t delta_elev_m
 }
 
 /// Weights uphill A* edge costs proportionally to traversal time while keeping cost >= base_cost for heuristic admissibility.
+/// Sheer cliff drops/walls (|delta_elev_millitiles| >= kCliffStepBlockDeltaMillitiles) are impassable to normal walking.
 constexpr uint32_t slope_step_cost(uint32_t base_cost, int32_t delta_elev_millitiles, bool diagonal,
                                    uint32_t blocked_cost = 8000u) noexcept {
-    if (base_cost >= blocked_cost || delta_elev_millitiles <= 0) return base_cost;
+    if (base_cost >= blocked_cost) return blocked_cost;
+    const int32_t abs_delta = delta_elev_millitiles < 0 ? -delta_elev_millitiles : delta_elev_millitiles;
+    if (abs_delta >= kCliffStepBlockDeltaMillitiles) return blocked_cost;
+    if (delta_elev_millitiles <= 0) return base_cost;
     const uint32_t sp = slope_speed_permille(delta_elev_millitiles, diagonal);
     const uint32_t scaled = (base_cost * kSlopeBasePermille + (sp / 2u)) / sp;
     return scaled >= blocked_cost ? (blocked_cost - 1u) : scaled;

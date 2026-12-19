@@ -150,21 +150,20 @@ void Application::handle_events() {
 
         if (event.type == SDL_WINDOWEVENT) handle_window_event(event.window);
 
-        // Print Screen / SysReq & F12 (3D/menus or Ctrl+F12): capture the live rendered backbuffer
-        // directly to the OS clipboard with the active cursor composited at its hotspot (Shift omits cursor),
-        // bypassing stale NVIDIA OpenGL DWM surfaces (#358).
+        // Print Screen / SysReq: only refresh the swapchain so Windows Snipping Tool captures cleanly
+        // without ever racing the OS clipboard.
         if ((event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) &&
             (event.key.keysym.scancode == SDL_SCANCODE_PRINTSCREEN ||
              event.key.keysym.sym == SDLK_PRINTSCREEN ||
              event.key.keysym.sym == SDLK_SYSREQ)) {
             if (event.type == SDL_KEYDOWN && event.key.repeat == 0) {
                 request_swapchain_refresh(2);
-                if (renderer_) {
-                    renderer_->request_clipboard_screenshot((event.key.keysym.mod & KMOD_SHIFT) == 0);
-                }
             }
             continue;
         }
+        // F12 (3D/menus or Ctrl+F12): capture the live rendered backbuffer directly to the OS clipboard
+        // with the active cursor composited at its hotspot (Shift omits cursor), bypassing stale NVIDIA
+        // OpenGL DWM surfaces (#358).
         if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_F12 &&
             renderer_ != nullptr &&
             (renderer_->is_view_3d_active() || (event.key.keysym.mod & KMOD_CTRL) != 0 || state_ != AppState::Playing)) {

@@ -734,6 +734,7 @@ void Grid::generate_ramp_demo_elevation() noexcept {
     constexpr int32_t kLow = -95;
     constexpr int32_t kMid = 180;
     constexpr int32_t kHigh = 300;
+    constexpr int32_t kCliff = 720;
     bool any = false;
 
     for (int32_t y = 0; y < h; ++y) {
@@ -743,8 +744,8 @@ void Grid::generate_ramp_demo_elevation() noexcept {
             int32_t elev = kLow;
 
             if (lx >= 14 && lx <= 25 && ly >= 14 && ly <= 25) elev = kHigh;
-            if (lx >= 18 && lx <= 21 && ly >= 8 && ly <= 14) {
-                const int32_t r = kLow + ((ly - 8) * (kHigh - kLow)) / 6;
+            if (lx >= 18 && lx <= 21 && ly >= 10 && ly <= 14) {
+                const int32_t r = kLow + ((ly - 10) * (kHigh - kLow)) / 4;
                 if (r > elev) elev = r;
             }
             if (lx >= 18 && lx <= 21 && ly >= 25 && ly <= 31) {
@@ -767,6 +768,17 @@ void Grid::generate_ramp_demo_elevation() noexcept {
             if (lx >= 3 && lx <= 9 && ly >= 29 && ly <= 36 && kMid > elev) elev = kMid;
             if (ly >= 31 && ly <= 34 && lx >= 9 && lx <= 14) {
                 const int32_t r = kLow + ((14 - lx) * (kMid - kLow)) / 5;
+                if (r > elev) elev = r;
+            }
+            // Big sheer south-facing Cliff Overlook (+3.91 tiles above valley floor) with wide E & W summit ramps
+            // and a 100% open south drop-off rim overlooking the clear valley canyon below (#361).
+            if (lx >= 12 && lx <= 21 && ly >= 2 && ly <= 6 && kCliff > elev) elev = kCliff;
+            if (ly >= 2 && ly <= 5 && lx >= 21 && lx <= 26) {
+                const int32_t r = kLow + ((26 - lx) * (kCliff - kLow)) / 5;
+                if (r > elev) elev = r;
+            }
+            if (ly >= 2 && ly <= 5 && lx >= 7 && lx <= 12) {
+                const int32_t r = kLow + ((lx - 7) * (kCliff - kLow)) / 5;
                 if (r > elev) elev = r;
             }
             if (terrain_class_at(TileCoord{x, y}) == movement::kTerrainWater) elev = -120;

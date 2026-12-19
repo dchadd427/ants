@@ -877,6 +877,7 @@ void SimulationEngineImpl::snapshot_ants(std::vector<AntSnapshot>& out) const {
             s.burn_elapsed_ms = static_cast<int32_t>(total - std::min(total, remaining));
         }
         s.target_team_id = a->target_team_id;
+        s.flight_drop_elev = a->flight_drop_elev;
         if (a->loco_action != AntUnit::kActionNone && a->loco.clip.valid()) {
             s.loco_clip = a->loco.clip.chd_index;
             s.loco_frame = (a->loco.cursor > 0) ? static_cast<uint16_t>(a->loco.cursor - 1) : 0;
