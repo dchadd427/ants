@@ -394,7 +394,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         if (obstacle != nullptr && !m.is_plant && !skip_shadow_[uidx]) {
             fit_obstacle(world, *obstacle, asset->bbox_min(), asset->size(), wx, wz, sc);
         }
-        const bool fire_only = hyper_terrain != nullptr && kind == SceneStructureKind::FireWall;
+        const bool fire_only = hyper_terrain != nullptr && hyper_terrain->hyperrealism_active() && kind == SceneStructureKind::FireWall;
         const bool bridge = hyper_terrain != nullptr && kind == SceneStructureKind::Bridge;
         const float ground_y = (hyper_terrain != nullptr && !bridge && skip_shadow_[uidx] == 0u)
             ? hyper_terrain->sample_hyper_height(wx, wz)
@@ -574,7 +574,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             case SceneStructureKind::Bridge: {
                 const int32_t item_idx = bundle.find_item_index_by_chd_id(static_cast<int32_t>(s.tile_id));
                 if (item_idx >= 0) {
-                    const float lift = hyper_terrain != nullptr ? kHyperWaterY - 0.012f : 0.012f;
+                    const float lift = (hyper_terrain != nullptr && hyper_terrain->hyperrealism_active()) ? (kHyperWaterY - 0.012f) : 0.012f;
                     emit_item(item_idx, ac, ar, 0.0f, lift, 1.0f, nullptr, 0.0f, false,
                               true, -1.0f, 1.0f, 0u, true, nullptr, s.kind);
                 }

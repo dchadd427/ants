@@ -1406,6 +1406,9 @@ layout(location = 6) in vec4 i_animScale;
 layout(location = 7) in vec4 i_teamMeta;
 
 uniform mat4 u_viewProj;
+uniform sampler2D u_elevTex;
+uniform vec2 u_mapSize;
+uniform int u_hasSimElev;
 out vec2 v_local;
 out vec2 v_worldXZ;
 out float v_allowUnderwater;
@@ -1416,11 +1419,18 @@ void main() {
     vec2 rad = vec2(0.36, 0.28) * sc;
     vec2 center = i_posYaw.xz + vec2(0.05, 0.04) * sc;
     vec2 xz = center + a_unitQuad * rad;
+    float gy = 0.003;
+    if (u_hasSimElev != 0) {
+        vec2 sz = max(u_mapSize, vec2(1.0));
+        vec2 euv = clamp(xz / sz, vec2(0.5) / sz, vec2(1.0) - vec2(0.5) / sz);
+        vec2 ev = texture(u_elevTex, euv).rg;
+        gy += (ev.x * 65280.0 + ev.y * 255.0) * (2.0 / 65535.0);
+    }
     v_local = a_unitQuad;
     v_worldXZ = xz;
     v_allowUnderwater = i_teamMeta.y;
     v_fogExempt = i_teamMeta.z;
-    gl_Position = u_viewProj * vec4(xz.x, 0.003, xz.y, 1.0);
+    gl_Position = u_viewProj * vec4(xz.x, gy, xz.y, 1.0);
 }
 )GLSL";
 

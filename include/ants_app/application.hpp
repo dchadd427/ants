@@ -139,6 +139,7 @@ struct ApplicationConfig {
     float start_sky_phase{0.0f};                      // --start-sky-phase 0..1 (optional deterministic Start Menu diurnal sky phase)
     bool start_sky_phase_given{false};
     bool hyperrealism{false};
+    bool rolling_hills{false};                        // --hills / --elevation: procedural 3D rolling hills & slope speed scaling (#353)
     std::string models_dir;
     std::string photo_dir;
     /// --quality low | medium | high | ultra (the settings key `graphics_quality` when the command line does not say): 3D graphics quality (0 = Low, 1 = Medium, 2 = High, 3 = Ultra).

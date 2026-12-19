@@ -124,8 +124,15 @@ public:
                        bool has_hdri = false);
 
     gl::GLuint fog_tex() const noexcept { return fog_tex_; }
-    /// Exact deterministic 3D terrain heightfield matching kTileGroundVs when Hyperrealism is active.
+    gl::GLuint elev_tex() const noexcept { return elev_tex_; }
+    bool has_sim_elevation() const noexcept { return has_sim_elevation_; }
+    bool hyperrealism_active() const noexcept { return hyperrealism_active_; }
+    /// Exact deterministic 3D terrain heightfield matching kTileGroundVs (Hyperrealism micro-relief + simulation rolling hills).
     float sample_hyper_height(float wx, float wz) const noexcept;
+    /// Exact deterministic bilinear height of simulation rolling hills (0.0 when map has no elevation grid).
+    float sample_sim_elevation(float wx, float wz) const noexcept;
+    /// Central-difference world-space terrain slope gradient (dh/dx, dh/dz) for natural ant body tilt on slopes.
+    void sample_slope_gradient(float wx, float wz, float& dh_dx, float& dh_dz) const noexcept;
     const std::vector<uint8_t>& fog_bytes() const noexcept { return fog_bytes_; }
     uint32_t map_cols() const noexcept { return cols_; }
     uint32_t map_rows() const noexcept { return rows_; }
@@ -183,6 +190,7 @@ private:
     void generate_baked_land_layer_mips(int32_t slot);
 #endif
     void rebuild_pond_banks(const ants::sim::Grid& grid);
+    void sync_sim_elevation(const ants::sim::Grid& grid);
     void destroy_pond_banks() noexcept;
     void destroy_map_resources() noexcept;
 
@@ -242,6 +250,7 @@ private:
     gl::GLuint detail_lut_tex_{0};
     gl::GLuint map_tex_{0};
     gl::GLuint fog_tex_{0};
+    gl::GLuint elev_tex_{0};
 
     gl::GLuint mask_fbo_{0};
     gl::GLuint scratch_a_{0};
@@ -272,6 +281,12 @@ private:
     bool fog_all_revealed_{false};
     bool map_uploaded_{false};
     bool fog_uploaded_{false};
+    bool elev_uploaded_{false};
+    bool has_sim_elevation_{false};
+    bool hyperrealism_active_{false};
+    uint64_t sim_elev_sig_{0u};
+    std::vector<float> sim_elev_tiles_;
+    std::vector<uint8_t> elev_rgba_;
     bool prebake_pending_{false};
     uint32_t last_chunks_baked_{0u};
     uint32_t last_sync_match_ms_{UINT32_MAX};

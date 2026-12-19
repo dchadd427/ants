@@ -691,6 +691,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         const float stride_tiles = kStrideTilesPerCycle[raw_cls];
         bool pos_settled = true;
         bool yaw_settled = true;
+        float slope_dt = 0.0f;
         if (wt.last_seen == 0u || time_sec + 0.05f < wt.last_time) {
             wt.prev_tx = base_tx;
             wt.prev_tz = base_tz;
@@ -698,6 +699,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             wt.smooth_tz = base_tz;
             wt.smooth_yaw = target_yaw;
             wt.smooth_head_pitch = target_head_pitch;
+            wt.smooth_slope_pitch = 0.0f;
+            wt.smooth_slope_roll = 0.0f;
             wt.last_time = time_sec;
             wt.time_since_step = 0.0f;
             wt.est_speed = ant.is_on_mud ? 1.04f : 2.50f;
@@ -705,6 +708,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             wt.total_cycles = static_cast<double>(std::fmod(static_cast<float>(ant.id) * 0.61803399f, 1.0f));
         } else {
             const float dt = std::clamp(time_sec - wt.last_time, 0.0f, 0.15f);
+            slope_dt = dt;
             const float delta_dist = std::hypot(base_tx - wt.prev_tx, base_tz - wt.prev_tz);
             const bool is_walk_state = (ant.state == ants::sim::UnitState::Walking);
             if (delta_dist > 1.5f) {
@@ -1268,13 +1272,39 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             continue;
         }
 
-        if (hyper_terrain != nullptr && (in_water_pose || submerged)) water_y_offset += kHyperWaterY;
+        if (hyper_terrain != nullptr && hyper_terrain->hyperrealism_active() && (in_water_pose || submerged)) {
+            water_y_offset += kHyperWaterY;
+        }
         const float ground_y = (hyper_terrain != nullptr && !in_water_pose && !submerged)
             ? hyper_terrain->sample_hyper_height(render_wx, render_wz)
             : 0.0f;
         const float y_base = -model.bbox_min()[1] * ant_scale +
                              ((in_water_pose || submerged) ? water_y_offset : (hill_y + ground_y)) +
                              morph_y_lift;
+
+        // Smooth natural terrain slope alignment (full-body pitch & roll in kPbrInstancedVs / kShadowInstancedVs).
+        float target_slope_pitch = 0.0f;
+        float target_slope_roll = 0.0f;
+        const bool apply_slope_tilt =
+            (hyper_terrain != nullptr && hyper_terrain->has_sim_elevation() &&
+             !is_land_death && !in_water_pose && !submerged &&
+             burrow_depth < 0.05f && hill_y < 0.02f);
+        if (apply_slope_tilt) {
+            float dh_dx = 0.0f;
+            float dh_dz = 0.0f;
+            hyper_terrain->sample_slope_gradient(render_wx, render_wz, dh_dx, dh_dz);
+            const float sy = std::sin(yaw);
+            const float cy = std::cos(yaw);
+            const float slope_fwd = dh_dx * sy + dh_dz * cy;
+            const float slope_right = dh_dx * cy - dh_dz * sy;
+            target_slope_pitch = std::clamp(std::atan(slope_fwd), -0.42f, 0.42f);
+            target_slope_roll = std::clamp(std::atan(slope_right), -0.42f, 0.42f);
+        }
+        const float slope_alpha = (slope_dt > 1e-5f) ? (1.0f - std::exp(-slope_dt / 0.10f)) : 1.0f;
+        wt.smooth_slope_pitch += (target_slope_pitch - wt.smooth_slope_pitch) * slope_alpha;
+        wt.smooth_slope_roll += (target_slope_roll - wt.smooth_slope_roll) * slope_alpha;
+        const bool use_body_tilt = apply_slope_tilt &&
+            (std::fabs(wt.smooth_slope_pitch) > 0.008f || std::fabs(wt.smooth_slope_roll) > 0.008f);
 
         const float wake_phase = std::fmod(static_cast<float>(ant.id) * 0.37f, 1.0f);
         InstanceData3D inst{};
@@ -1288,11 +1318,17 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         inst.pose_row = pose_row;
         inst.clip_max_row = clip_max_row;
         inst.scale = ant_scale;
-        inst.extra = (!is_land_death && !submerged && burrow_depth < 0.05f) ? wt.smooth_head_pitch : 0.0f;
         inst.team_id = static_cast<float>(ant.player_id & 3u);
         inst.allow_underwater = (in_water_pose || submerged) ? 1.0f : 0.0f;
-        inst.flags = 1.0f;  // fog_exempt: ant already strictly gated by health::ant_drawn
-        inst.phase = analytical_blink;  // [0..1] analytical local +X eyelid blink closure in vertex shader
+        if (use_body_tilt) {
+            inst.extra = wt.smooth_slope_pitch;
+            inst.flags = 2.0f;  // > 1.5 activates full-body pitch/roll while >= 0.5 preserves fog_exempt
+            inst.phase = wt.smooth_slope_roll;
+        } else {
+            inst.extra = (!is_land_death && !submerged && burrow_depth < 0.05f) ? wt.smooth_head_pitch : 0.0f;
+            inst.flags = 1.0f;  // fog_exempt: ant already strictly gated by health::ant_drawn
+            inst.phase = analytical_blink;  // [0..1] analytical local +X eyelid blink closure in vertex shader
+        }
         buckets_[cls_idx].push_back(inst);
 
         // Hash rendered 3D pose for shadow synchronization: idle settled ants omit pose_row so subtle
@@ -1353,6 +1389,20 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 mp_z = lerpf(pA[2], pB[2], frac);
             }
 
+            if (use_body_tilt) {
+                const float bcr = std::cos(wt.smooth_slope_roll);
+                const float bsr = std::sin(wt.smooth_slope_roll);
+                const float tx_r = mp_x * bcr - mp_y * bsr;
+                const float ty_r = mp_x * bsr + mp_y * bcr;
+                mp_x = tx_r;
+                mp_y = ty_r;
+                const float bcp = std::cos(wt.smooth_slope_pitch);
+                const float bsp = std::sin(wt.smooth_slope_pitch);
+                const float ty_p = mp_y * bcp + mp_z * bsp;
+                const float tz_p = -mp_y * bsp + mp_z * bcp;
+                mp_y = ty_p;
+                mp_z = tz_p;
+            }
             const float cs = std::cos(yaw);
             const float sn = std::sin(yaw);
             const float sock_wx = render_wx + (mp_x * cs + mp_z * sn) * ant_scale;

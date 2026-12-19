@@ -400,10 +400,13 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
     setup_chunk_vao(quad_vao_, chunk_inst_vbo_, quad_vbo_);
     setup_chunk_vao(water_quad_vao_, water_chunk_inst_vbo_, quad_vbo_);
 
-#if !defined(__EMSCRIPTEN__)
-    // Subdivided 128x128 terrain heightfield grid (4x4 quads per game tile in each 32x32 chunk) for Phase 5.2 Hyperrealism.
+    // Subdivided terrain heightfield grid (4x4 quads/tile desktop, 2x2 quads/tile WebGL2) for Hyperrealism & 3D rolling hills.
     {
+#if defined(__EMSCRIPTEN__)
+        constexpr uint32_t kSub = 64u;
+#else
         constexpr uint32_t kSub = 128u;
+#endif
         constexpr uint32_t kVertsPerSide = kSub + 1u;
         std::vector<float> gv;
         gv.reserve(static_cast<size_t>(kVertsPerSide) * static_cast<size_t>(kVertsPerSide) * 2u);
@@ -441,7 +444,6 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
         gl::bind_buffer(gl::kElementArrayBuffer, hyper_grid_ibo_);
         hyper_grid_index_count_ = static_cast<uint32_t>(gi.size());
     }
-#endif
     gl::bind_vertex_array(0u);
     gl::bind_buffer(gl::kArrayBuffer, 0u);
 
@@ -465,6 +467,9 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
 #if defined(__EMSCRIPTEN__)
         prog.set_int("u_bakedLandArray", 7);
         prog.set_int("u_shadowDynMap", 8);
+        prog.set_int("u_elevTex", 9);
+#else
+        prog.set_int("u_elevTex", 12);
 #endif
         prog.set_vec2("u_atlasGrid", 16.0f, 15.0f);
     };
@@ -727,6 +732,7 @@ void TerrainRenderer3D::destroy_map_resources() noexcept {
     if (gl::loaded()) {
         if (map_tex_ != 0u) gl::delete_textures(1, &map_tex_);
         if (fog_tex_ != 0u) gl::delete_textures(1, &fog_tex_);
+        if (elev_tex_ != 0u) gl::delete_textures(1, &elev_tex_);
         if (mask_array_ != 0u) gl::delete_textures(1, &mask_array_);
 #if defined(__EMSCRIPTEN__)
         if (baked_land_array_ != 0u) gl::delete_textures(1, &baked_land_array_);
@@ -734,6 +740,7 @@ void TerrainRenderer3D::destroy_map_resources() noexcept {
     }
     map_tex_ = 0u;
     fog_tex_ = 0u;
+    elev_tex_ = 0u;
     mask_array_ = 0u;
 #if !defined(__EMSCRIPTEN__)
     if (gl::loaded() && height_array_ != 0u) gl::delete_textures(1, &height_array_);
@@ -761,7 +768,11 @@ void TerrainRenderer3D::destroy_map_resources() noexcept {
     scratch_fog_bytes_.clear();
     fog_raw_cache_.clear();
     fog_all_revealed_ = false;
-    map_uploaded_ = fog_uploaded_ = false;
+    map_uploaded_ = fog_uploaded_ = elev_uploaded_ = false;
+    has_sim_elevation_ = false;
+    sim_elev_sig_ = 0u;
+    sim_elev_tiles_.clear();
+    elev_rgba_.clear();
     prebake_pending_ = false;
     last_chunks_baked_ = 0u;
     last_sync_match_ms_ = UINT32_MAX;
@@ -828,6 +839,8 @@ void TerrainRenderer3D::shutdown() noexcept {
 void TerrainRenderer3D::invalidate_map() noexcept {
     map_uploaded_ = false;
     fog_uploaded_ = false;
+    elev_uploaded_ = false;
+    sim_elev_sig_ = 0u;
     fog_all_revealed_ = false;
     fog_raw_cache_.clear();
     cached_cell_sig_.clear();
@@ -920,7 +933,8 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
         : (use_tactical_fog ? world.fog_visibility.size() : world.fog_revealed.size());
 
     const bool resized = (cols != cols_ || rows != rows_);
-    if (!resized && map_uploaded_ && fog_uploaded_ &&
+    if (!resized && map_uploaded_ && fog_uploaded_ && elev_uploaded_ &&
+        grid.has_elevation() == has_sim_elevation_ &&
         world.match_time_remaining_ms > 0u &&
         world.match_time_remaining_ms == last_sync_match_ms_ &&
         world.fog_of_war_enabled == last_sync_fog_ &&
@@ -951,6 +965,9 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
         set_2d_clamp(gl::kNearest);
         gl::gen_textures(1, &fog_tex_);
         gl::bind_texture(gl::kTexture2D, fog_tex_);
+        set_2d_clamp(gl::kLinear);
+        gl::gen_textures(1, &elev_tex_);
+        gl::bind_texture(gl::kTexture2D, elev_tex_);
         set_2d_clamp(gl::kLinear);
         gl::bind_texture(gl::kTexture2D, 0u);
 
@@ -1247,6 +1264,8 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
         }
     }
     }
+    sync_sim_elevation(grid);
+
     last_sync_match_ms_ = world.match_time_remaining_ms;
     last_sync_fog_ = world.fog_of_war_enabled;
     last_sync_fog_tactical_ = use_tactical_fog;
@@ -1257,6 +1276,230 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
     last_sync_tile_anim_size_ = tile_anim_size;
     last_sync_fog_data_ = fog_data;
     last_sync_fog_size_ = fog_size;
+}
+
+void TerrainRenderer3D::sync_sim_elevation(const ants::sim::Grid& grid) {
+    if (cols_ == 0u || rows_ == 0u || elev_tex_ == 0u) return;
+    const bool grid_has_elev = grid.has_elevation();
+    const size_t total = static_cast<size_t>(cols_) * static_cast<size_t>(rows_);
+
+    uint64_t sig = UINT64_C(14695981039346656037);
+    if (grid_has_elev) {
+        sig ^= static_cast<uint64_t>(cols_) | (static_cast<uint64_t>(rows_) << 32u);
+        sig *= UINT64_C(1099511628211);
+        const auto& cells = grid.cells();
+        if (cells.size() == total) {
+            for (size_t i = 0u; i < total; ++i) {
+                const uint32_t v = static_cast<uint32_t>(static_cast<uint16_t>(cells[i].elevation)) |
+                                   ((cells[i].terrain_type == ants::sim::TERRAIN_WATER ? 1u : 0u) << 16u);
+                sig ^= static_cast<uint64_t>(v);
+                sig *= UINT64_C(1099511628211);
+            }
+        }
+    } else {
+        sig = 0u;
+    }
+
+    if (elev_uploaded_ && grid_has_elev == has_sim_elevation_ && sig == sim_elev_sig_) {
+        return;
+    }
+
+    sim_elev_sig_ = sig;
+    if (!grid_has_elev) {
+        has_sim_elevation_ = false;
+        sim_elev_tiles_.clear();
+        elev_rgba_.assign(4u, 0u);
+        elev_rgba_[3u] = 255u;
+        gl::active_texture(gl::kTexture0);
+        gl::bind_texture(gl::kTexture2D, elev_tex_);
+        gl::pixel_store_i(gl::kUnpackAlignment, 1);
+        gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba8), 1, 1, 0,
+                         gl::kRgba, gl::kUnsignedByte, elev_rgba_.data());
+        gl::bind_texture(gl::kTexture2D, 0u);
+        elev_uploaded_ = true;
+#if !defined(__EMSCRIPTEN__)
+        ++height_revision_;
+#endif
+        return;
+    }
+
+    // Two-pass Chebyshev distance to TERRAIN_WATER (capped at 4) so ponds and their 1-tile shore ring stay
+    // flat at y = 0.0f while dry hills rise smoothly above the water table.
+    std::vector<uint8_t> water_dist(total, 4u);
+    for (uint32_t r = 0u; r < rows_; ++r) {
+        const size_t ro = static_cast<size_t>(r) * static_cast<size_t>(cols_);
+        for (uint32_t c = 0u; c < cols_; ++c) {
+            if (grid.get_cell(c, r).terrain_type == ants::sim::TERRAIN_WATER) {
+                water_dist[ro + static_cast<size_t>(c)] = 0u;
+            }
+        }
+    }
+    for (uint32_t r = 0u; r < rows_; ++r) {
+        for (uint32_t c = 0u; c < cols_; ++c) {
+            const size_t idx = static_cast<size_t>(r) * static_cast<size_t>(cols_) + static_cast<size_t>(c);
+            uint8_t d = water_dist[idx];
+            if (d == 0u) continue;
+            if (c > 0u) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[idx - 1u] + 1u));
+            if (r > 0u) {
+                const size_t up = idx - static_cast<size_t>(cols_);
+                d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[up] + 1u));
+                if (c > 0u) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[up - 1u] + 1u));
+                if (c + 1u < cols_) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[up + 1u] + 1u));
+            }
+            water_dist[idx] = d;
+        }
+    }
+    for (uint32_t rr = rows_; rr > 0u; --rr) {
+        const uint32_t r = rr - 1u;
+        for (uint32_t cc = cols_; cc > 0u; --cc) {
+            const uint32_t c = cc - 1u;
+            const size_t idx = static_cast<size_t>(r) * static_cast<size_t>(cols_) + static_cast<size_t>(c);
+            uint8_t d = water_dist[idx];
+            if (d == 0u) continue;
+            if (c + 1u < cols_) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[idx + 1u] + 1u));
+            if (r + 1u < rows_) {
+                const size_t dn = idx + static_cast<size_t>(cols_);
+                d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[dn] + 1u));
+                if (c > 0u) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[dn - 1u] + 1u));
+                if (c + 1u < cols_) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[dn + 1u] + 1u));
+            }
+            water_dist[idx] = d;
+        }
+    }
+
+    constexpr float kElevBaseline = 95.0f;
+    constexpr float kElevVisualScale = 0.0048f;
+    constexpr float kElevMaxTiles = 1.35f;
+    constexpr float kElevTexRange = 2.0f;
+
+    sim_elev_tiles_.assign(total, 0.0f);
+    std::vector<float> tmp(total, 0.0f);
+    for (uint32_t r = 0u; r < rows_; ++r) {
+        const uint32_t edge_r = std::min(r, rows_ - 1u - r);
+        const size_t ro = static_cast<size_t>(r) * static_cast<size_t>(cols_);
+        for (uint32_t c = 0u; c < cols_; ++c) {
+            const size_t idx = ro + static_cast<size_t>(c);
+            const uint8_t wd = water_dist[idx];
+            if (wd <= 1u) {
+                sim_elev_tiles_[idx] = 0.0f;
+                continue;
+            }
+            const uint32_t edge_d = std::min(edge_r, std::min(c, cols_ - 1u - c));
+            if (edge_d == 0u) {
+                sim_elev_tiles_[idx] = 0.0f;
+                continue;
+            }
+            const float pond_w = (wd == 2u) ? 0.32f : ((wd == 3u) ? 0.72f : 1.0f);
+            const float edge_w = (edge_d == 1u) ? 0.35f : ((edge_d == 2u) ? 0.75f : 1.0f);
+            const float raw = (static_cast<float>(grid.get_cell(c, r).elevation) + kElevBaseline) * kElevVisualScale;
+            sim_elev_tiles_[idx] = std::clamp(raw, 0.0f, kElevMaxTiles) * pond_w * edge_w;
+        }
+    }
+
+    // Level a smooth terrace plateau under each 4x4 anthill footprint so mound rims and bottlecaps sit 100% flush.
+    struct HillPad { int32_t bx; int32_t by; float h; };
+    std::vector<HillPad> hill_pads;
+    hill_pads.reserve(grid.anthills().size());
+    for (const auto& ah : grid.anthills()) {
+        const int32_t bx = static_cast<int32_t>(ah.x);
+        const int32_t by = static_cast<int32_t>(ah.y);
+        float sum = 0.0f;
+        int count = 0;
+        for (int32_t dy = 0; dy <= 3; ++dy) {
+            for (int32_t dx = 0; dx <= 3; ++dx) {
+                const int32_t gx = bx + dx;
+                const int32_t gy = by + dy;
+                if (gx >= 0 && gy >= 0 && gx < static_cast<int32_t>(cols_) && gy < static_cast<int32_t>(rows_)) {
+                    const size_t idx = static_cast<size_t>(gy) * static_cast<size_t>(cols_) + static_cast<size_t>(gx);
+                    sum += sim_elev_tiles_[idx];
+                    ++count;
+                }
+            }
+        }
+        const float pad_h = (count > 0) ? (sum / static_cast<float>(count)) : 0.0f;
+        hill_pads.push_back(HillPad{bx, by, pad_h});
+        for (int32_t dy = -1; dy <= 4; ++dy) {
+            for (int32_t dx = -1; dx <= 4; ++dx) {
+                const int32_t gx = bx + dx;
+                const int32_t gy = by + dy;
+                if (gx < 0 || gy < 0 || gx >= static_cast<int32_t>(cols_) || gy >= static_cast<int32_t>(rows_)) continue;
+                const size_t idx = static_cast<size_t>(gy) * static_cast<size_t>(cols_) + static_cast<size_t>(gx);
+                if (water_dist[idx] <= 1u) continue;
+                const bool inner = (dx >= 0 && dx <= 3 && dy >= 0 && dy <= 3);
+                const float w = inner ? 1.0f : 0.55f;
+                sim_elev_tiles_[idx] = sim_elev_tiles_[idx] * (1.0f - w) + pad_h * w;
+            }
+        }
+    }
+
+    // Two separable 3-tap Gaussian passes for organic rolling hillsides while keeping water shores & edges flush at 0.
+    for (int pass = 0; pass < 2; ++pass) {
+        for (uint32_t r = 0u; r < rows_; ++r) {
+            const size_t ro = static_cast<size_t>(r) * static_cast<size_t>(cols_);
+            for (uint32_t c = 0u; c < cols_; ++c) {
+                const size_t cl = static_cast<size_t>(c > 0u ? (c - 1u) : 0u);
+                const size_t cr = static_cast<size_t>((c + 1u < cols_) ? (c + 1u) : (cols_ - 1u));
+                tmp[ro + static_cast<size_t>(c)] =
+                    0.25f * sim_elev_tiles_[ro + cl] +
+                    0.50f * sim_elev_tiles_[ro + static_cast<size_t>(c)] +
+                    0.25f * sim_elev_tiles_[ro + cr];
+            }
+        }
+        for (uint32_t r = 0u; r < rows_; ++r) {
+            const size_t ru = static_cast<size_t>(r > 0u ? (r - 1u) : 0u) * static_cast<size_t>(cols_);
+            const size_t rc = static_cast<size_t>(r) * static_cast<size_t>(cols_);
+            const size_t rd = static_cast<size_t>((r + 1u < rows_) ? (r + 1u) : (rows_ - 1u)) * static_cast<size_t>(cols_);
+            for (uint32_t c = 0u; c < cols_; ++c) {
+                const size_t idx = rc + static_cast<size_t>(c);
+                const bool pinned_zero = (water_dist[idx] <= 1u) ||
+                    (c == 0u || r == 0u || c + 1u == cols_ || r + 1u == rows_);
+                if (pinned_zero) {
+                    sim_elev_tiles_[idx] = 0.0f;
+                } else {
+                    const size_t cs = static_cast<size_t>(c);
+                    sim_elev_tiles_[idx] = 0.25f * tmp[ru + cs] + 0.50f * tmp[rc + cs] + 0.25f * tmp[rd + cs];
+                }
+            }
+        }
+    }
+    for (const HillPad& hp : hill_pads) {
+        for (int32_t dy = -1; dy <= 4; ++dy) {
+            for (int32_t dx = -1; dx <= 4; ++dx) {
+                const int32_t gx = hp.bx + dx;
+                const int32_t gy = hp.by + dy;
+                if (gx <= 0 || gy <= 0 || gx + 1 >= static_cast<int32_t>(cols_) || gy + 1 >= static_cast<int32_t>(rows_)) continue;
+                const size_t idx = static_cast<size_t>(gy) * static_cast<size_t>(cols_) + static_cast<size_t>(gx);
+                if (water_dist[idx] <= 1u) continue;
+                const bool inner = (dx >= 0 && dx <= 3 && dy >= 0 && dy <= 3);
+                const float w = inner ? 1.0f : 0.45f;
+                sim_elev_tiles_[idx] = sim_elev_tiles_[idx] * (1.0f - w) + hp.h * w;
+            }
+        }
+    }
+
+    // Encode [0..2.0] world tiles as linear 16-bit R+G RGBA8 (GL_LINEAR is algebraically exact on R*65280 + G*255).
+    elev_rgba_.resize(total * 4u);
+    for (size_t i = 0u; i < total; ++i) {
+        const float norm = std::clamp(sim_elev_tiles_[i] / kElevTexRange, 0.0f, 1.0f);
+        const uint32_t q16 = static_cast<uint32_t>(std::lround(norm * 65535.0f));
+        elev_rgba_[i * 4u + 0u] = static_cast<uint8_t>((q16 >> 8u) & 0xFFu);
+        elev_rgba_[i * 4u + 1u] = static_cast<uint8_t>(q16 & 0xFFu);
+        elev_rgba_[i * 4u + 2u] = 0u;
+        elev_rgba_[i * 4u + 3u] = 255u;
+    }
+
+    gl::active_texture(gl::kTexture0);
+    gl::bind_texture(gl::kTexture2D, elev_tex_);
+    gl::pixel_store_i(gl::kUnpackAlignment, 1);
+    gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba8),
+                     static_cast<gl::GLsizei>(cols_), static_cast<gl::GLsizei>(rows_), 0,
+                     gl::kRgba, gl::kUnsignedByte, elev_rgba_.data());
+    gl::bind_texture(gl::kTexture2D, 0u);
+    has_sim_elevation_ = true;
+    elev_uploaded_ = true;
+#if !defined(__EMSCRIPTEN__)
+    ++height_revision_;
+#endif
 }
 
 void TerrainRenderer3D::bake_chunk_into_slot(int32_t cx, int32_t cy, int32_t slot) {
@@ -1512,7 +1755,9 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
 
 #if defined(__EMSCRIPTEN__)
     (void)hyperrealism;
+    hyperrealism_active_ = false;
 #else
+    hyperrealism_active_ = hyperrealism;
     if (hyperrealism && prepare_hyper_heights()) baked_any = true;
 #endif
     if (baked_any) {
@@ -1627,19 +1872,26 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     gl::active_texture(gl::kTexture4); gl::bind_texture(gl::kTexture2D, fog_bind_tex);
     gl::active_texture(gl::kTexture5); gl::bind_texture(gl::kTexture2D, noise_tex_ != 0u ? noise_tex_ : atlas_tex_);
     gl::active_texture(gl::kTexture6); gl::bind_texture(gl::kTexture2DArray, detail_lut_tex_ != 0u ? detail_lut_tex_ : mask_array_);
+    const gl::GLuint elev_bind_tex = elev_tex_ != 0u ? elev_tex_ : atlas_tex_;
 #if defined(__EMSCRIPTEN__)
     if (pass == 0 && baked_land_array_ != 0u) {
         gl::active_texture(gl::kTexture7); gl::bind_texture(gl::kTexture2DArray, baked_land_array_);
     }
     gl::active_texture(gl::kTexture8);
     gl::bind_texture(gl::kTexture2D, shadow_dyn_tex != 0u ? shadow_dyn_tex : shadow_tex);
+    gl::active_texture(gl::kTexture0 + 9u);
+    gl::bind_texture(gl::kTexture2D, elev_bind_tex);
     prog.set_float("u_shadowDynTexel", shadow_dyn_texel);
     prog.set_int("u_useShadowDynMap", (use_shadow_dyn && shadow_dyn_tex != 0u) ? 1 : 0);
 #else
     (void)shadow_dyn_tex;
     (void)shadow_dyn_texel;
     (void)use_shadow_dyn;
+    gl::active_texture(gl::kTexture0 + 12u);
+    gl::bind_texture(gl::kTexture2D, elev_bind_tex);
 #endif
+    prog.set_int("u_hasSimElev", has_sim_elevation_ ? 1 : 0);
+    prog.set_vec2("u_mapSizeVs", static_cast<float>(cols_), static_cast<float>(rows_));
 
     prog.set_mat4("u_viewProj", view_proj);
     prog.set_mat4("u_lightViewProj", light_view_proj);
@@ -1716,7 +1968,9 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
 
     const auto& active_chunks = (pass == 0) ? chunk_instances_ : water_chunk_instances_;
     if (!active_chunks.empty()) {
-        if (hyperrealism && hyper_grid_vao_ != 0u && hyper_grid_index_count_ > 0u) {
+        const bool use_subdiv_grid = (hyperrealism || (pass == 0 && has_sim_elevation_)) &&
+                                     hyper_grid_vao_ != 0u && hyper_grid_index_count_ > 0u;
+        if (use_subdiv_grid) {
             gl::bind_vertex_array((pass == 0) ? hyper_grid_vao_ : water_grid_vao_);
             gl::draw_elements_instanced(gl::kTriangles, static_cast<gl::GLsizei>(hyper_grid_index_count_),
                                         gl::kUnsignedInt, nullptr, static_cast<gl::GLsizei>(active_chunks.size()));
@@ -1764,14 +2018,40 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     return draws;
 }
 
+float TerrainRenderer3D::sample_sim_elevation(float wx, float wz) const noexcept {
+    if (!has_sim_elevation_ || cols_ == 0u || rows_ == 0u ||
+        sim_elev_tiles_.size() != static_cast<size_t>(cols_) * static_cast<size_t>(rows_)) {
+        return 0.0f;
+    }
+    const float max_x = static_cast<float>(cols_ - 1u);
+    const float max_z = static_cast<float>(rows_ - 1u);
+    const float fx = std::clamp(wx - 0.5f, 0.0f, max_x);
+    const float fz = std::clamp(wz - 0.5f, 0.0f, max_z);
+    const uint32_t x0 = static_cast<uint32_t>(fx);
+    const uint32_t z0 = static_cast<uint32_t>(fz);
+    const uint32_t x1 = std::min(x0 + 1u, cols_ - 1u);
+    const uint32_t z1 = std::min(z0 + 1u, rows_ - 1u);
+    const float tx = fx - static_cast<float>(x0);
+    const float tz = fz - static_cast<float>(z0);
+    const size_t r0 = static_cast<size_t>(z0) * static_cast<size_t>(cols_);
+    const size_t r1 = static_cast<size_t>(z1) * static_cast<size_t>(cols_);
+    const float h00 = sim_elev_tiles_[r0 + static_cast<size_t>(x0)];
+    const float h10 = sim_elev_tiles_[r0 + static_cast<size_t>(x1)];
+    const float h01 = sim_elev_tiles_[r1 + static_cast<size_t>(x0)];
+    const float h11 = sim_elev_tiles_[r1 + static_cast<size_t>(x1)];
+    return (h00 * (1.0f - tx) + h10 * tx) * (1.0f - tz) +
+           (h01 * (1.0f - tx) + h11 * tx) * tz;
+}
+
 float TerrainRenderer3D::sample_hyper_height(float wx, float wz) const noexcept {
     if (cols_ == 0u || rows_ == 0u || map_rgba_.empty()) return 0.0f;
+    const float sim_h = sample_sim_elevation(wx, wz);
 #if !defined(__EMSCRIPTEN__)
-    if (heights_.empty()) return 0.0f;
+    if (!hyperrealism_active_ || heights_.empty()) return sim_h;
     const int cx = std::clamp(static_cast<int>(wx) / kChunkTiles, 0, chunks_x_ - 1);
     const int cz = std::clamp(static_cast<int>(wz) / kChunkTiles, 0, chunks_y_ - 1);
     const auto& h = heights_[static_cast<size_t>(cz * chunks_x_ + cx)];
-    if (h.empty()) return 0.0f;
+    if (h.empty()) return sim_h;
     auto coordinate = [](float p, int chunk, uint32_t extent) {
         const float origin = static_cast<float>(chunk * kChunkTiles);
         return 128.0f * std::clamp((p - origin) / std::min(32.0f, static_cast<float>(extent) - origin), 0.0f, 1.0f);
@@ -1782,17 +2062,31 @@ float TerrainRenderer3D::sample_hyper_height(float wx, float wz) const noexcept 
     const float fx = x - std::floor(x);
     const float fz = z - std::floor(z);
     // Same diagonal as the index buffer, including shortened map-edge chunks.
-    return h[i] + std::min(fx, fz) * (h[i + 132u] - h[i])
-         + std::abs(fx - fz) * (h[i + (fx > fz ? 1u : 131u)] - h[i]);
+    const float base_h = h[i] + std::min(fx, fz) * (h[i + 132u] - h[i])
+                       + std::abs(fx - fz) * (h[i + (fx > fz ? 1u : 131u)] - h[i]);
+    return base_h + sim_h;
 #else
-    (void)wx;
-    (void)wz;
-    return 0.0f;
+    return sim_h;
 #endif
 }
 
+void TerrainRenderer3D::sample_slope_gradient(float wx, float wz, float& dh_dx, float& dh_dz) const noexcept {
+    if (!has_sim_elevation_ && !hyperrealism_active_) {
+        dh_dx = 0.0f;
+        dh_dz = 0.0f;
+        return;
+    }
+    constexpr float kEps = 0.35f;
+    const float hL = sample_hyper_height(wx - kEps, wz);
+    const float hR = sample_hyper_height(wx + kEps, wz);
+    const float hU = sample_hyper_height(wx, wz - kEps);
+    const float hD = sample_hyper_height(wx, wz + kEps);
+    dh_dx = (hR - hL) * (0.5f / kEps);
+    dh_dz = (hD - hU) * (0.5f / kEps);
+}
+
 const char* TerrainRenderer3D::ground_fs_source() noexcept {
-    static const std::string kJoined = std::string(kTileGroundFsPart1) + kTileGroundFsPart2;
+    static const std::string kJoined = std::string(kTileGroundFsPart1) + kTileGroundFsPart2 + kTileGroundFsPart3;
     return kJoined.c_str();
 }
 const char* TerrainRenderer3D::pond_bank_fs_source() noexcept { return kPondBankFs; }

@@ -373,8 +373,8 @@ void main() {
         float a = float(j) * 0.78539816;
         vec2 dir = vec2(cos(a), sin(a));
         wetWide = max(wetWide, 0.88 * maskAt(local + dir * 0.8).a);
-        wetWide = max(wetWide, 0.62 * maskAt(local + dir * 1.5).a);
-        wetWide = max(wetWide, 0.34 * maskAt(local + dir * 2.2).a);
+        wetWide = max(wetWide, 0.62 * maskAt(local + dir * 1.4).a);
+        wetWide = max(wetWide, 0.34 * maskAt(local + dir * 1.85).a);
     }
     fragColor = vec4(height, wShore, wetWide, 1.0);
 }
@@ -391,10 +391,20 @@ uniform float u_yOffset;
 uniform float u_chunkHalo;
 uniform float u_chunkSpan;
 uniform int u_hyperrealism;
+uniform sampler2D u_elevTex;
+uniform vec2 u_mapSizeVs;
+uniform int u_hasSimElev;
 out vec3 v_worldPos;
 out vec3 v_geoNormal;
 flat out vec2 v_chunkOrigin;
 flat out float v_chunkLayer;
+
+float simElevAt(vec2 xz) {
+    vec2 sz = max(u_mapSizeVs, vec2(1.0));
+    vec2 uv = clamp(xz / sz, vec2(0.5) / sz, vec2(1.0) - vec2(0.5) / sz);
+    vec2 e = texture(u_elevTex, uv).rg;
+    return (e.x * 65280.0 + e.y * 255.0) * (2.0 / 65535.0);
+}
 
 #if !defined(ANTS_WEBGL)
 uniform sampler2DArray u_heightArray;
@@ -403,9 +413,12 @@ vec3 hyperGroundHeight(ivec2 ij) {
     return texelFetch(u_heightArray, ivec3(clamp(ij, ivec2(0), ivec2(130)), int(a_chunkLayer)), 0).rgb;
 }
 // Water instances cover tight sub-rectangles of a chunk, so index by world offset from the chunk origin
-// (4 texels per tile, 1 texel halo) instead of the instance-local unit position.
+// using the actual chunk span (<= 32 tiles on right/bottom map edges) to prevent chunk-boundary seams.
+vec2 hyperChunkSpan() {
+    return min(vec2(32.0), max(vec2(1.0), u_mapSizeVs - a_maskOrigin));
+}
 vec3 hyperGroundAt(vec2 xz) {
-    vec2 t = (xz - a_maskOrigin) * 4.0 + 1.0;
+    vec2 t = (xz - a_maskOrigin) * (128.0 / hyperChunkSpan()) + 1.0;
     ivec2 i0 = ivec2(floor(t));
     vec2 f = fract(t);
     return mix(mix(hyperGroundHeight(i0), hyperGroundHeight(i0 + ivec2(1, 0)), f.x),
@@ -420,16 +433,24 @@ void main() {
 #if !defined(ANTS_WEBGL)
     v_ground = vec3(0.0);
     if (u_hyperrealism != 0) {
-        ivec2 ij = ivec2(floor((xz - a_maskOrigin) * 4.0 + 0.5)) + 1;
+        vec2 invStep = 128.0 / hyperChunkSpan();
+        ivec2 ij = ivec2(floor((xz - a_maskOrigin) * invStep + 0.5)) + 1;
         v_ground = hyperGroundAt(xz);
         if (abs(u_yOffset) < 0.001) {
             y = v_ground.x;
-            float dx = hyperGroundHeight(ij - ivec2(1,0)).x - hyperGroundHeight(ij + ivec2(1,0)).x;
-            float dz = hyperGroundHeight(ij - ivec2(0,1)).x - hyperGroundHeight(ij + ivec2(0,1)).x;
-            gN = normalize(vec3(dx * 2.0, 1.0, dz * 2.0));
+            float dx = (hyperGroundHeight(ij - ivec2(1,0)).x - hyperGroundHeight(ij + ivec2(1,0)).x) * (0.5 * invStep.x);
+            float dz = (hyperGroundHeight(ij - ivec2(0,1)).x - hyperGroundHeight(ij + ivec2(0,1)).x) * (0.5 * invStep.y);
+            gN = normalize(vec3(dx, 1.0, dz));
         }
     }
 #endif
+    if (u_hasSimElev != 0 && abs(u_yOffset) < 0.001) {
+        y += simElevAt(xz);
+        const float se = 0.35;
+        float sdx = (simElevAt(xz - vec2(se, 0.0)) - simElevAt(xz + vec2(se, 0.0))) / (2.0 * se);
+        float sdz = (simElevAt(xz - vec2(0.0, se)) - simElevAt(xz + vec2(0.0, se))) / (2.0 * se);
+        gN = normalize(vec3(gN.x / max(gN.y, 0.25) + sdx, 1.0, gN.z / max(gN.y, 0.25) + sdz));
+    }
     vec3 wp = vec3(xz.x, y, xz.y);
     v_worldPos = wp;
     v_geoNormal = gN;
@@ -1548,7 +1569,7 @@ void main() {
     mediump vec3 albedo = baked.rgb * baked.rgb;
     mediump float rough = clamp((baked.a - 0.25) * (1.0 / 0.75), 0.22, 0.96);
     mediump float specBoost = mix(0.145, 0.022, clamp((rough - 0.26) * 1.55, 0.0, 1.0));
-    mediump vec3 N = vec3(0.0, 1.0, 0.0);
+    mediump vec3 N = normalize(v_geoNormal);
 
     float scorchFlag = 0.0;
     if (u_glowCount > 0) {
@@ -1600,7 +1621,7 @@ void main() {
             rough = clamp(rough + (dLut.b - dLut.g) * 0.08 * detailW, 0.22, 0.96);
             mediump vec2 nOff = vec2((dLut.g - 0.5) * 0.22 + (dLut.a - 0.5) * 0.14,
                                      (dLut.r - 0.5) * 0.18 - dLut.b * 0.12) * detailW;
-            N = normalize(vec3(nOff.x, 1.0, nOff.y));
+            N = normalize(vec3(N.x + nOff.x, N.y, N.z + nOff.y));
         }
     }
 
@@ -1676,6 +1697,9 @@ void main() {
 
     fragColor = vec4(applyFog3State(outCol, fogSt), 1.0);
 #else
+)GLSL";
+
+constexpr const char* kTileGroundFsPart3 = R"GLSL(
     vec2 fogSt = sampleFogState(p);
     if (u_fogEnabled != 0 && fogSt.x < 0.005) {
         fragColor = vec4(0.0, 0.0, 0.0, 1.0);
@@ -1929,7 +1953,8 @@ void main() {
         vec2 microGrad = abs(det) > 1e-6
             ? clamp(vec2(dpy.y * dHx - dpx.y * dHy, -dpy.x * dHx + dpx.x * dHy) / det * (0.085 * aaPeb), vec2(-0.34), vec2(0.34))
             : vec2(0.0);
-        N = normalize(vec3(gradX - microGrad.x, 1.0, gradZ - microGrad.y));
+        vec3 baseGeoN = normalize(v_geoNormal);
+        N = normalize(vec3(baseGeoN.x + gradX - microGrad.x, baseGeoN.y, baseGeoN.z + gradZ - microGrad.y));
         if (u_quality >= 2 && wM > 0.01) {
             float eM = 0.08, slosh = u_time * 0.12, wAmp = 0.32 * (0.45 + 0.55 * mudWet);
             mat2 mRot = mat2(0.84, 0.54, -0.54, 0.84);

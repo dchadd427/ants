@@ -133,6 +133,8 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
             }
         } else if (std::strcmp(argv[i], "--hyperrealism") == 0) {
             cfg.hyperrealism = true;
+        } else if (std::strcmp(argv[i], "--hills") == 0 || std::strcmp(argv[i], "--elevation") == 0) {
+            cfg.rolling_hills = true;
         } else if (std::strcmp(argv[i], "--models-dir") == 0) {
             if (i + 1 < argc) cfg.models_dir = argv[++i];
         } else if (std::strcmp(argv[i], "--photo-dir") == 0) {

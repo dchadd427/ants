@@ -287,6 +287,11 @@ var ANTS_PAGE = (function () {
             for (var seat = 1; seat <= 3; seat++) if (levels[seat - 1]) out.args.push('--bot', seat + ':' + levels[seat - 1]);
         }
         if ((out.map || out.file) && !out.bots) out.args.push('--alone');
+        var hillsFlag = (q.get('hills') || q.get('elev') || '').toLowerCase();
+        if (hillsFlag === '1' || hillsFlag === 'true' || hillsFlag === 'on') {
+            out.hills = true;
+            out.args.push('--hills');
+        }
         var rawTeams = q.get('teams') || '';
         var teams = levels ? /^0[+ ]([1-3])(-)?$/.exec(rawTeams) : null;
         if (teams && levels[Number(teams[1]) - 1]) {

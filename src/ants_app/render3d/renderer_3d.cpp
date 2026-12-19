@@ -428,6 +428,7 @@ bool Renderer3D::init(const std::string& data_root,
 
     contact_shadow_prog_.use();
     contact_shadow_prog_.set_int("u_fogTex", 5);
+    contact_shadow_prog_.set_int("u_elevTex", 6);
 
     fxaa_prog_.use();
     fxaa_prog_.set_int("u_sceneTex", 0);
@@ -1038,11 +1039,12 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 
     const bool is_mobile_web = web_is_mobile_gpu();
     const TerrainRenderer3D* hyper_terrain_ptr = (!use_glsl_es300() && hyperrealism_preview_) ? &terrain_ : nullptr;
+    const TerrainRenderer3D* ground_terrain_ptr = (hyper_terrain_ptr != nullptr || terrain_.has_sim_elevation()) ? &terrain_ : nullptr;
     if (hyper_terrain_ptr != nullptr) ensure_hyper_debris_for_level(grid);
     units_.collect(scene, z, min_tx, max_tx, min_tz, max_tz, view.time_sec, ripples_, carried_lunchboxes_, &grid,
-                   static_cast<int32_t>(view.graphics_quality), is_mobile_web, hyper_terrain_ptr);
+                   static_cast<int32_t>(view.graphics_quality), is_mobile_web, ground_terrain_ptr);
     items_.collect(bundle_, tex_lib_, instance_vbo_, world, archive, scene, view.hud_team_id,
-                   min_tx, max_tx, min_tz, max_tz, view.time_sec, carried_lunchboxes_, hyper_terrain_ptr);
+                   min_tx, max_tx, min_tz, max_tz, view.time_sec, carried_lunchboxes_, ground_terrain_ptr);
 
     const bool is_gameplay_storm = !flyover && (view.lighting_preset == LightingPreset::Storm);
     const bool is_gameplay_snow = !flyover && (view.lighting_preset == LightingPreset::Snow);
@@ -1748,8 +1750,11 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         contact_shadow_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
         contact_shadow_prog_.set_vec2("u_mapSize", map_w, map_h);
         contact_shadow_prog_.set_float("u_contactAlpha", contact_shadow_alpha);
+        contact_shadow_prog_.set_int("u_hasSimElev", terrain_.has_sim_elevation() ? 1 : 0);
         gl::active_texture(gl::kTexture5);
         gl::bind_texture(gl::kTexture2D, fog_tex);
+        gl::active_texture(gl::kTexture6);
+        gl::bind_texture(gl::kTexture2D, terrain_.elev_tex() != 0u ? terrain_.elev_tex() : fog_tex);
 
         gl::bind_vertex_array(contact_vao_);
         gl::draw_arrays_instanced(gl::kTriangles, 0, 6, static_cast<gl::GLsizei>(units_.instances().size()));

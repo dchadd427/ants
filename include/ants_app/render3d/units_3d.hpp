@@ -144,6 +144,8 @@ private:
         float smooth_tz{0.0f};
         float smooth_yaw{0.0f};
         float smooth_head_pitch{0.0f};
+        float smooth_slope_pitch{0.0f};
+        float smooth_slope_roll{0.0f};
         float last_time{0.0f};
         float last_move_time{-10.0f};
         float time_since_step{0.0f};
