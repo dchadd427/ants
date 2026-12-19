@@ -586,8 +586,8 @@ void TerrainRenderer3D::rebuild_pond_banks(const ants::sim::Grid& grid) {
         return (grid.get_cell(tc, tr).terrain_type == ants::sim::TERRAIN_WATER) ? 1.0f : 0.0f;
     };
 
-    // Coarse quarter-tile shoreline. At sigma ~0.20 tiles the immediate
-    // neighbours of a Gaussian sample have ~46% of the central weight.
+    // Quarter-tile shoreline. At the mask's sigma of 5.6/24 tiles the
+    // immediate neighbours have ~56% of the central weight.
     const int32_t sw = cols_i * 4 + 1, sh = rows_i * 4 + 1;
     const size_t sw_sz = static_cast<size_t>(sw), gcount = sw_sz * static_cast<size_t>(sh);
     std::vector<uint8_t> gz_active(static_cast<size_t>(sh), 0u);
@@ -614,7 +614,7 @@ void TerrainRenderer3D::rebuild_pond_banks(const ants::sim::Grid& grid) {
         for (int32_t gx = 0; gx < sw; ++gx) {
             const size_t xl = static_cast<size_t>(std::max(0, gx - 1)), xc = static_cast<size_t>(gx);
             const size_t xr = static_cast<size_t>(std::min(sw - 1, gx + 1));
-            tmp[ro + xc] = 0.24f * field[ro + xl] + 0.52f * field[ro + xc] + 0.24f * field[ro + xr];
+            tmp[ro + xc] = 0.265f * field[ro + xl] + 0.47f * field[ro + xc] + 0.265f * field[ro + xr];
         }
     }
     for (int32_t gz = 0; gz < sh; ++gz) {
@@ -624,7 +624,7 @@ void TerrainRenderer3D::rebuild_pond_banks(const ants::sim::Grid& grid) {
         const size_t yd = static_cast<size_t>(std::min(sh - 1, gz + 1)) * sw_sz;
         for (int32_t gx = 0; gx < sw; ++gx) {
             const size_t x = static_cast<size_t>(gx);
-            const float s = 0.24f * tmp[yu + x] + 0.52f * tmp[yc + x] + 0.24f * tmp[yd + x];
+            const float s = 0.265f * tmp[yu + x] + 0.47f * tmp[yc + x] + 0.265f * tmp[yd + x];
             const float u = std::clamp((s - 0.22f) * (1.0f / 0.56f), 0.0f, 1.0f);
             sm[yc + x] = u * u * (3.0f - 2.0f * u);
         }
@@ -686,8 +686,8 @@ void TerrainRenderer3D::rebuild_pond_banks(const ants::sim::Grid& grid) {
             const float dz0 = value_noise(x * 0.83f, z * 0.83f, 1) - 0.5f;
             const float qx = (0.8f * x - 0.6f * z + 0.24f * dx0) * 2.37f;
             const float qz = (0.6f * x + 0.8f * z + 0.24f * dz0) * 2.37f;
-            ex[i] -= 0.335f * dx0 + 0.172f * (value_noise(qx, qz, 0) - 0.5f);
-            ez[i] -= 0.335f * dz0 + 0.172f * (value_noise(qx, qz, 1) - 0.5f);
+            ex[i] -= 0.165f * dx0 + 0.082f * (value_noise(qx, qz, 0) - 0.5f);
+            ez[i] -= 0.165f * dz0 + 0.082f * (value_noise(qx, qz, 1) - 0.5f);
         }
         const uint32_t base_v = static_cast<uint32_t>(verts.size());
         for (int ri = 0; ri < 5; ++ri) {

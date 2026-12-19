@@ -43,8 +43,11 @@ void main() {
     vec4 s1 = texture(u_atlasMask, (ac + clamp(luv + vec2( o, -o), lo, hi)) / u_atlasGrid);
     vec4 s2 = texture(u_atlasMask, (ac + clamp(luv + vec2(-o,  o), lo, hi)) / u_atlasGrid);
     vec4 s3 = texture(u_atlasMask, (ac + clamp(luv + vec2( o,  o), lo, hi)) / u_atlasGrid);
-    // Blur the gameplay water footprint, independent of painted atlas shallows.
-    fragColor = vec4(0.25 * (s0 + s1 + s2 + s3).rgb, tile.a);
+    // Keep a tile shoulder through painted diagonals. Water already uses
+    // the exact tile footprint. Both go through the same rounding pass.
+    vec3 paint = 0.25 * (s0 + s1 + s2 + s3).rgb;
+    vec3 center = texture(u_atlasMask, (ac + 0.5) / u_atlasGrid).rgb;
+    fragColor = vec4(mix(paint, center, 0.70), tile.a);
 }
 )GLSL";
 
@@ -79,8 +82,8 @@ vec2 edgeWarp(vec2 p) {
     vec2 broad = field(p * 0.83);
     vec2 q = mat2(0.8,0.6,-0.6,0.8) * p + 0.24 * broad;
     vec2 clumps = field(q * 2.37);
-    return 0.335 * broad + 0.172 * clumps + 0.080 * field(q * 5.61 + 0.31 * clumps)
-         + 0.042 * field(p * 11.41);
+    return 0.165 * broad + 0.082 * clumps + 0.040 * field(q * 5.61 + 0.31 * clumps)
+         + 0.020 * field(p * 11.41);
 }
 
 void main() {
@@ -93,8 +96,10 @@ void main() {
     }
     vec4 sm = vec4(0.0);
     float sum = 0.0;
-    for (int k = -10; k <= 10; ++k) {
-        float x = float(k) / 4.85;
+    // At 24 px/tile this rounds the corner without reaching past the
+    // midpoint of the next edge. Keep the bank mesh kernel in sync.
+    for (int k = -12; k <= 12; ++k) {
+        float x = float(k) / 5.6;
         float weight = exp(-0.5 * x * x);
         sm += weight * texture(u_srcTex, clamp(baseUv + u_step * float(k), u_clampMin, u_clampMax));
         sum += weight;

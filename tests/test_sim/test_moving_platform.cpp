@@ -38,6 +38,16 @@ int main() {
         }
         const float bend = canyon_rim::extent(3 * steps, side);
         require(bend > 14.5f && bend < 15.5f, "rim still stepped");
+        // Rows 11..13 climb one tile per row. A straight diagonal advances
+        // 0.5 tile across the middle half of row 12. A square step jumps
+        // a full tile across the middle quarter of either transition.
+        const auto rim = [side](int sample) { return canyon_rim::extent(sample, side); };
+        require(rim(12 * steps + 3 * steps / 4) - rim(12 * steps + steps / 4) < 0.30f,
+                "diagonal lost its tile shoulder");
+        for (int row : {12, 13}) {
+            const float rise = rim(row * steps + steps / 8) - rim(row * steps - steps / 8);
+            require(rise > 0.35f && rise < 0.85f, "diagonal fillet too flat or abrupt");
+        }
     }
 
     ants::assets::LevelData level;

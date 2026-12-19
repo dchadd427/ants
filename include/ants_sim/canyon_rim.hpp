@@ -44,8 +44,10 @@ inline float extent(int sample, int side) noexcept {
     const int boundary = static_cast<int>(z + 0.5f);
     const float a = static_cast<float>(MovingPlatform::bank(std::max(0, boundary - 1)));
     const float b = static_cast<float>(MovingPlatform::bank(std::min(35, boundary)));
-    float start = static_cast<float>(boundary) - 0.5f;
-    float span = 1.0f;
+    // Leave a short shoulder on every row, even on a run of equal steps.
+    const float radius = 0.32f + 0.10f * lattice(boundary, side, 37);
+    float start = static_cast<float>(boundary) - radius;
+    float span = 2.0f * radius;
     float fade = 1.0f;
     for (std::size_t lane = 0; lane < 3u; ++lane) {
         const int row = MovingPlatform::at(lane, 0).row;
@@ -59,16 +61,11 @@ inline float extent(int sample, int side) noexcept {
         }
     }
     const float t = std::clamp((z - start) / span, 0.0f, 1.0f);
-    // Through successive steps keep a common tangent instead of pausing
-    // on each row. Local extrema still turn with a horizontal tangent.
-    const float before = static_cast<float>(MovingPlatform::bank(std::max(0, boundary - 2)));
-    const float after = static_cast<float>(MovingPlatform::bank(std::min(35, boundary + 1)));
-    const float m0 = (a - before) * (b - a) > 0.0f ? 0.5f * (b - before) : 0.0f;
-    const float m1 = (b - a) * (after - b) > 0.0f ? 0.5f * (after - a) : 0.0f;
-    const float edge = a + (b - a) * t * t * (3.0f - 2.0f * t) +
-                       span * t * (1.0f - t) * ((1.0f - t) * m0 - t * m1);
-    const float chips = (value_noise(edge, z * 1.6f, 11 + side) - 0.5f) * 0.24f +
-                        (value_noise(edge, z * 5.3f, 23 + side) - 0.5f) * 0.09f;
+    // Quintic easing joins each shoulder with zero slope and curvature.
+    const float eased = t * t * t * (10.0f + t * (6.0f * t - 15.0f));
+    const float edge = a + (b - a) * eased;
+    const float chips = (value_noise(edge, z * 1.6f, 11 + side) - 0.5f) * 0.14f +
+                        (value_noise(edge, z * 5.3f, 23 + side) - 0.5f) * 0.05f;
     return edge + fade * chips;
 }
 
