@@ -303,6 +303,8 @@ Scorecard3DLayout compute_scorecard_3d_layout(const Scorecard3DLayoutInput& in) 
     } else {
         compute_podium_layout(in, cx0, cw, body_y, body_h, out);
     }
+    const int32_t banner_w = std::min(out.header_box.w, in.stats_page ? 480 : out.winner_card.w);
+    out.banner = {cx0, pad_y, banner_w, out.subtitle_box.bottom() - pad_y};
     return out;
 }
 
@@ -405,6 +407,7 @@ std::string scorecard_subtitle(const ScorecardModal& modal) {
         return std::string(is_187 ? "187 Mode" : "Standard Match") + "  \xC2\xB7  " +
                scorecard_format_clock(modal.report().turns) + " played";
     }
+    if (scorecard_row_is_tied(modal, 0u)) return "First place is shared.";
     const auto& win = rows[0];
     const int rank = modal.viewer_rank();
     std::string tail;

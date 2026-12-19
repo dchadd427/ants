@@ -4,7 +4,7 @@
 // Renders over the live real-time 3D perspective fly-over backdrop (MenuBackdrop3D) + reimagined 3D ants_logo.png
 // (strictly "ants!", zero 1998 bitmap reuse, zero publisher trademark, zero subtitle) with a sleek dark-glass
 // left-third button stack (Single Player primary emerald, optional Online Lobbies with live open-room badge,
-// Host Online, Join with Code, Options, Quit, plus optional Rejoin offer), top-right Discord profile pill,
+// Host Online, Join with Code, Options, plus optional Rejoin offer), top-right Discord profile pill and Quit,
 // right-half docked Ants & Uncles Lobby Hub Chat panel, and Discord sign-in handoff modal.
 
 #include <array>
@@ -175,7 +175,7 @@ public:
     /// Advances smooth hover/press glow animations and panel cross-fade/slide transitions.
     void update(float dt_seconds, const StartMenu& menu) noexcept;
 
-    /// Computes responsive main-panel layout (logo rect + left-third dark-glass button stack + version pill).
+    /// Computes responsive main-panel layout (logo rect + left-third dark-glass button stack + header Quit + version pill).
     void compute_main_layout(int32_t canvas_w, int32_t canvas_h, const StartMenu& menu,
                              LayoutRect& out_logo,
                              std::vector<MainButtonLayout>& out_buttons,

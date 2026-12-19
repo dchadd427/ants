@@ -1,6 +1,6 @@
 #pragma once
 
-// Modern frosted-glass 3D Scorecard & Match Stats layout, formatting, and renderer declarations.
+// Modern cedar and slate 3D Scorecard & Match Stats layout, formatting, and renderer declarations.
 // Pure C++17 layout geometry (zero GL/SDL headers) testable headlessly across all 6 ScorecardModal variations:
 //   1. Solo Victory & Solo Defeat
 //   2. Allied / Team Victory & Defeat (dual 3D portraits, two-line names, twin allied anthills & squads)
@@ -67,6 +67,7 @@ struct Scorecard3DLayout {
     int32_t canvas_w{960};
     int32_t canvas_h{540};
     LayoutRect content{};
+    LayoutRect banner{};
     LayoutRect header_box{};
     LayoutRect subtitle_box{};
 
@@ -149,7 +150,7 @@ std::string scorecard_subtitle(const ScorecardModal& modal);
 std::string scorecard_kills_label(uint32_t kills);
 std::string scorecard_thief_detail(const ScorecardModal& modal);
 
-/// Renders the complete 3D Scorecard (live 3D podium stage, frosted-glass panels, live 3D .glb ant portraits).
+/// Renders the complete 3D Scorecard (live 3D podium stage, cedar and slate panels, live 3D .glb ant portraits).
 void render_scorecard_3d(IRenderer& renderer,
                          const ScorecardModal& modal,
                          const Scorecard3DLayout& layout,
