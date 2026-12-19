@@ -22,8 +22,8 @@
     var CSS_FILE = 'game_menu.css';
     var USED = /^(Tab|Enter| |Spacebar|Arrow(Left|Right|Up|Down)|Home|End)$/; // the keys of the panel's own controls (Esc is handled before)
     var MODIFIER = /^(Shift|Control|Alt|AltGraph|Meta|OS|CapsLock|NumLock|ScrollLock|Fn)$/; // a bare modifier press passes the small panel (the game's window system keeps count of what is held)
-    var FULL_TITLE = 'Settings: sound, picture, controls and Leave game', SMALL_TITLE = 'Settings: picture shape and fullscreen mouse';
-    var SMALL_NOTE = 'Sound, ant health, controls and the game\'s own settings are here during a match.', SMALL_NOTE_REPLAY = 'Sound, ant health and controls are here while the recording plays.', SMALL_NOTE_LIVE = 'Sound, ant health and controls are here while the match plays.', SMALL_CLOSE = 'Close';
+    var FULL_TITLE = 'Settings: audio, video, interface, controls, and Leave game', SMALL_TITLE = 'Settings: picture shape, theme, and fullscreen mouse';
+    var SMALL_NOTE = 'Audio, ant health, controls, and gameplay settings are here during a match.', SMALL_NOTE_REPLAY = 'Audio, ant health, and controls are here while the recording plays.', SMALL_NOTE_LIVE = 'Audio, ant health, and controls are here while the match plays.', SMALL_CLOSE = 'Close';
 
     function forPage(page) {
         var doc = page.doc, win = page.win || (doc && doc.defaultView) || {}, stage = page.stage, canvas = page.canvas;
@@ -71,12 +71,28 @@
             if (!m || typeof m._ants_menu_describe !== 'function' || typeof m.UTF8ToString !== 'function') return null;
             try { var text = m.UTF8ToString(m._ants_menu_describe()), d = text ? JSON.parse(text) : null; if (d) withTouchRow(d); return d; } catch (e) { return null; }
         }
-        // The page's own row that the game's table does not hold: Touch buttons (the hotkey buttons of web/touch_keys.js), on a touch screen, in Interface
+        // Page-owned rows not stored in the C++ table: Touch buttons (touch_keys.js) and Hub/Web Theme (site_theme_sync.js), in Interface
         function withTouchRow(d) {
-            if (!page.touchKeys || !d.rows) return;
-            var at = -1, i;
-            for (i = 0; i < d.rows.length; i++) { if (d.rows[i].key === 'touchkeys') return; if (d.rows[i].sec === 'interface') at = i; }
-            if (at >= 0) d.rows.splice(at + 1, 0, { id: -1, key: 'touchkeys', sec: 'interface', kind: 'choice', label: 'Touch buttons', hint: 'Buttons for the game keys during a match', words: ['Off', 'On'], page: 1 });
+            if (!d.rows) return;
+            var at = -1, hasTouch = false, hasTheme = false, i;
+            for (i = 0; i < d.rows.length; i++) {
+                if (d.rows[i].key === 'touchkeys') hasTouch = true;
+                if (d.rows[i].key === 'theme') hasTheme = true;
+                if (d.rows[i].sec === 'interface') at = i;
+            }
+            if (at < 0) return;
+            if (page.touchKeys && !hasTouch) {
+                d.rows.splice(at + 1, 0, { id: -1, key: 'touchkeys', sec: 'interface', kind: 'choice', label: 'Touch buttons', hint: 'Buttons for the game keys during a match', words: ['Off', 'On'], page: 1 });
+                at++;
+            }
+            if (themeApi() && !hasTheme) {
+                d.rows.splice(at + 1, 0, { id: -1, key: 'theme', sec: 'interface', kind: 'choice', label: 'Theme', hint: 'Synced across Lobby, Game, and Spectate pages', words: [], page: 1 });
+            }
+        }
+        function themeApi() {
+            var api = page.theme || (win && win.AntsSiteTheme) || null;
+            if (!api || typeof api.list !== 'function' || typeof api.current !== 'function' || typeof api.save !== 'function') return null;
+            return api;
         }
         function ready() { return !!(page.ready ? page.ready() : true); }
 
@@ -142,6 +158,12 @@
                 read: function () { return page.touchKeys.get() ? 1 : 0; },
                 write: function (i) { page.touchKeys.set(i === 1); }
             },
+            theme: {
+                dropdown: 'theme',
+                has: function () { var t = themeApi(); return !!(t && t.list().length && ((win && win.AntsShapePicker && typeof win.AntsShapePicker.create === 'function') || typeof page.picker === 'function')); },
+                read: function () { var t = themeApi(); return t ? t.current() : 'colony-obsidian'; },
+                write: function (id) { var t = themeApi(); if (t) t.save(id); }
+            },
             lockmouse: {
                 has: function () { return !!page.lock && page.lock.available() && !touchy(); },
                 read: function () { return page.lock.get() ? 0 : 1; },
@@ -150,7 +172,7 @@
         };
 
         // The small form (outside a match): there when the game runs, the style is here and the page can serve one of its own rows
-        function small() { return ready() && styleReady && (PAGE_ROWS.picture.has() || PAGE_ROWS.web_resolution.has() || PAGE_ROWS.lockmouse.has()) && !!(info || (info = describe())); }
+        function small() { return ready() && styleReady && (PAGE_ROWS.picture.has() || PAGE_ROWS.web_resolution.has() || PAGE_ROWS.lockmouse.has() || PAGE_ROWS.theme.has()) && !!(info || (info = describe())); }
 
         // ---- the Settings buttons: the page's own look, made here ----
         function show(node, on) { node.hidden = !on; node.style.display = on ? '' : 'none'; } // (the page's .btn has a display of its own, which hidden alone does not beat)
@@ -374,6 +396,45 @@
             return wrap;
         }
 
+        function themeDropdown(row, themeLabelId, own) {
+            var api = themeApi();
+            if (!api) return null;
+            var list = api.list();
+            if (!list || !list.length) return null;
+            var rows = [], byName = {};
+            for (var i = 0; i < list.length; i++) {
+                var item = list[i];
+                var suffix = item.light ? ' (Light)' : ' (Dark)';
+                var entry = { name: item.id, label: item.label + suffix, text: item.label + suffix, place: i };
+                rows.push(entry);
+                byName[entry.name] = entry;
+            }
+            var table = { rows: rows, rowOf: function (n) { return byName[n] || null; } };
+            var wrap = el('div', 'gm-ctl gm-pick'), themeHost = wrap.appendChild(el('span', 'pick'));
+            var cur = own.read();
+            if (!byName[cur]) cur = rows[0].name;
+            var createPicker = (win && win.AntsShapePicker && typeof win.AntsShapePicker.create === 'function')
+                ? function (opts) { return win.AntsShapePicker.create(table, opts); }
+                : function (opts) { return page.picker(opts); };
+            var tPicker = createPicker({
+                doc: doc, win: win, host: themeHost, id: 'gm-theme', labelledBy: themeLabelId, className: 'gm-select',
+                rows: rows, auto: false, value: cur,
+                onPick: function (val) {
+                    own.write(val);
+                    var next = own.read();
+                    tPicker.set(byName[next] ? next : rows[0].name, false);
+                    if (page.onSettingChanged) page.onSettingChanged(row.key, next);
+                }
+            });
+            if (typeof api.onChange === 'function') {
+                removers.push(api.onChange(function (nextId) {
+                    if (byName[nextId]) tPicker.set(nextId, false);
+                }));
+            }
+            state.pickers.push(tPicker);
+            return wrap;
+        }
+
         function action(row, labelId) {
             var b = el('button', 'btn gm-act', row.words[0]);
             b.type = 'button';
@@ -400,7 +461,7 @@
             var mine = { read: function () { return get(row.id); }, write: function (v) { call('_ants_menu_set', row.id, v, 1); } };
             if (row.kind === 'slider') control = slider(row, id);
             else if (row.kind === 'switch') control = choice(row, id, mine.read, mine.write, [0, 1]);
-            else if (row.kind === 'choice') control = own && own.dropdown === 'resolution' ? resolutionDropdown(row, id, own) : (own && own.dropdown ? dropdown(row, id, own) : choice(row, id, (own || mine).read, (own || mine).write, row.words.map(function (w, i) { return i; })));
+            else if (row.kind === 'choice') control = own && own.dropdown === 'resolution' ? resolutionDropdown(row, id, own) : (own && own.dropdown === 'theme' ? themeDropdown(row, id, own) : (own && own.dropdown ? dropdown(row, id, own) : choice(row, id, (own || mine).read, (own || mine).write, row.words.map(function (w, i) { return i; }))));
             else if (row.kind === 'button') control = action(row, id);
             else { control = el('div', 'gm-ctl gm-info', row.key === 'version' ? (page.version || '') : ''); }
             if (!control) return null;
@@ -590,7 +651,7 @@
         // the table says which kinds ask ("asks") and in what words; a kind that asks nothing leaves when Leave game is clicked, and a poll never leaves: a question that is up stays as it is (or is drawn again) when the kind changes
         function showAsk(clicked, isReset) {
             if (!clicked && shown.askKind === -2) return;
-            var kind = isReset ? -2 : get(102), words = info.words, found = isReset ? { asks: 1, title: 'Reset all settings?', body: 'Resets sound, video, interface, game, and hotkeys to defaults. Your player name is kept.', go: 'Reset all' } : null;
+            var kind = isReset ? -2 : get(102), words = info.words, found = isReset ? { asks: 1, title: 'Reset all settings?', body: 'Resets audio, video, interface, controls, gameplay, and hotkeys to defaults. Your player name is kept.', go: 'Reset all' } : null;
             if (!isReset) words.ask.forEach(function (a) { if (a.kind === kind) found = a; });
             if (!found || !found.asks) { if (clicked) leaveNow(); return; }
             hideAsk(true);

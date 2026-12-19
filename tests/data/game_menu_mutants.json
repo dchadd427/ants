@@ -613,8 +613,8 @@
     {
       "id": "table_game_section_in_recordings",
       "file": "src/ants_app/game_menu.cpp",
-      "old": "{Section::Game, \"game\", \"Game\", false},",
-      "new": "{Section::Game, \"game\", \"Game\", true},",
+      "old": "{Section::Game, \"game\", \"Gameplay\", false},",
+      "new": "{Section::Game, \"game\", \"Gameplay\", true},",
       "build": [
         "test_game_menu"
       ],
@@ -1470,7 +1470,7 @@
     {
       "id": "small_form_offered_without_a_page_row",
       "file": "web/game_menu.js",
-      "old": "(PAGE_ROWS.picture.has() || PAGE_ROWS.web_resolution.has() || PAGE_ROWS.lockmouse.has()) && ",
+      "old": "(PAGE_ROWS.picture.has() || PAGE_ROWS.web_resolution.has() || PAGE_ROWS.lockmouse.has() || PAGE_ROWS.theme.has()) && ",
       "new": "",
       "test": "node tests/scripts/web_game_menu_check.js web/game_menu.js tests/data"
     },
