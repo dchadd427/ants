@@ -19,15 +19,7 @@
 #include "ants_net/flood.hpp"
 #include "ants_net/lobby.hpp"
 
-#if defined(__has_include)
-  #if __has_include(<SDL.h>)
-    #include <SDL.h>
-  #elif __has_include(<SDL2/SDL.h>)
-    #include <SDL2/SDL.h>
-  #endif
-#else
-  #include <SDL2/SDL.h>
-#endif
+#include <SDL3/SDL.h>
 
 namespace ants::app {
 

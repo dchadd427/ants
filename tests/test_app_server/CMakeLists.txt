@@ -143,13 +143,7 @@ set_tests_properties(test_prediction_link PROPERTIES WORKING_DIRECTORY "${CMAKE_
 
 # The runtime DLLs of SDL on Windows go into this folder once, before any of its programs links (one step, so that parallel builds do not copy the same file at the same time; tests/test_app/ copies them next to its own)
 if(WIN32)
-    set(app_server_dlls "")
-    if(DEFINED SDL2_DLL)
-        list(APPEND app_server_dlls "${SDL2_DLL}")
-    endif()
-    if(DEFINED SDL2_TTF_DLL)
-        list(APPEND app_server_dlls "${SDL2_TTF_DLL}")
-    endif()
+    set(app_server_dlls "${ANTS_SDL3_RUNTIME_DLLS}")   # (cmake/ants_sdl3.cmake)
     if(app_server_dlls)
         add_custom_target(test_app_server_dlls
             COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}"

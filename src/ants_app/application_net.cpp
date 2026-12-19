@@ -399,7 +399,7 @@ void Application::pump_network(float dt, double gap_seconds) {
         // Public lobby rooms expire from GET /lobbies after 30 min of idle: refresh every 15 min while the leader holds the room open.
         if (net_->phase() == net::NetGame::Phase::Room && net_->is_leader() &&
             net_->room().lobby() && net_->room().is_public() && !net_->room().starting()) {
-            const uint32_t now_ms = SDL_GetTicks();
+            const uint32_t now_ms = ants::app::sdl::ticks_ms();
             if (last_public_refresh_ms_ == 0u) {
                 last_public_refresh_ms_ = now_ms;
             } else if (static_cast<uint32_t>(now_ms - last_public_refresh_ms_) >= 15u * 60u * 1000u) {
@@ -420,7 +420,7 @@ void Application::pump_network(float dt, double gap_seconds) {
             for (const auto& slot : net_->room().slots) players += slot.state != net::SlotState::Empty ? 1u : 0u;
             if (players >= config_.net_start_when) {
                 start_when_pressed_ms_ = net_time_ms_;
-                map_select_.handle_key_down(SDLK_s);
+                map_select_.handle_key_down(SDLK_S);
             }
         }
     }
@@ -636,13 +636,13 @@ void Application::room_key_down(SDL_Keycode key, uint16_t modifiers, bool repeat
             return;                                                                    // while the input is open the screen's own keys (S, Q, X, Enter, the arrows) do nothing
         }
     }
-    if (!repeat && key == SDLK_t && (modifiers & (KMOD_CTRL | KMOD_GUI | KMOD_ALT)) == 0 && room_chat_available()) {
+    if (!repeat && key == SDLK_T && (modifiers & (SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_ALT)) == 0 && room_chat_available()) {
         room_chat_.open(true);
         return;
     }
     // The key that closed the input is still under the player's finger, or its twin follows (a second Enter, the S of "ss" typed from habit): START is not for those. A key that comes
     // 400 ms after the closing is a new decision. (Leave, the map and the other keys are not held back: they cannot start anything.)
-    const bool starts = key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_s;
+    const bool starts = key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_S;
     if (starts && net_time_ms_ - room_chat_closed_ms_ < RoomChatInput::kGuardMs) return;
     map_select_.handle_key_down(key, repeat);
 }
@@ -661,7 +661,7 @@ bool Application::room_mouse_down(int32_t x, int32_t y, uint8_t button) {
         // press would start the match. The rule of the quick help's closing click (swallow_closing_click): a press that SDL counts as part of the sequence (clicks above 1), or that comes within
         // the double-click time of this one, does nothing; the first press after that is a new click, the screen's. (In every room that has a chat input: a host's too.)
         closing_click_pending_ = true;
-        closing_click_ms_ = SDL_GetTicks();
+        closing_click_ms_ = ants::app::sdl::ticks_ms();
         return true;
     }
     if (!room_chat_available()) return false;
@@ -1014,8 +1014,8 @@ void Application::render_connections() {
 bool Application::handle_connections_mouse(const SDL_MouseButtonEvent& button) {
     if (button.button != SDL_BUTTON_LEFT) return false;
     const bool there = network_active() && state_ == AppState::Playing && !scorecard_.is_open() && net_->phase() == net::NetGame::Phase::Playing && !hud_.is_modal_open() &&
-                       connections_hit_.w > 0 && connections_hit_.contains(button.x, button.y);
-    if (button.type == SDL_MOUSEBUTTONDOWN) {
+                       connections_hit_.w > 0 && connections_hit_.contains(static_cast<int32_t>(button.x), static_cast<int32_t>(button.y));
+    if (button.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         connections_press_ = there;
         return there;
     }

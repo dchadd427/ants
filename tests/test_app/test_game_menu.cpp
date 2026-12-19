@@ -9,7 +9,7 @@
 //   * while the panel is up the game takes no key, text or click, does not scroll at the edges and sees no finger; closing gives the input back after the events that were queued;
 //   * Leave game goes through the quit dialog's Yes.
 // Usage: test_game_menu. Exit code 0 when every check passes.
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -818,9 +818,9 @@ void test_settings() {
 // ---- the application -------------------------------------------------------------------------------------------------------------------------------------------------------
 void press_key(Application& app, SDL_Keycode key, uint16_t mod = 0, bool repeat = false) {
     SDL_KeyboardEvent e{};
-    e.type = SDL_KEYDOWN;
-    e.keysym.sym = key;
-    e.keysym.mod = mod;
+    e.type = SDL_EVENT_KEY_DOWN;
+    e.key = key;
+    e.mod = mod;
     e.repeat = repeat ? 1 : 0;
     app.handle_key_down(e);
 }
@@ -828,17 +828,17 @@ void press_key(Application& app, SDL_Keycode key, uint16_t mod = 0, bool repeat 
 void push_key(SDL_Keycode key) {
     SDL_Event e;
     SDL_zero(e);
-    e.type = SDL_KEYDOWN;
-    e.key.keysym.sym = key;
-    e.key.state = SDL_PRESSED;
+    e.type = SDL_EVENT_KEY_DOWN;
+    e.key.key = key;
+    e.key.down = true;
     SDL_PushEvent(&e);
 }
 
 void push_text(const char* text) {
     SDL_Event e;
     SDL_zero(e);
-    e.type = SDL_TEXTINPUT;
-    std::snprintf(e.text.text, sizeof(e.text.text), "%s", text);
+    e.type = SDL_EVENT_TEXT_INPUT;
+    e.text.text = text;                                   // (SDL3's text is a pointer: the callers' literals outlive the event)
     SDL_PushEvent(&e);
 }
 
@@ -896,7 +896,7 @@ void test_esc() {
     app.hud().open_quick_help();
     press_key(app, SDLK_ESCAPE);
     check(asked == 3 && !app.hud().is_quick_help_open(), "Esc closes the quick help and asks for nothing");
-    press_key(app, SDLK_o, KMOD_LCTRL);
+    press_key(app, SDLK_O, SDL_KMOD_LCTRL);
     check(asked == 4, "Ctrl+O asks for the menu too (it opened the original's options window before)");
     asked = 3;
 
@@ -1063,11 +1063,11 @@ void test_values() {
             check(app.game_menu_set(gm::kChatFilter, 1), "(Team only again, for reload verification)");
         }
         app.run_frame_with_delta(0.016f);
-        press_key(app, SDLK_l, KMOD_LCTRL);
+        press_key(app, SDLK_L, SDL_KMOD_LCTRL);
         check(app.hud().ant_health() == health::Setting{health::When::Hurt, health::Style::Number}, "(Ctrl+L turns the marks on again, with the look that was chosen)");
         app.run_frame_with_delta(0.016f);
         check(app.menu_settings().ant_health.when == health::When::Hurt && has(read_file(file), "ant_health=hurt\n"), "...and the frame after it remembers that");
-        press_key(app, SDLK_l, KMOD_LCTRL);
+        press_key(app, SDLK_L, SDL_KMOD_LCTRL);
         app.run_frame_with_delta(0.016f);
         check(app.menu_settings().ant_health.when == health::When::Off, "...and off");
         const std::string saved = read_file(file);
@@ -1353,9 +1353,9 @@ void test_input() {
     const auto edge = [&]() {
         app.renderer().camera().set_origin(450.0, 500.0, app.sim().grid().width(), app.sim().grid().height());
         SDL_MouseMotionEvent m{};
-        m.type = SDL_MOUSEMOTION;
+        m.type = SDL_EVENT_MOUSE_MOTION;
         m.x = 0;
-        m.y = app.layout().view().y + app.layout().view().h / 2;
+        m.y = static_cast<float>(app.layout().view().y + app.layout().view().h / 2);
         app.handle_mouse_motion(m);
         const float before = app.renderer().camera().x;
         for (int i = 0; i < 10; ++i) app.run_frame_with_delta(0.05f);
@@ -1370,19 +1370,19 @@ void test_input() {
     check(app.game_menu_is_open(), "the panel is up");
     check(!app.hud().is_dragging(), "what the button began before it is let go, without its act");
     push_text("b");
-    push_key(SDLK_b);
+    push_key(SDLK_B);
     push_key(SDLK_ESCAPE);
-    push_key(SDLK_l);
+    push_key(SDLK_L);
     app.run_frame_with_delta(0.016f);
     check(app.hud().get_chat_input().empty(), "no letter reaches the chat line");
     check(app.hud().ant_health() == health::Setting{} && app.game_menu_get(gm::kAntHealth) == 0, "and no hotkey (the marks are as they were)");
     const health::Setting had_marks = app.hud().ant_health();
-    push_key(SDLK_l);
+    push_key(SDLK_L);
     SDL_Event ctrl_l;
     SDL_zero(ctrl_l);
-    ctrl_l.type = SDL_KEYDOWN;
-    ctrl_l.key.keysym.sym = SDLK_l;
-    ctrl_l.key.keysym.mod = KMOD_LCTRL;
+    ctrl_l.type = SDL_EVENT_KEY_DOWN;
+    ctrl_l.key.key = SDLK_L;
+    ctrl_l.key.mod = SDL_KMOD_LCTRL;
     SDL_PushEvent(&ctrl_l);
     app.run_frame_with_delta(0.016f);
     check(app.hud().ant_health() == had_marks, "Ctrl+L does not turn the marks");
@@ -1393,69 +1393,69 @@ void test_input() {
         const int32_t before_my = app.mouse_screen_y();
         SDL_Event mv;
         SDL_zero(mv);
-        mv.type = SDL_MOUSEMOTION;
-        mv.motion.x = before_mx + 47;
-        mv.motion.y = before_my + 31;
+        mv.type = SDL_EVENT_MOUSE_MOTION;
+        mv.motion.x = static_cast<float>(before_mx + 47);
+        mv.motion.y = static_cast<float>(before_my + 31);
         SDL_PushEvent(&mv);
         app.run_frame_with_delta(0.016f);
         check(app.mouse_screen_x() == before_mx && app.mouse_screen_y() == before_my,
-              "queued SDL_MOUSEMOTION is swallowed while the panel is up");
+              "queued SDL_EVENT_MOUSE_MOTION is swallowed while the panel is up");
     }
     const auto finger = [&](uint32_t type) {
         SDL_Event e;
         SDL_zero(e);
         e.type = type;
-        e.tfinger.type = type;
-        e.tfinger.timestamp = SDL_GetTicks();
-        e.tfinger.touchId = 7;
-        e.tfinger.fingerId = 1;
+        e.tfinger.type = static_cast<SDL_EventType>(type);
+        e.tfinger.timestamp = SDL_GetTicksNS();
+        e.tfinger.touchID = 7;
+        e.tfinger.fingerID = 1;
         e.tfinger.x = 0.5f;
         e.tfinger.y = 0.5f;
         SDL_PushEvent(&e);
         app.run_frame_with_delta(0.016f);
     };
-    finger(SDL_FINGERDOWN);
+    finger(SDL_EVENT_FINGER_DOWN);
     check(app.touch().fingers() == 0, "a finger that goes down on the panel is not the game's");
-    finger(SDL_FINGERUP);
+    finger(SDL_EVENT_FINGER_UP);
 
     app.game_menu_set_open(false);
     check(app.game_menu_is_open(), "closing waits for the events that are queued");
     push_text("c");
-    push_key(SDLK_c);
+    push_key(SDLK_C);
     app.run_frame_with_delta(0.016f);
     check(!app.game_menu_is_open() && app.hud().get_chat_input().empty(), "the key that closed the panel and the ones with it are still the panel's");
     push_text("d");
     app.run_frame_with_delta(0.016f);
     check(app.hud().get_chat_input() == "d", "the next frame's text is the game's again");
     check(edge() < 0.0f, "and the map scrolls at the edge again");
-    finger(SDL_FINGERDOWN);
+    finger(SDL_EVENT_FINGER_DOWN);
     check(app.touch().fingers() == 1, "(the control: a finger is the game's again)");
-    finger(SDL_FINGERUP);
+    finger(SDL_EVENT_FINGER_UP);
 
     // a finger that went down on the map before the panel opened is ended when it opens: its lift is not fed while the panel is up, and the next finger must not meet a model that still holds it
-    finger(SDL_FINGERDOWN);
+    finger(SDL_EVENT_FINGER_DOWN);
     check(app.touch().fingers() == 1, "(a finger is down on the map)");
     app.game_menu_set_open(true);
     app.run_frame_with_delta(0.016f);
     check(app.touch().fingers() == 0, "the panel opens: that finger is ended, not left held");
-    finger(SDL_FINGERUP);
+    finger(SDL_EVENT_FINGER_UP);
     app.game_menu_set_open(false);
     app.run_frame_with_delta(0.016f);
-    finger(SDL_FINGERDOWN);
+    finger(SDL_EVENT_FINGER_DOWN);
     check(app.touch().fingers() == 1, "closed again: the next finger is the game's and is the only one");
-    finger(SDL_FINGERUP);
+    finger(SDL_EVENT_FINGER_UP);
 
     // the wheel is the panel's too (it zooms the map otherwise)
     SDL_MouseMotionEvent over{};
-    over.type = SDL_MOUSEMOTION;
-    over.x = view.x + 100;
-    over.y = view.y + 100;
+    over.type = SDL_EVENT_MOUSE_MOTION;
+    over.x = static_cast<float>(view.x + 100);
+    over.y = static_cast<float>(view.y + 100);
     app.handle_mouse_motion(over);
     app.run_frame_with_delta(0.016f);
     const auto wheel = [&]() {
         SDL_Event e;
         SDL_zero(e);
-        e.type = SDL_MOUSEWHEEL;
+        e.type = SDL_EVENT_MOUSE_WHEEL;
         e.wheel.y = 1;
         SDL_PushEvent(&e);
         const float before = app.zoom();
@@ -1504,9 +1504,9 @@ void test_countdown_settings() {
     check(!app.game_menu_is_open(), "Esc closes Settings panel during countdown");
 
     // 2. Ctrl+O opens Settings during countdown; repeat Ctrl+O does not
-    press_key(app, SDLK_o, KMOD_LCTRL, true);
+    press_key(app, SDLK_O, SDL_KMOD_LCTRL, true);
     check(!app.game_menu_is_open(), "held/repeat Ctrl+O does not open Settings during countdown");
-    press_key(app, SDLK_o, KMOD_LCTRL);
+    press_key(app, SDLK_O, SDL_KMOD_LCTRL);
     check(app.game_menu_is_open(), "Ctrl+O opens Settings panel during countdown");
     close_panel();
     check(!app.game_menu_is_open(), "Settings closed after Ctrl+O");
@@ -1580,7 +1580,7 @@ void test_countdown_settings() {
 
     // 6. Countdown ticks cleanly to live match (sim().current_tick() >= 1) while Settings stays open
     {
-        press_key(app, SDLK_o, KMOD_LCTRL);
+        press_key(app, SDLK_O, SDL_KMOD_LCTRL);
         check(app.game_menu_is_open() && app.hud().is_match_countdown_active(),
               "Settings open while countdown is still running");
         for (int i = 0; i < 60 && app.sim().current_tick() == 0u; ++i) {
@@ -1604,7 +1604,7 @@ void test_native_resolution_marking() {
         if (!rig.ok) return;
         Application& app = rig.app;
 
-        // 1. Under SDL_VIDEODRIVER=dummy with no probe, fallback presets cover all 18 standard/ultrawide modes and are NOT falsely tagged (Native)
+        // 1. Under SDL_VIDEO_DRIVER=dummy with no probe, fallback presets cover all 18 standard/ultrawide modes and are NOT falsely tagged (Native)
         {
             const std::vector<std::string> dummy_choices = app.game_menu_choices(gm::kResolution);
             bool any_native = false;
@@ -1743,8 +1743,8 @@ void test_acts() {
 
 int main(int argc, char* argv[]) {
     const bool write = argc > 1 && std::string(argv[1]) == "--write-fixtures";
-    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
     test_fixtures(write);
     if (write) return 0;
     test_table();

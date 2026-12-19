@@ -2,6 +2,7 @@
 // tactile hover nudge (+5 px), press sink (+2 px), dirt-crumb kick bursts, fallback path, and bottom-left hint pill.
 
 #include "ants_app/application.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_app/game_menu.hpp"
 #include "ants_app/gl_api.hpp"
 #include "ants_app/map_select_3d.hpp"
@@ -433,10 +434,9 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         uint32_t ts = 1000u;
         for (int i = 0; i < 5; ++i) {
             SDL_MouseWheelEvent w{};
-            w.type = SDL_MOUSEWHEEL;
-            w.timestamp = ts;
-            w.y = 0;
-            w.preciseY = -0.08f;
+            w.type = SDL_EVENT_MOUSE_WHEEL;
+            w.timestamp = ants::app::sdl::ms_to_event_ns(ts);
+            w.y = -0.08f;
             w.direction = SDL_MOUSEWHEEL_FLIPPED;
             app.handle_mouse_wheel(w);
             ts += 16u;
@@ -446,38 +446,25 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         // Two-finger drag DOWN zooms back out to 1.0x.
         for (int i = 0; i < 5; ++i) {
             SDL_MouseWheelEvent w{};
-            w.type = SDL_MOUSEWHEEL;
-            w.timestamp = ts;
-            w.y = 0;
-            w.preciseY = 0.08f;
+            w.type = SDL_EVENT_MOUSE_WHEEL;
+            w.timestamp = ants::app::sdl::ms_to_event_ns(ts);
+            w.y = 0.08f;
             w.direction = SDL_MOUSEWHEEL_FLIPPED;
             app.handle_mouse_wheel(w);
             ts += 16u;
         }
         ASSERT_EQ(app.zoom(), 1.0f);
 
-        // Trackpad pinch-to-zoom via SDL_MULTIGESTURE dDist zooms smoothly in and back out.
+        // Trackpad pinch-to-zoom (handle_trackpad_pinch: SDL 3.4 pinch / SDL2 multigesture dDist) zooms smoothly in and back out.
         for (int i = 0; i < 4; ++i) {
-            SDL_Event ev{};
-            ev.type = SDL_MULTIGESTURE;
-            ev.mgesture.timestamp = ts;
-            ev.mgesture.touchId = 42;
-            ev.mgesture.dDist = 0.025f;
-            ev.mgesture.numFingers = 2;
-            SDL_PushEvent(&ev);
+            app.handle_trackpad_pinch(0.025f, ts);
             app.run_frame_with_delta(0.016f);
             ts += 16u;
         }
         ASSERT_GT(app.zoom(), 1.10f);
 
         for (int i = 0; i < 4; ++i) {
-            SDL_Event ev{};
-            ev.type = SDL_MULTIGESTURE;
-            ev.mgesture.timestamp = ts;
-            ev.mgesture.touchId = 42;
-            ev.mgesture.dDist = -0.025f;
-            ev.mgesture.numFingers = 2;
-            SDL_PushEvent(&ev);
+            app.handle_trackpad_pinch(-0.025f, ts);
             app.run_frame_with_delta(0.016f);
             ts += 16u;
         }
@@ -486,7 +473,7 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         app.shutdown();
     } TEST_END();
 
-    TEST_CASE("3D Leave Game returns cleanly to Map Selection lobby; OS SDL_QUIT still exits app") {
+    TEST_CASE("3D Leave Game returns cleanly to Map Selection lobby; OS SDL_EVENT_QUIT still exits app") {
         ants::app::ApplicationConfig cfg;
         cfg.headless = true;
         cfg.start_menu = true;
@@ -522,11 +509,11 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         ASSERT_FALSE(app.scorecard().is_open());
         ASSERT_EQ(app.state(), ants::app::AppState::MapSelect);
 
-        // 3. Explicit OS window close (SDL_QUIT) while in-match still terminates the app cleanly.
+        // 3. Explicit OS window close (SDL_EVENT_QUIT) while in-match still terminates the app cleanly.
         ASSERT_TRUE(app.start_game(treasure));
         ASSERT_EQ(app.state(), ants::app::AppState::Playing);
         SDL_Event quit_ev{};
-        quit_ev.type = SDL_QUIT;
+        quit_ev.type = SDL_EVENT_QUIT;
         SDL_PushEvent(&quit_ev);
         app.run_frame_with_delta(0.016f);
         ASSERT_FALSE(app.is_running());
@@ -942,7 +929,7 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         ms.set_clipboard_getter([]() { return std::string("06b6d4"); });
         ASSERT_TRUE(ms.on_mouse_down(pop1.hex_input.x + 10, pop1.hex_input.y + 8, SDL_BUTTON_LEFT, 1280, 720));
         (void)ms.on_mouse_up(pop1.hex_input.x + 10, pop1.hex_input.y + 8, SDL_BUTTON_LEFT, 1280, 720);
-        const auto paste_act = ms.on_key(SDLK_v, KMOD_CTRL, false);
+        const auto paste_act = ms.on_key(SDLK_V, SDL_KMOD_CTRL, false);
         ASSERT_EQ(paste_act.kind, ants::app::ui_3d::MapSelect3DActionKind::CustomColorsChanged);
         ASSERT_EQ(ms.custom_colors()[1]->r, uint8_t{0x06});
         ASSERT_EQ(ms.custom_colors()[1]->g, uint8_t{0xB6});

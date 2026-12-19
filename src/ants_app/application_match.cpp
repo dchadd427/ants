@@ -726,7 +726,7 @@ void Application::quit() {
     }
 #else
     // Interactive desktop play returns to the Map Selection lobby when leaving a single-player match
-    // or post-match scorecard; only Start Menu's Quit button or OS window close (SDL_QUIT) exits
+    // or post-match scorecard; only Start Menu's Quit button or OS window close (SDL_EVENT_QUIT) exits
     // the entire application. Direct-CLI networked runs (where `network_active()` is true without
     // Start Menu; menu-launched network matches return to Start Menu in `leave_game()`) exit cleanly
     // instead of stranding the user on a local Map Select screen.

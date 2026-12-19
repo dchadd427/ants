@@ -9,7 +9,7 @@
 //   * Headless AudioMixer PCM rendering for custom synthesized tutorial chimes (Step, Lesson, Graduated).
 // Usage: test_tutorial. Exit code 0 when every check passes.
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <cmath>
@@ -1726,8 +1726,8 @@ void test_tutorial_music_switches_from_intro_to_ingame() {
     std::error_code ec;
     fs::remove(tmp_ini, ec);
 
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
-    SDL_SetHint(SDL_HINT_AUDIODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
 
     auto is_ingame_track = [](const std::string& path) {
         return path.find("ANTS2A") != std::string::npos ||

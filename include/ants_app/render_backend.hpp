@@ -1,7 +1,7 @@
 #pragma once
 
 // Dual-backend 2D rendering abstraction:
-//   - Sdl2dBackend: wraps SDL_Renderer directly (preserves 100% existing behavior for --headless, SDL_VIDEODRIVER=dummy,
+//   - Sdl2dBackend: wraps SDL_Renderer directly (preserves 100% existing behavior for --headless, SDL_VIDEO_DRIVER=dummy,
 //     all existing pixel-parity tests, and automatic fallback when OpenGL is unavailable).
 //   - Gl2dBackend: OpenGL 3.3 Core (desktop) / WebGL2 GLES 3.0 (Emscripten) batched 2D renderer sharing the window's GL
 //     context, cleanly separating window points (SDL_GetWindowSize) from HiDPI backing pixels (SDL_GL_GetDrawableSize).
@@ -12,15 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
-#if defined(__has_include)
-  #if __has_include(<SDL.h>)
-    #include <SDL.h>
-  #elif __has_include(<SDL2/SDL.h>)
-    #include <SDL2/SDL.h>
-  #endif
-#else
-  #include <SDL2/SDL.h>
-#endif
+#include <SDL3/SDL.h>
 
 namespace ants::app {
 
@@ -120,14 +112,15 @@ public:
     virtual SDL_GLContext gl_context() const noexcept { return nullptr; }
     virtual const std::string& last_error() const noexcept = 0;
 
-    /// True when the backend installs SDL's own logical-size event watcher (Sdl2dBackend); false when the application
-    /// must transform raw SDL_PollEvent mouse/touch coordinates via window_to_logical() (Gl2dBackend).
+    /// True when the backend installs an event watch that turns the mouse/touch events' window coordinates into the canvas's (Sdl2dBackend: SDL2's
+    /// renderer had it built in; SDL3's has none, so Sdl2dBackend adds the same one); false when the application must transform raw SDL_PollEvent
+    /// mouse/touch coordinates via window_to_logical() (Gl2dBackend).
     virtual bool handles_event_scaling() const noexcept = 0;
 
     // Logical canvas & coordinate conversions (points vs Retina backing pixels)
     virtual void set_logical_size(int32_t w, int32_t h) = 0;
     virtual void get_logical_size(int32_t& w, int32_t& h) const noexcept = 0;
-    /// Backing framebuffer output size in device pixels (SDL_GetRendererOutputSize / SDL_GL_GetDrawableSize).
+    /// Backing framebuffer output size in device pixels (sdl::render_output_size / SDL_GetWindowSizeInPixels).
     virtual void get_output_size(int32_t& out_w, int32_t& out_h) const noexcept = 0;
     /// Window size in points (SDL_GetWindowSize).
     virtual void get_window_size(int32_t& win_w, int32_t& win_h) const noexcept = 0;
@@ -201,7 +194,7 @@ public:
     int32_t max_texture_height() const noexcept override { return max_tex_h_; }
     SDL_Renderer* sdl_renderer() const noexcept override { return renderer_; }
     const std::string& last_error() const noexcept override { return last_error_; }
-    bool handles_event_scaling() const noexcept override { return true; }
+    bool handles_event_scaling() const noexcept override { return true; }    // (its event watch: init)
 
     void set_logical_size(int32_t w, int32_t h) override;
     void get_logical_size(int32_t& w, int32_t& h) const noexcept override;

@@ -170,7 +170,7 @@ void test_room_screen(const assets::AssetArchive& arc) {
     click(screen, MS::BTN_FOW_ON_X + 2, MS::BTN_FOW_ON_Y + 2);
     click(screen, MS::BTN_START_X + 5, MS::BTN_START_Y + 5);
     screen.handle_key_down(SDLK_DOWN);
-    screen.handle_key_down(SDLK_s);
+    screen.handle_key_down(SDLK_S);
     screen.handle_key_down(SDLK_RETURN);
     check(screen.get_selected_index() == idx && screen.is_fog_of_war_enabled() == fog_before, "room guest: the map and the fog option cannot be changed");
     check(started == 0 && maps_chosen.empty() && fog_chosen.empty(), "room guest: START does nothing and nothing is reported");
@@ -178,8 +178,8 @@ void test_room_screen(const assets::AssetArchive& arc) {
     check(left == 1, "room guest: LEAVE quits");
     screen.handle_key_down(SDLK_ESCAPE);
     check(left == 1, "room guest: Esc does nothing");
-    screen.handle_key_down(SDLK_q);
-    screen.handle_key_down(SDLK_x);
+    screen.handle_key_down(SDLK_Q);
+    screen.handle_key_down(SDLK_X);
     check(left == 3, "room guest: Q and X leave");
     check(screen.follow_host_choice("SMALL.LVL", true) && screen.get_maps()[static_cast<size_t>(screen.get_selected_index())].filename == "SMALL.LVL" &&
               screen.is_fog_of_war_enabled() && maps_chosen.empty() && fog_chosen.empty(),
@@ -284,13 +284,13 @@ void test_room_screen(const assets::AssetArchive& arc) {
         click(g, MS::BTN_START_X + 5, MS::BTN_START_Y + 5);
         check(!g.start_button().hovered() && !g.start_button().pressed() && !g.up_button().hovered() && !g.down_button().hovered(), "guest: the host's buttons have no pointer state after a click on their places");
         g.handle_key_down(SDLK_RETURN);
-        g.handle_key_down(SDLK_s);
+        g.handle_key_down(SDLK_S);
         g.handle_key_down(SDLK_UP);
         g.handle_key_down(SDLK_DOWN);
         g.handle_key_down(SDLK_ESCAPE);
         check(guest_started == 0 && guest_left == 0, "guest: START, Enter, S, the arrows and Esc do nothing");
-        g.handle_key_down(SDLK_q);
-        g.handle_key_down(SDLK_x);
+        g.handle_key_down(SDLK_Q);
+        g.handle_key_down(SDLK_X);
         click(g, MS::BTN_QUIT_X + 5, MS::BTN_QUIT_Y + 5);
         check(guest_left == 3, "guest: Q, X and the Leave button leave");
         // fog on: the 'Yes' overlay over the box; a map the guest does not have: the host's name and '???'
@@ -465,23 +465,23 @@ void test_leader_screen(const assets::AssetArchive& arc) {
         check(asked == 2, "leader: Enter asks");
         l.handle_key_down(SDLK_KP_ENTER);
         check(asked == 3, "leader: the keypad's Enter asks");
-        l.handle_key_down(SDLK_s);
+        l.handle_key_down(SDLK_S);
         check(asked == 4, "leader: S and s ask (the key is 's' whatever the shift)");
         l.handle_key_down(SDLK_ESCAPE);
-        l.handle_key_down(SDLK_x + 1000);
+        l.handle_key_down(SDLK_X + 1000);
         check(asked == 4 && started == 0 && left == 0, "leader: every other key does nothing (Esc included)");
         l.lock();                                                                   // the server's Start arrived: the screen is locked, nothing more to ask
         click(l, MS::BTN_START_X + 5, MS::BTN_START_Y + 5);
         l.handle_key_down(SDLK_RETURN);
-        l.handle_key_down(SDLK_s);
+        l.handle_key_down(SDLK_S);
         check(asked == 4, "leader: a locked screen asks nobody (a second click on START while the match loads)");
         l.unlock();                                                                 // the start was cancelled: the leader may ask again
-        l.handle_key_down(SDLK_s);
+        l.handle_key_down(SDLK_S);
         check(asked == 5, "leader: after a cancelled start START asks again");
         // Leave
         click(l, MS::BTN_QUIT_X + 5, MS::BTN_QUIT_Y + 5);
-        l.handle_key_down(SDLK_q);
-        l.handle_key_down(SDLK_x);
+        l.handle_key_down(SDLK_Q);
+        l.handle_key_down(SDLK_X);
         check(left == 3, "leader: the Leave button, Q and X leave");
         l.lock();
         click(l, MS::BTN_QUIT_X + 5, MS::BTN_QUIT_Y + 5);
@@ -509,20 +509,20 @@ void test_leader_screen(const assets::AssetArchive& arc) {
         int asked = 0, left = 0;
         h.set_on_request_start([&]() { ++asked; });
         h.set_on_quit([&]() { ++left; });
-        for (const SDL_Keycode key : {SDLK_RETURN, SDLK_KP_ENTER, SDLK_s}) h.handle_key_down(key, true);
+        for (const SDL_Keycode key : {SDLK_RETURN, SDLK_KP_ENTER, SDLK_S}) h.handle_key_down(key, true);
         check(asked == 0, "leader: a held Enter, keypad Enter or S (the repeat of a key) does not ask: START needs a press");
-        for (const SDL_Keycode key : {SDLK_RETURN, SDLK_KP_ENTER, SDLK_s}) h.handle_key_down(key, false);
+        for (const SDL_Keycode key : {SDLK_RETURN, SDLK_KP_ENTER, SDLK_S}) h.handle_key_down(key, false);
         check(asked == 3, "leader: the press of each of them asks");
         h.handle_key_down(SDLK_RETURN);                                             // (the default is a press)
         check(asked == 4, "leader: handle_key_down(key) is a press");
         h.handle_key_down(SDLK_RETURN, false);
         for (int i = 0; i < 30; ++i) h.handle_key_down(SDLK_RETURN, true);          // the key is held down: one press, thirty repeats
         check(asked == 5, "leader: a press and a key that stays down ask once");
-        h.handle_key_down(SDLK_x, true);
-        h.handle_key_down(SDLK_q, true);
+        h.handle_key_down(SDLK_X, true);
+        h.handle_key_down(SDLK_Q, true);
         check(left == 2, "leader: Leave (Q, X) acts on a repeat as on a press");
         h.lock();                                                                   // (a locked screen asks nobody, with or without a repeat)
-        h.handle_key_down(SDLK_s, false);
+        h.handle_key_down(SDLK_S, false);
         check(asked == 5, "leader: a locked screen asks nobody");
     }
 }
@@ -542,7 +542,7 @@ void test_held_keys_on_original_screens() {
         local.set_on_start([&](const std::string&) { ++started; });
         local.handle_key_down(SDLK_RETURN, true);
         local.handle_key_down(SDLK_KP_ENTER, true);
-        local.handle_key_down(SDLK_s, true);
+        local.handle_key_down(SDLK_S, true);
         check(started == 3, "local screen: the repeat of Enter, the keypad's Enter and S starts the game, as the press does");
         const int32_t index = local.get_selected_index();
         local.handle_key_down(SDLK_DOWN, true);
@@ -561,10 +561,10 @@ void test_held_keys_on_original_screens() {
         int started = 0;
         host.set_on_start([&](const std::string&) { ++started; });
         host.handle_key_down(SDLK_RETURN, true);
-        host.handle_key_down(SDLK_s, true);
+        host.handle_key_down(SDLK_S, true);
         host.handle_key_down(SDLK_KP_ENTER, true);
         check(started == 0, "LAN host: the repeat of START starts nothing (a screen of a room: the chat input exists there)");
-        host.handle_key_down(SDLK_s, false);
+        host.handle_key_down(SDLK_S, false);
         check(started == 1, "LAN host: the press of S starts the match");
     }
     {   // a guest of a server's room that is not its leader has no START at all, with or without a repeat
@@ -1285,7 +1285,7 @@ void test_countdown_card(const assets::AssetArchive& arc) {
         check(hud.get_chat_input() == "hi!", "countdown: ... and the line grows by the text");
         check(hud.handle_key_down(SDLK_BACKSPACE, sim, camera, 0, false) && hud.get_chat_input() == "hi", "countdown: Backspace takes a character off");
         check(hud.handle_key_down(SDLK_RETURN, sim, camera, 0, false) && hud.get_chat_input().empty() && sent.size() == 1 && sent[0].first == "hi" && !sent[0].second, "countdown: Enter sends the line to everybody and empties it");
-        hud.handle_key_down('a', sim, camera, KMOD_CTRL, false);
+        hud.handle_key_down('a', sim, camera, SDL_KMOD_CTRL, false);
         check(hud.get_chat_input().empty() && hud.get_selected_ant_ids().empty(), "countdown: Ctrl+A is no key of the chat (nothing is selected, nothing typed)");
         hud.handle_key_down(SDLK_F1, sim, camera, 0, false);
         hud.handle_key_down(SDLK_ESCAPE, sim, camera, 0, false);
@@ -1313,7 +1313,7 @@ void test_countdown_card(const assets::AssetArchive& arc) {
         hud.handle_mouse_up(b.x + 5, b.y + 5, SDL_BUTTON_LEFT, sim, camera);
         check(fullscreen_calls == 1, "countdown: a click on the Fullscreen button goes fullscreen once");
         // Quit: Ctrl+Q asks, and its dialog takes the keys (N keeps the player here)
-        hud.handle_key_down('q', sim, camera, KMOD_CTRL, false);
+        hud.handle_key_down('q', sim, camera, SDL_KMOD_CTRL, false);
         check(hud.is_quit_dialog_open(), "countdown: Ctrl+Q opens the quit dialog");
         check(!hud.countdown_takes_chat(), "countdown: the quit dialog is up: the chat is not taking text");
         hud.handle_key_down('n', sim, camera, 0, false);
@@ -1524,8 +1524,8 @@ void test_countdown_look_around() {
         hud.handle_mouse_down(sx, sy, SDL_BUTTON_RIGHT, sim, camera);
         hud.handle_mouse_up(sx, sy, SDL_BUTTON_RIGHT, sim, camera);
         hud.handle_key_down(SDLK_LEFT, sim, camera, 0, false);
-        hud.handle_key_down(SDLK_a, sim, camera, KMOD_CTRL, false);
-        hud.handle_key_down('1', sim, camera, KMOD_CTRL, false);
+        hud.handle_key_down(SDLK_A, sim, camera, SDL_KMOD_CTRL, false);
+        hud.handle_key_down('1', sim, camera, SDL_KMOD_CTRL, false);
         check(camera.x == rest_x && sink.submitted == 0 && hud.get_selected_ant_ids().empty() && hud.get_selected_ant_id() == 0u, "look round: the right button, the arrow keys, Ctrl+A and the group keys do nothing");
         // the pointer over the map is the plain arrow, never a crosshair
         check(hud.evaluate_cursor(sx, sy, sim.get_world_state(), sim.grid(), camera) == CursorType::Normal, "look round: the pointer over the map is the arrow");

@@ -43,8 +43,8 @@ permissions:
 
 env:
   # The tests choose SDL's dummy drivers themselves; this is for the game binary that the script suites start (no window, no sound card on a runner).
-  SDL_VIDEODRIVER: dummy
-  SDL_AUDIODRIVER: dummy
+  SDL_VIDEO_DRIVER: dummy
+  SDL_AUDIO_DRIVER: dummy
   CTEST_OUTPUT_ON_FAILURE: "1"
   # How the two Windows legs share ctest (the times are those of a run of the whole of ctest on a Windows runner, in seconds): test_ai_part2 takes 620 and decides the time of the
   # leg that has it; that leg takes the six tests that take 90 to 620 seconds, and the other one takes every other test (test_engine_lookups, 550, and the ones that are short: a new
@@ -108,10 +108,38 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install SDL2, SDL2_ttf, ccache, Ninja
+      - name: Install SDL3 build deps, ccache, Ninja
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libsdl2-dev libsdl2-ttf-dev ccache ninja-build
+          sudo apt-get install -y --no-install-recommends ccache ninja-build pkg-config libfreetype-dev libharfbuzz-dev libgl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev libwayland-dev libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
+
+      - name: Restore SDL3 and SDL3_ttf
+        id: sdl
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/sdl3
+          key: sdl3-${{ runner.os }}-${{ runner.arch }}-3.2.30-ttf-3.2.2-harfbuzz-licenses-v1
+
+      - name: Build SDL3 3.2.30 and SDL3_ttf 3.2.2 from source
+        if: steps.sdl.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/sdl-src" && cd "$RUNNER_TEMP/sdl-src"
+          curl -fsSL -o SDL3.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.2.30/SDL3-3.2.30.tar.gz
+          curl -fsSL -o SDL3_ttf.tar.gz https://github.com/libsdl-org/SDL_ttf/releases/download/release-3.2.2/SDL3_ttf-3.2.2.tar.gz
+          printf '%s  %s\n' \
+            '4c3b09330d866dc52eb65b66259a6684ad387252ca8c57901b3a2b534eb42e3d' 'SDL3.tar.gz' \
+            '63547d58d0185c833213885b635a2c0548201cc8f301e6587c0be1a67e1e045d' 'SDL3_ttf.tar.gz' | sha256sum -c -
+          tar xzf SDL3.tar.gz && tar xzf SDL3_ttf.tar.gz
+          cmake -S SDL3-3.2.30 -B sdl3-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build sdl3-build
+          cmake --install sdl3-build
+          cmake -S SDL3_ttf-3.2.2 -B ttf-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" -DCMAKE_PREFIX_PATH="$HOME/sdl3" -DSDLTTF_VENDORED=OFF -DSDLTTF_HARFBUZZ=ON -DSDLTTF_PLUTOSVG=OFF -DSDLTTF_SAMPLES=OFF
+          cmake --build ttf-build
+          cmake --install ttf-build
+          lic="$HOME/sdl3/licenses"
+          mkdir -p "$lic/SDL3" "$lic/SDL3_ttf"
+          cp SDL3-3.2.30/LICENSE.txt "$lic/SDL3/"
+          cp SDL3_ttf-3.2.2/LICENSE.txt "$lic/SDL3_ttf/"
 
       - name: Restore the compiler cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -123,7 +151,7 @@ jobs:
       - name: Configure (Release, warnings are errors)
         run: |
           gcc --version | head -1
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_WERROR=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_WERROR=ON -DCMAKE_PREFIX_PATH="$HOME/sdl3" -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
       - name: Build the game and the test programs
         id: build
@@ -191,10 +219,41 @@ jobs:
 
       # python3-yaml: tests/scripts/test_ci_workflow.py reads this file with PyYAML (its checks of the legs are skipped without it, and a test fails on these machines when it is missing)
       # python3-pil, python3-numpy: the tests of the app icon, the image converter, and the 3D ant models run their real decoders with them (a machine without them skips those tests)
-      - name: Install SDL2, SDL2_ttf, ccache, Ninja, PyYAML, Pillow, NumPy
+      - name: Install SDL3 build deps, ccache, Ninja, PyYAML, Pillow, NumPy
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libsdl2-dev libsdl2-ttf-dev ccache ninja-build python3-yaml python3-pil python3-numpy
+          sudo apt-get install -y --no-install-recommends ccache ninja-build pkg-config libfreetype-dev libharfbuzz-dev libgl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev libwayland-dev libasound2-dev libpulse-dev libdbus-1-dev libudev-dev python3-yaml python3-pil python3-numpy
+
+      - name: Restore SDL3 and SDL3_ttf
+        id: sdl
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/sdl3
+          key: sdl3-${{ runner.os }}-${{ runner.arch }}-3.2.30-ttf-3.2.2-harfbuzz-licenses-v1
+
+      - name: Build SDL3 3.2.30 and SDL3_ttf 3.2.2 from source
+        if: steps.sdl.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/sdl-src" && cd "$RUNNER_TEMP/sdl-src"
+          curl -fsSL -o SDL3.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.2.30/SDL3-3.2.30.tar.gz
+          curl -fsSL -o SDL3_ttf.tar.gz https://github.com/libsdl-org/SDL_ttf/releases/download/release-3.2.2/SDL3_ttf-3.2.2.tar.gz
+          printf '%s  %s\n' \
+            '4c3b09330d866dc52eb65b66259a6684ad387252ca8c57901b3a2b534eb42e3d' 'SDL3.tar.gz' \
+            '63547d58d0185c833213885b635a2c0548201cc8f301e6587c0be1a67e1e045d' 'SDL3_ttf.tar.gz' | sha256sum -c -
+          tar xzf SDL3.tar.gz && tar xzf SDL3_ttf.tar.gz
+          cmake -S SDL3-3.2.30 -B sdl3-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build sdl3-build
+          cmake --install sdl3-build
+          cmake -S SDL3_ttf-3.2.2 -B ttf-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" -DCMAKE_PREFIX_PATH="$HOME/sdl3" -DSDLTTF_VENDORED=OFF -DSDLTTF_HARFBUZZ=ON -DSDLTTF_PLUTOSVG=OFF -DSDLTTF_SAMPLES=OFF
+          cmake --build ttf-build
+          cmake --install ttf-build
+          lic="$HOME/sdl3/licenses"
+          mkdir -p "$lic/SDL3" "$lic/SDL3_ttf"
+          cp SDL3-3.2.30/LICENSE.txt "$lic/SDL3/"
+          cp SDL3_ttf-3.2.2/LICENSE.txt "$lic/SDL3_ttf/"
+
+      - name: Export SDL3 prefix for CMake
+        run: echo "CMAKE_PREFIX_PATH=$HOME/sdl3" >> "$GITHUB_ENV"
 
       - name: Restore the compiler cache
         if: ${{ needs.changes.outputs.light != 'true' }}
@@ -208,7 +267,7 @@ jobs:
         if: ${{ needs.changes.outputs.light != 'true' }}
         run: |
           gcc --version | head -1
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_WERROR=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_WERROR=ON -DCMAKE_PREFIX_PATH="$HOME/sdl3" -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
       - name: Build the game for packaging and thumbnail tests
         if: ${{ needs.changes.outputs.light != 'true' }}
@@ -277,42 +336,42 @@ jobs:
         with:
           persist-credentials: false
 
-      # Not `brew install sdl2`: Homebrew's sdl2 is now sdl2-compat (the SDL2 interface on top of SDL3), under which eight test programs failed in the first run of this job
-      # (pointer, window and canvas checks, pixel fingerprints, one crash). The game is written for SDL2, so SDL2 and SDL2_ttf (with HarfBuzz, as Homebrew's and the distributions'
-      # SDL2_ttf have: the text widths that some tests pin to the pixel depend on it) are built from the release sources, the versions of a developer's Mac, and cached.
+      # Build pinned SDL3 3.2.30 and SDL3_ttf 3.2.2 (with vendored FreeType and HarfBuzz, so text widths and bundled license texts match release packages) from the official release sources and cache them.
       - name: Install ccache and Ninja
         run: brew install ccache ninja
 
-      - name: Restore SDL2 and SDL2_ttf
+      - name: Restore SDL3 and SDL3_ttf
         id: sdl
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: ~/sdl2
-          key: sdl2-${{ runner.os }}-${{ runner.arch }}-2.32.10-ttf-2.24.0-harfbuzz-licenses-v3
+          path: ~/sdl3
+          key: sdl3-${{ runner.os }}-${{ runner.arch }}-3.2.30-ttf-3.2.2-harfbuzz-licenses-v1
 
-      - name: Build SDL2 2.32.10 and SDL2_ttf 2.24.0 from source
+      - name: Build SDL3 3.2.30 and SDL3_ttf 3.2.2 from source
         if: steps.sdl.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/sdl-src" && cd "$RUNNER_TEMP/sdl-src"
-          curl -fsSL -o SDL2.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz
-          curl -fsSL -o SDL2_ttf.tar.gz https://github.com/libsdl-org/SDL_ttf/releases/download/release-2.24.0/SDL2_ttf-2.24.0.tar.gz
+          curl -fsSL -o SDL3.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.2.30/SDL3-3.2.30.tar.gz
+          curl -fsSL -o SDL3_ttf.tar.gz https://github.com/libsdl-org/SDL_ttf/releases/download/release-3.2.2/SDL3_ttf-3.2.2.tar.gz
           printf '%s  %s\n' \
-            '5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165' 'SDL2.tar.gz' \
-            '0b2bf1e7b6568adbdbc9bb924643f79d9dedafe061fa1ed687d1d9ac4e453bfd' 'SDL2_ttf.tar.gz' | shasum -a 256 -c -
-          tar xzf SDL2.tar.gz && tar xzf SDL2_ttf.tar.gz
-          cmake -S SDL2-2.32.10 -B sdl2-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl2" -DSDL_TEST=OFF
-          cmake --build sdl2-build
-          cmake --install sdl2-build
-          cmake -S SDL2_ttf-2.24.0 -B ttf-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl2" -DCMAKE_PREFIX_PATH="$HOME/sdl2" -DSDL2TTF_VENDORED=ON -DSDL2TTF_HARFBUZZ=ON -DSDL2TTF_SAMPLES=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+            '4c3b09330d866dc52eb65b66259a6684ad387252ca8c57901b3a2b534eb42e3d' 'SDL3.tar.gz' \
+            '63547d58d0185c833213885b635a2c0548201cc8f301e6587c0be1a67e1e045d' 'SDL3_ttf.tar.gz' | shasum -a 256 -c -
+          tar xzf SDL3.tar.gz && tar xzf SDL3_ttf.tar.gz
+          git clone --depth 1 --branch VER-2-13-2-SDL https://github.com/libsdl-org/freetype.git SDL3_ttf-3.2.2/external/freetype
+          git clone --depth 1 --branch 8.5.0-SDL https://github.com/libsdl-org/harfbuzz.git SDL3_ttf-3.2.2/external/harfbuzz
+          cmake -S SDL3-3.2.30 -B sdl3-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build sdl3-build
+          cmake --install sdl3-build
+          cmake -S SDL3_ttf-3.2.2 -B ttf-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" -DCMAKE_PREFIX_PATH="$HOME/sdl3" -DSDLTTF_VENDORED=ON -DSDLTTF_HARFBUZZ=ON -DSDLTTF_PLUTOSVG=OFF -DSDLTTF_SAMPLES=OFF
           cmake --build ttf-build
           cmake --install ttf-build
-          # Keep the license texts of SDL2, SDL2_ttf and its vendored FreeType and HarfBuzz in the cached prefix for package_game.py
-          lic="$HOME/sdl2/licenses"
-          mkdir -p "$lic/SDL2" "$lic/SDL2_ttf" "$lic/freetype" "$lic/harfbuzz"
-          cp SDL2-2.32.10/LICENSE.txt "$lic/SDL2/"
-          cp SDL2_ttf-2.24.0/LICENSE.txt "$lic/SDL2_ttf/"
-          cp SDL2_ttf-2.24.0/external/freetype/LICENSE.TXT SDL2_ttf-2.24.0/external/freetype/docs/FTL.TXT SDL2_ttf-2.24.0/external/freetype/docs/GPLv2.TXT "$lic/freetype/"
-          cp SDL2_ttf-2.24.0/external/harfbuzz/COPYING "$lic/harfbuzz/"
+          # Keep the license texts of SDL3, SDL3_ttf and its vendored FreeType and HarfBuzz in the cached prefix for package_game.py
+          lic="$HOME/sdl3/licenses"
+          mkdir -p "$lic/SDL3" "$lic/SDL3_ttf" "$lic/freetype" "$lic/harfbuzz"
+          cp SDL3-3.2.30/LICENSE.txt "$lic/SDL3/"
+          cp SDL3_ttf-3.2.2/LICENSE.txt "$lic/SDL3_ttf/"
+          cp SDL3_ttf-3.2.2/external/freetype/LICENSE.TXT SDL3_ttf-3.2.2/external/freetype/docs/FTL.TXT SDL3_ttf-3.2.2/external/freetype/docs/GPLv2.TXT "$lic/freetype/"
+          cp SDL3_ttf-3.2.2/external/harfbuzz/COPYING "$lic/harfbuzz/"
 
       - name: Restore the compiler cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -325,8 +384,8 @@ jobs:
         run: |
           clang --version | head -1
           cmake --version | head -1
-          "$HOME/sdl2/bin/sdl2-config" --version
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_WERROR=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_PREFIX_PATH="$HOME/sdl2"
+          grep -E 'SDL_(MAJOR|MINOR|MICRO)_VERSION' "$HOME/sdl3/include/SDL3/SDL_version.h"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_WERROR=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_PREFIX_PATH="$HOME/sdl3"
 
       - name: Build the game and the test programs
         id: build
@@ -560,7 +619,7 @@ jobs:
     timeout-minutes: 40
     env:
       # The Emscripten SDK image, pinned to a release and its digest: the compiler under the required check changes only with this file. The script runs in it as root, with this checkout as /src.
-      EMSDK_IMAGE: emscripten/emsdk:3.1.74@sha256:af45409f3199d88db4b1b03af0098532c8fb33a375ac257463eeb0a622870d06
+      EMSDK_IMAGE: emscripten/emsdk:5.0.7@sha256:c2ac84c26ee40ae2f2c5a15bd3f9e608d1959e1b37413fa7f08138046a188dc5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

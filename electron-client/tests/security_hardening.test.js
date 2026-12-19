@@ -820,7 +820,7 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
   assert.equal(pkg.build.publish && pkg.build.publish[0] && pkg.build.publish[0].owner, 'dchadd427', 'publish[0].owner must be dchadd427');
   assert.equal(pkg.build.publish && pkg.build.publish[0] && pkg.build.publish[0].repo, 'ants', 'publish[0].repo must be ants');
   const winExtraTargets = (pkg.build.win && pkg.build.win.extraResources ? pkg.build.win.extraResources : []).map((e) => e && e.to);
-  for (const binFile of ['bin/ants.exe', 'bin/SDL2.dll', 'bin/SDL2_ttf.dll']) {
+  for (const binFile of ['bin/ants.exe', 'bin/SDL3.dll', 'bin/SDL3_ttf.dll']) {
     assert.ok(winExtraTargets.includes(binFile), `build.win.extraResources must include ${binFile}`);
   }
   const rootExtra = Array.isArray(pkg.build.extraResources) ? pkg.build.extraResources : [];

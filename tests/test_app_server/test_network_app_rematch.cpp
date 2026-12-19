@@ -50,14 +50,14 @@ void run_rematch_app_tests() {
         ASSERT_TRUE(told[0].empty() && told[1].empty());
         // the guest quits: with one other side left the quit ends the match by its rules, on both machines
         SDL_KeyboardEvent q_ev{};
-        q_ev.type = SDL_KEYDOWN;
-        q_ev.keysym.sym = SDLK_q;
-        q_ev.keysym.mod = KMOD_LCTRL;
+        q_ev.type = SDL_EVENT_KEY_DOWN;
+        q_ev.key = SDLK_Q;
+        q_ev.mod = SDL_KMOD_LCTRL;
         guest.handle_key_down(q_ev);
         ASSERT_TRUE(guest.hud().is_quit_dialog_open());
         SDL_KeyboardEvent y_ev{};
-        y_ev.type = SDL_KEYDOWN;
-        y_ev.keysym.sym = SDLK_y;
+        y_ev.type = SDL_EVENT_KEY_DOWN;
+        y_ev.key = SDLK_Y;
         guest.handle_key_down(y_ev);
         ASSERT_TRUE(hall.until([&]() { return leader.sim().is_match_over() && guest.sim().is_match_over(); }, 8000));
         hall.step(500);
@@ -120,13 +120,13 @@ void run_rematch_app_tests() {
         ASSERT_TRUE(hall.until([&]() { return leader.state() == AppState::Playing && guest.state() == AppState::Playing; }, 15000));
         hall.step(kDialogMs + 1500);
         SDL_KeyboardEvent q_ev{};
-        q_ev.type = SDL_KEYDOWN;
-        q_ev.keysym.sym = SDLK_q;
-        q_ev.keysym.mod = KMOD_LCTRL;
+        q_ev.type = SDL_EVENT_KEY_DOWN;
+        q_ev.key = SDLK_Q;
+        q_ev.mod = SDL_KMOD_LCTRL;
         guest.handle_key_down(q_ev);
         SDL_KeyboardEvent y_ev{};
-        y_ev.type = SDL_KEYDOWN;
-        y_ev.keysym.sym = SDLK_y;
+        y_ev.type = SDL_EVENT_KEY_DOWN;
+        y_ev.key = SDLK_Y;
         guest.handle_key_down(y_ev);
         ASSERT_TRUE(hall.until([&]() { return leader.sim().is_match_over() && guest.sim().is_match_over(); }, 8000));
         hall.step(500);

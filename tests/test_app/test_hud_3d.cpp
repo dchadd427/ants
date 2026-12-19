@@ -48,7 +48,7 @@ void run_test_case(const char* name, Fn&& fn) {
 }
 
 bool is_dummy_driver_env() {
-    const char* drv = std::getenv("SDL_VIDEODRIVER");
+    const char* drv = std::getenv("SDL_VIDEO_DRIVER");
     return drv != nullptr && std::strcmp(drv, "dummy") == 0;
 }
 
@@ -494,7 +494,7 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(sent_chat[0].second);
 
         // Shift + Enter while CLOSED opens chat explicitly switched to ALL channel even when allied!
-        hud.handle_key_down(SDLK_RETURN, sim, cam, KMOD_LSHIFT, false);
+        hud.handle_key_down(SDLK_RETURN, sim, cam, SDL_KMOD_LSHIFT, false);
         ASSERT_TRUE(hud.hud_3d().chat_input_open());
         ASSERT_FALSE(hud.hud_3d().chat_target_team(true));
         hud.handle_text_input("GLHF everyone!");
@@ -508,16 +508,16 @@ int main(int argc, char* argv[]) {
         hud.handle_key_down(SDLK_RETURN, sim, cam, 0, false);
         ASSERT_TRUE(hud.hud_3d().chat_target_team(true));
         hud.handle_text_input("GG!");
-        hud.handle_key_down(SDLK_RETURN, sim, cam, KMOD_RSHIFT, false);
+        hud.handle_key_down(SDLK_RETURN, sim, cam, SDL_KMOD_RSHIFT, false);
         ASSERT_FALSE(hud.hud_3d().chat_input_open());
         ASSERT_EQ(sent_chat.size(), 3u);
         ASSERT_EQ(sent_chat[2].first, std::string("GG!"));
         ASSERT_FALSE(sent_chat[2].second);
 
         // Shift + Enter on EMPTY open input closes chat cleanly; Escape clears draft & closes without opening Escape Menu!
-        hud.handle_key_down(SDLK_RETURN, sim, cam, KMOD_LSHIFT, false);
+        hud.handle_key_down(SDLK_RETURN, sim, cam, SDL_KMOD_LSHIFT, false);
         ASSERT_TRUE(hud.hud_3d().chat_input_open());
-        hud.handle_key_down(SDLK_RETURN, sim, cam, KMOD_LSHIFT, false);
+        hud.handle_key_down(SDLK_RETURN, sim, cam, SDL_KMOD_LSHIFT, false);
         ASSERT_FALSE(hud.hud_3d().chat_input_open());
 
         hud.handle_key_down(SDLK_RETURN, sim, cam, 0, false);
@@ -1663,7 +1663,7 @@ int main(int argc, char* argv[]) {
 
     // 5. Real live OpenGL 3.3 Core full-bleed 3D HUD render & screenshot captures
     if (!require_gl && is_dummy_driver_env()) {
-        std::cout << "  [SKIP] live OpenGL 3D HUD render test skipped under SDL_VIDEODRIVER=dummy\n";
+        std::cout << "  [SKIP] live OpenGL 3D HUD render test skipped under SDL_VIDEO_DRIVER=dummy\n";
         std::cout << "test_hud_3d: " << g_test_count << " tests, " << g_assert_count
                   << " assertions, " << g_test_failures << " failures\n";
         return g_test_failures == 0 ? 0 : 1;
@@ -1682,11 +1682,10 @@ int main(int argc, char* argv[]) {
     }
 
     TEST_CASE("Live OpenGL 3.3 Core renders full-bleed floating 3D HUD on TREASURE and ISLANDS with 0 GL errors") {
-        ASSERT_EQ(SDL_Init(SDL_INIT_VIDEO), 0);
+        ASSERT_TRUE(SDL_Init(SDL_INIT_VIDEO));
 
         ants::app::Gl2dBackend::configure_gl_attributes();
         SDL_Window* win = SDL_CreateWindow("ants_hud3d_test",
-                                           SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
                                            960, 540,
                                            SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL);
         ASSERT_TRUE(win != nullptr);

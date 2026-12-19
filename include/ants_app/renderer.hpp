@@ -10,28 +10,13 @@
 #include <unordered_map>
 #include <functional>
 
-#if defined(__has_include)
-  #if __has_include(<SDL.h>)
-    #include <SDL.h>
-  #elif __has_include(<SDL2/SDL.h>)
-    #include <SDL2/SDL.h>
-  #endif
-#else
-  #include <SDL2/SDL.h>
-#endif
+#include <SDL3/SDL.h>
 
 #ifdef ANTS_ENABLE_SDL_TTF
-  #if defined(__has_include)
-    #if __has_include(<SDL_ttf.h>)
-      #include <SDL_ttf.h>
-    #elif __has_include(<SDL2/SDL_ttf.h>)
-      #include <SDL2/SDL_ttf.h>
-    #endif
-  #else
-    #include <SDL2/SDL_ttf.h>
-  #endif
+  #include <SDL3_ttf/SDL_ttf.h>
 #endif
 
+#include "ants_app/sdl_platform.hpp"
 #include "ants_app/health_changes.hpp"
 #include "ants_app/health_marks.hpp"
 #include "ants_app/render_backend.hpp"

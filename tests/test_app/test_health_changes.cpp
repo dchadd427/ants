@@ -9,7 +9,7 @@
 //     (twice the size at most) and Off, which changes no pixel.
 // The setting's storage and its menu row are in test_game_menu; a recording played with the numbers On and Off, with the same state hash at every tick, is RA10.3 of test_replay_app.
 // Usage: test_health_changes. Exit code 0 when every check passes.
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <cmath>
 #include <cstdio>
@@ -628,8 +628,8 @@ void test_drawing(const assets::AssetArchive& arc) {
 int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
-    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
     test_rule();
     test_engine();
     SDL_Init(SDL_INIT_VIDEO);

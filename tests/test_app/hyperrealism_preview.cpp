@@ -855,7 +855,7 @@ int main(int argc, char* argv[]) {
         std::cerr << "Usage: hyperrealism_preview --out <dir> [--models <dir>] [--photo-dir <dir>] [--only-before|--only-after] [--no-clip] [--phone]\n";
         return 2;
     }
-    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::cerr << SDL_GetError() << '\n';
         return 1;
     }
@@ -863,7 +863,7 @@ int main(int argc, char* argv[]) {
     try {
         ants::app::Gl2dBackend::configure_gl_attributes();
         std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
-            SDL_CreateWindow("Hyperrealism preview", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+            SDL_CreateWindow("Hyperrealism preview",
                              opt.width, opt.height, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN), SDL_DestroyWindow);
         if (!window) throw std::runtime_error(SDL_GetError());
         if (opt.mode == "everything") {

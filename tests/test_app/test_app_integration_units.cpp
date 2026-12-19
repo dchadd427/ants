@@ -353,7 +353,7 @@ void run_suite_11_anthill_queuing_and_priority() {
         ASSERT_FALSE(hud.is_quit_dialog_open());
 
         // Ctrl+Q runs the quit flow of the Quit button
-        hud.handle_key_down('q', sim, camera, KMOD_CTRL);
+        hud.handle_key_down('q', sim, camera, SDL_KMOD_CTRL);
         ASSERT_TRUE(hud.is_quit_dialog_open());
 
         // Enter does nothing in the quit dialog, Escape and N answer No
@@ -361,7 +361,7 @@ void run_suite_11_anthill_queuing_and_priority() {
         ASSERT_TRUE(hud.is_quit_dialog_open());
         hud.handle_key_down(SDLK_ESCAPE, sim, camera);
         ASSERT_FALSE(hud.is_quit_dialog_open());
-        hud.handle_key_down('q', sim, camera, KMOD_CTRL);
+        hud.handle_key_down('q', sim, camera, SDL_KMOD_CTRL);
         hud.handle_key_down('n', sim, camera);
         ASSERT_FALSE(hud.is_quit_dialog_open());
 
@@ -375,8 +375,8 @@ void run_suite_11_anthill_queuing_and_priority() {
         ASSERT_FALSE(app.hud().is_quit_dialog_open());
 
         SDL_KeyboardEvent esc_ev{};
-        esc_ev.type = SDL_KEYDOWN;
-        esc_ev.keysym.sym = SDLK_ESCAPE;
+        esc_ev.type = SDL_EVENT_KEY_DOWN;
+        esc_ev.key = SDLK_ESCAPE;
 
         // Escape in-game opens nothing
         app.handle_key_down(esc_ev);
@@ -384,16 +384,16 @@ void run_suite_11_anthill_queuing_and_priority() {
 
         // Ctrl+Q opens the quit dialog
         SDL_KeyboardEvent q_ev{};
-        q_ev.type = SDL_KEYDOWN;
-        q_ev.keysym.sym = SDLK_q;
-        q_ev.keysym.mod = KMOD_LCTRL;
+        q_ev.type = SDL_EVENT_KEY_DOWN;
+        q_ev.key = SDLK_Q;
+        q_ev.mod = SDL_KMOD_LCTRL;
         app.handle_key_down(q_ev);
         ASSERT_TRUE(app.hud().is_quit_dialog_open());
 
         // Pressing 'N' closes quit dialog (a printable key reaches the dialog although the chat box takes typed text)
         SDL_KeyboardEvent n_ev{};
-        n_ev.type = SDL_KEYDOWN;
-        n_ev.keysym.sym = SDLK_n;
+        n_ev.type = SDL_EVENT_KEY_DOWN;
+        n_ev.key = SDLK_N;
         app.handle_key_down(n_ev);
         ASSERT_FALSE(app.hud().is_quit_dialog_open());
 
@@ -401,8 +401,8 @@ void run_suite_11_anthill_queuing_and_priority() {
         app.handle_key_down(q_ev);
         ASSERT_TRUE(app.hud().is_quit_dialog_open());
         SDL_KeyboardEvent y_ev{};
-        y_ev.type = SDL_KEYDOWN;
-        y_ev.keysym.sym = SDLK_y;
+        y_ev.type = SDL_EVENT_KEY_DOWN;
+        y_ev.key = SDLK_Y;
         app.handle_key_down(y_ev);
         ASSERT_FALSE(app.hud().is_quit_dialog_open());
         ASSERT_FALSE(app.is_running());

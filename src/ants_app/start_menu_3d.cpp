@@ -306,7 +306,7 @@ void StartMenu3D::sync_menu_focus_to(StartMenu& menu, MenuId target, bool select
     const int32_t cy = el.rect.y + el.rect.h / 2;
     if (is_subpanel_field(target)) {
         menu.on_mouse_down(cx, cy, SDL_BUTTON_LEFT);
-        if (select_all_if_field) menu.on_key(SDLK_a, KMOD_CTRL, false);
+        if (select_all_if_field) menu.on_key(SDLK_A, SDL_KMOD_CTRL, false);
     } else {
         menu.on_mouse_move(cx, cy);
     }
@@ -368,8 +368,8 @@ void StartMenu3D::handle_subpanel_key(SDL_Keycode key, uint16_t modifiers, bool 
         return;
     }
 
-    const bool command = (modifiers & (KMOD_CTRL | KMOD_GUI)) != 0;
-    const bool shift = (modifiers & KMOD_SHIFT) != 0;
+    const bool command = (modifiers & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
+    const bool shift = (modifiers & SDL_KMOD_SHIFT) != 0;
     if (command) {
         if (is_subpanel_field(sel)) {
             sync_menu_focus_to(menu, sel, false);
@@ -1169,7 +1169,7 @@ StartMenuAction StartMenu3D::on_key(SDL_Keycode key, uint16_t modifiers, bool re
         return 0;
     };
 
-    if (key == SDLK_UP || (key == SDLK_TAB && (modifiers & KMOD_SHIFT) != 0)) {
+    if (key == SDLK_UP || (key == SDLK_TAB && (modifiers & SDL_KMOD_SHIFT) != 0)) {
         const MainButtonId prev = selected_main_;
         const size_t idx = find_index();
         selected_main_ = ids[(idx + ids.size() - 1) % ids.size()];

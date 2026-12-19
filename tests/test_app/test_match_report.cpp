@@ -491,16 +491,16 @@ ApplicationConfig local_config(uint8_t bots_mask) {
 
 void press(Application& app, SDL_Keycode key, uint16_t mod = 0) {
     SDL_KeyboardEvent ev{};
-    ev.type = SDL_KEYDOWN;
-    ev.keysym.sym = key;
-    ev.keysym.mod = mod;
+    ev.type = SDL_EVENT_KEY_DOWN;
+    ev.key = key;
+    ev.mod = mod;
     app.handle_key_down(ev);
 }
 
 // Ctrl+Q and Yes: the quit that ends a match with one other side left
 void quit_match(Application& app) {
-    press(app, SDLK_q, KMOD_LCTRL);
-    press(app, SDLK_y);
+    press(app, SDLK_Q, SDL_KMOD_LCTRL);
+    press(app, SDLK_Y);
 }
 
 bool read_back(const Application& app, replay::Replay& out, std::string& error) {

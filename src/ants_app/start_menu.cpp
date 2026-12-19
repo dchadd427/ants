@@ -1378,13 +1378,13 @@ void StartMenu::paste(const std::string& text) {
 }
 
 void StartMenu::on_key(SDL_Keycode key, uint16_t modifiers, bool repeat) {
-    const bool command = (modifiers & (KMOD_CTRL | KMOD_GUI)) != 0;
-    const bool shift = (modifiers & KMOD_SHIFT) != 0;
+    const bool command = (modifiers & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
+    const bool shift = (modifiers & SDL_KMOD_SHIFT) != 0;
     const bool in_field = is_field(selected_);
     if (command) {
-        if (key == SDLK_v && in_field && clipboard_get_) paste(clipboard_get_());
-        else if (key == SDLK_a && in_field) all_selected_ = !field_text(selected_)->empty();
-        else if (key == SDLK_c && panel_ == MenuPanel::Room) copy_code();
+        if (key == SDLK_V && in_field && clipboard_get_) paste(clipboard_get_());
+        else if (key == SDLK_A && in_field) all_selected_ = !field_text(selected_)->empty();
+        else if (key == SDLK_C && panel_ == MenuPanel::Room) copy_code();
         else if (key == SDLK_BACKSPACE && in_field) {
             field_text(selected_)->clear();
             all_selected_ = false;

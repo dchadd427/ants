@@ -14,7 +14,7 @@
 //   * SHIFT with a finger (the page's Shift button, web/touch_keys.js, puts Shift down in SDL's modifier state; the game reads it at the lift): a Shift tap and a Shift drag are the keyboard's Shift-click
 //     and Shift-drag, point by point, and a Shift drag around a lone Bomber makes the group of one whose tap on a bomb is a move (a lone Bomber's tap on it is the special order).
 // Usage: test_touch_app. Exit code 0 when every check passes.
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <cmath>
@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "zoom_scene.hpp"
+#include "ants_app/sdl_platform.hpp"
 
 #include "ants_app/application.hpp"
 #include "ants_app/hud.hpp"
@@ -91,26 +92,24 @@ struct Hand {
         SDL_Event e;
         SDL_zero(e);
         e.type = type;
-        e.tfinger.type = type;
-        e.tfinger.timestamp = now;
-        e.tfinger.touchId = device;
-        e.tfinger.fingerId = finger;
+        e.tfinger.type = static_cast<SDL_EventType>(type);
+        e.tfinger.timestamp = ants::app::sdl::ms_to_event_ns(now);
+        e.tfinger.touchID = static_cast<SDL_TouchID>(device);
+        e.tfinger.fingerID = static_cast<SDL_FingerID>(finger);
         e.tfinger.x = static_cast<float>((static_cast<double>(at.x) + static_cast<double>(app.picture().x) + fx) / static_cast<double>(app.renderer().canvas_w()));
         e.tfinger.y = static_cast<float>((static_cast<double>(at.y) + static_cast<double>(app.picture().y) + fy) / static_cast<double>(app.renderer().canvas_h()));
-        SDL_PeepEvents(&e, 1, SDL_ADDEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT);
+        SDL_PeepEvents(&e, 1, SDL_ADDEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST);
     }
-    void down(int64_t finger, Pt at, double fx = 0.5, double fy = 0.5) { send(SDL_FINGERDOWN, finger, at, fx, fy); }
-    void move(int64_t finger, Pt at, double fx = 0.5, double fy = 0.5) { send(SDL_FINGERMOTION, finger, at, fx, fy); }
-    void up(int64_t finger, Pt at, double fx = 0.5, double fy = 0.5) { send(SDL_FINGERUP, finger, at, fx, fy); }
+    void down(int64_t finger, Pt at, double fx = 0.5, double fy = 0.5) { send(SDL_EVENT_FINGER_DOWN, finger, at, fx, fy); }
+    void move(int64_t finger, Pt at, double fx = 0.5, double fy = 0.5) { send(SDL_EVENT_FINGER_MOTION, finger, at, fx, fy); }
+    void up(int64_t finger, Pt at, double fx = 0.5, double fy = 0.5) { send(SDL_EVENT_FINGER_UP, finger, at, fx, fy); }
     /// A window event in SDL's queue, in its place among the finger events
-    void window(SDL_WindowEventID what) {
+    void window(SDL_EventType what) {
         SDL_Event e;
         SDL_zero(e);
-        e.type = SDL_WINDOWEVENT;
-        e.window.type = SDL_WINDOWEVENT;
-        e.window.timestamp = now;
-        e.window.event = static_cast<Uint8>(what);
-        SDL_PeepEvents(&e, 1, SDL_ADDEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT);
+        e.window.timestamp = ants::app::sdl::ms_to_event_ns(now);
+        e.type = what;
+        SDL_PeepEvents(&e, 1, SDL_ADDEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST);
     }
     void wait(uint32_t ms) { now += ms; }
     void frame() { app.run_frame_with_delta(0.016f); }
@@ -291,17 +290,17 @@ std::string describe(const Outcome& o) {
 
 SDL_MouseMotionEvent motion_event(Pt at) {
     SDL_MouseMotionEvent m{};
-    m.type = SDL_MOUSEMOTION;
-    m.x = at.x;
-    m.y = at.y;
+    m.type = SDL_EVENT_MOUSE_MOTION;
+    m.x = static_cast<float>(at.x);
+    m.y = static_cast<float>(at.y);
     return m;
 }
 
 void mouse_press(Application& app, uint8_t button, Pt at) {
     app.handle_mouse_motion(motion_event(at));
-    app.handle_mouse_button(button_event(button, SDL_MOUSEBUTTONDOWN, at.x, at.y));
+    app.handle_mouse_button(button_event(button, SDL_EVENT_MOUSE_BUTTON_DOWN, at.x, at.y));
 }
-void mouse_release(Application& app, uint8_t button, Pt at) { app.handle_mouse_button(button_event(button, SDL_MOUSEBUTTONUP, at.x, at.y)); }
+void mouse_release(Application& app, uint8_t button, Pt at) { app.handle_mouse_button(button_event(button, SDL_EVENT_MOUSE_BUTTON_UP, at.x, at.y)); }
 
 void mouse_click(Application& app, uint8_t button, Pt at, Pt release) {
     mouse_press(app, button, at);
@@ -310,8 +309,8 @@ void mouse_click(Application& app, uint8_t button, Pt at, Pt release) {
 
 /// What the pointer says afterwards is the finger's lift: the pointer is gone (no cursor, no edge scroll from where it was)
 void forget_pointer(Application& app) {
-    app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_WINDOWEVENT; we.event = SDL_WINDOWEVENT_ENTER; return we; }());
-    app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_WINDOWEVENT; we.event = SDL_WINDOWEVENT_LEAVE; return we; }());
+    app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_EVENT_WINDOW_MOUSE_ENTER; return we; }());
+    app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_EVENT_WINDOW_MOUSE_LEAVE; return we; }());
 }
 
 struct Match {
@@ -332,15 +331,15 @@ void test_setup_of_sdl() {
     group("sdl", "SDL's touch-to-mouse emulation is off, and only a touch screen's fingers count");
     {   // an environment variable of the player's (SDL_TOUCH_MOUSE_EVENTS=1) must not bring the emulation back (review L8): the game sets the hint at SDL's highest priority. An ordinary
         // SDL_SetHint is refused while the variable is set (SDL then answers the variable's value) and the fingers would reach the game twice.
-        SDL_ClearHints();
-        SDL_setenv("SDL_TOUCH_MOUSE_EVENTS", "1", 1);
+        SDL_ResetHints();
+        SDL_setenv_unsafe("SDL_TOUCH_MOUSE_EVENTS", "1", 1);
         {
             AppRig other;
             check(other.ok, "(an application is made with SDL_TOUCH_MOUSE_EVENTS=1 in the environment)");
             const char* with_env = SDL_GetHint(SDL_HINT_TOUCH_MOUSE_EVENTS);
             check(with_env != nullptr && std::string(with_env) == "0", "the environment's SDL_TOUCH_MOUSE_EVENTS=1 does not bring SDL's emulation back: the hint is 0");
         }
-        SDL_setenv("SDL_TOUCH_MOUSE_EVENTS", "0", 1);                       // (what the game wants anyway: the variable is left at 0 for the rest of the process)
+        SDL_setenv_unsafe("SDL_TOUCH_MOUSE_EVENTS", "0", 1);                       // (what the game wants anyway: the variable is left at 0 for the rest of the process)
     }
     Match m;
     check(m.ok, "the match is up");
@@ -353,14 +352,14 @@ void test_setup_of_sdl() {
     {
         SDL_Event e;
         SDL_zero(e);
-        e.type = SDL_FINGERDOWN;
-        e.tfinger.type = SDL_FINGERDOWN;
-        e.tfinger.timestamp = hand.now;
-        e.tfinger.touchId = SDL_MOUSE_TOUCHID;
-        e.tfinger.fingerId = 1;
+        e.type = SDL_EVENT_FINGER_DOWN;
+        e.tfinger.type = SDL_EVENT_FINGER_DOWN;
+        e.tfinger.timestamp = ants::app::sdl::ms_to_event_ns(hand.now);
+        e.tfinger.touchID = SDL_MOUSE_TOUCHID;
+        e.tfinger.fingerID = 1;
         e.tfinger.x = 0.4f;
         e.tfinger.y = 0.4f;
-        SDL_PeepEvents(&e, 1, SDL_ADDEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT);
+        SDL_PeepEvents(&e, 1, SDL_ADDEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST);
         hand.frame();
         check(app.touch().fingers() == 0, "a finger of the platform's own touch made from the mouse is not tracked");
     }
@@ -1687,10 +1686,10 @@ void test_cancel() {
     check(app.hud().get_selected_ant_ids().empty() && s.sink.commands.empty(), "the lift that follows selects nothing: the cancel ended the band with no act");
     // the window loses the focus
     begin_band();
-    app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_WINDOWEVENT; we.event = SDL_WINDOWEVENT_FOCUS_LOST; return we; }());
+    app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_EVENT_WINDOW_FOCUS_LOST; return we; }());
     hand.frame();
     check(!app.hud().is_input_captured() && app.touch().fingers() == 0, "a lost focus: the band is dropped and no finger is tracked");
-    app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_WINDOWEVENT; we.event = SDL_WINDOWEVENT_FOCUS_GAINED; return we; }());
+    app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_EVENT_WINDOW_FOCUS_GAINED; return we; }());
     // the page is hidden
     begin_band();
     app.set_page_hidden(true);
@@ -1698,25 +1697,23 @@ void test_cancel() {
     check(!app.hud().is_input_captured() && app.touch().fingers() == 0, "a hidden page: the same");
     app.set_page_hidden(false);
     // the window is minimised or hidden (and brought back)
-    for (const auto& [gone, back] : std::vector<std::pair<SDL_WindowEventID, SDL_WindowEventID>>{{SDL_WINDOWEVENT_MINIMIZED, SDL_WINDOWEVENT_RESTORED}, {SDL_WINDOWEVENT_HIDDEN, SDL_WINDOWEVENT_SHOWN}}) {
+    for (const auto& [gone, back] : std::vector<std::pair<SDL_EventType, SDL_EventType>>{{SDL_EVENT_WINDOW_MINIMIZED, SDL_EVENT_WINDOW_RESTORED}, {SDL_EVENT_WINDOW_HIDDEN, SDL_EVENT_WINDOW_SHOWN}}) {
         begin_band();
         check(app.hud().is_input_captured(), "(the band is held)");
         SDL_WindowEvent away{};
-        away.type = SDL_WINDOWEVENT;
-        away.event = static_cast<Uint8>(gone);
+        away.type = gone;
         app.handle_window_event(away);
         hand.frame();
-        check(!app.hud().is_input_captured() && app.touch().fingers() == 0, std::string("a window that is ") + (gone == SDL_WINDOWEVENT_MINIMIZED ? "minimised" : "hidden") + ": the band is dropped and no finger is tracked");
+        check(!app.hud().is_input_captured() && app.touch().fingers() == 0, std::string("a window that is ") + (gone == SDL_EVENT_WINDOW_MINIMIZED ? "minimised" : "hidden") + ": the band is dropped and no finger is tracked");
         SDL_WindowEvent returned{};
-        returned.type = SDL_WINDOWEVENT;
-        returned.event = static_cast<Uint8>(back);
+        returned.type = back;
         app.handle_window_event(returned);
     }
     // THE WINDOW OR THE CANVAS CHANGES SIZE (a rotation, a fullscreen toggle, the address bar): the same spot of the glass is another pixel of the picture now, so what the fingers held ends (review L5)
     {
         begin_band();
         check(app.hud().is_input_captured(), "(the band is held)");
-        app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_WINDOWEVENT; we.event = SDL_WINDOWEVENT_SIZE_CHANGED; return we; }());
+        app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED; return we; }());
         hand.frame();
         check(!app.hud().is_input_captured() && app.touch().fingers() == 0, "a size change: the band is dropped and no finger is tracked");
         hand.up(1, q);
@@ -1727,7 +1724,7 @@ void test_cancel() {
         const TouchControl::Stats before = app.touch().stats();
         hand.down(1, p);
         hand.wait(30);
-        hand.window(SDL_WINDOWEVENT_SIZE_CHANGED);
+        hand.window(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED);
         hand.wait(30);
         hand.move(1, q);
         hand.wait(30);
@@ -1742,10 +1739,9 @@ void test_cancel() {
         // and the other window events are not a size change: a finger that rests goes on resting
         hand.down(1, p);
         hand.frame();
-        for (const SDL_WindowEventID other : {SDL_WINDOWEVENT_EXPOSED, SDL_WINDOWEVENT_MOVED, SDL_WINDOWEVENT_ENTER, SDL_WINDOWEVENT_FOCUS_GAINED, SDL_WINDOWEVENT_SHOWN, SDL_WINDOWEVENT_TAKE_FOCUS}) {
+        for (const SDL_EventType other : {SDL_EVENT_WINDOW_EXPOSED, SDL_EVENT_WINDOW_MOVED, SDL_EVENT_WINDOW_MOUSE_ENTER, SDL_EVENT_WINDOW_FOCUS_GAINED, SDL_EVENT_WINDOW_SHOWN}) {   // (SDL3 has no TAKE_FOCUS event)
             SDL_WindowEvent we{};
-            we.type = SDL_WINDOWEVENT;
-            we.event = static_cast<Uint8>(other);
+            we.type = other;
             app.handle_window_event(we);
             check(app.touch().fingers() == 1 && app.touch().mode() == TouchControl::Mode::Waiting, "window event " + std::to_string(static_cast<int>(other)) + " does not cancel the finger that waits");
         }
@@ -1837,9 +1833,9 @@ void test_cancel() {
     {
         const std::vector<Cause> causes = {
             {"the page's touchcancel", [&] { app.cancel_touch(); }},
-            {"a lost focus", [&] { app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_WINDOWEVENT; we.event = SDL_WINDOWEVENT_FOCUS_LOST; return we; }()); }},
+            {"a lost focus", [&] { app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_EVENT_WINDOW_FOCUS_LOST; return we; }()); }},
             {"a hidden page", [&] { app.set_page_hidden(true); }},
-            {"a minimised window", [&] { app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_WINDOWEVENT; we.event = SDL_WINDOWEVENT_MINIMIZED; return we; }()); }},
+            {"a minimised window", [&] { app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_EVENT_WINDOW_MINIMIZED; return we; }()); }},
         };
         const LayoutPoint modal = app.layout().modal_offset();
         for (const Cause& cause : causes) {
@@ -1857,8 +1853,8 @@ void test_cancel() {
             hand.frame();
             check(app.is_running() && app.hud().is_quit_dialog_open(), "and the lift that follows does nothing either");
             app.set_page_hidden(false);
-            app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_WINDOWEVENT; we.event = SDL_WINDOWEVENT_RESTORED; return we; }());
-            app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_WINDOWEVENT; we.event = SDL_WINDOWEVENT_FOCUS_GAINED; return we; }());
+            app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_EVENT_WINDOW_RESTORED; return we; }());
+            app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_EVENT_WINDOW_FOCUS_GAINED; return we; }());
             app.hud().close_quit_dialog();
         }
         // a HUD button that the finger holds when a dialog opens over it (a message, a key: opening a dialog lets go of the drags but not of a pressed button): the cancel lets that go too
@@ -2075,8 +2071,8 @@ void test_other_screens() {
                     hand.down(1, on);
                     hand.frame();
                     if (cause == 0) app.cancel_touch();
-                    else if (cause == 1) app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_WINDOWEVENT; we.event = SDL_WINDOWEVENT_FOCUS_LOST; return we; }());
-                    else app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_WINDOWEVENT; we.event = SDL_WINDOWEVENT_SIZE_CHANGED; return we; }());
+                    else if (cause == 1) app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_EVENT_WINDOW_FOCUS_LOST; return we; }());
+                    else app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED; return we; }());
                     hand.frame();
                     hand.up(1, on);
                     hand.frame();
@@ -2084,7 +2080,7 @@ void test_other_screens() {
                           std::string(on.x == start.x ? "START" : "Leave") + " of the setup screen under a finger that is cancelled by " + (cause == 0 ? "the page" : cause == 1 ? "a lost focus" : "a size change") + ": it does not fire");
                     app.map_select().handle_mouse_up(on.x, on.y, SDL_BUTTON_LEFT);       // (a release inside the button with no press before it: if the cancel left the capture standing this would fire it)
                     check(app.state() == AppState::MapSelect && app.is_running(), std::string("... and its capture is gone: a release inside ") + (on.x == start.x ? "START" : "Leave") + " with no press before it fires nothing");
-                    app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_WINDOWEVENT; we.event = SDL_WINDOWEVENT_FOCUS_GAINED; return we; }());
+                    app.handle_window_event([] { SDL_WindowEvent we{}; we.type = SDL_EVENT_WINDOW_FOCUS_GAINED; return we; }());
                 }
             }
             hand.tap(down);                                                // (the screen works as before afterwards)
@@ -2142,7 +2138,7 @@ void test_letterbox() {
     SDL_Window* window = nullptr;
     int ww = 0;
     int wh = 0;
-    for (Uint32 id = 1; id < 8 && window == nullptr; ++id) window = SDL_GetWindowFromID(id);
+    window = ants::app::sdl::first_window();
     if (window != nullptr) SDL_GetWindowSize(window, &ww, &wh);
     check(window != nullptr && ww == 1280 && wh == 1280, "(the window is " + std::to_string(ww) + " x " + std::to_string(wh) + ")");
     if (window == nullptr || ww != 1280) return;
@@ -2152,9 +2148,9 @@ void test_letterbox() {
         SDL_Event e;
         SDL_zero(e);
         e.type = type;
-        e.tfinger.type = type;
-        e.tfinger.touchId = 7;
-        e.tfinger.fingerId = 1;
+        e.tfinger.type = static_cast<SDL_EventType>(type);
+        e.tfinger.touchID = 7;
+        e.tfinger.fingerID = 1;
         e.tfinger.x = static_cast<float>(fx);
         e.tfinger.y = static_cast<float>(fy);
         e.tfinger.windowID = SDL_GetWindowID(window);
@@ -2168,27 +2164,27 @@ void test_letterbox() {
         return Pt{static_cast<int32_t>(std::floor(x)), static_cast<int32_t>(std::floor(y))};
     };
     // the middle of the window is the middle of the picture
-    push(SDL_FINGERDOWN, 0.5, 0.5);
+    push(SDL_EVENT_FINGER_DOWN, 0.5, 0.5);
     Pt mid = where();
     check(std::abs(mid.x - 480) <= 1 && std::abs(mid.y - 270) <= 1, "the middle of the window is the middle of the picture (480, 270): " + show(mid));
-    push(SDL_FINGERUP, 0.5, 0.5);
+    push(SDL_EVENT_FINGER_UP, 0.5, 0.5);
     app.run_frame_with_delta(0.016f);
     // a quarter across and a quarter down the canvas: the canvas (960 x 540) is shown 4 / 3 as large (1280 x 720, bars of 280 above and below), so the picture's (240, 135) is at the window's (320, 280 + 180)
-    push(SDL_FINGERDOWN, 320.0 / 1280.0, 460.0 / 1280.0);
+    push(SDL_EVENT_FINGER_DOWN, 320.0 / 1280.0, 460.0 / 1280.0);
     Pt q = where();
     check(std::abs(q.x - 240) <= 1 && std::abs(q.y - 135) <= 1, "a quarter across and down the canvas is (240, 135): " + show(q));
-    push(SDL_FINGERUP, 320.0 / 1280.0, 460.0 / 1280.0);
+    push(SDL_EVENT_FINGER_UP, 320.0 / 1280.0, 460.0 / 1280.0);
     app.run_frame_with_delta(0.016f);
     // a finger in the bars is held to the picture's edge, as a mouse over a bar is
-    push(SDL_FINGERDOWN, 0.5, 0.05);
+    push(SDL_EVENT_FINGER_DOWN, 0.5, 0.05);
     Pt top = where();
     check(top.y == 0 && std::abs(top.x - 480) <= 1, "a finger in the bar above the picture is at its top edge: " + show(top));
-    push(SDL_FINGERUP, 0.5, 0.05);
+    push(SDL_EVENT_FINGER_UP, 0.5, 0.05);
     app.run_frame_with_delta(0.016f);
-    push(SDL_FINGERDOWN, 0.5, 0.97);
+    push(SDL_EVENT_FINGER_DOWN, 0.5, 0.97);
     Pt bottom = where();
     check(bottom.y == 539 && std::abs(bottom.x - 480) <= 1, "a finger in the bar below it is at its bottom edge: " + show(bottom));
-    push(SDL_FINGERUP, 0.5, 0.97);
+    push(SDL_EVENT_FINGER_UP, 0.5, 0.97);
     app.run_frame_with_delta(0.016f);
     check(app.touch().fingers() == 0, "(no finger is left)");
     // the slop for this window: the canvas is 960 wide in 1280 points: 0.75 picture pixels per point, 6 for the 8 points
@@ -2366,11 +2362,11 @@ void test_every_shape() {
 
 /// Shift down in SDL's modifier state, as the page's Shift button makes it (down before the finger lands, up 120 ms after the lift: the game reads it when it handles the lift)
 struct ShiftKey {
-    ShiftKey() { SDL_SetModState(KMOD_LSHIFT); }
-    ~ShiftKey() { SDL_SetModState(KMOD_NONE); }
+    ShiftKey() { SDL_SetModState(SDL_KMOD_LSHIFT); }
+    ~ShiftKey() { SDL_SetModState(SDL_KMOD_NONE); }
     ShiftKey(const ShiftKey&) = delete;
     ShiftKey& operator=(const ShiftKey&) = delete;
-    void up() { SDL_SetModState(KMOD_NONE); }
+    void up() { SDL_SetModState(SDL_KMOD_NONE); }
 };
 
 std::vector<uint32_t> sorted(std::vector<uint32_t> v) {
@@ -2497,15 +2493,15 @@ void test_shift_with_a_finger() {
         }
     }
     check(compared == 28, "28 Shift taps were compared with the mouse's Shift-clicks");
-    check((static_cast<uint16_t>(SDL_GetModState()) & KMOD_SHIFT) == 0, "(no Shift is left down in SDL's state)");
+    check((static_cast<uint16_t>(SDL_GetModState()) & SDL_KMOD_SHIFT) == 0, "(no Shift is left down in SDL's state)");
 }
 
 }  // namespace
 
 int main(int argc, char* argv[]) {
     (void)argc; (void)argv;
-    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);                      // (the environment survives SDL_Quit, which the end of an application calls; a hint does not): nothing is shown or heard
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);                      // (the environment survives SDL_Quit, which the end of an application calls; a hint does not): nothing is shown or heard
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
     test_setup_of_sdl();
     test_tap_is_the_click();
     test_drag_is_the_band();

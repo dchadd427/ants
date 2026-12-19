@@ -12,7 +12,7 @@
 
 #include <cstdint>
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include "ants_app/screen_layout.hpp"
 
@@ -35,14 +35,14 @@ inline void clamp_pointer_event(SDL_Event& e, const LayoutRect& picture) {
     const auto place_x = [&picture](int32_t x) { x -= picture.x; return x < 0 ? 0 : (x >= picture.w ? picture.w - 1 : x); };
     const auto place_y = [&picture](int32_t y) { y -= picture.y; return y < 0 ? 0 : (y >= picture.h ? picture.h - 1 : y); };
     switch (e.type) {
-        case SDL_MOUSEMOTION:
-            e.motion.x = place_x(e.motion.x);
-            e.motion.y = place_y(e.motion.y);
+        case SDL_EVENT_MOUSE_MOTION:
+            e.motion.x = static_cast<float>(place_x(static_cast<int32_t>(e.motion.x)));
+            e.motion.y = static_cast<float>(place_y(static_cast<int32_t>(e.motion.y)));
             break;
-        case SDL_MOUSEBUTTONDOWN:
-        case SDL_MOUSEBUTTONUP:
-            e.button.x = place_x(e.button.x);
-            e.button.y = place_y(e.button.y);
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            e.button.x = static_cast<float>(place_x(static_cast<int32_t>(e.button.x)));
+            e.button.y = static_cast<float>(place_y(static_cast<int32_t>(e.button.y)));
             break;
         default:
             break;
@@ -67,7 +67,7 @@ inline void clamp_pointer_event(SDL_Event& e) {
 /// The caller marks the pointer as outside once the event has been handled (the handlers of a button event clear that mark); the next pointer event in the
 /// window clears it again. A plain motion never counts: SDL sends a LEAVE when an uncaptured pointer leaves.
 inline bool pointer_gone_after(const SDL_Event& e, bool outside_window) {
-    return e.type == SDL_MOUSEBUTTONUP && (outside_window || e.button.which == SDL_TOUCH_MOUSEID);
+    return e.type == SDL_EVENT_MOUSE_BUTTON_UP && (outside_window || e.button.which == SDL_TOUCH_MOUSEID);
 }
 
 /// The game asks SDL to grab the pointer (it cannot leave the window) while the window is fullscreen or during an active windowed match (`active_match_windowed`),

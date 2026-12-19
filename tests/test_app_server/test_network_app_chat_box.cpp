@@ -1,5 +1,6 @@
 // Tests of the network in the application: the chat box of the 16:9 setup screen and the one card of the front page
 #include "network_app_fixtures.hpp"
+#include "ants_app/sdl_platform.hpp"
 
 
 // ---- the chat box of the 16:9 setup screen (online rooms, protocol 11): the application feeds MapSelectScreen::set_chat_panel / set_fill_footer from the room (N5.60 - N5.68) ----
@@ -82,7 +83,7 @@ void run_room_chat_box_tests() {
     const auto region_hash = [](Application& app, const LayoutRect& r) {
         SDL_Rect rect{r.x, r.y, r.w, r.h};
         std::vector<uint8_t> px(static_cast<size_t>(r.w) * static_cast<size_t>(r.h) * 4u, 0);
-        if (SDL_RenderReadPixels(app.renderer().get_sdl_renderer(), &rect, SDL_PIXELFORMAT_RGBA32, px.data(), r.w * 4) != 0) return uint64_t{0};
+        if (!ants::app::sdl::read_pixels_rgba32(app.renderer().get_sdl_renderer(), &rect, px.data(), r.w * 4)) return uint64_t{0};
         uint64_t h = 1469598103934665603ull;
         for (const uint8_t b : px) h = (h ^ b) * 1099511628211ull;
         return h;
@@ -113,7 +114,7 @@ void run_room_chat_box_tests() {
         ASSERT_EQ(app.net()->status_text(), prompt);
         ASSERT_FALSE(app.map_select().room().status_input);
         // T opens the input: what is typed is in the box (not on the status line), the caret blinks
-        app.room_key_down(SDLK_t, 0, false);
+        app.room_key_down(SDLK_T, 0, false);
         app.room_text_input("t");
         app.room_text_input("my reply");
         d.hall.step(30);
@@ -241,16 +242,16 @@ void run_room_chat_box_tests() {
         Application& app = d.app;
         const auto quiet = [&]() { return d.server.status("BOX-FOCUS").state == server::RoomState::Waiting && !app.map_select().is_locked() && app.state() == AppState::MapSelect && app.network_active(); };
         // the keys that must not open it
-        app.room_key_down(SDLK_t, KMOD_CTRL, false);
-        app.room_key_down(SDLK_t, KMOD_GUI, false);
-        app.room_key_down(SDLK_t, 0, true);
+        app.room_key_down(SDLK_T, SDL_KMOD_CTRL, false);
+        app.room_key_down(SDLK_T, SDL_KMOD_GUI, false);
+        app.room_key_down(SDLK_T, 0, true);
         ASSERT_FALSE(app.room_chat().is_open());
         // T opens it and is not typed; the keys of the screen do nothing and do not enter the line
-        app.room_key_down(SDLK_t, 0, false);
+        app.room_key_down(SDLK_T, 0, false);
         ASSERT_TRUE(app.room_chat().is_open());
         app.room_text_input("t");
         app.room_text_input("hello");
-        for (const SDL_Keycode k : {SDLK_s, SDLK_q, SDLK_x, SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT, SDLK_TAB}) app.room_key_down(k, 0, false);
+        for (const SDL_Keycode k : {SDLK_S, SDLK_Q, SDLK_X, SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT, SDLK_TAB}) app.room_key_down(k, 0, false);
         d.hall.step(600);
         ASSERT_TRUE(quiet() && app.room_chat().is_open());
         ASSERT_EQ(app.room_chat().text(), std::string("hello"));
@@ -261,27 +262,27 @@ void run_room_chat_box_tests() {
         ASSERT_TRUE(!app.room_chat().is_open() && app.map_select().chat_panel().typed.empty() && d.peer.net.pregame_chat().empty());
         // Enter sends and closes; a second Enter (and the S of a habit) within 400 ms starts nothing
         d.hall.step(500);
-        app.room_key_down(SDLK_t, 0, false);
+        app.room_key_down(SDLK_T, 0, false);
         app.room_text_input("t");
         app.room_text_input("ready");
         app.room_key_down(SDLK_RETURN, 0, false);
         ASSERT_FALSE(app.room_chat().is_open());
         d.hall.step(20);
         app.room_key_down(SDLK_RETURN, 0, false);
-        app.room_key_down(SDLK_s, 0, false);
+        app.room_key_down(SDLK_S, 0, false);
         d.hall.step(300);
         ASSERT_TRUE(quiet());
         ASSERT_TRUE(d.hall.until([&]() { return !d.peer.net.pregame_chat().empty(); }, 8000));
         ASSERT_EQ(lines(d.peer.net.pregame_chat()), (std::vector<std::string>{"0|Ana|ready"}));
         // a held START key (the auto-repeat of Enter, the keypad's Enter, S) is no press on a room's screen, however long it has been held
         d.hall.step(500);
-        for (const SDL_Keycode k : {SDLK_RETURN, SDLK_KP_ENTER, SDLK_s}) {
+        for (const SDL_Keycode k : {SDLK_RETURN, SDLK_KP_ENTER, SDLK_S}) {
             for (int i = 0; i < 5; ++i) app.room_key_down(k, 0, true);
         }
         d.hall.step(1500);
         ASSERT_TRUE(quiet());
         // and the press of S, 400 ms or more after the input closed, starts the match
-        app.room_key_down(SDLK_s, 0, false);
+        app.room_key_down(SDLK_S, 0, false);
         ASSERT_TRUE(d.hall.until([&]() { return app.state() == AppState::Playing && d.peer.net.phase() == net::NetGame::Phase::Playing; }, 15000));
         app.quit();
     } TEST_END();
@@ -365,7 +366,7 @@ void run_room_chat_box_tests() {
             app.set_start_teams(LocalTeams{true, 1, 2});                                               // (its own choice: what the request carries, as the room has none)
             app.set_fill_bots(blue_easy_black_hard);
             d.hall.step(30);
-            app.room_key_down(SDLK_s, 0, false);
+            app.room_key_down(SDLK_S, 0, false);
             ASSERT_TRUE(d.hall.until([&]() { return app.state() == AppState::Playing && d.peer.net.phase() == net::NetGame::Phase::Playing; }, 15000));
             const server::RoomStatus s = d.server.status("BOX-TEAMS-3");
             ASSERT_TRUE(s.state == server::RoomState::Running && s.joined == 4 && s.bots.size() == 2 && s.room_teams.empty());
@@ -399,7 +400,7 @@ void run_room_chat_box_tests() {
         app.room_text_input("thanks");
         d.hall.step(30);
         ASSERT_EQ(app.map_select().chat_panel().typed, std::string("thanks"));
-        for (const SDL_Keycode k : {SDLK_s, SDLK_q, SDLK_x}) app.room_key_down(k, 0, false);        // (a guest has no START, and Leave is not for a line that is typed)
+        for (const SDL_Keycode k : {SDLK_S, SDLK_Q, SDLK_X}) app.room_key_down(k, 0, false);        // (a guest has no START, and Leave is not for a line that is typed)
         d.hall.step(30);
         ASSERT_TRUE(app.room_chat().is_open() && app.network_active() && app.map_select().chat_panel().typed == "thanks");
         app.room_key_down(SDLK_RETURN, 0, false);
@@ -409,11 +410,11 @@ void run_room_chat_box_tests() {
         ASSERT_EQ(app.map_select().room().status, prompt);
         // T opens it for a guest too
         d.hall.step(500);
-        app.room_key_down(SDLK_t, 0, false);
+        app.room_key_down(SDLK_T, 0, false);
         ASSERT_TRUE(app.room_chat().is_open());
         app.room_key_down(SDLK_ESCAPE, 0, false);
         d.hall.step(450);
-        for (const SDL_Keycode k : {SDLK_s, SDLK_RETURN}) app.room_key_down(k, 0, false);
+        for (const SDL_Keycode k : {SDLK_S, SDLK_RETURN}) app.room_key_down(k, 0, false);
         d.hall.step(1000);
         ASSERT_TRUE(d.server.status("BOX-GUEST").state == server::RoomState::Waiting && app.state() == AppState::MapSelect);
         app.quit();
@@ -461,31 +462,31 @@ void run_room_chat_box_tests() {
         const auto key = [&](SDL_Keycode sym) {
             SDL_Event e;
             std::memset(&e, 0, sizeof(e));
-            e.type = SDL_KEYDOWN;
-            e.key.keysym.sym = sym;
+            e.type = SDL_EVENT_KEY_DOWN;
+            e.key.key = sym;
             return push(e);
         };
         const auto text = [&](const char* s) {
             SDL_Event e;
             std::memset(&e, 0, sizeof(e));
-            e.type = SDL_TEXTINPUT;
-            std::snprintf(e.text.text, sizeof(e.text.text), "%s", s);
+            e.type = SDL_EVENT_TEXT_INPUT;
+            e.text.text = ants::app::sdl::kept_text(s);
             return push(e);
         };
         const auto click = [&](int32_t x, int32_t y) {
             SDL_Event motion;
             std::memset(&motion, 0, sizeof(motion));
-            motion.type = SDL_MOUSEMOTION;
-            motion.motion.x = x;
-            motion.motion.y = y;
+            motion.type = SDL_EVENT_MOUSE_MOTION;
+            motion.motion.x = static_cast<float>(x);
+            motion.motion.y = static_cast<float>(y);
             SDL_Event press = motion;
-            press.type = SDL_MOUSEBUTTONDOWN;
-            press.button.x = x;
-            press.button.y = y;
+            press.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+            press.button.x = static_cast<float>(x);
+            press.button.y = static_cast<float>(y);
             press.button.button = SDL_BUTTON_LEFT;
             press.button.clicks = 1;
             SDL_Event release = press;
-            release.type = SDL_MOUSEBUTTONUP;
+            release.type = SDL_EVENT_MOUSE_BUTTON_UP;
             return push(motion) && push(press) && push(release);
         };
         const LayoutRect lines_box = chat.lines;
@@ -494,7 +495,7 @@ void run_room_chat_box_tests() {
         const auto park = [&]() {                                                                  // (the pointer is drawn by the game: it is put on the clay, away from what is measured)
             SDL_Event motion;
             std::memset(&motion, 0, sizeof(motion));
-            motion.type = SDL_MOUSEMOTION;
+            motion.type = SDL_EVENT_MOUSE_MOTION;
             motion.motion.x = 700;
             motion.motion.y = 20;
             return push(motion);
@@ -531,7 +532,7 @@ void run_room_chat_box_tests() {
         ASSERT_EQ(seen.size(), size_t{2});
         ASSERT_TRUE(seen.count(input_empty) == 0);
         // an S while the line is typed is not START, Enter sends it, and the box that showed the typed text is empty again; the other lines of the screen did not move
-        ASSERT_TRUE(key(SDLK_s));
+        ASSERT_TRUE(key(SDLK_S));
         app.run_frame_with_delta(0.016f);
         d.hall.step(500);
         ASSERT_TRUE(app.room_chat().is_open() && !app.map_select().is_locked() && d.server.status("BOX-EVENTS").state == server::RoomState::Waiting);
@@ -546,7 +547,7 @@ void run_room_chat_box_tests() {
         ASSERT_EQ(region_hash(app, outside), outside_before);
         // T from the keyboard opens it the same way
         d.hall.step(500);
-        ASSERT_TRUE(key(SDLK_t));
+        ASSERT_TRUE(key(SDLK_T));
         ASSERT_TRUE(text("t"));
         app.run_frame_with_delta(0.016f);
         ASSERT_TRUE(app.room_chat().is_open() && app.room_chat().text().empty());
@@ -559,11 +560,10 @@ void run_room_chat_box_tests() {
     uint32_t wheel_clock = 500000;
     const auto wheel_event = [&wheel_clock](int32_t y, float precise) {
         SDL_MouseWheelEvent e{};
-        e.type = SDL_MOUSEWHEEL;
+        e.type = SDL_EVENT_MOUSE_WHEEL;
         wheel_clock += 16;
-        e.timestamp = wheel_clock;
-        e.y = y;
-        e.preciseY = precise;
+        e.timestamp = ants::app::sdl::ms_to_event_ns(wheel_clock);
+        e.y = precise != 0.0f ? precise : static_cast<float>(y);   // (SDL3's y is the precise amount)
         e.direction = SDL_MOUSEWHEEL_NORMAL;
         return e;
     };
@@ -572,65 +572,64 @@ void run_room_chat_box_tests() {
     };
     const auto middle_click = [](Application& app, int32_t x, int32_t y) {
         SDL_MouseButtonEvent b{};
-        b.type = SDL_MOUSEBUTTONDOWN;
+        b.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
         b.button = SDL_BUTTON_MIDDLE;
-        b.state = SDL_PRESSED;
+        b.down = true;
         b.clicks = 1;
-        b.x = x;
-        b.y = y;
+        b.x = static_cast<float>(x);
+        b.y = static_cast<float>(y);
         app.handle_mouse_button(b);
-        b.type = SDL_MOUSEBUTTONUP;
-        b.state = SDL_RELEASED;
+        b.type = SDL_EVENT_MOUSE_BUTTON_UP;
+        b.down = false;
         app.handle_mouse_button(b);
     };
     const auto queue = [](SDL_Event e) { return SDL_PushEvent(&e) == 1; };
     const auto queue_motion = [&](int32_t x, int32_t y) {
         SDL_Event e;
         std::memset(&e, 0, sizeof(e));
-        e.type = SDL_MOUSEMOTION;
-        e.motion.x = x;
-        e.motion.y = y;
+        e.type = SDL_EVENT_MOUSE_MOTION;
+        e.motion.x = static_cast<float>(x);
+        e.motion.y = static_cast<float>(y);
         return queue(e);
     };
     const auto queue_wheel = [&](int32_t y, float precise) {
         SDL_Event e;
         std::memset(&e, 0, sizeof(e));
-        e.type = SDL_MOUSEWHEEL;
-        e.wheel.y = y;
-        e.wheel.preciseY = precise;
+        e.type = SDL_EVENT_MOUSE_WHEEL;
+        e.wheel.y = precise != 0.0f ? precise : static_cast<float>(y);
         e.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
         return queue(e);
     };
     const auto queue_button = [&](uint8_t button, bool down, int32_t x, int32_t y) {
         SDL_Event e;
         std::memset(&e, 0, sizeof(e));
-        e.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+        e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
         e.button.button = button;
-        e.button.state = down ? SDL_PRESSED : SDL_RELEASED;
+        e.button.down = down;
         e.button.clicks = 1;
-        e.button.x = x;
-        e.button.y = y;
+        e.button.x = static_cast<float>(x);
+        e.button.y = static_cast<float>(y);
         return queue(e);
     };
     const auto queue_text = [&](const char* text) {
         SDL_Event e;
         std::memset(&e, 0, sizeof(e));
-        e.type = SDL_TEXTINPUT;
-        std::snprintf(e.text.text, sizeof(e.text.text), "%s", text);
+        e.type = SDL_EVENT_TEXT_INPUT;
+        e.text.text = ants::app::sdl::kept_text(text);
         return queue(e);
     };
     const auto queue_key = [&](SDL_Keycode sym) {
         SDL_Event e;
         std::memset(&e, 0, sizeof(e));
-        e.type = SDL_KEYDOWN;
-        e.key.keysym.sym = sym;
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key.key = sym;
         return queue(e);
     };
     // the picture of a rectangle of the canvas: the number of distinct colors in it (a picture of a map has many, the "No preview" box a handful)
     const auto region_colors = [](Application& app, const LayoutRect& r) {
         SDL_Rect rect{r.x, r.y, r.w, r.h};
         std::vector<uint8_t> px(static_cast<size_t>(r.w) * static_cast<size_t>(r.h) * 4u, 0);
-        if (SDL_RenderReadPixels(app.renderer().get_sdl_renderer(), &rect, SDL_PIXELFORMAT_RGBA32, px.data(), r.w * 4) != 0) return 0;
+        if (!ants::app::sdl::read_pixels_rgba32(app.renderer().get_sdl_renderer(), &rect, px.data(), r.w * 4)) return 0;
         std::set<uint32_t> seen;
         for (size_t i = 0; i + 3 < px.size(); i += 4) seen.insert(static_cast<uint32_t>(px[i]) << 16 | static_cast<uint32_t>(px[i + 1]) << 8 | px[i + 2]);
         return static_cast<int>(seen.size());
@@ -742,7 +741,7 @@ void run_room_chat_box_tests() {
             ASSERT_TRUE(roll_everywhere("input closed"));
             ASSERT_FALSE(app.room_chat().is_open());
             // 2. the chat input open, with a line typed
-            app.room_key_down(SDLK_t, 0, false);
+            app.room_key_down(SDLK_T, 0, false);
             app.room_text_input("t");
             app.room_text_input("abc");
             d.hall.step(30);
@@ -1002,11 +1001,11 @@ void run_room_chat_box_tests() {
                 SDL_Event e;
                 std::memset(&e, 0, sizeof(e));
                 e.type = type;
-                e.button.x = x;
-                e.button.y = y;
+                e.button.x = static_cast<float>(x);
+                e.button.y = static_cast<float>(y);
                 e.button.button = SDL_BUTTON_LEFT;
                 e.button.clicks = clicks;
-                e.button.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED;
+                e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
                 return SDL_PushEvent(&e) == 1;
             };
             const auto waiting = [&]() { return d.server.status(page.code).state == server::RoomState::Waiting && !app.map_select().is_locked() && app.state() == AppState::MapSelect; };
@@ -1021,10 +1020,10 @@ void run_room_chat_box_tests() {
             // (a) typed, then a double click on START: SDL counts the presses 1 and 2; the first closes the input, the second is the rest of that click and starts nothing
             ASSERT_TRUE(open_input());
             app.room_text_input("on my way");
-            ASSERT_TRUE(push(SDL_MOUSEBUTTONDOWN, sx, sy, 1));
-            ASSERT_TRUE(push(SDL_MOUSEBUTTONUP, sx, sy, 1));
-            ASSERT_TRUE(push(SDL_MOUSEBUTTONDOWN, sx, sy, 2));
-            ASSERT_TRUE(push(SDL_MOUSEBUTTONUP, sx, sy, 2));
+            ASSERT_TRUE(push(SDL_EVENT_MOUSE_BUTTON_DOWN, sx, sy, 1));
+            ASSERT_TRUE(push(SDL_EVENT_MOUSE_BUTTON_UP, sx, sy, 1));
+            ASSERT_TRUE(push(SDL_EVENT_MOUSE_BUTTON_DOWN, sx, sy, 2));
+            ASSERT_TRUE(push(SDL_EVENT_MOUSE_BUTTON_UP, sx, sy, 2));
             app.run_frame_with_delta(0.016f);
             d.hall.step(2000);
             ASSERT_TRUE(!app.room_chat().is_open());
@@ -1035,21 +1034,21 @@ void run_room_chat_box_tests() {
             // (b) a double click that SDL does not count (a hand moves the pointer between the clicks): the second press, 100 ms after the closing one, is the rest of it as well
             SDL_Delay(600);                                                                   // (the double-click time of (a) is over)
             ASSERT_TRUE(open_input());
-            ASSERT_TRUE(push(SDL_MOUSEBUTTONDOWN, sx, sy, 1));
-            ASSERT_TRUE(push(SDL_MOUSEBUTTONUP, sx, sy, 1));
+            ASSERT_TRUE(push(SDL_EVENT_MOUSE_BUTTON_DOWN, sx, sy, 1));
+            ASSERT_TRUE(push(SDL_EVENT_MOUSE_BUTTON_UP, sx, sy, 1));
             app.run_frame_with_delta(0.016f);
             ASSERT_TRUE(!app.room_chat().is_open() && app.closing_click_pending());
             SDL_Delay(100);
-            ASSERT_TRUE(push(SDL_MOUSEBUTTONDOWN, sx, sy, 1));
-            ASSERT_TRUE(push(SDL_MOUSEBUTTONUP, sx, sy, 1));
+            ASSERT_TRUE(push(SDL_EVENT_MOUSE_BUTTON_DOWN, sx, sy, 1));
+            ASSERT_TRUE(push(SDL_EVENT_MOUSE_BUTTON_UP, sx, sy, 1));
             app.run_frame_with_delta(0.016f);
             d.hall.step(1500);
             ASSERT_TRUE(app.closing_click_pending() && !app.map_select().start_button().pressed() && waiting());
 
             // (c) a click that begins a new sequence (600 ms after the closing click, SDL counts 1): the screen's own: START asks, and the server starts the match with the two of them and the fill
             SDL_Delay(600);
-            ASSERT_TRUE(push(SDL_MOUSEBUTTONDOWN, sx, sy, 1));
-            ASSERT_TRUE(push(SDL_MOUSEBUTTONUP, sx, sy, 1));
+            ASSERT_TRUE(push(SDL_EVENT_MOUSE_BUTTON_DOWN, sx, sy, 1));
+            ASSERT_TRUE(push(SDL_EVENT_MOUSE_BUTTON_UP, sx, sy, 1));
             app.run_frame_with_delta(0.016f);
             ASSERT_TRUE(!app.closing_click_pending());
             ASSERT_TRUE(d.hall.until([&]() { return app.state() == AppState::Playing && d.peer.net.phase() == net::NetGame::Phase::Playing; }, 15000));

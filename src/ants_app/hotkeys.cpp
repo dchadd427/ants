@@ -5,15 +5,7 @@
 #include <cctype>
 #include <string_view>
 
-#if defined(__has_include)
-  #if __has_include(<SDL.h>)
-    #include <SDL.h>
-  #elif __has_include(<SDL2/SDL.h>)
-    #include <SDL2/SDL.h>
-  #endif
-#else
-  #include <SDL2/SDL.h>
-#endif
+#include <SDL3/SDL.h>
 
 namespace ants::app {
 
@@ -25,12 +17,12 @@ struct KeyNameEntry {
 };
 
 constexpr std::array<KeyNameEntry, 74> kAllowedKeys = {{
-    {SDLK_a, "A"}, {SDLK_b, "B"}, {SDLK_c, "C"}, {SDLK_d, "D"}, {SDLK_e, "E"},
-    {SDLK_f, "F"}, {SDLK_g, "G"}, {SDLK_h, "H"}, {SDLK_i, "I"}, {SDLK_j, "J"},
-    {SDLK_k, "K"}, {SDLK_l, "L"}, {SDLK_m, "M"}, {SDLK_n, "N"}, {SDLK_o, "O"},
-    {SDLK_p, "P"}, {SDLK_q, "Q"}, {SDLK_r, "R"}, {SDLK_s, "S"}, {SDLK_t, "T"},
-    {SDLK_u, "U"}, {SDLK_v, "V"}, {SDLK_w, "W"}, {SDLK_x, "X"}, {SDLK_y, "Y"},
-    {SDLK_z, "Z"},
+    {SDLK_A, "A"}, {SDLK_B, "B"}, {SDLK_C, "C"}, {SDLK_D, "D"}, {SDLK_E, "E"},
+    {SDLK_F, "F"}, {SDLK_G, "G"}, {SDLK_H, "H"}, {SDLK_I, "I"}, {SDLK_J, "J"},
+    {SDLK_K, "K"}, {SDLK_L, "L"}, {SDLK_M, "M"}, {SDLK_N, "N"}, {SDLK_O, "O"},
+    {SDLK_P, "P"}, {SDLK_Q, "Q"}, {SDLK_R, "R"}, {SDLK_S, "S"}, {SDLK_T, "T"},
+    {SDLK_U, "U"}, {SDLK_V, "V"}, {SDLK_W, "W"}, {SDLK_X, "X"}, {SDLK_Y, "Y"},
+    {SDLK_Z, "Z"},
     {SDLK_0, "0"}, {SDLK_1, "1"}, {SDLK_2, "2"}, {SDLK_3, "3"}, {SDLK_4, "4"},
     {SDLK_5, "5"}, {SDLK_6, "6"}, {SDLK_7, "7"}, {SDLK_8, "8"}, {SDLK_9, "9"},
     {SDLK_F1, "F1"}, {SDLK_F2, "F2"}, {SDLK_F3, "F3"}, {SDLK_F4, "F4"},
@@ -38,14 +30,14 @@ constexpr std::array<KeyNameEntry, 74> kAllowedKeys = {{
     {SDLK_F9, "F9"}, {SDLK_F10, "F10"}, {SDLK_F11, "F11"}, {SDLK_F12, "F12"},
     {SDLK_SPACE, "Space"},
     {SDLK_TAB, "Tab"},
-    {SDLK_BACKQUOTE, "Backquote"},
+    {SDLK_GRAVE, "Backquote"},
     {SDLK_MINUS, "Minus"},
     {SDLK_EQUALS, "Equal"},
     {SDLK_LEFTBRACKET, "BracketLeft"},
     {SDLK_RIGHTBRACKET, "BracketRight"},
     {SDLK_BACKSLASH, "Backslash"},
     {SDLK_SEMICOLON, "Semicolon"},
-    {SDLK_QUOTE, "Quote"},
+    {SDLK_APOSTROPHE, "Quote"},
     {SDLK_COMMA, "Comma"},
     {SDLK_PERIOD, "Period"},
     {SDLK_SLASH, "Slash"},
@@ -80,15 +72,15 @@ constexpr std::array<HotkeyMeta, kHotkeyActionCount> kCatalog = {{
 }};
 
 constexpr std::array<HotkeyChord, kHotkeyActionCount> kDefaultChords = {{
-    {SDLK_a,     true,  false, false},  // SelectAll
-    {SDLK_h,     true,  false, false},  // HomeHill
-    {SDLK_n,     true,  false, false},  // NextAnt
-    {SDLK_p,     true,  false, false},  // PrevAnt
-    {SDLK_s,     true,  false, false},  // Stop
-    {SDLK_l,     true,  false, false},  // HealthMarks
-    {SDLK_g,     false, false, false},  // QuickPing
-    {SDLK_o,     true,  false, false},  // OpenSettings
-    {SDLK_q,     true,  false, false},  // QuitDialog
+    {SDLK_A,     true,  false, false},  // SelectAll
+    {SDLK_H,     true,  false, false},  // HomeHill
+    {SDLK_N,     true,  false, false},  // NextAnt
+    {SDLK_P,     true,  false, false},  // PrevAnt
+    {SDLK_S,     true,  false, false},  // Stop
+    {SDLK_L,     true,  false, false},  // HealthMarks
+    {SDLK_G,     false, false, false},  // QuickPing
+    {SDLK_O,     true,  false, false},  // OpenSettings
+    {SDLK_Q,     true,  false, false},  // QuitDialog
     {SDLK_F2,    false, false, false},  // VoteWait
     {SDLK_F3,    false, false, false},  // VoteContinue
     {SDLK_SPACE, false, false, false},  // JumpAttackAlert
@@ -202,9 +194,9 @@ HotkeyChord hotkey_chord_from_sdl(int32_t sdl_sym, uint16_t sdl_mod) noexcept {
     const int32_t norm = normalize_sym(sdl_sym);
     const HotkeyChord candidate{
         norm,
-        ((sdl_mod & KMOD_CTRL) != 0) || ((sdl_mod & KMOD_GUI) != 0),
-        (sdl_mod & KMOD_ALT) != 0,
-        (sdl_mod & KMOD_SHIFT) != 0
+        ((sdl_mod & SDL_KMOD_CTRL) != 0) || ((sdl_mod & SDL_KMOD_GUI) != 0),
+        (sdl_mod & SDL_KMOD_ALT) != 0,
+        (sdl_mod & SDL_KMOD_SHIFT) != 0
     };
     if (!is_allowed_hotkey_chord(candidate)) return HotkeyChord{};
     return candidate;

@@ -30,16 +30,7 @@ endif()
 
 if(WIN32)
     target_link_libraries(test_app_integration PRIVATE ws2_32 winmm)
-    if(DEFINED SDL2_DLL)
-        add_custom_command(TARGET test_app_integration POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_DLL}" "$<TARGET_FILE_DIR:test_app_integration>"
-        )
-    endif()
-    if(DEFINED SDL2_TTF_DLL)
-        add_custom_command(TARGET test_app_integration POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_TTF_DLL}" "$<TARGET_FILE_DIR:test_app_integration>"
-        )
-    endif()
+    ants_copy_sdl3_runtime(test_app_integration)
 endif()
 
 target_link_libraries(test_app_integration PRIVATE ants_test_paths)
@@ -410,16 +401,7 @@ endif()
 
 if(WIN32)
     target_link_libraries(test_png_encode PRIVATE ws2_32 winmm)
-    if(DEFINED SDL2_DLL)
-        add_custom_command(TARGET test_png_encode POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_DLL}" "$<TARGET_FILE_DIR:test_png_encode>"
-        )
-    endif()
-    if(DEFINED SDL2_TTF_DLL)
-        add_custom_command(TARGET test_png_encode POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_TTF_DLL}" "$<TARGET_FILE_DIR:test_png_encode>"
-        )
-    endif()
+    ants_copy_sdl3_runtime(test_png_encode)
 endif()
 
 add_test(NAME test_png_encode COMMAND test_png_encode)
@@ -451,16 +433,7 @@ endif()
 
 if(WIN32)
     target_link_libraries(test_app_icon PRIVATE ws2_32 winmm)
-    if(DEFINED SDL2_DLL)
-        add_custom_command(TARGET test_app_icon POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_DLL}" "$<TARGET_FILE_DIR:test_app_icon>"
-        )
-    endif()
-    if(DEFINED SDL2_TTF_DLL)
-        add_custom_command(TARGET test_app_icon POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_TTF_DLL}" "$<TARGET_FILE_DIR:test_app_icon>"
-        )
-    endif()
+    ants_copy_sdl3_runtime(test_app_icon)
 endif()
 
 add_test(NAME test_app_icon COMMAND test_app_icon)
@@ -1027,7 +1000,6 @@ target_link_libraries(test_font_numbers PRIVATE
     ants_assets
     ants_replay
     ants_mbedtls
-    ${SDL2_LIBRARIES}
 )
 
 if(APPLE)
@@ -1537,16 +1509,7 @@ endif()
 
 if(WIN32)
     target_link_libraries(test_map_catalog_cache PRIVATE ws2_32 winmm crypt32)
-    if(DEFINED SDL2_DLL)
-        add_custom_command(TARGET test_map_catalog_cache POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_DLL}" "$<TARGET_FILE_DIR:test_map_catalog_cache>"
-        )
-    endif()
-    if(DEFINED SDL2_TTF_DLL)
-        add_custom_command(TARGET test_map_catalog_cache POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_TTF_DLL}" "$<TARGET_FILE_DIR:test_map_catalog_cache>"
-        )
-    endif()
+    ants_copy_sdl3_runtime(test_map_catalog_cache)
 endif()
 
 add_test(NAME test_map_catalog_cache COMMAND test_map_catalog_cache)
@@ -1580,16 +1543,7 @@ endif()
 
 if(WIN32)
     target_link_libraries(test_tutorial PRIVATE ws2_32 winmm crypt32)
-    if(DEFINED SDL2_DLL)
-        add_custom_command(TARGET test_tutorial POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_DLL}" "$<TARGET_FILE_DIR:test_tutorial>"
-        )
-    endif()
-    if(DEFINED SDL2_TTF_DLL)
-        add_custom_command(TARGET test_tutorial POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_TTF_DLL}" "$<TARGET_FILE_DIR:test_tutorial>"
-        )
-    endif()
+    ants_copy_sdl3_runtime(test_tutorial)
 endif()
 
 add_test(NAME test_tutorial COMMAND test_tutorial)
@@ -1623,16 +1577,7 @@ endif()
 
 if(WIN32)
     target_link_libraries(test_hotkeys PRIVATE ws2_32 winmm crypt32)
-    if(DEFINED SDL2_DLL)
-        add_custom_command(TARGET test_hotkeys POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_DLL}" "$<TARGET_FILE_DIR:test_hotkeys>"
-        )
-    endif()
-    if(DEFINED SDL2_TTF_DLL)
-        add_custom_command(TARGET test_hotkeys POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_TTF_DLL}" "$<TARGET_FILE_DIR:test_hotkeys>"
-        )
-    endif()
+    ants_copy_sdl3_runtime(test_hotkeys)
 endif()
 
 add_test(NAME test_hotkeys COMMAND test_hotkeys)
@@ -1666,16 +1611,7 @@ endif()
 
 if(WIN32)
     target_link_libraries(test_launch_sync_3d PRIVATE ws2_32 winmm crypt32)
-    if(DEFINED SDL2_DLL)
-        add_custom_command(TARGET test_launch_sync_3d POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_DLL}" "$<TARGET_FILE_DIR:test_launch_sync_3d>"
-        )
-    endif()
-    if(DEFINED SDL2_TTF_DLL)
-        add_custom_command(TARGET test_launch_sync_3d POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_TTF_DLL}" "$<TARGET_FILE_DIR:test_launch_sync_3d>"
-        )
-    endif()
+    ants_copy_sdl3_runtime(test_launch_sync_3d)
 endif()
 
 add_test(NAME test_launch_sync_3d COMMAND test_launch_sync_3d)
@@ -1709,16 +1645,7 @@ endif()
 
 if(WIN32)
     target_link_libraries(test_group_specials_hud PRIVATE ws2_32 winmm crypt32)
-    if(DEFINED SDL2_DLL)
-        add_custom_command(TARGET test_group_specials_hud POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_DLL}" "$<TARGET_FILE_DIR:test_group_specials_hud>"
-        )
-    endif()
-    if(DEFINED SDL2_TTF_DLL)
-        add_custom_command(TARGET test_group_specials_hud POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_TTF_DLL}" "$<TARGET_FILE_DIR:test_group_specials_hud>"
-        )
-    endif()
+    ants_copy_sdl3_runtime(test_group_specials_hud)
 endif()
 
 add_test(NAME test_group_specials_hud COMMAND test_group_specials_hud)
@@ -1752,16 +1679,7 @@ endif()
 
 if(WIN32)
     target_link_libraries(test_attack_alerts PRIVATE ws2_32 winmm crypt32)
-    if(DEFINED SDL2_DLL)
-        add_custom_command(TARGET test_attack_alerts POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_DLL}" "$<TARGET_FILE_DIR:test_attack_alerts>"
-        )
-    endif()
-    if(DEFINED SDL2_TTF_DLL)
-        add_custom_command(TARGET test_attack_alerts POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_TTF_DLL}" "$<TARGET_FILE_DIR:test_attack_alerts>"
-        )
-    endif()
+    ants_copy_sdl3_runtime(test_attack_alerts)
 endif()
 
 add_test(NAME test_attack_alerts COMMAND test_attack_alerts)
