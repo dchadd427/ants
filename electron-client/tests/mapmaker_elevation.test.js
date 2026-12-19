@@ -527,3 +527,9 @@ test('the page part: ramp and platform tools by clicks, a new map starts clean',
   assert.ok(E.isFlat(p.ui.model()));
   assert.ok(ctl);
 });
+
+test('the C++ loader fixture is what the Map Maker makes (#416)', () => {
+  const gen = require(path.resolve(__dirname, '..', '..', 'tests', 'scripts', 'gen_elevation_sidecar_fixture.js'));
+  const have = fs.readFileSync(gen.OUT, 'utf8').replace(/\r\n/g, '\n');
+  assert.equal(have, gen.build());
+});

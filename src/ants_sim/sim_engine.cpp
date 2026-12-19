@@ -257,13 +257,13 @@ void SimulationEngine::init_test_world(uint32_t width, uint32_t height, uint32_t
 
 void SimulationEngineImpl::advance_platforms() {
     const auto previous = grid_.platforms();
-    grid_.update_platforms(current_tick_);
-    for (size_t i = 0; i < previous.size(); ++i) {
-        const auto& old = previous[i];
-        const int dx = grid_.platforms()[i].col() - old.col();
-        if (dx == 0) continue;
+    const auto previous_decks = grid_.decks();     // (the decks of a Map Maker sidecar, #416: the same riding rules, along a row or a column)
+    if (grid_.canyon()) grid_.update_platforms(current_tick_);
+    grid_.update_decks(current_tick_);
+    // Moves everything that stands on a deck's old footprint by the deck's step (dx, dy) in whole cells.
+    const auto move_riders = [this](const auto& old, int dx, int dy) {
         auto shift = [&](TileCoord& t) {
-            if (old.contains(t.x, t.y)) t.x += dx;
+            if (old.contains(t.x, t.y)) { t.x += dx; t.y += dy; }
         };
         // Preserve the food object ID used by harvest actions. Clear all old
         // anchors before writing adjacent boxes into their new cells.
@@ -275,6 +275,7 @@ void SimulationEngineImpl::advance_platforms() {
         for (auto& f : food) {
             if (!f.remaining || !old.contains(f.col, f.row)) continue;
             f.col = static_cast<uint16_t>(f.col + dx);
+            f.row = static_cast<uint16_t>(f.row + dy);
             grid_.set_food_tile({f.col, f.row}, f.stage_tile());
         }
         for (auto& unit : ants_) {
@@ -289,7 +290,7 @@ void SimulationEngineImpl::advance_platforms() {
                 continue;
             }
             if (!old.contains(a.pos.x, a.pos.y)) continue;
-            set_position(a, a.pixel_x + dx * 32, a.pixel_y);
+            set_position(a, a.pixel_x + dx * 32, a.pixel_y + dy * 32);
             for (auto& wp : a.waypoints) shift(wp);
             shift(a.final_dest);
             TileCoord order = a.orig_order_tile;
@@ -298,6 +299,19 @@ void SimulationEngineImpl::advance_platforms() {
             shift(a.pending_tile);
             shift(a.ae_target);
         }
+    };
+    if (grid_.canyon()) {
+        for (size_t i = 0; i < previous.size(); ++i) {
+            const auto& old = previous[i];
+            const int dx = grid_.platforms()[i].col() - old.col();
+            if (dx != 0) move_riders(old, dx, 0);
+        }
+    }
+    for (size_t i = 0; i < previous_decks.size() && i < grid_.decks().size(); ++i) {
+        const auto& old = previous_decks[i];
+        const int dx = grid_.decks()[i].col() - old.col();
+        const int dy = grid_.decks()[i].row() - old.row();
+        if (dx != 0 || dy != 0) move_riders(old, dx, dy);
     }
 }
 
@@ -319,7 +333,7 @@ void SimulationEngine::tick() {
     // 2. The match clock runs on (GetClock: limit - time played); it may go below 0 until CHECKGO notices
     impl_->set_match_clock_running(impl_->match_clock_ms_ - 50);
     impl_->current_tick_++;
-    if (impl_->grid_.canyon()) impl_->advance_platforms();
+    if (impl_->grid_.canyon() || impl_->grid_.has_decks()) impl_->advance_platforms();
     impl_->world_state_dirty_ = true;
 
     // Step Active Visual Effects (e.g. bomb explosion)

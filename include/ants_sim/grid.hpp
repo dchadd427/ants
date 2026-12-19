@@ -540,10 +540,30 @@ public:
         if (canyon_) for (const auto& p : platforms_) if (p.contains(t.x, t.y)) return &p;
         return nullptr;
     }
+
+    // The moving platforms of a Map Maker elevation sidecar (#416); empty on every map without one (every classic map, the Grand Canyon, the ramp demo).
+    const std::vector<LinkDeck>& decks() const noexcept { return decks_; }
+    bool has_decks() const noexcept { return !decks_.empty(); }
+    void update_decks(uint64_t tick) noexcept {
+        for (auto& d : decks_) d.update(tick);
+    }
+    const LinkDeck* link_deck_at(TileCoord t) const noexcept {
+        for (const auto& d : decks_) if (d.contains(t.x, t.y)) return &d;
+        return nullptr;
+    }
+    /// Applies the Map Maker elevation sidecar of a level (heights, slate surface, moving platforms with their food). The sidecar was validated against this map's size
+    /// when it was read; one of another size is ignored. Called by init_from_level for a level that carries one, and by nothing else on a classic map.
+    void apply_elevation_sidecar(const ants::assets::ElevationSidecar& sidecar);
+
     bool separated(TileCoord a, TileCoord b) const noexcept {
-        if (!canyon_) return false;
-        const auto* p = deck_at(a);
-        const auto* q = deck_at(b);
+        if (!canyon_ && decks_.empty()) return false;
+        if (canyon_) {
+            const auto* p = deck_at(a);
+            const auto* q = deck_at(b);
+            return p != q && ((p && !p->docked()) || (q && !q->docked()));
+        }
+        const auto* p = link_deck_at(a);
+        const auto* q = link_deck_at(b);
         return p != q && ((p && !p->docked()) || (q && !q->docked()));
     }
 
@@ -552,6 +572,9 @@ public:
     int16_t elevation_at(int32_t x, int32_t y) const noexcept {
         if (!in_bounds(x, y)) return 0;
         if (deck_at({x, y})) return MovingPlatform::rim;
+        if (!decks_.empty()) {
+            if (const LinkDeck* d = link_deck_at({x, y})) return d->elev;
+        }
         return get_cell(static_cast<uint32_t>(x), static_cast<uint32_t>(y)).elevation;
     }
 
@@ -578,6 +601,7 @@ public:
     void clear_elevation() noexcept {
         for (auto& c : cells_) c.elevation = 0;
         canyon_ = false;
+        decks_.clear();
         has_elevation_ = false;
     }
 
@@ -616,6 +640,7 @@ private:
     uint16_t rules_{0};                       // LevelData::rules (version 9; 0 for version 8), as played (rules_word_played)
     bool canyon_{false};
     std::array<MovingPlatform, 3> platforms_{};
+    std::vector<LinkDeck> decks_;             // the moving platforms of an elevation sidecar (#416)
     bool     has_elevation_{false};           // true when any cell carries non-zero elevation (Issue #305)
 
     // The word that is played for a level's rules word: 0, 1 and 2 as they are; every other word (3 and up, which no reader accepts either) as 1, the extended rules that every word above 0 has always played as.
