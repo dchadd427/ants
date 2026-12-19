@@ -828,6 +828,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         };
         apron_prog_.use();
         apron_prog_.set_int("u_hyperrealism", 0);
+        apron_prog_.set_int("u_volcano", 0);
         apron_prog_.set_int("u_vista", 0);
         apron_prog_.set_mat4("u_viewProj", frame.view_proj.data());
         apron_prog_.set_vec2("u_mapSize", 0.0f, 0.0f);

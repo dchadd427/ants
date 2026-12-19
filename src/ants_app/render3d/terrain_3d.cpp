@@ -969,6 +969,7 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
 
     if (canyon_ != grid.canyon()) elev_uploaded_ = false;
     canyon_ = grid.canyon();
+    volcano_ = grid.volcano();
     if (canyon_) decks_ = grid.platforms();
     else decks_ = {};
     const uintptr_t grid_data = reinterpret_cast<uintptr_t>(grid.cells().data());
@@ -2012,7 +2013,7 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     gl::active_texture(gl::kTexture0 + 12u);
     gl::bind_texture(gl::kTexture2D, elev_bind_tex);
 #endif
-    prog.set_int("u_hasSimElev", canyon_ ? 2 : (has_sim_elevation_ ? 1 : 0));
+    prog.set_int("u_hasSimElev", canyon_ ? (volcano_ ? 3 : 2) : (has_sim_elevation_ ? 1 : 0));
     prog.set_vec2("u_mapSizeVs", static_cast<float>(cols_), static_cast<float>(rows_));
 
     prog.set_mat4("u_viewProj", view_proj);

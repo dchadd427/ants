@@ -23,6 +23,7 @@ add_library(ants_app STATIC
     render3d/units_3d.cpp
     render3d/items_3d.cpp
     render3d/vfx_3d_collect.cpp
+    render3d/vfx_3d_volcano.cpp
     render3d/vfx_3d_weather.cpp
     render3d/vfx_3d.cpp
     render3d/tutorial_beacons_3d.cpp

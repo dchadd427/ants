@@ -4,6 +4,7 @@
 #include <vector>
 #include <array>
 #include "ants_sim/moving_platform.hpp"
+#include "ants_sim/map_hazard.hpp"
 #include <algorithm>
 
 #include "ants_assets/lvl_parser.hpp"
@@ -258,6 +259,8 @@ public:
         }
         exact_solid_bits_ = false;
         canyon_ = false;
+        volcano_ = false;
+        hazards_.reset();
         has_elevation_ = false;
         graphic_kept_.clear();
         anthills_.clear();
@@ -531,6 +534,10 @@ public:
     }
 
     bool canyon() const noexcept { return canyon_; }
+    /// VOLCANO.LVL (#418): a canyon-family map (flying decks over a molten caldera) with telegraphed lava vents.
+    bool volcano() const noexcept { return volcano_; }
+    const MapHazardSystem& hazards() const noexcept { return hazards_; }
+    void update_hazards(uint64_t tick) noexcept { hazards_.update(tick); }
     const auto& platforms() const noexcept { return platforms_; }
     void update_platforms(uint64_t tick) noexcept {
         for (size_t i = 0; i < platforms_.size(); ++i)
@@ -602,6 +609,8 @@ public:
         for (auto& c : cells_) c.elevation = 0;
         canyon_ = false;
         decks_.clear();
+        volcano_ = false;
+        hazards_.reset();
         has_elevation_ = false;
     }
 
@@ -639,6 +648,8 @@ private:
     uint16_t default_ant_tile_{TILE_EMPTY};   // level+0x70 (block 3), 0x7FFE = none
     uint16_t rules_{0};                       // LevelData::rules (version 9; 0 for version 8), as played (rules_word_played)
     bool canyon_{false};
+    bool volcano_{false};
+    MapHazardSystem hazards_{};
     std::array<MovingPlatform, 3> platforms_{};
     std::vector<LinkDeck> decks_;             // the moving platforms of an elevation sidecar (#416)
     bool     has_elevation_{false};           // true when any cell carries non-zero elevation (Issue #305)

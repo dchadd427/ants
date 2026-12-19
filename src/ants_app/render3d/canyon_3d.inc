@@ -81,7 +81,8 @@ void main() {
 
 struct CanyonVertex { float x, y, z, kind, shade, lane; };
 
-std::vector<CanyonVertex> canyon_mesh() {
+// `banks` = false leaves out the mesa wall strips (VOLCANO.LVL draws its own rounded walls, #418).
+std::vector<CanyonVertex> canyon_mesh(bool banks = true) {
     namespace rim = sim::canyon_rim;
     std::vector<CanyonVertex> mesh;
     mesh.reserve(56000);
@@ -102,6 +103,7 @@ std::vector<CanyonVertex> canyon_mesh() {
     box(12, 0, 0, 20, 0, 36, 0, 1);
     // Join successive sections directly so there are no internal row end caps.
     for (int side : {0, 1}) {
+        if (!banks) break;
         const float sign = side ? -1.0f : 1.0f;
         CanyonVertex previous[14]{};
         for (int j = 0; j <= rim::kSegments; ++j) {

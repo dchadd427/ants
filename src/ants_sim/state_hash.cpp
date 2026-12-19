@@ -210,6 +210,13 @@ StateHash SimulationEngine::state_hash() const {
                 h.i32(d.y256);
             }
         }
+        if (e.grid_.volcano()) {
+            const auto& hz = e.grid_.hazards();
+            for (std::size_t i = 0; i < hz.vent_count(); ++i) {
+                h.u8(static_cast<uint8_t>(hz.vent(i).phase));
+                h.i32(hz.vent(i).phase_tick);
+            }
+        }
         h.u32(e.match_limit_ms_);
         h.i64(e.match_clock_ms_);
         h.i64(e.checkgo_next_ms_);
@@ -318,6 +325,7 @@ StateHash SimulationEngine::state_hash() const {
             }
             h.u8(1);
             hash_ant(h, *up, e.grid_.rules());
+            if (e.grid_.volcano()) h.u8(up->lava_heat);       // (#418: only a volcano match burns, every other match keeps its hash)
         }
         h.size(e.occ_.size());
         for (const auto& c : e.occ_) {

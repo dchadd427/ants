@@ -1406,7 +1406,15 @@ uniform vec3 u_skyColor;
 uniform vec4 u_lightMix;
 uniform vec4 u_snowParams;
 uniform int u_hyperrealism;
+uniform int u_volcano;
 out vec4 fragColor;
+
+// VOLCANO.LVL (#418): the backyard perimeter is charred into grey-brown ash and burnt scrub.
+vec3 maVolcano(vec3 c) {
+    if (u_volcano == 0) return c;
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    return mix(c, vec3(l) * vec3(0.60, 0.50, 0.45) * 0.72, 0.9);
+}
 
 float maHash(vec2 p) {
     vec2 q = fract(p * vec2(0.1031, 0.1030));
@@ -1513,6 +1521,7 @@ void main() {
             opacity = 1.0-smoothstep(0.65,1.0,fog);
             if (opacity < 0.01) discard;
         }
+        color = maVolcano(color);
         fragColor = vec4(u_hyperrealism!=0 ? color : maToSrgb(maAces(color)),opacity);
         return;
     }
@@ -1656,6 +1665,7 @@ void main() {
     }
 
     if (u_vista==1) lit = mix(deepShade(lit,borderDist),haze*0.48,mist*0.66);
+    lit = maVolcano(lit);
     vec3 outCol = u_hyperrealism != 0 ? lit * 1.06 * u_lightMix.z : maToSrgb(maAces(lit * 1.06 * u_lightMix.z));
     float outAlpha = 1.0;
     if (u_flyoverFog.a > 0.001) {

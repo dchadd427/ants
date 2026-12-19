@@ -19,6 +19,8 @@ bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_
     exact_solid_bits_ = false;
     has_elevation_ = false;
     canyon_ = false;
+    volcano_ = false;
+    hazards_.reset();
     platforms_ = {};
     decks_.clear();
 
@@ -293,9 +295,10 @@ bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_
         clear_anthill_entrance_solid(TileCoord{static_cast<int32_t>(ah.x), static_cast<int32_t>(ah.y)});
     }
     // A Map Maker elevation sidecar next to the file (#416) is the map's own elevation and replaces the built-in layouts below; a map without one (every classic map) is
-    // flat, and the Grand Canyon and the ramp demo keep their built-in layouts (#405).
+    // flat, and the Grand Canyon, Volcano (#418), and ramp demo keep their built-in layouts (#405).
     const bool has_sidecar = level.elevation_sidecar && !level.elevation_sidecar->empty();
-    canyon_ = !has_sidecar && width_ == 44u && height_ == 36u && level.description == "Grand Canyon";
+    volcano_ = !has_sidecar && width_ == 44u && height_ == 36u && level.description == "Volcano";
+    canyon_ = !has_sidecar && width_ == 44u && height_ == 36u && (level.description == "Grand Canyon" || volcano_);
     if (canyon_) {
         update_platforms(0);
         for (int y = 0; y < 36; ++y) {
@@ -318,6 +321,15 @@ bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_
             pizza.thresholds = {4, 3, 2, 1, 0};
             pizza.stage_tiles = {390, 391, 392, 393, 0x7FFEu};
             add_food_object(std::move(pizza));
+        }
+        if (volcano_) {
+            // The 2x2 vent cones are rock: nothing walks into a crater.
+            hazards_.configure_volcano();
+            for (const auto& v : MapHazardSystem::volcano_vents())
+                for (int dy = 0; dy < 2; ++dy)
+                    for (int dx = 0; dx < 2; ++dx)
+                        if (in_bounds(v.cone.x + dx, v.cone.y + dy))
+                            get_cell_mut(static_cast<uint32_t>(v.cone.x + dx), static_cast<uint32_t>(v.cone.y + dy)).static_solid = true;
         }
     } else if (has_sidecar) {
         apply_elevation_sidecar(*level.elevation_sidecar);

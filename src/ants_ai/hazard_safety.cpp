@@ -79,7 +79,10 @@ bool is_dying_enemy(const BotView& view, const AntView& e) noexcept {
 }  // namespace
 
 bool is_hazard_tile(const sim::Grid& grid, sim::TileCoord tile, sim::AntType ant_type) noexcept {
-    if (ant_type == sim::AntType::Swimmer || !grid.in_bounds(tile)) return false;
+    if (!grid.in_bounds(tile)) return false;
+    // VOLCANO.LVL (#418): molten lava and a telegraphed splash target burn every ant type (no hazard on any other map).
+    if (grid.volcano() && (grid.hazards().lava_at(tile.x, tile.y) || grid.hazards().warning_at(tile.x, tile.y))) return true;
+    if (ant_type == sim::AntType::Swimmer) return false;
     if (grid.terrain_class_at(tile) == sim::movement::kTerrainWater) return true;
     if (grid.has_bomb_at(tile)) return true;
     if (ant_type != sim::AntType::Fire && grid.has_fire_at(tile)) return true;
@@ -87,7 +90,7 @@ bool is_hazard_tile(const sim::Grid& grid, sim::TileCoord tile, sim::AntType ant
 }
 
 int32_t nearest_hazard_dist(const sim::Grid& grid, sim::TileCoord pos, sim::AntType ant_type, int32_t max_radius) noexcept {
-    if (ant_type == sim::AntType::Swimmer || max_radius <= 0) return max_radius + 1;
+    if ((ant_type == sim::AntType::Swimmer && !grid.volcano()) || max_radius <= 0) return max_radius + 1;
     int32_t best = max_radius + 1;
     for (int32_t dy = -max_radius; dy <= max_radius; ++dy) {
         for (int32_t dx = -max_radius; dx <= max_radius; ++dx) {

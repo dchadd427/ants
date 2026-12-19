@@ -194,6 +194,7 @@ public:
     bool        removed{false};              // the ant object is gone (RemoveAnt); the entry stays for its id
     bool        audio_tracked{false};        // audio only (not hashed): the ant has started a clip sound that a clip change or the removal must stop (tracked sounds)
     uint32_t    burn_end_ms{0};              // end time of the dud burn overlay that freezes the ant (0 = none)
+    uint8_t     lava_heat{0};                // ticks in a row on molten lava (#418; 0 = not burning, only a volcano map sets it)
     // combat ant auto-engage (+0xbc, +0xc0, +0xc4, +0xc8, COMBEVT task +0x80)
     bool        auto_engage{false};          // +0xbc
     uint8_t     ae_order{0};                 // +0xc0: saved order

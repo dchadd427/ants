@@ -169,7 +169,7 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
         } else if (std::strcmp(argv[i], "--hills") == 0 || std::strcmp(argv[i], "--elevation") == 0 ||
                    std::strcmp(argv[i], "--ramp-demo") == 0 || std::strcmp(argv[i], "--ramps") == 0) {
             // Issue #405: classic/original maps always stay 100% flat; custom elevation is strictly
-            // map-scoped to dedicated custom elevation maps (RAMPDEMO.LVL and GRANDCANYON.LVL).
+            // map-scoped to dedicated custom elevation maps (RAMPDEMO.LVL, GRANDCANYON.LVL and VOLCANO.LVL).
             // Accept legacy launcher flags as no-ops so existing launch scripts never fail.
         } else if (std::strcmp(argv[i], "--models-dir") == 0) {
             if (i + 1 < argc) cfg.models_dir = argv[++i];
@@ -271,8 +271,9 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
             } else {
                 cfg.map_cache_dir = argv[++i];
             }
-        } else if (std::strcmp(argv[i], "--canyon-demo") == 0) {
-            cfg.default_map_path = "assets/maps/GRANDCANYON.LVL";
+        } else if (std::strcmp(argv[i], "--canyon-demo") == 0 || std::strcmp(argv[i], "--volcano-demo") == 0) {
+            cfg.default_map_path = std::strcmp(argv[i], "--volcano-demo") == 0 ? "assets/maps/VOLCANO.LVL"
+                                                                                : "assets/maps/GRANDCANYON.LVL";
             cfg.start_in_map_select = false;
             mode_given = direct_match = true;
         } else if (std::strcmp(argv[i], "--map") == 0 && i + 1 < argc) {

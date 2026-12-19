@@ -6,8 +6,12 @@
 #include "shaders_3d_pbr.inc"
 #include "shaders_3d_sky.inc"
 #include "shaders_3d_podium.inc"
+#include "volcano_rim.hpp"
 
 #include <algorithm>
+#include <array>
+#include <string>
+#include <vector>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -20,6 +24,7 @@ namespace ants::app::render3d {
 namespace {
 
 #include "canyon_3d.inc"
+#include "volcano_3d.inc"
 
 constexpr uint32_t kTeamUboBinding = 1u;
 constexpr uint32_t kMaterialUboBinding = 2u;
@@ -404,6 +409,8 @@ bool Renderer3D::init(const std::string& data_root,
         !sky_prog_.compile("atmosphere_sky", kAtmosphereSkyVs, kAtmosphereSkyFs, error_out) ||
         !start_sky_prog_.compile("start_backdrop_sky", kAtmosphereSkyVs, kStartBackdropSkyFs, error_out) ||
         !canyon_prog_.compile("canyon", kCanyonVs, kCanyonFs, error_out) ||
+        !volcano_prog_.compile("volcano", kVolcanoVs, volcano_fs(), error_out) ||
+        !lava_fx_prog_.compile("lava_fx", kLavaFxVs, lava_fx_fs(), error_out) ||
         !apron_prog_.compile("meadow_apron", kMeadowApronVs, kMeadowApronFs, error_out) ||
         (!use_glsl_es300() && !podium_ground_prog_.compile("podium_ground", kPodiumVs, kPodiumFs, error_out)) ||
         !fxaa_prog_.compile("scene_fxaa", kSceneFxaaVs, kSceneFxaaFs, error_out) ||
@@ -574,6 +581,23 @@ bool Renderer3D::init(const std::string& data_root,
     return true;
 }
 
+// The hazard phases advance at 20 Hz; the fraction of a tick since the last change smooths the VFX in between.
+float Renderer3D::hazard_tick_frac(const ants::sim::Grid& grid, float time_sec) {
+    uint64_t key = 1469598103934665603ull;
+    const auto& hz = grid.hazards();
+    for (size_t i = 0; i < hz.vent_count(); ++i) {
+        const auto& s = hz.vent(i);
+        key = (key ^ (static_cast<uint64_t>(static_cast<uint32_t>(s.phase_tick)) |
+                      (static_cast<uint64_t>(s.phase) << 32u) | (static_cast<uint64_t>(s.eruption) << 40u))) *
+              1099511628211ull;
+    }
+    if (key != hazard_clock_key_) {
+        hazard_clock_key_ = key;
+        hazard_clock_t0_ = time_sec;
+    }
+    return std::clamp((time_sec - hazard_clock_t0_) * 20.0f, 0.0f, 0.999f);
+}
+
 void Renderer3D::shutdown() noexcept {
     initialized_ = false;
     vfx_.shutdown();
@@ -598,11 +622,18 @@ void Renderer3D::shutdown() noexcept {
     apron_prog_.destroy();
     podium_ground_prog_.destroy();
     canyon_prog_.destroy();
+    volcano_prog_.destroy();
+    lava_fx_prog_.destroy();
     if (gl::loaded()) {
         if (canyon_vao_) gl::delete_vertex_arrays(1, &canyon_vao_);
         if (canyon_vbo_) gl::delete_buffers(1, &canyon_vbo_);
+        if (volcano_vao_) gl::delete_vertex_arrays(1, &volcano_vao_);
+        if (volcano_vbo_) gl::delete_buffers(1, &volcano_vbo_);
+        if (lava_fx_vao_) gl::delete_vertex_arrays(1, &lava_fx_vao_);
+        if (lava_fx_vbo_) gl::delete_buffers(1, &lava_fx_vbo_);
     }
     canyon_vao_ = canyon_vbo_ = 0;
+    volcano_vao_ = volcano_vbo_ = lava_fx_vao_ = lava_fx_vbo_ = 0;
     destroy_hyper_hdr_fbo();
     destroy_hyper_photo_and_debris();
     hyper_bloom_prog_.destroy();
@@ -1143,6 +1174,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     if (!flyover && view.tutorial_beacons != nullptr && !view.tutorial_beacons->empty()) {
         collect_tutorial_beacons_vfx(*view.tutorial_beacons, view.time_sec, vfx_data_);
     }
+    if (!flyover && grid.volcano()) {
+        collect_volcano_vfx(grid, &world, view.time_sec, hazard_tick_frac(grid, view.time_sec), vfx_data_);
+    }
     {
         // Ground-relative collector emitters (pre-ignition starter flames / fallback walls) + Fire Ant solar beams
         // follow terrain so they never bury on plateaus/ramps; pre-collected item emitters are already world-Y.
@@ -1273,6 +1307,19 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         } else if (view.lighting_preset == LightingPreset::Snow) {
             set4(preset.terrain.snow_params, 1.0f, snow_wind_gust, view.time_sec, is_gameplay_snow ? 1.0f : 0.0f);
         }
+    }
+    if (!flyover && grid.volcano()) {
+        // VOLCANO.LVL (#418): the sun burns dim and amber through the ash plume, the sky light turns smoky and the
+        // fill becomes the caldera's red bounce light.
+        const float key_tint[3] = {0.78f, 0.58f, 0.42f};
+        const float sky_tint[3] = {0.52f, 0.40f, 0.34f};
+        for (int i = 0; i < 3; ++i) {
+            preset.terrain.key_color[i] *= key_tint[i];
+            preset.terrain.sky_color[i] *= sky_tint[i];
+            preset.rim_color[i] *= key_tint[i];
+        }
+        set3(preset.terrain.fill_color, 0.78f, 0.25f, 0.06f);
+        set3(preset.terrain.ground_color, 0.30f, 0.10f, 0.04f);
     }
     preset.terrain.grid_alpha = view.show_tile_grid ? 0.30f : 0.0f;
     const int32_t weather_gear = use_start_backdrop
@@ -1881,7 +1928,91 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         1, view_proj, cached_light_vp_, view_dir, preset.terrain, shadow_bind_tex, shadow_texel, use_shadow,
         fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, use_shadow_dyn, hyper, has_photo, has_hdri);
 
-    if (grid.canyon()) {
+    if (grid.canyon() && grid.volcano()) {
+        // VOLCANO.LVL (#418): molten caldera, basalt cliffs, iron decks and vent cones; then the hazard decals.
+        if (!volcano_vao_) {
+            const auto mesh = volcano_mesh();
+            volcano_count_ = static_cast<gl::GLsizei>(mesh.size());
+            gl::gen_vertex_arrays(1, &volcano_vao_);
+            gl::gen_buffers(1, &volcano_vbo_);
+            gl::bind_vertex_array(volcano_vao_);
+            gl::bind_buffer(gl::kArrayBuffer, volcano_vbo_);
+            gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(mesh.size() * sizeof(CanyonVertex)),
+                            mesh.data(), gl::kStaticDraw);
+            for (unsigned a = 0; a < 2; ++a) {
+                gl::enable_vertex_attrib_array(a);
+                gl::vertex_attrib_pointer(a, 3, gl::kFloat, gl::kFalse, sizeof(CanyonVertex),
+                                          reinterpret_cast<const void*>(a * 3u * sizeof(float)));
+            }
+        }
+        const float tick_frac = hazard_tick_frac(grid, view.time_sec);
+        gl::disable(gl::kCullFace);
+        gl::disable(gl::kBlend);
+        gl::enable(gl::kDepthTest);
+        gl::depth_mask(gl::kTrue);
+        gl::depth_func(gl::kLess);
+        volcano_prog_.use();
+        volcano_prog_.set_mat4("u_viewProj", view_proj);
+        volcano_prog_.set_int("u_fog", 4);
+        volcano_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
+        volcano_prog_.set_float("u_time", view.time_sec);
+        const auto& decks = grid.platforms();
+        volcano_prog_.set_vec3("u_decks", static_cast<float>(decks[0].x256)/256.0f,
+                               static_cast<float>(decks[1].x256)/256.0f, static_cast<float>(decks[2].x256)/256.0f);
+        float vents[16]{};
+        const auto& hz = grid.hazards();
+        for (size_t i = 0; i < hz.vent_count() && i < 4u; ++i) {
+            const auto& st = hz.vent(i);
+            const float u = std::clamp((static_cast<float>(st.phase_tick) + tick_frac) /
+                                       static_cast<float>(std::max(1, st.phase_length)), 0.0f, 1.0f);
+            float heat = 0.0f;
+            if (st.phase == sim::HazardPhase::Warning) heat = u * u * (3.0f - 2.0f * u);
+            else if (st.phase == sim::HazardPhase::Erupting) heat = 1.0f;
+            else if (st.phase == sim::HazardPhase::ActiveLava) heat = 0.6f * (1.0f - u);
+            vents[i * 4u + 0u] = static_cast<float>(hz.vent_layout(i).cone.x) + 1.0f;
+            vents[i * 4u + 1u] = static_cast<float>(hz.vent_layout(i).cone.y) + 1.0f;
+            vents[i * 4u + 2u] = heat;
+        }
+        volcano_prog_.set_vec4_array("u_vents", 4, vents);
+        gl::bind_vertex_array(volcano_vao_);
+        gl::draw_arrays(gl::kTriangles, 0, volcano_count_);
+        ++stats_.terrain_draw_calls;
+
+        std::vector<LavaFxVertex> fx;
+        build_lava_fx(grid, tick_frac, fx);
+        if (!fx.empty()) {
+            if (!lava_fx_vao_) {
+                gl::gen_vertex_arrays(1, &lava_fx_vao_);
+                gl::gen_buffers(1, &lava_fx_vbo_);
+                gl::bind_vertex_array(lava_fx_vao_);
+                gl::bind_buffer(gl::kArrayBuffer, lava_fx_vbo_);
+                const gl::GLint sizes[3] = {3, 4, 1};
+                size_t offset = 0;
+                for (unsigned a = 0; a < 3; ++a) {
+                    gl::enable_vertex_attrib_array(a);
+                    gl::vertex_attrib_pointer(a, sizes[a], gl::kFloat, gl::kFalse, sizeof(LavaFxVertex),
+                                              reinterpret_cast<const void*>(offset));
+                    offset += static_cast<size_t>(sizes[a]) * sizeof(float);
+                }
+            }
+            gl::bind_vertex_array(lava_fx_vao_);
+            gl::bind_buffer(gl::kArrayBuffer, lava_fx_vbo_);
+            gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(fx.size() * sizeof(LavaFxVertex)),
+                            fx.data(), gl::kDynamicDraw);
+            gl::enable(gl::kBlend);
+            gl::blend_func_separate(gl::kOne, gl::kOneMinusSrcAlpha, gl::kOne, gl::kOneMinusSrcAlpha);
+            gl::depth_mask(gl::kFalse);
+            lava_fx_prog_.use();
+            lava_fx_prog_.set_mat4("u_viewProj", view_proj);
+            lava_fx_prog_.set_float("u_time", view.time_sec);
+            lava_fx_prog_.set_int("u_fog", 4);
+            lava_fx_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
+            gl::draw_arrays(gl::kTriangles, 0, static_cast<gl::GLsizei>(fx.size()));
+            ++stats_.terrain_draw_calls;
+            gl::depth_mask(gl::kTrue);
+            gl::disable(gl::kBlend);
+        }
+    } else if (grid.canyon()) {
         if (!canyon_vao_) {
             const auto mesh = canyon_mesh();
             canyon_count_ = static_cast<gl::GLsizei>(mesh.size());
@@ -1935,6 +2066,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::disable(gl::kCullFace);
         apron_prog_.use();
         apron_prog_.set_int("u_hyperrealism", hyper ? 1 : 0);
+        apron_prog_.set_int("u_volcano", grid.volcano() ? 1 : 0);
         apron_prog_.set_mat4("u_viewProj", view_proj);
         apron_prog_.set_vec2("u_mapSize", map_w, map_h);
         apron_prog_.set_float("u_apronSpan", span_tiles);

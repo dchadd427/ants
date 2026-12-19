@@ -315,6 +315,48 @@ void SimulationEngineImpl::advance_platforms() {
     }
 }
 
+// VOLCANO.LVL lava vents (#418). The vent cycle is a pure function of the tick; the only state that it leaves on an ant is
+// lava_heat, the number of ticks in a row that the ant has stood on molten lava. The first tick on lava costs 1 hp and every
+// MapHazardSystem::kBurnInterval ticks after that one more, so an ant that stays dies in under three seconds and an ant
+// that steps off stops burning on the next tick. Ants in flight (a hit, a punch, a blast) and dying ants are not burned.
+void SimulationEngineImpl::advance_hazards() {
+    const auto before = grid_.hazards();
+    grid_.update_hazards(current_tick_);
+    const auto& hz = grid_.hazards();
+    for (std::size_t i = 0; i < hz.vent_count(); ++i) {
+        const VentState& s = hz.vent(i);
+        const HazardPhase was = before.vent(i).phase;
+        if (s.phase == was) continue;
+        if (s.phase == HazardPhase::Warning) {
+            const auto& cone = hz.vent_layout(i).cone;
+            audio_queue_.push_back(AudioEvent{SoundID::FireBurnout, cone.x * 32 + 32, cone.y * 32 + 32, 1, 255});
+        } else if (s.phase == HazardPhase::ActiveLava) {
+            audio_queue_.push_back(AudioEvent{SoundID::BombDetonate, s.target.x * 32 + 16, s.target.y * 32 + 16, 1, 255});
+            world_state_dirty_ = true;
+        }
+    }
+    for (auto& unit : ants_) {
+        if (!unit || unit->removed) continue;
+        AntUnit& a = *unit;
+        const uint8_t act = orig_action_of(a);
+        const bool airborne = a.loco_action == AntUnit::kActionHit || a.loco_action == AntUnit::kActionBlown ||
+                              a.loco_action == AntUnit::kActionBlast;
+        if (a.hp == 0 || act == AntUnit::kActionDeath || act == AntUnit::kActionDrown || airborne ||
+            !hz.lava_at(a.pos.x, a.pos.y)) {
+            a.lava_heat = 0;
+            continue;
+        }
+        const bool burn = a.lava_heat % MapHazardSystem::kBurnInterval == 0;
+        a.lava_heat = static_cast<uint8_t>(a.lava_heat == 255 ? MapHazardSystem::kBurnInterval : a.lava_heat + 1);
+        if (!burn) continue;
+        a.killer_team = 7;                                       // nobody's kill
+        --a.hp;
+        world_state_dirty_ = true;
+        audio_queue_.push_back(AudioEvent{SoundID::FireBurnout, a.pixel_x, a.pixel_y, 0, 255});
+        if (a.hp == 0) set_action(a, AntUnit::kActionDeath, static_cast<uint8_t>(a.facing), -1, -1, false);
+    }
+}
+
 void SimulationEngine::tick() {
     if (impl_->match_state_ == MatchState::GameOver) {
         return;
@@ -334,6 +376,7 @@ void SimulationEngine::tick() {
     impl_->set_match_clock_running(impl_->match_clock_ms_ - 50);
     impl_->current_tick_++;
     if (impl_->grid_.canyon() || impl_->grid_.has_decks()) impl_->advance_platforms();
+    if (impl_->grid_.volcano()) impl_->advance_hazards();
     impl_->world_state_dirty_ = true;
 
     // Step Active Visual Effects (e.g. bomb explosion)

@@ -628,9 +628,11 @@ void capture_cliff361(SDL_Window* window, const Options& opt) {
             "Missing animation metadata");
     ants::assets::LevelData level;
     const bool flail = opt.mode == "fall376";
-    const bool canyon = opt.mode == "zoom421" || flail || opt.mode == "canyon379";
+    const bool volcano = opt.mode == "volcano418";
+    const bool canyon = opt.mode == "zoom421" || flail || opt.mode == "canyon379" || volcano;
     require(level.load_from_file(std::string(ANTS_SOURCE_DIR) +
-            (canyon ? "/assets/maps/GRANDCANYON.LVL" : "/assets/maps/RAMPDEMO.LVL")), "Cannot load cliff level");
+            (volcano ? "/assets/maps/VOLCANO.LVL" : canyon ? "/assets/maps/GRANDCANYON.LVL" : "/assets/maps/RAMPDEMO.LVL")),
+            "Cannot load cliff level");
     SimulationEngine sim;
     sim.init(level, 361u);
     if (!canyon) sim.generate_ramp_demo_elevation();
@@ -656,6 +658,27 @@ void capture_cliff361(SDL_Window* window, const Options& opt) {
         sim.spawn_unit(0u, AntType::Worker, TileCoord{23, 10});
     }
     for (int i = 0; i < 4; ++i) sim.tick();
+    // #418: the west volley. The north-west pool is molten while the south-west vent is telegraphed and erupts.
+    constexpr uint64_t kVolcanoOverviewTick = 300u;
+    constexpr uint64_t kVolcanoCloseTick = 331u;
+    if (volcano) {
+        require(sim.grid().volcano() && sim.grid().hazards().vent_count() == 4u, "VOLCANO.LVL has no vents");
+        const auto pool = ants::sim::MapHazardSystem::volcano_vents()[0].targets[0];
+        const auto warn = ants::sim::MapHazardSystem::volcano_vents()[1].targets[0];
+        // Bystanders at the edge of both patches and a crowd at the west dock.
+        sim.spawn_unit(1u, AntType::Worker, {pool.x + 3, pool.y - 1});
+        sim.spawn_unit(0u, AntType::Combat, {pool.x + 3, pool.y + 1});
+        sim.spawn_unit(2u, AntType::Worker, {warn.x + 3, warn.y});
+        sim.spawn_unit(3u, AntType::Worker, {warn.x - 2, warn.y + 2});
+        sim.spawn_unit(2u, AntType::Combat, {12, 16});
+        sim.spawn_unit(3u, AntType::Worker, {9, 18});
+        while (sim.current_tick() + 14u < kVolcanoOverviewTick) sim.tick();
+        // An ant that stays in the molten pool burns.
+        sim.spawn_unit(1u, AntType::Worker, {pool.x, pool.y});
+        while (sim.current_tick() < kVolcanoOverviewTick) sim.tick();
+        require(sim.grid().hazards().lava_at(pool.x, pool.y) && sim.grid().hazards().warning_at(warn.x, warn.y),
+                "Expected the west volley: molten pool and telegraph");
+    }
 
     const int32_t cx = static_cast<int32_t>(sim.grid().width()) / 2;
     const int32_t cy = static_cast<int32_t>(sim.grid().height()) / 2;
@@ -794,6 +817,28 @@ void capture_cliff361(SDL_Window* window, const Options& opt) {
         draw_once(1650u);
         draw_once(2450u);  // Descending, facing the camera, both arms raised.
         save(renderer, out / "proof_376_flailing_fall.png", width, height);
+        return;
+    }
+
+    if (volcano) {
+        auto aim = [&](float zoom, float tile_x, float tile_y) {
+            auto& cam = renderer.camera();
+            cam.zoom = zoom;
+            cam.x = tile_x * 32.0f - 960.0f / zoom;
+            cam.y = tile_y * 32.0f - 540.0f / zoom;
+        };
+        aim(1.08f, 21.0f, 16.6f);
+        for (int n = 0; n < 6; ++n) draw_once(1600u);
+        require(renderer.camera().sample_elevation_tiles(3.5f, 12.5f) > 3.9f &&
+                renderer.camera().sample_elevation_tiles(21.5f, 12.5f) == 0.0f, "Expected basalt terraces over the caldera");
+        save(renderer, out / "proof_418_volcano_overview.png", width, height);
+        while (sim.current_tick() < kVolcanoCloseTick) sim.tick();
+        require(sim.grid().hazards().vent(1).phase == ants::sim::HazardPhase::Erupting &&
+                sim.grid().hazards().vent(0).phase == ants::sim::HazardPhase::ActiveLava, "Expected arcs over a molten pool");
+        world = sim.get_world_state();
+        aim(2.2f, 6.8f, 14.8f);
+        for (int n = 0; n < 6; ++n) draw_once(1650u);
+        save(renderer, out / "proof_418_volcano_lava_hazard.png", width, height);
         return;
     }
 
@@ -1081,7 +1126,8 @@ int main(int argc, char* argv[]) {
             capture_everything(window.get(), opt);
         } else if (opt.mode == "v51_small") {
             capture_v51_small(window.get(), opt);
-        } else if (opt.mode == "cliff361" || opt.mode == "canyon379" || opt.mode == "fall376" || opt.mode == "center396" || opt.mode == "edge401" || opt.mode == "zoom421") {
+        } else if (opt.mode == "cliff361" || opt.mode == "canyon379" || opt.mode == "fall376" || opt.mode == "center396" ||
+                   opt.mode == "edge401" || opt.mode == "zoom421" || opt.mode == "volcano418") {
             capture_cliff361(window.get(), opt);
         } else {
             capture(window.get(), opt);
