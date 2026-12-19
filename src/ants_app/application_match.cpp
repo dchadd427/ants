@@ -165,14 +165,11 @@ bool Application::load_match(const std::string& map_path, uint32_t seed, uint8_t
     sim_.set_game_mode(static_cast<sim::GameMode>(game_mode));               // (before init, like the fog: the rules of the match, the same on every machine; the Start decoder and parse_arguments let no other byte through)
     sim_.set_viewing_player_id(local_player_id_);
     sim_.init(current_level_, seed, roster);
-    if (!replay_mode_) {
-        std::string lower_map = map_path;
-        for (char& ch : lower_map) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        const bool is_ramp_map = config_.ramp_demo || (lower_map.find("rampdemo") != std::string::npos);
-        if (is_ramp_map) {
+    if (!replay_mode_ && !sim_.has_elevation()) {
+        std::string lower_name = std::filesystem::path(map_path).filename().string();
+        for (char& ch : lower_name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (lower_name.find("rampdemo") != std::string::npos) {
             sim_.generate_ramp_demo_elevation();
-        } else if (config_.rolling_hills) {
-            sim_.generate_procedural_elevation();
         }
     }
 

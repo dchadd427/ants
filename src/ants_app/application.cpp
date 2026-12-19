@@ -229,14 +229,11 @@ bool Application::init(const ApplicationConfig& config) {
     } else {
         sim_.init(current_level_, config_.random_seed);
     }
-    if (config_.replay_path.empty() && !config_.tutorial) {
-        std::string lower_map = config_.default_map_path;
-        for (char& ch : lower_map) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        const bool is_ramp_map = config_.ramp_demo || (lower_map.find("rampdemo") != std::string::npos);
-        if (is_ramp_map) {
+    if (config_.replay_path.empty() && !config_.tutorial && !sim_.has_elevation()) {
+        std::string lower_name = std::filesystem::path(config_.default_map_path).filename().string();
+        for (char& ch : lower_name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (lower_name.find("rampdemo") != std::string::npos) {
             sim_.generate_ramp_demo_elevation();
-        } else if (config_.rolling_hills) {
-            sim_.generate_procedural_elevation();
         }
     }
 
@@ -457,14 +454,11 @@ bool Application::init(const ApplicationConfig& config) {
             sim_.init(current_level_, config_.random_seed + 1);
             begin_local_recording(config_.random_seed + 1, false);
         }
-        {
-            std::string lower_map = config_.default_map_path;
-            for (char& ch : lower_map) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            const bool is_ramp_map = config_.ramp_demo || (lower_map.find("rampdemo") != std::string::npos);
-            if (is_ramp_map) {
+        if (!sim_.has_elevation()) {
+            std::string lower_name = std::filesystem::path(config_.default_map_path).filename().string();
+            for (char& ch : lower_name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (lower_name.find("rampdemo") != std::string::npos) {
                 sim_.generate_ramp_demo_elevation();
-            } else if (config_.rolling_hills) {
-                sim_.generate_procedural_elevation();
             }
         }
         match_over_handled_ = false;

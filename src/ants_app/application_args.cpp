@@ -166,11 +166,11 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
             }
         } else if (std::strcmp(argv[i], "--hyperrealism") == 0) {
             cfg.hyperrealism = true;
-        } else if (std::strcmp(argv[i], "--hills") == 0 || std::strcmp(argv[i], "--elevation") == 0) {
-            cfg.rolling_hills = true;
-        } else if (std::strcmp(argv[i], "--ramp-demo") == 0 || std::strcmp(argv[i], "--ramps") == 0) {
-            cfg.ramp_demo = true;
-            cfg.rolling_hills = true;
+        } else if (std::strcmp(argv[i], "--hills") == 0 || std::strcmp(argv[i], "--elevation") == 0 ||
+                   std::strcmp(argv[i], "--ramp-demo") == 0 || std::strcmp(argv[i], "--ramps") == 0) {
+            // Issue #405: classic/original maps always stay 100% flat; custom elevation is strictly
+            // map-scoped to dedicated custom elevation maps (RAMPDEMO.LVL and GRANDCANYON.LVL).
+            // Accept legacy launcher flags as no-ops so existing launch scripts never fail.
         } else if (std::strcmp(argv[i], "--models-dir") == 0) {
             if (i + 1 < argc) cfg.models_dir = argv[++i];
         } else if (std::strcmp(argv[i], "--photo-dir") == 0) {

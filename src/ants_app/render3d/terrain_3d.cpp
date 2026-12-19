@@ -957,6 +957,7 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
 
     canyon_ = grid.canyon();
     if (canyon_) decks_ = grid.platforms();
+    else decks_ = {};
     const uintptr_t grid_data = reinterpret_cast<uintptr_t>(grid.cells().data());
     const uintptr_t tile_anim_data = reinterpret_cast<uintptr_t>(tile_anim_id.data());
     const size_t tile_anim_size = tile_anim_id.size();
