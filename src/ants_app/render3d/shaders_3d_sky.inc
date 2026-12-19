@@ -1055,54 +1055,179 @@ void main() {
 )GLSL";
 
 // Seamless decorative sunlit grassy backyard perimeter apron surrounding [0..u_mapSize] on all 4 sides.
-// Generates 4 non-overlapping outer strips (24 vertices total) directly from gl_VertexID (zero VBO!).
+// Gameplay uses four mitered strips. The flyover and showcase retain their flat, feathered apron.
 constexpr const char* kMeadowApronVs = R"GLSL(
 uniform mat4 u_viewProj;
 uniform vec2 u_mapSize;
 uniform float u_apronSpan;
+uniform int u_vista;
+uniform float u_first;
+uniform float u_time;
 out vec3 v_worldPos;
+out vec3 v_tint;
+
+float randYard(float id) {
+    float a = fract(id * 0.1031);
+    a *= a + 33.33;
+    return fract(a * (a + a));
+}
+
+vec2 radial(float a) { return vec2(cos(a),sin(a)); }
+
+float lawn(vec2 p) {
+    vec2 d = max(-p,p-u_mapSize);
+    float r = max(d.x,d.y);
+    float swell = sin(p.x*0.67+p.y*0.31) * sin(p.y*0.84-p.x*0.23);
+    return -0.002 + smoothstep(0.4,4.5,r)*(0.24 + 0.32*swell)
+                  + smoothstep(4.5,18.0,r)*(0.7+0.66*sin(p.x*0.28+p.y*0.23));
+}
+
+vec2 onSide(int side, float s, float r) {
+    if (side == 0) return vec2(s,-r);
+    if (side == 1) return vec2(s,u_mapSize.y+r);
+    if (side == 2) return vec2(-r,s);
+    return vec2(u_mapSize.x+r,s);
+}
 
 void main() {
-    int quadId = gl_VertexID / 6;
-    int corner = gl_VertexID % 6;
-    vec2 uv;
-    if (corner == 0 || corner == 3) uv = vec2(0.0, 0.0);
-    else if (corner == 1) uv = vec2(1.0, 1.0);
-    else if (corner == 2) uv = vec2(1.0, 0.0);
-    else if (corner == 4) uv = vec2(0.0, 1.0);
-    else uv = vec2(1.0, 1.0);
-
-    float W = u_mapSize.x;
-    float H = u_mapSize.y;
-    float S = u_apronSpan;
-    vec2 xRange;
-    vec2 zRange;
-    if (quadId == 0) {
-        // North strip
-        xRange = vec2(-S, W + S);
-        zRange = vec2(-S, 0.0);
-    } else if (quadId == 1) {
-        // South strip
-        xRange = vec2(-S, W + S);
-        zRange = vec2(H, H + S);
-    } else if (quadId == 2) {
-        // West strip
-        xRange = vec2(-S, 0.0);
-        zRange = vec2(0.0, H);
+    int id = gl_VertexID;
+    int q = id/6;
+    int c = id%6;
+    vec2 uv = vec2((c==1 || c==2 || c==5)?1.0:0.0, (c==1 || c>=4)?1.0:0.0);
+    v_tint = vec3(1.0);
+    vec2 p;
+    float y;
+    if (u_vista <= 1) {
+        int side = u_vista == 0 ? q : gl_InstanceID;
+        float len = side<2 ? u_mapSize.x : u_mapSize.y;
+        float t = uv.x;
+        float r = uv.y*u_apronSpan;
+        if (u_vista == 1) {
+            t = (float(q%96)+uv.x)/96.0;
+            float row = float(q/96)+uv.y;
+            // The bevel rises only after the inner seam. Its lift stays below the inset.
+            if (row<=1.0) r = 0.06*row;
+            else if (row==2.0) r = 0.25;
+            else if (row==3.0) r = 0.32;
+            else if (row<=15.0) r = (row-3.0)*0.5;
+            else r = 6.0+(u_apronSpan-6.0)*pow((row-15.0)/9.0,2.0);
+        }
+        p = onSide(side,mix(-r,len+r,t),r);
+        y = u_vista==0 ? -0.002 : lawn(p);
+        if (u_vista==1 && r>0.0 && r<0.30) y += 0.045;
     } else {
-        // East strip
-        xRange = vec2(W, W + S);
-        zRange = vec2(0.0, H);
+        // Each instance owns a one-tile section. Stable seeds keep the plants rooted during pans.
+        int side = u_vista-2;
+        float s = u_first + float(gl_InstanceID);
+        float seed = s+float(side)*713.0+171.0;
+        float len = side<2 ? u_mapSize.x : u_mapSize.y;
+        int tri = id/3;
+        int k = id%3;
+        float h = 0.0;
+        vec2 offset = vec2(0.0);
+        float along = s+0.5;
+        float r = 0.0;
+)GLSL" R"GLSL(
+        if (tri < 96) {
+            // Sixteen tufts of six tapered blades. Occasional crowns of pale petals.
+            float plant = seed*17.0+float(tri/6);
+            float a = randYard(plant);
+            float b = randYard(plant+23.6);
+            float blade = float(tri%6);
+            along = s+randYard(plant+1.17);
+            r = 0.83+3.21*b*b;
+            float size = 0.35+0.76*randYard(plant+5.3);
+            vec2 dir = radial(blade*(a>0.91 ? 1.25664 : 1.0472)+6.28*a);
+            vec2 across = vec2(-dir.y,dir.x);
+            float tip = k==2 ? 1.0 : 0.0;
+            if (a>0.91 && tri%6!=5) {
+                h = size*(0.77+0.07*tip);
+                offset = (dir*0.17 + across*(float(k)-0.5)*0.17)*size*(1.0-tip);
+                v_tint = mix(b>0.5 ? vec3(1.0,0.93,0.71) : vec3(1.0,0.51,0.035),
+                             vec3(0.87,0.26,0.01),tip);
+            } else {
+                float lean = randYard(plant+blade*7.7);
+                h = mix(-0.06,size*(0.92-0.48*lean),tip);
+                offset = dir*size*(0.06+tip*(0.13+0.29*lean))
+                       + across*(float(k)-0.5)*0.092*(1.0-tip);
+                offset.x += tip*0.046*sin(u_time*1.6+s+r);
+                if (a>0.91) {
+                    h = mix(-0.06,size*0.88,tip);
+                    offset = vec2((float(k)-0.5)*0.035*(1.0-tip),0.0);
+                }
+                v_tint = mix(vec3(0.017,0.043,0.006),vec3(0.16+0.22*b,0.39+0.19*a,0.039),tip);
+            }
+        } else if (tri < 128 || tri >= 148) {
+            // Faceted mossy stones and layered, irregular leafy crowns behind the fence.
+            bool bush = tri>=148;
+            int lobe = bush ? (tri-148)/32 : 0;
+            float variation = seed+float(lobe)*29.8;
+            float a = randYard(variation+11.4);
+            float b = randYard(variation+0.8);
+            r = bush ? 5.84+1.7*b : 0.93+2.41*b;
+            float size = bush ? 0.93+1.23*a : 0.07+0.33*a;
+            if (lobe>0) {
+                along += (a-0.5)*1.52;
+                r = 5.40+1.12*b;
+                size = 0.43+0.64*a;
+            }
+            int face = ((tri-(bush?148:96))/2)%16;
+            float tier = float(face/8)+uv.y;
+            if (!bush) along += (b-0.5)*0.56;
+            face %= 8;
+            vec2 dir = radial((float(face)+uv.x)*0.785398+variation);
+            offset = dir*size*(tier<1.0 ? 0.94 : (tier<2.0 ? 0.76 : 0.0));
+            offset *= vec2(1.0,0.72+0.26*b)*(0.91+0.15*sin(dir.x*17.0+variation));
+            h = mix(-0.09,size*(bush?1.48:0.68),tier==1.0 ? 0.73 : tier*0.5);
+            if (bush) {
+                h += (tier==1.0 ? 0.18*sin(variation+dir.y*19.0) : 0.0);
+                if (lobe>0) h += 0.35+0.49*b;
+            }
+            vec3 base = bush ? mix(vec3(0.015,0.080,0.039),vec3(0.095,0.21,0.024),b)
+                             : mix(vec3(0.20,0.15,0.11),vec3(0.12,0.15,0.069),a);
+            v_tint = base*max(0.10,0.22+tier*0.69+0.34*dir.x+0.14*dir.y);
+)GLSL" R"GLSL(
+        } else {
+            // Five box faces per twig and per weathered fence board.
+            bool wood = tri>=138;
+            int face = (tri-(wood?138:128))/2;
+            float a = randYard(seed+3.1);
+            r = wood ? 4.36 : 1.06+2.45*a;
+            vec2 box = uv*2.0-1.0;
+            vec2 local = face==4 ? box : (face<2 ? vec2(box.x,float(face*2-1))
+                                                  : vec2(float(face*2-5),box.x));
+            if (!wood && randYard(seed+2.7)<0.61) {
+                gl_Position = vec4(2,2,2,1);
+                return;
+            }
+            float top = face==4 ? 1.0 : uv.y;
+            h = wood ? mix(-0.28,1.06+0.39*a,top) : mix(-0.025,0.072,top);
+            vec2 axis = wood ? (side<2 ? vec2(1,0) : vec2(0,1)) : radial(a*9.7);
+            offset = axis*local.x*(wood?0.484:0.27+0.22*a)
+                   + vec2(-axis.y,axis.x)*local.y*(wood?0.128:0.039);
+            v_tint = vec3(0.33,0.19,0.088)*(0.53+0.47*a)*(face==4?1.12:0.22+0.55*top);
+        }
+        // Horizontal strips own the corner gardens, vertical strips end at the board junction.
+        p = onSide(side,along,r);
+        y = lawn(p)+h;
+        p += offset;
+        if (side>=2 && (s<0.0 || s>=len) && tri<138) {
+            gl_Position = vec4(2,2,2,1);
+            return;
+        }
+        // Cap the projected lift at the south rim, even at the very tip of a swaying blade.
+        if (side==1) y=min(y,(p.y-u_mapSize.y-0.35)*1.30);
     }
-
-    vec2 xz = vec2(mix(xRange.x, xRange.y, uv.x), mix(zRange.x, zRange.y, uv.y));
-    vec3 wp = vec3(xz.x, -0.002, xz.y);
-    v_worldPos = wp;
-    gl_Position = u_viewProj * vec4(wp, 1.0);
+    v_worldPos = vec3(p.x,y,p.y);
+    gl_Position = u_viewProj * vec4(v_worldPos,1.0);
 }
 )GLSL";
 
 constexpr const char* kMeadowApronFs = R"GLSL(
+in vec3 v_tint;
+uniform int u_vista;
+uniform int u_photo;
+uniform sampler2DArray u_turf;
 in vec3 v_worldPos;
 uniform vec2 u_mapSize;
 uniform float u_time;
@@ -1133,6 +1258,12 @@ float maNoise(vec2 p) {
                mix(maHash(i + vec2(0.0, 1.0)), maHash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
 
+float randYard(float id) {
+    float a = fract(id * 0.1031);
+    a *= a + 33.33;
+    return fract(a * (a + a));
+}
+
 vec3 maAces(vec3 x) {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
@@ -1146,6 +1277,31 @@ void main() {
     vec2 outDelta = max(max(-p, p - u_mapSize), vec2(0.0));
     float borderDist = length(outDelta);
 
+    float distanceOut = max(outDelta.x,outDelta.y);
+    vec3 haze = vec3(0.62,0.61,0.42) * (u_skyColor * 0.52 + u_keyColor * 0.15);
+    float mist = 0.28*smoothstep(4.0,9.5,distanceOut)+0.72*smoothstep(8.0,34.0,distanceOut);
+    if (u_vista>=2) {
+        vec3 color = v_tint;
+        if (distanceOut>4.15) {
+            vec2 grain = vec2(p.x+p.y, v_worldPos.y);
+            float speck = maNoise(grain*vec2(31.0,3.0));
+            if (v_tint.g>v_tint.r) {
+                speck = maNoise(p*8.0+v_worldPos.y*vec2(3,7))*0.65+maNoise(p*19.0-v_worldPos.y*11.0)*0.35;
+                color *= 0.52+smoothstep(0.32,0.67,speck);
+            } else {
+                float weather = maNoise(grain*vec2(6.0,1.6));
+                color *= 0.54+0.75*weather+0.16*maNoise(grain*62.0);
+                color = mix(color,vec3(dot(color,vec3(0.3,0.6,0.1))),weather*0.46);
+            }
+            color *= 0.65+0.68*speck;
+        }
+        color = mix(color,vec3(0.72,0.81,0.92),u_snowParams.x*0.55);
+        color *= u_keyColor*0.26 + u_skyColor*0.25*u_lightMix.x;
+        color = mix(color,haze,mist)*u_lightMix.z;
+        fragColor = vec4(u_hyperrealism!=0 ? color : maToSrgb(maAces(color)),1.0);
+        return;
+    }
+)GLSL" R"GLSL(
     float fw = max(length(fwidth(p)), 1e-4);
     float aaFine = 1.0 - smoothstep(0.08, 0.28, fw);
     float aaMed = 1.0 - smoothstep(0.18, 0.62, fw);
@@ -1183,7 +1339,7 @@ void main() {
             if (fRnd > 0.78) {
                 vec2 jitter = (vec2(maHash(fCell + vec2(5.1, 2.9)), maHash(fCell + vec2(13.7, 8.3))) - 0.5) * 0.62;
                 float fd = length(fLoc - jitter);
-                float dotM = smoothstep(0.11, 0.04, fd) * patchMask * aaMed;
+                float dotM = (1.0-smoothstep(0.04, 0.11, fd)) * patchMask * aaMed;
                 vec3 petalCol = (fRnd > 0.89) ? vec3(0.76, 0.64, 0.16) : vec3(0.74, 0.76, 0.70);
                 albedo = mix(albedo, petalCol, dotM * 0.52);
             }
@@ -1191,13 +1347,56 @@ void main() {
 )GLSL" R"GLSL(
     }
 
-    // Crisp, tasteful playable-arena perimeter garden border (recessed dark soil furrow + beveled turf lip)
-    float furrow = exp(-pow((borderDist - 0.08) / 0.10, 2.0));
-    float innerAo = smoothstep(0.65, 0.0, borderDist);
-    float outerLip = exp(-pow((borderDist - 0.28) / 0.15, 2.0));
-    albedo = mix(albedo, vec3(0.075, 0.054, 0.038), furrow * 0.84);
-    albedo *= (1.0 - innerAo * 0.24);
-    albedo *= (1.0 + outerLip * 0.10);
+    if (u_vista==1) {
+        // The photo array stores linear grass in layer two. The portable path uses the terrain detail LUT.
+        vec3 turf = texture(u_turf,vec3(p1*(u_photo!=0 ? 0.24 : 0.59),u_photo!=0 ? 2.0 : 0.0)).rgb;
+        if (u_photo!=0) albedo = mix(albedo, turf*vec3(0.95,1.32,0.72),0.65);
+        else {
+            float fleck = maNoise(p2*vec2(21.0,12.0)+tuft);
+            albedo *= (0.73+0.18*turf.r+0.31*fleck)*vec3(0.90,0.92,1.05);
+        }
+        albedo *= (0.69+0.55*clump+0.36*(blades-0.5))*(0.70+0.42*sweep);
+        albedo *= 0.36+0.64*smoothstep(0.0,0.95,abs(distanceOut-4.36));
+        // Local contact occlusion stays on the lawn and never enters the gameplay shadow atlas.
+        bool horizontal = p.y<0.0 || p.y>u_mapSize.y;
+        float side = horizontal ? step(0.0,p.y) : 2.0+step(0.0,p.x);
+        float s = horizontal ? p.x : p.y;
+        float dist = horizontal ? outDelta.y : outDelta.x;
+        float seed = floor(s)+side*713.0+171.0;
+        float a = randYard(seed+11.4);
+        float b = randYard(seed+0.8);
+        vec2 delta = vec2(fract(s)-0.5-(b-0.5)*0.56,dist-0.93-2.41*b);
+        float sectionFade = smoothstep(0.0,0.10,min(fract(s),1.0-fract(s)));
+        albedo *= mix(1.0,0.29+0.71*smoothstep(0.0,0.14+0.48*a,length(delta)),sectionFade);
+        if (randYard(seed+2.7)>=0.61) {
+            float angle = randYard(seed+3.1);
+            vec2 axis = vec2(cos(angle*9.7),sin(angle*9.7));
+            if (!horizontal) axis = axis.yx;
+            if (side==0.0 || side==2.0) axis.y = -axis.y;
+            vec2 d = vec2(fract(s)-0.5,dist-1.06-2.45*angle);
+            float extent = 0.27+0.22*angle;
+            d -= axis*clamp(dot(axis,d),-extent,extent);
+            albedo *= mix(1.0,0.30+0.70*smoothstep(0.0,0.13,length(d)),sectionFade);
+        }
+)GLSL" R"GLSL(
+        // Flush cedar edging with a dark soil seam, miters, worn bevels and staggered end joints.
+        float across = distanceOut;
+        float along = outDelta.x>outDelta.y ? p.y : p.x;
+        float joint = abs(fract(along*0.34+0.17)-0.5);
+        float grain = maNoise(vec2(along*2.2,across*58.0+tuft));
+        vec3 cedar = mix(vec3(0.13,0.055,0.021),vec3(0.46,0.24,0.097),grain);
+        cedar *= (0.38+0.62*smoothstep(0.0,0.018+fw*0.18,joint));
+        cedar *= 1.0+0.64*(1.0-smoothstep(0.0,0.031,abs(across-0.066)));
+        float board = smoothstep(0.012,0.046,across)*(1.0-smoothstep(0.26,0.30,across));
+        vec3 rim = mix(vec3(0.044,0.022,0.011),cedar,board);
+        albedo = mix(rim,albedo,smoothstep(0.32,0.65,across+0.14*(blades-0.5)));
+    } else {
+        float d = (borderDist-0.08)/0.10;
+        float lip = (borderDist-0.28)/0.15;
+        albedo = mix(albedo,vec3(0.075,0.054,0.038),exp(-d*d)*0.84);
+        albedo *= (0.76+0.24*smoothstep(0.0,0.65,borderDist))*(1.0+0.10*exp(-lip*lip));
+    }
+)GLSL" R"GLSL(
     if (u_snowParams.x > 0.001) {
         float sCov = clamp(u_snowParams.x, 0.0, 1.0);
         float snowDrift = smoothstep(0.22, 0.76, macro * 0.56 + clump * 0.32 + tuft * 0.12) * sCov;
@@ -1214,6 +1413,10 @@ void main() {
     vec3 sunTint = mix(vec3(0.91, 0.96, 1.08), vec3(1.07, 1.01, 0.91), cloudLit);
 
     vec3 N = normalize(vec3((tuft - 0.5) * 0.12 + (clump - 0.5) * 0.08, 1.0, (blades - 0.5) * 0.12));
+    if (u_vista==1) {
+        vec3 face = normalize(cross(dFdx(v_worldPos),dFdy(v_worldPos)));
+        N = normalize(N+face*sign(face.y)-vec3(0,1,0));
+    }
     float NoL = max(dot(N, u_keyDir), 0.0);
     float NoF = max(dot(N, u_fillDir), 0.0);
     float keyNorm = max(u_keyDir.y, 0.28);
@@ -1227,6 +1430,7 @@ void main() {
         lit = mix(lit, lit * vec3(0.82, 0.89, 0.86), farCalm * 0.42);
     }
 
+    if (u_vista==1) lit = mix(lit,haze,mist);
     vec3 outCol = u_hyperrealism != 0 ? lit * 1.06 * u_lightMix.z : maToSrgb(maAces(lit * 1.06 * u_lightMix.z));
     float outAlpha = 1.0;
     if (u_flyoverFog.a > 0.001) {
