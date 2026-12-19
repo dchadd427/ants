@@ -160,7 +160,13 @@ struct ViewportCamera {
     std::array<sim::MovingPlatform, 3> decks{};
     ElevationSamplerFn elevation_sampler{nullptr};
     const void* elevation_ctx{nullptr};
-    float elevation_lift{0.7535541f};  // cot(53 deg), matches render3d::kLift
+    zoom::Tilt tilt{};
+    zoom::Pitch pitch() const noexcept { return overscroll_px > 0 ? tilt.at(zoom) : zoom::Pitch{}; }
+    float zoom_y() const noexcept { return zoom * pitch().scale; }
+    void set_tilt(zoom::Tilt next, uint32_t map_w, uint32_t map_h);
+    int32_t ant_top_offset(bool combat) const noexcept {
+        return static_cast<int32_t>(std::lround((combat ? 38.0f : 32.0f) / pitch().scale));
+    }
 
     bool has_elevation() const noexcept { return elevation_sampler != nullptr; }
     float sample_elevation_tiles(float wx_tiles, float wz_tiles) const noexcept {
@@ -185,19 +191,19 @@ struct ViewportCamera {
 
     /// The world that the view shows, in world pixels (rounded up)
     int32_t visible_w() const noexcept { return zoom::visible(viewport_w, zoom); }
-    int32_t visible_h() const noexcept { return zoom::visible(viewport_h, zoom); }
+    int32_t visible_h() const noexcept { return zoom::visible(viewport_h, zoom_y()); }
 
     /// The world pixel under the CENTRE of the screen pixel that is `offset` screen pixels right of / below the view's corner (what a click, the cursor and the corners of a rubber band mean). At the
     /// zoom 1 it is the whole origin plus the offset (the input code has always done that sum with `world_x`, which is what the tests of the classic picture set); at another zoom it is
     /// zoom::world_at: the origin plus the offset and half a pixel over the zoom.
     int32_t world_x_at(int32_t offset) const noexcept { return (zoom == zoom::kNormal && overscroll_px == 0) ? world_x + offset : zoom::world_at(static_cast<double>(x), zoom, offset); }
-    int32_t world_y_at(int32_t offset) const noexcept { return (zoom == zoom::kNormal && overscroll_px == 0) ? world_y + offset : zoom::world_at(static_cast<double>(y), zoom, offset); }
+    int32_t world_y_at(int32_t offset) const noexcept { return (zoom == zoom::kNormal && overscroll_px == 0) ? world_y + offset : zoom::world_at(static_cast<double>(y), zoom_y(), offset); }
     /// The origin in screen pixels at the zoom (world pixels times the zoom): the edge scroll's and the minimap's numbers (edge_scroll.hpp). At the zoom 1 it is world_x / world_y.
     int32_t origin_screen_x() const noexcept { return (zoom == zoom::kNormal && overscroll_px == 0) ? world_x : static_cast<int32_t>(std::lround(static_cast<double>(x) * static_cast<double>(zoom))); }
-    int32_t origin_screen_y() const noexcept { return (zoom == zoom::kNormal && overscroll_px == 0) ? world_y : static_cast<int32_t>(std::lround(static_cast<double>(y) * static_cast<double>(zoom))); }
+    int32_t origin_screen_y() const noexcept { return (zoom == zoom::kNormal && overscroll_px == 0) ? world_y : static_cast<int32_t>(std::lround(static_cast<double>(y) * static_cast<double>(zoom_y()))); }
     /// The world point in the middle of the view (the sound's listener)
     int32_t centre_world_x() const noexcept { return (zoom == zoom::kNormal && overscroll_px == 0) ? world_x + viewport_w / 2 : static_cast<int32_t>(std::floor(static_cast<double>(x) + zoom::visible_exact(viewport_w, zoom) / 2.0)); }
-    int32_t centre_world_y() const noexcept { return (zoom == zoom::kNormal && overscroll_px == 0) ? world_y + viewport_h / 2 : static_cast<int32_t>(std::floor(static_cast<double>(y) + zoom::visible_exact(viewport_h, zoom) / 2.0)); }
+    int32_t centre_world_y() const noexcept { return (zoom == zoom::kNormal && overscroll_px == 0) ? world_y + viewport_h / 2 : static_cast<int32_t>(std::floor(static_cast<double>(y) + zoom::visible_exact(viewport_h, zoom_y()) / 2.0)); }
 
     /// Moves the view by whole WORLD pixels (the scroll steps of the original's input task at the zoom 1) and keeps it inside the map.
     void scroll_pixels(int32_t dx, int32_t dy, uint32_t map_w, uint32_t map_h) {
@@ -208,13 +214,13 @@ struct ViewportCamera {
     /// Moves the view by whole SCREEN pixels: the edge scroll, the minimap and the keys move it by the same distance on the screen at every zoom (world pixels over the zoom)
     void scroll_screen(int32_t dx, int32_t dy, uint32_t map_w, uint32_t map_h) {
         x += static_cast<float>(dx) / zoom;
-        y += static_cast<float>(dy) / zoom;
+        y += static_cast<float>(dy) / zoom_y();
         clamp_to_bounds(map_w, map_h);
     }
     /// Moves the view by continuous fractional SCREEN pixels (smooth 60-144+ Hz 3D edge scrolling and dragging).
     void scroll_screen_f(float dx, float dy, uint32_t map_w, uint32_t map_h) {
         x += dx / zoom;
-        y += dy / zoom;
+        y += dy / zoom_y();
         clamp_to_bounds(map_w, map_h);
     }
     /// Puts the origin at a world point (on the grid of the zoom, inside the map): the start view, a test

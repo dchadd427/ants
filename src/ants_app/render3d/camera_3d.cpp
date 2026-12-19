@@ -7,10 +7,7 @@ namespace ants::app::render3d {
 
 namespace {
 
-inline constexpr double kCosThetaD = static_cast<double>(kCosTheta);
-inline constexpr double kLiftD = static_cast<double>(kLift);
-
-Mat4f make_vp_relative(double half_w, double half_h, float depth_r) noexcept {
+Mat4f make_vp_relative(double half_w, double half_h, float depth_r, zoom::Pitch pitch) noexcept {
     Mat4f m{};
     const float inv_hw = (half_w > 0.0) ? static_cast<float>(1.0 / half_w) : 1.0f;
     const float inv_hh = (half_h > 0.0) ? static_cast<float>(1.0 / half_h) : 1.0f;
@@ -19,21 +16,21 @@ Mat4f make_vp_relative(double half_w, double half_h, float depth_r) noexcept {
     // Column 0: X -> dx / half_w
     m[0] = inv_hw;
 
-    // Column 1: Y -> (kLift / half_h) on screen Y, (-sin(theta) / depth_r) on NDC Z
-    m[5] = kLift * inv_hh;
-    m[6] = -kSinTheta * inv_dr;
+    // Column 1: Y -> (pitch.lift / half_h) on screen Y, (-sin(theta) / depth_r) on NDC Z
+    m[5] = pitch.lift * inv_hh;
+    m[6] = -pitch.sine * inv_dr;
 
     // Column 2: Z -> (-1 / half_h) on screen Y, (-cos(theta) / depth_r) on NDC Z
     m[9] = -inv_hh;
-    m[10] = -kCosTheta * inv_dr;
+    m[10] = -pitch.cosine * inv_dr;
 
     // Column 3: homogeneous identity (camera-relative origin is (0, 0, 0))
     m[15] = 1.0f;
     return m;
 }
 
-Mat4f make_vp_world(double center_x, double center_z, double half_w, double half_h, float depth_r) noexcept {
-    Mat4f m = make_vp_relative(half_w, half_h, depth_r);
+Mat4f make_vp_world(double center_x, double center_z, double half_w, double half_h, float depth_r, zoom::Pitch pitch) noexcept {
+    Mat4f m = make_vp_relative(half_w, half_h, depth_r, pitch);
     const double inv_hw = (half_w > 0.0) ? (1.0 / half_w) : 1.0;
     const double inv_hh = (half_h > 0.0) ? (1.0 / half_h) : 1.0;
     const double inv_dr = (depth_r > 0.0f) ? (1.0 / static_cast<double>(depth_r)) : (1.0 / 32.0);
@@ -41,7 +38,7 @@ Mat4f make_vp_world(double center_x, double center_z, double half_w, double half
     // Column 3 computed in double precision before narrowing to float32.
     m[12] = static_cast<float>(-center_x * inv_hw);
     m[13] = static_cast<float>(center_z * inv_hh);
-    m[14] = static_cast<float>(center_z * kCosThetaD * inv_dr);
+    m[14] = static_cast<float>(center_z * static_cast<double>(pitch.cosine) * inv_dr);
     m[15] = 1.0f;
     return m;
 }
@@ -64,7 +61,7 @@ Vec4f mul_mat4_vec4(const Mat4f& m, float x, float y, float z, float w) noexcept
 Camera3D Camera3D::from_2d(double origin_x,
                            double origin_y,
                            float zoom_val,
-                           const LayoutRect& view_rect) noexcept {
+                           const LayoutRect& view_rect, zoom::Tilt tilt) noexcept {
     Camera3D cam{};
     cam.origin_x_px = origin_x;
     cam.origin_y_px = origin_y;
@@ -72,19 +69,20 @@ Camera3D Camera3D::from_2d(double origin_x,
     cam.origin_world_y = static_cast<int32_t>(std::floor(origin_y));
     cam.zoom = (std::isfinite(zoom_val) && zoom_val > 0.0f) ? zoom_val : zoom::kNormal;
     cam.view = view_rect;
+    cam.pitch = tilt.at(cam.zoom);
 
     const double vis_w_px = zoom::visible_exact(std::max<int32_t>(view_rect.w, 1), cam.zoom);
-    const double vis_h_px = zoom::visible_exact(std::max<int32_t>(view_rect.h, 1), cam.zoom);
+    const double vis_h_px = zoom::visible_exact(std::max<int32_t>(view_rect.h, 1), cam.zoom_y());
     cam.half_w_tiles = (vis_w_px * 0.5) / kTileWorldPxD;
     cam.half_h_tiles = (vis_h_px * 0.5) / kTileWorldPxD;
     cam.center_x_tiles = (origin_x + vis_w_px * 0.5) / kTileWorldPxD;
     cam.center_z_tiles = (origin_y + vis_h_px * 0.5) / kTileWorldPxD;
 
-    const float raw_depth_r = static_cast<float>(cam.half_h_tiles) * kCosTheta + 16.0f;
+    const float raw_depth_r = static_cast<float>(cam.half_h_tiles) * cam.pitch.cosine + std::max(16.0f, 7.0f / cam.pitch.sine);
     cam.depth_r = std::max(raw_depth_r, 32.0f);
 
-    cam.vp_relative = make_vp_relative(cam.half_w_tiles, cam.half_h_tiles, cam.depth_r);
-    cam.vp_world = make_vp_world(cam.center_x_tiles, cam.center_z_tiles, cam.half_w_tiles, cam.half_h_tiles, cam.depth_r);
+    cam.vp_relative = make_vp_relative(cam.half_w_tiles, cam.half_h_tiles, cam.depth_r, cam.pitch);
+    cam.vp_world = make_vp_world(cam.center_x_tiles, cam.center_z_tiles, cam.half_w_tiles, cam.half_h_tiles, cam.depth_r, cam.pitch);
     return cam;
 }
 
@@ -104,11 +102,11 @@ Vec4f Camera3D::project_world_matrix(float wx_tiles, float wy_tiles, float wz_ti
 }
 
 int32_t Camera3D::world_x_at(int32_t offset_x) const noexcept {
-    return zoom == zoom::kNormal ? origin_world_x + offset_x : zoom::world_at(origin_x_px, zoom, offset_x);
+    return zoom == zoom::kNormal && zoom_y() == zoom::kNormal ? origin_world_x + offset_x : zoom::world_at(origin_x_px, zoom, offset_x);
 }
 
 int32_t Camera3D::world_y_at(int32_t offset_y) const noexcept {
-    return zoom == zoom::kNormal ? origin_world_y + offset_y : zoom::world_at(origin_y_px, zoom, offset_y);
+    return zoom == zoom::kNormal && zoom_y() == zoom::kNormal ? origin_world_y + offset_y : zoom::world_at(origin_y_px, zoom_y(), offset_y);
 }
 
 bool Camera3D::screen_to_world_px(int32_t sx, int32_t sy, int32_t& wx_px, int32_t& wy_px) const noexcept {
@@ -125,12 +123,12 @@ bool Camera3D::screen_to_world_ground(double sx, double sy, double& wx_tiles, do
     }
     const double inv_z = 1.0 / static_cast<double>(zoom);
     wx_tiles = (origin_x_px + (sx - static_cast<double>(view.x)) * inv_z) / kTileWorldPxD;
-    wz_tiles = (origin_y_px + (sy - static_cast<double>(view.y)) * inv_z) / kTileWorldPxD;
+    wz_tiles = (origin_y_px + (sy - static_cast<double>(view.y)) / static_cast<double>(zoom_y())) / kTileWorldPxD;
     return true;
 }
 
 bool Camera3D::world_to_screen_px(int32_t wx_px, int32_t wy_px, int32_t& sx, int32_t& sy) const noexcept {
-    if (zoom == zoom::kNormal) {
+    if (zoom == zoom::kNormal && zoom_y() == zoom::kNormal) {
         sx = view.x + (wx_px - origin_world_x);
         sy = view.y + (wy_px - origin_world_y);
         return sx >= view.x - 32 && sx <= view.x + view.w &&
@@ -138,7 +136,7 @@ bool Camera3D::world_to_screen_px(int32_t wx_px, int32_t wy_px, int32_t& sx, int
     }
     const double z = static_cast<double>(zoom);
     sx = view.x + static_cast<int32_t>(std::floor((static_cast<double>(wx_px) - origin_x_px) * z));
-    sy = view.y + static_cast<int32_t>(std::floor((static_cast<double>(wy_px) - origin_y_px) * z));
+    sy = view.y + static_cast<int32_t>(std::floor((static_cast<double>(wy_px) - origin_y_px) * static_cast<double>(zoom_y())));
     const int32_t margin = static_cast<int32_t>(kTileWorldPxD * z);
     return sx >= view.x - margin && sx <= view.x + view.w &&
            sy >= view.y - margin && sy <= view.y + view.h;
@@ -147,7 +145,7 @@ bool Camera3D::world_to_screen_px(int32_t wx_px, int32_t wy_px, int32_t& sx, int
 void Camera3D::world_to_screen_3d(double wx_tiles, double wy_tiles, double wz_tiles, double& sx, double& sy) const noexcept {
     const double z = static_cast<double>(zoom);
     sx = static_cast<double>(view.x) + (wx_tiles * kTileWorldPxD - origin_x_px) * z;
-    sy = static_cast<double>(view.y) + ((wz_tiles - kLiftD * wy_tiles) * kTileWorldPxD - origin_y_px) * z;
+    sy = static_cast<double>(view.y) + ((wz_tiles - static_cast<double>(pitch.lift) * wy_tiles) * kTileWorldPxD - origin_y_px) * static_cast<double>(zoom_y());
 }
 
 void Camera3D::ndc_to_screen(double ndc_x, double ndc_y, double& sx, double& sy) const noexcept {
@@ -168,7 +166,7 @@ LayoutRect Camera3D::map_view_rect(uint32_t map_w_tiles, uint32_t map_h_tiles) c
     int32_t top = 0;
     int32_t map_screen_w = 0;
     int32_t map_screen_h = 0;
-    if (zoom == zoom::kNormal) {
+    if (zoom == zoom::kNormal && zoom_y() == zoom::kNormal) {
         left = view.x - origin_world_x;
         top = view.y - origin_world_y;
         map_screen_w = static_cast<int32_t>(map_w_tiles) * 32;
@@ -176,9 +174,9 @@ LayoutRect Camera3D::map_view_rect(uint32_t map_w_tiles, uint32_t map_h_tiles) c
     } else {
         const double z = static_cast<double>(zoom);
         left = view.x + static_cast<int32_t>(std::floor(-origin_x_px * z));
-        top = view.y + static_cast<int32_t>(std::floor(-origin_y_px * z));
+        top = view.y + static_cast<int32_t>(std::floor(-origin_y_px * static_cast<double>(zoom_y())));
         map_screen_w = static_cast<int32_t>(std::lround(static_cast<double>(map_w_tiles) * kTileWorldPxD * z));
-        map_screen_h = static_cast<int32_t>(std::lround(static_cast<double>(map_h_tiles) * kTileWorldPxD * z));
+        map_screen_h = static_cast<int32_t>(std::lround(static_cast<double>(map_h_tiles) * kTileWorldPxD * static_cast<double>(zoom_y())));
     }
     const int32_t x0 = std::max(view.x, left);
     const int32_t y0 = std::max(view.y, top);

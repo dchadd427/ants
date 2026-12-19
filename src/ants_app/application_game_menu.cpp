@@ -92,6 +92,8 @@ void Application::apply_graphics_settings() {
     if (renderer_) {
         renderer_->set_graphics_quality_3d(static_cast<render3d::GraphicsQuality>(clamped));
         renderer_->set_shadows_3d(menu_settings_.shadows);
+        renderer_->camera().set_tilt({menu_settings_.dynamic_zoom_tilt, menu_settings_.camera_tilt},
+                                     current_level_.width(), current_level_.height());
     }
 #if defined(__EMSCRIPTEN__)
     // Apply tier-appropriate backing pixel caps and DPR limits when web_resolution == "auto"
@@ -389,6 +391,8 @@ int Application::game_menu_get(int what) {
         case gm::kGraphicsQuality: return std::clamp<int32_t>(menu_settings_.graphics_quality, 0, 3);
         case gm::kShadows:         return menu_settings_.shadows ? 1 : 0;
         case gm::kFpsLimit:        return gm::fps_limit_to_index(menu_settings_.fps_limit);
+        case gm::kDynamicZoomTilt: return menu_settings_.dynamic_zoom_tilt ? 1 : 0;
+        case gm::kCameraTilt:      return menu_settings_.camera_tilt;
         case gm::kZoomEnabled:     return menu_settings_.zoom_enabled ? 1 : 0;
         case gm::kCursorSize:      return menu_settings_.cursor_size;
         case gm::kChatFilter:         return static_cast<int>(menu_settings_.chat_filter);
@@ -499,6 +503,14 @@ bool Application::game_menu_set(int id, int value, bool save) {
             web_fps_last_limit_ = menu_settings_.fps_limit;
             if (save) menu_settings_.write(config_store_, id);
             apply_frame_pacing();
+            return true;
+        case gm::kDynamicZoomTilt:
+        case gm::kCameraTilt:
+            if (value < 0 || value > (id == gm::kCameraTilt ? 2 : 1)) return false;
+            if (id == gm::kCameraTilt) menu_settings_.camera_tilt = value;
+            else menu_settings_.dynamic_zoom_tilt = value != 0;
+            if (save) menu_settings_.write(config_store_, id);
+            apply_graphics_settings();
             return true;
         case gm::kZoomEnabled:
             if (value != 0 && value != 1) return false;                                  // (neither On nor Off)

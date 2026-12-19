@@ -4,6 +4,8 @@ Procedural stylized 3D models (`glTF 2.0` `.glb`) for all six ant classes, 221 m
 
 Rendering fixes for `ISLANDS.LVL` (tall props over power-ups, the growing texture arrays that keep every food textured, the visible Swimmer) are in [ISLANDS.LVL rendering fixes (#406)](islands-rendering-fixes-406.md).
 
+See [Close-up zoom and camera tilt (#421)](closeup-zoom-dynamic-tilt-421.md) for desktop framing, input, and capture checks.
+
 ## Selection tracking (#215)
 
 Ant brackets and health bars follow the current walk, flight and terrain pose. Hill brackets use a fixed ground point. Both use the gameplay projection and actual viewport. Keep HUD translations fractional through GL batching to avoid logical-pixel jumps during pans. Classic sprites retain integer placement.

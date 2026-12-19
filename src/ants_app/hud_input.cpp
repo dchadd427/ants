@@ -125,7 +125,9 @@ const sim::AntSnapshot* HUD::pick_ant_at(const sim::WorldState& world, int32_t w
     const sim::AntSnapshot* hit = nullptr;
     int64_t best_d2 = 0;
     const bool has_elev = (camera != nullptr && camera->has_elevation());
-    const int32_t max_dy = has_elev ? 5 : 1;
+    const int32_t max_dy = camera && camera->overscroll_px > 0
+        ? 1 + (camera->ant_top_offset(true) + (has_elev ? static_cast<int32_t>(144.0f * camera->pitch().lift) : 0)) / 32
+        : (has_elev ? 5 : 1);
     const int32_t base_tx = world_x / 32;
     const int32_t base_ty = world_y / 32;
     for (int32_t dy = -1; dy <= max_dy; ++dy) {
@@ -142,7 +144,7 @@ const sim::AntSnapshot* HUD::pick_ant_at(const sim::WorldState& world, int32_t w
                 const bool combat = (ant.raw_type == sim::AntType::Combat);          // the ant's own type field (cmp word ptr [ecx + 0x54], 4 at 0x1026a3d), not the getter
                 const int32_t left = vis_px - (combat ? 24 : 20);
                 const int32_t right = vis_px + (combat ? 24 : 20);
-                const int32_t top = vis_py - (combat ? 38 : 32);
+                const int32_t top = vis_py - (camera ? camera->ant_top_offset(combat) : (combat ? 38 : 32));
                 const int32_t bottom = vis_py + 16;
                 if (world_x >= left && world_x < right && world_y >= top && world_y < bottom) {
                     const int32_t center_y = (top + bottom) / 2;
@@ -166,7 +168,9 @@ const sim::AntSnapshot* HUD::pick_attackable_enemy_at(const sim::WorldState& wor
     const sim::AntSnapshot* hit = nullptr;
     int64_t best_d2 = 0;
     const bool has_elev = (camera != nullptr && camera->has_elevation());
-    const int32_t max_dy = has_elev ? 5 : 1;
+    const int32_t max_dy = camera && camera->overscroll_px > 0
+        ? 1 + (camera->ant_top_offset(true) + (has_elev ? static_cast<int32_t>(144.0f * camera->pitch().lift) : 0)) / 32
+        : (has_elev ? 5 : 1);
     const int32_t base_tx = world_x / 32;
     const int32_t base_ty = world_y / 32;
     for (int32_t dy = -1; dy <= max_dy; ++dy) {
@@ -186,7 +190,7 @@ const sim::AntSnapshot* HUD::pick_attackable_enemy_at(const sim::WorldState& wor
                 const bool combat = (ant.raw_type == sim::AntType::Combat);
                 const int32_t left = vis_px - (combat ? 24 : 20);
                 const int32_t right = vis_px + (combat ? 24 : 20);
-                const int32_t top = vis_py - (combat ? 38 : 32);
+                const int32_t top = vis_py - (camera ? camera->ant_top_offset(combat) : (combat ? 38 : 32));
                 const int32_t bottom = vis_py + 16;
                 if (world_x >= left && world_x < right && world_y >= top && world_y < bottom) {
                     const int32_t center_y = (top + bottom) / 2;
@@ -279,12 +283,19 @@ bool HUD::special_target(const sim::SimulationEngine* query, const sim::WorldSta
 }
 
 // The point is in the view and on the map: a map that is smaller than the view on an axis is centred in it (the camera's origin is negative there) and the view shows black around it
-bool HUD::over_ground(int32_t x, int32_t y, const ViewportCamera& camera, const sim::Grid& grid) const noexcept {
+bool HUD::over_ground(int32_t x, int32_t y, const ViewportCamera& camera, const sim::Grid& grid,
+                      const sim::WorldState* projected_units) const noexcept {
     if (!over_map(x, y)) return false;
     int32_t world_x = 0;
     int32_t world_y = 0;
     camera.pick_ground_at_offset(x - layout_.view().x, y - layout_.view().y, world_x, world_y);
-    return world_x >= 0 && world_y >= 0 && world_x < static_cast<int32_t>(grid.width()) * 32 && world_y < static_cast<int32_t>(grid.height()) * 32;
+    if (world_x >= 0 && world_y >= 0 && world_x < static_cast<int32_t>(grid.width()) * 32 &&
+        world_y < static_cast<int32_t>(grid.height()) * 32) return true;
+    // The head of a unit on a cliff can be silhouetted against the sky.
+    if (!projected_units || camera.overscroll_px == 0) return false;
+    const auto* ant = pick_ant_at(*projected_units, camera.world_x_at(x - camera.view_x),
+                                  camera.world_y_at(y - camera.view_y), &camera);
+    return ant && (!projected_units->fog_of_war_enabled || projected_units->is_tile_revealed(ant->tile_x, ant->tile_y));
 }
 
 CursorType HUD::evaluate_cursor(int32_t screen_x, int32_t screen_y, const sim::WorldState& world, const sim::Grid& grid,
@@ -342,7 +353,7 @@ CursorType HUD::evaluate_cursor_with_shift(int32_t screen_x, int32_t screen_y, c
 
     // 3. Outside the map rectangle (16, 21) - (458, 461) of the original: the plain pointer. So it is over the black around a map that is smaller than the view (a 16 x 16 map in the
     //    16:9 view is centred in it): there is no ground under the pointer there
-    if (!over_ground(screen_x, screen_y, camera, grid)) {
+    if (!over_ground(screen_x, screen_y, camera, grid, &world)) {
         current_cursor_ = CursorType::Normal;
         return current_cursor_;
     }
@@ -368,11 +379,13 @@ CursorType HUD::evaluate_cursor_with_shift(int32_t screen_x, int32_t screen_y, c
     int32_t world_x = raw_x;
     int32_t world_y = raw_y;
     camera.pick_ground_at_offset(off_x, off_y, world_x, world_y);
-    const int32_t tx = world_x / 32;
-    const int32_t ty = world_y / 32;
     const PanelMode panel = panel_mode(world);
-    const bool fogged = world.fog_of_war_enabled && !world.is_tile_revealed(tx, ty);       // FUN_01009825: only the pointer's tile
-    const sim::AntSnapshot* ant = fogged ? nullptr : pick_ant_for_action(world, raw_x, raw_y, panel, !shift, &camera);
+    const auto* ant = pick_ant_for_action(world, raw_x, raw_y, panel, !shift, &camera);
+    const bool projected = ant && camera.overscroll_px > 0 && camera.pitch().scale < 1.0f;
+    const int32_t tx = projected ? ant->tile_x : world_x / 32;
+    const int32_t ty = projected ? ant->tile_y : world_y / 32;
+    const bool fogged = world.fog_of_war_enabled && !world.is_tile_revealed(tx, ty);
+    if (fogged) ant = nullptr;
     const assets::AnthillSpawn* hill = hill_at(world, tx, ty);
 
     if (panel != PanelMode::OneAnt && panel != PanelMode::Ants) {                            // panels 1, 2, 5
@@ -794,7 +807,7 @@ size_t HUD::tick_special_queue(sim::SimulationEngine& sim) {
 // FUN_010277f4: the click at the release point, by the cursor mode found there
 void HUD::pointer_click(sim::SimulationEngine& sim, ViewportCamera& camera, int32_t x, int32_t y, bool shift) {
     const auto& world = world_of(sim);
-    if (!over_ground(x, y, camera, sim.grid())) return;     // the black around a small map is no ground: a click there does nothing at all (no deselect, no order, no marker)
+    if (!over_ground(x, y, camera, sim.grid(), &world)) return;     // the black around a small map is no ground: a click there does nothing at all (no deselect, no order, no marker)
     if (view_only_) {                                       // replay / live spectate: read-only anthill inspection (never selects ants, never issues orders or markers)
         int32_t world_x = 0;
         int32_t world_y = 0;
@@ -939,7 +952,7 @@ void HUD::pointer_right_click(sim::SimulationEngine& sim, ViewportCamera& camera
         return;
     }
     if (capture != 1) return;
-    if (!over_ground(press_x, press_y, camera, sim.grid())) return;     // pressed on the black around a small map: no ground, no order, no marker
+    if (!over_ground(press_x, press_y, camera, sim.grid(), &world)) return;     // pressed on the black around a small map: no ground, no order, no marker
     sim_query_ = &sim;
     const CursorType mode = evaluate_cursor(x, y, world, sim.grid(), camera);
     if (mode == CursorType::Attack) {                           // mode 5: the ant under the pointer at the release (FUN_01026904)

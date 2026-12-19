@@ -72,12 +72,12 @@ std::array<ants::assets::ColorRGBA, 256> TextureCache::compose_palette(const std
 // ============================================================================
 
 void ViewportCamera::center_on(int32_t world_px, int32_t world_py, uint32_t map_w, uint32_t map_h) {
-    if (zoom == zoom::kNormal) {
+    if (zoom == zoom::kNormal && overscroll_px == 0) {
         x = static_cast<float>(world_px - viewport_w / 2);
         y = static_cast<float>(world_py - viewport_h / 2);
     } else {                                                   // the middle of what the view shows at this zoom
         x = static_cast<float>(static_cast<double>(world_px) - zoom::visible_exact(viewport_w, zoom) / 2.0);
-        y = static_cast<float>(static_cast<double>(world_py) - zoom::visible_exact(viewport_h, zoom) / 2.0);
+        y = static_cast<float>(static_cast<double>(world_py) - zoom::visible_exact(viewport_h, zoom_y()) / 2.0);
     }
     clamp_to_bounds(map_w, map_h);
 }
@@ -93,7 +93,7 @@ void ViewportCamera::clamp_to_bounds(uint32_t map_w, uint32_t map_h) {
         // 3D mode: unlimited continuous sub-pixel camera positioning across the map + grassy meadow apron.
         const double ov = static_cast<double>(overscroll_px);
         const double vis_w = zoom::visible_exact(viewport_w, zoom);
-        const double vis_h = zoom::visible_exact(viewport_h, zoom);
+        const double vis_h = zoom::visible_exact(viewport_h, zoom_y());
         if (static_cast<double>(map_px_w) + 2.0 * ov > vis_w) {
             const double lo = -ov;
             const double hi = static_cast<double>(map_px_w) + ov - vis_w;
@@ -102,7 +102,8 @@ void ViewportCamera::clamp_to_bounds(uint32_t map_w, uint32_t map_h) {
             x = centre_small_maps ? static_cast<float>((static_cast<double>(map_px_w) - vis_w) * 0.5) : 0.0f;
         }
         if (static_cast<double>(map_px_h) + 2.0 * ov > vis_h) {
-            const double lo = -ov;
+            // Leave room to focus the northernmost raised tile at shallow pitch.
+            const double lo = -ov - (has_elevation() ? 5.5 * TILE_SIZE * std::max(0.0f, pitch().lift - render3d::kLift) : 0.0);
             const double hi = static_cast<double>(map_px_h) + ov - vis_h;
             y = static_cast<float>(std::clamp(static_cast<double>(y), lo, hi));
         } else {
@@ -127,13 +128,34 @@ void ViewportCamera::clamp_to_bounds(uint32_t map_w, uint32_t map_h) {
     world_y = static_cast<int32_t>(std::floor(y));
 }
 
+void ViewportCamera::set_tilt(zoom::Tilt next, uint32_t map_w, uint32_t map_h) {
+    if (tilt.preset == next.preset && tilt.dynamic == next.dynamic) return;
+    const auto before = pitch();
+    int32_t gx = 0, gy = 0;
+    pick_ground_at_offset(viewport_w / 2, viewport_h / 2, gx, gy);
+    const float height = sample_elevation_tiles(static_cast<float>(deck_pixel_x(*this, gx, gy)) / TILE_SIZE,
+                                                static_cast<float>(gy) / TILE_SIZE) * TILE_SIZE;
+    tilt = next;
+    if (overscroll_px == 0 || !map_w || !map_h) return;
+    const auto after = pitch();
+    y += height * (before.lift - after.lift);
+    y += 0.5f * static_cast<float>(viewport_h) / zoom * (1.0f / before.scale - 1.0f / after.scale);
+    clamp_to_bounds(map_w, map_h);
+}
+
 void ViewportCamera::set_zoom(float level, int32_t anchor_dx, int32_t anchor_dy, uint32_t map_w, uint32_t map_h) {
-    if (!(level >= zoom::kSmallest && level <= zoom::kIn)) return;          // (also a NaN)
+    if (!(level >= zoom::kSmallest && level <= (overscroll_px > 0 ? zoom::kIn3D : zoom::kIn))) return;          // (also a NaN)
     if (overscroll_px > 0) {
         const double ax = static_cast<double>(anchor_dx);
         const double ay = static_cast<double>(anchor_dy);
         const double raw_x = static_cast<double>(x) + ax / static_cast<double>(zoom) - ax / static_cast<double>(level);
-        const double raw_y = static_cast<double>(y) + ay / static_cast<double>(zoom) - ay / static_cast<double>(level);
+        int32_t gx = 0, gy = 0;
+        pick_ground_at_offset(anchor_dx, anchor_dy, gx, gy);
+        const float anchor_height = sample_elevation_tiles(static_cast<float>(deck_pixel_x(*this, gx, gy)) / TILE_SIZE,
+                                                          static_cast<float>(gy) / TILE_SIZE) * TILE_SIZE;
+        const auto next = tilt.at(level);
+        const double raw_y = static_cast<double>(y) + ay / zoom_y() - ay / (level * next.scale)
+                           + anchor_height * (pitch().lift - next.lift);
         zoom = level;
         x = static_cast<float>(raw_x);
         y = static_cast<float>(raw_y);
@@ -161,7 +183,7 @@ bool ViewportCamera::world_to_screen(int32_t wx, int32_t wy, int32_t& sx, int32_
     }
     const double z = static_cast<double>(zoom);
     sx = view_x + static_cast<int32_t>(std::floor((static_cast<double>(wx) - static_cast<double>(x)) * z));
-    sy = view_y + static_cast<int32_t>(std::floor((static_cast<double>(wy) - static_cast<double>(y)) * z));
+    sy = view_y + static_cast<int32_t>(std::floor((static_cast<double>(wy) - static_cast<double>(y)) * zoom_y()));
     const int32_t margin = static_cast<int32_t>(static_cast<double>(TILE_SIZE) * z);
     return (sx >= view_x - margin && sx <= view_x + viewport_w &&
             sy >= view_y - margin && sy <= view_y + viewport_h);
@@ -177,7 +199,7 @@ bool ViewportCamera::screen_to_world(int32_t sx, int32_t sy, int32_t& wx, int32_
         wy = static_cast<int32_t>(y) + (sy - view_y);
     } else {
         wx = zoom::world_at(static_cast<double>(x), zoom, sx - view_x);
-        wy = zoom::world_at(static_cast<double>(y), zoom, sy - view_y);
+        wy = zoom::world_at(static_cast<double>(y), zoom_y(), sy - view_y);
     }
     return true;
 }
@@ -187,7 +209,7 @@ int32_t ViewportCamera::elevation_lift_px(int32_t wx_px, int32_t wy_px) const no
     const float h = elevation_sampler(elevation_ctx,
                                       static_cast<float>(wx_px) / static_cast<float>(TILE_SIZE),
                                       static_cast<float>(wy_px) / static_cast<float>(TILE_SIZE));
-    return static_cast<int32_t>(std::lround(static_cast<double>(h) * static_cast<double>(elevation_lift) *
+    return static_cast<int32_t>(std::lround(static_cast<double>(h) * static_cast<double>(pitch().lift) *
                                             static_cast<double>(TILE_SIZE)));
 }
 
@@ -201,7 +223,7 @@ void ViewportCamera::pick_ground_at_offset(int32_t off_x, int32_t off_y, int32_t
     const double inv_tile = 1.0 / static_cast<double>(TILE_SIZE);
     const double wx_tiles = (static_cast<double>(wx) + 0.5) * inv_tile;
     const double wz0 = (static_cast<double>(wy) + 0.5) * inv_tile;
-    const double k = static_cast<double>(elevation_lift);
+    const double k = static_cast<double>(pitch().lift);
     // Intersect the horizontal deck before tracing the bed below. Return
     // logical coordinates for all existing tile, food and ant hit tests.
     const int deck_y = wy + static_cast<int>(std::lround(k * 3.912 * TILE_SIZE));
@@ -214,7 +236,7 @@ void ViewportCamera::pick_ground_at_offset(int32_t off_x, int32_t off_y, int32_t
         }
     }
     constexpr double kMaxElevTiles = 4.50;
-    constexpr int kSteps = 56;
+    const int kSteps = std::max(56, static_cast<int>(std::ceil(k * 72.0)));
     const double wz_hi = wz0 + k * kMaxElevTiles;
     const double wz_lo = wz0 - 0.05;
     const double step = (wz_hi - wz_lo) / static_cast<double>(kSteps);
@@ -236,7 +258,7 @@ void ViewportCamera::pick_ground_at_offset(int32_t off_x, int32_t off_y, int32_t
         if (curr_f <= 0.0 && prev_f >= 0.0) {
             double lo = curr_z;
             double hi = prev_z;
-            for (int b = 0; b < 6; ++b) {
+            for (int b = 0; b < 12; ++b) {
                 const double mid = 0.5 * (lo + hi);
                 if (residual(mid) <= 0.0) lo = mid;
                 else hi = mid;
@@ -778,7 +800,7 @@ LayoutRect Renderer::map_view_rect(uint32_t map_w, uint32_t map_h) const {
     int32_t top = 0;
     int32_t map_screen_w = 0;
     int32_t map_screen_h = 0;
-    if (camera_.zoom == zoom::kNormal) {
+    if (camera_.zoom == zoom::kNormal && camera_.overscroll_px == 0) {
         left = view.x - static_cast<int32_t>(camera_.x);                          // where the world pixel (0, 0) is on the screen (ViewportCamera::world_to_screen)
         top = view.y - static_cast<int32_t>(camera_.y);
         map_screen_w = static_cast<int32_t>(map_w) * TILE_SIZE;
@@ -786,9 +808,9 @@ LayoutRect Renderer::map_view_rect(uint32_t map_w, uint32_t map_h) const {
     } else {
         const double z = static_cast<double>(camera_.zoom);
         left = view.x + static_cast<int32_t>(std::floor(-static_cast<double>(camera_.x) * z));
-        top = view.y + static_cast<int32_t>(std::floor(-static_cast<double>(camera_.y) * z));
+        top = view.y + static_cast<int32_t>(std::floor(-static_cast<double>(camera_.y) * camera_.zoom_y()));
         map_screen_w = static_cast<int32_t>(std::lround(static_cast<double>(map_w) * TILE_SIZE * z));
-        map_screen_h = static_cast<int32_t>(std::lround(static_cast<double>(map_h) * TILE_SIZE * z));
+        map_screen_h = static_cast<int32_t>(std::lround(static_cast<double>(map_h) * TILE_SIZE * camera_.zoom_y()));
     }
     const int32_t x0 = std::max(view.x, left);
     const int32_t y0 = std::max(view.y, top);
@@ -838,7 +860,9 @@ void Renderer::render_world(const ants::sim::WorldState& world,
             inputs.cam_x = (camera_.zoom == zoom::kNormal) ? camera_.world_x : static_cast<int32_t>(std::floor(camera_.x));
             inputs.cam_y = (camera_.zoom == zoom::kNormal) ? camera_.world_y : static_cast<int32_t>(std::floor(camera_.y));
             inputs.view_w = camera_.visible_w();
-            inputs.view_h = camera_.visible_h();
+            // A cliff-top ant can project many tiles north of its logical row.
+            const float extra = std::max(0.0f, camera_.pitch().lift - render3d::kLift);
+            inputs.view_h = camera_.visible_h() + static_cast<int32_t>(std::ceil(6.0f * TILE_SIZE * extra));
             inputs.cull_enabled = true;
         }
         inputs.viewer_team_id = hud_team_id_;
@@ -856,9 +880,11 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         inputs.include_fog = false;
         scene_list::build(world, grid, scene_cache_, inputs, scene_list_);
 
+        // Raised terrain may fill the viewport even when the zero-height map
+        // projects entirely below it. Both backends need the full 3D pass.
         const LayoutRect covered = flyover
             ? LayoutRect{0, 0, picture_.w, picture_.h}
-            : map_view_rect(grid.width(), grid.height());
+            : LayoutRect{camera_.view_x, camera_.view_y, camera_.viewport_w, camera_.viewport_h};
         if (!gl_world_3d) {
             render_world_gpu3d(world, grid, covered);
         } else {
@@ -874,6 +900,7 @@ void Renderer::render_world(const ants::sim::WorldState& world,
             vp.viewport_h = flyover ? picture_.h : camera_.viewport_h;
             vp.cam_x_px = camera_.x;
             vp.cam_y_px = camera_.y;
+            vp.tilt = camera_.tilt;
             vp.zoom = camera_.zoom;
             vp.hud_team_id = hud_team_id_;
             vp.time_sec = static_cast<float>(template_now_ms_) * 0.001f;
@@ -893,7 +920,6 @@ void Renderer::render_world(const ants::sim::WorldState& world,
             if (renderer_3d_->terrain().has_sim_elevation()) {
                 camera_.elevation_sampler = &sample_renderer3d_sim_elevation;
                 camera_.elevation_ctx = renderer_3d_.get();
-                camera_.elevation_lift = render3d::kLift;
             } else {
                 camera_.elevation_sampler = nullptr;
                 camera_.elevation_ctx = nullptr;

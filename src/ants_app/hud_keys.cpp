@@ -45,7 +45,7 @@ bool HUD::input_tick(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int
             return false;
         }
         step = minimap_scroll_step_px(mouse_x, mouse_y, camera.origin_screen_x(), camera.origin_screen_y(), zoom::map_screen(static_cast<int64_t>(map_w) * 32, camera.zoom),
-                                      zoom::map_screen(static_cast<int64_t>(map_h) * 32, camera.zoom), layout_,
+                                      zoom::map_screen(static_cast<int64_t>(map_h) * 32, camera.zoom_y()), layout_,
                                       minimap_rect_for_map(static_cast<int32_t>(map_w), static_cast<int32_t>(map_h)));
     } else if (!edge_scroll_disabled_ && !is_input_captured() && !(modern_3d_hud_ && hud_3d_.shields_point(mouse_x, mouse_y))) {
         step = edge_step(camera, mouse_x, mouse_y, rate, static_cast<int32_t>(map_w), static_cast<int32_t>(map_h));
@@ -237,7 +237,7 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
         const int32_t ox = plain ? camera.world_x : static_cast<int32_t>(std::floor(camera.x));
         const int32_t oy = plain ? camera.world_y : static_cast<int32_t>(std::floor(camera.y));
         detail::scroll_to_show(std::max(ant->px - 128, 0), std::max(ant->py - 128, 0), std::min(ant->px + 128, map_w), std::min(ant->py + 128, map_h),
-                               ox, oy, dx, dy, zoom::visible(layout_.view().w, camera.zoom), zoom::visible(layout_.view().h, camera.zoom));
+                               ox, oy, dx, dy, zoom::visible(layout_.view().w, camera.zoom), zoom::visible(layout_.view().h, camera.zoom_y()));
         if (plain) {
             camera.x = static_cast<float>(camera.world_x);          // (both fields describe the same origin)
             camera.y = static_cast<float>(camera.world_y);

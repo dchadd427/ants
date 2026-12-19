@@ -1069,6 +1069,8 @@ constexpr const char* kMeadowApronVs = R"GLSL(
 uniform mat4 u_viewProj;
 uniform vec2 u_mapSize;
 uniform float u_apronSpan;
+uniform float u_groundLift;
+uniform float u_horizon;
 uniform int u_vista;
 uniform float u_first;
 uniform float u_time;
@@ -1337,7 +1339,12 @@ void main() {
             return;
         }
         // Cap the projected lift at the south rim, even at the very tip of a swaying blade.
-        if (side==1) y=min(y,(p.y-u_mapSize.y-0.35)*1.30);
+        if (side==1) y=min(y,(p.y-u_mapSize.y-0.35)/max(0.76923,u_groundLift));
+    }
+    // Sink distant hedge rows behind the skyline instead of slicing crowns.
+    if (u_horizon>0.0 && p.y<0.0) {
+        y *= mix(1.0,0.32,smoothstep(2.0,4.0,u_groundLift)*smoothstep(3.0,9.0,-p.y));
+        if (u_vista>=2) y -= 6.0*smoothstep(u_horizon-1.0,u_horizon+1.0,-p.y);
     }
     v_worldPos = vec3(p.x,y,p.y);
     gl_Position = u_viewProj * vec4(v_worldPos,1.0);
@@ -1347,6 +1354,7 @@ void main() {
 constexpr const char* kMeadowApronFs = R"GLSL(
 in vec3 v_tint;
 uniform int u_vista;
+uniform float u_horizon;
 uniform int u_photo;
 uniform sampler2DArray u_turf;
 in vec3 v_worldPos;
@@ -1443,6 +1451,8 @@ void main() {
     vec2 outDelta = max(max(-p, p - u_mapSize), vec2(0.0));
     float borderDist = length(outDelta);
 
+    // The atmospheric pass fills beyond the north hedge at shallow pitches.
+    if (u_vista==1 && u_horizon>0.0 && -p.y>u_horizon+0.7*maNoise(p*0.3)) discard;
     float distanceOut = max(outDelta.x,outDelta.y);
     vec3 haze = vec3(0.62,0.61,0.42) * (u_skyColor * 0.52 + u_keyColor * 0.15);
     float mist = 0.28*smoothstep(4.0,9.5,distanceOut)+0.72*smoothstep(8.0,34.0,distanceOut);
@@ -1592,7 +1602,8 @@ void main() {
     vec3 N = normalize(vec3((tuft - 0.5) * 0.12 + (clump - 0.5) * 0.08, 1.0, (blades - 0.5) * 0.12));
     if (u_vista==1) {
         vec3 face = normalize(cross(dFdx(v_worldPos),dFdy(v_worldPos)));
-        N = normalize(N+face*sign(face.y)-vec3(0,1,0));
+        // Suppress faceted shading on the distant, sparsely tessellated strips.
+        N = normalize(N+(face*sign(face.y)-vec3(0,1,0))*(1.0-smoothstep(4.0,10.0,distanceOut)));
     }
     float NoL = max(dot(N, u_keyDir), 0.0);
     float NoF = max(dot(N, u_fillDir), 0.0);
@@ -1607,7 +1618,7 @@ void main() {
         lit = mix(lit, lit * vec3(0.82, 0.89, 0.86), farCalm * 0.42);
     }
 
-    if (u_vista==1) lit = mix(deepShade(lit,distanceOut),haze,mist);
+    if (u_vista==1) lit = mix(deepShade(lit,distanceOut),haze*0.48,mist*0.66);
     vec3 outCol = u_hyperrealism != 0 ? lit * 1.06 * u_lightMix.z : maToSrgb(maAces(lit * 1.06 * u_lightMix.z));
     float outAlpha = 1.0;
     if (u_flyoverFog.a > 0.001) {

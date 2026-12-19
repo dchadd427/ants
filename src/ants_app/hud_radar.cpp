@@ -520,7 +520,13 @@ void HUD::render_radar_in_rect(IRenderer& renderer, const assets::AssetArchive& 
     // the 16:9 view of 762 x 500 is bigger than a 16 x 16 map.)
     // (At a zoom the view shows view / zoom world pixels: the frame is the world that is seen, 442 x 440 or 762 x 500 at the zoom 1, half as much at 2, twice as much at 0.5)
     const int32_t seen_w = zoom::visible(layout_.view().w, camera.zoom);
-    const int32_t seen_h = zoom::visible(layout_.view().h, camera.zoom);
+    const int32_t seen_h = camera.visible_h();
+    int32_t frame_top = static_cast<int32_t>(camera.y);
+    if (camera.has_elevation() && camera.overscroll_px > 0) {
+        int32_t wx = 0, wy = 0;
+        camera.pick_ground_at_offset(camera.viewport_w / 2, camera.viewport_h / 2, wx, wy);
+        frame_top = wy - seen_h / 2;
+    }
     int32_t fl, ft, fr, fb;
     if (world_w_px <= seen_w) {
         fl = rx;
@@ -536,7 +542,7 @@ void HUD::render_radar_in_rect(IRenderer& renderer, const assets::AssetArchive& 
         fb = ry + rh;
     } else {
         const int32_t frame_h = to_image_y(seen_h) + 1;
-        ft = ry + to_image_y(static_cast<int32_t>(camera.y));
+        ft = ry + to_image_y(frame_top);
         fb = ft + frame_h;
         if (fb >= ry + rh) { fb = ry + rh; ft = fb - frame_h; }
     }
@@ -1186,7 +1192,13 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
     // 7. Crisp double-framed warm-white/gold Camera Viewport Box + optional Replay Ring
     renderer.set_clip_rect(rx, ry, rw, rh);
     const int32_t seen_w = zoom::visible(layout_.view().w, camera.zoom);
-    const int32_t seen_h = zoom::visible(layout_.view().h, camera.zoom);
+    const int32_t seen_h = camera.visible_h();
+    int32_t frame_top = static_cast<int32_t>(camera.y);
+    if (camera.has_elevation() && camera.overscroll_px > 0) {
+        int32_t wx = 0, wy = 0;
+        camera.pick_ground_at_offset(camera.viewport_w / 2, camera.viewport_h / 2, wx, wy);
+        frame_top = wy - seen_h / 2;
+    }
     int32_t fl, ft, fr, fb;
     if (world_w_px <= seen_w) {
         fl = rx;
@@ -1202,7 +1214,7 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         fb = ry + rh;
     } else {
         const int32_t frame_h = to_image_y(seen_h) + 1;
-        ft = ry + to_image_y(static_cast<int32_t>(camera.y));
+        ft = ry + to_image_y(frame_top);
         fb = ft + frame_h;
         if (fb >= ry + rh) { fb = ry + rh; ft = fb - frame_h; }
     }

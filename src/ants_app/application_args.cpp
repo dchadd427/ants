@@ -563,10 +563,10 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                 ++i;
                 cfg.show_fps_given = true;
             }
-        } else if (std::strcmp(argv[i], "--zoom") == 0) {                        // --zoom 0.05 .. 2: the zoom of the map view that a match starts with, the nearest level that its map offers (view_zoom.hpp)
+        } else if (std::strcmp(argv[i], "--zoom") == 0) {                        // --zoom 0.05 .. 16: the zoom of the map view that a match starts with, the nearest level that its map offers (view_zoom.hpp)
             std::string why;
             if (i + 1 >= argc) {
-                if (cfg.startup_error.empty()) cfg.startup_error = "--zoom needs a number from 0.05 to 2";
+                if (cfg.startup_error.empty()) cfg.startup_error = "--zoom needs a number from 0.05 to 16";
             } else if (zoom::parse_level(argv[++i], cfg.zoom, why, zoom::kIn3D)) {
                 cfg.zoom_given = true;
             } else if (cfg.startup_error.empty()) {

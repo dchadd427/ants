@@ -35,7 +35,7 @@ constexpr PictureText picture_words() {
 constexpr PictureText kPictureWords = picture_words();
 
 // The table. Texts are plain ASCII with no markup (a skin puts them in with its text calls). The original's own names stay in the hints, so that a player who knows the options window finds them.
-constexpr std::array<Row, 32> kRows = {{
+constexpr std::array<Row, 34> kRows = {{
     {kMaster, "master", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch | kShowLive | kShowNew, "Master volume", "Everything you hear", ""},
     {kMusic, "music", Section::Sound, Kind::Slider, 0, 100, 65, kBoth | kShowWatch, "Music volume", "The original's \"Music Volume\"", ""},
     {kEffects, "effects", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch, "Sound effects volume", "The original's \"Sound Volume\"", ""},
@@ -52,6 +52,8 @@ constexpr std::array<Row, 32> kRows = {{
     {kGraphicsQuality, "graphics_quality", Section::Video, Kind::Choice, 0, 3, kDefaultGraphicsQuality, kBoth | kShowWatch | kShowNew, "Graphics quality", "3D shadow, shader detail, and Auto resolution cap", "Low|Medium|High|Ultra"},
     {kShadows, "shadows", Section::Video, Kind::Switch, 0, 1, kDefaultShadows ? 1 : 0, kBoth | kShowWatch | kShowNew, "Shadows", "Dynamic 3D sun shadows under ants, hills and plants", "Off|On"},
     {kFpsLimit, "fps_limit", Section::Video, Kind::Choice, 0, 4, 0, kBoth | kShowWatch | kShowNew, "Frame rate limit", "Cap frame rate (Unlimited uses VSync)", "Unlimited|30|60|120|144"},
+    {kDynamicZoomTilt, "dynamic_zoom_tilt", Section::Video, Kind::Switch, 0, 1, 1, kShowDesktop | kShowWatch | kShowNew | kShowLive, "Dynamic Zoom Tilt", "Lower the camera for close-ups. Off keeps a fixed angle.", "Off|On"},
+    {kCameraTilt, "camera_tilt", Section::Video, Kind::Choice, 0, 2, 1, kShowDesktop | kShowWatch | kShowNew | kShowLive, "Camera Tilt", "Choose the 3D viewing angle from overhead to low.", "Classic|Balanced|Cinematic"},
     {kAntHealth, "ant_health", Section::Interface, Kind::Choice, 0, 2, static_cast<int>(health::When::Hurt), kBoth | kShowWatch | kShowNew, "Ant health", "Shows hit points: a bar over the ant, or a number at its lower right. Every ant has 10 at most.", "Hurt ants|All ants|Off"},
     {kHealthStyle, "ant_health_style", Section::Interface, Kind::Choice, 0, 1, static_cast<int>(health::Style::Bar), kBoth | kShowWatch | kShowNew, "Show health as", "A small bar over the ant, or a number at its lower right", "Bar|Number"},
     {kHealthChanges, "health_changes", Section::Interface, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Damage & heal numbers", "A small -N over an ant that loses hit points and +N over one that is healed at its hill", "Off|On"},
@@ -507,6 +509,8 @@ const char* MenuSettings::key(int row_id) noexcept {
         case kCursorSize:      return "cursor_size";
         case kGraphicsQuality: return "graphics_quality";
         case kShadows:         return "shadows";
+        case kDynamicZoomTilt: return "dynamic_zoom_tilt";
+        case kCameraTilt:      return "camera_tilt";
         case kZoomEnabled:     return "zoom_enabled";
         case kChatFilter:         return "chat_filter";
         case kTutorialBanner:     return "hide_tutorial_banner";
@@ -578,6 +582,10 @@ void MenuSettings::load(const ConfigStore& store) {
     std::string shadows_raw = store.get_string(key(kShadows), kDefaultShadows ? "on" : "off", 8);
     for (char& c : shadows_raw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     shadows = shadows_raw != "off" && shadows_raw != "0" && shadows_raw != "false";
+    camera_tilt = store.get_int(key(kCameraTilt), 1, 0, 3);
+    std::string tilt_raw = store.get_string(key(kDynamicZoomTilt), "on", 8);
+    for (char& c : tilt_raw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    dynamic_zoom_tilt = tilt_raw != "off" && tilt_raw != "0" && tilt_raw != "false";
     std::string zoom_enabled_raw = store.get_string(key(kZoomEnabled), "on", 8);
     for (char& c : zoom_enabled_raw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     zoom_enabled = zoom_enabled_raw != "off" && zoom_enabled_raw != "0" && zoom_enabled_raw != "false";
@@ -635,6 +643,8 @@ void MenuSettings::write(ConfigStore& store, int row_id) const {
         case kCursorSize:      store.set_int(key(kCursorSize), cursor_size); break;
         case kGraphicsQuality: store.set_string(key(kGraphicsQuality), graphics_quality_word(graphics_quality)); break;
         case kShadows:         store.set_string(key(kShadows), shadows ? "on" : "off"); break;
+        case kDynamicZoomTilt: store.set_string(key(kDynamicZoomTilt), dynamic_zoom_tilt ? "on" : "off"); break;
+        case kCameraTilt:      store.set_int(key(kCameraTilt), camera_tilt); break;
         case kZoomEnabled:     store.set_string(key(kZoomEnabled), zoom_enabled ? "on" : "off"); break;
         case kChatFilter:         store.set_string(key(kChatFilter), chat_filter_word(chat_filter)); break;
         case kTutorialBanner:     store.set_string(key(kTutorialBanner), hide_tutorial_banner ? "on" : "off"); break;
@@ -653,7 +663,7 @@ void MenuSettings::reset_all_to_defaults(ConfigStore& store) {
         // Audio
         "master", "Music Volume", "Sound Volume", "weather_volume", "cant_go_volume", "mute",
         // Video
-        "display_mode", "fullscreen", "monitor", "resolution", "web_resolution", "graphics_quality", "shadows", "fps_limit", "aspect",
+        "display_mode", "fullscreen", "monitor", "resolution", "web_resolution", "graphics_quality", "shadows", "dynamic_zoom_tilt", "camera_tilt", "fps_limit", "aspect",
         // Interface
         "ant_health", "hp_numbers", "ant_health_style", "health_changes", "show_fps", "show_ping",
         "Scroll Speed", "zoom_enabled", "zoom", "cursor_size", "chat_filter", "hide_tutorial_banner",

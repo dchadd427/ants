@@ -2521,7 +2521,6 @@ void test_elevated_3d_picking_and_rampdemo() {
         f.look_at(21, 17);
         f.cam.x = static_cast<float>(f.cam.world_x);
         f.cam.y = static_cast<float>(f.cam.world_y);
-        f.cam.elevation_lift = 0.7535541f;
         f.cam.elevation_sampler = [](const void*, float, float) noexcept { return 3.912f; };
         const auto p = sim::MovingPlatform::at(1, 6);
         f.cam.decks[1] = p;
@@ -2543,6 +2542,53 @@ void test_elevated_3d_picking_and_rampdemo() {
             }
         }
     }
+    for (const float z : {0.25f, 8.0f, 16.0f}) {
+        for (int preset : {0, 1, 2}) {
+            Fixture f;
+            f.cam.overscroll_px = 192;
+            f.cam.tilt = {true, preset};
+            f.cam.set_zoom(z, 0, 0, 128u, 128u);
+            check(f.cam.zoom == z, "3D viewport accepts the entire ladder");
+            // Trace a moving deck at an offset from its logical tile, then
+            // repeat on static ground using the very same viewport.
+            const auto deck = sim::MovingPlatform::at(1, 6);
+            f.cam.decks[1] = deck;
+            const int deck_x = deck.col() * 32 + 16, deck_y = deck.row * 32 + 48;
+            f.cam.elevation_sampler = [](const void*, float, float) noexcept { return 3.912f; };
+            f.cam.center_on(deck_x + deck.offset256() / 8, deck_y - f.cam.elevation_lift_px(deck_x, deck_y), 128u, 128u);
+            int dx = 0, dy = 0, hit_x = 0, hit_y = 0;
+            check(f.cam.world_to_screen_elevated(deck_x, deck_y, dx, dy) &&
+                  f.cam.screen_to_world_ground(dx, dy, hit_x, hit_y) &&
+                  hit_x / 32 == deck_x / 32 && hit_y / 32 == deck_y / 32, "tilted deck pick returns logical tile");
+            f.cam.decks = {};
+            f.cam.elevation_sampler = [](const void*, float, float) noexcept { return 1.9f; };
+            const int x = 48 * 32 + 16, y = 54 * 32 + 16;
+            f.cam.center_on(x, y - f.cam.elevation_lift_px(x, y), 128u, 128u);
+            int sx, sy, wx, wy;
+            check(f.cam.world_to_screen_elevated(x, y, sx, sy) &&
+                  f.cam.screen_to_world_ground(sx, sy, wx, wy) &&
+                  std::abs(wx - x) <= 2 && std::abs(wy - y) <= 3, "plateau picking within a screen pixel");
+        }
+    }
+    {
+        Fixture f;
+        f.cam.overscroll_px = 192;
+        const auto id = f.spawn(0, AntType::Combat, 18, 19);
+        f.settle();
+        f.cam.elevation_sampler = [](const void*, float, float) noexcept { return 1.9f; };
+        const int px = 18 * 32 + 16, py = 19 * 32 + 16;
+        f.cam.set_zoom(16.0f, 0, 0, 60u, 60u);
+        const int face = py - f.cam.elevation_lift_px(px, py) - f.cam.ant_top_offset(true) / 2;
+        f.cam.center_on(px, face, 60u, 60u);
+        int sx = 0, sy = 0;
+        f.cam.world_to_screen(px, face, sx, sy);
+        expect_cursor("macro face hover", f.cursor_px(sx, sy), CursorType::Select);
+        f.click(sx, sy);
+        check(f.selected(id), "click on face at maximum zoom");
+        f.hud.clear_selection();
+        f.hud.select_ants_in_rect(px - 3, face - 3, px + 3, face + 3, f.world(), false, &f.cam);
+        check(f.selected(id), "box over face at maximum zoom");
+    }
     // 1. Flat parity & elevated plateau/ramp oblique picking (#358)
     {
         Fixture f;
@@ -2559,7 +2605,6 @@ void test_elevated_3d_picking_and_rampdemo() {
         };
         f.cam.elevation_sampler = plateau_elev;
         f.cam.elevation_ctx = nullptr;
-        f.cam.elevation_lift = 0.7535541f;
 
         const uint32_t own = f.spawn(0, AntType::Worker, 18, 19);
         const uint32_t foe = f.spawn(1, AntType::Worker, 20, 19);
@@ -2630,6 +2675,19 @@ void test_elevated_3d_picking_and_rampdemo() {
             };
             for (const TileCoord& c : food_cells) {
                 check(grid.food_object_at_cell(c) >= 0, "RAMPDEMO plateau/cliff lollipop/pretzel cell is edible food");
+                for (float zoom_level : {0.25f, 16.0f}) {
+                    ViewportCamera camera{};
+                    camera.overscroll_px = 192;
+                    camera.zoom = zoom_level;
+                    camera.elevation_sampler = [](const void*, float, float) noexcept { return 1.9f; };
+                    const int px = c.x * 32 + 16, py = c.y * 32 + 16;
+                    camera.center_on(px, py - camera.elevation_lift_px(px, py), grid.width(), grid.height());
+                    int sx = 0, sy = 0, wx = 0, wy = 0;
+                    check(camera.world_to_screen_elevated(px, py, sx, sy) &&
+                          camera.screen_to_world_ground(sx, sy, wx, wy) &&
+                          grid.food_object_at_cell({wx / 32, wy / 32}) == grid.food_object_at_cell(c),
+                          "projected food resolves to the same object");
+                }
             }
             // Verify accidental SMALL.LVL ramp-blocking pretzels are gone
             check(grid.food_object_at_cell(TileCoord{31, 20}) < 0 &&
@@ -2649,7 +2707,6 @@ void test_elevated_3d_picking_and_rampdemo() {
         };
         f.cam.elevation_sampler = cliff_elev;
         f.cam.elevation_ctx = nullptr;
-        f.cam.elevation_lift = 0.7535541f;
 
         const uint32_t own = f.spawn(0, AntType::Worker, 16, 5);
         f.settle();

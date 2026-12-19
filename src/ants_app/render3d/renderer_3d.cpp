@@ -1075,18 +1075,23 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         half_w = half_h = view.flyover.start_backdrop.enabled && hyperrealism_preview_ ? 9.5f : 18.0f;
     } else {
         cam3d = Camera3D::from_2d(static_cast<double>(view.cam_x_px), static_cast<double>(view.cam_y_px),
-                                  view.zoom, LayoutRect{view.view_x, view.view_y, view.viewport_w, view.viewport_h});
+                                  view.zoom, LayoutRect{view.view_x, view.view_y, view.viewport_w, view.viewport_h}, view.tilt);
         z = cam3d.zoom;
         half_w = static_cast<float>(cam3d.half_w_tiles); half_h = static_cast<float>(cam3d.half_h_tiles);
         cx = static_cast<float>(cam3d.center_x_tiles);   cz = static_cast<float>(cam3d.center_z_tiles);
         min_tx = cx - half_w; max_tx = cx + half_w; min_tz = cz - half_h; max_tz = cz + half_h;
+        // Elevated objects on the near side project north into the view.
+        const float extra = 6.0f * std::max(0.0f, cam3d.lift() - kLift);
+        max_tz += extra;
+        half_h += extra;
         view_proj = cam3d.vp_world.data();
         overlay_ = {cam3d, {vp_x0 - fit.viewport.x, vp_y0 - fit.viewport.y, gl_vp_w, gl_vp_h},
                     static_cast<float>(log_w) / static_cast<float>(std::max(1, fit.viewport.w)),
                     static_cast<float>(log_h) / static_cast<float>(std::max(1, fit.viewport.h))};
-        const Vec3f vd = Camera3D::view_dir();
+        const Vec3f vd = cam3d.view_dir();
+        cam_up[1] = vd.z; cam_up[2] = -vd.y;
         view_dir[0] = vd.x; view_dir[1] = vd.y; view_dir[2] = vd.z;
-        camera_pos[0] = cx; camera_pos[1] = 20.0f * kSinTheta; camera_pos[2] = cz + 20.0f * kCosTheta;
+        camera_pos[0] = cx; camera_pos[1] = 20.0f * vd.y; camera_pos[2] = cz + 20.0f * vd.z;
     }
 
     // 1. Sync map/fog & collect visible fog-gated 3D instances and VFX
@@ -1910,6 +1915,10 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         ++stats_.terrain_draw_calls;
     }
 
+    // Keep the near lawn solid. Move the distant edge in from beyond the
+    // visible ground continuously as the camera lowers toward the hedge.
+    const float horizon = !flyover && sky_prog_ && cam3d.pitch.sine < 0.42f
+        ? 10.0f + 0.5f / (0.42f - cam3d.pitch.sine) : 0.0f;
     auto draw_meadow_apron = [&](float span_tiles, bool alpha_feather) {
         if (!apron_prog_ || sky_vao_ == 0u) return;
         if (alpha_feather) {
@@ -1928,6 +1937,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         apron_prog_.set_mat4("u_viewProj", view_proj);
         apron_prog_.set_vec2("u_mapSize", map_w, map_h);
         apron_prog_.set_float("u_apronSpan", span_tiles);
+        apron_prog_.set_float("u_groundLift", flyover ? 0.0f : cam3d.lift());
+        apron_prog_.set_float("u_horizon", horizon);
         apron_prog_.set_float("u_time", view.time_sec);
         apron_prog_.set_vec3("u_cameraPos", camera_pos);
         apron_prog_.set_vec4("u_flyoverFog", fly_fog4);
@@ -1981,6 +1992,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             if (max_tx > map_w) draw_side(3, min_tz, max_tz, map_h);
             apron_prog_.set_int("u_vista", 0); // shared by showcase and flyover
         }
+        apron_prog_.set_float("u_horizon", 0.0f);
+        apron_prog_.set_float("u_groundLift", 0.0f);
         ++stats_.terrain_draw_calls;
         gl::bind_vertex_array(0u);
         if (alpha_feather) { gl::depth_mask(gl::kTrue); gl::disable(gl::kBlend); }
@@ -2025,7 +2038,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 #endif
 
     // 6b. Late-Z Physical Rayleigh+Mie Atmospheric Skybox + Drifting Cumulus Clouds (early-Z skips covered terrain!)
-    if (flyover && sky_prog_ && sky_vao_ != 0u) {
+    if ((flyover || (horizon > 0.0f && min_tz < -horizon)) && sky_prog_ && sky_vao_ != 0u) {
         WebGpuPassScope sky_timer(web_gpu_timer_, WebGpuPass::Sky);
         gl::enable(gl::kDepthTest);
         gl::depth_mask(gl::kFalse);
@@ -2047,7 +2060,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             start_sky_prog_.set_float("u_aspect", aspect);
             start_sky_prog_.set_float("u_time", view.flyover.start_backdrop.cloud_time_sec);
             start_sky_prog_.set_int("u_quality", quality_int);
-            start_sky_prog_.set_vec3("u_skyHorizon", terrain_fly.fog_color);
+            start_sky_prog_.set_vec3("u_skyHorizon", flyover ? terrain_fly.fog_color : kSkyMistRgb);
             start_sky_prog_.set_vec3("u_zenithColor", sb_mood.sky_zenith);
             start_sky_prog_.set_vec3("u_midSkyColor", sb_mood.sky_mid);
             start_sky_prog_.set_vec3("u_horizonCool", sb_mood.horizon_cool);
@@ -2072,7 +2085,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             sky_prog_.set_vec3("u_keyDir", preset.terrain.key_dir);
             sky_prog_.set_float("u_time", view.time_sec);
             sky_prog_.set_vec3("u_skyTop", view.flyover.sky_top);
-            sky_prog_.set_vec3("u_skyHorizon", terrain_fly.fog_color);
+            sky_prog_.set_vec3("u_skyHorizon", flyover ? terrain_fly.fog_color : kSkyMistRgb);
         }
         gl::bind_vertex_array(sky_vao_);
         gl::draw_arrays(gl::kTriangles, 0, 3);
@@ -2080,7 +2093,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::depth_func(gl::kLess);
         gl::depth_mask(gl::kTrue);
         // Feather scenic backyard lawn apron seamlessly over the atmospheric sky & distant meadow hills
-        draw_meadow_apron(14.0f, true);
+        if (flyover) draw_meadow_apron(14.0f, true);
     }
 
     // 7. Translucent water over the pond bed and swimmers.

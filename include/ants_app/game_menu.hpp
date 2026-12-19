@@ -52,6 +52,8 @@ enum RowId : int {
     kGamepadDeadzone = 40,  // Controller analog stick deadzone percent (5..45, default 15), both desktop and web, remembered under `gamepad_deadzone`
     kGamepadSensitivity = 41, // Controller camera & virtual cursor sensitivity (10..100, default 50), both desktop and web, remembered under `gamepad_sensitivity`
     kGamepadGlyphs = 42,    // Controller button prompt glyph family (Auto, Xbox, PlayStation, Nintendo), both desktop and web, remembered under `gamepad_glyphs`
+    kDynamicZoomTilt = 44,
+    kCameraTilt = 45,
     kAutoPlayPotg = 43,     // Automatically play Play of the Game highlight clip on match end (default On), both desktop and web, remembered under `auto_play_potg`
 };
 inline constexpr const char* kDefaultWebResolution = "auto";
@@ -203,6 +205,8 @@ struct MenuSettings {
     bool graphics_quality_explicit{false};              // true when `graphics_quality` was explicitly present in settings or chosen by the user
     bool shadows{kDefaultShadows};  // 3D dynamic sun shadows: off by default on Web, on by default on desktop
     int32_t fps_limit{kDefaultFpsLimit};                // frame rate limit in FPS: 0 = Unlimited (tear-free VSync), else 30, 60, 120, or 144
+    bool dynamic_zoom_tilt{true};
+    int camera_tilt{1};
     bool zoom_enabled{true};        // map wheel and pinch zoom: on until a player switches it off (Off locks to original 1:1 FOV)
     DisplayMode display_mode{DisplayMode::Borderless};  // desktop display mode: Windowed, Borderless, or exclusive Fullscreen
     bool display_mode_explicit{false};                  // true when `display_mode` was explicitly set in settings.ini (applies to both menus and matches)
