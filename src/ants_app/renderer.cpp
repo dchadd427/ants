@@ -3,6 +3,7 @@
 #include "ants_app/render_backend_gpu.hpp"
 #include "ants_app/canvas_layout.hpp"
 #include "ants_app/png_encode.hpp"
+#include "ants_app/render3d/gpu3d_world.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -302,7 +303,9 @@ bool Renderer::init(SDL_Window* window,
 
     if (backend_kind == BackendKind::Gpu2d) {
         auto gpu = std::make_unique<SdlGpu2dBackend>();
-        if (!gpu->init(window)) {
+        // ANTS_GPU_DEBUG=1 turns on the SDL_GPU debug layer (D3D12 / Vulkan validation); the driver follows SDL_HINT_GPU_DRIVER.
+        const char* gpu_debug = SDL_getenv_unsafe("ANTS_GPU_DEBUG");
+        if (!gpu->init(window, nullptr, gpu_debug != nullptr && gpu_debug[0] == '1')) {
             std::cerr << "[Renderer] Failed to initialize SdlGpu2dBackend: " << gpu->last_error() << std::endl;
             archive_ = nullptr;
             return false;
@@ -463,6 +466,10 @@ void Renderer::shutdown() {
         renderer_3d_->shutdown();
         renderer_3d_.reset();
     }
+    if (gpu_world_3d_) {
+        gpu_world_3d_->shutdown();   // releases every 3D resource before the backend destroys the shared device
+        gpu_world_3d_.reset();
+    }
     view_3d_active_ = false;
     camera_.overscroll_px = 0;
     camera_.elevation_sampler = nullptr;
@@ -472,8 +479,28 @@ void Renderer::shutdown() {
 }
 
 bool Renderer::enable_view_3d(const std::string& override_models_dir, std::string* error_out) {
+    if (backend_ && backend_->kind() == BackendKind::Gpu2d) {
+        // Epic #339 Stage 2C: the live 3D world on the SDL_GPU RHI, sharing SdlGpu2dBackend's device and swapchain.
+        if (!gpu_world_3d_) gpu_world_3d_ = std::make_unique<render3d::gpu::Gpu3DWorldRenderer>();
+        if (!gpu_world_3d_->initialized() &&
+            !gpu_world_3d_->init(backend_->gpu_device(), SdlGpu2dBackend::canvas_format(), data_root_, override_models_dir,
+                                 error_out)) {
+            gpu_world_3d_.reset();
+            view_3d_active_ = false;
+            camera_.overscroll_px = 0;
+            return false;
+        }
+        gpu_world_3d_->set_team_colors(custom_team_colors_);
+        gpu_world_3d_->on_level_changed();
+        view_3d_active_ = true;
+        ensure_cursors_3d_loaded();
+        camera_.centre_small_maps = true;
+        camera_.overscroll_px = 6 * TILE_SIZE;
+        if (map_width_ > 0 && map_height_ > 0) camera_.clamp_to_bounds(map_width_, map_height_);
+        return true;
+    }
     if (!backend_ || backend_->kind() != BackendKind::Gl2d) {
-        if (error_out != nullptr) *error_out = "3D view requires the OpenGL 2D backend";
+        if (error_out != nullptr) *error_out = "3D view requires the OpenGL or SDL_GPU 2D backend";
         return false;
     }
     if (!renderer_3d_) {
@@ -523,6 +550,7 @@ void Renderer::set_custom_team_colors(const CustomTeamColors& overrides) {
     if (renderer_3d_) {
         renderer_3d_->set_team_colors(overrides);
     }
+    if (gpu_world_3d_) gpu_world_3d_->set_team_colors(overrides);
 }
 
 bool Renderer::parse_lighting_preset(const std::string& name, render3d::LightingPreset& out) noexcept {
@@ -726,6 +754,7 @@ void Renderer::set_level(const ants::assets::LevelData& level) {
             renderer_3d_->preload_level(scene_cache_, archive_);
         }
     }
+    if (gpu_world_3d_) gpu_world_3d_->on_level_changed();
 }
 
 void Renderer::begin_frame() {
@@ -783,9 +812,10 @@ void Renderer::render_world(const ants::sim::WorldState& world,
     deferred_digits_.clear();
     deferred_scores_.clear();
 
-    // Live 3D World Pass (active when --view 3d is enabled on Gl2dBackend; offscreen world images stay on 2D)
-    if (view_3d_active_ && renderer_3d_ && renderer_3d_->initialized() &&
-        !in_world_target_ && !backend_->get_render_target()) {
+    // Live 3D World Pass (active when --view 3d is enabled on Gl2dBackend, or on SdlGpu2dBackend through the Stage 2C
+    // SDL_GPU bridge; offscreen world images stay on 2D)
+    const bool gl_world_3d = view_3d_active_ && renderer_3d_ && renderer_3d_->initialized();
+    if ((gl_world_3d || gpu_world_3d_ready()) && !in_world_target_ && !backend_->get_render_target()) {
         backend_->flush_batch();
 
         // Build pure-C++ fog-gated SceneList once (single source of truth for 3D entities & 2D overlays).
@@ -829,41 +859,45 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         const LayoutRect covered = flyover
             ? LayoutRect{0, 0, picture_.w, picture_.h}
             : map_view_rect(grid.width(), grid.height());
-        render3d::Render3DViewParams vp{};
-        vp.canvas_w = canvas_w_;
-        vp.canvas_h = canvas_h_;
-        backend_->get_output_size(vp.output_w, vp.output_h);
-        vp.picture = picture_;
-        vp.covered = covered;
-        vp.view_x = flyover ? 0 : camera_.view_x;
-        vp.view_y = flyover ? 0 : camera_.view_y;
-        vp.viewport_w = flyover ? picture_.w : camera_.viewport_w;
-        vp.viewport_h = flyover ? picture_.h : camera_.viewport_h;
-        vp.cam_x_px = camera_.x;
-        vp.cam_y_px = camera_.y;
-        vp.zoom = camera_.zoom;
-        vp.hud_team_id = hud_team_id_;
-        vp.time_sec = static_cast<float>(template_now_ms_) * 0.001f;
-        vp.show_tile_grid = show_tile_grid;
-        vp.lighting_preset = lighting_preset_3d_;
-        vp.graphics_quality = graphics_quality_3d_;
-        vp.render_scale = render_scale_3d_;
-        vp.shadows_enabled = shadows_enabled_3d_;
-        vp.storm_seed = storm_seed_3d_;
-        vp.show_gpu_timings = show_gpu_timings_3d_;
-        vp.defer_gpu_timer_end = !flyover && defer_gpu_timer_end_3d_;
-        vp.flyover = flyover_camera_;
-        vp.tutorial_beacons = flyover ? nullptr : tutorial_beacons_;
-
-        renderer_3d_->render_world(world, grid, archive_, scene_cache_, scene_list_, vp);
-        camera_.decks = grid.canyon() ? grid.platforms() : decltype(camera_.decks){};
-        if (renderer_3d_->terrain().has_sim_elevation()) {
-            camera_.elevation_sampler = &sample_renderer3d_sim_elevation;
-            camera_.elevation_ctx = renderer_3d_.get();
-            camera_.elevation_lift = render3d::kLift;
+        if (!gl_world_3d) {
+            render_world_gpu3d(world, grid, covered);
         } else {
-            camera_.elevation_sampler = nullptr;
-            camera_.elevation_ctx = nullptr;
+            render3d::Render3DViewParams vp{};
+            vp.canvas_w = canvas_w_;
+            vp.canvas_h = canvas_h_;
+            backend_->get_output_size(vp.output_w, vp.output_h);
+            vp.picture = picture_;
+            vp.covered = covered;
+            vp.view_x = flyover ? 0 : camera_.view_x;
+            vp.view_y = flyover ? 0 : camera_.view_y;
+            vp.viewport_w = flyover ? picture_.w : camera_.viewport_w;
+            vp.viewport_h = flyover ? picture_.h : camera_.viewport_h;
+            vp.cam_x_px = camera_.x;
+            vp.cam_y_px = camera_.y;
+            vp.zoom = camera_.zoom;
+            vp.hud_team_id = hud_team_id_;
+            vp.time_sec = static_cast<float>(template_now_ms_) * 0.001f;
+            vp.show_tile_grid = show_tile_grid;
+            vp.lighting_preset = lighting_preset_3d_;
+            vp.graphics_quality = graphics_quality_3d_;
+            vp.render_scale = render_scale_3d_;
+            vp.shadows_enabled = shadows_enabled_3d_;
+            vp.storm_seed = storm_seed_3d_;
+            vp.show_gpu_timings = show_gpu_timings_3d_;
+            vp.defer_gpu_timer_end = !flyover && defer_gpu_timer_end_3d_;
+            vp.flyover = flyover_camera_;
+            vp.tutorial_beacons = flyover ? nullptr : tutorial_beacons_;
+
+            renderer_3d_->render_world(world, grid, archive_, scene_cache_, scene_list_, vp);
+            camera_.decks = grid.canyon() ? grid.platforms() : decltype(camera_.decks){};
+            if (renderer_3d_->terrain().has_sim_elevation()) {
+                camera_.elevation_sampler = &sample_renderer3d_sim_elevation;
+                camera_.elevation_ctx = renderer_3d_.get();
+                camera_.elevation_lift = render3d::kLift;
+            } else {
+                camera_.elevation_sampler = nullptr;
+                camera_.elevation_ctx = nullptr;
+            }
         }
 
         if (flyover) {

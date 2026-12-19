@@ -1781,3 +1781,37 @@ endif()
 
 add_test(NAME test_gpu3d_rhi COMMAND test_gpu3d_rhi)
 set_tests_properties(test_gpu3d_rhi PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Epic #339 Stage 2C: live 3D gameplay on the SDL_GPU RHI (SceneList / Grid / Camera3D bridge, headless DX12/Vulkan world frames, live Renderer + HUD)
+add_executable(test_gpu3d_gameplay
+    test_gpu3d_gameplay.cpp
+)
+
+target_include_directories(test_gpu3d_gameplay PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_gpu3d_gameplay PRIVATE
+    ants_app
+    ants_ai
+    ants_net
+    ants_sim
+    ants_assets
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_gpu3d_gameplay PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_gpu3d_gameplay PRIVATE ws2_32 winmm crypt32)
+    ants_copy_sdl3_runtime(test_gpu3d_gameplay)
+endif()
+
+add_test(NAME test_gpu3d_gameplay COMMAND test_gpu3d_gameplay)
+set_tests_properties(test_gpu3d_gameplay PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

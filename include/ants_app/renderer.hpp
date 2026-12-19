@@ -33,6 +33,9 @@ namespace ants::app {
 
 namespace render3d {
 class Renderer3D;
+namespace gpu {
+class Gpu3DWorldRenderer;
+}  // namespace gpu
 struct PodiumStageParams;
 struct AntPortraitRequest;
 struct TutorialBeacon3D;
@@ -732,6 +735,9 @@ public:
     void set_tutorial_beacons(const std::vector<render3d::TutorialBeacon3D>* beacons) noexcept { tutorial_beacons_ = beacons; }
     render3d::Renderer3D* renderer_3d() noexcept { return renderer_3d_.get(); }
     const render3d::Renderer3D* renderer_3d() const noexcept { return renderer_3d_.get(); }
+    /// Epic #339 Stage 2C: the live 3D world on the SDL_GPU RHI (set when the 3D view runs on SdlGpu2dBackend).
+    render3d::gpu::Gpu3DWorldRenderer* gpu_world_3d() noexcept { return gpu_world_3d_.get(); }
+    const render3d::gpu::Gpu3DWorldRenderer* gpu_world_3d() const noexcept { return gpu_world_3d_.get(); }
     SDL_Renderer* get_sdl_renderer() const noexcept { return backend_ ? backend_->sdl_renderer() : nullptr; }
     IRenderBackend2D* backend() const noexcept { return backend_.get(); }
     BackendKind backend_kind() const noexcept { return backend_ ? backend_->kind() : BackendKind::Sdl2d; }
@@ -1079,7 +1085,13 @@ private:
     std::vector<TransientEffect> transient_effects_{};
     uint32_t sub_tick_ms_{0};
     std::unique_ptr<render3d::Renderer3D> renderer_3d_;
+    std::unique_ptr<render3d::gpu::Gpu3DWorldRenderer> gpu_world_3d_;
     bool view_3d_active_{false};
+    bool gpu_world_3d_ready() const noexcept;
+    bool has_3d_overlay_projection() const noexcept;
+    render3d::OverlayProjection::Point overlay_ant_point_3d(uint32_t id, int32_t px, int32_t py) const noexcept;
+    render3d::OverlayProjection::Point overlay_ground_point_3d(int32_t px, int32_t py) const noexcept;
+    void render_world_gpu3d(const ants::sim::WorldState& world, const ants::sim::Grid& grid, const LayoutRect& covered);
     bool in_world_image_{false};
     render3d::LightingPreset lighting_preset_3d_{};
     uint32_t storm_seed_3d_{0u};

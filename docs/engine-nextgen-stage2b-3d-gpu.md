@@ -6,7 +6,7 @@ and a scene renderer that composites the 3D world into the same canvas the 2D HU
 swapchain (Direct3D 12, Vulkan or Metal), no OpenGL and no DWM interop.
 
 The OpenGL 3.3 / WebGL2 path (`Gl2dBackend` + `Renderer3D`) is untouched and stays the default (`--backend gl`). Wiring the game's `SceneList`
-into this renderer is the next milestone (see [Handoff](#handoff-milestone-c-stage-3-stage-4)).
+into this renderer is Milestone C ([live 3D gameplay on the SDL_GPU RHI](engine-nextgen-stage2c-3d-gpu-wiring.md)).
 
 ## Architecture
 
@@ -99,10 +99,7 @@ Also: GCC 13 `-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -
 
 ## Handoff (Milestone C, Stage 3, Stage 4)
 
-- **Milestone C, game wiring:** with `--backend gpu`, `Renderer::enable_view_3d` still refuses 3D (it needs `Gl2dBackend`), so the match uses the
-  2D world. Next: build a `Gpu3DFrame` from `SceneList` (terrain elevation from the level, GLB packs through `gltf_gpu` into
-  `Gpu3DModelVertex` + pose textures, `vfx_3d_collect` output into billboards / discs / beams), take the camera from `Camera3D`
-  (`gl_clip_to_gpu_clip(vp_world)`), and composite into `map_view_rect` through `begin_external_target()`.
+- **Milestone C, game wiring:** done, see [live 3D gameplay on the SDL_GPU RHI](engine-nextgen-stage2c-3d-gpu-wiring.md).
 - **Visual parity** with the GL world shaders (2,000-line `shaders_3d_world.inc`: tile atlas, masks, fog of war, glows, ripples, sky) is not
   attempted here; the Stage 2B shaders are the pipeline foundation.
 - **Metal:** the MSL is generated and structurally checked, but it has not been compiled on macOS yet. Run `test_gpu3d_rhi` on a Mac.

@@ -891,8 +891,8 @@ void Renderer::draw_overlays(const SceneList& scene, bool skip_3d_vfx) {
             }
             case SceneOverlayKind::SelectionMarker: {
                 const SceneSelectionMarker& mk = scene.selection_markers[entry.index];
-                if (skip_3d_vfx && renderer_3d_ && backend_) {
-                    const auto point = renderer_3d_->ant_point(mk.ant_id, mk.px, mk.py);
+                if (skip_3d_vfx && has_3d_overlay_projection() && backend_) {
+                    const auto point = overlay_ant_point_3d(mk.ant_id, mk.px, mk.py);
                     const float margin_3d = 160.0f * std::max(1.0f, camera_.zoom);
                     if (point.x < -margin_3d || point.x > static_cast<float>(canvas_w_) + margin_3d ||
                         point.y < -margin_3d || point.y > static_cast<float>(canvas_h_) + margin_3d) break;
@@ -938,7 +938,7 @@ void Renderer::draw_overlays(const SceneList& scene, bool skip_3d_vfx) {
             case SceneOverlayKind::HillBrackets: {
                 if (!scene.has_hill_brackets || (!view_3d_active_ && !archive_)) break;
                 const SceneHillBrackets& hb = scene.hill_brackets;
-                if (skip_3d_vfx && renderer_3d_ && backend_) {
+                if (skip_3d_vfx && has_3d_overlay_projection() && backend_) {
                     // 100% original modern tactical corner brackets for selected 3D anthills (respecting custom team color when set).
                     const size_t t = static_cast<size_t>(hud_team_id_ & 3u);
                     Color4u8 hill_core{76, 235, 152, 255};
@@ -947,7 +947,7 @@ void Renderer::draw_overlays(const SceneList& scene, bool skip_3d_vfx) {
                         hill_core = Color4u8{c.r, c.g, c.b, 255};
                     }
                     const Color4u8 hill_gold{244, 198, 96, 245};
-                    draw_modern_brackets_3d(*backend_, renderer_3d_->ground_point(hb.px, hb.py),
+                    draw_modern_brackets_3d(*backend_, overlay_ground_point_3d(hb.px, hb.py),
                                             4.0f, 62.0f, 60.0f, camera_.zoom,
                                             hill_core, hill_gold, true);
                     break;
