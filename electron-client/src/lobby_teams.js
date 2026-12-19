@@ -690,7 +690,74 @@
     };
   }
 
+  // ---- Ready-up nudge (#234): when the host presses START while people are not ready, the host's client says so in
+  // the room chat (printable ASCII, 100 characters, the room's own limit) and each unready person's client shows a banner.
+  const READY_NUDGE_TAG = '[READY?]';
+  const READY_NUDGE_LIMIT = 100;
+  const READY_NUDGE_SEND_GAP_MS = 8000; // the host: at most one nudge in this time (the room chat's own flood limit stands behind it)
+  const READY_NUDGE_SHOW_GAP_MS = 4000; // a guest: at most one banner in this time
+
+  function nudgeToken(name, max) {
+    const t = String(name == null ? '' : name)
+      .replace(/[^\x20-\x7e]/g, '')
+      .replace(/[[\]<>@]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return t.length > max ? t.slice(0, max).trim() : t;
+  }
+
+  function buildReadyNudgeText(hostName, waitingNames, limit) {
+    const max = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : READY_NUDGE_LIMIT;
+    const host = nudgeToken(hostName, 16) || 'Host';
+    const names = (Array.isArray(waitingNames) ? waitingNames : []).map((n) => nudgeToken(n, 16)).filter(Boolean);
+    const lead = READY_NUDGE_TAG + ' ' + host + ' wants to start - ';
+    const tail = ' Click READY UP!';
+    for (let shown = names.length; shown >= 1; shown--) {
+      const rest = names.length - shown;
+      const list = names.slice(0, shown).join(', ') + (rest > 0 ? ' +' + rest + ' more' : '');
+      const text = lead + 'waiting on ' + list + '.' + tail;
+      if (text.length <= max) return text;
+    }
+    return (lead + 'not everyone is ready.' + tail).slice(0, max);
+  }
+
+  function isReadyNudgeText(text) {
+    return typeof text === 'string' && text.startsWith(READY_NUDGE_TAG + ' ');
+  }
+
+  function gapElapsed(lastAt, now, gapMs) {
+    const n = Number(now);
+    const l = Number(lastAt);
+    if (!Number.isFinite(n)) return false;
+    if (!Number.isFinite(l) || l <= 0) return true;
+    return n < l || n - l >= gapMs;
+  }
+
+  function canSendReadyNudge(lastSentAt, now) {
+    return gapElapsed(lastSentAt, now, READY_NUDGE_SEND_GAP_MS);
+  }
+
+  // A banner is for a person who must ready, has not, and only when the line comes from the room's current leader
+  // (chat text is untrusted: a line from anyone else, or one that is not the tagged text, is just chat).
+  function shouldShowReadyNudge(o) {
+    const x = o || {};
+    if (!isReadyNudgeText(x.text)) return false;
+    if (x.isLeader || x.isReady || !x.mustReady) return false;
+    const author = String(x.author || '').trim().toLowerCase();
+    const leader = String(x.leaderName || '').trim().toLowerCase();
+    if (!author || author !== leader) return false;
+    return gapElapsed(x.lastShownAt, x.now, READY_NUDGE_SHOW_GAP_MS);
+  }
+
   return {
+    READY_NUDGE_TAG,
+    READY_NUDGE_LIMIT,
+    READY_NUDGE_SEND_GAP_MS,
+    READY_NUDGE_SHOW_GAP_MS,
+    buildReadyNudgeText,
+    isReadyNudgeText,
+    canSendReadyNudge,
+    shouldShowReadyNudge,
     NO_TEAM,
     SEAT_TEAM,
     DEFAULT_SEAT_LABELS,
