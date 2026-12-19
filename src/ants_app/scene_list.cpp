@@ -274,6 +274,10 @@ void build_structure_layer(const ants::sim::WorldState& world,
             cache.valid ? cache.anim_id_powerup[i] : resolve_named_anim(inputs.archive, kPowerUpNames[i], kPowerUpFallbacks[i]);
     }
 
+    auto has_block2_object = [&](int32_t c, int32_t r) {
+        const size_t idx = static_cast<size_t>(r) * cache.width + static_cast<size_t>(c);
+        return idx < cache.object_index_by_cell.size() && cache.object_index_by_cell[idx] >= 0;
+    };
     for (int32_t r = b.r0; r <= b.r1; ++r) {
         for (int32_t c = b.c0; c <= b.c1; ++c) {
             // 1. Static object anchored on this cell
@@ -318,6 +322,14 @@ void build_structure_layer(const ants::sim::WorldState& world,
             } else if (cell.has_lunchbox() && explored(c, r)) {
                 out.structures.push_back(
                     SceneStructure{SceneStructureKind::Lunchbox, anim_lunchbox, ants::sim::TILE_LUNCHBOX, c, r, 0u, false});
+            } else if (grid.canyon() && cache.valid && cell.has_food() && cell.anchor_x == c && cell.anchor_y == r &&
+                       explored(c, r) &&
+                       !has_block2_object(c, r)) {
+                // The runtime centerpiece pizza of a Grand Canyon deck (#400) has no Block 2 object behind it.
+                const int32_t stage = cache.food_stage_anim_id(cell.interactive_id);
+                if (stage >= 0)
+                    out.structures.push_back(
+                        SceneStructure{SceneStructureKind::Food, stage, cell.interactive_id, c, r, 0u, false});
             } else if (cell.has_powerup() && visible(c, r) && cell.powerup_type >= 1 && cell.powerup_type <= 5) {
                 out.structures.push_back(SceneStructure{SceneStructureKind::PowerUp, anim_powerup[cell.powerup_type],
                                                         powerup_tile_id_for_type(cell.powerup_type), c, r, cell.powerup_type, false});

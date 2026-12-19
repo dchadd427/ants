@@ -1,4 +1,4 @@
-// Static geometry, with the three deck origins supplied in one uniform.
+// Static geometry, with the three deck origins supplied in one uniform. Each deck is 4 x 3 tiles (#400).
 // Material IDs: riverbed, sandstone, timber, black iron, rivets, pier stone.
 constexpr char kCanyonVs[] = R"GLSL(
 layout(location=0) in vec3 position;
@@ -53,7 +53,7 @@ void main() {
         c+=vec3(.16,.2,.19)*(1.-smoothstep(.0,.09,abs(d-.74)))*silt;
         c*=.36+.64*smoothstep(0.,3.8,5.-abs(p.x-22.));
         for(int i=0;i<3;++i) {
-            vec2 q=abs(p-vec2(u_decks[i]+1.86,8.46+float(i)*10.))-vec2(1.48,.96);
+            vec2 q=abs(p-vec2(u_decks[i]+2.36,8.96+float(i)*10.))-vec2(1.98,1.46);
             c*=.15+.85*smoothstep(-.14,.28,max(q.x,q.y));
         }
     } else if (m==1) {
@@ -141,7 +141,7 @@ std::vector<CanyonVertex> canyon_mesh() {
         const float z = 7 + static_cast<float>(i)*10;
         lane = -1;
         for (float x : {16.0f, 27.0f}) {
-            for (float dz : {-.22f, 2.0f}) {
+            for (float dz : {-.22f, 3.0f}) {
                 box(x, top, z+dz, 1, .14f, .22f, 5, 1);
                 for (float dx : {.04f,.78f}) {
                     box(x+dx, top, z+dz, .18f, .39f, .2f, 3, 1);
@@ -150,20 +150,20 @@ std::vector<CanyonVertex> canyon_mesh() {
             }
         }
         lane = static_cast<float>(i);
-        box(.08f, top-.39f, z+.06f, 2.84f, .25f, 1.9f, 3, .68f);
-        for (int j = 0; j < 9; ++j) {
-            const float dz = static_cast<float>(j)*.222f;
+        box(.08f, top-.39f, z+.06f, 3.84f, .25f, 2.9f, 3, .68f);
+        for (int j = 0; j < 13; ++j) {
+            const float dz = static_cast<float>(j)*.2305f;
             const float value = .84f+.07f*static_cast<float>((j*7)%5);
-            box(.01f, top-.165f, z+dz, 2.98f, .165f, .208f, 2, value);
+            box(.01f, top-.165f, z+dz, 3.98f, .165f, .208f, 2, value);
         }
-        for (float x : {.16f, 2.68f}) {
-            box(x, top-.48f, z-.02f, .16f, .51f, 2.04f, 3, 1);
-            for (float dz : {.09f,.53f,1.40f,1.85f})
+        for (float x : {.16f, 3.68f}) {
+            box(x, top-.48f, z-.02f, .16f, .51f, 3.04f, 3, 1);
+            for (float dz : {.09f,.80f,2.10f,2.85f})
                 box(x+.045f, top+.03f, z+dz, .07f, .025f, .07f, 4, 1);
         }
-        for (float dz : {-.03f,1.94f}) {
-            box(.02f, top-.24f, z+dz, 2.96f, .31f, .09f, 2, .88f);
-            for (float x : {.10f,1.43f,2.73f}) {
+        for (float dz : {-.03f,2.94f}) {
+            box(.02f, top-.24f, z+dz, 3.96f, .31f, .09f, 2, .88f);
+            for (float x : {.10f,1.95f,3.73f}) {
                 box(x, top-.32f, z+dz-.01f, .17f, .405f, .12f, 3, 1);
                 box(x+.05f, top-.11f, z+dz+.11f, .07f, .07f, .02f, 4, 1);
             }
