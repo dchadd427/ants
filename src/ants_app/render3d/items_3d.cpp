@@ -102,30 +102,58 @@ void fit_obstacle(const ants::sim::WorldState& world, const SceneStructure& obje
                   float& x, float& z, float& scale) noexcept {
     constexpr int radius = kFootprintRadius;
     constexpr int span = 2 * radius + 1;
-    constexpr float inset = 0.04f;
+    constexpr float kRectInset = 0.04f;
+    constexpr float kUnionInset = 0.01f;
+    constexpr float kMinScaleRatio = 0.85f;
+
+    if (object.kind == SceneStructureKind::Food || scale <= 0.0f) return;
+
     const int ax = object.anchor_col;
     const int az = object.anchor_row;
-    if (world.cells.size() != static_cast<size_t>(world.width) * world.height ||
-        size[0] <= 0.0f || size[2] <= 0.0f) return;
+    const int map_w = static_cast<int>(world.width);
+    const int map_h = static_cast<int>(world.height);
+    if (ax < 0 || ax >= map_w || az < 0 || az >= map_h) return;
+    if (world.cells.size() != static_cast<size_t>(world.width) * static_cast<size_t>(world.height) ||
+        size[0] <= 0.0f || size[2] <= 0.0f) {
+        return;
+    }
 
-    // For each bottom row, each column can be the shortest column in
-    // a rectangle. Extend it sideways while all columns are tall enough.
+    // Props whose drawing anchor cell is already solid sit directly on their intended 1998 tile
+    // footprint and retain full natural pack placement and scale (avoiding single-rectangle AABB
+    // downscaling on angled or multi-tile props such as sling, stick1, chicken, and buglass).
+    const auto& anchor_cell =
+        world.cells[static_cast<size_t>(az) * static_cast<size_t>(world.width) + static_cast<size_t>(ax)];
+    if (anchor_cell.static_solid) return;
+
     std::array<int, span> heights{};
-    float best = 0.0f;
+    float best_rect = 0.0f;
     float best_distance = 0.0f;
     float best_x = x;
     float best_z = z;
+    int min_col = map_w;
+    int max_col = -1;
+    int min_row = map_h;
+    int max_row = -1;
     const float mid_x = lower[0] + size[0] * 0.5f;
     const float mid_z = lower[2] + size[2] * 0.5f;
-    for (int row = std::max(0, az - radius); row <= az + radius && row < static_cast<int>(world.height); ++row) {
-        for (size_t i = 0; i < heights.size(); ++i) {
+
+    for (int row = std::max(0, az - radius); row <= az + radius && row < map_h; ++row) {
+        for (size_t i = 0u; i < heights.size(); ++i) {
             const int col = ax - radius + static_cast<int>(i);
-            if (col < 0 || col >= static_cast<int>(world.width)) continue;
-            const auto& cell = world.cells[static_cast<size_t>(row) * world.width + static_cast<size_t>(col)];
-            const bool owned = owns_cell(object, cell, col, row);
-            heights[i] = owned && cell.static_solid && cell.interactive_id == object.tile_id ? heights[i] + 1 : 0;
+            if (col < 0 || col >= map_w) continue;
+            const auto& cell =
+                world.cells[static_cast<size_t>(row) * static_cast<size_t>(world.width) + static_cast<size_t>(col)];
+            const bool owned_solid =
+                owns_cell(object, cell, col, row) && cell.static_solid && cell.interactive_id == object.tile_id;
+            heights[i] = owned_solid ? heights[i] + 1 : 0;
+            if (owned_solid) {
+                min_col = std::min(min_col, col);
+                max_col = std::max(max_col, col);
+                min_row = std::min(min_row, row);
+                max_row = std::max(max_row, row);
+            }
         }
-        for (size_t i = 0; i < heights.size(); ++i) {
+        for (size_t i = 0u; i < heights.size(); ++i) {
             const int h = heights[i];
             if (h == 0) continue;
             size_t left = i;
@@ -134,25 +162,53 @@ void fit_obstacle(const ants::sim::WorldState& world, const SceneStructure& obje
             while (right < heights.size() && heights[right] >= h) ++right;
             const float w = static_cast<float>(right - left);
             const float depth = static_cast<float>(h);
-            const float fit = std::min({scale, (w - 2.0f * inset) / size[0], (depth - 2.0f * inset) / size[2]});
+            const float fit =
+                std::min({scale, (w - 2.0f * kRectInset) / size[0], (depth - 2.0f * kRectInset) / size[2]});
             const float cx = static_cast<float>(ax - radius + static_cast<int>(left)) + w * 0.5f;
             const float cz = static_cast<float>(row + 1) - depth * 0.5f;
             const float dx = cx - (x + mid_x * scale);
             const float dz = cz - (z + mid_z * scale);
             const float distance = dx * dx + dz * dz;
-            if (fit > best || (fit == best && distance < best_distance)) {
-                best = fit;
+            if (fit > best_rect || (fit == best_rect && distance < best_distance)) {
+                best_rect = fit;
                 best_distance = distance;
                 best_x = cx - mid_x * fit;
                 best_z = cz - mid_z * fit;
             }
         }
     }
-    // Passable decorations and snapshots without ownership retain pack placement.
-    if (best > 0.0f) {
+
+    // Purely passable decals or snapshots without owned solid tiles keep pack placement.
+    if (min_col > max_col) return;
+
+    const float min_allowed_scale = scale * kMinScaleRatio;
+    if (best_rect >= min_allowed_scale) {
         x = best_x;
         z = best_z;
-        scale = best;
+        scale = best_rect;
+        return;
+    }
+
+    // Angled/L-shaped passable-anchor props (e.g. pizzatube) shift cleanly into their owned solid
+    // union bounds when that preserves natural scale; partially-solid sticks (e.g. stick2a) stay unscaled.
+    const float union_w = static_cast<float>(max_col - min_col + 1);
+    const float union_d = static_cast<float>(max_row - min_row + 1);
+    const float union_fit =
+        std::min({scale, (union_w - 2.0f * kUnionInset) / size[0], (union_d - 2.0f * kUnionInset) / size[2]});
+    if (union_fit >= min_allowed_scale) {
+        const float half_w = 0.5f * size[0] * union_fit;
+        const float half_d = 0.5f * size[2] * union_fit;
+        const float lo_cx = static_cast<float>(min_col) + kUnionInset + half_w;
+        const float hi_cx = static_cast<float>(max_col + 1) - kUnionInset - half_w;
+        const float lo_cz = static_cast<float>(min_row) + kUnionInset + half_d;
+        const float hi_cz = static_cast<float>(max_row + 1) - kUnionInset - half_d;
+        const float raw_cx = x + mid_x * scale;
+        const float raw_cz = z + mid_z * scale;
+        const float cx = (lo_cx <= hi_cx) ? std::clamp(raw_cx, lo_cx, hi_cx) : 0.5f * (lo_cx + hi_cx);
+        const float cz = (lo_cz <= hi_cz) ? std::clamp(raw_cz, lo_cz, hi_cz) : 0.5f * (lo_cz + hi_cz);
+        x = cx - mid_x * union_fit;
+        z = cz - mid_z * union_fit;
+        scale = union_fit;
     }
 }
 

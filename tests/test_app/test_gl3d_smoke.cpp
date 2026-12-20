@@ -456,7 +456,7 @@ int main(int argc, char* argv[]) {
 
     const std::string models_dir = ants::app::render3d::discover_models_3d_dir({}, {});
     if (!models_dir.empty()) {
-        TEST_CASE("Issue #217: packed obstacle bounds stay inside official solid tiles") {
+        TEST_CASE("Issue #217 & #468: passable-anchor obstacles shift cleanly while food & multi-tile props keep natural scale") {
             using namespace ants::app::render3d;
             ModelPackBundle pack;
             ASSERT_TRUE(pack.load_from_dir(models_dir, false, nullptr));
@@ -480,7 +480,9 @@ int main(int argc, char* argv[]) {
                         ASSERT_TRUE(pack.items_pack().read_entry(m->id + ".glb", data, bytes));
                         BakedGltfCpu cpu;
                         ASSERT_TRUE(bake_glb_cpu(data, bytes, false, cpu));
+                        const auto& anchor_cell = world.cells[static_cast<size_t>(r) * world.width + static_cast<size_t>(c)];
                         ants::app::SceneStructure obj{};
+                        obj.kind = anchor_cell.is_food ? ants::app::SceneStructureKind::Food : ants::app::SceneStructureKind::StaticObject;
                         obj.tile_id = tile.tile_index;
                         obj.anchor_col = static_cast<int32_t>(c);
                         obj.anchor_row = static_cast<int32_t>(r);
@@ -490,7 +492,8 @@ int main(int argc, char* argv[]) {
                         fit_obstacle(world, obj, cpu.bbox_min, cpu.size, x, z, scale);
                         const bool solid = std::any_of(world.cells.begin(), world.cells.end(), [&](const auto& cell) {
                             return cell.static_solid && cell.interactive_id == obj.tile_id &&
-                                   cell.anchor_x == obj.anchor_col && cell.anchor_y == obj.anchor_row;
+                                   ((cell.anchor_x == obj.anchor_col && cell.anchor_y == obj.anchor_row) ||
+                                    (&cell == &anchor_cell));
                         });
                         if (!solid && (lvl.get_cell_layer1(c, r).flags & 1u) == 0u) {
                             ASSERT_EQ(scale, m->scale);
@@ -504,26 +507,24 @@ int main(int argc, char* argv[]) {
                         const float east = x + scale * cpu.bbox_max[0];
                         const float north = z + scale * cpu.bbox_min[2];
                         const float south = z + scale * cpu.bbox_max[2];
-                        ASSERT_TRUE(scale > 0.0f && scale <= m->scale);
+                        ASSERT_TRUE(scale >= 0.85f * m->scale && scale <= m->scale);
+                        if (obj.kind == ants::app::SceneStructureKind::Food || anchor_cell.static_solid) {
+                            ASSERT_EQ(scale, m->scale);
+                        }
                         if (tile.tile_index == 377u) {
                             ASSERT_TRUE(c == 32u && r == 5u && (lvl.get_cell_layer1(c, r).flags & 1u) == 0u);
-                            ASSERT_TRUE(west > 31.0f && east < 35.0f && east - west > 3.8f);
-                            ASSERT_TRUE(north > 3.0f && south < 5.0f);
-                        }
-                        for (int j = static_cast<int>(std::floor(north - 0.03f)); static_cast<float>(j) < south + 0.03f; ++j) {
-                            for (int i = static_cast<int>(std::floor(west - 0.03f)); static_cast<float>(i) < east + 0.03f; ++i) {
-                                ASSERT_TRUE(engine.grid().in_bounds(i, j));
-                                const auto col = static_cast<uint32_t>(i);
-                                const auto row = static_cast<uint32_t>(j);
-                                ASSERT_TRUE((lvl.get_cell_layer1(col, row).flags & 1u) != 0u);
-                                ASSERT_EQ(lvl.get_cell_layer2(col, row).tile_index, tile.tile_index);
-                            }
+                            ASSERT_TRUE(west > 31.0f && east < 35.0f && east - west > 3.8f && north > 3.0f && south < 5.0f);
+                        } else if (tile.tile_index == 389u) {
+                            ASSERT_TRUE(c == 2u && r == 28u && (lvl.get_cell_layer1(c, r).flags & 1u) == 0u);
+                            ASSERT_TRUE(scale >= 0.95f * m->scale && west > 0.0f && east < 4.0f && north > 26.0f && south < 28.0f);
                         }
                     }
                 }
             }
             ASSERT_EQ(placements, 181u);
-            for (unsigned id : {238u, 239u, 316u, 317u, 318u, 319u, 377u, 389u}) ASSERT_TRUE(checked.count(static_cast<uint16_t>(id)) == 1u);
+            for (unsigned id : {238u, 239u, 260u, 267u, 316u, 317u, 318u, 319u, 327u, 328u, 335u, 347u, 350u, 357u, 361u, 377u, 389u}) {
+                ASSERT_TRUE(checked.count(static_cast<uint16_t>(id)) == 1u);
+            }
         } TEST_END();
     }
 
