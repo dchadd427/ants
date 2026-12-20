@@ -123,7 +123,7 @@ bool seals_pocket(const BotView& v, uint8_t seat, sim::TileCoord home_entrance, 
     return seals_side(v, seat, home_entrance, bomb, stand, nullptr);
 }
 
-bool PocketGround::large_region(const BotView& v, uint8_t seat, sim::TileCoord t) {
+bool PocketGround::safe_region(const BotView& v, uint8_t seat, sim::TileCoord t) {
     if (!v.has_grid()) return false;
     const sim::Grid& grid = v.grid();
     if (!grid.in_bounds(t)) return false;
@@ -133,8 +133,8 @@ bool PocketGround::large_region(const BotView& v, uint8_t seat, sim::TileCoord t
         built_ = true;
     }
     const auto index = [&](sim::TileCoord p) { return static_cast<size_t>(p.y) * width + static_cast<size_t>(p.x); };
-    constexpr uint8_t pending = 1, small_region = 2, large = 3;
-    if (region_[index(t)] != 0) return region_[index(t)] == large;
+    constexpr uint8_t pending = 1, needs_walk = 2, safe = 3;
+    if (region_[index(t)] != 0) return region_[index(t)] == safe;
     const WalkContext ctx = v.walk_context();
     if (!is_ground(grid, seat, t, ctx)) return false;
     queue_.clear();
@@ -149,7 +149,7 @@ bool PocketGround::large_region(const BotView& v, uint8_t seat, sim::TileCoord t
             const sim::TileCoord n{queue_[i].x + delta.dcol, queue_[i].y + delta.drow};
             if (!grid.in_bounds(n)) continue;
             uint8_t& state = region_[index(n)];
-            if (state == large) {
+            if (state == safe) {
                 enough = true;
                 break;
             }
@@ -162,7 +162,11 @@ bool PocketGround::large_region(const BotView& v, uint8_t seat, sim::TileCoord t
             }
         }
     }
-    for (const auto& tile : queue_) region_[index(tile)] = enough ? large : small_region;
+    // When all sides touch, removing the centre loses at most one tile.
+    // A closed island of 5..cap-1 tiles still has at least four, and adding
+    // the centre back cannot reach the cap. The caller checks the home exit.
+    enough = enough || (queue_.size() >= 5u && queue_.size() < kPocketCap);
+    for (const auto& tile : queue_) region_[index(tile)] = enough ? safe : needs_walk;
     return enough;
 }
 
@@ -200,7 +204,8 @@ bool sides_touch(const BotView& v, uint8_t seat, sim::TileCoord bomb, sim::TileC
 bool seals_any_side(const BotView& v, uint8_t seat, sim::TileCoord home_entrance, sim::TileCoord bomb, PocketGround* ground) {
     if (ground != nullptr && v.has_grid()) {
         sim::TileCoord first{-1, -1};
-        if (sides_touch(v, seat, bomb, first) && (first.x < 0 || ground->large_region(v, seat, first))) return false;   // (it splits nothing in a region no walk finds closed)
+        const bool home_exit = home_entrance.x >= 0 && bomb.chebyshev_dist(home_entrance) <= kPocketHomeTiles;
+        if (!home_exit && sides_touch(v, seat, bomb, first) && (first.x < 0 || ground->safe_region(v, seat, first))) return false;
     }
     PocketMemo memo;
     for (uint8_t d = 0; d < 8; ++d) {
@@ -215,12 +220,14 @@ bool seals_any_side(const BotView& v, uint8_t seat, sim::TileCoord home_entrance
 sim::TileCoord untrap_bomb(const BotView& v, uint8_t seat, sim::TileCoord home_entrance, sim::TileCoord at) {
     const sim::TileCoord none{-1, -1};
     if (!v.has_grid()) return none;
+    const auto nearby = [&](const BombView& b) { return b.owner == seat && b.tile.chebyshev_dist(at) < kPocketRadius; };
+    if (std::none_of(v.bombs().begin(), v.bombs().end(), nearby)) return none;
     const PocketRegion here = pocket_region(v, seat, home_entrance, at, at, none);
     if (here.open || here.size == 0) return none;
     sim::TileCoord best = none;
     int32_t best_d = 0;
     for (const BombView& b : v.bombs()) {
-        if (b.owner != seat || b.tile.chebyshev_dist(at) >= kPocketRadius) continue;
+        if (!nearby(b)) continue;
         // a bomb that the region touches: the region of the Bomber with the bomb taken away gets out
         const PocketRegion out = pocket_region(v, seat, home_entrance, at, at, none, b.tile);
         if (!out.open || out.size <= here.size + 1u) continue;

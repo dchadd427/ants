@@ -9,3 +9,5 @@ The release combines 28 approved branches. PR #181 remains separate. The preview
 - Keep the release open until a fresh check confirms zero human matches and the release is approved.
 
 Native checks cover joinable rematches while guests return and the Hard bot cost on TREASURE and ISLANDS. Candidate searches now stop early without changing the cost limits.
+
+The Windows multi-configuration build places the SDL runtime beside the four app/server test executables. Verify all four launch after a clean build.

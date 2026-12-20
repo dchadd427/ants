@@ -151,9 +151,14 @@ if(WIN32)
         list(APPEND app_server_dlls "${SDL2_TTF_DLL}")
     endif()
     if(app_server_dlls)
+        # Multi-config generators put the four executables in the selected configuration directory.
+        set(app_server_runtime_dir "${CMAKE_CURRENT_BINARY_DIR}")
+        if(CMAKE_CONFIGURATION_TYPES)
+            string(APPEND app_server_runtime_dir "/$<CONFIG>")
+        endif()
         add_custom_target(test_app_server_dlls
-            COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${app_server_dlls} "${CMAKE_CURRENT_BINARY_DIR}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${app_server_runtime_dir}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${app_server_dlls} "${app_server_runtime_dir}"
         )
         foreach(app_server_test test_network_app test_start_menu_app test_rejoin_app test_prediction_link)
             add_dependencies(${app_server_test} test_app_server_dlls)

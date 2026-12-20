@@ -47,7 +47,7 @@ bool seals_pocket(const BotView& view, uint8_t seat, sim::TileCoord home_entranc
 /// Cache the ground reached from candidate mines. Reset at each look as bombs and fire walls change.
 class PocketGround {
 public:
-    bool large_region(const BotView& view, uint8_t seat, sim::TileCoord t);
+    bool safe_region(const BotView& view, uint8_t seat, sim::TileCoord t);
     void reset() noexcept { built_ = false; }
 
 private:
@@ -59,7 +59,7 @@ private:
 /// Whether a mine on `bomb` shuts an ant on any of its eight sides into a pocket (seals_pocket for each side). The walks share what they found: a side in a region that an
 /// earlier side already found open is not walked again, and every tile's ground is looked up once (a mine candidate costs about one walk, not eight). With `ground`, a mine
 /// whose ground sides all touch each other round it (it splits nothing: every side keeps the region it has, less the mine's tile) in a region of more than kPocketCap + 1
-/// tiles needs no walk at all: a closed region has fewer than kPocketCap tiles. The answer is the same with or without `ground`.
+/// tiles needs no walk at all. Connected islands of 5 to cap-1 tiles away from the home exit are safe too. The answer is the same with or without `ground`.
 bool seals_any_side(const BotView& view, uint8_t seat, sim::TileCoord home_entrance, sim::TileCoord bomb, PocketGround* ground = nullptr);
 
 /// The own mine that boxes in a Bomber standing on `at`: an own bomb beside the Bomber's closed region whose defuse opens the way out, the nearest one ({-1,-1}: the Bomber is not boxed in by one)
