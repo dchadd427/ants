@@ -155,11 +155,14 @@ struct AntPortraitRequest {
 
 class Renderer3D {
 public:
+    const UnitsRenderer3D::Anchor* ant_anchor(uint32_t id) const noexcept {
+        return units_.overlay_anchor(id);
+    }
     OverlayProjection::Point ground_point(int32_t px, int32_t py) const noexcept {
         return overlay_.project(static_cast<float>(px) / 32.0f, 0.0f, static_cast<float>(py) / 32.0f);
     }
     OverlayProjection::Point ant_point(uint32_t id, int32_t px, int32_t py) const noexcept {
-        const auto* a = units_.overlay_anchor(id);
+        const auto* a = ant_anchor(id);
         return a ? overlay_.project(a->x, a->y, a->z) : ground_point(px, py);
     }
 

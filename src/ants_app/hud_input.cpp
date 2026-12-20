@@ -9,6 +9,7 @@
 
 #include "ants_app/group_order_sort.hpp"
 #include "ants_app/health_changes.hpp"
+#include "ants_app/swimmer_bounds.hpp"
 #include "ants_net/sequencer.hpp"
 #include "ants_sim/game_strings.hpp"
 #include "ants_sim/group_special.hpp"
@@ -18,6 +19,25 @@ namespace ants::app {
 namespace {
 
 // (The pedestal slot rectangles, FUN_01028d30, half-open, are the three pedestal buttons' rectangles that the layout places: HUD::in_slot, hud.cpp)
+
+// Keep the original land boxes (including raw-type combat reach). In water
+// the smaller brackets leave the tile above available to terrain orders.
+bool ant_hit_distance(const sim::AntSnapshot& ant, int32_t x, int32_t y,
+                      const HUD::SwimmerAnchor& anchor, int64_t& d2) {
+    const bool submerged = ant.is_swimming || ant.state == sim::UnitState::Swimming;
+    const bool combat = ant.raw_type == sim::AntType::Combat;
+    const int32_t half_width = submerged ? SwimmerBounds::radius : (combat ? 24 : 20);
+    const int32_t half_height = submerged ? SwimmerBounds::radius : (combat ? 27 : 24);
+    int32_t cx = ant.px;
+    int32_t cy = ant.py;
+    if (submerged && anchor) anchor(ant.id, cx, cy);
+    cy += submerged ? SwimmerBounds::center_y : (combat ? -11 : -8);
+    const int64_t dx = static_cast<int64_t>(x) - cx;
+    const int64_t dy = static_cast<int64_t>(y) - cy;
+    if (dx < -half_width || dx >= half_width || dy < -half_height || dy >= half_height) return false;
+    d2 = dx * dx + dy * dy;
+    return true;
+}
 
 const assets::AnthillSpawn* hill_at(const sim::WorldState& world, int32_t tx, int32_t ty) {
     for (const auto& base : world.anthills) {
@@ -130,16 +150,8 @@ const sim::AntSnapshot* HUD::pick_ant_at(const sim::WorldState& world, int32_t w
                     !health::ant_drawn(world, local_player_id_, ant)) {
                     continue;
                 }
-                const bool combat = (ant.raw_type == sim::AntType::Combat);          // the ant's own type field (cmp word ptr [ecx + 0x54], 4 at 0x1026a3d), not the getter
-                const int32_t left = ant.px - (combat ? 24 : 20);
-                const int32_t right = ant.px + (combat ? 24 : 20);
-                const int32_t top = ant.py - (combat ? 38 : 32);
-                const int32_t bottom = ant.py + 16;
-                if (world_x >= left && world_x < right && world_y >= top && world_y < bottom) {
-                    const int32_t center_y = (top + bottom) / 2;
-                    const int64_t ox = static_cast<int64_t>(world_x) - static_cast<int64_t>(ant.px);
-                    const int64_t oy = static_cast<int64_t>(world_y) - static_cast<int64_t>(center_y);
-                    const int64_t d2 = ox * ox + oy * oy;
+                int64_t d2 = 0;
+                if (ant_hit_distance(ant, world_x, world_y, swimmer_anchor_, d2)) {
                     if (hit == nullptr || d2 <= best_d2) {
                         best_d2 = d2;
                         hit = &ant;
@@ -166,16 +178,8 @@ const sim::AntSnapshot* HUD::pick_attackable_enemy_at(const sim::WorldState& wor
                     !health::ant_drawn(world, local_player_id_, ant)) {
                     continue;
                 }
-                const bool combat = (ant.raw_type == sim::AntType::Combat);
-                const int32_t left = ant.px - (combat ? 24 : 20);
-                const int32_t right = ant.px + (combat ? 24 : 20);
-                const int32_t top = ant.py - (combat ? 38 : 32);
-                const int32_t bottom = ant.py + 16;
-                if (world_x >= left && world_x < right && world_y >= top && world_y < bottom) {
-                    const int32_t center_y = (top + bottom) / 2;
-                    const int64_t ox = static_cast<int64_t>(world_x) - static_cast<int64_t>(ant.px);
-                    const int64_t oy = static_cast<int64_t>(world_y) - static_cast<int64_t>(center_y);
-                    const int64_t d2 = ox * ox + oy * oy;
+                int64_t d2 = 0;
+                if (ant_hit_distance(ant, world_x, world_y, swimmer_anchor_, d2)) {
                     if (hit == nullptr || d2 <= best_d2) {
                         best_d2 = d2;
                         hit = &ant;

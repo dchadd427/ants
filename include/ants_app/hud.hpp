@@ -485,6 +485,10 @@ public:
     /// The simulation that answers the cursor's special-target question (FUN_01026f91); without it no tile is a special target.
     void set_sim_query(const sim::SimulationEngine* sim) noexcept { sim_query_ = sim; }
     const sim::SimulationEngine* sim_query() const noexcept { return sim_query_; }
+
+    // Override the simulation anchor with the last drawn water position, in world pixels.
+    using SwimmerAnchor = std::function<void(uint32_t, int32_t&, int32_t&)>;
+    void set_swimmer_anchor(SwimmerAnchor fn) { swimmer_anchor_ = std::move(fn); }
     /// The world that the picture shows, when it is not the engine's own (ants_app/others_view.hpp: the other players' ants are the confirmed engine's): what the pointer, the cursor, the selection
     /// and the keys look at, as the picture does. Null (the default, and whenever the picture is the shown engine's): the engine's own world. An order is always run against the engine's own world: it
     /// is the engine that the command meets. The application sets it before every call that takes the engine; it never outlives the world it points to (it is set again or cleared at every one)
@@ -795,6 +799,7 @@ private:
     bool chat_scroll_task_{false};             // CHATSCRL is scheduled
     uint32_t chat_scroll_due_ms_{0};
     const sim::SimulationEngine* sim_query_{nullptr};
+    SwimmerAnchor swimmer_anchor_;
     const sim::WorldState* shown_world_{nullptr};
     AimTile aim_tile_;
     const sim::WorldState& world_of(const sim::SimulationEngine& sim) const { return shown_world_ != nullptr ? *shown_world_ : sim.get_world_state(); }        // (what the picture shows: the pointer picks from it)
