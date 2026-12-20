@@ -316,19 +316,43 @@ def synth_combat_foley(kind: str, tag: str, pitch_mul: float = 1.0) -> np.ndarra
 
 
 def synth_harvest(tag: str, pitch_mul: float = 1.0, alt: bool = False) -> np.ndarray:
-    """Close-mic dry organic ration/crust shear & mandible tear (tactile, grounded foley)."""
+    """Warm, subtle, matte organic food-grab & soft biscuit/bread nibble foley (-21 LUFS, #447)."""
     rng = dsp.rng_for(tag)
-    dur = 0.34 if alt else 0.38
+    dur = (0.172 if alt else 0.202) * float(rng.uniform(0.95, 1.05))
     n = int(round(dur * SR))
-    fracture = _debris_grains(
-        rng, n, count=24 if not alt else 18, t_min=0.005, t_max=0.25, f_lo=420.0 * pitch_mul, f_hi=3600.0 * pitch_mul, tau=0.007
-    )
-    tear1 = dsp.butter_bp(dsp.pink_noise(rng, int(0.11 * SR)), 320.0 * pitch_mul, 2800.0 * pitch_mul) * dsp.adsr_exp(int(0.11 * SR), 0.002, 0.032)
-    tear2 = dsp.butter_bp(dsp.pink_noise(rng, int(0.11 * SR)), 380.0 * pitch_mul, 3100.0 * pitch_mul) * dsp.adsr_exp(int(0.11 * SR), 0.002, 0.035)
-    out = 2.2 * fracture
-    dsp.mix_at(out, tear1, 0.006, 0.62)
-    dsp.mix_at(out, tear2, 0.118 if not alt else 0.092, 0.52)
-    return dsp.master_sfx(out, target_lufs=-16.2, fade_in_ms=0.6)
+
+    def _soft_organic_pluck(f_base: float, amp: float) -> np.ndarray:
+        seg_n = min(n, int(0.085 * SR))
+        seg_t = dsp.time_grid(seg_n / SR)
+        # 1. Rounded matte grip cushion thump (195 -> 102 Hz, soft 3 ms onset)
+        cushion = dsp.chirp_osc(
+            seg_t, f_base * 1.85, f_base * 0.96, curve=0.55, harmonics=((1.0, 1.0), (1.9, 0.28))
+        )
+        cushion *= dsp.adsr_exp(seg_n, 0.0032, 0.024)
+        # 2. Soft 2.2 ms rounded pulse exciting heavily damped warm biscuit/crust modes (zero metallic ring)
+        exc = np.zeros(seg_n, dtype=np.float64)
+        plen = max(8, int(0.0022 * SR))
+        exc[:plen] = np.sin(np.linspace(0.0, np.pi, plen)) ** 1.8
+        crust = dsp.modal_bank(
+            exc,
+            [330.0 * pitch_mul, 610.0 * pitch_mul, 1040.0 * pitch_mul, 1480.0 * pitch_mul],
+            [0.011, 0.008, 0.0055, 0.0038],
+            [1.0, 0.72, 0.42, 0.20],
+        )
+        # 3. Whisper-soft low-mid dry crumb fiber (220-1350 Hz, zero high-frequency hiss)
+        fiber = dsp.butter_bp(dsp.pink_noise(rng, seg_n), 220.0, 1350.0, order=2)
+        fiber *= dsp.adsr_exp(seg_n, 0.0045, 0.018)
+        return amp * (0.68 * cushion + 3.4 * crust + 0.14 * fiber)
+
+    out = np.zeros(n, dtype=np.float64)
+    f0 = 108.0 * pitch_mul * float(rng.uniform(0.96, 1.04))
+    dsp.mix_at(out, _soft_organic_pluck(f0, 1.0), 0.003, 1.0)
+    second_onset = (0.048 if alt else 0.062) * float(rng.uniform(0.93, 1.07))
+    dsp.mix_at(out, _soft_organic_pluck(f0 * 0.91, 0.50 if alt else 0.58), second_onset, 1.0)
+
+    # Smooth warm roll-off above 2.5 kHz so repeated harvesting never sounds static-like or fatiguing
+    out = dsp.butter_lp(out, 2500.0, order=3)
+    return dsp.master_sfx(out, target_lufs=-21.0, ceiling_dbtp=-4.5, fade_in_ms=2.0, fade_out_ms=18.0)
 
 
 def synth_water(kind: str, tag: str, pitch_mul: float = 1.0) -> np.ndarray:

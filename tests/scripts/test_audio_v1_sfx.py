@@ -179,6 +179,29 @@ class TestAudioV1SfxAndVoices(unittest.TestCase):
                         blobs.append(bf.read())
                 self.assertEqual(len(set(blobs)), 3, f"Variants for {stem} must not be byte-identical")
 
+    def test_harvest_food_grab_warm_matte_and_non_fatiguing_447(self) -> None:
+        from tools.audio_v1 import sfx_foley as foley
+
+        cues = [
+            ("sound_066_harvest.wav", foley.synth_harvest("harv_66")),
+            ("sound_066_harvest_v1.wav", foley.synth_harvest("sound_066_harvest_variant_1", pitch_mul=0.95)),
+            ("sound_066_harvest_v2.wav", foley.synth_harvest("sound_066_harvest_variant_2", pitch_mul=1.00)),
+            ("sound_066_harvest_v3.wav", foley.synth_harvest("sound_066_harvest_variant_3", pitch_mul=1.055)),
+            ("sound_077_harvest_alt.wav", foley.synth_harvest("harv_77", pitch_mul=1.06, alt=True)),
+        ]
+        for fname, sig in cues:
+            dur = len(sig) / float(dsp.SAMPLE_RATE)
+            self.assertGreaterEqual(dur, 0.14, fname)
+            self.assertLessEqual(dur, 0.24, fname)
+            lufs = dsp.k_weighted_lufs(sig)
+            self.assertLessEqual(lufs, -19.5, f"{fname} too loud for rapid food grabs ({lufs:.2f} LUFS)")
+            self.assertGreaterEqual(lufs, -23.0, f"{fname} too quiet ({lufs:.2f} LUFS)")
+            # Ensure >97% of spectral energy is warm/matte below 3.2 kHz (zero harsh static or metallic ring)
+            spec_pow = np.abs(np.fft.rfft(sig)) ** 2
+            freqs = np.fft.rfftfreq(len(sig), d=1.0 / dsp.SAMPLE_RATE)
+            hf_ratio = float(np.sum(spec_pow[freqs > 3200.0]) / max(float(np.sum(spec_pow)), 1e-12))
+            self.assertLess(hf_ratio, 0.03, f"{fname} has excessive >3.2 kHz harshness ({hf_ratio:.4f})")
+
 
 if __name__ == "__main__":
     unittest.main()
