@@ -179,6 +179,26 @@ class TestAudioV1SfxAndVoices(unittest.TestCase):
                         blobs.append(bf.read())
                 self.assertEqual(len(set(blobs)), 3, f"Variants for {stem} must not be byte-identical")
 
+    def test_critical_score_and_alarm_cues_cut_through_mix_453(self) -> None:
+        from tools.audio_v1 import sfx_foley as foley
+
+        cues = [
+            ("sound_087_scoreup.wav", foley.synth_ui_and_match_cues("scoreup"), -13.5),
+            ("sound_088_scoredn.wav", foley.synth_ui_and_match_cues("scoredn"), -13.8),
+            ("sound_048_anthill.wav", foley.synth_ui_and_match_cues("anthill"), -13.0),
+            ("sound_058_underattack.wav", foley.synth_ui_and_match_cues("underattack"), -13.5),
+        ]
+        for fname, sig, min_lufs in cues:
+            lufs = dsp.k_weighted_lufs(sig)
+            self.assertGreaterEqual(lufs, min_lufs, f"{fname} too quiet to cut through mix ({lufs:.2f} LUFS)")
+            self.assertLessEqual(lufs, -11.0, f"{fname} excessively hot ({lufs:.2f} LUFS)")
+            # Dominant energy must sit in 500-4000 Hz mix-cutting presence band (not buried < 400 Hz)
+            spec_pow = np.abs(np.fft.rfft(sig)) ** 2
+            freqs = np.fft.rfftfreq(len(sig), d=1.0 / dsp.SAMPLE_RATE)
+            cut_band = (freqs >= 500.0) & (freqs <= 4200.0)
+            cut_ratio = float(np.sum(spec_pow[cut_band]) / max(float(np.sum(spec_pow)), 1e-12))
+            self.assertGreater(cut_ratio, 0.70, f"{fname} lacks 500-4200 Hz mix-cutting clarity ({cut_ratio:.3f})")
+
 
 if __name__ == "__main__":
     unittest.main()
