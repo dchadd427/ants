@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 
+#include "ants_app/version.hpp"
 #include "ants_net/protocol.hpp"
 #include "ants_replay/replay.hpp"
 #include "ants_server/map_pictures.hpp"
@@ -549,6 +550,7 @@ ctl::HttpResponse handle_public_live(const RoomManager& rooms, const ctl::HttpRe
         o.set("live", std::move(list));
         o.set("sim_rules", JsonValue::make_int(replay::kSimRules));
         o.set("protocol", JsonValue::make_int(net::kProtocolVersion));
+        o.set("version", JsonValue::make_string(std::string(ants::VERSION_STRING)));
         return json_response(200, o);
     }
     const std::string id = request.path.substr(std::string("/live/").size());

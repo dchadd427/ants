@@ -20,6 +20,7 @@ ROUTE_PREFIX = "/hub/shards"
 SHARD_ID = re.compile(r"[a-z0-9_-]{1,32}\Z")
 SHARD_HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z")
 LIVE_ID_RE = re.compile(r"[A-Za-z0-9_]{1,24}-[0-9]{8}-[0-9]{6}Z(?:-[0-9]{1,4})?\Z")
+APP_VERSION_RE = re.compile(r"[vV]?(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})(?:-([0-9A-Za-z.-]{1,32}))?\Z")
 X_ANTS_LIVE_RE = re.compile(r"now=[0-9]{1,9}; shown=[0-9]{1,9}; delay=[0-9]{1,9}\Z")
 LIVE_SNAPSHOT_MAX_BYTES = 17 * 1024 * 1024
 DEFAULT_WS_PORT = 4002
@@ -43,6 +44,20 @@ def _safe_int(value, default=0):
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+def _parse_app_version(raw):
+    """Validate and normalize a release version string (`v0.30.3` / `0.30.3`) into `(sort_key, 'vMAJOR.MINOR.PATCH')`."""
+    if not isinstance(raw, str):
+        return None
+    m = APP_VERSION_RE.match(raw.strip())
+    if not m:
+        return None
+    major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    pre = m.group(4) or ""
+    tag = "v%d.%d.%d%s" % (major, minor, patch, ("-" + pre) if pre else "")
+    sort_key = (major, minor, patch, 0 if pre else 1, pre)
+    return sort_key, tag
 
 
 def _valid_host(host):
@@ -195,6 +210,7 @@ class ShardState:
     live: tuple = ()
     sim_rules: int = None
     protocol: int = None
+    version: str = None
     stats: dict = dataclasses.field(default_factory=dict)
     last_poll: float = float("-inf")
     last_ok: float = float("-inf")
@@ -460,6 +476,9 @@ class ShardDirectory:
             proto = live_res[1].get("protocol")
             if isinstance(proto, int) and not isinstance(proto, bool) and 1 <= proto <= 65535:
                 state.protocol = proto
+            parsed_ver = _parse_app_version(live_res[1].get("version"))
+            if parsed_ver is not None:
+                state.version = parsed_ver[1]
         else:
             state.live = ()
 
@@ -502,6 +521,22 @@ class ShardDirectory:
                 return st.protocol
         return fresh[0].protocol
 
+    def live_version(self, now=None):
+        """Return the live release version (`vMAJOR.MINOR.PATCH`) reported by fresh shards (preferring ready non-draining shards and highest semver)."""
+        now = self.clock() if now is None else now
+        fresh = []
+        for st in self.states:
+            if not self._is_fresh(st, now) or not st.version:
+                continue
+            parsed = _parse_app_version(st.version)
+            if parsed is not None:
+                fresh.append((st, parsed[0], parsed[1]))
+        if not fresh:
+            return None
+        ready = [item for item in fresh if item[0].ready and not item[0].draining and item[0].restoring == 0]
+        pool = ready if ready else fresh
+        return max(pool, key=lambda item: item[1])[2]
+
     def merged_lobbies(self, now=None):
         """Merge public and private lobbies across all fresh reachable shards (including draining shards).
 
@@ -527,6 +562,9 @@ class ShardDirectory:
         proto = self.live_protocol(now)
         if proto is not None:
             out["protocol"] = proto
+        ver = self.live_version(now)
+        if ver is not None:
+            out["version"] = ver
         return out
 
     def merged_live(self, now=None):
@@ -566,6 +604,9 @@ class ShardDirectory:
         proto = self.live_protocol(now)
         if proto is not None:
             out["protocol"] = proto
+        ver = self.live_version(now)
+        if ver is not None:
+            out["version"] = ver
         return out
 
     def aggregated_stats(self, now=None):
@@ -743,6 +784,12 @@ class ShardDoor:
         if self.directory is None:
             return None
         return self.directory.live_protocol(self.hub.clock())
+
+    def live_version(self):
+        """Return the live release version reported by configured shards, or None in single-shard mode."""
+        if self.directory is None:
+            return None
+        return self.directory.live_version(self.hub.clock())
 
     def status_snapshot(self):
         """Current directory status for both public `/hub/shards` and authenticated `/hub/admin/api/shards`."""

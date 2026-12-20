@@ -7,6 +7,7 @@
 // the cache, the memory of ended matches) test_live_board.cpp. Included by test_server_files.cpp, which holds (through server_fixtures.hpp) the harness (TEST_CASE, ASSERT_*, World, PWorld, Client); test_server.cpp calls run_replay_tests().
 #pragma once
 
+#include "ants_app/version.hpp"
 #include "live_fixtures.hpp"
 
 namespace {
@@ -1140,7 +1141,7 @@ void run_replay_tests() {
         ctl::HttpResponse r = public_call(w.mgr, "GET", "/live");
         ASSERT_TRUE(r.status == 200 && r.content_type == "application/json");
         ctl::JsonValue j = replay_json_of(r);
-        ASSERT_TRUE(j.get("live").size() == 0 && j.get("live").is_array() && j.get("count").as_int_or(-1) == 0 && j.get("sim_rules").as_int_or(0) == replay::kSimRules && j.get("protocol").as_int_or(0) == net::kProtocolVersion);
+        ASSERT_TRUE(j.get("live").size() == 0 && j.get("live").is_array() && j.get("count").as_int_or(-1) == 0 && j.get("sim_rules").as_int_or(0) == replay::kSimRules && j.get("protocol").as_int_or(0) == net::kProtocolVersion && j.get("version").str() == std::string(ants::VERSION_STRING));
         // an id that is not on the board, in every way a request can name it: the page gets the same JSON each time (a match that is over says the turns it ran, and only that one)
         const auto missing = [](const ctl::HttpResponse& x, bool ended = false, const std::string& file = std::string()) {
             if (x.status != 404 || x.content_type != "application/json") return false;

@@ -58,6 +58,7 @@ target_link_libraries(ants_server_core PUBLIC
     ants_ctl
     ants_db          # the server's database (docs/SERVER.md "The database"): SQLite behind a thin wrapper, the schema migrations
     ants_replay      # the recorder of a room's match and the files that the server keeps (docs/private/REPLAYS_SERVER.md "On the game server")
+    ants_version     # the generated ants_app/version.hpp (ANTS_VERSION_STRING) so GET /live advertises the compiled release VERSION
     Threads::Threads # std::thread worker pool for parallel per-room simulation (--sim-threads)
 )
 if(WIN32)
