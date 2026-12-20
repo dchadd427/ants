@@ -306,9 +306,9 @@ void HostLobby::elect_leader() {
     // person of the match leading before the person who chose is back, the room stays what it was. A room whose person who chose is gone is private.
     if (public_) {
         const uint8_t chooser = seat_of_order(public_by_);
-        const bool chooser_kept = chooser < sim::MAX_PLAYERS && guests_[chooser].reserved;
+        const bool chooser_kept = (chooser < sim::MAX_PLAYERS && guests_[chooser].reserved) || rematch_has_order(public_by_);
         const bool leads_now = best != kNoLeader && guests_[best].join_order == public_by_;
-        if (!leads_now && !(chooser_kept && (best == kNoLeader || of_match(best)))) public_ = false;
+        if (!leads_now && !chooser_kept) public_ = false;
     }
 }
 
@@ -473,6 +473,8 @@ bool HostLobby::start(uint32_t seed, uint64_t map_hash, uint32_t now_ms, const s
         }
     }
     phase_ = Phase::Loading;
+    rematch_people_.clear();
+    if (public_ && room_.leader < sim::MAX_PLAYERS) public_by_ = guests_[room_.leader].join_order;
     starting_ = Starting{};                                      // (a lobby room: the leader's request is done)
     room_.flags = static_cast<uint8_t>(room_.flags & static_cast<uint8_t>(~kRoomStarting));
     host_loaded_ = false;
@@ -597,10 +599,19 @@ void HostLobby::handle_hello(Pending& p, const std::vector<uint8_t>& msg, uint32
     }
     if (phase_ != Phase::Room) return reject(RejectReason::MatchRunning);                    // (a key in a match that loads or runs is the session's business, not the lobby's)
     if (starting_.active) return reject(RejectReason::MatchRunning);                         // (a lobby room whose START waits for the games takes no newcomer)
-    if (any_reserved() && !anyone_back()) return reject(RejectReason::MatchRunning);         // (the rematch: nobody of the match is back yet, nobody new comes in before them: a newcomer would lead their room)
+    size_t matched_return = rematch_people_.size();
+    if (cfg_.lobby_room && !key_is_zero(hello.key) && (hello.client_kind == kClientPage || hello.want_seat < sim::MAX_PLAYERS)) {
+        for (size_t i = 0; i < rematch_people_.size(); ++i) {
+            if (key_matches(rematch_people_[i].key, hello.key)) matched_return = i;
+        }
+    }
     uint8_t seat = 255;
     if (cfg_.lobby_room) {
-        seat = joiner_seat(hello.want_seat);                                                 // (protocol 16: the color it asked for or the lowest one that nobody holds and the plan calls Open)
+        if (matched_return < rematch_people_.size() && rematch_people_[matched_return].seat < sim::MAX_PLAYERS && open_color(rematch_people_[matched_return].seat)) {
+            seat = rematch_people_[matched_return].seat;
+        } else {
+            seat = joiner_seat(hello.want_seat);                                             // (protocol 16: the color it asked for or the lowest one that nobody holds and the plan calls Open)
+        }
     } else {
         if (players() >= cfg_.max_players) return reject(RejectReason::Full);
         if (hello.want_seat < sim::MAX_PLAYERS && room_.slots[hello.want_seat].state == SlotState::Empty) seat = hello.want_seat;     // the seat it asked for, when it is free
@@ -609,12 +620,23 @@ void HostLobby::handle_hello(Pending& p, const std::vector<uint8_t>& msg, uint32
         }
     }
     if (seat == 255) return reject(RejectReason::Full);
-    const SeatKey key = new_key();
+    SeatKey key{};
+    uint32_t join_order = 0;
+    if (matched_return < rematch_people_.size()) {
+        const RematchReturn ret = rematch_people_[matched_return];
+        rematch_people_.erase(rematch_people_.begin() + static_cast<std::ptrdiff_t>(matched_return));
+        key = seat_of_key(ret.key) == 255 ? ret.key : new_key();
+        join_order = ret.order != 0 ? ret.order : ++joins_;
+        ++returns_;
+    } else {
+        key = new_key();
+        join_order = ++joins_;
+    }
     guests_[seat] = Guest{};
     guests_[seat].conn = p.conn;
     guests_[seat].address = p.address;
     guests_[seat].listen_port = hello.listen_port;
-    guests_[seat].join_order = ++joins_;
+    guests_[seat].join_order = join_order;
     guests_[seat].key = key;
     guests_[seat].kind = hello.client_kind;
     guests_[seat].heard_ms = now_ms;
@@ -1019,10 +1041,8 @@ bool HostLobby::plan_asks_bots() const noexcept {
     return false;
 }
 
-// The room could start now with whom it holds (held seats count as players; the plan's bots are counted when they would be seated). Never while a seat is reserved for a person who is not back from the match
-// (the rematch: the START waits for them, or for the leader to remove them; neither a bot nor an empty color takes their place)
+// The room could start now with whom it holds (held seats count as players; the plan's bots are counted when they would be seated). Post-match reopened lobbies never deadlock on absent players.
 bool HostLobby::start_possible() const noexcept {
-    if (any_reserved()) return false;
     return plan_asks_bots() ? can_start_filled() : can_start();
 }
 
@@ -1053,17 +1073,19 @@ Rematch HostLobby::rematch() const {
     r.countdown_overridden = countdown_overridden_;
     r.public_by = public_ ? public_by_ : 0u;                                             // (a public room's lobby that follows is public too, for the person who made it so)
     for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {                                     // (the seats as the Start made them: nothing moves in the lobby once its match has begun)
-        if (room_.slots[s].state != SlotState::Client || key_is_zero(guests_[s].key)) continue;
+        if (room_.slots[s].state != SlotState::Client) continue;
+        r.plan[s] = PlanKind::Open;                                                      // (a human seat reopens as an Open slot for returning players and newcomers alike)
+        if (key_is_zero(guests_[s].key)) continue;
         const uint8_t platform = room_.slots[s].platform;                                // (what the game that took the seat over said in its Hello: browser and desktop Electron both return to the room)
         const bool mobile_app = (platform & kPlatformBrowser) == 0 && (platform == kOsAndroid || platform == kOsIos);
-        if (mobile_app) continue;                                                        // (a native phone app cannot press "Back to the room": no seat waits for it)
+        if (mobile_app) continue;                                                        // (a native phone app cannot press "Back to Lobby": no return affinity entry for it)
         r.people.push_back(Rematch::Person{s, room_.slots[s].name, guests_[s].key, guests_[s].join_order, platform});
     }
     return r;
 }
 
 bool HostLobby::reopen(const Rematch& r, uint32_t now_ms) {
-    if (!cfg_.lobby_room || phase_ != Phase::Room || players() != 0 || !pending_.empty() || r.people.empty()) return false;
+    if (!cfg_.lobby_room || reopened_ || phase_ != Phase::Room || players() != 0 || !pending_.empty() || r.people.empty()) return false;
     if (!sim::valid_seat_teams(r.seat_teams) || !sim::valid_game_mode(r.mode) || !valid_room_title(r.room_title) || !valid_lighting(r.lighting) || !valid_packed_colors(r.custom_colors) || !valid_room_countdown(r.countdown_seconds)) return false;
     for (const PlanKind k : r.plan) {
         if (static_cast<uint8_t>(k) > kPlanKindLast) return false;
@@ -1087,28 +1109,21 @@ bool HostLobby::reopen(const Rematch& r, uint32_t now_ms) {
     room_.custom_colors = r.custom_colors;
     room_.countdown_seconds = r.countdown_seconds;
     countdown_overridden_ = r.countdown_overridden;
+    reopened_ = true;
+    rematch_people_.clear();
+    bool chooser_in_match = false;
     for (const Rematch::Person& p : r.people) {
-        Guest& g = guests_[p.seat];
-        g = Guest{};
-        g.key = p.key;
-        g.join_order = p.order;
-        g.reserved = true;
-        g.reserved_since_ms = now_ms;
-        g.heard_ms = now_ms;
-        g.forgive_at_ms = now_ms + cfg_.forgive_ms;
-        room_.slots[p.seat].state = SlotState::Client;
-        room_.slots[p.seat].name = human_name(p.name, "Player " + std::to_string(static_cast<unsigned>(p.seat) + 1u));
-        room_.slots[p.seat].rtt_ms = kRttUnknown;
-        room_.slots[p.seat].platform = valid_platform(p.platform) ? p.platform : kPlatformUnknown;
+        rematch_people_.push_back(RematchReturn{p.seat, p.key, p.order});
         joins_ = std::max(joins_, p.order);                                              // (a newcomer comes after every person of the match)
         match_order_ = std::max(match_order_, p.order);
+        if (r.public_by != 0 && p.order == r.public_by) chooser_in_match = true;
     }
-    if (r.public_by != 0) {                                                              // (the choice of the match's leader: it stands while nobody is back; elect_leader makes the room private at once
-        public_ = true;                                                                  // when that person is not one of the match's persons here, and later when another person leads first)
+    if (r.public_by != 0 && chooser_in_match) {                                          // (a public room stays public across reopen while its host is among the match's players)
+        public_ = true;
         public_by_ = r.public_by;
         listed_ms_ = now_ms;
     }
-    elect_leader();                                                                      // (nobody leads before somebody is back)
+    elect_leader();
     sync_room_flags();
     return true;
 }
@@ -1129,6 +1144,14 @@ bool HostLobby::anyone_back() const noexcept {
 
 bool HostLobby::of_match(uint8_t seat) const noexcept {
     return seat < sim::MAX_PLAYERS && match_order_ != 0 && guests_[seat].join_order != 0 && guests_[seat].join_order <= match_order_;
+}
+
+bool HostLobby::rematch_has_order(uint32_t order) const noexcept {
+    if (order == 0) return false;
+    for (const RematchReturn& p : rematch_people_) {
+        if (p.order == order) return true;
+    }
+    return false;
 }
 
 size_t HostLobby::present() const noexcept {

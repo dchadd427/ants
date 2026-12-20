@@ -103,74 +103,57 @@ net::RejectReason door_answer_of(World& w, Client& c) {
 void run_rematch_tests() {
     using K = net::PlanKind;
 
-    TEST_CASE("S3.194 The Rematch, The Round Trip: The Rules End A Lobby Room's Match And The Server Opens A Lobby With The Same Code At Once (The Match's Map, Colors, Bots, Teams; A Seat Reserved For Each Person's Key; Nobody Leads Yet); The Code's Status Is The Lobby's And The Match Is Listed Beside It For Its Keep Time, Its End Is Reported Once; A Results Screen Holds Its Seat, A Stranger Is Turned Away, The Host's Page Comes Back And Leads, START Waits For The One Who Is Not Back (The Host Is Told), The Host Removes Them And START Is Taken") {
+    TEST_CASE("S3.194 The Rematch, Open Immediately: The Rules End A Lobby Room's Match And The Server Opens A Lobby With The Same Code At Once (The Match's Map, Colors, Bots, Teams; Zero Locked/Reserved Seats); The Code's Status Is The Lobby's And The Match Is Listed Beside It For Its Keep Time; Newcomers Can Join Any Open Slot Immediately, Returning Host Reclaims Preferred Color & Lead, And START Never Deadlocks On Absent Players") {
         World w(rematch_limits());
         const std::string code = "rmt00001";
         Played p;
         play_and_quit(w, code, plan_of({K::Open, K::Open, K::Medium, K::Nobody}, 0, 2, "SMALL.LVL"), p);
-        // the match is over: the code is a lobby's now, and the match's room is listed beside it for its keep time (with its result)
         RoomStatus end = w.ended(code);
         ASSERT_TRUE(end.state == RoomState::Finished && !end.rows.empty() && end.map == "SMALL.LVL");
         ASSERT_TRUE(w.mgr.rooms_reopened() == 1u && w.mgr.retired_count() == 1u && w.mgr.room_count() == 1u);
         std::optional<RoomStatus> lobby = lobby_of(w, code);
         ASSERT_TRUE(lobby.has_value());
-        ASSERT_TRUE(lobby->reopened && lobby->reserved == 0x3 && lobby->games == 0 && lobby->leader == 255);
-        ASSERT_EQ(lobby->map, std::string("SMALL.LVL"));                                           // the match's map, colors, bot and teams
+        ASSERT_TRUE(lobby->reopened && lobby->reserved == 0 && lobby->games == 0 && lobby->leader == 255);
+        ASSERT_EQ(lobby->map, std::string("SMALL.LVL"));
         ASSERT_EQ(lobby->plan, std::string("oomn 0+2"));
-        ASSERT_TRUE(lobby->names[0] == "Pia" && lobby->names[1] == "Bob" && lobby->names[2].empty() && lobby->names[3].empty());
+        ASSERT_TRUE(lobby->names[0].empty() && lobby->names[1].empty() && lobby->names[2].empty() && lobby->names[3].empty());
         std::vector<RoomStatus> ended = w.mgr.take_ended(w.now);
         ASSERT_TRUE(ended.size() == 1 && ended[0].code == code && ended[0].state == RoomState::Finished);
         ASSERT_TRUE(w.mgr.take_ended(w.now).empty());
-        ASSERT_EQ(w.mgr.busy(w.now).players, 0u);                                                  // (nobody is in the lobby yet: the reserved seats are nobody online)
-        // a results screen: a game with Bob's key holds his seat, which stays reserved; the Room message shows both as games and no leader
-        Client& bob_results = w.connect_game("Bob", code, p.bob);
-        w.run(300);
-        ASSERT_TRUE(bob_results.lobby->phase() == net::ClientLobby::Phase::InRoom && bob_results.lobby->my_seat() == 1 && net::key_matches(bob_results.lobby->key(), p.bob));
-        ASSERT_EQ(games_of(bob_results.lobby->room()), std::string("1100"));
-        ASSERT_EQ(bob_results.lobby->room().leader, net::kNoLeader);
-        ASSERT_EQ(bob_results.lobby->room().slots[2].name, bn(code, 2, "Medium"));                  // the planned bot, under its name of this code (the match's)
-        ASSERT_EQ(w.mgr.busy(w.now).players, 1u);
-        // a stranger is turned away while nobody of the match is back
-        Client& stranger = w.connect_page("Sid", code, lobby_block_of());
-        ASSERT_EQ(refusal_of(w, stranger), net::RejectReason::MatchRunning);
-        // Pia's page comes back with her key (the front page's Hello carries the lobby block too): she is back and leads
+        ASSERT_EQ(w.mgr.busy(w.now).players, 0u);
+
+        // Pia returns first: gets her color 0, leads, and can START immediately with the planned Medium bot even though Bob never returned!
         w.next_key = p.pia;
         Client& pia_back = w.connect_page("Pia", code, lobby_block_of());
         w.next_key = net::SeatKey{};
         w.run(300);
         ASSERT_TRUE(pia_back.lobby->phase() == net::ClientLobby::Phase::InRoom && pia_back.lobby->my_seat() == 0 && pia_back.lobby->is_leader());
-        ASSERT_EQ(games_of(pia_back.lobby->room()), std::string("0100"));
-        lobby = lobby_of(w, code);
-        ASSERT_TRUE(lobby.has_value() && lobby->reserved == 0x2 && lobby->leader == 0);
-        // START waits for Bob: not taken, the host is told who is missing
-        w.pages_ready();                                                             // (protocol 27: the START waits for the other pages' Ready)
-        ASSERT_TRUE(pia_back.lobby->request_start());
+        ASSERT_EQ(pia_back.lobby->room().slots[2].name, bn(code, 2, "Medium"));
+        ASSERT_EQ(games_of(pia_back.lobby->room()), std::string("0000"));
+
+        // A newcomer joins immediately into Bob's open slot (seat 1) — zero MatchRunning rejection!
+        Client& stranger = w.connect_page("Sid", code, lobby_block_of());
         w.run(300);
-        lobby = lobby_of(w, code);
-        ASSERT_TRUE(lobby.has_value() && !lobby->starting && lobby->ignored_start_requests == 1u);
-        ASSERT_EQ(said(pia_back.room_chat), (std::vector<std::string>{std::string("255||Bob") + net::kNoticeNotBack}));
-        // the host removes Bob: his results screen is told, and the START is taken (and waits for Pia's game, as any lobby's)
-        ASSERT_TRUE(pia_back.lobby->request_remove(1));
-        w.run(300);
-        ASSERT_TRUE(bob_results.lobby->phase() == net::ClientLobby::Phase::Rejected && bob_results.lobby->reject_reason() == net::RejectReason::Kicked);
-        w.pages_ready();                                                             // (protocol 27: the START waits for the other pages' Ready)
+        ASSERT_TRUE(stranger.lobby->phase() == net::ClientLobby::Phase::InRoom && stranger.lobby->my_seat() == 1);
+        w.pages_ready();
         ASSERT_TRUE(pia_back.lobby->request_start());
         w.run(300);
         lobby = lobby_of(w, code);
         ASSERT_TRUE(lobby.has_value() && lobby->starting && lobby->reserved == 0);
-        // the match's room is forgotten when its keep time is over
+
+        // the match's retired room is forgotten when its keep time is over
         w.run(30000);
         ASSERT_TRUE(w.mgr.retired_count() == 0u && w.ended(code).code.empty());
         ASSERT_TRUE(w.status(code).lobby && w.status(code).reopened);
-        ASSERT_TRUE(w.mgr.take_ended(w.now).empty());                                               // (the match's end was reported once)
+        ASSERT_TRUE(w.mgr.take_ended(w.now).empty());
     } TEST_END();
 
-    TEST_CASE("S3.195 The Rematch Brings Everybody Back And Starts Again: Both Results Screens Hold Their Seats, Both Pages Come Back (The Host First In The Order Leads Again After The Other Led), START Is Taken When Nobody Is Missing, Both Games Take Their Seats Over With The Same Keys And The Second Match Runs On The Same Map With The Same Teams; A Game That Comes Back To The Match That Is Over Finds None") {
+    TEST_CASE("S3.195 Back-To-Back Multi-Game Lifecycle On Server: Game 1 Ends -> Reopens Open Lobby -> Newcomer Or Returning Players Join -> Game 2 Runs On Preserved Settings -> Game 2 Ends -> Reopens Open Lobby -> Game 3 Runs Cleanly") {
         World w(rematch_limits());
         const std::string code = "rmt00002";
         Played p;
-        play_and_quit(w, code, plan_of({K::Open, K::Open, K::Easy, K::Nobody}, 0, 2, "SMALL.LVL"), p);
-        // a game of the match that comes back to it (a key and the turns that it ran: its way back) finds no match: the code is the lobby's
+        play_and_quit(w, code, plan_of({K::Open, K::Open, K::Easy, K::Nobody}, 0, 2, "SMALL.LVL"), p, true, 0, std::string(), true);
+        // a game of the match that comes back with turns finds no match: the code is the reopened lobby's
         {
             net::HelloMsg hello;
             hello.name = "Bob";
@@ -188,37 +171,65 @@ void run_rematch_tests() {
                 if (net::peek_type(m) == net::MsgType::Reject && net::decode(m, r)) told = r.reason == net::RejectReason::NoSuchRoom;
             }
             ASSERT_TRUE(told);
-            ASSERT_TRUE(lobby_of(w, code).has_value() && lobby_of(w, code)->reserved == 0x3);
+            ASSERT_TRUE(lobby_of(w, code).has_value() && lobby_of(w, code)->reserved == 0);
         }
-        Client& pia_results = w.connect_game("Pia", code, p.pia);
-        Client& bob_results = w.connect_game("Bob", code, p.bob);
-        w.run(300);
-        ASSERT_TRUE(pia_results.lobby->my_seat() == 0 && bob_results.lobby->my_seat() == 1);
-        w.next_key = p.bob;                                                                         // Bob is back first: he leads while Pia is not back
+
+        // Game 2 setup: Bob returns first (leads temporarily), then Pia returns (reclaims seat 0 & host lead), newcomer Sid cannot squeeze in once Bob+Pia fill both Open slots, Game 2 starts & runs!
+        w.next_key = p.bob;
         Client& bob_back = w.connect_page("Bob", code, lobby_block_of());
         w.next_key = net::SeatKey{};
         w.run(300);
-        ASSERT_TRUE(bob_back.lobby->is_leader() && bob_results.lobby->reject_reason() == net::RejectReason::Superseded);
-        w.next_key = p.pia;                                                                         // Pia is back: first in the order, she leads again
+        ASSERT_TRUE(bob_back.lobby->is_leader() && bob_back.lobby->my_seat() == 1 && bob_back.lobby->room_is_public());
+        w.next_key = p.pia;
         Client& pia_back = w.connect_page("Pia", code, lobby_block_of());
         w.next_key = net::SeatKey{};
         w.run(300);
-        ASSERT_TRUE(pia_back.lobby->is_leader() && !bob_back.lobby->is_leader());
+        ASSERT_TRUE(pia_back.lobby->is_leader() && pia_back.lobby->my_seat() == 0 && !bob_back.lobby->is_leader() && pia_back.lobby->room_is_public());
         ASSERT_EQ(games_of(pia_back.lobby->room()), std::string("0000"));
-        w.pages_ready();                                                             // (protocol 27: the START waits for the other pages' Ready)
-        ASSERT_TRUE(pia_back.lobby->request_start());                                              // nobody is missing: START is taken, the pages go to the games
+        w.pages_ready();
+        ASSERT_TRUE(pia_back.lobby->request_start());
         w.run(300);
         ASSERT_TRUE(lobby_of(w, code).has_value() && lobby_of(w, code)->starting);
+        const net::SeatKey kp2 = pia_back.lobby->key();
+        const net::SeatKey kb2 = bob_back.lobby->key();
         pia_back.end->close();
         bob_back.end->close();
-        Client& pia_game = w.connect_game("Pia", code, p.pia);
-        Client& bob_game = w.connect_game("Bob", code, p.bob);
+        Client& pia_game2 = w.connect_game("Pia", code, kp2);
+        Client& bob_game2 = w.connect_game("Bob", code, kb2);
         ASSERT_TRUE(until_running(w, code, 8000));
         w.run(kPre + 2000);
         const RoomStatus again = w.status(code);
         ASSERT_TRUE(again.state == RoomState::Running && again.map == "SMALL.LVL" && again.teams == "0+2" && again.bots.size() == 1u && again.bots[0].seat == 2);
-        ASSERT_TRUE(pia_game.lobby->my_seat() == 0 && bob_game.lobby->my_seat() == 1 && pia_game.session != nullptr && bob_game.session != nullptr);
-        ASSERT_FALSE(pia_game.session->desynced() || bob_game.session->desynced());
+        ASSERT_TRUE(pia_game2.lobby->my_seat() == 0 && bob_game2.lobby->my_seat() == 1 && pia_game2.session != nullptr && bob_game2.session != nullptr);
+        ASSERT_FALSE(pia_game2.session->desynced() || bob_game2.session->desynced());
+
+        // Game 2 finishes -> Bob never comes back -> Pia returns + Newcomer Ned joins open slot 1 -> Game 3 starts and runs!
+        sim::Command q2;
+        q2.type = sim::CommandType::Quit;
+        q2.issuer = bob_game2.lobby->my_seat();
+        ASSERT_TRUE(bob_game2.session->submit(q2));
+        for (int i = 0; i < 400 && w.status(code).state == RoomState::Running; ++i) w.run(10);
+        ASSERT_TRUE(lobby_of(w, code).has_value() && lobby_of(w, code)->reopened && lobby_of(w, code)->lobby_public && lobby_of(w, code)->reserved == 0);
+
+        w.next_key = kp2;
+        Client& pia_back3 = w.connect_page("Pia", code, lobby_block_of());
+        w.next_key = net::SeatKey{};
+        Client& ned_new3 = w.connect_page("Ned", code, lobby_block_of());
+        w.run(300);
+        ASSERT_TRUE(pia_back3.lobby->is_leader() && pia_back3.lobby->my_seat() == 0 && ned_new3.lobby->my_seat() == 1);
+        w.pages_ready();
+        ASSERT_TRUE(pia_back3.lobby->request_start());
+        w.run(300);
+        ASSERT_TRUE(lobby_of(w, code).has_value() && lobby_of(w, code)->starting);
+        const net::SeatKey kp3 = pia_back3.lobby->key();
+        const net::SeatKey kn3 = ned_new3.lobby->key();
+        pia_back3.end->close();
+        ned_new3.end->close();
+        Client& pia_game3 = w.connect_game("Pia", code, kp3);
+        Client& ned_game3 = w.connect_game("Ned", code, kn3);
+        ASSERT_TRUE(until_running(w, code, 8000));
+        w.run(kPre + 1000);
+        ASSERT_TRUE(w.status(code).state == RoomState::Running && !pia_game3.session->desynced() && !ned_game3.session->desynced());
     } TEST_END();
 
     TEST_CASE("S3.196 No Rematch Without The Rules' End Or Without A Lobby: Everybody Leaving The Match, The Owner Closing It, A Room Of The Control Interface And A Public Room Of A Game's Block Are Over As Before (The Code Keeps The Ended Room, A Key Is Told NoSuchRoom); And None When The Pool Has No Place (Every Lobby In Use)") {
@@ -284,36 +295,37 @@ void run_rematch_tests() {
         }
     } TEST_END();
 
-    TEST_CASE("S3.197 The Life Of A Rematch Lobby: It Goes A Minute After Nobody Is In It (Nobody Came: Its Reservations Go With It, A Key Is Then Told NoSuchRoom And A Page's Block Makes A New Lobby); A Results Screen Keeps It, A Results Screen That Goes Leaves The Seat Reserved; An Empty One Gives Its Place Up To A New Page's Lobby When The Pool Is Full; A Reservation Runs Out After lobby_reserve_ms") {
+    TEST_CASE("S3.197 The Life Of A Reopened Lobby: It Goes A Minute After Nobody Is In It; Any Returning Player Or Newcomer Keeps It Alive; An Empty One Gives Its Place Up To A New Page's Lobby When The Pool Is Full") {
         {   // nobody comes: forgotten a minute after the match ended, without a word (no result file for a lobby)
             World w(rematch_limits());
             Played p;
             play_and_quit(w, "rmt00007", plan_of({K::Open, K::Open, K::Nobody, K::Nobody}), p);
-            p.pia_game->end->close();                                                               // (the games leave their results screens without a word)
+            p.pia_game->end->close();
             p.bob_game->end->close();
-            w.run(31000);                                                                           // (the match's room is forgotten after its keep time)
+            w.run(31000);
             ASSERT_TRUE(lobby_of(w, "rmt00007").has_value() && w.mgr.retired_count() == 0u);
             w.mgr.take_ended(w.now);
-            w.run(31000);                                                                           // a minute after the reopening
+            w.run(31000);
             ASSERT_FALSE(lobby_of(w, "rmt00007").has_value());
             ASSERT_TRUE(w.mgr.room_count() == 0u && w.mgr.take_ended(w.now).empty());
             Client& late = w.connect_game("Pia", "rmt00007", p.pia);
             ASSERT_EQ(refusal_of(w, late), net::RejectReason::NoSuchRoom);
-            Client& fresh = w.connect_page("Pia", "rmt00007", lobby_block_of());                   // (the page that is told so makes the room again without the key: a new lobby, nobody reserved)
+            Client& fresh = w.connect_page("Pia", "rmt00007", lobby_block_of());
             w.run(300);
             ASSERT_TRUE(fresh.lobby->created() && fresh.lobby->is_leader() && lobby_of(w, "rmt00007")->reserved == 0 && !lobby_of(w, "rmt00007")->reopened);
         }
-        {   // a results screen keeps it alive; when it goes, the seat stays reserved and the room goes a minute later
+        {   // a returning player keeps it alive; when they leave, the room closes a minute after becoming empty
             World w(rematch_limits());
             Played p;
             play_and_quit(w, "rmt00008", plan_of({K::Open, K::Open, K::Nobody, K::Nobody}), p);
-            Client& pia_results = w.connect_game("Pia", "rmt00008", p.pia);
+            w.next_key = p.pia;
+            Client& pia_back = w.connect_page("Pia", "rmt00008", lobby_block_of());
+            w.next_key = net::SeatKey{};
             w.run(120000);
-            ASSERT_TRUE(lobby_of(w, "rmt00008").has_value() && lobby_of(w, "rmt00008")->reserved == 0x3);
-            ASSERT_TRUE(pia_results.lobby->phase() == net::ClientLobby::Phase::InRoom);
-            pia_results.end->close();
+            ASSERT_TRUE(lobby_of(w, "rmt00008").has_value() && lobby_of(w, "rmt00008")->reserved == 0 && pia_back.lobby->phase() == net::ClientLobby::Phase::InRoom);
+            pia_back.lobby->leave();
             w.run(300);
-            ASSERT_TRUE(lobby_of(w, "rmt00008").has_value() && lobby_of(w, "rmt00008")->reserved == 0x3);
+            ASSERT_TRUE(lobby_of(w, "rmt00008").has_value());
             w.run(61000);
             ASSERT_FALSE(lobby_of(w, "rmt00008").has_value());
         }
@@ -331,88 +343,62 @@ void run_rematch_tests() {
             ASSERT_TRUE(newcomer.lobby->phase() == net::ClientLobby::Phase::InRoom && newcomer.lobby->created());
             ASSERT_FALSE(lobby_of(w, "rmt00009").has_value());
         }
-        {   // a reservation runs out (here after 90 s): the seat is free, the results screen that held it is told
-            ServerLimits l = rematch_limits();
-            l.lobby_reserve_ms = 90000;
-            World w(l);
-            Played p;
-            play_and_quit(w, "rmt00010", plan_of({K::Open, K::Open, K::Nobody, K::Nobody}), p);
-            Client& bob_results = w.connect_game("Bob", "rmt00010", p.bob);
-            w.next_key = p.pia;
-            Client& pia_back = w.connect_page("Pia", "rmt00010", lobby_block_of());
-            w.next_key = net::SeatKey{};
-            w.run(60000);
-            ASSERT_TRUE(lobby_of(w, "rmt00010")->reserved == 0x2);
-            w.run(31000);
-            ASSERT_TRUE(lobby_of(w, "rmt00010")->reserved == 0 && lobby_of(w, "rmt00010")->names[1].empty());
-            ASSERT_TRUE(bob_results.lobby->phase() == net::ClientLobby::Phase::Rejected && bob_results.lobby->reject_reason() == net::RejectReason::Kicked);
-            ASSERT_TRUE(pia_back.lobby->is_leader());
-        }
     } TEST_END();
 
-    TEST_CASE("S3.198 Whose Seat Is Kept, And When There Is No Rematch: A Phone App Has No Seat Kept (Its Color Is Open; It Joins By The Code Like Anybody Once Somebody Is Back), A Key Of Another Room's Match Is A Stranger's, Two Tabs With One Key Are The Take-Over Of Any Lobby; A Server With No Room For Another Room (max_rooms) Opens No Lobby; With The Default Limits A Kept Seat Waits Three Hours On The Server's Clock") {
-        {   // Bob played on a native phone app (Android): only Pia's seat is kept; Bob's game joins the lobby by the code like anybody, once Pia is back
+    TEST_CASE("S3.198 Open Slots & Return Affinity On Server: Native Phone Apps And Strangers Can Join Any Open Slot Immediately Without Waiting; Keys From Another Room Act As Newcomers; Duplicate Tab Keys Supersede; max_rooms Limit Respected; Default lobby_reserve_ms Is Zero") {
+        {   // Bob played on Android: Bob can join immediately into open color 0 or 1 even BEFORE Pia returns!
+            ASSERT_EQ(ServerLimits{}.lobby_reserve_ms, 0u);
+            ASSERT_EQ(net::kLobbyReserveMs, 0u);
             World w(rematch_limits());
             const std::string code = "rmt00011";
             Played p;
             play_and_quit(w, code, plan_of({K::Open, K::Open, K::Nobody, K::Nobody}), p, true, net::kOsAndroid);
             std::optional<RoomStatus> lobby = lobby_of(w, code);
-            ASSERT_TRUE(lobby.has_value() && lobby->reopened && lobby->reserved == 0x1);
-            ASSERT_TRUE(lobby->names[0] == "Pia" && lobby->names[1].empty() && lobby->plan == "oonn -");
-            w.next_platform = net::kOsAndroid;
-            Client& bob_early = w.connect("Bob", code);                                                // (a game's Hello with no key: the phone app's join by the code)
-            w.next_platform = 0;
-            ASSERT_EQ(refusal_of(w, bob_early), net::RejectReason::MatchRunning);
+            ASSERT_TRUE(lobby.has_value() && lobby->reopened && lobby->reserved == 0);
             w.next_key = p.pia;
             Client& pia_back = w.connect_page("Pia", code, lobby_block_of());
             w.next_key = net::SeatKey{};
             w.run(300);
-            ASSERT_TRUE(pia_back.lobby->is_leader() && lobby_of(w, code)->reserved == 0);
+            ASSERT_TRUE(pia_back.lobby->is_leader() && pia_back.lobby->my_seat() == 0);
             w.next_platform = net::kOsAndroid;
             Client& bob = w.connect("Bob", code);
             w.next_platform = 0;
             w.run(300);
             ASSERT_TRUE(bob.lobby->phase() == net::ClientLobby::Phase::InRoom && bob.lobby->my_seat() == 1 && !net::key_matches(bob.lobby->key(), p.bob));
-            ASSERT_EQ(games_of(pia_back.lobby->room()), std::string("0100"));                          // (Bob is a game in the room, and nobody is waited for)
-            w.pages_ready();                                                             // (protocol 27: the START waits for the other pages' Ready)
+            w.pages_ready();
             ASSERT_TRUE(pia_back.lobby->request_start());
             w.run(300);
             ASSERT_TRUE(lobby_of(w, code).has_value() && lobby_of(w, code)->starting);
         }
-        {   // a key of another room's match is a stranger's; two tabs with one key: the later takes the seat over
+        {   // a key of another room's match joins immediately as a newcomer (even before anybody of the second match returns); duplicate tab key supersedes
             World w(rematch_limits());
             Played a;
             Played b;
             play_and_quit(w, "rmt00012", plan_of({K::Open, K::Open, K::Open, K::Nobody}), a);
             play_and_quit(w, "rmt00013", plan_of({K::Open, K::Open, K::Open, K::Nobody}), b);
-            ASSERT_TRUE(lobby_of(w, "rmt00012")->reserved == 0x3 && lobby_of(w, "rmt00013")->reserved == 0x3);
-            w.next_key = a.pia;                                                                         // Pia of the first match at the second one: nobody of it is back
-            Client& lost = w.connect_page("Pia", "rmt00013", lobby_block_of());
-            w.next_key = net::SeatKey{};
-            ASSERT_EQ(refusal_of(w, lost), net::RejectReason::MatchRunning);
-            w.next_key = b.bob;                                                                         // Bob of the second match is back there
-            Client& bob_back = w.connect_page("Bob", "rmt00013", lobby_block_of());
-            w.next_key = net::SeatKey{};
-            w.run(300);
-            ASSERT_TRUE(bob_back.lobby->is_leader());
-            w.next_key = a.pia;                                                                         // now she is a newcomer there: the open color 2, a key of her own; her seat at the first stays kept
+            ASSERT_TRUE(lobby_of(w, "rmt00012")->reserved == 0 && lobby_of(w, "rmt00013")->reserved == 0);
+            w.next_key = a.pia;                                                                         // Pia of match 1 joins match 2's open room immediately as a newcomer!
             Client& stranger = w.connect_page("Pia", "rmt00013", lobby_block_of());
             w.next_key = net::SeatKey{};
             w.run(300);
-            ASSERT_TRUE(stranger.lobby->phase() == net::ClientLobby::Phase::InRoom && stranger.lobby->my_seat() == 2 && !net::key_matches(stranger.lobby->key(), a.pia));
-            ASSERT_TRUE(lobby_of(w, "rmt00013")->reserved == 0x1 && lobby_of(w, "rmt00012")->reserved == 0x3);
-            w.next_key = b.bob;                                                                         // Bob's second tab: it takes his seat, the first is told so
+            ASSERT_TRUE(stranger.lobby->phase() == net::ClientLobby::Phase::InRoom && stranger.lobby->my_seat() == 0 && !net::key_matches(stranger.lobby->key(), a.pia));
+            w.next_key = b.bob;                                                                         // Bob of match 2 returns: gets his color 1 and leads ahead of newcomer!
+            Client& bob_back = w.connect_page("Bob", "rmt00013", lobby_block_of());
+            w.next_key = net::SeatKey{};
+            w.run(300);
+            ASSERT_TRUE(bob_back.lobby->is_leader() && bob_back.lobby->my_seat() == 1);
+            w.next_key = b.bob;                                                                         // Bob's second tab supersedes his first
             Client& bob_tab2 = w.connect_page("Bob", "rmt00013", lobby_block_of());
             w.next_key = net::SeatKey{};
             w.run(300);
             ASSERT_TRUE(bob_back.lobby->phase() == net::ClientLobby::Phase::Rejected && bob_back.lobby->reject_reason() == net::RejectReason::Superseded);
-            ASSERT_TRUE(bob_tab2.lobby->my_seat() == 1 && bob_tab2.lobby->is_leader() && lobby_of(w, "rmt00013")->reserved == 0x1);
+            ASSERT_TRUE(bob_tab2.lobby->my_seat() == 1 && bob_tab2.lobby->is_leader());
         }
         {   // the server has no room for another room: no lobby, the code keeps the match that is over
             ServerLimits l = rematch_limits();
             l.max_rooms = 2;
             World w(l);
-            ASSERT_TRUE(w.mgr.create_room(spec_of("RMT-FULL", 2), w.now).ok);                       // (a room of the control interface: no lobby, nothing to give up)
+            ASSERT_TRUE(w.mgr.create_room(spec_of("RMT-FULL", 2), w.now).ok);
             Played p;
             play_and_quit(w, "rmt00014", plan_of({K::Open, K::Open, K::Nobody, K::Nobody}), p);
             w.run(300);
@@ -420,27 +406,9 @@ void run_rematch_tests() {
             Client& back = w.connect_game("Pia", "rmt00014", p.pia);
             ASSERT_EQ(refusal_of(w, back), net::RejectReason::NoSuchRoom);
         }
-        {   // the default limits: a kept seat waits three hours on the server's clock (Pia is back and keeps the room; Bob never comes)
-            ASSERT_EQ(ServerLimits{}.lobby_reserve_ms, net::kLobbyReserveMs);
-            World w(rematch_limits());
-            Played p;
-            play_and_quit(w, "rmt00015", plan_of({K::Open, K::Open, K::Nobody, K::Nobody}), p);
-            const uint32_t since = w.now;                                                               // (the lobby is opened in the pass that ends the match)
-            ASSERT_TRUE(lobby_of(w, "rmt00015").has_value() && lobby_of(w, "rmt00015")->reserved == 0x3);
-            w.next_key = p.pia;
-            Client& pia_back = w.connect_page("Pia", "rmt00015", lobby_block_of());
-            w.next_key = net::SeatKey{};
-            w.run(300);
-            w.run_coarse(net::kLobbyReserveMs - (w.now - since) - 1000u, 1000);
-            ASSERT_TRUE(lobby_of(w, "rmt00015").has_value() && lobby_of(w, "rmt00015")->reserved == 0x2 && pia_back.lobby->phase() == net::ClientLobby::Phase::InRoom);
-            w.run(990);
-            ASSERT_TRUE(w.now - since == net::kLobbyReserveMs - 10u && lobby_of(w, "rmt00015")->reserved == 0x2);
-            w.run(10);
-            ASSERT_TRUE(lobby_of(w, "rmt00015")->reserved == 0 && lobby_of(w, "rmt00015")->names[1].empty() && pia_back.lobby->is_leader());
-        }
     } TEST_END();
 
-    TEST_CASE("S3.200 Who Left The Match Has No Seat Kept: Cid Leaves In The Middle (Leave Game: The Match Drops His Seat) And Bob's Quit Ends It (One Other Side Left: Bob Stays In The Match, So His Seat Is Kept); The Lobby Keeps Pia's And Bob's Seats, Cid's Color Is Open And START Waits For Bob Only; Cid's Key Is Then A Newcomer's; A Game Page That Asks For Its Color With The Key (The Front Page's Rejoin) Is The Person Back, As A Game") {
+    TEST_CASE("S3.200 Dropped Mid-Match Leaver Gets No Return Affinity: Cid Leaves Mid-Match And Rejoins Only As A Newcomer (New Key); Pia Rejoins Directly As A Game And Starts With Present Players Without Waiting On Absent Bob") {
         World w(rematch_limits());
         const std::string code = "rmt00016";
         Client& pia = w.connect_page("Pia", code, lobby_block_of());
@@ -450,7 +418,7 @@ void run_rematch_tests() {
         ASSERT_TRUE(pia.lobby->is_leader() && bob.lobby->my_seat() == 1 && cid.lobby->my_seat() == 2);
         ASSERT_TRUE(pia.lobby->request_plan(plan_of({K::Open, K::Open, K::Open, K::Nobody})));
         w.run(300);
-        w.pages_ready();                                                             // (protocol 27: the START waits for the other pages' Ready)
+        w.pages_ready();
         ASSERT_TRUE(pia.lobby->request_start());
         w.run(300);
         const net::SeatKey kp = pia.lobby->key(), kb = bob.lobby->key(), kc = cid.lobby->key();
@@ -461,36 +429,39 @@ void run_rematch_tests() {
         ASSERT_TRUE(until_running(w, code, 8000));
         w.run(kPre + 3000);
         ASSERT_TRUE(cid_game.session != nullptr);
-        cid_game.session->leave();                                                                  // Cid leaves the match: his seat is dropped
+        cid_game.session->leave();                                                                  // Cid leaves mid-match: dropped!
         w.run(1000);
         ASSERT_TRUE(pia_game.sim.is_player_dropped(2) && !pia_game.sim.is_player_dropped(1));
-        sim::Command q;                                                                             // Bob quits with one other side left: the quit ends the match by its rules
+        sim::Command q;
         q.type = sim::CommandType::Quit;
         q.issuer = 1;
         ASSERT_TRUE(bob_game.session->submit(q));
         for (int i = 0; i < 400 && w.status(code).state == RoomState::Running; ++i) w.run(10);
         ASSERT_TRUE(w.ended(code).state == RoomState::Finished && w.ended(code).reason == "the match ended" && !pia_game.sim.is_player_dropped(1));
         std::optional<RoomStatus> lobby = lobby_of(w, code);
-        ASSERT_TRUE(lobby.has_value() && lobby->reopened && lobby->reserved == 0x3);
-        ASSERT_TRUE(lobby->names[0] == "Pia" && lobby->names[1] == "Bob" && lobby->names[2].empty() && lobby->plan == "ooon -");      // (Cid's color is an open color of the plan)
-        // Pia's game page, opened again by the front page's Rejoin with her key (it asks for her color): she is back, as a game, and leads; START waits for Bob only
-        w.next_key = kp;
-        Client& pia_rejoin = w.connect("Pia", code, 0);
-        w.next_key = net::SeatKey{};
-        w.run(300);
-        ASSERT_TRUE(pia_rejoin.lobby->phase() == net::ClientLobby::Phase::InRoom && pia_rejoin.lobby->my_seat() == 0 && pia_rejoin.lobby->is_leader());
-        ASSERT_TRUE(lobby_of(w, code)->reserved == 0x2 && lobby_of(w, code)->games == 0x1);
-        ASSERT_TRUE(pia_rejoin.lobby->request_start());
-        w.run(300);
-        ASSERT_FALSE(lobby_of(w, code)->starting);
-        ASSERT_EQ(said(pia_rejoin.room_chat), (std::vector<std::string>{std::string("255||Bob") + net::kNoticeNotBack}));
-        // Cid's key fits no kept seat: his page is a newcomer's, and takes the open color like anybody
+        ASSERT_TRUE(lobby.has_value() && lobby->reopened && lobby->reserved == 0 && lobby->plan == "ooon -");
+        // Cid's key was dropped from r.people: connecting with kc gets a brand-new newcomer key (and newcomer join order)!
         w.next_key = kc;
         Client& cid_back = w.connect_page("Cid", code, lobby_block_of());
         w.next_key = net::SeatKey{};
         w.run(300);
-        ASSERT_TRUE(cid_back.lobby->phase() == net::ClientLobby::Phase::InRoom && cid_back.lobby->my_seat() == 2 && !net::key_matches(cid_back.lobby->key(), kc));
-        ASSERT_TRUE(lobby_of(w, code)->reserved == 0x2 && pia_rejoin.lobby->is_leader());
+        ASSERT_TRUE(cid_back.lobby->phase() == net::ClientLobby::Phase::InRoom && !net::key_matches(cid_back.lobby->key(), kc));
+        // Pia returns as a game asking for seat 1 (since Cid took 0) or Bob returns with kb (keeps kb and leads ahead of newcomer Cid!):
+        w.next_key = kb;
+        Client& bob_back = w.connect_page("Bob", code, lobby_block_of());
+        w.next_key = net::SeatKey{};
+        w.run(300);
+        ASSERT_TRUE(bob_back.lobby->phase() == net::ClientLobby::Phase::InRoom && net::key_matches(bob_back.lobby->key(), kb) && bob_back.lobby->is_leader());
+        w.next_key = kp;
+        Client& pia_rejoin = w.connect("Pia", code, 2);
+        w.next_key = net::SeatKey{};
+        w.run(300);
+        ASSERT_TRUE(pia_rejoin.lobby->phase() == net::ClientLobby::Phase::InRoom && net::key_matches(pia_rejoin.lobby->key(), kp) && pia_rejoin.lobby->is_leader());
+        // Pia can start with Bob + Cid once pages ready, without anyone blocked on reserved seats!
+        w.pages_ready();
+        ASSERT_TRUE(pia_rejoin.lobby->request_start());
+        w.run(300);
+        ASSERT_TRUE(lobby_of(w, code)->starting);
     } TEST_END();
 
     TEST_CASE("S3.201 The Room Of The Match That Gave Its Code To Its Rematch (Retired): It Counts Against --max-rooms (The Control Interface Makes No Room Until Its Keep Time Is Over) And In The Control Interface's GET /stats; It Keeps Its Public Place (The Rematch's START Finds None While It Holds The Only One); It Is Still Served (Its Games' Links Close After The Grace Period, Before Its Keep Time Is Over); A Stop Of The Server Closes Its Links") {
@@ -724,7 +695,7 @@ void run_rematch_tests() {
         fs::remove_all(dir, ignore);
     } TEST_END();
 
-    TEST_CASE("S3.241 A Public Lobby And Its Rematch (Protocol 22+): The Match Of A Public Room Keeps \"public\" In Its Status; The Rematch Lobby Is Omitted While Nobody Is Connected, Listed With \"reserved\":true (And Empty Host When No Leader Has Returned Yet, Safely Avoiding slots[255]) Once Any Socket Connects, Sorted After Joinable Rooms While Reserved, And Clears \"reserved\" Once Everybody Returns Or Is Removed; A Private Room's Rematch Uses Locked Rows Without Leaking Code Or Non-Host Names") {
+    TEST_CASE("S3.241 A Public Lobby And Its Rematch (Protocol 22+): The Match Of A Public Room Keeps \"public\" In Its Status; The Reopened Lobby Is Omitted While Nobody Is Connected, And Immediately Listed As Joinable (Zero \"reserved\" Lock!) As Soon As Any Player Connects, Even While Prior Players Have Not Returned; A Private Room's Rematch Uses Locked Private Rows Without Leaking Code Or Non-Host Names") {
         const auto get_lobbies = [](World& w) {
             ctl::HttpRequest rq;
             rq.method = "GET";
@@ -737,7 +708,7 @@ void run_rematch_tests() {
             const ctl::JsonValue j = get_lobbies(w);
             std::string out;
             for (size_t i = 0; i < j.get("lobbies").size(); ++i) {
-                if (j.get("lobbies").at(i).has("code")) out += (out.empty() ? "" : ",") + j.get("lobbies").at(i).get("code").str();       // (the rows of private rooms have no code)
+                if (j.get("lobbies").at(i).has("code")) out += (out.empty() ? "" : ",") + j.get("lobbies").at(i).get("code").str();
             }
             return out;
         };
@@ -756,66 +727,49 @@ void run_rematch_tests() {
             }
             return out;
         };
-        for (const bool removes : {false, true}) {
+        {
             World w(rematch_limits());
-            const std::string code = removes ? "rmt00041" : "rmt00040";
+            const std::string code = "rmt00040";
             Played p;
             play_and_quit(w, code, plan_of({K::Open, K::Open, K::Open, K::Nobody}), p, true, 0, std::string(), true);
-            // the match's room was public when it began, and says so; the code is a lobby's again, and a new room is private
             const RoomStatus end = w.ended(code);
             ASSERT_TRUE(end.state == RoomState::Finished && end.lobby && end.lobby_public);
             ASSERT_TRUE(ctl::to_json(status_to_json(end)).find("\"public\":true") != std::string::npos);
             std::optional<RoomStatus> lobby = lobby_of(w, code);
-            ASSERT_TRUE(lobby.has_value() && lobby->reopened && lobby->lobby_public);              // (the lobby that follows is public too: its leader of the match chose that)
-            ASSERT_EQ(listed(w), "");                                                               // (nobody connected yet: empty rematch lobby is NOT listed)
-            // a second joinable 1-person public room so we also check joinable-before-reserved sorting
+            ASSERT_TRUE(lobby.has_value() && lobby->reopened && lobby->lobby_public && lobby->reserved == 0);
+            ASSERT_EQ(listed(w), "");                                                               // (nobody connected yet: empty reopened lobby is NOT listed)
+
+            w.run(2000);
             Client& open_host = w.connect_page("Open", "opn00001", lobby_block_of());
             w.run(300);
             open_host.lobby->request_visibility(true);
             w.run(300);
             ASSERT_EQ(listed(w), "opn00001");
-            // results-screen game socket connects BEFORE any leader returns: leader == kNoLeader (255), connected() == 1 -> MUST NOT crash, listed with host="" and reserved:true after joinable room
-            Client& bob_results = w.connect_game("Bob", code, p.bob);
-            w.run(300);
-            ASSERT_EQ(bob_results.lobby->room().leader, net::kNoLeader);
-            ASSERT_EQ(listed(w), "opn00001," + code);
-            {
-                const ctl::JsonValue row = row_of(w, code);
-                ASSERT_TRUE(row.get("reserved").as_bool_or(false) && !row.has("starting"));
-                ASSERT_EQ(row.get("host").str(), "");
-                ASSERT_TRUE(row.get("players").size() == 2u);
-                ASSERT_FALSE(row.get("players").at(0).has("host"));
-                ASSERT_FALSE(row.get("players").at(1).has("host"));
-            }
-            // Pia's page comes back with her key (she leads): host becomes "Pia", reserved:true stays while Bob is still reserved, still sorted after joinable opn00001
+
+            // Pia returns alone (Bob never returns): room is IMMEDIATELY joinable (`free: 2`, NO `reserved` key!) and sorts ahead of newer 1-person `opn00001`!
             w.next_key = p.pia;
             Client& pia_back = w.connect_page("Pia", code, lobby_block_of());
             w.next_key = net::SeatKey{};
             w.run(300);
             ASSERT_TRUE(pia_back.lobby->is_leader() && pia_back.lobby->room_is_public());
+            ASSERT_EQ(listed(w), code + ",opn00001");
+            const ctl::JsonValue row = row_of(w, code);
+            ASSERT_FALSE(row.has("reserved"));
+            ASSERT_FALSE(row.has("starting"));
+            ASSERT_EQ(row.get("host").str(), "Pia");
+            ASSERT_EQ(row.get("people").as_int_or(-1), 1);
+            ASSERT_EQ(row.get("free").as_int_or(-1), 2);
+            ASSERT_EQ(row.get("size").as_int_or(-1), 3);
+
+            // A newcomer joins directly from the public listing!
+            Client& newcomer = w.connect_page("Ned", code, lobby_block_of());
             w.run(300);
-            ASSERT_TRUE(lobby_of(w, code)->lobby_public && lobby_of(w, code)->reserved == 0x2);
-            ASSERT_EQ(listed(w), "opn00001," + code);
-            ASSERT_TRUE(row_of(w, code).get("reserved").as_bool_or(false) && row_of(w, code).get("host").str() == "Pia");
-            if (removes) {
-                ASSERT_TRUE(pia_back.lobby->request_remove(1));                                  // the leader removes the person who is not back: the kept seat is gone
-                w.run(300);
-            } else {
-                w.next_key = p.bob;
-                Client& bob_back = w.connect_page("Bob", code, lobby_block_of());                // Bob's page is back
-                w.next_key = net::SeatKey{};
-                w.run(300);
-                ASSERT_TRUE(bob_back.lobby->phase() == net::ClientLobby::Phase::InRoom);
-            }
-            ASSERT_TRUE(lobby_of(w, code)->reserved == 0);
+            ASSERT_TRUE(newcomer.lobby->phase() == net::ClientLobby::Phase::InRoom && newcomer.lobby->my_seat() == 1);
+            ASSERT_EQ(row_of(w, code).get("people").as_int_or(-1), 2);
+            ASSERT_EQ(row_of(w, code).get("free").as_int_or(-1), 1);
             ASSERT_FALSE(row_of(w, code).has("reserved"));
-            if (!removes) {
-                ASSERT_EQ(listed(w), code + ",opn00001");                                        // (2 people vs 1, both joinable now: rematch room sorts ahead of 1-person open room)
-            } else {
-                ASSERT_TRUE(listed(w).find(code) != std::string::npos);
-            }
         }
-        {   // a room that was private: its rematch is private, omitted while empty, listed as locked row with reserved:true once any socket connects (never leaking code or non-host names)
+        {   // private room rematch: omitted while empty, listed as locked private row without code/players/reserved once someone returns
             World w(rematch_limits());
             const std::string code = "rmt00042";
             Played p;
@@ -823,56 +777,25 @@ void run_rematch_tests() {
             const RoomStatus end = w.ended(code);
             ASSERT_TRUE(end.state == RoomState::Finished && end.lobby && !end.lobby_public);
             std::optional<RoomStatus> lobby = lobby_of(w, code);
-            ASSERT_TRUE(lobby.has_value() && lobby->reopened && !lobby->lobby_public);
+            ASSERT_TRUE(lobby.has_value() && lobby->reopened && !lobby->lobby_public && lobby->reserved == 0);
             ASSERT_EQ(listed(w), "");
-            ASSERT_EQ(locked_rows(w).size(), size_t{0});                                         // (nobody connected yet: omitted)
-            // results-screen socket connects before any leader returns: leader == 255 -> locked row with host="" and reserved:true, NO code/players/non-host names
-            Client& bob_results = w.connect_game("Bob", code, p.bob);
-            w.run(300);
-            ASSERT_EQ(bob_results.lobby->room().leader, net::kNoLeader);
-            ASSERT_EQ(listed(w), "");
-            {
-                ctl::HttpRequest rq;
-                rq.method = "GET";
-                rq.path = "/lobbies";
-                const std::string body = handle_public_replays(w.mgr, rq, w.now).body;
-                ASSERT_TRUE(body.find(code) == std::string::npos);
-                ASSERT_TRUE(body.find("Bob") == std::string::npos);
-                ASSERT_TRUE(body.find("Pia") == std::string::npos);
-                const auto locked = locked_rows(w);
-                ASSERT_EQ(locked.size(), size_t{1});
-                ASSERT_TRUE(locked[0].get("private").as_bool_or(false) && locked[0].get("reserved").as_bool_or(false));
-                ASSERT_EQ(locked[0].get("host").str(), "");
-                ASSERT_FALSE(locked[0].has("code") || locked[0].has("players") || locked[0].has("title") || locked[0].has("age"));
-            }
+            ASSERT_EQ(locked_rows(w).size(), size_t{0});
+
             w.next_key = p.pia;
             Client& pia_back = w.connect_page("Pia", code, lobby_block_of());
             w.next_key = net::SeatKey{};
             w.run(300);
             ASSERT_TRUE(pia_back.lobby->is_leader() && !pia_back.lobby->room_is_public() && !lobby_of(w, code)->lobby_public);
             ASSERT_EQ(listed(w), "");
-            {
-                ctl::HttpRequest rq;
-                rq.method = "GET";
-                rq.path = "/lobbies";
-                const std::string body = handle_public_replays(w.mgr, rq, w.now).body;
-                ASSERT_TRUE(body.find(code) == std::string::npos && body.find("Bob") == std::string::npos);
-                const auto locked = locked_rows(w);
-                ASSERT_EQ(locked.size(), size_t{1});
-                ASSERT_TRUE(locked[0].get("reserved").as_bool_or(false) && locked[0].get("host").str() == "Pia");
-            }
-            w.next_key = p.bob;
-            Client& bob_back = w.connect_page("Bob", code, lobby_block_of());
-            w.next_key = net::SeatKey{};
-            w.run(300);
-            ASSERT_TRUE(bob_back.lobby->phase() == net::ClientLobby::Phase::InRoom && lobby_of(w, code)->reserved == 0);
-            ASSERT_EQ(listed(w), "");
-            {
-                const auto locked = locked_rows(w);
-                ASSERT_EQ(locked.size(), size_t{1});
-                ASSERT_FALSE(locked[0].has("reserved"));
-                ASSERT_EQ(locked[0].get("host").str(), "Pia");
-            }
+            ctl::HttpRequest rq;
+            rq.method = "GET";
+            rq.path = "/lobbies";
+            const std::string body = handle_public_replays(w.mgr, rq, w.now).body;
+            ASSERT_TRUE(body.find(code) == std::string::npos && body.find("Bob") == std::string::npos);
+            const auto locked = locked_rows(w);
+            ASSERT_EQ(locked.size(), size_t{1});
+            ASSERT_TRUE(locked[0].get("private").as_bool_or(false) && !locked[0].has("reserved") && locked[0].get("host").str() == "Pia");
+            ASSERT_FALSE(locked[0].has("code") || locked[0].has("players") || locked[0].has("title") || locked[0].has("age"));
         }
     } TEST_END();
 }

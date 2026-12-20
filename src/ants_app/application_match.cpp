@@ -225,18 +225,18 @@ void Application::enter_match(bool rejoin) {
     scorecard_.hide();
 #if !defined(__EMSCRIPTEN__)
     if (on_back_to_room_ && on_back_to_hub_) {
-        scorecard_.set_room_choice_labels("Back to the room", "Back to Ants & Uncles");
+        scorecard_.set_room_choice_labels("Back to Lobby", "");
     } else if (launched_from_external_lobby()) {
-        scorecard_.set_room_choice_labels("Back to Lobby", "Back to Ants & Uncles");
+        scorecard_.set_room_choice_labels("Back to Lobby", "");
     } else if (menu_enabled_) {
-        scorecard_.set_room_choice_labels("Back to Lobby", network_active() ? "Leave Room" : "Main Menu");
+        scorecard_.set_room_choice_labels("Back to Lobby", network_active() ? "" : "Main Menu");
     } else if (config_.start_in_map_select) {
-        scorecard_.set_room_choice_labels("Back to Lobby", "Leave Game");
+        scorecard_.set_room_choice_labels("Back to Lobby", network_active() ? "" : "Leave Game");
     } else {
-        scorecard_.set_room_choice_labels("Back to the room", "Back to Ants & Uncles");
+        scorecard_.set_room_choice_labels("Back to Lobby", "");
     }
 #else
-    scorecard_.set_room_choice_labels("Back to the room", "Back to Ants & Uncles");
+    scorecard_.set_room_choice_labels("Back to Lobby", "");
 #endif
     match_over_handled_ = false;
     local_match_reported_ = network_active();                               // (a game on this computer tells the page at its first tick: once; a match of a room never does, also when it is left before the page is gone)

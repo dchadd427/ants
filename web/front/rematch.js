@@ -82,8 +82,10 @@
     // ---- the hand-over to the front page ---------------------------------------------------------------------------------------------------------------------------------------------------------------
     // "Back to the room": the front page of this tab finds its room (the code and the key: it takes the reserved seat back with them) and the match it comes back from. False when the storage refuses
     // the room (the front page could not take the seat back: nothing may go); a match that is not kept only leaves the front page without its strip.
-    function handOver(session, over, key, name, nowMs) {
-        var lobby = JSON.stringify({ c: over.room, k: key, n: printable(name, 32) ? name : '', o: 0 });
+    function handOver(session, over, key, name, nowMs, wsPath) {
+        var entry = { c: over.room, k: key, n: printable(name, 32) ? name : '', o: 0 };
+        if (typeof wsPath === 'string' && /^\/ws\/[A-Za-z0-9._~\/-]+$/.test(wsPath) && wsPath.indexOf('//') === -1 && wsPath.indexOf('..') === -1) entry.w = wsPath;
+        var lobby = JSON.stringify(entry);
         var back = JSON.stringify({ c: over.room, t: Math.floor(nowMs), m: over.map, p: over.names, w: winnerWords(over), r: placeOf(over) });
         if (!storageSet(session, LOBBY_KEY, lobby)) return false;
         storageSet(session, BACK_KEY, back);
@@ -202,26 +204,22 @@
             var main = el(doc, 'div', 'rmt-main');
             main.appendChild(el(doc, 'div', 'rmt-title', 'The match is over'));
             var text = el(doc, 'div', 'rmt-text');
-            text.appendChild(doc.createTextNode('Everybody can go back to the room together: '));
-            text.appendChild(el(doc, 'b', '', 'same host, same colors, same map'));
-            text.appendChild(doc.createTextNode('. Your seat is kept for you.'));
+            text.appendChild(doc.createTextNode('Return to your game room to play again: '));
+            text.appendChild(el(doc, 'b', '', 'same room, same settings, open for anyone to join'));
+            text.appendChild(doc.createTextNode('.'));
             main.appendChild(text);
             var who = el(doc, 'div', 'rmt-who');
             who.setAttribute('aria-label', 'Who is back in the room');
             main.appendChild(who);
             var go = el(doc, 'div', 'rmt-go');
-            var button = el(doc, 'button', 'btn big', 'Back to the room');
+            var button = el(doc, 'button', 'btn big', 'Back to Lobby');
             button.type = 'button';
             button.addEventListener('click', back);
             go.appendChild(button);
-            var hub = el(doc, 'button', 'btn big', 'Back to Ants & Uncles');
-            hub.type = 'button';
-            hub.addEventListener('click', toHub);
-            go.appendChild(hub);
-            go.appendChild(el(doc, 'div', 'rmt-note', 'The same two buttons are on the game’s results screen.'));
+            go.appendChild(el(doc, 'div', 'rmt-note', 'The same Back to Lobby button is on the game\u2019s results screen.'));
             env.host.appendChild(main);
             env.host.appendChild(go);
-            nodes = { text: text, who: who, button: button, hub: hub, go: go };
+            nodes = { text: text, who: who, button: button, go: go };
         }
         function paint() {
             if (!nodes) return;
@@ -266,8 +264,9 @@
         function back() {
             if (!st.over || !st.key || st.removed || st.blocked) return;
             var shown = st.room && st.room.you < 4 ? st.room.slots[st.room.you].name : '';           // (the name that the room shows for the seat, else the address's, else the match's)
-            if (!handOver(session, st.over, st.key, shown || name || st.over.names[st.over.seat], now())) { blocked(); return; }      // (the link stays: the seat stays held from here)
-            if (st.client) st.client.drop();                       // (no Leave: the seat is the front page's in a moment, with the key)
+            if (!handOver(session, st.over, st.key, shown || name || st.over.names[st.over.seat], now(), join)) { blocked(); return; }
+            if (st.client) st.client.drop();
+            st.left = true;
             loc.assign('/?room=' + encodeURIComponent(st.over.room));
         }
         // "Back to Ants & Uncles": the seat is given up (a Leave: the room keeps the others and its host passes as ever) and the tab goes to the front page, where nothing is waiting for this person. It needs no key
@@ -310,10 +309,10 @@
             if (!key) { tellHere('none'); return; }
             st.over = over;
             st.key = key;
-            var opts = { url: url, code: over.room, name: name || over.names[over.seat], key: env.Net.bytesOfHex(key), join: true, kind: 'game', keyOnly: true, platform: platformOf(win.navigator) };
-            var extra = env.clientOptions || {};
-            for (var k in extra) if (Object.prototype.hasOwnProperty.call(extra, k)) opts[k] = extra[k];
-            later(function () { if (!st.left) ask(opts, 3); }, ASK_AFTER_MS);
+            void url;
+            void later;
+            void ask;
+            show();
         };
         // The game's own "Back to the room" on the results screen (src/ants_app/application_match.cpp, Application::back_to_room; the original's page has Leave Game, Application::quit) asks the page before it goes to the front page: while the strip's button works, the same hand-over is made
         // and the tab goes to the room, so that the way back does not depend on the strip being seen (in fullscreen it is out of sight). False (the game goes to the front page, giving the seat up): no strip,

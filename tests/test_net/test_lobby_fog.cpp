@@ -174,7 +174,7 @@ void run_lobby_fog_tests() {
             Rematch with_bot = r;
             with_bot.plan[3] = K::Hard;
             ASSERT_TRUE(with_fog_bot.host.reopen(with_bot, with_fog_bot.now));
-            ASSERT_TRUE(with_fog_bot.host.fog() && with_fog_bot.host.any_reserved() && plan_text(with_fog_bot.host.room()) == "oonh -");
+            ASSERT_TRUE(with_fog_bot.host.fog() && !with_fog_bot.host.any_reserved() && plan_text(with_fog_bot.host.room()) == "oonh -");
         }
     } TEST_END();
 }

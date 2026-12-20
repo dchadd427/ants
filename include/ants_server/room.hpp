@@ -241,10 +241,9 @@ struct ListedSeats {
     uint8_t size{0};                        // the colors in the match: people + bots + free_colors (a color that nobody holds and the plan calls Nobody is not)
     uint32_t slot{0};                       // optional 1-based lobby slot number (0 when unnumbered)
     bool starting{false};                   // true while the leader's START waits for every person's game
-    bool reserved{false};                   // true while one or more seats are reserved for a rematch
 
-    /// True when a newcomer can join now (at least one open color, not starting, and no reserved rematch seats)
-    bool joinable() const noexcept { return free_colors > 0 && !starting && !reserved; }
+    /// True when a newcomer can join now (at least one open color and not starting; reopened post-match rooms are never locked)
+    bool joinable() const noexcept { return free_colors > 0 && !starting; }
 };
 
 /// One row of the public list of games (GET /lobbies, docs/PUBLIC_ROOMS.md; Room::listing): an active waiting public lobby room (including full, starting, or rematch-reserved rooms).

@@ -1439,7 +1439,6 @@ void Room::list_seats(ListedSeats& out) const {
     out.size = static_cast<uint8_t>(lobby_.match_colors());
     out.slot = room_slot_of_code(spec_.code);
     out.starting = lobby_.starting() || state_ == RoomState::Loading;
-    out.reserved = lobby_.any_reserved();
 }
 
 // An active waiting public lobby room (room.hpp).

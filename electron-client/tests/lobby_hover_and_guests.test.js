@@ -406,7 +406,7 @@ test('Presence matrix: sendHubPresence emits valid hub/presence.py payloads and 
   assert.deepEqual(fullPayload, { t: 'here', at: 'wait', pub: true, map: 'TREASURE.LVL', n: 4, of: 4, slot: 1 });
   assert.equal('code' in fullPayload, false);
 
-  // 4. Rematch public lobby with reserved seat (inGame bit set while !starting) -> NO join code
+  // 4. Reopened post-match public lobby with open slots IS joinable immediately (Issue #476: zero post-match seat lock) -> advertises join code
   state.lobby.serverRoom = {
     isPublic: true,
     starting: false,
@@ -417,9 +417,8 @@ test('Presence matrix: sendHubPresence emits valid hub/presence.py payloads and 
     plan: [0, 0, 0, 0],
   };
   sandbox.out.sendHubPresence(true);
-  const reservedPayload = sent.pop();
-  assert.deepEqual(reservedPayload, { t: 'here', at: 'wait', pub: true, map: 'TREASURE.LVL', n: 2, of: 4, slot: 1 });
-  assert.equal('code' in reservedPayload, false);
+  const reopenedPayload = sent.pop();
+  assert.deepEqual(reopenedPayload, { t: 'here', at: 'wait', pub: true, map: 'TREASURE.LVL', n: 2, of: 4, slot: 1, code: 'room-1' });
 
   // 5. Private room -> bare pub:false (no map, no code, no n/of/slot)
   state.lobby.serverRoom = {
@@ -1099,7 +1098,7 @@ test('Sidebar reconciliation, priv/solo fidelity, and Hub full/starting/reserved
   assert.equal(mclMenu.joinCode, 'room-1');
   assert.equal(fullMenu.joinCode, '');
 
-  // 4. Hub room cards disable Join for full / starting / reserved public rooms and keep private cards locked
+  // 4. Hub room cards disable Join for full / starting public rooms, NEVER lock post-match rooms with open slots (Issue #476), and keep private cards locked
   const fullCard = ctx.out.buildOpenRoomCard(state.hub.lobbies[1], '');
   const fullButtons = collectNodes(fullCard, (n) => n.tagName === 'BUTTON');
   assert.equal(fullButtons.length, 1);
@@ -1112,18 +1111,18 @@ test('Sidebar reconciliation, priv/solo fidelity, and Hub full/starting/reserved
   assert.equal(startingBtn.textContent, 'Starting');
   assert.equal(startingBtn.disabled, true);
 
-  const reservedRoom = { code: 'room-4', host: 'Dan', map: 'SMALL.LVL', people: 1, bots: 0, free: 3, size: 4, slot: 4, reserved: true };
-  const reservedCard = ctx.out.buildOpenRoomCard(reservedRoom, '');
-  const reservedBtn = collectNodes(reservedCard, (n) => n.tagName === 'BUTTON')[0];
-  assert.equal(reservedBtn.textContent, 'Rematch');
-  assert.equal(reservedBtn.disabled, true);
+  const reopenedRoom = { code: 'room-4', host: 'Dan', map: 'SMALL.LVL', people: 1, bots: 0, free: 3, size: 4, slot: 4, reserved: true };
+  const reopenedCard = ctx.out.buildOpenRoomCard(reopenedRoom, '');
+  const reopenedBtn = collectNodes(reopenedCard, (n) => n.tagName === 'BUTTON')[0];
+  assert.equal(reopenedBtn.textContent, 'Join');
+  assert.equal(Boolean(reopenedBtn.disabled), false);
 
-  // buildOpenRoomCardSig changes when free/starting/reserved change so reconcileCards updates the button
+  // buildOpenRoomCardSig changes when free/starting change so reconcileCards updates the button
   const sigOpen = ctx.out.buildOpenRoomCardSig({ code: 'room-1', people: 2, bots: 0, free: 2, size: 4, slot: 1 }, '');
   const sigStarting = ctx.out.buildOpenRoomCardSig({ code: 'room-1', people: 2, bots: 0, free: 2, size: 4, slot: 1, starting: true }, '');
-  const sigReserved = ctx.out.buildOpenRoomCardSig({ code: 'room-1', people: 2, bots: 0, free: 2, size: 4, slot: 1, reserved: true }, '');
+  const sigFull = ctx.out.buildOpenRoomCardSig({ code: 'room-1', people: 4, bots: 0, free: 0, size: 4, slot: 1 }, '');
   assert.notEqual(sigOpen, sigStarting);
-  assert.notEqual(sigOpen, sigReserved);
+  assert.notEqual(sigOpen, sigFull);
 });
 
 test('dev_stack.js /hub/ws presence matches hub/presence.py: priv, solo, watch, code-less full wait, strict parse_here, and seq tie-break', async () => {

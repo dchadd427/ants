@@ -1846,12 +1846,32 @@ async function launchGame(options) {
     });
   });
 
-  child.on('exit', (code, signal) => {
+  let exitFinalized = false;
+  let exitDrainTimer = null;
+  const finalizeChildExit = (code, signal) => {
+    if (exitFinalized) return;
+    exitFinalized = true;
+    if (exitDrainTimer) {
+      clearTimeout(exitDrainTimer);
+      exitDrainTimer = null;
+    }
     stopTempReplay(true);
     activeGameChild = null;
     splashCtrl.hide('exit');
     if (discordPresence) {
       discordPresence.gameEnded();
+    }
+    if (child && child.stderr && typeof child.stderr.read === 'function') {
+      try {
+        const rest = child.stderr.read();
+        if (rest) {
+          const text = String(rest);
+          stderrLineBuf += text;
+          const parts = stderrLineBuf.split(/\r?\n/);
+          stderrLineBuf = parts.pop() || '';
+          for (const part of parts) parseExitActionLine(part);
+        }
+      } catch (_err) {}
     }
     if (stderrLineBuf) {
       parseExitActionLine(stderrLineBuf);
@@ -1932,6 +1952,25 @@ async function launchGame(options) {
       launchKind,
       room: launchRoom,
     });
+  };
+
+  child.on('close', (code, signal) => {
+    finalizeChildExit(code, signal);
+  });
+
+  child.on('exit', (code, signal) => {
+    activeGameChild = null;
+    if (
+      !exitAction &&
+      child.stderr &&
+      typeof child.stderr.readableEnded === 'boolean' &&
+      !child.stderr.readableEnded
+    ) {
+      exitDrainTimer = setTimeout(() => finalizeChildExit(code, signal), 120);
+      if (exitDrainTimer && typeof exitDrainTimer.unref === 'function') exitDrainTimer.unref();
+      return;
+    }
+    finalizeChildExit(code, signal);
   });
 
   return { ok: true, pid: child.pid, binaryPath, args: safeArgs };

@@ -3066,7 +3066,7 @@
     if (!room || typeof room !== 'object') return false;
     if (room.private === true) return false;
     if (typeof room.code !== 'string' || !room.code.trim()) return false;
-    if (room.starting === true || room.reserved === true) return false;
+    if (room.starting === true) return false;
     if (typeof room.free === 'number' && Number.isFinite(room.free)) return room.free > 0;
     const people = Number(room.people) || 0;
     const bots = Number(room.bots) || 0;
@@ -3081,7 +3081,7 @@
     }
     const isPrivate = Boolean(room && room.private === true);
     const isStarting = Boolean(room && room.starting === true);
-    const isReserved = Boolean(room && room.reserved === true);
+    const isReserved = false;
     const people = Number(room && room.people) || 0;
     const bots = Number(room && room.bots) || 0;
     const size = Math.max(1, Math.min(4, Number(room && room.size) || 4));
@@ -3099,13 +3099,10 @@
     if (isPrivate) {
       badgeCls = 'badge locked';
       if (isStarting) { badgeText = 'Private \u00b7 Starting'; footerNote = 'Match starting'; }
-      else if (isReserved) { badgeText = 'Private \u00b7 Rematch'; footerNote = 'Waiting for rematch'; }
       else if (isFull) { badgeText = 'Private \u00b7 Full'; footerNote = 'Room full'; }
       else badgeText = 'Private';
     } else if (isStarting) {
       badgeCls = 'badge locked'; badgeText = 'STARTING'; footerNote = 'Match starting'; actionLabel = 'Starting';
-    } else if (isReserved) {
-      badgeCls = 'badge locked'; badgeText = 'REMATCH'; footerNote = 'Waiting for rematch'; actionLabel = 'Rematch';
     } else if (isFull) {
       badgeCls = 'badge locked'; badgeText = `${filled}/${size} FULL`; footerNote = 'Room full'; actionLabel = 'Full';
     }
@@ -3741,7 +3738,6 @@
       typeof room.free === 'number' ? room.free : -1,
       Number(room.size) || 4,
       room.starting === true ? 1 : 0,
-      room.reserved === true ? 1 : 0,
       isPrivate ? 1 : 0,
       isYourRoom ? 1 : 0,
       seatsSig,
@@ -4736,8 +4732,9 @@
       disconnectLobbyClient('drop');
 
       if (returningFromMatch && reason === NET.REJECT.MatchRunning) {
-        if (allowRetry && returnRetryCount < 3) {
+        if (allowRetry && returnRetryCount < 6) {
           const nextAttempt = returnRetryCount + 1;
+          state.lobby.connecting = true;
           state.lobby.returnRetryTimer = setTimeout(() => {
             state.lobby.returnRetryTimer = null;
             if (state.activeView !== 'lobby' || state.lobbyClient || state.gameRunning) return;
@@ -4746,6 +4743,7 @@
               visibility,
               isJoining: Boolean(isJoining),
               seatKey,
+              wsPath: resolvedWsPath,
               returningFromMatch: true,
               allowRetry: true,
               returnRetryCount: nextAttempt,
@@ -4756,12 +4754,11 @@
             renderLobbyView();
           }
         } else {
-          appendRoomChatLine(
-            'System',
-            `Match in "${code}" is still finishing on the server. Stay in the lobby or click Leave Lobby to return to the hub.`,
-            'sys'
-          );
-          if (state.activeView === 'lobby') renderLobbyView();
+          state.lobby.connecting = false;
+          state.lobby.roomCode = '';
+          state.lobby.slotNumber = null;
+          showToast(`Match in "${code}" is still in progress.`, true);
+          setActiveView('hub');
         }
         sendHubPresence(true);
         return;
@@ -7044,7 +7041,13 @@
       }
       state.lobby.wasAllGuestsReady = nowAllReady;
 
-      startBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting || state.lobby.connecting || anyProtoMismatch;
+      startBtn.disabled =
+        state.gameRunning ||
+        state.gameLaunching ||
+        state.lobby.starting ||
+        state.lobby.connecting ||
+        Boolean(state.lobby.returnRetryTimer) ||
+        anyProtoMismatch;
       if (!state.gameRunning && !state.gameLaunching) {
         if (ownProtoMismatch) {
           $('launchStatusBadge').textContent = `Update required (${(state.protocolGuard && state.protocolGuard.shortBadge) || 'Protocol mismatch'})`;
@@ -7177,6 +7180,15 @@
         showToast('Solo match launched!');
       }
       pollHubState();
+      return;
+    }
+
+    // Never silently launch an offline solo match while an online room socket is connecting or reconnecting
+    if (
+      state.lobby.roomCode &&
+      (state.lobbyClient || state.lobby.returnRetryTimer || state.lobby.connecting)
+    ) {
+      showToast('Reconnecting to lobby \u2014 wait a moment and try again.', true);
       return;
     }
 
@@ -8068,11 +8080,9 @@
               const plan = Array.isArray(room.plan) ? room.plan : null;
               const starting = room.starting === true;
               const hasLeader = Number.isInteger(room.leader) && room.leader >= 0 && room.leader < 4;
-              const inGameMask = Number.isInteger(room.inGame) ? (room.inGame & 0x0f) : 0;
               let openSeats = 0;
               let occupiedSeats = 0;
               let totalSeats = 0;
-              let hasReservedSeat = false;
               if (slots && slots.length >= 4 && plan && plan.length >= 4) {
                 for (let s = 0; s < 4; s++) {
                   const slot = slots[s];
@@ -8081,13 +8091,6 @@
                   if (st === 1 || st === 2 || st === 3) {
                     occupiedSeats++;
                     totalSeats++;
-                    if (st === 2 && !starting && ((inGameMask >> s) & 1) !== 0) {
-                      const plat = slot && Number.isInteger(slot.platform) ? slot.platform : 0;
-                      const rtt = slot && Number.isInteger(slot.rtt) ? slot.rtt : 0xffff;
-                      const browserOrUnknown = plat === 0 || (plat & 0x10) !== 0;
-                      const unreturnedDesktop = s !== room.you && s !== room.leader && rtt === 0xffff;
-                      if (browserOrUnknown || unreturnedDesktop) hasReservedSeat = true;
-                    }
                   } else if (pk === 0) {
                     openSeats++;
                     totalSeats++;
@@ -8096,14 +8099,12 @@
                     totalSeats++;
                   }
                 }
-              } else if (!starting && inGameMask !== 0) {
-                hasReservedSeat = true;
               }
               return {
                 openSeats,
                 occupiedSeats,
                 totalSeats,
-                joinable: Boolean(isConfirmedPublic && !starting && hasLeader && !hasReservedSeat && openSeats > 0),
+                joinable: Boolean(isConfirmedPublic && !starting && hasLeader && openSeats > 0),
               };
             })();
       if (isConfirmedPublic) {
@@ -9277,7 +9278,6 @@
               typeof room.code === 'string' &&
               room.code.trim() &&
               room.starting !== true &&
-              room.reserved !== true &&
               (typeof room.free === 'number' && Number.isFinite(room.free)
                 ? room.free > 0
                 : Math.max(1, Math.min(4, Number(room.size) || 4)) - ((Number(room.people) || 0) + (Number(room.bots) || 0)) > 0)
@@ -10710,8 +10710,16 @@
           } else {
             showToast('Returned to Ants & Uncles hub.');
           }
-        } else if (state.activeView === 'lobby' || state.lobby.lastMatchReturn) {
+        } else if (
+          state.activeView === 'lobby' ||
+          state.lobby.lastMatchReturn ||
+          (exitAction === 'back_to_lobby' && typeof payload.room === 'string' && payload.room.trim())
+        ) {
           const snap = state.lobby.lastMatchReturn;
+          const fallbackRoomCode =
+            !snap && exitAction === 'back_to_lobby' && typeof payload.room === 'string'
+              ? payload.room.trim().toLowerCase()
+              : '';
           if (
             snap &&
             (snap.mode === 'online' || snap.mode === 'online-solo') &&
@@ -10728,7 +10736,11 @@
             state.lobby.fog = Boolean(snap.fog);
             state.lobby.seatTeams = snap.seatTeams || 0;
             state.lobby.seats = Array.isArray(snap.seats)
-              ? snap.seats.map((s) => ({ ...s }))
+              ? snap.seats.map((s) =>
+                  s && s.role === 'human'
+                    ? { role: 'open', name: 'Open Slot', ready: false, inGame: false }
+                    : { ...s, ready: false, inGame: false }
+                )
               : createDefaultSeats();
             state.lobby.customColors = Array.isArray(snap.customColors)
               ? snap.customColors.slice(0, 4)
@@ -10750,8 +10762,14 @@
               seatKey: snap.seatKey || '',
               wsPath: snap.wsPath || '/ws',
               returningFromMatch: true,
-              allowRetry: exitAction === 'back_to_lobby',
+              allowRetry: exitAction === 'back_to_lobby' || (!exitAction && !unexpectedError),
               returnRetryCount: 0,
+            });
+          } else if (fallbackRoomCode && window.AntsLobbyNet && !state.lobbyClient) {
+            openUnifiedLobby({
+              visibility: 'invite',
+              joinCode: fallbackRoomCode,
+              returningFromMatch: true,
             });
           } else {
             if (state.activeView !== 'lobby') setActiveView('lobby');
@@ -10917,11 +10935,13 @@
           const parsed = JSON.parse(rawHandover);
           const handCode = parsed && typeof parsed.c === 'string' ? parsed.c.trim().toLowerCase() : '';
           const handKey = parsed && typeof parsed.k === 'string' ? parsed.k.trim().toLowerCase() : '';
+          const handWsPath = parsed && typeof parsed.w === 'string' ? normalizeShardWsPath(parsed.w) : '';
           if (handCode) {
             openUnifiedLobby({
               visibility: 'invite',
               joinCode: handCode,
               seatKey: /^[0-9a-f]{32}$/.test(handKey) ? handKey : '',
+              wsPath: handWsPath,
               returningFromMatch: true,
             });
             return;

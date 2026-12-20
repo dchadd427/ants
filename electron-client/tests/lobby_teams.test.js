@@ -451,8 +451,8 @@ test('analyzeServerRoomPresence mirrors Room::lobby_joinable across open, full, 
   assert.equal(closedRes.totalSeats, 2);
   assert.equal(closedRes.joinable, false);
 
-  // Rematch public room with reserved seat (inGame bit 1 set while !starting) -> NOT joinable even with 2 open seats
-  const reservedRes = teams.analyzeServerRoomPresence({
+  // Post-match public room with inGame bits set while !starting -> STILL joinable when open seats > 0 (Issue #476: never locked behind rematch)
+  const postMatchOpenRes = teams.analyzeServerRoomPresence({
     isPublic: true,
     starting: false,
     leader: 0,
@@ -460,9 +460,9 @@ test('analyzeServerRoomPresence mirrors Room::lobby_joinable across open, full, 
     slots: [human('Alice'), human('Bob'), empty(), empty()],
     plan: [0, 0, 0, 0],
   });
-  assert.equal(reservedRes.hasReservedSeat, true);
-  assert.equal(reservedRes.openSeats, 2);
-  assert.equal(reservedRes.joinable, false);
+  assert.equal(postMatchOpenRes.hasReservedSeat, false);
+  assert.equal(postMatchOpenRes.openSeats, 2);
+  assert.equal(postMatchOpenRes.joinable, true);
 
   // Public room currently starting -> NOT joinable
   const startingRes = teams.analyzeServerRoomPresence({
@@ -504,10 +504,9 @@ test('analyzeServerRoomPresence mirrors Room::lobby_joinable across open, full, 
   assert.equal(teams.analyzeServerRoomPresence(null).joinable, false);
 });
 
-test('analyzeServerRoomPresence keeps open cross-play lobbies with native desktop kClientGame peers joinable while blocking reserved rematch seats', () => {
+test('analyzeServerRoomPresence keeps open cross-play and post-match lobbies joinable whenever open seats remain (Issue #476)', () => {
   const empty = () => ({ state: 0, name: '', platform: 0, rtt: 0xffff });
 
-  // (a) Open cross-play lobby with native desktop kClientGame leader (macOS platform=2, rtt=24, inGame bit 0 set)
   const nativeLeader = teams.analyzeServerRoomPresence({
     isPublic: true,
     starting: false,
@@ -525,26 +524,7 @@ test('analyzeServerRoomPresence keeps open cross-play lobbies with native deskto
   assert.equal(nativeLeader.hasReservedSeat, false);
   assert.equal(nativeLeader.joinable, true);
 
-  // Open cross-play lobby with live native desktop guest (Windows platform=1, measured rtt=38, inGame bit 1 set)
-  const nativeGuest = teams.analyzeServerRoomPresence({
-    isPublic: true,
-    starting: false,
-    leader: 0,
-    you: 0,
-    inGame: 0b0010,
-    slots: [
-      { state: 2, name: 'WebHost', platform: 0x12, rtt: 18 },
-      { state: 2, name: 'NativeGuest', platform: 1, rtt: 38 },
-      empty(),
-      empty(),
-    ],
-    plan: [0, 0, 0, 0],
-  });
-  assert.equal(nativeGuest.hasReservedSeat, false);
-  assert.equal(nativeGuest.joinable, true);
-
-  // (b) Unreturned desktop reserved seat (platform=2, rtt=0xffff, non-leader) -> reserved, NOT joinable
-  const unreturnedDesktop = teams.analyzeServerRoomPresence({
+  const postMatchRoom = teams.analyzeServerRoomPresence({
     isPublic: true,
     starting: false,
     leader: 0,
@@ -552,35 +532,17 @@ test('analyzeServerRoomPresence keeps open cross-play lobbies with native deskto
     inGame: 0b0010,
     slots: [
       { state: 2, name: 'Host', platform: 0x12, rtt: 20 },
-      { state: 2, name: 'DesktopBob', platform: 2, rtt: 0xffff },
+      { state: 2, name: 'Peer', platform: 2, rtt: 0xffff },
       empty(),
       empty(),
     ],
     plan: [0, 0, 0, 0],
   });
-  assert.equal(unreturnedDesktop.hasReservedSeat, true);
-  assert.equal(unreturnedDesktop.joinable, false);
-
-  // Browser reserved rematch seat (platform=0x12, even with measured rtt on results screen) -> reserved, NOT joinable
-  const browserReserved = teams.analyzeServerRoomPresence({
-    isPublic: true,
-    starting: false,
-    leader: 0,
-    you: 0,
-    inGame: 0b0010,
-    slots: [
-      { state: 2, name: 'Host', platform: 0x12, rtt: 20 },
-      { state: 2, name: 'BrowserBob', platform: 0x12, rtt: 28 },
-      empty(),
-      empty(),
-    ],
-    plan: [0, 0, 0, 0],
-  });
-  assert.equal(browserReserved.hasReservedSeat, true);
-  assert.equal(browserReserved.joinable, false);
+  assert.equal(postMatchRoom.hasReservedSeat, false);
+  assert.equal(postMatchRoom.joinable, true);
 });
 
-test('isListedLobbyJoinable and describeListedLobbyStatus handle open, full, starting, reserved, and private GET /lobbies rows', () => {
+test('isListedLobbyJoinable and describeListedLobbyStatus keep post-match open rooms joinable (OPEN + Join, never REMATCH locked, Issue #476)', () => {
   // Open public room
   const openRoom = { code: 'room-1', host: 'Alice', map: 'TREASURE.LVL', people: 1, bots: 1, free: 2, size: 4 };
   assert.equal(teams.isListedLobbyJoinable(openRoom), true);
@@ -609,15 +571,18 @@ test('isListedLobbyJoinable and describeListedLobbyStatus handle open, full, sta
   assert.equal(startingStatus.badgeText, 'STARTING');
   assert.equal(startingStatus.actionLabel, 'Starting');
 
-  // Rematch reserved public room
-  const reservedRoom = { code: 'room-4', host: 'Dan', map: 'SMALL.LVL', people: 1, bots: 0, free: 3, size: 4, reserved: true };
-  assert.equal(teams.isListedLobbyJoinable(reservedRoom), false);
-  const reservedStatus = teams.describeListedLobbyStatus(reservedRoom);
-  assert.equal(reservedStatus.badgeText, 'REMATCH');
-  assert.equal(reservedStatus.actionLabel, 'Rematch');
+  // Post-match public room (even if legacy `reserved: true` field were present) with open slots MUST show OPEN + Join!
+  const postMatchOpen = { code: 'room-4', host: 'Dan', map: 'SMALL.LVL', people: 1, bots: 0, free: 3, size: 4, reserved: true };
+  assert.equal(teams.isListedLobbyJoinable(postMatchOpen), true);
+  const postMatchStatus = teams.describeListedLobbyStatus(postMatchOpen);
+  assert.equal(postMatchStatus.joinable, true);
+  assert.equal(postMatchStatus.badgeCls, 'badge open');
+  assert.equal(postMatchStatus.badgeText, '1/4 OPEN');
+  assert.equal(postMatchStatus.footerNote, '3 open seats');
+  assert.equal(postMatchStatus.actionLabel, 'Join');
 
-  // Private rooms (open, full, starting, reserved)
-  const privOpen = { private: true, host: 'Eve', map: 'MEDIUM.LVL', people: 1, bots: 0, free: 3, size: 4 };
+  // Private rooms (open, full, starting)
+  const privOpen = { private: true, host: 'Eve', map: 'MEDIUM.LVL', people: 1, bots: 0, free: 3, size: 4, reserved: true };
   assert.equal(teams.isListedLobbyJoinable(privOpen), false);
   assert.equal(teams.describeListedLobbyStatus(privOpen).badgeText, 'Private');
   assert.equal(teams.describeListedLobbyStatus(privOpen).footerNote, '3 open seats');
@@ -628,7 +593,4 @@ test('isListedLobbyJoinable and describeListedLobbyStatus handle open, full, sta
 
   const privStarting = { private: true, host: 'Eve', map: 'MEDIUM.LVL', people: 2, bots: 0, free: 2, size: 4, starting: true };
   assert.equal(teams.describeListedLobbyStatus(privStarting).badgeText, 'Private \u00b7 Starting');
-
-  const privReserved = { private: true, host: 'Eve', map: 'MEDIUM.LVL', people: 1, bots: 0, free: 3, size: 4, reserved: true };
-  assert.equal(teams.describeListedLobbyStatus(privReserved).badgeText, 'Private \u00b7 Rematch');
 });

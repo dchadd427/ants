@@ -392,7 +392,7 @@ function makeLobbyHarness(opts = {}) {
     },
     parseRoomSlotSafe: (c) => lobbyPool.parseRoomSlot(c),
     roomCodeForSlotSafe: (slot, priv) => lobbyPool.roomCodeForSlot(slot, priv),
-    toGameWsUrl: () => 'wss://play.playants.org/ws',
+    toGameWsUrl: (_u, p) => `wss://play.playants.org${p || '/ws'}`,
     getLocalPlatformByte: () => 0x11,
     findMapInCatalog: (m) => ({ file: m, name: m }),
     showToast: (msg, isErr) => toasts.push({ msg, isErr: Boolean(isErr) }),
@@ -662,22 +662,28 @@ test('Issue #101 (Rematch Return): returning to reopened 3-bot lobby never overw
   assert.deepEqual([...c2.planCalls[0].kinds], [0, 3, 3, 3], 'recreated room pushes restored 3-bot snapshot');
   assert.deepEqual([...h2.state.lobby.seats].map((s) => s.role), ['you', 'bot-hard', 'bot-hard', 'bot-hard'], 'initial empty creation room must not wipe restored 3 bots');
 
-  // 3. Web returningFromMatch (isJoining: true) receiving REJECT.MatchRunning preserves isJoining: true on retry
+  // 3. Web/Electron returningFromMatch receiving REJECT.MatchRunning preserves isJoining AND wsPath across retries,
+  // and keeps START GAME disabled / blocks accidental offline-solo fallback during reconnect (Issue #476)!
   const h3 = makeLobbyHarness({ connected: false });
+  h3.state.activeView = 'lobby';
   await h3.out.connectLobbyClient({
     code: 'room-3',
     visibility: 'invite',
     isJoining: true,
     seatKey: 'ef'.repeat(16),
+    wsPath: '/ws/s2',
     returningFromMatch: true,
     allowRetry: true,
   });
   assert.equal(h3.createdClients.length, 1);
   assert.equal(h3.createdClients[0].cfg.join, true);
+  assert.match(h3.createdClients[0].cfg.url, /\/ws\/s2$/);
   h3.createdClients[0].emit('refused', { reason: h3.NET.REJECT.MatchRunning });
+  assert.equal(h3.state.lobby.connecting, true, 'connecting stays true during 900ms MatchRunning retry so START GAME cannot misfire offline solo');
   h3.clock.advance(950);
   assert.equal(h3.createdClients.length, 2, 'MatchRunning retry reconnects after 900ms');
   assert.equal(h3.createdClients[1].cfg.join, true, 'retry must preserve isJoining: true so Web handoff never creates an empty room');
+  assert.match(h3.createdClients[1].cfg.url, /\/ws\/s2$/, 'retry must preserve shard wsPath');
 });
 
 test('Issue #101 (Private Code Rotation): solo host takeover of a now-private room-12 rotates to random p12-<rand> while preserving seats', async () => {

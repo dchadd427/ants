@@ -605,8 +605,8 @@
     {
       "id": "leader_change_keeps_public",
       "file": "src/ants_net/lobby.cpp",
-      "old": "if (!leads_now && !(chooser_kept && (best == kNoLeader || of_match(best)))) public_ = false;",
-      "new": "if (!leads_now && !(chooser_kept && (best == kNoLeader || of_match(best)))) {}",
+      "old": "if (!leads_now && !chooser_kept) public_ = false;",
+      "new": "if (!leads_now && !chooser_kept) {}",
       "build": [
         "test_lobby"
       ],
@@ -625,8 +625,8 @@
     {
       "id": "no_leader_keeps_public",
       "file": "src/ants_net/lobby.cpp",
-      "old": "if (!leads_now && !(chooser_kept",
-      "new": "if (best != kNoLeader && !leads_now && !(chooser_kept",
+      "old": "if (!leads_now && !chooser_kept)",
+      "new": "if (best != kNoLeader && !leads_now && !chooser_kept)",
       "build": [
         "test_lobby"
       ],
@@ -635,8 +635,8 @@
     {
       "id": "public_by_never_set",
       "file": "src/ants_net/lobby.cpp",
-      "old": "public_by_ = guests_[room_.leader].join_order;",
-      "new": "public_by_ = 0;",
+      "old": "listed_ms_ = now_ms;\n        public_by_ = guests_[room_.leader].join_order;",
+      "new": "listed_ms_ = now_ms;\n        public_by_ = 0;",
       "build": [
         "test_lobby"
       ],
