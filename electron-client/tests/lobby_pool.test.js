@@ -383,11 +383,9 @@ test('Issue #494: buildLiveMatchCard renders IN MATCH badge, disabled "Spectate 
   const ctx = {
     window: { AntsLobbyPool: require('../src/lobby_pool') },
     state: { hub: { online: true }, lobby: { lighting: 0 }, gameRunning: false, hubViewMode: '', hubFilter: '' },
-    platform: {
-      launchGame: async (opts) => {
-        launches.push(opts);
-        return { ok: true };
-      },
+    openViewer(kind, liveId) {
+      assert.equal(kind, 'spectate');
+      launches.push({ liveId });
     },
     el: makeEl,
     document: { createTextNode: (t) => makeEl('#text', '', t) },

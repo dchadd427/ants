@@ -384,7 +384,7 @@ def convert(md, repo_blob, version="", build_id="", build_date="", source="CHANG
             if current:
                 current[2] = close_lists(current[2])
                 sections.append(current)
-            heading = line[3:].strip()
+            heading = BRACKETED_RELEASE.sub(r"## v\1 - \2", line)[3:].strip()
             m = re.match(r"^(v\d+(?:\.\d+)*)\s*(.*)$", heading)
             if m:
                 rest = re.sub(r"^[-\s]+", "", m.group(2))
@@ -453,6 +453,9 @@ def segments(text):
     return out
 
 
+BRACKETED_RELEASE = re.compile(r"^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})$")
+
+
 def shipped_lines(md):
     """[(version, date, [For players lines], [Fixes lines])] of the released entries, in the file's order: the bullets under the two kept labels, a continuation line joined to its bullet."""
     md = re.sub(r"<!--.*?-->", "", md, flags=re.S)
@@ -468,7 +471,7 @@ def shipped_lines(md):
         line = raw.rstrip()
         if line.startswith("## "):
             flush()
-            m = RELEASE_HEADING.match(line)
+            m = RELEASE_HEADING.match(line) or BRACKETED_RELEASE.match(line)
             current = (m.group(1), m.group(2), [], []) if m else None
             if current:
                 found.append(current)

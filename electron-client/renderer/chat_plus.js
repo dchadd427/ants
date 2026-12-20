@@ -4186,8 +4186,14 @@
         return null;
       }
 
-      const knownNames = (opts && opts.knownNames) || [];
-      const mentionsSelf = !isSys && textMentionsUser(line.text, selfName);
+      const readyNotice = isSys && channel === 'room' && /^@.+, click Ready Up, please\.$/.test(line.text);
+      const names = (opts && opts.knownNames) || [];
+      // Ready notices omit guest decorations, including on multi-word names.
+      const knownNames = readyNotice ? names.map(stripNameDecorations) : names;
+      const mentionName = readyNotice ? stripNameDecorations(selfName) : selfName;
+      const mentionsSelf = readyNotice
+        ? tokenizeMessageText(line.text, knownNames, mentionName).some((seg) => seg.isSelf)
+        : !isSys && textMentionsUser(line.text, selfName);
 
       // Consecutive same-author grouping
       const prevSameAuthor = Boolean(
@@ -4339,7 +4345,7 @@
         }
         if (line.text) {
           const msgText = createEl('span', 'chat-text');
-          appendTokenizedText(msgText, line.text, knownNames, selfName);
+          appendTokenizedText(msgText, line.text, knownNames, mentionName);
           if (!isSys && isJumboEmojiMessage(line.text)) {
             msgText.classList.add('is-jumbo-emoji');
             mainLine.classList.add('has-jumbo-emoji');

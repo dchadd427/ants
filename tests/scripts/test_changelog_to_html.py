@@ -736,6 +736,13 @@ class TheWhatsNewFile(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(text), text
 
+    def test_bracketed_release_is_in_the_update_notice_and_page_navigation(self):
+        data, _ = self.file("## [1.4.0] - 2026-01-04\n\n**For players:**\n- New maps\n")
+        self.assertEqual(data["releases"][0]["version"], "1.4.0")
+        self.assertEqual(data["releases"][0]["items"], [[["t", "New maps"]]])
+        with open(os.path.join(self.tmp.name, "a.html"), encoding="utf-8") as page:
+            self.assertIn('id="v1-4-0"', page.read())
+
     def test_the_file_has_the_live_version_and_the_releases_that_have_lines_newest_first(self):
         data, text = self.file()
         self.assertEqual(data["version"], "1.4.0")                                                      # (the live version, even when its own entry has nothing for players)

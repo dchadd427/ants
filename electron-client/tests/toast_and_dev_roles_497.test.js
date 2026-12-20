@@ -59,24 +59,19 @@ function connectWsWithMessages(url, headers) {
   });
 }
 
-test('Issue #497 Part 1: toast-container floats below topnav across all widths without stealing flex space or clipping nav links', () => {
+test('Issue #497 Part 1: toast-container aligns right above chat without squeezing navigation', () => {
   const blockMatch = /\.toast-container\s*\{([^}]*)\}/.exec(STYLES_CSS);
   assert.ok(blockMatch, 'Expected .toast-container rule in styles.css');
   const rule = blockMatch[1];
 
-  assert.match(rule, /position:\s*fixed\s*;/, 'toast-container must be out-of-flow fixed so it never squeezes .nav-left');
-  assert.match(rule, /top:\s*calc\(var\(--topbar-h,\s*62px\)\s*\+\s*10px/, 'toast-container must sit cleanly below the 62px topnav bar');
-  assert.match(rule, /left:\s*50%\s*;/);
-  assert.match(rule, /transform:\s*translateX\(-50%\)\s*;/);
-  assert.match(rule, /max-width:\s*min\(92vw,\s*560px\)\s*;/);
-  assert.equal(/flex:\s*1\b/.test(rule), false, 'toast-container must not compete for horizontal flex width inside header.topnav');
-
-  // Verify responsive tablet/mobile overrides do not set conflicting left+right offsets against translateX(-50%)
-  const allToastContainerBlocks = [...STYLES_CSS.matchAll(/\.toast-container\s*\{([^}]*)\}/g)].map((m) => m[1]);
-  assert.ok(allToastContainerBlocks.length >= 3);
-  for (const b of allToastContainerBlocks) {
-    assert.equal(/\bright\s*:/.test(b), false, 'responsive .toast-container overrides must not set right: alongside translateX(-50%)');
-  }
+  assert.match(rule, /align-self:\s*flex-end;/);
+  assert.match(rule, /max-width:\s*min\(560px, 100%\);/);
+  assert.match(rule, /flex:\s*none;/);
+  const floating = /#chatFull:not\(\.hidden\) \+ \.toast-container\s*\{([^}]*)\}/.exec(STYLES_CSS);
+  assert.ok(floating);
+  assert.match(floating[1], /position:\s*fixed;/);
+  assert.match(floating[1], /right:\s*env\(safe-area-inset-right/);
+  assert.match(floating[1], /bottom:\s*anchor\(--composer top/);
 
   const toastMatch = /\.toast\s*\{([^}]*)\}/.exec(STYLES_CSS);
   assert.ok(toastMatch, 'Expected .toast rule in styles.css');

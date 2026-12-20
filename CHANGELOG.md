@@ -26,6 +26,21 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## [0.30.4] - 2026-12-20
+
+**For players:**
+- Hard bots avoid getting trapped, sending lone attackers into danger and crowding entrances. They also make better decisions about when to hatch ants.
+- In 3D, swimming ants are easier to target with abilities. Power-up hats, obstacle sizes, shadows and close-up health bars are clearer. Attack alerts account for what your camera already shows.
+- Compact lobbies show who is playing, remind guests to ready up and flag games without teams. You can change seats for a rematch. Notifications appear at the bottom right.
+- Use custom emojis in chat and reactions, control their animation in Interface settings and use your microphone in desktop chat.
+- Watch live matches and replays inside the Hub. Spectator names appear once, and Follow and Vision controls sit together.
+- Hosts can manage seats from the three-dot menu. Moderators can act on guest accounts, and removed players get a clear notice.
+
+**Fixes:**
+- Desktop windows stay on screen, the launch splash draws cleanly and the cursor stays visible in menus. Web players get a warning about duplicate tabs and a prompt when a newer version is available.
+
+**Details:** [commits](https://github.com/dchadd427/ants/compare/v0.30.3...v0.30.4)
+
 ## v0.30.3 - 2026-12-19 - Hard Bot Fire Ant and Comeback Fixes
 
 **For players:**
