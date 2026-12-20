@@ -191,6 +191,55 @@ def system(peer):
     return [m for m in peer.kinds("line") if m.get("sys")]
 
 
+class GuestModeration(Powers):
+    def setUp(self):
+        super().setUp()
+        self.reader.key = "guest-bucket"
+        self.target = "guest:" + self.w.chat.presence.guest_handle_of(self.reader)
+
+    def test_kick_is_scoped_to_the_live_guest_and_announced(self):
+        other = self.w.join()
+        self.w.chat.presence.guest_defaults.update({self.reader: "Guest 651643", other: "Guest 651643"})
+        self.say(self.alice, "/kick " + self.target)
+        self.say(self.mod, "/ban " + self.target)
+        self.assertIsNone(self.reader.closed)
+        self.assertEqual(self.rows(), [])
+        self.say(self.mod, "/kick " + self.target)
+        self.assertEqual(self.reader.kinds("bye"), [{"t": "bye", "why": "kicked"}])
+        self.assertEqual(self.reader.closed, (1000, "kicked"))
+        self.assertEqual(system(other)[-1]["text"], "Guest 651643 was kicked.")
+        self.say(self.admin, "/kick " + self.target)
+        self.assertEqual(self.admin.codes(), ["who"])
+        self.assertIsNone(other.closed)
+        self.assertFalse(self.w.chat.guest_banned(self.reader.key))
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_mute_expiry_unmute_and_guest_login_gate(self):
+        for minutes in (5, 15, 60):
+            self.say(self.mod, "/mute %s %d" % (self.target, minutes))
+            self.assertEqual(self.reader.kinds("guest_mute")[-1]["seconds"], minutes * 60)
+            self.say(self.reader, "hello")
+            self.assertEqual(self.reader.codes()[-1], "muted")
+            self.w.clock.now += minutes * 60
+            self.say(self.reader, "hello")
+            self.assertEqual(self.reader.codes()[-1], "login")
+        self.say(self.admin, "/mute " + self.target + " 5")
+        self.say(self.mod, "/unmute " + self.target)
+        self.assertEqual(self.reader.kinds("guest_mute")[-1]["seconds"], 0)
+
+    def test_async_admin_ban_blocks_guest_reentry_for_one_hour(self):
+        async def run_db(fn, *args):
+            return fn(*args)
+        frame = json.dumps({"t": "say", "text": "/ban " + self.target})
+        asyncio.run(self.w.chat.on_text_async(self.admin, frame, run_db))
+        self.assertEqual(self.reader.closed, (1000, "banned"))
+        self.assertTrue(self.w.chat.guest_banned(self.reader.key))
+        self.assertFalse(self.w.chat.guest_banned("another"))
+        self.assertNotIn(self.reader.key, str(self.rows()))
+        self.w.clock.now += 3600
+        self.assertFalse(self.w.chat.guest_banned(self.reader.key))
+
+
 class TheCommands(Powers):
     def test_a_moderator_may_kick_mute_unmute_delete_and_may_not_ban_unban_or_list(self):
         self.say(self.bob, "hello")
@@ -1650,6 +1699,17 @@ class TheLiveHub(LiveTest):
         mod, _ = self.connect("1001:moddy")
         self.wait_role(mod, "mod")
         return mod
+
+    def test_guest_ban_over_real_sockets_leaves_account_access_intact(self):
+        admin, _ = self.connect("1002:boss")
+        self.wait_role(admin, "admin")
+        guest, welcome = self.connect(None)
+        admin.say("/ban guest:g%d" % welcome["me"])
+        self.drain_until(admin, "ok")
+        self.assertIn({"t": "bye", "why": "banned"}, wait_frames(guest, "bye"))
+        self.assertEqual(ths.status_of(self.rig.port), "403")
+        _, signed_in = self.connect("1003:player")
+        self.assertEqual(signed_in["you"]["name"], "player")
 
     def test_kick_over_real_sockets_with_a_lookup_that_is_slow_and_the_login_ends(self):
         mod = self.moderator()

@@ -1678,6 +1678,7 @@ function createDevHub(hubOpts) {
       ? process.env.ANTS_ADMIN_GATE_SECRET.trim()
       : crypto.randomBytes(32).toString('hex');
   const wss = new WebSocketServer({ noServer: true, maxPayload: DEV_WS_MAX_PAYLOAD });
+  const guestBans = new Map();
   const clients = new Map(); // ws -> { id, user, sessionKey, here, colorRoom, pingMs, frames, strikes }
   const sessions = new Map(); // sha256(token) -> { user, exp, kind: 'web' | 'desktop' }
   const activeMatches = new Map(); // lower(user) -> { room, seat, seat_key, server, map, updated, expires }
@@ -2678,8 +2679,15 @@ function createDevHub(hubOpts) {
     }
     const user = resolved ? resolved.user : '';
     const sessionKey = resolved ? resolved.sessionKey : '';
+    const guestAddress = user ? '' : clientAddressOf(req);
+    if (!user && guestBans.get(guestAddress) > nowFn()) {
+      sendWs(ws, { t: 'bye', why: 'banned' });
+      ws.close(1000, 'banned');
+      return;
+    }
     const info = {
       id: nextClientId++,
+      guestAddress,
       rowId: user ? rowIdForAccount(user) : nextWhoRowId++,
       user,
       sessionKey,
@@ -3156,6 +3164,10 @@ function createDevHub(hubOpts) {
         return;
       }
       if (msg.t === 'say') {
+        if (!info.user && info.guestMuteUntil > nowFn()) {
+          sendWs(ws, { t: 'err', code: 'muted' });
+          return;
+        }
         if (!info.user) {
           sendWs(ws, { t: 'err', code: 'login' });
           recordStrike(ws, info);
@@ -3202,6 +3214,40 @@ function createDevHub(hubOpts) {
           const parts = rawText.slice(1).trim().split(/\s+/);
           const cmd = (parts[0] || '').toLowerCase();
           const argRest = rawText.slice(1 + cmd.length).trim();
+          if (argRest.startsWith('guest:') && ['kick', 'ban', 'mute', 'unmute'].includes(cmd)) {
+            if (!isMod(role) || (cmd === 'ban' && !isAdmin(role))) {
+              sendWs(ws, { t: 'err', code: 'power' });
+              return;
+            }
+            const match = /^guest:g([1-9]\d{0,15})(?: ([1-9]\d{0,4}))?$/.exec(argRest);
+            if (!match || Boolean(match[2]) !== (cmd === 'mute') || Number(match[2]) > 10080) {
+              sendWs(ws, { t: 'err', code: 'bad' });
+              return;
+            }
+            const target = [...clients].find(([socket, p]) => !p.user && socket.readyState === 1 && p.rowId === Number(match[1]));
+            if (!target) {
+              sendWs(ws, { t: 'err', code: 'who' });
+              return;
+            }
+            const [socket, guest] = target;
+            if (cmd === 'mute' || cmd === 'unmute') {
+              if (cmd === 'unmute' && !(guest.guestMuteUntil > nowFn())) {
+                sendWs(ws, { t: 'err', code: 'bad' });
+                return;
+              }
+              const seconds = Number(match[2] || 0) * 60;
+              guest.guestMuteUntil = nowFn() + seconds * 1000;
+              sendWs(socket, { t: 'guest_mute', seconds });
+            } else {
+              const why = cmd === 'ban' ? 'banned' : 'kicked';
+              if (cmd === 'ban') guestBans.set(guest.guestAddress, nowFn() + 3600000);
+              sendWs(socket, { t: 'bye', why });
+              socket.close(1000, why);
+              recordAndBroadcastLine({ who: 'System', sys: true, text: (guest.guestName || guest.defaultGuestName) + ' was ' + why + '.' });
+            }
+            sendWs(ws, { t: 'ok', c: cmd });
+            return;
+          }
           if (cmd === 'help') {
             const cmds = isAdmin(role)
               ? '/help, /me ACTION, /w NAME MSG, /invite NAME [CODE], /pin TEXT, /unpin, /announce MSG, /mute NAME MIN, /unmute NAME, /kick NAME, /rename NAME [NEW], /inspect NAME, /del ID, /noimages NAME, /images NAME, /ban NAME, /unban NAME, /mutes, /bans'

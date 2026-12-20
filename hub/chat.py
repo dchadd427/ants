@@ -110,6 +110,7 @@ class Chat:
         self.end_ai = None                          # end_ai(account): the hub's call that disarms the account's Map Maker tab (hub/airelay.py); a kick and a ban call it, whether or not a chat socket is open
         self.end_logins = None                      # end_logins(account=...): the hub's call that closes every socket of an account (a logout's and a forget's too); the hub sets it
         self.on_command_error = None                # called with the error when a command that waited for a lookup failed for a bug (the hub logs its class)
+        self.guest_bans = {}  # address bucket -> monotonic deadline, guests only
         self.busy = {}                              # peer -> the task of its command that waits for a lookup of roles (one at a time for a socket)
         self.bg_tasks = set()                       # background tasks spawned by MariaDB callbacks (cancelled on hub stop)
         self.room_colors = collections.OrderedDict()
@@ -403,6 +404,8 @@ class Chat:
         if not isinstance(msg, dict):
             return self.mistake(peer, "bad")
         kind = msg.get("t")
+        if peer.identity is None and kind in ("say", "whisper", "react") and getattr(peer, "guest_mute_until", 0) > self.clock():
+            return self.mistake(peer, "muted")
         if kind == "ping":
             self._reply_ping(peer, msg)
         elif kind == "say":
@@ -451,6 +454,8 @@ class Chat:
         if not isinstance(msg, dict):
             return self.mistake(peer, "bad")
         kind = msg.get("t")
+        if peer.identity is None and kind in ("say", "whisper", "react") and getattr(peer, "guest_mute_until", 0) > self.clock():
+            return self.mistake(peer, "muted")
         if kind == "ping":
             self._reply_ping(peer, msg)
         elif kind == "say":
@@ -1019,6 +1024,45 @@ class Chat:
                 return name, rest, 0
         return None
 
+    @staticmethod
+    def guest_command(job):
+        name, arg, minutes = job
+        return (name in ("kick", "mute", "unmute", "ban") and (name != "ban" or not minutes)
+                and re.fullmatch(r"guest:g[1-9][0-9]{0,15}", arg) is not None)
+
+    def guest_banned(self, key):
+        return self.guest_bans.get(key, 0) > self.clock()
+
+    def moderate_guest(self, peer, job):
+        """Called only after fresh staff authorization. Resolve and act without yielding."""
+        name, arg, minutes = job
+        guest = self.presence.guest_by_handle(arg[6:])
+        if guest is None:
+            self.mistake(peer, "who")
+            return None
+        now = self.clock()
+        shown = self.presence.guest_name_of(guest)
+        notice = None
+        if name in ("mute", "unmute"):
+            if name == "unmute" and getattr(guest, "guest_mute_until", 0) <= now:
+                self.mistake(peer, "bad")
+                return None
+            guest.guest_mute_until = now + minutes * 60
+            guest.send_text(dumps({"t": "guest_mute", "seconds": minutes * 60}))
+        else:
+            if name == "ban":
+                key = getattr(guest, "key", None)
+                if not key or key == "unknown":
+                    self.mistake(peer, "bad")
+                    return None
+                self.guest_bans = {k: end for k, end in self.guest_bans.items() if end > now}
+                self.guest_bans[key] = now + 3600
+            why = "banned" if name == "ban" else "kicked"
+            self.remove([guest], why)
+            notice = "%s was %s." % (shown, why)
+        note = (self.ref(peer.identity.account_id), name, self.ref(arg), str(minutes) if minutes else "")
+        return note, notice
+
     def command(self, peer, job):
         """A moderator's command, read already (`parse`; hub/commands.py has the table that says who may type which). Done at once when the roles of the accounts that it involves were all answered by Discord
         within the last minute; otherwise it waits (a task of its own, one at a time for a socket; a second command meanwhile is `rate`) for an urgent lookup of them, and is refused `role` if that does not give them."""
@@ -1065,7 +1109,7 @@ class Chat:
 
     async def aim_async(self, me, job, run_db):
         name, arg, _ = job
-        if name in ("bans", "mutes", "pin", "unpin"):
+        if self.guest_command(job) or name in ("bans", "mutes", "pin", "unpin"):
             return [me.account_id], None, None
         if name == "del":
             target = await run_db(self.store.account_of_line, arg)
@@ -1155,6 +1199,15 @@ class Chat:
         if not allowed(name, actor, self.roles.role_of(target) if target is not None else None, target == me.account_id):
             return self.mistake(peer, "power")
         by, whom = self.ref(me.account_id), self.ref(target) if target is not None else ""
+        if self.guest_command(job):
+            result = self.moderate_guest(peer, job)
+            if result is None:
+                return
+            note, notice = result
+            await run_db(self.store.log_action, note)
+            if notice:
+                await self.announce_async(notice, me, run_db)
+            return peer.send_text(dumps({"t": "ok", "c": name}))
         if target is not None and name in ("mute", "ban") and (LINE_WORD.match(arg) or ROW_WORD.match(arg)):
             label = (await self.usernames_async([target], run_db)).get(target) or self.ref(target)
         else:
@@ -1282,7 +1335,7 @@ class Chat:
         looked up. `who` for a username that is nobody's here (or two people's), and for a /kick of a person who is not here; `bad` for a line that is not there; /del of one's own line needs nobody's role
         but the one who acts."""
         name, arg, _ = job
-        if name in ("bans", "mutes", "pin", "unpin"):
+        if self.guest_command(job) or name in ("bans", "mutes", "pin", "unpin"):
             return [me.account_id], None, None
         if name == "del":
             target = self.store.account_of_line(arg)
@@ -1338,6 +1391,15 @@ class Chat:
             return self.mistake(peer, "power")
         by, whom = self.ref(me.account_id), self.ref(target) if target is not None else ""
         label = self.label_of(target, arg) if target is not None and name in ("mute", "ban") else arg
+        if self.guest_command(job):
+            result = self.moderate_guest(peer, job)
+            if result is None:
+                return
+            note, notice = result
+            self.store.log_action(note)
+            if notice:
+                self.announce(notice, me)
+            return peer.send_text(dumps({"t": "ok", "c": name}))
         if name == "mute":
             self.store.mute(target, minutes, by, label, note=(by, "mute", whom, str(minutes)))
         elif name == "unmute":
