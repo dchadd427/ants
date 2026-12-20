@@ -157,8 +157,8 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
     const AntView* prey = nullptr;
     std::vector<const AntView*> ready;
     for (const auto* a : fighters) if (a->idle() && !v.has_pending_path(a->id)) ready.push_back(a);
-    if (ready.empty()) return false;
-    const auto center = centroid(ready);
+    if (brawl && ready.empty()) return false;
+    const auto center = centroid(brawl ? ready : fighters);
     const bool contact = std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
         return e.team != v.ally() && e.hp && center.chebyshev_dist(e.tile) <= 3;
     });
@@ -166,8 +166,17 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
     for (const auto& e : v.others()) {
         if (e.team == v.ally() || !e.hp || e.state == sim::UnitState::Knockback ||
             e.state == sim::UnitState::EnteringBase || e.state == sim::UnitState::Drowning) continue;
-        if (contact && center.chebyshev_dist(e.tile) > 4) continue;
-        const int cost = 10 * center.chebyshev_dist(e.tile) + 30 * e.hp;
+        if (brawl && contact && center.chebyshev_dist(e.tile) > 4) continue;
+        // Knockback can split the formation. Retarget from the nearest
+        // available escort, giving a carrier a six-tile head start.
+        int distance = center.chebyshev_dist(e.tile);
+        if (!brawl) {
+            distance = 10000;
+            for (const auto* a : fighters) {
+                if (a->takes_orders()) distance = std::min(distance, a->tile.chebyshev_dist(e.tile));
+            }
+        }
+        const int cost = 10 * distance + (brawl ? 30 : 20) * e.hp - (!brawl && e.holding ? 60 : 0);
         if (cost < best) {
             best = cost;
             prey = &e;
@@ -181,7 +190,7 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
     // A blow interrupts the victim. Leave moving ants on their current
     // opponents while the ready group focuses a fresh target.
     for (const auto* a : fighters) {
-        if (a->idle() || ((!brawl || v.others().size() == 1) && a->takes_orders())) pack.push_back(a->id);
+        if (a->takes_orders() && (a->idle() || (brawl ? v.others().size() == 1 : a->tile.chebyshev_dist(prey->tile) <= 5))) pack.push_back(a->id);
     }
     if (pack.empty()) return false;
     // A single follow-up is legal in a multi-target melee after the
@@ -200,7 +209,13 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
     const bool brawl = v.game_mode() == sim::GameMode::Kills187;
     for (const auto& a : v.mine()) {
         if (members[a.id].role != Role::Assault) continue;
-        if (members[a.id].action == Action::Heal || a.holding || a.carried_points) continue;
+        if (members[a.id].action == Action::Heal || a.holding || a.carried_points) {
+            if (!brawl) {
+                phase = SquadPhase::Assemble;
+                return false;
+            }
+            continue;
+        }
         fighters.push_back(&a);
         pack.push_back(a.id);
     }
@@ -231,7 +246,7 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
     }
 
     const FightPlanTask::Params fight;
-    if (!brawl && !v.piles().empty() && std::none_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
+    if (!brawl && fighters.front()->type != Type::Combat && !v.piles().empty() && std::none_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
         return e.team != v.ally() && (e.tile.chebyshev_dist(lead) <= recruit_reach(tactics.plan) ||
             (escort.x >= 0 && escort.chebyshev_dist(e.tile) <= 5));
     })) return false;
@@ -253,7 +268,12 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
     for (const auto& e : v.others()) {
         if (e.team == v.ally() || !e.hp || v.powerup_at(e.tile) || v.grid().get_cell(e.tile).base_owner_team != 255) continue;
         if (plan.goal == ColonyGoal::Defend && e.tile.chebyshev_dist(home.entrance) > recruit_reach(tactics.plan)) continue;
-        const int cost = 10 * center.chebyshev_dist(e.tile) + 30 * e.hp;
+        const Tile anchor = plan.goal == ColonyGoal::Defend ? home.entrance : lead;
+        const int cost = brawl ? 10 * center.chebyshev_dist(e.tile) + 30 * e.hp : anchor.chebyshev_dist(e.tile);
+        if (!brawl && e.id == target && cost <= fight.contact) {
+            victim = &e;
+            break;
+        }
         if (cost < best) {
             victim = &e;
             best = cost;
@@ -428,12 +448,13 @@ bool CommanderBot::State::pickup(const BotView& v, Orders& out) {
     const AntView* worker = nullptr;
     int32_t distance = 1000000;
     for (const auto& p : v.powerups()) {
-        if (p.kind == Type::Combat && defend_until <= v.tick() && earliest_enemy_contact_ticks(v, p.tile, 60) > 60 &&
+        if (!can_escort && p.kind == Type::Combat && defend_until <= v.tick() && earliest_enemy_contact_ticks(v, p.tile, 60) > 60 &&
             !std::any_of(zones.begin(), zones.end(), [](const auto& entry) {
                 return entry.second.frontier || entry.second.opposition > 0;
             })) continue;
         const bool disarm = p.kind == Type::Bomber && mine.x >= 0 && v.grid().has_bomb_at(mine);
-        const bool steal = p.kind == Type::Thief && plan.goal == ColonyGoal::Endgame && raid.x >= 0;
+        // When every pile is a long trip, raid as soon as there is a bank to contest.
+        const bool steal = p.kind == Type::Thief && (long_haul || plan.goal == ColonyGoal::Endgame) && raid.x >= 0;
         if (p.kind != Type::Fire && p.kind != Type::Swimmer && p.kind != Type::Combat && !disarm && !steal) continue;
         if ((!long_haul && pickup_after[p.kind] > v.tick()) || p.standing_team != 255 || (p.kind == Type::Swimmer && bridge.x < 0) ||
             (p.kind == Type::Fire && fire.x < 0 && raid.x < 0)) continue;

@@ -134,6 +134,14 @@ void CommanderBot::State::command(const BotView& v) {
     const bool brawl = v.game_mode() == sim::GameMode::Kills187;
     const bool opening = !plan.initialized;
     next_plan = v.tick() + params.cadence;
+    if (opening && !brawl) {
+        // Recruit a mobile pair only where we can actually field one.
+        const auto ready = std::count_if(v.mine().begin(), v.mine().end(), [](const AntView& a) { return a.type == Type::Combat; });
+        const auto hats = std::count_if(map.powerups().begin(), map.powerups().end(), [&](const PowerUpInfo& p) {
+            return p.type == Type::Combat && p.approach[v.seat()].reachable();
+        });
+        can_escort = ready + hats >= 2;
+    }
     if (!brawl) {
         std::vector<Tile> obstacles;
         for (const auto& b : v.bombs()) obstacles.push_back(b.tile);
@@ -165,8 +173,11 @@ void CommanderBot::State::command(const BotView& v) {
             return path.reachable() && path.cost < 700;
         });
         // A temporary launch bomb on an island is not a map minefield.
+        if (opening && sealed) can_escort = false;
         if (opening) minefield = sealed && gates.bomb_cell_count() > 0;
         tactics.gate_map = sealed && minefield;
+        if (opening && sealed && !minefield) plan_breakout(v);
+        if (connected) long_haul = false;
     }
     bridge = mine = fire = raid = Tile{-1, -1};
     for (const auto& gate : gates.piles()) {
@@ -203,7 +214,7 @@ void CommanderBot::State::command(const BotView& v) {
     const bool danger = hill.present && !brawl && (earliest_enemy_contact_ticks(v, hill.raid, 60) <= 60 ||
         std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
             return e.team != v.ally() && e.type == Type::Thief &&
-                (e.tile.chebyshev_dist(hill.raid) <= 8 || (map.walking_cost(v.seat(), e.tile) >= 0 && v.score() > 0));
+                e.tile.chebyshev_dist(hill.raid) <= 8;
         }));
     if (danger) defend_until = v.tick() + 240;
     const bool blocked = fire.x >= 0 || mine.x >= 0;
@@ -256,6 +267,25 @@ void CommanderBot::State::command(const BotView& v) {
             budget.thieves = 2;
             budget.fighters = empty ? 4u : 0u;
             break;
+    }
+    contested = !brawl && !sealed && std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
+        if (e.team == v.ally() || !e.hp) return false;
+        if (e.holding || e.carried_points) return true;
+        if (can_escort && std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
+            return a.type == Type::Combat && a.tile.chebyshev_dist(e.tile) <= 3;
+        })) return true;
+        return std::any_of(zones.begin(), zones.end(), [&](const auto& entry) {
+            return entry.second.frontier && e.tile.chebyshev_dist(entry.second.anchor) <= 6;
+        });
+    });
+    if (contested) budget.fighters = 3;
+    if (hill.present && !sealed && !brawl && (can_escort || contested || danger)) {
+        for (const auto t : east_tiles(hill)) {
+            if (!bomb_ground(v.grid(), t)) continue;
+            fire = t;
+            budget.fire = 1;
+            break;
+        }
     }
     if (long_haul) budget.thieves = 0;
     if (crossing.active() && !sealed) budget.swimmers = 0;

@@ -11,6 +11,40 @@ bool clear_tile(const BotView& v, sim::TileCoord t, uint32_t self) {
     return !v.dying_at(t);
 }
 
+using Tile = sim::TileCoord;
+
+// Only straight rows support the expedition's timed hat traversal.
+bool swimmer_row(const BotView& v, const TokenGroup& group, const TokenGroup::Entrance& end,
+                 std::vector<Tile>& row, Tile& swimmer) {
+    const Tile first = v.map()->powerups()[group.members[end.member]].tile;
+    const Tile d{first.x - end.tile.x, first.y - end.tile.y};
+    if ((d.x && d.y) || first == end.tile) return false;
+    std::vector<Tile> path{end.tile};
+    for (auto t = first; v.grid().in_bounds(t); t = {t.x + d.x, t.y + d.y}) {
+        const auto* p = v.powerup_at(t);
+        if (!p || p->standing_ant) break;
+        if (p->kind == sim::AntType::Swimmer) {
+            swimmer = t;
+            row = std::move(path);
+            return true;
+        }
+        path.push_back(t);
+    }
+    return false;
+}
+
+// Match ExpeditionTask's 10-11 tick window for a cardinal step. Every
+// click still passes the selection and safety checks in issue().
+void traverse_row(const BotView& v, Orders& order, uint32_t ant, std::vector<Tile> path, Tile hat, bool leaving) {
+    path.push_back(hat);
+    if (leaving) std::reverse(path.begin(), path.end());
+    std::vector<ChainStep> clicks;
+    for (size_t i = 1; i < path.size(); ++i) {
+        clicks.push_back({path[i], v.powerup_at(path[i]) != nullptr, i == 1 ? 0u : 10u, i == 1 ? 0u : 11u});
+    }
+    order.chain(ant, clicks);
+}
+
 }  // namespace
 
 // Only a stationary, adjacent hopper may bypass route avoidance. Recompute
@@ -185,6 +219,185 @@ bool CommanderBot::State::serving(const BotView& v, int32_t side) const {
         if (side < 0 || (island && std::find(island->piles.begin(), island->piles.end(), pile) != island->piles.end())) return true;
     }
     return false;
+}
+
+// Prefer a single self-launch over ferrying a crew. A satellite scout
+// can be closer to the hat than the colony waiting at the hill.
+void CommanderBot::State::plan_breakout(const BotView& v) {
+    const auto& map = *v.map();
+    const auto home = map.hill_component(v.seat());
+    if (islands.channels().empty() || std::any_of(v.mine().begin(), v.mine().end(),
+        [](const AntView& a) { return a.type == Type::Swimmer; })) return;
+    int best = 100000;
+    for (const auto& f : islands.flights()) {
+        if (f.to_comp == home || std::none_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
+            return map.ant_component(v.seat(), a.tile) == f.from_comp;
+        })) continue;
+        if (!clear_tile(v, f.land, 0) || !clear_tile(v, f.bomb, 0)) continue;
+        // A stepping stone can make two short spans cheaper than one long one.
+        std::vector<Tile> span;
+        const auto append = [](std::vector<Tile>& path, const Channel& ch, int32_t from) {
+            if (ch.a == from) path.insert(path.end(), ch.tiles.begin(), ch.tiles.end());
+            else path.insert(path.end(), ch.tiles.rbegin(), ch.tiles.rend());
+        };
+        if (const auto* ch = islands.channel(home, f.to_comp)) append(span, *ch, f.to_comp);
+        for (const auto& mid : islands.components()) {
+            const auto* first = islands.channel(f.to_comp, mid.id);
+            const auto* last = islands.channel(mid.id, home);
+            if (!first || !last || (!span.empty() && first->tiles.size() + last->tiles.size() >= span.size())) continue;
+            span.clear();
+            append(span, *first, f.to_comp);
+            append(span, *last, mid.id);
+        }
+        if (span.empty() || span.size() > tactics.plan.island_bridge_tiles) continue;
+        const auto* dest = islands.component(f.to_comp);
+        const auto* source = islands.component(f.from_comp);
+        if (!source || !dest) continue;
+        for (const auto i : dest->powerups) {
+            auto hat = map.powerups()[i].tile;
+            const auto* token = v.powerup_at(hat);
+            if (!token || token->standing_ant) continue;
+            std::vector<Tile> row;
+            if (token->kind != Type::Swimmer) {
+                for (const auto& group : islands.token_groups()) {
+                    for (const auto& end : group.entrances) {
+                        if (end.comp != f.to_comp || group.members[end.member] != i) continue;
+                        if (swimmer_row(v, group, end, row, hat)) break;
+                    }
+                }
+                if (row.empty()) continue;
+            }
+            for (const auto& a : v.mine()) {
+                if (a.hp <= GateInfo::kBombHp || a.holding || map.ant_component(v.seat(), a.tile) != f.from_comp ||
+                    !clear_tile(v, f.from, a.id)) continue;
+                Tile start = a.tile;
+                if (a.type != Type::Bomber) {
+                    if (a.type != v.default_ant_type()) continue;
+                    int distance = 100000;
+                    for (const auto j : source->powerups) {
+                        const auto t = map.powerups()[j].tile;
+                        const auto* p = v.powerup_at(t);
+                        const int d = a.tile.chebyshev_dist(t) + t.chebyshev_dist(f.from);
+                        if (p && p->kind == Type::Bomber && !p->standing_ant && d < distance) {
+                            start = t;
+                            distance = d;
+                        }
+                    }
+                    if (start == a.tile) continue;
+                }
+                const int cost = a.tile.chebyshev_dist(start) + start.chebyshev_dist(f.from) +
+                    f.land.chebyshev_dist(hat) + 5 * static_cast<int>(span.size()) + (f.diagonal() ? 8 : 0);
+                if (cost >= best) continue;
+                best = cost;
+                opening_route = {a.id, start, hat, f, span, row, v.tick() + 1600};
+            }
+        }
+    }
+}
+
+// Keep one owner through conversion. In particular a walking pilot must
+// never be reassigned by the expedition between planting and takeoff.
+bool CommanderBot::State::breakout(const BotView& v, Orders& out) {
+    auto& job = opening_route;
+    const auto cancel = [&]() {
+        flights.erase(job.pilot);
+        job = {};
+        harvest.reask_soon();
+        return false;
+    };
+    const auto it = std::find_if(v.mine().begin(), v.mine().end(), [&](const AntView& a) { return a.id == job.pilot; });
+    if (it == v.mine().end() || v.tick() >= job.deadline || it->holding) return cancel();
+    const auto& a = *it;
+    if (!a.idle() || v.has_pending_path(a.id)) return true;
+    Orders order;
+    if (a.type == Type::Swimmer) {
+        flights.erase(a.id);
+        if (!job.row.empty()) {
+            if (a.tile == job.swimmer) {
+                traverse_row(v, order, a.id, job.row, job.swimmer, true);
+                if (issue(v, out, order.intents().front(), &order)) return true;
+                return cancel();
+            }
+            job.row.clear();
+        }
+        const auto next = std::find_if(job.span.begin(), job.span.end(), [&](Tile t) {
+            return !v.grid().get_cell(t).has_completed_bridge();
+        });
+        if (next == job.span.end()) {
+            connected = true;
+            // Spread the ferry over more piles once walkers can share the link.
+            auto trips = ferry.params();
+            trips.per_pile = 2;
+            ferry.set_params(trips);
+            // A token row may have another entrance. Send a worker there
+            // over the new bridge while the colony recruits on the far shore.
+            for (const auto& group : islands.token_groups()) {
+                const auto& hats = v.map()->powerups();
+                if (std::none_of(group.members.begin(), group.members.end(), [&](auto i) {
+                    return hats[i].tile == job.swimmer;
+                })) continue;
+                for (const auto& end : group.entrances) {
+                    if (end.comp != job.hop.to_comp) continue;
+                    if (swimmer_row(v, group, end, relief.row, relief.swimmer)) relief.deadline = v.tick() + 1200;
+                }
+            }
+            auto settings = crew.params();
+            settings.rows_after = 1;
+            crew.set_params(settings);
+            return cancel();
+        }
+        if (!bridge_water(v.grid(), *next)) return cancel();
+        order.special(a.id, *next);
+    } else if (a.type == Type::Bomber && v.map()->ant_component(v.seat(), a.tile) == job.hop.from_comp) {
+        if (a.hp <= GateInfo::kBombHp || !clear_tile(v, job.hop.land, a.id)) return cancel();
+        flights[a.id] = job.hop;
+        if (a.tile != job.hop.from) order.move({a.id}, job.hop.from);
+        else if (v.grid().has_bomb_at(job.hop.bomb)) order.move({a.id}, job.hop.bomb);
+        else if (bomb_ground(v.grid(), job.hop.bomb)) order.special(a.id, job.hop.bomb);
+        else return cancel();
+    } else {
+        const bool landed = a.type == Type::Bomber;
+        const auto t = landed ? job.swimmer : job.bomber;
+        const auto* p = v.powerup_at(t);
+        if (!p || p->standing_ant || p->kind != (landed ? Type::Swimmer : Type::Bomber)) return cancel();
+        if (landed && !job.row.empty()) {
+            if (a.tile != job.row.front()) order.move({a.id}, job.row.front());
+            else traverse_row(v, order, a.id, job.row, t, false);
+        } else order.pick_up(a.id, t);
+    }
+    if (issue(v, out, order.intents().front(), &order) || v.tick() < next_focus) return true;
+    return cancel();
+}
+
+bool CommanderBot::State::reinforce(const BotView& v, Orders& out) {
+    if (relief.row.empty()) return false;
+    const auto release = [&]() {
+        ledger.release(relief.pilot, reserved);
+        relief = {};
+        return false;
+    };
+    if (v.tick() > relief.deadline) return release();
+    for (const auto& a : v.mine()) {
+        if (!relief.pilot) {
+            if (a.type != Type::Worker || a.holding || !a.idle() ||
+                v.map()->ant_component(v.seat(), a.tile) != v.map()->hill_component(v.seat())) continue;
+            relief.pilot = a.id;
+        }
+        if (a.id != relief.pilot) continue;
+        ledger.take(a.id, reserved);
+        if (!a.idle() || v.has_pending_path(a.id)) return false;
+        Orders order;
+        const bool leaving = a.type == Type::Swimmer;
+        if (leaving && a.tile != relief.swimmer) return release();
+        const auto* token = v.powerup_at(relief.swimmer);
+        if (!leaving && (!token || token->kind != Type::Swimmer)) return release();
+        if (!leaving && a.tile != relief.row.front()) order.move({a.id}, relief.row.front());
+        else traverse_row(v, order, a.id, relief.row, relief.swimmer, leaving);
+        if (issue(v, out, order.intents().front(), &order)) return true;
+        if (v.tick() < next_focus) return false;
+        return release();
+    }
+    return release();
 }
 
 bool CommanderBot::State::vault_orders(const BotView& v, Orders& out) {

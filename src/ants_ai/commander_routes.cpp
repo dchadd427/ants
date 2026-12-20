@@ -185,6 +185,27 @@ bool CommanderBot::State::finish(const BotView& v, Orders& out) {
     return false;
 }
 
+// Only stop for a bite beside the safe return path. The last approach
+// must still lead home without a bomb crossing or a second detour.
+CommanderBot::State::Tile CommanderBot::State::heal_food(const BotView& v, const AntView& a) const {
+    const auto& home = v.map()->hill(v.seat());
+    const Tile none{-1, -1};
+    if (a.carried_points || v.piles().empty() || !v.grid().in_bounds(a.tile)) return none;
+    const Routes routes(v);
+    const auto back = routes.search(home.starts, true);
+    if (back.cost[routes.index(a.tile)] >= routes.penalty) return none;
+    for (Tile t = a.tile; t.x >= 0; t = back.parent[routes.index(t)]) {
+        if (t.chebyshev_dist(home.queue) > 5) continue;
+        for (const auto d : steps) {
+            const Tile bite{t.x + d.x, t.y + d.y};
+            if (!v.grid().in_bounds(bite) || v.grid().food_object_at_cell(bite) < 0 || v.powerup_at(bite) ||
+                bite.chebyshev_dist(home.queue) >= a.tile.chebyshev_dist(home.queue)) continue;
+            if (EngineWalks(v).click(a, bite) == EngineWalks::Walk::Clear) return bite;
+        }
+    }
+    return none;
+}
+
 bool CommanderBot::State::heal_route(const BotView& v, const AntView& a, Tile& destination) const {
     const auto& home = v.map()->hill(v.seat());
     if (std::find(home.starts.begin(), home.starts.end(), a.tile) != home.starts.end()) return true;

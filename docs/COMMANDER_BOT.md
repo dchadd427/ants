@@ -2,6 +2,18 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 7 bridge opening and escorts
+
+**TL;DR** Hard won 49/90 against Standard Hard, up from 38/90 in Phase 6 and 47/90 in Phase 5. The median deposit gap held at 56 ticks. The bridge opened reliably in the traced starts, but the colony still lost too many long hauling races. Keep the experiment in the Arena.
+
+* **Breakout.** Search occupied starting components for one safe flight to a Swimmer, including a straight token row. Rank routes by walking distance, launch direction and the water tiles needed to link back to the hill. A stepping stone can shorten the crossing. Keep one pilot through takeoff, conversion and bridge construction. Cancel on a lost pilot, blocked target or timeout. Send the next worker over the link and let the ferry repeat trips without staging clicks. Check the walking route before sending ordinary workers. In seed 1 the two seats took the hat by ticks 497 and 482, then finished the four-tile link by 945 and 1,014. The launch started on an occupied satellite because the hill had no direct shot.
+* **Pressure.** Recruit a pair when Combat hats are accessible. Reserve attackers while the enemy contests frontier food, carries loot or closes on the pair. Reassemble when a member heals or banks cargo. Fire covers the raid lane. Let unneeded fighters harvest. Permanent reservations, independent pursuit, forcing first contact with a distant carrier and changing the order of gate and combat clicks did not give a consistent advantage.
+* **Healing.** Look for a bite beside the safe return path that brings the ant closer to home. A nearby enemy cancels the stop. Commander tests 22 and 23 cover chased and safe healing, conversion, bridge use by workers and banking.
+* **Replay review.** Arena exports name each bot by kind. The comparison header labels Commander as `[NEW] CommanderBot` and Standard as `[OLD] StandardBot` in either seat. Re-run a winning seed in its original seat with `--replay-check --save-replays DIR` and compare the simulation hash with the rotated run.
+* **Matched score games.** Seeds 1 through 5 in both seats gave TINY 5, SMALL 6, MEDIUM 5, GAUNTLET 6, TREASURE 7, ISLANDS 3, HELLRAISER 6, POPcOrN 2 and Bombz Away 9 wins out of ten each. When all food trips are long, a scout can now take a Thief once there is loot to raid. Reserving the scout until endgame cost two GAUNTLET wins.
+* **Extended checks.** With both seats over seeds 1 through 50, TREASURE recovered from 4 to 66 wins out of 100. Kills rose from 1.07 to 3.97 per game. With seeds 1 through 10, Bombz Away held 19/20. The two-ferry limit after bridge completion lifted ISLANDS from 3 to 4 wins out of 20. Idle empty Bomber samples fell from 65.09% in Phase 6 to 17.17%. Refusals fell from 17.20 to 4.10 per game, still above Phase 5's 2.65. The 55/90, 70/100 and 7/20 goals remain open.
+* **Trials.** Changing pilot priority, suppressing pocket collection and delaying field work did not improve the minefield results. Extra Bomber launches, forced Thief conversions, shorter links, different flower staging limits and ferry staffing were tested. The remaining island deficit is mainly food income. On the measured 20 games Standard took more flower drops and spent less time idle.
+
 ## Phase 6 doorway, routing and combat
 
 **TL;DR** Hard matched Standard's median deposit gap in the queue test. It won fewer duels. Keep Commander in the Arena. Reliable minefield scoring and island returns remain open.

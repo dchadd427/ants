@@ -28,7 +28,7 @@ struct CommanderBot::State {
         Action action{Action::Harvest};
         Tile site{-1, -1};
         uint64_t retry{}, idle_since{};
-        bool waiting{};
+        bool waiting{}, heal_bite{};
         int retreat_hp{};
     };
     struct Budget {
@@ -83,7 +83,9 @@ struct CommanderBot::State {
     GateTask doorway;
     BridgeHeadOnTask headon{24, tactics};
     StripTask strip{25, tactics};
+    bool contested{}, connected{}, can_escort{};
     bool guide{}, staffed{}, ferrying{};
+    bool reinforce(const BotView& v, Orders& out);
     bool serving(const BotView& v, int32_t side) const;
     bool pocket(const BotView& v, Orders& out);
     bool hunt(const BotView& v, Orders& out);
@@ -94,6 +96,7 @@ struct CommanderBot::State {
     GateInfo gates;
     bool sealed{}, minefield{}, long_haul{};
     std::map<uint32_t, Flight> flights;
+    Tile heal_food(const BotView& v, const AntView& a) const;
     bool heal_route(const BotView& v, const AntView& a, Tile& destination) const;
     bool route_food(const BotView& v, Orders& out);
     bool reset_trapped(const BotView& v, Orders& out);
@@ -104,6 +107,15 @@ struct CommanderBot::State {
     uint64_t reset_until{};
     bool reset_sent{}, replace{};
     size_t opening_crew{};
+    struct Breakout {
+        uint32_t pilot{};
+        Tile bomber{-1, -1}, swimmer{-1, -1};
+        Flight hop;
+        std::vector<Tile> span, row;
+        uint64_t deadline{};
+    } opening_route, relief;
+    void plan_breakout(const BotView& v);
+    bool breakout(const BotView& v, Orders& out);
     bool vault_orders(const BotView& v, Orders& out);
     bool vault(const BotView& v, Orders& out, const AntView& a);
     bool relay(const BotView& v, Orders& out, const AntView& carrier);

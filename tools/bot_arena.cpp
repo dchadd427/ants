@@ -706,10 +706,19 @@ void save_replay(const LoadedMap& m, const Job& job, const ai::ArenaSpec& spec, 
     head.fog = false;
     head.set_mode(static_cast<uint8_t>(spec.game_mode));
     head.teams = spec.teams;
+    const bool comparison = std::any_of(job.bots.begin(), job.bots.end(), [](const ai::BotSpec& b) {
+        return b.kind == "commander";
+    });
     for (const ai::BotSpec& b : job.bots) {
         if (b.seat >= sim::MAX_PLAYERS) return;
         head.roster = static_cast<uint8_t>(head.roster | (1u << b.seat));
-        head.names[b.seat] = ai::bot_display_name(b);          // ("Bot (Medium)": the name the rooms of the server show)
+        auto& name = head.names[b.seat];
+        if (b.kind == "commander") name = "[NEW] CommanderBot";
+        else if (b.kind == "standard") name = comparison ? "[OLD] StandardBot" : "StandardBot";
+        else {
+            name = b.kind + "Bot";
+            if (name.front() >= 'a' && name.front() <= 'z') name.front() = static_cast<char>(name.front() - 'a' + 'A');
+        }
     }
     sim::SimulationEngine sim;
     sim.set_fog_of_war_enabled(false);

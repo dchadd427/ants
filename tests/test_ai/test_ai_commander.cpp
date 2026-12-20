@@ -557,4 +557,50 @@ void run_commander_tests() {
         ASSERT_TRUE(rig.sent[1].second.ants.size() == 2);
         for (auto id : rig.sent[1].second.ants) ASSERT_TRUE(id != hurt);
     } TEST_END();
+
+    TEST_CASE("Commander 22. A safe heal trip banks nearby food but a pursuer cancels the stop") {
+        for (bool chased : {false, true}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            const auto hurt = sim.spawn_unit(0, sim::AntType::Worker, {16, 3});
+            sim.get_unit(hurt).hp = 1;
+            add_pile(sim, 9, 3, 20, 5);
+            if (chased) sim.spawn_unit(1, sim::AntType::Combat, {18, 3});
+            Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+            rig.run(400);
+            ASSERT_TRUE(!rig.sent.empty());
+            const auto& first = rig.sent.front().second;
+            const TileCoord goal{first.tile_x, first.tile_y};
+            ASSERT_TRUE(first.ants.front() == hurt);
+            if (chased) { ASSERT_TRUE(goal == rig.map().hill(0).entrance); }
+            else {
+                ASSERT_TRUE(goal.x == 9 && goal.y == 3);
+                ASSERT_TRUE(sim.get_player_score(0) > 0);
+            }
+            ASSERT_TRUE(sim.get_unit(hurt).hp > 1);
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander 23. A pilot takes the far Swimmer and opens a walking route for workers") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        for (int y = 0; y < 60; ++y) sim.set_terrain(20, y, sim::TERRAIN_WATER);
+        const auto pilot = sim.spawn_unit(0, sim::AntType::Bomber, {18, 10});
+        sim.spawn_unit(0, sim::AntType::Worker, {12, 8});
+        sim.spawn_unit(0, sim::AntType::Worker, {13, 8});
+        sim.grid_mut().place_powerup(23, 10, 5);
+        add_pile(sim, 25, 8, 40, 10);
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.run(1800);
+        ASSERT_TRUE(sim.get_unit(pilot).type == sim::AntType::Swimmer);
+        bool bridge = false, walked = false;
+        for (const auto& sent : rig.sent) {
+            const auto& c = sent.second;
+            if (c.ants.empty()) continue;
+            if (c.ants.front() == pilot && c.type == CommandType::GroupSpecial && c.tile_x == 20) bridge = true;
+            if (bridge && c.ants.front() != pilot && c.type == CommandType::GroupMove && c.tile_x > 20) walked = true;
+        }
+        ASSERT_TRUE(bridge && walked);
+        ASSERT_TRUE(sim.get_player_score(0) > 0);
+    } TEST_END();
 }
