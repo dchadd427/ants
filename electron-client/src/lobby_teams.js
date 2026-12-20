@@ -519,7 +519,7 @@
     let peopleSeats = 0;
     let botSeats = 0;
     let totalSeats = 0;
-    let hasReservedSeat = false;
+    const hasReservedSeat = false;
 
     if (slots && slots.length >= 4 && plan && plan.length >= 4) {
       for (let s = 0; s < 4; s++) {
@@ -529,17 +529,6 @@
         if (slotState === 1 || slotState === 2) {
           peopleSeats++;
           totalSeats++;
-          if (slotState === 2 && !starting && ((inGameMask >> s) & 1) !== 0) {
-            // HostLobby sets inGame for both reserved rematch seats and live native desktop kClientGame
-            // peers; mirror hub_protocol.cpp so open cross-play lobbies stay joinable.
-            const plat = slot && Number.isInteger(slot.platform) ? slot.platform : 0;
-            const rtt = slot && Number.isInteger(slot.rtt) ? slot.rtt : 0xffff;
-            const browserOrUnknown = plat === 0 || (plat & 0x10) !== 0;
-            const unreturnedDesktop = s !== serverRoom.you && s !== serverRoom.leader && rtt === 0xffff;
-            if (browserOrUnknown || unreturnedDesktop) {
-              hasReservedSeat = true;
-            }
-          }
         } else if (slotState === 3) {
           botSeats++;
           totalSeats++;
@@ -553,8 +542,6 @@
           }
         }
       }
-    } else if (!starting && inGameMask !== 0) {
-      hasReservedSeat = true;
     }
 
     const occupiedSeats = peopleSeats + botSeats;
@@ -562,7 +549,6 @@
       isPublic &&
       !starting &&
       hasLeader &&
-      !hasReservedSeat &&
       openSeats > 0
     );
 
@@ -580,13 +566,14 @@
 
   /**
    * Returns true iff a lobby entry from `GET /lobbies` is publicly joinable right now:
-   * public (not `private`), has a non-empty `code`, not `starting`, not `reserved`, and has `free > 0`.
+   * public (not `private`), has a non-empty `code`, not `starting`, and has `free > 0`.
+   * Post-match reopened rooms are never locked behind a rematch barrier.
    */
   function isListedLobbyJoinable(room) {
     if (!room || typeof room !== 'object') return false;
     if (room.private === true) return false;
     if (typeof room.code !== 'string' || !room.code.trim()) return false;
-    if (room.starting === true || room.reserved === true) return false;
+    if (room.starting === true) return false;
     if (typeof room.free === 'number' && Number.isFinite(room.free)) return room.free > 0;
     const people = Number(room.people) || 0;
     const bots = Number(room.bots) || 0;
@@ -596,12 +583,13 @@
 
   /**
    * Computes display labels and joinability for a `GET /lobbies` card (both public and private,
-   * including full (`free === 0`), `starting === true`, and rematch `reserved === true` rooms).
+   * including full (`free === 0`) and `starting === true` rooms; post-match rooms with open slots
+   * always display as standard OPEN joinable rooms).
    */
   function describeListedLobbyStatus(room) {
     const isPrivate = Boolean(room && room.private === true);
     const isStarting = Boolean(room && room.starting === true);
-    const isReserved = Boolean(room && room.reserved === true);
+    const isReserved = false;
     const people = Number(room && room.people) || 0;
     const bots = Number(room && room.bots) || 0;
     const size = Math.max(1, Math.min(4, Number(room && room.size) || 4));
@@ -623,9 +611,6 @@
       if (isStarting) {
         badgeText = 'Private \u00b7 Starting';
         footerNote = 'Match starting';
-      } else if (isReserved) {
-        badgeText = 'Private \u00b7 Rematch';
-        footerNote = 'Waiting for rematch';
       } else if (isFull) {
         badgeText = 'Private \u00b7 Full';
         footerNote = 'Room full';
@@ -637,11 +622,6 @@
       badgeText = 'STARTING';
       footerNote = 'Match starting';
       actionLabel = 'Starting';
-    } else if (isReserved) {
-      badgeCls = 'badge locked';
-      badgeText = 'REMATCH';
-      footerNote = 'Waiting for rematch';
-      actionLabel = 'Rematch';
     } else if (isFull) {
       badgeCls = 'badge locked';
       badgeText = `${filled}/${size} FULL`;
@@ -690,6 +670,60 @@
     };
   }
 
+  const FFA_CONFIRM_OPT_OUT_KEY = 'ants_skip_ffa_start_confirm_v1';
+
+  /**
+   * True when at least two active/occupied seats share Team 1 or Team 2.
+   */
+  function hasAnyPairedTeam(packed, activeSeats) {
+    const { t1, t2 } = collectTeamMembers(packed, activeSeats);
+    return t1.length >= 2 || t2.length >= 2;
+  }
+
+  function isFfaConfirmOptedOut(storage) {
+    if (!storage || typeof storage.getItem !== 'function') return false;
+    try {
+      const raw = storage.getItem(FFA_CONFIRM_OPT_OUT_KEY);
+      return raw === '1' || raw === 'true';
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function setFfaConfirmOptOut(storage, optedOut) {
+    if (!storage) return false;
+    try {
+      if (optedOut) {
+        if (typeof storage.setItem === 'function') {
+          storage.setItem(FFA_CONFIRM_OPT_OUT_KEY, '1');
+        }
+      } else if (typeof storage.removeItem === 'function') {
+        storage.removeItem(FFA_CONFIRM_OPT_OUT_KEY);
+      }
+      return true;
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  /**
+   * Determines whether clicking Start Game should prompt the host that no teams
+   * are paired in a 3+ occupied-seat room (Issue #486).
+   */
+  function shouldPromptNoTeamsFfaStart(opts) {
+    if (!opts || typeof opts !== 'object') return false;
+    if (opts.skipConfirm || opts.dontAskAgain) return false;
+    if (opts.isLeader === false) return false;
+    if (opts.storage && isFfaConfirmOptedOut(opts.storage)) return false;
+    const active = Array.isArray(opts.activeSeats)
+      ? normalizeActiveSeats(opts.activeSeats)
+      : Array.isArray(opts.seats)
+      ? activeSeatsFromSeats(opts.seats)
+      : [];
+    if (active.length < 3) return false;
+    return !hasAnyPairedTeam(Number.isInteger(opts.seatTeams) ? opts.seatTeams : 0, active);
+  }
+
   // ---- Ready-up nudge (#234): when the host presses START while people are not ready, the host's client sends a
   // tagged room-chat line (printable ASCII, <= 100 chars) that every client intercepts and renders as a polite system notice.
   const READY_NUDGE_TAG = '[READY?]';
@@ -698,16 +732,12 @@
   const READY_NUDGE_SHOW_GAP_MS = 4000; // a guest: at most one banner in this time
 
   function nudgeToken(name, max) {
-    const raw = String(name == null ? '' : name)
+    const t = String(name == null ? '' : name)
       .replace(/[^\x20-\x7e]/g, '')
       .replace(/[[\]<>@]/g, '')
       .replace(/\s+/g, ' ')
       .trim();
-    const stripped = raw.replace(/\s*\(guest\)$/i, '').trim();
-    const t = stripped || raw;
-    if (t.length <= max) return t;
-    const cut = t.slice(0, max).trim();
-    return cut.replace(/\s*\([^)]*$/, '').trim() || cut;
+    return t.length > max ? t.slice(0, max).trim() : t;
   }
 
   function formatPoliteNameList(names) {
@@ -721,8 +751,7 @@
     const max = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : READY_NUDGE_LIMIT;
     const names = (Array.isArray(waitingNames) ? waitingNames : [])
       .map((n) => nudgeToken(n, 16))
-      .filter(Boolean)
-      .map((name) => '@' + name);
+      .filter(Boolean);
     const tail = ', click Ready Up, please.';
     const fallback = 'Please click Ready Up.';
     if (names.length > 0) {
@@ -810,6 +839,7 @@
     SEAT_TEAM,
     DEFAULT_SEAT_LABELS,
     DEFAULT_SEAT_SHORT,
+    FFA_CONFIRM_OPT_OUT_KEY,
     validSeat,
     seatTeamAt,
     setSeatTeam,
@@ -850,5 +880,9 @@
     isListedLobbyJoinable,
     describeListedLobbyStatus,
     computeReadySummary,
+    hasAnyPairedTeam,
+    isFfaConfirmOptedOut,
+    setFfaConfirmOptOut,
+    shouldPromptNoTeamsFfaStart,
   };
 });

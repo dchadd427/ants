@@ -15,6 +15,7 @@ A room of the front page (Play in the browser) does not start until every person
 - **The marks stay when the host changes things.** A new map, another game type, Fog of War, a computer player in a color, the teams, a color moved or swapped (the mark goes with the person): nobody has to say it again.
 - **The marks go** when a person's link ends (a person who drops is not ready, and says it again after coming back, also after reloading the page), when a person comes to lead the room (the next host starts with no mark: the host does not ready), and for a person who is removed or leaves. A START that waits for the games to open keeps them.
 - A room with no person to wait for (the host alone, or with computer players) starts at once, as before.
+- **3+ player Free-For-All reminder (`#ffaConfirmOverlay`):** When the host clicks **START GAME** in a room with 3 or more occupied seats (humans + bots) where no two occupied seats share a team (`AntsLobbyTeams.shouldPromptNoTeamsFfaStart`), a confirmation dialog asks *"No teams are set — this match will start as Free-For-All. Are you sure?"* with **Start Free-For-All** (proceeds immediately), **Set Teams First** (expands and highlights `#lobbyTeamsToggle` / `#customTeamsBar`), and a **Don't ask again** checkbox persisted under `ants_skip_ffa_start_confirm_v1` in `localStorage` (skipped automatically for 1v1 matches or whenever any team pairing is set).
 
 ## The nudge (desktop and web page)
 
