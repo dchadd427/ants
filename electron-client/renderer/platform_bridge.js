@@ -2034,6 +2034,9 @@
       async requestAttention() {
         return { ok: true, flashed: false };
       },
+      async startVoiceDictation() {
+        return { ok: false, unsupported: true };
+      },
     };
   }
 
@@ -2218,6 +2221,10 @@
         typeof bridge.requestAttention === 'function'
           ? bridge.requestAttention()
           : Promise.resolve({ ok: false, flashed: false }),
+      startVoiceDictation: () =>
+        typeof bridge.startVoiceDictation === 'function'
+          ? Promise.resolve(bridge.startVoiceDictation()).catch(() => ({ ok: false }))
+          : Promise.resolve({ ok: false, unsupported: true }),
     };
   }
 

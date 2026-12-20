@@ -16,9 +16,14 @@
         emoji: 'Emoji', emojiList: 'Emoji: choose one to add it to your message', find: 'Search emoji (cat, heart, ant...)', findLabel: 'Search emoji', clear: 'Clear search', groups: 'Emoji groups', recent: 'Recently used',
         pickOne: 'Pick an emoji', noRecent: 'Emoji that you pick show up here.', none: 'No emoji found. Try another word.',
         voice: 'Voice to text: your browser\'s speech service hears you',
-        voiceWin: 'Voice dictation: click to focus chat, then press Win + H',
-        voiceMac: 'Voice dictation: click to focus chat, then press Fn twice',
+        voiceWin: 'Voice dictation: click to open Windows Voice Typing (Win + H)',
+        voiceMac: 'Voice dictation: click to start macOS Dictation (Fn twice)',
         voiceDesktop: 'Voice dictation: click to focus chat (Windows: Win + H \u00b7 macOS: press Fn twice)',
+        openingWin: 'Opening Windows Voice Typing\u2026',
+        openingMac: 'Opening macOS Dictation\u2026',
+        openedWin: 'Windows Voice Typing opened \u2014 speak now.',
+        openedMac: 'macOS Dictation opened \u2014 speak now.',
+        openedDesktop: 'Voice dictation opened \u2014 speak now.',
         nativeWin: 'Chat input focused \u2014 press Win + H to dictate with Windows Voice Typing.',
         nativeMac: 'Chat input focused \u2014 press Fn twice to dictate with macOS Dictation.',
         nativeDesktop: 'Chat input focused \u2014 use your OS voice typing shortcut (Windows: Win + H \u00b7 macOS: press Fn twice).',
@@ -273,12 +278,22 @@
         if (/Mac/i.test(probe)) return 'macos';
         return 'other';
     }
-    function nativeDictationHint(win) {                        // packaged Electron lacks Google's proprietary Chromium Speech API keys: guide players into native OS dictation directly inside the focused chat field
+    function nativeDictationHint(win) {                        // packaged Electron lacks Google's proprietary Chromium Speech API keys: launch or guide native OS dictation directly inside the focused chat field
         if (!isElectron(win)) return null;
         var os = desktopOs(win);
-        if (os === 'windows') return { os: 'windows', label: TEXT.voiceWin, message: TEXT.nativeWin };
-        if (os === 'macos') return { os: 'macos', label: TEXT.voiceMac, message: TEXT.nativeMac };
-        return { os: os, label: TEXT.voiceDesktop, message: TEXT.nativeDesktop };
+        if (os === 'windows') return { os: 'windows', label: TEXT.voiceWin, openingMessage: TEXT.openingWin, openedMessage: TEXT.openedWin, message: TEXT.nativeWin };
+        if (os === 'macos') return { os: 'macos', label: TEXT.voiceMac, openingMessage: TEXT.openingMac, openedMessage: TEXT.openedMac, message: TEXT.nativeMac };
+        return { os: os, label: TEXT.voiceDesktop, openingMessage: '', openedMessage: TEXT.openedDesktop, message: TEXT.nativeDesktop };
+    }
+    function findVoiceDictationStarter(win, env) {
+        var list = [env && env.platform, win && win.AntsPlatform, win && win.antsBridge, win && win.antsDesktop];
+        for (var i = 0; i < list.length; i++) {
+            var cand = list[i];
+            if (cand && typeof cand.startVoiceDictation === 'function') {
+                return (function (target) { return function () { return target.startVoiceDictation(); }; })(cand);
+            }
+        }
+        return null;
     }
     function recognition(win) {                                // the browser's constructor, or null: hidden on insecure remote pages, unsupported browsers, or Electron desktop builds without Google Speech API keys
         if (!win || isElectron(win) || win.isSecureContext !== true) return null;
@@ -377,7 +392,7 @@
         if (send) form.insertBefore(tools, send); else form.appendChild(tools);
         form.className = String(form.className) + ' gt-on';
 
-        var open = false, byPointer = false, run = null, said = '', gone = 0, updatingField = false;
+        var open = false, byPointer = false, run = null, said = '', gone = 0, updatingField = false, nativeTicket = 0, launchingNative = false;
         function notifyFieldChanged() {
             if (typeof env.onChange === 'function') env.onChange(field.value);
             if (win && typeof win.Event === 'function' && typeof field.dispatchEvent === 'function') {
@@ -535,16 +550,55 @@
             }
             paint(me, me.error ? why(me.error) : me.full ? TEXT.full : (me.text.trim() ? '' : TEXT.nothing));
         }
-        function guideNativeDictation() {
-            if (!nativeHint) return;
-            if (policyBlocks(doc)) { note(TEXT.policy); return; }
+        function focusFieldPreservingCaret() {
             if (field.focus) field.focus();
             if (field.setSelectionRange && typeof field.value === 'string') {
                 var start = typeof field.selectionStart === 'number' ? field.selectionStart : field.value.length;
                 var end = typeof field.selectionEnd === 'number' ? field.selectionEnd : start;
                 try { field.setSelectionRange(start, end); } catch (_e) {}
             }
-            note(nativeHint.message);
+        }
+        function guideNativeDictation() {
+            if (!nativeHint) return;
+            if (policyBlocks(doc)) { note(TEXT.policy); return; }
+            focusFieldPreservingCaret();
+            var starter = findVoiceDictationStarter(win, env);
+            if (!starter) {
+                note(nativeHint.message);
+                return;
+            }
+            if (launchingNative) return;
+            launchingNative = true;
+            var ticket = ++nativeTicket;
+            var initialValue = field.value;
+            var p;
+            try {
+                p = starter();
+            } catch (_err) {
+                launchingNative = false;
+                note(nativeHint.message);
+                return;
+            }
+            if (!p || typeof p.then !== 'function') {
+                launchingNative = false;
+                if (p && p.ok) note(nativeHint.openedMessage || nativeHint.message);
+                else note(nativeHint.message);
+                return;
+            }
+            if (nativeHint.openingMessage) note(nativeHint.openingMessage);
+            p.then(function (res) {
+                if (ticket !== nativeTicket) return;
+                launchingNative = false;
+                if (!open && doc.activeElement !== field) focusFieldPreservingCaret();
+                if (field.value !== initialValue) return;
+                if (res && res.ok) note(nativeHint.openedMessage || nativeHint.message);
+                else note(nativeHint.message);
+            }, function () {
+                if (ticket !== nativeTicket) return;
+                launchingNative = false;
+                if (field.value !== initialValue) return;
+                note(nativeHint.message);
+            });
         }
         function halted(me) { var held = dock.root && dock.root.closest && dock.root.closest('[inert]'); if (held && run === me) drop(); return !!held; }       // (the page is on its way to the game, or a question stands over it: nothing is written, and nothing listens)
         function listen() {
@@ -608,12 +662,13 @@
             if (win.visualViewport && win.visualViewport.addEventListener) { var follow = function () { if (open && mode === 'sheet') keepEnd(sheetFit); }; win.visualViewport.addEventListener('resize', follow); win.visualViewport.addEventListener('scroll', follow); }
         }
         form.addEventListener('keydown', function (e) {        // (before the dock's own Escape, which folds the panel: the picker, the listening, or the status bubble is closed first)
-            if (!e || e.key !== 'Escape' || !(open || run || said)) return;
+            if (!e || e.key !== 'Escape' || !(open || run || said || launchingNative)) return;
             if (e.stopPropagation) e.stopPropagation();
+            nativeTicket++; launchingNative = false;
             if (open) close(true); else if (run) listen(); else note('');
         });
-        form.addEventListener('submit', function () { drop(); close(false); note(''); });
-        field.addEventListener('input', function () { if (updatingField) return; if (run) drop(); else note(''); });
+        form.addEventListener('submit', function () { nativeTicket++; launchingNative = false; drop(); close(false); note(''); });
+        field.addEventListener('input', function () { if (updatingField) return; nativeTicket++; launchingNative = false; if (run) drop(); else note(''); });
         doc.addEventListener('visibilitychange', function () { if (doc.hidden) { drop(); close(false); } });
         doc.addEventListener('pointerdown', function (e) { if (open && e && e.target && !form.contains(e.target)) close(false); });
         win.addEventListener('pagehide', function () { drop(); });
