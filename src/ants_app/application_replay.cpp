@@ -808,6 +808,7 @@ void Application::sync_replay_dock_hud() {
     ds.camera_locked = replay_camera_locked_;
     ds.vision_seat = spectator_vision_seat_;
     ds.match_has_fog = replay_file_->head.fog;
+    ds.fog_of_war_enabled = replay_file_->head.fog || sim_.get_world_state().fog_of_war_enabled;
     ds.roster_mask = replay_file_->head.roster;
     ds.team_names = replay_file_->head.names;
     ds.activity = &replay_activity_curve_;
