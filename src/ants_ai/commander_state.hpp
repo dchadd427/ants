@@ -4,6 +4,10 @@
 #include "ants_ai/fight_plan.hpp"
 #include "ants_ai/gate_info.hpp"
 #include "ants_ai/island_info.hpp"
+#include "ants_ai/island_expedition.hpp"
+#include "ants_ai/island_ferry.hpp"
+#include "ants_ai/island_link.hpp"
+#include "ants_ai/island_swarm.hpp"
 #include "ants_ai/refusal_memory.hpp"
 #include "ants_ai/rng.hpp"
 
@@ -12,13 +16,12 @@ namespace ants::ai {
 struct CommanderBot::State {
     using Tile = sim::TileCoord;
     using Type = sim::AntType;
-    enum class Role { Economy, Assault, Thief, Fire, Bomber, Swimmer };
+    enum class Role { Economy, Assault, Thief, Fire, Bomber, Swimmer, Expedition, Ferry, Link, Recruit };
     enum class Action { Harvest, GoToSite, Plant, Return, Raid, Bridge, Extinguish, Ignite, Heal };
     struct Member {
         Role role{Role::Economy};
         Action action{Action::Harvest};
         Tile site{-1, -1};
-        bool assigned{};
         uint64_t retry{};
     };
     struct Budget {
@@ -32,6 +35,7 @@ struct CommanderBot::State {
     BotRng rng;
     CommanderPlan plan;
     CommanderStats stats;
+    std::map<uint32_t, Role> observed;
     uint64_t defend_until{};
     uint64_t next_plan{}, next_click{}, next_focus{}, last_release{};
     bool pending{}, released{};
@@ -40,11 +44,16 @@ struct CommanderBot::State {
     HarvestTask harvest;
     AntLedger ledger;
     Tactics tactics{};
+    IslandTask crossing{14, tactics};
+    ExpeditionTask crew{15, tactics};
+    FerryTask ferry{16};
+    FlowerLinkTask link{17, tactics};
+    SwarmTask recruits{18, tactics};
     GateInfo gates;
     IslandInfo islands;
     std::map<uint32_t, Member> members;
     SquadPhase phase{SquadPhase::Assemble};
-    uint64_t march_again{};
+    uint64_t march_again{}, bank_after{};
     uint32_t target{};
     uint32_t solo_actor{}, solo_target{};
     uint64_t solo_tick{};
@@ -59,6 +68,10 @@ struct CommanderBot::State {
     void allocate(const BotView& v, Budget budget);
     bool issue(const BotView& v, Orders& out, Intent intent);
     void run(const BotView& v, Orders& out);
+    Role assignment(uint32_t id) const;
+    bool island_orders(const BotView& v, Orders& out);
+    bool deposit(const BotView& v, Orders& out);
+    bool pursue(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters);
     bool combat(const BotView& v, Orders& out);
     bool thief(const BotView& v, Orders& out, const AntView& a, Member& m);
     bool bomber(const BotView& v, Orders& out, const AntView& a, Member& m);
@@ -66,6 +79,7 @@ struct CommanderBot::State {
     bool firefighter(const BotView& v, Orders& out, const AntView& a, Member& m);
     bool cast(const BotView& v, Orders& out, const AntView& a, Member& m, Tile site, Action action);
     bool pickup(const BotView& v, Orders& out);
+    bool dispatch_task(Task& task, const BotView& v, Orders& out);
     void economy(const BotView& v, Orders& out);
 };
 

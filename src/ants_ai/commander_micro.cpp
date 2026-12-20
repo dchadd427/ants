@@ -8,6 +8,44 @@
 
 namespace ants::ai {
 
+// Knockback scatters the pack. Retarget from the nearest ready member,
+// valuing a missing hit point as two tiles and a carrier as six.
+bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters) {
+    const bool brawl = v.game_mode() == sim::GameMode::Kills187;
+    const bool duel = brawl && v.mine().size() == 1;
+    const AntView* prey = nullptr;
+    int32_t best = 100000;
+    for (const auto& e : v.others()) {
+        if (e.team == v.ally() || !e.hp || e.state == sim::UnitState::Knockback ||
+            e.state == sim::UnitState::EnteringBase || e.state == sim::UnitState::Drowning) continue;
+        for (const auto* a : fighters) {
+            if (!a->takes_orders()) continue;
+            const int32_t cost = 10 * a->tile.chebyshev_dist(e.tile) + 20 * e.hp - (e.holding ? 60 : 0);
+            if (cost < best) {
+                best = cost;
+                prey = &e;
+            }
+        }
+    }
+    if (!prey) {
+        if (v.others().empty()) phase = SquadPhase::Withdraw;
+        return false;
+    }
+    std::vector<uint32_t> pack;
+    for (const auto* a : fighters) {
+        if (a->takes_orders() && (a->idle() || a->tile.chebyshev_dist(prey->tile) <= 5)) pack.push_back(a->id);
+    }
+    if (pack.empty()) return false;
+    // A single follow-up is legal in a multi-target melee after the
+    // squad has engaged. Opening attacks still require assembly.
+    if (pack.size() == 1 && !duel && (!brawl || v.others().size() == 1)) return false;
+    Orders follow;
+    follow.attack(pack, prey->tile, Priority::Urgent, true);
+    if (!issue(v, out, follow.intents().front())) return false;
+    target = prey->id;
+    return true;
+}
+
 bool CommanderBot::State::combat(const BotView& v, Orders& out) {
     std::vector<uint32_t> pack;
     std::vector<const AntView*> fighters;
@@ -48,6 +86,9 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
     }
 
     const FightPlanTask::Params fight;
+    if ((brawl || fighters.front()->type == Type::Combat) && phase == SquadPhase::Engage) {
+        return pursue(v, out, fighters);
+    }
     for (const auto* a : fighters) {
         if (a->tile.chebyshev_dist(lead) > fight.contact) {
             if (phase != SquadPhase::Assemble || rally.x < 0) rally = lead;
@@ -74,7 +115,9 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
         return false;
     }
     const int32_t distance = lead.chebyshev_dist(victim->tile);
-    if (distance > fight.engage) {
+    // Let a moving enemy come into reach. Break a standoff after a minute.
+    if (brawl && v.others().size() > 1 && distance > 3 && v.tick() < 1200) return false;
+    if (!brawl && distance > fight.engage && fighters.front()->type != Type::Combat) {
         // Stage short of the target, then check cohesion again before committing.
         const Tile approach{victim->tile.x + (lead.x - victim->tile.x) * 3 / distance,
                             victim->tile.y + (lead.y - victim->tile.y) * 3 / distance};
@@ -85,7 +128,7 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
     }
 
     // FightPlan may suggest a focus target or pull, never recruit outside this pack.
-    if (!brawl) {
+    if (!brawl && fighters.front()->type != Type::Combat) {
         AntLedger local;
         for (const auto& a : v.mine()) if (members[a.id].role != Role::Assault) local.claim(a.id, 2);
         local.set_rank(2, 10);
@@ -215,9 +258,14 @@ bool CommanderBot::State::pickup(const BotView& v, Orders& out) {
     const AntView* worker = nullptr;
     int32_t distance = 1000000;
     for (const auto& p : v.powerups()) {
+        const bool disarm = p.kind == Type::Bomber && mine.x >= 0 && v.grid().has_bomb_at(mine);
+        const bool steal = p.kind == Type::Thief && plan.goal == ColonyGoal::Endgame && raid.x >= 0;
+        if (p.kind != Type::Fire && p.kind != Type::Swimmer && p.kind != Type::Combat && !disarm && !steal) continue;
         if (pickup_after[p.kind] > v.tick() || p.standing_team != 255 || (p.kind == Type::Swimmer && bridge.x < 0) ||
-            (p.kind == Type::Fire && fire.x < 0)) continue;
-        if (std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) { return a.type == p.kind; })) continue;
+            (p.kind == Type::Fire && fire.x < 0 && raid.x < 0)) continue;
+        if (std::count_if(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
+            return a.type == p.kind;
+        }) >= (p.kind == Type::Combat ? 3 : 1)) continue;
         for (const auto& a : v.mine()) {
             if (a.type != Type::Worker || !a.idle() || a.holding || members[a.id].role != Role::Economy ||
                 members[a.id].action != Action::Harvest || a.tile.chebyshev_dist(p.tile) >= distance) continue;
@@ -233,7 +281,7 @@ bool CommanderBot::State::pickup(const BotView& v, Orders& out) {
         if (v.tick() >= next_focus) pickup_after[choice->kind] = v.tick() + params.cadence;
         return false;
     }
-    pickup_after[choice->kind] = v.tick() + profile.reaction_delay + static_cast<uint64_t>(distance) * 10 + 80;
+    pickup_after[choice->kind] = v.tick() + profile.reaction_delay + static_cast<uint64_t>(distance) * 5 + 20;
     return true;
 }
 

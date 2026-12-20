@@ -600,7 +600,7 @@ bool same_match(const ai::ArenaResult& a, const ai::ArenaResult& b) {
         const ai::ArenaSeatResult& x = a.seats[i];
         const ai::ArenaSeatResult& y = b.seats[i];
         if (x.spec.seat != y.spec.seat || x.runs != y.runs || x.score != y.score || x.shown_score != y.shown_score || x.ants != y.ants || x.eggs != y.eggs || x.hatched != y.hatched ||
-            x.commander.counters() != y.commander.counters() || x.banked != y.banked || x.raided != y.raided || x.kills != y.kills || x.losses != y.losses || x.stats.decisions != y.stats.decisions || x.stats.intents != y.stats.intents ||
+            x.comparison.counters() != y.comparison.counters() || x.commander.counters() != y.commander.counters() || x.banked != y.banked || x.raided != y.raided || x.kills != y.kills || x.losses != y.losses || x.stats.decisions != y.stats.decisions || x.stats.intents != y.stats.intents ||
             x.stats.released != y.stats.released || x.stats.expired != y.stats.expired || x.stats.pruned != y.stats.pruned || x.stats.superseded != y.stats.superseded ||
             x.stats.filtered != y.stats.filtered || x.stats.rejected != y.stats.rejected || x.stalls != y.stalls || x.cantgo != y.cantgo || x.cantgo_began != y.cantgo_began ||
             x.orders != y.orders || x.attack_orders != y.attack_orders || x.bombs_planted != y.bombs_planted || x.fires_lit != y.fires_lit || x.war_ticks != y.war_ticks || x.fire_hunts != y.fire_hunts || x.mines_planted != y.mines_planted || x.ramp_unjams != y.ramp_unjams || x.rushes != y.rushes || x.rush_ticks != y.rush_ticks || x.rush_attacks != y.rush_attacks || x.refused_orders != y.refused_orders || x.refused_again != y.refused_again || x.took != y.took || x.took_at_flowers != y.took_at_flowers || x.ant_ticks != y.ant_ticks || x.idle_ticks != y.idle_ticks || x.after_ant_ticks != y.after_ant_ticks || x.after_idle_ticks != y.after_idle_ticks || x.idle_long_ticks != y.idle_long_ticks || x.after_idle_long_ticks != y.after_idle_long_ticks || x.bridge_orders != y.bridge_orders || x.raids != y.raids || x.raid_points != y.raid_points || x.steals != y.steals || x.steal_points != y.steal_points || x.stuck_ants != y.stuck_ants || x.stuck_ticks != y.stuck_ticks || x.stuck_looping != y.stuck_looping || x.stuck_blocked != y.stuck_blocked || x.stuck_carriers != y.stuck_carriers || x.intrusions != y.intrusions || x.intruder_ticks != y.intruder_ticks || x.intruder_kills != y.intruder_kills || !(x.expedition == y.expedition) || !(x.miner_flight == y.miner_flight) || !(x.idle_batch == y.idle_batch) || !(x.fight_batch == y.fight_batch)) {
@@ -1061,6 +1061,11 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
             j.field("kills", uint64_t{s.kills});
             j.field("losses", uint64_t{s.losses});
             j.field("stalls", uint64_t{s.stalls});
+            j.field("focus_collisions", s.comparison.simultaneous);
+            j.field("own_bomb_deaths", s.comparison.own_bomb_deaths);
+            j.field("role_changes", s.comparison.owner_flips);
+            j.field("bomber_looks", s.comparison.bomber_samples);
+            j.field("idle_bomber_looks", s.comparison.bomber_idle);
             j.field("orders", uint64_t{s.orders});
             j.field("attack_orders", uint64_t{s.attack_orders});
             j.field("bombs_planted", uint64_t{s.bombs_planted});

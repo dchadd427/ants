@@ -23,6 +23,8 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <set>
+#include <tuple>
 #include <memory>
 #include <string>
 #include <vector>
@@ -77,6 +79,9 @@ public:
     struct Seat {
         uint32_t reactions{0};                 // the news items "Can't go there." and "Can't do that..." posted to the seat: everything its owner hears
         uint32_t began{0};                     // of them, those of an ant that was not in the can't-go state a tick before (the rest repeat: the original's loop)
+        uint64_t last_order_tick{};
+        std::vector<uint32_t> selection;
+        uint32_t simultaneous{};
         uint32_t orders{0};                    // the group orders (move, special, attack) for the seat, as the engine was given them
         uint32_t attacks{0};                   // of them, the attack orders
         uint32_t bridge_orders{0};             // of them, the special orders onto a water tile with no bridge on it (a Swimmer's dig: one order is one tile)
@@ -190,12 +195,18 @@ struct ArenaSpec {
 /// counts 4). The yardstick is `bot_watch`'s: an ant is idle when it stands in an idle clip with no order, no waypoint and nothing in its hand, and has done so for kIdleTicks (5 s). The
 /// last food is the last look at which the units on the map's piles fell (a bite, from any pile, a lunchbox too): `after_*` count the ants and the idle ones from that look to the end
 /// (the whole match when no unit was ever taken). A raid is counted when a Thief's target becomes a team.
+struct ArenaComparison {
+    uint64_t bomber_samples{}, bomber_idle{}, own_bomb_deaths{}, owner_flips{}, simultaneous{};
+    auto counters() const { return std::tie(bomber_samples, bomber_idle, own_bomb_deaths, owner_flips, simultaneous); }
+};
+
 class IdleTally {
 public:
     static constexpr uint64_t kIdleTicks = 100;
     static constexpr uint64_t kIdleLongTicks = 200;           // the second yardstick: an ant that has stood idle for 10 seconds (docs/BOT_IDLE.md)
     static constexpr uint64_t kPeriod = 4;
     struct Seat {
+        ArenaComparison comparison;
         uint64_t ant_ticks{0};                 // the living ants of the seat, in ticks
         uint64_t idle_ticks{0};                // ... of them, the idle ones
         uint64_t after_ant_ticks{0};           // the same two, from the last food taken to the end
@@ -208,12 +219,15 @@ public:
         uint32_t steal_points{0};
     };
     void scan(sim::SimulationEngine& sim);
+    std::array<const AntLedger*, sim::MAX_PLAYERS> owners{};
     const Seat& seat(uint8_t s) const noexcept { return seats_[s < sim::MAX_PLAYERS ? s : 0]; }
     /// The last look at which the food on the map fell (0: it never did)
     uint64_t last_food() const noexcept { return last_food_; }
 
 private:
     std::array<Seat, sim::MAX_PLAYERS> seats_{};
+    std::map<uint32_t, TaskId> previous_owner_;
+    std::set<uint32_t> lethal_blasts_;
     std::vector<uint64_t> idle_since_;         // by ant id: the tick at which the ant began to stand idle (0: it does not)
     std::vector<uint8_t> target_team_;         // by ant id: the Thief's target team at the last look (255: none)
     std::vector<uint16_t> loot_;               // by ant id: the loot that a Thief held at the last look (0: none)
@@ -440,6 +454,7 @@ struct ArenaSeatResult {
     IdleBatchResult idle_batch;
     FightBatchResult fight_batch;
     BotController::SeatStats stats;
+    ArenaComparison comparison;
     CommanderStats commander;
     /// commands released per second of game time, in thousandths
     uint32_t milli_commands_per_second(uint64_t ticks) const noexcept {

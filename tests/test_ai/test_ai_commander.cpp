@@ -4,6 +4,7 @@
 #include "b41_helpers.hpp"
 #include "ants_ai/commander_bot.hpp"
 #include "ants_ai/bot_trace.hpp"
+#include "ants_ai/arena.hpp"
 
 using namespace ai_test;
 using namespace ants;
@@ -148,6 +149,50 @@ void run_commander_tests() {
         ASSERT_TRUE(rig.proposed_count(CommandType::GroupSpecial) == 1);
         ASSERT_TRUE(sim.grid().has_bomb_at({8, 6}));
         ASSERT_TRUE(sim.get_player_score(0) > 0);
+    } TEST_END();
+
+    TEST_CASE("Commander 4c. Two Combat Ants engage together while a worker stays on food") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        const auto worker = sim.spawn_unit(0, sim::AntType::Worker, {12, 12});
+        sim.spawn_unit(0, sim::AntType::Combat, {15, 15});
+        sim.spawn_unit(0, sim::AntType::Combat, {16, 15});
+        sim.spawn_unit(1, sim::AntType::Worker, {18, 15});
+        add_pile(sim, 12, 18, 20, 5);
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard));
+        rig.run(100);
+        ASSERT_TRUE(!rig.sent.empty());
+        const auto& first = rig.sent.front().second;
+        ASSERT_TRUE(first.type == CommandType::GroupAttack);
+        ASSERT_TRUE(first.ants.size() == 2);
+        ASSERT_TRUE(first.ants.front() != worker && first.ants.back() != worker);
+    } TEST_END();
+
+    TEST_CASE("Commander Arena. Two different selections on one tick count once, a group click is legal") {
+        CantGoTally tally;
+        Orders orders;
+        orders.move({1, 2}, {12, 12});
+        orders.move({3}, {14, 12});
+        tally.command(orders.intents()[0].command, 13);
+        ASSERT_TRUE(tally.seat(0).simultaneous == 0);
+        tally.command(orders.intents()[1].command, 13);
+        tally.command(orders.intents()[0].command, 14);
+        ASSERT_TRUE(tally.seat(0).simultaneous == 1);
+    } TEST_END();
+
+    TEST_CASE("Commander Arena. Count a lethal own bomb once, excluding enemy bombs") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        IdleTally tally;
+        for (int x : {16, 26}) {
+            const auto id = sim.spawn_unit(0, sim::AntType::Worker, {x, 20});
+            sim.get_unit(id).hp = 2;
+            sim.grid_mut().place_bomb(static_cast<uint32_t>(x), 20, x == 16 ? 0u : 1u);
+            sim.trigger_bomb_detonation(id, {x, 20});
+        }
+        tally.scan(sim);
+        tally.scan(sim);
+        ASSERT_TRUE(tally.seat(0).comparison.own_bomb_deaths == 1);
     } TEST_END();
 
     TEST_CASE("Commander 5. A Bomber without a site works a real pile and banks food") {

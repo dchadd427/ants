@@ -86,11 +86,11 @@ void CommanderBot::State::command(const BotView& v) {
     switch (plan.goal) {
         case ColonyGoal::Economy: break;
         case ColonyGoal::Defend:
-            budget.fighters = 2;
+            budget.fighters = v.mine().size() >= 6 ? 2u : 0u;
             budget.thieves = raid.x >= 0 ? 1u : 0u;
             break;
         case ColonyGoal::Raid:
-            budget.fighters = brawl ? std::min<size_t>(v.mine().size(), profile.max_ants_per_command) : 2;
+            budget.fighters = brawl ? std::min<size_t>(v.mine().size(), profile.max_ants_per_command) : 0;
             budget.thieves = brawl ? 0u : 2u;
             break;
         case ColonyGoal::Breach:
@@ -103,22 +103,25 @@ void CommanderBot::State::command(const BotView& v) {
             budget.fighters = empty ? 4u : 0u;
             break;
     }
-    // Cover the middle approach with a mine, the other two with fire.
-    if (!brawl && (plan.goal == ColonyGoal::Defend || plan.goal == ColonyGoal::Raid) && hill.present) {
+    // Keep workers on food until it runs out. A pair of Combat Ants
+    // can hunt carriers while Fire seals the three thief approaches.
+    if (!brawl && hill.present && plan.goal != ColonyGoal::Breach) {
+        if (std::count_if(v.mine().begin(), v.mine().end(), [](const AntView& a) { return a.type == Type::Combat; }) >= 2)
+            budget.fighters = 3;
         const Tile flank{hill.raid.x + 1, hill.raid.y};
-        if (bomb_ground(v.grid(), flank) && !v.grid().has_bomb_at(flank)) {
+        if ((raid.x >= 0 || danger) && bomb_ground(v.grid(), flank)) {
             mine = flank;
             budget.bombers = 1;
         }
-        fire = Tile{-1, -1};
         for (const auto& t : east_tiles(hill)) {
-            if (t != flank && bomb_ground(v.grid(), t)) {
+            if (bomb_ground(v.grid(), t)) {
                 fire = t;
                 budget.fire = 1;
                 break;
             }
         }
     }
+
     allocate(v, budget);
 }
 
@@ -144,7 +147,7 @@ void CommanderBot::State::allocate(const BotView& v, Budget budget) {
     fill(Role::Swimmer, Type::Swimmer, budget.swimmers, false);
     // Form a complete team or keep the spare ant working until a partner is available.
     const auto vacancies = fill(Role::Assault, Type::Combat, budget.fighters, brawl);
-    if (!brawl && budget.fighters && (plan.goal != ColonyGoal::Raid || vacancies == 1))
+    if (!brawl && budget.fighters && v.piles().empty())
         fill(Role::Assault, Type::Worker, vacancies, false);
     if (!brawl && std::count_if(roster.begin(), roster.end(), [](const auto& p) { return p.second == Role::Assault; }) == 1) {
         for (auto& p : roster) if (p.second == Role::Assault) p.second = Role::Economy;
@@ -152,16 +155,12 @@ void CommanderBot::State::allocate(const BotView& v, Budget budget) {
     for (const auto& a : v.mine()) {
         auto& m = members[a.id];
         const Role wanted = roster[a.id];
-        const bool assigned = m.assigned;
-        m.assigned = true;
         if (wanted == m.role || m.action == Action::Heal || m.action == Action::Return || m.action == Action::Plant) continue;
         if (m.role == Role::Assault && phase != SquadPhase::Assemble) {
             phase = SquadPhase::Withdraw;
             continue;
         }
-        if (assigned) ++stats.owner_flips;
         m = Member{};
-        m.assigned = true;
         m.role = wanted;
     }
 }
