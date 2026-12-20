@@ -307,11 +307,13 @@ bool Application::init(const ApplicationConfig& config) {
         if (!config_.headless) {
             SDL_RaiseWindow(window_);
             update_mouse_grab();
-            // the game draws its own cursor: the system cursor is hidden while the pointer is over the window and shown everywhere else (other windows,
-            // the desktop: nothing grabs or hides the pointer outside the game); SDL tells when it enters and leaves (handle_window_event)
+            // Keep the OS cursor visible while the renderer and 3D hardware cursors load; authoritative
+            // visibility sync reconciles SDL_ShowCursor once 3D cursors are initialized (#471).
             SDL_PumpEvents();
             pointer_outside_ = SDL_GetMouseFocus() != window_;
-            SDL_ShowCursor(pointer_outside_ ? SDL_ENABLE : SDL_DISABLE);
+            pointer_left_explicitly_ = false;
+            touch_pointer_lifted_ = false;
+            if (SDL_ShowCursor(SDL_QUERY) != SDL_ENABLE) SDL_ShowCursor(SDL_ENABLE);
         }
 
         renderer_ = std::make_unique<Renderer>();
@@ -389,10 +391,7 @@ bool Application::init(const ApplicationConfig& config) {
             shutdown();
             return false;
         }
-        if (renderer_->uses_hardware_cursor_3d()) {
-            SDL_ShowCursor(SDL_ENABLE);
-            if (!pointer_outside_) renderer_->apply_hardware_cursor_3d(CursorType::Normal);
-        }
+        (void)sync_cursor_visibility(CursorType::Normal, false);
     }
 
     apply_match_zoom();
@@ -680,6 +679,7 @@ bool Application::init(const ApplicationConfig& config) {
         }
         apply_match_fullscreen(true);
         update_mouse_grab();
+        refresh_transition_cursor();
     } else {
         if (!config_.skip_intro && !config_.headless && !use_ui_3d()) {
             state_ = AppState::Loading;
@@ -702,6 +702,10 @@ bool Application::init(const ApplicationConfig& config) {
     fps_time_accumulator_ = 0.0f;
     fps_frame_counter_ = 0;
     mouse_has_moved_ = false;
+    if (!config_.headless && !dummy_video && window_ != nullptr && SDL_GetMouseFocus() == window_) {
+        seed_pointer_from_window_mouse(true, 0, 0, 0, 0);
+    }
+    refresh_transition_cursor();
 #if defined(__EMSCRIPTEN__)
     // The browser tells when the page is hidden or shown (visibilitychange); a page may also have been opened in a background tab, so ask once now
     g_web_app = this;

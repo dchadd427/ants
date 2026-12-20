@@ -155,7 +155,9 @@ set_tests_properties(test_input_model PROPERTIES WORKING_DIRECTORY "${CMAKE_SOUR
 add_executable(test_pointer_model
     test_pointer_model.cpp
     test_pointer_model_big.cpp
+    test_pointer_model_cursor_471.cpp
 )
+target_include_directories(test_pointer_model PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 target_include_directories(test_pointer_model PRIVATE
     ${CMAKE_SOURCE_DIR}/include

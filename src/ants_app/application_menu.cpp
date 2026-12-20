@@ -203,6 +203,7 @@ void Application::enter_start_menu(const std::string& notice) {
     scorecard_vignette_.reset();
     apply_match_fullscreen(false);
     update_mouse_grab();
+    refresh_transition_cursor();
     begin_start_menu_rejoin_check();
     start_menu_.show_main(notice);
     if (use_ui_3d()) {
@@ -228,6 +229,7 @@ void Application::enter_online_lobbies(const std::string& notice) {
     apply_match_fullscreen(false);
     update_mouse_grab();
     update_picture();
+    refresh_transition_cursor();
     online_lobbies_3d_.set_host_private(start_menu_.settings().host_visibility == HostVisibility::Private);
     online_lobbies_3d_.set_status_notice(notice);
     online_lobbies_3d_.enter(!config_.headless);

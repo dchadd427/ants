@@ -2545,6 +2545,7 @@ int main(int argc, char* argv[]) {
     test_tactical_3state_fog_input();
     test_big_selection();
     test_nearest_first();
+    test_cursor_visibility_471();
     std::printf("pointer model: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -266,6 +266,7 @@ bool Application::feed_game_menu_panel(const SDL_Event& event) {
             mouse_screen_y_ = event.motion.y;
             mouse_has_moved_ = true;
             pointer_outside_ = false;
+            pointer_left_explicitly_ = false;
             menu_panel_->on_mouse_move(event.motion.x, event.motion.y);
             return true;
         case SDL_MOUSEBUTTONDOWN:
@@ -273,11 +274,14 @@ bool Application::feed_game_menu_panel(const SDL_Event& event) {
             mouse_screen_y_ = event.button.y;
             mouse_has_moved_ = true;
             pointer_outside_ = false;
+            pointer_left_explicitly_ = false;
             menu_panel_->on_mouse_down(event.button.x, event.button.y, event.button.button);
             return true;
         case SDL_MOUSEBUTTONUP:
             mouse_screen_x_ = event.button.x;
             mouse_screen_y_ = event.button.y;
+            pointer_outside_ = false;
+            pointer_left_explicitly_ = false;
             menu_panel_->on_mouse_up(event.button.x, event.button.y, event.button.button);
             return true;
         case SDL_MOUSEWHEEL:
@@ -331,6 +335,7 @@ void Application::game_menu_set_open(bool open) {
         hud_.release_input();                                     // (a drag or a held button that began before the panel is not finished under it)
         cancel_touch_queued();
         update_mouse_grab();
+        refresh_transition_cursor();
     } else if (game_menu_open_) {
         game_menu_closing_ = true;                                // the events that are queued now (the key that closed the panel) are the panel's: the game takes input again after this frame's events
     }
@@ -358,6 +363,7 @@ void Application::end_game_menu_frame() {
         game_menu_open_ = false;
         game_menu_closing_ = false;
         update_mouse_grab();
+        refresh_transition_cursor();
     }
 }
 
@@ -511,6 +517,7 @@ bool Application::game_menu_set(int id, int value, bool save) {
             menu_settings_.cursor_size = std::clamp(value, 0, 99);
             if (save) menu_settings_.write(config_store_, id);
             if (renderer_) renderer_->set_cursor_size_3d(menu_settings_.cursor_size);
+            (void)sync_cursor_visibility(CursorType::Normal, false);
             return true;
         case gm::kChatFilter:
             if (value != 0 && value != 1) return false;
