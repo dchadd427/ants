@@ -193,7 +193,7 @@ function makeFakeDom() {
 }
 
 test('lobby index.html includes CSP-safe mobile hamburger drawer markup while preserving all existing nav IDs', () => {
-  const html = readRepoFile('electron-client/renderer/index.html');
+  const html = readRepoFile('web-lobby/renderer/index.html');
   const headerMatch = html.match(/<header class="topnav">([\s\S]*?)<\/header>/);
   assert.ok(headerMatch, 'expected <header class="topnav"> in index.html');
   const headerHtml = headerMatch[1];
@@ -240,7 +240,7 @@ test('topnav.css scopes single-row 54px bar + hamburger drawer strictly to mobil
 });
 
 test('app.js mobile nav drawer toggles cleanly, restores DOM on close, and obeys strict CSP', () => {
-  const appSrc = readRepoFile('electron-client/renderer/app.js').replace(/\r\n/g, '\n');
+  const appSrc = readRepoFile('web-lobby/renderer/app.js').replace(/\r\n/g, '\n');
   const fnMatch = appSrc.match(/const mobileNavRestoreStack = \[\];[\s\S]*?function setMobileNavDrawer\(open\) \{[\s\S]*?\n  \}\n\n  function setMobilePlayersDrawer/);
   assert.ok(fnMatch, 'expected setMobileNavDrawer helper in app.js');
 

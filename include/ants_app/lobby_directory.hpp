@@ -3,7 +3,7 @@
 // Background poller and slot-pool layout for the game server's public directory endpoints:
 //   GET /lobbies  (open public lobbies + locked private room placeholders)
 //   GET /live     (in-progress matches)
-// Matches electron-client/src/lobby_pool.js 1:1 (50-slot base pool, +10 expansion steps,
+// Matches web-lobby/src/lobby_pool.js 1:1 (50-slot base pool, +10 expansion steps,
 // structured room codes `room-<N>` for public and `p<N>-<rand6>` for private rooms).
 // Pure parsing and layout functions compile on every platform; background polling is native-only.
 
@@ -114,7 +114,7 @@ bool parse_lobbies_json(std::string_view json_text, std::vector<LobbyEntry>& out
 /// Parses the JSON body of GET /live into `out`.
 bool parse_live_json(std::string_view json_text, std::vector<LiveMatchEntry>& out, std::string* error = nullptr);
 
-/// Two-pass slot assignment matching electron-client/src/lobby_pool.js 1:1.
+/// Two-pass slot assignment matching web-lobby/src/lobby_pool.js 1:1.
 LobbySlotLayout compute_slot_layout(const std::vector<LobbyEntry>& lobbies,
                                     const std::vector<LiveMatchEntry>& live,
                                     int base_size = kDefaultLobbyBaseSize,

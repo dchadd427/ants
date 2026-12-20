@@ -220,9 +220,19 @@ void Application::enter_start_menu(const std::string& notice) {
     if (mouse_has_moved_ && !pointer_outside_) start_menu_.on_mouse_move(mouse_screen_x_, mouse_screen_y_);
 }
 
+void Application::prepare_native_lobby() {
+    native_lobby_.enter(server_label(start_menu_.server()), map_search_dirs(), config_.lobby_preview);
+    config_.lobby_preview = 0;
+    native_lobby_.locked = start_menu_.settings().host_visibility == HostVisibility::Private;
+    for (auto cat : {ui_3d::MapCategory::Original, ui_3d::MapCategory::Community, ui_3d::MapCategory::Extended}) {
+        for (const auto& entry : map_select_3d_.entries_for(cat)) native_lobby_.add_map(entry.filename);
+    }
+}
+
 void Application::enter_online_lobbies(const std::string& notice) {
     config_.alone = false;
     state_ = AppState::OnlineLobbies;
+    prepare_native_lobby();
     opening_fly_in_.reset();
     scorecard_vignette_.reset();
     apply_match_fullscreen(false);
@@ -435,6 +445,7 @@ void Application::process_menu_request(const MenuRequest& request) {
             set_fill_bots(net::FillLevel::None);                          // (a player who joins fills nothing: only the leader's START seats bots, and the room's choice is its host's)
             set_start_teams(LocalTeams{});                                // (and chooses no teams)
             const std::string name = online_hub_started_ ? effective_online_player_name(request.name) : request.name;
+            if (use_ui_3d()) prepare_native_lobby();
             begin_menu_connection(false, request.room, name, 0, 0);
             break;
         }
@@ -442,6 +453,7 @@ void Application::process_menu_request(const MenuRequest& request) {
             if (use_ui_3d()) {
                 const MenuSettings& s = start_menu_.settings();
                 const std::string name = online_hub_started_ ? effective_online_player_name(request.name) : request.name;
+                prepare_native_lobby();
                 begin_lobby_host(0, request.visibility == HostVisibility::Private, s.host_map, 4,
                                  net::FillPlan{}, LocalTeams{}, name);
                 break;
@@ -642,6 +654,7 @@ void Application::menu_connection_failed(const std::string& message) {
     const bool stay_on_lobbies = menu_conn_.from_online_lobbies || (state_ == AppState::OnlineLobbies);
     abort_menu_connection();
     if (stay_on_lobbies) {
+        if (state_ == AppState::MapSelect) { return_to_start_menu(text); return; }
         online_lobbies_3d_.set_status_notice(text);
         return;
     }
@@ -702,6 +715,9 @@ void Application::pump_menu_connection() {
             net_time_ms_ = 0.0;
             attach_net();                                                    // (a guest announces nothing on the LAN: only a host's room does, so neither the announcement nor its version is set)
             if (config_.net_platform != 0) net_->set_platform(config_.net_platform);
+            // Protocol 27 accepts Ready only from lobby pages. Plain game codes still join directly.
+            if (menu_enabled_ && use_ui_3d() && !menu_conn_.hosting && !menu_conn_.rejoin &&
+                parse_room_slot(menu_conn_.room) > 0) net_->set_client_kind(net::kClientPage);
             if (menu_conn_.create) net_->set_create(*menu_conn_.create);     // (the room that the server makes from this Hello when it has none of the code)
             if (!config_.net_extra_ca_pem.empty()) net_->set_extra_trusted_ca_pem(config_.net_extra_ca_pem);
             // An encrypted door (the default) joins by its wss URL with the address that the lookup gave; the certificate is checked for the name. A plain TCP server joins by that address.
@@ -829,6 +845,13 @@ void Application::pump_menu_connection() {
             break;
         }
         case Stage::TakeoverJoining: {
+            // A ready guest can receive Welcome and Start together. Keep the existing
+            // setup screen and let the normal network event loop load the match.
+            if (state_ == AppState::MapSelect && menu_conn_.from_online_lobbies && !menu_conn_.hosting && net_ &&
+                net_->phase() != net::NetGame::Phase::Connecting && net_->phase() != net::NetGame::Phase::Failed) {
+                menu_conn_ = MenuConnection{};
+                break;
+            }
             if (menu_conn_.bootstrap_net) {
                 menu_conn_.bootstrap_net->update(static_cast<uint32_t>(menu_conn_.elapsed_ms));
             }
@@ -839,6 +862,8 @@ void Application::pump_menu_connection() {
             switch (net_->phase()) {
                 case net::NetGame::Phase::Room: {
                     menu_conn_.bootstrap_net.reset();
+                    native_lobby_.stage();
+                    online_lobbies_3d_.set_status_notice({});
                     if (menu_conn_.hosting) send_initial_lobby_plan_and_visibility();
                     current_room_code_ = menu_conn_.room;
                     apply_player_name(menu_conn_.name);
@@ -935,6 +960,8 @@ void Application::menu_connected() {
         return;
     }
     menu_conn_.stage = MenuConnection::Stage::None;
+    online_lobbies_3d_.set_status_notice({});
+    native_lobby_.stage();
     show_opening_screens();                                                  // the quick help, then the room's screen: the guest's, or the leader's with START
 }
 

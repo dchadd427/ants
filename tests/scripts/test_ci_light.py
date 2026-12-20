@@ -27,8 +27,8 @@ SCRIPT = os.path.join(REPO, "tools", "ci_light.sh")
 GIT_ENV = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.org", GIT_COMMITTER_NAME="t",
                GIT_COMMITTER_EMAIL="t@example.org")
 
-LIGHT = ["web/index.js", "web/front/x.css", "web/a/b/c/d.html", "docs/TESTING.md", "docs/legacy/x.c", "docs/img/p.png", "electron-client/main.js", "electron-client/renderer/app.js",
-         "electron-client/tests/a.test.js", "hub/server.py", "hub/login.py", "CHANGELOG.md", "README.md", "tests/data/x_mutants.json", "tests/data/y_mutants.json",
+LIGHT = ["web/index.js", "web/front/x.css", "web/a/b/c/d.html", "docs/TESTING.md", "docs/legacy/x.c", "docs/img/p.png", "web-lobby/src/lobby_pool.js", "web-lobby/renderer/app.js",
+         "web-lobby/tests/a.test.js", "hub/server.py", "hub/login.py", "CHANGELOG.md", "README.md", "tests/data/x_mutants.json", "tests/data/y_mutants.json",
          "tests/scripts/test_web_x.py", "tests/scripts/test_web_aspect.sh", "tests/scripts/web_x_check.js", "tests/scripts/web_routes_check.py",
          "tests/scripts/test_hub_login.py", "tests/scripts/hub_rig.py", "web/front/mapmaker_app.js", "web/front/bot_names.js", "web/x.html", "web/x.js"]
 FULL = ["VERSION", "CMakeLists.txt", "cmake/x.cmake", "src/ants_sim/a.cpp", "include/ants_sim/a.hpp", "tools/ci_light.sh", "tools/mutate.py", ".github/workflows/ci.yml", ".github/FUNDING.yml",
@@ -38,17 +38,17 @@ FULL = ["VERSION", "CMakeLists.txt", "cmake/x.cmake", "src/ants_sim/a.cpp", "inc
         "tests/scripts/quick_http.py", "tests/scripts/run_python_tests.py", "tests/scripts/test_ci_workflow.py", "tests/scripts/fake_x.js", "tests/scripts/lvl_core_check.js",
         "tests/scripts/sub/web_x.js", "tests/scripts/sub/test_web_x.py", "tests/scripts/sub/test_hub_x.py", "tests/scripts/README", "tests/scripts/test_web_x.txt.orig/y",
         "tests/data/x.json", "tests/data/x.csv", "tests/data/lvl_core/x_mutants.json", "tests/data/sub/x_mutants.json", "tests/data/mutants.json", "tests/data/x_mutants.json.bak",
-        "webx/a.js", "docsx/a.md", "electron-clientx/a.js", "hubx/a.py", "README.md.old", "CHANGELOG.md/x", "x/web/a.js", "x/docs/a.md", "x/hub/a.py", "x/electron-client/a.js",
+        "webx/a.js", "docsx/a.md", "web-lobbyx/a.js", "hubx/a.py", "README.md.old", "CHANGELOG.md/x", "x/web/a.js", "x/docs/a.md", "x/hub/a.py", "x/web-lobby/a.js",
         "Web/a.js", "DOCS/a.md", "HUB/a.py", "asset_catalog/x.png", "tools/web/x.js", "tests/scripts/mini_websocket.js"]
 
 
 # What each kind of change does in the workflow: (label, files, expected_light, expected_skip_web).
 CHANGE_TYPES = [
     ("documents only", ["docs/TESTING.md", "CHANGELOG.md"], True, True),
-    ("electron-client only", ["electron-client/main.js", "electron-client/renderer/app.js"], True, True),
+    ("web-lobby only", ["web-lobby/src/lobby_pool.js", "web-lobby/renderer/app.js"], True, True),
     ("hub and hub tests only", ["hub/server.py", "tests/scripts/test_hub_login.py"], True, True),
     ("web pages only", ["web/x.css", "web/x.js", "web/front/mapmaker_app.js"], True, False),
-    ("electron-client and web pages", ["electron-client/renderer/app.js", "web/shell.html"], True, False),
+    ("web-lobby and web pages", ["web-lobby/renderer/app.js", "web/shell.html"], True, False),
     ("page tests and their mutant lists only", ["tests/scripts/test_web_x.py", "tests/data/x_mutants.json"], True, False),
     ("python tests only (not web or hub tests)", ["tests/scripts/test_x.py"], False, False),
     ("docker files", ["docker/nginx.conf"], False, False),
@@ -336,7 +336,7 @@ class Decision(Rig, unittest.TestCase):
                     self.assertEqual(lines[1] == "skip_web=true", expected_skip_web, "%s (%s)\n%s" % (name, base_ref, out))
 
     def test_a_pull_request_into_main_can_be_light_and_non_pr_events_and_invalid_bases_are_always_full(self):
-        for files, expected_skip_web in ((["docs/a.md"], True), (["electron-client/main.js"], True), (["hub/server.py"], True),
+        for files, expected_skip_web in ((["docs/a.md"], True), (["web-lobby/src/lobby_pool.js"], True), (["hub/server.py"], True),
                                          (["web/a.js"], False), (["README.md", "CHANGELOG.md"], True), (["tests/scripts/test_web_x.py"], False)):
             head = self.pull_request({path: "changed\n" for path in files})
             for base_ref in ("main", "home-next", "release/v1.0"):
@@ -362,7 +362,7 @@ class TheRulesAreWritten(unittest.TestCase):
         with open(SCRIPT, encoding="utf-8") as f:
             lines = f.read().splitlines()
         header = "\n".join(line for line in lines[:next(i for i, line in enumerate(lines) if not line.startswith("#"))])
-        for needle in ("web/**", "docs/**", "electron-client/**", "hub/**", "CHANGELOG.md, README.md", "tests/data/*_mutants.json", "tests/scripts/test_web_*", "tests/scripts/web_*",
+        for needle in ("web/**", "docs/**", "web-lobby/**", "hub/**", "CHANGELOG.md, README.md", "tests/data/*_mutants.json", "tests/scripts/test_web_*", "tests/scripts/web_*",
                        "tests/scripts/test_hub_*", "tests/scripts/hub_*", "skip_web", "merge_group", "merge base", "Unknown is full", "ctest", "shell suites", "python tests", "own",
                        "base branch", "`edited`"):
             self.assertIn(needle, header)

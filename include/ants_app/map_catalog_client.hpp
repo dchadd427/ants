@@ -4,7 +4,7 @@
 // live `/maps/all` catalog client (`MapCatalogClient`), and prioritized async
 // 640x640 HD thumbnail fetcher (`MapThumbFetcher`).
 //
-// Cache directory layout (shared 1:1 with map_fetch.cpp and electron-client/src/map_cache.js):
+// Cache directory layout (shared 1:1 with map_fetch.cpp):
 //   <cache_dir>/catalog.json              last-good /maps/all response (atomic temp+rename, <= 2 MiB)
 //   <cache_dir>/<MapName>.lvl             on-demand verified .lvl map files (via map_fetch.cpp)
 //   <cache_dir>/thumbs/<16hex>_640.png    content-addressed HD thumbnails keyed by FNV-1a 64 hash

@@ -1,34 +1,13 @@
-# Release installers: manual-only workflow that builds the Ants & Uncles native 3D game binary (`ants`, with `-DANTS_RELEASE_BUILD=ON`) and packages the Electron desktop installers
-# (Windows NSIS, macOS DMG + ZIP, Linux AppImage) via `electron-builder`, then optionally publishes them and their updater metadata to `dchadd427/ants` Releases.
-#
-# Triggered strictly by hand (`workflow_dispatch` only; never runs on push, pull_request, or release). By default `inputs.publish` is `false` (dry-run): installers are built and kept as
-# workflow artifacts without publishing a GitHub Release. Only when the maintainer sets `publish: true` does the final `publish` job (which builds nothing and is the only job granted
-# `contents: write`) create/update the release on `dchadd427/ants` and upload the installers, updater manifests, and `SHA256SUMS`.
-#
-# Every action is pinned by the commit of its release (with the release tag in a comment after it for Dependabot), every checkout pins the workflow run's immutable commit (`github.sha`)
-# with no credentials (`persist-credentials: false`), no GitHub Actions cache is read or written during release builds, every downloaded archive is verified by SHA-256 before extraction,
-# and no expression reaches a shell script directly.
-name: Release installers
+name: Build native desktop archives
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Optional version tag to verify and publish (for example v0.24.3; defaults to v<VERSION>)"
+        description: "Optional version tag to verify (for example v0.24.3; defaults to v<VERSION>)"
         required: false
         type: string
         default: ""
-      publish:
-        description: "Publish installers and updater metadata to dchadd427/ants Releases (default false = dry-run artifacts only)"
-        required: false
-        type: boolean
-        default: false
-      promote_live:
-        description: "After installers and updater manifests are published and verified, fast-forward refs/heads/live to this commit (ignored unless publish=true)"
-        required: false
-        type: boolean
-        default: true
-
 # One run per target tag or ref; never cancel an in-progress build or upload halfway through.
 concurrency:
   group: release-installers-${{ inputs.tag || github.ref }}
@@ -61,7 +40,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Validate VERSION, electron-client/package.json, and tag
+      - name: Validate VERSION and tag
         id: resolve
         env:
           INPUT_TAG: ${{ inputs.tag }}
@@ -71,8 +50,6 @@ jobs:
           [ "$sha" = "$GITHUB_SHA" ] || { echo "::error::checked-out HEAD ($sha) does not match GITHUB_SHA ($GITHUB_SHA)"; exit 1; }
           version="$(head -n 1 VERSION | tr -d '\r\n')"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::VERSION ($version) is not MAJOR.MINOR.PATCH"; exit 1; }
-          pkg_version="$(node -e "console.log(require('./electron-client/package.json').version)")"
-          [ "$pkg_version" = "$version" ] || { echo "::error::electron-client/package.json ($pkg_version) and VERSION ($version) disagree"; exit 1; }
           if [ -n "$INPUT_TAG" ]; then
             [[ "$INPUT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::\"$INPUT_TAG\" is not a version tag (vMAJOR.MINOR.PATCH)"; exit 1; }
             [ "${INPUT_TAG#v}" = "$version" ] || { echo "::error::tag $INPUT_TAG and VERSION ($version) disagree"; exit 1; }
@@ -83,7 +60,7 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "resolved desktop installer release $tag (version $version) at commit $sha"
+          echo "resolved native desktop build $tag (version $version) at commit $sha"
 
   assets-3d:
     name: Build 3D model packs
@@ -150,7 +127,7 @@ jobs:
           else
             echo "::warning::the static C runtime did not build or link: falling back to the DLL C runtime (requires Visual C++ Redistributable)"
             {
-              echo "### Windows installer built with dynamic C runtime"
+              echo "### Windows archive built with dynamic C runtime"
               echo
               echo "The static C runtime (/MT) did not build or link with the prebuilt SDL3 libraries, so ants.exe was built with the DLL runtime (/MD)."
             } >> "$GITHUB_STEP_SUMMARY"
@@ -160,7 +137,7 @@ jobs:
             echo "runtime=dynamic" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Check Windows imports and stage Release bundle for electron-builder
+      - name: Check Windows imports and stage Release bundle
         env:
           RUNTIME: ${{ steps.build.outputs.runtime }}
         run: |
@@ -175,53 +152,28 @@ jobs:
           done
           ls -l build/src/ants_app/Release/
 
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "22"
-
-      - name: Install Electron dependencies and run tests
-        working-directory: electron-client
-        run: |
-          npm ci
-          npm test
-
       - name: Download 3D model packs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: models-3d-packs
           path: assets/models_3d
 
-      - name: Package Windows NSIS installer (no publish)
-        working-directory: electron-client
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-          ANTS_BUILD_NUMBER: ${{ github.run_number }}
-          ANTS_BUILD_ID: ${{ needs.plan.outputs.sha }}
+      - name: Assemble native desktop archive
         run: |
+          mkdir bundle
+          cp build/src/ants_app/Release/{ants.exe,SDL3.dll,SDL3_ttf.dll} bundle/
+          cp -R assets bundle/
+          cp LICENSE THIRD_PARTY_NOTICES.md bundle/
+          mkdir -p bundle/Community-Maps
+          find Community-Maps -maxdepth 1 -type f \( -iname '*.lvl' -o -iname '*.elev.json' \) -exec cp {} bundle/Community-Maps/ \;
           for f in manifest_3d.json textures_3d.pack ants_3d.pack items_3d.pack terrain_3d.pack; do
-            [ -s "../assets/models_3d/$f" ] || { echo "::error::missing ../assets/models_3d/$f before packaging"; exit 1; }
+            test -s "bundle/assets/models_3d/$f"
           done
-          node scripts/stamp_build_info.js
-          npx electron-builder --win nsis --publish never
-          ls -la dist
-          shopt -s nullglob
-          installers=(dist/*.exe)
-          [ "${#installers[@]}" -gt 0 ] || { echo "::error::no Windows NSIS installer produced in electron-client/dist"; exit 1; }
-          for f in manifest_3d.json textures_3d.pack ants_3d.pack items_3d.pack terrain_3d.pack; do
-            [ -s "dist/win-unpacked/resources/assets/models_3d/$f" ] || { echo "::error::missing packaged dist/win-unpacked/resources/assets/models_3d/$f"; exit 1; }
-          done
-          gz_files=(dist/win-unpacked/resources/assets/models_3d/*.gz)
-          [ "${#gz_files[@]}" -eq 0 ] || { echo "::error::unexpected .gz files packaged in dist/win-unpacked/resources/assets/models_3d"; exit 1; }
-
+          tar -czf ants-windows.tar.gz -C bundle .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: installer-windows
-          path: |
-            electron-client/dist/*.exe
-            electron-client/dist/*.blockmap
-            electron-client/dist/latest.yml
-          retention-days: 7
+          name: native-windows
+          path: ants-windows.tar.gz
           if-no-files-found: error
 
   macos:
@@ -266,58 +218,30 @@ jobs:
           [ -x build/src/ants_app/ants ] || { echo "::error::missing build/src/ants_app/ants"; exit 1; }
           lipo -archs build/src/ants_app/ants
 
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "22"
-
-      - name: Install Electron dependencies and run tests
-        working-directory: electron-client
-        run: |
-          npm ci
-          npm test
-
       - name: Download 3D model packs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: models-3d-packs
           path: assets/models_3d
 
-      - name: Package macOS DMG and ZIP installers (no publish)
-        working-directory: electron-client
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-          ANTS_BUILD_NUMBER: ${{ github.run_number }}
-          ANTS_BUILD_ID: ${{ needs.plan.outputs.sha }}
+      - name: Assemble native desktop archive
         run: |
+          mkdir bundle
+          cp build/src/ants_app/ants bundle/
+          cp -L "$HOME"/sdl3/lib/libSDL3*.dylib bundle/
+          install_name_tool -add_rpath @executable_path bundle/ants
+          cp -R assets bundle/
+          cp LICENSE THIRD_PARTY_NOTICES.md bundle/
+          mkdir -p bundle/Community-Maps
+          find Community-Maps -maxdepth 1 -type f \( -iname '*.lvl' -o -iname '*.elev.json' \) -exec cp {} bundle/Community-Maps/ \;
           for f in manifest_3d.json textures_3d.pack ants_3d.pack items_3d.pack terrain_3d.pack; do
-            [ -s "../assets/models_3d/$f" ] || { echo "::error::missing ../assets/models_3d/$f before packaging"; exit 1; }
+            test -s "bundle/assets/models_3d/$f"
           done
-          node scripts/stamp_build_info.js
-          npx electron-builder --mac dmg zip --publish never
-          ls -la dist
-          shopt -s nullglob
-          dmgs=(dist/*.dmg)
-          zips=(dist/*.zip)
-          [ "${#dmgs[@]}" -gt 0 ] || { echo "::error::no macOS DMG produced in electron-client/dist"; exit 1; }
-          [ "${#zips[@]}" -gt 0 ] || { echo "::error::no macOS ZIP produced in electron-client/dist"; exit 1; }
-          apps=(dist/mac*/"Ants & Uncles.app")
-          [ "${#apps[@]}" -gt 0 ] || { echo "::error::no unpacked macOS .app bundle found in electron-client/dist"; exit 1; }
-          for f in manifest_3d.json textures_3d.pack ants_3d.pack items_3d.pack terrain_3d.pack; do
-            [ -s "${apps[0]}/Contents/Resources/assets/models_3d/$f" ] || { echo "::error::missing packaged ${apps[0]}/Contents/Resources/assets/models_3d/$f"; exit 1; }
-          done
-          gz_files=("${apps[0]}/Contents/Resources/assets/models_3d"/*.gz)
-          [ "${#gz_files[@]}" -eq 0 ] || { echo "::error::unexpected .gz files packaged in macOS app bundle models_3d"; exit 1; }
-
+          tar -czf ants-macos.tar.gz -C bundle .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: installer-macos
-          path: |
-            electron-client/dist/*.dmg
-            electron-client/dist/*.zip
-            electron-client/dist/*.blockmap
-            electron-client/dist/latest-mac.yml
-          retention-days: 7
+          name: native-macos
+          path: ants-macos.tar.gz
           if-no-files-found: error
 
   linux:
@@ -334,7 +258,7 @@ jobs:
       - name: Install SDL3 build deps and Ninja
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build pkg-config libfreetype-dev libharfbuzz-dev libgl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev libwayland-dev libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
+          sudo apt-get install -y patchelf --no-install-recommends ninja-build pkg-config libfreetype-dev libharfbuzz-dev libgl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev libwayland-dev libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
 
       - name: Build SDL3 3.2.30 and SDL3_ttf 3.2.2 from source
         run: |
@@ -360,153 +284,28 @@ jobs:
           [ -x build/src/ants_app/ants ] || { echo "::error::missing build/src/ants_app/ants"; exit 1; }
           ldd build/src/ants_app/ants
 
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "22"
-
-      - name: Install Electron dependencies and run tests
-        working-directory: electron-client
-        run: |
-          npm ci
-          npm test
-
       - name: Download 3D model packs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: models-3d-packs
           path: assets/models_3d
 
-      - name: Package Linux AppImage installer (no publish)
-        working-directory: electron-client
-        env:
-          ANTS_BUILD_NUMBER: ${{ github.run_number }}
-          ANTS_BUILD_ID: ${{ needs.plan.outputs.sha }}
+      - name: Assemble native desktop archive
         run: |
+          mkdir bundle
+          cp build/src/ants_app/ants bundle/
+          cp -L "$HOME"/sdl3/lib/libSDL3*.so* bundle/
+          patchelf --set-rpath '$ORIGIN' bundle/ants
+          cp -R assets bundle/
+          cp LICENSE THIRD_PARTY_NOTICES.md bundle/
+          mkdir -p bundle/Community-Maps
+          find Community-Maps -maxdepth 1 -type f \( -iname '*.lvl' -o -iname '*.elev.json' \) -exec cp {} bundle/Community-Maps/ \;
           for f in manifest_3d.json textures_3d.pack ants_3d.pack items_3d.pack terrain_3d.pack; do
-            [ -s "../assets/models_3d/$f" ] || { echo "::error::missing ../assets/models_3d/$f before packaging"; exit 1; }
+            test -s "bundle/assets/models_3d/$f"
           done
-          node scripts/stamp_build_info.js
-          npx electron-builder --linux AppImage --publish never
-          ls -la dist
-          shopt -s nullglob
-          images=(dist/*.AppImage)
-          [ "${#images[@]}" -gt 0 ] || { echo "::error::no Linux AppImage produced in electron-client/dist"; exit 1; }
-          for f in manifest_3d.json textures_3d.pack ants_3d.pack items_3d.pack terrain_3d.pack; do
-            [ -s "dist/linux-unpacked/resources/assets/models_3d/$f" ] || { echo "::error::missing packaged dist/linux-unpacked/resources/assets/models_3d/$f"; exit 1; }
-          done
-          gz_files=(dist/linux-unpacked/resources/assets/models_3d/*.gz)
-          [ "${#gz_files[@]}" -eq 0 ] || { echo "::error::unexpected .gz files packaged in dist/linux-unpacked/resources/assets/models_3d"; exit 1; }
-
+          tar -czf ants-linux.tar.gz -C bundle .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: installer-linux
-          path: |
-            electron-client/dist/*.AppImage
-            electron-client/dist/latest-linux.yml
-          retention-days: 7
+          name: native-linux
+          path: ants-linux.tar.gz
           if-no-files-found: error
-
-  # Builds nothing: collects the three platform installer artifacts, computes and verifies SHA256SUMS, uploads the combined dry-run artifact, and ONLY uploads to dchadd427/ants
-  # Releases when inputs.publish is true.
-  publish:
-    name: Collect checksums and optionally publish to dchadd427/ants
-    needs: [plan, windows, macos, linux]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-
-      - name: Collect platform installer artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p dist/parts
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name installer-windows --name installer-macos --name installer-linux --dir dist/parts
-          find dist/parts -type f -exec mv -t dist {} +
-          rm -rf dist/parts
-          ls -la dist
-
-      - name: Generate and verify SHA256SUMS
-        env:
-          TAG: ${{ needs.plan.outputs.tag }}
-          PUBLISH: ${{ inputs.publish }}
-        run: |
-          (cd dist && LC_ALL=C sha256sum -- * > ../SHA256SUMS)
-          mv SHA256SUMS dist/SHA256SUMS
-          (cd dist && sha256sum -c SHA256SUMS)
-          {
-            echo "### Desktop installers for $TAG (publish=$PUBLISH)"
-            echo
-            echo '```text'
-            cat dist/SHA256SUMS
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: release-installers
-          path: dist/*
-          retention-days: 14
-          if-no-files-found: error
-
-      - name: Publish installers to dchadd427/ants
-        if: ${{ inputs.publish }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.plan.outputs.tag }}
-          COMMIT_SHA: ${{ github.sha }}
-          RELEASE_REPO: dchadd427/ants
-        run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::error::inputs.publish is true, but GH_TOKEN is not set; refusing to upload to $RELEASE_REPO"
-            exit 1
-          fi
-          shopt -s nullglob
-          files=(dist/*)
-          [ "${#files[@]}" -gt 0 ] || { echo "::error::no installer files in dist/"; exit 1; }
-          if ! gh release view "$TAG" --repo "$RELEASE_REPO" > /dev/null 2>&1; then
-            gh release create "$TAG" --repo "$RELEASE_REPO" --target "$COMMIT_SHA" --title "Ants & Uncles $TAG" --notes "Desktop installers and updater manifests for Ants & Uncles $TAG."
-          fi
-          gh release upload "$TAG" --repo "$RELEASE_REPO" --clobber "${files[@]}"
-          gh release view "$TAG" --repo "$RELEASE_REPO" --json assets --jq '.assets[].name'
-
-      - name: Verify published release assets and fast-forward live branch
-        if: ${{ inputs.publish && inputs.promote_live }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.plan.outputs.tag }}
-          COMMIT_SHA: ${{ needs.plan.outputs.sha }}
-          RELEASE_REPO: dchadd427/ants
-        run: |
-          set -euo pipefail
-          rel_json="$(gh release view "$TAG" --repo "$RELEASE_REPO" --json isDraft,assets)"
-          printf '%s' "$rel_json" | python3 tools/live_branch_gate.py check-release-assets --file -
-
-          current_sha=""
-          if ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/live" 2>/dev/null)"; then
-            current_sha="$(printf '%s' "$ref_json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("object",{}).get("sha",""))')"
-          fi
-          compare_status=""
-          if [ -n "$current_sha" ] && [ "$current_sha" != "$COMMIT_SHA" ]; then
-            compare_status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$current_sha...$COMMIT_SHA" --jq '.status')"
-          fi
-          action="$(python3 tools/live_branch_gate.py check-fast-forward --current-sha "$current_sha" --target-sha "$COMMIT_SHA" --compare-status "$compare_status")"
-          if [ "$action" = "create" ]; then
-            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/live" -f sha="$COMMIT_SHA" > /dev/null
-          elif [ "$action" = "advance" ]; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/live" -f sha="$COMMIT_SHA" -F force=false > /dev/null
-          fi
-          {
-            echo "### Synchronized \`live\` branch promotion for $TAG"
-            echo
-            echo "- Action: \`$action\`"
-            echo "- Previous \`live\`: \`${current_sha:-<none>}\`"
-            echo "- New \`live\`: \`$COMMIT_SHA\`"
-          } >> "$GITHUB_STEP_SUMMARY"

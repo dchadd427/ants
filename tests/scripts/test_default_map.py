@@ -78,10 +78,10 @@ class StackFile(unittest.TestCase):
 
 class PlayOnlinePage(unittest.TestCase):
     def setUp(self):
-        self.catalog = read("electron-client", "src", "map_catalog.js")
+        self.catalog = read("web-lobby", "src", "map_catalog.js")
 
     def maps_of_the_list(self):
-        """Official map files listed in electron-client/src/map_catalog.js."""
+        """Official map files listed in web-lobby/src/map_catalog.js."""
         block = re.search(r"const OFFICIAL_FILES = Object\.freeze\(\[(.*?)\]\);", self.catalog, re.DOTALL)
         self.assertIsNotNone(block)
         return [m.upper() for m in re.findall(r"'([a-z]+\.lvl)'", block.group(1))]
@@ -97,7 +97,7 @@ class OneDefaultEverywhere(unittest.TestCase):
 
     def test_the_page_the_stack_the_setup_screen_and_the_host_panel_agree(self):
         stack = stack_command.demo_options(stack_command.server_command(read("docker-compose.stack.yml")))["--demo-map"]
-        catalog = read("electron-client", "src", "map_catalog.js")
+        catalog = read("web-lobby", "src", "map_catalog.js")
         block = re.search(r"const OFFICIAL_FILES = Object\.freeze\(\[(.*?)\]\);", catalog, re.DOTALL)
         self.assertIsNotNone(block)
         listed = [m.upper() for m in re.findall(r"'([a-z]+\.lvl)'", block.group(1))]

@@ -6,7 +6,7 @@
 # The decision is `light=true` when EVERY file that the pull request changes (git diff against the merge base of its head and its base, renames taken apart so that both names count) is:
 #   web/**                      the pages of the site
 #   docs/**                     the documents
-#   electron-client/**          the Electron desktop/web client and its JS tests
+#   web-lobby/**          the browser lobby and its JS tests
 #   hub/**                      the Python chat and login hub
 #   CHANGELOG.md, README.md
 #   tests/data/*_mutants.json   the lists of mutants (a file in a folder below tests/data is not one)
@@ -18,7 +18,7 @@
 # branch that is not named in a plain form (BASE_REF empty or with a character that a branch name of this repository does not use), and a pull request with no changed file are full too.
 #
 # When `light=true`, `skip_web=true` additionally holds if NO changed file touches `web/**`, `tests/scripts/test_web_*`, or `tests/scripts/web_*` (so a PR touching only docs/, hub/, or
-# electron-client/ skips the Emscripten WASM build too, while a PR touching web/ still runs Web (Emscripten)). Whenever `light=false`, `skip_web=false`.
+# web-lobby/ skips the Emscripten WASM build too, while a PR touching web/ still runs Web (Emscripten)). Whenever `light=false`, `skip_web=false`.
 #
 # The base is the pull request's own: the commit that its base branch is at in the run (the workflow passes github.event.pull_request.base.sha), whatever that branch is.
 # A pull request that gets another base branch is judged again: the workflow's `pull_request` trigger has the type `edited`, which a change of base is one of, and the run that starts has the new base commit.
@@ -47,7 +47,7 @@ finish() {      # finish LIGHT SKIP_WEB REASON
 
 is_light() {    # is_light PATH: 0 when the path is one of the light kinds
     case "$1" in
-        web/* | docs/* | electron-client/* | hub/*) return 0 ;;
+        web/* | docs/* | web-lobby/* | hub/*) return 0 ;;
         CHANGELOG.md | README.md) return 0 ;;
         tests/data/*/*) return 1 ;;
         tests/data/*_mutants.json) return 0 ;;
@@ -122,6 +122,6 @@ elif [ "$total_full" -gt 0 ]; then
     finish false false "$total_full changed file(s) need the full checks"
 fi
 if [ "$total_web" -gt 0 ]; then
-    finish true false "every changed file is a web page, document, electron-client, hub, mutant list, or web/hub test (web changed)"
+    finish true false "every changed file is a web page, document, web-lobby, hub, mutant list, or web/hub test (web changed)"
 fi
-finish true true "every changed file is a document, electron-client, hub, mutant list, or hub test (no web or C++ files changed)"
+finish true true "every changed file is a document, web-lobby, hub, mutant list, or hub test (no web or C++ files changed)"

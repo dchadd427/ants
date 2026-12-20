@@ -67,7 +67,7 @@ Odd things that the engine handles as the original does and that were kept: obje
 
 ## The previews
 
-`previews.json` is `{"<map file>": {"hash", "picture", "encoding"}}`: the hash matches `maps.json` and the dedicated server (`GET /maps`) uses it to publish `/maps/previews/<name>.webp` URLs for community maps. The legacy 2D `Community-Maps/previews/` WebP captures have been retired from the repository; the web Docker image (`tools/render_map_preview_3d.py`) and the Electron desktop hub (`electron-client/src/preview_cache_3d.js`) generate 100% original 3D preview images directly from the `.lvl` layouts instead (`maps.json` is unchanged). `tools/map_previews.py` remains available for regenerating `previews.json` or offline preview bundles if needed.
+`previews.json` is `{"<map file>": {"hash", "picture", "encoding"}}`: the hash matches `maps.json` and the dedicated server (`GET /maps`) uses it to publish `/maps/previews/<name>.webp` URLs for community maps. The legacy 2D `Community-Maps/previews/` WebP captures have been retired from the repository; the web Docker image (`tools/render_map_preview_3d.py`) generates 100% original 3D preview images directly from the `.lvl` layouts instead (`maps.json` is unchanged). `tools/map_previews.py` remains available for regenerating `previews.json` or offline preview bundles if needed.
 
 ## To use them
 

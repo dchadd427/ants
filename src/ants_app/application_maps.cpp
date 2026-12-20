@@ -411,6 +411,9 @@ void Application::poll_map_catalog_services() {
     if (snap.generation != last_map_catalog_gen_) {
         last_map_catalog_gen_ = snap.generation;
         map_select_3d_.merge_remote_catalog(snap.maps, effective_map_cache_dir());
+        if (menu_enabled_) {
+            for (const auto& entry : snap.maps) native_lobby_.add_map(entry.filename);
+        }
     }
 
     // 2. Invalidate any prior renderer PNG cache misses so freshly fetched 640x640 thumbs render immediately.

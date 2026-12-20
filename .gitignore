@@ -1,6 +1,5 @@
 # Build directories and binaries (build/ and every build_*/ folder: build_asan, build_e2e, build_web, a compiler's own, ...; tools/check_hygiene.py fails when a file below one is tracked)
 build/
-!electron-client/build/
 build_*/
 build-*/
 dist/
@@ -151,9 +150,3 @@ tests/data/*_mutants.report.json
 tools/ant_models/models/
 assets/models_3d/
 assets/audio_v1/**/*.wav
-
-# Electron desktop client dependencies and build artifacts (package-lock.json is tracked for reproducible builds)
-electron-client/node_modules/
-electron-client/dist/
-electron-client/release/
-electron-client/build_info.json

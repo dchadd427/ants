@@ -101,6 +101,7 @@ add_library(ants_app STATIC
     start_menu_3d_render.cpp
     chat_rate_limiter.cpp
     hub_chat_panel_3d.cpp
+    native_lobby.cpp
     online_lobbies_3d.cpp
     menu_backdrop_3d.cpp
     touch_control.cpp

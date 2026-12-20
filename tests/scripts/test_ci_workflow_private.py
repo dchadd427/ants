@@ -167,8 +167,8 @@ class TheQuickWorkflow(unittest.TestCase):
         hygiene = "\n".join(step_named(QUICK, "quick", "Repository hygiene, version consistency, and portable paths"))
         for needle in ("python3 tools/check_version_consistency.py || status=1", "python3 tools/check_hygiene.py || status=1", "python3 tools/check_portable_paths.py || status=1"):
             self.assertIn(needle, hygiene)
-        syntax = "\n".join(step_named(QUICK, "quick", "Fast Electron, Web JS, and Python syntax checks"))
-        self.assertIn("electron-client", syntax)
+        syntax = "\n".join(step_named(QUICK, "quick", "Fast Lobby, Web JS, and Python syntax checks"))
+        self.assertIn("web-lobby", syntax)
         self.assertIn("node --check", syntax)
         self.assertIn("python3 -m compileall -q hub tools", syntax)
         smoke = "\n".join(step_named(QUICK, "quick", "Lightweight workflow, version, hygiene, and mutant-spec smoke tests"))
@@ -299,23 +299,18 @@ class TheDockerImagesJob(unittest.TestCase):
 
 @unittest.skipUnless(yaml, "PyYAML is needed")
 class TheReleaseInstallersWorkflow(unittest.TestCase):
-    """The manual-only desktop installer workflow (.github/workflows/release-installers.yml): never triggers automatically, defaults to dry-run (publish=false), pins all actions,
-    verifies downloaded tarballs by SHA-256, builds release binaries with -DANTS_RELEASE_BUILD=ON across all 3 OSes, and only uploads to dchadd427/ants in the final publish job
-    when inputs.publish is true."""
+    """Manual native archives have no production publishing permissions."""
 
     def test_manual_dispatch_only_with_dry_run_default_and_read_only_permissions(self):
         self.assertTrue(INSTALLERS.exists)
         on = triggers_of(INSTALLERS.doc)
         self.assertEqual(set(on), {"workflow_dispatch"})
-        self.assertEqual(on["workflow_dispatch"]["inputs"]["publish"]["default"], False)
-        self.assertEqual(on["workflow_dispatch"]["inputs"]["promote_live"]["default"], True)
+        self.assertNotIn("publish", on["workflow_dispatch"]["inputs"])
+        self.assertNotIn("promote_live", on["workflow_dispatch"]["inputs"])
         self.assertEqual(INSTALLERS.doc.get("permissions"), {"contents": "read"})
         for job_id, job in INSTALLERS.doc["jobs"].items():
             perms = job.get("permissions") or {}
-            if job_id == "publish":
-                self.assertEqual(perms, {"contents": "write", "actions": "read"})
-            else:
-                self.assertNotIn("write", perms.values(), "%s must not request write permission on the source repository" % job_id)
+            self.assertNotIn("write", perms.values(), job_id)
             self.assertIn("timeout-minutes", job, job_id)
 
     def test_every_action_is_pinned_and_checkouts_keep_no_credentials_and_no_script_injection(self):
@@ -344,9 +339,9 @@ class TheReleaseInstallersWorkflow(unittest.TestCase):
         macos_text = "\n".join(step.get("run", "") for step in INSTALLERS.doc["jobs"]["macos"]["steps"])
         self.assertIn("shasum -a 256 -c -", macos_text)
 
-    def test_three_os_builds_are_release_dry_run_and_only_publish_job_uploads_to_ants_dist(self):
+    def test_three_os_builds_package_the_native_game(self):
         jobs = INSTALLERS.doc["jobs"]
-        self.assertEqual(set(jobs), {"plan", "assets-3d", "windows", "macos", "linux", "publish"})
+        self.assertEqual(set(jobs), {"plan", "assets-3d", "windows", "macos", "linux"})
         pack_files = ("manifest_3d.json", "textures_3d.pack", "ants_3d.pack", "items_3d.pack", "terrain_3d.pack")
 
         assets_job = jobs["assets-3d"]
@@ -363,11 +358,6 @@ class TheReleaseInstallersWorkflow(unittest.TestCase):
         self.assertEqual(len(assets_uploads), 1)
         self.assertEqual(assets_uploads[0].get("with", {}).get("name"), "models-3d-packs")
 
-        expected_unpacked = {
-            "windows": "dist/win-unpacked/resources/assets/models_3d",
-            "macos": "Contents/Resources/assets/models_3d",
-            "linux": "dist/linux-unpacked/resources/assets/models_3d",
-        }
         for os_job in ("windows", "macos", "linux"):
             self.assertEqual(set(jobs[os_job]["needs"]), {"plan", "assets-3d"}, os_job)
             downloads = [s for s in jobs[os_job]["steps"] if str(s.get("uses", "")).startswith("actions/download-artifact@")]
@@ -376,9 +366,10 @@ class TheReleaseInstallersWorkflow(unittest.TestCase):
             self.assertEqual(downloads[0].get("with", {}).get("path"), "assets/models_3d", os_job)
             text = "\n".join(step.get("run", "") for step in jobs[os_job]["steps"])
             self.assertIn("-DANTS_RELEASE_BUILD=ON", text, os_job)
-            self.assertIn("--publish never", text, os_job)
-            self.assertIn("../assets/models_3d/", text, os_job)
-            self.assertIn(expected_unpacked[os_job], text, os_job)
+            self.assertNotIn("electron", text.lower(), os_job)
+            self.assertIn("bundle/assets/models_3d/", text, os_job)
+            self.assertIn("ants-" + os_job + ".tar.gz", text, os_job)
+            self.assertIn("build/src/ants_app/ants", text, os_job)
             for pack_file in pack_files:
                 self.assertIn(pack_file, text, os_job)
             self.assertNotIn("ANTS_DIST_TOKEN", "\n".join(code_lines(INSTALLERS, os_job)), os_job)
@@ -390,28 +381,7 @@ class TheReleaseInstallersWorkflow(unittest.TestCase):
             self.assertIn(dll, win_text)
         self.assertIn("build/src/ants_app/Release", win_text)
 
-        pub = jobs["publish"]
-        self.assertEqual(set(pub["needs"]), {"plan", "windows", "macos", "linux"})
-        pub_steps = pub["steps"]
-        upload_steps = [s for s in pub_steps if "gh release upload" in s.get("run", "")]
-        self.assertEqual(len(upload_steps), 1)
-        upload = upload_steps[0]
-        self.assertIn("inputs.publish", str(upload.get("if", "")))
-        self.assertEqual(upload.get("env", {}).get("GH_TOKEN"), "${{ github.token }}")
-        self.assertEqual(upload.get("env", {}).get("RELEASE_REPO"), "dchadd427/ants")
-        self.assertIn('if [ -z "$GH_TOKEN" ]', upload["run"])
-        for step in pub_steps:
-            self.assertNotRegex(step.get("run", ""), r"\b(cmake|ninja|make|msbuild|electron-builder)\b", "publish job builds nothing")
-        promote_steps = [s for s in pub_steps if "live_branch_gate.py check-release-assets" in s.get("run", "")]
-        self.assertEqual(len(promote_steps), 1, "publish job must verify published release assets before advancing live")
-        promote_step = promote_steps[0]
-        self.assertIn("inputs.publish", str(promote_step.get("if", "")))
-        self.assertIn("inputs.promote_live", str(promote_step.get("if", "")))
-        self.assertIn("force=false", promote_step["run"])
-        self.assertIn("live_branch_gate.py check-fast-forward", promote_step["run"])
 
-
-@unittest.skipUnless(yaml, "PyYAML is needed")
 class ThePromoteLiveWorkflow(unittest.TestCase):
     """The manual-only live branch promotion workflow (.github/workflows/promote-live.yml): defaults to dry-run, enforces protocol gating via live_branch_gate.py, never force-pushes, and uses zero secrets."""
 

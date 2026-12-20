@@ -1,6 +1,6 @@
 /* ==========================================================================
    Ants & Uncles — Shared Top Navigation Bar (Single Source of Truth)
-   Loaded by the unified Lobby (electron-client/renderer/index.html via
+   Loaded by the unified Lobby (web-lobby/renderer/index.html via
    ../../web/front/topnav.css), the Web Player page (web/shell.html via
    front/topnav.css), and site pages (.topnav--site). Uses theme tokens from
    web/site_theme.css / themes.css.

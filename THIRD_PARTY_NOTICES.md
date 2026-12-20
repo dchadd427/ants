@@ -85,12 +85,6 @@ artwork, sounds, music and maps are not covered by it: they belong to their copy
   - Linux download: the program's own libraries that a desktop may not have, taken from the Ubuntu 22.04 packages that the release is built with (SDL2, SDL2_ttf and what they need:
     FreeType, HarfBuzz and, as `ldd` lists them, the others they link); the text of each is the copyright file of the Debian package that owns the library.
 
-### Electron, Chromium, Node.js, and electron-updater (desktop hub client)
-
-- Used by: the **Ants & Uncles** desktop launcher and lobby hub (`electron-client/`).
-- What: Electron (<https://www.electronjs.org/>), which bundles Chromium (<https://www.chromium.org/>) and Node.js (<https://nodejs.org/>), plus `electron-updater` (<https://github.com/electron-userland/electron-builder>) for desktop auto-updates (and dev-only `ws`, <https://github.com/websockets/ws>, MIT, used by the local dev stack and tests).
-- License: Electron is licensed under the MIT License; Chromium is licensed under a BSD-3-Clause license and other open-source licenses; Node.js is licensed under the MIT License; `electron-updater` is licensed under the MIT License. Full license texts are shipped with Electron builds (`LICENSE`, `LICENSES.chromium.html`).
-
 ### DB-IP Lite, IP to Country Lite (the country list of the visit counter)
 
 - Used by: the chat hub's image (`Dockerfile.hub`, `hub/geodata.py`), which fetches the monthly list from <https://download.db-ip.com/free/> when it is built and turns it into a small file; never at run time, never by the game or the web page. Without the file every country is unknown.

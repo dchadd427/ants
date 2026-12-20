@@ -37,7 +37,7 @@ open-source license.
 4. Scope & Third-Party Notices
    This notice governs all source code, 3D models, textures, audio, UI assets,
    and documentation created for this project (including include/, src/,
-   tests/, tools/, web/, docs/, docker/, hub/, imgconv/, electron-client/,
+   tests/, tools/, web/, docs/, docker/, hub/, imgconv/, web-lobby/,
    ai_skills/, ci/, assets/ui_3d/, assets/models_3d/, and build files).
    Prior commits published before this license change remain subject to the
    license in effect at the time of those commits; all changes, assets, and

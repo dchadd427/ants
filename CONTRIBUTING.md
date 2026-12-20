@@ -1,6 +1,6 @@
 # Contributing to Ants (1998) Remake
 
-Thank you for your interest in contributing! This project is a deterministic C++17 remake of the 1998 real-time strategy game **Ants**, targeting desktop (Windows, macOS, Linux), browser (Emscripten/WebGL2), the Electron desktop hub (`electron-client/`), and the self-hostable multiplayer stack (`ants_server`, `hub/`, `imgconv/`).
+Thank you for your interest in contributing! This project is a deterministic C++17 remake of the 1998 real-time strategy game **Ants**, targeting desktop (Windows, macOS, Linux), browser (Emscripten/WebGL2), and the self-hostable multiplayer stack (`ants_server`, `hub/`, `imgconv/`).
 
 ## Contribution Workflow
 
@@ -31,8 +31,8 @@ git checkout -b fix/short-description upstream/main
 
 ## Prerequisites and Building
 
-- **C++17 compiler**, **CMake** (3.16+ on macOS/Linux, 3.21+ on Windows), **SDL2**, and **SDL2_ttf**.
-- **Python 3** (standard library for most checks; `pyyaml`, `pillow`, and `numpy` for full workflow/image/3D asset tests) and **Node.js** (for browser-script checks and `electron-client/`).
+- **C++17 compiler**, **CMake** (3.16+ on macOS/Linux, 3.21+ on Windows), **SDL3**, and **SDL3_ttf**.
+- **Python 3** (standard library for most checks; `pyyaml`, `pillow`, and `numpy` for full workflow/image/3D asset tests) and **Node.js** (for browser-script checks and `web-lobby/`).
 - Build and launch locally with warnings treated as errors:
 
 ```bash
@@ -61,7 +61,7 @@ python3 tools/check_version_consistency.py      # VERSION, CHANGELOG.md, and REA
 python3 tools/mutate.py tests/data/<spec>.json --keep-going --jobs 1  # mutation checks
 ```
 
-For Electron hub changes, also run `cd electron-client && npm test`. See [docs/TESTING.md](docs/TESTING.md) for the full suite table and CI checks.
+For browser lobby changes, also run `node --test web-lobby/tests/*.test.js`. See [docs/TESTING.md](docs/TESTING.md) for the full suite table and CI checks.
 
 ## Code Quality and Project Standards
 

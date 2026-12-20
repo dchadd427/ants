@@ -239,7 +239,7 @@ void Application::handle_events() {
                 online_lobbies_3d_.on_mouse_move(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y), picture_.w, picture_.h);
                 continue;
             }
-            handle_online_lobbies_event(event);
+            handle_native_lobby(event);
             continue;
         }
 
@@ -1530,44 +1530,11 @@ bool Application::handle_vote_mouse(const SDL_MouseButtonEvent& button) {
 }
 
 void Application::handle_online_lobbies_event(const SDL_Event& event) {
-    ui_3d::OnlineLobbiesAction act{};
-    switch (event.type) {
-        case SDL_EVENT_MOUSE_MOTION:
-            note_pointer(static_cast<int32_t>(event.motion.x), static_cast<int32_t>(event.motion.y));
-            online_lobbies_3d_.on_mouse_move(static_cast<int32_t>(event.motion.x), static_cast<int32_t>(event.motion.y), picture_.w, picture_.h);
-            break;
-        case SDL_EVENT_MOUSE_BUTTON_DOWN:
-            note_pointer(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y));
-            if (online_lobbies_3d_.on_mouse_down(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y), event.button.button,
-                                                 picture_.w, picture_.h)) {
-                play_ui_sound(sim::SoundID::ButtonClick);
-            }
-            break;
-        case SDL_EVENT_MOUSE_BUTTON_UP:
-            note_pointer(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y));
-            act = online_lobbies_3d_.on_mouse_up(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y), event.button.button,
-                                                 picture_.w, picture_.h);
-            break;
-        case SDL_EVENT_MOUSE_WHEEL:
-            online_lobbies_3d_.on_mouse_wheel(static_cast<int32_t>(event.wheel.y), mouse_screen_x_, mouse_screen_y_,
-                                              picture_.w, picture_.h);
-            break;
-        case SDL_EVENT_KEY_DOWN:
-            act = online_lobbies_3d_.on_key(event.key.key, static_cast<uint16_t>(event.key.mod),
-                                            event.key.repeat != 0);
-            break;
-        case SDL_EVENT_TEXT_INPUT:
-            online_lobbies_3d_.on_text(event.text.text);
-            break;
-        default:
-            break;
-    }
-    if (act.kind != ui_3d::OnlineLobbiesActionKind::None) {
-        apply_online_lobbies_action(act);
-    }
+    handle_native_lobby(event);
 }
 
 void Application::handle_map_select_3d_event(const SDL_Event& event) {
+    if (native_room()) { handle_native_lobby(event); return; }
     ui_3d::MapSelect3DAction act{};
     switch (event.type) {
         case SDL_EVENT_MOUSE_MOTION:

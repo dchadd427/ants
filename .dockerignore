@@ -28,12 +28,8 @@ Original-Ants/chat.txt
 # Dockerfile.hub copies hub/ and nothing else; no bytecode of a local run goes into an image
 **/__pycache__
 **/*.pyc
-# Electron dependencies, packaging outputs, tests, and local environment files never enter the Docker build context
-electron-client/node_modules
-electron-client/dist
-electron-client/release
-electron-client/package-lock.json
-electron-client/tests
+web-lobby/tests
+web-lobby/release
 # Pre-built local 3D model packs are regenerated in the ant-models Docker stage
 assets/models_3d
 .env

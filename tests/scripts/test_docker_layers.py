@@ -256,7 +256,7 @@ class TheWebImage(unittest.TestCase):
             "/src/build_web/src/ants_app/index.*", "/src/build_web/lvl_core/lvl_core.js", "/src/build_web/lvl_core/lvl_core.wasm", "/src/matches.html", "/src/match.html", "/src/legal.html",
             "/src/mapmaker.html", "/src/lobby.html", "/src/community_previews_3d/", "/src/map_site/html/", "/src/map_site/nginx/", "/src/ai_site/ai/", "/src/changelog/changelog.html", "/src/changelog/whats_new.json", "/src/robots.txt", "/src/sitemap.xml", "/src/sitemap-library.xml", "/src/web/admin.html"]))
         ctx_copies = [w for s in self.runner if s.op == "COPY" and "from" not in s.flags for w in s.words[:-1]]
-        for needed in ("electron-client/renderer/app.js", "electron-client/renderer/name_sheet.js", "electron-client/renderer/chat_images.js", "electron-client/renderer/chat_images.css", "electron-client/renderer/platform_bridge.js", "electron-client/renderer/auth_popup_done.js", "electron-client/src/themes.js", "assets/ui_3d/app_icon_3d.png", "assets/ui_3d/ants_logo.png", "assets/ui_3d/lobby_art/", "assets/ui_3d/map_previews_3d/"):
+        for needed in ("web-lobby/renderer/app.js", "web-lobby/renderer/name_sheet.js", "web-lobby/renderer/chat_images.js", "web-lobby/renderer/chat_images.css", "web-lobby/renderer/platform_bridge.js", "web-lobby/renderer/auth_popup_done.js", "web-lobby/src/themes.js", "assets/ui_3d/app_icon_3d.png", "assets/ui_3d/ants_logo.png", "assets/ui_3d/lobby_art/", "assets/ui_3d/map_previews_3d/"):
             self.assertIn(needed, ctx_copies, needed)
         self.assertNotIn("web/home/", ctx_copies)
         text = self.docker.text[re.search(r"(?m)^FROM nginx:alpine(@\S+)? AS runner", self.docker.text).start():]

@@ -121,6 +121,8 @@ ui_3d::LobbyDirectoryView build_lobby_directory_view(const LobbyDirectorySnapsho
         card.host_name = e.host;
         card.host_platform = host_platform_of(e.host);
         card.people = static_cast<uint8_t>(std::clamp(e.people, 0, 4));
+        card.bots = static_cast<uint8_t>(std::clamp(e.bots, 0, 4));
+        card.free_seats = static_cast<uint8_t>(std::clamp(e.free_seats, 0, 4));
         card.capacity = static_cast<uint8_t>(std::clamp(e.size, 2, 4));
         card.game_mode = (e.mode == "187") ? uint8_t{1} : uint8_t{0};
         card.fog_of_war = e.fog;
@@ -394,6 +396,17 @@ void Application::pump_network(float dt, double gap_seconds) {
         return;
     }
     if (state_ == AppState::MapSelect && net_->active()) {
+        if (menu_enabled_ && net_->phase() == net::NetGame::Phase::Room &&
+            net_->client_kind() == net::kClientPage && net_->room().starting()) {
+            // Hold the Ready connection until the game claims the same seat and key.
+            const auto seat = net_->my_seat();
+            const auto key = net_->seat_key();
+            menu_conn_.from_online_lobbies = true;
+            menu_conn_.bootstrap_net = std::move(net_);
+            menu_conn_.elapsed_ms = 0;
+            start_takeover_connect(seat, key);
+            return;
+        }
         sync_room_view();
         if (launch_sync_active()) sync_launch_sync_3d();
         // Public lobby rooms expire from GET /lobbies after 30 min of idle: refresh every 15 min while the leader holds the room open.
