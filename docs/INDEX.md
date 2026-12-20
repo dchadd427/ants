@@ -13,6 +13,7 @@ Complete index of player, operator, contributor, and reverse-engineering documen
 - [Home's games](HOME_GAMES.md): Games list, Quick join, Quick host, and public rooms
 - [How the game plays](GAMEPLAY.md): 20 Hz simulation, six ant classes, movement, food, power-ups, combat, anthills, and Fog of War
 - [3-State Tactical Fog of War](TACTICAL_FOG.md): Unexplored / Shroud / Active Vision grid, sight modifiers, 3D shaders, replay compatibility, and lobby/CLI controls
+- [Lobby seat actions](LOBBY_SEAT_ACTIONS.md) covers the host menu and kick notice.
 - [Lobby Fog of War badges](LOBBY_FOW.md): `FOW ON` / `FOW OFF` indicator pills on waiting and live lobby cards across all 15 themes
 - [View and HUD](VIEW_AND_HUD.md): 16:9 viewport, zoom, edge scrolling, minimap, HUD, chat log, results screen, and audio
 - [Controls](CONTROLS.md): start menu, setup screen, options, mouse controls, tactical pings, and keyboard bindings

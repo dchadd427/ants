@@ -238,7 +238,18 @@ test('buildPlayerContextActions enforces self, lobby, presence, ignore, and mod/
       { selfName: 'Alice', selfRole: 'none', inLobby: true, lobbyRoomCode: 'room-1', lobbyIsLeader: true }
     )
   );
-  assert.ok(hostSeatIds.includes('lobby-kick'));
+  assert.deepEqual(hostSeatIds.filter(id => id.startsWith('lobby-')), ['lobby-swap', 'lobby-host', 'lobby-kick']);
+  for (const isGuest of [true, false]) {
+    const seat = { name: 'Bob', isGuest, isLobbySeat: true, seatIndex: 1 };
+    const viewer = { selfName: 'Alice', inLobby: true, lobbyIsLeader: true };
+    const hostItems = (p, v) => chatPlus.buildPlayerContextActions(p, v).find(section => section.id === 'lobby')?.items;
+    const items = hostItems(seat, viewer);
+    assert.deepEqual(items.map(item => item.label), ['Swap Seat', 'Make Host', 'Kick from Lobby']);
+    assert.equal(items[2].danger, true);
+    assert.equal(hostItems(seat, { ...viewer, lobbyIsLeader: false }), undefined);
+    assert.equal(hostItems({ ...seat, isSelf: true }, viewer), undefined);
+    assert.equal(hostItems({ ...seat, isLobbySeat: false }, viewer), undefined);
+  }
 
   // Mod clicking normal user sees mod actions (no ban), but NOT on another Mod
   const modOnUser = flatten(

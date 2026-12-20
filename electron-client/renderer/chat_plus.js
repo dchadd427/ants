@@ -1009,14 +1009,6 @@
         }
         sections.push({ id: 'moderation', label: 'Moderation', items });
       }
-      if (!isSelf && v.authenticated && roleRank(v.selfRole) >= 2 && resolveModerationTargetToken(p)) {
-        const items = muteActions();
-        items.push({ id: 'kick', label: 'Kick from Lobby / Hub', icon: '\u23cf', danger: true });
-        if (isAdminRole(v.selfRole)) {
-          items.push({ id: 'ban', label: 'Ban Guest (IP, 1h)', icon: '\u26d4', danger: true });
-        }
-        sections.push({ id: 'moderation', label: 'Moderation', items });
-      }
       return sections;
     }
 
