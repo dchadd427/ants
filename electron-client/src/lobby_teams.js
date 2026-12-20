@@ -690,11 +690,66 @@
     };
   }
 
+  const FFA_CONFIRM_OPT_OUT_KEY = 'ants_skip_ffa_start_confirm_v1';
+
+  /**
+   * True when at least two active/occupied seats share Team 1 or Team 2.
+   */
+  function hasAnyPairedTeam(packed, activeSeats) {
+    const { t1, t2 } = collectTeamMembers(packed, activeSeats);
+    return t1.length >= 2 || t2.length >= 2;
+  }
+
+  function isFfaConfirmOptedOut(storage) {
+    if (!storage || typeof storage.getItem !== 'function') return false;
+    try {
+      const raw = storage.getItem(FFA_CONFIRM_OPT_OUT_KEY);
+      return raw === '1' || raw === 'true';
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function setFfaConfirmOptOut(storage, optedOut) {
+    if (!storage) return false;
+    try {
+      if (optedOut) {
+        if (typeof storage.setItem === 'function') {
+          storage.setItem(FFA_CONFIRM_OPT_OUT_KEY, '1');
+        }
+      } else if (typeof storage.removeItem === 'function') {
+        storage.removeItem(FFA_CONFIRM_OPT_OUT_KEY);
+      }
+      return true;
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  /**
+   * Determines whether clicking Start Game should prompt the host that no teams
+   * are paired in a 3+ occupied-seat room (Issue #486).
+   */
+  function shouldPromptNoTeamsFfaStart(opts) {
+    if (!opts || typeof opts !== 'object') return false;
+    if (opts.skipConfirm || opts.dontAskAgain) return false;
+    if (opts.isLeader === false) return false;
+    if (opts.storage && isFfaConfirmOptedOut(opts.storage)) return false;
+    const active = Array.isArray(opts.activeSeats)
+      ? normalizeActiveSeats(opts.activeSeats)
+      : Array.isArray(opts.seats)
+      ? activeSeatsFromSeats(opts.seats)
+      : [];
+    if (active.length < 3) return false;
+    return !hasAnyPairedTeam(Number.isInteger(opts.seatTeams) ? opts.seatTeams : 0, active);
+  }
+
   return {
     NO_TEAM,
     SEAT_TEAM,
     DEFAULT_SEAT_LABELS,
     DEFAULT_SEAT_SHORT,
+    FFA_CONFIRM_OPT_OUT_KEY,
     validSeat,
     seatTeamAt,
     setSeatTeam,
@@ -735,5 +790,9 @@
     isListedLobbyJoinable,
     describeListedLobbyStatus,
     computeReadySummary,
+    hasAnyPairedTeam,
+    isFfaConfirmOptedOut,
+    setFfaConfirmOptOut,
+    shouldPromptNoTeamsFfaStart,
   };
 });

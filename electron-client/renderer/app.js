@@ -4087,7 +4087,7 @@
           const retryOk = pushLobbyPlan(queued);
           if (retryOk && state.lobby.startAfterPlanSync) {
             state.lobby.startAfterPlanSync = false;
-            launchFromLobby();
+            launchFromLobby({ skipFfaConfirm: true });
           }
         }, 360);
       }
@@ -5326,6 +5326,85 @@
       renderCustomTeamsBar();
       updateLaunchSummary();
     }
+  }
+
+  let teamControlsHighlightTimer = null;
+
+  function isFfaStartConfirmOpen() {
+    const overlay = $('ffaConfirmOverlay');
+    return Boolean(overlay && !overlay.classList.contains('hidden'));
+  }
+
+  function closeFfaStartConfirmModal(opts) {
+    const overlay = $('ffaConfirmOverlay');
+    if (overlay) overlay.classList.add('hidden');
+    if (opts && opts.restoreFocus) {
+      const startBtn = $('btnStartGame');
+      if (startBtn && typeof startBtn.focus === 'function') startBtn.focus();
+    }
+  }
+
+  function focusAndHighlightLobbyTeamControls() {
+    setLobbyTeamsMode('teams');
+    const toggleEl = $('lobbyTeamsToggle');
+    const barEl = $('customTeamsBar');
+    const targetScrollEl = barEl && !barEl.classList.contains('hidden') ? barEl : toggleEl;
+    if (targetScrollEl && typeof targetScrollEl.scrollIntoView === 'function') {
+      try {
+        targetScrollEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } catch (_err) {
+        targetScrollEl.scrollIntoView();
+      }
+    }
+    if (teamControlsHighlightTimer) {
+      clearTimeout(teamControlsHighlightTimer);
+      teamControlsHighlightTimer = null;
+    }
+    for (const el of [toggleEl, barEl]) {
+      if (!el) continue;
+      el.classList.remove('team-controls-highlight');
+      void el.offsetWidth;
+      el.classList.add('team-controls-highlight');
+    }
+    teamControlsHighlightTimer = setTimeout(() => {
+      teamControlsHighlightTimer = null;
+      if (toggleEl) toggleEl.classList.remove('team-controls-highlight');
+      if (barEl) barEl.classList.remove('team-controls-highlight');
+    }, 1700);
+    const firstSwatch = barEl && typeof barEl.querySelector === 'function'
+      ? barEl.querySelector('button:not(:disabled)')
+      : null;
+    const teamsBtn = $('btnLobbyTeamsOn');
+    if (firstSwatch && typeof firstSwatch.focus === 'function') firstSwatch.focus();
+    else if (teamsBtn && typeof teamsBtn.focus === 'function') teamsBtn.focus();
+  }
+
+  function maybeOpenFfaStartConfirmModal(launchOpts) {
+    if (launchOpts && typeof launchOpts === 'object' && launchOpts.skipFfaConfirm === true) {
+      return false;
+    }
+    const overlay = $('ffaConfirmOverlay');
+    if (!overlay) return false;
+    const api = getTeamsApi();
+    if (!api || typeof api.shouldPromptNoTeamsFfaStart !== 'function') return false;
+    const activeSeats = getActiveSeatIndices();
+    const isLeader = !state.lobby.connected || Boolean(state.lobby.isLeader);
+    const storage = typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
+    const shouldPrompt = api.shouldPromptNoTeamsFfaStart({
+      activeSeats,
+      seatTeams: state.lobby.seatTeams,
+      isLeader,
+      storage,
+    });
+    if (!shouldPrompt) return false;
+    const chk = $('chkFfaConfirmDontAsk');
+    if (chk) chk.checked = false;
+    overlay.classList.remove('hidden');
+    const startFfaBtn = $('btnFfaConfirmStart');
+    const modal = $('ffaConfirmModal');
+    if (startFfaBtn && typeof startFfaBtn.focus === 'function') startFfaBtn.focus();
+    else if (modal && typeof modal.focus === 'function') modal.focus();
+    return true;
   }
 
   function renderCustomTeamsBar() {
@@ -7061,7 +7140,7 @@
   }
 
   // ==================== GAME LAUNCH ACTIONS ====================
-  async function launchFromLobby() {
+  async function launchFromLobby(launchOpts) {
     const NET = window.AntsLobbyNet;
     const mapObj = findMapInCatalog(state.lobby.selectedMapName);
     const mapArg = mapObj ? mapObj.file || mapObj.name : state.lobby.selectedMapName;
@@ -7101,6 +7180,9 @@
             showToast(`Waiting for ${names.join(', ')} to Ready up.`, true);
             return;
           }
+        }
+        if (totalPlayers >= 3 && typeof maybeOpenFfaStartConfirmModal === 'function' && maybeOpenFfaStartConfirmModal(launchOpts)) {
+          return;
         }
         if (state.lobby.pendingPlan && state.lobby.pendingPlan.needsSend) {
           if (state.planSyncTimer) {
@@ -7181,6 +7263,9 @@
     }
 
     // Offline local solo / bots fallback
+    if ((humanCount + bots.length) >= 3 && typeof maybeOpenFfaStartConfirmModal === 'function' && maybeOpenFfaStartConfirmModal(launchOpts)) {
+      return;
+    }
     const localMap = validHubMapFile(state.lobby.selectedMapName || '');
     const wasRunningBeforeLocal = state.gameRunning;
     const prevLocalLaunchKind = state.gameLaunchKind;
@@ -10076,6 +10161,42 @@
     if (teamsOnBtn) {
       teamsOnBtn.addEventListener('click', () => setLobbyTeamsMode('teams'));
     }
+    const ffaConfirmOverlay = $('ffaConfirmOverlay');
+    if (ffaConfirmOverlay) {
+      ffaConfirmOverlay.addEventListener('click', (ev) => {
+        if (ev.target === ffaConfirmOverlay) {
+          closeFfaStartConfirmModal({ restoreFocus: true });
+        }
+      });
+    }
+    const ffaConfirmDismissBtn = $('btnFfaConfirmDismiss');
+    if (ffaConfirmDismissBtn) {
+      ffaConfirmDismissBtn.addEventListener('click', () => {
+        closeFfaStartConfirmModal({ restoreFocus: true });
+      });
+    }
+    const ffaConfirmStartBtn = $('btnFfaConfirmStart');
+    if (ffaConfirmStartBtn) {
+      ffaConfirmStartBtn.addEventListener('click', () => {
+        const chk = $('chkFfaConfirmDontAsk');
+        if (chk && chk.checked) {
+          const api = getTeamsApi();
+          const storage = typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
+          if (api && typeof api.setFfaConfirmOptOut === 'function') {
+            api.setFfaConfirmOptOut(storage, true);
+          }
+        }
+        closeFfaStartConfirmModal();
+        launchFromLobby({ skipFfaConfirm: true });
+      });
+    }
+    const ffaConfirmSetTeamsBtn = $('btnFfaConfirmSetTeams');
+    if (ffaConfirmSetTeamsBtn) {
+      ffaConfirmSetTeamsBtn.addEventListener('click', () => {
+        closeFfaStartConfirmModal();
+        focusAndHighlightLobbyTeamControls();
+      });
+    }
     const lobbyTitleInput = $('lobbyTitleInput');
     if (lobbyTitleInput) {
       const commitLobbyTitle = () => {
@@ -10415,6 +10536,11 @@
       mobBackdrop.addEventListener('click', () => setMobilePlayersDrawer(false));
     }
     document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && isFfaStartConfirmOpen()) {
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        closeFfaStartConfirmModal({ restoreFocus: true });
+        return;
+      }
       if (ev.key === 'Escape' && state.mobileNavDrawerOpen) {
         setMobileNavDrawer(false);
         const btn = $('btnMobileNavToggle');
