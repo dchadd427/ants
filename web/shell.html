@@ -113,7 +113,12 @@
         <!-- Replay & Live Spectator Header Strip (hidden in normal matches and embeds) -->
         <div id="replay-strip" class="replay-strip rep-only">
             <a href="/?view=history" id="all-btn" class="btn sm rep-only" title="Back to the list of matches"><span class="btn-text">&lsaquo; All matches</span><span class="btn-text-short">&lsaquo; Matches</span></a>
-            <div class="rhead rep-only"><h2 id="r-title"></h2><div id="r-meta"></div></div>
+            <div class="rhead rep-only"><h2 id="r-title"></h2>
+                <div class="view-controls" id="view-controls">
+                    <div id="r-meta" role="group" aria-label="Follow"></div>
+                    <div class="seg vision" role="radiogroup" aria-label="Vision" id="vision-bar" title="Fog of War Vision (Shift+1-4, Shift+0 for All, V to toggle)"><span class="vision-lbl" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Vision</span></span><button type="button" role="radio" data-v="-1" aria-checked="true">All</button><button type="button" role="radio" data-v="0" aria-checked="false" hidden><span class="fdot f0"></span><span class="vision-name"></span></button><button type="button" role="radio" data-v="1" aria-checked="false" hidden><span class="fdot f1"></span><span class="vision-name"></span></button><button type="button" role="radio" data-v="2" aria-checked="false" hidden><span class="fdot f2"></span><span class="vision-name"></span></button><button type="button" role="radio" data-v="3" aria-checked="false" hidden><span class="fdot f3"></span><span class="vision-name"></span></button></div>
+                </div>
+            </div>
             <div class="replay-actions">
                 <button id="copy-btn" type="button" class="btn sm rep-only" title="Copy the link to this match" aria-label="Copy link"><svg class="cl-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V3M7.5 7.5L12 3l4.5 4.5M5 11v9h14v-9"/></svg><span class="cl-tx">Copy link</span></button>
                 <button id="stats-btn" type="button" class="btn sm rep-only wide-only" title="The stats of this match" aria-expanded="false" aria-controls="mstats" hidden>Stats</button>
