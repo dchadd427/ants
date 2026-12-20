@@ -52,6 +52,16 @@ class TeamSlotMaterialSpec(MaterialSpec):
 _REGISTERED = False
 
 
+def _linear_to_srgb(c: float) -> float:
+    """Invert `materials.srgb_to_linear` so glTF linear factors round-trip verbatim."""
+    v = max(0.0, min(1.0, float(c)))
+    return v * 12.92 if v <= (0.04045 / 12.92) else 1.055 * (v ** (1.0 / 2.4)) - 0.055
+
+
+def _linear_rgba(r: float, g: float, b: float, a: float = 1.0) -> Tuple[float, float, float, float]:
+    return (_linear_to_srgb(r), _linear_to_srgb(g), _linear_to_srgb(b), float(a))
+
+
 def register_item_materials() -> None:
     """Idempotently register all realistic PBR materials for 3D map items."""
     global _REGISTERED
@@ -257,6 +267,25 @@ def register_item_materials() -> None:
         MaterialSpec("item_pu_magenta_band", (0.86, 0.14, 0.46, 1.0), 0.00, 0.66, texture_family="cloth", normal_scale=0.38),
         MaterialSpec("item_pu_aqua_glass", (0.16, 0.68, 0.84, 0.56), 0.10, 0.06, double_sided=True, alpha_mode="BLEND"),
         MaterialSpec("item_pu_aviator_glass", (0.34, 0.70, 0.90, 0.50), 0.10, 0.06, double_sided=True, alpha_mode="BLEND"),
+        # Sculpted Tactical Atelier hero power-up pickups (items 62..66)
+        MaterialSpec("brushed_brass", _linear_rgba(1.0, 0.615, 0.18, 1.0), 1.0, 1.0, texture_family="atelier_brass", normal_scale=0.28),
+        MaterialSpec("cloth_bandana", _linear_rgba(1.0, 0.28, 0.021, 1.0), 1.0, 1.0, texture_family="atelier_cloth", normal_scale=0.68),
+        MaterialSpec("crimson_A", _linear_rgba(0.9, 0.016, 0.026, 1.0), 1.0, 1.0, texture_family="atelier_lacquer", normal_scale=0.18),
+        MaterialSpec("dive_mask_glass", _linear_rgba(0.03, 0.48, 0.69, 0.72), 0.0, 0.085, double_sided=True, alpha_mode="BLEND"),
+        MaterialSpec("dive_rubber_dark", _linear_rgba(0.022, 0.026, 0.034, 1.0), 1.0, 1.0, texture_family="atelier_rubber", normal_scale=0.47),
+        MaterialSpec("dive_yellow_silicone", _linear_rgba(1.0, 0.58, 0.026, 1.0), 1.0, 1.0, texture_family="atelier_rubber", normal_scale=0.57),
+        MaterialSpec("explosive_core", _linear_rgba(1.0, 0.012, 0.171, 1.0), 1.0, 1.0, texture_family="atelier_explosive", normal_scale=0.44),
+        MaterialSpec("flap", _linear_rgba(1.0, 0.525, 0.134, 1.0), 1.0, 1.0, texture_family="atelier_leather", normal_scale=0.65),
+        MaterialSpec("gear_brass_goggles", _linear_rgba(1.0, 0.66, 0.21, 1.0), 1.0, 1.0, texture_family="atelier_brass", normal_scale=0.24),
+        MaterialSpec("goggle_lens_glass", _linear_rgba(0.46, 0.82, 0.88, 0.38), 0.0, 0.085, double_sided=True, alpha_mode="BLEND"),
+        MaterialSpec("helmet_lacquer", _linear_rgba(1.0, 0.56, 0.032, 1.0), 1.0, 1.0, texture_family="atelier_lacquer", normal_scale=0.22),
+        MaterialSpec("helmet_lining", _linear_rgba(0.052, 0.019, 0.009, 1.0), 1.0, 1.0, texture_family="atelier_cloth", normal_scale=0.68),
+        MaterialSpec("leather_goggle", _linear_rgba(0.26, 0.083, 0.032, 1.0), 1.0, 1.0, texture_family="atelier_leather", normal_scale=0.88),
+        MaterialSpec("leather_sweatband", _linear_rgba(0.095, 0.034, 0.014, 1.0), 1.0, 1.0, texture_family="atelier_leather", normal_scale=0.85),
+        MaterialSpec("pouch", _linear_rgba(0.569, 0.232, 0.047, 1.0), 1.0, 1.0, texture_family="atelier_leather", normal_scale=0.68),
+        MaterialSpec("saddle_stitch", _linear_rgba(1.0, 0.68, 0.292, 1.0), 1.0, 1.0, texture_family="atelier_cloth", normal_scale=0.40),
+        MaterialSpec("unlit_hemp_fuse", _linear_rgba(0.92, 0.76, 0.48, 1.0), 1.0, 1.0, texture_family="atelier_cloth", normal_scale=0.85),
+        MaterialSpec("webbing", _linear_rgba(0.915, 0.467, 0.086, 1.0), 1.0, 1.0, texture_family="atelier_cloth", normal_scale=0.77),
     )
     for spec in specs:
         register_extra_material(spec)

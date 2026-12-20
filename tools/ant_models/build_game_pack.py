@@ -320,6 +320,11 @@ def compute_item_metrics(
     item_proj: Optional[Mapping[str, Sequence[float]]] = None,
 ) -> Dict[str, Any]:
     """Compute exact gameplay sprite footprint, center anchor, and 1:1 3D scale using `k_lift`."""
+    try:
+        from .sculpted_powerups import SCULPTED_POWERUP_METRICS
+    except ImportError:
+        from sculpted_powerups import SCULPTED_POWERUP_METRICS  # type: ignore
+
     t4_by_name = {str(e["name"]).lower(): e for e in t4_entries}
     png_dim_cache: Dict[int, Tuple[int, int]] = dict(sprite_dims) if sprite_dims is not None else {}
 
@@ -381,7 +386,9 @@ def compute_item_metrics(
         cx_2d = (0.5 if is_canopy else 0.0) + 0.5 * (min_x + max_x) / TILE_PX
         cy_2d = (0.5 if is_canopy else 0.0) + 0.5 * (min_y + max_y) / TILE_PX
 
-        if is_anthill:
+        if low in SCULPTED_POWERUP_METRICS:
+            scale, ox, oz = SCULPTED_POWERUP_METRICS[low]
+        elif is_anthill:
             # Canonical 4x4-tile anthill space: origin at (bx+2, by+2) = anchor (bx+1, by+1) + (1.0, 1.0),
             # 1.0 model unit = 4.0 tiles so main hole (bx+1, by+1), thief cap (bx+3, by+2), and east
             # fire-wall tiles (bx+4, by+1..3) line up 1:1 with the 1998 2D sprites under kLift.
@@ -513,12 +520,14 @@ def build_game_packs(
         from .lod_profiles import lod_profile
         from .map_items import MAP_ITEM_SPECS, resolve_builder
         from .materials import TEAM_SLOT_DARK, TEAM_SLOT_FIXED, TEAM_SLOT_PRIMARY
+        from .sculpted_powerups import SCULPTED_NO_SNAP_ITEM_IDS
     except ImportError:
         from build_all import build_scene_for  # type: ignore
         from gltf_writer import scene_to_glb_bytes, validate_glb  # type: ignore
         from lod_profiles import lod_profile  # type: ignore
         from map_items import MAP_ITEM_SPECS, resolve_builder  # type: ignore
         from materials import TEAM_SLOT_DARK, TEAM_SLOT_FIXED, TEAM_SLOT_PRIMARY  # type: ignore
+        from sculpted_powerups import SCULPTED_NO_SNAP_ITEM_IDS  # type: ignore
 
     out_dir = Path(out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -572,7 +581,7 @@ def build_game_packs(
                 texture_registry=texture_registry,
                 max_texture_size=max_texture_size,
                 tag_team_slot=True,
-                snap_float_precision=True,
+                snap_float_precision=(spec.id.lower() not in SCULPTED_NO_SNAP_ITEM_IDS),
             )
             info = validate_glb(glb, texture_registry=texture_registry)
             item_entries[f"{spec.id}.glb"] = glb
