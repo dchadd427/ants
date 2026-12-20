@@ -1281,6 +1281,26 @@ std::vector<PrivateListing> RoomManager::private_lobbies() const {
     return list;
 }
 
+std::vector<LiveMatch> RoomManager::unlisted_slot_matches() const {
+    std::vector<LiveMatch> list;
+    for (const auto& entry : rooms_) {
+        LiveMatch row;
+        if (entry.second->unlisted_slot_match(row)) list.push_back(std::move(row));
+    }
+    // Order strictly by public fields (newest start first, then slot, map, turns, mode, fog, paused, players) so private room codes never influence ordering.
+    std::sort(list.begin(), list.end(), [](const LiveMatch& a, const LiveMatch& b) {
+        if (a.started != b.started) return a.started > b.started;
+        if (a.slot != b.slot) return a.slot < b.slot;
+        if (a.map != b.map) return a.map < b.map;
+        if (a.turns != b.turns) return a.turns > b.turns;
+        if (a.mode != b.mode) return a.mode < b.mode;
+        if (a.fog != b.fog) return a.fog < b.fog;
+        if (a.paused != b.paused) return a.paused < b.paused;
+        return a.players < b.players;
+    });
+    return list;
+}
+
 BusyCounts RoomManager::busy(uint32_t now_ms) const {
     BusyCounts counts;
     for (const auto& entry : rooms_) {

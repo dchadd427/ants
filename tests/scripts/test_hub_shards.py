@@ -293,6 +293,13 @@ class ShardDirectoryLogic(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(live["live"][0]["ws_path"], "/ws/s1")
         self.assertEqual(live["live"][1]["id"], "s2/ISLAND-20261215-010204Z")
 
+        # A numbered match can occupy a slot without having a stream to route.
+        directory.states[0].live += ({"slot": 3, "id": "", "spectatable": False, "live_delay_remaining_s": 0},)
+        locked = directory.merged_live()["live"][1]
+        self.assertEqual((locked["slot"], locked["id"], locked["live_path"]), (3, "", ""))
+        self.assertFalse(locked["spectatable"])
+        directory.states[0].live = directory.states[0].live[:-1]
+
         # Aggregated busy counts
         busy = directory.aggregated_busy()
         self.assertEqual(busy, {

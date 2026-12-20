@@ -2846,6 +2846,7 @@
         serverProtocol,
         pool,
         layout,
+        fetchedAt: Number.isFinite(result.fetchedAt) ? result.fetchedAt : Date.now(),
         error: result.error || '',
       };
     } catch (_err) {
@@ -2999,6 +3000,13 @@
       renderEmptyRoomsPool(layout);
     } else if (showLive) {
       renderLiveGames(layout.live);
+    }
+    // Refresh the label between normal hub polls. Only a new server response can unlock it.
+    clearTimeout(state.liveDelayTickTimer);
+    if ((showAll || showLive) && state.hub.online && layout.live.some(
+      m => m.spectatable === false && !m.paused && m.turns > 0 && m.live_delay_remaining_s > 1
+    )) {
+      state.liveDelayTickTimer = setTimeout(renderHubView, 1000);
     }
   }
 
@@ -3340,11 +3348,15 @@
       playerGroups[i].indices.push(i);
     });
     const groups = [...bySide.values()];
-    return { players, groups, playerGroups, hasTeams, is187, statOf, scoreOf, teamCombinedScore, sumStat };
+    const spectate = window.AntsLobbyPool.describeLiveMatchSpectate(match, {
+      fetchedAtMs: state.hub.fetchedAt,
+      nowMs: Date.now(),
+    });
+    return { players, groups, playerGroups, hasTeams, is187, statOf, scoreOf, teamCombinedScore, sumStat, spectate };
   }
 
   function renderLiveStatsPopoverContent(portal, match) {
-    const { players, groups, hasTeams, is187, statOf, scoreOf, teamCombinedScore, sumStat } = liveMatchStats(match);
+    const { players, groups, hasTeams, is187, statOf, scoreOf, teamCombinedScore, sumStat, spectate } = liveMatchStats(match);
     const head = el('div', 'lsp-head');
     head.appendChild(el('strong', '', match.title?.trim() || formatMapLabel(match.map)));
     head.appendChild(el('span', 'lsp-pill', is187 ? 'Mode 187' : 'Highest Score'));
@@ -3424,9 +3436,15 @@
 
     portal.replaceChildren(head, table);
     if (!Array.isArray(match.scores)) {
-      portal.appendChild(el('div', 'lsp-wait', 'Starting — waiting for first stats…'));
+      portal.appendChild(el('div', 'lsp-wait',
+        match.fog === true ? 'Fog of War \u2014 live stats hidden during match.' : 'Starting — waiting for first stats…'));
     }
-    portal.appendChild(el('div', 'lsp-hint', 'Click Spectate to watch live'));
+    portal.appendChild(el('div', 'lsp-hint',
+      spectate.spectatable
+        ? 'Click Spectate to watch live'
+        : spectate.delayed
+          ? `Live spectate unlocks in ${spectate.delayRemainingS}s`
+          : 'Live spectating unavailable while match is in progress'));
   }
 
   function positionLiveStats(portal, card) {
@@ -3546,7 +3564,7 @@
 
   function buildLiveMatchCard(match) {
     const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
-    const { players, groups, playerGroups, hasTeams, is187, statOf, teamCombinedScore, sumStat } = liveMatchStats(match);
+    const { players, groups, playerGroups, hasTeams, is187, statOf, teamCombinedScore, sumStat, spectate } = liveMatchStats(match);
     // Repeated sides use the popover's numbering. Stable sort keeps solos in seat order.
     const teamOrder = group => group.teamIdx < 0 ? groups.length : group.teamIdx;
     groups.sort((a, b) => teamOrder(a) - teamOrder(b));
@@ -3580,7 +3598,7 @@
     const liveBadge = el('span', 'badge live');
     liveBadge.appendChild(el('span', 'dot-red'));
     const secs = typeof match.seconds === 'number' ? match.seconds : typeof match.turns === 'number' ? match.turns / 20 : 0;
-    liveBadge.appendChild(document.createTextNode(formatMatchClock(secs)));
+    liveBadge.appendChild(document.createTextNode(`IN MATCH \u00b7 ${formatMatchClock(secs)}`));
     if (match.paused === true) header.appendChild(el('span', 'badge paused', 'Paused'));
     header.appendChild(liveBadge);
     card.appendChild(header);
@@ -3659,11 +3677,21 @@
       footer.appendChild(el('span', 'card-foot-note', `${players.length || 2} players in match`));
     }
 
-    const specBtn = el('button', 'btn-sm btn-spectate');
+    const specBtn = el('button', spectate.spectatable ? 'btn-sm btn-spectate' : 'btn-sm btn-spectate is-delayed');
     specBtn.type = 'button';
     specBtn.appendChild(createEyeIconSvg());
-    specBtn.appendChild(document.createTextNode('Spectate'));
-    specBtn.addEventListener('click', () => spectateLiveMatch(match));
+    specBtn.appendChild(document.createTextNode(spectate.label));
+    if (spectate.spectatable) {
+      specBtn.addEventListener('click', () => spectateLiveMatch(match));
+    } else {
+      specBtn.disabled = true;
+      specBtn.setAttribute('aria-disabled', 'true');
+      specBtn.title = spectate.delayed
+        ? `Live spectate unlocks in ${spectate.delayRemainingS}s`
+        : spectate.fogLocked
+          ? 'Fog of War active \u2014 live spectating is disabled during the match'
+          : 'Match in progress \u2014 live spectating unavailable';
+    }
     footer.appendChild(specBtn);
 
     card.appendChild(footer);
@@ -3756,6 +3784,7 @@
     const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
     const title = typeof match.title === 'string' ? match.title.trim() : '';
     const secs = typeof match.seconds === 'number' ? match.seconds : typeof match.turns === 'number' ? match.turns / 20 : 0;
+    const { spectate } = liveMatchStats(match);
     const stats = JSON.stringify([match.players, match.scores, match.individual_scores, match.sides,
       match.kills, match.deaths, match.hatches, match.ants]);
     return [
@@ -3768,6 +3797,8 @@
       typeof match.fog === 'boolean' ? (match.fog ? 1 : 0) : -1,
       formatMatchClock(secs),
       match.paused === true ? 1 : 0,
+      spectate.spectatable ? 1 : 0,
+      spectate.label,
       stats,
       state.hub.online ? 1 : 0,
       state.hubViewMode || '',
@@ -7280,7 +7311,7 @@
   }
 
   async function spectateLiveMatch(match) {
-    if (!match || !match.id) return;
+    if (!match || !match.id || !window.AntsLobbyPool.describeLiveMatchSpectate(match).spectatable) return;
     if (state.gameRunning) {
       showToast('A game instance is already running.', true);
       return;

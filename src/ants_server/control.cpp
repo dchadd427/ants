@@ -505,17 +505,35 @@ ctl::HttpResponse handle_public_live(const RoomManager& rooms, const ctl::HttpRe
     const bool serving = request.method == "GET" && store != nullptr && request.query.empty();
     if (request.path == "/live") {
         if (!serving) return error_response(404, "not found");
+        std::vector<LiveMatch> matches = board.list();
+        std::vector<LiveMatch> extra = rooms.unlisted_slot_matches();
+        if (!extra.empty()) {
+            matches.insert(matches.end(), std::make_move_iterator(extra.begin()), std::make_move_iterator(extra.end()));
+            const auto newest_first = [](const LiveMatch& a, const LiveMatch& b) { return a.started > b.started; };
+            std::stable_sort(matches.begin(), matches.end(), newest_first);
+            if (matches.size() > LiveBoard::kMaxListed) {
+                // Preserve the board's protection against short-lived matches crowding out established games.
+                std::stable_partition(matches.begin(), matches.end(), [](const LiveMatch& m) {
+                    return m.turns >= kReplayMinTurns;
+                });
+                matches.resize(LiveBoard::kMaxListed);
+                std::stable_sort(matches.begin(), matches.end(), newest_first);
+            }
+        }
         JsonValue list = JsonValue::make_array();
-        for (const LiveMatch& m : board.list()) {
+        for (const LiveMatch& m : matches) {
             JsonValue e = JsonValue::make_object();
             e.set("id", JsonValue::make_string(m.id));
             e.set("map", JsonValue::make_string(m.map));
             if (!m.title.empty()) e.set("title", JsonValue::make_string(m.title));
             e.set("mode", JsonValue::make_string(sim::game_mode_name(static_cast<sim::GameMode>(m.mode))));       // "highest-score" or "187", as in the list of games
+            e.set("fog", JsonValue::make_bool(m.fog));
             e.set("started", JsonValue::make_int(m.started));
             e.set("turns", JsonValue::make_int(m.turns));
             e.set("seconds", JsonValue::make_int(m.turns / net::kTurnsPerSecond));
             e.set("paused", JsonValue::make_bool(m.paused));
+            e.set("spectatable", JsonValue::make_bool(m.spectatable));
+            e.set("live_delay_remaining_s", JsonValue::make_int(m.delay_remaining_s));
             if (m.slot > 0) e.set("slot", JsonValue::make_int(m.slot));
             JsonValue players = JsonValue::make_array();
             for (const std::string& p : m.players) players.push_back(JsonValue::make_string(p));

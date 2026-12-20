@@ -112,6 +112,53 @@
   }
 
   /**
+   * Evaluates non-spoiling spectate readiness for an active /live match entry.
+   * Preserves the server's 30-second anti-ghosting spectate delay (`spectatable === false`
+   * with `live_delay_remaining_s > 0`) and Fog-of-War / unrecorded non-streamable slots
+   * (`spectatable === false` or empty `id`) while keeping legacy payloads spectatable.
+   */
+  function describeLiveMatchSpectate(match, opts) {
+    if (!match || typeof match !== 'object') {
+      return { spectatable: false, delayed: false, delayRemainingS: 0, fogLocked: false, label: 'In Match' };
+    }
+    const rawDelay =
+      typeof match.live_delay_remaining_s === 'number' && Number.isFinite(match.live_delay_remaining_s)
+        ? Math.max(0, Math.ceil(match.live_delay_remaining_s))
+        : 0;
+    const hasEmptyId = typeof match.id === 'string' && match.id.trim().length === 0;
+    const spectatable = match.spectatable !== false && rawDelay === 0 && !hasEmptyId;
+    if (spectatable) {
+      return { spectatable: true, delayed: false, delayRemainingS: 0, fogLocked: false, label: 'Spectate' };
+    }
+    if (rawDelay > 0) {
+      let delayRemainingS = rawDelay;
+      const fetchedAtMs = opts && Number.isFinite(opts.fetchedAtMs) ? opts.fetchedAtMs : 0;
+      const nowMs = opts && Number.isFinite(opts.nowMs) ? opts.nowMs : 0;
+      const countingDownTurns =
+        match.paused !== true && (typeof match.turns !== 'number' || match.turns > 0);
+      if (countingDownTurns && fetchedAtMs > 0 && nowMs > fetchedAtMs) {
+        const elapsedS = Math.floor((nowMs - fetchedAtMs) / 1000);
+        delayRemainingS = Math.max(1, rawDelay - elapsedS);
+      }
+      return {
+        spectatable: false,
+        delayed: true,
+        delayRemainingS,
+        fogLocked: false,
+        label: `Spectate in ${delayRemainingS}s`,
+      };
+    }
+    const fogLocked = match.fog === true;
+    return {
+      spectatable: false,
+      delayed: false,
+      delayRemainingS: 0,
+      fogLocked,
+      label: fogLocked ? 'Fog of War' : 'In Match',
+    };
+  }
+
+  /**
    * Assigns every active lobby and live match to a stable 1-based slot number and
    * computes the exact list of remaining unoccupied empty room numbers plus the
    * lowest available slot for Quick Host / Host Game.
@@ -140,14 +187,7 @@
       return 0;
     };
 
-    const lobbySlots = lobbyList.map((room) => {
-      const s = explicitSlotOf(room);
-      if (s >= 1 && !occupied.has(s)) {
-        occupied.add(s);
-        return s;
-      }
-      return 0;
-    });
+    // A cached waiting row may overlap its running match for one poll.
     const liveSlots = liveList.map((match) => {
       const s = explicitSlotOf(match);
       if (s >= 1 && !occupied.has(s)) {
@@ -157,9 +197,24 @@
       return 0;
     });
 
-    for (let i = 0; i < lobbyList.length; i++) {
+    const filteredLobbyList = lobbyList.filter((room) => {
+      const s = explicitSlotOf(room);
+      if (!occupied.has(s)) return true;
+      return !liveList.some(match => explicitSlotOf(match) === s && match.shard === room.shard);
+    });
+
+    const lobbySlots = filteredLobbyList.map((room) => {
+      const s = explicitSlotOf(room);
+      if (s >= 1 && !occupied.has(s)) {
+        occupied.add(s);
+        return s;
+      }
+      return 0;
+    });
+
+    for (let i = 0; i < filteredLobbyList.length; i++) {
       const slot = lobbySlots[i] || claimNextFree();
-      assignedLobbies.push({ ...lobbyList[i], slot });
+      assignedLobbies.push({ ...filteredLobbyList[i], slot });
     }
     for (let i = 0; i < liveList.length; i++) {
       const slot = liveSlots[i] || claimNextFree();
@@ -225,6 +280,7 @@
     computeLobbyPool,
     parseRoomSlot,
     roomCodeForSlot,
+    describeLiveMatchSpectate,
     computeSlotLayout,
   };
 });

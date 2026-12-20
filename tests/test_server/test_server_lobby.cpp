@@ -1520,4 +1520,168 @@ void run_lobby_room_tests() {
         ASSERT_TRUE(w.status("lobq0001").code.empty());
         ASSERT_TRUE(w.mgr->room_count() == size_t{1} && w.mgr->restoring_count() == size_t{2});
     } TEST_END();
+
+    TEST_CASE("S3.494 Issue #494 Numbered Lobby Slots Transition Immediately From GET /lobbies To GET /live As In Match During The 30s Spectate Delay (spectatable=false -> true At 30s+) And For Non-Streamable Fog-Of-War Numbered Slots Without Leaking Private Codes") {
+        ServerLimits limits = lobby_limits();
+        limits.live_delay_s = 30;
+        limits.countdown_s = 5;
+        World w(limits);
+        int64_t fake_utc = 1791469929;
+        ReplayConfig rc;
+        rc.dir = (fs::path(temp_dir_for("live-slot-494")) / "replays").string();
+        rc.game_version = "v0.0.0-test";
+        rc.build_id = "abc123";
+        rc.min_free_bytes = 0;
+        rc.clock_s = [&fake_utc]() { return fake_utc; };
+        std::string why;
+        ASSERT_TRUE(w.mgr.enable_replays(rc, true, why));
+
+        const auto get_json = [&w](const char* path) -> ctl::JsonValue {
+            ctl::HttpRequest rq;
+            rq.method = "GET";
+            rq.path = path;
+            const ctl::HttpResponse r = handle_public_replays(w.mgr, rq, w.now);
+            ctl::JsonValue v;
+            std::string err;
+            if (r.status != 200 || !ctl::parse_json(r.body, v, &err)) return ctl::JsonValue::make_object();
+            return v;
+        };
+        const auto find_live_slot = [](const ctl::JsonValue& live_doc, int64_t slot) -> const ctl::JsonValue* {
+            for (size_t i = 0; i < live_doc.get("live").size(); ++i) {
+                if (live_doc.get("live").at(i).get("slot").as_int_or(0) == slot) return &live_doc.get("live").at(i);
+            }
+            return nullptr;
+        };
+
+        // 1. Two human players start a standard match in room-1 (Lobby #1).
+        Client& pia = w.connect_page("Pia", "room-1", lobby_block_of());
+        Client& bob = w.connect_page("Bob", "room-1", lobby_block_of());
+        const net::SeatKey pia_key = pia.lobby->key();
+        const net::SeatKey bob_key = bob.lobby->key();
+        w.run(300);
+        ASSERT_TRUE(pia.lobby->request_visibility(true));
+        w.run(300);
+        ASSERT_EQ(get_json("/lobbies").get("lobbies").size(), size_t{1});
+        ASSERT_EQ(get_json("/lobbies").get("lobbies").at(0).get("slot").as_int_or(0), 1);
+
+        w.pages_ready();
+        ASSERT_TRUE(pia.lobby->request_start());
+        w.run(300);
+        Client& pia_game = w.connect_game("Pia", "room-1", pia_key);
+        Client& bob_game = w.connect_game("Bob", "room-1", bob_key);
+        (void)pia_game;
+        (void)bob_game;
+        for (int guard = 0; guard < 200 && w.status("room-1").state != RoomState::Running; ++guard) w.run(20);
+        ASSERT_TRUE(w.status("room-1").state == RoomState::Running && w.status("room-1").turns == 0);
+
+        // Immediately at t=0 (turns == 0, inside countdown): gone from /lobbies, present in /live on slot 1 with spectatable=false and live_delay_remaining_s=30.
+        ASSERT_EQ(get_json("/lobbies").get("lobbies").size(), size_t{0});
+        ctl::JsonValue live_doc = get_json("/live");
+        const ctl::JsonValue* slot1 = find_live_slot(live_doc, 1);
+        ASSERT_TRUE(slot1 != nullptr);
+        const std::string slot1_id = slot1->get("id").str();
+        ASSERT_TRUE(!slot1_id.empty());
+        ASSERT_TRUE(!slot1->get("map").str().empty());
+        ASSERT_EQ(slot1->get("players").size(), size_t{2});
+        ASSERT_TRUE(!slot1->get("spectatable").as_bool_or(true));
+        ASSERT_EQ(slot1->get("live_delay_remaining_s").as_int_or(-1), 30);
+        ASSERT_FALSE(slot1->get("fog").as_bool_or(true));
+
+        // Advance ~12s into actual gameplay (150..350 turns): still spectatable=false with remaining delay in 1..29s, and /live/<id> shows 0 turns.
+        w.run(5500 + 12000);
+        fake_utc += 17;
+        ASSERT_TRUE(w.status("room-1").turns > 100 && w.status("room-1").turns < 500);
+        live_doc = get_json("/live");
+        slot1 = find_live_slot(live_doc, 1);
+        ASSERT_TRUE(slot1 != nullptr && !slot1->get("spectatable").as_bool_or(true));
+        const int64_t rem_mid = slot1->get("live_delay_remaining_s").as_int_or(0);
+        ASSERT_TRUE(rem_mid >= 1 && rem_mid < 30);
+        {
+            ctl::HttpRequest snap_rq;
+            snap_rq.method = "GET";
+            snap_rq.path = "/live/" + slot1_id;
+            const ctl::HttpResponse snap_r = handle_public_replays(w.mgr, snap_rq, w.now);
+            ASSERT_EQ(snap_r.status, 200);
+            replay::Replay decoded;
+            std::string dec_err;
+            ASSERT_TRUE(replay::decode(reinterpret_cast<const uint8_t*>(snap_r.body.data()), snap_r.body.size(), decoded, dec_err));
+            ASSERT_EQ(decoded.total_turns, 0u);
+            ASSERT_TRUE(decoded.commands.empty());
+        }
+
+        // Advance past 30s of gameplay (turns >= 600): spectatable flips to true and live_delay_remaining_s reaches 0.
+        for (int guard = 0; guard < 800 && w.status("room-1").turns < 625; ++guard) w.run(50);
+        fake_utc += 25;
+        ASSERT_TRUE(w.status("room-1").turns >= 625);
+        live_doc = get_json("/live");
+        slot1 = find_live_slot(live_doc, 1);
+        ASSERT_TRUE(slot1 != nullptr && slot1->get("spectatable").as_bool_or(false));
+        ASSERT_EQ(slot1->get("live_delay_remaining_s").as_int_or(-1), 0);
+
+        // 2. Fog-of-War matches in public room-2 and private p3-secret99k2m4 stay visible on /live as non-spectatable In Match slots without leaking scores or private code/title.
+        Client& c1 = w.connect_page("Cara", "room-2", lobby_block_of());
+        Client& c2 = w.connect_page("Dan", "room-2", lobby_block_of());
+        const net::SeatKey c1_key = c1.lobby->key();
+        const net::SeatKey c2_key = c2.lobby->key();
+        w.run(300);
+        ASSERT_TRUE(c1.lobby->request_visibility(true));
+        net::PlanMsg fog_plan = plan_msg({net::PlanKind::Open, net::PlanKind::Open, net::PlanKind::Nobody, net::PlanKind::Nobody});
+        fog_plan.fog = true;
+        fog_plan.room_title = "Fog Clash";
+        ASSERT_TRUE(c1.lobby->request_plan(fog_plan));
+        w.run(300);
+
+        Client& p1 = w.connect_page("Eve", "p3-secret99k2m4", lobby_block_of());
+        Client& p2 = w.connect_page("Fin", "p3-secret99k2m4", lobby_block_of());
+        const net::SeatKey p1_key = p1.lobby->key();
+        const net::SeatKey p2_key = p2.lobby->key();
+        w.run(300);
+        net::PlanMsg priv_fog = fog_plan;
+        priv_fog.room_title = "Hidden Private Title";
+        ASSERT_TRUE(p1.lobby->request_plan(priv_fog));
+        w.run(300);
+
+        // 3. 1-human + 1-bot match in room-4 is immediately spectatable=true from turn 0.
+        Client& s1 = w.connect_page("Solo", "room-4", lobby_block_of());
+        const net::SeatKey s1_key = s1.lobby->key();
+        w.run(300);
+        ASSERT_TRUE(s1.lobby->request_visibility(true));
+        ASSERT_TRUE(s1.lobby->request_plan(plan_msg({net::PlanKind::Open, net::PlanKind::Medium, net::PlanKind::Nobody, net::PlanKind::Nobody})));
+        w.run(300);
+
+        w.pages_ready();
+        ASSERT_TRUE(c1.lobby->request_start() && p1.lobby->request_start() && s1.lobby->request_start());
+        w.run(300);
+        fake_utc += 5;
+        Client& g_c1 = w.connect_game("Cara", "room-2", c1_key);
+        Client& g_c2 = w.connect_game("Dan", "room-2", c2_key);
+        Client& g_p1 = w.connect_game("Eve", "p3-secret99k2m4", p1_key);
+        Client& g_p2 = w.connect_game("Fin", "p3-secret99k2m4", p2_key);
+        Client& g_s1 = w.connect_game("Solo", "room-4", s1_key);
+        (void)g_c1; (void)g_c2; (void)g_p1; (void)g_p2; (void)g_s1;
+        for (int guard = 0; guard < 300 && (w.status("room-2").state != RoomState::Running || w.status("p3-secret99k2m4").state != RoomState::Running || w.status("room-4").state != RoomState::Running); ++guard) {
+            w.run(20);
+        }
+        w.run(7000);
+        ASSERT_TRUE(w.status("room-2").state == RoomState::Running && w.status("p3-secret99k2m4").state == RoomState::Running && w.status("room-4").state == RoomState::Running);
+        ASSERT_EQ(get_json("/lobbies").get("lobbies").size(), size_t{0});
+
+        ctl::HttpRequest raw_live_rq;
+        raw_live_rq.method = "GET";
+        raw_live_rq.path = "/live";
+        const ctl::HttpResponse raw_live_res = handle_public_replays(w.mgr, raw_live_rq, w.now);
+        ASSERT_EQ(raw_live_res.status, 200);
+        ASSERT_TRUE(raw_live_res.body.find("secret99k2m4") == std::string::npos);
+        ASSERT_TRUE(raw_live_res.body.find("Hidden Private Title") == std::string::npos);
+
+        live_doc = get_json("/live");
+        const ctl::JsonValue* slot2 = find_live_slot(live_doc, 2);
+        const ctl::JsonValue* slot3 = find_live_slot(live_doc, 3);
+        const ctl::JsonValue* slot4 = find_live_slot(live_doc, 4);
+        ASSERT_TRUE(slot2 != nullptr && slot3 != nullptr && slot4 != nullptr);
+        ASSERT_TRUE(slot2->get("id").str().empty() && slot2->get("fog").as_bool_or(false) && !slot2->get("spectatable").as_bool_or(true) && slot2->get("live_delay_remaining_s").as_int_or(-1) == 0);
+        ASSERT_TRUE(slot2->get("title").str() == "Fog Clash" && slot2->find("scores") == nullptr && slot2->find("sides") == nullptr);
+        ASSERT_TRUE(slot3->get("id").str().empty() && slot3->get("fog").as_bool_or(false) && !slot3->get("spectatable").as_bool_or(true) && slot3->find("title") == nullptr && slot3->find("scores") == nullptr);
+        ASSERT_TRUE(!slot4->get("id").str().empty() && !slot4->get("fog").as_bool_or(true) && slot4->get("spectatable").as_bool_or(false) && slot4->get("live_delay_remaining_s").as_int_or(-1) == 0);
+    } TEST_END();
 }

@@ -67,7 +67,10 @@ struct LiveMatch {
     int64_t started{0};                              // seconds since 1970 UTC when the recording began
     uint32_t turns{0};                               // the turns run so far
     uint32_t slot{0};                                // optional 1-based lobby slot number (0 when unnumbered)
+    uint32_t delay_remaining_s{0};                   // seconds remaining before the initial live spectate delay clears (0 when spectatable or non-streamable)
     bool paused{false};                              // the match waits for a seat (Room::sync_live_pause); told at once, like the scores
+    bool spectatable{true};                          // true when spectators may open the live stream now (false during initial live delay or when non-streamable, e.g. Fog of War)
+    bool fog{false};                                 // true when the match runs with Fog of War (active numbered lobby slots only; never streamable)
     std::vector<std::string> players;                // the seats that play, "Green (Ann)", "Green" (no name) or "Red (Bot (Medium))", in seat order
 };
 
@@ -105,6 +108,10 @@ public:
 
     /// Takes the clock from `clock_s` (empty: the system clock) from now on
     void set_clock(std::function<int64_t()> clock_s);
+    /// Current UTC second from the board's configured clock
+    int64_t now_seconds() const { return now_s(); }
+    /// Seconds remaining before a delayed match's live stream clears its initial delay (0 when `turns >= delay_turns`)
+    static uint32_t delay_remaining_seconds(uint32_t turns, uint32_t delay_turns) noexcept;
     /// The seconds that a match with two or more people is shown late (0: it is shown as it is); at most kMaxDelayS. It applies to the matches that begin from now on: a match that runs keeps the delay it began with.
     void set_delay_seconds(uint32_t seconds) noexcept;
     uint32_t delay_seconds() const noexcept { return delay_s_; }

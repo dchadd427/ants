@@ -822,6 +822,66 @@ int main() {
         ASSERT_TRUE(m.scores.individual[0] == 0 && m.scores.individual[1] == LiveScores::kBoxMax && m.scores.individual[2] == 125 && m.scores.individual[3] == 0);
     } TEST_END();
 
+    TEST_CASE("LB1.17 Issue #494 Live Match List Reports Immediate Presence With spectatable=false And live_delay_remaining_s Countdown During 0..30s 2+ Human Delay, Unlocking At 30s+, While 0..1 Human Matches Are Immediately Spectatable") {
+        ASSERT_EQ(LiveBoard::delay_remaining_seconds(0u, 0u), 0u);
+        ASSERT_EQ(LiveBoard::delay_remaining_seconds(0u, 600u), 30u);
+        ASSERT_EQ(LiveBoard::delay_remaining_seconds(1u, 600u), 30u);
+        ASSERT_EQ(LiveBoard::delay_remaining_seconds(20u, 600u), 29u);
+        ASSERT_EQ(LiveBoard::delay_remaining_seconds(21u, 600u), 29u);
+        ASSERT_EQ(LiveBoard::delay_remaining_seconds(580u, 600u), 1u);
+        ASSERT_EQ(LiveBoard::delay_remaining_seconds(599u, 600u), 1u);
+        ASSERT_EQ(LiveBoard::delay_remaining_seconds(600u, 600u), 0u);
+        ASSERT_EQ(LiveBoard::delay_remaining_seconds(750u, 600u), 0u);
+
+        Clock clock;
+        LiveBoard board([&clock]() { return clock.now; });
+        board.set_delay_seconds(30);
+
+        Rec bots(f, 0), solo(f, 0), duo(f, 0);
+        const std::string id_bots = board.begin(*bots.rec, 0, 1);
+        clock.now += 1;
+        const std::string id_solo = board.begin(*solo.rec, 1, 2);
+        clock.now += 1;
+        const std::string id_duo = board.begin(*duo.rec, 2, 3);
+
+        auto find_match = [&](const std::string& id) {
+            for (const LiveMatch& m : board.list()) {
+                if (m.id == id) return m;
+            }
+            return LiveMatch{};
+        };
+
+        // At t = 0 turns: all 3 matches are listed immediately; 0/1-person matches are spectatable right away, 2-person match has 30s delay remaining.
+        LiveMatch mb = find_match(id_bots);
+        LiveMatch ms = find_match(id_solo);
+        LiveMatch md = find_match(id_duo);
+        ASSERT_TRUE(mb.id == id_bots && mb.slot == 1u && mb.spectatable && mb.delay_remaining_s == 0u && !mb.fog);
+        ASSERT_TRUE(ms.id == id_solo && ms.slot == 2u && ms.spectatable && ms.delay_remaining_s == 0u && !ms.fog);
+        ASSERT_TRUE(md.id == id_duo && md.slot == 3u && !md.spectatable && md.delay_remaining_s == 30u && !md.fog);
+
+        // Advance duo to 120 turns (6s played -> 24s remaining) and 599 turns (1s remaining): still spectatable=false, snapshot cut to 0 turns.
+        duo.run(f, 120);
+        md = find_match(id_duo);
+        ASSERT_TRUE(!md.spectatable && md.delay_remaining_s == 24u);
+        clock.now += 1;
+        ASSERT_EQ(board.snapshot(id_duo).shown, 0u);
+
+        duo.run(f, 479);
+        md = find_match(id_duo);
+        ASSERT_TRUE(!md.spectatable && md.delay_remaining_s == 1u);
+        clock.now += 1;
+        ASSERT_EQ(board.snapshot(id_duo).shown, 0u);
+
+        // Reach 600 turns (30.0s): spectatable unlocks and delay_remaining_s drops to 0.
+        duo.run(f, 1);
+        md = find_match(id_duo);
+        ASSERT_TRUE(md.spectatable && md.delay_remaining_s == 0u);
+
+        duo.run(f, 20);
+        clock.now += 1;
+        ASSERT_EQ(board.snapshot(id_duo).shown, 20u);
+    } TEST_END();
+
     std::cout << "\n=======================================================\n Total Test Cases: " << g_test_count << "\n Total Assertions: " << g_assert_count << "\n Failed:           " << g_test_failures
               << "\n=======================================================\n";
     return g_test_failures == 0 ? 0 : 1;
