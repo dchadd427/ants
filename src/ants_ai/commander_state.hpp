@@ -3,6 +3,9 @@
 #include "ants_ai/commander_bot.hpp"
 #include "ants_ai/fight_plan.hpp"
 #include "ants_ai/gate_task.hpp"
+#include "ants_ai/field_task.hpp"
+#include "ants_ai/bridge_headon.hpp"
+#include "ants_ai/strip_task.hpp"
 #include "ants_ai/standard_tasks.hpp"
 #include "ants_ai/island_info.hpp"
 #include "ants_ai/island_expedition.hpp"
@@ -24,7 +27,9 @@ struct CommanderBot::State {
         Role role{Role::Economy};
         Action action{Action::Harvest};
         Tile site{-1, -1};
-        uint64_t retry{};
+        uint64_t retry{}, idle_since{};
+        bool waiting{};
+        int retreat_hp{};
     };
     struct Budget {
         size_t fighters{}, thieves{}, fire{}, bombers{}, swimmers{};
@@ -60,6 +65,7 @@ struct CommanderBot::State {
     size_t chain_left{};
     std::vector<uint32_t> focus;
     RefusalMemory refusals;
+    static constexpr TaskId reserved = 2;
     HarvestTask harvest;
     AntLedger ledger;
     Tactics tactics{};
@@ -73,6 +79,18 @@ struct CommanderBot::State {
     PowerUpTask tokens{20, tactics};
     RaidTask raiders{12, tactics};
     GateGoalTask breach{19, tactics};
+    FieldTask field_work{26, tactics};
+    GateTask doorway;
+    BridgeHeadOnTask headon{24, tactics};
+    StripTask strip{25, tactics};
+    bool guide{}, staffed{}, ferrying{};
+    bool serving(const BotView& v, int32_t side) const;
+    bool pocket(const BotView& v, Orders& out);
+    bool hunt(const BotView& v, Orders& out);
+    Tile choke(const BotView& v) const;
+    bool raid_open(const BotView& v, const AntView& a) const;
+    std::vector<uint8_t> terrain;
+    std::vector<Tile> hazards;
     GateInfo gates;
     bool sealed{}, minefield{}, long_haul{};
     std::map<uint32_t, Flight> flights;
@@ -94,7 +112,7 @@ struct CommanderBot::State {
     IslandInfo islands;
     std::map<uint32_t, Member> members;
     SquadPhase phase{SquadPhase::Assemble};
-    uint64_t march_again{}, bank_after{};
+    uint64_t march_again{};
     uint32_t target{};
     uint32_t solo_actor{}, solo_target{};
     uint64_t solo_tick{};
@@ -115,6 +133,7 @@ struct CommanderBot::State {
     bool deposit(const BotView& v, Orders& out);
     bool pursue(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters);
     bool combat(const BotView& v, Orders& out);
+    bool release_thief(const BotView& v, Orders& out, const AntView& a, Member& m);
     bool thief(const BotView& v, Orders& out, const AntView& a, Member& m);
     bool bomber(const BotView& v, Orders& out, const AntView& a, Member& m);
     bool swimmer(const BotView& v, Orders& out, const AntView& a, Member& m);

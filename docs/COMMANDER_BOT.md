@@ -2,6 +2,17 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 6 doorway, routing and combat
+
+**TL;DR** Hard matched Standard's median deposit gap in the queue test. It won fewer duels. Keep Commander in the Arena. Reliable minefield scoring and island returns remain open.
+
+* **Banking.** Hard runs GateTask through the same single-click dispatcher as every other task. Admit the entrance first and let the task reconsider the remaining proposals. Forecast focus and reaction time for closely spaced trips. Applying that forecast everywhere cut nine-map wins to 27/90. In the eight-worker GateScene with one pile, seed 5, fixed Hard timing and 14,400 ticks, the median gap after the first 1,200 ticks fell from 109 to 56 ticks. Standard measured 56. The 47-tick setting is a target.
+* **Food and defense.** Trace enemy approaches to the hill and inspect all eight entry neighbors. Economy can use unthreatened specialists. A blocked Thief looks for a useful token or food. Refresh gates when obstacles change, release the breach crew when a live pile opens and let idle ants retry after two reaction delays. Pocket workers can take local tokens. If breach and banking offer no click, try pickup and harvest.
+* **Crossings.** Use staffing and active ferry assignments to schedule flights. Keep a loaded pilot's return route when no Swimmer serves that island. Request three Swimmers while food remains across water. Run bridge conflict and stripping tasks. Trials varied ferry staffing, pilot priority, mine returns and field work. Discarded independent launches and field variants that caused own-bomb deaths.
+* **Combat.** Exclude healing and carrying ants individually. Pick targets by pack distance and HP, vary retreat thresholds from two to four HP and finish adjacent weakened targets. Step away from hazards after a kill. Hunt locally vulnerable enemies without the opening wait in 187.
+* **Matched Hard duels.** Seeds 1-5, both seats, latency 3. Score wins fell from 47/90 to 38/90. SMALL rose from 2/10 to 6/10. Across the same nine maps in 187, wins fell from 14/90 to 9/90. On the extended sets TREASURE fell from 69/100 to 4/100 and ISLANDS from 5/20 to 1/20. Empty Bomber idle samples rose from 42.66% to 65.09% on ISLANDS. POPcOrN scored in 9/20 games, up from 7/20, but mean points fell from 365 to 30. Check pilot survival and return routes before rollout.
+* **Safety.** Across 310 score games, 90 in 187 and six team games, Commander recorded zero simultaneous releases, focus collisions or accidental own-bomb deaths. Six repeated replay hashes matched between compilers.
+
 ## Phase 5 food control and score defense
 
 **TL;DR** In matched Hard duels, Commander won 47/90 on nine maps, up from 43/90. The six shipped maps went from 24/60 to 27/60. The opening on POPcOrN still needs work.

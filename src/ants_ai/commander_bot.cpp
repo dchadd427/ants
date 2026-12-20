@@ -12,6 +12,27 @@
 namespace ants::ai {
 namespace {
 
+GateTask::Params guiding(const BotContext& context, const CommanderParams& params) {
+    GateTask::Params p;
+    // Filtered staging clicks are replanned at the next look.
+    p.blocked_ticks = 1;
+    // A steady stream can preselect the next ant. Mixed trip lengths
+    // make early entry clicks collide with the departing ant.
+    int fastest = 0, slowest = 0;
+    if (context.map) {
+        for (const auto& pile : context.map->piles()) {
+            const auto trip = MapInfo::trip_ticks_for_cost(pile.approach[context.seat].cost);
+            if (trip < 0) continue;
+            if (!fastest || trip < fastest) fastest = trip;
+            slowest = std::max(slowest, trip);
+        }
+    }
+    if (fastest && static_cast<uint32_t>(slowest - fastest) <= params.focus_ticks)
+        p.latency_ticks = params.focus_ticks + context.profile.reaction_delay;
+    p.door_yield = true;
+    return p;
+}
+
 HarvestTask::Params harvesting() {
     HarvestTask::Params p;
     p.extra_types = 0x3f;
@@ -30,11 +51,18 @@ CommanderBot::CommanderBot(Level level) : level_(level) {}
 CommanderBot::~CommanderBot() = default;
 
 CommanderBot::State::State(Level level, const BotContext& c)
-    : params(CommanderParams::for_level(level)), profile(c.profile), trace(c.trace), rng(c.rng_seed), harvest(1, harvesting()) {
+    : params(CommanderParams::for_level(level)), profile(c.profile), trace(c.trace), rng(c.rng_seed), harvest(1, harvesting()),
+      doorway(11, guiding(c, params)) {
     // All levels use the same mechanics. Profile timings come from BotController.
     profile.value_aware_piles = true;
     profile.max_ants_per_pile = 8;
     tactics.plan = plan_for(Level::Hard);
+    guide = level == Level::Hard;
+    tactics.plan.bridge_headon = true;
+    tactics.plan.strip_fight = true;
+    ledger.set_rank(field_work.id(), 6);
+    ledger.set_rank(headon.id(), 6);
+    ledger.set_rank(strip.id(), 5);
     tactics.plan.fight_plan = true;
     tactics.plan.bomb_detour = 2;
     ExpeditionTask::Params route;
@@ -177,6 +205,7 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
             s.last_reset_until = s.reset_until;
         } else s.reset_ant = 0;
     }
+    s.doorway.on_command(c, fate == Fate::Sent ? fate : Fate::Filtered, tick);
     s.harvest.on_command(c, fate, tick);
     s.link.on_command(c, fate, tick);
     s.recruits.on_command(c, fate, tick);
@@ -184,6 +213,7 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
     s.tokens.on_command(c, fate, tick);
     s.crew.on_command(c, fate, tick);
     s.raiders.on_command(c, fate, tick);
+    s.field_work.on_command(c, fate, tick);
     s.breach.on_command(c, fate, tick);
     s.ferry.on_command(c, fate, tick);
     if (fate != Fate::Sent) {
@@ -230,6 +260,8 @@ void CommanderBot::think(const BotView& v, Orders& orders) {
 void CommanderBot::State::run(const BotView& v, Orders& out) {
     refusals.look(v);
     ledger.forget_missing(v.mine());
+    // Temporary harvest exclusions must never block a later doorway click.
+    ledger.release_all(reserved);
     for (auto it = members.begin(); it != members.end();) {
         if (std::none_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) { return a.id == it->first; })) {
             flights.erase(it->first);
@@ -238,6 +270,16 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         } else ++it;
     }
     for (const auto& a : v.mine()) {
+        auto& member = members[a.id];
+        if (!a.idle() || a.holding || a.carried_points || v.has_pending_path(a.id)) member.waiting = false;
+        else if (!member.waiting) {
+            member.waiting = true;
+            member.idle_since = v.tick();
+        } else if (v.tick() - member.idle_since >= 2ull * profile.reaction_delay) {
+            member.action = Action::Harvest;
+            member.retry = 0;
+            member.waiting = false;
+        }
         if (a.type == Type::Bomber) {
             ++stats.bomber_samples;
             if (a.idle() && !a.holding && !v.has_pending_path(a.id)) ++stats.bomber_idle;
@@ -250,8 +292,12 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         auto& m = members[a.id];
         if (a.idle() && v.tick() >= m.retry && (m.action == Action::Ignite || m.action == Action::Extinguish ||
             m.action == Action::Bridge)) m.action = Action::Harvest;
-        if (m.action == Action::Heal && a.hp > 3) m.action = Action::Harvest;
-        if (!a.takes_orders() || a.holding || a.hp > 3 || !home.present || !v.hill_enterable()) continue;
+        if (!m.retreat_hp) m.retreat_hp = 2 + static_cast<int>(rng.below(3));
+        const bool finish_hit = std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
+            return e.team != v.ally() && e.hp && e.hp <= 2 && a.tile.chebyshev_dist(e.tile) <= 1;
+        });
+        if (m.action == Action::Heal && (a.hp > m.retreat_hp || finish_hit)) m.action = Action::Harvest;
+        if (!a.takes_orders() || a.holding || a.hp > m.retreat_hp || finish_hit || !home.present || !v.hill_enterable()) continue;
         if (m.action == Action::Heal && !a.idle()) continue;
         Tile destination = home.entrance;
         if (!v.bombs().empty() && !heal_route(v, a, destination)) continue;
@@ -262,11 +308,35 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
             return;
         }
     }
+    if (target && std::none_of(v.others().begin(), v.others().end(), [&](const AntView& e) { return e.id == target; })) {
+        target = 0;
+        for (const auto& a : v.mine()) {
+            if (!a.idle() || a.holding || v.has_pending_path(a.id) ||
+                std::find(focus.begin(), focus.end(), a.id) == focus.end() || !on_hazard_edge(v.grid(), a.tile, a.type)) continue;
+            const Tile dest = find_safe_inland_tile(v, v.seat(), a, {});
+            if (dest.x < 0) continue;
+            Orders step;
+            step.move({a.id}, dest);
+            if (issue(v, out, step.intents().front())) return;
+        }
+    }
     if (v.game_mode() == sim::GameMode::Kills187) {
-        combat(v, out);
+        if (!combat(v, out) && phase == SquadPhase::Engage && v.others().size() > 1) hunt(v, out);
         return;
     }
     if (reset_trapped(v, out)) return;
+    if (sealed && minefield && pocket(v, out)) return;
+    if (hunt(v, out)) return;
+    if (raid.x >= 0) {
+        for (const auto& a : v.mine()) {
+            if (a.type != Type::Thief || a.holding || a.carried_points || !a.idle() || v.has_pending_path(a.id)) continue;
+            auto& m = members[a.id];
+            if ((long_haul || crossing.active() || m.action == Action::Raid) && !raid_open(v, a)) {
+                ledger.release(a.id, raiders.id());
+                if (release_thief(v, out, a, m)) return;
+            }
+        }
+    }
     if ((lockout || pursuit) && finish(v, out)) return;
     if (control(v, out)) return;
     if (lockout || pursuit) {
@@ -276,14 +346,22 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     if (std::any_of(v.bombs().begin(), v.bombs().end(), [&](const BombView& bomb) {
         return bomb.owner != v.seat() && bomb.owner != v.ally();
     }) && route_food(v, out)) return;
+    // Keep a loaded pilot's route alive even after another island opens.
+    if (!minefield && !islands.flights().empty()) {
+        for (const auto& a : v.mine()) {
+            if (a.holding && a.type == Type::Bomber && a.idle() && !v.has_pending_path(a.id) &&
+                v.map()->ant_component(v.seat(), a.tile) != v.map()->hill_component(v.seat()) &&
+                !serving(v, v.map()->ant_component(v.seat(), a.tile)) && vault(v, out, a)) return;
+        }
+    }
     if (sealed) {
         if (island_orders(v, out)) return;
         const bool recruiting = crossing.active() && !islands.token_groups().empty();
         // Give the expedition first claim on pilots until the initial
         // ferry cycle is established. Then fly spare carriers to food.
-        if (((!recruiting || v.tick() > 3400) && vault_orders(v, out)) || deposit(v, out)) return;
-        if (recruiting) dispatch_task(tokens, v, out);
-        else if (crossing.active()) economy(v, out);
+        if (((!recruiting || (staffed && ferrying)) && vault_orders(v, out)) || deposit(v, out)) return;
+        if (recruiting && dispatch_task(tokens, v, out)) return;
+        if (!pickup(v, out)) economy(v, out);
         return;
     }
     if (deposit(v, out)) return;
@@ -322,7 +400,7 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
 CommanderBot::State::Role CommanderBot::State::assignment(uint32_t id) const {
     const auto owner = ledger.owner(id);
     if (owner == raiders.id()) return Role::Thief;
-    if (owner == breach.id() || flights.count(id)) return Role::Vault;
+    if (owner == field_work.id() || owner == breach.id() || flights.count(id)) return Role::Vault;
     if (owner == miners.id() || owner == traps.id()) return Role::Bomber;
     if (owner == crew.id()) return Role::Expedition;
     if (owner == ferry.id()) return Role::Ferry;
@@ -335,10 +413,24 @@ CommanderBot::State::Role CommanderBot::State::assignment(uint32_t id) const {
 bool CommanderBot::State::island_orders(const BotView& v, Orders& out) {
     Orders scratch;
     TaskContext context{v, scratch, ledger, profile, *v.map(), v.seat()};
-    if (!crossing.probe(context)) return false;
+    if (!crossing.probe(context)) {
+        staffed = ferrying = false;
+        return false;
+    }
+    staffed = std::count_if(v.mine().begin(), v.mine().end(), [](const AntView& a) {
+        return a.type == Type::Swimmer && a.hp;
+    }) >= 2;
+    ferrying = serving(v, -1);
+    const bool across = std::any_of(v.piles().begin(), v.piles().end(), [&](const PileView& p) {
+        const auto* info = v.map()->pile(p.index);
+        return info && !info->approach[v.seat()].reachable();
+    });
+    tactics.wants[static_cast<size_t>(Type::Swimmer)] = across ? 3 : 2;
+    if (dispatch_task(headon, v, out)) return true;
     if (!sealed) {
+        if (dispatch_task(strip, v, out)) return true;
         // Contest the exposed land pile before committing to the lake.
-        if (v.tick() < 1000) {
+        if (!ferrying && !staffed) {
             for (const auto& p : v.piles()) {
                 const auto* pile = v.map()->pile(p.index);
                 if (!pile || (limits.count(p.index) && !limits.at(p.index))) continue;
@@ -361,56 +453,42 @@ bool CommanderBot::State::island_orders(const BotView& v, Orders& out) {
     }
     tactics.island_play = true;
     tactics.surplus = harvest.unplaced();
-    // Leave the first digger on flower recruitment. Once ferries have
-    // had time to establish their loops, open longer links for cargo.
-    tactics.plan.bridge_loaded = v.tick() > 6000;
+    tactics.plan.bridge_loaded = staffed && ferrying && std::any_of(v.mine().begin(), v.mine().end(),
+        [](const AntView& a) { return a.holding && a.type != Type::Swimmer && a.idle(); });
     raiders.set_launching(true);
-    tactics.endraid = v.tick() >= tactics.plan.endraid_from && v.ticks_left() > 2400;
+    tactics.endraid = raid.x >= 0 && (scarce || (staffed && ferrying));
     tactics.wants[static_cast<size_t>(Type::Thief)] = tactics.endraid ? 2 : 0;
-    tactics.wants[static_cast<size_t>(Type::Swimmer)] = 2;
-    // Block theft at the hill once the launch crew has finished.
-    if (v.tick() > 2200 && raid.x >= 0) {
-        const auto& hill = v.map()->hill(v.seat());
+    if (staffed && defend_until > v.tick() && raid.x >= 0) {
+        const auto site = choke(v);
         for (const auto& a : v.mine()) {
             if (a.type != Type::Bomber || a.holding || !a.idle() || v.has_pending_path(a.id) ||
                 v.map()->ant_component(v.seat(), a.tile) != v.map()->hill_component(v.seat()) ||
                 members[a.id].retry > v.tick() || ledger.owner(a.id) == crew.id()) continue;
-            for (Tile t : east_tiles(hill)) {
-                if (bomb_ground(v.grid(), t) && cast(v, out, a, members[a.id], t, Action::Plant)) return true;
-            }
+            if (cast(v, out, a, members[a.id], site, Action::Plant)) return true;
         }
     }
     // Fly the initial crew to the token row. Spare ants can then
     // recruit at flower drops while Swimmers maintain links and ferry.
-    return dispatch_task(crew, v, out) || dispatch_task(miners, v, out) || dispatch_task(recruits, v, out) ||
-           dispatch_task(link, v, out) || dispatch_task(raiders, v, out) || dispatch_task(ferry, v, out) ||
-           dispatch_task(traps, v, out);
+    return dispatch_task(crew, v, out) || dispatch_task(strip, v, out) || dispatch_task(miners, v, out) ||
+           dispatch_task(recruits, v, out) || dispatch_task(link, v, out) || dispatch_task(raiders, v, out) ||
+           dispatch_task(ferry, v, out) || dispatch_task(traps, v, out);
 }
 
-// One doorway click instead of a sequence of staging clicks. Trade a tile
-// of walking for ten points of cargo. Leave time for other jobs on busy hills.
 bool CommanderBot::State::deposit(const BotView& v, Orders& out) {
-    const auto& home = v.map()->hill(v.seat());
-    if (v.tick() < bank_after || !home.present) return false;
-    const AntView* first = nullptr;
-    const auto cost = [&](const AntView& a) {
-        const int32_t dx = std::abs(a.tile.x - home.queue.x);
-        const int32_t dy = std::abs(a.tile.y - home.queue.y);
-        return 10 * std::max(dx, dy) + 4 * std::min(dx, dy) - a.carried_points;
-    };
-    for (const auto& a : v.mine()) {
-        if (!a.holding || !a.takes_orders() || a.tile.chebyshev_dist(home.queue) > 10) continue;
-        if (!first || cost(a) < cost(*first)) first = &a;
+    if (!v.hill_enterable()) return false;
+    if (guide) {
+        if (v.tick() < next_focus) return false;
+        const auto& hill = v.map()->hill(v.seat());
+        if (crossing.active() && std::none_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
+            return a.holding && a.tile.chebyshev_dist(hill.queue) <= 8;
+        })) return false;
+        return dispatch_task(doorway, v, out);
     }
-    if (first) {
-        Orders deposit;
-        deposit.move({first->id}, home.entrance, Priority::Urgent);
-        if (issue(v, out, deposit.intents().front())) {
-            // Leave longer gaps for escorts in a busy land economy.
-            const auto gap = crossing.active() || long_haul ? 39u : 55u;
-            bank_after = v.tick() + (v.mine().size() <= 3 ? 23u : gap);
-            return true;
-        }
+    for (const auto& a : v.mine()) {
+        if (!a.holding || !a.idle() || v.has_pending_path(a.id)) continue;
+        Orders bank;
+        bank.move({a.id}, v.map()->hill(v.seat()).entrance, Priority::Urgent);
+        if (issue(v, out, bank.intents().front())) return true;
     }
     return false;
 }
@@ -419,29 +497,33 @@ bool CommanderBot::State::dispatch_task(Task& task, const BotView& v, Orders& ou
     Orders candidates;
     TaskContext context{v, candidates, ledger, profile, *v.map(), v.seat()};
     task.step(context);
+    // GateTask emits takeovers before entry. With one click, admit the
+    // entrance first and let the task re-evaluate unissued slots.
+    if (&task == &doorway) std::reverse(candidates.edit().begin(), candidates.edit().end());
     // Release unissued proposals without teaching the task that the
     // destination was bad. Only issue() can consume the current click.
     uint32_t accepted = 0;
     for (const auto& in : candidates.intents()) {
         if (in.chain && in.chain == accepted) continue;
         if (issue(v, out, in, &candidates)) accepted = in.chain;
-        else task.on_command(in.command, Fate::Expired, v.tick());
+        else task.on_command(in.command, &task == &doorway ? Fate::Filtered : Fate::Expired, v.tick());
     }
     return !out.intents().empty();
 }
 
 void CommanderBot::State::economy(const BotView& v, Orders& out) {
-    constexpr TaskId reserved = 2;
-    ledger.release_all(reserved);
     ledger.set_rank(reserved, 10);
     for (const auto& a : v.mine()) {
         auto& m = members[a.id];
-        if (assignment(a.id) != m.role) continue;
+        if (a.holding || a.carried_points || assignment(a.id) != m.role) continue;
         const bool fetching = (long_haul || crossing.active()) && v.tick() < m.retry;
-        if ((lockout && (a.type == Type::Combat || a.type == Type::Fire || a.type == Type::Swimmer)) ||
-            (pursuit && (a.type == Type::Thief || a.type == Type::Swimmer)) ||
-            m.role == Role::Assault || m.action != Action::Harvest || fetching) ledger.take(a.id, reserved);
+        if ((minefield && a.hp <= GateInfo::kBombHp) || (lockout && (a.type == Type::Combat || a.type == Type::Fire || a.type == Type::Swimmer)) ||
+            (pursuit && a.type == Type::Swimmer) ||
+            (m.role == Role::Assault && defend_until > v.tick()) || m.action != Action::Harvest || fetching) ledger.take(a.id, reserved);
     }
+    auto p = harvesting();
+    p.rescue = !guide || !doorway.usable();
+    harvest.set_params(p);
     dispatch_task(harvest, v, out);
 }
 

@@ -68,6 +68,42 @@ struct Routes {
 
 }  // namespace
 
+// Find the cheapest accessible approach from a real hostile position.
+// Keep the queue clear for our own outgoing workers.
+CommanderBot::State::Tile CommanderBot::State::choke(const BotView& v) const {
+    const auto& hill = v.map()->hill(v.seat());
+    std::vector<Tile> starts;
+    for (const auto& e : v.others()) if (e.team != v.ally() && e.hp) starts.push_back(e.tile);
+    if (starts.empty()) return {-1, -1};
+    const Routes routes(v);
+    const auto field = routes.search(starts, false);
+    Tile site{-1, -1};
+    auto best = Routes::infinity;
+    for (Tile d : steps) {
+        const Tile t{hill.raid.x + d.x, hill.raid.y + d.y};
+        if (!v.grid().in_bounds(t) || !bomb_ground(v.grid(), t) || t.chebyshev_dist(hill.queue) <= 1) continue;
+        const auto cost = field.cost[routes.index(t)];
+        if (cost < best) {
+            site = t;
+            best = cost;
+        }
+    }
+    return site;
+}
+
+bool CommanderBot::State::raid_open(const BotView& v, const AntView& a) const {
+    if (leader >= sim::MAX_PLAYERS || raid.x < 0) return false;
+    const auto hole = v.map()->hill(leader).raid;
+    const Routes routes(v);
+    const auto field = routes.search({a.tile}, false);
+    for (Tile d : steps) {
+        const Tile entry{hole.x + d.x, hole.y + d.y};
+        if (v.grid().in_bounds(entry) && !v.grid().has_bomb_at(entry) &&
+            field.cost[routes.index(entry)] < routes.penalty) return true;
+    }
+    return false;
+}
+
 // Follow the live approach to an enemy hill. An existing land connection
 // beats digging. A defensive cut must lie on a complete, dry route.
 bool CommanderBot::State::finish(const BotView& v, Orders& out) {
@@ -88,7 +124,9 @@ bool CommanderBot::State::finish(const BotView& v, Orders& out) {
             (pursuit && i != leader)) continue;
         int64_t best = Routes::infinity;
         Tile end{-1, -1};
-        for (Tile t : east_tiles(map.hill(i))) {
+        for (Tile d : steps) {
+            const auto hole = map.hill(i).raid;
+            const Tile t{hole.x + d.x, hole.y + d.y};
             if (!v.grid().in_bounds(t) || field.cost[routes.index(t)] >= best) continue;
             best = field.cost[routes.index(t)];
             end = t;
@@ -239,7 +277,7 @@ bool CommanderBot::State::route_food(const BotView& v, Orders& out) {
         }
         if (issue(v, out, order.intents().front())) return true;
     }
-    return assigned;
+    return false;
 }
 
 bool CommanderBot::State::reset_trapped(const BotView& v, Orders& out) {

@@ -120,7 +120,7 @@ void CommanderBot::State::assess_food(const BotView& v) {
         else if (opening_race && !z.frontier) limits[p.index] = 0;
         else if (z.ratio > 145) {
             const bool steal = !z.opposition && p.value >= 25 && z.ratio <= 250;
-            limits[p.index] = steal || ((scarce || v.ticks_left() <= 1200) && z.opposition < 20) ? 1u : 0u;
+            limits[p.index] = steal || (scarce && z.opposition < 20) ? 1u : 0u;
         } else if (best >= 0 && z.ratio < 55 && v.score() >= 200 &&
                    info->approach[v.seat()].cost >= frontier_cost && z.power == 0) limits[p.index] = 0;
         else if (z.allies) limits[p.index] = 1;
@@ -134,41 +134,39 @@ void CommanderBot::State::command(const BotView& v) {
     const bool brawl = v.game_mode() == sim::GameMode::Kills187;
     const bool opening = !plan.initialized;
     next_plan = v.tick() + params.cadence;
-    if (!brawl && (opening || v.fog_of_war() || gates.bomb_cell_count() != static_cast<int32_t>(v.bombs().size()) ||
-                   gates.fire_cell_count() != static_cast<int32_t>(v.fire_walls().size()))) {
-        gates = GateInfo::analyse(map, v.grid(), v.seat());
-        // Keep the take-off geometry when a planted bomb covers its own site.
+    if (!brawl) {
+        std::vector<Tile> obstacles;
+        for (const auto& b : v.bombs()) obstacles.push_back(b.tile);
+        for (const auto& f : v.fire_walls()) obstacles.push_back(f.tile);
+        const auto& mask = v.walkable_mask(v.seat());
+        if (opening || terrain != mask || obstacles != hazards || v.fog_of_war()) {
+            gates = GateInfo::analyse(map, v.grid(), v.seat());
+            terrain = mask;
+            hazards = std::move(obstacles);
+        }
+        // Keep take-off geometry even when a planted bomb covers its site.
         if (opening || v.fog_of_war()) islands = IslandInfo::analyse(map, v.grid(), v.seat());
-    }
-    if (opening && !brawl) {
-        opening_crew = v.mine().size();
-        sealed = gates.walled();
+        const bool reachable = std::any_of(gates.piles().begin(), gates.piles().end(), [&](const GateTarget& g) {
+            return g.free() && std::any_of(v.piles().begin(), v.piles().end(),
+                [&](const PileView& p) { return p.index == g.index; });
+        });
+        const bool was_sealed = sealed;
+        sealed = !reachable && !v.piles().empty() && gates.home() >= 0;
+        if (was_sealed && !sealed) {
+            breach.cancel(ledger);
+            field_work.cancel(ledger);
+            for (const auto& a : v.mine()) {
+                if (!a.holding || map.walking_cost(v.seat(), a.tile) >= 0) flights.erase(a.id);
+            }
+        }
+        if (opening) opening_crew = v.mine().size();
         long_haul = !sealed && !map.piles().empty() && std::none_of(map.piles().begin(), map.piles().end(), [&](const auto& p) {
             const auto& path = p.approach[v.seat()];
             return path.reachable() && path.cost < 700;
         });
-        minefield = sealed && gates.bomb_cell_count() > 0;
-        tactics.gate_map = minefield;
-    }
-    // A mixed map can run out of local food before its walled pockets.
-    // Switch only if there is a pilot and a round trip to a live pile.
-    if (!brawl && !sealed && !islands.flights().empty() && !v.piles().empty() &&
-        std::any_of(v.mine().begin(), v.mine().end(), [](const AntView& a) { return a.type == Type::Bomber; }) &&
-        std::none_of(v.piles().begin(), v.piles().end(), [&](const PileView& p) {
-            const auto* info = map.pile(p.index);
-            return !info || info->approach[v.seat()].reachable();
-        })) {
-        const auto home = map.hill_component(v.seat());
-        for (const auto& side : islands.components()) {
-            if (side.piles.empty() || side.id == home ||
-                std::none_of(v.piles().begin(), v.piles().end(), [&](const PileView& p) {
-                    return std::find(side.piles.begin(), side.piles.end(), p.index) != side.piles.end();
-                })) continue;
-            if (!islands.flights_between(home, side.id).empty() && !islands.flights_between(side.id, home).empty()) {
-                sealed = true;
-                break;
-            }
-        }
+        // A temporary launch bomb on an island is not a map minefield.
+        if (opening) minefield = sealed && gates.bomb_cell_count() > 0;
+        tactics.gate_map = sealed && minefield;
     }
     bridge = mine = fire = raid = Tile{-1, -1};
     for (const auto& gate : gates.piles()) {
@@ -180,7 +178,9 @@ void CommanderBot::State::command(const BotView& v) {
         const auto home = map.hill_component(v.seat());
         if (ch.a != home && ch.b != home) continue;
         const auto* far = islands.component(ch.a == home ? ch.b : ch.a);
-        if (!far || far->piles.empty()) continue;
+        if (!far || std::none_of(v.piles().begin(), v.piles().end(), [&](const PileView& p) {
+            return std::find(far->piles.begin(), far->piles.end(), p.index) != far->piles.end();
+        })) continue;
         for (size_t i = 0; i < ch.tiles.size(); ++i) {
             const Tile t = ch.tiles[ch.a == home ? i : ch.tiles.size() - 1 - i];
             if (bridge_water(v.grid(), t) && !v.grid().get_cell(t).has_completed_bridge()) {
@@ -202,7 +202,8 @@ void CommanderBot::State::command(const BotView& v) {
     }
     const bool danger = hill.present && !brawl && (earliest_enemy_contact_ticks(v, hill.raid, 60) <= 60 ||
         std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
-            return e.team != v.ally() && e.type == Type::Thief && e.tile.chebyshev_dist(hill.raid) <= 8;
+            return e.team != v.ally() && e.type == Type::Thief &&
+                (e.tile.chebyshev_dist(hill.raid) <= 8 || (map.walking_cost(v.seat(), e.tile) >= 0 && v.score() > 0));
         }));
     if (danger) defend_until = v.tick() + 240;
     const bool blocked = fire.x >= 0 || mine.x >= 0;
@@ -211,7 +212,7 @@ void CommanderBot::State::command(const BotView& v) {
         empty ? 20u : 100u, v.tick() < defend_until ? 240u : 10u,
         brawl ? 500u : loot >= 50 ? 140u : 0u,
         blocked ? 160u : 0u, bridge.x >= 0 ? 135u : 0u,
-        v.ticks_left() <= 1200 || empty ? 180u : 0u
+        scarce || empty ? 180u : 0u
     };
     const bool decisive = !brawl && scarce && v.score() != loot;
     if (decisive) scores[static_cast<size_t>(ColonyGoal::Endgame)] = 400;
@@ -222,13 +223,28 @@ void CommanderBot::State::command(const BotView& v) {
     pursuit = decisive && plan.goal == ColonyGoal::Endgame && v.score() < loot;
     Budget budget;
     switch (plan.goal) {
-        case ColonyGoal::Economy: break;
+        case ColonyGoal::Economy:
+            if (escort.x >= 0 && earliest_enemy_contact_ticks(v, escort, 60) <= 60) budget.fighters = 2;
+            break;
         case ColonyGoal::Defend:
-            budget.fighters = v.mine().size() >= 6 ? 2u : 0u;
+            budget.fighters = danger ? 3u : 2u;
+            if (danger) {
+                const auto site = choke(v);
+                if (site.x >= 0) {
+                    fire = site;
+                    if (std::any_of(v.mine().begin(), v.mine().end(), [](const AntView& a) { return a.type == Type::Fire; })) {
+                        budget.fire = 1;
+                    } else {
+                        mine = site;
+                        budget.bombers = 1;
+                    }
+                }
+            }
             budget.thieves = raid.x >= 0 ? 1u : 0u;
             break;
         case ColonyGoal::Raid:
-            budget.fighters = brawl ? std::min<size_t>(v.mine().size(), profile.max_ants_per_command) : 0;
+            budget.fighters = brawl ? std::min<size_t>(v.mine().size(), profile.max_ants_per_command) :
+                (escort.x >= 0 || long_haul ? 3u : 0u);
             budget.thieves = brawl ? 0u : 2u;
             break;
         case ColonyGoal::Breach:
@@ -241,25 +257,6 @@ void CommanderBot::State::command(const BotView& v) {
             budget.fighters = empty ? 4u : 0u;
             break;
     }
-    // Keep workers on food until it runs out. A pair of Combat Ants
-    // can hunt carriers while Fire seals the three thief approaches.
-    if (!brawl && hill.present && plan.goal != ColonyGoal::Breach) {
-        if (std::count_if(v.mine().begin(), v.mine().end(), [](const AntView& a) { return a.type == Type::Combat; }) >= 2)
-            budget.fighters = 3;
-        const Tile flank{hill.raid.x + 1, hill.raid.y};
-        if ((raid.x >= 0 || danger) && bomb_ground(v.grid(), flank)) {
-            mine = flank;
-            budget.bombers = 1;
-        }
-        for (const auto& t : east_tiles(hill)) {
-            if (bomb_ground(v.grid(), t)) {
-                fire = t;
-                budget.fire = 1;
-                break;
-            }
-        }
-    }
-
     if (long_haul) budget.thieves = 0;
     if (crossing.active() && !sealed) budget.swimmers = 0;
     allocate(v, sealed ? Budget{} : budget);

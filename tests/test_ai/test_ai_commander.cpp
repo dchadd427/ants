@@ -132,23 +132,31 @@ void run_commander_tests() {
         for (const auto& e : rig.sent) if (e.second.type == CommandType::GroupAttack) ASSERT_TRUE(e.second.ants.size() == 2);
     } TEST_END();
 
-    TEST_CASE("Commander 4b. The mine detail walks to the flank, plants once, returns and harvests") {
-        sim::SimulationEngine sim;
-        empty_field(sim);
-        sim.spawn_unit(0, sim::AntType::Bomber, {15, 12});
-        sim.set_player_score(1, 300);
-        add_pile(sim, 18, 12, 20, 5);
-        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard));
-        rig.run(1000);
-        ASSERT_TRUE(rig.sent.size() >= 4);
-        ASSERT_TRUE(rig.sent[0].second.type == CommandType::GroupMove);
-        ASSERT_TRUE(rig.sent[1].second.type == CommandType::GroupSpecial);
-        ASSERT_TRUE(rig.sent[2].second.type == CommandType::GroupMove);
-        ASSERT_TRUE(rig.sent[2].second.tile_x == rig.map().hill(0).queue.x);
-        ASSERT_TRUE(rig.sent[2].second.tile_y == rig.map().hill(0).queue.y);
-        ASSERT_TRUE(rig.proposed_count(CommandType::GroupSpecial) == 1);
-        ASSERT_TRUE(sim.grid().has_bomb_at({8, 6}));
-        ASSERT_TRUE(sim.get_player_score(0) > 0);
+    TEST_CASE("Commander 4b. Mine detail protects an actual approach and otherwise works food") {
+        for (bool threat : {false, true}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.spawn_unit(0, sim::AntType::Bomber, {15, 12});
+            sim.set_player_score(1, 300);
+            if (threat) sim.spawn_unit(1, sim::AntType::Thief, {15, 6});
+            add_pile(sim, 18, 12, 20, 5);
+            Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard));
+            rig.run(800);
+            if (!threat) {
+                ASSERT_TRUE(rig.proposed_count(CommandType::GroupSpecial) == 0);
+                ASSERT_TRUE(sim.get_player_score(0) > 0);
+            } else {
+                ASSERT_TRUE(rig.proposed_count(CommandType::GroupSpecial) > 0);
+                for (const auto& sent : rig.sent) {
+                    const auto& c = sent.second;
+                    if (c.type != CommandType::GroupSpecial) continue;
+                    const TileCoord site{c.tile_x, c.tile_y};
+                    ASSERT_TRUE(site.chebyshev_dist(rig.map().hill(0).raid) == 1);
+                    ASSERT_TRUE(site != rig.map().hill(0).queue);
+                    break;
+                }
+            }
+        }
     } TEST_END();
 
     TEST_CASE("Commander 4c. Two Combat Ants engage together while a worker stays on food") {
@@ -450,5 +458,103 @@ void run_commander_tests() {
         ASSERT_TRUE(!rig.sent.empty());
         ASSERT_TRUE(rig.sent.front().second.tile_x == 24);
         ASSERT_TRUE(sim.get_player_score(1) < 600);
+    } TEST_END();
+
+    TEST_CASE("Commander 17. Hard stages carriers at the doorway with one selection per release") {
+        sim::SimulationEngine sim;
+        sim.init_test_world(60, 60, 5, 14400 * sim::TICK_MS);
+        sim.grid_mut().set_anthill(0, {26, 26});
+        sim.grid_mut().set_anthill(1, {4, 4});
+        for (int i = 0; i < 6; ++i) {
+            const auto id = sim.spawn_unit(0, sim::AntType::Worker, {23 + i, 20});
+            sim.set_unit_holding_for_scenario(id, 50);
+        }
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard));
+        rig.run(600);
+        const auto& hill = rig.map().hill(0);
+        bool staged = false, entered = false;
+        uint64_t prev = 0;
+        for (const auto& sent : rig.sent) {
+            ASSERT_TRUE(sent.first > prev);
+            prev = sent.first;
+            const TileCoord t{sent.second.tile_x, sent.second.tile_y};
+            staged |= t.y == hill.queue.y && t.chebyshev_dist(hill.queue) <= 1;
+            entered |= t == hill.entrance;
+        }
+        ASSERT_TRUE(staged && entered);
+        ASSERT_TRUE(sim.get_player_score(0) >= 200);
+        ASSERT_TRUE(rig.as<CommanderBot>().stats().simultaneous_violations == 0);
+    } TEST_END();
+
+    TEST_CASE("Commander 18. An isolated worker takes a local hat and an opening releases harvesters") {
+        for (bool outer : {false, true}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            for (uint32_t y = 0; y < 60; ++y) sim.grid_mut().place_firewall(20, y, 1);
+            add_pile(sim, 27, 12, 20, 5);
+            sim.spawn_unit(0, sim::AntType::Worker, {outer ? 22 : 14, 12});
+            if (outer) {
+                sim.grid_mut().place_bomb(20, 40, 1);
+                sim.grid_mut().place_powerup(23, 12, 5);
+            }
+            Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard));
+            rig.run(40);
+            if (outer) {
+                ASSERT_TRUE(!rig.sent.empty());
+                ASSERT_TRUE(rig.sent.front().second.tile_x == 23 && rig.sent.front().second.tile_y == 12);
+            } else {
+                ASSERT_TRUE(rig.sent.empty());
+                sim.grid_mut().clear_firewall(20, 12);
+                rig.run(900);
+                ASSERT_TRUE(sim.get_player_score(0) > 0);
+            }
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander 19. A blocked thief takes a useful hat or harvests on this side") {
+        for (bool hat : {false, true}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.set_player_score(1, 500);
+            for (uint32_t y = 0; y < 60; ++y) sim.grid_mut().place_firewall(30, y, 1);
+            sim.spawn_unit(0, sim::AntType::Thief, {15, 12});
+            add_pile(sim, 18, 12, 20, 5);
+            if (hat) sim.grid_mut().place_powerup(15, 13, 5);
+            Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard));
+            rig.tick();
+            ASSERT_TRUE(rig.proposed.size() == 1);
+            if (hat) ASSERT_TRUE(rig.proposed.front().second.tile_y == 13);
+            else ASSERT_TRUE(!harvest_targets(rig, sim, 0, 1).empty());
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander 20. A worker attacks a stranded adjacent thief") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        sim.spawn_unit(0, sim::AntType::Worker, {15, 12});
+        sim.spawn_unit(1, sim::AntType::Thief, {16, 12});
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard));
+        rig.tick();
+        ASSERT_TRUE(rig.proposed_count(CommandType::GroupAttack) == 1);
+    } TEST_END();
+
+    TEST_CASE("Commander 21. A healing member leaves two ready fighters to engage distant 187 enemies") {
+        sim::SimulationEngine sim;
+        sim.set_game_mode(sim::GameMode::Kills187);
+        empty_field(sim);
+        sim.set_hill_open_187(true);
+        const auto hurt = sim.spawn_unit(0, sim::AntType::Worker, {24, 25});
+        sim.get_unit(hurt).hp = 1;
+        sim.spawn_unit(0, sim::AntType::Worker, {25, 25});
+        sim.spawn_unit(0, sim::AntType::Worker, {26, 25});
+        sim.spawn_unit(1, sim::AntType::Worker, {40, 25});
+        sim.spawn_unit(1, sim::AntType::Worker, {41, 25});
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard));
+        rig.run(100);
+        ASSERT_TRUE(rig.sent.size() >= 2);
+        ASSERT_TRUE(rig.sent.front().second.ants.front() == hurt);
+        ASSERT_TRUE(rig.sent[1].second.type == CommandType::GroupAttack);
+        ASSERT_TRUE(rig.sent[1].second.ants.size() == 2);
+        for (auto id : rig.sent[1].second.ants) ASSERT_TRUE(id != hurt);
     } TEST_END();
 }

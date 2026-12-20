@@ -19,9 +19,10 @@ bool CommanderBot::State::safe_launch(const BotView& v, const AntView& a, Tile b
     if (!a.idle() || !clear_tile(v, bomb, a.id) || v.has_pending_path(a.id) || a.tile.chebyshev_dist(bomb) != 1) return false;
     const auto route = flights.find(a.id);
     const bool gate = breach.ant() == a.id && breach.goal().kind == GoalKind::Hop;
-    if (!gate && ledger.owner(a.id) != crew.id() && ledger.owner(a.id) != miners.id() && route == flights.end()) return false;
+    const bool bounce = sealed && minefield && a.holding && gates.component(a.tile) != gates.home();
+    if (!gate && !bounce && ledger.owner(a.id) != crew.id() && ledger.owner(a.id) != miners.id() && route == flights.end()) return false;
     const auto& grid = v.grid();
-    if (grid.get_cell(bomb).interactive_owner != v.seat() && !gate) return false;
+    if (grid.get_cell(bomb).interactive_owner != v.seat() && !gate && !bounce) return false;
     constexpr int dx[]{0, 1, 1, 1, 0, -1, -1, -1};
     constexpr int dy[]{-1, -1, 0, 1, 1, 1, 0, -1};
     for (uint8_t dir = 0; dir < 8; ++dir) {
@@ -29,6 +30,7 @@ bool CommanderBot::State::safe_launch(const BotView& v, const AntView& a, Tile b
         const auto hop = GateInfo::simulate(grid, bomb, dir);
         if (hop.end != HopEnd::Ground || hop.hp >= a.hp || grid.has_bomb_at(hop.land())) return false;
         for (auto t : hop.lands) if (!clear_tile(v, t, a.id)) return false;
+        if (bounce) return gates.component(hop.land()) == gates.home();
         if (gate) return true;
         if (route != flights.end()) {
             const auto& f = route->second;
@@ -52,7 +54,8 @@ bool CommanderBot::State::regroup(const BotView& v, const AntView& a) {
     m.retry = v.tick() + 200;
     auto choice = hop_choice(v);
     choice.near = map.hill(v.seat()).queue;
-    const auto hop = GateInfo::best_hop_between(gates, v.grid(), gates.component(a.tile), gates.home(), choice);
+    const auto component = gates.component(a.tile);
+    const auto hop = GateInfo::best_hop_between(gates, v.grid(), component, gates.home(), choice);
     if (!hop.bombs || hop.hp >= a.hp || !clear_tile(v, hop.land(), a.id)) return false;
     flights[a.id] = Flight{hop.from, hop.bomb, hop.land(), here, map.hill_component(v.seat())};
     return true;
@@ -113,8 +116,80 @@ bool CommanderBot::State::relay(const BotView& v, Orders& out, const AntView& ca
     return false;
 }
 
+// On landing, take the bite before a pickup can change the pilot's class.
+// A surviving carrier may be one safe map-mine chain away from home.
+bool CommanderBot::State::pocket(const BotView& v, Orders& out) {
+    for (const auto& a : v.mine()) {
+        if (!a.idle() || v.has_pending_path(a.id)) continue;
+        if (gates.component(a.tile) == gates.home()) {
+            if (a.holding && (ledger.owner(a.id) == breach.id() || a.hp <= GateInfo::kBombHp)) {
+                Orders bank;
+                bank.move({a.id}, v.map()->hill(v.seat()).entrance);
+                if (issue(v, out, bank.intents().front())) return true;
+            }
+            continue;
+        }
+        // Leave converted specialists to finish opening the corridor.
+        if (a.hp <= GateInfo::kBombHp || a.type == Type::Swimmer ||
+            (a.id == breach.ant() && breach.goal().powerup && a.type != Type::Bomber)) continue;
+        Orders order;
+        if (a.holding) {
+            const auto bounce = GateInfo::best_map_bomb_bounce(gates, v.grid(), a.tile, gates.home());
+            if (bounce.bombs && bounce.hp < a.hp) order.move({a.id}, bounce.bomb);
+            else {
+                if (a.type == Type::Bomber && gates.component(a.tile) >= 0) {
+                    auto choice = hop_choice(v);
+                    choice.near = v.map()->hill(v.seat()).queue;
+                    const auto back = GateInfo::best_hop_between(gates, v.grid(), gates.component(a.tile), gates.home(), choice);
+                    if (back.bombs && back.hp < a.hp && clear_tile(v, back.bomb, a.id) && clear_tile(v, back.land(), a.id)) {
+                        if (a.tile == back.from) order.special(a.id, back.bomb);
+                        else order.move({a.id}, back.from);
+                    }
+                }
+                // A dud or a previous crossing may have cleared a better take-off.
+                for (int dy = -1; dy <= 1 && order.intents().empty(); ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const Tile t{a.tile.x + dx, a.tile.y + dy};
+                        if (t == a.tile || !v.grid().in_bounds(t) || gates.component(t) < 0 || !clear_tile(v, t, a.id)) continue;
+                        const auto via = GateInfo::best_map_bomb_bounce(gates, v.grid(), t, gates.home());
+                        if (!via.bombs || via.hp >= a.hp) continue;
+                        order.move({a.id}, t);
+                        break;
+                    }
+                }
+            }
+        } else {
+            for (const auto& p : v.piles()) {
+                const auto* info = v.map()->pile(p.index);
+                if (!info) continue;
+                for (const auto t : info->cells) {
+                    if (a.tile.chebyshev_dist(t) <= 1 && v.grid().food_object_at_cell(t) >= 0 && !v.powerup_at(t)) {
+                        order.move({a.id}, t);
+                        break;
+                    }
+                }
+                if (!order.intents().empty()) break;
+            }
+        }
+        if (!order.intents().empty() && issue(v, out, order.intents().front())) return true;
+    }
+    return false;
+}
+
+bool CommanderBot::State::serving(const BotView& v, int32_t side) const {
+    const auto* island = side < 0 ? nullptr : islands.component(side);
+    for (const auto& a : v.mine()) {
+        uint32_t pile{};
+        if (a.type != Type::Swimmer || !a.hp || (a.idle() && !a.holding && !v.has_pending_path(a.id)) ||
+            !ferry.assigned_pile(a.id, pile)) continue;
+        if (side < 0 || (island && std::find(island->piles.begin(), island->piles.end(), pile) != island->piles.end())) return true;
+    }
+    return false;
+}
+
 bool CommanderBot::State::vault_orders(const BotView& v, Orders& out) {
     if (minefield) {
+        if (!v.fire_walls().empty() && dispatch_task(field_work, v, out)) return true;
         // A lost opening pilot can leave the gate waiting for a local
         // replacement that we cannot afford. Replan from surviving crews.
         if (!v.fire_walls().empty() && v.score() < 200 && v.mine().size() < opening_crew) {
@@ -141,20 +216,21 @@ bool CommanderBot::State::vault_orders(const BotView& v, Orders& out) {
             return b.type == Type::Worker && b.holding && b.hp > 2 && flights.count(b.id) &&
                 v.map()->ant_component(v.seat(), b.tile) == v.map()->ant_component(v.seat(), a.tile);
         })) continue;
-        if (a.type == Type::Bomber && ledger.owner(a.id) != breach.id() &&
+        if (a.type == Type::Bomber && ledger.owner(a.id) != breach.id() && ledger.owner(a.id) != field_work.id() &&
             (!minefield || flights.count(a.id) || regroup(v, a)) && vault(v, out, a)) return true;
         const auto side = v.map()->ant_component(v.seat(), a.tile);
-        if (minefield && side != v.map()->hill_component(v.seat())) continue;
+        const bool outer = side >= 0 && side != v.map()->hill_component(v.seat());
         if (crossing.active() && side == v.map()->hill_component(v.seat()) && !islands.token_groups().empty()) continue;
-        if (a.type != v.default_ant_type() || a.holding) continue;
+        if (a.type != v.default_ant_type() || a.holding || ledger.rank(ledger.owner(a.id)) > 1) continue;
         const auto need = minefield && breach.goal().active() ? breach.goal().need : Type::Bomber;
         for (const auto& p : v.powerups()) {
             if (v.map()->ant_component(v.seat(), p.tile) != side) continue;
-            if (p.kind != need || p.standing_ant || pickup_after[need] > v.tick()) continue;
+            const bool useful = p.kind == Type::Fire || p.kind == Type::Swimmer || p.kind == Type::Bomber;
+            if ((outer ? !useful : p.kind != need) || p.standing_ant || pickup_after[p.kind] > v.tick()) continue;
             Orders order;
             order.pick_up(a.id, p.tile);
             if (!issue(v, out, order.intents().front())) continue;
-            pickup_after[need] = v.tick() + 100;
+            pickup_after[p.kind] = v.tick() + 100;
             return true;
         }
     }
@@ -192,13 +268,9 @@ bool CommanderBot::State::vault(const BotView& v, Orders& out, const AntView& a)
     }
     const auto back = islands.flight_path(here, home);
     const bool retreat = a.holding || a.hp <= 5;
-    // Multi-hop returns can consume all remaining HP after a dud.
-    // On a ferry route wait for the link until the final minute.
-    if (crossing.active() && a.holding && !islands.token_groups().empty() && !islands.channels().empty() && v.ticks_left() > 1200) {
-        flights.erase(a.id);
-        return false;
-    }
-    if (!minefield && retreat && back.empty()) {
+    // A loop serving another island cannot help this carrier.
+    if (crossing.active() && a.holding && serving(v, here)) return false;
+    if (retreat && back.empty()) {
         flights.erase(a.id);
         return false;
     }
