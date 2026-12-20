@@ -309,13 +309,19 @@ function createLaunchSplashController(deps) {
       const bounds = computeSplashBounds(workArea, SPLASH_WIDTH, SPLASH_HEIGHT);
       try {
         // Keep hidden (`show: false`) until Chromium finishes painting (`ready-to-show`) so
-        // Windows DWM never flashes an unpainted solid `#080d14` black box (#479).
+        // Windows DWM never flashes an unpainted solid `#080d14` black box (#479), and disable
+        // Windows `WS_THICKFRAME` / non-client border chrome (`thickFrame: false`, `useContentSize: true`)
+        // so the splash card fills the window 100% edge-to-edge with zero outer border ring.
         const win = new BrowserWindowCtor({
           width: bounds.width,
           height: bounds.height,
           x: bounds.x,
           y: bounds.y,
+          useContentSize: true,
           frame: false,
+          thickFrame: false,
+          roundedCorners: false,
+          autoHideMenuBar: true,
           transparent: false,
           backgroundColor: '#080d14',
           resizable: false,
@@ -327,12 +333,13 @@ function createLaunchSplashController(deps) {
           alwaysOnTop: true,
           focusable: false,
           show: false,
-          hasShadow: true,
+          hasShadow: false,
           webPreferences: {
             preload: splashPreloadPath,
             contextIsolation: true,
             nodeIntegration: false,
             sandbox: true,
+            zoomFactor: 1,
             backgroundThrottling: false,
             paintWhenInitiallyHidden: true,
           },
@@ -341,6 +348,12 @@ function createLaunchSplashController(deps) {
         windowLoaded = false;
         windowShown = false;
 
+        if (typeof win.setMenuBarVisibility === 'function') {
+          try { win.setMenuBarVisibility(false); } catch (_err) {}
+        }
+        if (typeof win.setContentSize === 'function') {
+          try { win.setContentSize(bounds.width, bounds.height); } catch (_err) {}
+        }
         if (typeof win.setIgnoreMouseEvents === 'function') {
           try { win.setIgnoreMouseEvents(true); } catch (_err) {}
         }
@@ -359,6 +372,9 @@ function createLaunchSplashController(deps) {
         }
 
         const wc = win.webContents;
+        if (wc && typeof wc.setZoomFactor === 'function') {
+          try { wc.setZoomFactor(1); } catch (_err) {}
+        }
         if (wc && typeof wc.on === 'function') {
           wc.on('did-finish-load', () => {
             if (splashWindow !== win) return;

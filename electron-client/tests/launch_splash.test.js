@@ -64,10 +64,19 @@ function createMockSplashWindowClass(createdList) {
       this.webContents = new EventEmitter();
       this.webContents.sent = [];
       this.webContents.isDestroyed = () => this._destroyed;
+      this.webContents.setZoomFactor = (factor) => {
+        this.calls.push(`setZoomFactor:${factor}`);
+      };
       this.webContents.send = (channel, payload) => {
         this.webContents.sent.push({ channel, payload });
       };
       createdList.push(this);
+    }
+    setMenuBarVisibility(flag) {
+      this.calls.push(`setMenuBarVisibility:${Boolean(flag)}`);
+    }
+    setContentSize(width, height) {
+      this.calls.push(`setContentSize:${width}x${height}`);
     }
     loadFile(filePath, opts) {
       this.loadedFile = filePath;
@@ -178,6 +187,11 @@ test('launch_splash controller: show, update, and hide-on-ready with smooth fade
   assert.equal(created.length, 1);
   const win = created[0];
   assert.equal(win.cfg.frame, false);
+  assert.equal(win.cfg.useContentSize, true, 'splash window sizes viewport content directly without outer frame margin (#479)');
+  assert.equal(win.cfg.thickFrame, false, 'splash window disables Windows WS_THICKFRAME non-client border (#479)');
+  assert.equal(win.cfg.roundedCorners, false);
+  assert.equal(win.cfg.autoHideMenuBar, true);
+  assert.equal(win.cfg.hasShadow, false);
   assert.equal(win.cfg.show, false, 'splash window must stay hidden until painted (#479)');
   assert.equal(win.isVisible(), false, 'unpainted splash window is not visible before ready-to-show');
   assert.equal(win.cfg.focusable, false);
@@ -188,8 +202,12 @@ test('launch_splash controller: show, update, and hide-on-ready with smooth fade
   assert.equal(win.cfg.webPreferences.sandbox, true);
   assert.equal(win.cfg.webPreferences.contextIsolation, true);
   assert.equal(win.cfg.webPreferences.nodeIntegration, false);
+  assert.equal(win.cfg.webPreferences.zoomFactor, 1);
   assert.equal(win.cfg.webPreferences.paintWhenInitiallyHidden, true);
   assert.equal(win.cfg.webPreferences.backgroundThrottling, false);
+  assert.ok(win.calls.includes('setMenuBarVisibility:false'));
+  assert.ok(win.calls.includes('setContentSize:480x310'));
+  assert.ok(win.calls.includes('setZoomFactor:1'));
   assert.ok(win.calls.includes('setIgnoreMouseEvents:true'));
   assert.ok(win.loadedOptions && win.loadedOptions.query.map === 'Treasure');
   assert.equal(win.loadedOptions.query.status, 'Connecting...');
@@ -367,6 +385,9 @@ test('renderer launch_splash.js: renders query params and applies live splash:up
   assert.match(htmlSrc, /Content-Security-Policy/i, 'launch_splash.html must declare a strict CSP');
   assert.match(htmlSrc, /ants_logo\.png/, 'launch_splash.html must include Ants & Uncles logo');
   assert.match(cssSrc, /@keyframes\s+launchSplashShimmer/, 'launch_splash.css animates the loading bar (#479)');
+  assert.match(cssSrc, /html,\s*body\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*0;[^}]*width:\s*100vw;[^}]*height:\s*100vh;/s, 'html/body pin edge-to-edge (#479)');
+  assert.match(cssSrc, /\.launch-splash-root\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*0;[^}]*width:\s*100vw;[^}]*height:\s*100vh;/s, 'root fills viewport edge-to-edge (#479)');
+  assert.match(cssSrc, /inset\s+0\s+0\s+0\s+1px\s+rgba\(240,\s*188,\s*86/, 'gold trim uses inset box-shadow instead of outer border (#479)');
 
   const classes = new Set();
   const nodes = {
