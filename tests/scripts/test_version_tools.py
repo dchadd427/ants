@@ -67,6 +67,12 @@ class ConsistencyCheck(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("v1.2.3", result.stdout)
 
+    def test_bracketed_release_takes_precedence_over_older_titled_entries(self):
+        make_tree(self.root, changelog="## [1.2.3] - 2026-01-02\n\n## v1.2.2 - 2026-01-01 - Older\n")
+        self.assertEqual(run_check(self.root).returncode, 0)
+        make_tree(self.root, changelog="## [1.2.4] - 2026-01-02\n\n## v1.2.3 - 2026-01-01 - Older\n")
+        self.assertEqual(run_check(self.root).returncode, 1)
+
     def test_a_wrong_changelog_heading_fails_and_names_the_file(self):
         make_tree(self.root, changelog="# Changelog\n\n## v1.2.2 - 2026-01-01 - Behind\n\n**For players:**\n- y\n")
         result = run_check(self.root)
