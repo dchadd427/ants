@@ -57,6 +57,7 @@ function createMockSplashWindowClass(createdList) {
       super();
       this.cfg = cfg || {};
       this._destroyed = false;
+      this._visible = this.cfg.show === false ? false : true;
       this.calls = [];
       this.loadedFile = null;
       this.loadedOptions = null;
@@ -73,6 +74,17 @@ function createMockSplashWindowClass(createdList) {
       this.loadedOptions = opts || null;
       this.calls.push('loadFile');
       return Promise.resolve();
+    }
+    show() {
+      this._visible = true;
+      this.calls.push('show');
+    }
+    showInactive() {
+      this._visible = true;
+      this.calls.push('showInactive');
+    }
+    isVisible() {
+      return this._visible;
     }
     setIgnoreMouseEvents(flag) {
       this.calls.push(`setIgnoreMouseEvents:${Boolean(flag)}`);
@@ -109,6 +121,12 @@ test('launch_splash helpers: formatLaunchMapName, formatLaunchModeLabel, compute
   assert.equal(splashMod.formatLaunchModeLabel('replay'), 'REPLAY');
   assert.equal(splashMod.formatLaunchModeLabel('tutorial'), 'TUTORIAL');
   assert.equal(splashMod.formatLaunchModeLabel('unknown'), 'MATCH');
+
+  assert.equal(splashMod.formatLaunchStatus('Treasure', 'online'), 'Starting Treasure...');
+  assert.equal(splashMod.formatLaunchStatus('Treasure', 'local'), 'Starting Treasure...');
+  assert.equal(splashMod.formatLaunchStatus('Interactive Tutorial', 'tutorial'), 'Starting Interactive Tutorial...');
+  assert.equal(splashMod.formatLaunchStatus('Treasure', 'spectate'), 'Starting Treasure live stream...');
+  assert.equal(splashMod.formatLaunchStatus('Treasure', 'replay'), 'Loading Treasure replay...');
 
   const centered = splashMod.computeSplashBounds({ x: 1920, y: 0, width: 2560, height: 1440 }, 480, 310);
   assert.deepEqual(centered, { x: 2960, y: 565, width: 480, height: 310 });
@@ -160,6 +178,8 @@ test('launch_splash controller: show, update, and hide-on-ready with smooth fade
   assert.equal(created.length, 1);
   const win = created[0];
   assert.equal(win.cfg.frame, false);
+  assert.equal(win.cfg.show, false, 'splash window must stay hidden until painted (#479)');
+  assert.equal(win.isVisible(), false, 'unpainted splash window is not visible before ready-to-show');
   assert.equal(win.cfg.focusable, false);
   assert.equal(win.cfg.alwaysOnTop, true);
   assert.equal(win.cfg.skipTaskbar, true);
@@ -168,11 +188,16 @@ test('launch_splash controller: show, update, and hide-on-ready with smooth fade
   assert.equal(win.cfg.webPreferences.sandbox, true);
   assert.equal(win.cfg.webPreferences.contextIsolation, true);
   assert.equal(win.cfg.webPreferences.nodeIntegration, false);
+  assert.equal(win.cfg.webPreferences.paintWhenInitiallyHidden, true);
+  assert.equal(win.cfg.webPreferences.backgroundThrottling, false);
   assert.ok(win.calls.includes('setIgnoreMouseEvents:true'));
   assert.ok(win.loadedOptions && win.loadedOptions.query.map === 'Treasure');
   assert.equal(win.loadedOptions.query.status, 'Connecting...');
 
-  // 2. Update status and progress
+  // 2. First paint reveals via showInactive(), then update status and progress
+  win.emit('ready-to-show');
+  assert.equal(win.isVisible(), true, 'splash window becomes visible on ready-to-show');
+  assert.ok(win.calls.includes('showInactive'), 'splash reveals non-focusingly via showInactive');
   win.webContents.emit('did-finish-load');
   ctrl.update({ status: 'Launching match...', progress: 84 });
   const lastUpdate = win.webContents.sent[win.webContents.sent.length - 1];
@@ -280,12 +305,68 @@ test('launch_splash controller: hide-on-error and hide-on-exit recover cleanly f
   assert.equal(timers.pendingCount(), 0);
 });
 
+test('#479 regression: never flashes unpainted black box, defaults to "Starting <Map>...", delivers data-URI logo, and resolves waitForFirstPaint', async () => {
+  const created = [];
+  const MockWin = createMockSplashWindowClass(created);
+  const timers = createFakeTimerHarness();
+
+  const ctrl = splashMod.createLaunchSplashController({
+    BrowserWindow: MockWin,
+    didLoadRevealMs: 48,
+    firstPaintWaitMs: 220,
+    maxTimeoutMs: 12000,
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
+  });
+
+  // 1. Default status says "Starting Treasure..." and window stays hidden before paint
+  const s1 = ctrl.show({ mapName: 'TREASURE.LVL', launchKind: 'local' });
+  assert.equal(s1.status, 'Starting Treasure...');
+  assert.equal(created[0].cfg.show, false);
+  assert.equal(created[0].isVisible(), false);
+  assert.equal(ctrl.isWindowShown(), false);
+
+  // waitForFirstPaint resolves immediately once ready-to-show fires
+  let paintResolved = false;
+  const paintPromise = ctrl.waitForFirstPaint().then((shown) => {
+    paintResolved = shown;
+  });
+  await Promise.resolve();
+  assert.equal(paintResolved, false, 'waitForFirstPaint waits while window is still unpainted');
+
+  created[0].emit('ready-to-show');
+  await paintPromise;
+  assert.equal(paintResolved, true);
+  assert.equal(ctrl.isWindowShown(), true);
+  assert.equal(created[0].isVisible(), true);
+  assert.ok(created[0].calls.includes('showInactive'));
+
+  // did-finish-load pushes data:image/png;base64 logoSrc for packaged ASAR reliability
+  created[0].webContents.emit('did-finish-load');
+  const sentPayload = created[0].webContents.sent[created[0].webContents.sent.length - 1].payload;
+  assert.equal(sentPayload.status, 'Starting Treasure...');
+  assert.match(sentPayload.logoSrc, /^data:image\/png;base64,/, 'splash:update delivers inline PNG data URI logo');
+  ctrl.hide('done1');
+
+  // 2. Fallback: if ready-to-show never fires, did-finish-load reveals cleanly after 48ms
+  ctrl.show({ mapName: 'ISLANDS.LVL', launchKind: 'online' });
+  assert.equal(created[1].isVisible(), false);
+  created[1].webContents.emit('did-finish-load');
+  assert.equal(created[1].isVisible(), false, 'waits 48ms grace window for compositor frame');
+  timers.fireByDelay(48);
+  assert.equal(created[1].isVisible(), true, 'did-finish-load fallback reveals painted window');
+  ctrl.dispose();
+  assert.equal(timers.pendingCount(), 0);
+});
+
 test('renderer launch_splash.js: renders query params and applies live splash:update + fade-out', () => {
   const scriptSrc = fs.readFileSync(path.join(CLIENT_DIR, 'renderer', 'launch_splash.js'), 'utf8');
   const htmlSrc = fs.readFileSync(path.join(CLIENT_DIR, 'renderer', 'launch_splash.html'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(CLIENT_DIR, 'renderer', 'launch_splash.css'), 'utf8');
 
   assert.match(htmlSrc, /Content-Security-Policy/i, 'launch_splash.html must declare a strict CSP');
   assert.match(htmlSrc, /ants_logo\.png/, 'launch_splash.html must include Ants & Uncles logo');
+  assert.match(cssSrc, /@keyframes\s+launchSplashShimmer/, 'launch_splash.css animates the loading bar (#479)');
 
   const classes = new Set();
   const nodes = {
@@ -388,7 +469,7 @@ function createMainHarness() {
       this.webContents = new FakeWebContents(rendererUrl);
       this._destroyed = false;
       this._minimized = false;
-      this._visible = true;
+      this._visible = this.cfg.show === false ? false : true;
       this.calls = [];
       this.loadedFile = null;
       this.loadedOptions = null;
@@ -398,6 +479,12 @@ function createMainHarness() {
       this.loadedFile = filePath;
       this.loadedOptions = opts || null;
       this.calls.push('loadFile');
+      setImmediate(() => {
+        if (!this._destroyed) {
+          this.emit('ready-to-show');
+          this.webContents.emit('did-finish-load');
+        }
+      });
       return Promise.resolve();
     }
     loadURL() {
@@ -428,6 +515,10 @@ function createMainHarness() {
     show() {
       this._visible = true;
       this.calls.push('show');
+    }
+    showInactive() {
+      this._visible = true;
+      this.calls.push('showInactive');
     }
     focus() {
       this.calls.push('focus');
@@ -626,8 +717,12 @@ test('main.js integration: launch splash shows on game:launch, hides on [ANTS_WI
     assert.equal(okLaunch.ok, true, `expected launch ok, got: ${okLaunch.error || ''}`);
     assert.equal(h.createdWindows.length, 3, 'new splash window created for match launch');
     const splashWin = h.createdWindows[2];
+    assert.equal(splashWin.cfg.show, false, 'splash window constructed hidden so no black box flashes (#479)');
+    assert.ok(splashWin.calls.includes('showInactive'), 'splash window revealed via showInactive before native spawn');
+    assert.equal(splashWin.isVisible(), true);
     assert.equal(splashWin.isDestroyed(), false, 'splash window stays visible while game boots');
     assert.equal(splashWin.loadedOptions.query.map, 'Treasure');
+    assert.equal(splashWin.loadedOptions.query.status, 'Starting Treasure...');
     assert.equal(mainWin.isMinimized(), true, 'mainWindow minimized while splash stays visible');
 
     // Native binary reports window ready via stderr

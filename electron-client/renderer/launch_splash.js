@@ -4,10 +4,23 @@
   function applyPayload(payload) {
     if (!payload || typeof payload !== 'object') return;
     const root = document.getElementById('launchSplashRoot');
+    const logoEl = document.getElementById('launchSplashLogo');
+    const wordmarkEl = document.getElementById('launchSplashWordmark');
     const modeEl = document.getElementById('launchSplashMode');
     const mapEl = document.getElementById('launchSplashMap');
     const barEl = document.getElementById('launchSplashBar');
     const statusEl = document.getElementById('launchSplashStatus');
+
+    if (
+      logoEl &&
+      typeof payload.logoSrc === 'string' &&
+      payload.logoSrc.startsWith('data:image/png;base64,') &&
+      logoEl.getAttribute('src') !== payload.logoSrc
+    ) {
+      logoEl.setAttribute('src', payload.logoSrc);
+      logoEl.hidden = false;
+      if (wordmarkEl) wordmarkEl.hidden = true;
+    }
 
     if (modeEl && typeof payload.modeLabel === 'string' && payload.modeLabel.trim()) {
       modeEl.textContent = payload.modeLabel.trim();
@@ -48,6 +61,14 @@
   }
 
   function init() {
+    const logoEl = document.getElementById('launchSplashLogo');
+    const wordmarkEl = document.getElementById('launchSplashWordmark');
+    if (logoEl && typeof logoEl.addEventListener === 'function') {
+      logoEl.addEventListener('error', function () {
+        logoEl.hidden = true;
+        if (wordmarkEl) wordmarkEl.hidden = false;
+      });
+    }
     applyQueryParams();
     if (window.antsLaunchSplash && typeof window.antsLaunchSplash.onUpdate === 'function') {
       window.antsLaunchSplash.onUpdate(applyPayload);

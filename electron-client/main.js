@@ -87,6 +87,8 @@ const {
 } = require('./src/updater_fallback');
 const {
   createLaunchSplashController,
+  formatLaunchMapName,
+  formatLaunchStatus,
   isGameReadyLine,
 } = require('./src/launch_splash');
 
@@ -220,6 +222,7 @@ function getLaunchSplash() {
       screen,
       splashHtmlPath: path.join(__dirname, 'renderer', 'launch_splash.html'),
       splashPreloadPath: path.join(__dirname, 'src', 'launch_splash_preload.js'),
+      splashLogoPath: resolveResourcePath('assets', 'ui_3d', 'ants_logo.png'),
     });
   }
   return launchSplash;
@@ -1478,14 +1481,8 @@ async function launchGame(options) {
     : Number.isInteger(settings.displayIndex)
     ? settings.displayIndex
     : 0;
-  const initialSplashStatus =
-    splashLaunchKind === 'spectate'
-      ? 'Connecting to live match...'
-      : splashLaunchKind === 'replay'
-      ? 'Loading replay...'
-      : splashLaunchKind === 'online'
-      ? 'Connecting...'
-      : 'Launching match...';
+  const formattedInitialMap = formatLaunchMapName(splashInitialMap, splashLaunchKind);
+  const initialSplashStatus = formatLaunchStatus(formattedInitialMap, splashLaunchKind);
 
   const splashCtrl = getLaunchSplash();
   splashCtrl.show({
@@ -1702,6 +1699,10 @@ async function launchGame(options) {
     }
   } catch (_err) {}
 
+  // Let the splash BrowserWindow complete its initial Chromium paint (`ready-to-show` -> `showInactive`)
+  // before spawning native ants and auto-minimizing mainWindow so players always see the painted card (#479).
+  await splashCtrl.waitForFirstPaint();
+
   let child;
   let stderrChunks = '';
   let stderrLineBuf = '';
@@ -1819,8 +1820,9 @@ async function launchGame(options) {
     args: safeArgs,
     launchKind: opts.replayLive ? 'spectate' : launchKind,
   });
+  const activeSplashMap = splashCtrl.getState().mapName || formattedInitialMap;
   splashCtrl.update({
-    status: isOnlineLaunch ? 'Connecting...' : 'Launching match...',
+    status: isOnlineLaunch ? `Starting ${activeSplashMap} — connecting...` : `Starting ${activeSplashMap}...`,
     progress: 84,
   });
   splashCtrl.scheduleReadyFallback();

@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
 
 const SPLASH_WIDTH = 480;
@@ -7,6 +8,8 @@ const SPLASH_HEIGHT = 310;
 const DEFAULT_READY_FALLBACK_MS = 2600;
 const DEFAULT_FADE_OUT_MS = 320;
 const DEFAULT_MAX_TIMEOUT_MS = 12000;
+const DEFAULT_FIRST_PAINT_WAIT_MS = 220;
+const DEFAULT_DID_LOAD_REVEAL_MS = 48;
 
 const MODE_LABELS = Object.freeze({
   online: 'ONLINE MATCH',
@@ -35,6 +38,14 @@ function formatLaunchMapName(rawMap, launchKind) {
 function formatLaunchModeLabel(launchKind) {
   const key = typeof launchKind === 'string' ? launchKind.trim().toLowerCase() : '';
   return MODE_LABELS[key] || 'MATCH';
+}
+
+function formatLaunchStatus(mapName, launchKind) {
+  const cleanMap = typeof mapName === 'string' && mapName.trim() ? mapName.trim() : 'Ants & Uncles';
+  const key = typeof launchKind === 'string' ? launchKind.trim().toLowerCase() : '';
+  if (key === 'spectate') return `Starting ${cleanMap} live stream...`;
+  if (key === 'replay') return `Loading ${cleanMap} replay...`;
+  return `Starting ${cleanMap}...`;
 }
 
 function clampProgress(value, fallback) {
@@ -85,6 +96,8 @@ function createLaunchSplashController(deps) {
   const screenApi = cfg.screen || null;
   const splashHtmlPath = cfg.splashHtmlPath || path.join(__dirname, '..', 'renderer', 'launch_splash.html');
   const splashPreloadPath = cfg.splashPreloadPath || path.join(__dirname, 'launch_splash_preload.js');
+  const splashLogoPath =
+    cfg.splashLogoPath || path.resolve(__dirname, '..', '..', 'assets', 'ui_3d', 'ants_logo.png');
   const readyFallbackMs =
     typeof cfg.readyFallbackMs === 'number' && cfg.readyFallbackMs >= 0
       ? cfg.readyFallbackMs
@@ -95,6 +108,14 @@ function createLaunchSplashController(deps) {
     typeof cfg.maxTimeoutMs === 'number' && cfg.maxTimeoutMs >= 0
       ? cfg.maxTimeoutMs
       : DEFAULT_MAX_TIMEOUT_MS;
+  const firstPaintWaitMs =
+    typeof cfg.firstPaintWaitMs === 'number' && cfg.firstPaintWaitMs >= 0
+      ? cfg.firstPaintWaitMs
+      : DEFAULT_FIRST_PAINT_WAIT_MS;
+  const didLoadRevealMs =
+    typeof cfg.didLoadRevealMs === 'number' && cfg.didLoadRevealMs >= 0
+      ? cfg.didLoadRevealMs
+      : DEFAULT_DID_LOAD_REVEAL_MS;
   const setTimer = typeof cfg.setTimeout === 'function' ? cfg.setTimeout : setTimeout;
   const clearTimer = typeof cfg.clearTimeout === 'function' ? cfg.clearTimeout : clearTimeout;
   const onStateChange = typeof cfg.onStateChange === 'function' ? cfg.onStateChange : null;
@@ -103,7 +124,37 @@ function createLaunchSplashController(deps) {
   let readyFallbackTimer = null;
   let fadeOutTimer = null;
   let maxTimeoutTimer = null;
+  let didLoadRevealTimer = null;
   let windowLoaded = false;
+  let windowShown = false;
+  let cachedLogoDataUri = null;
+  let paintWaitResolvers = [];
+
+  function getLogoDataUri() {
+    if (cachedLogoDataUri !== null) return cachedLogoDataUri;
+    try {
+      if (splashLogoPath && fs.existsSync(splashLogoPath)) {
+        const bytes = fs.readFileSync(splashLogoPath);
+        if (bytes && bytes.length > 0 && bytes.length <= 1024 * 1024) {
+          cachedLogoDataUri = `data:image/png;base64,${bytes.toString('base64')}`;
+          return cachedLogoDataUri;
+        }
+      }
+    } catch (_err) {}
+    cachedLogoDataUri = '';
+    return cachedLogoDataUri;
+  }
+
+  function resolvePaintWaiters() {
+    if (!paintWaitResolvers.length) return;
+    const pending = paintWaitResolvers.slice();
+    paintWaitResolvers = [];
+    for (const fn of pending) {
+      try {
+        fn();
+      } catch (_err) {}
+    }
+  }
 
   const state = {
     visible: false,
@@ -130,6 +181,10 @@ function createLaunchSplashController(deps) {
       clearTimer(maxTimeoutTimer);
       maxTimeoutTimer = null;
     }
+    if (didLoadRevealTimer !== null) {
+      clearTimer(didLoadRevealTimer);
+      didLoadRevealTimer = null;
+    }
   }
 
   function snapshot() {
@@ -154,6 +209,7 @@ function createLaunchSplashController(deps) {
     }
     if (typeof wc.send === 'function') {
       try {
+        const logoSrc = getLogoDataUri();
         wc.send('splash:update', {
           mapName: state.mapName,
           modeLabel: state.modeLabel,
@@ -161,15 +217,48 @@ function createLaunchSplashController(deps) {
           status: state.status,
           progress: state.progress,
           fadingOut: state.fadingOut,
+          ...(logoSrc ? { logoSrc } : {}),
         });
       } catch (_err) {}
     }
+  }
+
+  function revealActiveWindow() {
+    if (didLoadRevealTimer !== null) {
+      clearTimer(didLoadRevealTimer);
+      didLoadRevealTimer = null;
+    }
+    const win = splashWindow;
+    if (!win || !state.visible || (typeof win.isDestroyed === 'function' && win.isDestroyed())) {
+      resolvePaintWaiters();
+      return false;
+    }
+    if (!windowShown) {
+      windowShown = true;
+      try {
+        if (typeof win.showInactive === 'function') {
+          win.showInactive();
+        } else if (typeof win.show === 'function') {
+          win.show();
+        }
+      } catch (_err) {}
+      if (typeof win.setIgnoreMouseEvents === 'function') {
+        try { win.setIgnoreMouseEvents(true); } catch (_err) {}
+      }
+      if (typeof win.setAlwaysOnTop === 'function') {
+        try { win.setAlwaysOnTop(true, 'screen-saver'); } catch (_err) {}
+      }
+    }
+    resolvePaintWaiters();
+    return true;
   }
 
   function destroyWindowNow() {
     const win = splashWindow;
     splashWindow = null;
     windowLoaded = false;
+    windowShown = false;
+    resolvePaintWaiters();
     if (!win) return;
     try {
       if (typeof win.isDestroyed !== 'function' || !win.isDestroyed()) {
@@ -205,7 +294,10 @@ function createLaunchSplashController(deps) {
     state.launchKind = launchKind;
     state.mapName = formatLaunchMapName(opts.mapName || opts.map, launchKind);
     state.modeLabel = formatLaunchModeLabel(launchKind);
-    state.status = typeof opts.status === 'string' && opts.status.trim() ? opts.status.trim() : 'Launching match...';
+    state.status =
+      typeof opts.status === 'string' && opts.status.trim()
+        ? opts.status.trim()
+        : formatLaunchStatus(state.mapName, launchKind);
     state.progress = clampProgress(opts.progress, 15);
     state.fadingOut = false;
     state.visible = true;
@@ -216,6 +308,8 @@ function createLaunchSplashController(deps) {
       const workArea = resolveTargetDisplayWorkArea(screenApi, opts.displayIndex);
       const bounds = computeSplashBounds(workArea, SPLASH_WIDTH, SPLASH_HEIGHT);
       try {
+        // Keep hidden (`show: false`) until Chromium finishes painting (`ready-to-show`) so
+        // Windows DWM never flashes an unpainted solid `#080d14` black box (#479).
         const win = new BrowserWindowCtor({
           width: bounds.width,
           height: bounds.height,
@@ -232,17 +326,20 @@ function createLaunchSplashController(deps) {
           skipTaskbar: true,
           alwaysOnTop: true,
           focusable: false,
-          show: true,
+          show: false,
           hasShadow: true,
           webPreferences: {
             preload: splashPreloadPath,
             contextIsolation: true,
             nodeIntegration: false,
             sandbox: true,
+            backgroundThrottling: false,
+            paintWhenInitiallyHidden: true,
           },
         });
         splashWindow = win;
         windowLoaded = false;
+        windowShown = false;
 
         if (typeof win.setIgnoreMouseEvents === 'function') {
           try { win.setIgnoreMouseEvents(true); } catch (_err) {}
@@ -251,12 +348,34 @@ function createLaunchSplashController(deps) {
           try { win.setAlwaysOnTop(true, 'screen-saver'); } catch (_err) {}
         }
 
+        const onReadyToShow = () => {
+          if (splashWindow !== win) return;
+          revealActiveWindow();
+        };
+        if (typeof win.once === 'function') {
+          win.once('ready-to-show', onReadyToShow);
+        } else if (typeof win.on === 'function') {
+          win.on('ready-to-show', onReadyToShow);
+        }
+
         const wc = win.webContents;
         if (wc && typeof wc.on === 'function') {
           wc.on('did-finish-load', () => {
             if (splashWindow !== win) return;
             windowLoaded = true;
             pushToWindow();
+            if (!windowShown) {
+              if (didLoadRevealMs <= 0) {
+                revealActiveWindow();
+              } else if (didLoadRevealTimer === null) {
+                didLoadRevealTimer = setTimer(() => {
+                  didLoadRevealTimer = null;
+                  if (splashWindow === win && !windowShown) {
+                    revealActiveWindow();
+                  }
+                }, didLoadRevealMs);
+              }
+            }
           });
         }
         if (typeof win.on === 'function') {
@@ -264,6 +383,8 @@ function createLaunchSplashController(deps) {
             if (splashWindow === win) {
               splashWindow = null;
               windowLoaded = false;
+              windowShown = false;
+              resolvePaintWaiters();
             }
           });
         }
@@ -365,6 +486,45 @@ function createLaunchSplashController(deps) {
     }, ms);
   }
 
+  function waitForFirstPaint(maxWaitMs) {
+    if (!state.visible || !splashWindow || windowShown) {
+      return Promise.resolve(windowShown);
+    }
+    if (typeof splashWindow.isDestroyed === 'function' && splashWindow.isDestroyed()) {
+      return Promise.resolve(false);
+    }
+    const capMs =
+      typeof maxWaitMs === 'number' && Number.isFinite(maxWaitMs) && maxWaitMs >= 0
+        ? maxWaitMs
+        : firstPaintWaitMs;
+    if (capMs <= 0) {
+      return Promise.resolve(windowShown);
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      let timerId = null;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (timerId !== null) {
+          clearTimer(timerId);
+          timerId = null;
+        }
+        resolve(windowShown);
+      };
+      paintWaitResolvers.push(done);
+      timerId = setTimer(() => {
+        timerId = null;
+        const idx = paintWaitResolvers.indexOf(done);
+        if (idx !== -1) paintWaitResolvers.splice(idx, 1);
+        if (windowLoaded && !windowShown && splashWindow) {
+          revealActiveWindow();
+        }
+        done();
+      }, capMs);
+    });
+  }
+
   function dispose() {
     return hide('dispose');
   }
@@ -374,10 +534,12 @@ function createLaunchSplashController(deps) {
     update,
     markReady,
     scheduleReadyFallback,
+    waitForFirstPaint,
     hide,
     dispose,
     getState: snapshot,
     getWindow: () => splashWindow,
+    isWindowShown: () => windowShown,
   };
 }
 
@@ -387,8 +549,11 @@ module.exports = {
   DEFAULT_READY_FALLBACK_MS,
   DEFAULT_FADE_OUT_MS,
   DEFAULT_MAX_TIMEOUT_MS,
+  DEFAULT_FIRST_PAINT_WAIT_MS,
+  DEFAULT_DID_LOAD_REVEAL_MS,
   formatLaunchMapName,
   formatLaunchModeLabel,
+  formatLaunchStatus,
   isGameReadyLine,
   computeSplashBounds,
   createLaunchSplashController,

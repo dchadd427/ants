@@ -46,12 +46,31 @@ html, body {
   text-align: center;
 }
 
+[hidden] {
+  display: none !important;
+}
+
+.launch-splash-logo {
+  min-height: 92px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .launch-splash-logo img {
   width: 270px;
   max-width: 78vw;
   height: auto;
   display: block;
   filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.78)) drop-shadow(0 0 24px rgba(240, 188, 86, 0.22));
+}
+
+.launch-splash-wordmark {
+  font-size: 26px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #f0bc56;
+  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.8), 0 0 20px rgba(240, 188, 86, 0.3);
 }
 
 .launch-splash-meta {
@@ -110,9 +129,26 @@ html, body {
   width: 15%;
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #168a4a 0%, #22c55e 45%, #f0bc56 100%);
+  background: linear-gradient(90deg, #168a4a 0%, #22c55e 32%, #f0bc56 52%, #22c55e 72%, #168a4a 100%);
+  background-size: 200% 100%;
+  animation: launchSplashShimmer 1.35s linear infinite;
   box-shadow: 0 0 14px rgba(240, 188, 86, 0.65);
   transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes launchSplashShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: 0% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .launch-splash-bar {
+    animation: none;
+  }
 }
 
 .launch-splash-status {
