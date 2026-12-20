@@ -170,6 +170,20 @@
       </div>
     </div>
 
+    <!-- Web Duplicate-Tab Guard & Session Handoff Banner (Web-only; no-op in Electron desktop) -->
+    <div id="duplicateTabBar" class="duplicate-tab-bar hidden" role="alert" aria-live="polite">
+      <div class="duplicate-tab-info">
+        <span class="duplicate-tab-dot" aria-hidden="true"></span>
+        <span id="duplicateTabTitle" class="duplicate-tab-title">Duplicate tab detected</span>
+        <span class="duplicate-tab-sep" aria-hidden="true">&middot;</span>
+        <span id="duplicateTabDetail" class="duplicate-tab-detail">You already have Ants open in another tab. Move your session over here?</span>
+      </div>
+      <div class="duplicate-tab-actions">
+        <button id="btnTabGuardMoveHere" class="btn-sm duplicate-tab-primary-btn" type="button">Move Session Here</button>
+        <button id="btnTabGuardKeepOriginal" class="btn-sm btn-ghost duplicate-tab-secondary-btn" type="button">Keep Original Tab</button>
+      </div>
+    </div>
+
     <!-- Active-Room Banner (shown when user has an open lobby and is browsing another view) -->
     <div id="activeRoomBar" class="active-room-bar hidden" role="status" aria-live="polite">
       <div class="active-room-info">
@@ -1617,6 +1631,7 @@
   <script src="../src/lobby_pool.js"></script>
   <script src="../src/lobby_teams.js"></script>
   <script src="../src/protocol_guard.js"></script>
+  <script src="../src/web_tab_guard.js"></script>
   <script src="../src/map_catalog.js"></script>
   <script src="../src/build_info.js"></script>
   <script src="../../web/front/name_letters.js"></script>

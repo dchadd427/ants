@@ -77,7 +77,7 @@
     var CHANNEL = 'ants-watch', SIDE = 'ants.side', ASK_MS = 300, CLOSE_MS = 400, talk = null, token = '', then = null, heard = false, waiting = false;
     function kept(set) { try { if (set === undefined) return window.sessionStorage.getItem(SIDE) || ''; if (set) window.sessionStorage.setItem(SIDE, set); else window.sessionStorage.removeItem(SIDE); } catch (e) { /* none */ } return ''; }
     function sideKey() {
-        var at = window.location || {}, live = /(?:^|[?&])live=([^&#]{1,80})/.exec(at.search || ''), own = at.pathname === '/matches' ? 'matches' : at.pathname === '/play' && live ? live[1] : '';
+        var at = window.location || {}, live = /(?:^|[?&])(?:live|replay)=([^&#]{1,80})/.exec(at.search || ''), p = at.pathname || '', own = p === '/matches' ? 'matches' : p === '/legal' ? 'legal' : p === '/changelog' ? 'changelog' : p.indexOf('/asset_catalog') === 0 ? 'catalog' : p === '/play' && live ? live[1] : '';
         return kept() || (window.history && window.history.length === 1 ? own : '');       // (a page is such a tab by its own address only in a tab that began on it: a page that a tab went on to is told by the key that the tab keeps)
     }
     function ask(on) { token = String(Math.random()).slice(2); then = on; try { talk.postMessage({ t: 'back', side: sideKey(), token: token }); return true; } catch (e) { return false; } }

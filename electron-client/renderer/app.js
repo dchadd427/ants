@@ -510,6 +510,17 @@
     protocolAutoUpdateKey: '',
     hubSupportsClientProto: false,
     hubGameProtocol: null,
+    webTabGuardCtrl: null,
+    webTabGuard: {
+      enabled: false,
+      mode: 'active',
+      ownsSession: true,
+      canTransfer: false,
+      peer: null,
+      banner: null,
+    },
+    webTabInitialDeepLinksApplied: false,
+    webWatchChannel: null,
     gameLaunching: false,
     gameRunning: false,
     gameLaunchKind: '',
@@ -1615,7 +1626,7 @@
         getServerUrl: () => platform.normalizeServerUrl(state.settings.serverUrl),
         getActiveChatTab: () => state.activeChatTab,
         isWsConnected: () => Boolean(state.wsConnected && state.ws && state.ws.readyState === WebSocket.OPEN),
-        isSoundMuted: () => Boolean(state.chatChimeMuted),
+        isSoundMuted: () => Boolean(state.chatChimeMuted || (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked())),
         getUiAudioSettings: () => ({
           uiAudioVolume: state.settings.uiAudioVolume,
           uiAudioMuted: Boolean(state.settings.uiAudioMuted),
@@ -2946,10 +2957,12 @@
   }
 
   function startHubPolling() {
+    if (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked()) return null;
     return ensurePollScheduler().start();
   }
 
   function pollHubState() {
+    if (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked()) return null;
     return ensurePollScheduler().triggerNow();
   }
 
@@ -4555,6 +4568,7 @@
       closeMapPickerModal();
       disconnectLobbyClient('drop');
       syncActiveRoomBar();
+      if (typeof notifyWebTabGuardSessionChanged === 'function') notifyWebTabGuardSessionChanged();
 
       appendRoomChatLine('System', `Match starting on ${formatMapLabel(launchMap)}...`, 'sys');
       if (!wasRunningBeforeLaunch) {
@@ -4964,6 +4978,17 @@
     state.lobby.wsPath = typeof options.wsPath === 'string' && /^\/ws(?:\/[a-z0-9_-]{1,32})?$/.test(options.wsPath.trim()) ? options.wsPath.trim() : '/ws';
 
     const canConnectOnline = Boolean(window.AntsLobbyNet) && (state.hub.online || state.wsConnected || isJoining);
+    if (canConnectOnline && typeof isWebTabSessionParked === 'function' && isWebTabSessionParked()) {
+      const locked = state.webTabGuard && state.webTabGuard.mode === 'locked_in_match';
+      showToast(
+        locked
+          ? 'You already have an active match running in another tab \u2014 switch back to that tab to keep playing.'
+          : 'Click Move Session Here first to use Ants in this browser tab.',
+        true
+      );
+      if (typeof focusDuplicateTabBanner === 'function') focusDuplicateTabBanner();
+      return;
+    }
     if (canConnectOnline && typeof isOnlineProtocolMismatched === 'function' && isOnlineProtocolMismatched()) {
       const msg = (state.protocolGuard && state.protocolGuard.detail)
         || 'Update required — your client protocol does not match the live server.';
@@ -4990,6 +5015,7 @@
 
     setActiveView('lobby');
     sendHubPresence(true);
+    if (typeof notifyWebTabGuardSessionChanged === 'function') notifyWebTabGuardSessionChanged();
     if (code) {
       if (isJoining) sendRoomColorsSync(code);
       else broadcastRoomColors();
@@ -5036,6 +5062,7 @@
     }
     renderSidebarPlayers();
     sendHubPresence(true);
+    if (typeof notifyWebTabGuardSessionChanged === 'function') notifyWebTabGuardSessionChanged();
     setTimeout(() => pollHubState(), 200);
   }
 
@@ -7241,6 +7268,17 @@
   async function joinOnlineRoom(code, slotNumber, joinOpts) {
     const clean = String(code || '').trim().toLowerCase().replace(/\s+/g, '-');
     if (!clean) { showToast('Enter a room code to join.', true); return; }
+    if (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked()) {
+      const locked = state.webTabGuard && state.webTabGuard.mode === 'locked_in_match';
+      showToast(
+        locked
+          ? 'You already have an active match running in another tab \u2014 switch back to that tab to keep playing.'
+          : 'Click Move Session Here first to join a room in this tab.',
+        true
+      );
+      if (typeof focusDuplicateTabBanner === 'function') focusDuplicateTabBanner();
+      return;
+    }
     if (isOnlineProtocolMismatched()) {
       showToast((state.protocolGuard && state.protocolGuard.detail) || 'Update required before joining online rooms.', true);
       focusProtocolMismatchBanner();
@@ -7685,6 +7723,10 @@
     statusEl.classList.toggle('hidden', isRoomTab);
     if (mode === 'connecting') {
       statusEl.textContent = 'Connecting...';
+      return;
+    }
+    if (mode === 'paused') {
+      statusEl.textContent = 'Paused \u00b7 Active in another tab';
       return;
     }
     const updateCountdown = () => {
@@ -8613,6 +8655,10 @@
   }
 
   function connectGlobalChat() {
+    if (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked()) {
+      renderGlobalChatStatus('paused', 0);
+      return;
+    }
     const ctrl = ensureWsController();
     if (ctrl) {
       ctrl.connect();
@@ -8713,6 +8759,7 @@
   }
 
   function wakeOnlineConnections(reason, opts) {
+    if (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked()) return;
     const force = Boolean(opts && opts.force);
     const now = Date.now();
     if (!force && state.lastWakeAt > 0 && now - state.lastWakeAt < HUB_MIN_WAKE_GAP_MS) {
@@ -8765,7 +8812,7 @@
   function installWebAuthBroadcastListener() {
     if (platform.isElectron || window.name === 'ants_discord_login') return;
     const onAuthCompleted = () => {
-      if (state.wsAuthenticated) return;
+      if (state.wsAuthenticated || (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked())) return;
       connectGlobalChat();
     };
     try {
@@ -10595,6 +10642,32 @@
     }
     platform.onUpdaterStatus(applyUpdaterStatus);
 
+    const tabGuardMoveBtn = $('btnTabGuardMoveHere');
+    if (tabGuardMoveBtn) {
+      tabGuardMoveBtn.addEventListener('click', () => {
+        if (state.webTabGuardCtrl && typeof state.webTabGuardCtrl.takeover === 'function') {
+          Promise.resolve(state.webTabGuardCtrl.takeover()).catch(() => {});
+        }
+      });
+    }
+    const tabGuardKeepBtn = $('btnTabGuardKeepOriginal');
+    if (tabGuardKeepBtn) {
+      tabGuardKeepBtn.addEventListener('click', () => {
+        if (state.webTabGuardCtrl && typeof state.webTabGuardCtrl.keepOriginal === 'function') {
+          state.webTabGuardCtrl.keepOriginal();
+        }
+      });
+    }
+    const duplicateTabDetailEl = $('duplicateTabDetail');
+    if (duplicateTabDetailEl) {
+      duplicateTabDetailEl.addEventListener('click', () => {
+        const banner = state.webTabGuard && state.webTabGuard.banner;
+        if (banner && banner.clickableBannerReturn && state.webTabGuardCtrl && typeof state.webTabGuardCtrl.takeover === 'function') {
+          Promise.resolve(state.webTabGuardCtrl.takeover()).catch(() => {});
+        }
+      });
+    }
+
     $('globalChatForm').addEventListener('submit', (ev) => {
       ev.preventDefault();
       if (!state.wsAuthenticated || !state.discordUser || !state.discordUser.name) {
@@ -10900,11 +10973,206 @@
     }
 
     window.addEventListener('beforeunload', () => {
+      if (state.webTabGuardCtrl && typeof state.webTabGuardCtrl.stop === 'function') {
+        state.webTabGuardCtrl.stop();
+      }
+      if (state.webWatchChannel) {
+        try { state.webWatchChannel.close(); } catch (_err) {}
+        state.webWatchChannel = null;
+      }
       if (state.pollScheduler) state.pollScheduler.stop();
       if (state.lobbyClient && !state.lobby.starting) {
         disconnectLobbyClient('leave');
       }
     });
+  }
+
+  function isCurrentTabInActiveMatch() {
+    if (state.gameLaunchKind === 'spectate' || state.gameLaunchKind === 'replay') {
+      return false;
+    }
+    return Boolean(state.gameRunning || state.gameLaunching || state.lobby.starting);
+  }
+
+  function isWebTabSessionParked() {
+    if (platform && platform.isElectron) return false;
+    return Boolean(state.webTabGuard && state.webTabGuard.enabled && !state.webTabGuard.ownsSession);
+  }
+
+  function renderWebTabGuardBanner() {
+    const bar = $('duplicateTabBar');
+    if (!bar) return;
+    if (platform && platform.isElectron) {
+      bar.classList.add('hidden');
+      bar.classList.remove('is-match-locked', 'is-pulse');
+      return;
+    }
+    const guardApi = window.AntsWebTabGuard;
+    const snap = state.webTabGuard;
+    const banner = (snap && snap.banner)
+      || (guardApi && typeof guardApi.describeBannerForState === 'function' ? guardApi.describeBannerForState(snap) : null);
+    if (!banner || !banner.visible) {
+      bar.classList.add('hidden');
+      bar.classList.remove('is-match-locked', 'is-pulse');
+      return;
+    }
+    bar.classList.toggle('is-match-locked', Boolean(banner.isMatchLocked));
+    const titleEl = $('duplicateTabTitle');
+    const detailEl = $('duplicateTabDetail');
+    const moveBtn = $('btnTabGuardMoveHere');
+    const keepBtn = $('btnTabGuardKeepOriginal');
+    if (titleEl) titleEl.textContent = banner.headline || 'Duplicate tab detected';
+    if (detailEl) {
+      detailEl.textContent = banner.detail || '';
+      detailEl.classList.toggle('is-clickable', Boolean(banner.clickableBannerReturn));
+      detailEl.title = banner.clickableBannerReturn ? 'Click to move your active Ants session back to this tab' : '';
+    }
+    if (moveBtn) {
+      moveBtn.classList.toggle('hidden', !banner.showMoveHere);
+      if (banner.showMoveHere) {
+        moveBtn.textContent = banner.moveHereLabel || 'Move Session Here';
+      }
+    }
+    if (keepBtn) {
+      keepBtn.classList.toggle('hidden', !banner.showKeepOriginal);
+      if (banner.showKeepOriginal) {
+        keepBtn.textContent = banner.keepOriginalLabel || 'Keep Original Tab';
+      }
+    }
+    bar.classList.remove('hidden');
+  }
+
+  let duplicateTabPulseTimer = null;
+  function focusDuplicateTabBanner() {
+    renderWebTabGuardBanner();
+    const bar = $('duplicateTabBar');
+    if (!bar || bar.classList.contains('hidden')) return;
+    bar.classList.remove('is-pulse');
+    void bar.offsetWidth;
+    bar.classList.add('is-pulse');
+    if (duplicateTabPulseTimer) clearTimeout(duplicateTabPulseTimer);
+    duplicateTabPulseTimer = setTimeout(() => {
+      duplicateTabPulseTimer = null;
+      bar.classList.remove('is-pulse');
+    }, 1600);
+  }
+
+  function notifyWebTabGuardSessionChanged() {
+    if (state.webTabGuardCtrl && typeof state.webTabGuardCtrl.notifySessionUpdated === 'function') {
+      state.webTabGuardCtrl.notifySessionUpdated();
+    }
+  }
+
+  function parkWebLobbySession() {
+    if (platform && platform.isElectron) return;
+    if (state.pollScheduler && typeof state.pollScheduler.stop === 'function') {
+      state.pollScheduler.stop();
+    }
+    if (state.pollTimer) {
+      clearTimeout(state.pollTimer);
+      state.pollTimer = null;
+    }
+    if ((state.lobbyClient || state.lobby.roomCode) && !isCurrentTabInActiveMatch()) {
+      closeColorPopover();
+      closeMapPickerModal();
+      clearLobbyReturnRetryTimer();
+      disconnectLobbyClient('leave');
+      state.lobby.roomCode = '';
+      state.lobby.roomTitle = '';
+      state.lobby.slotNumber = null;
+      state.lobby.connected = false;
+      state.lobby.connecting = false;
+      state.lobby.ready = false;
+      state.lobby.seats = createDefaultSeats();
+      if (state.activeView === 'lobby') {
+        setActiveView('hub');
+      } else {
+        syncActiveRoomBar();
+      }
+    }
+    disconnectGlobalChat();
+    clearOnlinePresenceOnDisconnect({ preserveAuth: true });
+    state.wsReconnecting = false;
+    state.onlinePlayers = [];
+    state.onlineGuestRows = [];
+    state.onlineCount = 0;
+    renderGlobalChatStatus('paused', 0);
+    renderSidebarPlayers();
+    updateNavStats();
+    updateProfileHeader();
+    renderWebTabGuardBanner();
+  }
+
+  function activateWebLobbySession(opts) {
+    const runInitialDeepLinks = Boolean(opts && opts.runInitialDeepLinks && !state.webTabInitialDeepLinksApplied);
+    renderWebTabGuardBanner();
+    startHubPolling();
+    connectGlobalChat();
+    probeInitialHubAuth();
+    refreshRejoinMatchOffer(true);
+    if (runInitialDeepLinks) {
+      state.webTabInitialDeepLinksApplied = true;
+      applyInitialDeepLinks();
+    }
+  }
+
+  function installWebWatchBroadcastListener() {
+    if (platform.isElectron || typeof BroadcastChannel !== 'function') return;
+    if (state.webWatchChannel) return;
+    try {
+      const bc = new BroadcastChannel('ants-watch');
+      bc.onmessage = (ev) => {
+        const msg = ev && ev.data;
+        if (!msg || typeof msg !== 'object' || msg.t !== 'back' || typeof msg.token !== 'string' || !msg.token) {
+          return;
+        }
+        if (isWebTabSessionParked() || state.lobby.starting) {
+          return;
+        }
+        try {
+          bc.postMessage({ t: 'here', token: msg.token });
+        } catch (_err) {}
+      };
+      state.webWatchChannel = bc;
+    } catch (_err) {
+      state.webWatchChannel = null;
+    }
+  }
+
+  async function initWebDuplicateTabGuard() {
+    if (platform.isElectron || !window.AntsWebTabGuard || typeof window.AntsWebTabGuard.createWebTabGuard !== 'function') {
+      return true;
+    }
+    const ctrl = window.AntsWebTabGuard.createWebTabGuard({
+      window,
+      isElectron: Boolean(platform.isElectron),
+      getSessionInfo: () => ({
+        inMatch: isCurrentTabInActiveMatch(),
+        roomCode: state.lobby && state.lobby.roomCode ? state.lobby.roomCode : '',
+      }),
+      onStateChange: (snap) => {
+        state.webTabGuard = snap;
+        renderWebTabGuardBanner();
+      },
+      onSuperseded: () => {
+        parkWebLobbySession();
+      },
+      onActivated: () => {
+        if (state.webTabGuardBooted) {
+          activateWebLobbySession({ runInitialDeepLinks: !state.webTabInitialDeepLinksApplied });
+        }
+      },
+    });
+    state.webTabGuardCtrl = ctrl;
+    const initialSnap = await ctrl.start();
+    state.webTabGuard = initialSnap;
+    state.webTabGuardBooted = true;
+    renderWebTabGuardBanner();
+    if (!initialSnap.ownsSession) {
+      renderGlobalChatStatus('paused', 0);
+      return false;
+    }
+    return true;
   }
 
   function applyInitialDeepLinks() {
@@ -11023,14 +11291,14 @@
     renderWebDesktopAppCta();
     if (!platform.isElectron) {
       installWebAuthBroadcastListener();
+      installWebWatchBroadcastListener();
       probeLocalDesktopApp(true);
     }
 
-    startHubPolling();
-    connectGlobalChat();
-    probeInitialHubAuth();
-    refreshRejoinMatchOffer(true);
-    applyInitialDeepLinks();
+    const ownsWebSession = await initWebDuplicateTabGuard();
+    if (ownsWebSession) {
+      activateWebLobbySession({ runInitialDeepLinks: true });
+    }
   }
 
   init();
