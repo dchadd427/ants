@@ -810,99 +810,14 @@ vec3 tgSlateSurface(vec2 wp) {
 #endif
 
 )GLSL"
-        + kWebShadowPcf
+        + kShadowPcf
         + R"GLSL(// Deterministic noise-free weighted PCF over hardware 2x2 bilinear depth compare (sampler2DShadow + GL_LINEAR).
 float sampleTileShadow(vec3 wp) {
     if (u_useShadowMap == 0) return 1.0;
     vec4 lp = u_lightViewProj * vec4(wp, 1.0);
     vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
     if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
-#if defined(ANTS_WEBGL)
-    float z = proj.z - 0.00045;
-    float staticSh;
-    if (u_quality <= 0) {
-        staticSh = texture(u_shadowMap, vec3(proj.xy, z));
-    } else if (u_quality == 1) {
-        staticSh = shadowPcf3(u_shadowMap, proj.xy, z, u_shadowTexel);
-    } else {
-        staticSh = shadowPcf5(u_shadowMap, proj.xy, z, u_shadowTexel);
-    }
-    if (u_useShadowDynMap == 0) return staticSh;
-    float zDyn = proj.z - 0.00065;
-    float dynSh = u_quality <= 0
-        ? texture(u_shadowDynMap, vec3(proj.xy, zDyn))
-        : shadowPcf3(u_shadowDynMap, proj.xy, zDyn, u_shadowDynTexel);
-    return min(staticSh, dynSh);
-#else
-    float softRaw = max(u_shadowSoftness, 1.0);
-    if (u_quality <= 0) {
-        float z0 = proj.z - 0.00045;
-        return texture(u_shadowMap, vec3(proj.xy, z0));
-    }
-    if (u_quality == 1) {
-        float soft = clamp(softRaw, 1.0, 1.75);
-        float z1 = proj.z - (0.00045 + 0.00010 * (soft - 1.0));
-        float s = u_shadowTexel * soft;
-        float vis = texture(u_shadowMap, vec3(proj.xy + vec2( 0.65,  0.25) * s, z1))
-                  + texture(u_shadowMap, vec3(proj.xy + vec2(-0.65, -0.25) * s, z1))
-                  + texture(u_shadowMap, vec3(proj.xy + vec2(-0.25,  0.65) * s, z1))
-                  + texture(u_shadowMap, vec3(proj.xy + vec2( 0.25, -0.65) * s, z1));
-        return vis * 0.25;
-    }
-    // Soft overcast/snow/storm/night presets (softRaw > 2.2): 29-tap circular 7x7 disk (x^2+y^2 <= 9)
-    // whose tap step stays strictly within hardware 2x2 bilinear overlap (<= 1.50 High, <= 1.35 Ultra),
-    // giving wide velvety soft penumbras with zero IGN noise and zero thin-caster ghosting.
-    if (softRaw > 2.2) {
-        float stepW = (u_quality == 2) ? clamp(softRaw * 0.31, 0.75, 1.50) : clamp(softRaw * 0.28, 0.70, 1.35);
-        float zW = proj.z - (0.00045 + 0.00010 * max(stepW * 3.0 - 0.75, 0.0));
-        float s = u_shadowTexel * stepW;
-        float vis = 0.0;
-        for (int iy = -3; iy <= 3; ++iy) {
-            for (int ix = -3; ix <= 3; ++ix) {
-                if (ix * ix + iy * iy > 9) continue;
-                vis += texture(u_shadowMap, vec3(proj.xy + vec2(float(ix), float(iy)) * s, zW));
-            }
-        }
-        return vis * (1.0 / 29.0);
-    }
-    if (u_quality == 2) {
-        float stepF = clamp(softRaw * 0.72, 0.75, 1.50);
-        float z2 = proj.z - (0.00045 + 0.00012 * max(stepF - 0.75, 0.0));
-        float s = u_shadowTexel * stepF;
-        float vis = (texture(u_shadowMap, vec3(proj.xy + vec2(-s, -s), z2))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2( s, -s), z2))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2(-s,  s), z2))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2( s,  s), z2)))
-                  + (texture(u_shadowMap, vec3(proj.xy + vec2(0.0, -s), z2))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2( -s, 0.0), z2))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2(  s, 0.0), z2))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2(0.0,  s), z2))) * 2.0
-                  +  texture(u_shadowMap, vec3(proj.xy, z2)) * 4.0;
-        return vis * (1.0 / 16.0);
-    }
-    float stepF = clamp(softRaw * 0.65, 0.70, 1.35);
-    float z3 = proj.z - (0.00045 + 0.00016 * max(stepF - 0.70, 0.0));
-    float s0 = u_shadowTexel * (0.5 * stepF);
-    float s1 = u_shadowTexel * (1.5 * stepF);
-)GLSL"
-        + R"GLSL(    float vis = (texture(u_shadowMap, vec3(proj.xy + vec2(-s1, -s1), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1, -s1), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s1,  s1), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1,  s1), z3)))
-              + (texture(u_shadowMap, vec3(proj.xy + vec2(-s0, -s1), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0, -s1), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s1, -s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1, -s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s1,  s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1,  s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s0,  s1), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0,  s1), z3))) * 3.0
-              + (texture(u_shadowMap, vec3(proj.xy + vec2(-s0, -s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0, -s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s0,  s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0,  s0), z3))) * 9.0;
-    return vis * (1.0 / 64.0);
-#endif
+    return filteredShadow(proj, u_keyDir.y, u_quality >= 2);
 }
 
 // 3-State Tactical Fog sampling: R8 fogTex encodes 0.0 (Unexplored), ~0.5 (Explored Shroud), 1.0 (Active Vision).

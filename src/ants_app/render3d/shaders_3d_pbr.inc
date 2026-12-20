@@ -221,89 +221,14 @@ uniform int u_useShadowDynMap;
 out vec4 fragColor;
 
 )GLSL")
-        + kWebShadowPcf
+        + kShadowPcf
         + R"GLSL(// Deterministic noise-free weighted PCF over hardware 2x2 bilinear depth compare (sampler2DShadow + GL_LINEAR).
 float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
-    float softRaw = max(u_shadowSoftness, 1.0);
-    float stepF = 0.0;
-    float extraSpan = 0.0;
-    if (u_quality == 1) {
-        stepF = clamp(softRaw, 1.0, 1.75);
-        extraSpan = max(stepF - 1.0, 0.0) * 0.70;
-    } else if (u_quality == 2) {
-        stepF = clamp(softRaw * 0.72, 0.75, 1.50);
-        extraSpan = max(stepF - 0.75, 0.0);
-    } else if (u_quality >= 3) {
-        stepF = clamp(softRaw * 0.65, 0.70, 1.35);
-        extraSpan = max(stepF - 0.70, 0.0) * 1.35;
-    }
-    vec4 lp = u_lightViewProj * vec4(wp + N * (0.028 + 0.012 * extraSpan), 1.0);
+    float cosLight = clamp(dot(N, L), 0.0, 1.0);
+    vec4 lp = u_lightViewProj * vec4(wp + N * (0.028 + 0.012 * (1.0 - cosLight)), 1.0);
     vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
     if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
-    float bias = max(0.00060 * (1.0 - max(dot(N, L), 0.0)), 0.00032) + 0.00014 * extraSpan;
-    float z = proj.z - bias;
-#if defined(ANTS_WEBGL)
-    float staticSh = 1.0;
-    if (u_quality <= 0) {
-        staticSh = texture(u_shadowMap, vec3(proj.xy, z));
-    } else if (u_quality <= 2) {
-        staticSh = shadowPcf3(u_shadowMap, proj.xy, z, u_shadowTexel);
-    } else {
-        staticSh = shadowPcf5(u_shadowMap, proj.xy, z, u_shadowTexel);
-    }
-    if (u_useShadowDynMap == 0) return staticSh;
-    float zDyn = proj.z - (max(0.00085 * (1.0 - max(dot(N, L), 0.0)), 0.00050) + 0.00014 * extraSpan);
-    float dynSh = u_quality <= 0
-        ? texture(u_shadowDynMap, vec3(proj.xy, zDyn))
-        : shadowPcf3(u_shadowDynMap, proj.xy, zDyn, u_shadowDynTexel);
-    return min(staticSh, dynSh);
-#else
-    if (u_quality <= 0) {
-        return texture(u_shadowMap, vec3(proj.xy, z));
-    }
-    if (u_quality == 1) {
-        float s = u_shadowTexel * stepF;
-)GLSL" R"GLSL(
-        float vis = texture(u_shadowMap, vec3(proj.xy + vec2( 0.65,  0.25) * s, z))
-                  + texture(u_shadowMap, vec3(proj.xy + vec2(-0.65, -0.25) * s, z))
-                  + texture(u_shadowMap, vec3(proj.xy + vec2(-0.25,  0.65) * s, z))
-                  + texture(u_shadowMap, vec3(proj.xy + vec2( 0.25, -0.65) * s, z));
-        return vis * 0.25;
-    }
-    if (u_quality == 2) {
-        float s = u_shadowTexel * stepF;
-        float vis = (texture(u_shadowMap, vec3(proj.xy + vec2(-s, -s), z))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2( s, -s), z))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2(-s,  s), z))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2( s,  s), z)))
-                  + (texture(u_shadowMap, vec3(proj.xy + vec2(0.0, -s), z))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2( -s, 0.0), z))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2(  s, 0.0), z))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2(0.0,  s), z))) * 2.0
-                  +  texture(u_shadowMap, vec3(proj.xy, z)) * 4.0;
-        return vis * (1.0 / 16.0);
-    }
-    float s0 = u_shadowTexel * (0.5 * stepF);
-    float s1 = u_shadowTexel * (1.5 * stepF);
-    float vis = (texture(u_shadowMap, vec3(proj.xy + vec2(-s1, -s1), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1, -s1), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s1,  s1), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1,  s1), z)))
-              + (texture(u_shadowMap, vec3(proj.xy + vec2(-s0, -s1), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0, -s1), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s1, -s0), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1, -s0), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s1,  s0), z))
-)GLSL"
-        + R"GLSL(               + texture(u_shadowMap, vec3(proj.xy + vec2( s1,  s0), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s0,  s1), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0,  s1), z))) * 3.0
-              + (texture(u_shadowMap, vec3(proj.xy + vec2(-s0, -s0), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0, -s0), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s0,  s0), z))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0,  s0), z))) * 9.0;
-    return vis * (1.0 / 64.0);
-#endif
+    return filteredShadow(proj, cosLight, u_quality >= 3);
 }
 
 vec3 applyNormalMap(vec3 N, vec3 pos, vec2 uv, float normLayer, float normScale, out float slope) {
@@ -496,6 +421,8 @@ void main() {
 
     vec3 N = normalize(v_worldNormal);
     if (!gl_FrontFacing) N = -N;
+    // Material detail affects lighting, never the shadow receiver position.
+    vec3 receiverNormal = N;
     float normSlope = 0.0;
     if (u_quality >= 1 && hasNorm == 1 && normScale > 0.0) {
         N = applyNormalMap(N, v_worldPos, v_uv, matLayers.y, normScale, normSlope);
@@ -610,7 +537,7 @@ void main() {
 )GLSL" R"GLSL(
     float keyDot = max(dot(N, u_keyDir), 0.0);
     float spotFocus = mix(u_spotParams.x, u_spotParams.y, pow(keyDot, u_spotParams.z));
-    float shadowVis = (u_useShadowMap != 0 && keyDot > 0.0) ? samplePbrShadow(v_worldPos, N, u_keyDir) : 1.0;
+    float shadowVis = (u_useShadowMap != 0 && keyDot > 0.0) ? samplePbrShadow(v_worldPos, receiverNormal, u_keyDir) : 1.0;
     float keyShadowMul = mix(1.0 - clamp(u_shadowStrength, 0.0, 0.92), 1.0, shadowVis);
     PBR_MP vec3 baseF0 = isWinterShearling ? vec3(0.010)
                        : (isWinterFurJacket ? vec3(0.014)

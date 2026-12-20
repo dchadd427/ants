@@ -1,7 +1,6 @@
 // Included by the PBR and ground fragment shader strings. Keep the sampler and
 // coordinates highp via the ES fragment defaults in preprocess_glsl().
-constexpr const char* kWebShadowPcf = R"GLSL(
-#if defined(ANTS_WEBGL)
+constexpr const char* kShadowPcf = R"GLSL(
 // Castano PCF pairs adjacent texels into linear depth comparisons. Keep the
 // offsets in the sampled map's own texels so the weights vary continuously.
 float shadowPcf3(sampler2DShadow depthMap, vec2 uv, float z, float texel) {
@@ -46,5 +45,38 @@ float shadowPcf5(sampler2DShadow depthMap, vec2 uv, float z, float texel) {
               + uw2 * vw2 * texture(depthMap, vec3(uv + vec2(u2, v2), z));
     return vis * (1.0 / 144.0);
 }
+
+// One map width spans at most 0.625 normalized depth units.
+// Scale the slope allowance with each map's texels and limit grazing offsets.
+float shadowBias(float cosLight, float texel, float minimumBias) {
+    float slope = clamp(2.5 * (1.0 - cosLight), 0.0, 1.5);
+    return max(minimumBias, texel * slope);
+}
+
+float filteredShadow(vec3 proj, float cosLight, bool wide) {
+    float z = proj.z - shadowBias(cosLight, u_shadowTexel, 0.00032);
+#if !defined(ANTS_WEBGL)
+    // Desktop High already budgets nine compares. Use the wider kernel
+    // on soft weather presets without stretching the texel spacing.
+    wide = wide || (u_quality == 2 && u_shadowSoftness > 2.2);
 #endif
+    float staticSh;
+    if (u_quality <= 0) {
+        staticSh = texture(u_shadowMap, vec3(proj.xy, z));
+    } else if (!wide) {
+        staticSh = shadowPcf3(u_shadowMap, proj.xy, z, u_shadowTexel);
+    } else {
+        staticSh = shadowPcf5(u_shadowMap, proj.xy, z, u_shadowTexel);
+    }
+#if defined(ANTS_WEBGL)
+    if (u_useShadowDynMap == 0) return staticSh;
+    float zDyn = proj.z - shadowBias(cosLight, u_shadowDynTexel, 0.00050);
+    float dynSh = u_quality <= 0
+        ? texture(u_shadowDynMap, vec3(proj.xy, zDyn))
+        : shadowPcf3(u_shadowDynMap, proj.xy, zDyn, u_shadowDynTexel);
+    return min(staticSh, dynSh);
+#else
+    return staticSh;
+#endif
+}
 )GLSL";
