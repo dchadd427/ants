@@ -124,7 +124,7 @@ void test_table() {
     std::printf("[table] the one list of rows\n");
     size_t count = 0;
     const gm::Row* rows = gm::rows(count);
-    check(count == 32, "thirty-two rows");
+    check(count == 33, "thirty-three rows");
     for (size_t i = 0; i < count; ++i) {
         const gm::Row& row = rows[i];
         check(gm::find_row(row.id) == &row, std::string("row ") + row.key + " is found by its id");
@@ -167,7 +167,7 @@ void test_table() {
         }
         check(pic_at < count && wres_at == pic_at + 1, "Render resolution sits right after Picture shape in Video");
     }
-    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(36) == nullptr && gm::find_row(37) == nullptr && gm::find_row(44) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, Start tutorial, desktop Aspect ratio, and the original's options window are gone)");
+    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(36) == nullptr && gm::find_row(37) == nullptr && gm::find_row(45) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, Start tutorial, desktop Aspect ratio, and the original's options window are gone)");
     check(gm::find_row(gm::kMaster)->def == 100 && gm::find_row(gm::kMusic)->def == 65 && gm::find_row(gm::kEffects)->def == 100 && gm::find_row(gm::kWeatherVolume)->def == 50 && gm::find_row(gm::kCantGoVolume)->def == 50 && gm::find_row(gm::kMonitor)->def == 0 && gm::find_row(gm::kScroll)->def == 50, "the defaults are the original's (Master 100, Ambient sound 50, Can't-Go 50, Monitor 0)");
     check((gm::find_row(gm::kMaster)->show & gm::kShowNew) && (gm::find_row(gm::kWeatherVolume)->show & gm::kShowNew) && (gm::find_row(gm::kCantGoVolume)->show & gm::kShowNew) && (gm::find_row(gm::kMute)->show & gm::kShowNew) && (gm::find_row(gm::kDisplayMode)->show & gm::kShowNew) && (gm::find_row(gm::kMonitor)->show & gm::kShowNew) && (gm::find_row(gm::kResolution)->show & gm::kShowNew) && (gm::find_row(gm::kFpsLimit)->show & gm::kShowNew) && (gm::find_row(gm::kAntHealth)->show & gm::kShowNew) && (gm::find_row(gm::kHealthStyle)->show & gm::kShowNew) && (gm::find_row(gm::kHealthChanges)->show & gm::kShowNew) && (gm::find_row(gm::kShowPing)->show & gm::kShowNew) && (gm::find_row(gm::kGraphicsQuality)->show & gm::kShowNew) && (gm::find_row(gm::kShadows)->show & gm::kShowNew) && (gm::find_row(gm::kZoomEnabled)->show & gm::kShowNew) && (gm::find_row(gm::kChatFilter)->show & gm::kShowNew) && !(gm::find_row(gm::kMusic)->show & gm::kShowNew), "the new rows carry the new tag");
     {   // Display mode, Monitor & Resolution: desktop-only rows at the top of Video; Frame rate limit in both skins
@@ -228,6 +228,12 @@ void test_table() {
                   cf->kind == gm::Kind::Choice && cf->min == 0 && cf->max == 1 && cf->def == 0 &&
                   !(cf->show & gm::kShowWatch) && (cf->show & gm::kShowWeb) && (cf->show & gm::kShowDesktop) && (cf->show & gm::kShowNew),
               "Match chat row: All chat | Team only choice in Interface, hidden in Watch/Replay, tagged new");
+        const gm::Row* aa = gm::find_row(gm::kAttackAlerts);
+        check(aa != nullptr && std::string(aa->key) == "attack_alerts" && std::string(aa->label) == "Attack alerts" &&
+                  std::string(aa->words) == "Off|On" && aa->section == gm::Section::Interface &&
+                  aa->kind == gm::Kind::Switch && aa->min == 0 && aa->max == 1 && aa->def == 1 &&
+                  (aa->show & gm::kShowWatch) && (aa->show & gm::kShowWeb) && (aa->show & gm::kShowDesktop) && (aa->show & gm::kShowNew),
+              "Attack alerts row: Off | On switch in Interface, default On, in both skins and watch mode");
     }
     {   // Damage & heal numbers: one On / Off row in Interface right after "Show health as", on by default, in a match and while watching, in both skins
         const gm::Row* row = gm::find_row(gm::kHealthChanges);
@@ -773,6 +779,29 @@ void test_settings() {
         m.load(parsed);
         check(m.chat_filter == gm::ChatFilter::All, "invalid chat_filter falls back to All");
     }
+    {   // attack_alerts persistence: defaults to true, round-trips on/off, parses 0/false/case-insensitive
+        check(defaults.attack_alerts, "attack_alerts defaults to On");
+        check(std::string(gm::MenuSettings::key(gm::kAttackAlerts)) == "attack_alerts", "key for attack_alerts");
+        for (const bool on : {true, false}) {
+            ConfigStore each;
+            gm::MenuSettings out;
+            out.attack_alerts = on;
+            out.write(each, gm::kAttackAlerts);
+            const std::string want_word = on ? "on" : "off";
+            check(each.get_string("attack_alerts", "", 8) == want_word, "writes attack_alerts=" + want_word);
+            gm::MenuSettings in;
+            in.attack_alerts = !on;
+            in.load(each);
+            check(in.attack_alerts == on, "round trip of attack_alerts=" + want_word);
+        }
+        for (const char* off_word : {"OFF", "0", "false", "FALSE"}) {
+            ConfigStore each;
+            each.set_string("attack_alerts", off_word);
+            gm::MenuSettings in;
+            in.load(each);
+            check(!in.attack_alerts, std::string("attack_alerts=") + off_word + " loads as Off");
+        }
+    }
     {   // weather_volume & monitor persistence: defaults, round-trips, range validation, and invalid fallbacks
         check(defaults.weather_volume == 50 && defaults.monitor == 0, "defaults: weather_volume 50, monitor 0");
         check(std::string(gm::MenuSettings::key(gm::kWeatherVolume)) == "weather_volume" &&
@@ -1062,6 +1091,20 @@ void test_values() {
                   "switching back to All chat restores previously hidden All chat history");
             check(app.game_menu_set(gm::kChatFilter, 1), "(Team only again, for reload verification)");
         }
+        {   // Attack alerts switch: live HUD reset when toggled Off + settings.ini persistence
+            check(app.game_menu_get(gm::kAttackAlerts) == 1 && app.menu_settings().attack_alerts,
+                  "Attack alerts starts On");
+            app.hud().set_attack_alert_clock_ms(1000u);
+            app.hud().record_attack_alert(256, 256, 0u, false, AttackAlertKind::UnitDamaged);
+            check(!app.hud().attack_alerts().empty(), "live alert recorded before disabling Attack alerts");
+            check(app.game_menu_set(gm::kAttackAlerts, 0) && app.game_menu_get(gm::kAttackAlerts) == 0 &&
+                      !app.menu_settings().attack_alerts && app.hud().attack_alerts().empty() &&
+                      has(read_file(file), "attack_alerts=off\n"),
+                  "switching Attack alerts Off immediately clears active alerts and writes attack_alerts=off");
+            check(!app.game_menu_set(gm::kAttackAlerts, -1) && !app.game_menu_set(gm::kAttackAlerts, 2) &&
+                      app.game_menu_get(gm::kAttackAlerts) == 0,
+                  "out-of-range Attack alerts values are refused");
+        }
         app.run_frame_with_delta(0.016f);
         press_key(app, SDLK_l, KMOD_LCTRL);
         check(app.hud().ant_health() == health::Setting{health::When::Hurt, health::Style::Number}, "(Ctrl+L turns the marks on again, with the look that was chosen)");
@@ -1089,6 +1132,7 @@ void test_values() {
             check(app.game_menu_get(gm::kWeatherVolume) == 62 && app.audio_mixer().weather_volume() == 62, "...and Ambient sound comes back into AudioMixer");
             check(app.game_menu_get(gm::kCantGoVolume) == 35 && app.audio_mixer().cant_go_volume() == 35, "...and Ant can't-go volume comes back into AudioMixer");
             check(app.game_menu_get(gm::kChatFilter) == 1 && app.hud().chat_filter() == gm::ChatFilter::TeamOnly, "...and Match chat filter comes back into HUD");
+            check(app.game_menu_get(gm::kAttackAlerts) == 0 && !app.menu_settings().attack_alerts, "...and Attack alerts Off comes back");
             check(app.game_menu_get(gm::kDisplayMode) == static_cast<int>(gm::DisplayMode::Windowed), "...and Display mode comes back");
             check(app.game_menu_get(gm::kMusic) == 30 && app.game_menu_get(gm::kScroll) == 12, "and the original's");
         }

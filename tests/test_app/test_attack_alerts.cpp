@@ -523,7 +523,25 @@ void test_audio_synth_and_application_live_match_integration() {
 
     const uint32_t victim_id = app.sim().spawn_unit(0u, sim::AntType::Worker, friendly_tile);
     const uint32_t attacker_id = app.sim().spawn_unit(1u, sim::AntType::Combat, enemy_tile);
+    const int32_t fight_wx = friendly_tile.x * 32 + 16;
+    const int32_t fight_wy = friendly_tile.y * 32 + 16;
+
+    // Issue #469: When Attack Alerts is ON and camera is centered on the fight:
+    //   - Visual minimap alert pulse STILL records/shows on the minimap
+    //   - Alert audio cue (kAttackAlertSoundId) is SUPPRESSED while the camera viewport box covers the fight
+    app.renderer().camera().set_zoom(2.0f, app.renderer().camera().viewport_w / 2, app.renderer().camera().viewport_h / 2, gw, gh);
+    app.renderer().camera().center_on(fight_wx, fight_wy, gw, gh);
+    ASSERT_TRUE(app.renderer().is_world_point_in_camera_viewport(fight_wx, fight_wy));
     app.update_simulation(0.05f);  // baseline sees newly spawned ants
+
+    const auto find_unit_hp = [&](uint32_t uid) -> int32_t {
+        for (const auto& u : app.sim().get_world_state().ants) {
+            if (u.id == uid) return static_cast<int32_t>(u.hp);
+        }
+        return -1;
+    };
+    const int32_t initial_hp = find_unit_hp(victim_id);
+    ASSERT_GT(initial_hp, 1);
 
     sim::AntOrder atk{};
     atk.ant_id = attacker_id;
@@ -532,10 +550,39 @@ void test_audio_synth_and_application_live_match_integration() {
     atk.target_y = friendly_tile.y;
     atk.target_entity_id = static_cast<int32_t>(victim_id);
     app.sim().issue_order(atk);
-
-    for (int i = 0; i < 40 && app.hud().attack_alerts().empty(); ++i) {
+    for (int i = 0; i < 40 && find_unit_hp(victim_id) == initial_hp; ++i) {
         app.update_simulation(0.05f);
     }
+    ASSERT_LT(find_unit_hp(victim_id), initial_hp);
+    ASSERT_FALSE(app.hud().attack_alerts().empty());
+    ASSERT_TRUE(app.hud().attack_alerts().has_visible_pulse(app.hud().attack_alert_clock_ms()));
+    for (const auto& s : app_starts) {
+        ASSERT_NE(s.sound_id, kAttackAlertSoundId);
+    }
+
+    // Panning camera to opposite corner after the witnessed hit must NOT retroactively fire a stale audio cue,
+    // and once a fresh hit lands outside the camera viewport box, BOTH visual pulse and audio cue fire!
+    const int32_t far_wx = (friendly_tile.x < static_cast<int32_t>(gw / 2u)) ? static_cast<int32_t>(gw) * 32 : 0;
+    const int32_t far_wy = (friendly_tile.y < static_cast<int32_t>(gh / 2u)) ? static_cast<int32_t>(gh) * 32 : 0;
+    app.renderer().camera().center_on(far_wx, far_wy, gw, gh);
+    ASSERT_FALSE(app.renderer().is_world_point_in_camera_viewport(fight_wx, fight_wy));
+
+    const uint32_t v2 = app.sim().spawn_unit(0u, sim::AntType::Worker, friendly_tile);
+    const uint32_t attacker2 = app.sim().spawn_unit(1u, sim::AntType::Combat, enemy_tile);
+    app.update_simulation(0.05f);  // baseline for v2 while panned away (zero new damage -> still zero alert audio)
+    for (const auto& s : app_starts) {
+        ASSERT_NE(s.sound_id, kAttackAlertSoundId);
+    }
+
+    const int32_t v2_initial_hp = find_unit_hp(v2);
+    ASSERT_GT(v2_initial_hp, 1);
+    atk.ant_id = attacker2;
+    atk.target_entity_id = static_cast<int32_t>(v2);
+    app.sim().issue_order(atk);
+    for (int i = 0; i < 40 && find_unit_hp(v2) == v2_initial_hp; ++i) {
+        app.update_simulation(0.05f);
+    }
+    ASSERT_LT(find_unit_hp(v2), v2_initial_hp);
     ASSERT_FALSE(app.hud().attack_alerts().empty());
 
     bool saw_alert_sound = false;
@@ -547,10 +594,10 @@ void test_audio_synth_and_application_live_match_integration() {
     }
     ASSERT_TRUE(saw_alert_sound);
 
-    // Pan camera to opposite corner, press Spacebar -> camera snaps toward the attack location
+    // Press Spacebar while panned away -> camera snaps toward the off-screen attack location
     const int32_t alert_wx = app.hud().attack_alerts().at(0).world_x;
     const int32_t alert_wy = app.hud().attack_alerts().at(0).world_y;
-    app.renderer().camera().center_on(0, 0, gw, gh);
+    app.renderer().camera().center_on(far_wx, far_wy, gw, gh);
 
     SDL_KeyboardEvent space_ev{};
     space_ev.type = SDL_KEYDOWN;
@@ -576,6 +623,39 @@ void test_audio_synth_and_application_live_match_integration() {
     app.handle_key_down(space_ev);
     ASSERT_EQ(app.renderer().camera().centre_world_x(), cx_before);
     ASSERT_EQ(app.renderer().camera().centre_world_y(), cy_before);
+
+    // Close chat input, toggle Attack Alerts OFF in Settings -> immediately clears active alerts
+    // and completely suppresses both visual pulses and audio cues for subsequent off-screen attacks!
+    app.handle_key_down(enter_ev);
+    ASSERT_FALSE(app.hud().chat_takes_text());
+    app.renderer().camera().center_on(far_wx, far_wy, gw, gh);
+    ASSERT_TRUE(app.game_menu_set(game_menu::kAttackAlerts, 0, false));
+    ASSERT_EQ(app.game_menu_get(game_menu::kAttackAlerts), 0);
+    ASSERT_TRUE(app.hud().attack_alerts().empty());
+
+    app_starts.clear();
+    const uint32_t v3 = app.sim().spawn_unit(0u, sim::AntType::Worker, friendly_tile);
+    const uint32_t attacker3 = app.sim().spawn_unit(1u, sim::AntType::Combat, enemy_tile);
+    app.update_simulation(0.05f);
+    const int32_t v3_initial_hp = find_unit_hp(v3);
+    ASSERT_GT(v3_initial_hp, 1);
+    atk.ant_id = attacker3;
+    atk.target_entity_id = static_cast<int32_t>(v3);
+    app.sim().issue_order(atk);
+    for (int i = 0; i < 40 && find_unit_hp(v3) == v3_initial_hp; ++i) {
+        app.update_simulation(0.05f);
+    }
+    ASSERT_LT(find_unit_hp(v3), v3_initial_hp);
+    ASSERT_TRUE(app.hud().attack_alerts().empty());
+    for (const auto& s : app_starts) {
+        ASSERT_NE(s.sound_id, kAttackAlertSoundId);
+    }
+
+    // Turning Attack Alerts back ON starts cleanly from current baseline without firing stale historical hits
+    ASSERT_TRUE(app.game_menu_set(game_menu::kAttackAlerts, 1, false));
+    ASSERT_EQ(app.game_menu_get(game_menu::kAttackAlerts), 1);
+    app.update_simulation(0.05f);
+    ASSERT_TRUE(app.hud().attack_alerts().empty());
 
     app.audio_mixer().set_start_log(nullptr);
     app.shutdown();
@@ -633,6 +713,93 @@ void test_radar_pulse_rendering_2d_and_3d() {
     }
 }
 
+void test_camera_viewport_audio_suppression_and_mixed_fights() {
+    // 1. Screen-space viewport box helper checks exact camera viewport bounds [view_x, view_x + view_w) x [view_y, view_y + view_h)
+    ASSERT_TRUE(is_screen_point_in_viewport_box(480, 270, 0, 0, 960, 540));
+    ASSERT_TRUE(is_screen_point_in_viewport_box(0, 0, 0, 0, 960, 540));
+    ASSERT_TRUE(is_screen_point_in_viewport_box(959, 539, 0, 0, 960, 540));
+    ASSERT_FALSE(is_screen_point_in_viewport_box(-1, 270, 0, 0, 960, 540));
+    ASSERT_FALSE(is_screen_point_in_viewport_box(960, 270, 0, 0, 960, 540));
+    ASSERT_FALSE(is_screen_point_in_viewport_box(480, -1, 0, 0, 960, 540));
+    ASSERT_FALSE(is_screen_point_in_viewport_box(480, 540, 0, 0, 960, 540));
+    ASSERT_FALSE(is_screen_point_in_viewport_box(0, 0, 0, 0, 0, 540));
+
+    // 2. Tracker + ViewportCamera / Camera3D projection:
+    //    - On-screen UnitDamaged, HillRaided, and HillFired STILL record visual minimap alert pulses,
+    //      while suppressing ONLY the audio cue (and preserving the 3s audio cooldown for off-screen fights!).
+    //    - Baselines advance so panning away later does NOT retroactively trigger stale audio cues.
+    //    - Off-screen attacks fire BOTH visual minimap pulse and audio cue immediately!
+    sim::WorldState world = make_test_world(60u, 60u, false);
+    world.anthills.push_back(make_hill(0u, 6u, 6u));    // Own hill near top-left (center 256, 256)
+    world.anthills.push_back(make_hill(1u, 48u, 48u));  // Allied hill near bottom-right (center 1600, 1600)
+    set_allies(world, 0u, 1u, true);
+
+    world.ants.push_back(make_ant(1u, 0u, 8, 8, 10u));    // On-screen own ant (272, 272)
+    world.ants.push_back(make_ant(2u, 0u, 50, 50, 10u));  // Off-screen own ant (1616, 1616)
+    world.ants.push_back(make_ant(3u, 2u, 7, 7, 10u));    // Enemy thief at own hill (on-screen)
+    world.ants.push_back(make_ant(4u, 2u, 49, 49, 10u));  // Enemy thief at allied hill (off-screen)
+
+    ViewportCamera cam{};
+    cam.view_x = 0;
+    cam.view_y = 0;
+    cam.viewport_w = 640;
+    cam.viewport_h = 480;
+    cam.center_on(272, 272, 60u, 60u);  // camera origin (0, 0), covers [0..640) x [0..480)
+
+    const auto in_camera_pred = [&](int32_t wx, int32_t wy) noexcept -> bool {
+        const render3d::Camera3D c3 = render3d::Camera3D::from_viewport_camera(cam);
+        int32_t sx = 0;
+        int32_t sy = 0;
+        if (!c3.world_to_screen_px(wx, wy, sx, sy)) return false;
+        return is_screen_point_in_viewport_box(sx, sy, c3.view.x, c3.view.y, c3.view.w, c3.view.h);
+    };
+
+    HUD hud;
+    hud.set_modern_3d_hud(true);
+    hud.init(0u, false);
+
+    // Baseline tick
+    ASSERT_FALSE(hud.observe_attack_alerts(world, 1u, 1000u, in_camera_pred));
+    ASSERT_TRUE(hud.attack_alerts().empty());
+
+    // Tick 2: On-screen ant damage + on-screen Thief raid + on-screen hostile hill fire
+    //         -> Visual minimap alert pulse IS recorded, audio cue IS suppressed (returns false)!
+    world.ants[0].hp = 7u;
+    world.ants[2].action = sim::AntUnit::kActionRaid;
+    world.ants[2].target_team_id = 0u;
+    const size_t near_fire = static_cast<size_t>(5u) * world.width + 5u;
+    world.cells[near_fire].interactive_id = sim::TILE_FIREWALL;
+    world.cells[near_fire].interactive_owner = 2u;
+
+    ASSERT_FALSE(hud.observe_attack_alerts(world, 2u, 1050u, in_camera_pred));
+    ASSERT_FALSE(hud.attack_alerts().empty());
+    ASSERT_TRUE(hud.attack_alerts().has_visible_pulse(1050u));
+
+    // Tick 3: Pan camera far away to (1000, 1000) without new damage -> NO retroactive stale audio cue!
+    cam.center_on(1000, 1000, 60u, 60u);
+    ASSERT_FALSE(hud.observe_attack_alerts(world, 3u, 1100u, in_camera_pred));
+
+    // Tick 4: Re-center on (272, 272); simultaneous ON-SCREEN hit on ant 1 (7 -> 5 HP) + OFF-SCREEN hit on ant 2 (10 -> 8 HP)
+    //         -> Both visual pulses are tracked AND off-screen hit plays audio immediately (3s audio cooldown wasn't wasted!)
+    cam.center_on(272, 272, 60u, 60u);
+    world.ants[0].hp = 5u;
+    world.ants[1].hp = 8u;
+    ASSERT_TRUE(hud.observe_attack_alerts(world, 4u, 1150u, in_camera_pred));
+    ASSERT_EQ(hud.attack_alerts().count(), 2u);
+    ASSERT_EQ(hud.attack_alerts().at(0).world_x, 50 * 32 + 16);
+    ASSERT_EQ(hud.attack_alerts().at(0).world_y, 50 * 32 + 16);
+
+    // Tick 5: Off-screen Thief raid on allied hill within 3s audio cooldown -> visual alert recorded, audio throttled
+    world.ants[3].action = sim::AntUnit::kActionRaid;
+    world.ants[3].target_team_id = 1u;
+    ASSERT_FALSE(hud.observe_attack_alerts(world, 5u, 2000u, in_camera_pred));
+    ASSERT_EQ(hud.attack_alerts().at(0).kind, AttackAlertKind::HillRaided);
+
+    // Tick 6: Off-screen damage after 3s cooldown expires -> audio plays again!
+    world.ants[1].hp = 4u;
+    ASSERT_TRUE(hud.observe_attack_alerts(world, 6u, 5000u, in_camera_pred));
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -645,6 +812,7 @@ int main(int argc, char* argv[]) {
     run_test_case("hud_spacebar_centering_chat_modal_and_replay_exclusion", test_hud_spacebar_centering_chat_modal_and_replay_exclusion);
     run_test_case("audio_synth_and_application_live_match_integration", test_audio_synth_and_application_live_match_integration);
     run_test_case("radar_pulse_rendering_2d_and_3d", test_radar_pulse_rendering_2d_and_3d);
+    run_test_case("camera_viewport_audio_suppression_and_mixed_fights", test_camera_viewport_audio_suppression_and_mixed_fights);
 
     std::printf("\nTotal assertions: %d, failures: %d\n", g_assert_count, g_test_failures);
     return g_test_failures == 0 ? 0 : 1;

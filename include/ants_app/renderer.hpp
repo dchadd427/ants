@@ -694,6 +694,9 @@ public:
 
     // Camera Accessors
     ViewportCamera& camera() noexcept { return camera_; }
+    const ViewportCamera& camera() const noexcept { return camera_; }
+    /// True when ground world pixel `(wx, wy)` projects inside the active 2D or 3D camera viewport box.
+    bool is_world_point_in_camera_viewport(int32_t wx, int32_t wy) const noexcept;
 
     // Helpers
     bool enable_view_3d(const std::string& override_models_dir = {}, std::string* error_out = nullptr);

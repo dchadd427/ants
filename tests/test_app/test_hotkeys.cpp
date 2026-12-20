@@ -328,6 +328,7 @@ void test_config_store_roundtrip_and_master_reset() {
     store.set_int("cursor_size", 90);
     store.set_string("chat_filter", "team", false);
     store.set_string("hide_tutorial_banner", "on", false);
+    store.set_string("attack_alerts", "off", false);
     store.set_int("Participate In Chat", 0);
     store.set_int("Show Quick Help at Startup", 0);
     store.set_string("Quick Chat F9", "custom", false);
@@ -357,12 +358,13 @@ void test_config_store_roundtrip_and_master_reset() {
     ASSERT_EQ(ms.cursor_size, 50);
     ASSERT_TRUE(ms.chat_filter == gm::ChatFilter::All);
     ASSERT_FALSE(ms.hide_tutorial_banner);
+    ASSERT_TRUE(ms.attack_alerts);
 
     for (const char* erased : {
              "master", "Music Volume", "Sound Volume", "weather_volume", "cant_go_volume", "mute",
              "display_mode", "fullscreen", "monitor", "resolution", "web_resolution", "graphics_quality", "shadows", "aspect",
              "ant_health", "hp_numbers", "ant_health_style", "health_changes", "show_fps", "show_ping",
-             "Scroll Speed", "zoom_enabled", "zoom", "cursor_size", "chat_filter", "hide_tutorial_banner",
+             "Scroll Speed", "zoom_enabled", "zoom", "cursor_size", "chat_filter", "hide_tutorial_banner", "attack_alerts",
              "Participate In Chat", "Show Quick Help at Startup", "Quick Chat F9",
              "hotkey_select_all", "hotkey_home_hill", "hotkey_next_ant", "hotkey_stop"}) {
         ASSERT_FALSE(store.has(erased));

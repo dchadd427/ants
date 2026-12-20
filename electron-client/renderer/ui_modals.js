@@ -790,6 +790,10 @@
       if (toggleAutoPotgEl) {
         setSwitchVisual(toggleAutoPotgEl, g.autoPlayPotg !== false);
       }
+      const toggleAttackAlertsEl = $('toggleAttackAlerts');
+      if (toggleAttackAlertsEl) {
+        setSwitchVisual(toggleAttackAlertsEl, g.attackAlerts !== false);
+      }
       syncChatFilterVisual(
         g.chatFilter !== undefined ? g.chatFilter : ctx.platform.DEFAULT_GAME_SETTINGS.chatFilter
       );
@@ -1192,6 +1196,7 @@
         antHealthStyle: $('setHealthStyle').value,
         healthChanges: Boolean(gameSettingsDraft.healthChanges),
         autoPlayPotg: gameSettingsDraft.autoPlayPotg !== false,
+        attackAlerts: gameSettingsDraft.attackAlerts !== false,
         chatFilter: normalizeChatFilter(gameSettingsDraft.chatFilter),
         gamepadDeadzone: $('sliderGamepadDeadzone')
           ? Math.max(5, Math.min(45, Math.round(Number($('sliderGamepadDeadzone').value) || 15)))
@@ -1729,6 +1734,13 @@
         toggleAutoPotgBtn.addEventListener('click', () => {
           gameSettingsDraft.autoPlayPotg = gameSettingsDraft.autoPlayPotg === false;
           setSwitchVisual(toggleAutoPotgBtn, gameSettingsDraft.autoPlayPotg);
+        });
+      }
+      const toggleAttackAlertsBtn = $('toggleAttackAlerts');
+      if (toggleAttackAlertsBtn) {
+        toggleAttackAlertsBtn.addEventListener('click', () => {
+          gameSettingsDraft.attackAlerts = gameSettingsDraft.attackAlerts === false;
+          setSwitchVisual(toggleAttackAlertsBtn, gameSettingsDraft.attackAlerts);
         });
       }
       const antHealthEl = $('setAntHealth');

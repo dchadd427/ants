@@ -10,6 +10,7 @@ const {
   parseIniText,
   loadGameSettingsIni,
   saveGameSettingsIni,
+  resetGameSettingsIni,
 } = require('../src/settings_ini');
 
 test('returns defaults when settings.ini does not exist', () => {
@@ -421,6 +422,32 @@ test('auto_play_potg defaults to true, round-trips on/off, and resets cleanly on
     saveGameSettingsIni(iniPath, { autoPlayPotg: true });
     assert.equal(loadGameSettingsIni(iniPath).autoPlayPotg, true);
     assert.match(fs.readFileSync(iniPath, 'utf8'), /^auto_play_potg=on$/m);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('attack_alerts defaults to true, round-trips on/off, parses falsey variants, and resets cleanly on Master Reset', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-attack-alerts-'));
+  const iniPath = path.join(dir, 'settings.ini');
+  try {
+    assert.equal(loadGameSettingsIni(iniPath).attackAlerts, true);
+    saveGameSettingsIni(iniPath, { attackAlerts: false });
+    assert.equal(loadGameSettingsIni(iniPath).attackAlerts, false);
+    assert.match(fs.readFileSync(iniPath, 'utf8'), /^attack_alerts=off$/m);
+
+    saveGameSettingsIni(iniPath, { attackAlerts: true });
+    assert.equal(loadGameSettingsIni(iniPath).attackAlerts, true);
+    assert.match(fs.readFileSync(iniPath, 'utf8'), /^attack_alerts=on$/m);
+
+    fs.writeFileSync(iniPath, 'attack_alerts=0\n', 'utf8');
+    assert.equal(loadGameSettingsIni(iniPath).attackAlerts, false);
+    fs.writeFileSync(iniPath, 'attack_alerts=FALSE\n', 'utf8');
+    assert.equal(loadGameSettingsIni(iniPath).attackAlerts, false);
+
+    resetGameSettingsIni(iniPath);
+    assert.equal(parseIniText(fs.readFileSync(iniPath, 'utf8')).has('attack_alerts'), false);
+    assert.equal(loadGameSettingsIni(iniPath).attackAlerts, true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
