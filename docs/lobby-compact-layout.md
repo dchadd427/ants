@@ -23,6 +23,12 @@ form. Its height is bounded by the space above that form in the dock.
 With chat minimized, mobile layouts or no anchor support, it takes its
 own row so it cannot cover seats.
 
+The original two-player fixture omitted the connected client's host
+actions. With those enabled, DevAlice had 0px at 1280x800 and 42px at
+950x746. The occupant bar now wraps actions below the name when needed.
+Swatches move to their own row when less than 240px would remain for
+the bar. Chrome measured 57px and 258px for the name at those sizes.
+
 ## Verification
 
 Run `python electron-client/tests/test_lobby_layout.py` with Python Playwright
@@ -31,6 +37,8 @@ with a two-player room and uses the real renderer. It checks host and guest
 layouts at 11 sizes, including 950x746 and 1280x800, and repeats with both
 splitters at their saved maxima. It compares panel rectangles and scrolls
 controls into view to check clipping and hit targets.
+The host fixture requires the full DevAlice label, at least 48px wide,
+and checks for overlap with all four player actions and five color buttons.
 
 The fixture checks the two header rows, DEV text and dimensions, a Ready Up
 notification with click dismissal, and clearance above minimized chat.
@@ -39,5 +47,6 @@ The later badge, header and toast changes intentionally alter those views.
 
 Run the Electron suite with Node from the client directory using
 `node --test --test-concurrency=3 tests/*.test.js`. All 383 passed with
-the Python rendering dependencies available. Default concurrency produced
-a 5.88ms cache hit against the separate 5ms preview test limit.
+the Python rendering dependencies available and a short local drive mapping.
+The separate preview cache test exceeded its 5ms limit on the longer path
+even with one worker. The timing threshold is unchanged.
