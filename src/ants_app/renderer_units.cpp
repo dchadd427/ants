@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -16,6 +17,19 @@
 #include "ants_app/render3d/vfx_3d.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
+
+#if defined(_WIN32)
+  #ifndef WIN32_LEAN_AND_MEAN
+    #define WIN32_LEAN_AND_MEAN
+  #endif
+  #ifndef NOMINMAX
+    #define NOMINMAX
+  #endif
+  #include <windows.h>
+  #undef near
+  #undef far
+  #undef DrawText
+#endif
 
 #if defined(__EMSCRIPTEN__)
   #include <emscripten.h>
@@ -366,11 +380,23 @@ std::vector<uint8_t> scale_rgba_bilinear(const uint8_t* src, int32_t sw, int32_t
 
 }  // namespace
 
+void Renderer::set_hardware_cursor_enabled(bool enabled) {
+    if (hw_cursor_allowed_ == enabled) return;
+    hw_cursor_allowed_ = enabled;
+    if (!enabled) {
+        restore_default_cursor();
+        hw_cursors_ready_ = false;
+    } else if (cursors_3d_loaded_) {
+        drop_cursors_3d();
+        ensure_cursors_3d_loaded();
+    }
+}
+
 bool Renderer::uses_hardware_cursor_3d() const noexcept {
 #if defined(__EMSCRIPTEN__)
-    return view_3d_active_ && hw_cursors_ready_ && (ants_web_pointer_locked() == 0);
+    return view_3d_active_ && hw_cursor_allowed_ && hw_cursors_ready_ && (ants_web_pointer_locked() == 0);
 #else
-    return view_3d_active_ && hw_cursors_ready_;
+    return view_3d_active_ && hw_cursor_allowed_ && hw_cursors_ready_;
 #endif
 }
 
@@ -432,10 +458,18 @@ void Renderer::ensure_cursors_3d_loaded() {
             const int32_t hy = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(def.hot_v) * static_cast<double>(target_px))), 0, target_px - 1);
 #if !defined(__EMSCRIPTEN__)
             std::vector<uint8_t> scaled = scale_rgba_bilinear(img.rgba.data(), img.width, img.height, target_px, target_px);
-            SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormatFrom(
-                scaled.data(), target_px, target_px, 32, target_px * 4, SDL_PIXELFORMAT_RGBA32);
+            SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormat(0, target_px, target_px, 32, SDL_PIXELFORMAT_RGBA32);
             if (surf != nullptr) {
-                hw_cursors_3d_[i] = SDL_CreateColorCursor(surf, hx, hy);
+                if (surf->pixels != nullptr && surf->pitch >= target_px * 4) {
+                    const size_t row_bytes = static_cast<size_t>(target_px) * 4u;
+                    auto* dst_rows = static_cast<uint8_t*>(surf->pixels);
+                    for (int32_t y = 0; y < target_px; ++y) {
+                        std::memcpy(dst_rows + static_cast<size_t>(y) * static_cast<size_t>(surf->pitch),
+                                    scaled.data() + static_cast<size_t>(y) * row_bytes,
+                                    row_bytes);
+                    }
+                    hw_cursors_3d_[i] = SDL_CreateColorCursor(surf, hx, hy);
+                }
                 SDL_FreeSurface(surf);
             }
 #else
@@ -491,7 +525,7 @@ void Renderer::drop_cursors_3d() noexcept {
 
 void Renderer::apply_hardware_cursor_3d(CursorType type) {
 #if defined(__EMSCRIPTEN__)
-    if (!view_3d_active_ || !hw_cursors_ready_) return;
+    if (!view_3d_active_ || !hw_cursor_allowed_ || !hw_cursors_ready_) return;
     if (ants_web_pointer_locked() != 0) {
         if (hw_cursor_applied_ >= 0) {
             ants_web_cursor_restore();
@@ -508,10 +542,21 @@ void Renderer::apply_hardware_cursor_3d(CursorType type) {
     if (!uses_hardware_cursor_3d()) return;
     size_t idx = static_cast<size_t>(type);
     if (idx >= kCursorTypeCount) idx = 0;
-    if (static_cast<int32_t>(idx) == hw_cursor_applied_) return;
     SDL_Cursor* cur = hw_cursors_3d_[idx] != nullptr ? hw_cursors_3d_[idx] : hw_cursors_3d_[0];
-    if (cur != nullptr) {
+    if (cur == nullptr) return;
+    const bool was_hidden = (SDL_ShowCursor(SDL_QUERY) != SDL_ENABLE);
+    if (was_hidden) {
+        SDL_ShowCursor(SDL_ENABLE);
+    }
+    bool win32_cursor_null = false;
+#if defined(_WIN32)
+    if (sdl_window_ != nullptr && SDL_GetMouseFocus() == sdl_window_ && ::GetCursor() == nullptr) {
+        win32_cursor_null = true;
+    }
+#endif
+    if (was_hidden || static_cast<int32_t>(idx) != hw_cursor_applied_ || SDL_GetCursor() != cur || win32_cursor_null) {
         SDL_SetCursor(cur);
+        SDL_SetCursor(nullptr);
         hw_cursor_applied_ = static_cast<int32_t>(idx);
     }
 #endif
@@ -523,6 +568,7 @@ void Renderer::restore_default_cursor() noexcept {
         ants_web_cursor_restore();
 #else
         SDL_SetCursor(SDL_GetDefaultCursor());
+        SDL_SetCursor(nullptr);
 #endif
         hw_cursor_applied_ = -1;
     }
@@ -562,6 +608,7 @@ bool Renderer::draw_cursor_3d_texture(CursorType type, int32_t screen_x, int32_t
 
 void Renderer::render_software_cursor(CursorType type, int32_t screen_x, int32_t screen_y, uint32_t anim_tick) {
     if (!backend_) return;
+    ++sw_cursor_draw_count_;
     (void)anim_tick;
 
     if (view_3d_active_) {

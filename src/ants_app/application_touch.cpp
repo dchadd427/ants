@@ -262,6 +262,8 @@ void Application::run_touch_action(const TouchAction& action) {
                 touch_queue_.push_front(release);
             }
             pointer_outside_ = true;                                        // (no finger is the pointer now: no cursor, no edge scroll from where it was)
+            pointer_left_explicitly_ = true;
+            touch_pointer_lifted_ = true;
             break;
         case Kind::HoldFired:
             touch_feedback();

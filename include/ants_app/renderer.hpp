@@ -769,7 +769,8 @@ public:
     /// The game's own pointer at the click point (screen_x, screen_y): 3D pointers in 3D mode, or the original's sprites in 2D Classic mode.
     void render_software_cursor(CursorType type, int32_t screen_x, int32_t screen_y, uint32_t anim_tick = 0);
     /// Custom 3D OS hardware cursor controls (zero-latency native cursor on desktop; software texture fallback on web/headless).
-    void set_hardware_cursor_enabled(bool enabled) noexcept { hw_cursor_allowed_ = enabled; }
+    void set_hardware_cursor_enabled(bool enabled);
+    bool hardware_cursor_enabled() const noexcept { return hw_cursor_allowed_; }
     void set_cursor_size_3d(int slider_val);
     void set_web_gpu_timing_flags(bool show_timings, bool defer_end) noexcept {
         show_gpu_timings_3d_ = show_timings;
@@ -777,6 +778,9 @@ public:
     }
     int cursor_size_3d() const noexcept { return cursor_size_3d_; }
     bool uses_hardware_cursor_3d() const noexcept;
+    int32_t applied_hardware_cursor_3d() const noexcept { return hw_cursor_applied_; }
+    void invalidate_hardware_cursor_cache() noexcept { hw_cursor_applied_ = -1; }
+    uint64_t software_cursor_draws() const noexcept { return sw_cursor_draw_count_; }
     void apply_hardware_cursor_3d(CursorType type);
     void restore_default_cursor() noexcept;
 
@@ -1108,6 +1112,7 @@ private:
     bool cursors_3d_loaded_{false};
     bool hw_cursors_ready_{false};
     int32_t hw_cursor_applied_{-1};
+    uint64_t sw_cursor_draw_count_{0};
     int cursor_size_3d_{50};  // 0..99 slider (0 -> 18 px, 50 -> 32 px, 99 -> 64 px @ 1x DPI)
     std::array<SDL_Cursor*, kCursorTypeCount> hw_cursors_3d_{};
     std::array<TextureHandle, kCursorTypeCount> sw_cursors_3d_{};

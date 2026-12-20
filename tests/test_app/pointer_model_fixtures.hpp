@@ -98,3 +98,4 @@ private:
 
 void test_big_selection();      // test_pointer_model_big.cpp
 void test_nearest_first();      // test_pointer_model_big.cpp
+void test_cursor_visibility_471();  // test_pointer_model_cursor_471.cpp

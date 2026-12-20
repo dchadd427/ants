@@ -285,6 +285,7 @@ void Application::enter_match(bool rejoin) {
     begin_opening_fly_in(bypass_fly_in);
     apply_match_fullscreen(true);
     update_mouse_grab();
+    refresh_transition_cursor();
 }
 
 // The names of the teams reach every place that shows one: the simulation's texts (alliances, drop-outs, the chat log), the HUD's score labels,
@@ -740,6 +741,7 @@ void Application::enter_map_select() {
     apply_match_fullscreen(false);
     update_mouse_grab();
     update_picture();                                        // (the whole canvas, as every screen)
+    refresh_transition_cursor();
     closing_click_pending_ = false;                          // (close_quick_help() sets it after this call)
     map_select_.enter();
     pending_setup_map_name_.clear();

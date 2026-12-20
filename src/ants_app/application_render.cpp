@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 
 #include "ants_app/application.hpp"
@@ -235,15 +236,7 @@ void Application::render_frame() {
             cur = hud_.evaluate_cursor(mouse_screen_x_, mouse_screen_y_, shown_world(), view.grid(), renderer_->camera());
         }
     }
-    if (renderer_->uses_hardware_cursor_3d()) {
-        if (!pointer_outside_) {
-            renderer_->apply_hardware_cursor_3d(cur);
-        } else {
-            renderer_->restore_default_cursor();
-        }
-    } else if (!pointer_outside_) {
-        renderer_->render_software_cursor(cur, mouse_screen_x_, mouse_screen_y_, static_cast<uint32_t>(sim_.current_tick()));
-    }
+    (void)sync_cursor_visibility(cur, true);
 
 #if defined(__EMSCRIPTEN__)
     if (renderer_->renderer_3d() != nullptr) renderer_->renderer_3d()->end_web_hud_gpu_pass_and_frame();
@@ -358,12 +351,125 @@ void Application::render_quick_help_screen() {
     draw_quick_help_screen(*renderer_, assets_, wide_pages(), quick_help_start_.pressed() ? QuickHelpStart::Pressed : (quick_help_start_.hovered() ? QuickHelpStart::Hover : QuickHelpStart::Up));
 }
 
+void Application::seed_pointer_from_window_mouse(bool has_mouse_focus, int global_x, int global_y, int win_x, int win_y) {
+    if (window_ == nullptr) return;
+    int mx = 0;
+    int my = 0;
+    if (has_mouse_focus) {
+        SDL_GetMouseState(&mx, &my);
+    } else {
+        mx = global_x - win_x;
+        my = global_y - win_y;
+    }
+    float lx = static_cast<float>(mx);
+    float ly = static_cast<float>(my);
+    if (renderer_) {
+        renderer_->window_to_logical(static_cast<float>(mx), static_cast<float>(my), lx, ly);
+    }
+    update_picture();
+    mouse_screen_x_ = std::clamp(static_cast<int32_t>(std::floor(lx)) - picture_.x, 0, std::max(0, picture_.w - 1));
+    mouse_screen_y_ = std::clamp(static_cast<int32_t>(std::floor(ly)) - picture_.y, 0, std::max(0, picture_.h - 1));
+    if (menu_panel_ && menu_panel_->is_open()) {
+        menu_panel_->set_picture(picture_.w, picture_.h, renderer_ ? renderer_->output_scale() : 1.0);
+        menu_panel_->on_mouse_move(mouse_screen_x_, mouse_screen_y_);
+    } else if (state_ == AppState::StartMenu && use_ui_3d()) {
+        start_menu_3d_.on_mouse_move(mouse_screen_x_, mouse_screen_y_, picture_.w, picture_.h, start_menu_);
+    } else if (state_ == AppState::OnlineLobbies) {
+        online_lobbies_3d_.on_mouse_move(mouse_screen_x_, mouse_screen_y_, picture_.w, picture_.h);
+    } else if (state_ == AppState::MapSelect && use_ui_3d()) {
+        if (launch_sync_active()) {
+            launch_sync_3d_.on_mouse_move(mouse_screen_x_, mouse_screen_y_, picture_.w, picture_.h);
+        } else {
+            map_select_3d_.on_mouse_move(mouse_screen_x_, mouse_screen_y_, picture_.w, picture_.h);
+        }
+    } else if (scorecard_.is_open()) {
+        scorecard_.handle_mouse_motion(mouse_screen_x_, mouse_screen_y_);
+    }
+}
+
+CursorVisibilityPlan Application::sync_cursor_visibility(CursorType desired_cursor, bool render_pass) {
+    const bool uses_hw = renderer_ != nullptr && renderer_->uses_hardware_cursor_3d();
+    bool has_mouse_focus = false;
+    bool global_inside = false;
+    int gx = 0;
+    int gy = 0;
+    int wx = 0;
+    int wy = 0;
+    int ww = 0;
+    int wh = 0;
+#if !defined(__EMSCRIPTEN__)
+    if (!config_.headless && window_ != nullptr) {
+        const char* drv = SDL_GetCurrentVideoDriver();
+        const bool dummy_drv = (drv != nullptr && std::strcmp(drv, "dummy") == 0);
+        has_mouse_focus = !dummy_drv && (SDL_GetMouseFocus() == window_);
+        if (!dummy_drv && window_focused_ && pointer_outside_ && !pointer_left_explicitly_ && !touch_pointer_lifted_) {
+            SDL_GetWindowPosition(window_, &wx, &wy);
+            SDL_GetWindowSize(window_, &ww, &wh);
+            SDL_GetGlobalMouseState(&gx, &gy);
+            global_inside = point_inside_window_rect(gx, gy, wx, wy, ww, wh);
+        }
+    }
+#endif
+    CursorVisibilityInputs in{};
+    in.headless = config_.headless;
+    in.window_focused = window_focused_;
+    in.pointer_outside = pointer_outside_;
+    in.pointer_left_explicitly = pointer_left_explicitly_;
+    in.touch_pointer_lifted = touch_pointer_lifted_;
+    in.has_sdl_mouse_focus = has_mouse_focus;
+    in.global_mouse_inside_window = global_inside;
+    in.uses_hardware_cursor_3d = uses_hw;
+    in.sdl_cursor_visible = config_.headless ? true : (SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE);
+    in.bake_software_cursor = false;
+    in.desired_cursor = desired_cursor;
+
+    const CursorVisibilityPlan plan = compute_cursor_visibility_plan(in);
+    if (plan.reconcile_pointer_inside) {
+        pointer_outside_ = false;
+        pointer_left_explicitly_ = false;
+        seed_pointer_from_window_mouse(has_mouse_focus, gx, gy, wx, wy);
+    }
+    if (plan.call_sdl_show_cursor) {
+        SDL_ShowCursor(SDL_ENABLE);
+    } else if (plan.call_sdl_hide_cursor) {
+        SDL_ShowCursor(SDL_DISABLE);
+    }
+    if (renderer_ != nullptr) {
+        if (plan.restore_default_os_cursor) {
+            renderer_->restore_default_cursor();
+        }
+        if (plan.apply_hardware_cursor_3d) {
+            renderer_->apply_hardware_cursor_3d(plan.cursor_type);
+        }
+        if (render_pass && plan.draw_software_cursor) {
+            renderer_->render_software_cursor(plan.cursor_type,
+                                              mouse_screen_x_,
+                                              mouse_screen_y_,
+                                              static_cast<uint32_t>(sim_.current_tick()));
+        }
+    }
+    return plan;
+}
+
+void Application::refresh_transition_cursor() {
+    if (!touch_pointer_lifted_) {
+        pointer_left_explicitly_ = false;
+    }
+    if (renderer_ != nullptr) {
+        renderer_->invalidate_hardware_cursor_cache();
+    }
+    if (!config_.headless) {
+        (void)sync_cursor_visibility(CursorType::Normal, false);
+    }
+}
+
 // The pointer is one global in the original (GetCursorPos): every screen's events record it, and the next screen replays it into its buttons
 void Application::note_pointer(int32_t x, int32_t y) {
     mouse_screen_x_ = x;
     mouse_screen_y_ = y;
     mouse_has_moved_ = true;
     pointer_outside_ = false;
+    pointer_left_explicitly_ = false;
 }
 // The START! button of the quick help is the original's button class: the press captures it (qh_start3 carries no sound), the release runs the callback
 // (FUN_01014802: the window closes and the setup screen is created) while the capture is still there, leaving cancels it for good
