@@ -24,6 +24,7 @@
 #include "ants_replay/recorder.hpp"
 #include "ants_sim/sim_engine.hpp"
 #include "ants_app/renderer.hpp"
+#include "ants_app/cursor_visibility.hpp"
 #include "ants_app/win32_dwm_present.hpp"
 #include "ants_app/team_colors.hpp"
 #include "ants_app/hud.hpp"
@@ -795,6 +796,12 @@ public:
     /// The pointer is not over the window: the system cursor is shown (the game's own is not drawn) and the edge of the map does not scroll. Whatever the
     /// pointer does in the window (a motion, a press, a release) ends it.
     bool pointer_outside() const noexcept { return pointer_outside_; }
+    bool pointer_left_explicitly() const noexcept { return pointer_left_explicitly_; }
+    CursorVisibilityPlan sync_cursor_visibility(CursorType desired_cursor = CursorType::Normal, bool render_pass = false);
+    void set_stale_pointer_outside_for_test(bool stale_outside) noexcept {
+        pointer_outside_ = stale_outside;
+        if (stale_outside) pointer_left_explicitly_ = false;
+    }
     /// Where the last frame put the network's ping and delay (none when it drew none: a game of one machine, a screen without the readout); for the tests
     const std::optional<LatencyCornerLayout>& last_latency_layout() const noexcept { return last_latency_layout_; }
     /// The list of connections of a match of a network game (connections_overlay.hpp): open or not, and the rectangle of the corner's "ping" text that opens and closes it (empty when the corner shows none)
@@ -1145,6 +1152,8 @@ private:
     int32_t mouse_screen_y_{240};
     bool mouse_has_moved_{false};
     bool pointer_outside_{false};                          // the pointer is not over the window (the window has been left, see handle_window_event)
+    bool pointer_left_explicitly_{false};                  // true after an explicit MOUSE_LEAVE, outside button release, or lifted touch finger
+    void seed_pointer_from_window_mouse(bool has_mouse_focus, float global_x, float global_y, int win_x, int win_y);
 
     // The match set-up shared by the local game and the network game
     bool load_match(const std::string& map_path, uint32_t seed, uint8_t roster, bool fog, uint8_t game_mode);   // level, simulation, renderer (no HUD, no sound)

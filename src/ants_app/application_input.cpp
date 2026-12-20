@@ -128,7 +128,10 @@ void Application::handle_events() {
         watch_screen();
         left_event = (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) && event.button.button == SDL_BUTTON_LEFT;
         left_event_ms = left_event ? sdl::event_ms(event.button.timestamp) : 0u;
-        if (pointer_gone) pointer_outside_ = true;           // ... marked once that event has been handled (its handlers clear the mark)
+        if (pointer_gone) {
+            pointer_outside_ = true;                         // ... marked once that event has been handled (its handlers clear the mark)
+            pointer_left_explicitly_ = true;
+        }
         update_picture();                                    // (a screen that an earlier event of this frame changed)
         const bool btn_outside = (event.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
                                  (have_raw_btn ? raw_btn_outside : button_outside_window(event.button));
@@ -200,12 +203,14 @@ void Application::handle_events() {
                 mouse_screen_y_ = static_cast<int32_t>(event.motion.y);
                 mouse_has_moved_ = true;
                 pointer_outside_ = false;
+                pointer_left_explicitly_ = false;
                 quick_help_move(static_cast<int32_t>(event.motion.x), static_cast<int32_t>(event.motion.y));
             } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                 mouse_screen_x_ = static_cast<int32_t>(event.button.x);
                 mouse_screen_y_ = static_cast<int32_t>(event.button.y);
                 mouse_has_moved_ = true;
                 pointer_outside_ = false;
+                pointer_left_explicitly_ = false;
                 if (event.button.button == SDL_BUTTON_LEFT) {
                     if (swallow_menu_gesture(event.button.clicks, sdl::event_ms(event.button.timestamp))) quick_help_move(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y));       // (the second click of the one that opened the quick help)
                     else quick_help_press(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y));
@@ -264,6 +269,7 @@ void Application::handle_events() {
                     mouse_screen_y_ = static_cast<int32_t>(event.motion.y);
                     mouse_has_moved_ = true;
                     pointer_outside_ = false;
+                    pointer_left_explicitly_ = false;
                     map_select_.handle_mouse_motion(static_cast<int32_t>(event.motion.x), static_cast<int32_t>(event.motion.y));
                     break;
                 case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -271,6 +277,7 @@ void Application::handle_events() {
                     mouse_screen_y_ = static_cast<int32_t>(event.button.y);
                     mouse_has_moved_ = true;
                     pointer_outside_ = false;
+                    pointer_left_explicitly_ = false;
                     if (event.button.button == SDL_BUTTON_LEFT && swallow_the_rest_of_a_click(event.button.clicks, sdl::event_ms(event.button.timestamp))) {
                         map_select_.handle_mouse_motion(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y));       // the pointer is there (a hover); nothing is pressed
                         break;
@@ -283,6 +290,7 @@ void Application::handle_events() {
                     mouse_screen_y_ = static_cast<int32_t>(event.button.y);
                     mouse_has_moved_ = true;
                     pointer_outside_ = false;
+                    pointer_left_explicitly_ = false;
                     if (room_mouse_up(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y), event.button.button)) break;                      // (the release of a press that the chat input took)
                     map_select_.handle_mouse_up(static_cast<int32_t>(event.button.x), static_cast<int32_t>(event.button.y), event.button.button);
                     break;
@@ -342,7 +350,10 @@ void Application::handle_events() {
         }
     }
     watch_screen();
-    if (pointer_gone) pointer_outside_ = true;
+    if (pointer_gone) {
+        pointer_outside_ = true;
+        pointer_left_explicitly_ = true;
+    }
     end_game_menu_frame();
 }
 
@@ -381,19 +392,18 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
         set_app_active(false);
         request_swapchain_refresh(2);                                          // flush current live frame to DWM when OS overlays (e.g. Snipping Tool) take focus
         if (!config_.headless) {
-            if (renderer_) renderer_->restore_default_cursor();
-            SDL_ShowCursor();                                                  // not ours to hide while another window has the input
+            (void)sync_cursor_visibility(CursorType::Normal, false);           // not ours to hide while another window has the input
         }
     }
     if (we.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
         sync_win32_dwm_composition(false);
         window_focused_ = true;
+        pointer_left_explicitly_ = false;
         wheel_.reset();
         set_app_active(true);
         request_swapchain_refresh(2);
-        if (!config_.headless && !pointer_outside_) {
-            const bool hw_cur = renderer_ && renderer_->uses_hardware_cursor_3d();
-            if (hw_cur) SDL_ShowCursor(); else SDL_HideCursor();
+        if (!config_.headless) {
+            (void)sync_cursor_visibility(CursorType::Normal, false);
         }
         update_mouse_grab();
     }
@@ -402,9 +412,9 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
     }
     if (we.type == SDL_EVENT_WINDOW_MOUSE_ENTER) {
         pointer_outside_ = false;
+        pointer_left_explicitly_ = false;
         if (!config_.headless) {
-            const bool hw_cur = renderer_ && renderer_->uses_hardware_cursor_3d();
-            if (hw_cur) SDL_ShowCursor(); else SDL_HideCursor();               // the game's own cursor takes over inside the window
+            (void)sync_cursor_visibility(CursorType::Normal, false);           // the game's own cursor takes over inside the window
         }
     }
     if (we.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) {
@@ -431,11 +441,11 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
 #endif
         if (!ignore_spurious_leave) {
             pointer_outside_ = true;                                           // no more motion arrives: the last position must not keep the map scrolling
+            pointer_left_explicitly_ = true;
             hud_.clear_hover();
-        hud_.hud_3d().set_score_tab_held(false);
+            hud_.hud_3d().set_score_tab_held(false);
             if (!config_.headless) {
-                if (renderer_) renderer_->restore_default_cursor();
-                SDL_ShowCursor();
+                (void)sync_cursor_visibility(CursorType::Normal, false);
             }
         }
     }
@@ -448,6 +458,9 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
         is_paused_ = false;
         midi_player_.resume();
         request_swapchain_refresh(2);
+        if (!config_.headless) {
+            (void)sync_cursor_visibility(CursorType::Normal, false);
+        }
     }
     if (we.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) cancel_touch();              // (a rotation, a fullscreen toggle, the address bar: the same spot of the glass is another pixel of the picture, and a finger that rests would become a drag)
     if (we.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || we.type == SDL_EVENT_WINDOW_RESIZED || we.type == SDL_EVENT_WINDOW_MAXIMIZED ||
@@ -480,6 +493,9 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
         }
 #endif
         update_mouse_grab();
+        if (!config_.headless) {
+            (void)sync_cursor_visibility(CursorType::Normal, false);
+        }
     }
 }
 
@@ -596,6 +612,8 @@ void Application::apply_match_fullscreen(bool enter) {
         if (aspect_auto_) sync_auto_aspect_for_current_display();
         if (renderer_) renderer_->refit_canvas();
         update_mouse_grab();
+        pointer_left_explicitly_ = false;
+        (void)sync_cursor_visibility(CursorType::Normal, false);
     } else {
         if (!auto_fullscreen_active_ || config_.fullscreen_given) return;
         auto_fullscreen_active_ = false;
@@ -611,6 +629,8 @@ void Application::apply_match_fullscreen(bool enter) {
             if (aspect_auto_) sync_auto_aspect_for_current_display();
             if (renderer_) renderer_->refit_canvas();
             update_mouse_grab();
+            pointer_left_explicitly_ = false;
+            (void)sync_cursor_visibility(CursorType::Normal, false);
         }
     }
 #else
@@ -983,6 +1003,8 @@ bool Application::apply_display_mode(game_menu::DisplayMode mode, int32_t w, int
     if (aspect_auto_) sync_auto_aspect_for_current_display();
     if (renderer_) renderer_->refit_canvas();
     update_mouse_grab();
+    pointer_left_explicitly_ = false;
+    (void)sync_cursor_visibility(CursorType::Normal, false);
     return true;
 #endif
 }
@@ -1254,6 +1276,7 @@ void Application::handle_mouse_motion(const SDL_MouseMotionEvent& motion) {
     mouse_screen_y_ = static_cast<int32_t>(motion.y);
     mouse_has_moved_ = true;
     pointer_outside_ = false;
+    pointer_left_explicitly_ = false;
     if (catch_up_screen_active() && !hud_.is_quit_dialog_open()) return;       // (no match is on the screen: its hover, rubber band and minimap have nothing to do)
 
     if (scorecard_.is_open()) {
@@ -1307,6 +1330,7 @@ void Application::handle_mouse_button(const SDL_MouseButtonEvent& button) {
     mouse_screen_y_ = static_cast<int32_t>(button.y);
     mouse_has_moved_ = true;
     pointer_outside_ = false;
+    pointer_left_explicitly_ = false;
     if (button.type == SDL_EVENT_MOUSE_BUTTON_UP) release_ui_sounds();                          // before the handlers: what the release itself plays is not cut
 
     if (scorecard_.is_open()) {

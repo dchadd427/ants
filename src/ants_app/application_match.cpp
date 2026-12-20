@@ -747,6 +747,7 @@ void Application::enter_map_select() {
     apply_match_fullscreen(false);
     update_mouse_grab();
     update_picture();                                        // (the whole canvas, as every screen)
+    (void)sync_cursor_visibility(CursorType::Normal, false);
     closing_click_pending_ = false;                          // (close_quick_help() sets it after this call)
     map_select_.enter();
     pending_setup_map_name_.clear();
