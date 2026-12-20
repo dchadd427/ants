@@ -339,6 +339,8 @@ class TheBar(PageCase):
         bar = self.header()
         for ident in ("brandHome", "tabLobbies", "tabHistory", "tabMapMaker", "btnOpenSettings", "fullscreen-btn"):
             self.assertIn('id="%s"' % ident, bar, ident)
+        for tab in ("tabLobbies", "tabHistory", "tabMapMaker"):
+            self.assertIn('id="%s" class="nav-tab hidden"' % tab, bar)
         for gone in ("btnPlay", "tutorialNavPill", "btnNavTutorial"):
             self.assertNotIn('id="%s"' % gone, bar, gone)
         for ident in ("fullscreen-btn", "all-btn", "copy-btn", "stats-btn", "r-title", "r-meta"):

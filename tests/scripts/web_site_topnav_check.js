@@ -4,7 +4,7 @@
 //   - Strict admin-only visibility: #btnAdminPanel and /admin href NEVER present in DOM for signed-out, none, or mod users; present ONLY when /hub/me confirms admin or owner
 //   - XSS & avatar safety: malicious display name rendered as plain text, invalid pic rejected, valid 32-hex pic rendered as /hub/pic/<hex>.png
 //   - Live server stats hydration (/stats + /live) and offline indicator
-//   - /play hydration mode: preserves static shell.html markup, unhides site tabs/stats/profile, attaches data-nav-href="/admin" for admin/owner, wires antsPlayerLeave on Sign Out, tracks match/replay/spectating status, skips body.embed
+//   - /play hydration mode: preserves static shell.html markup, keeps navigation tabs hidden and shows stats/profile, attaches data-nav-href="/admin" for admin/owner, wires antsPlayerLeave on Sign Out, tracks match/replay/spectating status, skips body.embed
 //   - DEV pill on localhost and Desktop App CTA hidden on mobile UA
 // Usage: node tests/scripts/web_site_topnav_check.js web/site/site_topnav.js
 'use strict';
@@ -465,10 +465,10 @@ function allHrefs(root) {
             }
         });
         await flush();
-        check('/play unhides tabs, stats, profile and upgrades mapmaker/profile hrefs',
-            !env.doc.getElementById('tabLobbies').classList.contains('hidden') &&
+        check('/play keeps navigation tabs hidden after hydration',
+            ['tabLobbies', 'tabHistory', 'tabMapMaker'].every(id => env.doc.getElementById(id).classList.contains('hidden')));
+        check('/play hydrates the brand and profile',
             env.doc.getElementById('brandEmblemImg').src === '/assets/ui_3d/app_icon_3d.png?v=5' &&
-            env.doc.getElementById('tabMapMaker').getAttribute('href') === '/?view=mapmaker' &&
             env.doc.getElementById('profilePill').getAttribute('href') === '/?action=profile');
         check('/play sets profileStatus to In Match when WASM match is running',
             env.doc.getElementById('profileStatus').textContent === 'In Match');

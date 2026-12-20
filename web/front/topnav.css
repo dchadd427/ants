@@ -530,7 +530,8 @@ body.embed .topnav {
   border-radius: 50%;
   position: relative;
   flex-shrink: 0;
-  overflow: hidden;
+  /* Keep the presence dot outside the circular photo crop. */
+  overflow: visible;
   background: linear-gradient(135deg, #168a4a, #0e4a2b);
   border: 1.5px solid var(--gold, #f0bc56);
   display: flex;
@@ -548,6 +549,7 @@ body.embed .topnav {
 }
 
 .topnav .avatar img {
+  border-radius: inherit;
   width: 100%;
   height: 100%;
   object-fit: cover;
