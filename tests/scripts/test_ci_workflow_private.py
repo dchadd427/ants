@@ -160,8 +160,19 @@ class TheQuickWorkflow(unittest.TestCase):
         self.assertIn("persist-credentials: false", block)
         for package in ("cmake", "libsdl2-dev", "libsdl2-ttf-dev", "python3-yaml"):
             self.assertRegex(block, r"apt-get install [^\n]* %s\b" % package)
-        self.assertNotIn("./run_tests.sh", block, "Quick tier must not duplicate the full C++ + Python ./run_tests.sh run that ci.yml runs in parallel")
+        self.assertNotIn("./run_tests.sh", block, "Quick tier must stay a fast check and not run the heavy C++ + Python ./run_tests.sh matrix of ci.yml")
         self.assertNotIn("CMAKE_GENERATOR", block)
+
+    def test_heavy_ci_is_manual_workflow_dispatch_while_quick_gates_pull_requests(self):
+        self.assertRegex(FULL.head(), r"(?m)^on:\n(?:  #.*\n)*  workflow_dispatch:\n\n")
+        for automatic in ("pull_request:", "pull_request_target:", "merge_group:", "push:", "schedule:", "workflow_run:"):
+            self.assertNotRegex(FULL.head(), r"(?m)^  " + re.escape(automatic))
+        if yaml:
+            full_on = triggers_of(FULL.doc)
+            self.assertEqual(set(full_on), {"workflow_dispatch"})
+            self.assertIsNone(full_on["workflow_dispatch"])
+            quick_on = triggers_of(QUICK.doc)
+            self.assertEqual(set(quick_on), {"pull_request", "merge_group"})
 
     def test_quick_runs_fast_hygiene_syntax_and_workflow_smoke_checks(self):
         hygiene = "\n".join(step_named(QUICK, "quick", "Repository hygiene, version consistency, and portable paths"))

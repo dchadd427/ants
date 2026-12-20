@@ -1,8 +1,8 @@
-# Continuous integration: every pull request, every merge queue batch (`merge_group`), every push to main, and every manual run is built and tested on Windows (MSVC 2022), macOS (Apple clang), and Linux (GCC), the web build
+# Continuous integration: the full cross-platform matrix runs on manual `workflow_dispatch` (for example, pre-release verification across Windows (MSVC 2022), macOS (Apple clang), and Linux (GCC)), while fast hygiene, syntax, and workflow checks run automatically on every pull request and merge queue batch in .github/workflows/quick.yml. The web build
 # (Emscripten: the game page, the Map Maker, and the sprite and sound catalog) is built and checked once, and the Docker images (web site, dedicated server, chat hub, image converter, and
-# compose stack) are built and verified on GitHub-hosted runners. The four required platform checks are "Linux (GCC)", "macOS (Apple clang)", "Windows (MSVC 2022)",
+# compose stack) are built and verified on GitHub-hosted runners. The four platform check names are "Linux (GCC)", "macOS (Apple clang)", "Windows (MSVC 2022)",
 # and "Web (Emscripten)": rename or split none of them without updating branch protection in the same release (tests/scripts/test_ci_workflow.py keeps the names). Beside them, "Docker images"
-# builds and checks the four container images and stack file when Docker/stack/code files change (and always on push to main, merge_group, or manual runs), and "Image files unchanged by a Dockerfile change" (not a required check) verifies Dockerfile edits against the pull request base.
+# builds and checks the four container images and stack file on manual runs (and when Docker/stack/code files change), and "Image files unchanged by a Dockerfile change" (not a required check) verifies Dockerfile edits against a pull request base.
 # What runs where is listed in docs/TESTING.md ("Continuous Integration"); contributor guidelines are in CONTRIBUTING.md.
 #
 # The Linux and macOS work is shared between jobs that run side by side (the tests, not the build, take the time), behind the same two names:
@@ -24,12 +24,7 @@
 name: CI
 
 on:
-  pull_request:
-    # the default types, and `edited` (a pull request that gets another base branch is judged again; so is one whose title or text is edited, which costs a run and is never less checked)
-    types: [opened, synchronize, reopened, edited]
-  merge_group:
-  push:
-    branches: [main]
+  # Manual on-demand runs (for example, pre-release cross-platform matrix verification); fast pull request and merge queue checks run automatically in .github/workflows/quick.yml.
   workflow_dispatch:
 
 # One run per pull request (or branch, for a push or a manual run): a newer push cancels the run of the older one. Two pull requests of one branch do not cancel each other.

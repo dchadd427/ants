@@ -5,8 +5,8 @@ main is protected: a change merges only through a pull request whose five platfo
 pull request unmergeable. Read as text (no YAML library is needed; with PyYAML the structure
 is checked too):
 
-  - the five required job names (each is a small job: linux, macos, windows_2022, windows_2026, web), MSVC 2022 and MSVC 2026 for every event, the
-    triggers (no push to other branches; a pull request is also judged again when it is edited)
+  - the four platform job names (each is a small job: linux, macos, windows_2022, web), MSVC 2022 for every event, and the manual `workflow_dispatch`
+    trigger (no automatic pull_request, merge_group, or push runs on ci.yml; fast PR checks run automatically in quick.yml)
   - the small jobs behind the five names: each passes only when the job `changes` succeeded and every job behind it passed, or (macOS, the two Windows names) when `changes` said the change needs
     none of them and they were skipped; they are RUN here in bash against every combination of results (a failed, cancelled or skipped job, a failed `changes`, a light answer that is not true)
   - the legs: ctest in three parts that are every test once, the tool self-tests and script suites, the python tests in slices that are every test once; macOS: the system-dependent python tests;
@@ -101,8 +101,9 @@ class RequiredChecks(unittest.TestCase):
 
     def test_triggers(self):
         head = "\n".join(LINES[:LINES.index("jobs:")])
-        self.assertRegex(head, r"(?m)^on:\n  pull_request:\n(?:    #.*\n)*    types: \[opened, synchronize, reopened, edited\]\n  merge_group:\n  push:\n    branches: \[main\]\n  workflow_dispatch:\n")
-        self.assertNotRegex(head, r"(?m)^  push:\s*$\n  pull_request")                   # no bare `push:` (every branch)
+        self.assertRegex(head, r"(?m)^on:\n(?:  #.*\n)*  workflow_dispatch:\n\n")
+        for automatic in ("pull_request:", "pull_request_target:", "merge_group:", "push:", "schedule:", "workflow_run:"):
+            self.assertNotRegex(head, r"(?m)^  " + re.escape(automatic))
         self.assertIn("cancel-in-progress: true", head)
 
 
@@ -603,9 +604,8 @@ class Structure(unittest.TestCase):
 
     def test_the_triggers(self):
         on = self.doc[True] if True in self.doc else self.doc["on"]                       # (YAML 1.1 reads `on` as true)
-        self.assertEqual(sorted(on), ["merge_group", "pull_request", "push", "workflow_dispatch"])
-        self.assertEqual(on["pull_request"], {"types": ["opened", "synchronize", "reopened", "edited"]})
-        self.assertEqual(on["push"], {"branches": ["main"]})
+        self.assertEqual(sorted(on), ["workflow_dispatch"])
+        self.assertIsNone(on["workflow_dispatch"])
 
 
 @unittest.skipUnless(yaml, "PyYAML is needed")
