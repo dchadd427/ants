@@ -1678,40 +1678,45 @@ void run_suite_7_input_controls() {
             app.return_to_map_select();
             ASSERT_FALSE(is_fs(window));
             ASSERT_FALSE(asked(window));
-            // 2. Switching to windowed during a match persists fullscreen=off and captures the mouse while playing (releasing on Esc menu and on return to menus)
+            // 2. Switching to windowed during a match persists fullscreen=off and keeps the mouse free so the OS title bar stays grabbable (#495)
             ASSERT_TRUE(app.start_game(tiny));
             ASSERT_TRUE(is_fs(window));
+            ASSERT_TRUE(asked(window));
             ASSERT_FALSE(app.toggle_fullscreen());
             ASSERT_FALSE(is_fs(window));
-            ASSERT_TRUE(asked(window));                                            // active windowed match captures mouse
+            ASSERT_EQ((SDL_GetWindowFlags(window) & SDL_WINDOW_BORDERLESS), 0u);   // #495: OS borders/title bar restored
+            ASSERT_NE((SDL_GetWindowFlags(window) & SDL_WINDOW_RESIZABLE), 0u);    // #495: window stays resizable
+            ASSERT_FALSE(asked(window));                                           // #495: windowed match never traps mouse away from title bar
             app.game_menu_set_open(true);
-            ASSERT_FALSE(asked(window));                                           // Esc menu releases mouse in windowed mode
+            ASSERT_FALSE(asked(window));
             app.game_menu_set_open(false);
             app.run_frame_with_delta(0.001f);
-            ASSERT_TRUE(asked(window));                                            // closing Esc menu re-captures mouse
+            ASSERT_FALSE(asked(window));
             app.return_to_map_select();
-            ASSERT_FALSE(asked(window));                                           // returning to MapSelect releases mouse
+            ASSERT_FALSE(asked(window));
             app.shutdown();
         }
-        {   // 3. Next launch remembers fullscreen=off: match stays windowed and still captures the mouse during active gameplay
+        {   // 3. Next launch remembers fullscreen=off: match stays windowed with free mouse, and toggling back to fullscreen grabs again
             Application app;
             ASSERT_TRUE(open(app));
             SDL_Window* window = SDL_GetWindowFromID(1);
             ASSERT_TRUE(window != nullptr);
             ASSERT_TRUE(app.start_game(tiny));
             ASSERT_FALSE(is_fs(window));
-            ASSERT_TRUE(asked(window));
+            ASSERT_FALSE(asked(window));
             ASSERT_TRUE(app.toggle_fullscreen());                                  // switch back to fullscreen=on
+            ASSERT_TRUE(asked(window));
             app.shutdown();
         }
-        {   // 4. --windowed overrides saved fullscreen=on for this run without clobbering it, while still capturing mouse in match
+        {   // 4. --windowed overrides saved fullscreen=on for this run without clobbering it, keeping mouse free for title-bar dragging (#495)
             Application app;
             ASSERT_TRUE(open(app, true, false));
             SDL_Window* window = SDL_GetWindowFromID(1);
             ASSERT_TRUE(window != nullptr);
             ASSERT_TRUE(app.start_game(tiny));
             ASSERT_FALSE(is_fs(window));
-            ASSERT_TRUE(asked(window));
+            ASSERT_EQ((SDL_GetWindowFlags(window) & SDL_WINDOW_BORDERLESS), 0u);
+            ASSERT_FALSE(asked(window));
             app.shutdown();
         }
         {   // 5. --grid test rig neither auto-fullscreens nor grabs in windowed mode
@@ -1724,7 +1729,7 @@ void run_suite_7_input_controls() {
             ASSERT_FALSE(asked(window));
             app.shutdown();
         }
-        {   // 6. Explicit Display Mode (Borderless) in Settings applies to BOTH menus and matches, and persists across launches
+        {   // 6. Explicit Display Mode (Borderless <-> Windowed) restores decorations, clamps oversized/default sizes inside usable bounds, and persists (#495)
             std::filesystem::remove(settings, ignore);
             {
                 Application app;
@@ -1737,6 +1742,40 @@ void run_suite_7_input_controls() {
                 ASSERT_FALSE(app.game_menu_enabled(game_menu::kResolution));        // Resolution dimmed in Borderless
                 ASSERT_TRUE(app.start_game(tiny));
                 ASSERT_TRUE(is_fs(window));
+                ASSERT_TRUE(asked(window));                                         // Borderless match grabs mouse
+                // #495: inject a 1920x1040 desktop work area (1080p monitor with taskbar) and switch Borderless -> Windowed
+                Application::DisplayModeProbe probe;
+                probe.monitors.push_back(Application::DisplayModeProbe::MonitorInfo{
+                    0, "Primary 1080p", SDL_Rect{0, 40, 1920, 1040}, 1920, 1080, 60,
+                    {{1920, 1080}, {1600, 900}, {1280, 720}}
+                });
+                app.set_display_probe_for_test(probe);
+                ASSERT_TRUE(app.game_menu_set(game_menu::kDisplayMode, static_cast<int>(game_menu::DisplayMode::Windowed)));
+                ASSERT_FALSE(is_fs(window));
+                ASSERT_FALSE(asked(window));                                        // #495: Windowed releases mouse grab immediately
+                ASSERT_EQ((SDL_GetWindowFlags(window) & SDL_WINDOW_BORDERLESS), 0u);
+                ASSERT_NE((SDL_GetWindowFlags(window) & SDL_WINDOW_RESIZABLE), 0u);
+                int def_w = 0, def_h = 0, def_x = 0, def_y = 0;
+                SDL_GetWindowSize(window, &def_w, &def_h);
+                SDL_GetWindowPosition(window, &def_x, &def_y);
+                ASSERT_TRUE(def_w < 1920 - 32 && def_h < 1040 - 56);                // #495: ~85% inset, does not fill monitor
+                ASSERT_TRUE(def_y >= 40 + 32);                                      // #495: title bar stays below top taskbar (y - 32 >= 40)
+                // Picking 1920x1080 (Native) in Windowed mode clamps client rect so title bar never goes off-screen
+                const auto probed_choices = app.game_menu_choices(game_menu::kResolution);
+                int idx_native = -1;
+                for (size_t i = 0; i < probed_choices.size(); ++i) {
+                    if (probed_choices[i].find("1920 x 1080") != std::string::npos) { idx_native = static_cast<int>(i); break; }
+                }
+                ASSERT_TRUE(idx_native >= 0);
+                ASSERT_TRUE(app.game_menu_set(game_menu::kResolution, idx_native));
+                int clamped_w = 0, clamped_h = 0, clamped_x = 0, clamped_y = 0;
+                SDL_GetWindowSize(window, &clamped_w, &clamped_h);
+                SDL_GetWindowPosition(window, &clamped_x, &clamped_y);
+                ASSERT_TRUE(clamped_w <= 1920 - 16 - 24 && clamped_h <= 1040 - 40 - 24);
+                ASSERT_TRUE(clamped_y >= 40 + 32);
+                // Restore Borderless before exit to verify relaunch persistence below
+                app.set_display_probe_for_test(std::nullopt);
+                ASSERT_TRUE(app.game_menu_set(game_menu::kDisplayMode, static_cast<int>(game_menu::DisplayMode::Borderless)));
                 app.return_to_map_select();
                 ASSERT_TRUE(is_fs(window));                                         // explicit Borderless stays fullscreen in menus too
                 app.shutdown();
