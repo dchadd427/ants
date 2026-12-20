@@ -110,28 +110,16 @@
     function headLength() { return info && info.turns ? lengthSeconds() : (!headPending && isReadyToPlay && get(VALUE.complete) === 1 ? Math.floor(get(VALUE.total) / TPS) : 0); }
 
     function syncFollowUi(curFollow) {
-        var names = [];
         function press(button, active) {
             button.setAttribute('aria-pressed', String(active));
             button.classList.toggle('is-focused', active);
         }
         [].forEach.call(document.querySelectorAll('#r-meta .chip[data-seat]'), function (chip) {
             var seat = Number(chip.dataset.seat);
-            var nmEl = chip.querySelector('.nm');
-            names[seat] = nmEl ? nmEl.textContent : '';
             press(chip, seat === curFollow);
         });
         var all = document.querySelector('#r-meta .focus-all');
         if (all) press(all, curFollow === -1);
-        [].forEach.call(document.querySelectorAll('#follow-bar button'), function (button) {
-            var seat = Number(button.dataset.f);
-            button.setAttribute('aria-checked', String(seat === curFollow));
-            if (seat === -1) return;
-            button.hidden = !names[seat];
-            var label = button.querySelector('.follow-name');
-            if (label && label.textContent !== (names[seat] || '')) label.textContent = names[seat] || '';
-            button.title = names[seat] ? names[seat] + ' (key ' + (seat + 1) + ')' : '';
-        });
     }
 
     function syncVisionNames() {
@@ -447,6 +435,10 @@
     var EDGE_SWIPE = 24, BAR_SWIPE = 36;
     var touchSeen = false, noteShown = false, noteTimer = 0, swiped = -1;
 
+    // Embedded players have no header. Keep the same controls in their playback bar.
+    var controls = $('view-controls');
+    if (controls && ANTS_EMBED) $('rbar').appendChild(controls);
+    var controlsHome = controls && controls.parentNode;
     window.antsReplayPlaceBar = function () {
         var bar = $('rbar');
         var over = isFullscreen(), home = over ? (isLocked() ? boxElement : stageElement) : null;
@@ -454,10 +446,12 @@
         if (dragging && bar.parentNode !== home) return;
         if (over && bar.parentNode !== home) {
             home.appendChild(bar);
+            if (controls) bar.appendChild(controls);
             bar.classList.add('over');
             wake();
         } else if (!over && (bar.parentNode === stageElement || bar.parentNode === boxElement)) {
             stageElement.parentNode.insertBefore(bar, stageElement.nextSibling);
+            if (controlsHome) controlsHome.appendChild(controls);
             bar.classList.remove('over');
             bar.classList.remove('idle');
             zone.settle(); wake(); }
@@ -720,19 +714,6 @@
         var targetSeat = parseInt(b.dataset.v, 10);
         selectVision(targetSeat);
     });
-
-    var followBarEl = $('follow-bar');
-    if (followBarEl) {
-        followBarEl.addEventListener('click', function (ev) {
-            var b = ev.target && ev.target.closest ? ev.target.closest('button[data-f]') : null;
-            if (!b || !isReadyToPlay || shown) return;
-            var targetSeat = parseInt(b.dataset.f, 10);
-            var cur = get(VALUE.follow);
-            command(DO.follow, targetSeat === cur ? -1 : targetSeat);
-            lastKey = '';
-            tick();
-        });
-    }
 
     ['pointermove', 'pointerdown', 'touchstart'].forEach(function (name) {
         document.addEventListener(name, function (ev) {

@@ -193,7 +193,7 @@ class ThePlayer(unittest.TestCase):
 
     def test_nothing_in_the_game_page_can_make_it_scroll_sideways_for_a_name_that_cannot_wrap_and_a_file_name_is_a_unit(self):
         has(self, ".rhead { flex: 1 1 200px; min-width: 0;", self.css)                                       # (the chips: the track may be as narrow as the window)
-        has(self, "gap: 0 10px; color: var(--text); overflow-wrap: anywhere; }", self.css)                   # (the title: the map's name and the file's)
+        has(self, "max-width: 24vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;", self.css)                   # (the title: the map's name and the file's)
         has(self, ".rm-card p { margin: 0 0 10px; font-size: 14.5px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }", self.css)  # (the cards: the map's name, the reason)
         script = read("web", "replay_page.js")
         has(self, "if (name) small.appendChild(mk(doc, 'bdi', '', name));", script)                      # (a name that reads right to left is a unit: the length after it stays after it)

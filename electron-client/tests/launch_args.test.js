@@ -527,12 +527,10 @@ test('web platform bridge forwards storm and snow ambience presets in play URL a
   const resBad = await win.AntsPlatform.launchGame({ map: 'TREASURE.LVL', lighting: 'blizzard' });
   assert.equal(resBad.ok, true);
   assert.equal(new URL(resBad.url).searchParams.get('lighting'), null);
-  assert.equal(openedUrls.length, 2);
-  assert.equal(new URL(openedUrls[0]).searchParams.get('lighting'), 'storm');
-  assert.equal(new URL(openedUrls[1]).searchParams.get('lighting'), 'snow');
+  assert.deepEqual(openedUrls, []);
 });
 
-test('web platform bridge opens spectate, replay, and admin in a single tab without double-navigating', async () => {
+test('web replay stays in the current tab while spectate and admin retain popup fallback', async () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const vm = require('node:vm');
@@ -583,21 +581,18 @@ test('web platform bridge opens spectate, replay, and admin in a single tab with
 
   const replayRes = await winAllowed.AntsPlatform.launchGame({ replayFile: 'game-99.antsrep' });
   assert.equal(replayRes.ok, true);
-  assert.equal(winAllowed.location.href, 'https://play.playants.org/');
-  assert.equal(openCalls.length, 2);
-  assert.equal(openCalls[1].target, '_blank');
-  assert.equal(openCalls[1].features, undefined);
-  assert.equal(openedWindows[1].opener, null);
-  assert.equal(new URL(openCalls[1].url).searchParams.get('replay'), 'game-99.antsrep');
+  assert.equal(winAllowed.location.href, replayRes.url);
+  assert.equal(openCalls.length, 1);
+  assert.equal(new URL(replayRes.url).searchParams.get('replay'), 'game-99.antsrep');
 
   const adminRes = await winAllowed.AntsPlatform.openAdminPage();
   assert.equal(adminRes.ok, true);
-  assert.equal(winAllowed.location.href, 'https://play.playants.org/');
-  assert.equal(openCalls.length, 3);
-  assert.equal(openCalls[2].url, 'https://play.playants.org/admin');
-  assert.equal(openCalls[2].target, '_blank');
-  assert.equal(openCalls[2].features, undefined);
-  assert.equal(openedWindows[2].opener, null);
+  assert.equal(winAllowed.location.href, replayRes.url);
+  assert.equal(openCalls.length, 2);
+  assert.equal(openCalls[1].url, 'https://play.playants.org/admin');
+  assert.equal(openCalls[1].target, '_blank');
+  assert.equal(openCalls[1].features, undefined);
+  assert.equal(openedWindows[1].opener, null);
 
   // Case 2: open() returns null (popup blocked) — must fall back to location.href = url.
   const winBlocked = makeBridgeContext(() => null);
