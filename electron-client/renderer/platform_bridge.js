@@ -268,6 +268,7 @@
     antHealthStyle: 'bar',
     healthChanges: true,
     autoPlayPotg: true,
+    attackAlerts: true,
     chatFilter: 'all',
     hideTutorialBanner: false,
     chat: true,

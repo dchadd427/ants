@@ -2074,6 +2074,7 @@
     if (typeof g.mute === 'boolean') snap.mute = g.mute;
     if (typeof g.healthChanges === 'boolean') snap.healthChanges = g.healthChanges;
     if (typeof g.autoPlayPotg === 'boolean') snap.autoPlayPotg = g.autoPlayPotg;
+    if (typeof g.attackAlerts === 'boolean') snap.attackAlerts = g.attackAlerts;
     if (typeof g.chat === 'boolean') snap.chat = g.chat;
     if (g.antHealth === 'hurt' || g.antHealth === 'all' || g.antHealth === 'off') snap.antHealth = g.antHealth;
     if (g.antHealthStyle === 'bar' || g.antHealthStyle === 'number') snap.antHealthStyle = g.antHealthStyle;
@@ -2119,7 +2120,7 @@
       const GAME_KEYS = [
         'master', 'mute', 'soundVolume', 'musicVolume', 'weatherVolume', 'cantGoVolume',
         'scrollSpeed', 'cursorSize', 'zoomEnabled', 'showFps', 'showPing', 'antHealth',
-        'antHealthStyle', 'healthChanges', 'autoPlayPotg', 'chatFilter', 'chat', 'hideTutorialBanner', 'hotkeys',
+        'antHealthStyle', 'healthChanges', 'autoPlayPotg', 'attackAlerts', 'chatFilter', 'chat', 'hideTutorialBanner', 'hotkeys',
       ];
       for (const k of CLIENT_KEYS) {
         if (cloud[k] !== undefined) clientPatch[k] = cloud[k];

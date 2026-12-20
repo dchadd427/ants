@@ -7,6 +7,7 @@
 #include <array>
 #include <functional>
 #include <optional>
+#include <utility>
 
 #include "ants_assets/asset_archive.hpp"
 #include "ants_sim/game_strings.hpp"
@@ -257,6 +258,14 @@ public:
         attack_alert_clock_external_ = true;
         attack_alert_clock_ms_ = now_ms;
         return attack_alerts_.on_tick(world, tick, now_ms, local_player_id_);
+    }
+    template <typename IsVisibleFn>
+    bool observe_attack_alerts(const sim::WorldState& world, uint32_t tick, uint64_t now_ms,
+                               IsVisibleFn&& is_clearly_visible) {
+        attack_alert_clock_external_ = true;
+        attack_alert_clock_ms_ = now_ms;
+        return attack_alerts_.on_tick(world, tick, now_ms, local_player_id_,
+                                      std::forward<IsVisibleFn>(is_clearly_visible));
     }
     bool record_attack_alert(int32_t world_x, int32_t world_y, uint8_t team_id, bool is_ally,
                              AttackAlertKind kind = AttackAlertKind::UnitDamaged) noexcept {

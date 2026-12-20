@@ -398,6 +398,7 @@ int Application::game_menu_get(int what) {
         case gm::kGamepadSensitivity: return menu_settings_.gamepad.sensitivity;
         case gm::kGamepadGlyphs:      return static_cast<int>(menu_settings_.gamepad.glyphs);
         case gm::kAutoPlayPotg:       return menu_settings_.auto_play_potg ? 1 : 0;
+        case gm::kAttackAlerts:       return menu_settings_.attack_alerts ? 1 : 0;
         case gm::kScroll:             return hud_.get_scroll_speed();
         case gm::kChat:            return hud_.is_chat_enabled() ? 1 : 0;
         default:                   return -1;
@@ -544,6 +545,12 @@ bool Application::game_menu_set(int id, int value, bool save) {
             menu_settings_.auto_play_potg = value != 0;
             if (save) menu_settings_.write(config_store_, id);
             return true;
+        case gm::kAttackAlerts:
+            if (value != 0 && value != 1) return false;
+            menu_settings_.attack_alerts = value != 0;
+            if (save) menu_settings_.write(config_store_, id);
+            if (!menu_settings_.attack_alerts) hud_.reset_attack_alerts();
+            return true;
         case gm::kAntHealth:
         case gm::kHealthStyle: {
             const gm::Row* row = gm::find_row(id);
@@ -682,6 +689,7 @@ void Application::reset_all_settings() {
     hud_.set_chat_filter(menu_settings_.chat_filter);
     hud_.set_hotkeys(&hotkeys_);
     health_changes_.reset();
+    hud_.reset_attack_alerts();
     connections_open_ = false;
     connections_press_ = false;
 

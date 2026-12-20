@@ -167,11 +167,14 @@ void Application::post_tick() {
         health_changes_.on_tick(sim_.get_world_state(), static_cast<uint32_t>(sim_.current_tick()), static_cast<int64_t>(health_clock_ms_), local_player_id_);
     }
     const uint64_t alert_now_ms = static_cast<uint64_t>(std::max(0.0, health_clock_ms_));
-    if (replay_mode_ || hud_.view_only() || replayed || catch_up_screen_active() || sim_.is_match_over()) {
+    if (!menu_settings_.attack_alerts || replay_mode_ || hud_.view_only() || replayed || catch_up_screen_active() || sim_.is_match_over()) {
         hud_.reset_attack_alerts();
     } else {
+        const auto is_in_camera_viewport = [this](int32_t wx, int32_t wy) noexcept -> bool {
+            return renderer_ != nullptr && renderer_->is_world_point_in_camera_viewport(wx, wy);
+        };
         const bool play_alert_audio = hud_.observe_attack_alerts(
-            sim_.get_world_state(), static_cast<uint32_t>(sim_.current_tick()), alert_now_ms);
+            sim_.get_world_state(), static_cast<uint32_t>(sim_.current_tick()), alert_now_ms, is_in_camera_viewport);
         if (play_alert_audio && !background_stepping_) {
             audio_mixer_.play_sfx(kAttackAlertSoundId, 0.55f, 185, false, 0);
         }

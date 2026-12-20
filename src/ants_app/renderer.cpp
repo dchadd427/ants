@@ -1,4 +1,5 @@
 #include "ants_app/renderer.hpp"
+#include "ants_app/attack_alerts.hpp"
 #include "ants_app/canvas_layout.hpp"
 #include "ants_app/png_encode.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
@@ -166,6 +167,20 @@ bool ViewportCamera::screen_to_world(int32_t sx, int32_t sy, int32_t& wx, int32_
 
 Renderer::Renderer()
     : graphics_quality_3d_(render3d::kDefaultGraphicsQuality) {}
+
+bool Renderer::is_world_point_in_camera_viewport(int32_t wx, int32_t wy) const noexcept {
+    int32_t sx = 0;
+    int32_t sy = 0;
+    if (view_3d_active_) {
+        if (flyover_camera_.active) return false;
+        const render3d::Camera3D cam3d = render3d::Camera3D::from_viewport_camera(camera_);
+        if (!cam3d.world_to_screen_px(wx, wy, sx, sy)) return false;
+        return is_screen_point_in_viewport_box(sx, sy, cam3d.view.x, cam3d.view.y, cam3d.view.w, cam3d.view.h);
+    }
+    if (!camera_.world_to_screen(wx, wy, sx, sy)) return false;
+    return is_screen_point_in_viewport_box(
+        sx, sy, camera_.view_x, camera_.view_y, camera_.viewport_w, camera_.viewport_h);
+}
 
 Renderer::~Renderer() {
     shutdown();
