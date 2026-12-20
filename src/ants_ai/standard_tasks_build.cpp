@@ -1133,13 +1133,13 @@ void MineTask::collect_pile_targets(TaskContext& c, std::vector<Target>& out) co
                         if ((*f)[idx] >= 0 && (foe_cost < 0 || (*f)[idx] < foe_cost)) foe_cost = (*f)[idx];
                     }
                     if (mine_cost < 0 || foe_cost < 0 || foe_cost > mine_cost) continue;               // only where the enemy is no further than the bot (a mine in front of the own workers blocks their way: R7)
-                    if (plan.r5_tactics && traps_approach(v, c.seat, c.map.hill(c.seat).entrance, t, pocket_ground_)) continue;   // (the costliest filter last: a bounded walk round the tile, #455)
                     if (exposed_mine(c, tactics_, t)) continue;
-                here.push_back(Target{t, (mine_cost - foe_cost) - 25 * ring + (leader_works ? 40 : 0)});
+                    here.push_back(Target{t, (mine_cost - foe_cost) - 25 * ring + (leader_works ? 40 : 0)});
                 }
             }
         }
         std::stable_sort(here.begin(), here.end(), [](const Target& x, const Target& y) { return x.score > y.score; });
+        // Test for pockets only once a ranked tile can enter the shortlist.
         // the best few that keep apart from each other (two mines side by side are one mine with a neighbour)
         uint32_t need = plan.mine_per_pile - standing;
         std::vector<Target> chosen;
@@ -1147,7 +1147,7 @@ void MineTask::collect_pile_targets(TaskContext& c, std::vector<Target>& out) co
             if (chosen.size() >= need) break;
             bool apart = true;
             for (const Target& o : chosen) apart = apart && o.tile.chebyshev_dist(t.tile) >= static_cast<int32_t>(plan.mine_apart);
-            if (apart) chosen.push_back(t);
+            if (apart && (!plan.r5_tactics || !traps_approach(v, c.seat, c.map.hill(c.seat).entrance, t.tile, pocket_ground_))) chosen.push_back(t);
         }
         for (const Target& t : chosen) out.push_back(t);
     }
@@ -1209,7 +1209,6 @@ void MineTask::collect_island_targets(TaskContext& c, std::vector<Target>& out) 
                     if (ring < 2 || ring > 3) continue;
                     if (c.map.component(c.seat, t) != comp) continue;
                     if (!grid.get_cell(t).can_place_bomb() || v.powerup_at(t) != nullptr || occupied(v, t)) continue;
-                    if (plan.r5_tactics && traps_approach(v, c.seat, c.map.hill(c.seat).entrance, t, pocket_ground_)) continue;
                     const auto cl = cool_.find(key_of(t));
                     if (cl != cool_.end() && cl->second > now) continue;
                     if (own_hill.present && t.chebyshev_dist(own_hill.origin) <= 6) continue;
@@ -1232,7 +1231,7 @@ void MineTask::collect_island_targets(TaskContext& c, std::vector<Target>& out) 
             if (chosen.size() >= need) break;
             bool apart = true;
             for (const Target& o : chosen) apart = apart && o.tile.chebyshev_dist(t.tile) >= static_cast<int32_t>(plan.island_mine_apart);
-            if (apart) chosen.push_back(t);
+            if (apart && (!plan.r5_tactics || !traps_approach(v, c.seat, c.map.hill(c.seat).entrance, t.tile, pocket_ground_))) chosen.push_back(t);
         }
         for (const Target& t : chosen) out.push_back(t);
     }
@@ -1369,7 +1368,6 @@ void MineTask::collect_home_targets(TaskContext& c, std::vector<Target>& out) co
             for (const BombView& b : v.bombs()) crowded = crowded || b.tile.chebyshev_dist(t) < static_cast<int32_t>(plan.mine_home_apart);
             for (const auto& j : jobs_) crowded = crowded || j.second.tile.chebyshev_dist(t) < static_cast<int32_t>(plan.mine_home_apart);
             if (crowded) continue;
-            if (plan.r5_tactics && traps_approach(v, c.seat, c.map.hill(c.seat).entrance, t, pocket_ground_)) continue;   // (the costliest filter last: a bounded walk round the tile, #455)
             here.push_back(Target{t, 100 - lane - 12 * std::abs(ring - 7), true});          // on the lane and about seven tiles out first
         }
     }
@@ -1380,7 +1378,7 @@ void MineTask::collect_home_targets(TaskContext& c, std::vector<Target>& out) co
         if (chosen.size() >= need) break;
         bool apart = true;
         for (const Target& o : chosen) apart = apart && o.tile.chebyshev_dist(t.tile) >= static_cast<int32_t>(plan.mine_home_apart);
-        if (apart) chosen.push_back(t);
+        if (apart && (!plan.r5_tactics || !traps_approach(v, c.seat, c.map.hill(c.seat).entrance, t.tile, pocket_ground_))) chosen.push_back(t);
     }
     for (const Target& t : chosen) out.push_back(t);
 }
@@ -1482,7 +1480,6 @@ void MineTask::collect_raid_targets(TaskContext& c, std::vector<Target>& out) co
             for (const BombView& b : v.bombs()) crowded = crowded || b.tile.chebyshev_dist(t) < apart_min;
             for (const auto& j : jobs_) crowded = crowded || j.second.tile.chebyshev_dist(t) < apart_min;
             if (crowded) continue;
-            if (plan.r5_tactics && traps_approach(v, c.seat, c.map.hill(c.seat).entrance, t, pocket_ground_)) continue;   // (the costliest filter last: a bounded walk round the tile, #455)
             Target tgt;
             tgt.tile = t;
             tgt.score = 100 - lane - 6 * std::abs(ring - 5);
@@ -1498,7 +1495,7 @@ void MineTask::collect_raid_targets(TaskContext& c, std::vector<Target>& out) co
         if (chosen.size() >= need) break;
         bool apart = true;
         for (const Target& o : chosen) apart = apart && o.tile.chebyshev_dist(t.tile) >= apart_min;
-        if (apart) chosen.push_back(t);
+        if (apart && (!plan.r5_tactics || !traps_approach(v, c.seat, c.map.hill(c.seat).entrance, t.tile, pocket_ground_))) chosen.push_back(t);
     }
     for (const Target& t : chosen) out.push_back(t);
 }
