@@ -2285,6 +2285,20 @@ function createDevHub(hubOpts) {
     }
   }
 
+  const DEV_LOGIN_PRESETS = Object.freeze([
+    Object.freeze({ user: 'DevAdmin', label: 'DevAdmin (Admin)', role: 'admin' }),
+    Object.freeze({ user: 'DevMod', label: 'DevMod (Moderator)', role: 'mod' }),
+    Object.freeze({ user: 'DevAlice', label: 'DevAlice (User)', role: 'none' }),
+    Object.freeze({ user: 'DevBob', label: 'DevBob (User)', role: 'none' }),
+  ]);
+
+  function defaultDevPresetRole(user) {
+    const lower = String(user || '').trim().toLowerCase();
+    if (lower === 'devadmin') return 'admin';
+    if (lower === 'devmod') return 'mod';
+    return null;
+  }
+
   function roleOfUser(user) {
     if (!user) return 'none';
     if (roleOverrides) {
@@ -2294,10 +2308,20 @@ function createDevHub(hubOpts) {
         if (k.toLowerCase() === lower && typeof v === 'string') return v;
       }
     }
-    const profile = userProfiles.get(user);
+    const profile = getProfileForAccount(user);
     if (profile && typeof profile.role === 'string' && profile.role !== 'dev') return profile.role;
-    const fallback = String(opts.defaultRole || process.env.ANTS_HUB_DEV_ROLE || 'none').trim().toLowerCase();
-    return fallback === 'owner' || fallback === 'admin' || fallback === 'mod' || fallback === 'none' ? fallback : 'none';
+    const explicitFallback = String(opts.defaultRole || process.env.ANTS_HUB_DEV_ROLE || '').trim().toLowerCase();
+    if (
+      explicitFallback === 'owner' ||
+      explicitFallback === 'admin' ||
+      explicitFallback === 'mod' ||
+      explicitFallback === 'none'
+    ) {
+      return explicitFallback;
+    }
+    const presetRole = defaultDevPresetRole(user);
+    if (presetRole) return presetRole;
+    return 'none';
   }
 
   function isAdmin(role) { return role === 'admin' || role === 'owner'; }
@@ -3591,7 +3615,6 @@ function createDevHub(hubOpts) {
   }
 
   function renderDesktopConfirmHtml(desktopCode, userCode, csrfToken, useDiscordOAuth) {
-    const presets = ['DevAlice', 'DevBob', 'DevCharlie', 'TestPlayer'];
     const hiddenInputs =
       `<input type="hidden" name="code" value="${escapeHtml(desktopCode)}" />` +
       `<input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}" />`;
@@ -3602,8 +3625,8 @@ function createDevHub(hubOpts) {
         </form>`
       : `<form method="POST" action="/hub/login/confirm">
           ${hiddenInputs}
-          <div class="presets">${presets
-            .map((name) => `<button type="submit" name="user" value="${escapeHtml(name)}" class="preset">${escapeHtml(name)}</button>`)
+          <div class="presets">${DEV_LOGIN_PRESETS
+            .map((p) => `<button type="submit" name="user" value="${escapeHtml(p.user)}" class="preset preset-${escapeHtml(p.role)}">${escapeHtml(p.label)}</button>`)
             .join('')}</div>
         </form>
         <form method="POST" action="/hub/login/confirm" class="row">
@@ -3626,6 +3649,8 @@ function createDevHub(hubOpts) {
   .presets { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:14px; }
   button { cursor:pointer; border-radius:8px; font-size:13px; font-weight:600; padding:10px 12px; transition:.15s; }
   .preset { background:#1d2a3a; color:#eef3f8; border:1px solid rgba(160,178,198,.25); }
+  .preset-admin { border-color:rgba(240,188,86,.55); color:#fde68a; }
+  .preset-mod { border-color:rgba(94,226,152,.5); color:#a7f3d0; }
   .preset:hover { background:#26384d; border-color:#f0bc56; }
   .row { display:flex; gap:8px; }
   input { flex:1; background:#0a1017; color:#fff; border:1px solid rgba(160,178,198,.3); border-radius:8px; padding:10px 12px; font-size:13px; }
@@ -3646,12 +3671,11 @@ function createDevHub(hubOpts) {
   }
 
   function renderLoginHtml(currentUser, nextParam) {
-    const presets = ['DevAlice', 'DevBob', 'DevCharlie', 'TestPlayer'];
     const nextInput = nextParam === 'admin' ? '<input type="hidden" name="next" value="admin" />' : '';
-    const presetButtons = presets
+    const presetButtons = DEV_LOGIN_PRESETS
       .map(
-        (name) =>
-          `<button type="submit" name="user" value="${escapeHtml(name)}" class="preset">${escapeHtml(name)}</button>`
+        (p) =>
+          `<button type="submit" name="user" value="${escapeHtml(p.user)}" class="preset preset-${escapeHtml(p.role)}">${escapeHtml(p.label)}</button>`
       )
       .join('');
     return `<!doctype html>
@@ -3668,6 +3692,8 @@ function createDevHub(hubOpts) {
   .presets { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:16px; }
   button { cursor:pointer; border-radius:8px; font-size:13px; font-weight:600; padding:10px 12px; transition:.15s; }
   .preset { background:#1d2a3a; color:#eef3f8; border:1px solid rgba(160,178,198,.25); }
+  .preset-admin { border-color:rgba(240,188,86,.55); color:#fde68a; }
+  .preset-mod { border-color:rgba(94,226,152,.5); color:#a7f3d0; }
   .preset:hover { background:#26384d; border-color:#f0bc56; }
   .row { display:flex; gap:8px; }
   input { flex:1; background:#0a1017; color:#fff; border:1px solid rgba(160,178,198,.3); border-radius:8px; padding:10px 12px; font-size:13px; }
