@@ -227,10 +227,14 @@ class TheLiveGlue(unittest.TestCase):
         self.assertIn("el('button', 'focus-all', 'All')", self.glue)
         self.assertIn("press(all, curFollow === -1)", self.glue)
         self.assertIn("syncFollowUi(isReadyToPlay ? get(VALUE.follow) : -1)", self.glue)
-        self.assertIn("button.hidden = !names[seat]", self.glue)
-        self.assertIn("label.textContent = names[seat]", self.glue)
-        self.assertIn("display: none", block(self.css, ".rbar:not(.over) #follow-bar {"))
-        self.assertIn("grid-column: 1 / -1", block(self.css, ".rbar.over #follow-bar {"))
+        header = self.page.split('id="view-controls"', 1)[1].split('class="replay-actions"', 1)[0]
+        self.assertIn('id="r-meta"', header)
+        self.assertIn('id="vision-bar"', header)
+        self.assertEqual(self.page.count('id="vision-bar"'), 1)
+        self.assertIn("if (controls && ANTS_EMBED) $('rbar').appendChild(controls)", self.glue)
+        self.assertIn("bar.appendChild(controls)", self.glue)
+        self.assertIn("controlsHome.appendChild(controls)", self.glue)
+        self.assertIn("grid-column: 1 / -1", block(self.css, ".rbar .view-controls {"))
 
     def test_the_game_is_started_to_follow_the_file_and_told_each_time_there_is_more(self):
         self.assertIn("live: 7, limit: 8, complete: 9", self.glue)                                           # (the game's ReplayValue: src/ants_app/application.cpp)
@@ -315,7 +319,7 @@ class TheSpectatorsPicture(unittest.TestCase):
         for areas in ('"play rew tl clock cam speed pic fsx"', '"tl tl tl tl" "play rew clock pic" "speed speed speed speed" "cam cam cam cam"', '"play tl clock live cam speed pic fsx"',
                       '"tl tl tl tl tl" "play clock live pic fsx" "speed speed speed speed speed" "cam cam cam cam cam"'):
             self.assertIn("grid-template-areas: " + areas, self.css, areas)
-        self.assertIn(".rbar .picwrap { grid-area: pic; position: relative; }", self.css)
+        self.assertIn(".rbar .picture-tools { grid-area: pic; display: flex;", self.css)
 
     def test_the_window_stays_on_a_narrow_screen(self):
         rule = re.search(r"\n\s*\.picpop \{([^}]*)\}", self.css).group(1)
@@ -453,8 +457,9 @@ class TheRewindButton(unittest.TestCase):
         narrow = phone[phone.index("@media (max-width: 520px)"):]
         self.assertRegex(narrow, r"\.rbar:not\(\.islive\) \.clock \{ min-width: 0; font-size: clamp\(13px, 4vw, 16px\); \}")      # (the clock may shrink: its base min-width pushed it under Picture)
         self.assertIn('.rbar.over { grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "tl tl tl tl" "play rew clock clock" "speed speed speed speed" "cam pic pic fsx"; }', narrow)   # (fullscreen up to 520 px: the clock has a row's rest, the way out of fullscreen sits beside Picture)
-        self.assertIn(".rbar.over .camb { justify-self: start; } .rbar.over .picwrap { justify-self: end; }", narrow)
-        self.assertRegex(narrow, r'@media \(max-width: 420px\) \{\s*\.rbar:not\(\.over\) \{ grid-template-areas: "tl tl tl tl" "play rew clock clock" "speed speed speed speed" "cam cam cam pic"; \}\s*\}')   # (Picture on the camera's row below 420 px)
+        self.assertIn(".rbar.over .camb { justify-self: start; } .rbar.over .picture-tools { justify-self: end; }", narrow)
+        self.assertIn('.rbar:not(.over):not(.islive) { grid-template-areas: "tl tl tl tl" "play rew clock clock" "speed speed speed speed" "cam cam cam pic"; }', narrow)
+        self.assertIn('"play clock live live" "speed speed speed speed" "cam cam pic fsx"', narrow)
         self.assertIn(".rbar .clock { text-align: left; font-size: 16px; }", phone)                        # (above 520 px the phone clock stays crisp and left-aligned)
         self.assertRegex(phone, r"\.rbar \.speed button \{ flex: 1 1 0; min-width: 0; min-height: (?:38|40)px; \}")
         self.assertIn('"play tl clock live cam speed pic fsx"; }', self.css)                               # (a live bar is as it was)

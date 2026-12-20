@@ -1730,7 +1730,7 @@
           appendGraphicsParams(params);
           params.set('view', '3d');
           const replayUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
-          openUrlInNewTabOrSelf(replayUrl);
+          root.location.href = replayUrl;
           return { ok: true, mode: 'browser', url: replayUrl };
         }
         if (opts.room || opts.joinUrl) {
