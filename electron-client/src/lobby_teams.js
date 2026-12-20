@@ -721,7 +721,8 @@
     const max = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : READY_NUDGE_LIMIT;
     const names = (Array.isArray(waitingNames) ? waitingNames : [])
       .map((n) => nudgeToken(n, 16))
-      .filter(Boolean);
+      .filter(Boolean)
+      .map((name) => '@' + name);
     const tail = ', click Ready Up, please.';
     const fallback = 'Please click Ready Up.';
     if (names.length > 0) {

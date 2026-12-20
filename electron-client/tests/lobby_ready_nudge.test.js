@@ -9,19 +9,20 @@ const teams = require('../src/lobby_teams');
 const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
 
 test('buildReadyNudgeText and parseReadyNudge format polite 1, 2, and 3+ player system notices without host prefix', () => {
-  const one = teams.buildReadyNudgeText(['Guest 651643']);
-  assert.equal(one, '[READY?] Guest 651643, click Ready Up, please.');
+  assert.equal(teams.formatReadyNudgeNotice(['hhgfghhgf (Guest)']), '@hhgfghhgf, click Ready Up, please.');
+  const one = teams.buildReadyNudgeText(['Guest 651643 (Guest)']);
+  assert.equal(one, '[READY?] @Guest 651643, click Ready Up, please.');
   assert.ok(teams.isReadyNudgeText(one));
-  assert.equal(teams.parseReadyNudge(one), 'Guest 651643, click Ready Up, please.');
+  assert.equal(teams.parseReadyNudge(one), '@Guest 651643, click Ready Up, please.');
 
   // Legacy 2-arg (hostName, waitingNames) signature omits hostName from notice text
   const two = teams.buildReadyNudgeText('DevAlice', ['Wren', 'Oak']);
-  assert.equal(two, '[READY?] Wren and Oak, click Ready Up, please.');
-  assert.equal(teams.parseReadyNudge(two), 'Wren and Oak, click Ready Up, please.');
+  assert.equal(two, '[READY?] @Wren and @Oak, click Ready Up, please.');
+  assert.equal(teams.parseReadyNudge(two), '@Wren and @Oak, click Ready Up, please.');
 
   const three = teams.buildReadyNudgeText('DevAlice', ['Wren', 'Oak', 'Pine']);
-  assert.equal(three, '[READY?] Wren, Oak, and Pine, click Ready Up, please.');
-  assert.equal(teams.parseReadyNudge(three), 'Wren, Oak, and Pine, click Ready Up, please.');
+  assert.equal(three, '[READY?] @Wren, @Oak, and @Pine, click Ready Up, please.');
+  assert.equal(teams.parseReadyNudge(three), '@Wren, @Oak, and @Pine, click Ready Up, please.');
 
   for (const t of [one, two, three]) {
     assert.ok(t.length <= teams.READY_NUDGE_LIMIT);
@@ -33,8 +34,8 @@ test('buildReadyNudgeText and parseReadyNudge format polite 1, 2, and 3+ player 
 
 test('buildReadyNudgeText and parseReadyNudge sanitize names, shorten long lists, and reject non-nudge text', () => {
   const dirty = teams.buildReadyNudgeText('Ad<a>\u{1F41C}', ['@Wren[x]', '', null]);
-  assert.equal(dirty, '[READY?] Wrenx, click Ready Up, please.');
-  assert.equal(teams.parseReadyNudge(dirty), 'Wrenx, click Ready Up, please.');
+  assert.equal(dirty, '[READY?] @Wrenx, click Ready Up, please.');
+  assert.equal(teams.parseReadyNudge(dirty), '@Wrenx, click Ready Up, please.');
 
   const many = teams.buildReadyNudgeText(
     ['Alexandria Quill', 'Bartholomew Finch', 'Cornelius Vane', 'Dorothea Pike', 'Euphemia Vale']
@@ -51,7 +52,7 @@ test('buildReadyNudgeText and parseReadyNudge sanitize names, shorten long lists
   // Legacy wire messages from un-updated clients are normalized to the clean polite notice
   assert.equal(
     teams.parseReadyNudge('[READY?] DevAlice wants to start - waiting on Guest 651643. Click READY UP!'),
-    'Guest 651643, click Ready Up, please.'
+    '@Guest 651643, click Ready Up, please.'
   );
   assert.equal(
     teams.parseReadyNudge('[READY?] Host wants to start - not everyone is ready. Click READY UP!'),
@@ -63,6 +64,39 @@ test('buildReadyNudgeText and parseReadyNudge sanitize names, shorten long lists
   assert.equal(teams.parseReadyNudge('hello [READY?] Wren, click Ready Up, please.'), null);
   assert.equal(teams.parseReadyNudge('[READY?]    '), null);
   assert.equal(teams.isReadyNudgeText('[READY?]    '), false);
+});
+
+test('room system nudges render full mention pills and highlight only the addressed player', () => {
+  const document = {
+    createElement: () => ({
+      children: [], className: '', addEventListener() {},
+      appendChild(child) { this.children.push(child); },
+    }),
+    createTextNode: (textContent) => ({ textContent }),
+  };
+  const sandbox = { window: {}, document };
+  sandbox.self = sandbox.window;
+  vm.runInNewContext(read('renderer/chat_plus.js'), sandbox);
+  const players = ['Wren', 'Guest 942091 (Guest)', 'Pine'];
+  let self = players[1];
+  const ctrl = sandbox.window.AntsChatPlus.createChatPlusController({
+    getSelfInfo: () => ({ name: self }),
+    getLobbyPlayers: () => players.map((name) => ({ name })),
+  });
+  const text = teams.parseReadyNudge(teams.buildReadyNudgeText(players));
+  const render = () => ctrl.renderMessageRow(
+    { author: 'System', kind: 'sys', sys: true, text }, null,
+    { channel: 'room', knownNames: ctrl.getKnownNamesSnapshot() }
+  );
+  const descendants = (node) => [node, ...(node.children || []).flatMap(descendants)];
+  const row = render();
+  assert.match(row.className, /is-mention/);
+  const pills = descendants(row).filter((el) => /chat-mention-pill/.test(el.className));
+  assert.deepEqual(pills.map((el) => [el.textContent, /is-self/.test(el.className)]), [
+    ['@Wren', false], ['@Guest 942091', true], ['@Pine', false],
+  ]);
+  self = 'Guest';
+  assert.doesNotMatch(render().className, /is-mention/);
 });
 
 test('canSendReadyNudge rate-limits the host and shouldShowReadyNudge limits guest banners', () => {
@@ -152,11 +186,11 @@ test('app.js intercepts leader ready-nudges BEFORE player chat and renders kind=
   assert.equal(appended.length, 1);
   assert.deepEqual(appended[0], {
     author: 'System',
-    text: 'Guest 651643, click Ready Up, please.',
+    text: '@Guest 651643, click Ready Up, please.',
     kind: 'sys',
   });
   assert.equal(toasts.length, 1);
-  assert.equal(toasts[0].msg, 'Guest 651643, click Ready Up, please.');
+  assert.equal(toasts[0].msg, '@Guest 651643, click Ready Up, please.');
   assert.equal(inviteChimes, 1);
   assert.equal(normalChimes, 0);
   assert.equal(guestMarked, 1);
