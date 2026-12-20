@@ -621,14 +621,14 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 }
 
 .avatar {
-  width: 32px; height: 32px; border-radius: 50%; position: relative; flex-shrink: 0;
+  width: 32px; height: 32px; border-radius: 50%; position: relative; flex-shrink: 0; overflow: hidden;
   background: linear-gradient(135deg, #168a4a, #0e4a2b); border: 1.5px solid var(--gold);
   display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; color: #fff;
 }
 .avatar.is-guest {
   background: rgba(30, 41, 59, 0.78); border: 1.5px dashed rgba(148, 163, 184, 0.72); color: var(--text-dim);
 }
-.avatar img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; display: block; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .avatar::after {
   content: ""; position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px;
   border-radius: 50%; background: #22c55e; border: 2px solid #0e1318;

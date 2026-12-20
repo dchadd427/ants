@@ -144,6 +144,7 @@ class FakeElement {
     if (!this.listeners[type]) return;
     this.listeners[type] = this.listeners[type].filter((f) => f !== fn);
   }
+  remove() { this.parentNode?.removeChild(this); }
   dispatch(type, ev = {}) {
     const list = (this.listeners[type] || []).slice();
     for (const fn of list) fn({ target: this, stopPropagation() {}, preventDefault() {}, ...ev });
@@ -209,6 +210,7 @@ function makeLobbyHarness(opts = {}) {
     roomChatSub,
   };
   const doc = {
+    body: new FakeElement('body'),
     activeElement: null,
     createTextNode: (t) => new FakeElement('#text', '', String(t)),
   };
@@ -355,7 +357,7 @@ function makeLobbyHarness(opts = {}) {
     },
     SEAT_META,
     state,
-    chatPlusCtrl: null,
+    chatPlusCtrl: opts.chatPlusCtrl || null,
     $: (id) => domNodes[id] || new FakeElement('div'),
     el: (tag, cls, text) => new FakeElement(tag, cls, text),
     clearNode: (n) => { while (n.children.length > 0) n.removeChild(n.children[0]); },
@@ -768,28 +770,16 @@ test('Issue #476 & #101: host handover of a public room-12 keeps room-12 public 
   assert.equal(h2.state.lobby.roomCode, 'room-12');
 });
 
-test('Issue #96: top-bar toast slot in index.html & styles.css avoids bottom chat/emoji bar with responsive mobile fallback', () => {
-  const headerMatch = INDEX_HTML.match(/<header class="topnav">([\s\S]*?)<\/header>/);
-  assert.ok(headerMatch, 'expected <header class="topnav"> in index.html');
-  const headerHtml = headerMatch[1];
-
-  // #toastContainer lives inside <header class="topnav"> between nav-left and nav-right with zero inline styles
-  assert.match(headerHtml, /id="toastContainer"/);
-  assert.match(headerHtml, /role="region"/);
-  assert.match(headerHtml, /aria-live="polite"/);
-  assert.equal((INDEX_HTML.match(/id="toastContainer"/g) || []).length, 1, 'toastContainer ID must be unique');
-  assert.equal(/\bstyle\s*=/i.test(headerHtml), false, 'topnav header must remain strict-CSP clean (zero inline styles)');
-
-  const navLeftEnd = headerHtml.indexOf('</nav>');
-  const toastPos = headerHtml.indexOf('id="toastContainer"');
-  const navRightPos = headerHtml.indexOf('class="nav-right"');
-  assert.ok(navLeftEnd > 0 && toastPos > navLeftEnd && toastPos < navRightPos, 'toastContainer must sit in open space between nav-left and nav-right');
-
-  // CSS floats toast cleanly below top navigation bar at all widths (never clipping topnav links and never anchored at bottom!)
-  assert.match(STYLES_CSS, /\.toast-container\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?top:\s*calc\(var\(--topbar-h,\s*62px\)/);
-  assert.match(STYLES_CSS, /\.toast-container\s*\{[\s\S]*?left:\s*50%;[\s\S]*?transform:\s*translateX\(-50%\);/);
+test('Issue #513: one accessible toast region outside navigation and above minimized chat', () => {
+  const header = INDEX_HTML.match(/<header class="topnav">([\s\S]*?)<\/header>/)[1];
+  assert.doesNotMatch(header, /\bstyle\s*=|id="toastContainer"/);
+  const slots = INDEX_HTML.match(/<div id="toastContainer"[^>]*>/g);
+  assert.equal(slots.length, 1);
+  assert.match(slots[0], /role="region"/);
+  assert.match(slots[0], /aria-live="polite"/);
+  const pos = INDEX_HTML.indexOf(slots[0]);
+  assert.ok(INDEX_HTML.indexOf('id="chatFull"') < pos && pos < INDEX_HTML.indexOf('id="chatCompact"'));
   assert.match(STYLES_CSS, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
-  assert.equal(/\.toast-container\s*\{[^}]*bottom\s*:/i.test(STYLES_CSS), false, 'toast-container must never be anchored at the bottom');
 });
 
 test('Issue #96: showToast enforces strictly 1 toast in place, resets dismiss timer, supports click-dismiss, and hides redundant "Connected" label', () => {
@@ -845,6 +835,7 @@ test('Issue #96: showToast enforces strictly 1 toast in place, resets dismiss ti
       extractFunctionSource(APP_SRC, 'showToast'),
       extractFunctionSource(APP_SRC, 'clearGlobalChatStatusCountdown'),
       extractFunctionSource(APP_SRC, 'renderGlobalChatStatus'),
+      extractFunctionSource(APP_SRC, 'roomChatAvailable'),
       extractFunctionSource(APP_SRC, 'updateChatDockVisibility'),
       'this.out = { showToast, renderGlobalChatStatus, updateChatDockVisibility };',
     ].join('\n'),
@@ -993,4 +984,62 @@ test('Browser Back from /play clears launch state and immediately offers the hel
   assert.equal(calls[2].seatKey, key);
   assert.equal(calls[2].wsPath, '/ws/s2');
   assert.equal(calls[2].returningFromMatch, true);
+});
+
+test('#519 host menu targets the displayed human and rejects stale actions', () => {
+  let player;
+  const h = makeLobbyHarness({
+    connected: true,
+    seats: [{ role: 'you' }, { role: 'human', name: 'LongPlayerName' }],
+    chatPlusCtrl: { openPlayerMenu: (p) => { player = p; } },
+  });
+  const client = new h.NET.LobbyClient({ code: 'room-1' });
+  client.status = 'online';
+  client.room = makeRoomMsg();
+  const calls = [];
+  client.remove = (...args) => calls.push(['kick', ...args]);
+  client.transferLeader = (...args) => calls.push(['host', ...args]);
+  h.state.lobbyClient = client;
+  h.state.lobby.serverRoom = client.room;
+  h.state.lobby.customColors = ['aa2233', 'ff4455', '', ''];
+  h.out.renderSeatCards();
+  const card = h.domNodes.seatGrid.children[1];
+  const bar = card.querySelector('.seat-occupant-bar');
+  assert.equal(bar.children.length, 2);
+  assert.equal(bar.children[0].textContent, 'LongPlayerName');
+  assert.ok(card.querySelector('.seat-color-bar'));
+  bar.querySelector('button').dispatch('click');
+  player.onSeatAction('lobby-swap');
+  assert.deepEqual(h.moveCalls, [{ from: 0, to: 1, guard: 12345 }]);
+  assert.equal(h.state.lobby.customColors[0], 'ff4455');
+  player.onSeatAction('lobby-host');
+  player.onSeatAction('lobby-kick');
+  client.room.leader = 1;
+  player.onSeatAction('lobby-kick');
+  client.room.leader = 0;
+  client.guardNow = () => 999;
+  player.onSeatAction('lobby-host');
+  assert.deepEqual(calls, [['host', 1, 12345], ['kick', 1, 12345]]);
+});
+
+test('#519 Kicked rejection returns to the hub with a dedicated dismissible alert', async () => {
+  globalThis.AntsNameLetters = require('../../web/front/name_letters.js');
+  const net = require('../../web/front/lobby_net.js');
+  const h = makeLobbyHarness();
+  h.NET.LobbyClient = class extends net.LobbyClient {
+    connect() { this.status = 'online'; }
+  };
+  h.state.lobby.roomCode = 'room-1';
+  await h.out.connectLobbyClient({ code: 'room-1', visibility: 'public', isJoining: true });
+  h.state.lobbyClient.onReject(net.REJECT.Kicked);
+  assert.equal(h.state.activeView, 'hub');
+  assert.equal(h.state.lobby.roomCode, '');
+  assert.equal(h.state.lobbyClient, null);
+  const notice = h.doc.body.querySelector('.lobby-kick-notice');
+  assert.equal(notice.getAttribute('role'), 'alert');
+  assert.equal(notice.textContent, 'You were kicked from the lobby by the host.');
+  h.clock.advance(4000);
+  assert.equal(h.doc.body.children.length, 1);
+  notice.dispatch('click');
+  assert.equal(h.doc.body.children.length, 0);
 });
