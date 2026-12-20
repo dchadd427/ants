@@ -6255,10 +6255,13 @@
             seat.ready ? 'READY \u2713' : 'READY UP'
           );
           rowReadyBtn.type = 'button';
+          if (typeof rowReadyBtn.setAttribute === 'function') {
+            rowReadyBtn.setAttribute('aria-pressed', seat.ready ? 'true' : 'false');
+          }
           rowReadyBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting || ownProtoBlocked;
           rowReadyBtn.title = ownProtoBlocked
             ? ((state.protocolGuard && state.protocolGuard.detail) || 'Update required before readying up')
-            : (seat.ready ? 'Click to unready' : 'Click to signal the host you are ready');
+            : (seat.ready ? 'Ready and waiting for host \u2014 click to unready' : 'Click to signal the host you are ready');
           rowReadyBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
             toggleGuestReady();
@@ -7015,10 +7018,17 @@
     if (isConnected && !isLeader) {
       startBtn.classList.add('hidden');
       if (readyBtn) {
+        const isReady = Boolean(state.lobby.ready);
         readyBtn.classList.remove('hidden');
         readyBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting || ownProtoMismatch;
-        readyBtn.classList.toggle('is-ready', Boolean(state.lobby.ready));
-        if (readyLbl) readyLbl.textContent = state.lobby.ready ? 'READY \u2713' : 'READY UP';
+        readyBtn.classList.toggle('is-ready', isReady);
+        if (typeof readyBtn.setAttribute === 'function') {
+          readyBtn.setAttribute('aria-pressed', isReady ? 'true' : 'false');
+        }
+        readyBtn.title = ownProtoMismatch
+          ? ((state.protocolGuard && state.protocolGuard.detail) || 'Update required before readying up')
+          : (isReady ? 'Ready and waiting for host \u2014 click to unready' : 'Click to signal the host you are ready');
+        if (readyLbl) readyLbl.textContent = isReady ? 'READY \u2713' : 'READY UP';
       }
       if (!state.gameRunning && !state.gameLaunching) {
         $('launchStatusBadge').textContent = ownProtoMismatch
