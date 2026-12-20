@@ -5824,6 +5824,7 @@ async function main() {
       p === '/src/lobby_pool.js' ||
       p === '/src/lobby_teams.js' ||
       p === '/src/protocol_guard.js' ||
+      p === '/src/web_tab_guard.js' ||
       p === '/src/map_catalog.js' ||
       p === '/src/build_info.js' ||
       p === '/src/hub_reconnect.js'
