@@ -38,6 +38,7 @@ Complete index of player, operator, contributor, and reverse-engineering documen
 - [Public rooms and the list of games](PUBLIC_ROOMS.md): leader election, idle rules, and `GET /lobbies`
 - [The site statistics](SITE_STATS.md): `GET /stats`, `POST /stats/local`, counters, and nginx wiring
 - [Site navigation](SITE_NAV.md): top navigation bar and page layout
+- [Compact desktop room layout and regression checks](lobby-compact-layout.md)
 - [The chat hub](HUB.md): `ants-hub` WebSocket protocol, limits, presence, settings, and nginx wiring
 - [Roles, the moderators' log and the admin page's door](HUB_ROLES.md): Discord roles, moderation audit log, and admin gate
 - [The hub's data and the login](HUB_LOGIN.md): hub database schema, Discord OAuth, and native desktop sign-in

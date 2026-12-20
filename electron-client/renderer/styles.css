@@ -5353,3 +5353,30 @@ body.is-gamepad-active :focus-visible {
     padding: 8px 10px;
   }
 }
+
+/* Compact desktop rooms share one scrollport above chat. Size the row from
+   its contents even when a saved sidebar width forces the map below it. */
+@media (min-width: 769px) and (max-width: 1100px) and (min-height: 501px) {
+  .lobby-grid {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .lobby-left-col { flex: 1 1 340px; }
+  .lobby-config-panel { flex: none; overflow: visible; }
+  .lobby-map-panel { flex: 0 1 272px; }
+  .selected-map-card { flex: none; }
+  .selected-map-media { flex: none; width: min(100%, 200px); }
+  .launch-info { flex-wrap: wrap; }
+
+  @container (min-width: 500px) {
+    .seat-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .rules-bar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+
+  #viewLobby:not(.hidden) ~ #chatFull { max-height: 28dvh; }
+}
