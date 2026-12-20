@@ -826,7 +826,7 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
   const soloSandbox = {
     WebSocket: { OPEN: 1 },
     state: soloState,
-    window: { AntsLobbyNet: { waitingFor: () => [] } },
+    window: { AntsLobbyPool: require('../src/lobby_pool'), AntsLobbyNet: { waitingFor: () => [] } },
     SEAT_META: [{ name: 'Green' }, { name: 'Red' }, { name: 'Blue' }, { name: 'Black' }],
     platform: { launchGame: async () => soloLaunchResult },
     findMapInCatalog: () => ({ file: 'GAUNTLET.LVL' }),
@@ -912,7 +912,7 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
   const dupSandbox = {
     WebSocket: { OPEN: 1 },
     state: dupState,
-    window: { AntsLobbyNet: { waitingFor: () => [] } },
+    window: { AntsLobbyPool: require('../src/lobby_pool'), AntsLobbyNet: { waitingFor: () => [] } },
     SEAT_META: [{ name: 'Green' }, { name: 'Red' }, { name: 'Blue' }, { name: 'Black' }],
     platform: { launchGame: async () => dupLaunchRes },
     findMapInCatalog: () => ({ file: 'TINY.LVL' }),

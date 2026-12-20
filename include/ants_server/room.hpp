@@ -503,6 +503,8 @@ public:
     bool listing(uint32_t now_ms, LobbyListing& out) const;
     /// The same for an active waiting lobby room that its leader has NOT made public: it fills `out` (no code, title, age, or player roster: PrivateListing has none) and is true under every condition of `listing` but the public one. The page shows it as a locked card; nobody joins from it.
     bool private_listing(PrivateListing& out) const;
+    /// Active running match occupying a numbered lobby slot (`room-N` / `pN-...`) that is not on `LiveBoard` (e.g. Fog of War or unrecorded map): non-streamable metadata (`id` empty, `spectatable` false, no scores, no secret code) so the lobby slot shows In Match instead of Open.
+    bool unlisted_slot_match(LiveMatch& out) const;
     /// A waiting lobby room that has had nobody in it since the last pass (a held seat is somebody) and that no Hello has reached since (the room reads it in its next pass: a lobby that a visitor was just
     /// sent to is not empty, whatever the room's last pass saw), and for how long (0 for every other room)
     bool empty_lobby() const noexcept { return lobby_waiting() && empty_ && !arrived_; }
@@ -740,6 +742,7 @@ private:
     bool defer_live_scores_{false};
     bool has_pending_live_scores_{false};
     LiveScores pending_live_scores_{};
+    int64_t started_utc_s_{0};
 };
 
 /// The room's specification as a restart record's head says it (the bots of the specification only: the leader's fill is the record's `fill_mask`, seated by Room::replay). A restored room always

@@ -34,6 +34,13 @@ void LiveBoard::set_clock(std::function<int64_t()> clock_s) { clock_s_ = clock_s
 
 void LiveBoard::set_delay_seconds(uint32_t seconds) noexcept { delay_s_ = std::min(seconds, kMaxDelayS); }
 
+uint32_t LiveBoard::delay_remaining_seconds(uint32_t turns, uint32_t delay_turns) noexcept {
+    if (turns >= delay_turns) return 0u;
+    const uint32_t remaining_turns = delay_turns - turns;
+    const uint32_t tps = static_cast<uint32_t>(net::kTurnsPerSecond);
+    return (remaining_turns + tps - 1u) / tps;
+}
+
 bool LiveBoard::valid_id(const std::string& id) {
     // <stem 1 to 24>-<8 digits>-<6 digits>Z[-<1 to 4 digits>]
     size_t at = 0;
@@ -177,7 +184,10 @@ std::vector<LiveMatch> LiveBoard::list() const {
         m.started = it->started;
         m.turns = it->recorder->turns();
         m.slot = it->slot;
+        m.delay_remaining_s = delay_remaining_seconds(m.turns, it->delay_turns);
         m.paused = it->paused;
+        m.spectatable = m.delay_remaining_s == 0u;
+        m.fog = false;
         m.players = it->players;
         out.push_back(std::move(m));
     }

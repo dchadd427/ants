@@ -590,11 +590,14 @@ class ShardDirectory:
                 tagged["shard"] = st.spec.id
                 tagged["ws_path"] = st.spec.ws_path
                 tagged["raw_id"] = raw_id
-                if single:
+                if not raw_id:
+                    tagged["id"] = ""
+                    tagged["live_path"] = ""
+                elif single:
                     tagged["id"] = raw_id
-                    tagged["live_path"] = "/live/" + raw_id if raw_id else "/live"
+                    tagged["live_path"] = "/live/" + raw_id
                 else:
-                    prefixed = "%s/%s" % (st.spec.id, raw_id) if raw_id else st.spec.id
+                    prefixed = "%s/%s" % (st.spec.id, raw_id)
                     tagged["id"] = prefixed
                     tagged["live_path"] = ROUTE_PREFIX + "/live/" + prefixed
                 rows.append(tagged)
