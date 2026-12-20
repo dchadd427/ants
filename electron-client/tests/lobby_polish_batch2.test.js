@@ -158,15 +158,16 @@ test('#103: buildMessageContextActions exposes Copy, Reply, and Admin/Mod Delete
   assert.ok(!modOnAdminIds.includes('ban'));
 });
 
-test('#103: Electron mic button enabled & Jump to latest button is centered horizontally in CSS', () => {
+test('#103 & #464: Electron mic button uses native OS dictation guidance (bypassing keyless webkitSpeechRecognition) & Jump to latest button is centered horizontally in CSS', () => {
   function FakeSpeech() {}
   const electronWin = {
     isSecureContext: true,
     webkitSpeechRecognition: FakeSpeech,
     location: { protocol: 'file:' },
-    navigator: { userAgent: 'Mozilla/5.0 Electron/45.0' },
+    navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Electron/45.0' },
   };
-  assert.equal(chatTalk.recognition(electronWin), FakeSpeech);
+  assert.equal(chatTalk.recognition(electronWin), null);
+  assert.equal(chatTalk.nativeDictationHint(electronWin).os, 'windows');
 
   const css = readFile('electron-client/renderer/chat_plus.css');
   assert.match(css, /\.chat-jump-btn\s*\{[\s\S]*?left:\s*50%;[\s\S]*?transform:\s*translateX\(-50%\);/);

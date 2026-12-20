@@ -89,6 +89,7 @@ const {
   createLaunchSplashController,
   isGameReadyLine,
 } = require('./src/launch_splash');
+const { createVoiceDictationStarter } = require('./src/voice_dictation');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const RENDERER_INDEX_PATH = path.join(__dirname, 'renderer', 'index.html');
@@ -3487,6 +3488,13 @@ function assertAuthorizedIpc(event) {
   }
 }
 
+const startDesktopVoiceDictation = createVoiceDictationStarter({
+  platform: process.platform,
+  getMainWindow: () => mainWindow,
+  menu: Menu,
+  execFileFn: execFile,
+});
+
 function registerIpcHandlers() {
   ipcMain.handle('platform:info', (event) => {
     assertAuthorizedIpc(event);
@@ -3584,6 +3592,10 @@ function registerIpcHandlers() {
   ipcMain.handle('window:requestAttention', (event) => {
     assertAuthorizedIpc(event);
     return requestWindowAttention();
+  });
+  ipcMain.handle('ants:start-voice-dictation', (event) => {
+    assertAuthorizedIpc(event);
+    return startDesktopVoiceDictation();
   });
   ipcMain.handle('hub:uploadImage', (event, rawBytes) => {
     assertAuthorizedIpc(event);

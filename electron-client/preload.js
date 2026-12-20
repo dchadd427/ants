@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('antsBridge', {
   loadCloudSettings: () => ipcRenderer.invoke('hub:loadCloudSettings'),
   saveCloudSettings: (patch) => ipcRenderer.invoke('hub:saveCloudSettings', patch),
   requestAttention: () => ipcRenderer.invoke('window:requestAttention'),
+  startVoiceDictation: () => ipcRenderer.invoke('ants:start-voice-dictation'),
   uploadChatImage: (bytes) => ipcRenderer.invoke('hub:uploadImage', bytes),
   saveChatImage: (imgPath, suggestedName) => ipcRenderer.invoke('hub:saveChatImage', imgPath, suggestedName),
   openAdminWindow: () => ipcRenderer.invoke('hub:openAdminWindow'),

@@ -350,13 +350,18 @@ function isAuthorizedIpcEvent(event, mainWindow, expectedRendererFileUrl) {
 
 function isPermissionAllowed(webContents, permission, mainWindow, expectedRendererFileUrl, details) {
   let allowed = ALLOWED_PERMISSIONS.has(permission);
-  if (!allowed && permission === 'media') {
+  if (!allowed && permission === 'audioCapture') {
+    allowed = true;
+  } else if (!allowed && permission === 'media') {
     const mediaTypes = details && Array.isArray(details.mediaTypes) ? details.mediaTypes : null;
     if (mediaTypes && mediaTypes.length > 0 && mediaTypes.every((t) => t === 'audio')) {
+      allowed = true;
+    } else if (!mediaTypes && details && details.mediaType === 'audio') {
       allowed = true;
     }
   }
   if (!allowed) return false;
+  if (details && typeof details.isMainFrame === 'boolean' && !details.isMainFrame) return false;
   if (!mainWindow || (typeof mainWindow.isDestroyed === 'function' && mainWindow.isDestroyed())) return false;
   if (!webContents || webContents !== mainWindow.webContents) return false;
   const currentUrl = typeof webContents.getURL === 'function' ? webContents.getURL() : '';
