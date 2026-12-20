@@ -372,15 +372,10 @@
 
         // 2. Hydrate /play static elements when in play mode
         if (isPlayMode) {
-            ['tabLobbies', 'tabHistory', 'tabMapMaker', 'navStatsChip', 'profilePill'].forEach(function (id) {
+            ['navStatsChip', 'profilePill'].forEach(function (id) {
                 var el = $(id);
                 if (el && el.classList) el.classList.remove('hidden');
             });
-            var tabMapMaker = $('tabMapMaker');
-            if (tabMapMaker) {
-                tabMapMaker.setAttribute('href', '/?view=mapmaker');
-                tabMapMaker.setAttribute('data-nav-href', '/?view=mapmaker');
-            }
             var playPill = $('profilePill');
             if (playPill) {
                 playPill.setAttribute('href', '/?action=profile');

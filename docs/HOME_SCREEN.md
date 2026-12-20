@@ -4,6 +4,8 @@ The front page (`/` serves the unified Ants & Uncles UI from `electron-client/re
 
 ## Parts
 
+The profile photo stays circular while its online dot overlaps the edge. On `/play`, Lobbies, Match History and Map Maker stay hidden even after the site scripts load. Use the match leave controls to return to the lobby.
+
 | Section | Page |
 |---|---|
 | [The chat dock](HOME_CHAT.md#the-chat-dock) | [Home's chat](HOME_CHAT.md) |
