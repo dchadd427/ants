@@ -16,6 +16,14 @@
         emoji: 'Emoji', emojiList: 'Emoji: choose one to add it to your message', find: 'Search emoji (cat, heart, ant...)', findLabel: 'Search emoji', clear: 'Clear search', groups: 'Emoji groups', recent: 'Recently used',
         pickOne: 'Pick an emoji', noRecent: 'Emoji that you pick show up here.', none: 'No emoji found. Try another word.',
         voice: 'Voice to text: your browser\'s speech service hears you',
+        voiceWin: 'Voice dictation: click to focus chat, then press Win + H',
+        voiceMac: 'Voice dictation: click to focus chat, then press Fn twice',
+        voiceDesktop: 'Voice dictation: click to focus chat (Windows: Win + H \u00b7 macOS: press Fn twice)',
+        nativeWin: 'Chat input focused \u2014 press Win + H to dictate with Windows Voice Typing.',
+        nativeMac: 'Chat input focused \u2014 press Fn twice to dictate with macOS Dictation.',
+        nativeDesktop: 'Chat input focused \u2014 use your OS voice typing shortcut (Windows: Win + H \u00b7 macOS: press Fn twice).',
+        tipWin: ' Press Win + H to dictate with Windows Voice Typing.',
+        tipMac: ' Press Fn twice to dictate with macOS Dictation.',
         asking: 'Your browser\'s speech service hears you. Allow the microphone if it asks.', listening: 'Listening. Press the microphone again to stop. Then press Send.',
         full: 'The message is full.', nothing: 'No speech was heard. Press the microphone and speak.', blocked: 'The microphone is blocked for this site. Allow it in your browser\'s site settings, then try again.', service: 'The browser\'s speech service is not available.', policy: 'This page does not allow the microphone.', mic: 'No microphone was found.',
         network: 'The speech service could not be reached. Check your connection and try again.', failed: 'Voice to text did not work.'
@@ -249,13 +257,31 @@
         var lead = before && !/\s$/.test(before) ? ' ' : '', tail = after && !/^\s/.test(after) ? ' ' : '';
         return { value: before + lead + t + tail + after, caret: (before + lead + t).length };
     }
-    function recognition(win) {                                // the browser's constructor, or null: hidden on insecure remote pages or unsupported browsers; enabled in both Web HTTPS/localhost and Electron desktop
-        if (!win) return null;
-        var isElectronFile = Boolean(
-            win.location && win.location.protocol === 'file:' &&
-            win.navigator && /Electron\//i.test(String(win.navigator.userAgent || ''))
-        );
-        if (win.isSecureContext !== true && !isElectronFile) return null;
+    function isElectron(win) {
+        if (!win) return false;
+        if (win.antsBridge && typeof win.antsBridge === 'object') return true;
+        var ua = win.navigator && typeof win.navigator.userAgent === 'string' ? win.navigator.userAgent : '';
+        return /Electron\//i.test(ua);
+    }
+    function desktopOs(win) {
+        var nav = (win && win.navigator) || {};
+        var plat = (nav.userAgentData && nav.userAgentData.platform) || nav.platform || '';
+        var ua = nav.userAgent || '';
+        var probe = String(plat + ' ' + ua);
+        if (/Android|iPhone|iPad|iPod/i.test(probe)) return 'mobile';
+        if (/Win/i.test(probe)) return 'windows';
+        if (/Mac/i.test(probe)) return 'macos';
+        return 'other';
+    }
+    function nativeDictationHint(win) {                        // packaged Electron lacks Google's proprietary Chromium Speech API keys: guide players into native OS dictation directly inside the focused chat field
+        if (!isElectron(win)) return null;
+        var os = desktopOs(win);
+        if (os === 'windows') return { os: 'windows', label: TEXT.voiceWin, message: TEXT.nativeWin };
+        if (os === 'macos') return { os: 'macos', label: TEXT.voiceMac, message: TEXT.nativeMac };
+        return { os: os, label: TEXT.voiceDesktop, message: TEXT.nativeDesktop };
+    }
+    function recognition(win) {                                // the browser's constructor, or null: hidden on insecure remote pages, unsupported browsers, or Electron desktop builds without Google Speech API keys
+        if (!win || isElectron(win) || win.isSecureContext !== true) return null;
         var C = win.SpeechRecognition || win.webkitSpeechRecognition;
         return typeof C === 'function' ? C : null;
     }
@@ -295,8 +321,8 @@
         var tools = el('span', 'gt-tools'), emojiBtn = button('gt-emoji', TEXT.emoji, ''), micBtn = null;
         emojiBtn.appendChild(icon('face')); emojiBtn.setAttribute('aria-expanded', 'false'); emojiBtn.setAttribute('aria-controls', pickId);
         if (withEmoji) tools.appendChild(emojiBtn);
-        var Ctor = recognition(win);
-        if (Ctor) { micBtn = button('gt-mic', TEXT.voice, ''); micBtn.appendChild(icon('mic')); micBtn.setAttribute('aria-pressed', 'false'); tools.appendChild(micBtn); }
+        var Ctor = recognition(win), nativeHint = Ctor ? null : nativeDictationHint(win);
+        if (Ctor || nativeHint) { micBtn = button('gt-mic', nativeHint ? nativeHint.label : TEXT.voice, ''); micBtn.appendChild(icon('mic')); micBtn.setAttribute('aria-pressed', 'false'); tools.appendChild(micBtn); }
         var say = el('p', 'gt-say'); say.setAttribute('role', 'status'); say.setAttribute('aria-live', 'polite'); say.hidden = true;
         var pick = el('div', 'gt-pick'); pick.id = pickId; pick.setAttribute('role', 'group'); pick.setAttribute('aria-label', TEXT.emojiList); pick.hidden = true;
         var T = withEmoji ? table() : null, cells = [], shown = [], tabBtns = [], recent = null, tab = 1, query = '', found = [], at = 0, mode = '';
@@ -488,11 +514,37 @@
             run = null; me.over = true; paint(me, '');
             try { me.rec.abort(); } catch (e) { /* it has ended */ }
         }
-        function why(code) { return TEXT[policyBlocks(doc) && ERR[code] === 'blocked' ? 'policy' : ERR[code] || 'failed']; }       // (a refusal by the page's own policy says so, not "blocked for this site")
+        function why(code) {                                   // (a refusal by the page's own policy says so; keyless Chromium speech errors on desktop offer OS dictation shortcuts)
+            if (policyBlocks(doc) && ERR[code] === 'blocked') return TEXT.policy;
+            var key = ERR[code] || 'failed';
+            var base = TEXT[key];
+            var online = !(win && win.navigator && win.navigator.onLine === false);
+            if (key === 'service' || (key === 'network' && online)) {
+                var os = desktopOs(win);
+                if (os === 'windows') return base + TEXT.tipWin;
+                if (os === 'macos') return base + TEXT.tipMac;
+            }
+            return base;
+        }
         function finish(me) {
             if (run !== me) return;
             run = null; me.over = true;
+            if ((me.error === 'service-not-allowed' || me.error === 'network') && field.focus) {
+                var os = desktopOs(win);
+                if (os === 'windows' || os === 'macos') field.focus();
+            }
             paint(me, me.error ? why(me.error) : me.full ? TEXT.full : (me.text.trim() ? '' : TEXT.nothing));
+        }
+        function guideNativeDictation() {
+            if (!nativeHint) return;
+            if (policyBlocks(doc)) { note(TEXT.policy); return; }
+            if (field.focus) field.focus();
+            if (field.setSelectionRange && typeof field.value === 'string') {
+                var start = typeof field.selectionStart === 'number' ? field.selectionStart : field.value.length;
+                var end = typeof field.selectionEnd === 'number' ? field.selectionEnd : start;
+                try { field.setSelectionRange(start, end); } catch (_e) {}
+            }
+            note(nativeHint.message);
         }
         function halted(me) { var held = dock.root && dock.root.closest && dock.root.closest('[inert]'); if (held && run === me) drop(); return !!held; }       // (the page is on its way to the game, or a question stands over it: nothing is written, and nothing listens)
         function listen() {
@@ -520,7 +572,10 @@
         function hold(e) { byPointer = true; if (e && e.preventDefault) e.preventDefault(); }       // (a press with a mouse or a finger keeps the focus where it is: the phone's keyboard stays up, the field keeps its caret)
         emojiBtn.addEventListener('pointerdown', hold);
         emojiBtn.addEventListener('click', function () { toggle(); byPointer = false; });
-        if (micBtn) micBtn.addEventListener('click', function () { if (open) close(false); listen(); });
+        if (micBtn) {
+            micBtn.addEventListener('pointerdown', stay);
+            micBtn.addEventListener('click', function () { if (open) close(false); if (nativeHint) guideNativeDictation(); else listen(); });
+        }
         if (withEmoji) {
             clear.addEventListener('pointerdown', stay);
             clear.addEventListener('click', function () { q.value = ''; query = ''; render(); if (q.focus) q.focus(); });
@@ -552,10 +607,10 @@
             field.addEventListener('focus', function () { held = null; if (open && mode === 'sheet') close(false); });       // (the keyboard comes for the field: the sheet gives its place)
             if (win.visualViewport && win.visualViewport.addEventListener) { var follow = function () { if (open && mode === 'sheet') keepEnd(sheetFit); }; win.visualViewport.addEventListener('resize', follow); win.visualViewport.addEventListener('scroll', follow); }
         }
-        form.addEventListener('keydown', function (e) {        // (before the dock's own Escape, which folds the panel: the picker, or the listening, is closed first)
-            if (!e || e.key !== 'Escape' || !(open || run)) return;
+        form.addEventListener('keydown', function (e) {        // (before the dock's own Escape, which folds the panel: the picker, the listening, or the status bubble is closed first)
+            if (!e || e.key !== 'Escape' || !(open || run || said)) return;
             if (e.stopPropagation) e.stopPropagation();
-            if (open) close(true); else listen();
+            if (open) close(true); else if (run) listen(); else note('');
         });
         form.addEventListener('submit', function () { drop(); close(false); note(''); });
         field.addEventListener('input', function () { if (updatingField) return; if (run) drop(); else note(''); });
@@ -568,5 +623,5 @@
         return { root: tools, pick: pick, say: say, emoji: withEmoji ? emojiBtn : null, mic: micBtn, field: field, drop: drop, close: close, sync: sync };
     }
 
-    return { LIMIT: LIMIT, TEXT: TEXT, ERR: ERR, GROUPS: GROUPS, emoji: emoji, table: table, search: search, points: points, head: head, insert: insert, speak: speak, recognition: recognition, policyBlocks: policyBlocks, mount: mount };
+    return { LIMIT: LIMIT, TEXT: TEXT, ERR: ERR, GROUPS: GROUPS, emoji: emoji, table: table, search: search, points: points, head: head, insert: insert, speak: speak, isElectron: isElectron, desktopOs: desktopOs, nativeDictationHint: nativeDictationHint, recognition: recognition, policyBlocks: policyBlocks, mount: mount };
 });

@@ -10331,7 +10331,7 @@
         globalTalkCtrl = window.AntsChatTalk.mount({
           doc: document,
           win: window,
-          dock: { root: $('chatDock'), field: globalInput },
+          dock: { root: $('chatFull') || $('chatDock'), field: globalInput },
           feed: $('globalChatFeed'),
           send: $('globalChatSendBtn'),
           limit: 300,
@@ -10344,7 +10344,7 @@
         roomTalkCtrl = window.AntsChatTalk.mount({
           doc: document,
           win: window,
-          dock: { root: $('chatDock'), field: roomInput },
+          dock: { root: $('chatFull') || $('chatDock'), field: roomInput },
           feed: $('roomChatFeed'),
           send: $('roomChatSendBtn'),
           limit: 100,
