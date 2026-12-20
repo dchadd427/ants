@@ -62,11 +62,8 @@ function createSharedStorageHub() {
     const listeners = new Map();
     const win = {
       name: '',
-      setTimeout(fn, ms) {
-        const h = setTimeout(fn, ms);
-        if (h && typeof h.unref === 'function') h.unref();
-        return h;
-      },
+      // Awaited presence probes need their timeout to keep Node alive.
+      setTimeout,
       clearTimeout,
       setInterval(fn, ms) {
         const h = setInterval(fn, ms);
