@@ -203,6 +203,7 @@ enum class HiDpiIcon : uint8_t {
     RestartArc,
     PadlockLocked,
     PadlockUnlocked,
+    VisionEye,
 };
 
 uint32_t pack_rgba(ColorRGBA c) noexcept {
@@ -400,6 +401,85 @@ void draw_hidpi_icon(IRenderer& renderer,
                         const size_t offset = static_cast<size_t>(iy) * static_cast<size_t>(px_size) + static_cast<size_t>(ix);
                         store_rgba8(rgba_buf.data() + offset * 4u, pixel);
                         continue;
+                    } else if (kind == HiDpiIcon::VisionEye) {
+                        const bool lit = (extra & 1u) != 0u;
+                        const bool classic_black = (extra & 2u) != 0u;
+                        const float x = px / sf;
+                        const float y = py / sf;
+                        const float vx = std::fabs(x);
+                        constexpr float kArcCy = 3.65f;
+                        constexpr float kArcR = 6.15f;
+                        const float x_tip = std::sqrt(kArcR * kArcR - kArcCy * kArcCy);
+
+                        const float vy_u = y - kArcCy;
+                        const float dist_u = ((-vy_u) * x_tip < vx * kArcCy)
+                            ? std::sqrt((vx - x_tip) * (vx - x_tip) + y * y)
+                            : std::fabs(std::sqrt(vx * vx + vy_u * vy_u) - kArcR);
+                        const float vy_l = y + kArcCy;
+                        const float dist_l = (vy_l * x_tip < vx * kArcCy)
+                            ? std::sqrt((vx - x_tip) * (vx - x_tip) + y * y)
+                            : std::fabs(std::sqrt(vx * vx + vy_l * vy_l) - kArcR);
+
+                        const float d_lens = std::max(std::sqrt(x * x + vy_u * vy_u) - kArcR,
+                                                      std::sqrt(x * x + vy_l * vy_l) - kArcR);
+                        const float d_outline = std::min(dist_u, dist_l) - 0.62f;
+
+                        PremulPixel pixel{};
+                        const float sr = static_cast<float>(secondary.r) * kInv;
+                        const float sg = static_cast<float>(secondary.g) * kInv;
+                        const float sb = static_cast<float>(secondary.b) * kInv;
+                        const float sa = static_cast<float>(secondary.a) * kInv;
+
+                        if (lit) {
+                            const float halo = smoothstep_f(1.45f, 0.0f, std::max(d_lens, d_outline));
+                            blend_over(pixel, sr, sg, sb, 0.24f * halo * halo * sa);
+                        }
+
+                        const float inside_cov = smoothstep_f(0.55f, -0.55f, d_lens * sf);
+                        if (inside_cov > 1e-4f) {
+                            blend_over_c(pixel, ColorRGBA{8, 12, 18, lit ? uint8_t{224} : uint8_t{196}}, inside_cov);
+                            if (lit) {
+                                blend_over(pixel, sr, sg, sb, 0.16f * inside_cov * sa);
+                            }
+                            const float r_center = std::sqrt(x * x + y * y);
+                            const float iris_cov = inside_cov * smoothstep_f(0.55f, -0.55f, (r_center - 1.92f) * sf);
+                            if (iris_cov > 1e-4f) {
+                                const float shade = std::clamp(1.08f - 0.14f * (y / 1.92f), 0.86f, 1.14f);
+                                if (classic_black) {
+                                    blend_over_c(pixel, ColorRGBA{46, 52, 64, 255}, iris_cov);
+                                    const float ring_cov = inside_cov *
+                                        smoothstep_f(0.55f, -0.55f, (std::fabs(r_center - 1.62f) - 0.34f) * sf);
+                                    blend_over(pixel, sr, sg, sb, ring_cov * sa);
+                                } else {
+                                    blend_over(pixel,
+                                               std::min(1.0f, sr * shade),
+                                               std::min(1.0f, sg * shade),
+                                               std::min(1.0f, sb * shade),
+                                               iris_cov * sa);
+                                }
+                            }
+                            const float pupil_cov = inside_cov * smoothstep_f(0.55f, -0.55f, (r_center - 0.80f) * sf);
+                            if (pupil_cov > 1e-4f) {
+                                blend_over_c(pixel, ColorRGBA{6, 9, 14, 248}, pupil_cov);
+                            }
+                            const float gx_d = x + 0.62f;
+                            const float gy_d = y + 0.66f;
+                            const float glint_cov = inside_cov *
+                                smoothstep_f(0.55f, -0.55f, (std::sqrt(gx_d * gx_d + gy_d * gy_d) - 0.46f) * sf);
+                            if (glint_cov > 1e-4f) {
+                                blend_over_c(pixel, ColorRGBA{255, 255, 255, classic_black ? uint8_t{210} : uint8_t{242}},
+                                             glint_cov);
+                            }
+                        }
+
+                        const float rim_cov = smoothstep_f(0.65f, -0.65f, d_outline * sf);
+                        if (rim_cov > 1e-4f) {
+                            const float lid_shade = 1.0f - 0.14f * smoothstep_f(-2.5f, 2.5f, y);
+                            blend_over(pixel, cr * lid_shade, cg * lid_shade, cb * lid_shade, ca * rim_cov);
+                        }
+                        const size_t offset = static_cast<size_t>(iy) * static_cast<size_t>(px_size) + static_cast<size_t>(ix);
+                        store_rgba8(rgba_buf.data() + offset * 4u, pixel);
+                        continue;
                     }
                     const float cov = smoothstep_f(0.7f, -0.7f, dist);
                     if (cov > 1e-4f) {
@@ -422,23 +502,21 @@ void draw_hidpi_icon(IRenderer& renderer,
                                       cached_rev, kSlotIconBase + slot_offset);
 }
 
-void draw_vision_label(IRenderer& renderer, const LayoutRect& rect, ColorRGBA tint) {
-    const int32_t cx = rect.x + 9;
+void draw_vision_label(IRenderer& renderer,
+                       const LayoutRect& rect,
+                       ColorRGBA tint,
+                       uint8_t extra_flags,
+                       std::vector<uint8_t>& rgba_buf,
+                       uint64_t& cached_key,
+                       uint64_t& cached_rev,
+                       int32_t& cached_size) {
+    if (rect.w <= 8 || rect.h <= 4) return;
+    const int32_t cx = rect.x + 8;
     const int32_t cy = rect.y + rect.h / 2;
-    for (const int32_t side : {-1, 1}) {
-        renderer.fill_rect(cx - 2, cy + side * 4, 5, 1, tint);
-        for (const int32_t edge : {-1, 1}) {
-            renderer.fill_rect(cx + edge * 3 - (edge < 0 ? 1 : 0), cy + side * 3, 2, 1, tint);
-            renderer.fill_rect(cx + edge * 5, cy + side * 2, 1, 1, tint);
-            renderer.fill_rect(cx + edge * 6, cy + side, 1, 1, tint);
-        }
-        renderer.fill_rect(cx + side * 7, cy, 1, 1, tint);
-    }
-    renderer.fill_rect(cx - 1, cy - 2, 3, 5, tint);
-    renderer.fill_rect(cx - 2, cy - 1, 5, 3, tint);
-    renderer.fill_rect(cx - 1, cy - 1, 1, 1, kTextPrimary);
-    renderer.draw_text_squeezed("VISION", rect.x + 21, cy - font_cell_height(FontSize::Px10) / 2,
-                                kTextSecondary, FontSize::Px10, rect.w - 21);
+    draw_hidpi_icon(renderer, 11u, rgba_buf, cached_key, cached_rev, cached_size,
+                    HiDpiIcon::VisionEye, cx, cy, 13, kTextPrimary, tint, extra_flags);
+    renderer.draw_text_squeezed("VISION", rect.x + 17, cy - font_cell_height(FontSize::Px10) / 2,
+                                kTextSecondary, FontSize::Px10, std::max(12, rect.w - 17));
 }
 
 std::string short_colony_label(uint8_t seat,
@@ -498,20 +576,12 @@ void ReplayDock3D::render(IRenderer& renderer, const ReplayDockState& state, uin
             if (r.w <= 4 || r.h <= 4) return;
             const bool hov = (hovered_ == ctrl);
             const bool prs = (pressed_ == ctrl);
-            const bool solo = active && ctrl >= Control::VisionPlayer0 && ctrl <= Control::VisionPlayer3;
-            if (solo) {
-                renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, with_alpha(accent, 70));
-            }
             const ColorRGBA active_fill = (team_dot >= 0)
                 ? ColorRGBA{static_cast<uint8_t>(14 + accent.r / 6),
                             static_cast<uint8_t>(18 + accent.g / 6),
                             static_cast<uint8_t>(22 + accent.b / 6), 232}
                 : kBtnActiveGold;
             draw_pill_bg(renderer, r, hov, prs, active, accent, active_fill);
-            if (solo) {
-                renderer.fill_rect(r.x + 1, r.y + 2, r.w - 2, r.h - 3, with_alpha(accent, 42));
-                renderer.fill_rect(r.x + (r.w - 10) / 2, r.bottom() - 2, 10, 2, kTextPrimary);
-            }
 
             int32_t text_x = r.x + 4;
             if (team_dot >= 0) {
@@ -571,34 +641,84 @@ void ReplayDock3D::render(IRenderer& renderer, const ReplayDockState& state, uin
             }
         }
 
-        // 1b. Vision shares the camera row's colony labels and team gems.
-        const ColorRGBA eye = state.vision_seat >= 0 && state.vision_seat < 4
-            ? team_colors::accent(static_cast<uint8_t>(state.vision_seat), custom_team_colors_) : kGoldBright;
-        draw_vision_label(renderer, layout_.vision_label, eye);
-        draw_pill(layout_.btn_vision_all, Control::VisionAll, "All",
-                  state.vision_seat == kReplayVisionAll, kGoldBright, -1);
-
         const LayoutRect& div_anchor = (layout_.btn_lock.w > 0) ? layout_.btn_lock : layout_.btn_auto;
-        if ((state.roster_mask & 0x0Fu) != 0u) {
-            if (div_anchor.w > 0) {
-                renderer.fill_rect(div_anchor.right() + 3, div_anchor.y + 3, 1, div_anchor.h - 6, kDivider);
-            }
-            if (layout_.btn_vision_all.w > 0) {
-                renderer.fill_rect(layout_.btn_vision_all.right() + 3, layout_.btn_vision_all.y + 3, 1,
-                                   layout_.btn_vision_all.h - 6, kDivider);
-            }
+        if ((state.roster_mask & 0x0Fu) != 0u && div_anchor.w > 0) {
+            renderer.fill_rect(div_anchor.right() + 3, div_anchor.y + 3, 1, div_anchor.h - 6, kDivider);
         }
         for (uint8_t s = 0; s < 4u; ++s) {
-            if (((state.roster_mask >> s) & 1u) == 0) continue;
+            if (((state.roster_mask >> s) & 1u) == 0u) continue;
             const Control c = static_cast<Control>(static_cast<uint8_t>(Control::Player0) + s);
             const bool is_locked = (state.follow_target == static_cast<FollowTarget>(static_cast<int>(s)));
             const std::string lbl = short_colony_label(s, state.team_names, custom_team_colors_);
-            const Control vision = static_cast<Control>(static_cast<uint8_t>(Control::VisionPlayer0) + s);
             const ColorRGBA accent = team_colors::accent(s, custom_team_colors_);
             const size_t idx = static_cast<size_t>(s);
             draw_pill(layout_.btn_players[idx], c, lbl, is_locked, accent, static_cast<int>(s));
-            draw_pill(layout_.btn_vision_players[idx], vision, lbl,
-                      state.vision_seat == static_cast<int>(s), accent, static_cast<int>(s));
+        }
+
+        // 1b. Compact Fog-of-War Vision strip (shown ONLY when Fog of War is active; zero duplicate player names).
+        if (state.show_vision_controls() && layout_.btn_vision_all.w > 0) {
+            const bool solo_active = (state.vision_seat >= 0 && state.vision_seat < 4);
+            const uint8_t solo_seat = solo_active ? static_cast<uint8_t>(state.vision_seat) : 0u;
+            const ColorRGBA eye_tint = solo_active
+                ? team_colors::accent(solo_seat, custom_team_colors_)
+                : kGoldBright;
+            const bool solo_classic_black = solo_active && solo_seat == 3u && !custom_team_colors_[3].has_value();
+            const uint8_t lbl_flags = static_cast<uint8_t>(1u | (solo_classic_black ? 2u : 0u));
+            draw_vision_label(renderer, layout_.vision_label, eye_tint, lbl_flags,
+                              icon_cache_[11].rgba, icon_cache_[11].key,
+                              icon_cache_[11].revision, icon_cache_[11].size);
+            draw_pill(layout_.btn_vision_all, Control::VisionAll, "All",
+                      state.vision_seat == kReplayVisionAll, kGoldBright, -1);
+
+            if ((state.roster_mask & 0x0Fu) != 0u) {
+                renderer.fill_rect(layout_.btn_vision_all.right() + 3, layout_.btn_vision_all.y + 3, 1,
+                                   std::max(4, layout_.btn_vision_all.h - 6), kDivider);
+            }
+
+            for (uint8_t s = 0; s < 4u; ++s) {
+                if (((state.roster_mask >> s) & 1u) == 0u) continue;
+                const size_t idx = static_cast<size_t>(s);
+                const LayoutRect& vr = layout_.btn_vision_players[idx];
+                if (vr.w <= 4 || vr.h <= 4) continue;
+                const Control vctrl = static_cast<Control>(static_cast<uint8_t>(Control::VisionPlayer0) + s);
+                const bool hov = (hovered_ == vctrl);
+                const bool prs = (pressed_ == vctrl);
+                const bool active = (state.vision_seat == static_cast<int>(s));
+                const ColorRGBA accent = team_colors::accent(s, custom_team_colors_);
+                const bool classic_black = (s == 3u && !custom_team_colors_[3].has_value());
+
+                if (active) {
+                    renderer.fill_rect(vr.x - 1, vr.y - 1, vr.w + 2, vr.h + 2, with_alpha(accent, 74));
+                }
+                const ColorRGBA active_fill{
+                    static_cast<uint8_t>(14 + accent.r / 6),
+                    static_cast<uint8_t>(18 + accent.g / 6),
+                    static_cast<uint8_t>(22 + accent.b / 6),
+                    234,
+                };
+                draw_pill_bg(renderer, vr, hov, prs, active, accent, active_fill);
+                if (active) {
+                    renderer.fill_rect(vr.x + 1, vr.y + 2, vr.w - 2, vr.h - 3, with_alpha(accent, 44));
+                }
+                if (vr.w > 8) {
+                    const int32_t bar_w = std::max(6, vr.w - 8);
+                    const int32_t bar_x = vr.x + (vr.w - bar_w) / 2;
+                    renderer.fill_rect(bar_x, vr.bottom() - 2, bar_w, 1,
+                                       active ? accent : with_alpha(accent, hov ? uint8_t{205} : uint8_t{138}));
+                }
+
+                const ColorRGBA lid_col = active ? ColorRGBA{255, 255, 255, 255}
+                                                 : (hov ? kTextPrimary : kTextSecondary);
+                const uint8_t eye_flags = static_cast<uint8_t>((active ? 1u : 0u) | (classic_black ? 2u : 0u));
+                const size_t slot = 12u + idx;
+                draw_hidpi_icon(renderer, static_cast<uint32_t>(slot),
+                                icon_cache_[slot].rgba, icon_cache_[slot].key,
+                                icon_cache_[slot].revision, icon_cache_[slot].size,
+                                HiDpiIcon::VisionEye,
+                                vr.x + vr.w / 2, vr.y + vr.h / 2 + (prs ? 1 : 0),
+                                std::min(13, std::max(10, vr.h - 2)),
+                                lid_col, accent, eye_flags);
+            }
         }
     }
 

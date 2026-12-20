@@ -1038,6 +1038,22 @@ int main(int argc, char* argv[]) {
                 renderer.end_frame();
                 ASSERT_EQ(gl::get_error(), gl::kNoError);
 
+                // Also capture Fog-of-War ON Live Spectate dock (single player-name row + compact eye Vision toggles, #473)
+                ds.fog_of_war_enabled = true;
+                ds.match_has_fog = true;
+                ds.vision_seat = 1;  // Solo Fog-of-War POV on Red!
+                hud.set_replay_dock_state(ds);
+
+                renderer.pin_animation_clock(575u);
+                renderer.begin_frame();
+                renderer.render_world(snap, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                hud.render(renderer, archive, snap, renderer.camera());
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/live_spectate_dock_fow_3d.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(gl::get_error(), gl::kNoError);
+
                 // Also verify live Custom Colony Colors (Purple/Gold/Cyan/Pink) + silky sub-texel bilinear PCF shadows
                 CustomTeamColors custom_cols{};
                 ASSERT_TRUE(team_colors::parse_spec("9b59b6,f59e0b,06b6d4,ec4899", custom_cols));

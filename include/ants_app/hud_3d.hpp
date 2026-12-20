@@ -120,7 +120,8 @@ struct Layout {
                           const std::array<uint8_t, 4>* alliances = nullptr,
                           uint8_t roster_mask = 0x0Fu,
                           uint8_t dropped_mask = 0u,
-                          const std::array<uint8_t, 4>* alliance_masks = nullptr) noexcept;
+                          const std::array<uint8_t, 4>* alliance_masks = nullptr,
+                          bool replay_dock_has_fog = false) noexcept;
 
     /// Returns true if (x, y) lands inside any currently visible floating HUD panel (shields battlefield input).
     bool shields_point(int32_t x,

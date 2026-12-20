@@ -134,9 +134,14 @@ struct ReplayDockState {
     bool camera_locked{false};
     int vision_seat{kReplayVisionAll};
     bool match_has_fog{false};
+    bool fog_of_war_enabled{false};
     uint8_t roster_mask{0x0F};
     std::array<std::string, 4> team_names{};
     const ReplayActivityCurve* activity{nullptr};
+
+    bool show_vision_controls() const noexcept {
+        return fog_of_war_enabled || match_has_fog;
+    }
 };
 
 /// User interaction emitted by the 3D Replay / Live Spectate dock back to Application.
@@ -182,7 +187,8 @@ struct ReplayDockLayout {
 
     static ReplayDockLayout compute(const LayoutRect& dock_bounds,
                                     uint8_t roster_mask,
-                                    bool is_live) noexcept;
+                                    bool is_live,
+                                    bool fog_of_war_enabled = false) noexcept;
 };
 
 /// Interactive controller + 100% procedural obsidian-and-gold renderer for the 3D Replay & Live Spectate dock.
@@ -193,7 +199,10 @@ public:
     void reset() noexcept;
     void set_custom_team_colors(const CustomTeamColors& colors) noexcept { custom_team_colors_ = colors; }
     const CustomTeamColors& custom_team_colors() const noexcept { return custom_team_colors_; }
-    void set_bounds(const LayoutRect& bounds, uint8_t roster_mask, bool is_live) noexcept;
+    void set_bounds(const LayoutRect& bounds,
+                    uint8_t roster_mask,
+                    bool is_live,
+                    bool fog_of_war_enabled = false) noexcept;
     const ReplayDockLayout& layout() const noexcept { return layout_; }
 
     bool shields_point(int32_t x, int32_t y) const noexcept;
@@ -238,7 +247,7 @@ private:
         Scrubber,
     };
 
-    Control hit_control(int32_t x, int32_t y, uint8_t roster_mask) const noexcept;
+    Control hit_control(int32_t x, int32_t y, uint8_t roster_mask, bool show_vision) const noexcept;
     LayoutRect control_rect(Control ctrl) const noexcept;
     float fraction_for_x(int32_t x) const noexcept;
     uint32_t turn_for_fraction(float frac, const ReplayDockState& state) const noexcept;
@@ -274,7 +283,7 @@ private:
     float scrub_hover_frac_{0.0f};
     uint32_t scrub_preview_turn_{0u};
     mutable ActivityCache activity_cache_{};
-    mutable std::array<IconCache, 12> icon_cache_{};
+    mutable std::array<IconCache, 18> icon_cache_{};
 };
 
 }  // namespace ants::app::hud_3d
