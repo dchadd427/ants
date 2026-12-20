@@ -74,6 +74,7 @@ Complete index of player, operator, contributor, and reverse-engineering documen
 - [Network port](NETWORK_PORT.md): network design and lock-step protocol history by version
 - [Network port (server)](NETWORK_PORT_SERVER.md): dedicated server architecture and restart records
 - [Procedural 3D models & game packs](ANT_3D_MODELS.md): rigged 3D ant models (`.glb`), 221 map items, 88 clips, and `ANTS3DPK` packs
+- [Shadow filtering and flower drops](SHADOW_AND_DROPPER_504.md): 3D shadow PCF, texel-scaled normal offset, band-limited ground noise, and the flower drop anchor
 - [Map format](MAP_FORMAT.md): `.lvl` map format, limits, round-trip rules, `lvl_tool`, and `lvl_core.wasm`
 - [Map Maker](MAP_EDITOR.md): Map Maker architecture, Classic/Extended maps, and library-map protection
 - [Map Maker history](MAP_EDITOR_HISTORY.md): undo/redo and map editor history behavior

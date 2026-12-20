@@ -840,7 +840,12 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         const size_t pt = fd.powerup_type < 5u ? static_cast<size_t>(fd.powerup_type) : 1u;
         const int32_t item_idx = bundle.find_item_index_by_name(kDropperItemNames[pt]);
         if (item_idx >= 0) {
-            emit_item(item_idx, static_cast<float>(fd.drop_col), static_cast<float>(fd.drop_row),
+            // FD_* metrics project the high first sprite onto the ground. The
+            // clip already animates height, so use the landed pickup's XZ origin.
+            const auto& clip = bundle.item_metrics()[static_cast<size_t>(item_idx)];
+            const auto kind = dropper_pickup_kind(fd.powerup_type);
+            const auto anchor = dropper_anchor(fd, clip, bundle.find_item_by_chd_id(kPowerupChdId[kind]));
+            emit_item(item_idx, anchor[0], anchor[1],
                       0.0f, 0.0f, 1.0f, "idle", clamp_flower_dropper_time_sec(fd.elapsed_ms),
                       1.0f, false /* loop_clip */, kFlowerDropperClampSec);
         }

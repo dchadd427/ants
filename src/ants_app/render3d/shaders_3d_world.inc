@@ -142,18 +142,27 @@ vec3 lbGravelColor(float id) {
     return mix(c2, c3, t - 2.0);
 }
 
-vec4 lbRiverPebble(vec2 luv, vec2 ctr, vec2 rad, float cs, float sn, vec2 wp) {
+vec4 lbRiverPebble(vec2 luv, vec2 ctr, vec2 rad, float cs, float sn, vec2 wp, float wobble) {
     vec2 dv = luv - ctr;
     vec2 rdv = vec2(dv.x * cs + dv.y * sn, -dv.x * sn + dv.y * cs);
     vec2 q = rdv / rad;
-    float dist = length(q) + (lbNoise(wp * 9.5 + ctr * 11.0) - 0.5) * 0.11;
+    float dist = length(q) + (lbNoise(wp * 9.5 + ctr * 11.0) - 0.5) * (0.11 * wobble);
     float mask = smoothstep(1.04, 0.78, dist);
     float rimAo = smoothstep(0.84, 1.04, dist) * (1.0 - smoothstep(1.04, 1.42, dist));
     return vec4(0.0, 0.0, mask, rimAo);
 }
 
+// The bake writes about 14 texels per tile. Noise above half a cycle per
+// texel would be point-sampled into permanent speckle, so band-limit each
+// layer to the bake grid. The runtime land pass adds fine grain with its own
+// screen-space fade.
+float lbBand(float freq, float fw) {
+    return 1.0 - smoothstep(0.25, 0.5, freq * fw);
+}
+
 void main() {
     vec2 wp = u_chunkOrigin - vec2(u_chunkHalo) + v_uv * u_chunkSpan;
+    float bakeFw = max(length(fwidth(wp)), 1e-4);
     vec2 p = clamp(wp, vec2(0.0), u_mapSize - vec2(1e-4));
     vec4 m0 = lbMask(p);
     float waterW = m0.a;
@@ -167,7 +176,7 @@ void main() {
     float patchTone = lbNoise(p * 0.31 + vec2(13.1, 8.4));
     float macro = lbNoise(p * 0.44) * 0.68 + lbNoise(p * 0.96 + vec2(7.1, 3.9)) * 0.32;
     float med = lbNoise(p * 2.65 + vec2(2.3, 9.7));
-    float fine = lbNoise(p * 14.5);
+    float fine = mix(0.5, lbNoise(p * 14.5), lbBand(14.5, bakeFw));
 
     vec4 slateLut = vec4(0.0, 0.5, 0.5, 0.0);
     float crack = 0.0;
@@ -185,7 +194,7 @@ void main() {
 
     float wG = wG0, wM = wM0, wS = wS0, wL = wL0;
     if (maxRaw < 0.994) {
-        float edgeGrain = lbNoise(p * 7.2 + vec2(3.7, 9.1));
+        float edgeGrain = mix(0.5, lbNoise(p * 7.2 + vec2(3.7, 9.1)), lbBand(7.2, bakeFw));
         float pebLift = gCoarse.x * gCoarse.y;
         float hG = (med - 0.5) * 0.16 + (edgeGrain - 0.5) * 0.12 + (fine - 0.5) * 0.06;
         float hM = (0.5 - med) * 0.14 + (edgeGrain - 0.5) * 0.09 - pebLift * 0.14;
@@ -239,7 +248,7 @@ void main() {
         float mudFlow0 = lbNoise(mR1 * vec2(1.45, 1.95) + vec2(broad * 0.55, macro * 0.45 + 2.4));
         float flowB = lbNoise(mR2 * vec2(1.85, 2.35) + vec2(-mudFlow0 * 0.75, broad * 0.42 + 5.1));
         float ooze = mudFlow0 * 0.54 + flowB * 0.46;
-        float siltFine = fine * 0.48 + lbNoise(mR2 * 19.0 + vec2(mudFlow0 * 0.4, 3.1)) * 0.52;
+        float siltFine = fine * 0.48 + mix(0.5, lbNoise(mR2 * 19.0 + vec2(mudFlow0 * 0.4, 3.1)), lbBand(19.0, bakeFw)) * 0.52;
         float wetCurve = pow(deepCore, 1.15);
         mudWet = clamp(mix(0.16, 0.84, wetCurve) * (0.78 + 0.22 * ooze), 0.0, 1.0);
         vec3 bankCol = mix(vec3(0.080, 0.075, 0.069), vec3(0.102, 0.095, 0.086), clamp(broad * 0.26 + ooze * 0.74, 0.0, 1.0)) * (0.93 + 0.14 * siltFine);
@@ -296,13 +305,14 @@ void main() {
     vec2 cell = floor(p);
     vec2 localUv = fract(p);
     float rawIdx = floor(texture(u_mapTex, (cell + 0.5) / u_mapSize).r * 255.0 + 0.5);
+    float pebWobble = lbBand(9.5, bakeFw);
     if (rawIdx > 57.5 && rawIdx < 59.5 && wS > 0.30) {
         vec4 s1 = rawIdx < 58.5
-            ? lbRiverPebble(localUv, vec2(0.80, 0.77), vec2(0.125, 0.100), -0.11, 0.99, p)
-            : lbRiverPebble(localUv, vec2(0.69, 0.30), vec2(0.175, 0.112), -0.57, 0.82, p);
+            ? lbRiverPebble(localUv, vec2(0.80, 0.77), vec2(0.125, 0.100), -0.11, 0.99, p, pebWobble)
+            : lbRiverPebble(localUv, vec2(0.69, 0.30), vec2(0.175, 0.112), -0.57, 0.82, p, pebWobble);
         vec4 s2 = rawIdx < 58.5
-            ? lbRiverPebble(localUv, vec2(0.66, 0.58), vec2(0.068, 0.044), 0.32, 0.95, p)
-            : lbRiverPebble(localUv, vec2(0.26, 0.82), vec2(0.145, 0.082), -0.99, 0.06, p);
+            ? lbRiverPebble(localUv, vec2(0.66, 0.58), vec2(0.068, 0.044), 0.32, 0.95, p, pebWobble)
+            : lbRiverPebble(localUv, vec2(0.26, 0.82), vec2(0.145, 0.082), -0.99, 0.06, p, pebWobble);
         float pMask = clamp(max(s1.z, s2.z) * wS, 0.0, 1.0);
         float pAo = clamp(max(s1.w, s2.w) * (1.0 - pMask) * wS, 0.0, 1.0);
         vec3 pebCol = mix(vec3(0.18, 0.175, 0.178), vec3(0.39, 0.375, 0.360), fine * 0.7 + med * 0.3);
@@ -426,6 +436,13 @@ float tgNoise(vec2 p) {
     return mix(mix(tgHash(i), tgHash(i + vec2(1.0, 0.0)), u.x),
                mix(tgHash(i + vec2(0.0, 1.0)), tgHash(i + vec2(1.0, 1.0)), u.x), u.y);
 #endif
+}
+
+// Weight for a noise layer of `freq` cycles per tile at `fw` tiles per pixel.
+// Fades the layer between a quarter and half a cycle per pixel (Nyquist), so
+// fine grain never aliases into sparkle on the grass at gameplay zoom.
+float tgBand(float freq, float fw) {
+    return 1.0 - smoothstep(0.25, 0.5, freq * fw);
 }
 
 float tgFbm2(vec2 p) {
@@ -750,11 +767,11 @@ vec4 tgMudBubble(vec2 luv, vec2 ctr, float maxR, float per, float ph, float t) {
                 pit * 0.42);
 }
 
-vec4 tgRiverPebble(vec2 luv, vec2 ctr, vec2 rad, float cs, float sn, vec2 wp) {
+vec4 tgRiverPebble(vec2 luv, vec2 ctr, vec2 rad, float cs, float sn, vec2 wp, float wobble) {
     vec2 dv = luv - ctr;
     vec2 rdv = vec2(dv.x * cs + dv.y * sn, -dv.x * sn + dv.y * cs);
     vec2 q = rdv / rad;
-    float dist = length(q) + (tgNoise(wp * 9.5 + ctr * 11.0) - 0.5) * 0.11;
+    float dist = length(q) + (tgNoise(wp * 9.5 + ctr * 11.0) - 0.5) * (0.11 * wobble);
     float mask = smoothstep(1.04, 0.78, dist);
     float rimAo = smoothstep(0.84, 1.04, dist) * (1.0 - smoothstep(1.04, 1.42, dist));
     vec2 lG = (q / max(rad, vec2(0.02))) * mask * 0.105;
@@ -810,99 +827,14 @@ vec3 tgSlateSurface(vec2 wp) {
 #endif
 
 )GLSL"
-        + kWebShadowPcf
+        + kShadowPcf
         + R"GLSL(// Deterministic noise-free weighted PCF over hardware 2x2 bilinear depth compare (sampler2DShadow + GL_LINEAR).
-float sampleTileShadow(vec3 wp) {
+// The ground is never a caster, so it cannot self-shadow and needs no normal offset.
+highp float sampleTileShadow(highp vec3 wp) {
     if (u_useShadowMap == 0) return 1.0;
-    vec4 lp = u_lightViewProj * vec4(wp, 1.0);
-    vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
-    if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
-#if defined(ANTS_WEBGL)
-    float z = proj.z - 0.00045;
-    float staticSh;
-    if (u_quality <= 0) {
-        staticSh = texture(u_shadowMap, vec3(proj.xy, z));
-    } else if (u_quality == 1) {
-        staticSh = shadowPcf3(u_shadowMap, proj.xy, z, u_shadowTexel);
-    } else {
-        staticSh = shadowPcf5(u_shadowMap, proj.xy, z, u_shadowTexel);
-    }
-    if (u_useShadowDynMap == 0) return staticSh;
-    float zDyn = proj.z - 0.00065;
-    float dynSh = u_quality <= 0
-        ? texture(u_shadowDynMap, vec3(proj.xy, zDyn))
-        : shadowPcf3(u_shadowDynMap, proj.xy, zDyn, u_shadowDynTexel);
-    return min(staticSh, dynSh);
-#else
-    float softRaw = max(u_shadowSoftness, 1.0);
-    if (u_quality <= 0) {
-        float z0 = proj.z - 0.00045;
-        return texture(u_shadowMap, vec3(proj.xy, z0));
-    }
-    if (u_quality == 1) {
-        float soft = clamp(softRaw, 1.0, 1.75);
-        float z1 = proj.z - (0.00045 + 0.00010 * (soft - 1.0));
-        float s = u_shadowTexel * soft;
-        float vis = texture(u_shadowMap, vec3(proj.xy + vec2( 0.65,  0.25) * s, z1))
-                  + texture(u_shadowMap, vec3(proj.xy + vec2(-0.65, -0.25) * s, z1))
-                  + texture(u_shadowMap, vec3(proj.xy + vec2(-0.25,  0.65) * s, z1))
-                  + texture(u_shadowMap, vec3(proj.xy + vec2( 0.25, -0.65) * s, z1));
-        return vis * 0.25;
-    }
-    // Soft overcast/snow/storm/night presets (softRaw > 2.2): 29-tap circular 7x7 disk (x^2+y^2 <= 9)
-    // whose tap step stays strictly within hardware 2x2 bilinear overlap (<= 1.50 High, <= 1.35 Ultra),
-    // giving wide velvety soft penumbras with zero IGN noise and zero thin-caster ghosting.
-    if (softRaw > 2.2) {
-        float stepW = (u_quality == 2) ? clamp(softRaw * 0.31, 0.75, 1.50) : clamp(softRaw * 0.28, 0.70, 1.35);
-        float zW = proj.z - (0.00045 + 0.00010 * max(stepW * 3.0 - 0.75, 0.0));
-        float s = u_shadowTexel * stepW;
-        float vis = 0.0;
-        for (int iy = -3; iy <= 3; ++iy) {
-            for (int ix = -3; ix <= 3; ++ix) {
-                if (ix * ix + iy * iy > 9) continue;
-                vis += texture(u_shadowMap, vec3(proj.xy + vec2(float(ix), float(iy)) * s, zW));
-            }
-        }
-        return vis * (1.0 / 29.0);
-    }
-    if (u_quality == 2) {
-        float stepF = clamp(softRaw * 0.72, 0.75, 1.50);
-        float z2 = proj.z - (0.00045 + 0.00012 * max(stepF - 0.75, 0.0));
-        float s = u_shadowTexel * stepF;
-        float vis = (texture(u_shadowMap, vec3(proj.xy + vec2(-s, -s), z2))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2( s, -s), z2))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2(-s,  s), z2))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2( s,  s), z2)))
-                  + (texture(u_shadowMap, vec3(proj.xy + vec2(0.0, -s), z2))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2( -s, 0.0), z2))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2(  s, 0.0), z2))
-                   + texture(u_shadowMap, vec3(proj.xy + vec2(0.0,  s), z2))) * 2.0
-                  +  texture(u_shadowMap, vec3(proj.xy, z2)) * 4.0;
-        return vis * (1.0 / 16.0);
-    }
-    float stepF = clamp(softRaw * 0.65, 0.70, 1.35);
-    float z3 = proj.z - (0.00045 + 0.00016 * max(stepF - 0.70, 0.0));
-    float s0 = u_shadowTexel * (0.5 * stepF);
-    float s1 = u_shadowTexel * (1.5 * stepF);
-)GLSL"
-        + R"GLSL(    float vis = (texture(u_shadowMap, vec3(proj.xy + vec2(-s1, -s1), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1, -s1), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s1,  s1), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1,  s1), z3)))
-              + (texture(u_shadowMap, vec3(proj.xy + vec2(-s0, -s1), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0, -s1), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s1, -s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1, -s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s1,  s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s1,  s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s0,  s1), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0,  s1), z3))) * 3.0
-              + (texture(u_shadowMap, vec3(proj.xy + vec2(-s0, -s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0, -s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2(-s0,  s0), z3))
-               + texture(u_shadowMap, vec3(proj.xy + vec2( s0,  s0), z3))) * 9.0;
-    return vis * (1.0 / 64.0);
-#endif
+    highp vec3 proj = shadowProject(wp);
+    if (shadowOutside(proj)) return 1.0;
+    return filteredShadow(proj, u_keyDir.y, u_quality >= 2);
 }
 
 // 3-State Tactical Fog sampling: R8 fogTex encodes 0.0 (Unexplored), ~0.5 (Explored Shroud), 1.0 (Active Vision).
@@ -1240,12 +1172,13 @@ void main() {
         + R"GLSL(    if (u_quality >= 1) {
         float fw = max(length(fwidth(p)), 1e-4);
         float aaFine = 1.0 - smoothstep(0.025, 0.095, fw);
+        float aaMicro = tgBand(14.5, fw);
         mediump float detailW = aaFine * (1.0 - snowMask * 0.85) * (1.0 - stormPuddle * 0.90);
         if (detailW > 0.01) {
             // Single hardware-filtered fetch from u_detailLut layer 0 (pebble mask, domeH, rimAO, mineralTint)
             // adds PC-sharp zoomed-in micro-grain contrast and subtle normal relief without Voronoi ALU.
             mediump vec4 dLut = texture(u_detailLut, vec3(p * 0.42, 0.0));
-            mediump float micro = tgNoise(p * 14.5);
+            mediump float micro = mix(0.5, tgNoise(p * 14.5), aaMicro);
             mediump float grain = (dLut.g - 0.42) * 0.15 - dLut.b * 0.10 + (dLut.a - 0.5) * 0.10;
             albedo *= mix(1.0, clamp(0.95 + 0.10 * micro + grain, 0.80, 1.22), detailW);
             rough = clamp(rough + (dLut.b - dLut.g) * 0.08 * detailW, 0.22, 0.96);
@@ -1271,7 +1204,7 @@ void main() {
         dappleTint = mix(dappleTint, vec3(0.94, 0.98, 1.05), sCov);
     }
 
-    mediump float sh = sampleTileShadow(v_worldPos);
+    highp float sh = sampleTileShadow(v_worldPos);
     mediump float NoL = max(dot(N, u_keyDir), 0.0);
     mediump float NoF = max(dot(N, u_fillDir), 0.0);
     mediump float keyNorm = max(u_keyDir.y, 0.28);
@@ -1338,9 +1271,11 @@ void main() {
     if (waterW > 0.54) discard;
 
     float fw = max(length(fwidth(p)), 1e-4);
-    float aaFine = 1.0 - smoothstep(0.025, 0.095, fw);
-    float aaPeb = 1.0 - smoothstep(0.040, 0.140, fw);
-    float aaSpark = 1.0 - smoothstep(0.008, 0.030, fw);
+    // Nyquist fades: fine noise and fine gravel at 14.5 / 11.4 cycles per tile,
+    // coarse gravel at 5.2, sand glints at 62.
+    float aaFine = tgBand(14.5, fw);
+    float aaPeb = tgBand(5.2, fw);
+    float aaSpark = tgBand(62.0, fw);
 
     vec3 V = (u_isOrtho != 0) ? normalize(u_viewDir) : normalize(u_cameraPos - v_worldPos);
     float sh = sampleTileShadow(v_worldPos);
@@ -1411,7 +1346,7 @@ void main() {
         float wG = wG0, wM = wM0, wL = wL0;
         wS = wS0;
         if (maxRaw < 0.994) {
-            float edgeGrain = tgNoise(p * 7.2 + vec2(3.7, 9.1));
+            float edgeGrain = mix(0.5, tgNoise(p * 7.2 + vec2(3.7, 9.1)), tgBand(7.2, fw));
             float pebLift = gCoarse.x * gCoarse.y * aaPeb;
             float hG = (med - 0.5) * 0.16 + (edgeGrain - 0.5) * 0.12 + (fine - 0.5) * 0.06;
             float hM = (0.5 - med) * 0.14 + (edgeGrain - 0.5) * 0.09 - pebLift * 0.14;
@@ -1484,7 +1419,8 @@ void main() {
             mudFlow0 = tgNoise(mR1 * vec2(1.45, 1.95) + vec2(broad * 0.55 + slosh, macro * 0.45 - slosh * 0.6 + 2.4));
             float flowB = tgNoise(mR2 * vec2(1.85, 2.35) + vec2(-mudFlow0 * 0.75 - slosh * 0.5, broad * 0.42 + 5.1));
             float ooze = mudFlow0 * 0.54 + flowB * 0.46;
-            float siltFine = (aaFine > 0.01) ? mix(0.5, fine * 0.48 + tgNoise(mR2 * 19.0 + vec2(mudFlow0 * 0.4, 3.1)) * 0.52, aaFine) : 0.5;
+            float aaSilt = tgBand(19.0, fw);
+            float siltFine = (aaFine > 0.01) ? mix(0.5, fine * 0.48 + mix(0.5, tgNoise(mR2 * 19.0 + vec2(mudFlow0 * 0.4, 3.1)), aaSilt) * 0.52, aaFine) : 0.5;
             float wetCurve = pow(deepCore, 1.15);
             float sheenCurve = pow(deepCore, 1.38);
             mudWet = clamp(mix(0.16, 0.84, wetCurve) * (0.78 + 0.22 * ooze), 0.0, 1.0);
@@ -1595,13 +1531,14 @@ void main() {
             specBoost = mix(specBoost, 0.22, bub.z * wM);
         }
 
+        float pebWobble = tgBand(9.5, fw);
         if (rawIdx > 57.5 && rawIdx < 59.5 && wS > 0.30) {
             vec4 s1 = rawIdx < 58.5
-                ? tgRiverPebble(localUv, vec2(0.80, 0.77), vec2(0.125, 0.100), -0.11, 0.99, p)
-                : tgRiverPebble(localUv, vec2(0.69, 0.30), vec2(0.175, 0.112), -0.57, 0.82, p);
+                ? tgRiverPebble(localUv, vec2(0.80, 0.77), vec2(0.125, 0.100), -0.11, 0.99, p, pebWobble)
+                : tgRiverPebble(localUv, vec2(0.69, 0.30), vec2(0.175, 0.112), -0.57, 0.82, p, pebWobble);
             vec4 s2 = rawIdx < 58.5
-                ? tgRiverPebble(localUv, vec2(0.66, 0.58), vec2(0.068, 0.044), 0.32, 0.95, p)
-                : tgRiverPebble(localUv, vec2(0.26, 0.82), vec2(0.145, 0.082), -0.99, 0.06, p);
+                ? tgRiverPebble(localUv, vec2(0.66, 0.58), vec2(0.068, 0.044), 0.32, 0.95, p, pebWobble)
+                : tgRiverPebble(localUv, vec2(0.26, 0.82), vec2(0.145, 0.082), -0.99, 0.06, p, pebWobble);
             float pMask = clamp(max(s1.z, s2.z) * wS, 0.0, 1.0);
             float pAo = clamp(max(s1.w, s2.w) * (1.0 - pMask) * wS, 0.0, 1.0);
             vec3 pebCol = mix(vec3(0.18, 0.175, 0.178), vec3(0.39, 0.375, 0.360), fine * 0.7 + med * 0.3);

@@ -33,6 +33,20 @@ constexpr float encode_cohesive_fog_flag(float active_fraction) noexcept {
     return kInstanceFlagCohesiveFogMin + kInstanceFlagCohesiveFogSpan * active_fraction;
 }
 
+// FD_* clip order differs from the landed power-up order in flower_dropper_land.
+constexpr uint8_t dropper_pickup_kind(uint8_t clip) noexcept {
+    constexpr uint8_t kinds[] = {1u, 4u, 3u, 5u, 2u};
+    return clip < 5u ? kinds[clip] : 4u;
+}
+
+// emit_item adds the clip's sprite offsets. Cancel them even when the
+// pickup asset is missing, in which case the tile center is the target.
+inline std::array<float, 2> dropper_anchor(const SceneFlowerDropper& fd, const ItemMetric& clip,
+                                           const ItemMetric* pickup) noexcept {
+    return {static_cast<float>(fd.drop_col) + (pickup ? pickup->ox : 0.5f) - clip.ox,
+            static_cast<float>(fd.drop_row) + (pickup ? pickup->oz : 0.5f) - clip.oz};
+}
+
 struct ObjectFogEval {
     bool visible{true};
     float instance_flags{0.0f};
