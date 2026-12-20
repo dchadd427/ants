@@ -2,6 +2,7 @@
 #include "ants_ai/bot_trace.hpp"
 
 #include "ants_ai/reach_guard.hpp"
+#include "ants_ai/tactics_guards.hpp"
 #include "ants_ai/team_up.hpp"
 #include "ants_ai/trade_evaluator.hpp"
 #include "standard_tasks_shared.hpp"
@@ -363,7 +364,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     if (plan.plugs && !fallback) plugs_.step(context);                                      // (before the trips: its tile is not theirs, and the ants of the far part are free for it)
     powerups_.step(context);
     bombs_.step(context);
-    if (plan.mine_per_pile > 0 || plan.mine_gate > 0 || plan.mine_home > 0 || (plan.r3_tactics && tactics_.sealed_in) || (plan.r4_tactics && tactics_.raid_pressure >= 1u) || mines_.jobs() != 0) mines_.step(context);       // (when the plan has no mines the task only gives back what it held)
+    if (plan.mine_per_pile > 0 || plan.mine_gate > 0 || plan.mine_home > 0 || (plan.r3_tactics && tactics_.sealed_in) || (plan.r4_tactics && tactics_.raid_pressure >= 1u) || mines_.jobs() != 0 || mines_.untrapping() != 0) mines_.step(context);       // (when the plan has no mines the task only gives back what it held)
     const bool raiding = plan.raids || (plan.catchup && st.tier >= plan.catchup_lift_tier) || tactics_.gone || tactics_.endraid;
     raids_.set_launching(raiding);
     if (raiding || ledger_.count(kRaids) != 0) raids_.step(context);                       // (when the pressure falls the raid under way is seen out: the thief is not kept for ever)
@@ -448,6 +449,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     }
     mud_hump_.apply(view, plan, profile_, ledger_, orders, plan.gate && gate_.usable() && !fallback);
     if (plan.r5_tactics) survival_.veto(context);
+    if (plan.r5_tactics) solo_charges_dropped_ += static_cast<uint32_t>(solo_charge_veto(context, {kSurvival, kFight, kHarass, kStrike}));     // (#456) no ant charges alone into an enemy group (the tasks that weigh the odds themselves are left to their numbers)
     if (trace_ != nullptr) emit_trace_look(view, orders, false, fallback, gate_breaching, raiding);
 }
 

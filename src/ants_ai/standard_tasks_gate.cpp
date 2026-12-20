@@ -6,6 +6,7 @@
 #include <iterator>
 
 #include "ants_ai/island_info.hpp"
+#include "ants_ai/tactics_guards.hpp"
 #include "ants_sim/movement_tables.hpp"
 
 namespace ants::ai {
@@ -40,7 +41,14 @@ void HatchTask::step(TaskContext& c) {
                 for (const auto& start : c.map.powerups()) if (start.tile == p.tile) dropped = false;
                 if (dropped || power_up_side(c.map, p.tile, present) == c.seat) pickup = true;
             }
-            if (v.mine().size() <= 3u || (!fire && foe && pickup)) {
+            // (#460) a replacement costs 200 points: only one that earns them back (the food and the time left) and never out of the lead (tactics_guards.hpp, hatch_pays)
+            const bool wanted = v.mine().size() <= 3u || (!fire && foe && pickup);
+            const bool pays = wanted && hatch_pays(hatch_case(v, c.map, c.seat));
+            if (wanted && !pays) {
+                ++hatches_declined_;
+                next_after_ = now + 150u;                                                   // (weighed again in five seconds: the scores and the food change)
+            }
+            if (pays) {
                 c.orders.hatch();
                 ++hatches_ordered_;
                 next_after_ = now + 400u;
@@ -84,6 +92,11 @@ void HatchTask::step(TaskContext& c) {
         const bool stalled = now >= tactics_.last_progress_tick + 1200u;
         const bool recent_loss = m.last_loss() != 0 && now <= m.last_loss() + 600u;
         if (!stalled && !(crit_low && recent_loss)) return;
+        if (plan.r5_tactics && hatch_return(hatch_case(v, c.map, c.seat)) <= kHatchCost) {        // (#460) not even a last ant is hatched when it cannot earn its 200 points back
+            ++hatches_declined_;
+            emergency_next_ = now + 600u;
+            return;
+        }
         c.orders.hatch();
         ++hatches_ordered_;
         ++emergency_hatches_;
@@ -428,7 +441,8 @@ void GateTask::step(TaskContext& c) {
         }
     }
     uint32_t click = 0;
-    if ((gate_free || predicted) && !leaver_hold && best != nullptr) {
+    const bool door_hold = params_.door_yield && door_wanted(v, hill);                    // (#457) a critically hurt ant waits at the hill: it goes in first
+    if ((gate_free || predicted) && !leaver_hold && !door_hold && best != nullptr) {
         const bool hold = bite && bite_waited_ < params_.bite_wait_max;
         if (hold) ++bite_waited_;
         else {

@@ -2,6 +2,7 @@
 
 #include "ants_ai/contact_eta.hpp"
 #include "ants_ai/standard_bot.hpp"
+#include "ants_ai/tactics_guards.hpp"
 #include "ants_ai/trade_evaluator.hpp"
 #include "standard_tasks_shared.hpp"
 
@@ -108,7 +109,9 @@ void SurvivalTask::step(TaskContext& c, const Tactics& tactics) {
                 (a.hp <= 3 && (walk <= 18 || distance <= 5 || now < job.hurt_until))) && c.ledger.take(a.id, survival)) {
                 if (ready && (!job.healing || stunned || job.landing || now >= job.retry)) {
                     home.push_back(a.id);
-                    job.retry = now + (a.idle() ? 16u : 80u);
+                    // (#457) a critically hurt ant at the doorstep is clicked in again soon even while it moves: it may be waiting at the ring for a door that is free now
+                    const bool at_door = a.hp <= kDoorHp && a.tile.chebyshev_dist(hill.entrance) <= kDoorTiles;
+                    job.retry = now + (a.idle() ? 16u : at_door ? 24u : 80u);
                 }
                 job.healing = true;
                 continue;
