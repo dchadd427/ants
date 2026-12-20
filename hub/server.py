@@ -743,6 +743,9 @@ class Hub:
         game_proto = self.shards.live_protocol() if getattr(self, "shards", None) is not None else None
         if game_proto is not None:
             frame["game_protocol"] = game_proto
+        game_ver = self.shards.live_version() if getattr(self, "shards", None) is not None else None
+        if game_ver is not None:
+            frame["game_version"] = game_ver
         return frame
 
     def store_trouble(self, error):

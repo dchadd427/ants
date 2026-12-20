@@ -510,6 +510,20 @@
     protocolAutoUpdateKey: '',
     hubSupportsClientProto: false,
     hubGameProtocol: null,
+    versionGuard: {
+      status: 'unknown',
+      outdated: false,
+      visible: false,
+      suppressedByProtocolMismatch: false,
+      reason: 'unknown',
+      clientVersion: null,
+      serverVersion: null,
+      headline: '',
+      detail: '',
+      shortBadge: '',
+    },
+    versionAutoUpdateKey: '',
+    hubGameVersion: null,
     gameLaunching: false,
     gameRunning: false,
     gameLaunchKind: '',
@@ -538,6 +552,7 @@
       live: [],
       stats: null,
       serverProtocol: null,
+      serverAppVersion: null,
       pool: platform.computeLobbyPool(0, POOL_BASE_SIZE, POOL_STEP_SIZE),
       layout: computeSlotLayoutSafe([], []),
       error: '',
@@ -2836,6 +2851,10 @@
         (window.AntsProtocolGuard && typeof window.AntsProtocolGuard.extractServerProtocol === 'function')
           ? window.AntsProtocolGuard.extractServerProtocol(result)
           : (Number.isInteger(result.serverProtocol) ? result.serverProtocol : null);
+      const serverAppVersion =
+        (window.AntsProtocolGuard && typeof window.AntsProtocolGuard.extractServerAppVersion === 'function')
+          ? window.AntsProtocolGuard.extractServerAppVersion(result)
+          : (typeof result.serverAppVersion === 'string' && result.serverAppVersion ? result.serverAppVersion : null);
       state.hub = {
         online: Boolean(result.online),
         serverUrl: result.serverUrl || state.settings.serverUrl,
@@ -2844,6 +2863,7 @@
         live,
         stats: result.stats || null,
         serverProtocol,
+        serverAppVersion,
         pool,
         layout,
         error: result.error || '',
@@ -2852,6 +2872,7 @@
       state.hub.online = false;
     }
     syncProtocolMismatchGuard();
+    syncAppVersionGuard();
     if (modalsCtrl && typeof modalsCtrl.syncHostPromptOnline === 'function') {
       modalsCtrl.syncHostPromptOnline();
     }
@@ -5717,7 +5738,103 @@
       if (!state.colorPopover.el) renderSeatCards();
       updateLaunchSummary();
     }
+    if (typeof syncAppVersionGuard === 'function') {
+      syncAppVersionGuard();
+    }
     return nextGuard;
+  }
+
+  function getEffectiveServerAppVersion() {
+    const guardApi = window.AntsProtocolGuard;
+    const norm = guardApi && typeof guardApi.normalizeAppVersion === 'function'
+      ? guardApi.normalizeAppVersion
+      : (v) => (typeof v === 'string' && v.trim() ? v.trim().replace(/^v/i, '') : null);
+    const fromHub = norm(state.hub && state.hub.serverAppVersion);
+    if (fromHub !== null) return fromHub;
+    return norm(state.hubGameVersion);
+  }
+
+  function renderOutdatedVersionBanner() {
+    const bar = $('outdatedVersionBar');
+    if (!bar) return;
+    const vGuard = state.versionGuard;
+    if (!vGuard || !vGuard.outdated || isOnlineProtocolMismatched()) {
+      bar.classList.add('hidden');
+      return;
+    }
+    const titleEl = $('outdatedVersionTitle');
+    const detailEl = $('outdatedVersionDetail');
+    const actionBtn = $('btnOutdatedVersionAction');
+    const releasesBtn = $('btnOutdatedVersionReleases');
+    const isElectron = Boolean(platform && platform.isElectron);
+    if (titleEl) titleEl.textContent = vGuard.headline || (isElectron ? 'Update available' : 'New version live');
+    if (detailEl) {
+      detailEl.textContent = vGuard.detail || (isElectron
+        ? 'A newer desktop client release is available.'
+        : 'A newer web version is live — click Refresh to update.');
+    }
+    const guardApi = window.AntsProtocolGuard;
+    const cta = (guardApi && typeof guardApi.resolveOutdatedBannerCta === 'function')
+      ? guardApi.resolveOutdatedBannerCta({ isElectron, updaterStatus: state.updaterStatus })
+      : {
+          primaryLabel: isElectron ? 'Check & Update' : 'Refresh Now',
+          primaryTitle: isElectron ? 'Check for desktop client updates now' : 'Refresh this browser tab to update',
+          primaryDisabled: false,
+          primaryReady: !isElectron,
+          primaryAction: isElectron ? 'check' : 'reload',
+          showReleasesLink: false,
+        };
+    if (actionBtn) {
+      actionBtn.disabled = Boolean(cta.primaryDisabled);
+      actionBtn.textContent = cta.primaryLabel;
+      actionBtn.title = cta.primaryTitle || '';
+      actionBtn.classList.toggle('is-ready', Boolean(cta.primaryReady));
+    }
+    if (releasesBtn) {
+      releasesBtn.classList.toggle('hidden', !cta.showReleasesLink);
+    }
+    bar.classList.remove('hidden');
+  }
+
+  function syncAppVersionGuard() {
+    const guardApi = window.AntsProtocolGuard;
+    const clientVersion = getCurrentAppVersion();
+    const serverVersion = getEffectiveServerAppVersion();
+    const isElectron = Boolean(platform && platform.isElectron);
+    const online = Boolean(state.hub.online || state.wsConnected || state.lobby.connected);
+    const protocolMismatch = isOnlineProtocolMismatched();
+    const nextVersionGuard = (guardApi && typeof guardApi.evaluateAppVersionFreshness === 'function')
+      ? guardApi.evaluateAppVersionFreshness({
+          isElectron,
+          online,
+          clientVersion,
+          serverVersion,
+          protocolMismatch,
+        })
+      : {
+          status: 'unknown',
+          outdated: false,
+          visible: false,
+          suppressedByProtocolMismatch: false,
+          reason: 'unknown',
+          clientVersion,
+          serverVersion,
+          headline: '',
+          detail: '',
+          shortBadge: '',
+        };
+    state.versionGuard = nextVersionGuard;
+    renderOutdatedVersionBanner();
+    if (nextVersionGuard.outdated && !protocolMismatch && isElectron) {
+      const triggerKey = `${nextVersionGuard.clientVersion || 'none'}:${nextVersionGuard.serverVersion || 'none'}`;
+      if (state.versionAutoUpdateKey !== triggerKey) {
+        state.versionAutoUpdateKey = triggerKey;
+        triggerUpdateCheck({ openSettings: false }).catch(() => {});
+      }
+    } else if (!nextVersionGuard.outdated) {
+      state.versionAutoUpdateKey = '';
+    }
+    return nextVersionGuard;
   }
 
   function isSelfWhoRow(item, myNameLower) {
@@ -8243,7 +8360,11 @@
       state.hubGameProtocol = (Number.isInteger(msg.game_protocol) && msg.game_protocol >= 1 && msg.game_protocol <= 65535)
         ? msg.game_protocol
         : null;
+      state.hubGameVersion = (window.AntsProtocolGuard && typeof window.AntsProtocolGuard.normalizeAppVersion === 'function')
+        ? window.AntsProtocolGuard.normalizeAppVersion(msg.game_version)
+        : (typeof msg.game_version === 'string' && msg.game_version.trim() ? msg.game_version.trim().replace(/^v/i, '') : null);
       if (typeof syncProtocolMismatchGuard === 'function') syncProtocolMismatchGuard();
+      if (typeof syncAppVersionGuard === 'function') syncAppVersionGuard();
       if (state.hubSupportsClientProto && typeof sendClientHello === 'function' && state.ws && state.ws.readyState === WebSocket.OPEN) {
         sendClientHello(state.ws);
       }
@@ -9029,6 +9150,7 @@
       setFooterVerState('idle', formatFooterVersionTooltip({ status: 'idle', version: currentVer }));
     }
     renderProtocolMismatchBanner();
+    renderOutdatedVersionBanner();
   }
 
   async function triggerUpdateCheck({ openSettings = false } = {}) {
@@ -10590,6 +10712,32 @@
           || 'https://play.playants.org';
         if (platform && typeof platform.openExternal === 'function') {
           Promise.resolve(platform.openExternal(target)).catch(() => {});
+        }
+      });
+    }
+    const outdatedActionBtn = $('btnOutdatedVersionAction');
+    if (outdatedActionBtn) {
+      outdatedActionBtn.addEventListener('click', () => {
+        if (!platform || !platform.isElectron) {
+          if (typeof window !== 'undefined' && window.location && typeof window.location.reload === 'function') {
+            window.location.reload();
+          }
+          return;
+        }
+        const up = state.updaterStatus || { status: 'idle' };
+        if (up.status === 'downloaded' || (up.status === 'available' && up.manualDownload)) {
+          platform.installUpdate();
+        } else {
+          triggerUpdateCheck({ openSettings: false }).catch(() => {});
+        }
+      });
+    }
+    const outdatedReleasesBtn = $('btnOutdatedVersionReleases');
+    if (outdatedReleasesBtn) {
+      outdatedReleasesBtn.addEventListener('click', () => {
+        const releasesUrl = 'https://github.com/dchadd427/ants/releases/latest';
+        if (platform && typeof platform.openExternal === 'function') {
+          Promise.resolve(platform.openExternal(releasesUrl)).catch(() => {});
         }
       });
     }

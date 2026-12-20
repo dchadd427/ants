@@ -186,7 +186,8 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 @media (prefers-reduced-motion: reduce) {
   .active-room-dot,
   .rejoin-match-dot,
-  .protocol-mismatch-dot {
+  .protocol-mismatch-dot,
+  .outdated-version-dot {
     animation: none;
   }
 }
@@ -271,6 +272,85 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 }
 .protocol-mismatch-web-btn:hover:not(:disabled) {
   background: rgba(254, 226, 226, 0.14);
+}
+
+/* ==================== OUTDATED CLIENT VERSION WARNING BANNER ==================== */
+.outdated-version-bar {
+  flex-shrink: 0;
+  z-index: 18;
+  padding: 8px 20px;
+  background:
+    linear-gradient(90deg, rgba(120, 53, 15, 0.96) 0%, rgba(69, 34, 14, 0.96) 55%, rgba(28, 22, 18, 0.96) 100%);
+  border-bottom: 1px solid rgba(251, 191, 36, 0.56);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(254, 243, 199, 0.22);
+  backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+}
+.outdated-version-info {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 12px;
+  color: #fef3c7;
+}
+.outdated-version-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fbbf24;
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.28), 0 0 10px rgba(251, 191, 36, 0.88);
+  flex-shrink: 0;
+  animation: activeRoomDotPulse 1.6s ease-in-out infinite;
+}
+.outdated-version-title {
+  font-weight: 800;
+  color: #fde68a;
+  white-space: nowrap;
+  letter-spacing: 0.02em;
+}
+.outdated-version-sep {
+  color: rgba(253, 230, 138, 0.65);
+}
+.outdated-version-detail {
+  color: #fffbeb;
+  line-height: 1.35;
+}
+.outdated-version-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.outdated-version-primary-btn {
+  background: linear-gradient(180deg, #fbbf24 0%, #d97706 100%);
+  color: #1c1008;
+  border: 1px solid rgba(254, 243, 199, 0.6);
+  font-weight: 800;
+  box-shadow: 0 2px 10px rgba(217, 119, 6, 0.36);
+}
+.outdated-version-primary-btn:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+.outdated-version-primary-btn.is-ready {
+  background: linear-gradient(180deg, #34d399 0%, #059669 100%);
+  color: #031f16;
+  border-color: rgba(167, 243, 208, 0.65);
+  box-shadow: 0 2px 12px rgba(16, 185, 129, 0.42);
+}
+.outdated-version-releases-btn {
+  color: #fef3c7;
+  border-color: rgba(253, 230, 138, 0.42);
+}
+.outdated-version-releases-btn:hover:not(:disabled) {
+  background: rgba(254, 243, 199, 0.14);
 }
 .host-protocol-notice {
   margin-bottom: 10px;
@@ -3700,6 +3780,22 @@ dialog.map-picker-dialog[open] {
 :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .protocol-mismatch-web-btn {
   color: #7f1d1d;
   border-color: rgba(185, 28, 28, 0.4);
+}
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .outdated-version-bar {
+  background: linear-gradient(90deg, #fef3c7 0%, #fde68a 55%, #fffbeb 100%);
+  border-bottom-color: rgba(217, 119, 6, 0.48);
+  box-shadow: 0 2px 10px rgba(180, 83, 9, 0.14);
+}
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .outdated-version-info,
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .outdated-version-detail {
+  color: #78350f;
+}
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .outdated-version-title {
+  color: #92400e;
+}
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .outdated-version-releases-btn {
+  color: #78350f;
+  border-color: rgba(180, 83, 9, 0.42);
 }
 :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .host-protocol-notice {
   background: #fef2f2;

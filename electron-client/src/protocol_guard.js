@@ -12,6 +12,249 @@
   const MIN_PROTOCOL = 1;
   const MAX_PROTOCOL = 65535;
   const BINARY_PROTOCOL_RE = /\(\s*network protocol\s+(\d{1,5})\s*\)/i;
+  const APP_SEMVER_RE = /^v?(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})(?:-([0-9A-Za-z.-]{1,40}))?(?:\+[0-9A-Za-z.-]{1,40})?$/i;
+
+  function parseAppSemver(raw) {
+    if (typeof raw !== 'string' || !raw) return null;
+    const match = APP_SEMVER_RE.exec(raw.trim());
+    if (!match) return null;
+    const major = Number(match[1]);
+    const minor = Number(match[2]);
+    const patch = Number(match[3]);
+    if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || !Number.isSafeInteger(patch)) {
+      return null;
+    }
+    const prerelease = match[4] || '';
+    const version = `${major}.${minor}.${patch}${prerelease ? `-${prerelease}` : ''}`;
+    return {
+      major,
+      minor,
+      patch,
+      prerelease,
+      version,
+      tag: `v${version}`,
+    };
+  }
+
+  function normalizeAppVersion(raw) {
+    const parsed = parseAppSemver(raw);
+    return parsed ? parsed.version : null;
+  }
+
+  function comparePrereleaseIdentifiers(aPre, bPre) {
+    const aParts = String(aPre).split('.');
+    const bParts = String(bPre).split('.');
+    const len = Math.max(aParts.length, bParts.length);
+    for (let i = 0; i < len; i++) {
+      if (i >= aParts.length) return -1;
+      if (i >= bParts.length) return 1;
+      const ai = aParts[i];
+      const bi = bParts[i];
+      if (ai === bi) continue;
+      const aNum = /^(0|[1-9]\d*)$/.test(ai);
+      const bNum = /^(0|[1-9]\d*)$/.test(bi);
+      if (aNum && bNum) {
+        const an = Number(ai);
+        const bn = Number(bi);
+        if (an !== bn) return an < bn ? -1 : 1;
+      } else if (aNum !== bNum) {
+        return aNum ? -1 : 1;
+      } else {
+        return ai < bi ? -1 : 1;
+      }
+    }
+    return 0;
+  }
+
+  function compareAppSemver(a, b) {
+    const pa = parseAppSemver(a);
+    const pb = parseAppSemver(b);
+    if (!pa || !pb) return null;
+    if (pa.major !== pb.major) return pa.major < pb.major ? -1 : 1;
+    if (pa.minor !== pb.minor) return pa.minor < pb.minor ? -1 : 1;
+    if (pa.patch !== pb.patch) return pa.patch < pb.patch ? -1 : 1;
+    if (!pa.prerelease && !pb.prerelease) return 0;
+    if (!pa.prerelease && pb.prerelease) return 1;
+    if (pa.prerelease && !pb.prerelease) return -1;
+    return comparePrereleaseIdentifiers(pa.prerelease, pb.prerelease);
+  }
+
+  function extractServerAppVersion(payload) {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+    const directCandidates = [
+      payload.serverAppVersion,
+      payload.game_version,
+      payload.gameVersion,
+      payload.appVersion,
+      payload.app_version,
+      payload.liveVersion,
+      payload.version,
+    ];
+    for (let i = 0; i < directCandidates.length; i++) {
+      const parsed = normalizeAppVersion(directCandidates[i]);
+      if (parsed !== null) return parsed;
+    }
+    const nestedSources = [
+      payload.liveData,
+      payload.live,
+      payload.lobbiesData,
+      payload.lobbies,
+      payload.stats,
+      payload.whatsNew,
+    ];
+    for (let i = 0; i < nestedSources.length; i++) {
+      const src = nestedSources[i];
+      if (src && typeof src === 'object' && !Array.isArray(src)) {
+        const candidate = src.version !== undefined
+          ? src.version
+          : (src.game_version !== undefined ? src.game_version : src.appVersion);
+        const parsed = normalizeAppVersion(candidate);
+        if (parsed !== null) return parsed;
+      }
+    }
+    return null;
+  }
+
+  function evaluateAppVersionFreshness(opts) {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const isElectron = Boolean(o.isElectron);
+    const online = o.online !== false;
+    const protocolMismatch = Boolean(o.protocolMismatch);
+    const clientParsed = parseAppSemver(o.clientVersion);
+    const serverParsed = parseAppSemver(o.serverVersion);
+    const clientVersion = clientParsed ? clientParsed.version : null;
+    const serverVersion = serverParsed ? serverParsed.version : null;
+
+    if (!online || clientVersion === null || serverVersion === null) {
+      return {
+        status: 'unknown',
+        outdated: false,
+        visible: false,
+        suppressedByProtocolMismatch: false,
+        reason: 'unknown',
+        clientVersion,
+        serverVersion,
+        headline: '',
+        detail: '',
+        shortBadge: '',
+      };
+    }
+
+    const cmp = compareAppSemver(clientVersion, serverVersion);
+    if (cmp !== null && cmp < 0) {
+      const headline = isElectron ? 'Update available' : 'New version live';
+      const detail = isElectron
+        ? `Update available: you are running v${clientVersion} while live is v${serverVersion} \u2014 update now for the latest fixes.`
+        : `New version v${serverVersion} is live \u2014 click Refresh to update.`;
+      return {
+        status: 'outdated',
+        outdated: true,
+        visible: !protocolMismatch,
+        suppressedByProtocolMismatch: protocolMismatch,
+        reason: 'client_behind_live',
+        clientVersion,
+        serverVersion,
+        headline,
+        detail,
+        shortBadge: `v${clientVersion} \u2192 v${serverVersion}`,
+      };
+    }
+
+    if (cmp !== null && cmp > 0) {
+      return {
+        status: 'ahead',
+        outdated: false,
+        visible: false,
+        suppressedByProtocolMismatch: false,
+        reason: 'client_ahead',
+        clientVersion,
+        serverVersion,
+        headline: '',
+        detail: '',
+        shortBadge: '',
+      };
+    }
+
+    return {
+      status: 'up_to_date',
+      outdated: false,
+      visible: false,
+      suppressedByProtocolMismatch: false,
+      reason: 'ok',
+      clientVersion,
+      serverVersion,
+      headline: '',
+      detail: '',
+      shortBadge: '',
+    };
+  }
+
+  function resolveOutdatedBannerCta(opts) {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const isElectron = Boolean(o.isElectron);
+    if (!isElectron) {
+      return {
+        primaryLabel: 'Refresh Now',
+        primaryTitle: 'Refresh this browser tab to load the latest live release',
+        primaryDisabled: false,
+        primaryReady: true,
+        primaryAction: 'reload',
+        showReleasesLink: false,
+      };
+    }
+    const up = o.updaterStatus && typeof o.updaterStatus === 'object' ? o.updaterStatus : { status: 'idle' };
+    const st = up.status || 'idle';
+    if (st === 'downloaded') {
+      return {
+        primaryLabel: '\u21bb Restart & Update',
+        primaryTitle: 'Restart now to install the downloaded update',
+        primaryDisabled: false,
+        primaryReady: true,
+        primaryAction: 'install',
+        showReleasesLink: false,
+      };
+    }
+    if (st === 'available' && up.manualDownload) {
+      return {
+        primaryLabel: 'Download Update',
+        primaryTitle: 'Download the latest release from GitHub Releases',
+        primaryDisabled: false,
+        primaryReady: true,
+        primaryAction: 'install',
+        showReleasesLink: false,
+      };
+    }
+    if (st === 'downloading') {
+      const pct = Number.isFinite(Number(up.percent)) ? Math.max(0, Math.min(100, Math.round(Number(up.percent)))) : 0;
+      return {
+        primaryLabel: `Downloading Update (${pct}%)...`,
+        primaryTitle: 'Downloading update in the background',
+        primaryDisabled: true,
+        primaryReady: false,
+        primaryAction: 'none',
+        showReleasesLink: false,
+      };
+    }
+    if (st === 'checking' || st === 'available') {
+      return {
+        primaryLabel: 'Checking for Updates...',
+        primaryTitle: 'Checking for desktop client updates',
+        primaryDisabled: true,
+        primaryReady: false,
+        primaryAction: 'none',
+        showReleasesLink: false,
+      };
+    }
+    const showReleasesLink = st === 'dev' || st === 'error' || st === 'not-available';
+    return {
+      primaryLabel: 'Check & Update',
+      primaryTitle: 'Check for desktop client updates now',
+      primaryDisabled: false,
+      primaryReady: false,
+      primaryAction: 'check',
+      showReleasesLink,
+    };
+  }
 
   function normalizeProtocolNumber(value) {
     if (typeof value === 'boolean' || value === null || value === undefined || value === '') {
@@ -256,5 +499,11 @@
     evaluateProtocolCompatibility,
     evaluateSeatProtocol,
     findMismatchedLobbySeats,
+    parseAppSemver,
+    normalizeAppVersion,
+    compareAppSemver,
+    extractServerAppVersion,
+    evaluateAppVersionFreshness,
+    resolveOutdatedBannerCta,
   };
 });

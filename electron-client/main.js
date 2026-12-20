@@ -31,7 +31,7 @@ const {
 const { DEFAULT_SERVER_URL, isLoopbackUrl, isPinnedOriginUrl, resolveServerPolicy } = require('./src/server_policy');
 const { DEFAULT_THEME_ID, normalizeThemeId } = require('./src/themes');
 const { normalizeBuildInfo } = require('./src/build_info');
-const { parseBinaryProtocolVersion, extractServerProtocol } = require('./src/protocol_guard');
+const { parseBinaryProtocolVersion, extractServerProtocol, extractServerAppVersion } = require('./src/protocol_guard');
 const {
   THUMB_SIZE,
   validMapName,
@@ -792,6 +792,11 @@ async function fetchHubState() {
     lobbies: lobbiesRes.ok ? lobbiesRes.data : null,
     stats,
   });
+  const serverAppVersion = extractServerAppVersion({
+    live: liveRes.ok ? liveRes.data : null,
+    lobbies: lobbiesRes.ok ? lobbiesRes.data : null,
+    stats,
+  });
 
   const takenCount = lobbies.length + live.length;
   const pool = computeLobbyPool(takenCount, DEFAULT_BASE_SIZE || 25, DEFAULT_STEP_SIZE || 10);
@@ -808,6 +813,7 @@ async function fetchHubState() {
     live,
     stats,
     serverProtocol,
+    serverAppVersion,
     pool,
     fetchedAt: Date.now(),
     error: online ? '' : lobbiesRes.error || liveRes.error || statsRes.error || 'Offline',

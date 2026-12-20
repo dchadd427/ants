@@ -170,6 +170,20 @@
       </div>
     </div>
 
+    <!-- Outdated Client Version Warning Banner (shown when local app version < live server release version) -->
+    <div id="outdatedVersionBar" class="outdated-version-bar hidden" role="status" aria-live="polite">
+      <div class="outdated-version-info">
+        <span class="outdated-version-dot" aria-hidden="true"></span>
+        <span id="outdatedVersionTitle" class="outdated-version-title">Update available</span>
+        <span class="outdated-version-sep" aria-hidden="true">&middot;</span>
+        <span id="outdatedVersionDetail" class="outdated-version-detail">A newer release is live.</span>
+      </div>
+      <div class="outdated-version-actions">
+        <button id="btnOutdatedVersionAction" class="btn-sm outdated-version-primary-btn" type="button">Check &amp; Update</button>
+        <button id="btnOutdatedVersionReleases" class="btn-sm btn-ghost outdated-version-releases-btn hidden" type="button" title="Open GitHub Releases to download the latest desktop installer">Download Release</button>
+      </div>
+    </div>
+
     <!-- Active-Room Banner (shown when user has an open lobby and is browsing another view) -->
     <div id="activeRoomBar" class="active-room-bar hidden" role="status" aria-live="polite">
       <div class="active-room-info">

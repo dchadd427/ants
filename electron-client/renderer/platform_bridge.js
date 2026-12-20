@@ -1174,6 +1174,13 @@
               stats,
             })
           : ((liveRes.ok && liveRes.data && Number.isInteger(liveRes.data.protocol)) ? liveRes.data.protocol : null);
+        const serverAppVersion = guardApi && typeof guardApi.extractServerAppVersion === 'function'
+          ? guardApi.extractServerAppVersion({
+              live: liveRes.ok ? liveRes.data : null,
+              lobbies: lobbiesRes.ok ? lobbiesRes.data : null,
+              stats,
+            })
+          : null;
         return {
           online,
           serverUrl: baseUrl,
@@ -1182,6 +1189,7 @@
           live,
           stats,
           serverProtocol,
+          serverAppVersion,
           pool: computeLobbyPool(lobbies.length + live.length, 25, 10),
           fetchedAt: Date.now(),
           error: online ? '' : lobbiesRes.error || liveRes.error || statsRes.error || 'Offline',
