@@ -387,7 +387,7 @@
     Object.freeze({ name: 'del', usage: '/del <id>', desc: 'Delete a chat message by ID', category: 'mod', minRole: 'mod', argType: '' }),
 
     // Admin commands
-    Object.freeze({ name: 'ban', usage: '/ban <player>', desc: 'Ban a player from hub chat', category: 'admin', minRole: 'admin', argType: 'player' }),
+    Object.freeze({ name: 'ban', usage: '/ban <player>', desc: 'Ban a player from the server', category: 'admin', minRole: 'admin', argType: 'player' }),
     Object.freeze({ name: 'unban', usage: '/unban <player>', desc: 'Lift a hub ban from a player', category: 'admin', minRole: 'admin', argType: 'player' }),
     Object.freeze({ name: 'bans', usage: '/bans', desc: 'List currently banned players', category: 'admin', minRole: 'admin', argType: '' }),
     Object.freeze({ name: 'noimages', usage: '/noimages <player>', desc: 'Revoke chat image posting for a player', category: 'admin', minRole: 'admin', argType: 'player' }),
@@ -940,6 +940,15 @@
     return ignoredSet.has(clean);
   }
 
+  function muteActions() {
+    return [
+      { id: 'mute-5', label: 'Mute 5m', icon: '\ud83d\udd07' },
+      { id: 'mute-15', label: 'Mute 15m', icon: '\ud83d\udd07' },
+      { id: 'mute-60', label: 'Mute 1h', icon: '\ud83d\udd07' },
+      { id: 'unmute', label: 'Unmute', icon: '\ud83d\udd0a' },
+    ];
+  }
+
   function buildPlayerContextActions(player, viewerCtx) {
     const p = player && typeof player === 'object' ? player : {};
     const v = viewerCtx && typeof viewerCtx === 'object' ? viewerCtx : {};
@@ -954,6 +963,19 @@
       (selfLower && targetName.toLowerCase() === selfLower)
     );
     const sections = [];
+
+    function addHostActions() {
+      if (isSelf || !p.isLobbySeat || !Number.isInteger(p.seatIndex) || !v.inLobby || !v.lobbyIsLeader) return;
+      sections.push({
+        id: 'lobby',
+        label: 'Lobby Host',
+        items: [
+          { id: 'lobby-swap', label: 'Swap Seat', icon: '\u21c4' },
+          { id: 'lobby-host', label: 'Make Host', icon: '\u2605' },
+          { id: 'lobby-kick', label: 'Kick from Lobby', icon: '\u2715', danger: true },
+        ],
+      });
+    }
 
     if (isGuest) {
       const primary = [];
@@ -977,12 +999,15 @@
         sections.push({ id: 'primary', items: primary });
       }
       sections.push({ id: 'utility', items: [{ id: 'copy', label: 'Copy Name', icon: '\ud83d\udccb' }] });
-      if (!isSelf && p.isLobbySeat && v.inLobby && v.lobbyIsLeader && Number.isInteger(p.seatIndex)) {
-        sections.push({
-          id: 'lobby',
-          label: 'Lobby Host',
-          items: [{ id: 'lobby-kick', label: 'Kick from Lobby', icon: '\u2715', danger: true }],
-        });
+      addHostActions();
+      if (!isSelf && v.authenticated && roleRank(v.selfRole) >= 2 && resolveModerationTargetToken(p)) {
+        const items = muteActions();
+        items.push({ id: 'kick', label: 'Kick from Lobby / Hub', icon: '\u23cf', danger: true });
+        if (isAdminRole(v.selfRole)) {
+          items.push({ id: 'ban', label: 'Ban Guest (IP, 1h)', icon: '\u26d4', danger: true });
+          items.push({ id: 'ban-custom', label: 'Ban Guest (Custom...)', icon: '\u26d4', danger: true });
+        }
+        sections.push({ id: 'moderation', label: 'Moderation', items });
       }
       return sections;
     }
@@ -1027,13 +1052,7 @@
     sections.push({ id: 'utility', items: utility });
 
     // 3. Lobby host controls (when right-clicking another player in your lobby)
-    if (!isSelf && p.isLobbySeat && v.inLobby && v.lobbyIsLeader && Number.isInteger(p.seatIndex)) {
-      sections.push({
-        id: 'lobby',
-        label: 'Lobby Host',
-        items: [{ id: 'lobby-kick', label: 'Kick from Lobby', icon: '\u2715', danger: true }],
-      });
-    }
+    addHostActions();
 
     // 4. Staff moderation actions (respecting role hierarchy)
     const viewerRank = roleRank(v.selfRole);
@@ -1056,10 +1075,7 @@
         modItems.push({ id: 'delete-message', label: 'Delete Message', icon: '\u2715', danger: true });
       }
       modItems.push(
-        { id: 'mute-5', label: 'Mute 5m', icon: '\ud83d\udd07' },
-        { id: 'mute-15', label: 'Mute 15m', icon: '\ud83d\udd07' },
-        { id: 'mute-60', label: 'Mute 1h', icon: '\ud83d\udd07' },
-        { id: 'unmute', label: 'Unmute', icon: '\ud83d\udd0a' },
+        ...muteActions(),
         { id: 'kick', label: 'Kick from Chat', icon: '\u23cf' },
         { id: 'rename', label: 'Reset Name', icon: '\u270e' },
         { id: 'inspect', label: 'Inspect', icon: '\ud83d\udd0d' }
@@ -1083,6 +1099,9 @@
 
   function resolveModerationTargetToken(player) {
     if (!player || typeof player !== 'object') return '';
+    if (player.guest || player.isGuest) {
+      return /^g[1-9][0-9]{0,15}$/.test(player.guestHandle || '') ? 'guest:' + player.guestHandle : '';
+    }
     if (Number.isInteger(player.lineId) && player.lineId > 0) {
       return `#${player.lineId}`;
     }
@@ -1879,6 +1898,14 @@
       const bareName = stripNameDecorations(name);
       const lower = (bareName || name).toLowerCase();
       const online = ctx && typeof ctx.getOnlinePlayers === 'function' ? ctx.getOnlinePlayers() : [];
+      // Lobby snapshots have names only. Never pick the first of two matching guests.
+      if (base.isLobbySeat && !base.guestHandle && (/^Guest \d{6}$/i.test(name) || / \(Guest\)$/i.test(name))) {
+        base.isGuest = true;
+        const matches = (Array.isArray(online) ? online : []).filter(
+          (p) => p && p.guest && stripNameDecorations(p.name).toLowerCase() === lower
+        );
+        if (matches.length === 1 && matches[0].rowId > 0) base.guestHandle = 'g' + matches[0].rowId;
+      }
       const foundOnline = (Array.isArray(online) ? online : []).find(
         (p) => p && typeof p.name === 'string' && stripNameDecorations(p.name).toLowerCase() === lower
       );
@@ -1905,7 +1932,7 @@
           base.pingMs = normalizeMenuPingMs(foundOnline.ping);
         }
         base.isOnline = true;
-      } else if (base.isGuest && ctx && typeof ctx.getOnlineGuests === 'function') {
+      } else if (base.isGuest && !base.isLobbySeat && ctx && typeof ctx.getOnlineGuests === 'function') {
         const guests = ctx.getOnlineGuests();
         const foundGuest = (Array.isArray(guests) ? guests : []).find(
           (g) => g && ((base.guestHandle && g.h === base.guestHandle) || (typeof g.name === 'string' && g.name.toLowerCase() === lower))
@@ -2114,10 +2141,56 @@
       return next;
     }
 
+    function customGuestBan(name, token) {
+      const dialog = createEl('dialog', 'moderation-dialog');
+      dialog.setAttribute('aria-label', 'Ban Guest');
+      const form = createEl('form');
+      const title = createEl('h2', '', 'Ban Guest');
+      const note = createEl('p', '', 'This blocks ' + name + ' and other guests using the same IP address.');
+      const amount = createEl('input');
+      amount.type = 'number';
+      amount.required = true;
+      amount.min = '1';
+      amount.value = '30';
+      amount.setAttribute('aria-label', 'Duration');
+      const units = createEl('select');
+      units.setAttribute('aria-label', 'Time unit');
+      for (const label of ['Minutes', 'Hours', 'Permanent']) {
+        units.appendChild(createEl('option', '', label));
+      }
+      const sync = () => {
+        amount.disabled = units.value === 'Permanent';
+        amount.max = units.value === 'Hours' ? '8760' : '525600';
+      };
+      sync();
+      units.addEventListener('change', sync);
+      const duration = createEl('div', 'moderation-controls');
+      duration.append(amount, units);
+      const cancel = createEl('button', 'btn-sm btn-ghost', 'Cancel');
+      cancel.type = 'button';
+      cancel.addEventListener('click', () => dialog.close());
+      const confirm = createEl('button', 'btn-sm btn-danger', 'Ban Guest');
+      const actions = createEl('div', 'moderation-controls');
+      actions.append(cancel, confirm);
+      form.append(title, note, duration, actions);
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (!form.reportValidity()) return;
+        const durationToken = units.value === 'Permanent' ? 'permanent' : Number(amount.value) * (units.value === 'Hours' ? 60 : 1);
+        sendHubSlash('/ban ' + token + ' ' + durationToken);
+        dialog.close();
+      });
+      dialog.appendChild(form);
+      dialog.addEventListener('close', () => dialog.remove(), { once: true });
+      document.body.appendChild(dialog);
+      dialog.showModal();
+      amount.select();
+    }
+
     function executePlayerAction(actionId, player) {
       const name = String(player && player.name ? player.name : '').trim();
       if (!name) return;
-      const targetToken = formatPlayerTarget(name);
+      const targetToken = player.guest || player.isGuest ? resolveModerationTargetToken(player) : formatPlayerTarget(name);
 
       if (actionId === 'history') {
         if (ctx && typeof ctx.openPlayerHistory === 'function') ctx.openPlayerHistory(name);
@@ -2148,10 +2221,8 @@
         toggleIgnorePlayer(name, true);
       } else if (actionId === 'unignore') {
         toggleIgnorePlayer(name, false);
-      } else if (actionId === 'lobby-kick') {
-        if (ctx && typeof ctx.kickLobbySeat === 'function' && Number.isInteger(player.seatIndex)) {
-          ctx.kickLobbySeat(player.seatIndex, name);
-        }
+      } else if (actionId === 'lobby-swap' || actionId === 'lobby-host' || actionId === 'lobby-kick') {
+        if (typeof player.onSeatAction === 'function') player.onSeatAction(actionId);
       } else if (actionId === 'delete-message') {
         if (Number.isInteger(player.lineId) && player.lineId > 0) {
           if (ctx && typeof ctx.requestDeleteMessage === 'function') {
@@ -2180,6 +2251,8 @@
       } else if (actionId === 'images') {
         const modTarget = resolveModerationTargetToken(player) || targetToken;
         sendHubSlash(`/images ${modTarget}`);
+      } else if (actionId === 'ban-custom' && targetToken.startsWith('guest:')) {
+        customGuestBan(name, targetToken);
       } else if (actionId === 'ban') {
         sendHubSlash(`/ban ${targetToken}`);
       }

@@ -16,6 +16,16 @@ A room of the front page (Play in the browser) does not start until every person
 - **The marks go** when a person's link ends (a person who drops is not ready, and says it again after coming back, also after reloading the page), when a person comes to lead the room (the next host starts with no mark: the host does not ready), and for a person who is removed or leaves. A START that waits for the games to open keeps them.
 - A room with no person to wait for (the host alone, or with computer players) starts at once, as before.
 
+## The nudge (desktop and web page)
+
+When the host presses START while someone who must say Ready has not, the page does three things (no new message type and no server change; it is the room's ordinary chat line):
+
+- **The host** is told who is awaited (`Waiting for Wren, Sam to Ready up.`, with `They have been nudged.`), and the Not ready marks of those people pulse for a few seconds.
+- **The room chat** displays one polite system notice (`kind: 'sys'`), `@<Name>, click Ready Up, please.` (`@Wren and @Oak, click Ready Up, please.` for two; `@Wren, @Oak, and @Pine, click Ready Up, please.` for three), intercepted from the leader's `[READY?] ` wire line (printable ASCII, at most 100 characters; long lists end in `+N more`) so no `[READY?]` tag or host player chat bubble is shown. Room chat highlights each mention and marks the local player's row when addressed. Names keep spaces and omit a trailing `(Guest)`. The host's page sends at most one every 8 seconds; the room chat's own flood limit stands behind that.
+- **Each unready person's page** shows a banner (`@<Name>, click Ready Up, please.`), plays the invite chime, asks the desktop for attention and pulses its READY UP button for a few seconds (a steady outline for people who ask for less motion). The line counts only when it starts with the tag and comes from the room's current leader (`ev.sender === r.leader`); a line from anyone else is plain chat. A page shows at most one banner every 4 seconds.
+
+READY UP is the one call to action until a person is ready (a labelled switch: `aria-pressed`, `READY UP` then `READY ✓`, with a title that says `Click to cancel`). The rules live in `electron-client/src/lobby_teams.js` (`formatReadyNudgeNotice`, `buildReadyNudgeText`, `parseReadyNudge`, `isReadyNudgeText`, `canSendReadyNudge`, `shouldShowReadyNudge`) and are tested by `electron-client/tests/lobby_ready_nudge.test.js`.
+
 ## The network
 
 - **The message `Ready`** (type 41, client to server): the type and one byte, 0 or 1. It is heard from a person of an open lobby room, who is a lobby page, who does not lead, while the room's START does not wait. Anything else is ignored and counted (the first 16 per connection are free, each one after those is a violation); a message that is not exactly two bytes, or says more than 1, is a violation. It has a budget of its own (a burst of 3, then one a second, like the visibility's: `include/ants_net/flood.hpp`) and counts as use of the room.

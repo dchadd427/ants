@@ -2122,7 +2122,7 @@ button.ping-bars:focus-visible {
 .map-tile-name span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .map-tile-sub { font-size: 9px; color: var(--text-muted); }
 
-.launch-footer { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.launch-footer { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; overflow-x: clip; }
 .launch-info { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--text-dim); gap: 8px; }
 .launch-btn-big {
   height: 42px; border-radius: 10px; color: #fff; font-size: 14px; font-weight: 800;
@@ -2144,6 +2144,32 @@ button.ping-bars:focus-visible {
   color: #fff;
   background: linear-gradient(180deg, #21b060 0%, #168a4a 60%, #106a38 100%);
   border-color: #52df8f; box-shadow: 0 4px 20px rgba(22, 138, 74, 0.45);
+}
+
+/* Ready-up (#234): READY UP is the one clear call to action until you are ready; the host's START press adds a pulse (host card + guest buttons). */
+.launch-btn-ready:not(.is-ready):not(:disabled) { color: #fff7dc; border-color: #fbbf24; }
+.seat-ready-toggle-btn:not(.is-ready):not(:disabled) { color: #fff7dc; background: rgba(245, 158, 11, 0.34); border-color: #fbbf24; }
+@keyframes ready-nudge-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.72), inset 0 0 0 1px rgba(253, 230, 138, 0.55);
+    filter: brightness(1);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(251, 191, 36, 0), 0 0 18px rgba(251, 191, 36, 0.55), inset 0 0 0 2px rgba(253, 230, 138, 0.92);
+    filter: brightness(1.12);
+  }
+}
+.launch-btn-ready.is-nudged,
+.seat-ready-toggle-btn.is-nudged,
+.badge.not-ready.is-nudged {
+  border-color: #fde68a;
+  animation: ready-nudge-pulse 1s ease-in-out infinite;
+}
+.badge.not-ready.is-nudged { color: #fff7dc; background: rgba(245, 158, 11, 0.4); }
+@media (prefers-reduced-motion: reduce) {
+  .launch-btn-ready.is-nudged,
+  .seat-ready-toggle-btn.is-nudged,
+  .badge.not-ready.is-nudged { animation: none; outline: 2px solid #fde68a; outline-offset: 2px; }
 }
 
 /* ==================== VIEW 4: EMBEDDED MAP MAKER ==================== */

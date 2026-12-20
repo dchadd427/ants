@@ -690,7 +690,122 @@
     };
   }
 
+  // ---- Ready-up nudge (#234): when the host presses START while people are not ready, the host's client sends a
+  // tagged room-chat line (printable ASCII, <= 100 chars) that every client intercepts and renders as a polite system notice.
+  const READY_NUDGE_TAG = '[READY?]';
+  const READY_NUDGE_LIMIT = 100;
+  const READY_NUDGE_SEND_GAP_MS = 8000; // the host: at most one nudge in this time (the room chat's own flood limit stands behind it)
+  const READY_NUDGE_SHOW_GAP_MS = 4000; // a guest: at most one banner in this time
+
+  function nudgeToken(name, max) {
+    const raw = String(name == null ? '' : name)
+      .replace(/[^\x20-\x7e]/g, '')
+      .replace(/[[\]<>@]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const stripped = raw.replace(/\s*\(guest\)$/i, '').trim();
+    const t = stripped || raw;
+    if (t.length <= max) return t;
+    const cut = t.slice(0, max).trim();
+    return cut.replace(/\s*\([^)]*$/, '').trim() || cut;
+  }
+
+  function formatPoliteNameList(names) {
+    if (!Array.isArray(names) || names.length === 0) return '';
+    if (names.length === 1) return names[0];
+    if (names.length === 2) return names[0] + ' and ' + names[1];
+    return names.slice(0, -1).join(', ') + ', and ' + names[names.length - 1];
+  }
+
+  function formatReadyNudgeNotice(waitingNames, limit) {
+    const max = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : READY_NUDGE_LIMIT;
+    const names = (Array.isArray(waitingNames) ? waitingNames : [])
+      .map((n) => nudgeToken(n, 16))
+      .filter(Boolean)
+      .map((name) => '@' + name);
+    const tail = ', click Ready Up, please.';
+    const fallback = 'Please click Ready Up.';
+    if (names.length > 0) {
+      const full = formatPoliteNameList(names) + tail;
+      if (full.length <= max) return full;
+      for (let shown = names.length - 1; shown >= 1; shown--) {
+        const rest = names.length - shown;
+        const compact = names.slice(0, shown).join(', ') + ' +' + rest + ' more' + tail;
+        if (compact.length <= max) return compact;
+      }
+    }
+    return fallback.slice(0, max);
+  }
+
+  function buildReadyNudgeText(first, second, third) {
+    const firstIsList = Array.isArray(first);
+    const waitingNames = firstIsList ? first : second;
+    const limit = firstIsList ? second : third;
+    const max = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : READY_NUDGE_LIMIT;
+    const prefix = READY_NUDGE_TAG + ' ';
+    if (max <= prefix.length) return prefix.trim().slice(0, max);
+    return prefix + formatReadyNudgeNotice(waitingNames, max - prefix.length);
+  }
+
+  function parseReadyNudge(text) {
+    if (typeof text !== 'string' || !text.startsWith(READY_NUDGE_TAG + ' ')) return null;
+    const body = text
+      .slice(READY_NUDGE_TAG.length + 1)
+      .replace(/[^\x20-\x7e]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!body) return null;
+    const legacyMatch = /^.+?\bwants to start\s*-\s*waiting on\s+(.+?)\.\s*Click READY UP!$/i.exec(body);
+    if (legacyMatch) {
+      const rawNames = legacyMatch[1].split(/\s*,\s*/).filter(Boolean);
+      if (rawNames.length > 0) return formatReadyNudgeNotice(rawNames, READY_NUDGE_LIMIT);
+    }
+    if (/^.+?\bwants to start\s*-\s*not everyone is ready\.\s*Click READY UP!$/i.test(body)) {
+      return 'Please click Ready Up.';
+    }
+    return body;
+  }
+
+  function isReadyNudgeText(text) {
+    return parseReadyNudge(text) !== null;
+  }
+
+  function gapElapsed(lastAt, now, gapMs) {
+    const n = Number(now);
+    const l = Number(lastAt);
+    if (!Number.isFinite(n)) return false;
+    if (!Number.isFinite(l) || l <= 0) return true;
+    return n < l || n - l >= gapMs;
+  }
+
+  function canSendReadyNudge(lastSentAt, now) {
+    return gapElapsed(lastSentAt, now, READY_NUDGE_SEND_GAP_MS);
+  }
+
+  // A banner is for a person who must ready, has not, and only when the line comes from the room's current leader
+  // (chat text is untrusted: a line from anyone else, or one that is not the tagged text, is just chat).
+  function shouldShowReadyNudge(o) {
+    const x = o || {};
+    if (!isReadyNudgeText(x.text)) return false;
+    if (x.isLeader || x.isReady || !x.mustReady) return false;
+    if (x.isFromLeader === false) return false;
+    const author = String(x.author || '').trim().toLowerCase();
+    const leader = String(x.leaderName || '').trim().toLowerCase();
+    if (!author || author !== leader) return false;
+    return gapElapsed(x.lastShownAt, x.now, READY_NUDGE_SHOW_GAP_MS);
+  }
+
   return {
+    READY_NUDGE_TAG,
+    READY_NUDGE_LIMIT,
+    READY_NUDGE_SEND_GAP_MS,
+    READY_NUDGE_SHOW_GAP_MS,
+    formatReadyNudgeNotice,
+    buildReadyNudgeText,
+    parseReadyNudge,
+    isReadyNudgeText,
+    canSendReadyNudge,
+    shouldShowReadyNudge,
     NO_TEAM,
     SEAT_TEAM,
     DEFAULT_SEAT_LABELS,
