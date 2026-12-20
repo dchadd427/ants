@@ -752,10 +752,6 @@
           <div class="settings-content">
             <!-- Appearance Tab -->
             <div id="stabAppearance" class="settings-pane">
-              <label class="s-card emoji-setting">
-                <span class="toggle-title">Animated Chat Emojis</span>
-                <input type="checkbox" role="switch" class="toggle-switch" id="animatedEmojis" checked />
-              </label>
               <div class="s-card">
                 <div class="s-card-head">
                   <div>
@@ -1068,6 +1064,19 @@
                   <button class="seg-btn active" type="button" data-value="all" aria-pressed="true">All chat</button>
                   <button class="seg-btn" type="button" data-value="team" aria-pressed="false">Team only</button>
                 </div>
+              </div>
+
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div class="s-card-title">Chat &amp; Emojis</div>
+                </div>
+                <label class="toggle-row emoji-setting">
+                  <span>
+                    <span class="toggle-title">Animated Chat Emojis</span>
+                    <span class="toggle-sub">Subtle idle motion on custom chat and reaction emojis</span>
+                  </span>
+                  <input type="checkbox" role="switch" class="toggle-switch" id="animatedEmojis" checked />
+                </label>
               </div>
 
               <div class="s-card">

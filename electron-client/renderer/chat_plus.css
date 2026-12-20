@@ -1575,7 +1575,17 @@
 }
 .chat-react-emoji .ants-emoji { width: 19px; height: 19px; margin: 0; vertical-align: middle; }
 .chat-react-opt .ants-emoji { width: 25px; height: 25px; margin: 0; vertical-align: middle; }
-.emoji-setting { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; }
+.emoji-setting {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+.emoji-setting .toggle-title,
+.emoji-setting .toggle-sub { display: block; }
 .emoji-setting input { appearance: none; margin: 0; cursor: pointer; }
 .emoji-setting input:checked { background: var(--gold); border-color: var(--border-gold); }
 .emoji-setting input:checked::after { background: var(--bg, #101620); transform: translateX(20px); }
