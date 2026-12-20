@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/dchadd427/ants/actions/workflows/ci.yml/badge.svg)](https://github.com/dchadd427/ants/actions/workflows/ci.yml)
 
-A faithful, deterministic **C++17** 3D remake of the 1998 real-time strategy game **Ants**, playable via the cross-platform **Electron desktop client** (Windows, macOS, Linux) and directly in the browser (WebAssembly / WebGL2).
+A faithful, deterministic **C++17** 3D remake of the 1998 real-time strategy game **Ants**, playable via the cross-platform **native SDL3 desktop client** (Windows, macOS, Linux) and directly in the browser (WebAssembly / WebGL2).
 
 > **3D-only engine:** This repository is strictly the modern 3D edition of Ants (no 2D fallback renderer). The classic 2D edition lives in the separate `ants-legacy` repository.
 
@@ -13,7 +13,7 @@ A faithful, deterministic **C++17** 3D remake of the 1998 real-time strategy gam
 ## Play Now
 
 - **Browser (no install):** **[play.playants.org](https://play.playants.org)** — unified lobby (`/`), WebGL2/WASM game client (`/play`), Match History (`/matches`), and Map Maker (`/mapmaker`).
-- **Desktop App (Windows / macOS / Linux):** Download the latest installer from **[GitHub Releases](https://github.com/dchadd427/ants/releases/latest)** (supports automatic updates and Discord Rich Presence).
+- [Build the native desktop game](#quick-start) for Windows, macOS or Linux and open **Online Lobbies**.
 - **Community:** Join players and match lobbies on **[Discord](https://discord.gg/WaWrXQnKPj)**.
 
 ---
@@ -22,7 +22,7 @@ A faithful, deterministic **C++17** 3D remake of the 1998 real-time strategy gam
 
 - **Deterministic 20 Hz Simulation:** Bit-identical lock-step multiplayer and replay playback across Windows, macOS, Linux, and WebAssembly, supporting classic **Highest Score** and **187** modes plus optional **Fog of War**.
 - **Dedicated 3D PBR Renderer:** OpenGL 3.3 Core (desktop) and WebGL2 (browser) with procedural rigged 3D ants and 221 map items (`assets/models_3d/`), hardware PCF sun shadows, diurnal sky, Rain Storm & Snow Storm weather, and 32-channel spatial audio with original MP3 music.
-- **Cross-Play Lobbies & Unified Hub:** Seamless desktop ↔ browser multiplayer via the **Ants & Uncles** hub (`electron-client/` + `ants-hub`), with public/private lobbies, custom room titles, `FFA | Teams`, custom colony colors, chat lobby tiles & Advertise Lobby, configurable lobby audio, Discord OAuth + Rich Presence (`Join Lobby` / `Watch Live`), Match History, replays, heatmaps, and live 3D spectating.
+- **Cross-play multiplayer** supports public and private rooms, custom maps, bot difficulty, Ready and room chat in the SDL3 client. The website uses the browser lobby in `web-lobby/`.
 - **Tactical Pings & Interactive Tutorial:** 5-option radial tactical ping wheel (`Danger`, `Missing`, `Assist`, `Attack`, `On My Way`), customizable hotkeys across a 5-tab Settings menu, and an offline two-track tutorial (8 Basic + 8 Advanced Tech drills).
 - **Map Maker & 540+ Community Maps:** Browser-based Classic and Extended (up to 512×512) Map Maker backed by the C++ map core compiled to WebAssembly (`lvl_core.wasm`), community map submissions, and an optional external AI assistant relay (`ANTS_HUB_AI_KEYS=on`, [Map Maker AI](docs/MAP_AI.md)).
 - **Virtual-Client AI Bots:** Multi-difficulty computer players (`ants_ai`) that play strictly through the public player command interface without altering simulation determinism.
@@ -31,35 +31,19 @@ A faithful, deterministic **C++17** 3D remake of the 1998 real-time strategy gam
 
 ## Quick Start
 
-### Desktop App from Source (`electron-client/`)
+### Native multiplayer
 
-Launch the desktop hub against `https://play.playants.org`:
-
-```bash
-cd electron-client
-npm install
-npm start
-```
-
-Or run the all-in-one local development stack (`ants_server`, Dev Hub, `/admin`, and WASM `/play` on `http://127.0.0.1:8080`):
-
-```bash
-cd electron-client
-npm install
-npm run dev
-```
-
-*(Local `npm run dist` packaging requires generating `assets/models_3d/` first via `python3 -m tools.ant_models.build_game_pack --out assets/models_3d`; see [Procedural 3D Models & Game Packs](docs/ANT_3D_MODELS.md#desktop-electron-installers).)*
+Open Online Lobbies in the SDL3 game. See the [room browser and staging guide](docs/native-sdl3-multiplayer-lobby-437.md).
 
 ### Build & Launch the Native C++ Game
 
-Prerequisites: CMake (3.16+ on macOS/Linux, 3.21+ on Windows), a C++17 compiler, and SDL2 + SDL2_ttf.
+Prerequisites: CMake (3.16+ on macOS/Linux, 3.21+ on Windows), a C++17 compiler, and SDL3 + SDL3_ttf.
 
 | System | Install | Build & Start |
 |---|---|---|
 | macOS | `brew install cmake sdl2 sdl2_ttf` | `./start_game.sh` |
 | Linux (Debian / Ubuntu) | `sudo apt-get update && sudo apt-get install -y cmake g++ libsdl2-dev libsdl2-ttf-dev` | `./start_game.sh` |
-| Windows | Visual Studio 2022 Build Tools ("Desktop development with C++") + CMake 3.21+ (CMake downloads SDL2 automatically) | `start_game.bat` |
+| Windows | Visual Studio 2022 Build Tools ("Desktop development with C++") + CMake 3.21+ (CMake downloads SDL3 automatically) | `start_game.bat` |
 
 During development, the native binary auto-connects to a local `dev_stack.js` (`http://127.0.0.1:8080`) unless `--server` or `ANTS_NO_LOCAL_DEV=1` is set; release builds (`-DANTS_RELEASE_BUILD=ON`) hard-block loopback server addresses. See [Build and run](docs/BUILD_AND_RUN.md#quick-launch-desktop) for build flags, sanitizers, and Emscripten web builds.
 
@@ -105,6 +89,6 @@ This game is free to play and free to use. It is provided "as is", with no warra
 
 The source code, 3D models, textures, audio, UI artwork, and documents written for this project are **All Rights Reserved (Source-Available)** ([`LICENSE`](LICENSE)): the repository is publicly viewable for inspection, bug reports, and pull requests, and **may not be copied, redistributed, published to Steam or other storefronts, or used commercially** without prior written permission from the copyright holder. Submitting a pull request grants the project owner full rights to include and publish the contribution.
 
-**The original game is not part of that licence.** From the original 1998 game the repository retains **only audio** (`assets/audio/sfx/*.wav`, `assets/audio/music/*.mp3`, and `assets/audio/midi/*.MID`), the map layouts (`Original-Ants/Maps/*.LVL` and their standalone copies in `assets/maps/*.LVL`), and pixel-free animation metadata tables (`assets/metadata/anim_meta.bin`, `asset_catalog/catalog_data.js`, `docs/chd_table4_animations.json`). The retired legacy `.chd` archive (`Original-Ants/ants.chd`), standalone 1998 sprite PNGs, duplicate catalog WAVs, and legacy 2D `Community-Maps/previews/` images have all been permanently removed (retaining `Community-Maps/previews.json` metadata); the game runs unconditionally in 3D mode, and the 3D icons, logo, previews, web art (`web/front/`), 3D Map Maker atlas, and 3D models in `assets/ui_3d/` and `assets/models_3d/` are this project's own original work. The web build packs `assets/` (including `assets/maps/`, `assets/audio/`, `assets/fonts/`, `assets/metadata/`, `assets/ui_3d/`, and the generated `assets/models_3d/` packs) into its data bundle. The original 1998 files belong to their copyright holders; this project does not own them and cannot license them. The original game's program is not in the repository (see [The original program and reverse engineering](docs/ORIGINAL_PROGRAM.md#the-original-program-is-a-local-reference-not-part-of-the-repository)). If you hold rights to something in this repository and want it removed, open an issue and it will be taken out. Third-party components (SDL2, dr_mp3, Mbed TLS, cgltf, SQLite, Libre Franklin, Electron, ...) keep their own licences: see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+**The original game is not part of that licence.** From the original 1998 game the repository retains **only audio** (`assets/audio/sfx/*.wav`, `assets/audio/music/*.mp3`, and `assets/audio/midi/*.MID`), the map layouts (`Original-Ants/Maps/*.LVL` and their standalone copies in `assets/maps/*.LVL`), and pixel-free animation metadata tables (`assets/metadata/anim_meta.bin`, `asset_catalog/catalog_data.js`, `docs/chd_table4_animations.json`). The retired legacy `.chd` archive (`Original-Ants/ants.chd`), standalone 1998 sprite PNGs, duplicate catalog WAVs, and legacy 2D `Community-Maps/previews/` images have all been permanently removed (retaining `Community-Maps/previews.json` metadata); the game runs unconditionally in 3D mode, and the 3D icons, logo, previews, web art (`web/front/`), 3D Map Maker atlas, and 3D models in `assets/ui_3d/` and `assets/models_3d/` are this project's own original work. The web build packs `assets/` (including `assets/maps/`, `assets/audio/`, `assets/fonts/`, `assets/metadata/`, `assets/ui_3d/`, and the generated `assets/models_3d/` packs) into its data bundle. The original 1998 files belong to their copyright holders; this project does not own them and cannot license them. The original game's program is not in the repository (see [The original program and reverse engineering](docs/ORIGINAL_PROGRAM.md#the-original-program-is-a-local-reference-not-part-of-the-repository)). If you hold rights to something in this repository and want it removed, open an issue and it will be taken out. Third-party components (SDL3, dr_mp3, Mbed TLS, cgltf, SQLite, Libre Franklin, ...) keep their own licences: see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 **The players' maps are not part of that licence either.** `Community-Maps/` holds maps that players of the original game made and shared; each belongs to its maker (the makers were not recorded). [`Community-Maps/README.md`](Community-Maps/README.md) says where they come from, which were repaired and which were left out. If you made one and want it removed, open an issue and it will be taken out.

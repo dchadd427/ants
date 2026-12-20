@@ -13,7 +13,7 @@
 - [ ] Built cleanly with `-DANTS_WERROR=ON` (zero compiler warnings)
 - [ ] Ran `./run_tests.sh --fast`
 - [ ] Ran `python3 tools/check_hygiene.py`
-- [ ] Ran `cd electron-client && npm test` (if `electron-client/` changed)
+- [ ] Ran `node --test web-lobby/tests/*.test.js` (if `web-lobby/` changed)
 
 ## Contributor Checklist
 

@@ -209,9 +209,9 @@ class TheText(unittest.TestCase):
     def test_the_watch_the_share_the_room_and_the_game_links_are_built_in_the_clean_form(self):
         def read(*parts):
             return stats.read(*parts)
-        bridge = read("electron-client", "renderer", "platform_bridge.js")
+        bridge = read("web-lobby", "renderer", "platform_bridge.js")
         self.assertIn("`${baseUrl}/play?${params.toString()}${teamColorsSuffix}`", bridge)                   # (the Watch, Replay, Lobby, and Single Player links of the unified lobby)
-        self.assertIn("/?room=${encodeURIComponent(state.lobby.roomCode)}", read("electron-client", "renderer", "app.js"))
+        self.assertIn("/?room=${encodeURIComponent(state.lobby.roomCode)}", read("web-lobby", "renderer", "app.js"))
         replay_js = read("web", "player_replay.js")
         self.assertIn("window.location.origin + (FILE ? '/play?replay=' + encodeURIComponent(FILE) : '/play?live=' + encodeURIComponent(LIVE_ID || ''))", replay_js)      # (the share link of a replay and of a live match)
         self.assertIn("'/play?replay=' + encodeURIComponent(file) + '&embed=1'", read("web", "match.html"))           # (the replay in its frame)
@@ -254,12 +254,12 @@ class TheRealPagesRun(unittest.TestCase):
                     text = fill(f.read())
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(text)
-            shutil.copyfile(os.path.join(REPO, "electron-client", "renderer", "index.html"), os.path.join(docroot, "lobby.html"))
+            shutil.copyfile(os.path.join(REPO, "web-lobby", "renderer", "index.html"), os.path.join(docroot, "lobby.html"))
             for name in ("styles.css", "themes.css", "map_picker.css", "match_detail.css", "chat_plus.css", "app.js", "platform_bridge.js", "match_detail.js", "match_history.js", "map_picker.js", "chat_plus.js", "ui_modals.js"):
-                shutil.copyfile(os.path.join(REPO, "electron-client", "renderer", name), os.path.join(docroot, name))
+                shutil.copyfile(os.path.join(REPO, "web-lobby", "renderer", name), os.path.join(docroot, name))
             os.makedirs(os.path.join(docroot, "src"), exist_ok=True)
             for name in ("themes.js", "lobby_pool.js", "lobby_teams.js", "map_catalog.js", "protocol_guard.js"):
-                shutil.copyfile(os.path.join(REPO, "electron-client", "src", name), os.path.join(docroot, "src", name))
+                shutil.copyfile(os.path.join(REPO, "web-lobby", "src", name), os.path.join(docroot, "src", name))
             shutil.copytree(os.path.join(REPO, "assets", "ui_3d"), os.path.join(docroot, "assets", "ui_3d"), dirs_exist_ok=True)
             shutil.copyfile(os.path.join(docroot, "shell.html"), os.path.join(docroot, "index.html"))      # (the image's build makes index.html from the shell; the page of the game is a copy of it)
             shutil.copyfile(os.path.join(docroot, "index.html"), os.path.join(docroot, "play.html"))

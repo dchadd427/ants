@@ -3,7 +3,7 @@
 // Makes tests/data/elevation_sidecar/mm_fixture.elev.json: a real Map Maker sidecar, drawn with the Map Maker's own controller
 // (web/front/mapmaker_elevation.js) exactly as a person would (tiers, a slate ramp, a cliff block and the four deck presets), for a 24 x 44 map.
 // The C++ test test_elevation_sidecar reads it next to a blank 24 x 44 map. `node tests/scripts/gen_elevation_sidecar_fixture.js` rewrites the file,
-// `--check` fails when the committed file is not what the Map Maker makes (electron-client/tests/mapmaker_elevation.test.js runs that check).
+// `--check` fails when the committed file is not what the Map Maker makes (web-lobby/tests/mapmaker_elevation.test.js runs that check).
 
 const fs = require('node:fs');
 const path = require('node:path');

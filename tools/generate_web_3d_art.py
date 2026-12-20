@@ -264,7 +264,7 @@ def update_web_cache_busters(hashes: Dict[str, str]) -> int:
         FRONT_DIR / "classic.css",
         WEB_DIR / "map_pages" / "page.html",
         REPO_ROOT / "tools" / "changelog_to_html.py",
-        REPO_ROOT / "electron-client" / "renderer" / "index.html",
+        REPO_ROOT / "web-lobby" / "renderer" / "index.html",
     ] + sorted(WEB_DIR.glob("*.html"))
 
     changed = 0

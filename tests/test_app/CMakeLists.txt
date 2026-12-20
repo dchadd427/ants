@@ -1882,3 +1882,12 @@ endif()
 
 add_test(NAME test_emotes_422 COMMAND test_emotes_422)
 set_tests_properties(test_emotes_422 PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(test_native_lobby_437 test_native_lobby_437.cpp)
+target_link_libraries(test_native_lobby_437 PRIVATE ants_app ants_net ants_ai ants_sim ants_assets)
+if(WIN32)
+    target_link_libraries(test_native_lobby_437 PRIVATE ws2_32 winmm crypt32)
+    ants_copy_sdl3_runtime(test_native_lobby_437)
+endif()
+add_test(NAME test_native_lobby_437 COMMAND test_native_lobby_437)
+set_tests_properties(test_native_lobby_437 PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

@@ -51,8 +51,8 @@ class TheSiteBuild(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.tree = os.path.join(cls.tmp.name, "tree")
         shutil.copytree(os.path.join(REPO, "web"), os.path.join(cls.tree, "web"))
-        shutil.copytree(os.path.join(REPO, "electron-client", "renderer"), os.path.join(cls.tree, "electron-client", "renderer"))
-        shutil.copytree(os.path.join(REPO, "electron-client", "src"), os.path.join(cls.tree, "electron-client", "src"))
+        shutil.copytree(os.path.join(REPO, "web-lobby", "renderer"), os.path.join(cls.tree, "web-lobby", "renderer"))
+        shutil.copytree(os.path.join(REPO, "web-lobby", "src"), os.path.join(cls.tree, "web-lobby", "src"))
         os.makedirs(os.path.join(cls.tree, "assets", "ui_3d"), exist_ok=True)
         for icon in ("app_icon_3d.png", "ants_logo.png"):
             shutil.copy2(os.path.join(REPO, "assets", "ui_3d", icon), os.path.join(cls.tree, "assets", "ui_3d", icon))
@@ -118,7 +118,8 @@ class TheSiteBuild(unittest.TestCase):
         try:
             for path, page in (("", "lobby.html"), ("?join=X", "index.html"), ("play", "play.html"), ("matches", "matches.html"), ("mapmaker", "mapmaker.html")):
                 with urllib.request.urlopen(address + path, timeout=30) as answer:
-                    self.assertEqual(answer.read().decode("utf-8"), read(os.path.join(self.dist, page)), path)
+                    with open(os.path.join(self.dist, page), "rb") as expected:
+                        self.assertEqual(answer.read(), expected.read(), path)
         finally:
             server.shutdown()
             server.server_close()

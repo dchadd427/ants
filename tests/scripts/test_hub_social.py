@@ -39,8 +39,8 @@ def make_world(limits=None):
 
 
 def extract_chat_talk_emojis():
-    """Decode all single-codepoint emojis from electron-client/renderer/chat_talk.js GROUPS table."""
-    talk_path = os.path.join(REPO, "electron-client", "renderer", "chat_talk.js")
+    """Decode all single-codepoint emojis from web-lobby/renderer/chat_talk.js GROUPS table."""
+    talk_path = os.path.join(REPO, "web-lobby", "renderer", "chat_talk.js")
     with open(talk_path, "r", encoding="utf-8") as fh:
         src = fh.read()
     m = re.search(r"var GROUPS = \[(.*?)\n    \];", src, re.DOTALL)

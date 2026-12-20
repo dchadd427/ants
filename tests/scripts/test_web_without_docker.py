@@ -145,7 +145,7 @@ class TheDockerIgnore(unittest.TestCase):
             self.assertFalse(ignore.excluded(path), path)
         for path in (".git/config", ".git/objects/ab/cdef", ".github/workflows/ci.yml", "tests/scripts/x.py", "docs/WORKFLOW.md", "README.md", "AGENTS.md", "run_tests.sh", "start_game.sh",
                      "build_web/index.js", "build/x", "dist/x", "Original-Ants/ants.chd", "Original-Ants/Ants.exe", "Original-Ants/ddraw.dll", "Original-Ants/Shaders/a.glsl", "Original-Ants/chat.txt",
-                     "asset_catalog/index.html", "electron-client/release/app.exe", "electron-client/tests/app.test.js", "assets/models_3d/ants_3d.pack", ".local-server/db.sqlite", "results/match.rep", "server.key", "cert.pem", "scratch/web/x",
+                     "asset_catalog/index.html", "web-lobby/release/app.exe", "web-lobby/tests/app.test.js", "assets/models_3d/ants_3d.pack", ".local-server/db.sqlite", "results/match.rep", "server.key", "cert.pem", "scratch/web/x",
                      ".claude/settings.json", ".DS_Store", "web/.DS_Store"):
             self.assertTrue(ignore.excluded(path), path)
 
@@ -153,7 +153,7 @@ class TheDockerIgnore(unittest.TestCase):
         ignore = wd.DockerIgnore(read(".dockerignore"))
         for folder in (".git", ".git/refs", ".git/refs/heads", "src", "src/ants_app", "assets", "assets/maps"):
             self.assertTrue(ignore.may_contain_included(folder), folder)
-        for folder in (".git/objects", "tests", "docs", "docs/reverse_engineering", "scratch", "build_web", ".github", "Original-Ants", "Original-Ants/Shaders", "asset_catalog", "electron-client/tests", "assets/models_3d"):          # (nothing of docs/ or Original-Ants/ is in the context)
+        for folder in (".git/objects", "tests", "docs", "docs/reverse_engineering", "scratch", "build_web", ".github", "Original-Ants", "Original-Ants/Shaders", "asset_catalog", "web-lobby/tests", "assets/models_3d"):          # (nothing of docs/ or Original-Ants/ is in the context)
             self.assertFalse(ignore.may_contain_included(folder), folder)
 
     def test_the_matching_rules(self):

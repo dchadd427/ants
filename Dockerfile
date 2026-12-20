@@ -223,10 +223,10 @@ RUN ORIGIN="$(head -n 1 /src/web/SITE_ORIGIN | tr -d '[:space:]')" && \
     test -s /src/map_site/html/map_pages/map/treasure.html && test -s /src/map_site/html/map_pages/library/1.html && test -s /src/map_site/html/map_library_data.js && test -s /src/map_site/addresses.txt && \
     ! grep -rlE '@@(TITLE|DESCRIPTION|CANONICAL|IMAGE|BODY|SCRIPTS|GAME_VERSION|BUILD_ID|BUILD_DATE)@@' /src/map_site/html
 
-# The front page (electron-client/renderer/index.html) is stamped with the site's address in the same layer as the pages of web/ (its share card names the address),
+# The front page (web-lobby/renderer/index.html) is stamped with the site's address in the same layer as the pages of web/ (its share card names the address),
 # and gets the web update-reload banner (update_notice.css/js + data-version/data-build/data-built on header.topnav) so browser visitors see build info and new deploys immediately without affecting Electron: the runner takes the finished file from here.
 ARG ANTS_BUILD_NUMBER=
-COPY electron-client/renderer/index.html /src/lobby.html
+COPY web-lobby/renderer/index.html /src/lobby.html
 RUN GAME_VERSION="v$(head -n 1 /src/VERSION | tr -d '[:space:]')" && \
     BUILD_ID="$(cat /src/build_id.txt)" && \
     BUILD_DATE="$(cat /src/build_date.txt)" && \
@@ -255,11 +255,11 @@ RUN ORIGIN="$(head -n 1 /src/web/SITE_ORIGIN | tr -d '[:space:]')" && \
 
 # Stamp local CSS/JS references across all built HTML pages with a deterministic content hash so browsers never serve stale stylesheets or scripts after a deploy.
 COPY tools/stamp_web_assets.py /src/tools/stamp_web_assets.py
-COPY electron-client/renderer/*.css electron-client/renderer/*.js /src/electron-client/renderer/
-COPY electron-client/src/*.js /src/electron-client/src/
+COPY web-lobby/renderer/*.css web-lobby/renderer/*.js /src/web-lobby/renderer/
+COPY web-lobby/src/*.js /src/web-lobby/src/
 RUN python3 tools/stamp_web_assets.py \
         --auto-hash /src/web \
-        --auto-hash /src/electron-client \
+        --auto-hash /src/web-lobby \
         /src/build_web/src/ants_app/index.html \
         /src/lobby.html \
         /src/matches.html \
@@ -326,11 +326,11 @@ COPY web/front/ /usr/share/nginx/html/front/
 # The two pages for an address that is not there (404) and for an error of the web server itself (500, 502, 503, 504): static, in the Classic look, named by the error_page lines of docker/nginx.conf, which send them with the status of the error
 COPY web/404.html web/50x.html /usr/share/nginx/html/
 
-# The front page, the unified Ants & Uncles lobby UI (electron-client/renderer/): served at "/" via /lobby.html (while /?join= and /play serve the WebAssembly game); the old address /four.html redirects to "/".
+# The front page, the unified Ants & Uncles lobby UI (web-lobby/renderer/): served at "/" via /lobby.html (while /?join= and /play serve the WebAssembly game); the old address /four.html redirects to "/".
 COPY --from=builder /src/lobby.html /usr/share/nginx/html/lobby.html
-COPY electron-client/renderer/styles.css electron-client/renderer/themes.css electron-client/renderer/map_picker.css electron-client/renderer/match_detail.css electron-client/renderer/chat_plus.css electron-client/renderer/chat_images.css electron-client/renderer/chat_talk.css /usr/share/nginx/html/
-COPY electron-client/renderer/app.js electron-client/renderer/platform_bridge.js electron-client/renderer/auth_popup_done.js electron-client/renderer/name_sheet.js electron-client/renderer/match_detail.js electron-client/renderer/match_history.js electron-client/renderer/map_picker.js electron-client/renderer/chat_plus.js electron-client/renderer/chat_images.js electron-client/renderer/chat_talk.js electron-client/renderer/ui_modals.js electron-client/renderer/hotkeys_ui.js electron-client/renderer/gamepad_ui.js /usr/share/nginx/html/
-COPY electron-client/src/themes.js electron-client/src/lobby_pool.js electron-client/src/lobby_teams.js electron-client/src/map_catalog.js electron-client/src/settings_ini.js electron-client/src/build_info.js electron-client/src/protocol_guard.js /usr/share/nginx/html/src/
+COPY web-lobby/renderer/styles.css web-lobby/renderer/themes.css web-lobby/renderer/map_picker.css web-lobby/renderer/match_detail.css web-lobby/renderer/chat_plus.css web-lobby/renderer/chat_images.css web-lobby/renderer/chat_talk.css /usr/share/nginx/html/
+COPY web-lobby/renderer/app.js web-lobby/renderer/platform_bridge.js web-lobby/renderer/auth_popup_done.js web-lobby/renderer/name_sheet.js web-lobby/renderer/match_detail.js web-lobby/renderer/match_history.js web-lobby/renderer/map_picker.js web-lobby/renderer/chat_plus.js web-lobby/renderer/chat_images.js web-lobby/renderer/chat_talk.js web-lobby/renderer/ui_modals.js web-lobby/renderer/hotkeys_ui.js web-lobby/renderer/gamepad_ui.js /usr/share/nginx/html/
+COPY web-lobby/src/themes.js web-lobby/src/lobby_pool.js web-lobby/src/lobby_teams.js web-lobby/src/map_catalog.js web-lobby/src/settings_ini.js web-lobby/src/build_info.js web-lobby/src/protocol_guard.js /usr/share/nginx/html/src/
 COPY assets/ui_3d/app_icon_3d.png assets/ui_3d/ants_logo.png /usr/share/nginx/html/assets/ui_3d/
 COPY assets/ui_3d/emojis/ /usr/share/nginx/html/assets/ui_3d/emojis/
 COPY assets/ui_3d/lobby_art/ /usr/share/nginx/html/assets/ui_3d/lobby_art/

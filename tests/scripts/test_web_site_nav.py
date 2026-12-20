@@ -438,7 +438,7 @@ class TheLiveMark(unittest.TestCase):
             self.assertEqual([i["cls"] for i in result["items"] if "12" in i["text"]], [], page)
 
     def test_the_front_page_has_no_mark_and_no_bar_script(self):
-        page = read("electron-client", "renderer", "index.html")
+        page = read("web-lobby", "renderer", "index.html")
         self.assertNotIn("sblive", page)
         self.assertNotIn("site_nav.js", page)
 
@@ -494,9 +494,9 @@ class TheUnifiedTopnav(unittest.TestCase):
         topnav_css = read("web", "front", "topnav.css")
         for token in (".role-badge", ".role-badge.admin", ".role-badge.mod", ".stats-sep", ".btn-admin.active", ".topnav.topnav--site"):
             self.assertIn(token, topnav_css, token)
-        self.assertIsNone(re.search(r"^\.role-badge\s*\{", read("electron-client", "renderer", "styles.css"), re.M))
+        self.assertIsNone(re.search(r"^\.role-badge\s*\{", read("web-lobby", "renderer", "styles.css"), re.M))
         self.assertNotIn('style="opacity:.35"', read("web", "shell.html"))
-        self.assertNotIn('style="opacity:.35"', read("electron-client", "renderer", "index.html"))
+        self.assertNotIn('style="opacity:.35"', read("web-lobby", "renderer", "index.html"))
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed: site_topnav.js was not run")
     def test_site_topnav_behavior_and_admin_gating_in_node(self):

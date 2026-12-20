@@ -77,7 +77,7 @@ class ThePage(unittest.TestCase):
         hooks = read("web", "site", "site_hooks.js")
         self.assertEqual(hooks.count("/stats/local"), 1)                                    # ... and one place posts a report
         self.assertIn("win.fetch('/stats/local', { method: 'POST', keepalive: true })", hooks)
-        self.assertNotIn("/stats/local", read("electron-client", "renderer", "app.js"))
+        self.assertNotIn("/stats/local", read("web-lobby", "renderer", "app.js"))
 
     def test_nothing_else_of_the_site_posts_a_report(self):
         for name in ("Dockerfile", os.path.join("docker", "nginx.conf")):

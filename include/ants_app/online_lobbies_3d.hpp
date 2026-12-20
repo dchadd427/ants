@@ -38,6 +38,8 @@ struct LobbyCardView {
     std::string map_title;        // e.g. "TREASURE"
     std::string host_name;
     HubClientPlatform host_platform{HubClientPlatform::Unknown};
+    uint8_t bots{0};
+    uint8_t free_seats{3};
     uint8_t people{1};
     uint8_t capacity{4};
     uint8_t game_mode{0};         // 0 = Highest Score, 1 = 187 Kills

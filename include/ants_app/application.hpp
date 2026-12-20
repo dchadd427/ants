@@ -61,6 +61,7 @@
 #include "ants_app/lobby_directory.hpp"
 #include "ants_app/online_lobbies_3d.hpp"
 #include "ants_app/start_menu.hpp"
+#include "ants_app/native_lobby.hpp"
 #include "ants_app/start_menu_3d.hpp"
 #include "ants_app/ui_transition.hpp"
 #include "ants_app/replay_view.hpp"
@@ -294,6 +295,7 @@ struct ApplicationConfig {
     /// --seat, --bot, --headless, --screenshot, --player / -pnum, --select-ant, --select-base, --open-menu, --scorecard) and with --start-menu, which forces it (also headless, for the tests
     /// and the screenshots). A config that is made by hand has it off, which is the game without a menu exactly; the web build never shows it (its page has its own controls).
     bool start_menu{false};
+    int lobby_preview{0};
     /// --server wss://HOST[/PATH] or HOST[:PORT]: the game server of the menu's Join and Host. Empty: the settings key `server`, else wss://play.playants.org/ws (start_menu.hpp parse_server).
     std::string server;
     /// For the tests: the system clipboard that the menu pastes from and copies the room's code to (empty: SDL's), and the name lookup of the menu's connection (empty: the system's)
@@ -932,6 +934,11 @@ private:
     MapSelectScreen map_select_;
     ui_3d::StartMenu3D start_menu_3d_;
     ui_3d::OnlineLobbies3D online_lobbies_3d_;
+    NativeLobby native_lobby_;
+    bool native_room() const noexcept;
+    void handle_native_lobby(const SDL_Event& event);
+    void render_native_lobby();
+    void prepare_native_lobby();
     ui_3d::MapSelect3D map_select_3d_;
     ui_3d::LaunchSync3D launch_sync_3d_;
     std::string launch_sync_backdrop_map_;

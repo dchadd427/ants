@@ -518,7 +518,7 @@ class TheLinuxImage(unittest.TestCase):
 
 
 class LightChecks(unittest.TestCase):
-    """A pull request that changes docs, web, electron-client, hub, mutant lists, or web/hub tests only (tools/ci_light.sh decides, tests/scripts/test_ci_light.py tests it) skips heavy C++ legs (and web_build when no web files changed)."""
+    """A pull request that changes docs, web, web-lobby, hub, mutant lists, or web/hub tests only (tools/ci_light.sh decides, tests/scripts/test_ci_light.py tests it) skips heavy C++ legs (and web_build when no web files changed)."""
 
     def test_the_first_job_runs_the_script_with_the_ids_of_the_commits_and_nothing_of_the_text_of_the_pull_request(self):
         block = "\n".join(job_block("changes"))
@@ -824,10 +824,10 @@ class TheChecksCanFail(unittest.TestCase):
         self.assertEqual(problems, [])
 
     def test_a_light_answer_that_skips_the_wrong_jobs_is_found(self):
-        lin_if = "    # Skipped for a light change (docs, web, hub, or electron-client only; the job `changes`): no C++ files changed; it does not run when that job failed (the small job `linux` then fails).\n    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.light != 'true' }}"
+        lin_if = "    # Skipped for a light change (docs, web, hub, or web-lobby only; the job `changes`): no C++ files changed; it does not run when that job failed (the small job `linux` then fails).\n    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.light != 'true' }}"
         mac_if = "    # Skipped for a change of web pages, documents and page tests only (the job `changes`); it does not run when that job failed (the small job `macos` then fails).\n    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.light != 'true' }}"
         win_if = "    # of its name, which is why the required name is carried by the small job below, and not by these legs. It does not run when `changes` failed (the small job then fails).\n    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.light != 'true' }}"
-        web_if = "    # Skipped for a non-web light change (docs, hub, or electron-client only; the job `changes`); it does not run when that job failed (the small job `web` then fails).\n    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.skip_web != 'true' }}"
+        web_if = "    # Skipped for a non-web light change (docs, hub, or web-lobby only; the job `changes`); it does not run when that job failed (the small job `web` then fails).\n    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.skip_web != 'true' }}"
         for job, job_if in (("linux_tests", lin_if), ("macos_tests", mac_if), ("windows_tests", win_if)):
             problems = self.judged(job_if, job_if.replace(" && needs.changes.outputs.light != 'true'", ""), problems_of_the_light_checks)
             self.assertTrue(any("%s runs when the first job says 'true'" % job in p for p in problems), problems)

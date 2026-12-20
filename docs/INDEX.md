@@ -4,6 +4,8 @@ Complete index of player, operator, contributor, and reverse-engineering documen
 
 ## Playing & Controls
 
+- [Native multiplayer room browser and staging](native-sdl3-multiplayer-lobby-437.md)
+
 - [Play in the browser](PLAY_IN_BROWSER.md): game page behavior, sound, hidden tabs, wake lock, and input prediction
 - [The front page and the site's addresses](PLAY_IN_BROWSER_HOME.md): lobby, rooms, rejoining, page addresses, and the Legal page
 - [Setting up a match in the browser](PLAY_MATCH_SETUP.md): player maps, map picker, game modes, and Fog of War

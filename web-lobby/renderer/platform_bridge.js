@@ -163,11 +163,7 @@
     'ants.mapview',
     'ants.lobby.gameType',
   ];
-  const HAS_ELECTRON_BRIDGE =
-    typeof root.antsBridge === 'object' &&
-    root.antsBridge !== null &&
-    typeof root.antsBridge.getPlatformInfo === 'function';
-  const DEFAULT_GRAPHICS_QUALITY = HAS_ELECTRON_BRIDGE ? 'high' : 'medium';
+  const DEFAULT_GRAPHICS_QUALITY = 'medium';
 
   const FALLBACK_DEFAULT_HOTKEYS = Object.freeze({
     select_all: 'Ctrl+A',
@@ -221,7 +217,7 @@
     serverUrl: DEFAULT_SERVER_URL,
     devMode: false,
     gameBinaryPath: '',
-    displayMode: HAS_ELECTRON_BRIDGE ? 'borderless' : 'windowed',
+    displayMode: 'windowed',
     resolution: '',
     webResolution: DEFAULT_WEB_RESOLUTION,
     displayIndex: 0,
@@ -250,11 +246,11 @@
     musicVolume: 65,
     weatherVolume: 50,
     cantGoVolume: 50,
-    displayMode: HAS_ELECTRON_BRIDGE ? 'borderless' : 'windowed',
+    displayMode: 'windowed',
     monitor: 0,
     resolution: '',
     webResolution: DEFAULT_WEB_RESOLUTION,
-    fullscreen: HAS_ELECTRON_BRIDGE,
+    fullscreen: false,
     aspect: 'auto',
     graphicsQuality: DEFAULT_GRAPHICS_QUALITY,
     shadows: true,
@@ -2037,191 +2033,7 @@
     };
   }
 
-  function createElectronAdapter(bridge) {
-    return {
-      isElectron: true,
-      getPlatformInfo: () => bridge.getPlatformInfo(),
-      listMaps: () => bridge.listMaps(),
-      cacheMapThumb: (mapName, hash) =>
-        typeof bridge.cacheMapThumb === 'function'
-          ? bridge.cacheMapThumb(mapName, hash)
-          : Promise.resolve({ ok: false }),
-      onMapsUpdated: (callback) =>
-        typeof bridge.onMapsUpdated === 'function' ? bridge.onMapsUpdated(callback) : () => {},
-      fetchMatchHistory: (options) => bridge.fetchMatchHistory(options),
-      fetchMatchDetail: (id) =>
-        typeof bridge.fetchMatchDetail === 'function'
-          ? bridge.fetchMatchDetail(id)
-          : bridge.fetchMatchHistory({ action: 'detail', id }),
-      fetchDeathMap: (mapName) =>
-        typeof bridge.fetchDeathMap === 'function'
-          ? bridge.fetchDeathMap(mapName)
-          : bridge.fetchMatchHistory({ action: 'deaths', map: mapName }),
-      loadSettings: () => bridge.loadSettings(),
-      saveSettings: (patch) => bridge.saveSettings(patch),
-      loadGameSettings: () => bridge.loadGameSettings(),
-      saveGameSettings: (patch) => bridge.saveGameSettings(patch),
-      async resetAllSettings() {
-        clearUiPreferenceStorage();
-        if (typeof bridge.resetAllSettings === 'function') {
-          return bridge.resetAllSettings();
-        }
-        const savedGame = await bridge.saveGameSettings({
-          ...DEFAULT_GAME_SETTINGS,
-          hotkeys: cloneDefaultHotkeys(),
-        });
-        const savedClient = await bridge.saveSettings({
-          ...DEFAULT_SETTINGS,
-        });
-        return { settings: savedClient, gameSettings: savedGame };
-      },
-      fetchHubState: () => bridge.fetchHubState(),
-      assignShard() {
-        if (typeof bridge.assignShard !== 'function') {
-          return Promise.resolve({ ok: true, shard: 'default', wsPath: '/ws', singleShard: true, noReadyShard: false });
-        }
-        return Promise.resolve(bridge.assignShard())
-          .then((res) => {
-            if (!res || typeof res !== 'object') {
-              return { ok: true, shard: 'default', wsPath: '/ws', singleShard: true, noReadyShard: false };
-            }
-            if (res.noReadyShard) {
-              return {
-                ok: false,
-                shard: '',
-                wsPath: '/ws',
-                singleShard: false,
-                noReadyShard: true,
-                error: typeof res.error === 'string' && res.error ? res.error : 'All game servers are currently draining. Please try again shortly.',
-              };
-            }
-            return {
-              ok: Boolean(res.ok !== false),
-              shard: typeof res.shard === 'string' && res.shard ? res.shard : 'default',
-              wsPath: normalizeShardWsPath(res.wsPath),
-              singleShard: Boolean(res.singleShard),
-              noReadyShard: false,
-            };
-          })
-          .catch(() => ({ ok: true, shard: 'default', wsPath: '/ws', singleShard: true, noReadyShard: false }));
-      },
-      fetchHubPlayIdentity() {
-        if (typeof bridge.fetchHubPlayIdentity !== 'function') {
-          return Promise.resolve({ ok: false, authed: false, name: '', pass: '', you: null });
-        }
-        return Promise.resolve(bridge.fetchHubPlayIdentity())
-          .then((res) => {
-            if (!res || typeof res !== 'object') {
-              return { ok: false, authed: false, name: '', pass: '', you: null };
-            }
-            const name = typeof res.name === 'string' ? res.name.trim() : '';
-            const rawPass = typeof res.pass === 'string' ? res.pass.trim() : '';
-            const pass = /^[0-9]{1,12}\.[0-9a-f]{32}$/.test(rawPass) ? rawPass : '';
-            return {
-              ok: true,
-              authed: Boolean(res.authed || name),
-              name,
-              pass,
-              you: res.you && typeof res.you === 'object' ? res.you : null,
-            };
-          })
-          .catch(() => ({ ok: false, authed: false, name: '', pass: '', you: null }));
-      },
-      checkActiveMatch: () =>
-        typeof bridge.checkActiveMatch === 'function'
-          ? bridge.checkActiveMatch()
-          : Promise.resolve({ ok: true, match: null }),
-      saveActiveMatch: (payload) =>
-        typeof bridge.saveActiveMatch === 'function'
-          ? bridge.saveActiveMatch(payload)
-          : Promise.resolve({ ok: false }),
-      clearActiveMatch: (payload) =>
-        typeof bridge.clearActiveMatch === 'function'
-          ? bridge.clearActiveMatch(payload)
-          : Promise.resolve({ ok: false }),
-      rejoinActiveMatch: (options) =>
-        typeof bridge.rejoinActiveMatch === 'function'
-          ? bridge.rejoinActiveMatch(options)
-          : Promise.resolve({ ok: false, error: 'Rejoin is unavailable.' }),
-      loginDiscord: () => (typeof bridge.loginDiscord === 'function' ? bridge.loginDiscord() : Promise.resolve({ ok: false })),
-      logoutDiscord: () => (typeof bridge.logoutDiscord === 'function' ? bridge.logoutDiscord() : Promise.resolve({ ok: false })),
-      openAdminPage: () =>
-        typeof bridge.openAdminWindow === 'function'
-          ? bridge.openAdminWindow()
-          : Promise.resolve({ ok: false, error: 'Admin window is unavailable.' }),
-      async uploadChatImage(blobOrBytes, onProgress) {
-        if (typeof bridge.uploadChatImage !== 'function') {
-          return { ok: false, status: 503, error: 'off' };
-        }
-        let payload = blobOrBytes;
-        if (blobOrBytes && typeof blobOrBytes.arrayBuffer === 'function') {
-          payload = new Uint8Array(await blobOrBytes.arrayBuffer());
-        } else if (blobOrBytes instanceof ArrayBuffer) {
-          payload = new Uint8Array(blobOrBytes);
-        }
-        if (typeof onProgress === 'function') onProgress(20);
-        const res = await bridge.uploadChatImage(payload);
-        if (res && res.ok && typeof onProgress === 'function') onProgress(100);
-        return res || { ok: false, status: 0, error: 'wrong' };
-      },
-      saveChatImage: (imgPath, suggestedName) =>
-        typeof bridge.saveChatImage === 'function'
-          ? bridge.saveChatImage(imgPath, suggestedName)
-          : Promise.resolve({ ok: false, error: 'Save is unavailable.' }),
-      checkForUpdates: () => (typeof bridge.checkForUpdates === 'function' ? bridge.checkForUpdates() : Promise.resolve({ ok: true, status: 'dev' })),
-      installUpdate: () => (typeof bridge.installUpdate === 'function' ? bridge.installUpdate() : Promise.resolve({ ok: false })),
-      onUpdaterStatus: (callback) => (typeof bridge.onUpdaterStatus === 'function' ? bridge.onUpdaterStatus(callback) : () => {}),
-      launchGame: (options) => bridge.launchGame(options),
-      onGameStatus: (callback) => bridge.onGameStatus(callback),
-      onDeeplinkJoin: (callback) => {
-        if (typeof callback !== 'function') return () => {};
-        return typeof bridge.onDeeplinkJoin === 'function'
-          ? bridge.onDeeplinkJoin((payload) => {
-              const room = typeof payload === 'string' ? payload : payload && typeof payload.room === 'string' ? payload.room : '';
-              if (room) callback(room);
-            })
-          : () => {};
-      },
-      onSystemWake: (callback) =>
-        typeof bridge.onSystemWake === 'function' ? bridge.onSystemWake(callback) : () => {},
-      onCloseRequested: (callback) =>
-        typeof bridge.onCloseRequested === 'function' ? bridge.onCloseRequested(callback) : () => {},
-      resolveWindowClose: (payload) =>
-        typeof bridge.resolveWindowClose === 'function'
-          ? bridge.resolveWindowClose(payload)
-          : Promise.resolve({ ok: false, action: 'cancel' }),
-      getLoginItemSettings: () =>
-        typeof bridge.getLoginItemSettings === 'function'
-          ? bridge.getLoginItemSettings()
-          : Promise.resolve({ ok: true, supported: false, openAtLogin: false }),
-      setLoginItemSettings: (enabled) =>
-        typeof bridge.setLoginItemSettings === 'function'
-          ? bridge.setLoginItemSettings(Boolean(enabled))
-          : Promise.resolve({ ok: false, supported: false, openAtLogin: false }),
-      setDiscordPresence: (presence) =>
-        typeof bridge.setDiscordPresence === 'function'
-          ? bridge.setDiscordPresence(presence)
-          : Promise.resolve({ ok: false }),
-      openExternal: (url) =>
-        typeof bridge.openExternal === 'function'
-          ? bridge.openExternal(url)
-          : Promise.resolve({ ok: false }),
-      loadCloudSettings: () =>
-        typeof bridge.loadCloudSettings === 'function'
-          ? bridge.loadCloudSettings()
-          : Promise.resolve({ ok: false, status: 0, settings: null, updated: 0 }),
-      saveCloudSettings: (patch) =>
-        typeof bridge.saveCloudSettings === 'function'
-          ? bridge.saveCloudSettings(patch)
-          : Promise.resolve({ ok: false, status: 0, settings: null, updated: 0 }),
-      requestAttention: () =>
-        typeof bridge.requestAttention === 'function'
-          ? bridge.requestAttention()
-          : Promise.resolve({ ok: false, flashed: false }),
-    };
-  }
-
-  const adapter = HAS_ELECTRON_BRIDGE ? createElectronAdapter(root.antsBridge) : createWebBridge();
+  const adapter = createWebBridge();
   adapter.APP_VERSION = APP_VERSION;
   adapter.computeLobbyPool = computeLobbyPool;
   adapter.parseRoomSlot = parseRoomSlot;

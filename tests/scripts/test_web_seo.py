@@ -94,7 +94,7 @@ class Head(html.parser.HTMLParser):
 def served_pages():
     """{address: the page's text} of every page that docker/nginx.conf serves from a file of its own."""
     files = {
-        "/": stats.read("electron-client", "renderer", "index.html"),
+        "/": stats.read("web-lobby", "renderer", "index.html"),
         "/asset_catalog/": stats.read("asset_catalog", "index.html"),
     }
     for address, name in re.findall(r"location = (/[a-z]+) \{\s*rewrite \^ /([a-z]+)\.html last;", CONF):

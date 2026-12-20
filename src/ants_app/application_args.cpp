@@ -547,6 +547,9 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                     if (cfg.startup_error.empty()) cfg.startup_error = "--server " + cfg.server + ": non-production and local/loopback server addresses are disabled in release builds";
                 }
             }
+        } else if (std::strcmp(argv[i], "--preview-browser") == 0 || std::strcmp(argv[i], "--preview-room") == 0) {
+            cfg.lobby_preview = std::strcmp(argv[i], "--preview-room") == 0 ? 2 : 1;
+            menu_forced = true;
         } else if (std::strcmp(argv[i], "--start-menu") == 0) {                // forces the start menu (also headless, with --screenshot: the tests and the screenshots)
             menu_forced = true;
         } else if (std::strcmp(argv[i], "--aspect") == 0) {                      // --aspect NAME: a name of the shape table (canvas_layout.hpp kAspectTable)

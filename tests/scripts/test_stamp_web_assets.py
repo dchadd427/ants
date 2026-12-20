@@ -71,7 +71,7 @@ class TestStampWebAssets(unittest.TestCase):
 
     def test_real_repo_html_pages_and_csp_preservation(self):
         pages = [
-            "electron-client/renderer/index.html",
+            "web-lobby/renderer/index.html",
             "web/matches.html",
             "web/match.html",
             "web/admin.html",

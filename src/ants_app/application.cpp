@@ -729,7 +729,8 @@ bool Application::init(const ApplicationConfig& config) {
             state_ = AppState::Loading;
             intro_ticks_ = 0;
         } else if (menu_enabled_) {
-            enter_start_menu();
+            if (config_.lobby_preview) enter_online_lobbies();
+            else enter_start_menu();
         } else {
             enter_map_select();
         }
