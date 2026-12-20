@@ -539,11 +539,24 @@
   line-height: 1.4;
 }
 
+.chat-line-main.has-jumbo-emoji {
+  align-items: center;
+}
+
 .chat-line-main .chat-text {
   color: var(--text);
   flex: 1;
   min-width: 0;
   word-break: break-word;
+}
+
+.chat-text.is-jumbo-emoji {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 0;
+  line-height: 1;
 }
 
 .chat-author-btn {
@@ -863,8 +876,8 @@
 }
 
 .chat-react-opt {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   font-size: 15px;
   display: inline-flex;
@@ -905,8 +918,9 @@
 }
 
 .chat-react-tip-icon.ants-emoji {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
+  margin: 0;
   vertical-align: middle;
   flex-shrink: 0;
 }
@@ -939,9 +953,9 @@
 .chat-react-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 20px;
-  padding: 0 6px;
+  gap: 5px;
+  height: 24px;
+  padding: 0 7px;
   border-radius: 999px;
   font-size: 11px;
   background: var(--glass-card);
@@ -949,6 +963,12 @@
   color: var(--text-dim);
   cursor: pointer;
   transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.chat-react-emoji {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
 }
 
 .chat-react-pill:hover {
@@ -1479,15 +1499,82 @@
   border-color: var(--border);
 }
 
+/* ==================== RICH VISUAL EMOJI COMPOSER ==================== */
+.chat-input-field.chat-input-backing {
+  display: none !important;
+}
+
+.chat-rich-input {
+  position: relative;
+  display: block;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  overflow-x: hidden;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.chat-rich-input.is-empty::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  user-select: none;
+}
+
+.chat-rich-input.is-disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .ants-emoji {
-  width: 1.55em;
-  height: 1.55em;
-  vertical-align: -0.38em;
+  width: 26px;
+  height: 26px;
+  margin: 0 1px;
+  vertical-align: -7px;
   object-fit: contain;
   pointer-events: none;
 }
-.chat-react-emoji .ants-emoji { width: 17px; height: 17px; }
-.chat-react-opt .ants-emoji { width: 23px; height: 23px; }
+.chat-text.is-jumbo-emoji .ants-emoji {
+  width: 38px;
+  height: 38px;
+  margin: 0;
+  vertical-align: middle;
+}
+.chat-composer-emoji.ants-emoji {
+  width: 22px;
+  height: 22px;
+  margin: 0 1px;
+  vertical-align: -6px;
+  display: inline-block;
+  user-select: none;
+}
+.chat-ac-row .ants-emoji {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+.chat-reply-quote-text .ants-emoji,
+.chat-reply-bar-snippet .ants-emoji {
+  width: 16px;
+  height: 16px;
+  margin: 0 1px;
+  vertical-align: -3px;
+}
+.chat-react-emoji .ants-emoji { width: 19px; height: 19px; margin: 0; vertical-align: middle; }
+.chat-react-opt .ants-emoji { width: 25px; height: 25px; margin: 0; vertical-align: middle; }
 .emoji-setting { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; }
 .emoji-setting input { appearance: none; margin: 0; cursor: pointer; }
 .emoji-setting input:checked { background: var(--gold); border-color: var(--border-gold); }

@@ -1628,7 +1628,10 @@
         }),
         isLobbyChatInputFocused: () => {
           const inputEl = $('roomChatInput');
-          return Boolean(inputEl && document.activeElement === inputEl);
+          return Boolean(
+            inputEl &&
+            (document.activeElement === inputEl || (inputEl._antsRichInput && document.activeElement === inputEl._antsRichInput))
+          );
         },
         ensureChatExpanded: (tab) => {
           setMobilePlayersDrawer(false);
@@ -10266,7 +10269,7 @@
     }
 
     const autoResizeChatInput = (el) => {
-      if (!el || el.tagName !== 'TEXTAREA') return;
+      if (!el || el.tagName !== 'TEXTAREA' || el._antsRichInput) return;
       el.style.height = 'auto';
       const maxH = window.innerWidth <= 768 ? 132 : 120;
       const nextH = Math.min(el.scrollHeight || 0, maxH);

@@ -218,6 +218,26 @@
 
   // Skip URLs and leave compound emoji (skin tones, joined sequences) intact.
   const emojiPattern = /\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s]+|:[a-z0-9+-]+:|(?<![\p{L}\p{N}_/])(?:>:\(|:-?[()D]|<3|B\)|:O|;-?\))(?=$|[\s.,!?;)\]])|(?<!\u200d)\p{Extended_Pictographic}\ufe0f?(?![\ufe0f\u200d\p{Emoji_Modifier}])/gu;
+  // Composer live pattern: matches completed :shortcodes: and mapped Unicode emojis while leaving partial :ant and ASCII faces untouched during typing.
+  const composerEmojiPattern = /\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s]+|:[a-z0-9+-]+:|(?<!\u200d)\p{Extended_Pictographic}\ufe0f?(?![\ufe0f\u200d\p{Emoji_Modifier}])/gu;
+
+  function isJumboEmojiMessage(text) {
+    const str = String(text || '').trim();
+    if (!str) return false;
+    let count = 0;
+    let cursor = 0;
+    for (const match of str.matchAll(emojiPattern)) {
+      const token = match[0];
+      const name = aliases.get(token.replace(/\ufe0f/g, ''));
+      if (!name) return false;
+      if (str.slice(cursor, match.index).trim() !== '') return false;
+      count++;
+      if (count > 3) return false;
+      cursor = match.index + token.length;
+    }
+    if (str.slice(cursor).trim() !== '') return false;
+    return count >= 1 && count <= 3;
+  }
 
   function appendEmojiText(container, text, opts) {
     const doc = container.ownerDocument || document;
@@ -2549,7 +2569,9 @@
       left.appendChild(createEl('span', 'chat-reply-bar-author', activeReply.author));
       if (activeReply.text) {
         const snippet = activeReply.text.length > 90 ? `${activeReply.text.slice(0, 90)}\u2026` : activeReply.text;
-        left.appendChild(createEl('span', 'chat-reply-bar-snippet', snippet));
+        const snippetEl = createEl('span', 'chat-reply-bar-snippet');
+        appendEmojiText(snippetEl, snippet, { omitTitle: true });
+        left.appendChild(snippetEl);
       }
       bar.appendChild(left);
       const cancelBtn = createEl('button', 'chat-reply-bar-close', '\u00d7');
@@ -2580,12 +2602,678 @@
     }
 
     // ==================== SLASH & @MENTION AUTOCOMPLETE + COMPOSER ====================
+    function mountRichEmojiComposer(input, form) {
+      if (!input || !form || input._antsRichInput) return input && input._antsRichInput ? input._antsRichInput : null;
+      const doc = input.ownerDocument || (typeof document !== 'undefined' ? document : null);
+      if (!doc || typeof doc.createElement !== 'function') return null;
+      const win = doc.defaultView || (typeof window !== 'undefined' ? window : root);
+
+      let currentVal = String(input.value || '');
+      let disabledState = Boolean(input.disabled);
+      let placeholderState = String((input.getAttribute && input.getAttribute('placeholder')) || input.placeholder || '');
+      let caretStart = currentVal.length;
+      let caretEnd = currentVal.length;
+
+      const richEl = doc.createElement('div');
+      richEl.className = 'chat-input-field chat-rich-input';
+      richEl.setAttribute('role', 'textbox');
+      richEl.setAttribute('aria-multiline', 'false');
+      richEl.setAttribute('spellcheck', 'true');
+      richEl.setAttribute('contenteditable', disabledState ? 'false' : 'true');
+      richEl.setAttribute('aria-disabled', disabledState ? 'true' : 'false');
+      richEl.setAttribute('tabindex', disabledState ? '-1' : '0');
+      richEl.setAttribute('data-placeholder', placeholderState);
+      if (disabledState) richEl.classList.add('is-disabled');
+      if (input.id) richEl.setAttribute('data-backing-for', input.id);
+      const ariaLabel = input.getAttribute && input.getAttribute('aria-label');
+      if (ariaLabel) richEl.setAttribute('aria-label', ariaLabel);
+
+      input.classList.add('chat-input-backing');
+      input.setAttribute('tabindex', '-1');
+      input.setAttribute('aria-hidden', 'true');
+      if (typeof form.insertBefore === 'function') {
+        form.insertBefore(richEl, input.nextSibling || null);
+      } else if (typeof form.appendChild === 'function') {
+        form.appendChild(richEl);
+      }
+      input._antsRichInput = richEl;
+
+      function getMaxLen() {
+        const raw = input.getAttribute && input.getAttribute('maxlength');
+        const n = Number(raw);
+        return Number.isFinite(n) && n > 0 ? n : 0;
+      }
+
+      function parseComposerSegments(text) {
+        const str = String(text || '');
+        if (!str) return [];
+        const segs = [];
+        let start = 0;
+        for (const match of str.matchAll(composerEmojiPattern)) {
+          const token = match[0];
+          const name = aliases.get(token.replace(/\ufe0f/g, ''));
+          if (!name) continue;
+          if (match.index > start) {
+            segs.push({ type: 'text', value: str.slice(start, match.index) });
+          }
+          segs.push({ type: 'emoji', name, code: ':' + name + ':' });
+          start = match.index + token.length;
+        }
+        if (start < str.length) {
+          segs.push({ type: 'text', value: str.slice(start) });
+        }
+        return segs;
+      }
+
+      function clampComposerSegments(segs, maxLen) {
+        if (!(maxLen > 0)) return segs;
+        const out = [];
+        let used = 0;
+        for (const seg of segs) {
+          if (used >= maxLen) break;
+          if (seg.type === 'emoji') {
+            if (used + seg.code.length <= maxLen) {
+              out.push(seg);
+              used += seg.code.length;
+            } else {
+              break;
+            }
+          } else {
+            const rem = maxLen - used;
+            if (seg.value.length <= rem) {
+              out.push(seg);
+              used += seg.value.length;
+            } else {
+              let slice = seg.value.slice(0, rem);
+              const lastCode = slice.charCodeAt(slice.length - 1);
+              if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+                slice = slice.slice(0, -1);
+              }
+              if (slice) {
+                out.push({ type: 'text', value: slice });
+                used += slice.length;
+              }
+              break;
+            }
+          }
+        }
+        return out;
+      }
+
+      function segmentsToString(segs) {
+        let out = '';
+        for (const seg of segs) {
+          out += seg.type === 'emoji' ? seg.code : seg.value;
+        }
+        return out;
+      }
+
+      function normalizeSerialized(raw) {
+        return segmentsToString(parseComposerSegments(raw));
+      }
+
+      function clearRichChildren() {
+        richEl.textContent = '';
+      }
+
+      function createComposerEmojiNode(name, code) {
+        const img = doc.createElement('img');
+        img.className = 'ants-emoji emoji-' + name + ' chat-composer-emoji';
+        img.src = '../../assets/ui_3d/emojis/' + name + '.png';
+        img.alt = code;
+        img.title = code;
+        img.setAttribute('data-code', code);
+        img.setAttribute('draggable', 'false');
+        return img;
+      }
+
+      function renderSegmentsToDom(segs) {
+        clearRichChildren();
+        for (const seg of segs) {
+          if (seg.type === 'emoji') {
+            richEl.appendChild(createComposerEmojiNode(seg.name, seg.code));
+          } else if (seg.value) {
+            richEl.appendChild(doc.createTextNode(seg.value));
+          }
+        }
+        currentVal = segmentsToString(segs);
+        richEl.classList.toggle('is-empty', currentVal.length === 0);
+      }
+
+      function getChildList(node) {
+        return (node && (node.childNodes || node.children)) || [];
+      }
+
+      function isEffectivelyEmptyDom() {
+        const kids = getChildList(richEl);
+        if (!kids.length) {
+          return !richEl._text;
+        }
+        let brCount = 0;
+        for (let i = 0; i < kids.length; i++) {
+          const k = kids[i];
+          if (k.nodeType === 3) {
+            const t = String(k.nodeValue !== undefined ? k.nodeValue : k.textContent || '');
+            if (t.length > 0) return false;
+          } else if (k.nodeType === 1) {
+            const tag = String(k.tagName || '').toUpperCase();
+            if (tag === 'BR') {
+              brCount++;
+              if (brCount > 1) return false;
+            } else {
+              return false;
+            }
+          }
+        }
+        return true;
+      }
+
+      function serializeRichSubtree(stopNode, stopOffset) {
+        if (!stopNode && isEffectivelyEmptyDom()) return '';
+        let out = '';
+        let stopped = false;
+        function visit(node) {
+          if (stopped || !node) return;
+          if (node === stopNode && node.nodeType === 3) {
+            const txt = String(node.nodeValue !== undefined ? node.nodeValue : node.textContent || '');
+            out += txt.slice(0, Math.max(0, Math.min(txt.length, stopOffset || 0)));
+            stopped = true;
+            return;
+          }
+          if (node.nodeType === 3) {
+            out += String(node.nodeValue !== undefined ? node.nodeValue : node.textContent || '');
+            return;
+          }
+          if (node.nodeType !== 1) return;
+          const tag = String(node.tagName || '').toUpperCase();
+          if (tag === 'IMG') {
+            out += String((node.getAttribute && node.getAttribute('data-code')) || node.alt || '');
+            return;
+          }
+          if (tag === 'BR') {
+            out += '\n';
+            return;
+          }
+          const kids = getChildList(node);
+          if (!kids.length && node._text) {
+            const txt = String(node._text);
+            if (node === stopNode) {
+              out += txt.slice(0, Math.max(0, Math.min(txt.length, stopOffset || 0)));
+              stopped = true;
+            } else {
+              out += txt;
+            }
+            return;
+          }
+          const limit = node === stopNode ? Math.max(0, Math.min(kids.length, stopOffset || 0)) : kids.length;
+          for (let i = 0; i < limit; i++) {
+            visit(kids[i]);
+            if (stopped) return;
+          }
+          if (node === stopNode) {
+            stopped = true;
+          }
+        }
+        visit(richEl);
+        return out.replace(/\u00a0/g, ' ');
+      }
+
+      function textHasConvertibleEmoji(str) {
+        if (!str) return false;
+        for (const match of str.matchAll(composerEmojiPattern)) {
+          const token = match[0];
+          if (aliases.get(token.replace(/\ufe0f/g, ''))) return true;
+        }
+        return false;
+      }
+
+      function domNeedsRebuild(rawSerialized) {
+        const maxLen = getMaxLen();
+        if (maxLen > 0 && rawSerialized.length > maxLen) return true;
+        const kids = getChildList(richEl);
+        if (!kids.length && richEl._text) {
+          return true;
+        }
+        for (let i = 0; i < kids.length; i++) {
+          const child = kids[i];
+          if (child.nodeType === 3) {
+            const txt = String(child.nodeValue !== undefined ? child.nodeValue : child.textContent || '');
+            if (textHasConvertibleEmoji(txt)) return true;
+          } else if (child.nodeType === 1) {
+            const tag = String(child.tagName || '').toUpperCase();
+            const isComposerImg = tag === 'IMG' && child.classList && child.classList.contains('chat-composer-emoji');
+            if (!isComposerImg) return true;
+          } else {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      function resolveDomPoint(targetOffset) {
+        const kids = getChildList(richEl);
+        let rem = Math.max(0, targetOffset);
+        for (let i = 0; i < kids.length; i++) {
+          const child = kids[i];
+          if (child.nodeType === 3) {
+            const len = String(child.nodeValue !== undefined ? child.nodeValue : child.textContent || '').length;
+            if (rem <= len) {
+              return { node: child, offset: rem };
+            }
+            rem -= len;
+          } else if (child.nodeType === 1) {
+            const code = String((child.getAttribute && child.getAttribute('data-code')) || child.alt || '');
+            const len = code.length;
+            if (rem === 0) {
+              return { node: richEl, offset: i };
+            }
+            if (rem <= len) {
+              return { node: richEl, offset: i + 1 };
+            }
+            rem -= len;
+          }
+        }
+        return { node: richEl, offset: kids.length };
+      }
+
+      function applyDomSelectionOffsets(start, end) {
+        if (!doc || typeof doc.createRange !== 'function' || !win || typeof win.getSelection !== 'function') return;
+        try {
+          const sel = win.getSelection();
+          if (!sel) return;
+          const pStart = resolveDomPoint(start);
+          const pEnd = end === start ? pStart : resolveDomPoint(end);
+          const range = doc.createRange();
+          range.setStart(pStart.node, pStart.offset);
+          range.setEnd(pEnd.node, pEnd.offset);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        } catch (_err) {}
+      }
+
+      function readDomSelectionOffsets(fallbackToEnd) {
+        if (win && typeof win.getSelection === 'function') {
+          try {
+            const sel = win.getSelection();
+            if (sel && sel.rangeCount > 0) {
+              const range = sel.getRangeAt(0);
+              if (richEl.contains(range.startContainer) && richEl.contains(range.endContainer)) {
+                const rawStart = serializeRichSubtree(range.startContainer, range.startOffset);
+                const normStart = normalizeSerialized(rawStart).length;
+                if (range.collapsed) {
+                  return { start: normStart, end: normStart };
+                }
+                const rawEnd = serializeRichSubtree(range.endContainer, range.endOffset);
+                const normEnd = normalizeSerialized(rawEnd).length;
+                return normStart <= normEnd
+                  ? { start: normStart, end: normEnd }
+                  : { start: normEnd, end: normStart };
+              }
+            }
+          } catch (_err) {}
+        }
+        if (fallbackToEnd) {
+          const endLen = normalizeSerialized(serializeRichSubtree(null, 0)).length;
+          return { start: endLen, end: endLen };
+        }
+        return { start: caretStart, end: caretEnd };
+      }
+
+      function syncCaretFromDom() {
+        const off = readDomSelectionOffsets(false);
+        caretStart = Math.max(0, Math.min(off.start, currentVal.length));
+        caretEnd = Math.max(caretStart, Math.min(off.end, currentVal.length));
+      }
+
+      function dispatchInputOnBacking() {
+        if (typeof input.dispatchEvent === 'function') {
+          const EvCtor = (win && typeof win.Event === 'function') ? win.Event : (typeof Event === 'function' ? Event : null);
+          if (EvCtor) {
+            input.dispatchEvent(new EvCtor('input', { bubbles: true }));
+            return;
+          }
+        }
+        if (input.listeners && Array.isArray(input.listeners.input)) {
+          input.listeners.input.forEach((fn) => fn({ target: input, preventDefault() {}, stopPropagation() {} }));
+        }
+      }
+
+      function dispatchSimpleOnBacking(type) {
+        if (typeof input.dispatchEvent === 'function') {
+          const EvCtor = (win && typeof win.Event === 'function') ? win.Event : (typeof Event === 'function' ? Event : null);
+          if (EvCtor) {
+            input.dispatchEvent(new EvCtor(type, { bubbles: false }));
+            return;
+          }
+        }
+        if (input.listeners && Array.isArray(input.listeners[type])) {
+          input.listeners[type].forEach((fn) => fn({ target: input, preventDefault() {}, stopPropagation() {} }));
+        }
+      }
+
+      function insertTextAtCaret(insertedText) {
+        const a = Math.max(0, Math.min(caretStart, currentVal.length));
+        const b = Math.max(a, Math.min(caretEnd, currentVal.length));
+        const before = currentVal.slice(0, a);
+        const after = currentVal.slice(b);
+        const normInserted = normalizeSerialized(insertedText);
+        const nextSegs = clampComposerSegments(parseComposerSegments(before + insertedText + after), getMaxLen());
+        renderSegmentsToDom(nextSegs);
+        const nextCaret = Math.min(before.length + normInserted.length, currentVal.length);
+        caretStart = nextCaret;
+        caretEnd = nextCaret;
+        if (doc.activeElement === richEl) {
+          applyDomSelectionOffsets(caretStart, caretEnd);
+        }
+        dispatchInputOnBacking();
+      }
+
+      function reconcileRichDomAfterEdit() {
+        if (isEffectivelyEmptyDom()) {
+          clearRichChildren();
+          currentVal = '';
+          caretStart = 0;
+          caretEnd = 0;
+          richEl.classList.add('is-empty');
+          return;
+        }
+        const rawAll = serializeRichSubtree(null, 0);
+        const hasSelApi = Boolean(win && typeof win.getSelection === 'function');
+        const nextOffsets = readDomSelectionOffsets(!hasSelApi);
+        if (domNeedsRebuild(rawAll)) {
+          const segs = clampComposerSegments(parseComposerSegments(rawAll), getMaxLen());
+          renderSegmentsToDom(segs);
+          caretStart = Math.max(0, Math.min(nextOffsets.start, currentVal.length));
+          caretEnd = Math.max(caretStart, Math.min(nextOffsets.end, currentVal.length));
+          if (doc.activeElement === richEl) {
+            applyDomSelectionOffsets(caretStart, caretEnd);
+          }
+        } else {
+          currentVal = rawAll;
+          caretStart = Math.max(0, Math.min(nextOffsets.start, currentVal.length));
+          caretEnd = Math.max(caretStart, Math.min(nextOffsets.end, currentVal.length));
+          richEl.classList.toggle('is-empty', currentVal.length === 0);
+        }
+      }
+
+      Object.defineProperty(input, 'value', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          return currentVal;
+        },
+        set(v) {
+          const segs = clampComposerSegments(parseComposerSegments(String(v === null || v === undefined ? '' : v)), getMaxLen());
+          renderSegmentsToDom(segs);
+          caretStart = currentVal.length;
+          caretEnd = currentVal.length;
+          if (doc.activeElement === richEl) {
+            applyDomSelectionOffsets(caretStart, caretEnd);
+          }
+        },
+      });
+
+      Object.defineProperty(input, 'selectionStart', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          if (doc.activeElement === richEl) syncCaretFromDom();
+          return caretStart;
+        },
+        set(v) {
+          const n = Math.max(0, Math.min(Number(v) || 0, currentVal.length));
+          caretStart = n;
+          if (caretEnd < caretStart) caretEnd = caretStart;
+          if (doc.activeElement === richEl) applyDomSelectionOffsets(caretStart, caretEnd);
+        },
+      });
+
+      Object.defineProperty(input, 'selectionEnd', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          if (doc.activeElement === richEl) syncCaretFromDom();
+          return caretEnd;
+        },
+        set(v) {
+          const n = Math.max(caretStart, Math.min(Number(v) || 0, currentVal.length));
+          caretEnd = n;
+          if (doc.activeElement === richEl) applyDomSelectionOffsets(caretStart, caretEnd);
+        },
+      });
+
+      Object.defineProperty(input, 'disabled', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          return disabledState;
+        },
+        set(v) {
+          disabledState = Boolean(v);
+          richEl.setAttribute('contenteditable', disabledState ? 'false' : 'true');
+          richEl.setAttribute('aria-disabled', disabledState ? 'true' : 'false');
+          richEl.setAttribute('tabindex', disabledState ? '-1' : '0');
+          richEl.classList.toggle('is-disabled', disabledState);
+          if (disabledState) {
+            if (typeof input.setAttribute === 'function') input.setAttribute('disabled', '');
+          } else if (typeof input.removeAttribute === 'function') {
+            input.removeAttribute('disabled');
+          }
+        },
+      });
+
+      Object.defineProperty(input, 'placeholder', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          return placeholderState;
+        },
+        set(v) {
+          placeholderState = String(v === null || v === undefined ? '' : v);
+          richEl.setAttribute('data-placeholder', placeholderState);
+          if (typeof input.setAttribute === 'function') input.setAttribute('placeholder', placeholderState);
+        },
+      });
+
+      Object.defineProperty(input, 'scrollHeight', {
+        configurable: true,
+        get() {
+          return richEl.scrollHeight || 30;
+        },
+      });
+
+      input.setSelectionRange = (start, end) => {
+        const a = Math.max(0, Math.min(Number(start) || 0, currentVal.length));
+        const b = Math.max(a, Math.min(end === undefined ? a : (Number(end) || 0), currentVal.length));
+        caretStart = a;
+        caretEnd = b;
+        if (doc.activeElement === richEl) {
+          applyDomSelectionOffsets(caretStart, caretEnd);
+        }
+      };
+
+      input.focus = (focusOpts) => {
+        if (disabledState) return;
+        if (typeof richEl.focus === 'function') {
+          richEl.focus(focusOpts);
+        } else {
+          doc.activeElement = richEl;
+        }
+        applyDomSelectionOffsets(caretStart, caretEnd);
+      };
+
+      input.blur = () => {
+        if (typeof richEl.blur === 'function') {
+          richEl.blur();
+        } else if (doc.activeElement === richEl) {
+          doc.activeElement = null;
+        }
+      };
+
+      // Seed initial visual contents cleanly
+      renderSegmentsToDom(clampComposerSegments(parseComposerSegments(currentVal), getMaxLen()));
+
+      richEl.addEventListener('input', (ev) => {
+        if (disabledState) return;
+        if (ev && ev.isComposing) {
+          currentVal = serializeRichSubtree(null, 0);
+          richEl.classList.toggle('is-empty', currentVal.length === 0);
+          dispatchInputOnBacking();
+          return;
+        }
+        reconcileRichDomAfterEdit();
+        dispatchInputOnBacking();
+      });
+
+      richEl.addEventListener('compositionend', () => {
+        if (disabledState) return;
+        reconcileRichDomAfterEdit();
+        dispatchInputOnBacking();
+      });
+
+      richEl.addEventListener('keydown', (ev) => {
+        if (disabledState) {
+          if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+          return;
+        }
+        syncCaretFromDom();
+
+        let forwardedPrevented = false;
+        if (typeof input.dispatchEvent === 'function' && win && typeof win.KeyboardEvent === 'function') {
+          const proxyEv = new win.KeyboardEvent('keydown', {
+            key: ev.key,
+            code: ev.code || '',
+            shiftKey: Boolean(ev.shiftKey),
+            ctrlKey: Boolean(ev.ctrlKey),
+            altKey: Boolean(ev.altKey),
+            metaKey: Boolean(ev.metaKey),
+            isComposing: Boolean(ev.isComposing),
+            bubbles: false,
+            cancelable: true,
+          });
+          input.dispatchEvent(proxyEv);
+          forwardedPrevented = proxyEv.defaultPrevented;
+        } else if (input.listeners && Array.isArray(input.listeners.keydown)) {
+          const proxyEv = {
+            key: ev && ev.key,
+            shiftKey: Boolean(ev && ev.shiftKey),
+            isComposing: Boolean(ev && ev.isComposing),
+            defaultPrevented: false,
+            preventDefault() { this.defaultPrevented = true; },
+            stopPropagation() {},
+          };
+          input.listeners.keydown.forEach((fn) => fn(proxyEv));
+          forwardedPrevented = proxyEv.defaultPrevented;
+        }
+
+        if (forwardedPrevented) {
+          if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+          if (ev && ev.key === 'Escape' && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+          return;
+        }
+
+        // Clean flat-DOM Shift+Enter handling without browser block-wrapper quirks
+        if (ev && ev.key === 'Enter' && ev.shiftKey && !ev.isComposing) {
+          if (typeof ev.preventDefault === 'function') ev.preventDefault();
+          insertTextAtCaret('\n');
+        }
+      });
+
+      richEl.addEventListener('paste', (ev) => {
+        if (disabledState) {
+          if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+          return;
+        }
+        syncCaretFromDom();
+        const cd = ev && ev.clipboardData;
+
+        // Allow backing input paste handlers (such as chat_images.js screenshot staging) to intercept image files
+        let intercepted = false;
+        if (typeof input.dispatchEvent === 'function' && win && typeof win.Event === 'function') {
+          const proxyPaste = new win.Event('paste', { bubbles: false, cancelable: true });
+          Object.defineProperty(proxyPaste, 'clipboardData', { value: cd, configurable: true });
+          input.dispatchEvent(proxyPaste);
+          intercepted = proxyPaste.defaultPrevented;
+        } else if (input.listeners && Array.isArray(input.listeners.paste)) {
+          const proxyPaste = {
+            clipboardData: cd,
+            defaultPrevented: false,
+            preventDefault() { this.defaultPrevented = true; },
+            stopPropagation() {},
+          };
+          input.listeners.paste.forEach((fn) => fn(proxyPaste));
+          intercepted = proxyPaste.defaultPrevented;
+        }
+        if (intercepted) {
+          if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+          return;
+        }
+
+        if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (!cd || typeof cd.getData !== 'function') return;
+        const pasted = String(cd.getData('text/plain') || '').replace(/[\r\n]+/g, ' ');
+        if (!pasted) return;
+        insertTextAtCaret(pasted);
+      });
+
+      richEl.addEventListener('copy', (ev) => {
+        syncCaretFromDom();
+        if (caretEnd <= caretStart || !ev || !ev.clipboardData || typeof ev.clipboardData.setData !== 'function') return;
+        ev.clipboardData.setData('text/plain', currentVal.slice(caretStart, caretEnd));
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      });
+
+      richEl.addEventListener('cut', (ev) => {
+        if (disabledState) {
+          if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+          return;
+        }
+        syncCaretFromDom();
+        if (caretEnd <= caretStart || !ev || !ev.clipboardData || typeof ev.clipboardData.setData !== 'function') return;
+        ev.clipboardData.setData('text/plain', currentVal.slice(caretStart, caretEnd));
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        insertTextAtCaret('');
+      });
+
+      richEl.addEventListener('keyup', () => syncCaretFromDom());
+      richEl.addEventListener('mouseup', () => syncCaretFromDom());
+      richEl.addEventListener('click', () => {
+        syncCaretFromDom();
+        dispatchSimpleOnBacking('click');
+      });
+      richEl.addEventListener('focus', () => {
+        syncCaretFromDom();
+        dispatchSimpleOnBacking('focus');
+      });
+      richEl.addEventListener('blur', () => {
+        syncCaretFromDom();
+        dispatchSimpleOnBacking('blur');
+      });
+
+      return richEl;
+    }
+
     function attachComposer(opts) {
       const input = opts && opts.input;
       const form = opts && opts.form;
       const channel = (opts && opts.channel) || 'global';
       const charCountEl = opts && opts.charCountEl;
       if (!input || !form) return null;
+
+      const enableRich = opts && typeof opts.richEmoji === 'boolean'
+        ? opts.richEmoji
+        : Boolean(
+            !input._antsRichInput &&
+            typeof document !== 'undefined' &&
+            typeof document.createRange === 'function' &&
+            typeof window !== 'undefined' &&
+            typeof window.getSelection === 'function'
+          );
+      if (enableRich) {
+        mountRichEmojiComposer(input, form);
+      }
 
       let popupEl = null;
       let acItems = [];
@@ -2840,7 +3528,7 @@
               const noArgCmds = new Set(['help', 'who', 'online', 'flip', 'shrug', 'roll', 'clear', 'ignored', 'host', 'unpin', 'mutes', 'bans']);
               if (selected && exactTyped === `/${selected.name}` && noArgCmds.has(selected.name)) {
                 closePopup();
-                if (input.tagName === 'TEXTAREA' && form) {
+                if ((input.tagName === 'TEXTAREA' || input._antsRichInput) && form) {
                   ev.preventDefault();
                   if (typeof form.requestSubmit === 'function') form.requestSubmit();
                   else form.dispatchEvent(new Event('submit', { cancelable: true }));
@@ -2859,8 +3547,8 @@
           }
         }
 
-        // Submit multi-line textarea on Enter (Shift+Enter inserts newline)
-        if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && input.tagName === 'TEXTAREA' && form) {
+        // Submit multi-line textarea or rich composer on Enter (Shift+Enter inserts newline)
+        if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && (input.tagName === 'TEXTAREA' || input._antsRichInput) && form) {
           ev.preventDefault();
           if (typeof form.requestSubmit === 'function') form.requestSubmit();
           else form.dispatchEvent(new Event('submit', { cancelable: true }));
@@ -3460,7 +4148,7 @@
       }
 
       row.addEventListener('contextmenu', (ev) => {
-        if (ev && ev.target && typeof ev.target.closest === 'function' && ev.target.closest('input, textarea')) {
+        if (ev && ev.target && typeof ev.target.closest === 'function' && ev.target.closest('input, textarea, [contenteditable="true"]')) {
           return;
         }
         ev.preventDefault();
@@ -3477,7 +4165,9 @@
         quote.appendChild(createEl('span', 'chat-reply-quote-arrow', '\u21b3'));
         quote.appendChild(createEl('span', 'chat-reply-quote-author', line.replyTo.author));
         if (line.replyTo.text) {
-          quote.appendChild(createEl('span', 'chat-reply-quote-text', line.replyTo.text));
+          const quoteText = createEl('span', 'chat-reply-quote-text');
+          appendEmojiText(quoteText, line.replyTo.text, { omitTitle: true });
+          quote.appendChild(quoteText);
         }
         quote.addEventListener('click', (ev) => {
           ev.stopPropagation();
@@ -3509,6 +4199,10 @@
 
         const msgText = createEl('span', 'chat-text');
         appendTokenizedText(msgText, line.text, knownNames, selfName);
+        if (!line.inviteCode && isJumboEmojiMessage(line.text)) {
+          msgText.classList.add('is-jumbo-emoji');
+          mainLine.classList.add('has-jumbo-emoji');
+        }
         if (line.inviteCode && !isOutgoing) {
           const joinBtn = createEl('button', 'chat-invite-join-btn', 'Join Lobby');
           joinBtn.type = 'button';
@@ -3573,6 +4267,10 @@
         if (line.text) {
           const msgText = createEl('span', 'chat-text');
           appendTokenizedText(msgText, line.text, knownNames, selfName);
+          if (!isSys && isJumboEmojiMessage(line.text)) {
+            msgText.classList.add('is-jumbo-emoji');
+            mainLine.classList.add('has-jumbo-emoji');
+          }
           mainLine.appendChild(msgText);
         }
       }
@@ -3875,7 +4573,7 @@
 
   return {
     ALLOWED_REACTIONS,
-    emojiNames, emojiUnicode, emojiName, emojiLabel, emojiKeywords, appendEmojiText, replaceUnicodeEmojisWithShortcodes, bindEmojiMotion,
+    emojiNames, emojiUnicode, emojiName, emojiLabel, emojiKeywords, appendEmojiText, replaceUnicodeEmojisWithShortcodes, isJumboEmojiMessage, bindEmojiMotion,
     COMMANDS,
     IGNORED_STORAGE_KEY,
     isAdminRole,

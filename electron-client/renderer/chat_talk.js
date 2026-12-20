@@ -562,7 +562,7 @@
             if (!recent) recent = loadRecent();
             query = ''; q.value = '';
             mode = ''; lastW = win.innerWidth; keepEnd(place); render();
-            if (byPointer) { if (mode === 'sheet' && doc.activeElement === field && field.blur) field.blur(); }
+            if (byPointer) { if (mode === 'sheet' && (doc.activeElement === field || (field._antsRichInput && doc.activeElement === field._antsRichInput)) && field.blur) field.blur(); }
             else if (q.focus) q.focus();
         }
         function resolveItem(itemOrText) {

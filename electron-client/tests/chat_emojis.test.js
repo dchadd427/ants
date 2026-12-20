@@ -143,6 +143,7 @@ function fakePage() {
       classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c), contains: (c) => cls.has(c), toggle: (c, f) => (f === undefined ? (cls.has(c) ? cls.delete(c) : cls.add(c)) : (f ? cls.add(c) : cls.delete(c))) },
       setAttribute: (k, v) => { attrs[k] = String(v); },
       getAttribute: (k) => (k in attrs ? attrs[k] : null),
+      removeAttribute: (k) => { delete attrs[k]; },
       detach() { if (n.parentNode) n.parentNode.children = n.parentNode.children.filter((c) => c !== n); n.parentNode = null; },
       appendChild(c) { c.detach && c.detach(); c.parentNode = n; n.children.push(c); return c; },
       removeChild(c) { c.detach && c.detach(); return c; },
@@ -161,7 +162,18 @@ function fakePage() {
   }
   doc.createElement = (t) => node(t);
   doc.createElementNS = (_ns, t) => node(t);
-  doc.createTextNode = (t) => ({ nodeType: 3, textContent: t, detach() {} });
+  doc.createTextNode = (t) => {
+    const tn = {
+      nodeType: 3,
+      textContent: String(t),
+      parentNode: null,
+      detach() {
+        if (tn.parentNode) tn.parentNode.children = tn.parentNode.children.filter((c) => c !== tn);
+        tn.parentNode = null;
+      },
+    };
+    return tn;
+  };
   doc.addEventListener = () => {};
   doc.removeEventListener = () => {};
   doc.documentElement = node('html');
@@ -506,4 +518,241 @@ test('reaction picker buttons, reaction pills, and emoji picker tiles never leak
     fire(btn, 'blur');
   });
   assert.equal(find(domPage.doc.body, (n) => n.classList && n.classList.contains('chat-react-tip')).length, 0);
+});
+
+test('inline visual emoji composer renders custom <img> icons inside both Main Hub and Game Room inputs while serializing :shortcodes: on send', () => {
+  const vm = require('node:vm');
+  const plusSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat_plus.js'), 'utf8');
+  const plusCss = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat_plus.css'), 'utf8');
+  assert.match(plusCss, /\.chat-input-field\.chat-input-backing\b/, 'hides backing textarea cleanly');
+  assert.match(plusCss, /\.chat-rich-input\b/, 'styles contenteditable rich composer');
+  assert.match(plusCss, /\.chat-composer-emoji\.ants-emoji\b/, 'styles inline composer emoji PNGs');
+
+  const domPage = fakePage();
+  const sandbox = {
+    window: domPage.win,
+    self: domPage.win,
+    globalThis: domPage.win,
+    document: domPage.doc,
+    localStorage: domPage.win.localStorage,
+    navigator: { userAgent: 'Electron/45', onLine: true },
+    setTimeout,
+    clearTimeout,
+  };
+  domPage.win.window = domPage.win;
+  domPage.win.document = domPage.doc;
+  vm.runInNewContext(plusSrc, sandbox);
+  const cpApi = domPage.win.AntsChatPlus;
+  domPage.win.AntsChatPlus = cpApi;
+
+  const controller = cpApi.createChatPlusController({
+    getSelfInfo: () => ({ name: 'Alice', role: 'none', authenticated: true }),
+    getLobbyInfo: () => ({ inLobby: true, roomCode: 'room-1' }),
+  });
+
+  // Mount rich visual composers + unified emoji pickers for both Main Hub and Game Room chat
+  const gForm = domPage.node('form'), gField = domPage.node('textarea'), gSend = domPage.node('button');
+  gField.id = 'globalChatInput';
+  gField.setAttribute('maxlength', '300');
+  gField.setAttribute('placeholder', 'Message Ants & Uncles...');
+  gSend.type = 'submit';
+  gForm.appendChild(gField);
+  gForm.appendChild(gSend);
+  domPage.doc.body.appendChild(gForm);
+
+  const rForm = domPage.node('form'), rField = domPage.node('textarea'), rSend = domPage.node('button');
+  rField.id = 'roomChatInput';
+  rField.setAttribute('maxlength', '100');
+  rField.setAttribute('placeholder', 'Message room...');
+  rSend.type = 'submit';
+  rForm.appendChild(rField);
+  rForm.appendChild(rSend);
+  domPage.doc.body.appendChild(rForm);
+
+  controller.attachComposer({ input: gField, form: gForm, channel: 'global', richEmoji: true });
+  controller.attachComposer({ input: rField, form: rForm, channel: 'room', richEmoji: true });
+
+  const globalTalk = talk.mount({ doc: domPage.doc, win: domPage.win, dock: { root: gForm, field: gField }, send: gSend, limit: 300, emoji: true, pickId: 'gt-pick-global' });
+  const roomTalk = talk.mount({ doc: domPage.doc, win: domPage.win, dock: { root: rForm, field: rField }, send: rSend, limit: 100, emoji: true, reactions: false, pickId: 'gt-pick-room', asciiOnly: true });
+
+  const gRich = gField._antsRichInput;
+  const rRich = rField._antsRichInput;
+  assert.ok(gRich && gRich.classList.contains('chat-rich-input'), 'globalChatInput mounts rich visual surface');
+  assert.ok(rRich && rRich.classList.contains('chat-rich-input'), 'roomChatInput mounts rich visual surface');
+  assert.ok(gField.classList.contains('chat-input-backing'), 'backing textarea is hidden');
+  assert.ok(gRich.classList.contains('is-empty'), 'starts in empty placeholder state');
+  assert.equal(gRich.getAttribute('data-placeholder'), 'Message Ants & Uncles...');
+
+  // 1. Clicking emojis in the picker renders actual <img> elements inside richEl (not raw :shortcode: text!) while .value serializes to :shortcodes:
+  fire(globalTalk.emoji, 'click');
+  const gCells = cellsOf(globalTalk.pick);
+  fire(gCells.find((c) => c.getAttribute('aria-label') === ':thiefant:'), 'click');
+  fire(gCells.find((c) => c.getAttribute('aria-label') === ':fire:'), 'click');
+
+  assert.equal(gField.value, ':thiefant::fire:', 'backing .value serializes exact shortcodes for wire send');
+  assert.equal(gRich.classList.contains('is-empty'), false);
+  const gImgs = find(gRich, (n) => n.tagName === 'IMG' && n.classList.contains('chat-composer-emoji'));
+  assert.equal(gImgs.length, 2, 'rich composer renders 2 visual <img> emoji nodes');
+  assert.deepEqual(gImgs.map((n) => n.getAttribute('data-code')), [':thiefant:', ':fire:']);
+  assert.equal(gRich.children.some((n) => n.nodeType === 3), false, 'no raw :thiefant: text nodes shown in composer');
+
+  // Clearing on submit restores empty placeholder state
+  gField.value = '';
+  assert.equal(gField.value, '');
+  assert.equal(gRich.children.length, 0);
+  assert.equal(gRich.classList.contains('is-empty'), true);
+
+  // 2. Typing/inputting completed :shortcodes:, aliases (:+1:), and Unicode (🔥) inside richEl converts them live into visual <img> nodes
+  gRich.appendChild(domPage.doc.createTextNode('gg :soldierant: :+1: 🔥 https://play.playants.org/:ant:'));
+  fire(gRich, 'input');
+  assert.equal(gField.value, 'gg :soldierant: :thumbsup: :fire: https://play.playants.org/:ant:');
+  assert.deepEqual(imgNames(gRich), ['soldierant', 'thumbsup', 'fire'], 'URLs stay plain text while shortcodes/aliases/Unicode render as visual PNGs');
+
+  // 3. Partial :thief stays plain text while typing so :emoji autocomplete works cleanly
+  gField.value = 'rush :thief';
+  assert.equal(imgNames(gRich).length, 0, 'partial :thief stays plain text for autocomplete');
+  assert.equal(gField.value, 'rush :thief');
+
+  // 4. Plain-text paste sanitizes newlines and renders visual emojis; image file paste still forwards to backing input listeners
+  let imagePasteIntercepted = 0;
+  gField.addEventListener('paste', (ev) => {
+    if (ev.clipboardData && ev.clipboardData.hasImageFile) {
+      imagePasteIntercepted++;
+      ev.preventDefault();
+    }
+  });
+  fire(gRich, 'paste', {
+    clipboardData: { hasImageFile: true, getData: () => 'ignored' },
+    preventDefault() {},
+  });
+  assert.equal(imagePasteIntercepted, 1, 'screenshot paste forwards to backing input listener (chat_images.js)');
+  assert.equal(gField.value, 'rush :thief');
+
+  gField.value = '';
+  fire(gRich, 'paste', {
+    clipboardData: { getData: () => 'Line 1\n:bomberant: 🤣' },
+    preventDefault() {},
+  });
+  assert.equal(gField.value, 'Line 1 :bomberant: :rofl:');
+  assert.deepEqual(imgNames(gRich), ['bomberant', 'rofl']);
+
+  // 5. Copy & cut serialize visual <img> nodes back to :shortcodes:
+  gField.setSelectionRange(7, gField.value.length);
+  let copiedText = '';
+  fire(gRich, 'copy', {
+    clipboardData: { setData: (_t, val) => { copiedText = val; } },
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(copiedText, ':bomberant: :rofl:');
+
+  // 6. Game Room composer also renders visual <img> icons and enforces its 100-char limit + disabled/placeholder sync
+  fire(roomTalk.emoji, 'click');
+  const rCells = cellsOf(roomTalk.pick);
+  fire(rCells.find((c) => c.getAttribute('aria-label') === ':swimmerant:'), 'click');
+  assert.equal(rField.value, ':swimmerant:');
+  assert.deepEqual(imgNames(rRich), ['swimmerant']);
+
+  gField.disabled = true;
+  gField.placeholder = 'Sign in with Discord to chat';
+  assert.equal(gRich.getAttribute('contenteditable'), 'false');
+  assert.equal(gRich.classList.contains('is-disabled'), true);
+  assert.equal(gRich.getAttribute('data-placeholder'), 'Sign in with Discord to chat');
+  gField.disabled = false;
+  assert.equal(gRich.getAttribute('contenteditable'), 'true');
+  assert.equal(gRich.classList.contains('is-disabled'), false);
+
+  // 7. Pressing Enter inside richEl triggers form submit
+  let roomSubmitted = 0;
+  rForm.requestSubmit = () => { roomSubmitted++; };
+  fire(rRich, 'keydown', { key: 'Enter', shiftKey: false, isComposing: false, preventDefault() {} });
+  assert.equal(roomSubmitted, 1, 'Enter inside rich composer submits the chat form');
+});
+
+test('bumped 26px inline emoji sizing and 38px Discord-style jumbo 1-3 emoji-only messages work across Main Hub and Game Room chat', () => {
+  const vm = require('node:vm');
+  const plusSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat_plus.js'), 'utf8');
+  const plusCss = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat_plus.css'), 'utf8');
+  const talkCss = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat_talk.css'), 'utf8');
+
+  // Verify CSS sizing rules for standard 26px inline, 38px jumbo, reaction pills/buttons, and picker tiles
+  assert.match(plusCss, /\.ants-emoji\s*\{[^}]*width:\s*26px;\s*height:\s*26px;/s);
+  assert.match(plusCss, /\.chat-text\.is-jumbo-emoji\s+\.ants-emoji\s*\{[^}]*width:\s*38px;\s*height:\s*38px;/s);
+  assert.match(plusCss, /\.chat-react-emoji\s+\.ants-emoji\s*\{[^}]*width:\s*19px;\s*height:\s*19px;/s);
+  assert.match(plusCss, /\.chat-react-opt\s+\.ants-emoji\s*\{[^}]*width:\s*25px;\s*height:\s*25px;/s);
+  assert.match(talkCss, /\.gt-e\s+\.ants-emoji\s*\{[^}]*width:\s*34px;\s*height:\s*34px;/s);
+
+  // Pure helper classification checks
+  assert.equal(chat.isJumboEmojiMessage(':thiefant:'), true, 'single custom emoji is jumbo');
+  assert.equal(chat.isJumboEmojiMessage('  :soldierant:   :fire:  '), true, '2 emojis with whitespace are jumbo');
+  assert.equal(chat.isJumboEmojiMessage('🔥 🤣 :ant:'), true, '3 mixed Unicode + shortcode emojis are jumbo');
+  assert.equal(chat.isJumboEmojiMessage(':ant::fire::rofl:'), true, '3 contiguous shortcodes are jumbo');
+  assert.equal(chat.isJumboEmojiMessage(':) :D'), true, '2 mapped emoticons are jumbo');
+  assert.equal(chat.isJumboEmojiMessage(''), false);
+  assert.equal(chat.isJumboEmojiMessage('   '), false);
+  assert.equal(chat.isJumboEmojiMessage(':ant: :ant: :ant: :ant:'), false, '4+ emojis stay standard inline size');
+  assert.equal(chat.isJumboEmojiMessage('gg :thiefant:'), false, 'mixed text + emoji stays standard inline size');
+  assert.equal(chat.isJumboEmojiMessage('@Alice :fire:'), false, 'mention + emoji stays standard inline size');
+  assert.equal(chat.isJumboEmojiMessage('https://play.playants.org'), false, 'URL is never jumbo');
+  assert.equal(chat.isJumboEmojiMessage('👍🏽'), false, 'unmapped skin-tone grapheme is not jumbo');
+
+  // Verify renderMessageRow applies .is-jumbo-emoji in both global and room channels (and skips emotes/system/mixed lines)
+  const domPage = fakePage();
+  const sandbox = {
+    window: domPage.win,
+    self: domPage.win,
+    globalThis: domPage.win,
+    document: domPage.doc,
+    localStorage: domPage.win.localStorage,
+    navigator: { userAgent: 'Electron/45', onLine: true },
+    setTimeout,
+    clearTimeout,
+  };
+  domPage.win.window = domPage.win;
+  domPage.win.document = domPage.doc;
+  vm.runInNewContext(plusSrc, sandbox);
+  const controller = domPage.win.AntsChatPlus.createChatPlusController({
+    getSelfInfo: () => ({ name: 'Alice', role: 'none', authenticated: true }),
+    getLobbyInfo: () => ({ inLobby: true }),
+  });
+
+  const jumboGlobal = controller.renderMessageRow(
+    { id: 101, ts: '9:00 PM', author: 'Bob', text: ':soldierant: 🔥' },
+    null,
+    { channel: 'global', knownNames: ['Alice', 'Bob'] }
+  );
+  const jumboGlobalText = find(jumboGlobal, (n) => n.classList && n.classList.contains('chat-text'))[0];
+  assert.ok(jumboGlobalText.classList.contains('is-jumbo-emoji'), '2-emoji global message gets is-jumbo-emoji');
+
+  const jumboRoom = controller.renderMessageRow(
+    { ts: '9:01 PM', author: 'Alice', text: ':thiefant:' },
+    null,
+    { channel: 'room', knownNames: ['Alice', 'Bob'] }
+  );
+  const jumboRoomText = find(jumboRoom, (n) => n.classList && n.classList.contains('chat-text'))[0];
+  assert.ok(jumboRoomText.classList.contains('is-jumbo-emoji'), '1-emoji room message gets is-jumbo-emoji');
+
+  const mixedRow = controller.renderMessageRow(
+    { id: 102, ts: '9:02 PM', author: 'Bob', text: 'gg :thiefant:' },
+    null,
+    { channel: 'global', knownNames: ['Alice', 'Bob'] }
+  );
+  const mixedText = find(mixedRow, (n) => n.classList && n.classList.contains('chat-text'))[0];
+  assert.equal(mixedText.classList.contains('is-jumbo-emoji'), false, 'mixed text+emoji stays standard 26px inline');
+
+  const fourEmojiRow = controller.renderMessageRow(
+    { id: 103, ts: '9:03 PM', author: 'Bob', text: ':ant: :ant: :ant: :ant:' },
+    null,
+    { channel: 'global', knownNames: ['Alice', 'Bob'] }
+  );
+  const fourText = find(fourEmojiRow, (n) => n.classList && n.classList.contains('chat-text'))[0];
+  assert.equal(fourText.classList.contains('is-jumbo-emoji'), false, '4 emojis stay standard 26px inline');
+
+  const emoteRow = controller.renderMessageRow(
+    { id: 104, ts: '9:04 PM', author: 'Bob', text: ':fire:', emote: true },
+    null,
+    { channel: 'global', knownNames: ['Alice', 'Bob'] }
+  );
+  const emoteText = find(emoteRow, (n) => n.classList && n.classList.contains('chat-text'))[0];
+  assert.equal(emoteText.classList.contains('is-jumbo-emoji'), false, '/me emote row stays inline');
 });
