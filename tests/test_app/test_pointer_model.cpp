@@ -282,6 +282,52 @@ void test_cursor_with_own_ants() {
     }
 }
 
+void test_swimmer_pick_bounds() {
+    g_group = "swimmer brackets #506";
+    for (const float zoom : {1.0f, 2.0f}) {
+        Fixture f;
+        const uint32_t id = f.spawn(0, AntType::Swimmer, 20, 20);
+        f.sim.set_terrain(20, 20, 2);
+        f.sim.set_terrain(20, 19, 2);
+        f.sim.get_unit(id).in_water = true;
+        f.settle();
+        check(f.world().ants.front().is_swimming, "submerged swimmer snapshot");
+        f.cam.zoom = zoom;
+        f.cam.world_x = f.cam.world_y = 560;
+        f.cam.x = f.cam.y = 560.0f;
+        const int32_t scale = static_cast<int32_t>(zoom);
+        const int32_t x = HUD::PLAYFIELD_X + 96 * scale;
+        const int32_t y = HUD::PLAYFIELD_Y + 96 * scale;
+        const int32_t top = y - 19 * scale;
+        expect_cursor("top edge", f.cursor_px(x, top), CursorType::Select);
+        expect_cursor("above brackets", f.cursor_px(x, top - 1), CursorType::Normal);
+        expect_cursor("past right edge", f.cursor_px(x + 16 * scale, y), CursorType::Normal);
+        expect_cursor("below brackets", f.cursor_px(x, y + 13 * scale), CursorType::Normal);
+        f.click(x, y);
+        check(f.selected(id), "click inside selects swimmer");
+        const int32_t water_y = y - 32 * scale;
+        expect_cursor("unlatched water", f.cursor_px(x, water_y), CursorType::Move);
+        f.latch_ability();
+        expect_cursor("inside stays selectable", f.cursor_px(x, top), CursorType::Select);
+        expect_cursor("just outside targets water", f.cursor_px(x, top - 1), CursorType::Target);
+        expect_cursor("next tile center", f.cursor_px(x, water_y), CursorType::Target);
+        // A nearby bank shifts the drawn 3D anchor. Keep targeting in map
+        // coordinates even when the hit box follows that offset.
+        f.hud.set_swimmer_anchor([id](uint32_t picked, int32_t&, int32_t& py) {
+            if (picked == id) py += 6;
+        });
+        expect_cursor("above shifted brackets", f.cursor_px(x, top), CursorType::Target);
+        expect_cursor("shifted top edge", f.cursor_px(x, top + 6 * scale), CursorType::Select);
+        RecordingSink sink(f.sim);
+        f.hud.set_command_sink(&sink);
+        f.click(x, water_y);
+        f.hud.set_command_sink(nullptr);
+        check(sink.log.size() == 1 && sink.log.front().type == sim::CommandType::GroupSpecial &&
+              sink.log.front().tile_x == 20 && sink.log.front().tile_y == 19 &&
+              sink.log.front().ants == std::vector<uint32_t>{id}, "Build Bridge targets the water above the swimmer");
+    }
+}
+
 void test_cursor_special_targets() {
     g_group = "cursor special";
     std::printf("[pointer] special targets (FUN_01026f91): bomber, fire ant, thief, swimmer; the auto flag needs one ant, the pedestal flag the latched ability\n");
@@ -2527,6 +2573,7 @@ int main(int argc, char* argv[]) {
     test_cursor_without_own_ants();
     test_cursor_with_own_ants();
     test_cursor_special_targets();
+    test_swimmer_pick_bounds();
     test_cursor_misc();
     test_click_modes();
     test_click_or_drag();
@@ -2545,6 +2592,7 @@ int main(int argc, char* argv[]) {
     test_tactical_3state_fog_input();
     test_big_selection();
     test_nearest_first();
+    test_cursor_visibility_471();
     std::printf("pointer model: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -34,6 +34,7 @@ const all = (root) => [root, ...root.children.flatMap(all)];
 
 function sandbox() {
   const context = {
+    window: { AntsLobbyPool: require('../src/lobby_pool') },
     state: { hub: { online: true }, hubViewMode: '', hubFilter: '' },
     el: node,
     document: { createTextNode: (text) => node('#text', '', text) },

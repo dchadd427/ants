@@ -48,6 +48,12 @@ FAMILY_TEXTURE_SIZES: Dict[str, int] = {
     "cap_soda": 128,
     "cap_win": 128,
     "crayon_label": 128,
+    "atelier_brass": 256,
+    "atelier_cloth": 256,
+    "atelier_explosive": 256,
+    "atelier_lacquer": 256,
+    "atelier_leather": 256,
+    "atelier_rubber": 256,
 }
 
 
@@ -1064,6 +1070,12 @@ def get_texture_pack(family: str, size: Optional[int] = None) -> TexturePack:
     ft_pack = _ft.build_food_texture_pack(family, int(size) if size is not None else _ft.FOOD_TEXTURE_SIZES.get(family, 128))
     if ft_pack is not None:
         return ft_pack
+    if family.startswith("atelier_"):
+        try:
+            from .sculpted_powerups import load_atelier_texture_pack
+        except ImportError:
+            from sculpted_powerups import load_atelier_texture_pack  # type: ignore
+        return load_atelier_texture_pack(family, resolved)
     raise KeyError(f"Unknown texture family {family!r}; expected one of {', '.join(builders)}")
 
 

@@ -372,15 +372,10 @@
 
         // 2. Hydrate /play static elements when in play mode
         if (isPlayMode) {
-            ['tabLobbies', 'tabHistory', 'tabMapMaker', 'navStatsChip', 'profilePill'].forEach(function (id) {
+            ['navStatsChip', 'profilePill'].forEach(function (id) {
                 var el = $(id);
                 if (el && el.classList) el.classList.remove('hidden');
             });
-            var tabMapMaker = $('tabMapMaker');
-            if (tabMapMaker) {
-                tabMapMaker.setAttribute('href', '/?view=mapmaker');
-                tabMapMaker.setAttribute('data-nav-href', '/?view=mapmaker');
-            }
             var playPill = $('profilePill');
             if (playPill) {
                 playPill.setAttribute('href', '/?action=profile');
@@ -423,12 +418,12 @@
         var profileSub = $('profileStatus');
         function isReplayMode() {
             if (typeof win.ANTS_REPLAY_MODE === 'boolean') return win.ANTS_REPLAY_MODE;
-            return /(^|[?&])(replay|live|local)=/.test((win.location && win.location.search) || '');
+            return /(^|[?&])(replay|spectate|live|local)=/.test((win.location && win.location.search) || '');
         }
         function isLiveMode() {
             if (typeof win.ANTS_LIVE_MODE === 'boolean') return win.ANTS_LIVE_MODE;
             var search = (win.location && win.location.search) || '';
-            return /(^|[?&])live=/.test(search) && !/(^|[?&])replay=/.test(search) && !/(^|[?&])local=/.test(search);
+            return /(^|[?&])(spectate|live)=/.test(search) && !/(^|[?&])replay=/.test(search) && !/(^|[?&])local=/.test(search);
         }
         function syncPlayState() {
             if (!isPlayMode || !profileSub) return;
@@ -448,6 +443,206 @@
             if (typeof win.setTimeout === 'function') win.setTimeout(syncPlayState, 0);
             if (typeof doc.addEventListener === 'function') doc.addEventListener('DOMContentLoaded', syncPlayState);
             if (typeof win.setInterval === 'function') win.setInterval(syncPlayState, 1500);
+        }
+
+        // 3b. Cross-tab active-match safety lock & secondary-tab return-to-lobby cooperation (Web only; no-op in Electron)
+        var GUARD_CHANNEL = 'ants_lobby_tab_guard_v1';
+        var GUARD_LEASE_KEY = 'ants_lobby_tab_guard_lease_v1';
+        var WATCH_CHANNEL = 'ants-watch';
+        var SIDE_KEY = 'ants.side';
+
+        function isActivePlayMatch() {
+            if (!isPlayMode || isReplayMode()) return false;
+            if (win.__antsMatchOver === true) return false;
+            var running = false;
+            try {
+                running = !!win.isReadyToPlay && typeof win.Module !== 'undefined' && win.Module &&
+                    typeof win.Module._ants_match_running === 'function' && win.Module._ants_match_running() === 1;
+            } catch (e) {}
+            if (running) return true;
+            if (Array.isArray(win.ANTS_ARGS)) {
+                if (win.ANTS_ARGS.indexOf('--join-url') !== -1 ||
+                    win.ANTS_ARGS.indexOf('--bot') !== -1 ||
+                    win.ANTS_ARGS.indexOf('--tutorial') !== -1) {
+                    return true;
+                }
+            }
+            var search = (win.location && win.location.search) || '';
+            return /(^|[?&])(join|tutorial|map)=/.test(search);
+        }
+
+        function currentPlayRoomCode() {
+            if (Array.isArray(win.ANTS_ARGS)) {
+                var idx = win.ANTS_ARGS.indexOf('--room');
+                if (idx !== -1 && idx + 1 < win.ANTS_ARGS.length && typeof win.ANTS_ARGS[idx + 1] === 'string') {
+                    var argCode = win.ANTS_ARGS[idx + 1].trim();
+                    if (/^[A-Za-z0-9_-]{1,32}$/.test(argCode)) return argCode;
+                }
+            }
+            var search = (win.location && win.location.search) || '';
+            var m = /(?:^|[?&])room=([A-Za-z0-9_-]{1,32})(?:&|$)/.exec(search);
+            return m ? m[1] : '';
+        }
+
+        if (isPlayMode && !isElectron) {
+            var playTabId = 'play-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 0xffffff).toString(16);
+            var guardTalk = null;
+            var guardTimer = null;
+            var writePlayLease = function () {
+                if (!isActivePlayMatch()) return false;
+                try {
+                    if (win.localStorage && typeof win.localStorage.setItem === 'function') {
+                        win.localStorage.setItem(GUARD_LEASE_KEY, JSON.stringify({
+                            tabId: playTabId,
+                            inMatch: true,
+                            roomCode: currentPlayRoomCode(),
+                            ts: Date.now()
+                        }));
+                    }
+                } catch (e) {}
+                return true;
+            };
+            var clearPlayLease = function () {
+                try {
+                    if (win.localStorage && typeof win.localStorage.getItem === 'function' && typeof win.localStorage.removeItem === 'function') {
+                        var raw = win.localStorage.getItem(GUARD_LEASE_KEY);
+                        var parsed = raw ? JSON.parse(raw) : null;
+                        if (parsed && parsed.tabId === playTabId) {
+                            win.localStorage.removeItem(GUARD_LEASE_KEY);
+                        }
+                    }
+                } catch (e) {}
+                if (guardTalk) {
+                    try { guardTalk.postMessage({ type: 'release', tabId: playTabId, ts: Date.now() }); } catch (e) {}
+                }
+            };
+            var publishPlayPresence = function (extra) {
+                if (!writePlayLease() || !guardTalk) return;
+                var msg = {
+                    type: 'presence',
+                    tabId: playTabId,
+                    inMatch: true,
+                    roomCode: currentPlayRoomCode(),
+                    ts: Date.now()
+                };
+                if (extra) {
+                    if (extra.toTabId) msg.toTabId = extra.toTabId;
+                    if (extra.probeId) msg.probeId = extra.probeId;
+                }
+                try { guardTalk.postMessage(msg); } catch (e) {}
+            };
+            if (typeof win.BroadcastChannel === 'function') {
+                try {
+                    guardTalk = new win.BroadcastChannel(GUARD_CHANNEL);
+                    guardTalk.onmessage = function (ev) {
+                        var data = ev && ev.data;
+                        if (!data || typeof data !== 'object') return;
+                        if ((data.type === 'probe' || data.type === 'takeover') && isActivePlayMatch()) {
+                            publishPlayPresence({
+                                toTabId: typeof data.fromTabId === 'string' ? data.fromTabId : '',
+                                probeId: typeof data.probeId === 'string' ? data.probeId : ''
+                            });
+                        }
+                    };
+                } catch (e) { guardTalk = null; }
+            }
+            publishPlayPresence(null);
+            if (typeof win.setInterval === 'function') {
+                guardTimer = win.setInterval(function () {
+                    if (isActivePlayMatch()) writePlayLease();
+                    else clearPlayLease();
+                }, 2500);
+            }
+            var stopPlayGuard = function () {
+                if (guardTimer !== null && typeof win.clearInterval === 'function') {
+                    win.clearInterval(guardTimer);
+                    guardTimer = null;
+                }
+                clearPlayLease();
+                if (guardTalk) {
+                    try { if (typeof guardTalk.close === 'function') guardTalk.close(); } catch (e) {}
+                    guardTalk = null;
+                }
+            };
+            if (typeof win.addEventListener === 'function') {
+                win.addEventListener('pagehide', stopPlayGuard);
+                win.addEventListener('beforeunload', stopPlayGuard);
+            }
+        }
+
+        if (!isElectron && (isSiteMode || isReplayMode()) && typeof win.BroadcastChannel === 'function') {
+            var readSide = function () {
+                try { return (win.sessionStorage && win.sessionStorage.getItem(SIDE_KEY)) || ''; } catch (e) { return ''; }
+            };
+            var writeSide = function (val) {
+                try {
+                    if (!win.sessionStorage) return;
+                    if (val) win.sessionStorage.setItem(SIDE_KEY, val);
+                    else win.sessionStorage.removeItem(SIDE_KEY);
+                } catch (e) {}
+            };
+            var initialSide = readSide() || ((win.history && win.history.length === 1) ? (pageKind || 'watch') : '');
+            if (initialSide) {
+                var sideTalk = null;
+                var sideToken = '';
+                var sideCallback = null;
+                var sideHeard = false;
+                var sideWaiting = false;
+                var askLobby = function (cb) {
+                    if (!sideTalk) return false;
+                    sideToken = String(Math.random()).slice(2);
+                    sideCallback = cb;
+                    try {
+                        sideTalk.postMessage({ t: 'back', side: initialSide, token: sideToken });
+                        return true;
+                    } catch (e) {
+                        sideCallback = null;
+                        return false;
+                    }
+                };
+                try {
+                    sideTalk = new win.BroadcastChannel(WATCH_CHANNEL);
+                    sideTalk.onmessage = function (ev) {
+                        var d = ev && ev.data;
+                        var cb = sideCallback;
+                        if (cb && d && d.t === 'here' && d.token === sideToken) {
+                            sideCallback = null;
+                            cb();
+                        }
+                    };
+                    askLobby(function () {
+                        sideHeard = true;
+                        writeSide(initialSide);
+                    });
+                } catch (e) { sideTalk = null; }
+
+                topnav.addEventListener('click', function (ev) {
+                    if (!sideTalk || !sideHeard || !ev || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey || ev.button) return;
+                    var link = findInteractiveAncestor(ev.target, topnav);
+                    if (!link) return;
+                    var href = link.getAttribute ? (link.getAttribute('href') || '') : '';
+                    if (href !== '/' && href !== '/?view=lobbies') return;
+                    if (typeof ev.preventDefault === 'function') ev.preventDefault();
+                    if (sideWaiting) return;
+                    sideWaiting = true;
+                    var timer = null;
+                    var fallback = function () {
+                        sideWaiting = false;
+                        sideCallback = null;
+                        writeSide('');
+                        if (win.location && typeof win.location.assign === 'function') win.location.assign(href);
+                    };
+                    if (!askLobby(function () {
+                        if (timer !== null && typeof win.clearTimeout === 'function') win.clearTimeout(timer);
+                        try { if (typeof win.close === 'function') win.close(); } catch (e) {}
+                        if (typeof win.setTimeout === 'function') win.setTimeout(fallback, 350);
+                    })) {
+                        fallback();
+                    } else if (typeof win.setTimeout === 'function') {
+                        timer = win.setTimeout(fallback, 250);
+                    }
+                });
+            }
         }
 
         // 4. Live server stats chip (/stats + /live)

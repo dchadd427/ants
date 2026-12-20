@@ -506,10 +506,10 @@
    "why": "four long player names make the page scroll sideways on a phone"
   },
   {
-   "id": "the_title_cannot_wrap",
+   "id": "the_title_has_no_limit",
    "file": "web/player.css",
-   "old": "gap: 0 10px; color: var(--text); overflow-wrap: anywhere; }",
-   "new": "gap: 0 10px; color: var(--text); }",
+   "old": "max-width: 24vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
+   "new": "white-space: nowrap;",
    "test": "python3 tests/scripts/test_web_replay_open.py ThePlayer",
    "why": "a file name of 100 characters or a map name of 59 makes the page scroll sideways on a phone"
   },

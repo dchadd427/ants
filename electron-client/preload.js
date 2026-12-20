@@ -31,13 +31,16 @@ contextBridge.exposeInMainWorld('antsBridge', {
   fetchHubState: () => ipcRenderer.invoke('hub:fetchState'),
   assignShard: () => ipcRenderer.invoke('hub:assignShard'),
   fetchHubPlayIdentity: () => ipcRenderer.invoke('hub:fetchPlayIdentity'),
-  checkActiveMatch: () => ipcRenderer.invoke('rejoin:checkActiveMatch'),
+  checkActiveMatch: (options) => ipcRenderer.invoke('rejoin:checkActiveMatch', options),
+  takeLobbyReturnKey: (room) => ipcRenderer.invoke('rejoin:takeLobbyReturnKey', room),
+  forgetRejoinOffer: (room) => ipcRenderer.invoke('rejoin:forgetRejoinOffer', room),
   saveActiveMatch: (payload) => ipcRenderer.invoke('rejoin:saveActiveMatch', payload),
   clearActiveMatch: (payload) => ipcRenderer.invoke('rejoin:clearActiveMatch', payload),
   rejoinActiveMatch: (options) => ipcRenderer.invoke('rejoin:launchActiveMatch', options),
   loadCloudSettings: () => ipcRenderer.invoke('hub:loadCloudSettings'),
   saveCloudSettings: (patch) => ipcRenderer.invoke('hub:saveCloudSettings', patch),
   requestAttention: () => ipcRenderer.invoke('window:requestAttention'),
+  startVoiceDictation: () => ipcRenderer.invoke('ants:start-voice-dictation'),
   uploadChatImage: (bytes) => ipcRenderer.invoke('hub:uploadImage', bytes),
   saveChatImage: (imgPath, suggestedName) => ipcRenderer.invoke('hub:saveChatImage', imgPath, suggestedName),
   openAdminWindow: () => ipcRenderer.invoke('hub:openAdminWindow'),
@@ -51,6 +54,7 @@ contextBridge.exposeInMainWorld('antsBridge', {
     ipcRenderer.on('updater:status', listener);
     return () => ipcRenderer.removeListener('updater:status', listener);
   },
+  leaveOnlineGame: () => ipcRenderer.invoke('game:leaveOnline'),
   launchGame: (options) => ipcRenderer.invoke('game:launch', options),
   onGameStatus: (callback) => {
     if (typeof callback !== 'function') return () => {};

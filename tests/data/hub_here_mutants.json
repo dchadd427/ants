@@ -1,35 +1,35 @@
 {
- "note": "Mutants of the game page's hub socket (web/hub_here.js; docs/HOME_SCREEN.md 'What the page tells the hub') for tools/mutate.py (docs/TESTING.md, 'Mutation checks'), against tests/scripts/web_hub_here_check.js (a fake socket, clock and page): a socket for a guest or a recording, a private note that keeps details, another room's note, no stop for a visitor who is not logged in or after a bye, a try again after them, no wait at the match over, a private match over that is public, no backoff, a backoff that starts again at once, no pace between two words, a room that is not in the public list taken as public, credentials sent with the list, a map of the players named, a socket that outlives its page, a list that is waited for for ever; every one must be caught (tools/mutate.py tests/data/hub_here_mutants.json --keep-going --jobs 1).",
+ "note": "Mutants of the game page's hub socket (web/hub_here.js; docs/HOME_SCREEN.md 'What the page tells the hub') for tools/mutate.py (docs/TESTING.md, 'Mutation checks'), against tests/scripts/web_hub_here_check.js (a fake socket, clock and page): no moderation socket in guest rooms or a socket for a recording, a private note that keeps details, another room's note, no stop for a solo guest or after a bye, a try again after them, no wait at the match over, a private match over that is public, no backoff, a backoff that starts again at once, no pace between two words, a room that is not in the public list taken as public, credentials sent with the list, a map of the players named, a socket that outlives its page, a list that is waited for for ever; every one must be caught (tools/mutate.py tests/data/hub_here_mutants.json --keep-going --jobs 1).",
  "baseline": {
   "test": "python3 tests/scripts/test_web_hub_here.py ThePageAndTheImage TheCodeRuns && node tests/scripts/web_hub_here_check.js web/hub_here.js"
  },
  "mutants": [
   {
-   "id": "a_guest_of_the_note_opens_a_socket",
+   "id": "a_guest_cannot_receive_byes",
    "file": "web/hub_here.js",
-   "old": "if (note && note.named === 0) return null;",
-   "new": "if (false) return null;",
+   "old": "if (note) { details = { pub: note.pub };",
+   "new": "if (note && note.named === 0) return null; if (note) { details = { pub: note.pub };",
    "test": "node tests/scripts/web_hub_here_check.js web/hub_here.js"
   },
   {
-   "id": "a_welcome_with_no_login_does_not_stop",
+   "id": "a_solo_guest_does_not_stop",
    "file": "web/hub_here.js",
-   "old": "if (m.v !== VERSION || !m.you || typeof m.you !== 'object') { stop(); return; }",
-   "new": "if (m.v !== VERSION) { stop(); return; }",
+   "old": "m.you === null && mode.kind === 'room'",
+   "new": "m.you === null",
    "test": "node tests/scripts/web_hub_here_check.js web/hub_here.js"
   },
   {
-   "id": "a_guest_is_tried_again",
+   "id": "a_guest_publishes_room_details",
    "file": "web/hub_here.js",
-   "old": "{ stop(); return; }       // (no login or another kind of hub",
-   "new": "{ lost(); return; }       // (no login or another kind of hub",
+   "old": "if (!m.you) details = { pub: false };",
+   "new": "",
    "test": "node tests/scripts/web_hub_here_check.js web/hub_here.js"
   },
   {
    "id": "a_bye_is_tried_again",
    "file": "web/hub_here.js",
-   "old": "if (m.t === 'bye') { stop(); return; }",
-   "new": "if (m.t === 'bye') { lost(); return; }",
+   "old": "if (m.t === 'bye') {\n                stop();",
+   "new": "if (m.t === 'bye') {\n                lost();",
    "test": "node tests/scripts/web_hub_here_check.js web/hub_here.js"
   },
   {

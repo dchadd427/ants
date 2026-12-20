@@ -244,6 +244,7 @@ class ShardDirectoryLogic(unittest.IsolatedAsyncioTestCase):
                 "count": 1,
                 "sim_rules": 12,
                 "protocol": 36,
+                "version": "v0.30.3",
                 "live": [{"id": "CLASSIC-20261215-010203Z", "map": "CLASSIC", "players": ["Alice", "Bob"], "turns": 120}],
             }),
             ("shard-2", 4002, "/readyz"): (200, {"ok": True, "restoring": 0, "draining": False}),
@@ -259,6 +260,7 @@ class ShardDirectoryLogic(unittest.IsolatedAsyncioTestCase):
                 "count": 1,
                 "sim_rules": 12,
                 "protocol": 36,
+                "version": "v0.30.4",
                 "live": [{"id": "ISLAND-20261215-010204Z", "map": "ISLAND", "players": ["Carol", "Dave"], "turns": 60}],
             }),
         }
@@ -274,7 +276,9 @@ class ShardDirectoryLogic(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(lobbies["format"], 1)
         self.assertEqual(lobbies["count"], 2)
         self.assertEqual(lobbies["protocol"], 36)
+        self.assertEqual(lobbies["version"], "v0.30.4")
         self.assertEqual(directory.live_protocol(), 36)
+        self.assertEqual(directory.live_version(), "v0.30.4")
         self.assertEqual(len(lobbies["lobbies"]), 3)
         self.assertEqual([r.get("code") for r in lobbies["lobbies"][:2]], ["ALPHA1", "BETA22"])
         self.assertEqual([r["shard"] for r in lobbies["lobbies"][:2]], ["s1", "s2"])
@@ -287,11 +291,19 @@ class ShardDirectoryLogic(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(live["count"], 2)
         self.assertEqual(live["sim_rules"], 12)
         self.assertEqual(live["protocol"], 36)
+        self.assertEqual(live["version"], "v0.30.4")
         self.assertEqual(live["live"][0]["id"], "s1/CLASSIC-20261215-010203Z")
         self.assertEqual(live["live"][0]["raw_id"], "CLASSIC-20261215-010203Z")
         self.assertEqual(live["live"][0]["live_path"], "/hub/shards/live/s1/CLASSIC-20261215-010203Z")
         self.assertEqual(live["live"][0]["ws_path"], "/ws/s1")
         self.assertEqual(live["live"][1]["id"], "s2/ISLAND-20261215-010204Z")
+
+        # A numbered match can occupy a slot without having a stream to route.
+        directory.states[0].live += ({"slot": 3, "id": "", "spectatable": False, "live_delay_remaining_s": 0},)
+        locked = directory.merged_live()["live"][1]
+        self.assertEqual((locked["slot"], locked["id"], locked["live_path"]), (3, "", ""))
+        self.assertFalse(locked["spectatable"])
+        directory.states[0].live = directory.states[0].live[:-1]
 
         # Aggregated busy counts
         busy = directory.aggregated_busy()

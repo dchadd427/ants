@@ -37,7 +37,7 @@ function setup() {
     body: new Element('body'), createElement: tag => new Element(tag),
     createTextNode: text => Object.assign(new Element('text'), { text }),
   });
-  const window = Object.assign(new Element('window'), { innerWidth: 820, innerHeight: 600 });
+  const window = Object.assign(new Element('window'), { AntsLobbyPool: require('../src/lobby_pool'), innerWidth: 820, innerHeight: 600 });
   const timers = new Map();
   const ctx = {
     window, document, grid, state: { hub: {}, lobby: {} }, $: () => grid,

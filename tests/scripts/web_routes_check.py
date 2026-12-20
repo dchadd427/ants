@@ -15,8 +15,8 @@ request is answered 304), and the redirect has the server's cross-origin headers
 the game page has the stage (id="game-stage"; the build writes it with or without quotes).
 /stats, /stats/local                  the numbers of the front page: a GET and a POST that go to the game server (only what nginx itself refuses is checked here: other methods, a query)
 /front/classic.css, the font          the Classic look's own files: served as files (an unknown address is the page of a 404, so the type is checked), the stylesheet with the pages' revalidation; the font's licence text (a .txt) too, with X-Robots-Tag: noindex
-/matches, /match, their stylesheet and the code that they and the game page in replay mode (play?replay=<file>) share; /matches.html and /match.html
-                                      (and the old /watch.html, to /matches) go to the clean address with the query (a 301); /live-now, /live-now/ and /live.html go to / with no query (a 301); /live is the game server's list, not a page
+/matches and /matches.html open Hub history (302). /match serves shared details. /match.html and /watch.html redirect to /match and /matches respectively (301).
+                                      /live-now, /live-now/ and /live.html go to / with no query (a 301); /live is the game server's list, not a page
 /robots.txt, /sitemap.xml, /sitemap-library.xml   the files for search engines (docs/private/BUILD_AND_RUN_DOCKER.md "Search engines and share cards"): files with their own types, revalidated; an address that only starts like one is a 404 with the page
 /favicon.png, /favicon.ico            the browser-tab icons (with or without ?v=): files, not the game page
 /changelog, /legal, /mapmaker,        the other pages of the site: each is its own page with the pages' headers (the map maker has its own policy) and links /front/classic.css (not the map maker);
@@ -78,10 +78,10 @@ def main():
         check(headers.get("content-type", "").startswith("text/html"), "%s: it is html (%s)" % (label, headers.get("content-type")))
 
     print("[web routes] the front page, the game page's addresses, the redirect of four.html")
-    lobby_paths = ["/", "/?room=k7m2xq", "/?room=k7m2xq&roommap=small&roomseats=2", "/?room=k7m2xq&roommap=treasure&roomseats=4&roomteams=0%2B1&roomleaderstart=1&fill=medium&aspect=4:3",
+    lobby_paths = ["/", "/?view=history", "/?room=k7m2xq", "/?room=k7m2xq&roommap=small&roomseats=2", "/?room=k7m2xq&roommap=treasure&roomseats=4&roomteams=0%2B1&roomleaderstart=1&fill=medium&aspect=4:3",
                    "/?map=treasure&players=1&fill=medium", "/?map=tiny&players=4&fill=easy&play=here&aspect=4:3",
                    "/?aspect=4:3", "/?clear_cache=1790000000", "/?x=join&y=embed", "/?join=", "/?embed=0", "/?embed=", "/?embed=1", "/?embed=1&aspect=4:3", "/?joined=/ws", "/?map=small"]
-    game_paths = ["/play", "/play?map=treasure&bots=medium&name=Bob&aspect=16:9", "/play?map=islands", "/play?live=abc", "/play?replay=ants-X-20260101-000000Z.antsrep&embed=1", "/?join=/ws&room=k7m2xq&roommap=small&roomseats=2",
+    game_paths = ["/play", "/play?spectate=TINY-20261215-010203Z&embed=1", "/play?map=treasure&bots=medium&name=Bob&aspect=16:9", "/play?map=islands", "/play?live=abc", "/play?replay=ants-X-20260101-000000Z.antsrep&embed=1", "/?join=/ws&room=k7m2xq&roommap=small&roomseats=2",
                   "/?join=/ws&room=k7m2xq&roommap=small&roomseats=2&roomteams=0%2B1&roomleaderstart=1&platform=browser-linux&seat=1&name=Bob&aspect=16:9",
                   "/?join=/ws&room=abc&seat=1&name=Bob&aspect=16:9", "/?join=/ws&room=abc&fill=hard", "/?aspect=4:3&join=/ws&room=r", "/?join=%2Fws&room=r",
                   "/?room=r&join=/ws", "/?join=/ws"]
@@ -176,8 +176,11 @@ def main():
         page_headers(path, status, headers, names)
         check(bool(re.search(r'href="/front/classic\.css(?:\?v=[0-9a-f]+)?"', body)) and not GAME.search(body) and not LOBBY.search(body), "%s is a page of its own that links the Classic stylesheet (not the game page, not the front page)" % path)
 
-    print("[web routes] the match history: its two pages, their stylesheet and the code they share with the player are files of the site (/history, /live and /replays themselves are the game server's, tests/scripts/test_nginx_replays.py)")
-    for path, marker in (("/matches", 'id="list-panel"'), ("/match", 'id="sections"')):
+    print("[web routes] the match history: Hub redirects, shared details, stylesheet and the code they share with the player are files of the site (/history, /live and /replays themselves are the game server's, tests/scripts/test_nginx_replays.py)")
+    for path in ("/matches", "/matches.html", "/matches?action=play"):
+        status, headers, _, _ = get(path)
+        check(status == 302 and headers.get("location") == "/?view=history", path + " opens Hub history")
+    for path, marker in (("/match", 'id="sections"'),):
         status, headers, names, body = get(path)
         page_headers(path, status, headers, names)         # (the same Cross-Origin-Opener-Policy and Cross-Origin-Embedder-Policy as the game page: match.html puts the game page in a frame)
         check(marker in body and "@@" not in body and not GAME.search(body) and not LOBBY.search(body), "%s is its own page, filled in, not the game page or the front page" % path)
@@ -191,15 +194,15 @@ def main():
         check(headers.get("cache-control") == "no-cache, must-revalidate" and names.count("cache-control") == 1, "%s: Cache-Control is exactly one line, no-cache, must-revalidate (%s)" % (path, headers.get("cache-control")))
         check(headers.get("cross-origin-opener-policy") == "same-origin" and headers.get("cross-origin-embedder-policy") == "require-corp", "%s carries the cross-origin isolation headers (%s, %s)" % (path, headers.get("cross-origin-opener-policy"), headers.get("cross-origin-embedder-policy")))
 
-    print("[web routes] clean addresses: every page is asked for without .html, its old address is a permanent redirect (301) that keeps the query, except the three files that an earlier redirect led to, which answer 200, and nothing else is caught")
-    PAGES = (("/changelog", "/changelog.html"), ("/legal", "/legal.html"), ("/matches", "/matches.html"), ("/match", "/match.html"), ("/play", "/play.html"), ("/mapmaker", "/mapmaker.html"))
+    print("[web routes] clean addresses: every page is asked for without .html, its old address is a permanent redirect (301) that keeps the query, except the two files that an earlier redirect led to, which answer 200, and nothing else is caught")
+    PAGES = (("/changelog", "/changelog.html"), ("/legal", "/legal.html"), ("/match", "/match.html"), ("/play", "/play.html"), ("/mapmaker", "/mapmaker.html"))
     QUERIES = ("", "?live=ants-X-20260101-000000Z", "?room=k7m2xq&roommap=small&roomseats=2", "?code=ab12cd", "?replay=ants-X-20260101-000000Z.antsrep&embed=1", "?id=ants-X-20260101-000000Z&x=%20%26", "?q=ann&page=2")
     for clean, old in PAGES:
         s_clean, h_clean, n_clean, b_clean = get(clean)
         check(s_clean == 200 and h_clean.get("content-type", "").startswith("text/html"), "%s is a page (%s)" % (clean, s_clean))
         check(h_clean.get("cache-control") == "no-cache, must-revalidate" and n_clean.count("cache-control") == 1 and "etag" in h_clean, "%s: Cache-Control is exactly one line, no-cache, must-revalidate, with an ETag" % clean)
         check(n_clean.count("content-security-policy") == 1 and "frame-ancestors" in h_clean.get("content-security-policy", "") and n_clean.count("x-frame-options") == 1 and h_clean.get("strict-transport-security", "").startswith("max-age="), "%s carries the security headers of a page, each once" % clean)
-        kept = clean in ("/changelog", "/legal", "/matches")      # (these three clean addresses were redirects to their files: the files answer 200, so a browser that kept the old redirect lands on a page)
+        kept = clean in ("/changelog", "/legal")      # (these two clean addresses were redirects to their files: the files answer 200, so a browser that kept the old redirect lands on a page)
         s_old, h_old, n_old, b_old = get(old)
         if kept:
             check(s_old == 200 and "location" not in h_old and b_old == b_clean, "%s answers 200, the same page as %s, with no redirect (%s)" % (old, clean, s_old))
@@ -286,7 +289,7 @@ def main():
         status, headers, names, body = get(path)
         check(status == 404 and not NOT_FOUND.search(body) and not GAME.search(body) and not LOBBY.search(body) and "content-security-policy" not in headers, "%s is a short plain 404, not a page (%s)" % (path, status))
     print("[web routes] the pages and files that people have kept links to still open what they opened")
-    for path in ("/", "/play", "/matches", "/match", "/legal", "/changelog", "/mapmaker", "/favicon.png", "/front/classic.css"):
+    for path in ("/", "/play", "/match", "/legal", "/changelog", "/mapmaker", "/favicon.png", "/front/classic.css"):
         status, headers, names, body = get(path)
         check(status == 200 and not NOT_FOUND.search(body), "%s still answers 200 and is not the page of a 404 (%s)" % (path, status))
     for path, want in (("/play.html", "/play"), ("/index.html", "/"), ("/lobby.html", "/"), ("/four.html", "/"), ("/watch.html", "/matches")):

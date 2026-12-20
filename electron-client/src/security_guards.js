@@ -350,13 +350,18 @@ function isAuthorizedIpcEvent(event, mainWindow, expectedRendererFileUrl) {
 
 function isPermissionAllowed(webContents, permission, mainWindow, expectedRendererFileUrl, details) {
   let allowed = ALLOWED_PERMISSIONS.has(permission);
-  if (!allowed && permission === 'media') {
+  if (!allowed && permission === 'audioCapture') {
+    allowed = true;
+  } else if (!allowed && permission === 'media') {
     const mediaTypes = details && Array.isArray(details.mediaTypes) ? details.mediaTypes : null;
     if (mediaTypes && mediaTypes.length > 0 && mediaTypes.every((t) => t === 'audio')) {
+      allowed = true;
+    } else if (!mediaTypes && details && details.mediaType === 'audio') {
       allowed = true;
     }
   }
   if (!allowed) return false;
+  if (details && typeof details.isMainFrame === 'boolean' && !details.isMainFrame) return false;
   if (!mainWindow || (typeof mainWindow.isDestroyed === 'function' && mainWindow.isDestroyed())) return false;
   if (!webContents || webContents !== mainWindow.webContents) return false;
   const currentUrl = typeof webContents.getURL === 'function' ? webContents.getURL() : '';
@@ -663,8 +668,12 @@ function applyDesktopWsBeforeSendHeaders(details, options) {
 
   if (isGameWsPath(pathname)) {
     if (httpOrigin && isSameOriginAsBase(details.url, httpOrigin)) {
-      if (originKey && (curOrigin === 'file://' || curOrigin === 'null' || curOrigin === '')) {
-        delete headers[originKey];
+      if (!curOrigin || curOrigin === 'file://' || curOrigin === 'null') {
+        if (originKey) delete headers[originKey];
+        // The edge authenticates this request and strips the cookie before forwarding.
+        if (mainFrame && details.frame === mainFrame && rtype === 'webSocket' && !parsedUrl.search) {
+          attachHubSessionCookie(headers, opts.cookieHeader);
+        }
       }
     }
     return headers;
@@ -764,6 +773,11 @@ function applyDesktopResponseHeaders(details, options) {
   }
 
   const rtype = typeof details.resourceType === 'string' ? details.resourceType : '';
+  const query = parsed.searchParams;
+  const viewer = rtype === 'subFrame' && serverOrigin && parsed.pathname === '/play' &&
+    query.size === 2 && query.get('embed') === '1' && (query.get('replay') || query.get('spectate'));
+  if (viewer) return applyMapMakerEmbedResponseHeaders(details, options);
+
   if ((!rtype || rtype === 'subFrame') && /^\/mapmaker(?:\/|$)/i.test(parsed.pathname)) {
     return applyMapMakerEmbedResponseHeaders(details, options);
   }

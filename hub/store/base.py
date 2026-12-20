@@ -644,6 +644,14 @@ class StoreBase:
         """True when the account was banned (and `note` went into the moderators' log, in the same step; none when it was not)."""
         raise NotImplementedError
 
+    def guest_bans(self):
+        """Active (address bucket, expiry in Unix seconds) pairs. Zero means permanent."""
+        raise NotImplementedError
+
+    def set_guest_ban(self, address, until, note):
+        """Set the expiry, or remove with None, and record the pseudonymous action."""
+        raise NotImplementedError
+
     def is_banned(self, account):
         raise NotImplementedError
 

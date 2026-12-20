@@ -168,22 +168,30 @@ test('security_guards: combined webRequest handlers scope strictly to mainWindow
   const mainFrame = { id: 'main' };
   const subFrame = { id: 'sub' };
 
-  // /ws strips file:// Origin ONLY for mainWindow + mainFrame (never attaches hub session cookie)
+  // Only the launcher's actual same-origin WebSocket may carry the moderation cookie.
   const wsMain = guards.applyDesktopWsBeforeSendHeaders(
     { webContentsId: 10, frame: mainFrame, url: 'wss://play.playants.org/ws', requestHeaders: { Origin: 'file://' } },
     { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org', cookieHeader: '__Host-ants_hub=secret' }
   );
   assert.equal('Origin' in wsMain, false, '/ws must strip file:// Origin for mainWindow');
-  assert.equal('Cookie' in wsMain, false, '/ws must never receive hub session cookie');
+  assert.equal('Cookie' in wsMain, false, 'a non-websocket request must never receive hub session cookie');
 
-  // /ws/<shard> (strict lowercase [a-z0-9_-]{1,32}) strips file:// Origin on pinned origin, never attaches cookie
+  for (const frame of [mainFrame, subFrame, null]) {
+    const req = guards.applyDesktopWsBeforeSendHeaders(
+      { webContentsId: 10, frame, resourceType: 'webSocket', url: 'wss://play.playants.org/ws', requestHeaders: { Origin: 'null' } },
+      { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org', cookieHeader: '__Host-ants_hub=secret' }
+    );
+    assert.equal(req.Cookie, frame === mainFrame ? '__Host-ants_hub=secret' : undefined);
+  }
+
+  // The same rules apply to the strictly validated shard suffix.
   for (const shardPath of ['/ws/s1', '/ws/us-east_1', `/ws/${'a'.repeat(32)}`]) {
     const shardMain = guards.applyDesktopWsBeforeSendHeaders(
-      { webContentsId: 10, frame: mainFrame, url: `wss://play.playants.org${shardPath}`, requestHeaders: { Origin: 'file://' } },
+      { webContentsId: 10, frame: mainFrame, resourceType: 'webSocket', url: `wss://play.playants.org${shardPath}`, requestHeaders: { Origin: 'file://' } },
       { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org', cookieHeader: '__Host-ants_hub=secret' }
     );
     assert.equal('Origin' in shardMain, false, `${shardPath} must strip file:// Origin on pinned origin`);
-    assert.equal('Cookie' in shardMain, false, `${shardPath} must never receive hub session cookie`);
+    assert.equal(shardMain.Cookie, '__Host-ants_hub=secret');
   }
 
   // Invalid /ws/ subpaths (nested slash, uppercase, trailing slash, dots, >32 chars) must NOT be modified
@@ -1343,4 +1351,32 @@ test('main.js updater: Developer ID signed packaged macOS keeps native autoDownl
       assert.deepEqual(externalOpens, []);
     }
   );
+});
+
+test('desktop viewer accepts only embedded player subframes and preserves isolation headers', () => {
+  const serverOrigin = 'https://play.playants.org';
+  const responseHeaders = {
+    'Content-Security-Policy': ["default-src 'self'; frame-ancestors 'self'"],
+    'X-Frame-Options': ['SAMEORIGIN'],
+    'Cross-Origin-Opener-Policy': ['same-origin'],
+    'Cross-Origin-Embedder-Policy': ['require-corp'],
+  };
+  const headers = (path, overrides = {}) => guards.applyDesktopResponseHeaders({
+    responseHeaders, webContentsId: 42, resourceType: 'subFrame', url: serverOrigin + path, ...overrides,
+  }, { serverOrigin, mainWindowId: 42 });
+  for (const mode of ['spectate', 'replay']) {
+    const path = '/play?' + mode + '=abc&embed=1';
+    const result = headers(path);
+    assert.deepEqual(result['Content-Security-Policy'], ["default-src 'self'"]);
+    assert.equal(result['X-Frame-Options'], undefined);
+    for (const key of ['Cross-Origin-Opener-Policy', 'Cross-Origin-Embedder-Policy']) {
+      assert.deepEqual(result[key], responseHeaders[key]);
+    }
+    assert.deepEqual(headers(path, { resourceType: 'mainFrame' }), responseHeaders);
+    assert.deepEqual(headers(path, { webContentsId: 43 }), responseHeaders);
+    assert.deepEqual(headers(path, { url: 'https://example.org' + path }), responseHeaders);
+    assert.deepEqual(headers(path + '&join=1'), responseHeaders);
+  }
+  assert.deepEqual(headers('/play?replay=abc'), responseHeaders);
+  assert.deepEqual(headers('/play?join=1&embed=1'), responseHeaders);
 });

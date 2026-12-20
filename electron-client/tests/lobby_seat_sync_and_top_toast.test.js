@@ -144,6 +144,7 @@ class FakeElement {
     if (!this.listeners[type]) return;
     this.listeners[type] = this.listeners[type].filter((f) => f !== fn);
   }
+  remove() { this.parentNode?.removeChild(this); }
   dispatch(type, ev = {}) {
     const list = (this.listeners[type] || []).slice();
     for (const fn of list) fn({ target: this, stopPropagation() {}, preventDefault() {}, ...ev });
@@ -209,6 +210,7 @@ function makeLobbyHarness(opts = {}) {
     roomChatSub,
   };
   const doc = {
+    body: new FakeElement('body'),
     activeElement: null,
     createTextNode: (t) => new FakeElement('#text', '', String(t)),
   };
@@ -355,7 +357,7 @@ function makeLobbyHarness(opts = {}) {
     },
     SEAT_META,
     state,
-    chatPlusCtrl: null,
+    chatPlusCtrl: opts.chatPlusCtrl || null,
     $: (id) => domNodes[id] || new FakeElement('div'),
     el: (tag, cls, text) => new FakeElement(tag, cls, text),
     clearNode: (n) => { while (n.children.length > 0) n.removeChild(n.children[0]); },
@@ -392,7 +394,7 @@ function makeLobbyHarness(opts = {}) {
     },
     parseRoomSlotSafe: (c) => lobbyPool.parseRoomSlot(c),
     roomCodeForSlotSafe: (slot, priv) => lobbyPool.roomCodeForSlot(slot, priv),
-    toGameWsUrl: () => 'wss://play.playants.org/ws',
+    toGameWsUrl: (_u, p) => `wss://play.playants.org${p || '/ws'}`,
     getLocalPlatformByte: () => 0x11,
     findMapInCatalog: (m) => ({ file: m, name: m }),
     showToast: (msg, isErr) => toasts.push({ msg, isErr: Boolean(isErr) }),
@@ -420,12 +422,14 @@ function makeLobbyHarness(opts = {}) {
       extractFunctionSource(APP_SRC, 'disconnectLobbyClient'),
       extractFunctionSource(APP_SRC, 'pushLobbyPlan'),
       extractFunctionSource(APP_SRC, 'applyServerRoomToState'),
+      extractFunctionSource(APP_SRC, 'restoreWebLobbyAfterPlay'),
+      extractFunctionSource(APP_SRC, 'handleReturnToHeldRoom'),
       extractFunctionSource(APP_SRC, 'connectLobbyClient'),
       extractFunctionSource(APP_SRC, 'swapCustomColors'),
       extractFunctionSource(APP_SRC, 'swapPendingPlanSeats'),
       extractFunctionSource(APP_SRC, 'renderSeatCards'),
       extractFunctionSource(APP_SRC, 'launchFromLobby'),
-      'this.out = { disconnectLobbyClient, pushLobbyPlan, applyServerRoomToState, connectLobbyClient, renderSeatCards, launchFromLobby };',
+      'this.out = { restoreWebLobbyAfterPlay, handleReturnToHeldRoom, disconnectLobbyClient, pushLobbyPlan, applyServerRoomToState, connectLobbyClient, renderSeatCards, launchFromLobby };',
     ].join('\n'),
     sandbox
   );
@@ -441,6 +445,8 @@ function makeLobbyHarness(opts = {}) {
     startCalls,
     moveCalls,
     toasts,
+    sandbox,
+    platform: sandbox.platform,
     setPlanReturnValue: (v) => { setPlanReturn = v; },
     out: sandbox.out,
   };
@@ -662,32 +668,65 @@ test('Issue #101 (Rematch Return): returning to reopened 3-bot lobby never overw
   assert.deepEqual([...c2.planCalls[0].kinds], [0, 3, 3, 3], 'recreated room pushes restored 3-bot snapshot');
   assert.deepEqual([...h2.state.lobby.seats].map((s) => s.role), ['you', 'bot-hard', 'bot-hard', 'bot-hard'], 'initial empty creation room must not wipe restored 3 bots');
 
-  // 3. Web returningFromMatch (isJoining: true) receiving REJECT.MatchRunning preserves isJoining: true on retry
+  // 3. Web/Electron returningFromMatch receiving REJECT.MatchRunning preserves isJoining AND wsPath across retries,
+  // and keeps START GAME disabled / blocks accidental offline-solo fallback during reconnect (Issue #476)!
   const h3 = makeLobbyHarness({ connected: false });
+  h3.state.activeView = 'lobby';
   await h3.out.connectLobbyClient({
     code: 'room-3',
     visibility: 'invite',
     isJoining: true,
     seatKey: 'ef'.repeat(16),
+    wsPath: '/ws/s2',
     returningFromMatch: true,
     allowRetry: true,
   });
   assert.equal(h3.createdClients.length, 1);
   assert.equal(h3.createdClients[0].cfg.join, true);
+  assert.match(h3.createdClients[0].cfg.url, /\/ws\/s2$/);
   h3.createdClients[0].emit('refused', { reason: h3.NET.REJECT.MatchRunning });
+  assert.equal(h3.state.lobby.connecting, true, 'connecting stays true during 900ms MatchRunning retry so START GAME cannot misfire offline solo');
   h3.clock.advance(950);
   assert.equal(h3.createdClients.length, 2, 'MatchRunning retry reconnects after 900ms');
   assert.equal(h3.createdClients[1].cfg.join, true, 'retry must preserve isJoining: true so Web handoff never creates an empty room');
+  assert.match(h3.createdClients[1].cfg.url, /\/ws\/s2$/, 'retry must preserve shard wsPath');
 });
 
-test('Issue #101 (Private Code Rotation): solo host takeover of a now-private room-12 rotates to random p12-<rand> while preserving seats', async () => {
+test('Issue #476 & #101: host handover of a public room-12 keeps room-12 public (never rotates to p12-<rand>), while a never-public private room-12 still rotates', async () => {
+  // 1. Public room-12: Host leaves -> leadership transfers to Alice -> room-12 STAYS public and NEVER rotates to p12-<rand>
+  const pub = makeLobbyHarness({
+    connected: false,
+    seats: [{ role: 'you' }, { role: 'bot-hard' }, { role: 'bot-medium' }, { role: 'open' }],
+  });
+  pub.state.lobby.roomCode = 'room-12';
+  pub.state.lobby.slotNumber = 12;
+  pub.state.lobby.visibility = 'public';
+  pub.state.lobby.wasEverPublic = true;
+  await pub.out.connectLobbyClient({
+    code: 'room-12',
+    visibility: 'invite',
+    isJoining: true,
+  });
+  const cp = pub.createdClients[0];
+  cp.status = 'online';
+  cp.emit('welcome', { seat: 0, created: false });
+  cp.room = makeRoomMsg({ isPublic: true, leader: 0, you: 0, plan: [0, 3, 2, 0] });
+  cp.emit('room', cp.room);
+  cp.emit('host', { seat: 0, name: 'Alice', you: true });
+
+  assert.equal(pub.createdClients.length, 1, 'host handover of public room-12 must NEVER disconnect or rotate to private');
+  assert.equal(pub.state.lobby.roomCode, 'room-12');
+  assert.equal(pub.state.lobby.visibility, 'public');
+
+  // 2. Never-public private room-12 (wasEverPublic = false, isPublic = false): solo host takeover rotates to p12-<rand>
   const h = makeLobbyHarness({
     connected: false,
     seats: [{ role: 'you' }, { role: 'bot-hard' }, { role: 'bot-medium' }, { role: 'open' }],
   });
   h.state.lobby.roomCode = 'room-12';
   h.state.lobby.slotNumber = null;
-  h.state.lobby.visibility = 'public';
+  h.state.lobby.visibility = 'invite';
+  h.state.lobby.wasEverPublic = false;
   await h.out.connectLobbyClient({
     code: 'room-12',
     visibility: 'invite',
@@ -696,12 +735,11 @@ test('Issue #101 (Private Code Rotation): solo host takeover of a now-private ro
   const c1 = h.createdClients[0];
   c1.status = 'online';
   c1.emit('welcome', { seat: 0, created: false });
-  // Previous host left room-12 -> server flipped isPublic=false and elected us as solo host
   c1.room = makeRoomMsg({ isPublic: false, leader: 0, you: 0, plan: [0, 3, 2, 0] });
   c1.emit('room', c1.room);
   c1.emit('host', { seat: 0, name: 'Alice', you: true });
 
-  assert.equal(h.createdClients.length, 2, 'solo host takeover of private room-12 must rotate to a new private room');
+  assert.equal(h.createdClients.length, 2, 'solo host takeover of never-public private room-12 rotates to random private code');
   assert.match(h.state.lobby.roomCode, /^p12-[a-z0-9]{12}$/, 'rotated private room code must preserve slot 12 with 12-char random suffix');
   assert.equal(h.state.lobby.slotNumber, 12);
   assert.deepEqual([...h.state.lobby.seats].map((s) => s.role), ['you', 'bot-hard', 'bot-medium', 'open'], 'seats/bots preserved across private rotation');
@@ -732,28 +770,16 @@ test('Issue #101 (Private Code Rotation): solo host takeover of a now-private ro
   assert.equal(h2.state.lobby.roomCode, 'room-12');
 });
 
-test('Issue #96: top-bar toast slot in index.html & styles.css avoids bottom chat/emoji bar with responsive mobile fallback', () => {
-  const headerMatch = INDEX_HTML.match(/<header class="topnav">([\s\S]*?)<\/header>/);
-  assert.ok(headerMatch, 'expected <header class="topnav"> in index.html');
-  const headerHtml = headerMatch[1];
-
-  // #toastContainer lives inside <header class="topnav"> between nav-left and nav-right with zero inline styles
-  assert.match(headerHtml, /id="toastContainer"/);
-  assert.match(headerHtml, /role="region"/);
-  assert.match(headerHtml, /aria-live="polite"/);
-  assert.equal((INDEX_HTML.match(/id="toastContainer"/g) || []).length, 1, 'toastContainer ID must be unique');
-  assert.equal(/\bstyle\s*=/i.test(headerHtml), false, 'topnav header must remain strict-CSP clean (zero inline styles)');
-
-  const navLeftEnd = headerHtml.indexOf('</nav>');
-  const toastPos = headerHtml.indexOf('id="toastContainer"');
-  const navRightPos = headerHtml.indexOf('class="nav-right"');
-  assert.ok(navLeftEnd > 0 && toastPos > navLeftEnd && toastPos < navRightPos, 'toastContainer must sit in open space between nav-left and nav-right');
-
-  // CSS places toast in top bar on desktop and floating below top bar on narrow/mobile (never at bottom!)
-  assert.match(STYLES_CSS, /\.toast-container\s*\{[\s\S]*?flex:\s*1\s+1\s+auto;/);
-  assert.match(STYLES_CSS, /@media\s*\(max-width:\s*1120px\)\s*\{[\s\S]*?\.toast-container\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?top:/);
+test('Issue #513: one accessible toast region outside navigation and above minimized chat', () => {
+  const header = INDEX_HTML.match(/<header class="topnav">([\s\S]*?)<\/header>/)[1];
+  assert.doesNotMatch(header, /\bstyle\s*=|id="toastContainer"/);
+  const slots = INDEX_HTML.match(/<div id="toastContainer"[^>]*>/g);
+  assert.equal(slots.length, 1);
+  assert.match(slots[0], /role="region"/);
+  assert.match(slots[0], /aria-live="polite"/);
+  const pos = INDEX_HTML.indexOf(slots[0]);
+  assert.ok(INDEX_HTML.indexOf('id="chatFull"') < pos && pos < INDEX_HTML.indexOf('id="chatCompact"'));
   assert.match(STYLES_CSS, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
-  assert.equal(/\.toast-container\s*\{[^}]*bottom\s*:/i.test(STYLES_CSS), false, 'toast-container must never be anchored at the bottom');
 });
 
 test('Issue #96: showToast enforces strictly 1 toast in place, resets dismiss timer, supports click-dismiss, and hides redundant "Connected" label', () => {
@@ -809,6 +835,7 @@ test('Issue #96: showToast enforces strictly 1 toast in place, resets dismiss ti
       extractFunctionSource(APP_SRC, 'showToast'),
       extractFunctionSource(APP_SRC, 'clearGlobalChatStatusCountdown'),
       extractFunctionSource(APP_SRC, 'renderGlobalChatStatus'),
+      extractFunctionSource(APP_SRC, 'roomChatAvailable'),
       extractFunctionSource(APP_SRC, 'updateChatDockVisibility'),
       'this.out = { showToast, renderGlobalChatStatus, updateChatDockVisibility };',
     ].join('\n'),
@@ -869,4 +896,150 @@ test('Issue #96: showToast enforces strictly 1 toast in place, resets dismiss ti
   assert.equal(globalChatStatus.classList.contains('hidden'), false);
   assert.match(globalChatStatus.textContent, /Offline/);
   assert.equal(globalChatStatus.dataset.retryable, '1');
+});
+
+test('Issue #476: returningFromMatch to a public room-1 restores public visibility on host takeover and never rotates to p1-<rand>', async () => {
+  const h = makeLobbyHarness({
+    connected: false,
+    seats: [{ role: 'open' }, { role: 'you' }, { role: 'open' }, { role: 'open' }],
+  });
+  h.state.lobby.roomCode = 'room-1';
+  h.state.lobby.slotNumber = 1;
+  h.state.lobby.visibility = 'public';
+  await h.out.connectLobbyClient({
+    code: 'room-1',
+    visibility: 'public',
+    isJoining: false,
+    seatKey: '11223344556677889900aabbccddeeff',
+    returningFromMatch: true,
+  });
+  const c1 = h.createdClients[0];
+  c1.status = 'online';
+  c1.emit('welcome', { seat: 1, created: false });
+  c1.room = makeRoomMsg({
+    isPublic: false,
+    leader: 1,
+    you: 1,
+    plan: [0, 0, 0, 0],
+    slots: [
+      { state: 0, name: '', rtt: 0xffff, platform: 0 },
+      { state: 2, name: 'DevAlice', rtt: 18, platform: 0x01 },
+      { state: 0, name: '', rtt: 0xffff, platform: 0 },
+      { state: 0, name: '', rtt: 0xffff, platform: 0 },
+    ],
+  });
+  c1.emit('room', c1.room);
+  c1.emit('host', { seat: 1, name: 'DevAlice', you: true });
+
+  assert.equal(h.createdClients.length, 1, 'returning public room-1 must NEVER disconnect and rotate to p1-<rand>');
+  assert.equal(h.state.lobby.roomCode, 'room-1');
+  assert.equal(h.state.lobby.visibility, 'public');
+  assert.ok(c1.publicCalls.includes(true), 'returning leader must restore setPublic(true)');
+});
+
+test('Issue #476: connectLobbyClient automatically reclaims saved held-seat key and shard wsPath via platform.takeLobbyReturnKey', async () => {
+  const savedHex = 'aabbccddeeff00112233445566778899';
+  const h = makeLobbyHarness({ connected: false });
+  h.platform.takeLobbyReturnKey = (code) => {
+    if (code === 'room-1') {
+      return { ok: true, room: 'room-1', seat: 1, seatKey: savedHex, wsPath: '/ws/s2' };
+    }
+    return { ok: false };
+  };
+  await h.out.connectLobbyClient({
+    code: 'room-1',
+    visibility: 'invite',
+    isJoining: true,
+  });
+  assert.equal(h.createdClients.length, 1);
+  assert.match(h.createdClients[0].cfg.url, /\/ws\/s2$/, 'must connect to saved shard wsPath');
+  assert.ok(h.createdClients[0].cfg.key, 'must pass reclaimed keyBytes in Hello');
+  assert.deepEqual(h.createdClients[0].cfg.key, h.NET.bytesOfHex(savedHex));
+});
+
+test('Browser Back from /play clears launch state and immediately offers the held room', async () => {
+  const h = makeLobbyHarness({ connected: false });
+  const calls = [];
+  const offer = { room: 'room-1', lobby: true, seat: 1 };
+  Object.assign(h.sandbox, {
+    wakeOnlineConnections: (reason) => calls.push(reason),
+    refreshRejoinMatchOffer: (force) => {
+      calls.push(force);
+      h.state.rejoinMatchOffer = offer;
+    },
+    renderRejoinMatchBar: () => {},
+    openUnifiedLobby: (options) => calls.push(options),
+  });
+  Object.assign(h.state, { activeView: 'lobby', gameRunning: true, rejoinLaunching: true });
+  h.state.lobby.starting = true;
+  h.state.lobby.roomCode = offer.room;
+  h.out.restoreWebLobbyAfterPlay();
+  assert.equal(h.state.activeView, 'hub');
+  assert.equal(h.state.gameRunning || h.state.rejoinLaunching || h.state.lobby.starting, false);
+  assert.deepEqual(calls, ['pageshow', true]);
+  const key = '11223344556677889900aabbccddeeff';
+  h.platform.takeLobbyReturnKey = async () => ({ ok: true, seatKey: key, wsPath: '/ws/s2' });
+  await h.out.handleReturnToHeldRoom();
+  assert.equal(calls[2].joinCode, offer.room);
+  assert.equal(calls[2].seatKey, key);
+  assert.equal(calls[2].wsPath, '/ws/s2');
+  assert.equal(calls[2].returningFromMatch, true);
+});
+
+test('#519 host menu targets the displayed human and rejects stale actions', () => {
+  let player;
+  const h = makeLobbyHarness({
+    connected: true,
+    seats: [{ role: 'you' }, { role: 'human', name: 'LongPlayerName' }],
+    chatPlusCtrl: { openPlayerMenu: (p) => { player = p; } },
+  });
+  const client = new h.NET.LobbyClient({ code: 'room-1' });
+  client.status = 'online';
+  client.room = makeRoomMsg();
+  const calls = [];
+  client.remove = (...args) => calls.push(['kick', ...args]);
+  client.transferLeader = (...args) => calls.push(['host', ...args]);
+  h.state.lobbyClient = client;
+  h.state.lobby.serverRoom = client.room;
+  h.state.lobby.customColors = ['aa2233', 'ff4455', '', ''];
+  h.out.renderSeatCards();
+  const card = h.domNodes.seatGrid.children[1];
+  const bar = card.querySelector('.seat-occupant-bar');
+  assert.equal(bar.children.length, 2);
+  assert.equal(bar.children[0].textContent, 'LongPlayerName');
+  assert.ok(card.querySelector('.seat-color-bar'));
+  bar.querySelector('button').dispatch('click');
+  player.onSeatAction('lobby-swap');
+  assert.deepEqual(h.moveCalls, [{ from: 0, to: 1, guard: 12345 }]);
+  assert.equal(h.state.lobby.customColors[0], 'ff4455');
+  player.onSeatAction('lobby-host');
+  player.onSeatAction('lobby-kick');
+  client.room.leader = 1;
+  player.onSeatAction('lobby-kick');
+  client.room.leader = 0;
+  client.guardNow = () => 999;
+  player.onSeatAction('lobby-host');
+  assert.deepEqual(calls, [['host', 1, 12345], ['kick', 1, 12345]]);
+});
+
+test('#519 Kicked rejection returns to the hub with a dedicated dismissible alert', async () => {
+  globalThis.AntsNameLetters = require('../../web/front/name_letters.js');
+  const net = require('../../web/front/lobby_net.js');
+  const h = makeLobbyHarness();
+  h.NET.LobbyClient = class extends net.LobbyClient {
+    connect() { this.status = 'online'; }
+  };
+  h.state.lobby.roomCode = 'room-1';
+  await h.out.connectLobbyClient({ code: 'room-1', visibility: 'public', isJoining: true });
+  h.state.lobbyClient.onReject(net.REJECT.Kicked);
+  assert.equal(h.state.activeView, 'hub');
+  assert.equal(h.state.lobby.roomCode, '');
+  assert.equal(h.state.lobbyClient, null);
+  const notice = h.doc.body.querySelector('.lobby-kick-notice');
+  assert.equal(notice.getAttribute('role'), 'alert');
+  assert.equal(notice.textContent, 'You were kicked from the lobby by the host.');
+  h.clock.advance(4000);
+  assert.equal(h.doc.body.children.length, 1);
+  notice.dispatch('click');
+  assert.equal(h.doc.body.children.length, 0);
 });

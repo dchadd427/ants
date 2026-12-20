@@ -92,6 +92,7 @@ const TCP_PORT = 4001;
 const WS_PORT = 4002;
 const CTL_PORT = 4010;
 const REPLAY_PORT = 4020;
+const SUBMIT_PORT = 4030;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -166,6 +167,24 @@ function checkWebDistStaleness(distDir) {
   }
 }
 
+// Incremental builds can update play.html and the flat files before the
+// hashed copies are staged. Never serve another build under a stale hash.
+const flatAssetHashes = new Map();
+function matchingFlatAsset(distDir, pathname) {
+  const match = /^\/assets\/([a-f0-9]{8})\/(index\.(?:js|wasm|data))$/.exec(pathname);
+  if (!match) return null;
+  const file = path.join(distDir, match[2]);
+  const stat = fs.statSync(file);
+  if (!stat.isFile()) return null;
+  let entry = flatAssetHashes.get(file);
+  if (!entry || entry.mtime !== stat.mtimeMs || entry.size !== stat.size) {
+    const hash = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 8);
+    entry = { mtime: stat.mtimeMs, size: stat.size, hash };
+    flatAssetHashes.set(file, entry);
+  }
+  return entry.hash === match[1] ? file : null;
+}
+
 function serveWebDistRequest(req, res, pathname, parsedUrl, distDir) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
   let relPath = pathname;
@@ -176,15 +195,18 @@ function serveWebDistRequest(req, res, pathname, parsedUrl, distDir) {
   } else if (relPath.endsWith('/')) {
     relPath = `${relPath}index.html`;
   }
-  const target = resolveSafeSubpath(distDir, relPath);
+  let target = resolveSafeSubpath(distDir, relPath);
   if (!target) return false;
   try {
-    if (!fs.existsSync(target) || !fs.statSync(target).isFile()) return false;
+    const staged = fs.existsSync(target);
+    if (!staged) target = matchingFlatAsset(distDir, relPath);
+    if (!target || !fs.statSync(target).isFile()) return false;
     const ext = path.extname(target).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
     const acceptEnc = String(req.headers['accept-encoding'] || '').toLowerCase();
     const gzPath = `${target}.gz`;
-    const useGz = acceptEnc.includes('gzip') && fs.existsSync(gzPath) && fs.statSync(gzPath).isFile();
+    // A flat .gz sibling may still contain the previous build.
+    const useGz = staged && acceptEnc.includes('gzip') && fs.existsSync(gzPath) && fs.statSync(gzPath).isFile();
     const servePath = useGz ? gzPath : target;
     const stat = fs.statSync(servePath);
     const headers = {
@@ -1181,6 +1203,7 @@ function proxyRawWebSocket(req, clientSocket, head, targetPort) {
     for (let i = 0; i < req.rawHeaders.length; i += 2) {
       const name = req.rawHeaders[i];
       const value = req.rawHeaders[i + 1];
+      if (/^(cookie|authorization)$/i.test(name)) continue;
       if (name.toLowerCase() === 'host') {
         raw += `Host: ${HOST}:${targetPort}\r\n`;
       } else {
@@ -1678,6 +1701,10 @@ function createDevHub(hubOpts) {
       ? process.env.ANTS_ADMIN_GATE_SECRET.trim()
       : crypto.randomBytes(32).toString('hex');
   const wss = new WebSocketServer({ noServer: true, maxPayload: DEV_WS_MAX_PAYLOAD });
+  const guestBans = new Map(); // address -> { until (ms, Infinity for permanent), ref }
+  const accountKicks = new Map();
+  const guestKicks = new Map();
+  const gameSockets = new Map(); // live /ws sockets, including clients without a chat tab
   const clients = new Map(); // ws -> { id, user, sessionKey, here, colorRoom, pingMs, frames, strikes }
   const sessions = new Map(); // sha256(token) -> { user, exp, kind: 'web' | 'desktop' }
   const activeMatches = new Map(); // lower(user) -> { room, seat, seat_key, server, map, updated, expires }
@@ -1900,6 +1927,35 @@ function createDevHub(hubOpts) {
     return crypto.createHmac('sha256', gateSecret).update('ref:' + String(user).toLowerCase(), 'utf8').digest('hex').slice(0, 16);
   }
 
+  // Mirror hub/admindoor.py and AdminGate. Never forward a browser-supplied
+  // admin pass, login cookie or CSRF token to the loopback submissions API.
+  async function proxyRooms(req, res, pathname, name, ref, role) {
+    const key = label => crypto.createHmac('sha256', gateSecret).update(label).digest();
+    const payload = { exp: Math.floor(nowFn() / 1000) + 60, name, ref, role, nonce: crypto.randomBytes(8).toString('hex') };
+    const body = 'v1.' + Buffer.from(JSON.stringify(payload)).toString('base64url');
+    const mac = crypto.createHmac('sha256', key('ants-admin-pass-v1')).update(body).digest('hex');
+    const headers = { 'X-Ants-Admin-Pass': body + '.' + mac, 'X-Client-Address': clientAddressOf(req) };
+    if (req.method === 'POST') {
+      const parsed = await readJsonBodyStrict(req, 512);
+      if (!parsed.ok || Object.keys(parsed.data).length) {
+        sendJson(req, res, 400, { error: 'bad' });
+        return;
+      }
+      headers['Content-Type'] = 'application/json';
+      headers['X-Ants-Csrf'] = crypto.createHmac('sha256', key('ants-admin-csrf-server-v1'))
+        .update('csrf1\0' + ref).digest('hex').slice(0, 32);
+    }
+    try {
+      const upstream = await fetch('http://' + HOST + ':' + (opts.submitPort || SUBMIT_PORT) + pathname, {
+        method: req.method, headers, body: req.method === 'POST' ? '{}' : undefined,
+        redirect: 'error', signal: AbortSignal.timeout(5000),
+      });
+      sendJson(req, res, upstream.status, await upstream.json(), { 'X-Content-Type-Options': 'nosniff' });
+    } catch {
+      sendJson(req, res, 503, { error: 'rooms_off' });
+    }
+  }
+
   function makeAdminCsrf(sessionKey, ref) {
     return crypto.createHmac('sha256', adminCsrfKey).update(`csrf1\0${sessionKey}\0${ref}`, 'ascii').digest('hex');
   }
@@ -2080,7 +2136,7 @@ function createDevHub(hubOpts) {
 
   function buildPlayPayload(user) {
     if (!user) return undefined;
-    if (bannedUsers.has(String(user).toLowerCase())) {
+    if (restriction(user)) {
       return { name: null };
     }
     const display = effectiveDisplayNameOf(user);
@@ -2285,6 +2341,20 @@ function createDevHub(hubOpts) {
     }
   }
 
+  const DEV_LOGIN_PRESETS = Object.freeze([
+    Object.freeze({ user: 'DevAdmin', label: 'DevAdmin (Admin)', role: 'admin' }),
+    Object.freeze({ user: 'DevMod', label: 'DevMod (Moderator)', role: 'mod' }),
+    Object.freeze({ user: 'DevAlice', label: 'DevAlice (User)', role: 'none' }),
+    Object.freeze({ user: 'DevBob', label: 'DevBob (User)', role: 'none' }),
+  ]);
+
+  function defaultDevPresetRole(user) {
+    const lower = String(user || '').trim().toLowerCase();
+    if (lower === 'devadmin') return 'admin';
+    if (lower === 'devmod') return 'mod';
+    return null;
+  }
+
   function roleOfUser(user) {
     if (!user) return 'none';
     if (roleOverrides) {
@@ -2294,10 +2364,20 @@ function createDevHub(hubOpts) {
         if (k.toLowerCase() === lower && typeof v === 'string') return v;
       }
     }
-    const profile = userProfiles.get(user);
+    const profile = getProfileForAccount(user);
     if (profile && typeof profile.role === 'string' && profile.role !== 'dev') return profile.role;
-    const fallback = String(opts.defaultRole || process.env.ANTS_HUB_DEV_ROLE || 'none').trim().toLowerCase();
-    return fallback === 'owner' || fallback === 'admin' || fallback === 'mod' || fallback === 'none' ? fallback : 'none';
+    const explicitFallback = String(opts.defaultRole || process.env.ANTS_HUB_DEV_ROLE || '').trim().toLowerCase();
+    if (
+      explicitFallback === 'owner' ||
+      explicitFallback === 'admin' ||
+      explicitFallback === 'mod' ||
+      explicitFallback === 'none'
+    ) {
+      return explicitFallback;
+    }
+    const presetRole = defaultDevPresetRole(user);
+    if (presetRole) return presetRole;
+    return 'none';
   }
 
   function isAdmin(role) { return role === 'admin' || role === 'owner'; }
@@ -2638,7 +2718,7 @@ function createDevHub(hubOpts) {
     }
   }
 
-  wss.on('connection', (ws, req) => {
+  function identify(req) {
     const cookies = parseCookies(req.headers.cookie);
     const hasOrigin = req.headers.origin !== undefined;
     const hasCookie = req.headers.cookie !== undefined;
@@ -2652,10 +2732,74 @@ function createDevHub(hubOpts) {
       // Browser/Electron handshake: authenticate ONLY via HMAC-signed web session cookie (never ?user=).
       resolved = resolveSignedCookie(cookies[COOKIE_NAME] || '');
     }
+    return resolved;
+  }
+
+  function restriction(user, address) {
+    const lower = user.toLowerCase();
+    const now = nowFn();
+    const ban = user ? null : guestBans.get(address);
+    if (ban && ban.until <= now) guestBans.delete(address);
+    const until = user ? (bannedUsers.has(lower) ? Infinity : 0) : ban?.until;
+    if (until > now) {
+      return { t: 'bye', why: 'banned', seconds: Number.isFinite(until) ? Math.ceil((until - now) / 1000) : 0, guest: !user };
+    }
+    const end = user ? accountKicks.get(lower) : guestKicks.get(address);
+    return end > now ? { t: 'bye', why: 'kicked', seconds: Math.ceil((end - now) / 1000), guest: !user } : null;
+  }
+
+  function admitGame(req, socket) {
+    const user = identify(req)?.user || '';
+    const address = clientAddressOf(req);
+    const denied = restriction(user, address);
+    if (!denied && socket) {
+      gameSockets.set(socket, { user, address });
+      socket.once('close', () => gameSockets.delete(socket));
+    }
+    return denied;
+  }
+
+  function enforce(user, address, why, minutes) {
+    const lower = user.toLowerCase();
+    const now = nowFn();
+    const matches = (p) => user ? p.user.toLowerCase() === lower : !p.user && p.address === address;
+    if (why === 'kicked') {
+      for (const map of [accountKicks, guestKicks]) {
+        for (const [key, end] of map) if (end <= now) map.delete(key);
+      }
+      if (user) {
+        accountKicks.set(lower, now + 60000);
+        for (const [key, session] of sessions) if (matches(session)) sessions.delete(key);
+        // After logout, the revoked cookie resolves to a guest. Cover that reconnect too.
+        for (const peers of [clients, gameSockets]) {
+          for (const p of peers.values()) if (matches(p)) guestKicks.set(p.address, now + 60000);
+        }
+      } else guestKicks.set(address, now + 60000);
+    } else if (!user) {
+      guestBans.set(address, { until: now + minutes * 60000, ref: 'guest:' + crypto.randomBytes(12).toString('hex') });
+    }
+    for (const [socket, p] of clients) {
+      if (!matches(p)) continue;
+      sendWs(socket, restriction(p.user, p.address));
+      socket.close(1000, why);
+    }
+    for (const [socket, p] of gameSockets) if (matches(p)) socket.destroy();
+  }
+
+  wss.on('connection', (ws, req) => {
+    const resolved = identify(req);
     const user = resolved ? resolved.user : '';
     const sessionKey = resolved ? resolved.sessionKey : '';
+    const address = clientAddressOf(req);
+    const denied = restriction(user, address);
+    if (denied) {
+      sendWs(ws, denied);
+      ws.close(1000, denied.why);
+      return;
+    }
     const info = {
       id: nextClientId++,
+      address,
       rowId: user ? rowIdForAccount(user) : nextWhoRowId++,
       user,
       sessionKey,
@@ -2697,6 +2841,7 @@ function createDevHub(hubOpts) {
     broadcastPresence();
 
     ws.on('message', (raw) => {
+      if (ws.readyState !== 1) return;
       if (!info.frames.take(1)) {
         recordStrike(ws, info);
         return;
@@ -3132,6 +3277,10 @@ function createDevHub(hubOpts) {
         return;
       }
       if (msg.t === 'say') {
+        if (!info.user && info.guestMuteUntil > nowFn()) {
+          sendWs(ws, { t: 'err', code: 'muted' });
+          return;
+        }
         if (!info.user) {
           sendWs(ws, { t: 'err', code: 'login' });
           recordStrike(ws, info);
@@ -3178,6 +3327,42 @@ function createDevHub(hubOpts) {
           const parts = rawText.slice(1).trim().split(/\s+/);
           const cmd = (parts[0] || '').toLowerCase();
           const argRest = rawText.slice(1 + cmd.length).trim();
+          if (argRest.startsWith('guest:') && ['kick', 'ban', 'mute', 'unmute'].includes(cmd)) {
+            if (!isMod(role) || (cmd === 'ban' && !isAdmin(role))) {
+              sendWs(ws, { t: 'err', code: 'power' });
+              return;
+            }
+            const match = /^guest:g([1-9]\d{0,15})(?: ([1-9]\d{0,5}|permanent))?$/.exec(argRest);
+            const duration = match?.[2] === 'permanent' ? Infinity : Number(match?.[2] || 0);
+            if (!match || (cmd === 'mute' && (!duration || duration > 10080)) ||
+                (cmd === 'ban' && duration !== Infinity && duration > 525600) ||
+                (duration && cmd !== 'ban' && cmd !== 'mute')) {
+              sendWs(ws, { t: 'err', code: 'bad' });
+              return;
+            }
+            const target = [...clients].find(([socket, p]) => !p.user && socket.readyState === 1 && p.rowId === Number(match[1]));
+            if (!target) {
+              sendWs(ws, { t: 'err', code: 'who' });
+              return;
+            }
+            const [socket, guest] = target;
+            if (cmd === 'mute' || cmd === 'unmute') {
+              if (cmd === 'unmute' && !(guest.guestMuteUntil > nowFn())) {
+                sendWs(ws, { t: 'err', code: 'bad' });
+                return;
+              }
+              const seconds = Number(match[2] || 0) * 60;
+              guest.guestMuteUntil = nowFn() + seconds * 1000;
+              guest.muteRef = 'guest:' + crypto.randomBytes(12).toString('hex');
+              sendWs(socket, { t: 'guest_mute', seconds });
+            } else {
+              const why = cmd === 'ban' ? 'banned' : 'kicked';
+              enforce('', guest.address, why, duration || 60);
+              recordAndBroadcastLine({ who: 'System', sys: true, text: (guest.guestName || guest.defaultGuestName) + ' was ' + why + '.' });
+            }
+            sendWs(ws, { t: 'ok', c: cmd });
+            return;
+          }
           if (cmd === 'help') {
             const cmds = isAdmin(role)
               ? '/help, /me ACTION, /w NAME MSG, /invite NAME [CODE], /pin TEXT, /unpin, /announce MSG, /mute NAME MIN, /unmute NAME, /kick NAME, /rename NAME [NEW], /inspect NAME, /del ID, /noimages NAME, /images NAME, /ban NAME, /unban NAME, /mutes, /bans'
@@ -3312,7 +3497,11 @@ function createDevHub(hubOpts) {
           }
           if (cmd === 'kick' && isMod(role)) {
             const parsed = parseSlashTargetArgs(argRest);
-            const target = parsed.target;
+            const target = resolveModTarget(parsed.target).user || parsed.target;
+            if (target && roleRankOf(roleOfUser(target)) >= roleRankOf(role)) {
+              sendWs(ws, { t: 'err', code: 'power' });
+              return;
+            }
             if (!target) {
               sendWs(ws, { t: 'reply', c: 'kick', r: 'usage', text: 'Usage: /kick NAME' });
               return;
@@ -3321,10 +3510,10 @@ function createDevHub(hubOpts) {
               sendWs(ws, { t: 'reply', c: 'kick', r: 'self', text: 'You cannot kick yourself.' });
               return;
             }
-            let kicked = 0;
-            for (const [clientWs] of findSocketsForUser(target)) {
-              try { clientWs.close(4001, 'Kicked'); } catch (_err) {}
-              kicked++;
+            const kicked = [...clients.values(), ...gameSockets.values()].some(p => p.user.toLowerCase() === target.toLowerCase());
+            if (kicked) {
+              enforce(target, '', 'kicked');
+              appendModlog(info.user, 'kick', target, '');
             }
             sendWs(ws, { t: 'ok', action: 'kick', text: kicked ? `Kicked ${target}.` : `User ${target} not online.` });
             return;
@@ -3454,7 +3643,11 @@ function createDevHub(hubOpts) {
           }
           if (cmd === 'ban' && isAdmin(role)) {
             const parsed = parseSlashTargetArgs(argRest);
-            const target = parsed.target;
+            const target = resolveModTarget(parsed.target).user || parsed.target;
+            if (target && roleRankOf(roleOfUser(target)) >= roleRankOf(role)) {
+              sendWs(ws, { t: 'err', code: 'power' });
+              return;
+            }
             if (!target) {
               sendWs(ws, { t: 'reply', c: 'ban', r: 'usage', text: 'Usage: /ban NAME' });
               return;
@@ -3472,9 +3665,7 @@ function createDevHub(hubOpts) {
               by_name: info.user,
             });
             appendModlog(info.user, 'ban', target, '');
-            for (const [clientWs] of findSocketsForUser(target)) {
-              try { clientWs.close(4003, 'Banned'); } catch (_err) {}
-            }
+            enforce(target, '', 'banned');
             sendWs(ws, { t: 'ok', action: 'ban', text: `Banned ${target}.` });
             return;
           }
@@ -3591,7 +3782,6 @@ function createDevHub(hubOpts) {
   }
 
   function renderDesktopConfirmHtml(desktopCode, userCode, csrfToken, useDiscordOAuth) {
-    const presets = ['DevAlice', 'DevBob', 'DevCharlie', 'TestPlayer'];
     const hiddenInputs =
       `<input type="hidden" name="code" value="${escapeHtml(desktopCode)}" />` +
       `<input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}" />`;
@@ -3602,8 +3792,8 @@ function createDevHub(hubOpts) {
         </form>`
       : `<form method="POST" action="/hub/login/confirm">
           ${hiddenInputs}
-          <div class="presets">${presets
-            .map((name) => `<button type="submit" name="user" value="${escapeHtml(name)}" class="preset">${escapeHtml(name)}</button>`)
+          <div class="presets">${DEV_LOGIN_PRESETS
+            .map((p) => `<button type="submit" name="user" value="${escapeHtml(p.user)}" class="preset preset-${escapeHtml(p.role)}">${escapeHtml(p.label)}</button>`)
             .join('')}</div>
         </form>
         <form method="POST" action="/hub/login/confirm" class="row">
@@ -3626,6 +3816,8 @@ function createDevHub(hubOpts) {
   .presets { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:14px; }
   button { cursor:pointer; border-radius:8px; font-size:13px; font-weight:600; padding:10px 12px; transition:.15s; }
   .preset { background:#1d2a3a; color:#eef3f8; border:1px solid rgba(160,178,198,.25); }
+  .preset-admin { border-color:rgba(240,188,86,.55); color:#fde68a; }
+  .preset-mod { border-color:rgba(94,226,152,.5); color:#a7f3d0; }
   .preset:hover { background:#26384d; border-color:#f0bc56; }
   .row { display:flex; gap:8px; }
   input { flex:1; background:#0a1017; color:#fff; border:1px solid rgba(160,178,198,.3); border-radius:8px; padding:10px 12px; font-size:13px; }
@@ -3646,12 +3838,11 @@ function createDevHub(hubOpts) {
   }
 
   function renderLoginHtml(currentUser, nextParam) {
-    const presets = ['DevAlice', 'DevBob', 'DevCharlie', 'TestPlayer'];
     const nextInput = nextParam === 'admin' ? '<input type="hidden" name="next" value="admin" />' : '';
-    const presetButtons = presets
+    const presetButtons = DEV_LOGIN_PRESETS
       .map(
-        (name) =>
-          `<button type="submit" name="user" value="${escapeHtml(name)}" class="preset">${escapeHtml(name)}</button>`
+        (p) =>
+          `<button type="submit" name="user" value="${escapeHtml(p.user)}" class="preset preset-${escapeHtml(p.role)}">${escapeHtml(p.label)}</button>`
       )
       .join('');
     return `<!doctype html>
@@ -3668,6 +3859,8 @@ function createDevHub(hubOpts) {
   .presets { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:16px; }
   button { cursor:pointer; border-radius:8px; font-size:13px; font-weight:600; padding:10px 12px; transition:.15s; }
   .preset { background:#1d2a3a; color:#eef3f8; border:1px solid rgba(160,178,198,.25); }
+  .preset-admin { border-color:rgba(240,188,86,.55); color:#fde68a; }
+  .preset-mod { border-color:rgba(94,226,152,.5); color:#a7f3d0; }
   .preset:hover { background:#26384d; border-color:#f0bc56; }
   .row { display:flex; gap:8px; }
   input { flex:1; background:#0a1017; color:#fff; border:1px solid rgba(160,178,198,.3); border-radius:8px; padding:10px 12px; font-size:13px; }
@@ -4335,7 +4528,7 @@ function createDevHub(hubOpts) {
       const BOOL_KEYS = new Set([
         'hideTutorialBanner', 'uiAudioMuted', 'notifyJoinSound', 'notifyLeaveSound',
         'notifyLobbyChatSound', 'chatChimeMuted', 'mute', 'zoomEnabled',
-        'showFps', 'showPing', 'healthChanges', 'autoPlayPotg', 'chat',
+        'showFps', 'showPing', 'healthChanges', 'autoPlayPotg', 'attackAlerts', 'chat',
       ]);
       const INT_RANGES = {
         uiAudioVolume: [0, 100], master: [0, 100], soundVolume: [0, 100],
@@ -4971,6 +5164,11 @@ function createDevHub(hubOpts) {
       }
 
       const sub = pathname.slice('/admin/api/'.length);
+      if ((req.method === 'GET' && sub === 'rooms') ||
+          (req.method === 'POST' && /^rooms\/[A-Za-z0-9_-]{1,32}\/close$/.test(sub))) {
+        await proxyRooms(req, res, pathname, cookieSession.user, actorRef, adminRole);
+        return true;
+      }
       if (req.method === 'GET' && sub === 'me') {
         sendJson(req, res, 200, {
           name: cookieSession.user,
@@ -5182,7 +5380,12 @@ function createDevHub(hubOpts) {
           out.push(m ? { ...m } : { ref: accountRefOf(lower), name: lower, at: hubStartedAtSec, by: 'command line', by_name: '' });
         }
         out.sort((a, b) => (b.at || 0) - (a.at || 0));
-        sendJson(req, res, 200, { bans: out, untrusted: true, untrusted_fields: ['name', 'by_name'] }, extraHdr);
+        const guests = [];
+        for (const [address, ban] of guestBans) {
+          if (ban.until <= nowFn()) guestBans.delete(address);
+          else guests.push({ ref: ban.ref, name: address, until: Number.isFinite(ban.until) ? Math.ceil(ban.until / 1000) : 0 });
+        }
+        sendJson(req, res, 200, { bans: out, guests, untrusted: true, untrusted_fields: ['name', 'by_name'] }, extraHdr);
         return true;
       }
       if (name === 'mutes') {
@@ -5202,7 +5405,13 @@ function createDevHub(hubOpts) {
           );
         }
         out.sort((a, b) => (a.until || 0) - (b.until || 0));
-        sendJson(req, res, 200, { mutes: out, untrusted: true, untrusted_fields: ['name', 'by_name'] }, extraHdr);
+        const guests = [];
+        for (const [socket, guest] of clients) {
+          if (!guest.user && socket.readyState === 1 && guest.guestMuteUntil > now) {
+            guests.push({ ref: guest.muteRef, name: guest.guestName || guest.defaultGuestName, until: Math.ceil(guest.guestMuteUntil / 1000) });
+          }
+        }
+        sendJson(req, res, 200, { mutes: out, guests, untrusted: true, untrusted_fields: ['name', 'by_name'] }, extraHdr);
         return true;
       }
       if (name === 'hidden') {
@@ -5350,6 +5559,27 @@ function createDevHub(hubOpts) {
         return true;
       }
 
+      if ((name === 'unban' || name === 'unmute') && Object.keys(data).length === 1 &&
+          typeof data.ref === 'string' && data.ref.startsWith('guest:')) {
+        let lifted = false;
+        if (name === 'unban') {
+          for (const [address, ban] of guestBans) {
+            if (ban.ref === data.ref && ban.until > nowFn()) lifted = guestBans.delete(address);
+          }
+        } else {
+          for (const [socket, guest] of clients) {
+            if (!guest.user && guest.muteRef === data.ref && guest.guestMuteUntil > nowFn()) {
+              guest.guestMuteUntil = 0;
+              sendWs(socket, { t: 'guest_mute', seconds: 0 });
+              lifted = true;
+            }
+          }
+        }
+        if (lifted) appendModlog(cookieSession.user, name, '', 'guest');
+        sendJson(req, res, lifted ? 200 : 404, lifted ? { ok: true } : { error: 'who' }, extraHdr);
+        return true;
+      }
+
       if (Object.keys(data).length !== 1 || typeof data.account !== 'string') {
         sendJson(req, res, 400, { error: 'bad' }, extraHdr);
         return true;
@@ -5379,9 +5609,7 @@ function createDevHub(hubOpts) {
           by: actorRef,
           by_name: cookieSession.user,
         });
-        for (const [clientWs] of findSocketsForUser(resolved.user)) {
-          try { clientWs.close(4003, 'Banned'); } catch (_err) {}
-        }
+        enforce(resolved.user, '', 'banned');
         appendModlog(cookieSession.user, 'ban', resolved.user, '');
         sendJson(req, res, 200, { ok: true }, extraHdr);
         return true;
@@ -5493,6 +5721,8 @@ function createDevHub(hubOpts) {
       } catch (_err) {}
     }
     clients.clear();
+    for (const socket of gameSockets.keys()) socket.destroy();
+    gameSockets.clear();
     pendingImages.clear();
     storedImages.clear();
     noimagesUsers.clear();
@@ -5504,6 +5734,7 @@ function createDevHub(hubOpts) {
   return {
     handleHttp,
     handleUpgrade,
+    admitGame,
     close,
     issueSessionToken: (user) => createSessionForUser(user, 'desktop'),
     issueWebSessionToken: (user) => createSessionForUser(user, 'web'),
@@ -5598,6 +5829,7 @@ async function main() {
     '--ws-port', String(WS_PORT),
     '--ctl-port', String(CTL_PORT),
     '--replay-port', String(REPLAY_PORT),
+    '--submit-port', String(SUBMIT_PORT),
     '--demo-rooms', '64',
     '--demo-map', demoMap,
     '--demo-lobbies', '150',
@@ -5620,7 +5852,13 @@ async function main() {
   serverProc.stdout.on('data', (d) => process.stdout.write(`[ants_server] ${d}`));
   serverProc.stderr.on('data', (d) => process.stderr.write(`[ants_server] ${d}`));
 
-  const devHub = createDevHub({ adminGateSecret: devAdminGateSecret });
+  // In preset-only previews, opt in a single test admin while keeping other
+  // accounts ordinary players. Never override real Discord roles this way.
+  const presetAdmin = !getDiscordOAuthConfig().enabled && sanitizeUsername(process.env.ANTS_DEV_PRESET_ADMIN || '');
+  const devHub = createDevHub({
+    adminGateSecret: devAdminGateSecret,
+    roles: presetAdmin ? { [presetAdmin]: 'admin' } : null,
+  });
   let electronProc = null;
   let shuttingDown = false;
 
@@ -5646,6 +5884,18 @@ async function main() {
     }
 
     const p = parsedUrl.pathname;
+
+    if (p === '/play' || p === '/play/') {
+      const denied = devHub.admitGame(req);
+      if (denied) {
+        // A browser navigation returns to the lobby for its centered moderation dialog.
+        if (req.method === 'GET' && (req.headers['sec-fetch-mode'] === 'navigate' || /text\/html/i.test(req.headers.accept || ''))) {
+          res.writeHead(302, { Location: '/', 'Cache-Control': 'no-store' });
+          res.end();
+        } else sendJson(req, res, 403, denied);
+        return;
+      }
+    }
 
     // 1. Built-in Local Dev Hub & Admin HTTP endpoints
     if (
@@ -5746,6 +5996,8 @@ async function main() {
         const rawHtml = fs.readFileSync(path.join(ELECTRON_DIR, 'renderer', 'index.html'), 'utf8');
         const body = Buffer.from(stampDevLobbyHtml(rawHtml), 'utf8');
         res.writeHead(200, {
+          'Cross-Origin-Opener-Policy': 'same-origin',
+          'Cross-Origin-Embedder-Policy': 'require-corp',
           'Content-Type': 'text/html; charset=utf-8',
           'Content-Length': body.length,
           'Cache-Control': 'no-store',
@@ -5780,8 +6032,10 @@ async function main() {
     ) {
       if (serveStaticFile(res, path.join(ELECTRON_DIR, 'renderer', p.slice(1)))) return;
     }
-    if (p === '/matches') {
-      if (serveStaticFile(res, path.join(REPO_ROOT, 'web', 'matches.html'))) return;
+    if (p === '/matches' || p === '/matches.html' || p === '/matches/') {
+      res.writeHead(302, { Location: '/?view=history', 'Cache-Control': 'no-store' });
+      res.end();
+      return;
     }
     if (p === '/match') {
       if (serveStaticFile(res, path.join(REPO_ROOT, 'web', 'match.html'))) return;
@@ -5794,6 +6048,7 @@ async function main() {
       p === '/admin_page.js' ||
       p === '/admin_bots.js' ||
       p === '/admin_rooms.js' ||
+      p === '/hub_here.js' ||
       p === '/admin_analytics.js' ||
       p === '/admin_map_pick.js' ||
       p === '/favicon.png' ||
@@ -5824,6 +6079,7 @@ async function main() {
       p === '/src/lobby_pool.js' ||
       p === '/src/lobby_teams.js' ||
       p === '/src/protocol_guard.js' ||
+      p === '/src/web_tab_guard.js' ||
       p === '/src/map_catalog.js' ||
       p === '/src/build_info.js' ||
       p === '/src/hub_reconnect.js'
@@ -5893,6 +6149,10 @@ async function main() {
           socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
         } catch (_err) {}
         socket.destroy();
+        return;
+      }
+      if (devHub.admitGame(req, socket)) {
+        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
         return;
       }
       proxyRawWebSocket(req, socket, head, WS_PORT);

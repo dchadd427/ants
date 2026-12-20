@@ -283,6 +283,10 @@ Everything else is the same at every level: a hit carrier is sent home at once, 
 | [Standing on a power-up](BOT_CONTEST.md#standing-on-a-power-up-rule-1) | [Contest](BOT_CONTEST.md) |
 | [A fight with a plan](BOT_CONTEST.md#a-fight-with-a-plan-rule-2) | [Contest](BOT_CONTEST.md) |
 | [The flower strip](BOT_CONTEST.md#the-flower-strip-rule-3) | [Contest](BOT_CONTEST.md) |
+| [Pockets: a Bomber that seals itself in](BOT_GUARDS.md#pockets-a-bomber-that-seals-itself-in-455) | [Guards](BOT_GUARDS.md) |
+| [Solo charges](BOT_GUARDS.md#solo-charges-456) | [Guards](BOT_GUARDS.md) |
+| [The door: a critically hurt ant stuck in the queue](BOT_GUARDS.md#the-door-a-critically-hurt-ant-stuck-in-the-queue-457) | [Guards](BOT_GUARDS.md) |
+| [Hatches that do not pay](BOT_GUARDS.md#hatches-that-do-not-pay-460) | [Guards](BOT_GUARDS.md) |
 | [Known limits](BOT_LIMITS.md#known-limits) | [Known limits](BOT_LIMITS.md) |
 
 ## Names

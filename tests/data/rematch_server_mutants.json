@@ -126,15 +126,15 @@
   {
    "id": "page_hand_over_as_the_maker",
    "file": "web/front/rematch.js",
-   "old": "n: printable(name, 32) ? name : '', o: 0 });",
-   "new": "n: printable(name, 32) ? name : '', o: 1 });",
+   "old": "n: printable(name, 32) ? name : '', o: 0 };",
+   "new": "n: printable(name, 32) ? name : '', o: 1 };",
    "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
   },
   {
-   "id": "page_back_says_leave",
+   "id": "page_shard_path_dropped",
    "file": "web/front/rematch.js",
-   "old": "            if (st.client) st.client.drop();",
-   "new": "            if (st.client) st.client.leave();",
+   "old": "entry.w = wsPath;",
+   "new": "void wsPath;",
    "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
   },
   {
@@ -194,10 +194,10 @@
    "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
   },
   {
-   "id": "page_strip_shown_before_the_seat",
+   "id": "page_strip_never_shown_on_match_over",
    "file": "web/front/rematch.js",
-   "old": "            c.on('welcome', function (w) {\n",
-   "new": "            show();\n            c.on('welcome', function (w) {\n",
+   "old": "            show();\n        };",
+   "new": "        };",
    "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
   },
   {
@@ -243,17 +243,17 @@
    "test": "node tests/scripts/web_lobby_client_check.js web/front/lobby_net.js"
   },
   {
-   "id": "page_asks_at_once",
+   "id": "page_shard_ws_lost_on_handover",
    "file": "web/front/rematch.js",
-   "old": "            later(function () { if (!st.left) ask(opts, 3); }, ASK_AFTER_MS);",
-   "new": "            ask(opts, 3);",
+   "old": "entry.w = wsPath;",
+   "new": "(void)0;",
    "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
   },
   {
-   "id": "page_going_keeps_the_seat",
+   "id": "page_button_sends_to_hub_instead_of_lobby",
    "file": "web/front/rematch.js",
-   "old": "addEventListener('pagehide', function () { if (st.client) st.client.leave(); });",
-   "new": "addEventListener('pagehide', function () { if (false) st.client.leave(); });",
+   "old": "            button.addEventListener('click', back);",
+   "new": "            button.addEventListener('click', toHub);",
    "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
   },
   {
@@ -313,24 +313,10 @@
    "test": "timeout 900 env ANTS_TEST_FILTER=S3.201 ./build/tests/test_server/test_server"
   },
   {
-   "id": "page_rejoin_welcome_shows",
+   "id": "page_button_has_old_label",
    "file": "web/front/rematch.js",
-   "old": "                if (w && w.rejoin) {",
-   "new": "                if (false) {",
-   "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
-  },
-  {
-   "id": "page_rejoin_never_asked_again",
-   "file": "web/front/rematch.js",
-   "old": "                    if (tries > 1) later(function () { if (!st.left) ask(opts, tries - 1); }, ASK_AFTER_MS);\n",
-   "new": "",
-   "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
-  },
-  {
-   "id": "page_rejoin_asked_for_ever",
-   "file": "web/front/rematch.js",
-   "old": "if (tries > 1) later(",
-   "new": "if (tries > -9) later(",
+   "old": "var button = el(doc, 'button', 'btn big', 'Back to Lobby');",
+   "new": "var button = el(doc, 'button', 'btn big', 'Back to Ants & Uncles');",
    "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
   },
   {
@@ -350,8 +336,8 @@
   {
    "id": "page_hand_over_needs_the_match",
    "file": "web/front/rematch.js",
-   "old": "        if (!storageSet(session, LOBBY_KEY, lobby)) return false;\n        storageSet(session, BACK_KEY, back);\n        return true;",
-   "new": "        return storageSet(session, LOBBY_KEY, lobby) && storageSet(session, BACK_KEY, back);",
+   "old": "            storageSet(session, BACK_KEY, back);",
+   "new": "            return storageSet(session, BACK_KEY, back);",
    "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
   },
   {
@@ -547,29 +533,15 @@
   {
    "id": "leave_game_never_goes_to_the_room",
    "file": "web/front/rematch.js",
-   "old": "            if (!st.shown || !st.over || !st.key || st.removed || st.blocked) return false;\n            back();\n            return !st.blocked;",
-   "new": "            return false;",
-   "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
-  },
-  {
-   "id": "leave_game_goes_without_the_strip",
-   "file": "web/front/rematch.js",
-   "old": "            if (!st.shown || !st.over || !st.key || st.removed || st.blocked) return false;\n            back();",
-   "new": "            if (!st.over || !st.key || st.removed || st.blocked) return false;\n            back();",
-   "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
-  },
-  {
-   "id": "leave_game_goes_for_a_seat_that_is_gone",
-   "file": "web/front/rematch.js",
-   "old": "            if (!st.shown || !st.over || !st.key || st.removed || st.blocked) return false;\n            back();",
-   "new": "            if (!st.shown || !st.over || !st.key || st.blocked) return false;\n            back();",
+   "old": "            if (st.shown && st.over && st.key && !st.removed && !st.blocked) {",
+   "new": "            if (false) {",
    "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
   },
   {
    "id": "leave_game_says_yes_when_the_storage_refused",
    "file": "web/front/rematch.js",
-   "old": "            back();\n            return !st.blocked;",
-   "new": "            back();\n            return true;",
+   "old": "                back();\n                return !st.blocked;",
+   "new": "                back();\n                return true;",
    "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
   },
   {
@@ -754,20 +726,6 @@
    "test": "timeout 600 env ANTS_TEST_FILTER=N5.105 ./build/tests/test_app_server/test_network_app"
   },
   {
-   "id": "the_front_page_button_keeps_the_seat",
-   "file": "web/front/rematch.js",
-   "old": "            if (st.client) st.client.leave();\n            st.left = true;\n            loc.assign('/');",
-   "new": "            st.left = true;\n            loc.assign('/');",
-   "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
-  },
-  {
-   "id": "the_front_page_button_hands_the_seat_over",
-   "file": "web/front/rematch.js",
-   "old": "hub.addEventListener('click', toHub);",
-   "new": "hub.addEventListener('click', back);",
-   "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
-  },
-  {
    "id": "the_front_page_button_stays",
    "file": "web/front/rematch.js",
    "old": "            st.left = true;\n            loc.assign('/');",
@@ -793,20 +751,6 @@
    "file": "web/front/rematch.js",
    "old": "            if (!st.over) return false;\n            toHub();",
    "new": "            toHub();",
-   "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
-  },
-  {
-   "id": "the_seat_is_asked_for_after_the_person_left",
-   "file": "web/front/rematch.js",
-   "old": "later(function () { if (!st.left) ask(opts, 3); }, ASK_AFTER_MS);",
-   "new": "later(function () { ask(opts, 3); }, ASK_AFTER_MS);",
-   "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
-  },
-  {
-   "id": "the_retry_is_asked_for_after_the_person_left",
-   "file": "web/front/rematch.js",
-   "old": "later(function () { if (!st.left) ask(opts, tries - 1); }, ASK_AFTER_MS);",
-   "new": "later(function () { ask(opts, tries - 1); }, ASK_AFTER_MS);",
    "test": "node tests/scripts/web_rematch_check.js web/front/rematch.js web/front/lobby_net.js tests/data/match_over.txt"
   }
  ]

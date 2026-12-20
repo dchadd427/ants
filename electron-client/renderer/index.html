@@ -68,12 +68,9 @@
         </nav>
       </div>
 
-      <!-- Top-bar single status toast slot -->
-      <div id="toastContainer" class="toast-container" role="region" aria-label="Status notifications" aria-live="polite" aria-atomic="true"></div>
-
       <div class="nav-right">
         <span id="devServerBadge" class="dev-pill hidden" title="Connected to local development server">
-          DEV &middot; localhost:8080
+          DEV
         </span>
 
         <button id="btnUpdateReady" class="btn-update-pill hidden" type="button" title="Restart to install update">
@@ -113,7 +110,7 @@
         </button>
 
         <button id="profilePill" class="profile-pill" type="button" title="Edit Your Name" aria-label="Edit Your Name">
-          <div id="profileAvatar" class="avatar is-guest">G</div>
+          <span id="profileAvatar" class="avatar is-guest" aria-hidden="true">G</span>
           <div class="profile-meta">
             <span id="profileName" class="profile-name">Guest</span>
             <span id="profileStatus" class="profile-sub">Guest</span>
@@ -170,6 +167,34 @@
       </div>
     </div>
 
+    <!-- Outdated Client Version Warning Banner (shown when local app version < live server release version) -->
+    <div id="outdatedVersionBar" class="outdated-version-bar hidden" role="status" aria-live="polite">
+      <div class="outdated-version-info">
+        <span class="outdated-version-dot" aria-hidden="true"></span>
+        <span id="outdatedVersionTitle" class="outdated-version-title">Update available</span>
+        <span class="outdated-version-sep" aria-hidden="true">&middot;</span>
+        <span id="outdatedVersionDetail" class="outdated-version-detail">A newer release is live.</span>
+      </div>
+      <div class="outdated-version-actions">
+        <button id="btnOutdatedVersionAction" class="btn-sm outdated-version-primary-btn" type="button">Check &amp; Update</button>
+        <button id="btnOutdatedVersionReleases" class="btn-sm btn-ghost outdated-version-releases-btn hidden" type="button" title="Open GitHub Releases to download the latest desktop installer">Download Release</button>
+      </div>
+    </div>
+
+    <!-- Web Duplicate-Tab Guard & Session Handoff Banner (Web-only; no-op in Electron desktop) -->
+    <div id="duplicateTabBar" class="duplicate-tab-bar hidden" role="alert" aria-live="polite">
+      <div class="duplicate-tab-info">
+        <span class="duplicate-tab-dot" aria-hidden="true"></span>
+        <span id="duplicateTabTitle" class="duplicate-tab-title">Duplicate tab detected</span>
+        <span class="duplicate-tab-sep" aria-hidden="true">&middot;</span>
+        <span id="duplicateTabDetail" class="duplicate-tab-detail">You already have Ants open in another tab. Move your session over here?</span>
+      </div>
+      <div class="duplicate-tab-actions">
+        <button id="btnTabGuardMoveHere" class="btn-sm duplicate-tab-primary-btn" type="button">Move Session Here</button>
+        <button id="btnTabGuardKeepOriginal" class="btn-sm btn-ghost duplicate-tab-secondary-btn" type="button">Keep Original Tab</button>
+      </div>
+    </div>
+
     <!-- Active-Room Banner (shown when user has an open lobby and is browsing another view) -->
     <div id="activeRoomBar" class="active-room-bar hidden" role="status" aria-live="polite">
       <div class="active-room-info">
@@ -193,7 +218,7 @@
     <div id="rejoinMatchBar" class="rejoin-match-bar hidden" role="status" aria-live="polite">
       <div class="rejoin-match-info">
         <span class="rejoin-match-dot" aria-hidden="true"></span>
-        <span class="rejoin-match-status">You have a match in progress</span>
+        <span id="rejoinMatchStatus" class="rejoin-match-status">You have a match in progress</span>
         <span class="rejoin-match-sep" aria-hidden="true">&middot;</span>
         <span id="rejoinMatchRoom" class="rejoin-match-room-pill">Room ----</span>
         <span id="rejoinMatchSeat" class="rejoin-match-seat-badge hidden"></span>
@@ -201,6 +226,7 @@
         <span id="rejoinMatchSource" class="rejoin-match-source-badge hidden">Other Device</span>
       </div>
       <div class="rejoin-match-actions">
+        <button id="btnReturnLobbyRoom" class="btn-sm btn-gold-outline rejoin-return-room-btn hidden" type="button">Return to Room</button>
         <button id="btnRejoinMatch" class="btn-sm rejoin-match-btn" type="button">Rejoin Match</button>
         <button id="btnDismissRejoinMatch" class="btn-sm btn-ghost rejoin-dismiss-btn" type="button">Dismiss</button>
       </div>
@@ -453,7 +479,15 @@
           </div>
         </main>
 
-        <!-- ==================== VIEW 3: SERVER MATCH HISTORY ==================== -->
+        <!-- Match History and the inline replay / live viewer share the main stage. -->
+        <main id="viewWatch" class="main-stage hidden">
+          <div class="section-head">
+            <button id="watchBack" class="btn-sm btn-ghost" type="button">&lsaquo; Back to Match History</button>
+            <a id="watchPopOut" class="btn-sm btn-gold-outline" target="_blank" rel="noopener noreferrer">Pop Out &#8599;</a>
+          </div>
+          <div id="watchStage"></div>
+        </main>
+
         <main id="viewHistory" class="main-stage hidden">
           <div id="historyListHeader" class="section-head">
             <div class="section-label">
@@ -564,6 +598,8 @@
           </form>
         </section>
 
+        <div id="toastContainer" class="toast-container" role="region" aria-label="Status notifications" aria-live="polite" aria-atomic="true"></div>
+
         <section id="chatCompact" class="chat-dock compact hidden">
           <div style="display:flex;align-items:center;gap:12px;min-width:0;">
             <span class="chat-title">&#9650; Ants &amp; Uncles Chat</span>
@@ -611,7 +647,7 @@
           <span aria-hidden="true">&middot;</span>
           <a class="legal-link" href="/legal#terms" data-legal-path="/legal#terms" target="_blank" rel="noopener noreferrer">Terms</a>
           <span aria-hidden="true">&middot;</span>
-          <button id="btnFooterVersion" class="legal-link footer-version-btn" type="button" title="Check for updates" aria-label="App version — click to check for updates">v0.30.3</button>
+          <button id="btnFooterVersion" class="legal-link footer-version-btn" type="button" title="Check for updates" aria-label="App version — click to check for updates">v0.30.4</button>
         </footer>
       </aside>
     </div>
@@ -752,10 +788,6 @@
           <div class="settings-content">
             <!-- Appearance Tab -->
             <div id="stabAppearance" class="settings-pane">
-              <label class="s-card emoji-setting">
-                <span class="toggle-title">Animated Chat Emojis</span>
-                <input type="checkbox" role="switch" class="toggle-switch" id="animatedEmojis" checked />
-              </label>
               <div class="s-card">
                 <div class="s-card-head">
                   <div>
@@ -1008,6 +1040,14 @@
                   <button id="toggleAutoPlayPotg" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
                 </div>
                 <div class="s-divider"></div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-title">Attack Alerts</div>
+                    <div class="toggle-sub">Minimap under-attack pulses and off-screen alert sound</div>
+                  </div>
+                  <button id="toggleAttackAlerts" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
+                <div class="s-divider"></div>
                 <div class="field-grid-2">
                   <div class="toggle-row toggle-box">
                     <div>
@@ -1024,6 +1064,19 @@
                     <button id="toggleShowPing" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
                   </div>
                 </div>
+              </div>
+
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div class="s-card-title">Chat &amp; Emojis</div>
+                </div>
+                <label class="toggle-row emoji-setting">
+                  <span>
+                    <span class="toggle-title">Animated Chat Emojis</span>
+                    <span class="toggle-sub">Subtle idle motion on custom chat and reaction emojis</span>
+                  </span>
+                  <input type="checkbox" role="switch" class="toggle-switch" id="animatedEmojis" checked />
+                </label>
               </div>
 
               <div class="s-card">
@@ -1255,7 +1308,7 @@
                 </div>
                 <div class="s-update-row">
                   <div>
-                    <div class="toggle-title">Ants &amp; Uncles <span id="settingsAppVersion" class="mono version-chip">v0.30.3</span></div>
+                    <div class="toggle-title">Ants &amp; Uncles <span id="settingsAppVersion" class="mono version-chip">v0.30.4</span></div>
                     <div id="settingsBuildMeta" class="toggle-sub mono build-meta-line hidden"></div>
                     <div id="updaterStatusLabel" class="toggle-sub">Automatic updates enabled for packaged releases.</div>
                   </div>
@@ -1572,6 +1625,45 @@
       </div>
     </div>
 
+    <!-- ==================== 3+ PLAYER NO-TEAMS FFA CONFIRM MODAL (#486) ==================== -->
+    <div id="ffaConfirmOverlay" class="modal-backdrop close-prompt-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ffaConfirmTitle" aria-describedby="ffaConfirmDesc">
+      <div id="ffaConfirmModal" class="close-prompt-modal" tabindex="-1">
+        <div class="close-prompt-body">
+          <div class="close-prompt-head">
+            <div class="close-prompt-head-left">
+              <span class="close-prompt-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                  <circle cx="9" cy="7" r="4"></circle>
+                  <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                  <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                </svg>
+              </span>
+              <h2 id="ffaConfirmTitle" class="close-prompt-title">No Teams Set</h2>
+            </div>
+            <button id="btnFfaConfirmDismiss" class="modal-close close-prompt-x" type="button" aria-label="Cancel">&times;</button>
+          </div>
+
+          <p id="ffaConfirmDesc" class="close-prompt-desc">No teams are set &mdash; this match will start as Free-For-All. Are you sure?</p>
+
+          <label class="close-prompt-remember" for="chkFfaConfirmDontAsk">
+            <input id="chkFfaConfirmDontAsk" class="close-prompt-checkbox" type="checkbox" />
+            <span class="close-prompt-remember-copy">
+              <span class="close-prompt-remember-title">Don&rsquo;t ask again</span>
+              <span class="close-prompt-remember-hint">Start 3+ player Free-For-All matches right away next time</span>
+            </span>
+          </label>
+
+          <div class="close-prompt-actions">
+            <div class="close-prompt-primary-group">
+              <button id="btnFfaConfirmStart" class="btn-sm btn-emerald close-prompt-btn" type="button">Start Free-For-All</button>
+              <button id="btnFfaConfirmSetTeams" class="btn-sm btn-ghost close-prompt-btn ffa-confirm-btn-teams" type="button">Set Teams First</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- ==================== MAP PICKER MODAL (CLICK-TO-OPEN, AUTO-CLOSE) ==================== -->
     <dialog id="mapPickerModal" class="map-picker-dialog" closedby="any" aria-labelledby="mapPickerModalTitle">
       <div class="modal-head map-picker-modal-head">
@@ -1617,6 +1709,7 @@
   <script src="../src/lobby_pool.js"></script>
   <script src="../src/lobby_teams.js"></script>
   <script src="../src/protocol_guard.js"></script>
+  <script src="../src/web_tab_guard.js"></script>
   <script src="../src/map_catalog.js"></script>
   <script src="../src/build_info.js"></script>
   <script src="../../web/front/name_letters.js"></script>

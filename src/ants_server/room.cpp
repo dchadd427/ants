@@ -257,6 +257,19 @@ Room::RejoinCheckResult Room::check_rejoin(const net::SeatKey& key) const {
         res.mode = lobby_.mode();
         return res;
     }
+    if (state_ == RoomState::Waiting && spec_.lobby) {
+        bool in_game = false;
+        const uint8_t seat = lobby_.check_rejoin_key(key, in_game);
+        if (seat < sim::MAX_PLAYERS && lobby_.held(seat)) {
+            res.rejoinable = true;
+            res.lobby = true;
+            res.seat = seat;
+            res.in_game = false;
+            res.map = lobby_.map_name().empty() ? map_.name : lobby_.map_name();
+            res.mode = lobby_.mode();
+            return res;
+        }
+    }
     return res;
 }
 
@@ -464,6 +477,9 @@ void Room::begin_match(uint32_t now_ms) {
     start_teams_ = start.teams();
     sim::apply_start_teams(*sim_, start_teams_);                 // the teams of the Start, before the first tick: what every machine does with the same message (after the names: the News Flash names the players)
     started_ms_ = now_ms;                                        // (run_ms counts from here: the wait before the first turn counts, the 5 s dialog or the countdown of protocol 21; the match's pauses do not)
+    started_utc_s_ = live_board_ != nullptr
+        ? live_board_->now_seconds()
+        : std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     last_person_ms_ = now_ms;
     build_session(restart_store_ != nullptr ? restart_store_->config().restart_vote_after_ms : net::kRestartVoteAfterMs, begin_delay_ms_);
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
@@ -816,8 +832,19 @@ void Room::update_finish(uint32_t now_ms) {
     if ((elapsed_ms > paused_ms ? elapsed_ms - paused_ms : 0u) >= spec_.run_ms) return fail("the match took longer than the room's limit", now_ms);
     // somebody is there when a player is connected or a seat is held for a player who may come back: a room whose players all lost their connection waits for them (until the cap)
     bool anybody = false;
-    for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) anybody = anybody || session_->client_present(seat) || session_->seat_held(seat);
-    if (!anybody && !spec_.bots_only) { finish("everybody left", now_ms); return; }          // (a match of computer players alone has nobody to leave: the rules, or the room's time limit, end it)
+    bool present = false;
+    bool any_dropped = false;
+    for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
+        const bool p = session_->client_present(seat);
+        const net::Attendance::State st = session_->attendance().state(seat);
+        anybody = anybody || p || session_->seat_held(seat);
+        present = present || p || st == net::Attendance::State::CatchingUp;
+        any_dropped = any_dropped || st == net::Attendance::State::Dropped;
+    }
+    if ((!anybody || (spec_.lobby && !restored_ && !present && any_dropped && session_->turns_sealed() == 0u)) && !spec_.bots_only) {
+        finish("everybody left", now_ms);
+        return;
+    }
     sync_solo_abandonment(now_ms);
 }
 
@@ -1317,6 +1344,9 @@ bool Room::finish_replay(const RestartLoaded& rec, size_t next_check, std::strin
     replay_good_bytes_ = rec.good_bytes;
     replay_turns_ = rec.turn_count;
     replayed_ = true;
+    started_utc_s_ = live_board_ != nullptr
+        ? live_board_->now_seconds()
+        : std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     if (recorder_ != nullptr && live_board_ != nullptr) {
         live_id_ = live_board_->begin(*recorder_, seats_in(replay_humans_), room_slot_of_code(spec_.code));
         if (recorder_->turns() > 0) publish_live_scores();
@@ -1439,7 +1469,6 @@ void Room::list_seats(ListedSeats& out) const {
     out.size = static_cast<uint8_t>(lobby_.match_colors());
     out.slot = room_slot_of_code(spec_.code);
     out.starting = lobby_.starting() || state_ == RoomState::Loading;
-    out.reserved = lobby_.any_reserved();
 }
 
 // An active waiting public lobby room (room.hpp).
@@ -1476,6 +1505,37 @@ bool Room::private_listing(PrivateListing& out) const {
     if (!lobby_listable() || lobby_.is_public()) return false;
     out = PrivateListing{};
     list_seats(out);
+    return true;
+}
+
+bool Room::unlisted_slot_match(LiveMatch& out) const {
+    const uint32_t slot = room_slot_of_code(spec_.code);
+    if (!spec_.lobby || state_ != RoomState::Running || !live_id_.empty() || slot == 0 || sim_ == nullptr) return false;
+    if (MapStore::is_test_map_name(map_.name)) return false;  // Unlisted test maps stay private.
+    out = LiveMatch{};
+    out.map = map_.name;
+    if (!from_record_ && lobby_.is_public()) out.title = net::sanitize_room_title(lobby_.room_title());
+    out.mode = static_cast<uint8_t>(sim_->game_mode());
+    out.roster = roster_;
+    out.started = started_utc_s_;
+    out.turns = session_ != nullptr ? session_->turns_sealed() : last_turns_;
+    out.slot = slot;
+    out.delay_remaining_s = 0u;
+    out.paused = session_ != nullptr && session_->paused();
+    out.spectatable = false;
+    out.fog = sim_->is_fog_of_war_enabled();
+    uint8_t bot_mask = 0;
+    for (const ai::BotSpec& b : bot_specs_) {
+        if (b.seat < sim::MAX_PLAYERS) bot_mask = static_cast<uint8_t>(bot_mask | (1u << b.seat));
+    }
+    replay::Header head;
+    head.roster = roster_;
+    for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
+        if ((roster_ & (1u << seat)) == 0) continue;
+        const bool is_bot = (bot_mask & (1u << seat)) != 0 || (!from_record_ && lobby_.room().slots[seat].state == net::SlotState::Bot);
+        head.names[seat] = is_bot ? ascii_text(names_[seat], replay::kMaxTextBytes / 2) : replay_person_name(names_[seat]);
+        out.players.push_back(replay::seat_label(head, seat));
+    }
     return true;
 }
 

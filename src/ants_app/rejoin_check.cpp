@@ -75,6 +75,10 @@ RejoinProbeOutcome parse_rejoin_check_response(int status_code, std::string_view
     if (rejoinable == nullptr || !rejoinable->is_bool()) {
         return RejoinProbeOutcome::Indeterminate;
     }
+    const AppJson* lobby = root.find("lobby");
+    if (lobby != nullptr && lobby->as_bool_or(false)) {
+        return RejoinProbeOutcome::NotRejoinable;
+    }
     return rejoinable->as_bool_or(false) ? RejoinProbeOutcome::Live : RejoinProbeOutcome::NotRejoinable;
 }
 

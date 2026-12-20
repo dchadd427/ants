@@ -1,11 +1,9 @@
 # What’s new
 
-What changed in each release of the Ants remake, newest first, a few lines each: what a player sees and, only when it changed, the rules or the network protocol. The version is the one line of the file `VERSION` (contributor and release guidelines: [`CONTRIBUTING.md`](CONTRIBUTING.md)); every build also has a build id, the short git commit, shown by `ants --version`, `ants_server --version` and the footer of the web page.
-
-An entry is 5 - 15 lines in a fixed template: the heading `## vX.Y.Z - YYYY-MM-DD - title`, then **For players:** (1 - 6 bullets), **Rules / network:** (only if the rules or the network protocol changed: what, and the protocol number), **Fixes:** (optional, one line each), **For operators:** (optional: what only the person who runs a server or the site sees) and **Details:** (a link to the commit range). The "What's new" window of the site shows the bullets under **For players:** and **Fixes:** and nothing else, so a line about the administration page, a server setting, an environment variable or the database goes under **For operators:**; a release that has only such lines has no **For players:** paragraph. No test counts and no mutation or review lists: those belong in commit messages and documents. A change that goes live writes its entry under **Next** (a section headed `## Next`, above the newest release) in its own pull request, and `tools/release.py` turns it into the entry when `VERSION` moves (each such change bumps the version, by default the patch number).
+Releases are listed newest first. See [CONTRIBUTING.md](CONTRIBUTING.md) for release guidelines.
 
 <!--
-Template of an entry (copy it, keep the labels and the order, leave out a paragraph that has nothing to say):
+Use 5 to 15 lines per entry. The update window shows only For players (1 to 6 bullets) and Fixes. Omit empty sections. Use either the titled heading below or a bracketed version followed by the date.
 
 ## vX.Y.Z - YYYY-MM-DD - title
 
@@ -25,6 +23,21 @@ Template of an entry (copy it, keep the labels and the order, leave out a paragr
 Work that is not released yet is written in the same template under a heading that says only "## Next" (no version, no date), above the newest release;
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
+
+## [0.30.4] - 2026-12-20
+
+**For players:**
+- Hard bots avoid getting trapped, sending lone attackers into danger and crowding entrances. They also make better decisions about when to hatch ants.
+- In 3D, swimming ants are easier to target with abilities. Power-up hats, obstacle sizes, shadows and close-up health bars are clearer. Attack alerts account for what your camera already shows.
+- Compact lobbies show who is playing, remind guests to ready up and flag games without teams. You can change seats for a rematch. Notifications appear at the bottom right.
+- Use custom emojis in chat and reactions, control their animation in Interface settings and use your microphone in desktop chat.
+- Watch live matches and replays inside the Hub. Spectator names appear once, and Follow and Vision controls sit together.
+- Hosts can manage seats from the three-dot menu. Moderators can act on guest accounts, and removed players get a clear notice.
+
+**Fixes:**
+- Desktop windows stay on screen, the launch splash draws cleanly and the cursor stays visible in menus. Web players get a warning about duplicate tabs and a prompt when a newer version is available.
+
+**Details:** [commits](https://github.com/dchadd427/ants/compare/v0.30.3...v0.30.4)
 
 ## v0.30.3 - 2026-12-19 - Hard Bot Fire Ant and Comeback Fixes
 

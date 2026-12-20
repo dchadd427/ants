@@ -339,6 +339,7 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                         if over_ids:
                             gone += self._delete_by_ids(cur, "lines", "id", over_ids)
                 cur.execute("DELETE FROM `mutes` WHERE `until` <= %s", (now,))
+                cur.execute("DELETE FROM `guest_bans` WHERE `until` > 0 AND `until` <= %s", (now,))
                 cur.execute("SELECT DISTINCT `account` FROM `sessions` WHERE `expires` <= %s", (now,))
                 ended = [r[0] for r in cur.fetchall()]
                 cur.execute("DELETE FROM `sessions` WHERE `expires` <= %s", (now,))
@@ -1025,6 +1026,27 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                 if done:
                     self._write_note(cur, note)
                 return done
+            finally:
+                cur.close()
+
+    def guest_bans(self):
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("DELETE FROM guest_bans WHERE `until` > 0 AND `until` <= %s", (int(self.clock()),))
+                cur.execute("SELECT address, `until` FROM guest_bans")
+                return cur.fetchall()
+            finally:
+                cur.close()
+
+    def set_guest_ban(self, address, until, note):
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("DELETE FROM guest_bans WHERE address = %s OR (`until` > 0 AND `until` <= %s)", (address, int(self.clock())))
+                if until is not None:
+                    cur.execute("INSERT INTO guest_bans (address, `until`) VALUES (%s, %s)", (address, until))
+                self._write_note(cur, note)
             finally:
                 cur.close()
 

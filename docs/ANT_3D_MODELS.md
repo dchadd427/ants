@@ -46,26 +46,26 @@ The clips tuck equipment with rigid transforms and have no `upper_body` scale tr
 
 Each `ANTS3DPK` v1 file begins with a 16-byte little-endian header (`magic="ANTS3DPK"`, `version=1`, `entry_count`), followed by lexicographically sorted table-of-contents entries (`name_len`, 8-byte aligned `offset`, `size`, raw 32-byte `sha256`, UTF-8 `name`) and 8-byte aligned GLB/PNG/JSON payloads. The C++ engine (`model_pack.cpp`) reads these archives directly with zero zip dependency and verifies payload digests.
 
-## Studio R9.11 power-up pickups & atlas icons (issue #214)
+## Sculpted Tactical Atelier power-up pickups & atlas icons (issues #214, #470)
 
-All five 3D in-world map power-up pickups (`62:pu_comb`, `63:pu_thief`, `64:pu_bomb`, `65:pu_swim`, `66:pu_mason` in `tools/ant_models/map_items/items_powerups.py` and `item_materials.py`, plus the four `FD_*` flower-dropper nectar reveals that reuse them) and their matching Map Maker 3D atlas tiles (`assets/ui_3d/mapmaker_atlas_3d/{objects.png,atlas.json}`) use upgraded Studio R9.11 geometry and PBR materials:
+All five 3D in-world map power-up pickups (`62:pu_comb`, `63:pu_thief`, `64:pu_bomb`, `65:pu_swim`, `66:pu_mason` in `tools/ant_models/sculpted/`, `tools/ant_models/sculpted_powerups.py`, `tools/ant_models/map_items/items_powerups.py`, and `item_materials.py`, plus the five `FD_*` flower-dropper nectar reveals that embed them) and their matching Map Maker 3D atlas tiles (`assets/ui_3d/mapmaker_atlas_3d/{objects.png,atlas.json}`) use sculpted Tactical Atelier hero meshes and shared 256x256 PBR texture triplets (`atelier_brass`, `atelier_cloth`, `atelier_explosive`, `atelier_lacquer`, `atelier_leather`, `atelier_rubber`) externalized into `textures_3d.pack`:
 
-- **`62:pu_comb` (Combat):** Crossed espresso stitched-leather & golden-canvas X-bandolier with copper piping/rivets, gleaming polished-brass cartridge pouches, gunmetal-and-crimson diamond center buckle, and knotted crimson-magenta warrior ribbon.
-- **`63:pu_thief` (Thief):** Hollow woven-gold domino mask with charcoal stitched domino face-shield overlay, polished-brass eye grommets, brass-cinched twin kite tails, and a gathered leather loot satchel with a peeking gold coin.
-- **`64:pu_bomb` (Bomber):** Machined brass aviator goggles with knurled bezels, sky-tinted translucent glass lenses, espresso leather strap, and upright crimson/magenta dynamite stick with gunmetal bands, brass hex cap, and glowing golden starburst fuse spark.
-- **`65:pu_swim` (Swimmer):** Lacquered golden-yellow dive mask with brass bezel, deep ocean-aqua curved faceplate glass, ribbed breathing hose rising into a brass-and-steel collared snorkel, and a splayed pair of matte-black mini dive flippers.
-- **`66:pu_mason` (Fire):** Deeply-fluted golden-yellow firefighter helmet with brass ribs, eagle crown comb, stitched leather chinstrap, glossy crimson `'A'` emblem shield, and a brass-rimmed magnifying glass resting beside the brim.
+- **`62:pu_comb` (Combat):** Sculpted crossed leather-and-webbing X-bandolier with saddle stitching, flapped leather cartridge pouches, and brushed-brass buckle hardware (`scale=0.9348, ox=0.6094, oz=0.5235`).
+- **`63:pu_thief` (Thief):** Sculpted golden-tan cloth bandit bandana mask with contoured eye openings, saddle-stitched hems, side knot, and twin flowing tails (`scale=1.0364, ox=0.5312, oz=0.5075`).
+- **`64:pu_bomb` (Bomber):** Sculpted knurled-brass and dark-leather aviator goggles with translucent sea-glass lenses framing an explosive charge core and braided unlit hemp fuse (`scale=1.2003, ox=0.5313, oz=0.6718`).
+- **`65:pu_swim` (Swimmer):** Sculpted yellow-silicone and matte dark-rubber scuba mask with brushed-brass trim, translucent aqua dive glass, and collared snorkel (`scale=1.0872, ox=0.5000, oz=0.7145`).
+- **`66:pu_mason` (Fire):** Sculpted fluted golden-lacquer firefighter helmet with dark cloth lining, leather sweatband, brushed-brass hardware, and raised crimson `'A'` front crest (`scale=1.0815, ox=0.5469, oz=0.4590`).
 
-## Solid prop placement (issue #217)
+## Solid prop placement (issues #217 & #468)
 
-The pack builder fits the original sprite in screen space using X and `Z - kLift * Y`. Its `ox`, `oz` and uniform scale preserve the projection for the atlas. They cannot identify the blocked ground beneath a model.
-On TREASURE, Steak Whiz (377) has a passable drawing anchor at (32, 5). Its solid body occupies columns 31-34 on row 3 and 30-34 on row 4. The desktop GLB originally spanned X 30.228-34.584 and Z 4.189-6.033.
+The pack builder fits the original sprite in screen space using X and `Z - kLift * Y`. Its `ox`, `oz` and uniform scale preserve the projection for the atlas. When a tall or angled static prop has a passable drawing anchor south of its solid base — such as Steak Whiz (`377`) at `(32, 5)` or Pizza In A Tube (`389`) at `(2, 28)` on `TREASURE` — the oblique height offset would otherwise push its 3D ground footprint south onto that passable anchor row.
 
-For static props and food, the renderer intersects the current Layer 2 ownership with the solid bit in the world snapshot. It fits the full rest-pose XZ bounds inside an owned rectangle with a 0.04-tile inset, preserving proportions and never enlarging the pack scale.
-This places Steak Whiz inside columns 31-34 on rows 3-4. Foliage, ground decals and objects with no solid body keep their existing placement. The pack format, atlas and simulation are unchanged.
+`fit_obstacle()` (`src/ants_app/render3d/items_3d.cpp`) preserves 100% natural pack scale and placement for all `Food` items (`fdpmeat1..4`, `fdcornd1..4`, `fdchoc1..4`, `fdskit1..4`, etc.) and all props whose drawing anchor cell is already solid (`sling`, `stick1`, `chicken`, `buglass`, rocks, toys). Only passable-anchor `StaticObject` props with owned solid cells are realigned:
+- If an owned solid rectangle preserves at least 85% of natural scale (0.04-tile inset), the prop fits into that rectangle — placing Steak Whiz (`377`) cleanly inside columns `31-34` on rows `3-4` (`90%` linear scale, clear of passable `(32, 5)` and `(30, 3)`).
+- Otherwise, if the union bounding box of owned solid cells preserves at least 85% of natural scale (0.01-tile inset), the prop clamps minimally into that union — shifting angled L-shaped Pizza In A Tube (`389`) north into columns `0-3` on rows `26-27` at `99.9%` of natural scale without single-rectangle crushing.
+- Partially-solid decorative props (such as `stick2a`, where only the thick eastern knot is solid while the tapered western branch tip is walkable), foliage, and ground decals keep their full natural pack placement.
 
-The six-map desktop audit counted 89 of 181 solid prop placements whose original bounding boxes touched passable tile interiors. A bounding box can include empty space, so this measures potential overlap.
-With packs installed, `test_gl3d_smoke` checks the fitted GLB bounds against the original map cells even with the dummy video driver. Use `--require-gl --dump-screenshots DIR` for the hidden-window capture `steakwhiz_verify.png` with workers on adjacent passable cells.
+With packs installed, `test_gl3d_smoke` verifies all 181 solid placements across the six official maps (`TINY`, `SMALL`, `MEDIUM`, `GAUNTLET`, `TREASURE`, `ISLANDS`), asserting full scale preservation on food and multi-tile props alongside passable-anchor clearance for Steak Whiz and Pizza In A Tube.
 
 ## Building locally
 

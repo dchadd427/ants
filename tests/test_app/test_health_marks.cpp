@@ -95,7 +95,8 @@ void test_rule() {
 void test_geometry() {
     std::printf("[geometry] the bar on the screen\n");
     struct H { double zoom; int plain; int thick; };
-    for (const H& h : {H{0.3, 2, 3}, H{0.5, 2, 3}, H{0.5946, 2, 3}, H{0.59, 2, 3}, H{0.6, 3, 5}, H{0.84, 3, 5}, H{1.0, 3, 5}, H{1.49, 3, 5}, H{1.5, 5, 8}, H{2.0, 5, 8}}) {
+    for (const H& h : {H{0.3, 2, 3}, H{0.5, 2, 3}, H{0.5946, 2, 3}, H{0.59, 2, 3}, H{0.6, 3, 5}, H{0.84, 3, 5}, H{1.0, 3, 5}, H{1.49, 3, 5},
+                       H{1.5, 5, 8}, H{2.0, 5, 8}, H{2.49, 5, 8}, H{2.5, 6, 9}, H{3.0, 6, 9}, H{3.99, 6, 9}, H{4.0, 8, 12}, H{6.0, 8, 12}, H{8.0, 8, 12}}) {
         check(hm::bar_height(h.zoom, false) == h.plain && hm::bar_height(h.zoom, true) == h.thick, "the bar's height at the zoom " + std::to_string(h.zoom) + ": " + num(h.plain) + ", thick " + num(h.thick));
     }
     const hm::Bar b = hm::bar(100, 200, 5, 10, 1.0, false);
@@ -107,8 +108,22 @@ void test_geometry() {
     for (int hp = 1; hp <= 10; ++hp) check(hm::bar(0, 0, hp, 10, 1.0, false).fill.w == fills[hp - 1], "the fill of " + num(hp) + " of 10 is " + num(fills[hp - 1]) + " pixels of 22");
     check(hm::bar(0, 0, 1, 1000, 1.0, false).fill.w == 1, "a fill is one pixel at least");
     check(hm::bar(0, 0, 12, 10, 1.0, false).fill.w == 22 && hm::bar(0, 0, 5, 0, 1.0, false).fill.w == 22, "an ant with more than its most (or none given) has a full bar");
+    const hm::Bar z15 = hm::bar(100, 200, 10, 10, 1.5, false);
+    check(z15.track.w == 33 && z15.track.h == 5 && z15.track.y == 200 - 47 - 5 && z15.outline.w == 35 && z15.outline.h == 7, "at the zoom 1.5 normal gameplay geometry is unchanged: 33 x 5, 47 pixels over the ant, 1-pixel frame");
     const hm::Bar z2 = hm::bar(100, 200, 10, 10, 2.0, false);
-    check(z2.track.w == 44 && z2.track.h == 5 && z2.track.y == 200 - 62 - 5 && z2.outline.w == 46 && z2.outline.h == 7, "at the zoom 2 the bar is 44 x 5 and 62 pixels over the ant, in its frame");
+    check(z2.track.w == 42 && z2.track.h == 5 && z2.track.y == 200 - 67 - 5 && z2.outline.w == 44 && z2.outline.h == 7, "at the zoom 2 close-up tapering begins: 42 x 5 and 67 pixels over the ant, in its 1-pixel frame");
+    const hm::Bar z3 = hm::bar(100, 200, 5, 10, 3.0, false);
+    check(z3.track.w == 53 && z3.track.h == 6 && z3.fill.w == 27 && z3.track.y == 200 - 108 - 6 && z3.outline.x == 72 && z3.outline.y == 84 && z3.outline.w == 57 && z3.outline.h == 10,
+          "at the zoom 3 the close-up bar is 53 x 6 (fill 27 for 5/10), 108 pixels over the ant, in a 2-pixel frame (57 x 10)");
+    const hm::Bar z6 = hm::bar(100, 200, 5, 10, 6.0, false);
+    check(z6.track.w == 63 && z6.track.h == 8 && z6.fill.w == 32 && z6.track.y == 200 - 231 - 8 && z6.outline.w == 67 && z6.outline.h == 12,
+          "at the zoom 6 the close-up bar is 63 x 8 (~8:1 aspect), 231 pixels over the ant, in a 2-pixel frame (67 x 12)");
+    const hm::Bar z8 = hm::bar(100, 200, 10, 10, 8.0, false);
+    check(z8.track.w == 64 && z8.track.h == 8 && z8.track.y == 200 - 313 - 8 && z8.outline.w == 68 && z8.outline.h == 12,
+          "at the zoom 8 the close-up bar soft-caps cleanly at 64 x 8 (exact 8:1 aspect) in a 2-pixel frame (68 x 12)");
+    check(hm::bar(0, 0, 10, 10, 16.0, false).track.w == 64 && hm::bar(0, 0, 10, 10, std::numeric_limits<double>::infinity(), false).track.w == 64 &&
+              hm::bar(0, 0, 10, 10, std::numeric_limits<double>::quiet_NaN(), false).track.w == 6 && hm::bar(0, 0, 10, 10, -1.0, false).track.w == 6,
+          "extreme or non-finite zooms stay safely bounded inside 6..64 pixels");
     const hm::Bar z05 = hm::bar(100, 200, 10, 10, 0.5, false);
     check(!z05.framed && z05.track.w == 11 && z05.track.h == 2 && z05.outline.w == 0, "at the zoom 0.5 it is 11 x 2 and has no frame");
     check(hm::bar(100, 200, 10, 10, 0.1, false).track.w == 6, "and never narrower than 6 pixels");
@@ -247,18 +262,18 @@ void test_bars(const assets::AssetArchive& arc) {
     check(delta(rig.shoot_with(kOff), rig.shoot_with(kOff)).n == 0, "(the pictures of one scene are the same)");
     check(delta(rig.shoot_with(kOff), rig.shoot_with(hm::Setting{hm::When::Off, hm::Style::Number})).n == 0, "Off: no mark, in either look, on the ant with one hit point");
 
-    // zoom 2: a bar of 44 x 5, 62 pixels above the ant
+    // zoom 2: a tapered bar of 42 x 5, 67 pixels above the ant
     rig.world.ants = {ant(1, 0, 600, 500, 10)};
     rig.look(500.0, 400.0, 2.0f);
     screen_of(rig, 600, 500, 2.0, sx, sy);
     const Picture n2 = rig.shoot_with(kOff);
     const Picture b2 = rig.shoot_with(kAllBar);
     d = delta(n2, b2);
-    check(d.n > 200 && d.x0 == sx - 23 && d.x1 == sx + 22 && d.y0 == sy - 68 && d.y1 == sy - 62, "zoom 2: 46 x 7 pixels with the frame, the lower edge 62 above the ant: " + num(d.x0) + ".." + num(d.x1) + " x " + num(d.y0) + ".." + num(d.y1));
+    check(d.n > 200 && d.x0 == sx - 22 && d.x1 == sx + 21 && d.y0 == sy - 73 && d.y1 == sy - 67, "zoom 2: 44 x 7 pixels with the frame, the lower edge 67 above the ant: " + num(d.x0) + ".." + num(d.x1) + " x " + num(d.y0) + ".." + num(d.y1));
     bool full2 = true;
-    for (int y = sy - 67; y <= sy - 63; ++y)
-        for (int x = sx - 22; x < sx + 22; ++x) full2 = full2 && is(b2, x, y, 60, 214, 60);
-    check(full2, "...and 44 x 5 of green inside it");
+    for (int y = sy - 72; y <= sy - 68; ++y)
+        for (int x = sx - 21; x < sx + 21; ++x) full2 = full2 && is(b2, x, y, 60, 214, 60);
+    check(full2, "...and 42 x 5 of green inside it");
 
     // zoom 0.5: 11 x 2 pixels, no frame (the track is see-through: only its extent is looked at), the fill opaque
     rig.world.ants = {ant(1, 0, 600, 500, 5)};

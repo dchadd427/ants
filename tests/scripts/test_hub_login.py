@@ -880,23 +880,20 @@ class TheAgeSettingZero(LoginTest):
 
 
 class TheBansAndMutesStandWhateverTheAccountDoes(LoginTest):
-    def test_a_banned_account_can_read_and_log_in_and_cannot_write_and_nothing_it_does_lifts_it(self):
+    def test_a_banned_account_gets_only_a_notice_even_after_relogin_or_forget(self):
         self.rig.call(self.rig.store.ban, OLD, "test", "maple.leaf")
         v = self.member()
         reader = self.socket()
         c = self.socket(v)
-        self.assertEqual(you_without_the_key(c.welcome["you"]), {"name": "maple.leaf", "mod": False, "role": "none"})    # (it can log in: it is a reader with a name)
-        self.assertTrue(c.welcome["history"] == [] and c.welcome["login"])
-        c.say("let me in")
-        self.assertEqual(c.recv_reply(), {"t": "err", "code": "banned"})
+        self.assertEqual(c.welcome, {"t": "bye", "why": "banned", "guest": False, "seconds": 0})
+        self.assertEqual(v.call("GET", "/hub/game/gate").status, 403)
         self.assertEqual([m for m in reader.drain(0.4) if m["t"] == "line"], [])
         r = v.call("POST", "/hub/logout")                                        # logging out and in again, in another browser too
         self.assertEqual(r.status, 200)
         w = self.visitor()
         w.login()
         c2 = self.socket(w)
-        c2.say("again")
-        self.assertEqual(c2.recv_reply(), {"t": "err", "code": "banned"})
+        self.assertEqual(c2.welcome, c.welcome)
         r = w.call("POST", "/hub/forget")                                        # forgetting is not an exit either
         self.assertEqual(r.status, 200)
         self.assertEqual(len(self.rows("bans")), 1)
@@ -905,8 +902,7 @@ class TheBansAndMutesStandWhateverTheAccountDoes(LoginTest):
         x = self.visitor()
         x.login()
         c3 = self.socket(x)
-        c3.say("a third time")
-        self.assertEqual(c3.recv_reply(), {"t": "err", "code": "banned"})
+        self.assertEqual(c3.welcome, c.welcome)
         self.assertEqual(self.rows("lines"), [])
 
     def test_a_mute_stands_too(self):

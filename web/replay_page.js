@@ -32,7 +32,7 @@
     function liveIdOf(search) {
         var q;
         try { q = new URLSearchParams(search); } catch (e) { return null; }
-        var id = q.get('live');
+        var id = q.get('spectate') || q.get('live');
         return typeof id === 'string' && (LIVE_RE.test(id) || LIVE_SHARD_RE.test(id)) ? id : null;
     }
     function liveUrlOf(id) {

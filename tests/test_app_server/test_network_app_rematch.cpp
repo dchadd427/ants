@@ -136,7 +136,7 @@ void run_rematch_app_tests() {
         ScorecardModal& guest_card = guest.scorecard();
         ASSERT_TRUE(lead_card.is_open() && !lead_card.is_waiting() && guest_card.is_open() && lead_card.mode_3d() && guest_card.mode_3d());
         ASSERT_TRUE(leader.network_active() && guest.network_active());                                      // (the seats are still the machines': the page holds the rematch's)
-        ASSERT_TRUE(leader.room_choice_applies() && lead_card.room_choice() && lead_card.hub_rect().w > 0 && guest.room_choice_applies() && guest_card.room_choice());
+        ASSERT_TRUE(leader.room_choice_applies() && lead_card.room_choice() && lead_card.room_label() == "Back to Lobby" && lead_card.hub_rect().w == 0 && guest.room_choice_applies() && guest_card.room_choice() && guest_card.hub_rect().w == 0);
         // a person who chooses nothing stays on the results: the screen's clock and the game's run on, and nothing is pressed for them
         for (int i = 0; i < 100; ++i) {
             leader.update_results(60.0f);
@@ -149,19 +149,19 @@ void run_rematch_app_tests() {
             card.handle_mouse_down(r.x + r.w / 2, r.y + r.h / 2);
             card.handle_mouse_up(r.x + r.w / 2, r.y + r.h / 2);
         };
-        // "Back to the room": the page is asked (it holds the seat: the game keeps its own link to the room as it is) and the screen does nothing more
+        // "Back to Lobby": the page is asked and the screen does nothing more
         click(lead_card, lead_card.leave_rect());
         ASSERT_TRUE(page[0].rooms == 1 && page[0].hubs == 0 && leader.network_active());
-        // ... a page that cannot take the tab there (no seat is kept for the person): the front page, with the seat given up
+        // ... a page that cannot take the tab there: falls back to the front page, with the seat given up
         page[0].takes_the_tab = false;
         click(lead_card, lead_card.leave_rect());
         ASSERT_TRUE(page[0].rooms == 2 && page[0].hubs == 1 && !leader.network_active());
-        // "Back to Ants & Uncles": the seat is given up at once, the page is told to go to the front page, and the page is not asked for the room
+        // back_to_hub(): the seat is given up at once, the page is told to go to the front page, and the page is not asked for the room
         guest.set_page_exits(nullptr, nullptr);
         ASSERT_TRUE(!guest.room_choice_applies());                                                           // (a game without a page, or in a frame of another one: Leave Game)
         exits(guest, 1);
         ASSERT_TRUE(guest.room_choice_applies() && guest.network_active());
-        click(guest_card, guest_card.hub_rect());
+        guest.back_to_hub();
         ASSERT_TRUE(page[1].hubs == 1 && page[1].rooms == 0 && !guest.network_active() && guest.rejoin_store()->entries().empty());
         hall.step(500);
         leader.quit();

@@ -354,7 +354,7 @@ class TheAtOnce(FrameTest):
         boss.send(hc.say("/ban maple.leaf"))
         self.assertIn({"t": "ok", "c": "ban"}, R.wait_frames(boss, "ok", 0.3, 5.0))
         again = self.socket(v)
-        self.assertEqual({k: x for k, x in again.welcome["you"].items() if k in ("pic", "pics")}, {"pics": "on"})
+        self.assertEqual(again.welcome, {"t": "bye", "why": "banned", "guest": False, "seconds": 0})
         me = v.call("GET", "/hub/me").json()["you"]
         self.assertEqual(("pic" in me, me["pics"]), (False, "on"))
 

@@ -42,6 +42,11 @@ class FakeNode {
     this.removeCount = 0;
     this.insertCount = 0;
   }
+  append(...nodes) { nodes.forEach((node) => this.appendChild(node)); }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  remove() { this.parentNode.removeChild(this); }
+  select() {}
   get firstChild() {
     return this.children[0] || null;
   }
@@ -406,7 +411,7 @@ test('Presence matrix: sendHubPresence emits valid hub/presence.py payloads and 
   assert.deepEqual(fullPayload, { t: 'here', at: 'wait', pub: true, map: 'TREASURE.LVL', n: 4, of: 4, slot: 1 });
   assert.equal('code' in fullPayload, false);
 
-  // 4. Rematch public lobby with reserved seat (inGame bit set while !starting) -> NO join code
+  // 4. Reopened post-match public lobby with open slots IS joinable immediately (Issue #476: zero post-match seat lock) -> advertises join code
   state.lobby.serverRoom = {
     isPublic: true,
     starting: false,
@@ -417,9 +422,8 @@ test('Presence matrix: sendHubPresence emits valid hub/presence.py payloads and 
     plan: [0, 0, 0, 0],
   };
   sandbox.out.sendHubPresence(true);
-  const reservedPayload = sent.pop();
-  assert.deepEqual(reservedPayload, { t: 'here', at: 'wait', pub: true, map: 'TREASURE.LVL', n: 2, of: 4, slot: 1 });
-  assert.equal('code' in reservedPayload, false);
+  const reopenedPayload = sent.pop();
+  assert.deepEqual(reopenedPayload, { t: 'here', at: 'wait', pub: true, map: 'TREASURE.LVL', n: 2, of: 4, slot: 1, code: 'room-1' });
 
   // 5. Private room -> bare pub:false (no map, no code, no n/of/slot)
   state.lobby.serverRoom = {
@@ -827,7 +831,7 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
   const soloSandbox = {
     WebSocket: { OPEN: 1 },
     state: soloState,
-    window: { AntsLobbyNet: { waitingFor: () => [] } },
+    window: { AntsLobbyPool: require('../src/lobby_pool'), AntsLobbyNet: { waitingFor: () => [] } },
     SEAT_META: [{ name: 'Green' }, { name: 'Red' }, { name: 'Blue' }, { name: 'Black' }],
     platform: { launchGame: async () => soloLaunchResult },
     findMapInCatalog: () => ({ file: 'GAUNTLET.LVL' }),
@@ -913,7 +917,7 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
   const dupSandbox = {
     WebSocket: { OPEN: 1 },
     state: dupState,
-    window: { AntsLobbyNet: { waitingFor: () => [] } },
+    window: { AntsLobbyPool: require('../src/lobby_pool'), AntsLobbyNet: { waitingFor: () => [] } },
     SEAT_META: [{ name: 'Green' }, { name: 'Red' }, { name: 'Blue' }, { name: 'Black' }],
     platform: { launchGame: async () => dupLaunchRes },
     findMapInCatalog: () => ({ file: 'TINY.LVL' }),
@@ -940,8 +944,9 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
       extractFunctionSource(APP_SRC, 'sendCustomPresence'),
       extractFunctionSource(APP_SRC, 'sendHubPresence'),
       extractAsyncOrSyncFn(APP_SRC, 'launchFromLobby'),
+      extractFunctionSource(APP_SRC, 'openViewer'),
       extractAsyncOrSyncFn(APP_SRC, 'spectateLiveMatch'),
-      'this.out = { launchFromLobby, spectateLiveMatch, sendHubPresence };',
+      'this.out = { openViewer, launchFromLobby, spectateLiveMatch, sendHubPresence };',
     ].join('\n'),
     dupSandbox
   );
@@ -952,10 +957,8 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
   assert.equal(dupState.spectateMap, '');
   assert.deepEqual(dupState.activeMatchMeta, { pub: true, solo: false, map: 'ISLANDS.LVL', slot: 2, n: 4 });
 
-  // Clicking Spectate in IPC race (gameRunning false locally, main.js rejects alreadyRunning) restores prior fields
-  dupState.gameRunning = false;
-  dupState.gameLaunchKind = 'online';
-  await dupSandbox.out.spectateLiveMatch({ id: 'live-9', map: 'TREASURE.LVL' });
+  // Replay also respects an active game without changing the lobby or launching a second game.
+  dupSandbox.out.openViewer('replay', 'match.antsrep');
   assert.equal(dupState.gameLaunchKind, 'online');
   assert.equal(dupState.spectateMap, '');
 
@@ -968,17 +971,6 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
   assert.deepEqual(dupState.activeMatchMeta, { pub: true, solo: false, map: 'ISLANDS.LVL', slot: 2, n: 4 });
   assert.deepEqual(dupSent[dupSent.length - 1], { t: 'here', at: 'play', pub: true, map: 'ISLANDS.LVL', n: 4, slot: 2 });
 
-  // onGameLaunchStart ignores overwrites while gameRunning === true
-  const onGameLaunchStartMatch = /onGameLaunchStart:\s*\(kind, mapName\) => \{[\s\S]*?\n    \},/.exec(APP_SRC);
-  assert.ok(onGameLaunchStartMatch, 'onGameLaunchStart handler exists in app.js');
-  const gsSandbox = { state: dupState, sendHubPresence: () => {} };
-  vm.runInNewContext(`this.fn = ${onGameLaunchStartMatch[0].replace(/^onGameLaunchStart:\s*/, '').replace(/,\s*$/, '')}`, gsSandbox);
-  gsSandbox.fn('replay', 'SMALL.LVL');
-  assert.equal(dupState.gameLaunchKind, 'online');
-  assert.equal(dupState.spectateMap, '');
-  gsSandbox.fn('', '');
-  assert.equal(dupState.gameLaunchKind, 'online');
-  assert.deepEqual(dupState.activeMatchMeta, { pub: true, solo: false, map: 'ISLANDS.LVL', slot: 2, n: 4 });
 });
 
 test('Sidebar reconciliation, priv/solo fidelity, and Hub full/starting/reserved/private room cards', () => {
@@ -1099,7 +1091,7 @@ test('Sidebar reconciliation, priv/solo fidelity, and Hub full/starting/reserved
   assert.equal(mclMenu.joinCode, 'room-1');
   assert.equal(fullMenu.joinCode, '');
 
-  // 4. Hub room cards disable Join for full / starting / reserved public rooms and keep private cards locked
+  // 4. Hub room cards disable Join for full / starting public rooms, NEVER lock post-match rooms with open slots (Issue #476), and keep private cards locked
   const fullCard = ctx.out.buildOpenRoomCard(state.hub.lobbies[1], '');
   const fullButtons = collectNodes(fullCard, (n) => n.tagName === 'BUTTON');
   assert.equal(fullButtons.length, 1);
@@ -1112,18 +1104,18 @@ test('Sidebar reconciliation, priv/solo fidelity, and Hub full/starting/reserved
   assert.equal(startingBtn.textContent, 'Starting');
   assert.equal(startingBtn.disabled, true);
 
-  const reservedRoom = { code: 'room-4', host: 'Dan', map: 'SMALL.LVL', people: 1, bots: 0, free: 3, size: 4, slot: 4, reserved: true };
-  const reservedCard = ctx.out.buildOpenRoomCard(reservedRoom, '');
-  const reservedBtn = collectNodes(reservedCard, (n) => n.tagName === 'BUTTON')[0];
-  assert.equal(reservedBtn.textContent, 'Rematch');
-  assert.equal(reservedBtn.disabled, true);
+  const reopenedRoom = { code: 'room-4', host: 'Dan', map: 'SMALL.LVL', people: 1, bots: 0, free: 3, size: 4, slot: 4, reserved: true };
+  const reopenedCard = ctx.out.buildOpenRoomCard(reopenedRoom, '');
+  const reopenedBtn = collectNodes(reopenedCard, (n) => n.tagName === 'BUTTON')[0];
+  assert.equal(reopenedBtn.textContent, 'Join');
+  assert.equal(Boolean(reopenedBtn.disabled), false);
 
-  // buildOpenRoomCardSig changes when free/starting/reserved change so reconcileCards updates the button
+  // buildOpenRoomCardSig changes when free/starting change so reconcileCards updates the button
   const sigOpen = ctx.out.buildOpenRoomCardSig({ code: 'room-1', people: 2, bots: 0, free: 2, size: 4, slot: 1 }, '');
   const sigStarting = ctx.out.buildOpenRoomCardSig({ code: 'room-1', people: 2, bots: 0, free: 2, size: 4, slot: 1, starting: true }, '');
-  const sigReserved = ctx.out.buildOpenRoomCardSig({ code: 'room-1', people: 2, bots: 0, free: 2, size: 4, slot: 1, reserved: true }, '');
+  const sigFull = ctx.out.buildOpenRoomCardSig({ code: 'room-1', people: 4, bots: 0, free: 0, size: 4, slot: 1 }, '');
   assert.notEqual(sigOpen, sigStarting);
-  assert.notEqual(sigOpen, sigReserved);
+  assert.notEqual(sigOpen, sigFull);
 });
 
 test('dev_stack.js /hub/ws presence matches hub/presence.py: priv, solo, watch, code-less full wait, strict parse_here, and seq tie-break', async () => {
@@ -1379,4 +1371,142 @@ test('Issue #231: guest rename updates Online Players sidebar live on who diff, 
   let textAfter = collectNodes(playerList, () => true).map((n) => n.textContent).join(' ');
   assert.ok(textAfter.includes('Sgeo'), 'sidebar must display custom guest name after diff');
   assert.equal(textAfter.includes('Guest 609181'), false, 'stale Guest XXXXXX label must be replaced');
+});
+
+test('#515 guest mute blocks room chat and a staff bye releases the lobby seat', () => {
+  const calls = [];
+  const state = {
+    wsAuthenticated: false,
+    lobby: { roomCode: 'room-7' },
+    lobbyClient: { canAct: () => true, say: (text) => calls.push(text) },
+  };
+  const ctx = vm.createContext({
+    state,
+    window: {},
+    platform: {},
+    showModerationNotice: () => calls.push('notice'),
+    showToast: () => {},
+    disconnectGlobalChat: () => calls.push('disconnect'),
+    clearOnlinePresenceOnDisconnect: () => calls.push('clear'),
+    leaveLobby: () => calls.push('leave'),
+  });
+  for (const name of ['handleGlobalChatMessage', 'sendRoomChatTextDirect']) {
+    vm.runInContext(extractFunctionSource(APP_SRC, name), ctx);
+  }
+  ctx.handleGlobalChatMessage({ t: 'guest_mute', seconds: 300 });
+  ctx.sendRoomChatTextDirect('blocked');
+  ctx.handleGlobalChatMessage({ t: 'guest_mute', seconds: 0 });
+  ctx.sendRoomChatTextDirect('allowed');
+  ctx.handleGlobalChatMessage({ t: 'bye', why: 'kicked' });
+  assert.deepEqual(calls, ['allowed', 'disconnect', 'clear', 'leave', 'notice']);
+});
+
+test('#515 lobby moderation uses a unique guest row and never falls back to a name', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat_plus.js'), 'utf8');
+  const rows = [{ name: 'Guest 651643', guest: true, rowId: 42 }];
+  const sent = [];
+  const ctx = vm.createContext({
+    root: {},
+    ctx: { getOnlinePlayers: () => rows, sendWsFrame: (frame) => sent.push(frame.text) },
+    findLiveMatchForPlayer: () => null,
+  });
+  for (const name of ['stripNameDecorations', 'normalizeMenuPingMs', 'enrichPlayer',
+    'resolveModerationTargetToken', 'executePlayerAction', 'sendHubSlash']) {
+    vm.runInContext(extractFunctionSource(src, name), ctx);
+  }
+  const seat = { name: rows[0].name, isLobbySeat: true, seatIndex: 1 };
+  const player = ctx.enrichPlayer(seat);
+  assert.equal(player.guestHandle, 'g42');
+  for (const action of ['mute-5', 'mute-15', 'mute-60', 'unmute', 'kick', 'ban']) {
+    ctx.executePlayerAction(action, player);
+  }
+  assert.deepEqual(sent, ['/mute guest:g42 5', '/mute guest:g42 15', '/mute guest:g42 60',
+    '/unmute guest:g42', '/kick guest:g42', '/ban guest:g42']);
+  rows.push({ ...rows[0], rowId: 43 });
+  assert.equal(ctx.resolveModerationTargetToken(ctx.enrichPlayer(seat)), '');
+});
+
+test('#518 kicked accounts stay signed out and disconnected until a deliberate sign-in', async () => {
+  const body = new FakeNode('body');
+  const state = { wsAuthenticated: true, lobby: { roomCode: 'room-2' }, playIdentity: { pass: 'old' } };
+  const calls = [];
+  let now = 10000;
+  let tick;
+  const ctx = vm.createContext({
+    state, document: { body }, el: (...args) => new FakeNode(...args),
+    Date: { now: () => now }, setTimeout: (callback) => { tick = callback; },
+    platform: {
+      logoutDiscord: async () => calls.push('logout'),
+      leaveOnlineGame: async () => calls.push('exit'),
+    },
+    handleDiscordLogin: async () => { calls.push('login'); return true; },
+    disconnectGlobalChat: () => calls.push('disconnect'),
+    clearOnlinePresenceOnDisconnect: () => { state.wsAuthenticated = false; },
+    leaveLobby: () => calls.push('leave'),
+    ensureWsController: () => ({ connect: () => calls.push('connect') }),
+  });
+  for (const name of ['showModerationNotice', 'handleGlobalChatMessage', 'connectGlobalChat', 'wakeOnlineConnections']) {
+    vm.runInContext(extractFunctionSource(APP_SRC, name), ctx);
+  }
+  ctx.handleGlobalChatMessage({ t: 'bye', why: 'kicked', seconds: 60, guest: false });
+  const dialog = body.firstChild;
+  assert.equal(dialog.open, true);
+  assert.equal(dialog.attrs.role, 'alertdialog');
+  const [heading, , status, retry] = dialog.children;
+  assert.equal(heading.textContent, 'You have been kicked from the server');
+  assert.equal(retry.textContent, 'Sign Back In');
+  assert.equal(state.playIdentity.pass, '');
+  ctx.connectGlobalChat();
+  ctx.wakeOnlineConnections('focus', { force: true });
+  now += 59999;
+  tick();
+  assert.equal(status.textContent, '1s remaining');
+  assert.equal(retry.disabled, true);
+  await retry.listeners.click[0]();
+  assert.deepEqual(calls, ['disconnect', 'leave', 'logout', 'exit']);
+  now++;
+  tick();
+  await retry.listeners.click[0]();
+  assert.deepEqual(calls.slice(-2), ['login', 'connect']);
+  assert.equal(body.firstChild, null);
+  ctx.handleGlobalChatMessage({ t: 'bye', why: 'banned', guest: true, seconds: 7200, reason: 'Spam' });
+  const [title, reason, remaining, reconnect] = body.firstChild.children;
+  assert.equal(title.textContent, 'You are banned');
+  assert.equal(reason.textContent, 'Spam');
+  assert.equal(remaining.textContent, '2h 0m 0s remaining');
+  assert.equal(reconnect.textContent, 'Reconnect');
+  assert.equal(reconnect.disabled, true);
+  now += 7200000;
+  tick();
+  await reconnect.listeners.click[0]();
+  assert.deepEqual(calls.slice(-2), ['exit', 'connect']);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'styles.css'), 'utf8');
+  assert.match(css, /dialog\.moderation-dialog\s*\{[^}]*position: fixed; inset: 0; margin: auto;/);
+});
+
+test('#518 custom guest ban dialog sends whole minutes or permanent for the selected guest', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat_plus.js'), 'utf8');
+  const body = new FakeNode('body');
+  const sent = [];
+  const ctx = vm.createContext({
+    document: { body }, createEl: (...args) => new FakeNode(...args),
+    sendHubSlash: (text) => sent.push(text),
+  });
+  for (const name of ['resolveModerationTargetToken', 'executePlayerAction', 'customGuestBan']) {
+    vm.runInContext(extractFunctionSource(src, name), ctx);
+  }
+  for (const unit of ['Minutes', 'Hours', 'Permanent']) {
+    ctx.executePlayerAction('ban-custom', { guest: true, guestHandle: 'g42', name: 'Scout' });
+    const form = body.children.at(-1).firstChild;
+    const [amount, units] = form.children[2].children;
+    amount.value = '3';
+    units.value = unit;
+    units.listeners.change[0]();
+    assert.equal(amount.disabled, unit === 'Permanent');
+    form.reportValidity = () => false;
+    form.listeners.submit[0]({ preventDefault() {} });
+    form.reportValidity = () => true;
+    form.listeners.submit[0]({ preventDefault() {} });
+  }
+  assert.deepEqual(sent, ['/ban guest:g42 3', '/ban guest:g42 180', '/ban guest:g42 permanent']);
 });

@@ -2,10 +2,14 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const {
   computeLobbyPool,
   parseRoomSlot,
   roomCodeForSlot,
+  describeLiveMatchSpectate,
   computeSlotLayout,
   DEFAULT_BASE_SIZE,
   DEFAULT_STEP_SIZE,
@@ -188,4 +192,269 @@ test('computeSlotLayout handles high explicit slot numbers and non-numbered code
   assert.equal(layout.slots[26].kind, 'open');
   assert.equal(layout.slots[26].item.host, 'HighSlot');
   assert.equal(layout.slots[1].kind, 'empty');
+});
+
+test('Issue #494: computeSlotLayout keeps slot #1 as live In Match throughout 0..30s delay, FoW empty-id matches, and launch cache straddles', () => {
+  // 1. Delayed 0..30s 2+ human match in Lobby #1 (spectatable: false, live_delay_remaining_s: 28)
+  const delayedSlot1 = computeSlotLayout(
+    [],
+    [
+      {
+        id: 'TREASURE-20261219-210000Z',
+        slot: 1,
+        map: 'TREASURE.LVL',
+        players: ['Green (Alice)', 'Red (Bob)'],
+        spectatable: false,
+        live_delay_remaining_s: 28,
+      },
+    ]
+  );
+  assert.equal(delayedSlot1.takenCount, 1);
+  assert.equal(delayedSlot1.firstAvailableSlot, 2);
+  assert.equal(delayedSlot1.slots[0].slot, 1);
+  assert.equal(delayedSlot1.slots[0].kind, 'live');
+  assert.equal(delayedSlot1.slots[0].item.spectatable, false);
+  assert.ok(!delayedSlot1.emptySlotNumbers.includes(1));
+
+  // 2. Non-streamable Fog-of-War numbered slot match (id: '', fog: true, spectatable: false)
+  const fogSlot1 = computeSlotLayout(
+    [],
+    [
+      {
+        id: '',
+        slot: 1,
+        map: 'TINY.LVL',
+        fog: true,
+        players: ['Green (Alice)', 'Red (Bob)'],
+        spectatable: false,
+        live_delay_remaining_s: 0,
+      },
+    ]
+  );
+  assert.equal(fogSlot1.takenCount, 1);
+  assert.equal(fogSlot1.firstAvailableSlot, 2);
+  assert.equal(fogSlot1.slots[0].kind, 'live');
+  assert.equal(fogSlot1.slots[0].item.fog, true);
+
+  // 3. 1s cache straddle where /lobbies still reports room-1 starting while /live already reports slot 1 running
+  const straddle = computeSlotLayout(
+    [{ code: 'room-1', slot: 1, host: 'Alice', map: 'TREASURE.LVL', starting: true }],
+    [{ id: 'TREASURE-20261219-210000Z', slot: 1, map: 'TREASURE.LVL', spectatable: false, live_delay_remaining_s: 30 }]
+  );
+  assert.equal(straddle.takenCount, 1);
+  assert.equal(straddle.lobbies.length, 0);
+  assert.equal(straddle.live.length, 1);
+  assert.equal(straddle.slots[0].slot, 1);
+  assert.equal(straddle.slots[0].kind, 'live');
+  assert.equal(straddle.slots[1].slot, 2);
+  assert.equal(straddle.slots[1].kind, 'empty');
+
+  const differentShards = computeSlotLayout(
+    [{ code: 'room-1', shard: 'a' }], [{ slot: 1, shard: 'b', id: 'b/live' }]
+  );
+  assert.equal(differentShards.takenCount, 2);
+  assert.equal(differentShards.slots[0].kind, 'live');
+  assert.equal(differentShards.slots[1].kind, 'open');
+  assert.equal(straddle.firstAvailableSlot, 2);
+});
+
+test('Issue #494: describeLiveMatchSpectate tracks 0..30s anti-ghosting delay, smooth between-poll countdown, FoW lock, and 30s+ unlock', () => {
+  // Initial 30s delay window
+  assert.deepEqual(
+    describeLiveMatchSpectate({
+      id: 'TINY-20261219-210000Z',
+      spectatable: false,
+      live_delay_remaining_s: 24,
+      turns: 120,
+    }),
+    {
+      spectatable: false,
+      delayed: true,
+      delayRemainingS: 24,
+      fogLocked: false,
+      label: 'Spectate in 24s',
+    }
+  );
+
+  // Between-poll elapsed tick clamps at >= 1s until server confirms spectatable: true (and pauses hold countdown steady)
+  assert.equal(
+    describeLiveMatchSpectate(
+      { id: 'TINY-20261219-210000Z', spectatable: false, live_delay_remaining_s: 3, turns: 540 },
+      { fetchedAtMs: 1000, nowMs: 3200 }
+    ).label,
+    'Spectate in 1s'
+  );
+  assert.equal(
+    describeLiveMatchSpectate(
+      { id: 'TINY-20261219-210000Z', spectatable: false, live_delay_remaining_s: 2, turns: 560 },
+      { fetchedAtMs: 1000, nowMs: 9000 }
+    ).delayRemainingS,
+    1
+  );
+  assert.equal(
+    describeLiveMatchSpectate(
+      { id: 'TINY-20261219-210000Z', spectatable: false, live_delay_remaining_s: 18, turns: 240, paused: true },
+      { fetchedAtMs: 1000, nowMs: 5000 }
+    ).delayRemainingS,
+    18
+  );
+
+  // 30s+ unlocked transition & legacy server compatibility
+  assert.deepEqual(
+    describeLiveMatchSpectate({
+      id: 'TINY-20261219-210000Z',
+      spectatable: true,
+      live_delay_remaining_s: 0,
+      turns: 620,
+    }),
+    {
+      spectatable: true,
+      delayed: false,
+      delayRemainingS: 0,
+      fogLocked: false,
+      label: 'Spectate',
+    }
+  );
+  assert.equal(describeLiveMatchSpectate({ id: 'LEGACY-ID' }).spectatable, true);
+
+  // Fog-of-War active slot match (permanently non-spectatable while running)
+  assert.deepEqual(
+    describeLiveMatchSpectate({
+      id: '',
+      fog: true,
+      spectatable: false,
+      live_delay_remaining_s: 0,
+    }),
+    {
+      spectatable: false,
+      delayed: false,
+      delayRemainingS: 0,
+      fogLocked: true,
+      label: 'Fog of War',
+    }
+  );
+});
+
+test('Issue #494: buildLiveMatchCard renders IN MATCH badge, disabled "Spectate in Xs" button during 0..30s delay, and unlocks Spectate at 30s+', async () => {
+  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  function extractFn(name) {
+    const asyncStart = appSrc.indexOf(`async function ${name}(`);
+    const start = asyncStart !== -1 ? asyncStart : appSrc.indexOf(`function ${name}(`);
+    assert.ok(start !== -1, `Expected ${name} in app.js`);
+    let depth = 0;
+    for (let i = appSrc.indexOf('{', start); i < appSrc.length; i++) {
+      if (appSrc[i] === '{') depth++;
+      else if (appSrc[i] === '}' && --depth === 0) return appSrc.slice(start, i + 1);
+    }
+    throw new Error(`Unterminated ${name}`);
+  }
+  function makeEl(tag, className = '', text = '') {
+    return {
+      tag,
+      className,
+      text,
+      disabled: false,
+      title: '',
+      attrs: {},
+      events: {},
+      children: [],
+      style: {},
+      dataset: {},
+      get textContent() {
+        return (this.text || '') + this.children.map((c) => c.textContent || '').join('');
+      },
+      set textContent(v) {
+        this.text = String(v);
+      },
+      appendChild(child) {
+        this.children.push(child);
+        return child;
+      },
+      setAttribute(k, v) {
+        this.attrs[k] = v;
+      },
+      addEventListener(ev, fn) {
+        this.events[ev] = fn;
+      },
+    };
+  }
+  const flatten = (n) => [n, ...(n.children || []).flatMap(flatten)];
+  const launches = [];
+  const ctx = {
+    window: { AntsLobbyPool: require('../src/lobby_pool') },
+    state: { hub: { online: true }, lobby: { lighting: 0 }, gameRunning: false, hubViewMode: '', hubFilter: '' },
+    openViewer(kind, liveId) {
+      assert.equal(kind, 'spectate');
+      launches.push({ liveId });
+    },
+    el: makeEl,
+    document: { createTextNode: (t) => makeEl('#text', '', t) },
+    buildTileArtImg: () => makeEl('img'),
+    bindLiveStats: () => {},
+    parseLivePlayerEntry: (raw, idx) => ({ seat: idx, name: String(raw || 'Player'), bot: false }),
+    createEyeIconSvg: () => makeEl('svg'),
+    buildMapThumb: () => makeEl('img'),
+    buildFowBadge: (f) => makeEl('span', f ? 'badge fow-on' : 'badge fow-off', f ? 'FOW ON' : 'FOW OFF'),
+    appendNameWithTagSafe: (n, t) => {
+      n.textContent = t;
+    },
+    formatMapLabel: (m) => m || '',
+    formatMatchClock: (s) => `00:${String(Math.floor(s)).padStart(2, '0')}`,
+    buildCommonDisplayLaunchOpts: () => ({}),
+    sendHubPresence: () => {},
+    showToast: () => {},
+  };
+  vm.createContext(ctx);
+  for (const fnName of ['appendSeatIdentity', 'liveMatchStats', 'buildLiveMatchCard', 'buildLiveMatchCardSig', 'spectateLiveMatch']) {
+    vm.runInContext(extractFn(fnName), ctx);
+  }
+
+  const delayedMatch = {
+    id: 'TREASURE-20261219-210000Z',
+    slot: 1,
+    map: 'TREASURE.LVL',
+    mode: 'highest-score',
+    fog: false,
+    seconds: 6,
+    turns: 120,
+    spectatable: false,
+    live_delay_remaining_s: 24,
+    players: ['Green (Alice)', 'Red (Bob)'],
+  };
+
+  const delayedCard = ctx.buildLiveMatchCard(delayedMatch);
+  const liveBadge = flatten(delayedCard).find((n) => n.className === 'badge live');
+  assert.ok(liveBadge);
+  assert.match(liveBadge.textContent, /IN MATCH/);
+  assert.doesNotMatch(delayedCard.textContent, /CLAIM THIS COLONY|\+ HOST/);
+
+  const delayedBtn = flatten(delayedCard).find((n) => n.tag === 'button');
+  assert.ok(delayedBtn);
+  assert.equal(delayedBtn.disabled, true);
+  assert.equal(delayedBtn.attrs['aria-disabled'], 'true');
+  assert.match(delayedBtn.className, /is-delayed/);
+  assert.equal(delayedBtn.textContent, 'Spectate in 24s');
+  assert.equal(delayedBtn.events.click, undefined);
+
+  // Direct call to spectateLiveMatch while delayed is also blocked
+  await ctx.spectateLiveMatch(delayedMatch);
+  assert.equal(launches.length, 0);
+
+  // Signature updates every second of countdown and when unlocking at 30s+
+  const readyMatch = { ...delayedMatch, seconds: 31, turns: 620, spectatable: true, live_delay_remaining_s: 0 };
+  assert.notEqual(
+    ctx.buildLiveMatchCardSig(delayedMatch),
+    ctx.buildLiveMatchCardSig({ ...delayedMatch, live_delay_remaining_s: 23 })
+  );
+  assert.notEqual(ctx.buildLiveMatchCardSig(delayedMatch), ctx.buildLiveMatchCardSig(readyMatch));
+
+  const readyCard = ctx.buildLiveMatchCard(readyMatch);
+  const readyBtn = flatten(readyCard).find((n) => n.tag === 'button');
+  assert.ok(readyBtn);
+  assert.equal(readyBtn.disabled, false);
+  assert.equal(readyBtn.textContent, 'Spectate');
+  assert.equal(typeof readyBtn.events.click, 'function');
+  await readyBtn.events.click();
+  assert.equal(launches.length, 1);
+  assert.equal(launches[0].liveId, 'TREASURE-20261219-210000Z');
 });

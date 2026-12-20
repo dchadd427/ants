@@ -304,14 +304,11 @@ int main(int argc, char* argv[]) {
 
                                 const ui3d::Scorecard3DLayout l = ui3d::compute_scorecard_3d_layout(in);
                                 ASSERT_TRUE(inside(l.leave_btn, cw, ch));
-                                if (room_choice) {
-                                    ASSERT_TRUE(inside(l.hub_btn, cw, ch));
-                                    ASSERT_FALSE(overlaps(l.leave_btn, l.hub_btn));
-                                }
+                                ASSERT_EQ(l.hub_btn.w, 0);
+                                ASSERT_EQ(l.hub_btn.h, 0);
                                 if (!waiting && in.report_ok) {
                                     ASSERT_TRUE(inside(l.link_btn, cw, ch));
                                     ASSERT_FALSE(overlaps(l.link_btn, l.leave_btn));
-                                    if (room_choice) ASSERT_FALSE(overlaps(l.link_btn, l.hub_btn));
                                     ASSERT_FALSE(overlaps(l.header_box, l.link_btn));
                                 }
                                 ASSERT_FALSE(overlaps(l.header_box, l.leave_btn));
@@ -514,24 +511,29 @@ int main(int argc, char* argv[]) {
         sc.render(rec, dummy_archive);
         ASSERT_TRUE(rec.has_substr("TIE"));
         ASSERT_TRUE(rec.has_substr("LEFT"));
-        ASSERT_TRUE(rec.has_substr("Back to the room"));
-        ASSERT_TRUE(rec.has_substr("Back to Ants & Uncles"));
+        ASSERT_TRUE(rec.has_substr("Back to Lobby"));
+        ASSERT_FALSE(rec.has_substr("Back to Ants & Uncles"));
+        ASSERT_EQ(sc.hub_rect().w, 0);
 
         click_center(sc, sc.leave_rect());
         ASSERT_EQ(room_hits, 1);
-        click_center(sc, sc.hub_rect());
-        ASSERT_EQ(hub_hits, 1);
+        ASSERT_EQ(hub_hits, 0);
         sc.leave();  // Hotkey Enter/C/Q/X goes back to room when room_choice is active
         ASSERT_EQ(room_hits, 2);
 
-        // 2g. Custom post-match Back to Lobby labels on 3D Scorecard
+        // 2g. Custom post-match Back to Lobby labels on 3D Scorecard (optional secondary button for standalone local menu; omitted when hub_label is empty)
         sc.set_room_choice_labels("Back to Lobby", "Leave Game");
         ASSERT_EQ(sc.room_label(), "Back to Lobby");
         ASSERT_EQ(sc.hub_label(), "Leave Game");
+        ASSERT_GT(sc.hub_rect().w, 0);
         rec.clear();
         sc.render(rec, dummy_archive);
         ASSERT_TRUE(rec.has_substr("Back to Lobby"));
         ASSERT_TRUE(rec.has_substr("Leave Game"));
+        click_center(sc, sc.hub_rect());
+        ASSERT_EQ(hub_hits, 1);
+        sc.set_room_choice_labels("Back to Lobby", "");
+        ASSERT_EQ(sc.hub_rect().w, 0);
 
         // 2h. Pure Thief Heist POTG & Combined Kill+Heist POTG render clean non-zero loot copy (never "0 kills") + Thief portrait
         sc.set_room_choice(false);

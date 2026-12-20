@@ -191,6 +191,70 @@ def system(peer):
     return [m for m in peer.kinds("line") if m.get("sys")]
 
 
+class GuestModeration(Powers):
+    def setUp(self):
+        super().setUp()
+        self.reader.key = "guest-bucket"
+        self.target = "guest:" + self.w.chat.presence.guest_handle_of(self.reader)
+
+    def test_kick_is_scoped_to_the_live_guest_and_announced(self):
+        other = self.w.join()
+        self.w.chat.presence.guest_defaults.update({self.reader: "Guest 651643", other: "Guest 651643"})
+        self.say(self.alice, "/kick " + self.target)
+        self.say(self.mod, "/ban " + self.target)
+        self.assertIsNone(self.reader.closed)
+        self.assertEqual(self.rows(), [])
+        self.say(self.mod, "/kick " + self.target)
+        self.assertEqual(self.reader.kinds("bye"), [{"t": "bye", "why": "kicked", "seconds": 60, "guest": True}])
+        self.assertEqual(self.reader.closed, (1000, "kicked"))
+        self.assertEqual(system(other)[-1]["text"], "Guest 651643 was kicked.")
+        self.say(self.admin, "/kick " + self.target)
+        self.assertEqual(self.admin.codes(), ["who"])
+        self.assertIsNone(other.closed)
+        self.assertFalse(self.w.chat.guest_banned(self.reader.key))
+        self.assertEqual(len(self.rows()), 1)
+
+        self.assertEqual(self.w.chat.restriction(None, self.reader.key)["seconds"], 60)
+        self.w.clock.now += 60
+        self.assertIsNone(self.w.chat.restriction(None, self.reader.key))
+
+    def test_custom_ban_and_persistent_expiry(self):
+        for invalid in ("0", "525601", "-1", "1.2", "purge"):
+            self.assertIsNone(self.w.chat.parse("/ban %s %s" % (self.target, invalid)))
+        self.say(self.admin, "/ban " + self.target + " 17")
+        self.assertEqual(self.reader.kinds("bye")[0]["seconds"], 1020)
+        self.w.chat.guest_bans.clear()
+        self.w.chat.restore_guest_bans(self.w.store.guest_bans())
+        self.assertTrue(self.w.chat.guest_banned(self.reader.key))
+        self.w.clock.now += 1020
+        self.assertFalse(self.w.chat.guest_banned(self.reader.key))
+
+    def test_mute_expiry_unmute_and_guest_login_gate(self):
+        for minutes in (5, 15, 60):
+            self.say(self.mod, "/mute %s %d" % (self.target, minutes))
+            self.assertEqual(self.reader.kinds("guest_mute")[-1]["seconds"], minutes * 60)
+            self.say(self.reader, "hello")
+            self.assertEqual(self.reader.codes()[-1], "muted")
+            self.w.clock.now += minutes * 60
+            self.say(self.reader, "hello")
+            self.assertEqual(self.reader.codes()[-1], "login")
+        self.say(self.admin, "/mute " + self.target + " 5")
+        self.say(self.mod, "/unmute " + self.target)
+        self.assertEqual(self.reader.kinds("guest_mute")[-1]["seconds"], 0)
+
+    def test_async_admin_ban_blocks_guest_reentry_for_one_hour(self):
+        async def run_db(fn, *args):
+            return fn(*args)
+        frame = json.dumps({"t": "say", "text": "/ban " + self.target})
+        asyncio.run(self.w.chat.on_text_async(self.admin, frame, run_db))
+        self.assertEqual(self.reader.closed, (1000, "banned"))
+        self.assertTrue(self.w.chat.guest_banned(self.reader.key))
+        self.assertFalse(self.w.chat.guest_banned("another"))
+        self.assertNotIn(self.reader.key, str(self.rows()))
+        self.w.clock.now += 3600
+        self.assertFalse(self.w.chat.guest_banned(self.reader.key))
+
+
 class TheCommands(Powers):
     def test_a_moderator_may_kick_mute_unmute_delete_and_may_not_ban_unban_or_list(self):
         self.say(self.bob, "hello")
@@ -291,7 +355,7 @@ class TheCommands(Powers):
         self.say(self.mod, "/kick bob")
         for peer in (self.bob, second):
             self.assertEqual(peer.closed, (1000, "kicked"))
-            self.assertEqual(peer.kinds("bye"), [{"t": "bye", "why": "kicked"}])
+            self.assertEqual(peer.kinds("bye"), [{"t": "bye", "why": "kicked", "seconds": 60, "guest": False}])
             self.assertEqual(peer.sent[-2:-1][0]["t"], "bye")                                   # (the notice goes before the close)
         self.assertEqual((self.w.store.session("k1"), self.w.store.session("k2")), (None, None))
         self.assertIsNotNone(self.w.store.session("k3"))
@@ -299,23 +363,22 @@ class TheCommands(Powers):
         self.assertFalse(self.w.store.is_banned("1002"))
         self.assertEqual(self.alice.kinds("bye"), [])                                           # (nobody else is told)
 
-    def test_a_kicked_person_may_log_in_again_at_once_and_write_at_once(self):
+    def test_a_new_login_cannot_skip_the_sixty_second_kick(self):
         self.say(self.mod, "/kick bob")
         self.assertEqual(self.w.store.muted_until("1002"), 0)
-        self.w.store.add_session("k9", "1002", "bob", 3600, 10, 100)                            # (a new login: nothing refuses it)
-        again = self.w.join(BOB)
-        self.w.clock.now += 3
-        self.say(again, "i am back")
-        self.assertEqual((again.codes(), [m["text"] for m in self.reader.kinds("line") if not m.get("sys")]), ([], ["i am back"]))
+        self.w.clock.now += 59
+        self.assertEqual(self.w.chat.restriction(self.bob.identity, "elsewhere")["seconds"], 1)
+        self.w.clock.now += 1
+        self.assertIsNone(self.w.chat.restriction(self.bob.identity, "elsewhere"))
 
-    def test_ban_closes_the_sockets_keeps_the_login_and_the_person_can_still_read(self):
+    def test_ban_closes_sockets_and_retains_identity_for_admission_checks(self):
         second = self.w.join(BOB)
         self.w.store.add_session("k1", "1002", "bob", 3600, 10, 100)
         self.say(self.admin, "/ban bob")
         for peer in (self.bob, second):
-            self.assertEqual((peer.closed, peer.kinds("bye")), ((1000, "banned"), [{"t": "bye", "why": "banned"}]))
+            self.assertEqual((peer.closed, peer.kinds("bye")), ((1000, "banned"), [{"t": "bye", "why": "banned", "seconds": 0, "guest": False}]))
         self.assertTrue(self.w.store.is_banned("1002"))
-        self.assertIsNotNone(self.w.store.session("k1"))                                        # (a ban stops writing, not reading: the login stays)
+        self.assertIsNotNone(self.w.store.session("k1"))
         again = self.w.join(BOB)
         self.say(again, "hello")
         self.assertEqual(again.codes(), ["banned"])
@@ -1651,6 +1714,30 @@ class TheLiveHub(LiveTest):
         self.wait_role(mod, "mod")
         return mod
 
+    def denied(self, login, why):
+        c = hc.Client(self.rig.port, login=login)
+        self.clients.append(c)
+        frame = c.recv_json()
+        self.assertEqual((frame["t"], frame["why"]), ("bye", why))
+        self.assertEqual(self.game_status(login), 403)
+        return frame
+
+    def game_status(self, login):
+        headers = [("X-Hub-Test-Login", login)] if login else []
+        return hc.request(self.rig.port, "GET", "/hub/game/gate", headers).status
+
+    def test_guest_ban_over_real_sockets_leaves_account_access_intact(self):
+        admin, _ = self.connect("1002:boss")
+        self.wait_role(admin, "admin")
+        guest, welcome = self.connect(None)
+        admin.say("/ban guest:g%d" % welcome["me"])
+        self.drain_until(admin, "ok")
+        self.assertIn({"t": "bye", "why": "banned", "seconds": 3600, "guest": True}, wait_frames(guest, "bye"))
+        self.denied(None, "banned")
+        self.assertEqual(self.game_status("1003:player"), 204)
+        _, signed_in = self.connect("1003:player")
+        self.assertEqual(signed_in["you"]["name"], "player")
+
     def test_kick_over_real_sockets_with_a_lookup_that_is_slow_and_the_login_ends(self):
         mod = self.moderator()
         v1, _ = self.connect("1003:victim")
@@ -1667,16 +1754,14 @@ class TheLiveHub(LiveTest):
         self.assertEqual(sorted(set(self.fake.member_ids[before:])), ["1001", "1003"])
         for victim in (v1, v2):
             seen = wait_frames(victim, "bye")
-            self.assertIn({"t": "bye", "why": "kicked"}, seen)
+            self.assertIn({"t": "bye", "why": "kicked", "seconds": 60, "guest": False}, seen)
         line, _ = self.drain_until(watcher, "line")
         self.assertEqual((line["who"], line["text"], line.get("sys"), line["mod"]), ("system", "victim was kicked.", True, False))
         self.assertNotIn("moddy", json.dumps(line))
         self.assertIsNone(self.rig.call(lambda: self.rig.store.session("kickedlogin")))
         self.assertIsNotNone(self.rig.call(lambda: self.rig.store.session("otherlogin")))
-        again, welcome = self.connect("1003:victim")                                               # (at once: no timer)
-        self.assertEqual(welcome["you"]["name"], "victim")
-        again.say("back again")
-        self.assertIn("back again", [m["text"] for m in wait_frames(watcher, "line") if m["t"] == "line"])
+        self.assertGreater(self.denied("1003:victim", "kicked")["seconds"], 0)
+        self.denied(None, "kicked")
         newcomer, welcome = self.connect("1004:watcher")
         self.assertIn(("system", "victim was kicked."), [(h["who"], h["text"]) for h in welcome["history"]])
 
@@ -1687,7 +1772,7 @@ class TheLiveHub(LiveTest):
         other, _ = self.connect("1004:other")
         admin1.say("/ban victim")
         self.drain_until(admin1, "ok")
-        self.assertIn({"t": "bye", "why": "banned"}, wait_frames(victim, "bye"))
+        self.assertIn({"t": "bye", "why": "banned", "seconds": 0, "guest": False}, wait_frames(victim, "bye"))
         seen = wait_frames(other, "line")
         self.assertIn("victim was banned.", [m.get("text") for m in seen])
         admin1.say("/bans")
@@ -1695,11 +1780,11 @@ class TheLiveHub(LiveTest):
         self.assertEqual([r["u"] for r in frame["rows"]], ["victim"])
         self.assertEqual(set(frame["rows"][0]), {"u", "at"})
         self.assertEqual(other.drain(0.3), [])
-        again, _ = self.connect("1003:victim")
-        again.say("i am here")
-        self.assertIn({"t": "err", "code": "banned"}, wait_frames(again, "err"))
+        self.denied("1003:victim", "banned")
         admin1.say("/unban victim")
         self.drain_until(admin1, "ok")
+        self.assertEqual(self.game_status("1003:victim"), 204)
+        again, _ = self.connect("1003:victim")
         again.say("a line after the unban")
         time.sleep(0.2)
         self.assertNotIn({"t": "err", "code": "banned"}, again.drain(0.5)[1:])

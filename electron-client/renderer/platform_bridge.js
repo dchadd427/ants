@@ -1,7 +1,7 @@
 (function (root) {
   'use strict';
 
-  const APP_VERSION = '0.30.3';
+  const APP_VERSION = '0.30.4';
   const DEFAULT_SERVER_URL = 'https://play.playants.org';
   const IS_HTTP_ORIGIN = Boolean(root.location && /^https?:$/i.test(root.location.protocol) && root.location.origin);
   const WEB_SERVER_URL = IS_HTTP_ORIGIN ? root.location.origin.replace(/\/+$/, '') : DEFAULT_SERVER_URL;
@@ -268,6 +268,7 @@
     antHealthStyle: 'bar',
     healthChanges: true,
     autoPlayPotg: true,
+    attackAlerts: true,
     chatFilter: 'all',
     hideTutorialBanner: false,
     chat: true,
@@ -567,6 +568,13 @@
     return text.replace(/\/+$/, '');
   }
 
+  function viewerUrl(kind, id, serverUrl) {
+    const base = IS_HTTP_ORIGIN ? WEB_SERVER_URL : normalizeServerUrl(serverUrl);
+    const url = new URL('/play', base);
+    url.searchParams.set(kind === 'spectate' ? 'spectate' : 'replay', id);
+    return url.href;
+  }
+
   function createWebBridge() {
     const statusListeners = new Set();
     let verifiedRejoinOffer = null;
@@ -646,15 +654,46 @@
       }
     }
 
+    function extractRejoinWsPath(raw) {
+      const text = typeof raw === 'string' ? raw.trim() : '';
+      if (!text) return '/ws';
+      if (text.startsWith('/')) {
+        const clean = text.replace(/\/+$/, '') || '/ws';
+        return SHARD_WS_PATH_RE.test(clean) ? clean : '/ws';
+      }
+      try {
+        const parsed = new URL(text);
+        const clean = parsed.pathname.replace(/\/+$/, '') || '/ws';
+        return SHARD_WS_PATH_RE.test(clean) ? clean : '/ws';
+      } catch (_err) {
+        return '/ws';
+      }
+    }
+
     function rejoinServersMatch(entryServer, targetBase) {
       const normTarget = normalizeRejoinWsUrl(targetBase, '');
       if (!normTarget) return false;
       const normEntry = normalizeRejoinWsUrl(entryServer, targetBase);
-      return Boolean(normEntry) && normEntry === normTarget;
+      if (!normEntry) return false;
+      if (normEntry === normTarget) return true;
+      try {
+        const uTarget = new URL(normTarget);
+        const uEntry = new URL(normEntry);
+        if (uTarget.protocol !== uEntry.protocol || uTarget.host !== uEntry.host) return false;
+        if (uTarget.pathname === '/ws' && SHARD_WS_PATH_RE.test(uEntry.pathname)) return true;
+      } catch (_err) {}
+      return false;
     }
 
     function readLocalRejoinEntries(targetBase) {
-      const storage = root.localStorage;
+      const entries = [];
+      for (const area of ['sessionStorage', 'localStorage']) {
+        try { entries.push(...readRejoinStorage(root[area], targetBase)); } catch (_err) {}
+      }
+      return entries.sort((a, b) => b.writtenMs - a.writtenMs);
+    }
+
+    function readRejoinStorage(storage, targetBase) {
       if (!storage) return [];
       const now = Date.now();
       const names = [];
@@ -696,21 +735,20 @@
           source: 'local',
         });
       }
-      out.sort((a, b) => b.writtenMs - a.writtenMs);
       return out;
     }
 
     function removeLocalRejoinEntry(storageName, expectedKey) {
-      try {
-        const storage = root.localStorage;
-        if (!storage || typeof storageName !== 'string' || !REJOIN_KEY_NAME_RE.test(storageName)) return;
-        const raw = storage.getItem(storageName);
-        if (typeof raw !== 'string') return;
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed.k === 'string' && parsed.k.toLowerCase() === expectedKey) {
-          storage.removeItem(storageName);
-        }
-      } catch (_err) {}
+      if (!REJOIN_KEY_NAME_RE.test(storageName)) return;
+      for (const area of ['sessionStorage', 'localStorage']) {
+        try {
+          const storage = root[area];
+          const parsed = JSON.parse(storage.getItem(storageName));
+          if (parsed && typeof parsed.k === 'string' && parsed.k.toLowerCase() === expectedKey) {
+            storage.removeItem(storageName);
+          }
+        } catch (_err) {}
+      }
     }
 
     async function probeWebRejoinCheck(baseUrl, room, keyHex) {
@@ -1174,6 +1212,13 @@
               stats,
             })
           : ((liveRes.ok && liveRes.data && Number.isInteger(liveRes.data.protocol)) ? liveRes.data.protocol : null);
+        const serverAppVersion = guardApi && typeof guardApi.extractServerAppVersion === 'function'
+          ? guardApi.extractServerAppVersion({
+              live: liveRes.ok ? liveRes.data : null,
+              lobbies: lobbiesRes.ok ? lobbiesRes.data : null,
+              stats,
+            })
+          : null;
         return {
           online,
           serverUrl: baseUrl,
@@ -1182,6 +1227,7 @@
           live,
           stats,
           serverProtocol,
+          serverAppVersion,
           pool: computeLobbyPool(lobbies.length + live.length, 25, 10),
           fetchedAt: Date.now(),
           error: online ? '' : lobbiesRes.error || liveRes.error || statsRes.error || 'Offline',
@@ -1364,6 +1410,7 @@
           if (skipRoom && cand.room === skipRoom) continue;
           const probe = await probeWebRejoinCheck(baseUrl, cand.room, cand.key);
           if (!probe.authoritative) continue;
+          const resolvedWsPath = extractRejoinWsPath(cand.server);
           if (probe.data.rejoinable === true) {
             const resolvedSeat = Number.isInteger(probe.data.seat) && probe.data.seat >= 0 && probe.data.seat <= 3
               ? probe.data.seat
@@ -1377,13 +1424,18 @@
               room: cand.room,
               seat: resolvedSeat,
               key: cand.key,
-              server: normalizeRejoinWsUrl(baseUrl, ''),
+              wsPath: resolvedWsPath,
+              server: normalizeRejoinWsUrl(resolvedWsPath, baseUrl),
               map: resolvedMap,
               mode: resolvedMode,
               inGame: Boolean(probe.data.in_game),
               starting: Boolean(probe.data.starting),
+              lobby: Boolean(probe.data.lobby),
               restoring: Boolean(probe.data.restoring),
               source,
+              storageName: cand.storageName || '',
+              hasLocal: Boolean(cand.hasLocal),
+              hasAccount: Boolean(cand.hasAccount),
               updatedAt: cand.writtenMs,
             };
             return {
@@ -1391,10 +1443,12 @@
               match: {
                 room: verifiedRejoinOffer.room,
                 seat: verifiedRejoinOffer.seat,
+                wsPath: verifiedRejoinOffer.wsPath,
                 map: verifiedRejoinOffer.map,
                 mode: verifiedRejoinOffer.mode,
                 inGame: verifiedRejoinOffer.inGame,
                 starting: verifiedRejoinOffer.starting,
+                lobby: verifiedRejoinOffer.lobby,
                 restoring: verifiedRejoinOffer.restoring,
                 source: verifiedRejoinOffer.source,
                 updatedAt: verifiedRejoinOffer.updatedAt,
@@ -1424,11 +1478,61 @@
         }
         return this.launchGame({
           ...opts,
+          wsPath: offer.wsPath || opts.wsPath || '/ws',
           room: offer.room,
           seat: offer.seat,
           seatKey: offer.key,
           roomMap: offer.map || opts.roomMap || '',
+          ...(offer.starting ? { launchSync: true } : {}),
         });
+      },
+      takeLobbyReturnKey(room) {
+        const want = typeof room === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(room.trim())
+          ? room.trim().toLowerCase()
+          : '';
+        if (!want) return { ok: false };
+        if (verifiedRejoinOffer && verifiedRejoinOffer.room && verifiedRejoinOffer.room.toLowerCase() === want && verifiedRejoinOffer.key) {
+          return {
+            ok: true,
+            room: verifiedRejoinOffer.room,
+            seat: verifiedRejoinOffer.seat,
+            seatKey: verifiedRejoinOffer.key,
+            wsPath: verifiedRejoinOffer.wsPath || '/ws',
+            map: verifiedRejoinOffer.map || '',
+          };
+        }
+        const localEntries = readLocalRejoinEntries(WEB_SERVER_URL);
+        for (const e of localEntries) {
+          if (e.room && e.room.toLowerCase() === want && e.key) {
+            return {
+              ok: true,
+              room: e.room,
+              seat: e.seat,
+              seatKey: e.key,
+              wsPath: extractRejoinWsPath(e.server),
+              map: e.map || '',
+            };
+          }
+        }
+        return { ok: false };
+      },
+      forgetRejoinOffer(room) {
+        const want = typeof room === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(room.trim())
+          ? room.trim().toLowerCase()
+          : '';
+        if (!want) return { ok: false };
+        let keyToClear = '';
+        if (verifiedRejoinOffer && verifiedRejoinOffer.room && verifiedRejoinOffer.room.toLowerCase() === want) {
+          keyToClear = verifiedRejoinOffer.key || '';
+          if (verifiedRejoinOffer.storageName && keyToClear) {
+            removeLocalRejoinEntry(verifiedRejoinOffer.storageName, keyToClear);
+          }
+          verifiedRejoinOffer = null;
+        }
+        if (keyToClear) {
+          this.clearActiveMatch({ room: room.trim(), seatKey: keyToClear }).catch(() => {});
+        }
+        return { ok: true };
       },
       async fetchMatchHistory(options) {
         const baseUrl = WEB_SERVER_URL;
@@ -1616,25 +1720,9 @@
           root.location.href = tutorialUrl;
           return { ok: true, mode: 'browser', url: tutorialUrl };
         }
-        if (opts.liveId) {
-          const params = new URLSearchParams();
-          params.set('live', String(opts.liveId));
-          if (lighting) params.set('lighting', lighting);
-          appendGraphicsParams(params);
-          params.set('view', '3d');
-          const watchUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
-          openUrlInNewTabOrSelf(watchUrl);
-          return { ok: true, mode: 'browser', url: watchUrl };
-        }
-        if (opts.replayFile) {
-          const params = new URLSearchParams();
-          params.set('replay', String(opts.replayFile));
-          if (lighting) params.set('lighting', lighting);
-          appendGraphicsParams(params);
-          params.set('view', '3d');
-          const replayUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
-          openUrlInNewTabOrSelf(replayUrl);
-          return { ok: true, mode: 'browser', url: replayUrl };
+        if (opts.liveId || opts.replayFile) {
+          const url = viewerUrl(opts.liveId ? 'spectate' : 'replay', opts.liveId || opts.replayFile);
+          return { ok: true, mode: 'inline', url };
         }
         if (opts.room || opts.joinUrl) {
           if (
@@ -2034,6 +2122,9 @@
       async requestAttention() {
         return { ok: true, flashed: false };
       },
+      async startVoiceDictation() {
+        return { ok: false, unsupported: true };
+      },
     };
   }
 
@@ -2127,10 +2218,18 @@
           })
           .catch(() => ({ ok: false, authed: false, name: '', pass: '', you: null }));
       },
-      checkActiveMatch: () =>
+      checkActiveMatch: (options) =>
         typeof bridge.checkActiveMatch === 'function'
-          ? bridge.checkActiveMatch()
+          ? bridge.checkActiveMatch(options)
           : Promise.resolve({ ok: true, match: null }),
+      takeLobbyReturnKey: (room) =>
+        typeof bridge.takeLobbyReturnKey === 'function'
+          ? bridge.takeLobbyReturnKey(room)
+          : Promise.resolve({ ok: false }),
+      forgetRejoinOffer: (room) =>
+        typeof bridge.forgetRejoinOffer === 'function'
+          ? bridge.forgetRejoinOffer(room)
+          : Promise.resolve({ ok: false }),
       saveActiveMatch: (payload) =>
         typeof bridge.saveActiveMatch === 'function'
           ? bridge.saveActiveMatch(payload)
@@ -2171,6 +2270,7 @@
       checkForUpdates: () => (typeof bridge.checkForUpdates === 'function' ? bridge.checkForUpdates() : Promise.resolve({ ok: true, status: 'dev' })),
       installUpdate: () => (typeof bridge.installUpdate === 'function' ? bridge.installUpdate() : Promise.resolve({ ok: false })),
       onUpdaterStatus: (callback) => (typeof bridge.onUpdaterStatus === 'function' ? bridge.onUpdaterStatus(callback) : () => {}),
+      leaveOnlineGame: () => bridge.leaveOnlineGame(),
       launchGame: (options) => bridge.launchGame(options),
       onGameStatus: (callback) => bridge.onGameStatus(callback),
       onDeeplinkJoin: (callback) => {
@@ -2218,10 +2318,15 @@
         typeof bridge.requestAttention === 'function'
           ? bridge.requestAttention()
           : Promise.resolve({ ok: false, flashed: false }),
+      startVoiceDictation: () =>
+        typeof bridge.startVoiceDictation === 'function'
+          ? Promise.resolve(bridge.startVoiceDictation()).catch(() => ({ ok: false }))
+          : Promise.resolve({ ok: false, unsupported: true }),
     };
   }
 
   const adapter = HAS_ELECTRON_BRIDGE ? createElectronAdapter(root.antsBridge) : createWebBridge();
+  adapter.viewerUrl = viewerUrl;
   adapter.APP_VERSION = APP_VERSION;
   adapter.computeLobbyPool = computeLobbyPool;
   adapter.parseRoomSlot = parseRoomSlot;

@@ -319,7 +319,12 @@ void run_takeover_tests() {
         ASSERT_TRUE(end.state == RoomState::Finished && end.reason == "the match ended" && end.taken_over == 0x4u);
         RoomStatus lobby;
         ASSERT_TRUE(w.mgr.status(code, lobby, w.now) && lobby.lobby && lobby.state == RoomState::Waiting && lobby.reopened);
-        ASSERT_EQ(lobby.reserved, uint8_t{0x3});                                                      // Pia and Bob; not Cat
+        ASSERT_EQ(lobby.reserved, uint8_t{0});                                                        // post-match lobby never locks seats; Cat (taken over) has no return affinity
+        w.next_key = kc;
+        Client& cat_back = w.connect_page("Cat", code, lobby_block_of());
+        w.next_key = net::SeatKey{};
+        w.run(300);
+        ASSERT_TRUE(cat_back.lobby->phase() == net::ClientLobby::Phase::InRoom && !net::key_matches(cat_back.lobby->key(), kc));
     } TEST_END();
 
     TEST_CASE("S3.386 The Control Interface's \"bot_takeover\": true (The Server's Level), false, Or A Level; Anything Else Is Refused; Left Out It Is The Server's Own Setting") {

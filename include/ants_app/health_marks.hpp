@@ -77,10 +77,13 @@ struct Rect {
 };
 constexpr bool overlaps(const Rect& a, const Rect& b) noexcept { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h; }
 
-/// The bar stands over the ant's head (the number is at the ant's lower right, renderer_health.cpp): its lower edge is this many world pixels above the ant's position (scaled by the zoom)
+/// The bar stands over the ant's head (the number is at the ant's lower right, renderer_health.cpp): its lower edge is this many world pixels above the ant's position (scaled by the zoom up to
+/// kBarCloseZoomFrom, then tracking kCloseHeadAboveSlope so tight close-up zoom clears every 3D ant's upright head, helmet and antennae cleanly)
 constexpr int32_t kHeadAbove = 31;
-constexpr int32_t kBarWorldWidth = 22;      // a bar is 22 world pixels wide (scaled by the zoom; at least kBarMinWidth)
+constexpr int32_t kCloseHeadAboveSlope = 41;
+constexpr int32_t kBarWorldWidth = 22;      // a bar is 22 world pixels wide (scaled by the zoom up to kBarCloseZoomFrom, then tapered smoothly to kBarMaxWidth; at least kBarMinWidth)
 constexpr int32_t kBarMinWidth = 6;
+constexpr int32_t kBarMaxWidth = 64;
 
 /// The picture pixels that stand for one CSS pixel of the page (the canvas is shown smaller than it is: a phone). From this many on, the bars are made thicker, so that they stay seen.
 constexpr double kSmallShownFrom = 2.0;     // shown at less than half of its size
@@ -97,11 +100,47 @@ inline int digit_scale(double picture_px_per_css) noexcept {
     return static_cast<int>(std::clamp(std::ceil(kDigitCssFactor * picture_px_per_css), 1.0, static_cast<double>(kDigitScaleMax)));     // (clamped as a double: an infinite density is no int)
 }
 
-/// The bar's height in pixels: 5 from the zoom 1.5, 3 from 0.6, 2 below; one and a half times that (rounded up) on a canvas that is shown small
+/// The bar's height in pixels: 2 below 0.6, 3 from 0.6, 5 from 1.5, and scaled cleanly to 6 from 2.5 and 8 from 4.0 at close-up zoom;
+/// one and a half times that (rounded up) on a canvas that is shown small
 constexpr double kBarMiddleFrom = 0.6;      // (not the numbers' edge: the bars' sizes are what they were)
-constexpr int32_t bar_height(double zoom, bool thick) noexcept {
+constexpr double kBarCloseZoomFrom = 1.5;   // normal gameplay zoom (<= 1.5) stays bit-for-bit unchanged; close-up tapering starts above 1.5
+constexpr double kBarMidCloseFrom = 2.5;
+constexpr double kBarTightCloseFrom = 4.0;
+constexpr int32_t bar_base_height(double zoom) noexcept {
     const int32_t h = zoom >= 1.5 ? 5 : (zoom >= kBarMiddleFrom ? 3 : 2);
+    return zoom >= kBarTightCloseFrom ? 8 : (zoom >= kBarMidCloseFrom ? 6 : h);
+}
+constexpr int32_t bar_height(double zoom, bool thick) noexcept {
+    const int32_t h = bar_base_height(zoom);
     return thick ? (h * 3 + 1) / 2 : h;
+}
+
+/// The black frame's border thickness in pixels: none when unframed (h < 3), 1 px at normal zoom (< 2.5), 2 px at close-up zoom (>= 2.5)
+constexpr int32_t bar_frame_px(double zoom, bool framed) noexcept {
+    return !framed ? 0 : (zoom >= kBarMidCloseFrom ? 2 : 1);
+}
+
+/// The bar's track width in screen pixels: linear (22 * zoom, at least 6) up to zoom 1.5, then C1-smoothly soft-capped to kBarMaxWidth (64 px)
+inline int32_t bar_width(double zoom) noexcept {
+    if (!(zoom > 0.0)) return kBarMinWidth;
+    if (!(zoom > kBarCloseZoomFrom)) {
+        return std::max<int32_t>(kBarMinWidth, static_cast<int32_t>(std::lround(static_cast<double>(kBarWorldWidth) * zoom)));
+    }
+    const double base = static_cast<double>(kBarWorldWidth) * kBarCloseZoomFrom;
+    const double span = static_cast<double>(kBarMaxWidth) - base;
+    const double tapered = base + span * (1.0 - std::exp(-static_cast<double>(kBarWorldWidth) * (zoom - kBarCloseZoomFrom) / span));
+    return std::clamp<int32_t>(static_cast<int32_t>(std::lround(std::clamp(tapered, base, static_cast<double>(kBarMaxWidth)))), kBarMinWidth, kBarMaxWidth);
+}
+
+/// Signed vertical offset (screen pixels, <= 0) from the ant's position to the track's lower edge
+inline int32_t bar_head_offset_y(double zoom) noexcept {
+    if (!(zoom > 0.0)) return 0;
+    if (!(zoom > kBarCloseZoomFrom)) {
+        return static_cast<int32_t>(std::lround(static_cast<double>(-kHeadAbove) * zoom));
+    }
+    const double base = static_cast<double>(kHeadAbove) * kBarCloseZoomFrom;
+    const double above = std::min(base + static_cast<double>(kCloseHeadAboveSlope) * (zoom - kBarCloseZoomFrom), 10000.0);
+    return -static_cast<int32_t>(std::lround(above));
 }
 
 struct Bar {
@@ -115,15 +154,16 @@ struct Bar {
 /// The bar of an ant whose position is at (sx, sy) on the screen. The fill is hp / max_hp of the track's width, at least one pixel; `max_hp` below `hp` (or none) is a full bar.
 inline Bar bar(int32_t sx, int32_t sy, int hp, int max_hp, double zoom, bool thick) noexcept {
     Bar b;
-    const int32_t w = std::max<int32_t>(kBarMinWidth, static_cast<int32_t>(std::lround(static_cast<double>(kBarWorldWidth) * zoom)));
+    const int32_t w = bar_width(zoom);
     const int32_t h = bar_height(zoom, thick);
     const int32_t x0 = sx - w / 2;
-    const int32_t y0 = sy + static_cast<int32_t>(std::lround(static_cast<double>(-kHeadAbove) * zoom)) - h;
+    const int32_t y0 = sy + bar_head_offset_y(zoom) - h;
     const int32_t most = std::max(std::max(max_hp, hp), 1);
     const int32_t fw = std::clamp<int32_t>(static_cast<int32_t>(std::lround(static_cast<double>(w) * static_cast<double>(std::max(hp, 0)) / static_cast<double>(most))), 1, w);
     b.framed = h >= 3;
+    const int32_t frame = bar_frame_px(zoom, b.framed);
     b.track = Rect{x0, y0, w, h};
-    b.outline = b.framed ? Rect{x0 - 1, y0 - 1, w + 2, h + 2} : Rect{x0, y0, 0, 0};
+    b.outline = b.framed ? Rect{x0 - frame, y0 - frame, w + 2 * frame, h + 2 * frame} : Rect{x0, y0, 0, 0};
     b.fill = Rect{x0, y0, fw, h};
     b.color = color(band(hp));
     return b;

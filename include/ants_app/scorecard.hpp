@@ -128,10 +128,11 @@ public:
     }
     /// The two buttons are there (a room's match, on the 3D scorecard)
     bool room_choice() const noexcept { return room_choice_ && mode_3d_; }
-    /// Optional custom labels for the two 3D room-choice buttons (defaults: "Back to the room" and "Back to Ants & Uncles")
-    void set_room_choice_labels(std::string room_label, std::string hub_label) {
+    /// Optional custom labels for the 3D post-match action button(s). When `hub_label` is empty (the default for multiplayer rooms), only the single primary `room_label` ("Back to Lobby") button is shown.
+    void set_room_choice_labels(std::string room_label, std::string hub_label = std::string()) {
         room_label_ = std::move(room_label);
         hub_label_ = std::move(hub_label);
+        update_button();
     }
     const std::string& room_label() const noexcept { return room_label_; }
     const std::string& hub_label() const noexcept { return hub_label_; }
@@ -228,8 +229,8 @@ private:
     uint32_t audio_to_play_{0};           // Sound 56 (winner) vs Sound 42 (loser), set when the rows are built
     ScreenButton quit_{ButtonRect{QUIT_BTN_X, QUIT_BTN_Y, QUIT_BTN_W, QUIT_BTN_H}, QUIT_BTN_PRESSED};      // exists once the rows are there (on the new page: from the first moment)
     bool room_choice_{false};             // (set_room_choice)
-    std::string room_label_{"Back to the room"};
-    std::string hub_label_{"Back to Ants & Uncles"};
+    std::string room_label_{"Back to Lobby"};
+    std::string hub_label_{};
     ScreenButton hub_;                    // the new page's other buttons: "Back to Ants & Uncles", the link to the other page, and Watch
     ScreenButton link_;
     ScreenButton watch_;

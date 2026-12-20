@@ -112,7 +112,7 @@ std::string spec_range_error(const RoomSpec& spec) {
         if (spec.start_wait_ms < 1000 || spec.start_wait_ms > 600u * 1000u) return "the wait of a lobby room's START must be 1 to 600 seconds";
         if (spec.silence_ms < 1000 || spec.silence_ms > 3600u * 1000u) return "the silence of a lobby room's link must be 1 to 3600 seconds";
         if (spec.empty_close_ms < 1000 || spec.empty_close_ms > 3600u * 1000u) return "the close of an empty lobby room must be 1 to 3600 seconds";
-        if (spec.reserve_ms < 1000 || spec.reserve_ms > 24u * 3600u * 1000u) return "the reservation of a seat in a lobby room must be 1 to 86400 seconds";
+        if (spec.reserve_ms > 24u * 3600u * 1000u) return "the reservation of a seat in a lobby room must be 0 to 86400 seconds";
     }
     return std::string();
 }
@@ -1274,10 +1274,29 @@ std::vector<PrivateListing> RoomManager::private_lobbies() const {
         if (a.size != b.size) return a.size < b.size;
         if (a.fog != b.fog) return a.fog < b.fog;
         if (a.starting != b.starting) return a.starting < b.starting;
-        if (a.reserved != b.reserved) return a.reserved < b.reserved;
         return a.slot < b.slot;
     });
     if (list.size() > kMaxListedLobbies) list.resize(kMaxListedLobbies);
+    return list;
+}
+
+std::vector<LiveMatch> RoomManager::unlisted_slot_matches() const {
+    std::vector<LiveMatch> list;
+    for (const auto& entry : rooms_) {
+        LiveMatch row;
+        if (entry.second->unlisted_slot_match(row)) list.push_back(std::move(row));
+    }
+    // Order strictly by public fields (newest start first, then slot, map, turns, mode, fog, paused, players) so private room codes never influence ordering.
+    std::sort(list.begin(), list.end(), [](const LiveMatch& a, const LiveMatch& b) {
+        if (a.started != b.started) return a.started > b.started;
+        if (a.slot != b.slot) return a.slot < b.slot;
+        if (a.map != b.map) return a.map < b.map;
+        if (a.turns != b.turns) return a.turns > b.turns;
+        if (a.mode != b.mode) return a.mode < b.mode;
+        if (a.fog != b.fog) return a.fog < b.fog;
+        if (a.paused != b.paused) return a.paused < b.paused;
+        return a.players < b.players;
+    });
     return list;
 }
 

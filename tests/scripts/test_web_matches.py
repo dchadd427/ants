@@ -262,8 +262,8 @@ class TheGamePagesStats(unittest.TestCase):
 
     def test_the_frame_of_a_match_page_leaves_by_telling_it(self):
         self.assertIn("if (ANTS_EMBED && window.parent !== window) {", self.replay_js)
-        self.assertIn("window.parent.postMessage({ ants: 'replay-leave' }, window.location.origin);", self.replay_js)
-        self.assertIn("window.location.assign('/matches');", self.replay_js)
+        self.assertIn("window.parent.postMessage({ ants: 'replay-leave' }, '*');", self.replay_js)
+        self.assertIn("window.location.assign('/?view=history');", self.replay_js)
 
     def test_fullscreen_of_the_match_page_is_the_games_own_not_the_frames(self):
         # the frame holds the game page, whose own Fullscreen button makes the game's stage fullscreen (the picture as large as the screen allows, the bar over it); the frame itself goes only where the page cannot be reached

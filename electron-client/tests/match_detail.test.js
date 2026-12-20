@@ -957,11 +957,8 @@ test('match_history renders clickable accessible rows, keeps 1-click Watch Repla
         async fetchMatchHistory() {
           return { ok: true, source: 'history', serverUrl: 'http://127.0.0.1:8080', items: [rec] };
         },
-        async launchGame(opts) {
-          launchedReplay = opts.replayFile;
-          return { ok: true };
-        },
       },
+      onWatchReplay(file) { launchedReplay = file; },
       toImageSrc: () => '',
       formatMapLabel: (m) => MD.mapTitle(m),
       showToast: () => {},

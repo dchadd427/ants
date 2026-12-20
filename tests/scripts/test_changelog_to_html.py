@@ -352,7 +352,7 @@ class RealFile(unittest.TestCase):
         page = walk(text)
         self.assertEqual((page.errors, page.stack), ([], []))
         body = re.sub(r"<!--.*?-->", "", self.md, flags=re.S)
-        versions = re.findall(r"^## (v\d+(?:\.\d+)*)", body, re.M)
+        versions = re.findall(r"^## (?:v\d+(?:\.\d+)*|\[\d+\.\d+\.\d+\])", body, re.M)
         sections = re.findall(r'<section id="([^"]+)" class="panel">', text)
         self.assertEqual(len(sections), len(re.findall(r"^## ", body, re.M)))
         self.assertEqual(len(set(sections)), len(sections), "every section has an id of its own")
@@ -403,7 +403,7 @@ class RealFile(unittest.TestCase):
     def test_every_release_entry_follows_the_template(self):
         body = re.sub(r"<!--.*?-->", "", self.md, flags=re.S)
         parts = re.split(r"^(?=## )", body, flags=re.M)
-        entries = [p for p in parts if re.match(r"## v\d+\.\d+\.\d+ - \d{4}-\d{2}-\d{2} - \S", p)]
+        entries = [p for p in parts if re.match(r"## (?:v\d+\.\d+\.\d+ - \d{4}-\d{2}-\d{2} - \S|\[\d+\.\d+\.\d+\] - \d{4}-\d{2}-\d{2}\n)", p)]
         self.assertGreaterEqual(len(entries), 1)
         for entry in entries:
             head = entry.splitlines()[0]
@@ -735,6 +735,13 @@ class TheWhatsNewFile(unittest.TestCase):
         result, text, _ = self.make(md)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(text), text
+
+    def test_bracketed_release_is_in_the_update_notice_and_page_navigation(self):
+        data, _ = self.file("## [1.4.0] - 2026-01-04\n\n**For players:**\n- New maps\n")
+        self.assertEqual(data["releases"][0]["version"], "1.4.0")
+        self.assertEqual(data["releases"][0]["items"], [[["t", "New maps"]]])
+        with open(os.path.join(self.tmp.name, "a.html"), encoding="utf-8") as page:
+            self.assertIn('id="v1-4-0"', page.read())
 
     def test_the_file_has_the_live_version_and_the_releases_that_have_lines_newest_first(self):
         data, text = self.file()

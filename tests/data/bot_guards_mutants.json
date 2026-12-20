@@ -1,0 +1,134 @@
+{
+ "note": "Mutants of the Hard bot's guards against four playtest blunders (docs/BOT_GUARDS.md: pockets #455, solo charges #456, the door #457, hatches #460) against test_ai AI66. Run from the checkout with a configured build folder: python3 tools/mutate.py tests/data/bot_guards_mutants.json --keep-going --jobs 1 --timeout 900. Every mutant must be caught by the case named in expect.",
+ "baseline": [
+  {
+   "build": "test_ai",
+   "test": "timeout 900 env ANTS_TEST_FILTER='AI66.' ./build/tests/test_ai/test_ai"
+  }
+ ],
+ "defaults": {
+  "build": "test_ai"
+ },
+ "mutants": [
+  {
+   "id": "pocket_closed_region_never_shut",
+   "file": "src/ants_ai/tactics_guards.cpp",
+   "old": "return without.open || without.size > with.size + 1u;",
+   "new": "return false;",
+   "test": "timeout 900 env ANTS_TEST_FILTER='AI66.1' ./build/tests/test_ai/test_ai",
+   "expect": "AI66.1"
+  },
+  {
+   "id": "pocket_closed_room_counts_as_shut",
+   "file": "src/ants_ai/tactics_guards.cpp",
+   "old": "return without.open || without.size > with.size + 1u;",
+   "new": "return true;",
+   "test": "timeout 900 env ANTS_TEST_FILTER='AI66.1' ./build/tests/test_ai/test_ai",
+   "expect": "AI66.1"
+  },
+  {
+   "id": "pocket_any_side_walks_no_side",
+   "file": "src/ants_ai/tactics_guards.cpp",
+   "old": "if (memo.out[window_slot(bomb, stand)] != 0) continue;",
+   "new": "if (true) continue;",
+   "test": "timeout 900 env ANTS_TEST_FILTER='AI66.1' ./build/tests/test_ai/test_ai",
+   "expect": "AI66.1"
+  },
+  {
+   "id": "pocket_sides_always_touch",
+   "file": "src/ants_ai/tactics_guards.cpp",
+   "old": "    return len == n;",
+   "new": "    return true;",
+   "test": "timeout 900 env ANTS_TEST_FILTER='AI66.1' ./build/tests/test_ai/test_ai",
+   "expect": "AI66.1"
+  },
+  {
+   "id": "pocket_ground_skips_small_regions",
+   "file": "src/ants_ai/tactics_guards.cpp",
+   "old": "ground->safe_region(v, seat, first)",
+   "new": "is_ground(v.grid(), seat, first, v.walk_context())",
+   "test": "timeout 900 env ANTS_TEST_FILTER='AI66.1' ./build/tests/test_ai/test_ai",
+   "expect": "AI66.1"
+  },
+  {
+   "id": "untrap_defuses_an_enemy_bomb",
+   "file": "src/ants_ai/tactics_guards.cpp",
+   "old": "return b.owner == seat && b.tile.chebyshev_dist(at) < kPocketRadius;",
+   "new": "return b.tile.chebyshev_dist(at) < kPocketRadius;",
+   "test": "timeout 900 env ANTS_TEST_FILTER='AI66.2' ./build/tests/test_ai/test_ai",
+   "expect": "AI66.2"
+  },
+  {
+   "id": "untrap_never_runs",
+   "file": "src/ants_ai/standard_tasks_build.cpp",
+   "old": "if (plan.r5_tactics && v.has_grid()) untrap(c);",
+   "new": "if (false && v.has_grid()) untrap(c);",
+   "test": "timeout 900 env ANTS_TEST_FILTER='AI66.3' ./build/tests/test_ai/test_ai",
+   "expect": "AI66.3"
+  },
+  {
+   "id": "charge_two_foes_are_no_group",
+   "file": "src/ants_ai/tactics_guards.cpp",
+   "old": "if (foes < 2) return false;",
+   "new": "if (foes < 3) return false;",
+   "test": "timeout 900 env ANTS_TEST_FILTER='AI66.4' ./build/tests/test_ai/test_ai",
+   "expect": "AI66.4"
+  },
+  {
+   "id": "charge_home_defence_dropped",
+   "file": "src/ants_ai/tactics_guards.cpp",
+   "old": "if (home.present && target.chebyshev_dist(home.origin) <= kChargeHomeTiles) return false;",
+   "new": "if (home.present && target.chebyshev_dist(home.origin) < 0) return false;",
+   "test": "timeout 900 env ANTS_TEST_FILTER='AI66.4' ./build/tests/test_ai/test_ai",
+   "expect": "AI66.4"
+  },
+  {
+   "id": "charge_veto_ignores_the_exempt_task",
+   "file": "src/ants_ai/tactics_guards.cpp",
+   "old": "if (std::find(exempt.begin(), exempt.end(), owner) != exempt.end()) return false;",
+   "new": "if (false) return false;",
+   "test": "timeout 900 env ANTS_TEST_FILTER='AI66.4' ./build/tests/test_ai/test_ai",
+   "expect": "AI66.4"
+  },
+  {
+   "id": "door_wanted_by_an_ant_on_the_entrance",
+   "file": "src/ants_ai/tactics_guards.cpp",
+   "old": "if (a.state == sim::UnitState::EnteringBase || a.tile == home.entrance) continue;",
+   "new": "if (a.state == sim::UnitState::EnteringBase) continue;",
+   "test": "timeout 900 env ANTS_TEST_FILTER='AI66.5' ./build/tests/test_ai/test_ai",
+   "expect": "AI66.5"
+  },
+  {
+   "id": "door_yield_off_for_hard",
+   "file": "include/ants_ai/standard_bot.hpp",
+   "old": "p.door_yield = plan.r5_tactics;",
+   "new": "p.door_yield = false;",
+   "test": "timeout 900 env ANTS_TEST_FILTER='AI66.5' ./build/tests/test_ai/test_ai",
+   "expect": "AI66.5"
+  },
+  {
+   "id": "hatch_leader_with_three_ants_hatches",
+   "file": "src/ants_ai/tactics_guards.cpp",
+   "old": "if (h.ants >= 3) return false;",
+   "new": "if (h.ants >= 4) return false;",
+   "test": "timeout 900 env ANTS_TEST_FILTER='AI66.6' ./build/tests/test_ai/test_ai",
+   "expect": "AI66.6"
+  },
+  {
+   "id": "hatch_out_of_the_lead",
+   "file": "src/ants_ai/tactics_guards.cpp",
+   "old": "return h.own_score - kHatchCost > h.best_rival;",
+   "new": "return true;",
+   "test": "timeout 900 env ANTS_TEST_FILTER='AI66.6' ./build/tests/test_ai/test_ai",
+   "expect": "AI66.6"
+  },
+  {
+   "id": "hatch_food_share_ignored",
+   "file": "src/ants_ai/tactics_guards.cpp",
+   "old": "return std::min(by_time, by_food);",
+   "new": "return by_time;",
+   "test": "timeout 900 env ANTS_TEST_FILTER='AI66.6' ./build/tests/test_ai/test_ai",
+   "expect": "AI66.6"
+  }
+ ]
+}

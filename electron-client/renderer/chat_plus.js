@@ -9,30 +9,239 @@
 })(typeof self !== 'undefined' ? self : globalThis, function (root) {
   'use strict';
 
-  // Only this local table supplies image filenames. Reaction payloads stay Unicode.
+  // All 61 Nano Banana Golden-Glass Pack icons (ordered: 6 Ant Class Heads + Cylindrical Bomb + Anthill + Pretzel + Lunchbox first).
+  // Only this local table supplies image filenames. Reaction payloads stay Unicode (shortcode-only entries map to '').
   const pack = new Map([
-    ['thumbsup', '👍'], ['fire', '🔥'], ['lol', '😂'], ['ant', '🐜'], ['trophy', '🏆'], ['skull', '💀'],
-    ['heart', '❤️'], ['cool', '😎'], ['cry', '😢'], ['angry', '😡'], ['think', '🤔'], ['wow', '🤯'],
-    ['clap', '👏'], ['wave', '👋'], ['gg', ''], ['crown', '👑'], ['bomb', '💣'], ['pizza', '🍕'],
-    ['fight', '⚔️'], ['shield', '🛡️'], ['star', '⭐'], ['splash', '💧'],
+    // Ants & Game (18) — ALL 6 Ant Class Heads + Cylindrical Bomb + Anthill + Pretzel + Lunchbox right at the top
+    ['ant', '🐜'], ['soldierant', ''], ['bomberant', ''], ['fireant', ''], ['swimmerant', ''], ['thiefant', ''],
+    ['bomb', '💣'], ['anthill', ''], ['pretzel', '🥨'], ['lunchbox', ''],
+    ['pizza', '🍕'], ['explosion', '💥'], ['fight', '⚔️'], ['shield', '🛡️'],
+    ['splash', '💧'], ['hourglass', '⏳'], ['players', '👥'], ['unlocked', '🔓'],
+    // Reactions (26)
+    ['thumbsup', '👍'], ['thumbsdown', '👎'], ['lol', '😂'], ['rofl', '🤣'],
+    ['wink', '😉'], ['hearteyes', '😍'], ['cool', '😎'], ['smirk', '😏'],
+    ['sweat', '😅'], ['think', '🤔'], ['eyes', '👀'], ['shush', '🤫'],
+    ['salute', '🫡'], ['plead', '🥺'], ['cry', '😢'], ['angry', '😡'],
+    ['devil', '😈'], ['wow', '🤯'], ['dizzy', '😵'], ['sleep', '😴'],
+    ['clap', '👏'], ['wave', '👋'], ['flex', '💪'], ['heart', '❤️'],
+    ['brokenheart', '💔'], ['popcorn', '🍿'],
+    // Hype & Callouts (17)
+    ['gg', ''], ['gl', ''], ['wp', ''], ['ez', ''], ['rip', '🪦'],
+    ['fire', '🔥'], ['hundred', '💯'], ['trophy', '🏆'], ['crown', '👑'],
+    ['star', '⭐'], ['rocket', '🚀'], ['bolt', '⚡'], ['target', '🎯'],
+    ['party', '🎉'], ['salt', '🧂'], ['skull', '💀'], ['ghost', '👻'],
   ]);
   const ALLOWED_REACTIONS = Object.freeze(['thumbsup', 'fire', 'lol', 'ant', 'trophy', 'skull'].map(name => pack.get(name)));
   const emojiNames = Object.freeze([...pack.keys()]);
   const aliases = new Map([
-    [':+1:', 'thumbsup'], [':)', 'lol'], [':-)', 'lol'], [':D', 'lol'], [':-D', 'lol'],
+    [':+1:', 'thumbsup'], [':-1:', 'thumbsdown'], [':100:', 'hundred'],
+    [':)', 'lol'], [':-)', 'lol'], [':D', 'lol'], [':-D', 'lol'],
     ['<3', 'heart'], [':(', 'cry'], [':-(', 'cry'], ['B)', 'cool'], ['>:(', 'angry'],
-    [':O', 'wow'], [';)', 'cool'],
+    [':O', 'wow'], [';)', 'wink'], [';-)', 'wink'],
+    [':worker:', 'ant'], [':workerant:', 'ant'],
+    [':bomber:', 'bomberant'], [':soldier:', 'soldierant'], [':combatant:', 'soldierant'],
+    [':swimmer:', 'swimmerant'], [':firefighter:', 'fireant'], [':thief:', 'thiefant'], [':bandit:', 'thiefant'],
+    [':hill:', 'anthill'], [':colony:', 'anthill'], [':lunch:', 'lunchbox'],
+    [':boom:', 'explosion'], [':blast:', 'explosion'], [':swords:', 'fight'],
+    [':water:', 'splash'], [':drop:', 'splash'], [':timer:', 'hourglass'], ['⌛', 'hourglass'],
+    [':squad:', 'players'], [':open:', 'unlocked'],
+    [':joy:', 'lol'], [':lmao:', 'rofl'], [':love:', 'hearteyes'], [':sunglasses:', 'cool'],
+    [':phew:', 'sweat'], [':hmm:', 'think'], [':look:', 'eyes'], [':shh:', 'shush'], [':quiet:', 'shush'],
+    [':o7:', 'salute'], [':pls:', 'plead'], [':please:', 'plead'], [':sad:', 'cry'], [':rage:', 'angry'],
+    [':evil:', 'devil'], [':mindblown:', 'wow'], [':ko:', 'dizzy'], [':zzz:', 'sleep'],
+    [':hi:', 'wave'], [':bye:', 'wave'], [':strong:', 'flex'], [':muscle:', 'flex'], [':heartbreak:', 'brokenheart'],
+    [':glhf:', 'gl'], [':tombstone:', 'rip'], [':grave:', 'rip'], [':lit:', 'fire'],
+    [':win:', 'trophy'], [':king:', 'crown'], [':zap:', 'bolt'], [':lightning:', 'bolt'],
+    [':bullseye:', 'target'], [':tada:', 'party'], [':celebrate:', 'party'], [':salty:', 'salt'],
+    [':dead:', 'skull'], [':boo:', 'ghost'],
   ]);
   for (const [name, ch] of pack) {
     aliases.set(':' + name + ':', name);
     if (ch) aliases.set(ch.replace('\ufe0f', ''), name);
   }
+  const shortcodeNames = Object.freeze([
+    ...emojiNames,
+    ...[...aliases.keys()]
+      .filter(k => /^:[a-z0-9+-]+:$/.test(k))
+      .map(k => k.slice(1, -1))
+      .filter(k => !pack.has(k)),
+  ]);
+
+  // Extra search words per Ants Pack entry (the unified picker also searches shortcode names and aliases).
+  const packWords = Object.freeze({
+    ant: ['ants', 'worker', 'colony', 'bug', 'class'],
+    soldierant: ['ant', 'ants', 'soldier', 'combat', 'combatant', 'helmet', 'army', 'class'],
+    bomberant: ['ant', 'ants', 'bomber', 'bomb', 'goggles', 'pilot', 'class'],
+    fireant: ['ant', 'ants', 'fire', 'firefighter', 'helmet', 'hat', 'class'],
+    swimmerant: ['ant', 'ants', 'swimmer', 'swim', 'snorkel', 'mask', 'goggles', 'class'],
+    thiefant: ['ant', 'ants', 'thief', 'bandit', 'steal', 'robber', 'bandana', 'class'],
+    bomb: ['boom', 'explode', 'fuse', 'cylindrical', 'dynamite'],
+    anthill: ['ant', 'ants', 'hill', 'mound', 'base', 'home', 'bottlecap', 'colony'],
+    pretzel: ['food', 'snack', 'twist', 'bread'],
+    lunchbox: ['food', 'lunch', 'box', 'picnic', 'treasure', 'case'],
+    pizza: ['food', 'slice', 'cheese'],
+    explosion: ['boom', 'blast', 'kaboom', 'detonate', 'bang'],
+    fight: ['battle', 'swords', 'attack', 'duel', 'combat'],
+    shield: ['defend', 'guard', 'armor', 'block'],
+    splash: ['water', 'drop', 'droplet', 'pond', 'wet'],
+    hourglass: ['time', 'timer', 'wait', 'clock', 'sand'],
+    players: ['people', 'squad', 'team', 'lobby', 'group'],
+    unlocked: ['open', 'lock', 'padlock', 'public', 'room'],
+    thumbsup: ['thumbs', 'like', 'yes', 'good', 'ok', 'approve'],
+    thumbsdown: ['thumbs', 'dislike', 'no', 'bad', 'boo'],
+    lol: ['laugh', 'funny', 'tears', 'joy', 'haha'],
+    rofl: ['laugh', 'rolling', 'lmao', 'hilarious', 'haha'],
+    wink: ['flirt', 'blink', 'playful'],
+    hearteyes: ['love', 'adore', 'crush', 'amazing'],
+    cool: ['sunglasses', 'shades', 'chill', 'swag'],
+    smirk: ['smug', 'sly', 'grin', 'clever'],
+    sweat: ['phew', 'nervous', 'relief', 'close'],
+    think: ['thinking', 'hmm', 'wonder', 'ponder'],
+    eyes: ['look', 'watch', 'see', 'peeking', 'stare'],
+    shush: ['shh', 'quiet', 'secret', 'silence'],
+    salute: ['respect', 'o7', 'honor', 'yes', 'sir'],
+    plead: ['please', 'beg', 'puppy', 'cute', 'mercy'],
+    cry: ['sad', 'tear', 'unhappy', 'sob'],
+    angry: ['mad', 'rage', 'furious', 'upset'],
+    devil: ['evil', 'horns', 'demon', 'mischief'],
+    wow: ['shock', 'mindblown', 'amazed', 'whoa'],
+    dizzy: ['ko', 'knocked', 'dazed', 'stunned', 'spiral'],
+    sleep: ['zzz', 'tired', 'snooze', 'afk', 'nap'],
+    clap: ['applause', 'bravo', 'praise'],
+    wave: ['hello', 'hi', 'bye', 'welcome'],
+    flex: ['strong', 'muscle', 'biceps', 'power', 'carry'],
+    heart: ['love', 'like', 'red'],
+    brokenheart: ['heartbreak', 'sad', 'ouch', 'betrayal'],
+    popcorn: ['watch', 'spectate', 'drama', 'snack', 'movie'],
+    gg: ['good', 'game', 'match'],
+    gl: ['good', 'luck', 'have', 'fun', 'glhf'],
+    wp: ['well', 'played', 'nice'],
+    ez: ['easy', 'win', 'sweep'],
+    rip: ['rest', 'peace', 'tombstone', 'grave', 'dead', 'rekt'],
+    fire: ['flame', 'hot', 'lit', 'streak'],
+    hundred: ['100', 'perfect', 'score', 'max', 'facts'],
+    trophy: ['win', 'winner', 'champion', 'cup', 'first'],
+    crown: ['king', 'queen', 'royal', 'leader', 'mvp'],
+    star: ['gold', 'favorite', 'mvp', 'shine'],
+    rocket: ['launch', 'fast', 'space', 'moon', 'boost'],
+    bolt: ['lightning', 'zap', 'fast', 'speed', 'shock', 'electric'],
+    target: ['bullseye', 'aim', 'snipe', 'direct', 'hit'],
+    party: ['celebrate', 'tada', 'confetti', 'congrats', 'hooray'],
+    salt: ['salty', 'mad', 'tilt', 'shaker'],
+    skull: ['dead', 'death', 'bones', 'rekt'],
+    ghost: ['spooky', 'boo', 'phantom', 'vanish'],
+  });
+  const emojiLabels = Object.freeze({
+    ant: 'Ant',
+    soldierant: 'Soldier Ant',
+    bomberant: 'Bomber Ant',
+    fireant: 'Fire Ant',
+    swimmerant: 'Swimmer Ant',
+    thiefant: 'Thief Ant',
+    bomb: 'Ants Bomb',
+    anthill: 'Anthill',
+    pretzel: 'Pretzel',
+    lunchbox: 'Lunchbox',
+    pizza: 'Pizza',
+    explosion: 'Explosion',
+    fight: 'Fight',
+    shield: 'Shield',
+    splash: 'Splash',
+    hourglass: 'Hourglass',
+    players: 'Players',
+    unlocked: 'Unlocked',
+    thumbsup: 'Thumbs Up',
+    thumbsdown: 'Thumbs Down',
+    lol: 'Laugh',
+    rofl: 'ROFL',
+    wink: 'Wink',
+    hearteyes: 'Heart Eyes',
+    cool: 'Cool',
+    smirk: 'Smirk',
+    sweat: 'Sweat Smile',
+    think: 'Thinking',
+    eyes: 'Eyes',
+    shush: 'Shush',
+    salute: 'Salute',
+    plead: 'Pleading',
+    cry: 'Crying',
+    angry: 'Angry',
+    devil: 'Devil',
+    wow: 'Mind Blown',
+    dizzy: 'Dizzy',
+    sleep: 'Sleeping',
+    clap: 'Clap',
+    wave: 'Wave',
+    flex: 'Flex',
+    heart: 'Heart',
+    brokenheart: 'Broken Heart',
+    popcorn: 'Popcorn',
+    gg: 'GG',
+    gl: 'GL',
+    wp: 'WP',
+    ez: 'EZ',
+    rip: 'RIP',
+    fire: 'Fire',
+    hundred: '100',
+    trophy: 'Trophy',
+    crown: 'Crown',
+    star: 'Star',
+    rocket: 'Rocket',
+    bolt: 'Bolt',
+    target: 'Target',
+    party: 'Party',
+    salt: 'Salt',
+    skull: 'Skull',
+    ghost: 'Ghost',
+  });
+  function emojiUnicode(name) { return pack.get(name) || ''; }
+  function emojiName(tokenOrName) {
+    const raw = String(tokenOrName || '').trim();
+    if (!raw) return '';
+    if (pack.has(raw)) return raw;
+    const stripped = raw.replace(/\ufe0f/g, '');
+    return aliases.get(raw) || aliases.get(stripped) || '';
+  }
+  function emojiLabel(tokenOrName) {
+    const resolved = emojiName(tokenOrName);
+    if (resolved && emojiLabels[resolved]) return emojiLabels[resolved];
+    return 'Reaction';
+  }
+  function emojiKeywords(name) {
+    const out = [name];
+    for (const [token, target] of aliases) {
+      if (target === name && /^:[a-z0-9+-]+:$/.test(token)) out.push(token.slice(1, -1));
+    }
+    for (const word of packWords[name] || []) out.push(word);
+    return [...new Set(out)];
+  }
 
   // Skip URLs and leave compound emoji (skin tones, joined sequences) intact.
-  const emojiPattern = /\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s]+|:[a-z0-9+]+:|(?<![\p{L}\p{N}_/])(?:>:\(|:-?[()D]|<3|B\)|:O|;\))(?=$|[\s.,!?;)\]])|(?<!\u200d)\p{Extended_Pictographic}\ufe0f?(?![\ufe0f\u200d\p{Emoji_Modifier}])/gu;
+  const emojiPattern = /\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s]+|:[a-z0-9+-]+:|(?<![\p{L}\p{N}_/])(?:>:\(|:-?[()D]|<3|B\)|:O|;-?\))(?=$|[\s.,!?;)\]])|(?<!\u200d)\p{Extended_Pictographic}\ufe0f?(?![\ufe0f\u200d\p{Emoji_Modifier}])/gu;
+  // Composer live pattern: matches completed :shortcodes: and mapped Unicode emojis while leaving partial :ant and ASCII faces untouched during typing.
+  const composerEmojiPattern = /\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s]+|:[a-z0-9+-]+:|(?<!\u200d)\p{Extended_Pictographic}\ufe0f?(?![\ufe0f\u200d\p{Emoji_Modifier}])/gu;
 
-  function appendEmojiText(container, text) {
+  function isJumboEmojiMessage(text) {
+    const str = String(text || '').trim();
+    if (!str) return false;
+    let count = 0;
+    let cursor = 0;
+    for (const match of str.matchAll(emojiPattern)) {
+      const token = match[0];
+      const name = aliases.get(token.replace(/\ufe0f/g, ''));
+      if (!name) return false;
+      if (str.slice(cursor, match.index).trim() !== '') return false;
+      count++;
+      if (count > 3) return false;
+      cursor = match.index + token.length;
+    }
+    if (str.slice(cursor).trim() !== '') return false;
+    return count >= 1 && count <= 3;
+  }
+
+  function appendEmojiText(container, text, opts) {
     const doc = container.ownerDocument || document;
+    const omitTitle = Boolean(opts && opts.omitTitle);
     let start = 0;
     for (const match of text.matchAll(emojiPattern)) {
       const token = match[0];
@@ -43,11 +252,30 @@
       img.className = 'ants-emoji emoji-' + name;
       img.src = '../../assets/ui_3d/emojis/' + name + '.png';
       img.alt = token;
-      img.title = ':' + name + ':';
+      if (!omitTitle) img.title = ':' + name + ':';
       container.appendChild(img);
       start = match.index + token.length;
     }
     if (start < text.length) container.appendChild(doc.createTextNode(text.slice(start)));
+  }
+
+  function replaceUnicodeEmojisWithShortcodes(text) {
+    const str = String(text || '');
+    if (!str) return '';
+    let out = '';
+    let start = 0;
+    for (const match of str.matchAll(emojiPattern)) {
+      const token = match[0];
+      if (/^[\x20-\x7e]+$/.test(token)) continue;
+      const name = aliases.get(token.replace('\ufe0f', ''));
+      if (!name) continue;
+      if (match.index > start) out += str.slice(start, match.index);
+      out += ':' + name + ':';
+      start = match.index + token.length;
+    }
+    if (start === 0) return str;
+    if (start < str.length) out += str.slice(start);
+    return out;
   }
 
   function bindEmojiMotion(win) {
@@ -159,7 +387,7 @@
     Object.freeze({ name: 'del', usage: '/del <id>', desc: 'Delete a chat message by ID', category: 'mod', minRole: 'mod', argType: '' }),
 
     // Admin commands
-    Object.freeze({ name: 'ban', usage: '/ban <player>', desc: 'Ban a player from hub chat', category: 'admin', minRole: 'admin', argType: 'player' }),
+    Object.freeze({ name: 'ban', usage: '/ban <player>', desc: 'Ban a player from the server', category: 'admin', minRole: 'admin', argType: 'player' }),
     Object.freeze({ name: 'unban', usage: '/unban <player>', desc: 'Lift a hub ban from a player', category: 'admin', minRole: 'admin', argType: 'player' }),
     Object.freeze({ name: 'bans', usage: '/bans', desc: 'List currently banned players', category: 'admin', minRole: 'admin', argType: '' }),
     Object.freeze({ name: 'noimages', usage: '/noimages <player>', desc: 'Revoke chat image posting for a player', category: 'admin', minRole: 'admin', argType: 'player' }),
@@ -337,7 +565,7 @@
       }
     }
 
-    const shortcode = /(?:^|\s):([a-z+0-9]{1,12})$/.exec(before);
+    const shortcode = /(?:^|\s):([a-z0-9+-]{1,16})$/.exec(before);
     if (shortcode) {
       return { kind: 'emoji', query: shortcode[1], replaceStart: pos - shortcode[1].length - 1, replaceEnd: pos };
     }
@@ -712,6 +940,15 @@
     return ignoredSet.has(clean);
   }
 
+  function muteActions() {
+    return [
+      { id: 'mute-5', label: 'Mute 5m', icon: '\ud83d\udd07' },
+      { id: 'mute-15', label: 'Mute 15m', icon: '\ud83d\udd07' },
+      { id: 'mute-60', label: 'Mute 1h', icon: '\ud83d\udd07' },
+      { id: 'unmute', label: 'Unmute', icon: '\ud83d\udd0a' },
+    ];
+  }
+
   function buildPlayerContextActions(player, viewerCtx) {
     const p = player && typeof player === 'object' ? player : {};
     const v = viewerCtx && typeof viewerCtx === 'object' ? viewerCtx : {};
@@ -726,6 +963,19 @@
       (selfLower && targetName.toLowerCase() === selfLower)
     );
     const sections = [];
+
+    function addHostActions() {
+      if (isSelf || !p.isLobbySeat || !Number.isInteger(p.seatIndex) || !v.inLobby || !v.lobbyIsLeader) return;
+      sections.push({
+        id: 'lobby',
+        label: 'Lobby Host',
+        items: [
+          { id: 'lobby-swap', label: 'Swap Seat', icon: '\u21c4' },
+          { id: 'lobby-host', label: 'Make Host', icon: '\u2605' },
+          { id: 'lobby-kick', label: 'Kick from Lobby', icon: '\u2715', danger: true },
+        ],
+      });
+    }
 
     if (isGuest) {
       const primary = [];
@@ -749,12 +999,15 @@
         sections.push({ id: 'primary', items: primary });
       }
       sections.push({ id: 'utility', items: [{ id: 'copy', label: 'Copy Name', icon: '\ud83d\udccb' }] });
-      if (!isSelf && p.isLobbySeat && v.inLobby && v.lobbyIsLeader && Number.isInteger(p.seatIndex)) {
-        sections.push({
-          id: 'lobby',
-          label: 'Lobby Host',
-          items: [{ id: 'lobby-kick', label: 'Kick from Lobby', icon: '\u2715', danger: true }],
-        });
+      addHostActions();
+      if (!isSelf && v.authenticated && roleRank(v.selfRole) >= 2 && resolveModerationTargetToken(p)) {
+        const items = muteActions();
+        items.push({ id: 'kick', label: 'Kick from Lobby / Hub', icon: '\u23cf', danger: true });
+        if (isAdminRole(v.selfRole)) {
+          items.push({ id: 'ban', label: 'Ban Guest (IP, 1h)', icon: '\u26d4', danger: true });
+          items.push({ id: 'ban-custom', label: 'Ban Guest (Custom...)', icon: '\u26d4', danger: true });
+        }
+        sections.push({ id: 'moderation', label: 'Moderation', items });
       }
       return sections;
     }
@@ -799,13 +1052,7 @@
     sections.push({ id: 'utility', items: utility });
 
     // 3. Lobby host controls (when right-clicking another player in your lobby)
-    if (!isSelf && p.isLobbySeat && v.inLobby && v.lobbyIsLeader && Number.isInteger(p.seatIndex)) {
-      sections.push({
-        id: 'lobby',
-        label: 'Lobby Host',
-        items: [{ id: 'lobby-kick', label: 'Kick from Lobby', icon: '\u2715', danger: true }],
-      });
-    }
+    addHostActions();
 
     // 4. Staff moderation actions (respecting role hierarchy)
     const viewerRank = roleRank(v.selfRole);
@@ -828,10 +1075,7 @@
         modItems.push({ id: 'delete-message', label: 'Delete Message', icon: '\u2715', danger: true });
       }
       modItems.push(
-        { id: 'mute-5', label: 'Mute 5m', icon: '\ud83d\udd07' },
-        { id: 'mute-15', label: 'Mute 15m', icon: '\ud83d\udd07' },
-        { id: 'mute-60', label: 'Mute 1h', icon: '\ud83d\udd07' },
-        { id: 'unmute', label: 'Unmute', icon: '\ud83d\udd0a' },
+        ...muteActions(),
         { id: 'kick', label: 'Kick from Chat', icon: '\u23cf' },
         { id: 'rename', label: 'Reset Name', icon: '\u270e' },
         { id: 'inspect', label: 'Inspect', icon: '\ud83d\udd0d' }
@@ -855,6 +1099,9 @@
 
   function resolveModerationTargetToken(player) {
     if (!player || typeof player !== 'object') return '';
+    if (player.guest || player.isGuest) {
+      return /^g[1-9][0-9]{0,15}$/.test(player.guestHandle || '') ? 'guest:' + player.guestHandle : '';
+    }
     if (Number.isInteger(player.lineId) && player.lineId > 0) {
       return `#${player.lineId}`;
     }
@@ -1276,6 +1523,9 @@
     let activeMenuEl = null;
     let activeMenuCleanup = null;
     let activeReactPickerEl = null;
+    let activeReactTipEl = null;
+    let activeReactTipAnchor = null;
+    let unifiedReactOpen = false; // the one emoji picker (chat_talk.js) is open in reaction mode
     let activeLongPressRow = null;
     let armedDelete = null; // { msgId, btn, row, timer }
     let suppressClickUntil = 0;
@@ -1648,6 +1898,14 @@
       const bareName = stripNameDecorations(name);
       const lower = (bareName || name).toLowerCase();
       const online = ctx && typeof ctx.getOnlinePlayers === 'function' ? ctx.getOnlinePlayers() : [];
+      // Lobby snapshots have names only. Never pick the first of two matching guests.
+      if (base.isLobbySeat && !base.guestHandle && (/^Guest \d{6}$/i.test(name) || / \(Guest\)$/i.test(name))) {
+        base.isGuest = true;
+        const matches = (Array.isArray(online) ? online : []).filter(
+          (p) => p && p.guest && stripNameDecorations(p.name).toLowerCase() === lower
+        );
+        if (matches.length === 1 && matches[0].rowId > 0) base.guestHandle = 'g' + matches[0].rowId;
+      }
       const foundOnline = (Array.isArray(online) ? online : []).find(
         (p) => p && typeof p.name === 'string' && stripNameDecorations(p.name).toLowerCase() === lower
       );
@@ -1674,7 +1932,7 @@
           base.pingMs = normalizeMenuPingMs(foundOnline.ping);
         }
         base.isOnline = true;
-      } else if (base.isGuest && ctx && typeof ctx.getOnlineGuests === 'function') {
+      } else if (base.isGuest && !base.isLobbySeat && ctx && typeof ctx.getOnlineGuests === 'function') {
         const guests = ctx.getOnlineGuests();
         const foundGuest = (Array.isArray(guests) ? guests : []).find(
           (g) => g && ((base.guestHandle && g.h === base.guestHandle) || (typeof g.name === 'string' && g.name.toLowerCase() === lower))
@@ -1701,11 +1959,77 @@
       return base;
     }
 
+    function hideReactTooltip() {
+      if (activeReactTipEl && activeReactTipEl.parentNode) {
+        activeReactTipEl.parentNode.removeChild(activeReactTipEl);
+      }
+      activeReactTipEl = null;
+      activeReactTipAnchor = null;
+    }
+
+    function showReactTooltip(anchorEl, iconName, text) {
+      if (!anchorEl || !text || typeof document === 'undefined' || !document.body) return;
+      if (activeReactTipAnchor === anchorEl && activeReactTipEl) return;
+      hideReactTooltip();
+
+      const tip = createEl('div', 'chat-react-tip');
+      tip.setAttribute('role', 'tooltip');
+      if (iconName && pack.has(iconName)) {
+        const img = createEl('img', `ants-emoji emoji-${iconName} chat-react-tip-icon`);
+        img.src = `../../assets/ui_3d/emojis/${iconName}.png`;
+        img.alt = '';
+        tip.appendChild(img);
+      }
+      tip.appendChild(createEl('span', 'chat-react-tip-text', text));
+      document.body.appendChild(tip);
+      activeReactTipEl = tip;
+      activeReactTipAnchor = anchorEl;
+
+      const aRect = typeof anchorEl.getBoundingClientRect === 'function'
+        ? anchorEl.getBoundingClientRect()
+        : { left: 16, right: 44, top: 100, bottom: 128, width: 28, height: 28 };
+      const tRect = typeof tip.getBoundingClientRect === 'function'
+        ? tip.getBoundingClientRect()
+        : { width: 150, height: 28 };
+      const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
+      const tw = tRect.width || 150;
+      const th = tRect.height || 28;
+      const aw = aRect.width || (aRect.right - aRect.left) || 28;
+      const centerX = (aRect.left || 0) + aw / 2;
+      const left = Math.max(8, Math.min(vw - tw - 8, Math.round(centerX - tw / 2)));
+      let top = Math.round((aRect.top || 0) - th - 8);
+      if (top < 8) {
+        top = Math.round((aRect.bottom || ((aRect.top || 0) + 28)) + 8);
+      }
+      tip.style.left = `${left}px`;
+      tip.style.top = `${top}px`;
+    }
+
+    function bindReactTooltip(targetEl, iconName, labelText) {
+      if (!targetEl || typeof targetEl.addEventListener !== 'function') return;
+      const openTip = () => showReactTooltip(targetEl, iconName, labelText);
+      const closeTip = () => {
+        if (activeReactTipAnchor === targetEl) hideReactTooltip();
+      };
+      targetEl.addEventListener('mouseenter', openTip);
+      targetEl.addEventListener('mouseover', openTip);
+      targetEl.addEventListener('focus', openTip);
+      targetEl.addEventListener('mouseleave', closeTip);
+      targetEl.addEventListener('mouseout', closeTip);
+      targetEl.addEventListener('blur', closeTip);
+    }
+
     function closeReactPicker() {
+      hideReactTooltip();
       if (activeReactPickerEl && activeReactPickerEl.parentNode) {
         activeReactPickerEl.parentNode.removeChild(activeReactPickerEl);
       }
       activeReactPickerEl = null;
+      if (unifiedReactOpen) {
+        unifiedReactOpen = false;
+        const talk = root.AntsChatTalk;
+        if (talk && typeof talk.closeReaction === 'function') talk.closeReaction();
+      }
     }
 
     function closePlayerMenu() {
@@ -1817,10 +2141,56 @@
       return next;
     }
 
+    function customGuestBan(name, token) {
+      const dialog = createEl('dialog', 'moderation-dialog');
+      dialog.setAttribute('aria-label', 'Ban Guest');
+      const form = createEl('form');
+      const title = createEl('h2', '', 'Ban Guest');
+      const note = createEl('p', '', 'This blocks ' + name + ' and other guests using the same IP address.');
+      const amount = createEl('input');
+      amount.type = 'number';
+      amount.required = true;
+      amount.min = '1';
+      amount.value = '30';
+      amount.setAttribute('aria-label', 'Duration');
+      const units = createEl('select');
+      units.setAttribute('aria-label', 'Time unit');
+      for (const label of ['Minutes', 'Hours', 'Permanent']) {
+        units.appendChild(createEl('option', '', label));
+      }
+      const sync = () => {
+        amount.disabled = units.value === 'Permanent';
+        amount.max = units.value === 'Hours' ? '8760' : '525600';
+      };
+      sync();
+      units.addEventListener('change', sync);
+      const duration = createEl('div', 'moderation-controls');
+      duration.append(amount, units);
+      const cancel = createEl('button', 'btn-sm btn-ghost', 'Cancel');
+      cancel.type = 'button';
+      cancel.addEventListener('click', () => dialog.close());
+      const confirm = createEl('button', 'btn-sm btn-danger', 'Ban Guest');
+      const actions = createEl('div', 'moderation-controls');
+      actions.append(cancel, confirm);
+      form.append(title, note, duration, actions);
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (!form.reportValidity()) return;
+        const durationToken = units.value === 'Permanent' ? 'permanent' : Number(amount.value) * (units.value === 'Hours' ? 60 : 1);
+        sendHubSlash('/ban ' + token + ' ' + durationToken);
+        dialog.close();
+      });
+      dialog.appendChild(form);
+      dialog.addEventListener('close', () => dialog.remove(), { once: true });
+      document.body.appendChild(dialog);
+      dialog.showModal();
+      amount.select();
+    }
+
     function executePlayerAction(actionId, player) {
       const name = String(player && player.name ? player.name : '').trim();
       if (!name) return;
-      const targetToken = formatPlayerTarget(name);
+      const targetToken = player.guest || player.isGuest ? resolveModerationTargetToken(player) : formatPlayerTarget(name);
 
       if (actionId === 'history') {
         if (ctx && typeof ctx.openPlayerHistory === 'function') ctx.openPlayerHistory(name);
@@ -1851,10 +2221,8 @@
         toggleIgnorePlayer(name, true);
       } else if (actionId === 'unignore') {
         toggleIgnorePlayer(name, false);
-      } else if (actionId === 'lobby-kick') {
-        if (ctx && typeof ctx.kickLobbySeat === 'function' && Number.isInteger(player.seatIndex)) {
-          ctx.kickLobbySeat(player.seatIndex, name);
-        }
+      } else if (actionId === 'lobby-swap' || actionId === 'lobby-host' || actionId === 'lobby-kick') {
+        if (typeof player.onSeatAction === 'function') player.onSeatAction(actionId);
       } else if (actionId === 'delete-message') {
         if (Number.isInteger(player.lineId) && player.lineId > 0) {
           if (ctx && typeof ctx.requestDeleteMessage === 'function') {
@@ -1883,6 +2251,8 @@
       } else if (actionId === 'images') {
         const modTarget = resolveModerationTargetToken(player) || targetToken;
         sendHubSlash(`/images ${modTarget}`);
+      } else if (actionId === 'ban-custom' && targetToken.startsWith('guest:')) {
+        customGuestBan(name, targetToken);
       } else if (actionId === 'ban') {
         sendHubSlash(`/ban ${targetToken}`);
       }
@@ -2272,7 +2642,9 @@
       left.appendChild(createEl('span', 'chat-reply-bar-author', activeReply.author));
       if (activeReply.text) {
         const snippet = activeReply.text.length > 90 ? `${activeReply.text.slice(0, 90)}\u2026` : activeReply.text;
-        left.appendChild(createEl('span', 'chat-reply-bar-snippet', snippet));
+        const snippetEl = createEl('span', 'chat-reply-bar-snippet');
+        appendEmojiText(snippetEl, snippet, { omitTitle: true });
+        left.appendChild(snippetEl);
       }
       bar.appendChild(left);
       const cancelBtn = createEl('button', 'chat-reply-bar-close', '\u00d7');
@@ -2303,12 +2675,678 @@
     }
 
     // ==================== SLASH & @MENTION AUTOCOMPLETE + COMPOSER ====================
+    function mountRichEmojiComposer(input, form) {
+      if (!input || !form || input._antsRichInput) return input && input._antsRichInput ? input._antsRichInput : null;
+      const doc = input.ownerDocument || (typeof document !== 'undefined' ? document : null);
+      if (!doc || typeof doc.createElement !== 'function') return null;
+      const win = doc.defaultView || (typeof window !== 'undefined' ? window : root);
+
+      let currentVal = String(input.value || '');
+      let disabledState = Boolean(input.disabled);
+      let placeholderState = String((input.getAttribute && input.getAttribute('placeholder')) || input.placeholder || '');
+      let caretStart = currentVal.length;
+      let caretEnd = currentVal.length;
+
+      const richEl = doc.createElement('div');
+      richEl.className = 'chat-input-field chat-rich-input';
+      richEl.setAttribute('role', 'textbox');
+      richEl.setAttribute('aria-multiline', 'false');
+      richEl.setAttribute('spellcheck', 'true');
+      richEl.setAttribute('contenteditable', disabledState ? 'false' : 'true');
+      richEl.setAttribute('aria-disabled', disabledState ? 'true' : 'false');
+      richEl.setAttribute('tabindex', disabledState ? '-1' : '0');
+      richEl.setAttribute('data-placeholder', placeholderState);
+      if (disabledState) richEl.classList.add('is-disabled');
+      if (input.id) richEl.setAttribute('data-backing-for', input.id);
+      const ariaLabel = input.getAttribute && input.getAttribute('aria-label');
+      if (ariaLabel) richEl.setAttribute('aria-label', ariaLabel);
+
+      input.classList.add('chat-input-backing');
+      input.setAttribute('tabindex', '-1');
+      input.setAttribute('aria-hidden', 'true');
+      if (typeof form.insertBefore === 'function') {
+        form.insertBefore(richEl, input.nextSibling || null);
+      } else if (typeof form.appendChild === 'function') {
+        form.appendChild(richEl);
+      }
+      input._antsRichInput = richEl;
+
+      function getMaxLen() {
+        const raw = input.getAttribute && input.getAttribute('maxlength');
+        const n = Number(raw);
+        return Number.isFinite(n) && n > 0 ? n : 0;
+      }
+
+      function parseComposerSegments(text) {
+        const str = String(text || '');
+        if (!str) return [];
+        const segs = [];
+        let start = 0;
+        for (const match of str.matchAll(composerEmojiPattern)) {
+          const token = match[0];
+          const name = aliases.get(token.replace(/\ufe0f/g, ''));
+          if (!name) continue;
+          if (match.index > start) {
+            segs.push({ type: 'text', value: str.slice(start, match.index) });
+          }
+          segs.push({ type: 'emoji', name, code: ':' + name + ':' });
+          start = match.index + token.length;
+        }
+        if (start < str.length) {
+          segs.push({ type: 'text', value: str.slice(start) });
+        }
+        return segs;
+      }
+
+      function clampComposerSegments(segs, maxLen) {
+        if (!(maxLen > 0)) return segs;
+        const out = [];
+        let used = 0;
+        for (const seg of segs) {
+          if (used >= maxLen) break;
+          if (seg.type === 'emoji') {
+            if (used + seg.code.length <= maxLen) {
+              out.push(seg);
+              used += seg.code.length;
+            } else {
+              break;
+            }
+          } else {
+            const rem = maxLen - used;
+            if (seg.value.length <= rem) {
+              out.push(seg);
+              used += seg.value.length;
+            } else {
+              let slice = seg.value.slice(0, rem);
+              const lastCode = slice.charCodeAt(slice.length - 1);
+              if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+                slice = slice.slice(0, -1);
+              }
+              if (slice) {
+                out.push({ type: 'text', value: slice });
+                used += slice.length;
+              }
+              break;
+            }
+          }
+        }
+        return out;
+      }
+
+      function segmentsToString(segs) {
+        let out = '';
+        for (const seg of segs) {
+          out += seg.type === 'emoji' ? seg.code : seg.value;
+        }
+        return out;
+      }
+
+      function normalizeSerialized(raw) {
+        return segmentsToString(parseComposerSegments(raw));
+      }
+
+      function clearRichChildren() {
+        richEl.textContent = '';
+      }
+
+      function createComposerEmojiNode(name, code) {
+        const img = doc.createElement('img');
+        img.className = 'ants-emoji emoji-' + name + ' chat-composer-emoji';
+        img.src = '../../assets/ui_3d/emojis/' + name + '.png';
+        img.alt = code;
+        img.title = code;
+        img.setAttribute('data-code', code);
+        img.setAttribute('draggable', 'false');
+        return img;
+      }
+
+      function renderSegmentsToDom(segs) {
+        clearRichChildren();
+        for (const seg of segs) {
+          if (seg.type === 'emoji') {
+            richEl.appendChild(createComposerEmojiNode(seg.name, seg.code));
+          } else if (seg.value) {
+            richEl.appendChild(doc.createTextNode(seg.value));
+          }
+        }
+        currentVal = segmentsToString(segs);
+        richEl.classList.toggle('is-empty', currentVal.length === 0);
+      }
+
+      function getChildList(node) {
+        return (node && (node.childNodes || node.children)) || [];
+      }
+
+      function isEffectivelyEmptyDom() {
+        const kids = getChildList(richEl);
+        if (!kids.length) {
+          return !richEl._text;
+        }
+        let brCount = 0;
+        for (let i = 0; i < kids.length; i++) {
+          const k = kids[i];
+          if (k.nodeType === 3) {
+            const t = String(k.nodeValue !== undefined ? k.nodeValue : k.textContent || '');
+            if (t.length > 0) return false;
+          } else if (k.nodeType === 1) {
+            const tag = String(k.tagName || '').toUpperCase();
+            if (tag === 'BR') {
+              brCount++;
+              if (brCount > 1) return false;
+            } else {
+              return false;
+            }
+          }
+        }
+        return true;
+      }
+
+      function serializeRichSubtree(stopNode, stopOffset) {
+        if (!stopNode && isEffectivelyEmptyDom()) return '';
+        let out = '';
+        let stopped = false;
+        function visit(node) {
+          if (stopped || !node) return;
+          if (node === stopNode && node.nodeType === 3) {
+            const txt = String(node.nodeValue !== undefined ? node.nodeValue : node.textContent || '');
+            out += txt.slice(0, Math.max(0, Math.min(txt.length, stopOffset || 0)));
+            stopped = true;
+            return;
+          }
+          if (node.nodeType === 3) {
+            out += String(node.nodeValue !== undefined ? node.nodeValue : node.textContent || '');
+            return;
+          }
+          if (node.nodeType !== 1) return;
+          const tag = String(node.tagName || '').toUpperCase();
+          if (tag === 'IMG') {
+            out += String((node.getAttribute && node.getAttribute('data-code')) || node.alt || '');
+            return;
+          }
+          if (tag === 'BR') {
+            out += '\n';
+            return;
+          }
+          const kids = getChildList(node);
+          if (!kids.length && node._text) {
+            const txt = String(node._text);
+            if (node === stopNode) {
+              out += txt.slice(0, Math.max(0, Math.min(txt.length, stopOffset || 0)));
+              stopped = true;
+            } else {
+              out += txt;
+            }
+            return;
+          }
+          const limit = node === stopNode ? Math.max(0, Math.min(kids.length, stopOffset || 0)) : kids.length;
+          for (let i = 0; i < limit; i++) {
+            visit(kids[i]);
+            if (stopped) return;
+          }
+          if (node === stopNode) {
+            stopped = true;
+          }
+        }
+        visit(richEl);
+        return out.replace(/\u00a0/g, ' ');
+      }
+
+      function textHasConvertibleEmoji(str) {
+        if (!str) return false;
+        for (const match of str.matchAll(composerEmojiPattern)) {
+          const token = match[0];
+          if (aliases.get(token.replace(/\ufe0f/g, ''))) return true;
+        }
+        return false;
+      }
+
+      function domNeedsRebuild(rawSerialized) {
+        const maxLen = getMaxLen();
+        if (maxLen > 0 && rawSerialized.length > maxLen) return true;
+        const kids = getChildList(richEl);
+        if (!kids.length && richEl._text) {
+          return true;
+        }
+        for (let i = 0; i < kids.length; i++) {
+          const child = kids[i];
+          if (child.nodeType === 3) {
+            const txt = String(child.nodeValue !== undefined ? child.nodeValue : child.textContent || '');
+            if (textHasConvertibleEmoji(txt)) return true;
+          } else if (child.nodeType === 1) {
+            const tag = String(child.tagName || '').toUpperCase();
+            const isComposerImg = tag === 'IMG' && child.classList && child.classList.contains('chat-composer-emoji');
+            if (!isComposerImg) return true;
+          } else {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      function resolveDomPoint(targetOffset) {
+        const kids = getChildList(richEl);
+        let rem = Math.max(0, targetOffset);
+        for (let i = 0; i < kids.length; i++) {
+          const child = kids[i];
+          if (child.nodeType === 3) {
+            const len = String(child.nodeValue !== undefined ? child.nodeValue : child.textContent || '').length;
+            if (rem <= len) {
+              return { node: child, offset: rem };
+            }
+            rem -= len;
+          } else if (child.nodeType === 1) {
+            const code = String((child.getAttribute && child.getAttribute('data-code')) || child.alt || '');
+            const len = code.length;
+            if (rem === 0) {
+              return { node: richEl, offset: i };
+            }
+            if (rem <= len) {
+              return { node: richEl, offset: i + 1 };
+            }
+            rem -= len;
+          }
+        }
+        return { node: richEl, offset: kids.length };
+      }
+
+      function applyDomSelectionOffsets(start, end) {
+        if (!doc || typeof doc.createRange !== 'function' || !win || typeof win.getSelection !== 'function') return;
+        try {
+          const sel = win.getSelection();
+          if (!sel) return;
+          const pStart = resolveDomPoint(start);
+          const pEnd = end === start ? pStart : resolveDomPoint(end);
+          const range = doc.createRange();
+          range.setStart(pStart.node, pStart.offset);
+          range.setEnd(pEnd.node, pEnd.offset);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        } catch (_err) {}
+      }
+
+      function readDomSelectionOffsets(fallbackToEnd) {
+        if (win && typeof win.getSelection === 'function') {
+          try {
+            const sel = win.getSelection();
+            if (sel && sel.rangeCount > 0) {
+              const range = sel.getRangeAt(0);
+              if (richEl.contains(range.startContainer) && richEl.contains(range.endContainer)) {
+                const rawStart = serializeRichSubtree(range.startContainer, range.startOffset);
+                const normStart = normalizeSerialized(rawStart).length;
+                if (range.collapsed) {
+                  return { start: normStart, end: normStart };
+                }
+                const rawEnd = serializeRichSubtree(range.endContainer, range.endOffset);
+                const normEnd = normalizeSerialized(rawEnd).length;
+                return normStart <= normEnd
+                  ? { start: normStart, end: normEnd }
+                  : { start: normEnd, end: normStart };
+              }
+            }
+          } catch (_err) {}
+        }
+        if (fallbackToEnd) {
+          const endLen = normalizeSerialized(serializeRichSubtree(null, 0)).length;
+          return { start: endLen, end: endLen };
+        }
+        return { start: caretStart, end: caretEnd };
+      }
+
+      function syncCaretFromDom() {
+        const off = readDomSelectionOffsets(false);
+        caretStart = Math.max(0, Math.min(off.start, currentVal.length));
+        caretEnd = Math.max(caretStart, Math.min(off.end, currentVal.length));
+      }
+
+      function dispatchInputOnBacking() {
+        if (typeof input.dispatchEvent === 'function') {
+          const EvCtor = (win && typeof win.Event === 'function') ? win.Event : (typeof Event === 'function' ? Event : null);
+          if (EvCtor) {
+            input.dispatchEvent(new EvCtor('input', { bubbles: true }));
+            return;
+          }
+        }
+        if (input.listeners && Array.isArray(input.listeners.input)) {
+          input.listeners.input.forEach((fn) => fn({ target: input, preventDefault() {}, stopPropagation() {} }));
+        }
+      }
+
+      function dispatchSimpleOnBacking(type) {
+        if (typeof input.dispatchEvent === 'function') {
+          const EvCtor = (win && typeof win.Event === 'function') ? win.Event : (typeof Event === 'function' ? Event : null);
+          if (EvCtor) {
+            input.dispatchEvent(new EvCtor(type, { bubbles: false }));
+            return;
+          }
+        }
+        if (input.listeners && Array.isArray(input.listeners[type])) {
+          input.listeners[type].forEach((fn) => fn({ target: input, preventDefault() {}, stopPropagation() {} }));
+        }
+      }
+
+      function insertTextAtCaret(insertedText) {
+        const a = Math.max(0, Math.min(caretStart, currentVal.length));
+        const b = Math.max(a, Math.min(caretEnd, currentVal.length));
+        const before = currentVal.slice(0, a);
+        const after = currentVal.slice(b);
+        const normInserted = normalizeSerialized(insertedText);
+        const nextSegs = clampComposerSegments(parseComposerSegments(before + insertedText + after), getMaxLen());
+        renderSegmentsToDom(nextSegs);
+        const nextCaret = Math.min(before.length + normInserted.length, currentVal.length);
+        caretStart = nextCaret;
+        caretEnd = nextCaret;
+        if (doc.activeElement === richEl) {
+          applyDomSelectionOffsets(caretStart, caretEnd);
+        }
+        dispatchInputOnBacking();
+      }
+
+      function reconcileRichDomAfterEdit() {
+        if (isEffectivelyEmptyDom()) {
+          clearRichChildren();
+          currentVal = '';
+          caretStart = 0;
+          caretEnd = 0;
+          richEl.classList.add('is-empty');
+          return;
+        }
+        const rawAll = serializeRichSubtree(null, 0);
+        const hasSelApi = Boolean(win && typeof win.getSelection === 'function');
+        const nextOffsets = readDomSelectionOffsets(!hasSelApi);
+        if (domNeedsRebuild(rawAll)) {
+          const segs = clampComposerSegments(parseComposerSegments(rawAll), getMaxLen());
+          renderSegmentsToDom(segs);
+          caretStart = Math.max(0, Math.min(nextOffsets.start, currentVal.length));
+          caretEnd = Math.max(caretStart, Math.min(nextOffsets.end, currentVal.length));
+          if (doc.activeElement === richEl) {
+            applyDomSelectionOffsets(caretStart, caretEnd);
+          }
+        } else {
+          currentVal = rawAll;
+          caretStart = Math.max(0, Math.min(nextOffsets.start, currentVal.length));
+          caretEnd = Math.max(caretStart, Math.min(nextOffsets.end, currentVal.length));
+          richEl.classList.toggle('is-empty', currentVal.length === 0);
+        }
+      }
+
+      Object.defineProperty(input, 'value', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          return currentVal;
+        },
+        set(v) {
+          const segs = clampComposerSegments(parseComposerSegments(String(v === null || v === undefined ? '' : v)), getMaxLen());
+          renderSegmentsToDom(segs);
+          caretStart = currentVal.length;
+          caretEnd = currentVal.length;
+          if (doc.activeElement === richEl) {
+            applyDomSelectionOffsets(caretStart, caretEnd);
+          }
+        },
+      });
+
+      Object.defineProperty(input, 'selectionStart', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          if (doc.activeElement === richEl) syncCaretFromDom();
+          return caretStart;
+        },
+        set(v) {
+          const n = Math.max(0, Math.min(Number(v) || 0, currentVal.length));
+          caretStart = n;
+          if (caretEnd < caretStart) caretEnd = caretStart;
+          if (doc.activeElement === richEl) applyDomSelectionOffsets(caretStart, caretEnd);
+        },
+      });
+
+      Object.defineProperty(input, 'selectionEnd', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          if (doc.activeElement === richEl) syncCaretFromDom();
+          return caretEnd;
+        },
+        set(v) {
+          const n = Math.max(caretStart, Math.min(Number(v) || 0, currentVal.length));
+          caretEnd = n;
+          if (doc.activeElement === richEl) applyDomSelectionOffsets(caretStart, caretEnd);
+        },
+      });
+
+      Object.defineProperty(input, 'disabled', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          return disabledState;
+        },
+        set(v) {
+          disabledState = Boolean(v);
+          richEl.setAttribute('contenteditable', disabledState ? 'false' : 'true');
+          richEl.setAttribute('aria-disabled', disabledState ? 'true' : 'false');
+          richEl.setAttribute('tabindex', disabledState ? '-1' : '0');
+          richEl.classList.toggle('is-disabled', disabledState);
+          if (disabledState) {
+            if (typeof input.setAttribute === 'function') input.setAttribute('disabled', '');
+          } else if (typeof input.removeAttribute === 'function') {
+            input.removeAttribute('disabled');
+          }
+        },
+      });
+
+      Object.defineProperty(input, 'placeholder', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          return placeholderState;
+        },
+        set(v) {
+          placeholderState = String(v === null || v === undefined ? '' : v);
+          richEl.setAttribute('data-placeholder', placeholderState);
+          if (typeof input.setAttribute === 'function') input.setAttribute('placeholder', placeholderState);
+        },
+      });
+
+      Object.defineProperty(input, 'scrollHeight', {
+        configurable: true,
+        get() {
+          return richEl.scrollHeight || 30;
+        },
+      });
+
+      input.setSelectionRange = (start, end) => {
+        const a = Math.max(0, Math.min(Number(start) || 0, currentVal.length));
+        const b = Math.max(a, Math.min(end === undefined ? a : (Number(end) || 0), currentVal.length));
+        caretStart = a;
+        caretEnd = b;
+        if (doc.activeElement === richEl) {
+          applyDomSelectionOffsets(caretStart, caretEnd);
+        }
+      };
+
+      input.focus = (focusOpts) => {
+        if (disabledState) return;
+        if (typeof richEl.focus === 'function') {
+          richEl.focus(focusOpts);
+        } else {
+          doc.activeElement = richEl;
+        }
+        applyDomSelectionOffsets(caretStart, caretEnd);
+      };
+
+      input.blur = () => {
+        if (typeof richEl.blur === 'function') {
+          richEl.blur();
+        } else if (doc.activeElement === richEl) {
+          doc.activeElement = null;
+        }
+      };
+
+      // Seed initial visual contents cleanly
+      renderSegmentsToDom(clampComposerSegments(parseComposerSegments(currentVal), getMaxLen()));
+
+      richEl.addEventListener('input', (ev) => {
+        if (disabledState) return;
+        if (ev && ev.isComposing) {
+          currentVal = serializeRichSubtree(null, 0);
+          richEl.classList.toggle('is-empty', currentVal.length === 0);
+          dispatchInputOnBacking();
+          return;
+        }
+        reconcileRichDomAfterEdit();
+        dispatchInputOnBacking();
+      });
+
+      richEl.addEventListener('compositionend', () => {
+        if (disabledState) return;
+        reconcileRichDomAfterEdit();
+        dispatchInputOnBacking();
+      });
+
+      richEl.addEventListener('keydown', (ev) => {
+        if (disabledState) {
+          if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+          return;
+        }
+        syncCaretFromDom();
+
+        let forwardedPrevented = false;
+        if (typeof input.dispatchEvent === 'function' && win && typeof win.KeyboardEvent === 'function') {
+          const proxyEv = new win.KeyboardEvent('keydown', {
+            key: ev.key,
+            code: ev.code || '',
+            shiftKey: Boolean(ev.shiftKey),
+            ctrlKey: Boolean(ev.ctrlKey),
+            altKey: Boolean(ev.altKey),
+            metaKey: Boolean(ev.metaKey),
+            isComposing: Boolean(ev.isComposing),
+            bubbles: false,
+            cancelable: true,
+          });
+          input.dispatchEvent(proxyEv);
+          forwardedPrevented = proxyEv.defaultPrevented;
+        } else if (input.listeners && Array.isArray(input.listeners.keydown)) {
+          const proxyEv = {
+            key: ev && ev.key,
+            shiftKey: Boolean(ev && ev.shiftKey),
+            isComposing: Boolean(ev && ev.isComposing),
+            defaultPrevented: false,
+            preventDefault() { this.defaultPrevented = true; },
+            stopPropagation() {},
+          };
+          input.listeners.keydown.forEach((fn) => fn(proxyEv));
+          forwardedPrevented = proxyEv.defaultPrevented;
+        }
+
+        if (forwardedPrevented) {
+          if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+          if (ev && ev.key === 'Escape' && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+          return;
+        }
+
+        // Clean flat-DOM Shift+Enter handling without browser block-wrapper quirks
+        if (ev && ev.key === 'Enter' && ev.shiftKey && !ev.isComposing) {
+          if (typeof ev.preventDefault === 'function') ev.preventDefault();
+          insertTextAtCaret('\n');
+        }
+      });
+
+      richEl.addEventListener('paste', (ev) => {
+        if (disabledState) {
+          if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+          return;
+        }
+        syncCaretFromDom();
+        const cd = ev && ev.clipboardData;
+
+        // Allow backing input paste handlers (such as chat_images.js screenshot staging) to intercept image files
+        let intercepted = false;
+        if (typeof input.dispatchEvent === 'function' && win && typeof win.Event === 'function') {
+          const proxyPaste = new win.Event('paste', { bubbles: false, cancelable: true });
+          Object.defineProperty(proxyPaste, 'clipboardData', { value: cd, configurable: true });
+          input.dispatchEvent(proxyPaste);
+          intercepted = proxyPaste.defaultPrevented;
+        } else if (input.listeners && Array.isArray(input.listeners.paste)) {
+          const proxyPaste = {
+            clipboardData: cd,
+            defaultPrevented: false,
+            preventDefault() { this.defaultPrevented = true; },
+            stopPropagation() {},
+          };
+          input.listeners.paste.forEach((fn) => fn(proxyPaste));
+          intercepted = proxyPaste.defaultPrevented;
+        }
+        if (intercepted) {
+          if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+          return;
+        }
+
+        if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (!cd || typeof cd.getData !== 'function') return;
+        const pasted = String(cd.getData('text/plain') || '').replace(/[\r\n]+/g, ' ');
+        if (!pasted) return;
+        insertTextAtCaret(pasted);
+      });
+
+      richEl.addEventListener('copy', (ev) => {
+        syncCaretFromDom();
+        if (caretEnd <= caretStart || !ev || !ev.clipboardData || typeof ev.clipboardData.setData !== 'function') return;
+        ev.clipboardData.setData('text/plain', currentVal.slice(caretStart, caretEnd));
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      });
+
+      richEl.addEventListener('cut', (ev) => {
+        if (disabledState) {
+          if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+          return;
+        }
+        syncCaretFromDom();
+        if (caretEnd <= caretStart || !ev || !ev.clipboardData || typeof ev.clipboardData.setData !== 'function') return;
+        ev.clipboardData.setData('text/plain', currentVal.slice(caretStart, caretEnd));
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        insertTextAtCaret('');
+      });
+
+      richEl.addEventListener('keyup', () => syncCaretFromDom());
+      richEl.addEventListener('mouseup', () => syncCaretFromDom());
+      richEl.addEventListener('click', () => {
+        syncCaretFromDom();
+        dispatchSimpleOnBacking('click');
+      });
+      richEl.addEventListener('focus', () => {
+        syncCaretFromDom();
+        dispatchSimpleOnBacking('focus');
+      });
+      richEl.addEventListener('blur', () => {
+        syncCaretFromDom();
+        dispatchSimpleOnBacking('blur');
+      });
+
+      return richEl;
+    }
+
     function attachComposer(opts) {
       const input = opts && opts.input;
       const form = opts && opts.form;
       const channel = (opts && opts.channel) || 'global';
       const charCountEl = opts && opts.charCountEl;
       if (!input || !form) return null;
+
+      const enableRich = opts && typeof opts.richEmoji === 'boolean'
+        ? opts.richEmoji
+        : Boolean(
+            !input._antsRichInput &&
+            typeof document !== 'undefined' &&
+            typeof document.createRange === 'function' &&
+            typeof window !== 'undefined' &&
+            typeof window.getSelection === 'function'
+          );
+      if (enableRich) {
+        mountRichEmojiComposer(input, form);
+      }
 
       let popupEl = null;
       let acItems = [];
@@ -2513,7 +3551,7 @@
             .filter((t) => !q || t.id.toLowerCase().includes(q) || t.name.toLowerCase().includes(q))
             .slice(0, 10);
         } else if (detected.kind === 'emoji') {
-          items = emojiNames.concat('+1').filter(name => name.startsWith(detected.query)).map(name => ({ name }));
+          items = shortcodeNames.filter(name => name.startsWith(detected.query)).slice(0, 12).map(name => ({ name }));
         } else if (detected.kind === 'channel') {
           const dc = ctx && typeof ctx.getDiscordChannels === 'function' ? ctx.getDiscordChannels() : null;
           items = matchChannelCandidates(detected.query, dc);
@@ -2563,7 +3601,7 @@
               const noArgCmds = new Set(['help', 'who', 'online', 'flip', 'shrug', 'roll', 'clear', 'ignored', 'host', 'unpin', 'mutes', 'bans']);
               if (selected && exactTyped === `/${selected.name}` && noArgCmds.has(selected.name)) {
                 closePopup();
-                if (input.tagName === 'TEXTAREA' && form) {
+                if ((input.tagName === 'TEXTAREA' || input._antsRichInput) && form) {
                   ev.preventDefault();
                   if (typeof form.requestSubmit === 'function') form.requestSubmit();
                   else form.dispatchEvent(new Event('submit', { cancelable: true }));
@@ -2582,8 +3620,8 @@
           }
         }
 
-        // Submit multi-line textarea on Enter (Shift+Enter inserts newline)
-        if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && input.tagName === 'TEXTAREA' && form) {
+        // Submit multi-line textarea or rich composer on Enter (Shift+Enter inserts newline)
+        if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && (input.tagName === 'TEXTAREA' || input._antsRichInput) && form) {
           ev.preventDefault();
           if (typeof form.requestSubmit === 'function') form.requestSubmit();
           else form.dispatchEvent(new Event('submit', { cancelable: true }));
@@ -2932,172 +3970,6 @@
     }
 
     // ==================== RICH MESSAGE RENDERING ====================
-    function openFullReactEmojiPicker(msgId, anchorBtn) {
-      closeReactPicker();
-      if (!Number.isInteger(msgId) || msgId <= 0) return;
-      const talkApi = root.AntsChatTalk;
-      if (!talkApi || typeof talkApi.table !== 'function') return;
-      const tabData = talkApi.table();
-      const RECENT_KEY = 'ants.emoji.recent';
-      const loadRecent = () => {
-        const out = [];
-        try {
-          const raw = typeof localStorage !== 'undefined' ? String(localStorage.getItem(RECENT_KEY) || '') : '';
-          for (const h of raw.slice(0, 120).split(' ')) {
-            if (!/^[0-9A-F]{4,5}$/.test(h)) continue;
-            const ch = String.fromCodePoint(parseInt(h, 16));
-            if (tabData.by[ch] && !out.includes(ch) && out.length < 16) out.push(ch);
-          }
-        } catch (_err) {}
-        return out;
-      };
-      const saveRecent = (ch) => {
-        try {
-          const cur = [ch].concat(loadRecent().filter((x) => x !== ch)).slice(0, 16);
-          if (typeof localStorage !== 'undefined') {
-            localStorage.setItem(RECENT_KEY, cur.map((c) => c.codePointAt(0).toString(16).toUpperCase()).join(' '));
-          }
-        } catch (_err) {}
-      };
-
-      const pop = createEl('div', 'chat-react-full-picker');
-      pop.setAttribute('role', 'dialog');
-      pop.setAttribute('aria-label', 'Choose reaction emoji');
-
-      const searchWrap = createEl('div', 'chat-react-full-search');
-      const searchInput = createEl('input', 'chat-react-full-q');
-      searchInput.type = 'text';
-      searchInput.placeholder = 'Search emoji (fire, ant, heart...)';
-      searchInput.setAttribute('aria-label', 'Search reaction emoji');
-      searchInput.maxLength = 40;
-      searchWrap.appendChild(searchInput);
-      pop.appendChild(searchWrap);
-
-      const tabsRow = createEl('div', 'chat-react-full-tabs');
-      tabsRow.setAttribute('role', 'tablist');
-      const tabDefs = [{ id: 'recent', label: 'Recent', icon: '\ud83d\udd52' }].concat(
-        tabData.groups.map((g, idx) => ({
-          id: g.id,
-          label: g.name,
-          icon: (g.list && g.list[0]) || '\u263a',
-          groupIdx: idx,
-        }))
-      );
-      let activeTabIdx = 1;
-      const tabButtons = [];
-
-      const gridWrap = createEl('div', 'chat-react-full-body');
-      const capEl = createEl('div', 'chat-react-full-cap');
-      const gridEl = createEl('div', 'chat-react-full-grid');
-      gridWrap.appendChild(capEl);
-      gridWrap.appendChild(gridEl);
-
-      const pickEmoji = (ch) => {
-        saveRecent(ch);
-        closeReactPicker();
-        if (ctx && typeof ctx.toggleReaction === 'function') {
-          ctx.toggleReaction(msgId, ch);
-        }
-      };
-
-      const renderGrid = () => {
-        clearEl(gridEl);
-        const q = searchInput.value.trim();
-        let items = [];
-        if (q && typeof talkApi.search === 'function') {
-          items = talkApi.search(tabData, q).slice(0, 120);
-          capEl.textContent = items.length ? `${items.length} result${items.length === 1 ? '' : 's'}` : 'No emoji found.';
-        } else if (activeTabIdx === 0) {
-          items = loadRecent().map((ch) => tabData.by[ch]).filter(Boolean);
-          capEl.textContent = items.length ? 'Recently used' : 'Emoji you pick show up here.';
-        } else {
-          const g = tabData.groups[activeTabIdx - 1];
-          items = g ? g.items : [];
-          capEl.textContent = g ? g.name : '';
-        }
-        tabButtons.forEach((b, i) => {
-          b.classList.toggle('is-active', !q && i === activeTabIdx);
-          b.setAttribute('aria-selected', !q && i === activeTabIdx ? 'true' : 'false');
-        });
-        for (const it of items) {
-          const btn = createEl('button', 'chat-react-full-btn');
-          appendEmojiText(btn, it.ch);
-          btn.type = 'button';
-          btn.title = it.name;
-          btn.setAttribute('aria-label', it.name);
-          btn.addEventListener('click', (ev) => {
-            ev.stopPropagation();
-            pickEmoji(it.ch);
-          });
-          gridEl.appendChild(btn);
-        }
-        gridWrap.scrollTop = 0;
-      };
-
-      tabDefs.forEach((td, idx) => {
-        const b = createEl('button', 'chat-react-full-tab', td.icon);
-        b.type = 'button';
-        b.title = td.label;
-        b.setAttribute('aria-label', td.label);
-        b.setAttribute('role', 'tab');
-        b.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          activeTabIdx = idx;
-          searchInput.value = '';
-          renderGrid();
-        });
-        tabButtons.push(b);
-        tabsRow.appendChild(b);
-      });
-
-      pop.appendChild(tabsRow);
-      pop.appendChild(gridWrap);
-      document.body.appendChild(pop);
-      activeReactPickerEl = pop;
-      renderGrid();
-
-      const aRect = anchorBtn && typeof anchorBtn.getBoundingClientRect === 'function'
-        ? anchorBtn.getBoundingClientRect()
-        : { left: 16, right: 320, top: 320, bottom: 340 };
-      const pRect = pop.getBoundingClientRect();
-      const left = Math.max(8, Math.min(window.innerWidth - pRect.width - 8, aRect.right - pRect.width));
-      const top = Math.max(8, Math.min(window.innerHeight - pRect.height - 8, aRect.top - pRect.height - 6));
-      pop.style.left = `${Math.round(left)}px`;
-      pop.style.top = `${Math.round(top)}px`;
-
-      searchInput.addEventListener('input', renderGrid);
-      searchInput.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Escape') {
-          ev.preventDefault();
-          closeReactPicker();
-        } else if (ev.key === 'Enter') {
-          const first = gridEl.querySelector('button');
-          if (first) {
-            ev.preventDefault();
-            first.click();
-          }
-        }
-      });
-      if (typeof searchInput.focus === 'function') searchInput.focus();
-
-      const onDocDown = (ev) => {
-        if (activeReactPickerEl && !activeReactPickerEl.contains(ev.target)) {
-          closeReactPicker();
-          document.removeEventListener('mousedown', onDocDown, true);
-          document.removeEventListener('keydown', onDocKey, true);
-        }
-      };
-      const onDocKey = (ev) => {
-        if (ev.key === 'Escape' && activeReactPickerEl) {
-          closeReactPicker();
-          document.removeEventListener('mousedown', onDocDown, true);
-          document.removeEventListener('keydown', onDocKey, true);
-        }
-      };
-      document.addEventListener('mousedown', onDocDown, true);
-      document.addEventListener('keydown', onDocKey, true);
-    }
-
     function openReactPicker(msgId, anchorBtn) {
       closeReactPicker();
       if (!Number.isInteger(msgId) || msgId <= 0) return;
@@ -3106,10 +3978,13 @@
       picker.setAttribute('role', 'toolbar');
       picker.setAttribute('aria-label', 'Add reaction');
       for (const emoji of ALLOWED_REACTIONS) {
+        const iconName = emojiName(emoji);
+        const label = `React with ${emojiLabel(emoji)}`;
         const btn = createEl('button', 'chat-react-opt');
-        appendEmojiText(btn, emoji);
+        appendEmojiText(btn, emoji, { omitTitle: true });
         btn.type = 'button';
-        btn.title = `React with ${emoji}`;
+        btn.setAttribute('aria-label', label);
+        bindReactTooltip(btn, iconName, label);
         btn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           closeReactPicker();
@@ -3119,14 +3994,25 @@
         });
         picker.appendChild(btn);
       }
-      if (root.AntsChatTalk && typeof root.AntsChatTalk.table === 'function') {
+      const talk = root.AntsChatTalk;
+      if (talk && typeof talk.canReact === 'function' && talk.canReact()) {
         const moreBtn = createEl('button', 'chat-react-opt chat-react-more-btn', '+');
         moreBtn.type = 'button';
-        moreBtn.title = 'More emoji';
         moreBtn.setAttribute('aria-label', 'More emoji');
+        bindReactTooltip(moreBtn, '', 'More emoji');
         moreBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          openFullReactEmojiPicker(msgId, anchorBtn);
+          closeReactPicker();
+          // The one unified picker, in reaction mode: Unicode entries only (shortcode-only Ants Pack art is filtered out).
+          unifiedReactOpen = talk.openReaction({
+            anchor: anchorBtn,
+            label: 'Add reaction',
+            onPick: (ch) => {
+              unifiedReactOpen = false;
+              if (ctx && typeof ctx.toggleReaction === 'function') ctx.toggleReaction(msgId, ch);
+            },
+            onClose: () => { unifiedReactOpen = false; },
+          });
         });
         picker.appendChild(moreBtn);
       }
@@ -3300,8 +4186,14 @@
         return null;
       }
 
-      const knownNames = (opts && opts.knownNames) || [];
-      const mentionsSelf = !isSys && textMentionsUser(line.text, selfName);
+      const readyNotice = isSys && channel === 'room' && /^@.+, click Ready Up, please\.$/.test(line.text);
+      const names = (opts && opts.knownNames) || [];
+      // Ready notices omit guest decorations, including on multi-word names.
+      const knownNames = readyNotice ? names.map(stripNameDecorations) : names;
+      const mentionName = readyNotice ? stripNameDecorations(selfName) : selfName;
+      const mentionsSelf = readyNotice
+        ? tokenizeMessageText(line.text, knownNames, mentionName).some((seg) => seg.isSelf)
+        : !isSys && textMentionsUser(line.text, selfName);
 
       // Consecutive same-author grouping
       const prevSameAuthor = Boolean(
@@ -3335,7 +4227,7 @@
       }
 
       row.addEventListener('contextmenu', (ev) => {
-        if (ev && ev.target && typeof ev.target.closest === 'function' && ev.target.closest('input, textarea')) {
+        if (ev && ev.target && typeof ev.target.closest === 'function' && ev.target.closest('input, textarea, [contenteditable="true"]')) {
           return;
         }
         ev.preventDefault();
@@ -3352,7 +4244,9 @@
         quote.appendChild(createEl('span', 'chat-reply-quote-arrow', '\u21b3'));
         quote.appendChild(createEl('span', 'chat-reply-quote-author', line.replyTo.author));
         if (line.replyTo.text) {
-          quote.appendChild(createEl('span', 'chat-reply-quote-text', line.replyTo.text));
+          const quoteText = createEl('span', 'chat-reply-quote-text');
+          appendEmojiText(quoteText, line.replyTo.text, { omitTitle: true });
+          quote.appendChild(quoteText);
         }
         quote.addEventListener('click', (ev) => {
           ev.stopPropagation();
@@ -3384,6 +4278,10 @@
 
         const msgText = createEl('span', 'chat-text');
         appendTokenizedText(msgText, line.text, knownNames, selfName);
+        if (!line.inviteCode && isJumboEmojiMessage(line.text)) {
+          msgText.classList.add('is-jumbo-emoji');
+          mainLine.classList.add('has-jumbo-emoji');
+        }
         if (line.inviteCode && !isOutgoing) {
           const joinBtn = createEl('button', 'chat-invite-join-btn', 'Join Lobby');
           joinBtn.type = 'button';
@@ -3447,7 +4345,11 @@
         }
         if (line.text) {
           const msgText = createEl('span', 'chat-text');
-          appendTokenizedText(msgText, line.text, knownNames, selfName);
+          appendTokenizedText(msgText, line.text, knownNames, mentionName);
+          if (!isSys && isJumboEmojiMessage(line.text)) {
+            msgText.classList.add('is-jumbo-emoji');
+            mainLine.classList.add('has-jumbo-emoji');
+          }
           mainLine.appendChild(msgText);
         }
       }
@@ -3467,15 +4369,19 @@
         for (const [emoji, users] of Object.entries(reactionsObj)) {
           if (!Array.isArray(users) || users.length === 0) continue;
           const isMine = Boolean(selfName && users.some((u) => String(u).toLowerCase() === selfName.toLowerCase()));
+          const iconName = emojiName(emoji);
+          const pillLabel = `${users.join(', ')} reacted with ${emojiLabel(emoji)}`;
           const pill = createEl('button', `chat-react-pill${isMine ? ' is-mine' : ''}`);
           pill.type = 'button';
-          pill.title = `${users.join(', ')} reacted with ${emoji}`;
+          pill.setAttribute('aria-label', pillLabel);
+          bindReactTooltip(pill, iconName, pillLabel);
           const icon = createEl('span', 'chat-react-emoji');
-          appendEmojiText(icon, emoji);
+          appendEmojiText(icon, emoji, { omitTitle: true });
           pill.appendChild(icon);
           pill.appendChild(createEl('span', 'chat-react-count', String(users.length)));
           pill.addEventListener('click', (ev) => {
             ev.stopPropagation();
+            hideReactTooltip();
             if (ctx && typeof ctx.toggleReaction === 'function') {
               ctx.toggleReaction(line.id, emoji);
             }
@@ -3613,6 +4519,7 @@
       };
 
       feed.addEventListener('scroll', () => {
+        hideReactTooltip();
         closeOpenActionsRow();
         const near = isFeedNearBottom(feed);
         st.pinned = near;
@@ -3642,6 +4549,7 @@
     }
 
     function afterFeedRendered(feed, hadNewMessage) {
+      hideReactTooltip();
       if (!feed) return;
       const st = feedScrollState.get(feed);
       if (!st) {
@@ -3744,7 +4652,7 @@
 
   return {
     ALLOWED_REACTIONS,
-    emojiNames, appendEmojiText, bindEmojiMotion,
+    emojiNames, emojiUnicode, emojiName, emojiLabel, emojiKeywords, appendEmojiText, replaceUnicodeEmojisWithShortcodes, isJumboEmojiMessage, bindEmojiMotion,
     COMMANDS,
     IGNORED_STORAGE_KEY,
     isAdminRole,

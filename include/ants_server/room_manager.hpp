@@ -348,6 +348,8 @@ public:
     /// The active waiting private lobby rooms that Room::private_listing lists: rooms that their leaders did not make public (including full, starting, and rematch-reserved rooms), for the locked cards of the list.
     /// At most kMaxListedLobbies, in an order made of the rows' own fields (joinable first, then more people, then map, host, numbers, flags and slot) and of nothing else: the pass over the rooms goes by code, and no order may teach anything about a code.
     std::vector<PrivateListing> private_lobbies() const;
+    /// Active running matches occupying numbered lobby slots (`room-N` / `pN-...`) that are not registered on `LiveBoard` (e.g. Fog of War or unrecorded maps): non-streamable metadata so GET /live reflects occupied In Match slots.
+    std::vector<LiveMatch> unlisted_slot_matches() const;
 
     /// The limits per address in force, what they refused (never an address) and how many addresses are counted now; set_address_limits changes the numbers at once (the control interface's POST /limits)
     const AddressLimits& address_limits() const noexcept { return guard_.limits(); }

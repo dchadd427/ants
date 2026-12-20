@@ -4,7 +4,7 @@
 Usage: check_version_consistency.py [--root DIR]
 
   VERSION        one line, MAJOR.MINOR.PATCH (the only place the version is written by hand; CMake generates the C++ header from it)
-  CHANGELOG.md   the top release heading ("## vX.Y.Z - YYYY-MM-DD - title", newest first) is the release in VERSION
+  CHANGELOG.md   the top release heading (titled or bracketed, newest first) is the release in VERSION
   README.md      "Current version: vX.Y.Z" in the first paragraph
 
 Exit code 0: all agree. Exit code 1: at least one disagrees or is missing; every problem is printed with the file that is wrong (and the line), so
@@ -48,7 +48,7 @@ def check(root):
         problems.append("VERSION: must hold exactly one line, found %d non-empty lines" % len([l for l in version_lines if l.strip()]))
 
     sources = [
-        ("CHANGELOG.md", r"^##\s+v(%s)\b" % SEMVER, "a release heading '## vX.Y.Z - YYYY-MM-DD - title' (the top one is the newest release)"),
+        ("CHANGELOG.md", r"^##\s+(?:v|\[(?=[\d.]+\]))(%s)\b" % SEMVER, "a release heading starting with '## vX.Y.Z' or '## [X.Y.Z]' (the top one is the newest release)"),
         ("README.md", r"Current version:\s*\*{0,2}\s*v(%s)\b" % SEMVER, "the text 'Current version: vX.Y.Z' in the first paragraph"),
     ]
     for name, pattern, what in sources:

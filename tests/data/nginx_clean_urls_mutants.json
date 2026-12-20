@@ -11,8 +11,8 @@
     {
       "id": "matches_serves_the_match_page",
       "file": "docker/nginx.conf",
-      "old": "rewrite ^ /matches.html last;",
-      "new": "rewrite ^ /match.html last;",
+      "old": "location = /matches {\n        return 302 /?view=history;",
+      "new": "location = /matches {\n        rewrite ^ /match.html last;",
       "test": "python3 -I tests/scripts/test_nginx_clean_urls.py -f"
     },
     {

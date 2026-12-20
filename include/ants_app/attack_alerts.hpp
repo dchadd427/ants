@@ -30,6 +30,15 @@ inline constexpr int32_t kAttackAlertCoalescePx = kAttackAlertCoalesceTiles * 32
 inline constexpr int32_t kAttackAlertHillFireMarginTiles = 2;   // Hostile fire within 2 tiles of own/allied hill
 inline constexpr uint32_t kAttackAlertJumpTicks = 10u;          // Tick-jump threshold (catch-up / rejoin reset)
 
+/// True when screen pixel `(sx, sy)` falls inside the active camera viewport box `(view_x, view_y, view_w, view_h)`.
+inline bool is_screen_point_in_viewport_box(int32_t sx, int32_t sy,
+                                            int32_t view_x, int32_t view_y,
+                                            int32_t view_w, int32_t view_h) noexcept {
+    if (view_w <= 0 || view_h <= 0) return false;
+    return sx >= view_x && sx < view_x + view_w &&
+           sy >= view_y && sy < view_y + view_h;
+}
+
 enum class AttackAlertKind : uint8_t {
     UnitDamaged = 0,  // Own or allied ant took combat, fire, or bomb damage
     HillRaided = 1,   // Own or allied anthill raided by an enemy Thief
@@ -80,9 +89,10 @@ public:
     }
 
     /// Records or coalesces an attack alert at `(world_x, world_y)` and returns true when the
-    /// cooldown-throttled audio alert cue should be played.
+    /// cooldown-throttled audio alert cue should be played (`allow_audio == false` still records
+    /// the visual minimap pulse without playing audio or consuming the 3s audio cooldown).
     bool record_alert(int32_t world_x, int32_t world_y, uint8_t team_id, bool is_ally,
-                      AttackAlertKind kind, uint64_t now_ms) noexcept {
+                      AttackAlertKind kind, uint64_t now_ms, bool allow_audio = true) noexcept {
         prune(now_ms);
 
         constexpr int64_t kCoalesceSq =
@@ -137,6 +147,10 @@ public:
             count_ = new_count;
         }
 
+        if (!allow_audio) {
+            return false;
+        }
+
         const bool audio_ready = !has_last_audio_ ||
                                  (now_ms >= last_audio_ms_ &&
                                   (now_ms - last_audio_ms_) >= kAttackAlertAudioCooldownMs);
@@ -151,6 +165,15 @@ public:
     /// Inspects one confirmed simulation tick for attacks on own or allied ants and hills.
     /// Strictly uses visible/allied state (zero FoW peeking). Returns true if an audio alert cue should play.
     bool on_tick(const sim::WorldState& world, uint32_t tick, uint64_t now_ms, uint8_t local_team) {
+        return on_tick(world, tick, now_ms, local_team, [](int32_t, int32_t) noexcept { return false; });
+    }
+
+    /// Camera-aware overload: always records visual minimap pulses when `Attack Alerts` is enabled,
+    /// while suppressing the audio cue (`should_play_audio = false`) whenever `is_in_camera_viewport(wx, wy)`
+    /// reports the action is already inside the player's active camera viewport box.
+    template <typename InCameraFn>
+    bool on_tick(const sim::WorldState& world, uint32_t tick, uint64_t now_ms, uint8_t local_team,
+                 InCameraFn&& is_in_camera_viewport) {
         const bool jump = have_tick_ && (tick < last_tick_ || (tick - last_tick_) > kAttackAlertJumpTicks);
         if (jump) {
             reset();
@@ -189,8 +212,11 @@ public:
 
             if (!baseline) {
                 if (friendly && prev.known && a.hp < prev.hp) {
-                    if (record_alert(clamp_x(a.px), clamp_y(a.py), a.player_id,
-                                     a.player_id != local_team, AttackAlertKind::UnitDamaged, now_ms)) {
+                    const int32_t ax = clamp_x(a.px);
+                    const int32_t ay = clamp_y(a.py);
+                    const bool allow_audio = !is_in_camera_viewport(ax, ay);
+                    if (record_alert(ax, ay, a.player_id,
+                                     a.player_id != local_team, AttackAlertKind::UnitDamaged, now_ms, allow_audio)) {
                         should_play_audio = true;
                     }
                 } else if (!friendly &&
@@ -207,8 +233,9 @@ public:
                             break;
                         }
                     }
+                    const bool allow_audio = !is_in_camera_viewport(hx, hy);
                     if (record_alert(hx, hy, a.target_team_id, a.target_team_id != local_team,
-                                     AttackAlertKind::HillRaided, now_ms)) {
+                                     AttackAlertKind::HillRaided, now_ms, allow_audio)) {
                         should_play_audio = true;
                     }
                 }
@@ -242,8 +269,9 @@ public:
                                 std::find(seen_hill_fires_.begin(), seen_hill_fires_.end(), tile_key) == seen_hill_fires_.end()) {
                                 const int32_t fx = clamp_x(tx * 32 + 16);
                                 const int32_t fy = clamp_y(ty * 32 + 16);
+                                const bool allow_audio = !is_in_camera_viewport(fx, fy);
                                 if (record_alert(fx, fy, hill.team_id, hill.team_id != local_team,
-                                                 AttackAlertKind::HillFired, now_ms)) {
+                                                 AttackAlertKind::HillFired, now_ms, allow_audio)) {
                                     should_play_audio = true;
                                 }
                             }

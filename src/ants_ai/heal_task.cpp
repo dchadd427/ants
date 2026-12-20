@@ -6,6 +6,7 @@
 
 #include "ants_ai/defence.hpp"
 #include "ants_ai/standard_bot.hpp"
+#include "ants_ai/tactics_guards.hpp"
 
 namespace ants::ai {
 
@@ -98,6 +99,8 @@ void HealTask::step(TaskContext& c) {
         return c.map.reaches_hill(joined, a.tile, a.type);
     };
     std::vector<uint32_t> go;                                                    // the ants that are ordered at this look
+    // (#457) a critically hurt ant that stands idle on the mound beside the entrance (not on it, not in its enter clip) is not going in by itself: it is clicked onto the entrance
+    const auto stalled_on_mound = [&](const AntView& a) { return a.hp <= kDoorHp && a.idle() && a.tile != hill.entrance; };
 
     // 1. the ants held: healed or gone (given back), given up on, or ordered again
     for (auto it = jobs_.begin(); it != jobs_.end();) {
@@ -130,7 +133,7 @@ void HealTask::step(TaskContext& c) {
         const Seen before = sample(*a, walk);
         const bool grew = before.walk >= 0 && walk > before.walk;
         const bool due = job.orders == 0 || now >= job.last_order + kReorderTicks;
-        if (a->takes_orders() && a->state != sim::UnitState::Stunned && a->tile.chebyshev_dist(hill.entrance) > kMoundTiles && (a->idle() || grew) && due && job.orders < kMaxOrders && walk >= 0 && reaches(*a)) {
+        if (a->takes_orders() && a->state != sim::UnitState::Stunned && (a->tile.chebyshev_dist(hill.entrance) > kMoundTiles || stalled_on_mound(*a)) && (a->idle() || grew) && due && job.orders < kMaxOrders && walk >= 0 && reaches(*a)) {
             go.push_back(it->first);
             job.last_order = now;
             ++job.orders;
@@ -145,7 +148,7 @@ void HealTask::step(TaskContext& c) {
         const Seen before = sample(a, walk);
         const bool gone_ant = gone_heal && a.hp <= plan.gone_heal_hp && a.idle() && walk >= 0 && walk <= plan.gone_heal_walk;     // (an idle hurt ant, with the food gone)
         if ((a.hp > plan.heal_hp && !gone_ant) || left_alone_.count(a.id) != 0) continue;
-        if (!a.takes_orders() || a.state == sim::UnitState::Stunned || a.tile.chebyshev_dist(hill.entrance) <= kMoundTiles) continue;
+        if (!a.takes_orders() || a.state == sim::UnitState::Stunned || (a.tile.chebyshev_dist(hill.entrance) <= kMoundTiles && !stalled_on_mound(a))) continue;
         const bool nearer = a.state == sim::UnitState::Walking && before.walk >= 0 && walk >= 0 && walk < before.walk;      // heading for the hill
         if (a.hp == 1 && nearer) continue;                                       // the engine walks an ant with 1 hit point home by itself
         const auto recent = hurt_.find(a.id);

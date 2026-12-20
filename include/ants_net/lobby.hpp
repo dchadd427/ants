@@ -59,8 +59,8 @@
 // (8) Public rooms (protocol 22, docs/NETWORK_PORT.md "Protocol 22"). A new lobby room is private. The leader of an open lobby room, while its START does not wait, makes it public or private with VisibilityMsg (within a budget of its
 // own: flood.hpp); the Room message shows it (kRoomPublic) and the server lists the room (is_public(), listed_age_ms()). A room whose people have done nothing with it for Config::public_idle_ms (activity() has not moved: answered pings are no
 // use) becomes private by itself, unlist_count() counts those; a Visibility that says public to a public room is the leader's page looking at it still, and counts as use, so it keeps the room public.
-// A room is public because its leader said so: when another person leads (the leader left or was thrown out), it is private again and the new leader chooses for itself. The rematch's lobby keeps the choice: a public
-// room is public again for its leader of the match (Rematch::public_by), who leads again when back; while nobody is back it is not listed (a kept seat is not an open place).
+// Public visibility follows the room across leader changes. The next leader can change it.
+// A public rematch keeps its listing preference while it waits for the first returning player.
 //
 // (9) Ready up (protocol 27, docs/READY_UP.md). A person who is a page and does not lead says Ready (ReadyMsg, within a budget of its own: flood.hpp); the room shows the marks to everybody (RoomMsg::ready) and the leader's StartRequest is
 // not taken until every such person has said it (the leader is told who has not: kNoticeNotReady). The leader does not ready, a computer player is always ready, and a person whose game is open needs no Ready. A map, a plan or a color move
@@ -95,9 +95,8 @@ inline constexpr uint32_t kLobbyPublicIdleMs = 30u * 60u * 1000u;
 inline constexpr uint32_t kLobbyListedAgeCapMs = 30u * 24u * 3600u * 1000u;
 /// ... and a guest of a lobby room is forgiven one violation and one ignored request of each kind this often (HostLobby::Config::forgive_ms): a lobby lives as long as its people stay
 inline constexpr uint32_t kLobbyForgiveMs = 60u * 1000u;
-/// ... and a lobby room that the server opened again after its match (the rematch) holds the seat of a person of the match for their key this long at the most (HostLobby::Config::reserve_ms): the life of a key in
-/// the browser (ants_app's kRejoinMaxAgeMs)
-inline constexpr uint32_t kLobbyReserveMs = 3u * 3600u * 1000u;
+/// ... and post-match reopened lobby rooms never reserve or lock seats (`kLobbyReserveMs = 0u`): all open slots are immediately joinable by anyone.
+inline constexpr uint32_t kLobbyReserveMs = 0u;
 
 /// What a lobby room's match was made of (HostLobby::rematch), for the lobby room that the server opens again with the same code when the match is over (HostLobby::reopen): the plan (the map, what each
 /// color is, the teams, the game mode), whether the room was public and every person of the match with the seat, name, key, place in the order of the Welcomes and platform that the room gave them.
@@ -462,6 +461,7 @@ private:
         uint32_t forgive_at_ms{0};               // a lobby room: when one violation and one ignored request of each kind are forgiven next
         bool reserved{false};                    // a lobby room that was opened again after its match: the seat waits for its person of the match (see (7) above), since reserved_since_ms
         uint32_t reserved_since_ms{0};
+        bool game_handoff{false};                // a lobby room whose seat took over as kClientGame during starting_.active: closing/leaving before Begun aborts the start handoff back to the lobby
     };
     struct Starting {                            // the leader's START of a lobby room, while it waits for every person's game
         bool active{false};
@@ -472,6 +472,11 @@ private:
         Connection* conn;
         uint32_t since_ms;
         std::string address;
+    };
+    struct RematchReturn {
+        uint8_t seat{255};
+        SeatKey key{};
+        uint32_t order{0};
     };
     void broadcast_room();
     void broadcast(const std::vector<uint8_t>& msg);
@@ -501,11 +506,12 @@ private:
     // The lobby room (protocol 16)
     /// A guest sits in the seat: connected, held or reserved
     bool person(uint8_t seat) const noexcept { return guests_[seat].conn != nullptr || guests_[seat].held || guests_[seat].reserved; }
-    void hold_guest(uint8_t seat, uint32_t now_ms);
+    void hold_guest(uint8_t seat, uint32_t now_ms, bool announce = true);
     void expire_orphans(uint32_t now_ms);                                 // the rematch: kept seats that no results screen holds end after hold_ms when no person of the match is in the room and somebody else is
     void unhook_reserved(uint8_t seat);                                   // the rematch: the connection of a reserved seat ended (the results screen closed): the seat stays reserved
     bool anyone_back() const noexcept;                                    // the rematch: a person of the match sits in the room and is back (a newcomer whom they let in does not count)
     bool of_match(uint8_t seat) const noexcept;                           // ... the guest of this seat is a person of the match (its place in the order is the match's, match_order_)
+    bool rematch_has_order(uint32_t order) const noexcept;                // ... true while a person of the match with `order` has not returned yet
     std::string not_back_notice() const;                                  // the rematch: the leader's notice of a START that waits for the persons who are not back
     void forgive(Guest& g, uint32_t now_ms) const noexcept;
     bool apply_plan(const PlanMsg& plan);                    // false: refused as a whole (fog with a computer player), the leader is told
@@ -523,6 +529,7 @@ private:
     bool start_possible() const noexcept;
     void arm_start(uint8_t seat, uint32_t now_ms);
     void pump_start(uint32_t now_ms);
+    void abort_start_handoff(uint8_t returning_seat, uint32_t now_ms, bool hold_returning);
     void sync_room_flags();
 
     Config cfg_;
@@ -539,6 +546,8 @@ private:
     std::vector<Event> events_;
     uint32_t joins_{0};                      // the Welcomes sent so far (Guest::join_order)
     uint32_t match_order_{0};                // the rematch: the last place in the order of a person of the match (a guest with a later one is a newcomer); 0 for a room that was not opened again
+    bool reopened_{false};                   // true once reopen() initialized this lobby room from a finished match
+    std::vector<RematchReturn> rematch_people_;  // non-blocking return affinity (preferred color, key, join order) for players returning from the finished match
     uint32_t ignored_start_requests_{0};
     uint32_t ignored_seat_moves_{0};
     uint32_t seat_moves_{0};
@@ -551,7 +560,7 @@ private:
     uint32_t removals_{0};
     bool public_{false};                     // protocol 22: the room is public (a lobby room only) ...
     uint32_t listed_ms_{0};                  // ... since this time of the clock of the pass that heard the leader
-    uint32_t public_by_{0};                  // ... by the guest with this join_order, the leader who said so: when somebody else leads, the room is private again (elect_leader)
+    uint32_t public_by_{0};                  // join order carrying the public choice across a rematch (elect_leader)
     uint32_t ignored_visibility_{0};
     uint32_t visibility_acts_{0};
     uint32_t ignored_ready_{0};

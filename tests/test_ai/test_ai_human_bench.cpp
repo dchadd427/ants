@@ -1255,8 +1255,6 @@ void run_human_bench_tests() {
     } TEST_END();
 
     TEST_CASE("AI62.25 Synchronized staging, earlier replacement hatch, bounded spending and predator arena outcome") {
-        sim::SimulationEngine sim;
-        empty_field(sim, 6228);
         {
             sim::SimulationEngine field;
             empty_field(field, 6229);
@@ -1277,19 +1275,27 @@ void run_human_bench_tests() {
             far.tile = {5, 20};
             ASSERT_TRUE(trade.regroup_tile(front, snapshot.others().front(), {&front, &far}, 3).x < 0);
         }
-        sim.set_player_eggs(0, 4);
-        sim.set_player_score(0, 400);
-        for (int i = 0; i < 3; ++i) sim.spawn_unit(0, sim::AntType::Worker, {12 + i, 10});
-        sim.spawn_unit(1, sim::AntType::Worker, {30, 30});
-        const MapInfo map(sim);
-        StandardBot bot(plan_for(Level::Hard));
-        bot.start(BotContext{0, Profile{}, 1, &map});
-        Orders orders;
-        const auto view = BotView::build(sim, 0, &map);
-        bot.think(view, orders);
-        ASSERT_EQ(bot.hatch().hatches_ordered(), 1u);
-        bot.think(view, orders);
-        ASSERT_EQ(bot.hatch().hatches_ordered(), 1u);
+        // the replacement hatch of a seat with three ants: it hatches once where the newborn pays (behind, with food left), and since #460 not in the lead (AI66.6)
+        for (const bool leading : {false, true}) {
+            sim::SimulationEngine hatch_field;
+            empty_field(hatch_field, 6228);
+            hatch_field.set_player_eggs(0, 4);
+            hatch_field.set_player_score(0, 400);
+            hatch_field.set_player_score(1, leading ? 0 : 1000);
+            add_pile(hatch_field, 40, 40, 40, 30);                                                  // (food left for the newborn to earn its 200 points back)
+            for (int i = 0; i < 3; ++i) hatch_field.spawn_unit(0, sim::AntType::Worker, {12 + i, 10});
+            hatch_field.spawn_unit(1, sim::AntType::Worker, {30, 30});
+            const MapInfo map(hatch_field);
+            StandardBot bot(plan_for(Level::Hard));
+            bot.start(BotContext{0, Profile{}, 1, &map});
+            Orders orders;
+            const auto view = BotView::build(hatch_field, 0, &map);
+            bot.think(view, orders);
+            ASSERT_EQ(bot.hatch().hatches_ordered(), leading ? 0u : 1u);
+            bot.think(view, orders);
+            ASSERT_EQ(bot.hatch().hatches_ordered(), leading ? 0u : 1u);
+            ASSERT_TRUE(!leading || bot.hatch().hatches_declined() >= 1u);
+        }
         ASSERT_FALSE(known_bot_kind("predator"));
         ASSERT_EQ(bench::bench_kind_of("PREDATOR"), std::string("predator"));
         const auto result = play_human_match("TREASURE", 7, false, 4800, false, "predator");

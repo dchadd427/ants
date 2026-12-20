@@ -168,6 +168,8 @@ void Application::dispatch_gamepad_action(const GamepadAction& action) {
         mouse_screen_y_ = y;
         mouse_has_moved_ = true;
         pointer_outside_ = false;
+        pointer_left_explicitly_ = false;
+        touch_pointer_lifted_ = false;
         if (feed_game_menu_panel(ev)) return;
         if (state_ == AppState::StartMenu) {
             handle_menu_event(ev);
@@ -198,6 +200,8 @@ void Application::dispatch_gamepad_action(const GamepadAction& action) {
         mouse_screen_y_ = y;
         mouse_has_moved_ = true;
         pointer_outside_ = false;
+        pointer_left_explicitly_ = false;
+        touch_pointer_lifted_ = false;
         if (feed_game_menu_panel(ev)) return;
         if (state_ == AppState::Loading) {
             if (type == SDL_MOUSEBUTTONDOWN) finish_loading();

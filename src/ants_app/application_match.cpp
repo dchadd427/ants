@@ -225,18 +225,18 @@ void Application::enter_match(bool rejoin) {
     scorecard_.hide();
 #if !defined(__EMSCRIPTEN__)
     if (on_back_to_room_ && on_back_to_hub_) {
-        scorecard_.set_room_choice_labels("Back to the room", "Back to Ants & Uncles");
+        scorecard_.set_room_choice_labels("Back to Lobby", "");
     } else if (launched_from_external_lobby()) {
-        scorecard_.set_room_choice_labels("Back to Lobby", "Back to Ants & Uncles");
+        scorecard_.set_room_choice_labels("Back to Lobby", "");
     } else if (menu_enabled_) {
-        scorecard_.set_room_choice_labels("Back to Lobby", network_active() ? "Leave Room" : "Main Menu");
+        scorecard_.set_room_choice_labels("Back to Lobby", network_active() ? "" : "Main Menu");
     } else if (config_.start_in_map_select) {
-        scorecard_.set_room_choice_labels("Back to Lobby", "Leave Game");
+        scorecard_.set_room_choice_labels("Back to Lobby", network_active() ? "" : "Leave Game");
     } else {
-        scorecard_.set_room_choice_labels("Back to the room", "Back to Ants & Uncles");
+        scorecard_.set_room_choice_labels("Back to Lobby", "");
     }
 #else
-    scorecard_.set_room_choice_labels("Back to the room", "Back to Ants & Uncles");
+    scorecard_.set_room_choice_labels("Back to Lobby", "");
 #endif
     match_over_handled_ = false;
     local_match_reported_ = network_active();                               // (a game on this computer tells the page at its first tick: once; a match of a room never does, also when it is left before the page is gone)
@@ -285,6 +285,7 @@ void Application::enter_match(bool rejoin) {
     begin_opening_fly_in(bypass_fly_in);
     apply_match_fullscreen(true);
     update_mouse_grab();
+    refresh_transition_cursor();
 }
 
 // The names of the teams reach every place that shows one: the simulation's texts (alliances, drop-outs, the chat log), the HUD's score labels,
@@ -504,7 +505,9 @@ void Application::back_to_room() {
     if (!on_back_to_room_ && !on_back_to_hub_) {
         if (launched_from_external_lobby()) {
             std::cerr << "[ANTS_EXIT_ACTION] back_to_lobby\n" << std::flush;
-            leave_network_match();
+            stop_bots();
+            net_end_session(std::string());
+            net_.reset();
             is_running_ = false;
             return;
         }
@@ -727,6 +730,10 @@ void Application::quit() {
         return_to_map_select();
         return;
     }
+    if (launched_from_external_lobby() && !on_back_to_room_ && !on_back_to_hub_ && !match_running()) {
+        back_to_room();
+        return;
+    }
     if (net_) net_->leave();
     is_running_ = false;
 #endif
@@ -740,6 +747,7 @@ void Application::enter_map_select() {
     apply_match_fullscreen(false);
     update_mouse_grab();
     update_picture();                                        // (the whole canvas, as every screen)
+    refresh_transition_cursor();
     closing_click_pending_ = false;                          // (close_quick_help() sets it after this call)
     map_select_.enter();
     pending_setup_map_name_.clear();

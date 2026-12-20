@@ -310,6 +310,8 @@ class Store(StoreBase):
                 gone += self.db.execute("DELETE FROM lines WHERE id IN (SELECT id FROM lines WHERE id <= (SELECT id FROM lines ORDER BY id DESC LIMIT 1 OFFSET ?) LIMIT ?)",
                                         (self.max_lines, chunk - gone)).rowcount
             self.db.execute("DELETE FROM mutes WHERE until <= ?", (now,))
+            if self.has_guest_bans():
+                self.db.execute("DELETE FROM guest_bans WHERE until > 0 AND until <= ?", (now,))
             ended = [r[0] for r in self.db.execute("SELECT DISTINCT account FROM sessions WHERE expires <= ?", (now,))]
             self.db.execute("DELETE FROM sessions WHERE expires <= ?", (now,))
             self.drop_pictures_without_login(ended, now)
@@ -1683,6 +1685,23 @@ class Store(StoreBase):
             if done:
                 self.write_note(note)
             return done
+
+    def has_guest_bans(self):
+        return self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'guest_bans'").fetchone() is not None
+
+    def guest_bans(self):
+        if not self.has_guest_bans():
+            return []
+        self.db.execute("DELETE FROM guest_bans WHERE until > 0 AND until <= ?", (int(self.clock()),))
+        return self.db.execute("SELECT address, until FROM guest_bans").fetchall()
+
+    def set_guest_ban(self, address, until, note):
+        with self.transaction():
+            self.db.execute("CREATE TABLE IF NOT EXISTS guest_bans (address TEXT PRIMARY KEY, until INTEGER NOT NULL)")
+            self.db.execute("DELETE FROM guest_bans WHERE address = ? OR (until > 0 AND until <= ?)", (address, int(self.clock())))
+            if until is not None:
+                self.db.execute("INSERT INTO guest_bans (address, until) VALUES (?, ?)", (address, until))
+            self.write_note(note)
 
     def is_banned(self, account):
         return self.db.execute("SELECT 1 FROM bans WHERE account = ?", (account,)).fetchone() is not None

@@ -238,7 +238,18 @@ test('buildPlayerContextActions enforces self, lobby, presence, ignore, and mod/
       { selfName: 'Alice', selfRole: 'none', inLobby: true, lobbyRoomCode: 'room-1', lobbyIsLeader: true }
     )
   );
-  assert.ok(hostSeatIds.includes('lobby-kick'));
+  assert.deepEqual(hostSeatIds.filter(id => id.startsWith('lobby-')), ['lobby-swap', 'lobby-host', 'lobby-kick']);
+  for (const isGuest of [true, false]) {
+    const seat = { name: 'Bob', isGuest, isLobbySeat: true, seatIndex: 1 };
+    const viewer = { selfName: 'Alice', inLobby: true, lobbyIsLeader: true };
+    const hostItems = (p, v) => chatPlus.buildPlayerContextActions(p, v).find(section => section.id === 'lobby')?.items;
+    const items = hostItems(seat, viewer);
+    assert.deepEqual(items.map(item => item.label), ['Swap Seat', 'Make Host', 'Kick from Lobby']);
+    assert.equal(items[2].danger, true);
+    assert.equal(hostItems(seat, { ...viewer, lobbyIsLeader: false }), undefined);
+    assert.equal(hostItems({ ...seat, isSelf: true }, viewer), undefined);
+    assert.equal(hostItems({ ...seat, isLobbySeat: false }, viewer), undefined);
+  }
 
   // Mod clicking normal user sees mod actions (no ban), but NOT on another Mod
   const modOnUser = flatten(
@@ -273,7 +284,7 @@ test('buildPlayerContextActions enforces self, lobby, presence, ignore, and mod/
   assert.equal(chatPlus.resolveModerationTargetToken({ name: 'Display Name', username: 'actualuser' }), 'actualuser');
   assert.equal(chatPlus.resolveModerationTargetToken({ name: 'Display Name' }), '"Display Name"');
 
-  // Guests expose only safe actions (#107 allows Lobby Invite when viewer is in a lobby; no DM/ignore/history/moderation)
+  // Guest rows without live handles expose only safe actions.
   const guestIdsInLobby = flatten(
     chatPlus.buildPlayerContextActions(
       { name: 'Guest 482913', guest: true, role: 'none', state: 'look' },
@@ -931,25 +942,25 @@ test('Section 26: Mobile long-press reveals out-of-flow actions, cancels on move
   assert.equal(row1.classList.contains('is-actions-open'), false, 'Escape dismisses open actions');
 });
 
-test('Section 26: chat_talk.js 879-emoji kit + voice-to-text mount, ASCII room limit, and mic hiding', () => {
+test('Section 26: chat_talk.js 61-icon golden-glass pack + voice-to-text mount, ASCII room limit, and mic hiding', () => {
   const talk = require(path.join(CLIENT_DIR, 'renderer', 'chat_talk.js'));
   const tab = talk.table();
-  assert.equal(tab.all.length, 879, 'chat_talk must carry all 879 Unicode 9 single-codepoint emojis');
-  assert.equal(tab.groups.length, 8, 'chat_talk must have 8 emoji categories');
+  assert.equal(tab.all.length, 61, 'chat_talk must carry all 61 custom Nano Banana golden-glass emojis');
+  assert.equal(tab.groups.length, 3, 'chat_talk must have 3 golden-glass emoji categories (ants, reactions, hype)');
 
   const antResults = talk.search(tab, 'ant');
-  assert.ok(antResults.some((e) => e.name === 'Ant'), 'keyword search finds Ant emoji');
+  assert.ok(antResults.some((e) => e.id === 'ant') && antResults.some((e) => e.id === 'thiefant'), 'keyword search finds all ant-class golden-glass emojis');
 
   // Room chat ASCII-only speak strips non-ASCII and respects 100-char limit
   const spoken = talk.speak('hi', 'hello \u{1F41C} world <script>', '', 100, true);
   assert.equal(spoken.value, 'hi hello world script', 'ASCII-only room voice strips non-ASCII & angle brackets');
 
-  // Mic recognition gate: enabled on HTTPS and Electron/file:// secure contexts; hidden when insecure or unsupported
+  // Mic recognition gate: Web SpeechRecognition enabled on secure web contexts; Electron skips keyless Chromium SpeechRecognition and uses native OS dictation guidance (#464)
   function FakeRec() {}
   assert.equal(talk.recognition({ isSecureContext: true, SpeechRecognition: FakeRec, location: { protocol: 'https:' }, navigator: { userAgent: 'Chrome/130' } }), FakeRec);
   assert.equal(talk.recognition({ isSecureContext: false, SpeechRecognition: FakeRec, location: { protocol: 'http:' } }), null);
-  assert.equal(talk.recognition({ isSecureContext: true, SpeechRecognition: FakeRec, location: { protocol: 'file:' }, navigator: { userAgent: 'Mozilla/5.0 Electron/45.0' } }), FakeRec);
-  assert.equal(talk.recognition({ isSecureContext: true, SpeechRecognition: FakeRec, location: { protocol: 'https:' }, navigator: { userAgent: 'Mozilla/5.0 Electron/45.0' } }), FakeRec);
+  assert.equal(talk.recognition({ isSecureContext: true, SpeechRecognition: FakeRec, location: { protocol: 'file:' }, navigator: { userAgent: 'Mozilla/5.0 Electron/45.0' } }), null);
+  assert.ok(talk.nativeDictationHint({ isSecureContext: true, location: { protocol: 'file:' }, navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Electron/45.0' } }));
   assert.equal(talk.recognition({ isSecureContext: true, location: { protocol: 'https:' } }), null);
 
   // Mount order check: global gets [Emoji, Mic] before Send; room gets [Mic] only before Send
@@ -1017,9 +1028,10 @@ test('Section 26: chat_talk.js 879-emoji kit + voice-to-text mount, ASCII room l
   const rInput = makeSimpleEl('input');
   const rSend = makeSimpleEl('button'); rSend.type = 'submit';
   rForm.appendChild(rInput); rForm.appendChild(rSend);
-  const rMount = talk.mount({ doc: fakeDoc, win: fakeWin, dock: { root: rForm, field: rInput }, send: rSend, limit: 100, emoji: false, asciiOnly: true });
-  assert.equal(rMount.emoji, null, 'room chat must NOT mount emoji picker');
-  assert.ok(rMount.mic, 'room chat mounts mic when SpeechRecognition is available');
+  const rMount = talk.mount({ doc: fakeDoc, win: fakeWin, dock: { root: rForm, field: rInput }, send: rSend, limit: 100, emoji: true, reactions: false, pickId: 'gt-pick-room', asciiOnly: true });
+  assert.ok(rMount.emoji && rMount.mic, 'room chat mounts both unified emoji picker (#478) and mic when SpeechRecognition is available');
+  assert.equal(rMount.pick.id, 'gt-pick-room');
+  assert.equal(rMount.react({ onPick() {} }), false, 'room chat picker is composer-only (not a global reaction host)');
 });
 
 test('Issue #71: canDeleteChatMessage role hierarchy, subtle two-step delete button, and app.js wiring', () => {
@@ -1395,7 +1407,7 @@ test('#95 & #107 client platform formatter, guest menu actions, and wiring check
   assert.equal(chatPlus.formatClientPlatform('electron-linux'), 'Desktop (Linux)');
   assert.equal(chatPlus.formatClientPlatform('evil-os'), '');
 
-  // Guest context menu: Invite to Lobby (when in lobby) + Copy Name only; no whisper/ban/mute
+  // Without an authenticated viewer, a cached admin role grants no powers.
   const guestMenuInLobby = chatPlus
     .buildPlayerContextActions(
       { name: 'GuestFox (Guest)', isGuest: true, guestHandle: 'g4' },
@@ -1405,7 +1417,7 @@ test('#95 & #107 client platform formatter, guest menu actions, and wiring check
   assert.deepEqual(guestMenuInLobby, ['invite', 'copy']);
 
   const chatPlusSrc = readClientFile('renderer/chat_plus.js');
-  assert.ok(chatPlusSrc.includes('chat-react-more-btn') && chatPlusSrc.includes('openFullReactEmojiPicker'), '#105 expanded reaction picker wired');
+  assert.ok(chatPlusSrc.includes('chat-react-more-btn') && chatPlusSrc.includes('openReaction') && !chatPlusSrc.includes('openFullReactEmojiPicker'), '#105 expanded reaction picker wired to the one unified picker (#363)');
   assert.ok(chatPlusSrc.includes('player-ctx-client'), '#95 Admin/Mod-only client platform header wired');
 
   const appSrc = readClientFile('renderer/app.js');
@@ -1505,6 +1517,20 @@ test('#105, #107, #95 live dev_stack.js /hub/ws: expanded emojis, guest invite w
     const gWhisper = await guest.waitFor((m) => m.t === 'whisper' && m.inviteCode === 'room-8');
     assert.equal(gWhisper.from, 'AliceTwo');
     assert.equal(gWhisper.toGuest, guestFrame.h);
+
+    const token = chatPlus.resolveModerationTargetToken({ guest: true, guestHandle: guestFrame.h });
+    const say = (peer, text) => peer.ws.send(JSON.stringify({ t: 'say', text }));
+    say(alice, '/kick ' + token);
+    await alice.waitFor((m) => m.t === 'err' && m.code === 'power');
+    say(admin, '/mute ' + token + ' 5');
+    await guest.waitFor((m) => m.t === 'guest_mute' && m.seconds === 300);
+    say(guest, 'hello');
+    await guest.waitFor((m) => m.t === 'err' && m.code === 'muted');
+    say(admin, '/unmute ' + token);
+    await guest.waitFor((m) => m.t === 'guest_mute' && m.seconds === 0);
+    say(admin, '/kick ' + token);
+    await guest.waitFor((m) => m.t === 'bye' && m.why === 'kicked');
+    await alice.waitFor((m) => m.t === 'line' && m.sys && m.text.endsWith(' was kicked.'));
   } finally {
     for (const s of openSockets) {
       try { s.terminate(); } catch (_e) {}
@@ -1513,4 +1539,19 @@ test('#105, #107, #95 live dev_stack.js /hub/ws: expanded emojis, guest invite w
     try { srv.closeAllConnections?.(); } catch (_e) {}
     await new Promise((resolve) => srv.close(resolve));
   }
+});
+
+test('#515 guest actions require authenticated staff and target the exact live row', () => {
+  const guest = { name: 'Guest 651643', guest: true, guestHandle: 'g42', rowId: 42 };
+  const actions = (selfRole, extra = {}, player = guest) => chatPlus.buildPlayerContextActions(
+    player, { authenticated: true, selfName: 'DevAdmin', selfRole, ...extra }
+  ).filter((s) => s.id === 'moderation').flatMap((s) => s.items.map((item) => item.id));
+  const mod = ['mute-5', 'mute-15', 'mute-60', 'unmute', 'kick'];
+  assert.deepEqual(actions('mod'), mod);
+  assert.deepEqual(actions('admin'), [...mod, 'ban', 'ban-custom']);
+  assert.deepEqual(actions('none'), []);
+  assert.deepEqual(actions('admin', { authenticated: false }), []);
+  assert.deepEqual(actions('admin', { selfGuestHandle: 'g42' }), []);
+  assert.deepEqual(actions('mod', {}, { ...guest, guestHandle: '' }), []);
+  assert.equal(chatPlus.resolveModerationTargetToken(guest), 'guest:g42');
 });

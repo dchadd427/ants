@@ -379,6 +379,7 @@ class Hub:
         await self.chat.sync_deletions_async(self.run_db)
 
     async def start(self, host, port):
+        self.chat.restore_guest_bans(await self.run_db(self.store.guest_bans))
         self.server = await asyncio.start_server(self.handle, host, port, limit=8192, backlog=128)
         self.port = self.server.sockets[0].getsockname()[1]
         await self.converter.resolve_peers()
@@ -492,6 +493,13 @@ class Hub:
                 raise http.HttpError(429, "rate", {"Retry-After": "5"})
             client_pending_key = address
             path = request.split()[0]
+            if path == "/hub/game/gate":
+                if request.method != "GET":
+                    raise http.HttpError(405, "method")
+                who = await asyncio.wait_for(self.sessions.identify(request.headers), self.limits.identify_seconds)
+                if await self.entry_restriction(who, address):
+                    raise http.HttpError(403, "restricted")
+                return writer.write(http.response(204))
             if path == aidoor.WS_PATH:
                 tab = await self.ai.relay.upgrade(request, writer, address)            # (the socket of an armed Map Maker tab: its own limits and frames, docs/MAP_AI.md)
                 release()
@@ -642,6 +650,10 @@ class Hub:
         """Shard directory, merged lobbies/live/busy views, and drain-aware placement (`/hub/shards*`, hub/shards.py)."""
         writer.write(await self.shards.serve(request, self.address_of(request.headers, writer)))
 
+    async def entry_restriction(self, identity, address):
+        banned = identity is not None and await self.run_db(self.store.is_banned, identity.account_id)
+        return self.chat.restriction(identity, address, banned)
+
     async def upgrade(self, request, reader, writer):
         """Check the handshake and take the socket in: an HttpError says no; otherwise the 101 and the welcome are written and the Peer is returned."""
         h = request.headers
@@ -695,9 +707,18 @@ class Hub:
                         names = await self.chat.usernames_async([l.account for l in lines], self.run_db)
                 if len(self.chat.peers) >= self.limits.sockets_total:
                     raise http.HttpError(503, "full", {"Retry-After": "30"})
-                peer = Peer(self, writer, address, self.log.tag(address), identity, self.clock())
-                self.chat.peers.add(peer)
-                writer.write(http.response(101, headers={"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Accept": ws.accept_key(key)}))
+            refusal = await self.entry_restriction(identity, address)
+            if len(self.chat.peers) >= self.limits.sockets_total:
+                raise http.HttpError(503, "full", {"Retry-After": "30"})
+            peer = Peer(self, writer, address, self.log.tag(address), identity, self.clock())
+            writer.write(http.response(101, headers={"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Accept": ws.accept_key(key)}))
+            if refusal:
+                # Browsers hide failed upgrade bodies. Send only the notice, never a welcome or presence.
+                peer.send_text(chatmod.dumps(refusal))
+                peer.close(1000, refusal["why"])
+                return peer
+            self.chat.peers.add(peer)
+            if self.db_adapter is not None:
                 peer.send_text(chatmod.dumps(self._welcome_payload(peer, names=names, nick_row=nick_row, want_picture=False)))
                 self.chat.commands.send_list(peer)
                 await self.chat.people.send_list_async(peer, self.run_db, force=False)
@@ -706,9 +727,6 @@ class Hub:
                 if identity is not None and pictures is not None:
                     await pictures.want_async(identity.account_id)
             else:
-                peer = Peer(self, writer, address, self.log.tag(address), identity, self.clock())
-                self.chat.peers.add(peer)
-                writer.write(http.response(101, headers={"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Accept": ws.accept_key(key)}))
                 peer.send_text(chatmod.dumps(self._welcome_payload(peer)))
                 self.chat.commands.send_list(peer)                       # (the commands that the account has: none for a reader)
                 self.chat.people.send_list(peer, force=False)            # (the account's alerts, for the bell: none for a reader, and nothing when the list is empty)
@@ -743,6 +761,9 @@ class Hub:
         game_proto = self.shards.live_protocol() if getattr(self, "shards", None) is not None else None
         if game_proto is not None:
             frame["game_protocol"] = game_proto
+        game_ver = self.shards.live_version() if getattr(self, "shards", None) is not None else None
+        if game_ver is not None:
+            frame["game_version"] = game_ver
         return frame
 
     def store_trouble(self, error):

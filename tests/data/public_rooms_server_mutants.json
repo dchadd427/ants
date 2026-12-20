@@ -42,26 +42,6 @@
    "test": "ANTS_TEST_FILTER=S3.23 timeout 900 ./build/tests/test_server/test_server && ANTS_TEST_FILTER=S3.24 timeout 900 ./build/tests/test_server/test_server"
   },
   {
-   "id": "listing_reserved_flag_missing",
-   "file": "src/ants_server/room.cpp",
-   "old": "out.reserved = lobby_.any_reserved();",
-   "new": "out.reserved = false;",
-   "build": [
-    "test_server"
-   ],
-   "test": "ANTS_TEST_FILTER=S3.23 timeout 900 ./build/tests/test_server/test_server && ANTS_TEST_FILTER=S3.24 timeout 900 ./build/tests/test_server/test_server"
-  },
-  {
-   "id": "listing_reserved_flag_always_true",
-   "file": "src/ants_server/room.cpp",
-   "old": "out.reserved = lobby_.any_reserved();",
-   "new": "out.reserved = true;",
-   "build": [
-    "test_server"
-   ],
-   "test": "ANTS_TEST_FILTER=S3.23 timeout 900 ./build/tests/test_server/test_server && ANTS_TEST_FILTER=S3.24 timeout 900 ./build/tests/test_server/test_server"
-  },
-  {
    "id": "listing_held_only_listed",
    "file": "src/ants_server/room.cpp",
    "old": "        return lobby_.connected() > 0 || (lobby_.starting() && lobby_.present() > 0);",
@@ -84,8 +64,8 @@
   {
    "id": "joinable_ignores_free",
    "file": "include/ants_server/room.hpp",
-   "old": "bool joinable() const noexcept { return free_colors > 0 && !starting && !reserved; }",
-   "new": "bool joinable() const noexcept { return !starting && !reserved; }",
+   "old": "bool joinable() const noexcept { return free_colors > 0 && !starting; }",
+   "new": "bool joinable() const noexcept { return !starting; }",
    "build": [
     "test_server"
    ],
@@ -94,18 +74,8 @@
   {
    "id": "joinable_ignores_starting",
    "file": "include/ants_server/room.hpp",
-   "old": "bool joinable() const noexcept { return free_colors > 0 && !starting && !reserved; }",
-   "new": "bool joinable() const noexcept { return free_colors > 0 && !reserved; }",
-   "build": [
-    "test_server"
-   ],
-   "test": "ANTS_TEST_FILTER=S3.23 timeout 900 ./build/tests/test_server/test_server && ANTS_TEST_FILTER=S3.24 timeout 900 ./build/tests/test_server/test_server"
-  },
-  {
-   "id": "joinable_ignores_reserved",
-   "file": "include/ants_server/room.hpp",
-   "old": "bool joinable() const noexcept { return free_colors > 0 && !starting && !reserved; }",
-   "new": "bool joinable() const noexcept { return free_colors > 0 && !starting; }",
+   "old": "bool joinable() const noexcept { return free_colors > 0 && !starting; }",
+   "new": "bool joinable() const noexcept { return free_colors > 0; }",
    "build": [
     "test_server"
    ],
@@ -570,18 +540,8 @@
   {
    "id": "door_public_starting_flag_missing",
    "file": "src/ants_server/control.cpp",
-   "old": "        if (l.starting) e.set(\"starting\", JsonValue::make_bool(true));\n        if (l.reserved) e.set(\"reserved\", JsonValue::make_bool(true));\n        JsonValue seated",
-   "new": "        if (l.reserved) e.set(\"reserved\", JsonValue::make_bool(true));\n        JsonValue seated",
-   "build": [
-    "test_server"
-   ],
-   "test": "ANTS_TEST_FILTER=S3.23 timeout 900 ./build/tests/test_server/test_server && ANTS_TEST_FILTER=S3.24 timeout 900 ./build/tests/test_server/test_server"
-  },
-  {
-   "id": "door_public_reserved_flag_missing",
-   "file": "src/ants_server/control.cpp",
-   "old": "        if (l.starting) e.set(\"starting\", JsonValue::make_bool(true));\n        if (l.reserved) e.set(\"reserved\", JsonValue::make_bool(true));\n        JsonValue seated",
-   "new": "        if (l.starting) e.set(\"starting\", JsonValue::make_bool(true));\n        JsonValue seated",
+   "old": "        if (l.starting) e.set(\"starting\", JsonValue::make_bool(true));\n        JsonValue seated",
+   "new": "        JsonValue seated",
    "build": [
     "test_server"
    ],
@@ -590,18 +550,8 @@
   {
    "id": "door_private_starting_flag_missing",
    "file": "src/ants_server/control.cpp",
-   "old": "        if (l.starting) e.set(\"starting\", JsonValue::make_bool(true));\n        if (l.reserved) e.set(\"reserved\", JsonValue::make_bool(true));\n        list.push_back(std::move(e));\n    }\n    JsonValue o",
-   "new": "        if (l.reserved) e.set(\"reserved\", JsonValue::make_bool(true));\n        list.push_back(std::move(e));\n    }\n    JsonValue o",
-   "build": [
-    "test_server"
-   ],
-   "test": "ANTS_TEST_FILTER=S3.23 timeout 900 ./build/tests/test_server/test_server && ANTS_TEST_FILTER=S3.24 timeout 900 ./build/tests/test_server/test_server"
-  },
-  {
-   "id": "door_private_reserved_flag_missing",
-   "file": "src/ants_server/control.cpp",
-   "old": "        if (l.starting) e.set(\"starting\", JsonValue::make_bool(true));\n        if (l.reserved) e.set(\"reserved\", JsonValue::make_bool(true));\n        list.push_back(std::move(e));\n    }\n    JsonValue o",
-   "new": "        if (l.starting) e.set(\"starting\", JsonValue::make_bool(true));\n        list.push_back(std::move(e));\n    }\n    JsonValue o",
+   "old": "        if (l.starting) e.set(\"starting\", JsonValue::make_bool(true));\n        list.push_back(std::move(e));\n    }\n    JsonValue o",
+   "new": "        list.push_back(std::move(e));\n    }\n    JsonValue o",
    "build": [
     "test_server"
    ],
@@ -650,8 +600,8 @@
   {
    "id": "private_row_has_an_age",
    "file": "src/ants_server/control.cpp",
-   "old": "        if (l.reserved) e.set(\"reserved\", JsonValue::make_bool(true));\n        list.push_back(std::move(e));\n    }\n    JsonValue o",
-   "new": "        if (l.reserved) e.set(\"reserved\", JsonValue::make_bool(true));\n        e.set(\"age\", JsonValue::make_int(0));\n        list.push_back(std::move(e));\n    }\n    JsonValue o",
+   "old": "        if (l.starting) e.set(\"starting\", JsonValue::make_bool(true));\n        list.push_back(std::move(e));\n    }\n    JsonValue o",
+   "new": "        if (l.starting) e.set(\"starting\", JsonValue::make_bool(true));\n        e.set(\"age\", JsonValue::make_int(0));\n        list.push_back(std::move(e));\n    }\n    JsonValue o",
    "build": [
     "test_server"
    ],
@@ -670,8 +620,8 @@
   {
    "id": "private_rows_before_public",
    "file": "src/ants_server/control.cpp",
-   "old": "        if (l.reserved) e.set(\"reserved\", JsonValue::make_bool(true));\n        list.push_back(std::move(e));\n    }\n    JsonValue o",
-   "new": "        if (l.reserved) e.set(\"reserved\", JsonValue::make_bool(true));\n        JsonValue front = JsonValue::make_array();\n        front.push_back(std::move(e));\n        for (const JsonValue& x : list.items()) front.push_back(x);\n        list = std::move(front);\n    }\n    JsonValue o",
+   "old": "        if (l.starting) e.set(\"starting\", JsonValue::make_bool(true));\n        list.push_back(std::move(e));\n    }\n    JsonValue o",
+   "new": "        if (l.starting) e.set(\"starting\", JsonValue::make_bool(true));\n        JsonValue front = JsonValue::make_array();\n        front.push_back(std::move(e));\n        for (const JsonValue& x : list.items()) front.push_back(x);\n        list = std::move(front);\n    }\n    JsonValue o",
    "build": [
     "test_server"
    ],

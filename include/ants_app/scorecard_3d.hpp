@@ -43,6 +43,7 @@ struct Scorecard3DLayoutInput {
     bool watch_available{false};
     bool is_187{false};
     bool room_choice{false};
+    bool show_hub_btn{false};
 };
 
 struct RankedRow3D {
@@ -71,8 +72,8 @@ struct Scorecard3DLayout {
     LayoutRect subtitle_box{};
 
     // Interactive buttons (wired directly into ScorecardModal's ScreenButton hit-testers)
-    LayoutRect leave_btn{};   // "Leave Game" or "Back to the room"
-    LayoutRect hub_btn{};     // "Back to Ants & Uncles" (room_choice only)
+    LayoutRect leave_btn{};   // "Leave Game" or "Back to Lobby"
+    LayoutRect hub_btn{};     // optional secondary exit button when show_hub_btn is true (empty on multiplayer rooms)
     LayoutRect link_btn{};    // "All stats" <-> "Back to results" (report_ok only)
     LayoutRect watch_btn{};   // "Watch" (play_present && watch_available only)
 

@@ -201,6 +201,8 @@ public:
     const AntLedger& ledger() const noexcept { return ledger_; }
     /// Times the stall detector sent the bot to the plain economy, and whether it is there at `tick`
     uint32_t stalls() const noexcept { return stalls_; }
+    /// (#456) The attackers dropped from attack orders as solo charges into an enemy group (tactics_guards.hpp, solo_charge_veto)
+    uint32_t solo_charges_dropped() const noexcept { return solo_charges_dropped_; }
     /// The ticks that the bot spent at every war tier of Standing (0: not behind enough .. 3), counted at its looks
     const std::array<uint32_t, 4>& war_ticks() const noexcept { return war_ticks_; }
     bool in_fallback() const noexcept { return fallback_until_ != 0; }
@@ -276,6 +278,7 @@ private:
         p.leaver_wait_ticks = plan.gate_leaver_ticks;
         p.unjam_ticks = plan.ramp_unjam ? plan.ramp_unjam_ticks : 0;
         p.cantgo_aware = plan.cantgo_aware;
+        p.door_yield = plan.r5_tactics;
         return p;
     }
     static IslandTask::Params island_params(const LevelPlan& plan) {
@@ -454,6 +457,7 @@ private:
     // the stall detector
     uint64_t fallback_until_{0};                     // the plain economy runs until this tick (0: normal play)
     uint32_t stalls_{0};
+    uint32_t solo_charges_dropped_{0};
     std::array<uint32_t, 4> war_ticks_{};     // the ticks spent at every war tier (war_ticks)
     std::array<uint64_t, 6> kind_seen_{};     // by sim::AntType: the tick at which an own ant of the kind was last seen (0: never; the dropped power-ups of the plan: a kind that was seen and is gone is lost)
     uint64_t no_work_since_{0};               // the tick of the look at which the bot had no work (Tactics::no_work) and has had none since (0: it has work): the food-gone batch waits plan.gone_wait ticks from it

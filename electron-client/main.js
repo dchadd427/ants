@@ -22,6 +22,7 @@ const {
   isValidRoomCode,
   normalizeSeatKeyHex,
   normalizeRejoinServerUrl,
+  extractShardWsPath,
   serversMatch,
   rejoinFilePathForSettings,
   readRejoinFile,
@@ -31,7 +32,7 @@ const {
 const { DEFAULT_SERVER_URL, isLoopbackUrl, isPinnedOriginUrl, resolveServerPolicy } = require('./src/server_policy');
 const { DEFAULT_THEME_ID, normalizeThemeId } = require('./src/themes');
 const { normalizeBuildInfo } = require('./src/build_info');
-const { parseBinaryProtocolVersion, extractServerProtocol } = require('./src/protocol_guard');
+const { parseBinaryProtocolVersion, extractServerProtocol, extractServerAppVersion } = require('./src/protocol_guard');
 const {
   THUMB_SIZE,
   validMapName,
@@ -87,8 +88,11 @@ const {
 } = require('./src/updater_fallback');
 const {
   createLaunchSplashController,
+  formatLaunchMapName,
+  formatLaunchStatus,
   isGameReadyLine,
 } = require('./src/launch_splash');
+const { createVoiceDictationStarter } = require('./src/voice_dictation');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const RENDERER_INDEX_PATH = path.join(__dirname, 'renderer', 'index.html');
@@ -194,6 +198,7 @@ let tray = null;
 let isQuitting = false;
 let hiddenForGame = false;
 let activeGameChild = null;
+let activeOnlineChild = null;
 let authWindow = null;
 let adminWindow = null;
 let adminWindowOrigin = '';
@@ -220,6 +225,7 @@ function getLaunchSplash() {
       screen,
       splashHtmlPath: path.join(__dirname, 'renderer', 'launch_splash.html'),
       splashPreloadPath: path.join(__dirname, 'src', 'launch_splash_preload.js'),
+      splashLogoPath: resolveResourcePath('assets', 'ui_3d', 'ants_logo.png'),
     });
   }
   return launchSplash;
@@ -792,6 +798,11 @@ async function fetchHubState() {
     lobbies: lobbiesRes.ok ? lobbiesRes.data : null,
     stats,
   });
+  const serverAppVersion = extractServerAppVersion({
+    live: liveRes.ok ? liveRes.data : null,
+    lobbies: lobbiesRes.ok ? lobbiesRes.data : null,
+    stats,
+  });
 
   const takenCount = lobbies.length + live.length;
   const pool = computeLobbyPool(takenCount, DEFAULT_BASE_SIZE || 25, DEFAULT_STEP_SIZE || 10);
@@ -808,6 +819,7 @@ async function fetchHubState() {
     live,
     stats,
     serverProtocol,
+    serverAppVersion,
     pool,
     fetchedAt: Date.now(),
     error: online ? '' : lobbiesRes.error || liveRes.error || statsRes.error || 'Offline',
@@ -1478,14 +1490,8 @@ async function launchGame(options) {
     : Number.isInteger(settings.displayIndex)
     ? settings.displayIndex
     : 0;
-  const initialSplashStatus =
-    splashLaunchKind === 'spectate'
-      ? 'Connecting to live match...'
-      : splashLaunchKind === 'replay'
-      ? 'Loading replay...'
-      : splashLaunchKind === 'online'
-      ? 'Connecting...'
-      : 'Launching match...';
+  const formattedInitialMap = formatLaunchMapName(splashInitialMap, splashLaunchKind);
+  const initialSplashStatus = formatLaunchStatus(formattedInitialMap, splashLaunchKind);
 
   const splashCtrl = getLaunchSplash();
   splashCtrl.show({
@@ -1702,6 +1708,10 @@ async function launchGame(options) {
     }
   } catch (_err) {}
 
+  // Let the splash BrowserWindow complete its initial Chromium paint (`ready-to-show` -> `showInactive`)
+  // before spawning native ants and auto-minimizing mainWindow so players always see the painted card (#479).
+  await splashCtrl.waitForFirstPaint();
+
   let child;
   let stderrChunks = '';
   let stderrLineBuf = '';
@@ -1784,6 +1794,7 @@ async function launchGame(options) {
   }
 
   activeGameChild = child;
+  if (isOnlineLaunch) activeOnlineChild = child;
   const gamePresence = isTutorialLaunch
     ? { mode: 'tutorial' }
     : opts.replayLive && typeof opts.liveId === 'string' && opts.liveId.trim()
@@ -1819,8 +1830,9 @@ async function launchGame(options) {
     args: safeArgs,
     launchKind: opts.replayLive ? 'spectate' : launchKind,
   });
+  const activeSplashMap = splashCtrl.getState().mapName || formattedInitialMap;
   splashCtrl.update({
-    status: isOnlineLaunch ? 'Connecting...' : 'Launching match...',
+    status: isOnlineLaunch ? `Starting ${activeSplashMap} — connecting...` : `Starting ${activeSplashMap}...`,
     progress: 84,
   });
   splashCtrl.scheduleReadyFallback();
@@ -1834,6 +1846,7 @@ async function launchGame(options) {
 
   child.on('error', (err) => {
     stopTempReplay(true);
+    if (activeOnlineChild === child) activeOnlineChild = null;
     activeGameChild = null;
     splashCtrl.hide('error');
     if (discordPresence) {
@@ -1846,12 +1859,33 @@ async function launchGame(options) {
     });
   });
 
-  child.on('exit', (code, signal) => {
+  let exitFinalized = false;
+  let exitDrainTimer = null;
+  const finalizeChildExit = (code, signal) => {
+    if (exitFinalized) return;
+    exitFinalized = true;
+    if (exitDrainTimer) {
+      clearTimeout(exitDrainTimer);
+      exitDrainTimer = null;
+    }
     stopTempReplay(true);
+    if (activeOnlineChild === child) activeOnlineChild = null;
     activeGameChild = null;
     splashCtrl.hide('exit');
     if (discordPresence) {
       discordPresence.gameEnded();
+    }
+    if (child && child.stderr && typeof child.stderr.read === 'function') {
+      try {
+        const rest = child.stderr.read();
+        if (rest) {
+          const text = String(rest);
+          stderrLineBuf += text;
+          const parts = stderrLineBuf.split(/\r?\n/);
+          stderrLineBuf = parts.pop() || '';
+          for (const part of parts) parseExitActionLine(part);
+        }
+      } catch (_err) {}
     }
     if (stderrLineBuf) {
       parseExitActionLine(stderrLineBuf);
@@ -1932,6 +1966,25 @@ async function launchGame(options) {
       launchKind,
       room: launchRoom,
     });
+  };
+
+  child.on('close', (code, signal) => {
+    finalizeChildExit(code, signal);
+  });
+
+  child.on('exit', (code, signal) => {
+    activeGameChild = null;
+    if (
+      !exitAction &&
+      child.stderr &&
+      typeof child.stderr.readableEnded === 'boolean' &&
+      !child.stderr.readableEnded
+    ) {
+      exitDrainTimer = setTimeout(() => finalizeChildExit(code, signal), 120);
+      if (exitDrainTimer && typeof exitDrainTimer.unref === 'function') exitDrainTimer.unref();
+      return;
+    }
+    finalizeChildExit(code, signal);
   });
 
   return { ok: true, pid: child.pid, binaryPath, args: safeArgs };
@@ -2705,7 +2758,11 @@ async function probeServerRejoinCheck(baseUrl, room, keyHex) {
   }
 }
 
-async function checkActiveMatchForLobby() {
+async function checkActiveMatchForLobby(options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const skipRoom = typeof opts.skipRoom === 'string' && isValidRoomCode(opts.skipRoom.trim())
+    ? opts.skipRoom.trim()
+    : '';
   const baseUrl = getActiveServerUrl();
   const rejoinPath = rejoinFilePathForSettings(getGameSettingsIniPath());
   const localEntries = readRejoinFile(rejoinPath)
@@ -2747,6 +2804,7 @@ async function checkActiveMatchForLobby() {
 
   combined.sort((a, b) => b.writtenMs - a.writtenMs);
   for (const cand of combined.slice(0, 4)) {
+    if (skipRoom && cand.room === skipRoom) continue;
     const probe = await probeServerRejoinCheck(baseUrl, cand.room, cand.key);
     if (!probe.authoritative) {
       // Do NOT prune on transient network/5xx/404 errors.
@@ -2760,16 +2818,19 @@ async function checkActiveMatchForLobby() {
         ? probe.data.map.trim()
         : cand.map || '';
       const resolvedMode = typeof probe.data.mode === 'string' ? probe.data.mode : '';
+      const resolvedWsPath = extractShardWsPath(cand.server);
       const source = cand.hasLocal ? 'local' : 'account';
       verifiedRejoinOffer = {
         room: cand.room,
         seat: resolvedSeat,
         key: cand.key,
-        server: normalizeRejoinServerUrl(baseUrl, ''),
+        wsPath: resolvedWsPath,
+        server: normalizeRejoinServerUrl(resolvedWsPath, baseUrl),
         map: resolvedMap,
         mode: resolvedMode,
         inGame: Boolean(probe.data.in_game),
         starting: Boolean(probe.data.starting),
+        lobby: Boolean(probe.data.lobby),
         restoring: Boolean(probe.data.restoring),
         source,
         updatedAt: cand.writtenMs,
@@ -2779,10 +2840,12 @@ async function checkActiveMatchForLobby() {
         match: {
           room: verifiedRejoinOffer.room,
           seat: verifiedRejoinOffer.seat,
+          wsPath: verifiedRejoinOffer.wsPath,
           map: verifiedRejoinOffer.map,
           mode: verifiedRejoinOffer.mode,
           inGame: verifiedRejoinOffer.inGame,
           starting: verifiedRejoinOffer.starting,
+          lobby: verifiedRejoinOffer.lobby,
           restoring: verifiedRejoinOffer.restoring,
           source: verifiedRejoinOffer.source,
           updatedAt: verifiedRejoinOffer.updatedAt,
@@ -2825,7 +2888,8 @@ async function launchVerifiedActiveMatch(options) {
   } catch (_err) {}
   return launchGame({
     ...opts,
-    joinUrl: baseUrl,
+    joinUrl: normalizeRejoinServerUrl(offer.wsPath || '/ws', baseUrl),
+    launchSync: Boolean(offer.starting),
     room: offer.room,
     seat: offer.seat,
     seatKey: offer.key,
@@ -3392,10 +3456,10 @@ function configureMapMakerEmbedHeaders() {
   if (!serverOrigin) return;
 
   // Single combined onHeadersReceived listener scoped strictly to mainWindow:
-  // - /mapmaker* (subFrame): strip X-Frame-Options & frame-ancestors so the file:// renderer can embed Map Maker while keeping all other CSP/COEP/COOP headers intact.
+  // - /mapmaker* and embedded /play (subFrame): strip X-Frame-Options & frame-ancestors so the file:// renderer can embed Map Maker while keeping all other CSP/COEP/COOP headers intact.
   // - /hub/img/<32hex>(.t)?.<jpg|png|gif> & /hub/pic/<32hex>.png (mainFrame image/xhr): allow CORP cross-origin for file:// renderer while preserving sandbox CSP & nosniff.
   session.defaultSession.webRequest.onHeadersReceived(
-    { urls: [`${serverOrigin}/mapmaker*`, `${serverOrigin}/hub/img/*`, `${serverOrigin}/hub/pic/*`], types: ['subFrame', 'image', 'xhr'] },
+    { urls: [`${serverOrigin}/play?*`, `${serverOrigin}/mapmaker*`, `${serverOrigin}/hub/img/*`, `${serverOrigin}/hub/pic/*`], types: ['subFrame', 'image', 'xhr'] },
     (details, callback) => {
       const alive = Boolean(mainWindow && !mainWindow.isDestroyed());
       const headers = applyDesktopResponseHeaders(details, {
@@ -3422,7 +3486,7 @@ function configureDesktopGameWsHeaders() {
   if (!httpOrigin || !wsOrigin) return;
 
   // Single combined onBeforeSendHeaders listener scoped strictly to mainWindow:
-  // - /ws and /ws/<shard> (mainFrame only): strip file:// or null pseudo-origin so Electron identifies as a native desktop client.
+  // - /ws and /ws/<shard> (mainFrame only): strip the pseudo-origin and identify the lobby user to the same-origin moderation gate.
   // - /hub/ws (mainFrame only): rewrite file:// or null pseudo-origin to server origin + Sec-Fetch-Site: same-origin,
   //   and attach the stored HttpOnly hub session cookie (Chromium omits SameSite cookies on
   //   cross-site file:// -> ws(s):// WebSocket handshakes).
@@ -3459,6 +3523,7 @@ function configureDesktopGameWsHeaders() {
         const parsed = new URL(details.url);
         needsHubCookie =
           parsed.pathname === '/hub/ws' ||
+          SHARD_WS_PATH_RE.test(parsed.pathname) ||
           (!parsed.search &&
             (parsed.pathname === '/hub/ai/ws' ||
               parsed.pathname === '/hub/ai/keys' ||
@@ -3486,6 +3551,13 @@ function assertAuthorizedIpc(event) {
     throw new Error('Unauthorized IPC sender.');
   }
 }
+
+const startDesktopVoiceDictation = createVoiceDictationStarter({
+  platform: process.platform,
+  getMainWindow: () => mainWindow,
+  menu: Menu,
+  execFileFn: execFile,
+});
 
 function registerIpcHandlers() {
   ipcMain.handle('platform:info', (event) => {
@@ -3557,9 +3629,57 @@ function registerIpcHandlers() {
     assertAuthorizedIpc(event);
     return fetchHubPlayIdentity(getActiveServerUrl());
   });
-  ipcMain.handle('rejoin:checkActiveMatch', (event) => {
+  ipcMain.handle('rejoin:checkActiveMatch', (event, options) => {
     assertAuthorizedIpc(event);
-    return checkActiveMatchForLobby();
+    return checkActiveMatchForLobby(options);
+  });
+  ipcMain.handle('rejoin:takeLobbyReturnKey', (event, room) => {
+    assertAuthorizedIpc(event);
+    const want = typeof room === 'string' && isValidRoomCode(room.trim()) ? room.trim().toLowerCase() : '';
+    if (!want) return { ok: false };
+    if (verifiedRejoinOffer && serversMatch(verifiedRejoinOffer.server, getActiveServerUrl()) && verifiedRejoinOffer.room.toLowerCase() === want && verifiedRejoinOffer.key) {
+      return {
+        ok: true,
+        room: verifiedRejoinOffer.room,
+        seat: verifiedRejoinOffer.seat,
+        seatKey: verifiedRejoinOffer.key,
+        wsPath: verifiedRejoinOffer.wsPath || '/ws',
+        map: verifiedRejoinOffer.map || '',
+      };
+    }
+    const baseUrl = getActiveServerUrl();
+    const rejoinPath = rejoinFilePathForSettings(getGameSettingsIniPath());
+    const localEntries = readRejoinFile(rejoinPath).filter((e) => serversMatch(e.server, baseUrl));
+    for (const e of localEntries) {
+      if (e.room && e.room.toLowerCase() === want && e.key) {
+        return {
+          ok: true,
+          room: e.room,
+          seat: e.seat,
+          seatKey: e.key,
+          wsPath: extractShardWsPath(e.server),
+          map: '',
+        };
+      }
+    }
+    return { ok: false };
+  });
+  ipcMain.handle('rejoin:forgetRejoinOffer', (event, room) => {
+    assertAuthorizedIpc(event);
+    const clean = typeof room === 'string' && isValidRoomCode(room.trim()) ? room.trim() : '';
+    if (!clean) return { ok: false };
+    const want = clean.toLowerCase();
+    let keyToClear = '';
+    if (verifiedRejoinOffer && serversMatch(verifiedRejoinOffer.server, getActiveServerUrl()) && verifiedRejoinOffer.room.toLowerCase() === want) {
+      keyToClear = verifiedRejoinOffer.key || '';
+      verifiedRejoinOffer = null;
+    }
+    const rejoinPath = rejoinFilePathForSettings(getGameSettingsIniPath());
+    removeRejoinFileEntry(rejoinPath, { room: clean, key: keyToClear, server: getActiveServerUrl() });
+    if (keyToClear) {
+      clearHubActiveMatch({ room: clean, seat_key: keyToClear }).catch(() => {});
+    }
+    return { ok: true };
   });
   ipcMain.handle('rejoin:saveActiveMatch', (event, payload) => {
     assertAuthorizedIpc(event);
@@ -3584,6 +3704,10 @@ function registerIpcHandlers() {
   ipcMain.handle('window:requestAttention', (event) => {
     assertAuthorizedIpc(event);
     return requestWindowAttention();
+  });
+  ipcMain.handle('ants:start-voice-dictation', (event) => {
+    assertAuthorizedIpc(event);
+    return startDesktopVoiceDictation();
   });
   ipcMain.handle('hub:uploadImage', (event, rawBytes) => {
     assertAuthorizedIpc(event);
@@ -3670,6 +3794,11 @@ function registerIpcHandlers() {
       };
     }
     return { ok: true, action: decision.action };
+  });
+  ipcMain.handle('game:leaveOnline', (event) => {
+    assertAuthorizedIpc(event);
+    // Only our active multiplayer child. No process identifiers from the renderer.
+    if (activeOnlineChild && !activeOnlineChild.killed) activeOnlineChild.kill();
   });
   ipcMain.handle('game:launch', (event, options) => {
     assertAuthorizedIpc(event);

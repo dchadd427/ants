@@ -218,6 +218,7 @@ bool Application::start_tutorial() {
     }
     apply_match_fullscreen(true);
     update_mouse_grab();
+    refresh_transition_cursor();
     return true;
 }
 
@@ -284,6 +285,7 @@ bool Application::start_tutorial_187_practice() {
     start_local_bots(seed);
     apply_match_fullscreen(true);
     update_mouse_grab();
+    refresh_transition_cursor();
     return true;
 }
 

@@ -65,7 +65,7 @@
   {
    "id": "a_seat_taken_over_keeps_the_mark",
    "file": "src/ants_net/lobby.cpp",
-   "old": "    if (!starting_.active) g.ready = false;                      // (protocol 27: a person whose link ended, or a page that took the seat over, says Ready again; a START that waits keeps the marks)\n",
+   "old": "    if (!starting_.active || page_aborts_start) g.ready = false; // (protocol 27: a person whose link ended, or a page that took the seat over, says Ready again; a START that waits keeps the marks)\n",
    "new": "",
    "build": [
     "test_lobby"

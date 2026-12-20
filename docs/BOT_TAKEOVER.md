@@ -59,7 +59,7 @@ The server's log has one line per takeover: the room, the seat, the level and th
 
 ## Rematch, restart records and history
 
-- **Rematch** (lobby rooms): a person whose seat a bot took over gets no reserved seat in the reopened lobby; the others keep theirs.
+- **Rematch** (lobby rooms): a person whose seat a bot took over gets no return affinity in the reopened lobby (their color reopens as `Open` without key or leadership-order restoration), while players who finished the match keep return affinity for their preferred color and leadership order.
 - **Restart record**: a restart record holds the turns and the room's bots from the start and cannot say that a seat became a bot's, so the room stops keeping it when the first seat is taken over. The record's `note` says why, and a restart of the server ends that match instead of bringing it back with the seat held for the person.
 - **History**: the seat keeps its person's name and is not "left".
 
@@ -83,5 +83,5 @@ The server's log has one line per takeover: the room, the seat, the level and th
 | S3.382 | Reconnect: a person who comes back before the vote gets their seat back and no bot sits down. Otherwise the vote drops the seat, a bot takes it over, the key is then refused (`Dropped`) and the match ends in sync. |
 | S3.383 | Two seats leaving in the same pass get two bots and two notices. The last person to leave ends the room "everybody left"; it stops running and is forgotten after `keep_seconds`. |
 | S3.384 | A watcher refused at the door triggers nothing; a seat that leaves in the countdown before the first turn is taken over and the match runs in sync. |
-| S3.385 | Lobby rematch: the person whose seat was taken over gets no reserved seat. |
+| S3.385 | Lobby rematch: the person whose seat was taken over gets no return affinity (key/order restoration) in the reopened lobby. |
 | S3.386 | The `"bot_takeover"` key (`true`, `false`, a level, omitted, bad values) and the server default. |

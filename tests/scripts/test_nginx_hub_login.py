@@ -147,10 +147,18 @@ class TheText(unittest.TestCase):
         self.assertRegex(HEAD, r"map \$http_cookie \$hub_cookie_state \{[^}]*__Host-ants_oauth=\[0-9a-f\]\{32\}")
         self.assertNotIn("admin_cookie", CONF)                                                # (the game server's own sign-in cookie is gone: no map picks it out any more)
 
+    def test_game_admission_requires_internal_gate_for_default_and_sharded_sockets(self):
+        gate = stats.block_of(CONF, "location = /hub/game/gate ")
+        for directive in ("internal;", "proxy_pass_request_headers off;", "proxy_set_header Cookie $hub_cookie_session;",
+                          "proxy_set_header X-Client-Address $remote_addr;", "proxy_set_header Authorization $hub_ws_authorization;"):
+            self.assertIn(directive, gate)
+        for location in ("location = /ws ", 'location ~ "^/ws/[a-z0-9_-]{1,32}\\z" '):
+            self.assertIn("auth_request /hub/game/gate;", stats.block_of(CONF, location))
+
     def test_the_hubs_cookies_reach_no_other_place_and_no_other_cookie_reaches_the_hub(self):
         locations = re.findall(r"^\s*location\s+(.*?)\s*\{", CONF, re.M)
         allowed = {"= /hub/ws": "$hub_cookie_session", "= /hub/login": None, "= /hub/login/confirm": "$hub_cookie_state", "= /hub/callback": "$hub_cookie_state", "= /hub/me": "$hub_cookie_session", "= /hub/logout": "$hub_cookie_session",
-                   "= /hub/settings": "$hub_cookie_session",
+                   "= /hub/settings": "$hub_cookie_session", "= /hub/game/gate": "$hub_cookie_session",
                    "= /hub/forget": "$hub_cookie_session", "= /hub/active-match": "$hub_cookie_session", "= /hub/admin/gate": "$hub_cookie_session", "= /hub/likes/gate": "$hub_cookie_session", "^~ /admin/api/": None, "^~ /hub/admin/api/": "$hub_cookie_session",
                    "= /hub/img/up": "$hub_cookie_session",      # (the images' upload: the login's cookie and nothing else of the visitor's, tests/scripts/test_nginx_hub_img.py)
                    "= /hub/ai/keys": "$hub_cookie_session", "= /hub/ai/keys/revoke": "$hub_cookie_session", "= /hub/ai/ws": "$hub_cookie_session",

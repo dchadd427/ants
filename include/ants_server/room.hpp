@@ -241,10 +241,9 @@ struct ListedSeats {
     uint8_t size{0};                        // the colors in the match: people + bots + free_colors (a color that nobody holds and the plan calls Nobody is not)
     uint32_t slot{0};                       // optional 1-based lobby slot number (0 when unnumbered)
     bool starting{false};                   // true while the leader's START waits for every person's game
-    bool reserved{false};                   // true while one or more seats are reserved for a rematch
 
-    /// True when a newcomer can join now (at least one open color, not starting, and no reserved rematch seats)
-    bool joinable() const noexcept { return free_colors > 0 && !starting && !reserved; }
+    /// True when a newcomer can join now (at least one open color and not starting; reopened post-match rooms are never locked)
+    bool joinable() const noexcept { return free_colors > 0 && !starting; }
 };
 
 /// One row of the public list of games (GET /lobbies, docs/PUBLIC_ROOMS.md; Room::listing): an active waiting public lobby room (including full, starting, or rematch-reserved rooms).
@@ -504,6 +503,8 @@ public:
     bool listing(uint32_t now_ms, LobbyListing& out) const;
     /// The same for an active waiting lobby room that its leader has NOT made public: it fills `out` (no code, title, age, or player roster: PrivateListing has none) and is true under every condition of `listing` but the public one. The page shows it as a locked card; nobody joins from it.
     bool private_listing(PrivateListing& out) const;
+    /// Active running match occupying a numbered lobby slot (`room-N` / `pN-...`) that is not on `LiveBoard` (e.g. Fog of War or unrecorded map): non-streamable metadata (`id` empty, `spectatable` false, no scores, no secret code) so the lobby slot shows In Match instead of Open.
+    bool unlisted_slot_match(LiveMatch& out) const;
     /// A waiting lobby room that has had nobody in it since the last pass (a held seat is somebody) and that no Hello has reached since (the room reads it in its next pass: a lobby that a visitor was just
     /// sent to is not empty, whatever the room's last pass saw), and for how long (0 for every other room)
     bool empty_lobby() const noexcept { return lobby_waiting() && empty_ && !arrived_; }
@@ -542,11 +543,12 @@ public:
     /// caller keeps until the answer has arrived. A room that keeps max_connections connections that are all in use answers Full (it never keeps more).
     bool can_rejoin() const noexcept { return state_ == RoomState::Running && session_ != nullptr && spec_.reconnect; }
     bool rejoin(std::unique_ptr<net::Connection>& connection, const net::HelloMsg& hello, uint32_t now_ms);
-    /// Read-only check for POST /rejoin-check: whether `key` matches a live rejoinable seat in this room (running match or starting/loading room). Constant-time key comparison, zero side effects.
+    /// Read-only check for POST /rejoin-check: whether `key` matches a live rejoinable seat in this room (running match, starting/loading room, or held waiting lobby seat). Constant-time key comparison, zero side effects.
     struct RejoinCheckResult {
         bool rejoinable{false};
         bool restoring{false};
         bool starting{false};
+        bool lobby{false};
         bool in_game{false};
         uint8_t seat{255};
         std::string map;
@@ -740,6 +742,7 @@ private:
     bool defer_live_scores_{false};
     bool has_pending_live_scores_{false};
     LiveScores pending_live_scores_{};
+    int64_t started_utc_s_{0};
 };
 
 /// The room's specification as a restart record's head says it (the bots of the specification only: the leader's fill is the record's `fill_mask`, seated by Room::replay). A restored room always

@@ -11,6 +11,7 @@ button { font: inherit; color: inherit; }
 html[data-embed="1"] header.topnav, body.embed header.topnav, .adm header.topnav.hidden { display: none; }
 .adm .wrap { max-width: 1220px; padding: 16px 30px 32px; }
 .adm .mtools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+.adm .moderation-title { margin: 0 auto 0 0; color: var(--text, #2a1105); font-size: 22px; font-weight: 500; }
 .adm .chips { display: inline-flex; gap: 8px; flex-wrap: wrap; }
 .adm .chip { min-height: 44px; display: inline-flex; align-items: center; padding: 4px 14px; font-size: 15px; color: var(--cream); background: var(--sheen) var(--teal); border: 2px solid var(--edge); border-radius: 8px; box-shadow: var(--btn-shadow-sm); cursor: pointer; }
 .adm .chip.on { background: var(--pressed); color: var(--pressed-ink); box-shadow: var(--btn-shadow-chosen); transform: translate(1px, 2px); }
@@ -228,8 +229,10 @@ html[data-embed="1"] header.topnav, body.embed header.topnav, .adm header.topnav
 
 @media (max-width: 900px) {
     .adm .cgrid, .adm .sgrid { grid-template-columns: minmax(0, 1fr); }
-    .adm .cgrid .cc { display: contents; }                                /* one column: the form, then the two lists, the picture boxes last */
-    .adm .p-form { order: 1; } .adm .p-banned { order: 2; } .adm .p-muted { order: 3; } .adm .p-pics { order: 4; } .adm .p-noimg { order: 5; }
+    .adm .cgrid .cc { display: contents; }
+    .adm .p-banned { order: 1; } .adm .p-muted { order: 2; } .adm .p-form { order: 3; } .adm .p-pics { order: 4; } .adm .p-noimg { order: 5; }
+    .adm .atab { font-size: 16px; padding: 6px 4px 2px; gap: 6px; }
+    .adm #tab-chat { flex-grow: 1.5; }
 }
 @media (max-width: 600px) {
     .adm .wrap { padding: 14px 16px calc(24px + env(safe-area-inset-bottom, 0px)); }

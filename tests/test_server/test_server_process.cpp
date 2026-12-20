@@ -428,47 +428,29 @@ void rematch_process_scenario() {
     quit.issuer = bob_game.lobby->my_seat();
     ASSERT_TRUE(bob_game.session->submit(quit));
     ASSERT_TRUE(w.until([&]() { return pia_game.sim.is_match_over() && bob_game.sim.is_match_over(); }, 20000));
-    // the code is a lobby's again at once, with nobody back: no leader, the match's colors; the match is listed beside it
+    // the code is a lobby's again at once, with all human seats open immediately (zero locked/pre-occupied seats); the match is listed beside it
     ctl::JsonValue lobby;
     ASSERT_TRUE(w.until([&]() { lobby = ctl_call(ctl_port, "GET", "/rooms/" + code, secret); return lobby.get("state").str() == "waiting"; }, 10000));
     ASSERT_TRUE(lobby.get("lobby").as_bool_or(false) && lobby.get("leader").is_null() && !lobby.get("starting").as_bool_or(true) && lobby.get("plan").str() == "oooo -");
-    ASSERT_EQ(lobby.get("players").items().size(), size_t{2});
+    ASSERT_EQ(lobby.get("players").items().size(), size_t{0});
     const ctl::JsonValue list = ctl_call(ctl_port, "GET", "/rooms", secret);
     size_t finished = 0;
     for (const ctl::JsonValue& r : list.get("rooms").items()) finished += r.get("code").str() == code && r.get("state").str() == "finished" ? 1u : 0u;
     ASSERT_EQ(finished, size_t{1});
-    // Bob's results screen holds his seat; a stranger is turned away
-    RClient& bob_results = w.connect("Bob", code, std::nullopt, net::kClientGame, bob_key);
-    // (the Welcome puts the page in the room and the Room message follows it: wait for the whole picture, a slow machine delivers them apart)
-    const auto bob_holds_his_seat = [&]() {
-        return bob_results.lobby->phase() == net::ClientLobby::Phase::InRoom && bob_results.lobby->my_seat() == 1 && bob_results.lobby->room().seat_in_game(0) &&
-               bob_results.lobby->room().seat_in_game(1) && bob_results.lobby->room().leader == net::kNoLeader;
-    };
-    ASSERT_TRUE(w.until(bob_holds_his_seat, 10000));
-    ASSERT_TRUE(bob_holds_his_seat());
+    // A newcomer joins immediately before any prior player returns (NOT turned away with MatchRunning)
     RClient& stranger = w.connect("Sid", code, lobby_block_of(), net::kClientPage);
-    ASSERT_TRUE(w.until([&]() { return stranger.was_rejected; }, 10000));
-    ASSERT_EQ(stranger.rejected, net::RejectReason::MatchRunning);
-    // Pia's page comes back with her key and leads; her START waits for Bob, and she is told
+    ASSERT_TRUE(w.until([&]() { return stranger.lobby->phase() == net::ClientLobby::Phase::InRoom && stranger.lobby->my_seat() == 0; }, 10000));
+    ASSERT_FALSE(stranger.was_rejected);
+    // Pia's page comes back with her key: she takes the next open seat (Red = 1), keeps her key, reclaims leadership, and can START immediately once Sid is ready without waiting on absent Bob
     RClient& pia_back = w.connect("Pia", code, lobby_block_of(), net::kClientPage, pia_key);
-    const auto pia_leads_without_bob = [&]() {
-        return pia_back.lobby->phase() == net::ClientLobby::Phase::InRoom && pia_back.lobby->is_leader() && pia_back.lobby->my_seat() == 0 && !pia_back.lobby->room().seat_in_game(0) &&
-               pia_back.lobby->room().seat_in_game(1);
+    const auto pia_reclaims_lead = [&]() {
+        return pia_back.lobby->phase() == net::ClientLobby::Phase::InRoom && pia_back.lobby->is_leader() && pia_back.lobby->my_seat() == 1 && pia_back.lobby->key() == pia_key &&
+               !stranger.lobby->is_leader();
     };
-    ASSERT_TRUE(w.until(pia_leads_without_bob, 10000));
-    ASSERT_TRUE(pia_leads_without_bob());
-    net::PlanMsg plan;                                                                  // (a Medium bot in Blue: Pia and the bot can play without Bob)
-    plan.plan = {net::PlanKind::Open, net::PlanKind::Open, net::PlanKind::Medium, net::PlanKind::Nobody};
-    ASSERT_TRUE(pia_back.lobby->request_plan(plan));
-    ASSERT_TRUE(w.until([&]() { return pia_back.lobby->room().plan[2] == net::PlanKind::Medium; }, 10000));
-    ASSERT_TRUE(pia_back.lobby->request_start());
-    ASSERT_TRUE(w.until([&]() { return !pia_back.room_chat.empty(); }, 10000));
-    ASSERT_TRUE(pia_back.room_chat.back().notice() && pia_back.room_chat.back().text == std::string("Bob") + net::kNoticeNotBack);
-    ASSERT_FALSE(ctl_call(ctl_port, "GET", "/rooms/" + code, secret).get("starting").as_bool_or(true));
-    // Pia removes Bob: his results screen is told, and her START is taken
-    ASSERT_TRUE(pia_back.lobby->request_remove(1));
-    ASSERT_TRUE(w.until([&]() { return bob_results.was_rejected; }, 10000));
-    ASSERT_EQ(bob_results.rejected, net::RejectReason::Kicked);
+    ASSERT_TRUE(w.until(pia_reclaims_lead, 10000));
+    ASSERT_TRUE(pia_reclaims_lead());
+    ASSERT_TRUE(stranger.lobby->request_ready(true));
+    ASSERT_TRUE(w.until([&]() { return pia_back.lobby->room().seat_ready(0); }, 10000));
     ASSERT_TRUE(pia_back.lobby->request_start());
     ASSERT_TRUE(w.until([&]() { return pia_back.lobby->room().starting(); }, 10000));
     server.signal_it(SIGTERM);
@@ -489,7 +471,7 @@ void run_persist_process_tests() {
         real_process_scenario("persist-90", SIGKILL, true);
     } TEST_END();
 
-    TEST_CASE("S3.199 The Real Program, The Rematch Over Real TCP (--demo-lobbies): Two Pages Make A Lobby, START, Their Games Take The Seats Over With The Keys, One Quits And The Rules End The Match; The Same Code Is A Lobby At Once (Nobody Leads, The Match's Colors; The Control Interface Lists The Match Beside It); A Results Screen Holds Its Seat, A Stranger Is Turned Away (MatchRunning), The Host's Page Comes Back With Its Key And Leads, START Waits And The Host Is Told Who Is Missing, The Host Removes Them (Their Results Screen Is Told) And START Is Taken; No Key Is In The Log") {
+    TEST_CASE("S3.199 The Real Program, The Rematch Over Real TCP (--demo-lobbies): Two Pages Make A Lobby, START, Their Games Take The Seats Over With The Keys, One Quits And The Rules End The Match; The Same Code Is A Lobby At Once With All Human Seats Open (The Control Interface Lists The Match Beside It); A Stranger Joins Immediately Without MatchRunning, The Host's Page Comes Back With Its Key And Reclaims Leadership, And START Is Taken Immediately Once Guests Are Ready Without Waiting On Absent Players; No Key Is In The Log") {
         rematch_process_scenario();
     } TEST_END();
 

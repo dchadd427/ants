@@ -13,9 +13,11 @@ Complete index of player, operator, contributor, and reverse-engineering documen
 - [Home's games](HOME_GAMES.md): Games list, Quick join, Quick host, and public rooms
 - [How the game plays](GAMEPLAY.md): 20 Hz simulation, six ant classes, movement, food, power-ups, combat, anthills, and Fog of War
 - [3-State Tactical Fog of War](TACTICAL_FOG.md): Unexplored / Shroud / Active Vision grid, sight modifiers, 3D shaders, replay compatibility, and lobby/CLI controls
+- [Lobby seat actions](LOBBY_SEAT_ACTIONS.md) covers the host menu and kick notice.
 - [Lobby Fog of War badges](LOBBY_FOW.md): `FOW ON` / `FOW OFF` indicator pills on waiting and live lobby cards across all 15 themes
 - [View and HUD](VIEW_AND_HUD.md): 16:9 viewport, zoom, edge scrolling, minimap, HUD, chat log, results screen, and audio
 - [Controls](CONTROLS.md): start menu, setup screen, options, mouse controls, tactical pings, and keyboard bindings
+- [Cursor visibility sync](cursor-visibility-471.md): desktop 3D hardware/software cursor synchronization across menus, focus changes, and multi-match transitions
 - [The settings menu](GAME_MENU.md): in-match Esc menu, settings table, and browser panel parity
 - [Touch](TOUCH.md): playing on phones and tablets
 - [Network play and bots](MULTIPLAYER.md): LAN and server games, lag/drop-outs, cross-play lobbies, and computer players
@@ -38,6 +40,7 @@ Complete index of player, operator, contributor, and reverse-engineering documen
 - [Public rooms and the list of games](PUBLIC_ROOMS.md): leader election, idle rules, and `GET /lobbies`
 - [The site statistics](SITE_STATS.md): `GET /stats`, `POST /stats/local`, counters, and nginx wiring
 - [Site navigation](SITE_NAV.md): top navigation bar and page layout
+- [Compact desktop room layout and regression checks](lobby-compact-layout.md)
 - [The chat hub](HUB.md): `ants-hub` WebSocket protocol, limits, presence, settings, and nginx wiring
 - [Roles, the moderators' log and the admin page's door](HUB_ROLES.md): Discord roles, moderation audit log, and admin gate
 - [The hub's data and the login](HUB_LOGIN.md): hub database schema, Discord OAuth, and native desktop sign-in
@@ -73,6 +76,7 @@ Complete index of player, operator, contributor, and reverse-engineering documen
 - [Network port](NETWORK_PORT.md): network design and lock-step protocol history by version
 - [Network port (server)](NETWORK_PORT_SERVER.md): dedicated server architecture and restart records
 - [Procedural 3D models & game packs](ANT_3D_MODELS.md): rigged 3D ant models (`.glb`), 221 map items, 88 clips, and `ANTS3DPK` packs
+- [Shadow filtering and flower drops](SHADOW_AND_DROPPER_504.md): 3D shadow PCF, texel-scaled normal offset, band-limited ground noise, and the flower drop anchor
 - [Map format](MAP_FORMAT.md): `.lvl` map format, limits, round-trip rules, `lvl_tool`, and `lvl_core.wasm`
 - [Map Maker](MAP_EDITOR.md): Map Maker architecture, Classic/Extended maps, and library-map protection
 - [Map Maker history](MAP_EDITOR_HISTORY.md): undo/redo and map editor history behavior

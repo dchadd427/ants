@@ -41,7 +41,7 @@ function page(o) {
         return m[1] === 'max' ? size <= +m[3] : size >= +m[3];
     });
     const win = {
-        location: { origin: SITE, href: SITE + '/play?live=' + LIVE + '&shape=4%3A3&x=1', search: '?live=' + LIVE + '&shape=4%3A3&x=1' },
+        location: { origin: SITE, href: SITE + '/play?spectate=' + LIVE + '&shape=4%3A3&x=1', search: '?live=' + LIVE + '&shape=4%3A3&x=1' },
         prompt(words, value) { seen.prompts.push([words, value]); return null; },
     };
     if (o.matchMedia === 'throws') win.matchMedia = () => { throw new Error('no media'); };
@@ -89,15 +89,15 @@ function page(o) {
 
     // ---- the address ----
     p = page({ view: 'wide' }); await p.press();
-    expect('a live match: this site and play?live=<id>, not the page\'s own address with its other words', p.seen.writes, [SITE + '/play?live=' + LIVE]);
+    expect('a live match: this site and play?live=<id>, not the page\'s own address with its other words', p.seen.writes, [SITE + '/play?spectate=' + LIVE]);
     p = page({ view: 'wide', file: FILE }); await p.press();
     expect('a kept recording (also one that was watched live: its address became replay=): play?replay=<file>', p.seen.writes, [SITE + '/play?replay=' + FILE]);
     p = page({ view: 'wide', file: '', live: 'A B&c' }); await p.press();
-    expect('what is put in the address is encoded', p.seen.writes, [SITE + '/play?live=A%20B%26c']);
+    expect('what is put in the address is encoded', p.seen.writes, [SITE + '/play?spectate=A%20B%26c']);
     p = page({ view: 'wide', file: 'a b&c.antsrep' }); await p.press();
     expect('... a file name too', p.seen.writes, [SITE + '/play?replay=a%20b%26c.antsrep']);
     p = page({ view: 'wide', file: '', live: null }); await p.press();
-    expect('no match at all: still an address of this site (the page says the match is not live)', p.seen.writes, [SITE + '/play?live=']);
+    expect('no match at all: still an address of this site (the page says the match is not live)', p.seen.writes, [SITE + '/play?spectate=']);
 
     // ---- a wide window: the clipboard, and the toast when it has answered ----
     p = page({ view: 'wide', share: 'ok' });
@@ -114,18 +114,18 @@ function page(o) {
     // ---- a phone: the share sheet ----
     for (const view of ['phone', 'landscape']) {
         p = page({ view, share: 'ok' }); await p.press();
-        expect(view + ' with a share sheet: it opens with the address and nothing else, and nothing is copied or said', [p.seen.shared, p.seen.writes, p.seen.toasts, p.seen.prompts], [[{ url: SITE + '/play?live=' + LIVE }], [], [], []]);
+        expect(view + ' with a share sheet: it opens with the address and nothing else, and nothing is copied or said', [p.seen.shared, p.seen.writes, p.seen.toasts, p.seen.prompts], [[{ url: SITE + '/play?spectate=' + LIVE }], [], [], []]);
     }
     p = page({ view: 'phone', file: FILE, share: 'ok' }); await p.press();
     expect('a recording on a phone shares its own address', p.seen.shared, [{ url: SITE + '/play?replay=' + FILE }]);
     p = page({ view: 'phone', share: 'closed' }); await p.press();
     expect('a sheet that the person closes is done: no copy, no toast, no box', [p.seen.shared.length, p.seen.writes, p.seen.toasts, p.seen.prompts, p.seen.appended], [1, [], [], [], 0]);
     p = page({ view: 'phone', share: 'refused' }); await p.press();
-    expect('a sheet that cannot open is a refusal: the address is copied instead', [p.seen.shared.length, p.seen.writes, p.seen.toasts], [1, [SITE + '/play?live=' + LIVE], ['Copied!']]);
+    expect('a sheet that cannot open is a refusal: the address is copied instead', [p.seen.shared.length, p.seen.writes, p.seen.toasts], [1, [SITE + '/play?spectate=' + LIVE], ['Copied!']]);
     p = page({ view: 'phone', share: 'throws' }); await p.press();
-    expect('a share that throws: the address is copied instead', [p.seen.shared.length, p.seen.writes, p.seen.toasts], [1, [SITE + '/play?live=' + LIVE], ['Copied!']]);
+    expect('a share that throws: the address is copied instead', [p.seen.shared.length, p.seen.writes, p.seen.toasts], [1, [SITE + '/play?spectate=' + LIVE], ['Copied!']]);
     p = page({ view: 'phone', share: 'none' }); await p.press();
-    expect('a phone with no share sheet copies and says Copied!', [p.seen.writes, p.seen.toasts], [[SITE + '/play?live=' + LIVE], ['Copied!']]);
+    expect('a phone with no share sheet copies and says Copied!', [p.seen.writes, p.seen.toasts], [[SITE + '/play?spectate=' + LIVE], ['Copied!']]);
     p = page({ view: 'phone', share: 'ok', matchMedia: false }); await p.press();
     expect('a browser that cannot tell the layout (no matchMedia) is taken for a wide window: copied', [p.seen.shared, p.seen.writes.length, p.seen.toasts], [[], 1, ['Copied!']]);
     p = page({ view: 'phone', share: 'ok', matchMedia: 'throws' }); await p.press();
@@ -137,11 +137,11 @@ function page(o) {
         const field = p.seen.fields[0];
         expect('clipboard ' + how + ': the old way, a hidden field that holds the address, is selected, copied with the copy command and taken away again; the toast says Copied!',
             [p.seen.fields.length, field && field.value, field && field.selected, p.seen.commands.map((c) => c[0]), field && field.inPage, p.seen.removed.length, p.seen.toasts, p.seen.prompts.length],
-            [1, SITE + '/play?live=' + LIVE, true, ['copy'], false, 1, ['Copied!'], 0]);
+            [1, SITE + '/play?spectate=' + LIVE, true, ['copy'], false, 1, ['Copied!'], 0]);
         expect('clipboard ' + how + ': the field is read-only (no keyboard comes up on a phone) and see-through', [field && field.attrs.readonly === '', field && field.style.opacity], [true, '0']);
         p = page({ view: 'wide', clipboard: how, copyCommand: false }); await p.press();
         expect('clipboard ' + how + ' and the command refuses: the browser\'s own box shows the address to copy by hand (quietly: the game\'s sound stops while it is up), and nothing says Copied!',
-            [p.seen.prompts, p.seen.quiet, p.seen.toasts, p.seen.fields[0] && p.seen.fields[0].inPage], [[['Copy the link to this match:', SITE + '/play?live=' + LIVE]], 1, [], false]);
+            [p.seen.prompts, p.seen.quiet, p.seen.toasts, p.seen.fields[0] && p.seen.fields[0].inPage], [[['Copy the link to this match:', SITE + '/play?spectate=' + LIVE]], 1, [], false]);
         p = page({ view: 'wide', clipboard: how, copyCommand: 'throws' }); await p.press();
         expect('clipboard ' + how + ' and the command throws: the same box, and the field is gone', [p.seen.prompts.length, p.seen.toasts, p.seen.fields[0] && p.seen.fields[0].inPage], [1, [], false]);
     }

@@ -174,7 +174,8 @@ Layout Layout::compute(const ScreenLayout& screen,
                        const std::array<uint8_t, 4>* alliances,
                        uint8_t roster_mask,
                        uint8_t dropped_mask,
-                       const std::array<uint8_t, 4>* alliance_masks) noexcept {
+                       const std::array<uint8_t, 4>* alliance_masks,
+                       bool replay_dock_has_fog) noexcept {
     Layout out;
     const int32_t W = std::max(screen.width, ScreenLayout::kClassicWidth);
     const int32_t H = std::max(screen.height, ScreenLayout::kClassicHeight);
@@ -239,7 +240,7 @@ Layout Layout::compute(const ScreenLayout& screen,
     // 4. Bottom-Center Unified 3D Replay & Live Spectate Control Dock (shown only in Replay / Live Spectate mode).
     //    Fits seamlessly between Bottom-Left Chat and Bottom-Right Minimap with zero overlap at all aspect ratios.
     if (replay_dock_visible) {
-        constexpr int32_t kDockH = 116;
+        const int32_t kDockH = replay_dock_has_fog ? 116 : 100;
         const int32_t dock_y = H - kBottomMargin - kDockH;
         if (!compact) {
             // Keep read-only spectate chat compact so the centered dock has generous room without shifting on chat fade.
@@ -483,14 +484,17 @@ void Hud3D::sync_layout_only(const ScreenLayout& screen,
     inspected_base_team_id_ = selection_visible_ ? selected_base_team_id : -1;
     if (!chat_writable) chat_input_open_ = false;
     chat_visible_ = chat_writable || has_chat_entries;
+    const bool dock_fog = replay_dock_state_.show_vision_controls();
     layout_ = Layout::compute(screen, map_w, map_h, chat_writable, chat_input_open_,
                               selection_visible_, hatch_visible_, replay_dock_state_.visible,
-                              &score_alliances_, score_roster_mask_, score_dropped_mask_);
+                              &score_alliances_, score_roster_mask_, score_dropped_mask_,
+                              &score_alliance_masks_, dock_fog);
     if (hovered_score_group_ >= static_cast<int8_t>(layout_.score_group_count)) {
         hovered_score_group_ = -1;
     }
     if (replay_dock_state_.visible) {
-        replay_dock_.set_bounds(layout_.replay_dock, replay_dock_state_.roster_mask, replay_dock_state_.is_live);
+        replay_dock_.set_bounds(layout_.replay_dock, replay_dock_state_.roster_mask,
+                                replay_dock_state_.is_live, dock_fog);
     }
 }
 
@@ -525,35 +529,43 @@ void Hud3D::sync_world(const ScreenLayout& screen,
     if (!chat_writable) chat_input_open_ = false;
     chat_visible_ = chat_writable || has_chat_entries;
 
+    if (replay_dock_state_.visible && world.fog_of_war_enabled) {
+        replay_dock_state_.fog_of_war_enabled = true;
+    }
+    const bool dock_fog = replay_dock_state_.show_vision_controls();
     const int32_t mw = map_w > 0 ? map_w : static_cast<int32_t>(world.width);
     const int32_t mh = map_h > 0 ? map_h : static_cast<int32_t>(world.height);
     layout_ = Layout::compute(screen, mw, mh, chat_writable, chat_input_open_,
                               selection_visible_, hatch_visible_, replay_dock_state_.visible,
                               &score_alliances_, score_roster_mask_, score_dropped_mask_,
-                              &score_alliance_masks_);
+                              &score_alliance_masks_, dock_fog);
     if (hovered_score_group_ >= static_cast<int8_t>(layout_.score_group_count)) {
         hovered_score_group_ = -1;
     }
     if (replay_dock_state_.visible) {
-        replay_dock_.set_bounds(layout_.replay_dock, replay_dock_state_.roster_mask, replay_dock_state_.is_live);
+        replay_dock_.set_bounds(layout_.replay_dock, replay_dock_state_.roster_mask,
+                                replay_dock_state_.is_live, dock_fog);
     }
 }
 
 void Hud3D::set_replay_dock_state(const ReplayDockState& state) noexcept {
     const bool visibility_changed = (replay_dock_state_.visible != state.visible);
+    const bool fog_changed = (replay_dock_state_.show_vision_controls() != state.show_vision_controls());
     replay_dock_state_ = state;
+    const bool dock_fog = replay_dock_state_.show_vision_controls();
     if (!state.visible) {
         replay_dock_.reset();
-    } else if (layout_.replay_dock.w > 0 && layout_.replay_dock.h > 0) {
-        replay_dock_.set_bounds(layout_.replay_dock, state.roster_mask, state.is_live);
+    } else if (layout_.replay_dock.w > 0 && layout_.replay_dock.h > 0 && !visibility_changed && !fog_changed) {
+        replay_dock_.set_bounds(layout_.replay_dock, state.roster_mask, state.is_live, dock_fog);
     }
-    if (visibility_changed && layout_.canvas.w > 0 && layout_.canvas.h > 0) {
+    if ((visibility_changed || (state.visible && fog_changed)) && layout_.canvas.w > 0 && layout_.canvas.h > 0) {
         const ScreenLayout screen = ScreenLayout::full_bleed_size(layout_.canvas.w, layout_.canvas.h);
         layout_ = Layout::compute(screen, 0, 0, chat_visible_ && !state.visible, chat_input_open_,
                                   selection_visible_, hatch_visible_, state.visible,
-                                  &score_alliances_, score_roster_mask_, score_dropped_mask_);
+                                  &score_alliances_, score_roster_mask_, score_dropped_mask_,
+                                  &score_alliance_masks_, dock_fog);
         if (state.visible) {
-            replay_dock_.set_bounds(layout_.replay_dock, state.roster_mask, state.is_live);
+            replay_dock_.set_bounds(layout_.replay_dock, state.roster_mask, state.is_live, dock_fog);
         }
     }
 }
@@ -587,7 +599,9 @@ LayoutRect Hud3D::minimap_rect_for_map(const ScreenLayout& screen, int32_t map_w
         return Layout::fit_radar_rect(layout_.minimap_well, map_w, map_h);
     }
     const Layout tmp = Layout::compute(screen, map_w, map_h, chat_visible_, chat_input_open_,
-                                       selection_visible_, hatch_visible_, replay_dock_state_.visible);
+                                       selection_visible_, hatch_visible_, replay_dock_state_.visible,
+                                       &score_alliances_, score_roster_mask_, score_dropped_mask_,
+                                       &score_alliance_masks_, replay_dock_state_.show_vision_controls());
     return tmp.minimap_radar;
 }
 

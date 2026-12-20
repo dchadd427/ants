@@ -273,6 +273,8 @@ void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
             mouse_screen_y_ = std::clamp(static_cast<int32_t>(std::floor(ly)) - picture_.y, 0, std::max(0, picture_.h - 1));
             mouse_has_moved_ = true;
             pointer_outside_ = false;
+            pointer_left_explicitly_ = false;
+            if (wheel.which != SDL_TOUCH_MOUSEID) touch_pointer_lifted_ = false;
         }
     }
     if (!view_zoom_allowed(mouse_screen_x_, mouse_screen_y_)) {
@@ -342,6 +344,8 @@ void Application::handle_camera_panning(float dt) {
                 mouse_screen_x_ = px;
                 mouse_screen_y_ = py;
                 pointer_outside_ = false;
+                pointer_left_explicitly_ = false;
+                touch_pointer_lifted_ = false;
             }
         }
 #endif

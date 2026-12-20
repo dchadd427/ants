@@ -234,8 +234,68 @@
     {
       "id": "bar_not_scaled_in_height_by_zoom",
       "file": "include/ants_app/health_marks.hpp",
-      "old": "const int32_t y0 = sy + static_cast<int32_t>(std::lround(static_cast<double>(-kHeadAbove) * zoom)) - h;",
+      "old": "const int32_t y0 = sy + bar_head_offset_y(zoom) - h;",
       "new": "const int32_t y0 = sy - kHeadAbove - h;",
+      "build": [
+        "test_health_marks"
+      ],
+      "test": "./build/tests/test_app/test_health_marks"
+    },
+    {
+      "id": "closeup_width_not_capped",
+      "file": "include/ants_app/health_marks.hpp",
+      "old": "    if (!(zoom > kBarCloseZoomFrom)) {\n        return std::max<int32_t>(kBarMinWidth",
+      "new": "    if (true || !(zoom > kBarCloseZoomFrom)) {\n        return std::max<int32_t>(kBarMinWidth",
+      "build": [
+        "test_health_marks"
+      ],
+      "test": "./build/tests/test_app/test_health_marks"
+    },
+    {
+      "id": "closeup_max_width_smaller",
+      "file": "include/ants_app/health_marks.hpp",
+      "old": "constexpr int32_t kBarMaxWidth = 64;",
+      "new": "constexpr int32_t kBarMaxWidth = 56;",
+      "build": [
+        "test_health_marks"
+      ],
+      "test": "./build/tests/test_app/test_health_marks"
+    },
+    {
+      "id": "closeup_height_stuck_at_five",
+      "file": "include/ants_app/health_marks.hpp",
+      "old": "return zoom >= kBarTightCloseFrom ? 8 : (zoom >= kBarMidCloseFrom ? 6 : h);",
+      "new": "return h;",
+      "build": [
+        "test_health_marks"
+      ],
+      "test": "./build/tests/test_app/test_health_marks"
+    },
+    {
+      "id": "closeup_mid_height_skipped",
+      "file": "include/ants_app/health_marks.hpp",
+      "old": "return zoom >= kBarTightCloseFrom ? 8 : (zoom >= kBarMidCloseFrom ? 6 : h);",
+      "new": "return zoom >= kBarTightCloseFrom ? 8 : h;",
+      "build": [
+        "test_health_marks"
+      ],
+      "test": "./build/tests/test_app/test_health_marks"
+    },
+    {
+      "id": "closeup_frame_stays_one_px",
+      "file": "include/ants_app/health_marks.hpp",
+      "old": "return !framed ? 0 : (zoom >= kBarMidCloseFrom ? 2 : 1);",
+      "new": "return !framed ? 0 : 1;",
+      "build": [
+        "test_health_marks"
+      ],
+      "test": "./build/tests/test_app/test_health_marks"
+    },
+    {
+      "id": "closeup_headroom_uses_2d_slope",
+      "file": "include/ants_app/health_marks.hpp",
+      "old": "constexpr int32_t kCloseHeadAboveSlope = 41;",
+      "new": "constexpr int32_t kCloseHeadAboveSlope = 31;",
       "build": [
         "test_health_marks"
       ],
