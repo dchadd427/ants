@@ -309,18 +309,66 @@ test('the same picker opens in reaction mode: 50 Unicode-backed golden-glass ico
   assert.equal(ctrl.pick.parentNode, form);
 });
 
-test('room chat keeps no emoji picker and chat_plus no longer carries a second one', () => {
+test('both Main Hub chat and Game Room lobby chat mount the unified 61-icon picker, insert ASCII shortcodes, and isolate reactions (#478)', () => {
   const plusSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat_plus.js'), 'utf8');
   const plusCss = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat_plus.css'), 'utf8');
   const appSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
   assert.ok(!plusSrc.includes('openFullReactEmojiPicker') && !plusSrc.includes('chat-react-full'));
   assert.ok(!plusCss.includes('chat-react-full'));
   assert.ok(plusSrc.includes('openReaction'), 'the + button opens the unified picker');
-  assert.match(appSrc, /emoji: false,\s*asciiOnly: true/, 'room chat stays ASCII-only with no picker');
+  assert.match(appSrc, /pickId:\s*'gt-pick-global'/, 'global chat mounts unified picker');
+  assert.match(appSrc, /emoji:\s*true,\s*reactions:\s*false,\s*pickId:\s*'gt-pick-room',\s*asciiOnly:\s*true/, 'room chat mounts unified picker with reactions:false and asciiOnly:true');
+  assert.match(appSrc, /replaceUnicodeEmojisWithShortcodes/, 'room chat converts mapped Unicode emojis to ASCII shortcodes before wire send');
+
+  // Verify Unicode-to-shortcode conversion preserves pure ASCII for the 100-char room chat wire protocol
+  assert.equal(
+    chat.replaceUnicodeEmojisWithShortcodes('Ready up 🐜🔥🤣 :thiefant: https://play.playants.org :)'),
+    'Ready up :ant::fire::rofl: :thiefant: https://play.playants.org :)'
+  );
+
+  // Mount both Global and Room pickers on the same page and verify insertion + reaction host isolation
   const page = fakePage();
-  const form = page.node('form'), field = page.node('textarea'), send = page.node('button');
-  form.appendChild(field); form.appendChild(send);
-  const room = talk.mount({ doc: page.doc, win: page.win, dock: { root: form, field }, send, limit: 100, emoji: false, asciiOnly: true });
-  assert.equal(room.emoji, null);
-  assert.equal(room.react({ onPick() {} }), false);
+  const gForm = page.node('form'), gField = page.node('textarea'), gSend = page.node('button');
+  gForm.appendChild(gField); gForm.appendChild(gSend);
+  const rForm = page.node('form'), rField = page.node('textarea'), rSend = page.node('button');
+  rForm.appendChild(rField); rForm.appendChild(rSend);
+
+  const globalCtrl = talk.mount({ doc: page.doc, win: page.win, dock: { root: gForm, field: gField }, send: gSend, limit: 300, emoji: true, pickId: 'gt-pick-global' });
+  const roomCtrl = talk.mount({ doc: page.doc, win: page.win, dock: { root: rForm, field: rField }, send: rSend, limit: 100, emoji: true, reactions: false, pickId: 'gt-pick-room', asciiOnly: true });
+
+  assert.ok(globalCtrl.emoji, 'global chat mounts emoji button');
+  assert.ok(roomCtrl.emoji, 'room chat mounts emoji button');
+  assert.equal(roomCtrl.pick.id, 'gt-pick-room');
+  assert.equal(roomCtrl.react({ onPick() {} }), false, 'room picker does not act as reaction host');
+
+  // Open room chat picker, verify all 61 custom icons render, and click :thiefant: to insert into roomChatInput
+  fire(roomCtrl.emoji, 'click');
+  assert.equal(roomCtrl.pick.hidden, false);
+  const roomCells = cellsOf(roomCtrl.pick);
+  assert.equal(roomCells.length, 61, 'room chat picker exposes all 61 custom emojis');
+  const thiefCell = roomCells.find((c) => c.getAttribute('aria-label') === ':thiefant:');
+  assert.ok(thiefCell, 'room chat picker includes :thiefant:');
+  fire(thiefCell, 'click');
+  assert.equal(rField.value, ':thiefant:');
+  assert.equal(gField.value, '', 'room chat picker never writes into global chat input');
+
+  // Verify room chat message row renders inserted/converted shortcodes as custom animated emoji images
+  const roomFeedBox = page.node('div');
+  chat.appendEmojiText(roomFeedBox, chat.replaceUnicodeEmojisWithShortcodes(rField.value + ' 💣🤣'));
+  assert.deepEqual(imgNames(roomFeedBox), ['thiefant', 'bomb', 'rofl']);
+
+  // Verify openReaction lifts globalCtrl.pick (the reaction host), leaving roomCtrl untouched
+  roomCtrl.close(false);
+  const anchor = page.node('button');
+  assert.equal(talk.openReaction({ anchor, onPick() {} }), true);
+  assert.equal(globalCtrl.pick.hidden, false);
+  assert.equal(roomCtrl.pick.hidden, true);
+  talk.closeReaction();
+
+  // Explicit emoji:false opt-out still works cleanly when requested
+  const plainForm = page.node('form'), plainField = page.node('textarea'), plainSend = page.node('button');
+  plainForm.appendChild(plainField); plainForm.appendChild(plainSend);
+  const plain = talk.mount({ doc: page.doc, win: page.win, dock: { root: plainForm, field: plainField }, send: plainSend, limit: 100, emoji: false, asciiOnly: true });
+  assert.equal(plain.emoji, null);
+  assert.equal(plain.react({ onPick() {} }), false);
 });

@@ -163,6 +163,25 @@
     if (start < text.length) container.appendChild(doc.createTextNode(text.slice(start)));
   }
 
+  function replaceUnicodeEmojisWithShortcodes(text) {
+    const str = String(text || '');
+    if (!str) return '';
+    let out = '';
+    let start = 0;
+    for (const match of str.matchAll(emojiPattern)) {
+      const token = match[0];
+      if (/^[\x20-\x7e]+$/.test(token)) continue;
+      const name = aliases.get(token.replace('\ufe0f', ''));
+      if (!name) continue;
+      if (match.index > start) out += str.slice(start, match.index);
+      out += ':' + name + ':';
+      start = match.index + token.length;
+    }
+    if (start === 0) return str;
+    if (start < str.length) out += str.slice(start);
+    return out;
+  }
+
   function bindEmojiMotion(win) {
     const key = 'ants_animated_emojis';
     const doc = win.document;
@@ -3708,7 +3727,7 @@
 
   return {
     ALLOWED_REACTIONS,
-    emojiNames, emojiUnicode, emojiKeywords, appendEmojiText, bindEmojiMotion,
+    emojiNames, emojiUnicode, emojiKeywords, appendEmojiText, replaceUnicodeEmojisWithShortcodes, bindEmojiMotion,
     COMMANDS,
     IGNORED_STORAGE_KEY,
     isAdminRole,

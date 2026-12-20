@@ -1324,14 +1324,17 @@
   function sendRoomChatTextDirect(rawText) {
     const clean = String(rawText || '').trim();
     if (!clean) return;
+    const normalized = (window.AntsChatPlus && typeof window.AntsChatPlus.replaceUnicodeEmojisWithShortcodes === 'function')
+      ? window.AntsChatPlus.replaceUnicodeEmojisWithShortcodes(clean)
+      : clean;
     if (state.lobbyClient && state.lobbyClient.canAct()) {
-      const asciiText = clean.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 100);
+      const asciiText = normalized.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 100);
       if (!asciiText) return;
       const ok = state.lobbyClient.say(asciiText);
       if (!ok) showToast('Message throttled — please wait a second.', true);
       return;
     }
-    appendRoomChatLine(getActivePlayerName(), clean, 'gold');
+    appendRoomChatLine(getActivePlayerName(), normalized, 'gold');
   }
 
   function isMobileTabMode() {
@@ -2758,6 +2761,14 @@
     syncGlobalChatAuthLock();
     $('roomChatForm').classList.toggle('hidden', !isRoom);
     if (typeof roomTalkCtrl !== 'undefined' && roomTalkCtrl) roomTalkCtrl.sync();
+    if (!state.chatExpanded) {
+      if (typeof globalTalkCtrl !== 'undefined' && globalTalkCtrl) globalTalkCtrl.close(false);
+      if (typeof roomTalkCtrl !== 'undefined' && roomTalkCtrl) roomTalkCtrl.close(false);
+    } else if (isRoom) {
+      if (typeof globalTalkCtrl !== 'undefined' && globalTalkCtrl) globalTalkCtrl.close(false);
+    } else if (typeof roomTalkCtrl !== 'undefined' && roomTalkCtrl) {
+      roomTalkCtrl.close(false);
+    }
     const globalStatusEl = $('globalChatStatus');
     if (globalStatusEl) {
       const hideGlobalStatus = isRoom || state.wsChatStatusMode === 'connected' || (!state.wsChatStatusMode && state.wsConnected);
@@ -10326,12 +10337,13 @@
     }
 
     if (window.AntsChatTalk && typeof window.AntsChatTalk.mount === 'function') {
+      const chatRoot = $('chatFull') || $('chatDock');
       const globalInput = $('globalChatInput');
       if (globalInput) {
         globalTalkCtrl = window.AntsChatTalk.mount({
           doc: document,
           win: window,
-          dock: { root: $('chatDock'), field: globalInput },
+          dock: { root: chatRoot, field: globalInput },
           feed: $('globalChatFeed'),
           send: $('globalChatSendBtn'),
           limit: 300,
@@ -10344,11 +10356,13 @@
         roomTalkCtrl = window.AntsChatTalk.mount({
           doc: document,
           win: window,
-          dock: { root: $('chatDock'), field: roomInput },
+          dock: { root: chatRoot, field: roomInput },
           feed: $('roomChatFeed'),
           send: $('roomChatSendBtn'),
           limit: 100,
-          emoji: false,
+          emoji: true,
+          reactions: false,
+          pickId: 'gt-pick-room',
           asciiOnly: true,
         });
       }

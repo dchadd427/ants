@@ -1017,9 +1017,10 @@ test('Section 26: chat_talk.js 61-icon golden-glass pack + voice-to-text mount, 
   const rInput = makeSimpleEl('input');
   const rSend = makeSimpleEl('button'); rSend.type = 'submit';
   rForm.appendChild(rInput); rForm.appendChild(rSend);
-  const rMount = talk.mount({ doc: fakeDoc, win: fakeWin, dock: { root: rForm, field: rInput }, send: rSend, limit: 100, emoji: false, asciiOnly: true });
-  assert.equal(rMount.emoji, null, 'room chat must NOT mount emoji picker');
-  assert.ok(rMount.mic, 'room chat mounts mic when SpeechRecognition is available');
+  const rMount = talk.mount({ doc: fakeDoc, win: fakeWin, dock: { root: rForm, field: rInput }, send: rSend, limit: 100, emoji: true, reactions: false, pickId: 'gt-pick-room', asciiOnly: true });
+  assert.ok(rMount.emoji && rMount.mic, 'room chat mounts both unified emoji picker (#478) and mic when SpeechRecognition is available');
+  assert.equal(rMount.pick.id, 'gt-pick-room');
+  assert.equal(rMount.react({ onPick() {} }), false, 'room chat picker is composer-only (not a global reaction host)');
 });
 
 test('Issue #71: canDeleteChatMessage role hierarchy, subtle two-step delete button, and app.js wiring', () => {

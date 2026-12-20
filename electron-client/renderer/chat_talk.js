@@ -251,7 +251,7 @@
     function mount(env) {
         var doc = env.doc, win = env.win, dock = env.dock, field = dock.field, form = field.parentNode;
         if (!form) return null;
-        var max = env.limit || LIMIT, withEmoji = env.emoji !== false, asciiOnly = !!env.asciiOnly;
+        var max = env.limit || LIMIT, withEmoji = env.emoji !== false, allowReact = withEmoji && env.reactions !== false, asciiOnly = !!env.asciiOnly;
         var pickId = env.pickId || 'gt-pick';
         function el(tag, cls, text) { var e = doc.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
         function button(cls, label, text) { var b = el('button', 'gt-btn ' + cls, text); b.type = 'button'; b.setAttribute('aria-label', label); b.setAttribute('title', label); return b; }
@@ -546,7 +546,7 @@
             if (was && typeof was.onClose === 'function') was.onClose();
         }
         function openReact(opts) {
-            if (!withEmoji || !opts || typeof opts.onPick !== 'function') return false;
+            if (!allowReact || !opts || typeof opts.onPick !== 'function') return false;
             if (open) close(false);
             react = opts; (doc.body || form).appendChild(pick); pick.classList.add('gt-react');
             reactCap.textContent = opts.label || TEXT.react; reactCap.hidden = false;
@@ -678,7 +678,7 @@
         if (dock.tap) dock.tap(function () { sync(); });
         sync();
         var ctrl = { root: tools, pick: pick, say: say, emoji: withEmoji ? emojiBtn : null, mic: micBtn, field: field, drop: drop, close: close, sync: sync, react: openReact, closeReact: closeReact, COLS: COLS };
-        if (withEmoji) hosts.push(ctrl);
+        if (allowReact) hosts.push(ctrl);
         return ctrl;
     }
 
