@@ -1,6 +1,7 @@
 #include "ants_ai/contact_eta.hpp"
 #include "ants_ai/opportunity_task.hpp"
 #include "ants_ai/standard_tasks.hpp"
+#include "ants_ai/tactics_guards.hpp"
 #include "ants_ai/thief_guard.hpp"
 #include "standard_tasks_shared.hpp"
 
@@ -997,6 +998,8 @@ void BombTask::find_route_bombs(const BotView& view, const MapInfo& map, const s
 void MineTask::finish(AntLedger& ledger) {
     for (const auto& j : jobs_) ledger.release(j.first, id());
     jobs_.clear();
+    for (const auto& u : untrap_) ledger.release(u.first, id());
+    untrap_.clear();
     Task::finish(ledger);
 }
 
@@ -1039,34 +1042,15 @@ static bool exposed_mine(const TaskContext& c, const Tactics& tactics, sim::Tile
 }
 
 // Treat the proposed mine as solid. Check every possible approach because
-// the engine can choose a different side while the Bomber is walking.
-static bool traps_tile(const BotView& v, uint8_t seat, sim::TileCoord bomb, sim::TileCoord stand) {
-    const auto open = [&](sim::TileCoord t) {
-        return t != bomb && v.grid().in_bounds(t) && !v.grid().has_bomb_at(t) && !v.grid().has_fire_at(t) &&
-               MapInfo::walkable(v.grid(), seat, t, v.walk_context());
-    };
-    if (!open(stand)) return false;
-    std::array<sim::TileCoord, 4> seen{stand};
-    size_t count = 1;
-    for (size_t i = 0; i < count; ++i) {
-        for (uint8_t d = 0; d < 8; ++d) {
-            const auto delta = sim::movement::dir_delta(d);
-            const sim::TileCoord next{seen[i].x + delta.dcol, seen[i].y + delta.drow};
-            const auto end = seen.begin() + static_cast<std::ptrdiff_t>(count);
-            if (!open(next) || std::find(seen.begin(), end, next) != end) continue;
-            seen[count++] = next;
-            if (count == seen.size()) return false;
-        }
-    }
-    return true;
+// the engine can choose a different side while the Bomber is walking. A side that the mine shuts into a closed pocket (no way to the
+// own hill's doorstep, nor out into open ground: tactics_guards.hpp, seals_pocket) turns the tile down: a Bomber that lays it from
+// inside a dead-end alcove (the top of TREASURE, #455) would seal itself in.
+static bool traps_tile(const BotView& v, uint8_t seat, sim::TileCoord home_entrance, sim::TileCoord bomb, sim::TileCoord stand) {
+    return seals_pocket(v, seat, home_entrance, bomb, stand);
 }
 
-static bool traps_approach(const BotView& v, uint8_t seat, sim::TileCoord bomb) {
-    for (uint8_t d = 0; d < 8; d = static_cast<uint8_t>(d + 2)) {
-        const auto delta = sim::movement::dir_delta(d);
-        if (traps_tile(v, seat, bomb, {bomb.x + delta.dcol, bomb.y + delta.drow})) return true;
-    }
-    return false;
+static bool traps_approach(const BotView& v, uint8_t seat, sim::TileCoord home_entrance, sim::TileCoord bomb, PocketGround& ground) {
+    return seals_any_side(v, seat, home_entrance, bomb, &ground);                               // (the eight sides' walks share their findings: tactics_guards.hpp)
 }
 
 static bool mine_active_pile(const BotView& v, const HillInfo& home, const PileView& p, bool gone) {
@@ -1135,7 +1119,6 @@ void MineTask::collect_pile_targets(TaskContext& c, std::vector<Target>& out) co
                     }
                     if (in_pile || ring > 2) continue;
                     if (!grid.get_cell(t).can_place_bomb() || v.powerup_at(t) != nullptr || occupied(v, t)) continue;
-                    if (plan.r5_tactics && traps_approach(v, c.seat, t)) continue;
                     const auto cl = cool_.find(key_of(t));
                     if (cl != cool_.end() && cl->second > now) continue;
                     if (own_hill.present && t.chebyshev_dist(own_hill.origin) <= 6) continue;           // never at home
@@ -1150,6 +1133,7 @@ void MineTask::collect_pile_targets(TaskContext& c, std::vector<Target>& out) co
                         if ((*f)[idx] >= 0 && (foe_cost < 0 || (*f)[idx] < foe_cost)) foe_cost = (*f)[idx];
                     }
                     if (mine_cost < 0 || foe_cost < 0 || foe_cost > mine_cost) continue;               // only where the enemy is no further than the bot (a mine in front of the own workers blocks their way: R7)
+                    if (plan.r5_tactics && traps_approach(v, c.seat, c.map.hill(c.seat).entrance, t, pocket_ground_)) continue;   // (the costliest filter last: a bounded walk round the tile, #455)
                     if (exposed_mine(c, tactics_, t)) continue;
                 here.push_back(Target{t, (mine_cost - foe_cost) - 25 * ring + (leader_works ? 40 : 0)});
                 }
@@ -1225,7 +1209,7 @@ void MineTask::collect_island_targets(TaskContext& c, std::vector<Target>& out) 
                     if (ring < 2 || ring > 3) continue;
                     if (c.map.component(c.seat, t) != comp) continue;
                     if (!grid.get_cell(t).can_place_bomb() || v.powerup_at(t) != nullptr || occupied(v, t)) continue;
-                    if (plan.r5_tactics && traps_approach(v, c.seat, t)) continue;
+                    if (plan.r5_tactics && traps_approach(v, c.seat, c.map.hill(c.seat).entrance, t, pocket_ground_)) continue;
                     const auto cl = cool_.find(key_of(t));
                     if (cl != cool_.end() && cl->second > now) continue;
                     if (own_hill.present && t.chebyshev_dist(own_hill.origin) <= 6) continue;
@@ -1282,7 +1266,7 @@ void MineTask::collect_gate_targets(TaskContext& c, std::vector<Target>& out) co
     if (standing >= limit) return;
     for (const sim::TileCoord& t : ring) {
         if (!grid.in_bounds(t) || !grid.get_cell(t).can_place_bomb() || v.powerup_at(t) != nullptr || occupied(v, t)) continue;
-        if (plan.r5_tactics && traps_approach(v, c.seat, t)) continue;
+        if (plan.r5_tactics && traps_approach(v, c.seat, c.map.hill(c.seat).entrance, t, pocket_ground_)) continue;
         const auto cl = cool_.find(key_of(t));
         if (cl != cool_.end() && cl->second > now) continue;
         bool taken = false;
@@ -1346,7 +1330,6 @@ void MineTask::collect_home_targets(TaskContext& c, std::vector<Target>& out) co
             const int32_t ring = t.chebyshev_dist(own_hill.origin);
             if (ring < kHomeNear || ring > kHomeFar || !grid.in_bounds(t)) continue;
             if (!grid.get_cell(t).can_place_bomb() || v.powerup_at(t) != nullptr || occupied(v, t)) continue;
-            if (plan.r5_tactics && traps_approach(v, c.seat, t)) continue;
             const auto cl = cool_.find(key_of(t));
             if (cl != cool_.end() && cl->second > now) continue;
             const size_t idx = static_cast<size_t>(t.y) * static_cast<size_t>(width) + static_cast<size_t>(t.x);
@@ -1386,6 +1369,7 @@ void MineTask::collect_home_targets(TaskContext& c, std::vector<Target>& out) co
             for (const BombView& b : v.bombs()) crowded = crowded || b.tile.chebyshev_dist(t) < static_cast<int32_t>(plan.mine_home_apart);
             for (const auto& j : jobs_) crowded = crowded || j.second.tile.chebyshev_dist(t) < static_cast<int32_t>(plan.mine_home_apart);
             if (crowded) continue;
+            if (plan.r5_tactics && traps_approach(v, c.seat, c.map.hill(c.seat).entrance, t, pocket_ground_)) continue;   // (the costliest filter last: a bounded walk round the tile, #455)
             here.push_back(Target{t, 100 - lane - 12 * std::abs(ring - 7), true});          // on the lane and about seven tiles out first
         }
     }
@@ -1456,7 +1440,6 @@ void MineTask::collect_raid_targets(TaskContext& c, std::vector<Target>& out) co
             const int32_t ring = t.chebyshev_dist(own_hill.raid);
             if (ring < 3 || ring > 8 || !grid.in_bounds(t)) continue;
             if (!grid.get_cell(t).can_place_bomb() || v.powerup_at(t) != nullptr || occupied(v, t)) continue;
-            if (plan.r5_tactics && traps_approach(v, c.seat, t)) continue;
             const auto cl = cool_.find(key_of(t));
             if (cl != cool_.end() && cl->second > now) continue;
             // Never mine east_tiles (reserved for walls & blockers) or ThiefGuardTask guard posts (+/-1 tile).
@@ -1499,6 +1482,7 @@ void MineTask::collect_raid_targets(TaskContext& c, std::vector<Target>& out) co
             for (const BombView& b : v.bombs()) crowded = crowded || b.tile.chebyshev_dist(t) < apart_min;
             for (const auto& j : jobs_) crowded = crowded || j.second.tile.chebyshev_dist(t) < apart_min;
             if (crowded) continue;
+            if (plan.r5_tactics && traps_approach(v, c.seat, c.map.hill(c.seat).entrance, t, pocket_ground_)) continue;   // (the costliest filter last: a bounded walk round the tile, #455)
             Target tgt;
             tgt.tile = t;
             tgt.score = 100 - lane - 6 * std::abs(ring - 5);
@@ -1519,6 +1503,40 @@ void MineTask::collect_raid_targets(TaskContext& c, std::vector<Target>& out) co
     for (const Target& t : chosen) out.push_back(t);
 }
 
+// (#455) A Bomber whose walkable region is a closed pocket (no way to the own hill's doorstep, nor out into open ground) with an own mine at its edge whose
+// defuse opens the way out: it defuses that mine (a special order onto an own bomb is a defuse). At most one check a second; a defuse is given up after 400 ticks.
+void MineTask::untrap(TaskContext& c) {
+    const BotView& v = c.view;
+    const uint64_t now = v.tick();
+    const HillInfo& hill = c.map.hill(c.seat);
+    const sim::TileCoord entrance = hill.present ? hill.entrance : sim::TileCoord{-1, -1};
+    for (auto it = untrap_.begin(); it != untrap_.end();) {
+        const AntView* a = find_ant(v.mine(), it->first);
+        const bool held = c.ledger.owner(it->first) == id();
+        const bool cleared = !v.grid().has_bomb_at(it->second.tile);
+        if (a == nullptr || !held || cleared || now >= it->second.until) {
+            if (a != nullptr && held) c.ledger.release(it->first, id());
+            if (a != nullptr && cleared) ++untraps_;
+            it = untrap_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (now < untrap_next_) return;
+    untrap_next_ = now + 30u;
+    for (const AntView& a : v.mine()) {
+        if (a.type != sim::AntType::Bomber || untrap_.count(a.id) != 0 || jobs_.count(a.id) != 0) continue;
+        if (!standard_detail::orderable_now(a, true) && a.state != sim::UnitState::CantGo) continue;
+        if (a.state == sim::UnitState::Walking) continue;                                // (a walk is under way: it is not boxed in, or the next look sees it stand)
+        const TaskId owner = c.ledger.owner(a.id);
+        if (owner != kNoTask && owner != id() && c.ledger.rank(owner) > 1) continue;
+        const sim::TileCoord bomb = untrap_bomb(v, c.seat, entrance, a.tile);
+        if (bomb.x < 0 || !c.ledger.take(a.id, id())) continue;
+        c.orders.special(a.id, bomb, Priority::Urgent);
+        untrap_[a.id] = Untrap{bomb, now + 400u};
+    }
+}
+
 bool home_mine_turn(const LevelPlan& plan, uint32_t home_laid, uint32_t other_laid) noexcept {
     return plan.home_first && plan.mine_home > 0 && home_laid < std::min<uint32_t>(plan.mine_home, other_laid / 2u + 2u);
 }
@@ -1527,6 +1545,7 @@ void MineTask::step(TaskContext& c) {
     const BotView& v = c.view;
     const uint64_t now = v.tick();
     const LevelPlan& plan = tactics_.plan;
+    pocket_ground_.reset();                                                              // (#455) the regions of the ground are labelled again at this look, on first use
     for (auto it = cool_.begin(); it != cool_.end();) it = it->second <= now ? cool_.erase(it) : std::next(it);
     std::set<int64_t> mines;                                                             // the bot's own mines now; one that was there at the last look and is not any more went off or was defused
     for (const BombView& b : v.bombs()) {
@@ -1541,7 +1560,7 @@ void MineTask::step(TaskContext& c) {
     }
     known_ = mines;
     for (const uint32_t ant : c.ledger.ants_of(id())) {
-        if (jobs_.count(ant) == 0) c.ledger.release(ant, id());
+        if (jobs_.count(ant) == 0 && untrap_.count(ant) == 0) c.ledger.release(ant, id());
     }
     bool have_fire = false;
     for (const AntView& a : v.mine()) {
@@ -1585,6 +1604,7 @@ void MineTask::step(TaskContext& c) {
             ++it;
         }
     }
+    if (plan.r5_tactics && v.has_grid()) untrap(c);                                    // (#455) a Bomber that an own mine boxed in gets out first
     const bool behind_free = plan.behind_war && tactics_.standing.war >= 1 && tactics_.standing.war >= plan.behind_free_tier;      // (a bot far behind lays mines with ants that have work: it will not out-eat the leader)
     const bool sealed_home = emergency_sealed && eff_mine_home > 0;
     const bool free_to_mine = !plan.war_free_only || tactics_.surplus > 0 || behind_free || behind_mining() || sealed_home || raid_mine_on;
@@ -1620,7 +1640,7 @@ void MineTask::step(TaskContext& c) {
             const TaskId owner = c.ledger.owner(a.id);
             if (owner != kNoTask && owner != id() && c.ledger.rank(owner) > 1) continue;                  // (only an ant of the economy: the Bombers of the expedition, the power-up trips and the walls are theirs)
             const int32_t d = a.tile.chebyshev_dist(tile);
-            if (plan.r5_tactics && d == 1 && traps_tile(v, c.seat, tile, a.tile)) continue;
+            if (plan.r5_tactics && d == 1 && traps_tile(v, c.seat, c.map.hill(c.seat).entrance, tile, a.tile)) continue;
             if (plan.r5_tactics ? cast_threatened(v, a, tile) : plan.r3_tactics && standard_detail::cast_threatened(v, c.map, a, tile)) {
                 if (plan.r5_tactics) cool_[key_of(tile)] = now + 24u;
                 continue;

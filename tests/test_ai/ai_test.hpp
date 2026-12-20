@@ -254,4 +254,5 @@ void run_ownground_tests();
 void run_human_bench_tests();
 void run_fairness_hazard_tests();
 void run_mud_hump_tests();
+void run_guard_tests();
 void run_trace_tests();

@@ -45,6 +45,7 @@ add_executable(test_ai
     test_ai_people.cpp
     test_ai_defence.cpp
     test_ai_heal.cpp
+    test_ai_guards.cpp
     test_ai_gang2.cpp
     test_ai_group.cpp
     test_ai_hits.cpp

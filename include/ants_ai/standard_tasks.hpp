@@ -23,6 +23,7 @@
 #include "ants_ai/defence.hpp"
 #include "ants_ai/opportunity_task.hpp"
 #include "ants_ai/tactics.hpp"
+#include "ants_ai/tactics_guards.hpp"
 #include "ants_ai/tasks.hpp"
 
 namespace ants::ai {
@@ -475,6 +476,9 @@ public:
     uint32_t gone() const noexcept { return gone_; }
     uint32_t failures() const noexcept { return failures_; }
     size_t jobs() const noexcept { return jobs_.size(); }
+    /// (#455) The own mines that a boxed-in Bomber defused to get out of a pocket, and the defuses under way
+    uint32_t untraps() const noexcept { return untraps_; }
+    size_t untrapping() const noexcept { return untrap_.size(); }
     /// The tiles that the bot's mines stand on now (as the last look saw them)
     size_t standing() const noexcept { return known_.size(); }
     /// Cost units (three steps over grass) that a home mine's tile may lie off the enemy's shortest way to the hill: the widest lane a candidate has, which is Hard's plan.home_route_lane (every candidate; AI39.1 pins the two together)
@@ -509,6 +513,16 @@ private:
     void collect_gate_targets(TaskContext& context, std::vector<Target>& out) const;
     void collect_home_targets(TaskContext& context, std::vector<Target>& out) const;
     void collect_raid_targets(TaskContext& context, std::vector<Target>& out) const;
+    /// (#455, r5_tactics) A Bomber that an own mine shuts into a closed pocket is sent to defuse it (tactics_guards.hpp, untrap_bomb)
+    void untrap(TaskContext& context);
+    struct Untrap {
+        sim::TileCoord tile{};
+        uint64_t until{0};
+    };
+    std::map<uint32_t, Untrap> untrap_;                  // by the Bomber's id: the own mine it defuses, and when the job is given up
+    uint64_t untrap_next_{0};
+    uint32_t untraps_{0};
+    mutable PocketGround pocket_ground_;                 // (#455) the regions of the ground at this look, for the pocket filter of the candidates (reset at every step)
     Tactics& tactics_;
     std::map<uint32_t, Job> jobs_;                       // by the Bomber's id
     std::map<int64_t, uint64_t> cool_;                   // tile -> not before this tick (a mine just went, or a job failed there)
@@ -899,6 +913,8 @@ public:
     const char* name() const noexcept override { return "hatch"; }
     void step(TaskContext& context) override;
     uint32_t hatches_ordered() const noexcept { return hatches_ordered_; }
+    /// (#460) The looks at which a hatch was wanted but turned down because it would not pay (or would cost the lead)
+    uint32_t hatches_declined() const noexcept { return hatches_declined_; }
 
 private:
     Tactics& tactics_;
@@ -909,6 +925,7 @@ private:
     uint32_t eggs_before_{0};
     uint64_t refused_until_{0};
     uint32_t emergency_hatches_{0};      // tightly-gated boxed-in/near-wiped emergency hatches when plan.hatches is off
+    uint32_t hatches_declined_{0};
     uint64_t emergency_next_{0};
 };
 
@@ -948,6 +965,7 @@ public:
         uint32_t leaver_wait_ticks{0};       // the entrance click waits at most this long while an own ant without food stands on the ramp (0: it does not wait; it does not either with cantgo_aware off): LevelPlan::gate_leaver_ticks
         uint32_t unjam_ticks{0};             // an own ant without food that has stood on the ramp this long (idle or in the can't-go loop) while a carrier waits is sent to a free tile at the side of the doorstep (0: never): LevelPlan::ramp_unjam_ticks
         bool predictive{true};
+        bool door_yield{false};              // (#457) no entrance click while a critically hurt own ant waits at the hill (tactics_guards.hpp, door_wanted): every click claims the entrance, and the engine's waiting ring lets nobody in while an own ant heads for it
         int32_t doorstep_dx0{-4};
         int32_t doorstep_dx1{6};
         int32_t doorstep_dy0{-8};
