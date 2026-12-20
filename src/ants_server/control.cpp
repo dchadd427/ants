@@ -592,7 +592,6 @@ ctl::HttpResponse handle_public_lobbies(const RoomManager& rooms, const ctl::Htt
         e.set("age", JsonValue::make_int(l.age_ms / 1000));
         if (l.slot > 0) e.set("slot", JsonValue::make_int(l.slot));
         if (l.starting) e.set("starting", JsonValue::make_bool(true));
-        if (l.reserved) e.set("reserved", JsonValue::make_bool(true));
         JsonValue seated = JsonValue::make_array();
         for (const LobbySeat& p : l.players) {
             JsonValue pe = JsonValue::make_object();
@@ -619,7 +618,6 @@ ctl::HttpResponse handle_public_lobbies(const RoomManager& rooms, const ctl::Htt
         e.set("size", JsonValue::make_int(l.size));
         if (l.slot > 0) e.set("slot", JsonValue::make_int(l.slot));
         if (l.starting) e.set("starting", JsonValue::make_bool(true));
-        if (l.reserved) e.set("reserved", JsonValue::make_bool(true));
         list.push_back(std::move(e));
     }
     JsonValue o = JsonValue::make_object();
@@ -707,6 +705,7 @@ ctl::HttpResponse handle_public_rejoin_check(const RoomManager& rooms, const ctl
             o.set("seat", JsonValue::make_int(static_cast<int64_t>(r.seat)));
             o.set("in_game", JsonValue::make_bool(r.in_game));
             if (r.starting) o.set("starting", JsonValue::make_bool(true));
+            if (r.lobby) o.set("lobby", JsonValue::make_bool(true));
         }
         if (!r.map.empty()) o.set("map", JsonValue::make_string(r.map));
         o.set("mode", JsonValue::make_string(sim::game_mode_name(static_cast<sim::GameMode>(r.mode))));

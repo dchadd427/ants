@@ -247,20 +247,10 @@ HubPresence hub_presence_for_room(const net::RoomMsg& room, std::string_view roo
     int people = 0;
     int bots = 0;
     int open_colors = 0;
-    bool has_reserved_seat = false;
     for (uint8_t s = 0u; s < sim::MAX_PLAYERS; ++s) {
         const auto& slot = room.slots[s];
         if (slot.state == net::SlotState::Host || slot.state == net::SlotState::Client) {
             ++people;
-            if (!room.starting() && slot.state == net::SlotState::Client && room.seat_in_game(s)) {
-                const bool browser_or_unknown =
-                    (slot.platform == 0u) || ((slot.platform & net::kPlatformBrowser) != 0u);
-                const bool unreturned_desktop =
-                    (s != my_seat && s != room.leader && slot.rtt_ms == net::kRttUnknown);
-                if (browser_or_unknown || unreturned_desktop) {
-                    has_reserved_seat = true;
-                }
-            }
         } else if (slot.state == net::SlotState::Bot) {
             ++bots;
         } else if (room.plan[s] == net::PlanKind::Easy ||
@@ -280,7 +270,7 @@ HubPresence hub_presence_for_room(const net::RoomMsg& room, std::string_view roo
         out.capacity = match_colors;
     }
     const bool joinable = !room.starting() && room.leader < sim::MAX_PLAYERS &&
-                          open_colors > 0 && !has_reserved_seat;
+                          open_colors > 0;
     if (joinable) {
         if (hub_is_valid_room_code(room_code)) out.code = std::string(room_code);
         out.slot = parse_room_slot(room_code);

@@ -22,6 +22,7 @@ const {
   isValidRoomCode,
   normalizeSeatKeyHex,
   normalizeRejoinServerUrl,
+  extractShardWsPath,
   serversMatch,
   rejoinFilePathForSettings,
   readRejoinFile,
@@ -1855,12 +1856,32 @@ async function launchGame(options) {
     });
   });
 
-  child.on('exit', (code, signal) => {
+  let exitFinalized = false;
+  let exitDrainTimer = null;
+  const finalizeChildExit = (code, signal) => {
+    if (exitFinalized) return;
+    exitFinalized = true;
+    if (exitDrainTimer) {
+      clearTimeout(exitDrainTimer);
+      exitDrainTimer = null;
+    }
     stopTempReplay(true);
     activeGameChild = null;
     splashCtrl.hide('exit');
     if (discordPresence) {
       discordPresence.gameEnded();
+    }
+    if (child && child.stderr && typeof child.stderr.read === 'function') {
+      try {
+        const rest = child.stderr.read();
+        if (rest) {
+          const text = String(rest);
+          stderrLineBuf += text;
+          const parts = stderrLineBuf.split(/\r?\n/);
+          stderrLineBuf = parts.pop() || '';
+          for (const part of parts) parseExitActionLine(part);
+        }
+      } catch (_err) {}
     }
     if (stderrLineBuf) {
       parseExitActionLine(stderrLineBuf);
@@ -1941,6 +1962,25 @@ async function launchGame(options) {
       launchKind,
       room: launchRoom,
     });
+  };
+
+  child.on('close', (code, signal) => {
+    finalizeChildExit(code, signal);
+  });
+
+  child.on('exit', (code, signal) => {
+    activeGameChild = null;
+    if (
+      !exitAction &&
+      child.stderr &&
+      typeof child.stderr.readableEnded === 'boolean' &&
+      !child.stderr.readableEnded
+    ) {
+      exitDrainTimer = setTimeout(() => finalizeChildExit(code, signal), 120);
+      if (exitDrainTimer && typeof exitDrainTimer.unref === 'function') exitDrainTimer.unref();
+      return;
+    }
+    finalizeChildExit(code, signal);
   });
 
   return { ok: true, pid: child.pid, binaryPath, args: safeArgs };
@@ -2714,7 +2754,11 @@ async function probeServerRejoinCheck(baseUrl, room, keyHex) {
   }
 }
 
-async function checkActiveMatchForLobby() {
+async function checkActiveMatchForLobby(options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const skipRoom = typeof opts.skipRoom === 'string' && isValidRoomCode(opts.skipRoom.trim())
+    ? opts.skipRoom.trim()
+    : '';
   const baseUrl = getActiveServerUrl();
   const rejoinPath = rejoinFilePathForSettings(getGameSettingsIniPath());
   const localEntries = readRejoinFile(rejoinPath)
@@ -2756,6 +2800,7 @@ async function checkActiveMatchForLobby() {
 
   combined.sort((a, b) => b.writtenMs - a.writtenMs);
   for (const cand of combined.slice(0, 4)) {
+    if (skipRoom && cand.room === skipRoom) continue;
     const probe = await probeServerRejoinCheck(baseUrl, cand.room, cand.key);
     if (!probe.authoritative) {
       // Do NOT prune on transient network/5xx/404 errors.
@@ -2769,16 +2814,19 @@ async function checkActiveMatchForLobby() {
         ? probe.data.map.trim()
         : cand.map || '';
       const resolvedMode = typeof probe.data.mode === 'string' ? probe.data.mode : '';
+      const resolvedWsPath = extractShardWsPath(cand.server);
       const source = cand.hasLocal ? 'local' : 'account';
       verifiedRejoinOffer = {
         room: cand.room,
         seat: resolvedSeat,
         key: cand.key,
-        server: normalizeRejoinServerUrl(baseUrl, ''),
+        wsPath: resolvedWsPath,
+        server: normalizeRejoinServerUrl(resolvedWsPath, baseUrl),
         map: resolvedMap,
         mode: resolvedMode,
         inGame: Boolean(probe.data.in_game),
         starting: Boolean(probe.data.starting),
+        lobby: Boolean(probe.data.lobby),
         restoring: Boolean(probe.data.restoring),
         source,
         updatedAt: cand.writtenMs,
@@ -2788,10 +2836,12 @@ async function checkActiveMatchForLobby() {
         match: {
           room: verifiedRejoinOffer.room,
           seat: verifiedRejoinOffer.seat,
+          wsPath: verifiedRejoinOffer.wsPath,
           map: verifiedRejoinOffer.map,
           mode: verifiedRejoinOffer.mode,
           inGame: verifiedRejoinOffer.inGame,
           starting: verifiedRejoinOffer.starting,
+          lobby: verifiedRejoinOffer.lobby,
           restoring: verifiedRejoinOffer.restoring,
           source: verifiedRejoinOffer.source,
           updatedAt: verifiedRejoinOffer.updatedAt,
@@ -2834,7 +2884,8 @@ async function launchVerifiedActiveMatch(options) {
   } catch (_err) {}
   return launchGame({
     ...opts,
-    joinUrl: baseUrl,
+    joinUrl: normalizeRejoinServerUrl(offer.wsPath || '/ws', baseUrl),
+    launchSync: Boolean(offer.starting),
     room: offer.room,
     seat: offer.seat,
     seatKey: offer.key,
@@ -3573,9 +3624,57 @@ function registerIpcHandlers() {
     assertAuthorizedIpc(event);
     return fetchHubPlayIdentity(getActiveServerUrl());
   });
-  ipcMain.handle('rejoin:checkActiveMatch', (event) => {
+  ipcMain.handle('rejoin:checkActiveMatch', (event, options) => {
     assertAuthorizedIpc(event);
-    return checkActiveMatchForLobby();
+    return checkActiveMatchForLobby(options);
+  });
+  ipcMain.handle('rejoin:takeLobbyReturnKey', (event, room) => {
+    assertAuthorizedIpc(event);
+    const want = typeof room === 'string' && isValidRoomCode(room.trim()) ? room.trim().toLowerCase() : '';
+    if (!want) return { ok: false };
+    if (verifiedRejoinOffer && serversMatch(verifiedRejoinOffer.server, getActiveServerUrl()) && verifiedRejoinOffer.room.toLowerCase() === want && verifiedRejoinOffer.key) {
+      return {
+        ok: true,
+        room: verifiedRejoinOffer.room,
+        seat: verifiedRejoinOffer.seat,
+        seatKey: verifiedRejoinOffer.key,
+        wsPath: verifiedRejoinOffer.wsPath || '/ws',
+        map: verifiedRejoinOffer.map || '',
+      };
+    }
+    const baseUrl = getActiveServerUrl();
+    const rejoinPath = rejoinFilePathForSettings(getGameSettingsIniPath());
+    const localEntries = readRejoinFile(rejoinPath).filter((e) => serversMatch(e.server, baseUrl));
+    for (const e of localEntries) {
+      if (e.room && e.room.toLowerCase() === want && e.key) {
+        return {
+          ok: true,
+          room: e.room,
+          seat: e.seat,
+          seatKey: e.key,
+          wsPath: extractShardWsPath(e.server),
+          map: '',
+        };
+      }
+    }
+    return { ok: false };
+  });
+  ipcMain.handle('rejoin:forgetRejoinOffer', (event, room) => {
+    assertAuthorizedIpc(event);
+    const clean = typeof room === 'string' && isValidRoomCode(room.trim()) ? room.trim() : '';
+    if (!clean) return { ok: false };
+    const want = clean.toLowerCase();
+    let keyToClear = '';
+    if (verifiedRejoinOffer && serversMatch(verifiedRejoinOffer.server, getActiveServerUrl()) && verifiedRejoinOffer.room.toLowerCase() === want) {
+      keyToClear = verifiedRejoinOffer.key || '';
+      verifiedRejoinOffer = null;
+    }
+    const rejoinPath = rejoinFilePathForSettings(getGameSettingsIniPath());
+    removeRejoinFileEntry(rejoinPath, { room: clean, key: keyToClear, server: getActiveServerUrl() });
+    if (keyToClear) {
+      clearHubActiveMatch({ room: clean, seat_key: keyToClear }).catch(() => {});
+    }
+    return { ok: true };
   });
   ipcMain.handle('rejoin:saveActiveMatch', (event, payload) => {
     assertAuthorizedIpc(event);

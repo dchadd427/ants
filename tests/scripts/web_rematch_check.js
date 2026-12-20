@@ -320,44 +320,35 @@ async function main() {
         p.win.antsMatchOver('nope');
         p.win.antsMatchOver(golden['two-players'].replace('"seat":1', '"seat":2'));                // (no key of that seat in the game's storage)
         p.w.advance(R.ASK_AFTER_MS);
-        check('a word that is no match, or a seat whose key the game does not keep: nothing is opened', p.w.sockets.length === 0 && p.host.hidden);
+        check('a word that is no match, or a seat whose key the game does not keep: nothing is shown or opened', p.w.sockets.length === 0 && p.host.hidden);
+
+        // Issue #476: post-match results screen never opens a seat-locking background socket and immediately shows a single "Back to Lobby" button
         p.win.antsMatchOver(golden['two-players']);
-        p.w.advance(1999);
-        check('the match is over: nothing is asked for two seconds (the server ends the match in a pass of its own)', p.w.sockets.length === 0);
-        p.w.advance(1);
-        check('... then one link to the server of the page', p.w.sockets.length === 1 && p.w.last().url === 'wss://beta.example/ws');
+        check('the match is over: the strip shows immediately at 0ms without opening a background seat-locking socket', !p.host.hidden && p.win.resized === 1 && p.w.sockets.length === 0);
         p.win.antsMatchOver(golden['two-players']);
-        check('... once', p.w.sockets.length === 1);
-        p.w.last().open();
-        same('the Hello: a game\'s, with the key of the seat, the name of the address, the browser\'s platform, no block', N.hexOf(p.w.last().sent[0]),
-            N.hexOf(N.encodeHello({ name: 'Sam', room: 'k7m2xq', key: KEY, kind: 'game', platform: N.PLATFORM_BROWSER | N.OS.Linux })));
-        check('nothing shows before the room has taken the seat', p.host.hidden && p.host.children.length === 0);
-        p.w.last().receive(welcome(1, KEY, 0));
-        check('the seat of the key is ours: the strip shows, and the page lays the picture out again', !p.host.hidden && p.win.resized === 1);
+        check('... once', p.win.resized === 1 && p.w.sockets.length === 0);
         const buttons = all(p.host, (x) => x.tag === 'button');
-        same('the strip\'s words (picture R1, and the two choices of picture Z5)', [byClass(p.host, 'rmt-title').textContent, byClass(p.host, 'rmt-text').textContent, buttons.map((b) => b.textContent), byClass(p.host, 'rmt-note').textContent], [
-            'The match is over', 'Everybody can go back to the room together: same host, same colors, same map. Your seat is kept for you.', ['Back to the room', 'Back to Ants & Uncles'], 'The same two buttons are on the game’s results screen.']);
-        same('the two buttons are buttons of the page\'s look, both big (two clear choices)', buttons.map((b) => [b.tag, b.type, b.className]), [['button', 'button', 'btn big'], ['button', 'button', 'btn big']]);
-        p.w.last().receive(roomBytes([[C, 'Maple'], [C, 'Sam'], [C, '<b>Juniper</b>'], [E, '']], { you: 1, leader: 0, inGame: 6, platforms: [0x13, 0x13, 0x16, 0] }));
-        const chips = all(p.host, (x) => (' ' + x.className + ' ').indexOf(' rmt-chip ') !== -1);
-        same('the chips: who is back, who is on the results screen (a name is text)', chips.map((c) => [c.className, c.textContent, c.children[0].style.background]), [
-            ['rmt-chip', 'Maple · host · here', '#2e8f56'], ['rmt-chip away', 'Sam · on the results screen', '#b43a4c'], ['rmt-chip away', '<b>Juniper</b> · on the results screen', '#5a56c8']]);
-        p.w.last().receive(roomBytes([[C, 'Maple'], [C, 'Sam'], [C, '<b>Juniper</b>'], [E, '']], { you: 1, leader: 0, inGame: 2, platforms: [0x13, 0x13, 0x13, 0] }));
-        same('... and they follow the room (Juniper is back)', all(p.host, (x) => (' ' + x.className + ' ').indexOf(' rmt-chip ') !== -1).map((c) => c.textContent), ['Maple · host · here', 'Sam · on the results screen', '<b>Juniper</b> · here']);
-        const socket = p.w.last();
-        const sentBefore = socket.sent.length;
+        same('the strip has one single Back to Lobby button (no Back to Ants & Uncles kickout button)', [byClass(p.host, 'rmt-title').textContent, byClass(p.host, 'rmt-text').textContent, buttons.map((b) => b.textContent), byClass(p.host, 'rmt-note').textContent], [
+            'The match is over', 'Return to your game room to play again: same room, same settings, open for anyone to join.', ['Back to Lobby'], 'The same Back to Lobby button is on the game\u2019s results screen.']);
+        same('the single button is a big action button', buttons.map((b) => [b.tag, b.type, b.className]), [['button', 'button', 'btn big']]);
+
+        const idle = page();
+        idle.win.antsMatchOver(golden['two-players']);
+        idle.w.advance(24 * 3600 * 1000);
+        check('a person who chooses nothing stays where the game is: a day later no timer has taken the tab anywhere', idle.loc.assigned.length === 0 && !idle.host.hidden && idle.session.items['ants.lobby'] === undefined);
+
         byClass(p.host, 'btn').fire('click');
-        check('"Back to the room": the link goes quietly (no Leave: the seat is kept for the front page) and is not made again', socket.closed && socket.sent.length === sentBefore && p.gp.state.client.status === 'closed');
-        same('... the front page of this tab is handed the room, the key, the name the room shows, and the match', [JSON.parse(p.session.items['ants.lobby']), JSON.parse(p.session.items['ants.back'])],
+        same('Back to Lobby hands the room, the key, the name and the match to sessionStorage', [JSON.parse(p.session.items['ants.lobby']), JSON.parse(p.session.items['ants.back'])],
             [{ c: 'k7m2xq', k: KEYHEX, n: 'Sam', o: 0 }, { c: 'k7m2xq', t: 1760600000000, m: 'TREASURE.LVL', p: ['Maple', 'Sam', '', ''], w: 'Maple won with 2,040.', r: 2 }]);
-        same('... and the tab goes to the room\'s address', p.loc.assigned, ['/?room=k7m2xq']);
-        p.w.advance(600000);
-        check('... where nothing of this page comes back', p.w.sockets.length === 1);
-        p.win.fire('pagehide');
-        check('... and the page that goes says nothing more (the seat is the front page\'s)', socket.sent.length === sentBefore && p.w.sockets.length === 1);
+        same('... and navigates to the room address', p.loc.assigned, ['/?room=k7m2xq']);
+
+        // Multi-shard join=/ws/s2 preserves shard path in ants.lobby hand-over
+        const shardPage = page({ search: '?join=/ws/s2&room=k7m2xq&seat=1&name=Sam' });
+        shardPage.win.antsMatchOver(golden['two-players']);
+        byClass(shardPage.host, 'btn').fire('click');
+        same('multi-shard join path is preserved in ants.lobby hand-over', JSON.parse(shardPage.session.items['ants.lobby']), { c: 'k7m2xq', k: KEYHEX, n: 'Sam', o: 0, w: '/ws/s2' });
     }
-    {   // the way back: the front page that the hand-over opens asks for the seat with the key, and the Welcome of the room is the seat's own key: nothing is "replaced" (the notice that the seat ended while the person was away is
-        // for a key that found no seat), and no room was made
+    {   // LobbyClient key-affinity, keyOnly, NoSuchRoom, and drop() invariants
         const p = page();
         const c = new N.LobbyClient({ url: 'wss://beta.example/ws', code: 'k7m2xq', name: 'Sam', key: N.bytesOfHex(KEYHEX), WebSocket: p.w.WebSocket, setTimeout: p.w.setTimeout, clearTimeout: p.w.clearTimeout, now: p.w.now });
         const got = [];
@@ -365,7 +356,11 @@ async function main() {
         c.connect();
         p.w.last().open();
         p.w.last().receive(welcome(1, KEY, 0));
-        check('the front page takes the kept seat back with its key: the Welcome is the seat\'s own, not replaced and not created', got.length === 1 && got[0].replaced === false && got[0].created === false && got[0].seat === 1, JSON.stringify(got));
+        check('the front page reclaims its color with its key: Welcome is not replaced and not created', got.length === 1 && got[0].replaced === false && got[0].created === false && got[0].seat === 1, JSON.stringify(got));
+        const sentBeforeDrop = p.w.last().sent.length;
+        c.drop();
+        check('drop() closes quietly without sending Leave', p.w.last().closed && p.w.last().sent.length === sentBeforeDrop);
+
         const q = page();
         const d = new N.LobbyClient({ url: 'wss://beta.example/ws', code: 'k7m2xq', name: 'Sam', key: N.bytesOfHex(KEYHEX), WebSocket: q.w.WebSocket, setTimeout: q.w.setTimeout, clearTimeout: q.w.clearTimeout, now: q.w.now });
         const gone = [];
@@ -373,220 +368,67 @@ async function main() {
         d.connect();
         q.w.last().open();
         q.w.last().receive(welcome(2, seq(0x70), 0));
-        check('... and a seat that was given up meanwhile (the room seats the page as a newcomer under another key) is the case that is replaced', gone.length === 1 && gone[0].replaced === true, JSON.stringify(gone));
+        check('... and a key that gets a new newcomer key reports replaced: true', gone.length === 1 && gone[0].replaced === true, JSON.stringify(gone));
+
+        const ko = page();
+        const kc = new N.LobbyClient({ url: 'wss://beta.example/ws', code: 'k7m2xq', name: 'Sam', key: N.bytesOfHex(KEYHEX), join: true, kind: 'game', keyOnly: true, WebSocket: ko.w.WebSocket, setTimeout: ko.w.setTimeout, clearTimeout: ko.w.clearTimeout, now: ko.w.now });
+        kc.connect();
+        ko.w.last().open();
+        ko.w.last().receive(welcome(1, seq(0x10), 0));
+        check('keyOnly client leaves immediately on mismatched Welcome key', ko.w.last().closed && ko.w.last().sent.length === 2 && N.hexOf(ko.w.last().sent[1]) === N.hexOf(N.encodeLeave()) && kc.status === 'refused');
+
+        const nr = page();
+        const nc = new N.LobbyClient({ url: 'wss://beta.example/ws', code: 'k7m2xq', name: 'Sam', key: N.bytesOfHex(KEYHEX), join: true, kind: 'game', keyOnly: true, WebSocket: nr.w.WebSocket, setTimeout: nr.w.setTimeout, clearTimeout: nr.w.clearTimeout, now: nr.w.now });
+        nc.connect();
+        nr.w.last().open();
+        nr.w.last().receive(reject(N.REJECT.NoSuchRoom));
+        nr.w.advance(600000);
+        check('keyOnly client receiving NoSuchRoom does not retry or create a room', nr.w.sockets.length === 1 && nr.w.sockets[0].sent.length === 1);
     }
-    {   // the game's own "Back to the room" on the results screen: back to the room, as the strip's button does, while the strip works; else the game goes to the front page as it did
+    {   // the game's own "Back to Lobby" on the 3D results screen (win.antsLeaveToRoom): works immediately at 0ms after match over!
         const p = page();
-        check('a game page has the question that the game asks when its results screen\'s "Back to the room" is pressed', typeof p.win.antsLeaveToRoom === 'function');
+        check('a game page exposes antsLeaveToRoom', typeof p.win.antsLeaveToRoom === 'function');
         check('... a page that is no game page has none', page({ search: '' }).win.antsLeaveToRoom === undefined);
-        check('... before the match is over: no, the game goes on its own way', p.win.antsLeaveToRoom() === false && p.loc.assigned.length === 0);
+        check('... before the match is over: false', p.win.antsLeaveToRoom() === false && p.loc.assigned.length === 0);
         p.win.antsMatchOver(golden['two-players']);
-        p.w.advance(R.ASK_AFTER_MS);
-        p.w.last().open();
-        check('... with the seat not yet taken by the room (no strip): no', p.win.antsLeaveToRoom() === false && p.loc.assigned.length === 0 && p.session.items['ants.lobby'] === undefined);
-        p.w.last().receive(welcome(1, KEY, 0));
-        const socket = p.w.last();
-        const sentBefore = socket.sent.length;
-        check('... with the strip shown: yes', p.win.antsLeaveToRoom() === true);
-        check('... the same hand-over as the button: the link goes quietly, the room, the key and the match go to the front page of this tab, and the tab goes to the room',
-            socket.closed && socket.sent.length === sentBefore && p.loc.assigned.length === 1 && p.loc.assigned[0] === '/?room=k7m2xq' && JSON.parse(p.session.items['ants.lobby']).k === KEYHEX
+        check('... immediately after match over (0ms, no 2s wait): true', p.win.antsLeaveToRoom() === true);
+        check('... writes ants.lobby and ants.back and navigates to /?room=k7m2xq',
+            p.loc.assigned.length === 1 && p.loc.assigned[0] === '/?room=k7m2xq' && JSON.parse(p.session.items['ants.lobby']).k === KEYHEX
             && JSON.parse(p.session.items['ants.back']).c === 'k7m2xq');
-        const q = page();
-        q.win.antsMatchOver(golden['two-players']);
-        q.w.advance(R.ASK_AFTER_MS);
-        q.w.last().open();
-        q.w.last().receive(welcome(1, KEY, 0));
-        q.w.last().receive(roomBytes([[C, 'Maple'], [C, 'Sam'], [E, ''], [E, '']], { you: 1, leader: 0, inGame: 2, platforms: [0x13, 0x13, 0, 0] }));
-        q.w.last().receive(reject(N.REJECT.Kicked));
-        check('a seat that the host took away is not kept: no, the game goes to the front page', q.win.antsLeaveToRoom() === false && q.loc.assigned.length === 0);
+
         const r = page();
         r.session.setItem = () => { throw new Error('blocked'); };
         r.win.antsMatchOver(golden['two-players']);
-        r.w.advance(R.ASK_AFTER_MS);
-        r.w.last().open();
-        r.w.last().receive(welcome(1, KEY, 0));
-        check('a storage that refuses the hand-over: no (the game goes to the front page and gives the seat up), and the tab did not move', r.win.antsLeaveToRoom() === false && r.loc.assigned.length === 0);
-        const t = page();
-        t.win.antsMatchOver(golden['two-players']);
-        t.w.advance(R.ASK_AFTER_MS);
-        t.w.last().open();
-        t.w.last().receive(welcome(1, KEY, 0));
-        t.w.last().receive(reject(N.REJECT.Superseded));
-        check('a seat that another window took (the strip is gone): no', t.win.antsLeaveToRoom() === false && t.loc.assigned.length === 0);
+        check('a storage that refuses the hand-over: false, tab stays, and strip explains why with button hidden',
+            r.win.antsLeaveToRoom() === false && r.loc.assigned.length === 0 && byClass(r.host, 'rmt-go').hidden
+            && byClass(r.host, 'rmt-text').textContent === 'This browser blocks the storage that the front page needs, so your seat cannot be taken back from here.');
+        byClass(r.host, 'btn').fire('click');
+        check('... a second press while blocked does nothing', r.loc.assigned.length === 0);
     }
-    {   // "Back to Ants & Uncles": the strip's second button and the game's own on the results screen give the seat up and take the tab to the front page; nothing is chosen for a person who chooses nothing
+    {   // programmatic antsLeaveToHub fallback
         const p = page();
-        check('a game page has the question that the game asks when its results screen\'s "Back to Ants & Uncles" is pressed, and it is no before the match is over', typeof p.win.antsLeaveToHub === 'function' && p.win.antsLeaveToHub() === false && p.loc.assigned.length === 0);
-        check('... a page that is no game page has none', page({ search: '' }).win.antsLeaveToHub === undefined);
+        check('antsLeaveToHub is false before match over', typeof p.win.antsLeaveToHub === 'function' && p.win.antsLeaveToHub() === false && p.loc.assigned.length === 0);
+        check('... undefined on non-game page', page({ search: '' }).win.antsLeaveToHub === undefined);
         p.win.antsMatchOver(golden['two-players']);
-        p.w.advance(R.ASK_AFTER_MS);
-        p.w.last().open();
-        p.w.last().receive(welcome(1, KEY, 0));
-        const socket = p.w.last();
-        const left = (page_) => page_.w.sockets.some((x) => x.sent.some((m) => N.hexOf(m) === N.hexOf(N.encodeLeave())));
-        const idle = page();
-        idle.win.antsMatchOver(golden['two-players']);
-        idle.w.advance(R.ASK_AFTER_MS);
-        idle.w.last().open();
-        idle.w.last().receive(welcome(1, KEY, 0));
-        idle.w.advance(24 * 3600 * 1000);
-        check('a person who chooses nothing stays where the game is: a day later no timer has taken the tab anywhere or given the seat up', idle.loc.assigned.length === 0 && !left(idle) && !idle.host.hidden && idle.session.items['ants.lobby'] === undefined);
-        const hub = all(p.host, (x) => x.tag === 'button')[1];
-        hub.fire('click');
-        check('the strip\'s "Back to Ants & Uncles": the seat is given up with a Leave, the link closes, nothing is handed to the front page, and the tab goes to its address',
-            socket.closed && N.hexOf(socket.sent[socket.sent.length - 1]) === N.hexOf(N.encodeLeave()) && p.session.items['ants.lobby'] === undefined && p.session.items['ants.back'] === undefined && p.loc.assigned.length === 1 && p.loc.assigned[0] === '/');
-        const q = page();
-        q.win.antsMatchOver(golden['two-players']);
-        q.w.advance(R.ASK_AFTER_MS);
-        q.w.last().open();
-        q.w.last().receive(welcome(1, KEY, 0));
-        const qs = q.w.last();
-        check('the game\'s own button does the same, and says that the seat is given up and the tab is on its way', q.win.antsLeaveToHub() === true && qs.closed && N.hexOf(qs.sent[qs.sent.length - 1]) === N.hexOf(N.encodeLeave()) && q.session.items['ants.lobby'] === undefined && q.loc.assigned.length === 1 && q.loc.assigned[0] === '/');
-        q.win.fire('pagehide');
-        check('... and the page that goes says nothing more (the Leave was said)', qs.sent.filter((m) => N.hexOf(m) === N.hexOf(N.encodeLeave())).length === 1 && q.w.sockets.length === 1);
-        const r = page();
-        r.win.antsMatchOver(golden['two-players']);
-        check('the game\'s button before the seat is asked for (no link yet): the tab goes, and the seat is never asked for afterwards', r.win.antsLeaveToHub() === true && r.loc.assigned.length === 1 && r.loc.assigned[0] === '/' && (r.w.advance(R.ASK_AFTER_MS * 4), r.w.sockets.length === 0));
-        const t = page();
-        t.win.antsMatchOver(golden['two-players']);
-        t.w.advance(R.ASK_AFTER_MS);
-        t.w.last().open();
-        t.w.last().receive(welcome(1, KEY, 0));
-        t.w.last().receive(reject(N.REJECT.Kicked));
-        check('a person whose seat the host took away can still go to the front page (the room has nothing more to give up)', t.win.antsLeaveToHub() === true && t.loc.assigned.length === 1 && t.loc.assigned[0] === '/');
+        check('antsLeaveToHub navigates to / without writing ants.lobby', p.win.antsLeaveToHub() === true && p.session.items['ants.lobby'] === undefined && p.loc.assigned.length === 1 && p.loc.assigned[0] === '/');
         const u = page();
         u.session.setItem = () => { throw new Error('blocked'); };
         u.win.antsMatchOver(golden['two-players']);
-        u.w.advance(R.ASK_AFTER_MS);
-        u.w.last().open();
-        u.w.last().receive(welcome(1, KEY, 0));
-        check('... and so can one whose browser refuses the storage', u.win.antsLeaveToHub() === true && u.loc.assigned.length === 1 && u.loc.assigned[0] === '/');
-    }
-    {
-        const p = page();
-        p.win.antsMatchOver(golden['two-players']);
-        p.w.advance(R.ASK_AFTER_MS);
-        p.w.last().open();
-        p.w.last().receive(welcome(1, KEY, 0));
-        const socket = p.w.last();
-        p.win.fire('pagehide');
-        check('the page goes some other way (the Home button, a closed tab, a reload): the seat is given up with a Leave, and the link closes', socket.closed && N.hexOf(socket.sent[socket.sent.length - 1]) === N.hexOf(N.encodeLeave())
-            && p.gp.state.client.status === 'closed' && p.session.items['ants.lobby'] === undefined);
-        const q = page();
-        q.win.fire('pagehide');
-        check('a page whose match is not over (no results screen) says nothing when it goes', q.w.sockets.length === 0);
-    }
-    {
-        const p = page();
-        p.win.antsMatchOver(golden['two-players']);
-        p.w.advance(R.ASK_AFTER_MS);
-        p.w.last().open();
-        p.w.last().receive(welcome(1, seq(0x10), 0));
-        const said = p.w.last().sent;
-        check('a Welcome to another seat (the room took us as a newcomer: the seat of the key is gone) is left at once, with a Leave, and shows nothing', p.host.hidden && p.w.last().closed && said.length === 2
-            && N.hexOf(said[1]) === N.hexOf(N.encodeLeave()) && p.gp.state.client.status === 'refused', said.map((b) => N.hexOf(b)).join(' ') + ' ' + p.gp.state.client.status);
-        p.w.advance(600000);
-        check('... and is not tried again', p.w.sockets.length === 1);
-    }
-    {
-        const p = page();
-        p.win.antsMatchOver(golden['two-players']);
-        p.w.advance(R.ASK_AFTER_MS);
-        const first = p.w.last();
-        first.open();
-        first.receive(welcome(1, KEY, 1));                                                          // the match's Welcome (kWelcomeRejoin: only a match that still runs gives it)
-        check('a Welcome of the match (the server had not ended it yet) is let go of without a word, and nothing shows', first.closed && first.sent.length === 1 && p.host.hidden);
-        p.w.advance(R.ASK_AFTER_MS - 1);
-        check('... the seat is asked for again two seconds later, not sooner', p.w.sockets.length === 1);
-        p.w.advance(1);
-        check('... then', p.w.sockets.length === 2);
-        p.w.last().open();
-        same('... with the same Hello', N.hexOf(p.w.last().sent[0]), N.hexOf(first.sent[0]));
-        p.w.last().receive(welcome(1, KEY, 0));
-        check('... and the lobby of the rematch takes it: the strip shows', !p.host.hidden && !p.w.last().closed);
-        const q = page();
-        q.win.antsMatchOver(golden['two-players']);
-        for (let i = 0; i < 4; i++) {
-            q.w.advance(R.ASK_AFTER_MS);
-            if (q.w.sockets.length === i + 1 && !q.w.last().closed) { q.w.last().open(); q.w.last().receive(welcome(1, KEY, 1)); }
-        }
-        q.w.advance(600000);
-        check('the match answers every time: three tries in all, then nothing more, and nothing shows', q.w.sockets.length === 3 && q.w.sockets.every((x) => x.closed && x.sent.length === 1) && q.host.hidden);
-        const r = page();
-        r.win.antsMatchOver(golden['two-players']);
-        r.w.advance(R.ASK_AFTER_MS);
-        r.w.last().open();
-        r.w.last().receive(welcome(1, KEY, 1));
-        r.win.antsLeaveToHub();
-        r.w.advance(R.ASK_AFTER_MS * 4);
-        check('a person who went to the front page while the match still answered is not asked for again: the seat is not taken after they left', r.w.sockets.length === 1 && r.loc.assigned.length === 1 && r.loc.assigned[0] === '/');
-    }
-    {
-        const p = page();
-        p.session.setItem = () => { throw new Error('blocked'); };
-        p.win.antsMatchOver(golden['two-players']);
-        p.w.advance(R.ASK_AFTER_MS);
-        const socket = p.w.last();
-        socket.open();
-        socket.receive(welcome(1, KEY, 0));
-        const sent = socket.sent.length;
-        byClass(p.host, 'btn').fire('click');
-        check('a storage that refuses the hand-over: the tab stays (no key in any address), the link stays (the seat stays held from here)', p.loc.assigned.length === 0 && !socket.closed && socket.sent.length === sent);
-        check('... and the strip says why, with no button', byClass(p.host, 'rmt-go').hidden && p.win.resized === 2
-            && byClass(p.host, 'rmt-text').textContent === 'This browser blocks the storage that the front page needs, so your seat cannot be taken back from here.');
-        byClass(p.host, 'btn').fire('click');
-        check('... a second press does nothing', p.loc.assigned.length === 0 && !socket.closed);
-        p.win.fire('pagehide');
-        check('... and the page that goes gives the seat up (a Leave)', socket.closed && N.hexOf(socket.sent[socket.sent.length - 1]) === N.hexOf(N.encodeLeave()));
-    }
-    {
-        const p = page();
-        p.win.antsMatchOver(golden['two-players']);
-        p.w.advance(R.ASK_AFTER_MS);
-        p.w.last().open();
-        p.w.last().receive(reject(N.REJECT.NoSuchRoom));
-        p.w.advance(600000);
-        check('no room of that code (no rematch, or it is gone): nothing shows, nothing is made', p.host.hidden && p.w.sockets.length === 1 && p.w.sockets[0].sent.length === 1);
-    }
-    {
-        const p = page();
-        p.win.antsMatchOver(golden['two-players']);
-        p.w.advance(R.ASK_AFTER_MS);
-        p.w.last().open();
-        p.w.last().receive(welcome(1, KEY, 0));
-        p.w.last().receive(roomBytes([[C, 'Maple'], [C, 'Sam'], [E, ''], [E, '']], { you: 1, leader: 0, inGame: 2, platforms: [0x13, 0x13, 0, 0] }));
-        p.w.last().receive(reject(N.REJECT.Kicked));
-        check('the host took this player out (or the seat waited three hours): the strip says so, with no button and no chips', !p.host.hidden && byClass(p.host, 'rmt-go').hidden && byClass(p.host, 'rmt-who').children.length === 0
-            && byClass(p.host, 'rmt-text').textContent === 'Your seat in the room is not kept any more. The game’s buttons go to the front page.');
-    }
-    {
-        const p = page();
-        p.win.antsMatchOver(golden['two-players']);
-        p.w.advance(R.ASK_AFTER_MS);
-        p.w.last().open();
-        p.w.last().receive(welcome(1, KEY, 0));
-        p.w.last().receive(reject(N.REJECT.Superseded));
-        check('another window took the seat (the front page of another tab): the strip goes, and the page is laid out again', p.host.hidden && p.win.resized === 2);
+        check('... and works even when storage is blocked', u.win.antsLeaveToHub() === true && u.loc.assigned.length === 1 && u.loc.assigned[0] === '/');
     }
     {
         const p = page({ framed: true });
         p.win.antsMatchOver(golden['two-players']);
-        p.w.advance(R.ASK_AFTER_MS);
-        check('a game in a frame of another page has no strip', p.w.sockets.length === 0);
+        check('a game in a frame of another page has no strip and cannot leave to room', p.host.hidden && p.win.antsLeaveToRoom() === false);
         const q = page({ search: '?join=/ws&room=k7m2xq&seat=1' });
         q.win.antsMatchOver(golden['two-players']);
-        q.w.advance(R.ASK_AFTER_MS);
-        q.w.last().open();
-        same('an address without a name: the Hello says the match\'s name of the seat', N.hexOf(q.w.last().sent[0]), N.hexOf(N.encodeHello({ name: 'Sam', room: 'k7m2xq', key: KEY, kind: 'game', platform: N.PLATFORM_BROWSER | N.OS.Linux })));
-        q.w.last().receive(welcome(1, KEY, 0));
         q.gp.back();
-        same('... and the hand-over names the seat as the match did (no Room message yet)', JSON.parse(q.session.items['ants.lobby']).n, 'Sam');
+        same('an address without a name hands over the match name of the seat', JSON.parse(q.session.items['ants.lobby']).n, 'Sam');
         const r = page({ noKey: true });
         r.win.antsMatchOver(golden['two-players']);
-        r.w.advance(R.ASK_AFTER_MS);
-        check('a game that keeps no key of the seat (a page that cannot store it): nothing opens', r.w.sockets.length === 0);
+        check('a game that keeps no key of the seat shows nothing', r.host.hidden && r.win.antsLeaveToRoom() === false);
     }
-    {   // hub presence bridge (win.antsHubHereRematch) across rematch lifecycle outcomes
+    {   // hub presence bridge (win.antsHubHereRematch)
         const watch = (o) => {
             const p = page(o);
             p.here = [];
@@ -599,57 +441,10 @@ async function main() {
         const nk = watch({ noKey: true });
         nk.win.antsMatchOver(golden['two-players']);
         same('missing seat key notifies hub presence none', nk.here, [['none']]);
-        const ok = watch();
-        ok.win.antsMatchOver(golden['two-players']);
-        ok.w.advance(R.ASK_AFTER_MS);
-        ok.w.last().open();
-        ok.w.last().receive(welcome(1, KEY, 0));
-        ok.w.last().receive(roomBytes([[C, 'Maple'], [C, 'Sam'], [E, ''], [E, '']], { you: 1, leader: 0, inGame: 2, isPublic: true, platforms: [0x13, 0x13, 0, 0] }));
-        ok.w.last().receive(roomBytes([[C, 'Maple'], [C, 'Sam'], [E, ''], [E, '']], { you: 1, leader: 0, inGame: 2, isPublic: false, platforms: [0x13, 0x13, 0, 0] }));
-        ok.w.last().receive(reject(N.REJECT.Kicked));
-        same('welcome/room/removed notifies wait with visibility updates then none', ok.here, [['wait'], ['wait', { pub: true, map: 'TREASURE.LVL' }], ['wait', { pub: false, map: 'TREASURE.LVL' }], ['none']]);
-        const ref = watch();
-        ref.win.antsMatchOver(golden['two-players']);
-        ref.w.advance(R.ASK_AFTER_MS);
-        ref.w.last().open();
-        ref.w.last().receive(reject(N.REJECT.NoSuchRoom));
-        same('refused rematch notifies none', ref.here, [['none']]);
-        const sup = watch();
-        sup.win.antsMatchOver(golden['two-players']);
-        sup.w.advance(R.ASK_AFTER_MS);
-        sup.w.last().open();
-        sup.w.last().receive(welcome(1, KEY, 0));
-        sup.w.last().receive(reject(N.REJECT.Superseded));
-        same('superseded rematch notifies none', sup.here, [['wait'], ['none']]);
         const hub = watch();
         hub.win.antsMatchOver(golden['two-players']);
-        hub.w.advance(R.ASK_AFTER_MS);
-        hub.w.last().open();
-        hub.w.last().receive(welcome(1, KEY, 0));
         hub.win.antsLeaveToHub();
-        same('toHub notifies none', hub.here, [['wait'], ['none']]);
-        const retry = watch();
-        retry.win.antsMatchOver(golden['two-players']);
-        retry.w.advance(R.ASK_AFTER_MS);
-        retry.w.last().open();
-        retry.w.last().receive(welcome(1, KEY, 1));
-        same('intermediate rejoin retry does not notify none', retry.here, []);
-        retry.w.advance(R.ASK_AFTER_MS);
-        retry.w.last().open();
-        retry.w.last().receive(welcome(1, KEY, 1));
-        same('second rejoin retry still does not notify none', retry.here, []);
-        retry.w.advance(R.ASK_AFTER_MS);
-        retry.w.last().open();
-        retry.w.last().receive(welcome(1, KEY, 1));
-        same('exhausted rejoin retries notify none', retry.here, [['none']]);
-        const off = watch();
-        off.win.antsMatchOver(golden['two-players']);
-        off.w.advance(R.ASK_AFTER_MS);
-        off.w.last().open();
-        off.w.last().receive(welcome(1, KEY, 0));
-        off.w.last().onclose();
-        off.w.advance(600000);
-        check('offline rematch socket notifies none', off.here[0][0] === 'wait' && off.here.some((x) => x[0] === 'none'), JSON.stringify(off.here));
+        same('match over notifies wait then toHub notifies none', hub.here, [['wait'], ['none']]);
     }
 
     // ---- 9. the front page's strip, built and driven -----------------------------------------------------------------------------------------------------------------------------------------------------
@@ -951,6 +746,12 @@ async function main() {
         check('... in words that say nothing is kept', /not recorded/.test(footer.textContent) && /no result or name is kept/.test(footer.textContent) && !/Recordings are kept/.test(footer.textContent));
         noteStrip.s.sync({ guest: true, starting: false, you: 1, mapFile: 'TREASURE.LVL' });
         same('another room has the page\'s own line again', footer.textContent, OWN);
+
+        // (6) LaunchSync3D "Back to Lobby" before the match starts (?launchsync=1) hands the seat key back to /?room=<code> via ants.lobby
+        const ls = page({ search: '?join=/ws/s2&room=k7m2xq&seat=1&name=Sam&launchsync=1' });
+        same('LaunchSync3D antsLeaveToRoom hands seat key and shard wsPath back to the room before match start', [ls.win.antsLeaveToRoom(), ls.loc.assigned, JSON.parse(ls.session.getItem('ants.lobby'))], [
+            true, ['/?room=k7m2xq'], { c: 'k7m2xq', k: KEYHEX.toLowerCase(), n: 'Sam', o: 0, w: '/ws/s2' }
+        ]);
     }
 
     for (const name of Object.keys(RAW)) if (typeof RAW[name] === 'function') check('the check called ' + name + '()', called[name] > 0);

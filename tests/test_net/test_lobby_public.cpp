@@ -107,7 +107,7 @@ void run_lobby_public_tests() {
             ASSERT_TRUE(room.host.is_public() && everyone_sees(room, true));
             ASSERT_EQ(room.host.listed_age_ms(room.now), listed + 1400);                           // (and the room was not listed again: it has been public since the first message)
         }
-        {   // the leader who goes takes the choice with it: the next one leads a private room, is heard, and chooses for itself
+        {   // the leader leaves a public room while others remain: leadership transfers and the room STAYS public; the new leader can toggle it private or public
             Room room(lobby_room_config(204));
             const size_t ann = room.join_seat("Ann");
             const size_t bob = room.join_seat("Bob");
@@ -116,20 +116,21 @@ void run_lobby_public_tests() {
             ASSERT_TRUE(room.guests[ann].lobby->request_visibility(true));
             room.run(200);
             ASSERT_TRUE(room.host.is_public() && everyone_sees(room, true));
+            const uint32_t listed_before = room.host.listed_age_ms(room.now);
             room.guests[ann].lobby->leave();
             room.run(300);
             ASSERT_TRUE(room.guests[bob].lobby->is_leader());
-            ASSERT_TRUE(!room.host.is_public() && !room.host.room().is_public() && everyone_sees(room, false));      // (Bob never chose it)
-            ASSERT_TRUE(room.host.listed_age_ms(room.now) == 0 && room.host.unlist_count() == 0);
-            room.guests[cat].client_end->send(encode(VisibilityMsg{true}));                        // (Cat does not lead)
+            ASSERT_TRUE(room.host.is_public() && room.host.room().is_public() && everyone_sees(room, true));
+            ASSERT_TRUE(room.host.listed_age_ms(room.now) >= listed_before && room.host.unlist_count() == 0);
+            room.guests[cat].client_end->send(encode(VisibilityMsg{false}));                       // (Cat does not lead)
             room.run(100);
-            ASSERT_TRUE(!room.host.is_public() && room.host.ignored_visibility() == 1);
-            ASSERT_TRUE(room.guests[bob].lobby->request_visibility(true));
-            room.run(100);
-            ASSERT_TRUE(room.host.is_public() && everyone_sees(room, true));
+            ASSERT_TRUE(room.host.is_public() && room.host.ignored_visibility() == 1);
             ASSERT_TRUE(room.guests[bob].lobby->request_visibility(false));
             room.run(100);
             ASSERT_TRUE(!room.host.is_public() && everyone_sees(room, false));
+            ASSERT_TRUE(room.guests[bob].lobby->request_visibility(true));
+            room.run(100);
+            ASSERT_TRUE(room.host.is_public() && everyone_sees(room, true));
         }
         {   // the flag is the room's: a color move, a seat that is held and a seat that its key takes over change nothing of it
             Room room(lobby_room_config(205));
@@ -188,8 +189,8 @@ void run_lobby_public_tests() {
             room.run(300);
             ASSERT_FALSE(room.host.occupied(ann_seat));
             ASSERT_TRUE(room.guests[bea].lobby->is_leader());
-            ASSERT_TRUE(!room.host.is_public() && !room.host.room().is_public() && room.host.listed_age_ms(room.now) == 0);
-            ASSERT_TRUE(!room.guests[bea].lobby->room_is_public() && room.guests[bea].lobby->room().flags == (kRoomLeaderStarts | kRoomLobby));
+            ASSERT_TRUE(room.host.is_public() && room.host.room().is_public() && room.host.listed_age_ms(room.now) > 0);
+            ASSERT_TRUE(room.guests[bea].lobby->room_is_public());
         }
         {   // the only person leaves a public room: it is private, and the stranger who is welcomed next (the seat is free, the room lives on) leads a private room and sees it so
             Room room(lobby_room_config(214));
@@ -254,7 +255,7 @@ void run_lobby_public_tests() {
             ASSERT_FALSE(room.host.occupied(ann_seat));                                            // the eighth
             ASSERT_EQ(room.host.visibility_acts(), 1u);
             ASSERT_EQ(room.host.ignored_visibility(), kIgnoredVisibilityAllowed + 8u);               // (every one that was ignored is counted once, a violation or not)
-            ASSERT_TRUE(!room.host.is_public() && !room.guests[pia].lobby->room_is_public());      // (Pia leads now and chose nothing: the room is private)
+            ASSERT_TRUE(room.host.is_public() && room.guests[pia].lobby->room_is_public() && room.guests[pia].lobby->is_leader());
         }
         {   // a match that loads hears no Visibility either: a stray one is counted without offence
             Room room(lobby_room_config(208));

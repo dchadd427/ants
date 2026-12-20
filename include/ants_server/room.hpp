@@ -241,10 +241,9 @@ struct ListedSeats {
     uint8_t size{0};                        // the colors in the match: people + bots + free_colors (a color that nobody holds and the plan calls Nobody is not)
     uint32_t slot{0};                       // optional 1-based lobby slot number (0 when unnumbered)
     bool starting{false};                   // true while the leader's START waits for every person's game
-    bool reserved{false};                   // true while one or more seats are reserved for a rematch
 
-    /// True when a newcomer can join now (at least one open color, not starting, and no reserved rematch seats)
-    bool joinable() const noexcept { return free_colors > 0 && !starting && !reserved; }
+    /// True when a newcomer can join now (at least one open color and not starting; reopened post-match rooms are never locked)
+    bool joinable() const noexcept { return free_colors > 0 && !starting; }
 };
 
 /// One row of the public list of games (GET /lobbies, docs/PUBLIC_ROOMS.md; Room::listing): an active waiting public lobby room (including full, starting, or rematch-reserved rooms).
@@ -542,11 +541,12 @@ public:
     /// caller keeps until the answer has arrived. A room that keeps max_connections connections that are all in use answers Full (it never keeps more).
     bool can_rejoin() const noexcept { return state_ == RoomState::Running && session_ != nullptr && spec_.reconnect; }
     bool rejoin(std::unique_ptr<net::Connection>& connection, const net::HelloMsg& hello, uint32_t now_ms);
-    /// Read-only check for POST /rejoin-check: whether `key` matches a live rejoinable seat in this room (running match or starting/loading room). Constant-time key comparison, zero side effects.
+    /// Read-only check for POST /rejoin-check: whether `key` matches a live rejoinable seat in this room (running match, starting/loading room, or held waiting lobby seat). Constant-time key comparison, zero side effects.
     struct RejoinCheckResult {
         bool rejoinable{false};
         bool restoring{false};
         bool starting{false};
+        bool lobby{false};
         bool in_game{false};
         uint8_t seat{255};
         std::string map;

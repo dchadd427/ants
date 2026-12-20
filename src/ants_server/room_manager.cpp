@@ -112,7 +112,7 @@ std::string spec_range_error(const RoomSpec& spec) {
         if (spec.start_wait_ms < 1000 || spec.start_wait_ms > 600u * 1000u) return "the wait of a lobby room's START must be 1 to 600 seconds";
         if (spec.silence_ms < 1000 || spec.silence_ms > 3600u * 1000u) return "the silence of a lobby room's link must be 1 to 3600 seconds";
         if (spec.empty_close_ms < 1000 || spec.empty_close_ms > 3600u * 1000u) return "the close of an empty lobby room must be 1 to 3600 seconds";
-        if (spec.reserve_ms < 1000 || spec.reserve_ms > 24u * 3600u * 1000u) return "the reservation of a seat in a lobby room must be 1 to 86400 seconds";
+        if (spec.reserve_ms > 24u * 3600u * 1000u) return "the reservation of a seat in a lobby room must be 0 to 86400 seconds";
     }
     return std::string();
 }
@@ -1274,7 +1274,6 @@ std::vector<PrivateListing> RoomManager::private_lobbies() const {
         if (a.size != b.size) return a.size < b.size;
         if (a.fog != b.fog) return a.fog < b.fog;
         if (a.starting != b.starting) return a.starting < b.starting;
-        if (a.reserved != b.reserved) return a.reserved < b.reserved;
         return a.slot < b.slot;
     });
     if (list.size() > kMaxListedLobbies) list.resize(kMaxListedLobbies);

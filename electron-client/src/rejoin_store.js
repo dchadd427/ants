@@ -10,6 +10,23 @@ const MAX_FILE_BYTES = 64 * 1024;
 const ROOM_RE = /^[A-Za-z0-9_-]{1,32}$/;
 const KEY_HEX_RE = /^[0-9a-fA-F]{32}$/;
 const DIGITS_RE = /^[0-9]{1,12}$/;
+const SHARD_WS_PATH_RE = /^\/ws(?:\/[a-z0-9_-]{1,32})?$/;
+
+function extractShardWsPath(raw) {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (!text) return '/ws';
+  if (text.startsWith('/')) {
+    const clean = text.replace(/\/+$/, '') || '/ws';
+    return SHARD_WS_PATH_RE.test(clean) ? clean : '/ws';
+  }
+  try {
+    const parsed = new URL(text);
+    const clean = parsed.pathname.replace(/\/+$/, '') || '/ws';
+    return SHARD_WS_PATH_RE.test(clean) ? clean : '/ws';
+  } catch (_err) {
+    return '/ws';
+  }
+}
 
 function isPrintableAscii(str, maxLen) {
   if (typeof str !== 'string' || str.length === 0 || str.length > maxLen) return false;
@@ -82,7 +99,15 @@ function serversMatch(entryServer, targetBaseUrl) {
   const normTarget = normalizeRejoinServerUrl(targetBaseUrl, '');
   if (!normTarget) return false;
   const normEntry = normalizeRejoinServerUrl(entryServer, targetBaseUrl);
-  return Boolean(normEntry) && normEntry === normTarget;
+  if (!normEntry) return false;
+  if (normEntry === normTarget) return true;
+  try {
+    const uTarget = new URL(normTarget);
+    const uEntry = new URL(normEntry);
+    if (uTarget.protocol !== uEntry.protocol || uTarget.host !== uEntry.host) return false;
+    if (uTarget.pathname === '/ws' && SHARD_WS_PATH_RE.test(uEntry.pathname)) return true;
+  } catch (_err) {}
+  return false;
 }
 
 function parseRejoinFileText(text, nowMs) {
@@ -248,6 +273,7 @@ module.exports = {
   isValidRoomCode,
   normalizeSeatKeyHex,
   normalizeRejoinServerUrl,
+  extractShardWsPath,
   serversMatch,
   parseRejoinFileText,
   serializeRejoinEntries,

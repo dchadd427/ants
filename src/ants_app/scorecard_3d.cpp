@@ -27,11 +27,13 @@ void compute_top_buttons(const Scorecard3DLayoutInput& in,
 
     if (in.room_choice) {
         const int32_t room_w = wide ? 148 : 124;
-        const int32_t hub_w = wide ? 174 : 142;
         out.leave_btn = LayoutRect{right_x - room_w, pad_y, room_w, btn_h};
         right_x = out.leave_btn.x - 8;
-        out.hub_btn = LayoutRect{right_x - hub_w, pad_y, hub_w, btn_h};
-        right_x = out.hub_btn.x - 8;
+        if (in.show_hub_btn) {
+            const int32_t hub_w = wide ? 174 : 142;
+            out.hub_btn = LayoutRect{right_x - hub_w, pad_y, hub_w, btn_h};
+            right_x = out.hub_btn.x - 8;
+        }
     } else {
         const int32_t leave_w = wide ? 128 : 108;
         out.leave_btn = LayoutRect{right_x - leave_w, pad_y, leave_w, btn_h};
@@ -328,6 +330,7 @@ Scorecard3DLayout compute_scorecard_3d_layout(const ScorecardModal& modal,
     in.watch_available = in.play_present && modal.watch_available();
     in.is_187 = modal.game_mode() == sim::GameMode::Kills187;
     in.room_choice = modal.room_choice();
+    in.show_hub_btn = in.room_choice && !modal.hub_label().empty();
     return compute_scorecard_3d_layout(in);
 }
 

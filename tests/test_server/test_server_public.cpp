@@ -159,12 +159,11 @@ void run_public_room_tests() {
         ASSERT_TRUE(first.keys() == want);
         ASSERT_TRUE(first.get("players").size() == 2 && first.get("players").at(0).get("name").str() == "Pia" && first.get("players").at(1).get("name").str() == "Bob");
         ASSERT_TRUE(list.get("format").as_int_or(0) == 1 && list.get("count").as_int_or(-1) == 1);
-        // the leader goes: the next person leads, and the room is private (Bob never made it public): the list is empty. Bob chooses for himself, and the list says his name
+        // the leader goes: the next person leads, and the room STAYS public under Bob's name; Bob can then explicitly make it private
         pia.lobby->leave();
         w.run(300);
-        ASSERT_TRUE(bob.lobby->is_leader() && !bob.lobby->room_is_public() && !w.status("gam00001").lobby_public);
-        ASSERT_TRUE(codes_of(w).empty() && locked_hosts(w) == "Bob");
-        say_visibility(w, bob, true);
+        ASSERT_TRUE(bob.lobby->is_leader() && bob.lobby->room_is_public() && w.status("gam00001").lobby_public);
+        ASSERT_EQ(codes_of(w), "gam00001");
         ASSERT_EQ(row_of(w, "gam00001").get("host").str(), "Bob");
         ASSERT_TRUE(row_of(w, "gam00001").get("people").as_int_or(-1) == 1 && row_of(w, "gam00001").get("free").as_int_or(-1) == 2);
         ASSERT_TRUE(locked_of(w).empty());                                                       // (a public room is one row: the locked rows are the private ones)
@@ -634,7 +633,7 @@ void run_public_room_tests() {
         ASSERT_TRUE(!w.status("old00001").lobby_public && codes_of(w).empty());
         say_visibility(w, eve, true);
         ASSERT_TRUE(codes_of(w) == "old00001" && row_of(w, "old00001").get("host").str() == "Eve");
-        // (b) the leader is thrown out for eight messages that are no Visibility: the person who leads next never chose it
+        // (b) the leader is thrown out for eight messages that are no Visibility: leadership transfers to Bea and the room STAYS public until Bea chooses private
         Client& abe = w.connect_page("Abe", "bea00001", lobby_block_of());
         Client& bea = w.connect_page("Bea", "bea00001", lobby_block_of());
         w.run(300);
@@ -643,8 +642,10 @@ void run_public_room_tests() {
         const std::vector<uint8_t> garbage = {static_cast<uint8_t>(net::MsgType::Visibility), 7};
         for (int i = 0; i < 8; ++i) abe.end->send(garbage);
         w.run(300);
-        ASSERT_TRUE(bea.lobby->is_leader() && !bea.lobby->room_is_public() && bea.lobby->room().flags == (net::kRoomLeaderStarts | net::kRoomLobby));
-        ASSERT_TRUE(!w.status("bea00001").lobby_public && w.status("bea00001").state == RoomState::Waiting);
+        ASSERT_TRUE(bea.lobby->is_leader() && bea.lobby->room_is_public());
+        ASSERT_TRUE(w.status("bea00001").lobby_public && w.status("bea00001").state == RoomState::Waiting);
+        ASSERT_EQ(row_of(w, "bea00001").get("host").str(), "Bea");
+        say_visibility(w, bea, false);
         ASSERT_EQ(codes_of(w), "old00001");
         // (c) the lead goes with the person: the leader takes another color and the room is still public, still the leader's
         Client& cy = w.connect_page("Cy", "mov00001", lobby_block_of());
