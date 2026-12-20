@@ -785,9 +785,9 @@ test('Issue #96: top-bar toast slot in index.html & styles.css avoids bottom cha
   const navRightPos = headerHtml.indexOf('class="nav-right"');
   assert.ok(navLeftEnd > 0 && toastPos > navLeftEnd && toastPos < navRightPos, 'toastContainer must sit in open space between nav-left and nav-right');
 
-  // CSS places toast in top bar on desktop and floating below top bar on narrow/mobile (never at bottom!)
-  assert.match(STYLES_CSS, /\.toast-container\s*\{[\s\S]*?flex:\s*1\s+1\s+auto;/);
-  assert.match(STYLES_CSS, /@media\s*\(max-width:\s*1120px\)\s*\{[\s\S]*?\.toast-container\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?top:/);
+  // CSS floats toast cleanly below top navigation bar at all widths (never clipping topnav links and never anchored at bottom!)
+  assert.match(STYLES_CSS, /\.toast-container\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?top:\s*calc\(var\(--topbar-h,\s*62px\)/);
+  assert.match(STYLES_CSS, /\.toast-container\s*\{[\s\S]*?left:\s*50%;[\s\S]*?transform:\s*translateX\(-50%\);/);
   assert.match(STYLES_CSS, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
   assert.equal(/\.toast-container\s*\{[^}]*bottom\s*:/i.test(STYLES_CSS), false, 'toast-container must never be anchored at the bottom');
 });
