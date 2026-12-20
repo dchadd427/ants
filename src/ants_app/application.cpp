@@ -12,6 +12,7 @@
 #endif
 #include <iostream>
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #if defined(__EMSCRIPTEN__)
@@ -446,6 +447,14 @@ bool Application::init(const ApplicationConfig& config) {
     scorecard_.set_on_play_sfx([this](uint32_t sound_id) { play_ui_sound(sound_id); });
 
     hud_.set_sim_query(&sim_);           // the cursor asks the simulation whether a tile is a valid special target
+    hud_.set_swimmer_anchor([this](uint32_t id, int32_t& x, int32_t& y) {
+        if (!renderer_ || !renderer_->is_view_3d_active() || !renderer_->renderer_3d()) return;
+        // Water brackets use the smoothed, shore-adjusted ground anchor (Y = 0).
+        if (const auto* a = renderer_->renderer_3d()->ant_anchor(id)) {
+            x = static_cast<int32_t>(std::lround(a->x * render3d::kTileWorldPx));
+            y = static_cast<int32_t>(std::lround(a->z * render3d::kTileWorldPx));
+        }
+    });
     hud_.set_on_quit([this]() {
         confirm_quit();
     });
