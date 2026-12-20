@@ -1,6 +1,6 @@
 # Testing and CI
 
-How the game is tested and what CI runs for every pull request. `./run_tests.sh` runs every suite (decoders, simulation, network, server, bots, the application's screens, view fingerprints, an opaque-box E2E runner and the repository checks) and prints each result and time; CI runs the same. Every suite keeps a 100% pass rate (see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)); the counts of tests and assertions are printed by `./run_tests.sh`, not kept in documents.
+How the game is tested and what GitHub Actions runs. `./run_tests.sh` runs every suite (decoders, simulation, network, server, bots, the application's screens, view fingerprints, an opaque-box E2E runner and the repository checks) and prints each result and time; the full cross-platform workflow (`.github/workflows/ci.yml`) runs the same on manual `workflow_dispatch`, while the fast `Quick tier` (`.github/workflows/quick.yml`) runs automatically on every pull request and merge queue batch. Every suite keeps a 100% pass rate (see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)); the counts of tests and assertions are printed by `./run_tests.sh`, not kept in documents.
 
 Prerequisites and building: [`BUILD_AND_RUN.md`](BUILD_AND_RUN.md).
 
@@ -13,7 +13,7 @@ Prerequisites and building: [`BUILD_AND_RUN.md`](BUILD_AND_RUN.md).
 
 ## The three tiers
 
-Quick (`./run_tests.sh --fast`, after every change), full (CI, for every pull request) and deep (mutation checks, AddressSanitizer, soak and browser runs, for changes to the network, the rules or fairness): `./run_tests.sh --fast --list` names the suites of the quick tier (see also [`../CONTRIBUTING.md`](../CONTRIBUTING.md)). The quick tier's test time on a 10-core Mac is about 25 seconds in parallel (100 serial), plus the build.
+Quick (`./run_tests.sh --fast`, after every change, and `.github/workflows/quick.yml` automatically on every pull request), full (`./run_tests.sh` before merge, and `.github/workflows/ci.yml` on manual `workflow_dispatch`) and deep (mutation checks, AddressSanitizer, soak and browser runs, for changes to the network, the rules or fairness): `./run_tests.sh --fast --list` names the suites of the quick tier (see also [`../CONTRIBUTING.md`](../CONTRIBUTING.md)). The quick tier's test time on a 10-core Mac is about 25 seconds in parallel (100 serial), plus the build.
 
 ## Master Test Suite
 
@@ -92,11 +92,11 @@ cmake --build build_e2e
 
 ## Continuous Integration
 
-Every pull request, every merge queue batch (`merge_group`), every push to `main`, and every manual run is built and tested by GitHub Actions (`.github/workflows/ci.yml`). A newer push to a branch or pull request cancels the run of the older one.
+Every pull request and merge queue batch (`merge_group`) automatically runs the fast `Quick tier` (`.github/workflows/quick.yml`: repository hygiene, version and changelog consistency, portable-path checks, Electron/Web JS and Python syntax checks, and workflow/mutant-spec smoke tests) alongside CodeQL (`.github/workflows/codeql.yml`). The heavy cross-platform matrix (`.github/workflows/ci.yml`) runs on manual `workflow_dispatch` (for example, on-demand pre-release verification across Linux, macOS, Windows, WebAssembly, and Docker images). A newer run on the same ref or pull request cancels the older one.
 
-The four jobs of the table below are the required platform checks for `main` (alongside the Docker images check in `.github/workflows/ci.yml`, the fast `Quick tier` hygiene/syntax/workflow smoke check in `.github/workflows/quick.yml`, and CodeQL in `.github/workflows/codeql.yml`); CI runs exclusively on GitHub-hosted runners and does not deploy.
+The four jobs of the table below are the platform checks in `.github/workflows/ci.yml` (alongside the Docker images check in `.github/workflows/ci.yml`, the automatic `Quick tier` check in `.github/workflows/quick.yml`, and CodeQL in `.github/workflows/codeql.yml`); all workflows run exclusively on GitHub-hosted runners and CI does not deploy.
 
-The jobs run side by side, and the slowest Windows leg decides how long a run takes. On Linux and macOS the time is in the tests, not in the build (the compiler caches make a build a minute), so their work is shared between jobs that run at the same time, the legs (`Linux tests (...)`, `macOS tests (...)`; a Windows compiler has two, which both build everything, as a build takes 13 to 22 minutes there), and each required name is a small job that fails when a leg behind it failed, was cancelled or did not run, or when the first job failed. The first job, "Which checks does this change need?" (`tools/ci_light.sh`), decides on the light checks: a pull request touching only `docs/`, `web/`, `electron-client/`, `hub/`, `CHANGELOG.md`, `README.md`, mutant lists, or web/hub tests skips the heavy C++ legs (`linux_tests`, `macos_tests`, and `windows_tests`, plus `web_build` when no `web/` or web test files changed), while `linux_python` always runs and all four required names still report. Pushes to `main`, `merge_group` batches, and manual runs always run every check in full.
+The jobs run side by side, and the slowest Windows leg decides how long a full run takes. On Linux and macOS the time is in the tests, not in the build (the compiler caches make a build a minute), so their work is shared between jobs that run at the same time, the legs (`Linux tests (...)`, `macOS tests (...)`; a Windows compiler has two, which both build everything, as a build takes 13 to 22 minutes there), and each platform name is a small job that fails when a leg behind it failed, was cancelled or did not run, or when the first job failed. The first job, "Which checks does this change need?" (`tools/ci_light.sh`), always selects full checks (`light=false`, `skip_web=false`) on manual `workflow_dispatch` runs so every platform leg and Docker image check runs in full (and preserves path-based light-check evaluation for `pull_request` events tested by `tests/scripts/test_ci_light.py`).
 
 | Job | Runner and compiler | SDL2 | What runs |
 |---|---|---|---|
