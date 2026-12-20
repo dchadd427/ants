@@ -56,16 +56,16 @@ All five 3D in-world map power-up pickups (`62:pu_comb`, `63:pu_thief`, `64:pu_b
 - **`65:pu_swim` (Swimmer):** Lacquered golden-yellow dive mask with brass bezel, deep ocean-aqua curved faceplate glass, ribbed breathing hose rising into a brass-and-steel collared snorkel, and a splayed pair of matte-black mini dive flippers.
 - **`66:pu_mason` (Fire):** Deeply-fluted golden-yellow firefighter helmet with brass ribs, eagle crown comb, stitched leather chinstrap, glossy crimson `'A'` emblem shield, and a brass-rimmed magnifying glass resting beside the brim.
 
-## Solid prop placement (issue #217)
+## Solid prop placement (issues #217 & #468)
 
-The pack builder fits the original sprite in screen space using X and `Z - kLift * Y`. Its `ox`, `oz` and uniform scale preserve the projection for the atlas. They cannot identify the blocked ground beneath a model.
-On TREASURE, Steak Whiz (377) has a passable drawing anchor at (32, 5). Its solid body occupies columns 31-34 on row 3 and 30-34 on row 4. The desktop GLB originally spanned X 30.228-34.584 and Z 4.189-6.033.
+The pack builder fits the original sprite in screen space using X and `Z - kLift * Y`. Its `ox`, `oz` and uniform scale preserve the projection for the atlas. When a tall or angled static prop has a passable drawing anchor south of its solid base — such as Steak Whiz (`377`) at `(32, 5)` or Pizza In A Tube (`389`) at `(2, 28)` on `TREASURE` — the oblique height offset would otherwise push its 3D ground footprint south onto that passable anchor row.
 
-For static props and food, the renderer intersects the current Layer 2 ownership with the solid bit in the world snapshot. It fits the full rest-pose XZ bounds inside an owned rectangle with a 0.04-tile inset, preserving proportions and never enlarging the pack scale.
-This places Steak Whiz inside columns 31-34 on rows 3-4. Foliage, ground decals and objects with no solid body keep their existing placement. The pack format, atlas and simulation are unchanged.
+`fit_obstacle()` (`src/ants_app/render3d/items_3d.cpp`) preserves 100% natural pack scale and placement for all `Food` items (`fdpmeat1..4`, `fdcornd1..4`, `fdchoc1..4`, `fdskit1..4`, etc.) and all props whose drawing anchor cell is already solid (`sling`, `stick1`, `chicken`, `buglass`, rocks, toys). Only passable-anchor `StaticObject` props with owned solid cells are realigned:
+- If an owned solid rectangle preserves at least 85% of natural scale (0.04-tile inset), the prop fits into that rectangle — placing Steak Whiz (`377`) cleanly inside columns `31-34` on rows `3-4` (`90%` linear scale, clear of passable `(32, 5)` and `(30, 3)`).
+- Otherwise, if the union bounding box of owned solid cells preserves at least 85% of natural scale (0.01-tile inset), the prop clamps minimally into that union — shifting angled L-shaped Pizza In A Tube (`389`) north into columns `0-3` on rows `26-27` at `99.9%` of natural scale without single-rectangle crushing.
+- Partially-solid decorative props (such as `stick2a`, where only the thick eastern knot is solid while the tapered western branch tip is walkable), foliage, and ground decals keep their full natural pack placement.
 
-The six-map desktop audit counted 89 of 181 solid prop placements whose original bounding boxes touched passable tile interiors. A bounding box can include empty space, so this measures potential overlap.
-With packs installed, `test_gl3d_smoke` checks the fitted GLB bounds against the original map cells even with the dummy video driver. Use `--require-gl --dump-screenshots DIR` for the hidden-window capture `steakwhiz_verify.png` with workers on adjacent passable cells.
+With packs installed, `test_gl3d_smoke` verifies all 181 solid placements across the six official maps (`TINY`, `SMALL`, `MEDIUM`, `GAUNTLET`, `TREASURE`, `ISLANDS`), asserting full scale preservation on food and multi-tile props alongside passable-anchor clearance for Steak Whiz and Pizza In A Tube.
 
 ## Building locally
 

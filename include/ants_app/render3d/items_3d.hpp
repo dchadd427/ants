@@ -42,10 +42,9 @@ ObjectFogEval evaluate_structure_fog(const ants::sim::WorldState& world,
                                      const SceneStructure& structure, uint8_t hud_team_id) noexcept;
 ObjectFogEval evaluate_cell_fog(const ants::sim::WorldState& world, int32_t col, int32_t row) noexcept;
 
-// Sprite projection includes height. Fit the actual ground-plane bounds to a
-// solid rectangle owned by this object, even when the anchor itself is open.
-// A local scan covers all official props (at most four cells from the anchor)
-// without a map-sized cache that can go stale as food stages change.
+// Sprite projection includes height. Realign passable-anchor StaticObjects whose oblique 2D sprite
+// projection shifted the drawing anchor off their solid base (e.g. Steak Whiz, Pizza In A Tube),
+// while preserving full natural pack scale for Food items, solid-anchored props, and partially-solid decals.
 void fit_obstacle(const ants::sim::WorldState& world, const SceneStructure& object,
                   const std::array<float, 3>& lower, const std::array<float, 3>& size,
                   float& x, float& z, float& scale) noexcept;
