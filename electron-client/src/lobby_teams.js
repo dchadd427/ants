@@ -698,12 +698,16 @@
   const READY_NUDGE_SHOW_GAP_MS = 4000; // a guest: at most one banner in this time
 
   function nudgeToken(name, max) {
-    const t = String(name == null ? '' : name)
+    const raw = String(name == null ? '' : name)
       .replace(/[^\x20-\x7e]/g, '')
       .replace(/[[\]<>@]/g, '')
       .replace(/\s+/g, ' ')
       .trim();
-    return t.length > max ? t.slice(0, max).trim() : t;
+    const stripped = raw.replace(/\s*\(guest\)$/i, '').trim();
+    const t = stripped || raw;
+    if (t.length <= max) return t;
+    const cut = t.slice(0, max).trim();
+    return cut.replace(/\s*\([^)]*$/, '').trim() || cut;
   }
 
   function formatPoliteNameList(names) {
