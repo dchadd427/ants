@@ -196,8 +196,8 @@ struct ArenaSpec {
 /// last food is the last look at which the units on the map's piles fell (a bite, from any pile, a lunchbox too): `after_*` count the ants and the idle ones from that look to the end
 /// (the whole match when no unit was ever taken). A raid is counted when a Thief's target becomes a team.
 struct ArenaComparison {
-    uint64_t bomber_samples{}, bomber_idle{}, own_bomb_deaths{}, owner_flips{}, simultaneous{};
-    auto counters() const { return std::tie(bomber_samples, bomber_idle, own_bomb_deaths, owner_flips, simultaneous); }
+    uint64_t bomber_samples{}, bomber_idle{}, own_bomb_deaths{}, tactical_resets{}, owner_flips{}, simultaneous{};
+    auto counters() const { return std::tie(bomber_samples, bomber_idle, own_bomb_deaths, tactical_resets, owner_flips, simultaneous); }
 };
 
 class IdleTally {
@@ -219,6 +219,7 @@ public:
         uint32_t steal_points{0};
     };
     void scan(sim::SimulationEngine& sim);
+    std::array<const CommanderBot*, sim::MAX_PLAYERS> commanders{};
     std::array<const AntLedger*, sim::MAX_PLAYERS> owners{};
     const Seat& seat(uint8_t s) const noexcept { return seats_[s < sim::MAX_PLAYERS ? s : 0]; }
     /// The last look at which the food on the map fell (0: it never did)

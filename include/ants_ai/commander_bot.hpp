@@ -41,6 +41,7 @@ public:
     void start(const BotContext& context) override;
     void think(const BotView& view, Orders& orders) override;
     void on_command(const sim::Command& command, Fate fate, uint64_t tick) override;
+    bool resetting(uint32_t id, sim::TileCoord tile, uint64_t tick) const;
     const CommanderStats& stats() const;
     SquadPhase phase() const;
     ColonyGoal goal() const;

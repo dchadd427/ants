@@ -1,0 +1,243 @@
+#include "commander_state.hpp"
+
+#include <algorithm>
+#include <limits>
+#include <queue>
+
+#include "ants_ai/bomb_detour.hpp"
+#include "ants_sim/match_stats.hpp"
+#include "ants_sim/movement_tables.hpp"
+
+namespace ants::ai {
+namespace {
+using Tile = sim::TileCoord;
+constexpr Tile steps[]{{0, -1}, {1, 0}, {0, 1}, {-1, 0}, {1, 1}, {-1, 1}, {-1, -1}, {1, -1}};
+
+// A defuse is made from a cardinal neighbour. Diagonal walking is fine on
+// cleared ground. One mine always costs more than the longest simple walk.
+struct Routes {
+    static constexpr int64_t infinity = std::numeric_limits<int64_t>::max() / 4;
+    const sim::Grid& grid;
+    const size_t width;
+    const std::vector<uint8_t> mask;
+    const int64_t penalty;
+    struct Field {
+        std::vector<int64_t> cost;
+        std::vector<Tile> parent;
+    };
+
+    explicit Routes(const BotView& v) : grid(v.grid()), width(grid.width()),
+        mask(MapInfo::walkable_mask(grid, v.seat(), v.walk_context())),
+        penalty(100 + 56 * static_cast<int64_t>(mask.size())) {}
+
+    size_t index(Tile t) const { return static_cast<size_t>(t.y) * width + static_cast<size_t>(t.x); }
+
+    Field search(const std::vector<Tile>& starts, bool reverse) const {
+        Field f;
+        f.cost.assign(mask.size(), infinity);
+        f.parent.assign(mask.size(), {-1, -1});
+        using Node = std::pair<int64_t, size_t>;
+        std::priority_queue<Node, std::vector<Node>, std::greater<Node>> open;
+        for (Tile t : starts) {
+            if (!grid.in_bounds(t) || !mask[index(t)]) continue;
+            const auto cost = reverse && grid.has_bomb_at(t) ? penalty : 0;
+            f.cost[index(t)] = cost;
+            open.emplace(cost, index(t));
+        }
+        while (!open.empty()) {
+            const auto [cost, i] = open.top();
+            open.pop();
+            if (cost != f.cost[i]) continue;
+            Tile t{static_cast<int32_t>(i % width), static_cast<int32_t>(i / width)};
+            for (Tile d : steps) {
+                Tile n{t.x + d.x, t.y + d.y};
+                if (!grid.in_bounds(n) || !mask[index(n)]) continue;
+                const bool diagonal = d.x && d.y;
+                if (diagonal && grid.has_bomb_at(reverse ? t : n)) continue;
+                const auto next = cost + (diagonal ? 14 : 10) + (grid.has_bomb_at(n) ? penalty : 0);
+                if (next >= f.cost[index(n)]) continue;
+                f.cost[index(n)] = next;
+                f.parent[index(n)] = t;
+                open.emplace(next, index(n));
+            }
+        }
+        return f;
+    }
+};
+
+}  // namespace
+
+bool CommanderBot::State::heal_route(const BotView& v, const AntView& a, Tile& destination) const {
+    const auto& home = v.map()->hill(v.seat());
+    if (std::find(home.starts.begin(), home.starts.end(), a.tile) != home.starts.end()) return true;
+    const Routes routes(v);
+    if (!v.grid().in_bounds(a.tile)) return false;
+    const auto back = routes.search(home.starts, true);
+    if (back.cost[routes.index(a.tile)] >= routes.penalty) return false;
+    EngineWalks walks(v);
+    for (Tile t = back.parent[routes.index(a.tile)]; t.x >= 0; t = back.parent[routes.index(t)]) {
+        if (walks.click(a, t) != EngineWalks::Walk::Clear) break;
+        destination = t;
+    }
+    return destination != home.entrance;
+}
+
+bool CommanderBot::State::route_food(const BotView& v, Orders& out) {
+    const auto& home = v.map()->hill(v.seat());
+    if (!home.present || v.piles().empty() || !v.hill_enterable()) return false;
+    if (std::none_of(v.piles().begin(), v.piles().end(), [&](const PileView& p) {
+        const auto* info = v.map()->pile(p.index);
+        return info && info->approach[v.seat()].reachable();
+    })) return false;
+    if (std::none_of(v.mine().begin(), v.mine().end(), [](const AntView& a) { return a.type == Type::Bomber; })) return false;
+    const Routes routes(v);
+    const auto& grid = v.grid();
+    const auto back = routes.search(home.starts, true);
+    bool assigned = false;
+    for (const auto& a : v.mine()) {
+        if (a.type != Type::Bomber || !grid.in_bounds(a.tile) || !routes.mask[routes.index(a.tile)]) continue;
+        if (!a.idle() || v.has_pending_path(a.id)) {
+            assigned = true;
+            continue;
+        }
+        const auto from = routes.search({a.tile}, false);
+        if (back.cost[routes.index(a.tile)] == Routes::infinity) continue;
+        std::pair<int64_t, int64_t> best{Routes::infinity, 0};
+        Tile stand{-1, -1}, click{-1, -1};
+        for (const auto& p : v.piles()) {
+            const auto* info = v.map()->pile(p.index);
+            const auto consider = [&](Tile cell) {
+                for (Tile d : steps) {
+                    Tile t{cell.x + d.x, cell.y + d.y};
+                    if (!grid.in_bounds(t)) continue;
+                    const auto i = routes.index(t);
+                    if (from.cost[i] == Routes::infinity || back.cost[i] == Routes::infinity) continue;
+                    const auto trip = from.cost[i] + back.cost[i] - (grid.has_bomb_at(t) ? routes.penalty : 0);
+                    const auto rank = std::make_pair(trip / routes.penalty,
+                        (trip % routes.penalty + 50) * 100 / std::max<int64_t>(1, p.value));
+                    if (rank >= best) continue;
+                    best = rank;
+                    stand = t;
+                    click = cell;
+                }
+            };
+            if (info) for (Tile cell : info->cells) consider(cell);
+            else consider(p.anchor);
+        }
+        if (stand.x < 0) continue;
+        std::vector<Tile> path;
+        // If the bite is already in reach, finish the route home before
+        // auto-return can carry the worker into an uncleared mine.
+        const auto at = routes.index(stand);
+        const bool return_blocked = back.cost[at] >= routes.penalty;
+        if (!a.holding && (from.cost[at] >= routes.penalty || !return_blocked)) {
+            for (Tile t = stand; t != a.tile; t = from.parent[routes.index(t)]) path.push_back(t);
+            std::reverse(path.begin(), path.end());
+        }
+        if (a.holding || return_blocked) {
+            const Tile start = path.empty() ? a.tile : stand;
+            for (Tile t = back.parent[routes.index(start)]; t.x >= 0; t = back.parent[routes.index(t)]) path.push_back(t);
+        }
+        const auto bomb = std::find_if(path.begin(), path.end(), [&](Tile t) { return grid.has_bomb_at(t); });
+        if (bomb != path.end() && assigned) continue;
+        assigned = true;
+        Orders order;
+        if (bomb != path.end() && bomb == path.begin()) {
+            order.special(a.id, *bomb);
+        } else {
+            EngineWalks walks(v);
+            const Tile destination = a.holding ? home.entrance : click;
+            if (bomb == path.end() && (path.empty() || walks.click(a, destination) == EngineWalks::Walk::Clear)) {
+                order.move({a.id}, destination);
+            } else {
+                auto end = bomb;
+                while (end != path.begin() && (*std::prev(end) == a.tile || walks.click(a, *std::prev(end)) != EngineWalks::Walk::Clear)) --end;
+                if (end == path.begin()) continue;
+                order.move({a.id}, *std::prev(end));
+            }
+        }
+        if (issue(v, out, order.intents().front())) return true;
+    }
+    return assigned;
+}
+
+bool CommanderBot::State::reset_trapped(const BotView& v, Orders& out) {
+    const auto& home = v.map()->hill(v.seat());
+    if (v.game_mode() != sim::GameMode::HighestScore || !home.present || !v.hill_enterable()) return false;
+    if (reset_sent) {
+        const auto alive = std::find_if(v.mine().begin(), v.mine().end(), [&](const AntView& a) { return a.id == reset_ant && a.hp; });
+        if (alive != v.mine().end() && v.tick() <= reset_until) return true;
+        replace = alive == v.mine().end() && !v.hatching();
+        reset_sent = false;
+        reset_ant = 0;
+    }
+    // An allied score box can include points we cannot spend.
+    if (!v.eggs() || v.hatching() || v.ally() < sim::MAX_PLAYERS || v.score() < static_cast<int32_t>(sim::HATCH_COST_POINTS)) {
+        replace = false;
+        return false;
+    }
+    if (replace) {
+        Orders hatch;
+        hatch.hatch();
+        if (issue(v, out, hatch.intents().front())) replace = false;
+        return true;
+    }
+    if (v.bombs().empty() || v.fog_of_war() || home.starts.empty() || v.ticks_left() <= 240) return false;
+    for (const auto& a : v.mine()) {
+        if (!a.idle() || !a.hp || a.hp > GateInfo::kBombHp || a.holding || a.carried_points ||
+            v.has_pending_path(a.id)) continue;
+        const Routes routes(v);
+        if (!v.grid().in_bounds(a.tile)) continue;
+        // Include every escape the class could use, even a route that
+        // needs defusing or a Fire ant crossing its own wall.
+        auto mask = routes.mask;
+        if (a.type == Type::Fire) {
+            for (const auto& f : v.fire_walls()) mask[routes.index(f.tile)] = 1;
+        } else if (a.type == Type::Swimmer) {
+            for (size_t i = 0; i < mask.size(); ++i) {
+                Tile t{static_cast<int32_t>(i % routes.width), static_cast<int32_t>(i / routes.width)};
+                if (v.grid().terrain_class_at(t) == sim::movement::kTerrainWater && !v.grid().is_solid_object(t))
+                    mask[i] = 1;
+            }
+        }
+        for (const auto& b : v.bombs()) mask[routes.index(b.tile)] = a.type == Type::Bomber ? 1 : 0;
+        if (!mask[routes.index(a.tile)]) continue;
+        std::vector<Tile> queue{a.tile};
+        mask[routes.index(a.tile)] = 2;
+        for (size_t i = 0; i < queue.size(); ++i) {
+            for (Tile d : steps) {
+                const Tile n{queue[i].x + d.x, queue[i].y + d.y};
+                if (!v.grid().in_bounds(n) || mask[routes.index(n)] != 1) continue;
+                mask[routes.index(n)] = 2;
+                queue.push_back(n);
+            }
+        }
+        const auto open = [&](Tile t) { return v.grid().in_bounds(t) && mask[routes.index(t)] == 2; };
+        if (!open(a.tile) || std::any_of(home.starts.begin(), home.starts.end(), open)) continue;
+        const auto beside = [&](Tile t) {
+            for (Tile d : steps) if (open({t.x+d.x, t.y+d.y})) return true;
+            return false;
+        };
+        if (std::any_of(v.piles().begin(), v.piles().end(), [&](const PileView& p) {
+            const auto* info = v.map()->pile(p.index);
+            return beside(p.anchor) || (info && std::any_of(info->cells.begin(), info->cells.end(), beside));
+        })) continue;
+        if (std::any_of(v.powerups().begin(), v.powerups().end(), [&](const PowerUpView& p) {
+            return (p.kind == Type::Bomber || p.kind == Type::Swimmer || p.kind == Type::Fire) && beside(p.tile);
+        })) continue;
+        for (const auto& b : v.bombs()) {
+            if (a.tile.chebyshev_dist(b.tile) != 1 || b.owner == v.seat() || b.owner == v.ally() ||
+                !routes.mask[routes.index(b.tile)]) continue;
+            Orders reset;
+            reset.move({a.id}, b.tile);
+            reset_ant = a.id;
+            reset_bomb = b.tile;
+            reset_until = v.tick() + 80;
+            if (issue(v, out, reset.intents().front())) return true;
+            reset_ant = 0;
+        }
+    }
+    return false;
+}
+
+}  // namespace ants::ai

@@ -38,13 +38,14 @@ CommanderBot::State::State(Level level, const BotContext& c)
     tactics.plan.fight_plan = true;
     tactics.plan.bomb_detour = 2;
     ExpeditionTask::Params route;
-    route.crew_spare = 0;
+    route.timed_row = true;
+    route.crew_spare = 1;
     route.release_spares = true;
     route.rows_after = 1300;
-    tactics.plan.island_swarm_swimmers = 5;
+    tactics.plan.island_swarm_swimmers = 8;
     tactics.plan.island_swarm_hp = 2;
     tactics.plan.island_bridge_tiles = 6;
-    route.rows_swimmers = 4;
+    route.rows_swimmers = 6;
     crew.set_params(route);
     FerryTask::Params trips;
     trips.per_pile = 3;
@@ -54,12 +55,16 @@ CommanderBot::State::State(Level level, const BotContext& c)
     trips.reorder_hurt = true;
     trips.reorder_ended = true;
     ferry.set_params(trips);
+    miners.attach(&crossing, &crew);
+    ledger.set_rank(miners.id(), 4);
+    ledger.set_rank(traps.id(), 3);
     crew.attach(&crossing);
     link.attach(&crossing);
     recruits.attach(&crossing);
     ledger.set_rank(raiders.id(), 6);
     ledger.set_rank(breach.id(), 7);
     ledger.set_rank(link.id(), 5);
+    ledger.set_rank(tokens.id(), 4);
     ledger.set_rank(recruits.id(), 4);
     tactics.wants[static_cast<size_t>(Type::Swimmer)] = 2;
     ledger.set_rank(crew.id(), 5);
@@ -68,17 +73,21 @@ CommanderBot::State::State(Level level, const BotContext& c)
 }
 
 void CommanderBot::start(const BotContext& context) { state_ = std::make_unique<State>(level_, context); }
+bool CommanderBot::resetting(uint32_t id, sim::TileCoord tile, uint64_t tick) const {
+    return state_->last_reset == id && state_->last_bomb == tile && tick <= state_->last_reset_until;
+}
+
 const CommanderStats& CommanderBot::stats() const { return state_->stats; }
 SquadPhase CommanderBot::phase() const { return state_->phase; }
 ColonyGoal CommanderBot::goal() const { return state_->plan.goal; }
 
-bool CommanderBot::State::issue(const BotView& v, Orders& out, Intent intent) {
+bool CommanderBot::State::valid_click(const BotView& v, const Intent& intent) const {
     const auto& c = intent.command;
     const auto reject = [&](const char* why) {
         if (trace) emit_bot_trace_suppress(*trace, v.tick(), v.seat(), why, c);
         return false;
     };
-    if (pending || v.tick() < next_click || !out.intents().empty()) return reject("attention");
+    if (pending || v.tick() < next_click) return reject("attention");
     if (focus != c.ants && v.tick() < next_focus) return reject("focus");
     if (c.ants.size() > std::min(kHudAntCap, profile.max_ants_per_command)) return reject("group_size");
     using Kind = sim::CommandType;
@@ -109,7 +118,9 @@ bool CommanderBot::State::issue(const BotView& v, Orders& out, Intent intent) {
             if (it == v.mine().end() || !it->takes_orders()) return reject("unavailable");
             if (refusals.is_blocked(id, c.type, t, v.tick())) return reject("refusal");
             if (c.type == Kind::GroupMove && v.grid().has_bomb_at(t)) {
-                if (c.ants.size() != 1 || !safe_launch(v, *it, t)) return reject("unsafe_launch");
+                const bool reset = reset_ant == id && !reset_sent && t == reset_bomb &&
+                    v.game_mode() == sim::GameMode::HighestScore && it->hp <= GateInfo::kBombHp;
+                if (c.ants.size() != 1 || (!reset && !safe_launch(v, *it, t))) return reject("unsafe_launch");
                 launch = true;
             }
             if (!launch && c.type != Kind::GroupSpecial && is_hazard_tile(v.grid(), t, it->type) &&
@@ -126,18 +137,51 @@ bool CommanderBot::State::issue(const BotView& v, Orders& out, Intent intent) {
             if (detour.refused_long() || detour.detours() || probe.intents().size() != 1) return reject("bomb_route");
         }
     }
+    return true;
+}
+
+bool CommanderBot::State::issue(const BotView& v, Orders& out, Intent intent, const Orders* batch) {
+    if (!out.intents().empty() || !valid_click(v, intent)) return false;
+    const auto& c = intent.command;
+    if (intent.chain) {
+        if (!batch || intent.step || c.ants.size() != 1) return false;
+        // One pilot crossing a straight token row. Validate each click at
+        // this look and keep the selection locked until every fate arrives.
+        std::vector<ChainStep> clicks;
+        for (const auto& item : batch->intents()) {
+            if (item.chain != intent.chain) continue;
+            const auto& step = item.command;
+            if (step.type != sim::CommandType::GroupMove || step.ants != c.ants || item.step != clicks.size() ||
+                (item.step && (!item.gap_lo || !valid_click(v, item)))) return false;
+            clicks.push_back({{step.tile_x, step.tile_y}, item.pickup, item.gap_lo, item.gap_hi});
+        }
+        out.chain(c.ants.front(), clicks, intent.priority);
+        chain_left = clicks.size();
+    } else {
+        out.edit().push_back(intent);
+    }
     focus = c.ants;
     pending = true;
-    out.edit().push_back(std::move(intent));
     return true;
 }
 
 void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
     auto& s = *state_;
-    s.pending = false;
+    if (s.chain_left) --s.chain_left;
+    s.pending = s.chain_left != 0;
+    if (s.reset_ant && !s.reset_sent) {
+        if (fate == Fate::Sent) {
+            s.reset_sent = true;
+            s.last_reset = s.reset_ant;
+            s.last_bomb = s.reset_bomb;
+            s.last_reset_until = s.reset_until;
+        } else s.reset_ant = 0;
+    }
     s.harvest.on_command(c, fate, tick);
     s.link.on_command(c, fate, tick);
     s.recruits.on_command(c, fate, tick);
+    s.traps.on_command(c, fate, tick);
+    s.tokens.on_command(c, fate, tick);
     s.crew.on_command(c, fate, tick);
     s.raiders.on_command(c, fate, tick);
     s.breach.on_command(c, fate, tick);
@@ -164,7 +208,9 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
     }
     s.released = true;
     s.last_release = tick;
-    s.next_click = tick + (1200u + s.params.apm - 1u) / s.params.apm;
+    // A timed series keeps the same ant selected. Pay for each release
+    // before admitting the next order, including short gaps within it.
+    s.next_click = std::max(s.next_click, tick) + (1200u + s.params.apm - 1u) / s.params.apm;
     s.next_focus = tick + s.params.focus_ticks;
 }
 
@@ -207,8 +253,10 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         if (m.action == Action::Heal && a.hp > 3) m.action = Action::Harvest;
         if (!a.takes_orders() || a.holding || a.hp > 3 || !home.present || !v.hill_enterable()) continue;
         if (m.action == Action::Heal && !a.idle()) continue;
+        Tile destination = home.entrance;
+        if (!v.bombs().empty() && !heal_route(v, a, destination)) continue;
         Orders heal;
-        heal.move({a.id}, home.entrance, Priority::Urgent);
+        heal.move({a.id}, destination, Priority::Urgent);
         if (issue(v, out, heal.intents().front())) {
             m.action = Action::Heal;
             return;
@@ -218,9 +266,18 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         combat(v, out);
         return;
     }
+    if (reset_trapped(v, out)) return;
+    if (std::any_of(v.bombs().begin(), v.bombs().end(), [&](const BombView& bomb) {
+        return bomb.owner != v.seat() && bomb.owner != v.ally();
+    }) && route_food(v, out)) return;
     if (sealed) {
-        if (island_orders(v, out) || vault_orders(v, out) || deposit(v, out)) return;
-        if (crossing.active()) economy(v, out);
+        if (island_orders(v, out)) return;
+        const bool recruiting = crossing.active() && !islands.token_groups().empty();
+        // Give the expedition first claim on pilots until the initial
+        // ferry cycle is established. Then fly spare carriers to food.
+        if (((!recruiting || v.tick() > 3400) && vault_orders(v, out)) || deposit(v, out)) return;
+        if (recruiting) dispatch_task(tokens, v, out);
+        else if (crossing.active()) economy(v, out);
         return;
     }
     if (deposit(v, out)) return;
@@ -260,10 +317,11 @@ CommanderBot::State::Role CommanderBot::State::assignment(uint32_t id) const {
     const auto owner = ledger.owner(id);
     if (owner == raiders.id()) return Role::Thief;
     if (owner == breach.id() || flights.count(id)) return Role::Vault;
+    if (owner == miners.id() || owner == traps.id()) return Role::Bomber;
     if (owner == crew.id()) return Role::Expedition;
     if (owner == ferry.id()) return Role::Ferry;
     if (owner == link.id()) return Role::Link;
-    if (owner == recruits.id()) return Role::Recruit;
+    if (owner == tokens.id() || owner == recruits.id()) return Role::Recruit;
     const auto it = members.find(id);
     return it == members.end() ? Role::Economy : it->second.role;
 }
@@ -301,13 +359,26 @@ bool CommanderBot::State::island_orders(const BotView& v, Orders& out) {
     // had time to establish their loops, open longer links for cargo.
     tactics.plan.bridge_loaded = v.tick() > 8000;
     raiders.set_launching(true);
-    tactics.endraid = raid.x >= 0 && v.tick() >= tactics.plan.endraid_from && v.ticks_left() > 2400;
-    tactics.wants[static_cast<size_t>(Type::Thief)] = tactics.endraid ? 1 : 0;
+    tactics.endraid = v.tick() >= tactics.plan.endraid_from && v.ticks_left() > 2400;
+    tactics.wants[static_cast<size_t>(Type::Thief)] = tactics.endraid ? 2 : 0;
+    tactics.wants[static_cast<size_t>(Type::Swimmer)] = 2;
+    // Block theft at the hill once the launch crew has finished.
+    if (v.tick() > 2200 && raid.x >= 0) {
+        const auto& hill = v.map()->hill(v.seat());
+        for (const auto& a : v.mine()) {
+            if (a.type != Type::Bomber || a.holding || !a.idle() || v.has_pending_path(a.id) ||
+                v.map()->ant_component(v.seat(), a.tile) != v.map()->hill_component(v.seat()) ||
+                members[a.id].retry > v.tick() || ledger.owner(a.id) == crew.id()) continue;
+            for (Tile t : east_tiles(hill)) {
+                if (bomb_ground(v.grid(), t) && cast(v, out, a, members[a.id], t, Action::Plant)) return true;
+            }
+        }
+    }
     // Fly the initial crew to the token row. Spare ants can then
     // recruit at flower drops while Swimmers maintain links and ferry.
-    return dispatch_task(crew, v, out) || dispatch_task(recruits, v, out) ||
-           dispatch_task(link, v, out) || dispatch_task(ferry, v, out) ||
-           dispatch_task(raiders, v, out);
+    return dispatch_task(crew, v, out) || dispatch_task(miners, v, out) || dispatch_task(recruits, v, out) ||
+           dispatch_task(link, v, out) || dispatch_task(raiders, v, out) || dispatch_task(ferry, v, out) ||
+           dispatch_task(traps, v, out);
 }
 
 // One doorway click instead of a sequence of staging clicks. Trade a tile
@@ -342,8 +413,11 @@ bool CommanderBot::State::dispatch_task(Task& task, const BotView& v, Orders& ou
     task.step(context);
     // Release unissued proposals without teaching the task that the
     // destination was bad. Only issue() can consume the current click.
+    uint32_t accepted = 0;
     for (const auto& in : candidates.intents()) {
-        if (!issue(v, out, in)) task.on_command(in.command, Fate::Expired, v.tick());
+        if (in.chain && in.chain == accepted) continue;
+        if (issue(v, out, in, &candidates)) accepted = in.chain;
+        else task.on_command(in.command, Fate::Expired, v.tick());
     }
     return !out.intents().empty();
 }

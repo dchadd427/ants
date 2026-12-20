@@ -8,6 +8,7 @@
 #include "ants_ai/island_expedition.hpp"
 #include "ants_ai/island_ferry.hpp"
 #include "ants_ai/island_link.hpp"
+#include "ants_ai/miner_flight_task.hpp"
 #include "ants_ai/island_swarm.hpp"
 #include "ants_ai/refusal_memory.hpp"
 #include "ants_ai/rng.hpp"
@@ -40,6 +41,7 @@ struct CommanderBot::State {
     uint64_t defend_until{};
     uint64_t next_plan{}, next_click{}, next_focus{}, last_release{};
     bool pending{}, released{};
+    size_t chain_left{};
     std::vector<uint32_t> focus;
     RefusalMemory refusals;
     HarvestTask harvest;
@@ -50,11 +52,23 @@ struct CommanderBot::State {
     FerryTask ferry{16};
     FlowerLinkTask link{17, tactics};
     SwarmTask recruits{18, tactics};
+    MinerFlightTask miners{21, tactics};
+    MineTask traps{22, tactics};
+    PowerUpTask tokens{20, tactics};
     RaidTask raiders{12, tactics};
     GateGoalTask breach{19, tactics};
     GateInfo gates;
     bool sealed{}, minefield{}, long_haul{};
     std::map<uint32_t, Flight> flights;
+    bool heal_route(const BotView& v, const AntView& a, Tile& destination) const;
+    bool route_food(const BotView& v, Orders& out);
+    bool reset_trapped(const BotView& v, Orders& out);
+    uint32_t reset_ant{}, last_reset{};
+    Tile last_bomb{-1, -1};
+    uint64_t last_reset_until{};
+    Tile reset_bomb{-1, -1};
+    uint64_t reset_until{};
+    bool reset_sent{}, replace{};
     bool vault_orders(const BotView& v, Orders& out);
     bool vault(const BotView& v, Orders& out, const AntView& a);
     bool relay(const BotView& v, Orders& out, const AntView& carrier);
@@ -76,7 +90,8 @@ struct CommanderBot::State {
 
     void command(const BotView& v);
     void allocate(const BotView& v, Budget budget);
-    bool issue(const BotView& v, Orders& out, Intent intent);
+    bool valid_click(const BotView& v, const Intent& intent) const;
+    bool issue(const BotView& v, Orders& out, Intent intent, const Orders* batch = nullptr);
     void run(const BotView& v, Orders& out);
     Role assignment(uint32_t id) const;
     bool island_orders(const BotView& v, Orders& out);

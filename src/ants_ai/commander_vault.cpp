@@ -19,7 +19,7 @@ bool CommanderBot::State::safe_launch(const BotView& v, const AntView& a, Tile b
     if (!a.idle() || !clear_tile(v, bomb, a.id) || v.has_pending_path(a.id) || a.tile.chebyshev_dist(bomb) != 1) return false;
     const auto route = flights.find(a.id);
     const bool gate = breach.ant() == a.id && breach.goal().kind == GoalKind::Hop;
-    if (!gate && ledger.owner(a.id) != crew.id() && route == flights.end()) return false;
+    if (!gate && ledger.owner(a.id) != crew.id() && ledger.owner(a.id) != miners.id() && route == flights.end()) return false;
     const auto& grid = v.grid();
     if (grid.get_cell(bomb).interactive_owner != v.seat() && !gate) return false;
     constexpr int dx[]{0, 1, 1, 1, 0, -1, -1, -1};
@@ -115,7 +115,7 @@ bool CommanderBot::State::relay(const BotView& v, Orders& out, const AntView& ca
 
 bool CommanderBot::State::vault_orders(const BotView& v, Orders& out) {
     if (minefield) {
-        if (dispatch_task(breach, v, out) || dispatch_task(ferry, v, out)) return true;
+        if (dispatch_task(breach, v, out) || dispatch_task(ferry, v, out) || dispatch_task(tokens, v, out)) return true;
     }
     if (!minefield) {
         for (const auto& a : v.mine()) {
@@ -227,7 +227,13 @@ bool CommanderBot::State::vault(const BotView& v, Orders& out, const AntView& a)
         return false;
     }
     if (a.tile != f.from) return move(f.from);
-    if (v.grid().has_bomb_at(f.bomb)) return move(f.bomb);
+    if (v.grid().has_bomb_at(f.bomb)) {
+        if (minefield && !safe_launch(v, a, f.bomb)) {
+            flights.erase(route);
+            return false;
+        }
+        return move(f.bomb);
+    }
     if (!bomb_ground(v.grid(), f.bomb)) {
         flights.erase(route);
         return false;

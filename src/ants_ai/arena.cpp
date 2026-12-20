@@ -324,8 +324,11 @@ void IdleTally::scan(sim::SimulationEngine& sim) {
         auto& counts = seats_[a.player_id].comparison;
         if (a.hp == 0) {
             const auto& unit = sim.get_unit(a.id);
-            if (unit.loco_action == sim::AntUnit::kActionBlast && unit.killer_team == a.player_id &&
-                lethal_blasts_.insert(a.id).second) ++counts.own_bomb_deaths;
+            if (unit.loco_action == sim::AntUnit::kActionBlast && lethal_blasts_.insert(a.id).second) {
+                const auto* bot = commanders[a.player_id];
+                if (bot && bot->resetting(a.id, {a.tile_x, a.tile_y}, tick)) ++counts.tactical_resets;
+                else if (unit.killer_team == a.player_id) ++counts.own_bomb_deaths;
+            }
         }
         if (a.id >= idle_since_.size()) {
             idle_since_.resize(static_cast<size_t>(a.id) + 1, 0);
@@ -624,6 +627,7 @@ ArenaResult play_match(const ArenaSpec& spec) {
     }
 
     for (const auto& b : spec.bots) {
+        idle_tally.commanders[b.seat] = dynamic_cast<const CommanderBot*>(controller.bot(b.seat));
         if (const auto* sb = dynamic_cast<const StandardBot*>(controller.bot(b.seat)))
             idle_tally.owners[b.seat] = &sb->ledger();
     }

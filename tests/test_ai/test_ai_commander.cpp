@@ -273,4 +273,70 @@ void run_commander_tests() {
             if (c.type == CommandType::GroupMove) ASSERT_TRUE(!sim.grid().has_bomb_at({c.tile_x, c.tile_y}));
         }
     } TEST_END();
+
+    TEST_CASE("Commander 10. Harvest first, defuse only a mandatory crossing") {
+        for (bool blocked : {false, true}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.spawn_unit(0, sim::AntType::Bomber, {12, 12});
+            add_pile(sim, 18, 12, 20, 5);
+            sim.grid_mut().place_bomb(12, 15, 1);
+            if (blocked) {
+                for (int y = 0; y < 60; ++y) if (y != 12) sim.set_terrain(15, y, sim::TERRAIN_OBSTACLE);
+                sim.grid_mut().place_bomb(15, 12, 1);
+            }
+            Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard));
+            rig.run(900);
+            ASSERT_TRUE(!rig.sent.empty());
+            ASSERT_TRUE(sim.get_player_score(0) > 0);
+            ASSERT_TRUE(sim.grid().has_bomb_at({12, 15}));
+            ASSERT_TRUE(rig.proposed_count(CommandType::GroupSpecial) == (blocked ? 1u : 0u));
+            if (!blocked) {
+                const auto& c = rig.sent.front().second;
+                ASSERT_TRUE(pile_of_tile(rig.map(), 1, {c.tile_x, c.tile_y}) == 0);
+            }
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander 11. Only a trapped, funded score ant resets and hatches at full health") {
+        enum class Case { Trapped, Kills, Poor, NoEgg, Food, Home, Healthy };
+        for (Case scenario : {Case::Trapped, Case::Kills, Case::Poor, Case::NoEgg, Case::Food, Case::Home, Case::Healthy}) {
+            sim::SimulationEngine sim;
+            if (scenario == Case::Kills) sim.set_game_mode(sim::GameMode::Kills187);
+            empty_field(sim);
+            sim.set_player_score(0, scenario == Case::Poor ? 199 : 200);
+            sim.set_player_eggs(0, scenario == Case::NoEgg ? 0u : 1u);
+            const auto id = sim.spawn_unit(0, sim::AntType::Worker, {21, 12});
+            sim.get_unit(id).hp = scenario == Case::Healthy ? 3 : 2;
+            sim.spawn_unit(0, sim::AntType::Worker, {9, 8});
+
+            if (scenario != Case::Home) {
+                for (int y = 0; y < 60; ++y) if (y != 12) sim.set_terrain(20, y, sim::TERRAIN_OBSTACLE);
+            }
+            sim.grid_mut().place_bomb(20, 12, 1);
+            if (scenario == Case::Food) add_pile(sim, 24, 12, 20, 5);
+            Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard));
+            IdleTally tally;
+            tally.commanders[0] = &rig.as<CommanderBot>();
+            rig.after_sim_tick = [&]() { tally.scan(sim); };
+            rig.run(600);
+            const bool reset = scenario == Case::Trapped;
+            ASSERT_TRUE(tally.seat(0).comparison.tactical_resets == (reset ? 1u : 0u));
+            ASSERT_TRUE(tally.seat(0).comparison.own_bomb_deaths == 0);
+            if (!reset) ASSERT_TRUE(sim.get_unit(id).hp > 0);
+            for (const auto& entry : rig.sent) {
+                const auto& c = entry.second;
+                if (c.tile_x == 20 && c.tile_y == 12 && c.ants.size() == 1 && c.ants.front() == id)
+                    ASSERT_TRUE(reset);
+            }
+            if (reset) {
+                ASSERT_TRUE(!sim.grid().has_bomb_at({20, 12}));
+                ASSERT_TRUE(sim.get_player_eggs(0) == 0);
+                ASSERT_TRUE(sim.get_player_score(0) == 0);
+                size_t fresh = 0;
+                for (const auto& a : sim.get_world_state().ants) if (a.player_id == 0 && a.id != id && a.hp == 10) ++fresh;
+                ASSERT_TRUE(fresh == 2);
+            }
+        }
+    } TEST_END();
 }

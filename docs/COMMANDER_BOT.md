@@ -2,6 +2,19 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 4 ? harvest routes and recovery
+
+On foot, Bombers search from the worker and back from the hill. They compare pile approaches by mine crossings first, then by walking cost relative to bite value. A clean trip wins over a mined shortcut. One pilot handles the next obstruction from a cardinal neighbour. The next look replans after the defuse. The engine walk check limits detours to safe waypoints. Trying to choose a shared corridor from the hill first stalled workers on the approach.
+
+A score-mode ant at two HP or less may deliberately trigger an adjacent lethal enemy or neutral mine. The check excludes cargo, fog, alliances, pending moves, a busy hatch, insufficient time, missing eggs and balances below the hatch price. It searches for home, food and useful pickups and allows for class-specific escapes. The hatch follows the death. Arena counts a tactical reset only on a matching lethal blast after a sent order. Commander tests 10 and 11 exercise the route, hatch, telemetry and negative cases including 187.
+
+### What the matches showed
+
+- Bombz Away went from 2 wins to 20 in 20 mirrored Hard games. The idle metric alone misses the cost of clearing irrelevant mines.
+- ISLANDS had loaded ants waiting for transport. On seeds 1?5, carrier stalls dropped from 31 to 7, bridge orders rose from 86 to 137 and average banked points rose from 1,981 to 2,130. Timed token pickups lock focus on one pilot. The expedition gets a spare and more Swimmer recruitment before independent flights resume. Immediate flights stranded carriers, while waiting indefinitely left spare Bombers unused. Empty Bomber idle rose from 12.99% to 41.99%. The second five seeds still had no wins.
+- POPcOrN scored in 6 of 20 games, up from 3. Discarding stale unsafe launch plans and taking spare pickups helped. Changing launch timing, pickup priority and early attacks did not reliably protect the opening pilot. No benchmark game triggered a funded reset. Zero-score traps still need a viable opening before the hatch rule can help.
+- TINY and TREASURE together kept 60/100 wins on seeds 1?25 and 57/100 on 26?50. By map that is 51/100 and 66/100 respectively. HELLRAISER held 5 of 10 on seeds 1?5. No Commander own-bomb deaths, simultaneous violations or focus collisions in 310 score games and 60 games of 187.
+
 ## Phase 3 — vaults and relays
 
 The commander classifies the opening using hill access, pile approaches, gates and flight components. It preserves takeoff geometry while a planted bomb occupies its site. On mixed maps it can switch from walking to a round trip after local piles run out. A minefield can require a gate breach before the first pickup.

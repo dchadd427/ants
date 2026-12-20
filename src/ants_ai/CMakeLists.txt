@@ -6,6 +6,7 @@ add_library(ants_ai STATIC
     commander_strategy.cpp
     commander_micro.cpp
     commander_vault.cpp
+    commander_routes.cpp
     bot_trace.cpp
     bot_view.cpp
     fog_memory.cpp

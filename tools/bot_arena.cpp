@@ -1062,6 +1062,7 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
             j.field("losses", uint64_t{s.losses});
             j.field("stalls", uint64_t{s.stalls});
             j.field("focus_collisions", s.comparison.simultaneous);
+            j.field("tactical_resets", s.comparison.tactical_resets);
             j.field("own_bomb_deaths", s.comparison.own_bomb_deaths);
             j.field("role_changes", s.comparison.owner_flips);
             j.field("bomber_looks", s.comparison.bomber_samples);
