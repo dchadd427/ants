@@ -131,4 +131,102 @@ inline WindowRect default_canvas_window(const WindowRect& area, int32_t canvas_w
     return r;
 }
 
+struct WindowBorders {
+    int32_t top{32};
+    int32_t left{8};
+    int32_t bottom{8};
+    int32_t right{8};
+    bool operator==(const WindowBorders& o) const noexcept {
+        return top == o.top && left == o.left && bottom == o.bottom && right == o.right;
+    }
+};
+
+inline constexpr int32_t kDefaultWindowTitleBarHeight = 32;
+inline constexpr int32_t kDefaultWindowFrameBorder = 8;
+inline constexpr int32_t kWindowedUsableMargin = 24;
+inline constexpr int32_t kDefaultWindowedFillPercent = 85;
+
+/// Normalizes OS window decoration thicknesses (`SDL_GetWindowBordersSize`).
+/// When the query fails (`!query_ok`) or reports `top <= 0` (before first map/show or immediately
+/// after leaving borderless fullscreen), falls back to conservative desktop title-bar and resize-frame
+/// thicknesses (`32, 8, 8, 8`) so the OS title bar is never positioned above the usable work area (#495).
+inline WindowBorders normalize_window_borders(int32_t top, int32_t left, int32_t bottom, int32_t right, bool query_ok) noexcept {
+    if (!query_ok || top <= 0) {
+        return WindowBorders{
+            kDefaultWindowTitleBarHeight,
+            std::max<int32_t>(left, kDefaultWindowFrameBorder),
+            std::max<int32_t>(bottom, kDefaultWindowFrameBorder),
+            std::max<int32_t>(right, kDefaultWindowFrameBorder)
+        };
+    }
+    return WindowBorders{
+        std::max<int32_t>(0, top),
+        std::max<int32_t>(0, left),
+        std::max<int32_t>(0, bottom),
+        std::max<int32_t>(0, right)
+    };
+}
+
+/// Computes a safe, movable desktop client rectangle (`x, y, w, h`) inside `usable` (`SDL_GetDisplayUsableBounds`)
+/// accounting for OS `borders` (`SDL_GetWindowBordersSize`) and a comfortable outer breathing margin (#495):
+/// - When `requested_w < 640 || requested_h < 480` (default / unspecified windowed resolution), fits ~85% of `usable`
+///   preserving `aspect_w : aspect_h` inside `max_client_w x max_client_h`.
+/// - When `requested_w >= 640 && requested_h >= 480` exceeds `max_client_w` or `max_client_h` (e.g. a 1920x1080 native
+///   resolution chosen on a 1920x1040 taskbar work area), scales down proportionally inside `max_client_w x max_client_h`.
+/// - Always centers inside `usable` with `x >= usable.x + borders.left` and `y >= usable.y + borders.top` so the OS
+///   title bar (`y - borders.top >= usable.y`) is guaranteed visible and grabbable on screen.
+inline WindowRect fit_windowed_client_rect(const WindowRect& usable, int32_t requested_w, int32_t requested_h,
+                                           int32_t aspect_w, int32_t aspect_h, const WindowBorders& borders) noexcept {
+    aspect_w = std::max<int32_t>(1, aspect_w);
+    aspect_h = std::max<int32_t>(1, aspect_h);
+    if (usable.w <= 0 || usable.h <= 0) {
+        const bool explicit_res = (requested_w >= 640 && requested_h >= 480);
+        const int32_t fallback_w = explicit_res ? requested_w : std::max<int32_t>(kMinWindowWidth, 1280);
+        const int32_t fallback_h = explicit_res ? requested_h : std::max<int32_t>(kMinWindowHeight, 720);
+        return WindowRect{usable.x + borders.left, usable.y + borders.top, fallback_w, fallback_h};
+    }
+
+    const int32_t raw_avail_w = std::max<int32_t>(kMinWindowWidth, usable.w - borders.left - borders.right);
+    const int32_t raw_avail_h = std::max<int32_t>(kMinWindowHeight, usable.h - borders.top - borders.bottom);
+    const int32_t max_client_w = std::max<int32_t>(kMinWindowWidth, usable.w - borders.left - borders.right - kWindowedUsableMargin);
+    const int32_t max_client_h = std::max<int32_t>(kMinWindowHeight, usable.h - borders.top - borders.bottom - kWindowedUsableMargin);
+
+    int32_t client_w = 0;
+    int32_t client_h = 0;
+    if (requested_w < 640 || requested_h < 480) {
+        const int32_t target_w = std::clamp<int32_t>(
+            static_cast<int32_t>((static_cast<int64_t>(usable.w) * kDefaultWindowedFillPercent) / 100),
+            kMinWindowWidth, max_client_w);
+        const int32_t target_h = std::clamp<int32_t>(
+            static_cast<int32_t>((static_cast<int64_t>(usable.h) * kDefaultWindowedFillPercent) / 100),
+            kMinWindowHeight, max_client_h);
+        client_w = target_w;
+        client_h = static_cast<int32_t>((static_cast<int64_t>(client_w) * aspect_h + aspect_w / 2) / aspect_w);
+        if (client_h > target_h) {
+            client_h = target_h;
+            client_w = static_cast<int32_t>((static_cast<int64_t>(client_h) * aspect_w + aspect_h / 2) / aspect_h);
+        }
+    } else {
+        client_w = requested_w;
+        client_h = requested_h;
+        if (client_w > max_client_w) {
+            client_h = static_cast<int32_t>((static_cast<int64_t>(client_h) * max_client_w + client_w / 2) / client_w);
+            client_w = max_client_w;
+        }
+        if (client_h > max_client_h) {
+            client_w = static_cast<int32_t>((static_cast<int64_t>(client_w) * max_client_h + client_h / 2) / client_h);
+            client_h = max_client_h;
+        }
+    }
+    client_w = std::clamp<int32_t>(client_w, kMinWindowWidth, max_client_w);
+    client_h = std::clamp<int32_t>(client_h, kMinWindowHeight, max_client_h);
+
+    WindowRect r;
+    r.w = client_w;
+    r.h = client_h;
+    r.x = std::max<int32_t>(usable.x + borders.left, usable.x + borders.left + (raw_avail_w - client_w) / 2);
+    r.y = std::max<int32_t>(usable.y + borders.top, usable.y + borders.top + (raw_avail_h - client_h) / 2);
+    return r;
+}
+
 }  // namespace ants::app

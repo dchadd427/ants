@@ -316,6 +316,57 @@ void test_window_sizes() {
     check(wide_cell3.x == 960 + (960 - 910) / 2 && wide_cell3.y == 540 + 28 + (512 - 511) / 2, "the cell number 3 of the 16:9 grid is the bottom right one, centred in the cell");
     const WindowRect wide_flat = grid_cell_window(WindowRect{0, 0, 2000, 400}, 2, 1, 0, 0, 0, 0, 0, 16, 9);
     check(wide_flat.w == 711 && wide_flat.h == 399, "a flat cell is as high as it is: 16:9 of 400 rows is 711 x 399");
+
+    // #495 Windowed mode safe desktop bounds: border fallback, ~85% default inset, proportional clamp on oversized resolutions, and visible title bar
+    {
+        const WindowBorders fb_fail = normalize_window_borders(0, 0, 0, 0, false);
+        const WindowBorders fb_zero_top = normalize_window_borders(0, 2, 2, 2, true);
+        const WindowBorders real_win32 = normalize_window_borders(34, 8, 8, 8, true);
+        check(fb_fail == WindowBorders{32, 8, 8, 8}, "#495: failed SDL_GetWindowBordersSize falls back to 32/8/8/8");
+        check(fb_zero_top == WindowBorders{32, 8, 8, 8}, "#495: zero title-bar height before map/show falls back to 32/8/8/8");
+        check(real_win32 == WindowBorders{34, 8, 8, 8}, "#495: real OS borders are preserved");
+
+        // 1. Default 0x0 windowed size on 1920x1040 Windows 1080p work area (40 px taskbar) -> ~85% 16:9 inset, title bar well inside screen
+        const WindowRect usable_1080{0, 0, 1920, 1040};
+        const WindowRect def_1080 = fit_windowed_client_rect(usable_1080, 0, 0, 960, 540, fb_fail);
+        check(def_1080.w < 1920 - 40 && def_1080.h < 1040 - 64 && def_1080.w >= 1500 && def_1080.h >= 840,
+              "#495: 0x0 default on 1920x1040 fits ~85% usable work area without filling the monitor");
+        check(std::abs(def_1080.w * 9 - def_1080.h * 16) <= 16, "#495: 0x0 default preserves 16:9 aspect");
+        check(def_1080.y >= usable_1080.y + fb_fail.top && def_1080.y + def_1080.h + fb_fail.bottom <= usable_1080.y + usable_1080.h,
+              "#495: 0x0 default keeps entire title bar and bottom border inside usable work area");
+
+        // 2. Oversized 1920x1080 (Native) resolution on 1920x1040 work area -> proportionally clamped, title bar never pushed to y < 0
+        const WindowRect nat_1080 = fit_windowed_client_rect(usable_1080, 1920, 1080, 960, 540, fb_fail);
+        check(nat_1080.w <= 1920 - fb_fail.left - fb_fail.right - kWindowedUsableMargin &&
+              nat_1080.h <= 1040 - fb_fail.top - fb_fail.bottom - kWindowedUsableMargin,
+              "#495: 1920x1080 on 1920x1040 clamps inside usable work area minus borders and margin");
+        check(std::abs(nat_1080.w * 9 - nat_1080.h * 16) <= 16, "#495: clamped 1920x1080 preserves 16:9 aspect");
+        check(nat_1080.y >= usable_1080.y + fb_fail.top && nat_1080.x >= usable_1080.x + fb_fail.left,
+              "#495: clamped 1920x1080 keeps OS title bar grabbable on screen (y - top >= usable.y)");
+
+        // 3. Oversized 2560x1440 resolution on 1920x1040 work area -> proportionally downscaled and centered with visible title bar
+        const WindowRect qhd_on_1080 = fit_windowed_client_rect(usable_1080, 2560, 1440, 960, 540, real_win32);
+        check(qhd_on_1080.w <= 1920 - real_win32.left - real_win32.right - kWindowedUsableMargin &&
+              qhd_on_1080.h <= 1040 - real_win32.top - real_win32.bottom - kWindowedUsableMargin &&
+              qhd_on_1080.y >= usable_1080.y + real_win32.top,
+              "#495: 2560x1440 on 1920x1040 clamps cleanly and keeps title bar visible");
+
+        // 4. Comfortable 1280x720 explicit resolution on 1920x1040 -> exact 1280x720 preserved and centered
+        const WindowRect hd_1080 = fit_windowed_client_rect(usable_1080, 1280, 720, 960, 540, fb_fail);
+        check(hd_1080.w == 1280 && hd_1080.h == 720 && hd_1080.y >= usable_1080.y + fb_fail.top,
+              "#495: 1280x720 fits comfortably and keeps exact client dimensions");
+
+        // 5. Secondary monitor with negative y offset and macOS top menu bar offset -> y >= usable.y + top invariant holds everywhere
+        const WindowRect sec_mon{1920, -200, 2560, 1400};
+        const WindowRect sec_fit = fit_windowed_client_rect(sec_mon, 2560, 1440, 960, 540, real_win32);
+        check(sec_fit.x >= sec_mon.x + real_win32.left && sec_fit.y >= sec_mon.y + real_win32.top &&
+              sec_fit.y + sec_fit.h + real_win32.bottom <= sec_mon.y + sec_mon.h,
+              "#495: secondary monitor with negative y keeps title bar and frame inside monitor work area");
+        const WindowRect mac_area{0, 25, 1512, 917};
+        const WindowRect mac_fit = fit_windowed_client_rect(mac_area, 1512, 982, 960, 540, WindowBorders{28, 0, 0, 0});
+        check(mac_fit.y >= 25 + 28 && mac_fit.h <= 917 - 28 - kWindowedUsableMargin,
+              "#495: macOS menu-bar usable offset keeps title bar below menu bar");
+    }
 }
 
 // =====================================================================================================================================================

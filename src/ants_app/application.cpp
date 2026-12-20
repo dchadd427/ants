@@ -295,6 +295,10 @@ bool Application::init(const ApplicationConfig& config) {
         window_title_ = config_.title;
 #if !defined(__EMSCRIPTEN__)
         window_icon_set_ = app_icon::set_window_icon_3d(window_, config_.data_root);
+        if (!config_.headless && !config_.fullscreen) {
+            SDL_SetWindowBordered(window_, SDL_TRUE);
+            SDL_SetWindowResizable(window_, SDL_TRUE);
+        }
 #endif
         apply_window_layout();
 #if !defined(__EMSCRIPTEN__)
