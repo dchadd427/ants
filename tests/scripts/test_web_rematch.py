@@ -189,7 +189,7 @@ class TheChecksAreNotVacuous(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)), "an id twice")
         self.assertGreaterEqual(len(self.pages), 30)
         self.assertGreaterEqual(len(ids) - len(self.pages), 25, "the server's, the room's and the game's own mutants (run by tools/mutate.py)")
-        for needed in ("lobby_reserve_ms_nonzero", "lobby_reopen_blocks_newcomers", "lobby_reopen_blocks_start", "lobby_desktop_seat_kept", "lobby_return_forgets_preferred_color", "server_no_rematch",
+        for needed in ("lobby_reserve_ms_nonzero", "lobby_reopen_blocks_newcomers", "lobby_reopen_blocks_start", "lobby_mobile_app_seat_kept", "lobby_return_forgets_preferred_color", "server_no_rematch",
                        "server_rematch_after_any_end", "server_rematch_without_a_place", "app_page_told_after_the_key_is_gone", "page_button_sends_to_hub_instead_of_lobby", "page_desktop_on_the_results_screen",
                        "net_key_only_takes_another_seat"):
             self.assertIn(needed, ids)

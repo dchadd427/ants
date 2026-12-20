@@ -541,11 +541,12 @@ public:
     /// caller keeps until the answer has arrived. A room that keeps max_connections connections that are all in use answers Full (it never keeps more).
     bool can_rejoin() const noexcept { return state_ == RoomState::Running && session_ != nullptr && spec_.reconnect; }
     bool rejoin(std::unique_ptr<net::Connection>& connection, const net::HelloMsg& hello, uint32_t now_ms);
-    /// Read-only check for POST /rejoin-check: whether `key` matches a live rejoinable seat in this room (running match or starting/loading room). Constant-time key comparison, zero side effects.
+    /// Read-only check for POST /rejoin-check: whether `key` matches a live rejoinable seat in this room (running match, starting/loading room, or held waiting lobby seat). Constant-time key comparison, zero side effects.
     struct RejoinCheckResult {
         bool rejoinable{false};
         bool restoring{false};
         bool starting{false};
+        bool lobby{false};
         bool in_game{false};
         uint8_t seat{255};
         std::string map;

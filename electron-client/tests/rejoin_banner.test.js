@@ -359,3 +359,71 @@ test('Home Lobby rejoin banner markup, CSS accessibility, and preload IPC exposu
   assert.match(PRELOAD_JS, /rejoin:clearActiveMatch/);
   assert.match(PRELOAD_JS, /rejoin:launchActiveMatch/);
 });
+
+test('Issue #476: multi-shard /ws/<shard> entries match server origin, preserve wsPath & lobby/starting flags, and support Return to Room / Leave Room', async () => {
+  assert.equal(serversMatch('wss://play.playants.org/ws/s2', 'https://play.playants.org'), true);
+  assert.equal(serversMatch('wss://other.example/ws/s2', 'https://play.playants.org'), false);
+
+  let mode = 'starting';
+  const fetchImpl = async (url) => {
+    if (String(url).endsWith('/rejoin-check')) {
+      if (mode === 'starting') {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return { rejoinable: true, starting: true, seat: 1, map: 'TREASURE.LVL', mode: 'score', in_game: false };
+          },
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { rejoinable: true, lobby: true, seat: 1, map: 'TREASURE.LVL', mode: 'score', in_game: false };
+        },
+      };
+    }
+    if (String(url).endsWith('/hub/active-match')) {
+      return { ok: true, status: 200, async json() { return { ok: true }; } };
+    }
+    return { ok: false, status: 404, async json() { return {}; } };
+  };
+
+  const { platform, localStorage, navigations } = loadWebBridge({
+    fetchImpl,
+    localStorageInit: {
+      'ants.rejoin.room-1.1': JSON.stringify({ k: KEY_1, s: 'wss://play.playants.org/ws/s2', t: Date.now() }),
+    },
+  });
+
+  const startingRes = await platform.checkActiveMatch({ authed: false });
+  assert.equal(startingRes.ok, true);
+  assert.ok(startingRes.match);
+  assert.equal(startingRes.match.room, 'room-1');
+  assert.equal(startingRes.match.wsPath, '/ws/s2');
+  assert.equal(startingRes.match.starting, true);
+  assert.equal(startingRes.match.lobby, false);
+  assert.equal(JSON.stringify(startingRes).includes(KEY_1), false, 'seatKey stays hidden from checkActiveMatch result');
+
+  // Rejoining starting match preserves shard wsPath (/ws/s2) and launchsync=1
+  const launch = await platform.rejoinActiveMatch({ room: 'room-1', seat: 1, name: 'Guest 651643' });
+  assert.equal(launch.ok, true);
+  assert.equal(navigations.length, 1);
+  assert.match(navigations[0], /join=%2Fws%2Fs2/);
+  assert.match(navigations[0], /launchsync=1/);
+
+  // Held waiting lobby seat (lobby: true) exposes takeLobbyReturnKey & forgetRejoinOffer cleanly
+  mode = 'lobby';
+  const lobbyRes = await platform.checkActiveMatch({ authed: false });
+  assert.equal(lobbyRes.ok, true);
+  assert.equal(lobbyRes.match.lobby, true);
+  const taken = platform.takeLobbyReturnKey('room-1');
+  assert.equal(taken.ok, true);
+  assert.equal(taken.seatKey, KEY_1);
+  assert.equal(taken.wsPath, '/ws/s2');
+
+  const forgotten = platform.forgetRejoinOffer('room-1');
+  assert.equal(forgotten.ok, true);
+  assert.equal(localStorage.getItem('ants.rejoin.room-1.1'), null);
+});

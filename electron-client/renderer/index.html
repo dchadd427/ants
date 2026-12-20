@@ -193,7 +193,7 @@
     <div id="rejoinMatchBar" class="rejoin-match-bar hidden" role="status" aria-live="polite">
       <div class="rejoin-match-info">
         <span class="rejoin-match-dot" aria-hidden="true"></span>
-        <span class="rejoin-match-status">You have a match in progress</span>
+        <span id="rejoinMatchStatus" class="rejoin-match-status">You have a match in progress</span>
         <span class="rejoin-match-sep" aria-hidden="true">&middot;</span>
         <span id="rejoinMatchRoom" class="rejoin-match-room-pill">Room ----</span>
         <span id="rejoinMatchSeat" class="rejoin-match-seat-badge hidden"></span>
@@ -201,6 +201,7 @@
         <span id="rejoinMatchSource" class="rejoin-match-source-badge hidden">Other Device</span>
       </div>
       <div class="rejoin-match-actions">
+        <button id="btnReturnLobbyRoom" class="btn-sm btn-gold-outline rejoin-return-room-btn hidden" type="button">Return to Room</button>
         <button id="btnRejoinMatch" class="btn-sm rejoin-match-btn" type="button">Rejoin Match</button>
         <button id="btnDismissRejoinMatch" class="btn-sm btn-ghost rejoin-dismiss-btn" type="button">Dismiss</button>
       </div>

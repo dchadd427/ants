@@ -703,6 +703,7 @@ ctl::HttpResponse handle_public_rejoin_check(const RoomManager& rooms, const ctl
             o.set("seat", JsonValue::make_int(static_cast<int64_t>(r.seat)));
             o.set("in_game", JsonValue::make_bool(r.in_game));
             if (r.starting) o.set("starting", JsonValue::make_bool(true));
+            if (r.lobby) o.set("lobby", JsonValue::make_bool(true));
         }
         if (!r.map.empty()) o.set("map", JsonValue::make_string(r.map));
         o.set("mode", JsonValue::make_string(sim::game_mode_name(static_cast<sim::GameMode>(r.mode))));

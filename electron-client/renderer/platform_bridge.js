@@ -646,15 +646,46 @@
       }
     }
 
+    function extractRejoinWsPath(raw) {
+      const text = typeof raw === 'string' ? raw.trim() : '';
+      if (!text) return '/ws';
+      if (text.startsWith('/')) {
+        const clean = text.replace(/\/+$/, '') || '/ws';
+        return SHARD_WS_PATH_RE.test(clean) ? clean : '/ws';
+      }
+      try {
+        const parsed = new URL(text);
+        const clean = parsed.pathname.replace(/\/+$/, '') || '/ws';
+        return SHARD_WS_PATH_RE.test(clean) ? clean : '/ws';
+      } catch (_err) {
+        return '/ws';
+      }
+    }
+
     function rejoinServersMatch(entryServer, targetBase) {
       const normTarget = normalizeRejoinWsUrl(targetBase, '');
       if (!normTarget) return false;
       const normEntry = normalizeRejoinWsUrl(entryServer, targetBase);
-      return Boolean(normEntry) && normEntry === normTarget;
+      if (!normEntry) return false;
+      if (normEntry === normTarget) return true;
+      try {
+        const uTarget = new URL(normTarget);
+        const uEntry = new URL(normEntry);
+        if (uTarget.protocol !== uEntry.protocol || uTarget.host !== uEntry.host) return false;
+        if (uTarget.pathname === '/ws' && SHARD_WS_PATH_RE.test(uEntry.pathname)) return true;
+      } catch (_err) {}
+      return false;
     }
 
     function readLocalRejoinEntries(targetBase) {
-      const storage = root.localStorage;
+      const entries = [];
+      for (const area of ['sessionStorage', 'localStorage']) {
+        try { entries.push(...readRejoinStorage(root[area], targetBase)); } catch (_err) {}
+      }
+      return entries.sort((a, b) => b.writtenMs - a.writtenMs);
+    }
+
+    function readRejoinStorage(storage, targetBase) {
       if (!storage) return [];
       const now = Date.now();
       const names = [];
@@ -696,21 +727,20 @@
           source: 'local',
         });
       }
-      out.sort((a, b) => b.writtenMs - a.writtenMs);
       return out;
     }
 
     function removeLocalRejoinEntry(storageName, expectedKey) {
-      try {
-        const storage = root.localStorage;
-        if (!storage || typeof storageName !== 'string' || !REJOIN_KEY_NAME_RE.test(storageName)) return;
-        const raw = storage.getItem(storageName);
-        if (typeof raw !== 'string') return;
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed.k === 'string' && parsed.k.toLowerCase() === expectedKey) {
-          storage.removeItem(storageName);
-        }
-      } catch (_err) {}
+      if (!REJOIN_KEY_NAME_RE.test(storageName)) return;
+      for (const area of ['sessionStorage', 'localStorage']) {
+        try {
+          const storage = root[area];
+          const parsed = JSON.parse(storage.getItem(storageName));
+          if (parsed && typeof parsed.k === 'string' && parsed.k.toLowerCase() === expectedKey) {
+            storage.removeItem(storageName);
+          }
+        } catch (_err) {}
+      }
     }
 
     async function probeWebRejoinCheck(baseUrl, room, keyHex) {
@@ -1364,6 +1394,7 @@
           if (skipRoom && cand.room === skipRoom) continue;
           const probe = await probeWebRejoinCheck(baseUrl, cand.room, cand.key);
           if (!probe.authoritative) continue;
+          const resolvedWsPath = extractRejoinWsPath(cand.server);
           if (probe.data.rejoinable === true) {
             const resolvedSeat = Number.isInteger(probe.data.seat) && probe.data.seat >= 0 && probe.data.seat <= 3
               ? probe.data.seat
@@ -1377,13 +1408,18 @@
               room: cand.room,
               seat: resolvedSeat,
               key: cand.key,
-              server: normalizeRejoinWsUrl(baseUrl, ''),
+              wsPath: resolvedWsPath,
+              server: normalizeRejoinWsUrl(resolvedWsPath, baseUrl),
               map: resolvedMap,
               mode: resolvedMode,
               inGame: Boolean(probe.data.in_game),
               starting: Boolean(probe.data.starting),
+              lobby: Boolean(probe.data.lobby),
               restoring: Boolean(probe.data.restoring),
               source,
+              storageName: cand.storageName || '',
+              hasLocal: Boolean(cand.hasLocal),
+              hasAccount: Boolean(cand.hasAccount),
               updatedAt: cand.writtenMs,
             };
             return {
@@ -1391,10 +1427,12 @@
               match: {
                 room: verifiedRejoinOffer.room,
                 seat: verifiedRejoinOffer.seat,
+                wsPath: verifiedRejoinOffer.wsPath,
                 map: verifiedRejoinOffer.map,
                 mode: verifiedRejoinOffer.mode,
                 inGame: verifiedRejoinOffer.inGame,
                 starting: verifiedRejoinOffer.starting,
+                lobby: verifiedRejoinOffer.lobby,
                 restoring: verifiedRejoinOffer.restoring,
                 source: verifiedRejoinOffer.source,
                 updatedAt: verifiedRejoinOffer.updatedAt,
@@ -1424,11 +1462,61 @@
         }
         return this.launchGame({
           ...opts,
+          wsPath: offer.wsPath || opts.wsPath || '/ws',
           room: offer.room,
           seat: offer.seat,
           seatKey: offer.key,
           roomMap: offer.map || opts.roomMap || '',
+          ...(offer.starting ? { launchSync: true } : {}),
         });
+      },
+      takeLobbyReturnKey(room) {
+        const want = typeof room === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(room.trim())
+          ? room.trim().toLowerCase()
+          : '';
+        if (!want) return { ok: false };
+        if (verifiedRejoinOffer && verifiedRejoinOffer.room && verifiedRejoinOffer.room.toLowerCase() === want && verifiedRejoinOffer.key) {
+          return {
+            ok: true,
+            room: verifiedRejoinOffer.room,
+            seat: verifiedRejoinOffer.seat,
+            seatKey: verifiedRejoinOffer.key,
+            wsPath: verifiedRejoinOffer.wsPath || '/ws',
+            map: verifiedRejoinOffer.map || '',
+          };
+        }
+        const localEntries = readLocalRejoinEntries(WEB_SERVER_URL);
+        for (const e of localEntries) {
+          if (e.room && e.room.toLowerCase() === want && e.key) {
+            return {
+              ok: true,
+              room: e.room,
+              seat: e.seat,
+              seatKey: e.key,
+              wsPath: extractRejoinWsPath(e.server),
+              map: e.map || '',
+            };
+          }
+        }
+        return { ok: false };
+      },
+      forgetRejoinOffer(room) {
+        const want = typeof room === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(room.trim())
+          ? room.trim().toLowerCase()
+          : '';
+        if (!want) return { ok: false };
+        let keyToClear = '';
+        if (verifiedRejoinOffer && verifiedRejoinOffer.room && verifiedRejoinOffer.room.toLowerCase() === want) {
+          keyToClear = verifiedRejoinOffer.key || '';
+          if (verifiedRejoinOffer.storageName && keyToClear) {
+            removeLocalRejoinEntry(verifiedRejoinOffer.storageName, keyToClear);
+          }
+          verifiedRejoinOffer = null;
+        }
+        if (keyToClear) {
+          this.clearActiveMatch({ room: room.trim(), seatKey: keyToClear }).catch(() => {});
+        }
+        return { ok: true };
       },
       async fetchMatchHistory(options) {
         const baseUrl = WEB_SERVER_URL;
@@ -2127,10 +2215,18 @@
           })
           .catch(() => ({ ok: false, authed: false, name: '', pass: '', you: null }));
       },
-      checkActiveMatch: () =>
+      checkActiveMatch: (options) =>
         typeof bridge.checkActiveMatch === 'function'
-          ? bridge.checkActiveMatch()
+          ? bridge.checkActiveMatch(options)
           : Promise.resolve({ ok: true, match: null }),
+      takeLobbyReturnKey: (room) =>
+        typeof bridge.takeLobbyReturnKey === 'function'
+          ? bridge.takeLobbyReturnKey(room)
+          : Promise.resolve({ ok: false }),
+      forgetRejoinOffer: (room) =>
+        typeof bridge.forgetRejoinOffer === 'function'
+          ? bridge.forgetRejoinOffer(room)
+          : Promise.resolve({ ok: false }),
       saveActiveMatch: (payload) =>
         typeof bridge.saveActiveMatch === 'function'
           ? bridge.saveActiveMatch(payload)

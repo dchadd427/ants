@@ -257,6 +257,19 @@ Room::RejoinCheckResult Room::check_rejoin(const net::SeatKey& key) const {
         res.mode = lobby_.mode();
         return res;
     }
+    if (state_ == RoomState::Waiting && spec_.lobby) {
+        bool in_game = false;
+        const uint8_t seat = lobby_.check_rejoin_key(key, in_game);
+        if (seat < sim::MAX_PLAYERS && lobby_.held(seat)) {
+            res.rejoinable = true;
+            res.lobby = true;
+            res.seat = seat;
+            res.in_game = false;
+            res.map = lobby_.map_name().empty() ? map_.name : lobby_.map_name();
+            res.mode = lobby_.mode();
+            return res;
+        }
+    }
     return res;
 }
 
@@ -816,8 +829,19 @@ void Room::update_finish(uint32_t now_ms) {
     if ((elapsed_ms > paused_ms ? elapsed_ms - paused_ms : 0u) >= spec_.run_ms) return fail("the match took longer than the room's limit", now_ms);
     // somebody is there when a player is connected or a seat is held for a player who may come back: a room whose players all lost their connection waits for them (until the cap)
     bool anybody = false;
-    for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) anybody = anybody || session_->client_present(seat) || session_->seat_held(seat);
-    if (!anybody && !spec_.bots_only) { finish("everybody left", now_ms); return; }          // (a match of computer players alone has nobody to leave: the rules, or the room's time limit, end it)
+    bool present = false;
+    bool any_dropped = false;
+    for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
+        const bool p = session_->client_present(seat);
+        const net::Attendance::State st = session_->attendance().state(seat);
+        anybody = anybody || p || session_->seat_held(seat);
+        present = present || p || st == net::Attendance::State::CatchingUp;
+        any_dropped = any_dropped || st == net::Attendance::State::Dropped;
+    }
+    if ((!anybody || (spec_.lobby && !restored_ && !present && any_dropped && session_->turns_sealed() == 0u)) && !spec_.bots_only) {
+        finish("everybody left", now_ms);
+        return;
+    }
     sync_solo_abandonment(now_ms);
 }
 

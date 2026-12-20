@@ -160,6 +160,38 @@
    "new": "",
    "build": "test_lobby",
    "test": "timeout 300 env ANTS_TEST_FILTER=N4.4 ./build/tests/test_net/test_lobby"
+  },
+  {
+   "id": "lobby_aborted_start_keeps_starting_flag",
+   "file": "src/ants_net/lobby.cpp",
+   "old": "    const bool was_loading = phase_ == Phase::Loading;\n    starting_ = Starting{};",
+   "new": "    const bool was_loading = phase_ == Phase::Loading;",
+   "build": "test_lobby",
+   "test": "timeout 300 env ANTS_TEST_FILTER=N4.49e ./build/tests/test_net/test_lobby"
+  },
+  {
+   "id": "lobby_aborted_start_keeps_unconnected_ghost",
+   "file": "src/ants_net/lobby.cpp",
+   "old": "        if (peer.kind == kClientPage && (peer.held || (peer.conn && !peer.conn->is_open()))) {",
+   "new": "        if (false && peer.kind == kClientPage && (peer.held || (peer.conn && !peer.conn->is_open()))) {",
+   "build": "test_lobby",
+   "test": "timeout 300 env ANTS_TEST_FILTER=N4.49e ./build/tests/test_net/test_lobby"
+  },
+  {
+   "id": "lobby_aborted_start_drops_returning_seat",
+   "file": "src/ants_net/lobby.cpp",
+   "old": "    if (hold_returning && returning_seat < sim::MAX_PLAYERS && room_.slots[returning_seat].state == SlotState::Client) {",
+   "new": "    if (false && hold_returning && returning_seat < sim::MAX_PLAYERS && room_.slots[returning_seat].state == SlotState::Client) {",
+   "build": "test_lobby",
+   "test": "timeout 300 env ANTS_TEST_FILTER=N4.49e ./build/tests/test_net/test_lobby"
+  },
+  {
+   "id": "lobby_page_takeover_leaves_start_stuck",
+   "file": "src/ants_net/lobby.cpp",
+   "old": "    if (page_aborts_start) {\n        abort_start_handoff(seat, now_ms, false);\n        return;\n    }",
+   "new": "    if (false && page_aborts_start) {\n        abort_start_handoff(seat, now_ms, false);\n        return;\n    }",
+   "build": "test_lobby",
+   "test": "timeout 300 env ANTS_TEST_FILTER=N4.49e ./build/tests/test_net/test_lobby"
   }
  ]
 }

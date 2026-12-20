@@ -86,9 +86,11 @@
         var entry = { c: over.room, k: key, n: printable(name, 32) ? name : '', o: 0 };
         if (typeof wsPath === 'string' && /^\/ws\/[A-Za-z0-9._~\/-]+$/.test(wsPath) && wsPath.indexOf('//') === -1 && wsPath.indexOf('..') === -1) entry.w = wsPath;
         var lobby = JSON.stringify(entry);
-        var back = JSON.stringify({ c: over.room, t: Math.floor(nowMs), m: over.map, p: over.names, w: winnerWords(over), r: placeOf(over) });
         if (!storageSet(session, LOBBY_KEY, lobby)) return false;
-        storageSet(session, BACK_KEY, back);
+        if (over.names) {
+            var back = JSON.stringify({ c: over.room, t: Math.floor(nowMs), m: over.map, p: over.names, w: winnerWords(over), r: placeOf(over) });
+            storageSet(session, BACK_KEY, back);
+        }
         return true;
     }
     // The match that the room `code` comes back from: { code, t, map, people: the names of the match, names: the four by seat ('' for a seat that did not play), winner, place (0: not known) }, or null (none, another room's, older
@@ -189,6 +191,9 @@
         var join = q.get('join');
         if (!join || !/^\/ws(\/[A-Za-z0-9._~\/-]*)?$/.test(join) || join.indexOf('//') !== -1 || join.indexOf('..') !== -1 || !env.host || !env.Net) return null;
         var name = (q.get('name') || '').replace(/[^\x20-\x7e]/g, '').trim().substring(0, 32);
+        var launchRoom = q.get('launchsync') === '1' ? (q.get('room') || '').trim() : '';
+        var launchSeatRaw = q.get('seat');
+        var launchSeat = launchSeatRaw !== null && /^[0-3]$/.test(launchSeatRaw) ? Number(launchSeatRaw) : -1;
         var url = (loc.protocol === 'https:' ? 'wss://' : 'ws://') + loc.host + join;
         var st = { over: null, key: null, client: null, shown: false, removed: false, blocked: false, left: false, room: null };
         var nodes = null, hereState = '';
@@ -318,9 +323,19 @@
         // and the tab goes to the room, so that the way back does not depend on the strip being seen (in fullscreen it is out of sight). False (the game goes to the front page, giving the seat up): no strip,
         // no key, a seat that is not kept any more, or a browser that refuses the storage.
         win.antsLeaveToRoom = function () {
-            if (!st.shown || !st.over || !st.key || st.removed || st.blocked) return false;
-            back();
-            return !st.blocked;
+            if (st.shown && st.over && st.key && !st.removed && !st.blocked) {
+                back();
+                return !st.blocked;
+            }
+            if (!st.over && !st.removed && !st.blocked && validRoom(launchRoom) && launchSeat >= 0) {
+                var lkey = seatKey(local, launchRoom, launchSeat) || seatKey(session, launchRoom, launchSeat);
+                if (lkey && handOver(session, { room: launchRoom }, lkey, name, now(), join)) {
+                    st.left = true;
+                    loc.assign('/?room=' + encodeURIComponent(launchRoom));
+                    return true;
+                }
+            }
+            return false;
         };
         // The game's "Back to Ants & Uncles" on the results screen (Application::back_to_hub): the same as the strip's button. True: the seat is given up and the tab is on its way to the front page
         win.antsLeaveToHub = function () {

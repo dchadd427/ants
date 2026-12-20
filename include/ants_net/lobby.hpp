@@ -59,8 +59,8 @@
 // (8) Public rooms (protocol 22, docs/NETWORK_PORT.md "Protocol 22"). A new lobby room is private. The leader of an open lobby room, while its START does not wait, makes it public or private with VisibilityMsg (within a budget of its
 // own: flood.hpp); the Room message shows it (kRoomPublic) and the server lists the room (is_public(), listed_age_ms()). A room whose people have done nothing with it for Config::public_idle_ms (activity() has not moved: answered pings are no
 // use) becomes private by itself, unlist_count() counts those; a Visibility that says public to a public room is the leader's page looking at it still, and counts as use, so it keeps the room public.
-// A room is public because its leader said so: when another person leads (the leader left or was thrown out), it is private again and the new leader chooses for itself. The rematch's lobby keeps the choice: a public
-// room is public again for its leader of the match (Rematch::public_by), who leads again when back; while nobody is back it is not listed (a kept seat is not an open place).
+// Public visibility follows the room across leader changes. The next leader can change it.
+// A public rematch keeps its listing preference while it waits for the first returning player.
 //
 // (9) Ready up (protocol 27, docs/READY_UP.md). A person who is a page and does not lead says Ready (ReadyMsg, within a budget of its own: flood.hpp); the room shows the marks to everybody (RoomMsg::ready) and the leader's StartRequest is
 // not taken until every such person has said it (the leader is told who has not: kNoticeNotReady). The leader does not ready, a computer player is always ready, and a person whose game is open needs no Ready. A map, a plan or a color move
@@ -461,6 +461,7 @@ private:
         uint32_t forgive_at_ms{0};               // a lobby room: when one violation and one ignored request of each kind are forgiven next
         bool reserved{false};                    // a lobby room that was opened again after its match: the seat waits for its person of the match (see (7) above), since reserved_since_ms
         uint32_t reserved_since_ms{0};
+        bool game_handoff{false};                // a lobby room whose seat took over as kClientGame during starting_.active: closing/leaving before Begun aborts the start handoff back to the lobby
     };
     struct Starting {                            // the leader's START of a lobby room, while it waits for every person's game
         bool active{false};
@@ -505,7 +506,7 @@ private:
     // The lobby room (protocol 16)
     /// A guest sits in the seat: connected, held or reserved
     bool person(uint8_t seat) const noexcept { return guests_[seat].conn != nullptr || guests_[seat].held || guests_[seat].reserved; }
-    void hold_guest(uint8_t seat, uint32_t now_ms);
+    void hold_guest(uint8_t seat, uint32_t now_ms, bool announce = true);
     void expire_orphans(uint32_t now_ms);                                 // the rematch: kept seats that no results screen holds end after hold_ms when no person of the match is in the room and somebody else is
     void unhook_reserved(uint8_t seat);                                   // the rematch: the connection of a reserved seat ended (the results screen closed): the seat stays reserved
     bool anyone_back() const noexcept;                                    // the rematch: a person of the match sits in the room and is back (a newcomer whom they let in does not count)
@@ -528,6 +529,7 @@ private:
     bool start_possible() const noexcept;
     void arm_start(uint8_t seat, uint32_t now_ms);
     void pump_start(uint32_t now_ms);
+    void abort_start_handoff(uint8_t returning_seat, uint32_t now_ms, bool hold_returning);
     void sync_room_flags();
 
     Config cfg_;
@@ -558,7 +560,7 @@ private:
     uint32_t removals_{0};
     bool public_{false};                     // protocol 22: the room is public (a lobby room only) ...
     uint32_t listed_ms_{0};                  // ... since this time of the clock of the pass that heard the leader
-    uint32_t public_by_{0};                  // ... by the guest with this join_order, the leader who said so: when somebody else leads, the room is private again (elect_leader)
+    uint32_t public_by_{0};                  // join order carrying the public choice across a rematch (elect_leader)
     uint32_t ignored_visibility_{0};
     uint32_t visibility_acts_{0};
     uint32_t ignored_ready_{0};

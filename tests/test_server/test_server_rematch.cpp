@@ -695,38 +695,39 @@ void run_rematch_tests() {
         fs::remove_all(dir, ignore);
     } TEST_END();
 
+    const auto get_lobbies = [](World& w) {
+        ctl::HttpRequest rq;
+        rq.method = "GET";
+        rq.path = "/lobbies";
+        ctl::JsonValue j;
+        ctl::parse_json(handle_public_replays(w.mgr, rq, w.now).body, j, nullptr);
+        return j;
+    };
+    const auto listed = [&](World& w) {
+        const ctl::JsonValue j = get_lobbies(w);
+        std::string out;
+        for (size_t i = 0; i < j.get("lobbies").size(); ++i) {
+            if (j.get("lobbies").at(i).has("code")) out += (out.empty() ? "" : ",") + j.get("lobbies").at(i).get("code").str();
+        }
+        return out;
+    };
+    const auto row_of = [&](World& w, const std::string& code) {
+        const ctl::JsonValue j = get_lobbies(w);
+        for (size_t i = 0; i < j.get("lobbies").size(); ++i) {
+            if (j.get("lobbies").at(i).get("code").str() == code) return j.get("lobbies").at(i);
+        }
+        return ctl::JsonValue();
+    };
+    const auto locked_rows = [&](World& w) {
+        const ctl::JsonValue j = get_lobbies(w);
+        std::vector<ctl::JsonValue> out;
+        for (size_t i = 0; i < j.get("lobbies").size(); ++i) {
+            if (j.get("lobbies").at(i).get("private").as_bool_or(false)) out.push_back(j.get("lobbies").at(i));
+        }
+        return out;
+    };
+
     TEST_CASE("S3.241 A Public Lobby And Its Rematch (Protocol 22+): The Match Of A Public Room Keeps \"public\" In Its Status; The Reopened Lobby Is Omitted While Nobody Is Connected, And Immediately Listed As Joinable (Zero \"reserved\" Lock!) As Soon As Any Player Connects, Even While Prior Players Have Not Returned; A Private Room's Rematch Uses Locked Private Rows Without Leaking Code Or Non-Host Names") {
-        const auto get_lobbies = [](World& w) {
-            ctl::HttpRequest rq;
-            rq.method = "GET";
-            rq.path = "/lobbies";
-            ctl::JsonValue j;
-            ctl::parse_json(handle_public_replays(w.mgr, rq, w.now).body, j, nullptr);
-            return j;
-        };
-        const auto listed = [&](World& w) {
-            const ctl::JsonValue j = get_lobbies(w);
-            std::string out;
-            for (size_t i = 0; i < j.get("lobbies").size(); ++i) {
-                if (j.get("lobbies").at(i).has("code")) out += (out.empty() ? "" : ",") + j.get("lobbies").at(i).get("code").str();
-            }
-            return out;
-        };
-        const auto row_of = [&](World& w, const std::string& code) {
-            const ctl::JsonValue j = get_lobbies(w);
-            for (size_t i = 0; i < j.get("lobbies").size(); ++i) {
-                if (j.get("lobbies").at(i).get("code").str() == code) return j.get("lobbies").at(i);
-            }
-            return ctl::JsonValue();
-        };
-        const auto locked_rows = [&](World& w) {
-            const ctl::JsonValue j = get_lobbies(w);
-            std::vector<ctl::JsonValue> out;
-            for (size_t i = 0; i < j.get("lobbies").size(); ++i) {
-                if (j.get("lobbies").at(i).get("private").as_bool_or(false)) out.push_back(j.get("lobbies").at(i));
-            }
-            return out;
-        };
         {
             World w(rematch_limits());
             const std::string code = "rmt00040";
@@ -796,6 +797,151 @@ void run_rematch_tests() {
             ASSERT_EQ(locked.size(), size_t{1});
             ASSERT_TRUE(locked[0].get("private").as_bool_or(false) && !locked[0].has("reserved") && locked[0].get("host").str() == "Pia");
             ASSERT_FALSE(locked[0].has("code") || locked[0].has("players") || locked[0].has("title") || locked[0].has("age"));
+        }
+    } TEST_END();
+
+    TEST_CASE("S3.204 Aborting a public start frees missing seats and lets the returning leader act") {
+        const auto hex_key = [](const net::SeatKey& key) {
+            static const char kHex[] = "0123456789abcdef";
+            std::string s;
+            s.reserve(32);
+            for (const uint8_t byte : key) {
+                s.push_back(kHex[(byte >> 4u) & 0x0Fu]);
+                s.push_back(kHex[byte & 0x0Fu]);
+            }
+            return s;
+        };
+        const auto post_rejoin_check = [&hex_key](World& w, const std::string& code, const net::SeatKey& key) {
+            ctl::HttpRequest rq;
+            rq.method = "POST";
+            rq.path = "/rejoin-check";
+            rq.body = std::string(R"({"room":")") + code + R"(","key":")" + hex_key(key) + R"("})";
+            const ctl::HttpResponse resp = handle_public_replays(w.mgr, rq, w.now);
+            ctl::JsonValue j;
+            std::string why;
+            ctl::parse_json(resp.body, j, &why);
+            return j;
+        };
+
+        // 1. Two players start in public room-1, Web Guest never connects game, Electron Host closes game and returns -> room-1 is IMMEDIATELY public, unlocked, 0 private rows, ghost evicted
+        {
+            World w(rematch_limits());
+            const std::string code = "room-1";
+            Client& alice = w.connect_page("DevAlice", code, lobby_block_of());
+            Client& guest = w.connect_page("Guest 651643", code, lobby_block_of());
+            w.run(300);
+            const net::SeatKey alice_key = alice.lobby->key();
+            const net::SeatKey guest_key = guest.lobby->key();
+            ASSERT_TRUE(alice.lobby->request_visibility(true));
+            w.pages_ready();
+            w.run(300);
+            ASSERT_EQ(listed(w), code);
+            ASSERT_TRUE(alice.lobby->request_start());
+            w.run(300);
+            alice.end->close();
+            guest.end->close();
+            w.run(200);
+            Client& alice_game = w.connect_game("DevAlice", code, alice_key);
+            w.run(200);
+
+            // While starting, Guest's browser Back button probe sees starting:true
+            const ctl::JsonValue probe_starting = post_rejoin_check(w, code, guest_key);
+            ASSERT_TRUE(probe_starting.get("rejoinable").as_bool_or(false));
+            ASSERT_TRUE(probe_starting.get("starting").as_bool_or(false));
+            ASSERT_EQ(probe_starting.get("seat").as_int_or(-1), 1);
+
+            // DevAlice closes ants.exe and returns to Electron lobby
+            alice_game.end->close();
+            w.run(200);
+            w.next_key = alice_key;
+            Client& alice_back = w.connect_page("DevAlice", code, lobby_block_of());
+            w.next_key = net::SeatKey{};
+            w.run(300);
+
+            ASSERT_TRUE(alice_back.lobby->is_leader());
+            ASSERT_TRUE(alice_back.lobby->room_is_public());
+            ASSERT_FALSE(alice_back.lobby->room().starting());
+            ASSERT_EQ(listed(w), code);
+            ASSERT_EQ(locked_rows(w).size(), size_t{0});
+            const ctl::JsonValue row = row_of(w, code);
+            ASSERT_EQ(row.get("host").str(), "DevAlice");
+            ASSERT_EQ(row.get("people").as_int_or(-1), 1);
+            ASSERT_EQ(row.get("free").as_int_or(-1), 3);
+            ASSERT_FALSE(post_rejoin_check(w, code, guest_key).get("rejoinable").as_bool_or(true));
+        }
+
+        // 2. Held waiting lobby seat (Web player hit Back while seat is held in Waiting && !starting) reports rejoinable:true, lobby:true until reclaimed
+        {
+            World w(rematch_limits());
+            const std::string code = "room-2";
+            Client& web_player = w.connect_page("WebScout", code, lobby_block_of());
+            w.run(300);
+            const net::SeatKey web_key = web_player.lobby->key();
+            ASSERT_TRUE(web_player.lobby->request_visibility(true));
+            w.run(200);
+            // Connected page is NOT a disconnected rejoin offer
+            ASSERT_FALSE(post_rejoin_check(w, code, web_key).get("rejoinable").as_bool_or(true));
+
+            // Navigating away puts seat into held state -> POST /rejoin-check reports rejoinable:true, lobby:true
+            web_player.end->close();
+            w.run(200);
+            const ctl::JsonValue held_probe = post_rejoin_check(w, code, web_key);
+            ASSERT_TRUE(held_probe.get("rejoinable").as_bool_or(false));
+            ASSERT_TRUE(held_probe.get("lobby").as_bool_or(false));
+            ASSERT_FALSE(held_probe.get("starting").as_bool_or(false));
+            ASSERT_EQ(held_probe.get("seat").as_int_or(-1), 0);
+
+            // Reclaiming the held seat clears the disconnected offer
+            w.next_key = web_key;
+            Client& reclaimed = w.connect_page("WebScout", code, lobby_block_of());
+            w.next_key = net::SeatKey{};
+            w.run(200);
+            ASSERT_TRUE(reclaimed.lobby->is_leader());
+            ASSERT_FALSE(post_rejoin_check(w, code, web_key).get("rejoinable").as_bool_or(true));
+        }
+
+        // 3. 0-turn aborted pre-match countdown (Guest drops during 10s countdown, Host leaves game) finishes immediately without 60s countdown_hold_ms lock
+        {
+            ServerLimits base = rematch_limits();
+            base.countdown_s = 10;
+            base.countdown_hold_ms = 60000;
+            World w(base);
+
+            const std::string code = "room-3";
+            Client& alice = w.connect_page("DevAlice", code, lobby_block_of());
+            Client& guest = w.connect_page("Guest 651643", code, lobby_block_of());
+            w.run(300);
+            const net::SeatKey alice_key = alice.lobby->key();
+            const net::SeatKey guest_key = guest.lobby->key();
+            ASSERT_TRUE(alice.lobby->request_visibility(true));
+            w.pages_ready();
+            w.run(200);
+            ASSERT_TRUE(alice.lobby->request_start());
+            w.run(200);
+            alice.end->close();
+            guest.end->close();
+            Client& alice_game = w.connect_game("DevAlice", code, alice_key);
+            Client& guest_game = w.connect_game("Guest 651643", code, guest_key);
+            ASSERT_TRUE(until_running(w, code, 8000));
+            ASSERT_EQ(w.status(code).turns, uint32_t{0});
+
+            // Guest drops during turn-0 countdown (held), then DevAlice closes game (Leave -> dropped)
+            guest_game.end->close();
+            w.run(200);
+            ASSERT_EQ(w.status(code).state, RoomState::Running);
+            alice_game.session->leave();
+            alice_game.end->close();
+            w.run(300);
+
+            // Room finishes immediately (< 1s, not 60s countdown_hold_ms!) so DevAlice can reopen room-3 right away
+            ASSERT_EQ(w.ended(code).state, RoomState::Finished);
+            ASSERT_EQ(w.ended(code).reason, std::string("everybody left"));
+            Client& alice_reopen = w.connect_page("DevAlice", code, lobby_block_of());
+            w.run(300);
+            ASSERT_TRUE(alice_reopen.lobby->is_leader());
+            ASSERT_TRUE(alice_reopen.lobby->request_visibility(true));
+            w.run(200);
+            ASSERT_EQ(listed(w), code);
         }
     } TEST_END();
 }

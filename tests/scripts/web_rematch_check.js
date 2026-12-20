@@ -746,6 +746,12 @@ async function main() {
         check('... in words that say nothing is kept', /not recorded/.test(footer.textContent) && /no result or name is kept/.test(footer.textContent) && !/Recordings are kept/.test(footer.textContent));
         noteStrip.s.sync({ guest: true, starting: false, you: 1, mapFile: 'TREASURE.LVL' });
         same('another room has the page\'s own line again', footer.textContent, OWN);
+
+        // (6) LaunchSync3D "Back to Lobby" before the match starts (?launchsync=1) hands the seat key back to /?room=<code> via ants.lobby
+        const ls = page({ search: '?join=/ws/s2&room=k7m2xq&seat=1&name=Sam&launchsync=1' });
+        same('LaunchSync3D antsLeaveToRoom hands seat key and shard wsPath back to the room before match start', [ls.win.antsLeaveToRoom(), ls.loc.assigned, JSON.parse(ls.session.getItem('ants.lobby'))], [
+            true, ['/?room=k7m2xq'], { c: 'k7m2xq', k: KEYHEX.toLowerCase(), n: 'Sam', o: 0, w: '/ws/s2' }
+        ]);
     }
 
     for (const name of Object.keys(RAW)) if (typeof RAW[name] === 'function') check('the check called ' + name + '()', called[name] > 0);

@@ -504,7 +504,9 @@ void Application::back_to_room() {
     if (!on_back_to_room_ && !on_back_to_hub_) {
         if (launched_from_external_lobby()) {
             std::cerr << "[ANTS_EXIT_ACTION] back_to_lobby\n" << std::flush;
-            leave_network_match();
+            stop_bots();
+            net_end_session(std::string());
+            net_.reset();
             is_running_ = false;
             return;
         }
@@ -725,6 +727,10 @@ void Application::quit() {
                                  (menu_enabled_ || config_.start_in_map_select);
     if (lobby_available && (state_ == AppState::Playing || scorecard_.is_open())) {
         return_to_map_select();
+        return;
+    }
+    if (launched_from_external_lobby() && !on_back_to_room_ && !on_back_to_hub_ && !match_running()) {
+        back_to_room();
         return;
     }
     if (net_) net_->leave();

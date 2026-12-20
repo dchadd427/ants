@@ -2328,7 +2328,7 @@
     if (!bar) return;
     const offer = state.rejoinMatchOffer;
     const sig = rejoinOfferSignature(offer);
-    const dismissed = Boolean(sig && state.dismissedRejoinSig && sig === state.dismissedRejoinSig);
+    const dismissed = Boolean(sig && !offer.lobby && !offer.starting && state.dismissedRejoinSig && sig === state.dismissedRejoinSig);
     const shouldShow = Boolean(
       offer &&
       offer.room &&
@@ -2340,6 +2340,18 @@
     bar.classList.toggle('hidden', !shouldShow);
     syncRejoinOfferRefreshTimer(shouldShow);
     if (!shouldShow) return;
+
+    const isLobbyHold = Boolean(offer.lobby && !offer.starting);
+    const isStartingHold = Boolean(offer.starting);
+
+    const statusEl = $('rejoinMatchStatus');
+    if (statusEl) {
+      statusEl.textContent = isLobbyHold
+        ? 'Your seat in this room is still held'
+        : isStartingHold
+          ? 'Match starting \u2014 your seat is waiting'
+          : 'You have a match in progress';
+    }
 
     const roomEl = $('rejoinMatchRoom');
     if (roomEl) roomEl.textContent = `Room ${offer.room}`;
@@ -2369,14 +2381,27 @@
       sourceEl.classList.toggle('hidden', offer.source !== 'account');
     }
 
+    const btnReturnRoom = $('btnReturnLobbyRoom');
+    if (btnReturnRoom) {
+      btnReturnRoom.classList.toggle('hidden', !isStartingHold);
+      btnReturnRoom.disabled = state.rejoinLaunching;
+    }
+
     const btnRejoin = $('btnRejoinMatch');
     if (btnRejoin) {
       btnRejoin.disabled = state.rejoinLaunching;
-      btnRejoin.textContent = state.rejoinLaunching ? 'Rejoining...' : 'Rejoin Match';
+      btnRejoin.textContent = state.rejoinLaunching
+        ? 'Rejoining...'
+        : isLobbyHold
+          ? 'Return to Room'
+          : isStartingHold
+            ? 'Launch Game'
+            : 'Rejoin Match';
     }
     const btnDismiss = $('btnDismissRejoinMatch');
     if (btnDismiss) {
       btnDismiss.disabled = state.rejoinLaunching;
+      btnDismiss.textContent = (isLobbyHold || isStartingHold) ? 'Leave Room' : 'Dismiss';
     }
   }
 
@@ -2398,7 +2423,7 @@
     state.rejoinLastCheckAt = now;
     try {
       const authed = Boolean(state.wsAuthenticated || state.discordUser || state.initialAuthSignedIn);
-      const skipRoom = state.activeView === 'lobby' && state.lobby.roomCode ? state.lobby.roomCode : '';
+      const skipRoom = state.activeView === 'lobby' && state.lobbyClient && state.lobby.roomCode ? state.lobby.roomCode : '';
       const res = await platform.checkActiveMatch({ authed, skipRoom });
       const nextOffer = res && res.ok && res.match && typeof res.match === 'object' && res.match.room
         ? res.match
@@ -2420,9 +2445,110 @@
     }
   }
 
+  // A browser history restore can resume the pre-launch page with its old flags.
+  function restoreWebLobbyAfterPlay() {
+    if (!state.gameRunning && !state.gameLaunching && !state.rejoinLaunching &&
+        !state.activeMatchMeta && !(state.activeView === 'lobby' && !state.lobbyClient)) return;
+    if (state.gameRunning || state.gameLaunching || state.rejoinLaunching || state.activeMatchMeta) {
+      state.gameRunning = false;
+      state.gameLaunching = false;
+      state.rejoinLaunching = false;
+      state.gameLaunchKind = '';
+      state.spectateMap = '';
+      state.activeMatchMeta = null;
+      state.lobby.starting = false;
+      updateProfileHeader();
+      updateLaunchSummary();
+      sendHubPresence(true);
+    }
+    if (state.activeView === 'lobby' && !state.lobbyClient) {
+      state.lobby.roomCode = '';
+      state.lobby.slotNumber = null;
+      state.lobby.connected = false;
+      state.lobby.connecting = false;
+      state.lobby.serverRoom = null;
+      state.lobby.starting = false;
+      setActiveView('hub');
+    }
+    wakeOnlineConnections('pageshow', { force: true });
+    pollHubState();
+    refreshRejoinMatchOffer(true);
+  }
+
+  async function handleReturnToHeldRoom() {
+    const offer = state.rejoinMatchOffer;
+    if (!offer || !offer.room || state.rejoinLaunching || state.gameRunning || state.gameLaunching) return;
+    let held = null;
+    if (typeof platform.takeLobbyReturnKey === 'function') {
+      try {
+        held = await Promise.resolve(platform.takeLobbyReturnKey(offer.room));
+      } catch (_err) {
+        held = null;
+      }
+    }
+    const code = String((held && held.room) || offer.room).trim().toLowerCase();
+    const seatKey = held && typeof held.seatKey === 'string' ? held.seatKey : '';
+    if (offer !== state.rejoinMatchOffer || !seatKey) {
+      refreshRejoinMatchOffer(true);
+      return;
+    }
+    const wsPath = (held && held.wsPath) || offer.wsPath || '/ws';
+    const snap = state.lobby.lastMatchReturn;
+    const wasPublic = snap && snap.code && snap.code.toLowerCase() === code
+      ? snap.visibility === 'public'
+      : false;
+    state.rejoinMatchOffer = null;
+    renderRejoinMatchBar();
+    openUnifiedLobby({
+      visibility: wasPublic ? 'public' : 'invite',
+      joinCode: code,
+      seatKey,
+      wsPath,
+      returningFromMatch: true,
+    });
+  }
+
+  function releaseHeldLobbySeatOnServer(held) {
+    const NET = window.AntsLobbyNet;
+    if (!NET || !held || !held.ok || !held.room || !held.seatKey || typeof NET.bytesOfHex !== 'function') return;
+    const keyHex = String(held.seatKey).trim().toLowerCase();
+    if (!/^[0-9a-f]{32}$/.test(keyHex) || /^0{32}$/.test(keyHex)) return;
+    const wsUrl = toGameWsUrl(state.settings.serverUrl, held.wsPath || '/ws');
+    if (!wsUrl) return;
+    let settled = false;
+    const tmp = new NET.LobbyClient({
+      url: wsUrl,
+      code: String(held.room).trim().toLowerCase(),
+      name: getActivePlayDisplayName(),
+      key: NET.bytesOfHex(keyHex),
+      join: true,
+      platform: getLocalPlatformByte(),
+    });
+    const finish = (sendLeave) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        if (sendLeave) tmp.leave();
+        else tmp.drop();
+      } catch (_err) {}
+      setTimeout(() => pollHubState(), 150);
+    };
+    const timer = setTimeout(() => finish(false), 2500);
+    tmp.on('welcome', () => finish(true));
+    tmp.on('refused', () => finish(false));
+    tmp.on('removed', () => finish(false));
+    tmp.on('superseded', () => finish(false));
+    tmp.connect();
+  }
+
   async function handleRejoinActiveMatch() {
     const offer = state.rejoinMatchOffer;
     if (!offer || !offer.room || state.rejoinLaunching || state.gameRunning || state.gameLaunching) return;
+    if (offer.lobby && !offer.starting) {
+      await handleReturnToHeldRoom();
+      return;
+    }
     if (typeof platform.rejoinActiveMatch !== 'function') return;
     state.rejoinLaunching = true;
     renderRejoinMatchBar();
@@ -2432,6 +2558,7 @@
         ...buildCommonDisplayLaunchOpts(),
         room: offer.room,
         seat: offer.seat,
+        wsPath: offer.wsPath || '/ws',
         name: getActivePlayDisplayName(),
         lighting: state.lobby.lighting,
         teamColors: state.lobby.customColors.slice(),
@@ -2452,7 +2579,29 @@
   }
 
   function handleDismissRejoinMatch() {
-    const sig = rejoinOfferSignature(state.rejoinMatchOffer);
+    const offer = state.rejoinMatchOffer;
+    if (offer && (offer.lobby || offer.starting)) {
+      const roomCode = offer.room;
+      state.rejoinMatchOffer = null;
+      saveDismissedRejoinSig('');
+      renderRejoinMatchBar();
+      if (typeof platform.takeLobbyReturnKey === 'function') {
+        Promise.resolve(platform.takeLobbyReturnKey(roomCode))
+          .then((held) => {
+            if (held && held.ok) releaseHeldLobbySeatOnServer(held);
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (typeof platform.forgetRejoinOffer === 'function') {
+              Promise.resolve(platform.forgetRejoinOffer(roomCode)).catch(() => {});
+            }
+          });
+      } else if (typeof platform.forgetRejoinOffer === 'function') {
+        Promise.resolve(platform.forgetRejoinOffer(roomCode)).catch(() => {});
+      }
+      return;
+    }
+    const sig = rejoinOfferSignature(offer);
     if (sig) saveDismissedRejoinSig(sig);
     renderRejoinMatchBar();
   }
@@ -4237,6 +4386,7 @@
     isJoining,
     seatKey = '',
     returningFromMatch = false,
+    returnPublic = false,
     allowRetry = false,
     returnRetryCount = 0,
     wsPath = '',
@@ -4253,9 +4403,29 @@
       return /^\/ws(?:\/[a-z0-9_-]{1,32})?$/.test(s) ? s : '/ws';
     };
 
+    let effectiveSeatKey = seatKey;
+    let savedReturnWsPath = '';
+    if (!effectiveSeatKey && code && typeof platform.takeLobbyReturnKey === 'function') {
+      try {
+        let saved = platform.takeLobbyReturnKey(code);
+        if (saved && typeof saved.then === 'function') {
+          saved = await saved;
+          if (connectSeq !== state.lobbyConnectSeq) return;
+        }
+        if (saved && saved.ok && typeof saved.seatKey === 'string' && saved.seatKey) {
+          effectiveSeatKey = saved.seatKey;
+          if (typeof saved.wsPath === 'string' && /^\/ws(?:\/[a-z0-9_-]{1,32})?$/.test(saved.wsPath.trim())) {
+            savedReturnWsPath = saved.wsPath.trim();
+          }
+        }
+      } catch (_err) {}
+    }
+
     let resolvedWsPath = '';
     if (typeof wsPath === 'string' && /^\/ws(?:\/[a-z0-9_-]{1,32})?$/.test(wsPath.trim())) {
       resolvedWsPath = wsPath.trim();
+    } else if (savedReturnWsPath) {
+      resolvedWsPath = savedReturnWsPath;
     } else if (isJoining && code && state.hub && Array.isArray(state.hub.lobbies)) {
       const listed = state.hub.lobbies.find((r) => r && typeof r.code === 'string' && r.code.toLowerCase() === String(code).toLowerCase());
       if (listed && typeof listed.ws_path === 'string') {
@@ -4297,7 +4467,7 @@
 
     const playName = getActivePlayDisplayName();
     const playPass = state.wsAuthenticated && state.playIdentity && state.playIdentity.pass ? state.playIdentity.pass : '';
-    const keyHex = typeof seatKey === 'string' ? seatKey.trim().toLowerCase() : '';
+    const keyHex = typeof effectiveSeatKey === 'string' ? effectiveSeatKey.trim().toLowerCase() : '';
     const keyBytes =
       /^[0-9a-f]{32}$/.test(keyHex) && !/^0{32}$/.test(keyHex) && typeof NET.bytesOfHex === 'function'
         ? NET.bytesOfHex(keyHex)
@@ -4329,35 +4499,38 @@
     let serverConfirmedPublic = false;
     let lastPublicSyncAt = 0;
 
+    const wantReturnPublic = Boolean(returningFromMatch && (visibility === 'public' || returnPublic));
+
     const syncNewRoomIfLeader = (room) => {
       if (room && room.isPublic === true) {
         serverConfirmedPublic = true;
       }
-      if (isJoining || !client.canAct() || !client.isLeader()) return;
+      if ((isJoining && !wantReturnPublic) || !client.canAct() || !client.isLeader()) return;
       if (!initialSyncSent && createdOnServer) {
         initialSyncSent = true;
-        client.setPublic(visibility === 'public');
+        client.setPublic(visibility === 'public' || wantReturnPublic);
         pushLobbyPlan();
         setTimeout(() => pollHubState(), 250);
         return;
       }
       // Recover public visibility only before the server has confirmed isPublic === true
-      // (e.g. reclaiming an unexpired numbered slot), so we never fight the server's 30-minute
-      // AFK public idle unlist (HostLobby::watch_idle).
+      // (e.g. reclaiming an unexpired numbered slot or returning from an aborted/finished public match),
+      // so we never fight the server's 30-minute AFK public idle unlist (HostLobby::watch_idle).
       const api = getTeamsApi();
+      const desiredVis = wantReturnPublic ? 'public' : state.lobby.visibility;
       const needPublic = api && typeof api.shouldForcePublicSync === 'function'
         ? api.shouldForcePublicSync({
-            isJoining,
+            isJoining: isJoining && !wantReturnPublic,
             canAct: client.canAct(),
             isLeader: client.isLeader(),
-            desiredVisibility: state.lobby.visibility,
+            desiredVisibility: desiredVis,
             pendingVisibility: state.lobby.pendingVisibility,
             serverRoom: room,
             serverConfirmedPublic,
           })
         : Boolean(
             !serverConfirmedPublic &&
-            state.lobby.visibility === 'public' &&
+            desiredVis === 'public' &&
             room &&
             !room.isPublic &&
             state.lobby.pendingVisibility !== 'invite'
@@ -4379,6 +4552,14 @@
       state.lobby.connecting = false;
       if (info && typeof info.seat === 'number' && info.seat >= 0) {
         state.lobby.youSeat = info.seat;
+      }
+      if (
+        state.rejoinMatchOffer &&
+        state.rejoinMatchOffer.room &&
+        String(state.rejoinMatchOffer.room).toLowerCase() === String(code).toLowerCase()
+      ) {
+        state.rejoinMatchOffer = null;
+        renderRejoinMatchBar();
       }
       if (client.isLeader() && createdOnServer) {
         syncNewRoomIfLeader(client.room);
@@ -4457,9 +4638,24 @@
     client.on('host', (ev) => {
       if (client !== state.lobbyClient || !ev) return;
       appendRoomChatLine('System', ev.you ? 'You are now the lobby leader.' : `${ev.name || 'Player'} is now the lobby leader.`, 'sys');
-      // If the previous host left a public room-<N>, the server flips the room private (isPublic=false).
-      // When no other humans remain in the room, rotate immediately to a random private code (p<N>-<rand>).
-      if (ev.you && state.lobby.isLeader && state.lobby.visibility === 'invite' && typeof roomCodeForSlotSafe === 'function') {
+      // A public lobby stays public when leadership transfers to another player — never rotate a public room to private.
+      const keepPublicRoom = Boolean(
+        (state.lobby.serverRoom && state.lobby.serverRoom.isPublic === true) ||
+        (!serverConfirmedPublic && wantReturnPublic && state.lobby.pendingVisibility !== 'invite')
+      );
+      if (ev.you && state.lobby.isLeader && keepPublicRoom) {
+        state.lobby.visibility = 'public';
+        state.lobby.wasEverPublic = true;
+        if (client.canAct() && state.lobby.pendingVisibility !== 'public' && (!state.lobby.serverRoom || !state.lobby.serverRoom.isPublic)) {
+          state.lobby.pendingVisibility = 'public';
+          client.setPublic(true);
+        }
+        if (state.activeView === 'lobby') renderLobbyView();
+        return;
+      }
+      // When taking over solo leadership of a never-public private room that uses a numbered public-style code,
+      // rotate immediately to a random private code (p<N>-<rand>).
+      if (ev.you && state.lobby.isLeader && !state.lobby.wasEverPublic && state.lobby.visibility === 'invite' && typeof roomCodeForSlotSafe === 'function') {
         const curCode = state.lobby.roomCode || '';
         const hasOtherHuman = Array.isArray(state.lobby.seats) && state.lobby.seats.some((s) => s && s.role === 'human');
         const isRandomPrivateCode = /^p[1-9][0-9]{0,5}-[a-z0-9]{8,}$/i.test(curCode);
@@ -4742,7 +4938,8 @@
               code,
               visibility,
               isJoining: Boolean(isJoining),
-              seatKey,
+              seatKey: effectiveSeatKey,
+              returnPublic,
               wsPath: resolvedWsPath,
               returningFromMatch: true,
               allowRetry: true,
@@ -4906,6 +5103,10 @@
     const options = opts || {};
     const joinCode = typeof options.joinCode === 'string' ? options.joinCode.trim().toLowerCase() : '';
     const isJoining = Boolean(joinCode);
+    const returnPublic = Boolean(
+      options.returningFromMatch &&
+      options.visibility === 'public'
+    );
     // Fail closed to private ('invite') whenever joining until server Room confirms room.isPublic === true.
     const vis = isJoining ? 'invite' : (options.visibility === 'invite' ? 'invite' : 'public');
 
@@ -4978,6 +5179,7 @@
         isJoining,
         seatKey: typeof options.seatKey === 'string' ? options.seatKey : '',
         returningFromMatch: Boolean(options.returningFromMatch),
+        returnPublic,
         allowRetry: Boolean(options.returningFromMatch),
         wsPath: typeof options.wsPath === 'string' ? options.wsPath : '',
       });
@@ -9884,6 +10086,10 @@
     if (activeRoomLeaveBtn) {
       activeRoomLeaveBtn.addEventListener('click', () => leaveLobby({ stayOnCurrentView: true }));
     }
+    const returnLobbyRoomBtn = $('btnReturnLobbyRoom');
+    if (returnLobbyRoomBtn) {
+      returnLobbyRoomBtn.addEventListener('click', () => handleReturnToHeldRoom());
+    }
     const rejoinMatchBtn = $('btnRejoinMatch');
     if (rejoinMatchBtn) {
       rejoinMatchBtn.addEventListener('click', () => handleRejoinActiveMatch());
@@ -10881,17 +11087,7 @@
         }
       };
       window.addEventListener('pageshow', () => {
-        if (state.gameRunning || state.gameLaunching || state.activeMatchMeta) {
-          state.gameRunning = false;
-          state.gameLaunching = false;
-          state.gameLaunchKind = '';
-          state.spectateMap = '';
-          state.activeMatchMeta = null;
-          state.lobby.starting = false;
-          updateProfileHeader();
-          updateLaunchSummary();
-          sendHubPresence(true);
-        }
+        restoreWebLobbyAfterPlay();
         refreshWebSettingsFromStorage();
       });
       window.addEventListener('storage', (ev) => {

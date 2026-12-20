@@ -603,20 +603,30 @@
       "test": "ANTS_TEST_FILTER=N4.5 timeout 900 ./build/tests/test_net/test_lobby && ANTS_TEST_FILTER=N4.34 timeout 900 ./build/tests/test_net/test_lobby && ANTS_TEST_FILTER=N4.49c timeout 900 ./build/tests/test_net/test_lobby"
     },
     {
-      "id": "leader_change_keeps_public",
+      "id": "leader_change_unlists_public",
       "file": "src/ants_net/lobby.cpp",
-      "old": "if (!leads_now && !chooser_kept) public_ = false;",
-      "new": "if (!leads_now && !chooser_kept) {}",
+      "old": "        if (best == kNoLeader && !chooser_pending) {",
+      "new": "        if ((best == kNoLeader || guests_[best].join_order != public_by_) && !chooser_pending) {",
       "build": [
         "test_lobby"
       ],
       "test": "ANTS_TEST_FILTER=N4.5 timeout 900 ./build/tests/test_net/test_lobby && ANTS_TEST_FILTER=N4.34 timeout 900 ./build/tests/test_net/test_lobby && ANTS_TEST_FILTER=N4.49c timeout 900 ./build/tests/test_net/test_lobby"
     },
     {
-      "id": "leader_change_unlists_always",
+      "id": "earlier_leader_unlists_public",
       "file": "src/ants_net/lobby.cpp",
-      "old": "const bool leads_now = best != kNoLeader && guests_[best].join_order == public_by_;",
-      "new": "const bool leads_now = false;",
+      "old": "        if (best == kNoLeader && !chooser_pending) {",
+      "new": "        if ((best == kNoLeader || guests_[best].join_order < public_by_) && !chooser_pending) {",
+      "build": [
+        "test_lobby"
+      ],
+      "test": "ANTS_TEST_FILTER=N4.5 timeout 900 ./build/tests/test_net/test_lobby && ANTS_TEST_FILTER=N4.34 timeout 900 ./build/tests/test_net/test_lobby && ANTS_TEST_FILTER=N4.49c timeout 900 ./build/tests/test_net/test_lobby"
+    },
+    {
+      "id": "later_leader_unlists_public",
+      "file": "src/ants_net/lobby.cpp",
+      "old": "        if (best == kNoLeader && !chooser_pending) {",
+      "new": "        if ((best == kNoLeader || guests_[best].join_order > public_by_) && !chooser_pending) {",
       "build": [
         "test_lobby"
       ],
@@ -625,8 +635,8 @@
     {
       "id": "no_leader_keeps_public",
       "file": "src/ants_net/lobby.cpp",
-      "old": "if (!leads_now && !chooser_kept)",
-      "new": "if (best != kNoLeader && !leads_now && !chooser_kept)",
+      "old": "        if (best == kNoLeader && !chooser_pending) {",
+      "new": "        if (false && best == kNoLeader && !chooser_pending) {",
       "build": [
         "test_lobby"
       ],
@@ -640,7 +650,7 @@
       "build": [
         "test_lobby"
       ],
-      "test": "ANTS_TEST_FILTER=N4.5 timeout 900 ./build/tests/test_net/test_lobby && ANTS_TEST_FILTER=N4.34 timeout 900 ./build/tests/test_net/test_lobby && ANTS_TEST_FILTER=N4.49c timeout 900 ./build/tests/test_net/test_lobby"
+      "test": "ANTS_TEST_FILTER=N4.5 timeout 900 ./build/tests/test_net/test_lobby && ANTS_TEST_FILTER=N4.34 timeout 900 ./build/tests/test_net/test_lobby && ANTS_TEST_FILTER=N4.49d timeout 900 ./build/tests/test_net/test_lobby"
     },
     {
       "id": "visibility_shares_the_plans_budget",
@@ -667,16 +677,6 @@
       "file": "src/ants_net/lobby.cpp",
       "old": "if (++guests_[seat].ignored_visibility > kIgnoredVisibilityAllowed) violation(seat);",
       "new": "if (++guests_[seat].ignored_visibility > kIgnoredVisibilityAllowed) { ++ignored_visibility_; violation(seat); }",
-      "build": [
-        "test_lobby"
-      ],
-      "test": "ANTS_TEST_FILTER=N4.5 timeout 900 ./build/tests/test_net/test_lobby && ANTS_TEST_FILTER=N4.34 timeout 900 ./build/tests/test_net/test_lobby && ANTS_TEST_FILTER=N4.49c timeout 900 ./build/tests/test_net/test_lobby"
-    },
-    {
-      "id": "earlier_leader_keeps_public",
-      "file": "src/ants_net/lobby.cpp",
-      "old": "guests_[best].join_order == public_by_;",
-      "new": "guests_[best].join_order <= public_by_;",
       "build": [
         "test_lobby"
       ],

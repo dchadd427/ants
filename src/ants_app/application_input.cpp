@@ -141,6 +141,10 @@ void Application::handle_events() {
             // OS window close (X button / Cmd+Q) always exits the application immediately,
             // even during an interactive match where Leave Game returns to the lobby.
             if (menu_enabled_) start_menu_.flush();
+            if (launched_from_external_lobby() && !on_back_to_room_ && !on_back_to_hub_ && !match_running()) {
+                back_to_room();
+                return;
+            }
             if (net_) net_->leave();
             is_running_ = false;
 #endif

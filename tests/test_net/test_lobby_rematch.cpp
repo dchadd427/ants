@@ -438,7 +438,7 @@ void run_lobby_rematch_tests() {
         ASSERT_TRUE(g3.host.starting());
     } TEST_END();
 
-    TEST_CASE("N4.49c The Choice Of A Public Rematch Lobby Is The Leader's (Protocol 22): The Person Of The Match Who Is Back First Leads And Makes The Room Public, A Newcomer Does Not Lead And Changes Nothing, And When The Person Who Was Earlier In The Match Is Back And Leads Again The Room Is Private And Everybody Is Shown So (She Chose Nothing)") {
+    TEST_CASE("N4.49c Returning leader inherits the public rematch listing and can change visibility") {
         Room room(lobby_room_config(169), false);
         ASSERT_TRUE(reopened(room, rematch_of({K::Open, K::Open, K::Open, K::Open})));
         const size_t bob = join_with(room, page_with_key("Bob", key_with(2)));                          // Bob is the second of the match, back first: he leads
@@ -453,10 +453,13 @@ void run_lobby_rematch_tests() {
         const size_t ann = join_with(room, page_with_key("Ann", key_with(1)));                          // Ann, the first of the match, is back: the match's order makes her lead again
         room.run(300);
         ASSERT_TRUE(room.guests[ann].lobby->is_leader() && !room.guests[bob].lobby->is_leader());
-        ASSERT_TRUE(!room.host.is_public() && !room.host.room().is_public());
-        for (const size_t who : {bob, ann, cat}) ASSERT_TRUE(room.guests[who].lobby->phase() == ClientLobby::Phase::InRoom && !room.guests[who].lobby->room_is_public());
-        ASSERT_TRUE(room.host.listed_age_ms(room.now) == 0 && room.host.unlist_count() == 0);          // (not an idle unlisting: the lead changed hands)
-        ASSERT_TRUE(room.guests[ann].lobby->request_visibility(true));                                  // she chooses for herself
+        ASSERT_TRUE(room.host.is_public() && room.host.room().is_public());
+        for (const size_t who : {bob, ann, cat}) ASSERT_TRUE(room.guests[who].lobby->room_is_public());
+        ASSERT_TRUE(room.host.listed_age_ms(room.now) > 0 && room.host.unlist_count() == 0);
+        ASSERT_TRUE(room.guests[ann].lobby->request_visibility(false));
+        room.run(300);
+        for (const size_t who : {bob, ann, cat}) ASSERT_FALSE(room.guests[who].lobby->room_is_public());
+        ASSERT_TRUE(room.guests[ann].lobby->request_visibility(true));
         room.run(300);
         ASSERT_TRUE(room.host.is_public() && room.guests[cat].lobby->room_is_public() && room.guests[bob].lobby->room_is_public());
         // the person who leads, back by the key after the link ended, is the same person: the room stays public
@@ -467,7 +470,7 @@ void run_lobby_rematch_tests() {
         ASSERT_TRUE(room.guests[ann_again].lobby->is_leader() && room.host.is_public() && room.guests[ann_again].lobby->room_is_public());
     } TEST_END();
 
-    TEST_CASE("N4.49d A Public Room Is Still Public After Its Match (Protocol 22): The Rematch Gives The Place In The Order Of The Leader Who Made The Room Public; The Lobby That Follows Is Public Immediately When Any Returning Player Or Newcomer Joins, A Private Room Stays Private, And When The Original Host Returns Then Leaves The Choice Ends With Them") {
+    TEST_CASE("N4.49d A Public Room Is Still Public After Its Match (Protocol 22): The Rematch Gives The Place In The Order Of The Leader Who Made The Room Public; The Lobby That Follows Is Public Immediately When Any Returning Player Or Newcomer Joins, A Private Room Stays Private, And Leadership Transfers Preserve Visibility") {
         Room match(lobby_room_config(172));                                                             // a public room: its match gives the choice
         const auto keys = play_to_begun(match, plan_of({K::Open, K::Open, K::Open, K::Open}), true);
         ASSERT_EQ(match.host.phase(), HostLobby::Phase::Begun);
@@ -492,7 +495,7 @@ void run_lobby_rematch_tests() {
             ASSERT_TRUE(room.guests[ann].lobby->is_leader() && room.host.is_public() && room.guests[bob].lobby->room_is_public() && !room.host.any_reserved());
             ASSERT_TRUE(room.host.unlist_count() == 0u);
         }
-        {   // Bob (or a newcomer) joins first while Ann is on the way: room stays public, and Ann leads again on return; when Ann later leaves, room becomes private
+        {   // Bob (or a newcomer) joins first while Ann is on the way: room stays public, and Ann leads again on return; when Ann later leaves, Bob inherits leadership and room stays public
             Room room(lobby_room_config(175), false);
             ASSERT_TRUE(reopened(room, r));
             const size_t bob = join_with(room, page_with_key("Bob", keys.second));
@@ -503,7 +506,7 @@ void run_lobby_rematch_tests() {
             ASSERT_TRUE(room.guests[ann].lobby->is_leader() && !room.guests[bob].lobby->is_leader() && room.host.is_public() && room.guests[bob].lobby->room_is_public());
             room.guests[ann].lobby->leave();
             room.run(300);
-            ASSERT_TRUE(!room.host.is_public() && !room.guests[bob].lobby->room_is_public() && room.guests[bob].lobby->is_leader());
+            ASSERT_TRUE(room.host.is_public() && room.guests[bob].lobby->room_is_public() && room.guests[bob].lobby->is_leader());
         }
         {   // a room that was private stays private, and one whose leader of the match is not among the persons of the lobby (dropped by the match) is private
             Room room(lobby_room_config(177), false);
@@ -641,5 +644,128 @@ void run_lobby_rematch_tests() {
         next.host.set_teams(sim::StartTeams::from_seat_teams(sim::pack_two_pairs(0, 2, 1, 3)));
         next.run(200);
         ASSERT_EQ(next.guests[bob].lobby->room().seat_teams, sim::pack_two_pairs(0, 2, 1, 3));
+    } TEST_END();
+
+    TEST_CASE("N4.49e Aborted Start Handoff: When One Player's Game Never Connects And Another Aborts Back To The Lobby (Socket Close, Leave, Or Page Takeover), Starting Cancels Immediately, Unconnected Ghosts Are Evicted Without A 60s Lock, And Public Visibility Plus Leadership Stay Unlocked") {
+        // Case A1 & A2: Host (Seat 0, public) launches game, Guest (Seat 1) never connects game, Host closes/leaves game -> returns as leader of public room with Seat 1 immediately free
+        for (int abort_how = 0; abort_how < 3; ++abort_how) {
+            auto cfg = lobby_room_config(static_cast<uint8_t>(170 + abort_how));
+            if (abort_how == 2) cfg.start_wait_ms = 1000;
+            Room room(cfg);
+            const size_t alice_page = join_with(room, page_config("DevAlice"));
+            const size_t guest_page = join_with(room, page_config("Guest 651643"));
+            room.run(200);
+            const SeatKey key_alice = room.guests[alice_page].lobby->key();
+            const SeatKey key_guest = room.guests[guest_page].lobby->key();
+            ASSERT_FALSE(key_is_zero(key_alice) || key_is_zero(key_guest));
+            ASSERT_TRUE(room.guests[alice_page].lobby->request_visibility(true));
+            pages_ready(room, {guest_page});
+            room.run(200);
+            ASSERT_TRUE(room.host.is_public() && room.host.leader() == 0);
+            ASSERT_TRUE(room.guests[alice_page].lobby->request_start());
+            room.run(100);
+            ASSERT_TRUE(room.host.starting());
+
+            // Both lobby pages drop for game launch; DevAlice's game connects, Guest 651643's game never connects
+            room.guests[alice_page].client_end->close();
+            room.guests[guest_page].client_end->close();
+            room.run(100);
+            ASSERT_TRUE(room.host.held(0) && room.host.held(1));
+            const size_t alice_game = join_keyed(room, "DevAlice", key_alice);
+            room.run(100);
+            ASSERT_TRUE(room.host.in_game(0) && room.host.held(1) && room.host.starting());
+
+            // Also cover a close after the start deadline, during the renewed seat hold.
+            if (abort_how == 2) {
+                room.run(1100);
+                ASSERT_FALSE(room.host.starting());
+                ASSERT_TRUE(room.host.held(1));
+            }
+            if (abort_how == 0) room.guests[alice_game].client_end->close();
+            else room.guests[alice_game].lobby->leave();
+            room.run(100);
+
+            ASSERT_FALSE(room.host.starting());
+            ASSERT_TRUE(room.host.is_public());
+            ASSERT_EQ(room.host.leader(), uint8_t{0});
+            ASSERT_TRUE(room.host.held(0));
+            ASSERT_FALSE(room.host.occupied(1)); // unconnected ghost evicted immediately (no 60s lock)
+
+            // DevAlice's Electron lobby reconnects 20ms later with key_alice -> unlocked public leader, can edit & start Game 2 immediately
+            const size_t alice_back = join_with(room, page_with_key("DevAlice", key_alice));
+            room.run(200);
+            ASSERT_TRUE(room.guests[alice_back].lobby->is_leader());
+            ASSERT_TRUE(room.guests[alice_back].lobby->room_is_public());
+            ASSERT_FALSE(room.guests[alice_back].lobby->room().starting());
+            ASSERT_EQ(room.host.open_colors(), size_t{3});
+            ASSERT_TRUE(room.guests[alice_back].lobby->request_plan(plan_of({PlanKind::Open, PlanKind::Medium, PlanKind::Open, PlanKind::Nobody})));
+            room.run(200);
+            ASSERT_TRUE(room.guests[alice_back].lobby->request_start());
+            room.run(100);
+            ASSERT_TRUE(room.host.starting());
+        }
+
+        // Case B: Flipped roles — Web host (Seat 0, public) never connects game; Electron guest (Seat 1) aborts ants.exe and returns -> Seat 0 ghost evicted, Seat 1 leads, room stays Public!
+        {
+            Room room(lobby_room_config(175));
+            const size_t web_host = join_with(room, page_config("Guest 651643"));
+            const size_t alice_page = join_with(room, page_config("DevAlice"));
+            room.run(200);
+            const SeatKey key_alice = room.guests[alice_page].lobby->key();
+            ASSERT_TRUE(room.guests[web_host].lobby->request_visibility(true));
+            pages_ready(room, {alice_page});
+            room.run(200);
+            ASSERT_TRUE(room.host.is_public() && room.host.leader() == 0);
+            ASSERT_TRUE(room.guests[web_host].lobby->request_start());
+            room.run(100);
+
+            room.guests[web_host].client_end->close();
+            room.guests[alice_page].client_end->close();
+            room.run(100);
+            const size_t alice_game = join_keyed(room, "DevAlice", key_alice);
+            room.run(100);
+            ASSERT_TRUE(room.host.held(0) && room.host.in_game(1) && room.host.starting());
+
+            room.guests[alice_game].lobby->leave();
+            room.run(100);
+            ASSERT_FALSE(room.host.starting());
+            ASSERT_FALSE(room.host.occupied(0)); // Web host ghost evicted immediately
+            ASSERT_EQ(room.host.leader(), uint8_t{1});
+            ASSERT_TRUE(room.host.is_public());  // Room stays public for returning player!
+
+            const size_t alice_back = join_with(room, page_with_key("DevAlice", key_alice));
+            room.run(200);
+            ASSERT_TRUE(room.guests[alice_back].lobby->is_leader());
+            ASSERT_TRUE(room.guests[alice_back].lobby->room_is_public());
+        }
+
+        // Case C: Web guest hits browser Back and clicks "Return to Room" (kClientPage takeover while starting) -> cancels starting cleanly while keeping connected host
+        {
+            Room room(lobby_room_config(176));
+            const size_t alice_page = join_with(room, page_config("DevAlice"));
+            const size_t guest_page = join_with(room, page_config("Guest 651643"));
+            room.run(200);
+            const SeatKey key_alice = room.guests[alice_page].lobby->key();
+            const SeatKey key_guest = room.guests[guest_page].lobby->key();
+            ASSERT_TRUE(room.guests[alice_page].lobby->request_visibility(true));
+            pages_ready(room, {guest_page});
+            room.run(200);
+            ASSERT_TRUE(room.guests[alice_page].lobby->request_start());
+            room.run(100);
+            room.guests[alice_page].client_end->close();
+            room.guests[guest_page].client_end->close();
+            room.run(100);
+            const size_t alice_game = join_keyed(room, "DevAlice", key_alice);
+            room.run(100);
+            ASSERT_TRUE(room.host.starting() && room.host.in_game(0) && room.host.held(1));
+
+            const size_t guest_back = join_with(room, page_with_key("Guest 651643", key_guest));
+            room.run(200);
+            ASSERT_FALSE(room.host.starting());
+            ASSERT_TRUE(room.host.is_public());
+            ASSERT_EQ(room.host.leader(), uint8_t{0});
+            ASSERT_FALSE(room.guests[alice_game].lobby->room().starting());
+            ASSERT_FALSE(room.guests[guest_back].lobby->room().starting());
+        }
     } TEST_END();
 }
