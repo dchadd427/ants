@@ -103,6 +103,14 @@ Over a limit the answer is `reply rate`. A command does not spend the account's 
 
 ## Moderation
 
+**Guest players (#515).** Signed-in moderators and administrators can open a guest's menu in Online Players or on a lobby seat. The menu sends a live handle such as `/kick guest:g42`. The prefix keeps accounts named `g42` separate. A lobby seat supplies only a name, so the menu requires one matching guest row. A stale handle returns `who`. Account actions and host-only seat controls remain separate.
+
+- `/mute guest:g42 5` sets a session mute. The menu offers 5, 15 or 60 minutes and `/unmute guest:g42`. The hub rejects muted chat, whispers and reactions. The client applies the duration to room chat. Guests otherwise retain their usual read-only hub access.
+- A kick sends `bye` with reason `kicked`, closes that guest socket and posts a system line. The standard client stops reconnecting and explicitly leaves the lobby to free its seat.
+- Only administrators can use `/ban guest:g42`. This also blocks new guest connections from the same address bucket for one hour or until the hub restarts. Shared networks can affect other guests. Signed-in access is unchanged. Guest actions use the moderation log without storing addresses there.
+
+The game connection is separate. The hub cannot authenticate a lobby seat from a guest handle. Seat release and room chat muting depend on a compatible client. A lobby host can still remove a seat directly. Regression coverage lives in `test_hub_powers.py`, `chat_plus.test.js` and `lobby_hover_and_guests.test.js`.
+
 **The page.** The front page's chat reads all of these ([HOME_SCREEN.md](HOME_CHAT.md#the-chat-dock)): the role in `you` and the `you` frame, `/help` (never sent: the page opens the list of its `cmds` frame), the private answers in words, for `ok`, `bans`, `mutes`, each of `power`, `role`, `who`, `rate` and `bad`, and the `reply` frames of [The commands](#the-commands), the hub's own line (only `sys: true` makes one), and a plain notice for `bye`. It writes an administrator's name in red and a moderator's in yellow, from `you.role`, from `role` on a line and from `role` on a row of the players list (a hub that sends `mod` only is read as a moderator); a moderator or an administrator is also shown the number of each line (the number that `/del` takes) and the username that the hub sends in `u`.
 
 Mutes, bans and deletions are kept by account id in `hub.db`, so they survive a restart, a new session and a rename. A banned account can still read. Change bans and mutes only with `hub.admin` or the chat commands: a writer that does not raise the counter in `meta` (see Data) may go unseen by a running hub until the next counted change or a restart.

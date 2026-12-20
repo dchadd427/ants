@@ -695,6 +695,8 @@ class Hub:
                         names = await self.chat.usernames_async([l.account for l in lines], self.run_db)
                 if len(self.chat.peers) >= self.limits.sockets_total:
                     raise http.HttpError(503, "full", {"Retry-After": "30"})
+                if identity is None and self.chat.guest_banned(address):
+                    raise http.HttpError(403, "banned")
                 peer = Peer(self, writer, address, self.log.tag(address), identity, self.clock())
                 self.chat.peers.add(peer)
                 writer.write(http.response(101, headers={"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Accept": ws.accept_key(key)}))
@@ -705,6 +707,8 @@ class Hub:
                 await self.chat.messages.send_list_async(peer, self.run_db)
                 if identity is not None and pictures is not None:
                     await pictures.want_async(identity.account_id)
+            elif identity is None and self.chat.guest_banned(address):
+                raise http.HttpError(403, "banned")
             else:
                 peer = Peer(self, writer, address, self.log.tag(address), identity, self.clock())
                 self.chat.peers.add(peer)

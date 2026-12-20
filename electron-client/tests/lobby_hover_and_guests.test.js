@@ -1380,3 +1380,53 @@ test('Issue #231: guest rename updates Online Players sidebar live on who diff, 
   assert.ok(textAfter.includes('Sgeo'), 'sidebar must display custom guest name after diff');
   assert.equal(textAfter.includes('Guest 609181'), false, 'stale Guest XXXXXX label must be replaced');
 });
+
+test('#515 guest mute blocks room chat and a staff bye releases the lobby seat', () => {
+  const calls = [];
+  const state = {
+    wsAuthenticated: false,
+    lobby: { roomCode: 'room-7' },
+    lobbyClient: { canAct: () => true, say: (text) => calls.push(text) },
+  };
+  const ctx = vm.createContext({
+    state,
+    showToast: () => {},
+    disconnectGlobalChat: () => calls.push('disconnect'),
+    clearOnlinePresenceOnDisconnect: () => calls.push('clear'),
+    leaveLobby: () => calls.push('leave'),
+  });
+  for (const name of ['handleGlobalChatMessage', 'sendRoomChatTextDirect']) {
+    vm.runInContext(extractFunctionSource(APP_SRC, name), ctx);
+  }
+  ctx.handleGlobalChatMessage({ t: 'guest_mute', seconds: 300 });
+  ctx.sendRoomChatTextDirect('blocked');
+  ctx.handleGlobalChatMessage({ t: 'guest_mute', seconds: 0 });
+  ctx.sendRoomChatTextDirect('allowed');
+  ctx.handleGlobalChatMessage({ t: 'bye', why: 'kicked' });
+  assert.deepEqual(calls, ['allowed', 'disconnect', 'clear', 'leave']);
+});
+
+test('#515 lobby moderation uses a unique guest row and never falls back to a name', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat_plus.js'), 'utf8');
+  const rows = [{ name: 'Guest 651643', guest: true, rowId: 42 }];
+  const sent = [];
+  const ctx = vm.createContext({
+    root: {},
+    ctx: { getOnlinePlayers: () => rows, sendWsFrame: (frame) => sent.push(frame.text) },
+    findLiveMatchForPlayer: () => null,
+  });
+  for (const name of ['stripNameDecorations', 'normalizeMenuPingMs', 'enrichPlayer',
+    'resolveModerationTargetToken', 'executePlayerAction', 'sendHubSlash']) {
+    vm.runInContext(extractFunctionSource(src, name), ctx);
+  }
+  const seat = { name: rows[0].name, isLobbySeat: true, seatIndex: 1 };
+  const player = ctx.enrichPlayer(seat);
+  assert.equal(player.guestHandle, 'g42');
+  for (const action of ['mute-5', 'mute-15', 'mute-60', 'unmute', 'kick', 'ban']) {
+    ctx.executePlayerAction(action, player);
+  }
+  assert.deepEqual(sent, ['/mute guest:g42 5', '/mute guest:g42 15', '/mute guest:g42 60',
+    '/unmute guest:g42', '/kick guest:g42', '/ban guest:g42']);
+  rows.push({ ...rows[0], rowId: 43 });
+  assert.equal(ctx.resolveModerationTargetToken(ctx.enrichPlayer(seat)), '');
+});

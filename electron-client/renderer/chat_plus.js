@@ -712,6 +712,15 @@
     return ignoredSet.has(clean);
   }
 
+  function muteActions() {
+    return [
+      { id: 'mute-5', label: 'Mute 5m', icon: '\ud83d\udd07' },
+      { id: 'mute-15', label: 'Mute 15m', icon: '\ud83d\udd07' },
+      { id: 'mute-60', label: 'Mute 1h', icon: '\ud83d\udd07' },
+      { id: 'unmute', label: 'Unmute', icon: '\ud83d\udd0a' },
+    ];
+  }
+
   function buildPlayerContextActions(player, viewerCtx) {
     const p = player && typeof player === 'object' ? player : {};
     const v = viewerCtx && typeof viewerCtx === 'object' ? viewerCtx : {};
@@ -755,6 +764,14 @@
           label: 'Lobby Host',
           items: [{ id: 'lobby-kick', label: 'Kick from Lobby', icon: '\u2715', danger: true }],
         });
+      }
+      if (!isSelf && v.authenticated && roleRank(v.selfRole) >= 2 && resolveModerationTargetToken(p)) {
+        const items = muteActions();
+        items.push({ id: 'kick', label: 'Kick from Lobby / Hub', icon: '\u23cf', danger: true });
+        if (isAdminRole(v.selfRole)) {
+          items.push({ id: 'ban', label: 'Ban Guest (IP, 1h)', icon: '\u26d4', danger: true });
+        }
+        sections.push({ id: 'moderation', label: 'Moderation', items });
       }
       return sections;
     }
@@ -828,10 +845,7 @@
         modItems.push({ id: 'delete-message', label: 'Delete Message', icon: '\u2715', danger: true });
       }
       modItems.push(
-        { id: 'mute-5', label: 'Mute 5m', icon: '\ud83d\udd07' },
-        { id: 'mute-15', label: 'Mute 15m', icon: '\ud83d\udd07' },
-        { id: 'mute-60', label: 'Mute 1h', icon: '\ud83d\udd07' },
-        { id: 'unmute', label: 'Unmute', icon: '\ud83d\udd0a' },
+        ...muteActions(),
         { id: 'kick', label: 'Kick from Chat', icon: '\u23cf' },
         { id: 'rename', label: 'Reset Name', icon: '\u270e' },
         { id: 'inspect', label: 'Inspect', icon: '\ud83d\udd0d' }
@@ -855,6 +869,9 @@
 
   function resolveModerationTargetToken(player) {
     if (!player || typeof player !== 'object') return '';
+    if (player.guest || player.isGuest) {
+      return /^g[1-9][0-9]{0,15}$/.test(player.guestHandle || '') ? 'guest:' + player.guestHandle : '';
+    }
     if (Number.isInteger(player.lineId) && player.lineId > 0) {
       return `#${player.lineId}`;
     }
@@ -1648,6 +1665,14 @@
       const bareName = stripNameDecorations(name);
       const lower = (bareName || name).toLowerCase();
       const online = ctx && typeof ctx.getOnlinePlayers === 'function' ? ctx.getOnlinePlayers() : [];
+      // Lobby snapshots have names only. Never pick the first of two matching guests.
+      if (base.isLobbySeat && !base.guestHandle && (/^Guest \d{6}$/i.test(name) || / \(Guest\)$/i.test(name))) {
+        base.isGuest = true;
+        const matches = (Array.isArray(online) ? online : []).filter(
+          (p) => p && p.guest && stripNameDecorations(p.name).toLowerCase() === lower
+        );
+        if (matches.length === 1 && matches[0].rowId > 0) base.guestHandle = 'g' + matches[0].rowId;
+      }
       const foundOnline = (Array.isArray(online) ? online : []).find(
         (p) => p && typeof p.name === 'string' && stripNameDecorations(p.name).toLowerCase() === lower
       );
@@ -1674,7 +1699,7 @@
           base.pingMs = normalizeMenuPingMs(foundOnline.ping);
         }
         base.isOnline = true;
-      } else if (base.isGuest && ctx && typeof ctx.getOnlineGuests === 'function') {
+      } else if (base.isGuest && !base.isLobbySeat && ctx && typeof ctx.getOnlineGuests === 'function') {
         const guests = ctx.getOnlineGuests();
         const foundGuest = (Array.isArray(guests) ? guests : []).find(
           (g) => g && ((base.guestHandle && g.h === base.guestHandle) || (typeof g.name === 'string' && g.name.toLowerCase() === lower))
@@ -1820,7 +1845,7 @@
     function executePlayerAction(actionId, player) {
       const name = String(player && player.name ? player.name : '').trim();
       if (!name) return;
-      const targetToken = formatPlayerTarget(name);
+      const targetToken = player.guest || player.isGuest ? resolveModerationTargetToken(player) : formatPlayerTarget(name);
 
       if (actionId === 'history') {
         if (ctx && typeof ctx.openPlayerHistory === 'function') ctx.openPlayerHistory(name);

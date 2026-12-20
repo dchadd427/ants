@@ -273,7 +273,7 @@ test('buildPlayerContextActions enforces self, lobby, presence, ignore, and mod/
   assert.equal(chatPlus.resolveModerationTargetToken({ name: 'Display Name', username: 'actualuser' }), 'actualuser');
   assert.equal(chatPlus.resolveModerationTargetToken({ name: 'Display Name' }), '"Display Name"');
 
-  // Guests expose only safe actions (#107 allows Lobby Invite when viewer is in a lobby; no DM/ignore/history/moderation)
+  // Guest rows without live handles expose only safe actions.
   const guestIdsInLobby = flatten(
     chatPlus.buildPlayerContextActions(
       { name: 'Guest 482913', guest: true, role: 'none', state: 'look' },
@@ -1395,7 +1395,7 @@ test('#95 & #107 client platform formatter, guest menu actions, and wiring check
   assert.equal(chatPlus.formatClientPlatform('electron-linux'), 'Desktop (Linux)');
   assert.equal(chatPlus.formatClientPlatform('evil-os'), '');
 
-  // Guest context menu: Invite to Lobby (when in lobby) + Copy Name only; no whisper/ban/mute
+  // Without an authenticated viewer, a cached admin role grants no powers.
   const guestMenuInLobby = chatPlus
     .buildPlayerContextActions(
       { name: 'GuestFox (Guest)', isGuest: true, guestHandle: 'g4' },
@@ -1505,6 +1505,20 @@ test('#105, #107, #95 live dev_stack.js /hub/ws: expanded emojis, guest invite w
     const gWhisper = await guest.waitFor((m) => m.t === 'whisper' && m.inviteCode === 'room-8');
     assert.equal(gWhisper.from, 'AliceTwo');
     assert.equal(gWhisper.toGuest, guestFrame.h);
+
+    const token = chatPlus.resolveModerationTargetToken({ guest: true, guestHandle: guestFrame.h });
+    const say = (peer, text) => peer.ws.send(JSON.stringify({ t: 'say', text }));
+    say(alice, '/kick ' + token);
+    await alice.waitFor((m) => m.t === 'err' && m.code === 'power');
+    say(admin, '/mute ' + token + ' 5');
+    await guest.waitFor((m) => m.t === 'guest_mute' && m.seconds === 300);
+    say(guest, 'hello');
+    await guest.waitFor((m) => m.t === 'err' && m.code === 'muted');
+    say(admin, '/unmute ' + token);
+    await guest.waitFor((m) => m.t === 'guest_mute' && m.seconds === 0);
+    say(admin, '/kick ' + token);
+    await guest.waitFor((m) => m.t === 'bye' && m.why === 'kicked');
+    await alice.waitFor((m) => m.t === 'line' && m.sys && m.text.endsWith(' was kicked.'));
   } finally {
     for (const s of openSockets) {
       try { s.terminate(); } catch (_e) {}
@@ -1513,4 +1527,19 @@ test('#105, #107, #95 live dev_stack.js /hub/ws: expanded emojis, guest invite w
     try { srv.closeAllConnections?.(); } catch (_e) {}
     await new Promise((resolve) => srv.close(resolve));
   }
+});
+
+test('#515 guest actions require authenticated staff and target the exact live row', () => {
+  const guest = { name: 'Guest 651643', guest: true, guestHandle: 'g42', rowId: 42 };
+  const actions = (selfRole, extra = {}, player = guest) => chatPlus.buildPlayerContextActions(
+    player, { authenticated: true, selfName: 'DevAdmin', selfRole, ...extra }
+  ).filter((s) => s.id === 'moderation').flatMap((s) => s.items.map((item) => item.id));
+  const mod = ['mute-5', 'mute-15', 'mute-60', 'unmute', 'kick'];
+  assert.deepEqual(actions('mod'), mod);
+  assert.deepEqual(actions('admin'), [...mod, 'ban']);
+  assert.deepEqual(actions('none'), []);
+  assert.deepEqual(actions('admin', { authenticated: false }), []);
+  assert.deepEqual(actions('admin', { selfGuestHandle: 'g42' }), []);
+  assert.deepEqual(actions('mod', {}, { ...guest, guestHandle: '' }), []);
+  assert.equal(chatPlus.resolveModerationTargetToken(guest), 'guest:g42');
 });

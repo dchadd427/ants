@@ -628,6 +628,7 @@
     onlinePlayers: [],
     onlineGuestRows: [],
     myGuestHandle: '',
+    guestMuteUntil: 0,
     discordChannels: { guild: '', list: [] },
     lastSidebarPlayersSig: '',
     onlineCount: 0,
@@ -1322,6 +1323,10 @@
   }
 
   function sendRoomChatTextDirect(rawText) {
+    if (!state.wsAuthenticated && state.guestMuteUntil > Date.now()) {
+      showToast('A moderator has muted you.', true);
+      return;
+    }
     const clean = String(rawText || '').trim();
     if (!clean) return;
     if (state.lobbyClient && state.lobbyClient.canAct()) {
@@ -8210,6 +8215,19 @@
   }
 
   function handleGlobalChatMessage(msg) {
+    if (msg.t === 'guest_mute' && !state.wsAuthenticated) {
+      state.guestMuteUntil = Date.now() + msg.seconds * 1000;
+      showToast(msg.seconds ? 'Muted for ' + msg.seconds / 60 + ' minutes.' : 'You have been unmuted.', Boolean(msg.seconds));
+      return;
+    }
+    if (msg.t === 'bye' && !state.wsAuthenticated && (msg.why === 'kicked' || msg.why === 'banned')) {
+      // A deliberate leave releases the seat. A dropped connection can reserve it for rejoining.
+      disconnectGlobalChat();
+      clearOnlinePresenceOnDisconnect({ preserveAuth: false });
+      if (state.lobbyClient || state.lobby.roomCode) leaveLobby({ stayOnCurrentView: true });
+      showToast(msg.why === 'banned' ? 'Guest access banned for one hour.' : 'A moderator kicked you from the lobby and hub.', true);
+      return;
+    }
     if (msg.t === 'pong') {
       const sent = typeof msg.ts === 'number' && msg.ts > 0 ? msg.ts : state.wsPingSentAt;
       recordHubPingSample(sent);
