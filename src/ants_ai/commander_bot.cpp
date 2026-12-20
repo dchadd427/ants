@@ -49,7 +49,7 @@ CommanderBot::State::State(Level level, const BotContext& c)
     crew.set_params(route);
     FerryTask::Params trips;
     trips.per_pile = 3;
-    trips.rescue_after = 120;
+    trips.rescue_after = 60;
     trips.fail_after = 80;
     trips.reask_ticks = 60;
     trips.reorder_hurt = true;
@@ -267,6 +267,12 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         return;
     }
     if (reset_trapped(v, out)) return;
+    if ((lockout || pursuit) && finish(v, out)) return;
+    if (control(v, out)) return;
+    if (lockout || pursuit) {
+        if (!deposit(v, out)) economy(v, out);
+        return;
+    }
     if (std::any_of(v.bombs().begin(), v.bombs().end(), [&](const BombView& bomb) {
         return bomb.owner != v.seat() && bomb.owner != v.ally();
     }) && route_food(v, out)) return;
@@ -335,7 +341,7 @@ bool CommanderBot::State::island_orders(const BotView& v, Orders& out) {
         if (v.tick() < 1000) {
             for (const auto& p : v.piles()) {
                 const auto* pile = v.map()->pile(p.index);
-                if (!pile) continue;
+                if (!pile || (limits.count(p.index) && !limits.at(p.index))) continue;
                 const auto& path = pile->approach[v.seat()];
                 if (!path.reachable()) continue;
                 bool contested = false;
@@ -357,7 +363,7 @@ bool CommanderBot::State::island_orders(const BotView& v, Orders& out) {
     tactics.surplus = harvest.unplaced();
     // Leave the first digger on flower recruitment. Once ferries have
     // had time to establish their loops, open longer links for cargo.
-    tactics.plan.bridge_loaded = v.tick() > 8000;
+    tactics.plan.bridge_loaded = v.tick() > 6000;
     raiders.set_launching(true);
     tactics.endraid = v.tick() >= tactics.plan.endraid_from && v.ticks_left() > 2400;
     tactics.wants[static_cast<size_t>(Type::Thief)] = tactics.endraid ? 2 : 0;
@@ -400,7 +406,9 @@ bool CommanderBot::State::deposit(const BotView& v, Orders& out) {
         Orders deposit;
         deposit.move({first->id}, home.entrance, Priority::Urgent);
         if (issue(v, out, deposit.intents().front())) {
-            bank_after = v.tick() + (v.mine().size() <= 3 ? 23u : 39u);
+            // Leave longer gaps for escorts in a busy land economy.
+            const auto gap = crossing.active() || long_haul ? 39u : 55u;
+            bank_after = v.tick() + (v.mine().size() <= 3 ? 23u : gap);
             return true;
         }
     }
@@ -430,7 +438,9 @@ void CommanderBot::State::economy(const BotView& v, Orders& out) {
         auto& m = members[a.id];
         if (assignment(a.id) != m.role) continue;
         const bool fetching = (long_haul || crossing.active()) && v.tick() < m.retry;
-        if (m.role == Role::Assault || m.action != Action::Harvest || fetching) ledger.take(a.id, reserved);
+        if ((lockout && (a.type == Type::Combat || a.type == Type::Fire || a.type == Type::Swimmer)) ||
+            (pursuit && (a.type == Type::Thief || a.type == Type::Swimmer)) ||
+            m.role == Role::Assault || m.action != Action::Harvest || fetching) ledger.take(a.id, reserved);
     }
     dispatch_task(harvest, v, out);
 }

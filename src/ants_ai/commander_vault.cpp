@@ -115,6 +115,15 @@ bool CommanderBot::State::relay(const BotView& v, Orders& out, const AntView& ca
 
 bool CommanderBot::State::vault_orders(const BotView& v, Orders& out) {
     if (minefield) {
+        // A lost opening pilot can leave the gate waiting for a local
+        // replacement that we cannot afford. Replan from surviving crews.
+        if (!v.fire_walls().empty() && v.score() < 200 && v.mine().size() < opening_crew) {
+            GateGoalTask::Params recovery;
+            recovery.step_ticks = 500;
+            recovery.retries = 6;
+            recovery.goals_max = 18;
+            breach.set_params(recovery);
+        }
         if (dispatch_task(breach, v, out) || dispatch_task(ferry, v, out) || dispatch_task(tokens, v, out)) return true;
     }
     if (!minefield) {

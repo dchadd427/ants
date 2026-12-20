@@ -28,6 +28,106 @@ bool CommanderPlan::select(const Scores& scores, uint64_t tick, uint32_t minimum
     return switched;
 }
 
+// The bite index unifies duplicate footprints. Attribute each disappearance
+// to just the closest contested site at its last observed position.
+void CommanderBot::State::assess_food(const BotView& v) {
+    const auto& map = *v.map();
+    const auto& home = map.hill(v.seat());
+    constexpr uint64_t cooldown = 27 * 20;
+    for (const auto& [id, tile] : last_seen) {
+        if (std::any_of(v.mine().begin(), v.mine().end(), [id](const AntView& a) { return a.id == id; })) continue;
+        Zone* lost = nullptr;
+        int distance = 6;
+        for (auto& entry : zones) {
+            auto& z = entry.second;
+            const int d = tile.chebyshev_dist(z.anchor);
+            if (!z.open || !z.neutral || d >= distance) continue;
+            distance = d;
+            lost = &z;
+        }
+        if (!lost) continue;
+        if (lost->loss_until > v.tick()) {
+            lost->conceded_until = v.tick() + cooldown;
+            lost->loss_until = 0;
+        } else lost->loss_until = v.tick() + cooldown;
+    }
+    last_seen.clear();
+    for (const auto& a : v.mine()) last_seen[a.id] = a.tile;
+    for (auto& entry : zones) entry.second.open = false;
+    limits.clear();
+    escort = fallback = Tile{-1, -1};
+    int best = -1, nearest = 10000, frontier_cost = 0;
+    uint64_t units = 0, initial = 0;
+    for (const auto& p : map.piles()) if (p.index == p.bite_index) initial += p.units;
+    for (const auto& p : v.piles()) {
+        const auto* info = map.pile(p.index);
+        if (!info || info->bite_index != p.index) continue;
+        units += p.remaining;
+        auto& z = zones[p.index];
+        z.anchor = p.anchor;
+        const int own = p.anchor.chebyshev_dist(home.entrance);
+        int other = 10000;
+        for (uint8_t i = 0; i < sim::MAX_PLAYERS; ++i) {
+            if (i == v.seat() || i == v.ally() || v.rows()[i].dropped || !map.hill(i).present) continue;
+            const int d = p.anchor.chebyshev_dist(map.hill(i).entrance);
+            if (d < other) {
+                other = d;
+                z.enemy = map.hill(i).entrance;
+            }
+        }
+        z.ratio = 100 * own / std::max(1, other);
+        z.neutral = z.ratio >= 55 && z.ratio <= 145;
+        z.frontier = z.ratio >= 65 && z.ratio <= 125;
+        z.power = z.opposition = z.allies = 0;
+        const auto power = [](const AntView& a) { return a.hp * (a.type == Type::Combat ? 2 : 1); };
+        for (const auto& a : v.mine()) if (a.tile.chebyshev_dist(p.anchor) <= 5) z.power += power(a);
+        for (const auto& a : v.others()) {
+            if (a.tile.chebyshev_dist(p.anchor) > 5) continue;
+            if (a.team != v.ally()) z.opposition += power(a);
+            else {
+                z.power += power(a);
+                if (a.holding || a.type == Type::Worker) ++z.allies;
+            }
+        }
+        if (z.neutral && v.tick() >= z.conceded_until && z.opposition >= 30 &&
+            z.opposition > 2 * z.power) z.conceded_until = v.tick() + cooldown;
+        z.open = v.tick() >= z.conceded_until;
+        if (!z.open || !info->approach[v.seat()].reachable()) continue;
+        if (z.ratio <= 145 && own < nearest && z.allies < 2) {
+            nearest = own;
+            fallback = info->approach[v.seat()].click;
+        }
+        if (!z.frontier || z.allies >= 2) continue;
+        const int rank = 10000 * p.value / (1 + info->approach[v.seat()].cost);
+        if (rank <= best) continue;
+        best = rank;
+        frontier_cost = info->approach[v.seat()].cost;
+        const int scale = std::max(1, other);
+        escort = {p.anchor.x + 3 * (z.enemy.x - p.anchor.x) / scale,
+                  p.anchor.y + 3 * (z.enemy.y - p.anchor.y) / scale};
+    }
+    // HarvestTask already weights contested value per trip. Preserve a
+    // shorter income route when a distant frontier cannot feed the gate.
+    // Give the first wave a frontier destination when the bank can
+    // already pay for a replacement. Empty starts need a fast deposit.
+    const bool opening_race = best >= 0 && v.tick() < 80 && v.score() >= 200;
+    scarce = units <= 3 || (initial && units * 10 <= initial);
+    for (const auto& p : v.piles()) {
+        const auto* info = map.pile(p.index);
+        if (!info) continue;
+        const auto& z = zones[info->bite_index];
+        if (!z.open || (z.allies >= 2 && fallback.x >= 0)) limits[p.index] = 0;
+        else if (opening_race && !z.frontier) limits[p.index] = 0;
+        else if (z.ratio > 145) {
+            const bool steal = !z.opposition && p.value >= 25 && z.ratio <= 250;
+            limits[p.index] = steal || ((scarce || v.ticks_left() <= 1200) && z.opposition < 20) ? 1u : 0u;
+        } else if (best >= 0 && z.ratio < 55 && v.score() >= 200 &&
+                   info->approach[v.seat()].cost >= frontier_cost && z.power == 0) limits[p.index] = 0;
+        else if (z.allies) limits[p.index] = 1;
+    }
+    harvest.set_pile_limits(limits);
+}
+
 void CommanderBot::State::command(const BotView& v) {
     const auto& map = *v.map();
     const auto& hill = map.hill(v.seat());
@@ -41,6 +141,7 @@ void CommanderBot::State::command(const BotView& v) {
         if (opening || v.fog_of_war()) islands = IslandInfo::analyse(map, v.grid(), v.seat());
     }
     if (opening && !brawl) {
+        opening_crew = v.mine().size();
         sealed = gates.walled();
         long_haul = !sealed && !map.piles().empty() && std::none_of(map.piles().begin(), map.piles().end(), [&](const auto& p) {
             const auto& path = p.approach[v.seat()];
@@ -89,10 +190,13 @@ void CommanderBot::State::command(const BotView& v) {
         }
         if (bridge.x >= 0) break;
     }
+    if (!brawl) assess_food(v);
+    leader = sim::MAX_PLAYERS;
     int32_t loot = 0;
     for (uint8_t team = 0; team < sim::MAX_PLAYERS; ++team) {
         const auto& row = v.rows()[team];
         if (team == v.seat() || team == v.ally() || row.dropped || !map.hill(team).present || row.score <= loot) continue;
+        leader = team;
         loot = row.score;
         raid = map.hill(team).entrance;
     }
@@ -109,9 +213,13 @@ void CommanderBot::State::command(const BotView& v) {
         blocked ? 160u : 0u, bridge.x >= 0 ? 135u : 0u,
         v.ticks_left() <= 1200 || empty ? 180u : 0u
     };
+    const bool decisive = !brawl && scarce && v.score() != loot;
+    if (decisive) scores[static_cast<size_t>(ColonyGoal::Endgame)] = 400;
     for (auto& s : scores) if (s) s += rng.below(params.noise + 1);
     if (plan.select(scores, v.tick(), params.minimum_hold)) ++stats.goal_switches;
 
+    lockout = decisive && plan.goal == ColonyGoal::Endgame && v.score() > loot;
+    pursuit = decisive && plan.goal == ColonyGoal::Endgame && v.score() < loot;
     Budget budget;
     switch (plan.goal) {
         case ColonyGoal::Economy: break;

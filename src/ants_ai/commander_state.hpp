@@ -35,6 +35,22 @@ struct CommanderBot::State {
     Profile profile;
     BotTraceSink* trace;
     BotRng rng;
+    struct Zone {
+        Tile anchor{}, enemy{};
+        uint64_t loss_until{}, conceded_until{};
+        int power{}, opposition{}, allies{}, ratio{};
+        bool neutral{}, frontier{}, open{};
+    };
+    std::map<uint32_t, Zone> zones;
+    std::map<uint32_t, Tile> last_seen;
+    std::map<uint32_t, uint32_t> limits;
+    Tile escort{-1, -1}, fallback{-1, -1};
+    uint64_t contest_after{};
+    bool scarce{}, lockout{}, pursuit{};
+    uint8_t leader{sim::MAX_PLAYERS};
+    void assess_food(const BotView& v);
+    bool control(const BotView& v, Orders& out);
+    bool finish(const BotView& v, Orders& out);
     CommanderPlan plan;
     CommanderStats stats;
     std::map<uint32_t, Role> observed;
@@ -69,6 +85,7 @@ struct CommanderBot::State {
     Tile reset_bomb{-1, -1};
     uint64_t reset_until{};
     bool reset_sent{}, replace{};
+    size_t opening_crew{};
     bool vault_orders(const BotView& v, Orders& out);
     bool vault(const BotView& v, Orders& out, const AntView& a);
     bool relay(const BotView& v, Orders& out, const AntView& carrier);

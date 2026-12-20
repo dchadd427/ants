@@ -2,7 +2,33 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
-## Phase 4 ? harvest routes and recovery
+## Phase 5 food control and score defense
+
+**TL;DR** In matched Hard duels, Commander won 47/90 on nine maps, up from 43/90. The six shipped maps went from 24/60 to 27/60. The opening on POPcOrN still needs work.
+
+* **Food.** At each planning look, compare Chebyshev distances from the pile to home and to the closest opposing hill. Group duplicate footprints by bite index. Score the 0.65–1.25 frontier by value per walking cost and escort the deployed harvesters on the enemy side. The existing denial order still handles trip efficiency. A funded first wave prioritizes the frontier. Below 0.55, keep a reserve unless a short trip, an existing crew or a need for early income justifies using it. Above 1.45, allow one opportunist for an undefended valuable bite or a low-risk late trip. Two allied harvesters leave the flank to the ally when another route is available.
+* **Contact.** Weight Combat HP twice. A decisive local disadvantage or two nearby losses in 27 seconds closes a contested pile for 27 seconds. Redirect empty workers and fight over drops and neutral bites with a single selection. Fall back when overmatched. The controller accepts only pickup orders on a power-up tile.
+* **Endgame.** At three units or 10% of initial stock, compare the team score boxes. Ahead, trace a live route to an opposing hill, cut a completed bridge nearest home and guard the shore and queue. Only Swimmers can demolish bridges. An available Thief can take a Swimmer token if needed. Behind, bridge toward the highest scoring enemy and send a Thief to its mound. Ties keep ordinary goal selection. The separate 187 path stays intact.
+* **Openings.** A lost pilot on a fire-blocked minefield can leave the gate task waiting 90 seconds before the colony can afford a hatch. Below 200 points, retry after 25 seconds without progress and give the remaining crew more attempts. Earlier healing, sending spare pilots independently, taking food before Fire and immediate retreat all fared worse. One rejected launch variant incurred an own-bomb death. Longer intervals between large land deposits leave room for escort orders. Swimmers now retry stalled cargo sooner and may open longer links after five minutes.
+
+### Matched score games
+
+Both rotations, latency 3, full games, StandardBot Hard as opponent. Draws count in the denominator. The extended sets include seeds 1–5.
+
+| Map | Seeds | Phase 4 wins | Phase 5 wins |
+|---|---:|---:|---:|
+| TINY and TREASURE | 1–50 | 117/200 | 120/200 |
+| ISLANDS | 1–10 | 3/20 | 5/20 |
+| POPcOrN | 1–10 | 5/20 | 6/20 |
+| Bombz Away | 1–10 | 20/20 | 20/20 |
+| HELLRAISER | 1–10 | 9/20 | 9/20 |
+| SMALL | 1–5 | 2/10 | 2/10 |
+| GAUNTLET | 1–5 | 4/10 | 4/10 |
+| MEDIUM | 1–5 | 4/10 | 4/10 |
+
+POPcOrN scored in 7/20, up from 6/20. Thirteen scoreless games remain. The final 376-game set had no Commander own-bomb deaths, focus collisions or simultaneous releases. TINY, Bombz Away, SMALL, MEDIUM and GAUNTLET held their win counts but lost mean score. Commander tests 12–16 cover a live flower, losses and expiry, bridge removal, leader selection, allied saturation, fortification and a raid across newly bridged water.
+
+## Phase 4 harvest routes and recovery
 
 On foot, Bombers search from the worker and back from the hill. They compare pile approaches by mine crossings first, then by walking cost relative to bite value. A clean trip wins over a mined shortcut. One pilot handles the next obstruction from a cardinal neighbour. The next look replans after the defuse. The engine walk check limits detours to safe waypoints. Trying to choose a shared corridor from the hill first stalled workers on the approach.
 

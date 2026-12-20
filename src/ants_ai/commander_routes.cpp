@@ -19,7 +19,7 @@ struct Routes {
     static constexpr int64_t infinity = std::numeric_limits<int64_t>::max() / 4;
     const sim::Grid& grid;
     const size_t width;
-    const std::vector<uint8_t> mask;
+    std::vector<uint8_t> mask;
     const int64_t penalty;
     struct Field {
         std::vector<int64_t> cost;
@@ -32,7 +32,7 @@ struct Routes {
 
     size_t index(Tile t) const { return static_cast<size_t>(t.y) * width + static_cast<size_t>(t.x); }
 
-    Field search(const std::vector<Tile>& starts, bool reverse) const {
+    Field search(const std::vector<Tile>& starts, bool reverse, bool swim = false) const {
         Field f;
         f.cost.assign(mask.size(), infinity);
         f.parent.assign(mask.size(), {-1, -1});
@@ -54,7 +54,8 @@ struct Routes {
                 if (!grid.in_bounds(n) || !mask[index(n)]) continue;
                 const bool diagonal = d.x && d.y;
                 if (diagonal && grid.has_bomb_at(reverse ? t : n)) continue;
-                const auto next = cost + (diagonal ? 14 : 10) + (grid.has_bomb_at(n) ? penalty : 0);
+                const auto next = cost + (diagonal ? 14 : 10) + (grid.has_bomb_at(n) ? penalty : 0) +
+                    (swim && bridge_water(grid, n) ? 1000 : 0);
                 if (next >= f.cost[index(n)]) continue;
                 f.cost[index(n)] = next;
                 f.parent[index(n)] = t;
@@ -66,6 +67,85 @@ struct Routes {
 };
 
 }  // namespace
+
+// Follow the live approach to an enemy hill. An existing land connection
+// beats digging. A defensive cut must lie on a complete, dry route.
+bool CommanderBot::State::finish(const BotView& v, Orders& out) {
+    const auto& map = *v.map();
+    const auto& home = map.hill(v.seat());
+    if (!home.present || home.starts.empty()) return false;
+    Routes routes(v);
+    if (pursuit) {
+        for (size_t i = 0; i < routes.mask.size(); ++i) {
+            Tile t{static_cast<int32_t>(i % routes.width), static_cast<int32_t>(i / routes.width)};
+            if (bridge_water(v.grid(), t) || v.grid().get_cell(t).has_partial_bridge()) routes.mask[i] = 1;
+        }
+    }
+    const auto field = routes.search(home.starts, false, pursuit);
+    Tile site{-1, -1}, shore = home.queue;
+    for (uint8_t i = 0; i < sim::MAX_PLAYERS && site.x < 0; ++i) {
+        if (i == v.seat() || i == v.ally() || !map.hill(i).present || v.rows()[i].dropped ||
+            (pursuit && i != leader)) continue;
+        int64_t best = Routes::infinity;
+        Tile end{-1, -1};
+        for (Tile t : east_tiles(map.hill(i))) {
+            if (!v.grid().in_bounds(t) || field.cost[routes.index(t)] >= best) continue;
+            best = field.cost[routes.index(t)];
+            end = t;
+        }
+        for (Tile t = end; t.x >= 0; t = field.parent[routes.index(t)]) {
+            if (lockout && v.grid().get_cell(t).has_completed_bridge()) {
+                site = t;
+                shore = field.parent[routes.index(t)];
+            } else if (pursuit && bridge_water(v.grid(), t)) site = t;
+        }
+    }
+    if (pursuit) {
+        for (const auto& a : v.mine()) {
+            if (a.type == Type::Thief && a.idle() && !a.holding && !v.has_pending_path(a.id) &&
+                members[a.id].retry <= v.tick() && thief(v, out, a, members[a.id])) return true;
+        }
+    }
+    bool digger = false, raider = false;
+    for (const auto& a : v.mine()) {
+        raider |= a.type == Type::Thief;
+        if (a.type != Type::Swimmer) continue;
+        digger = true;
+        if (site.x < 0 || !a.idle() || a.holding || v.has_pending_path(a.id) || members[a.id].retry > v.tick()) continue;
+        if (cast(v, out, a, members[a.id], site, Action::Bridge)) return true;
+    }
+    for (const auto& a : v.mine()) {
+        if (a.holding || !a.idle() || v.has_pending_path(a.id)) continue;
+        if (lockout && (a.type == Type::Fire || a.type == Type::Combat)) {
+            const Tile post = shore.x >= 0 && a.type == Type::Combat ? shore : home.queue;
+            for (const auto& e : v.others()) {
+                if (e.team == v.ally() || e.tile.chebyshev_dist(post) > 6) continue;
+                Orders strike;
+                strike.attack({a.id}, e.tile);
+                if (issue(v, out, strike.intents().front())) return true;
+            }
+            if (a.tile.chebyshev_dist(post) > 3) {
+                Orders guard;
+                guard.move({a.id}, post);
+                if (issue(v, out, guard.intents().front())) return true;
+            }
+        }
+        if (a.type != Type::Thief && a.type != v.default_ant_type()) continue;
+        const auto need = site.x >= 0 && !digger ? Type::Swimmer : Type::Thief;
+        if (need == Type::Thief && (!pursuit || raider)) continue;
+        if (pursuit && a.type == Type::Thief) continue;
+        for (const auto& token : v.powerups()) {
+            if (token.kind != need || token.standing_ant || v.tick() < pickup_after[need]) continue;
+            Orders recruit;
+            recruit.pick_up(a.id, token.tile);
+            if (issue(v, out, recruit.intents().front())) {
+                pickup_after[need] = v.tick() + 100;
+                return true;
+            }
+        }
+    }
+    return false;
+}
 
 bool CommanderBot::State::heal_route(const BotView& v, const AntView& a, Tile& destination) const {
     const auto& home = v.map()->hill(v.seat());
@@ -106,6 +186,7 @@ bool CommanderBot::State::route_food(const BotView& v, Orders& out) {
         Tile stand{-1, -1}, click{-1, -1};
         for (const auto& p : v.piles()) {
             const auto* info = v.map()->pile(p.index);
+            if (limits.count(p.index) && !limits.at(p.index)) continue;
             const auto consider = [&](Tile cell) {
                 for (Tile d : steps) {
                     Tile t{cell.x + d.x, cell.y + d.y};

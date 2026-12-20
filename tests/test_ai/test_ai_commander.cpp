@@ -339,4 +339,116 @@ void run_commander_tests() {
             }
         }
     } TEST_END();
+
+    TEST_CASE("Commander 12. A flower camper attacks a competing scout") {
+        sim::SimulationEngine sim;
+        start_match(sim, "SMALL", 1, 3);
+        const auto drop = BotView::build(sim, 0).flowers().front().drop;
+        sim.spawn_unit(0, sim::AntType::Worker, drop);
+        const TileCoord enemy{drop.x + 1, drop.y};
+        sim.spawn_unit(1, sim::AntType::Worker, enemy);
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.run(3);
+        ASSERT_TRUE(!rig.sent.empty());
+        const auto& order = rig.sent.front().second;
+        ASSERT_TRUE(order.type == CommandType::GroupAttack);
+        ASSERT_TRUE(order.tile_x == enemy.x && order.tile_y == enemy.y);
+    } TEST_END();
+
+    TEST_CASE("Commander 13. A fortified flank or two recent casualties redirect reinforcements") {
+        for (int scenario = 0; scenario < 3; ++scenario) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            add_pile(sim, 28, 10, 40, 50);
+            add_pile(sim, 12, 14, 30, 5);
+            const auto first = sim.spawn_unit(0, sim::AntType::Worker, {26, 10});
+            const auto second = sim.spawn_unit(0, sim::AntType::Worker, {26, 11});
+            Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+            rig.tick();
+            sim.kill_unit(first);
+            sim.kill_unit(second);
+            if (scenario == 1) {
+                sim.spawn_unit(1, sim::AntType::Combat, {28, 9});
+                sim.spawn_unit(1, sim::AntType::Combat, {27, 9});
+            }
+            rig.run(scenario == 2 ? 600 : 50);
+            const auto backup = sim.spawn_unit(0, sim::AntType::Worker, {10, 12});
+            rig.run(60);
+            bool moved = false;
+            for (const auto& e : rig.sent) {
+                const auto& c = e.second;
+                if (c.ants.size() != 1 || c.ants.front() != backup) continue;
+                ASSERT_TRUE(pile_of_tile(rig.map(), 2, {c.tile_x, c.tile_y}) == (scenario == 2 ? 0 : 1));
+                moved = true;
+                break;
+            }
+            ASSERT_TRUE(moved);
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander 14. Low food cuts the invasion bridge ahead and raids the richest opponent behind") {
+        for (bool ahead : {true, false}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            add_pile(sim, 18, 14, 2, 10);
+            sim.set_player_score(0, ahead ? 900 : 100);
+            sim.set_player_score(1, 300);
+            sim.set_player_score(2, 600);
+            for (int y = 0; y < 60; ++y) sim.set_terrain(24, y, sim::TERRAIN_WATER);
+            const TileCoord crossing{24, 9};
+            sim.grid_mut().set_bridge_at(crossing, 4, 3600);
+            sim.spawn_unit(0, sim::AntType::Swimmer, {23, 9});
+            sim.spawn_unit(0, sim::AntType::Thief, {12, 42});
+            sim.spawn_unit(0, sim::AntType::Combat, {15, 15});
+            Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+            rig.run(200);
+            ASSERT_TRUE(rig.as<CommanderBot>().goal() == ColonyGoal::Endgame);
+            ASSERT_TRUE(!rig.sent.empty());
+            const auto& order = rig.sent.front().second;
+            ASSERT_TRUE(order.type == CommandType::GroupSpecial);
+            const auto expected = ahead ? crossing : rig.map().hill(2).entrance;
+            ASSERT_TRUE(order.tile_x == expected.x && order.tile_y == expected.y);
+            ASSERT_TRUE(sim.grid().get_cell(crossing).has_completed_bridge() != ahead);
+            if (!ahead) ASSERT_TRUE(sim.get_player_score(2) < 600);
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander 15. Allied harvesters or a fortified frontier leave the home reserve open") {
+        for (int scenario = 0; scenario < 3; ++scenario) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.set_player_score(0, 300);
+            sim.set_player_eggs(0, 0);
+            add_pile(sim, 28, 10, 40, 50);
+            add_pile(sim, 12, 14, 30, 5);
+            sim.spawn_unit(0, sim::AntType::Worker, {10, 12});
+            if (scenario == 1) {
+                sim.form_alliance(0, 2);
+                sim.spawn_unit(2, sim::AntType::Worker, {26, 10});
+                sim.spawn_unit(2, sim::AntType::Worker, {26, 11});
+            } else if (scenario == 2) {
+                sim.spawn_unit(1, sim::AntType::Combat, {27, 10});
+                sim.spawn_unit(1, sim::AntType::Combat, {27, 11});
+            }
+            Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+            rig.run(3);
+            ASSERT_TRUE(!rig.sent.empty());
+            const auto& order = rig.sent.front().second;
+            ASSERT_TRUE(pile_of_tile(rig.map(), 2, {order.tile_x, order.tile_y}) == (scenario ? 1 : 0));
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander 16. A trailing colony builds across water before stealing points") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        sim.set_player_score(1, 600);
+        for (int y = 0; y < 60; ++y) sim.set_terrain(24, y, sim::TERRAIN_WATER);
+        sim.spawn_unit(0, sim::AntType::Swimmer, {23, 9});
+        sim.spawn_unit(0, sim::AntType::Thief, {20, 9});
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.run(1000);
+        ASSERT_TRUE(!rig.sent.empty());
+        ASSERT_TRUE(rig.sent.front().second.tile_x == 24);
+        ASSERT_TRUE(sim.get_player_score(1) < 600);
+    } TEST_END();
 }

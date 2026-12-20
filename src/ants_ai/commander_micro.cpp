@@ -8,6 +8,85 @@
 
 namespace ants::ai {
 
+// Resolve contact before sending scouts back to a contested pickup.
+bool CommanderBot::State::control(const BotView& v, Orders& out) {
+    const auto& home = v.map()->hill(v.seat());
+    const auto contest = [&](Tile site, bool withdraw) {
+        const bool flower = v.flower_at(site) != nullptr;
+        const int radius = flower ? 3 : 1;
+        const AntView* victim = nullptr;
+        int enemy = 0, friendly = 0;
+        for (const auto& e : v.others()) {
+            if (e.tile.chebyshev_dist(site) > radius) continue;
+            const int power = e.hp * (e.type == Type::Combat ? 2 : 1);
+            if (e.team == v.ally()) friendly += power;
+            else {
+                enemy += power;
+                if (!victim || e.hp < victim->hp) victim = &e;
+            }
+        }
+        if (!victim && !withdraw) return false;
+        std::vector<uint32_t> pack;
+        for (const auto& a : v.mine()) {
+            if (a.tile.chebyshev_dist(site) > radius || a.holding || a.carried_points) continue;
+            if (!flower && !withdraw && (assignment(a.id) == Role::Vault || assignment(a.id) == Role::Expedition)) continue;
+            friendly += a.hp * (a.type == Type::Combat ? 2 : 1);
+            if ((withdraw || a.idle() || flower) && a.takes_orders() && members[a.id].action != Action::Heal &&
+                pack.size() < profile.max_ants_per_command) pack.push_back(a.id);
+        }
+        if (pack.empty()) return false;
+        Orders order;
+        if (withdraw || enemy > 2 * friendly) {
+            order.move(pack, fallback.x >= 0 && fallback.chebyshev_dist(site) > 5 ? fallback : home.queue);
+        } else if (victim && v.powerup_at(victim->tile)) {
+            // Disengage on an occupied token. Only pickup clicks are legal there.
+            order.move(pack, home.queue);
+        } else if (victim) order.attack(pack, victim->tile, Priority::Urgent, true);
+        else return false;
+        if (!issue(v, out, order.intents().front())) return false;
+        contest_after = v.tick() + 40;
+        return true;
+    };
+    if (v.tick() >= contest_after) {
+        for (const auto& f : v.flowers()) if (contest(f.drop, false)) return true;
+        for (const auto& entry : zones) {
+            const auto& z = entry.second;
+            if (z.neutral && (z.open || z.conceded_until > v.tick()) && contest(z.anchor, !z.open)) return true;
+        }
+    }
+    for (const auto& a : v.mine()) {
+        if (a.holding || !a.takes_orders() || v.has_pending_path(a.id)) continue;
+        uint32_t id{};
+        if (harvest.assigned_pile(a.id, id) && zones.count(id) && zones.at(id).conceded_until > v.tick()) {
+            Orders pivot;
+            pivot.move({a.id}, fallback.x >= 0 ? fallback : home.queue);
+            if (issue(v, out, pivot.intents().front())) {
+                ledger.take(a.id, 2);
+                return true;
+            }
+        }
+    }
+    if (lockout || sealed || escort.x < 0 || defend_until > v.tick() || v.tick() < march_again) return false;
+    // Only escort a column actually committed to this flank.
+    if (std::none_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
+        uint32_t id{};
+        return harvest.assigned_pile(a.id, id) && zones.count(id) && zones.at(id).anchor.chebyshev_dist(escort) <= 3;
+    })) return false;
+    for (const auto& a : v.mine()) {
+        if (!long_haul && (members[a.id].role != Role::Economy || assignment(a.id) != Role::Economy ||
+                           a.tile.chebyshev_dist(home.entrance) <= 6)) continue;
+        if (!a.idle() || a.holding || (a.type != Type::Combat && a.type != Type::Fire) ||
+            a.tile.chebyshev_dist(escort) <= 2 || v.has_pending_path(a.id)) continue;
+        Orders guard;
+        guard.move({a.id}, escort);
+        if (issue(v, out, guard.intents().front())) {
+            march_again = v.tick() + 80;
+            return true;
+        }
+    }
+    return false;
+}
+
 // Knockback scatters the pack. Retarget from the nearest ready member,
 // valuing a missing hit point as two tiles and a carrier as six.
 bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters) {
