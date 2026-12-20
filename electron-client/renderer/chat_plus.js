@@ -131,7 +131,82 @@
     skull: ['dead', 'death', 'bones', 'rekt'],
     ghost: ['spooky', 'boo', 'phantom', 'vanish'],
   });
+  const emojiLabels = Object.freeze({
+    ant: 'Ant',
+    soldierant: 'Soldier Ant',
+    bomberant: 'Bomber Ant',
+    fireant: 'Fire Ant',
+    swimmerant: 'Swimmer Ant',
+    thiefant: 'Thief Ant',
+    bomb: 'Ants Bomb',
+    anthill: 'Anthill',
+    pretzel: 'Pretzel',
+    lunchbox: 'Lunchbox',
+    pizza: 'Pizza',
+    explosion: 'Explosion',
+    fight: 'Fight',
+    shield: 'Shield',
+    splash: 'Splash',
+    hourglass: 'Hourglass',
+    players: 'Players',
+    unlocked: 'Unlocked',
+    thumbsup: 'Thumbs Up',
+    thumbsdown: 'Thumbs Down',
+    lol: 'Laugh',
+    rofl: 'ROFL',
+    wink: 'Wink',
+    hearteyes: 'Heart Eyes',
+    cool: 'Cool',
+    smirk: 'Smirk',
+    sweat: 'Sweat Smile',
+    think: 'Thinking',
+    eyes: 'Eyes',
+    shush: 'Shush',
+    salute: 'Salute',
+    plead: 'Pleading',
+    cry: 'Crying',
+    angry: 'Angry',
+    devil: 'Devil',
+    wow: 'Mind Blown',
+    dizzy: 'Dizzy',
+    sleep: 'Sleeping',
+    clap: 'Clap',
+    wave: 'Wave',
+    flex: 'Flex',
+    heart: 'Heart',
+    brokenheart: 'Broken Heart',
+    popcorn: 'Popcorn',
+    gg: 'GG',
+    gl: 'GL',
+    wp: 'WP',
+    ez: 'EZ',
+    rip: 'RIP',
+    fire: 'Fire',
+    hundred: '100',
+    trophy: 'Trophy',
+    crown: 'Crown',
+    star: 'Star',
+    rocket: 'Rocket',
+    bolt: 'Bolt',
+    target: 'Target',
+    party: 'Party',
+    salt: 'Salt',
+    skull: 'Skull',
+    ghost: 'Ghost',
+  });
   function emojiUnicode(name) { return pack.get(name) || ''; }
+  function emojiName(tokenOrName) {
+    const raw = String(tokenOrName || '').trim();
+    if (!raw) return '';
+    if (pack.has(raw)) return raw;
+    const stripped = raw.replace(/\ufe0f/g, '');
+    return aliases.get(raw) || aliases.get(stripped) || '';
+  }
+  function emojiLabel(tokenOrName) {
+    const resolved = emojiName(tokenOrName);
+    if (resolved && emojiLabels[resolved]) return emojiLabels[resolved];
+    return 'Reaction';
+  }
   function emojiKeywords(name) {
     const out = [name];
     for (const [token, target] of aliases) {
@@ -144,8 +219,9 @@
   // Skip URLs and leave compound emoji (skin tones, joined sequences) intact.
   const emojiPattern = /\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s]+|:[a-z0-9+-]+:|(?<![\p{L}\p{N}_/])(?:>:\(|:-?[()D]|<3|B\)|:O|;-?\))(?=$|[\s.,!?;)\]])|(?<!\u200d)\p{Extended_Pictographic}\ufe0f?(?![\ufe0f\u200d\p{Emoji_Modifier}])/gu;
 
-  function appendEmojiText(container, text) {
+  function appendEmojiText(container, text, opts) {
     const doc = container.ownerDocument || document;
+    const omitTitle = Boolean(opts && opts.omitTitle);
     let start = 0;
     for (const match of text.matchAll(emojiPattern)) {
       const token = match[0];
@@ -156,7 +232,7 @@
       img.className = 'ants-emoji emoji-' + name;
       img.src = '../../assets/ui_3d/emojis/' + name + '.png';
       img.alt = token;
-      img.title = ':' + name + ':';
+      if (!omitTitle) img.title = ':' + name + ':';
       container.appendChild(img);
       start = match.index + token.length;
     }
@@ -1408,6 +1484,8 @@
     let activeMenuEl = null;
     let activeMenuCleanup = null;
     let activeReactPickerEl = null;
+    let activeReactTipEl = null;
+    let activeReactTipAnchor = null;
     let unifiedReactOpen = false; // the one emoji picker (chat_talk.js) is open in reaction mode
     let activeLongPressRow = null;
     let armedDelete = null; // { msgId, btn, row, timer }
@@ -1834,7 +1912,68 @@
       return base;
     }
 
+    function hideReactTooltip() {
+      if (activeReactTipEl && activeReactTipEl.parentNode) {
+        activeReactTipEl.parentNode.removeChild(activeReactTipEl);
+      }
+      activeReactTipEl = null;
+      activeReactTipAnchor = null;
+    }
+
+    function showReactTooltip(anchorEl, iconName, text) {
+      if (!anchorEl || !text || typeof document === 'undefined' || !document.body) return;
+      if (activeReactTipAnchor === anchorEl && activeReactTipEl) return;
+      hideReactTooltip();
+
+      const tip = createEl('div', 'chat-react-tip');
+      tip.setAttribute('role', 'tooltip');
+      if (iconName && pack.has(iconName)) {
+        const img = createEl('img', `ants-emoji emoji-${iconName} chat-react-tip-icon`);
+        img.src = `../../assets/ui_3d/emojis/${iconName}.png`;
+        img.alt = '';
+        tip.appendChild(img);
+      }
+      tip.appendChild(createEl('span', 'chat-react-tip-text', text));
+      document.body.appendChild(tip);
+      activeReactTipEl = tip;
+      activeReactTipAnchor = anchorEl;
+
+      const aRect = typeof anchorEl.getBoundingClientRect === 'function'
+        ? anchorEl.getBoundingClientRect()
+        : { left: 16, right: 44, top: 100, bottom: 128, width: 28, height: 28 };
+      const tRect = typeof tip.getBoundingClientRect === 'function'
+        ? tip.getBoundingClientRect()
+        : { width: 150, height: 28 };
+      const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
+      const tw = tRect.width || 150;
+      const th = tRect.height || 28;
+      const aw = aRect.width || (aRect.right - aRect.left) || 28;
+      const centerX = (aRect.left || 0) + aw / 2;
+      const left = Math.max(8, Math.min(vw - tw - 8, Math.round(centerX - tw / 2)));
+      let top = Math.round((aRect.top || 0) - th - 8);
+      if (top < 8) {
+        top = Math.round((aRect.bottom || ((aRect.top || 0) + 28)) + 8);
+      }
+      tip.style.left = `${left}px`;
+      tip.style.top = `${top}px`;
+    }
+
+    function bindReactTooltip(targetEl, iconName, labelText) {
+      if (!targetEl || typeof targetEl.addEventListener !== 'function') return;
+      const openTip = () => showReactTooltip(targetEl, iconName, labelText);
+      const closeTip = () => {
+        if (activeReactTipAnchor === targetEl) hideReactTooltip();
+      };
+      targetEl.addEventListener('mouseenter', openTip);
+      targetEl.addEventListener('mouseover', openTip);
+      targetEl.addEventListener('focus', openTip);
+      targetEl.addEventListener('mouseleave', closeTip);
+      targetEl.addEventListener('mouseout', closeTip);
+      targetEl.addEventListener('blur', closeTip);
+    }
+
     function closeReactPicker() {
+      hideReactTooltip();
       if (activeReactPickerEl && activeReactPickerEl.parentNode) {
         activeReactPickerEl.parentNode.removeChild(activeReactPickerEl);
       }
@@ -3078,10 +3217,13 @@
       picker.setAttribute('role', 'toolbar');
       picker.setAttribute('aria-label', 'Add reaction');
       for (const emoji of ALLOWED_REACTIONS) {
+        const iconName = emojiName(emoji);
+        const label = `React with ${emojiLabel(emoji)}`;
         const btn = createEl('button', 'chat-react-opt');
-        appendEmojiText(btn, emoji);
+        appendEmojiText(btn, emoji, { omitTitle: true });
         btn.type = 'button';
-        btn.title = `React with ${emoji}`;
+        btn.setAttribute('aria-label', label);
+        bindReactTooltip(btn, iconName, label);
         btn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           closeReactPicker();
@@ -3095,8 +3237,8 @@
       if (talk && typeof talk.canReact === 'function' && talk.canReact()) {
         const moreBtn = createEl('button', 'chat-react-opt chat-react-more-btn', '+');
         moreBtn.type = 'button';
-        moreBtn.title = 'More emoji';
         moreBtn.setAttribute('aria-label', 'More emoji');
+        bindReactTooltip(moreBtn, '', 'More emoji');
         moreBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           closeReactPicker();
@@ -3450,15 +3592,19 @@
         for (const [emoji, users] of Object.entries(reactionsObj)) {
           if (!Array.isArray(users) || users.length === 0) continue;
           const isMine = Boolean(selfName && users.some((u) => String(u).toLowerCase() === selfName.toLowerCase()));
+          const iconName = emojiName(emoji);
+          const pillLabel = `${users.join(', ')} reacted with ${emojiLabel(emoji)}`;
           const pill = createEl('button', `chat-react-pill${isMine ? ' is-mine' : ''}`);
           pill.type = 'button';
-          pill.title = `${users.join(', ')} reacted with ${emoji}`;
+          pill.setAttribute('aria-label', pillLabel);
+          bindReactTooltip(pill, iconName, pillLabel);
           const icon = createEl('span', 'chat-react-emoji');
-          appendEmojiText(icon, emoji);
+          appendEmojiText(icon, emoji, { omitTitle: true });
           pill.appendChild(icon);
           pill.appendChild(createEl('span', 'chat-react-count', String(users.length)));
           pill.addEventListener('click', (ev) => {
             ev.stopPropagation();
+            hideReactTooltip();
             if (ctx && typeof ctx.toggleReaction === 'function') {
               ctx.toggleReaction(line.id, emoji);
             }
@@ -3596,6 +3742,7 @@
       };
 
       feed.addEventListener('scroll', () => {
+        hideReactTooltip();
         closeOpenActionsRow();
         const near = isFeedNearBottom(feed);
         st.pinned = near;
@@ -3625,6 +3772,7 @@
     }
 
     function afterFeedRendered(feed, hadNewMessage) {
+      hideReactTooltip();
       if (!feed) return;
       const st = feedScrollState.get(feed);
       if (!st) {
@@ -3727,7 +3875,7 @@
 
   return {
     ALLOWED_REACTIONS,
-    emojiNames, emojiUnicode, emojiKeywords, appendEmojiText, replaceUnicodeEmojisWithShortcodes, bindEmojiMotion,
+    emojiNames, emojiUnicode, emojiName, emojiLabel, emojiKeywords, appendEmojiText, replaceUnicodeEmojisWithShortcodes, bindEmojiMotion,
     COMMANDS,
     IGNORED_STORAGE_KEY,
     isAdminRole,

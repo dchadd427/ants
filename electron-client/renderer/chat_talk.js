@@ -382,14 +382,13 @@
         function drawIcon(node, it) {
             if (!it) return;
             if (plus && typeof plus.appendEmojiText === 'function') {
-                plus.appendEmojiText(node, it.code);
+                plus.appendEmojiText(node, it.code, { omitTitle: true });
                 return;
             }
             var img = doc.createElement('img');
             img.className = 'ants-emoji emoji-' + it.id;
             img.src = '../../assets/ui_3d/emojis/' + it.id + '.png';
             img.alt = it.code;
-            img.title = it.code;
             node.appendChild(img);
         }
         function visible(list) {
@@ -420,7 +419,7 @@
                 drawIcon(b, it);
                 b.type = 'button'; b.tabIndex = -1;
                 b.setAttribute('aria-label', it.code);
-                b.setAttribute('title', it.name + ' (' + it.code + ')');
+                b.setAttribute('title', react ? 'React with ' + it.name : it.name + ' (' + it.code + ')');
                 b.setAttribute('data-emoji', it.id);
                 b.addEventListener('pointerdown', stay);
                 b.addEventListener('click', function () { at = k; choose(it); });

@@ -134,16 +134,18 @@ function fakePage() {
     const attrs = {};
     const n = {
       tagName: String(tag).toUpperCase(), nodeType: 1, children: [], parentNode: null, hidden: false, disabled: false,
-      value: '', type: '', style: {}, ownerDocument: doc, listeners: {}, _text: '',
+      value: '', type: '', style: {}, dataset: {}, ownerDocument: doc, listeners: {}, _text: '',
+      get firstChild() { return n.children[0] || null; },
       get className() { return [...cls].join(' '); },
       set className(v) { cls.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach((c) => cls.add(c)); },
       get textContent() { return n.children.length ? n.children.map((c) => c.textContent).join('') : n._text; },
       set textContent(v) { n.children.forEach((c) => { c.parentNode = null; }); n.children = []; n._text = String(v); },
-      classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c), contains: (c) => cls.has(c) },
+      classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c), contains: (c) => cls.has(c), toggle: (c, f) => (f === undefined ? (cls.has(c) ? cls.delete(c) : cls.add(c)) : (f ? cls.add(c) : cls.delete(c))) },
       setAttribute: (k, v) => { attrs[k] = String(v); },
       getAttribute: (k) => (k in attrs ? attrs[k] : null),
       detach() { if (n.parentNode) n.parentNode.children = n.parentNode.children.filter((c) => c !== n); n.parentNode = null; },
       appendChild(c) { c.detach && c.detach(); c.parentNode = n; n.children.push(c); return c; },
+      removeChild(c) { c.detach && c.detach(); return c; },
       insertBefore(c, ref) {
         c.detach && c.detach();
         c.parentNode = n;
@@ -161,6 +163,7 @@ function fakePage() {
   doc.createElementNS = (_ns, t) => node(t);
   doc.createTextNode = (t) => ({ nodeType: 3, textContent: t, detach() {} });
   doc.addEventListener = () => {};
+  doc.removeEventListener = () => {};
   doc.documentElement = node('html');
   doc.body = node('body');
   const win = {
@@ -371,4 +374,136 @@ test('both Main Hub chat and Game Room lobby chat mount the unified 61-icon pick
   const plain = talk.mount({ doc: page.doc, win: page.win, dock: { root: plainForm, field: plainField }, send: plainSend, limit: 100, emoji: false, asciiOnly: true });
   assert.equal(plain.emoji, null);
   assert.equal(plain.react({ onPick() {} }), false);
+});
+
+test('reaction picker buttons, reaction pills, and emoji picker tiles never leak raw OS Unicode tooltips and show custom PNG hover tooltips', () => {
+  const vm = require('node:vm');
+  const plusSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat_plus.js'), 'utf8');
+  const plusCss = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat_plus.css'), 'utf8');
+  assert.match(plusCss, /\.chat-react-tip\b/, 'chat_plus.css defines custom .chat-react-tip tooltip');
+  assert.match(plusCss, /\.chat-react-tip-icon\.ants-emoji\b/, 'chat_plus.css styles custom PNG icon inside tooltip');
+
+  // 1. Verify unified picker tiles (.gt-e) in both composer and reaction modes have strictly ASCII titles & zero child img.title
+  const { page, ctrl } = mountPicker();
+  fire(ctrl.emoji, 'click');
+  for (const cell of cellsOf(ctrl.pick)) {
+    const t = cell.getAttribute('title') || '';
+    const a = cell.getAttribute('aria-label') || '';
+    assert.match(t, /^[\x20-\x7e]+$/, 'composer picker tile title is strictly ASCII: ' + t);
+    assert.match(a, /^[\x20-\x7e]+$/, 'composer picker tile aria-label is strictly ASCII: ' + a);
+    for (const img of find(cell, (n) => n.tagName === 'IMG')) {
+      assert.ok(!img.title, 'picker tile img omits native title');
+    }
+  }
+  ctrl.close(false);
+  talk.openReaction({ anchor: page.node('button'), onPick() {} });
+  for (const cell of cellsOf(ctrl.pick)) {
+    const t = cell.getAttribute('title') || '';
+    assert.match(t, /^React with [\x20-\x7e]+$/, 'reaction mode tile title is strictly ASCII: ' + t);
+  }
+  talk.closeReaction();
+
+  // 2. Mount createChatPlusController in a VM DOM and verify quick-reaction buttons + message reaction pills
+  const domPage = fakePage();
+  const sandbox = {
+    window: domPage.win,
+    self: domPage.win,
+    globalThis: domPage.win,
+    document: domPage.doc,
+    localStorage: domPage.win.localStorage,
+    navigator: { userAgent: 'Electron/45', onLine: true },
+    setTimeout,
+    clearTimeout,
+  };
+  domPage.win.window = domPage.win;
+  domPage.win.document = domPage.doc;
+  domPage.win.AntsChatTalk = { canReact: () => true, openReaction: () => true, closeReaction: () => {} };
+  vm.runInNewContext(plusSrc, sandbox);
+  const cpApi = domPage.win.AntsChatPlus;
+
+  assert.equal(cpApi.emojiLabel('👍'), 'Thumbs Up');
+  assert.equal(cpApi.emojiLabel('🔥'), 'Fire');
+  assert.equal(cpApi.emojiLabel('😂'), 'Laugh');
+  assert.equal(cpApi.emojiLabel('🐜'), 'Ant');
+  assert.equal(cpApi.emojiLabel('🏆'), 'Trophy');
+  assert.equal(cpApi.emojiLabel('💀'), 'Skull');
+
+  const controller = cpApi.createChatPlusController({
+    getSelfInfo: () => ({ name: 'Alice', role: 'none', authenticated: true }),
+    getLobbyInfo: () => ({ inLobby: false }),
+    toggleReaction: () => {},
+  });
+
+  const row = controller.renderMessageRow(
+    {
+      id: 42,
+      ts: '8:00 PM',
+      tsMs: 1700000000000,
+      author: 'Bob',
+      text: 'GG!',
+      reactions: { '👍': ['Alice', 'Bob'], '🤣': ['Wren'] },
+    },
+    null,
+    { channel: 'global', knownNames: ['Alice', 'Bob', 'Wren'] }
+  );
+  domPage.doc.body.appendChild(row);
+
+  // Verify reaction pills carry zero raw Unicode title and show custom PNG tooltip on hover/focus
+  const pills = find(row, (n) => n.classList && n.classList.contains('chat-react-pill'));
+  assert.equal(pills.length, 2);
+  for (const pill of pills) {
+    assert.ok(!pill.title, 'reaction pill must not set native title');
+    assert.match(pill.getAttribute('aria-label') || '', /^[\x20-\x7e]+$/, 'reaction pill aria-label is pure ASCII');
+    for (const img of find(pill, (n) => n.tagName === 'IMG')) {
+      assert.ok(!img.title, 'reaction pill img omits native title');
+    }
+  }
+  assert.equal(pills[0].getAttribute('aria-label'), 'Alice, Bob reacted with Thumbs Up');
+  assert.equal(pills[1].getAttribute('aria-label'), 'Wren reacted with ROFL');
+
+  fire(pills[0], 'mouseenter');
+  let tips = find(domPage.doc.body, (n) => n.classList && n.classList.contains('chat-react-tip'));
+  assert.equal(tips.length, 1, 'hovering reaction pill mounts custom .chat-react-tip');
+  assert.deepEqual(imgNames(tips[0]), ['thumbsup']);
+  assert.equal(find(tips[0], (n) => n.classList && n.classList.contains('chat-react-tip-text'))[0].textContent, 'Alice, Bob reacted with Thumbs Up');
+  fire(pills[0], 'mouseleave');
+  assert.equal(find(domPage.doc.body, (n) => n.classList && n.classList.contains('chat-react-tip')).length, 0, 'leaving reaction pill removes tooltip');
+
+  // Click message "Add reaction" button to open the 6+1 quick reaction bar
+  const actBtns = find(row, (n) => n.classList && n.classList.contains('chat-msg-act-btn'));
+  const reactTrigger = actBtns.find((b) => b.getAttribute('aria-label') === 'Add reaction');
+  assert.ok(reactTrigger, 'found Add reaction trigger');
+  fire(reactTrigger, 'click');
+
+  const picker = find(domPage.doc.body, (n) => n.classList && n.classList.contains('chat-react-picker'))[0];
+  assert.ok(picker, 'quick reaction picker opened');
+  const optBtns = find(picker, (n) => n.classList && n.classList.contains('chat-react-opt'));
+  assert.deepEqual(
+    optBtns.map((b) => b.getAttribute('aria-label')),
+    [
+      'React with Thumbs Up',
+      'React with Fire',
+      'React with Laugh',
+      'React with Ant',
+      'React with Trophy',
+      'React with Skull',
+      'More emoji',
+    ]
+  );
+
+  const expectedIcons = ['thumbsup', 'fire', 'lol', 'ant', 'trophy', 'skull', ''];
+  optBtns.forEach((btn, idx) => {
+    assert.ok(!btn.title, 'quick reaction button must NEVER set native title');
+    for (const img of find(btn, (n) => n.tagName === 'IMG')) {
+      assert.ok(!img.title, 'quick reaction button img must NEVER set native title');
+    }
+    fire(btn, 'focus');
+    tips = find(domPage.doc.body, (n) => n.classList && n.classList.contains('chat-react-tip'));
+    assert.equal(tips.length, 1, 'focus/hover renders custom .chat-react-tip');
+    const tipText = find(tips[0], (n) => n.classList && n.classList.contains('chat-react-tip-text'))[0].textContent;
+    assert.equal(tipText, btn.getAttribute('aria-label'));
+    assert.deepEqual(imgNames(tips[0]), expectedIcons[idx] ? [expectedIcons[idx]] : []);
+    fire(btn, 'blur');
+  });
+  assert.equal(find(domPage.doc.body, (n) => n.classList && n.classList.contains('chat-react-tip')).length, 0);
 });
