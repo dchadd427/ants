@@ -117,7 +117,8 @@ std::string format_potg_summary(const MatchReport::Play& play, const std::string
         summary += play.loot_stolen == 1 ? " pt" : " pts";
     }
     const bool fallback = summary.empty();
-    if (fallback) summary = "clutch play";
+    if (fallback && (play.bonuses & MatchReport::kBombChain) == 0u) summary = "clutch play";
+    if ((play.bonuses & MatchReport::kBombChain) != 0u) summary += fallback ? "bomb chain" : " & bomb chain";
     if (play.seconds > 0u) {
         summary += " in " + std::to_string(play.seconds) + (play.seconds == 1u ? " sec" : " secs");
     }

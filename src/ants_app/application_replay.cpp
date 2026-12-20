@@ -469,6 +469,7 @@ void Application::replay_jump_to(uint32_t turn) {
 }
 
 void Application::replay_control(ReplayControl what, int value) {
+    if (potg_active_) return; // Skip has its own input path. Dock controls cannot seek or unlock a clip.
     if (!replay_mode_ || !replay_file_ || replay_failure_ != ReplayFailure::None) return;
     switch (what) {
         case ReplayControl::TogglePause: replay_paused_ = !replay_paused_; break;
@@ -615,7 +616,7 @@ bool Application::replay_turn(bool picture) {
     if (turn >= replay_limit()) return false;
     for (; replay_next_ < file.commands.size() && file.commands[replay_next_].turn == turn; ++replay_next_) {
         const sim::Command& cmd = file.commands[replay_next_].command;
-        if (picture) auto_camera_.observe_command(cmd);
+        if (picture && !potg_active_) auto_camera_.observe_command(cmd);
         sim_.apply_command(cmd);
     }
     sim_.tick();
@@ -985,9 +986,32 @@ bool Application::should_auto_play_potg(const MatchReport& report) const noexcep
     return report.ok && report.play.present && can_watch_play();
 }
 
-bool Application::start_potg_playback(const MatchReport::Play& play,
-                                      bool auto_triggered,
-                                      std::optional<uint32_t> explicit_start_turn) {
+Application::PotgClip Application::potg_clip(const MatchReport::Play& play, uint32_t total) noexcept {
+    constexpr uint32_t second = MatchReport::kTurnsPerSecond;
+    const uint32_t start = std::min(play.watch_turn(), total);
+    const uint32_t action = std::max(play.end_turn, play.turn) - start;
+    const uint32_t length = std::clamp(std::min(action, 20u * second) + 3u * second, 8u * second, 20u * second);
+    return {start, start + std::min(total - start, length)};
+}
+
+// Interpolate the winning seat's local action only. Fade events in and out over the maximum
+// link gap, holding the first and last framing through pre-roll and resolution.
+AutoCamera::Point Application::potg_focus(const MatchReport::Play& play, double turn) noexcept {
+    turn = std::clamp(turn, static_cast<double>(play.turn), static_cast<double>(std::max(play.turn, play.end_turn)));
+    double x = play.tile_x;
+    double y = play.tile_y;
+    double weight = 1.0;
+    for (const auto& event : play.focus) {
+        const double t = std::max(0.0, 1.0 - std::abs(turn - event.turn) / (5.0 * MatchReport::kTurnsPerSecond));
+        const double w = static_cast<double>(event.weight) * t * t * (3.0 - 2.0 * t);
+        x += event.x * w;
+        y += event.y * w;
+        weight += w;
+    }
+    return {32.0 * x / weight + 16.0, 32.0 * y / weight + 16.0};
+}
+
+bool Application::start_potg_playback(const MatchReport::Play& play, bool auto_triggered) {
     if (!play.present || !can_watch_play()) return false;
 
     if (!watching_own_match_) {
@@ -1010,22 +1034,8 @@ bool Application::start_potg_playback(const MatchReport::Play& play,
     }
     if (!replay_file_ || replay_failure_ != ReplayFailure::None) return false;
 
-    constexpr uint32_t kPotgLeadTurns = 4u * MatchReport::kTurnsPerSecond;       // 4 seconds before play.turn
-    constexpr uint32_t kPotgMinClipTurns = 7u * MatchReport::kTurnsPerSecond;    // 7 seconds minimum highlight window
-    constexpr uint32_t kPotgMaxClipTurns = 9u * MatchReport::kTurnsPerSecond;    // 9 seconds maximum highlight window
-
-    const uint32_t total = replay_file_->total_turns;
-    if (total == 0u) return false;
-    uint32_t start_turn = explicit_start_turn.has_value()
-        ? *explicit_start_turn
-        : (play.turn > kPotgLeadTurns ? play.turn - kPotgLeadTurns : 0u);
-    if (start_turn >= total && total > 0u) {
-        start_turn = total > kPotgMinClipTurns ? total - kPotgMinClipTurns : 0u;
-    }
-    const uint32_t raw_tail = std::max<uint32_t>(play.seconds + 3u, 4u) * MatchReport::kTurnsPerSecond;
-    const uint32_t lead_actual = play.turn > start_turn ? (play.turn - start_turn) : 0u;
-    const uint32_t clip_len = std::clamp<uint32_t>(lead_actual + raw_tail, kPotgMinClipTurns, kPotgMaxClipTurns);
-    const uint32_t end_turn = std::min<uint32_t>(total, start_turn + clip_len);
+    const auto [start_turn, end_turn] = potg_clip(play, replay_file_->total_turns);
+    if (start_turn >= end_turn) return false;
 
     const uint8_t seat = play.seat & 3u;
     std::string player_name = replay_file_->head.names[seat];
@@ -1047,7 +1057,7 @@ bool Application::start_potg_playback(const MatchReport::Play& play,
     potg_overlay_.team_id = seat;
     potg_overlay_.player_name = std::move(player_name);
     potg_overlay_.summary_line = ui_3d::format_potg_summary(play, ko_name);
-    potg_overlay_.clock_label = ui_3d::scorecard_format_clock(play.turn);
+    potg_overlay_.clock_label = ui_3d::scorecard_format_clock(play.peak_turn);
     potg_overlay_.progress = 0.0f;
     potg_overlay_.anim_time_sec = 0.0f;
 
@@ -1056,7 +1066,9 @@ bool Application::start_potg_playback(const MatchReport::Play& play,
     watch_focus_y_ = play.tile_y;
     replay_paused_ = false;
     replay_speed_ = 1.0f;
-    auto_camera_.set_mode(CameraMode::Auto);
+    replay_camera_locked_ = true;
+    auto_camera_.set_mode(CameraMode::Manual);
+    sync_replay_camera_guards();
     scorecard_.hide();
     update_picture();
     replay_jump_to(start_turn);
@@ -1069,6 +1081,10 @@ bool Application::start_potg_playback(const MatchReport::Play& play,
 }
 
 void Application::finish_potg_to_scorecard() {
+    if (potg_active_) {
+        replay_camera_locked_ = false;
+        sync_replay_camera_guards();
+    }
     potg_active_ = false;
     potg_auto_triggered_ = false;
     potg_overlay_.active = false;
@@ -1089,6 +1105,10 @@ void Application::skip_potg() {
 }
 
 void Application::reset_potg_and_replay_watch() {
+    if (potg_active_) {
+        replay_camera_locked_ = false;
+        sync_replay_camera_guards();
+    }
     potg_active_ = false;
     potg_auto_triggered_ = false;
     potg_start_turn_ = 0u;
@@ -1172,7 +1192,7 @@ void Application::watch_play(uint32_t turn, int32_t tile_x, int32_t tile_y) {
             play.tile_x = tile_x;
             play.tile_y = tile_y;
         }
-        (void)start_potg_playback(play, false, turn);
+        (void)start_potg_playback(play, false);
         return;
     }
     watch_focus_ = tile_x >= 0 && tile_y >= 0;

@@ -543,12 +543,19 @@ void Application::update_auto_camera(float dt) {
     camera_zoom_seen_ = camera.zoom;
     AutoCamera::Point out;
     const AutoCamera::Point middle{static_cast<double>(camera.x) + view_w / 2.0, static_cast<double>(camera.y) + view_h / 2.0};
-    if (auto_camera_.step(static_cast<double>(std::min(dt, 0.25f)) * 1000.0, middle, zoomed, out)) {
+    if (potg_active_) {
+        if (replay_jumping_) return;
+        const double turn = static_cast<double>(sim_.current_tick()) + static_cast<double>(tick_accumulator_) * MatchReport::kTurnsPerSecond;
+        out = potg_focus(watched_report_.play, turn);
+        hud_.set_camera_ring(true, static_cast<int32_t>(out.x), static_cast<int32_t>(out.y), true);
+    }
+    if (potg_active_ || auto_camera_.step(static_cast<double>(std::min(dt, 0.25f)) * 1000.0, middle, zoomed, out)) {
         const double ox = out.x - view_w / 2.0;
         const double oy = out.y - view_h / 2.0;
         const bool plain = camera.zoom == zoom::kNormal;
         camera.set_origin(plain ? std::floor(ox + 0.5) : ox, plain ? std::floor(oy + 0.5) : oy, current_level_.width(), current_level_.height());
     }
+    if (potg_active_) return;
     AutoCamera::Point hot;
     const bool shown = auto_camera_.hot_spot(hot);
     hud_.set_camera_ring(shown, static_cast<int32_t>(hot.x), static_cast<int32_t>(hot.y), auto_camera_.mode() == CameraMode::Auto);

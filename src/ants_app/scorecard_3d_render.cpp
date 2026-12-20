@@ -394,7 +394,7 @@ void draw_play_section(IRenderer& r,
     } else if (play.kills > 0u) {
         base += scorecard_kills_label(play.kills);
     } else {
-        base += "clutch play";
+        base += (play.bonuses & MatchReport::kBombChain) != 0u ? "bomb chain" : "clutch play";
     }
     const std::string dur_long = play.seconds > 0u
         ? (" in " + std::to_string(play.seconds) + (play.seconds == 1u ? " sec" : " secs"))

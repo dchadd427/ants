@@ -414,6 +414,9 @@ public:
     /// honors, the Play of the game with Watch, Match stats). Leave Game from there is what it is in a viewer: the program ends.
     bool can_watch_play() const noexcept;
     void watch_play(uint32_t turn, int32_t tile_x = -1, int32_t tile_y = -1);        // (a tile that is not on the map, -1: the view is left to the Auto camera)
+    struct PotgClip { uint32_t start, end; };
+    static PotgClip potg_clip(const MatchReport::Play& play, uint32_t total) noexcept;
+    static AutoCamera::Point potg_focus(const MatchReport::Play& play, double turn) noexcept;
     bool potg_active() const noexcept { return potg_active_; }
     void skip_potg();
     const ui_3d::PotgOverlayState& potg_overlay() const noexcept { return potg_overlay_; }
@@ -1303,7 +1306,7 @@ private:
     void replay_jump_to(uint32_t turn);
     void focus_watched_tile();                                         // the view of the viewer is put on the tile of the moment that Watch opened (the Auto camera takes over from there with the action that comes)
     bool should_auto_play_potg(const MatchReport& report) const noexcept;
-    bool start_potg_playback(const MatchReport::Play& play, bool auto_triggered, std::optional<uint32_t> explicit_start_turn = std::nullopt);
+    bool start_potg_playback(const MatchReport::Play& play, bool auto_triggered);
     void finish_potg_to_scorecard();
     void open_match_scorecard(const sim::MatchResult& result, uint8_t seat, sim::GameMode mode, const MatchReport& report, bool room_choice);
     void reset_potg_and_replay_watch();

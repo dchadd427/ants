@@ -452,25 +452,25 @@
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
   },
   {
-   "id": "a_moment_is_199_turns",
+   "id": "a_moment_is_299_turns",
    "file": "src/ants_app/match_report.cpp",
-   "old": "constexpr uint32_t kMomentTurns = 10 * MatchReport::kTurnsPerSecond;",
-   "new": "constexpr uint32_t kMomentTurns = 10 * MatchReport::kTurnsPerSecond - 1;",
+   "old": "constexpr uint32_t kMomentTurns = 15 * MatchReport::kTurnsPerSecond;",
+   "new": "constexpr uint32_t kMomentTurns = 15 * MatchReport::kTurnsPerSecond - 1;",
    "expect": "MR1.6",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
   },
   {
-   "id": "a_moment_is_201_turns",
+   "id": "a_moment_is_301_turns",
    "file": "src/ants_app/match_report.cpp",
-   "old": "constexpr uint32_t kMomentTurns = 10 * MatchReport::kTurnsPerSecond;",
-   "new": "constexpr uint32_t kMomentTurns = 10 * MatchReport::kTurnsPerSecond + 1;",
+   "old": "constexpr uint32_t kMomentTurns = 15 * MatchReport::kTurnsPerSecond;",
+   "new": "constexpr uint32_t kMomentTurns = 15 * MatchReport::kTurnsPerSecond + 1;",
    "expect": "MR1.6",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
   },
   {
-   "id": "a_kill_200_turns_after_is_in_the_moment",
+   "id": "a_kill_300_turns_after_is_in_the_moment",
    "file": "src/ants_app/match_report.cpp",
    "old": "events[last + 1].turn - events[first].turn < kMomentTurns) ++last;",
    "new": "events[last + 1].turn - events[first].turn <= kMomentTurns) ++last;",
@@ -869,7 +869,7 @@
    "id": "a_group_counts_the_kills_after_the_wipe",
    "file": "src/ants_app/match_report.cpp",
    "old": "for (const MatchStats::Kill* earlier : cluster_kills) group += close(*earlier) ? 1u : 0u;",
-   "new": "for (const ScoredEvent* ev2 : cluster) if (ev2->is_kill) group += close(*ev2->kill) ? 1u : 0u;",
+   "new": "for (const ScoredEvent* ev2 : cluster) if (ev2->kill) group += close(*ev2->kill) ? 1u : 0u;",
    "expect": "MR1.9",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
