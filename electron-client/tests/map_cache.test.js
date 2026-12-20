@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
@@ -463,6 +464,24 @@ test('dev_stack.js serveWebDistRequest serves /play, gzipped WASM with COOP/COEP
     assert.equal(rWasm.headers.get('content-encoding'), 'gzip');
     assert.equal(rWasm.headers.get('cache-control'), 'no-cache, must-revalidate');
     assert.deepEqual(Buffer.from(await rWasm.arrayBuffer()), wasmBytes);
+
+    // Incremental builds can stamp /play before packaging assets/<hash>/.
+    for (const ext of ['js', 'wasm', 'data']) {
+      const file = path.join(tmpDir, 'index.' + ext);
+      const bytes = Buffer.from('fresh-' + ext);
+      fs.writeFileSync(file, bytes);
+      const hash = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 8);
+      const url = `http://127.0.0.1:${port}/assets/${hash}/index.${ext}`;
+      const asset = await fetch(url);
+      assert.equal(asset.status, 200);
+      assert.equal(asset.headers.get('content-encoding'), null);
+      assert.deepEqual(Buffer.from(await asset.arrayBuffer()), bytes);
+      fs.writeFileSync(file, 'another build');
+      assert.equal((await fetch(url, { method: 'HEAD' })).status, 404);
+      fs.mkdirSync(path.join(tmpDir, 'assets', hash), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, 'assets', hash, 'index.' + ext), bytes);
+      assert.deepEqual(Buffer.from(await (await fetch(url)).arrayBuffer()), bytes);
+    }
 
     // Path traversal rejected cleanly with 404
     const rTrav = await fetch(`http://127.0.0.1:${port}/..%2Fpackage.json`);

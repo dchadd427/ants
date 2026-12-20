@@ -602,7 +602,7 @@
           showToast: ctx.showToast,
         },
         onBack: () => closeMatch(),
-        onWatchReplay: (fileName, mapName, btn) => watchReplay(fileName, mapName, btn),
+        onWatchReplay: ctx.onWatchReplay,
       });
     }
 
@@ -647,31 +647,6 @@
           loading = false;
           render();
         }
-      }
-    }
-
-    async function watchReplay(fileName, mapName, btn) {
-      if (!fileName) return;
-      if (btn) btn.disabled = true;
-      if (typeof ctx.onGameLaunchStart === 'function') {
-        ctx.onGameLaunchStart('replay', typeof mapName === 'string' ? mapName : '');
-      }
-      try {
-        const res = await ctx.platform.launchGame({
-          ...ctx.buildDisplayLaunchOpts(),
-          replayFile: fileName,
-        });
-        if (!res || !res.ok) {
-          if (typeof ctx.onGameLaunchStart === 'function') ctx.onGameLaunchStart('', '');
-          ctx.showToast((res && res.error) || 'Failed to launch replay.', true);
-        } else {
-          ctx.showToast(`Watching ${ctx.formatMapLabel(mapName)} replay...`);
-        }
-      } catch (err) {
-        if (typeof ctx.onGameLaunchStart === 'function') ctx.onGameLaunchStart('', '');
-        throw err;
-      } finally {
-        if (btn) btn.disabled = false;
       }
     }
 
@@ -775,7 +750,7 @@
         watchBtn.type = 'button';
         watchBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          watchReplay(replayFile, item.map, watchBtn);
+          ctx.onWatchReplay(replayFile);
         });
         actions.appendChild(watchBtn);
       } else if (item.recording === 'old') {

@@ -1445,6 +1445,7 @@ test('Track 16: First-Load Guest Welcome Card (Preview 10), auth-resolution gati
     /function getActivePlayerName\(\) \{[\s\S]*?\n  \}/.exec(appJs),
     /function getActivePlayDisplayName\(\) \{[\s\S]*?\n  \}/.exec(appJs),
     /function ensureGlobalChatAuthLock\(\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function roomChatAvailable\(\) \{[\s\S]*?\n  \}/.exec(appJs),
     /function syncGlobalChatAuthLock\(\) \{[\s\S]*?\n  \}/.exec(appJs),
     /function updateProfileHeader\(\) \{[\s\S]*?\n  \}/.exec(appJs),
   ];

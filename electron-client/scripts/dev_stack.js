@@ -167,6 +167,24 @@ function checkWebDistStaleness(distDir) {
   }
 }
 
+// Incremental builds can update play.html and the flat files before the
+// hashed copies are staged. Never serve another build under a stale hash.
+const flatAssetHashes = new Map();
+function matchingFlatAsset(distDir, pathname) {
+  const match = /^\/assets\/([a-f0-9]{8})\/(index\.(?:js|wasm|data))$/.exec(pathname);
+  if (!match) return null;
+  const file = path.join(distDir, match[2]);
+  const stat = fs.statSync(file);
+  if (!stat.isFile()) return null;
+  let entry = flatAssetHashes.get(file);
+  if (!entry || entry.mtime !== stat.mtimeMs || entry.size !== stat.size) {
+    const hash = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 8);
+    entry = { mtime: stat.mtimeMs, size: stat.size, hash };
+    flatAssetHashes.set(file, entry);
+  }
+  return entry.hash === match[1] ? file : null;
+}
+
 function serveWebDistRequest(req, res, pathname, parsedUrl, distDir) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
   let relPath = pathname;
@@ -177,15 +195,18 @@ function serveWebDistRequest(req, res, pathname, parsedUrl, distDir) {
   } else if (relPath.endsWith('/')) {
     relPath = `${relPath}index.html`;
   }
-  const target = resolveSafeSubpath(distDir, relPath);
+  let target = resolveSafeSubpath(distDir, relPath);
   if (!target) return false;
   try {
-    if (!fs.existsSync(target) || !fs.statSync(target).isFile()) return false;
+    const staged = fs.existsSync(target);
+    if (!staged) target = matchingFlatAsset(distDir, relPath);
+    if (!target || !fs.statSync(target).isFile()) return false;
     const ext = path.extname(target).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
     const acceptEnc = String(req.headers['accept-encoding'] || '').toLowerCase();
     const gzPath = `${target}.gz`;
-    const useGz = acceptEnc.includes('gzip') && fs.existsSync(gzPath) && fs.statSync(gzPath).isFile();
+    // A flat .gz sibling may still contain the previous build.
+    const useGz = staged && acceptEnc.includes('gzip') && fs.existsSync(gzPath) && fs.statSync(gzPath).isFile();
     const servePath = useGz ? gzPath : target;
     const stat = fs.statSync(servePath);
     const headers = {
@@ -5975,6 +5996,8 @@ async function main() {
         const rawHtml = fs.readFileSync(path.join(ELECTRON_DIR, 'renderer', 'index.html'), 'utf8');
         const body = Buffer.from(stampDevLobbyHtml(rawHtml), 'utf8');
         res.writeHead(200, {
+          'Cross-Origin-Opener-Policy': 'same-origin',
+          'Cross-Origin-Embedder-Policy': 'require-corp',
           'Content-Type': 'text/html; charset=utf-8',
           'Content-Length': body.length,
           'Cache-Control': 'no-store',
@@ -6009,8 +6032,10 @@ async function main() {
     ) {
       if (serveStaticFile(res, path.join(ELECTRON_DIR, 'renderer', p.slice(1)))) return;
     }
-    if (p === '/matches') {
-      if (serveStaticFile(res, path.join(REPO_ROOT, 'web', 'matches.html'))) return;
+    if (p === '/matches' || p === '/matches.html' || p === '/matches/') {
+      res.writeHead(302, { Location: '/?view=history', 'Cache-Control': 'no-store' });
+      res.end();
+      return;
     }
     if (p === '/match') {
       if (serveStaticFile(res, path.join(REPO_ROOT, 'web', 'match.html'))) return;

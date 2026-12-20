@@ -85,7 +85,7 @@ class TheRoutesRun(unittest.TestCase):
             return
         cls.tmp = tempfile.mkdtemp(prefix="ants_mp_routes.")
         html = os.path.join(cls.tmp, "html")
-        for name in ("404.html", "50x.html", "matches.html"):
+        for name in ("404.html", "50x.html", "legal.html"):
             with open(os.path.join(REPO, "web", name), "rb") as f:
                 write(os.path.join(html, name), f.read())
         write(os.path.join(html, "front", "classic.css"), b":root { --clay: #db4b13; }\n")
@@ -110,7 +110,7 @@ class TheRoutesRun(unittest.TestCase):
             return
         for _ in range(100):
             try:
-                urllib.request.urlopen("http://127.0.0.1:%d/matches" % cls.port, timeout=2).read()           # (a page that does not depend on the routes under test: a route that is broken must fail a test, not skip them all)
+                urllib.request.urlopen("http://127.0.0.1:%d/legal" % cls.port, timeout=2).read()           # (a page that does not depend on the routes under test: a route that is broken must fail a test, not skip them all)
                 return
             except Exception:
                 time.sleep(0.2)
@@ -154,8 +154,8 @@ class TheRoutesRun(unittest.TestCase):
         for address, _name in links:
             self.assertEqual(self.ask(address)[0], 200, address)
 
-    def test_a_page_has_the_headers_of_a_page_the_same_as_the_matches_page(self):
-        reference = self.ask("/matches")[1]
+    def test_a_page_has_the_headers_of_a_page_the_same_as_the_legal_page(self):
+        reference = self.ask("/legal")[1]
         for path in ("/map/treasure", "/map-library"):
             status, headers, _ = self.ask(path)
             self.assertEqual(status, 200)

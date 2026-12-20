@@ -426,8 +426,8 @@ LIVE_ROWS = [
     ("an address that is nothing, with a query", "GET", "/nothing?room=k7m2xq", (), 404, "page"),
     ("a folder of the site", "GET", "/front/", (), 404, "page"),
     ("an address that starts like a page", "GET", "/playx", (), 404, "page"),
-    ("the list of matches", "GET", "/matches?q=ann", (), 200, "page"),
-    ("the list of matches, old file, no redirect", "GET", "/matches.html?q=ann", (), 200, "page"),
+    ("the list of matches", "GET", "/matches?q=ann", (), 302, "plain"),
+    ("the list of matches, old file", "GET", "/matches.html?q=ann", (), 302, "plain"),
     ("the old list of recordings", "GET", "/watch.html", (), 301, "plain"),
     ("a match", "GET", "/match?id=x", (), 200, "page"),
     ("a match, old address", "GET", "/match.html?id=x", (), 301, "plain"),
@@ -737,7 +737,7 @@ class TheFileRuns(unittest.TestCase):
             self.assertNotIn(b"Page not found", answer.body, path)                                 # (the nginx's own short 404: nothing of the site)
             self.assertNotIn(b"a stand-in page", answer.body, path)
             self.assertIsNone(answer.get("content-security-policy"), path)
-        for path in ("/", "/play", "/matches", "/legal", "/changelog", "/mapmaker", "/front/classic.css"):
+        for path in ("/", "/play", "/match", "/legal", "/changelog", "/mapmaker", "/front/classic.css"):
             answer = fetch(self.live.port, path)
             self.assertEqual(answer.status, 200, path)                                             # (the pages and files that are the site's own: not the page of a 404)
             self.assertNotIn(b"Page not found", answer.body, path)
@@ -762,7 +762,7 @@ class TheFileRuns(unittest.TestCase):
             self.assertIsNone(answer.get("content-security-policy"), name)
 
     def test_the_policy_of_the_pages_is_self_only_without_extra_manifest_directive(self):
-        for path in ("/", "/play", "/matches", "/legal"):
+        for path in ("/", "/play", "/match", "/legal"):
             policy = parse_csp(fetch(self.live.port, path).get("content-security-policy"))
             self.assertEqual(policy["default-src"], ["'self'"], path)
             self.assertNotIn("manifest-src", policy, path)
@@ -784,7 +784,7 @@ class TheFileRuns(unittest.TestCase):
 
     def test_the_policy_of_a_page_is_read_directive_by_directive(self):
         self.assertEqual(parse_csp(fetch(self.live.port, "/").get("content-security-policy")), lobby_policy(SITE), "/")
-        for path in ("/matches", "/legal", "/match?id=x", "/changelog"):
+        for path in ("/legal", "/match?id=x", "/changelog"):
             self.assertEqual(parse_csp(fetch(self.live.port, path).get("content-security-policy")), page_policy(SITE), path)
         for path in ("/play", "/play?live=x", "/?join=/ws&room=x"):
             self.assertEqual(parse_csp(fetch(self.live.port, path).get("content-security-policy")), game_policy(SITE), path)
@@ -829,9 +829,9 @@ class TheFileRuns(unittest.TestCase):
                 self.assertIsNotNone(answer.get(name), "%s %s" % (path, name))
 
     def test_an_unchanged_page_is_still_answered_304_with_the_headers_of_the_page(self):
-        first = fetch(self.live.port, "/matches")
+        first = fetch(self.live.port, "/match")
         self.assertIn("etag", first.names())
-        again = fetch(self.live.port, "/matches", headers=(("If-None-Match", first.get("etag")),))
+        again = fetch(self.live.port, "/match", headers=(("If-None-Match", first.get("etag")),))
         self.assertEqual(again.status, 304)
         self.check("the 304", again, "page")
 
@@ -1069,7 +1069,7 @@ class TheFileRuns(unittest.TestCase):
             stock_before = f.read()
         secrets = ("ROOMSECRET1", "ROOMSECRET2", "NAMESECRET", "SEARCHSECRET", "HISTSECRET", "UNKNOWNSECRET", "REFSECRET", "COOKIESECRET", "AUTHSECRET", "XFFSECRET")
         extra = (("Referer", "https://other.example/?room=REFSECRET"), ("Cookie", "session=COOKIESECRET"), ("Authorization", "Bearer AUTHSECRET"), ("User-Agent", "agent-visible/1.0"), ("X-Forwarded-For", "1.2.3.4, XFFSECRET"))
-        asked = [("/?room=ROOMSECRET1", "/", 200), ("/play?join=/ws&room=ROOMSECRET2&name=NAMESECRET", "/play", 200), ("/matches?q=SEARCHSECRET", "/matches", 200), ("/play.html?live=SEARCHSECRET", "/play.html", 301),
+        asked = [("/?room=ROOMSECRET1", "/", 200), ("/play?join=/ws&room=ROOMSECRET2&name=NAMESECRET", "/play", 200), ("/matches?q=SEARCHSECRET", "/matches", 302), ("/play.html?live=SEARCHSECRET", "/play.html", 301),
                  ("/history?q=HISTSECRET", "/history", 200), ("/nowhere/at/all?x=UNKNOWNSECRET", "/nowhere/at/all", 404), ("/wp-login.php?x=UNKNOWNSECRET", "/wp-login.php", 404), ("/busy", "/busy", 200)]
         for target, _, _ in asked:
             fetch(self.live.port, target, headers=extra)

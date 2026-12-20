@@ -773,6 +773,11 @@ function applyDesktopResponseHeaders(details, options) {
   }
 
   const rtype = typeof details.resourceType === 'string' ? details.resourceType : '';
+  const query = parsed.searchParams;
+  const viewer = rtype === 'subFrame' && serverOrigin && parsed.pathname === '/play' &&
+    query.size === 2 && query.get('embed') === '1' && (query.get('replay') || query.get('spectate'));
+  if (viewer) return applyMapMakerEmbedResponseHeaders(details, options);
+
   if ((!rtype || rtype === 'subFrame') && /^\/mapmaker(?:\/|$)/i.test(parsed.pathname)) {
     return applyMapMakerEmbedResponseHeaders(details, options);
   }

@@ -3456,10 +3456,10 @@ function configureMapMakerEmbedHeaders() {
   if (!serverOrigin) return;
 
   // Single combined onHeadersReceived listener scoped strictly to mainWindow:
-  // - /mapmaker* (subFrame): strip X-Frame-Options & frame-ancestors so the file:// renderer can embed Map Maker while keeping all other CSP/COEP/COOP headers intact.
+  // - /mapmaker* and embedded /play (subFrame): strip X-Frame-Options & frame-ancestors so the file:// renderer can embed Map Maker while keeping all other CSP/COEP/COOP headers intact.
   // - /hub/img/<32hex>(.t)?.<jpg|png|gif> & /hub/pic/<32hex>.png (mainFrame image/xhr): allow CORP cross-origin for file:// renderer while preserving sandbox CSP & nosniff.
   session.defaultSession.webRequest.onHeadersReceived(
-    { urls: [`${serverOrigin}/mapmaker*`, `${serverOrigin}/hub/img/*`, `${serverOrigin}/hub/pic/*`], types: ['subFrame', 'image', 'xhr'] },
+    { urls: [`${serverOrigin}/play?*`, `${serverOrigin}/mapmaker*`, `${serverOrigin}/hub/img/*`, `${serverOrigin}/hub/pic/*`], types: ['subFrame', 'image', 'xhr'] },
     (details, callback) => {
       const alive = Boolean(mainWindow && !mainWindow.isDestroyed());
       const headers = applyDesktopResponseHeaders(details, {

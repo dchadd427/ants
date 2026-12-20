@@ -166,6 +166,8 @@ test('Issue #34: web/replay_page.js parses shard-prefixed live IDs and builds /h
   vm.runInNewContext(src, sandbox);
   const R = sandbox.AntsReplay;
 
+  assert.equal(R.liveIdOf('?spectate=s2%2FTREASURE-20261215-010203Z&embed=1'), 's2/TREASURE-20261215-010203Z');
+  assert.equal(R.liveIdOf('?spectate=../etc/TREASURE-20261215-010203Z'), null);
   assert.equal(R.liveIdOf('?live=TREASURE-20261215-010203Z'), 'TREASURE-20261215-010203Z');
   assert.equal(R.liveUrlOf('TREASURE-20261215-010203Z'), '/live/TREASURE-20261215-010203Z');
   assert.equal(R.liveIdOf('?live=s2/TREASURE-20261215-010203Z'), 's2/TREASURE-20261215-010203Z');

@@ -568,6 +568,13 @@
     return text.replace(/\/+$/, '');
   }
 
+  function viewerUrl(kind, id, serverUrl) {
+    const base = IS_HTTP_ORIGIN ? WEB_SERVER_URL : normalizeServerUrl(serverUrl);
+    const url = new URL('/play', base);
+    url.searchParams.set(kind === 'spectate' ? 'spectate' : 'replay', id);
+    return url.href;
+  }
+
   function createWebBridge() {
     const statusListeners = new Set();
     let verifiedRejoinOffer = null;
@@ -1713,25 +1720,9 @@
           root.location.href = tutorialUrl;
           return { ok: true, mode: 'browser', url: tutorialUrl };
         }
-        if (opts.liveId) {
-          const params = new URLSearchParams();
-          params.set('live', String(opts.liveId));
-          if (lighting) params.set('lighting', lighting);
-          appendGraphicsParams(params);
-          params.set('view', '3d');
-          const watchUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
-          openUrlInNewTabOrSelf(watchUrl);
-          return { ok: true, mode: 'browser', url: watchUrl };
-        }
-        if (opts.replayFile) {
-          const params = new URLSearchParams();
-          params.set('replay', String(opts.replayFile));
-          if (lighting) params.set('lighting', lighting);
-          appendGraphicsParams(params);
-          params.set('view', '3d');
-          const replayUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
-          root.location.href = replayUrl;
-          return { ok: true, mode: 'browser', url: replayUrl };
+        if (opts.liveId || opts.replayFile) {
+          const url = viewerUrl(opts.liveId ? 'spectate' : 'replay', opts.liveId || opts.replayFile);
+          return { ok: true, mode: 'inline', url };
         }
         if (opts.room || opts.joinUrl) {
           if (
@@ -2335,6 +2326,7 @@
   }
 
   const adapter = HAS_ELECTRON_BRIDGE ? createElectronAdapter(root.antsBridge) : createWebBridge();
+  adapter.viewerUrl = viewerUrl;
   adapter.APP_VERSION = APP_VERSION;
   adapter.computeLobbyPool = computeLobbyPool;
   adapter.parseRoomSlot = parseRoomSlot;

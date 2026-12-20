@@ -81,14 +81,11 @@ class TheFile(unittest.TestCase):
         self.assertRegex(self.conf, r"location = /four\.html \{\s*return 301 /\$is_args\$args;\s*\}")
 
     def test_the_list_of_matches_is_a_clean_address_and_the_old_watch_page_redirects_to_it(self):
-        """/matches serves matches.html (an exact location and an internal rewrite: tests/scripts/test_nginx_clean_urls.py has the rest); the old /watch.html is a 301 to /matches that keeps the query, from the map of the old addresses (no location of its own)."""
-        blocks = re.findall(r"location = /matches \{([^{}]*)\}", self.conf)
-        self.assertEqual([b.split() for b in blocks], [["rewrite", "^", "/matches.html", "last;"]])
+        for path in ("/matches", "/matches.html"):
+            blocks = re.findall(r"location = %s \{([^{}]*)\}" % re.escape(path), self.conf)
+            self.assertEqual([b.split() for b in blocks], [["return", "302", "/?view=history;"]])
         self.assertRegex(self.conf, r"\n\s*/watch\.html /matches;")
-        locations = re.findall(r"^\s*location\s+(.*?)\s*\{", self.conf, re.M)
-        self.assertEqual([l for l in locations if "matches" in l or "watch" in l], ["= /matches"])      # (no other location could catch them: the pages themselves are files of the html location)
-        for page in ("matches", "match"):
-            self.assertNotIn("location = /%s.html" % page, self.conf)            # (/live and /history are the game server's own JSON routes: the old page of the matches that run now has a redirect of its own; the .html addresses are the map's redirects)
+        self.assertNotIn("location = /match.html", self.conf)
 
     def test_the_game_page_has_no_route_of_its_own_it_is_a_file_play_html(self):
         self.assertNotIn("location = /play.html", self.conf)                               # (a file of the image: index.html copied, see the Dockerfile)

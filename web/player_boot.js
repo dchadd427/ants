@@ -510,11 +510,11 @@ var ANTS_ASSET_HASHES = {
 };
 
 var ANTS_ARGS = [], ANTS_LOCAL_FILE = '', ANTS_TEST = null, ANTS_TUTORIAL = false, ANTS_OWN_NAME = false;
-var ANTS_REPLAY_MODE = /(^|[?&])(replay|live|local)=/.test(window.location.search);
+var ANTS_REPLAY_MODE = /(^|[?&])(replay|spectate|live|local)=/.test(window.location.search);
 var ANTS_OWN_MODE = ANTS_REPLAY_MODE && /(^|[?&])local=/.test(window.location.search) && !/(^|[?&])replay=/.test(window.location.search);
 var ANTS_REPLAY_FILE = ANTS_REPLAY_MODE ? window.AntsReplay.fileOf(window.location.search) : null;
 var ANTS_LIVE_MODE = ANTS_REPLAY_MODE && !ANTS_OWN_MODE && !/(^|[?&])replay=/.test(window.location.search);
-var ANTS_EMBED = ANTS_REPLAY_MODE && !ANTS_LIVE_MODE && !ANTS_OWN_MODE && /(^|[?&])embed=1(&|$)/.test(window.location.search);
+var ANTS_EMBED = ANTS_REPLAY_MODE && !ANTS_OWN_MODE && /(^|[?&])embed=1(&|$)/.test(window.location.search);
 var ANTS_LIVE_ID = ANTS_LIVE_MODE ? window.AntsReplay.liveIdOf(window.location.search) : null;
 
 (function () {
@@ -631,6 +631,12 @@ function antsWriteIniAspect(val) {
     var rawShadows = q ? String(q.get('shadows') || '').trim().toLowerCase() : '';
     var rawFpsLimit = q ? String(q.get('fps_limit') || '').trim().toLowerCase() : '';
     var rawZoomEnabled = q ? String(q.get('zoom_enabled') || '').trim().toLowerCase() : '';
+    if (ANTS_REPLAY_MODE) {
+        rawQuality = rawQuality || antsReadIniSetting('graphics_quality').toLowerCase();
+        rawShadows = rawShadows || antsReadIniSetting('shadows').toLowerCase();
+        rawFpsLimit = rawFpsLimit || antsReadIniSetting('fps_limit').toLowerCase();
+        rawZoomEnabled = rawZoomEnabled || antsReadIniSetting('zoom_enabled').toLowerCase();
+    }
     var rawTeamColors = q ? String(q.get('team_colors') || '').trim() : '';
     if (!ANTS_TUTORIAL && /^(day|sunset|night|twilight|overcast|storm|snow)$/.test(rawLighting)) {
         ANTS_ARGS.push('--lighting', rawLighting);

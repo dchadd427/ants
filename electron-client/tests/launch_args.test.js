@@ -518,19 +518,19 @@ test('web platform bridge forwards storm and snow ambience presets in play URL a
 
   const resReplay = await win.AntsPlatform.launchGame({ replayFile: 'match.antsrep', lighting: 'storm' });
   assert.equal(resReplay.ok, true);
-  assert.equal(new URL(resReplay.url).searchParams.get('lighting'), 'storm');
+  assert.equal(new URL(resReplay.url).search, '?replay=match.antsrep');
 
   const resReplaySnow = await win.AntsPlatform.launchGame({ replayFile: 'match.antsrep', lighting: 'snow' });
   assert.equal(resReplaySnow.ok, true);
-  assert.equal(new URL(resReplaySnow.url).searchParams.get('lighting'), 'snow');
+  assert.equal(resReplaySnow.url, resReplay.url);
 
   const resBad = await win.AntsPlatform.launchGame({ map: 'TREASURE.LVL', lighting: 'blizzard' });
   assert.equal(resBad.ok, true);
   assert.equal(new URL(resBad.url).searchParams.get('lighting'), null);
-  assert.deepEqual(openedUrls, []);
+  assert.equal(openedUrls.length, 0);
 });
 
-test('web replay stays in the current tab while spectate and admin retain popup fallback', async () => {
+test('web platform bridge keeps replay and spectate inline and opens admin once', async () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const vm = require('node:vm');
@@ -570,42 +570,34 @@ test('web replay stays in the current tab while spectate and admin retain popup 
     return child;
   });
 
-  const liveRes = await winAllowed.AntsPlatform.launchGame({ liveId: 'match-42' });
-  assert.equal(liveRes.ok, true);
+  const settings = { shadows: true, zoomEnabled: true, graphicsQuality: 'high', lighting: 'storm', fpsLimit: '60' };
+  const liveRes = await winAllowed.AntsPlatform.launchGame({ liveId: 's2/match-42', ...settings });
+  const replayRes = await winAllowed.AntsPlatform.launchGame({ replayFile: 'game-99.antsrep', ...settings });
+  assert.equal(liveRes.mode, 'inline');
+  assert.equal(replayRes.mode, 'inline');
+  assert.equal(liveRes.url, 'https://play.playants.org/play?spectate=s2%2Fmatch-42');
+  assert.equal(replayRes.url, 'https://play.playants.org/play?replay=game-99.antsrep');
   assert.equal(winAllowed.location.href, 'https://play.playants.org/');
-  assert.equal(openCalls.length, 1);
-  assert.equal(openCalls[0].target, '_blank');
-  assert.equal(openCalls[0].features, undefined);
-  assert.equal(openedWindows[0].opener, null);
-  assert.equal(new URL(openCalls[0].url).searchParams.get('live'), 'match-42');
-
-  const replayRes = await winAllowed.AntsPlatform.launchGame({ replayFile: 'game-99.antsrep' });
-  assert.equal(replayRes.ok, true);
-  assert.equal(winAllowed.location.href, replayRes.url);
-  assert.equal(openCalls.length, 1);
-  assert.equal(new URL(replayRes.url).searchParams.get('replay'), 'game-99.antsrep');
+  assert.equal(openCalls.length, 0);
 
   const adminRes = await winAllowed.AntsPlatform.openAdminPage();
   assert.equal(adminRes.ok, true);
-  assert.equal(winAllowed.location.href, replayRes.url);
-  assert.equal(openCalls.length, 2);
-  assert.equal(openCalls[1].url, 'https://play.playants.org/admin');
-  assert.equal(openCalls[1].target, '_blank');
-  assert.equal(openCalls[1].features, undefined);
-  assert.equal(openedWindows[1].opener, null);
+  assert.equal(winAllowed.location.href, 'https://play.playants.org/');
+  assert.equal(openCalls.length, 1);
+  assert.equal(openCalls[0].url, 'https://play.playants.org/admin');
+  assert.equal(openCalls[0].target, '_blank');
+  assert.equal(openCalls[0].features, undefined);
+  assert.equal(openedWindows[0].opener, null);
 
   // Case 2: open() returns null (popup blocked) — must fall back to location.href = url.
   const winBlocked = makeBridgeContext(() => null);
 
   const liveBlocked = await winBlocked.AntsPlatform.launchGame({ liveId: 'match-77' });
   assert.equal(liveBlocked.ok, true);
-  assert.equal(winBlocked.location.href, liveBlocked.url);
-  assert.equal(new URL(winBlocked.location.href).searchParams.get('live'), 'match-77');
-
+  assert.equal(winBlocked.location.href, 'https://play.playants.org/');
   const replayBlocked = await winBlocked.AntsPlatform.launchGame({ replayFile: 'game-88.antsrep' });
   assert.equal(replayBlocked.ok, true);
-  assert.equal(winBlocked.location.href, replayBlocked.url);
-  assert.equal(new URL(winBlocked.location.href).searchParams.get('replay'), 'game-88.antsrep');
+  assert.equal(winBlocked.location.href, 'https://play.playants.org/');
 
   const adminBlocked = await winBlocked.AntsPlatform.openAdminPage();
   assert.equal(adminBlocked.ok, true);

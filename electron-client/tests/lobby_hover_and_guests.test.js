@@ -944,8 +944,9 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
       extractFunctionSource(APP_SRC, 'sendCustomPresence'),
       extractFunctionSource(APP_SRC, 'sendHubPresence'),
       extractAsyncOrSyncFn(APP_SRC, 'launchFromLobby'),
+      extractFunctionSource(APP_SRC, 'openViewer'),
       extractAsyncOrSyncFn(APP_SRC, 'spectateLiveMatch'),
-      'this.out = { launchFromLobby, spectateLiveMatch, sendHubPresence };',
+      'this.out = { openViewer, launchFromLobby, spectateLiveMatch, sendHubPresence };',
     ].join('\n'),
     dupSandbox
   );
@@ -956,10 +957,8 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
   assert.equal(dupState.spectateMap, '');
   assert.deepEqual(dupState.activeMatchMeta, { pub: true, solo: false, map: 'ISLANDS.LVL', slot: 2, n: 4 });
 
-  // Clicking Spectate in IPC race (gameRunning false locally, main.js rejects alreadyRunning) restores prior fields
-  dupState.gameRunning = false;
-  dupState.gameLaunchKind = 'online';
-  await dupSandbox.out.spectateLiveMatch({ id: 'live-9', map: 'TREASURE.LVL' });
+  // Replay also respects an active game without changing the lobby or launching a second game.
+  dupSandbox.out.openViewer('replay', 'match.antsrep');
   assert.equal(dupState.gameLaunchKind, 'online');
   assert.equal(dupState.spectateMap, '');
 
@@ -972,17 +971,6 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
   assert.deepEqual(dupState.activeMatchMeta, { pub: true, solo: false, map: 'ISLANDS.LVL', slot: 2, n: 4 });
   assert.deepEqual(dupSent[dupSent.length - 1], { t: 'here', at: 'play', pub: true, map: 'ISLANDS.LVL', n: 4, slot: 2 });
 
-  // onGameLaunchStart ignores overwrites while gameRunning === true
-  const onGameLaunchStartMatch = /onGameLaunchStart:\s*\(kind, mapName\) => \{[\s\S]*?\n    \},/.exec(APP_SRC);
-  assert.ok(onGameLaunchStartMatch, 'onGameLaunchStart handler exists in app.js');
-  const gsSandbox = { state: dupState, sendHubPresence: () => {} };
-  vm.runInNewContext(`this.fn = ${onGameLaunchStartMatch[0].replace(/^onGameLaunchStart:\s*/, '').replace(/,\s*$/, '')}`, gsSandbox);
-  gsSandbox.fn('replay', 'SMALL.LVL');
-  assert.equal(dupState.gameLaunchKind, 'online');
-  assert.equal(dupState.spectateMap, '');
-  gsSandbox.fn('', '');
-  assert.equal(dupState.gameLaunchKind, 'online');
-  assert.deepEqual(dupState.activeMatchMeta, { pub: true, solo: false, map: 'ISLANDS.LVL', slot: 2, n: 4 });
 });
 
 test('Sidebar reconciliation, priv/solo fidelity, and Hub full/starting/reserved/private room cards', () => {
