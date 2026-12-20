@@ -2,7 +2,8 @@
 
 #include "ants_ai/commander_bot.hpp"
 #include "ants_ai/fight_plan.hpp"
-#include "ants_ai/gate_info.hpp"
+#include "ants_ai/gate_task.hpp"
+#include "ants_ai/standard_tasks.hpp"
 #include "ants_ai/island_info.hpp"
 #include "ants_ai/island_expedition.hpp"
 #include "ants_ai/island_ferry.hpp"
@@ -16,7 +17,7 @@ namespace ants::ai {
 struct CommanderBot::State {
     using Tile = sim::TileCoord;
     using Type = sim::AntType;
-    enum class Role { Economy, Assault, Thief, Fire, Bomber, Swimmer, Expedition, Ferry, Link, Recruit };
+    enum class Role { Economy, Assault, Thief, Fire, Bomber, Swimmer, Expedition, Ferry, Link, Recruit, Vault };
     enum class Action { Harvest, GoToSite, Plant, Return, Raid, Bridge, Extinguish, Ignite, Heal };
     struct Member {
         Role role{Role::Economy};
@@ -49,7 +50,16 @@ struct CommanderBot::State {
     FerryTask ferry{16};
     FlowerLinkTask link{17, tactics};
     SwarmTask recruits{18, tactics};
+    RaidTask raiders{12, tactics};
+    GateGoalTask breach{19, tactics};
     GateInfo gates;
+    bool sealed{}, minefield{}, long_haul{};
+    std::map<uint32_t, Flight> flights;
+    bool vault_orders(const BotView& v, Orders& out);
+    bool vault(const BotView& v, Orders& out, const AntView& a);
+    bool relay(const BotView& v, Orders& out, const AntView& carrier);
+    bool regroup(const BotView& v, const AntView& a);
+    bool safe_launch(const BotView& v, const AntView& a, Tile bomb) const;
     IslandInfo islands;
     std::map<uint32_t, Member> members;
     SquadPhase phase{SquadPhase::Assemble};

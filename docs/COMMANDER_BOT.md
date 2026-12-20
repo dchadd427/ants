@@ -2,6 +2,20 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 3 — vaults and relays
+
+The commander classifies the opening using hill access, pile approaches, gates and flight components. It preserves takeoff geometry while a planted bomb occupies its site. On mixed maps it can switch from walking to a round trip after local piles run out. A minefield can require a gate breach before the first pickup.
+
+Squads reserve expedition, gate, bridge and ferry work. Bomber micro stages a plant and a separate hop, selects a return flight with cargo, or sets up a carrier relay. At the last click, `issue()` admits a deliberate hop only for an eligible stationary ant beside the bomb. It recomputes the chain, requires HP above the total cost and checks landings again. Ordinary avoidance, the pending order limit and focus timing still apply outside this exception. Commander tests cover both wall and water returns, carrier launch, lethal damage and a flooded landing.
+
+### What the trials changed
+
+* Timed token clicks missed the focus window. Reserve pickups against harvest reassignment and let a scout reach an adjacent Thief. On long walks, unrestricted recruiting won 6/10 on GAUNTLET against Standard and 0/10 against Rusher. Waiting for enemy specialists won 0/10 and 4/10. Proximity triggers were inconsistent. A six-second opening followed by recruitment in response to visible specialists won 4/10 and 6/10.
+* One or three early Swimmers, spare expedition crews, sending free workers over new bridges and sweeping deposit delays from 25 to 110 ticks did not solve island congestion. Start with two Swimmers and divert bridge effort to loaded ants after tick 8,000. Immediate returns can waste HP. Waiting for a link can strand cargo, so allow a late self-return. An earlier 10.5% idle trial left carriers waiting. Empty-handed idle alone cannot measure delivery.
+* Remote launches on a minefield could exhaust bombs and isolate the crew. Gate routing and flower recruitment help, but POPcOrN still has scoreless openings. Keep timed chain tricks disabled.
+
+Hard score duels against Standard, seeds 1–5 in both seats, improved from 15 to 22 wins in 60 official games. SMALL gained two wins, GAUNTLET four and ISLANDS one. The two TINY/TREASURE blocks retained 60 and 57 wins per 100 games. HELLRAISER finished 5 wins, 2 draws and 3 losses. POPcOrN finished 2 wins, 3 draws and 5 losses. ISLANDS Bomber idle fell from 83.74% to 12.99%, while average score fell from 1,963 to 1,841 against Standard's 2,852. Prioritize carrier wait time and POPcOrN startup reliability before considering promotion.
+
 ## Run the comparison
 
 Build `bot_arena` and `test_ai` with CMake. From a Release build, run the following with the executables on the path.

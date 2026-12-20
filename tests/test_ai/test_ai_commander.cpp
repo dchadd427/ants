@@ -208,4 +208,69 @@ void run_commander_tests() {
         ASSERT_TRUE(sim.get_player_score(0) > 0);
         ASSERT_TRUE(rig.proposed_count(CommandType::GroupSpecial) == 0);
     } TEST_END();
+
+    TEST_CASE("Commander 6. A lone Bomber harvests beyond a wall or water and flies home with cargo") {
+        for (auto barrier : {sim::TERRAIN_OBSTACLE, sim::TERRAIN_WATER}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            for (int y = 0; y < 60; ++y) sim.set_terrain(20, y, barrier);
+            sim.spawn_unit(0, sim::AntType::Bomber, {17, 12});
+            add_pile(sim, 24, 12, 20, 5);
+            Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard));
+            rig.run(2000);
+            ASSERT_TRUE(rig.proposed_count(CommandType::GroupSpecial) >= 2);
+            ASSERT_TRUE(sim.get_player_score(0) > 0);
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander 7. No launch when one blast would be lethal") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        for (int y = 0; y < 60; ++y) sim.set_terrain(20, y, sim::TERRAIN_OBSTACLE);
+        const auto id = sim.spawn_unit(0, sim::AntType::Bomber, {24, 12});
+        sim.get_unit(id).hp = 2;
+        add_pile(sim, 28, 12, 20, 5);
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard));
+        rig.run(400);
+        ASSERT_TRUE(rig.proposed_count(CommandType::GroupSpecial) == 0);
+        ASSERT_TRUE(sim.get_unit(id).hp == 2);
+    } TEST_END();
+
+    TEST_CASE("Commander 8. The Bomber plants for a loaded teammate stranded beyond a wall") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        for (int y = 0; y < 60; ++y) sim.set_terrain(20, y, sim::TERRAIN_OBSTACLE);
+        const auto carrier = sim.spawn_unit(0, sim::AntType::Worker, {23, 12});
+        sim.set_unit_holding_for_scenario(carrier, 50);
+        sim.spawn_unit(0, sim::AntType::Bomber, {24, 10});
+        add_pile(sim, 26, 12, 20, 5);
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard));
+        rig.run(2200);
+        ASSERT_TRUE(rig.proposed_count(CommandType::GroupSpecial) > 0);
+        ASSERT_TRUE(sim.get_player_score(0) >= 50);
+    } TEST_END();
+
+    TEST_CASE("Commander 9. A flooded landing cancels a planted launch") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        for (int y = 0; y < 60; ++y) sim.set_terrain(20, y, sim::TERRAIN_OBSTACLE);
+        const auto id = sim.spawn_unit(0, sim::AntType::Bomber, {17, 12});
+        add_pile(sim, 24, 12, 20, 5);
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard));
+        bool flooded = false;
+        rig.after_sim_tick = [&]() {
+            if (flooded || rig.sent.empty() || rig.sent.back().second.type != CommandType::GroupSpecial) return;
+            for (int y = 0; y < 60; ++y) {
+                for (int x = 21; x <= 23; ++x) sim.set_terrain(x, y, sim::TERRAIN_WATER);
+            }
+            flooded = true;
+        };
+        rig.run(400);
+        ASSERT_TRUE(flooded);
+        ASSERT_TRUE(sim.get_unit(id).hp == 10);
+        for (const auto& entry : rig.sent) {
+            const auto& c = entry.second;
+            if (c.type == CommandType::GroupMove) ASSERT_TRUE(!sim.grid().has_bomb_at({c.tile_x, c.tile_y}));
+        }
+    } TEST_END();
 }

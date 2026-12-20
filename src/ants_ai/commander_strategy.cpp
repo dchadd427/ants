@@ -37,7 +37,37 @@ void CommanderBot::State::command(const BotView& v) {
     if (!brawl && (opening || v.fog_of_war() || gates.bomb_cell_count() != static_cast<int32_t>(v.bombs().size()) ||
                    gates.fire_cell_count() != static_cast<int32_t>(v.fire_walls().size()))) {
         gates = GateInfo::analyse(map, v.grid(), v.seat());
-        islands = IslandInfo::analyse(map, v.grid(), v.seat());
+        // Keep the take-off geometry when a planted bomb covers its own site.
+        if (opening || v.fog_of_war()) islands = IslandInfo::analyse(map, v.grid(), v.seat());
+    }
+    if (opening && !brawl) {
+        sealed = gates.walled();
+        long_haul = !sealed && !map.piles().empty() && std::none_of(map.piles().begin(), map.piles().end(), [&](const auto& p) {
+            const auto& path = p.approach[v.seat()];
+            return path.reachable() && path.cost < 700;
+        });
+        minefield = sealed && gates.bomb_cell_count() > 0;
+        tactics.gate_map = minefield;
+    }
+    // A mixed map can run out of local food before its walled pockets.
+    // Switch only if there is a pilot and a round trip to a live pile.
+    if (!brawl && !sealed && !islands.flights().empty() && !v.piles().empty() &&
+        std::any_of(v.mine().begin(), v.mine().end(), [](const AntView& a) { return a.type == Type::Bomber; }) &&
+        std::none_of(v.piles().begin(), v.piles().end(), [&](const PileView& p) {
+            const auto* info = map.pile(p.index);
+            return !info || info->approach[v.seat()].reachable();
+        })) {
+        const auto home = map.hill_component(v.seat());
+        for (const auto& side : islands.components()) {
+            if (side.piles.empty() || side.id == home ||
+                std::none_of(v.piles().begin(), v.piles().end(), [&](const PileView& p) {
+                    return std::find(side.piles.begin(), side.piles.end(), p.index) != side.piles.end();
+                })) continue;
+            if (!islands.flights_between(home, side.id).empty() && !islands.flights_between(side.id, home).empty()) {
+                sealed = true;
+                break;
+            }
+        }
     }
     bridge = mine = fire = raid = Tile{-1, -1};
     for (const auto& gate : gates.piles()) {
@@ -122,7 +152,9 @@ void CommanderBot::State::command(const BotView& v) {
         }
     }
 
-    allocate(v, budget);
+    if (long_haul) budget.thieves = 0;
+    if (crossing.active() && !sealed) budget.swimmers = 0;
+    allocate(v, sealed ? Budget{} : budget);
 }
 
 void CommanderBot::State::allocate(const BotView& v, Budget budget) {

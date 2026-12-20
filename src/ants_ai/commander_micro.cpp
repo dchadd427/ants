@@ -254,6 +254,19 @@ bool CommanderBot::State::bomber(const BotView& v, Orders& out, const AntView& a
 }
 
 bool CommanderBot::State::pickup(const BotView& v, Orders& out) {
+    if (long_haul) {
+        // A ring of tokens can block a central Thief. Follow the first
+        // pickup with its neighbour before releasing the ant to harvest.
+        for (const auto& a : v.mine()) {
+            if (!a.idle() || a.holding || a.type == Type::Thief) continue;
+            for (const auto& p : v.powerups()) {
+                if (p.kind != Type::Thief || p.standing_ant || a.tile.chebyshev_dist(p.tile) > 1) continue;
+                Orders order;
+                order.pick_up(a.id, p.tile);
+                if (issue(v, out, order.intents().front())) return true;
+            }
+        }
+    }
     const PowerUpView* choice = nullptr;
     const AntView* worker = nullptr;
     int32_t distance = 1000000;
@@ -261,12 +274,16 @@ bool CommanderBot::State::pickup(const BotView& v, Orders& out) {
         const bool disarm = p.kind == Type::Bomber && mine.x >= 0 && v.grid().has_bomb_at(mine);
         const bool steal = p.kind == Type::Thief && plan.goal == ColonyGoal::Endgame && raid.x >= 0;
         if (p.kind != Type::Fire && p.kind != Type::Swimmer && p.kind != Type::Combat && !disarm && !steal) continue;
-        if (pickup_after[p.kind] > v.tick() || p.standing_team != 255 || (p.kind == Type::Swimmer && bridge.x < 0) ||
+        if ((!long_haul && pickup_after[p.kind] > v.tick()) || p.standing_team != 255 || (p.kind == Type::Swimmer && bridge.x < 0) ||
             (p.kind == Type::Fire && fire.x < 0 && raid.x < 0)) continue;
         if (std::count_if(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
             return a.type == p.kind;
         }) >= (p.kind == Type::Combat ? 3 : 1)) continue;
+        if (long_haul && std::any_of(members.begin(), members.end(), [&](const auto& m) {
+            return m.second.retry > v.tick() && m.second.site.chebyshev_dist(p.tile) <= 2;
+        })) continue;
         for (const auto& a : v.mine()) {
+            if ((long_haul || crossing.active()) && (v.has_pending_path(a.id) || v.tick() < members[a.id].retry)) continue;
             if (a.type != Type::Worker || !a.idle() || a.holding || members[a.id].role != Role::Economy ||
                 members[a.id].action != Action::Harvest || a.tile.chebyshev_dist(p.tile) >= distance) continue;
             distance = a.tile.chebyshev_dist(p.tile);
@@ -281,7 +298,10 @@ bool CommanderBot::State::pickup(const BotView& v, Orders& out) {
         if (v.tick() >= next_focus) pickup_after[choice->kind] = v.tick() + params.cadence;
         return false;
     }
-    pickup_after[choice->kind] = v.tick() + profile.reaction_delay + static_cast<uint64_t>(distance) * 5 + 20;
+    const auto tiles = static_cast<uint64_t>(distance);
+    if (long_haul) members[worker->id].site = choice->tile;
+    if (long_haul || crossing.active()) members[worker->id].retry = v.tick() + 120 + tiles * 12;
+    pickup_after[choice->kind] = v.tick() + profile.reaction_delay + tiles * 5 + 20;
     return true;
 }
 
