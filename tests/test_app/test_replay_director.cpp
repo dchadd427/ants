@@ -163,13 +163,17 @@ struct RecordedSample {
     assets::LevelData level;
 };
 
-RecordedSample record_bot_sample(uint32_t turns = 420u) {
+RecordedSample record_bot_sample(uint32_t turns = 420u, bool fog = false) {
     RecordedSample out;
     const std::string map_path = std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL";
     if (!out.level.load_from_file(map_path)) return out;
 
     sim::SimulationEngine engine;
     engine.init(out.level, 1337u, uint8_t{0x0Fu});
+    if (fog) {
+        engine.set_fog_mode(sim::FogMode::Tactical3State);
+        engine.set_fog_of_war_enabled(true);
+    }
 
     replay::Header head;
     head.venue = "local test";
@@ -179,7 +183,8 @@ RecordedSample record_bot_sample(uint32_t turns = 420u) {
     head.map_hash = net::hash_bytes(mbytes.data(), mbytes.size());
     head.seed = 1337u;
     head.roster = 0x0Fu;
-    head.fog = false;
+    head.fog = fog;
+    head.fog_mode = fog ? static_cast<uint8_t>(sim::FogMode::Tactical3State) : uint8_t{0};
     head.names = {"GreenAce", "RedBaron", "BlueSpark", "BlackOps"};
     head.recorder_seat = 0;
 
@@ -580,6 +585,80 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(app.replay_value(ReplayValue::CameraLock), 0);
             app.replay_control(ReplayControl::SetCamera, 1);
             ASSERT_EQ(app.replay_value(ReplayValue::FollowPlayer), kReplayFollowAuto);
+            // Non-FoW live match omits Vision controls by default
+            ASSERT_FALSE(app.hud().hud_3d().replay_dock_state().show_vision_controls());
+
+            app.shutdown();
+        }
+
+        // Part C: Fog-of-War Live Spectate & Replay clicking VisionPlayer1 eye toggle masks world & HUD to Red's FoW (#473)
+        {
+            const RecordedSample fow_sample = record_bot_sample(140u, true);
+            ASSERT_FALSE(fow_sample.final_bytes.empty());
+            ScratchDir scratch;
+            const fs::path fow_path = scratch.dir / "fow_match.antsrep";
+            {
+                std::ofstream out(fow_path, std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char*>(fow_sample.final_bytes.data()),
+                          static_cast<std::streamsize>(fow_sample.final_bytes.size()));
+            }
+            Application app;
+            ApplicationConfig cfg;
+            cfg.headless = true;
+            cfg.lan_port = 0;
+            cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
+            cfg.replay_path = fow_path.string();
+            cfg.replay_live = true;
+            ASSERT_TRUE(app.init(cfg));
+
+            const ScreenLayout fb = ScreenLayout::full_bleed_size(1280, 720);
+            app.hud().set_modern_3d_hud(true);
+            app.hud().set_layout(fb);
+            for (int i = 0; i < 12; ++i) app.update_simulation(0.05f);
+
+            ASSERT_TRUE(app.hud().hud_3d().replay_dock_visible());
+            ASSERT_TRUE(app.hud().hud_3d().replay_dock_state().show_vision_controls());
+            ASSERT_EQ(app.replay_value(ReplayValue::VisionSeat), kReplayVisionAll);
+            ASSERT_FALSE(app.sim().get_world_state().fog_of_war_enabled);
+
+            int32_t red_hx = -1, red_hy = -1, green_hx = -1, green_hy = -1;
+            for (const auto& h : app.sim().get_world_state().anthills) {
+                if (h.team_id == 1u) { red_hx = static_cast<int32_t>(h.x) + 1; red_hy = static_cast<int32_t>(h.y) + 1; }
+                if (h.team_id == 0u) { green_hx = static_cast<int32_t>(h.x) + 1; green_hy = static_cast<int32_t>(h.y) + 1; }
+            }
+            ASSERT_TRUE(red_hx >= 0 && green_hx >= 0);
+
+            // Click Red's Vision eye toggle pill directly on ReplayDock3D -> switches Application + Sim + HUD to Red's FoW POV
+            ViewportCamera click_cam;
+            click_cam.set_view(fb.view());
+            const LayoutRect vr_red = app.hud().hud_3d().replay_dock().layout().btn_vision_players[1];
+            ASSERT_GT(vr_red.w, 0);
+            ASSERT_TRUE(app.hud().handle_mouse_down(vr_red.x + vr_red.w / 2, vr_red.y + vr_red.h / 2,
+                                                    SDL_BUTTON_LEFT, app.sim(), click_cam));
+            ASSERT_TRUE(app.hud().handle_mouse_up(vr_red.x + vr_red.w / 2, vr_red.y + vr_red.h / 2,
+                                                  SDL_BUTTON_LEFT, app.sim(), click_cam));
+
+            ASSERT_EQ(app.replay_value(ReplayValue::VisionSeat), 1);
+            ASSERT_EQ(app.local_player_id(), 1u);
+            ASSERT_EQ(app.hud().local_player_id(), 1u);
+            ASSERT_EQ(app.hud().hud_3d().replay_dock_state().vision_seat, 1);
+            {
+                const auto& w_red = app.sim().get_world_state();
+                ASSERT_TRUE(w_red.fog_of_war_enabled);
+                ASSERT_TRUE(w_red.fog_tactical);
+                ASSERT_TRUE(w_red.is_tile_visible(red_hx, red_hy));
+                ASSERT_FALSE(w_red.is_tile_revealed(green_hx, green_hy));
+            }
+
+            // Clicking [All] restores full observer vision
+            const LayoutRect vr_all = app.hud().hud_3d().replay_dock().layout().btn_vision_all;
+            ASSERT_GT(vr_all.w, 0);
+            ASSERT_TRUE(app.hud().handle_mouse_down(vr_all.x + vr_all.w / 2, vr_all.y + vr_all.h / 2,
+                                                    SDL_BUTTON_LEFT, app.sim(), click_cam));
+            ASSERT_TRUE(app.hud().handle_mouse_up(vr_all.x + vr_all.w / 2, vr_all.y + vr_all.h / 2,
+                                                  SDL_BUTTON_LEFT, app.sim(), click_cam));
+            ASSERT_EQ(app.replay_value(ReplayValue::VisionSeat), kReplayVisionAll);
+            ASSERT_FALSE(app.sim().get_world_state().fog_of_war_enabled);
 
             app.shutdown();
         }
@@ -1018,41 +1097,140 @@ int main(int argc, char* argv[]) {
                 renderer.end_frame();
                 ASSERT_EQ(gl::get_error(), gl::kNoError);
 
-                // Also capture Live Spectate mode dock (LIVE badge + Go Live / At Live + Player Lock)
+                // Also capture Live Spectate mode dock:
+                //   (a) Fog of War OFF (`live_spectate_dock_3d.png`): single player-name row, Vision omitted, full map & all ants visible
+                //   (b) Fog of War ON  (`live_spectate_dock_fow_3d.png`): clicking Red's Vision eye toggle masks BOTH the 3D battlefield
+                //       and the Tactical Minimap strictly to Red's Tactical 3-State Fog of War (#473)!
+                sim::SimulationEngine fow_sim;
+                fow_sim.init(sample.level, 1337u, uint8_t{0x0Fu});
+                fow_sim.set_fog_mode(sim::FogMode::Tactical3State);
+                fow_sim.set_fog_of_war_enabled(true);
+                {
+                    struct DirectSink final : public sim::CommandSink {
+                        sim::SimulationEngine& eng;
+                        explicit DirectSink(sim::SimulationEngine& e) : eng(e) {}
+                        sim::CommandResult submit(const sim::Command& c) override { return eng.apply_command(c); }
+                    } fow_sink(fow_sim);
+                    ai::BotController fow_bots(fow_sim, 1337u);
+                    std::string bot_why;
+                    for (uint8_t seat = 0; seat < 4u; ++seat) {
+                        ai::BotSpec bspec;
+                        bspec.seat = seat;
+                        bspec.kind = "standard";
+                        bspec.level = ai::Level::Hard;
+                        bspec.style = ai::Style::Aggressive;
+                        ASSERT_TRUE(fow_bots.add(bspec, fow_sink, bot_why));
+                    }
+                    for (int t = 0; t < 110; ++t) {
+                        fow_sim.tick();
+                        fow_bots.on_tick(fow_sim);
+                        (void)fow_sim.poll_audio_events();
+                        fow_sim.clear_news_events();
+                    }
+                }
+
+                // Frame camera across Red's northeast Fog-of-War vision boundary so Red's lit colony & ants sit on the
+                // bottom-left while enemy ants & shrouded terrain sit across the frontier on the top-right!
+                int32_t red_hill_px = 540, red_hill_py = 1380;
+                int32_t green_hill_tx = 45, green_hill_ty = 12;
+                for (const auto& h : fow_sim.grid().anthills()) {
+                    if (h.team_id == 1u) {
+                        red_hill_px = (static_cast<int32_t>(h.x) + 2) * 32;
+                        red_hill_py = (static_cast<int32_t>(h.y) + 2) * 32;
+                    } else if (h.team_id == 0u) {
+                        green_hill_tx = static_cast<int32_t>(h.x) + 1;
+                        green_hill_ty = static_cast<int32_t>(h.y) + 1;
+                    }
+                }
+                renderer.camera().zoom = 0.8409f;
+                renderer.camera().center_on(red_hill_px + 210, red_hill_py - 175,
+                                            sample.level.width, sample.level.height);
+
+                // (a) FoW OFF Live Spectate capture (observer sees full sunlit battlefield + all 4 colonies on Tactical Map)
+                fow_sim.set_viewing_player_id(0u);
+                fow_sim.set_observer_all_vision(true);
+                hud.set_spectator_pov_team(0u);
+                renderer.set_hud_team(0u);
+                auto live_all_snap = fow_sim.get_world_state();
+                live_all_snap.player_scores = {340, 415, 290, 185};
+                ASSERT_FALSE(live_all_snap.fog_of_war_enabled);
+
                 ds.is_live = true;
                 ds.at_live_edge = true;
                 ds.turn = 5920u;
                 ds.limit_turns = 5960u;
                 ds.speed_100 = 100;
-                ds.follow_target = FollowTarget::Player0;  // Locked onto Green!
+                ds.follow_target = FollowTarget::Player1;  // Following Red
+                ds.fog_of_war_enabled = false;
+                ds.match_has_fog = false;
+                ds.vision_seat = kReplayVisionAll;
                 hud.set_replay_dock_state(ds);
-                hud.handle_mouse_motion(10, 10, sim, renderer.camera());  // clear hover
+                hud.handle_mouse_motion(10, 10, fow_sim, renderer.camera());  // clear hover
 
                 renderer.pin_animation_clock(550u);
                 renderer.begin_frame();
-                renderer.render_world(snap, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
-                hud.render(renderer, archive, snap, renderer.camera());
+                renderer.render_world(live_all_snap, fow_sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                hud.render(renderer, archive, live_all_snap, renderer.camera());
                 if (!dump_dir.empty()) {
                     renderer.request_screenshot(dump_dir + "/live_spectate_dock_3d.png");
                 }
                 renderer.end_frame();
                 ASSERT_EQ(gl::get_error(), gl::kNoError);
 
-                // Also capture Fog-of-War ON Live Spectate dock (single player-name row + compact eye Vision toggles, #473)
+                // (b) FoW ON Live Spectate capture: enable FoW dock, wire real SetVisionSeat callback, and click Red's eye toggle!
                 ds.fog_of_war_enabled = true;
                 ds.match_has_fog = true;
-                ds.vision_seat = 1;  // Solo Fog-of-War POV on Red!
+                ds.vision_seat = kReplayVisionAll;
                 hud.set_replay_dock_state(ds);
+                hud.set_on_replay_dock_command([&](const hud_3d::ReplayDockCommand& c) {
+                    if (c.kind == hud_3d::ReplayDockCommandKind::SetVisionSeat) {
+                        ds.vision_seat = c.value;
+                        if (c.value >= 0 && c.value < 4) {
+                            const uint8_t seat = static_cast<uint8_t>(c.value);
+                            fow_sim.set_viewing_player_id(seat);
+                            fow_sim.set_observer_all_vision(false);
+                            hud.set_spectator_pov_team(seat);
+                            renderer.set_hud_team(seat);
+                        } else {
+                            fow_sim.set_viewing_player_id(0u);
+                            fow_sim.set_observer_all_vision(true);
+                            hud.set_spectator_pov_team(0u);
+                            renderer.set_hud_team(0u);
+                        }
+                        hud.set_replay_dock_state(ds);
+                    }
+                });
+
+                const LayoutRect red_eye = hud.hud_3d().replay_dock().layout().btn_vision_players[1];
+                ASSERT_GT(red_eye.w, 0);
+                ASSERT_TRUE(hud.handle_mouse_down(red_eye.x + red_eye.w / 2, red_eye.y + red_eye.h / 2,
+                                                  SDL_BUTTON_LEFT, fow_sim, renderer.camera()));
+                ASSERT_TRUE(hud.handle_mouse_up(red_eye.x + red_eye.w / 2, red_eye.y + red_eye.h / 2,
+                                                SDL_BUTTON_LEFT, fow_sim, renderer.camera()));
+                hud.handle_mouse_motion(10, 10, fow_sim, renderer.camera());  // clear hover
+                ASSERT_EQ(ds.vision_seat, 1);
+
+                auto live_red_fow_snap = fow_sim.get_world_state();
+                live_red_fow_snap.player_scores = {340, 415, 290, 185};
+                ASSERT_TRUE(live_red_fow_snap.fog_of_war_enabled);
+                ASSERT_TRUE(live_red_fow_snap.fog_tactical);
+                ASSERT_FALSE(live_red_fow_snap.is_tile_revealed(green_hill_tx, green_hill_ty));
 
                 renderer.pin_animation_clock(575u);
                 renderer.begin_frame();
-                renderer.render_world(snap, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
-                hud.render(renderer, archive, snap, renderer.camera());
+                renderer.render_world(live_red_fow_snap, fow_sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                hud.render(renderer, archive, live_red_fow_snap, renderer.camera());
                 if (!dump_dir.empty()) {
                     renderer.request_screenshot(dump_dir + "/live_spectate_dock_fow_3d.png");
                 }
                 renderer.end_frame();
                 ASSERT_EQ(gl::get_error(), gl::kNoError);
+
+                // Restore default HUD/renderer team before custom colony color showcase check
+                hud.set_on_replay_dock_command(nullptr);
+                hud.set_spectator_pov_team(0u);
+                renderer.set_hud_team(0u);
+                renderer.camera().zoom = 1.0f;
 
                 // Also verify live Custom Colony Colors (Purple/Gold/Cyan/Pink) + silky sub-texel bilinear PCF shadows
                 CustomTeamColors custom_cols{};
