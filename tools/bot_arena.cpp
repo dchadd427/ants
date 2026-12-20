@@ -222,7 +222,7 @@ void print_usage(std::FILE* to) {
         "Plays matches of computer players headless with the real engine. See the top of tools/bot_arena.cpp and docs/BOTS.md.\n"
         "  --map NAMES        shipped maps by name (TINY SMALL MEDIUM GAUNTLET TREASURE ISLANDS, or 'shipped') or .LVL paths, comma separated (default TINY)\n"
         "  --seeds A..B       \"3\", \"1..8\" or \"1,4,9..12\" (default 1)\n"
-        "  --seat N=SPEC      a bot on seat N (0 to 3); SPEC is KIND, KIND:LEVEL, LEVEL, KIND:LEVEL:STYLE or LEVEL:STYLE (kinds idle worker standard and the bench bots aggressor aggressor2\n"
+        "  --seat N=SPEC      a bot on seat N (0 to 3); SPEC is KIND, KIND:LEVEL, LEVEL, KIND:LEVEL:STYLE or LEVEL:STYLE (kinds idle worker standard commander and the bench bots aggressor aggressor2\n"
         "                     saboteur doser rival rusher gang gang2 human predator turtle aggr1 .. aggr9; levels easy medium hard; styles aggressive economic raider defensive random, standard bots only: Hard plays aggressive or raider).\n"
         "                     KIND may be standard+K=V,K=V: a standard bot with its own tuning (see --tune). Default: four standard bots at medium level. %s.\n"
         "  --game-mode M      highest-score (the original's game, default) or 187 (no food, the kills are the score)\n"
@@ -283,7 +283,7 @@ bool parse_seat(const std::string& text, ai::BotSpec& out, std::string& err) {
     std::string bench_kind = "aggressor";
     std::vector<std::string> parts = split(spec, ':');
     for (size_t i = 1; i < parts.size(); ++i) {
-        const std::string bench = ai::bench::bench_kind_of(parts[i]);                  // aggressor, ..., gang (any case): a bench bot of tools/bench_aggressor.hpp
+        const std::string bench = upper(parts[i]) == "COMMANDER" ? "commander" : ai::bench::bench_kind_of(parts[i]);                  // aggressor, ..., gang (any case): a bench bot of tools/bench_aggressor.hpp
         if (!bench.empty()) {
             aggressor = true;
             bench_kind = bench;
@@ -344,6 +344,7 @@ void apply_tuning(ai::LevelPlan& plan, const std::vector<std::pair<std::string, 
 }
 
 std::unique_ptr<ai::Bot> arena_factory(const ai::BotSpec& spec) {
+    if (spec.kind == "commander") return std::make_unique<ai::CommanderBot>(spec.level);
     if (spec.kind.rfind("standard+", 0) == 0) {                                      // a tuned standard bot: the tuning of this seat over the global one
         std::vector<std::pair<std::string, int64_t>> keys;
         if (!tuning_of(spec, keys)) return nullptr;
@@ -599,7 +600,7 @@ bool same_match(const ai::ArenaResult& a, const ai::ArenaResult& b) {
         const ai::ArenaSeatResult& x = a.seats[i];
         const ai::ArenaSeatResult& y = b.seats[i];
         if (x.spec.seat != y.spec.seat || x.runs != y.runs || x.score != y.score || x.shown_score != y.shown_score || x.ants != y.ants || x.eggs != y.eggs || x.hatched != y.hatched ||
-            x.banked != y.banked || x.raided != y.raided || x.kills != y.kills || x.losses != y.losses || x.stats.decisions != y.stats.decisions || x.stats.intents != y.stats.intents ||
+            x.commander.counters() != y.commander.counters() || x.banked != y.banked || x.raided != y.raided || x.kills != y.kills || x.losses != y.losses || x.stats.decisions != y.stats.decisions || x.stats.intents != y.stats.intents ||
             x.stats.released != y.stats.released || x.stats.expired != y.stats.expired || x.stats.pruned != y.stats.pruned || x.stats.superseded != y.stats.superseded ||
             x.stats.filtered != y.stats.filtered || x.stats.rejected != y.stats.rejected || x.stalls != y.stalls || x.cantgo != y.cantgo || x.cantgo_began != y.cantgo_began ||
             x.orders != y.orders || x.attack_orders != y.attack_orders || x.bombs_planted != y.bombs_planted || x.fires_lit != y.fires_lit || x.war_ticks != y.war_ticks || x.fire_hunts != y.fire_hunts || x.mines_planted != y.mines_planted || x.ramp_unjams != y.ramp_unjams || x.rushes != y.rushes || x.rush_ticks != y.rush_ticks || x.rush_attacks != y.rush_attacks || x.refused_orders != y.refused_orders || x.refused_again != y.refused_again || x.took != y.took || x.took_at_flowers != y.took_at_flowers || x.ant_ticks != y.ant_ticks || x.idle_ticks != y.idle_ticks || x.after_ant_ticks != y.after_ant_ticks || x.after_idle_ticks != y.after_idle_ticks || x.idle_long_ticks != y.idle_long_ticks || x.after_idle_long_ticks != y.after_idle_long_ticks || x.bridge_orders != y.bridge_orders || x.raids != y.raids || x.raid_points != y.raid_points || x.steals != y.steals || x.steal_points != y.steal_points || x.stuck_ants != y.stuck_ants || x.stuck_ticks != y.stuck_ticks || x.stuck_looping != y.stuck_looping || x.stuck_blocked != y.stuck_blocked || x.stuck_carriers != y.stuck_carriers || x.intrusions != y.intrusions || x.intruder_ticks != y.intruder_ticks || x.intruder_kills != y.intruder_kills || !(x.expedition == y.expedition) || !(x.miner_flight == y.miner_flight) || !(x.idle_batch == y.idle_batch) || !(x.fight_batch == y.fight_batch)) {
@@ -666,7 +667,7 @@ ai::ArenaSpec spec_of(const Options& o, const LoadedMap& m, const Job& j, bool r
     s.game_mode = o.game_mode;
     s.teams = o.teams;
     s.record = record;
-    s.extra_kinds = {"aggressor", "aggressor2", "saboteur", "doser", "rival", "rusher", "gang", "gang2", "human", "predator", "turtle", "aggr1", "aggr2", "aggr3", "aggr4", "aggr5", "aggr6", "aggr7", "aggr8", "aggr9"};
+    s.extra_kinds = {"commander", "aggressor", "aggressor2", "saboteur", "doser", "rival", "rusher", "gang", "gang2", "human", "predator", "turtle", "aggr1", "aggr2", "aggr3", "aggr4", "aggr5", "aggr6", "aggr7", "aggr8", "aggr9"};
     for (const ai::BotSpec& b : j.bots) {
         if (b.kind.rfind("standard+", 0) == 0) s.extra_kinds.push_back(b.kind);
     }
@@ -1174,6 +1175,20 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
             j.field("first_start", s.miner_flight.first_start);
             j.field("first_landing", s.miner_flight.first_landing);
             j.end_object();
+            if (s.spec.kind == "commander") {
+                const auto& c = s.commander;
+                const double minutes = static_cast<double>(std::max<uint64_t>(1, r.result.ticks)) / 1200.0;
+                j.field("owner_flips_per_min", static_cast<double>(c.owner_flips) / minutes, 6);
+                j.field("goal_switches_per_min", static_cast<double>(c.goal_switches) / minutes, 6);
+                if (c.bomber_samples)
+                    j.field("bomber_idle_percent", 100.0 * static_cast<double>(c.bomber_idle) / static_cast<double>(c.bomber_samples), 6);
+                j.field("owner_flips", c.owner_flips);
+                j.field("goal_switches", c.goal_switches);
+                j.field("solo_engagements", c.solo_engagements);
+                j.field("simultaneous_violations", c.simultaneous_violations);
+                j.field("bomber_idle", c.bomber_idle);
+                j.field("bomber_samples", c.bomber_samples);
+            }
             j.field("decisions", uint64_t{s.stats.decisions});
             j.field("intents", uint64_t{s.stats.intents});
             j.field("released", uint64_t{s.stats.released});

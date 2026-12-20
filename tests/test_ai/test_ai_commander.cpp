@@ -1,0 +1,166 @@
+#include <set>
+
+#include "ai_test.hpp"
+#include "b41_helpers.hpp"
+#include "ants_ai/commander_bot.hpp"
+#include "ants_ai/bot_trace.hpp"
+
+using namespace ai_test;
+using namespace ants;
+using namespace ants::ai;
+using namespace b41;
+
+void run_commander_tests() {
+    TEST_CASE("Commander 1. The product cannot select this Arena opponent") {
+        BotSpec spec;
+        spec.kind = "commander";
+        ASSERT_TRUE(!known_bot_kind(spec.kind));
+        ASSERT_TRUE(!make_bot(spec));
+    } TEST_END();
+
+    TEST_CASE("Commander 2. A minimum term and a quarter lead are both required") {
+        CommanderPlan plan;
+        ASSERT_TRUE(!plan.select({100, 0, 0, 0, 0, 0}, 0, 120));
+        for (uint64_t tick = 1; tick < 120; ++tick)
+            ASSERT_TRUE(!plan.select({100, 200, 0, 0, 0, 0}, tick, 120));
+        for (uint64_t tick = 120; tick < 300; ++tick)
+            ASSERT_TRUE(!plan.select({100, tick % 2 ? 124u : 95u, 0, 0, 0, 0}, tick, 120));
+        ASSERT_TRUE(plan.select({100, 125, 0, 0, 0, 0}, 300, 120));
+        ASSERT_TRUE(plan.goal == ColonyGoal::Defend);
+        ASSERT_TRUE(!plan.select({200, 100, 0, 0, 0, 0}, 301, 120));
+    } TEST_END();
+
+    TEST_CASE("Commander 3. Four 187 ants facing four directions share one click and one release budget") {
+        for (const auto level : {Level::Easy, Level::Medium, Level::Hard}) {
+            sim::SimulationEngine sim;
+            sim.set_game_mode(sim::GameMode::Kills187);
+            empty_field(sim);
+            for (int i = 0; i < 4; ++i) sim.spawn_unit(0, sim::AntType::Worker, {25 + i % 2, 25 + i / 2});
+            for (auto t : {TileCoord{22, 25}, TileCoord{29, 25}, TileCoord{25, 22}, TileCoord{25, 29}})
+                sim.spawn_unit(1, sim::AntType::Worker, t);
+            auto bot = std::make_unique<CommanderBot>(level);
+            const auto* observer = bot.get();
+            Rig rig(sim, 0, level, std::move(bot), 1, 8);
+            rig.run(500);
+            ASSERT_TRUE(rig.sent.size() >= 2);
+            ASSERT_TRUE(rig.sent.front().second.ants.size() == 4);
+            const auto p = CommanderParams::for_level(level);
+            for (size_t i = 1; i < rig.sent.size(); ++i) {
+                const auto& prev = rig.sent[i - 1];
+                const auto& now = rig.sent[i];
+                ASSERT_TRUE((now.first - prev.first) * p.apm >= 1200);
+                if (now.second.ants != prev.second.ants) ASSERT_TRUE(now.first - prev.first >= p.focus_ticks);
+            }
+            ASSERT_TRUE(observer->stats().simultaneous_violations == 0);
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander 3b. Competing heal clicks in open-hill 187 must change focus one ant at a time") {
+        sim::SimulationEngine sim;
+        sim.set_game_mode(sim::GameMode::Kills187);
+        empty_field(sim);
+        sim.set_hill_open_187(true);
+        for (int i = 0; i < 4; ++i) {
+            const auto id = sim.spawn_unit(0, sim::AntType::Worker, {25 + i, 25});
+            sim.get_unit(id).hp = 2;
+        }
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.run(100);
+        std::set<uint32_t> seen;
+        uint64_t previous = 0;
+        for (const auto& e : rig.sent) {
+            ASSERT_TRUE(e.second.ants.size() == 1);
+            if (previous) ASSERT_TRUE(e.first >= previous + CommanderParams::for_level(Level::Hard).focus_ticks);
+            previous = e.first;
+            seen.insert(e.second.ants.front());
+        }
+        ASSERT_TRUE(seen.size() == 4);
+    } TEST_END();
+
+    TEST_CASE("Commander 3c. A hazardous target is refused before engagement without spending the click") {
+        sim::SimulationEngine sim;
+        sim.set_game_mode(sim::GameMode::Kills187);
+        empty_field(sim);
+        sim.spawn_unit(0, sim::AntType::Worker, {16, 20});
+        sim.spawn_unit(0, sim::AntType::Worker, {16, 21});
+        sim.spawn_unit(1, sim::AntType::Worker, {20, 20});
+        sim.grid_mut().place_bomb(20, 20, 1);
+        const MapInfo map(sim);
+        MemoryBotTraceSink sink;
+        CommanderBot bot(Level::Hard);
+        bot.start(BotContext{0, profile_for(Level::Hard), 7, &map, &sink});
+        Orders orders;
+        bot.think(BotView::build(sim, 0, &map), orders);
+        ASSERT_TRUE(orders.intents().empty());
+        ASSERT_TRUE(bot.phase() == SquadPhase::Move);
+        ASSERT_TRUE(!sink.lines().empty());
+        ASSERT_TRUE(sink.lines().back().find("hazard") != std::string::npos);
+        sim.grid_mut().clear_bomb(20, 20);
+        bot.think(BotView::build(sim, 0, &map), orders);
+        ASSERT_TRUE(orders.intents().size() == 1);
+        ASSERT_TRUE(bot.phase() == SquadPhase::Engage);
+    } TEST_END();
+
+    TEST_CASE("Commander 3d. An unreachable pickup leaves the same look free for harvesting") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        for (int y = 0; y < 60; ++y) sim.set_terrain(20, y, sim::TERRAIN_OBSTACLE);
+        sim.spawn_unit(0, sim::AntType::Worker, {15, 12});
+        sim.grid_mut().place_powerup(25, 12, 1);
+        add_pile(sim, 12, 15, 20, 5);
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard));
+        rig.tick();
+        ASSERT_TRUE(rig.proposed.size() == 1);
+        ASSERT_TRUE(!harvest_targets(rig, sim, 0, 1).empty());
+    } TEST_END();
+
+    TEST_CASE("Commander 4. A straggler forces assembly before the first group attack") {
+        sim::SimulationEngine sim;
+        sim.set_game_mode(sim::GameMode::Kills187);
+        empty_field(sim);
+        sim.spawn_unit(0, sim::AntType::Worker, {15, 15});
+        sim.spawn_unit(0, sim::AntType::Worker, {29, 15});
+        sim.spawn_unit(1, sim::AntType::Worker, {15, 19});
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard));
+        rig.run(60);
+        ASSERT_TRUE(!rig.sent.empty());
+        ASSERT_TRUE(rig.proposed_count(CommandType::GroupAttack) == 0);
+        ASSERT_TRUE(rig.sent.front().second.type == CommandType::GroupMove);
+        rig.run(500);
+        ASSERT_TRUE(rig.proposed_count(CommandType::GroupAttack) > 0);
+        for (const auto& e : rig.sent) if (e.second.type == CommandType::GroupAttack) ASSERT_TRUE(e.second.ants.size() == 2);
+    } TEST_END();
+
+    TEST_CASE("Commander 4b. The mine detail walks to the flank, plants once, returns and harvests") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        sim.spawn_unit(0, sim::AntType::Bomber, {15, 12});
+        sim.set_player_score(1, 300);
+        add_pile(sim, 18, 12, 20, 5);
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard));
+        rig.run(1000);
+        ASSERT_TRUE(rig.sent.size() >= 4);
+        ASSERT_TRUE(rig.sent[0].second.type == CommandType::GroupMove);
+        ASSERT_TRUE(rig.sent[1].second.type == CommandType::GroupSpecial);
+        ASSERT_TRUE(rig.sent[2].second.type == CommandType::GroupMove);
+        ASSERT_TRUE(rig.sent[2].second.tile_x == rig.map().hill(0).queue.x);
+        ASSERT_TRUE(rig.sent[2].second.tile_y == rig.map().hill(0).queue.y);
+        ASSERT_TRUE(rig.proposed_count(CommandType::GroupSpecial) == 1);
+        ASSERT_TRUE(sim.grid().has_bomb_at({8, 6}));
+        ASSERT_TRUE(sim.get_player_score(0) > 0);
+    } TEST_END();
+
+    TEST_CASE("Commander 5. A Bomber without a site works a real pile and banks food") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        const auto id = sim.spawn_unit(0, sim::AntType::Bomber, {12, 12});
+        add_pile(sim, 16, 12, 20, 5);
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard));
+        rig.run(800);
+        ASSERT_TRUE(!rig.sent.empty());
+        ASSERT_TRUE(rig.sent.front().second.ants.front() == id);
+        ASSERT_TRUE(!harvest_targets(rig, sim, 0, 1).empty());
+        ASSERT_TRUE(sim.get_player_score(0) > 0);
+        ASSERT_TRUE(rig.proposed_count(CommandType::GroupSpecial) == 0);
+    } TEST_END();
+}

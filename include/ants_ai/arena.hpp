@@ -31,6 +31,7 @@
 #include "ants_ai/bot_controller.hpp"
 #include "ants_ai/bot_trace.hpp"
 #include "ants_ai/defence.hpp"
+#include "ants_ai/commander_bot.hpp"
 #include "ants_assets/lvl_parser.hpp"
 #include "ants_sim/command.hpp"
 #include "ants_sim/game_mode.hpp"
@@ -439,6 +440,7 @@ struct ArenaSeatResult {
     IdleBatchResult idle_batch;
     FightBatchResult fight_batch;
     BotController::SeatStats stats;
+    CommanderStats commander;
     /// commands released per second of game time, in thousandths
     uint32_t milli_commands_per_second(uint64_t ticks) const noexcept {
         return ticks == 0 ? 0u : static_cast<uint32_t>(static_cast<uint64_t>(stats.released) * 20000u / ticks);

@@ -1,5 +1,7 @@
 # Bots (computer players)
 
+The [CommanderBot experiment](COMMANDER_BOT.md) is available only in the headless Arena.
+
 ## What a bot is
 
 The original 1998 game has no computer players: it was an internet game and every ant command came from a person. This document describes how computer players are added without touching the 1:1 core.

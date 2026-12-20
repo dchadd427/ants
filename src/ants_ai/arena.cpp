@@ -651,6 +651,7 @@ ArenaResult play_match(const ArenaSpec& spec) {
         ArenaSeatResult r;
         r.spec = b;
         const Bot* bot = controller.bot(b.seat);
+        if (const auto* commander = dynamic_cast<const CommanderBot*>(bot)) r.commander = commander->stats();
         r.runs = bot != nullptr ? bot->kind() : "";
         if (const StandardBot* sb = dynamic_cast<const StandardBot*>(bot)) {
             r.style = style_name(sb->style());

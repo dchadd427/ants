@@ -1,0 +1,72 @@
+#pragma once
+
+#include "ants_ai/commander_bot.hpp"
+#include "ants_ai/fight_plan.hpp"
+#include "ants_ai/gate_info.hpp"
+#include "ants_ai/island_info.hpp"
+#include "ants_ai/refusal_memory.hpp"
+#include "ants_ai/rng.hpp"
+
+namespace ants::ai {
+
+struct CommanderBot::State {
+    using Tile = sim::TileCoord;
+    using Type = sim::AntType;
+    enum class Role { Economy, Assault, Thief, Fire, Bomber, Swimmer };
+    enum class Action { Harvest, GoToSite, Plant, Return, Raid, Bridge, Extinguish, Ignite, Heal };
+    struct Member {
+        Role role{Role::Economy};
+        Action action{Action::Harvest};
+        Tile site{-1, -1};
+        bool assigned{};
+        uint64_t retry{};
+    };
+    struct Budget {
+        size_t fighters{}, thieves{}, fire{}, bombers{}, swimmers{};
+    };
+
+    State(Level level, const BotContext& context);
+    CommanderParams params;
+    Profile profile;
+    BotTraceSink* trace;
+    BotRng rng;
+    CommanderPlan plan;
+    CommanderStats stats;
+    uint64_t defend_until{};
+    uint64_t next_plan{}, next_click{}, next_focus{}, last_release{};
+    bool pending{}, released{};
+    std::vector<uint32_t> focus;
+    RefusalMemory refusals;
+    HarvestTask harvest;
+    AntLedger ledger;
+    Tactics tactics{};
+    GateInfo gates;
+    IslandInfo islands;
+    std::map<uint32_t, Member> members;
+    SquadPhase phase{SquadPhase::Assemble};
+    uint64_t march_again{};
+    uint32_t target{};
+    uint32_t solo_actor{}, solo_target{};
+    uint64_t solo_tick{};
+    std::map<Type, uint64_t> pickup_after;
+    Tile rally{-1, -1};
+    Tile raid{-1, -1};
+    Tile bridge{-1, -1};
+    Tile mine{-1, -1};
+    Tile fire{-1, -1};
+
+    void command(const BotView& v);
+    void allocate(const BotView& v, Budget budget);
+    bool issue(const BotView& v, Orders& out, Intent intent);
+    void run(const BotView& v, Orders& out);
+    bool combat(const BotView& v, Orders& out);
+    bool thief(const BotView& v, Orders& out, const AntView& a, Member& m);
+    bool bomber(const BotView& v, Orders& out, const AntView& a, Member& m);
+    bool swimmer(const BotView& v, Orders& out, const AntView& a, Member& m);
+    bool firefighter(const BotView& v, Orders& out, const AntView& a, Member& m);
+    bool cast(const BotView& v, Orders& out, const AntView& a, Member& m, Tile site, Action action);
+    bool pickup(const BotView& v, Orders& out);
+    void economy(const BotView& v, Orders& out);
+};
+
+}  // namespace ants::ai
