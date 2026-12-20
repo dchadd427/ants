@@ -4489,10 +4489,18 @@
       const r = state.lobby.serverRoom;
       const author = (r && r.slots && r.slots[ev.sender] && r.slots[ev.sender].name) || (SEAT_META[ev.sender] && SEAT_META[ev.sender].name) || 'Player';
       const isSelf = ev.sender === state.lobby.youSeat;
+      const isFromLeader = Boolean(r && Number.isInteger(r.leader) && ev.sender === r.leader);
+      const teamsApi = getTeamsApi();
+      const nudgeNotice = isFromLeader && teamsApi && typeof teamsApi.parseReadyNudge === 'function'
+        ? teamsApi.parseReadyNudge(ev.text)
+        : null;
+      if (nudgeNotice) {
+        appendRoomChatLine('System', nudgeNotice, 'sys');
+        handleReadyNudgeChat(author, ev.text, isSelf, nudgeNotice, isFromLeader);
+        return;
+      }
       const kind = isSelf ? 'gold' : 'blue';
       appendRoomChatLine(author, ev.text, kind);
-      const nudged = handleReadyNudgeChat(author, ev.text, isSelf);
-      if (nudged) return;
       if (!isSelf && chatPlusCtrl && typeof chatPlusCtrl.playLobbyChatChime === 'function') {
         chatPlusCtrl.playLobbyChatChime({ isSelf: false });
       }
@@ -5298,12 +5306,12 @@
     if (!api || typeof api.buildReadyNudgeText !== 'function' || !client || !client.canAct()) return 'unsupported';
     const now = Date.now();
     if (!api.canSendReadyNudge(state.lobby.lastNudgeSentAt, now)) return 'throttled';
-    if (!client.say(api.buildReadyNudgeText(getActivePlayerName(), waitingNames))) return 'failed';
+    if (!client.say(api.buildReadyNudgeText(waitingNames))) return 'failed';
     state.lobby.lastNudgeSentAt = now;
     return 'sent';
   }
 
-  function handleReadyNudgeChat(author, text, isSelf) {
+  function handleReadyNudgeChat(author, text, isSelf, parsedNotice, isFromLeader) {
     if (isSelf) return false;
     const api = getTeamsApi();
     if (!api || typeof api.isReadyNudgeText !== 'function' || !api.isReadyNudgeText(text)) return false;
@@ -5315,6 +5323,7 @@
       text,
       author,
       leaderName: leaderSlot ? leaderSlot.name : '',
+      isFromLeader,
       isLeader: state.lobby.isLeader,
       isReady: state.lobby.ready,
       mustReady: Boolean(me && me.mustReady),
@@ -5323,9 +5332,10 @@
     });
     if (!show) return false;
     state.lobby.lastNudgeShownAt = now;
-    showToast(`${author} wants to start the match \u2014 click READY UP!`, true);
+    const cleanNotice = parsedNotice || (typeof api.parseReadyNudge === 'function' && api.parseReadyNudge(text)) || 'Please click Ready Up.';
+    showToast(cleanNotice, true);
     if (chatPlusCtrl && typeof chatPlusCtrl.playInviteChime === 'function') chatPlusCtrl.playInviteChime();
-    if (chatPlusCtrl && typeof chatPlusCtrl.notifyAttention === 'function') chatPlusCtrl.notifyAttention('invite', 'Host wants to start \u2014 click READY UP!');
+    if (chatPlusCtrl && typeof chatPlusCtrl.notifyAttention === 'function') chatPlusCtrl.notifyAttention('invite', cleanNotice);
     markReadyNudge('guest');
     return true;
   }

@@ -690,8 +690,8 @@
     };
   }
 
-  // ---- Ready-up nudge (#234): when the host presses START while people are not ready, the host's client says so in
-  // the room chat (printable ASCII, 100 characters, the room's own limit) and each unready person's client shows a banner.
+  // ---- Ready-up nudge (#234): when the host presses START while people are not ready, the host's client sends a
+  // tagged room-chat line (printable ASCII, <= 100 chars) that every client intercepts and renders as a polite system notice.
   const READY_NUDGE_TAG = '[READY?]';
   const READY_NUDGE_LIMIT = 100;
   const READY_NUDGE_SEND_GAP_MS = 8000; // the host: at most one nudge in this time (the room chat's own flood limit stands behind it)
@@ -706,23 +706,63 @@
     return t.length > max ? t.slice(0, max).trim() : t;
   }
 
-  function buildReadyNudgeText(hostName, waitingNames, limit) {
+  function formatPoliteNameList(names) {
+    if (!Array.isArray(names) || names.length === 0) return '';
+    if (names.length === 1) return names[0];
+    if (names.length === 2) return names[0] + ' and ' + names[1];
+    return names.slice(0, -1).join(', ') + ', and ' + names[names.length - 1];
+  }
+
+  function formatReadyNudgeNotice(waitingNames, limit) {
     const max = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : READY_NUDGE_LIMIT;
-    const host = nudgeToken(hostName, 16) || 'Host';
-    const names = (Array.isArray(waitingNames) ? waitingNames : []).map((n) => nudgeToken(n, 16)).filter(Boolean);
-    const lead = READY_NUDGE_TAG + ' ' + host + ' wants to start - ';
-    const tail = ' Click READY UP!';
-    for (let shown = names.length; shown >= 1; shown--) {
-      const rest = names.length - shown;
-      const list = names.slice(0, shown).join(', ') + (rest > 0 ? ' +' + rest + ' more' : '');
-      const text = lead + 'waiting on ' + list + '.' + tail;
-      if (text.length <= max) return text;
+    const names = (Array.isArray(waitingNames) ? waitingNames : [])
+      .map((n) => nudgeToken(n, 16))
+      .filter(Boolean);
+    const tail = ', click Ready Up, please.';
+    const fallback = 'Please click Ready Up.';
+    if (names.length > 0) {
+      const full = formatPoliteNameList(names) + tail;
+      if (full.length <= max) return full;
+      for (let shown = names.length - 1; shown >= 1; shown--) {
+        const rest = names.length - shown;
+        const compact = names.slice(0, shown).join(', ') + ' +' + rest + ' more' + tail;
+        if (compact.length <= max) return compact;
+      }
     }
-    return (lead + 'not everyone is ready.' + tail).slice(0, max);
+    return fallback.slice(0, max);
+  }
+
+  function buildReadyNudgeText(first, second, third) {
+    const firstIsList = Array.isArray(first);
+    const waitingNames = firstIsList ? first : second;
+    const limit = firstIsList ? second : third;
+    const max = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : READY_NUDGE_LIMIT;
+    const prefix = READY_NUDGE_TAG + ' ';
+    if (max <= prefix.length) return prefix.trim().slice(0, max);
+    return prefix + formatReadyNudgeNotice(waitingNames, max - prefix.length);
+  }
+
+  function parseReadyNudge(text) {
+    if (typeof text !== 'string' || !text.startsWith(READY_NUDGE_TAG + ' ')) return null;
+    const body = text
+      .slice(READY_NUDGE_TAG.length + 1)
+      .replace(/[^\x20-\x7e]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!body) return null;
+    const legacyMatch = /^.+?\bwants to start\s*-\s*waiting on\s+(.+?)\.\s*Click READY UP!$/i.exec(body);
+    if (legacyMatch) {
+      const rawNames = legacyMatch[1].split(/\s*,\s*/).filter(Boolean);
+      if (rawNames.length > 0) return formatReadyNudgeNotice(rawNames, READY_NUDGE_LIMIT);
+    }
+    if (/^.+?\bwants to start\s*-\s*not everyone is ready\.\s*Click READY UP!$/i.test(body)) {
+      return 'Please click Ready Up.';
+    }
+    return body;
   }
 
   function isReadyNudgeText(text) {
-    return typeof text === 'string' && text.startsWith(READY_NUDGE_TAG + ' ');
+    return parseReadyNudge(text) !== null;
   }
 
   function gapElapsed(lastAt, now, gapMs) {
@@ -743,6 +783,7 @@
     const x = o || {};
     if (!isReadyNudgeText(x.text)) return false;
     if (x.isLeader || x.isReady || !x.mustReady) return false;
+    if (x.isFromLeader === false) return false;
     const author = String(x.author || '').trim().toLowerCase();
     const leader = String(x.leaderName || '').trim().toLowerCase();
     if (!author || author !== leader) return false;
@@ -754,7 +795,9 @@
     READY_NUDGE_LIMIT,
     READY_NUDGE_SEND_GAP_MS,
     READY_NUDGE_SHOW_GAP_MS,
+    formatReadyNudgeNotice,
     buildReadyNudgeText,
+    parseReadyNudge,
     isReadyNudgeText,
     canSendReadyNudge,
     shouldShowReadyNudge,
