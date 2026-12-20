@@ -377,13 +377,13 @@ class Door:
                 rows = list(reversed(store.bans()))
                 names = store.usernames_by_reference({chat.ref(a) for a, _, _, _ in rows} | {by_name(store, by) for _, _, _, by in rows})
                 return [{"ref": chat.ref(a), "name": untyped_id(names.get(chat.ref(a), n)), "at": at, "by": by_name(store, by), "by_name": untyped_id(names.get(by_name(store, by), ""))} for a, n, at, by in rows]
-            return http.response(200, {"bans": await self.hub.run_db(_bans), "untrusted": True, "untrusted_fields": ["name", "by_name"]})
+            return http.response(200, {"bans": await self.hub.run_db(_bans), "guests": list(chat.guest_rows(True)), "untrusted": True, "untrusted_fields": ["name", "by_name"]})
         if name == "mutes":
             def _mutes():
                 rows = store.mutes()
                 names = store.usernames_by_reference({chat.ref(a) for a, _, _, _ in rows} | {by_name(store, by) for _, _, _, by in rows})
                 return [{"ref": chat.ref(a), "name": untyped_id(names.get(chat.ref(a), n)), "until": until, "by": by_name(store, by), "by_name": untyped_id(names.get(by_name(store, by), ""))} for a, n, until, by in rows]
-            return http.response(200, {"mutes": await self.hub.run_db(_mutes), "untrusted": True, "untrusted_fields": ["name", "by_name"]})
+            return http.response(200, {"mutes": await self.hub.run_db(_mutes), "guests": list(chat.guest_rows(False)), "untrusted": True, "untrusted_fields": ["name", "by_name"]})
         if name == "hidden":
             def _hidden():
                 blocked = sorted(r for r, state in store.picture_marks().items() if state == SHOW_BLOCKED)
@@ -471,6 +471,11 @@ class Door:
         if name == "del":
             line = data.get("line")
             return (None, None, line) if set(data) == {"line"} and type(line) is int and 0 < line < 2 ** 62 else None
+        if name in ("unban", "unmute") and set(data) == {"ref"}:
+            ref = data["ref"]
+            if isinstance(ref, str) and re.fullmatch(r"guest:(?:[0-9a-f]{16}|g[1-9][0-9]{0,15})", ref):
+                return ref, None, None
+            return None
         account = data.get("account")
         if not isinstance(account, str) or not ACCOUNT_ARGUMENT.match(account):
             return None
@@ -551,6 +556,29 @@ class Door:
         store, chat, roles = self.hub.store, self.hub.chat, self.hub.chat.roles
         me = who.account_id
         by = chat.ref(me)
+
+        if argument and argument.startswith("guest:"):
+            if not await roles.confirm([me]) or not roles.fresh([me]):
+                return self.fail(503, "role")
+            if not self.is_owner(me) and roles.role_of(me) != rolesmod.ADMIN:
+                return self.fail(403, "admin")
+            row = next((r for r in chat.guest_rows(name == "unban") if r["ref"] == argument), None)
+            if row is None:
+                return self.fail(409, "bad")
+            if name == "unban":
+                address = row["name"]
+                deadline = chat.guest_bans[address]
+                await self.hub.run_db(store.set_guest_ban, address, None, (by, name, argument[6:], ""))
+                if chat.guest_bans.get(address) == deadline:
+                    del chat.guest_bans[address]
+            else:
+                guest = chat.presence.guest_by_handle(argument[6:])
+                if guest is None:
+                    return self.fail(409, "bad")
+                guest.guest_mute_until = 0
+                guest.send_text(chatmod.dumps({"t": "guest_mute", "seconds": 0}))
+                await self.hub.run_db(store.log_action, (by, name, chat.ref(argument), ""))
+            return http.response(200, {"ok": True})
 
         def _resolve():
             target, shown, setter, state, whom = None, "", None, None, ""

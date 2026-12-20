@@ -931,8 +931,8 @@
     {
       "id": "method_not_checked",
       "file": "hub/server.py",
-      "old": "if request.method != \"GET\":",
-      "new": "if False:",
+      "old": "if request.method != \"GET\":\n            raise http.HttpError(405, \"method\", {\"Allow\": \"GET\"})",
+      "new": "pass",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_server"
     },
     {
@@ -1001,8 +1001,8 @@
     {
       "id": "address_logged_whole",
       "file": "hub/server.py",
-      "old": "            else:\n                peer = Peer(self, writer, address, self.log.tag(address), identity, self.clock())",
-      "new": "            else:\n                peer = Peer(self, writer, address, address, identity, self.clock())",
+      "old": "            peer = Peer(self, writer, address, self.log.tag(address), identity, self.clock())",
+      "new": "            peer = Peer(self, writer, address, address, identity, self.clock())",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_server.TheProcess"
     },
     {

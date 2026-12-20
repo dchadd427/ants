@@ -2279,6 +2279,7 @@
       checkForUpdates: () => (typeof bridge.checkForUpdates === 'function' ? bridge.checkForUpdates() : Promise.resolve({ ok: true, status: 'dev' })),
       installUpdate: () => (typeof bridge.installUpdate === 'function' ? bridge.installUpdate() : Promise.resolve({ ok: false })),
       onUpdaterStatus: (callback) => (typeof bridge.onUpdaterStatus === 'function' ? bridge.onUpdaterStatus(callback) : () => {}),
+      leaveOnlineGame: () => bridge.leaveOnlineGame(),
       launchGame: (options) => bridge.launchGame(options),
       onGameStatus: (callback) => bridge.onGameStatus(callback),
       onDeeplinkJoin: (callback) => {

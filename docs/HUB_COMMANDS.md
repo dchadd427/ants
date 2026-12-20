@@ -107,9 +107,9 @@ Over a limit the answer is `reply rate`. A command does not spend the account's 
 
 - `/mute guest:g42 5` sets a session mute. The menu offers 5, 15 or 60 minutes and `/unmute guest:g42`. The hub rejects muted chat, whispers and reactions. The client applies the duration to room chat. Guests otherwise retain their usual read-only hub access.
 - A kick sends `bye` with reason `kicked`, closes that guest socket and posts a system line. The standard client stops reconnecting and explicitly leaves the lobby to free its seat.
-- Only administrators can use `/ban guest:g42`. This also blocks new guest connections from the same address bucket for one hour or until the hub restarts. Shared networks can affect other guests. Signed-in access is unchanged. Guest actions use the moderation log without storing addresses there.
+- Admins can ban a guest for an hour with `/ban guest:g42`, choose 1?525600 minutes (`/ban guest:g42 90`), or use `/ban guest:g42 permanent`. The hub stores the address bucket (IPv4 or IPv6 /64) and expiry across restarts. Everyone using that address as a guest is affected. Signed-in accounts are checked separately.
 
-The game connection is separate. The hub cannot authenticate a lobby seat from a guest handle. Seat release and room chat muting depend on a compatible client. A lobby host can still remove a seat directly. Regression coverage lives in `test_hub_powers.py`, `chat_plus.test.js` and `lobby_hover_and_guests.test.js`.
+The game proxy checks both game WebSocket routes with the hub before forwarding an upgrade. It forwards no login credentials to the game. Already open game connections depend on the client leaving when the hub sends a notice. The local stack also disconnects matching game sockets directly.
 
 **The page.** The front page's chat reads all of these ([HOME_SCREEN.md](HOME_CHAT.md#the-chat-dock)): the role in `you` and the `you` frame, `/help` (never sent: the page opens the list of its `cmds` frame), the private answers in words, for `ok`, `bans`, `mutes`, each of `power`, `role`, `who`, `rate` and `bad`, and the `reply` frames of [The commands](#the-commands), the hub's own line (only `sys: true` makes one), and a plain notice for `bye`. It writes an administrator's name in red and a moderator's in yellow, from `you.role`, from `role` on a line and from `role` on a row of the players list (a hub that sends `mod` only is read as a moderator); a moderator or an administrator is also shown the number of each line (the number that `/del` takes) and the username that the hub sends in `u`.
 
@@ -161,11 +161,11 @@ A command is not a chat line; it is never shown to anybody, and a good one is an
 
 #### Kick
 
-`/kick` **closes every chat socket of the person and ends every login of the account** (the cookie of the browser stops working): each socket is sent `{"t":"bye","why":"kicked"}` and closed (1000). There is **no timer**: the person is logged out and has to log in with Discord again, which they may do at once, and may write at once; a kick that is made again is made again. A kick is for a person who is in the chat (`who` otherwise). It is not stored beyond the log: kick is not mute (stays, cannot write for a time, stored) and not ban (stored, until lifted).
+`/kick` closes the player?s hub sockets and revokes every session on a signed-in account. The hub blocks that account and anonymous reconnects from its connected addresses for 60 seconds. A guest kick uses the address only. These timers live in memory. The `bye` frame carries `why`, `guest` and remaining `seconds`. Clients leave the lobby or match and wait for a manual sign-in or reconnect.
 
 #### Ban
 
-`/ban` is the hub's ban, the one that `hub.admin ban` makes: by account id, until `/unban` or `hub.admin unban`, no address (the hub keeps none). It stops writing (`banned`) and the entry in the list of players (the person is listed as a guest); **it also closes the sockets at once**, each sent `{"t":"bye","why":"banned"}`; the person can still log in and read like any visitor, since reading is public anyway, and their logins are not ended. A banned moderator keeps the Discord role but cannot use it (the ban is checked before a command).
+`/ban` blocks an account until lifted. The login remains identifiable. Both hub and game admission check the ban. A refused hub connection receives only a `bye` notice and a close frame, without joining presence or seeing history. Zero seconds on a ban means no scheduled expiry.
 
 #### The named line
 

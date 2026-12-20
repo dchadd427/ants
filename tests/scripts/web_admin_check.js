@@ -181,8 +181,8 @@ function world(overrides) {
             const bot = (e) => String(e.action).indexOf('bot_') === 0, room = (e) => String(e.action).indexOf('room_') === 0;
             return reply(200, { entries: w.audit.filter((e) => kind === 'bots' ? bot(e) : kind === 'rooms' ? room(e) : kind === 'maps' ? !bot(e) && !room(e) : true), untrusted: true, untrusted_fields: ['who', 'target', 'detail'] });
         }
-        if (url === '/hub/admin/api/bans') return reply(200, { bans: w.bans, untrusted: true, untrusted_fields: ['name', 'by_name'] });
-        if (url === '/hub/admin/api/mutes') return reply(200, { mutes: w.mutes, untrusted: true, untrusted_fields: ['name', 'by_name'] });
+        if (url === '/hub/admin/api/bans') return reply(200, { bans: w.bans, guests: w.guestBans, untrusted: true, untrusted_fields: ['name', 'by_name'] });
+        if (url === '/hub/admin/api/mutes') return reply(200, { mutes: w.mutes, guests: w.guestMutes, untrusted: true, untrusted_fields: ['name', 'by_name'] });
         if (url === '/hub/admin/api/hidden') return reply(200, { hidden: w.hidden, untrusted: true, untrusted_fields: ['name'] });
         if (url === '/hub/admin/api/imagesoff') return reply(200, { imagesoff: w.imagesoff, untrusted: true, untrusted_fields: ['name', 'by_name'] });
         if (url === '/hub/admin/api/modlog') return reply(200, { modlog: w.modlog, untrusted: true, untrusted_fields: ['actor_name', 'target_name'] });
@@ -191,6 +191,8 @@ function world(overrides) {
         if (method === 'POST' && url === '/hub/logout') return reply(200, { ok: true });
         if (method === 'POST' && /^\/hub\/admin\/api\/(ban|unban|mute|unmute|nopic|pic|noimages|images|del)$/.test(url)) {
             const body = JSON.parse(init.body), name = url.split('/').pop();
+            if (name === 'unban' && body.ref) w.guestBans = w.guestBans.filter((x) => x.ref !== body.ref);
+            if (name === 'unmute' && body.ref) w.guestMutes = w.guestMutes.filter((x) => x.ref !== body.ref);
             if (name === 'unban') w.bans = w.bans.filter((x) => x.ref !== body.account);
             if (name === 'unmute') w.mutes = w.mutes.filter((x) => x.ref !== body.account);
             if (name === 'pic') w.hidden = w.hidden.filter((x) => x.ref !== body.account);
@@ -221,7 +223,7 @@ async function open(w, stamps) {
     doc.body.appendChild(app);
     doc.getElementById = (id) => (id === 'app' ? app : null);
     const timers = [];
-    const page = A.create({ doc, fetch: w.fetch, now: () => NOW, tick: () => (guard.t += guard.step), setTimeout: (f) => { timers.push(f); return timers.length; }, clearTimeout: () => {} });
+    const page = A.create({ doc, fetch: w.fetch, now: () => w.now || NOW, tick: () => (guard.t += guard.step), setTimeout: (f) => { timers.push(f); return timers.length; }, clearTimeout: () => {} });
     await page.start();
     await settle();
     return { doc, app, page, timers, bar };
@@ -299,7 +301,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         const w = world({ me: who('Dave', role) });
         const { app, page } = await open(w);
         same(role + ': the question who is here is asked once, with the cookie, then the list of the Maps section and the number of bot matches that go (the badge) and nothing else', [w.calls.map((c) => c.url), w.calls[0].credentials, w.calls[0].method], [['/admin/api/me', '/admin/api/maps?state=waiting', '/admin/api/bot-matches'], 'same-origin', 'GET']);
-        same(role + ': the title, the line under it and the seven sections as tabs', [texts(app, 'h1'), texts(app, '.pt p'), all(app, '.atab').map((b) => b.id), page.sections()], [['Admin'], ['Maps that players sent, bans and mutes in the chat, visitors, the logs, and how the site is doing.'], ['tab-maps', 'tab-chat', 'tab-bots', 'tab-rooms', 'tab-analytics', 'tab-log', 'tab-status'], ['maps', 'chat', 'bots', 'rooms', 'analytics', 'log', 'status']]);
+        same(role + ': the title, the line under it and the seven sections as tabs', [texts(app, 'h1'), texts(app, '.pt p'), all(app, '.atab').map((b) => b.id), page.sections()], [['Admin'], ['Manage maps, moderation, matches and rooms. Check visitor trends, logs and site health.'], ['tab-maps', 'tab-chat', 'tab-bots', 'tab-rooms', 'tab-analytics', 'tab-log', 'tab-status'], ['maps', 'chat', 'bots', 'rooms', 'analytics', 'log', 'status']]);
         same(role + ': the chip shows the name, the role and the first letter, once', [texts(app, '.acct .wn b'), texts(app, '.acct .wn small'), texts(app, '.acct .av'), all(app, '.acct').length], [['Dave'], [roleWords], ['D'], 1]);
         same(role + ': the chip is a button that opens a menu, and the menu is closed', [all(app, '.acct')[0].tagName, all(app, '.acct')[0].getAttribute('aria-haspopup'), all(app, '.acct')[0].getAttribute('aria-expanded'), all(app, '.amenu').length, all(app, 'a').length], ['button', 'menu', 'false', 0, 0]);
         same(role + ': only the owner\'s role is in gold', all(app, '.acct .wn small')[0].className, role === 'owner' ? 'own' : '');
@@ -406,12 +408,12 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         const w = world();
         const { app, page } = await open(w);
         same('the tabs: a tab list with its name, the Maps one chosen, the number of maps that wait on it', [all(app, '.atabs')[0].getAttribute('role'), all(app, '.atabs')[0].getAttribute('aria-label'), texts(app, '.atab'), all(app, '.atab').map((b) => b.getAttribute('aria-selected')), all(app, '.atab').map((b) => b.getAttribute('role')), texts(app, '.atab .cnt')],
-            ['tablist', 'Sections', ['Maps2', 'Chat', 'Bot matches4', 'Rooms', 'Analytics', 'Log', 'Status'], ['true', 'false', 'false', 'false', 'false', 'false', 'false'], ['tab', 'tab', 'tab', 'tab', 'tab', 'tab', 'tab'], ['2', '4']]);
+            ['tablist', 'Sections', ['Maps2', 'Moderation', 'Bot matches4', 'Rooms', 'Analytics', 'Log', 'Status'], ['true', 'false', 'false', 'false', 'false', 'false', 'false'], ['tab', 'tab', 'tab', 'tab', 'tab', 'tab', 'tab'], ['2', '4']]);
         same('the select of a phone: a label, the seven sections, the Maps one chosen with its count in words', [texts(app, '.asel label'), all(app, '.asel label')[0].getAttribute('for'), all(app, 'select')[0].id, all(app, 'option').map((o) => o.value), all(app, 'option').map((o) => o.textContent), all(app, 'select')[0].value],
-            [['Section'], 'asec', 'asec', ['maps', 'chat', 'bots', 'rooms', 'analytics', 'log', 'status'], ['Maps (2 waiting)', 'Chat', 'Bot matches (4 running)', 'Rooms', 'Analytics', 'Log', 'Status'], 'maps']);
+            [['Section'], 'asec', 'asec', ['maps', 'chat', 'bots', 'rooms', 'analytics', 'log', 'status'], ['Maps (2 waiting)', 'Moderation', 'Bot matches (4 running)', 'Rooms', 'Analytics', 'Log', 'Status'], 'maps']);
         same('the section is a panel that the tabs control', [all(app, '#secpanel')[0].getAttribute('role'), all(app, '.atab').map((b) => b.getAttribute('aria-controls'))], ['tabpanel', ['secpanel', 'secpanel', 'secpanel', 'secpanel', 'secpanel', 'secpanel', 'secpanel']]);
         w.calls.length = 0;
-        await section(app, 'Chat');
+        await section(app, 'Moderation');
         same('a tab shows its section: the chosen tab, the select and the content change, and Maps is gone', [all(app, '.atab').map((b) => b.getAttribute('aria-selected')), all(app, 'select')[0].value, all(app, '.cgrid').length, all(app, '.chip').length > 0 && all(app, '.arow').length > 0], [['false', 'true', 'false', 'false', 'false', 'false', 'false'], 'chat', 1, false]);
         same('the badges stay on the tabs while another section is shown: the maps that wait and the bot matches that go', texts(app, '.atab .cnt'), ['2', '4']);
         all(app, 'select')[0].value = 'log';
@@ -1020,9 +1022,9 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         const w = world();
         const { app } = await open(w);
         w.calls.length = 0;
-        await section(app, 'Chat');
+        await section(app, 'Moderation');
         same('Chat: the hub is asked for its token once, then for the four lists (nothing else)', w.calls.map((c) => c.method + ' ' + c.url), ['GET /hub/admin/api/me', 'GET /hub/admin/api/bans', 'GET /hub/admin/api/mutes', 'GET /hub/admin/api/hidden', 'GET /hub/admin/api/imagesoff']);
-        same('Chat: the panels and their headings', [texts(app, '.panel h2')], [['Mute or ban someone', 'Hide a picture', 'Hidden now(2)', 'Banned(3)', 'Muted(2)', 'Image posting', 'Taken away now(2)']]);
+        same('Chat: the panels and their headings', [texts(app, '.panel h2')], [['Banned(3)', 'Muted(2)', 'Mute or ban someone', 'Hide a picture', 'Hidden now(2)', 'Image posting', 'Taken away now(2)']]);
         same('Chat: the form has a username box and a minutes box with their labels, and the minutes start at 60', [texts(app, '.f label'), all(app, 'input').map((i) => i.id), all(app, '.f label').map((l) => l.getAttribute('for')), all(app, 'input')[1].value, all(app, 'input')[0].getAttribute('placeholder')],
             [['Username', 'Minutes (a mute only)', 'Username', 'Username'], ['cm-user', 'cm-min', 'hp-user', 'ni-user'], ['cm-user', 'cm-min', 'hp-user', 'ni-user'], '60', 'for example clover.4782']);
         same('Chat: the minutes have four presets and a hint', [texts(app, '.minrow .chip'), texts(app, '.fh')], [['10 min', '1 hour', '1 day', '1 week'], ['1 to 10080 (one week). A mute ends by itself.']]);
@@ -1035,7 +1037,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
             [['marlow.old', 'aaaaaaaaaaaaaaaa'], ['picture hidden', 'picture hidden'], ['Show again', 'Show again'], ['Hides a person\u2019s Discord picture in the chat; their letter shows instead.', 'After \u201CShow again\u201D the picture stays off until the person turns it on themselves.']]);
         check('Chat: every name of a list is typed text and marked (a short code too)', all(app, '.pn').length === 9 && all(app, '.pn').every((n) => n.getAttribute('data-untrusted') === 'typed-text' || (n.children.length === 1 && n.children[0].getAttribute('data-untrusted') === 'typed-text')));
         same('Chat: the names in the small lines are typed text and marked', all(app, '.ps [data-untrusted]').map((n) => [n.textContent, n.getAttribute('data-untrusted')]), [['basil', 'typed-text'], ['tess', 'typed-text'], ['sage', 'typed-text'], ['basil', 'typed-text'], ['basil', 'typed-text']]);
-        same('Chat: the order of a phone: the form, Banned, Muted, the pictures last (the classes the style orders by)', all(app, '.panel').map((p) => p.className.split(' ').filter((c) => /^p-/.test(c))[0]).sort(), ['p-banned', 'p-form', 'p-muted', 'p-noimg', 'p-pics']);
+        same('Chat: the order of a phone: Banned, Muted, the form, the pictures last (the classes the style orders by)', all(app, '.panel').map((p) => p.className.split(' ').filter((c) => /^p-/.test(c))[0]).sort(), ['p-banned', 'p-form', 'p-muted', 'p-noimg', 'p-pics']);
         noMarkup('Chat', app);
         noId('Chat', app, w.calls);
         all(app, '.minrow .chip')[3].click();
@@ -1047,7 +1049,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
     {
         const w = world();
         const { app } = await open(w);
-        await section(app, 'Chat');
+        await section(app, 'Moderation');
         w.calls.length = 0;
         type(app, 'cm-user', '  hazel_b ');
         type(app, 'cm-min', '60');
@@ -1067,7 +1069,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
     {
         const w = world();
         const { app } = await open(w);
-        await section(app, 'Chat');
+        await section(app, 'Moderation');
         w.calls.length = 0;
         await press(app, 'Mute');
         same('no name: nothing is sent, the line says so and the box is marked', [w.calls.length, texts(app, '.panel .msg'), all(app, 'input')[0].className, all(app, '.panel .msg')[0].getAttribute('role')], [0, ['Type a username first.'], 'plain err', 'alert']);
@@ -1099,12 +1101,12 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
     {
         const w = world();
         const { app, doc } = await open(w);
-        await section(app, 'Chat');
+        await section(app, 'Moderation');
         type(app, 'cm-user', 'clover.4782');
         w.calls.length = 0;
         await press(app, 'Ban');
         same('Ban asks first: nothing is sent, the question names the account as typed, says what a ban is and offers Cancel and Ban (the focus is on Cancel)', [w.calls.length, texts(app, '.dlg h2'), texts(app, '.dlg .srcrow .nm'), texts(app, '.dlg .sm'), texts(app, '.dlg .lead'), texts(app, '.dlg-foot button'), doc.activeElement === all(app, '.dlg-foot button')[0]],
-            [0, ['Ban clover.4782?'], ['clover.4782'], ['as typed in the Username box'], ['They can still read the chat but cannot write until an admin lifts the ban.'], ['Cancel', 'Ban'], true]);
+            [0, ['Ban clover.4782?'], ['clover.4782'], ['as typed in the Username box'], ['This account will lose access to chat, lobbies and matches until an admin lifts the ban.'], ['Cancel', 'Ban'], true]);
         same('the question is a modal dialog with its name, the name in it is typed text and the red button is Ban', [all(app, '.dlg')[0].getAttribute('role'), all(app, '.dlg')[0].getAttribute('aria-modal'), all(app, '.dlg')[0].getAttribute('aria-labelledby'), all(app, '.dlg [data-untrusted]').map((n) => n.getAttribute('data-untrusted')), all(app, '.dlg-foot button')[1].className.indexOf('bad') > 0], ['dialog', 'true', 'dlg-title', ['typed-text', 'typed-text'], true]);
         check('the page behind the question is inert and the question is not', all(app, '.cgrid')[0].getAttribute('inert') !== null || all(app, '.p-form')[0].getAttribute('inert') !== null, 'the form is behind the question');
         check('the title block and the tabs are inert too, and the box is not', all(app, '.pt')[0].getAttribute('inert') !== null && all(app, '.atabs')[0].parentNode.getAttribute('inert') !== null && all(app, '.dlg')[0].getAttribute('inert') === null && all(app, '.scrim')[0].getAttribute('inert') === null);
@@ -1134,7 +1136,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
     {
         const w = world();
         const { app } = await open(w);
-        await section(app, 'Chat');
+        await section(app, 'Moderation');
         type(app, 'cm-user', 'clover.4782');
         w.calls.length = 0;
         guard.step = 100;
@@ -1164,11 +1166,43 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
             guard.step = 1000;
         }
     }
+    // Guest restrictions use their opaque reference, even when the visible name resembles markup.
+    {
+        const w = world({
+            bans: [], mutes: [],
+            guestBans: [{ ref: 'guest:a', name: '192.0.2.12', until: NOW / 1000 + 61 },
+                { ref: 'guest:b', name: '2001:db8::1', until: 0 }],
+            guestMutes: [{ ref: 'guest:c', name: '<b>Guest</b>', until: NOW / 1000 + 300 }]
+        });
+        const { app, timers } = await open(w);
+        await section(app, 'Moderation');
+        same('Active guest restrictions and expiry', [texts(app, '.moderation-title'), texts(app, '.p-banned .pn'), texts(app, '.p-banned .ps'), texts(app, '.p-muted .pn')],
+            [['Active Bans & Mutes'], ['192.0.2.12', '2001:db8::1'], ['Guest IP · 1 min 1 s left', 'Guest IP · Permanent'], ['<b>Guest</b>']]);
+        same('Guest names are only text', all(app, '.p-muted b').length, 0);
+        w.now = NOW + 2000;
+        timers.shift()();
+        same('Guest countdown runs without refreshing', texts(app, '.p-banned .ps')[0], 'Guest IP · 59 s left');
+        w.now = NOW + 61000;
+        timers.shift()();
+        same('Expired guest ban disappears', [texts(app, '.p-banned h2'), texts(app, '.p-banned .pn')], [['Banned(1)'], ['2001:db8::1']]);
+        await press(app, 'Unban');
+        await press(app, 'Unmute');
+        same('One click sends the hub token and only the guest reference', w.calls.filter(c => c.method === 'POST').map(c => [c.url, c.body, c.headers['X-Ants-Csrf']]),
+            [['/hub/admin/api/unban', { ref: 'guest:b' }, 'hub-token-1'], ['/hub/admin/api/unmute', { ref: 'guest:c' }, 'hub-token-1']]);
+        same('Refreshed lists reflect both actions', [texts(app, '.p-banned .none'), texts(app, '.p-muted .none')], [['Nobody is banned.'], ['Nobody is muted.']]);
+        w.guestBans.push({ ref: 'guest:d', name: '192.0.2.5', until: NOW / 1000 + 100 });
+        await press(app, 'Refresh');
+        same('Refresh picks up new bans', texts(app, '.p-banned .pn'), ['192.0.2.5']);
+        await section(app, 'Maps');
+        const count = timers.length;
+        timers[count - 1]();
+        same('No timer restarts outside Moderation', timers.length, count);
+    }
     // ---- the buttons of the lists send the account's reference, never a name
     {
         const w = world();
         const { app } = await open(w);
-        await section(app, 'Chat');
+        await section(app, 'Moderation');
         w.calls.length = 0;
         await press(app, 'Unban', 2);
         same('Unban of a ban with no name sends its short reference, and the line names it by its code', [w.calls[0].url, w.calls[0].body, texts(app, '.panel .msg'), all(app, '.panel .msg code').map((n) => n.getAttribute('data-untrusted'))], ['/hub/admin/api/unban', { account: '55e5555555555555' }, ['Done: 55e5555555555555 is unbanned.'], ['typed-text']]);
@@ -1187,7 +1221,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
     {   // the panel "Image posting": the list, Give back, Take away image posting, and the hub's no in words
         const w = world();
         const { app } = await open(w);
-        await section(app, 'Chat');
+        await section(app, 'Moderation');
         same('Chat: Taken away now lists the accounts whose posting is taken away, newest first, by whom and when (a name, or the code of the account with none left), with Give back, and the words that go with it',
             [texts(app, '.p-noimg .pn'), texts(app, '.p-noimg .ps'), texts(app, '.p-noimg .btn').filter((t) => t !== 'Take away image posting'), texts(app, '.p-noimg .ph'), all(app, '.p-noimg .pn code').map((n) => [n.textContent, n.getAttribute('data-untrusted')])],
             [['hazel_b', 'eeeeeeeeeeeeeeee'], ['taken away by basil \u00b7 today, 9:31 AM', 'taken away by terminal \u00b7 Oct 14, 11:00 AM'], ['Give back', 'Give back'], ['People with the Active Anters role, moderators and administrators can post images in the chat. Here an administrator takes that away from one person, or gives it back.',
@@ -1205,7 +1239,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         for (const [name, body, words] of [['noimages', 'marlow.old', 'marlow.old: image posting is taken away already.'], ['images', null, 'hazel_b: image posting is not taken away.']]) {
             const v = world({ replies: { ['POST /hub/admin/api/' + name]: { status: 409, json: { error: 'bad' } } } });
             const o = await open(v);
-            await section(o.app, 'Chat');
+            await section(o.app, 'Moderation');
             if (body) { type(o.app, 'ni-user', body); await press(o.app, 'Take away image posting'); } else await press(o.app, 'Give back', 0);
             same('a 409 on ' + name + ' says what it means', texts(o.app, '.panel .msg')[0], words);
         }
@@ -1226,7 +1260,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         for (const [label, reply, words] of cases) {
             const w = world({ replies: { 'POST /hub/admin/api/unmute': reply, 'POST /hub/admin/api/mute': reply } });
             const { app } = await open(w);
-            await section(app, 'Chat');
+            await section(app, 'Moderation');
             type(app, 'cm-user', 'hazel_b');
             await press(app, 'Mute');
             const muteWords = label === '409 bad' ? 'hazel_b: nothing changed.' : words;
@@ -1239,11 +1273,11 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         // the three doors: the card that /me would give, whatever the Chat section was doing
         for (const [why, reply, want] of [['401 login', { status: 401, json: { error: 'login' } }, 'login'], ['403 admin', { status: 403, json: { error: 'admin' } }, 'heading'], ['401 with a body that is not JSON', notJson(401), 'login'], ['403 closed', { status: 403, json: { error: 'closed' } }, 'line']]) {
             for (const [label, key, steps] of [
-                ['the lists', 'GET /hub/admin/api/bans', async (app) => { await section(app, 'Chat'); }],
-                ['the token', 'GET /hub/admin/api/me', async (app) => { await section(app, 'Chat'); }],
-                ['Mute', 'POST /hub/admin/api/mute', async (app) => { await section(app, 'Chat'); type(app, 'cm-user', 'hazel_b'); await press(app, 'Mute'); }],
-                ['Ban', 'POST /hub/admin/api/ban', async (app) => { await section(app, 'Chat'); type(app, 'cm-user', 'hazel_b'); await press(app, 'Ban'); await press(app, 'Ban', 1); }],
-                ['Unban', 'POST /hub/admin/api/unban', async (app) => { await section(app, 'Chat'); await press(app, 'Unban'); }],
+                ['the lists', 'GET /hub/admin/api/bans', async (app) => { await section(app, 'Moderation'); }],
+                ['the token', 'GET /hub/admin/api/me', async (app) => { await section(app, 'Moderation'); }],
+                ['Mute', 'POST /hub/admin/api/mute', async (app) => { await section(app, 'Moderation'); type(app, 'cm-user', 'hazel_b'); await press(app, 'Mute'); }],
+                ['Ban', 'POST /hub/admin/api/ban', async (app) => { await section(app, 'Moderation'); type(app, 'cm-user', 'hazel_b'); await press(app, 'Ban'); await press(app, 'Ban', 1); }],
+                ['Unban', 'POST /hub/admin/api/unban', async (app) => { await section(app, 'Moderation'); await press(app, 'Unban'); }],
                 ['the log', 'GET /hub/admin/api/modlog', async (app) => { await section(app, 'Log'); }],
                 ['the status', 'GET /hub/admin/api/status', async (app) => { await section(app, 'Status'); }]]) {
                 const w = world();
@@ -1259,20 +1293,20 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
     {
         const w = world();
         const { app } = await open(w);
-        await section(app, 'Chat');
+        await section(app, 'Moderation');
         await section(app, 'Log');
-        await section(app, 'Chat');
+        await section(app, 'Moderation');
         same('the hub\'s token is asked for once, however often the Chat section is opened', w.calls.filter((c) => c.url === '/hub/admin/api/me').length, 1);
         const w2 = world({ hubMe: { status: 200, json: {} } });
         const o = await open(w2);
-        await section(o.app, 'Chat');
+        await section(o.app, 'Moderation');
         type(o.app, 'cm-user', 'hazel_b');
         w2.calls.length = 0;
         await press(o.app, 'Mute');
         same('an answer of the hub with no token: nothing is sent for a change, the line says so, and the lists are the reads', [w2.calls.map((c) => c.method + ' ' + c.url), texts(o.app, '.panel .msg')], [[ 'GET /hub/admin/api/me'], ['That did not work. Reload the page.']]);
         const w3 = world({ hubMe: { status: 500, json: { error: 'x' } } });
         const p = await open(w3);
-        await section(p.app, 'Chat');
+        await section(p.app, 'Moderation');
         check('and the lists are still shown (they need no token)', all(p.app, '.p-banned .pn').length === 3);
         type(p.app, 'cm-user', 'hazel_b');
         await press(p.app, 'Mute');
@@ -1282,7 +1316,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         const q = await open(w4);
         await press(q.app, 'Approve', 0);
         await press(q.app, 'Approve', 2);
-        await section(q.app, 'Chat');
+        await section(q.app, 'Moderation');
         type(q.app, 'cm-user', 'hazel_b');
         await press(q.app, 'Mute');
         same('each change carries the token of the part that it goes to', w4.calls.filter((c) => c.method === 'POST').map((c) => c.url.replace(/[0-9a-f]{32}/, '<id>') + ' ' + c.headers['X-Ants-Csrf']), ['/admin/api/maps/<id>/approve game-token', '/hub/admin/api/mute hub-token']);
@@ -1294,7 +1328,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         const { app } = await open(w);
         let release = null;
         w.replies['GET /hub/admin/api/bans'] = () => new Promise((resolve) => { release = () => resolve({ status: 200, json: async () => ({ bans: w.bans }) }); });
-        await section(app, 'Chat');
+        await section(app, 'Moderation');
         await section(app, 'Log');
         release();
         await settle();
@@ -1376,7 +1410,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         const { app } = await open(w);
         await section(app, 'Log');
         same('the Log with a row that has no time: every row is there', [all(app, '.arow2').length, texts(app, '.arow2 .tm').filter((x) => x === '').length], [9, 2]);
-        await section(app, 'Chat');
+        await section(app, 'Moderation');
         same('the Chat lists with rows that have no time are drawn', [all(app, '.prow').length, texts(app, '.p-banned .ps')[0], texts(app, '.p-muted .ps')[0]], [9, 'banned  · by basil', 'until  () · by sage']);
     }
     // ---- the Status: all well, as drawn
@@ -1475,7 +1509,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         const w = world();
         const { app } = await open(w);
         same('opening the page asks for the question who is here and the maps and the number of bot matches that go, and for nothing of the other sections', w.calls.map((c) => c.url), ['/admin/api/me', '/admin/api/maps?state=waiting', '/admin/api/bot-matches']);
-        await section(app, 'Chat');
+        await section(app, 'Moderation');
         await section(app, 'Log');
         await section(app, 'Status');
         await section(app, 'Maps');

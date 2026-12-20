@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld('antsBridge', {
     ipcRenderer.on('updater:status', listener);
     return () => ipcRenderer.removeListener('updater:status', listener);
   },
+  leaveOnlineGame: () => ipcRenderer.invoke('game:leaveOnline'),
   launchGame: (options) => ipcRenderer.invoke('game:launch', options),
   onGameStatus: (callback) => {
     if (typeof callback !== 'function') return () => {};

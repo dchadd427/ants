@@ -668,8 +668,12 @@ function applyDesktopWsBeforeSendHeaders(details, options) {
 
   if (isGameWsPath(pathname)) {
     if (httpOrigin && isSameOriginAsBase(details.url, httpOrigin)) {
-      if (originKey && (curOrigin === 'file://' || curOrigin === 'null' || curOrigin === '')) {
-        delete headers[originKey];
+      if (!curOrigin || curOrigin === 'file://' || curOrigin === 'null') {
+        if (originKey) delete headers[originKey];
+        // The edge authenticates this request and strips the cookie before forwarding.
+        if (mainFrame && details.frame === mainFrame && rtype === 'webSocket' && !parsedUrl.search) {
+          attachHubSessionCookie(headers, opts.cookieHeader);
+        }
       }
     }
     return headers;

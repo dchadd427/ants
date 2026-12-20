@@ -42,6 +42,11 @@ class FakeNode {
     this.removeCount = 0;
     this.insertCount = 0;
   }
+  append(...nodes) { nodes.forEach((node) => this.appendChild(node)); }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  remove() { this.parentNode.removeChild(this); }
+  select() {}
   get firstChild() {
     return this.children[0] || null;
   }
@@ -1389,6 +1394,9 @@ test('#515 guest mute blocks room chat and a staff bye releases the lobby seat',
   };
   const ctx = vm.createContext({
     state,
+    window: {},
+    platform: {},
+    showModerationNotice: () => calls.push('notice'),
     showToast: () => {},
     disconnectGlobalChat: () => calls.push('disconnect'),
     clearOnlinePresenceOnDisconnect: () => calls.push('clear'),
@@ -1402,7 +1410,7 @@ test('#515 guest mute blocks room chat and a staff bye releases the lobby seat',
   ctx.handleGlobalChatMessage({ t: 'guest_mute', seconds: 0 });
   ctx.sendRoomChatTextDirect('allowed');
   ctx.handleGlobalChatMessage({ t: 'bye', why: 'kicked' });
-  assert.deepEqual(calls, ['allowed', 'disconnect', 'clear', 'leave']);
+  assert.deepEqual(calls, ['allowed', 'disconnect', 'clear', 'leave', 'notice']);
 });
 
 test('#515 lobby moderation uses a unique guest row and never falls back to a name', () => {
@@ -1428,4 +1436,89 @@ test('#515 lobby moderation uses a unique guest row and never falls back to a na
     '/unmute guest:g42', '/kick guest:g42', '/ban guest:g42']);
   rows.push({ ...rows[0], rowId: 43 });
   assert.equal(ctx.resolveModerationTargetToken(ctx.enrichPlayer(seat)), '');
+});
+
+test('#518 kicked accounts stay signed out and disconnected until a deliberate sign-in', async () => {
+  const body = new FakeNode('body');
+  const state = { wsAuthenticated: true, lobby: { roomCode: 'room-2' }, playIdentity: { pass: 'old' } };
+  const calls = [];
+  let now = 10000;
+  let tick;
+  const ctx = vm.createContext({
+    state, document: { body }, el: (...args) => new FakeNode(...args),
+    Date: { now: () => now }, setTimeout: (callback) => { tick = callback; },
+    platform: {
+      logoutDiscord: async () => calls.push('logout'),
+      leaveOnlineGame: async () => calls.push('exit'),
+    },
+    handleDiscordLogin: async () => { calls.push('login'); return true; },
+    disconnectGlobalChat: () => calls.push('disconnect'),
+    clearOnlinePresenceOnDisconnect: () => { state.wsAuthenticated = false; },
+    leaveLobby: () => calls.push('leave'),
+    ensureWsController: () => ({ connect: () => calls.push('connect') }),
+  });
+  for (const name of ['showModerationNotice', 'handleGlobalChatMessage', 'connectGlobalChat', 'wakeOnlineConnections']) {
+    vm.runInContext(extractFunctionSource(APP_SRC, name), ctx);
+  }
+  ctx.handleGlobalChatMessage({ t: 'bye', why: 'kicked', seconds: 60, guest: false });
+  const dialog = body.firstChild;
+  assert.equal(dialog.open, true);
+  assert.equal(dialog.attrs.role, 'alertdialog');
+  const [heading, , status, retry] = dialog.children;
+  assert.equal(heading.textContent, 'You have been kicked from the server');
+  assert.equal(retry.textContent, 'Sign Back In');
+  assert.equal(state.playIdentity.pass, '');
+  ctx.connectGlobalChat();
+  ctx.wakeOnlineConnections('focus', { force: true });
+  now += 59999;
+  tick();
+  assert.equal(status.textContent, '1s remaining');
+  assert.equal(retry.disabled, true);
+  await retry.listeners.click[0]();
+  assert.deepEqual(calls, ['disconnect', 'leave', 'logout', 'exit']);
+  now++;
+  tick();
+  await retry.listeners.click[0]();
+  assert.deepEqual(calls.slice(-2), ['login', 'connect']);
+  assert.equal(body.firstChild, null);
+  ctx.handleGlobalChatMessage({ t: 'bye', why: 'banned', guest: true, seconds: 7200, reason: 'Spam' });
+  const [title, reason, remaining, reconnect] = body.firstChild.children;
+  assert.equal(title.textContent, 'You are banned');
+  assert.equal(reason.textContent, 'Spam');
+  assert.equal(remaining.textContent, '2h 0m 0s remaining');
+  assert.equal(reconnect.textContent, 'Reconnect');
+  assert.equal(reconnect.disabled, true);
+  now += 7200000;
+  tick();
+  await reconnect.listeners.click[0]();
+  assert.deepEqual(calls.slice(-2), ['exit', 'connect']);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'styles.css'), 'utf8');
+  assert.match(css, /dialog\.moderation-dialog\s*\{[^}]*position: fixed; inset: 0; margin: auto;/);
+});
+
+test('#518 custom guest ban dialog sends whole minutes or permanent for the selected guest', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat_plus.js'), 'utf8');
+  const body = new FakeNode('body');
+  const sent = [];
+  const ctx = vm.createContext({
+    document: { body }, createEl: (...args) => new FakeNode(...args),
+    sendHubSlash: (text) => sent.push(text),
+  });
+  for (const name of ['resolveModerationTargetToken', 'executePlayerAction', 'customGuestBan']) {
+    vm.runInContext(extractFunctionSource(src, name), ctx);
+  }
+  for (const unit of ['Minutes', 'Hours', 'Permanent']) {
+    ctx.executePlayerAction('ban-custom', { guest: true, guestHandle: 'g42', name: 'Scout' });
+    const form = body.children.at(-1).firstChild;
+    const [amount, units] = form.children[2].children;
+    amount.value = '3';
+    units.value = unit;
+    units.listeners.change[0]();
+    assert.equal(amount.disabled, unit === 'Permanent');
+    form.reportValidity = () => false;
+    form.listeners.submit[0]({ preventDefault() {} });
+    form.reportValidity = () => true;
+    form.listeners.submit[0]({ preventDefault() {} });
+  }
+  assert.deepEqual(sent, ['/ban guest:g42 3', '/ban guest:g42 180', '/ban guest:g42 permanent']);
 });

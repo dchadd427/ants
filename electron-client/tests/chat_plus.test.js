@@ -1548,7 +1548,7 @@ test('#515 guest actions require authenticated staff and target the exact live r
   ).filter((s) => s.id === 'moderation').flatMap((s) => s.items.map((item) => item.id));
   const mod = ['mute-5', 'mute-15', 'mute-60', 'unmute', 'kick'];
   assert.deepEqual(actions('mod'), mod);
-  assert.deepEqual(actions('admin'), [...mod, 'ban']);
+  assert.deepEqual(actions('admin'), [...mod, 'ban', 'ban-custom']);
   assert.deepEqual(actions('none'), []);
   assert.deepEqual(actions('admin', { authenticated: false }), []);
   assert.deepEqual(actions('admin', { selfGuestHandle: 'g42' }), []);

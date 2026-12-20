@@ -34,6 +34,7 @@ import hashlib
 import hmac
 import io
 import json
+import math
 import os
 import re
 
@@ -110,6 +111,7 @@ class Chat:
         self.end_ai = None                          # end_ai(account): the hub's call that disarms the account's Map Maker tab (hub/airelay.py); a kick and a ban call it, whether or not a chat socket is open
         self.end_logins = None                      # end_logins(account=...): the hub's call that closes every socket of an account (a logout's and a forget's too); the hub sets it
         self.on_command_error = None                # called with the error when a command that waited for a lookup failed for a bug (the hub logs its class)
+        self.kicks = {}  # (account or address, key) -> monotonic deadline
         self.guest_bans = {}  # address bucket -> monotonic deadline, guests only
         self.busy = {}                              # peer -> the task of its command that waits for a lookup of roles (one at a time for a socket)
         self.bg_tasks = set()                       # background tasks spawned by MariaDB callbacks (cancelled on hub stop)
@@ -1010,6 +1012,12 @@ class Chat:
         name = words[0].lower()[1:]
         if name == "mute" and len(words) == 3 and NUMBER.match(words[2]) and 1 <= int(words[2]) <= MAX_CHAT_MUTE_MINUTES:
             return name, words[1], int(words[2])
+        if name == "ban" and len(words) == 3 and re.fullmatch(r"guest:g[1-9][0-9]{0,15}", words[1]):
+            if words[2] == "permanent":
+                return name, words[1], -1
+            if NUMBER.match(words[2]) and 1 <= int(words[2]) <= 525600:
+                return name, words[1], int(words[2])
+            return None
         if name == "ban" and len(words) == 3 and words[2] == "purge":
             return name, words[1], PURGE_MINUTES                    # (a ban that also takes the person's lines of the last hour off every screen: the same power as /ban)
         if name in ("unmute", "kick", "ban", "unban", "nopic", "pic", "noimages", "images", "rename") and len(words) == 2:
@@ -1027,11 +1035,49 @@ class Chat:
     @staticmethod
     def guest_command(job):
         name, arg, minutes = job
-        return (name in ("kick", "mute", "unmute", "ban") and (name != "ban" or not minutes)
+        return (name in ("kick", "mute", "unmute", "ban")
                 and re.fullmatch(r"guest:g[1-9][0-9]{0,15}", arg) is not None)
 
     def guest_banned(self, key):
         return self.guest_bans.get(key, 0) > self.clock()
+
+    def restriction(self, who, address, banned=False):
+        """Check immediately before admission. A revoked login can also return as a guest."""
+        now = self.clock()
+        guest = who is None
+        key = ("address", address) if guest else ("account", who.account_id)
+        if banned or (guest and self.guest_banned(address)):
+            end = self.guest_bans[address] if guest else math.inf
+            why = "banned"
+        else:
+            end = self.kicks.get(key, -math.inf)
+            if end <= now:
+                self.kicks.pop(key, None)
+                return None
+            why = "kicked"
+        return {"t": "bye", "why": why, "guest": guest, "seconds": 0 if math.isinf(end) else math.ceil(end - now)}
+
+    def guest_rows(self, bans):
+        now, wall = self.clock(), int(self.store.clock())
+        if bans:
+            for address, end in list(self.guest_bans.items()):
+                if end <= now:
+                    del self.guest_bans[address]
+                    continue
+                yield {"name": address, "ref": "guest:" + self.ref("ip:" + address),
+                       "until": 0 if math.isinf(end) else wall + math.ceil(end - now)}
+        else:
+            for peer in self.peers:
+                end = getattr(peer, "guest_mute_until", 0)
+                if peer.identity is None and not peer.closed and end > now:
+                    yield {"name": self.presence.guest_name_of(peer), "ref": "guest:" + self.presence.guest_handle_of(peer),
+                           "until": wall + math.ceil(end - now)}
+
+    def restore_guest_bans(self, rows):
+        now, wall = self.clock(), self.store.clock()
+        for address, until in rows:
+            if not until or until > wall:
+                self.guest_bans[address] = now + (until - wall) if until else math.inf
 
     def moderate_guest(self, peer, job):
         """Called only after fresh staff authorization. Resolve and act without yielding."""
@@ -1042,7 +1088,7 @@ class Chat:
             return None
         now = self.clock()
         shown = self.presence.guest_name_of(guest)
-        notice = None
+        notice = ban = None
         if name in ("mute", "unmute"):
             if name == "unmute" and getattr(guest, "guest_mute_until", 0) <= now:
                 self.mistake(peer, "bad")
@@ -1056,12 +1102,25 @@ class Chat:
                     self.mistake(peer, "bad")
                     return None
                 self.guest_bans = {k: end for k, end in self.guest_bans.items() if end > now}
-                self.guest_bans[key] = now + 3600
+                minutes = minutes or 60
+                self.guest_bans[key] = now + minutes * 60 if minutes > 0 else math.inf
+                ban = (key, math.ceil(self.store.clock() + minutes * 60) if minutes > 0 else 0)
             why = "banned" if name == "ban" else "kicked"
-            self.remove([guest], why)
+            targets = [guest]
+            if name == "ban":
+                targets = [p for p in self.peers if p.identity is None and not p.closed and getattr(p, "key", None) == key]
+            self.remove(targets, why)
             notice = "%s was %s." % (shown, why)
-        note = (self.ref(peer.identity.account_id), name, self.ref(arg), str(minutes) if minutes else "")
-        return note, notice
+        detail = "permanent" if minutes < 0 else str(minutes) if minutes else ""
+        target = self.ref("ip:" + key) if ban else self.ref(arg)
+        note = (self.ref(peer.identity.account_id), name, target, detail)
+        return note, notice, ban
+
+    def record_guest_action(self, note, ban):
+        if ban:
+            self.store.set_guest_ban(*ban, note)
+        else:
+            self.store.log_action(note)
 
     def command(self, peer, job):
         """A moderator's command, read already (`parse`; hub/commands.py has the table that says who may type which). Done at once when the roles of the accounts that it involves were all answered by Discord
@@ -1203,8 +1262,8 @@ class Chat:
             result = self.moderate_guest(peer, job)
             if result is None:
                 return
-            note, notice = result
-            await run_db(self.store.log_action, note)
+            note, notice, ban = result
+            await run_db(self.record_guest_action, note, ban)
             if notice:
                 await self.announce_async(notice, me, run_db)
             return peer.send_text(dumps({"t": "ok", "c": name}))
@@ -1395,8 +1454,8 @@ class Chat:
             result = self.moderate_guest(peer, job)
             if result is None:
                 return
-            note, notice = result
-            self.store.log_action(note)
+            note, notice, ban = result
+            self.record_guest_action(note, ban)
             if notice:
                 self.announce(notice, me)
             return peer.send_text(dumps({"t": "ok", "c": name}))
@@ -1480,7 +1539,15 @@ class Chat:
     def remove(self, sockets, why):
         """Tell every one of the sockets of a person who was kicked or banned (`bye`), and close them (a clean close, with the word as its reason)."""
         for peer in sockets:
-            peer.send_text(dumps({"t": "bye", "why": why}))
+            address = getattr(peer, "key", None)
+            if why == "kicked":
+                now = self.clock()
+                self.kicks = {k: end for k, end in self.kicks.items() if end > now}
+                if address and address != "unknown":
+                    self.kicks["address", address] = now + 60
+                if peer.identity is not None:
+                    self.kicks["account", peer.identity.account_id] = now + 60
+            peer.send_text(dumps(self.restriction(peer.identity, address, why == "banned")))
             peer.close(1000, why)
             self.on_close(peer)
             if peer.identity is not None:
