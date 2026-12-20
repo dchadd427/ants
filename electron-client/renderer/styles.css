@@ -1769,20 +1769,28 @@ button.ping-bars:focus-visible {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   cursor: pointer;
-  background: rgba(245, 158, 11, 0.18);
-  border: 1.5px solid var(--border-gold);
-  color: var(--gold, #f0bc56);
-  transition: filter 0.14s ease, transform 0.12s ease, background 0.16s ease, border-color 0.16s ease;
+  background: linear-gradient(180deg, #21b060 0%, #168a4a 60%, #106a38 100%);
+  border: 1.5px solid #52df8f;
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(22, 138, 74, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  transition: filter 0.14s ease, transform 0.12s ease, background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
 }
 .seat-ready-toggle-btn:hover:not(:disabled) {
-  filter: brightness(1.12);
+  filter: brightness(1.08);
   transform: translateY(-1px);
 }
 .seat-ready-toggle-btn.is-ready {
-  background: linear-gradient(180deg, #21b060 0%, #168a4a 100%);
-  border-color: #52df8f;
-  color: #ffffff;
-  box-shadow: 0 2px 10px rgba(22, 138, 74, 0.42);
+  background: rgba(33, 176, 96, 0.14);
+  border-color: rgba(82, 223, 143, 0.45);
+  color: #86efac;
+  box-shadow: none;
+}
+.seat-ready-toggle-btn.is-ready:hover:not(:disabled) {
+  filter: none;
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+  box-shadow: none;
 }
 
 .badge.not-ready {
@@ -2132,18 +2140,26 @@ button.ping-bars:focus-visible {
 }
 .launch-btn-big:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
 .launch-btn-ready {
-  height: 42px; border-radius: 10px; color: #fde68a; font-size: 14px; font-weight: 800;
+  height: 42px; border-radius: 10px; color: #ffffff; font-size: 14px; font-weight: 800;
   letter-spacing: 0.1em; text-transform: uppercase; display: flex; align-items: center; justify-content: center; gap: 8px;
-  background: linear-gradient(180deg, rgba(245, 158, 11, 0.28) 0%, rgba(217, 119, 6, 0.22) 100%);
-  border: 1.5px solid rgba(251, 191, 36, 0.85);
-  box-shadow: 0 4px 18px rgba(245, 158, 11, 0.28);
-  transition: filter 0.14s ease, transform 0.12s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
-}
-.launch-btn-ready:hover:not(:disabled) { filter: brightness(1.1); transform: translateY(-1px); }
-.launch-btn-ready.is-ready {
-  color: #fff;
   background: linear-gradient(180deg, #21b060 0%, #168a4a 60%, #106a38 100%);
-  border-color: #52df8f; box-shadow: 0 4px 20px rgba(22, 138, 74, 0.45);
+  border: 1.5px solid #52df8f;
+  box-shadow: 0 4px 20px rgba(22, 138, 74, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition: filter 0.14s ease, transform 0.12s ease, background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+.launch-btn-ready:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
+.launch-btn-ready.is-ready {
+  color: #86efac;
+  background: rgba(33, 176, 96, 0.14);
+  border-color: rgba(82, 223, 143, 0.45);
+  box-shadow: none;
+}
+.launch-btn-ready.is-ready:hover:not(:disabled) {
+  filter: none;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(251, 191, 36, 0.55);
+  box-shadow: none;
 }
 
 /* Ready-up (#234): READY UP is the one clear call to action until you are ready; the host's START press adds a pulse (host card + guest buttons). */
@@ -2745,11 +2761,31 @@ dialog.map-picker-dialog[open] {
   color: var(--lt-emerald-text, var(--emerald));
 }
 :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .badge.not-ready,
-:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .ready-summary-pill.waiting,
-:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .seat-ready-toggle-btn:not(.is-ready),
-:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .launch-btn-ready:not(.is-ready) {
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .ready-summary-pill.waiting {
   color: var(--lt-amber-text, #92400e);
   border-color: var(--lt-amber-border, rgba(180, 83, 9, 0.55));
+}
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .seat-ready-toggle-btn:not(.is-ready),
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .launch-btn-ready:not(.is-ready) {
+  background: linear-gradient(180deg, #188648 0%, #14713c 55%, #0f592f 100%);
+  border-color: #15803d;
+  color: #ffffff;
+  box-shadow: 0 3px 12px rgba(20, 113, 60, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .seat-ready-toggle-btn.is-ready,
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .launch-btn-ready.is-ready {
+  background: var(--lt-emerald-bg, rgba(21, 128, 61, 0.14));
+  border-color: var(--lt-emerald-border, rgba(21, 128, 61, 0.48));
+  color: var(--lt-emerald-text, #14532d);
+  box-shadow: none;
+}
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .seat-ready-toggle-btn.is-ready:hover:not(:disabled),
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .launch-btn-ready.is-ready:hover:not(:disabled) {
+  filter: none;
+  background: rgba(217, 119, 6, 0.14);
+  border-color: var(--lt-amber-border, rgba(180, 83, 9, 0.55));
+  color: var(--lt-amber-text, #92400e);
+  box-shadow: none;
 }
 :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .ready-summary-pill.all-ready,
 :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .seat-team-pill.team-1,

@@ -510,6 +510,31 @@
     protocolAutoUpdateKey: '',
     hubSupportsClientProto: false,
     hubGameProtocol: null,
+    versionGuard: {
+      status: 'unknown',
+      outdated: false,
+      visible: false,
+      suppressedByProtocolMismatch: false,
+      reason: 'unknown',
+      clientVersion: null,
+      serverVersion: null,
+      headline: '',
+      detail: '',
+      shortBadge: '',
+    },
+    versionAutoUpdateKey: '',
+    hubGameVersion: null,
+    webTabGuardCtrl: null,
+    webTabGuard: {
+      enabled: false,
+      mode: 'active',
+      ownsSession: true,
+      canTransfer: false,
+      peer: null,
+      banner: null,
+    },
+    webTabInitialDeepLinksApplied: false,
+    webWatchChannel: null,
     gameLaunching: false,
     gameRunning: false,
     gameLaunchKind: '',
@@ -538,6 +563,7 @@
       live: [],
       stats: null,
       serverProtocol: null,
+      serverAppVersion: null,
       pool: platform.computeLobbyPool(0, POOL_BASE_SIZE, POOL_STEP_SIZE),
       layout: computeSlotLayoutSafe([], []),
       error: '',
@@ -628,6 +654,7 @@
     onlinePlayers: [],
     onlineGuestRows: [],
     myGuestHandle: '',
+    guestMuteUntil: 0,
     discordChannels: { guild: '', list: [] },
     lastSidebarPlayersSig: '',
     onlineCount: 0,
@@ -1212,7 +1239,7 @@
     }
     try {
       const res = await platform.fetchHubPlayIdentity();
-      if (res && res.ok) {
+      if (!state.moderated && res && res.ok) {
         state.playIdentity = {
           name: typeof res.name === 'string' ? res.name : '',
           pass: typeof res.pass === 'string' ? res.pass : '',
@@ -1280,18 +1307,9 @@
     toImageSrc,
     formatMapLabel,
     showToast,
-    buildDisplayLaunchOpts: buildCommonDisplayLaunchOpts,
     getServerUrl: () => platform.normalizeServerUrl(state.settings.serverUrl),
     getMaps: () => state.maps,
-    onGameLaunchStart: (kind, mapName) => {
-      if (state.gameRunning) return;
-      state.gameLaunchKind = kind || '';
-      state.spectateMap = typeof mapName === 'string' ? mapName : '';
-      if (!kind) {
-        state.activeMatchMeta = null;
-        sendHubPresence(true);
-      }
-    },
+    onWatchReplay: (file) => openViewer('replay', file),
     onPlayerContextMenu: (playerInfo, ev) => {
       if (chatPlusCtrl) chatPlusCtrl.openPlayerMenu(playerInfo, ev);
     },
@@ -1322,6 +1340,10 @@
   }
 
   function sendRoomChatTextDirect(rawText) {
+    if (!state.wsAuthenticated && state.guestMuteUntil > Date.now()) {
+      showToast('A moderator has muted you.', true);
+      return;
+    }
     const clean = String(rawText || '').trim();
     if (!clean) return;
     const normalized = (window.AntsChatPlus && typeof window.AntsChatPlus.replaceUnicodeEmojisWithShortcodes === 'function')
@@ -1346,7 +1368,7 @@
     const lbl = $('mobileTabGamesLabel');
     if (!lbl) return;
     if (state.activeView === 'lobby') lbl.textContent = 'Room';
-    else if (state.activeView === 'history') lbl.textContent = 'History';
+    else if (state.activeView === 'history' || state.activeView === 'watch') lbl.textContent = 'History';
     else if (state.activeView === 'mapmaker') lbl.textContent = 'Maps';
     else lbl.textContent = 'Games';
   }
@@ -1618,7 +1640,7 @@
         getServerUrl: () => platform.normalizeServerUrl(state.settings.serverUrl),
         getActiveChatTab: () => state.activeChatTab,
         isWsConnected: () => Boolean(state.wsConnected && state.ws && state.ws.readyState === WebSocket.OPEN),
-        isSoundMuted: () => Boolean(state.chatChimeMuted),
+        isSoundMuted: () => Boolean(state.chatChimeMuted || (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked())),
         getUiAudioSettings: () => ({
           uiAudioVolume: state.settings.uiAudioVolume,
           uiAudioMuted: Boolean(state.settings.uiAudioMuted),
@@ -1636,7 +1658,7 @@
         ensureChatExpanded: (tab) => {
           setMobilePlayersDrawer(false);
           state.chatExpanded = true;
-          if (tab === 'global' || (tab === 'room' && state.activeView === 'lobby')) {
+          if (tab === 'global' || (tab === 'room' && roomChatAvailable())) {
             setActiveChatTab(tab);
           } else {
             updateChatDockVisibility();
@@ -1687,11 +1709,6 @@
           setMobilePlayersDrawer(false);
           const nextSlot = (state.hub.layout && state.hub.layout.firstAvailableSlot) || 1;
           openUnifiedLobby({ visibility: visibility === 'invite' ? 'invite' : 'public', slotNumber: nextSlot });
-        },
-        kickLobbySeat: (seatIdx) => {
-          if (state.lobbyClient && state.lobbyClient.canAct()) {
-            state.lobbyClient.remove(seatIdx, state.lobbyClient.guardNow());
-          }
         },
         switchTheme: (themeId) => {
           state.settings.theme = applyTheme(themeId);
@@ -1986,7 +2003,7 @@
     if (typeof platform.fetchHubPlayIdentity !== 'function') return;
     try {
       const res = await platform.fetchHubPlayIdentity();
-      if (!res || !res.ok) return;
+      if (state.moderated || !res || !res.ok) return;
       if (res.authed) {
         state.playIdentity = {
           name: typeof res.name === 'string' ? res.name : '',
@@ -2038,7 +2055,7 @@
     const badge = $('devServerBadge');
     const isDev = Boolean(state.platformInfo.devMode || state.settings.devMode);
     if (isDev) {
-      badge.textContent = `DEV \u00b7 ${formatHostFromUrl(state.settings.serverUrl)}`;
+      badge.title = `Development server: ${formatHostFromUrl(state.settings.serverUrl)}`;
       badge.classList.remove('hidden');
     } else {
       badge.classList.add('hidden');
@@ -2080,6 +2097,7 @@
     if (typeof g.mute === 'boolean') snap.mute = g.mute;
     if (typeof g.healthChanges === 'boolean') snap.healthChanges = g.healthChanges;
     if (typeof g.autoPlayPotg === 'boolean') snap.autoPlayPotg = g.autoPlayPotg;
+    if (typeof g.attackAlerts === 'boolean') snap.attackAlerts = g.attackAlerts;
     if (typeof g.chat === 'boolean') snap.chat = g.chat;
     if (g.antHealth === 'hurt' || g.antHealth === 'all' || g.antHealth === 'off') snap.antHealth = g.antHealth;
     if (g.antHealthStyle === 'bar' || g.antHealthStyle === 'number') snap.antHealthStyle = g.antHealthStyle;
@@ -2125,7 +2143,7 @@
       const GAME_KEYS = [
         'master', 'mute', 'soundVolume', 'musicVolume', 'weatherVolume', 'cantGoVolume',
         'scrollSpeed', 'cursorSize', 'zoomEnabled', 'showFps', 'showPing', 'antHealth',
-        'antHealthStyle', 'healthChanges', 'autoPlayPotg', 'chatFilter', 'chat', 'hideTutorialBanner', 'hotkeys',
+        'antHealthStyle', 'healthChanges', 'autoPlayPotg', 'attackAlerts', 'chatFilter', 'chat', 'hideTutorialBanner', 'hotkeys',
       ];
       for (const k of CLIENT_KEYS) {
         if (cloud[k] !== undefined) clientPatch[k] = cloud[k];
@@ -2334,7 +2352,7 @@
     if (!bar) return;
     const offer = state.rejoinMatchOffer;
     const sig = rejoinOfferSignature(offer);
-    const dismissed = Boolean(sig && state.dismissedRejoinSig && sig === state.dismissedRejoinSig);
+    const dismissed = Boolean(sig && !offer.lobby && !offer.starting && state.dismissedRejoinSig && sig === state.dismissedRejoinSig);
     const shouldShow = Boolean(
       offer &&
       offer.room &&
@@ -2346,6 +2364,18 @@
     bar.classList.toggle('hidden', !shouldShow);
     syncRejoinOfferRefreshTimer(shouldShow);
     if (!shouldShow) return;
+
+    const isLobbyHold = Boolean(offer.lobby && !offer.starting);
+    const isStartingHold = Boolean(offer.starting);
+
+    const statusEl = $('rejoinMatchStatus');
+    if (statusEl) {
+      statusEl.textContent = isLobbyHold
+        ? 'Your seat in this room is still held'
+        : isStartingHold
+          ? 'Match starting \u2014 your seat is waiting'
+          : 'You have a match in progress';
+    }
 
     const roomEl = $('rejoinMatchRoom');
     if (roomEl) roomEl.textContent = `Room ${offer.room}`;
@@ -2375,14 +2405,27 @@
       sourceEl.classList.toggle('hidden', offer.source !== 'account');
     }
 
+    const btnReturnRoom = $('btnReturnLobbyRoom');
+    if (btnReturnRoom) {
+      btnReturnRoom.classList.toggle('hidden', !isStartingHold);
+      btnReturnRoom.disabled = state.rejoinLaunching;
+    }
+
     const btnRejoin = $('btnRejoinMatch');
     if (btnRejoin) {
       btnRejoin.disabled = state.rejoinLaunching;
-      btnRejoin.textContent = state.rejoinLaunching ? 'Rejoining...' : 'Rejoin Match';
+      btnRejoin.textContent = state.rejoinLaunching
+        ? 'Rejoining...'
+        : isLobbyHold
+          ? 'Return to Room'
+          : isStartingHold
+            ? 'Launch Game'
+            : 'Rejoin Match';
     }
     const btnDismiss = $('btnDismissRejoinMatch');
     if (btnDismiss) {
       btnDismiss.disabled = state.rejoinLaunching;
+      btnDismiss.textContent = (isLobbyHold || isStartingHold) ? 'Leave Room' : 'Dismiss';
     }
   }
 
@@ -2404,7 +2447,7 @@
     state.rejoinLastCheckAt = now;
     try {
       const authed = Boolean(state.wsAuthenticated || state.discordUser || state.initialAuthSignedIn);
-      const skipRoom = state.activeView === 'lobby' && state.lobby.roomCode ? state.lobby.roomCode : '';
+      const skipRoom = state.activeView === 'lobby' && state.lobbyClient && state.lobby.roomCode ? state.lobby.roomCode : '';
       const res = await platform.checkActiveMatch({ authed, skipRoom });
       const nextOffer = res && res.ok && res.match && typeof res.match === 'object' && res.match.room
         ? res.match
@@ -2426,9 +2469,110 @@
     }
   }
 
+  // A browser history restore can resume the pre-launch page with its old flags.
+  function restoreWebLobbyAfterPlay() {
+    if (!state.gameRunning && !state.gameLaunching && !state.rejoinLaunching &&
+        !state.activeMatchMeta && !(state.activeView === 'lobby' && !state.lobbyClient)) return;
+    if (state.gameRunning || state.gameLaunching || state.rejoinLaunching || state.activeMatchMeta) {
+      state.gameRunning = false;
+      state.gameLaunching = false;
+      state.rejoinLaunching = false;
+      state.gameLaunchKind = '';
+      state.spectateMap = '';
+      state.activeMatchMeta = null;
+      state.lobby.starting = false;
+      updateProfileHeader();
+      updateLaunchSummary();
+      sendHubPresence(true);
+    }
+    if (state.activeView === 'lobby' && !state.lobbyClient) {
+      state.lobby.roomCode = '';
+      state.lobby.slotNumber = null;
+      state.lobby.connected = false;
+      state.lobby.connecting = false;
+      state.lobby.serverRoom = null;
+      state.lobby.starting = false;
+      setActiveView('hub');
+    }
+    wakeOnlineConnections('pageshow', { force: true });
+    pollHubState();
+    refreshRejoinMatchOffer(true);
+  }
+
+  async function handleReturnToHeldRoom() {
+    const offer = state.rejoinMatchOffer;
+    if (!offer || !offer.room || state.rejoinLaunching || state.gameRunning || state.gameLaunching) return;
+    let held = null;
+    if (typeof platform.takeLobbyReturnKey === 'function') {
+      try {
+        held = await Promise.resolve(platform.takeLobbyReturnKey(offer.room));
+      } catch (_err) {
+        held = null;
+      }
+    }
+    const code = String((held && held.room) || offer.room).trim().toLowerCase();
+    const seatKey = held && typeof held.seatKey === 'string' ? held.seatKey : '';
+    if (offer !== state.rejoinMatchOffer || !seatKey) {
+      refreshRejoinMatchOffer(true);
+      return;
+    }
+    const wsPath = (held && held.wsPath) || offer.wsPath || '/ws';
+    const snap = state.lobby.lastMatchReturn;
+    const wasPublic = snap && snap.code && snap.code.toLowerCase() === code
+      ? snap.visibility === 'public'
+      : false;
+    state.rejoinMatchOffer = null;
+    renderRejoinMatchBar();
+    openUnifiedLobby({
+      visibility: wasPublic ? 'public' : 'invite',
+      joinCode: code,
+      seatKey,
+      wsPath,
+      returningFromMatch: true,
+    });
+  }
+
+  function releaseHeldLobbySeatOnServer(held) {
+    const NET = window.AntsLobbyNet;
+    if (!NET || !held || !held.ok || !held.room || !held.seatKey || typeof NET.bytesOfHex !== 'function') return;
+    const keyHex = String(held.seatKey).trim().toLowerCase();
+    if (!/^[0-9a-f]{32}$/.test(keyHex) || /^0{32}$/.test(keyHex)) return;
+    const wsUrl = toGameWsUrl(state.settings.serverUrl, held.wsPath || '/ws');
+    if (!wsUrl) return;
+    let settled = false;
+    const tmp = new NET.LobbyClient({
+      url: wsUrl,
+      code: String(held.room).trim().toLowerCase(),
+      name: getActivePlayDisplayName(),
+      key: NET.bytesOfHex(keyHex),
+      join: true,
+      platform: getLocalPlatformByte(),
+    });
+    const finish = (sendLeave) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        if (sendLeave) tmp.leave();
+        else tmp.drop();
+      } catch (_err) {}
+      setTimeout(() => pollHubState(), 150);
+    };
+    const timer = setTimeout(() => finish(false), 2500);
+    tmp.on('welcome', () => finish(true));
+    tmp.on('refused', () => finish(false));
+    tmp.on('removed', () => finish(false));
+    tmp.on('superseded', () => finish(false));
+    tmp.connect();
+  }
+
   async function handleRejoinActiveMatch() {
     const offer = state.rejoinMatchOffer;
     if (!offer || !offer.room || state.rejoinLaunching || state.gameRunning || state.gameLaunching) return;
+    if (offer.lobby && !offer.starting) {
+      await handleReturnToHeldRoom();
+      return;
+    }
     if (typeof platform.rejoinActiveMatch !== 'function') return;
     state.rejoinLaunching = true;
     renderRejoinMatchBar();
@@ -2438,6 +2582,7 @@
         ...buildCommonDisplayLaunchOpts(),
         room: offer.room,
         seat: offer.seat,
+        wsPath: offer.wsPath || '/ws',
         name: getActivePlayDisplayName(),
         lighting: state.lobby.lighting,
         teamColors: state.lobby.customColors.slice(),
@@ -2458,12 +2603,66 @@
   }
 
   function handleDismissRejoinMatch() {
-    const sig = rejoinOfferSignature(state.rejoinMatchOffer);
+    const offer = state.rejoinMatchOffer;
+    if (offer && (offer.lobby || offer.starting)) {
+      const roomCode = offer.room;
+      state.rejoinMatchOffer = null;
+      saveDismissedRejoinSig('');
+      renderRejoinMatchBar();
+      if (typeof platform.takeLobbyReturnKey === 'function') {
+        Promise.resolve(platform.takeLobbyReturnKey(roomCode))
+          .then((held) => {
+            if (held && held.ok) releaseHeldLobbySeatOnServer(held);
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (typeof platform.forgetRejoinOffer === 'function') {
+              Promise.resolve(platform.forgetRejoinOffer(roomCode)).catch(() => {});
+            }
+          });
+      } else if (typeof platform.forgetRejoinOffer === 'function') {
+        Promise.resolve(platform.forgetRejoinOffer(roomCode)).catch(() => {});
+      }
+      return;
+    }
+    const sig = rejoinOfferSignature(offer);
     if (sig) saveDismissedRejoinSig(sig);
     renderRejoinMatchBar();
   }
 
+  function roomChatAvailable() {
+    return state.activeView === 'lobby' ||
+      ((state.activeView === 'history' || state.activeView === 'watch') && Boolean(state.lobby.roomCode));
+  }
+
+  function openViewer(kind, id) {
+    if (!id) return;
+    if (state.gameRunning) {
+      showToast('A game instance is already running.', true);
+      return;
+    }
+    const url = platform.viewerUrl(kind, id, state.settings.serverUrl);
+    const frame = document.createElement('iframe');
+    frame.id = 'watchFrame';
+    frame.title = kind === 'spectate' ? 'Live Spectate' : 'Match Replay';
+    frame.allow = 'fullscreen; autoplay; cross-origin-isolated';
+    frame.src = url + '&embed=1';
+    $('watchPopOut').href = url;
+    $('watchStage').replaceChildren(frame);
+    setActiveView('watch');
+  }
+
+  function backToHistory() {
+    historyCtrl.closeMatch();
+    setActiveView('history');
+    $('tabHistory').focus();
+  }
+
   function setActiveView(view) {
+    if (state.activeView === 'watch' && view !== 'watch') {
+      $('watchStage').replaceChildren();
+      $('watchPopOut').removeAttribute('href');
+    }
     if (view !== state.activeView) hideLiveStats();
     if (view !== 'lobby') {
       closeColorPopover();
@@ -2476,11 +2675,12 @@
     $('viewHub').classList.toggle('hidden', view !== 'hub');
     $('viewLobby').classList.toggle('hidden', view !== 'lobby');
     $('viewHistory').classList.toggle('hidden', view !== 'history');
+    $('viewWatch').classList.toggle('hidden', view !== 'watch');
     const mmView = $('viewMapMaker');
     if (mmView) mmView.classList.toggle('hidden', view !== 'mapmaker');
 
     $('tabLobbies').classList.toggle('active', view === 'hub');
-    $('tabHistory').classList.toggle('active', view === 'history');
+    $('tabHistory').classList.toggle('active', view === 'history' || view === 'watch');
     const mmTab = $('tabMapMaker');
     if (mmTab) mmTab.classList.toggle('active', view === 'mapmaker');
     $('btnPlay').classList.toggle('active-gold', view === 'lobby');
@@ -2491,7 +2691,7 @@
       if (state.maps.length <= 6 || Date.now() - state.lastMapsRefreshAt > 30000) {
         refreshMapCatalog();
       }
-    } else {
+    } else if (!roomChatAvailable()) {
       setActiveChatTab('global');
     }
     if (view === 'hub') renderHubView();
@@ -2567,7 +2767,7 @@
     const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
     const pendingAuth = Boolean(!signedIn && isKnownSignedIn());
     const showComposer = signedIn || pendingAuth;
-    const inLobby = state.activeView === 'lobby';
+    const inLobby = roomChatAvailable();
     const isRoom = state.activeChatTab === 'room' && inLobby;
     const form = $('globalChatForm');
     const input = $('globalChatInput');
@@ -2712,7 +2912,7 @@
   }
 
   function setActiveChatTab(tab) {
-    const nextTab = tab === 'room' && state.activeView === 'lobby' ? 'room' : 'global';
+    const nextTab = tab === 'room' && roomChatAvailable() ? 'room' : 'global';
     const prevTab = state.activeChatTab;
     const prevFeed = prevTab === 'room' ? $('roomChatFeed') : $('globalChatFeed');
     if (prevFeed) state.chatScrollTop[prevTab] = prevFeed.scrollTop;
@@ -2745,7 +2945,7 @@
   }
 
   function updateChatDockVisibility() {
-    const inLobby = state.activeView === 'lobby';
+    const inLobby = roomChatAvailable();
     if (!inLobby && state.activeChatTab === 'room') state.activeChatTab = 'global';
     const isRoom = state.activeChatTab === 'room' && inLobby;
 
@@ -2850,6 +3050,10 @@
         (window.AntsProtocolGuard && typeof window.AntsProtocolGuard.extractServerProtocol === 'function')
           ? window.AntsProtocolGuard.extractServerProtocol(result)
           : (Number.isInteger(result.serverProtocol) ? result.serverProtocol : null);
+      const serverAppVersion =
+        (window.AntsProtocolGuard && typeof window.AntsProtocolGuard.extractServerAppVersion === 'function')
+          ? window.AntsProtocolGuard.extractServerAppVersion(result)
+          : (typeof result.serverAppVersion === 'string' && result.serverAppVersion ? result.serverAppVersion : null);
       state.hub = {
         online: Boolean(result.online),
         serverUrl: result.serverUrl || state.settings.serverUrl,
@@ -2858,14 +3062,17 @@
         live,
         stats: result.stats || null,
         serverProtocol,
+        serverAppVersion,
         pool,
         layout,
+        fetchedAt: Number.isFinite(result.fetchedAt) ? result.fetchedAt : Date.now(),
         error: result.error || '',
       };
     } catch (_err) {
       state.hub.online = false;
     }
     syncProtocolMismatchGuard();
+    syncAppVersionGuard();
     if (modalsCtrl && typeof modalsCtrl.syncHostPromptOnline === 'function') {
       modalsCtrl.syncHostPromptOnline();
     }
@@ -2960,10 +3167,12 @@
   }
 
   function startHubPolling() {
+    if (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked()) return null;
     return ensurePollScheduler().start();
   }
 
   function pollHubState() {
+    if (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked()) return null;
     return ensurePollScheduler().triggerNow();
   }
 
@@ -3013,6 +3222,13 @@
       renderEmptyRoomsPool(layout);
     } else if (showLive) {
       renderLiveGames(layout.live);
+    }
+    // Refresh the label between normal hub polls. Only a new server response can unlock it.
+    clearTimeout(state.liveDelayTickTimer);
+    if ((showAll || showLive) && state.hub.online && layout.live.some(
+      m => m.spectatable === false && !m.paused && m.turns > 0 && m.live_delay_remaining_s > 1
+    )) {
+      state.liveDelayTickTimer = setTimeout(renderHubView, 1000);
     }
   }
 
@@ -3080,7 +3296,7 @@
     if (!room || typeof room !== 'object') return false;
     if (room.private === true) return false;
     if (typeof room.code !== 'string' || !room.code.trim()) return false;
-    if (room.starting === true || room.reserved === true) return false;
+    if (room.starting === true) return false;
     if (typeof room.free === 'number' && Number.isFinite(room.free)) return room.free > 0;
     const people = Number(room.people) || 0;
     const bots = Number(room.bots) || 0;
@@ -3095,7 +3311,7 @@
     }
     const isPrivate = Boolean(room && room.private === true);
     const isStarting = Boolean(room && room.starting === true);
-    const isReserved = Boolean(room && room.reserved === true);
+    const isReserved = false;
     const people = Number(room && room.people) || 0;
     const bots = Number(room && room.bots) || 0;
     const size = Math.max(1, Math.min(4, Number(room && room.size) || 4));
@@ -3113,13 +3329,10 @@
     if (isPrivate) {
       badgeCls = 'badge locked';
       if (isStarting) { badgeText = 'Private \u00b7 Starting'; footerNote = 'Match starting'; }
-      else if (isReserved) { badgeText = 'Private \u00b7 Rematch'; footerNote = 'Waiting for rematch'; }
       else if (isFull) { badgeText = 'Private \u00b7 Full'; footerNote = 'Room full'; }
       else badgeText = 'Private';
     } else if (isStarting) {
       badgeCls = 'badge locked'; badgeText = 'STARTING'; footerNote = 'Match starting'; actionLabel = 'Starting';
-    } else if (isReserved) {
-      badgeCls = 'badge locked'; badgeText = 'REMATCH'; footerNote = 'Waiting for rematch'; actionLabel = 'Rematch';
     } else if (isFull) {
       badgeCls = 'badge locked'; badgeText = `${filled}/${size} FULL`; footerNote = 'Room full'; actionLabel = 'Full';
     }
@@ -3354,11 +3567,15 @@
       playerGroups[i].indices.push(i);
     });
     const groups = [...bySide.values()];
-    return { players, groups, playerGroups, hasTeams, is187, statOf, scoreOf, teamCombinedScore, sumStat };
+    const spectate = window.AntsLobbyPool.describeLiveMatchSpectate(match, {
+      fetchedAtMs: state.hub.fetchedAt,
+      nowMs: Date.now(),
+    });
+    return { players, groups, playerGroups, hasTeams, is187, statOf, scoreOf, teamCombinedScore, sumStat, spectate };
   }
 
   function renderLiveStatsPopoverContent(portal, match) {
-    const { players, groups, hasTeams, is187, statOf, scoreOf, teamCombinedScore, sumStat } = liveMatchStats(match);
+    const { players, groups, hasTeams, is187, statOf, scoreOf, teamCombinedScore, sumStat, spectate } = liveMatchStats(match);
     const head = el('div', 'lsp-head');
     head.appendChild(el('strong', '', match.title?.trim() || formatMapLabel(match.map)));
     head.appendChild(el('span', 'lsp-pill', is187 ? 'Mode 187' : 'Highest Score'));
@@ -3438,9 +3655,15 @@
 
     portal.replaceChildren(head, table);
     if (!Array.isArray(match.scores)) {
-      portal.appendChild(el('div', 'lsp-wait', 'Starting — waiting for first stats…'));
+      portal.appendChild(el('div', 'lsp-wait',
+        match.fog === true ? 'Fog of War \u2014 live stats hidden during match.' : 'Starting — waiting for first stats…'));
     }
-    portal.appendChild(el('div', 'lsp-hint', 'Click Spectate to watch live'));
+    portal.appendChild(el('div', 'lsp-hint',
+      spectate.spectatable
+        ? 'Click Spectate to watch live'
+        : spectate.delayed
+          ? `Live spectate unlocks in ${spectate.delayRemainingS}s`
+          : 'Live spectating unavailable while match is in progress'));
   }
 
   function positionLiveStats(portal, card) {
@@ -3560,7 +3783,7 @@
 
   function buildLiveMatchCard(match) {
     const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
-    const { players, groups, playerGroups, hasTeams, is187, statOf, teamCombinedScore, sumStat } = liveMatchStats(match);
+    const { players, groups, playerGroups, hasTeams, is187, statOf, teamCombinedScore, sumStat, spectate } = liveMatchStats(match);
     // Repeated sides use the popover's numbering. Stable sort keeps solos in seat order.
     const teamOrder = group => group.teamIdx < 0 ? groups.length : group.teamIdx;
     groups.sort((a, b) => teamOrder(a) - teamOrder(b));
@@ -3594,7 +3817,7 @@
     const liveBadge = el('span', 'badge live');
     liveBadge.appendChild(el('span', 'dot-red'));
     const secs = typeof match.seconds === 'number' ? match.seconds : typeof match.turns === 'number' ? match.turns / 20 : 0;
-    liveBadge.appendChild(document.createTextNode(formatMatchClock(secs)));
+    liveBadge.appendChild(document.createTextNode(`IN MATCH \u00b7 ${formatMatchClock(secs)}`));
     if (match.paused === true) header.appendChild(el('span', 'badge paused', 'Paused'));
     header.appendChild(liveBadge);
     card.appendChild(header);
@@ -3673,11 +3896,21 @@
       footer.appendChild(el('span', 'card-foot-note', `${players.length || 2} players in match`));
     }
 
-    const specBtn = el('button', 'btn-sm btn-spectate');
+    const specBtn = el('button', spectate.spectatable ? 'btn-sm btn-spectate' : 'btn-sm btn-spectate is-delayed');
     specBtn.type = 'button';
     specBtn.appendChild(createEyeIconSvg());
-    specBtn.appendChild(document.createTextNode('Spectate'));
-    specBtn.addEventListener('click', () => spectateLiveMatch(match));
+    specBtn.appendChild(document.createTextNode(spectate.label));
+    if (spectate.spectatable) {
+      specBtn.addEventListener('click', () => spectateLiveMatch(match));
+    } else {
+      specBtn.disabled = true;
+      specBtn.setAttribute('aria-disabled', 'true');
+      specBtn.title = spectate.delayed
+        ? `Live spectate unlocks in ${spectate.delayRemainingS}s`
+        : spectate.fogLocked
+          ? 'Fog of War active \u2014 live spectating is disabled during the match'
+          : 'Match in progress \u2014 live spectating unavailable';
+    }
     footer.appendChild(specBtn);
 
     card.appendChild(footer);
@@ -3755,7 +3988,6 @@
       typeof room.free === 'number' ? room.free : -1,
       Number(room.size) || 4,
       room.starting === true ? 1 : 0,
-      room.reserved === true ? 1 : 0,
       isPrivate ? 1 : 0,
       isYourRoom ? 1 : 0,
       seatsSig,
@@ -3770,6 +4002,7 @@
     const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
     const title = typeof match.title === 'string' ? match.title.trim() : '';
     const secs = typeof match.seconds === 'number' ? match.seconds : typeof match.turns === 'number' ? match.turns / 20 : 0;
+    const { spectate } = liveMatchStats(match);
     const stats = JSON.stringify([match.players, match.scores, match.individual_scores, match.sides,
       match.kills, match.deaths, match.hatches, match.ants]);
     return [
@@ -3782,6 +4015,8 @@
       typeof match.fog === 'boolean' ? (match.fog ? 1 : 0) : -1,
       formatMatchClock(secs),
       match.paused === true ? 1 : 0,
+      spectate.spectatable ? 1 : 0,
+      spectate.label,
       stats,
       state.hub.online ? 1 : 0,
       state.hubViewMode || '',
@@ -4101,7 +4336,7 @@
           const retryOk = pushLobbyPlan(queued);
           if (retryOk && state.lobby.startAfterPlanSync) {
             state.lobby.startAfterPlanSync = false;
-            launchFromLobby();
+            launchFromLobby({ skipFfaConfirm: true });
           }
         }, 360);
       }
@@ -4255,12 +4490,13 @@
     isJoining,
     seatKey = '',
     returningFromMatch = false,
+    returnPublic = false,
     allowRetry = false,
     returnRetryCount = 0,
     wsPath = '',
   }) {
     const NET = window.AntsLobbyNet;
-    if (!NET) return;
+    if (!NET || state.moderated) return;
 
     clearLobbyReturnRetryTimer();
     const connectSeq = ++state.lobbyConnectSeq;
@@ -4271,9 +4507,29 @@
       return /^\/ws(?:\/[a-z0-9_-]{1,32})?$/.test(s) ? s : '/ws';
     };
 
+    let effectiveSeatKey = seatKey;
+    let savedReturnWsPath = '';
+    if (!effectiveSeatKey && code && typeof platform.takeLobbyReturnKey === 'function') {
+      try {
+        let saved = platform.takeLobbyReturnKey(code);
+        if (saved && typeof saved.then === 'function') {
+          saved = await saved;
+          if (connectSeq !== state.lobbyConnectSeq) return;
+        }
+        if (saved && saved.ok && typeof saved.seatKey === 'string' && saved.seatKey) {
+          effectiveSeatKey = saved.seatKey;
+          if (typeof saved.wsPath === 'string' && /^\/ws(?:\/[a-z0-9_-]{1,32})?$/.test(saved.wsPath.trim())) {
+            savedReturnWsPath = saved.wsPath.trim();
+          }
+        }
+      } catch (_err) {}
+    }
+
     let resolvedWsPath = '';
     if (typeof wsPath === 'string' && /^\/ws(?:\/[a-z0-9_-]{1,32})?$/.test(wsPath.trim())) {
       resolvedWsPath = wsPath.trim();
+    } else if (savedReturnWsPath) {
+      resolvedWsPath = savedReturnWsPath;
     } else if (isJoining && code && state.hub && Array.isArray(state.hub.lobbies)) {
       const listed = state.hub.lobbies.find((r) => r && typeof r.code === 'string' && r.code.toLowerCase() === String(code).toLowerCase());
       if (listed && typeof listed.ws_path === 'string') {
@@ -4315,7 +4571,7 @@
 
     const playName = getActivePlayDisplayName();
     const playPass = state.wsAuthenticated && state.playIdentity && state.playIdentity.pass ? state.playIdentity.pass : '';
-    const keyHex = typeof seatKey === 'string' ? seatKey.trim().toLowerCase() : '';
+    const keyHex = typeof effectiveSeatKey === 'string' ? effectiveSeatKey.trim().toLowerCase() : '';
     const keyBytes =
       /^[0-9a-f]{32}$/.test(keyHex) && !/^0{32}$/.test(keyHex) && typeof NET.bytesOfHex === 'function'
         ? NET.bytesOfHex(keyHex)
@@ -4347,35 +4603,38 @@
     let serverConfirmedPublic = false;
     let lastPublicSyncAt = 0;
 
+    const wantReturnPublic = Boolean(returningFromMatch && (visibility === 'public' || returnPublic));
+
     const syncNewRoomIfLeader = (room) => {
       if (room && room.isPublic === true) {
         serverConfirmedPublic = true;
       }
-      if (isJoining || !client.canAct() || !client.isLeader()) return;
+      if ((isJoining && !wantReturnPublic) || !client.canAct() || !client.isLeader()) return;
       if (!initialSyncSent && createdOnServer) {
         initialSyncSent = true;
-        client.setPublic(visibility === 'public');
+        client.setPublic(visibility === 'public' || wantReturnPublic);
         pushLobbyPlan();
         setTimeout(() => pollHubState(), 250);
         return;
       }
       // Recover public visibility only before the server has confirmed isPublic === true
-      // (e.g. reclaiming an unexpired numbered slot), so we never fight the server's 30-minute
-      // AFK public idle unlist (HostLobby::watch_idle).
+      // (e.g. reclaiming an unexpired numbered slot or returning from an aborted/finished public match),
+      // so we never fight the server's 30-minute AFK public idle unlist (HostLobby::watch_idle).
       const api = getTeamsApi();
+      const desiredVis = wantReturnPublic ? 'public' : state.lobby.visibility;
       const needPublic = api && typeof api.shouldForcePublicSync === 'function'
         ? api.shouldForcePublicSync({
-            isJoining,
+            isJoining: isJoining && !wantReturnPublic,
             canAct: client.canAct(),
             isLeader: client.isLeader(),
-            desiredVisibility: state.lobby.visibility,
+            desiredVisibility: desiredVis,
             pendingVisibility: state.lobby.pendingVisibility,
             serverRoom: room,
             serverConfirmedPublic,
           })
         : Boolean(
             !serverConfirmedPublic &&
-            state.lobby.visibility === 'public' &&
+            desiredVis === 'public' &&
             room &&
             !room.isPublic &&
             state.lobby.pendingVisibility !== 'invite'
@@ -4397,6 +4656,14 @@
       state.lobby.connecting = false;
       if (info && typeof info.seat === 'number' && info.seat >= 0) {
         state.lobby.youSeat = info.seat;
+      }
+      if (
+        state.rejoinMatchOffer &&
+        state.rejoinMatchOffer.room &&
+        String(state.rejoinMatchOffer.room).toLowerCase() === String(code).toLowerCase()
+      ) {
+        state.rejoinMatchOffer = null;
+        renderRejoinMatchBar();
       }
       if (client.isLeader() && createdOnServer) {
         syncNewRoomIfLeader(client.room);
@@ -4475,9 +4742,24 @@
     client.on('host', (ev) => {
       if (client !== state.lobbyClient || !ev) return;
       appendRoomChatLine('System', ev.you ? 'You are now the lobby leader.' : `${ev.name || 'Player'} is now the lobby leader.`, 'sys');
-      // If the previous host left a public room-<N>, the server flips the room private (isPublic=false).
-      // When no other humans remain in the room, rotate immediately to a random private code (p<N>-<rand>).
-      if (ev.you && state.lobby.isLeader && state.lobby.visibility === 'invite' && typeof roomCodeForSlotSafe === 'function') {
+      // A public lobby stays public when leadership transfers to another player — never rotate a public room to private.
+      const keepPublicRoom = Boolean(
+        (state.lobby.serverRoom && state.lobby.serverRoom.isPublic === true) ||
+        (!serverConfirmedPublic && wantReturnPublic && state.lobby.pendingVisibility !== 'invite')
+      );
+      if (ev.you && state.lobby.isLeader && keepPublicRoom) {
+        state.lobby.visibility = 'public';
+        state.lobby.wasEverPublic = true;
+        if (client.canAct() && state.lobby.pendingVisibility !== 'public' && (!state.lobby.serverRoom || !state.lobby.serverRoom.isPublic)) {
+          state.lobby.pendingVisibility = 'public';
+          client.setPublic(true);
+        }
+        if (state.activeView === 'lobby') renderLobbyView();
+        return;
+      }
+      // When taking over solo leadership of a never-public private room that uses a numbered public-style code,
+      // rotate immediately to a random private code (p<N>-<rand>).
+      if (ev.you && state.lobby.isLeader && !state.lobby.wasEverPublic && state.lobby.visibility === 'invite' && typeof roomCodeForSlotSafe === 'function') {
         const curCode = state.lobby.roomCode || '';
         const hasOtherHuman = Array.isArray(state.lobby.seats) && state.lobby.seats.some((s) => s && s.role === 'human');
         const isRandomPrivateCode = /^p[1-9][0-9]{0,5}-[a-z0-9]{8,}$/i.test(curCode);
@@ -4579,6 +4861,7 @@
       closeMapPickerModal();
       disconnectLobbyClient('drop');
       syncActiveRoomBar();
+      if (typeof notifyWebTabGuardSessionChanged === 'function') notifyWebTabGuardSessionChanged();
 
       appendRoomChatLine('System', `Match starting on ${formatMapLabel(launchMap)}...`, 'sys');
       if (!wasRunningBeforeLaunch) {
@@ -4748,8 +5031,15 @@
       state.lobby.roomCode = '';
       state.lobby.slotNumber = null;
       state.lobby.customColors = ['', '', '', ''];
-      showToast('You were removed from the lobby by the host.', true);
       setActiveView('hub');
+      // Keep the reason visible even if a hub status toast arrives immediately.
+      $('lobbyKickNotice')?.remove();
+      const notice = el('div', 'toast error lobby-kick-notice', 'You were kicked from the lobby by the host.');
+      notice.id = 'lobbyKickNotice';
+      notice.setAttribute('role', 'alert');
+      notice.addEventListener('click', () => notice.remove());
+      document.body.appendChild(notice);
+      setTimeout(() => notice.remove(), 7000);
       sendHubPresence(true);
       pollHubState();
     });
@@ -4760,8 +5050,9 @@
       disconnectLobbyClient('drop');
 
       if (returningFromMatch && reason === NET.REJECT.MatchRunning) {
-        if (allowRetry && returnRetryCount < 3) {
+        if (allowRetry && returnRetryCount < 6) {
           const nextAttempt = returnRetryCount + 1;
+          state.lobby.connecting = true;
           state.lobby.returnRetryTimer = setTimeout(() => {
             state.lobby.returnRetryTimer = null;
             if (state.activeView !== 'lobby' || state.lobbyClient || state.gameRunning) return;
@@ -4769,7 +5060,9 @@
               code,
               visibility,
               isJoining: Boolean(isJoining),
-              seatKey,
+              seatKey: effectiveSeatKey,
+              returnPublic,
+              wsPath: resolvedWsPath,
               returningFromMatch: true,
               allowRetry: true,
               returnRetryCount: nextAttempt,
@@ -4780,12 +5073,11 @@
             renderLobbyView();
           }
         } else {
-          appendRoomChatLine(
-            'System',
-            `Match in "${code}" is still finishing on the server. Stay in the lobby or click Leave Lobby to return to the hub.`,
-            'sys'
-          );
-          if (state.activeView === 'lobby') renderLobbyView();
+          state.lobby.connecting = false;
+          state.lobby.roomCode = '';
+          state.lobby.slotNumber = null;
+          showToast(`Match in "${code}" is still in progress.`, true);
+          setActiveView('hub');
         }
         sendHubPresence(true);
         return;
@@ -4930,9 +5222,14 @@
   }
 
   function openUnifiedLobby(opts) {
+    if (state.moderated) return;
     const options = opts || {};
     const joinCode = typeof options.joinCode === 'string' ? options.joinCode.trim().toLowerCase() : '';
     const isJoining = Boolean(joinCode);
+    const returnPublic = Boolean(
+      options.returningFromMatch &&
+      options.visibility === 'public'
+    );
     // Fail closed to private ('invite') whenever joining until server Room confirms room.isPublic === true.
     const vis = isJoining ? 'invite' : (options.visibility === 'invite' ? 'invite' : 'public');
 
@@ -4988,6 +5285,17 @@
     state.lobby.wsPath = typeof options.wsPath === 'string' && /^\/ws(?:\/[a-z0-9_-]{1,32})?$/.test(options.wsPath.trim()) ? options.wsPath.trim() : '/ws';
 
     const canConnectOnline = Boolean(window.AntsLobbyNet) && (state.hub.online || state.wsConnected || isJoining);
+    if (canConnectOnline && typeof isWebTabSessionParked === 'function' && isWebTabSessionParked()) {
+      const locked = state.webTabGuard && state.webTabGuard.mode === 'locked_in_match';
+      showToast(
+        locked
+          ? 'You already have an active match running in another tab \u2014 switch back to that tab to keep playing.'
+          : 'Click Move Session Here first to use Ants in this browser tab.',
+        true
+      );
+      if (typeof focusDuplicateTabBanner === 'function') focusDuplicateTabBanner();
+      return;
+    }
     if (canConnectOnline && typeof isOnlineProtocolMismatched === 'function' && isOnlineProtocolMismatched()) {
       const msg = (state.protocolGuard && state.protocolGuard.detail)
         || 'Update required — your client protocol does not match the live server.';
@@ -5005,6 +5313,7 @@
         isJoining,
         seatKey: typeof options.seatKey === 'string' ? options.seatKey : '',
         returningFromMatch: Boolean(options.returningFromMatch),
+        returnPublic,
         allowRetry: Boolean(options.returningFromMatch),
         wsPath: typeof options.wsPath === 'string' ? options.wsPath : '',
       });
@@ -5014,6 +5323,7 @@
 
     setActiveView('lobby');
     sendHubPresence(true);
+    if (typeof notifyWebTabGuardSessionChanged === 'function') notifyWebTabGuardSessionChanged();
     if (code) {
       if (isJoining) sendRoomColorsSync(code);
       else broadcastRoomColors();
@@ -5060,6 +5370,7 @@
     }
     renderSidebarPlayers();
     sendHubPresence(true);
+    if (typeof notifyWebTabGuardSessionChanged === 'function') notifyWebTabGuardSessionChanged();
     setTimeout(() => pollHubState(), 200);
   }
 
@@ -5409,6 +5720,85 @@
       renderCustomTeamsBar();
       updateLaunchSummary();
     }
+  }
+
+  let teamControlsHighlightTimer = null;
+
+  function isFfaStartConfirmOpen() {
+    const overlay = $('ffaConfirmOverlay');
+    return Boolean(overlay && !overlay.classList.contains('hidden'));
+  }
+
+  function closeFfaStartConfirmModal(opts) {
+    const overlay = $('ffaConfirmOverlay');
+    if (overlay) overlay.classList.add('hidden');
+    if (opts && opts.restoreFocus) {
+      const startBtn = $('btnStartGame');
+      if (startBtn && typeof startBtn.focus === 'function') startBtn.focus();
+    }
+  }
+
+  function focusAndHighlightLobbyTeamControls() {
+    setLobbyTeamsMode('teams');
+    const toggleEl = $('lobbyTeamsToggle');
+    const barEl = $('customTeamsBar');
+    const targetScrollEl = barEl && !barEl.classList.contains('hidden') ? barEl : toggleEl;
+    if (targetScrollEl && typeof targetScrollEl.scrollIntoView === 'function') {
+      try {
+        targetScrollEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } catch (_err) {
+        targetScrollEl.scrollIntoView();
+      }
+    }
+    if (teamControlsHighlightTimer) {
+      clearTimeout(teamControlsHighlightTimer);
+      teamControlsHighlightTimer = null;
+    }
+    for (const el of [toggleEl, barEl]) {
+      if (!el) continue;
+      el.classList.remove('team-controls-highlight');
+      void el.offsetWidth;
+      el.classList.add('team-controls-highlight');
+    }
+    teamControlsHighlightTimer = setTimeout(() => {
+      teamControlsHighlightTimer = null;
+      if (toggleEl) toggleEl.classList.remove('team-controls-highlight');
+      if (barEl) barEl.classList.remove('team-controls-highlight');
+    }, 1700);
+    const firstSwatch = barEl && typeof barEl.querySelector === 'function'
+      ? barEl.querySelector('button:not(:disabled)')
+      : null;
+    const teamsBtn = $('btnLobbyTeamsOn');
+    if (firstSwatch && typeof firstSwatch.focus === 'function') firstSwatch.focus();
+    else if (teamsBtn && typeof teamsBtn.focus === 'function') teamsBtn.focus();
+  }
+
+  function maybeOpenFfaStartConfirmModal(launchOpts) {
+    if (launchOpts && typeof launchOpts === 'object' && launchOpts.skipFfaConfirm === true) {
+      return false;
+    }
+    const overlay = $('ffaConfirmOverlay');
+    if (!overlay) return false;
+    const api = getTeamsApi();
+    if (!api || typeof api.shouldPromptNoTeamsFfaStart !== 'function') return false;
+    const activeSeats = getActiveSeatIndices();
+    const isLeader = !state.lobby.connected || Boolean(state.lobby.isLeader);
+    const storage = typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
+    const shouldPrompt = api.shouldPromptNoTeamsFfaStart({
+      activeSeats,
+      seatTeams: state.lobby.seatTeams,
+      isLeader,
+      storage,
+    });
+    if (!shouldPrompt) return false;
+    const chk = $('chkFfaConfirmDontAsk');
+    if (chk) chk.checked = false;
+    overlay.classList.remove('hidden');
+    const startFfaBtn = $('btnFfaConfirmStart');
+    const modal = $('ffaConfirmModal');
+    if (startFfaBtn && typeof startFfaBtn.focus === 'function') startFfaBtn.focus();
+    else if (modal && typeof modal.focus === 'function') modal.focus();
+    return true;
   }
 
   function renderCustomTeamsBar() {
@@ -5800,7 +6190,103 @@
       if (!state.colorPopover.el) renderSeatCards();
       updateLaunchSummary();
     }
+    if (typeof syncAppVersionGuard === 'function') {
+      syncAppVersionGuard();
+    }
     return nextGuard;
+  }
+
+  function getEffectiveServerAppVersion() {
+    const guardApi = window.AntsProtocolGuard;
+    const norm = guardApi && typeof guardApi.normalizeAppVersion === 'function'
+      ? guardApi.normalizeAppVersion
+      : (v) => (typeof v === 'string' && v.trim() ? v.trim().replace(/^v/i, '') : null);
+    const fromHub = norm(state.hub && state.hub.serverAppVersion);
+    if (fromHub !== null) return fromHub;
+    return norm(state.hubGameVersion);
+  }
+
+  function renderOutdatedVersionBanner() {
+    const bar = $('outdatedVersionBar');
+    if (!bar) return;
+    const vGuard = state.versionGuard;
+    if (!vGuard || !vGuard.outdated || isOnlineProtocolMismatched()) {
+      bar.classList.add('hidden');
+      return;
+    }
+    const titleEl = $('outdatedVersionTitle');
+    const detailEl = $('outdatedVersionDetail');
+    const actionBtn = $('btnOutdatedVersionAction');
+    const releasesBtn = $('btnOutdatedVersionReleases');
+    const isElectron = Boolean(platform && platform.isElectron);
+    if (titleEl) titleEl.textContent = vGuard.headline || (isElectron ? 'Update available' : 'New version live');
+    if (detailEl) {
+      detailEl.textContent = vGuard.detail || (isElectron
+        ? 'A newer desktop client release is available.'
+        : 'A newer web version is live — click Refresh to update.');
+    }
+    const guardApi = window.AntsProtocolGuard;
+    const cta = (guardApi && typeof guardApi.resolveOutdatedBannerCta === 'function')
+      ? guardApi.resolveOutdatedBannerCta({ isElectron, updaterStatus: state.updaterStatus })
+      : {
+          primaryLabel: isElectron ? 'Check & Update' : 'Refresh Now',
+          primaryTitle: isElectron ? 'Check for desktop client updates now' : 'Refresh this browser tab to update',
+          primaryDisabled: false,
+          primaryReady: !isElectron,
+          primaryAction: isElectron ? 'check' : 'reload',
+          showReleasesLink: false,
+        };
+    if (actionBtn) {
+      actionBtn.disabled = Boolean(cta.primaryDisabled);
+      actionBtn.textContent = cta.primaryLabel;
+      actionBtn.title = cta.primaryTitle || '';
+      actionBtn.classList.toggle('is-ready', Boolean(cta.primaryReady));
+    }
+    if (releasesBtn) {
+      releasesBtn.classList.toggle('hidden', !cta.showReleasesLink);
+    }
+    bar.classList.remove('hidden');
+  }
+
+  function syncAppVersionGuard() {
+    const guardApi = window.AntsProtocolGuard;
+    const clientVersion = getCurrentAppVersion();
+    const serverVersion = getEffectiveServerAppVersion();
+    const isElectron = Boolean(platform && platform.isElectron);
+    const online = Boolean(state.hub.online || state.wsConnected || state.lobby.connected);
+    const protocolMismatch = isOnlineProtocolMismatched();
+    const nextVersionGuard = (guardApi && typeof guardApi.evaluateAppVersionFreshness === 'function')
+      ? guardApi.evaluateAppVersionFreshness({
+          isElectron,
+          online,
+          clientVersion,
+          serverVersion,
+          protocolMismatch,
+        })
+      : {
+          status: 'unknown',
+          outdated: false,
+          visible: false,
+          suppressedByProtocolMismatch: false,
+          reason: 'unknown',
+          clientVersion,
+          serverVersion,
+          headline: '',
+          detail: '',
+          shortBadge: '',
+        };
+    state.versionGuard = nextVersionGuard;
+    renderOutdatedVersionBanner();
+    if (nextVersionGuard.outdated && !protocolMismatch && isElectron) {
+      const triggerKey = `${nextVersionGuard.clientVersion || 'none'}:${nextVersionGuard.serverVersion || 'none'}`;
+      if (state.versionAutoUpdateKey !== triggerKey) {
+        state.versionAutoUpdateKey = triggerKey;
+        triggerUpdateCheck({ openSettings: false }).catch(() => {});
+      }
+    } else if (!nextVersionGuard.outdated) {
+      state.versionAutoUpdateKey = '';
+    }
+    return nextVersionGuard;
   }
 
   function isSelfWhoRow(item, myNameLower) {
@@ -6338,11 +6824,13 @@
             seat.ready ? 'READY \u2713' : 'READY UP'
           );
           rowReadyBtn.type = 'button';
-          rowReadyBtn.setAttribute('aria-pressed', seat.ready ? 'true' : 'false');
+          if (typeof rowReadyBtn.setAttribute === 'function') {
+            rowReadyBtn.setAttribute('aria-pressed', seat.ready ? 'true' : 'false');
+          }
           rowReadyBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting || ownProtoBlocked;
           rowReadyBtn.title = ownProtoBlocked
             ? ((state.protocolGuard && state.protocolGuard.detail) || 'Update required before readying up')
-            : (seat.ready ? 'Click to unready' : 'Click to signal the host you are ready');
+            : (seat.ready ? 'Ready and waiting for host \u2014 click to unready' : 'Click to signal the host you are ready');
           rowReadyBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
             toggleGuestReady();
@@ -6472,7 +6960,23 @@
       // Occupied by another online human player
       if (mode === 'human') {
         const occupantName = seat.name || 'Player';
+        const client = state.lobbyClient;
+        const guard = isLeader && client && client.canAct() ? client.guardNow() : null;
         const seatPlayerInfo = {
+          onSeatAction(action) {
+            // The menu can outlive a room update or a leadership change.
+            if (guard === null || client !== state.lobbyClient || !client.canAct() ||
+                !client.isLeader() || client.guardNow() !== guard) return;
+            const from = state.lobby.youSeat;
+            if (action === 'lobby-swap' && client.move(from, idx, guard)) {
+              swapCustomColors(from, idx);
+              broadcastRoomColors();
+            } else if (action === 'lobby-host') {
+              client.transferLeader(idx, guard);
+            } else if (action === 'lobby-kick') {
+              client.remove(idx, guard);
+            }
+          },
           name: occupantName,
           state: 'wait',
           detail: 'In your lobby',
@@ -6495,39 +6999,6 @@
         nameSpan.title = seatPingTooltip ? `${seatPingTooltip} \u00b7 Right-click for options` : 'Right-click for player options';
         bar.appendChild(nameSpan);
 
-        const actions = el('div', 'seat-occupant-actions');
-        if (isLeader && state.lobbyClient && state.lobbyClient.canAct()) {
-          const swapBtn = el('button', 'seat-mini-btn', 'Swap');
-          swapBtn.type = 'button';
-          swapBtn.title = `Swap seats with ${occupantName}`;
-          swapBtn.addEventListener('click', () => {
-            if (!state.lobbyClient) return;
-            const ok = state.lobbyClient.move(state.lobby.youSeat, idx, state.lobbyClient.guardNow());
-            if (ok) {
-              swapCustomColors(state.lobby.youSeat, idx);
-              broadcastRoomColors();
-            }
-          });
-          actions.appendChild(swapBtn);
-
-          const makeHostBtn = el('button', 'seat-mini-btn', 'Make Host');
-          makeHostBtn.type = 'button';
-          makeHostBtn.title = `Transfer lobby ownership to ${occupantName}`;
-          makeHostBtn.addEventListener('click', () => {
-            if (!state.lobbyClient || typeof state.lobbyClient.transferLeader !== 'function') return;
-            state.lobbyClient.transferLeader(idx, state.lobbyClient.guardNow());
-          });
-          actions.appendChild(makeHostBtn);
-
-          const kickBtn = el('button', 'seat-mini-btn danger', 'Kick');
-          kickBtn.type = 'button';
-          kickBtn.title = `Remove ${occupantName} from lobby`;
-          kickBtn.addEventListener('click', () => {
-            if (!state.lobbyClient) return;
-            state.lobbyClient.remove(idx, state.lobbyClient.guardNow());
-          });
-          actions.appendChild(kickBtn);
-        }
         if (chatPlusCtrl) {
           const menuBtn = el('button', 'seat-mini-btn', '\u22ef');
           menuBtn.type = 'button';
@@ -6537,9 +7008,8 @@
             ev.stopPropagation();
             chatPlusCtrl.openPlayerMenu(seatPlayerInfo, menuBtn);
           });
-          actions.appendChild(menuBtn);
+          bar.appendChild(menuBtn);
         }
-        if (actions.firstChild) bar.appendChild(actions);
 
         controlRow.appendChild(bar);
         controlRow.appendChild(colorBar);
@@ -7099,13 +7569,18 @@
     if (isConnected && !isLeader) {
       startBtn.classList.add('hidden');
       if (readyBtn) {
+        const isReady = Boolean(state.lobby.ready);
         readyBtn.classList.remove('hidden');
         readyBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting || ownProtoMismatch;
-        readyBtn.classList.toggle('is-ready', Boolean(state.lobby.ready));
-        readyBtn.classList.toggle('is-nudged', !state.lobby.ready && readyNudgeActive('guest'));
-        readyBtn.setAttribute('aria-pressed', state.lobby.ready ? 'true' : 'false');
-        readyBtn.title = state.lobby.ready ? 'You are ready. Click to cancel.' : 'Click to tell the host you are ready';
-        if (readyLbl) readyLbl.textContent = state.lobby.ready ? 'READY \u2713' : 'READY UP';
+        readyBtn.classList.toggle('is-ready', isReady);
+        readyBtn.classList.toggle('is-nudged', !isReady && readyNudgeActive('guest'));
+        if (typeof readyBtn.setAttribute === 'function') {
+          readyBtn.setAttribute('aria-pressed', isReady ? 'true' : 'false');
+        }
+        readyBtn.title = ownProtoMismatch
+          ? ((state.protocolGuard && state.protocolGuard.detail) || 'Update required before readying up')
+          : (isReady ? 'Ready and waiting for host \u2014 click to unready' : 'Click to signal the host you are ready');
+        if (readyLbl) readyLbl.textContent = isReady ? 'READY \u2713' : 'READY UP';
       }
       if (!state.gameRunning && !state.gameLaunching) {
         $('launchStatusBadge').textContent = ownProtoMismatch
@@ -7131,7 +7606,13 @@
       }
       state.lobby.wasAllGuestsReady = nowAllReady;
 
-      startBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting || state.lobby.connecting || anyProtoMismatch;
+      startBtn.disabled =
+        state.gameRunning ||
+        state.gameLaunching ||
+        state.lobby.starting ||
+        state.lobby.connecting ||
+        Boolean(state.lobby.returnRetryTimer) ||
+        anyProtoMismatch;
       if (!state.gameRunning && !state.gameLaunching) {
         if (ownProtoMismatch) {
           $('launchStatusBadge').textContent = `Update required (${(state.protocolGuard && state.protocolGuard.shortBadge) || 'Protocol mismatch'})`;
@@ -7148,7 +7629,7 @@
   }
 
   // ==================== GAME LAUNCH ACTIONS ====================
-  async function launchFromLobby() {
+  async function launchFromLobby(launchOpts) {
     const NET = window.AntsLobbyNet;
     const mapObj = findMapInCatalog(state.lobby.selectedMapName);
     const mapArg = mapObj ? mapObj.file || mapObj.name : state.lobby.selectedMapName;
@@ -7191,6 +7672,9 @@
             showToast(`Waiting for ${names.join(', ')} to Ready up.${note}`, true);
             return;
           }
+        }
+        if (totalPlayers >= 3 && typeof maybeOpenFfaStartConfirmModal === 'function' && maybeOpenFfaStartConfirmModal(launchOpts)) {
+          return;
         }
         if (state.lobby.pendingPlan && state.lobby.pendingPlan.needsSend) {
           if (state.planSyncTimer) {
@@ -7270,7 +7754,19 @@
       return;
     }
 
+    // Never silently launch an offline solo match while an online room socket is connecting or reconnecting
+    if (
+      state.lobby.roomCode &&
+      (state.lobbyClient || state.lobby.returnRetryTimer || state.lobby.connecting)
+    ) {
+      showToast('Reconnecting to lobby \u2014 wait a moment and try again.', true);
+      return;
+    }
+
     // Offline local solo / bots fallback
+    if ((humanCount + bots.length) >= 3 && typeof maybeOpenFfaStartConfirmModal === 'function' && maybeOpenFfaStartConfirmModal(launchOpts)) {
+      return;
+    }
     const localMap = validHubMapFile(state.lobby.selectedMapName || '');
     const wasRunningBeforeLocal = state.gameRunning;
     const prevLocalLaunchKind = state.gameLaunchKind;
@@ -7331,6 +7827,17 @@
   async function joinOnlineRoom(code, slotNumber, joinOpts) {
     const clean = String(code || '').trim().toLowerCase().replace(/\s+/g, '-');
     if (!clean) { showToast('Enter a room code to join.', true); return; }
+    if (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked()) {
+      const locked = state.webTabGuard && state.webTabGuard.mode === 'locked_in_match';
+      showToast(
+        locked
+          ? 'You already have an active match running in another tab \u2014 switch back to that tab to keep playing.'
+          : 'Click Move Session Here first to join a room in this tab.',
+        true
+      );
+      if (typeof focusDuplicateTabBanner === 'function') focusDuplicateTabBanner();
+      return;
+    }
     if (isOnlineProtocolMismatched()) {
       showToast((state.protocolGuard && state.protocolGuard.detail) || 'Update required before joining online rooms.', true);
       focusProtocolMismatchBanner();
@@ -7369,50 +7876,9 @@
     else showToast(`Joining room ${clean}...`);
   }
 
-  async function spectateLiveMatch(match) {
-    if (!match || !match.id) return;
-    if (state.gameRunning) {
-      showToast('A game instance is already running.', true);
-      return;
-    }
-    const spectateMap = typeof match.map === 'string' ? match.map : '';
-    const prevLaunchKind = state.gameLaunchKind;
-    const prevSpectateMap = state.spectateMap;
-    state.gameLaunchKind = 'spectate';
-    state.spectateMap = spectateMap;
-    let res;
-    try {
-      res = await platform.launchGame({
-        ...buildCommonDisplayLaunchOpts(),
-        liveId: match.id,
-        spectateMap,
-        lighting: state.lobby.lighting,
-        userInitiated: true,
-      });
-    } catch (err) {
-      if (state.gameRunning) {
-        state.gameLaunchKind = prevLaunchKind;
-        state.spectateMap = prevSpectateMap;
-      } else {
-        state.gameLaunchKind = '';
-        state.spectateMap = '';
-      }
-      sendHubPresence(true);
-      throw err;
-    }
-    if (!res || !res.ok) {
-      if (state.gameRunning || (res && res.alreadyRunning)) {
-        state.gameLaunchKind = prevLaunchKind;
-        state.spectateMap = prevSpectateMap;
-      } else {
-        state.gameLaunchKind = '';
-        state.spectateMap = '';
-      }
-      sendHubPresence(true);
-      showToast((res && res.error) || `Live match stream unavailable for ${formatMapLabel(match.map)}.`, true);
-    } else {
-      showToast(`Spectating ${formatMapLabel(match.map)}...`);
-    }
+  function spectateLiveMatch(match) {
+    if (!match || !match.id || !window.AntsLobbyPool.describeLiveMatchSpectate(match).spectatable) return;
+    openViewer('spectate', match.id);
   }
 
   async function launchTutorial() {
@@ -7755,7 +8221,7 @@
     if (!statusEl) return;
     clearGlobalChatStatusCountdown();
     const isRetryable = mode === 'reconnecting' || mode === 'offline';
-    const isRoomTab = state.activeChatTab === 'room' && state.activeView === 'lobby';
+    const isRoomTab = state.activeChatTab === 'room' && roomChatAvailable();
     statusEl.dataset.retryable = isRetryable ? '1' : '0';
     statusEl.style.cursor = isRetryable ? 'pointer' : '';
     if (isRetryable) {
@@ -7775,6 +8241,10 @@
     statusEl.classList.toggle('hidden', isRoomTab);
     if (mode === 'connecting') {
       statusEl.textContent = 'Connecting...';
+      return;
+    }
+    if (mode === 'paused') {
+      statusEl.textContent = 'Paused \u00b7 Active in another tab';
       return;
     }
     const updateCountdown = () => {
@@ -7910,6 +8380,7 @@
   }
 
   function scheduleChatReconnect() {
+    if (state.moderated) return;
     if (state.wsReconnectTimer) return;
     const wait = computeHubWsDelayMs(state.wsBackoffAttempt);
     state.wsBackoffAttempt += 1;
@@ -8158,11 +8629,9 @@
               const plan = Array.isArray(room.plan) ? room.plan : null;
               const starting = room.starting === true;
               const hasLeader = Number.isInteger(room.leader) && room.leader >= 0 && room.leader < 4;
-              const inGameMask = Number.isInteger(room.inGame) ? (room.inGame & 0x0f) : 0;
               let openSeats = 0;
               let occupiedSeats = 0;
               let totalSeats = 0;
-              let hasReservedSeat = false;
               if (slots && slots.length >= 4 && plan && plan.length >= 4) {
                 for (let s = 0; s < 4; s++) {
                   const slot = slots[s];
@@ -8171,13 +8640,6 @@
                   if (st === 1 || st === 2 || st === 3) {
                     occupiedSeats++;
                     totalSeats++;
-                    if (st === 2 && !starting && ((inGameMask >> s) & 1) !== 0) {
-                      const plat = slot && Number.isInteger(slot.platform) ? slot.platform : 0;
-                      const rtt = slot && Number.isInteger(slot.rtt) ? slot.rtt : 0xffff;
-                      const browserOrUnknown = plat === 0 || (plat & 0x10) !== 0;
-                      const unreturnedDesktop = s !== room.you && s !== room.leader && rtt === 0xffff;
-                      if (browserOrUnknown || unreturnedDesktop) hasReservedSeat = true;
-                    }
                   } else if (pk === 0) {
                     openSeats++;
                     totalSeats++;
@@ -8186,14 +8648,12 @@
                     totalSeats++;
                   }
                 }
-              } else if (!starting && inGameMask !== 0) {
-                hasReservedSeat = true;
               }
               return {
                 openSeats,
                 occupiedSeats,
                 totalSeats,
-                joinable: Boolean(isConfirmedPublic && !starting && hasLeader && !hasReservedSeat && openSeats > 0),
+                joinable: Boolean(isConfirmedPublic && !starting && hasLeader && openSeats > 0),
               };
             })();
       if (isConfirmedPublic) {
@@ -8299,7 +8759,81 @@
     return true;
   }
 
+  function showModerationNotice(msg, signBackIn) {
+    const kicked = msg.why === 'kicked';
+    const seconds = Number.isInteger(msg.seconds) && msg.seconds >= 0 ? msg.seconds : (kicked ? 60 : 0);
+    const deadline = Date.now() + seconds * 1000;
+    const dialog = el('dialog', 'moderation-dialog');
+    const heading = el('h2', '', kicked ? 'You have been kicked from the server' : 'You are banned');
+    heading.id = 'moderationNoticeTitle';
+    dialog.setAttribute('aria-labelledby', heading.id);
+    dialog.setAttribute('role', 'alertdialog');
+    const reason = el('p', '', msg.reason || (signBackIn ? 'A moderator signed you out.' :
+      kicked ? 'A moderator ended your guest session.' :
+      msg.guest ? 'An administrator blocked guest access from your IP address.' : 'An administrator blocked your account.'));
+    const status = el('p');
+    const retry = el('button', 'btn-sm btn-gold-outline prompt-btn-full', signBackIn ? 'Sign Back In' : 'Reconnect');
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      retry.disabled = left > 0;
+      if (!left) {
+        status.textContent = seconds ? 'You can try again now.' : 'No expiry. Reconnect after an administrator lifts the ban.';
+        return;
+      }
+      const hours = Math.floor(left / 3600);
+      const mins = Math.floor((left % 3600) / 60);
+      status.textContent = (hours ? hours + 'h ' : '') + (mins || hours ? mins + 'm ' : '') + (left % 60) + 's remaining';
+      setTimeout(tick, 1000);
+    };
+    retry.addEventListener('click', async () => {
+      if (retry.disabled || Date.now() < deadline) return;
+      retry.disabled = true;
+      if (signBackIn) {
+        // Keep the reconnect guard during OAuth, including popup broadcast events.
+        let signedIn = false;
+        try { signedIn = await handleDiscordLogin(); } catch (_err) {}
+        if (!signedIn) {
+          retry.disabled = false;
+          status.textContent = 'Sign-in did not finish. Please try again.';
+          return;
+        }
+      }
+      dialog.close();
+      dialog.remove();
+      state.moderated = false;
+      connectGlobalChat();
+    });
+    dialog.addEventListener('cancel', (event) => event.preventDefault());
+    dialog.append(heading, reason, status, retry);
+    document.body.appendChild(dialog);
+    tick();
+    dialog.showModal();
+  }
+
   function handleGlobalChatMessage(msg) {
+    if (msg.t === 'guest_mute' && !state.wsAuthenticated) {
+      state.guestMuteUntil = Date.now() + msg.seconds * 1000;
+      showToast(msg.seconds ? 'Muted for ' + msg.seconds / 60 + ' minutes.' : 'You have been unmuted.', Boolean(msg.seconds));
+      return;
+    }
+    if (msg.t === 'bye' && (msg.why === 'kicked' || msg.why === 'banned')) {
+      const signBackIn = msg.why === 'kicked' && (msg.guest === false || state.wsAuthenticated);
+      state.moderated = true;
+      disconnectGlobalChat();
+      state.devUser = '';
+      state.cloudSettingsSyncedFor = '';
+      state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
+      state.rejoinMatchOffer = null;
+      clearOnlinePresenceOnDisconnect({ preserveAuth: false });
+      // A deliberate leave releases the seat. A dropped connection can reserve it for rejoining.
+      if (state.lobbyClient || state.lobby.roomCode || state.lobby.connecting || state.lobby.lastMatchReturn) {
+        leaveLobby({ stayOnCurrentView: true });
+      }
+      if (signBackIn) platform.logoutDiscord().catch(() => {});
+      if (platform.leaveOnlineGame) platform.leaveOnlineGame().catch(() => {});
+      showModerationNotice(msg, signBackIn);
+      return;
+    }
     if (msg.t === 'pong') {
       const sent = typeof msg.ts === 'number' && msg.ts > 0 ? msg.ts : state.wsPingSentAt;
       recordHubPingSample(sent);
@@ -8333,7 +8867,11 @@
       state.hubGameProtocol = (Number.isInteger(msg.game_protocol) && msg.game_protocol >= 1 && msg.game_protocol <= 65535)
         ? msg.game_protocol
         : null;
+      state.hubGameVersion = (window.AntsProtocolGuard && typeof window.AntsProtocolGuard.normalizeAppVersion === 'function')
+        ? window.AntsProtocolGuard.normalizeAppVersion(msg.game_version)
+        : (typeof msg.game_version === 'string' && msg.game_version.trim() ? msg.game_version.trim().replace(/^v/i, '') : null);
       if (typeof syncProtocolMismatchGuard === 'function') syncProtocolMismatchGuard();
+      if (typeof syncAppVersionGuard === 'function') syncAppVersionGuard();
       if (state.hubSupportsClientProto && typeof sendClientHello === 'function' && state.ws && state.ws.readyState === WebSocket.OPEN) {
         sendClientHello(state.ws);
       }
@@ -8703,6 +9241,11 @@
   }
 
   function connectGlobalChat() {
+    if (state.moderated) return;
+    if (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked()) {
+      renderGlobalChatStatus('paused', 0);
+      return;
+    }
     const ctrl = ensureWsController();
     if (ctrl) {
       ctrl.connect();
@@ -8803,6 +9346,8 @@
   }
 
   function wakeOnlineConnections(reason, opts) {
+    if (state.moderated) return;
+    if (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked()) return;
     const force = Boolean(opts && opts.force);
     const now = Date.now();
     if (!force && state.lastWakeAt > 0 && now - state.lastWakeAt < HUB_MIN_WAKE_GAP_MS) {
@@ -8855,7 +9400,7 @@
   function installWebAuthBroadcastListener() {
     if (platform.isElectron || window.name === 'ants_discord_login') return;
     const onAuthCompleted = () => {
-      if (state.wsAuthenticated) return;
+      if (state.wsAuthenticated || (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked())) return;
       connectGlobalChat();
     };
     try {
@@ -9119,6 +9664,7 @@
       setFooterVerState('idle', formatFooterVersionTooltip({ status: 'idle', version: currentVer }));
     }
     renderProtocolMismatchBanner();
+    renderOutdatedVersionBanner();
   }
 
   async function triggerUpdateCheck({ openSettings = false } = {}) {
@@ -9367,7 +9913,6 @@
               typeof room.code === 'string' &&
               room.code.trim() &&
               room.starting !== true &&
-              room.reserved !== true &&
               (typeof room.free === 'number' && Number.isFinite(room.free)
                 ? room.free > 0
                 : Math.max(1, Math.min(4, Number(room.size) || 4)) - ((Number(room.people) || 0) + (Number(room.bots) || 0)) > 0)
@@ -9974,6 +10519,10 @@
     if (activeRoomLeaveBtn) {
       activeRoomLeaveBtn.addEventListener('click', () => leaveLobby({ stayOnCurrentView: true }));
     }
+    const returnLobbyRoomBtn = $('btnReturnLobbyRoom');
+    if (returnLobbyRoomBtn) {
+      returnLobbyRoomBtn.addEventListener('click', () => handleReturnToHeldRoom());
+    }
     const rejoinMatchBtn = $('btnRejoinMatch');
     if (rejoinMatchBtn) {
       rejoinMatchBtn.addEventListener('click', () => handleRejoinActiveMatch());
@@ -9983,7 +10532,19 @@
       dismissRejoinBtn.addEventListener('click', () => handleDismissRejoinMatch());
     }
     $('tabLobbies').addEventListener('click', () => setActiveView('hub'));
+    $('watchBack').addEventListener('click', backToHistory);
+    window.addEventListener('message', (event) => {
+      const frame = $('watchFrame');
+      if (!frame || event.source !== frame.contentWindow || event.origin !== new URL(frame.src).origin) return;
+      if (event.data?.ants === 'replay-leave') backToHistory();
+      if (typeof event.data?.file !== 'string') return;
+      if (event.data.ants === 'watch-replay') openViewer('replay', event.data.file);
+      if (event.data.ants === 'replay-kept') {
+        $('watchPopOut').href = platform.viewerUrl('replay', event.data.file, state.settings.serverUrl);
+      }
+    });
     $('tabHistory').addEventListener('click', () => {
+      if (state.activeView === 'watch') return backToHistory();
       if (state.activeView === 'history' && typeof historyCtrl.closeMatch === 'function' && typeof historyCtrl.getActiveMatchId === 'function' && historyCtrl.getActiveMatchId()) {
         historyCtrl.closeMatch();
         return;
@@ -10165,6 +10726,42 @@
     const teamsOnBtn = $('btnLobbyTeamsOn');
     if (teamsOnBtn) {
       teamsOnBtn.addEventListener('click', () => setLobbyTeamsMode('teams'));
+    }
+    const ffaConfirmOverlay = $('ffaConfirmOverlay');
+    if (ffaConfirmOverlay) {
+      ffaConfirmOverlay.addEventListener('click', (ev) => {
+        if (ev.target === ffaConfirmOverlay) {
+          closeFfaStartConfirmModal({ restoreFocus: true });
+        }
+      });
+    }
+    const ffaConfirmDismissBtn = $('btnFfaConfirmDismiss');
+    if (ffaConfirmDismissBtn) {
+      ffaConfirmDismissBtn.addEventListener('click', () => {
+        closeFfaStartConfirmModal({ restoreFocus: true });
+      });
+    }
+    const ffaConfirmStartBtn = $('btnFfaConfirmStart');
+    if (ffaConfirmStartBtn) {
+      ffaConfirmStartBtn.addEventListener('click', () => {
+        const chk = $('chkFfaConfirmDontAsk');
+        if (chk && chk.checked) {
+          const api = getTeamsApi();
+          const storage = typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
+          if (api && typeof api.setFfaConfirmOptOut === 'function') {
+            api.setFfaConfirmOptOut(storage, true);
+          }
+        }
+        closeFfaStartConfirmModal();
+        launchFromLobby({ skipFfaConfirm: true });
+      });
+    }
+    const ffaConfirmSetTeamsBtn = $('btnFfaConfirmSetTeams');
+    if (ffaConfirmSetTeamsBtn) {
+      ffaConfirmSetTeamsBtn.addEventListener('click', () => {
+        closeFfaStartConfirmModal();
+        focusAndHighlightLobbyTeamControls();
+      });
     }
     const lobbyTitleInput = $('lobbyTitleInput');
     if (lobbyTitleInput) {
@@ -10508,6 +11105,11 @@
       mobBackdrop.addEventListener('click', () => setMobilePlayersDrawer(false));
     }
     document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && isFfaStartConfirmOpen()) {
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        closeFfaStartConfirmModal({ restoreFocus: true });
+        return;
+      }
       if (ev.key === 'Escape' && state.mobileNavDrawerOpen) {
         setMobileNavDrawer(false);
         const btn = $('btnMobileNavToggle');
@@ -10686,7 +11288,59 @@
         }
       });
     }
+    const outdatedActionBtn = $('btnOutdatedVersionAction');
+    if (outdatedActionBtn) {
+      outdatedActionBtn.addEventListener('click', () => {
+        if (!platform || !platform.isElectron) {
+          if (typeof window !== 'undefined' && window.location && typeof window.location.reload === 'function') {
+            window.location.reload();
+          }
+          return;
+        }
+        const up = state.updaterStatus || { status: 'idle' };
+        if (up.status === 'downloaded' || (up.status === 'available' && up.manualDownload)) {
+          platform.installUpdate();
+        } else {
+          triggerUpdateCheck({ openSettings: false }).catch(() => {});
+        }
+      });
+    }
+    const outdatedReleasesBtn = $('btnOutdatedVersionReleases');
+    if (outdatedReleasesBtn) {
+      outdatedReleasesBtn.addEventListener('click', () => {
+        const releasesUrl = 'https://github.com/dchadd427/ants/releases/latest';
+        if (platform && typeof platform.openExternal === 'function') {
+          Promise.resolve(platform.openExternal(releasesUrl)).catch(() => {});
+        }
+      });
+    }
     platform.onUpdaterStatus(applyUpdaterStatus);
+
+    const tabGuardMoveBtn = $('btnTabGuardMoveHere');
+    if (tabGuardMoveBtn) {
+      tabGuardMoveBtn.addEventListener('click', () => {
+        if (state.webTabGuardCtrl && typeof state.webTabGuardCtrl.takeover === 'function') {
+          Promise.resolve(state.webTabGuardCtrl.takeover()).catch(() => {});
+        }
+      });
+    }
+    const tabGuardKeepBtn = $('btnTabGuardKeepOriginal');
+    if (tabGuardKeepBtn) {
+      tabGuardKeepBtn.addEventListener('click', () => {
+        if (state.webTabGuardCtrl && typeof state.webTabGuardCtrl.keepOriginal === 'function') {
+          state.webTabGuardCtrl.keepOriginal();
+        }
+      });
+    }
+    const duplicateTabDetailEl = $('duplicateTabDetail');
+    if (duplicateTabDetailEl) {
+      duplicateTabDetailEl.addEventListener('click', () => {
+        const banner = state.webTabGuard && state.webTabGuard.banner;
+        if (banner && banner.clickableBannerReturn && state.webTabGuardCtrl && typeof state.webTabGuardCtrl.takeover === 'function') {
+          Promise.resolve(state.webTabGuardCtrl.takeover()).catch(() => {});
+        }
+      });
+    }
 
     $('globalChatForm').addEventListener('submit', (ev) => {
       ev.preventDefault();
@@ -10743,6 +11397,7 @@
         state.gameLaunching = false;
         state.rejoinLaunching = false;
         state.gameRunning = true;
+        if (state.moderated && platform.leaveOnlineGame) platform.leaveOnlineGame().catch(() => {});
         if (!state.gameLaunchKind && typeof payload.launchKind === 'string' && payload.launchKind) {
           state.gameLaunchKind = payload.launchKind;
         }
@@ -10803,8 +11458,16 @@
           } else {
             showToast('Returned to Ants & Uncles hub.');
           }
-        } else if (state.activeView === 'lobby' || state.lobby.lastMatchReturn) {
+        } else if (
+          state.activeView === 'lobby' ||
+          state.lobby.lastMatchReturn ||
+          (exitAction === 'back_to_lobby' && typeof payload.room === 'string' && payload.room.trim())
+        ) {
           const snap = state.lobby.lastMatchReturn;
+          const fallbackRoomCode =
+            !snap && exitAction === 'back_to_lobby' && typeof payload.room === 'string'
+              ? payload.room.trim().toLowerCase()
+              : '';
           if (
             snap &&
             (snap.mode === 'online' || snap.mode === 'online-solo') &&
@@ -10821,7 +11484,11 @@
             state.lobby.fog = Boolean(snap.fog);
             state.lobby.seatTeams = snap.seatTeams || 0;
             state.lobby.seats = Array.isArray(snap.seats)
-              ? snap.seats.map((s) => ({ ...s }))
+              ? snap.seats.map((s) =>
+                  s && s.role === 'human'
+                    ? { role: 'open', name: 'Open Slot', ready: false, inGame: false }
+                    : { ...s, ready: false, inGame: false }
+                )
               : createDefaultSeats();
             state.lobby.customColors = Array.isArray(snap.customColors)
               ? snap.customColors.slice(0, 4)
@@ -10843,8 +11510,14 @@
               seatKey: snap.seatKey || '',
               wsPath: snap.wsPath || '/ws',
               returningFromMatch: true,
-              allowRetry: exitAction === 'back_to_lobby',
+              allowRetry: exitAction === 'back_to_lobby' || (!exitAction && !unexpectedError),
               returnRetryCount: 0,
+            });
+          } else if (fallbackRoomCode && window.AntsLobbyNet && !state.lobbyClient) {
+            openUnifiedLobby({
+              visibility: 'invite',
+              joinCode: fallbackRoomCode,
+              returningFromMatch: true,
             });
           } else {
             if (state.activeView !== 'lobby') setActiveView('lobby');
@@ -10956,17 +11629,7 @@
         }
       };
       window.addEventListener('pageshow', () => {
-        if (state.gameRunning || state.gameLaunching || state.activeMatchMeta) {
-          state.gameRunning = false;
-          state.gameLaunching = false;
-          state.gameLaunchKind = '';
-          state.spectateMap = '';
-          state.activeMatchMeta = null;
-          state.lobby.starting = false;
-          updateProfileHeader();
-          updateLaunchSummary();
-          sendHubPresence(true);
-        }
+        restoreWebLobbyAfterPlay();
         refreshWebSettingsFromStorage();
       });
       window.addEventListener('storage', (ev) => {
@@ -10993,11 +11656,218 @@
     }
 
     window.addEventListener('beforeunload', () => {
+      if (state.webTabGuardCtrl && typeof state.webTabGuardCtrl.stop === 'function') {
+        state.webTabGuardCtrl.stop();
+      }
+      if (state.webWatchChannel) {
+        try { state.webWatchChannel.close(); } catch (_err) {}
+        state.webWatchChannel = null;
+      }
       if (state.pollScheduler) state.pollScheduler.stop();
       if (state.lobbyClient && !state.lobby.starting) {
         disconnectLobbyClient('leave');
       }
     });
+  }
+
+  function isCurrentTabInActiveMatch() {
+    if (state.gameLaunchKind === 'spectate' || state.gameLaunchKind === 'replay') {
+      return false;
+    }
+    return Boolean(state.gameRunning || state.gameLaunching || state.lobby.starting);
+  }
+
+  function isWebTabSessionParked() {
+    if (platform && platform.isElectron) return false;
+    return Boolean(state.webTabGuard && state.webTabGuard.enabled && !state.webTabGuard.ownsSession);
+  }
+
+  function renderWebTabGuardBanner() {
+    const bar = $('duplicateTabBar');
+    if (!bar) return;
+    if (platform && platform.isElectron) {
+      bar.classList.add('hidden');
+      bar.classList.remove('is-match-locked', 'is-pulse');
+      return;
+    }
+    const guardApi = window.AntsWebTabGuard;
+    const snap = state.webTabGuard;
+    const banner = (snap && snap.banner)
+      || (guardApi && typeof guardApi.describeBannerForState === 'function' ? guardApi.describeBannerForState(snap) : null);
+    if (!banner || !banner.visible) {
+      bar.classList.add('hidden');
+      bar.classList.remove('is-match-locked', 'is-pulse');
+      return;
+    }
+    bar.classList.toggle('is-match-locked', Boolean(banner.isMatchLocked));
+    const titleEl = $('duplicateTabTitle');
+    const detailEl = $('duplicateTabDetail');
+    const moveBtn = $('btnTabGuardMoveHere');
+    const keepBtn = $('btnTabGuardKeepOriginal');
+    if (titleEl) titleEl.textContent = banner.headline || 'Duplicate tab detected';
+    if (detailEl) {
+      detailEl.textContent = banner.detail || '';
+      detailEl.classList.toggle('is-clickable', Boolean(banner.clickableBannerReturn));
+      detailEl.title = banner.clickableBannerReturn ? 'Click to move your active Ants session back to this tab' : '';
+    }
+    if (moveBtn) {
+      moveBtn.classList.toggle('hidden', !banner.showMoveHere);
+      if (banner.showMoveHere) {
+        moveBtn.textContent = banner.moveHereLabel || 'Move Session Here';
+      }
+    }
+    if (keepBtn) {
+      keepBtn.classList.toggle('hidden', !banner.showKeepOriginal);
+      if (banner.showKeepOriginal) {
+        keepBtn.textContent = banner.keepOriginalLabel || 'Keep Original Tab';
+      }
+    }
+    bar.classList.remove('hidden');
+  }
+
+  let duplicateTabPulseTimer = null;
+  function focusDuplicateTabBanner() {
+    renderWebTabGuardBanner();
+    const bar = $('duplicateTabBar');
+    if (!bar || bar.classList.contains('hidden')) return;
+    bar.classList.remove('is-pulse');
+    void bar.offsetWidth;
+    bar.classList.add('is-pulse');
+    if (duplicateTabPulseTimer) clearTimeout(duplicateTabPulseTimer);
+    duplicateTabPulseTimer = setTimeout(() => {
+      duplicateTabPulseTimer = null;
+      bar.classList.remove('is-pulse');
+    }, 1600);
+  }
+
+  function notifyWebTabGuardSessionChanged() {
+    if (state.webTabGuardCtrl && typeof state.webTabGuardCtrl.notifySessionUpdated === 'function') {
+      state.webTabGuardCtrl.notifySessionUpdated();
+    }
+  }
+
+  function parkWebLobbySession() {
+    if (platform && platform.isElectron) return;
+    if (state.pollScheduler && typeof state.pollScheduler.stop === 'function') {
+      state.pollScheduler.stop();
+    }
+    if (state.pollTimer) {
+      clearTimeout(state.pollTimer);
+      state.pollTimer = null;
+    }
+    if ((state.lobbyClient || state.lobby.roomCode) && !isCurrentTabInActiveMatch()) {
+      closeColorPopover();
+      closeMapPickerModal();
+      clearLobbyReturnRetryTimer();
+      disconnectLobbyClient('leave');
+      state.lobby.roomCode = '';
+      state.lobby.roomTitle = '';
+      state.lobby.slotNumber = null;
+      state.lobby.connected = false;
+      state.lobby.connecting = false;
+      state.lobby.ready = false;
+      state.lobby.seats = createDefaultSeats();
+      if (state.activeView === 'lobby') {
+        setActiveView('hub');
+      } else {
+        syncActiveRoomBar();
+      }
+    }
+    disconnectGlobalChat();
+    clearOnlinePresenceOnDisconnect({ preserveAuth: true });
+    state.wsReconnecting = false;
+    state.onlinePlayers = [];
+    state.onlineGuestRows = [];
+    state.onlineCount = 0;
+    renderGlobalChatStatus('paused', 0);
+    renderSidebarPlayers();
+    updateNavStats();
+    updateProfileHeader();
+    renderWebTabGuardBanner();
+  }
+
+  function activateWebLobbySession(opts) {
+    const runInitialDeepLinks = Boolean(opts && opts.runInitialDeepLinks && !state.webTabInitialDeepLinksApplied);
+    renderWebTabGuardBanner();
+    startHubPolling();
+    // The game page has already closed its socket and the kicked login was revoked.
+    if (!platform.isElectron) {
+      try {
+        const kickedUntil = Number(sessionStorage.getItem('ants.kickedUntil'));
+        sessionStorage.removeItem('ants.kickedUntil');
+        const remaining = Math.ceil((kickedUntil - Date.now()) / 1000);
+        if (remaining > 0 && remaining <= 60) {
+          handleGlobalChatMessage({ t: 'bye', why: 'kicked', guest: false, seconds: remaining });
+          return;
+        }
+      } catch (_err) {}
+    }
+    connectGlobalChat();
+    probeInitialHubAuth();
+    refreshRejoinMatchOffer(true);
+    if (runInitialDeepLinks) {
+      state.webTabInitialDeepLinksApplied = true;
+      applyInitialDeepLinks();
+    }
+  }
+
+  function installWebWatchBroadcastListener() {
+    if (platform.isElectron || typeof BroadcastChannel !== 'function') return;
+    if (state.webWatchChannel) return;
+    try {
+      const bc = new BroadcastChannel('ants-watch');
+      bc.onmessage = (ev) => {
+        const msg = ev && ev.data;
+        if (!msg || typeof msg !== 'object' || msg.t !== 'back' || typeof msg.token !== 'string' || !msg.token) {
+          return;
+        }
+        if (isWebTabSessionParked() || state.lobby.starting) {
+          return;
+        }
+        try {
+          bc.postMessage({ t: 'here', token: msg.token });
+        } catch (_err) {}
+      };
+      state.webWatchChannel = bc;
+    } catch (_err) {
+      state.webWatchChannel = null;
+    }
+  }
+
+  async function initWebDuplicateTabGuard() {
+    if (platform.isElectron || !window.AntsWebTabGuard || typeof window.AntsWebTabGuard.createWebTabGuard !== 'function') {
+      return true;
+    }
+    const ctrl = window.AntsWebTabGuard.createWebTabGuard({
+      window,
+      isElectron: Boolean(platform.isElectron),
+      getSessionInfo: () => ({
+        inMatch: isCurrentTabInActiveMatch(),
+        roomCode: state.lobby && state.lobby.roomCode ? state.lobby.roomCode : '',
+      }),
+      onStateChange: (snap) => {
+        state.webTabGuard = snap;
+        renderWebTabGuardBanner();
+      },
+      onSuperseded: () => {
+        parkWebLobbySession();
+      },
+      onActivated: () => {
+        if (state.webTabGuardBooted) {
+          activateWebLobbySession({ runInitialDeepLinks: !state.webTabInitialDeepLinksApplied });
+        }
+      },
+    });
+    state.webTabGuardCtrl = ctrl;
+    const initialSnap = await ctrl.start();
+    state.webTabGuard = initialSnap;
+    state.webTabGuardBooted = true;
+    renderWebTabGuardBanner();
+    if (!initialSnap.ownsSession) {
+      renderGlobalChatStatus('paused', 0);
+      return false;
+    }
+    return true;
   }
 
   function applyInitialDeepLinks() {
@@ -11010,11 +11880,13 @@
           const parsed = JSON.parse(rawHandover);
           const handCode = parsed && typeof parsed.c === 'string' ? parsed.c.trim().toLowerCase() : '';
           const handKey = parsed && typeof parsed.k === 'string' ? parsed.k.trim().toLowerCase() : '';
+          const handWsPath = parsed && typeof parsed.w === 'string' ? normalizeShardWsPath(parsed.w) : '';
           if (handCode) {
             openUnifiedLobby({
               visibility: 'invite',
               joinCode: handCode,
               seatKey: /^[0-9a-f]{32}$/.test(handKey) ? handKey : '',
+              wsPath: handWsPath,
               returningFromMatch: true,
             });
             return;
@@ -11034,10 +11906,6 @@
           launchTutorial();
         } else {
           if (viewParam === 'history') {
-            if (typeof historyCtrl.setPlayerFilter === 'function') {
-              const selfName = String(getActivePlayerName() || '').trim();
-              if (selfName) historyCtrl.setPlayerFilter(selfName);
-            }
             setActiveView('history');
           } else if (viewParam === 'mapmaker') {
             setActiveView('mapmaker');
@@ -11116,14 +11984,14 @@
     renderWebDesktopAppCta();
     if (!platform.isElectron) {
       installWebAuthBroadcastListener();
+      installWebWatchBroadcastListener();
       probeLocalDesktopApp(true);
     }
 
-    startHubPolling();
-    connectGlobalChat();
-    probeInitialHubAuth();
-    refreshRejoinMatchOffer(true);
-    applyInitialDeepLinks();
+    const ownsWebSession = await initWebDuplicateTabGuard();
+    if (ownsWebSession) {
+      activateWebLobbySession({ runInitialDeepLinks: true });
+    }
   }
 
   init();
