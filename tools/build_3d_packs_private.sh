@@ -12,7 +12,7 @@ if [ ! -s "${SCRIPT_DIR}/assets/models_3d/manifest_3d.json" ] || \
    [ ! -s "${SCRIPT_DIR}/assets/models_3d/terrain_3d.pack" ]; then
     NEEDS_BUILD=1
 elif [ -d "${SCRIPT_DIR}/tools/ant_models" ] && \
-     [ -n "$(find "${SCRIPT_DIR}/tools/ant_models" -name '*.py' -newer "${SCRIPT_DIR}/assets/models_3d/ants_3d.pack" -print -quit 2>/dev/null)" ]; then
+     [ -n "$(find "${SCRIPT_DIR}/tools/ant_models" \( -name '*.py' -o -name '*.glb' -o -name '*.png' \) -newer "${SCRIPT_DIR}/assets/models_3d/ants_3d.pack" -print -quit 2>/dev/null)" ]; then
     if python3 -c "import numpy" >/dev/null 2>&1; then
         NEEDS_BUILD=1
     else

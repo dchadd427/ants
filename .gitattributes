@@ -33,6 +33,7 @@ web/front/LibreFranklin-OFL.txt  -text
 *.ttf   binary
 *.zip   binary
 *.png   binary
+*.glb   binary
 *.bmp   binary
 *.ico   binary
 *.wasm  binary

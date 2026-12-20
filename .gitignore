@@ -65,6 +65,8 @@ Desktop.ini
 !assets/ui_3d/map_previews_3d/**
 !assets/metadata/
 !assets/metadata/ground_masks.png
+!tools/ant_models/sculpted/
+!tools/ant_models/sculpted/**
 
 # Test artifacts and temporary captures
 tests/temp/
