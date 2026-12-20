@@ -1546,8 +1546,37 @@ void run_cpu_tests() {
         ASSERT_TRUE(webgl_pbr.find("#define PBR_MP mediump") != std::string::npos);
         for (const auto* shader : {&desktop_pbr, &webgl_pbr}) {
             ASSERT_TRUE(shader->find("samplePbrShadow(v_worldPos, receiverNormal, u_keyDir)") != std::string::npos);
+            // #504 follow-up: texel-scaled world-space normal offset before projection plus a
+            // terminator fade, so rounded food corners do not step along triangle edges.
+            ASSERT_TRUE(shader->find("filteredShadowNormal(wp, N, cosLight, u_quality >= 3)") != std::string::npos);
+            ASSERT_TRUE(shader->find("shadowProject(wp + shadowNormalOffset(n, cosLight, texel, wide))") !=
+                        std::string::npos);
+            ASSERT_TRUE(shader->find("highp float texelWorld = shadowTexelWorld(texel);") != std::string::npos);
+            ASSERT_TRUE(shader->find("(kernelTexels + 1.5) * grazing") != std::string::npos);
+            ASSERT_TRUE(shader->find("smoothstep(0.02, 0.22, cosLight)") != std::string::npos);
+            ASSERT_TRUE(shader->find("u_lightViewProj * vec4(wp + N *") == std::string::npos);
+            ASSERT_TRUE(shader->find("float pxWorld = length(fwidth(v_worldPos));") != std::string::npos);
+            ASSERT_TRUE(shader->find("pbrBand(105.0, pxWorld)") != std::string::npos);
         }
+        ASSERT_TRUE(webgl_pbr.find("if (u_useShadowDynMap != 0) texel = max(texel, u_shadowDynTexel);") !=
+                    std::string::npos);
+        // Ground and bake noise is band-limited at half a cycle per pixel (or bake texel).
+        for (const auto* shader : {&desktop_land, &webgl_land}) {
+            ASSERT_TRUE(shader->find("return 1.0 - smoothstep(0.25, 0.5, freq * fw);") != std::string::npos);
+            ASSERT_TRUE(shader->find("highp float sampleTileShadow(highp vec3 wp)") != std::string::npos);
+            ASSERT_TRUE(shader->find("mediump float sh = sampleTileShadow") == std::string::npos);
+        }
+        ASSERT_TRUE(desktop_land.find("float aaFine = tgBand(14.5, fw);") != std::string::npos);
+        ASSERT_TRUE(desktop_land.find("float aaSpark = tgBand(62.0, fw);") != std::string::npos);
+        ASSERT_TRUE(desktop_land.find("1.0 - smoothstep(0.025, 0.095, fw);\n    float aaPeb") == std::string::npos);
+        ASSERT_TRUE(webgl_land.find("mediump float micro = mix(0.5, tgNoise(p * 14.5), aaMicro);") !=
+                    std::string::npos);
+        ASSERT_TRUE(webgl_bake.find("float bakeFw = max(length(fwidth(wp)), 1e-4);") != std::string::npos);
+        ASSERT_TRUE(webgl_bake.find("mix(0.5, lbNoise(p * 14.5), lbBand(14.5, bakeFw))") != std::string::npos);
+        ASSERT_TRUE(webgl_bake.find("lbBand(19.0, bakeFw)") != std::string::npos);
         for (const auto* shader : {&desktop_land, &desktop_pbr, &webgl_land, &webgl_pbr}) {
+            ASSERT_TRUE(shader->find("highp float shadowBias(highp float cosLight,") != std::string::npos);
+            ASSERT_TRUE(shader->find("highp float shadowPcf3(highp sampler2DShadow depthMap,") != std::string::npos);
             ASSERT_TRUE(shader->find("return filteredShadow(proj,") != std::string::npos);
             ASSERT_TRUE(shader->find("shadowBias(cosLight, u_shadowTexel,") != std::string::npos);
             ASSERT_TRUE(shader->find("shadowBias(cosLight, u_shadowDynTexel,") != std::string::npos);
