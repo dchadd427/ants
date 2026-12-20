@@ -44,20 +44,16 @@ PocketRegion pocket_region(const BotView& view, uint8_t seat, sim::TileCoord hom
 /// mine cut it off from more ground, or the region has fewer than four tiles (the rule before #455)
 bool seals_pocket(const BotView& view, uint8_t seat, sim::TileCoord home_entrance, sim::TileCoord bomb, sim::TileCoord stand);
 
-/// The regions of a seat's ground on the whole map at one look (every bomb and fire wall solid, the same ground as pocket_region's), labelled once on first use. Reset it
-/// at every look: the bombs and the fire walls change.
+/// Cache the ground reached from candidate mines. Reset at each look as bombs and fire walls change.
 class PocketGround {
 public:
-    /// The tiles of the region of `t` (0: no ground)
-    uint32_t region_size(const BotView& view, uint8_t seat, sim::TileCoord t);
+    bool large_region(const BotView& view, uint8_t seat, sim::TileCoord t);
     void reset() noexcept { built_ = false; }
 
 private:
     bool built_{false};
-    uint32_t width_{0};
-    uint32_t height_{0};
-    std::vector<uint32_t> region_;                                                               // by tile: 1 + the region's index (0: no ground)
-    std::vector<uint32_t> sizes_;
+    std::vector<uint8_t> region_;
+    std::vector<sim::TileCoord> queue_;
 };
 
 /// Whether a mine on `bomb` shuts an ant on any of its eight sides into a pocket (seals_pocket for each side). The walks share what they found: a side in a region that an

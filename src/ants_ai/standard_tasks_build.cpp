@@ -1611,6 +1611,14 @@ void MineTask::step(TaskContext& c) {
     if (now < cast_after_ || !on || (!free_to_mine && !(eff_mine_home > 0 && now >= plan.mine_home_after))) return;
     const bool low_ant_guard = plan.score_discipline && v.game_mode() == sim::GameMode::HighestScore && v.mine().size() <= 2 && tactics_.memory.last_loss() != 0 && !tactics_.gone && !tactics_.no_work;
     if (low_ant_guard && !sealed_home) return;
+    // Avoid searching every candidate tile when no Bomber can take a new job.
+    const auto available = [&](const AntView& a) {
+        if (a.type != sim::AntType::Bomber || a.hp < 5 || a.holding || a.carried_points > 0 ||
+            !standard_detail::orderable_now(a, plan.r3_tactics || plan.r5_tactics) || jobs_.count(a.id) != 0) return false;
+        const TaskId owner = c.ledger.owner(a.id);
+        return owner == kNoTask || owner == id() || c.ledger.rank(owner) <= 1;
+    };
+    if (std::none_of(v.mine().begin(), v.mine().end(), available)) return;
     std::vector<Target> targets;
     const bool home_turn = sealed_home || home_mine_turn(plan, home_planted_, planted_ - home_planted_);   // (plan.home_first: a home mine before a pile mine while fewer have been laid than the pile mines earn)
     if (sealed_home) collect_home_targets(c, targets);
@@ -1629,7 +1637,7 @@ void MineTask::step(TaskContext& c) {
         const AntView* actor = nullptr;
         int32_t actor_d = 0;
         for (const AntView& a : v.mine()) {
-            if (a.type != sim::AntType::Bomber || a.hp < 5 || a.holding || a.carried_points > 0 || !standard_detail::orderable_now(a, plan.r3_tactics || plan.r5_tactics) || jobs_.count(a.id) != 0) continue;
+            if (!available(a)) continue;
             if (!targets[i].home && !targets[i].raid && exposed_mine(c, tactics_, tile, &a)) continue;
             if (targets[i].comp >= 0 && c.map.ant_component(c.seat, a.tile) != targets[i].comp) continue;      // (a mine on an island is laid by a Bomber that stands on it)
             if (plan.island_mine_reach && targets[i].comp < 0) {                         // (plan.island_mine_reach: nor is a mine on another island's ground laid by a Bomber that cannot walk there)
@@ -1637,8 +1645,6 @@ void MineTask::step(TaskContext& c) {
                 const int32_t there = c.map.component(c.seat, tile);
                 if (here >= 0 && there >= 0 && here != there) continue;
             }
-            const TaskId owner = c.ledger.owner(a.id);
-            if (owner != kNoTask && owner != id() && c.ledger.rank(owner) > 1) continue;                  // (only an ant of the economy: the Bombers of the expedition, the power-up trips and the walls are theirs)
             const int32_t d = a.tile.chebyshev_dist(tile);
             if (plan.r5_tactics && d == 1 && traps_tile(v, c.seat, c.map.hill(c.seat).entrance, tile, a.tile)) continue;
             if (plan.r5_tactics ? cast_threatened(v, a, tile) : plan.r3_tactics && standard_detail::cast_threatened(v, c.map, a, tile)) {

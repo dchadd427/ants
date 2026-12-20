@@ -1040,7 +1040,7 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(watch_json, std::string("{\"t\":\"here\",\"at\":\"watch\",\"pub\":true,\"map\":\"TREASURE.LVL\"}"));
     } TEST_END();
 
-    TEST_CASE("HC12 hub_presence_for_room gates joinability on open seats, starting, reserved seats, leader, and visibility") {
+    TEST_CASE("HC12 hub_presence_for_room gates joinability on open seats, starting, leader, and visibility") {
         auto make_public_room = []() {
             net::RoomMsg r{};
             r.flags = static_cast<uint8_t>(net::kRoomLeaderStarts | net::kRoomLobby | net::kRoomPublic);
@@ -1092,7 +1092,7 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(p.slot, 0);
         }
 
-        // 4. Rematch lobby with browser results-screen reserved seat omits code and slot.
+        // 4. A browser player on the results screen does not lock the other open seats.
         {
             net::RoomMsg r = make_public_room();
             r.slots[1].state = net::SlotState::Client;
@@ -1104,12 +1104,11 @@ int main(int argc, char* argv[]) {
             const HubPresence p = hub_presence_for_room(r, "room-2", 0u);
             ASSERT_EQ(p.at, std::string("wait"));
             ASSERT_TRUE(p.is_public);
-            ASSERT_TRUE(p.code.empty());
-            ASSERT_EQ(p.slot, 0);
+            ASSERT_EQ(p.code, std::string("room-2"));
+            ASSERT_EQ(p.slot, 2);
         }
 
-        // 5. Rematch lobby with unreturned desktop reserved seat (in_game + kRttUnknown) omits code;
-        //    once connected with measured RTT, active desktop guest stays joinable.
+        // 5. The open seat is advertised before and after a desktop guest reconnects.
         {
             net::RoomMsg r = make_public_room();
             r.slots[1].state = net::SlotState::Client;
@@ -1119,8 +1118,8 @@ int main(int argc, char* argv[]) {
             r.in_game = static_cast<uint8_t>(1u << 1u);
             r.plan[2] = net::PlanKind::Open;
             const HubPresence reserved = hub_presence_for_room(r, "room-2", 0u);
-            ASSERT_TRUE(reserved.code.empty());
-            ASSERT_EQ(reserved.slot, 0);
+            ASSERT_EQ(reserved.code, std::string("room-2"));
+            ASSERT_EQ(reserved.slot, 2);
 
             r.slots[1].rtt_ms = 42u;
             const HubPresence active = hub_presence_for_room(r, "room-2", 0u);

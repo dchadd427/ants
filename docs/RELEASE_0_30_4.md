@@ -7,3 +7,5 @@ The release combines 28 approved branches. PR #181 remains separate. The preview
 - Check the spectate countdown before opening the inline viewer. Match history stays in the Hub.
 - Run Electron tests with concurrency 3. The viewer and toast tests now exercise the integrated behavior. Check mutation specs with LF input to avoid false failures from Windows line endings.
 - Keep the release open until a fresh check confirms zero human matches and the release is approved.
+
+Native checks cover joinable rematches while guests return and the Hard bot cost on TREASURE and ISLANDS. Candidate searches now stop early without changing the cost limits.

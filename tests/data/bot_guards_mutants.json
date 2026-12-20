@@ -45,8 +45,8 @@
   {
    "id": "pocket_ground_skips_small_regions",
    "file": "src/ants_ai/tactics_guards.cpp",
-   "old": "ground->region_size(v, seat, first) > kPocketCap + 1u",
-   "new": "ground->region_size(v, seat, first) > 0u",
+   "old": "ground->large_region(v, seat, first)",
+   "new": "is_ground(v.grid(), seat, first, v.walk_context())",
    "test": "timeout 900 env ANTS_TEST_FILTER='AI66.1' ./build/tests/test_ai/test_ai",
    "expect": "AI66.1"
   },

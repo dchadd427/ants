@@ -123,42 +123,47 @@ bool seals_pocket(const BotView& v, uint8_t seat, sim::TileCoord home_entrance, 
     return seals_side(v, seat, home_entrance, bomb, stand, nullptr);
 }
 
-uint32_t PocketGround::region_size(const BotView& v, uint8_t seat, sim::TileCoord t) {
-    if (!v.has_grid()) return 0;
+bool PocketGround::large_region(const BotView& v, uint8_t seat, sim::TileCoord t) {
+    if (!v.has_grid()) return false;
     const sim::Grid& grid = v.grid();
+    if (!grid.in_bounds(t)) return false;
+    const size_t width = static_cast<size_t>(grid.width());
     if (!built_) {
+        region_.assign(width * static_cast<size_t>(grid.height()), 0u);
         built_ = true;
-        width_ = grid.width();
-        height_ = grid.height();
-        region_.assign(static_cast<size_t>(width_) * static_cast<size_t>(height_), 0u);
-        sizes_.clear();
-        const WalkContext ctx = v.walk_context();
-        const auto index = [&](sim::TileCoord p) { return static_cast<size_t>(p.y) * static_cast<size_t>(width_) + static_cast<size_t>(p.x); };
-        std::vector<sim::TileCoord> queue;
-        for (uint32_t y = 0; y < height_; ++y) {
-            for (uint32_t x = 0; x < width_; ++x) {
-                const sim::TileCoord s{static_cast<int32_t>(x), static_cast<int32_t>(y)};
-                if (region_[index(s)] != 0 || !is_ground(grid, seat, s, ctx)) continue;
-                const uint32_t label = static_cast<uint32_t>(sizes_.size()) + 1u;
-                queue.clear();
-                queue.push_back(s);
-                region_[index(s)] = label;
-                for (size_t i = 0; i < queue.size(); ++i) {
-                    for (uint8_t d = 0; d < 8; ++d) {
-                        const auto delta = sim::movement::dir_delta(d);
-                        const sim::TileCoord n{queue[i].x + delta.dcol, queue[i].y + delta.drow};
-                        if (!grid.in_bounds(n) || region_[index(n)] != 0 || !is_ground(grid, seat, n, ctx)) continue;
-                        region_[index(n)] = label;
-                        queue.push_back(n);
-                    }
-                }
-                sizes_.push_back(static_cast<uint32_t>(queue.size()));
+    }
+    const auto index = [&](sim::TileCoord p) { return static_cast<size_t>(p.y) * width + static_cast<size_t>(p.x); };
+    constexpr uint8_t pending = 1, small_region = 2, large = 3;
+    if (region_[index(t)] != 0) return region_[index(t)] == large;
+    const WalkContext ctx = v.walk_context();
+    if (!is_ground(grid, seat, t, ctx)) return false;
+    queue_.clear();
+    queue_.push_back(t);
+    region_[index(t)] = pending;
+    // Stop once the size threshold is proved. A later search that touches any
+    // marked tile inherits the proof without traversing the rest of the map.
+    bool enough = false;
+    for (size_t i = 0; i < queue_.size() && !enough; ++i) {
+        for (uint8_t d = 0; d < 8; ++d) {
+            const auto delta = sim::movement::dir_delta(d);
+            const sim::TileCoord n{queue_[i].x + delta.dcol, queue_[i].y + delta.drow};
+            if (!grid.in_bounds(n)) continue;
+            uint8_t& state = region_[index(n)];
+            if (state == large) {
+                enough = true;
+                break;
+            }
+            if (state != 0 || !is_ground(grid, seat, n, ctx)) continue;
+            state = pending;
+            queue_.push_back(n);
+            if (queue_.size() > kPocketCap + 1u) {
+                enough = true;
+                break;
             }
         }
     }
-    if (t.x < 0 || t.y < 0 || static_cast<uint32_t>(t.x) >= width_ || static_cast<uint32_t>(t.y) >= height_) return 0;
-    const uint32_t label = region_[static_cast<size_t>(t.y) * static_cast<size_t>(width_) + static_cast<size_t>(t.x)];
-    return label == 0 ? 0u : sizes_[label - 1u];
+    for (const auto& tile : queue_) region_[index(tile)] = enough ? large : small_region;
+    return enough;
 }
 
 namespace {
@@ -195,7 +200,7 @@ bool sides_touch(const BotView& v, uint8_t seat, sim::TileCoord bomb, sim::TileC
 bool seals_any_side(const BotView& v, uint8_t seat, sim::TileCoord home_entrance, sim::TileCoord bomb, PocketGround* ground) {
     if (ground != nullptr && v.has_grid()) {
         sim::TileCoord first{-1, -1};
-        if (sides_touch(v, seat, bomb, first) && (first.x < 0 || ground->region_size(v, seat, first) > kPocketCap + 1u)) return false;   // (it splits nothing in a region no walk finds closed)
+        if (sides_touch(v, seat, bomb, first) && (first.x < 0 || ground->large_region(v, seat, first))) return false;   // (it splits nothing in a region no walk finds closed)
     }
     PocketMemo memo;
     for (uint8_t d = 0; d < 8; ++d) {
