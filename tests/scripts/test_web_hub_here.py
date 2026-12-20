@@ -74,7 +74,7 @@ class ThePageAndTheImage(unittest.TestCase):
         code = "\n".join(re.sub(r"\s//\s.*$", "", l) for l in self.js.split("\n") if not l.strip().startswith("//"))
         self.assertEqual(re.findall(r"t: '([a-z]+)'", code), ["here"])
         self.assertEqual(sorted(re.findall(r"'(/[a-z/]+)'", code)), ["/hub/ws", "/lobbies"])
-        self.assertNotRegex(code, r"innerHTML|document\.|setItem|removeItem|localStorage|document\.cookie|sendBeacon|XMLHttpRequest|\beval\b|new Function")
+        self.assertNotRegex(code.replace(".setItem('ants.kickedUntil', now() + m.seconds * 1000)", ""), r"innerHTML|document\.|setItem|removeItem|localStorage|document\.cookie|sendBeacon|XMLHttpRequest|\beval\b|new Function")
 
 
 @unittest.skipUnless(NODE, "node is not installed: the game page's hub socket was NOT run (tests/scripts/web_hub_here_check.js)")

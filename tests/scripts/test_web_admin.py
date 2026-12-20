@@ -175,6 +175,7 @@ class TheChecksAreNotVacuous(unittest.TestCase):
             'a name is not trimmed': ("var t = String(text === undefined || text === null ? '' : text).replace(/^\\s+|\\s+$/g, '');", "var t = String(text === undefined || text === null ? '' : text);"),
             'the minutes are not limited': ('if (n < 1 || n > MAX_MINUTES) { say(', 'if (n < 1) { say('),
             'minutes with words are taken as a number': ('var n = /^[0-9]{1,5}$/.test(text) ? parseInt(text, 10) : 0;', 'var n = parseInt(text, 10) || 0;'),
+            'a guest action sends the address': ('if (x.guest) return change(name, { ref: x.ref }', 'if (x.guest) return change(name, { ref: x.name }'),
             'a button of a list sends the name': ('change(name, { account: x.ref }, x.name ?', 'change(name, { account: x.name || x.ref }, x.name ?'),
             'a change that the hub refuses for the door is not noticed': ("                        release();\n                        if (refused(r)) return;\n                        say(failure(name, r, who), 'bad');", "                        release();\n                        say(failure(name, r, who), 'bad');"),
             'the lists are not asked again after a change of the chat': ('Promise.resolve(loadLists()).then(release, release);', 'release();'),
@@ -262,7 +263,7 @@ class TheOnlyWayIsTheTypedAddress(unittest.TestCase):
 
     def test_the_registry_holds_its_sections_and_the_shell_knows_none_by_name(self):          # (the five sections, with the order of their tabs, are run in node: web_admin_check.js)
         script = read("web", "admin_page.js")
-        for entry in ("{ id: 'maps', title: 'Maps', render: renderMaps }", "{ id: 'chat', title: 'Chat', render: renderChat }", "{ id: 'log', title: 'Log', render: renderLog }", "{ id: 'status', title: 'Status', render: renderStatus }"):
+        for entry in ("{ id: 'maps', title: 'Maps', render: renderMaps }", "{ id: 'chat', title: 'Moderation', render: renderChat }", "{ id: 'log', title: 'Log', render: renderLog }", "{ id: 'status', title: 'Status', render: renderStatus }"):
             self.assertIn(entry, script)
         self.assertIn("section.render(host);", script)                              # (the shell calls the one that is chosen)
         shell = script[script.index("function paintTabs()"):script.index("// ---- the section \"Maps\"")]

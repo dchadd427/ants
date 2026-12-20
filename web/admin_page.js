@@ -59,7 +59,7 @@
     var OFF_DOOR = 'The admin page’s door is shut: the chat hub has no good ANTS_ADMIN_GATE_SECRET.';                   // (the lines that an admin is given when the page can tell which part is off: names of settings, never a value)
     var OFF_SUBMISSIONS = 'The map submissions door is off or not running on the game server (it is on when ANTS_SUBMIT_PORT is 4030).';
     var OFF_KEY = 'The game server did not accept the admin page’s pass: its ANTS_ADMIN_GATE_SECRET is probably missing or is not the same as the chat hub’s.';
-    var TITLE_LINE = 'Maps that players sent, bans and mutes in the chat, visitors, the logs, and how the site is doing.';
+    var TITLE_LINE = 'Manage maps, moderation, matches and rooms. Check visitor trends, logs and site health.';
     var PRESETS = [['10 min', 10], ['1 hour', 60], ['1 day', 1440], ['1 week', 10080]];       // the minutes of a mute that the front page's chat also offers
     var MAX_MINUTES = 10080;
     var ASK_DELAY = 500;                                   // milliseconds: the confirm button of a question that has just opened ignores a press (the second click of a double click lands on it)
@@ -377,7 +377,7 @@
         // ---- the admin's shell: the title and the chip, the sections as tabs (a select on a phone), and the section that is shown ----
         var BASE_SECTIONS = [
             { id: 'maps', title: 'Maps', render: renderMaps },
-            { id: 'chat', title: 'Chat', render: renderChat },
+            { id: 'chat', title: 'Moderation', render: renderChat },
             { id: 'bots', title: 'Bot matches', render: renderBots },
             { id: 'rooms', title: 'Rooms', render: renderRooms },
             { id: 'analytics', title: 'Analytics', render: renderAnalytics },
@@ -731,7 +731,7 @@
             return load('waiting');
         }
 
-        // ---- the section "Chat": mute or ban someone, the lists of the banned and the muted, and the pictures that are hidden ----
+        // ---- Moderation: active account and guest restrictions, account actions and picture settings ----
         function panel(title, hint) {
             var p = el('section', 'panel');
             var h = el('h2', null, title);
@@ -772,9 +772,17 @@
         }
 
         function renderChat(host) {
-            var st = { busy: false, keyOff: null };
+            var st = { busy: false, keyOff: null, dead: false, timer: null, request: 0 };
             var msgBox = el('div'), bannedBox = el('div'), mutedBox = el('div'), hiddenBox = el('div'), noimgBox = el('div');
-            cleanup = function () { if (st.keyOff) { st.keyOff(); st.keyOff = null; } };
+            function stopClock() {
+                if (st.timer !== null && env.clearTimeout) env.clearTimeout(st.timer);
+                st.timer = null;
+            }
+            cleanup = function () {
+                st.dead = true;
+                stopClock();
+                if (st.keyOff) { st.keyOff(); st.keyOff = null; }
+            };
 
             // the form that mutes or bans
             var presets = el('span', 'chips');
@@ -795,14 +803,15 @@
             add(form, msgBox, user.box, minutes.box, add(el('div', 'acts'), button('Mute', 'big', function () { mute(); }), banButton));
 
             // the lists, and the box that hides a picture
-            var banned = panel('Banned', 'They can read the chat but cannot write.'), muted = panel('Muted', 'A mute ends by itself at the time shown.'), pics = panel('Hide a picture', 'Hides a person’s Discord picture in the chat; their letter shows instead.');
+            var banned = panel('Banned', 'Bans block chat, lobbies and matches. Guest IP bans apply to guests sharing the address.'), muted = panel('Muted', 'Muted players can play but cannot send chat messages.'), pics = panel('Hide a picture', 'Hides a person’s Discord picture in the chat; their letter shows instead.');
             banned.className += ' p-banned';
             muted.className += ' p-muted';
             pics.className += ' p-pics';
             var picUser = field('Username', 'hp-user', 'for example marlow.old');
             var hiddenHead = el('h2', 'sub', 'Hidden now');
-            add(banned, bannedBox);
-            add(muted, mutedBox);
+            var banMessage = el('div'), muteMessage = el('div');
+            add(banned, banMessage, bannedBox);
+            add(muted, muteMessage, mutedBox);
             add(pics, picUser.box, add(el('div', 'acts'), button('Hide picture', 'big', function () { hidePicture(); })), hiddenHead, hiddenBox, el('p', 'ph', 'After “Show again” the picture stays off until the person turns it on themselves.'));
             var noimg = panel('Image posting', 'People with the Active Anters role, moderators and administrators can post images in the chat. Here an administrator takes that away from one person, or gives it back.');
             noimg.className += ' p-noimg';
@@ -811,15 +820,18 @@
             add(noimg, imgUser.box, add(el('div', 'acts'), button('Take away image posting', 'big', function () { takeAwayImages(); })), noimgHead, noimgBox, el('p', 'ph', 'Images that the person posted stay in the chat until a moderator deletes them. Only administrators can take image posting away or give it back.'));
             var left = el('div', 'cc'), right = el('div', 'cc');
             add(left, form, pics);
-            add(right, banned, muted, noimg);
-            add(host, add(el('div', 'cgrid'), left, right));
+            add(right, noimg);
+            var refresh = button('Refresh', '', function () { if (!st.busy) loadLists(); });
+            add(host, add(el('div', 'mtools'), el('h2', 'moderation-title', 'Active Bans & Mutes'), refresh),
+                add(el('div', 'cgrid'), banned, muted, left, right));
 
-            function say(parts, cls) {                                                                      // the line in the form: an error or a done (words and names)
-                msgBox.textContent = '';
+            function say(parts, cls) {
+                msgBox.textContent = banMessage.textContent = muteMessage.textContent = '';
                 if (!parts) return;
                 var m = message(null, cls);
                 parts.forEach(function (n) { add(m, typeof n === 'string' ? doc.createTextNode(n) : n); });
-                add(msgBox, m);
+                add(st.feedback || msgBox, m);
+                st.feedback = null;
             }
             function paint(box, head, title, rows, none, build) {                                           // a list: its count in the heading, its rows or the words for none, or that it could not be had
                 box.textContent = '';
@@ -829,17 +841,61 @@
                 add(head, el('span', 'n', '(' + rows.length + ')'));
                 add(box, rows.length ? build(rows) : el('p', 'none', none));
             }
+            function activeRows(r, key) {
+                if (r.status !== 200 || !r.json || !Array.isArray(r.json[key]) || (r.json.guests && !Array.isArray(r.json.guests))) return null;
+                return r.json[key].concat((r.json.guests || []).map(function (x) {
+                    return { guest: true, ref: x.ref, name: x.name, until: x.until };
+                }));
+            }
+            function drawActive(bans, mutes) {
+                stopClock();
+                var now = env.now(), clocks = [];
+                function active(x) { return !x.until || !isTime(x.until) || x.until * 1000 > now; }
+                function deadline(x) {
+                    var label = el('span', null, leftWords(x.until, now));
+                    if (isTime(x.until) && x.until > 0) clocks.push({ label: label, row: x });
+                    return label;
+                }
+                function guestLine(x, kind) {
+                    return add(el('div', 'ps'), doc.createTextNode(kind + ' · '),
+                        x.until ? deadline(x) : doc.createTextNode('Permanent'));
+                }
+                paint(bannedBox, banned.children[0], 'Banned', bans && bans.filter(active), 'Nobody is banned.', function (rows) {
+                    return personRows(rows, 'Unban', function (x) {
+                        if (x.guest) return guestLine(x, 'Guest IP');
+                        return add(el('div', 'ps'), doc.createTextNode('banned ' + AntsTime.whenText(x.at, now, true) + ' · by '), byNode(x));
+                    }, function (x) { rowChange('unban', x, 'is unbanned'); });
+                });
+                paint(mutedBox, muted.children[0], 'Muted', mutes && mutes.filter(active), 'Nobody is muted.', function (rows) {
+                    return personRows(rows, 'Unmute', function (x) {
+                        if (x.guest) return guestLine(x, 'Guest');
+                        return add(el('div', 'ps'), doc.createTextNode('until ' + AntsTime.whenText(x.until, now, true) + ' ('), deadline(x), doc.createTextNode(') · by '), byNode(x));
+                    }, function (x) { rowChange('unmute', x, 'is unmuted'); });
+                });
+                // Keep the buttons and keyboard focus in place between expirations.
+                function update() {
+                    if (st.dead || !clocks.length) return;
+                    now = env.now();
+                    for (var i = 0; i < clocks.length; i++) {
+                        var x = clocks[i].row, seconds = Math.ceil(x.until - now / 1000);
+                        if (seconds <= 0) return drawActive(bans, mutes);
+                        var words = leftWords(x.until, now);
+                        if (x.guest && seconds < 3600) words = (seconds >= 60 ? Math.floor(seconds / 60) + ' min ' : '') + seconds % 60 + ' s left';
+                        if (clocks[i].label.textContent !== words) clocks[i].label.textContent = words;
+                    }
+                    if (env.setTimeout) st.timer = env.setTimeout(update, 1000);
+                }
+                update();
+            }
             function loadLists() {
+                if (st.dead) return;
+                var request = ++st.request;
                 return Promise.all([call('GET', HUB_API + 'bans'), call('GET', HUB_API + 'mutes'), call('GET', HUB_API + 'hidden'), call('GET', HUB_API + 'imagesoff')]).then(function (rs) {
+                    if (st.dead || st.request !== request) return;
                     for (var i = 0; i < rs.length; i++) if (refused(rs[i])) return;
-                    var bans = rs[0].status === 200 ? rs[0].json.bans || [] : null, mutes = rs[1].status === 200 ? rs[1].json.mutes || [] : null, hidden = rs[2].status === 200 ? rs[2].json.hidden || [] : null, imagesOff = rs[3].status === 200 ? rs[3].json.imagesoff || [] : null;
+                    var hidden = rs[2].status === 200 ? rs[2].json.hidden || [] : null, imagesOff = rs[3].status === 200 ? rs[3].json.imagesoff || [] : null;
                     var now = env.now();
-                    paint(bannedBox, banned.children[0], 'Banned', bans, 'Nobody is banned.', function (rows) {
-                        return personRows(rows, 'Unban', function (x) { return add(el('div', 'ps'), doc.createTextNode('banned ' + AntsTime.whenText(x.at, now, true) + ' · by '), byNode(x)); }, function (x) { rowChange('unban', x, 'is unbanned'); });
-                    });
-                    paint(mutedBox, muted.children[0], 'Muted', mutes, 'Nobody is muted.', function (rows) {
-                        return personRows(rows, 'Unmute', function (x) { return add(el('div', 'ps'), doc.createTextNode('until ' + AntsTime.whenText(x.until, now, true) + ' (' + leftWords(x.until, now) + ') · by '), byNode(x)); }, function (x) { rowChange('unmute', x, 'is unmuted'); });
-                    });
+                    drawActive(activeRows(rs[0], 'bans'), activeRows(rs[1], 'mutes'));
                     paint(hiddenBox, hiddenHead, 'Hidden now', hidden, 'No picture is hidden.', function (rows) {
                         return personRows(rows, 'Show again', function () { return el('div', 'ps', 'picture hidden'); }, function (x) { rowChange('pic', x, 'has the picture shown again'); });
                     });
@@ -847,8 +903,8 @@
                         return personRows(rows, 'Give back', function (x) { return add(el('div', 'ps'), doc.createTextNode('taken away by '), byNode(x), doc.createTextNode(' \u00b7 ' + AntsTime.whenText(x.at, now, true))); }, function (x) { rowChange('images', x, 'can post images again'); });
                     });
                 }, function () {
-                    paint(bannedBox, banned.children[0], 'Banned', null);
-                    paint(mutedBox, muted.children[0], 'Muted', null);
+                    if (st.dead || st.request !== request) return;
+                    drawActive(null, null);
                     paint(hiddenBox, hiddenHead, 'Hidden now', null);
                     paint(noimgBox, noimgHead, 'Taken away now', null);
                 });
@@ -858,6 +914,7 @@
             function change(name, body, who, doneWords, box) {
                 if (st.busy) return;
                 st.busy = true;
+                st.feedback = name === 'unban' ? banMessage : name === 'unmute' ? muteMessage : msgBox;
                 function release() { st.busy = false; }
                 hubToken().then(function () {
                     return call('POST', HUB_API + name, body).then(function (r) {                  // (with no token of the hub this sends nothing and answers with status 0)
@@ -887,6 +944,7 @@
                 return ['That did not work. Reload the page.'];
             }
             function rowChange(name, x, words) {                                                            // a button of a list: the account is its reference, never a name that could mean another person
+                if (x.guest) return change(name, { ref: x.ref }, typed('span', null, x.name), words);
                 change(name, { account: x.ref }, x.name ? typed('span', null, x.name) : ref(x.ref), words);
             }
             function named(input) {                                                                          // the username of a box, or the line that says what is wrong with it
@@ -927,7 +985,7 @@
                 add(h, doc.createTextNode('Ban '), typed('span', null, a.shown), doc.createTextNode('?'));
                 var src = el('div', 'srcrow');
                 add(src, add(el('div'), typed('div', 'nm', a.shown), el('div', 'sm', 'as typed in the Username box')));
-                add(dlg, add(el('div', 'dlg-in'), h, src, el('div', 'lead', 'They can still read the chat but cannot write until an admin lifts the ban.')));
+                add(dlg, add(el('div', 'dlg-in'), h, src, el('div', 'lead', 'This account will lose access to chat, lobbies and matches until an admin lifts the ban.')));
                 var shell, opened = tick();
                 function closeAsk() {
                     if (st.keyOff) { st.keyOff(); st.keyOff = null; }

@@ -772,6 +772,27 @@ class TheChanges(DoorTest):
         self.assertEqual(self.post("unban", {"account": self.ref(TARGET)}).status, 409, "not banned")
         self.assertEqual(self.get("bans").json()["bans"], [])
 
+    def test_guest_controls_require_csrf_and_lift_live_restrictions(self):
+        admin = self.socket(ADMIN)
+        guest = hc.Client(self.rig.port)
+        self.sockets.append(guest)
+        handle = "guest:g%d" % guest.recv_json()["me"]
+        admin.say("/mute %s 15" % handle)
+        self.assertEqual(guest.recv_reply(total=10)["seconds"], 900)
+        mute, = self.get("mutes").json()["guests"]
+        self.assertEqual(self.post("unmute", {"ref": mute["ref"]}).status, 200)
+        self.assertEqual(guest.recv_reply(total=10)["seconds"], 0)
+        self.assertEqual(self.get("mutes").json()["guests"], [])
+        admin.say("/ban %s permanent" % handle)
+        self.assertEqual(guest.recv_reply(total=10)["why"], "banned")
+        ban, = self.get("bans").json()["guests"]
+        self.assertEqual(ban["until"], 0)
+        self.assertNotIn(ban["name"], ban["ref"])
+        self.assertEqual(self.post("unban", {"ref": ban["ref"]}, csrf="bad").status, 403)
+        self.assertEqual(self.post("unban", {"ref": ban["ref"]}).status, 200)
+        self.assertEqual(self.get("bans").json()["guests"], [])
+        self.assertEqual(self.rig.call(self.rig.store.guest_bans), [])
+
     def test_ban_via_admin_api_forgets_away_presence_row(self):
         target = self.socket(TARGET)
         self.rig.call(self.rig.hub.chat.presence.flush, self.rig.hub.clock())

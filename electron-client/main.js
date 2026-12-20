@@ -194,6 +194,7 @@ let tray = null;
 let isQuitting = false;
 let hiddenForGame = false;
 let activeGameChild = null;
+let activeOnlineChild = null;
 let authWindow = null;
 let adminWindow = null;
 let adminWindowOrigin = '';
@@ -1784,6 +1785,7 @@ async function launchGame(options) {
   }
 
   activeGameChild = child;
+  if (isOnlineLaunch) activeOnlineChild = child;
   const gamePresence = isTutorialLaunch
     ? { mode: 'tutorial' }
     : opts.replayLive && typeof opts.liveId === 'string' && opts.liveId.trim()
@@ -1834,6 +1836,7 @@ async function launchGame(options) {
 
   child.on('error', (err) => {
     stopTempReplay(true);
+    if (activeOnlineChild === child) activeOnlineChild = null;
     activeGameChild = null;
     splashCtrl.hide('error');
     if (discordPresence) {
@@ -1848,6 +1851,7 @@ async function launchGame(options) {
 
   child.on('exit', (code, signal) => {
     stopTempReplay(true);
+    if (activeOnlineChild === child) activeOnlineChild = null;
     activeGameChild = null;
     splashCtrl.hide('exit');
     if (discordPresence) {
@@ -3422,7 +3426,7 @@ function configureDesktopGameWsHeaders() {
   if (!httpOrigin || !wsOrigin) return;
 
   // Single combined onBeforeSendHeaders listener scoped strictly to mainWindow:
-  // - /ws and /ws/<shard> (mainFrame only): strip file:// or null pseudo-origin so Electron identifies as a native desktop client.
+  // - /ws and /ws/<shard> (mainFrame only): strip the pseudo-origin and identify the lobby user to the same-origin moderation gate.
   // - /hub/ws (mainFrame only): rewrite file:// or null pseudo-origin to server origin + Sec-Fetch-Site: same-origin,
   //   and attach the stored HttpOnly hub session cookie (Chromium omits SameSite cookies on
   //   cross-site file:// -> ws(s):// WebSocket handshakes).
@@ -3459,6 +3463,7 @@ function configureDesktopGameWsHeaders() {
         const parsed = new URL(details.url);
         needsHubCookie =
           parsed.pathname === '/hub/ws' ||
+          SHARD_WS_PATH_RE.test(parsed.pathname) ||
           (!parsed.search &&
             (parsed.pathname === '/hub/ai/ws' ||
               parsed.pathname === '/hub/ai/keys' ||
@@ -3670,6 +3675,11 @@ function registerIpcHandlers() {
       };
     }
     return { ok: true, action: decision.action };
+  });
+  ipcMain.handle('game:leaveOnline', (event) => {
+    assertAuthorizedIpc(event);
+    // Only our active multiplayer child. No process identifiers from the renderer.
+    if (activeOnlineChild && !activeOnlineChild.killed) activeOnlineChild.kill();
   });
   ipcMain.handle('game:launch', (event, options) => {
     assertAuthorizedIpc(event);

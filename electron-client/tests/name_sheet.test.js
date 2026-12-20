@@ -355,7 +355,7 @@ test('dev_stack.js Track 15 parity: WS name check/save, 24h cooldown, case-prese
   await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
   const port = srv.address().port;
 
-  const openWs = (userName) => new Promise((resolve, reject) => {
+  const openWs = (userName, first = 'welcome') => new Promise((resolve, reject) => {
     const headers = {};
     if (userName) {
       const token = hub.issueSessionToken(userName);
@@ -388,7 +388,7 @@ test('dev_stack.js Track 15 parity: WS name check/save, 24h cooldown, case-prese
       waiters.push({ pred, resolve: res, timer });
     });
     ws.once('open', async () => {
-      await waitFor((m) => m.t === 'welcome');
+      await waitFor((m) => m.t === first);
       resolve({ ws, msgs, waitFor, nextFor, token: headers.Authorization ? headers.Authorization.slice(7) : '' });
     });
     ws.once('error', reject);
@@ -413,7 +413,7 @@ test('dev_stack.js Track 15 parity: WS name check/save, 24h cooldown, case-prese
     const bob = await openWs('BobAcct');
     const mod = await openWs('ModUser');
     const guest = await openWs('');
-    const banned = await openWs('BannedAcct');
+    const banned = await openWs('BannedAcct', 'bye');
 
     // 1. Tag without nickname -> tag.why = 'nick'
     const noNickReplyP = alice1.nextFor((m) => m.t === 'name' && m.r === 1);
@@ -512,14 +512,8 @@ test('dev_stack.js Track 15 parity: WS name check/save, 24h cooldown, case-prese
     guest.ws.send(JSON.stringify({ t: 'name', r: 22, guest: true, nick: 'Wren', save: true }));
     await guestBadSaveP;
 
-    // 7. Banned user cannot save (`why: 'banned'`) and gets `play: { name: null }` with no pass
-    const bannedSaveP = banned.nextFor((m) => m.t === 'name' && m.r === 30);
-    banned.ws.send(JSON.stringify({ t: 'name', r: 30, nick: 'Shadow', tag: '', save: true }));
-    const bannedSave = await bannedSaveP;
-    assert.equal(bannedSave.ok, false);
-    assert.equal(bannedSave.why, 'banned');
-    assert.equal(bannedSave.saved, false);
-
+    // 7. A ban now prevents admission before the account can try a name change.
+    assert.deepEqual(banned.msgs, [{ t: 'bye', why: 'banned', seconds: 0, guest: false }]);
     const bannedMe = await httpGetJson('/hub/desktop/me', { Authorization: `Bearer ${banned.token}` });
     assert.equal(bannedMe.status, 200);
     assert.deepEqual(bannedMe.json.play, { name: null });

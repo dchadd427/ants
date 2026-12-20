@@ -2188,6 +2188,25 @@ button.ping-bars:focus-visible {
 }
 
 /* ==================== MODALS (SETTINGS, USERNAME, HOST PROMPT) ==================== */
+dialog.moderation-dialog {
+  position: fixed; inset: 0; margin: auto; width: min(420px, 92vw); max-height: 90dvh;
+  padding: 26px; border-radius: 16px; text-align: center; overflow-wrap: anywhere;
+  color: var(--text); background: var(--bg-elev, var(--glass-solid));
+  border: 1px solid var(--border-gold); box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6);
+}
+dialog.moderation-dialog::backdrop { background: rgba(4, 7, 11, 0.82); backdrop-filter: blur(6px); }
+.moderation-dialog h2 { color: var(--gold); font-size: 22px; line-height: 1.25; margin: 0; }
+.moderation-dialog p { margin: 14px 0; font-size: 14px; line-height: 1.5; }
+.moderation-dialog .btn-sm { min-height: 40px; font-size: 14px; }
+.moderation-dialog .btn-sm:disabled { opacity: 0.65; }
+.moderation-controls { display: flex; gap: 10px; margin-top: 14px; }
+.moderation-controls > * { flex: 1; min-width: 0; }
+.moderation-controls :is(input, select) {
+  padding: 10px; color: var(--text); background: var(--bg-elev, var(--glass-solid));
+  border: 1px solid var(--border-strong); border-radius: 8px;
+}
+.moderation-controls input:disabled { opacity: 0.4; }
+
 .modal-backdrop {
   position: fixed; inset: 0; background: rgba(4, 7, 11, 0.78); backdrop-filter: blur(8px);
   display: flex; align-items: center; justify-content: center; z-index: 50; padding: 20px;

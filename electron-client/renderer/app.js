@@ -1213,7 +1213,7 @@
     }
     try {
       const res = await platform.fetchHubPlayIdentity();
-      if (res && res.ok) {
+      if (!state.moderated && res && res.ok) {
         state.playIdentity = {
           name: typeof res.name === 'string' ? res.name : '',
           pass: typeof res.pass === 'string' ? res.pass : '',
@@ -1985,7 +1985,7 @@
     if (typeof platform.fetchHubPlayIdentity !== 'function') return;
     try {
       const res = await platform.fetchHubPlayIdentity();
-      if (!res || !res.ok) return;
+      if (state.moderated || !res || !res.ok) return;
       if (res.authed) {
         state.playIdentity = {
           name: typeof res.name === 'string' ? res.name : '',
@@ -4251,7 +4251,7 @@
     wsPath = '',
   }) {
     const NET = window.AntsLobbyNet;
-    if (!NET) return;
+    if (!NET || state.moderated) return;
 
     clearLobbyReturnRetryTimer();
     const connectSeq = ++state.lobbyConnectSeq;
@@ -4911,6 +4911,7 @@
   }
 
   function openUnifiedLobby(opts) {
+    if (state.moderated) return;
     const options = opts || {};
     const joinCode = typeof options.joinCode === 'string' ? options.joinCode.trim().toLowerCase() : '';
     const isJoining = Boolean(joinCode);
@@ -7825,6 +7826,7 @@
   }
 
   function scheduleChatReconnect() {
+    if (state.moderated) return;
     if (state.wsReconnectTimer) return;
     const wait = computeHubWsDelayMs(state.wsBackoffAttempt);
     state.wsBackoffAttempt += 1;
@@ -8214,18 +8216,79 @@
     return true;
   }
 
+  function showModerationNotice(msg, signBackIn) {
+    const kicked = msg.why === 'kicked';
+    const seconds = Number.isInteger(msg.seconds) && msg.seconds >= 0 ? msg.seconds : (kicked ? 60 : 0);
+    const deadline = Date.now() + seconds * 1000;
+    const dialog = el('dialog', 'moderation-dialog');
+    const heading = el('h2', '', kicked ? 'You have been kicked from the server' : 'You are banned');
+    heading.id = 'moderationNoticeTitle';
+    dialog.setAttribute('aria-labelledby', heading.id);
+    dialog.setAttribute('role', 'alertdialog');
+    const reason = el('p', '', msg.reason || (signBackIn ? 'A moderator signed you out.' :
+      kicked ? 'A moderator ended your guest session.' :
+      msg.guest ? 'An administrator blocked guest access from your IP address.' : 'An administrator blocked your account.'));
+    const status = el('p');
+    const retry = el('button', 'btn-sm btn-gold-outline prompt-btn-full', signBackIn ? 'Sign Back In' : 'Reconnect');
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      retry.disabled = left > 0;
+      if (!left) {
+        status.textContent = seconds ? 'You can try again now.' : 'No expiry. Reconnect after an administrator lifts the ban.';
+        return;
+      }
+      const hours = Math.floor(left / 3600);
+      const mins = Math.floor((left % 3600) / 60);
+      status.textContent = (hours ? hours + 'h ' : '') + (mins || hours ? mins + 'm ' : '') + (left % 60) + 's remaining';
+      setTimeout(tick, 1000);
+    };
+    retry.addEventListener('click', async () => {
+      if (retry.disabled || Date.now() < deadline) return;
+      retry.disabled = true;
+      if (signBackIn) {
+        // Keep the reconnect guard during OAuth, including popup broadcast events.
+        let signedIn = false;
+        try { signedIn = await handleDiscordLogin(); } catch (_err) {}
+        if (!signedIn) {
+          retry.disabled = false;
+          status.textContent = 'Sign-in did not finish. Please try again.';
+          return;
+        }
+      }
+      dialog.close();
+      dialog.remove();
+      state.moderated = false;
+      connectGlobalChat();
+    });
+    dialog.addEventListener('cancel', (event) => event.preventDefault());
+    dialog.append(heading, reason, status, retry);
+    document.body.appendChild(dialog);
+    tick();
+    dialog.showModal();
+  }
+
   function handleGlobalChatMessage(msg) {
     if (msg.t === 'guest_mute' && !state.wsAuthenticated) {
       state.guestMuteUntil = Date.now() + msg.seconds * 1000;
       showToast(msg.seconds ? 'Muted for ' + msg.seconds / 60 + ' minutes.' : 'You have been unmuted.', Boolean(msg.seconds));
       return;
     }
-    if (msg.t === 'bye' && !state.wsAuthenticated && (msg.why === 'kicked' || msg.why === 'banned')) {
-      // A deliberate leave releases the seat. A dropped connection can reserve it for rejoining.
+    if (msg.t === 'bye' && (msg.why === 'kicked' || msg.why === 'banned')) {
+      const signBackIn = msg.why === 'kicked' && (msg.guest === false || state.wsAuthenticated);
+      state.moderated = true;
       disconnectGlobalChat();
+      state.devUser = '';
+      state.cloudSettingsSyncedFor = '';
+      state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
+      state.rejoinMatchOffer = null;
       clearOnlinePresenceOnDisconnect({ preserveAuth: false });
-      if (state.lobbyClient || state.lobby.roomCode) leaveLobby({ stayOnCurrentView: true });
-      showToast(msg.why === 'banned' ? 'Guest access banned for one hour.' : 'A moderator kicked you from the lobby and hub.', true);
+      // A deliberate leave releases the seat. A dropped connection can reserve it for rejoining.
+      if (state.lobbyClient || state.lobby.roomCode || state.lobby.connecting || state.lobby.lastMatchReturn) {
+        leaveLobby({ stayOnCurrentView: true });
+      }
+      if (signBackIn) platform.logoutDiscord().catch(() => {});
+      if (platform.leaveOnlineGame) platform.leaveOnlineGame().catch(() => {});
+      showModerationNotice(msg, signBackIn);
       return;
     }
     if (msg.t === 'pong') {
@@ -8631,6 +8694,7 @@
   }
 
   function connectGlobalChat() {
+    if (state.moderated) return;
     const ctrl = ensureWsController();
     if (ctrl) {
       ctrl.connect();
@@ -8731,6 +8795,7 @@
   }
 
   function wakeOnlineConnections(reason, opts) {
+    if (state.moderated) return;
     const force = Boolean(opts && opts.force);
     const now = Date.now();
     if (!force && state.lastWakeAt > 0 && now - state.lastWakeAt < HUB_MIN_WAKE_GAP_MS) {
@@ -10668,6 +10733,7 @@
         state.gameLaunching = false;
         state.rejoinLaunching = false;
         state.gameRunning = true;
+        if (state.moderated && platform.leaveOnlineGame) platform.leaveOnlineGame().catch(() => {});
         if (!state.gameLaunchKind && typeof payload.launchKind === 'string' && payload.launchKind) {
           state.gameLaunchKind = payload.launchKind;
         }
@@ -11045,6 +11111,18 @@
     }
 
     startHubPolling();
+    // The game page has already closed its socket and the kicked login was revoked.
+    if (!platform.isElectron) {
+      try {
+        const kickedUntil = Number(sessionStorage.getItem('ants.kickedUntil'));
+        sessionStorage.removeItem('ants.kickedUntil');
+        const remaining = Math.ceil((kickedUntil - Date.now()) / 1000);
+        if (remaining > 0 && remaining <= 60) {
+          handleGlobalChatMessage({ t: 'bye', why: 'kicked', guest: false, seconds: remaining });
+          return;
+        }
+      } catch (_err) {}
+    }
     connectGlobalChat();
     probeInitialHubAuth();
     refreshRejoinMatchOffer(true);

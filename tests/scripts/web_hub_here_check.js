@@ -1,8 +1,8 @@
 // Runs the game page's small hub socket (web/hub_here.js, docs/HOME_SCREEN.md "What the page tells the hub") against a FAKE socket, a fake clock and a fake page, in plain node. What it checks:
 //   1. the pure parts: the note of the front page (only what is of the right kind, another room's note is none), the public list's answer for a room (public with its map and seats, or private), where the page is (a room,
 //      a game against the computer, nothing for a recording, a live match, a test map or a page with no game), the backoff, the words for the hub;
-//   2. a match of a room: one socket at page start, one `here` play with the note's details after a welcome that names the person, a private room says `pub`:false and nothing else, a guest (the note, or the welcome)
-//      opens or keeps nothing, a note of another room is none, the match over says `wait` (no seats, no code), a `bye` stops for good;
+//   2. a match of a room: one socket at page start, one `here` play with the note's details after a welcome that names the person, a private room says `pub`:false and nothing else, a guest in an online room
+//      stays reachable for moderation, a note of another room is none, the match over says `wait` (no seats, no code), a `bye` stops for good;
 //   3. a game against the computer: `solo` and an original's map only;
 //   4. a shared link (no note): the public list is read once (credentials omitted); a room that is in it is public with the list's words, one that is not (or an answer that is wrong, or none) is private;
 //   5. the socket: nothing but welcome, bye and err is looked at, never two `here` in 3 seconds, a close or an error is a new try with a backoff that grows to 60 s and starts again only after a good socket stays,
@@ -68,7 +68,7 @@ function rig(o) {
     }
     const store = { items: {}, getItem(k) { return Object.prototype.hasOwnProperty.call(store.items, k) ? store.items[k] : null; }, setItem(k, v) { writes.push(k); store.items[k] = String(v); }, removeItem(k) { delete store.items[k]; } };
     if (o.note !== undefined) store.items['ants.here'] = o.note;
-    const win = { location: { protocol: o.protocol || 'https:', host: 'ants.example' }, listeners: {}, addEventListener(t, fn) { (win.listeners[t] = win.listeners[t] || []).push(fn); } };
+    const win = { location: { protocol: o.protocol || 'https:', host: 'ants.example', replace(path) { this.redirect = path; } }, listeners: {}, addEventListener(t, fn) { (win.listeners[t] = win.listeners[t] || []).push(fn); } };
     if (o.framed) win.top = {};
     if (o.matchOver) win.antsMatchOver = o.matchOver;
     if (o.seatKnown) win.antsSeatKnown = o.seatKnown;
@@ -143,17 +143,21 @@ function rig(o) {
     }
     {
         const g = rig({ note: NOTE({ named: 0 }) });
-        check('a guest (the note says so): no socket, no list read', g.sockets.length === 0 && g.fetches.length === 0 && g.ctl === null);
+        g.welcome(undefined, { you: null });
+        same('guest in a room remains reachable for moderation without announcing details', g.here(), [{ t: 'here', at: 'play', pub: false }]);
+        g.last().hear(JSON.stringify({ t: 'bye', why: 'banned', guest: true }));
+        check('banned guest leaves the game for the hub', g.ctl.state().stopped && g.win.location.redirect === '/' && !g.writes.length);
         const w = rig({ note: NOTE() });
         w.welcome(undefined, { you: null });
-        check('a guest (the welcome says so): nothing is said, the socket is closed and never tried again', w.here().length === 0 && w.last().closed && w.ctl.state().stopped);
+        check('stale login notes never publish guest room details', w.here().length === 1 && w.here()[0].pub === false);
         w.clock.advance(10 * 60000);
         check('... not in ten minutes either', w.sockets.length === 1);
         const x = rig({ note: NOTE() });
         x.welcome(undefined, { v: 2 });
         check('a hub of another version: nothing is said, for good', x.here().length === 0 && x.ctl.state().stopped);
         const b = rig({ note: NOTE() });
-        b.welcome(); b.last().hear(JSON.stringify({ t: 'bye', why: 'kick' }));
+        b.welcome(); b.last().hear(JSON.stringify({ t: 'bye', why: 'kicked', guest: false, seconds: 58 }));
+        check('signed-in kick carries just the deadline back to Home', b.win.location.redirect === '/' && Number(b.store.getItem('ants.kickedUntil')) === b.clock.now() + 58000);
         b.clock.advance(10 * 60000);
         check('a `bye` (kicked, logged out): stopped, no new try', b.last().closed && b.sockets.length === 1);
         const other = rig({ note: NOTE({}, 'zzz999') });
@@ -222,7 +226,7 @@ function rig(o) {
         same('a public room that is over: wait with the map and no seats', r.here().slice(1), [{ t: 'here', at: 'wait', pub: true, map: 'TREASURE.LVL' }]);
         const guest = rig({ lobbies: { format: 1, lobbies: [row] } });
         await guest.flush(); guest.welcome(undefined, { you: null });
-        check('a guest of a shared link: closed for good, nothing said', guest.here().length === 0 && guest.ctl.state().stopped);
+        same('a guest of a shared link: no room details', guest.here(), [{ t: 'here', at: 'play', pub: false }]);
     }
 
     // ---- 5. the socket ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -439,7 +443,7 @@ function rig(o) {
     // ---- 6. the source ------------------------------------------------------------------------------------------------------------------------------------------------------------------------
     const code = source.split('\n').filter((l) => !/^\s*\/\//.test(l)).map((l) => l.replace(/\s\/\/\s.*$/, '')).join('\n');
     check('plain ES5', !/\bconst\b|\blet\b|=>|`|\bclass\b|\basync\b|\bawait\b|\bimport\b/.test(code));
-    check('no markup, no storage written, no cookie, no beacon', !/innerHTML|outerHTML|document\.|setItem|removeItem|localStorage|document\.cookie|sendBeacon|XMLHttpRequest|eval\(|new Function/.test(code));
+    check('no markup, storage writes except kick expiry, cookie or beacon', !/innerHTML|outerHTML|document\.|setItem|removeItem|localStorage|document\.cookie|sendBeacon|XMLHttpRequest|eval\(|new Function/.test(code.replace(".setItem('ants.kickedUntil', now() + m.seconds * 1000)", '')));
     check('only the hub\'s own door and the public list are named', (code.match(/'\/[a-z/]+'/g) || []).sort().join() === "'/hub/ws','/lobbies'");
     check('it says nothing but `here`', (code.match(/t: '[a-z]+'/g) || []).join() === "t: 'here'");
     console.log('hub_here: ' + checks + ' checks, ' + failures + ' failed');

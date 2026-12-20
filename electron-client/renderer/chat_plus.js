@@ -159,7 +159,7 @@
     Object.freeze({ name: 'del', usage: '/del <id>', desc: 'Delete a chat message by ID', category: 'mod', minRole: 'mod', argType: '' }),
 
     // Admin commands
-    Object.freeze({ name: 'ban', usage: '/ban <player>', desc: 'Ban a player from hub chat', category: 'admin', minRole: 'admin', argType: 'player' }),
+    Object.freeze({ name: 'ban', usage: '/ban <player>', desc: 'Ban a player from the server', category: 'admin', minRole: 'admin', argType: 'player' }),
     Object.freeze({ name: 'unban', usage: '/unban <player>', desc: 'Lift a hub ban from a player', category: 'admin', minRole: 'admin', argType: 'player' }),
     Object.freeze({ name: 'bans', usage: '/bans', desc: 'List currently banned players', category: 'admin', minRole: 'admin', argType: '' }),
     Object.freeze({ name: 'noimages', usage: '/noimages <player>', desc: 'Revoke chat image posting for a player', category: 'admin', minRole: 'admin', argType: 'player' }),
@@ -770,6 +770,7 @@
         items.push({ id: 'kick', label: 'Kick from Lobby / Hub', icon: '\u23cf', danger: true });
         if (isAdminRole(v.selfRole)) {
           items.push({ id: 'ban', label: 'Ban Guest (IP, 1h)', icon: '\u26d4', danger: true });
+          items.push({ id: 'ban-custom', label: 'Ban Guest (Custom...)', icon: '\u26d4', danger: true });
         }
         sections.push({ id: 'moderation', label: 'Moderation', items });
       }
@@ -1842,6 +1843,52 @@
       return next;
     }
 
+    function customGuestBan(name, token) {
+      const dialog = createEl('dialog', 'moderation-dialog');
+      dialog.setAttribute('aria-label', 'Ban Guest');
+      const form = createEl('form');
+      const title = createEl('h2', '', 'Ban Guest');
+      const note = createEl('p', '', 'This blocks ' + name + ' and other guests using the same IP address.');
+      const amount = createEl('input');
+      amount.type = 'number';
+      amount.required = true;
+      amount.min = '1';
+      amount.value = '30';
+      amount.setAttribute('aria-label', 'Duration');
+      const units = createEl('select');
+      units.setAttribute('aria-label', 'Time unit');
+      for (const label of ['Minutes', 'Hours', 'Permanent']) {
+        units.appendChild(createEl('option', '', label));
+      }
+      const sync = () => {
+        amount.disabled = units.value === 'Permanent';
+        amount.max = units.value === 'Hours' ? '8760' : '525600';
+      };
+      sync();
+      units.addEventListener('change', sync);
+      const duration = createEl('div', 'moderation-controls');
+      duration.append(amount, units);
+      const cancel = createEl('button', 'btn-sm btn-ghost', 'Cancel');
+      cancel.type = 'button';
+      cancel.addEventListener('click', () => dialog.close());
+      const confirm = createEl('button', 'btn-sm btn-danger', 'Ban Guest');
+      const actions = createEl('div', 'moderation-controls');
+      actions.append(cancel, confirm);
+      form.append(title, note, duration, actions);
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (!form.reportValidity()) return;
+        const durationToken = units.value === 'Permanent' ? 'permanent' : Number(amount.value) * (units.value === 'Hours' ? 60 : 1);
+        sendHubSlash('/ban ' + token + ' ' + durationToken);
+        dialog.close();
+      });
+      dialog.appendChild(form);
+      dialog.addEventListener('close', () => dialog.remove(), { once: true });
+      document.body.appendChild(dialog);
+      dialog.showModal();
+      amount.select();
+    }
+
     function executePlayerAction(actionId, player) {
       const name = String(player && player.name ? player.name : '').trim();
       if (!name) return;
@@ -1908,6 +1955,8 @@
       } else if (actionId === 'images') {
         const modTarget = resolveModerationTargetToken(player) || targetToken;
         sendHubSlash(`/images ${modTarget}`);
+      } else if (actionId === 'ban-custom' && targetToken.startsWith('guest:')) {
+        customGuestBan(name, targetToken);
       } else if (actionId === 'ban') {
         sendHubSlash(`/ban ${targetToken}`);
       }

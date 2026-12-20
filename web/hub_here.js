@@ -33,7 +33,6 @@
         }
         return out;
     }
-    // Lookup room visibility in GET /lobbies.
     function listed(data, code) {
         var out = { pub: false }, rows = data && data.format === 1 && Array.isArray(data.lobbies) ? data.lobbies : [], i, r;
         for (i = 0; i < rows.length && i < 200; i++) {
@@ -63,7 +62,6 @@
         var low = Math.max(BACKOFF.min, base * BACKOFF.low), high = Math.min(BACKOFF.max, base * BACKOFF.high);
         return Math.round(low + (high - low) * (random >= 0 && random <= 1 ? random : 0.5));
     }
-    // Build `here` frame.
     function frameOf(details, over, pingMs) {
         var f = { t: 'here' }, k;
         if (over === 'look' || (over && details && details.solo === true)) { f.at = 'look'; }
@@ -91,7 +89,6 @@
         if (typeof Socket !== 'function') return null;
         if (mode.kind === 'room') {
             try { note = noteOf((env.session || win.sessionStorage).getItem(KEY), mode.code); } catch (e) { note = null; }
-            if (note && note.named === 0) return null;
             if (note) { details = { pub: note.pub }; copy(note, details, ['map', 'n', 'of']); if (note.pub && slotOf(mode.code)) details.slot = slotOf(mode.code); }
         } else details = mode.map ? { solo: true, map: mode.map } : { solo: true };
         var sock = null, stopped = false, done = false, welcomed = false, attempt = 0, sentSig = null, lastSent = -1e15;
@@ -123,9 +120,17 @@
             var m;
             try { m = JSON.parse(data); } catch (e) { return; }
             if (!m || typeof m !== 'object') return;
-            if (m.t === 'bye') { stop(); return; }
+            if (m.t === 'bye') {
+                stop();
+                if (m.why === 'kicked' && m.guest === false && whole(m.seconds, 1, 60)) {
+                    try { (env.session || win.sessionStorage).setItem('ants.kickedUntil', now() + m.seconds * 1000); } catch (e) {}
+                }
+                if (m.why === 'kicked' || m.why === 'banned') win.location.replace('/');
+                return;
+            }
             if (m.t !== 'welcome' || welcomed) return;
-            if (m.v !== VERSION || !m.you || typeof m.you !== 'object') { stop(); return; }       // (no login or another kind of hub: nothing to say, for good)
+            if (m.v !== VERSION || !(m.you && typeof m.you === 'object' || m.you === null && mode.kind === 'room')) { stop(); return; }
+            if (!m.you) details = { pub: false };
             welcomed = true; sentSig = null; stopTimer('connect');
             timers.stable = later(guard(function () { timers.stable = 0; attempt = 0; }), MS.stable);
             flush();
