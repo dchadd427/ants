@@ -1344,3 +1344,31 @@ test('main.js updater: Developer ID signed packaged macOS keeps native autoDownl
     }
   );
 });
+
+test('desktop viewer accepts only embedded player subframes and preserves isolation headers', () => {
+  const serverOrigin = 'https://play.playants.org';
+  const responseHeaders = {
+    'Content-Security-Policy': ["default-src 'self'; frame-ancestors 'self'"],
+    'X-Frame-Options': ['SAMEORIGIN'],
+    'Cross-Origin-Opener-Policy': ['same-origin'],
+    'Cross-Origin-Embedder-Policy': ['require-corp'],
+  };
+  const headers = (path, overrides = {}) => guards.applyDesktopResponseHeaders({
+    responseHeaders, webContentsId: 42, resourceType: 'subFrame', url: serverOrigin + path, ...overrides,
+  }, { serverOrigin, mainWindowId: 42 });
+  for (const mode of ['spectate', 'replay']) {
+    const path = '/play?' + mode + '=abc&embed=1';
+    const result = headers(path);
+    assert.deepEqual(result['Content-Security-Policy'], ["default-src 'self'"]);
+    assert.equal(result['X-Frame-Options'], undefined);
+    for (const key of ['Cross-Origin-Opener-Policy', 'Cross-Origin-Embedder-Policy']) {
+      assert.deepEqual(result[key], responseHeaders[key]);
+    }
+    assert.deepEqual(headers(path, { resourceType: 'mainFrame' }), responseHeaders);
+    assert.deepEqual(headers(path, { webContentsId: 43 }), responseHeaders);
+    assert.deepEqual(headers(path, { url: 'https://example.org' + path }), responseHeaders);
+    assert.deepEqual(headers(path + '&join=1'), responseHeaders);
+  }
+  assert.deepEqual(headers('/play?replay=abc'), responseHeaders);
+  assert.deepEqual(headers('/play?join=1&embed=1'), responseHeaders);
+});

@@ -423,12 +423,12 @@
         var profileSub = $('profileStatus');
         function isReplayMode() {
             if (typeof win.ANTS_REPLAY_MODE === 'boolean') return win.ANTS_REPLAY_MODE;
-            return /(^|[?&])(replay|live|local)=/.test((win.location && win.location.search) || '');
+            return /(^|[?&])(replay|spectate|live|local)=/.test((win.location && win.location.search) || '');
         }
         function isLiveMode() {
             if (typeof win.ANTS_LIVE_MODE === 'boolean') return win.ANTS_LIVE_MODE;
             var search = (win.location && win.location.search) || '';
-            return /(^|[?&])live=/.test(search) && !/(^|[?&])replay=/.test(search) && !/(^|[?&])local=/.test(search);
+            return /(^|[?&])(spectate|live)=/.test(search) && !/(^|[?&])replay=/.test(search) && !/(^|[?&])local=/.test(search);
         }
         function syncPlayState() {
             if (!isPlayMode || !profileSub) return;

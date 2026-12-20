@@ -440,11 +440,11 @@ class TheGamePageHasNoFrameModeButTheMatchPages(PageCase):
         self.assertNotIn("classList.add('embed')", self.page)                                                        # (the front page holds no game in a frame: the test room that did is gone)
 
     def test_the_one_frame_is_the_replay_in_a_match_page_and_asks_for_nothing_else(self):
-        # play.html?replay=<file>&embed=1, in the frame of web/match.html (docs/REPLAYS.md "The match pages"): only a replay, never a match played, a room or a live match
+        # play.html?replay=<file>&embed=1, in the frame of web/match.html (docs/REPLAYS.md "The match pages"): recordings and live spectators only
         init = read("web", "player_init.js")
         self.assertIn('<script src="player_init.js"></script>', self.page)
-        self.assertIn("if (/(^|[?&])replay=/.test(q) && /(^|[?&])embed=1(&|$)/.test(q)) document.body.className += ' embed';", init)
-        self.assertIn("var ANTS_EMBED = ANTS_REPLAY_MODE && !ANTS_LIVE_MODE && !ANTS_OWN_MODE && /(^|[?&])embed=1(&|$)/.test(window.location.search);", self.boot)
+        self.assertIn("if (/(^|[?&])(replay|spectate|live)=/.test(q) && /(^|[?&])embed=1(&|$)/.test(q)) document.body.className += ' embed';", init)
+        self.assertIn("var ANTS_EMBED = ANTS_REPLAY_MODE && !ANTS_OWN_MODE && /(^|[?&])embed=1(&|$)/.test(window.location.search);", self.boot)
         self.assertIn("body.embed header.topnav", self.player_css)
 
 

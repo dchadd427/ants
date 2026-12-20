@@ -225,7 +225,11 @@
         };
         var all = function () {
             var a = el('a', 'btn', '‹ All matches');
-            a.href = '/matches';
+            a.href = '/?view=history';
+            if (ANTS_EMBED) a.addEventListener('click', function (ev) {
+                ev.preventDefault();
+                window.antsReplayLeave();
+            });
             buttons.appendChild(a);
         };
         var made = info && info.game ? info.game : 'a version of the game';
@@ -252,6 +256,10 @@
             paragraph(['The match you were watching has ended. It is kept in the list for up to 90 days, and you can watch all of it.']);
             var watch = el('a', 'btn', 'Watch the replay');
             watch.href = '/play?replay=' + encodeURIComponent(why);
+            if (ANTS_EMBED) watch.addEventListener('click', function (ev) {
+                ev.preventDefault();
+                window.parent.postMessage({ ants: 'watch-replay', file: why }, '*');
+            });
             buttons.appendChild(watch);
             all();
         } else if (kind === 'short') {
@@ -527,10 +535,10 @@
     window.antsReplayLeave = function () {
         if (window.antsPlayerLeave) window.antsPlayerLeave.disarm();
         if (ANTS_EMBED && window.parent !== window) {
-            try { window.parent.postMessage({ ants: 'replay-leave' }, window.location.origin); } catch (e) {}
+            try { window.parent.postMessage({ ants: 'replay-leave' }, '*'); } catch (e) {}
             return;
         }
-        window.location.assign('/matches');
+        window.location.assign('/?view=history');
     };
 
     $('b-play').addEventListener('click', toggle);
@@ -544,7 +552,7 @@
     });
 
     // COPY_LINK_BEGIN
-    function copyAddress() { return window.location.origin + (FILE ? '/play?replay=' + encodeURIComponent(FILE) : '/play?live=' + encodeURIComponent(LIVE_ID || '')); }
+    function copyAddress() { return window.location.origin + (FILE ? '/play?replay=' + encodeURIComponent(FILE) : '/play?spectate=' + encodeURIComponent(LIVE_ID || '')); }
     function copyPhone() { try { return !!window.matchMedia && window.matchMedia('(max-width: 700px), (max-height: 500px)').matches; } catch (e) { return false; } }
     function copyByHand(url) { antsQuietly(function () { return window.prompt('Copy the link to this match:', url); }); }
     function copyField(url) {
@@ -863,7 +871,8 @@
         headPending = true;
         info = info ? { map: info.map, roster: info.roster, names: info.names, fog: info.fog, version: info.version, game: info.game } : null;
         latest = bytes;
-        try { window.history.replaceState(null, '', window.location.pathname + '?replay=' + encodeURIComponent(file)); } catch (e) {}
+        if (ANTS_EMBED) window.parent.postMessage({ ants: 'replay-kept', file: file }, '*');
+        try { window.history.replaceState(null, '', window.location.pathname + '?replay=' + encodeURIComponent(file) + (ANTS_EMBED ? '&embed=1' : '')); } catch (e) {}
         setHeader();
         liveClasses();
         lastKey = '';

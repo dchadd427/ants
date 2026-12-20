@@ -99,7 +99,7 @@ class ThePlayerPage(unittest.TestCase):
             self.assertEqual(len(re.findall(r'\bid="%s"' % ident, self.page)), 1, ident)
         self.assertEqual(len(re.findall(r'data-s="(?:0\.5|1|2|4|8)"', self.page)), 5)
         self.assertEqual(len(re.findall(r'data-v="(?:-1|0|1|2|3)"', self.page)), 5)
-        self.assertIn('href="/matches"', self.page[self.page.index('id="all-btn"') - 120:self.page.index('id="all-btn"') + 20])
+        self.assertIn('href="/?view=history"', self.page[self.page.index('id="all-btn"') - 120:self.page.index('id="all-btn"') + 20])
 
     def test_solo_vision_bar_and_hotkeys_pass_node_check(self):
         node = shutil.which("node")
@@ -118,8 +118,8 @@ class ThePlayerPage(unittest.TestCase):
         self.assertIn("body:not(.replay) .rep-only { display: none !important; }", self.css)
         init = read("web", "player_init.js")
         self.assertIn('<script src="player_init.js"></script>', self.page)
-        self.assertIn("if (/(^|[?&])(replay|live|local)=/.test(q)) document.body.className += ' replay';", init)     # (a file of your own, local=<id>, is a replay of the page too: tests/scripts/test_web_replay_open.py)
-        self.assertIn("var ANTS_REPLAY_MODE = /(^|[?&])(replay|live|local)=/.test(window.location.search);", self.boot)
+        self.assertIn("if (/(^|[?&])(replay|spectate|live|local)=/.test(q)) document.body.className += ' replay';", init)     # (a file of your own, local=<id>, is a replay of the page too: tests/scripts/test_web_replay_open.py)
+        self.assertIn("var ANTS_REPLAY_MODE = /(^|[?&])(replay|spectate|live|local)=/.test(window.location.search);", self.boot)
         self.assertIn("var ANTS_OWN_MODE = ANTS_REPLAY_MODE && /(^|[?&])local=/.test(window.location.search) && !/(^|[?&])replay=/.test(window.location.search);", self.boot)
         self.assertIn("var ANTS_LIVE_MODE = ANTS_REPLAY_MODE && !ANTS_OWN_MODE && !/(^|[?&])replay=/.test(window.location.search);", self.boot)    # (a replay's address wins over a local id, and a local id over a live one)
         self.assertIn("window.AntsReplay.fileOf(window.location.search)", self.boot)
@@ -254,7 +254,7 @@ class TheLiveGlue(unittest.TestCase):
             self.assertIn(words, self.glue, words)
 
     def test_a_match_that_became_a_replay_has_the_address_of_the_replay(self):
-        self.assertIn("window.history.replaceState(null, '', window.location.pathname + '?replay=' + encodeURIComponent(file))", self.glue)
+        self.assertIn("window.history.replaceState(null, '', window.location.pathname + '?replay=' + encodeURIComponent(file) + (ANTS_EMBED ? '&embed=1' : ''))", self.glue)
         self.assertIn("'/play?replay=' + encodeURIComponent(why)", self.glue)                           # (the card's button)
         self.assertIn("R.liveVerdict(", self.glue)
 

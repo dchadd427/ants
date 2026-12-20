@@ -453,7 +453,15 @@
           </div>
         </main>
 
-        <!-- ==================== VIEW 3: SERVER MATCH HISTORY ==================== -->
+        <!-- Match History and the inline replay / live viewer share the main stage. -->
+        <main id="viewWatch" class="main-stage hidden">
+          <div class="section-head">
+            <button id="watchBack" class="btn-sm btn-ghost" type="button">&lsaquo; Back to Match History</button>
+            <a id="watchPopOut" class="btn-sm btn-gold-outline" target="_blank" rel="noopener noreferrer">Pop Out &#8599;</a>
+          </div>
+          <div id="watchStage"></div>
+        </main>
+
         <main id="viewHistory" class="main-stage hidden">
           <div id="historyListHeader" class="section-head">
             <div class="section-label">

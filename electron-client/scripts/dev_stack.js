@@ -5746,6 +5746,8 @@ async function main() {
         const rawHtml = fs.readFileSync(path.join(ELECTRON_DIR, 'renderer', 'index.html'), 'utf8');
         const body = Buffer.from(stampDevLobbyHtml(rawHtml), 'utf8');
         res.writeHead(200, {
+          'Cross-Origin-Opener-Policy': 'same-origin',
+          'Cross-Origin-Embedder-Policy': 'require-corp',
           'Content-Type': 'text/html; charset=utf-8',
           'Content-Length': body.length,
           'Cache-Control': 'no-store',
@@ -5780,8 +5782,10 @@ async function main() {
     ) {
       if (serveStaticFile(res, path.join(ELECTRON_DIR, 'renderer', p.slice(1)))) return;
     }
-    if (p === '/matches') {
-      if (serveStaticFile(res, path.join(REPO_ROOT, 'web', 'matches.html'))) return;
+    if (p === '/matches' || p === '/matches.html' || p === '/matches/') {
+      res.writeHead(302, { Location: '/?view=history', 'Cache-Control': 'no-store' });
+      res.end();
+      return;
     }
     if (p === '/match') {
       if (serveStaticFile(res, path.join(REPO_ROOT, 'web', 'match.html'))) return;

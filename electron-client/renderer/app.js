@@ -1280,18 +1280,9 @@
     toImageSrc,
     formatMapLabel,
     showToast,
-    buildDisplayLaunchOpts: buildCommonDisplayLaunchOpts,
     getServerUrl: () => platform.normalizeServerUrl(state.settings.serverUrl),
     getMaps: () => state.maps,
-    onGameLaunchStart: (kind, mapName) => {
-      if (state.gameRunning) return;
-      state.gameLaunchKind = kind || '';
-      state.spectateMap = typeof mapName === 'string' ? mapName : '';
-      if (!kind) {
-        state.activeMatchMeta = null;
-        sendHubPresence(true);
-      }
-    },
+    onWatchReplay: (file) => openViewer('replay', file),
     onPlayerContextMenu: (playerInfo, ev) => {
       if (chatPlusCtrl) chatPlusCtrl.openPlayerMenu(playerInfo, ev);
     },
@@ -1343,7 +1334,7 @@
     const lbl = $('mobileTabGamesLabel');
     if (!lbl) return;
     if (state.activeView === 'lobby') lbl.textContent = 'Room';
-    else if (state.activeView === 'history') lbl.textContent = 'History';
+    else if (state.activeView === 'history' || state.activeView === 'watch') lbl.textContent = 'History';
     else if (state.activeView === 'mapmaker') lbl.textContent = 'Maps';
     else lbl.textContent = 'Games';
   }
@@ -1630,7 +1621,7 @@
         ensureChatExpanded: (tab) => {
           setMobilePlayersDrawer(false);
           state.chatExpanded = true;
-          if (tab === 'global' || (tab === 'room' && state.activeView === 'lobby')) {
+          if (tab === 'global' || (tab === 'room' && roomChatAvailable())) {
             setActiveChatTab(tab);
           } else {
             updateChatDockVisibility();
@@ -2457,7 +2448,39 @@
     renderRejoinMatchBar();
   }
 
+  function roomChatAvailable() {
+    return state.activeView === 'lobby' ||
+      ((state.activeView === 'history' || state.activeView === 'watch') && Boolean(state.lobby.roomCode));
+  }
+
+  function openViewer(kind, id) {
+    if (!id) return;
+    if (state.gameRunning) {
+      showToast('A game instance is already running.', true);
+      return;
+    }
+    const url = platform.viewerUrl(kind, id, state.settings.serverUrl);
+    const frame = document.createElement('iframe');
+    frame.id = 'watchFrame';
+    frame.title = kind === 'spectate' ? 'Live Spectate' : 'Match Replay';
+    frame.allow = 'fullscreen; autoplay; cross-origin-isolated';
+    frame.src = url + '&embed=1';
+    $('watchPopOut').href = url;
+    $('watchStage').replaceChildren(frame);
+    setActiveView('watch');
+  }
+
+  function backToHistory() {
+    historyCtrl.closeMatch();
+    setActiveView('history');
+    $('tabHistory').focus();
+  }
+
   function setActiveView(view) {
+    if (state.activeView === 'watch' && view !== 'watch') {
+      $('watchStage').replaceChildren();
+      $('watchPopOut').removeAttribute('href');
+    }
     if (view !== state.activeView) hideLiveStats();
     if (view !== 'lobby') {
       closeColorPopover();
@@ -2470,11 +2493,12 @@
     $('viewHub').classList.toggle('hidden', view !== 'hub');
     $('viewLobby').classList.toggle('hidden', view !== 'lobby');
     $('viewHistory').classList.toggle('hidden', view !== 'history');
+    $('viewWatch').classList.toggle('hidden', view !== 'watch');
     const mmView = $('viewMapMaker');
     if (mmView) mmView.classList.toggle('hidden', view !== 'mapmaker');
 
     $('tabLobbies').classList.toggle('active', view === 'hub');
-    $('tabHistory').classList.toggle('active', view === 'history');
+    $('tabHistory').classList.toggle('active', view === 'history' || view === 'watch');
     const mmTab = $('tabMapMaker');
     if (mmTab) mmTab.classList.toggle('active', view === 'mapmaker');
     $('btnPlay').classList.toggle('active-gold', view === 'lobby');
@@ -2485,7 +2509,7 @@
       if (state.maps.length <= 6 || Date.now() - state.lastMapsRefreshAt > 30000) {
         refreshMapCatalog();
       }
-    } else {
+    } else if (!roomChatAvailable()) {
       setActiveChatTab('global');
     }
     if (view === 'hub') renderHubView();
@@ -2561,7 +2585,7 @@
     const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
     const pendingAuth = Boolean(!signedIn && isKnownSignedIn());
     const showComposer = signedIn || pendingAuth;
-    const inLobby = state.activeView === 'lobby';
+    const inLobby = roomChatAvailable();
     const isRoom = state.activeChatTab === 'room' && inLobby;
     const form = $('globalChatForm');
     const input = $('globalChatInput');
@@ -2706,7 +2730,7 @@
   }
 
   function setActiveChatTab(tab) {
-    const nextTab = tab === 'room' && state.activeView === 'lobby' ? 'room' : 'global';
+    const nextTab = tab === 'room' && roomChatAvailable() ? 'room' : 'global';
     const prevTab = state.activeChatTab;
     const prevFeed = prevTab === 'room' ? $('roomChatFeed') : $('globalChatFeed');
     if (prevFeed) state.chatScrollTop[prevTab] = prevFeed.scrollTop;
@@ -2739,7 +2763,7 @@
   }
 
   function updateChatDockVisibility() {
-    const inLobby = state.activeView === 'lobby';
+    const inLobby = roomChatAvailable();
     if (!inLobby && state.activeChatTab === 'room') state.activeChatTab = 'global';
     const isRoom = state.activeChatTab === 'room' && inLobby;
 
@@ -7279,50 +7303,8 @@
     else showToast(`Joining room ${clean}...`);
   }
 
-  async function spectateLiveMatch(match) {
-    if (!match || !match.id) return;
-    if (state.gameRunning) {
-      showToast('A game instance is already running.', true);
-      return;
-    }
-    const spectateMap = typeof match.map === 'string' ? match.map : '';
-    const prevLaunchKind = state.gameLaunchKind;
-    const prevSpectateMap = state.spectateMap;
-    state.gameLaunchKind = 'spectate';
-    state.spectateMap = spectateMap;
-    let res;
-    try {
-      res = await platform.launchGame({
-        ...buildCommonDisplayLaunchOpts(),
-        liveId: match.id,
-        spectateMap,
-        lighting: state.lobby.lighting,
-        userInitiated: true,
-      });
-    } catch (err) {
-      if (state.gameRunning) {
-        state.gameLaunchKind = prevLaunchKind;
-        state.spectateMap = prevSpectateMap;
-      } else {
-        state.gameLaunchKind = '';
-        state.spectateMap = '';
-      }
-      sendHubPresence(true);
-      throw err;
-    }
-    if (!res || !res.ok) {
-      if (state.gameRunning || (res && res.alreadyRunning)) {
-        state.gameLaunchKind = prevLaunchKind;
-        state.spectateMap = prevSpectateMap;
-      } else {
-        state.gameLaunchKind = '';
-        state.spectateMap = '';
-      }
-      sendHubPresence(true);
-      showToast((res && res.error) || `Live match stream unavailable for ${formatMapLabel(match.map)}.`, true);
-    } else {
-      showToast(`Spectating ${formatMapLabel(match.map)}...`);
-    }
+  function spectateLiveMatch(match) {
+    if (match && match.id) openViewer('spectate', match.id);
   }
 
   async function launchTutorial() {
@@ -7665,7 +7647,7 @@
     if (!statusEl) return;
     clearGlobalChatStatusCountdown();
     const isRetryable = mode === 'reconnecting' || mode === 'offline';
-    const isRoomTab = state.activeChatTab === 'room' && state.activeView === 'lobby';
+    const isRoomTab = state.activeChatTab === 'room' && roomChatAvailable();
     statusEl.dataset.retryable = isRetryable ? '1' : '0';
     statusEl.style.cursor = isRetryable ? 'pointer' : '';
     if (isRetryable) {
@@ -9893,7 +9875,19 @@
       dismissRejoinBtn.addEventListener('click', () => handleDismissRejoinMatch());
     }
     $('tabLobbies').addEventListener('click', () => setActiveView('hub'));
+    $('watchBack').addEventListener('click', backToHistory);
+    window.addEventListener('message', (event) => {
+      const frame = $('watchFrame');
+      if (!frame || event.source !== frame.contentWindow || event.origin !== new URL(frame.src).origin) return;
+      if (event.data?.ants === 'replay-leave') backToHistory();
+      if (typeof event.data?.file !== 'string') return;
+      if (event.data.ants === 'watch-replay') openViewer('replay', event.data.file);
+      if (event.data.ants === 'replay-kept') {
+        $('watchPopOut').href = platform.viewerUrl('replay', event.data.file, state.settings.serverUrl);
+      }
+    });
     $('tabHistory').addEventListener('click', () => {
+      if (state.activeView === 'watch') return backToHistory();
       if (state.activeView === 'history' && typeof historyCtrl.closeMatch === 'function' && typeof historyCtrl.getActiveMatchId === 'function' && historyCtrl.getActiveMatchId()) {
         historyCtrl.closeMatch();
         return;
@@ -10941,10 +10935,6 @@
           launchTutorial();
         } else {
           if (viewParam === 'history') {
-            if (typeof historyCtrl.setPlayerFilter === 'function') {
-              const selfName = String(getActivePlayerName() || '').trim();
-              if (selfName) historyCtrl.setPlayerFilter(selfName);
-            }
             setActiveView('history');
           } else if (viewParam === 'mapmaker') {
             setActiveView('mapmaker');

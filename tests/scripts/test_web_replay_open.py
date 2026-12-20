@@ -123,7 +123,7 @@ class ThePlayer(unittest.TestCase):
 
     def test_the_address_is_read_where_the_other_two_are_and_a_replay_wins(self):
         self.assertIn('<script src="player_init.js"></script>', self.page)
-        has(self, "(replay|live|local)=", self.init)
+        has(self, "(replay|spectate|live|local)=", self.init)
         self.assertIn("if (/(^|[?&])local=/.test(q) && !/(^|[?&])replay=/.test(q)) document.body.className += ' ownfile';", self.init)
         self.assertEqual(self.boot.count("ANTS_OWN_MODE = ANTS_REPLAY_MODE && /(^|[?&])local=/.test(window.location.search) && !/(^|[?&])replay=/.test(window.location.search)"), 1)
         has(self, "var ANTS_LIVE_MODE = ANTS_REPLAY_MODE && !ANTS_OWN_MODE &&", self.boot)

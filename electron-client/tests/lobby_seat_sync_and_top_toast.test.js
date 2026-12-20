@@ -809,6 +809,7 @@ test('Issue #96: showToast enforces strictly 1 toast in place, resets dismiss ti
       extractFunctionSource(APP_SRC, 'showToast'),
       extractFunctionSource(APP_SRC, 'clearGlobalChatStatusCountdown'),
       extractFunctionSource(APP_SRC, 'renderGlobalChatStatus'),
+      extractFunctionSource(APP_SRC, 'roomChatAvailable'),
       extractFunctionSource(APP_SRC, 'updateChatDockVisibility'),
       'this.out = { showToast, renderGlobalChatStatus, updateChatDockVisibility };',
     ].join('\n'),

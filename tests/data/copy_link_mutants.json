@@ -18,14 +18,14 @@
   {
    "id": "a_live_match_copies_an_address_with_no_id",
    "file": "web/player_replay.js",
-   "old": "'/play?live=' + encodeURIComponent(LIVE_ID || '')",
-   "new": "'/play?live=' + encodeURIComponent('')",
+   "old": "'/play?spectate=' + encodeURIComponent(LIVE_ID || '')",
+   "new": "'/play?spectate=' + encodeURIComponent('')",
    "test": "node tests/scripts/web_copy_link_check.js web/player_replay.js"
   },
   {
    "id": "a_live_match_copies_the_recordings_address",
    "file": "web/player_replay.js",
-   "old": "'/play?live=' + encodeURIComponent(LIVE_ID || '')",
+   "old": "'/play?spectate=' + encodeURIComponent(LIVE_ID || '')",
    "new": "'/play?replay=' + encodeURIComponent(LIVE_ID || '')",
    "test": "node tests/scripts/web_copy_link_check.js web/player_replay.js"
   },

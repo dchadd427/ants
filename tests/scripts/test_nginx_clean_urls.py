@@ -4,7 +4,7 @@ tests/data/nginx_clean_urls_mutants.json breaks one rule at a time, for tools/mu
 
 The text of docker/nginx.conf is checked everywhere:
   - every page has its own exact location, which serves the page's file by an internal rewrite and has no header of its own (the headers are those of the file's address);
-  - the old .html address of every page (and /watch.html, /asset_catalog/index.html), and the same clean address with a slash, is in one map that the server block's `if` turns into a 301 that keeps the query; /index.html and /lobby.html go to "/"; changelog.html, legal.html and matches.html are the exception (they answer 200, and name the clean address as canonical), and the two files of the error pages (404.html, 50x.html) are plain 404s;
+  - the old .html address of every page (and /watch.html, /asset_catalog/index.html), and the same clean address with a slash, is in one map that the server block's `if` turns into a 301 that keeps the query; /index.html and /lobby.html go to "/"; changelog.html and legal.html are the exception (they answer 200, and name the clean address as canonical), and the two files of the error pages (404.html, 50x.html) are plain 404s;
   - no other location can catch a page's address, and no page's address can catch another location's: a small model of nginx's choice of a location (exact, then the longest prefix, ^~ stops it,
     then the regular expressions in order) is asked about the pages and about every path of the game server, the hub and the admin page;
   - the old addresses of the page of the matches that run now (/live-now, /live-now/, /live.html) are a 301 to the front page, "/", with no query, from a location of its own (not the map); /live and /live/<id> are still the game server's data;
@@ -37,8 +37,8 @@ SERVER = CONF[CONF.index("server {"):]
 CHECK = os.path.join(REPO, "tests", "scripts", "web_routes_check.py")
 
 # (the clean address, the file)
-KEPT_FILES = ("/changelog", "/legal", "/matches")        # (their files answer 200 at the old address: before the clean addresses these three redirected to the files, and a browser may have kept that; each names its clean address as canonical)
-PAGES = [("/play", "play.html"), ("/changelog", "changelog.html"), ("/legal", "legal.html"), ("/matches", "matches.html"), ("/match", "match.html"), ("/mapmaker", "mapmaker.html")]
+KEPT_FILES = ("/changelog", "/legal")        # (their files answer 200 at the old address: before the clean addresses these two redirected to the files, and a browser may have kept that; each names its clean address as canonical)
+PAGES = [("/play", "play.html"), ("/changelog", "changelog.html"), ("/legal", "legal.html"), ("/match", "match.html"), ("/mapmaker", "mapmaker.html")]
 # every path that the file hands to the game server, the chat hub or the admin page, and one under each prefix: none of them may be a page
 OTHER_PATHS = ["/ws", "/ws/s1", "/healthz", "/busy", "/stats", "/stats/local", "/replays", "/replays/x.antsrep", "/live", "/live/R-20260101-000000Z", "/lobbies", "/history", "/history/deaths", "/history/x", "/maps", "/maps/all", "/maps/files/A.LVL",
                "/maps/previews/a.webp", "/maps/previews_3d/TREASURE.LVL", "/submissions", "/submissions/abc", "/test-maps", "/admin", "/admin/", "/admin/api/me", "/admin/api/", "/hub/ws", "/hub/login", "/hub/callback", "/hub/me", "/hub/logout", "/hub/forget",
@@ -76,6 +76,11 @@ def chosen(path):
 
 
 class TheText(unittest.TestCase):
+    def test_history_aliases_open_the_hub(self):
+        for path in ("/matches", "/matches.html"):
+            blocks = re.findall(r"location = %s \{([^{}]*)\}" % re.escape(path), CONF)
+            self.assertEqual([b.split() for b in blocks], [["return", "302", "/?view=history;"]])
+
     def test_every_page_has_its_exact_location_that_serves_its_file_and_nothing_else(self):
         for clean, name in PAGES:
             blocks = re.findall(r"location = %s \{([^{}]*)\}" % re.escape(clean), CONF)
@@ -122,13 +127,13 @@ class TheText(unittest.TestCase):
         body = stats.block_of(HEAD, "map $uri $ants_clean_address ")
         rules = dict(re.findall(r"^\s*(/\S*)\s+(/\S*);", body, re.M))
         want = {"/%s" % name: clean for clean, name in PAGES if clean not in KEPT_FILES}
-        want.update({"/index.html": "/", "/lobby.html": "/", "/watch.html": "/matches"})      # (every page but the three kept files has its old address in the map)
+        want.update({"/index.html": "/", "/lobby.html": "/", "/watch.html": "/matches"})      # (every page but the two kept files has its old address in the map)
         self.assertEqual(rules, want)
         self.assertEqual(re.findall(r"^\s*default\s+(\S+);", body, re.M), ['""'])
         regex = re.findall(r'^\s*"(~[^"]*)"\s+(\S+);', body, re.M)
         self.assertEqual(len(regex), 1)
         alternatives = re.search(r"\(\?<ants_page_name>([^)]*)\)", regex[0][0]).group(1).split("|")
-        self.assertEqual(sorted(alternatives), sorted(c[1:] for c, _ in PAGES))                         # (exactly the pages' names: never /live, /live-now, /maps, /history, or any other)
+        self.assertEqual(sorted(alternatives), sorted(["matches"] + [c[1:] for c, _ in PAGES]))                         # (exactly the pages' names: never /live, /live-now, /maps, /history, or any other)
         self.assertTrue(regex[0][0].endswith("/\\z"))
         self.assertEqual(regex[0][1], "/$ants_page_name")
         self.assertEqual(len(re.findall(r"^map \S+ \$ants_clean_address \{", HEAD, re.M)), 1)
@@ -139,7 +144,7 @@ class TheText(unittest.TestCase):
     def test_the_play_online_page_redirects_with_its_query_and_the_old_list_of_recordings_is_in_the_map(self):
         self.assertNotIn("location = /watch.html", CONF)                                                # (the map has it: one home for the old addresses that keep their query)
         self.assertRegex(CONF, r"location = /four\.html \{\s*return 301 /\$is_args\$args;\s*\}")
-        for gone in ("location = /changelog {\n        return", "location = /legal {\n        return", "location = /matches {\n        return"):
+        for gone in ("location = /changelog {\n        return", "location = /legal {\n        return"):
             self.assertNotIn(gone, CONF)
 
     def test_each_of_the_three_pages_that_answer_at_their_file_too_names_its_clean_address_as_canonical_and_the_pages_that_are_not_listed_name_none(self):
@@ -213,7 +218,7 @@ class TheText(unittest.TestCase):
         self.assertIn("`${baseUrl}/play?${params.toString()}${teamColorsSuffix}`", bridge)                   # (the Watch, Replay, Lobby, and Single Player links of the unified lobby)
         self.assertIn("/?room=${encodeURIComponent(state.lobby.roomCode)}", read("electron-client", "renderer", "app.js"))
         replay_js = read("web", "player_replay.js")
-        self.assertIn("window.location.origin + (FILE ? '/play?replay=' + encodeURIComponent(FILE) : '/play?live=' + encodeURIComponent(LIVE_ID || ''))", replay_js)      # (the share link of a replay and of a live match)
+        self.assertIn("window.location.origin + (FILE ? '/play?replay=' + encodeURIComponent(FILE) : '/play?spectate=' + encodeURIComponent(LIVE_ID || ''))", replay_js)      # (the share link of a replay and of a live match)
         self.assertIn("'/play?replay=' + encodeURIComponent(file) + '&embed=1'", read("web", "match.html"))           # (the replay in its frame)
         self.assertIn("'/play?local=' + r.id", read("web", "replay_page.js"))
         self.assertIn("'/match?id=' + encodeURIComponent(rec.id)", read("web", "matches.html"))
@@ -329,7 +334,7 @@ class TheRealPagesRun(unittest.TestCase):
 
     def test_every_route_of_the_site_with_the_real_pages(self):
         done = subprocess.run([sys.executable, CHECK, "--web", "http://127.0.0.1:%d/" % self.port], capture_output=True, text=True, timeout=300)
-        self.assertEqual(done.returncode, 0, done.stdout[-3000:] + done.stderr[-1000:])
+        self.assertEqual(done.returncode, 0, "\n".join(line for line in done.stdout.splitlines() if "FAIL:" in line) + done.stderr[-1000:])
         self.assertIn(" 0 failed", done.stdout)
 
     def test_the_headers_of_a_page_are_the_same_at_the_clean_address_and_at_the_file_it_comes_from(self):
@@ -344,7 +349,7 @@ class TheRealPagesRun(unittest.TestCase):
         self.assertIn("'unsafe-eval'", game["content-security-policy"])
         self.assertEqual(game["x-frame-options"], "SAMEORIGIN")
         self.assertIn("frame-ancestors 'self'", game["content-security-policy"])
-        for clean in ("/matches", "/match", "/legal", "/changelog"):
+        for clean in ("/match", "/legal", "/changelog"):
             page = self.ask(clean)[1]
             self.assertEqual(page["x-frame-options"], "DENY", clean)
             self.assertIn("frame-ancestors 'none'", page["content-security-policy"], clean)
@@ -364,7 +369,7 @@ class TheRealPagesRun(unittest.TestCase):
             self.assertEqual(self.ask(clean + "/")[0], 301, clean + "/")
         self.assertEqual(self.ask("/watch.html")[0], 301)
 
-    def test_every_old_address_with_dot_html_but_three_is_a_301_to_the_clean_address_with_the_query_and_the_clean_address_is_200(self):
+    def test_old_addresses_redirect_with_the_query_and_history_continues_to_the_hub(self):
         olds = [("/" + name, clean) for clean, name in PAGES if clean not in KEPT_FILES] + [("/index.html", "/"), ("/lobby.html", "/"), ("/watch.html", "/matches")]
         for old, clean in olds:
             for query in ("", "?x=1", "?live=ants-X-20260101-000000Z&embed=1", "?q=a%20b"):
@@ -372,21 +377,21 @@ class TheRealPagesRun(unittest.TestCase):
                 self.assertEqual((answer[0], answer[1].get("location")), (301, clean + query), old + query)
                 self.assertNotIn("content-security-policy", answer[1], old + query)                       # (a redirect: no page)
                 self.assertEqual(self.ask(old + query, "HEAD")[0], 301, old + query)
-            self.assertEqual(self.ask(clean + "?x=1")[0], 200, clean)
+            self.assertEqual(self.ask(clean + "?x=1")[0], 302 if clean == "/matches" else 200, clean)
         for written, clean in (("/%70lay.html", "/play"), ("/%70%6Cay%2Ehtml", "/play"), ("/./play.html", "/play"), ("//play.html", "/play"), ("/x/../match.html", "/match"), ("/%6Dapmaker.html", "/mapmaker"),
                                ("/%69ndex.html", "/"), ("/%6Cobby.html", "/"), ("/%77atch.html", "/matches"), ("/%70lay/", "/play"), ("/%50LAY.HTML", "/play")):
             for query in ("", "?x=1&room=k7m2xq"):
                 answer = self.ask(written + query)
                 self.assertEqual((answer[0], answer[1].get("location")), (301, clean + query), written + query)       # (the old name by what nginx would serve, not by how it was written; the query goes with it)
-        for kept in ("/%6Cegal.html", "/%63hangelog.html", "//matches.html"):
-            self.assertEqual(self.ask(kept)[0], 200, kept)                                                          # (the three files that answer 200 do so by any spelling)
+        for kept in ("/%6Cegal.html", "/%63hangelog.html"):
+            self.assertEqual(self.ask(kept)[0], 200, kept)                                                          # (the two files that answer 200 do so by any spelling)
         for plain in ("/admin.html", "/404.html", "/50x.html", "/%34%30%34.html", "/%35%30x.html", "//404.html", "/./50x.html", "/x/../404.html"):
             self.assertEqual(self.ask(plain)[0], 404, plain)                                                 # (by its decoded name too: the files are no addresses)
             self.assertNotIn("Page not found", self.ask(plain)[2], plain)
             self.assertNotIn("Something went wrong", self.ask(plain)[2], plain)
         self.assertEqual(self.ask("/four.html?room=k7m2xq")[:2][0], 301)
 
-    def test_the_three_files_that_an_earlier_redirect_led_to_answer_200_at_their_old_address_and_so_does_the_clean_address(self):
+    def test_the_two_files_that_an_earlier_redirect_led_to_answer_200_at_their_old_address_and_so_does_the_clean_address(self):
         for clean, name in PAGES:
             if clean in KEPT_FILES:
                 file_answer, clean_answer = self.ask("/" + name + "?x=1"), self.ask(clean + "?x=1")
@@ -420,9 +425,9 @@ class TheRealPagesRun(unittest.TestCase):
                  ("a link with a code", "/lobby.html?code=ab12cd&room=k7m2xq", "/?code=ab12cd&room=k7m2xq", lobby),
                  ("a rejoin or START link", "/?join=/ws&room=k7m2xq&seat=1&name=Bob&aspect=16:9", "/?join=/ws&room=k7m2xq&seat=1&name=Bob&aspect=16:9", game),
                  ("a rejoin link through the game page's file", "/index.html?join=/ws&room=k7m2xq&seat=1", "/?join=/ws&room=k7m2xq&seat=1", game),
-                 ("the list of matches with a search, by the file (it is not redirected: an earlier /matches was a redirect to it)", "/matches.html?q=ann&page=2", "/matches.html?q=ann&page=2", None),
+                 ("legacy list", "/matches.html?q=ann&page=2", "/?view=history", lobby),
                  ("a match", "/match.html?id=" + live, "/match?id=" + live, None),
-                 ("the old list of recordings", "/watch.html", "/matches", None),
+                 ("the old list of recordings", "/watch.html", "/?view=history", lobby),
                  ("the old page of the matches that run now, by its file", "/live.html", "/", lobby),
                  ("the old page of the matches that run now, by its address", "/live-now", "/", lobby)]
         for what, old, final, marker in links:
