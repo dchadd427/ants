@@ -68,12 +68,9 @@
         </nav>
       </div>
 
-      <!-- Top-bar single status toast slot -->
-      <div id="toastContainer" class="toast-container" role="region" aria-label="Status notifications" aria-live="polite" aria-atomic="true"></div>
-
       <div class="nav-right">
         <span id="devServerBadge" class="dev-pill hidden" title="Connected to local development server">
-          DEV &middot; localhost:8080
+          DEV
         </span>
 
         <button id="btnUpdateReady" class="btn-update-pill hidden" type="button" title="Restart to install update">
@@ -563,6 +560,8 @@
             <button id="roomChatSendBtn" class="btn-sm btn-emerald" type="submit">Send</button>
           </form>
         </section>
+
+        <div id="toastContainer" class="toast-container" role="region" aria-label="Status notifications" aria-live="polite" aria-atomic="true"></div>
 
         <section id="chatCompact" class="chat-dock compact hidden">
           <div style="display:flex;align-items:center;gap:12px;min-width:0;">

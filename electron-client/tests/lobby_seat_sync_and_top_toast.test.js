@@ -732,28 +732,16 @@ test('Issue #101 (Private Code Rotation): solo host takeover of a now-private ro
   assert.equal(h2.state.lobby.roomCode, 'room-12');
 });
 
-test('Issue #96: top-bar toast slot in index.html & styles.css avoids bottom chat/emoji bar with responsive mobile fallback', () => {
-  const headerMatch = INDEX_HTML.match(/<header class="topnav">([\s\S]*?)<\/header>/);
-  assert.ok(headerMatch, 'expected <header class="topnav"> in index.html');
-  const headerHtml = headerMatch[1];
-
-  // #toastContainer lives inside <header class="topnav"> between nav-left and nav-right with zero inline styles
-  assert.match(headerHtml, /id="toastContainer"/);
-  assert.match(headerHtml, /role="region"/);
-  assert.match(headerHtml, /aria-live="polite"/);
-  assert.equal((INDEX_HTML.match(/id="toastContainer"/g) || []).length, 1, 'toastContainer ID must be unique');
-  assert.equal(/\bstyle\s*=/i.test(headerHtml), false, 'topnav header must remain strict-CSP clean (zero inline styles)');
-
-  const navLeftEnd = headerHtml.indexOf('</nav>');
-  const toastPos = headerHtml.indexOf('id="toastContainer"');
-  const navRightPos = headerHtml.indexOf('class="nav-right"');
-  assert.ok(navLeftEnd > 0 && toastPos > navLeftEnd && toastPos < navRightPos, 'toastContainer must sit in open space between nav-left and nav-right');
-
-  // CSS places toast in top bar on desktop and floating below top bar on narrow/mobile (never at bottom!)
-  assert.match(STYLES_CSS, /\.toast-container\s*\{[\s\S]*?flex:\s*1\s+1\s+auto;/);
-  assert.match(STYLES_CSS, /@media\s*\(max-width:\s*1120px\)\s*\{[\s\S]*?\.toast-container\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?top:/);
+test('Issue #513: one accessible toast region outside navigation and above minimized chat', () => {
+  const header = INDEX_HTML.match(/<header class="topnav">([\s\S]*?)<\/header>/)[1];
+  assert.doesNotMatch(header, /\bstyle\s*=|id="toastContainer"/);
+  const slots = INDEX_HTML.match(/<div id="toastContainer"[^>]*>/g);
+  assert.equal(slots.length, 1);
+  assert.match(slots[0], /role="region"/);
+  assert.match(slots[0], /aria-live="polite"/);
+  const pos = INDEX_HTML.indexOf(slots[0]);
+  assert.ok(INDEX_HTML.indexOf('id="chatFull"') < pos && pos < INDEX_HTML.indexOf('id="chatCompact"'));
   assert.match(STYLES_CSS, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
-  assert.equal(/\.toast-container\s*\{[^}]*bottom\s*:/i.test(STYLES_CSS), false, 'toast-container must never be anchored at the bottom');
 });
 
 test('Issue #96: showToast enforces strictly 1 toast in place, resets dismiss timer, supports click-dismiss, and hides redundant "Connected" label', () => {

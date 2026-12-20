@@ -2032,7 +2032,7 @@
     const badge = $('devServerBadge');
     const isDev = Boolean(state.platformInfo.devMode || state.settings.devMode);
     if (isDev) {
-      badge.textContent = `DEV \u00b7 ${formatHostFromUrl(state.settings.serverUrl)}`;
+      badge.title = `Development server: ${formatHostFromUrl(state.settings.serverUrl)}`;
       badge.classList.remove('hidden');
     } else {
       badge.classList.add('hidden');

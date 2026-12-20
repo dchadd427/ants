@@ -15,9 +15,10 @@ SIZES = [
 
 # Replace network startup only. Use the production room, seat and chat renderers.
 ROOM = """
+  window.notifyReady = () => showToast('@Guest 942091, click Ready Up, please.');
   window.showRoom = host => {
     Object.assign(state.lobby, {
-      connected: true, isLeader: host, roomCode: 'ABC123', youSeat: host ? 0 : 1,
+      connected: true, isLeader: host, roomCode: 'room-1', roomTitle: 'Room #1', youSeat: host ? 0 : 1,
       serverRoom: {leader: 0, slots: [{name:'Host'}, {name:'Guest'}, {}, {}]},
       seats: [
         {role: host ? 'you' : 'human', name:'Host'},
@@ -25,6 +26,8 @@ ROOM = """
         {role:'open'}, {role:'open'}
       ]
     });
+    state.settings.devMode = true;
+    updateDevBadge();
     state.activeView = 'lobby';
     $('viewHub').classList.add('hidden');
     $('viewLobby').classList.remove('hidden');
@@ -69,6 +72,27 @@ host => {
   separate('#seatGrid .seat-card, .rules-bar .rule-box, .launch-footer', 10);
   separate('#lobbySelectedMapCard, .selected-map-actions', 2);
   separate('#roomChatInput, #roomChatSendBtn', 2);
+  const box = selector => rect(document.querySelector(selector));
+  if (devServerBadge.textContent.trim() !== 'DEV' || !devServerBadge.offsetWidth ||
+      devServerBadge.scrollWidth > devServerBadge.clientWidth || rect(devServerBadge).right > innerWidth)
+    throw Error('DEV label missing or clipped');
+  if (innerWidth <= 1280) {
+    separate('.room-title-text, #lobbyHostCard, #roomCodePill, .room-header-actions', 4);
+    const title = box('.room-title-text'), hostCard = rect(lobbyHostCard);
+    const code = rect(roomCodePill), actions = box('.room-header-actions');
+    const center = r => r.top + r.height / 2;
+    if (Math.abs(center(title) - center(hostCard)) > 1 ||
+        Math.abs(center(code) - center(actions)) > 1 ||
+        Math.abs(hostCard.right - actions.right) > 1 || box('.room-header').height > 108)
+      throw Error('Expected two aligned header rows');
+  }
+  notifyReady();
+  const toast = box('.toast');
+  if (Math.abs(toast.right - innerWidth + 12) > 1 || toast.top < rect(chatFull).top ||
+      Math.abs(toast.bottom - rect(roomChatForm).top + 8) > 1 ||
+      !toastContainer.contains(document.elementFromPoint(toast.right - 20, toast.top + 15)))
+    throw Error('Toast outside chat log or covered: ' + JSON.stringify(toast));
+  document.querySelector('.toast').click();
   const cta = host ? '#btnStartGame' : '#btnLobbyReady';
   if (!all(cta).length || (host && !all('#btnOpenMapPicker').length))
     throw Error('Missing room action');
@@ -117,6 +141,16 @@ class LobbyLayout(unittest.TestCase):
                 }""")
                 page.evaluate(CHECK, host)
                 page.evaluate("() => { rightSidebar.style.width = chatFull.style.height = ''; }")
+            page.set_viewport_size(dict(width=950, height=746))
+            page.evaluate("""() => {
+              chatFull.classList.add('hidden');
+              chatCompact.classList.remove('hidden');
+              notifyReady();
+            }""")
+            toast = page.locator('.toast').bounding_box()
+            self.assertGreaterEqual(toast['y'], page.locator('#viewLobby').bounding_box()['y']
+                                    + page.locator('#viewLobby').bounding_box()['height'])
+            self.assertLess(toast['y'] + toast['height'], page.locator('#chatCompact').bounding_box()['y'])
             browser.close()
 
 
