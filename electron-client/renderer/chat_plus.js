@@ -727,6 +727,19 @@
     );
     const sections = [];
 
+    function addHostActions() {
+      if (isSelf || !p.isLobbySeat || !Number.isInteger(p.seatIndex) || !v.inLobby || !v.lobbyIsLeader) return;
+      sections.push({
+        id: 'lobby',
+        label: 'Lobby Host',
+        items: [
+          { id: 'lobby-swap', label: 'Swap Seat', icon: '\u21c4' },
+          { id: 'lobby-host', label: 'Make Host', icon: '\u2605' },
+          { id: 'lobby-kick', label: 'Kick from Lobby', icon: '\u2715', danger: true },
+        ],
+      });
+    }
+
     if (isGuest) {
       const primary = [];
       if (!isSelf && v.inLobby && v.lobbyRoomCode) {
@@ -749,13 +762,7 @@
         sections.push({ id: 'primary', items: primary });
       }
       sections.push({ id: 'utility', items: [{ id: 'copy', label: 'Copy Name', icon: '\ud83d\udccb' }] });
-      if (!isSelf && p.isLobbySeat && v.inLobby && v.lobbyIsLeader && Number.isInteger(p.seatIndex)) {
-        sections.push({
-          id: 'lobby',
-          label: 'Lobby Host',
-          items: [{ id: 'lobby-kick', label: 'Kick from Lobby', icon: '\u2715', danger: true }],
-        });
-      }
+      addHostActions();
       return sections;
     }
 
@@ -799,13 +806,7 @@
     sections.push({ id: 'utility', items: utility });
 
     // 3. Lobby host controls (when right-clicking another player in your lobby)
-    if (!isSelf && p.isLobbySeat && v.inLobby && v.lobbyIsLeader && Number.isInteger(p.seatIndex)) {
-      sections.push({
-        id: 'lobby',
-        label: 'Lobby Host',
-        items: [{ id: 'lobby-kick', label: 'Kick from Lobby', icon: '\u2715', danger: true }],
-      });
-    }
+    addHostActions();
 
     // 4. Staff moderation actions (respecting role hierarchy)
     const viewerRank = roleRank(v.selfRole);
@@ -1851,10 +1852,8 @@
         toggleIgnorePlayer(name, true);
       } else if (actionId === 'unignore') {
         toggleIgnorePlayer(name, false);
-      } else if (actionId === 'lobby-kick') {
-        if (ctx && typeof ctx.kickLobbySeat === 'function' && Number.isInteger(player.seatIndex)) {
-          ctx.kickLobbySeat(player.seatIndex, name);
-        }
+      } else if (actionId === 'lobby-swap' || actionId === 'lobby-host' || actionId === 'lobby-kick') {
+        if (typeof player.onSeatAction === 'function') player.onSeatAction(actionId);
       } else if (actionId === 'delete-message') {
         if (Number.isInteger(player.lineId) && player.lineId > 0) {
           if (ctx && typeof ctx.requestDeleteMessage === 'function') {

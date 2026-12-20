@@ -144,6 +144,7 @@ class FakeElement {
     if (!this.listeners[type]) return;
     this.listeners[type] = this.listeners[type].filter((f) => f !== fn);
   }
+  remove() { this.parentNode?.removeChild(this); }
   dispatch(type, ev = {}) {
     const list = (this.listeners[type] || []).slice();
     for (const fn of list) fn({ target: this, stopPropagation() {}, preventDefault() {}, ...ev });
@@ -209,6 +210,7 @@ function makeLobbyHarness(opts = {}) {
     roomChatSub,
   };
   const doc = {
+    body: new FakeElement('body'),
     activeElement: null,
     createTextNode: (t) => new FakeElement('#text', '', String(t)),
   };
@@ -355,7 +357,7 @@ function makeLobbyHarness(opts = {}) {
     },
     SEAT_META,
     state,
-    chatPlusCtrl: null,
+    chatPlusCtrl: opts.chatPlusCtrl || null,
     $: (id) => domNodes[id] || new FakeElement('div'),
     el: (tag, cls, text) => new FakeElement(tag, cls, text),
     clearNode: (n) => { while (n.children.length > 0) n.removeChild(n.children[0]); },
@@ -869,4 +871,62 @@ test('Issue #96: showToast enforces strictly 1 toast in place, resets dismiss ti
   assert.equal(globalChatStatus.classList.contains('hidden'), false);
   assert.match(globalChatStatus.textContent, /Offline/);
   assert.equal(globalChatStatus.dataset.retryable, '1');
+});
+
+test('#519 host menu targets the displayed human and rejects stale actions', () => {
+  let player;
+  const h = makeLobbyHarness({
+    connected: true,
+    seats: [{ role: 'you' }, { role: 'human', name: 'LongPlayerName' }],
+    chatPlusCtrl: { openPlayerMenu: (p) => { player = p; } },
+  });
+  const client = new h.NET.LobbyClient({ code: 'room-1' });
+  client.status = 'online';
+  client.room = makeRoomMsg();
+  const calls = [];
+  client.remove = (...args) => calls.push(['kick', ...args]);
+  client.transferLeader = (...args) => calls.push(['host', ...args]);
+  h.state.lobbyClient = client;
+  h.state.lobby.serverRoom = client.room;
+  h.state.lobby.customColors = ['aa2233', 'ff4455', '', ''];
+  h.out.renderSeatCards();
+  const card = h.domNodes.seatGrid.children[1];
+  const bar = card.querySelector('.seat-occupant-bar');
+  assert.equal(bar.children.length, 2);
+  assert.equal(bar.children[0].textContent, 'LongPlayerName');
+  assert.ok(card.querySelector('.seat-color-bar'));
+  bar.querySelector('button').dispatch('click');
+  player.onSeatAction('lobby-swap');
+  assert.deepEqual(h.moveCalls, [{ from: 0, to: 1, guard: 12345 }]);
+  assert.equal(h.state.lobby.customColors[0], 'ff4455');
+  player.onSeatAction('lobby-host');
+  player.onSeatAction('lobby-kick');
+  client.room.leader = 1;
+  player.onSeatAction('lobby-kick');
+  client.room.leader = 0;
+  client.guardNow = () => 999;
+  player.onSeatAction('lobby-host');
+  assert.deepEqual(calls, [['host', 1, 12345], ['kick', 1, 12345]]);
+});
+
+test('#519 Kicked rejection returns to the hub with a dedicated dismissible alert', async () => {
+  globalThis.AntsNameLetters = require('../../web/front/name_letters.js');
+  const net = require('../../web/front/lobby_net.js');
+  const h = makeLobbyHarness();
+  h.NET.LobbyClient = class extends net.LobbyClient {
+    connect() { this.status = 'online'; }
+  };
+  h.state.lobby.roomCode = 'room-1';
+  await h.out.connectLobbyClient({ code: 'room-1', visibility: 'public', isJoining: true });
+  h.state.lobbyClient.onReject(net.REJECT.Kicked);
+  assert.equal(h.state.activeView, 'hub');
+  assert.equal(h.state.lobby.roomCode, '');
+  assert.equal(h.state.lobbyClient, null);
+  const notice = h.doc.body.querySelector('.lobby-kick-notice');
+  assert.equal(notice.getAttribute('role'), 'alert');
+  assert.equal(notice.textContent, 'You were kicked from the lobby by the host.');
+  h.clock.advance(4000);
+  assert.equal(h.doc.body.children.length, 1);
+  notice.dispatch('click');
+  assert.equal(h.doc.body.children.length, 0);
 });

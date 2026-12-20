@@ -1682,11 +1682,6 @@
           const nextSlot = (state.hub.layout && state.hub.layout.firstAvailableSlot) || 1;
           openUnifiedLobby({ visibility: visibility === 'invite' ? 'invite' : 'public', slotNumber: nextSlot });
         },
-        kickLobbySeat: (seatIdx) => {
-          if (state.lobbyClient && state.lobbyClient.canAct()) {
-            state.lobbyClient.remove(seatIdx, state.lobbyClient.guardNow());
-          }
-        },
         switchTheme: (themeId) => {
           state.settings.theme = applyTheme(themeId);
           platform.saveSettings({ theme: state.settings.theme }).catch(() => {});
@@ -4724,8 +4719,15 @@
       state.lobby.roomCode = '';
       state.lobby.slotNumber = null;
       state.lobby.customColors = ['', '', '', ''];
-      showToast('You were removed from the lobby by the host.', true);
       setActiveView('hub');
+      // Keep the reason visible even if a hub status toast arrives immediately.
+      $('lobbyKickNotice')?.remove();
+      const notice = el('div', 'toast error lobby-kick-notice', 'You were kicked from the lobby by the host.');
+      notice.id = 'lobbyKickNotice';
+      notice.setAttribute('role', 'alert');
+      notice.addEventListener('click', () => notice.remove());
+      document.body.appendChild(notice);
+      setTimeout(() => notice.remove(), 7000);
       sendHubPresence(true);
       pollHubState();
     });
@@ -6388,7 +6390,23 @@
       // Occupied by another online human player
       if (mode === 'human') {
         const occupantName = seat.name || 'Player';
+        const client = state.lobbyClient;
+        const guard = isLeader && client && client.canAct() ? client.guardNow() : null;
         const seatPlayerInfo = {
+          onSeatAction(action) {
+            // The menu can outlive a room update or a leadership change.
+            if (guard === null || client !== state.lobbyClient || !client.canAct() ||
+                !client.isLeader() || client.guardNow() !== guard) return;
+            const from = state.lobby.youSeat;
+            if (action === 'lobby-swap' && client.move(from, idx, guard)) {
+              swapCustomColors(from, idx);
+              broadcastRoomColors();
+            } else if (action === 'lobby-host') {
+              client.transferLeader(idx, guard);
+            } else if (action === 'lobby-kick') {
+              client.remove(idx, guard);
+            }
+          },
           name: occupantName,
           state: 'wait',
           detail: 'In your lobby',
@@ -6411,39 +6429,6 @@
         nameSpan.title = seatPingTooltip ? `${seatPingTooltip} \u00b7 Right-click for options` : 'Right-click for player options';
         bar.appendChild(nameSpan);
 
-        const actions = el('div', 'seat-occupant-actions');
-        if (isLeader && state.lobbyClient && state.lobbyClient.canAct()) {
-          const swapBtn = el('button', 'seat-mini-btn', 'Swap');
-          swapBtn.type = 'button';
-          swapBtn.title = `Swap seats with ${occupantName}`;
-          swapBtn.addEventListener('click', () => {
-            if (!state.lobbyClient) return;
-            const ok = state.lobbyClient.move(state.lobby.youSeat, idx, state.lobbyClient.guardNow());
-            if (ok) {
-              swapCustomColors(state.lobby.youSeat, idx);
-              broadcastRoomColors();
-            }
-          });
-          actions.appendChild(swapBtn);
-
-          const makeHostBtn = el('button', 'seat-mini-btn', 'Make Host');
-          makeHostBtn.type = 'button';
-          makeHostBtn.title = `Transfer lobby ownership to ${occupantName}`;
-          makeHostBtn.addEventListener('click', () => {
-            if (!state.lobbyClient || typeof state.lobbyClient.transferLeader !== 'function') return;
-            state.lobbyClient.transferLeader(idx, state.lobbyClient.guardNow());
-          });
-          actions.appendChild(makeHostBtn);
-
-          const kickBtn = el('button', 'seat-mini-btn danger', 'Kick');
-          kickBtn.type = 'button';
-          kickBtn.title = `Remove ${occupantName} from lobby`;
-          kickBtn.addEventListener('click', () => {
-            if (!state.lobbyClient) return;
-            state.lobbyClient.remove(idx, state.lobbyClient.guardNow());
-          });
-          actions.appendChild(kickBtn);
-        }
         if (chatPlusCtrl) {
           const menuBtn = el('button', 'seat-mini-btn', '\u22ef');
           menuBtn.type = 'button';
@@ -6453,9 +6438,8 @@
             ev.stopPropagation();
             chatPlusCtrl.openPlayerMenu(seatPlayerInfo, menuBtn);
           });
-          actions.appendChild(menuBtn);
+          bar.appendChild(menuBtn);
         }
-        if (actions.firstChild) bar.appendChild(actions);
 
         controlRow.appendChild(bar);
         controlRow.appendChild(colorBar);
