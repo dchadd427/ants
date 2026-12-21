@@ -366,22 +366,25 @@ int main() {
         ASSERT_FALSE(sim.has_news_event(0, strings::kCantGoThere));
     } TEST_END();
 
-    TEST_CASE("4.2 an ant that stands on the entrance heals nothing and is no refusal: it is an ordinary ant that holds the door (a hatch waits for it) and walks out on an ordinary order") {
-        SimulationEngine sim;
-        make_world(sim, Rules::Closed187);
-        sim.set_player_eggs(0, 1);
-        const uint32_t id = sim.spawn_unit(0, AntType::Worker, TileCoord{21, 21});
-        sim.get_unit(id).hp = 3;
-        ASSERT_EQ(static_cast<int>(sim.try_hatch(0, AntType::Worker, true)), static_cast<int>(SimulationEngine::HatchResult::Started));
-        run_ticks(sim, 260);                                                                 // 13 s: the hatch has looked again and again, and found the door taken
-        ASSERT_EQ(sim.get_world_state().ants.size(), 1u);
-        ASSERT_EQ(sim.get_unit(id).hp, 3);
-        sim.clear_news_events();
-        sim.apply_command(click(0, CommandType::GroupMove, 26, 26, {id}));
-        ASSERT_FALSE(sim.has_news_event(0, strings::kCantGoThere));
-        run_ticks(sim, 200);
-        ASSERT_EQ(sim.get_world_state().ants.size(), 2u);                                    // it walked out, and the egg hatched at the next look
-        ASSERT_EQ(sim.get_unit(id).hp, 3);
+    TEST_CASE("4.2 a doorway blocker stays unhealed and delays hatching until it moves or rally rules clear it") {
+        for (bool rally : {false, true}) {
+            SimulationEngine sim;
+            make_world(sim, Rules::Closed187);
+            sim.set_rally_rules(rally);
+            sim.set_player_eggs(0, 1);
+            const uint32_t id = sim.spawn_unit(0, AntType::Worker, TileCoord{21, 21});
+            sim.get_unit(id).hp = 3;
+            ASSERT_EQ(static_cast<int>(sim.try_hatch(0, AntType::Worker, true)), static_cast<int>(SimulationEngine::HatchResult::Started));
+            run_ticks(sim, 260);                                                                 // Only legacy rules leave an idle blocker on the entrance.
+            ASSERT_EQ(sim.get_world_state().ants.size(), rally ? 2u : 1u);
+            ASSERT_EQ(sim.get_unit(id).hp, 3);
+            sim.clear_news_events();
+            sim.apply_command(click(0, CommandType::GroupMove, 26, 26, {id}));
+            ASSERT_FALSE(sim.has_news_event(0, strings::kCantGoThere));
+            run_ticks(sim, 200);
+            ASSERT_EQ(sim.get_world_state().ants.size(), 2u);                                    // it walked out, and the egg hatched at the next look
+            ASSERT_EQ(sim.get_unit(id).hp, 3);
+        }
     } TEST_END();
 
     TEST_CASE("4.3 the end rule does not know the hill: an ant that stands on its entrance is an ant of its team (the match goes on, and it is counted for the page of the results); walked out and killed, it ends the match") {

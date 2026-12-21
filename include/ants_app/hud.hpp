@@ -868,6 +868,10 @@ private:
     int32_t drag_curr_y_{0};
 
     // Hatch & Incubation
+    enum class HillPlacement { None, Rally, Queue };
+    HillPlacement placement_{HillPlacement::None};
+    LayoutRect placement_button(HillPlacement mode) const noexcept;
+    void render_placement_buttons(IRenderer& renderer) const;
     UIButton hatch_button_{};
 
     // Action buttons

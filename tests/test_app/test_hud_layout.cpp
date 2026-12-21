@@ -22,14 +22,17 @@ static void test_hill_order_visibility(const assets::AssetArchive& arc) {
             for (const auto& fill : rr.fills) {
                 if (fill.w == 13 && fill.h == 9 && fill.color.a == 220) flag = true;
                 if (fill.w == 2 && fill.h == 2 && fill.color.a == 160) dots = true;
-            }
-            for (const auto& rect : rr.rects) {
-                if (rect.w == 11 && rect.h == 11 && rect.color.a == 220) queue = true;
+                if (fill.w == 21 && fill.h == 19 && fill.color.a == 220) queue = true;
             }
             const std::string label = std::string(modern ? "3D " : "2D ") + selection;
             check(flag == visible, label + " rally flag");
             check(dots == visible, label + " dotted line");
             check(queue == visible, label + " queue marker");
+            for (const char* name : {"Rally Point", "Base Queue"}) {
+                bool found = false;
+                for (const auto& draw : rr.texts) if (draw.text == name) found = true;
+                check(found == visible, label + " " + name + " button");
+            }
         };
         hud.select_base(0);
         expect_orders(true, "own hill");

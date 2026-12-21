@@ -142,6 +142,29 @@ int main() {
         ASSERT_EQ(sim.get_unit(id + 1).pos, (TileCoord{30, 25}));
     } TEST_END();
 
+    TEST_CASE("Hill points clamp and snap to the nearest legal tile") {
+        SimulationEngine sim;
+        make_world(sim);
+        Command cmd;
+        cmd.issuer = 0;
+        cmd.type = CommandType::SetQueuePoint;
+        auto place = [&](int16_t x, int16_t y) {
+            cmd.tile_x = x;
+            cmd.tile_y = y;
+            sim.apply_command(cmd);
+            const auto& orders = sim.get_world_state().hill_orders[0];
+            return cmd.type == CommandType::SetQueuePoint ? orders.queue : orders.rally;
+        };
+        ASSERT_EQ(place(16, 27), (TileCoord{16, 27}));
+        ASSERT_EQ(place(59, 0), (TileCoord{27, 16}));
+        sim.grid_mut().set_terrain(27, 21, TERRAIN_WATER);
+        ASSERT_EQ(place(50, 21), (TileCoord{27, 20}));
+        cmd.type = CommandType::SetRallyPoint;
+        ASSERT_EQ(place(27, 21), (TileCoord{26, 21}));
+        sim.grid_mut().get_cell_mut(30, 30).static_solid = true;
+        ASSERT_EQ(place(30, 30), (TileCoord{30, 29}));
+    } TEST_END();
+
     TEST_CASE("A second returning worker stages at the selected perimeter tile") {
         SimulationEngine sim;
         make_world(sim);
@@ -174,11 +197,6 @@ int main() {
         }
         const auto hash = sim.state_hash().total;
         cmd.tile_x = -1;
-        sim.apply_command(cmd);
-        cmd.tile_x = 31;
-        sim.apply_command(cmd);
-        cmd.type = CommandType::SetQueuePoint;
-        cmd.tile_x = 36;
         sim.apply_command(cmd);
         ASSERT_EQ(sim.state_hash().total, hash);
         uint32_t id = 0;

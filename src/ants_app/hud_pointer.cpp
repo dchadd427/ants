@@ -16,6 +16,7 @@ namespace ants::app {
 void HUD::select_ant(uint32_t ant_id, bool is_multi) {
     selected_ant_id_ = ant_id;
     selected_ant_ids_.clear();
+    placement_ = HillPlacement::None;
     selected_base_team_id_ = -1;
     is_multi_select_mode_ = is_multi;
     if (ant_id != 0) {
@@ -26,6 +27,7 @@ void HUD::select_ant(uint32_t ant_id, bool is_multi) {
 }
 
 void HUD::select_base(int32_t team_id) noexcept {
+    placement_ = HillPlacement::None;
     selected_base_team_id_ = team_id;
     selected_ant_id_ = 0;
     selected_ant_ids_.clear();
@@ -37,6 +39,7 @@ void HUD::select_base(int32_t team_id) noexcept {
 void HUD::clear_selection() noexcept {
     selected_ant_id_ = 0;
     selected_ant_ids_.clear();
+    placement_ = HillPlacement::None;
     selected_base_team_id_ = -1;
     is_multi_select_mode_ = false;
     selection_status_pending_ = true;      // every deselect clears the status text (FUN_01028c44)
@@ -56,6 +59,7 @@ bool HUD::is_shift_held() const noexcept {
 void HUD::select_all_friendly(const sim::WorldState& world) {
     // Ctrl+A (0x1026237): FUN_01028c44(0), then every ant of the player's own table is added (no state filter); panel 3 for one, 4 for several,
     // and the ready voice of the first one
+    placement_ = HillPlacement::None;
     selected_base_team_id_ = -1;
     selected_ant_ids_.clear();
     for (const auto& ant : world.ants) {
@@ -103,6 +107,7 @@ void HUD::select_ants_in_rect(int32_t x1, int32_t y1, int32_t x2, int32_t y2, co
         for (uint32_t id : picked) {
             if (std::find(selected_ant_ids_.begin(), selected_ant_ids_.end(), id) == selected_ant_ids_.end()) selected_ant_ids_.push_back(id);
         }
+        placement_ = HillPlacement::None;
         selected_base_team_id_ = -1;
         selected_ant_id_ = selected_ant_ids_.front();
         is_multi_select_mode_ = true;                      // panel 4 whatever the count: 0x1027731 calls FUN_01027f07 with mode 4 for any non-empty pick, and the
@@ -115,6 +120,7 @@ void HUD::select_ants_in_rect(int32_t x1, int32_t y1, int32_t x2, int32_t y2, co
 
     // Otherwise the old selection is cleared first, even when nothing is picked (dragging over empty ground deselects)
     selected_ant_ids_ = std::move(picked);
+    placement_ = HillPlacement::None;
     selected_base_team_id_ = -1;
     selected_ant_id_ = selected_ant_ids_.empty() ? 0 : selected_ant_ids_.front();
     is_multi_select_mode_ = selected_ant_ids_.size() > 1;
@@ -201,6 +207,32 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
     if (modern_3d_hud_) {
         const auto& world = world_of(sim);
         sync_hud_3d_world(world);
+    }
+    if (!view_only_ && selected_base_team_id_ == local_player_id_) {
+        if (button == SDL_BUTTON_RIGHT && placement_ != HillPlacement::None) {
+            placement_ = HillPlacement::None;
+            right_capture_ = 0;
+            return true;
+        }
+        if (button == SDL_BUTTON_LEFT) {
+            for (auto mode : {HillPlacement::Rally, HillPlacement::Queue}) {
+                if (!placement_button(mode).contains(x, y)) continue;
+                placement_ = placement_ == mode ? HillPlacement::None : mode;
+                play_sfx(sim::SoundID::ButtonClick);
+                swallow_release_ = true;
+                return true;
+            }
+            if (placement_ != HillPlacement::None && (over_minimap(x, y) || over_ground(x, y, camera, sim.grid()))) {
+                pointer_right_click(sim, camera, over_minimap(x, y) ? 2 : 1, x, y, x, y, placement_ == HillPlacement::Queue);
+                placement_ = HillPlacement::None;
+                swallow_release_ = true;
+                return true;
+            }
+        }
+    }
+
+    if (modern_3d_hud_) {
+        const auto& world = world_of(sim);
         hud_3d::ReplayDockCommand dock_cmd{};
         if (hud_3d_.handle_replay_mouse_down(x, y, button, dock_cmd)) {
             hud_3d_pointer_captured_ = true;
@@ -233,6 +265,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
             right_press_x_ = x;
             right_press_y_ = y;
             right_capture_ = 2;
+            right_press_shift_ = is_shift_held() || (mod & KMOD_SHIFT) != 0;
             return true;
         }
         if (act == hud_3d::Action::StartChatDrag) {

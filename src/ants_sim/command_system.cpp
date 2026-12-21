@@ -102,15 +102,39 @@ CommandResult SimulationEngine::apply_command(const Command& cmd) {
                 point = {-1, -1};
             } else {
                 const auto& grid = impl_->grid_;
-                if (queue && (dx < -1 || dx > 4 || dy < -1 || dy > 4)) return res;
-                if (!movement::terrain_walkable(grid.terrain_class_at(target)) ||
-                    (grid.is_solid_object(target) && (queue || impl_->food_object_at(target) < 0))) return res;
-                for (const auto& other : grid.anthills()) {
-                    if (target.x >= other.x && target.x < other.x + 4 &&
-                        target.y >= other.y && target.y < other.y + 4) return res;
+                const int32_t left = queue ? std::max(0, hill->x - 4) : 0;
+                const int32_t top = queue ? std::max(0, hill->y - 4) : 0;
+                const int32_t max_x = static_cast<int32_t>(grid.width()) - 1;
+                const int32_t max_y = static_cast<int32_t>(grid.height()) - 1;
+                const int32_t right = queue ? std::min(max_x, hill->x + 7) : max_x;
+                const int32_t bottom = queue ? std::min(max_y, hill->y + 7) : max_y;
+                auto valid = [&](TileCoord t) {
+                    if (t == (queue ? orders.rally : orders.queue) ||
+                        !movement::terrain_walkable(grid.terrain_class_at(t)) ||
+                        (grid.is_solid_object(t) && (queue || impl_->food_object_at(t) < 0))) return false;
+                    for (const auto& other : grid.anthills()) {
+                        if (t.x >= other.x && t.x < other.x + 4 &&
+                            t.y >= other.y && t.y < other.y + 4) return false;
+                    }
+                    return true;
+                };
+                TileCoord best{std::clamp(target.x, left, right), std::clamp(target.y, top, bottom)};
+                if (!valid(best)) {
+                    // Row-major order breaks squared-distance ties identically on every peer.
+                    int64_t nearest = INT64_MAX;
+                    for (int32_t y = top; y <= bottom; ++y) {
+                        for (int32_t x = left; x <= right; ++x) {
+                            const int64_t rx = x - target.x, ry = y - target.y;
+                            const int64_t distance = rx * rx + ry * ry;
+                            if (distance < nearest && valid({x, y})) {
+                                best = {x, y};
+                                nearest = distance;
+                            }
+                        }
+                    }
+                    if (nearest == INT64_MAX) return res;
                 }
-                if (target == (queue ? orders.rally : orders.queue)) return res;
-                point = target;
+                point = best;
             }
             impl_->world_state_dirty_ = true;
             res.status = Status::Applied;
