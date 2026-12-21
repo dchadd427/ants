@@ -778,6 +778,60 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         ASSERT_FALSE(ms.teams_mode_expanded());
     } TEST_END();
 
+    TEST_CASE("MapSelect3D guest readiness follows the server and locks during start") {
+        using namespace ants::app::ui_3d;
+        ants::assets::AssetArchive archive;
+        MapSelect3D ms;
+        ms.enter(false);
+        ants::app::MapSelectScreen::RoomView room{};
+        room.networked = true;
+        room.is_host = false;
+        room.my_seat = 1;
+        room.seats[1] = {true, "Guest", ants::app::MapSelectScreen::Thumb::Good};
+        ms.set_room_view(room);
+        ms.set_local_seat(1);
+        ms.set_room_slot_states({ants::net::SlotState::Client, ants::net::SlotState::Client,
+                                 ants::net::SlotState::Empty, ants::net::SlotState::Empty});
+        LobbyRoomMeta meta{};
+        meta.lobby = true;
+        meta.seats[1].needs_ready = true;
+        meta.seats[1].is_desktop = true;
+        ms.set_lobby_room_meta(meta);
+        ButtonRecordingRenderer rec;
+        ms.render(rec, archive, 1280, 720, true);
+        ASSERT_TRUE(rec.has_text("Ready Up"));
+        ASSERT_TRUE(rec.has_text("Not Ready"));
+        const auto button = ms.current_layout(1280, 720).btn_start;
+        auto click = [&]() {
+            ms.on_mouse_down(button.x + 10, button.y + 10, SDL_BUTTON_LEFT, 1280, 720);
+            return ms.on_mouse_up(button.x + 10, button.y + 10, SDL_BUTTON_LEFT, 1280, 720);
+        };
+        const auto ready = click();
+        ASSERT_EQ(ready.kind, MapSelect3DActionKind::SetReady);
+        ASSERT_TRUE(ready.flag);
+        ASSERT_FALSE(ms.lobby_room_meta().seats[1].is_ready);
+        meta.seats[1].is_ready = true;
+        ms.set_lobby_room_meta(meta);
+        rec.clear();
+        ms.render(rec, archive, 1280, 720, true);
+        ASSERT_TRUE(rec.has_text("Ready (Click to Unready)"));
+        ASSERT_TRUE(rec.has_text("Ready"));
+        const auto unready = click();
+        ASSERT_EQ(unready.kind, MapSelect3DActionKind::SetReady);
+        ASSERT_FALSE(unready.flag);
+        ASSERT_EQ(ms.on_key(SDLK_RETURN, 0, false).kind, MapSelect3DActionKind::SetReady);
+        meta.starting = true;
+        ms.set_lobby_room_meta(meta);
+        ASSERT_EQ(click().kind, MapSelect3DActionKind::None);
+        meta.starting = false;
+        meta.lobby = false;
+        ms.set_lobby_room_meta(meta);
+        ASSERT_EQ(click().kind, MapSelect3DActionKind::None);
+        room.leader = true;
+        ms.set_room_view(room);
+        ASSERT_EQ(click().kind, MapSelect3DActionKind::StartMatch);
+    } TEST_END();
+
     TEST_CASE("MapSelect3D Custom Colony Color popover swatches, hex typing/paste/Enter, Reset, Esc/outside dismiss, live badges & guest lockout") {
         ants::assets::AssetArchive dummy_archive;
         ants::app::ui_3d::MapSelect3D ms;

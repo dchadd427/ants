@@ -532,7 +532,7 @@ void Application::sync_room_view() {
         meta.seat_teams = room.seat_teams;
         int unready_count = 0;
         std::string unready_name;
-        int web_launching = 0;
+        int launching = 0;
         int participants = 0;
         for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
             const net::SlotState st = slot_states[s];
@@ -547,7 +547,7 @@ void Application::sync_room_view() {
             sm.plan = room.plan[s];
             if (human) {
                 ++participants;
-                if (room.starting() && !room.seat_in_game(s)) ++web_launching;
+                if (room.starting() && !room.seat_in_game(s)) ++launching;
             } else if (room.lobby() && !room.fog && net::plan_fill_level(room.plan[s]) != net::FillLevel::None) {
                 ++participants;
             }
@@ -561,7 +561,7 @@ void Application::sync_room_view() {
         }
         if (meta.lobby) {
             if (meta.starting) {
-                meta.readiness_hint = web_launching > 0 ? "Starting - waiting for Web players..." : "Starting match...";
+                meta.readiness_hint = launching > 0 ? "Starting - waiting for players..." : "Starting match...";
             } else if (unready_count == 1) {
                 meta.readiness_hint = "Waiting for " + unready_name + " to Ready up";
             } else if (unready_count > 1) {
@@ -686,7 +686,9 @@ bool Application::room_mouse_up(int32_t /*x*/, int32_t /*y*/, uint8_t button) {
 // START on the leader's screen: the request goes to the server, which starts the match with the players who are in the room if it can. With fewer than two players the
 // answer is the host's: the can't-go cue (and nothing else: no message, no change of the screen); the room of the server has no thumbs to wait for.
 void Application::net_request_start() {
-    if (!net_ || !net_->request_start()) play_effect(sim::SoundID::CantGo);
+    if (net_ && net_->request_start()) return;
+    if (net_ && use_ui_3d()) net_->remind_unready();
+    play_effect(sim::SoundID::CantGo);
 }
 
 // A press on a player's row of the leader's screen (protocol 14): the player goes to the next color (NetGame::request_move_seat decides, and says nothing when the request is held back).

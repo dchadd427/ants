@@ -284,11 +284,15 @@ public:
     bool request_name(const std::string& name, const std::string& pass = std::string());
     /// Protocol 27: non-leader page guest in an open lobby room toggles Ready state (paced client-side).
     bool request_ready(bool ready);
+    /// Native setup can play on this machine. Switch the lobby seat to a game on START and back on cancellation.
+    void enable_lobby_handoff() noexcept { lobby_handoff_ = true; }
     /// The leader asks the server to start the match now with the players who are in the room (StartRequest). False (nothing is sent) when this machine is not the leader, the
     /// room is not open, or fewer than two players are in it: the same answer as the host's START gives when `start_match` refuses (the application plays the can't-go cue).
     /// True means the request was sent, not that the server will start: it starts at once when it can, otherwise nothing happens. It is also false while a SeatMove of this machine has not been
     /// answered (a second at most): the plan of bots follows the room's answer, so a START that went out before it would be for the colors as they were, with the player already moved.
     bool request_start();
+    /// Explicit START click only. Remind unready guests through the shared room chat.
+    bool remind_unready();
     /// The leader of a server's room puts the player of seat `from` in seat `to` (protocol 14, SeatMove; the swap is protocol 15's): an empty seat takes the player, and the guest that holds the seat
     /// changes places with it (the room acts only when it still seats its people as this machine shows them: the request carries the seating's guard). The leader may move itself. One request goes
     /// out and the next waits: half a second at least (a double click is one press; its second one would act on the rows as the first left them), and until the room shows the change or a second
@@ -547,6 +551,7 @@ private:
     /// turns than it holds; the machine starts the match from nothing with the same key (begin_reload), once per match. True when it did; false: the session ended some other way (end_lost_match)
     bool reload_after_bad_request();
     void begin_reload();
+    void reconnect_lobby(const SeatKey& key);
     void end_lost_match();
     /// The key of the seat: handed out (on_key) and let go of (on_forget_key), once per key
     void announce_key(const SeatKey& key, uint8_t seat);
@@ -590,6 +595,7 @@ private:
     JoinTarget target_;                     // client: how the first link was made (join, join_url)
     std::string name_pass_;                 // client: the hub's pass for the name (set_name_pass), told in every Hello
     uint8_t platform_{native_platform()};   // client: what the Hello says this machine is (set_platform)
+    bool lobby_handoff_{false};
     uint8_t client_kind_{kClientGame};      // client: kClientGame or kClientPage (set_client_kind)
     std::optional<CreateBlock> create_;     // client: the room that the Hello would make when the server has none of this code (set_create)
     struct ClientPacer {
@@ -605,6 +611,7 @@ private:
     ClientPacer pace_remove_;
     ClientPacer pace_visibility_;
     ClientPacer pace_ready_;
+    ClientPacer pace_reminder_;
     bool way_back_{false};                  // client: the session was built to come back by itself (a dedicated server's room that gave this machine a key)
     bool reload_used_{false};               // client: the BadRequest fallback (reload_after_bad_request) was taken in this match
     SeatKey join_key_{};                    // client: the key that the lobby's Hello showed (all zero: a new player)

@@ -122,6 +122,8 @@ struct Rematch {
     std::vector<Person> people;
 };
 
+inline constexpr char kReadyReminder[] = "[READY?] ";
+
 /// One line of the waiting room's chat (protocol 11). `seat` is the sender's seat, kRoomSender (255) for a line that the room itself said (a notice); `name` is the sender's name as the
 /// room showed it when the line arrived ("" for a notice).
 struct ChatLine {
