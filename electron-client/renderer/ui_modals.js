@@ -653,6 +653,8 @@
         : (ctx.platform && ctx.platform.DEFAULT_SETTINGS && Number.isFinite(ctx.platform.DEFAULT_SETTINGS.uiAudioVolume)
             ? ctx.platform.DEFAULT_SETTINGS.uiAudioVolume
             : 70);
+      settingsDraft.lobbySoundPack = s.lobbySoundPack || 'classic';
+      if ($('lobbySoundPack')) $('lobbySoundPack').value = settingsDraft.lobbySoundPack;
       settingsDraft.uiAudioVolume = uiAudioVol;
       settingsDraft.uiAudioMuted = Boolean(s.uiAudioMuted);
       settingsDraft.notifyJoinSound = s.notifyJoinSound !== false;
@@ -1240,6 +1242,7 @@
         hideTutorialBanner: Boolean(settingsDraft.hideTutorialBanner),
         closeAction: normalizeCloseAction(settingsDraft.closeAction),
         launchAtLogin: Boolean(settingsDraft.launchAtLogin),
+        lobbySoundPack: settingsDraft.lobbySoundPack,
         uiAudioVolume: $('sliderUiAudioVol')
           ? Math.max(0, Math.min(100, Math.round(Number($('sliderUiAudioVol').value) || 0)))
           : (Number.isFinite(Number(settingsDraft.uiAudioVolume)) ? Math.max(0, Math.min(100, Math.round(Number(settingsDraft.uiAudioVolume)))) : 70),
@@ -1549,6 +1552,17 @@
           setSwitchVisual($('toggleUiAudioMute'), settingsDraft.uiAudioMuted);
         });
       }
+      function previewPack() {
+        const { uiAudioVolume, uiAudioMuted, lobbySoundPack } = settingsDraft;
+        if (!uiAudioMuted && uiAudioVolume > 0 && lobbySoundPack !== 'muted') {
+          ctx.previewUiAudio?.(uiAudioVolume, lobbySoundPack);
+        }
+      }
+      $('lobbySoundPack')?.addEventListener('change', (ev) => {
+        settingsDraft.lobbySoundPack = ev.target.value;
+        previewPack();
+      });
+      $('previewLobbySound')?.addEventListener('click', previewPack);
       if ($('sliderUiAudioVol')) {
         $('sliderUiAudioVol').addEventListener('input', (ev) => {
           const v = Math.max(0, Math.min(100, Math.round(Number(ev.target.value) || 0)));
@@ -1558,9 +1572,7 @@
         $('sliderUiAudioVol').addEventListener('change', (ev) => {
           const v = Math.max(0, Math.min(100, Math.round(Number(ev.target.value) || 0)));
           settingsDraft.uiAudioVolume = v;
-          if (!settingsDraft.uiAudioMuted && v > 0 && ctx && typeof ctx.previewUiAudio === 'function') {
-            ctx.previewUiAudio(v);
-          }
+          previewPack();
         });
       }
       if ($('toggleNotifyJoinSound')) {

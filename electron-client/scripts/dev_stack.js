@@ -4624,6 +4624,7 @@ function createDevHub(hubOpts) {
         scrollSpeed: [0, 99], cursorSize: [0, 99], startCardSeconds: [0, 30],
       };
       const ENUMS = {
+        lobbySoundPack: new Set(['classic', 'tactical', 'retro', 'soft', 'muted']),
         lobbyViewMode: new Set(['tiles', 'list']),
         antHealth: new Set(['hurt', 'all', 'off']),
         antHealthStyle: new Set(['bar', 'number']),
@@ -6164,6 +6165,7 @@ async function main() {
       p === '/match_detail.js' ||
       p === '/match_history.js' ||
       p === '/map_picker.js' ||
+      p === '/lobby_audio.js' ||
       p === '/chat_plus.js' ||
       p === '/chat_images.js' ||
       p === '/chat_talk.js' ||

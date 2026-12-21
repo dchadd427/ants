@@ -877,6 +877,19 @@
                   </div>
                   <input id="sliderUiAudioVol" class="ui-range" type="range" min="0" max="100" value="70" />
                 </div>
+                <div class="slider-row">
+                  <label class="rule-label" for="lobbySoundPack">Lobby Sound Pack</label>
+                  <div class="slider-head">
+                    <select id="lobbySoundPack" class="ui-select">
+                      <option value="classic">Classic Chimes (Enhanced)</option>
+                      <option value="tactical">Crisp Tactical</option>
+                      <option value="retro">Retro Colony</option>
+                      <option value="soft">Soft Minimal</option>
+                      <option value="muted">Muted</option>
+                    </select>
+                    <button id="previewLobbySound" class="btn-sm btn-ghost" type="button">Preview</button>
+                  </div>
+                </div>
                 <div class="s-divider"></div>
                 <div class="toggle-row">
                   <div>
@@ -1725,6 +1738,7 @@
   <script src="gamepad_ui.js"></script>
   <script src="ui_modals.js"></script>
   <script src="chat_images.js"></script>
+  <script src="lobby_audio.js"></script>
   <script src="chat_plus.js"></script>
   <script src="chat_talk.js"></script>
   <script src="desktop_handoff.js"></script>

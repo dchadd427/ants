@@ -1295,6 +1295,7 @@
         isWsConnected: () => Boolean(state.wsConnected && state.ws && state.ws.readyState === WebSocket.OPEN),
         isSoundMuted: () => Boolean(state.chatChimeMuted || (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked())),
         getUiAudioSettings: () => ({
+          lobbySoundPack: state.settings.lobbySoundPack,
           uiAudioVolume: state.settings.uiAudioVolume,
           uiAudioMuted: Boolean(state.settings.uiAudioMuted),
           notifyJoinSound: state.settings.notifyJoinSound !== false,
@@ -1535,9 +1536,9 @@
       }
       return { signedIn: false };
     },
-    previewUiAudio: (volumePercent) => {
+    previewUiAudio: (volumePercent, pack) => {
       if (chatPlusCtrl && typeof chatPlusCtrl.previewUiAudio === 'function') {
-        chatPlusCtrl.previewUiAudio(volumePercent);
+        chatPlusCtrl.previewUiAudio(volumePercent, pack);
       }
     },
     getDefaultGuestName: () => getDefaultGuestName(),
@@ -1564,6 +1565,7 @@
     },
     onSettingsSaved: (nextSettings, nextGameSettings) => {
       state.settings = { ...platform.DEFAULT_SETTINGS, ...(nextSettings || {}) };
+      syncLobbySoundPack();
       state.settings.theme = applyTheme(state.settings.theme);
       state.gameSettings = {
         ...state.gameSettings,
@@ -1595,6 +1597,7 @@
       const nextSettings = res && res.settings ? res.settings : platform.DEFAULT_SETTINGS;
       const nextGame = res && res.gameSettings ? res.gameSettings : platform.DEFAULT_GAME_SETTINGS;
       state.settings = { ...platform.DEFAULT_SETTINGS, ...nextSettings };
+      syncLobbySoundPack();
       state.gameSettings = { ...platform.DEFAULT_GAME_SETTINGS, ...nextGame };
       state.settings.theme = applyTheme(state.settings.theme);
       state.chatChimeMuted = false;
@@ -1715,6 +1718,13 @@
     }
   }
 
+  function syncLobbySoundPack() {
+    const audio = window.AntsLobbyAudio;
+    if (!audio) return;
+    state.settings.lobbySoundPack = audio.normalizePack(state.settings.lobbySoundPack);
+    try { localStorage.setItem(audio.storageKey, state.settings.lobbySoundPack); } catch (_err) {}
+  }
+
   function buildCloudSettingsSnapshot() {
     const s = state.settings || {};
     const g = state.gameSettings || {};
@@ -1722,6 +1732,7 @@
       theme: typeof s.theme === 'string' && s.theme ? s.theme : 'colony-obsidian',
       lobbyViewMode: state.lobbyViewMode === 'list' ? 'list' : 'tiles',
       hideTutorialBanner: Boolean(s.hideTutorialBanner || g.hideTutorialBanner),
+      lobbySoundPack: s.lobbySoundPack,
       uiAudioVolume: Number.isFinite(Number(s.uiAudioVolume)) ? Math.max(0, Math.min(100, Math.round(Number(s.uiAudioVolume)))) : 70,
       uiAudioMuted: Boolean(s.uiAudioMuted),
       notifyJoinSound: s.notifyJoinSound !== false,
@@ -1789,7 +1800,7 @@
       const clientPatch = {};
       const gamePatch = {};
       const CLIENT_KEYS = [
-        'theme', 'lobbyViewMode', 'hideTutorialBanner', 'uiAudioVolume', 'uiAudioMuted',
+        'theme', 'lobbyViewMode', 'hideTutorialBanner', 'uiAudioVolume', 'lobbySoundPack', 'uiAudioMuted',
         'notifyJoinSound', 'notifyLeaveSound', 'notifyLobbyChatSound', 'startCardSeconds',
         'zoomEnabled', 'showFps', 'showPing',
       ];
@@ -1811,6 +1822,7 @@
       }
       if (Object.keys(clientPatch).length > 0) {
         state.settings = { ...state.settings, ...clientPatch };
+        syncLobbySoundPack();
         if (clientPatch.theme) state.settings.theme = applyTheme(clientPatch.theme);
         if (clientPatch.lobbyViewMode) applyLobbyViewMode(clientPatch.lobbyViewMode, false);
         if (Number.isInteger(clientPatch.startCardSeconds)) state.lobby.countdown = clientPatch.startCardSeconds;
@@ -4503,6 +4515,7 @@
     client.on('starting', async () => {
       if (client !== state.lobbyClient || state.lobby.starting) return;
       state.lobby.starting = true;
+      chatPlusCtrl?.playStartChime?.();
       const fromExternal = Boolean(state.lobby.fromExternal);
       state.lobby.fromExternal = false;
       const seat = client.seat;
@@ -11240,6 +11253,7 @@
     state.devUser = (state.platformInfo && state.platformInfo.devUser) || '';
     syncProtocolMismatchGuard();
     state.settings = { ...platform.DEFAULT_SETTINGS, ...(loadedSettings || {}) };
+    syncLobbySoundPack();
     state.settings.theme = applyTheme(state.settings.theme);
     state.lobby.countdown = Number.isInteger(state.settings.startCardSeconds) ? state.settings.startCardSeconds : 10;
     state.maps = Array.isArray(maps) ? maps : [];
