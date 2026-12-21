@@ -852,6 +852,58 @@ NetOverlayLayout Application::overlay_layout(const NetOverlayLine& line) const {
     return net_overlay_layout(area, net_overlay_metrics(line), line.vote.open);
 }
 
+// The vote block's keys (default F2 keep waiting, F3 continue without player; customizable via HotkeyMap).
+bool Application::handle_vote_key(const SDL_KeyboardEvent& key) {
+    const bool is_wait = hotkeys_.matches(HotkeyAction::VoteWait, key.keysym.sym, key.keysym.mod);
+    const bool is_cont = !is_wait && hotkeys_.matches(HotkeyAction::VoteContinue, key.keysym.sym, key.keysym.mod);
+    if (!is_wait && !is_cont) return false;
+    if (state_ != AppState::Playing || scorecard_.is_open() || !network_active()) return false;
+    if (hud_.is_modal_open() && !hud_.is_match_start_modal_active()) return false;               // a dialog takes every key
+    if (!net_->pause_info().vote_open) return false;
+    const bool unmodified_printable = (key.keysym.mod & (KMOD_CTRL | KMOD_GUI | KMOD_ALT)) == 0 &&
+                                      key.keysym.sym >= 32 && key.keysym.sym <= 126;
+    if (unmodified_printable && hud_.chat_takes_text()) return false;
+    if (key.repeat == 0) net_->vote(is_wait, false, vote_level_);
+    return true;
+}
+
+// The vote block's buttons are the button class of the original's screens: the press captures, the release inside the same button is the choice, and what the button took never reaches the map
+bool Application::handle_vote_mouse(const SDL_MouseButtonEvent& button) {
+    if (state_ != AppState::Playing || scorecard_.is_open() || !network_active()) return false;
+    const bool down = button.type == SDL_MOUSEBUTTONDOWN;
+    if (hud_.is_modal_open() || game_menu_open_) {
+        if (!down && button.button == SDL_BUTTON_LEFT && vote_press_.captured) {
+            vote_press_ = {};
+            return true;
+        }
+        return false;
+    }
+    if (button.button != SDL_BUTTON_LEFT) {
+        if (!disconnect_modal_) return false;
+        if (down) {
+            SDL_KeyboardEvent key{};
+            key.keysym.sym = hotkey_keycode_for_mouse_button(button.button);
+            key.keysym.mod = static_cast<uint16_t>(SDL_GetModState());
+            if (key.keysym.sym != 0 && !handle_vote_key(key) &&
+                hotkeys_.matches(HotkeyAction::QuitDialog, key.keysym.sym, key.keysym.mod)) hud_.open_quit_dialog();
+        }
+        return true;
+    }
+    if (!disconnect_modal_ && !vote_press_.captured && !net_->pause_info().vote_open) return false;
+    const NetOverlayLine line = net_overlay_now();
+    DisconnectAction choice{};
+    const bool consumed = vote_press_.pointer(overlay_layout(line), line.subject, down, button.x, button.y, choice);
+    const auto previous_level = vote_level_;
+    if (choice == DisconnectAction::Easy) vote_level_ = net::FillLevel::Easy;
+    if (choice == DisconnectAction::Medium) vote_level_ = net::FillLevel::Medium;
+    if (choice == DisconnectAction::Hard) vote_level_ = net::FillLevel::Hard;
+    if (vote_level_ != previous_level && line.vote.go_on_pressed) net_->vote(false, false, vote_level_);
+    if (choice == DisconnectAction::NoBot) net_->vote(false, true);
+    if (choice == DisconnectAction::Leave) hud_.open_quit_dialog();
+    if (choice == DisconnectAction::Wait || choice == DisconnectAction::Continue) net_->vote(choice == DisconnectAction::Wait, false, vote_level_);
+    return consumed;
+}
+
 Application::NetVoteButtons Application::net_vote_buttons() const {
     NetVoteButtons out;
     const NetOverlayLine line = net_overlay_now();
