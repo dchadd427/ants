@@ -75,6 +75,10 @@ class ThePage(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed: the page's code for the hotkey buttons was NOT run (tests/scripts/web_touch_keys_check.js)")
 class ThePagesOwnCode(unittest.TestCase):
+    def test_virtual_gamepad(self):
+        check = os.path.join(REPO, "tests", "scripts", "web_virtual_gamepad.test.js")
+        subprocess.run([shutil.which("node"), "--test", check], check=True, timeout=60)
+
     def test_the_buttons_with_fakes_for_the_page(self):
         done = subprocess.run([shutil.which("node"), CHECK, SCRIPT], capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

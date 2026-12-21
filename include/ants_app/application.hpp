@@ -1155,6 +1155,9 @@ private:
     std::function<uint32_t()> touch_clock_;                // set_touch_clock: a test's clock (empty: SDL's ticks)
     uint32_t touch_feedbacks_{0};
     GamepadModel gamepad_{};                               // SDL2 controller state machine (camera pan, virtual cursor, box-select, ping wheel, menu nav)
+#ifdef __EMSCRIPTEN__
+    bool virtual_gamepad_active_{false};
+#endif
     SDL_GameController* game_controller_{nullptr};
     SDL_JoystickID gamepad_instance_id_{-1};
     bool catch_up_forced_{false};                          // force_catch_up_screen_for_test

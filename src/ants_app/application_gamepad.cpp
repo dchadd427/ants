@@ -8,6 +8,16 @@
 #include "ants_app/gamepad.hpp"
 #include "ants_app/renderer.hpp"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+
+// One poll per game frame. A negative mask means the overlay is disconnected.
+EM_JS(int, sample_touch_pad, (float* axes), {
+    var pad = typeof window !== "undefined" && window.antsVirtualPad;
+    return pad ? pad.sample(HEAPF32, axes >> 2) : -1;
+});
+#endif
+
 namespace ants::app {
 
 namespace {
@@ -95,6 +105,9 @@ void Application::open_first_gamepad() {
 
 void Application::handle_gamepad_device_event(const SDL_Event& event) {
     if (event.type == SDL_CONTROLLERDEVICEADDED) {
+#ifdef __EMSCRIPTEN__
+        if (virtual_gamepad_active_) return;  // Rescan on return to physical input.
+#endif
         if (game_controller_ == nullptr && SDL_IsGameController(event.cdevice.which)) {
             SDL_GameController* opened = SDL_GameControllerOpen(event.cdevice.which);
             if (opened != nullptr) {
@@ -115,6 +128,9 @@ void Application::handle_gamepad_device_event(const SDL_Event& event) {
             SDL_GameControllerClose(game_controller_);
             game_controller_ = nullptr;
             gamepad_instance_id_ = -1;
+#ifdef __EMSCRIPTEN__
+            if (virtual_gamepad_active_) return;
+#endif
             gamepad_.set_connected(false);
             open_first_gamepad();
         }
@@ -129,7 +145,48 @@ void Application::cancel_gamepad_holds() {
 }
 
 void Application::update_gamepad(float dt) {
-    if (game_controller_ == nullptr || !window_focused_) return;
+    if (!window_focused_) return;
+#ifdef __EMSCRIPTEN__
+    float axes[4]{};
+    const int mask = sample_touch_pad(axes);
+    const bool use_touch = mask >= 0;
+    if (use_touch != virtual_gamepad_active_) {
+        cancel_gamepad_holds();
+        gamepad_.set_connected(false);
+        virtual_gamepad_active_ = use_touch;
+        if (!use_touch && !game_controller_) open_first_gamepad();
+        const char* name = game_controller_ ? SDL_GameControllerName(game_controller_) : nullptr;
+        if (use_touch || game_controller_) {
+            gamepad_.set_connected(true, use_touch ? "Virtual Xbox" : (name ? name : "Gamepad"));
+            gamepad_.sync_cursor(mouse_screen_x_, mouse_screen_y_);
+        }
+    }
+    if (use_touch) {
+        update_picture();
+        GamepadInputSnapshot snap;
+        snap.left_x = axes[0];
+        snap.left_y = axes[1];
+        snap.right_x = axes[2];
+        snap.right_y = axes[3];
+        snap.left_trigger = (mask & (1 << 6)) ? 1.f : 0.f;
+        snap.right_trigger = (mask & (1 << 7)) ? 1.f : 0.f;
+        // Standard browser button indices, with triggers handled as axes above.
+        constexpr GamepadButton buttons[] = {
+            GamepadButton::South, GamepadButton::East, GamepadButton::West, GamepadButton::North,
+            GamepadButton::LeftShoulder, GamepadButton::RightShoulder,
+            GamepadButton::Back, GamepadButton::Start, GamepadButton::LeftStick, GamepadButton::RightStick,
+            GamepadButton::DpadUp, GamepadButton::DpadDown, GamepadButton::DpadLeft, GamepadButton::DpadRight};
+        int index = 0;
+        for (auto button : buttons) {
+            if (index == 6) index = 8;
+            snap.set(button, (mask & (1 << index)) != 0);
+            ++index;
+        }
+        feed_gamepad_snapshot(snap, dt);
+        return;
+    }
+#endif
+    if (game_controller_ == nullptr) return;
     update_picture();
     gamepad_.set_picture_size(picture_.w, picture_.h);
     const GamepadInputSnapshot snap = sample_sdl_controller(game_controller_);
@@ -145,7 +202,16 @@ void Application::feed_gamepad_snapshot(const GamepadInputSnapshot& snap, float 
     const bool modal_or_menu = (game_menu_open_ || (menu_panel_ && menu_panel_->is_open()) ||
                                 (in_match && hud_.is_modal_open() && !hud_.countdown_takes_camera()));
     const bool ping_open = in_match && hud_.is_ping_wheel_active();
-    const std::vector<GamepadAction> actions = gamepad_.update(snap, dt, in_match, modal_or_menu, ping_open);
+    auto input = snap;
+#ifdef __EMSCRIPTEN__
+    // The left thumb navigates menus and drives the cursor (including ping aim)
+    // in matches. The physical model uses the opposite stick for that cursor.
+    if (virtual_gamepad_active_ && in_match && !modal_or_menu) {
+        std::swap(input.left_x, input.right_x);
+        std::swap(input.left_y, input.right_y);
+    }
+#endif
+    const std::vector<GamepadAction> actions = gamepad_.update(input, dt, in_match, modal_or_menu, ping_open);
     for (const GamepadAction& act : actions) {
         dispatch_gamepad_action(act);
     }

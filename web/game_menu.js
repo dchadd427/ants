@@ -473,6 +473,18 @@
             state.tab = id;
             var n = 0;
             if (id === 'controls') {
+                if (!watching && !page.replay && win.antsVirtualPad) {
+                    var pad = win.antsVirtualPad;
+                    var toggle = el('button', 'btn gm-pad', 'Virtual gamepad');
+                    toggle.type = 'button';
+                    function redraw() {
+                        toggle.textContent = 'Virtual gamepad: ' + (pad.get() ? 'On' : 'Off');
+                        toggle.setAttribute('aria-pressed', String(pad.get()));
+                    }
+                    toggle.addEventListener('click', function () { pad.set(!pad.get()); redraw(); });
+                    redraw();
+                    pane.appendChild(toggle);
+                }
                 pane.appendChild(controlsList(watching));
                 var ctrlRows = info.rows.filter(function (row) { return row.sec === 'controls'; });
                 if (ctrlRows.length) {
@@ -638,7 +650,7 @@
                 var kids = node.parentNode.children;
                 for (var i = 0; i < kids.length; i++) {
                     var k = kids[i];
-                    if (k === node || /^(script|link|style)$/i.test(k.tagName || '') || (k.hasAttribute && k.hasAttribute('inert'))) continue;
+                    if (k.id === 'virtual-pad' || k === node || /^(script|link|style)$/i.test(k.tagName || '') || (k.hasAttribute && k.hasAttribute('inert'))) continue;
                     k.setAttribute('inert', '');
                     behind.push(k);
                 }
