@@ -90,11 +90,22 @@
         document.documentElement.dataset.embed = '1';
     }
 
-    applyTheme(readQueryTheme() || readStoredTheme());
+    // The desktop hub is a file: parent of an HTTP(S) player. Only a
+    // framed replay or spectator with a known skin opts into desktop sync.
+    function desktopViewerTheme() {
+        if (!readQueryEmbed() || window.parent === window || window.location.pathname !== '/play') return '';
+        var query = new URLSearchParams(window.location.search);
+        if (!query.get('replay') && !query.get('spectate')) return '';
+        var theme = new URLSearchParams((window.location.hash || '').slice(1)).get('theme');
+        return isValidTheme(theme) ? normalizeTheme(theme) : '';
+    }
+
+    var desktopTheme = desktopViewerTheme();
+    applyTheme(desktopTheme || readQueryTheme() || readStoredTheme());
 
     try {
         window.addEventListener('storage', function (ev) {
-            if (!ev || ev.key !== STORAGE_KEY) return;
+            if (desktopTheme || !ev || ev.key !== STORAGE_KEY) return;
             applyTheme(ev.newValue ? readThemeFromJson(ev.newValue) : DEFAULT_THEME);
         });
     } catch (e) { /* storage listener unavailable */ }
@@ -105,7 +116,10 @@
             if (!ev.source || (ev.source !== window && ev.source !== window.parent && ev.source !== window.opener)) return;
             var expectedOrigin = window.location && window.location.origin;
             var isFileOrigin = window.location && window.location.protocol === 'file:' && ev.origin === 'null';
-            if (!isFileOrigin && (!expectedOrigin || expectedOrigin === 'null' || ev.origin !== expectedOrigin)) return;
+            var desktopParent = desktopTheme && ev.source === window.parent &&
+                (ev.origin === 'file://' || ev.origin === 'null');
+            if (desktopTheme && !desktopParent) return;
+            if (!desktopParent && !isFileOrigin && (!expectedOrigin || expectedOrigin === 'null' || ev.origin !== expectedOrigin)) return;
             if (ev.data.type !== 'ants-theme') return;
             if (!isValidTheme(ev.data.theme)) return;
             applyTheme(ev.data.theme);

@@ -2288,6 +2288,8 @@
       ((state.activeView === 'history' || state.activeView === 'watch') && Boolean(state.lobby.roomCode));
   }
 
+  let viewerThemeObserver = null;
+
   function openViewer(kind, id) {
     if (!id) return;
     if (state.gameRunning) {
@@ -2299,7 +2301,22 @@
     frame.id = 'watchFrame';
     frame.title = kind === 'spectate' ? 'Live Spectate' : 'Match Replay';
     frame.allow = 'fullscreen; autoplay; cross-origin-isolated';
-    frame.src = url + '&embed=1';
+    // Keep /play's strict two-parameter embed contract. The fragment is
+    // available before first paint without sending the skin to the server.
+    const root = document.documentElement;
+    const currentTheme = () => window.AntsThemes.normalizeThemeId(root.dataset.theme);
+    const origin = new URL(url).origin;
+    const syncTheme = () => {
+      if (frame.contentWindow && origin !== 'null') {
+        frame.contentWindow.postMessage({ type: 'ants-theme', theme: currentTheme() }, origin);
+      }
+    };
+    frame.src = url + '&embed=1' + (platform.isElectron ? '#theme=' + currentTheme() : '');
+    frame.addEventListener('load', syncTheme);
+    // Settings previews and cancellation also change data-theme directly.
+    if (viewerThemeObserver) viewerThemeObserver.disconnect();
+    viewerThemeObserver = new MutationObserver(syncTheme);
+    viewerThemeObserver.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
     $('watchPopOut').href = url;
     $('watchStage').replaceChildren(frame);
     setActiveView('watch');
@@ -2313,6 +2330,8 @@
 
   function setActiveView(view) {
     if (state.activeView === 'watch' && view !== 'watch') {
+      if (viewerThemeObserver) viewerThemeObserver.disconnect();
+      viewerThemeObserver = null;
       $('watchStage').replaceChildren();
       $('watchPopOut').removeAttribute('href');
     }
