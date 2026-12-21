@@ -164,7 +164,8 @@ enum class MsgType : uint8_t {
     OrderAck = 42,     // host -> the player whose Command carried a seq (protocol 30): the first turn that was open when the order arrived
     Pings = 43,        // dedicated server (or a host with a seat) -> every player (protocol 31): the round trip of each seat to the host, once a second
     TransferLeader = 44, // leader -> dedicated server (protocol 34): transfer lobby ownership to another seated player, with the seating guard
-    Last = TransferLeader
+    BotVote = 45,   // optional server hint after Presence: [45][vote seat] means continuing installs a bot
+    Last = BotVote
 };
 /// The type bytes of the messages that protocol 31 took out (Hint, P2pConfig, IceConfig, P2pPeers and Signal): no type, so a message that starts with one is an unknown message (the offence that any other is)
 inline constexpr uint8_t kRemovedTypeFirst = 36;

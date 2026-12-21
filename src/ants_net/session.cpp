@@ -622,7 +622,13 @@ void HostSession::send_presence() {
     if (!cfg_.hold_seats) return;
     for (uint8_t p = 0; p < sim::MAX_PLAYERS; ++p) {
         if (!clients_[p].present || clients_[p].conn == nullptr || !clients_[p].conn->is_open()) continue;
-        clients_[p].conn->send(encode(attendance_.presence_for(p, last_ms_)));
+        const PresenceMsg presence = attendance_.presence_for(p, last_ms_);
+        clients_[p].conn->send(encode(presence));
+        // Older clients ignore unknown frames. Keep Presence and the majority vote unchanged.
+        if (presence.vote_seat < sim::MAX_PLAYERS && on_take_over_ && seatless() && sim_ &&
+            !sim_->is_fog_of_war_enabled() && !sim_->is_match_over() && !sim_->is_player_dropped(presence.vote_seat)) {
+            clients_[p].conn->send({static_cast<uint8_t>(MsgType::BotVote), presence.vote_seat});
+        }
     }
 }
 

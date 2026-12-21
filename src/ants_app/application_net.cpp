@@ -750,7 +750,8 @@ void Application::net_end_session(const std::string& notice) {
     held_since_ms_ = -1.0;
     prev_missing_.clear();
     back_name_.clear();
-    vote_press_ = 0;
+    vote_press_ = {};
+    disconnect_modal_ = false;
     countdown_deadline_ms_ = -1.0;
     countdown_status_shown_ = -1;
     room_chat_.close();
@@ -805,6 +806,12 @@ NetOverlayInput Application::net_overlay_input() const {
     in.way_back_catching_up = pause.catching_up;
     in.held_ms = held_since_ms_ >= 0.0 ? static_cast<uint32_t>(std::max(0.0, net_time_ms_ - held_since_ms_)) : 0u;
     for (const net::PauseInfo::Seat& seat : pause.missing) in.missing.push_back(NetOverlaySeat{seat.seat, seat.name, seat.away_s, seat.catching_up, seat.progress});
+    in.pause_left_s = pause.pause_left_s;
+    in.bot_vote = pause.bot_vote;
+    if (pause.vote_open) {
+        in.wait_key = hotkeys_.formatted(HotkeyAction::VoteWait);
+        in.continue_key = hotkeys_.formatted(HotkeyAction::VoteContinue);
+    }
     in.vote_open = pause.vote_open;
     in.vote_seat = pause.vote_seat;
     in.vote_name = pause.vote_name;
@@ -822,6 +829,7 @@ NetOverlayInput Application::net_overlay_input() const {
 
 NetOverlayMetrics Application::net_overlay_metrics(const NetOverlayLine& line) const {
     NetOverlayMetrics m;
+    m.modal = line.modal;
     if (!renderer_) return m;
     for (const std::string& text : line.lines) m.line_w.push_back(renderer_->get_text_width(text, FontSize::Px14));
     m.text_h = renderer_->get_text_height(FontSize::Px14);
@@ -833,12 +841,17 @@ NetOverlayMetrics Application::net_overlay_metrics(const NetOverlayLine& line) c
     return m;
 }
 
+NetOverlayLayout Application::overlay_layout(const NetOverlayLine& line) const {
+    const LayoutRect area = line.modal ? LayoutRect{0, 0, picture_.w, picture_.h} : layout_.view();
+    return net_overlay_layout(area, net_overlay_metrics(line), line.vote.open);
+}
+
 Application::NetVoteButtons Application::net_vote_buttons() const {
     NetVoteButtons out;
     const NetOverlayLine line = net_overlay_now();
-    if (!line.vote.open) return out;
-    const NetOverlayLayout where = net_overlay_layout(layout_.view(), net_overlay_metrics(line), true);
-    out.open = true;
+    const NetOverlayLayout where = overlay_layout(line);
+    out.open = where.has_vote;
+    out.leave = where.leave;
     out.keep = where.keep;
     out.go_on = where.go_on;
     return out;
@@ -878,7 +891,27 @@ void Application::render_net_overlay() {
     const ColorRGBA white{255, 255, 255, 255};
     const ColorRGBA red{255, 90, 90, 255};
     const ColorRGBA shade{0, 0, 0, 170};                                // (the dark box that every line has)
-    const NetOverlayLayout where = net_overlay_layout(layout_.view(), net_overlay_metrics(line), line.vote.open);   // centred in the map view, 5 rows below its top (the original's (17 + (441 - w) / 2, 26))
+    const NetOverlayLayout where = overlay_layout(line);
+    if (line.modal) {
+        if (hud_.is_modal_open() || game_menu_open_) return;
+        const LayoutRect& panel = where.panel;
+        const ColorRGBA amber{255, 200, 105, 255};
+        renderer_->fill_rect(0, 0, picture_.w, picture_.h, {3, 9, 12, 160});
+        renderer_->fill_rect(panel.x, panel.y, panel.w, panel.h, {17, 32, 34, 255});
+        renderer_->draw_rect(panel.x, panel.y, panel.w, panel.h, {106, 146, 136, 255});
+        renderer_->fill_rect(panel.x, panel.y, panel.w, 3, amber);
+        const auto centered = [&](const std::string& text, int32_t y, FontSize font, ColorRGBA color) {
+            renderer_->draw_text(text, panel.x + (panel.w - renderer_->get_text_width(text, font)) / 2, y, color, font);
+        };
+        centered("Player Disconnected", panel.y + 12, FontSize::Px24, white);
+        centered(line.countdown, panel.y + 42, FontSize::Px35, amber);
+        centered("Pause time remaining", panel.y + 86, FontSize::Px14, white);
+        const auto& leave = where.leave;
+        const bool hover = leave.contains(mouse_screen_x_, mouse_screen_y_);
+        renderer_->fill_rect(leave.x, leave.y, leave.w, leave.h, hover ? ColorRGBA{123, 54, 49, 255} : ColorRGBA{74, 39, 39, 255});
+        renderer_->draw_rect(leave.x, leave.y, leave.w, leave.h, {210, 119, 105, 255});
+        centered(hotkeys_.formatted(HotkeyAction::QuitDialog) + " Leave Match", leave.y + (leave.h - renderer_->get_text_height(FontSize::Px14)) / 2, FontSize::Px14, white);
+    }
     for (size_t i = 0; i < line.lines.size() && i < where.lines.size(); ++i) {
         renderer_->fill_rect(where.lines[i].box.x, where.lines[i].box.y, where.lines[i].box.w, where.lines[i].box.h, shade);
         renderer_->draw_text(line.lines[i], where.lines[i].text_x, where.lines[i].text_y, i == 0 && line.alarm ? red : white, FontSize::Px14);
@@ -888,7 +921,8 @@ void Application::render_net_overlay() {
     renderer_->draw_text(line.vote.count, where.count.text_x, where.count.text_y, white, FontSize::Px14);
     // the two buttons: the choice that this player made is the one that is pressed (a lit face and a white edge); the other is dark
     const auto button = [&](const LayoutRect& rect, const std::string& label, int32_t text_x, bool pressed) {
-        renderer_->fill_rect(rect.x, rect.y, rect.w, rect.h, pressed ? ColorRGBA{52, 124, 102, 240} : ColorRGBA{24, 40, 36, 215});
+        const bool hover = rect.contains(mouse_screen_x_, mouse_screen_y_);
+        renderer_->fill_rect(rect.x, rect.y, rect.w, rect.h, pressed || hover ? ColorRGBA{52, 124, 102, 240} : ColorRGBA{24, 40, 36, 215});
         renderer_->draw_rect(rect.x, rect.y, rect.w, rect.h, pressed ? ColorRGBA{235, 245, 240, 255} : ColorRGBA{90, 130, 110, 255});
         renderer_->draw_text(label, text_x, where.button_text_y, white, FontSize::Px14);
     };
@@ -912,6 +946,7 @@ void Application::note_seat() {
 void Application::track_net_state() {
     if (!net_ || !net_->active() || net_->phase() != net::NetGame::Phase::Playing) {
         held_since_ms_ = -1.0;
+        disconnect_modal_ = false;
         prev_missing_.clear();
         back_name_.clear();
         return;
@@ -922,6 +957,14 @@ void Application::track_net_state() {
     const bool held = !own_way_back && (!p.missing.empty() || p.resume_seconds_left > 0);
     if (!held) held_since_ms_ = -1.0;
     else if (held_since_ms_ < 0.0) held_since_ms_ = net_time_ms_;
+    // Use the same visibility decision as drawing and hit testing, including the blip delay.
+    const bool modal = !p.missing.empty() && net_overlay_now().modal;
+    if (modal && !disconnect_modal_) {
+        hud_.cancel_press();
+        cancel_touch();
+    }
+    if (!modal && disconnect_modal_) vote_press_.action = DisconnectAction::None;
+    disconnect_modal_ = modal;
     if (own_way_back) {
         prev_missing_.clear();
         back_name_.clear();

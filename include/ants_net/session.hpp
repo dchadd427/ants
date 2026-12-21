@@ -569,6 +569,7 @@ public:
     /// The key of the seat as this session has it (the Welcome's, or the one it was given)
     const SeatKey& key() const noexcept { return cfg_.key; }
     /// The last Presence message of the server: who is missing, the vote that is open, the cap (an empty `missing`: the match runs)
+    bool bot_vote() const noexcept { return bot_vote_; }
     const PresenceMsg& presence() const noexcept { return presence_; }
     /// True while the server says that the match is held: a seat is missing (it is paused for everybody) or the resume countdown that follows a pause is running. The server discards
     /// commands then, and submit() refuses them
@@ -692,6 +693,7 @@ private:
     LostReason lost_reason_{LostReason::None};
 
     // reconnect
+    bool bot_vote_{false};
     PresenceMsg presence_;                              // the last Presence of the server
     bool cap_known_{false};                             // a Presence was seen: the cap it named and when (give_up_ms)
     uint16_t cap_s_{0};

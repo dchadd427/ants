@@ -1193,6 +1193,8 @@ PauseInfo NetGame::pause_info() const {
     if (mode != ClientSession::Mode::Normal) return info;
     const auto name_of = [this](uint8_t seat) { return seat < sim::MAX_PLAYERS ? start_.names[seat] : std::string(); };
     const PresenceMsg& p = s.presence();
+    info.pause_left_s = p.cap_s;
+    info.bot_vote = s.bot_vote();
     for (const PresenceMsg::Entry& e : p.missing) {
         PauseInfo::Seat seat;
         seat.seat = e.seat;

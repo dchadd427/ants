@@ -872,6 +872,55 @@ void test_net_overlay() {
             check(net_overlay_max_width(view) == view.w - 20, "overlay layout: a line may be the view's width less its boxes' sides and a margin");
         }
     }
+    {
+        NetOverlayInput paused;
+        paused.held_ms = NET_HELD_MESSAGE_MS;
+        paused.missing = {{1, "Bob", 15, false, 0}, {2, "Cat", 12, false, 0}};
+        paused.pause_left_s = 60;
+        const auto waiting = net_overlay_line(paused);
+        check(waiting.modal && waiting.lines.size() == 2 && waiting.countdown == "1:00" && !waiting.vote.open, "disconnect: both players, pause budget before voting");
+        paused.pause_left_s = 59;
+        paused.vote_open = true;
+        paused.vote_seat = 1;
+        paused.vote_name = "Bob";
+        paused.bot_vote = true;
+        paused.continue_key = "F5";
+        const auto vote = net_overlay_line(paused);
+        check(vote.modal && vote.countdown == "0:59" && vote.vote.go_on == "F5 Replace with Bot", "disconnect: live budget and permitted takeover with rebound key");
+        paused.bot_vote = false;
+        check(net_overlay_line(paused).vote.go_on == "F5 Continue without Bob", "disconnect: ordinary rooms only offer continue");
+        for (const LayoutRect area : {LayoutRect{0, 0, 640, 480}, LayoutRect{0, 0, 960, 540}, LayoutRect{20, 10, 1280, 720}}) {
+            NetOverlayMetrics m;
+            m.modal = true;
+            m.text_h = 17;
+            m.line_w = {310, 340};
+            m.keep_w = 105;
+            m.go_on_w = 164;
+            const auto lay = net_overlay_layout(area, m, true);
+            const auto& p = lay.panel;
+            check(std::abs(p.x * 2 + p.w - area.x * 2 - area.w) <= 1 && std::abs(p.y * 2 + p.h - area.y * 2 - area.h) <= 1, "disconnect: centred in the picture");
+            check(lay.keep.right() < lay.go_on.x && lay.leave.y > lay.keep.bottom() && lay.leave.bottom() < p.bottom(), "disconnect: distinct click targets");
+            DisconnectPress press;
+            DisconnectAction action{};
+            const auto pointer = [&](bool down, const LayoutRect& r) { return press.pointer(lay, 1, down, r.x, r.y, action); };
+            check(pointer(true, lay.keep) && pointer(false, lay.keep) && action == DisconnectAction::Wait, "disconnect: wait");
+            check(pointer(true, lay.go_on) && pointer(false, lay.go_on) && action == DisconnectAction::Continue, "disconnect: continue");
+            check(pointer(true, lay.leave) && pointer(false, lay.leave) && action == DisconnectAction::Leave, "disconnect: leave");
+            check(pointer(true, area) && pointer(false, lay.leave) && action == DisconnectAction::None, "disconnect: backdrop captures without acting");
+            check(pointer(true, lay.keep) && pointer(false, lay.go_on) && action == DisconnectAction::None, "disconnect: drag across buttons cancels");
+            check(pointer(true, lay.go_on) && press.pointer(lay, 2, false, lay.go_on.x, lay.go_on.y, action) && action == DisconnectAction::None, "disconnect: never vote for a different seat");
+            check(pointer(true, lay.go_on) && press.pointer({}, 255, false, 0, 0, action) && action == DisconnectAction::None, "disconnect: swallow release after reconnect");
+            check(!press.pointer({}, 255, true, 0, 0, action), "disconnect: next map click works");
+        }
+        paused.vote_open = false;
+        paused.missing[0].catching_up = true;
+        check(net_overlay_line(paused).modal, "disconnect: still waiting for Cat");
+        paused.missing[1].catching_up = true;
+        check(!net_overlay_line(paused).modal, "disconnect: catch-up dismisses modal immediately");
+        paused.missing.clear();
+        paused.resume_seconds_left = 5;
+        check(!net_overlay_line(paused).modal, "disconnect: resume countdown stays nonmodal");
+    }
     {   // what the browser check reads of the lines (ants_probe 16 and 10000 +, read-only): how many there are, and each character of each line
         const auto text_of = [](const NetOverlayLine& overlay, int line) {
             std::string out;

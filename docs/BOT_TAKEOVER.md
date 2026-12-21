@@ -37,7 +37,7 @@ The seat keeps its person's name, its color, its ants, its team and its score. I
 
 ## Determinism and replays
 
-Nothing new goes over the wire, and no simulation rule changes:
+During a disconnect vote the server can label the action Replace with Bot through the optional [BotVote hint](NETWORK_PORT.md). The vote, simulation and replay rules stay the same.
 
 - The room's referee runs the match on its own engine, and every game runs exactly the turns the referee's session seals. The bot looks at the referee's engine, which *is* the match at that turn, so there is nothing to catch up.
 - The bot's commands enter the same sequencer as every bot's and every person's (`Room::BotSink` → `HostSession::submit_bot`), carrying the seat's number. The session marks the seat as a bot seat and acknowledges its turns itself, so the room never waits for the person again.

@@ -1387,7 +1387,8 @@ void run_screen_tests() {
         ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().vote.go_on_pressed; }, 3000));
         ASSERT_TRUE(app.net_overlay_now().vote.count == "1 of 2 voted to continue");
         // a dialog over the match takes the keys: the quit dialog is open, F2 does nothing; closed, it works again
-        app.hud().open_quit_dialog();
+        click(app, buttons.leave);
+        ASSERT_TRUE(app.hud().is_quit_dialog_open());
         app.handle_key_down(key_event(SDLK_F2));
         w.run(300);
         ASSERT_TRUE(app.net_overlay_now().vote.go_on_pressed && w.status("RA-21").votes_continue == 1);
@@ -1404,6 +1405,20 @@ void run_screen_tests() {
         app.hud().select_ant(mine[0]);
         ASSERT_EQ(app.hud().get_selected_ant_id(), mine[0]);
         buttons = app.net_vote_buttons();
+        struct OrderCounter final : sim::CommandSink {
+            unsigned calls{0};
+            sim::CommandResult submit(const sim::Command&) override { ++calls; return {}; }
+        } orders;
+        app.hud().set_command_sink(&orders);
+        click(app, LayoutRect{40, 40, 10, 10});
+        ASSERT_EQ(app.hud().get_selected_ant_id(), mine[0]);
+        auto right = mouse_event(SDL_MOUSEBUTTONDOWN, 140, 140);
+        right.button = SDL_BUTTON_RIGHT;
+        app.handle_mouse_button(right);
+        ASSERT_FALSE(app.hud().is_input_captured());
+        right.type = SDL_MOUSEBUTTONUP;
+        app.handle_mouse_button(right);
+        ASSERT_EQ(app.hud().get_selected_ant_id(), mine[0]);
         click(app, buttons.keep);
         ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().vote.keep_pressed; }, 3000));
         ASSERT_TRUE(app.net_overlay_now().vote.count == "0 of 2 voted to continue" && w.status("RA-21").votes_continue == 0);
@@ -1415,6 +1430,8 @@ void run_screen_tests() {
         ASSERT_TRUE(app.net_overlay_now().vote.keep_pressed && w.status("RA-21").votes_continue == 0);
         ASSERT_EQ(app.hud().get_selected_ant_id(), mine[0]);
         click(app, buttons.go_on);
+        app.hud().set_command_sink(app.net());
+        ASSERT_EQ(orders.calls, 0u);
         ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().vote.go_on_pressed; }, 3000));
         ASSERT_TRUE(app.net_overlay_now().vote.count == "1 of 2 voted to continue" && w.status("RA-21").votes_continue == 1);
         ASSERT_EQ(app.hud().get_selected_ant_id(), mine[0]);
@@ -1457,8 +1474,10 @@ void run_screen_tests() {
         w.run(4000);
         ASSERT_TRUE(begins(first_line(app), "Bob (Red) lost the connection, waiting 0:0"));
         bob.net.set_link_maker_for_test(nullptr);                                                // the network is back
+        ASSERT_TRUE(app.net_overlay_now().modal && !app.net_overlay_now().countdown.empty());
         w.hold_until_app_saw_catching_up(bob, "RA-31");
         ASSERT_TRUE(w.run_until([&]() { return first_line(app) == "Bob is back: the match goes on in 10"; }, 20000));
+        ASSERT_FALSE(app.net_overlay_now().modal);
         w.release_held(bob);
         std::vector<std::string> counted;
         for (int i = 0; i < 1300 && !app.net_overlay_now().lines.empty(); ++i) {
@@ -1816,6 +1835,29 @@ void run_way_back_tests() {
         ASSERT_TRUE(app.sim().try_hatch(seat, sim::AntType::Worker) == sim::SimulationEngine::HatchResult::NotEnoughPoints);
         ASSERT_TRUE(w.run_until([&]() { return app.audio_mixer().active_channel_count() >= 1 && app.hud().status_line().text() == words; }, 1000));
         ASSERT_FALSE(app.net()->desynced());
+    } TEST_END();
+
+    TEST_CASE("Disconnect modal offers a bot only for a takeover vote and clicking it seats the bot") {
+        const Captured output;
+        World w;
+        ASSERT_TRUE(w.server.start(w.now));
+        server::RoomSpec spec = held_spec("RA-508");
+        spec.vote_after_ms = 5000;
+        spec.bot_takeover = true;
+        ASSERT_TRUE(w.server.mgr->create_room(spec, w.server_now()).ok);
+        Application& app = w.start_app(w.config(scratch_dir("ra508"), "RA-508", "Ann"));
+        Machine& bob = w.join("Bob", "RA-508");
+        ASSERT_TRUE(w.run_until([&]() { return w.running({&bob}); }, 12000 + kPre));
+        make_dead(bob);
+        ASSERT_TRUE(w.server.cut_wire(1));
+        ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().modal; }, 4000));
+        const auto initial = app.net_overlay_now();
+        ASSERT_FALSE(initial.vote.open);
+        ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().vote.go_on == "F3 Replace with Bot"; }, 8000));
+        // The pause budget charges at least five seconds. At vote opening it can still show that first charge.
+        ASSERT_TRUE(w.run_until([&]() { return initial.countdown != app.net_overlay_now().countdown; }, 3000));
+        click(app, app.net_vote_buttons().go_on);
+        ASSERT_TRUE(w.run_until([&]() { return w.status("RA-508").taken_over == 2 && !app.net_overlay_now().modal; }, 5000));
     } TEST_END();
 
     TEST_CASE("RA5.1 The \"Get ready to play!\" Dialog Gives Way To A Pause: A Player Whose Link Is Cut Two Seconds After The Match Began (Three In The Room) Holds The Match Before Its First Turn; The Dialog Of Another Machine Closes At Once (It Would Take The Keys And Hide The Overlay), The Seat Is Named, The Vote Block Opens And F3 Votes, The Dialog Does Not Come Back, And The Match Goes On After The Vote") {

@@ -241,12 +241,13 @@ bool Application::step_zoom(int direction, int32_t anchor_x, int32_t anchor_y) {
 }
 
 bool Application::view_zoom_allowed(int32_t x, int32_t y) const {
-    return window_focused_ && menu_settings_.zoom_enabled && renderer_ != nullptr && state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !pointer_outside_ && hud_.view_zoom_allowed() && hud_.over_map(x, y) && !tutorial_shields_point(x, y);
+    return !disconnect_modal_ && window_focused_ && menu_settings_.zoom_enabled && renderer_ != nullptr && state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !pointer_outside_ && hud_.view_zoom_allowed() && hud_.over_map(x, y) && !tutorial_shields_point(x, y);
 }
 
 // SDL_MOUSEWHEEL over the map view: in 3D mode applies continuous multiplicative zoom with silky log-space glide
 // (zero notch discretization); in 2D Classic accumulates whole steps on the discrete zoom ladder.
 void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
+    if (disconnect_modal_ && !hud_.is_modal_open()) return;
     if (!window_focused_) {
         wheel_.reset();
         return;
@@ -319,7 +320,7 @@ void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
 // Camera panning: in interactive 3D mode integrates continuous per-frame sub-pixel edge scrolling at the exact Scroll Speed
 // rate (eliminating 20 Hz teleporting); in 2D Classic and headless runs preserves the original 50 ms INPUT task (Ants.exe 0x100ae26).
 void Application::handle_camera_panning(float dt) {
-    if (state_ == AppState::MapSelect || scorecard_.is_open() || opening_fly_in_.active()) return;
+    if (disconnect_modal_ || state_ == AppState::MapSelect || scorecard_.is_open() || opening_fly_in_.active()) return;
     if (renderer_ && renderer_->is_view_3d_active() && !config_.headless) {
         input_accumulator_ = 0.0f;
 #if !defined(__EMSCRIPTEN__)

@@ -412,6 +412,7 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
         replay_map_dragging_ = false;
         cancel_touch();                                                        // (a finger whose lift will never be heard of must not hold a press, nor block the next ones)
         cancel_gamepad_holds();
+        vote_press_ = {};
         wheel_.reset();                                                        // drop partial wheel/trackpad scroll accumulator across OS overlay / focus transitions
         if (smooth_zoom_active_) {
             smooth_zoom_active_ = false;
@@ -1449,6 +1450,7 @@ void Application::handle_mouse_motion(const SDL_MouseMotionEvent& motion) {
         return;
     }
 
+    if (disconnect_modal_ && !hud_.is_modal_open()) return;
     if (handle_potg_mouse_motion(motion.x, motion.y)) {
         return;
     }
@@ -1512,8 +1514,8 @@ void Application::handle_mouse_button(const SDL_MouseButtonEvent& button) {
     if (handle_potg_mouse_button(button)) return;
 
     if (catch_up_screen_active() && !hud_.is_quit_dialog_open()) return;  // (no match is on the screen: a click would give orders to a map that nobody sees)
+    if (handle_vote_mouse(button)) return;
     if (handle_connections_mouse(button)) return;                        // the corner's ping text opens and closes the list of connections
-    if (handle_vote_mouse(button)) return;                               // a press and a release on a button of the vote block are that choice (nothing of it reaches the map)
     if (handle_tutorial_mouse_button(button)) return;                    // Interactive Tutorial Coach Card & Jump-to-Lesson drawer consume their own pointer events
 
     // Check custom auxiliary mouse-button hotkeys (Mouse3 / Mouse4 / Mouse5) before built-in Middle-Click zoom reset.
@@ -1697,26 +1699,33 @@ bool Application::handle_vote_key(const SDL_KeyboardEvent& key) {
 
 // The vote block's buttons are the button class of the original's screens: the press captures, the release inside the same button is the choice, and what the button took never reaches the map
 bool Application::handle_vote_mouse(const SDL_MouseButtonEvent& button) {
-    if (button.button != SDL_BUTTON_LEFT) return false;
-    if (state_ != AppState::Playing || scorecard_.is_open() || !network_active()) {
-        vote_press_ = 0;
+    if (state_ != AppState::Playing || scorecard_.is_open() || !network_active()) return false;
+    const bool down = button.type == SDL_MOUSEBUTTONDOWN;
+    if (hud_.is_modal_open() || game_menu_open_) {
+        if (!down && button.button == SDL_BUTTON_LEFT && vote_press_.captured) {
+            vote_press_ = {};
+            return true;
+        }
         return false;
     }
-    if (button.type == SDL_MOUSEBUTTONDOWN) {
-        vote_press_ = 0;
-        if (hud_.is_modal_open() && !hud_.is_match_start_modal_active()) return false;
-        const NetVoteButtons buttons = net_vote_buttons();
-        if (!buttons.open) return false;
-        if (buttons.keep.contains(button.x, button.y)) vote_press_ = 1;
-        else if (buttons.go_on.contains(button.x, button.y)) vote_press_ = 2;
-        return vote_press_ != 0;
+    if (button.button != SDL_BUTTON_LEFT) {
+        if (!disconnect_modal_) return false;
+        if (down) {
+            SDL_KeyboardEvent key{};
+            key.keysym.sym = hotkey_keycode_for_mouse_button(button.button);
+            key.keysym.mod = static_cast<uint16_t>(SDL_GetModState());
+            if (key.keysym.sym != 0 && !handle_vote_key(key) &&
+                hotkeys_.matches(HotkeyAction::QuitDialog, key.keysym.sym, key.keysym.mod)) hud_.open_quit_dialog();
+        }
+        return true;
     }
-    if (vote_press_ == 0) return false;
-    const uint8_t pressed = vote_press_;
-    vote_press_ = 0;
-    const NetVoteButtons buttons = net_vote_buttons();
-    if (buttons.open && (pressed == 1 ? buttons.keep : buttons.go_on).contains(button.x, button.y)) net_->vote(pressed == 1);
-    return true;                                                         // (the release of a press that this took is nobody else's)
+    if (!disconnect_modal_ && !vote_press_.captured && !net_->pause_info().vote_open) return false;
+    const NetOverlayLine line = net_overlay_now();
+    DisconnectAction choice{};
+    const bool consumed = vote_press_.pointer(overlay_layout(line), line.subject, down, button.x, button.y, choice);
+    if (choice == DisconnectAction::Leave) hud_.open_quit_dialog();
+    if (choice == DisconnectAction::Wait || choice == DisconnectAction::Continue) net_->vote(choice == DisconnectAction::Wait);
+    return consumed;
 }
 
 void Application::handle_online_lobbies_event(const SDL_Event& event) {

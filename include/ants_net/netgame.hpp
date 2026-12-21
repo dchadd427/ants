@@ -91,6 +91,8 @@ struct PauseInfo {
     };
     std::vector<Seat> missing;
     // the vote of the others about the seat that has been away longest (or that flaps); never about this machine's own seat: that seat has no block and no vote to cast
+    uint16_t pause_left_s{kCapSecondsMore};
+    bool bot_vote{false};
     bool vote_open{false};
     uint8_t vote_seat{255};
     std::string vote_name;

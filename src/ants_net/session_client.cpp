@@ -248,6 +248,9 @@ void ClientSession::poll_host(uint32_t now_ms) {
                 }
                 break;
             }
+            case MsgType::BotVote:
+                if (msg.size() == 2 && msg[1] < sim::MAX_PLAYERS && msg[1] == presence_.vote_seat) bot_vote_ = true;
+                break;
             case MsgType::Presence: {                // who is missing, the vote, the cap, the resume countdown (a server that holds seats)
                 PresenceMsg p;
                 if (decode(msg, p)) apply_presence(std::move(p), now_ms);
@@ -778,6 +781,7 @@ void ClientSession::send_rejoin_hello() {
 // it names is what the way back is given up by.
 void ClientSession::apply_presence(PresenceMsg p, uint32_t now_ms) {
     const bool was_held = paused();
+    bot_vote_ = false;
     presence_ = std::move(p);
     cap_known_ = true;
     cap_s_ = presence_.cap_s;
