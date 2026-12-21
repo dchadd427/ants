@@ -455,8 +455,8 @@
     {
       "id": "marks_not_drawn_at_a_zoom",
       "file": "src/ants_app/renderer.cpp",
-      "old": "        draw_health_marks();\n        if (show_tile_grid) render_tile_grid(grid, mouse_x, mouse_y);",
-      "new": "        if (show_tile_grid) render_tile_grid(grid, mouse_x, mouse_y);",
+      "old": "        draw_health_marks();\n        if (show_tile_grid) render_tile_grid(world, grid, mouse_x, mouse_y);",
+      "new": "        if (show_tile_grid) render_tile_grid(world, grid, mouse_x, mouse_y);",
       "build": [
         "test_health_marks"
       ],

@@ -1,4 +1,5 @@
 #include "ants_app/hud.hpp"
+#include "ants_app/visual_fog_memory.hpp"
 #include "ants_app/health_changes.hpp"
 #include "hud_internal.hpp"
 #include "ants_app/display_name.hpp"
@@ -924,19 +925,11 @@ void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldStat
                 } else if (world.fog_of_war_enabled && !world.is_tile_revealed(tile.x, tile.y)) {
                     valid = false;
                 } else {
-                    const bool shrouded = world.fog_of_war_enabled && world.fog_tactical && !world.is_tile_visible(tile.x, tile.y);
-                    const auto& cell = sim_query_->grid().get_cell(tile);
-                    const bool allied_owner = cell.interactive_owner < sim::MAX_PLAYERS &&
-                                              world.are_allies(local_player_id_, cell.interactive_owner);
-                    if (shrouded && preview_kind == sim::GroupSpecialKind::BomberDefuse && (!cell.has_bomb() || !allied_owner)) {
-                        valid = false;
-                    } else if (shrouded && preview_kind == sim::GroupSpecialKind::FireExtinguish && (!cell.has_fire() || !allied_owner)) {
-                        valid = false;
-                    } else if (shrouded && preview_kind == sim::GroupSpecialKind::BomberPlant && cell.has_bomb() && !allied_owner) {
-                        // Never leak hidden enemy bombs under tactical shroud via preview dimming.
-                        valid = true;
-                    } else if (shrouded && preview_kind == sim::GroupSpecialKind::FireIgnite && cell.has_fire() && !allied_owner) {
-                        valid = true;
+                    if (world.fog_tactical && !world.is_tile_visible(tile.x, tile.y)) {
+                        const auto cell = fog_target_cell(world, tile, local_player_id_);
+                        if (preview_kind == sim::GroupSpecialKind::BomberDefuse) valid = cell.has_bomb();
+                        else if (preview_kind == sim::GroupSpecialKind::FireExtinguish) valid = cell.has_fire();
+                        else valid = fog_open_ground(cell) && !hill_at(world, tile.x, tile.y);
                     } else {
                         valid = sim::is_group_special_tile_valid(*sim_query_, local_player_id_, preview_kind, tile) ||
                                 sim::is_group_special_tile_transiently_blocked(*sim_query_, preview_kind, tile);

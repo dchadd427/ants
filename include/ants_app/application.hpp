@@ -79,6 +79,7 @@
 #include "ants_app/setup_layout.hpp"
 #include "ants_app/screen_layout.hpp"
 #include "ants_app/view_zoom.hpp"
+#include "ants_app/visual_fog_memory.hpp"
 #include "ants_app/window_layout.hpp"
 
 namespace ants::app {
@@ -871,6 +872,7 @@ private:
     uint64_t now_counter() const { return clock_ ? clock_() : SDL_GetPerformanceCounter(); }   // the clock of frames and wake-ups (set_clock)
     void note_orders();                                   // the orders that input gave the predicted engine since the last look begin to be felt (net::FeltDelayMeter)
     bool aimed_tile(const ants::sim::AntSnapshot& picked, ants::sim::TileCoord& tile);       // where an attack order on a picked ant aims (others_view.hpp, aim_at_predicted_ant)
+    VisualFogMemory visual_fog_;
     OthersView others_view_;                              // the world of both engines (others_view.hpp)
     bool others_aim_{true};                               // an attack click aims at the predicted engine's tile (set_others_aim_for_tests)
     sim::SimulationEngine& input_sim();                   // view_sim() for the pointer and the keys: asking for the engine is where a stale prediction is rebuilt, before anything is picked

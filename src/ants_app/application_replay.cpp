@@ -384,6 +384,7 @@ void Application::start_replay() {
         sim_.set_fog_mode(sim::FogMode::Tactical3State);
     }
     sim_.set_observer_all_vision(spectator_vision_seat_ == kReplayVisionAll);
+    visual_fog_.begin(sim_);
     local_roster_ = roster;
     player_name_ = head.names[seat];
     local_player_name_ = head.names[seat];
@@ -629,6 +630,7 @@ bool Application::replay_turn(bool picture) {
     if (picture) {
         post_tick();
     } else {
+        visual_fog_.record(sim_);
         (void)sim_.poll_audio_events();                                    // (drained: the queue must not grow; the news stay for the chat log)
     }
     return true;

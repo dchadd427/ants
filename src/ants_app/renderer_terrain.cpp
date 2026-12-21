@@ -108,7 +108,13 @@ void Renderer::render_fog_of_war(const SceneList& scene) {
         int32_t sx = 0;
         int32_t sy = 0;
         camera_.world_to_screen(ft.col * TILE_SIZE, ft.row * TILE_SIZE, sx, sy);
-        draw_sprite(ft.sprite_id, sx, sy);
+        if (ft.sprite_id == 0u) {
+            int32_t right = 0, bottom = 0;
+            camera_.world_to_screen((ft.col + 1) * TILE_SIZE, (ft.row + 1) * TILE_SIZE, right, bottom);
+            fill_rect(sx, sy, right - sx, bottom - sy, {15, 21, 35, 105});
+        } else {
+            draw_sprite(ft.sprite_id, sx, sy);
+        }
     }
 }
 
