@@ -176,7 +176,8 @@ public:
     /// Layout helpers.
     static HubChatPanelLayout compute_layout(const LayoutRect& bounds, HubChatPanelStyle style,
                                              bool signed_in, bool has_toast,
-                                             bool show_offline_bar = false) noexcept;
+                                             bool show_offline_bar = false,
+                                             HubChatTab tab = HubChatTab::Chat) noexcept;
     DiscordPillLayout compute_discord_pill(int32_t right_x, int32_t top_y, int32_t height,
                                            bool compact, const IRenderer* metrics = nullptr) const noexcept;
     static HubLoginModalLayout compute_login_modal_layout(int32_t canvas_w, int32_t canvas_h) noexcept;

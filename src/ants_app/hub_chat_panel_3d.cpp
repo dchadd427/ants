@@ -251,7 +251,7 @@ void HubChatPanel3D::update(float dt_seconds) noexcept {
 
 HubChatPanelLayout HubChatPanel3D::compute_layout(const LayoutRect& bounds, HubChatPanelStyle style,
                                                   bool signed_in, bool has_toast,
-                                                  bool show_offline_bar) noexcept {
+                                                  bool show_offline_bar, HubChatTab tab) noexcept {
     HubChatPanelLayout lay{};
     lay.card = bounds;
     const int32_t pad = (bounds.w >= 320) ? 12 : 8;
@@ -276,7 +276,7 @@ HubChatPanelLayout HubChatPanel3D::compute_layout(const LayoutRect& bounds, HubC
 
     // Bottom composer or Guest Sign-In Lock area.
     int32_t bottom_edge = bounds.bottom() - 8;
-    if (signed_in) {
+    if (tab == HubChatTab::Chat && signed_in) {
         const bool show_caption = (style == HubChatPanelStyle::DockedCard && bounds.h >= 300);
         if (show_caption) {
             lay.footer_caption = LayoutRect{inner_x, bottom_edge - 14, inner_w, 14};
@@ -288,7 +288,7 @@ HubChatPanelLayout HubChatPanel3D::compute_layout(const LayoutRect& bounds, HubC
         lay.composer_input = LayoutRect{inner_x, comp_y, std::max(40, inner_w - send_w - 6), comp_h};
         lay.composer_send = LayoutRect{lay.composer_input.right() + 6, comp_y, send_w, comp_h};
         bottom_edge = comp_y - 6;
-    } else {
+    } else if (tab == HubChatTab::Chat) {
         const bool compact_guest = (style == HubChatPanelStyle::EmbeddedInRoom || bounds.h < 240);
         const int32_t lock_h = compact_guest ? 58 : 88;
         const int32_t lock_y = std::max(cur_y + 24, bottom_edge - lock_h);
@@ -299,7 +299,7 @@ HubChatPanelLayout HubChatPanel3D::compute_layout(const LayoutRect& bounds, HubC
         bottom_edge = lay.guest_box.y - 6;
     }
 
-    if (has_toast) {
+    if (tab == HubChatTab::Chat && has_toast) {
         const int32_t toast_h = 24;
         if (bottom_edge - cur_y > toast_h + 28) {
             lay.toast = LayoutRect{inner_x, bottom_edge - toast_h, inner_w, toast_h};
@@ -419,13 +419,15 @@ HubPanelAction HubChatPanel3D::submit_current_input() {
 }
 
 void HubChatPanel3D::on_mouse_move(int32_t x, int32_t y, const LayoutRect& bounds, HubChatPanelStyle style) {
-    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !active_rate_notice().empty(), !account_.hub_connected);
+    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !active_rate_notice().empty(),
+                                                 !account_.hub_connected, active_tab_);
     hovered_panel_ = hit_test_panel(x, y, lay);
 }
 
 bool HubChatPanel3D::on_mouse_down(int32_t x, int32_t y, uint8_t button, const LayoutRect& bounds, HubChatPanelStyle style) {
     if (button != SDL_BUTTON_LEFT) return false;
-    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !active_rate_notice().empty(), !account_.hub_connected);
+    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !active_rate_notice().empty(),
+                                                 !account_.hub_connected, active_tab_);
     hovered_panel_ = hit_test_panel(x, y, lay);
     pressed_panel_ = hovered_panel_;
     if (hovered_panel_ == HitKind::Input || hovered_panel_ == HitKind::Send) {
@@ -446,7 +448,8 @@ HubPanelAction HubChatPanel3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
                                            HubChatPanelStyle style) {
     HubPanelAction act{};
     if (button != SDL_BUTTON_LEFT) return act;
-    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !active_rate_notice().empty(), !account_.hub_connected);
+    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !active_rate_notice().empty(),
+                                                 !account_.hub_connected, active_tab_);
     const HitKind was = pressed_panel_;
     pressed_panel_ = HitKind::None;
     const HitKind now = hit_test_panel(x, y, lay);
@@ -479,7 +482,8 @@ HubPanelAction HubChatPanel3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
 bool HubChatPanel3D::on_mouse_wheel(int32_t wheel_y, int32_t x, int32_t y, const LayoutRect& bounds,
                                     HubChatPanelStyle style) {
     if (wheel_y == 0 || !bounds.contains(x, y)) return false;
-    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !active_rate_notice().empty(), !account_.hub_connected);
+    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !active_rate_notice().empty(),
+                                                 !account_.hub_connected, active_tab_);
     if (!lay.feed.contains(x, y)) return false;
     if (active_tab_ == HubChatTab::Chat) {
         chat_scroll_from_bottom_px_ = std::clamp(chat_scroll_from_bottom_px_ + wheel_y * 28, 0, last_chat_max_scroll_);
@@ -652,7 +656,7 @@ void HubChatPanel3D::render_panel(IRenderer& renderer, const LayoutRect& bounds,
     if (bounds.w <= 20 || bounds.h <= 20) return;
     const std::string toast_text = active_rate_notice();
     const bool show_offline = !account_.hub_connected;
-    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !toast_text.empty(), show_offline);
+    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !toast_text.empty(), show_offline, active_tab_);
     const bool caret_on = (static_cast<uint32_t>(clock_ms_) / 380u) % 2u == 0u;
 
     if (style == HubChatPanelStyle::DockedCard) {
@@ -996,7 +1000,9 @@ void HubChatPanel3D::render_panel(IRenderer& renderer, const LayoutRect& bounds,
         draw_rate_toast(renderer, lay.toast, toast_text);
     }
 
-    // Bottom composer (Signed-in) OR Guest Moderation Lock Card (Preview 4)
+    if (active_tab_ != HubChatTab::Chat) return;
+
+    // Bottom composer or guest sign-in prompt.
     if (account_.signed_in) {
         renderer.fill_rect(lay.composer_input.x, lay.composer_input.y, lay.composer_input.w, lay.composer_input.h, kDeepWell);
         renderer.draw_rect(lay.composer_input.x, lay.composer_input.y, lay.composer_input.w, lay.composer_input.h,
