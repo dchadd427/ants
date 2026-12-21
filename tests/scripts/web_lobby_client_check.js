@@ -1232,7 +1232,7 @@ const online = (w, c, seats, o) => {            // a client that is in its room:
         check('... and after ten minutes of rest the budget is full again, to its burst and no further', [0, 1, 2, 3, 4].filter(() => c.setPublic(true)).length === 2);
     }
     {   // the codec knows the type: 41 is the last message, the flag is 8, the protocol is the one of the golden file
-        check('PROTOCOL, MSG.Last and the Visibility encoder', N.PROTOCOL === GOLDEN_PROTOCOL && N.MSG.Visibility === 35 && N.MSG.Last === 44 && hex(N.encodeVisibility(true)) === '2301' && hex(N.encodeVisibility(false)) === '2300' && hex(N.encodeVisibility(7)) === '2301');
+        check('PROTOCOL, MSG.Last and the Visibility encoder', N.PROTOCOL === GOLDEN_PROTOCOL && N.MSG.Visibility === 35 && N.MSG.Last === 46 && hex(N.encodeVisibility(true)) === '2301' && hex(N.encodeVisibility(false)) === '2300' && hex(N.encodeVisibility(7)) === '2301');
     }
 }
 

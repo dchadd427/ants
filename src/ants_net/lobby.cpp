@@ -241,6 +241,16 @@ void HostLobby::sync_room_flags() {
     room_.flags = public_ ? static_cast<uint8_t>(room_.flags | kRoomPublic) : static_cast<uint8_t>(room_.flags & static_cast<uint8_t>(~kRoomPublic));      // (protocol 22)
 }
 
+void HostLobby::broadcast_progress() {
+    if (!starting_.active) return;
+    const auto& p = starting_.progress;
+    const std::vector<uint8_t> frame{static_cast<uint8_t>(MsgType::LaunchProgress), p[0], p[1], p[2], p[3]};
+    for (const Guest& g : guests_) {
+        // Legacy games ignore unknown frames. Legacy lobby pages need only Room.
+        if (g.kind != kClientPage && g.conn && g.conn->is_open()) g.conn->send(frame);
+    }
+}
+
 void HostLobby::broadcast_room() {
     sync_room_flags();
     RoomMsg shown = room_;
@@ -580,11 +590,13 @@ void HostLobby::take_over(uint8_t seat, Pending& p, const HelloMsg& hello, uint3
     w.players = sim::MAX_PLAYERS;
     w.key = g.key;
     p.conn->send(encode(w));
+    if (hello.client_kind == kClientLoader) starting_.progress[seat] = 0;
     if (page_aborts_start) {
         abort_start_handoff(seat, now_ms, false);
         return;
     }
     broadcast_room();
+    broadcast_progress();
 }
 
 void HostLobby::handle_hello(Pending& p, const std::vector<uint8_t>& msg, uint32_t now_ms, bool& consumed, bool created) {
@@ -604,6 +616,12 @@ void HostLobby::handle_hello(Pending& p, const std::vector<uint8_t>& msg, uint32
     if (!decode(msg, hello)) return reject(RejectReason::BadRequest);                        // this version's layout, in full
     if (hello.room != cfg_.room_code) return reject(RejectReason::NoSuchRoom);               // a Hello for another room (or for none)
     if (hello.client_kind == kClientPage && !cfg_.lobby_room) return reject(RejectReason::BadRequest);       // (protocol 16: a page cannot play a match, and only a lobby room seats one)
+    if (hello.client_kind == kClientLoader) {
+        const uint8_t holder = seat_of_key(hello.key);
+        if (!starting_.active || holder >= sim::MAX_PLAYERS || guests_[holder].kind == kClientGame || guests_[holder].reserved)
+            return reject(RejectReason::BadRequest);
+        return take_over(holder, p, hello, now_ms);
+    }
     if (phase_ == Phase::Room && !key_is_zero(hello.key)) {                                  // the key of a seated guest: that guest, on a new connection (a key that fits no seat: a new player)
         const uint8_t holder = seat_of_key(hello.key);
         if (holder != 255) return take_over(holder, p, hello, now_ms);
@@ -667,6 +685,15 @@ void HostLobby::handle_hello(Pending& p, const std::vector<uint8_t>& msg, uint32
 }
 
 void HostLobby::handle_guest_message(uint8_t seat, const std::vector<uint8_t>& msg, uint32_t now_ms) {
+    if (guests_[seat].kind == kClientLoader && peek_type(msg) != MsgType::Pong) {
+        if (peek_type(msg) != MsgType::LaunchProgress || msg.size() != 2 || msg[1] > 99) return violation(seat);
+        // Only the authenticated sender's seat, at most one broadcast per milestone.
+        if (!starting_.active || msg[1] <= starting_.progress[seat]) return;
+        if (msg[1] < starting_.progress[seat] + 5 && msg[1] != 85 && msg[1] != 99) return;
+        starting_.progress[seat] = msg[1];
+        broadcast_progress();
+        return;
+    }
     switch (peek_type(msg)) {
         case MsgType::Leave:
             if (msg.size() != 1) return violation(seat);
@@ -1597,9 +1624,17 @@ void ClientLobby::update(uint32_t now_ms) {
                 }
                 break;
             }
+            case MsgType::LaunchProgress:
+                if (phase_ == Phase::InRoom && room_.starting() && msg.size() == 5 &&
+                    std::all_of(msg.begin() + 1, msg.end(), [](uint8_t v) { return v <= 99; })) {
+                    std::copy(msg.begin() + 1, msg.end(), room_.launch_progress.begin());
+                    events_.push_back(Event{Event::Type::RoomChanged, 255, room_});
+                }
+                break;
             case MsgType::Room: {
                 RoomMsg r;
                 if (decode(msg, r) && (phase_ == Phase::InRoom || phase_ == Phase::Joining)) {
+                    if (r.starting()) r.launch_progress = room_.launch_progress;
                     room_ = r;
                     if (r.you != 255) seat_ = r.you;
                     events_.push_back(Event{Event::Type::RoomChanged, 255, r});

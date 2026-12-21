@@ -113,6 +113,14 @@ into the thumb of the setup screen with the original's thresholds (`Ants.exe` 0x
 mark. The host re-broadcasts the room only when a seat's tier changes. START needs a second player and every guest measured, which `NetGame::can_start()`
 checks.
 
+### Match launch progress (optional protocol 37 extension)
+
+During a lobby START, the web bootstrap connects to the room with the existing seat key and Hello client kind 2. Only a waiting seat can use this kind. It keeps the seat while the page downloads the game. A normal game Hello then takes over the seat and sets the existing Room in-game bit. That bit is authoritative for Ready (100%). Bots are always ready.
+
+The loader sends two bytes `[46, percent]`. The server derives the seat from the connection and sends games and loaders a snapshot `[46, p0, p1, p2, p3]` in seat order. Values run from 0 through 99. Updates advance by at least five points except at 85 (initialization) and 99 (waiting for game handoff). A reconnect receives a fresh snapshot. The launch timeout and map load barrier still run independently.
+
+Older games ignore the extra frame. An older server can reject the loader Hello and the web page still starts the game normally. Without progress reports, the room shows the initial stage until the game connects.
+
 ## TCP for LAN and development (`tcp.hpp`, native builds, v0.0.45)
 
 `TcpConnection` / `TcpListener`: non-blocking sockets (POSIX and Winsock), `u32` length + payload framing, a length above 64 KB fails the connection without allocating for it, a sender whose peer never

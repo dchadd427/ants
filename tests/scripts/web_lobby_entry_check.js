@@ -32,8 +32,8 @@ function between(text, begin, end) {
 
 // the game page's own code, as web_name_check.js loads it
 const shellText = fs.readFileSync(shellPath, 'utf8');
-const code = ['ANTS_PAGE', 'NAME', 'REJOINKEY', 'NAMEGATE'].map((m) => between(shellText, m + '_BEGIN', m + '_END')).join('\n')
-    + '\nreturn { P: ANTS_PAGE, holdsThisSeat: holdsThisSeat };';
+const code = ['ANTS_PAGE', 'NAME', 'REJOINKEY', 'NAMEGATE', 'LAUNCH_REPORTER'].map((m) => between(shellText, m + '_BEGIN', m + '_END')).join('\n')
+    + '\nreturn { P: ANTS_PAGE, holdsThisSeat: holdsThisSeat, launchReporter };';
 const shell = new Function('window', 'document', code)({ location: { search: '' }, localStorage: null, AntsRejoinKey: require(path.join(path.dirname(path.resolve(shellPath)), 'rejoin_key.js')) }, {
     getElementById() { return { setAttribute() {}, classList: { add() {} } }; },
     querySelectorAll() { return []; },
@@ -48,6 +48,42 @@ const storageOf = (items) => {
 const KEY = Uint8Array.from([0x0f, 0x1e, 0x2d, 0x3c, 0x4b, 0x5a, 0x69, 0x78, 0x87, 0x96, 0xa5, 0xb4, 0xc3, 0xd2, 0xe1, 0xf0]);
 const NOW = 1791470000000;
 const ROOM = 'k7m2xq';
+
+// Exercise the same reporter and DOM construction used before WASM starts.
+{
+    const server = 'wss://play.example.test/ws';
+    const entry = N.rejoinEntry(ROOM, 1, KEY, server, Date.now());
+    const sent = [];
+    let client;
+    class Loader extends N.LobbyClient {
+        connect() { client = this; }
+        sendBytes(bytes) { sent.push(Array.from(bytes)); return true; }
+    }
+    const win = { AntsLobbyNet: { ...N, LobbyClient: Loader }, sessionStorage: storageOf({ [entry.name]: entry.text }) };
+    const doc = { createElement() {
+        return { ownerDocument: doc, children: [], appendChild(el) { this.children.push(el); },
+            set textContent(value) { this.text = value; this.children = []; } };
+    } };
+    const list = doc.createElement();
+    const args = P.joinArguments('?join=/ws&room=' + ROOM + '&seat=1&launchsync=1', true, 'play.example.test').args;
+    const reporter = shell.launchReporter(args, win, list);
+    check('loader uses the existing seat', client.kind === 'loader' && client.keyOnly && client.joinOnly);
+    const hello = N.encodeHello({ name: 'Bob', room: ROOM, key: KEY, kind: client.kind });
+    check('keyed loader kind precedes empty name pass', hello[hello.length - 2] === 2);
+    client.emit('welcome', {});
+    for (const pct of [2, 5, 6, 84, 85, 99]) reporter.report(pct);
+    check('throttled progress and stage boundaries', JSON.stringify(sent) === '[[46,0],[46,5],[46,84],[46,85],[46,99]]');
+    client.room = { starting: true, inGame: 1, plan: [0, 0, N.PLAN.Hard, N.PLAN.Nobody],
+        slots: [{ state: 2, name: 'Alice' }, { state: 2, name: 'Bob', platform: N.PLATFORM_BROWSER },
+            { state: 0, name: 'Bot' }, { state: 0 }] };
+    client.emit('progress', [0, 65, 0, 0]);
+    check('three active rows', list.children.length === 3);
+    check('ready game and planned bot', [0, 2].every(i => list.children[i].children[2].value === 100));
+    check('downloader label and fill', list.children[1].children[3].text === 'Downloading 65%' && list.children[1].children[2].value === 65);
+    client.emit('progress', [0, 95, 0, 0]);
+    check('initializing', list.children[1].children[3].text === 'Initializing 95%');
+    reporter.close();
+}
 
 for (const secure of [false, true]) {
     const host = 'play.example.test:8080';
