@@ -69,7 +69,7 @@ constexpr Entry kTable[] = {
     {85, "Game started, initializing...", false},
     {86, "Finding game...", false},
     {87, "Network communication initializing...", false},
-    {88, "Press START when all players' thumbs have appeared.", false},
+    {88, "Press START MATCH when all players are Ready.", false},
     {89, "The game has been started without you.  Press 'Q' to quit.", false},
     {90, "Waiting for the host to start the game...", false},
     {91, "Trying to connect to the host...", false},

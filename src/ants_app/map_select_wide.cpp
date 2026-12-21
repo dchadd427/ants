@@ -9,6 +9,7 @@
 #include "ants_app/text_layout.hpp"
 #include "ants_app/ui_anim.hpp"
 #include "ants_assets/lvl_parser.hpp"
+#include "ants_sim/game_strings.hpp"
 
 namespace fs = std::filesystem;
 
@@ -154,7 +155,7 @@ void MapSelectScreen::render_wide(IRenderer& renderer, const ants::assets::Asset
     }
 
     // 4. The prompt
-    const std::string prompt = !room_.status.empty() ? room_.status : std::string("Press START when all players' thumbs have appeared.");
+    const std::string prompt = !room_.status.empty() ? room_.status : std::string(sim::strings::text(sim::strings::kPressStart));
     draw_label(renderer, prompt, layout.prompt_text.x, layout.prompt_text.y, layout.prompt_text.w, kLabelCream, FontSize::Px14, false);
 
     // 5. Players' Status: the portrait animation agst301 (12 frames, 1650 ms loop) with its origin at the row, the name and the thumb

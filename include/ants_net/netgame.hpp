@@ -255,7 +255,7 @@ public:
     uint16_t peer_port() const noexcept { return peer_port_; }
     /// The room as this machine sees it (the host's own copy, or the last one received)
     const RoomMsg& room() const noexcept { return room_; }
-    /// One line for the screen, in the original's words: what the machine is waiting for ("Press START when all players' thumbs have appeared.",
+    /// One line for the screen, describing what the machine is waiting for ("Press START MATCH when all players are Ready.",
     /// "Waiting for the host to start the game...", "Trying to connect to the host..." and its 30 s / 60 s successors), or why it failed
     const std::string& status_text() const noexcept { return status_; }
     /// The thumb beside a player's name: the host's measured round trip to that seat (the host's own seat is always good)
@@ -322,7 +322,7 @@ public:
     /// The teams that this machine's screens show and its START asks for: the room's own when it has some, else set_start_teams' (sim::start_teams_for)
     sim::StartTeams effective_teams() const noexcept { return sim::start_teams_for(room_teams(), true, teams_); }
     /// What the status line of the setup screen says to somebody who can START a room that has a fill level or teams (the host of a room on the local network, the leader of a server's room), in
-    /// place of the original's "Press START when all players' thumbs have appeared.": "Press START: the empty seats get Medium bots." (one level for every empty seat), "Press START: Red gets
+    /// place of the default prompt "Press START MATCH when all players are Ready.": "Press START: the empty seats get Medium bots." (one level for every empty seat), "Press START: Red gets
     /// an Easy bot, Black a Hard bot; teams Green + Red against Blue + Black." and, in a room with Fog of War (bots and fog never mix), "Fog of War is on, so START seats no bots."
     static std::string start_prompt(FillLevel level, bool fog);
     /// The same line for a plan and teams over the seats of `room`, and shorter ways to say it for a label that is too narrow (the longest first); empty when there is nothing to say (no bot

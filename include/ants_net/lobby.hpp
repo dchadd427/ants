@@ -309,7 +309,7 @@ public:
     /// The measured round trip to a guest (the host itself: 0); false while nothing has come back yet
     bool measured(uint8_t seat) const noexcept;
     uint32_t rtt_ms(uint8_t seat) const noexcept;
-    /// Every seated guest has been measured: "all players' thumbs have appeared"
+    /// Every seated guest has been measured
     bool all_measured() const noexcept;
 
     /// Sends Start to everybody: the host loads the map itself too and reports host_loaded(). False unless can_start(), and (the last line of defence: the owner checks the teams first and tells the

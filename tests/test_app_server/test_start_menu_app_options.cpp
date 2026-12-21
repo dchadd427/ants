@@ -1057,7 +1057,7 @@ void run_start_menu_app_options_tests() {
         ASSERT_TRUE(app.fill_bots() == net::FillLevel::None && app.net()->fill_bots() == net::FillLevel::None);
         to_setup_screen(app);
         hall.step(700);
-        ASSERT_EQ(app.map_select().room().status, std::string("Press START when all players' thumbs have appeared."));
+        ASSERT_EQ(app.map_select().room().status, std::string("Press START MATCH when all players are Ready."));
         const size_t channels = app.audio_mixer().active_channel_count();
         app.room_key_down(SDLK_s, 0, false);                                                   // alone and without a fill: the can't-go cue, as ever
         ASSERT_EQ(app.audio_mixer().active_channel_count(), channels + 1);
