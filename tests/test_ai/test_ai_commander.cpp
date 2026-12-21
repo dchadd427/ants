@@ -675,4 +675,84 @@ void run_commander_tests() {
         const auto& order = rig.proposed.front().second;
         ASSERT_TRUE(order.type == CommandType::GroupMove && order.tile_x == 8);
     } TEST_END();
+
+    TEST_CASE("Commander 28. A stunned pilot can start a flight immediately") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        for (int y = 0; y < 60; ++y) sim.set_terrain(20, y, sim::TERRAIN_WATER);
+        const auto id = sim.spawn_unit(0, sim::AntType::Bomber, {18, 10});
+        sim.grid_mut().place_powerup(23, 10, 5);
+        add_pile(sim, 25, 8, 40, 10);
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.after_sim_tick = [&] { sim.get_unit(id).state = sim::UnitState::Stunned; };
+        rig.tick();
+        ASSERT_TRUE(rig.proposed.size() == 1);
+        ASSERT_TRUE(rig.proposed.front().second.ants.front() == id);
+    } TEST_END();
+
+    TEST_CASE("Commander 29. Nearby Swimmer hats have independent claims") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        for (int y = 0; y < 60; ++y) sim.set_terrain(20, y, sim::TERRAIN_WATER);
+        for (int y : {10, 15}) {
+            sim.spawn_unit(0, sim::AntType::Worker, {15, y});
+            sim.grid_mut().place_powerup(16, y, 5);
+        }
+        add_pile(sim, 25, 8, 40, 10);
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.run(55);
+        std::set<int> claimed;
+        for (const auto& entry : rig.sent) if (entry.second.tile_x == 16) claimed.insert(entry.second.tile_y);
+        ASSERT_TRUE(claimed.size() == 2);
+    } TEST_END();
+
+    TEST_CASE("Commander 30. Adjacent contact skips a thief protected by the mound") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        sim.spawn_unit(0, sim::AntType::Combat, {49, 6});
+        sim.spawn_unit(1, sim::AntType::Thief, {50, 6});
+        const auto target = sim.spawn_unit(1, sim::AntType::Worker, {48, 6});
+        sim.get_unit(target).hp = 2;
+        add_pile(sim, 18, 10, 40, 10);
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.tick();
+        ASSERT_TRUE(rig.proposed.size() == 1);
+        ASSERT_TRUE(rig.proposed.front().second.type == CommandType::GroupAttack);
+        ASSERT_TRUE(rig.proposed.front().second.tile_x == 48);
+    } TEST_END();
+
+    TEST_CASE("Commander 31. A bridge blocker steps onto land for a loaded thief") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        for (int y = 0; y < 60; ++y) sim.set_terrain(20, y, sim::TERRAIN_WATER);
+        sim.grid_mut().set_bridge_at({20, 10}, 4, 3600);
+        const auto empty = sim.spawn_unit(0, sim::AntType::Worker, {20, 10});
+        const auto thief = sim.spawn_unit(0, sim::AntType::Thief, {23, 10});
+        sim.set_unit_holding_for_scenario(thief, 50);
+        add_pile(sim, 25, 8, 40, 10);
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.tick();
+        ASSERT_TRUE(rig.proposed.size() == 1);
+        const auto& c = rig.proposed.front().second;
+        ASSERT_TRUE(c.type == CommandType::GroupMove && c.ants.front() == empty);
+        ASSERT_TRUE(c.tile_x != 20 && !sim.grid().get_cell({c.tile_x, c.tile_y}).has_any_bridge());
+    } TEST_END();
+
+    TEST_CASE("Commander 32. Two isolated pilots fly to different Swimmers") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        for (int y = 0; y < 60; ++y) {
+            sim.set_terrain(20, y, sim::TERRAIN_WATER);
+            sim.set_terrain(35, y, sim::TERRAIN_WATER);
+        }
+        const auto left = sim.spawn_unit(0, sim::AntType::Bomber, {18, 10});
+        const auto right = sim.spawn_unit(0, sim::AntType::Bomber, {37, 20});
+        sim.grid_mut().place_powerup(23, 10, 5);
+        sim.grid_mut().place_powerup(32, 20, 5);
+        add_pile(sim, 26, 8, 40, 10);
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.run(900);
+        ASSERT_TRUE(sim.get_unit(left).type == sim::AntType::Swimmer);
+        ASSERT_TRUE(sim.get_unit(right).type == sim::AntType::Swimmer);
+    } TEST_END();
 }

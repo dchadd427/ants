@@ -57,9 +57,17 @@ CommanderBot::State::State(Level level, const BotContext& c)
     profile.value_aware_piles = true;
     profile.max_ants_per_pile = 8;
     tactics.plan = plan_for(Level::Hard);
+    auto packs = tactics.plan.brawl;
+    packs.follow_up = true;
+    packs.solo_ants = 0;
+    packs.per_target = packs.crowd = profile.max_ants_per_command;
+    packs.ring_bonus = 0;
+    team_brawl.set_params(packs);
+    ledger.set_rank(support.id(), 5);
     guide = level == Level::Hard;
     tactics.plan.bridge_headon = true;
     tactics.plan.strip_fight = true;
+    ledger.set_rank(reserved, 10);
     ledger.set_rank(field_work.id(), 6);
     ledger.set_rank(headon.id(), 6);
     ledger.set_rank(strip.id(), 5);
@@ -109,6 +117,15 @@ const CommanderStats& CommanderBot::stats() const { return state_->stats; }
 SquadPhase CommanderBot::phase() const { return state_->phase; }
 ColonyGoal CommanderBot::goal() const { return state_->plan.goal; }
 
+bool CommanderBot::State::on_mound(const sim::Grid& grid, Tile t) {
+    for (const auto& h : grid.anthills()) {
+        const auto dx = t.x - static_cast<int32_t>(h.x);
+        const auto dy = t.y - static_cast<int32_t>(h.y);
+        if (dx >= 0 && dx < 4 && dy >= 0 && dy < 4) return true;
+    }
+    return false;
+}
+
 bool CommanderBot::State::valid_click(const BotView& v, const Intent& intent) const {
     const auto& c = intent.command;
     const auto reject = [&](const char* why) {
@@ -134,16 +151,21 @@ bool CommanderBot::State::valid_click(const BotView& v, const Intent& intent) co
             if (std::none_of(v.others().begin(), v.others().end(), [&](const AntView& a) {
                 return here(a) && a.team != v.ally() && a.hp;
             })) return reject("lost_target");
-            for (const auto& h : v.grid().anthills()) {
-                const auto dx = t.x - static_cast<int32_t>(h.x);
-                const auto dy = t.y - static_cast<int32_t>(h.y);
-                if (dx >= 0 && dx < 4 && dy >= 0 && dy < 4) return reject("mound");
-            }
+            if (on_mound(v.grid(), t)) return reject("mound");
         }
+        bool close_attack = c.type == Kind::GroupAttack;
         bool launch = false;
         for (const auto id : c.ants) {
             const auto it = std::find_if(v.mine().begin(), v.mine().end(), [id](const AntView& a) { return a.id == id; });
             if (it == v.mine().end() || !it->takes_orders()) return reject("unavailable");
+            if (id != active_pilot && pilot(id)) return reject("pilot");
+            if (connected && (it->holding || it->carried_points) && it->state == sim::UnitState::Walking)
+                return reject("returning");
+            if (it->tile.chebyshev_dist(t) > 2) close_attack = false;
+            if (connected && return_lane && it->type != Type::Swimmer && !it->holding && !it->carried_points &&
+                c.type == Kind::GroupMove && v.map()->ant_component(v.seat(), it->tile) == v.map()->hill_component(v.seat()) &&
+                v.map()->ant_component(v.seat(), t) != v.map()->hill_component(v.seat()) && outbound + c.ants.size() > 2)
+                return reject("return_lane");
             if (connected && it->type != Type::Swimmer && c.type == Kind::GroupMove && !intent.chain &&
                 !v.grid().has_bomb_at(t) && !v.powerup_at(t) && t != v.map()->hill(v.seat()).entrance &&
                 EngineWalks(v).click(*it, t) != EngineWalks::Walk::Clear) return reject("no_walk");
@@ -162,7 +184,7 @@ bool CommanderBot::State::valid_click(const BotView& v, const Intent& intent) co
         Orders probe;
         probe.edit().push_back(intent);
         if (!ReachGuard::filter(v, v.seat(), probe).empty()) return reject("unreachable");
-        if (!launch && !v.bombs().empty()) {
+        if (!launch && !close_attack && !v.bombs().empty()) {
             BombDetour detour;
             detour.apply(v, tactics.plan, profile, probe);
             if (detour.refused_long() || detour.detours() || probe.intents().size() != 1) return reject("bomb_route");
@@ -209,6 +231,8 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
         } else s.reset_ant = 0;
     }
     s.doorway.on_command(c, fate == Fate::Sent ? fate : Fate::Filtered, tick);
+    s.support.on_command(c, fate, tick);
+    s.team_brawl.on_command(c, fate, tick);
     s.harvest.on_command(c, fate, tick);
     s.link.on_command(c, fate, tick);
     s.recruits.on_command(c, fate, tick);
@@ -261,10 +285,14 @@ void CommanderBot::think(const BotView& v, Orders& orders) {
 }
 
 void CommanderBot::State::run(const BotView& v, Orders& out) {
+    tactics.memory.update(v, *v.map(), true);
+    tactics.standing = standing_of(tactics.plan, v, *v.map());
     refusals.look(v);
     ledger.forget_missing(v.mine());
     // Temporary harvest exclusions must never block a later doorway click.
     ledger.release_all(reserved);
+    breakouts.erase(std::remove_if(breakouts.begin(), breakouts.end(), [](const Breakout& r) { return !r.pilot; }), breakouts.end());
+    for (const auto& job : breakouts) ledger.take(job.pilot, reserved);
     for (auto it = members.begin(); it != members.end();) {
         if (std::none_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) { return a.id == it->first; })) {
             flights.erase(it->first);
@@ -274,8 +302,13 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     }
     for (const auto& a : v.mine()) {
         auto& member = members[a.id];
-        if (!a.idle() || a.holding || a.carried_points || v.has_pending_path(a.id)) member.waiting = false;
-        else if (!member.waiting) {
+        if (connected && (a.holding || a.carried_points)) {
+            member.waiting = false;
+            if (!a.idle() || v.has_pending_path(a.id) || !member.idle_since) member.idle_since = v.tick();
+        } else if (!a.idle() || a.holding || a.carried_points || v.has_pending_path(a.id)) {
+            member.waiting = false;
+            member.idle_since = 0;
+        } else if (!member.waiting) {
             member.waiting = true;
             member.idle_since = v.tick();
         } else if (v.tick() - member.idle_since >= 2ull * profile.reaction_delay) {
@@ -340,13 +373,61 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
             if (issue(v, out, step.intents().front())) return;
         }
     }
-    if (v.ally() < sim::MAX_PLAYERS && assist(v, out)) return;
+    const bool team = v.ally() < sim::MAX_PLAYERS;
     if (v.game_mode() == sim::GameMode::Kills187) {
-        if (!combat(v, out) && phase == SquadPhase::Engage && v.others().size() > 1) hunt(v, out);
+        // Duels still assemble before their first attack. Allied packs
+        // coordinate from the first look, including command refusals.
+        if (team || phase == SquadPhase::Engage) dispatch_task(team_brawl, v, out);
+        else combat(v, out);
         return;
     }
-    if (opening_route.pilot && breakout(v, out)) return;
+    // Finish an armed hop before changing selection. Long approaches
+    // and the flight itself leave the click available to everyone else.
+    for (auto& job : breakouts) {
+        if (!v.grid().has_bomb_at(job.hop.bomb)) continue;
+        const auto ready = std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
+            return a.id == job.pilot && a.tile == job.hop.from && a.type == Type::Bomber;
+        });
+        if (!ready) continue;
+        active_pilot = job.pilot;
+        const bool sent = advance(job, v, out);
+        active_pilot = 0;
+        if (sent || job.pilot) return;
+    }
+    if (contact(v, out) || claim_adjacent(v, out)) return;
+    if (team && (sealed || connected) && dispatch_task(support, v, out)) return;
+    if (team && assist(v, out)) return;
+    if (!breakouts.empty() && breakout(v, out)) return;
+    // Avoid competing flight plans while a pilot owns the launch site.
+    if (!connected && std::any_of(breakouts.begin(), breakouts.end(), [](const Breakout& r) { return r.pilot; })) {
+        if (!deposit(v, out)) economy(v, out);
+        return;
+    }
+    if (water && (connected || !minefield) && clear_bridge(v, out)) return;
     if (connected) {
+        if (dispatch_task(headon, v, out)) return;
+        // A queue backing up across consecutive water tiles can cancel a
+        // worker's return loop. Allow normal gate waits and ferry trips.
+        for (const auto& a : v.mine()) {
+            if ((!a.holding && !a.carried_points) || !ready_after_blast(a) ||
+                v.has_pending_path(a.id) || !v.hill_enterable()) continue;
+            auto& m = members[a.id];
+            if (a.type != Type::Thief && (!long_entry() || a.type == Type::Swimmer || v.tick() < m.idle_since + 200 ||
+                m.retry > v.tick() || a.tile.chebyshev_dist(home.queue) < 6)) continue;
+            Orders bank;
+            bank.move({a.id}, home.entrance, Priority::Urgent);
+            if (issue(v, out, bank.intents().front())) {
+                m.retry = v.tick() + 150;
+                return;
+            }
+        }
+        const auto swimmers = std::count_if(v.mine().begin(), v.mine().end(),
+            [](const AntView& a) { return a.type == Type::Swimmer; });
+        if (swimmers < 2) {
+            tactics.wants[static_cast<size_t>(Type::Swimmer)] = 3;
+            if (reinforce(v, out) || dispatch_task(tokens, v, out)) return;
+        }
+        if (swimmers >= 3 && widen(v, out)) return;
         if (extend_crossing(v, out)) return;
         // Protect returning cargo from a Thief at the raid entrance.
         if (v.score() > 0) {
@@ -396,7 +477,7 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     // Keep a loaded pilot's route alive even after another island opens.
     if (!minefield && !islands.flights().empty()) {
         for (const auto& a : v.mine()) {
-            if (a.holding && a.type == Type::Bomber && a.idle() && !v.has_pending_path(a.id) &&
+            if (a.holding && a.type == Type::Bomber && ready_after_blast(a) && !v.has_pending_path(a.id) &&
                 v.map()->ant_component(v.seat(), a.tile) != v.map()->hill_component(v.seat()) &&
                 !serving(v, v.map()->ant_component(v.seat(), a.tile)) && vault(v, out, a)) return;
         }
@@ -426,7 +507,7 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         auto& m = members[a.id];
         if (assignment(a.id) != m.role) continue;
         const bool dispatch = m.action == Action::Harvest && a.state == sim::UnitState::Walking;
-        if ((!a.idle() && !dispatch) || a.holding || a.carried_points || m.action == Action::Heal || v.tick() < m.retry) continue;
+        if ((!ready_after_blast(a) && !dispatch) || a.holding || a.carried_points || m.action == Action::Heal || v.tick() < m.retry) continue;
         switch (m.role) {
             case Role::Bomber: if (bomber(v, out, a, m)) return; break;
             case Role::Thief: if (!long_haul && thief(v, out, a, m)) return; break;
@@ -473,7 +554,7 @@ bool CommanderBot::State::island_orders(const BotView& v, Orders& out) {
         return info && !info->approach[v.seat()].reachable();
     });
     tactics.wants[static_cast<size_t>(Type::Swimmer)] = across ? 3 : 2;
-    if (dispatch_task(headon, v, out)) return true;
+    if (!connected && dispatch_task(headon, v, out)) return true;
     if (!sealed && !connected) {
         if (dispatch_task(strip, v, out)) return true;
         // Contest the exposed land pile before committing to the lake.
@@ -542,7 +623,7 @@ bool CommanderBot::State::deposit(const BotView& v, Orders& out) {
         return dispatch_task(doorway, v, out);
     }
     for (const auto& a : v.mine()) {
-        if (!a.holding || !a.idle() || v.has_pending_path(a.id)) continue;
+        if (!a.holding || !ready_after_blast(a) || v.has_pending_path(a.id)) continue;
         Orders bank;
         bank.move({a.id}, v.map()->hill(v.seat()).entrance, Priority::Urgent);
         if (issue(v, out, bank.intents().front())) return true;
@@ -562,14 +643,15 @@ bool CommanderBot::State::dispatch_task(Task& task, const BotView& v, Orders& ou
     uint32_t accepted = 0;
     for (const auto& in : candidates.intents()) {
         if (in.chain && in.chain == accepted) continue;
-        if (issue(v, out, in, &candidates)) accepted = in.chain;
+        const bool split = &task == &team_brawl && v.ally() >= sim::MAX_PLAYERS && v.others().size() == 1 &&
+            v.mine().size() > 1 && in.command.type == sim::CommandType::GroupAttack && in.command.ants.size() == 1;
+        if (!split && issue(v, out, in, &candidates)) accepted = in.chain;
         else task.on_command(in.command, &task == &doorway ? Fate::Filtered : Fate::Expired, v.tick());
     }
     return !out.intents().empty();
 }
 
 void CommanderBot::State::economy(const BotView& v, Orders& out) {
-    ledger.set_rank(reserved, 10);
     for (const auto& a : v.mine()) {
         auto& m = members[a.id];
         if (a.holding || a.carried_points || assignment(a.id) != m.role) continue;

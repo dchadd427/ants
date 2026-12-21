@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ants_ai/commander_bot.hpp"
+#include "ants_ai/brawl_task.hpp"
 #include "ants_ai/fight_plan.hpp"
 #include "ants_ai/gate_task.hpp"
 #include "ants_ai/field_task.hpp"
@@ -35,6 +36,9 @@ struct CommanderBot::State {
         size_t fighters{}, thieves{}, fire{}, bombers{}, swimmers{};
     };
 
+    static bool ready_after_blast(const AntView& a) {
+        return a.idle() || a.state == sim::UnitState::Stunned;
+    }
     State(Level level, const BotContext& context);
     CommanderParams params;
     Profile profile;
@@ -53,6 +57,11 @@ struct CommanderBot::State {
     uint64_t contest_after{}, assist_after{};
     bool water{};
     bool assist(const BotView& v, Orders& out);
+    uint64_t next_contact{};
+    std::map<std::pair<int, int>, uint64_t> claims;
+    static bool on_mound(const sim::Grid& grid, Tile t);
+    bool contact(const BotView& v, Orders& out);
+    bool claim_adjacent(const BotView& v, Orders& out);
     bool team_supplies(const BotView& v, Orders& out);
     bool utility(const BotView& v, Orders& out);
     bool scarce{}, lockout{}, pursuit{};
@@ -73,6 +82,8 @@ struct CommanderBot::State {
     HarvestTask harvest;
     AntLedger ledger;
     Tactics tactics{};
+    FightTask support{27, tactics};
+    BrawlTask team_brawl{28, {}};
     IslandTask crossing{14, tactics};
     ExpeditionTask crew{15, tactics};
     FerryTask ferry{16};
@@ -121,7 +132,21 @@ struct CommanderBot::State {
         Flight hop;
         std::vector<Tile> span, row;
         uint64_t deadline{};
-    } opening_route, relief;
+    } relief;
+    std::vector<Breakout> breakouts;
+    uint32_t active_pilot{};
+    bool pilot(uint32_t id) const;
+    bool advance(Breakout& job, const BotView& v, Orders& out);
+    bool clear_bridge(const BotView& v, Orders& out);
+    std::vector<Tile> second_lane;
+    bool long_entry() const {
+        return home_span.size() > 1 && home_span.back().chebyshev_dist(home_span[home_span.size() - 2]) == 1;
+    }
+    bool wide(const BotView& v) const;
+    bool widen(const BotView& v, Orders& out);
+    bool return_lane{};
+    size_t outbound{};
+    uint64_t next_widen{};
     void plan_breakout(const BotView& v);
     bool breakout(const BotView& v, Orders& out);
     bool vault_orders(const BotView& v, Orders& out);
@@ -144,6 +169,7 @@ struct CommanderBot::State {
     Tile fire{-1, -1};
 
     void command(const BotView& v);
+    Budget demand{};
     void allocate(const BotView& v, Budget budget);
     bool valid_click(const BotView& v, const Intent& intent) const;
     bool issue(const BotView& v, Orders& out, Intent intent, const Orders* batch = nullptr);

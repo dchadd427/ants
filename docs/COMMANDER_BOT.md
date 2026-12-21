@@ -2,6 +2,42 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 9 delivery, bridge traffic and team play
+
+**TL;DR** Commander won 51/90 score duels, 8/20 on the comparable island schedule and 17/50 team games. It remains Arena-only. Team 187 is still a loss in both starting arrangements.
+
+| Hard vs Standard Hard | Phase 8 | Phase 9 |
+|---|---:|---:|
+| Nine score maps | 50/90 | 51/90 |
+| TREASURE | 66/100 | 66/100 |
+| Bombz Away | 19/20 | 19/20 |
+| HELLRAISER | 6/10 | 6/10 |
+| ISLANDS | 7/20 | 8/20 |
+| Teams on TREASURE | 1/10 | 2/10 |
+| Teams on SMALL | 3/10 | 4/10 |
+| Teams on MEDIUM | 9/10 | 10/10 |
+| Teams on ISLANDS | 0/10 | 1/10 |
+| Teams in 187 on TREASURE | 0/10 | 0/10 |
+
+Use the Phase 8 schedule below. The nine-map duel wins in order were TINY 5, SMALL 6, MEDIUM 5, GAUNTLET 6, TREASURE 7, ISLANDS 4, HELLRAISER 6, POPcOrN 3 and Bombz Away 9. Draws stay in the denominator. The longer rows overlap the first five seeds.
+
+The wider duel check won 96/180 across ten distinct seeds per map, playing both seats. Selecting just one seat per seed and alternating from seat 0 gives 41/90. The inverse schedule gives 55/90. On ISLANDS, seeds 1 through 20 in both seats gave 11/40. The alternating schedules gave 1/20 and 10/20 respectively. The 8/20 comparison uses the Phase 8 schedule and the improvement did not carry through the second ten seeds.
+
+### What changed
+
+* A rank-10 reservation follows each pilot through the flight and hat change. Two launch components can target separate Swimmers. Pilots can act during stun. While a pilot travels, harvesting and deposits continue without another expedition trying to take the same launch. A planted hop and a timed row retain focus.
+* Idle ants compare local strength before attacking, ignore protected mound targets and prefer Thieves. A short attack skips the long bomb detour check. Adjacent pickup claims belong to tiles. An assigned land delivery, escort formation or dedicated allied supply run can keep its existing job.
+* Allies use approach costs and seat order to split covered food. A contested frontier stays open to help. Allied 187 uses BrawlTask from the opening. Duel squads assemble before handing off follow-up attacks. Refused and expired proposals feed back to the tasks.
+* A loaded Thief has a direct bank order when stalled. Empty blockers yield first. On narrow crossings returning loads take priority over new outbound groups. Spare Swimmers can widen the span. Commander uses its own pile limits. A queue on consecutive bridge tiles can leave a carrier idle with no order. After ten seconds a distant walker can retry the entrance. Normal ferry loops and moving loaded walkers keep their orders.
+
+### Trials and remaining gaps
+
+Unrestricted yielding let competing flight plans stall the first bridge. Broad hat diversions cut the duel result to 36/90. Individual contact clicks interrupted the escort and dropped the extended duel to 63/100. Staging workers before the bridge opened, delaying widening, cutting distant opponent bridges and buying extra workers early all failed to improve the relevant comparisons reliably. A blast chain changed direction after launch and killed a pilot on a friendly mine. The launch check now examines the clockwise fallback at each link. No shared task defaults changed.
+
+The final builds passed all 39 Commander cases, including stun cancellation, separate Swimmer claims, protected targets, yielding for cargo and two simultaneous routes. Across 390 benchmark entries and four replay checks, Commander recorded zero simultaneous releases, focus collisions or own-bomb deaths. The entries include overlapping seed ranges. The replay checks verified the final hashes and seat labels.
+
+The team goal of 25/50 remains open. Neither increasing the attack pack size nor prioritizing a single enemy closed the 187 gap under the click budget. Further tests should measure how long separated members wait to rejoin a fight.
+
 ## Phase 8 team support, utility hats and bridge hauling
 
 **TL;DR** Commander Hard won 50/90 score duels and 13/50 team games against Standard Hard. The island and team goals remain open. Keep Commander in the Arena.

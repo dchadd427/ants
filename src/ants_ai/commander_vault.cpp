@@ -50,7 +50,7 @@ void traverse_row(const BotView& v, Orders& order, uint32_t ant, std::vector<Til
 // Only a stationary, adjacent hopper may bypass route avoidance. Recompute
 // the entire chain now, including clockwise rotation and neutral mines.
 bool CommanderBot::State::safe_launch(const BotView& v, const AntView& a, Tile bomb) const {
-    if (!a.idle() || !clear_tile(v, bomb, a.id) || v.has_pending_path(a.id) || a.tile.chebyshev_dist(bomb) != 1) return false;
+    if (!ready_after_blast(a) || !clear_tile(v, bomb, a.id) || v.has_pending_path(a.id) || a.tile.chebyshev_dist(bomb) != 1) return false;
     const auto route = flights.find(a.id);
     const bool gate = breach.ant() == a.id && breach.goal().kind == GoalKind::Hop;
     const bool bounce = sealed && minefield && a.holding && gates.component(a.tile) != gates.home();
@@ -64,6 +64,24 @@ bool CommanderBot::State::safe_launch(const BotView& v, const AntView& a, Tile b
         const auto hop = GateInfo::simulate(grid, bomb, dir);
         if (hop.end != HopEnd::Ground || hop.hp >= a.hp || grid.has_bomb_at(hop.land())) return false;
         for (auto t : hop.lands) if (!clear_tile(v, t, a.id)) return false;
+        // A landing can become occupied while the pilot is airborne.
+        // Check the clockwise fallback at each link against the remaining HP.
+        int spent = 0;
+        Tile origin = bomb;
+        for (auto t : hop.lands) {
+            if (grid.has_bomb_at(t)) {
+                spent += GateInfo::kBombHp;
+                for (uint8_t d = 0; d < 8; ++d) {
+                    if (origin.x + dx[d] * GateInfo::kFlightRange != t.x ||
+                        origin.y + dy[d] * GateInfo::kFlightRange != t.y) continue;
+                    const auto alt = GateInfo::simulate(grid, t, static_cast<uint8_t>((d + 5) % 8));
+                    if (spent + alt.hp >= a.hp && std::any_of(alt.lands.begin(), alt.lands.end(), [&](Tile land) {
+                        return grid.has_bomb_at(land) && grid.get_cell(land).interactive_owner == v.seat();
+                    })) return false;
+                }
+            }
+            origin = t;
+        }
         if (bounce) return gates.component(hop.land()) == gates.home();
         if (gate) return true;
         if (route != flights.end()) {
@@ -154,7 +172,7 @@ bool CommanderBot::State::relay(const BotView& v, Orders& out, const AntView& ca
 // A surviving carrier may be one safe map-mine chain away from home.
 bool CommanderBot::State::pocket(const BotView& v, Orders& out) {
     for (const auto& a : v.mine()) {
-        if (!a.idle() || v.has_pending_path(a.id)) continue;
+        if (!ready_after_blast(a) || v.has_pending_path(a.id)) continue;
         if (gates.component(a.tile) == gates.home()) {
             if (a.holding && (ledger.owner(a.id) == breach.id() || a.hp <= GateInfo::kBombHp)) {
                 Orders bank;
@@ -226,10 +244,15 @@ bool CommanderBot::State::serving(const BotView& v, int32_t side) const {
 void CommanderBot::State::plan_breakout(const BotView& v) {
     const auto& map = *v.map();
     const auto home = map.hill_component(v.seat());
-    if (islands.channels().empty() || std::any_of(v.mine().begin(), v.mine().end(),
-        [](const AntView& a) { return a.type == Type::Swimmer; })) return;
+    if (islands.channels().empty()) return;
+    Breakout candidate;
     int best = 100000;
     for (const auto& f : islands.flights()) {
+        if (std::any_of(breakouts.begin(), breakouts.end(), [&](const Breakout& r) {
+            return r.hop.from_comp == f.from_comp || r.hop.land == f.land ||
+                   r.hop.bomb.chebyshev_dist(f.bomb) <= 2 || r.hop.land.chebyshev_dist(f.bomb) <= 1 ||
+                   f.land.chebyshev_dist(r.hop.bomb) <= 1;
+        })) continue;
         if (f.to_comp == home || std::none_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
             return map.ant_component(v.seat(), a.tile) == f.from_comp;
         })) continue;
@@ -267,12 +290,15 @@ void CommanderBot::State::plan_breakout(const BotView& v) {
                 }
                 if (row.empty()) continue;
             }
+            if (std::any_of(breakouts.begin(), breakouts.end(), [&](const Breakout& r) {
+                return r.swimmer == hat;
+            })) continue;
             for (const auto& a : v.mine()) {
                 if (a.hp <= GateInfo::kBombHp || a.holding || map.ant_component(v.seat(), a.tile) != f.from_comp ||
                     !clear_tile(v, f.from, a.id)) continue;
                 Tile start = a.tile;
                 if (a.type != Type::Bomber) {
-                    if (a.type != v.default_ant_type()) continue;
+                    if (!breakouts.empty() || a.type != v.default_ant_type()) continue;
                     int distance = 100000;
                     for (const auto j : source->powerups) {
                         const auto t = map.powerups()[j].tile;
@@ -289,17 +315,33 @@ void CommanderBot::State::plan_breakout(const BotView& v) {
                     f.land.chebyshev_dist(hat) + 5 * static_cast<int>(span.size()) + (f.diagonal() ? 8 : 0);
                 if (cost >= best) continue;
                 best = cost;
-                opening_route = {a.id, start, hat, f, span, row, v.tick() + 1600};
+                candidate = {a.id, start, hat, f, span, row, v.tick() + 1600};
             }
         }
     }
+    if (candidate.pilot && ledger.take(candidate.pilot, reserved)) breakouts.push_back(std::move(candidate));
 }
 
 // Keep one owner through conversion. In particular a walking pilot must
 // never be reassigned by the expedition between planting and takeoff.
 bool CommanderBot::State::breakout(const BotView& v, Orders& out) {
-    auto& job = opening_route;
+    for (auto& job : breakouts) {
+        if (!job.pilot) continue;
+        active_pilot = job.pilot;
+        const bool sent = advance(job, v, out);
+        active_pilot = 0;
+        if (sent) return true;
+    }
+    return false;
+}
+
+bool CommanderBot::State::pilot(uint32_t id) const {
+    return std::any_of(breakouts.begin(), breakouts.end(), [id](const Breakout& r) { return r.pilot == id; });
+}
+
+bool CommanderBot::State::advance(Breakout& job, const BotView& v, Orders& out) {
     const auto cancel = [&]() {
+        ledger.release(job.pilot, reserved);
         flights.erase(job.pilot);
         job = {};
         harvest.reask_soon();
@@ -308,7 +350,7 @@ bool CommanderBot::State::breakout(const BotView& v, Orders& out) {
     const auto it = std::find_if(v.mine().begin(), v.mine().end(), [&](const AntView& a) { return a.id == job.pilot; });
     if (it == v.mine().end() || v.tick() >= job.deadline || it->holding) return cancel();
     const auto& a = *it;
-    if (!a.idle() || v.has_pending_path(a.id)) return true;
+    if (!ready_after_blast(a) || v.has_pending_path(a.id)) return false;
     Orders order;
     if (a.type == Type::Swimmer) {
         flights.erase(a.id);
@@ -324,6 +366,7 @@ bool CommanderBot::State::breakout(const BotView& v, Orders& out) {
             return !v.grid().get_cell(t).has_completed_bridge();
         });
         if (next == job.span.end()) {
+            if (connected) return cancel();
             connected = true;
             home_span.assign(job.span.rbegin(), job.span.rend());
             next_repair = v.tick() + 2800;
@@ -339,9 +382,9 @@ bool CommanderBot::State::breakout(const BotView& v, Orders& out) {
                 if (ch.a != home) std::reverse(relief.span.begin(), relief.span.end());
                 relief.deadline = v.tick() + 900;
             }
-            // Spread the ferry over more piles once walkers can share the link.
+            // Send spare Swimmers to separate piles once walkers share the link.
             auto trips = ferry.params();
-            trips.per_pile = 2;
+            trips.per_pile = 1;
             ferry.set_params(trips);
             // A token row may have another entrance. Send a worker there
             // over the new bridge while the colony recruits on the far shore.
@@ -364,6 +407,9 @@ bool CommanderBot::State::breakout(const BotView& v, Orders& out) {
         order.special(a.id, *next);
     } else if (a.type == Type::Bomber && v.map()->ant_component(v.seat(), a.tile) == job.hop.from_comp) {
         if (a.hp <= GateInfo::kBombHp || !clear_tile(v, job.hop.land, a.id)) return cancel();
+        for (const auto& other : v.mine()) {
+            if (other.id != a.id && pilot(other.id) && other.tile.chebyshev_dist(job.hop.bomb) <= 1) return false;
+        }
         flights[a.id] = job.hop;
         if (a.tile != job.hop.from) order.move({a.id}, job.hop.from);
         else if (v.grid().has_bomb_at(job.hop.bomb)) order.move({a.id}, job.hop.bomb);
@@ -379,8 +425,94 @@ bool CommanderBot::State::breakout(const BotView& v, Orders& out) {
             else traverse_row(v, order, a.id, job.row, t, false);
         } else order.pick_up(a.id, t);
     }
-    if (issue(v, out, order.intents().front(), &order) || v.tick() < next_focus) return true;
+    if (issue(v, out, order.intents().front(), &order)) return true;
+    if (v.tick() < next_focus) return false;
     return cancel();
+}
+
+bool CommanderBot::State::wide(const BotView& v) const {
+    return !second_lane.empty() && std::all_of(second_lane.begin(), second_lane.end(),
+        [&](Tile t) { return v.grid().get_cell(t).has_completed_bridge(); });
+}
+
+bool CommanderBot::State::clear_bridge(const BotView& v, Orders& out) {
+    const auto& grid = v.grid();
+    const auto foot = [&](Tile t) {
+        for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
+            const Tile near{t.x + x, t.y + y};
+            if (grid.in_bounds(near) && grid.get_cell(near).has_completed_bridge()) return true;
+        }
+        return false;
+    };
+    return_lane = false;
+    outbound = 0;
+    for (const auto& a : v.mine()) {
+        if (a.type == Type::Swimmer) continue;
+        if (a.holding || a.carried_points) {
+            for (auto t : home_span) if (a.tile.chebyshev_dist(t) <= 6) return_lane = true;
+        } else if (a.state == sim::UnitState::Walking && foot(a.tile)) ++outbound;
+    }
+    if (wide(v)) return_lane = false;
+    for (const auto& a : v.mine()) {
+        if (!a.idle() || a.holding || a.carried_points || pilot(a.id) || v.has_pending_path(a.id) ||
+            !foot(a.tile) || v.tick() < members[a.id].retry) continue;
+        for (const auto& other : v.mine()) {
+            if ((!other.holding && !other.carried_points && other.state != sim::UnitState::CantGo) ||
+                other.tile.chebyshev_dist(a.tile) > 6) continue;
+            for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) {
+                const Tile t{a.tile.x + x, a.tile.y + y};
+                if (!bomb_ground(grid, t) || grid.get_cell(t).has_any_bridge() || foot(t) || !clear_tile(v, t, a.id)) continue;
+                Orders step;
+                step.move({a.id}, t, Priority::Urgent);
+                if (!issue(v, out, step.intents().front())) continue;
+                members[a.id].retry = v.tick() + 60;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Offset the entire chain together so each new tile joins its neighbours.
+bool CommanderBot::State::widen(const BotView& v, Orders& out) {
+    if (home_span.empty() || wide(v) || v.tick() < next_widen || v.ticks_left() < 1200) return false;
+    if (second_lane.empty()) {
+        const auto traffic = std::count_if(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
+            return a.type != Type::Swimmer && std::any_of(home_span.begin(), home_span.end(),
+                [&](Tile t) { return a.tile.chebyshev_dist(t) <= 2; });
+        });
+        if (traffic < 2) return false;
+        const auto start = home_span.front();
+        const auto end = home_span.back();
+        const auto bank = v.map()->hill(v.seat()).entrance;
+        const auto from = start == end ? bank : start;
+        const bool horizontal = std::abs(end.x - from.x) >= std::abs(end.y - from.y);
+        for (int side : {-1, 1}) {
+            for (auto t : home_span) {
+                if (horizontal) t.y += side;
+                else t.x += side;
+                if (!bridge_water(v.grid(), t) && !(v.grid().in_bounds(t) && v.grid().get_cell(t).has_completed_bridge())) break;
+                second_lane.push_back(t);
+            }
+            if (second_lane.size() == home_span.size()) break;
+            second_lane.clear();
+        }
+    }
+    for (const auto t : second_lane) {
+        if (v.grid().get_cell(t).has_completed_bridge()) continue;
+        if (!bridge_water(v.grid(), t)) return false;
+        for (const auto& a : v.mine()) {
+            if (a.type != Type::Swimmer || a.holding || a.carried_points || !a.idle() ||
+                v.has_pending_path(a.id) || ledger.rank(ledger.owner(a.id)) > 1) continue;
+            Orders dig;
+            dig.special(a.id, t);
+            if (!issue(v, out, dig.intents().front())) continue;
+            next_widen = v.tick() + 80;
+            return true;
+        }
+        break;
+    }
+    return false;
 }
 
 bool CommanderBot::State::extend_crossing(const BotView& v, Orders& out) {
@@ -435,7 +567,10 @@ bool CommanderBot::State::haul(const BotView& v, Orders& out) {
         int best = 0;
         for (const auto& p : v.piles()) {
             const int distance = p.anchor.chebyshev_dist(hill.entrance) + p.anchor.chebyshev_dist(a.tile);
-            const int score = 100 * p.value / (200 + distance);
+            // Queueing on a long approach makes small distance differences
+            // unreliable. Keep near-equal yields tied in stable pile order.
+            const int scale = long_entry() ? 100 : 1000;
+            const int score = scale * p.value / (200 + distance);
             if (score > best) {
                 best = score;
                 food = &p;
@@ -496,7 +631,7 @@ bool CommanderBot::State::vault_orders(const BotView& v, Orders& out) {
     }
     if (!minefield) {
         for (const auto& a : v.mine()) {
-            if (!a.holding || !a.idle() || a.type == Type::Bomber || a.type == Type::Swimmer ||
+            if (!a.holding || !ready_after_blast(a) || a.type == Type::Bomber || a.type == Type::Swimmer ||
                 v.has_pending_path(a.id) || ledger.owner(a.id) == crew.id()) continue;
             if (relay(v, out, a)) return true;
         }

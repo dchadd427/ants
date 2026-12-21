@@ -116,14 +116,26 @@ void CommanderBot::State::assess_food(const BotView& v) {
         const auto* info = map.pile(p.index);
         if (!info) continue;
         const auto& z = zones[info->bite_index];
-        if (!z.open || (z.allies >= 2 && fallback.x >= 0)) limits[p.index] = 0;
+        bool yield = false;
+        if (v.ally() < sim::MAX_PLAYERS && z.allies && fallback.x >= 0 && !z.frontier) {
+            const auto& ally = info->approach[v.ally()];
+            const auto& own = info->approach[v.seat()];
+            yield = ally.reachable() && (!own.reachable() || ally.cost < own.cost ||
+                (ally.cost == own.cost && v.ally() < v.seat()));
+        }
+        // An unstaked reserve is useful when the ally already covers this
+        // pile. Never drop our own workers when both sides are present.
+        const bool covered = z.allies >= 2 && !z.opposition && fallback.x >= 0 &&
+            std::none_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
+                return a.tile.chebyshev_dist(p.anchor) <= 5;
+            });
+        if (!z.open || yield || covered) limits[p.index] = 0;
         else if (opening_race && !z.frontier) limits[p.index] = 0;
         else if (z.ratio > 145) {
             const bool steal = !z.opposition && p.value >= 25 && z.ratio <= 250;
             limits[p.index] = steal || (scarce && z.opposition < 20) ? 1u : 0u;
         } else if (best >= 0 && z.ratio < 55 && v.score() >= 200 &&
                    info->approach[v.seat()].cost >= frontier_cost && z.power == 0) limits[p.index] = 0;
-        else if (z.allies) limits[p.index] = 1;
     }
     harvest.set_pile_limits(limits);
 }
@@ -183,7 +195,10 @@ void CommanderBot::State::command(const BotView& v) {
         if (opening && sealed) can_escort = false;
         if (opening) minefield = sealed && gates.bomb_cell_count() > 0;
         tactics.gate_map = sealed && minefield;
-        if (opening && sealed && !minefield) plan_breakout(v);
+        if (opening && sealed && !minefield) {
+            plan_breakout(v);
+            if (!breakouts.empty()) plan_breakout(v);
+        }
         if (connected) long_haul = false;
     }
     bridge = mine = fire = raid = Tile{-1, -1};
@@ -296,6 +311,7 @@ void CommanderBot::State::command(const BotView& v) {
     }
     if (long_haul) budget.thieves = 0;
     if (crossing.active() && !sealed) budget.swimmers = 0;
+    demand = budget;
     allocate(v, sealed ? Budget{} : budget);
 }
 
