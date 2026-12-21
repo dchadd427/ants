@@ -165,7 +165,8 @@ enum class MsgType : uint8_t {
     Pings = 43,        // dedicated server (or a host with a seat) -> every player (protocol 31): the round trip of each seat to the host, once a second
     TransferLeader = 44, // leader -> dedicated server (protocol 34): transfer lobby ownership to another seated player, with the seating guard
     BotVote = 45,   // server [45, seat, no-bot votes, your no-bot vote] after Presence. Client [45, seat] votes against replacement.
-    Last = BotVote
+    LaunchProgress = 46, // loader -> host [46, percent], host -> games/loaders [46, percent x 4]
+    Last = LaunchProgress
 };
 /// The type bytes of the messages that protocol 31 took out (Hint, P2pConfig, IceConfig, P2pPeers and Signal): no type, so a message that starts with one is an unknown message (the offence that any other is)
 inline constexpr uint8_t kRemovedTypeFirst = 36;
@@ -275,6 +276,7 @@ inline bool key_matches(const SeatKey& a, const SeatKey& b) noexcept {
 /// page is only seated in a lobby room (any other room answers BadRequest): the start of every other room would wait for a Loaded that a page never sends.
 inline constexpr uint8_t kClientGame = 0;
 inline constexpr uint8_t kClientPage = 1;
+inline constexpr uint8_t kClientLoader = 2; // keyed web bootstrap only, never counts as a game
 
 struct HelloMsg {
     uint16_t version{kProtocolVersion};
@@ -286,7 +288,7 @@ struct HelloMsg {
     SeatKey key{};              // protocol 10: the key of the seat that this client had (all zero: a new player). The server answers a key that fits a seat with that seat, whatever want_seat says
     uint32_t have_turns{0};     // protocol 10: with a key: how many turns of the match this client has executed already (0: it starts from nothing and is sent Start first). Zero without a key
     uint8_t platform{0};        // protocol 15: what this client runs on (valid_platform; 0: not told). Cosmetic
-    uint8_t client_kind{kClientGame};   // protocol 16: kClientGame or kClientPage (any other value is no Hello); it leads the create block
+    uint8_t client_kind{kClientGame};   // protocol 16: game, page or keyed loader; it leads the create block
     std::string name_pass;      // protocol 29: the hub's pass for `name` (valid_pass_shape; "" for none): a dedicated server that has the hub's key takes the name as it is only with a good one, else the name is a guest's (name_rules.hpp)
     std::optional<CreateBlock> create;   // protocol 15: the choices of the room that this Hello makes when the room does not exist (a server's public rooms); the end of the message, absent for a Hello that joins a room
 };
@@ -470,6 +472,8 @@ struct RoomMsg {
     PackedTeamColors custom_colors{};
     /// Protocol 36 (a lobby room only: 0 in any other room, which the decoder insists on): host-controlled pre-match countdown seconds (0..kMaxCountdownSeconds; 0 keeps the plain 5 s dialog).
     uint8_t countdown_seconds{0};
+    // Local overlay from LaunchProgress. Never appended to the protocol-37 Room frame.
+    std::array<uint8_t, 4> launch_progress{};
     bool leader_starts() const noexcept { return (flags & kRoomLeaderStarts) != 0; }
     bool lobby() const noexcept { return (flags & kRoomLobby) != 0; }
     bool starting() const noexcept { return (flags & kRoomStarting) != 0; }

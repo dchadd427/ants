@@ -49,6 +49,7 @@ struct LaunchSyncSeatView {
     bool is_leader{false};
     uint8_t team{0};       // 0 = Solo/FFA, 1 = Team 1, 2 = Team 2
     int32_t ping_ms{-1};   // -1 when unmeasured
+    uint8_t progress{0};
 };
 
 enum class LaunchSyncStage : uint8_t {

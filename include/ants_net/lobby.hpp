@@ -465,6 +465,7 @@ private:
     };
     struct Starting {                            // the leader's START of a lobby room, while it waits for every person's game
         bool active{false};
+        std::array<uint8_t, 4> progress{};
         uint32_t leader_order{0};                // the join order of the guest whose request it is (a guest keeps it when its seat changes)
         uint32_t since_ms{0};
     };
@@ -479,6 +480,7 @@ private:
         uint32_t order{0};
     };
     void broadcast_room();
+    void broadcast_progress();
     void broadcast(const std::vector<uint8_t>& msg);
     void remove_guest(uint8_t seat, bool notify_reject, RejectReason reason);
     void violation(uint8_t seat);
