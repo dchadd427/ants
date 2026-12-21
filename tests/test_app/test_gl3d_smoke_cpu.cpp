@@ -29,6 +29,13 @@
 
 void gl3d_smoke::run_cpu_tests(const std::string& models_dir) {
     // Part 1: Pure-CPU fallback check (runs everywhere, including under SDL_VIDEODRIVER=dummy)
+    TEST_CASE("#572 Gameplay sun stays at the opening angle across five-second ticks") {
+        using ants::app::render3d::Renderer3D;
+        for (float seconds : {0.0f, 5.0f, 10.0f, 300.0f, 600.0f}) {
+            ASSERT_EQ(Renderer3D::solar_progress(false, seconds), 0.0f);
+        }
+        ASSERT_GT(Renderer3D::solar_progress(true, 60.0f), 0.0f);
+    } TEST_END();
     TEST_CASE("Renderer3D constants lock 53-degree oblique projection and clean uninitialized state") {
         using ants::app::render3d::Renderer3D;
         ASSERT_NEAR(Renderer3D::kPitchDeg, 53.0f, 1e-4f);

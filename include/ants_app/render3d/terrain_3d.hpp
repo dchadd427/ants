@@ -125,7 +125,7 @@ public:
                        int quality = 2,
                        gl::GLuint shadow_dyn_tex = 0u,
                        float shadow_dyn_texel = 1.0f / 1024.0f,
-                       bool use_shadow_dyn = false);
+                       const float* dyn_light_view_proj = nullptr);
 
     gl::GLuint fog_tex() const noexcept { return fog_tex_; }
     const std::vector<uint8_t>& fog_bytes() const noexcept { return fog_bytes_; }

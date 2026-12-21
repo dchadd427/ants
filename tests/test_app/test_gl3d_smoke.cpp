@@ -723,7 +723,9 @@ int main(int argc, char* argv[]) {
                 }
                 ASSERT_GT(snow_diff_px, 5000u);
 
-                // Switching back to Daylight restores 0 rain & 0 snow VFX and exact Day pixels
+                // With animation pinned, returning to Day halfway through the match must
+                // restore the exact opening pixels, including the foliage shadows.
+                storm_world.match_time_remaining_ms = 300000u;
                 renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Day);
                 renderer.pin_animation_clock(1200u);
                 renderer.begin_frame();

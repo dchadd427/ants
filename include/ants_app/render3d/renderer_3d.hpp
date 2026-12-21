@@ -174,6 +174,8 @@ public:
     static constexpr float kMaxShadowPanPad = 3.5f;
     static constexpr float kShadowEdgeGuard = 1.5f;
     static float shadow_half_extent(float half_w, float half_h) noexcept;
+    static float dynamic_shadow_half_extent(float half_w, float half_h) noexcept;
+    static float solar_progress(bool flyover, float time_sec) noexcept;
     static constexpr int32_t kShadowMapSize = 4096;
     static constexpr int32_t kWebDynShadowMapSize = 1024;
 
@@ -209,12 +211,6 @@ public:
             case GraphicsQuality::Ultra:  return 2048;
         }
         return 1024;
-    }
-
-    // The coarser grid also lands on whole texels of the finer power-of-two map.
-    static constexpr int32_t shadow_snap_resolution_for(int32_t static_size, int32_t dyn_size,
-                                                        bool split_dyn) noexcept {
-        return (split_dyn && dyn_size > 0) ? (static_size < dyn_size ? static_size : dyn_size) : static_size;
     }
 
     static constexpr int32_t shadow_map_size_for(GraphicsQuality quality, bool is_mobile = false) noexcept {
@@ -599,7 +595,6 @@ private:
     uint64_t last_shadow_frame_{0};
     uint32_t last_shadow_match_ms_{UINT32_MAX};
     float last_shadow_time_sec_{-1e9f};
-    uint32_t match_start_ms_{0};
     float last_shadow_key_dir_[3]{0.0f, 1.0f, 0.0f};
     bool last_shadow_fog_{false};
     uint8_t last_shadow_hud_team_{255u};
@@ -613,6 +608,7 @@ private:
     bool shadow_target_failed_{false};
     int32_t failed_shadow_size_{0};
 #if defined(__EMSCRIPTEN__)
+    float dyn_light_vp_[16]{};
     int32_t shadow_dyn_size_{kWebDynShadowMapSize};
     gl::GLuint shadow_dyn_fbo_{0};
     gl::GLuint shadow_dyn_tex_{0};

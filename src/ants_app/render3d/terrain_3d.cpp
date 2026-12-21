@@ -1551,7 +1551,7 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
                                       int quality,
                                       gl::GLuint shadow_dyn_tex,
                                       float shadow_dyn_texel,
-                                      bool use_shadow_dyn) {
+                                      const float* dyn_light_view_proj) {
     const int clamped_quality = std::clamp(quality, 0, 3);
 #if defined(__EMSCRIPTEN__)
     GlShaderProgram& prog = (pass == 0)
@@ -1597,11 +1597,12 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     gl::active_texture(gl::kTexture8);
     gl::bind_texture(gl::kTexture2D, shadow_dyn_tex != 0u ? shadow_dyn_tex : shadow_tex);
     prog.set_float("u_shadowDynTexel", shadow_dyn_texel);
-    prog.set_int("u_useShadowDynMap", (use_shadow_dyn && shadow_dyn_tex != 0u) ? 1 : 0);
+    if (dyn_light_view_proj) prog.set_mat4("u_dynLightViewProj", dyn_light_view_proj);
+    prog.set_int("u_useShadowDynMap", (dyn_light_view_proj && shadow_dyn_tex != 0u) ? 1 : 0);
 #else
     (void)shadow_dyn_tex;
     (void)shadow_dyn_texel;
-    (void)use_shadow_dyn;
+    (void)dyn_light_view_proj;
 #endif
 
     prog.set_mat4("u_viewProj", view_proj);
