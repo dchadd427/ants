@@ -279,6 +279,15 @@ void MatchStatsCollector::on_tick(uint32_t turns, sim::SimulationEngine& engine)
                         if (killer < kSeats) source = killer;
                     } catch (const std::runtime_error&) {
                     }
+                    // A bomb throws its victim in the blast clip. A wall starts a one-tile hit
+                    // flight on the burning tile. Require actual enemy damage for both.
+                    if (source < kSeats && source != snap.player_id) {
+                        const bool bomb = snap.action == sim::AntUnit::kActionBlast;
+                        if (bomb || (snap.action == sim::AntUnit::kActionHit &&
+                                     engine.has_fire_at(sim::TileCoord{snap.tile_x, snap.tile_y}))) {
+                            stats_.traps.push_back({turns, source, snap.tile_x, snap.tile_y, bomb});
+                        }
+                    }
                     if (ant.hit_bucket != turns / MatchStats::kSampleTurns) {          // (once for an ant in a bucket: a fight that goes on does not make a bigger one)
                         ant.hit_bucket = turns / MatchStats::kSampleTurns;
                         count(MatchStats::Action::Hit, turns);

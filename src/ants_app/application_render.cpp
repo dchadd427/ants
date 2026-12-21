@@ -139,6 +139,14 @@ void Application::render_frame() {
         renderer_->set_web_gpu_timing_flags(menu_settings_.show_fps, true);
 #endif
         renderer_->set_hud_team(local_player_id_);
+        // Scope the close-up to one world pass so Watch and Skip preserve the viewer's zoom.
+        const auto saved_camera = renderer_->camera();
+        if (potg_active_ && !replay_jumping_) {
+            const double turn = static_cast<double>(sim_.current_tick()) + static_cast<double>(tick_accumulator_) * MatchReport::kTurnsPerSecond;
+            const auto banner = ui_3d::compute_potg_overlay_layout(picture_.w, picture_.h).banner;
+            renderer_->camera() = potg_camera(saved_camera, potg_focus(watched_report_.play, turn), banner.y,
+                                              current_level_.width(), current_level_.height(), !renderer_->world_target_failed());
+        }
         renderer_->render_world(world, view.grid(), static_cast<int32_t>(hud_.get_selected_ant_id()),
                                 hud_.get_selected_ant_ids(), false, show_tile_grid_,
                                 mouse_screen_x_, mouse_screen_y_,
@@ -148,7 +156,8 @@ void Application::render_frame() {
         if (renderer_->renderer_3d() != nullptr) renderer_->renderer_3d()->begin_web_hud_gpu_pass();
 #endif
         if (replay_mode_) sync_replay_dock_hud();
-        hud_.render(*renderer_, assets_, world, renderer_->camera());
+        if (potg_active_) renderer_->camera() = saved_camera;
+        else hud_.render(*renderer_, assets_, world, renderer_->camera());
         render_tutorial_overlay();
         render_potg_overlay();
         render_net_overlay();

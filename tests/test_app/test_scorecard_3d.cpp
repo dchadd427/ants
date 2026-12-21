@@ -997,6 +997,10 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(rec.png_draws, 0);
         ASSERT_TRUE(rec.has_substr("PLAY OF THE GAME"));
         ASSERT_TRUE(rec.has_substr("7:00"));
+        ASSERT_FALSE(rec.has_substr("SLOW-MO"));
+        st.slow_motion = true;
+        ui3d::render_potg_overlay_3d(rec, st, lay);
+        ASSERT_TRUE(rec.has_substr("SLOW-MO"));
         ASSERT_TRUE(rec.has_substr("Azure"));
         ASSERT_TRUE(rec.has_substr("Skip"));
     } TEST_END();

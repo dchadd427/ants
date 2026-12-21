@@ -533,10 +533,23 @@ void Application::take_camera() {
     }
 }
 
+ViewportCamera Application::potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_top,
+                                        uint32_t map_w, uint32_t map_h, bool can_zoom) noexcept {
+    camera.zoom = can_zoom ? std::min(zoom::kIn, 2.0f * camera.zoom) : zoom::kNormal;
+    // Clamp the clear view so even the southernmost tile stays above the banner.
+    // Restore the full projection to draw scenery underneath the overlay.
+    const int32_t full_h = camera.viewport_h;
+    camera.viewport_h = std::clamp(banner_top - camera.view_y, 1, std::max(1, full_h));
+    camera.set_origin(focus.x - zoom::visible_exact(camera.viewport_w, camera.zoom) * 0.5,
+                      focus.y - zoom::visible_exact(camera.viewport_h, camera.zoom) * 0.5, map_w, map_h);
+    camera.viewport_h = full_h;
+    return camera;
+}
+
 // A frame of a replay: the model says where the view should be (Auto: it is locked on the biggest action and glides along with it; a zoom of the viewer's is followed by a glide back to the place, at
 // the viewer's zoom), and the minimap's ring shows the busiest place, whole while the camera follows it and dashed while it is Manual
 void Application::update_auto_camera(float dt) {
-    if (!replay_mode_ || !renderer_ || state_ != AppState::Playing) return;
+    if (!replay_mode_ || potg_active_ || !renderer_ || state_ != AppState::Playing) return;
     ViewportCamera& camera = renderer_->camera();
     const double view_w = zoom::visible_exact(camera.viewport_w, camera.zoom);
     const double view_h = zoom::visible_exact(camera.viewport_h, camera.zoom);
