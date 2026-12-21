@@ -649,9 +649,14 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 }
 .resize-handle-v:hover, .resize-handle-v.dragging { background: rgba(240, 188, 86, 0.42); }
 .resize-handle-h {
-  height: 5px; flex-shrink: 0; cursor: ns-resize; background: transparent;
+  height: 12px; flex-shrink: 0; cursor: ns-resize; touch-action: none; user-select: none;
+  display: grid; place-items: center; background: transparent;
   transition: background 0.14s ease; position: relative; z-index: 4;
 }
+.resize-handle-h::after {
+  content: ""; width: 48px; height: 4px; border-radius: 4px; background: var(--text-muted);
+}
+.resize-handle-h:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
 .resize-handle-h:hover, .resize-handle-h.dragging { background: rgba(240, 188, 86, 0.42); }
 
 .sidebar {
@@ -3127,6 +3132,14 @@ body > .lobby-kick-notice {
   display: none;
 }
 
+/* Keep two tiles beside the sidebar when it returns above 960px. */
+@media (min-width: 961px) and (max-width: 1150px) and (min-height: 501px) {
+  .view-tiles .lobby-list-container,
+  .view-tiles .empty-list-container {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  }
+}
+
 /* ==================== RESPONSIVE TABLET & MOBILE LAYOUT (<= 960px) ==================== */
 @media (max-width: 960px) {
   html, body {
@@ -3165,8 +3178,7 @@ body > .lobby-kick-notice {
     gap: 10px;
     -webkit-overflow-scrolling: touch;
   }
-  .resize-handle-v,
-  .resize-handle-h {
+  .resize-handle-v {
     display: none !important;
   }
   .mobile-drawer-backdrop {
@@ -3206,7 +3218,7 @@ body > .lobby-kick-notice {
   /* Full-width bottom chat sheet */
   .chat-dock {
     width: 100%;
-    height: min(56dvh, 380px) !important;
+    height: min(56dvh, 380px);
     max-height: 70dvh;
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
@@ -5711,6 +5723,30 @@ body.is-gamepad-active :focus-visible {
   .room-header {
     padding: 8px 10px;
   }
+}
+
+@media (min-width: 769px) and (min-height: 501px) {
+  #chatFull { height: 176px; min-height: 110px; max-height: 60dvh; }
+}
+
+/* Keep account controls beside Play and reserve a single row for tabs. */
+@media (min-width: 769px) and (max-width: 1150px) and (min-height: 501px) {
+  .topnav { height: auto; flex-wrap: wrap; gap: 2px 8px; padding: 6px 12px 0; }
+  .nav-left { display: contents; }
+  .brand-word, .tutorial-nav-label { display: none; }
+  .nav-right {
+    width: auto; flex: 1 1 0; min-width: 0; justify-content: safe flex-end;
+    overflow-x: auto; scrollbar-width: none;
+  }
+  .nav-tabs {
+    order: 3; flex: 0 0 100%; height: 36px; padding: 0; border-top: 1px solid var(--border);
+  }
+  .nav-tab { height: 100%; min-height: 0; padding-inline: 12px; }
+  .topnav #navStatsChip:not(.hidden) { display: flex !important; }
+  .hub-toolbar { gap: 6px; }
+  .filter-pills, .hub-actions { width: auto; flex-wrap: wrap; gap: 4px; }
+  .hub-toolbar .pill { padding-inline: 8px; }
+  .hub-actions .code-input { flex: 0 1 100px; min-width: 80px; }
 }
 
 /* Compact desktop rooms share one scrollport above chat. Size the row from

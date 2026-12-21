@@ -15,9 +15,14 @@ SIZES = [
 
 # Replace network startup only. Use the production room, seat and chat renderers.
 ROOM = """
+  window.showHub = () => {
+    $('splashOverlay')?.remove();
+    wireEvents();
+    renderHubView();
+  };
   window.notifyReady = () => showToast('@Guest 942091, click Ready Up, please.');
   window.showRoom = host => {
-    state.lobbyClient = {canAct: () => true};
+    state.lobbyClient = {canAct: () => true, guardNow: () => 42};
     Object.assign(state.lobby, {
       connected: true, isLeader: host, roomCode: 'room-1', roomTitle: 'Room #1', youSeat: host ? 0 : 1,
       serverRoom: {leader: 0, slots: [{name:'Host'}, {name:'DevAlice'}, {}, {}]},
@@ -79,8 +84,8 @@ host => {
     if (label.textContent.trim() !== 'DevAlice' || rect(label).width < 48 || !rect(label).height ||
         label.scrollWidth > label.clientWidth || !label.checkVisibility())
       throw Error('Guest name missing or clipped at ' + rect(label).width + 'px');
-    // Name, Swap, Make Host, Kick, player menu, four presets and custom color.
-    separate(guest + ' :is(.seat-occupant-name, .seat-occupant-actions button, .seat-color-bar button)', 10);
+    // Host actions live in the player menu. Check the name, menu and five colors.
+    separate(guest + ' :is(.seat-occupant-name, .seat-mini-btn, .seat-color-bar button)', 7);
   }
   const box = selector => rect(document.querySelector(selector));
   if (devServerBadge.textContent.trim() !== 'DEV' || !devServerBadge.offsetWidth ||
@@ -127,6 +132,65 @@ host => {
 
 
 class LobbyLayout(unittest.TestCase):
+    def test_split_screen_chat(self):
+        with sync_playwright() as pw:
+            try:
+                browser = pw.chromium.launch(channel="chrome")
+            except Error:
+                browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.route("**/*", serve)
+            page.goto("https://layout.test/electron-client/renderer/index.html")
+            page.evaluate("showHub()")
+            page.set_default_timeout(3000)
+            handle = page.locator('#chatResizeHandle')
+            chat = page.locator('#chatFull')
+            for width in (850, 961, 1100, 1150, 960):
+                page.set_viewport_size(dict(width=width, height=1080))
+                self.assertLessEqual(page.locator('.topnav').bounding_box()['height'], 100)
+                for selector in ('.brand-emblem', '#btnPlay', '.nav-tabs', '#navStatsChip',
+                                 '#btnDiscordLogin', '#profilePill', '#btnOpenSettings'):
+                    self.assertTrue(page.locator(selector).is_visible(), selector)
+                for selector in ('.nav-right', '.nav-tabs', '.filter-pills'):
+                    self.assertTrue(page.locator(selector).evaluate('e => e.scrollWidth <= e.clientWidth'), selector)
+                for tile in page.locator('#allRoomsGrid > :nth-child(-n+4)').all():
+                    box = tile.bounding_box()
+                    self.assertLessEqual(box['y'] + box['height'], handle.bounding_box()['y'])
+                self.assertGreaterEqual(page.locator('#allRoomsGrid > *').count(), 4)
+
+            def drag(delta):
+                y = handle.bounding_box()['y'] + 6
+                page.mouse.move(400, y)
+                page.mouse.down()
+                page.mouse.move(400, y - delta, steps=4)
+                page.mouse.up()
+
+            drag(-150)
+            self.assertEqual(chat.bounding_box()['height'], 110)
+            drag(800)
+            self.assertEqual(chat.bounding_box()['height'], 648)
+            drag(-348)
+            self.assertEqual(page.evaluate("localStorage.getItem('ants_chat_height')"), '300')
+            page.reload()
+            page.evaluate("showHub()")
+            self.assertEqual(chat.bounding_box()['height'], 300)
+            page.click('#btnCollapseChat')
+            self.assertFalse(handle.is_visible())
+            self.assertFalse(chat.is_visible())
+            page.click('#btnExpandChat')
+            self.assertEqual(chat.bounding_box()['height'], 300)
+            for key, height in [('ArrowUp', 316), ('ArrowDown', 300), ('Home', 110), ('End', 648)]:
+                handle.press(key)
+                self.assertEqual(chat.bounding_box()['height'], height)
+                page.wait_for_function("n => chatResizeHandle.getAttribute('aria-valuenow') === String(n)", arg=height)
+            page.set_viewport_size(dict(width=960, height=700))
+            self.assertEqual(chat.bounding_box()['height'], 420)
+            page.set_viewport_size(dict(width=1280, height=1080))
+            self.assertEqual(chat.bounding_box()['height'], 648)
+            page.set_viewport_size(dict(width=390, height=844))
+            self.assertFalse(handle.is_visible())
+            browser.close()
+
     def test_resize_room(self):
         with sync_playwright() as pw:
             try:
