@@ -135,6 +135,13 @@ void CommanderBot::State::command(const BotView& v) {
     const bool opening = !plan.initialized;
     next_plan = v.tick() + params.cadence;
     if (opening && !brawl) {
+        for (int y = 0; !water && y < map.height(); ++y) {
+            for (int x = 0; x < map.width(); ++x) {
+                if (v.grid().get_cell({x, y}).terrain_type != sim::TERRAIN_WATER) continue;
+                water = true;
+                break;
+            }
+        }
         // Recruit a mobile pair only where we can actually field one.
         const auto ready = std::count_if(v.mine().begin(), v.mine().end(), [](const AntView& a) { return a.type == Type::Combat; });
         const auto hats = std::count_if(map.powerups().begin(), map.powerups().end(), [&](const PowerUpInfo& p) {

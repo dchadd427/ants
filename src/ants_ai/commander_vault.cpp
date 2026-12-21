@@ -325,6 +325,20 @@ bool CommanderBot::State::breakout(const BotView& v, Orders& out) {
         });
         if (next == job.span.end()) {
             connected = true;
+            home_span.assign(job.span.rbegin(), job.span.rend());
+            next_repair = v.tick() + 2800;
+            // One short spur can open a richer pile while the first wave
+            // is already walking the main span. Build from the home bank.
+            const auto home = v.map()->hill_component(v.seat());
+            for (const auto& ch : islands.channels()) {
+                if (ch.a != home && ch.b != home) continue;
+                const auto* far = islands.component(ch.a == home ? ch.b : ch.a);
+                if (!far || far->piles.empty() || ch.tiles.size() > tactics.plan.island_bridge_tiles ||
+                    (!relief.span.empty() && relief.span.size() <= ch.tiles.size())) continue;
+                relief.span = ch.tiles;
+                if (ch.a != home) std::reverse(relief.span.begin(), relief.span.end());
+                relief.deadline = v.tick() + 900;
+            }
             // Spread the ferry over more piles once walkers can share the link.
             auto trips = ferry.params();
             trips.per_pile = 2;
@@ -367,6 +381,72 @@ bool CommanderBot::State::breakout(const BotView& v, Orders& out) {
     }
     if (issue(v, out, order.intents().front(), &order) || v.tick() < next_focus) return true;
     return cancel();
+}
+
+bool CommanderBot::State::extend_crossing(const BotView& v, Orders& out) {
+    // The homeward bridge can decay during a long harvest loop. Repair
+    // from the hill when a loaded walker has stopped on the far side.
+    if (v.tick() > next_repair && v.ticks_left() > 600 && relief.span.empty() && !home_span.empty()) {
+        const auto home = v.map()->hill_component(v.seat());
+        const bool stranded = std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
+            return a.type != Type::Swimmer && a.idle() && a.holding && v.map()->ant_component(v.seat(), a.tile) != home;
+        });
+        if (stranded && std::any_of(home_span.begin(), home_span.end(), [&](Tile t) { return bridge_water(v.grid(), t); })) {
+            relief.span = home_span;
+            relief.deadline = v.tick() + 800;
+            next_repair = v.tick() + 2800;
+        }
+    }
+    if (v.tick() >= relief.deadline) relief.span.clear();
+    if (relief.span.empty()) return false;
+    const auto next = std::find_if(relief.span.begin(), relief.span.end(), [&](Tile t) {
+        return !v.grid().get_cell(t).has_completed_bridge();
+    });
+    if (next == relief.span.end()) {
+        relief.span.clear();
+        harvest.reask_soon();
+        return false;
+    }
+    for (const auto& a : v.mine()) {
+        if (a.type != Type::Swimmer || a.holding) continue;
+        ledger.take(a.id, reserved);
+        if (!a.idle() || v.has_pending_path(a.id) || !bridge_water(v.grid(), *next)) return false;
+        Orders dig;
+        dig.special(a.id, *next);
+        return issue(v, out, dig.intents().front());
+    }
+    return false;
+}
+
+bool CommanderBot::State::haul(const BotView& v, Orders& out) {
+    const auto& hill = v.map()->hill(v.seat());
+    // Staging a moving carrier breaks its repeat order. In the last third,
+    // give the doorway a turn when a loaded walker stalls near the queue.
+    if (v.tick() > 2ull * v.ticks_left() && std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
+        return a.holding && a.type != Type::Swimmer && a.idle() && a.tile.chebyshev_dist(hill.queue) <= 5;
+    }) && deposit(v, out)) return true;
+
+    // The ferry discounts small piles. Send unassigned swimmers after
+    // high-value bites first, breaking close calls by the round trip.
+    for (const auto& a : v.mine()) {
+        if (!a.idle() || a.holding || a.type != Type::Swimmer || v.has_pending_path(a.id) ||
+            (ledger.owner(a.id) != kNoTask && ledger.owner(a.id) != harvest.id())) continue;
+        const PileView* food = nullptr;
+        int best = 0;
+        for (const auto& p : v.piles()) {
+            const int distance = p.anchor.chebyshev_dist(hill.entrance) + p.anchor.chebyshev_dist(a.tile);
+            const int score = 100 * p.value / (200 + distance);
+            if (score > best) {
+                best = score;
+                food = &p;
+            }
+        }
+        if (!food) continue;
+        Orders order;
+        order.move({a.id}, food->anchor);
+        if (issue(v, out, order.intents().front())) return true;
+    }
+    return false;
 }
 
 bool CommanderBot::State::reinforce(const BotView& v, Orders& out) {

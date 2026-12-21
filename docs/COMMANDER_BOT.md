@@ -2,6 +2,31 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 8 team support, utility hats and bridge hauling
+
+**TL;DR** Commander Hard won 50/90 score duels and 13/50 team games against Standard Hard. The island and team goals remain open. Keep Commander in the Arena.
+
+| Schedule | Phase 7 | Phase 8 |
+|---|---:|---:|
+| Nine maps, both seats | 49/90 | 50/90 |
+| TREASURE | 66/100 | 66/100 |
+| SMALL | 6/10 | 6/10 |
+| Bombz Away | 19/20 | 19/20 |
+| HELLRAISER | 6/10 | 6/10 |
+| ISLANDS | 4/20 | 7/20 |
+| Teams on TREASURE | 1/10 | 1/10 |
+| Teams on SMALL | 1/10 | 3/10 |
+| Teams on MEDIUM | 2/10 | 9/10 |
+| Teams on ISLANDS | 0/10 | 0/10 |
+| Teams in 187 on TREASURE | 0/10 | 0/10 |
+
+Full matches used three ticks of latency. Ten games means seeds 1 through 5 in both arrangements. Longer duel rows extend the same seeds and overlap the nine-map row. For teams use `--teams 0+2` and four Hard seats alternating Commander and Standard. Repeat with the bot kinds swapped, keeping the teams fixed. Count the shared score once per side. In 187 the surviving side wins. The Phase 7 team comparison reruns the prior revision on this schedule.
+
+* **Support.** A threatened ally or a raid can draw one group within ten tiles. Empty ants help while carriers and patients stay on their routes. A nearby Fire Ant can wall the raid approach. When the Thief enters the mound, responders cover the exits. Tests 24, 25 and 27 cover these decisions.
+* **Utility.** A passing worker can take an adjacent hat. Idle workers look farther afield after a minute with no specialists. Promoted ants remain eligible for food. Test 26 checks a deposit for each of four classes. All ten SMALL duels recorded pickups. A wider opening search cost two wins in ten.
+* **Hauling.** The first bridge already carried workers. Staging every return through GateTask interrupted repeat trips and won only once in 20. Keep working loops intact, open a short extra link to food, prioritize valuable bites for free Swimmers and repair a broken span when cargo stalls. GateTask helps stalled walkers near the queue in the last third. Test 23 now requires orders across the span for both workers.
+* **Remaining gaps.** Contested flower drops improved MEDIUM. Whole-squad attacks and a defensive rally failed to win team 187. Unconditional bridge repairs diverted Swimmers from food. The next comparison needs eight island wins in 20 and 25 team wins in 50.
+
 ## Phase 7 bridge opening and escorts
 
 **TL;DR** Hard won 49/90 against Standard Hard, up from 38/90 in Phase 6 and 47/90 in Phase 5. The median deposit gap held at 56 ticks. The bridge opened reliably in the traced starts, but the colony still lost too many long hauling races. Keep the experiment in the Arena.

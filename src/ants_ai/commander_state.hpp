@@ -50,7 +50,11 @@ struct CommanderBot::State {
     std::map<uint32_t, Tile> last_seen;
     std::map<uint32_t, uint32_t> limits;
     Tile escort{-1, -1}, fallback{-1, -1};
-    uint64_t contest_after{};
+    uint64_t contest_after{}, assist_after{};
+    bool water{};
+    bool assist(const BotView& v, Orders& out);
+    bool team_supplies(const BotView& v, Orders& out);
+    bool utility(const BotView& v, Orders& out);
     bool scarce{}, lockout{}, pursuit{};
     uint8_t leader{sim::MAX_PLAYERS};
     void assess_food(const BotView& v);
@@ -85,6 +89,10 @@ struct CommanderBot::State {
     StripTask strip{25, tactics};
     bool contested{}, connected{}, can_escort{};
     bool guide{}, staffed{}, ferrying{};
+    std::vector<Tile> home_span;
+    uint64_t next_repair{};
+    bool extend_crossing(const BotView& v, Orders& out);
+    bool haul(const BotView& v, Orders& out);
     bool reinforce(const BotView& v, Orders& out);
     bool serving(const BotView& v, int32_t side) const;
     bool pocket(const BotView& v, Orders& out);

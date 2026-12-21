@@ -340,12 +340,14 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
             if (issue(v, out, step.intents().front())) return;
         }
     }
+    if (v.ally() < sim::MAX_PLAYERS && assist(v, out)) return;
     if (v.game_mode() == sim::GameMode::Kills187) {
         if (!combat(v, out) && phase == SquadPhase::Engage && v.others().size() > 1) hunt(v, out);
         return;
     }
     if (opening_route.pilot && breakout(v, out)) return;
     if (connected) {
+        if (extend_crossing(v, out)) return;
         // Protect returning cargo from a Thief at the raid entrance.
         if (v.score() > 0) {
             for (const auto& e : v.others()) {
@@ -362,10 +364,13 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
             }
         }
         // Let long ferry trips repeat. Staging clicks cancel the return loop.
-        if (reinforce(v, out) || dispatch_task(ferry, v, out) || island_orders(v, out)) return;
+        if (haul(v, out) || reinforce(v, out) || dispatch_task(ferry, v, out) || island_orders(v, out)) return;
         economy(v, out);
         return;
     }
+    if (!sealed && v.ally() < sim::MAX_PLAYERS && team_supplies(v, out)) return;
+    // Dedicated escort and long-haul openings already recruit their own scouts.
+    if (!sealed && !minefield && ((!can_escort && !long_haul) || v.ally() < sim::MAX_PLAYERS) && utility(v, out)) return;
     if (reset_trapped(v, out)) return;
     if (sealed && minefield && pocket(v, out)) return;
     if (!can_escort && hunt(v, out)) return;
@@ -574,6 +579,8 @@ void CommanderBot::State::economy(const BotView& v, Orders& out) {
             (m.role == Role::Assault && (contested || defend_until > v.tick())) || m.action != Action::Harvest || fetching) ledger.take(a.id, reserved);
     }
     auto p = harvesting();
+    // Refresh blocked routes sooner while temporary bridges change.
+    if (connected) p.reask_ticks = 180;
     p.rescue = !guide || !doorway.usable();
     harvest.set_params(p);
     dispatch_task(harvest, v, out);

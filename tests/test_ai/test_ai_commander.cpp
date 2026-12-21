@@ -593,14 +593,86 @@ void run_commander_tests() {
         Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
         rig.run(1800);
         ASSERT_TRUE(sim.get_unit(pilot).type == sim::AntType::Swimmer);
-        bool bridge = false, walked = false;
+        bool bridge = false;
+        std::set<uint32_t> walkers;
         for (const auto& sent : rig.sent) {
             const auto& c = sent.second;
             if (c.ants.empty()) continue;
             if (c.ants.front() == pilot && c.type == CommandType::GroupSpecial && c.tile_x == 20) bridge = true;
-            if (bridge && c.ants.front() != pilot && c.type == CommandType::GroupMove && c.tile_x > 20) walked = true;
+            if (bridge && c.type == CommandType::GroupMove && c.tile_x > 20) {
+                for (const auto id : c.ants) if (id != pilot) walkers.insert(id);
+            }
         }
-        ASSERT_TRUE(bridge && walked);
+        ASSERT_TRUE(bridge && walkers.size() == 2);
         ASSERT_TRUE(sim.get_player_score(0) > 0);
+    } TEST_END();
+
+    TEST_CASE("Commander 24. Reinforce an outnumbered ally with one nearby group") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        sim.form_alliance(0, 2);
+        add_pile(sim, 15, 15, 20, 10);
+        sim.spawn_unit(0, sim::AntType::Worker, {12, 10});
+        sim.spawn_unit(0, sim::AntType::Combat, {13, 10});
+        sim.spawn_unit(0, sim::AntType::Worker, {35, 10});
+        sim.spawn_unit(2, sim::AntType::Worker, {18, 10});
+        sim.spawn_unit(1, sim::AntType::Worker, {20, 10});
+        sim.spawn_unit(3, sim::AntType::Worker, {21, 11});
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.tick();
+        ASSERT_TRUE(rig.proposed.size() == 1);
+        const auto& order = rig.proposed.front().second;
+        ASSERT_TRUE(order.type == CommandType::GroupAttack && order.ants.size() == 2);
+        ASSERT_TRUE(order.tile_x == 20 && order.tile_y == 10);
+    } TEST_END();
+
+    TEST_CASE("Commander 25. Intercept a thief or protect the allied raid approach with fire") {
+        for (bool fire : {false, true}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.form_alliance(0, 2);
+            sim.set_player_score(2, 500);
+            sim.spawn_unit(0, fire ? sim::AntType::Fire : sim::AntType::Worker, {9, 52});
+            sim.spawn_unit(1, sim::AntType::Thief, {16, 52});
+            Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+            rig.tick();
+            ASSERT_TRUE(rig.proposed.size() == 1);
+            const auto& order = rig.proposed.front().second;
+            if (fire) {
+                ASSERT_TRUE(order.type == CommandType::GroupSpecial && order.tile_x == 8);
+                ASSERT_TRUE(order.tile_y >= 51 && order.tile_y <= 53);
+            } else {
+                ASSERT_TRUE(order.type == CommandType::GroupAttack && order.tile_x == 16 && order.tile_y == 52);
+            }
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander 26. Free utility hats lead back to food and a deposit") {
+        for (auto type : {sim::AntType::Fire, sim::AntType::Combat, sim::AntType::Bomber, sim::AntType::Swimmer}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            if (type == sim::AntType::Swimmer) sim.set_terrain(26, 26, sim::TERRAIN_WATER);
+            const auto id = sim.spawn_unit(0, sim::AntType::Worker, {11, 10});
+            sim.grid_mut().place_powerup(13, 10, static_cast<uint8_t>(type));
+            add_pile(sim, 16, 10, 20, 10);
+            Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+            rig.run(1100);
+            ASSERT_TRUE(sim.get_unit(id).type == type);
+            ASSERT_TRUE(sim.get_player_score(0) > 0);
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander 27. Cover the exit while a thief is inside the allied mound") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        sim.form_alliance(0, 2);
+        sim.set_player_score(2, 500);
+        sim.spawn_unit(0, sim::AntType::Worker, {12, 52});
+        sim.spawn_unit(1, sim::AntType::Thief, {7, 52});
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.tick();
+        ASSERT_TRUE(rig.proposed.size() == 1);
+        const auto& order = rig.proposed.front().second;
+        ASSERT_TRUE(order.type == CommandType::GroupMove && order.tile_x == 8);
     } TEST_END();
 }
