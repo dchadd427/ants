@@ -157,6 +157,7 @@ bool Application::start_tutorial() {
     menu_backdrop_3d_.deactivate(renderer_.get(), nullptr);
     if (renderer_) renderer_->clear_flyover_camera();
 
+    apply_custom_team_colors(CustomTeamColors{}, false);
     const std::string map_path = resolve_tutorial_map_path();
     if (!load_match(map_path, 1337u, ants::tutorial_map::kRosterMask, /*fog=*/false, /*game_mode=*/0u)) {
         std::cerr << "[Application] Failed to load tutorial map: " << map_path << std::endl;
@@ -237,6 +238,7 @@ bool Application::start_tutorial_187_practice() {
     const auto prev_bots = config_.bots;
     const bool prev_alone = config_.alone;
     const auto prev_teams = config_.teams;
+    const auto prev_colors = config_.custom_team_colors;
     const uint8_t prev_mode = config_.game_mode;
     const uint8_t prev_player = local_player_id_;
     const uint8_t prev_roster = local_roster_;
@@ -250,11 +252,13 @@ bool Application::start_tutorial_187_practice() {
     local_player_id_ = 0u;
     local_roster_ = kPracticeRoster;
 
+    apply_custom_team_colors(CustomTeamColors{}, false);
     if (!load_match(map_path, seed, kPracticeRoster, /*fog=*/false, static_cast<uint8_t>(sim::GameMode::Kills187))) {
         std::cerr << "[Application] Failed to load 187 practice map: " << map_path << std::endl;
         config_.bots = prev_bots;
         config_.alone = prev_alone;
         config_.teams = prev_teams;
+        apply_custom_team_colors(prev_colors, false);
         config_.game_mode = prev_mode;
         local_player_id_ = prev_player;
         local_roster_ = prev_roster;
@@ -314,6 +318,7 @@ void Application::exit_tutorial() {
 
 void Application::restart_tutorial_lesson() {
     if (!tutorial_active()) return;
+    apply_custom_team_colors(CustomTeamColors{}, false);
     tutorial_->restart_lesson(sim_);
     if (tutorial_->take_clear_selection_request()) hud_.clear_selection();
     if (const uint32_t sel_id = tutorial_->take_auto_select_ant_id(); sel_id != 0u) hud_.select_ant(sel_id);
@@ -322,6 +327,7 @@ void Application::restart_tutorial_lesson() {
 
 void Application::restart_tutorial() {
     if (!tutorial_active()) return;
+    apply_custom_team_colors(CustomTeamColors{}, false);
     tutorial_->restart_tutorial(sim_);
     if (tutorial_overlay_) tutorial_overlay_->reset();
     if (tutorial_->take_clear_selection_request()) hud_.clear_selection();
@@ -331,6 +337,7 @@ void Application::restart_tutorial() {
 
 void Application::jump_to_tutorial_lesson(TutorialLessonId id) {
     if (!tutorial_active()) return;
+    apply_custom_team_colors(CustomTeamColors{}, false);
     tutorial_->jump_to_lesson(sim_, id, false);
     if (tutorial_->take_clear_selection_request()) hud_.clear_selection();
     if (const uint32_t sel_id = tutorial_->take_auto_select_ant_id(); sel_id != 0u) hud_.select_ant(sel_id);

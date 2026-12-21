@@ -622,6 +622,7 @@ public:
         if (net_) net_->set_start_teams(teams);
     }
     const LocalTeams& start_teams() const noexcept { return config_.teams; }
+    const CustomTeamColors& custom_team_colors() const noexcept { return config_.custom_team_colors; }
 
     // ---- the setup screen of a room: keys, text and clicks as the event loop gets them (public so that the tests can drive them) ----
     /// A key on the setup screen. On the screen of a ROOM (a network game in its waiting room or while the map loads) T opens the chat input (RoomChatInput); while the input is open every key
