@@ -535,7 +535,9 @@ void Application::take_camera() {
 
 ViewportCamera Application::potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_top,
                                         uint32_t map_w, uint32_t map_h, bool can_zoom) noexcept {
-    camera.zoom = can_zoom ? std::min(zoom::kIn, 2.0f * camera.zoom) : zoom::kNormal;
+    // Use a fixed projection for this world pass, independent of the viewer's tactical zoom.
+    camera.zoom = can_zoom ? 2.8f : zoom::kNormal;
+    camera.overscroll_px = 0;  // Keep the 3D meadow outside the clear view.
     // Clamp the clear view so even the southernmost tile stays above the banner.
     // Restore the full projection to draw scenery underneath the overlay.
     const int32_t full_h = camera.viewport_h;
