@@ -2,6 +2,12 @@
 
 Procedural stylized 3D models (`glTF 2.0` `.glb`) for all six ant classes, 221 map items, and 239-tile PBR terrain of Ants 3D, compiled into deterministic `ANTS3DPK` v1 binary game packs loaded directly by the native and WebAssembly game engine.
 
+## Overhead plants (#510)
+
+At the smallest per-cell scale, the old clover leaf undersides reached as low as 0.40 tiles and the lowest lily petals reached 1.49. The previous flower-only check used a fixed 1.40-tile threshold. At load time the renderer extends short static stems below the lowest clover leaf or petal to give 1.75 tiles of clearance. Roots stay grounded, the crown moves as a unit, and the map footprint stays unchanged. Taller plants and joint-animated flowers retain their authored geometry.
+
+Build the packs with `py -m tools.ant_models.build_game_pack` before running `test_gl3d_smoke` to check all 14 canopies against Walk and CarryWalk vertices, including headgear, for all six classes at both detail levels. The geometry checks run with the dummy SDL video driver. A synthetic stem test also runs without packs.
+
 ## Selection tracking (#215)
 
 Ant brackets and health bars follow the current walk, flight and terrain pose. Hill brackets use a fixed ground point. Both use the gameplay projection and actual viewport. Keep HUD translations fractional through GL batching to avoid logical-pixel jumps during pans. Classic sprites retain integer placement.

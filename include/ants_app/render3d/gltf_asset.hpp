@@ -87,6 +87,7 @@ struct BakedGltfCpu {
     std::vector<uint32_t> indices;
     MaterialBlockUbo material_ubo{};
     std::array<BakedMatTexRef, kMaxMaterialsPerAsset> material_tex_refs{};
+    std::array<bool, kMaxMaterialsPerAsset> canopy_material{};
     uint32_t material_count{0};
     std::vector<BakedBatch> batches;  // opaque batches first, then blend batches
 
