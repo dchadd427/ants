@@ -1665,8 +1665,13 @@ class OnTheWire(ths.RigTest):
         gw = guest.recv_json()
         send_json(guest, t="here", at="wait", pub=True, map="TREASURE.LVL", code="c1v3rr", name="Wren")
         send_json(guest, t="who")
-        (frame,) = who_frames(guest)
-        self.assertEqual(frame["rows"], [{"i": gw["me"], "name": "Wren (Guest)", "at": "wait", "guest": True}])
+        # The initial snapshot can be followed by the first measured RTT.
+        sees = Model()
+        sees.take(who_frames(guest))
+        self.assertEqual(list(sees.rows), [gw["me"]])
+        row = sees.rows[gw["me"]].copy()
+        self.assertTrue(0 <= row.pop("ping") <= 9999)
+        self.assertEqual(row, {"i": gw["me"], "name": "Wren (Guest)", "at": "wait", "guest": True})
         send_json(guest, t="here", at="wait", inv={"code": "c1v3rr", "map": "TREASURE.LVL", "n": 1, "of": 4})
         self.assertEqual(guest.recv_reply(), {"t": "err", "code": "here"})
         alice, _ = self.login("1001:alice")
@@ -2154,6 +2159,27 @@ class IndividualGuests(WorldTest):
         view2 = w.presence.view()
         self.assertEqual(list(r["name"] for r in view2["rows"].values()), ["bob", "Wren (Guest)", "Guest 654321"])
         self.assertEqual(view2["more"], 1)
+
+
+class FirstPresenceRtt(ths.RigTest):
+    rig_args = dict(tick_seconds=0.05, who_seconds=0.1, ping_seconds=25.0)
+
+    def test_play_without_client_ping_gets_rtt_before_keepalive(self):
+        watcher = self.connect()
+        send_json(watcher, t="who")
+        game = self.connect("1001:alice")
+        send_json(game, t="here", at="play", pub=False)
+        # Native clients only echo the control payload, with no JSON ping.
+        opcode, token = game.recv_frame(2)
+        while opcode == 1:
+            opcode, token = game.recv_frame(2)
+        self.assertEqual((opcode, len(token)), (9, 4))
+        game.send(hc.frame(10, token))
+        sees = Model()
+        sees.take(who_frames(watcher, 0.6))
+        row = next(r for r in sees.rows.values() if r["name"] == "alice")
+        self.assertEqual(row["at"], "play")
+        self.assertTrue(0 <= row["ping"] <= 9999)
 
 
 class ServerMeasuredRttOnTheWire(ths.RigTest):
