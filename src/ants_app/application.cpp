@@ -239,6 +239,8 @@ bool Application::init(const ApplicationConfig& config) {
         sim_.init(current_level_, config_.random_seed);
     }
 
+    visual_fog_.begin(sim_);
+
     // 5. Initialize Audio Subsystem from standalone assets/audio/{sfx,music,midi}/
     audio_mixer_.set_headless_mode(config_.headless);
     (void)audio_mixer_.init_from_directory(config_.data_root + "assets/audio/sfx");
@@ -439,6 +441,7 @@ bool Application::init(const ApplicationConfig& config) {
             sim_.init(current_level_, config_.random_seed + 1);
             begin_local_recording(config_.random_seed + 1, false);
         }
+        visual_fog_.begin(sim_);
         match_over_handled_ = false;
         hud_.reset();
         play_next_ingame_music();

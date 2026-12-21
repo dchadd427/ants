@@ -50,6 +50,11 @@ sim::SimulationEngine& Application::input_sim() {
 const sim::WorldState& Application::shown_world() {
     sim::SimulationEngine& view = view_sim();
     const sim::WorldState& predicted = view.get_world_state();
+    if (!others_view_active() && predicted.fog_of_war_enabled) {
+        const auto& picture = visual_fog_.project(predicted, local_player_id_);
+        hud_.set_shown_world(&picture);
+        return picture;
+    }
     if (!others_view_active()) {
         hud_.set_shown_world(nullptr);                    // (the picture is the shown engine's own world: nothing is made, nothing is copied)
         return predicted;
@@ -62,8 +67,9 @@ const sim::WorldState& Application::shown_world() {
     stamp.starts = stats.starts;
     stamp.orders = stats.commands_predicted;
     const sim::WorldState& world = others_view_.compose(predicted, sim_.get_world_state(), local_player_id_, stamp);
-    hud_.set_shown_world(&world);
-    return world;
+    const auto& picture = visual_fog_.project(world, local_player_id_);
+    hud_.set_shown_world(&picture);
+    return picture;
 }
 
 sim::SimulationEngine& Application::view_sim() {
@@ -151,6 +157,7 @@ void Application::update_simulation(float dt) {
 
 // What one simulation tick shows: the HUD, the events of the tick, the sounds and, once, the end of the match.
 void Application::post_tick() {
+    visual_fog_.record(sim_);
     // The first turn of a match of the network has executed: the ants can move now, and the "Get ready" dialog (which every machine opened when the match began, while the host waited for it)
     // is gone. (A local game's dialog ends before its first tick, in update_simulation.)
     if (hud_.is_match_start_modal_active()) hud_.dismiss_match_start_modal();

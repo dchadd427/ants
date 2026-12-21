@@ -1,5 +1,6 @@
 // The minimap of the match screen (Ants.exe FUN_01009596 and friends): the terrain, the objects, the ants' dots, the frame of the view and, in a replay, the ring of the busiest place (hud.hpp set_camera_ring).
 #include "ants_app/hud.hpp"
+#include "ants_app/hat_markers.hpp"
 #include "ants_app/minimap_tables.hpp"
 #include "ants_sim/movement_tables.hpp"
 #include "ants_sim/prng.hpp"
@@ -192,6 +193,13 @@ void draw_modern_anthill_emblem(std::vector<uint8_t>& rgba, int32_t rw, int32_t 
     }
 }
 
+void draw_hat_markers(const sim::WorldState& world, std::vector<uint8_t>& rgba, int32_t rw, int32_t rh) {
+    for_each_hat_pixel(world, rw, rh, [&](int x, int y, uint8_t vis, bool outline) {
+        const Rgb fill = vis == 2 ? Rgb{255, 220, 69} : vis == 1 ? Rgb{169, 147, 87} : Rgb{218, 192, 130};
+        set_rgba_px(rgba, rw, rh, x, y, outline ? Rgb{34, 25, 12} : fill);
+    });
+}
+
 void draw_modern_ant_halo(std::vector<uint8_t>& rgba, int32_t rw, int32_t rh, int32_t cx, int32_t cy) noexcept {
     constexpr Rgb kHalo{7, 9, 11};
     for (int32_t dy = -2; dy <= 2; ++dy) {
@@ -299,6 +307,7 @@ uint64_t hash_modern_tactical(const sim::WorldState& world, uint64_t custom_hash
     h = (h ^ world.height) * 1099511628211ull;
     h = (h ^ static_cast<uint64_t>(world.fog_of_war_enabled ? 1u : 0u)) * 1099511628211ull;
     h = (h ^ static_cast<uint64_t>(world.fog_tactical ? 2u : 0u)) * 1099511628211ull;
+    for (const auto i : world.default_hat_spawns) h = (h ^ i) * 1099511628211ull;
     for (const auto& cell : world.cells) {
         const uint32_t word = static_cast<uint32_t>(minimap_object_id(cell)) |
                               (static_cast<uint32_t>(modern_terrain_class(cell) & 0x0Fu) << 16u) |
@@ -443,7 +452,7 @@ void HUD::render_radar_in_rect(IRenderer& renderer, const assets::AssetArchive& 
             if (object && !explored) {
                 const uint8_t flags = sim::movement::tile_flags_of(id);
                 object = (flags & (sim::movement::kTileFlagFood | sim::movement::kTileFlagPowerUp)) == 0 && id != sim::TILE_FIREWALL;
-            } else if (object && !active_vis) {
+            } else if (object && !active_vis && !world.visual_fog_memory) {
                 const uint8_t flags = sim::movement::tile_flags_of(id);
                 const bool allied_fire = id == sim::TILE_FIREWALL && cell.interactive_owner < sim::MAX_PLAYERS &&
                                          world.are_allies(local_player_id_, cell.interactive_owner);
@@ -465,10 +474,15 @@ void HUD::render_radar_in_rect(IRenderer& renderer, const assets::AssetArchive& 
     std::vector<uint8_t> rgba(static_cast<size_t>(rw * rh) * 4u, 255);
     for (size_t i = 0; i < pixels.size(); ++i) {
         const auto& c = palette[pixels[i]];
-        rgba[i * 4 + 0] = c.r;
-        rgba[i * 4 + 1] = c.g;
-        rgba[i * 4 + 2] = c.b;
+        const int32_t cx = static_cast<int32_t>(i % static_cast<size_t>(rw)) * map_w / rw;
+        const int32_t cy = static_cast<int32_t>(i / static_cast<size_t>(rw)) * map_h / rh;
+        Rgb color{c.r, c.g, c.b};
+        if (world.tile_visibility(cx, cy) == 1u) color = apply_fog_explored_shroud(color, false);
+        rgba[i * 4 + 0] = color.r;
+        rgba[i * 4 + 1] = color.g;
+        rgba[i * 4 + 2] = color.b;
     }
+    draw_hat_markers(world, rgba, rw, rh);
     renderer.draw_rgba_image(rx, ry, rw, rh, rgba.data());
 
     // The scale of the image: world pixels per image pixel are (map * 32) / 119 across and / 91 down (FUN_0100925b). A world point or length divided by it is truncated
@@ -950,13 +964,13 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
             const uint16_t id = minimap_object_id(cell);
 
             // Strict fog & bomb fairness: bombs are never shown; food/power-ups/fire walls stay hidden in unexplored;
-            // power-ups and non-allied fire walls also stay hidden in Explored Shroud (state 1).
+            // Only projected snapshots can supply remembered pickups and enemy fire.
             bool show_object = id != kMinimapNoObject && !minimap_is_bomb(id) && !is_start_marker_tile(id);
             const uint8_t flags = show_object ? sim::movement::tile_flags_of(id) : uint8_t{0};
             if (show_object && !explored) {
                 show_object = (flags & (sim::movement::kTileFlagFood | sim::movement::kTileFlagPowerUp)) == 0u &&
                               id != sim::TILE_FIREWALL && id != sim::TILE_LUNCHBOX;
-            } else if (show_object && !active_vis) {
+            } else if (show_object && !active_vis && !world.visual_fog_memory) {
                 const bool allied_fire = id == sim::TILE_FIREWALL && cell.interactive_owner < sim::MAX_PLAYERS &&
                                          world.are_allies(local_player_id_, cell.interactive_owner);
                 show_object = (flags & sim::movement::kTileFlagPowerUp) == 0u &&
@@ -1141,6 +1155,8 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
             }
         }
     }
+
+    draw_hat_markers(world, rgba, rw, rh);
 
     // 5. One square per colony, above the shroud.
     for (const auto& hill : world.anthills) {

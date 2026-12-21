@@ -18,6 +18,8 @@
 #include <vector>
 
 #include "ants_app/others_view.hpp"
+#include "ants_app/visual_fog_memory.hpp"
+#include "ants_app/hat_markers.hpp"
 #include "ants_app/scene_list.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_assets/lvl_parser.hpp"
@@ -978,6 +980,62 @@ void test_tactical_3state_shroud_gating() {
     check(has_structure_at(sc, SceneStructureKind::PowerUp, 18, 8), "power-up visible in Active Vision");
     check(sc.flower_droppers.size() == 1u, "flower dropper visible in Active Vision");
     check(sc.effects.size() == 1u, "fog-gated VFX visible in Active Vision");
+
+    VisualFogMemory memory;
+    world.cells = grid.cells();
+    world.flower_droppers.front().drop_x = 24;
+    world.flower_droppers.front().drop_y = 24;
+    memory.reset(world);
+    const auto marker = [](const sim::WorldState& w, int col, int row) {
+        int result = -1;
+        for_each_hat_pixel(w, 160, 160, [&](int x, int y, uint8_t v, bool outline) {
+            if (!outline && x == col * 5 + 2 && y == row * 5 + 2) result = v;
+        });
+        return result;
+    };
+    world.fog_visibility.assign(1024, 0);
+    const auto& black = memory.project(world, 0);
+    check(marker(black, 18, 8) == 0 && marker(black, 24, 24) == 0, "default pickup and flower markers");
+    scene_list::build(black, grid, cache, in, sc);
+    check(!has_structure_at(sc, SceneStructureKind::PowerUp, 18, 8), "no default hat on main map");
+
+    world.fog_visibility.assign(1024, 2);
+    memory.observe(world, 0, world.fog_visibility);
+    check(marker(memory.project(world, 0), 24, 24) == -1, "scouted empty flower clears");
+    world.fog_visibility.assign(1024, 1);
+    for (uint32_t x : {8u, 10u, 12u, 15u, 16u, 17u, 18u}) grid.get_cell_mut(x, 8) = {};
+    grid.get_cell_mut(14, 14).interactive_id = 267;
+    grid.place_firewall(19, 8, 1u);
+    grid.place_bomb(20, 8, 1u);
+    world.cells = grid.cells();
+    memory.observe(world, 0, world.fog_visibility);
+    const auto& past = memory.project(world, 0);
+    scene_list::build(past, grid, cache, in, sc);
+    check(has_structure_at(sc, SceneStructureKind::Bomb, 16, 8) && fire_from(17, 1u), "remember enemy hazards");
+    check(!has_structure_at(sc, SceneStructureKind::Bomb, 8, 8) && !fire_from(10, 2u), "allied hazard removals live");
+    check(fog_open_ground(fog_target_cell(past, {19, 8}, 0)), "hidden fire cannot change preview validity");
+    check(!fire_from(19, 1u) && !has_ant(sc, 203), "no newly lit fire or enemy movement");
+    check(fog_target_cell(past, {16, 8}, 0).has_bomb() && !fog_target_cell(past, {20, 8}, 0).has_bomb(),
+          "cursor sees remembered bomb only");
+    check(has_structure_at(sc, SceneStructureKind::Bridge, 12, 8) &&
+          has_structure_at(sc, SceneStructureKind::Lunchbox, 15, 8), "bridge and lunchbox frozen");
+    check(fog_target_cell(past, {14, 14}, 0).interactive_id == kFoodTile, "bite stage frozen");
+    check(marker(past, 18, 8) == 1 && has_structure_at(sc, SceneStructureKind::PowerUp, 18, 8), "stolen hat frozen");
+    check(marker(memory.project(world, 3), 18, 8) == -1, "isolated POV");
+    world.fog_visibility.assign(1024, 2);
+    memory.observe(world, 0, world.fog_visibility);
+    world.fog_visibility.assign(1024, 1);
+    const auto& updated = memory.project(world, 0);
+    check(marker(updated, 18, 8) == -1 && fog_target_cell(updated, {14, 14}, 0).interactive_id == 267,
+          "re-scout replaces old stage and removes hat");
+    check(fog_target_cell(updated, {20, 8}, 0).has_bomb(), "re-scout reveals new bomb");
+    world.cells[8 * 32 + 18].interactive_id = sim::PU_BOMBER;
+    world.cells[8 * 32 + 18].is_powerup = true;
+    check(marker(memory.project(world, 0), 18, 8) == -1, "hidden re-drop stays hidden");
+    set_vis(18, 8, sim::TileVisibility::Visible);
+    check(marker(memory.project(world, 0), 18, 8) == 2, "re-scout shows re-drop");
+    memory.reset(world);
+    check(!fog_target_cell(memory.project(world, 0), {20, 8}, 0).has_bomb(), "match restart clears memory");
 }
 
 }  // namespace
