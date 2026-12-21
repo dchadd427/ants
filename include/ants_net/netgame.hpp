@@ -93,6 +93,8 @@ struct PauseInfo {
     // the vote of the others about the seat that has been away longest (or that flaps); never about this machine's own seat: that seat has no block and no vote to cast
     uint16_t pause_left_s{kCapSecondsMore};
     uint8_t no_bot_votes{0};
+    FillPlan takeovers{};
+    bool difficulty_supported{false};
     bool bot_vote{false};
     bool vote_open{false};
     uint8_t vote_seat{255};
@@ -210,7 +212,7 @@ public:
     PauseInfo pause_info() const;
     /// This machine's choice in the vote that is open: keep waiting for the seat that is missing, or go on without it (the server counts the last choice of every player). False (nothing is sent) when no vote
     /// is open or this machine does not follow the live match.
-    bool vote(bool keep_waiting, bool no_bot = false);
+    bool vote(bool keep_waiting, bool no_bot = false, FillLevel level = FillLevel::None);
     /// What a player is told when a refusal ends a way back (status_text()): the reasons that the way back has words of its own for (the seat was dropped, the match is over, the server does not hold the seat,
     /// the server would not take the machine back now), and the words of reject_text() for the rest
     static std::string way_back_text(RejectReason reason);

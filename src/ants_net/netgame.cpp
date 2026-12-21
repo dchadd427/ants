@@ -1194,6 +1194,8 @@ PauseInfo NetGame::pause_info() const {
     const auto name_of = [this](uint8_t seat) { return seat < sim::MAX_PLAYERS ? start_.names[seat] : std::string(); };
     const PresenceMsg& p = s.presence();
     info.pause_left_s = p.cap_s;
+    info.takeovers = s.takeovers();
+    info.difficulty_supported = s.difficulty_supported();
     info.bot_vote = s.bot_vote();
     info.no_bot_votes = s.no_bot_votes();
     for (const PresenceMsg::Entry& e : p.missing) {
@@ -1217,11 +1219,11 @@ PauseInfo NetGame::pause_info() const {
     return info;
 }
 
-bool NetGame::vote(bool keep_waiting, bool no_bot) {
+bool NetGame::vote(bool keep_waiting, bool no_bot, FillLevel level) {
     if (phase_ != Phase::Playing || !client_session_) return false;
     const uint8_t seat = client_session_->presence().vote_seat;
     if (seat >= sim::MAX_PLAYERS || seat == seat_) return false;      // no vote is open, or it is about this machine's own seat
-    return client_session_->vote(seat, !keep_waiting, no_bot);          // (the session sends it only while it follows the live match)
+    return client_session_->vote(seat, !keep_waiting, no_bot, level);          // (the session sends it only while it follows the live match)
 }
 
 // A server that restored the match from a record that lost its last second (the death of its machine: docs/NETWORK_PORT.md "Writing") answers the Hello of a machine that is AHEAD of it, one that

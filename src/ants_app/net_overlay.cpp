@@ -50,6 +50,7 @@ void fill_vote(const NetOverlayInput& in, NetOverlayLine& line) {
     v.count = std::to_string(static_cast<unsigned>(in.votes_continue)) + " of " + std::to_string(static_cast<unsigned>(in.voters)) + " voted to continue";
     if (in.bot_vote) {
         if (line.modal) {
+            v.difficulty = in.difficulty;
             v.no_bot = "Continue";
             v.no_bot_pressed = in.my_vote == NetOverlayInput::Choice::NoBot;
             const std::string total = "/" + std::to_string(in.voters);
@@ -120,6 +121,9 @@ NetOverlayLine net_overlay_line(const NetOverlayInput& in) {
         line.modal = true;
         line.resuming = true;
         line.countdown = std::to_string(in.resume_seconds_left);
+        for (const auto& seat : in.replacements)
+            line.lines.push_back(with_name(in, "", seat.name, " replaced by " + seat.bot, in.max_width));
+        if (!line.lines.empty()) return done();
         line.lines.push_back(in.back_name.empty() ? "Get ready to play" : with_name(in, "", in.back_name, " is back", in.max_width));
         return done();
     }
@@ -169,7 +173,7 @@ NetOverlayLayout net_overlay_layout(const LayoutRect& view, const NetOverlayMetr
     }
     if (m.modal) {
         const int32_t rows = static_cast<int32_t>(m.line_w.size()) * step;
-        const int32_t height = 184 + rows + (with_vote ? step + 48 : 0);
+        const int32_t height = 184 + rows + (m.difficulty ? 46 : 0) + (with_vote ? step + 48 : 0);
         const int32_t extra = m.no_bot_w > 0 ? m.no_bot_w + 44 : 0;
         int32_t width = std::max({440, m.count_w + 40, m.keep_w + m.go_on_w + 80 + extra});
         for (int32_t w : m.line_w) width = std::max(width, w + 40);
@@ -189,6 +193,11 @@ NetOverlayLayout net_overlay_layout(const LayoutRect& view, const NetOverlayMetr
         out.count.box.y = y;
         out.count.text_y = y + 3;
         y += step + 8;
+        if (m.difficulty) {
+            const int32_t w = (width - 60) / 3;
+            for (int32_t i = 0; i < 3; ++i) out.levels[static_cast<size_t>(i)] = {out.panel.x + 18 + i * (w + 12), y, w, 36};
+            y += 46;
+        }
         const int32_t available = width - 48 - extra;
         const int32_t left = std::max(m.keep_w + 16, std::min(available / 2, available - 16 - m.go_on_w));
         out.keep = {out.panel.x + 18, y, left, 40};
@@ -226,6 +235,9 @@ bool DisconnectPress::pointer(const NetOverlayLayout& layout, uint8_t seat, bool
     const auto hit = layout.keep.contains(x, y) ? DisconnectAction::Wait
                    : layout.go_on.contains(x, y) ? DisconnectAction::Continue
                    : layout.no_bot.contains(x, y) ? DisconnectAction::NoBot
+                   : layout.levels[0].contains(x, y) ? DisconnectAction::Easy
+                   : layout.levels[1].contains(x, y) ? DisconnectAction::Medium
+                   : layout.levels[2].contains(x, y) ? DisconnectAction::Hard
                    : layout.leave.contains(x, y) ? DisconnectAction::Leave : DisconnectAction::None;
     if (down) {
         captured = modal || hit != DisconnectAction::None;

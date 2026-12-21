@@ -253,6 +253,7 @@ void Application::open_match_scorecard(const sim::MatchResult& result,
                                        sim::GameMode mode,
                                        const MatchReport& report,
                                        bool room_choice) {
+    scorecard_.set_player_names(watched_names_);
     scorecard_.set_report(report);
     scorecard_.set_watch_available(can_watch_play());            // (the Play of the game's Watch: only where the recording of this match can be opened)
     scorecard_.set_room_choice(room_choice);                     // (a lobby room's match, on the page itself: "Back to the room" and "Back to Ants & Uncles" in place of Leave Game)
@@ -286,6 +287,8 @@ void Application::check_match_over() {
     const auto& world = sim_.get_world_state();
     const MatchReport report = live_stats_.report();
     const bool room_choice = room_choice_applies();
+    // Playing the highlight reloads the opening roster. Keep the final controller labels for results.
+    watched_names_ = hud_.team_names();
     watched_match_result_ = world.match_result;
     watched_game_mode_ = world.game_mode;
     watched_local_seat_ = local_player_id_;

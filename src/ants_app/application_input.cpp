@@ -1719,7 +1719,7 @@ bool Application::handle_vote_key(const SDL_KeyboardEvent& key) {
     const bool unmodified_printable = (key.keysym.mod & (KMOD_CTRL | KMOD_GUI | KMOD_ALT)) == 0 &&
                                       key.keysym.sym >= 32 && key.keysym.sym <= 126;
     if (unmodified_printable && hud_.chat_takes_text()) return false;
-    if (key.repeat == 0) net_->vote(is_wait);
+    if (key.repeat == 0) net_->vote(is_wait, false, vote_level_);
     return true;
 }
 
@@ -1749,9 +1749,14 @@ bool Application::handle_vote_mouse(const SDL_MouseButtonEvent& button) {
     const NetOverlayLine line = net_overlay_now();
     DisconnectAction choice{};
     const bool consumed = vote_press_.pointer(overlay_layout(line), line.subject, down, button.x, button.y, choice);
+    const auto previous_level = vote_level_;
+    if (choice == DisconnectAction::Easy) vote_level_ = net::FillLevel::Easy;
+    if (choice == DisconnectAction::Medium) vote_level_ = net::FillLevel::Medium;
+    if (choice == DisconnectAction::Hard) vote_level_ = net::FillLevel::Hard;
+    if (vote_level_ != previous_level && line.vote.go_on_pressed) net_->vote(false, false, vote_level_);
     if (choice == DisconnectAction::NoBot) net_->vote(false, true);
     if (choice == DisconnectAction::Leave) hud_.open_quit_dialog();
-    if (choice == DisconnectAction::Wait || choice == DisconnectAction::Continue) net_->vote(choice == DisconnectAction::Wait);
+    if (choice == DisconnectAction::Wait || choice == DisconnectAction::Continue) net_->vote(choice == DisconnectAction::Wait, false, vote_level_);
     return consumed;
 }
 

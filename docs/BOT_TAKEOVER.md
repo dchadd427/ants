@@ -31,13 +31,13 @@ Two seats that go in the same pass are both taken over, each with its own bot an
 
 ## What the players see
 
-Every player in the room gets one chat line from the room itself (a Chat whose sender is the room, 255, the same way the room already sends its notices): **"Bot took over Bob (Red)"**. The desktop and browser game show it in the chat log as from "Server" and as a status line on the HUD. An older game ignores a chat line from a sender that is not a seat, so it misses the line but plays on correctly.
+Every player in the room gets one chat line from the room itself (a Chat whose sender is the room, 255, the same way the room already sends its notices): **"Bot (Medium) took over Bob (Red)"**. The desktop and browser game show it in the chat log as from "Server" and as a status line on the HUD. An older game ignores a chat line from a sender that is not a seat, so it misses the line but plays on correctly.
 
-The seat keeps its person's name, its color, its ants, its team and its score. It is not "dropped out of the game": no "%s dropped out" line is written, its alliance holds and the match is not decided by the departure.
+The resume countdown says **Bob replaced by Bot (Medium)**. The HUD, match messages and scorecard show **(Bot) Bob**. The seat keeps its person's name, its color, its ants, its team and its score. It is not "dropped out of the game": no "%s dropped out" line is written, its alliance holds and the match is not decided by the departure.
 
 ## Determinism and replays
 
-In an eligible room, the [BotVote hint](NETWORK_PORT.md) enables separate **Continue** and **Replace with Bot** choices on the disconnect card. Continue drops the seat without installing a bot. Replace with Bot uses the room's level. Each choice needs its own majority. Keep waiting withdraws either vote. Older clients still vote for the room default.
+In an eligible room, the [BotVote hint](NETWORK_PORT.md) enables separate **Continue** and **Replace with Bot** choices on the disconnect card. Continue drops the seat without installing a bot. Pick Easy, Medium (initially selected) or Hard before pressing Replace with Bot. Replacement votes count together. The most popular explicit difficulty wins, with Medium breaking ties. If nobody specifies a level, the room setting applies, as it does for automatic takeovers. Each choice needs its own majority. Keep waiting withdraws either vote. Older clients still vote for the room default.
 
 - The room's referee runs the match on its own engine, and every game runs exactly the turns the referee's session seals. The bot looks at the referee's engine, which *is* the match at that turn, so there is nothing to catch up.
 - The bot's commands enter the same sequencer as every bot's and every person's (`Room::BotSink` → `HostSession::submit_bot`), carrying the seat's number. The session marks the seat as a bot seat and acknowledges its turns itself, so the room never waits for the person again.
@@ -51,7 +51,7 @@ These keys are additions, present only in a room with takeover on (a lobby that 
 
 | Key | Meaning |
 |---|---|
-| `bot_takeover` | The level of the takeover bots: `"easy"`, `"medium"` or `"hard"`. |
+| `bot_takeover` | The default level of takeover bots: `"easy"`, `"medium"` or `"hard"`. |
 | `taken_over_seats` | The seats a bot took over, e.g. `[1]`. These are counted apart from the seats that were dropped (`drops_by_vote`, `drops_by_cap` and the others count a takeover that followed a vote or the cap as before). |
 | `bots[].takeover` | `true` on the row of a bot that took a seat over (absent on the room's own bots and the fill's). |
 
@@ -79,7 +79,7 @@ The server's log has one line per takeover: the room, the seat, the level and th
 | Test | What it checks |
 |---|---|
 | S3.380 | Off by default: a person who leaves is dropped, the match ends as before, no notice, no status keys. With fog, a room with takeover on still drops the seat. |
-| S3.381 | On (Hard, replays kept): Bob leaves, his seat is taken over, one notice "Bot took over Bob (Red)", the bot plays (decisions, no state drop), every game ends on the referee's hash, and the kept replay has no Drop, has the bot's commands under seat 1, plays to the same hash and does not mark the seat dropped. |
+| S3.381 | On (Hard, replays kept): Bob leaves, his seat is taken over, one notice "Bot (Medium) took over Bob (Red)", the bot plays (decisions, no state drop), every game ends on the referee's hash, and the kept replay has no Drop, has the bot's commands under seat 1, plays to the same hash and does not mark the seat dropped. |
 | S3.382 | Reconnect: a person who comes back before the vote gets their seat back and no bot sits down. Otherwise the vote drops the seat, a bot takes it over, the key is then refused (`Dropped`) and the match ends in sync. |
 | S3.383 | Two seats leaving in the same pass get two bots and two notices. The last person to leave ends the room "everybody left"; it stops running and is forgotten after `keep_seconds`. |
 | S3.384 | A watcher refused at the door triggers nothing; a seat that leaves in the countdown before the first turn is taken over and the match runs in sync. |

@@ -808,6 +808,8 @@ NetOverlayInput Application::net_overlay_input() const {
     for (const net::PauseInfo::Seat& seat : pause.missing) in.missing.push_back(NetOverlaySeat{seat.seat, seat.name, seat.away_s, seat.catching_up, seat.progress});
     in.pause_left_s = pause.pause_left_s;
     in.bot_vote = pause.bot_vote;
+    if (pause.difficulty_supported) in.difficulty = static_cast<unsigned>(vote_level_);
+    in.replacements = replacements_;
     in.no_bot_votes = pause.no_bot_votes;
     if (pause.vote_open) {
         in.wait_key = hotkeys_.formatted(HotkeyAction::VoteWait);
@@ -836,6 +838,7 @@ NetOverlayMetrics Application::net_overlay_metrics(const NetOverlayLine& line) c
     for (const std::string& text : line.lines) m.line_w.push_back(renderer_->get_text_width(text, FontSize::Px14));
     m.text_h = renderer_->get_text_height(FontSize::Px14);
     if (line.vote.open) {
+        m.difficulty = line.vote.difficulty != 0;
         m.count_w = renderer_->get_text_width(line.vote.count, FontSize::Px14);
         m.keep_w = renderer_->get_text_width(line.vote.keep, FontSize::Px14);
         if (!line.vote.no_bot.empty()) m.no_bot_w = renderer_->get_text_width(line.vote.no_bot, FontSize::Px14);
@@ -858,6 +861,7 @@ Application::NetVoteButtons Application::net_vote_buttons() const {
     out.keep = where.keep;
     out.go_on = where.go_on;
     out.no_bot = where.no_bot;
+    out.levels = where.levels;
     return out;
 }
 
@@ -928,8 +932,16 @@ void Application::render_net_overlay() {
         const bool hover = rect.contains(mouse_screen_x_, mouse_screen_y_);
         renderer_->fill_rect(rect.x, rect.y, rect.w, rect.h, pressed || hover ? ColorRGBA{52, 124, 102, 240} : ColorRGBA{24, 40, 36, 215});
         renderer_->draw_rect(rect.x, rect.y, rect.w, rect.h, pressed ? ColorRGBA{235, 245, 240, 255} : ColorRGBA{90, 130, 110, 255});
-        renderer_->draw_text(label, text_x, where.button_text_y, white, FontSize::Px14);
+        renderer_->draw_text(label, text_x, rect.y + (rect.h - renderer_->get_text_height(FontSize::Px14)) / 2, white, FontSize::Px14);
     };
+    if (line.vote.difficulty) {
+        for (unsigned i = 0; i < where.levels.size(); ++i) {
+            const auto& rect = where.levels[i];
+            const std::string label = net::fill_bot_name(static_cast<net::FillLevel>(i + 1));
+            const int32_t x = rect.x + (rect.w - renderer_->get_text_width(label, FontSize::Px14)) / 2;
+            button(rect, label, x, line.vote.difficulty == i + 1);
+        }
+    }
     button(where.keep, line.vote.keep, where.keep_text_x, line.vote.keep_pressed);
     if (where.no_bot.w > 0) {
         const int32_t x = where.no_bot.x + (where.no_bot.w - renderer_->get_text_width(line.vote.no_bot, FontSize::Px14)) / 2;
@@ -963,6 +975,27 @@ void Application::track_net_state() {
     const bool own_way_back = p.reconnecting || p.catching_up;
     if (p.catching_up) catch_up_backlog_ = true;                         // (the turns that it runs now are not heard: see post_tick)
     const bool held = !own_way_back && (!p.missing.empty() || p.resume_seconds_left > 0);
+    if (!p.vote_open || vote_subject_ != p.vote_seat) {
+        vote_subject_ = p.vote_open ? p.vote_seat : 255;
+        vote_level_ = net::FillLevel::Medium;
+    }
+    if (!held) replacements_.clear();
+    if (!own_way_back && p.takeovers != takeover_levels_) {
+        const auto& start = net_->start_info();
+        auto names = start.names;
+        for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
+            const auto level = p.takeovers.level[seat];
+            if (level == net::FillLevel::None) continue;
+            auto& name = names[seat];
+            if (name.empty()) name = net::seat_color_word(seat);
+            if (held && takeover_levels_.level[seat] == net::FillLevel::None)
+                replacements_.push_back({name, net::fill_bot_name(level)});
+            // Keep the badge visible even when the HUD truncates a long name.
+            name = "(Bot) " + name;
+        }
+        takeover_levels_ = p.takeovers;
+        apply_team_names(names, start.roster);
+    }
     if (!held) held_since_ms_ = -1.0;
     else if (held_since_ms_ < 0.0) held_since_ms_ = net_time_ms_;
     // Use the same visibility decision as drawing and hit testing, including the blip delay.

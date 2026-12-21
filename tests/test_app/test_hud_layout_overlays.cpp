@@ -884,6 +884,8 @@ void test_net_overlay() {
         paused.vote_seat = 1;
         paused.vote_name = "Bob";
         paused.bot_vote = true;
+        check(net_overlay_line(paused).vote.difficulty == 0, "legacy takeover server hides difficulty");
+        paused.difficulty = 2;
         paused.continue_key = "F5";
         const auto vote = net_overlay_line(paused);
         check(vote.modal && vote.countdown == "0:59" && vote.vote.go_on == "F5 Replace with Bot", "disconnect: live budget and permitted takeover with rebound key");
@@ -897,6 +899,7 @@ void test_net_overlay() {
             m.keep_w = 105;
             m.go_on_w = 164;
             m.no_bot_w = 68;
+            m.difficulty = vote.vote.difficulty == 2;
             const auto lay = net_overlay_layout(area, m, true);
             const auto& p = lay.panel;
             check(std::abs(p.x * 2 + p.w - area.x * 2 - area.w) <= 1 && std::abs(p.y * 2 + p.h - area.y * 2 - area.h) <= 1, "disconnect: centred in the picture");
@@ -904,6 +907,10 @@ void test_net_overlay() {
             DisconnectPress press;
             DisconnectAction action{};
             const auto pointer = [&](bool down, const LayoutRect& r) { return press.pointer(lay, 1, down, r.x, r.y, action); };
+            check(lay.levels[0].bottom() < lay.keep.y && lay.levels[2].right() < p.right(), "difficulty fits above actions");
+            check(pointer(true, lay.levels[0]) && pointer(false, lay.levels[0]) && action == DisconnectAction::Easy, "easy");
+            check(pointer(true, lay.levels[1]) && pointer(false, lay.levels[1]) && action == DisconnectAction::Medium, "medium");
+            check(pointer(true, lay.levels[2]) && pointer(false, lay.levels[2]) && action == DisconnectAction::Hard, "hard");
             check(pointer(true, lay.keep) && pointer(false, lay.keep) && action == DisconnectAction::Wait, "disconnect: wait");
             check(pointer(true, lay.go_on) && pointer(false, lay.go_on) && action == DisconnectAction::Continue, "disconnect: continue");
             check(pointer(true, lay.no_bot) && pointer(false, lay.no_bot) && action == DisconnectAction::NoBot, "disconnect: continue without bot");
@@ -923,6 +930,9 @@ void test_net_overlay() {
         paused.resume_seconds_left = 5;
         const auto resume = net_overlay_line(paused);
         check(resume.modal && resume.resuming && resume.countdown == "5" && !resume.vote.open, "disconnect: centered resume countdown");
+        paused.back_name = "Bob";
+        paused.replacements = {{"Bob", "Bot (Easy)"}};
+        check(net_overlay_line(paused).text == "Bob replaced by Bot (Easy)", "takeover supersedes return");
         paused.resume_seconds_left = 0;
         check(!net_overlay_line(paused).modal, "disconnect: resume dismisses at zero");
     }

@@ -1889,8 +1889,17 @@ void run_way_back_tests() {
         ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().vote.go_on == "F3 Replace with Bot"; }, 4000));
         ASSERT_EQ(app.net_overlay_now().countdown, std::string("9:30"));
         ASSERT_EQ(app.net_overlay_now().vote.no_bot, std::string("Continue"));
+        ASSERT_EQ(app.net_overlay_now().vote.difficulty, 2u);
+        click(app, app.net_vote_buttons().levels[2]);
+        ASSERT_EQ(app.net_overlay_now().vote.difficulty, 3u);
+        ASSERT_EQ(w.status("RA-508").taken_over, 0);
         click(app, app.net_vote_buttons().go_on);
         ASSERT_TRUE(w.run_until([&]() { return w.status("RA-508").taken_over == 2 && app.net_overlay_now().resuming; }, 5000));
+        ASSERT_EQ(app.net_overlay_now().text, std::string("Bob replaced by Bot (Hard)"));
+        ASSERT_EQ(w.status("RA-508").bots.at(0).level, std::string("hard"));
+        ASSERT_EQ(app.hud().team_names()[1], std::string("(Bot) Bob"));
+        ASSERT_EQ(app.sim().get_player_name(1), std::string("(Bot) Bob"));
+        ASSERT_EQ(app.scorecard().seat_name(1), std::string("(Bot) Bob"));
         ASSERT_TRUE(app.net_overlay_now().modal && app.net_overlay_now().countdown == "10" && !app.net_vote_buttons().open);
         ASSERT_TRUE(w.run_until([&]() { return !app.net_overlay_now().modal && !app.net()->paused(); }, 12000));
     } TEST_END();
