@@ -137,6 +137,7 @@ def _make_hub_sqlite(path, *, materialize_lazy=True):
         st.set_noimages("1003", True, "mod1")
 
         if materialize_lazy:
+            st.create_local("fern", "91700000000000000001", bytes(range(16)), bytes(range(224, 256)))
             ref_a, ref_b, ref_c, ref_d = st.ref("1001"), st.ref("1002"), st.ref("1003"), st.ref("1004")
             st.add_alert(ref_a, "mention", '{"by":"bob"}', from_ref=ref_b, line=l1.id)
             # Create explicit rowid gaps in `ignores` and `follows` (insert 3, delete middle -> rowids 1, 3).
@@ -277,7 +278,7 @@ class ImporterValidationAndDryRunTests(unittest.TestCase):
         self.assertEqual(hub_snap["errors"], [])
         self.assertEqual(
             set(hub_snap["missing_lazy_tables"]),
-            {"ip_bans", "guest_bans", "alerts", "ignores", "nicknames", "nick_hold", "login_claim", "follows", "dms", "reports", "ai_keys", "ai_log", "discord_bridge_keys", "discord_bridge_channels", "discord_bridge_log", "active_matches", "user_settings", "reactions", "pins"},
+            {"local_accounts", "ip_bans", "guest_bans", "alerts", "ignores", "nicknames", "nick_hold", "login_claim", "follows", "dms", "reports", "ai_keys", "ai_log", "discord_bridge_keys", "discord_bridge_channels", "discord_bridge_log", "active_matches", "user_settings", "reactions", "pins"},
         )
 
     def test_validation_rejects_corrupt_wrong_version_and_bounds_violations(self):

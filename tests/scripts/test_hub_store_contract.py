@@ -661,6 +661,16 @@ class Contract(unittest.TestCase):
         self.assertIsNone(self.store.session("k1"))
         self.assertIsNotNone(self.store.session("k2"))
 
+    def test_local_accounts_preserve_binary_credentials_and_reserve_names_until_forget(self):
+        account = "91700000000000000001"
+        salt, verifier = bytes(range(16)), bytes(range(224, 256))
+        self.assertIsNone(self.store.local_credentials("fern"))
+        self.assertTrue(self.store.create_local("fern", account, salt, verifier))
+        self.assertFalse(self.store.create_local("fern", "91700000000000000002", bytes(16), bytes(32)))
+        self.assertEqual(self.store.local_credentials("fern"), (account, salt, verifier))
+        self.store.forget(account)
+        self.assertIsNone(self.store.local_credentials("fern"))
+
     def test_sessions_are_isolated_by_kind(self):
         self.store.add_session("web1", "1001", "alice", 1000, 10, 100, kind="web")
         self.store.add_session("desk1", "1001", "alice", 1000, 10, 100, kind="desktop")

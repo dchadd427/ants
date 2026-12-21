@@ -1,7 +1,7 @@
 """Single-source-of-truth InnoDB DDL and table metadata for all three MariaDB schemas.
 
 Covers:
-  - `hub`       (`hub.db`, schema v4 + additive/lazy tables: 21 tables)
+  - `hub`       (`hub.db`, schema v4 + additive/lazy tables: 31 tables)
   - `analytics` (`analytics.db`, schema v1: 5 tables)
   - `server`    (`ants.db`, schema v12: 17 active tables)
 
@@ -203,8 +203,8 @@ CREATE TABLE IF NOT EXISTS `modlog` (
         ddl="""CREATE TABLE IF NOT EXISTS `local_accounts` (
     `username` VARCHAR(16) NOT NULL,
     `account` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL UNIQUE,
-    `salt` BINARY(16) NOT NULL,
-    `verifier` BINARY(32) NOT NULL,
+    `salt` MEDIUMBLOB NOT NULL,
+    `verifier` MEDIUMBLOB NOT NULL,
     PRIMARY KEY (`username`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
     ),
