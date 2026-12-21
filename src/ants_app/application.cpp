@@ -476,7 +476,6 @@ bool Application::init(const ApplicationConfig& config) {
         const float volume = music_volume_of(v);
         audio_mixer_.set_music_volume(volume);
         midi_player_.set_volume(volume);
-        if (music_open_) play_next_ingame_music();              // 0x100e714: the option is applied at the release; a running piece is closed and a new random one starts
     });
 
     hud_.set_on_play_sfx([this](uint32_t sound_id) { play_ui_sound(sound_id); });

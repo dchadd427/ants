@@ -569,7 +569,7 @@ public:
     /// Esc with nothing to cancel (nothing selected, no pedestal latched; a first press, not a held key): the settings menu is asked for (application_game_menu.cpp)
     void set_on_menu_request(std::function<void()> cb) { on_menu_request_ = std::move(cb); }
     /// What the settings menu does to one of the original's options: the value is taken, stored and applied (the same state that the sound, the chat and the edge scroll read)
-    void set_option(OptionSetting setting, int32_t value);
+    void set_option(OptionSetting setting, int32_t value, bool save = true);
     /// A quick chat text (index 0 .. 3: F9 .. F12) from the settings menu: printable ASCII, at most 100 characters, kept and written to the profile
     void set_quick_chat(size_t index, const std::string& text);
     /// The settings menu is drawn over the match (the desktop's panel): the Options button stays down while it is up
@@ -1041,7 +1041,7 @@ private:
     bool menu_latched_{false};
     ConfigStore* config_store_{nullptr};
     const HotkeyMap* hotkeys_{nullptr};
-    void apply_option(OptionSetting setting);
+    void apply_option(OptionSetting setting, bool save = true);
     uint32_t clock_ms() const noexcept { return ticks_fn_ ? ticks_fn_() : SDL_GetTicks(); }
     uint32_t voice_seed_{0x2545F491u};      // the original's rand() for the choice of a voice; never feeds the simulation
     std::function<void(int32_t)> on_sfx_volume_{nullptr};
