@@ -419,7 +419,8 @@ void Application::capture_screenshot() {
     const std::filesystem::path home = root ? std::filesystem::path(root) : std::filesystem::path{};
     // Only the readback needs the GL context. Compress and write owned pixels off the render thread.
     screenshot_writes_.push_back(std::async(std::launch::async, save_live_screenshot,
-        renderer_->read_screenshot(), local, home, std::filesystem::u8path(ConfigStore::default_folder())));
+        renderer_->read_screenshot(), local, home, std::filesystem::u8path(ConfigStore::default_folder()),
+        std::filesystem::u8path(menu_settings_.screenshot_dir)));
 }
 
 void Application::render_screenshot_toast() {
@@ -431,10 +432,20 @@ void Application::render_screenshot_toast() {
         screenshot_toast_until_ = now + 2500u;
     }
     if (screenshot_toast_.empty() || SDL_TICKS_PASSED(now, screenshot_toast_until_)) return;
-    const int32_t width = renderer_->get_text_width(screenshot_toast_, FontSize::Px12);
+    // Preserve the filename on narrow screens even for deeply nested folders.
+    std::string label = screenshot_toast_;
+    const auto slash = label.rfind('/');
+    if (slash != std::string::npos && renderer_->get_text_width(label, FontSize::Px12) > picture_.w - 16) {
+        const auto parent = label.rfind('/', slash - 1);
+        if (parent != std::string::npos) label = "Screenshot saved to ..." + label.substr(parent);
+        if (renderer_->get_text_width(label, FontSize::Px12) > picture_.w - 16) {
+            label = "Saved " + screenshot_toast_.substr(slash + 1);
+        }
+    }
+    const int32_t width = renderer_->get_text_width(label, FontSize::Px12);
     const int32_t x = (picture_.w - width) / 2;
     renderer_->fill_rect(x - 8, 24, width + 16, 24, {10, 14, 20, 220});
-    renderer_->draw_text(screenshot_toast_, x, 29, {255, 255, 255, 255}, FontSize::Px12);
+    renderer_->draw_text(label, x, 29, {255, 255, 255, 255}, FontSize::Px12);
 }
 #endif
 

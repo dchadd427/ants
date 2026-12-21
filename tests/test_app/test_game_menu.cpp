@@ -125,7 +125,11 @@ void test_table() {
     std::printf("[table] the one list of rows\n");
     size_t count = 0;
     const gm::Row* rows = gm::rows(count);
-    check(count == 34, "thirty-four rows");
+    check(count == 35, "thirty-five rows");
+    const auto* folder = gm::find_row(gm::kScreenshotFolder);
+    check(folder && folder->section == gm::Section::Interface && folder->kind == gm::Kind::Choice &&
+          (folder->show & gm::kShowDesktop) && !(folder->show & gm::kShowWeb) &&
+          std::string(folder->words) == "Default|Choose...", "desktop screenshot folder actions");
     const auto* cursor = gm::find_row(gm::kScreenshotCursor);
     check(cursor && cursor->section == gm::Section::Interface && cursor->kind == gm::Kind::Switch &&
           cursor->def == 0 && (cursor->show & gm::kShowDesktop) && !(cursor->show & gm::kShowWeb) &&
@@ -172,7 +176,7 @@ void test_table() {
         }
         check(pic_at < count && wres_at == pic_at + 1, "Render resolution sits right after Picture shape in Video");
     }
-    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(36) == nullptr && gm::find_row(37) == nullptr && gm::find_row(46) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, Start tutorial, desktop Aspect ratio, and the original's options window are gone)");
+    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(36) == nullptr && gm::find_row(37) == nullptr && gm::find_row(47) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, Start tutorial, desktop Aspect ratio, and the original's options window are gone)");
     check(gm::find_row(gm::kMaster)->def == 100 && gm::find_row(gm::kMusic)->def == 65 && gm::find_row(gm::kEffects)->def == 100 && gm::find_row(gm::kWeatherVolume)->def == 50 && gm::find_row(gm::kCantGoVolume)->def == 50 && gm::find_row(gm::kMonitor)->def == 0 && gm::find_row(gm::kScroll)->def == 50, "the defaults are the original's (Master 100, Ambient sound 50, Can't-Go 50, Monitor 0)");
     check((gm::find_row(gm::kMaster)->show & gm::kShowNew) && (gm::find_row(gm::kWeatherVolume)->show & gm::kShowNew) && (gm::find_row(gm::kCantGoVolume)->show & gm::kShowNew) && (gm::find_row(gm::kMute)->show & gm::kShowNew) && (gm::find_row(gm::kDisplayMode)->show & gm::kShowNew) && (gm::find_row(gm::kMonitor)->show & gm::kShowNew) && (gm::find_row(gm::kResolution)->show & gm::kShowNew) && (gm::find_row(gm::kFpsLimit)->show & gm::kShowNew) && (gm::find_row(gm::kAntHealth)->show & gm::kShowNew) && (gm::find_row(gm::kHealthStyle)->show & gm::kShowNew) && (gm::find_row(gm::kHealthChanges)->show & gm::kShowNew) && (gm::find_row(gm::kShowPing)->show & gm::kShowNew) && (gm::find_row(gm::kGraphicsQuality)->show & gm::kShowNew) && (gm::find_row(gm::kShadows)->show & gm::kShowNew) && (gm::find_row(gm::kZoomEnabled)->show & gm::kShowNew) && (gm::find_row(gm::kChatFilter)->show & gm::kShowNew) && !(gm::find_row(gm::kMusic)->show & gm::kShowNew), "the new rows carry the new tag");
     {   // Display mode, Monitor & Resolution: desktop-only rows at the top of Video; Frame rate limit in both skins
@@ -879,7 +883,7 @@ DecodedImage read_screenshot_png(const std::filesystem::path& path) {
 void test_screenshot_hotkeys() {
     namespace fs = std::filesystem;
     const auto root = fs::temp_directory_path() / ("ants_screenshots_" + std::to_string(SDL_GetPerformanceCounter()));
-    const auto desktop = root / "Desktop";
+    const auto pictures = root / "Pictures" / "Ants & Uncles";
     const auto downloads = root / "Downloads";
     const auto pref = root / "prefs";
     fs::create_directories(pref);
@@ -891,23 +895,34 @@ void test_screenshot_hotkeys() {
     local.tm_sec = 5;
     const DecodedImage frame{1, 2, {255, 0, 0, 255, 0, 0, 255, 255}};
     const std::string stem = "Ants-20260102-030405";
-    check(has(save_live_screenshot(frame, local, root, pref), "settings folder") &&
-          fs::exists(pref / (stem + ".png")), "missing Desktop and Downloads use preferences");
+    std::ofstream(root / "Pictures") << "blocked";
+    check(has(save_live_screenshot(frame, local, root, pref), "prefs/") &&
+          fs::exists(pref / (stem + ".png")), "blocked Pictures and Downloads use preferences");
     fs::create_directory(downloads);
     check(has(save_live_screenshot(frame, local, root, pref), "Downloads") &&
-          fs::exists(downloads / (stem + ".png")), "missing Desktop uses Downloads");
-    fs::create_directory(desktop);
+          fs::exists(downloads / (stem + ".png")), "blocked Pictures uses Downloads");
+    fs::remove(root / "Pictures");
+    const auto custom = root / "custom" / fs::u8path(u8"Caf\u00e9 shots");
+    check(save_live_screenshot(frame, local, root, pref, custom) ==
+              "Screenshot saved to " + (custom / (stem + ".png")).generic_u8string() &&
+          fs::exists(custom / (stem + ".png")) && !fs::exists(pictures), "custom folder created first");
+    const auto blocked = root / "file";
+    std::ofstream(blocked) << "blocked";
+    check(save_live_screenshot(frame, local, root, pref, blocked) ==
+              "Screenshot saved to Pictures/Ants & Uncles/" + stem + ".png", "blocked custom folder falls back to Pictures");
+    fs::remove_all(pictures);
     for (const char* suffix : {".png", "-2.png", "-3.png"}) {
         const auto name = stem + suffix;
-        check(save_live_screenshot(frame, local, root, pref) == "Screenshot saved to Desktop - " + name,
+        check(save_live_screenshot(frame, local, root, pref) ==
+                  "Screenshot saved to Pictures/Ants & Uncles/" + name,
               "toast names the deduplicated file");
-        const auto image = read_screenshot_png(desktop / name);
+        const auto image = read_screenshot_png(pictures / name);
         check(image.width == 1 && image.height == 2 && image.rgba == frame.rgba, "top-down PNG matches source pixels");
-        fs::remove(desktop / name);
+        fs::remove(pictures / name);
         // Keep the earlier names occupied through the next save.
-        std::ofstream(desktop / name) << "existing";
+        std::ofstream(pictures / name) << "existing";
     }
-    check(read_file(desktop / (stem + ".png")) == "existing", "same-second capture never overwrites");
+    check(read_file(pictures / (stem + ".png")) == "existing", "same-second capture never overwrites");
     check(save_live_screenshot({}, local, root, pref) == "Screenshot failed", "failed capture reports an error");
 
     // Redirect only this test process. Destroying the app joins any outstanding PNG writes.
@@ -926,13 +941,23 @@ void test_screenshot_hotkeys() {
     DecodedImage clean;
     for (const auto key : {SDLK_F12, SDLK_PRINTSCREEN}) {
         if (!redirected) break;
-        fs::remove_all(desktop);
-        fs::create_directory(desktop);
+        const auto destination = key == SDLK_F12 ? pictures : custom;
+        fs::remove_all(destination);
+        if (key == SDLK_PRINTSCREEN) {
+            ConfigStore store;
+            store.set_location(settings.string());
+            store.load();
+            gm::MenuSettings prefs;
+            prefs.screenshot_dir = custom.u8string();
+            prefs.write(store, gm::kScreenshotFolder);
+        }
         {
             AppRig rig(Aspect::Wide16x9, 1.0f, false, settings.string(), true, true);
             check(rig.ok, "headless screenshot match");
             if (!rig.ok) break;
             auto& app = rig.app;
+            check(app.menu_settings().screenshot_dir == (key == SDLK_F12 ? "" : custom.u8string()),
+                  "custom screenshot folder survives a settings reload");
             check(app.game_menu_get(gm::kScreenshotCursor) == (key == SDLK_F12 ? 0 : 1),
                   "cursor defaults off and persists across restarts");
             SDL_Event event{};
@@ -950,11 +975,17 @@ void test_screenshot_hotkeys() {
             event.key.repeat = 0;
             SDL_PushEvent(&event);
             for (int i = 0; i < 3; ++i) app.run_frame_with_delta(0.0f);
+            if (key == SDLK_PRINTSCREEN) {
+                check(app.game_menu_set(gm::kScreenshotFolder, 0) && app.menu_settings().screenshot_dir.empty() &&
+                      !has(read_file(settings), custom.u8string()), "Default clears the saved custom folder");
+            }
             check(app.game_menu_set(gm::kScreenshotCursor, 1) &&
                   has(read_file(settings), "include_cursor_in_screenshots=on"), "cursor switch writes settings");
         }
         std::vector<fs::path> shots;
-        for (const auto& entry : fs::directory_iterator(desktop)) shots.push_back(entry.path());
+        if (fs::is_directory(destination)) {
+            for (const auto& entry : fs::directory_iterator(destination)) shots.push_back(entry.path());
+        }
         check(shots.size() == 1, "one screenshot per fresh keydown, none for repeat or release");
         if (shots.size() != 1) continue;
         auto image = read_screenshot_png(shots.front());
