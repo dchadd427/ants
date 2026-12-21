@@ -29,6 +29,7 @@
 #include "ants_app/renderer.hpp"
 #include "ants_app/start_menu.hpp"
 #include "ants_app/start_menu_3d.hpp"
+#include "ants_app/team_colors.hpp"
 #include "ants_app/tutorial_map_layout.hpp"
 #include "ants_app/tutorial_mode.hpp"
 #include "ants_app/tutorial_overlay_3d.hpp"
@@ -1720,6 +1721,36 @@ void test_audio_mixer_tutorial_chimes_pcm() {
     ASSERT_EQ(max_abs_sample(mixer.render_frames(4096)), 0);
 }
 
+void test_tutorial_resets_custom_team_colors() {
+    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_AUDIODRIVER, "dummy");
+    ApplicationConfig cfg;
+    cfg.headless = true;
+    cfg.start_menu = true;
+    cfg.start_in_map_select = true;
+    cfg.lan_port = 0;
+    cfg.data_root = std::string(ANTS_SOURCE_DIR) + "/";
+    cfg.anim_meta_path = cfg.data_root + "assets/metadata/anim_meta.bin";
+    cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
+    cfg.default_map_path = cfg.data_root + "assets/maps/TINY.LVL";
+    cfg.custom_team_colors[1] = assets::ColorRGBA{255, 0, 255, 255};
+
+    Application app;
+    ASSERT_TRUE(app.init(cfg));
+    app.map_select_3d().set_custom_colors(cfg.custom_team_colors);
+    ASSERT_TRUE(app.custom_team_colors()[1].has_value());
+    ASSERT_TRUE(app.hud().custom_team_colors()[1].has_value());
+    ASSERT_TRUE(app.renderer().custom_team_colors()[1].has_value());
+    ASSERT_TRUE(app.map_select_3d().custom_colors()[1].has_value());
+
+    ASSERT_TRUE(app.start_tutorial());
+    ASSERT_FALSE(team_colors::has_overrides(app.custom_team_colors()));
+    ASSERT_FALSE(team_colors::has_overrides(app.hud().custom_team_colors()));
+    ASSERT_FALSE(team_colors::has_overrides(app.renderer().custom_team_colors()));
+    ASSERT_FALSE(team_colors::has_overrides(app.map_select_3d().custom_colors()));
+    app.shutdown();
+}
+
 void test_tutorial_music_switches_from_intro_to_ingame() {
     namespace fs = std::filesystem;
     const fs::path tmp_ini = fs::temp_directory_path() / "ants_test_tutorial_music.ini";
@@ -1804,6 +1835,7 @@ int main(int argc, char* argv[]) {
     run_test_case("director_advanced_track_7_drills_and_graduation", test_director_advanced_track_7_drills_and_graduation);
     run_test_case("adv_ping_pong_strict_rules", test_adv_ping_pong_strict_rules);
     run_test_case("audio_mixer_tutorial_chimes_pcm", test_audio_mixer_tutorial_chimes_pcm);
+    run_test_case("tutorial_resets_custom_team_colors", test_tutorial_resets_custom_team_colors);
     run_test_case("tutorial_music_switches_from_intro_to_ingame", test_tutorial_music_switches_from_intro_to_ingame);
 
     std::printf("test_tutorial: %d assertions, %d failures\n", g_assert_count, g_test_failures);

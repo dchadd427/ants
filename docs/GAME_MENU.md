@@ -57,7 +57,7 @@ The small form has the three rows with `page: 1` that the page serves. The rows 
 | Interface | **Attack alerts** (new: Off, On) | `attack_alerts=on` / `off` (On when absent; `off`, `0`, or `false` disables) | at once; when On, visual minimap pulses render for own/allied attacks while alert audio plays only outside the active camera viewport box; Off clears and silences all automatic attack alerts |
 | Controls | Interactive hotkeys (11 actions) & reference list | `hotkey_*` in `settings.ini` / `ants.settings` (keyboard keys and `Mouse3`/`Mouse4`/`Mouse5` mouse buttons, with optional `Ctrl`/`Alt`/`Shift`, swap-on-conflict, per-row Reset, and `Reset hotkeys`) plus static mouse/touch reference lines (`game_menu::control_lines`) | at once |
 | Game | Participate in chat (Off, On) | the original's `Participate In Chat` | at once |
-| Game | **Interactive tutorial** (new) | starts or restarts the offline 3D tutorial (`--tutorial` / `/play?tutorial=1`) on both desktop and web | at once |
+| Game | **Interactive tutorial** (new) | starts or restarts the offline 3D tutorial with default Green, Red, Blue and Black team colors, including 187 practice (`--tutorial` / `/play?tutorial=1`) on both desktop and web | at once |
 | Game | Version | none | |
 | Footer (all tabs) | **Reset Defaults** (new) | confirms and restores all audio, video, interface, gameplay, and hotkey settings to defaults while preserving player name and server | at confirmation |
 
