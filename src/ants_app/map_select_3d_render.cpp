@@ -567,7 +567,7 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
         }
     }
 
-    // 5. Center Bottom: 2-Tab Chat Card ([Room Chat · Open] | [Ants & Uncles Hub]) or solo ROOM CHAT
+    // 5. Center Bottom: 2-Tab Chat Card ([Room Chat · Open] | [Ants & Uncles]) or solo ROOM CHAT
     draw_glass_card(renderer, lay.chat_card);
     if (hub_enabled_) {
         const bool on_room = (chat_tab_ == MatchChatTab::Room);
@@ -595,14 +595,14 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
                                         on_room ? ColorRGBA{255, 255, 255, 255} : kTextSecondary, FontSize::Px12, tr.w - 12);
         }
 
-        // Ants & Uncles Hub tab + unread count badge
+        // Ants & Uncles tab + unread count badge
         const ColorRGBA hub_bg = !on_room
             ? ColorRGBA{28, 134, 76, 232}
             : (hovered_.kind == HitKind::ChatTabHub ? ColorRGBA{24, 35, 48, 215} : ColorRGBA{14, 20, 29, 224});
         renderer.fill_rect(th.x, th.y + 1, th.w - 1, th.h - 1, hub_bg);
         if (!on_room) renderer.fill_rect(th.x, th.bottom() - 2, th.w - 1, 2, kEmeraldRim);
         const uint32_t unread = hub_chat_.unread_count();
-        const std::string hub_lbl = "Ants & Uncles Hub";
+        const std::string hub_lbl = "Ants & Uncles";
         const int32_t badge_w = (unread > 0u) ? 20 : 0;
         const int32_t hmax = std::max(32, th.w - 14 - (badge_w > 0 ? badge_w + 5 : 0));
         const int32_t hlw = std::min(hmax, renderer.get_text_width(hub_lbl, FontSize::Px12));

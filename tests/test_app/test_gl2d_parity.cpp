@@ -7,6 +7,7 @@
 #include "ants_app/win32_dwm_present.hpp"
 #include "ants_app/render_backend.hpp"
 #include "ants_app/renderer.hpp"
+#include "ants_app/screenshot.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_assets/lvl_parser.hpp"
 #include "ants_sim/sim_engine.hpp"
@@ -424,6 +425,15 @@ int main(int argc, char* argv[]) {
                 gl_r.render_world(sim.get_world_state(), sim.grid(), -1);
                 std::vector<uint8_t> gl_frame(640u * 480u * 4u, 0);
                 ASSERT_TRUE(gl_r.backend()->read_pixels_rgba(nullptr, gl_frame.data(), 640 * 4));
+                // The hotkey reads the rendered frame before present, including the latest draw.
+                gl_r.fill_rect(10, 10, 8, 8, {17, 99, 201, 255});
+                const auto shot = gl_r.read_screenshot();
+                ASSERT_EQ(shot.width, 640);
+                ASSERT_EQ(shot.height, 480);
+                const size_t sample = (12u * 640u + 12u) * 4u;
+                ASSERT_EQ(shot.rgba[sample], 17);
+                ASSERT_EQ(shot.rgba[sample + 1u], 99);
+                ASSERT_EQ(shot.rgba[sample + 2u], 201);
                 gl_r.shutdown();
                 SDL_DestroyWindow(gl_win);
 

@@ -620,7 +620,7 @@
     wsStabilityTimer: null,
     wsBackoffAttempt: 0,
     wsBackoffMs: 2000,
-    wsLastRxAt: 0,
+    wsRefreshWatchdog: null,
     wsConnectStartedAt: 0,
     wsNextRetryAt: 0,
     wsRetryStatusTimer: null,
@@ -655,6 +655,7 @@
     onlineGuestRows: [],
     myGuestHandle: '',
     guestMuteUntil: 0,
+    muteDialog: null,
     discordChannels: { guild: '', list: [] },
     lastSidebarPlayersSig: '',
     onlineCount: 0,
@@ -664,6 +665,7 @@
     mobileNavDrawerOpen: false,
     mobileTab: 'games',
     mobileChatUnread: 0,
+    mobileRoomUnread: 0,
     pollTimer: null,
     pollScheduler: null,
     pollInFlight: false,
@@ -1376,7 +1378,7 @@
   function updateMobileTabBadges() {
     const chatBadge = $('mobileTabChatBadge');
     if (chatBadge) {
-      const count = state.mobileTab === 'chat' ? 0 : Math.max(0, state.mobileChatUnread || 0);
+      const count = state.mobileTab === 'chat' ? 0 : Math.max(0, state.mobileChatUnread + state.mobileRoomUnread);
       if (count > 0) {
         chatBadge.textContent = count > 99 ? '99+' : String(count);
         chatBadge.classList.remove('hidden');
@@ -1422,6 +1424,7 @@
     }
     if (next === 'chat') {
       state.mobileChatUnread = 0;
+      state.mobileRoomUnread = 0;
       state.chatExpanded = true;
       if (state.activeChatTab === 'room') state.roomChatUnread = 0;
       else state.chatUnread = 0;
@@ -3259,7 +3262,14 @@
     container.appendChild(el('span', 'seat-dot dot-' + color));
     const name = container.appendChild(el('span', 'seat-name'));
     appendNameWithTagSafe(name, player.name || 'Player', '');
-    if (player.bot) container.appendChild(el('span', 'seat-bot-tag', 'BOT'));
+    if (player.bot) {
+      const badge = container.appendChild(el('span', 'seat-bot-tag', 'BOT'));
+      const level = player.botDifficulty;
+      if (level) {
+        badge.title = level + ' Bot';
+        badge.appendChild(el('span', 'seat-level-' + level.toLowerCase(), ' · ' + level[0]));
+      }
+    }
   }
 
   function buildLobbyRosterGrid(entries, maxSlots) {
@@ -3406,6 +3416,8 @@
           seat: Number.isInteger(p.seat) ? p.seat : rosterEntries.length,
           name: p.name,
           bot: Boolean(p.bot),
+          // Public /lobbies supplies planned bot seats as "Easy Bot", etc.
+          botDifficulty: p.bot && /^(Easy|Medium|Hard) Bot$/.exec(p.name)?.[1],
           host: Boolean(p.host),
         });
       }
@@ -5383,7 +5395,7 @@
       updateChatDockVisibility();
     }
     if (state.mobileTab !== 'chat') {
-      state.mobileChatUnread++;
+      state.mobileRoomUnread++;
       updateMobileTabBadges();
     }
     renderRoomChat(true);
@@ -8128,6 +8140,28 @@
     }
   }
 
+  function hydrateGlobalChat(history) {
+    state.chatUnread = 0;
+    state.mobileChatUnread = 0;
+    state.chatScrollTop.global = null;
+    if (Array.isArray(history)) {
+      state.globalChatLines = [];
+      $('chatCompactPreview').textContent = '';
+      for (const h of history.slice(-50)) {
+        if (!h || (typeof h.text !== 'string' && !(h.img && typeof h.img === 'object'))) continue;
+        appendGlobalChatLine(
+          h.who || h.name || 'Player', typeof h.text === 'string' ? h.text : '',
+          h.sys ? 'sys' : h.mod ? 'gold' : '',
+          typeof h.at === 'number' ? h.at * 1000 : Date.now(), true, h
+        );
+      }
+    }
+    updateChatDockVisibility();
+    updateMobileTabBadges();
+    renderGlobalChat(false);
+    if (chatPlusCtrl) chatPlusCtrl.scrollFeedToBottom($('globalChatFeed'));
+  }
+
   function appendGlobalChatLine(author, text, kind, tsMs, skipUnread, extra) {
     const resolvedMs = typeof tsMs === 'number' && Number.isFinite(tsMs) ? tsMs : Date.now();
     const meta = extra && typeof extra === 'object' ? extra : {};
@@ -8176,7 +8210,8 @@
       ? `Whisper (${entry.from || entry.author}): ${previewBody}`
       : `${entry.author}: ${previewBody}`;
     $('chatCompactPreview').textContent = previewLabel;
-    renderGlobalChat(!skipUnread);
+    // The welcome snapshot renders once after the entire batch is loaded.
+    if (!skipUnread) renderGlobalChat(true);
   }
 
   function renderGlobalChat(hadNewMessage) {
@@ -8272,6 +8307,7 @@
   }
 
   function clearHubWsTimers() {
+    state.wsRefreshWatchdog = null;
     if (state.wsReconnectTimer) { clearTimeout(state.wsReconnectTimer); state.wsReconnectTimer = null; }
     if (state.wsConnectTimer) { clearTimeout(state.wsConnectTimer); state.wsConnectTimer = null; }
     if (state.wsPingTimer) { clearInterval(state.wsPingTimer); state.wsPingTimer = null; }
@@ -8810,13 +8846,44 @@
     dialog.showModal();
   }
 
+  function showMuteNotice(seconds) {
+    if (state.muteDialog) state.muteDialog.close();
+    if (!seconds) {
+      showToast('You have been unmuted.');
+      return;
+    }
+    const dialog = el('dialog', 'moderation-dialog');
+    const heading = el('h2', '', 'You have been muted');
+    heading.id = 'muteNoticeTitle';
+    dialog.setAttribute('role', 'alertdialog');
+    dialog.setAttribute('aria-labelledby', heading.id);
+    const minutes = seconds / 60;
+    const detail = el('p', '', 'You can keep playing. Chat is muted for ' + minutes + (minutes === 1 ? ' minute.' : ' minutes.'));
+    detail.id = 'muteNoticeDetail';
+    dialog.setAttribute('aria-describedby', detail.id);
+    const ok = el('button', 'btn-sm btn-gold-outline prompt-btn-full', 'OK');
+    ok.addEventListener('click', () => dialog.close());
+    const timer = setTimeout(() => dialog.close(), seconds * 1000);
+    dialog.addEventListener('close', () => {
+      clearTimeout(timer);
+      dialog.remove();
+      if (state.muteDialog === dialog) state.muteDialog = null;
+    });
+    dialog.append(heading, detail, ok);
+    document.body.appendChild(dialog);
+    state.muteDialog = dialog;
+    dialog.showModal();
+  }
+
   function handleGlobalChatMessage(msg) {
-    if (msg.t === 'guest_mute' && !state.wsAuthenticated) {
-      state.guestMuteUntil = Date.now() + msg.seconds * 1000;
-      showToast(msg.seconds ? 'Muted for ' + msg.seconds / 60 + ' minutes.' : 'You have been unmuted.', Boolean(msg.seconds));
+    if ((msg.t === 'guest_mute' && !state.wsAuthenticated) || (msg.t === 'account_mute' && state.wsAuthenticated)) {
+      if (!Number.isInteger(msg.seconds) || msg.seconds < 0) return;
+      if (msg.t === 'guest_mute') state.guestMuteUntil = Date.now() + msg.seconds * 1000;
+      showMuteNotice(msg.seconds);
       return;
     }
     if (msg.t === 'bye' && (msg.why === 'kicked' || msg.why === 'banned')) {
+      if (state.muteDialog) state.muteDialog.close();
       const signBackIn = msg.why === 'kicked' && (msg.guest === false || state.wsAuthenticated);
       state.moderated = true;
       disconnectGlobalChat();
@@ -8896,33 +8963,7 @@
         };
       }
       if (typeof msg.online === 'number') state.onlineCount = msg.online;
-      if (Array.isArray(msg.history)) {
-        state.globalChatLines = [];
-        for (const h of msg.history.slice(-50)) {
-          if (h && (typeof h.text === 'string' || (h.img && typeof h.img === 'object'))) {
-            appendGlobalChatLine(
-              h.who || h.name || 'Player',
-              typeof h.text === 'string' ? h.text : '',
-              h.sys ? 'sys' : h.mod ? 'gold' : '',
-              typeof h.at === 'number' ? h.at * 1000 : Date.now(),
-              true,
-              {
-                id: h.id,
-                tag: typeof h.tag === 'string' ? h.tag : '',
-                role: h.role || '',
-                mod: Boolean(h.mod),
-                sys: Boolean(h.sys),
-                emote: Boolean(h.emote),
-                replyTo: h.replyTo || null,
-                reactions: h.reactions || {},
-                img: h.img || null,
-                k: typeof h.k === 'string' ? h.k : '',
-                u: typeof h.u === 'string' ? h.u : '',
-              }
-            );
-          }
-        }
-      }
+      hydrateGlobalChat(msg.history);
       if (Array.isArray(msg.players)) { state.onlinePlayers = msg.players; renderSidebarPlayers(); }
       if (msg.pin && typeof msg.pin.text === 'string') {
         state.pinnedAnnouncement = msg.pin;
@@ -9207,6 +9248,7 @@
       createSocket: () => new WebSocket(buildHubWsUrl()),
       connectTimeoutMs: HUB_WS_CONNECT_TIMEOUT_MS,
       livenessTimeoutMs: HUB_WS_LIVENESS_TIMEOUT_MS,
+      isHidden: () => document.hidden,
       pingIntervalMs: HUB_PING_INTERVAL_MS,
       stabilityWindowMs: HUB_WS_STABILITY_WINDOW_MS,
       minWakeGapMs: HUB_MIN_WAKE_GAP_MS,
@@ -9275,10 +9317,10 @@
 
     const armLiveness = () => {
       if (state.wsLivenessTimer) { clearTimeout(state.wsLivenessTimer); state.wsLivenessTimer = null; }
-      if (ws !== state.ws || !state.wsConnected) return;
+      if (ws !== state.ws || !state.wsConnected || document.hidden) return;
       state.wsLivenessTimer = setTimeout(() => {
         state.wsLivenessTimer = null;
-        if (ws !== state.ws || !state.wsConnected) return;
+        if (ws !== state.ws || !state.wsConnected || document.hidden) return;
         failSocket();
       }, HUB_WS_LIVENESS_TIMEOUT_MS);
     };
@@ -9292,30 +9334,18 @@
     ws.onopen = () => {
       if (ws !== state.ws) return;
       if (state.wsConnectTimer) { clearTimeout(state.wsConnectTimer); state.wsConnectTimer = null; }
-      state.wsLastRxAt = Date.now();
       state.wsSawWelcome = false;
       onGlobalChatOpen(ws);
+      state.wsRefreshWatchdog = armLiveness;
       armLiveness();
       state.wsPingTimer = setInterval(() => {
         if (ws !== state.ws || !state.wsConnected) return;
-        if (Date.now() - state.wsLastRxAt >= HUB_WS_LIVENESS_TIMEOUT_MS) {
-          failSocket();
-          return;
-        }
-        if (state.wsPingWarmupTimer) clearTimeout(state.wsPingWarmupTimer);
-    state.wsPingSamplesCount = 0;
-    state.wsPingWarmupFirstMs = null;
-    // Wait briefly for the initial welcome payload & render to settle before measuring RTT
-    state.wsPingWarmupTimer = setTimeout(() => {
-      state.wsPingWarmupTimer = null;
-      if (ws === state.ws && state.wsConnected) sendHubPingOn(ws);
-    }, 450);
+        if (!document.hidden) sendHubPingOn(ws);
       }, HUB_PING_INTERVAL_MS);
     };
 
     ws.onmessage = (ev) => {
       if (ws !== state.ws) return;
-      state.wsLastRxAt = Date.now();
       armLiveness();
       if (typeof ev.data !== 'string' || ev.data.length > 240000) return;
       let msg;
@@ -9366,12 +9396,7 @@
       state.wsBackoffAttempt = 0;
       connectGlobalChat();
     } else if (state.ws && state.wsConnected) {
-      if (now - state.wsLastRxAt >= HUB_WS_LIVENESS_TIMEOUT_MS) {
-        state.wsBackoffAttempt = 0;
-        connectGlobalChat();
-      } else {
-        sendHubPingOn(state.ws);
-      }
+      if (!document.hidden) sendHubPingOn(state.ws);
     }
 
     if (reason !== 'http-recovery' && state.pollScheduler && (force || !state.hub.online)) {
@@ -10033,9 +10058,9 @@
         const seatPing = lookupActiveLobbySeatPing(item, isSelfRow);
         const selfPing = isSelfRow ? normalizePingMs(state.myPingMs) : null;
         const directPing = normalizePingMs(item.ping);
-        const pingVal = seatPing !== null
-          ? seatPing
-          : (selfPing !== null ? selfPing : directPing);
+        // During a game the lobby seat and minimized renderer can both be stale.
+        const inGame = item.at === 'play' || item.at === 'watch' || (isSelfRow && state.gameRunning);
+        const pingVal = inGame && directPing !== null ? directPing : (seatPing ?? selfPing ?? directPing);
         const selfAvatarFallback =
           !isGuest &&
           state.wsAuthenticated &&
@@ -11443,7 +11468,7 @@
           if (unexpectedError) {
             showToast(payload.error || `Game exited unexpectedly (code ${payload.code}).`, true);
           } else {
-            showToast('Returned to Ants & Uncles hub.');
+            showToast('Returned to Ants & Uncles.');
           }
         } else if (exitAction === 'back_to_hub') {
           clearLobbyReturnRetryTimer();
@@ -11456,7 +11481,7 @@
           if (unexpectedError) {
             showToast(payload.error || `Game exited unexpectedly (code ${payload.code}).`, true);
           } else {
-            showToast('Returned to Ants & Uncles hub.');
+            showToast('Returned to Ants & Uncles.');
           }
         } else if (
           state.activeView === 'lobby' ||
@@ -11533,7 +11558,7 @@
           if (unexpectedError) {
             showToast(payload.error || `Game exited unexpectedly (code ${payload.code}).`, true);
           } else {
-            showToast('Returned to Ants & Uncles hub.');
+            showToast('Returned to Ants & Uncles.');
           }
         }
 
@@ -11592,6 +11617,9 @@
       else if (!state.wsConnected) renderGlobalChatStatus('offline', state.wsNextRetryAt);
     });
     document.addEventListener('visibilitychange', () => {
+      // Control frames keep hidden tabs alive. Reset before wake throttling or queued callbacks.
+      if (state.wsController) state.wsController.visibilityChanged();
+      else if (state.wsRefreshWatchdog) state.wsRefreshWatchdog();
       if (document.hidden) {
         state.wsPingHiddenSinceSend = true;
       } else {

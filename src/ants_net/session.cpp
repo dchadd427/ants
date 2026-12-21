@@ -239,8 +239,8 @@ void HostSession::notice(const std::string& text) {
     broadcast(encode(m));
 }
 
-void HostSession::announce_drop(uint8_t player, bool as_quit) {
-    if (!as_quit && take_over(player)) {             // a bot plays the seat on: no Drop (the presentation still hears that the person left)
+void HostSession::announce_drop(uint8_t player, bool as_quit, bool no_bot) {
+    if (!as_quit && !no_bot && take_over(player)) {             // a bot plays the seat on: no Drop (the presentation still hears that the person left)
         if (on_left_) on_left_(player);
         return;
     }
@@ -311,7 +311,7 @@ void HostSession::finish_drop(uint8_t seat) {
         }
         sequencer_.set_active(seat, false);
     }
-    announce_drop(seat);
+    announce_drop(seat, false, attendance_.dropped_without_bot(seat));
     presence_dirty_ = true;
 }
 
@@ -343,6 +343,12 @@ void HostSession::handle_message(uint8_t player, const std::vector<uint8_t>& msg
             if (m.seq != 0 && clients_[player].conn != nullptr && !clients_[player].conn->send(encode(OrderAckMsg{m.seq, open_turn}))) lose(player);      // (an order that names no ant of the seat is answered: the lag is what the sender learns)
             return;
         }
+        case MsgType::BotVote:
+            // The optional alternative to the room's default takeover vote.
+            if (msg.size() != 2 || msg[1] >= sim::MAX_PLAYERS || !cfg_.hold_seats) return violation(player);
+            if (on_take_over_ && seatless() && sim_ && !sim_->is_fog_of_war_enabled() &&
+                attendance_.vote(player, msg[1], true, last_ms_, true)) presence_dirty_ = true;
+            return;
         case MsgType::Vote: {
             VoteMsg m;
             if (!decode(msg, m) || !cfg_.hold_seats) return violation(player);        // (only a room that holds seats has a vote: for any other host it is a message that hosts do not receive)
@@ -622,7 +628,15 @@ void HostSession::send_presence() {
     if (!cfg_.hold_seats) return;
     for (uint8_t p = 0; p < sim::MAX_PLAYERS; ++p) {
         if (!clients_[p].present || clients_[p].conn == nullptr || !clients_[p].conn->is_open()) continue;
-        clients_[p].conn->send(encode(attendance_.presence_for(p, last_ms_)));
+        const PresenceMsg presence = attendance_.presence_for(p, last_ms_);
+        clients_[p].conn->send(encode(presence));
+        // Older clients ignore unknown frames. Keep Presence and the majority vote unchanged.
+        if (presence.vote_seat < sim::MAX_PLAYERS && on_take_over_ && seatless() && sim_ &&
+            !sim_->is_fog_of_war_enabled() && !sim_->is_match_over() && !sim_->is_player_dropped(presence.vote_seat)) {
+            clients_[p].conn->send({static_cast<uint8_t>(MsgType::BotVote), presence.vote_seat,
+                                     attendance_.votes_for_continue(presence.vote_seat, true),
+                                     static_cast<uint8_t>(attendance_.voted_no_bot(presence.vote_seat, p))});
+        }
     }
 }
 
@@ -851,7 +865,7 @@ void HostSession::pump_rejoiners(uint32_t now_ms) {
                 rejoiners_.erase(rejoiners_.begin() + static_cast<std::ptrdiff_t>(i));
                 if (conn->is_open()) conn->close();
                 attendance_.dropped(seat, now_ms);           // (final: its Drop goes into the first turn after the pause)
-                announce_drop(seat);
+                announce_drop(seat, false, attendance_.dropped_without_bot(seat));
                 presence_dirty_ = true;
                 continue;
             case Fate::Failed:

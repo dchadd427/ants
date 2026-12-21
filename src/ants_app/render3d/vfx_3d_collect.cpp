@@ -1302,8 +1302,7 @@ void emit_fire_preignition(const SceneAnt& ant, float wx, float wz, uint8_t dir,
 
     const uint32_t base_seed = static_cast<uint32_t>(target_col * 79 + target_row * 137) ^ (ant.id * 19u);
 
-    // StartFire holds the lens fixed from 0.42 s until recoil. Reuse the storm
-    // instance stream, but only weather strikes contribute to the storm counter.
+    // Keep the lens glint and target glow local during the focus phase.
     if (u >= 0.24f && u <= 0.78f) {
         constexpr float scale = UnitsRenderer3D::kAntScale * 0.960f;
         const float norm = (dir & 1u) != 0u ? 0.70710678f : 1.0f;
@@ -1315,18 +1314,6 @@ void emit_fire_preignition(const SceneAnt& ant, float wx, float wz, uint8_t dir,
         const float focus = smooth01((u - 0.24f) / 0.48f);
         const float fade = smooth01((u - 0.24f) / 0.08f) * smooth01((0.78f - u) / 0.06f);
         const float glint = fade * (0.66f + 0.26f * focus + 0.08f * std::sin(time_sec * 12.0f));
-
-        out.lightning_beams.push_back({
-            lx - 1.6f * cs, ly + 2.4f, lz + 1.6f * sn, 0.34f, lx, ly, lz, 0.21f,
-            1.0f, 0.85f, 0.46f, fade * 0.27f, 2.0f, fx, fz, 0.0f});
-        const auto layer = [&](float rim, float tip, float green, float blue, float alpha, float sharp) {
-            out.lightning_beams.push_back({
-                lx, ly, lz, rim, fx, 0.028f, fz, tip,
-                1.0f, green, blue, fade * alpha, sharp, fx, fz, 0.0f});
-        };
-        layer(0.230f, 0.060f, 0.63f, 0.12f, 0.32f, 2.0f);
-        layer(0.135f, 0.028f, 0.87f, 0.43f, 0.52f, 4.8f);
-        layer(0.048f, 0.014f, 0.98f, 0.83f, 0.54f + 0.46f * focus, 10.5f);
 
         out.additive_billboards.push_back({
             lx, ly, lz, 0.18f + 0.15f * glint, u, 1.0f, time_sec * 0.65f, hash01(base_seed),
@@ -1384,7 +1371,7 @@ void emit_fire_preignition(const SceneAnt& ant, float wx, float wz, uint8_t dir,
         }
     }
 
-    // 4. Golden ignition flash star right as the focused sunbeam ignites the tinder
+    // 4. Golden flash at the ignition point
     if (u >= 0.68f && u <= 0.90f) {
         const float fu = (u - 0.68f) / 0.22f;
         const float env = std::sin(fu * kPi);

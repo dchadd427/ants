@@ -292,11 +292,11 @@ uint8_t Attendance::connected_humans(uint8_t except) const noexcept {
     return n;
 }
 
-uint8_t Attendance::votes_for_continue(uint8_t subject) const noexcept {
+uint8_t Attendance::votes_for_continue(uint8_t subject, bool no_bot) const noexcept {
     if (subject >= sim::MAX_PLAYERS) return 0;
     uint8_t n = 0;
     for (uint8_t voter = 0; voter < sim::MAX_PLAYERS; ++voter) {
-        if (voter != subject && seats_[subject].vote[voter] == 2) ++n;               // (only a connected player has a choice stored: vote() asks for a Present seat, and every way out of Present clears the seat's votes)
+        if (voter != subject && seats_[subject].vote[voter] == (no_bot ? 3 : 2)) ++n;               // (only a connected player has a choice stored: vote() asks for a Present seat, and every way out of Present clears the seat's votes)
     }
     return n;
 }
@@ -325,10 +325,10 @@ uint8_t Attendance::vote_subject(uint32_t now_ms) const noexcept {
     return best;
 }
 
-bool Attendance::vote(uint8_t voter, uint8_t subject, bool continue_without, uint32_t now_ms) {
+bool Attendance::vote(uint8_t voter, uint8_t subject, bool continue_without, uint32_t now_ms, bool no_bot) {
     if (voter >= sim::MAX_PLAYERS || subject >= sim::MAX_PLAYERS || voter == subject || seats_[voter].state != State::Present) return false;
     if (vote_subject(now_ms) != subject) return false;
-    seats_[subject].vote[voter] = continue_without ? 2 : 1;
+    seats_[subject].vote[voter] = continue_without ? (no_bot ? 3 : 2) : 1;
     return true;
 }
 
@@ -351,7 +351,10 @@ std::vector<uint8_t> Attendance::update(uint32_t now_ms) {
         }
     }
     const uint8_t subject = vote_subject(now_ms);                 // a vote that is won drops its seat (the next seat's vote starts empty: one at a time)
-    if (subject != 255 && vote_won(votes_for_continue(subject), connected_humans(subject))) {
+    // A split vote must not trigger either outcome without its own majority.
+    const bool no_bot = subject != 255 && vote_won(votes_for_continue(subject, true), connected_humans(subject));
+    if (subject != 255 && (no_bot || vote_won(votes_for_continue(subject), connected_humans(subject)))) {
+        seats_[subject].no_bot = no_bot;
         ++drops_by_vote_;
         drop_seat(subject, now_ms);
         drops.push_back(subject);
@@ -398,7 +401,7 @@ PresenceMsg Attendance::presence_for(uint8_t viewer, uint32_t now_ms) const {
     m.voters = connected_humans(m.vote_seat);
     if (m.vote_seat != 255) {
         m.votes_continue = votes_for_continue(m.vote_seat);
-        if (viewer < sim::MAX_PLAYERS) m.your_vote = seats_[m.vote_seat].vote[viewer];
+        if (viewer < sim::MAX_PLAYERS && !voted_no_bot(m.vote_seat, viewer)) m.your_vote = seats_[m.vote_seat].vote[viewer];
     }
     m.cap_s = cap_s(now_ms);
     m.resume_s = resume_s(now_ms);

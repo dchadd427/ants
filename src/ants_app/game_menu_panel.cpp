@@ -153,6 +153,22 @@ struct Tools {
 };
 
 /// The words of a hint wrapped to `room` units: the lines (at most three)
+std::string row_hint(GameMenuHost& host, const game_menu::Row& row, const Tools& t, int32_t room) {
+    if (row.id != game_menu::kScreenshotFolder) return row.hint;
+    const auto path = host.screenshot_folder();
+    if (path.empty()) return row.hint;
+    // Keep the end of long paths visible without splitting a UTF-8 character.
+    size_t start = path.size() > 128 ? path.size() - 128 : 0;
+    while (start < path.size()) {
+        if ((static_cast<unsigned char>(path[start]) & 0xc0) != 0x80) {
+            const auto label = (start ? "..." : "") + path.substr(start);
+            if (t.width(label, 10.0) <= t.s.f * room) return label;
+        }
+        ++start;
+    }
+    return "...";
+}
+
 std::vector<std::string> wrap_hint(const Tools& t, const std::string& hint, int32_t room, double em) {
     std::vector<std::string> lines;
     std::string line;
@@ -596,7 +612,7 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
                 control_w = 90;
             }
             const int32_t room = std::max<int32_t>(80, right - left - control_w - 12);
-            const std::vector<std::string> hint = row->hint[0] != '\0' ? wrap_hint(t, row->hint, room, 10.0) : std::vector<std::string>{};
+            const std::vector<std::string> hint = row->hint[0] != '\0' ? wrap_hint(t, row_hint(host_, *row, t, room), room, 10.0) : std::vector<std::string>{};
             const int32_t height = std::max<int32_t>(kRowH, 26 + static_cast<int32_t>(hint.size()) * kHintLine + 4);
             const int32_t top = y;
             const LayoutRect row_rect = s.rect(kWellX, top, kWellW, height);
@@ -967,7 +983,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
 
             const int32_t room = std::max(80, right - left - control_w - 14);
             const std::vector<std::string> hint = row->hint[0] != '\0'
-                ? wrap_hint(t, row->hint, room, 10.0)
+                ? wrap_hint(t, row_hint(host_, *row, t, room), room, 10.0)
                 : std::vector<std::string>{};
             const int32_t height = std::max<int32_t>(48, 28 + static_cast<int32_t>(hint.size()) * kHintLine + 6);
             const int32_t top = y;

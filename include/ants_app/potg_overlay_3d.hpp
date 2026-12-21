@@ -21,6 +21,7 @@ struct PotgOverlayState {
     std::string clock_label;
     float progress{0.0f};       // Fraction of the clip played.
     float anim_time_sec{0.0f};  // Real time since opening, independent of replay speed.
+    bool slow_motion{false};
     bool skip_hovered{false};
     bool skip_pressed{false};
 };

@@ -438,6 +438,14 @@ class Contract(unittest.TestCase):
 
     # ---- bans ----
 
+    def test_guest_ban_keeps_the_selected_name_until_replaced_or_lifted(self):
+        self.store.set_guest_ban("bucket", 0, None, "Juniper (Guest)")
+        self.assertEqual(list(self.store.guest_bans()), [("bucket", 0, "Juniper (Guest)")])
+        self.store.set_guest_ban("bucket", 0, None, "Guest 123456")
+        self.assertEqual(list(self.store.guest_bans()), [("bucket", 0, "Guest 123456")])
+        self.store.set_guest_ban("bucket", None, None)
+        self.assertFalse(self.store.guest_bans())
+
     def test_a_ban_stays_until_it_is_lifted(self):
         self.assertFalse(self.store.is_banned("1001"))
         self.assertFalse(self.store.unban("1001"))
@@ -2069,6 +2077,20 @@ class SqliteContract(Contract):
         with mock.patch.object(storemod.Store, "transaction", side_effect=sqlite3.IntegrityError("a bug, not a lock")):
             with self.assertRaises(sqlite3.IntegrityError):                 # (the hub closes that socket; it is not "try again later")
                 self.store.ban("1001", "me")
+
+    def test_legacy_guest_bans_keep_their_address_and_expiry(self):
+        legacy = os.path.join(os.path.dirname(self.path), "legacy_guests.db")
+        db = sqlite3.connect(legacy)
+        try:
+            db.executescript("""
+                CREATE TABLE guest_bans (address TEXT PRIMARY KEY, until INTEGER NOT NULL);
+                INSERT INTO guest_bans VALUES ('legacy', 0);
+            """)
+        finally:
+            db.close()
+        migrated = storemod.Store(legacy, clock=self.clock)
+        self.addCleanup(migrated.close)
+        self.assertEqual(migrated.guest_bans(), [("legacy", 0, "")])
 
     def test_legacy_sessions_table_without_kind_migrates_to_web(self):
         legacy = os.path.join(os.path.dirname(self.path), "legacy_sessions.db")

@@ -58,6 +58,8 @@ The small form has the three rows with `page: 1` that the page serves. The rows 
 | Game | **Tutorial banner** (Off, On) | `hide_tutorial_banner=off` / `on` (shown by default on both desktop and web) | at once; toggles the lobby tutorial welcome banner |
 | Game | **Auto-play Play of the Game** (Off, On) | `auto_play_potg=on` / `off` (On by default) | before the scorecard |
 | Game | **Attack alerts** (Off, On) | `attack_alerts=on` / `off` (On when absent; `off`, `0`, or `false` disables) | at once; when On, visual minimap pulses render for own/allied attacks while alert audio plays only outside the active camera viewport box; Off clears and silences all automatic attack alerts |
+| Game | **Include cursor in screenshots** (desktop only) | `include_cursor_in_screenshots=on` / `off` (default Off) | Applies to the next screenshot. |
+| Game | **Screenshot folder** (desktop only) | `screenshot_dir=` (empty by default) | **Choose...** selects a folder. **Default** restores `Pictures/Ants & Uncles`. |
 | Game | Participate in chat (Off, On) | the original's `Participate In Chat` | at once |
 | Game | Version | none | |
 | Footer (all tabs) | **Reset Defaults** | confirms and restores all audio, video, interface, gameplay, and hotkey settings to defaults while preserving player name and server | at confirmation |
@@ -83,7 +85,7 @@ There is no separate Surrender: the forfeit is the quit that the game always had
 
 ## A recording or a live match that is watched
 
-All five sections remain available. Game shows Tutorial banner, Auto-play Play of the Game and Attack alerts. Match chat, Participate in chat, Version and Show ping are hidden. The panel has a tag ("Watching a replay", "Watching live"; a window under 401 px wide, such as a phone's frame of a match page, leaves it out: the header has no room for it beside the title and the cross), the note "The replay keeps playing. Pause it with the bar.", and **Back to the matches** for Leave game, which asks nothing (nothing is lost) and goes to the list. Esc, Resume and the dimmed area behave as in a match. Its Settings button is in the replay's bar.
+Open **Settings** from the replay bar. All five sections remain available. **Game** shows Tutorial banner, Auto-play Play of the Game and Attack alerts. Desktop players also see both screenshot settings. Match chat, Participate in chat, Version and Show ping are hidden. The header shows "Watching a replay" or "Watching live" when the window is at least 401 px wide. The replay keeps playing until you pause it with the bar. **Back to the matches** returns to the list without confirmation. Esc, Resume and the dimmed area behave as in a match.
 
 ## How the desktop game's panel is built
 
@@ -130,3 +132,11 @@ A person with a keyboard, a Chromium-based browser and a built game (the beta si
 ## Not yet
 
 Leave game going back to the start menu from a single-player game on the desktop, and a touch screen's way to open the desktop panel (a phone plays in the browser, where the page has the Settings button), are later changes.
+
+## Native screenshots
+
+Press **F12** or **Print Screen** once per picture. Rebind F12 under **Settings > Controls > Take screenshot** (`hotkey_screenshot`). Print Screen stays fixed. Both work during replays. On Windows the game owns the folder picker and regains focus after selection or cancellation. On Windows, Ants intercepts Print Screen while its window is in the foreground so Snipping Tool stays closed. Holding the key saves one picture. Alt, Ctrl and Windows key combinations remain available to Windows. If the keyboard hook cannot start, SDL still handles screenshots and Windows may also open Snipping Tool. The client reads the live game canvas before presentation, using the same renderer readback and PNG encoder as the command-line capture. This avoids stale desktop compositor images. The pointer is omitted by default. When enabled, the renderer draws the active cursor at its hot spot for the capture, including when the OS normally draws it.
+
+The client saves `Ants-YYYYMMDD-HHMMSS.png` in local time under `Pictures/Ants & Uncles` in your home folder. Change it in **Settings > Game > Screenshot folder**. Linux uses Zenity or KDialog when available. You can also set `screenshot_dir` to an absolute path in `settings.ini`. Further captures in the same second add `-2`, `-3` and so on. Ants creates the chosen folder if needed. If saving fails, it tries the default folder, then Downloads and finally the Ants preferences folder. A short message shows the destination and filename after the write completes. PNG compression and disk writes run in the background.
+
+The headless game menu tests exercise both keys through SDL, cursor persistence, PNG decoding, duplicate names and fallback directories in a temporary profile.

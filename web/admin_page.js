@@ -844,7 +844,8 @@
             function activeRows(r, key) {
                 if (r.status !== 200 || !r.json || !Array.isArray(r.json[key]) || (r.json.guests && !Array.isArray(r.json.guests))) return null;
                 return r.json[key].concat((r.json.guests || []).map(function (x) {
-                    return { guest: true, ref: x.ref, name: x.name, until: x.until };
+                    var label = x.address && x.name ? x.name + ' \u00b7 ' + x.address : x.address || x.name;
+                    return { guest: true, ref: x.ref, name: label, until: x.until };
                 }));
             }
             function drawActive(bans, mutes) {

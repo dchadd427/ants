@@ -367,7 +367,7 @@ private:
     void handle_message(uint8_t player, const std::vector<uint8_t>& msg);
     void violation(uint8_t player);
     void drop(uint8_t player, bool as_quit = false);
-    void announce_drop(uint8_t player, bool as_quit = false);
+    void announce_drop(uint8_t player, bool as_quit = false, bool no_bot = false);
     bool take_over(uint8_t player);                    // mid-match bot takeover: the seat becomes a bot seat instead of being dropped (true), or not (false: the Drop is sealed)
     void judge_hashes();                               // a host without a seat: the seats that Sequencer::judge_hashes finds wrong are dropped, or the match is stopped
     void drop_diverged(const DesyncMsg& d);
@@ -569,6 +569,9 @@ public:
     /// The key of the seat as this session has it (the Welcome's, or the one it was given)
     const SeatKey& key() const noexcept { return cfg_.key; }
     /// The last Presence message of the server: who is missing, the vote that is open, the cap (an empty `missing`: the match runs)
+    uint8_t no_bot_votes() const noexcept { return no_bot_votes_; }
+    bool voted_no_bot() const noexcept { return voted_no_bot_; }
+    bool bot_vote() const noexcept { return bot_vote_; }
     const PresenceMsg& presence() const noexcept { return presence_; }
     /// True while the server says that the match is held: a seat is missing (it is paused for everybody) or the resume countdown that follows a pause is running. The server discards
     /// commands then, and submit() refuses them
@@ -578,7 +581,7 @@ public:
     /// How long, after the link was lost, this session keeps trying: the room's cap that the last Presence named and kReconnectMarginMs, or reconnect_give_up_ms before any Presence
     uint32_t give_up_ms() const noexcept;
     /// Chooses for the vote about `seat`: continue the match without it, or keep waiting. False unless this machine follows the match (the server ignores a vote that does not fit)
-    bool vote(uint8_t seat, bool continue_without);
+    bool vote(uint8_t seat, bool continue_without, bool no_bot = false);
     /// 0 .. 100: the share of the turns that the server gave this machine that it has executed, while it is catching up (100 when it has said CaughtUp and waits for the server)
     uint8_t catch_up_percent() const noexcept;
     /// This machine's link to the server was lost and it is on its way back: Reconnecting, Rejoining or CatchingUp
@@ -692,6 +695,9 @@ private:
     LostReason lost_reason_{LostReason::None};
 
     // reconnect
+    bool bot_vote_{false};
+    uint8_t no_bot_votes_{0};
+    bool voted_no_bot_{false};
     PresenceMsg presence_;                              // the last Presence of the server
     bool cap_known_{false};                             // a Presence was seen: the cap it named and when (give_up_ms)
     uint16_t cap_s_{0};

@@ -130,12 +130,18 @@ class Peer:
                         await self.hub.chat.on_text_async(self, payload, self.hub.run_db)
                     else:
                         self.hub.chat.on_text(self, payload)
+                    # Probe once on first presence, before the normal keepalive is due.
+                    # Native and minimized clients may have no application-level RTT.
+                    if not self.ping_seq and self in self.hub.chat.presence.where:
+                        self.last_ping = self.hub.clock()
+                        self.write(_EMPTY_PING_FRAME)
                 elif opcode == ws.PING:
                     self.write(ws.encode_frame(ws.PONG, payload))
                 elif opcode == ws.PONG:
                     self._on_pong(payload, now)
                 elif opcode == ws.CLOSE:
                     self.close(payload[0])
+                    self.hub.chat.presence.transport_lost(self)
             if self.parser.error and not self.closed:
                 self.hub.log.event("protocol", code=self.parser.error.code, tag=self.tag)
                 self.close(self.parser.error.code, self.parser.error.reason)
@@ -550,7 +556,10 @@ class Hub:
         finally:
             release()
             if peer is not None:
+                transport_lost = not peer.closed  # EOF/reset, as opposed to a server-initiated close
                 peer.closed = True
+                if transport_lost:
+                    self.chat.presence.transport_lost(peer)
                 self.chat.peers.discard(peer)
                 self.chat.on_close(peer)
                 self.per_address.remove(peer.key)
@@ -718,6 +727,8 @@ class Hub:
                 peer.close(1000, refusal["why"])
                 return peer
             self.chat.peers.add(peer)
+            if identity is not None:
+                self.chat.presence.reconnecting.pop(identity.account_id, None)
             if self.db_adapter is not None:
                 peer.send_text(chatmod.dumps(self._welcome_payload(peer, names=names, nick_row=nick_row, want_picture=False)))
                 self.chat.commands.send_list(peer)
@@ -812,6 +823,10 @@ class Hub:
             if who is not None and not peer.closed and ((session is not None and who.session == session) or (account is not None and who.account_id == account)):
                 peer.close(1000, "logged out")
                 self.chat.presence.forget(who.account_id)               # (a login that ended is not kept as Away)
+        if session is not None:
+            for pending, (_, who, _) in list(self.chat.presence.reconnecting.items()):
+                if who.session == session:
+                    self.chat.presence.forget(pending)
         self.ai.relay.end(session=session, account=account)             # (and its armed tabs: no AI keeps working in a tab of a login that ended)
         if account is not None:
             self.chat.presence.forget(account)                          # (an account that has no socket open, and is Away, is taken from the list too)

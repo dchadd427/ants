@@ -1034,7 +1034,7 @@ void run_bot_tests() {
 
 
 void run_host_tests() {
-    TEST_CASE("N5.3 Host: The Setup Screen Is The Room (names, thumbs, the original's prompt); START Loads Everywhere; The Match Runs On The Lock-Step Ticks") {
+    TEST_CASE("N5.3 Host: The Setup Screen Is The Room (names, thumbs, the Ready prompt); START Loads Everywhere; The Match Runs On The Lock-Step Ticks") {
         ApplicationConfig cfg = headless_config();
         cfg.net_role = ApplicationConfig::NetRole::Host;
         cfg.net_port = 0;
@@ -1046,7 +1046,7 @@ void run_host_tests() {
         ASSERT_TRUE(app.net()->is_host());
         ASSERT_EQ(app.state(), AppState::MapSelect);
         ASSERT_TRUE(app.net()->listen_port() != 0);
-        // alone in the room: one row, the original's prompt, START refused with the can't-go cue (nobody to play with)
+        // alone in the room: one row, the Ready prompt, START refused with the can't-go cue (nobody to play with)
         app.pump_network(0.01f);
         ASSERT_TRUE(app.map_select().room().networked && app.map_select().room().is_host);
         ASSERT_TRUE(app.map_select().room().seats[0].occupied && app.map_select().room().seats[0].name == "Alice");

@@ -682,7 +682,12 @@ int test_menu_panel(int& checks) {
         {   // the version row
             Rig rig;
             rig.tab(4);
+            rig.items();  // Measure Game before scrolling to the last row.
             rig.panel.on_wheel(-100);
+            const auto bottom = rig.items();
+            check(find_item(bottom, Part::Word, gm::kScreenshotCursor, 1) != nullptr &&
+                      find_item(bottom, Part::Word, gm::kScreenshotFolder, 1) != nullptr,
+                  "Game scrolls to the screenshot cursor and folder controls");
             PanelSpy spy(arc);
             rig.panel.render(spy, 0);
             bool version = false;

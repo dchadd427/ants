@@ -51,6 +51,11 @@ std::string js_literal(const std::string& text) {
 
 bool printable(char c) { return c >= 0x20 && c <= 0x7e; }
 
+// Native screenshot paths may contain UTF-8. Keep the other settings ASCII-only.
+bool setting_byte(const std::string& key, char c) {
+    return printable(c) || (key == "screenshot_dir" && static_cast<unsigned char>(c) >= 0x80);
+}
+
 std::map<std::string, std::string> parse_ini_map(const std::string& text) {
     std::map<std::string, std::string> out;
     size_t pos = 0;
@@ -332,7 +337,7 @@ std::string ConfigStore::get_string(const std::string& key, const std::string& d
     if (it == values_.end()) return def;
     std::string out;
     for (char c : it->second) {
-        if (!printable(c)) continue;
+        if (!setting_byte(key, c)) continue;
         if (out.size() >= max_chars) break;
         out.push_back(c);
     }
@@ -341,7 +346,7 @@ std::string ConfigStore::get_string(const std::string& key, const std::string& d
 
 void ConfigStore::set_string(const std::string& key, const std::string& value, bool save_now) {
     std::string clean;
-    for (char c : value) if (printable(c)) clean.push_back(c);
+    for (char c : value) if (setting_byte(key, c)) clean.push_back(c);
     values_[key] = clean;
     dirty_keys_.insert(key);
     erased_keys_.erase(key);

@@ -279,8 +279,8 @@ class StubNode {
   }
 }
 
-test('settings_ini UMD: 12-action hotkey contract, normalization, conflict swap, and 39-key Master Reset', () => {
-  assert.equal(settingsIni.HOTKEY_ACTIONS.length, 12);
+test('settings_ini UMD: 13-action hotkey contract, normalization, conflict swap, and Master Reset', () => {
+  assert.equal(settingsIni.HOTKEY_ACTIONS.length, 13);
   assert.deepEqual(
     settingsIni.HOTKEY_ACTIONS.map((a) => [a.id, a.iniKey, a.defaultChord, a.playOnly]),
     [
@@ -296,6 +296,7 @@ test('settings_ini UMD: 12-action hotkey contract, normalization, conflict swap,
       [9, 'hotkey_vote_wait', 'F2', true],
       [10, 'hotkey_vote_continue', 'F3', true],
       [11, 'hotkey_jump_alert', 'Space', true],
+      [12, 'hotkey_screenshot', 'F12', false],
     ]
   );
 
@@ -380,7 +381,7 @@ test('settings_ini UMD: 12-action hotkey contract, normalization, conflict swap,
   browserWin.window = browserWin;
   vm.runInNewContext(readClient('src/settings_ini.js'), browserWin);
   assert.ok(browserWin.AntsSettingsIni, 'UMD attaches window.AntsSettingsIni in browser');
-  assert.equal(browserWin.AntsSettingsIni.HOTKEY_ACTIONS.length, 12);
+  assert.equal(browserWin.AntsSettingsIni.HOTKEY_ACTIONS.length, 13);
 });
 
 test('main.js live IPC: settings:resetAll atomically resets client JSON + settings.ini while preserving name, server, and binaryPath', async () => {
@@ -670,7 +671,7 @@ test('hotkeys_ui.js & ui_modals.js: Controls tab capture/Esc/swap, Weather Volum
   assert.equal(domById.get('valWeatherVol').textContent, '20%');
 
   const keycaps = () => domById.get('hotkeysListContainer').querySelectorAll('.hk-keycap');
-  assert.equal(keycaps().length, 12, 'Controls tab renders all 12 hotkey rows');
+  assert.equal(keycaps().length, 13, 'Controls tab renders all 13 hotkey rows');
 
   // Click Stop ants -> press Escape -> cancels capture WITHOUT closing Settings modal
   const stopBtn = () => domById.get('hotkeysListContainer').querySelectorAll('[data-hotkey-action="stop"]')[0];

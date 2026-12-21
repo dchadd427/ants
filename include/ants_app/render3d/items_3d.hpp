@@ -24,6 +24,9 @@
 
 namespace ants::app::render3d {
 
+inline constexpr float kMinCanopyScale = 0.985f;
+void fit_canopy_clearance(BakedGltfCpu& asset, float scale) noexcept;
+
 // InstanceData3D::flags (i_teamMeta.z). Keep in sync with kPbrInstancedFs.
 // Legacy flags <= 0.05 clip per fragment and >= 0.95 bypass fog.
 inline constexpr float kInstanceFlagCohesiveFogMin = 0.25f;

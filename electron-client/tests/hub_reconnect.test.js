@@ -478,3 +478,63 @@ test('Issue #233: renderer hydrates signed-in user from /hub/me before WS welcom
   assert.match(cssSrc, /\.badge\.private\s*\{/);
   assert.match(cssSrc, /\.badge\.offline\s*\{/);
 });
+
+test('#553 hidden timers and resume before queued messages cannot kill a healthy hub socket', () => {
+  const clock = createFakeClock();
+  let hidden = false;
+  const ws = new FakeWebSocket();
+  const ctrl = createHubWsController({
+    ...clock, createSocket: () => ws, isHidden: () => hidden,
+  });
+  ctrl.connect();
+  ws.triggerOpen();
+  clock.advance(44000);
+  hidden = true;
+  ctrl.visibilityChanged();
+  clock.advance(180000);
+  assert.equal(ws.closed, false);
+  hidden = false;
+  ctrl.visibilityChanged();
+  ctrl.wake('visibility');
+  clock.advance(2000);
+  assert.equal(ws.closed, false);
+  ws.triggerMessage({ t: 'online', n: 1 });
+  clock.advance(WS_LIVENESS_TIMEOUT_MS);
+  assert.equal(ws.closed, true);
+});
+
+test('#553 inline lobby suspends its watchdog and gives queued replies time after visibility returns', () => {
+  const source = require('node:fs').readFileSync(require.resolve('../renderer/app.js'), 'utf8');
+  const clock = createFakeClock();
+  const state = {};
+  const document = { hidden: false };
+  const context = {
+    ...clock, state, document, WebSocket: FakeWebSocket,
+    HUB_WS_CONNECT_TIMEOUT_MS: WS_CONNECT_TIMEOUT_MS,
+    HUB_WS_LIVENESS_TIMEOUT_MS: WS_LIVENESS_TIMEOUT_MS,
+    HUB_PING_INTERVAL_MS: WS_PING_INTERVAL_MS,
+    HUB_MIN_WAKE_GAP_MS: 1000,
+    ensureWsController: () => null, disconnectGlobalChat() {}, buildHubWsUrl: () => '',
+    renderGlobalChatStatus() {}, onGlobalChatOpen() { state.wsConnected = true; },
+    sendHubPingOn() {}, refreshRejoinMatchOffer() {}, handleGlobalChatMessage() {},
+    clearHubWsTimers() {}, clearOnlinePresenceOnDisconnect() {}, scheduleChatReconnect() {},
+  };
+  const start = source.indexOf('  function connectGlobalChat(');
+  const end = source.indexOf('  function notifyBrowserAuthPopupComplete(', start);
+  require('node:vm').runInNewContext(source.slice(start, end), context);
+  context.connectGlobalChat();
+  const ws = state.ws;
+  ws.triggerOpen();
+  document.hidden = true;
+  state.wsRefreshWatchdog();
+  clock.advance(180000);
+  assert.equal(ws.closed, false);
+  document.hidden = false;
+  state.wsRefreshWatchdog();
+  context.wakeOnlineConnections('visibility');
+  clock.advance(10000);
+  assert.equal(state.ws, ws);
+  ws.triggerMessage({ t: 'online', n: 1 });
+  clock.advance(WS_LIVENESS_TIMEOUT_MS);
+  assert.equal(ws.closed, true);
+});

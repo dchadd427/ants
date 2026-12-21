@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "ants_replay/match_stats.hpp"
 #include "ants_sim/game_mode.hpp"
@@ -19,7 +20,7 @@ namespace ants::app {
 struct MatchReport {
     static constexpr size_t kSeats = sim::MAX_PLAYERS;
     static constexpr uint32_t kTurnsPerSecond = 20;
-    static constexpr uint32_t kWatchLeadTurns = 3 * kTurnsPerSecond;       // Watch opens the replay 3 seconds before the moment
+    static constexpr uint32_t kWatchLeadTurns = 2 * kTurnsPerSecond;       // Watch opens the replay 2 seconds before the moment
 
     bool ok{false};
     uint32_t turns{0};                                                     // how long the match ran, in turns (20 a second)
@@ -48,7 +49,7 @@ struct MatchReport {
     Honor top_thief;                                                       // the seat with the most raids whose loot got home (none when no raid did, the lower seat wins a tie); `value` those raids, their points are loot_home[seat]. Never in 187
     Honor last_stand;                                                      // 187 only: the seat that was out of ants last of those that did not win; `turn` when it ran out. Never in the original's game
 
-    /// The Play of the game: the best localized, action-dense moment of one seat (within 10 seconds and a 12-tile cluster radius), scoring escalating multi-kills, rapid bursts, special-ant takedowns,
+    /// The Play of the game: the best localized, action-dense moment of one seat (within 15 seconds and a 12-tile cluster radius), scoring escalating multi-kills, rapid bursts, special-ant takedowns,
     /// tactical bonuses, high-value Thief heists brought home, and clutch late-game / lead-swing plays (full definitions in match_report.cpp). `bonuses` is a bit mask of the flags below,
     /// `knocked_out` is the seat that the first knockout of the moment took out of the match, `loot_stolen` / `raids` record successful home-banked heist loot in the moment, and `(tile_x, tile_y)`
     /// is the weighted centroid of the densest action sub-cluster for crisp Watch camera framing.
@@ -59,8 +60,9 @@ struct MatchReport {
     static constexpr uint8_t kBigHeist    = 16;                            // high-value Thief heist (100+ stolen points brought home in the moment)
     static constexpr uint8_t kMultiBurst  = 32;                            // explosive rapid burst (2+ kills within 2 seconds of each other)
     static constexpr uint8_t kClutchSwing = 64;                            // decisive lead flip or close-race play in the final stretch
+    static constexpr uint8_t kBombChain = 128;                            // consecutive hostile blasts within two seconds
     struct Play {
-        bool present{false};                                               // false: no qualifying kill or big heist happened
+        bool present{false};                                               // false: no qualifying kill, bomb chain or big heist happened
         uint8_t seat{0};
         uint32_t kills{0};                                                 // the kills of the moment
         uint32_t points{0};                                                // its score
@@ -72,6 +74,14 @@ struct MatchReport {
         int32_t tile_y{0};
         int64_t loot_stolen{0};                                            // positive loot stolen and brought home in this moment
         uint32_t raids{0};                                                 // successful home-banked Thief raids in this moment
+        uint32_t peak_turn{0};
+        uint32_t end_turn{0};
+        struct Focus {
+            uint32_t turn;
+            int32_t x, y;
+            int64_t weight;
+        };
+        std::vector<Focus> focus{};
         uint32_t watch_turn() const noexcept { return turn > kWatchLeadTurns ? turn - kWatchLeadTurns : 0; }
     };
     Play play;

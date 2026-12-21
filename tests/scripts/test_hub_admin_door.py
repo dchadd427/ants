@@ -773,6 +773,8 @@ class TheChanges(DoorTest):
         self.assertEqual(self.get("bans").json()["bans"], [])
 
     def test_guest_controls_require_csrf_and_lift_live_restrictions(self):
+        # Resolve the admin role before the first slash command races the socket's role lookup.
+        self.assertEqual(self.get("me").status, 200)
         admin = self.socket(ADMIN)
         guest = hc.Client(self.rig.port)
         self.sockets.append(guest)
@@ -787,7 +789,9 @@ class TheChanges(DoorTest):
         self.assertEqual(guest.recv_reply(total=10)["why"], "banned")
         ban, = self.get("bans").json()["guests"]
         self.assertEqual(ban["until"], 0)
-        self.assertNotIn(ban["name"], ban["ref"])
+        self.assertEqual(ban["name"], mute["name"])
+        self.assertTrue(ban["address"])
+        self.assertNotIn(ban["address"], ban["ref"])
         self.assertEqual(self.post("unban", {"ref": ban["ref"]}, csrf="bad").status, 403)
         self.assertEqual(self.post("unban", {"ref": ban["ref"]}).status, 200)
         self.assertEqual(self.get("bans").json()["guests"], [])
@@ -800,17 +804,19 @@ class TheChanges(DoorTest):
         deadline = time.monotonic() + 3.0
         while time.monotonic() < deadline and self.rig.call(lambda: bool(self.rig.hub.chat.sockets_of(TARGET))):
             time.sleep(0.05)
-        self.rig.call(self.rig.hub.chat.presence.flush, self.rig.hub.clock() + 1.0)
+        self.rig.call(self.rig.hub.chat.presence.flush, self.rig.hub.clock() + self.rig.limits.reconnect_seconds + 1.0)
         self.assertIn(TARGET, self.rig.call(lambda: dict(self.rig.hub.chat.presence.away)))
         r = self.post("ban", {"account": NAMES[TARGET]})
         self.assertEqual(r.status, 200)
         self.assertNotIn(TARGET, self.rig.call(lambda: dict(self.rig.hub.chat.presence.away)))
 
     def test_mute_takes_minutes_one_to_a_week_and_unmute_lifts_it(self):
+        target = self.socket(TARGET)
         asked = time.time()
         r = self.post("mute", {"account": NAMES[TARGET], "minutes": 30})
         answered = time.time()
         self.assertEqual(r.status, 200)
+        self.assertEqual(target.recv_reply(total=10), {"t": "account_mute", "seconds": 1800})
         until = r.json()["until"]
         self.assertTrue(asked + 1800 - 1 <= until <= answered + 1800 + 1, "thirty minutes from the moment of the change (%s, between %s and %s)" % (until, asked + 1800, answered + 1800))
         rows = self.get("mutes").json()

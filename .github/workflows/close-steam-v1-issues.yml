@@ -1,0 +1,43 @@
+name: Close Steam v1 issues
+
+on:
+  pull_request_target:
+    types: [closed]
+    branches: [steam-v1]
+
+permissions:
+  issues: write
+  pull-requests: read
+
+jobs:
+  close-issues:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            // Ignore examples in comments, fenced blocks, quotes and inline code.
+            const body = (pr.body ?? '')
+              .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+              .replace(/^ {0,3}(`{3,}|~{3,})[\s\S]*?^ *\1 *\r?$/gm, '')
+              .replace(/^ *>.*$|`[^`\n]*`/gm, '');
+            const refs = body.matchAll(/\b(?:closes|fixes|resolves)\s+#([1-9]\d*)\b/gi);
+            const issues = github.rest.issues;
+            for (const issue_number of new Set(Array.from(refs, m => Number(m[1])))) {
+              if (!Number.isSafeInteger(issue_number)) continue;
+              const target = { ...context.repo, issue_number };
+              try {
+                const { data } = await issues.get(target);
+                if (data.state !== 'open' || data.pull_request) continue;
+                await issues.addLabels({ ...target, labels: ['steam-v1'] });
+                await issues.createComment({
+                  ...target,
+                  body: 'Resolved and merged into `steam-v1` via PR #' + pr.number + '.'
+                });
+                await issues.update({ ...target, state: 'closed', state_reason: 'completed' });
+              } catch (error) {
+                core.setFailed('Issue #' + issue_number + ' - ' + error.message);
+              }
+            }

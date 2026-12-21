@@ -6,7 +6,7 @@ Pure-stdlib safe on import (numpy is only needed by vertex-tinting mesh helpers)
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Dict, Optional, Tuple
 
 try:
@@ -289,6 +289,9 @@ def register_item_materials() -> None:
     )
     for spec in specs:
         register_extra_material(spec)
+        # The harness uses the Atelier factors with a dedicated UV atlas.
+        if spec.name in {"flap", "leather_goggle", "pouch", "webbing", "saddle_stitch", "brushed_brass"}:
+            register_extra_material(replace(spec, name="combat_" + spec.name, texture_family="combat_belt"))
     _REGISTERED = True
 
 

@@ -15,6 +15,7 @@
 #include "ants_app/page_layout.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/version.hpp"
+#include "ants_app/screenshot.hpp"
 
 namespace ants::app {
 
@@ -139,6 +140,14 @@ void Application::render_frame() {
         renderer_->set_web_gpu_timing_flags(menu_settings_.show_fps, true);
 #endif
         renderer_->set_hud_team(local_player_id_);
+        // Scope the close-up to one world pass so Watch and Skip preserve the viewer's zoom.
+        const auto saved_camera = renderer_->camera();
+        if (potg_active_ && !replay_jumping_) {
+            const double turn = static_cast<double>(sim_.current_tick()) + static_cast<double>(tick_accumulator_) * MatchReport::kTurnsPerSecond;
+            const auto banner = ui_3d::compute_potg_overlay_layout(picture_.w, picture_.h).banner;
+            renderer_->camera() = potg_camera(saved_camera, potg_focus(watched_report_.play, turn), banner.y,
+                                              current_level_.width(), current_level_.height(), !renderer_->world_target_failed());
+        }
         renderer_->render_world(world, view.grid(), static_cast<int32_t>(hud_.get_selected_ant_id()),
                                 hud_.get_selected_ant_ids(), false, show_tile_grid_,
                                 mouse_screen_x_, mouse_screen_y_,
@@ -148,7 +157,8 @@ void Application::render_frame() {
         if (renderer_->renderer_3d() != nullptr) renderer_->renderer_3d()->begin_web_hud_gpu_pass();
 #endif
         if (replay_mode_) sync_replay_dock_hud();
-        hud_.render(*renderer_, assets_, world, renderer_->camera());
+        if (potg_active_) renderer_->camera() = saved_camera;
+        else hud_.render(*renderer_, assets_, world, renderer_->camera());
         render_tutorial_overlay();
         render_potg_overlay();
         render_net_overlay();
@@ -236,7 +246,17 @@ void Application::render_frame() {
             cur = hud_.evaluate_cursor(mouse_screen_x_, mouse_screen_y_, shown_world(), view.grid(), renderer_->camera());
         }
     }
+#if !defined(__EMSCRIPTEN__)
+    // Read before drawing the software pointer when excluded. Hardware pointers
+    // live outside GL, so bake the matching sprite only on an opted-in frame.
+    const bool capture = screenshot_requests_ != 0;
+    if (capture && !menu_settings_.include_cursor_in_screenshots) capture_screenshot();
+#endif
     (void)sync_cursor_visibility(cur, true);
+#if !defined(__EMSCRIPTEN__)
+    if (capture && menu_settings_.include_cursor_in_screenshots) capture_screenshot();
+    render_screenshot_toast();
+#endif
 
 #if defined(__EMSCRIPTEN__)
     if (renderer_->renderer_3d() != nullptr) renderer_->renderer_3d()->end_web_hud_gpu_pass_and_frame();
@@ -387,6 +407,57 @@ void Application::seed_pointer_from_window_mouse(bool has_mouse_focus, int globa
     }
 }
 
+#if !defined(__EMSCRIPTEN__)
+void Application::capture_screenshot() {
+    --screenshot_requests_;
+    // Bound the memory occupied by full-resolution frames during rapid presses.
+    if (screenshot_writes_.size() >= 3) {
+        screenshot_toast_ = "Screenshot busy";
+        screenshot_toast_until_ = SDL_GetTicks() + 2500u;
+        return;
+    }
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+#if defined(_WIN32)
+    localtime_s(&local, &now);
+    const auto* root = _wgetenv(L"USERPROFILE");
+#else
+    localtime_r(&now, &local);
+    const auto* root = std::getenv("HOME");
+#endif
+    const std::filesystem::path home = root ? std::filesystem::path(root) : std::filesystem::path{};
+    // Only the readback needs the GL context. Compress and write owned pixels off the render thread.
+    screenshot_writes_.push_back(std::async(std::launch::async, save_live_screenshot,
+        renderer_->read_screenshot(), local, home, std::filesystem::u8path(ConfigStore::default_folder()),
+        std::filesystem::u8path(menu_settings_.screenshot_dir)));
+}
+
+void Application::render_screenshot_toast() {
+    const uint32_t now = SDL_GetTicks();
+    while (!screenshot_writes_.empty() &&
+           screenshot_writes_.front().wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        screenshot_toast_ = screenshot_writes_.front().get();
+        screenshot_writes_.pop_front();
+        screenshot_toast_until_ = now + 2500u;
+    }
+    if (screenshot_toast_.empty() || SDL_TICKS_PASSED(now, screenshot_toast_until_)) return;
+    // Preserve the filename on narrow screens even for deeply nested folders.
+    std::string label = screenshot_toast_;
+    const auto slash = label.rfind('/');
+    if (slash != std::string::npos && renderer_->get_text_width(label, FontSize::Px12) > picture_.w - 16) {
+        const auto parent = label.rfind('/', slash - 1);
+        if (parent != std::string::npos) label = "Screenshot saved to ..." + label.substr(parent);
+        if (renderer_->get_text_width(label, FontSize::Px12) > picture_.w - 16) {
+            label = "Saved " + screenshot_toast_.substr(slash + 1);
+        }
+    }
+    const int32_t width = renderer_->get_text_width(label, FontSize::Px12);
+    const int32_t x = (picture_.w - width) / 2;
+    renderer_->fill_rect(x - 8, 24, width + 16, 24, {10, 14, 20, 220});
+    renderer_->draw_text(label, x, 29, {255, 255, 255, 255}, FontSize::Px12);
+}
+#endif
+
 CursorVisibilityPlan Application::sync_cursor_visibility(CursorType desired_cursor, bool render_pass) {
     const bool uses_hw = renderer_ != nullptr && renderer_->uses_hardware_cursor_3d();
     bool has_mouse_focus = false;
@@ -420,7 +491,9 @@ CursorVisibilityPlan Application::sync_cursor_visibility(CursorType desired_curs
     in.global_mouse_inside_window = global_inside;
     in.uses_hardware_cursor_3d = uses_hw;
     in.sdl_cursor_visible = config_.headless ? true : (SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE);
-    in.bake_software_cursor = false;
+#if !defined(__EMSCRIPTEN__)
+    in.bake_software_cursor = render_pass && screenshot_requests_ != 0 && menu_settings_.include_cursor_in_screenshots;
+#endif
     in.desired_cursor = desired_cursor;
 
     const CursorVisibilityPlan plan = compute_cursor_visibility_plan(in);
@@ -445,7 +518,7 @@ CursorVisibilityPlan Application::sync_cursor_visibility(CursorType desired_curs
             renderer_->render_software_cursor(plan.cursor_type,
                                               mouse_screen_x_,
                                               mouse_screen_y_,
-                                              static_cast<uint32_t>(sim_.current_tick()));
+                                              static_cast<uint32_t>(sim_.current_tick()), in.bake_software_cursor);
         }
     }
     return plan;

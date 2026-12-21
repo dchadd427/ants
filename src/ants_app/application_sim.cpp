@@ -191,7 +191,7 @@ void Application::post_tick() {
                   << " s: its work took longer than its budget too often. The match goes on as it did without it, and the prediction tries again afterwards." << std::endl;
     }
     auto audio_events = sim_.poll_audio_events();            // (drained in every case: the queue must not grow)
-    if (replay_mode_) {                                      // the camera of a replay reads what the engine says (every seat's cues, not only the ones a player would hear) and the ants that were hit
+    if (replay_mode_ && !potg_active_) {                     // the camera of a replay reads what the engine says (every seat's cues, not only the ones a player would hear) and the ants that were hit
         auto_camera_.set_speed(replay_speed_);
         for (const sim::AudioEvent& cue : audio_events) auto_camera_.observe_cue(cue);
         auto_camera_.observe_world(world);
@@ -269,6 +269,10 @@ void Application::check_match_over() {
     match_over_handled_ = true;
     others_view_.forget();                                       // (the match is over: the world of both engines that it last showed is let go of, and no later match, or look, starts from it)
     if (watching_own_match_) {
+        if (potg_active_) {
+            replay_camera_locked_ = false;
+            sync_replay_camera_guards();
+        }
         potg_active_ = false;
         potg_overlay_.active = false;
         potg_overlay_.skip_hovered = false;

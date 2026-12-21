@@ -117,7 +117,8 @@ std::string format_potg_summary(const MatchReport::Play& play, const std::string
         summary += play.loot_stolen == 1 ? " pt" : " pts";
     }
     const bool fallback = summary.empty();
-    if (fallback) summary = "clutch play";
+    if (fallback && (play.bonuses & MatchReport::kBombChain) == 0u) summary = "clutch play";
+    if ((play.bonuses & MatchReport::kBombChain) != 0u) summary += fallback ? "bomb chain" : " & bomb chain";
     if (play.seconds > 0u) {
         summary += " in " + std::to_string(play.seconds) + (play.seconds == 1u ? " sec" : " secs");
     }
@@ -183,6 +184,16 @@ void render_potg_overlay_3d(IRenderer& r, const PotgOverlayState& state, const P
     const float progress = std::clamp(state.progress, 0.0f, 1.0f);
     const int32_t filled = static_cast<int32_t>(std::lround(static_cast<float>(track.w) * progress));
     if (filled > 0) r.fill_rect(track.x, track.y, filled, track.h, kGold);
+    if (state.slow_motion) {
+        const auto& skip = layout.skip_btn;
+        const LayoutRect pill{skip.x + (skip.w - 72) / 2, skip.bottom() + 2, 72, 16};
+        constexpr std::array<int32_t, 8> pill_insets{{5, 3, 2, 1, 1, 0, 0, 0}};
+        for (int32_t row = 0; row < pill.h; ++row) {
+            const int32_t pad = pill_insets[static_cast<size_t>(std::min(row, pill.h - 1 - row))];
+            r.fill_rect(pill.x + pad, pill.y + row, pill.w - 2 * pad, 1, with_alpha(kGold, 42));
+        }
+        draw_label(r, pill, "SLOW-MO", FontSize::Px12, kGold, true);
+    }
     draw_skip(r, layout.skip_btn, state);
 }
 

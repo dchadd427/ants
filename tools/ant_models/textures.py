@@ -48,6 +48,7 @@ FAMILY_TEXTURE_SIZES: Dict[str, int] = {
     "cap_soda": 128,
     "cap_win": 128,
     "crayon_label": 128,
+    "combat_belt": 512,
     "atelier_brass": 256,
     "atelier_cloth": 256,
     "atelier_explosive": 256,
@@ -1070,6 +1071,12 @@ def get_texture_pack(family: str, size: Optional[int] = None) -> TexturePack:
     ft_pack = _ft.build_food_texture_pack(family, int(size) if size is not None else _ft.FOOD_TEXTURE_SIZES.get(family, 128))
     if ft_pack is not None:
         return ft_pack
+    if family == "combat_belt":
+        try:
+            from .combat_textures import bake_atlas
+        except ImportError:
+            from combat_textures import bake_atlas
+        return bake_atlas(resolved)
     if family.startswith("atelier_"):
         try:
             from .sculpted_powerups import load_atelier_texture_pack

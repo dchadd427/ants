@@ -46,6 +46,8 @@
 
 namespace ants::app {
 
+struct DecodedImage;
+
 namespace render3d {
 class Renderer3D;
 struct PodiumStageParams;
@@ -742,6 +744,7 @@ public:
         return out_w > 0 && out_h > 0;
     }
     void request_screenshot(const std::string& path) { pending_screenshot_ = path; }
+    DecodedImage read_screenshot();
     bool save_screenshot(const std::string& path);
     /// IRenderer::render_world_image with the game's own drawing (render_world) into render-target textures: the level is set up as for a new match (set_level), the camera shows a window
     /// of the world, and the pixels are read back. A world that fits the device's texture size (and `max_side`, 0 = no limit of its own; at most 2048) is drawn in one go, a bigger one in
@@ -770,7 +773,7 @@ public:
     /// drawn at). False for an ant that the picture does not draw. The renderer draws by it, and the tests measure the path of an ant by it
     bool drawn_point(const ants::sim::WorldState& world, const ants::sim::AntSnapshot& engine_ant, int32_t& x, int32_t& y) const;
     /// The game's own pointer at the click point (screen_x, screen_y): 3D pointers in 3D mode, or the original's sprites in 2D Classic mode.
-    void render_software_cursor(CursorType type, int32_t screen_x, int32_t screen_y, uint32_t anim_tick = 0);
+    void render_software_cursor(CursorType type, int32_t screen_x, int32_t screen_y, uint32_t anim_tick = 0, bool for_screenshot = false);
     /// Custom 3D OS hardware cursor controls (zero-latency native cursor on desktop; software texture fallback on web/headless).
     void set_hardware_cursor_enabled(bool enabled);
     bool hardware_cursor_enabled() const noexcept { return hw_cursor_allowed_; }

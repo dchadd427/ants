@@ -60,6 +60,7 @@ MAX_VALIDATION_ERRORS = 25
 # (see `hub/store/sqlite.py` `migrate()`). When absent in a valid snapshot, the importer
 # synthesizes SQLite's exact column default across validation, import, and SHA-256 verification.
 OPTIONAL_COLUMN_DEFAULTS: Dict[Tuple[str, str, str], object] = {
+    ("hub", "guest_bans", "name"): "",
     ("hub", "lines", "tag"): "",
     ("hub", "sessions", "kind"): "web",
 }

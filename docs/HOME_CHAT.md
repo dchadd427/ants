@@ -2,6 +2,12 @@
 
 Part of [Home and the Room](HOME_SCREEN.md), the front page, with the room inside it. The Games list and the public Room are in [Home's games](HOME_GAMES.md). `/` serves the unified Ants & Uncles UI from `electron-client/renderer/index.html` (copied to `lobby.html` in the web image), with chat and UI scripts in `electron-client/renderer/` (`app.js`, `chat_plus.js`, `ui_modals.js`) replacing the retired `web/lobby.html` and `web/home/*` modules.
 
+## Lobby title and unread messages (#550)
+
+The desktop window, web lobby, installer and native match setup tab use **Ants & Uncles**. On connect or reconnect, the shared renderer loads up to 50 global lines in one render and resets the global badges and scroll position. Room notifications stay separate. Native match setup tracks the generation of the welcome snapshot so that live lines in the same poll still count, even when the feed is full.
+
+To verify, connect with a full history and check for zero unread. Scroll up, receive three lines and check for **3 new messages**. Jump to the latest line or scroll down and verify the next visible line leaves the badge cleared. Reconnect while away from global chat and verify the history stays read.
+
 ## Ants Pack
 
 Both the Main Hub chat (`gt-pick-global`) and Game Room lobby chat (`gt-pick-room`) composers mount the unified **61-icon custom 128×128 Ants Pack emoji picker** (`assets/ui_3d/emojis/*.png`) with zero flat system OS emoji rows. All six ant-class heads — `:ant:` (Worker, aliases `:worker:`, `:workerant:`), `:soldierant:` (Combat, aliases `:soldier:`, `:combatant:`), `:bomberant:` (alias `:bomber:`), `:fireant:` (alias `:firefighter:`), `:swimmerant:` (alias `:swimmer:`), and `:thiefant:` (aliases `:thief:`, `:bandit:`) — sit right at the top alongside the riveted cylindrical `:bomb:`, `:anthill:`, `:pretzel:`, and `:lunchbox:`. Picking an icon, completing a `:shortcode:`, or pasting/typing a mapped Unicode emoji renders the custom visual `22×22` emoji PNG inline right inside the composer input (`chat-rich-input`) while serializing back to plain-text `:shortcode:` on send; typing `:` plus the start of a name or alias (`:100:`, `:+1:`, `:-1:`, `:o7:`, `:glhf:`, ...) opens inline autocomplete.

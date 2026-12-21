@@ -210,7 +210,8 @@ void Application::enter_match(bool rejoin) {
     health_changes_.reset();                                                // (no damage or heal number of an earlier match)
     prev_missing_.clear();
     back_name_.clear();
-    vote_press_ = 0;
+    vote_press_ = {};
+    disconnect_modal_ = false;
     cue_router_.reset();                                                    // (no cue of an earlier match is waited for)
     steal_score_sync_.reset();
     others_view_.forget();                                                  // (nor the world of both engines that an earlier match last showed: a new match never starts from it, whatever its stamp)

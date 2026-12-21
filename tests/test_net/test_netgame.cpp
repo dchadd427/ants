@@ -110,7 +110,7 @@ void run_thumb_tests() {
             while (mute->poll(msg)) {}                                      // reads the room and the pings, answers nothing
         });
         ASSERT_EQ(h2.net.seat_quality(1), LinkQuality::Unknown);            // no thumb: connected but not measured
-        ASSERT_FALSE(h2.net.can_start());                                   // "when all players' thumbs have appeared"
+        ASSERT_FALSE(h2.net.can_start());                                   // every guest must be measured
         mute->close();
         ASSERT_TRUE(raw.run_until([&]() { return h2.net.room().slots[1].state == SlotState::Empty; }, 5000));
     } TEST_END();
@@ -128,7 +128,7 @@ void run_thumb_tests() {
         ASSERT_EQ(std::string(sim::strings::text(sim::strings::kTroubleConnecting)), "Having trouble connecting to host...");
         ASSERT_EQ(std::string(sim::strings::text(sim::strings::kUnableToConnect)), "Unable to connect to host, recommend you quit...");
         ASSERT_EQ(std::string(sim::strings::text(sim::strings::kWaitingForHost)), "Waiting for the host to start the game...");
-        ASSERT_EQ(std::string(sim::strings::text(sim::strings::kPressStart)), "Press START when all players' thumbs have appeared.");
+        ASSERT_EQ(std::string(sim::strings::text(sim::strings::kPressStart)), "Press START MATCH when all players are Ready.");
     } TEST_END();
 }
 

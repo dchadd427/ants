@@ -2450,8 +2450,36 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
                     self.assertAlmostEqual(info["bbox_min"][1], 0.0, places=3, msg=f"{pid} {lod_name} not grounded")
                     self.assertGreaterEqual(max(info["dimensions"][0], info["dimensions"][2]), 0.78, f"{pid} {lod_name} span")
                     self.assertGreaterEqual(info["triangles"], 5900, f"{pid} {lod_name} sculpted triangle count")
+                    if pid == "pu_comb":
+                        # The harness rests on all four tips with its buckle above the map pivot.
+                        np.testing.assert_allclose(info["bbox_min"], [-0.44134, 0, -0.39425], atol=1e-4)
+                        np.testing.assert_allclose(info["bbox_max"], [0.44134, 0.43241, 0.39425], atol=1e-4)
+                        points = np.vstack([p.positions for p in sc.all_parts()])
+                        for sx in (-1, 1):
+                            for sz in (-1, 1):
+                                tip = (sx * points[:, 0] > 0.28) & (sz * points[:, 2] > 0.22)
+                                self.assertAlmostEqual(float(points[tip, 1].min()), 0.0, places=4)
+                        # UV seams split vertices without adding geometry.
+                        self.assertEqual(info["triangles"], 9180)
+                        self.assertEqual(len(np.unique(points, axis=0)), 5050)
+                        self.assertLessEqual(info["vertices"], 7200)
+                        for part in sc.all_parts():
+                            uv = part.uvs[part.indices.reshape(-1, 3)]
+                            self.assertTrue(np.all((uv > 0) & (uv < 1)))
+                            areas = np.linalg.det(uv[:, 1:] - uv[:, :1])
+                            self.assertGreater(float(np.min(np.abs(areas))), 1e-10)
+                        raw = (_repo_root() / "tools/ant_models/sculpted/pu_comb.glb").read_bytes()
+                        self.assertLessEqual(len(raw), 900000)
+                        standalone = validate_glb(raw)
+                        self.assertEqual(standalone["images"], 3)
+                        self.assertFalse(standalone["external_image_uris"])
                     pu_sizes[pid] = list(info["dimensions"])
                     used = set(info["materials"])
+                    if pid == "pu_comb":
+                        self.assertTrue(all(name.startswith("combat_") for name in used))
+                        used = {name.removeprefix("combat_") for name in used}
+                        for suffix in ("baseColor", "normal", "metallicRoughness"):
+                            self.assertIn(f"combat_belt_{suffix}.png", tex_reg)
                     all_used_mats |= used
                     self.assertEqual(used, req_mats, f"{pid} {lod_name} material set mismatch")
                     for p in sc.all_parts():

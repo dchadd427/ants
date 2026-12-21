@@ -1136,7 +1136,11 @@ button.ping-bars:focus-visible {
 .seat-name { flex: 1 1 auto; font-size: 11px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .seat-chip.empty-seat .seat-name { font-weight: 400; color: var(--text-muted); opacity: 0.7; }
 .seat-host-star { font-size: 10px; color: #f0bc56; flex-shrink: 0; line-height: 1; }
+.seat-level-easy { color: light-dark(#17663c, #86efac); }
+.seat-level-medium { color: light-dark(#854d0e, #fcd34d); }
+.seat-level-hard { color: light-dark(#a82929, #ff968c); }
 .seat-bot-tag {
+  white-space: nowrap;
   font-size: 9px; font-weight: 700; letter-spacing: 0.03em; padding: 0 4px; border-radius: 3px; flex-shrink: 0;
   background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.3);
 }

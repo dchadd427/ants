@@ -2,6 +2,12 @@
 
 Procedural stylized 3D models (`glTF 2.0` `.glb`) for all six ant classes, 221 map items, and 239-tile PBR terrain of Ants 3D, compiled into deterministic `ANTS3DPK` v1 binary game packs loaded directly by the native and WebAssembly game engine.
 
+## Overhead plants (#510)
+
+At the smallest per-cell scale, the old clover leaf undersides reached as low as 0.40 tiles and the lowest lily petals reached 1.49. The previous flower-only check used a fixed 1.40-tile threshold. At load time the renderer extends short static stems below the lowest clover leaf or petal to give 1.75 tiles of clearance. Roots stay grounded, the crown moves as a unit, and the map footprint stays unchanged. Taller plants and joint-animated flowers retain their authored geometry.
+
+Build the packs with `py -m tools.ant_models.build_game_pack` before running `test_gl3d_smoke` to check all 14 canopies against Walk and CarryWalk vertices, including headgear, for all six classes at both detail levels. The geometry checks run with the dummy SDL video driver. A synthetic stem test also runs without packs.
+
 ## Selection tracking (#215)
 
 Ant brackets and health bars follow the current walk, flight and terrain pose. Hill brackets use a fixed ground point. Both use the gameplay projection and actual viewport. Keep HUD translations fractional through GL batching to avoid logical-pixel jumps during pans. Classic sprites retain integer placement.
@@ -23,7 +29,7 @@ All 88 animation clips match the original 1998 sprite durations from pixel-free 
 
 ### Fire Ant abilities (#258)
 
-In `StartFire` (1.76 s), the ant leans forward and squints over a 39-degree lens, recoils at ignition and returns the glass to its belt. At 0.92 s the lens center is `(0.012, 0.414093, 0.648)` in model space. Keep this anchor in sync with `emit_fire_preignition` and `test_fire_ant_vfx.py`. Standalone GLBs show a translucent cone down to Y = 0.002. The game skips the preview cone and flame meshes so only the visible target receives the incoming shaft, three tapered beams, lens glint, sparks and starter flame. These instances share the lightning renderer without counting as storm strikes.
+In `StartFire` (1.76 s), the ant leans forward and squints over a 39-degree lens, recoils at ignition and returns the glass to its belt. At 0.92 s the lens center is `(0.012, 0.414093, 0.648)` in model space. Keep this anchor in sync with `emit_fire_preignition` and `test_fire_ant_vfx.py`. Standalone GLBs show a translucent cone down to Y = 0.002. The game skips the preview cone and flame meshes. During a cast, the lens glints and the visible target receives a glow, sparks and a starter flame. The cast emits no light beams. The regression test in `test_vfx_3d` checks all eight directions and target fog (#509).
 
 In `Extinguish` (1.20 s), the right hand holds the carry handle and the left steadies the hose. The red tank has a silver valve, split levers, pull ring, dial, generic instruction band and retaining strap. Foam follows the flared nozzle through recoil at every detail level.
 
@@ -50,7 +56,7 @@ Each `ANTS3DPK` v1 file begins with a 16-byte little-endian header (`magic="ANTS
 
 All five 3D in-world map power-up pickups (`62:pu_comb`, `63:pu_thief`, `64:pu_bomb`, `65:pu_swim`, `66:pu_mason` in `tools/ant_models/sculpted/`, `tools/ant_models/sculpted_powerups.py`, `tools/ant_models/map_items/items_powerups.py`, and `item_materials.py`, plus the five `FD_*` flower-dropper nectar reveals that embed them) and their matching Map Maker 3D atlas tiles (`assets/ui_3d/mapmaker_atlas_3d/{objects.png,atlas.json}`) use sculpted Tactical Atelier hero meshes and shared 256x256 PBR texture triplets (`atelier_brass`, `atelier_cloth`, `atelier_explosive`, `atelier_lacquer`, `atelier_leather`, `atelier_rubber`) externalized into `textures_3d.pack`:
 
-- **`62:pu_comb` (Combat):** Sculpted crossed leather-and-webbing X-bandolier with saddle stitching, flapped leather cartridge pouches, and brushed-brass buckle hardware (`scale=0.9348, ox=0.6094, oz=0.5235`).
+- **`62:pu_comb` (Combat):** The [draped Combat belt](combat-belt.md) carries twelve stitched pouches and a raised brass buckle. Its standalone model embeds a 512x512 atlas derived from the Atelier maps. The pickup and flower reveal share the packed 256x256 atlas (`scale=0.9348, ox=0.6094, oz=0.5235`).
 - **`63:pu_thief` (Thief):** Sculpted golden-tan cloth bandit bandana mask with contoured eye openings, saddle-stitched hems, side knot, and twin flowing tails (`scale=1.0364, ox=0.5312, oz=0.5075`).
 - **`64:pu_bomb` (Bomber):** Sculpted knurled-brass and dark-leather aviator goggles with translucent sea-glass lenses framing an explosive charge core and braided unlit hemp fuse (`scale=1.2003, ox=0.5313, oz=0.6718`).
 - **`65:pu_swim` (Swimmer):** Sculpted yellow-silicone and matte dark-rubber scuba mask with brushed-brass trim, translucent aqua dive glass, and collared snorkel (`scale=1.0872, ox=0.5000, oz=0.7145`).

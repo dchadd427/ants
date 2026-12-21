@@ -97,6 +97,43 @@ ObjectFogEval evaluate_structure_fog(const ants::sim::WorldState& world,
     return {true, encode_cohesive_fog_flag(static_cast<float>(active) / static_cast<float>(revealed))};
 }
 
+// The single-mesh clovers and lilies use model-space vertices. Extend the
+// lower stem once before upload, leaving the crown and its footprint intact.
+// Articulated flowers already stand well clear and use joint-local vertices.
+void fit_canopy_clearance(BakedGltfCpu& asset, float scale) noexcept {
+    if (asset.pose_rows != 0u || scale <= 0.0f) return;
+    const float root = asset.bbox_min[1];
+    float floor = asset.bbox_max[1];
+    for (const auto& v : asset.vertices) {
+        if (asset.canopy_material[v.mat_idx]) floor = std::min(floor, v.py);
+    }
+    const float height = floor - root;
+    if (height <= 0.0f || floor >= asset.bbox_max[1]) return;
+    // Includes head bob, antenna tips and weather gear at minimum cell stagger.
+    constexpr float kClearanceTiles = 1.75f;
+    const float lift = kClearanceTiles / (scale * kMinCanopyScale) - height;
+    if (lift <= 0.0f) return;
+
+    const float stretch = (height + lift) / height;
+    for (auto& v : asset.vertices) {
+        if (v.py >= floor) {
+            v.py += lift;
+        } else {
+            v.py = root + (v.py - root) * stretch;
+            // Inverse transpose for the vertical stretch.
+            v.ny /= stretch;
+            const float length = std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz);
+            if (length > 0.0f) {
+                v.nx /= length;
+                v.ny /= length;
+                v.nz /= length;
+            }
+        }
+    }
+    asset.bbox_max[1] += lift;
+    asset.size[1] += lift;
+}
+
 void fit_obstacle(const ants::sim::WorldState& world, const SceneStructure& object,
                   const std::array<float, 3>& lower, const std::array<float, 3>& size,
                   float& x, float& z, float& scale) noexcept {
@@ -292,18 +329,7 @@ uint64_t ItemsRenderer3D::mix_dynamic_shadow_instance(uint64_t hash,
                                                       int32_t item_idx,
                                                       const InstanceData3D& inst) noexcept {
     const uint64_t qid = static_cast<uint64_t>(static_cast<uint32_t>(item_idx));
-    const uint64_t qx = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.x * 64.0f))));
-    const uint64_t qy = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.y * 64.0f))));
-    const uint64_t qz = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.z * 64.0f))));
-    const uint64_t qyaw = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.yaw * 64.0f))));
-    const uint64_t qpose = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.pose_row * 8.0f))));
-    const uint64_t qscale = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.scale * 32.0f))));
-    hash ^= (qid * UINT64_C(0x517CC1B727220A95)) ^
-            (qx * UINT64_C(0x9E3779B97F4A7C15)) ^ (qy * UINT64_C(0xD6E8FEB86659FD93)) ^
-            (qz * UINT64_C(0xBF58476D1CE4E5B9)) ^ (qyaw * UINT64_C(0x94D049BB133111EB)) ^
-            (qpose * UINT64_C(0x2545F4914F6CDD1D)) ^ (qscale * UINT64_C(0xA0761D6478BD642F));
-    hash *= UINT64_C(1099511628211);
-    return hash;
+    return mix_shadow_transform(hash ^ (qid * UINT64_C(0x517CC1B727220A95)), inst);
 }
 
 const GlModelAsset* ItemsRenderer3D::ensure_loaded(int32_t item_idx,
@@ -327,6 +353,7 @@ const GlModelAsset* ItemsRenderer3D::ensure_loaded(int32_t item_idx,
     if (!bake_glb_cpu(ptr, sz, false /* strip_root_xz */, cpu, nullptr, 24.0f)) {
         return nullptr;
     }
+    if (is_canopy_[idx] != 0u) fit_canopy_clearance(cpu, metric.scale);
     auto asset = std::make_unique<GlModelAsset>();
     if (!asset->upload(cpu, tex_lib, shared_instance_vbo)) {
         return nullptr;
@@ -830,7 +857,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             // Subtle deterministic per-cell scale stagger (roots stay grounded at Y = 0) to prevent coplanar
             // petal z-fighting when a community map places identical flowers side-by-side.
             const int32_t stagger_idx = ((cell_c * 3 + cell_r * 5) & 3);
-            const float canopy_scale = 0.985f + 0.012f * static_cast<float>(stagger_idx);
+            const float canopy_scale = kMinCanopyScale + 0.012f * static_cast<float>(stagger_idx);
             emit_item(item_idx, tx - 0.5f, tz - 0.5f, 0.0f, 0.0f, canopy_scale, "idle", time_sec + phase, fog.instance_flags);
         }
     }

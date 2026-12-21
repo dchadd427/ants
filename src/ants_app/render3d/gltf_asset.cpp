@@ -466,6 +466,7 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             MatInfo& info = mat_infos[mi];
             BakedMatTexRef& tref = out.material_tex_refs[mi];
             const std::string_view mname = cm.name != nullptr ? std::string_view(cm.name) : std::string_view{};
+            out.canopy_material[mi] = mname == "item_leaf_rich" || mname.find("item_petal_") == 0u;
             if (mname == "item_jello_ruby") out.is_jello = true;
             if (mname == "item_fire_volume") info.is_fire_volume = true;
             if (mname == "item_spark_volume") info.is_spark_volume = true;

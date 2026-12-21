@@ -241,12 +241,13 @@ bool Application::step_zoom(int direction, int32_t anchor_x, int32_t anchor_y) {
 }
 
 bool Application::view_zoom_allowed(int32_t x, int32_t y) const {
-    return window_focused_ && menu_settings_.zoom_enabled && renderer_ != nullptr && state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !pointer_outside_ && hud_.view_zoom_allowed() && hud_.over_map(x, y) && !tutorial_shields_point(x, y);
+    return !disconnect_modal_ && window_focused_ && menu_settings_.zoom_enabled && renderer_ != nullptr && state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !pointer_outside_ && hud_.view_zoom_allowed() && hud_.over_map(x, y) && !tutorial_shields_point(x, y);
 }
 
 // SDL_MOUSEWHEEL over the map view: in 3D mode applies continuous multiplicative zoom with silky log-space glide
 // (zero notch discretization); in 2D Classic accumulates whole steps on the discrete zoom ladder.
 void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
+    if (disconnect_modal_ && !hud_.is_modal_open()) return;
     if (!window_focused_) {
         wheel_.reset();
         return;
@@ -319,7 +320,7 @@ void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
 // Camera panning: in interactive 3D mode integrates continuous per-frame sub-pixel edge scrolling at the exact Scroll Speed
 // rate (eliminating 20 Hz teleporting); in 2D Classic and headless runs preserves the original 50 ms INPUT task (Ants.exe 0x100ae26).
 void Application::handle_camera_panning(float dt) {
-    if (state_ == AppState::MapSelect || scorecard_.is_open() || opening_fly_in_.active()) return;
+    if (disconnect_modal_ || state_ == AppState::MapSelect || scorecard_.is_open() || opening_fly_in_.active()) return;
     if (renderer_ && renderer_->is_view_3d_active() && !config_.headless) {
         input_accumulator_ = 0.0f;
 #if !defined(__EMSCRIPTEN__)
@@ -532,10 +533,23 @@ void Application::take_camera() {
     }
 }
 
+ViewportCamera Application::potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_top,
+                                        uint32_t map_w, uint32_t map_h, bool can_zoom) noexcept {
+    camera.zoom = can_zoom ? std::min(zoom::kIn, 2.0f * camera.zoom) : zoom::kNormal;
+    // Clamp the clear view so even the southernmost tile stays above the banner.
+    // Restore the full projection to draw scenery underneath the overlay.
+    const int32_t full_h = camera.viewport_h;
+    camera.viewport_h = std::clamp(banner_top - camera.view_y, 1, std::max(1, full_h));
+    camera.set_origin(focus.x - zoom::visible_exact(camera.viewport_w, camera.zoom) * 0.5,
+                      focus.y - zoom::visible_exact(camera.viewport_h, camera.zoom) * 0.5, map_w, map_h);
+    camera.viewport_h = full_h;
+    return camera;
+}
+
 // A frame of a replay: the model says where the view should be (Auto: it is locked on the biggest action and glides along with it; a zoom of the viewer's is followed by a glide back to the place, at
 // the viewer's zoom), and the minimap's ring shows the busiest place, whole while the camera follows it and dashed while it is Manual
 void Application::update_auto_camera(float dt) {
-    if (!replay_mode_ || !renderer_ || state_ != AppState::Playing) return;
+    if (!replay_mode_ || potg_active_ || !renderer_ || state_ != AppState::Playing) return;
     ViewportCamera& camera = renderer_->camera();
     const double view_w = zoom::visible_exact(camera.viewport_w, camera.zoom);
     const double view_h = zoom::visible_exact(camera.viewport_h, camera.zoom);

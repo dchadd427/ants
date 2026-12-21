@@ -90,6 +90,13 @@ struct MatchStats {
     uint32_t map_width{0};                                 // the grid's size in tiles (0 until the first tick was looked at): the bounds of the tiles of `kills`
     uint32_t map_height{0};
     std::vector<Sample> samples;
+    struct Trap {
+        uint32_t turn;
+        uint8_t owner;
+        int32_t tile_x, tile_y;
+        bool bomb; // false for a Fire Wall hit
+    };
+    std::vector<Trap> traps;
     std::vector<Kill> kills;                               // in the order they happened
     std::vector<Raid> raids;
     std::array<uint32_t, kSeats> damage_dealt{};           // hit points that its ants took from the other seats' ants (an ant counts for the team of the last damage it took)
