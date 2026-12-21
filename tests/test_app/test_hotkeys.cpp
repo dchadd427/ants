@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "ants_app/application.hpp"
+#include "../../src/ants_app/print_screen_press.hpp"
 #include "ants_app/config_store.hpp"
 #include "ants_app/game_menu.hpp"
 #include "ants_app/game_menu_panel.hpp"
@@ -124,6 +125,22 @@ const GameMenuPanel::Item* find_part(const std::vector<GameMenuPanel::Item>& lis
         if (it.part == part && (row < 0 || it.row == row)) return &it;
     }
     return nullptr;
+}
+
+void test_print_screen_press() {
+    PrintScreenPress press;
+    using Action = PrintScreenPress::Action;
+    ASSERT_TRUE(press.handle(true, false, false) == Action::Pass);
+    ASSERT_TRUE(press.handle(true, true, true) == Action::Pass);
+    ASSERT_TRUE(press.handle(false, true, false) == Action::Pass);
+    ASSERT_TRUE(press.handle(true, true, false) == Action::Capture);
+    ASSERT_TRUE(press.handle(true, true, false) == Action::Swallow);
+    ASSERT_TRUE(press.handle(false, true, false) == Action::Swallow);
+    ASSERT_TRUE(press.handle(false, true, false) == Action::Pass);
+    ASSERT_TRUE(press.handle(true, true, false) == Action::Capture);
+    ASSERT_TRUE(press.handle(false, false, false) == Action::Pass);
+    ASSERT_TRUE(press.handle(true, true, false) == Action::Capture);
+    ASSERT_TRUE(press.handle(false, true, true) == Action::Swallow);
 }
 
 void test_defaults_and_catalog() {
@@ -677,6 +694,7 @@ int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
 
+    run_test_case("print_screen_press", test_print_screen_press);
     run_test_case("defaults_and_catalog", test_defaults_and_catalog);
     run_test_case("parse_format_and_reserved", test_parse_format_and_reserved);
     run_test_case("conflict_swap_and_reset", test_conflict_swap_and_reset);

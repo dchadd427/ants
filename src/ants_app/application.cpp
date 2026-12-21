@@ -20,6 +20,9 @@
   #include <emscripten/html5.h>                                  // the page's visibility (a hidden page runs no frames, see Application::set_page_hidden)
 #endif
 #include "application_internal.hpp"
+#ifdef _WIN32
+#include "print_screen_hook.hpp"
+#endif
 
 #if defined(__EMSCRIPTEN__)
 // Tells the page that a game on this computer began (web/shell.html antsReportLocalGame: the page asks the server to count it, and ignores every failure); nothing here can throw
@@ -1291,6 +1294,9 @@ int32_t Application::active_display_refresh_hz() const noexcept {
 }
 
 int Application::run() {
+#ifdef _WIN32
+    PrintScreenHook print_screen(config_.headless ? nullptr : window_);
+#endif
     last_frame_time_ = SDL_GetPerformanceCounter();
     headless_frame_count_ = 0;
 

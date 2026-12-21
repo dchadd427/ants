@@ -8,6 +8,9 @@
 #include "ants_app/tactical_ping.hpp"
 #include "ants_app/pointer_clamp.hpp"
 #include "application_internal.hpp"
+#ifdef _WIN32
+#include "print_screen_hook.hpp"
+#endif
 
 namespace ants::app {
 
@@ -31,6 +34,9 @@ void Application::release_ui_sounds() {
 }
 
 void Application::handle_events() {
+#ifdef _WIN32
+    screenshot_requests_ = std::min(3u, screenshot_requests_ + PrintScreenHook::take_requests());
+#endif
     SDL_Event event;
     bool pointer_gone = false;                               // the last event took the pointer away (pointer_gone_after: a release outside the window, a lifted finger)
     bool pointer_gone_touch = false;
@@ -170,6 +176,9 @@ void Application::handle_events() {
             const auto& key = event.key.keysym;
             const bool print = key.scancode == SDL_SCANCODE_PRINTSCREEN || key.sym == SDLK_PRINTSCREEN;
 #if !defined(__EMSCRIPTEN__)
+#ifdef _WIN32
+            if (print && PrintScreenHook::installed()) continue; // Never count an SDL echo twice.
+#endif
             if (print || key.sym == SDLK_F12) {
                 if (event.type == SDL_KEYDOWN && !event.key.repeat && screenshot_requests_ < 3) {
                     ++screenshot_requests_;

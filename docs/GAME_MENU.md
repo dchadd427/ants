@@ -133,7 +133,7 @@ Leave game going back to the start menu from a single-player game on the desktop
 
 ## Native screenshots
 
-Press **F12** or **Print Screen** once per picture. The client reads the live game canvas before presentation, using the same renderer readback and PNG encoder as the command-line capture. This avoids stale desktop compositor images. The pointer is omitted by default. When enabled, the renderer draws the active cursor at its hot spot for the capture, including when the OS normally draws it.
+Press **F12** or **Print Screen** once per picture. On Windows, Ants intercepts Print Screen while its window is in the foreground so Snipping Tool stays closed. Holding the key saves one picture. Alt, Ctrl and Windows key combinations remain available to Windows. If the keyboard hook cannot start, SDL still handles screenshots and Windows may also open Snipping Tool. The client reads the live game canvas before presentation, using the same renderer readback and PNG encoder as the command-line capture. This avoids stale desktop compositor images. The pointer is omitted by default. When enabled, the renderer draws the active cursor at its hot spot for the capture, including when the OS normally draws it.
 
 The client saves `Ants-YYYYMMDD-HHMMSS.png` in local time on the Desktop. Further captures in the same second add `-2`, `-3` and so on. If a folder is missing or unwritable, it tries Downloads and then the Ants preferences folder. A short message shows the destination and filename after the write completes. PNG compression and disk writes run in the background.
 
