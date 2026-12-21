@@ -1,6 +1,6 @@
 #pragma once
 
-// Customizable keyboard hotkeys (12 rebindable match/UI actions, shared 1-to-1 with settings.ini,
+// Customizable keyboard hotkeys (rebindable match/UI actions, shared 1-to-1 with settings.ini,
 // Desktop Settings -> Controls, Electron Lobby, and Web /play). Zero simulation impact: binds live
 // strictly in the app/HUD layer and preserve 100% 1998 default bindings out of the box.
 
@@ -13,7 +13,7 @@ namespace ants::app {
 
 class ConfigStore;
 
-/// The 12 rebindable keyboard actions (exact shared contract across C++, Electron, and Web).
+/// Rebindable keyboard actions (exact shared contract across C++, Electron, and Web).
 enum class HotkeyAction : uint8_t {
     SelectAll = 0,       // hotkey_select_all    (Ctrl+A, playOnly)
     HomeHill = 1,        // hotkey_home_hill     (Ctrl+H, playOnly)
@@ -27,7 +27,8 @@ enum class HotkeyAction : uint8_t {
     VoteWait = 9,        // hotkey_vote_wait     (F2,     playOnly)
     VoteContinue = 10,   // hotkey_vote_continue (F3,     playOnly)
     JumpAttackAlert = 11,// hotkey_jump_alert    (Space,  playOnly)
-    Count = 12
+    Screenshot = 12,     // hotkey_screenshot    (F12)
+    Count = 13
 };
 
 inline constexpr size_t kHotkeyActionCount = static_cast<size_t>(HotkeyAction::Count);
@@ -72,7 +73,7 @@ struct HotkeyBindResult {
     HotkeyAction swapped_with{HotkeyAction::Count};
 };
 
-/// Static metadata catalog for all 12 rebindable actions.
+/// Static metadata catalog for all rebindable actions.
 const std::array<HotkeyMeta, kHotkeyActionCount>& hotkey_catalog() noexcept;
 const HotkeyMeta* hotkey_meta(HotkeyAction action) noexcept;
 const HotkeyMeta* hotkey_meta_by_id(int action_id) noexcept;
@@ -100,7 +101,7 @@ std::string format_hotkey_chord(const HotkeyChord& chord);
 /// Also accepts Cmd/Command/Meta as Ctrl and Option as Alt. Leaves `out` unchanged on failure.
 bool parse_hotkey_chord(const std::string& text, HotkeyChord& out) noexcept;
 
-/// Active 12-action keybinding map with duplicate-swap conflict resolution and ConfigStore persistence.
+/// Active keybinding map with duplicate-swap conflict resolution and ConfigStore persistence.
 class HotkeyMap {
 public:
     HotkeyMap() noexcept;
@@ -122,19 +123,19 @@ public:
     /// Resets a single action to its factory default (swapping if another action currently holds that default).
     HotkeyBindResult reset_one(HotkeyAction action) noexcept;
 
-    /// Resets all 11 actions to their factory defaults.
+    /// Resets all actions to their factory defaults.
     void reset_all() noexcept;
 
-    /// Loads `hotkey_*` entries from `store` on top of factory defaults, keeping all 11 chords unique and valid.
+    /// Loads `hotkey_*` entries from `store` on top of factory defaults, keeping all chords unique and valid.
     void load(const ConfigStore& store);
 
     /// Persists modified bindings to `store` and erases entries matching factory defaults, saving once.
     void save(ConfigStore& store) const;
 
-    /// Erases all 11 `hotkey_*` keys from `store` (used by Master Reset; saves once if `save_now` is true).
+    /// Erases all `hotkey_*` keys from `store` (used by Master Reset; saves once if `save_now` is true).
     static void erase_all(ConfigStore& store, bool save_now = true);
 
-    /// Appends a JSON array of all 11 actions: [{"id":0,"key":"...","label":"...","chord":"...","def":"...","playOnly":1},...]
+    /// Appends a JSON array of all actions: [{"id":0,"key":"...","label":"...","chord":"...","def":"...","playOnly":1},...]
     void append_json(std::string& out) const;
 
     /// Shared immutable default instance for null-safe fallbacks in standalone HUD/Tutorial unit tests.

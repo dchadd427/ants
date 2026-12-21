@@ -77,6 +77,7 @@ constexpr std::array<HotkeyMeta, kHotkeyActionCount> kCatalog = {{
     {HotkeyAction::VoteWait,        "hotkey_vote_wait",     "Vote: Wait for player",  "F2",     true},
     {HotkeyAction::VoteContinue,    "hotkey_vote_continue", "Vote: Continue match",   "F3",     true},
     {HotkeyAction::JumpAttackAlert, "hotkey_jump_alert",    "Jump to attack alert",   "Space",  true},
+    {HotkeyAction::Screenshot,      "hotkey_screenshot",    "Take screenshot",   "F12",    false},
 }};
 
 constexpr std::array<HotkeyChord, kHotkeyActionCount> kDefaultChords = {{
@@ -92,6 +93,7 @@ constexpr std::array<HotkeyChord, kHotkeyActionCount> kDefaultChords = {{
     {SDLK_F2,    false, false, false},  // VoteWait
     {SDLK_F3,    false, false, false},  // VoteContinue
     {SDLK_SPACE, false, false, false},  // JumpAttackAlert
+    {SDLK_F12,   false, false, false},  // Screenshot
 }};
 
 int32_t normalize_sym(int32_t sym) noexcept {

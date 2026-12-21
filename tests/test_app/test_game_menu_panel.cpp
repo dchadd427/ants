@@ -200,7 +200,7 @@ int test_menu_panel(int& checks) {
         Rig watch(true);
         size_t watch_tabs = 0;
         for (const Item& it : watch.items()) watch_tabs += it.part == Part::Tab ? 1u : 0u;
-        check(watch_tabs == 4, "a recording: four sections (no Game)");
+        check(watch_tabs == 5, "a recording includes Game for screenshot settings");
         check(rig.items().size() > 0 && Rig().panel.items().size() == list.size(), "the same walk gives the same places");
         GameMenuPanel closed(rig.host);
         check(closed.items().empty() && !closed.on_key(SDLK_ESCAPE, false) && !closed.on_mouse_down(10, 10, kLeft), "a panel that is closed has no places and takes nothing");

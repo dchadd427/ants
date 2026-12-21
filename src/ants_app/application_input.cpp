@@ -8,6 +8,9 @@
 #include "ants_app/tactical_ping.hpp"
 #include "ants_app/pointer_clamp.hpp"
 #include "application_internal.hpp"
+#ifdef _WIN32
+#include "print_screen_hook.hpp"
+#endif
 
 namespace ants::app {
 
@@ -31,6 +34,9 @@ void Application::release_ui_sounds() {
 }
 
 void Application::handle_events() {
+#ifdef _WIN32
+    screenshot_requests_ = std::min(3u, screenshot_requests_ + PrintScreenHook::take_requests());
+#endif
     SDL_Event event;
     bool pointer_gone = false;                               // the last event took the pointer away (pointer_gone_after: a release outside the window, a lifted finger)
     bool pointer_gone_touch = false;
@@ -165,16 +171,36 @@ void Application::handle_events() {
 
         if (event.type == SDL_WINDOWEVENT) handle_window_event(event.window);
 
-        // Bypass Print Screen / SysReq key (both press and release, scancode or keycode) so the OS
-        // screenshot / Snipping Tool handles it unimpeded and nothing in-game reacts to it.
-        if ((event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) &&
-            (event.key.keysym.scancode == SDL_SCANCODE_PRINTSCREEN ||
-             event.key.keysym.sym == SDLK_PRINTSCREEN ||
-             event.key.keysym.sym == SDLK_SYSREQ)) {
-            if (event.type == SDL_KEYDOWN) {
-                request_swapchain_refresh(2);
-            }
+        // Let Controls capture the current shortcut, including F12, when rebinding.
+#if !defined(__EMSCRIPTEN__)
+        const bool rebinding = menu_panel_ && menu_panel_->capturing_hotkey() >= 0;
+        if (!rebinding && (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) &&
+            hotkeys_.matches(HotkeyAction::Screenshot, hotkey_keycode_for_mouse_button(event.button.button),
+                             static_cast<uint16_t>(SDL_GetModState()))) {
+            if (event.type == SDL_MOUSEBUTTONDOWN && screenshot_requests_ < 3) ++screenshot_requests_;
             continue;
+        }
+#endif
+        if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
+            const auto& key = event.key.keysym;
+            const bool print = key.scancode == SDL_SCANCODE_PRINTSCREEN || key.sym == SDLK_PRINTSCREEN;
+#if !defined(__EMSCRIPTEN__)
+#ifdef _WIN32
+            if (print && PrintScreenHook::installed()) continue; // Never count an SDL echo twice.
+#endif
+            const bool typing = (key.mod & (KMOD_CTRL | KMOD_GUI | KMOD_ALT)) == 0 &&
+                                key.sym >= 32 && key.sym <= 126 && hud_.chat_takes_text();
+            if (print || (!rebinding && !typing && hotkeys_.matches(HotkeyAction::Screenshot, key.sym, key.mod))) {
+                if (event.type == SDL_KEYDOWN && !event.key.repeat && screenshot_requests_ < 3) {
+                    ++screenshot_requests_;
+                }
+                continue;
+            }
+#endif
+            if (print || key.sym == SDLK_SYSREQ) {
+                if (event.type == SDL_KEYDOWN) request_swapchain_refresh(2);
+                continue;
+            }
         }
 
         if (event.type == SDL_MOUSEMOTION || event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) {

@@ -11,6 +11,7 @@
 
 #include "ants_app/application.hpp"
 #include "ants_app/game_menu.hpp"
+#include "ants_app/screenshot.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/tutorial_mode.hpp"
 #include "ants_app/version.hpp"
@@ -186,6 +187,7 @@ public:
     bool set(int id, int value, bool save) override { return app_.game_menu_set(id, value, save); }
     bool act(int action) override { return app_.game_menu_do(action); }
     bool fullscreen() override { return app_.fullscreen_now(); }
+    std::string screenshot_folder() override { return app_.menu_settings().screenshot_dir; }
     std::string version() override {
         std::string v(ants::VERSION_STRING);
         return (!v.empty() && v[0] == 'v') ? v : ("v" + v);
@@ -392,6 +394,8 @@ int Application::game_menu_get(int what) {
         case gm::kHealthStyle:     return static_cast<int>(hud_.ant_health().style);
         case gm::kHealthChanges:   return menu_settings_.health_changes ? 1 : 0;
         case gm::kShowPing:        return menu_settings_.show_ping ? 1 : 0;
+        case gm::kScreenshotFolder: return menu_settings_.screenshot_dir.empty() ? 0 : 1;
+        case gm::kScreenshotCursor: return menu_settings_.include_cursor_in_screenshots ? 1 : 0;
         case gm::kShowFps:         return menu_settings_.show_fps ? 1 : 0;
         case gm::kGraphicsQuality: return std::clamp<int32_t>(menu_settings_.graphics_quality, 0, 3);
         case gm::kShadows:         return menu_settings_.shadows ? 1 : 0;
@@ -479,6 +483,21 @@ bool Application::game_menu_set(int id, int value, bool save) {
                 connections_open_ = false;
                 connections_press_ = false;
             }
+            return true;
+#if !defined(__EMSCRIPTEN__)
+        case gm::kScreenshotFolder: {
+            if (!save || (value != 0 && value != 1)) return false;
+            const auto folder = value == 0 ? std::string{} : pick_screenshot_folder(window_);
+            if (value == 1 && folder.empty()) return false;
+            menu_settings_.screenshot_dir = folder;
+            menu_settings_.write(config_store_, id);
+            return true;
+        }
+#endif
+        case gm::kScreenshotCursor:
+            if (value != 0 && value != 1) return false;
+            menu_settings_.include_cursor_in_screenshots = value != 0;
+            if (save) menu_settings_.write(config_store_, id);
             return true;
         case gm::kShowFps:
             if (value != 0 && value != 1) return false;                                  // (neither On nor Off)
@@ -822,19 +841,19 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ants_set_web_render_resolution(int width, i
     if (g_web_app != nullptr) g_web_app->apply_web_render_resolution(width, height);
 }
 
-// Active hotkey chord (UTF-8 C string) for action id 0..10 ("" for invalid id or no game); read with UTF8ToString.
+// Active hotkey chord (UTF-8 C string) for action id ("" for invalid id or no game); read with UTF8ToString.
 extern "C" EMSCRIPTEN_KEEPALIVE const char* ants_hotkey_get(int id) {
     static const std::string none;
     return g_web_app == nullptr ? none.c_str() : g_web_app->game_menu_hotkey_get(id).c_str();
 }
 
-// Rebinds action id 0..10 to `chord` (e.g. "Ctrl+S", "G", "F2"). Returns 0 = invalid/reserved, 1 = bound, 2 = swapped.
+// Rebinds action id to `chord` (e.g. "Ctrl+S", "G", "F2"). Returns 0 = invalid/reserved, 1 = bound, 2 = swapped.
 extern "C" EMSCRIPTEN_KEEPALIVE int ants_hotkey_set(int id, const char* chord) {
     if (g_web_app == nullptr || chord == nullptr) return 0;
     return g_web_app->game_menu_hotkey_set(id, std::string(chord));
 }
 
-// Resets a single hotkey action id 0..10 back to its factory default; returns 1 on success.
+// Resets a single hotkey action id back to its factory default; returns 1 on success.
 extern "C" EMSCRIPTEN_KEEPALIVE int ants_hotkey_reset(int id) {
     return (g_web_app != nullptr && g_web_app->game_menu_hotkey_reset(id)) ? 1 : 0;
 }

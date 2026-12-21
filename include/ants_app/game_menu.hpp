@@ -54,6 +54,8 @@ enum RowId : int {
     kGamepadGlyphs = 42,    // Controller button prompt glyph family (Auto, Xbox, PlayStation, Nintendo), both desktop and web, remembered under `gamepad_glyphs`
     kAutoPlayPotg = 43,     // Automatically play Play of the Game highlight clip on match end (default On), both desktop and web, remembered under `auto_play_potg`
     kAttackAlerts = 44,     // Automatic minimap under-attack pulses and off-screen alert audio cues (default On), both desktop and web, remembered under `attack_alerts`
+    kScreenshotFolder = 46,
+    kScreenshotCursor = 45, // Native screenshot hotkeys omit the cursor by default.
 };
 inline constexpr const char* kDefaultWebResolution = "auto";
 inline constexpr int32_t kDefaultFpsLimit = 0;  // 0 = Unlimited (tear-free VSync on desktop, native rAF on web)
@@ -198,6 +200,8 @@ struct MenuSettings {
     health::Setting ant_health{};   // which ants wear a mark and how: hurt ants, a bar, for everybody until they choose
     bool health_changes{true};      // the damage and heal numbers (docs/VIEW_AND_HUD.md, "Damage and heal numbers"): on until a player switches them off
     bool show_ping{false};          // "ping NN ms" in the corner of a network game (docs/MULTIPLAYER.md): off until a player switches it on
+    std::string screenshot_dir;
+    bool include_cursor_in_screenshots{false};
     bool show_fps{false};           // the frame rate and its graph in the corner: off until a player switches it on (the version stays)
     int32_t cursor_size{50};        // 3D pointer size slider, 0 .. 99 (0 -> 18 px, 50 -> 32 px, 99 -> 64 px @ 1x DPI)
     int32_t graphics_quality{kDefaultGraphicsQuality};  // 3D graphics quality preset: 0 = Low, 1 = Medium, 2 = High, 3 = Ultra (default Medium on web unless GPU-detected, High on desktop)
