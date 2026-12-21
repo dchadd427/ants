@@ -839,6 +839,7 @@ void HUD::render_marquee_box(IRenderer& renderer) {
 void HUD::render_hill_orders(IRenderer& renderer, const sim::WorldState& world,
                              const ViewportCamera& camera, const LayoutRect* radar) const {
     if (view_only_ || local_player_id_ >= world.hill_orders.size() || !world.width || !world.height) return;
+    if (selected_base_team_id_ != local_player_id_) return;
     const auto& orders = world.hill_orders[local_player_id_];
     if (orders.rally.x < 0 && orders.queue.x < 0) return;
     const auto color = team_colors::minimap_fill(local_player_id_, custom_team_colors_);
@@ -856,17 +857,15 @@ void HUD::render_hill_orders(IRenderer& renderer, const sim::WorldState& world,
             return;
         }
         camera.world_to_screen(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE + 16, x, y);
-        if (panel_mode(world) == PanelMode::Base && selected_base_team_id_ == local_player_id_) {
-            for (const auto& hill : world.anthills) {
-                if (hill.team_id != local_player_id_) continue;
-                int32_t hx = 0, hy = 0;
-                camera.world_to_screen((hill.x + 1) * TILE_SIZE + 16, (hill.y + 1) * TILE_SIZE + 16, hx, hy);
-                const int steps = std::max(std::abs(x - hx), std::abs(y - hy)) / 10;
-                for (int i = 1; i < steps; ++i) {
-                    const double f = static_cast<double>(i) / steps;
-                    renderer.fill_rect(hx + static_cast<int>((x - hx) * f), hy + static_cast<int>((y - hy) * f),
-                                       2, 2, {color.r, color.g, color.b, 160});
-                }
+        for (const auto& hill : world.anthills) {
+            if (hill.team_id != local_player_id_) continue;
+            int32_t hx = 0, hy = 0;
+            camera.world_to_screen((hill.x + 1) * TILE_SIZE + 16, (hill.y + 1) * TILE_SIZE + 16, hx, hy);
+            const int steps = std::max(std::abs(x - hx), std::abs(y - hy)) / 10;
+            for (int i = 1; i < steps; ++i) {
+                const double f = static_cast<double>(i) / steps;
+                renderer.fill_rect(hx + static_cast<int>((x - hx) * f), hy + static_cast<int>((y - hy) * f),
+                                   2, 2, {color.r, color.g, color.b, 160});
             }
         }
         if (queue) {
