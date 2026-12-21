@@ -2450,6 +2450,17 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
                     self.assertAlmostEqual(info["bbox_min"][1], 0.0, places=3, msg=f"{pid} {lod_name} not grounded")
                     self.assertGreaterEqual(max(info["dimensions"][0], info["dimensions"][2]), 0.78, f"{pid} {lod_name} span")
                     self.assertGreaterEqual(info["triangles"], 5900, f"{pid} {lod_name} sculpted triangle count")
+                    if pid == "pu_comb":
+                        # The harness rests on all four tips with its buckle above the map pivot.
+                        np.testing.assert_allclose(info["bbox_min"], [-0.44134, 0, -0.39425], atol=1e-4)
+                        np.testing.assert_allclose(info["bbox_max"], [0.44134, 0.43241, 0.39425], atol=1e-4)
+                        points = np.vstack([p.positions for p in sc.all_parts()])
+                        for sx in (-1, 1):
+                            for sz in (-1, 1):
+                                tip = (sx * points[:, 0] > 0.28) & (sz * points[:, 2] > 0.22)
+                                self.assertAlmostEqual(float(points[tip, 1].min()), 0.0, places=4)
+                        self.assertLessEqual(info["triangles"], 10000)
+                        self.assertLessEqual(info["vertices"], 6000)
                     pu_sizes[pid] = list(info["dimensions"])
                     used = set(info["materials"])
                     all_used_mats |= used
