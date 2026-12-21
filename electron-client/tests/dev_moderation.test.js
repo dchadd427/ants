@@ -135,3 +135,29 @@ test('#518 Rooms forwards a fresh pass to the game API only after role and CSRF 
   assert.notEqual(calls[0]['x-ants-admin-pass'], calls[1]['x-ants-admin-pass']);
   assert.match(calls[1]['x-ants-csrf'], /^[a-f0-9]{32}$/);
 });
+
+for (const scope of ['account', 'ip', 'both', 'guest']) {
+  test('#560 private suspension and independent unban for ' + scope, async t => {
+    const { api, player, connect } = await setup(t);
+    const call = (action, body) => api('/hub/admin/api/' + action, body);
+    const peer = await connect(scope === 'guest' ? undefined : player);
+    const bye = peer.next('bye');
+    const body = scope === 'guest' ? { ref: (await call('bans')).online[0].ref, scope: 'ip' } : { account: 'Player', scope };
+    assert.equal((await call('ban', body)).status, 200);
+    const denied = { t: 'bye', why: 'banned', seconds: 0 };
+    assert.deepEqual(await bye, denied);
+    assert.deepEqual((await connect(player)).first, denied);
+    const { guests, bans } = await call('bans');
+    assert.equal(guests.length, Number(scope !== 'account'));
+    assert.equal(bans.length, Number(scope === 'account' || scope === 'both'));
+    if (guests.length) {
+      assert.deepEqual((await connect()).first, denied);
+      assert.equal((await call('unban', { ref: guests[0].ref })).status, 200);
+    }
+    if (bans.length) {
+      assert.deepEqual((await connect(player)).first, denied);
+      assert.equal((await call('unban', { account: bans[0].ref })).status, 200);
+    }
+    assert.equal((await connect(player)).first.t, 'welcome');
+  });
+}

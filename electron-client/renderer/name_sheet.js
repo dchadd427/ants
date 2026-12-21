@@ -155,7 +155,7 @@
       case 'nick':
         return 'Choose a nickname first before adding a clan tag.';
       case 'banned':
-        return 'This account cannot change its nickname or clan tag.';
+        return 'Your access to Ants & Uncles has been suspended.';
       default:
         return 'That value cannot be used right now.';
     }

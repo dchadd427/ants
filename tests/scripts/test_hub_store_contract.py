@@ -438,6 +438,15 @@ class Contract(unittest.TestCase):
 
     # ---- bans ----
 
+    def test_combined_ban_can_be_lifted_in_either_order(self):
+        self.store.ban("1001", "me", "alice", address="address")
+        self.assertTrue(self.store.unban("1001"))
+        self.assertEqual(list(self.store.ip_bans()), [("address", "alice")])
+        self.store.set_ip_ban("address", None, None)
+        self.assertFalse(self.store.ip_bans())
+        self.store.set_ip_ban("address", "Guest", None)
+        self.assertFalse(self.store.is_banned("1001"))
+
     def test_a_ban_stays_until_it_is_lifted(self):
         self.assertFalse(self.store.is_banned("1001"))
         self.assertFalse(self.store.unban("1001"))

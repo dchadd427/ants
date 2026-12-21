@@ -8105,7 +8105,7 @@
       case 'rate': return 'Slow down — you are sending messages too quickly.';
       case 'quota': return 'You reached your hourly or daily chat limit.';
       case 'muted': return 'You are currently muted in global chat.';
-      case 'banned': return 'Your account cannot send messages in global chat.';
+      case 'banned': return 'Your access to Ants & Uncles has been suspended.';
       case 'young': return 'Your Discord account must be at least 7 days old to chat.';
       case 'long': return 'That message is too long.';
       case 'empty': return 'Cannot send an empty message.';
@@ -8764,20 +8764,20 @@
     const seconds = Number.isInteger(msg.seconds) && msg.seconds >= 0 ? msg.seconds : (kicked ? 60 : 0);
     const deadline = Date.now() + seconds * 1000;
     const dialog = el('dialog', 'moderation-dialog');
-    const heading = el('h2', '', kicked ? 'You have been kicked from the server' : 'You are banned');
+    const heading = el('h2', '', kicked ? 'You have been kicked from the server' : 'Access suspended');
     heading.id = 'moderationNoticeTitle';
     dialog.setAttribute('aria-labelledby', heading.id);
     dialog.setAttribute('role', 'alertdialog');
-    const reason = el('p', '', msg.reason || (signBackIn ? 'A moderator signed you out.' :
-      kicked ? 'A moderator ended your guest session.' :
-      msg.guest ? 'An administrator blocked guest access from your IP address.' : 'An administrator blocked your account.'));
+    const reason = el('p', '', kicked
+      ? (msg.reason || (signBackIn ? 'A moderator signed you out.' : 'A moderator ended your guest session.'))
+      : 'Your access to Ants & Uncles has been suspended.');
     const status = el('p');
     const retry = el('button', 'btn-sm btn-gold-outline prompt-btn-full', signBackIn ? 'Sign Back In' : 'Reconnect');
     const tick = () => {
       const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
       retry.disabled = left > 0;
       if (!left) {
-        status.textContent = seconds ? 'You can try again now.' : 'No expiry. Reconnect after an administrator lifts the ban.';
+        status.textContent = seconds ? 'You can try again now.' : 'Reconnect once your access is restored.';
         return;
       }
       const hours = Math.floor(left / 3600);

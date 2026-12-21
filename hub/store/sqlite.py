@@ -150,6 +150,8 @@ class Store(StoreBase):
                 CREATE INDEX IF NOT EXISTS modlog_at ON modlog (at);
                 PRAGMA user_version = 4;
                 COMMIT;""")
+        if self.has_guest_bans() and "name" not in [r[1] for r in self.db.execute("PRAGMA table_info(guest_bans)")]:
+            self.db.execute("ALTER TABLE guest_bans ADD COLUMN name TEXT NOT NULL DEFAULT ''")
         if "tag" not in [r[1] for r in self.db.execute("PRAGMA table_info(lines)")]:
             self.db.execute("ALTER TABLE lines ADD COLUMN tag TEXT NOT NULL DEFAULT ''")        # (the tag that the author had when it wrote the line, docs/HUB_NICKNAMES.md: additive, an earlier hub never looks at it)
         if "kind" not in [r[1] for r in self.db.execute("PRAGMA table_info(sessions)")]:
@@ -1667,8 +1669,10 @@ class Store(StoreBase):
         row = self.db.execute("SELECT until FROM mutes WHERE account = ?", (account,)).fetchone()
         return row[0] if row and row[0] > self.clock() else 0
 
-    def ban(self, account, by, name="", note=None):
+    def ban(self, account, by, name="", note=None, *, address=None):
         with self.transaction():
+            if address:
+                self._write_ip_ban(address, name)
             self.count_restriction()
             self.db.execute("INSERT OR REPLACE INTO bans (account, at, by, name) VALUES (?, ?, ?, ?)", (account, int(self.clock()), by, name))
             self.drop_picture(self.ref(account))                    # (a banned account is a guest in the list: it shows no picture, and none is fetched while the ban stands)
@@ -1686,6 +1690,23 @@ class Store(StoreBase):
                 self.write_note(note)
             return done
 
+    def ip_bans(self):
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ip_bans'").fetchone():
+            return []
+        return self.db.execute("SELECT address, name FROM ip_bans").fetchall()
+
+    def _write_ip_ban(self, address, name):
+        self.db.execute("CREATE TABLE IF NOT EXISTS ip_bans (address TEXT PRIMARY KEY, name TEXT NOT NULL)")
+        if name is None:
+            self.db.execute("DELETE FROM ip_bans WHERE address = ?", (address,))
+        else:
+            self.db.execute("INSERT OR REPLACE INTO ip_bans (address, name) VALUES (?, ?)", (address, name))
+
+    def set_ip_ban(self, address, name, note):
+        with self.transaction():
+            self._write_ip_ban(address, name)
+            self.write_note(note)
+
     def has_guest_bans(self):
         return self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'guest_bans'").fetchone() is not None
 
@@ -1693,14 +1714,14 @@ class Store(StoreBase):
         if not self.has_guest_bans():
             return []
         self.db.execute("DELETE FROM guest_bans WHERE until > 0 AND until <= ?", (int(self.clock()),))
-        return self.db.execute("SELECT address, until FROM guest_bans").fetchall()
+        return self.db.execute("SELECT address, until, name FROM guest_bans").fetchall()
 
-    def set_guest_ban(self, address, until, note):
+    def set_guest_ban(self, address, until, note, name=""):
         with self.transaction():
-            self.db.execute("CREATE TABLE IF NOT EXISTS guest_bans (address TEXT PRIMARY KEY, until INTEGER NOT NULL)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS guest_bans (address TEXT PRIMARY KEY, until INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '')")
             self.db.execute("DELETE FROM guest_bans WHERE address = ? OR (until > 0 AND until <= ?)", (address, int(self.clock())))
             if until is not None:
-                self.db.execute("INSERT INTO guest_bans (address, until) VALUES (?, ?)", (address, until))
+                self.db.execute("INSERT INTO guest_bans (address, until, name) VALUES (?, ?, ?)", (address, until, name))
             self.write_note(note)
 
     def is_banned(self, account):

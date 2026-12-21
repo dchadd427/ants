@@ -223,8 +223,11 @@ class GuestModeration(Powers):
             self.assertIsNone(self.w.chat.parse("/ban %s %s" % (self.target, invalid)))
         self.say(self.admin, "/ban " + self.target + " 17")
         self.assertEqual(self.reader.kinds("bye")[0]["seconds"], 1020)
+        shown = next(self.w.chat.guest_rows(True))["name"]
+        self.w.chat.guest_ban_names.clear()
         self.w.chat.guest_bans.clear()
         self.w.chat.restore_guest_bans(self.w.store.guest_bans())
+        self.assertEqual(next(self.w.chat.guest_rows(True))["name"], shown)
         self.assertTrue(self.w.chat.guest_banned(self.reader.key))
         self.w.clock.now += 1020
         self.assertFalse(self.w.chat.guest_banned(self.reader.key))
@@ -376,7 +379,7 @@ class TheCommands(Powers):
         self.w.store.add_session("k1", "1002", "bob", 3600, 10, 100)
         self.say(self.admin, "/ban bob")
         for peer in (self.bob, second):
-            self.assertEqual((peer.closed, peer.kinds("bye")), ((1000, "banned"), [{"t": "bye", "why": "banned", "seconds": 0, "guest": False}]))
+            self.assertEqual((peer.closed, peer.kinds("bye")), ((1000, "banned"), [{"t": "bye", "why": "banned", "seconds": 0}]))
         self.assertTrue(self.w.store.is_banned("1002"))
         self.assertIsNotNone(self.w.store.session("k1"))
         again = self.w.join(BOB)
@@ -1732,7 +1735,7 @@ class TheLiveHub(LiveTest):
         guest, welcome = self.connect(None)
         admin.say("/ban guest:g%d" % welcome["me"])
         self.drain_until(admin, "ok")
-        self.assertIn({"t": "bye", "why": "banned", "seconds": 3600, "guest": True}, wait_frames(guest, "bye"))
+        self.assertIn({"t": "bye", "why": "banned", "seconds": 3600}, wait_frames(guest, "bye"))
         self.denied(None, "banned")
         self.assertEqual(self.game_status("1003:player"), 204)
         _, signed_in = self.connect("1003:player")
@@ -1772,7 +1775,7 @@ class TheLiveHub(LiveTest):
         other, _ = self.connect("1004:other")
         admin1.say("/ban victim")
         self.drain_until(admin1, "ok")
-        self.assertIn({"t": "bye", "why": "banned", "seconds": 0, "guest": False}, wait_frames(victim, "bye"))
+        self.assertIn({"t": "bye", "why": "banned", "seconds": 0}, wait_frames(victim, "bye"))
         seen = wait_frames(other, "line")
         self.assertIn("victim was banned.", [m.get("text") for m in seen])
         admin1.say("/bans")

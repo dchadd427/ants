@@ -181,7 +181,7 @@ function world(overrides) {
             const bot = (e) => String(e.action).indexOf('bot_') === 0, room = (e) => String(e.action).indexOf('room_') === 0;
             return reply(200, { entries: w.audit.filter((e) => kind === 'bots' ? bot(e) : kind === 'rooms' ? room(e) : kind === 'maps' ? !bot(e) && !room(e) : true), untrusted: true, untrusted_fields: ['who', 'target', 'detail'] });
         }
-        if (url === '/hub/admin/api/bans') return reply(200, { bans: w.bans, guests: w.guestBans, untrusted: true, untrusted_fields: ['name', 'by_name'] });
+        if (url === '/hub/admin/api/bans') return reply(200, { bans: w.bans, guests: w.guestBans, online: w.online, untrusted: true, untrusted_fields: ['name', 'by_name'] });
         if (url === '/hub/admin/api/mutes') return reply(200, { mutes: w.mutes, guests: w.guestMutes, untrusted: true, untrusted_fields: ['name', 'by_name'] });
         if (url === '/hub/admin/api/hidden') return reply(200, { hidden: w.hidden, untrusted: true, untrusted_fields: ['name'] });
         if (url === '/hub/admin/api/imagesoff') return reply(200, { imagesoff: w.imagesoff, untrusted: true, untrusted_fields: ['name', 'by_name'] });
@@ -1106,7 +1106,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         w.calls.length = 0;
         await press(app, 'Ban');
         same('Ban asks first: nothing is sent, the question names the account as typed, says what a ban is and offers Cancel and Ban (the focus is on Cancel)', [w.calls.length, texts(app, '.dlg h2'), texts(app, '.dlg .srcrow .nm'), texts(app, '.dlg .sm'), texts(app, '.dlg .lead'), texts(app, '.dlg-foot button'), doc.activeElement === all(app, '.dlg-foot button')[0]],
-            [0, ['Ban clover.4782?'], ['clover.4782'], ['as typed in the Username box'], ['This account will lose access to chat, lobbies and matches until an admin lifts the ban.'], ['Cancel', 'Ban'], true]);
+            [0, ['Ban clover.4782?'], ['clover.4782'], ['as typed in the Username box'], ['Bans last until lifted. An IP ban affects everyone on the current address, including guests.'], ['Cancel', 'Ban Account', 'Ban IP', 'Ban Both (Account + IP)'], true]);
         same('the question is a modal dialog with its name, the name in it is typed text and the red button is Ban', [all(app, '.dlg')[0].getAttribute('role'), all(app, '.dlg')[0].getAttribute('aria-modal'), all(app, '.dlg')[0].getAttribute('aria-labelledby'), all(app, '.dlg [data-untrusted]').map((n) => n.getAttribute('data-untrusted')), all(app, '.dlg-foot button')[1].className.indexOf('bad') > 0], ['dialog', 'true', 'dlg-title', ['typed-text', 'typed-text'], true]);
         check('the page behind the question is inert and the question is not', all(app, '.cgrid')[0].getAttribute('inert') !== null || all(app, '.p-form')[0].getAttribute('inert') !== null, 'the form is behind the question');
         check('the title block and the tabs are inert too, and the box is not', all(app, '.pt')[0].getAttribute('inert') !== null && all(app, '.atabs')[0].parentNode.getAttribute('inert') !== null && all(app, '.dlg')[0].getAttribute('inert') === null && all(app, '.scrim')[0].getAttribute('inert') === null);
@@ -1123,13 +1123,13 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         await backdrop(app, 'scrim', 'scrim');
         same('a press on the dimmed page is Cancel', [all(app, '.dlg').length, w.calls.length], [0, 0]);
         await press(app, 'Ban');
-        const go = all(app, '.dlg-foot button')[1];
+        const go = all(app, '.dlg-foot button')[3];
         const tabAt = (node, shift) => { node.focus(); return doc.key('Tab', { shiftKey: !!shift }); };
         let e = tabAt(go, false);
         check('Tab from the last button goes to the first and is held, Shift+Tab goes the other way', e.prevented && doc.activeElement === all(app, '.dlg-foot button')[0] && tabAt(all(app, '.dlg-foot button')[0], true).prevented && doc.activeElement === go);
-        await press(app, 'Ban', 1);
+        await press(app, 'Ban Account');
         const post = w.calls.filter((c) => c.method === 'POST');
-        same('the red Ban sends the call, once: the username as typed, the hub\'s token', [post.length, post[0].url, post[0].body, post[0].headers['X-Ants-Csrf']], [1, '/hub/admin/api/ban', { account: 'clover.4782' }, 'hub-token-1']);
+        same('the red Ban sends the call, once: the username as typed, the hub\'s token', [post.length, post[0].url, post[0].body, post[0].headers['X-Ants-Csrf']], [1, '/hub/admin/api/ban', { account: 'clover.4782', scope: 'account' }, 'hub-token-1']);
         same('and the question is gone, the line says it is done, the lists are asked again', [all(app, '.dlg').length, texts(app, '.panel .msg'), w.calls.filter((c) => c.url === '/hub/admin/api/bans').length, all(app, '.cgrid .cc').length], [0, ['Done: clover.4782 is banned.'], 1, 2]);
     }
     // ---- a question ignores its confirm button for the first half second: the second click of a double click is no answer
@@ -1141,10 +1141,10 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         w.calls.length = 0;
         guard.step = 100;
         await press(app, 'Ban');
-        await press(app, 'Ban', 1);
+        await press(app, 'Ban Account');
         same('Ban question: a press on the red Ban 100 ms after it opened sends nothing and the question stays', [w.calls.filter((c) => c.method === 'POST').length, all(app, '.dlg').length], [0, 1]);
         guard.step = 600;
-        await press(app, 'Ban', 1);
+        await press(app, 'Ban Account');
         same('Ban question: the same press 600 ms after it opened is an answer', [w.calls.filter((c) => c.method === 'POST').map((c) => c.url), all(app, '.dlg').length], [['/hub/admin/api/ban'], 0]);
         type(app, 'cm-user', 'clover.4782');
         guard.step = 100;
@@ -1165,6 +1165,28 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
             same(label + ' question: 600 ms after it opened it is an answer', [m.w.calls.filter((c) => c.method === 'POST').map((c) => c.url.replace(/[0-9a-f]{32}/, '<id>')), all(m.app, '.dlg').length], [['/admin/api/maps/<id>' + url], 0]);
             guard.step = 1000;
         }
+    }
+    for (const [label, scope] of [['Ban IP', 'ip'], ['Ban Both (Account + IP)', 'both']]) {
+        const w = world({});
+        const { app } = await open(w);
+        await section(app, 'Moderation');
+        same('Account scope badges', texts(app, '.p-banned .ban-scope'), ['Account', 'Account', 'Account']);
+        all(app, '.p-form input')[0].value = 'clover.4782';
+        await press(app, 'Ban');
+        await press(app, label);
+        same('Explicit ' + scope, w.calls.filter(c => c.method === 'POST').map(c => c.body), [{ account: 'clover.4782', scope }]);
+    }
+    {
+        const w = world({ bans: [], online: [{ ref: 'guest:g7', name: '<b>Guest</b>' }],
+            guestBans: [{ ref: 'ip:a', name: 'Guest 123456', address: 'example-address', until: 0 }] });
+        const { app } = await open(w);
+        await section(app, 'Moderation');
+        same('Guest name, IP badge and address', [texts(app, '.p-banned .pn'), texts(app, '.ban-scope'), texts(app, '.ban-address')],
+            [['Guest 123456'], ['IP'], ['example-address']]);
+        await press(app, 'Ban IP');
+        same('Guest only offers IP', texts(app, '.dlg-foot button'), ['Cancel', 'Ban IP']);
+        await press(app, 'Ban IP', 1);
+        same('Guest is selected by live reference', w.calls.filter(c => c.method === 'POST').map(c => c.body), [{ ref: 'guest:g7', scope: 'ip' }]);
     }
     // Guest restrictions use their opaque reference, even when the visible name resembles markup.
     {
@@ -1276,7 +1298,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
                 ['the lists', 'GET /hub/admin/api/bans', async (app) => { await section(app, 'Moderation'); }],
                 ['the token', 'GET /hub/admin/api/me', async (app) => { await section(app, 'Moderation'); }],
                 ['Mute', 'POST /hub/admin/api/mute', async (app) => { await section(app, 'Moderation'); type(app, 'cm-user', 'hazel_b'); await press(app, 'Mute'); }],
-                ['Ban', 'POST /hub/admin/api/ban', async (app) => { await section(app, 'Moderation'); type(app, 'cm-user', 'hazel_b'); await press(app, 'Ban'); await press(app, 'Ban', 1); }],
+                ['Ban', 'POST /hub/admin/api/ban', async (app) => { await section(app, 'Moderation'); type(app, 'cm-user', 'hazel_b'); await press(app, 'Ban'); await press(app, 'Ban Account'); }],
                 ['Unban', 'POST /hub/admin/api/unban', async (app) => { await section(app, 'Moderation'); await press(app, 'Unban'); }],
                 ['the log', 'GET /hub/admin/api/modlog', async (app) => { await section(app, 'Log'); }],
                 ['the status', 'GET /hub/admin/api/status', async (app) => { await section(app, 'Status'); }]]) {

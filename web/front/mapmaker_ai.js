@@ -11,7 +11,7 @@
     'use strict';
 
     var DAYS = [7, 30, 90], MAX_NAME = 40, ACTIVITY = 4, KINDS = [['edit', 'Look and edit', 'Read the map, change it (undo always works) and save a draft.'], ['read', 'Look only', 'Read the map and run the checks. It cannot change anything.']];
-    var STATES_OFF = { ai_off: 'Connecting an AI is not switched on here yet.', login: 'Log in with Discord to connect an AI.', banned: 'This account cannot make keys.', rate: 'Too many tries: wait a moment and try again.' };
+    var STATES_OFF = { ai_off: 'Connecting an AI is not switched on here yet.', login: 'Log in with Discord to connect an AI.', banned: 'Your access to Ants & Uncles has been suspended.', rate: 'Too many tries: wait a moment and try again.' };
     var BYE = { replaced: 'Another tab took the AI\u2019s place, so this one is off.', idle: 'No call for an hour, so this tab was turned off.', 'logged out': 'You were logged out, so this tab was turned off.', 'the login ran out': 'Your login ran out, so this tab was turned off.', silent: 'The connection went quiet, so this tab was turned off.', 'the hub restarts': 'The site restarted, so this tab was turned off.' };
 
     function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }

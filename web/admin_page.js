@@ -766,6 +766,10 @@
             list.forEach(function (x) {
                 var r = el('div', 'prow');
                 add(r, add(el('div'), personName(x), line(x)), button(label, '', function () { onPress(x); }));
+                if (label === 'Unban') {
+                    add(r.children[0], el('span', 'ban-scope', x.guest ? 'IP' : 'Account'));
+                    if (x.address && x.address !== x.name) add(r.children[0], typed('span', 'ban-address', x.address));
+                }
                 add(box, r);
             });
             return box;
@@ -798,12 +802,13 @@
             });
             add(minutes.box, el('div', 'fh', '1 to ' + MAX_MINUTES + ' (one week). A mute ends by itself.'));
             var banButton = button('Ban', 'big bad', function () { askBan(); });
+            var guestBox = el('div');
             var form = panel('Mute or ban someone');
             form.className += ' p-form';
-            add(form, msgBox, user.box, minutes.box, add(el('div', 'acts'), button('Mute', 'big', function () { mute(); }), banButton));
+            add(form, msgBox, user.box, minutes.box, add(el('div', 'acts'), button('Mute', 'big', function () { mute(); }), banButton), guestBox);
 
             // the lists, and the box that hides a picture
-            var banned = panel('Banned', 'Bans block chat, lobbies and matches. Guest IP bans apply to guests sharing the address.'), muted = panel('Muted', 'Muted players can play but cannot send chat messages.'), pics = panel('Hide a picture', 'Hides a person’s Discord picture in the chat; their letter shows instead.');
+            var banned = panel('Banned', 'Bans block chat, lobbies and matches. IP bans affect everyone sharing the address. Guest IP restrictions apply only to guests.'), muted = panel('Muted', 'Muted players can play but cannot send chat messages.'), pics = panel('Hide a picture', 'Hides a person’s Discord picture in the chat; their letter shows instead.');
             banned.className += ' p-banned';
             muted.className += ' p-muted';
             pics.className += ' p-pics';
@@ -844,7 +849,7 @@
             function activeRows(r, key) {
                 if (r.status !== 200 || !r.json || !Array.isArray(r.json[key]) || (r.json.guests && !Array.isArray(r.json.guests))) return null;
                 return r.json[key].concat((r.json.guests || []).map(function (x) {
-                    return { guest: true, ref: x.ref, name: x.name, until: x.until };
+                    return { guest: true, address: x.address, ref: x.ref, name: x.name, until: x.until };
                 }));
             }
             function drawActive(bans, mutes) {
@@ -862,7 +867,7 @@
                 }
                 paint(bannedBox, banned.children[0], 'Banned', bans && bans.filter(active), 'Nobody is banned.', function (rows) {
                     return personRows(rows, 'Unban', function (x) {
-                        if (x.guest) return guestLine(x, 'Guest IP');
+                        if (x.guest) return guestLine(x, x.ref.indexOf('ip:') === 0 ? 'IP' : 'Guest IP');
                         return add(el('div', 'ps'), doc.createTextNode('banned ' + AntsTime.whenText(x.at, now, true) + ' · by '), byNode(x));
                     }, function (x) { rowChange('unban', x, 'is unbanned'); });
                 });
@@ -895,6 +900,13 @@
                     for (var i = 0; i < rs.length; i++) if (refused(rs[i])) return;
                     var hidden = rs[2].status === 200 ? rs[2].json.hidden || [] : null, imagesOff = rs[3].status === 200 ? rs[3].json.imagesoff || [] : null;
                     var now = env.now();
+                    guestBox.textContent = '';
+                    var online = rs[0].json && rs[0].json.online;
+                    if (Array.isArray(online) && online.length) {
+                        add(guestBox, el('h3', null, 'Online guests'), personRows(online, 'Ban IP', function (x) {
+                            return el('div', 'ps', x.ref);
+                        }, function (x) { askBan(x, doc.activeElement); }));
+                    }
                     drawActive(activeRows(rs[0], 'bans'), activeRows(rs[1], 'mutes'));
                     paint(hiddenBox, hiddenHead, 'Hidden now', hidden, 'No picture is hidden.', function (rows) {
                         return personRows(rows, 'Show again', function () { return el('div', 'ps', 'picture hidden'); }, function (x) { rowChange('pic', x, 'has the picture shown again'); });
@@ -934,6 +946,7 @@
                 var e = r.json && r.json.error;
                 if (r.status === 404 && e === 'who') return ['No account has the username “', who, '”. Check the spelling in the lists below.'];
                 if (r.status === 403 && e === 'power') return ['You may not do that to this person.'];
+                if (r.status === 409 && e === 'offline') return ['An IP ban needs one current address. Refresh and check the player is online.'];
                 if (r.status === 409 && e === 'bad') {
                     var words = { ban: ' is banned already.', unban: ' is not banned.', unmute: ' is not muted.', nopic: ': the picture is hidden already.', pic: ': the picture is not hidden.', noimages: ': image posting is taken away already.', images: ': image posting is not taken away.' };
                     return [who, words[name] || ': nothing changed.'];
@@ -972,9 +985,9 @@
                 if (!a) return;
                 change('nopic', { account: a.account }, typed('span', null, a.shown), 'has the picture hidden', picUser.input);
             }
-            // The question before a ban: the name as it was typed, then Cancel or the red Ban
-            function askBan() {
-                var a = named(user.input);
+            // Confirm the named target before choosing which restrictions to apply.
+            function askBan(guest, opener) {
+                var a = guest ? { shown: guest.name } : named(user.input);
                 if (!a || st.keyOff) return;
                 var dlg = el('div', 'dlg');
                 dlg.setAttribute('role', 'dialog');
@@ -984,18 +997,33 @@
                 h.id = 'dlg-title';
                 add(h, doc.createTextNode('Ban '), typed('span', null, a.shown), doc.createTextNode('?'));
                 var src = el('div', 'srcrow');
-                add(src, add(el('div'), typed('div', 'nm', a.shown), el('div', 'sm', 'as typed in the Username box')));
-                add(dlg, add(el('div', 'dlg-in'), h, src, el('div', 'lead', 'This account will lose access to chat, lobbies and matches until an admin lifts the ban.')));
+                add(src, add(el('div'), typed('div', 'nm', a.shown), el('div', 'sm', guest ? guest.ref : 'as typed in the Username box')));
+                add(dlg, add(el('div', 'dlg-in'), h, src, el('div', 'lead', 'Bans last until lifted. An IP ban affects everyone on the current address, including guests.')));
                 var shell, opened = tick();
                 function closeAsk() {
                     if (st.keyOff) { st.keyOff(); st.keyOff = null; }
                     if (shell.node.parentNode) shell.node.parentNode.removeChild(shell.node);
                     clearInert();
-                    banButton.focus();
+                    (opener || banButton).focus();
                 }
                 var cancel = button('Cancel', 'ghost', closeAsk);
-                var go = button('Ban', 'bad', function () { if (tick() - opened < ASK_DELAY) return; closeAsk(); change('ban', { account: a.account }, typed('span', null, a.shown), 'is banned', user.input); });
-                add(dlg, add(el('div', 'dlg-foot'), cancel, go));
+                function choice(label, scope) {
+                    return button(label, 'bad', function () {
+                        if (tick() - opened < ASK_DELAY) return;
+                        closeAsk();
+                        var body = guest ? { ref: guest.ref, scope: scope } : { account: a.account, scope: scope };
+                        change('ban', body, typed('span', null, a.shown), 'is banned', guest ? null : user.input);
+                    });
+                }
+                var foot = add(el('div', 'dlg-foot'), cancel);
+                var go = choice('Ban IP', 'ip');
+                if (!guest) add(foot, choice('Ban Account', 'account'));
+                add(foot, go);
+                if (!guest) {
+                    go = choice('Ban Both (Account + IP)', 'both');
+                    add(foot, go);
+                }
+                add(dlg, foot);
                 shell = questionBox(dlg, cancel, go, closeAsk);
                 add(host, shell.node);
                 inertOthers(shell.node);

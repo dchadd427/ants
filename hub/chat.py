@@ -112,6 +112,8 @@ class Chat:
         self.end_logins = None                      # end_logins(account=...): the hub's call that closes every socket of an account (a logout's and a forget's too); the hub sets it
         self.on_command_error = None                # called with the error when a command that waited for a lookup failed for a bug (the hub logs its class)
         self.kicks = {}  # (account or address, key) -> monotonic deadline
+        self.ip_bans = {}  # address -> display name, all sessions
+        self.guest_ban_names = {}
         self.guest_bans = {}  # address bucket -> monotonic deadline, guests only
         self.busy = {}                              # peer -> the task of its command that waits for a lookup of roles (one at a time for a socket)
         self.bg_tasks = set()                       # background tasks spawned by MariaDB callbacks (cancelled on hub stop)
@@ -1047,7 +1049,7 @@ class Chat:
         guest = who is None
         key = ("address", address) if guest else ("account", who.account_id)
         if banned or (guest and self.guest_banned(address)):
-            end = self.guest_bans[address] if guest else math.inf
+            end = self.guest_bans[address] if guest and not banned else math.inf
             why = "banned"
         else:
             end = self.kicks.get(key, -math.inf)
@@ -1055,16 +1057,22 @@ class Chat:
                 self.kicks.pop(key, None)
                 return None
             why = "kicked"
-        return {"t": "bye", "why": why, "guest": guest, "seconds": 0 if math.isinf(end) else math.ceil(end - now)}
+        notice = {"t": "bye", "why": why, "seconds": 0 if math.isinf(end) else math.ceil(end - now)}
+        if why == "kicked":
+            notice["guest"] = guest
+        return notice
 
     def guest_rows(self, bans):
         now, wall = self.clock(), int(self.store.clock())
         if bans:
+            for address, name in self.ip_bans.items():
+                yield {"name": name, "address": address, "ref": "ip:" + self.ref("ip:" + address), "until": 0}
             for address, end in list(self.guest_bans.items()):
                 if end <= now:
                     del self.guest_bans[address]
+                    self.guest_ban_names.pop(address, None)
                     continue
-                yield {"name": address, "ref": "guest:" + self.ref("ip:" + address),
+                yield {"name": self.guest_ban_names.get(address, address), "address": address, "ref": "guest:" + self.ref("ip:" + address),
                        "until": 0 if math.isinf(end) else wall + math.ceil(end - now)}
         else:
             for peer in self.peers:
@@ -1075,8 +1083,10 @@ class Chat:
 
     def restore_guest_bans(self, rows):
         now, wall = self.clock(), self.store.clock()
-        for address, until in rows:
+        for address, until, name in rows:
             if not until or until > wall:
+                if name:
+                    self.guest_ban_names[address] = name
                 self.guest_bans[address] = now + (until - wall) if until else math.inf
 
     def moderate_guest(self, peer, job):
@@ -1102,9 +1112,11 @@ class Chat:
                     self.mistake(peer, "bad")
                     return None
                 self.guest_bans = {k: end for k, end in self.guest_bans.items() if end > now}
+                self.guest_ban_names = {k: v for k, v in self.guest_ban_names.items() if k in self.guest_bans}
+                self.guest_ban_names[key] = shown
                 minutes = minutes or 60
                 self.guest_bans[key] = now + minutes * 60 if minutes > 0 else math.inf
-                ban = (key, math.ceil(self.store.clock() + minutes * 60) if minutes > 0 else 0)
+                ban = (key, math.ceil(self.store.clock() + minutes * 60) if minutes > 0 else 0, shown)
             why = "banned" if name == "ban" else "kicked"
             targets = [guest]
             if name == "ban":
@@ -1118,7 +1130,8 @@ class Chat:
 
     def record_guest_action(self, note, ban):
         if ban:
-            self.store.set_guest_ban(*ban, note)
+            address, until, shown = ban
+            self.store.set_guest_ban(address, until, note, shown)
         else:
             self.store.log_action(note)
 
@@ -1547,7 +1560,8 @@ class Chat:
                     self.kicks["address", address] = now + 60
                 if peer.identity is not None:
                     self.kicks["account", peer.identity.account_id] = now + 60
-            peer.send_text(dumps(self.restriction(peer.identity, address, why == "banned")))
+            permanent = why == "banned" and (peer.identity is not None or getattr(peer, "moderation_ip", "") in self.ip_bans)
+            peer.send_text(dumps(self.restriction(peer.identity, address, permanent)))
             peer.close(1000, why)
             self.on_close(peer)
             if peer.identity is not None:

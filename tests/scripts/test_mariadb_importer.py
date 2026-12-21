@@ -277,7 +277,7 @@ class ImporterValidationAndDryRunTests(unittest.TestCase):
         self.assertEqual(hub_snap["errors"], [])
         self.assertEqual(
             set(hub_snap["missing_lazy_tables"]),
-            {"alerts", "ignores", "nicknames", "nick_hold", "login_claim", "follows", "dms", "reports", "ai_keys", "ai_log", "discord_bridge_keys", "discord_bridge_channels", "discord_bridge_log", "active_matches", "user_settings", "reactions", "pins"},
+            {"ip_bans", "guest_bans", "alerts", "ignores", "nicknames", "nick_hold", "login_claim", "follows", "dms", "reports", "ai_keys", "ai_log", "discord_bridge_keys", "discord_bridge_channels", "discord_bridge_log", "active_matches", "user_settings", "reactions", "pins"},
         )
 
     def test_validation_rejects_corrupt_wrong_version_and_bounds_violations(self):

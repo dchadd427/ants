@@ -92,7 +92,10 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
             try:
                 cur.execute("SHOW COLUMNS FROM `discord_bridge_log`")
                 existing = {str(r[0]).lower() for r in cur.fetchall()}
-                altered = False
+                cur.execute("SHOW COLUMNS FROM `guest_bans`")
+                altered = "name" not in {str(r[0]).lower() for r in cur.fetchall()}
+                if altered:
+                    cur.execute("ALTER TABLE `guest_bans` ADD COLUMN `name` VARCHAR(128) NOT NULL DEFAULT ''")
                 for col, decl in self._DC_LOG_MIGRATE_COLS:
                     if col not in existing:
                         cur.execute("ALTER TABLE `discord_bridge_log` ADD COLUMN `%s` %s" % (col, decl))
@@ -997,12 +1000,14 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
         row = self._fetchone("SELECT `until` FROM `mutes` WHERE `account` = %s", (account,))
         return int(row[0]) if row and row[0] > self.clock() else 0
 
-    def ban(self, account, by, name="", note=None):
+    def ban(self, account, by, name="", note=None, *, address=None):
         ref = self._ref(account)
         with self._pool.transaction() as conn:
             cur = conn.cursor()
             try:
                 self._count_restriction(cur)
+                if address:
+                    self._write_ip_ban(cur, address, name)
                 cur.execute(
                     "INSERT INTO `bans` (`account`, `at`, `by`, `name`) VALUES (%s, %s, %s, %s) "
                     "ON DUPLICATE KEY UPDATE `at` = VALUES(`at`), `by` = VALUES(`by`), `name` = VALUES(`name`)",
@@ -1029,23 +1034,42 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
             finally:
                 cur.close()
 
+    def ip_bans(self):
+        return self._fetchall("SELECT address, name FROM ip_bans")
+
+    @staticmethod
+    def _write_ip_ban(cur, address, name):
+        if name is None:
+            cur.execute("DELETE FROM ip_bans WHERE address = %s", (address,))
+        else:
+            cur.execute("INSERT INTO ip_bans (address, name) VALUES (%s, %s) ON DUPLICATE KEY UPDATE name = VALUES(name)", (address, name))
+
+    def set_ip_ban(self, address, name, note):
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                self._write_ip_ban(cur, address, name)
+                self._write_note(cur, note)
+            finally:
+                cur.close()
+
     def guest_bans(self):
         with self._pool.transaction() as conn:
             cur = conn.cursor()
             try:
                 cur.execute("DELETE FROM guest_bans WHERE `until` > 0 AND `until` <= %s", (int(self.clock()),))
-                cur.execute("SELECT address, `until` FROM guest_bans")
+                cur.execute("SELECT address, `until`, name FROM guest_bans")
                 return cur.fetchall()
             finally:
                 cur.close()
 
-    def set_guest_ban(self, address, until, note):
+    def set_guest_ban(self, address, until, note, name=""):
         with self._pool.transaction() as conn:
             cur = conn.cursor()
             try:
                 cur.execute("DELETE FROM guest_bans WHERE address = %s OR (`until` > 0 AND `until` <= %s)", (address, int(self.clock())))
                 if until is not None:
-                    cur.execute("INSERT INTO guest_bans (address, `until`) VALUES (%s, %s)", (address, until))
+                    cur.execute("INSERT INTO guest_bans (address, `until`, name) VALUES (%s, %s, %s)", (address, until, name))
                 self._write_note(cur, note)
             finally:
                 cur.close()

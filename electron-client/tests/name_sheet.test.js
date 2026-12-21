@@ -513,7 +513,7 @@ test('dev_stack.js Track 15 parity: WS name check/save, 24h cooldown, case-prese
     await guestBadSaveP;
 
     // 7. A ban now prevents admission before the account can try a name change.
-    assert.deepEqual(banned.msgs, [{ t: 'bye', why: 'banned', seconds: 0, guest: false }]);
+    assert.deepEqual(banned.msgs, [{ t: 'bye', why: 'banned', seconds: 0 }]);
     const bannedMe = await httpGetJson('/hub/desktop/me', { Authorization: `Bearer ${banned.token}` });
     assert.equal(bannedMe.status, 200);
     assert.deepEqual(bannedMe.json.play, { name: null });

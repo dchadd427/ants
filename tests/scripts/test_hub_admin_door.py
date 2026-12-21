@@ -772,6 +772,53 @@ class TheChanges(DoorTest):
         self.assertEqual(self.post("unban", {"account": self.ref(TARGET)}).status, 409, "not banned")
         self.assertEqual(self.get("bans").json()["bans"], [])
 
+    def test_explicit_ban_scopes_and_neutral_notices(self):
+        store = self.rig.store
+        for scope in ("account", "ip", "both"):
+            with self.subTest(scope=scope):
+                target = self.socket(TARGET)
+                self.assertEqual(self.post("ban", {"account": NAMES[TARGET], "scope": scope}).status, 200)
+                self.assertEqual(target.recv_reply(total=10), {"t": "bye", "why": "banned", "seconds": 0})
+                self.assertEqual(self.rig.call(store.is_banned, TARGET), scope != "ip")
+                login = "%s:%s" % (TARGET, NAMES[TARGET])
+                for who in (login, None):
+                    headers = [("X-Hub-Test-Login", who)] if who else []
+                    gate = hc.request(self.rig.port, "GET", "/hub/game/gate", headers)
+                    if not who and scope == "account":
+                        self.assertEqual(gate.status, 204)
+                        continue
+                    self.assertEqual((gate.status, gate.json()), (403, {"error": "restricted"}))
+                    denied = hc.Client(self.rig.port, login=who)
+                    self.sockets.append(denied)
+                    self.assertEqual(denied.recv_json(), {"t": "bye", "why": "banned", "seconds": 0})
+                rows = self.get("bans").json()["guests"]
+                self.assertEqual(len(rows), int(scope != "account"))
+                if rows:
+                    row, = rows
+                    self.assertEqual(self.rig.call(store.ip_bans), [(row["address"], NAMES[TARGET])])
+                    self.assertEqual(self.post("unban", {"ref": row["ref"]}).status, 200)
+                    self.assertEqual(self.rig.call(store.ip_bans), [])
+                    self.assertEqual(self.rig.call(store.is_banned, TARGET), scope == "both")
+                if scope != "ip":
+                    self.assertEqual(self.post("unban", {"account": NAMES[TARGET]}).status, 200)
+
+    def test_ban_needs_valid_scope_and_live_address(self):
+        for scope, status in (("both", 409), ("ip", 409), ("other", 400)):
+            self.assertEqual(self.post("ban", {"account": NAMES[TARGET], "scope": scope}).status, status)
+        self.assertFalse(self.rig.call(self.rig.store.is_banned, TARGET))
+        guest = hc.Client(self.rig.port)
+        self.sockets.append(guest)
+        handle = "guest:g%d" % guest.recv_json()["me"]
+        online, = self.get("bans").json()["online"]
+        self.assertEqual(online["ref"], handle)
+        self.assertEqual(self.post("ban", {"ref": handle, "scope": "ip"}, csrf="bad").status, 403)
+        self.assertEqual(self.post("ban", {"ref": handle, "scope": "both"}).status, 400)
+        self.assertEqual(self.post("ban", {"ref": handle, "scope": "ip"}).status, 200)
+        self.assertEqual(guest.recv_reply(total=10), {"t": "bye", "why": "banned", "seconds": 0})
+        row, = self.get("bans").json()["guests"]
+        self.assertEqual(row["name"], online["name"])
+        self.assertEqual(self.post("unban", {"ref": row["ref"]}).status, 200)
+
     def test_guest_controls_require_csrf_and_lift_live_restrictions(self):
         admin = self.socket(ADMIN)
         guest = hc.Client(self.rig.port)

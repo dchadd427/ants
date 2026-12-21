@@ -155,7 +155,7 @@ std::string map_hub_error_code(std::string_view code, std::string_view fallback_
     if (code == "rate") return "Slow down — you are sending messages too quickly.";
     if (code == "quota") return "You have reached the hourly message limit. Try again later.";
     if (code == "muted") return "Your account is currently muted in lobby chat.";
-    if (code == "banned") return "Your account is banned from lobby chat.";
+    if (code == "banned") return "Your access to Ants & Uncles has been suspended.";
     if (code == "young") return "Your Discord account is too new to chat in the lobby.";
     if (code == "long") return "Message is too long (maximum 300 characters).";
     if (code == "login") return "Sign in with Discord to chat in the Ants & Uncles Lobby.";
@@ -470,6 +470,13 @@ bool hub_parse_ws_message(std::string_view json_text,
             ++state.room_colors_generation;
             ++state.state_generation;
         }
+        return true;
+    }
+
+    if (t == "bye" && msg.get("why").as_string_or("") == "banned") {
+        state.last_error_code = "banned";
+        state.last_error = map_hub_error_code("banned");
+        ++state.state_generation;
         return true;
     }
 

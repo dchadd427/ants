@@ -377,7 +377,11 @@ class Door:
                 rows = list(reversed(store.bans()))
                 names = store.usernames_by_reference({chat.ref(a) for a, _, _, _ in rows} | {by_name(store, by) for _, _, _, by in rows})
                 return [{"ref": chat.ref(a), "name": untyped_id(names.get(chat.ref(a), n)), "at": at, "by": by_name(store, by), "by_name": untyped_id(names.get(by_name(store, by), ""))} for a, n, at, by in rows]
-            return http.response(200, {"bans": await self.hub.run_db(_bans), "guests": list(chat.guest_rows(True)), "untrusted": True, "untrusted_fields": ["name", "by_name"]})
+            bans = await self.hub.run_db(_bans)
+            online = [{"ref": "guest:" + chat.presence.guest_handle_of(p), "name": chat.presence.guest_name_of(p)}
+                      for p in chat.peers if p.identity is None and not p.closed and p.moderation_ip]
+            return http.response(200, {"bans": bans, "guests": list(chat.guest_rows(True)), "online": online,
+                                       "untrusted": True, "untrusted_fields": ["name", "by_name"]})
         if name == "mutes":
             def _mutes():
                 rows = store.mutes()
@@ -461,7 +465,7 @@ class Door:
     # ---- the page's changes ------------------------------------------------------------------------------------------------------------------
 
     def arguments(self, name, body):
-        """The checked arguments of a change: (account text, minutes, line id), or None for a body that is not what the change takes (an object with exactly the right fields of the right types)."""
+        """The checked arguments of a change: (target, minutes, line id or ban scope), or None for a body that is not what the change takes (an object with exactly the right fields of the right types)."""
         try:
             data = json.loads(body.decode("utf-8"), parse_constant=chatmod.Chat.refuse_constant, object_pairs_hook=no_duplicates)
         except (ValueError, UnicodeDecodeError, RecursionError):
@@ -471,6 +475,17 @@ class Door:
         if name == "del":
             line = data.get("line")
             return (None, None, line) if set(data) == {"line"} and type(line) is int and 0 < line < 2 ** 62 else None
+        if name == "ban" and "scope" in data:
+            scope = data["scope"]
+            if scope not in ("account", "ip", "both"):
+                return None
+            if set(data) == {"ref", "scope"} and scope == "ip" and isinstance(data["ref"], str) and re.fullmatch(r"guest:g[1-9][0-9]{0,15}", data["ref"]):
+                return data["ref"], None, scope
+            if set(data) == {"account", "scope"} and isinstance(data["account"], str) and ACCOUNT_ARGUMENT.match(data["account"]):
+                return data["account"], None, scope
+            return None
+        if name == "unban" and set(data) == {"ref"} and isinstance(data["ref"], str) and re.fullmatch(r"ip:[0-9a-f]{16}", data["ref"]):
+            return data["ref"], None, None
         if name in ("unban", "unmute") and set(data) == {"ref"}:
             ref = data["ref"]
             if isinstance(ref, str) and re.fullmatch(r"guest:(?:[0-9a-f]{16}|g[1-9][0-9]{0,15})", ref):
@@ -546,31 +561,78 @@ class Door:
         await self.hub.run_db(store.log_action, (actor_ref, "shard_remove", "", shard_id))
         return http.response(200, {"ok": True, "shard": shard_id})
 
+    async def ban_player(self, by, account, shown, scope, peers):
+        chat, store = self.hub.chat, self.hub.store
+        address = None
+        if scope in ("ip", "both"):
+            addresses = {p.moderation_ip for p in peers}
+            if len(addresses) != 1 or "" in addresses:
+                return self.fail(409, "offline")
+            address = addresses.pop()
+            if address in chat.ip_bans:
+                return self.fail(409, "bad")
+
+        def save():
+            if scope == "ip":
+                store.set_ip_ban(address, shown, (by, "ban", chat.ref("ip:" + address), "ip"))
+            else:
+                if store.is_banned(account):
+                    return False
+                store.ban(account, by, shown, note=(by, "ban", chat.ref(account), scope or ""), address=address)
+            return True
+
+        if not await self.hub.run_db(save):
+            return self.fail(409, "bad")
+        if address:
+            chat.ip_bans[address] = shown
+            chat.remove([p for p in chat.peers if not p.closed and p.moderation_ip == address], "banned")
+        if scope != "ip":
+            if self.hub.db_adapter is not None:
+                await chat.presence.refresh_restricted_async(self.hub.run_db)
+            if chat.end_ai:
+                chat.end_ai(account)
+            chat.presence.forget(account)
+            chat.remove(chat.sockets_of(account), "banned")
+            await self.hub.sync_pictures_async()
+        return http.response(200, {"ok": True})
+
     async def act(self, who, role, name, body):
         if name in ("shardadd", "shardremove"):
             return await self.act_shard(who, role, name, body)
         args = self.arguments(name, body)
         if args is None:
             return self.fail(400, "bad")
-        argument, minutes, line = args
+        argument, minutes, value = args
+        line = value if name == "del" else None
+        scope = value if name == "ban" else None
         store, chat, roles = self.hub.store, self.hub.chat, self.hub.chat.roles
         me = who.account_id
         by = chat.ref(me)
 
-        if argument and argument.startswith("guest:"):
+        if argument and argument.startswith(("guest:", "ip:")):
             if not await roles.confirm([me]) or not roles.fresh([me]):
                 return self.fail(503, "role")
             if not self.is_owner(me) and roles.role_of(me) != rolesmod.ADMIN:
                 return self.fail(403, "admin")
+            if name == "ban":
+                guest = chat.presence.guest_by_handle(argument[6:])
+                if guest is None:
+                    return self.fail(409, "offline")
+                return await self.ban_player(by, None, chat.presence.guest_name_of(guest), "ip", [guest])
             row = next((r for r in chat.guest_rows(name == "unban") if r["ref"] == argument), None)
             if row is None:
                 return self.fail(409, "bad")
             if name == "unban":
-                address = row["name"]
+                address = row["address"]
+                if argument.startswith("ip:"):
+                    await self.hub.run_db(store.set_ip_ban, address, None, (by, name, argument[3:], "ip"))
+                    chat.ip_bans.pop(address, None)
+                    return http.response(200, {"ok": True})
                 deadline = chat.guest_bans[address]
                 await self.hub.run_db(store.set_guest_ban, address, None, (by, name, argument[6:], ""))
                 if chat.guest_bans.get(address) == deadline:
                     del chat.guest_bans[address]
+                    chat.guest_ban_names.pop(address, None)
             else:
                 guest = chat.presence.guest_by_handle(argument[6:])
                 if guest is None:
@@ -644,20 +706,7 @@ class Door:
             if self.hub.db_adapter is not None:
                 await chat.presence.refresh_restricted_async(self.hub.run_db)
         elif name == "ban":
-            def _ban():
-                if store.is_banned(target):
-                    return False
-                store.ban(target, by, shown, note=(by, "ban", whom, ""))
-                return True
-            if not await self.hub.run_db(_ban):
-                return self.fail(409, "bad")
-            if self.hub.db_adapter is not None:
-                await chat.presence.refresh_restricted_async(self.hub.run_db)
-            if chat.end_ai:
-                chat.end_ai(target)
-            chat.presence.forget(target)
-            chat.remove(chat.sockets_of(target), "banned")
-            await self.hub.sync_pictures_async()
+            return await self.ban_player(by, target, shown, scope, chat.sockets_of(target))
         elif name == "unban":
             if not await self.hub.run_db(store.unban, target, (by, "unban", whom, "")):
                 return self.fail(409, "bad")
