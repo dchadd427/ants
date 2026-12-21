@@ -132,7 +132,7 @@ for (const id of [
     'r-title', 'r-meta', 'all-btn', 'copy-btn', 'fullscreen-btn', 'own-hold', 'rtag', 'rtag-b', 'rtag-s',
     'endnote', 'veil', 'veil-t', 'veil-f', 'standby', 'standby-t', 'standby-s', 'standby-f', 'rm', 'rm-title',
     'rm-body', 'rbar', 'b-play', 'tl', 'rail', 'tl-fill', 'tl-ticks', 'tl-thumb', 'clock', 't-now', 't-all',
-    'speed', 'livebox', 'livenow', 'b-live', 'picwrap', 'picbtn', 'picpop', 'b-fsx', 'toast', 'b-tab',
+    'speed', 'livebox', 'livenow', 'b-live', 'picwrap', 'picbtn', 'picpop', 'b-full', 'b-fsx', 'toast', 'b-tab',
     'b-handle', 'redge', 'rnote', 'b-cam', 'b-lock', 'cam-lbl', 'camnote', 'follow-bar', 'vision-bar', 'game-stage', 'game-container', 'canvas', 'tabHistory'
 ]) {
     getEl(id);
@@ -209,6 +209,7 @@ const commands = [];
 const AntsReplay = require(path.resolve(path.dirname(replayPath), 'replay_page.js'));
 globalThis.AntsTime = require('./quiet_time.js').real;
 
+const layouts = [];
 const sandbox = {
     console,
     Date,
@@ -237,6 +238,9 @@ const sandbox = {
     ANTS_ARGS: [],
     isReadyToPlay: true,
     pageFullscreen: false,
+    barLock: { hideMark() {} },
+    enterFullscreen() {},
+    layoutBox(force) { layouts.push([force, bodyEl.classList.contains('replay-clear')]); },
     isFullscreen: () => false,
     stageElement: byId['game-stage'],
     boxElement: byId['game-container'],
@@ -313,6 +317,19 @@ function sendKey(opts) {
     (winListeners.keydown || []).forEach((fn) => fn(ev));
     return { prevented, stopped };
 }
+
+byId['picpop'].hidden = true;
+byId['b-tab'].dispatch('click', {});
+check('hide exposes the floating handle', !byId['b-handle'].hidden && bodyEl.classList.contains('replay-clear'));
+byId['b-handle'].dispatch('click', {});
+check('restore returns the dock', byId['b-handle'].hidden && !bodyEl.classList.contains('replay-clear'));
+check('H captures the replay shortcut', sendKey({ key: 'h' }).stopped);
+sendKey({ key: 'h', repeat: true });
+sendKey({ key: 'h', ctrlKey: true });
+sendKey({ key: 'h', target: { tagName: 'INPUT' } });
+sendKey({ key: 'H' });
+same('each toggle forces one canvas layout after changing the mode', layouts,
+    [[true, true], [true, false], [true, true], [true, false]]);
 
 sendKey({ key: '1', code: 'Digit1' });
 same('plain 1 follows seat 0 without changing vision', [state[12], state[14]], [0, -1]);

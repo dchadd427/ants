@@ -156,7 +156,7 @@
 
             <button type="button" id="pseudo-exit" aria-label="Leave fullscreen" title="Leave fullscreen">&times;</button>
             <div class="redge rep-only" id="redge" hidden></div>
-            <button class="rhandle rep-only" type="button" id="b-handle" aria-label="Show the bar" aria-controls="rbar" aria-expanded="false" title="Show the bar (B key; or rest the mouse at the bottom edge)" hidden><svg viewBox="0 0 18 9" aria-hidden="true"><path d="M2 7l7-5 7 5"/></svg></button>
+            <button class="rhandle rep-only" type="button" id="b-handle" aria-label="Show the bar" aria-controls="rbar" aria-expanded="false" title="Show controls (H)" hidden><svg viewBox="0 0 18 9" aria-hidden="true"><path d="M2 7l7-5 7 5"/></svg></button>
             <div class="rnote rep-only" id="rnote" role="status" hidden>Swipe up from the bottom edge to bring the bar back</div>
             <div class="rnote rep-only camnote" id="camnote" role="status" hidden>You have the camera. Press&#8197;<b>Auto camera</b>&#8197;to follow the action again.</div>
         </div>
@@ -175,7 +175,8 @@
                 <div class="picwrap" id="picwrap"><button class="btn sm" type="button" id="picbtn" aria-haspopup="true" aria-expanded="false" aria-controls="picpop" title="The shape of the picture">Picture &#9652;</button><div class="picpop" id="picpop" role="group" aria-labelledby="picpop-h" hidden><h3 id="picpop-h">Picture</h3><span class="pick" id="pic-pick"><span class="fit-note" id="pic-note" hidden></span></span></div></div>
             </div>
             <button class="btn sm fsx" type="button" id="b-fsx" aria-label="Leave fullscreen" title="Leave fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.4 3H11v8H3V8.4h5.4zM13 3h2.6v5.4H21V11h-8zM3 13h8v8H8.4v-5.4H3zM13 13h8v2.6h-5.4V21H13z"/></svg></button>
-            <button class="rtab" type="button" id="b-tab" aria-label="Hide the bar" aria-expanded="true" title="Hide the bar (B key, or swipe down on it)"><svg viewBox="0 0 20 12" aria-hidden="true"><path d="M3 3l7 6 7-6"/></svg></button>
+            <button class="btn sm replay-full" type="button" id="b-full" aria-label="Enter fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button>
+            <button class="rtab" type="button" id="b-tab" aria-label="Hide the bar" aria-expanded="true" aria-controls="rbar replay-strip" aria-keyshortcuts="H" title="Hide Controls (H)"><svg viewBox="0 0 20 12" aria-hidden="true"><path d="M3 3l7 6 7-6"/></svg></button>
         </div>
 
         <section class="mstats flow rep-only" id="mstats-flow" aria-label="Match stats" hidden></section>

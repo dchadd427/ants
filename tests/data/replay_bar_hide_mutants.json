@@ -140,8 +140,8 @@
   {
    "id": "b_key_is_x",
    "file": "web/player_replay.js",
-   "old": "if ((ev.key === 'b' || ev.key === 'B' || ev.code === 'KeyB') &&",
-   "new": "if ((ev.key === 'x' || ev.key === 'X' || ev.code === 'KeyX') &&",
+   "old": "var barKey = (ev.key === 'b' || ev.key === 'B' || ev.code === 'KeyB') &&",
+   "new": "var barKey = (ev.key === 'x' || ev.key === 'X' || ev.code === 'KeyX') &&",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
    "why": "there would be no key"
   },
@@ -332,8 +332,8 @@
   {
    "id": "handle_shows_over_a_shown_bar",
    "file": "web/player_replay.js",
-   "old": "$('b-handle').hidden = !(bar.classList.contains('over') && zone.mode() === 'hidden');",
-   "new": "$('b-handle').hidden = !(bar.classList.contains('over') && zone.mode() !== 'open');",
+   "old": "$('b-handle').hidden = zone.mode() !== 'hidden';",
+   "new": "$('b-handle').hidden = zone.mode() === 'open';",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
    "why": "a peeking bar would have a second arrow and a handle that lies over its controls"
   },

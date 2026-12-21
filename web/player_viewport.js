@@ -225,7 +225,10 @@ function layoutBox(force) {
     var availH = stageElement.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
     if (!(availW > 0 && availH > 0)) return;
     var dpr = window.devicePixelRatio || 1;
-    var fit = ANTS_PAGE.fitBox(availW, availH, dpr, ANTS_ASPECT);
+    // Keep the viewer's Picture preference intact while the controls are tucked away.
+    var fit = document.body.classList.contains('replay-clear')
+        ? { cssW: availW, cssH: availH, bw: Math.round(availW * dpr), bh: Math.round(availH * dpr) }
+        : ANTS_PAGE.fitBox(availW, availH, dpr, ANTS_ASPECT);
     var autoTarget = (typeof AntsShapes !== 'undefined' && typeof AntsShapes.webResolutionAutoSize === 'function')
         ? AntsShapes.webResolutionAutoSize(fit.cssW, fit.cssH, dpr, ANTS_ASPECT, webRenderScale, webMaxPixels, webMaxDpr)
         : { w: fit.bw, h: fit.bh, capped: false };
