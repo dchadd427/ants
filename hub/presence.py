@@ -213,6 +213,7 @@ class Presence:
         self.limited_until = float("inf")               # ... and when the soonest of those mutes runs out
         self.sync_restricted = True                     # False when the hub refreshes restrictions off-loop (MariaDB mode)
         self.away = collections.OrderedDict()   # account id -> [until, (name, tag)]: the accounts whose last socket closed, oldest first, for `away_seconds` (the row keeps its number; nothing of a room)
+        self.reconnecting = {}          # account -> (deadline, identity, last activity), display only
         self.known = {}                 # account id -> the (name, tag) of the accounts that had a socket open at the last look of the clock (to see which one closed since)
         self.counted = 0                # the number of people, and the version of the sockets that it was counted for
         self.counted_version = None
@@ -225,14 +226,38 @@ class Presence:
     def alive(self, peer):
         return peer in self.chat.peers and not getattr(peer, "closed", False)
 
+    def transport_lost(self, peer):
+        """Keep the last account row across the first reconnect backoff. Never retain a socket."""
+        who = peer.identity
+        if who is None or self.sockets(who.account_id):
+            return
+        self.reconnecting[who.account_id] = (self.clock() + self.limits.reconnect_seconds, who, self.where.get(peer))
+        self.counted_version = None
+
+    def _display_accounts(self, alive, now):
+        here = {p.identity.account_id: (p.identity.name, p.identity.tag) for p in alive if p.identity is not None}
+        for account, (_, who, _) in self._pending(now).items():
+            here.setdefault(account, (who.name, who.tag))
+        return here
+
+    def _pending(self, now=None):
+        if now is None:
+            now = self.clock()
+        for account, (until, _, _) in list(self.reconnecting.items()):
+            if until <= now:
+                del self.reconnecting[account]
+                self.counted_version = None
+        return self.reconnecting
+
     def people(self):
-        """How many people are here: the accounts that have a socket open (one for each, however many tabs) and the sockets that have no login (a guest is one socket). The chat's "here now" is this too.
+        """How many people are here: the accounts with an open socket or a brief reconnect hold (one for each, however many tabs) and the sockets that have no login (a guest is one socket). The chat's "here now" is this too.
         Counted again only when the sockets changed (the pings, which are most of what asks, are answered from the last count)."""
         peers = self.chat.peers
+        pending = self._pending()
         version = getattr(peers, "version", None)
         if version is not None and version == self.counted_version:
             return self.counted
-        accounts, guests = set(), 0
+        accounts, guests = set(pending), 0
         for peer in peers:
             if getattr(peer, "closed", False):
                 continue
@@ -392,6 +417,8 @@ class Presence:
                 w = entry[2] if entry[2] is not None else Where("look", None, None, None, False, None, 0)
                 best[account] = (entry[0], entry[1], w._replace(ping=ping), entry[3])
         # (the numbers of people who left are dropped once a tick, in flush: a look between a close and the tick must not take the number of a person who is about to be Away)
+        for account, (_, who, where) in self._pending().items():
+            best.setdefault(account, (None, (who.name, who.tag), where, who.young))
         for account in banned.intersection(best):
             del best[account]
             guests += 1
@@ -801,6 +828,8 @@ class Presence:
 
     def forget(self, account):
         """The account's Away row is taken now, and it is not made again by the sockets that close with this call (a logout, a forget-me, a kick or a ban, a login that ran out)."""
+        self.reconnecting.pop(account, None)
+        self.counted_version = None
         self.away.pop(account, None)
         self.known.pop(account, None)
 
@@ -812,7 +841,7 @@ class Presence:
         self.rooms = {p: r for p, r in self.rooms.items() if p in alive}
         self.asked = {p: t for p, t in self.asked.items() if p in alive}
         self.watchers &= alive
-        here = {p.identity.account_id: (p.identity.name, p.identity.tag) for p in alive if p.identity is not None}
+        here = self._display_accounts(alive, now)
         left = [a for a in self.known if a not in here]
         if left:
             banned = self.restricted()[0]
@@ -843,7 +872,7 @@ class Presence:
         self.rooms = {p: r for p, r in self.rooms.items() if p in alive}
         self.asked = {p: t for p, t in self.asked.items() if p in alive}
         self.watchers &= alive
-        here = {p.identity.account_id: (p.identity.name, p.identity.tag) for p in alive if p.identity is not None}
+        here = self._display_accounts(alive, now)
         left = [a for a in self.known if a not in here]
         if left:
             banned = self.limited[0]

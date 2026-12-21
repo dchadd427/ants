@@ -2103,8 +2103,12 @@ function createDevHub(hubOpts) {
 
   function closeSessionSockets(sessionKey) {
     if (!sessionKey) return;
+    for (const [key, pending] of reconnecting) {
+      if (pending.info.sessionKey === sessionKey && cancelDeparture(key)) broadcastPresence();
+    }
     for (const [peerWs, peerInfo] of clients.entries()) {
       if (peerInfo.sessionKey === sessionKey) {
+        peerInfo.explicit = true;
         try { peerWs.close(1000, 'logged out'); } catch (_err) {}
       }
     }
@@ -2517,6 +2521,27 @@ function createDevHub(hubOpts) {
     return `${checked.nick} (Guest)`;
   }
 
+  // Only the display survives a short transport gap. Routing and moderation use live sockets.
+  const reconnecting = new Map();
+  function cancelDeparture(key) {
+    const pending = reconnecting.get(key);
+    if (!pending) return false;
+    clearTimeout(pending.timer);
+    return reconnecting.delete(key);
+  }
+
+  const heartbeat = setInterval(() => {
+    for (const [ws, info] of clients) {
+      if (ws.readyState !== 1) continue;
+      if (info.awaitingPong) ws.terminate();
+      else {
+        info.awaitingPong = true;
+        ws.ping();
+      }
+    }
+  }, 25000);
+  heartbeat.unref();
+
   function buildPlayersList() {
     const byName = new Map();
     const bestMeta = new Map();
@@ -2524,7 +2549,8 @@ function createDevHub(hubOpts) {
     const guestEntries = [];
     const statePriority = { play: 3, wait: 2, watch: 1, look: 0 };
 
-    for (const info of clients.values()) {
+    const pending = Array.from(reconnecting.values(), entry => entry.info);
+    for (const info of [...clients.values(), ...pending]) {
       const here = info.here && typeof info.here === 'object' ? info.here : { at: 'look' };
       const rawAt = typeof here.at === 'string' ? here.at.trim().toLowerCase() : 'look';
 
@@ -2703,7 +2729,7 @@ function createDevHub(hubOpts) {
 
   function broadcastPresence() {
     const players = buildPlayersList();
-    broadcast({ t: 'online', n: clients.size, count: clients.size, online: clients.size, players });
+    broadcast({ t: 'online', n: players.length, count: players.length, online: players.length, players });
     const pubWho = JSON.stringify(buildWhoPayload(players, false));
     let staffWho = null;
     for (const [peerWs, peerInfo] of clients.entries()) {
@@ -2784,8 +2810,10 @@ function createDevHub(hubOpts) {
     } else if (!user) {
       guestBans.set(address, { name, until: now + minutes * 60000, ref: 'guest:' + crypto.randomBytes(12).toString('hex') });
     }
+    if (user && cancelDeparture(lower)) broadcastPresence();
     for (const [socket, p] of clients) {
       if (!matches(p)) continue;
+      p.explicit = true;
       sendWs(socket, restriction(p.user, p.address));
       socket.close(1000, why);
     }
@@ -2824,7 +2852,10 @@ function createDevHub(hubOpts) {
       ),
       strikes: [],
     };
+    const key = user.toLowerCase();
+    if (user) cancelDeparture(key);
     clients.set(ws, info);
+    ws.on('pong', () => { info.awaitingPong = false; });
 
     const welcomeIsStaff = Boolean(user && isMod(roleOfUser(user)));
     const welcomeHistory = chatHistory.slice(-MAX_CHAT_HISTORY).map((h) =>
@@ -2839,7 +2870,7 @@ function createDevHub(hubOpts) {
       uptime: Math.max(0, Math.floor((nowFn() - hubStartedAt) / 1000)),
       join_leave_grace: hubJoinLeaveGraceSeconds,
       you: buildYouPayload(user),
-      online: clients.size,
+      online: clients.size + reconnecting.size,
       players: buildPlayersList(),
       history: welcomeHistory,
       pin: pinnedAnnouncement,
@@ -2865,7 +2896,7 @@ function createDevHub(hubOpts) {
       }
 
       if (msg.t === 'ping') {
-        const pong = { t: 'pong', n: clients.size };
+        const pong = { t: 'pong', n: clients.size + reconnecting.size };
         if (typeof msg.ts === 'number' && Number.isFinite(msg.ts)) pong.ts = msg.ts;
         sendWs(ws, pong);
         return;
@@ -3003,7 +3034,7 @@ function createDevHub(hubOpts) {
         const players = buildPlayersList();
         const isStaffPeer = Boolean(info.user && isMod(roleOfUser(info.user)));
         sendWs(ws, buildWhoPayload(players, isStaffPeer));
-        sendWs(ws, { t: 'players', players, count: clients.size, online: clients.size });
+        sendWs(ws, { t: 'players', players, count: clients.size + reconnecting.size, online: clients.size + reconnecting.size });
         return;
       }
       if (msg.t === 'client') {
@@ -3758,20 +3789,22 @@ function createDevHub(hubOpts) {
       }
     });
 
-    ws.on('close', () => {
-      clients.delete(ws);
-      if (info.user && info.colorRoom) {
-        releaseRoomOwnerIfUnused(info.colorRoom, info.user.toLowerCase());
+    function disconnected() {
+      if (!clients.delete(ws)) return;
+      if (user && info.colorRoom) releaseRoomOwnerIfUnused(info.colorRoom, key);
+      if (user && !info.explicit && !Array.from(clients.values()).some(p => p.user.toLowerCase() === key)) {
+        const timer = setTimeout(() => {
+          reconnecting.delete(key);
+          broadcastPresence();
+        }, 4000);
+        timer.unref();
+        reconnecting.set(key, { info, timer });
+        return;
       }
       broadcastPresence();
-    });
-    ws.on('error', () => {
-      clients.delete(ws);
-      if (info.user && info.colorRoom) {
-        releaseRoomOwnerIfUnused(info.colorRoom, info.user.toLowerCase());
-      }
-      broadcastPresence();
-    });
+    }
+    ws.on('close', disconnected);
+    ws.on('error', disconnected);
   });
 
   function releaseRoomOwnerIfUnused(room, lowerUser) {
@@ -5724,6 +5757,8 @@ function createDevHub(hubOpts) {
   }
 
   function close() {
+    clearInterval(heartbeat);
+    for (const key of reconnecting.keys()) cancelDeparture(key);
     for (const ws of clients.keys()) {
       try {
         ws.terminate();
