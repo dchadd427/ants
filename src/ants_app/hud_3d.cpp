@@ -277,7 +277,7 @@ Layout Layout::compute(const ScreenLayout& screen,
         const int32_t card_h = 54;
         const int32_t hatch_w = hatch_visible ? 64 : 0;
         const int32_t hatch_gap = hatch_visible ? 6 : 0;
-        const int32_t group_w = card_w + hatch_gap + hatch_w;
+        const int32_t group_w = card_w + hatch_gap + hatch_w + (hatch_visible ? 2 * (hatch_gap + 84) : 0);
 
         const int32_t min_x = out.chat_panel.right() + 8;
         const int32_t max_x = out.minimap_frame.x - 8 - group_w;
@@ -301,6 +301,8 @@ Layout Layout::compute(const ScreenLayout& screen,
         out.selection_card = LayoutRect{gx, gy, card_w, card_h};
         if (hatch_visible) {
             out.btn_hatch = LayoutRect{out.selection_card.right() + hatch_gap, gy, hatch_w, card_h};
+            out.btn_rally = {out.btn_hatch.right() + hatch_gap, gy, 84, card_h};
+            out.btn_queue = {out.btn_rally.right() + hatch_gap, gy, 84, card_h};
         }
     }
 
@@ -320,7 +322,7 @@ bool Layout::shields_point(int32_t x,
         if (chat_auto_hidden && chat_chip.contains(x, y)) return true;
     }
     if (selection_visible && selection_card.contains(x, y)) return true;
-    if (selection_visible && hatch_visible && btn_hatch.contains(x, y)) return true;
+    if (selection_visible && hatch_visible && (btn_hatch.contains(x, y) || btn_rally.contains(x, y) || btn_queue.contains(x, y))) return true;
     if (replay_dock_visible && replay_dock.contains(x, y)) return true;
     if (minimap_frame.contains(x, y)) return true;
     return false;

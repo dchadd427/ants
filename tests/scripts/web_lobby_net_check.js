@@ -209,7 +209,11 @@ for (const name of names) {
 }
 check('an empty message is refused', N.decode(new Uint8Array(0)) === null);
 check('type 0 is refused', N.decode(Uint8Array.from([0])) === null);
-check('type 45 is refused (44, TransferLeader of protocol 34, is the last message)', N.decode(Uint8Array.from([45, 1, 2])) === null && N.MSG.Last === 44);
+same('launch snapshot', N.decode(Uint8Array.from([46, 0, 50, 85, 99])), { type: 'progress', values: [0, 50, 85, 99] });
+for (const bad of [[46], [46, 1], [46, 0, 0, 0, 100], [46, 0, 0, 0, 0, 0]]) {
+    check('invalid progress snapshot', N.decode(Uint8Array.from(bad)) === null);
+}
+check('type 45 (in-match BotVote) is refused by the lobby', N.decode(Uint8Array.from([45, 1, 2])) === null && N.MSG.Last === 46);
 check('type 41 is a message that a page does not use (the server never sends it)', JSON.stringify(N.decode(Uint8Array.from([41, 1]))) === JSON.stringify({ type: 'other', code: 41 }));
 check('type 35 is a message that a page does not use (the server never sends it)', JSON.stringify(N.decode(Uint8Array.from([35, 1]))) === JSON.stringify({ type: 'other', code: 35 }));
 check('type 255 is refused', N.decode(Uint8Array.from([255])) === null);

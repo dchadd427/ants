@@ -832,9 +832,13 @@ vec3 tgSlateSurface(vec2 wp) {
 // The ground is never a caster, so it cannot self-shadow and needs no normal offset.
 highp float sampleTileShadow(highp vec3 wp) {
     if (u_useShadowMap == 0) return 1.0;
-    highp vec3 proj = shadowProject(wp);
+    highp vec3 proj = shadowProject(u_lightViewProj, wp);
     if (shadowOutside(proj)) return 1.0;
-    return filteredShadow(proj, u_keyDir.y, u_quality >= 2);
+    highp vec3 dynProj = proj;
+#if defined(ANTS_WEBGL)
+    if (u_useShadowDynMap != 0) dynProj = shadowProject(u_dynLightViewProj, wp);
+#endif
+    return filteredShadow(proj, dynProj, u_keyDir.y, u_quality >= 2);
 }
 
 // 3-State Tactical Fog sampling: R8 fogTex encodes 0.0 (Unexplored), ~0.5 (Explored Shroud), 1.0 (Active Vision).

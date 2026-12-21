@@ -23,6 +23,7 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'closeAction',
   'startCardSeconds',
   'hideTutorialBanner',
+  'lobbySoundPack',
   'uiAudioVolume',
   'uiAudioMuted',
   'notifyJoinSound',
@@ -161,6 +162,10 @@ function sanitizeSettingsPatch(patch) {
     }
     if (key === 'hideTutorialBanner' || key === 'launchAtLogin') {
       out[key] = Boolean(patch[key]);
+      continue;
+    }
+    if (key === 'lobbySoundPack') {
+      if (['classic', 'tactical', 'retro', 'soft', 'muted'].includes(patch[key])) out[key] = patch[key];
       continue;
     }
     if (key === 'uiAudioVolume') {
@@ -685,8 +690,12 @@ function applyDesktopWsBeforeSendHeaders(details, options) {
     }
     if (!curOrigin || curOrigin === 'file://' || curOrigin === 'null') {
       if (originKey) delete headers[originKey];
-      headers.Origin = httpOrigin;
       deleteHeaderCaseInsensitive(headers, 'sec-fetch-site');
+      // Use the native handshake for desktop guests. Cookie sessions require Origin.
+      if (!opts.cookieHeader && !Object.keys(headers).some(key => key.toLowerCase() === 'cookie')) {
+        return headers;
+      }
+      headers.Origin = httpOrigin;
       headers['Sec-Fetch-Site'] = 'same-origin';
     }
     if (httpOrigin) {

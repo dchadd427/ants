@@ -79,7 +79,7 @@ class ThePage(unittest.TestCase):
         self.assertIn("enterFullscreen();", fwd_body)
 
     def test_the_web_build_carries_the_script(self):
-        self.assertIn('web/countdown_button.js" "${DIST_DIR}/"', read(os.path.join(REPO, "build_web.sh")))
+        self.assertIn('web/countdown_button.js" "${DIST_DIR}/"', read(os.path.join(REPO, "scripts/build_web.sh")))
 
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_image_carries_the_script(self):

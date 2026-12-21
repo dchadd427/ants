@@ -8,6 +8,7 @@
 
 #include "sim_engine_impl.hpp"
 #include "ants_sim/game_strings.hpp"
+#include "ants_sim/movement_tables.hpp"
 
 #include <algorithm>
 
@@ -43,6 +44,7 @@ TileCoord SimulationEngineImpl::team_tile42(uint8_t team) const noexcept {
 TileCoord SimulationEngineImpl::team_ring_tile(uint8_t team) const noexcept {
     const auto* ah = grid_.find_anthill(team);
     if (!ah) return TileCoord{-1, -1};
+    if (rally_rules_ && hill_orders_[team].queue.x >= 0) return hill_orders_[team].queue;
     return TileCoord{static_cast<int32_t>(ah->x) - 1, static_cast<int32_t>(ah->y) + 3};
 }
 
@@ -169,6 +171,11 @@ void SimulationEngineImpl::enter_clip_end(AntUnit& a) {
         set_idle_label(a);
         return;
     }
+    if (rally_rules_ && a.player_id < MAX_PLAYERS && (!to_food || !grid_.in_bounds(a.harvest_origin))) {
+        const TileCoord rally = hill_orders_[a.player_id].rally;
+        if (grid_.in_bounds(rally) && movement::terrain_walkable(grid_.terrain_class_at(rally)) &&
+            (!grid_.is_solid_object(rally) || food_object_at(rally) >= 0)) dst = rally;
+    }
     go_to(a, dst, false, false);
 }
 
@@ -194,6 +201,17 @@ void SimulationEngineImpl::cleanup_enter(AntUnit& a) {
 // in when nobody is on or heading for the entrance. Queue order: the earliest arrival time at the ring tile; ants that
 // were ordered by a click or a retreat have time 0 and go first (strictly smaller time wins, the first ant wins ties).
 void SimulationEngineImpl::anthillq_run() {
+    // A Stop or a failed path can strand a worker on the spawn tile.
+    // Retry on the queue beat, in stable ant order, without interrupting clips or pending walks.
+    if (rally_rules_) {
+        for (auto& up : ants_) {
+            if (!up || !up->is_alive() || up->player_id >= MAX_PLAYERS ||
+                up->orig_order != AntUnit::kOrderNone || up->loco_action != AntUnit::kActionIdle ||
+                up->pause_active || up->engaged || !up->waypoints.empty() ||
+                pixel_tile(*up) != team_entrance(up->player_id)) continue;
+            go_to(*up, team_tile42(up->player_id), false, false);
+        }
+    }
     if (hill_closed()) return;                  // 187 now: nobody enters a hill, so nobody waits at its ring (the task keeps its beat: the timer is in the state hash)
     for (uint8_t team = 0; team < MAX_PLAYERS; ++team) {
         const TileCoord home = team_entrance(team);

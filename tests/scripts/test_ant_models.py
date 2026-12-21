@@ -2447,29 +2447,34 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
                     self.assertIn(pid, sc.nodes, f"{pid} missing root node")
                     glb = scene_to_glb_bytes(sc, embed_textures=False, texture_registry=tex_reg, tag_team_slot=True, snap_float_precision=False)
                     info = validate_glb(glb, texture_registry=tex_reg)
-                    self.assertAlmostEqual(info["bbox_min"][1], 0.0, places=3, msg=f"{pid} {lod_name} not grounded")
+                    expected_y = 0.018 if pid == "pu_comb" else 0.0
+                    self.assertAlmostEqual(info["bbox_min"][1], expected_y, places=5, msg=f"{pid} {lod_name}")
                     self.assertGreaterEqual(max(info["dimensions"][0], info["dimensions"][2]), 0.78, f"{pid} {lod_name} span")
                     self.assertGreaterEqual(info["triangles"], 5900, f"{pid} {lod_name} sculpted triangle count")
                     if pid == "pu_comb":
-                        # The harness rests on all four tips with its buckle above the map pivot.
-                        np.testing.assert_allclose(info["bbox_min"], [-0.44134, 0, -0.39425], atol=1e-4)
-                        np.testing.assert_allclose(info["bbox_max"], [0.44134, 0.43241, 0.39425], atol=1e-4)
+                        # The Y spin preserves the lowest point of the tilted straps.
+                        # The flipped lower pouches extend past the original side bounds.
+                        np.testing.assert_allclose(info["bbox_min"], [-0.44706, 0.018, -0.53004], atol=1e-4)
+                        np.testing.assert_allclose(info["bbox_max"], [0.44706, 0.80668, 0.24141], atol=1e-4)
+                        self.assertEqual(info["triangles"], 9180 + 4848)
+                        self.assertLessEqual(info["vertices"], 17000)
                         points = np.vstack([p.positions for p in sc.all_parts()])
-                        for sx in (-1, 1):
-                            for sz in (-1, 1):
-                                tip = (sx * points[:, 0] > 0.28) & (sz * points[:, 2] > 0.22)
-                                self.assertAlmostEqual(float(points[tip, 1].min()), 0.0, places=4)
-                        # UV seams split vertices without adding geometry.
-                        self.assertEqual(info["triangles"], 9180)
-                        self.assertEqual(len(np.unique(points, axis=0)), 5050)
-                        self.assertLessEqual(info["vertices"], 7200)
+                        self.assertEqual(len(np.unique(points, axis=0)), 7571)
                         for part in sc.all_parts():
                             uv = part.uvs[part.indices.reshape(-1, 3)]
                             self.assertTrue(np.all((uv > 0) & (uv < 1)))
                             areas = np.linalg.det(uv[:, 1:] - uv[:, :1])
                             self.assertGreater(float(np.min(np.abs(areas))), 1e-10)
                         raw = (_repo_root() / "tools/ant_models/sculpted/pu_comb.glb").read_bytes()
-                        self.assertLessEqual(len(raw), 900000)
+                        self.assertLessEqual(len(raw), 1_250_000)
+                        doc, _ = gltf_writer.parse_glb(raw)
+                        half = math.radians(62) / 2
+                        np.testing.assert_allclose(doc["nodes"][0]["rotation"], [math.sin(half), 0, 0, math.cos(half)])
+                        self.assertEqual(
+                            [sum(doc["accessors"][p["indices"]]["count"] for p in mesh["primitives"]) // 3
+                             for mesh in doc["meshes"]],
+                            [9180, 4848],
+                        )
                         standalone = validate_glb(raw)
                         self.assertEqual(standalone["images"], 3)
                         self.assertFalse(standalone["external_image_uris"])

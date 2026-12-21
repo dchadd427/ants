@@ -125,6 +125,7 @@ public:
         return layout_.minimap_for_map(cols, rows);
     }
     LayoutRect minimap_rect() const noexcept { return minimap_rect_for_map(static_cast<int32_t>(radar_map_w_), static_cast<int32_t>(radar_map_h_)); }
+    void pan_camera_to_minimap(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int32_t x, int32_t y) noexcept;
     bool over_minimap(int32_t x, int32_t y) const noexcept { return minimap_rect().contains(x, y); }
 
     /// Enables or disables the modern floating 3D HUD (2D Classic always keeps this false).
@@ -524,7 +525,7 @@ public:
     void pointer_click(sim::SimulationEngine& sim, ViewportCamera& camera, int32_t x, int32_t y, bool shift);
     /// A right release (FUN_01027b51): `capture` is what the press captured (0 nothing, 1 the map view, 2 the minimap); the order goes to the
     /// tile of the press point, the cursor mode is the one of the release point.
-    void pointer_right_click(sim::SimulationEngine& sim, ViewportCamera& camera, int capture, int32_t press_x, int32_t press_y, int32_t x, int32_t y);
+    void pointer_right_click(sim::SimulationEngine& sim, ViewportCamera& camera, int capture, int32_t press_x, int32_t press_y, int32_t x, int32_t y, bool shift);
     /// A left release (FUN_01027530): a rubber band of at most 4 px in both directions is a click at the release point, a bigger one selects.
     void pointer_release(sim::SimulationEngine& sim, ViewportCamera& camera, int32_t x, int32_t y, bool shift);
     /// The stop order of the selected own ants (FUN_01028a60) with its status text.
@@ -569,7 +570,7 @@ public:
     /// Esc with nothing to cancel (nothing selected, no pedestal latched; a first press, not a held key): the settings menu is asked for (application_game_menu.cpp)
     void set_on_menu_request(std::function<void()> cb) { on_menu_request_ = std::move(cb); }
     /// What the settings menu does to one of the original's options: the value is taken, stored and applied (the same state that the sound, the chat and the edge scroll read)
-    void set_option(OptionSetting setting, int32_t value);
+    void set_option(OptionSetting setting, int32_t value, bool save = true);
     /// A quick chat text (index 0 .. 3: F9 .. F12) from the settings menu: printable ASCII, at most 100 characters, kept and written to the profile
     void set_quick_chat(size_t index, const std::string& text);
     /// The settings menu is drawn over the match (the desktop's panel): the Options button stays down while it is up
@@ -717,7 +718,6 @@ private:
     void render_modern_3d(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world, const ViewportCamera& camera);
     void sync_hud_3d_layout() noexcept;
     void sync_hud_3d_world(const sim::WorldState& world) noexcept;
-    void pan_camera_to_minimap(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int32_t x, int32_t y) noexcept;
     void render_news_banner(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world);
     /// One team's label and score box (Ants.exe FUN_0100dbe2 labels, FUN_01021e36 boxes; docs 5.53): the slot follows the team index (the local team has the top bar's,
     /// the others the three bottom slots in index order, absent teams leave theirs), a team that is absent or has dropped out has its box covered (scorcovr), an allied team's
@@ -741,6 +741,7 @@ private:
     void draw_fullscreen_button(IRenderer& renderer, const assets::AssetArchive& assets);
     void render_match_start_modal(IRenderer& renderer, const assets::AssetArchive& assets);
     void render_marquee_box(IRenderer& renderer);
+    void render_hill_orders(IRenderer& renderer, const sim::WorldState& world, const ViewportCamera& camera, const LayoutRect* radar) const;
     void render_special_paint_overlay(IRenderer& renderer, const sim::WorldState& world, const ViewportCamera& camera) const;
     void render_pedestal_glow(IRenderer& renderer, const assets::AssetArchive& assets, int pedestal_idx);
     /// A piece of the panel or the top bar that the original draws as frame 0 of the animation `name` at (dx, dy)
@@ -867,6 +868,10 @@ private:
     int32_t drag_curr_y_{0};
 
     // Hatch & Incubation
+    enum class HillPlacement { None, Rally, Queue };
+    HillPlacement placement_{HillPlacement::None};
+    LayoutRect placement_button(HillPlacement mode) const noexcept;
+    void render_placement_buttons(IRenderer& renderer) const;
     UIButton hatch_button_{};
 
     // Action buttons
@@ -1041,7 +1046,7 @@ private:
     bool menu_latched_{false};
     ConfigStore* config_store_{nullptr};
     const HotkeyMap* hotkeys_{nullptr};
-    void apply_option(OptionSetting setting);
+    void apply_option(OptionSetting setting, bool save = true);
     uint32_t clock_ms() const noexcept { return ticks_fn_ ? ticks_fn_() : SDL_GetTicks(); }
     uint32_t voice_seed_{0x2545F491u};      // the original's rand() for the choice of a voice; never feeds the simulation
     std::function<void(int32_t)> on_sfx_volume_{nullptr};

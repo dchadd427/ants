@@ -799,7 +799,7 @@ private:
     void draw_overlays(const SceneList& scene, bool skip_3d_vfx = false);
     int64_t overlay_now_ms() const;
     void draw_score_number(int32_t amount, int32_t world_x, int32_t world_y);
-    void render_tile_grid(const ants::sim::Grid& grid, int32_t mouse_x, int32_t mouse_y);
+    void render_tile_grid(const ants::sim::WorldState& world, const ants::sim::Grid& grid, int32_t mouse_x, int32_t mouse_y);
     // Draws all parts of one animation frame, last stored part first (original order), at screen position (sx, sy).
     void draw_frame_parts(const ants::assets::AnimationSubItem& sub, int32_t sx, int32_t sy, bool mirrored = false,
                           uint8_t color = TEAM_NONE);

@@ -110,6 +110,8 @@ public:
     bool cantgo_holding_returns_home_{true}; // rules 24+: an ant holding food/loot finishing kActionCantGo on a special base tile routes to its own hill entrance to deposit (<= 23: +0x42 idle tile as 1998 Ants.exe)
     bool path_answers_after_commands_{true};   // both modes: from the rules number 14 the answer of the path manager's run to a walk that an event asked for (a path, or "no path") is given at the start of the next tick, after the turn's commands (a recording of 5 to 13 plays with it at once: set_path_answers_after_commands; pathmgr_rules.cpp)
     bool fow_raid_hides_unseen_fire_{true};    // rules 25+: under Fog of War, Thief kOrderRaid step_cost ignores unseen non-allied fire walls / enemy ants until revealed into active vision (Issue #228)
+    bool rally_rules_{true};
+    std::array<HillOrders, MAX_PLAYERS> hill_orders_{};
     bool attack_ignores_mate_claims_{true};    // rules 26/27+: kOrderAttack in adjust_goal ignores teammate Move/Home claims (kCheckClaims) on the target enemy's own tile (<= 25/23: checks kCheckClaims as 1998 Ants.exe)
     bool fire_wall_as_original_{true};      // both modes: the loader of the rules numbers 9 and later (a recording of 5 to 8 plays with the remake's overlay on a named fire wall: set_fire_wall_as_original)
     bool ignore_orphan_water_block4_{true}; // both modes: the loader of the rules numbers 16 and later (a recording of 5 to 15 marks orphaned water Block-4 cells solid as 1998 Ants.exe does: set_ignore_orphan_water_block4)

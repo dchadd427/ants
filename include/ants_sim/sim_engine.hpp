@@ -353,7 +353,13 @@ enum class FogMode : uint8_t {
     Tactical3State = 1
 };
 
+struct HillOrders {
+    TileCoord rally{-1, -1};
+    TileCoord queue{-1, -1};
+};
+
 struct WorldState {
+    std::array<HillOrders, MAX_PLAYERS> hill_orders{};
     uint32_t   match_time_remaining_ms{0};
 
     uint32_t   width{0};
@@ -399,6 +405,10 @@ struct WorldState {
     bool fog_tactical{false};              // true = 3-state (0=Unexplored, 1=Shroud, 2=Active Vision); false = classic 2-state
     std::vector<uint8_t> fog_revealed{};   // size: width * height (1 = explored or visible, 0 = unexplored; backward-compatible)
     std::vector<uint8_t> fog_visibility{}; // size: width * height (0 = Unexplored, 1 = Explored Shroud, 2 = Active Vision)
+
+    // Populated only on the client's presentation copy, never by the engine.
+    bool visual_fog_memory{false};
+    std::vector<uint32_t> default_hat_spawns{};
 
     uint8_t tile_visibility(int32_t x, int32_t y) const noexcept {
         if (!fog_of_war_enabled) return static_cast<uint8_t>(TileVisibility::Visible);
@@ -632,6 +642,7 @@ public:
     /// replay::kSimRulesAttackIgnoresMateClaimsFirst = 26) an attack order (`kOrderAttack`) ignores teammate Move/Home tile claims (`kCheckClaims`) on the target enemy's own tile during `adjust_goal` (Issue #226), preventing returning mates
     /// heading for the anthill SW waiting ring from silently downgrading an attack order into a plain Move to a shifted neighbor tile; with `on` unset, `adjust_goal` checks teammate claims on attack targets as 1998 Ants.exe did, keeping legacy
     /// replay playback bit-identical. Chosen after set_game_mode (which resets it to true) and before init(), which keeps it.
+    void set_rally_rules(bool on);
     void set_attack_ignores_mate_claims(bool on);
     bool attack_ignores_mate_claims() const noexcept;
     /// Whether an ant of this match can enter its own hill: always in the original's game, in 187 only while the rule of the old recordings is set (set_hill_open_187)

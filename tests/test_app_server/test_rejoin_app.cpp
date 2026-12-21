@@ -1336,7 +1336,7 @@ void run_screen_tests() {
         ASSERT_TRUE(w.status("RA-12").rejoins == 1);
     } TEST_END();
 
-    TEST_CASE("RA2.1 The Other Player's Link Is Cut (Three In The Room): No Banner For A Blip, After A Second \"Bob (Red) lost connection\" Without Elapsed Time; When The Vote Opens The Block Shows \"0 of 2 voted to continue\" With F2 Keep waiting And F3 Continue without Bob; F3 Votes To Continue (The Count And The Pressed Button Change, The Server Counts It, The Seat Stays), F2 Takes It Back, F3 Again, And The Mouse Does The Same Without Touching The Map; A Dialog Over The Match Takes The Keys") {
+    TEST_CASE("RA2.1 The Other Player's Link Is Cut (Three In The Room): No Banner For A Blip, After A Second \"Bob (Red) lost connection\" Without Elapsed Time; When The Vote Opens The Block Shows \"0 of 2 voted to continue\" With F2 Keep Waiting And F3 Continue without Bob; F3 Votes To Continue (The Count And The Pressed Button Change, The Server Counts It, The Seat Stays), F2 Takes It Back, F3 Again, And The Mouse Does The Same Without Touching The Map; A Dialog Over The Match Takes The Keys") {
         const Captured output;
         World w;
         ASSERT_TRUE(w.server.start(w.now));
@@ -1364,7 +1364,7 @@ void run_screen_tests() {
         // the vote opens after 5 s of absence
         ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().vote.open; }, 8000));
         NetOverlayLine l = app.net_overlay_now();
-        ASSERT_TRUE(l.lines.size() == 1 && begins(l.lines[0], "Bob (Red) lost connection") && l.vote.count == "0 of 2 voted to continue" && l.vote.keep == "F2 Keep waiting" &&
+        ASSERT_TRUE(l.lines.size() == 1 && begins(l.lines[0], "Bob (Red) lost connection") && l.vote.count == "0 of 2 voted to continue" && l.vote.keep == "F2 Keep Waiting" &&
                     l.vote.go_on == "F3 Continue without Bob" && !l.vote.keep_pressed && !l.vote.go_on_pressed);
         Application::NetVoteButtons buttons = app.net_vote_buttons();
         ASSERT_TRUE(buttons.open && buttons.keep.w > 0 && buttons.go_on.w > 0 && buttons.keep.x + buttons.keep.w < buttons.go_on.x);
@@ -1410,6 +1410,37 @@ void run_screen_tests() {
             sim::CommandResult submit(const sim::Command&) override { ++calls; return {}; }
         } orders;
         app.hud().set_command_sink(&orders);
+        // Inspect the paused map without changing selection or sending orders.
+        auto& camera = app.renderer().camera();
+        camera.set_origin(100, 100, bob.map_w, bob.map_h);
+        const float start_x = camera.x;
+        app.handle_key_down(key_event(SDLK_a));
+        ASSERT_TRUE(camera.x < start_x);
+        const float left_x = camera.x;
+        app.handle_key_down(key_event(SDLK_RIGHT));
+        ASSERT_TRUE(camera.x > left_x);
+        const float before_drag = camera.x;
+        auto middle = mouse_event(SDL_MOUSEBUTTONDOWN, 40, 80);
+        middle.button = SDL_BUTTON_MIDDLE;
+        app.handle_mouse_button(middle);
+        SDL_MouseMotionEvent motion{};
+        motion.x = 60;
+        motion.y = 80;
+        app.handle_mouse_motion(motion);
+        ASSERT_TRUE(camera.x < before_drag);
+        middle.type = SDL_MOUSEBUTTONUP;
+        middle.x = motion.x;
+        app.handle_mouse_button(middle);
+        const float before_edge = camera.x;
+        motion.x = 0;
+        app.handle_mouse_motion(motion);
+        app.run_frame_with_delta(0.060f);  // World::run only pumps the network and simulation.
+        ASSERT_TRUE(camera.x < before_edge);
+        const auto mini = app.hud().minimap_rect();
+        const float before_mini = camera.x;
+        click(app, {mini.right() - 6, mini.y + mini.h / 2, 2, 2});
+        ASSERT_TRUE(camera.x > before_mini);
+        ASSERT_TRUE(app.net()->paused());
         click(app, LayoutRect{40, 40, 10, 10});
         ASSERT_EQ(app.hud().get_selected_ant_id(), mine[0]);
         auto right = mouse_event(SDL_MOUSEBUTTONDOWN, 140, 140);
@@ -1857,7 +1888,7 @@ void run_way_back_tests() {
         ASSERT_TRUE(cat.net.vote(false));
         ASSERT_TRUE(w.run_until([&]() {
             const auto vote = app.net_overlay_now().vote;
-            return vote.no_bot_pressed && vote.count == "Continue 1/2    Replace with Bot 1/2";
+            return vote.no_bot_pressed && vote.count == "Without Bot 1/2    With Bot 1/2";
         }, 3000));
         ASSERT_TRUE(w.status("RA-508C").drops_by_vote == 0);
         ASSERT_TRUE(cat.net.vote(false, true));
@@ -1886,11 +1917,25 @@ void run_way_back_tests() {
         ASSERT_EQ(initial.countdown, std::string("9:55"));
         w.run(27000);
         ASSERT_FALSE(app.net_overlay_now().vote.open);
-        ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().vote.go_on == "F3 Replace with Bot"; }, 4000));
+        ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().vote.go_on == "F3 Continue With Bot"; }, 4000));
         ASSERT_EQ(app.net_overlay_now().countdown, std::string("9:30"));
-        ASSERT_EQ(app.net_overlay_now().vote.no_bot, std::string("Continue"));
+        ASSERT_EQ(app.net_overlay_now().vote.no_bot, std::string("Continue Without Bot"));
+        ASSERT_EQ(app.net_overlay_now().vote.difficulty, 2u);
+        const auto choices = app.net_vote_buttons();
+        const auto labels = app.net_overlay_now().vote;
+        ASSERT_TRUE(choices.no_bot.w >= app.renderer().get_text_width(labels.no_bot, FontSize::Px14) + 16);
+        ASSERT_TRUE(choices.go_on.w >= app.renderer().get_text_width(labels.go_on, FontSize::Px14) + 16);
+        ASSERT_TRUE(choices.keep.w >= app.renderer().get_text_width(labels.keep, FontSize::Px14) + 16);
+        click(app, choices.levels[2]);
+        ASSERT_EQ(app.net_overlay_now().vote.difficulty, 3u);
+        ASSERT_EQ(w.status("RA-508").taken_over, 0);
         click(app, app.net_vote_buttons().go_on);
         ASSERT_TRUE(w.run_until([&]() { return w.status("RA-508").taken_over == 2 && app.net_overlay_now().resuming; }, 5000));
+        ASSERT_EQ(app.net_overlay_now().text, std::string("Bob replaced by Bot (Hard)"));
+        ASSERT_EQ(w.status("RA-508").bots.at(0).level, std::string("hard"));
+        ASSERT_EQ(app.hud().team_names()[1], std::string("(Bot) Bob"));
+        ASSERT_EQ(app.sim().get_player_name(1), std::string("(Bot) Bob"));
+        ASSERT_EQ(app.scorecard().seat_name(1), std::string("(Bot) Bob"));
         ASSERT_TRUE(app.net_overlay_now().modal && app.net_overlay_now().countdown == "10" && !app.net_vote_buttons().open);
         ASSERT_TRUE(w.run_until([&]() { return !app.net_overlay_now().modal && !app.net()->paused(); }, 12000));
     } TEST_END();

@@ -1274,78 +1274,9 @@
     return Math.max(0, Math.min(100, Math.round(n)));
   }
 
-  function resolveSoundProfile(kind, volumePercent) {
-    const vol = normalizeUiAudioVolume(volumePercent, DEFAULT_UI_AUDIO_VOLUME);
-    if (vol <= 0) return null;
-    const scale = vol / 100;
-    if (kind === 'join') {
-      return {
-        waveform: 'sine',
-        f1: 523.25,
-        f2: 659.25,
-        rampAt: 0.065,
-        duration: 0.2,
-        peakGain: 0.28 * scale,
-      };
-    }
-    if (kind === 'leave') {
-      return {
-        waveform: 'triangle',
-        f1: 493.88,
-        f2: 392.0,
-        rampAt: 0.075,
-        duration: 0.22,
-        peakGain: 0.22 * scale,
-      };
-    }
-    if (kind === 'lobby_chat') {
-      return {
-        waveform: 'sine',
-        f1: 620.0,
-        f2: 740.0,
-        rampAt: 0.03,
-        duration: 0.095,
-        peakGain: 0.18 * scale,
-      };
-    }
-    if (kind === 'all_ready') {
-      return {
-        waveform: 'sine',
-        f1: 587.33,
-        f2: 880.0,
-        rampAt: 0.07,
-        duration: 0.24,
-        peakGain: 0.32 * scale,
-      };
-    }
-    if (kind === 'invite') {
-      return {
-        waveform: 'sine',
-        f1: 523.25,
-        f2: 783.99,
-        rampAt: 0.065,
-        duration: 0.22,
-        peakGain: 0.3 * scale,
-      };
-    }
-    if (kind === 'whisper') {
-      return {
-        waveform: 'sine',
-        f1: 660.0,
-        f2: 880.0,
-        rampAt: 0.065,
-        duration: 0.2,
-        peakGain: 0.3 * scale,
-      };
-    }
-    return {
-      waveform: 'sine',
-      f1: 587.33,
-      f2: 783.99,
-      rampAt: 0.065,
-      duration: 0.2,
-      peakGain: 0.3 * scale,
-    };
+  const lobbyAudio = root.AntsLobbyAudio || (typeof require === 'function' && require('./lobby_audio'));
+  function resolveSoundProfile(kind, volumePercent, pack) {
+    return lobbyAudio.profile(kind, volumePercent, pack);
   }
 
   const ATTENTION_LABELS = Object.freeze({
@@ -1496,7 +1427,7 @@
     if (vol <= 0) return false;
     if (o.preview) return true;
     if (o.uiAudioMuted) return false;
-    if ((kind === 'mention' || kind === 'whisper') && o.chatChimeMuted) return false;
+    if ((kind === 'mention' || kind === 'whisper' || kind === 'dm') && o.chatChimeMuted) return false;
     if (kind === 'join' && o.notifyJoinSound === false) return false;
     if (kind === 'leave' && o.notifyLeaveSound === false) return false;
     if (kind === 'lobby_chat') {
@@ -1789,7 +1720,7 @@
       });
       if (!allowed) return false;
 
-      const profile = resolveSoundProfile(kind, volumePercent);
+      const profile = resolveSoundProfile(kind, volumePercent, o.packOverride ?? uiAudio.lobbySoundPack);
       if (!profile) return false;
 
       try {
@@ -1799,19 +1730,7 @@
         if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
           audioCtx.resume().catch(() => {});
         }
-        const now = audioCtx.currentTime;
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = profile.waveform;
-        osc.frequency.setValueAtTime(profile.f1, now);
-        osc.frequency.setValueAtTime(profile.f2, now + profile.rampAt);
-        gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, profile.peakGain), now + 0.014);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + profile.duration);
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-        osc.start(now);
-        osc.stop(now + profile.duration + 0.015);
+        lobbyAudio.play(audioCtx, profile);
         if (!o.preview) {
           lastSoundPlayedAt[kind] = nowMs;
         }
@@ -4637,7 +4556,8 @@
       playInviteChime: () => playNotificationChime('invite'),
       notifyAttention,
       clearAttention: () => attentionNotifier.clear(),
-      previewUiAudio: (volumePercent) => playNotificationChime('join', { preview: true, volumeOverride: volumePercent }),
+      playStartChime: () => playNotificationChime('start'),
+      previewUiAudio: (volumePercent, packOverride) => playNotificationChime('join', { preview: true, volumeOverride: volumePercent, packOverride }),
       setActiveReply,
       clearActiveReply,
       onLineDeleted,

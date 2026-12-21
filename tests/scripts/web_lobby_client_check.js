@@ -1232,7 +1232,7 @@ const online = (w, c, seats, o) => {            // a client that is in its room:
         check('... and after ten minutes of rest the budget is full again, to its burst and no further', [0, 1, 2, 3, 4].filter(() => c.setPublic(true)).length === 2);
     }
     {   // the codec knows the type: 41 is the last message, the flag is 8, the protocol is the one of the golden file
-        check('PROTOCOL, MSG.Last and the Visibility encoder', N.PROTOCOL === GOLDEN_PROTOCOL && N.MSG.Visibility === 35 && N.MSG.Last === 44 && hex(N.encodeVisibility(true)) === '2301' && hex(N.encodeVisibility(false)) === '2300' && hex(N.encodeVisibility(7)) === '2301');
+        check('PROTOCOL, MSG.Last and the Visibility encoder', N.PROTOCOL === GOLDEN_PROTOCOL && N.MSG.Visibility === 35 && N.MSG.Last === 46 && hex(N.encodeVisibility(true)) === '2301' && hex(N.encodeVisibility(false)) === '2300' && hex(N.encodeVisibility(7)) === '2301');
     }
 }
 
@@ -1310,12 +1310,14 @@ const online = (w, c, seats, o) => {            // a client that is in its room:
         online(w, c, seats, { you: 0, leader: 0 });
         check('the leader\'s START is not sent while two persons have not said Ready', c.start() === false && w.last().sent.length === 1);
         w.last().receive(room(seats, { you: 0, leader: 0, ready: 2 }));
+        check('Nudge targets only the remaining guest', N.waitingFor(c.room).join() === '2');
         check('... nor while one has not', c.start() === false && w.last().sent.length === 1);
         w.last().receive(room(seats, { you: 0, leader: 0, ready: 6 }));
         check('... and it is sent when every person has', c.start() === true && w.last().sent.length === 2);
         const x = world();
         const alone = client(x, { silenceMs: 0 });
         online(x, alone, [[C, 'Priya'], [E, ''], [E, 'Bot (Hard)'], [E, '']], { you: 0, leader: 0, plan: [0, 0, 3, 0] });
+        check('a bot never triggers Nudge', N.waitingFor(alone.room).length === 0);
         check('a leader with nobody to wait for (a bot is always ready) starts at once', alone.start() === true && x.last().sent.length === 2);
     }
     {   // a page that sends too fast is held back a little under the server's budget (a burst of 2 where the server's is 3, then one every 1.25 s where the server's is a second); the replay through the server's bucket is below

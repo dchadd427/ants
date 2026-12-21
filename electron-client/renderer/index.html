@@ -26,6 +26,7 @@
   <meta name="theme-color" content="#070b10" />
   <link rel="stylesheet" href="../../web/front/topnav.css" />
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="compact_rooms.css" />
   <link rel="stylesheet" href="themes.css" />
   <link rel="stylesheet" href="map_picker.css" />
   <link rel="stylesheet" href="match_detail.css" />
@@ -356,14 +357,14 @@
                 <div class="section-head" style="margin-bottom:0;">
                   <div class="section-label">
                     <span class="bar open"></span>
-                    <span>Colony Seats (4 Colors)</span>
+                    <span>Colony Seats</span>
                   </div>
                   <span id="seatSummaryNote" class="section-note">1 Human &middot; 3 Open</span>
                 </div>
 
                 <div id="seatGrid" class="seat-grid"></div>
 
-                <div class="rules-bar">
+                <div class="rules-bar" role="group" aria-label="Match rules">
                   <div class="rule-box">
                     <span class="rule-label">Teams</span>
                     <div id="lobbyTeamsToggle" class="teams-mode-toggle" role="group" aria-label="Team mode">
@@ -417,17 +418,17 @@
                 <div class="launch-footer">
                   <div class="launch-info">
                     <div class="launch-info-left">
-                      <span id="launchSummaryText">Treasure &middot; Fullscreen</span>
-                      <span id="launchStatusBadge" class="launch-status-ok">Returns to lobby on exit</span>
+                      <span id="launchSummaryText">Fullscreen</span>
+                      <span id="launchStatusBadge" role="status" class="launch-status-ok">Returns to lobby on exit</span>
                     </div>
                     <span id="lobbyReadySummaryPill" class="ready-summary-pill hidden">Ready: 1 / 1</span>
                   </div>
                   <button id="btnStartGame" class="launch-btn-big" type="button">
-                    <span aria-hidden="true">&#9654;</span>
-                    <span>START GAME</span>
+                    <span id="lobbyStartLabel">START GAME</span>
                   </button>
                   <button id="btnLobbyReady" class="launch-btn-ready hidden" type="button">
                     <span id="lobbyReadyLabel">READY UP</span>
+                    <span class="unready-hint">Unready</span>
                   </button>
                 </div>
               </div>
@@ -877,6 +878,19 @@
                     <span id="valUiAudioVol" class="slider-val">70%</span>
                   </div>
                   <input id="sliderUiAudioVol" class="ui-range" type="range" min="0" max="100" value="70" />
+                </div>
+                <div class="slider-row">
+                  <label class="rule-label" for="lobbySoundPack">Lobby Sound Pack</label>
+                  <div class="slider-head">
+                    <select id="lobbySoundPack" class="ui-select">
+                      <option value="classic">Classic Chimes (Enhanced)</option>
+                      <option value="tactical">Crisp Tactical</option>
+                      <option value="retro">Retro Colony</option>
+                      <option value="soft">Soft Minimal</option>
+                      <option value="muted">Muted</option>
+                    </select>
+                    <button id="previewLobbySound" class="btn-sm btn-ghost" type="button">Preview</button>
+                  </div>
                 </div>
                 <div class="s-divider"></div>
                 <div class="toggle-row">
@@ -1715,6 +1729,7 @@
   <script src="../src/map_catalog.js"></script>
   <script src="../src/build_info.js"></script>
   <script src="../../web/front/name_letters.js"></script>
+  <script src="../../web/front/turnstile.js"></script>
   <script src="../../web/front/lobby_net.js"></script>
   <script src="platform_bridge.js"></script>
   <script src="name_sheet.js"></script>
@@ -1725,8 +1740,13 @@
   <script src="gamepad_ui.js"></script>
   <script src="ui_modals.js"></script>
   <script src="chat_images.js"></script>
+  <script src="lobby_audio.js"></script>
   <script src="chat_plus.js"></script>
   <script src="chat_talk.js"></script>
+  <script src="desktop_handoff.js"></script>
+  <script src="client_updater.js"></script>
+  <script src="mobile_navigation.js"></script>
+  <script src="profile_images.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

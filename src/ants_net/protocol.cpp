@@ -239,7 +239,8 @@ bool decode(const uint8_t* data, size_t size, HelloMsg& out) {
         if (!r->ok() || !valid_create_block(block)) return false;
         m.create = std::move(block);
     }
-    if (!r->done() || !valid_platform(m.platform) || m.client_kind > kClientPage || !valid_wire_name(m.name) || (!m.name_pass.empty() && !valid_pass_shape(m.name_pass)) || m.token.size() > kMaxTokenChars || !valid_room_code(m.room)) return false;
+    if (!r->done() || !valid_platform(m.platform) || m.client_kind > kClientLoader || !valid_wire_name(m.name) || (!m.name_pass.empty() && !valid_pass_shape(m.name_pass)) || m.token.size() > kMaxTokenChars || !valid_room_code(m.room)) return false;
+    if (m.client_kind == kClientLoader && (key_is_zero(m.key) || m.create || m.have_turns != 0)) return false;
     if (key_is_zero(m.key) && m.have_turns != 0) return false;                  // a new player has no turns: a count needs the key that it belongs to
     for (char c : m.token) {
         if (static_cast<unsigned char>(c) < 0x21 || static_cast<unsigned char>(c) > 0x7E) return false;       // a token has no spaces and no control characters

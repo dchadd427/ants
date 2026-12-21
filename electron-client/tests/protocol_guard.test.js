@@ -188,6 +188,6 @@ test('Electron/Web wiring includes protocol mismatch banner, binary probe, guard
   const dockerfile = fs.readFileSync(path.join(REPO, 'Dockerfile'), 'utf8');
   assert.match(dockerfile, /electron-client\/src\/protocol_guard\.js/);
 
-  const buildSite = fs.readFileSync(path.join(REPO, 'build_site.sh'), 'utf8');
+  const buildSite = fs.readFileSync(path.join(REPO, 'scripts/build_site.sh'), 'utf8');
   assert.match(buildSite, /electron-client\/src\/protocol_guard\.js/);
 });

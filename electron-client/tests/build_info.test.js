@@ -333,7 +333,7 @@ test('Release, Docker, Web, and Renderer build metadata wiring invariants', () =
   assert.ok(dockerfile.includes('electron-client/src/build_info.js'), 'Dockerfile must copy build_info.js');
   assert.ok(dockerfile.includes('data-build=\\"') && dockerfile.includes('data-built=\\"'), 'Dockerfile must stamp data-build and data-built onto lobby.html');
 
-  const buildSite = readRepo('build_site.sh');
+  const buildSite = readRepo('scripts/build_site.sh');
   assert.ok(buildSite.includes('electron-client/src/build_info.js'), 'build_site.sh must copy build_info.js');
   assert.ok(buildSite.includes('data-build=') && buildSite.includes('data-built='), 'build_site.sh must stamp lobby.html');
 
