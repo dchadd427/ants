@@ -96,8 +96,8 @@ host => {
     if (label.textContent.trim() !== 'DevAlice' || rect(label).width < 48 || !rect(label).height ||
         label.scrollWidth > label.clientWidth || !label.checkVisibility())
       throw Error('Guest name missing or clipped at ' + rect(label).width + 'px');
-    // Name, player menu, four presets and custom color.
-    separate(guest + ' :is(.seat-occupant-name, .seat-mini-btn, .seat-color-bar button)', 7);
+    // Name, player menu (including host actions), four presets and custom color.
+    separate(guest + ' :is(.seat-occupant-name, .seat-occupant-bar .seat-mini-btn, .seat-color-bar button)', 7);
   }
   const box = selector => rect(document.querySelector(selector));
   if (devServerBadge.textContent.trim() !== 'DEV' || !devServerBadge.offsetWidth ||

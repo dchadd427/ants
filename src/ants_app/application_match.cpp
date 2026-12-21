@@ -165,6 +165,7 @@ bool Application::load_match(const std::string& map_path, uint32_t seed, uint8_t
     sim_.set_game_mode(static_cast<sim::GameMode>(game_mode));               // (before init, like the fog: the rules of the match, the same on every machine; the Start decoder and parse_arguments let no other byte through)
     sim_.set_viewing_player_id(local_player_id_);
     sim_.init(current_level_, seed, roster);
+    visual_fog_.begin(sim_);
 
     if (renderer_) {
         menu_backdrop_3d_.deactivate(renderer_.get(), nullptr);

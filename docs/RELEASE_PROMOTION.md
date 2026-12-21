@@ -13,6 +13,8 @@ Production container stacks track `refs/heads/live` instead of `refs/heads/main`
 
 ## 1. Desktop + Protocol Releases (Synchronized Flip)
 
+Follow the [local installer verification guide](LOCAL_RELEASE.md) to build a candidate before promotion. The manual fallback below builds installers on demand.
+
 Whenever a release includes desktop/Electron client changes or bumps `net::kProtocolVersion` (`include/ants_net/protocol.hpp`):
 
 1. Merge the PR(s) and the version bump (`VERSION`, `electron-client/package.json`, `CHANGELOG.md`) into `main`.

@@ -11,7 +11,7 @@
   },
   {
    "id": "runner_gives_one_slot_too_many",
-   "file": "run_tests.sh",
+   "file": "scripts/run_tests.sh",
    "old": "[ $((USED + w)) -le \"$EFFECTIVE_JOBS\" ] || return 1",
    "new": "[ $((USED + w)) -le \"$((EFFECTIVE_JOBS + 1))\" ] || return 1",
    "test": "env PYTHONDONTWRITEBYTECODE=1 PYTHONPYCACHEPREFIX=$(mktemp -d) python3 -m unittest tests.scripts.test_run_tests.ParallelResources",
@@ -19,7 +19,7 @@
   },
   {
    "id": "runner_gives_one_slot_too_few",
-   "file": "run_tests.sh",
+   "file": "scripts/run_tests.sh",
    "old": "[ $((USED + w)) -le \"$EFFECTIVE_JOBS\" ] || return 1",
    "new": "[ $((USED + w)) -lt \"$EFFECTIVE_JOBS\" ] || [ \"$USED\" -eq 0 ] || return 1",
    "test": "env PYTHONDONTWRITEBYTECODE=1 PYTHONPYCACHEPREFIX=$(mktemp -d) python3 -m unittest tests.scripts.test_run_tests.ParallelResources",

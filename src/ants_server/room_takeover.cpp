@@ -2,7 +2,7 @@
 //
 // Why nothing has to catch up: the room's referee runs the match on its own engine, and every machine runs exactly the turns that the referee's session seals. The bot that takes a seat over looks at the
 // referee's engine, which IS the match at this turn, and its commands go into the same sequencer as every bot's and every person's (Room::BotSink -> HostSession::submit_bot). What the clients, the
-// recording and a replay of it run is the turn stream and nothing else, so a takeover changes no message, no replay field and no rule: the seat simply is not dropped (no Drop is sealed) and from this turn
+// recording and a replay of it run is the turn stream and nothing else, so a takeover changes no turn, no replay field and no rule: the seat simply is not dropped (no Drop is sealed) and from this turn
 // on its orders are the bot's.
 #include "ants_server/room.hpp"
 
@@ -14,10 +14,10 @@ namespace ants::server {
 
 namespace {
 
-// "Bot took over Ann (Green)": the room's notice to the people at the table (a Chat from the room itself, protocol 11). The name is cut, at a whole letter, when the line would be longer than a chat line.
+// "Bot (Medium) took over Ann (Green)": the room's notice to the people at the table (a Chat from the room itself, protocol 11). The name is cut, at a whole letter, when the line would be longer than a chat line.
 // A seat whose person gave no name is called by its color alone.
-std::string takeover_line(const std::string& name, uint8_t seat) {
-    static const std::string kBefore = "Bot took over ";
+std::string takeover_line(const std::string& name, uint8_t seat, net::FillLevel level) {
+    const std::string kBefore = net::fill_bot_name(level) + " took over ";
     const std::string color = net::seat_color_word(seat);
     if (name.empty()) return kBefore + color;
     const std::string after = " (" + color + ")";
@@ -51,7 +51,7 @@ bool Room::want_take_over(uint8_t seat) {
     return true;
 }
 
-// After the session's pass: every seat that was taken over in it gets its bot (a standard bot of the room's takeover level), the people at the table are told, and the server's log says which seat at which
+// After the session's pass: every seat that was taken over in it gets its bot (a standard bot of the chosen level), the people at the table are told, and the server's log says which seat at which
 // turn (never a name or a key). The restart record ends here: it holds the turns and the room's bots from the start, and a room brought back from it would hold this seat for its person again.
 void Room::seat_takeovers() {
     const uint8_t due = takeover_due_;
@@ -60,7 +60,10 @@ void Room::seat_takeovers() {
     bool any = false;
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
         if ((due & (1u << seat)) == 0) continue;
-        const ai::BotSpec bot{seat, "standard", spec_.takeover_level};
+        const auto level = session_->takeover_level(seat);
+        const auto difficulty = level == net::FillLevel::Easy ? ai::Level::Easy
+                              : level == net::FillLevel::Hard ? ai::Level::Hard : ai::Level::Medium;
+        const ai::BotSpec bot{seat, "standard", difficulty};
         std::string why;
         const std::string where = "room " + spec_.code + ": seat " + std::to_string(static_cast<unsigned>(seat));
         if (!seat_match_bot(bot, why)) {                                  // (cannot happen: the question checked the seat, the fog and the roster; the seat then stays in the match with no orders)
@@ -68,8 +71,8 @@ void Room::seat_takeovers() {
             continue;
         }
         any = true;
-        session_->notice(takeover_line(names_[seat], seat));
-        notes_.push_back(where + " was taken over by a bot (" + std::string(ai::level_name(spec_.takeover_level)) + ") at turn " + std::to_string(session_->turns_sealed()) + ": its person went for good");
+        session_->notice(takeover_line(names_[seat], seat, level));
+        notes_.push_back(where + " was taken over by a bot (" + std::string(ai::level_name(difficulty)) + ") at turn " + std::to_string(session_->turns_sealed()) + ": its person went for good");
     }
     if (any) record_stop("a bot took over a seat: a restart record cannot say that the seat is a bot's now, so a restart would end this match");
 }

@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 
+from . import turnstile
 from . import activematch as activematchmod, admindoor, aidoor, analytics as analyticsmod, analytics_store, analyticsdoor, channels as channelsmod, chat as chatmod, config as configmod, discorddoor, gamedoor, geodata, http, images as imagesmod, imgdoor, likedoor, limits as limitmod, namepass, roles as rolesmod, session as sessionmod, settingsdoor, shards as shardsmod, store as storemod, text as textrules, ws
 from .log import Log
 
@@ -257,6 +258,7 @@ class Hub:
         self.log = log
         self.limits = limits or limitmod.Limits()
         self.clock = clock
+        self.admission = turnstile.Admission(clock, cfg, self.limits)
         self.started_at = clock()
         self.chat = chatmod.Chat(store, roles or rolesmod.Roles(cfg, self.limits, clock, log), self.limits, clock, sessions.login)
         grace_s = max(0, int(getattr(cfg, "join_leave_grace_seconds", configmod.DEFAULT_JOIN_LEAVE_GRACE_SECONDS)))
@@ -501,10 +503,25 @@ class Hub:
                 raise http.HttpError(429, "rate", {"Retry-After": "5"})
             client_pending_key = address
             path = request.split()[0]
+            if path == "/hub/config":
+                headers = request.headers
+                if request.method == "POST":
+                    if not self.cfg.origin or headers.get("origin") != self.cfg.origin:
+                        raise http.HttpError(403, "origin")
+                    return writer.write(await self.admission.verify(headers, address))
+                if request.method != "GET":
+                    raise http.HttpError(405, "method")
+                site = self.admission.site
+                if site and request.path == "/hub/config?widget":
+                    return writer.write(self.admission.widget("guest"))
+                if site and (self.admission.trusted(headers, address) or await self.identify(headers)):
+                    site = ""
+                return writer.write(http.response(200, {"turnstileSiteKey": site}))
             if path == "/hub/game/gate":
                 if request.method != "GET":
                     raise http.HttpError(405, "method")
                 who = await asyncio.wait_for(self.sessions.identify(request.headers), self.limits.identify_seconds)
+                self.admission.join(request.headers, address, who)
                 if await self.entry_restriction(who, address, self.moderation_address(request.headers, writer)):
                     raise http.HttpError(403, "restricted")
                 return writer.write(http.response(204))
@@ -704,6 +721,7 @@ class Hub:
         peer = None
         try:                                                         # (the place of the address is given back whatever goes wrong from here)
             identity = await self.identify(h)
+            self.admission.join(h, address, identity)
             if len(self.chat.peers) >= self.limits.sockets_total:      # (others were let in while the login layer was asked)
                 raise http.HttpError(503, "full", {"Retry-After": "30"})
             if self.db_adapter is not None:

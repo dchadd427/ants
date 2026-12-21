@@ -513,7 +513,7 @@ test('On-demand cached 3D map previews (/maps/previews_3d/) in dev_stack.js, mai
   const devStackSrc = readText('scripts/dev_stack.js');
   const mainJs = readText('main.js');
   const bridgeJs = readText('renderer/platform_bridge.js');
-  const appJs = readText('renderer/app.js');
+  const appJs = readText('renderer/app.js') + '\n' + readText('renderer/profile_images.js');
   const devStackMod = require('../scripts/dev_stack');
 
   // Route & cleanup wiring checks
@@ -715,7 +715,7 @@ test('Custom colony colors dynamically update seat & team labels instead of clas
 test('Mobile 3-tab bottom bar (#mobileBottomTabs) & single-pane phone layout (<= 768px / <= 500px height)', () => {
   const html = readText('renderer/index.html');
   const stylesCss = readText('renderer/styles.css');
-  const appJs = readText('renderer/app.js');
+  const appJs = readText('renderer/app.js') + '\n' + readText('renderer/mobile_navigation.js');
 
   // 1. Markup: #mobileBottomTabs with 3 equal tabs, dynamic games label, unread chat badge, live players count badge
   for (const snippet of [
@@ -1725,7 +1725,7 @@ test('Track 19: ants publish target, Windows SDL2 DLL bundling, intact macOS/Lin
 
 test('Discord avatars: non-teardown of unchanged #profileAvatar & sidebar .p-av, failed-URL cache suppression, and authoritative pics clearing', () => {
   const vm = require('node:vm');
-  const appJs = readText('renderer/app.js');
+  const appJs = readText('renderer/app.js') + '\n' + readText('renderer/profile_images.js');
 
   const snippets = [
     /function resolveSafeAvatarUrl\(pic, baseUrl\) \{[\s\S]*?\n  \}/.exec(appJs),

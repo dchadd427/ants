@@ -1208,7 +1208,7 @@ function antsResetWebGamePrefs() {
         var st = window.localStorage;
         if (st) {
             var aspectKey = typeof ANTS_ASPECT_KEY === 'string' ? ANTS_ASPECT_KEY : 'ants.aspect.v3';
-            ['ants_uncles_game_settings_v1', 'ants_chat_chime_muted_v1', 'ants_sidebar_width', 'ants_chat_height', 'ants.chat.animate', 'ants.alerts.v1', 'ants.cam', 'ants.mapview', 'ants.lobby.gameType', 'ants.web_res.v1', aspectKey].forEach(function (k) {
+            ['ants_uncles_game_settings_v1', 'ants_chat_chime_muted_v1', 'ants_chat_sound_pack_v1', 'ants_sidebar_width', 'ants_chat_height', 'ants.chat.animate', 'ants.alerts.v1', 'ants.cam', 'ants.mapview', 'ants.lobby.gameType', 'ants.web_res.v1', aspectKey].forEach(function (k) {
                 st.removeItem(k);
             });
             var rawClient = st.getItem('ants_uncles_settings_v2');

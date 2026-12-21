@@ -40,7 +40,7 @@ import re
 
 from . import PROTOCOL, admin as adminmod, commands as commandsmod, follows as followsmod, images as imagesmod, messages as messagesmod, nicknames as nicknamesmod, people as peoplemod, presence as presencemod, pseudo, reactions as reactionsmod, session as sessionmod, text as textrules, whispers as whispersmod
 from .commands import NEEDS, RANK
-from .limits import AccountLimits, RateByAccount, TokenBucket
+from .limits import AccountLimits, RateByAccount, SlidingWindow, TokenBucket
 from .store import PICKS, StoreError
 from .store.base import IMAGE_NAME, SHOW_OFF, SHOW_ON, ImageGone
 
@@ -87,6 +87,7 @@ class Chat:
         self.clock = clock
         self.login = login
         self.account_limits = AccountLimits(limits)
+        self.guest_chat = SlidingWindow(limits.burst, 10)
         self.global_limit = TokenBucket(limits.global_burst, limits.global_refill_seconds, clock())      # all accounts together: what the database is asked to keep
         self.wait_limits = RateByAccount(limits.roles_urgent_actor_burst, limits.roles_urgent_actor_refill_seconds)      # the commands of a moderator that wait for lookups, across all its sockets
         self.named_limits = RateByAccount(limits.named_lines_burst, limits.named_lines_refill_seconds)               # the kicks and the bans of a moderator: each one is a line for everybody
@@ -398,6 +399,15 @@ class Chat:
 
     # ---- messages from a peer -------------------------------------------------------------------------------------------------------------
 
+    def guest_refusal(self, peer, kind):
+        if peer.identity is None and kind in ("say", "whisper", "react"):
+            now = self.clock()
+            if getattr(peer, "guest_mute_until", 0) > now:
+                return "muted"
+            if not self.guest_chat.take(getattr(peer, "key", "unknown"), now):
+                return "rate"
+        return None
+
     def on_text(self, peer, raw):
         """One text frame from a peer: JSON, an object with a "t"."""
         try:
@@ -407,8 +417,9 @@ class Chat:
         if not isinstance(msg, dict):
             return self.mistake(peer, "bad")
         kind = msg.get("t")
-        if peer.identity is None and kind in ("say", "whisper", "react") and getattr(peer, "guest_mute_until", 0) > self.clock():
-            return self.mistake(peer, "muted")
+        refusal = self.guest_refusal(peer, kind)
+        if refusal:
+            return self.mistake(peer, refusal)
         if kind == "ping":
             self._reply_ping(peer, msg)
         elif kind == "say":
@@ -457,8 +468,9 @@ class Chat:
         if not isinstance(msg, dict):
             return self.mistake(peer, "bad")
         kind = msg.get("t")
-        if peer.identity is None and kind in ("say", "whisper", "react") and getattr(peer, "guest_mute_until", 0) > self.clock():
-            return self.mistake(peer, "muted")
+        refusal = self.guest_refusal(peer, kind)
+        if refusal:
+            return self.mistake(peer, refusal)
         if kind == "ping":
             self._reply_ping(peer, msg)
         elif kind == "say":

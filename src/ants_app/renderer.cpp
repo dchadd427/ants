@@ -767,7 +767,7 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         draw_overlays(scene_list_, true /* skip_3d_vfx */);
         draw_health_marks();
         if (show_tile_grid) {
-            render_tile_grid(grid, mouse_x, mouse_y);
+            render_tile_grid(world, grid, mouse_x, mouse_y);
         }
         restore_clip();
         return;
@@ -834,7 +834,7 @@ void Renderer::render_world(const ants::sim::WorldState& world,
 
     // 5. Tile Grid Overlay (if enabled): on the screen, after the copy of a zoomed world
     if (show_tile_grid && !target) {
-        render_tile_grid(grid, mouse_x, mouse_y);
+        render_tile_grid(world, grid, mouse_x, mouse_y);
     }
 
     // 6. Unset clipping for full-picture chrome
@@ -843,7 +843,7 @@ void Renderer::render_world(const ants::sim::WorldState& world,
     if (target) {
         end_world_target();                       // the copy into the view (clipped to it)
         draw_health_marks();
-        if (show_tile_grid) render_tile_grid(grid, mouse_x, mouse_y);
+        if (show_tile_grid) render_tile_grid(world, grid, mouse_x, mouse_y);
         restore_clip();
     }
     camera_.zoom = zoom_kept;
@@ -935,7 +935,7 @@ void Renderer::draw_template_world(int32_t anim_id, int32_t world_x, int32_t wor
     draw_template_screen(anim_id, sx, sy, color);
 }
 
-void Renderer::render_tile_grid(const ants::sim::Grid& grid, int32_t mouse_x, int32_t mouse_y) {
+void Renderer::render_tile_grid(const ants::sim::WorldState& world, const ants::sim::Grid& grid, int32_t mouse_x, int32_t mouse_y) {
     if (!backend_) return;
 
     // (a debug aid on the screen: at a zoom a tile is about `ts` screen pixels (its outline is cut at the lattice line of its own edges, so that the outlines meet at a fractional zoom) and the
@@ -1012,7 +1012,7 @@ void Renderer::render_tile_grid(const ants::sim::Grid& grid, int32_t mouse_x, in
 
     // 4. Units left in each food object (debug grid only), at the top-right of the anchor tile
     for (const auto& fo : grid.food_objects()) {
-        if (fo.remaining == 0) continue;
+        if (fo.remaining == 0 || !world.is_tile_visible(fo.col, fo.row)) continue;
         int32_t fsx = 0, fsy = 0;
         camera_.world_to_screen(static_cast<int32_t>(fo.col) * TILE_SIZE, static_cast<int32_t>(fo.row) * TILE_SIZE, fsx, fsy);
         if (fsx < -64 || fsx > view.w + 64 || fsy < -64 || fsy > view.h + 64) continue;

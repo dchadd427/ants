@@ -47,6 +47,9 @@ class Config:
     role_recheck_seconds: int = RECHECK_SECONDS
     owner: str = dataclasses.field(default="", repr=False)                  # one account id that is always an administrator, whatever Discord says (or does not)
     test_login: bool = False
+    turnstile_site_key: str = dataclasses.field(default="", repr=False)
+    turnstile_secret_key: str = dataclasses.field(default="", repr=False)
+    turnstile_guest_ttl: int = 1800
     login_client_id: str = dataclasses.field(default="", repr=False)
     login_client_secret: str = dataclasses.field(default="", repr=False)    # the Discord login's (hub/login.py); never printed
     min_account_days: int = MIN_ACCOUNT_DAYS                                               # a Discord account younger than this cannot write (its age is in its id)
@@ -221,9 +224,15 @@ def load(env):
         raise ConfigError("ANTS_HUB_PORT must be 0 to 65535")
     cfg = Config(host=env.get("ANTS_HUB_HOST", "127.0.0.1"), port=port, db=env.get("ANTS_HUB_DB", "/data/hub.db"), origin=parse_origin(env.get("ANTS_HUB_PUBLIC_URL", "")),
                  test_login=env.get("ANTS_HUB_TEST_LOGIN", "") == "1",
+                 turnstile_site_key=env.get("ANTS_TURNSTILE_SITE_KEY", "").strip(),
+                 turnstile_secret_key=env.get("ANTS_TURNSTILE_SECRET_KEY", "").strip(),
                  login_client_id=env.get("ANTS_HUB_DISCORD_CLIENT_ID", "").strip(), login_client_secret=env.get("ANTS_HUB_DISCORD_CLIENT_SECRET", "").strip())
     if cfg.login_client_id and not CLIENT_ID.match(cfg.login_client_id):
         raise ConfigError("ANTS_HUB_DISCORD_CLIENT_ID must be the application's number (digits only)")
+    try:
+        cfg.turnstile_guest_ttl = max(1, min(43200, int(env.get("TURNSTILE_GUEST_TTL_SEC", "1800"))))
+    except ValueError:
+        pass
     if cfg.login_client_secret and not CLIENT_SECRET.match(cfg.login_client_secret):
         raise ConfigError("ANTS_HUB_DISCORD_CLIENT_SECRET must be 8 to 256 printable characters with no blank")
     gate = env.get(GATE_SETTING, "").strip()        # (the one shared setting: ANTS_ADMIN_GATE_SECRET)

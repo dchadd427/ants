@@ -254,11 +254,14 @@ int test_menu_panel(int& checks) {
             const LayoutPoint m = middle(music->rect);
             rig.panel.on_mouse_down(m.x, m.y, kLeft);
             rig.panel.on_mouse_move(at_share(music, 0.75), m.y);
-            check(rig.host.sets.empty(), "the original's Music volume is not heard while it is dragged");
+            check(!rig.host.sets.empty() && rig.host.sets.back().id == gm::kMusic && !rig.host.sets.back().save &&
+                  rig.host.sets.back().value >= 70 && rig.host.sets.back().value <= 78, "Music previews the drag without saving");
+            rig.host.sets.clear();
             rig.panel.on_mouse_up(at_share(music, 0.75), m.y, kLeft);
             check(rig.host.sets.size() == 1 && rig.host.sets[0].id == gm::kMusic && rig.host.sets[0].save && rig.host.sets[0].value >= 70 && rig.host.sets[0].value <= 78, "...it is taken at the release, about three quarters");
             rig.host.sets.clear();
             rig.panel.on_mouse_down(m.x, m.y, kLeft);
+            rig.host.sets.clear();
             rig.panel.cancel_press();
             check(rig.host.sets.size() == 1 && rig.host.sets[0].save, "a drag that the window loses ends where it stands, and keeps that");
         }

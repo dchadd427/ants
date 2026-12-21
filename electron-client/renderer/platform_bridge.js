@@ -150,7 +150,7 @@
     } catch (_err) {}
   }
   const RESET_WEB_STORAGE_KEYS = [
-    'ants_chat_chime_muted_v1',
+    'ants_chat_chime_muted_v1', 'ants_chat_sound_pack_v1',
     'ants_sidebar_width',
     'ants_chat_height',
     'ants.chat.animate',
@@ -236,6 +236,7 @@
     closeAction: 'ask',
     startCardSeconds: 10,
     hideTutorialBanner: false,
+    lobbySoundPack: 'classic',
     uiAudioVolume: 70,
     uiAudioMuted: false,
     notifyJoinSound: true,
@@ -895,6 +896,12 @@
       async loadSettings() {
         const rawClient = readRawJsonStorage(SETTINGS_STORAGE_KEY);
         const s = { ...DEFAULT_SETTINGS, webResolution: defaultWebResolution(), ...(rawClient || {}) };
+        if (root.AntsLobbyAudio) {
+          const audio = root.AntsLobbyAudio;
+          let saved = rawClient?.lobbySoundPack;
+          try { saved ??= root.localStorage.getItem(audio.storageKey); } catch (_err) {}
+          s.lobbySoundPack = audio.normalizePack(saved);
+        }
         delete s.pointerLock;
         s.theme = normalizeTheme(s.theme);
         s.closeAction = normalizeCloseAction(s.closeAction);

@@ -46,14 +46,18 @@ highp float shadowBias(highp float cosLight, highp float texel, highp float mini
     return max(minimumBias, texel * slope);
 }
 
+#if defined(ANTS_WEBGL)
+uniform highp mat4 u_dynLightViewProj;
+#endif
+
 // World-space width of one texel. Row 0 of the light matrix is right / halfExtent.
-highp float shadowTexelWorld(highp float texel) {
-    highp vec3 row0 = vec3(u_lightViewProj[0][0], u_lightViewProj[1][0], u_lightViewProj[2][0]);
+highp float shadowTexelWorld(highp mat4 lightVP, highp float texel) {
+    highp vec3 row0 = vec3(lightVP[0][0], lightVP[1][0], lightVP[2][0]);
     return 2.0 * texel / max(length(row0), 1e-6);
 }
 
-highp vec3 shadowProject(highp vec3 wp) {
-    highp vec4 lp = u_lightViewProj * vec4(wp, 1.0);
+highp vec3 shadowProject(highp mat4 lightVP, highp vec3 wp) {
+    highp vec4 lp = lightVP * vec4(wp, 1.0);
     return lp.xyz / lp.w * 0.5 + 0.5;
 }
 
@@ -64,10 +68,10 @@ bool shadowOutside(highp vec3 proj) {
 // Normal offset for curved receivers. Depth bias alone cannot cover a PCF
 // footprint at grazing light, so move the receiver off its own surface by a
 // distance tied to the sampled map's texel and the kernel radius.
-highp vec3 shadowNormalOffset(highp vec3 n, highp float cosLight, highp float texel, bool wide) {
+highp vec3 shadowNormalOffset(highp mat4 lightVP, highp vec3 n, highp float cosLight, highp float texel, bool wide) {
     highp float grazing = 1.0 - max(cosLight, 0.0);
     highp float kernelTexels = wide ? 2.5 : 1.5;
-    highp float texelWorld = shadowTexelWorld(texel);
+    highp float texelWorld = shadowTexelWorld(lightVP, texel);
     highp float offset = max(0.028 + 0.012 * grazing, texelWorld * (0.75 + (kernelTexels + 1.5) * grazing));
     return n * offset;
 }
@@ -89,26 +93,25 @@ highp float filteredShadow(highp vec3 proj, highp vec3 dynProj, highp float cosL
 #endif
 }
 
-// Ground receivers have no normal offset and share projected coordinates.
-highp float filteredShadow(highp vec3 proj, highp float cosLight, bool wide) {
-    return filteredShadow(proj, proj, cosLight, wide);
+highp vec3 shadowReceiver(highp mat4 lightVP, highp vec3 wp, highp vec3 n, highp float cosLight,
+                          highp float texel, bool wide, highp float skip) {
+    highp vec3 proj = shadowProject(lightVP, wp + shadowNormalOffset(lightVP, n, cosLight, texel, wide));
+    if (skip > 0.0) {
+        highp vec3 row2 = vec3(lightVP[0][2], lightVP[1][2], lightVP[2][2]);
+        proj.z -= 0.5 * skip * length(row2);
+    }
+    return proj;
 }
 
 highp float filteredShadowNormal(highp vec3 wp, highp vec3 n, highp float cosLight, bool wide, highp float skip) {
-    highp vec3 proj = shadowProject(wp + shadowNormalOffset(n, cosLight, u_shadowTexel, wide));
+    highp vec3 proj = shadowReceiver(u_lightViewProj, wp, n, cosLight, u_shadowTexel, wide, skip);
     if (shadowOutside(proj)) return 1.0;
     highp vec3 dynProj = proj;
 #if defined(ANTS_WEBGL)
-    if (u_useShadowDynMap != 0 && u_shadowDynTexel != u_shadowTexel) {
-        dynProj = shadowProject(wp + shadowNormalOffset(n, cosLight, u_shadowDynTexel, wide));
+    if (u_useShadowDynMap != 0) {
+        dynProj = shadowReceiver(u_dynLightViewProj, wp, n, cosLight, u_shadowDynTexel, wide, skip);
     }
 #endif
-    if (skip > 0.0) {
-        highp vec3 row2 = vec3(u_lightViewProj[0][2], u_lightViewProj[1][2], u_lightViewProj[2][2]);
-        highp float depthSkip = 0.5 * skip * length(row2);
-        proj.z -= depthSkip;
-        dynProj.z -= depthSkip;
-    }
     return filteredShadow(proj, dynProj, cosLight, wide);
 }
 )GLSL";

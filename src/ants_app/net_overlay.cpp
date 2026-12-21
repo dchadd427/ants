@@ -50,20 +50,21 @@ void fill_vote(const NetOverlayInput& in, NetOverlayLine& line) {
     v.count = std::to_string(static_cast<unsigned>(in.votes_continue)) + " of " + std::to_string(static_cast<unsigned>(in.voters)) + " voted to continue";
     if (in.bot_vote) {
         if (line.modal) {
-            v.no_bot = "Continue";
+            v.difficulty = in.difficulty;
+            v.no_bot = "Continue Without Bot";
             v.no_bot_pressed = in.my_vote == NetOverlayInput::Choice::NoBot;
             const std::string total = "/" + std::to_string(in.voters);
-            v.count = "Continue " + std::to_string(in.no_bot_votes) + total + "    Replace with Bot " + std::to_string(in.votes_continue) + total;
+            v.count = "Without Bot " + std::to_string(in.no_bot_votes) + total + "    With Bot " + std::to_string(in.votes_continue) + total;
         } else {
             v.count = with_name(in, "Replace ", player_text(in.vote_name, in.vote_seat),
                                 " with a bot (" + std::to_string(in.votes_continue) + " of " + std::to_string(in.voters) + " votes)", in.max_width);
         }
     }
-    v.keep = in.wait_key + " Keep waiting";
+    v.keep = in.wait_key + (line.modal ? " Keep Waiting" : " Keep waiting");
     // the two buttons stand in one row: the second label gets what the first leaves (each button has 8 px of padding on both sides, and 8 px lie between them)
     int32_t room = 0;                                                           // (0: no limit; a row that has no room for the second label leaves it 1 px, and the name is gone)
     if (in.measure && in.max_width > 0) room = std::max(1, in.max_width - (in.measure(v.keep) + 16) - 8 - 16);
-    v.go_on = in.bot_vote ? in.continue_key + " Replace with Bot"
+    v.go_on = in.bot_vote ? in.continue_key + (line.modal ? " Continue With Bot" : " Replace with Bot")
                             : with_name(in, in.continue_key + " Continue without ", player_text(in.vote_name, in.vote_seat), "", room);
     v.keep_pressed = in.my_vote == NetOverlayInput::Choice::KeepWaiting;
     v.go_on_pressed = in.my_vote == NetOverlayInput::Choice::Continue;
@@ -120,6 +121,9 @@ NetOverlayLine net_overlay_line(const NetOverlayInput& in) {
         line.modal = true;
         line.resuming = true;
         line.countdown = std::to_string(in.resume_seconds_left);
+        for (const auto& seat : in.replacements)
+            line.lines.push_back(with_name(in, "", seat.name, " replaced by " + seat.bot, in.max_width));
+        if (!line.lines.empty()) return done();
         line.lines.push_back(in.back_name.empty() ? "Get ready to play" : with_name(in, "", in.back_name, " is back", in.max_width));
         return done();
     }
@@ -169,9 +173,12 @@ NetOverlayLayout net_overlay_layout(const LayoutRect& view, const NetOverlayMetr
     }
     if (m.modal) {
         const int32_t rows = static_cast<int32_t>(m.line_w.size()) * step;
-        const int32_t height = 184 + rows + (with_vote ? step + 48 : 0);
-        const int32_t extra = m.no_bot_w > 0 ? m.no_bot_w + 44 : 0;
-        int32_t width = std::max({440, m.count_w + 40, m.keep_w + m.go_on_w + 80 + extra});
+        const int32_t height = 184 + rows + (m.difficulty ? 46 : 0) + (with_vote ? step + 48 : 0);
+        // Pair the two continue choices, leaving Keep Waiting and Quit on the bottom row.
+        const bool takeover = m.no_bot_w > 0;
+        const int32_t first_w = takeover ? m.no_bot_w : m.keep_w;
+        int32_t width = std::max({440, m.count_w + 40, first_w + m.go_on_w + 80});
+        if (takeover) width = std::max(width, m.keep_w + 16 + 48 + 176);
         for (int32_t w : m.line_w) width = std::max(width, w + 40);
         width = std::min(width, view.w);
         const int32_t cx = view.x + view.w / 2;
@@ -189,12 +196,23 @@ NetOverlayLayout net_overlay_layout(const LayoutRect& view, const NetOverlayMetr
         out.count.box.y = y;
         out.count.text_y = y + 3;
         y += step + 8;
-        const int32_t available = width - 48 - extra;
-        const int32_t left = std::max(m.keep_w + 16, std::min(available / 2, available - 16 - m.go_on_w));
-        out.keep = {out.panel.x + 18, y, left, 40};
-        if (extra > 0) out.no_bot = {out.keep.right() + 12, y, extra - 12, 40};
-        out.go_on = {out.keep.right() + 12 + extra, y, available - left, 40};
-        out.keep_text_x = out.keep.x + (left - m.keep_w) / 2;
+        if (m.difficulty) {
+            const int32_t w = (width - 60) / 3;
+            for (int32_t i = 0; i < 3; ++i) out.levels[static_cast<size_t>(i)] = {out.panel.x + 18 + i * (w + 12), y, w, 36};
+            y += 46;
+        }
+        const int32_t available = width - 48;
+        const int32_t left = std::max(first_w + 16, std::min(available / 2, available - 16 - m.go_on_w));
+        const LayoutRect first{out.panel.x + 18, y, left, 40};
+        out.go_on = {first.right() + 12, y, available - left, 40};
+        if (takeover) {
+            out.no_bot = first;
+            out.leave.x = out.panel.right() - 18 - out.leave.w;
+            out.keep = {first.x, out.leave.y, available - out.leave.w, out.leave.h};
+        } else {
+            out.keep = first;
+        }
+        out.keep_text_x = out.keep.x + (out.keep.w - m.keep_w) / 2;
         out.go_on_text_x = out.go_on.x + (out.go_on.w - m.go_on_w) / 2;
         out.button_text_y = y + (40 - m.text_h) / 2;
         return out;
@@ -226,6 +244,9 @@ bool DisconnectPress::pointer(const NetOverlayLayout& layout, uint8_t seat, bool
     const auto hit = layout.keep.contains(x, y) ? DisconnectAction::Wait
                    : layout.go_on.contains(x, y) ? DisconnectAction::Continue
                    : layout.no_bot.contains(x, y) ? DisconnectAction::NoBot
+                   : layout.levels[0].contains(x, y) ? DisconnectAction::Easy
+                   : layout.levels[1].contains(x, y) ? DisconnectAction::Medium
+                   : layout.levels[2].contains(x, y) ? DisconnectAction::Hard
                    : layout.leave.contains(x, y) ? DisconnectAction::Leave : DisconnectAction::None;
     if (down) {
         captured = modal || hit != DisconnectAction::None;

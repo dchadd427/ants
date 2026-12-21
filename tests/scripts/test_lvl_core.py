@@ -52,7 +52,7 @@ class TheWiring(unittest.TestCase):
         self.assertRegex(text[:text.index("add_executable(lvl_core")][-400:], r"(?s)if\(EMSCRIPTEN\)\s*$")
 
     def test_the_local_build_carries_the_module_and_its_wrapper(self):
-        build = read("build_web.sh")
+        build = read("scripts/build_web.sh")
         self.assertIn("lvl_core/lvl_core.js", build)
         self.assertIn("web/lvl_core_api.js", build)
 
@@ -66,7 +66,7 @@ class TheWiring(unittest.TestCase):
 
     def test_the_native_test_is_registered_and_run_by_the_runner(self):
         self.assertIn("add_test(NAME test_lvl_core COMMAND test_lvl_core)", read("tests", "test_assets", "CMakeLists.txt"))
-        self.assertIn('"test_lvl_core"', read("run_tests.sh"))
+        self.assertIn('"test_lvl_core"', read("scripts/run_tests.sh"))
 
     def test_the_expectation_the_node_test_reads_is_complete(self):
         folder = os.path.join(REPO, "tests", "data", "lvl_core")
