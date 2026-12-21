@@ -141,7 +141,7 @@ public:
     void set_account(const HubAccountView& account);
     const HubAccountView& account() const noexcept { return account_; }
 
-    void set_messages(std::vector<HubChatLineView> messages, bool count_unread = false);
+    void set_messages(std::vector<HubChatLineView> messages, bool hidden = false, uint32_t live_count = 0u);
     void append_message(HubChatLineView message, bool count_unread = false);
     const std::vector<HubChatLineView>& messages() const noexcept { return messages_; }
 
@@ -164,7 +164,7 @@ public:
     void set_active_tab(HubChatTab tab) noexcept;
 
     uint32_t unread_count() const noexcept { return unread_count_; }
-    void clear_unread() noexcept { unread_count_ = 0; }
+    void clear_unread() noexcept { unread_count_ = 0; chat_scroll_from_bottom_px_ = 0; }
 
     bool is_input_focused() const noexcept { return input_focused_; }
     void set_input_focused(bool focused) noexcept { input_focused_ = focused && account_.signed_in; }

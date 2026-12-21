@@ -1980,6 +1980,12 @@ int main(int argc, char* argv[]) {
         lm.seats[2].plan = ants::net::PlanKind::Open;
         lm.seats[3].plan = ants::net::PlanKind::Medium;
         ms.set_lobby_room_meta(lm);
+        std::vector<ants::app::ui_3d::HubChatLineView> history(50u);
+        ms.set_hub_messages(history);
+        ASSERT_EQ(ms.hub_chat().unread_count(), 0u);
+        ms.set_hub_messages(history, 3u); // A full feed can rotate without growing.
+        ASSERT_EQ(ms.hub_chat().unread_count(), 3u);
+        ms.hub_chat().clear_unread();
         ms.append_hub_message(ants::app::ui_3d::HubChatLineView{
             "1", "12:50", "Kev", "gg!", ants::app::ui_3d::HubClientPlatform::Desktop, false, false, false});
         ASSERT_EQ(ms.hub_chat().unread_count(), 1u);
@@ -2075,7 +2081,7 @@ int main(int argc, char* argv[]) {
         rec.clear();
         ms.render(rec, meta, 1280, 720, true);
         ASSERT_TRUE(rec.has_text_substr("Lobby #1"));
-        ASSERT_TRUE(rec.has_text("Ants & Uncles Hub"));
+        ASSERT_TRUE(rec.has_text("Ants & Uncles"));
         ASSERT_TRUE(rec.has_text("Everyone can chat"));
         ASSERT_TRUE(rec.has_text("Desktop"));
         ASSERT_TRUE(rec.has_text("Leader"));

@@ -2197,6 +2197,7 @@ test('Sidebar ping pipeline: online+ts RTT, presence throttling, who row ping, w
     extractFn('clearOnlinePresenceOnDisconnect'),
     extractFn('sendCustomPresence'),
     extractFn('recordHubPingSample'),
+    'function hydrateGlobalChat() {}',
     extractFn('handleGlobalChatMessage'),
     extractFn('renderSidebarPlayers').replace('function renderSidebarPlayers()', 'function renderSidebarPlayersReal()'),
     'this.out = { normalizePingMs, pingBarTier, buildPingBars, stripPlayerNameDecoration, isSelfWhoRow, lookupActiveLobbySeatPing, applyWhoRowsMessage, clearOnlinePresenceOnDisconnect, sendCustomPresence, recordHubPingSample, handleGlobalChatMessage, renderSidebarPlayersReal };',

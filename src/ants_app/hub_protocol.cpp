@@ -394,8 +394,8 @@ bool hub_parse_ws_message(std::string_view json_text,
                     state.lines.push_back(parse_chat_line_object(hist->at(i)));
                 }
             }
-            ++state.chat_generation;
         }
+        state.history_generation = ++state.chat_generation;
         const AppJson* pl = msg.find("players");
         if (pl == nullptr) pl = msg.find("who");
         if (pl != nullptr && pl->is_array()) {

@@ -196,9 +196,9 @@ void HubChatPanel3D::set_account(const HubAccountView& account) {
     }
 }
 
-void HubChatPanel3D::set_messages(std::vector<HubChatLineView> messages, bool count_unread) {
-    if (count_unread && messages.size() > messages_.size()) {
-        unread_count_ += static_cast<uint32_t>(messages.size() - messages_.size());
+void HubChatPanel3D::set_messages(std::vector<HubChatLineView> messages, bool hidden, uint32_t live_count) {
+    if (hidden || active_tab_ != HubChatTab::Chat || chat_scroll_from_bottom_px_ > 0) {
+        unread_count_ += live_count;
     }
     messages_ = std::move(messages);
     if (messages_.size() > 200u) {
@@ -209,7 +209,7 @@ void HubChatPanel3D::set_messages(std::vector<HubChatLineView> messages, bool co
 void HubChatPanel3D::append_message(HubChatLineView message, bool count_unread) {
     messages_.push_back(std::move(message));
     if (messages_.size() > 200u) messages_.erase(messages_.begin());
-    if (count_unread) ++unread_count_;
+    if (count_unread || active_tab_ != HubChatTab::Chat || chat_scroll_from_bottom_px_ > 0) ++unread_count_;
 }
 
 void HubChatPanel3D::set_online_players(std::vector<HubOnlinePlayerView> players) {
@@ -233,7 +233,7 @@ void HubChatPanel3D::set_active_tab(HubChatTab tab) noexcept {
     if (active_tab_ == tab) return;
     active_tab_ = tab;
     if (tab == HubChatTab::Chat) {
-        unread_count_ = 0;
+        clear_unread();
     } else {
         input_focused_ = false;
     }
@@ -414,7 +414,7 @@ HubPanelAction HubChatPanel3D::submit_current_input() {
     act.kind = HubPanelActionKind::SendHubChat;
     act.text = input_text_;
     input_text_.clear();
-    chat_scroll_from_bottom_px_ = 0;
+    clear_unread();
     return act;
 }
 
@@ -483,6 +483,7 @@ bool HubChatPanel3D::on_mouse_wheel(int32_t wheel_y, int32_t x, int32_t y, const
     if (!lay.feed.contains(x, y)) return false;
     if (active_tab_ == HubChatTab::Chat) {
         chat_scroll_from_bottom_px_ = std::clamp(chat_scroll_from_bottom_px_ + wheel_y * 28, 0, last_chat_max_scroll_);
+        if (chat_scroll_from_bottom_px_ == 0) clear_unread();
     } else {
         online_scroll_px_ = std::clamp(online_scroll_px_ - wheel_y * 28, 0, last_online_max_scroll_);
     }

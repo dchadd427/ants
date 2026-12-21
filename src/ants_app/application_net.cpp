@@ -1311,6 +1311,10 @@ void Application::sync_online_services() {
     }
 
     if (hub.chat_generation != last_hub_chat_gen_) {
+        // One poll can include a welcome and subsequent live lines.
+        const bool hydrated = hub.history_generation > last_hub_chat_gen_;
+        const uint64_t baseline = hydrated ? hub.history_generation : last_hub_chat_gen_;
+        const auto live_count = static_cast<uint32_t>(hub.chat_generation - baseline);
         last_hub_chat_gen_ = hub.chat_generation;
         std::vector<ui_3d::HubChatLineView> lines;
         lines.reserve(hub.lines.size());
@@ -1329,7 +1333,8 @@ void Application::sync_online_services() {
         }
         start_menu_3d_.set_hub_messages(lines);
         online_lobbies_3d_.set_hub_messages(lines);
-        map_select_3d_.set_hub_messages(std::move(lines));
+        if (hydrated) map_select_3d_.hub_chat().clear_unread();
+        map_select_3d_.set_hub_messages(std::move(lines), live_count);
     }
 
     const LobbyDirectorySnapshot dir = lobby_directory_.snapshot();
