@@ -1588,10 +1588,6 @@ button.ping-bars:focus-visible {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 7px;
   }
-  .rules-bar {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 7px;
-  }
 }
 .seat-card {
   --seat-accent: #22c55e;
@@ -2293,7 +2289,47 @@ button.ping-bars:focus-visible {
 .ui-select:focus { border-color: var(--gold); }
 .ui-select option { background: var(--bg-elev, var(--glass-solid)); color: var(--text); }
 
-.rules-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.rules-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 137px), 1fr));
+  gap: 5px;
+}
+.rules-bar .ui-select {
+  width: 100%;
+  min-width: 0;
+  padding-inline: 2px;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  background-color: transparent;
+  border-color: transparent;
+}
+.rules-bar .teams-toggle-btn { padding-inline: 2px; }
+#lobbyMapChip { text-align: left; color: var(--gold); }
+#lobbyMapChip:enabled:hover, .rule-box:focus-within { border-color: var(--gold); }
+#lobbyMapName {
+  line-height: 30px;
+  font-size: 13px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lobby-config-panel > * { flex-shrink: 0; }
+.lobby-config-panel .launch-footer { margin-top: 0; padding-block: 6px; }
+.launch-info-left { overflow-wrap: anywhere; }
+.launch-btn-big.needs-nudge {
+  background: color-mix(in srgb, #f59e0b 16%, var(--glass-card));
+  color: var(--text);
+  border-color: #d97706;
+  box-shadow: none;
+}
+.launch-btn-ready:not(.is-ready) .unready-hint { display: none; }
+.unready-hint { font-size: 11px; text-decoration: underline; }
+@container (min-width: 520px) {
+  .lobby-config-panel .launch-footer { flex-direction: row; align-items: center; }
+  .launch-footer .launch-info { flex: 1; min-width: 0; flex-wrap: wrap; }
+  .launch-footer button { width: auto; padding-inline: 18px; }
+}
 .seat-head-right { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
 .seat-card[data-mode="human"] .seat-controls-row {
   flex-wrap: wrap;
@@ -2318,7 +2354,7 @@ button.ping-bars:focus-visible {
   background: rgba(255, 255, 255, 0.06); border: 1px solid var(--border-strong); color: var(--text-dim);
 }
 .seat-mini-btn:hover { color: var(--text); border-color: var(--border-gold); }
-.rule-box { background: rgba(9, 14, 21, 0.72); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.rule-box { background: var(--glass); border: 1px solid var(--border); border-radius: 10px; padding: 5px 6px; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .rule-label { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
 
 .map-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; overflow-y: auto; padding-right: 2px; }
@@ -3239,8 +3275,8 @@ body > .lobby-kick-notice {
 
   /* Single-column stacked Lobby & Touch Controls */
   .room-header {
-    padding: 10px 12px;
-    gap: 8px;
+    padding: 6px 8px;
+    gap: 5px;
   }
   .room-title-block {
     gap: 8px;
@@ -3387,9 +3423,6 @@ body > .lobby-kick-notice {
 
 /* ==================== PHONE LAYOUT (<= 640px) ==================== */
 @media (max-width: 640px) {
-  .rules-bar {
-    grid-template-columns: 1fr;
-  }
   .history-row {
     flex-direction: column;
     align-items: stretch;
@@ -3722,8 +3755,8 @@ body > .lobby-kick-notice {
 
   /* Unified Lobby zero-overlap cards & seats */
   .room-header {
-    padding: 10px 12px;
-    gap: 8px;
+    padding: 6px 8px;
+    gap: 5px;
     flex-direction: column;
     align-items: stretch;
   }
@@ -3828,10 +3861,6 @@ body > .lobby-kick-notice {
   .color-custom-btn {
     width: 26px;
     height: 26px;
-  }
-  .rules-bar {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    gap: 7px;
   }
   .rule-box .ui-select,
   .rule-box .teams-toggle-btn {
@@ -4098,9 +4127,6 @@ body > .lobby-kick-notice {
 
 /* Narrow phones (<= 380px portrait): keep 3-tab labels & rules clean with zero clipping */
 @media (max-width: 380px) {
-  .rules-bar {
-    grid-template-columns: 1fr !important;
-  }
   .mobile-tab-bar {
     gap: 4px;
     padding-left: max(6px, env(safe-area-inset-left, 0px));
@@ -5734,7 +5760,6 @@ body.is-gamepad-active :focus-visible {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .rules-bar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
 
   #viewLobby:not(.hidden) ~ #chatFull { max-height: 28dvh; }

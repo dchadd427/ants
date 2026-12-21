@@ -16,14 +16,18 @@ SIZES = [
 # Replace network startup only. Use the production room, seat and chat renderers.
 ROOM = """
   window.notifyReady = () => showToast('@Guest 942091, click Ready Up, please.');
+  window.markReady = () => {
+    state.lobby.ready = state.lobby.seats[1].ready = true;
+    updateLaunchSummary();
+  };
   window.showRoom = host => {
-    state.lobbyClient = {canAct: () => true};
+    state.lobbyClient = {canAct: () => true, guardNow: () => 1};
     Object.assign(state.lobby, {
-      connected: true, isLeader: host, roomCode: 'room-1', roomTitle: 'Room #1', youSeat: host ? 0 : 1,
+      connected: true, ready: false, isLeader: host, roomCode: 'room-1', roomTitle: 'Room #1', youSeat: host ? 0 : 1,
       serverRoom: {leader: 0, slots: [{name:'Host'}, {name:'DevAlice'}, {}, {}]},
       seats: [
         {role: host ? 'you' : 'human', name:'Host'},
-        {role: host ? 'human' : 'you', name:'DevAlice'},
+        {role: host ? 'human' : 'you', name:'DevAlice', mustReady:true},
         {role:'open'}, {role:'open'}
       ]
     });
@@ -70,7 +74,13 @@ host => {
   }
   separate('#viewLobby, #chatFull', 2);
   separate('.room-header, .lobby-config-panel, .lobby-map-panel', 3);
-  separate('#seatGrid .seat-card, .rules-bar .rule-box, .launch-footer', 10);
+  separate('#seatGrid .seat-card, .rules-bar .rule-box, .launch-footer', 11);
+  if (all('.rules-bar .rule-box').length !== 6 || !lobbyMapName.textContent ||
+      rect(lobbyMapChip).top !== rect(lobbyTeamsToggle.closest('.rule-box')).top ||
+      rect(seatGrid).top < rect(lobbyMapChip).bottom)
+    throw Error('Expected inline map and rule chips above seats');
+  if (host ? lobbyStartLabel.textContent !== 'NUDGE PLAYERS' : lobbyReadyLabel.textContent !== 'READY UP')
+    throw Error('Incorrect waiting action');
   separate('#lobbySelectedMapCard, .selected-map-actions', 2);
   separate('#roomChatInput, #roomChatSendBtn', 2);
   if (host) {
@@ -79,8 +89,8 @@ host => {
     if (label.textContent.trim() !== 'DevAlice' || rect(label).width < 48 || !rect(label).height ||
         label.scrollWidth > label.clientWidth || !label.checkVisibility())
       throw Error('Guest name missing or clipped at ' + rect(label).width + 'px');
-    // Name, Swap, Make Host, Kick, player menu, four presets and custom color.
-    separate(guest + ' :is(.seat-occupant-name, .seat-occupant-actions button, .seat-color-bar button)', 10);
+    // Name, player menu, four presets and custom color.
+    separate(guest + ' :is(.seat-occupant-name, .seat-mini-btn, .seat-color-bar button)', 7);
   }
   const box = selector => rect(document.querySelector(selector));
   if (devServerBadge.textContent.trim() !== 'DEV' || !devServerBadge.offsetWidth ||
@@ -143,6 +153,15 @@ class LobbyLayout(unittest.TestCase):
                     with self.subTest(host=host, width=width, height=height):
                         page.set_viewport_size(dict(width=width, height=height))
                         page.evaluate(CHECK, host)
+                for width in (360, 390, 480):
+                    page.set_viewport_size(dict(width=width, height=800))
+                    page.evaluate("""() => {
+                      for (const chip of document.querySelectorAll('.rules-bar .rule-box')) {
+                        const r = chip.getBoundingClientRect();
+                        if (r.left < 0 || r.right > innerWidth || !r.width || chip.scrollWidth > chip.clientWidth)
+                          throw Error('Rule chip overflow at ' + innerWidth + ': ' + chip.innerText);
+                      }
+                    }""")
                 # Resizing after dragging both splitters to their saved maxima.
                 page.set_viewport_size(dict(width=961, height=680))
                 page.evaluate("""() => {
@@ -151,6 +170,11 @@ class LobbyLayout(unittest.TestCase):
                 }""")
                 page.evaluate(CHECK, host)
                 page.evaluate("() => { rightSidebar.style.width = chatFull.style.height = ''; }")
+                page.evaluate("markReady()")
+                if host:
+                    self.assertEqual(page.inner_text("#btnStartGame"), "START GAME")
+                else:
+                    self.assertIn("UNREADY", page.inner_text("#btnLobbyReady").upper())
             page.set_viewport_size(dict(width=950, height=746))
             page.evaluate("""() => {
               chatFull.classList.add('hidden');
