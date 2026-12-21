@@ -35,13 +35,15 @@
       duration: cue.duration, peakGain: cue.gain * voice.gain * level / 100 };
   }
 
+  // Speaker calibration: 70% now drives the limiter like the old 12.6%.
+  const MASTER_GAIN = 0.18;
   // Scale the mix down before shaping so overlapping cues have 8x input headroom.
   // Restore unity gain near zero and smoothly limit the summed signal below full scale.
   const outputs = new WeakMap();
   function output(ctx) {
     if (outputs.has(ctx)) return outputs.get(ctx);
     const bus = ctx.createGain();
-    bus.gain.value = 0.125;
+    bus.gain.value = MASTER_GAIN / 8;
     const limiter = ctx.createWaveShaper();
     limiter.curve = Float32Array.from({ length: 4097 }, (_, i) =>
       0.94 * Math.tanh((i / 2048 - 1) * 8 / 0.94));

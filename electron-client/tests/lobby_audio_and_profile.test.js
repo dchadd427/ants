@@ -296,6 +296,7 @@ test('Issue #14: shouldPlayLobbySound enforces mute, per-event toggles, focus su
 test('Issue #14: chat_plus controller plays Web Audio tones and unlocks AudioContext on user gesture', () => {
   const createdOscillators = [];
   const limiters = [];
+  const busGains = [];
   let resumeCount = 0;
   class FakeAudioContext {
     constructor() {
@@ -333,7 +334,9 @@ test('Issue #14: chat_plus controller plays Web Audio tones and unlocks AudioCon
           setValueAtTime() {},
           exponentialRampToValueAtTime() {},
         },
-        connect() {},
+        connect(target) {
+          if (limiters.includes(target)) busGains.push(this.gain.value);
+        },
       };
     }
   }
@@ -392,6 +395,7 @@ test('Issue #14: chat_plus controller plays Web Audio tones and unlocks AudioCon
   assert.equal(createdOscillators[1].freqs[0][0], 523.25 * 2.01);
   assert.equal(createdOscillators[8].freqs[0][0], 620);
   assert.equal(limiters.length, 1, 'overlapping sounds share the limiter');
+  assert.deepEqual(busGains, [0.18 / 8], 'shared master gain includes 8x limiter headroom');
   assert.ok(limiters[0].curve.every(sample => Math.abs(sample) < 1));
 
   // Focused input suppresses lobby chat sound
