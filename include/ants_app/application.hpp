@@ -415,7 +415,7 @@ public:
     /// honors, the Play of the game with Watch, Match stats). Leave Game from there is what it is in a viewer: the program ends.
     bool can_watch_play() const noexcept;
     void watch_play(uint32_t turn, int32_t tile_x = -1, int32_t tile_y = -1);        // (a tile that is not on the map, -1: the view is left to the Auto camera)
-    struct PotgClip { uint32_t start, end; };
+    struct PotgClip { uint32_t start, end, slow_center; };
     static PotgClip potg_clip(const MatchReport::Play& play, uint32_t total) noexcept;
     static float potg_speed(double turn, uint32_t peak) noexcept;
     static ViewportCamera potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_top,
@@ -1025,8 +1025,7 @@ private:
     bool replay_use_last_match_level_{false};             // true only while decoding last_replay_ for Watch / Auto-POTG so standalone --replay still enforces disk/embedded map checks
     bool potg_active_{false};                             // active Play of the Game highlight clip playback (auto-triggered on match end or manual Watch)
     bool potg_auto_triggered_{false};
-    uint32_t potg_start_turn_{0u};
-    uint32_t potg_end_turn_{0u};
+    PotgClip potg_clip_{};
     ui_3d::PotgOverlayState potg_overlay_{};
     ui_3d::PotgOverlayLayout potg_layout_{};
     bool replay_cut_{false};                              // the end of a recording that stops before its match did is reached
