@@ -24,6 +24,19 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## [0.30.6] - 2026-12-21
+
+**For players:**
+- **Custom Anthill Rally Points & Base Queue:** Select your anthill to place a custom **Rally Point** (hatch destination) or **Base Queue** (entrance line-up spot up to 4 tiles away) using the new base panel buttons or right-click / Shift+right-click, with automatic snap-to-nearest-walkable-tile and doorway unstuck nudges.
+- **Fog of War Memory & Explored Start:** Fog of War now remembers last-seen food and power-ups under the shroud, marks power-up spawns on the Tactical Map, and adds an **Explored Start** option so you can see terrain layout from tick zero while keeping live Fog of War active.
+- **Bot Takeover Clarity & Difficulty:** Choose **Easy**, **Medium**, or **Hard** when replacing a disconnected player with a bot, with clear **Continue Without Bot** / **Continue With Bot** buttons, `(Bot)` badges, and map panning while paused.
+- **Crisper 3D Visuals & Play of the Game:** Fixed match sun angle eliminates 5-second shadow ticks with tighter dynamic shadows on Desktop and Web, tilted `+62°` 3D Combat Ant belt pickup with crossed back straps and all 12 upright pouches, and `2.8x` close-up `0.35x` slow-motion Play of the Game highlights.
+- **Upgraded Lobby, Audio & Skinning:** Redesigned clean room layout (`COLONY SEATS` on top, single map panel), compact half-screen (`960x1080`) split-pane header with draggable Global Chat resizer, 5 selectable lobby sound packs at balanced volume, per-player match launch progress bars, native 3D Ready Up / Unready button, and selected UI skins applied to Match History and inline replays.
+
+**Fixes:**
+- Background music continues smoothly across volume slider adjustments and window focus changes.
+- Rally Point and Base Queue markers now display cleanly only while your own anthill is selected.
+
 ## [0.30.5] - 2026-12-21
 
 **For players:**
