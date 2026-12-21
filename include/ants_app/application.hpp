@@ -836,6 +836,7 @@ public:
         LayoutRect keep;
         LayoutRect go_on;
         LayoutRect no_bot;
+        std::array<LayoutRect, 3> levels{};
         LayoutRect leave;
     };
     NetVoteButtons net_vote_buttons() const;
@@ -1015,6 +1016,7 @@ private:
     int32_t watch_focus_x_{0};
     int32_t watch_focus_y_{0};
     bool watching_own_match_{false};                      // the viewer shows the match that was just played here (the results' Watch or Auto-Play POTG): its end page is the match's Podium again, from the report that was kept
+    std::array<std::string, 4> watched_names_{};
     MatchReport watched_report_{};
     sim::MatchResult watched_match_result_{};
     sim::GameMode watched_game_mode_{sim::GameMode::HighestScore};
@@ -1079,12 +1081,17 @@ private:
     bool match_over_handled_{false};
     double held_since_ms_{-1.0};                          // net_time_ms_ when the match began to be held on this screen (a seat missing, or the countdown after a pause): -1 when it is not (track_net_state)
     std::vector<net::PauseInfo::Seat> prev_missing_;      // the seats that were missing at the last look: who came back when the list empties
+    net::FillLevel vote_level_{net::FillLevel::Medium};
+    uint8_t vote_subject_{255};
+    net::FillPlan takeover_levels_{};
+    std::vector<NetOverlayInput::Replacement> replacements_;
     std::string back_name_;                               // the seat that came back, while the countdown that follows its return runs ("" when nobody did)
     bool connections_open_{false};                        // the list of connections is on the screen (a click on the corner's ping text toggles it)
     LayoutRect connections_hit_{};                        // the corner's ping text, a little larger, as the last frame drew it (empty: no corner in this frame)
     bool connections_press_{false};                       // a left press went down on that text (its release inside is the toggle)
     DisconnectPress vote_press_;
     bool disconnect_modal_{false};
+    bool disconnect_dragging_{false};
     bool catch_up_backlog_{false};                        // this machine has caught up: the sounds that the engine queued meanwhile are dropped with the first live tick (post_tick)
     std::string net_notice_;
     std::unique_ptr<MapFetcher> map_fetcher_;             // see set_map_fetcher

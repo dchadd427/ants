@@ -221,7 +221,11 @@ public:
     /// (the engine does not drop it, so the state hash and the result are those of a seat that plays) and becomes a bot seat of this host (is_bot_seat, submit_bot: the owner seats the bot that
     /// plays it); what the person handed in for a turn after the next one goes, its key is still told "dropped". False (or no hook): the Drop is sealed, exactly as before. The hook must not
     /// change the session; it may read it (client_present, seat_held, is_bot_seat).
-    void set_on_take_over(std::function<bool(uint8_t seat)> fn) { on_take_over_ = std::move(fn); }
+    void set_on_take_over(std::function<bool(uint8_t seat)> fn, FillLevel level = FillLevel::Medium) {
+        on_take_over_ = std::move(fn);
+        default_level_ = level;
+    }
+    FillLevel takeover_level(uint8_t seat) const { return takeovers_.level[seat]; }
     /// The seats (a bit for each) that a bot took over in this match (set_on_take_over)
     uint8_t taken_over_seats() const noexcept { return taken_over_; }
     /// The room itself speaks to every person who is at the table (a Chat from kRoomSender, protocol 11: "Bot took over Ann (Green)"). A game of before this notice in a match ignores a line
@@ -404,6 +408,9 @@ private:
     sim::SimulationEngine* sim_;
     Sequencer sequencer_;
     Attendance attendance_;
+    FillLevel default_level_{FillLevel::Medium};
+    FillPlan takeovers_{};
+    void send_takeovers(uint8_t recipient);
     TurnLog log_;
     std::array<SeatKey, sim::MAX_PLAYERS> keys_{};
     StartMsg rejoin_start_;
@@ -571,6 +578,8 @@ public:
     /// The last Presence message of the server: who is missing, the vote that is open, the cap (an empty `missing`: the match runs)
     uint8_t no_bot_votes() const noexcept { return no_bot_votes_; }
     bool voted_no_bot() const noexcept { return voted_no_bot_; }
+    const FillPlan& takeovers() const { return takeovers_; }
+    bool difficulty_supported() const { return difficulty_supported_; }
     bool bot_vote() const noexcept { return bot_vote_; }
     const PresenceMsg& presence() const noexcept { return presence_; }
     /// True while the server says that the match is held: a seat is missing (it is paused for everybody) or the resume countdown that follows a pause is running. The server discards
@@ -581,7 +590,7 @@ public:
     /// How long, after the link was lost, this session keeps trying: the room's cap that the last Presence named and kReconnectMarginMs, or reconnect_give_up_ms before any Presence
     uint32_t give_up_ms() const noexcept;
     /// Chooses for the vote about `seat`: continue the match without it, or keep waiting. False unless this machine follows the match (the server ignores a vote that does not fit)
-    bool vote(uint8_t seat, bool continue_without, bool no_bot = false);
+    bool vote(uint8_t seat, bool continue_without, bool no_bot = false, FillLevel level = FillLevel::None);
     /// 0 .. 100: the share of the turns that the server gave this machine that it has executed, while it is catching up (100 when it has said CaughtUp and waits for the server)
     uint8_t catch_up_percent() const noexcept;
     /// This machine's link to the server was lost and it is on its way back: Reconnecting, Rejoining or CatchingUp
@@ -695,6 +704,8 @@ private:
     LostReason lost_reason_{LostReason::None};
 
     // reconnect
+    FillPlan takeovers_{};
+    bool difficulty_supported_{false};
     bool bot_vote_{false};
     uint8_t no_bot_votes_{0};
     bool voted_no_bot_{false};
