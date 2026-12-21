@@ -24,6 +24,21 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## [0.30.5] - 2026-12-21
+
+**For players:**
+- **Play of the Game overhaul:** Expanded highlight clips with close-up camera framing, banner-safe centering, and instant `Space / Esc` skip.
+- **Desktop screenshots (`PrintScreen` / `F12`):** Save live PNG screenshots straight to `Pictures/Ants & Uncles` (with a custom folder picker, cursor toggle under **Settings -> Game**, and a remappable hotkey under **Controls**).
+- **Clearer mid-match disconnect recovery:** Centered 10-minute reconnect countdown with clickable **Keep waiting**, **Continue**, **Replace with Bot**, and **Leave Match** controls, plus a centered **Match Resuming** countdown.
+- **Upgraded 3D visuals & replays:** Redesigned curved 3D Combat Ant belt pickup with rich leather and brass detail, cleaner shadows across flags, ants, and grass, raised overhead plant canopies so ant antennae stay clear, and a mobile replay **Hide Controls** (`H`) fullscreen toggle.
+- **Cleaner lobbies & Settings:** Compact `BOT · H / M / E` room badges, reorganized **Game / Controls / Interface** settings menus with stale `NEW` badges removed, expanded **Online Players** tab height, live desktop ping reporting, and zero-unread initial chat history.
+
+**Fixes:**
+- Interactive Tutorial resets custom team colors back to Training defaults.
+- Removed the stray light streak on Fire Ant special ability casts.
+- Minimized or background browser tabs stay connected in Online Players without flapping.
+- Updated Match Setup prompt to `"Press START MATCH when all players are Ready."`
+
 ## [0.30.4] - 2026-12-20
 
 **For players:**
