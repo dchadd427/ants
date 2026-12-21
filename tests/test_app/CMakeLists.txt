@@ -1263,6 +1263,7 @@ set_tests_properties(test_model_pack PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURC
 # Hidden OpenGL 3.3 Core 3D world render smoke test on TREASURE.LVL (dummy-safe fallback without --require-gl)
 add_executable(test_gl3d_smoke
     test_gl3d_smoke.cpp
+    test_gl3d_smoke_cpu.cpp
 )
 
 target_include_directories(test_gl3d_smoke PRIVATE
