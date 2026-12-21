@@ -2546,6 +2546,7 @@ function createDevHub(hubOpts) {
     const byName = new Map();
     const bestMeta = new Map();
     const bestPing = new Map();
+    const serverPings = new Map();
     const guestEntries = [];
     const statePriority = { play: 3, wait: 2, watch: 1, look: 0 };
 
@@ -2573,7 +2574,7 @@ function createDevHub(hubOpts) {
           at: playerState,
           state: playerState,
           ...(isPrivate ? { priv: true } : {}),
-          ...(typeof info.pingMs === 'number' ? { ping: info.pingMs } : {}),
+          ...(typeof (info.serverRttMs ?? info.pingMs) === 'number' ? { ping: info.serverRttMs ?? info.pingMs } : {}),
           detail,
         });
         continue;
@@ -2632,6 +2633,11 @@ function createDevHub(hubOpts) {
 
       const nextPriority = statePriority[entry.state] || 0;
       const nextSeq = Number.isInteger(info.hereSeq) ? info.hereSeq : 0;
+      const measured = serverPings.get(info.user);
+      if (info.serverRttMs != null && (!measured || nextPriority > measured.priority ||
+          (nextPriority === measured.priority && nextSeq > measured.seq))) {
+        serverPings.set(info.user, { priority: nextPriority, seq: nextSeq, ping: info.serverRttMs });
+      }
       const prevMeta = bestMeta.get(info.user);
       if (
         !prevMeta ||
@@ -2650,7 +2656,9 @@ function createDevHub(hubOpts) {
       }
     }
     for (const [acct, entry] of byName.entries()) {
-      if (entry.ping === undefined) {
+      if (serverPings.has(acct)) {
+        entry.ping = serverPings.get(acct).ping;
+      } else if (entry.ping === undefined) {
         const bp = bestPing.get(acct);
         if (bp) entry.ping = bp.ping;
       }
@@ -2856,6 +2864,25 @@ function createDevHub(hubOpts) {
     if (user) cancelDeparture(key);
     clients.set(ws, info);
     ws.on('pong', () => { info.awaitingPong = false; });
+
+    // Match production's control-frame RTT even if the renderer is suspended.
+    let pingTimer;
+    let pendingPing;
+    function probe() {
+      if (ws.readyState !== ws.OPEN) return;
+      const token = crypto.randomBytes(4);
+      pendingPing = { token, sent: performance.now() };
+      ws.ping(token);
+    }
+    ws.on('pong', token => {
+      if (!pendingPing || !pendingPing.token.equals(token)) return;
+      const ms = Math.min(9999, Math.round(performance.now() - pendingPing.sent));
+      pendingPing = null;
+      if (ms === info.serverRttMs) return;
+      info.serverRttMs = ms;
+      broadcastPresence();
+    });
+    ws.once('close', () => clearInterval(pingTimer));
 
     const welcomeIsStaff = Boolean(user && isMod(roleOfUser(user)));
     const welcomeHistory = chatHistory.slice(-MAX_CHAT_HISTORY).map((h) =>
@@ -3079,6 +3106,11 @@ function createDevHub(hubOpts) {
           }
         } else {
           info.here = parsed.here;
+        }
+        if (!pingTimer) {
+          probe();
+          pingTimer = setInterval(probe, 25000);
+          pingTimer.unref();
         }
         info.hereSeq = seq;
         if (parsed.ping !== null) {

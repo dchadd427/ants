@@ -10058,9 +10058,9 @@
         const seatPing = lookupActiveLobbySeatPing(item, isSelfRow);
         const selfPing = isSelfRow ? normalizePingMs(state.myPingMs) : null;
         const directPing = normalizePingMs(item.ping);
-        const pingVal = seatPing !== null
-          ? seatPing
-          : (selfPing !== null ? selfPing : directPing);
+        // During a game the lobby seat and minimized renderer can both be stale.
+        const inGame = item.at === 'play' || item.at === 'watch' || (isSelfRow && state.gameRunning);
+        const pingVal = inGame && directPing !== null ? directPing : (seatPing ?? selfPing ?? directPing);
         const selfAvatarFallback =
           !isGuest &&
           state.wsAuthenticated &&

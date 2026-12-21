@@ -130,6 +130,11 @@ class Peer:
                         await self.hub.chat.on_text_async(self, payload, self.hub.run_db)
                     else:
                         self.hub.chat.on_text(self, payload)
+                    # Probe once on first presence, before the normal keepalive is due.
+                    # Native and minimized clients may have no application-level RTT.
+                    if not self.ping_seq and self in self.hub.chat.presence.where:
+                        self.last_ping = self.hub.clock()
+                        self.write(_EMPTY_PING_FRAME)
                 elif opcode == ws.PING:
                     self.write(ws.encode_frame(ws.PONG, payload))
                 elif opcode == ws.PONG:

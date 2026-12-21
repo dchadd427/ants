@@ -2027,11 +2027,12 @@ test('Sidebar ping pipeline: online+ts RTT, presence throttling, who row ping, w
   await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
   const port = srv.address().port;
   try {
-    const connectClient = (user) =>
+    const connectClient = (user, autoPong = false) =>
       new Promise((resolve, reject) => {
         const token = hub.issueSessionToken(user);
         const ws = new WebSocket(`ws://127.0.0.1:${port}/hub/ws`, {
           headers: { Authorization: `Bearer ${token}` },
+          autoPong, // Exercise client fallback before a server measurement arrives.
         });
         const msgs = [];
         ws.on('message', (d) => {
@@ -2052,6 +2053,22 @@ test('Sidebar ping pipeline: online+ts RTT, presence throttling, who row ping, w
     const bobRow = lastWho.rows.find((r) => r.name === 'PingBob');
     assert.equal(aliceRow && aliceRow.ping, 24, 'dev_stack who row must preserve numeric ping');
     assert.equal(bobRow && bobRow.ping, 0, 'dev_stack who row must preserve 0 ms localhost ping');
+    // #559: a native socket sends no JSON RTT and echoes only control probes.
+    const game = await connectClient('NativeGame', true);
+    const measured = new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Missing play RTT')), 2500);
+      alice.ws.on('message', function read(data) {
+        const msg = JSON.parse(data);
+        const row = msg.t === 'who' && msg.rows.find(r => r.name === 'NativeGame');
+        if (!row || row.at !== 'play' || !Number.isInteger(row.ping)) return;
+        clearTimeout(timeout);
+        alice.ws.off('message', read);
+        resolve(row.ping);
+      });
+    });
+    game.ws.send(JSON.stringify({ t: 'here', at: 'play', pub: false }));
+    assert.ok(await measured >= 0);
+    game.ws.close();
     alice.ws.close();
     bob.ws.close();
   } finally {
@@ -2300,6 +2317,15 @@ test('Sidebar ping pipeline: online+ts RTT, presence throttling, who row ping, w
   }));
   assert.equal(afterLeaveRows.find((r) => r.text === 'Maple Leaf' && r.isYou).title, 'Ping: 72 ms');
   assert.equal(afterLeaveRows.find((r) => r.text === '[ANT] Bob').title, 'Ping: 95 ms');
+
+  // #559: a minimized launcher's cached 72 ms must yield to live hub updates.
+  state.gameRunning = true;
+  for (const ping of [33, 0]) {
+    sandbox.out.handleGlobalChatMessage({ t: 'who_d', rows: [{ i: 7, name: 'Maple Leaf', at: 'play', ping }] });
+    sandbox.out.renderSidebarPlayersReal();
+    const self = findByClass(playerListNode, 'p-row').find(r => findByClass(r, 'p-you-badge').length);
+    assert.equal(findByClass(self, 'ping-bars')[0].title, ping ? 'Ping: 33 ms' : 'Ping: <1 ms');
+  }
 
   // clearOnlinePresenceOnDisconnect resets authoritative row id and cached ping state
   sandbox.out.clearOnlinePresenceOnDisconnect();
