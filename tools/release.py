@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes a release in the files: VERSION, the changelog heading and the README's version line (see CONTRIBUTING.md).
+"""Makes a release in the files: VERSION, the changelog heading, the README and desktop version fields (see CONTRIBUTING.md).
 
 usage: release.py X.Y.Z "title" [--date YYYY-MM-DD] [--dry-run] [--root DIR] [--open-pr [--base BRANCH] [--draft] [--try TEXT ...]]
 
@@ -137,6 +137,29 @@ def replace_once(regex, text, repl, where, what):
     return regex.sub(repl, text, count=1)
 
 
+def write_release(root, old, new):
+    """Stage on the same volume and roll back completed replacements on failure."""
+    with tempfile.TemporaryDirectory(dir=root) as stage:
+        replaced = []
+        try:
+            for name in new:
+                for suffix, data in ((".old", old), (".new", new)):
+                    path = os.path.join(stage, name + suffix)
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    with open(path, "w", encoding="utf-8", newline="") as f:
+                        f.write(data[name])
+            for name in new:
+                os.replace(os.path.join(stage, name + ".new"), os.path.join(root, name))
+                replaced.append(name)
+            problems = consistency.check(root)
+            if problems:
+                raise Refused("\n".join(problems))
+        except BaseException:
+            for name in reversed(replaced):
+                os.replace(os.path.join(stage, name + ".old"), os.path.join(root, name))
+            raise
+
+
 def diff_text(name, old, new):
     return "".join(difflib.unified_diff(old.splitlines(True), new.splitlines(True), "a/" + name, "b/" + name, n=1))
 
@@ -182,7 +205,7 @@ def run(args, root):
     problems = consistency.check(root)
     if problems:
         raise Refused("the files disagree before the release, fix that first:\n  - " + "\n  - ".join(problems))
-    old = {name: read(root, name) for name in ("VERSION", "CHANGELOG.md", "README.md")}
+    old = {name: read(root, name) for name in ("VERSION", "CHANGELOG.md", "README.md", *consistency.DESKTOP)}
     current = old["VERSION"].strip()
     if tuple(int(n) for n in version.split(".")) <= tuple(int(n) for n in current.split(".")):
         raise Refused("the version must be higher than the one in the file VERSION (%s), found %s" % (current, version))
@@ -191,6 +214,10 @@ def run(args, root):
     new["VERSION"] = version + "\n"
     new["CHANGELOG.md"], entry = convert_changelog(old["CHANGELOG.md"], version, date, title)
     new["README.md"] = replace_once(README_RE, old["README.md"], lambda m: m.group(1) + version, "README.md", "'Current version: vX.Y.Z' line")
+    for name, patterns in consistency.DESKTOP.items():
+        for pattern in patterns:
+            match = pattern.search(new[name])
+            new[name] = new[name][:match.start(1)] + version + new[name][match.end(1):]
     if "**For players:**" not in entry and "**For operators:**" not in entry:
         print('release: warning: the draft has no "**For players:**" paragraph (the template at the top of CHANGELOG.md)', file=sys.stderr)
     named = [line for found in changelog.shipped_lines("## v%s - %s - %s\n\n%s\n" % (version, date, title, entry)) for line in changelog.operator_side(found[0], found[2], found[3])] if changelog else []
@@ -212,19 +239,10 @@ def run(args, root):
             sys.stdout.write(diff_text(name, old[name], new[name]))
         print("dry run: v%s - %s - %s: %s would change; nothing was written" % (version, date, title, ", ".join(changed)))
     else:
-        for name in changed:
-            path = os.path.join(root, name)
-            with open(path + ".release.tmp", "w", encoding="utf-8", newline="") as f:
-                f.write(new[name])
-            os.replace(path + ".release.tmp", path)
+        write_release(root, old, new)
         print("released v%s (%s): %s written" % (version, date, ", ".join(changed)))
         print("  VERSION %s -> %s; CHANGELOG.md: '## Next' -> '## v%s - %s - %s'" % (current, version, version, date, title))
-        checked = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "check_version_consistency.py"), "--root", root],
-                                 capture_output=True, text=True)
-        sys.stdout.write(checked.stdout)
-        if checked.returncode != 0:
-            sys.stderr.write(checked.stderr)
-            return 1
+        print("version consistency: all release files agree")
         print("next: commit these files, push the branch, open the pull request titled 'v%s - %s'" % (version, title))
 
     if args.open_pr:
