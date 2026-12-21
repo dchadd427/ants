@@ -876,13 +876,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 } else {
                     ant_skeleton_bucket_.push_back(sk);
                 }
-                const uint64_t sqx = static_cast<uint64_t>(static_cast<int32_t>(std::floor(sk.x * 64.0f)));
-                const uint64_t sqz = static_cast<uint64_t>(static_cast<int32_t>(std::floor(sk.z * 64.0f)));
-                const uint64_t sqp = static_cast<uint64_t>(static_cast<int32_t>(std::floor(sk.pose_row * 4.0f)));
-                shadow_pose_hash_ ^= (static_cast<uint64_t>(ant.id) * 0x517CC1B727220A95ull) ^
-                                     (sqx * 0x9E3779B97F4A7C15ull) ^ (sqz * 0xBF58476D1CE4E5B9ull) ^
-                                     (sqp * 0x2545F4914F6CDD1Dull) ^ 0xCAFEBABE00000001ull;
-                shadow_pose_hash_ *= 1099511628211ull;
+                shadow_pose_hash_ = mix_shadow_transform(
+                    shadow_pose_hash_ ^ static_cast<uint64_t>(ant.id) ^ UINT64_C(0xCAFEBABE00000001), sk);
             }
             if (death_u >= 0.40f) {
                 continue;
@@ -1253,21 +1248,9 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             (ant.state == S::Idle || ant.state == S::GuardIdle) &&
             !walk_grace && !ant.is_powering_up() && !is_burn_overlay &&
             !is_land_death && !ft.active && !submerged && pos_settled && yaw_settled;
-        const uint64_t qx = static_cast<uint64_t>(static_cast<int32_t>(std::floor(render_wx * 64.0f)));
-        const uint64_t qy = static_cast<uint64_t>(static_cast<int32_t>(std::floor(y_base * 64.0f)));
-        const uint64_t qz = static_cast<uint64_t>(static_cast<int32_t>(std::floor(render_wz * 64.0f)));
-        const uint64_t qyaw = static_cast<uint64_t>(static_cast<int32_t>(std::floor(yaw * 32.0f)));
-        const uint64_t qscale = static_cast<uint64_t>(static_cast<int32_t>(std::floor(ant_scale * 32.0f)));
-        const uint64_t qpose = ant_is_static_idle
-            ? uint64_t{0}
-            : static_cast<uint64_t>(static_cast<int32_t>(std::floor(pose_row * 4.0f)));
-        const uint64_t qst = static_cast<uint64_t>(static_cast<uint8_t>(ant.state));
-        shadow_pose_hash_ ^= (static_cast<uint64_t>(ant.id) * UINT64_C(0x517CC1B727220A95)) ^
-                             (qx * UINT64_C(0x9E3779B97F4A7C15)) ^ (qy * UINT64_C(0xD6E8FEB86659FD93)) ^
-                             (qz * UINT64_C(0xBF58476D1CE4E5B9)) ^ (qyaw * UINT64_C(0x94D049BB133111EB)) ^
-                             (qpose * UINT64_C(0x2545F4914F6CDD1D)) ^ (qscale * UINT64_C(0xA0761D6478BD642F)) ^
-                             (qst << 48u);
-        shadow_pose_hash_ *= UINT64_C(1099511628211);
+        const uint64_t state = static_cast<uint64_t>(ant.state);
+        shadow_pose_hash_ = mix_shadow_transform(
+            shadow_pose_hash_ ^ static_cast<uint64_t>(ant.id) ^ (state << 48u), inst, ant_is_static_idle);
 
         if (water_wake && ripples_out.size() < 32u) {
             const float strength = (ant.state == S::Drowning) ? 1.05f : (0.88f + 0.22f * idle_peek);

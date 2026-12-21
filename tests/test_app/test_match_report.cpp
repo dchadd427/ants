@@ -223,6 +223,12 @@ std::string differs(const MatchStats& a, const MatchStats& b) {
             return "kills";
         }
     }
+    if (a.traps.size() != b.traps.size()) return "traps (how many)";
+    for (size_t i = 0; i < a.traps.size(); ++i) {
+        const auto& x = a.traps[i];
+        const auto& y = b.traps[i];
+        if (x.turn != y.turn || x.owner != y.owner || x.tile_x != y.tile_x || x.tile_y != y.tile_y || x.bomb != y.bomb) return "traps";
+    }
     if (a.raids.size() != b.raids.size()) return "raids (how many)";
     for (size_t i = 0; i < a.raids.size(); ++i) {
         const MatchStats::Raid &x = a.raids[i], &y = b.raids[i];
@@ -276,6 +282,12 @@ std::string differs(const MatchReport& a, const MatchReport& b) {
     if (!same_honor(a.top_thief, b.top_thief)) return "top_thief";
     if (!same_honor(a.last_stand, b.last_stand)) return "last_stand";
     const MatchReport::Play &x = a.play, &y = b.play;
+    if (x.peak_turn != y.peak_turn || x.end_turn != y.end_turn || x.focus.size() != y.focus.size()) return "play span";
+    for (size_t i = 0; i < x.focus.size(); ++i) {
+        const auto& left = x.focus[i];
+        const auto& right = y.focus[i];
+        if (left.turn != right.turn || left.x != right.x || left.y != right.y || left.weight != right.weight) return "play focus";
+    }
     if (x.present != y.present || x.seat != y.seat || x.kills != y.kills || x.points != y.points || x.seconds != y.seconds || x.bonuses != y.bonuses || x.knocked_out != y.knocked_out || x.turn != y.turn || x.tile_x != y.tile_x ||
         x.tile_y != y.tile_y || x.loot_stolen != y.loot_stolen || x.raids != y.raids) {
         return "play";
@@ -773,12 +785,12 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(r.top_thief.present && r.top_thief.seat == 1 && r.top_thief.value == 1 && r.loot_home[1] == -30);
     } TEST_END();
 
-    TEST_CASE("MR1.6 The Play of the game is a seat's best localized 10 seconds: 10 base + escalating combo + rapid burst, 3s watch lead, and weighted action centroid") {
+    TEST_CASE("MR1.6 The Play of the game is a seat's best connected 15 seconds: 10 base + escalating combo + rapid burst, 2s watch lead, and weighted action centroid") {
         MatchStats one = empty_stats();                                            // one kill is a play when it is all there is: there is no minimum
         add_kill(one, kill_of(330, 1, 2, 11, 12));
         MatchReport r = report_of(one, seat_wins(0));
         ASSERT_TRUE(r.play.present && r.play.seat == 1 && r.play.kills == 1 && r.play.points == 10 && r.play.seconds == 0 && r.play.bonuses == 0);
-        ASSERT_TRUE(r.play.turn == 330 && r.play.tile_x == 11 && r.play.tile_y == 12 && r.play.watch_turn() == 270);       // (Watch opens 3 seconds = 60 turns before the moment)
+        ASSERT_TRUE(r.play.turn == 330 && r.play.tile_x == 11 && r.play.tile_y == 12 && r.play.watch_turn() == 290);       // (Watch opens 2 seconds = 40 turns before the moment)
         MatchStats early = empty_stats();
         add_kill(early, kill_of(30, 1, 2, 11, 12));
         ASSERT_EQ(report_of(early, seat_wins(0)).play.watch_turn(), 0u);                                                    // (clamped cleanly at turn 0)
@@ -791,19 +803,19 @@ int main(int argc, char* argv[]) {
         add_kill(nobody, kill_of(500, 3, 0, 4, 5));
         r = report_of(nobody, seat_wins(0));
         ASSERT_TRUE(r.play.present && r.play.seat == 3 && r.play.kills == 1 && r.play.points == 10 && r.play.turn == 500);      // (a seat that did not win can have it: the play is about every seat)
-        // 10 seconds: a kill 199 turns after the first is in its moment (2 slow kills: 10 + 10 + 6 = 26), one 200 turns after is not (ties favor later turn)
+        // A five-second gap links events. Longer pauses break the chain.
         MatchStats edge = empty_stats();
         add_kill(edge, kill_of(1000, 0, 1));
-        add_kill(edge, kill_of(1199, 0, 1));
+        add_kill(edge, kill_of(1100, 0, 1));
         r = report_of(edge, seat_wins(1));
-        ASSERT_TRUE(r.play.kills == 2 && r.play.points == 26 && r.play.bonuses == 0 && r.play.turn == 1000 && r.play.seconds == 10);
+        ASSERT_TRUE(r.play.kills == 2 && r.play.points == 26 && r.play.bonuses == 0 && r.play.turn == 1000 && r.play.seconds == 5);
         MatchStats apart = empty_stats();
         add_kill(apart, kill_of(1000, 0, 1));
-        add_kill(apart, kill_of(1200, 0, 1));
+        add_kill(apart, kill_of(1101, 0, 1));
         r = report_of(apart, seat_wins(1));
-        ASSERT_TRUE(r.play.kills == 1 && r.play.points == 10 && r.play.turn == 1200 && r.play.seconds == 0);          // (two equal 10-point moments: later turn wins)
+        ASSERT_TRUE(r.play.kills == 1 && r.play.points == 10 && r.play.turn == 1101 && r.play.seconds == 0);          // (two equal 10-point moments: later turn wins)
         // the seconds from the first kill to the last, rounded up, at least 1 for two kills or more, 0 for one
-        const struct { uint32_t span, seconds; } spans[] = {{0, 1}, {1, 1}, {20, 1}, {21, 2}, {40, 2}, {41, 3}, {100, 5}, {179, 9}, {180, 9}, {181, 10}, {199, 10}};
+        const struct { uint32_t span, seconds; } spans[] = {{0, 1}, {1, 1}, {20, 1}, {21, 2}, {40, 2}, {41, 3}, {100, 5}};
         for (const auto& s : spans) {
             MatchStats st = empty_stats();
             add_kill(st, kill_of(2000, 2, 0));
@@ -820,19 +832,19 @@ int main(int argc, char* argv[]) {
         // a moment is the best that a seat has, not the first: kills of other seats are none of it; (tile_x, tile_y) is the centroid of the action cluster
         MatchStats later = empty_stats();
         add_kill(later, kill_of(100, 1, 0, 3, 3));
-        add_kill(later, kill_of(105, 0, 1));                                       // (another seat's kill in the same 10 seconds adds to nobody else)
+        add_kill(later, kill_of(105, 0, 1));                                       // (another seat's kill in the same fight adds to nobody else)
         add_kill(later, kill_of(1000, 1, 0, 7, 8));
         add_kill(later, kill_of(1010, 1, 0, 10, 10));
         add_kill(later, kill_of(1020, 1, 0, 10, 10));
         r = report_of(later, seat_wins(0));
         ASSERT_TRUE(r.play.seat == 1 && r.play.kills == 3 && r.play.points == 64 && r.play.bonuses == MatchReport::kMultiBurst && r.play.turn == 1000 && r.play.tile_x == 9 && r.play.tile_y == 9 && r.play.seconds == 1);
-        MatchStats slide = empty_stats();                                          // 0, 150, 300 and 310: the moment that begins at 150 has three kills (1 rapid link -> 48 + 8 = 56)
-        for (const uint32_t turn : {0u, 150u, 300u, 310u}) add_kill(slide, kill_of(turn, 3, 0));
+        MatchStats slide = empty_stats(); // The later chain wins after a long pause.
+        for (const uint32_t turn : {0u, 150u, 250u, 260u}) add_kill(slide, kill_of(turn, 3, 0));
         r = report_of(slide, seat_wins(0));
-        ASSERT_TRUE(r.play.seat == 3 && r.play.kills == 3 && r.play.points == 56 && r.play.turn == 150 && r.play.seconds == 8);
+        ASSERT_TRUE(r.play.seat == 3 && r.play.kills == 3 && r.play.points == 56 && r.play.turn == 150 && r.play.seconds == 6);
         // kills in turn order or not, and several in one turn: the moment is the same
         MatchStats shuffled = empty_stats();
-        for (const uint32_t turn : {310u, 0u, 300u, 150u}) add_kill(shuffled, kill_of(turn, 3, 0));
+        for (const uint32_t turn : {260u, 0u, 250u, 150u}) add_kill(shuffled, kill_of(turn, 3, 0));
         r = report_of(shuffled, seat_wins(0));
         ASSERT_TRUE(r.play.kills == 3 && r.play.points == 56 && r.play.turn == 150);
     } TEST_END();
@@ -842,12 +854,12 @@ int main(int argc, char* argv[]) {
         MatchStats ko = empty_stats();
         ko.out_turn = {-1, 500, -1, -1};
         add_kill(ko, kill_of(300, 0, 1));                                          // (seat 1's first ant to go: 10 points, as any kill)
-        add_kill(ko, kill_of(500, 2, 1, 7, 8));                                    // (its last: 10 + 18 = 28)
+        add_kill(ko, kill_of(500, 2, 1, 7, 8));                                    // (its last: 10 + 18 capped at 25)
         MatchReport::Play p = play_of(ko);
-        ASSERT_TRUE(p.present && p.seat == 2 && p.kills == 1 && p.points == 28 && p.bonuses == MatchReport::kKnockedOut && p.knocked_out == 1 && p.turn == 500);
+        ASSERT_TRUE(p.present && p.seat == 2 && p.kills == 1 && p.points == 25 && p.bonuses == MatchReport::kKnockedOut && p.knocked_out == 1 && p.turn == 500);
         ko.out_turn = {-1, 520, -1, -1};                                           // out a little later, when its last egg was gone: the last ant that it lost is still the one
         p = play_of(ko);
-        ASSERT_TRUE(p.seat == 2 && p.points == 28 && p.bonuses == MatchReport::kKnockedOut);
+        ASSERT_TRUE(p.seat == 2 && p.points == 25 && p.bonuses == MatchReport::kKnockedOut);
         ko.out_turn = {-1, -1, -1, -1};                                            // not out at the end: no knockout (two 10-pt kills: later turn wins)
         p = play_of(ko);
         ASSERT_TRUE(p.seat == 2 && p.turn == 500 && p.points == 10 && p.bonuses == 0);
@@ -856,13 +868,13 @@ int main(int argc, char* argv[]) {
         add_kill(back, kill_of(300, 0, 1));
         add_kill(back, kill_of(700, 3, 1));
         p = play_of(back);
-        ASSERT_TRUE(p.seat == 3 && p.points == 28 && p.knocked_out == 1);
+        ASSERT_TRUE(p.seat == 3 && p.points == 25 && p.knocked_out == 1);
         MatchStats same = empty_stats();                                           // the same seat made both kills, 400 turns apart: two moments, and the knockout's is the best
         same.out_turn = {-1, 700, -1, -1};
         add_kill(same, kill_of(300, 0, 1));
         add_kill(same, kill_of(700, 0, 1));
         p = play_of(same);
-        ASSERT_TRUE(p.seat == 0 && p.kills == 1 && p.points == 28 && p.turn == 700);
+        ASSERT_TRUE(p.seat == 0 && p.kills == 1 && p.points == 25 && p.turn == 700);
         MatchStats drowned = empty_stats();                                        // the last ant fell in the water: nobody knocked the seat out
         drowned.out_turn = {-1, 500, -1, -1};
         add_kill(drowned, kill_of(300, 0, 1));
@@ -875,12 +887,12 @@ int main(int argc, char* argv[]) {
         add_kill(nobodys, kill_of(500, kNone, 1));
         p = play_of(nobodys);
         ASSERT_TRUE(p.seat == 0 && p.points == 10 && p.bonuses == 0);
-        MatchStats two = empty_stats();                                            // two seats knocked out in one moment (gap 50 > 40): 10 + 10 + 6 + 18 + 18 = 62, first KO named
+        MatchStats two = empty_stats();                                            // two seats knocked out in one moment (gap 50 > 40): 10 + 10 + 6 + 18 + 18 = 62 plus 6 for two seats, first KO named
         two.out_turn = {-1, 100, 150, -1};
         add_kill(two, kill_of(100, 0, 1));
         add_kill(two, kill_of(150, 0, 2));
         p = play_of(two);
-        ASSERT_TRUE(p.seat == 0 && p.kills == 2 && p.points == 62 && p.bonuses == MatchReport::kKnockedOut && p.knocked_out == 1);
+        ASSERT_TRUE(p.seat == 0 && p.kills == 2 && p.points == 68 && p.bonuses == MatchReport::kKnockedOut && p.knocked_out == 1);
         MatchStats other = empty_stats();                                          // a seat that does not play has no knockout, whatever its turn says
         other.roster = 0x07;
         other.out_turn = {-1, -1, -1, 400};
@@ -920,29 +932,29 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(report_of(big_loot, seat_wins(0)).play.points, 25u);             // (+2 denied-loot scale)
         MatchStats capped_loot = empty_stats();
         add_kill(capped_loot, thief_kill(100, 1, 0, 3, 3, kNone, true, 500));
-        ASSERT_EQ(report_of(capped_loot, seat_wins(0)).play.points, 35u);          // (capped at +12 denied-loot scale)
+        ASSERT_EQ(report_of(capped_loot, seat_wins(0)).play.points, 25u);          // (single-kill cap)
         MatchStats empty_handed = empty_stats();
         add_kill(empty_handed, thief_kill(100, 1, 0, 3, 3, kNone, false));
         ASSERT_TRUE(report_of(empty_handed, seat_wins(0)).play.points == 13);
-        // every one of them on one kill: last ant of seat 2, a Thief raiding killer's hill with loot (0 pts recorded): 10 + 3 + 18 + 12 + 10 = 53
+        // every one of them on one kill: last ant of seat 2, a Thief raiding killer's hill with loot (0 pts recorded): 10 + 3 + 18 + 12 + 10 = 53 before cap
         MatchStats all = base;
         all.out_turn = {-1, -1, 100, -1};
         add_kill(all, thief_kill(100, 0, 2, 22, 22, 0, true));
         p = report_of(all, seat_wins(0)).play;
-        ASSERT_TRUE(p.points == 53 && p.bonuses == (MatchReport::kKnockedOut | MatchReport::kSavedHill | MatchReport::kStoppedLoot) && p.knocked_out == 2);
-        // a lone knockout (28) beats two slow plain kills (26), while two rapid kills (34) beat a lone knockout (28)
+        ASSERT_TRUE(p.points == 25 && p.bonuses == (MatchReport::kKnockedOut | MatchReport::kSavedHill | MatchReport::kStoppedLoot) && p.knocked_out == 2);
+        // Two slow kills beat even a fully stacked single.
         MatchStats slow_vs_ko = empty_stats();
         slow_vs_ko.out_turn = {-1, -1, 5000, -1};
         add_kill(slow_vs_ko, kill_of(100, 0, 1));
         add_kill(slow_vs_ko, kill_of(160, 0, 1));                                  // (2 slow kills: 26)
-        add_kill(slow_vs_ko, kill_of(5000, 3, 2));                                 // (1 KO: 28)
+        add_kill(slow_vs_ko, kill_of(5000, 3, 2));                                 // (1 KO: 25)
         p = report_of(slow_vs_ko, seat_wins(0)).play;
-        ASSERT_TRUE(p.seat == 3 && p.points == 28 && p.bonuses == MatchReport::kKnockedOut);
+        ASSERT_TRUE(p.seat == 0 && p.points == 26 && p.kills == 2);
         MatchStats rapid_vs_ko = empty_stats();
         rapid_vs_ko.out_turn = {-1, -1, 5000, -1};
         add_kill(rapid_vs_ko, kill_of(100, 0, 1));
         add_kill(rapid_vs_ko, kill_of(120, 0, 1));                                 // (2 rapid kills: 26 + 8 = 34)
-        add_kill(rapid_vs_ko, kill_of(5000, 3, 2));                                // (1 KO: 28)
+        add_kill(rapid_vs_ko, kill_of(5000, 3, 2));                                // (1 KO: 25)
         p = report_of(rapid_vs_ko, seat_wins(0)).play;
         ASSERT_TRUE(p.seat == 0 && p.kills == 2 && p.points == 34 && p.bonuses == MatchReport::kMultiBurst);
     } TEST_END();
@@ -972,7 +984,7 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(p.points == 64 && p.bonuses == MatchReport::kMultiBurst);          // ((10, 10) is 5 from (15, 14))
         // the ants are of one seat, and the same seat killed them
         p = group({kill_with(100, 0, 1, 10, 10, 1), kill_with(110, 0, 1, 11, 10, 1), kill_with(120, 0, 2, 12, 10, 0)});
-        ASSERT_TRUE(p.points == 64 && p.bonuses == MatchReport::kMultiBurst);
+        ASSERT_TRUE(p.points == 70 && p.bonuses == MatchReport::kMultiBurst);
         p = group({kill_with(100, 0, 1, 10, 10, 1), kill_with(110, 2, 1, 11, 10, 1), kill_with(120, 0, 1, 12, 10, 0)});
         ASSERT_TRUE(p.points == 34 && p.seat == 0 && p.bonuses == MatchReport::kMultiBurst);  // (seat 2's kill is its own moment)
         // the ants of the moment: a group whose first ants fell before the moment began is not wiped out in it (0..100 is 5s vs 100..250 is 8s -> tighter seconds wins)
@@ -989,10 +1001,10 @@ int main(int argc, char* argv[]) {
         p = group({kill_with(100, 0, 1, 10, 10, 1), kill_with(105, 0, 1, 11, 10, 1), kill_with(110, 0, 1, 12, 10, 0),
                    kill_with(120, 0, 1, 18, 18, 1), kill_with(125, 0, 1, 19, 18, 1), kill_with(130, 0, 1, 20, 18, 0)});
         ASSERT_TRUE(p.kills == 6 && p.points == 208 && p.bonuses == (MatchReport::kWipedGroup | MatchReport::kMultiBurst));
-        // two groups of two seats in the same fight: 6 kills (140) + 4 rapid cap (32) + 2 wipes (36) = 208
+        // Two groups from different seats add six points for turning back both opponents.
         p = group({kill_with(100, 0, 1, 10, 10, 1), kill_with(105, 0, 1, 11, 10, 1), kill_with(110, 0, 1, 12, 10, 0),
                    kill_with(120, 0, 2, 12, 12, 1), kill_with(125, 0, 2, 13, 12, 1), kill_with(130, 0, 2, 14, 12, 0)});
-        ASSERT_TRUE(p.kills == 6 && p.points == 208 && p.bonuses == (MatchReport::kWipedGroup | MatchReport::kMultiBurst));
+        ASSERT_TRUE(p.kills == 6 && p.points == 214 && p.bonuses == (MatchReport::kWipedGroup | MatchReport::kMultiBurst));
     } TEST_END();
 
     TEST_CASE("MR1.10 The Play of the game is the best moment of any seat: tie-breaking favors points -> kills -> loot -> tighter seconds -> later turn -> winning side -> lower seat") {
@@ -1037,13 +1049,13 @@ int main(int argc, char* argv[]) {
     } TEST_END();
 
     TEST_CASE("MR1.12 Multi-kill bursts beat lone knockouts and single thief catches; rapid bursts beat slow trickles of the same kill count") {
-        // 3-kill slow brawl (48) beats a lone Worker knockout (28) AND a lone SavedHill+StoppedLoot thief catch (37 with 50 loot)
+        // 3-kill slow brawl (48) beats a lone Worker knockout (25) AND a lone SavedHill+StoppedLoot thief catch (25 with 50 loot)
         MatchStats multi_vs_single = empty_stats();
         multi_vs_single.hill_x = {20, 40, 5, 50};
         multi_vs_single.hill_y = {20, 40, 5, 50};
         multi_vs_single.out_turn = {-1, -1, -1, 1000};
-        add_kill(multi_vs_single, kill_of(1000, 1, 3, 45, 45));                                              // seat 1: lone KO (28)
-        add_kill(multi_vs_single, thief_kill(1500, 0, 2, 21, 21, 0, true, 50));                              // seat 0: SavedHill + StoppedLoot(50) (10+3+12+10+2=37)
+        add_kill(multi_vs_single, kill_of(1000, 1, 3, 45, 45));                                              // seat 1: lone KO (25)
+        add_kill(multi_vs_single, thief_kill(1500, 0, 2, 21, 21, 0, true, 50));                              // seat 0: SavedHill + StoppedLoot(50) (capped at 25)
         add_kill(multi_vs_single, kill_of(500, 2, 0, 15, 15));                                               // seat 2: 3 slow kills (10+16+22=48)
         add_kill(multi_vs_single, kill_of(560, 2, 0, 16, 15));
         add_kill(multi_vs_single, kill_of(620, 2, 0, 15, 16));
@@ -1109,34 +1121,130 @@ int main(int argc, char* argv[]) {
         add_raid(small_raid, raid_of(1000, 1, 0, 50, 20, 20, true));
         ASSERT_FALSE(report_of(small_raid, seat_wins(0)).play.present);
 
-        // Real-scale 2-Thief coordinated heist (2 x 50 pts = 100 pts banked at same hill) qualifies and beats a lone Worker knockout (28)
+        // Even coordinated raids cannot displace a knockout.
         MatchStats double_heist = empty_stats();
         double_heist.out_turn = {-1, -1, 500, -1};
-        add_kill(double_heist, kill_of(500, 0, 2, 40, 40));                                                  // seat 0: lone KO (28)
-        add_raid(double_heist, raid_of(1200, 1, 0, 50, 20, 20, true));                                       // seat 1: 2x50 banked = 100/5 + 16 + 6 = 42
+        add_kill(double_heist, kill_of(500, 0, 2, 40, 40));
+        add_raid(double_heist, raid_of(1200, 1, 0, 50, 20, 20, true));
         add_raid(double_heist, raid_of(1240, 1, 0, 50, 21, 20, true));
         MatchReport r = report_of(double_heist, seat_wins(0));
+        ASSERT_TRUE(r.play.seat == 0 && r.play.kills == 1);
+        double_heist.kills.clear();
+        r = report_of(double_heist, seat_wins(0));
         ASSERT_TRUE(r.play.present && r.play.seat == 1 && r.play.kills == 0 && r.play.loot_stolen == 100 && r.play.raids == 2);
-        ASSERT_TRUE(r.play.points == 42 && r.play.bonuses == MatchReport::kBigHeist && r.play.seconds == 2 && r.play.turn == 1200);
+        ASSERT_TRUE(r.play.points == 4 && r.play.bonuses == MatchReport::kBigHeist && r.play.seconds == 2 && r.play.turn == 1200);
 
-        // Massive 1,000-pt heist (50 + 30 + 16 = 96) beats a rapid 3-kill burst (64)
+        // A massive successful heist is a fallback at the enemy hill.
         MatchStats mega_heist = empty_stats();
         add_kill(mega_heist, kill_of(800, 0, 2, 10, 10));
         add_kill(mega_heist, kill_of(810, 0, 2, 11, 10));
         add_kill(mega_heist, kill_of(820, 0, 2, 10, 11));                                                    // seat 0: rapid 3-kill (64)
-        add_raid(mega_heist, raid_of(2000, 3, 0, 1000, 22, 22, true));                                       // seat 3: 1000-pt banked heist (96)
+        add_raid(mega_heist, raid_of(2000, 3, 0, 1000, 22, 22, true));
         r = report_of(mega_heist, seat_wins(0));
+        ASSERT_TRUE(r.play.kills == 3 && r.play.seat == 0);
+        mega_heist.kills.clear();
+        r = report_of(mega_heist, seat_wins(0));
+        ASSERT_EQ(r.play.turn, 2000u);
         ASSERT_TRUE(r.play.present && r.play.seat == 3 && r.play.kills == 0 && r.play.loot_stolen == 1000 && r.play.raids == 1);
-        ASSERT_TRUE(r.play.points == 96 && r.play.bonuses == MatchReport::kBigHeist && r.play.seconds == 0 && r.play.tile_x == 22 && r.play.tile_y == 22);
+        ASSERT_TRUE(r.play.points == 16 && r.play.bonuses == MatchReport::kBigHeist && r.play.seconds == 0 && r.play.tile_x == 22 && r.play.tile_y == 22);
 
-        // Combined combat + banked heist in the same 10s localized skirmish scores both kills and loot
+        // Combined combat + banked heist in the same localized skirmish scores both kills and loot
         MatchStats combo_heist = empty_stats();
         add_kill(combo_heist, kill_of(1500, 2, 0, 20, 20));                                                  // 10
         add_raid(combo_heist, raid_of(1530, 2, 0, 50, 21, 20, true));
-        add_raid(combo_heist, raid_of(1560, 2, 0, 50, 21, 21, true));                                        // +20 + 16 + 6 = +42 -> 52 total
+        add_raid(combo_heist, raid_of(1560, 2, 0, 50, 21, 21, true));
         r = report_of(combo_heist, seat_wins(0));
         ASSERT_TRUE(r.play.present && r.play.seat == 2 && r.play.kills == 1 && r.play.loot_stolen == 100 && r.play.raids == 2);
-        ASSERT_TRUE(r.play.points == 52 && r.play.bonuses == MatchReport::kBigHeist && r.play.seconds == 3);
+        ASSERT_TRUE(r.play.points == 14 && r.play.bonuses == MatchReport::kBigHeist && r.play.seconds == 3);
+    } TEST_END();
+
+    TEST_CASE("MR1.16 POTG connected defense and bomb chain beat stacked loot knockout and remote action") {
+        MatchStats st = empty_stats();
+        st.hill_x[0] = st.hill_y[0] = 20;
+        st.out_turn[2] = 100;
+        add_kill(st, thief_kill(100, 0, 2, 21, 21, 0, true, 500));
+        ASSERT_EQ(report_of(st, seat_wins(0)).play.points, 25u);
+        add_kill(st, kill_of(500, 1, 0, 10, 10));
+        add_kill(st, kill_of(560, 1, 0, 14, 10));
+        ASSERT_EQ(report_of(st, seat_wins(0)).play.points, 26u);
+        st.traps = {{480, 1, 10, 10, true}, {490, 1, 11, 10, true}, {550, 1, 14, 10, false}};
+        MatchStats blasts = st;
+        blasts.kills.resize(1);
+        const auto chain = report_of(blasts, seat_wins(0)).play;
+        ASSERT_TRUE(chain.seat == 1 && chain.kills == 0 && (chain.bonuses & MatchReport::kBombChain) != 0);
+        ASSERT_TRUE(ui_3d::format_potg_summary(chain, "").find("bomb chain") != std::string::npos);
+        const auto play = report_of(st, seat_wins(0)).play;
+        ASSERT_TRUE(play.seat == 1 && play.points == 60 && play.kills == 2);
+        ASSERT_TRUE(play.turn == 480 && play.peak_turn == 500 && play.end_turn == 560);
+        add_kill(st, kill_of(530, 1, 3, 80, 80));
+        st.traps.push_back({540, 1, 80, 80, true});
+        const auto noisy = report_of(st, seat_wins(0)).play;
+        ASSERT_EQ(noisy.focus.size(), 5u);
+        double previous = 0.0;
+        for (uint32_t t = 440; t <= 620; ++t) {
+            const auto focus = Application::potg_focus(noisy, t);
+            ASSERT_EQ(focus.x, Application::potg_focus(play, t).x);
+            ASSERT_TRUE(focus.x >= 335.9 && focus.x <= 464.1 && focus.y > 335.9 && focus.y < 336.1);
+            if (t > 440) ASSERT_TRUE(std::abs(focus.x - previous) < 6.0);
+            previous = focus.x;
+        }
+        ASSERT_TRUE(previous > Application::potg_focus(play, 440).x + 60.0);
+    } TEST_END();
+
+    TEST_CASE("POTG doubles tactical zoom and centers the clear view even with a viewport inset") {
+        ViewportCamera view;
+        view.set_view({0, 20, 960, 520});
+        view.zoom = zoom::series(-2);
+        const auto top = ui_3d::compute_potg_overlay_layout(960, 540).banner.y;
+        const auto shot = Application::potg_camera(view, {960, 960}, top, 60, 60);
+        ASSERT_EQ(shot.zoom, 2.0f * view.zoom);
+        ASSERT_EQ(shot.viewport_h, view.viewport_h);
+        ASSERT_TRUE(std::abs((960 - shot.x) * shot.zoom - 480) <= 1);
+        ASSERT_TRUE(std::abs((960 - shot.y) * shot.zoom - static_cast<float>(top - view.view_y) / 2) <= 1);
+        view.zoom = 1.5f;
+        const auto edge = Application::potg_camera(view, {1904, 1904}, top, 60, 60);
+        ASSERT_EQ(edge.zoom, zoom::kIn);
+        ASSERT_TRUE(static_cast<double>(edge.x) + edge.visible_w() <= 1920);
+        ASSERT_TRUE(edge.view_y + (1904.0 - edge.y) * edge.zoom < top);
+        const auto corner = Application::potg_camera(view, {16, 16}, top, 60, 60);
+        ASSERT_EQ(corner.x, 0.0f);
+        ASSERT_EQ(corner.y, 0.0f);
+    } TEST_END();
+
+    TEST_CASE("POTG eases through fractional ticks and holds 0.4x across impact") {
+        ASSERT_EQ(Application::potg_speed(60, 100), 1.0f);
+        ASSERT_EQ(Application::potg_speed(85, 100), 1.0f);
+        ASSERT_EQ(Application::potg_speed(90, 100), 0.7f);
+        ASSERT_TRUE(Application::potg_speed(90.5, 100) < Application::potg_speed(90, 100));
+        for (int i = 95; i <= 105; ++i) ASSERT_EQ(Application::potg_speed(i, 100), 0.4f);
+        ASSERT_EQ(Application::potg_speed(110, 100), 0.7f);
+        ASSERT_EQ(Application::potg_speed(115, 100), 1.0f);
+        ASSERT_EQ(Application::potg_speed(160, 100), 1.0f);
+    } TEST_END();
+
+    TEST_CASE("MR1.6b POTG clips use exact action turns, including the last connected turn and replay boundaries") {
+        MatchStats st = empty_stats();
+        add_kill(st, kill_of(500, 1, 0));
+        const auto short_clip = Application::potg_clip(report_of(st, seat_wins(0)).play, 1000);
+        ASSERT_TRUE(short_clip.start == 460 && short_clip.end == 620);
+        for (uint32_t t : {600u, 700u, 799u}) add_kill(st, kill_of(t, 1, 0));
+        const auto play = report_of(st, seat_wins(0)).play;
+        ASSERT_TRUE(play.turn == 500 && play.end_turn == 799 && play.kills == 4);
+        const auto clip = Application::potg_clip(play, 1000);
+        ASSERT_TRUE(clip.start == 460 && clip.end == 859);
+        ASSERT_EQ(Application::potg_clip(play, 820).end, 820u);
+        st.kills.back().turn = 800;
+        ASSERT_EQ(report_of(st, seat_wins(0)).play.kills, 3u);
+    } TEST_END();
+
+    TEST_CASE("MR1.8b Sustained hill defense rewards each raider stopped across opposing seats") {
+        MatchStats defense = empty_stats();
+        defense.hill_x[1] = defense.hill_y[1] = 10;
+        add_kill(defense, thief_kill(20, 1, 2, 11, 11, 1, false));
+        add_kill(defense, thief_kill(120, 1, 3, 12, 11, 1, true, 50));
+        const auto saved = report_of(defense, seat_wins(0)).play;
+        ASSERT_TRUE(saved.kills == 2 && saved.points == 74 && saved.watch_turn() == 0);
+        ASSERT_TRUE((saved.bonuses & MatchReport::kSavedHill) != 0 && (saved.bonuses & MatchReport::kStoppedLoot) != 0);
     } TEST_END();
 
     TEST_CASE("MR1.15 Clutch late-game / lead-flip swings (+8 kClutchSwing) edge out trivial early skirmishes, respect alliances, and ignore blowouts or short matches") {
@@ -1306,7 +1414,7 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(m.treasure.live_report.play.present);
         for (const Played* p : {&m.hellraiser, &m.treasure, &m.popcorn}) {
             const MatchReport::Play& play = p->live_report.play;
-            ASSERT_TRUE(!play.present || ((play.kills > 0 || play.loot_stolen >= 100) && play.points > 0 && play.seat < kSeats && play.seconds <= 10));
+            ASSERT_TRUE(!play.present || ((play.kills > 0 || play.loot_stolen >= 100 || (play.bonuses & MatchReport::kBombChain) != 0) && play.points > 0 && play.seat < kSeats && play.seconds <= 15));
         }
         std::cout << "(" << all.kills << " kills, " << all.raids << " raids, " << all.bombs << " bombs, " << all.fires << " fires, " << all.hits << " hits, " << all.near_mates << " kills with company) ";
     } TEST_END();
@@ -1454,16 +1562,39 @@ int main(int argc, char* argv[]) {
             ASSERT_TRUE(app.match_report().play.present);
             ASSERT_TRUE(app.potg_active());
             ASSERT_TRUE(app.potg_overlay().active);
+            ASSERT_EQ(app.replay_value(ReplayValue::CameraLock), 1);
+            app.replay_control(ReplayControl::SetCameraLock, 0);
+            app.replay_control(ReplayControl::SetCamera, 1);
+            ASSERT_EQ(app.replay_value(ReplayValue::CameraLock), 1);
+            ASSERT_TRUE(app.auto_camera().mode() == CameraMode::Manual);
             ASSERT_FALSE(app.potg_overlay().summary_line.empty());
             ASSERT_FALSE(app.scorecard().is_open());
+
+            for (int i = 0; i < 600 && app.potg_active() && !app.potg_overlay().slow_motion; ++i) {
+                app.update_simulation(0.05f);
+            }
+            ASSERT_TRUE(app.potg_overlay().slow_motion);
 
             // Pressing Space skips straight to the Victory scorecard with Watch enabled
             press(app, SDLK_SPACE);
             ASSERT_FALSE(app.potg_active());
             ASSERT_FALSE(app.potg_overlay().active);
+            ASSERT_EQ(app.replay_value(ReplayValue::CameraLock), 0);
             ASSERT_TRUE(app.scorecard().is_open());
             ASSERT_TRUE(app.can_watch_play());
             ASSERT_TRUE(app.scorecard().watch_available());
+
+            // Esc remains immediate during slow motion on a rewatch.
+            app.watch_play(app.scorecard().report().play.watch_turn(),
+                           app.scorecard().report().play.tile_x,
+                           app.scorecard().report().play.tile_y);
+            for (int i = 0; i < 600 && app.potg_active() && !app.potg_overlay().slow_motion; ++i) {
+                app.update_simulation(0.05f);
+            }
+            ASSERT_TRUE(app.potg_overlay().slow_motion);
+            press(app, SDLK_ESCAPE);
+            ASSERT_FALSE(app.potg_active());
+            ASSERT_TRUE(app.scorecard().is_open());
 
             // Clicking Watch from the Victory scorecard re-enters POTG and transitions back automatically on clip end
             app.watch_play(app.scorecard().report().play.watch_turn(),
@@ -1549,6 +1680,8 @@ int main(int argc, char* argv[]) {
             const MatchStats& st = b.live.stats();
             ASSERT_TRUE(st.ok);
             ASSERT_TRUE(st.bombs_off[0] == 1 && st.bombs_off[1] == 0);             // (the planter's, not the ant's seat: seat 0's)
+            ASSERT_EQ(st.traps.size(), 1u);
+            ASSERT_TRUE(st.traps.front().bomb && st.traps.front().owner == 0 && st.traps.front().tile_x == 11);
             ASSERT_TRUE(st.bombs_planted[0] == 1 && st.bombs_planted[1] == 1);
             ASSERT_EQ(st.action[kBombAction].size(), size_t{1});
             ASSERT_EQ(st.action[kBombAction][0], 1u);
@@ -1590,6 +1723,19 @@ int main(int argc, char* argv[]) {
             const MatchStats& st = b.live.stats();
             ASSERT_TRUE(st.ok);
             ASSERT_TRUE(st.bombs_off[0] == 1 && st.bombs_off[1] == 0);             // (the one that went off, not the one that was taken away, which seat 1 had planted)
+        }
+        {   // A punch lands on a Fire Wall. Only the second impact is a trap.
+            Bench b;
+            const auto combat = b.engine.spawn_unit(0, sim::AntType::Combat, {9, 10});
+            const auto worker = b.engine.spawn_unit(1, sim::AntType::Worker, {10, 10});
+            b.engine.grid_mut().place_firewall(14, 10, 0);
+            b.step(1);
+            b.engine.execute_melee_attack(combat, worker);
+            b.step(30);
+            b.live.finish(b.engine, 0);
+            const auto& traps = b.live.stats().traps;
+            ASSERT_EQ(traps.size(), 1u);
+            ASSERT_TRUE(!traps.front().bomb && traps.front().owner == 0 && traps.front().tile_x == 14);
         }
         {   // fires: the count of the engine, seat by seat, and the activity of the tick that they were lit in
             Bench b;

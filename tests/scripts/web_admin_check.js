@@ -1192,14 +1192,16 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
     {
         const w = world({
             bans: [], mutes: [],
-            guestBans: [{ ref: 'guest:a', name: '192.0.2.12', until: NOW / 1000 + 61 },
-                { ref: 'guest:b', name: '2001:db8::1', until: 0 }],
+            guestBans: [{ ref: 'guest:a', name: '<b>Guest</b>', address: '192.0.2.12', until: NOW / 1000 + 61 },
+                { ref: 'guest:b', name: '', address: '2001:db8::1', until: 0 }],
             guestMutes: [{ ref: 'guest:c', name: '<b>Guest</b>', until: NOW / 1000 + 300 }]
         });
         const { app, timers } = await open(w);
         await section(app, 'Moderation');
         same('Active guest restrictions and expiry', [texts(app, '.moderation-title'), texts(app, '.p-banned .pn'), texts(app, '.p-banned .ps'), texts(app, '.p-muted .pn')],
-            [['Active Bans & Mutes'], ['192.0.2.12', '2001:db8::1'], ['Guest IP · 1 min 1 s left', 'Guest IP · Permanent'], ['<b>Guest</b>']]);
+            [['Active Bans & Mutes'], ['<b>Guest</b>', '2001:db8::1'], ['Guest IP · 1 min 1 s left', 'Guest IP · Permanent'], ['<b>Guest</b>']]);
+        same('Guest address appears beside the saved name', texts(app, '.p-banned .ban-address'), ['192.0.2.12']);
+        same('Banned names are only text', all(app, '.p-banned b').length, 0);
         same('Guest names are only text', all(app, '.p-muted b').length, 0);
         w.now = NOW + 2000;
         timers.shift()();

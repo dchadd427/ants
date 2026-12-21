@@ -221,13 +221,14 @@ class GuestModeration(Powers):
     def test_custom_ban_and_persistent_expiry(self):
         for invalid in ("0", "525601", "-1", "1.2", "purge"):
             self.assertIsNone(self.w.chat.parse("/ban %s %s" % (self.target, invalid)))
+        self.w.chat.presence.apply_guest_name(self.reader, "Juniper")
         self.say(self.admin, "/ban " + self.target + " 17")
         self.assertEqual(self.reader.kinds("bye")[0]["seconds"], 1020)
-        shown = next(self.w.chat.guest_rows(True))["name"]
-        self.w.chat.guest_ban_names.clear()
+        self.assertEqual(next(self.w.chat.guest_rows(True))["name"], "Juniper (Guest)")
         self.w.chat.guest_bans.clear()
         self.w.chat.restore_guest_bans(self.w.store.guest_bans())
-        self.assertEqual(next(self.w.chat.guest_rows(True))["name"], shown)
+        row, = self.w.chat.guest_rows(True)
+        self.assertEqual((row["name"], row["address"]), ("Juniper (Guest)", self.reader.key))
         self.assertTrue(self.w.chat.guest_banned(self.reader.key))
         self.w.clock.now += 1020
         self.assertFalse(self.w.chat.guest_banned(self.reader.key))
@@ -262,7 +263,10 @@ class TheCommands(Powers):
     def test_a_moderator_may_kick_mute_unmute_delete_and_may_not_ban_unban_or_list(self):
         self.say(self.bob, "hello")
         self.say(self.mod, "/mute bob 5")
+        self.assertEqual(self.bob.kinds("account_mute"), [{"t": "account_mute", "seconds": 300}])
+        self.assertFalse(self.alice.kinds("account_mute"))
         self.say(self.mod, "/unmute bob")
+        self.assertEqual(self.bob.kinds("account_mute")[-1]["seconds"], 0)
         self.say(self.mod, "/del 1")
         self.assertEqual(self.mod.codes(), [])
         self.assertEqual([m["c"] for m in self.mod.kinds("ok")], ["mute", "unmute", "del"])

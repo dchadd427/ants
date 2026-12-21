@@ -268,6 +268,7 @@
         body.appendChild(buttons);
         $('rm-title').textContent = title;
         $('rm').hidden = false;
+        if (zone.mode() === 'hidden') zone.open();
         shown = kind;
         $('rbar').hidden = true;
         $('splash-overlay').classList.add('quiet');
@@ -469,12 +470,15 @@
         var bar = $('rbar');
         var gone = bar.classList.contains('over') && zone.mode() === 'hidden';
         $('redge').hidden = !(touchSeen && bar.classList.contains('over') && bar.classList.contains('idle') && !gone);
-        $('b-handle').hidden = !(bar.classList.contains('over') && zone.mode() === 'hidden');
+        $('b-handle').hidden = zone.mode() !== 'hidden';
     }
 
     function applyZone(m) {
         var bar = $('rbar'), fromHandle = document.activeElement === $('b-handle');
         bar.classList.toggle('gone', m === 'hidden');
+        document.body.classList.toggle('replay-clear', m === 'hidden');
+        // Recompute both the CSS box and the WebGL backing size before the next frame.
+        layoutBox(true);
         $('b-tab').setAttribute('aria-expanded', m === 'hidden' ? 'false' : 'true'); if (m !== 'hidden' && fromHandle) $('b-tab').focus();
         syncEdge();
         if (m === 'hidden') {
@@ -577,6 +581,7 @@
     $('copy-btn').addEventListener('click', copyLink);
     // COPY_LINK_END
 
+    $('b-full').addEventListener('click', enterFullscreen);
     $('b-fsx').addEventListener('click', function () { $('fullscreen-btn').click(); });
 
     // PICTURE_POPOVER_BEGIN
@@ -633,7 +638,9 @@
     });
 
     window.addEventListener('keydown', function (ev) {
-        if ((ev.key === 'b' || ev.key === 'B' || ev.code === 'KeyB') && $('rbar').classList.contains('over') && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test((ev.target && ev.target.tagName) || '') && !document.querySelector('[role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden])') && $('picpop').hidden) {
+        var barKey = (ev.key === 'b' || ev.key === 'B' || ev.code === 'KeyB') && $('rbar').classList.contains('over');
+        var hideKey = ev.key === 'h' || ev.key === 'H';
+        if ((hideKey || barKey) && !shown && !dragging && !ev.isComposing && !(ev.target && ev.target.isContentEditable) && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test((ev.target && ev.target.tagName) || '') && !document.querySelector('[role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden])') && $('picpop').hidden) {
             ev.preventDefault(); ev.stopImmediatePropagation(); if (!ev.repeat) toggleBar(); return;
         }
         wake();

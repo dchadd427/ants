@@ -1702,7 +1702,7 @@ function createDevHub(hubOpts) {
       : crypto.randomBytes(32).toString('hex');
   const wss = new WebSocketServer({ noServer: true, maxPayload: DEV_WS_MAX_PAYLOAD });
   const ipBans = new Map();
-  const guestBans = new Map(); // address -> { until (ms, Infinity for permanent), ref }
+  const guestBans = new Map(); // address -> { until (ms, Infinity for permanent), ref, name }
   const accountKicks = new Map();
   const guestKicks = new Map();
   const gameSockets = new Map(); // live /ws sockets, including clients without a chat tab
@@ -2104,8 +2104,12 @@ function createDevHub(hubOpts) {
 
   function closeSessionSockets(sessionKey) {
     if (!sessionKey) return;
+    for (const [key, pending] of reconnecting) {
+      if (pending.info.sessionKey === sessionKey && cancelDeparture(key)) broadcastPresence();
+    }
     for (const [peerWs, peerInfo] of clients.entries()) {
       if (peerInfo.sessionKey === sessionKey) {
+        peerInfo.explicit = true;
         try { peerWs.close(1000, 'logged out'); } catch (_err) {}
       }
     }
@@ -2518,14 +2522,37 @@ function createDevHub(hubOpts) {
     return `${checked.nick} (Guest)`;
   }
 
+  // Only the display survives a short transport gap. Routing and moderation use live sockets.
+  const reconnecting = new Map();
+  function cancelDeparture(key) {
+    const pending = reconnecting.get(key);
+    if (!pending) return false;
+    clearTimeout(pending.timer);
+    return reconnecting.delete(key);
+  }
+
+  const heartbeat = setInterval(() => {
+    for (const [ws, info] of clients) {
+      if (ws.readyState !== 1) continue;
+      if (info.awaitingPong) ws.terminate();
+      else {
+        info.awaitingPong = true;
+        ws.ping();
+      }
+    }
+  }, 25000);
+  heartbeat.unref();
+
   function buildPlayersList() {
     const byName = new Map();
     const bestMeta = new Map();
     const bestPing = new Map();
+    const serverPings = new Map();
     const guestEntries = [];
     const statePriority = { play: 3, wait: 2, watch: 1, look: 0 };
 
-    for (const info of clients.values()) {
+    const pending = Array.from(reconnecting.values(), entry => entry.info);
+    for (const info of [...clients.values(), ...pending]) {
       const here = info.here && typeof info.here === 'object' ? info.here : { at: 'look' };
       const rawAt = typeof here.at === 'string' ? here.at.trim().toLowerCase() : 'look';
 
@@ -2548,7 +2575,7 @@ function createDevHub(hubOpts) {
           at: playerState,
           state: playerState,
           ...(isPrivate ? { priv: true } : {}),
-          ...(typeof info.pingMs === 'number' ? { ping: info.pingMs } : {}),
+          ...(typeof (info.serverRttMs ?? info.pingMs) === 'number' ? { ping: info.serverRttMs ?? info.pingMs } : {}),
           detail,
         });
         continue;
@@ -2607,6 +2634,11 @@ function createDevHub(hubOpts) {
 
       const nextPriority = statePriority[entry.state] || 0;
       const nextSeq = Number.isInteger(info.hereSeq) ? info.hereSeq : 0;
+      const measured = serverPings.get(info.user);
+      if (info.serverRttMs != null && (!measured || nextPriority > measured.priority ||
+          (nextPriority === measured.priority && nextSeq > measured.seq))) {
+        serverPings.set(info.user, { priority: nextPriority, seq: nextSeq, ping: info.serverRttMs });
+      }
       const prevMeta = bestMeta.get(info.user);
       if (
         !prevMeta ||
@@ -2625,7 +2657,9 @@ function createDevHub(hubOpts) {
       }
     }
     for (const [acct, entry] of byName.entries()) {
-      if (entry.ping === undefined) {
+      if (serverPings.has(acct)) {
+        entry.ping = serverPings.get(acct).ping;
+      } else if (entry.ping === undefined) {
         const bp = bestPing.get(acct);
         if (bp) entry.ping = bp.ping;
       }
@@ -2704,7 +2738,7 @@ function createDevHub(hubOpts) {
 
   function broadcastPresence() {
     const players = buildPlayersList();
-    broadcast({ t: 'online', n: clients.size, count: clients.size, online: clients.size, players });
+    broadcast({ t: 'online', n: players.length, count: players.length, online: players.length, players });
     const pubWho = JSON.stringify(buildWhoPayload(players, false));
     let staffWho = null;
     for (const [peerWs, peerInfo] of clients.entries()) {
@@ -2775,7 +2809,13 @@ function createDevHub(hubOpts) {
     for (const [socket, p] of gameSockets) if (p.address === address) socket.destroy();
   }
 
-  function enforce(user, address, why, minutes, displayName) {
+  function notifyMute(lower, seconds) {
+    for (const [socket, peer] of clients) {
+      if (peer.user && peer.user.toLowerCase() === lower) sendWs(socket, { t: 'account_mute', seconds });
+    }
+  }
+
+  function enforce(user, address, why, minutes, name = '') {
     const lower = user.toLowerCase();
     const now = nowFn();
     const matches = (p) => user ? p.user.toLowerCase() === lower : !p.user && p.address === address;
@@ -2792,10 +2832,12 @@ function createDevHub(hubOpts) {
         }
       } else guestKicks.set(address, now + 60000);
     } else if (!user) {
-      guestBans.set(address, { name: displayName, until: now + minutes * 60000, ref: 'guest:' + crypto.randomBytes(12).toString('hex') });
+      guestBans.set(address, { name, until: now + minutes * 60000, ref: 'guest:' + crypto.randomBytes(12).toString('hex') });
     }
+    if (user && cancelDeparture(lower)) broadcastPresence();
     for (const [socket, p] of clients) {
       if (!matches(p)) continue;
+      p.explicit = true;
       sendWs(socket, restriction(p.user, p.address));
       socket.close(1000, why);
     }
@@ -2834,7 +2876,29 @@ function createDevHub(hubOpts) {
       ),
       strikes: [],
     };
+    const key = user.toLowerCase();
+    if (user) cancelDeparture(key);
     clients.set(ws, info);
+    ws.on('pong', () => { info.awaitingPong = false; });
+
+    // Match production's control-frame RTT even if the renderer is suspended.
+    let pingTimer;
+    let pendingPing;
+    function probe() {
+      if (ws.readyState !== ws.OPEN) return;
+      const token = crypto.randomBytes(4);
+      pendingPing = { token, sent: performance.now() };
+      ws.ping(token);
+    }
+    ws.on('pong', token => {
+      if (!pendingPing || !pendingPing.token.equals(token)) return;
+      const ms = Math.min(9999, Math.round(performance.now() - pendingPing.sent));
+      pendingPing = null;
+      if (ms === info.serverRttMs) return;
+      info.serverRttMs = ms;
+      broadcastPresence();
+    });
+    ws.once('close', () => clearInterval(pingTimer));
 
     const welcomeIsStaff = Boolean(user && isMod(roleOfUser(user)));
     const welcomeHistory = chatHistory.slice(-MAX_CHAT_HISTORY).map((h) =>
@@ -2849,7 +2913,7 @@ function createDevHub(hubOpts) {
       uptime: Math.max(0, Math.floor((nowFn() - hubStartedAt) / 1000)),
       join_leave_grace: hubJoinLeaveGraceSeconds,
       you: buildYouPayload(user),
-      online: clients.size,
+      online: clients.size + reconnecting.size,
       players: buildPlayersList(),
       history: welcomeHistory,
       pin: pinnedAnnouncement,
@@ -2875,7 +2939,7 @@ function createDevHub(hubOpts) {
       }
 
       if (msg.t === 'ping') {
-        const pong = { t: 'pong', n: clients.size };
+        const pong = { t: 'pong', n: clients.size + reconnecting.size };
         if (typeof msg.ts === 'number' && Number.isFinite(msg.ts)) pong.ts = msg.ts;
         sendWs(ws, pong);
         return;
@@ -3013,7 +3077,7 @@ function createDevHub(hubOpts) {
         const players = buildPlayersList();
         const isStaffPeer = Boolean(info.user && isMod(roleOfUser(info.user)));
         sendWs(ws, buildWhoPayload(players, isStaffPeer));
-        sendWs(ws, { t: 'players', players, count: clients.size, online: clients.size });
+        sendWs(ws, { t: 'players', players, count: clients.size + reconnecting.size, online: clients.size + reconnecting.size });
         return;
       }
       if (msg.t === 'client') {
@@ -3058,6 +3122,11 @@ function createDevHub(hubOpts) {
           }
         } else {
           info.here = parsed.here;
+        }
+        if (!pingTimer) {
+          probe();
+          pingTimer = setInterval(probe, 25000);
+          pingTimer.unref();
         }
         info.hereSeq = seq;
         if (parsed.ping !== null) {
@@ -3478,6 +3547,7 @@ function createDevHub(hubOpts) {
             }
             const expMs = nowFn() + mins * 60 * 1000;
             mutedUsers.set(target.toLowerCase(), expMs);
+            notifyMute(target.toLowerCase(), mins * 60);
             muteMeta.set(target.toLowerCase(), {
               ref: accountRefOf(target),
               name: target,
@@ -3496,7 +3566,7 @@ function createDevHub(hubOpts) {
               sendWs(ws, { t: 'reply', c: 'unmute', r: 'usage', text: 'Usage: /unmute NAME' });
               return;
             }
-            mutedUsers.delete(target.toLowerCase());
+            if (mutedUsers.delete(target.toLowerCase())) notifyMute(target.toLowerCase(), 0);
             muteMeta.delete(target.toLowerCase());
             appendModlog(info.user, 'unmute', target, '');
             sendWs(ws, { t: 'ok', action: 'unmute', text: `Unmuted ${target}.` });
@@ -3767,20 +3837,22 @@ function createDevHub(hubOpts) {
       }
     });
 
-    ws.on('close', () => {
-      clients.delete(ws);
-      if (info.user && info.colorRoom) {
-        releaseRoomOwnerIfUnused(info.colorRoom, info.user.toLowerCase());
+    function disconnected() {
+      if (!clients.delete(ws)) return;
+      if (user && info.colorRoom) releaseRoomOwnerIfUnused(info.colorRoom, key);
+      if (user && !info.explicit && !Array.from(clients.values()).some(p => p.user.toLowerCase() === key)) {
+        const timer = setTimeout(() => {
+          reconnecting.delete(key);
+          broadcastPresence();
+        }, 4000);
+        timer.unref();
+        reconnecting.set(key, { info, timer });
+        return;
       }
       broadcastPresence();
-    });
-    ws.on('error', () => {
-      clients.delete(ws);
-      if (info.user && info.colorRoom) {
-        releaseRoomOwnerIfUnused(info.colorRoom, info.user.toLowerCase());
-      }
-      broadcastPresence();
-    });
+    }
+    ws.on('close', disconnected);
+    ws.on('error', disconnected);
   });
 
   function releaseRoomOwnerIfUnused(room, lowerUser) {
@@ -5399,7 +5471,7 @@ function createDevHub(hubOpts) {
         const guests = [];
         for (const [address, ban] of guestBans) {
           if (ban.until <= nowFn()) guestBans.delete(address);
-          else guests.push({ ref: ban.ref, name: ban.name || address, address, until: Number.isFinite(ban.until) ? Math.ceil(ban.until / 1000) : 0 });
+          else guests.push({ ref: ban.ref, name: ban.name, address, until: Number.isFinite(ban.until) ? Math.ceil(ban.until / 1000) : 0 });
         }
         for (const [address, ban] of ipBans) guests.push({ ...ban, address, until: 0 });
         const online = liveGuests().map(({ ref, name }) => ({ ref, name }));
@@ -5565,6 +5637,7 @@ function createDevHub(hubOpts) {
         const expMs = nowFn() + mins * 60 * 1000;
         const untilSec = Math.floor(expMs / 1000);
         mutedUsers.set(resolved.lower, expMs);
+        notifyMute(resolved.lower, mins * 60);
         muteMeta.set(resolved.lower, {
           ref: resolved.ref,
           name: resolved.user,
@@ -5693,6 +5766,7 @@ function createDevHub(hubOpts) {
           return true;
         }
         mutedUsers.delete(resolved.lower);
+        notifyMute(resolved.lower, 0);
         muteMeta.delete(resolved.lower);
         appendModlog(cookieSession.user, 'unmute', resolved.user, '');
         sendJson(req, res, 200, { ok: true }, extraHdr);
@@ -5774,6 +5848,8 @@ function createDevHub(hubOpts) {
   }
 
   function close() {
+    clearInterval(heartbeat);
+    for (const key of reconnecting.keys()) cancelDeparture(key);
     for (const ws of clients.keys()) {
       try {
         ws.terminate();
@@ -5884,6 +5960,7 @@ async function main() {
   const serverArgs = [
     '--maps', mapsDir,
     '--community-maps', communityDir,
+    '--bot-takeover', 'medium',
     '--port', String(TCP_PORT),
     '--ws-port', String(WS_PORT),
     '--ctl-port', String(CTL_PORT),

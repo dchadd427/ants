@@ -198,6 +198,7 @@ uniform float u_rimBoost;
 uniform float u_shadowTexel;
 uniform float u_shadowStrength;
 uniform float u_shadowSoftness;
+uniform float u_shadowSkip; // World distance along the light ray, zero except for grass.
 uniform int u_isOrtho;
 uniform int u_useShadowMap;
 uniform int u_quality;
@@ -225,7 +226,7 @@ out vec4 fragColor;
         + R"GLSL(// Deterministic noise-free weighted PCF over hardware 2x2 bilinear depth compare (sampler2DShadow + GL_LINEAR).
 highp float samplePbrShadow(highp vec3 wp, highp vec3 N, highp vec3 L) {
     highp float cosLight = clamp(dot(N, L), 0.0, 1.0);
-    highp float sh = filteredShadowNormal(wp, N, cosLight, u_quality >= 3);
+    highp float sh = filteredShadowNormal(wp, N, cosLight, u_quality >= 2, u_shadowSkip);
     // Smooth-shaded curves keep lit vertex normals on facets that turn away
     // from the light. N.L already darkens that band, so fade the self-shadow
     // comparison there instead of stepping along triangle edges.
@@ -429,6 +430,7 @@ void main() {
     if (!gl_FrontFacing) N = -N;
     // Material detail affects lighting, never the shadow receiver position.
     vec3 receiverNormal = N;
+    if (matKind == 3) receiverNormal = normalize(mix(N, vec3(0.0, 1.0, 0.0), 0.35));
     float normSlope = 0.0;
     if (u_quality >= 1 && hasNorm == 1 && normScale > 0.0) {
         N = applyNormalMap(N, v_worldPos, v_uv, matLayers.y, normScale, normSlope);

@@ -9,7 +9,7 @@
 //   - Left column (~26%): Map Browser Card (Original | Community | Extended tabs, live "Search maps..." filter,
 //     scrollable map list with size badges 32x32 / 64x64 / 512x512, emerald active highlight)
 //   - Center column (~42%): Stacked Map Preview Card above 2-Tab Chat Card ([Room Chat · Open] always open to
-//     guests with local rate-limit cooldown toast | [Ants & Uncles Hub] with unread badge & Discord guest lock)
+//     guests with local rate-limit cooldown toast | [Ants & Uncles] with unread badge & Discord guest lock)
 //   - Right column (~29%): Match Settings Card with PLAYERS & BOTS (4 colored seat rows, Desktop/Web/Leader/Ready
 //     badges, leader kick [x], 5-state lobby Seat Plan Open/Bot Easy/Medium/Hard/Closed), RULES (Mode, Teams FFA/2v2,
 //     Time Limit, Fog of War with Fog+Bots mutual exclusion), readiness/starting banner, and emerald START MATCH button.
@@ -323,7 +323,7 @@ public:
     void set_notice(std::string text) { notice_ = std::move(text); }
     const std::string& notice() const noexcept { return notice_; }
 
-    /// Enables the 2-tab chat card ([Room Chat · Open] | [Ants & Uncles Hub]) and header Discord pill.
+    /// Enables the 2-tab chat card ([Room Chat · Open] | [Ants & Uncles]) and header Discord pill.
     void set_hub_enabled(bool enabled) noexcept { hub_enabled_ = enabled; }
     bool hub_enabled() const noexcept { return hub_enabled_; }
     MatchChatTab active_chat_tab() const noexcept { return chat_tab_; }
@@ -336,8 +336,8 @@ public:
         hub_enabled_ = true;
         hub_chat_.set_account(account);
     }
-    void set_hub_messages(std::vector<HubChatLineView> messages) {
-        hub_chat_.set_messages(std::move(messages), chat_tab_ != MatchChatTab::Hub);
+    void set_hub_messages(std::vector<HubChatLineView> messages, uint32_t live_count = 0u) {
+        hub_chat_.set_messages(std::move(messages), chat_tab_ != MatchChatTab::Hub, live_count);
     }
     void append_hub_message(HubChatLineView message) {
         hub_chat_.append_message(std::move(message), chat_tab_ != MatchChatTab::Hub);

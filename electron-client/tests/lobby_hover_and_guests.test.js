@@ -1385,6 +1385,7 @@ test('#515 guest mute blocks room chat and a staff bye releases the lobby seat',
     window: {},
     platform: {},
     showModerationNotice: () => calls.push('notice'),
+    showMuteNotice: () => {},
     showToast: () => {},
     disconnectGlobalChat: () => calls.push('disconnect'),
     clearOnlinePresenceOnDisconnect: () => calls.push('clear'),
@@ -1424,6 +1425,35 @@ test('#515 lobby moderation uses a unique guest row and never falls back to a na
     '/unmute guest:g42', '/kick guest:g42', '/ban guest:g42']);
   rows.push({ ...rows[0], rowId: 43 });
   assert.equal(ctx.resolveModerationTargetToken(ctx.enrichPlayer(seat)), '');
+});
+
+test('#525 mute opens a dismissible duration dialog before any chat attempt', () => {
+  for (const authenticated of [false, true]) {
+    const body = new FakeNode('body');
+    const state = { wsAuthenticated: authenticated };
+    const ctx = vm.createContext({
+      state, document: { body }, el: (...args) => new FakeNode(...args),
+      setTimeout: () => 1, clearTimeout: () => {}, showToast: () => {},
+    });
+    for (const name of ['showMuteNotice', 'handleGlobalChatMessage']) {
+      vm.runInContext(extractFunctionSource(APP_SRC, name), ctx);
+    }
+    const t = authenticated ? 'account_mute' : 'guest_mute';
+    ctx.handleGlobalChatMessage({ t, seconds: authenticated ? 60 : 300 });
+    const dialog = body.firstChild;
+    assert.equal(dialog.open, true);
+    assert.equal(dialog.attrs.role, 'alertdialog');
+    assert.equal(dialog.children[0].textContent, 'You have been muted');
+    assert.match(dialog.children[1].textContent, authenticated ? /1 minute[.]/ : /5 minutes[.]/);
+    dialog.children[2].listeners.click[0]();
+    assert.equal(dialog.open, false);
+    dialog.listeners.close[0]();
+    assert.equal(body.firstChild, null);
+    ctx.handleGlobalChatMessage({ t, seconds: 300 });
+    ctx.handleGlobalChatMessage({ t, seconds: 0 });
+    assert.equal(body.firstChild.open, false);
+    assert.equal(state.wsAuthenticated, authenticated);
+  }
 });
 
 test('#518 kicked accounts stay signed out and disconnected until a deliberate sign-in', async () => {

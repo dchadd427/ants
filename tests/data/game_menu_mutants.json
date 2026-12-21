@@ -611,10 +611,10 @@
       "test": "./build/tests/test_app/test_game_menu"
     },
     {
-      "id": "table_game_section_in_recordings",
+      "id": "table_game_section_missing_in_desktop_recordings",
       "file": "src/ants_app/game_menu.cpp",
-      "old": "{Section::Game, \"game\", \"Game\", false},",
-      "new": "{Section::Game, \"game\", \"Game\", true},",
+      "old": "{Section::Game, \"game\", \"Game\", true},",
+      "new": "{Section::Game, \"game\", \"Game\", false},",
       "build": [
         "test_game_menu"
       ],

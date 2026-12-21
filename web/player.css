@@ -976,7 +976,31 @@ body:not(.replay) .rbar { display: none; }
 .rtag.lv b { color: #f87171; }
 .rtag.lv b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 7px rgba(239, 68, 68, 0.9); }
 
-.rtab { display: none; }
+/* Keep the dock actions clear of the replay tag and the timeline on narrow screens. */
+.replay-full, .rbar:not(.over) .rtab {
+  position: absolute;
+  right: max(10px, env(safe-area-inset-right));
+  bottom: calc(100% + 4px);
+  width: 44px;
+  height: 40px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+  background: rgba(12, 17, 23, .82);
+  border: 1px solid var(--border-gold);
+  border-radius: 12px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.rbar .replay-full { display: none; }
+.embed .rbar:not(.over) .replay-full { display: flex; right: calc(max(10px, env(safe-area-inset-right)) + 50px); }
+.replay-full svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; }
+body.replay-clear { padding: 0; }
+body.replay-clear header.topnav, body.replay-clear #replay-strip,
+body.replay-clear #mstats-flow, body.replay-clear .rbar:not(.over) { display: none !important; }
+body.replay-clear #game-stage { position: fixed; inset: 0; height: 100%; padding: 0; }
 .rtab svg { width: 20px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; display: block; }
 .redge { position: absolute; left: 0; right: 0; bottom: 0; height: calc(56px + env(safe-area-inset-bottom, 0px)); z-index: 59; touch-action: none; }
 .rnote { position: absolute; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 70; width: max-content; max-width: 94%; padding: 5px 14px; font-size: 13px; line-height: 1.4; text-align: center; color: #eef3f7; background: rgba(11, 18, 27, 0.94); border: 1px solid var(--border-gold); border-radius: 999px; pointer-events: none; }
@@ -991,6 +1015,7 @@ body:not(.replay) .rbar { display: none; }
 .rbar.over .camb .lbl { display: none; }
 
 .rhandle { position: absolute; left: 50%; bottom: env(safe-area-inset-bottom, 0px); transform: translateX(-50%); z-index: 61; display: flex; align-items: flex-start; justify-content: center; width: 48px; height: 16px; padding: 2px 0 0; color: var(--text); background: var(--bg-elev); border: 1px solid var(--border-gold); border-bottom: 0; border-radius: 10px 10px 0 0; cursor: pointer; touch-action: none; }
+.replay-clear .rhandle { background: rgba(12, 17, 23, .65); }
 .rhandle::before { content: ""; position: absolute; left: -12px; right: -12px; top: -30px; bottom: 0; }
 .rhandle:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .rhandle svg { width: 18px; height: 9px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; display: block; }

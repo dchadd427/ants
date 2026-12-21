@@ -694,7 +694,7 @@ def main():
                 if label == "a phone upright":
                     shot(tab, "tag-phone")
                     check(tab.ev("document.documentElement.scrollWidth <= window.innerWidth") is True, "%s: no sideways scroll" % label)
-                    check(tab.ev("getComputedStyle(document.getElementById('b-tab')).display") == "none" and tab.ev("document.getElementById('redge').hidden") is True, "%s: no tab and no bottom strip outside fullscreen" % label)
+                    check(tab.ev("getComputedStyle(document.getElementById('b-tab')).display") == "flex" and tab.ev("document.getElementById('redge').hidden") is True, "%s: hide tab and no bottom strip outside fullscreen" % label)
                 if label == "a phone on its side":
                     shot(tab, "tag-side")
                     print("[web live] a phone on its side: fullscreen")

@@ -602,11 +602,11 @@ class ImporterApplyVerifyAndMismatchTests(unittest.TestCase):
         finally:
             fake_mariadb.FakeDatabase.current_autoinc = orig_current_ai
 
-    def test_legacy_v4_hub_missing_additive_columns_sessions_kind_and_lines_tag(self):
+    def test_legacy_v4_hub_missing_additive_columns(self):
         legacy_path = os.path.join(self.ext_dir.name, "legacy-beta-hub-v4.db")
         conn = sqlite3.connect(legacy_path)
         try:
-            # Build a real schema-v4 hub.db predating additive `lines.tag` and `sessions.kind` columns.
+            # Build a real schema-v4 hub.db without the additive name, tag and session kind columns.
             conn.executescript("""
                 CREATE TABLE meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL);
                 INSERT INTO meta (k, v) VALUES ('del_seq', 0);
@@ -619,6 +619,8 @@ class ImporterApplyVerifyAndMismatchTests(unittest.TestCase):
                 CREATE TABLE mutes (account TEXT PRIMARY KEY, until INTEGER NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, name TEXT NOT NULL);
                 CREATE TABLE bans (account TEXT PRIMARY KEY, at INTEGER NOT NULL, by TEXT NOT NULL, name TEXT NOT NULL);
                 CREATE TABLE sessions (id TEXT PRIMARY KEY, account TEXT NOT NULL, name TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL);
+                CREATE TABLE guest_bans (address TEXT PRIMARY KEY, until INTEGER NOT NULL);
+                INSERT INTO guest_bans VALUES ('legacy', 0);
                 INSERT INTO sessions (id, account, name, created, expires) VALUES ('sess1', '1001', 'Alice', 1700000000, 1700099999);
                 CREATE TABLE modlog (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
                 CREATE TABLE profiles (account TEXT PRIMARY KEY, username TEXT NOT NULL, display TEXT NOT NULL DEFAULT '', pick TEXT NOT NULL, updated INTEGER NOT NULL);
@@ -631,12 +633,13 @@ class ImporterApplyVerifyAndMismatchTests(unittest.TestCase):
         finally:
             conn.close()
 
-        # 1. --dry-run succeeds and reports synthesized defaults for `lines.tag` and `sessions.kind`.
+        # 1. --dry-run succeeds and reports the synthesized defaults.
         out_dry, err_dry = io.StringIO(), io.StringIO()
         rc_dry = importer.main(["--hub-db", legacy_path, "--dry-run", "--json"], stdout=out_dry, stderr=err_dry)
         self.assertEqual(rc_dry, 0, err_dry.getvalue())
         dry_data = json.loads(out_dry.getvalue())
         by_tbl = {t["name"]: t for t in dry_data["items"][0]["snapshot"]["tables"]}
+        self.assertEqual(by_tbl["guest_bans"]["synthesized_columns"], ["name"])
         self.assertEqual(by_tbl["lines"]["synthesized_columns"], ["tag"])
         self.assertEqual(by_tbl["sessions"]["synthesized_columns"], ["kind"])
 

@@ -1,6 +1,7 @@
 #include "ants_app/map_select.hpp"
 #include "ants_app/text_layout.hpp"
 #include "ants_assets/lvl_parser.hpp"
+#include "ants_sim/game_strings.hpp"
 #include "ants_app/ui_anim.hpp"
 #include <algorithm>
 #include <cctype>
@@ -304,7 +305,7 @@ std::vector<std::string> MapSelectScreen::status_lines(const IRenderer& renderer
         if (!room.status_caret && !lines.empty() && !lines.back().empty() && lines.back().back() == '_') lines.back().back() = ' ';
         return lines;
     }
-    const std::string prompt = !room.status.empty() ? room.status : std::string("Press START when all players' thumbs have appeared.");
+    const std::string prompt = !room.status.empty() ? room.status : std::string(sim::strings::text(sim::strings::kPressStart));
     return wrap_label_fitted(renderer, prompt, STATUS_W, FontSize::Px14, STATUS_LINES);
 }
 

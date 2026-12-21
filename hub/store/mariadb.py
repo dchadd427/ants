@@ -90,12 +90,12 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
             apply_ddl(conn, "hub")
             cur = conn.cursor()
             try:
-                cur.execute("SHOW COLUMNS FROM `discord_bridge_log`")
-                existing = {str(r[0]).lower() for r in cur.fetchall()}
                 cur.execute("SHOW COLUMNS FROM `guest_bans`")
                 altered = "name" not in {str(r[0]).lower() for r in cur.fetchall()}
                 if altered:
                     cur.execute("ALTER TABLE `guest_bans` ADD COLUMN `name` VARCHAR(128) NOT NULL DEFAULT ''")
+                cur.execute("SHOW COLUMNS FROM `discord_bridge_log`")
+                existing = {str(r[0]).lower() for r in cur.fetchall()}
                 for col, decl in self._DC_LOG_MIGRATE_COLS:
                     if col not in existing:
                         cur.execute("ALTER TABLE `discord_bridge_log` ADD COLUMN `%s` %s" % (col, decl))
@@ -1058,7 +1058,7 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
             cur = conn.cursor()
             try:
                 cur.execute("DELETE FROM guest_bans WHERE `until` > 0 AND `until` <= %s", (int(self.clock()),))
-                cur.execute("SELECT address, `until`, name FROM guest_bans")
+                cur.execute("SELECT address, `until`, `name` FROM guest_bans")
                 return cur.fetchall()
             finally:
                 cur.close()
@@ -1069,7 +1069,7 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
             try:
                 cur.execute("DELETE FROM guest_bans WHERE address = %s OR (`until` > 0 AND `until` <= %s)", (address, int(self.clock())))
                 if until is not None:
-                    cur.execute("INSERT INTO guest_bans (address, `until`, name) VALUES (%s, %s, %s)", (address, until, name))
+                    cur.execute("INSERT INTO guest_bans (address, `until`, `name`) VALUES (%s, %s, %s)", (address, until, name))
                 self._write_note(cur, note)
             finally:
                 cur.close()

@@ -83,7 +83,7 @@ void test_room_screen(const assets::AssetArchive& arc) {
     view.seats[0] = {true, "Alice", MS::Thumb::Good};
     view.seats[1] = {true, "Bob", MS::Thumb::Ok};
     view.seats[3] = {true, "A Very Long Player Name", MS::Thumb::Unknown};      // seat 2 is empty
-    view.status = "Press START when all players' thumbs have appeared.";
+    view.status = "Press START MATCH when all players are Ready.";
     screen.set_room(view);
     RecordingRenderer rr(arc);
     screen.render(rr, arc);
@@ -108,15 +108,12 @@ void test_room_screen(const assets::AssetArchive& arc) {
         check(cut, "room: a long name is cut to fit before the thumb, with dots");
     }
     {
-        // the prompt is the label (36, 447) 293 wide with 14 px lines: it wraps like every label (the recorder measures 6 px per character)
-        const auto lines = wrap_label_text(rr, "Press START when all players' thumbs have appeared.", MS::STATUS_W, FontSize::Px14);
-        bool ok = lines.size() == 2;
-        for (size_t i = 0; i < lines.size(); ++i) {
-            bool found = false;
-            for (const auto& tx : rr.texts) found = found || (tx.text == lines[i] && tx.x == 36 && tx.y == 447 + static_cast<int32_t>(i) * 14 && tx.size == FontSize::Px14);
-            ok = ok && found;
+        // The recorder measures 6 px per character, so the Ready prompt fits the 293 px label.
+        bool ok = false;
+        for (const auto& tx : rr.texts) {
+            if (tx.text == "Press START MATCH when all players are Ready." && tx.x == 36 && tx.y == 447 && tx.size == FontSize::Px14) ok = true;
         }
-        check(ok, "room: the status line is the original's prompt, wrapped in its label at (36, 447)");
+        check(ok, "room: the Ready prompt fits on one line at (36, 447)");
     }
     int portraits = 0;
     for (const auto& sp : rr.sprites) portraits += sp.name.rfind("agst30", 0) == 0 ? 1 : 0;
@@ -357,7 +354,7 @@ void test_leader_screen(const assets::AssetArchive& arc) {
         for (size_t i = 0; i < 4; ++i) v.seats[i] = {true, names[i], MS::Thumb::Ok};
         v.seats[2].thumb = MS::Thumb::Bad;                                          // the local row is always the good thumb
         v.map_file = "SMALL.LVL";
-        v.status = "Press START when all players' thumbs have appeared.";
+        v.status = "Press START MATCH when all players are Ready.";
         l.set_room(v);
         check(!l.is_guest() && l.leads_server_room() && l.has_start_button() && !l.can_change_setup(), "leader: not a guest, leads a server's room, has START, cannot change the setup");
         {   // the same questions for every kind of screen
@@ -413,7 +410,7 @@ void test_leader_screen(const assets::AssetArchive& arc) {
                 if (tx.x == 36 && tx.y == 447 && tx.size == FontSize::Px14) prompt = true;
             }
             check(name_label && info_label, "leader: the room's map name at (36, 312) and the description of its own copy at (36, 380)");
-            check(prompt, "leader: the prompt (the original's) at (36, 447)");
+            check(prompt, "leader: the Ready prompt at (36, 447)");
             MS::RoomView missing = v;
             missing.map_file = "NOSUCH.LVL";
             l.set_room(missing);
@@ -868,7 +865,7 @@ void test_text_sizes(const assets::AssetArchive& arc) {
         check(name != nullptr && name->color.r == 239 && name->color.g == 231 && name->color.b == 223, "setup: the labels' color is (239, 231, 223)");
         const auto* info = find(rr, cur.description + " (" + std::to_string(cur.minutes) + " min)");
         check(info != nullptr && info->size == FontSize::Px18 && info->x == 36 && info->y == 380, "setup: the map description is 18 px high at (36, 380)");
-        const auto lines = wrap_label_text(rr, "Press START when all players' thumbs have appeared.", MapSelectScreen::STATUS_W, FontSize::Px14);
+        const auto lines = wrap_label_text(rr, "Press START MATCH when all players are Ready.", MapSelectScreen::STATUS_W, FontSize::Px14);
         const auto* first = lines.empty() ? nullptr : find(rr, lines[0]);
         check(first != nullptr && first->size == FontSize::Px14 && first->x == 36 && first->y == 447, "setup: the prompt is 14 px high in its label at (36, 447)");
         const auto* player = find(rr, "Player");

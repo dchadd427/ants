@@ -205,6 +205,33 @@ class TheLimits(unittest.TestCase):
 # ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 class TheCount(WorldTest):
+    def test_transport_recycle_keeps_one_row_until_reconnect_expiry_or_logout(self):
+        w = self.w
+        who = person(1)
+        peer = w.join(who)
+        w.advance(1)
+        before = w.presence.view()
+        w.leave(peer)
+        w.presence.transport_lost(peer)
+        w.advance(3)
+        self.assertEqual(w.presence.view(), before)
+        self.assertEqual(w.presence.people(), 1)
+        self.assertEqual(w.presence.sockets(who.account_id), [])
+        peer = w.join(who)
+        w.advance(2)
+        self.assertEqual(w.presence.view(), before)
+        w.leave(peer)
+        w.presence.transport_lost(peer)
+        w.advance(5)
+        self.assertEqual(w.presence.people(), 0)
+        self.assertFalse(w.presence.view()["rows"])
+        peer = w.join(who)
+        w.leave(peer)
+        w.presence.transport_lost(peer)
+        w.presence.forget(who.account_id)
+        self.assertEqual(w.presence.people(), 0)
+        self.assertFalse(w.presence.view()["rows"])
+
     def test_an_account_is_one_person_however_many_tabs_and_a_guest_is_one_socket(self):
         self.w.join(person(1))
         self.w.join(person(1))
@@ -1609,7 +1636,7 @@ def send_json(client, **message):
 
 
 class OnTheWire(ths.RigTest):
-    rig_args = dict(tick_seconds=0.05, online_seconds=0.2, who_seconds=0.2, who_resend_seconds=1.0, mods="1002", frame_burst=1000, frame_refill_seconds=0.001, away_seconds=0.0)
+    rig_args = dict(tick_seconds=0.05, online_seconds=0.2, who_seconds=0.2, who_resend_seconds=1.0, mods="1002", frame_burst=1000, frame_refill_seconds=0.001, reconnect_seconds=0.3, away_seconds=0.0)
 
     def login(self, login):
         c = hc.Client(self.rig.port, login=login)
@@ -1665,8 +1692,13 @@ class OnTheWire(ths.RigTest):
         gw = guest.recv_json()
         send_json(guest, t="here", at="wait", pub=True, map="TREASURE.LVL", code="c1v3rr", name="Wren")
         send_json(guest, t="who")
-        (frame,) = who_frames(guest)
-        self.assertEqual(frame["rows"], [{"i": gw["me"], "name": "Wren (Guest)", "at": "wait", "guest": True}])
+        # The initial snapshot can be followed by the first measured RTT.
+        sees = Model()
+        sees.take(who_frames(guest))
+        self.assertEqual(list(sees.rows), [gw["me"]])
+        row = sees.rows[gw["me"]].copy()
+        self.assertTrue(0 <= row.pop("ping") <= 9999)
+        self.assertEqual(row, {"i": gw["me"], "name": "Wren (Guest)", "at": "wait", "guest": True})
         send_json(guest, t="here", at="wait", inv={"code": "c1v3rr", "map": "TREASURE.LVL", "n": 1, "of": 4})
         self.assertEqual(guest.recv_reply(), {"t": "err", "code": "here"})
         alice, _ = self.login("1001:alice")
@@ -2005,7 +2037,7 @@ class TheAwayRows(unittest.TestCase):
 
 
 class AwayOnTheWire(ths.RigTest):
-    rig_args = dict(tick_seconds=0.05, online_seconds=0.2, who_seconds=0.2, who_resend_seconds=1.0, mods="1002", frame_burst=1000, frame_refill_seconds=0.001, away_seconds=1.5)
+    rig_args = dict(tick_seconds=0.05, online_seconds=0.2, who_seconds=0.2, who_resend_seconds=1.0, mods="1002", frame_burst=1000, frame_refill_seconds=0.001, reconnect_seconds=1.5, away_seconds=1.5)
 
     def login(self, login):
         c = hc.Client(self.rig.port, login=login)
@@ -2024,13 +2056,13 @@ class AwayOnTheWire(ths.RigTest):
         self.assertEqual(sees.rows[welcome["me"]]["at"], "wait")
         alice.close()
         sees.take(who_frames(watcher, 0.8))
-        self.assertEqual(sees.rows[welcome["me"]], {"i": welcome["me"], "name": "alice", "at": "away"})
+        self.assertEqual(sees.rows[welcome["me"]]["at"], "wait", "no Away update during reconnect grace")
         again, welcome2 = self.login("1001:alice")
         self.assertEqual(welcome2["me"], welcome["me"], "the same number")
         sees.take(who_frames(watcher, 0.8))
         self.assertEqual(sees.rows[welcome["me"]]["at"], "look")
         again.close()
-        sees.take(who_frames(watcher, 0.8))
+        sees.take(who_frames(watcher, 2.1))
         self.assertEqual(sees.rows[welcome["me"]]["at"], "away")
         sees.take(who_frames(watcher, 2.5))
         self.assertNotIn(welcome["me"], sees.rows, "after the time it is gone as it always was")
@@ -2156,9 +2188,30 @@ class IndividualGuests(WorldTest):
         self.assertEqual(view2["more"], 1)
 
 
+class FirstPresenceRtt(ths.RigTest):
+    rig_args = dict(tick_seconds=0.05, who_seconds=0.1, ping_seconds=25.0)
+
+    def test_play_without_client_ping_gets_rtt_before_keepalive(self):
+        watcher = self.connect()
+        send_json(watcher, t="who")
+        game = self.connect("1001:alice")
+        send_json(game, t="here", at="play", pub=False)
+        # Native clients only echo the control payload, with no JSON ping.
+        opcode, token = game.recv_frame(2)
+        while opcode == 1:
+            opcode, token = game.recv_frame(2)
+        self.assertEqual((opcode, len(token)), (9, 4))
+        game.send(hc.frame(10, token))
+        sees = Model()
+        sees.take(who_frames(watcher, 0.6))
+        row = next(r for r in sees.rows.values() if r["name"] == "alice")
+        self.assertEqual(row["at"], "play")
+        self.assertTrue(0 <= row["ping"] <= 9999)
+
+
 class ServerMeasuredRttOnTheWire(ths.RigTest):
     """Issue #134: Hub tags RFC 6455 PING frames and measures true IO-thread RTT from matching PONG replies."""
-    rig_args = dict(tick_seconds=0.05, ping_seconds=0.35, silence_seconds=3.0, online_seconds=0.2, who_seconds=0.15, who_resend_seconds=1.0, frame_burst=1000, frame_refill_seconds=0.001, away_seconds=0.0)
+    rig_args = dict(tick_seconds=0.05, ping_seconds=0.35, silence_seconds=3.0, online_seconds=0.2, who_seconds=0.15, who_resend_seconds=1.0, frame_burst=1000, frame_refill_seconds=0.001, reconnect_seconds=0.3, away_seconds=0.0)
 
     def login(self, login):
         c = hc.Client(self.rig.port, login=login)

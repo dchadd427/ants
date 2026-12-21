@@ -37,6 +37,14 @@ class StackFile(unittest.TestCase):
         self.args = stack_command.server_command(self.text)
         self.options = stack_command.demo_options(self.args)
 
+    def test_game_launchers_enable_medium_takeover(self):
+        for filename in ("docker-compose.stack.yml", "docker-compose.worker.yml"):
+            with self.subTest(filename=filename):
+                args = stack_command.server_command(read(filename))
+                self.assertEqual(args.count("--bot-takeover"), 1)
+                self.assertEqual(args[args.index("--bot-takeover") + 1], "medium")
+        self.assertIn("'--bot-takeover', 'medium'", read("electron-client", "scripts", "dev_stack.js"))
+
     def test_a_code_that_names_no_map_is_made_on_treasure(self):
         self.assertEqual(self.options.get("--demo-map"), "TREASURE.LVL")
         self.assertIn('"${ANTS_DEMO_MAP:-TREASURE.LVL}"', self.text)         # the variable still overrides it: the default is the part after :-

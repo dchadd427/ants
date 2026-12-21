@@ -1,5 +1,5 @@
 // Customizable Hotkeys & Master Reset All Settings tests:
-//   * All 11 default hotkey bindings, metadata catalog, parse/format canonicalization, macOS Cmd -> Ctrl;
+//   * All 13 default hotkey bindings, metadata catalog, parse/format canonicalization, macOS Cmd -> Ctrl;
 //   * Reserved/bare-modifier chord rejection and duplicate-chord swap resolution (zero dropped bindings);
 //   * ConfigStore::erase, HotkeyMap persistence round-trip (incl. permutation cycles), and MenuSettings::reset_all_to_defaults preserving name & server;
 //   * game_menu::describe_json live hotkeys array;
@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "ants_app/application.hpp"
+#include "../../src/ants_app/print_screen_press.hpp"
 #include "ants_app/config_store.hpp"
 #include "ants_app/game_menu.hpp"
 #include "ants_app/game_menu_panel.hpp"
@@ -126,9 +127,25 @@ const GameMenuPanel::Item* find_part(const std::vector<GameMenuPanel::Item>& lis
     return nullptr;
 }
 
+void test_print_screen_press() {
+    PrintScreenPress press;
+    using Action = PrintScreenPress::Action;
+    ASSERT_TRUE(press.handle(true, false, false) == Action::Pass);
+    ASSERT_TRUE(press.handle(true, true, true) == Action::Pass);
+    ASSERT_TRUE(press.handle(false, true, false) == Action::Pass);
+    ASSERT_TRUE(press.handle(true, true, false) == Action::Capture);
+    ASSERT_TRUE(press.handle(true, true, false) == Action::Swallow);
+    ASSERT_TRUE(press.handle(false, true, false) == Action::Swallow);
+    ASSERT_TRUE(press.handle(false, true, false) == Action::Pass);
+    ASSERT_TRUE(press.handle(true, true, false) == Action::Capture);
+    ASSERT_TRUE(press.handle(false, false, false) == Action::Pass);
+    ASSERT_TRUE(press.handle(true, true, false) == Action::Capture);
+    ASSERT_TRUE(press.handle(false, true, true) == Action::Swallow);
+}
+
 void test_defaults_and_catalog() {
     const auto& cat = hotkey_catalog();
-    ASSERT_EQ(cat.size(), size_t{12});
+    ASSERT_EQ(cat.size(), size_t{13});
 
     struct Expected {
         HotkeyAction action;
@@ -137,7 +154,7 @@ void test_defaults_and_catalog() {
         const char* def;
         bool play_only;
     };
-    const Expected expected[12] = {
+    const Expected expected[13] = {
         {HotkeyAction::SelectAll,       "hotkey_select_all",    "Select all ants",       "Ctrl+A", true},
         {HotkeyAction::HomeHill,        "hotkey_home_hill",     "Home anthill",          "Ctrl+H", true},
         {HotkeyAction::NextAnt,         "hotkey_next_ant",      "Next ant",              "Ctrl+N", true},
@@ -150,11 +167,12 @@ void test_defaults_and_catalog() {
         {HotkeyAction::VoteWait,        "hotkey_vote_wait",     "Vote: Wait for player", "F2",     true},
         {HotkeyAction::VoteContinue,    "hotkey_vote_continue", "Vote: Continue match",  "F3",     true},
         {HotkeyAction::JumpAttackAlert, "hotkey_jump_alert",    "Jump to attack alert",  "Space",  true},
+        {HotkeyAction::Screenshot,      "hotkey_screenshot",    "Take screenshot",  "F12",    false},
     };
 
     HotkeyMap map;
     ASSERT_FALSE(map.any_modified());
-    for (size_t i = 0; i < 12; ++i) {
+    for (size_t i = 0; i < 13; ++i) {
         ASSERT_TRUE(cat[i].action == expected[i].action);
         ASSERT_EQ(std::string(cat[i].ini_key), std::string(expected[i].key));
         ASSERT_EQ(std::string(cat[i].label), std::string(expected[i].label));
@@ -164,7 +182,7 @@ void test_defaults_and_catalog() {
         ASSERT_FALSE(map.is_modified(expected[i].action));
     }
     ASSERT_TRUE(hotkey_meta_by_id(-1) == nullptr);
-    ASSERT_TRUE(hotkey_meta_by_id(12) == nullptr);
+    ASSERT_TRUE(hotkey_meta_by_id(13) == nullptr);
 }
 
 void test_parse_format_and_reserved() {
@@ -203,6 +221,7 @@ void test_parse_format_and_reserved() {
     ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_RETURN, KMOD_NONE).valid());
     ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_KP_ENTER, KMOD_NONE).valid());
     ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_BACKSPACE, KMOD_NONE).valid());
+    ASSERT_TRUE(hotkey_chord_from_sdl(SDLK_F12, KMOD_NONE).valid());
     ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_PRINTSCREEN, KMOD_NONE).valid());
     ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_RETURN, KMOD_LALT).valid());
     ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_F4, KMOD_LALT).valid());
@@ -627,12 +646,21 @@ void test_game_menu_panel_controls_and_reset_modal() {
         ASSERT_EQ(host.hotkeys.formatted(HotkeyAction::SelectAll), std::string("Ctrl+S"));
         ASSERT_TRUE(panel.hotkey_notice().find("Swapped with Select all ants") != std::string::npos);
 
+        LayoutRect screenshot_rect{};
+        ASSERT_TRUE(scroll_find_rect(GameMenuPanel::Part::HotkeyBind, static_cast<int>(HotkeyAction::Screenshot), screenshot_rect));
+        click_rect(panel, screenshot_rect);
+        panel.on_key(SDLK_F8, false, KMOD_LCTRL);
+        ASSERT_TRUE(host.hotkeys.matches(HotkeyAction::Screenshot, SDLK_F8, KMOD_RCTRL));
+        ASSERT_FALSE(host.hotkeys.matches(HotkeyAction::Screenshot, SDLK_F12, KMOD_NONE));
+
         // Scroll back up to Reset hotkeys button and reset all bindings
         for (int s = 0; s < 16; ++s) panel.on_wheel(1);
         LayoutRect reset_hk_rect{};
         ASSERT_TRUE(scroll_find_rect(GameMenuPanel::Part::ResetHotkeys, -1, reset_hk_rect));
         click_rect(panel, reset_hk_rect);
         ASSERT_FALSE(host.hotkeys.any_modified());
+
+        ASSERT_TRUE(host.hotkeys.matches(HotkeyAction::Screenshot, SDLK_F12, KMOD_NONE));
 
         // Switch to Game tab (tab 4) and exercise Master Reset confirmation modal
         LayoutRect game_tab_rect{};
@@ -676,6 +704,7 @@ int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
 
+    run_test_case("print_screen_press", test_print_screen_press);
     run_test_case("defaults_and_catalog", test_defaults_and_catalog);
     run_test_case("parse_format_and_reserved", test_parse_format_and_reserved);
     run_test_case("conflict_swap_and_reset", test_conflict_swap_and_reset);

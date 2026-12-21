@@ -4,6 +4,7 @@
 #include <ctime>
 #include <deque>
 #include <functional>
+#include <future>
 #include <string>
 #include <memory>
 #include <optional>
@@ -414,6 +415,12 @@ public:
     /// honors, the Play of the game with Watch, Match stats). Leave Game from there is what it is in a viewer: the program ends.
     bool can_watch_play() const noexcept;
     void watch_play(uint32_t turn, int32_t tile_x = -1, int32_t tile_y = -1);        // (a tile that is not on the map, -1: the view is left to the Auto camera)
+    struct PotgClip { uint32_t start, end; };
+    static PotgClip potg_clip(const MatchReport::Play& play, uint32_t total) noexcept;
+    static float potg_speed(double turn, uint32_t peak) noexcept;
+    static ViewportCamera potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_top,
+                                      uint32_t map_w, uint32_t map_h, bool can_zoom = true) noexcept;
+    static AutoCamera::Point potg_focus(const MatchReport::Play& play, double turn) noexcept;
     bool potg_active() const noexcept { return potg_active_; }
     void skip_potg();
     const ui_3d::PotgOverlayState& potg_overlay() const noexcept { return potg_overlay_; }
@@ -622,6 +629,7 @@ public:
         if (net_) net_->set_start_teams(teams);
     }
     const LocalTeams& start_teams() const noexcept { return config_.teams; }
+    const CustomTeamColors& custom_team_colors() const noexcept { return config_.custom_team_colors; }
 
     // ---- the setup screen of a room: keys, text and clicks as the event loop gets them (public so that the tests can drive them) ----
     /// A key on the setup screen. On the screen of a ROOM (a network game in its waiting room or while the map loads) T opens the chat input (RoomChatInput); while the input is open every key
@@ -821,12 +829,14 @@ public:
     /// A test hook: the catch-up screen is up in a match that has no network layer to stand in that phase (the screens' gates are tested without a server)
     void force_catch_up_screen_for_test(bool on) noexcept { catch_up_forced_ = on; }
     int32_t catch_up_percent() const;
-    /// The vote block's buttons where the screen draws them now (net_overlay_layout over the lines of net_overlay_now): `open` is false, and the rectangles are empty, when no vote is on screen.
+    /// The vote block's buttons where the screen draws them now (net_overlay_layout over the lines of net_overlay_now): `open` is false, when no vote is on screen. Leave is also available before voting.
     /// A click inside one is that choice (F2 keeps waiting, F3 goes on without the seat: NetGame::vote). Public for the tests.
     struct NetVoteButtons {
         bool open{false};
         LayoutRect keep;
         LayoutRect go_on;
+        LayoutRect no_bot;
+        LayoutRect leave;
     };
     NetVoteButtons net_vote_buttons() const;
     /// Where the window is now (client area, screen coordinates)
@@ -1074,7 +1084,8 @@ private:
     bool connections_open_{false};                        // the list of connections is on the screen (a click on the corner's ping text toggles it)
     LayoutRect connections_hit_{};                        // the corner's ping text, a little larger, as the last frame drew it (empty: no corner in this frame)
     bool connections_press_{false};                       // a left press went down on that text (its release inside is the toggle)
-    uint8_t vote_press_{0};                               // a left press went down on a button of the vote block: 1 keep waiting, 2 go on without the seat (its release is the choice)
+    DisconnectPress vote_press_;
+    bool disconnect_modal_{false};
     bool catch_up_backlog_{false};                        // this machine has caught up: the sounds that the engine queued meanwhile are dropped with the first live tick (post_tick)
     std::string net_notice_;
     std::unique_ptr<MapFetcher> map_fetcher_;             // see set_map_fetcher
@@ -1263,6 +1274,7 @@ private:
     void net_move_seat(uint8_t seat);                     // a press on a player's row of the leader's screen (protocol 14): the request goes to the server, and the plan's bots follow the room's answer
     bool net_move_seat(uint8_t from, uint8_t to);         // targeted color move / swap from 3D Match Setup (direct host via NetGame::move_seat, or server leader via SeatMoveMsg)
     void sync_room_view();
+    NetOverlayLayout overlay_layout(const NetOverlayLine& line) const;
     void render_net_overlay();
     void render_catch_up_screen();                        // the loading screen's picture with "Catching up N%" instead of the match (page_layout.hpp)
     bool handle_way_back_key(const SDL_KeyboardEvent& key);   // Esc on the way back opens the quit dialog; on the catch-up screen no other key does anything
@@ -1303,7 +1315,7 @@ private:
     void replay_jump_to(uint32_t turn);
     void focus_watched_tile();                                         // the view of the viewer is put on the tile of the moment that Watch opened (the Auto camera takes over from there with the action that comes)
     bool should_auto_play_potg(const MatchReport& report) const noexcept;
-    bool start_potg_playback(const MatchReport::Play& play, bool auto_triggered, std::optional<uint32_t> explicit_start_turn = std::nullopt);
+    bool start_potg_playback(const MatchReport::Play& play, bool auto_triggered);
     void finish_potg_to_scorecard();
     void open_match_scorecard(const sim::MatchResult& result, uint8_t seat, sim::GameMode mode, const MatchReport& report, bool room_choice);
     void reset_potg_and_replay_watch();
@@ -1343,6 +1355,14 @@ private:
     Win32DwmCompositionPlan win32_dwm_plan_{};
     bool zoom_failure_reported_{false};                   // enforce_zoom_limits has said that the target cannot be made (for this failure)
     bool window_focused_{true};                           // false while another window / OS overlay (e.g. Windows Snipping Tool) has input focus
+#if !defined(__EMSCRIPTEN__)
+    unsigned screenshot_requests_{0};
+    std::deque<std::future<std::string>> screenshot_writes_;
+    std::string screenshot_toast_;
+    uint32_t screenshot_toast_until_{0};
+    void render_screenshot_toast();
+    void capture_screenshot();
+#endif
     int swapchain_refresh_frames_{0};                     // remaining frames to present with synchronous GPU flush (purges stale DWM/swapchain buffers)
     uint32_t swapchain_refresh_presents_{0u};             // count of frames presented with synchronous swapchain flush
     bool prev_countdown_active_{false};                   // tracks countdown dismissal to purge stale countdown frames from swapchain buffers

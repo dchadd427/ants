@@ -407,6 +407,7 @@ int main(int argc, char* argv[]) {
             "\"history\":[{\"who\":\"Alice\",\"text\":\"gg\",\"ts\":1700000000,\"platform\":\"web\"}]}",
             st, 1000u));
         ASSERT_TRUE(st.account.signed_in && st.account.name == "DChadd" && st.account.is_mod);
+        ASSERT_EQ(st.history_generation, st.chat_generation);
         ASSERT_EQ(st.online_count, 7);
         ASSERT_EQ(st.lines.size(), size_t{1});
         ASSERT_EQ(st.lines[0].who, std::string("Alice"));
@@ -414,6 +415,7 @@ int main(int argc, char* argv[]) {
 
         // Dev-style message fields (`name`, `count`, `t:"players"`).
         ASSERT_TRUE(hub_parse_ws_message("{\"t\":\"line\",\"name\":\"Bob\",\"text\":\"ready\",\"at\":1700000005000,\"client\":\"desktop\"}", st, 1500u));
+        ASSERT_EQ(st.chat_generation - st.history_generation, 1u);
         ASSERT_EQ(st.lines.size(), size_t{2});
         ASSERT_EQ(st.lines[1].who, std::string("Bob"));
         ASSERT_EQ(st.lines[1].platform, std::string("desktop"));

@@ -27,6 +27,8 @@ The first row is a public room, the second a private one (below). `count` is the
 * **The list is bounded.** It holds the best 50 public rows (joinable first, then people) plus the best 50 private rows. Names are text as typed (printable ASCII, up to 32 characters, `< > " \` among them): a page shows them as text (`textContent`), as for `/live`.
 * **The status** of a lobby room (`GET /rooms/<code>`, the list of rooms, the result file) has `"public"`, the leader's choice.
 
+The web and desktop lobbies share the same room cards. For planned bot seats, the public list gives the difficulty in the seat name (for example, `Medium Bot`). In a running match the live player label carries it (for example, `Pip (bot, Medium)`). Both cards show `BOT · E`, `BOT · M` or `BOT · H` with the full difficulty on hover. Seats without a known difficulty keep `BOT`.
+
 ## Private rooms in the list
 
 A lobby room that its leader did not make public is listed too, as a **locked card**: the front page draws it with a padlock and an INVITE ONLY / Private tag, with no Join button, no link and nothing to press, and Quick join never tries it. Private still means that the room is joined by invitation only: nothing in the list leads to the room.

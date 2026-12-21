@@ -129,6 +129,7 @@ struct HubSnapshot {
     uint32_t reconnect_attempt{0};
     uint64_t next_retry_steady_ms{0};
     uint64_t chat_generation{0};
+    uint64_t history_generation{0};  // Generation of the most recent welcome snapshot.
     uint64_t state_generation{0};
     std::string room_colors_room;
     CustomTeamColors room_colors{};

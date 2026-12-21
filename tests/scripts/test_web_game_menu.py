@@ -153,7 +153,7 @@ class TheScript(unittest.TestCase):
 
     def test_the_rows_that_it_handles_by_name_are_rows_of_the_table(self):
         keys = set(table_keys())
-        self.assertEqual(len(keys), 33)
+        self.assertEqual(len(keys), 35)
         own = {"touchkeys"}        # (the one row that the page adds to the game's table: the hotkey buttons' Touch buttons, web/touch_keys.js; it needs no game and is not in the table)
         for name in re.findall(r"^\s{12}(\w+): \{$", self.script, re.M):
             if name not in own:
@@ -445,7 +445,11 @@ class TheTable(unittest.TestCase):
             self.assertEqual("chat" in keys, not watching)
             self.assertEqual("chat_filter" in keys, not watching)
             self.assertTrue(all(r["sec"] in [s["id"] for s in data["sections"]] for r in data["rows"]))
-            self.assertEqual(len(data["hotkeys"]), 12)
+            self.assertEqual(len(data["hotkeys"]), 13)
+            self.assertEqual(data["hotkeys"][-1], {
+                "id": 12, "key": "hotkey_screenshot", "label": "Take screenshot",
+                "chord": "F12", "def": "F12", "playOnly": 0,
+            })
         match = json.loads(read(os.path.join(DATA, "game_menu_match.json")))
         self.assertEqual([r["key"] for r in match["rows"]], table_keys(web_only=True), "a match shows every web row, in the order of the table")
 

@@ -25,6 +25,7 @@ public:
     virtual bool set(int id, int value, bool save) = 0;                // a change of a row; `save` false: heard now, written at the release (a slider that is dragged)
     virtual bool act(int action) = 0;                                  // a game_menu::Action: Leave game or the window's fullscreen
     virtual bool fullscreen() = 0;                                     // the window is full screen now
+    virtual std::string screenshot_folder() { return {}; }
     virtual std::string version() = 0;                                 // the game's version, for the Version row
     virtual std::vector<std::string> choices(int id) { (void)id; return {}; }  // dynamic labels for Kind::Cycle rows (e.g. kResolution)
     virtual bool enabled(int id) { (void)id; return true; }            // false dims and disables a row (e.g. kResolution in Borderless)

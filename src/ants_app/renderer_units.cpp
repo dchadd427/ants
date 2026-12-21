@@ -607,12 +607,13 @@ bool Renderer::draw_cursor_3d_texture(CursorType type, int32_t screen_x, int32_t
     return true;
 }
 
-void Renderer::render_software_cursor(CursorType type, int32_t screen_x, int32_t screen_y, uint32_t anim_tick) {
+void Renderer::render_software_cursor(CursorType type, int32_t screen_x, int32_t screen_y, uint32_t anim_tick, bool for_screenshot) {
     if (!backend_) return;
     ++sw_cursor_draw_count_;
     (void)anim_tick;
 
-    if (view_3d_active_) {
+    // Metadata-only clients have legacy animation bounds but no cursor pixels.
+    if (view_3d_active_ || (for_screenshot && archive_ && archive_->is_metadata_only())) {
 #if defined(__EMSCRIPTEN__)
         // Clear any previously applied inline CSS cursor when falling back to the 3D
         // software cursor (for example during fullscreen pointer lock) so unlocking
