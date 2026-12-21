@@ -620,7 +620,7 @@
     wsStabilityTimer: null,
     wsBackoffAttempt: 0,
     wsBackoffMs: 2000,
-    wsLastRxAt: 0,
+    wsRefreshWatchdog: null,
     wsConnectStartedAt: 0,
     wsNextRetryAt: 0,
     wsRetryStatusTimer: null,
@@ -8272,6 +8272,7 @@
   }
 
   function clearHubWsTimers() {
+    state.wsRefreshWatchdog = null;
     if (state.wsReconnectTimer) { clearTimeout(state.wsReconnectTimer); state.wsReconnectTimer = null; }
     if (state.wsConnectTimer) { clearTimeout(state.wsConnectTimer); state.wsConnectTimer = null; }
     if (state.wsPingTimer) { clearInterval(state.wsPingTimer); state.wsPingTimer = null; }
@@ -9207,6 +9208,7 @@
       createSocket: () => new WebSocket(buildHubWsUrl()),
       connectTimeoutMs: HUB_WS_CONNECT_TIMEOUT_MS,
       livenessTimeoutMs: HUB_WS_LIVENESS_TIMEOUT_MS,
+      isHidden: () => document.hidden,
       pingIntervalMs: HUB_PING_INTERVAL_MS,
       stabilityWindowMs: HUB_WS_STABILITY_WINDOW_MS,
       minWakeGapMs: HUB_MIN_WAKE_GAP_MS,
@@ -9275,10 +9277,10 @@
 
     const armLiveness = () => {
       if (state.wsLivenessTimer) { clearTimeout(state.wsLivenessTimer); state.wsLivenessTimer = null; }
-      if (ws !== state.ws || !state.wsConnected) return;
+      if (ws !== state.ws || !state.wsConnected || document.hidden) return;
       state.wsLivenessTimer = setTimeout(() => {
         state.wsLivenessTimer = null;
-        if (ws !== state.ws || !state.wsConnected) return;
+        if (ws !== state.ws || !state.wsConnected || document.hidden) return;
         failSocket();
       }, HUB_WS_LIVENESS_TIMEOUT_MS);
     };
@@ -9292,30 +9294,18 @@
     ws.onopen = () => {
       if (ws !== state.ws) return;
       if (state.wsConnectTimer) { clearTimeout(state.wsConnectTimer); state.wsConnectTimer = null; }
-      state.wsLastRxAt = Date.now();
       state.wsSawWelcome = false;
       onGlobalChatOpen(ws);
+      state.wsRefreshWatchdog = armLiveness;
       armLiveness();
       state.wsPingTimer = setInterval(() => {
         if (ws !== state.ws || !state.wsConnected) return;
-        if (Date.now() - state.wsLastRxAt >= HUB_WS_LIVENESS_TIMEOUT_MS) {
-          failSocket();
-          return;
-        }
-        if (state.wsPingWarmupTimer) clearTimeout(state.wsPingWarmupTimer);
-    state.wsPingSamplesCount = 0;
-    state.wsPingWarmupFirstMs = null;
-    // Wait briefly for the initial welcome payload & render to settle before measuring RTT
-    state.wsPingWarmupTimer = setTimeout(() => {
-      state.wsPingWarmupTimer = null;
-      if (ws === state.ws && state.wsConnected) sendHubPingOn(ws);
-    }, 450);
+        if (!document.hidden) sendHubPingOn(ws);
       }, HUB_PING_INTERVAL_MS);
     };
 
     ws.onmessage = (ev) => {
       if (ws !== state.ws) return;
-      state.wsLastRxAt = Date.now();
       armLiveness();
       if (typeof ev.data !== 'string' || ev.data.length > 240000) return;
       let msg;
@@ -9366,12 +9356,7 @@
       state.wsBackoffAttempt = 0;
       connectGlobalChat();
     } else if (state.ws && state.wsConnected) {
-      if (now - state.wsLastRxAt >= HUB_WS_LIVENESS_TIMEOUT_MS) {
-        state.wsBackoffAttempt = 0;
-        connectGlobalChat();
-      } else {
-        sendHubPingOn(state.ws);
-      }
+      if (!document.hidden) sendHubPingOn(state.ws);
     }
 
     if (reason !== 'http-recovery' && state.pollScheduler && (force || !state.hub.online)) {
@@ -11592,6 +11577,9 @@
       else if (!state.wsConnected) renderGlobalChatStatus('offline', state.wsNextRetryAt);
     });
     document.addEventListener('visibilitychange', () => {
+      // Control frames keep hidden tabs alive. Reset before wake throttling or queued callbacks.
+      if (state.wsController) state.wsController.visibilityChanged();
+      else if (state.wsRefreshWatchdog) state.wsRefreshWatchdog();
       if (document.hidden) {
         state.wsPingHiddenSinceSend = true;
       } else {

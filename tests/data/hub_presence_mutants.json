@@ -168,8 +168,8 @@
     {
       "id": "who_asked_is_kept_for_sockets_that_are_gone",
       "file": "hub/presence.py",
-      "old": "        self.counted_version = None                 # (the number of people is counted again at least once a tick)\n        self.where = {p: w for p, w in self.where.items() if p in alive}\n        self.rooms = {p: r for p, r in self.rooms.items() if p in alive}\n        self.asked = {p: t for p, t in self.asked.items() if p in alive}\n        self.watchers &= alive\n        here = {p.identity.account_id: (p.identity.name, p.identity.tag) for p in alive if p.identity is not None}",
-      "new": "        self.counted_version = None                 # (the number of people is counted again at least once a tick)\n        self.where = {p: w for p, w in self.where.items() if p in alive}\n        self.rooms = {p: r for p, r in self.rooms.items() if p in alive}\n\n        self.watchers &= alive\n        here = {p.identity.account_id: (p.identity.name, p.identity.tag) for p in alive if p.identity is not None}",
+      "old": "        self.counted_version = None                 # (the number of people is counted again at least once a tick)\n        self.where = {p: w for p, w in self.where.items() if p in alive}\n        self.rooms = {p: r for p, r in self.rooms.items() if p in alive}\n        self.asked = {p: t for p, t in self.asked.items() if p in alive}\n        self.watchers &= alive\n        here = self._display_accounts(alive, now)",
+      "new": "        self.counted_version = None                 # (the number of people is counted again at least once a tick)\n        self.where = {p: w for p, w in self.where.items() if p in alive}\n        self.rooms = {p: r for p, r in self.rooms.items() if p in alive}\n\n        self.watchers &= alive\n        here = self._display_accounts(alive, now)",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
     },
     {
@@ -441,8 +441,8 @@
     {
       "id": "a_watcher_that_closed_is_kept",
       "file": "hub/presence.py",
-      "old": "        self.where = {p: w for p, w in self.where.items() if p in alive}\n        self.rooms = {p: r for p, r in self.rooms.items() if p in alive}\n        self.asked = {p: t for p, t in self.asked.items() if p in alive}\n        self.watchers &= alive\n        here = {p.identity.account_id: (p.identity.name, p.identity.tag) for p in alive if p.identity is not None}\n        left = [a for a in self.known if a not in here]\n        if left:\n            banned = self.restricted()[0]",
-      "new": "        self.where = {p: w for p, w in self.where.items() if p in alive}\n        self.rooms = {p: r for p, r in self.rooms.items() if p in alive}\n        self.asked = {p: t for p, t in self.asked.items() if p in alive}\n        here = {p.identity.account_id: (p.identity.name, p.identity.tag) for p in alive if p.identity is not None}\n        left = [a for a in self.known if a not in here]\n        if left:\n            banned = self.restricted()[0]",
+      "old": "        self.where = {p: w for p, w in self.where.items() if p in alive}\n        self.rooms = {p: r for p, r in self.rooms.items() if p in alive}\n        self.asked = {p: t for p, t in self.asked.items() if p in alive}\n        self.watchers &= alive\n        here = self._display_accounts(alive, now)\n        left = [a for a in self.known if a not in here]\n        if left:\n            banned = self.restricted()[0]",
+      "new": "        self.where = {p: w for p, w in self.where.items() if p in alive}\n        self.rooms = {p: r for p, r in self.rooms.items() if p in alive}\n        self.asked = {p: t for p, t in self.asked.items() if p in alive}\n        here = self._display_accounts(alive, now)\n        left = [a for a in self.known if a not in here]\n        if left:\n            banned = self.restricted()[0]",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
     },
     {

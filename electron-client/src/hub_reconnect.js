@@ -161,16 +161,18 @@
       }
     }
 
+    const isHidden = cfg.isHidden || (() => false);
+
     function armLivenessTimer(ws) {
       if (livenessTimer !== null) {
         clearTimer(livenessTimer);
         livenessTimer = null;
       }
-      if (stopped || ws !== activeWs || !connected) return;
+      if (stopped || ws !== activeWs || !connected || isHidden()) return;
       livenessTimer = setTimer(() => {
         livenessTimer = null;
         if (ws !== activeWs || !connected) return;
-        handleSocketDead(ws, 'liveness-timeout');
+        if (!isHidden()) handleSocketDead(ws, 'liveness-timeout');
       }, livenessTimeoutMs);
     }
 
@@ -274,12 +276,7 @@
         armLivenessTimer(ws);
         pingTimer = setIntervalFn(() => {
           if (ws !== activeWs || !connected) return;
-          const t = now();
-          if (t - lastRxAt >= livenessTimeoutMs) {
-            handleSocketDead(ws, 'liveness-timeout');
-            return;
-          }
-          if (onPing) onPing(ws, t);
+          if (onPing && !isHidden()) onPing(ws, now());
         }, pingIntervalMs);
       };
 
@@ -347,12 +344,7 @@
         return false;
       }
       if (connected && activeWs) {
-        if (t - lastRxAt >= livenessTimeoutMs) {
-          attempt = 0;
-          connect();
-          return true;
-        }
-        if (onPing) onPing(activeWs, t);
+        if (onPing && !isHidden()) onPing(activeWs, t);
         return true;
       }
       return false;
@@ -398,6 +390,7 @@
       connect,
       disconnect,
       wake,
+      visibilityChanged: () => armLivenessTimer(activeWs),
       nudgeIfOverdue,
       noteOffline,
       getSocket,

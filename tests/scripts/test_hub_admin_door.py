@@ -800,7 +800,7 @@ class TheChanges(DoorTest):
         deadline = time.monotonic() + 3.0
         while time.monotonic() < deadline and self.rig.call(lambda: bool(self.rig.hub.chat.sockets_of(TARGET))):
             time.sleep(0.05)
-        self.rig.call(self.rig.hub.chat.presence.flush, self.rig.hub.clock() + 1.0)
+        self.rig.call(self.rig.hub.chat.presence.flush, self.rig.hub.clock() + self.rig.limits.reconnect_seconds + 1.0)
         self.assertIn(TARGET, self.rig.call(lambda: dict(self.rig.hub.chat.presence.away)))
         r = self.post("ban", {"account": NAMES[TARGET]})
         self.assertEqual(r.status, 200)

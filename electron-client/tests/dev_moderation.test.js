@@ -46,7 +46,7 @@ async function setup(t, submitPort) {
       });
     });
     const first = await next();
-    return { first, next, say: text => ws.send(JSON.stringify({ t: 'say', text })) };
+    return { ws, first, next, say: text => ws.send(JSON.stringify({ t: 'say', text })) };
   };
   const game = (cookie, socket) => hub.admitGame({ headers: cookie ? { cookie } : {} }, socket);
   return { hub, api, player, connect, game, staff: await connect(admin), advance: ms => { now += ms; } };
@@ -134,4 +134,39 @@ test('#518 Rooms forwards a fresh pass to the game API only after role and CSRF 
   assert.match(calls[0]['x-ants-admin-pass'], /^v1\..+\.[a-f0-9]{64}$/);
   assert.notEqual(calls[0]['x-ants-admin-pass'], calls[1]['x-ants-admin-pass']);
   assert.match(calls[1]['x-ants-csrf'], /^[a-f0-9]{32}$/);
+});
+
+test('#553 a clean reconnect never drops the player from intervening snapshots', async t => {
+  const { connect, player, staff } = await setup(t);
+  const peer = await connect(player);
+  const seen = [];
+  staff.ws.on('message', raw => {
+    const msg = JSON.parse(raw);
+    if (msg.t === 'who') seen.push(msg.rows.filter(row => row.name === 'Player').map(row => row.i));
+  });
+  peer.ws.close();
+  await once(peer.ws, 'close');
+  const observer = await connect();
+  assert.ok(observer.first.players.some(p => p.name === 'Player'));
+  const updated = staff.next('who');
+  await connect(player);
+  await updated;
+  assert.ok(seen.length >= 2);
+  assert.equal(seen[0].length, 1);
+  for (const ids of seen) assert.deepEqual(ids, seen[0]);
+});
+
+test('#553 dev hub keeps a browser alive on automatic protocol pongs without JSON pings', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const { staff } = await setup(t);
+  for (let i = 0; i < 3; i++) {
+    const ping = once(staff.ws, 'ping');
+    t.mock.timers.tick(25000);
+    await ping;
+    // A request on the same stream fences the automatic control pong.
+    const reply = staff.next('who');
+    staff.ws.send(JSON.stringify({ t: 'who' }));
+    await reply;
+  }
+  assert.equal(staff.ws.readyState, WebSocket.OPEN);
 });
