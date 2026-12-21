@@ -133,6 +133,7 @@ const DEFAULT_SETTINGS = {
   closeAction: 'ask',
   startCardSeconds: 10,
   hideTutorialBanner: false,
+  lobbySoundPack: 'classic',
   uiAudioVolume: 70,
   uiAudioMuted: false,
   notifyJoinSound: true,

@@ -23,6 +23,7 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'closeAction',
   'startCardSeconds',
   'hideTutorialBanner',
+  'lobbySoundPack',
   'uiAudioVolume',
   'uiAudioMuted',
   'notifyJoinSound',
@@ -161,6 +162,10 @@ function sanitizeSettingsPatch(patch) {
     }
     if (key === 'hideTutorialBanner' || key === 'launchAtLogin') {
       out[key] = Boolean(patch[key]);
+      continue;
+    }
+    if (key === 'lobbySoundPack') {
+      if (['classic', 'tactical', 'retro', 'soft', 'muted'].includes(patch[key])) out[key] = patch[key];
       continue;
     }
     if (key === 'uiAudioVolume') {

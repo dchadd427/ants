@@ -18,6 +18,33 @@ const MAIN_JS_PATH = path.join(REPO_ROOT, 'electron-client', 'main.js');
 const securityGuards = require(path.join(REPO_ROOT, 'electron-client', 'src', 'security_guards.js'));
 const chatPlus = require(CHAT_PLUS_JS_PATH);
 
+test('web settings restore the sound pack after reload and fall back safely on invalid data', async () => {
+  const store = new Map([['ants_chat_sound_pack_v1', 'soft']]);
+  const source = fs.readFileSync(PLATFORM_BRIDGE_JS_PATH, 'utf8');
+  function loadBridge() {
+    const sandbox = {
+      AntsLobbyAudio: require('../renderer/lobby_audio'),
+      localStorage: {
+        getItem: key => store.get(key) ?? null,
+        setItem: (key, value) => store.set(key, value),
+      },
+      location: { protocol: 'file:' },
+      navigator: { userAgent: 'test' },
+      screen: { width: 1920, height: 1080 },
+      URLSearchParams,
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(source, sandbox);
+    return sandbox.AntsPlatform;
+  }
+  const bridge = loadBridge();
+  assert.equal((await bridge.loadSettings()).lobbySoundPack, 'soft');
+  await bridge.saveSettings({ lobbySoundPack: 'tactical' });
+  assert.equal((await loadBridge().loadSettings()).lobbySoundPack, 'tactical');
+  store.set('ants_uncles_settings_v2', JSON.stringify({ lobbySoundPack: 'invalid' }));
+  assert.equal((await loadBridge().loadSettings()).lobbySoundPack, 'classic');
+});
+
 function makeFakeElement(id = '') {
   const listeners = Object.create(null);
   const classes = new Set();
@@ -268,6 +295,7 @@ test('Issue #14: shouldPlayLobbySound enforces mute, per-event toggles, focus su
 
 test('Issue #14: chat_plus controller plays Web Audio tones and unlocks AudioContext on user gesture', () => {
   const createdOscillators = [];
+  const limiters = [];
   let resumeCount = 0;
   class FakeAudioContext {
     constructor() {
@@ -293,6 +321,11 @@ test('Issue #14: chat_plus controller plays Web Audio tones and unlocks AudioCon
       };
       createdOscillators.push(osc);
       return osc;
+    }
+    createWaveShaper() {
+      const limiter = { connect() {} };
+      limiters.push(limiter);
+      return limiter;
     }
     createGain() {
       return {
@@ -322,6 +355,7 @@ test('Issue #14: chat_plus controller plays Web Audio tones and unlocks AudioCon
   const mod = { exports: {} };
   vm.runInNewContext(code, {
     window: win,
+    AntsLobbyAudio: require('../renderer/lobby_audio'),
     AudioContext: FakeAudioContext,
     document: fakeDoc,
     module: mod,
@@ -353,22 +387,30 @@ test('Issue #14: chat_plus controller plays Web Audio tones and unlocks AudioCon
   assert.equal(ctrl.playJoinChime(), true);
   assert.equal(ctrl.playLeaveChime(), true);
   assert.equal(ctrl.playLobbyChatChime({ isSelf: false }), true);
-  assert.equal(createdOscillators.length, 3);
+  assert.equal(createdOscillators.length, 10);
   assert.equal(createdOscillators[0].type, 'sine');
-  assert.equal(createdOscillators[1].type, 'triangle');
-  assert.equal(createdOscillators[2].freqs[0][0], 620);
+  assert.equal(createdOscillators[1].freqs[0][0], 523.25 * 2.01);
+  assert.equal(createdOscillators[8].freqs[0][0], 620);
+  assert.equal(limiters.length, 1, 'overlapping sounds share the limiter');
+  assert.ok(limiters[0].curve.every(sample => Math.abs(sample) < 1));
 
   // Focused input suppresses lobby chat sound
   chatFocused = true;
   assert.equal(ctrl.playLobbyChatChime({ isSelf: false }), false);
-  assert.equal(createdOscillators.length, 3);
+  assert.equal(createdOscillators.length, 10);
 
   // Muting UI audio blocks all events
   chatFocused = false;
   uiAudio = { ...uiAudio, uiAudioMuted: true };
   assert.equal(ctrl.playJoinChime(), false);
   assert.equal(ctrl.playLeaveChime(), false);
-  assert.equal(createdOscillators.length, 3);
+  assert.equal(createdOscillators.length, 10);
+
+  uiAudio = { ...uiAudio, uiAudioMuted: false, lobbySoundPack: 'muted' };
+  assert.equal(ctrl.playAllReadyChime(), false);
+  assert.equal(ctrl.previewUiAudio(70, 'tactical'), true);
+  assert.equal(createdOscillators[10].type, 'triangle');
+  assert.equal(ctrl.playStartChime(), false, 'a preview does not replace the saved pack');
 });
 
 test('Issue #16 & #14: ui_modals unifies signed-in Discord Profile card and persists Lobby & UI Audio settings', async () => {
@@ -452,7 +494,7 @@ test('Issue #16 & #14: ui_modals unifies signed-in Discord Profile card and pers
       signedInProfile && signedInProfile.signedIn
         ? `[${signedInProfile.tag}] ${signedInProfile.nick}`
         : currentSettings.playerName,
-    previewUiAudio: (vol) => previewCalls.push(vol),
+    previewUiAudio: (vol, pack) => previewCalls.push([vol, pack]),
     onSettingsSaved: () => {},
   });
 
@@ -472,7 +514,10 @@ test('Issue #16 & #14: ui_modals unifies signed-in Discord Profile card and pers
   getEl('sliderUiAudioVol').dispatch('input');
   assert.equal(getEl('valUiAudioVol').textContent, '45%');
   getEl('sliderUiAudioVol').dispatch('change');
-  assert.deepEqual(previewCalls, [45]);
+  getEl('lobbySoundPack').value = 'retro';
+  getEl('lobbySoundPack').dispatch('change');
+  getEl('previewLobbySound').dispatch('click');
+  assert.deepEqual(previewCalls, [[45, 'classic'], [45, 'retro'], [45, 'retro']]);
 
   getEl('toggleNotifyLeaveSound').dispatch('click');
   getEl('toggleUiAudioMute').dispatch('click');
@@ -480,6 +525,7 @@ test('Issue #16 & #14: ui_modals unifies signed-in Discord Profile card and pers
   getEl('btnSaveSettings').dispatch('click');
   await new Promise((r) => setTimeout(r, 10));
 
+  assert.equal(savedClientPatch.lobbySoundPack, 'retro');
   assert.equal(savedClientPatch.uiAudioVolume, 45);
   assert.equal(savedClientPatch.uiAudioMuted, true);
   assert.equal(savedClientPatch.notifyJoinSound, true);
@@ -533,4 +579,50 @@ test('Issue #14 & #16: Electron and Web parity across index.html, main.js, platf
   assert.match(appJs, /playLobbyChatChime/);
   assert.match(appJs, /getSignedInProfile/);
   assert.match(appJs, /refreshProfileCard/);
+});
+
+test('sound packs validate at the IPC boundary and voice each cue with a sustained tail', () => {
+  for (const lobbySoundPack of ['classic', 'tactical', 'retro', 'soft', 'muted']) {
+    const patch = { lobbySoundPack };
+    assert.deepEqual(securityGuards.sanitizeSettingsPatch(patch), patch);
+  }
+  assert.deepEqual(securityGuards.sanitizeSettingsPatch({ lobbySoundPack: 'unknown' }), {});
+  const profile = chatPlus.resolveSoundProfile;
+  for (const kind of ['join', 'leave', 'lobby_chat', 'mention', 'whisper', 'dm', 'invite', 'start', 'all_ready']) {
+    assert.equal(profile(kind, 100, 'muted'), null);
+    assert.deepEqual(profile(kind, 70, 'unknown'), profile(kind, 70, 'classic'));
+    const voices = ['classic', 'tactical', 'retro', 'soft'].map(pack => profile(kind, 70, pack));
+    assert.equal(new Set(voices.map(v => v.f1)).size, 4);
+    for (const voice of voices) {
+      assert.ok(voice.duration >= 0.32 && voice.duration <= 0.65);
+      assert.ok(voice.hold > voice.attack && voice.mix > 0);
+    }
+  }
+  assert.deepEqual(profile('all_ready', 70).notes, [523.25, 659.25, 784]);
+});
+
+test('web alerts read the persisted pack and respect UI mute, volume and join preferences', () => {
+  const core = require('../../web/alert_core');
+  const audio = require('../renderer/lobby_audio');
+  const saved = new Map([['ants_chat_sound_pack_v1', 'retro']]);
+  const played = [];
+  const win = {
+    localStorage: { getItem: key => saved.get(key) },
+    AudioContext: class {},
+    AntsLobbyAudio: { ...audio, play: (_, sound) => played.push(sound) },
+  };
+  const alerts = core.sounds({ win, settings: { on: () => true } });
+  let time = 0;
+  function play(name, prefs) {
+    saved.set('ants_uncles_settings_v2', JSON.stringify(prefs));
+    time += core.SOUND_GAP_MS;
+    return alerts.play(name, time);
+  }
+  assert.equal(play('start', { uiAudioVolume: 45 }), true);
+  assert.deepEqual(played, [audio.profile('start', 45, 'retro')]);
+  assert.equal(play('start', { uiAudioMuted: true }), false);
+  assert.equal(play('join', { notifyJoinSound: false }), false);
+  saved.set(audio.storageKey, 'muted');
+  assert.equal(play('start', {}), false);
+  assert.equal(played.length, 1);
 });
