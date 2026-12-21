@@ -177,8 +177,22 @@ public:
     static constexpr int32_t kShadowMapSize = 4096;
     static constexpr int32_t kWebDynShadowMapSize = 1024;
 
-    static constexpr uint64_t web_dyn_shadow_vram_bytes() noexcept {
-        return static_cast<uint64_t>(kWebDynShadowMapSize) * static_cast<uint64_t>(kWebDynShadowMapSize) * 4ull;
+    static constexpr int32_t web_dyn_shadow_size_for(GraphicsQuality quality, bool mobile) noexcept {
+        return !mobile && quality >= GraphicsQuality::High ? 2048 : kWebDynShadowMapSize;
+    }
+
+    static constexpr uint64_t web_dyn_shadow_vram_bytes(int32_t size) noexcept {
+        return static_cast<uint64_t>(size) * static_cast<uint64_t>(size) * 4ull;
+    }
+
+    static constexpr bool shadow_sun_stepped(bool valid, float sun_delta) noexcept {
+        constexpr float kShadowSunStep = 0.012f;
+        return !valid || sun_delta > kShadowSunStep;
+    }
+
+    static constexpr float shadow_skip_for(bool grass) noexcept {
+        // Ignore only nearby blade intersections along the light ray, in world units.
+        return grass ? 0.08f : 0.0f;
     }
 
     static constexpr uint64_t combine_shadow_pose_hashes(uint64_t unit_pose_hash,
@@ -599,6 +613,7 @@ private:
     bool shadow_target_failed_{false};
     int32_t failed_shadow_size_{0};
 #if defined(__EMSCRIPTEN__)
+    int32_t shadow_dyn_size_{kWebDynShadowMapSize};
     gl::GLuint shadow_dyn_fbo_{0};
     gl::GLuint shadow_dyn_tex_{0};
     bool shadow_dyn_valid_{false};

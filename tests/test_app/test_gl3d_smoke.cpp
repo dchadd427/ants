@@ -163,6 +163,19 @@ int main(int argc, char* argv[]) {
                   Renderer3D::combine_shadow_pose_hashes(kUnitSeed, h2));
     } TEST_END();
 
+    TEST_CASE("#526 shadow sun holds through caster redraws and grass bias resets") {
+        using ants::app::render3d::Renderer3D;
+        ASSERT_TRUE(Renderer3D::shadow_sun_stepped(false, 0.0f));
+        float held = 0.0f;
+        for (float live : {0.004f, 0.008f, 0.012f, 0.013f, 0.016f}) {
+            if (Renderer3D::shadow_sun_stepped(true, live - held)) held = live;
+            ASSERT_EQ(held, live <= 0.012f ? 0.0f : 0.013f);
+        }
+        ASSERT_EQ(Renderer3D::shadow_skip_for(false), 0.0f);
+        ASSERT_GT(Renderer3D::shadow_skip_for(true), 0.0f);
+        ASSERT_EQ(Renderer3D::shadow_skip_for(false), 0.0f);
+    } TEST_END();
+
     TEST_CASE("Mobile WebGL2 quality budgets and shadow map sizes keep desktop/native unchanged") {
         using ants::app::render3d::GraphicsQuality;
         using ants::app::render3d::Renderer3D;
@@ -177,7 +190,7 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(Renderer3D::shadow_map_size_for(GraphicsQuality::Medium, true), 2048);
 
         // Web static shadow map sizes: capped at 1024 on Low/Medium and 2048 on High/Ultra (freeing 48 MiB on Ultra),
-        // paired with compact 1024x1024 dynamic ant shadow map (4 MiB).
+        // with a separate dynamic target capped at 1024 on mobile.
         ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Low, false), 1024);
         ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Medium, false), 1024);
         ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false), 2048);
@@ -186,7 +199,12 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Medium, true), 1024);
         ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, true), 2048);
         ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Ultra, true), 2048);
-        ASSERT_EQ(Renderer3D::web_dyn_shadow_vram_bytes(), 1024ull * 1024ull * 4ull);
+        for (auto quality : {GraphicsQuality::Low, GraphicsQuality::Medium, GraphicsQuality::High, GraphicsQuality::Ultra}) {
+            ASSERT_EQ(Renderer3D::web_dyn_shadow_size_for(quality, true), 1024);
+            ASSERT_EQ(Renderer3D::web_dyn_shadow_size_for(quality, false),
+                      Renderer3D::web_shadow_map_size_for(quality, false));
+        }
+        ASSERT_EQ(Renderer3D::web_dyn_shadow_vram_bytes(1024), 1024ull * 1024ull * 4ull);
 
         // Web pixel budgets: Desktop High & Ultra render at native 1:1 resolution (0); Low/Medium & Mobile stay capped.
         ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Low, false), 1000000);
@@ -2244,6 +2262,9 @@ int main(int argc, char* argv[]) {
                     std::vector<uint8_t> snow_empty, snow_front, snow_back;
                     std::vector<uint8_t> rain_empty, rain_front, rain_back;
 
+                    // Enter Day from Storm for both comparisons. Otherwise the first frame
+                    // can inherit a held sun angle from the preceding untimed walk sequence.
+                    render_weather_shot(ants::app::render3d::LightingPreset::Storm, rworld, 340u, rain_back, nullptr, true);
                     render_weather_shot(ants::app::render3d::LightingPreset::Day, empty_weather_world, 1200u, day_empty, nullptr, false);
                     render_weather_shot(ants::app::render3d::LightingPreset::Day, fworld, 1200u, day_front, "weather_day_classic_all6.png", true, &day_ant_px);
 

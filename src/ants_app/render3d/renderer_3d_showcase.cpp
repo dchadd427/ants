@@ -1611,7 +1611,7 @@ bool Renderer3D::init_shadow_dyn_target() {
     gl::tex_parameter_i(gl::kTexture2D, gl::kTextureCompareMode, static_cast<gl::GLint>(gl::kCompareRefToTexture));
     gl::tex_parameter_i(gl::kTexture2D, gl::kTextureCompareFunc, static_cast<gl::GLint>(gl::kLequal));
     gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kDepthComponent24),
-                     kWebDynShadowMapSize, kWebDynShadowMapSize, 0,
+                     shadow_dyn_size_, shadow_dyn_size_, 0,
                      gl::kDepthComponent, gl::kUnsignedInt, nullptr);
     gl::bind_texture(gl::kTexture2D, 0u);
 
@@ -1622,7 +1622,7 @@ bool Renderer3D::init_shadow_dyn_target() {
     gl::read_buffer(gl::kNone);
     const gl::GLenum status = gl::check_framebuffer_status(gl::kFramebuffer);
     if (status == gl::kFramebufferComplete) {
-        gl::viewport(0, 0, kWebDynShadowMapSize, kWebDynShadowMapSize);
+        gl::viewport(0, 0, shadow_dyn_size_, shadow_dyn_size_);
         gl::disable(gl::kScissorTest);
         gl::depth_mask(gl::kTrue);
         gl::clear_depth(1.0f);
@@ -1655,7 +1655,7 @@ void Renderer3D::draw_shadow_dyn_pass(size_t items_offset,
                                       int32_t weather_gear) {
     if (shadow_dyn_fbo_ == 0u || shadow_dyn_tex_ == 0u) return;
     gl::bind_framebuffer(gl::kFramebuffer, shadow_dyn_fbo_);
-    gl::viewport(0, 0, kWebDynShadowMapSize, kWebDynShadowMapSize);
+    gl::viewport(0, 0, shadow_dyn_size_, shadow_dyn_size_);
     gl::disable(gl::kScissorTest);
     gl::disable(gl::kBlend);
     gl::enable(gl::kCullFace);

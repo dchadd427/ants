@@ -72,34 +72,43 @@ highp vec3 shadowNormalOffset(highp vec3 n, highp float cosLight, highp float te
     return n * offset;
 }
 
-highp float filteredShadow(highp vec3 proj, highp float cosLight, bool wide) {
+highp float filteredShadow(highp vec3 proj, highp vec3 dynProj, highp float cosLight, bool wide) {
     highp float z = proj.z - shadowBias(cosLight, u_shadowTexel, 0.00032);
     highp float staticSh = wide
         ? shadowPcf5(u_shadowMap, proj.xy, z, u_shadowTexel)
         : shadowPcf3(u_shadowMap, proj.xy, z, u_shadowTexel);
 #if defined(ANTS_WEBGL)
-    if (u_useShadowDynMap == 0) return staticSh;
-    highp float zDyn = proj.z - shadowBias(cosLight, u_shadowDynTexel, 0.00050);
+    if (u_useShadowDynMap == 0 || shadowOutside(dynProj)) return staticSh;
+    highp float zDyn = dynProj.z - shadowBias(cosLight, u_shadowDynTexel, 0.00050);
     highp float dynSh = wide
-        ? shadowPcf5(u_shadowDynMap, proj.xy, zDyn, u_shadowDynTexel)
-        : shadowPcf3(u_shadowDynMap, proj.xy, zDyn, u_shadowDynTexel);
+        ? shadowPcf5(u_shadowDynMap, dynProj.xy, zDyn, u_shadowDynTexel)
+        : shadowPcf3(u_shadowDynMap, dynProj.xy, zDyn, u_shadowDynTexel);
     return min(staticSh, dynSh);
 #else
     return staticSh;
 #endif
 }
 
-// Mesh receivers. WebGL2 moving casters use a coarser map, so offset by the
-// coarser of the two texels before projecting.
-highp float filteredShadowNormal(highp vec3 wp, highp vec3 n, highp float cosLight, bool wide) {
-    // Choose the footprint before computing the matching receiver offset.
-    wide = wide || (u_quality == 2 && u_shadowSoftness > 2.2);
-    highp float texel = u_shadowTexel;
-#if defined(ANTS_WEBGL)
-    if (u_useShadowDynMap != 0) texel = max(texel, u_shadowDynTexel);
-#endif
-    highp vec3 proj = shadowProject(wp + shadowNormalOffset(n, cosLight, texel, wide));
+// Ground receivers have no normal offset and share projected coordinates.
+highp float filteredShadow(highp vec3 proj, highp float cosLight, bool wide) {
+    return filteredShadow(proj, proj, cosLight, wide);
+}
+
+highp float filteredShadowNormal(highp vec3 wp, highp vec3 n, highp float cosLight, bool wide, highp float skip) {
+    highp vec3 proj = shadowProject(wp + shadowNormalOffset(n, cosLight, u_shadowTexel, wide));
     if (shadowOutside(proj)) return 1.0;
-    return filteredShadow(proj, cosLight, wide);
+    highp vec3 dynProj = proj;
+#if defined(ANTS_WEBGL)
+    if (u_useShadowDynMap != 0 && u_shadowDynTexel != u_shadowTexel) {
+        dynProj = shadowProject(wp + shadowNormalOffset(n, cosLight, u_shadowDynTexel, wide));
+    }
+#endif
+    if (skip > 0.0) {
+        highp vec3 row2 = vec3(u_lightViewProj[0][2], u_lightViewProj[1][2], u_lightViewProj[2][2]);
+        highp float depthSkip = 0.5 * skip * length(row2);
+        proj.z -= depthSkip;
+        dynProj.z -= depthSkip;
+    }
+    return filteredShadow(proj, dynProj, cosLight, wide);
 }
 )GLSL";

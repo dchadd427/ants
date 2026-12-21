@@ -1576,9 +1576,12 @@ void run_cpu_tests() {
             ASSERT_TRUE(shader->find("samplePbrShadow(v_worldPos, receiverNormal, u_keyDir)") != std::string::npos);
             // #504 follow-up: texel-scaled world-space normal offset before projection plus a
             // terminator fade, so rounded food corners do not step along triangle edges.
-            ASSERT_TRUE(shader->find("filteredShadowNormal(wp, N, cosLight, u_quality >= 3)") != std::string::npos);
-            ASSERT_TRUE(shader->find("shadowProject(wp + shadowNormalOffset(n, cosLight, texel, wide))") !=
+            ASSERT_TRUE(shader->find("filteredShadowNormal(wp, N, cosLight, u_quality >= 2, u_shadowSkip)") != std::string::npos);
+            ASSERT_TRUE(shader->find("shadowProject(wp + shadowNormalOffset(n, cosLight, u_shadowTexel, wide))") !=
                         std::string::npos);
+            ASSERT_TRUE(shader->find("uniform float u_shadowSkip;") != std::string::npos);
+            ASSERT_TRUE(shader->find("0.5 * skip * length(row2)") != std::string::npos);
+            ASSERT_TRUE(shader->find("u_shadowSoftness >") == std::string::npos);
             ASSERT_TRUE(shader->find("highp float texelWorld = shadowTexelWorld(texel);") != std::string::npos);
             ASSERT_TRUE(shader->find("(kernelTexels + 1.5) * grazing") != std::string::npos);
             ASSERT_TRUE(shader->find("smoothstep(0.02, 0.22, cosLight)") != std::string::npos);
@@ -1586,7 +1589,7 @@ void run_cpu_tests() {
             ASSERT_TRUE(shader->find("float pxWorld = length(fwidth(v_worldPos));") != std::string::npos);
             ASSERT_TRUE(shader->find("pbrBand(105.0, pxWorld)") != std::string::npos);
         }
-        ASSERT_TRUE(webgl_pbr.find("if (u_useShadowDynMap != 0) texel = max(texel, u_shadowDynTexel);") !=
+        ASSERT_TRUE(webgl_pbr.find("shadowNormalOffset(n, cosLight, u_shadowDynTexel, wide)") !=
                     std::string::npos);
         // Ground and bake noise is band-limited at half a cycle per pixel (or bake texel).
         for (const auto* shader : {&desktop_land, &webgl_land}) {
@@ -1615,13 +1618,13 @@ void run_cpu_tests() {
         for (const auto* shader : {&webgl_land, &webgl_pbr}) {
             ASSERT_TRUE(shader->find("precision highp sampler2DShadow;") != std::string::npos);
             ASSERT_TRUE(shader->find("uniform sampler2DShadow u_shadowDynMap;") != std::string::npos);
-            ASSERT_TRUE(shader->find("shadowPcf5(u_shadowDynMap, proj.xy, zDyn, u_shadowDynTexel)") != std::string::npos);
+            ASSERT_TRUE(shader->find("shadowPcf5(u_shadowDynMap, dynProj.xy, zDyn, u_shadowDynTexel)") != std::string::npos);
             ASSERT_TRUE(shader->find("w0.x * w0.y * texture(depthMap,") != std::string::npos);
             ASSERT_TRUE(shader->find("return vis * (1.0 / 9.0);") != std::string::npos);
             ASSERT_TRUE(shader->find("return vis * (1.0 / 64.0);") != std::string::npos);
             ASSERT_TRUE(shader->find("shadowPcf3(u_shadowMap, proj.xy, z, u_shadowTexel)") != std::string::npos);
             ASSERT_TRUE(shader->find("shadowPcf5(u_shadowMap, proj.xy, z, u_shadowTexel)") != std::string::npos);
-            ASSERT_TRUE(shader->find("shadowPcf3(u_shadowDynMap, proj.xy, zDyn, u_shadowDynTexel)") != std::string::npos);
+            ASSERT_TRUE(shader->find("shadowPcf3(u_shadowDynMap, dynProj.xy, zDyn, u_shadowDynTexel)") != std::string::npos);
             ASSERT_TRUE(shader->find("vec2( 0.65,  0.25) * ds") == std::string::npos);
             ASSERT_TRUE(shader->find("return min(staticSh, dynSh);") != std::string::npos);
         }
@@ -2297,15 +2300,16 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
 
         ASSERT_TRUE(renderer.renderer_3d() != nullptr);
         // Project WebGL2 High VRAM from Desktop High EXT 1024x256 at native 1080p with split shadows:
-        // WebGL2 High uses 2048 static shadow map vs Desktop 4096 (-48 MiB) + 1024 dynamic ant shadow map (+4 MiB),
+        // WebGL2 High uses 2048 static shadow map vs Desktop 4096 (-48 MiB) + 2048 dynamic ant shadow map (+16 MiB),
         // kMaxWebSlots (20) vs kMaxDesktopSlots (26) mask slots (-17.1 MiB), 512x512x20 RGBA8 + mipmaps
         // baked_land_array_ (+26.67 MiB). Select MSAA after accounting for both depth maps.
         const uint64_t desktop_vram = renderer.renderer_3d()->approx_vram_bytes();
         const uint64_t shadow_savings =
             (4096ull * 4096ull - static_cast<uint64_t>(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false)) *
                                  static_cast<uint64_t>(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false))) * 4ull;
-        const uint64_t dyn_shadow_bytes = Renderer3D::web_dyn_shadow_vram_bytes();
-        ASSERT_EQ(dyn_shadow_bytes, 4ull * 1024ull * 1024ull);
+        const uint64_t dyn_shadow_bytes = Renderer3D::web_dyn_shadow_vram_bytes(
+            Renderer3D::web_dyn_shadow_size_for(GraphicsQuality::High, false));
+        ASSERT_EQ(dyn_shadow_bytes, 16ull * 1024ull * 1024ull);
         const int64_t mask_slot_bytes =
             static_cast<int64_t>(TerrainRenderer3D::kChunkTexSize) *
             static_cast<int64_t>(TerrainRenderer3D::kChunkTexSize) * 4ll;
