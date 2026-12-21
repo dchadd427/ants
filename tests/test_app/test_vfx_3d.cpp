@@ -510,7 +510,7 @@ void run_cpu_tests() {
         ASSERT_TRUE(vfx.overlay_discs.empty());
     } TEST_END();
 
-    TEST_CASE("PlacingFire focuses through the held lens in all eight directions and respects target fog") {
+    TEST_CASE("PlacingFire ignites without light beams in all eight directions and respects target fog") {
         ants::app::SceneList scene{};
         scene.map_width = scene.map_height = 32u;
         auto& ant = scene.ants.emplace_back();
@@ -536,41 +536,24 @@ void run_cpu_tests() {
             const float fx = 15.4844f + std::round(sn);
             const float fz = 12.8019f + std::round(cs);
             fog.fog_visibility.assign(32u * 32u, static_cast<uint8_t>(ants::sim::TileVisibility::Visible));
-            for (const uint32_t elapsed : {400u, 1380u}) {
+            for (const uint32_t elapsed : {400u, 640u, 1280u, 1380u}) {
                 ant.clip_elapsed_ms = elapsed;
                 collect();
                 ASSERT_TRUE(frame.lightning_beams.empty());
             }
             ant.clip_elapsed_ms = 920u;
             collect();
-            ASSERT_EQ(frame.lightning_beams.size(), 4u);
-            ASSERT_EQ(frame.counts.lightning_beams, 0u);
-            const auto& incoming = frame.lightning_beams.front();
-            ASSERT_GT(incoming.y0, incoming.y1);
-            ASSERT_NEAR(incoming.x1, 15.5f + 1.344f * (0.012f * cs + 0.648f * sn), 1e-5f);
-            ASSERT_NEAR(incoming.y1, 1.344f * 0.414093f, 1e-5f);
-            ASSERT_NEAR(incoming.z1, 12.66f + 1.344f * (0.648f * cs - 0.012f * sn), 1e-5f);
-            for (const auto& beam : frame.lightning_beams) {
-                ASSERT_NEAR(beam.strike_x, fx, 1e-5f);
-                ASSERT_NEAR(beam.strike_z, fz, 1e-5f);
-                ASSERT_EQ(beam.fog_exempt, 0.0f);
-                ASSERT_GT(beam.a, 0.0f);
-                if (&beam == &incoming) continue;
-                ASSERT_GT(beam.w0, beam.w1);
-                ASSERT_GT(beam.y0, 0.35f);
-                ASSERT_EQ(beam.x0, incoming.x1);
-                ASSERT_EQ(beam.y0, incoming.y1);
-                ASSERT_EQ(beam.z0, incoming.z1);
-                ASSERT_NEAR(beam.x1, fx, 1e-5f);
-                ASSERT_NEAR(beam.y1, 0.028f, 1e-5f);
-                ASSERT_NEAR(beam.z1, fz, 1e-5f);
-            }
+            ASSERT_EQ(frame.counts.fire_preignitions, 1u);
+            ASSERT_TRUE(frame.lightning_beams.empty());
+            const float lens_x = 15.5f + 1.344f * (0.012f * cs + 0.648f * sn);
+            const float lens_z = 12.66f + 1.344f * (0.648f * cs - 0.012f * sn);
             bool glint = false, core = false, spark = false;
             for (const auto& bb : frame.additive_billboards) {
                 ASSERT_EQ(bb.fog_exempt, 0.0f);
                 if (bb.kind == 3.0f && bb.a > 0.0f) spark = true;
                 if (bb.kind != 2.0f || bb.a <= 0.0f) continue;
-                if (bb.x == incoming.x1 && bb.y == incoming.y1 && bb.z == incoming.z1) glint = true;
+                if (std::abs(bb.x - lens_x) < 1e-5f && std::abs(bb.y - 1.344f * 0.414093f) < 1e-5f &&
+                    std::abs(bb.z - lens_z) < 1e-5f) glint = true;
                 if (std::abs(bb.x - fx) < 1e-5f && bb.y == 0.04f && std::abs(bb.z - fz) < 1e-5f) core = true;
             }
             ASSERT_TRUE(glint && core && spark);
