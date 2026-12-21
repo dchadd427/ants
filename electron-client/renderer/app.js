@@ -9512,7 +9512,7 @@
         }
         const messages = {
           username: 'Choose a different username. Start and end with a letter or digit.',
-          password: 'Use a password of 12?128 characters.',
+          password: 'Use a password of 12-128 characters.',
           credentials: 'Incorrect username or password.',
           taken: 'That username is taken. Try another.',
           rate: 'Too many attempts. Wait a few minutes and try again.',
