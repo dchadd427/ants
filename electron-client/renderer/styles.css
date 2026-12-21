@@ -2304,16 +2304,7 @@ button.ping-bars:focus-visible {
   border-color: transparent;
 }
 .rules-bar .teams-toggle-btn { padding-inline: 2px; }
-#lobbyMapChip { text-align: left; color: var(--gold); }
-#lobbyMapChip:enabled:hover, .rule-box:focus-within { border-color: var(--gold); }
-#lobbyMapName {
-  line-height: 30px;
-  font-size: 13px;
-  font-weight: 800;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+.rule-box:focus-within { border-color: var(--gold); }
 .lobby-config-panel > * { flex-shrink: 0; }
 .lobby-config-panel .launch-footer { margin-top: 0; padding-block: 6px; }
 .launch-info-left { overflow-wrap: anywhere; }
@@ -5739,6 +5730,18 @@ body.is-gamepad-active :focus-visible {
   }
 }
 
+@media (min-width: 1101px) and (min-height: 501px) {
+  /* Give spare height to chat while preserving the saved splitter position. */
+  #viewLobby:not(.hidden) ~ #chatFull { height: clamp(176px, 100dvh - 670px, 440px); }
+  .lobby-grid { flex: none; align-items: start; }
+  .lobby-config-panel, .selected-map-card { flex: none; }
+  .selected-map-media { flex: none; width: min(100%, 25vh, 250px); }
+}
+
+@container (min-width: 580px) and (max-width: 704px) {
+  .rules-bar { grid-template-columns: 1.15fr 1.1fr 1.2fr .8fr 1fr; }
+}
+
 /* Compact desktop rooms share one scrollport above chat. Size the row from
    its contents even when a saved sidebar width forces the map below it. */
 @media (min-width: 769px) and (max-width: 1100px) and (min-height: 501px) {
@@ -5774,23 +5777,20 @@ body.is-gamepad-active :focus-visible {
   }
   .nav-right > #devServerBadge:not(.hidden) { display: inline-block !important; }
   .lobby-stage { container-type: inline-size; }
-  @container (max-width: 1080px) {
-    .room-header {
-      display: grid;
-      grid-template-columns: auto 1fr auto;
-      padding: 6px 10px;
-      gap: 5px 8px;
-    }
-    .room-title-block { display: contents; }
-    .room-title-text { grid-column: 1 / 3; }
-    .lobby-host-card { justify-self: end; }
-    .room-code-pill { grid-column: 1; grid-row: 2; }
-    .room-header-actions { grid-column: 2 / -1; grid-row: 2; justify-self: end; }
-    .room-name-row, .room-header-actions { flex-wrap: nowrap; }
-    .lobby-title-input { min-width: 0; }
-    #lobbyTitle { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-    .room-name-row .badge { flex: none; }
+  .room-header {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    padding: 6px 10px;
+    gap: 5px 8px;
   }
+  .room-title-block { display: contents; }
+  .room-title-text { grid-column: 1 / 3; }
+  .lobby-host-card { justify-self: end; }
+  .room-code-pill { grid-column: 1; grid-row: 2; }
+  .room-header-actions { grid-column: 2 / -1; grid-row: 2; justify-self: end; flex-wrap: nowrap; }
+  .lobby-title-input { field-sizing: content; flex: 1 1 auto; min-width: 130px; max-width: min(100%, 580px); }
+  #lobbyTitle { overflow-wrap: anywhere; }
+  .room-name-row .badge { flex: none; }
   @container (max-width: 600px) {
     .room-header { padding-inline: 5px; gap: 4px; }
     .room-code-pill, .room-header-actions, .room-name-row { gap: 3px; }

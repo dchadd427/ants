@@ -8,7 +8,7 @@ from playwright.sync_api import Error, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 SIZES = [
-    (950, 746), (900, 700), (880, 680), (960, 780), (961, 680),
+    (950, 746), (900, 700), (880, 680), (960, 1080), (960, 780), (961, 680),
     (1020, 700), (1024, 768), (1100, 780),
     (1280, 800), (1440, 900), (1920, 1080),
 ]
@@ -74,11 +74,18 @@ host => {
   }
   separate('#viewLobby, #chatFull', 2);
   separate('.room-header, .lobby-config-panel, .lobby-map-panel', 3);
-  separate('#seatGrid .seat-card, .rules-bar .rule-box, .launch-footer', 11);
-  if (all('.rules-bar .rule-box').length !== 6 || !lobbyMapName.textContent ||
-      rect(lobbyMapChip).top !== rect(lobbyTeamsToggle.closest('.rule-box')).top ||
-      rect(seatGrid).top < rect(lobbyMapChip).bottom)
-    throw Error('Expected inline map and rule chips above seats');
+  separate('#seatGrid .seat-card, .rules-bar .rule-box, .launch-footer', 10);
+  const rules = rect(document.querySelector('.rules-bar'));
+  const footer = rect(document.querySelector('.launch-footer'));
+  if (all('.rules-bar .rule-box').length !== 5 || document.querySelector('#lobbyMapChip') ||
+      rect(seatGrid).bottom > rules.top || rules.top - rect(seatGrid).bottom > 16 ||
+      footer.top < rules.bottom || footer.top - rules.bottom > 16)
+    throw Error('Expected seats, five compact rules and launch controls in sequence');
+  const titleNode = host ? lobbyTitleInput : lobbyTitle;
+  for (const node of [titleNode, roomCodeText, lobbyVisBadge, btnLeaveLobby]) {
+    if (node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight)
+      throw Error(name(node) + ' clipped');
+  }
   if (host ? lobbyStartLabel.textContent !== 'NUDGE PLAYERS' : lobbyReadyLabel.textContent !== 'READY UP')
     throw Error('Incorrect waiting action');
   separate('#lobbySelectedMapCard, .selected-map-actions', 2);
@@ -96,15 +103,26 @@ host => {
   if (devServerBadge.textContent.trim() !== 'DEV' || !devServerBadge.offsetWidth ||
       devServerBadge.scrollWidth > devServerBadge.clientWidth || rect(devServerBadge).right > innerWidth)
     throw Error('DEV label missing or clipped');
-  if (innerWidth <= 1280) {
-    separate('.room-title-text, #lobbyHostCard, #roomCodePill, .room-header-actions', 4);
-    const title = box('.room-title-text'), hostCard = rect(lobbyHostCard);
-    const code = rect(roomCodePill), actions = box('.room-header-actions');
-    const center = r => r.top + r.height / 2;
-    if (Math.abs(center(title) - center(hostCard)) > 1 ||
-        Math.abs(center(code) - center(actions)) > 1 ||
-        Math.abs(hostCard.right - actions.right) > 1 || box('.room-header').height > 108)
-      throw Error('Expected two aligned header rows');
+  separate('.room-title-text, #lobbyHostCard, #roomCodePill, .room-header-actions', 4);
+  const title = box('.room-title-text'), hostCard = rect(lobbyHostCard);
+  const code = rect(roomCodePill), actions = box('.room-header-actions');
+  const center = r => r.top + r.height / 2;
+  if (Math.abs(center(title) - center(hostCard)) > 1 ||
+      Math.abs(center(code) - center(actions)) > 1 ||
+      Math.abs(hostCard.right - actions.right) > 1 || box('.room-header').height > 108)
+    throw Error('Expected two aligned header rows');
+  if (innerWidth === 960 || innerWidth === 1920) {
+    const key = host ? 'value' : 'textContent';
+    const original = titleNode[key];
+    titleNode[key] = 'W'.repeat(40);
+    separate('#lobbyTitle, #lobbyTitleInput, #lobbyVisBadge, #lobbyModeBadge, #lobbyHostCard, #roomCodePill, .room-header-actions', 6);
+    if (titleNode.scrollWidth > titleNode.clientWidth || rect(titleNode).left < 0 ||
+        rect(btnLeaveLobby).right > innerWidth)
+      throw Error('Long title or room actions clipped');
+    titleNode[key] = original;
+    if (rect(lobbySelectedMapCard).left < rect(seatGrid).right ||
+        box('.selected-map-actions').top - rect(lobbySelectedMapCard).bottom > 16)
+      throw Error('Expected map and actions together to the right of seats');
   }
   notifyReady();
   const toast = box('.toast');

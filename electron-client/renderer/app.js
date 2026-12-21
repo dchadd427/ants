@@ -7260,8 +7260,6 @@
     const map = getSelectedMapMetadata();
     const catalog = window.AntsMapCatalog;
 
-    $('lobbyMapName').textContent = map.displayName;
-    $('lobbyMapChip').title = map.displayName;
     card.classList.toggle('is-interactive', isLeader);
     card.classList.toggle('is-readonly', !isLeader);
     card.setAttribute('tabindex', isLeader ? '0' : '-1');
@@ -7542,13 +7540,11 @@
   }
 
   function updateLaunchSummary() {
-    const mapObj = findMapInCatalog(state.lobby.selectedMapName);
-    const mapLabel = mapObj ? mapObj.displayName : formatMapLabel(state.lobby.selectedMapName);
     const lightLabel = LIGHTING_LABELS[state.lobby.lighting] || 'Daylight';
     const fogPart = state.lobby.fog ? ' \u00b7 Fog of War' : '';
     const dispLabel = state.settings.displayMode === 'windowed' ? `Windowed ${state.settings.resolution}` : 'Fullscreen';
     $('launchSummaryText').textContent = dispLabel;
-    $('launchSummaryText').title = `${mapLabel} \u00b7 ${lightLabel}${fogPart} \u00b7 ${dispLabel}`;
+    $('launchSummaryText').title = `${lightLabel}${fogPart} \u00b7 ${dispLabel}`;
 
     const isConnected = state.lobby.connected;
     const isLeader = !isConnected || state.lobby.isLeader;
@@ -10933,7 +10929,6 @@
       });
     }
     const openMapPickerBtn = $('btnOpenMapPicker');
-    $('lobbyMapChip').addEventListener('click', openMapPickerModal);
     if (openMapPickerBtn) {
       openMapPickerBtn.addEventListener('click', () => openMapPickerModal());
     }

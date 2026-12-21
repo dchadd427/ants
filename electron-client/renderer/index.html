@@ -353,11 +353,17 @@
           <div class="split-2 lobby-grid">
             <div class="lobby-left-col">
               <div class="panel-box lobby-config-panel">
+                <div class="section-head" style="margin-bottom:0;">
+                  <div class="section-label">
+                    <span class="bar open"></span>
+                    <span>Colony Seats</span>
+                  </div>
+                  <span id="seatSummaryNote" class="section-note">1 Human &middot; 3 Open</span>
+                </div>
+
+                <div id="seatGrid" class="seat-grid"></div>
+
                 <div class="rules-bar" role="group" aria-label="Match rules">
-                  <button id="lobbyMapChip" class="rule-box" type="button">
-                    <span class="rule-label">Map</span>
-                    <span id="lobbyMapName"></span>
-                  </button>
                   <div class="rule-box">
                     <span class="rule-label">Teams</span>
                     <div id="lobbyTeamsToggle" class="teams-mode-toggle" role="group" aria-label="Team mode">
@@ -411,7 +417,7 @@
                 <div class="launch-footer">
                   <div class="launch-info">
                     <div class="launch-info-left">
-                      <span id="launchSummaryText">Treasure &middot; Fullscreen</span>
+                      <span id="launchSummaryText">Fullscreen</span>
                       <span id="launchStatusBadge" role="status" class="launch-status-ok">Returns to lobby on exit</span>
                     </div>
                     <span id="lobbyReadySummaryPill" class="ready-summary-pill hidden">Ready: 1 / 1</span>
@@ -424,16 +430,6 @@
                     <span class="unready-hint">Unready</span>
                   </button>
                 </div>
-
-                <div class="section-head" style="margin-bottom:0;">
-                  <div class="section-label">
-                    <span class="bar open"></span>
-                    <span>Colony Seats</span>
-                  </div>
-                  <span id="seatSummaryNote" class="section-note">1 Human &middot; 3 Open</span>
-                </div>
-
-                <div id="seatGrid" class="seat-grid"></div>
               </div>
             </div>
 
