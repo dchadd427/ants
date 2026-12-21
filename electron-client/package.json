@@ -90,6 +90,7 @@
         "filter": [
           "name_letters.js",
           "lobby_net.js",
+          "turnstile.js",
           "LibreFranklin-Medium.ttf",
           "topnav.css"
         ]

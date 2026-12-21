@@ -4169,6 +4169,15 @@
       return /^\/ws(?:\/[a-z0-9_-]{1,32})?$/.test(s) ? s : '/ws';
     };
 
+    if (!returningFromMatch && !seatKey && !state.lobby.starting && window.AntsTurnstile) {
+      const allowed = await window.AntsTurnstile.ensure(platform.isElectron);
+      if (connectSeq !== state.lobbyConnectSeq) return;
+      if (!allowed) {
+        state.lobby.connecting = false;
+        showToast('Verification failed. Please try again.', true);
+        return;
+      }
+    }
     let effectiveSeatKey = seatKey;
     let savedReturnWsPath = '';
     if (!effectiveSeatKey && code && typeof platform.takeLobbyReturnKey === 'function') {
@@ -8895,6 +8904,8 @@
       return null;
     }
     state.wsController = window.AntsHubReconnect.createHubWsController({
+      beforeConnect: platform.isElectron || !window.AntsTurnstile ? null
+        : () => state.lobby.starting || window.AntsTurnstile.ensure(false),
       createSocket: () => new WebSocket(buildHubWsUrl()),
       connectTimeoutMs: HUB_WS_CONNECT_TIMEOUT_MS,
       livenessTimeoutMs: HUB_WS_LIVENESS_TIMEOUT_MS,
@@ -8932,7 +8943,7 @@
     return state.wsController;
   }
 
-  function connectGlobalChat() {
+  function connectGlobalChat(verified = false) {
     if (state.moderated) return;
     if (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked()) {
       renderGlobalChatStatus('paused', 0);
@@ -8941,6 +8952,13 @@
     const ctrl = ensureWsController();
     if (ctrl) {
       ctrl.connect();
+      return;
+    }
+    if (!verified && typeof window !== 'undefined' && window.AntsTurnstile && !platform.isElectron && !state.lobby.starting) {
+      window.AntsTurnstile.ensure(false).then(ok => {
+        if (ok) connectGlobalChat(true);
+        else scheduleChatReconnect();
+      });
       return;
     }
     disconnectGlobalChat();
