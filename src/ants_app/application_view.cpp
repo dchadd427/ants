@@ -532,10 +532,23 @@ void Application::take_camera() {
     }
 }
 
+ViewportCamera Application::potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_top,
+                                        uint32_t map_w, uint32_t map_h, bool can_zoom) noexcept {
+    camera.zoom = can_zoom ? std::min(zoom::kIn, 2.0f * camera.zoom) : zoom::kNormal;
+    // Clamp the clear view so even the southernmost tile stays above the banner.
+    // Restore the full projection to draw scenery underneath the overlay.
+    const int32_t full_h = camera.viewport_h;
+    camera.viewport_h = std::clamp(banner_top - camera.view_y, 1, std::max(1, full_h));
+    camera.set_origin(focus.x - zoom::visible_exact(camera.viewport_w, camera.zoom) * 0.5,
+                      focus.y - zoom::visible_exact(camera.viewport_h, camera.zoom) * 0.5, map_w, map_h);
+    camera.viewport_h = full_h;
+    return camera;
+}
+
 // A frame of a replay: the model says where the view should be (Auto: it is locked on the biggest action and glides along with it; a zoom of the viewer's is followed by a glide back to the place, at
 // the viewer's zoom), and the minimap's ring shows the busiest place, whole while the camera follows it and dashed while it is Manual
 void Application::update_auto_camera(float dt) {
-    if (!replay_mode_ || !renderer_ || state_ != AppState::Playing) return;
+    if (!replay_mode_ || potg_active_ || !renderer_ || state_ != AppState::Playing) return;
     ViewportCamera& camera = renderer_->camera();
     const double view_w = zoom::visible_exact(camera.viewport_w, camera.zoom);
     const double view_h = zoom::visible_exact(camera.viewport_h, camera.zoom);
@@ -543,19 +556,12 @@ void Application::update_auto_camera(float dt) {
     camera_zoom_seen_ = camera.zoom;
     AutoCamera::Point out;
     const AutoCamera::Point middle{static_cast<double>(camera.x) + view_w / 2.0, static_cast<double>(camera.y) + view_h / 2.0};
-    if (potg_active_) {
-        if (replay_jumping_) return;
-        const double turn = static_cast<double>(sim_.current_tick()) + static_cast<double>(tick_accumulator_) * MatchReport::kTurnsPerSecond;
-        out = potg_focus(watched_report_.play, turn);
-        hud_.set_camera_ring(true, static_cast<int32_t>(out.x), static_cast<int32_t>(out.y), true);
-    }
-    if (potg_active_ || auto_camera_.step(static_cast<double>(std::min(dt, 0.25f)) * 1000.0, middle, zoomed, out)) {
+    if (auto_camera_.step(static_cast<double>(std::min(dt, 0.25f)) * 1000.0, middle, zoomed, out)) {
         const double ox = out.x - view_w / 2.0;
         const double oy = out.y - view_h / 2.0;
         const bool plain = camera.zoom == zoom::kNormal;
         camera.set_origin(plain ? std::floor(ox + 0.5) : ox, plain ? std::floor(oy + 0.5) : oy, current_level_.width(), current_level_.height());
     }
-    if (potg_active_) return;
     AutoCamera::Point hot;
     const bool shown = auto_camera_.hot_spot(hot);
     hud_.set_camera_ring(shown, static_cast<int32_t>(hot.x), static_cast<int32_t>(hot.y), auto_camera_.mode() == CameraMode::Auto);

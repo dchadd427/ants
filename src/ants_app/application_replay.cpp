@@ -705,7 +705,14 @@ void Application::run_replay(float dt) {
         sync_replay_dock_hud();
         return;
     }
-    tick_accumulator_ += dt * replay_speed_;
+    float speed = replay_speed_;
+    if (potg_active_) {
+        const double turn = turn_of(sim_) + static_cast<double>(tick_accumulator_) * MatchReport::kTurnsPerSecond;
+        speed = potg_speed(turn, watched_report_.play.peak_turn);
+        potg_overlay_.slow_motion = speed < 1.0f;
+    }
+    // World rendering and camera tracking share this scaled fraction of a tick.
+    tick_accumulator_ += dt * speed;
     while (tick_accumulator_ >= 0.050f) {
         tick_accumulator_ -= 0.050f;
         if (!replay_turn(true) || sim_.is_match_over()) break;
@@ -992,6 +999,13 @@ Application::PotgClip Application::potg_clip(const MatchReport::Play& play, uint
     const uint32_t action = std::max(play.end_turn, play.turn) - start;
     const uint32_t length = std::clamp(std::min(action, 20u * second) + 3u * second, 8u * second, 20u * second);
     return {start, start + std::min(total - start, length)};
+}
+
+float Application::potg_speed(double turn, uint32_t peak) noexcept {
+    // Hold for half a replay second, easing over half a second on either side.
+    const double distance = std::abs(turn - peak) / MatchReport::kTurnsPerSecond;
+    const double t = std::clamp((distance - 0.25) / 0.5, 0.0, 1.0);
+    return static_cast<float>(0.4 + 0.6 * t * t * (3.0 - 2.0 * t));
 }
 
 // Interpolate the winning seat's local action only. Fade events in and out over the maximum

@@ -1191,6 +1191,37 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(previous > Application::potg_focus(play, 440).x + 60.0);
     } TEST_END();
 
+    TEST_CASE("POTG doubles tactical zoom and centers the clear view even with a viewport inset") {
+        ViewportCamera view;
+        view.set_view({0, 20, 960, 520});
+        view.zoom = zoom::series(-2);
+        const auto top = ui_3d::compute_potg_overlay_layout(960, 540).banner.y;
+        const auto shot = Application::potg_camera(view, {960, 960}, top, 60, 60);
+        ASSERT_EQ(shot.zoom, 2.0f * view.zoom);
+        ASSERT_EQ(shot.viewport_h, view.viewport_h);
+        ASSERT_TRUE(std::abs((960 - shot.x) * shot.zoom - 480) <= 1);
+        ASSERT_TRUE(std::abs((960 - shot.y) * shot.zoom - static_cast<float>(top - view.view_y) / 2) <= 1);
+        view.zoom = 1.5f;
+        const auto edge = Application::potg_camera(view, {1904, 1904}, top, 60, 60);
+        ASSERT_EQ(edge.zoom, zoom::kIn);
+        ASSERT_TRUE(static_cast<double>(edge.x) + edge.visible_w() <= 1920);
+        ASSERT_TRUE(edge.view_y + (1904.0 - edge.y) * edge.zoom < top);
+        const auto corner = Application::potg_camera(view, {16, 16}, top, 60, 60);
+        ASSERT_EQ(corner.x, 0.0f);
+        ASSERT_EQ(corner.y, 0.0f);
+    } TEST_END();
+
+    TEST_CASE("POTG eases through fractional ticks and holds 0.4x across impact") {
+        ASSERT_EQ(Application::potg_speed(60, 100), 1.0f);
+        ASSERT_EQ(Application::potg_speed(85, 100), 1.0f);
+        ASSERT_EQ(Application::potg_speed(90, 100), 0.7f);
+        ASSERT_TRUE(Application::potg_speed(90.5, 100) < Application::potg_speed(90, 100));
+        for (int i = 95; i <= 105; ++i) ASSERT_EQ(Application::potg_speed(i, 100), 0.4f);
+        ASSERT_EQ(Application::potg_speed(110, 100), 0.7f);
+        ASSERT_EQ(Application::potg_speed(115, 100), 1.0f);
+        ASSERT_EQ(Application::potg_speed(160, 100), 1.0f);
+    } TEST_END();
+
     TEST_CASE("MR1.6b POTG clips use exact action turns, including the last connected turn and replay boundaries") {
         MatchStats st = empty_stats();
         add_kill(st, kill_of(500, 1, 0));
@@ -1539,6 +1570,11 @@ int main(int argc, char* argv[]) {
             ASSERT_FALSE(app.potg_overlay().summary_line.empty());
             ASSERT_FALSE(app.scorecard().is_open());
 
+            for (int i = 0; i < 600 && app.potg_active() && !app.potg_overlay().slow_motion; ++i) {
+                app.update_simulation(0.05f);
+            }
+            ASSERT_TRUE(app.potg_overlay().slow_motion);
+
             // Pressing Space skips straight to the Victory scorecard with Watch enabled
             press(app, SDLK_SPACE);
             ASSERT_FALSE(app.potg_active());
@@ -1547,6 +1583,18 @@ int main(int argc, char* argv[]) {
             ASSERT_TRUE(app.scorecard().is_open());
             ASSERT_TRUE(app.can_watch_play());
             ASSERT_TRUE(app.scorecard().watch_available());
+
+            // Esc remains immediate during slow motion on a rewatch.
+            app.watch_play(app.scorecard().report().play.watch_turn(),
+                           app.scorecard().report().play.tile_x,
+                           app.scorecard().report().play.tile_y);
+            for (int i = 0; i < 600 && app.potg_active() && !app.potg_overlay().slow_motion; ++i) {
+                app.update_simulation(0.05f);
+            }
+            ASSERT_TRUE(app.potg_overlay().slow_motion);
+            press(app, SDLK_ESCAPE);
+            ASSERT_FALSE(app.potg_active());
+            ASSERT_TRUE(app.scorecard().is_open());
 
             // Clicking Watch from the Victory scorecard re-enters POTG and transitions back automatically on clip end
             app.watch_play(app.scorecard().report().play.watch_turn(),

@@ -119,3 +119,11 @@ TINY.LVL, seed 5: Green, Red, Blue, Black; 3000 turns (2:30.0)
 With `--csv` the same lines come as a table (`time,turn,seat,name,order,x,y,ants,from_x,from_y,result`; the text cells are in quotes). A text that begins with `=`, `+`, `-` or `@` (a name in someone else's file could) gets a `'` in front, so that a spreadsheet shows it as text and never takes it for a formula.
 
 A **special** order is what the ant's type does with it ([`CONTROLS.md`](CONTROLS.md#mouse-controls), [`GAMEPLAY.md`](GAMEPLAY.md#special-abilities)): a Bomber plants a bomb at the place or defuses one, a Fire ant lights a fire wall or puts out a blaze, a Swimmer digs a bridge on water or demolishes one, a Thief raids a hill. For a group of workers, combat ants or mixed ants it is a plain move. After the table the tool counts the special orders by the type of ant that got them: "special orders by ant type: Bomber 12, Swimmer 3" is how to see at once whether a player bombed with bombers and dug bridges with swimmers.
+
+## Highlight playback
+
+Play of the Game follows the selected fight at twice the replay zoom, capped at 2x. The tactical HUD stays hidden. The camera centers the action between the top of the world view and the banner. At map edges the clear part of the view determines the camera limits, so the bottom row stays visible. Each frame uses a temporary camera to preserve the viewer's zoom on exit.
+
+Playback eases from normal speed starting 0.75 seconds before the peak. It holds 0.4x from 0.25 seconds before impact through 0.25 seconds after, then returns to normal by 0.75 seconds after impact. These times use the recording clock. The SLOW-MO badge follows the slowdown. The camera and world use the same fractional tick. Space and Esc skip directly to the scorecard.
+
+The match report tests cover zoom, map edges, banner clearance, fractional playback speed and skipping. The scorecard tests check badge visibility.
