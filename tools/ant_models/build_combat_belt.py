@@ -98,6 +98,8 @@ def sculpt():
     box((0, 0, -0.0305), (0.19, 0.021, 0.069), BRASS, 0.005)
     box((0, 0, 0.004), (0.146, 0.009, 0.005), BRASS, 0.002)
 
+    strap = pieces
+    pieces = []
     for i, t in enumerate((0.202, 0.324, 0.439)):
         frame = drape(t)
         length = 0.119 + i * 0.004
@@ -116,11 +118,18 @@ def sculpt():
             for n in range(3):
                 box((sign * (0.033 + n * 0.013), length * 0.23, h + 0.010), (0.009, 0.003, 0.003), THREAD)
 
-    arm = pieces
+    pouches = pieces
     pieces = []
+    # Local Z is the outward normal at each seat. Turn the lower pouches
+    # around it before applying the drape, keeping their hinges above the snaps.
+    lower = set()
     for angle in (-131, -49, 49, 131):
         rotate = Matrix.Rotation(radians(angle), 4, "Z")
-        pieces.extend((bm, m, rotate @ local) for bm, m, local in arm)
+        pieces.extend((bm, m, rotate @ local) for bm, m, local in strap)
+        for bm, material, seat in pouches:
+            if abs(angle) > 90:
+                lower.add(len(pieces))
+            pieces.append((bm, material, rotate @ seat))
 
     frame = Matrix.Identity(4)
     box((0, 0, 0.037), (0.216, 0.212, 0.125), EDGE, 0.024)
@@ -140,7 +149,7 @@ def sculpt():
         matrix=Matrix.Translation((0, 0, 0.138)) @ Matrix.Diagonal((0.042, 0.042, 0.025, 1)),
     )
     add(bm, BRASS)
-    return pieces
+    return pieces, lower
 
 
 def unwrap(bm, material):
@@ -187,7 +196,7 @@ def unwrap(bm, material):
 
 def build():
     register_item_materials()
-    pieces = sculpt()
+    pieces, lower = sculpt()
     points = np.array([transform @ v.co for bm, _, transform in pieces for v in bm.verts])
     # Match item 62's original XZ bounds, leave the approved rise intact.
     fit = Matrix.Diagonal((0.4413442 / max(points[:, 0]), 0.39425093 / max(points[:, 1]), 1, 1))
@@ -202,7 +211,7 @@ def build():
         offset += len(bm.verts)
     tree = BVHTree.FromPolygons(points.tolist(), polygons)
     rays = [Vector((np.cos(i * 2.4), np.sin(i * 2.4), (i + 1) / 14)).normalized() for i in range(32)]
-    for bm, material, transform in pieces:
+    for index, (bm, material, transform) in enumerate(pieces):
         uv = unwrap(bm, material)
         shade = {}
         for v in bm.verts:
@@ -211,7 +220,9 @@ def build():
             rotate = n.to_track_quat("Z", "Y")
             hits = [tree.ray_cast(origin, rotate @ ray, 0.045)[3] for ray in rays]
             shade[v] = 1 - 0.76 * sum(1 - d / 0.045 for d in hits if d is not None) / len(rays)
-        world = fit @ transform
+        # Preserve the original baked tint and triangle diagonals on rotated parts.
+        original = fit @ transform
+        world = original @ Matrix.Diagonal((-1, -1, 1, 1)) if index in lower else original
         normal_matrix = world.to_3x3().inverted().transposed()
         for face in bm.faces:
             corners = []
@@ -221,6 +232,9 @@ def build():
                 corners.append((x, z, -y, nx, nz, -ny, *uv(face, v), shade[v]))
             # BMesh can change the start loop and face order between processes.
             start = corners.index(min(corners))
+            if index in lower:
+                keys = [(x, z, -y) for x, y, z in (original @ v.co for v in face.verts)]
+                start = keys.index(min(keys))
             corners = corners[start:] + corners[:start]
             for i in range(2, len(corners)):
                 groups[material].extend((corners[0], corners[i - 1], corners[i]))

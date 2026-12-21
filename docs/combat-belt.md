@@ -12,8 +12,8 @@ python tests/scripts/test_ant_models.py
 
 ## Variant B for #594
 
-Four curved arms carry three pouches each. The original 9,180 triangles and
-three 512-square PBR maps are unchanged. Crossed leather straps, webbing,
+Four curved arms carry three pouches each. The belt retains its 9,180 triangles
+and three byte-identical 512-square PBR maps. Crossed leather straps, webbing,
 stitching and brass rivets add 4,848 triangles for a total of 14,028.
 The pickup and flower reveal share the asset. Scale and sprite offsets stay
 in `SCULPTED_POWERUP_METRICS`.
@@ -25,8 +25,15 @@ after tilt and raises the lowest point to Y = 0.018. Rotation about Y
 preserves that clearance throughout the spin. The renderer applies its
 usual bounding-box adjustment and hover separately.
 
-The standalone bounds are (-0.44134, 0.018, -0.53004) to
-(0.44134, 0.80668, 0.24072). A positive-area overlap check in source
+The lower arms (±131 degrees) originally repeated the upper arms with their
+flaps upside down. Each lower pouch now turns 180 degrees around its own
+outward normal, including the snaps and stitching. Turning before fitting
+rescaled the belt and produced 227 coplanar pairs. The builder now preserves
+the original fit, baked tint, UVs and triangle diagonals, then applies the
+turn in pouch space. The seat centers stay fixed while the outer edges move.
+
+The standalone bounds are (-0.44706, 0.018, -0.53004) to
+(0.44706, 0.80668, 0.24141). A positive-area overlap check in source
 coordinates at plane tolerance 1e-6 found 216 inherited coplanar triangle
 pairs and zero added pairs. Staggered strap ends meet the belt in all four
 quadrants. The rivet rims use separate UV strips to avoid collapsed UVs.

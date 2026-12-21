@@ -2453,8 +2453,9 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
                     self.assertGreaterEqual(info["triangles"], 5900, f"{pid} {lod_name} sculpted triangle count")
                     if pid == "pu_comb":
                         # The Y spin preserves the lowest point of the tilted straps.
-                        np.testing.assert_allclose(info["bbox_min"], [-0.44134, 0.018, -0.53004], atol=1e-4)
-                        np.testing.assert_allclose(info["bbox_max"], [0.44134, 0.80668, 0.24072], atol=1e-4)
+                        # The flipped lower pouches extend past the original side bounds.
+                        np.testing.assert_allclose(info["bbox_min"], [-0.44706, 0.018, -0.53004], atol=1e-4)
+                        np.testing.assert_allclose(info["bbox_max"], [0.44706, 0.80668, 0.24141], atol=1e-4)
                         self.assertEqual(info["triangles"], 9180 + 4848)
                         self.assertLessEqual(info["vertices"], 17000)
                         points = np.vstack([p.positions for p in sc.all_parts()])
