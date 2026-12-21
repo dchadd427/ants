@@ -2150,10 +2150,11 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(ms.hub_chat().unread_count(), 0u);
 
         lm.starting = true;
+        lm.readiness_hint = "Starting - waiting for players...";
         ms.set_lobby_room_meta(lm);
         rec.clear();
         ms.render(rec, meta, 1280, 720, true);
-        ASSERT_TRUE(rec.has_text_substr("waiting for Web players"));
+        ASSERT_TRUE(rec.has_text_substr("waiting for players"));
     } TEST_END();
 
     // 13. Track 3 (#15) Default Empty Seats + #48 Play Offline breadcrumb + Protocol 32 LobbyDirectory title parsing & privacy

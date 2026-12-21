@@ -43,7 +43,7 @@ MACHINERY = (".github/workflows/**", "tests/scripts/break_checks.py", "tests/scr
 PAGES = ("web/*.html", "web/*.js", "web/*.css", "web/front/*.js", "web/front/*.css", "web/site/*")
 # What the checks of the site run on and read besides the pages: the fake browser and its stand-ins, the byte budgets, the lists of what the image carries
 RIG = ("tests/scripts/quiet_time.js", "tests/scripts/fake_hub.js", "tests/scripts/fake_media.js", "tests/scripts/mini_websocket.js",
-       "tools/size_limits*.py", "Dockerfile", "build_web.sh", "build_site.sh")
+       "tools/size_limits*.py", "Dockerfile", "scripts/build_web.sh", "scripts/build_site.sh")
 MAPMAKER_NODE = ("tests/scripts/web_mapmaker_bail.js", "tests/scripts/web_mapmaker_fake_dom.js", "tests/scripts/web_mapmaker_extended.js", "tests/scripts/quiet_time.js")
 # The byte budgets that the module of a class reads; and what test_web_wake_lock loads, for the modules that take their helpers from it
 SIZES = ("tools/size_limits*.py",)
@@ -76,7 +76,7 @@ MAP = {
     "test_web_game_menu.TheScrollingMutants": GAME_MENU,
     "test_web_game_menu.TheStyleMutants": GAME_MENU,
     "test_web_hub_here.TheChecksAreNotVacuous": ("tests/scripts/test_web_hub_here.py", "tests/data/hub_here*mutants.json", "asset_catalog/index.html", "tests/scripts/site_pages.py",
-                                                 "tests/scripts/web_hub_here_check.js") + PAGES + ("Dockerfile", "build_site.sh"),
+                                                 "tests/scripts/web_hub_here_check.js") + PAGES + ("Dockerfile", "scripts/build_site.sh"),
     "test_web_likes.TheChecksAreNotVacuous": ("tests/scripts/test_web_likes.py", "tests/data/replay_likes*mutants.json", "web/replay_likes.js", "web/history_page.js",
                                               "tests/scripts/web_likes_check.js", "tests/scripts/web_history_check.js") + WAKE_LOCK_HELPERS,
     "test_web_lobby_net.TheBudgetChecksAreNotVacuous": lobby_net("lobby_budget"),
@@ -107,7 +107,7 @@ MAP = {
     "test_web_shapes.TheMutantsOfThePicker": ("tests/scripts/test_web_shapes.py", "tests/data/shape_picker*mutants.json", "web/shape_picker.js", "web/shapes.js",
                                               "tests/scripts/web_shape_picker_check.js"),
     "test_web_shapes.TheMutantsOfTheTable": ("tests/scripts/test_web_shapes.py", "tests/data/shape_table*mutants.json", "web/**", "src/**/*.cpp", "include/**/*.hpp", "Dockerfile",
-                                             "build_web.sh", "tests/scripts/test_web_aspect_default.py", "tests/scripts/web_aspect_key_check.js", "tests/scripts/web_game_menu_check.js",
+                                             "scripts/build_web.sh", "tests/scripts/test_web_aspect_default.py", "tests/scripts/web_aspect_key_check.js", "tests/scripts/web_game_menu_check.js",
                                              "tests/scripts/web_shape_picker_check.js") + BROWSER_RIG,
     "test_web_site_hooks.TheChecksAreNotVacuous": ("tests/scripts/test_web_site_hooks.py", "tests/data/web_site_hooks*mutants.json", "web/site/*", "web/site_hooks.js",
                                                    "tests/scripts/web_site_hooks_check.js", "tests/scripts/site_pages.py", "tests/scripts/test_web_game.py") + WAKE_LOCK_HELPERS,

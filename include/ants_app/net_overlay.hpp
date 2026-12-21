@@ -29,6 +29,7 @@
 // A text that has a player's name in it is cut at the NAME ("A very long na..." in the place of the name) until it fits the width that the caller gives (a name has up to 32 characters, and the
 // overlay of the original's picture is 442 pixels wide): every line and every label fits, whatever the name is.
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -69,6 +70,9 @@ struct NetOverlayInput {
     uint16_t pause_left_s{0xFFFF};
     uint8_t no_bot_votes{0};
     bool bot_vote{false};
+    unsigned difficulty{0}; // 0 hides the selector, 1..3 Easy through Hard
+    struct Replacement { std::string name, bot; };
+    std::vector<Replacement> replacements;
     std::string wait_key{"F2"};
     std::string continue_key{"F3"};
     bool vote_open{false};
@@ -95,6 +99,7 @@ struct NetOverlayVote {
     bool keep_pressed{false};        // this player's choice, shown as a pressed button
     bool go_on_pressed{false};
     std::string no_bot;
+    unsigned difficulty{0};
     bool no_bot_pressed{false};
 };
 
@@ -139,6 +144,7 @@ struct NetOverlayMetrics {
     int32_t keep_w{0};
     int32_t go_on_w{0};
     int32_t no_bot_w{0};
+    bool difficulty{false};
     bool modal{false};
 };
 
@@ -153,13 +159,14 @@ struct NetOverlayLayout {
     LayoutRect keep;                 // the buttons; each label is centred in its button
     LayoutRect go_on;
     LayoutRect no_bot;
+    std::array<LayoutRect, 3> levels{};
     int32_t keep_text_x{0};
     int32_t go_on_text_x{0};
     int32_t button_text_y{0};
 };
 NetOverlayLayout net_overlay_layout(const LayoutRect& view, const NetOverlayMetrics& metrics, bool with_vote);
 
-enum class DisconnectAction : uint8_t { None, Wait, Continue, NoBot, Leave };
+enum class DisconnectAction : uint8_t { None, Wait, Continue, NoBot, Leave, Easy, Medium, Hard };
 
 struct DisconnectPress {
     bool captured{false};

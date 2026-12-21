@@ -45,7 +45,7 @@ class TheText(unittest.TestCase):
         locations = re.findall(r"^\s*location\s+(.*?)\s*\{", CONF, re.M)
         self.assertEqual([l for l in locations if "hub" in l].count("= /hub/ws"), 1)
         self.assertEqual(sorted(l for l in locations if "hub" in l and "/hub/pic" not in l and "/hub/img/" not in l and "/hub/ai" not in l and "/hub/discord" not in l and "/hub/shards" not in l),                       # (the pages of the login and the admin's gate are tests/scripts/test_nginx_hub_login.py, the like gate's is tests/scripts/test_nginx_replay_counts.py, the pictures' door test_nginx_hub_pic.py, the images' two doors test_nginx_hub_img.py, the doors of the AI keys test_nginx_hub_ai.py, the Discord bridge test_hub_discord_bridge.py, and the shard directory test_hub_shards.py)
-                         sorted(["= /hub/ws", "@hub_off", "= /hub/login", "= /hub/login/confirm", "= /hub/callback", "= /hub/me", "= /hub/settings", "= /hub/logout", "= /hub/forget", "= /hub/active-match", "= /hub/desktop/start", "= /hub/desktop/poll", "= /hub/desktop/me", "= /hub/desktop/logout", "= /hub/desktop/active-match", "@hub_page_off", "@hub_page_limit", "@hub_page_site", "= /hub/admin/gate", "= /hub/game/gate", "= /hub/likes/gate", "= /hub/admin/api", "^~ /hub/admin/api/", "= /hub/a", "/hub/", "~* ^/hub/.*\\.(html|css|js|txt)$"]))        # (the last two are the plain 404 of every other address under /hub/ and of a file of a page's kind or a text file there, tests/scripts/test_nginx_headers.py and web_routes_check.py run them; /hub/ has no ^~ so that the regular expressions of the pictures and images are tried first)
+                         sorted(["= /hub/ws", "= /hub/config", "@hub_off", "= /hub/login", "= /hub/login/confirm", "= /hub/callback", "= /hub/me", "= /hub/settings", "= /hub/logout", "= /hub/forget", "= /hub/active-match", "= /hub/desktop/start", "= /hub/desktop/poll", "= /hub/desktop/me", "= /hub/desktop/logout", "= /hub/desktop/active-match", "@hub_page_off", "@hub_page_limit", "@hub_page_site", "= /hub/admin/gate", "= /hub/game/gate", "= /hub/likes/gate", "= /hub/admin/api", "^~ /hub/admin/api/", "= /hub/a", "/hub/", "~* ^/hub/.*\\.(html|css|js|txt)$"]))        # (the last two are the plain 404 of every other address under /hub/ and of a file of a page's kind or a text file there, tests/scripts/test_nginx_headers.py and web_routes_check.py run them; /hub/ has no ^~ so that the regular expressions of the pictures and images are tried first)
         self.assertTrue(HUB and OFF)
 
     def test_only_a_get_without_a_query_goes_through_and_the_checks_come_first(self):
@@ -106,7 +106,7 @@ class TheText(unittest.TestCase):
     def test_only_these_headers_go_on(self):
         self.assertIn("proxy_pass_request_headers off;", HUB)
         sent = re.findall(r"proxy_set_header ([A-Za-z-]+) ", HUB)
-        self.assertEqual(sorted(sent), sorted(["Upgrade", "Connection", "Host", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Origin", "Cookie", "Authorization", "Sec-Fetch-Site", "X-Client-Address", "Content-Length"]))
+        self.assertEqual(sorted(sent), sorted(["Upgrade", "Connection", "Host", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Origin", "Cookie", "Authorization", "Sec-Fetch-Site", "X-Ants-Guest", "X-Client-Address", "Content-Length"]))
         self.assertIn("proxy_set_header X-Client-Address $remote_addr;", HUB)
         self.assertIn("proxy_set_header Origin $http_origin;", HUB)
         self.assertIn("proxy_set_header Authorization $hub_ws_authorization;", HUB)
@@ -246,7 +246,7 @@ class TheBlockRuns(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.rig = hub_rig.Rig(sockets_per_address=100)
+        cls.rig = hub_rig.Rig(sockets_per_address=100, guest_joins_per_minute=200)
         cls.rig.__enter__()
         cls.tmp = tempfile.mkdtemp(prefix="ants_hub_nginx.")
         try:
@@ -267,6 +267,7 @@ class TheBlockRuns(unittest.TestCase):
         port = free_port()
         zones = "\n  ".join(
             re.findall(r"limit_(?:conn|req)_zone \$binary_remote_addr zone=ants_hub_(?:conn|req):[^;]+;", HEAD)
+            + ["map $http_cookie $ants_guest {%s}" % stats.block_of(HEAD, "map $http_cookie $ants_guest ")]
             + ["map $http_cookie $hub_cookie_session {%s}" % stats.block_of(HEAD, "map $http_cookie $hub_cookie_session ")]
             + ['map "$http_origin|$http_cookie|$http_sec_fetch_site|$http_authorization" $hub_ws_authorization {%s}' % stats.block_of(HEAD, 'map "$http_origin|$http_cookie|$http_sec_fetch_site|$http_authorization" $hub_ws_authorization ')]
         )

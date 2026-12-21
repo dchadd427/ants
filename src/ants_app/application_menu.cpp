@@ -570,6 +570,7 @@ bool Application::start_takeover_connect(uint8_t seat, const net::SeatKey& key) 
         menu_connection_failed(err);
         return false;
     }
+    if (use_ui_3d()) net_->enable_lobby_handoff();
     menu_conn_.stage = MenuConnection::Stage::TakeoverJoining;
     return true;
 }
@@ -612,6 +613,7 @@ void Application::begin_menu_connection(bool hosting, const std::string& room, c
     menu_conn_ = MenuConnection{};
     menu_conn_.stage = MenuConnection::Stage::Lookup;
     menu_conn_.hosting = hosting;
+    menu_conn_.lobby_bootstrap = use_ui_3d() && !hosting && !rejoin;
     menu_conn_.room = room;
     menu_conn_.name = name;
     menu_conn_.server = server != nullptr ? *server : start_menu_.server();
@@ -759,6 +761,15 @@ void Application::pump_menu_connection() {
                     // When returning to an existing room code (hosting == false), only push initial plan/visibility
                     // in TakeoverJoining if our Hello actually recreated the ended room.
                     menu_conn_.hosting = created;
+                    // Stay on the ready-capable connection until the server announces START.
+                    if (use_ui_3d() && !menu_conn_.bootstrap_net->is_leader()) {
+                        net_ = std::move(menu_conn_.bootstrap_net);
+                        net_time_ms_ = menu_conn_.elapsed_ms;
+                        attach_net();
+                        net_->enable_lobby_handoff();
+                        menu_connected();
+                        break;
+                    }
                     // Hand over the lobby seat cleanly: keep bootstrap_net open until kClientGame takes over.
                     const uint8_t seat = menu_conn_.bootstrap_net->my_seat();
                     const net::SeatKey key = menu_conn_.bootstrap_net->seat_key();
@@ -769,6 +780,15 @@ void Application::pump_menu_connection() {
                     const net::NetGame::FailReason fr = menu_conn_.bootstrap_net->fail_reason();
                     const net::RejectReason rr = menu_conn_.bootstrap_net->reject_reason();
                     if (!menu_conn_.hosting) {
+                        // Plain rooms reject page clients. Retry the original game join once.
+                        if (fr == net::NetGame::FailReason::Rejected && rr == net::RejectReason::BadRequest &&
+                            !menu_conn_.create && !menu_conn_.fallback_legacy) {
+                            menu_conn_.bootstrap_net.reset();
+                            menu_conn_.fallback_legacy = true;
+                            menu_conn_.lobby_bootstrap = false;
+                            menu_conn_.stage = Stage::Lookup;
+                            break;
+                        }
                         if (fr == net::NetGame::FailReason::Rejected && rr == net::RejectReason::MatchRunning &&
                             menu_conn_.host_retries < 4) {
                             menu_conn_.bootstrap_net->leave();
@@ -1515,6 +1535,9 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
             } else {
                 map_select_3d_.append_local_chat(player_name_, act.text, local_player_id_, false);
             }
+            break;
+        case ui_3d::MapSelect3DActionKind::SetReady:
+            if (!net_ || !net_->request_ready(act.flag)) play_effect(sim::SoundID::CantGo);
             break;
         case ui_3d::MapSelect3DActionKind::StartMatch:
             start_map_select_3d_match(act.text);

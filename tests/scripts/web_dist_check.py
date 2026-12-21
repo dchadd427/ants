@@ -5,7 +5,7 @@ what the server answers: the status, the revalidating Cache-Control of AGENTS.md
 
 usage: web_dist_check.py DIST [--web ADDRESS]
 
-Run by ci/web_check.sh on a real build and by tests/scripts/test_web_build.py on the folder that the build script makes when Emscripten is stood in for. Exit status 0: every check passed
+Run by scripts/web_check.sh on a real build and by tests/scripts/test_web_build.py on the folder that the build script makes when Emscripten is stood in for. Exit status 0: every check passed
 ("ok: N checks"); 1: a check failed (listed). It reads the pages of the tree (web/shell.html, web/mapmaker.html, asset_catalog/index.html) for the names that tests/scripts/test_web_seam.py reads there.
 """
 import argparse

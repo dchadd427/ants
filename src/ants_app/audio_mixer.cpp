@@ -46,6 +46,7 @@ struct AudioMixer::MusicStream {
     bool is_paused{false};
     bool loop{true};
     float volume{0.8f};
+    float volume_now{0.8f};
     float fade_volume{1.0f};
     float fade_duration{0.0f};
     float fade_timer{0.0f};
@@ -844,7 +845,7 @@ bool AudioMixer::play_music(const std::string& filepath, bool loop) {
             {
                 std::lock_guard<std::mutex> lock(mixer_mutex_);
                 if (music_stream_) {
-                    next->volume = music_stream_->volume;
+                    next->volume_now = next->volume = music_stream_->volume;
                 }
                 old = std::move(music_stream_);
                 music_stream_ = std::move(next);
@@ -900,7 +901,7 @@ bool AudioMixer::play_music(const std::string& filepath, bool loop) {
     {
         std::lock_guard<std::mutex> lock(mixer_mutex_);
         if (music_stream_) {
-            next->volume = music_stream_->volume;
+            next->volume_now = next->volume = music_stream_->volume;
         }
         old = std::move(music_stream_);
         music_stream_ = std::move(next);
@@ -1063,10 +1064,8 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
     float* music_buf = nullptr;
     float stack_music_buf[2048 * 2];
     bool has_music = false;
-    float music_gain = 0.0f;
 
     if (music_stream_ && music_stream_->is_open && music_stream_->is_playing && !music_stream_->is_paused) {
-        music_gain = master_volume_ * music_stream_->volume * music_stream_->fade_volume;
         uint32_t mp3_channels = music_stream_->decoder.channels;
         if (mp3_channels == 1 || mp3_channels == 2) {
             if (num_frames * mp3_channels <= sizeof(stack_music_buf) / sizeof(float)) {
@@ -1097,7 +1096,7 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
             if (total_read < num_frames) {
                 std::memset(music_buf + total_read * mp3_channels, 0, (num_frames - total_read) * mp3_channels * sizeof(float));
             }
-            has_music = (music_gain > 0.0001f);
+            has_music = true;
         }
     }
 
@@ -1722,6 +1721,9 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
         }
 
         if (has_music && music_buf) {
+            auto& music = *music_stream_;
+            music.volume_now += std::clamp(music.volume - music.volume_now, -ramp_step, ramp_step);
+            const float music_gain = master_volume_ * music.volume_now * music.fade_volume;
             if (music_stream_->decoder.channels == 2) {
                 mix_l += music_buf[f * 2 + 0] * music_gain;
                 mix_r += music_buf[f * 2 + 1] * music_gain;

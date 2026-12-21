@@ -279,6 +279,9 @@ void Application::net_finish_load() {
             }
         }
         apply_custom_team_colors(team_colors::unpack_wire_colors(start.custom_colors), false);
+        takeover_levels_ = {};
+        replacements_.clear();
+        vote_subject_ = 255;
         apply_team_names(start.names, start.roster);
         sim::apply_start_teams(sim_, start.teams());                         // (protocol 13: the teams of the Start, with the original's own commands, after init and the names and before the first tick: every machine, the referee and a machine that comes back from nothing do the same)
         begin_net_recording();                                               // (the runner's tap, attach_net, tells it every turn from the first, a catch-up's too)

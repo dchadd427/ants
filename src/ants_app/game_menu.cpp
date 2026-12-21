@@ -37,7 +37,7 @@ constexpr PictureText kPictureWords = picture_words();
 // The table. Texts are plain ASCII with no markup (a skin puts them in with its text calls). The original's own names stay in the hints, so that a player who knows the options window finds them.
 constexpr std::array<Row, 35> kRows = {{
     {kMaster, "master", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch | kShowLive, "Master volume", "Everything you hear", ""},
-    {kMusic, "music", Section::Sound, Kind::Slider, 0, 100, 65, kBoth | kShowWatch, "Music volume", "The original's \"Music Volume\"", ""},
+    {kMusic, "music", Section::Sound, Kind::Slider, 0, 100, 65, kBoth | kShowWatch | kShowLive, "Music volume", "The original's \"Music Volume\"", ""},
     {kEffects, "effects", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch, "Sound effects volume", "The original's \"Sound Volume\"", ""},
     {kWeatherVolume, "weather_volume", Section::Sound, Kind::Slider, 0, 100, 50, kBoth | kShowWatch | kShowLive, "Ambient sound", "Nature, rain, snow wind, and thunder ambience (0 mutes)", ""},
     {kCantGoVolume, "cant_go_volume", Section::Sound, Kind::Slider, 0, 100, 50, kBoth | kShowWatch, "Ant can't-go volume", "Volume when a single unit says can't go multiple times in a row (0 mutes)", ""},

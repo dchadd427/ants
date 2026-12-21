@@ -62,6 +62,7 @@ ObjectFogEval evaluate_structure_fog(const ants::sim::WorldState& world,
         case SceneStructureKind::Bridge:
             break;
         default:
+            if (world.visual_fog_memory) return evaluate_cell_fog(world, structure.anchor_col, structure.anchor_row);
             return {true, 1.0f};  // Runtime items already gated by SceneList.
     }
     if (!world.fog_of_war_enabled) return {};
@@ -635,7 +636,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             in_vision = !world.fog_of_war_enabled || world.is_tile_visible(s.anchor_col, s.anchor_row);
             const bool explored = !world.fog_of_war_enabled || world.is_tile_revealed(s.anchor_col, s.anchor_row);
             allied_item = s.team_or_kind < ants::sim::MAX_PLAYERS && world.are_allies(hud_team_id, s.team_or_kind);
-            if (!in_vision && !(allied_item && explored)) continue;
+            if (!in_vision && !((allied_item || world.visual_fog_memory) && explored)) continue;
         }
         if (s.kind == SceneStructureKind::FireWall) {
             const uint64_t fkey = pack_cell_key(s.anchor_col, s.anchor_row);
@@ -720,7 +721,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                     const float bed_scale = lerpf(0.74f, 1.0f, grow);
                     const float phase = std::fmod(static_cast<float>(s.anchor_col * 5 + s.anchor_row * 11) * 0.31f, 2.0f);
                     emit_item(item_idx, ac, ar, 0.0f, 0.0f, bed_scale, "idle", time_sec + phase,
-                              in_vision ? 1.0f : 0.0f, true, -1.0f, grow, 0u, true, nullptr, allied_item);
+                              in_vision ? 1.0f : encode_cohesive_fog_flag(0.0f), true, -1.0f, grow, 0u, true, nullptr, allied_item);
                 }
                 break;
             }
@@ -761,7 +762,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                     const float bomb_scale = 1.24f * settle * defuse_sc;
                     const float phase = std::fmod(static_cast<float>(s.anchor_col * 3 + s.anchor_row * 7) * 0.43f, 1.5f);
                     emit_item(item_idx, ac, ar, 0.0f, y_off, bomb_scale, "idle", time_sec + phase,
-                              in_vision ? 1.0f : 0.0f, true, -1.0f, 1.0f, static_cast<uint8_t>(bteam),
+                              in_vision ? 1.0f : encode_cohesive_fog_flag(0.0f), true, -1.0f, 1.0f, static_cast<uint8_t>(bteam),
                               keep_sparks, nullptr, allied_item);
                 }
                 break;
