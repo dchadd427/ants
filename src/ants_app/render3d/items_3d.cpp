@@ -329,18 +329,7 @@ uint64_t ItemsRenderer3D::mix_dynamic_shadow_instance(uint64_t hash,
                                                       int32_t item_idx,
                                                       const InstanceData3D& inst) noexcept {
     const uint64_t qid = static_cast<uint64_t>(static_cast<uint32_t>(item_idx));
-    const uint64_t qx = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.x * 64.0f))));
-    const uint64_t qy = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.y * 64.0f))));
-    const uint64_t qz = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.z * 64.0f))));
-    const uint64_t qyaw = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.yaw * 64.0f))));
-    const uint64_t qpose = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.pose_row * 8.0f))));
-    const uint64_t qscale = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.scale * 32.0f))));
-    hash ^= (qid * UINT64_C(0x517CC1B727220A95)) ^
-            (qx * UINT64_C(0x9E3779B97F4A7C15)) ^ (qy * UINT64_C(0xD6E8FEB86659FD93)) ^
-            (qz * UINT64_C(0xBF58476D1CE4E5B9)) ^ (qyaw * UINT64_C(0x94D049BB133111EB)) ^
-            (qpose * UINT64_C(0x2545F4914F6CDD1D)) ^ (qscale * UINT64_C(0xA0761D6478BD642F));
-    hash *= UINT64_C(1099511628211);
-    return hash;
+    return mix_shadow_transform(hash ^ (qid * UINT64_C(0x517CC1B727220A95)), inst);
 }
 
 const GlModelAsset* ItemsRenderer3D::ensure_loaded(int32_t item_idx,
