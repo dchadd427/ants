@@ -113,6 +113,14 @@ into the thumb of the setup screen with the original's thresholds (`Ants.exe` 0x
 mark. The host re-broadcasts the room only when a seat's tier changes. START needs a second player and every guest measured, which `NetGame::can_start()`
 checks.
 
+### Match launch progress (optional protocol 37 extension)
+
+During a lobby START, the web bootstrap connects to the room with the existing seat key and Hello client kind 2. Only a waiting seat can use this kind. It keeps the seat while the page downloads the game. A normal game Hello then takes over the seat and sets the existing Room in-game bit. That bit is authoritative for Ready (100%). Bots are always ready.
+
+The loader sends two bytes `[46, percent]`. The server derives the seat from the connection and sends games and loaders a snapshot `[46, p0, p1, p2, p3]` in seat order. Values run from 0 through 99. Updates advance by at least five points except at 85 (initialization) and 99 (waiting for game handoff). A reconnect receives a fresh snapshot. The launch timeout and map load barrier still run independently.
+
+Older games ignore the extra frame. An older server can reject the loader Hello and the web page still starts the game normally. Without progress reports, the room shows the initial stage until the game connects.
+
 ## TCP for LAN and development (`tcp.hpp`, native builds, v0.0.45)
 
 `TcpConnection` / `TcpListener`: non-blocking sockets (POSIX and Winsock), `u32` length + payload framing, a length above 64 KB fails the connection without allocating for it, a sender whose peer never
@@ -1163,7 +1171,9 @@ The key is a bearer secret. On the **WebSocket door** it travels inside TLS (beh
 
 1. this machine's way back: "Connection lost. Reconnecting... 0:12" (the seconds since the loss, and " (attempt 3)" from the second link on) with "Esc leaves the match" under it;
 
-2. **Player Disconnected** appears in the centre after one second of absence or when voting opens. The only clock is the remaining shared pause budget (`Presence.cap_s`). The card names missing players and shows catch-up progress. Leave Match opens the quit confirmation. After 30 seconds by default, F2 keeps waiting and F3 selects the room default. Rebound keys appear on the buttons. Eligible takeover rooms show both Continue (drop the seat) and Replace with Bot (F3). Each outcome needs its own majority. The optional `BotVote` frame after Presence contains four bytes (45, subject seat, votes to drop without a bot, recipient voted to drop without a bot). A client sends (45, subject seat) for that choice only after this hint. Presence resets the hint and retains the original vote fields for the room default. Older clients ignore the extension. Older rooms keep their generic Continue label.
+2. **Player Disconnected** appears in the centre after one second of absence or when voting opens. The only clock is the remaining shared pause budget (`Presence.cap_s`). The card names missing players and shows catch-up progress. While the card is open, WASD, arrow keys, edge scrolling, middle-button drag and minimap clicks move the camera. Unit commands stay blocked. Quit opens the quit confirmation. After 30 seconds by default, F2 keeps waiting and F3 selects replacement where offered, otherwise the room default. Rebound keys appear on the buttons. Eligible takeover rooms show both Continue Without Bot (drop the seat) and Continue With Bot (F3). Each outcome needs its own majority. The optional `BotVote` frame after Presence contains four bytes (45, subject seat, votes to drop without a bot, recipient voted to drop without a bot). A client sends (45, subject seat) for that choice only after this hint. Presence resets the hint and retains the original vote fields for the room default. Older clients ignore the extension. Older rooms keep their generic Continue label.
+
+   A five-byte `BotVote` (45 followed by four `FillLevel` bytes in seat order, zero for seats without a takeover) advertises difficulty support. The server sends this snapshot on takeover and after Presence so rejoining players recover the labels. Only clients with both hints send (45, subject seat, difficulty 1–3) for Continue With Bot. The selector starts on Medium. Legacy replacement votes still use Vote and defer to the room if no explicit difficulty wins. Older clients ignore the five-byte frame.
 
 3. **Match Resuming** uses the same centred card and counts down the server's remaining seconds after a return or a successful vote. The card captures mouse and touch input until play resumes. Catch-up alone and recurring connection votes during play stay nonmodal. The shared SDL overlay serves browser and desktop. Tests in `test_hud_layout` and `test_rejoin_app` cover layout, input capture, separate majorities and dismissal.
 

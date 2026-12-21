@@ -532,7 +532,7 @@ void Application::sync_room_view() {
         meta.seat_teams = room.seat_teams;
         int unready_count = 0;
         std::string unready_name;
-        int web_launching = 0;
+        int launching = 0;
         int participants = 0;
         for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
             const net::SlotState st = slot_states[s];
@@ -547,7 +547,7 @@ void Application::sync_room_view() {
             sm.plan = room.plan[s];
             if (human) {
                 ++participants;
-                if (room.starting() && !room.seat_in_game(s)) ++web_launching;
+                if (room.starting() && !room.seat_in_game(s)) ++launching;
             } else if (room.lobby() && !room.fog && net::plan_fill_level(room.plan[s]) != net::FillLevel::None) {
                 ++participants;
             }
@@ -561,7 +561,7 @@ void Application::sync_room_view() {
         }
         if (meta.lobby) {
             if (meta.starting) {
-                meta.readiness_hint = web_launching > 0 ? "Starting - waiting for Web players..." : "Starting match...";
+                meta.readiness_hint = launching > 0 ? "Starting - waiting for players..." : "Starting match...";
             } else if (unready_count == 1) {
                 meta.readiness_hint = "Waiting for " + unready_name + " to Ready up";
             } else if (unready_count > 1) {
@@ -686,7 +686,9 @@ bool Application::room_mouse_up(int32_t /*x*/, int32_t /*y*/, uint8_t button) {
 // START on the leader's screen: the request goes to the server, which starts the match with the players who are in the room if it can. With fewer than two players the
 // answer is the host's: the can't-go cue (and nothing else: no message, no change of the screen); the room of the server has no thumbs to wait for.
 void Application::net_request_start() {
-    if (!net_ || !net_->request_start()) play_effect(sim::SoundID::CantGo);
+    if (net_ && net_->request_start()) return;
+    if (net_ && use_ui_3d()) net_->remind_unready();
+    play_effect(sim::SoundID::CantGo);
 }
 
 // A press on a player's row of the leader's screen (protocol 14): the player goes to the next color (NetGame::request_move_seat decides, and says nothing when the request is held back).
@@ -808,6 +810,8 @@ NetOverlayInput Application::net_overlay_input() const {
     for (const net::PauseInfo::Seat& seat : pause.missing) in.missing.push_back(NetOverlaySeat{seat.seat, seat.name, seat.away_s, seat.catching_up, seat.progress});
     in.pause_left_s = pause.pause_left_s;
     in.bot_vote = pause.bot_vote;
+    if (pause.difficulty_supported) in.difficulty = static_cast<unsigned>(vote_level_);
+    in.replacements = replacements_;
     in.no_bot_votes = pause.no_bot_votes;
     if (pause.vote_open) {
         in.wait_key = hotkeys_.formatted(HotkeyAction::VoteWait);
@@ -836,6 +840,7 @@ NetOverlayMetrics Application::net_overlay_metrics(const NetOverlayLine& line) c
     for (const std::string& text : line.lines) m.line_w.push_back(renderer_->get_text_width(text, FontSize::Px14));
     m.text_h = renderer_->get_text_height(FontSize::Px14);
     if (line.vote.open) {
+        m.difficulty = line.vote.difficulty != 0;
         m.count_w = renderer_->get_text_width(line.vote.count, FontSize::Px14);
         m.keep_w = renderer_->get_text_width(line.vote.keep, FontSize::Px14);
         if (!line.vote.no_bot.empty()) m.no_bot_w = renderer_->get_text_width(line.vote.no_bot, FontSize::Px14);
@@ -849,6 +854,68 @@ NetOverlayLayout Application::overlay_layout(const NetOverlayLine& line) const {
     return net_overlay_layout(area, net_overlay_metrics(line), line.vote.open);
 }
 
+// The vote block's keys (default F2 keep waiting, F3 continue without player; customizable via HotkeyMap).
+bool Application::handle_vote_key(const SDL_KeyboardEvent& key) {
+    const bool is_wait = hotkeys_.matches(HotkeyAction::VoteWait, key.keysym.sym, key.keysym.mod);
+    const bool is_cont = !is_wait && hotkeys_.matches(HotkeyAction::VoteContinue, key.keysym.sym, key.keysym.mod);
+    if (!is_wait && !is_cont) return false;
+    if (state_ != AppState::Playing || scorecard_.is_open() || !network_active()) return false;
+    if (hud_.is_modal_open() && !hud_.is_match_start_modal_active()) return false;               // a dialog takes every key
+    if (!net_->pause_info().vote_open) return false;
+    const bool unmodified_printable = (key.keysym.mod & (KMOD_CTRL | KMOD_GUI | KMOD_ALT)) == 0 &&
+                                      key.keysym.sym >= 32 && key.keysym.sym <= 126;
+    if (unmodified_printable && hud_.chat_takes_text()) return false;
+    if (key.repeat == 0) net_->vote(is_wait, false, vote_level_);
+    return true;
+}
+
+// The vote block's buttons are the button class of the original's screens: the press captures, the release inside the same button is the choice, and what the button took never reaches the map
+bool Application::handle_vote_mouse(const SDL_MouseButtonEvent& button) {
+    if (state_ != AppState::Playing || scorecard_.is_open() || !network_active()) return false;
+    const bool down = button.type == SDL_MOUSEBUTTONDOWN;
+    if (hud_.is_modal_open() || game_menu_open_) {
+        if (!down && button.button == SDL_BUTTON_LEFT && vote_press_.captured) {
+            vote_press_ = {};
+            return true;
+        }
+        return false;
+    }
+    if (button.button != SDL_BUTTON_LEFT) {
+        if (!disconnect_modal_) return false;
+        if (button.button == SDL_BUTTON_MIDDLE) disconnect_dragging_ = false;
+        if (down) {
+            SDL_KeyboardEvent key{};
+            key.keysym.sym = hotkey_keycode_for_mouse_button(button.button);
+            key.keysym.mod = static_cast<uint16_t>(SDL_GetModState());
+            if (key.keysym.sym != 0 && handle_vote_key(key)) return true;
+            if (key.keysym.sym != 0 && hotkeys_.matches(HotkeyAction::QuitDialog, key.keysym.sym, key.keysym.mod)) {
+                hud_.open_quit_dialog();
+            } else if (button.button == SDL_BUTTON_MIDDLE && hud_.over_map(button.x, button.y)) {
+                disconnect_dragging_ = !overlay_layout(net_overlay_now()).panel.contains(button.x, button.y);
+            }
+        }
+        return true;
+    }
+    if (!disconnect_modal_ && !vote_press_.captured && !net_->pause_info().vote_open) return false;
+    const NetOverlayLine line = net_overlay_now();
+    DisconnectAction choice{};
+    const auto layout = overlay_layout(line);
+    // Keep the release captured even when a minimap click moves the camera.
+    if (down && line.modal && renderer_ && !layout.panel.contains(button.x, button.y) && hud_.over_minimap(button.x, button.y)) {
+        hud_.pan_camera_to_minimap(renderer_->camera(), current_level_.width(), current_level_.height(), button.x, button.y);
+    }
+    const bool consumed = vote_press_.pointer(layout, line.subject, down, button.x, button.y, choice);
+    const auto previous_level = vote_level_;
+    if (choice == DisconnectAction::Easy) vote_level_ = net::FillLevel::Easy;
+    if (choice == DisconnectAction::Medium) vote_level_ = net::FillLevel::Medium;
+    if (choice == DisconnectAction::Hard) vote_level_ = net::FillLevel::Hard;
+    if (vote_level_ != previous_level && line.vote.go_on_pressed) net_->vote(false, false, vote_level_);
+    if (choice == DisconnectAction::NoBot) net_->vote(false, true);
+    if (choice == DisconnectAction::Leave) hud_.open_quit_dialog();
+    if (choice == DisconnectAction::Wait || choice == DisconnectAction::Continue) net_->vote(choice == DisconnectAction::Wait, false, vote_level_);
+    return consumed;
+}
+
 Application::NetVoteButtons Application::net_vote_buttons() const {
     NetVoteButtons out;
     const NetOverlayLine line = net_overlay_now();
@@ -858,6 +925,7 @@ Application::NetVoteButtons Application::net_vote_buttons() const {
     out.keep = where.keep;
     out.go_on = where.go_on;
     out.no_bot = where.no_bot;
+    out.levels = where.levels;
     return out;
 }
 
@@ -914,7 +982,9 @@ void Application::render_net_overlay() {
         const bool hover = leave.contains(mouse_screen_x_, mouse_screen_y_);
         renderer_->fill_rect(leave.x, leave.y, leave.w, leave.h, hover ? ColorRGBA{123, 54, 49, 255} : ColorRGBA{74, 39, 39, 255});
         renderer_->draw_rect(leave.x, leave.y, leave.w, leave.h, {210, 119, 105, 255});
-        centered(hotkeys_.formatted(HotkeyAction::QuitDialog) + " Leave Match", leave.y + (leave.h - renderer_->get_text_height(FontSize::Px14)) / 2, FontSize::Px14, white);
+        const std::string quit = hotkeys_.formatted(HotkeyAction::QuitDialog) + " Quit";
+        renderer_->draw_text(quit, leave.x + (leave.w - renderer_->get_text_width(quit, FontSize::Px14)) / 2,
+                             leave.y + (leave.h - renderer_->get_text_height(FontSize::Px14)) / 2, white, FontSize::Px14);
     }
     for (size_t i = 0; i < line.lines.size() && i < where.lines.size(); ++i) {
         renderer_->fill_rect(where.lines[i].box.x, where.lines[i].box.y, where.lines[i].box.w, where.lines[i].box.h, shade);
@@ -928,8 +998,16 @@ void Application::render_net_overlay() {
         const bool hover = rect.contains(mouse_screen_x_, mouse_screen_y_);
         renderer_->fill_rect(rect.x, rect.y, rect.w, rect.h, pressed || hover ? ColorRGBA{52, 124, 102, 240} : ColorRGBA{24, 40, 36, 215});
         renderer_->draw_rect(rect.x, rect.y, rect.w, rect.h, pressed ? ColorRGBA{235, 245, 240, 255} : ColorRGBA{90, 130, 110, 255});
-        renderer_->draw_text(label, text_x, where.button_text_y, white, FontSize::Px14);
+        renderer_->draw_text(label, text_x, rect.y + (rect.h - renderer_->get_text_height(FontSize::Px14)) / 2, white, FontSize::Px14);
     };
+    if (line.vote.difficulty) {
+        for (unsigned i = 0; i < where.levels.size(); ++i) {
+            const auto& rect = where.levels[i];
+            const std::string label = net::fill_bot_name(static_cast<net::FillLevel>(i + 1));
+            const int32_t x = rect.x + (rect.w - renderer_->get_text_width(label, FontSize::Px14)) / 2;
+            button(rect, label, x, line.vote.difficulty == i + 1);
+        }
+    }
     button(where.keep, line.vote.keep, where.keep_text_x, line.vote.keep_pressed);
     if (where.no_bot.w > 0) {
         const int32_t x = where.no_bot.x + (where.no_bot.w - renderer_->get_text_width(line.vote.no_bot, FontSize::Px14)) / 2;
@@ -963,10 +1041,32 @@ void Application::track_net_state() {
     const bool own_way_back = p.reconnecting || p.catching_up;
     if (p.catching_up) catch_up_backlog_ = true;                         // (the turns that it runs now are not heard: see post_tick)
     const bool held = !own_way_back && (!p.missing.empty() || p.resume_seconds_left > 0);
+    if (!p.vote_open || vote_subject_ != p.vote_seat) {
+        vote_subject_ = p.vote_open ? p.vote_seat : 255;
+        vote_level_ = net::FillLevel::Medium;
+    }
+    if (!held) replacements_.clear();
+    if (!own_way_back && p.takeovers != takeover_levels_) {
+        const auto& start = net_->start_info();
+        auto names = start.names;
+        for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
+            const auto level = p.takeovers.level[seat];
+            if (level == net::FillLevel::None) continue;
+            auto& name = names[seat];
+            if (name.empty()) name = net::seat_color_word(seat);
+            if (held && takeover_levels_.level[seat] == net::FillLevel::None)
+                replacements_.push_back({name, net::fill_bot_name(level)});
+            // Keep the badge visible even when the HUD truncates a long name.
+            name = "(Bot) " + name;
+        }
+        takeover_levels_ = p.takeovers;
+        apply_team_names(names, start.roster);
+    }
     if (!held) held_since_ms_ = -1.0;
     else if (held_since_ms_ < 0.0) held_since_ms_ = net_time_ms_;
     // Use the same visibility decision as drawing and hit testing, including the blip delay.
     const bool modal = held && net_overlay_now().modal;
+    if (!modal || !disconnect_modal_ || hud_.is_modal_open()) disconnect_dragging_ = false;
     if (modal && !disconnect_modal_) {
         hud_.cancel_press();
         cancel_touch();

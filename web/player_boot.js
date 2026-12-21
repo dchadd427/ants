@@ -846,10 +846,70 @@ function antsShowSoftwareGpuBanner(renderer) {
 
 window.antsMapFiles = window.AntsMapFiles ? window.AntsMapFiles.forPage(window, function () { return typeof Module !== 'undefined' ? Module : null; }, document.getElementById('toast')) : null;
 
+// The downloader holds the existing seat until the game takes it over. Never send Leave.
+// LAUNCH_REPORTER_BEGIN
+function launchReporter(args, win, list) {
+    var net = win.AntsLobbyNet;
+    function arg(flag) { var i = args.indexOf(flag); return i < 0 ? '' : args[i + 1]; }
+    var url = arg('--join-url'), room = arg('--room'), seat = arg('--seat');
+    if (!net || !list || args.indexOf('--launch-sync') < 0 || !url || !room || !/^[0-3]$/.test(seat)) return null;
+    function storedKey(storage) {
+        if (!rejoinOffer(storage, Date.now(), url, room, Number(seat))) return null;
+        return net.bytesOfHex(JSON.parse(storage.getItem('ants.rejoin.' + room + '.' + seat)).k);
+    }
+    var key;
+    try { key = storedKey(win.sessionStorage); } catch (e) {}
+    try { if (!key) key = storedKey(win.localStorage); } catch (e) {}
+    if (!key) return null;
+    var client = new net.LobbyClient({ url: url, code: room, name: arg('--name') || 'Player',
+        kind: 'loader', platform: net.PLATFORM_BROWSER, key: key, join: true, keyOnly: true });
+    var progress = [0, 0, 0, 0], latest = 0, sent = -5;
+    function render() {
+        list.textContent = '';
+        var state = client.room;
+        if (!state || !state.starting) return;
+        var fills = net.fillOfPlan(state.plan);
+        state.slots.forEach(function (slot, i) {
+            var bot = slot.state === net.SLOT.Bot || (slot.state === net.SLOT.Empty && fills[i] !== net.FILL.None);
+            if (!bot && slot.state === net.SLOT.Empty) return;
+            var pct = bot || (state.inGame & (1 << i)) ? 100 : progress[i];
+            var label = pct === 100 ? 'Ready' : pct >= 85 ? 'Initializing' :
+                (pct || (slot.platform & net.PLATFORM_BROWSER)) ? 'Downloading' : 'Launching';
+            var row = list.ownerDocument.createElement('div');
+            function cell(tag, text) {
+                var el = list.ownerDocument.createElement(tag);
+                el.textContent = text;
+                row.appendChild(el);
+                return el;
+            }
+            cell('b', 'P' + (i + 1));
+            cell('span', slot.name || 'Bot');
+            var bar = cell('progress', pct + '%');
+            bar.max = 100;
+            bar.value = pct;
+            cell('small', label + ' ' + pct + '%');
+            list.appendChild(row);
+        });
+    }
+    function report(pct) {
+        latest = Math.max(latest, pct);
+        if (latest === sent || (latest - sent < 5 && latest !== 85 && latest !== 99)) return;
+        if (client.sendBytes(new Uint8Array([net.MSG.LaunchProgress, latest]))) sent = latest;
+    }
+    client.on('welcome', function () { sent = -5; report(latest); });
+    client.on('room', render);
+    client.on('progress', function (values) { progress = values; render(); });
+    client.connect();
+    return { report: report, close: function () { client.drop(); } };
+}
+
+// LAUNCH_REPORTER_END
+var antsLaunch = launchReporter(ANTS_ARGS, window, document.getElementById('launch-players'));
 var Module = {
     arguments: ANTS_ARGS,
     preRun: [],
     postRun: [function () {
+        if (antsLaunch) antsLaunch.close();
         isReadyToPlay = true;
         if (typeof antsSyncAspect === 'function') antsSyncAspect();
         if (typeof layoutBox === 'function') layoutBox(true);
@@ -933,6 +993,7 @@ var Module = {
     totalDependencies: 0,
     monitorRunDependencies: function (left) {
         this.totalDependencies = Math.max(this.totalDependencies, left);
+        if (antsLaunch && this.totalDependencies) antsLaunch.report(90 + Math.floor(9 * (1 - left / this.totalDependencies)));
         if (left) Module.setStatus('Preparing dependencies (' + (this.totalDependencies - left) + '/' + this.totalDependencies + ')...');
     }
 };
@@ -1210,7 +1271,7 @@ function antsResetWebGamePrefs() {
         var st = window.localStorage;
         if (st) {
             var aspectKey = typeof ANTS_ASPECT_KEY === 'string' ? ANTS_ASPECT_KEY : 'ants.aspect.v3';
-            ['ants_uncles_game_settings_v1', 'ants_chat_chime_muted_v1', 'ants_sidebar_width', 'ants_chat_height', 'ants.chat.animate', 'ants.alerts.v1', 'ants.cam', 'ants.mapview', 'ants.lobby.gameType', 'ants.web_res.v1', aspectKey].forEach(function (k) {
+            ['ants_uncles_game_settings_v1', 'ants_chat_chime_muted_v1', 'ants_chat_sound_pack_v1', 'ants_sidebar_width', 'ants_chat_height', 'ants.chat.animate', 'ants.alerts.v1', 'ants.cam', 'ants.mapview', 'ants.lobby.gameType', 'ants.web_res.v1', aspectKey].forEach(function (k) {
                 st.removeItem(k);
             });
             var rawClient = st.getItem('ants_uncles_settings_v2');
@@ -1344,6 +1405,7 @@ window.antsStartDataDownload = function () {
     }
 
     function startGame() {
+        if (antsLaunch) antsLaunch.report(85);
         loadGameScript(SCRIPT_URL);
         if (statusElement && !isReadyToPlay) statusElement.textContent = 'Starting the game...';
         window.antsStartWatchdog = setTimeout(function () {
@@ -1378,7 +1440,11 @@ window.antsStartDataDownload = function () {
     function remember(size) {
         try { window.localStorage.setItem('ants.datasize', String(size)); } catch (e) {}
     }
+    // Reserve ten points for the parallel WASM fetch, the rest for the streamed data package.
+    var dataPoints = 0, wasmPoints = 0;
     function showProgress(got, total) {
+        dataPoints = Math.floor(74 * got / total);
+        if (antsLaunch) antsLaunch.report(dataPoints + wasmPoints);
         var pct = Math.max(0, Math.min(99, Math.floor(got * 100 / total)));
         if (progressContainer) progressContainer.style.display = 'block';
         if (progressFill) progressFill.style.width = pct + '%';
@@ -1427,7 +1493,9 @@ window.antsStartDataDownload = function () {
         });
     }
     function warm(url) {
-        try { fetch(url, { credentials: isCrossOriginUrl(url) ? 'omit' : 'same-origin' }).then(function (r) { return r.arrayBuffer(); }).catch(function () {}); } catch (e) {}
+        try { fetch(url, { credentials: isCrossOriginUrl(url) ? 'omit' : 'same-origin' }).then(function (r) { if (r.ok) return r.arrayBuffer(); }).then(function (bytes) {
+            if (bytes && antsLaunch) { wasmPoints = 10; antsLaunch.report(dataPoints + wasmPoints); }
+        }).catch(function () {}); } catch (e) {}
     }
     function preloadScript(url) {
         try {

@@ -1,5 +1,8 @@
 # Replays
 
+Protocol 38 records rules 28 for highest score and 29 for 187. Both support rally orders and idle doorway clearing. Highest score also supports a custom waiting tile. Playback through rules 27 retains the original exit and queue behavior. Unset markers contribute no bytes to the state hash.
+
+
 ## Live stats and camera controls
 
 In the desktop and web lobby, hover over a live match or tab to its card to see the roster and current stats (#86). Move the pointer onto the table to keep reading. Escape dismisses it without moving focus. A dash means the server has no value for that seat. A **Left** label means the seat has a null score. In team matches (2v2, 2v1, 2v1v1, 3v1), `GET /live` also includes per-seat `individual_scores` alongside combined team `scores` and `sides`, and the hover popover groups teammates under a **Team N Combined** total row while showing each player's individual score underneath; FFA matches remain a flat per-player table (#160). In Mode 187 (#98), live cards show each seat's kill score, living ants, and elimination (`OUT`) or `Left` status along with the remaining active colony count, and kills determine the lead in the popover.
@@ -122,8 +125,8 @@ A **special** order is what the ant's type does with it ([`CONTROLS.md`](CONTROL
 
 ## Highlight playback
 
-Play of the Game follows the selected fight at twice the replay zoom, capped at 2x. The tactical HUD stays hidden. The camera centers the action between the top of the world view and the banner. At map edges the clear part of the view determines the camera limits, so the bottom row stays visible. Each frame uses a temporary camera to preserve the viewer's zoom on exit.
+Play of the Game follows the selected fight at a fixed 2.8x zoom. The tactical HUD stays hidden. The camera centers the action between the top of the world view and the banner. At map edges the clear part of the view determines the camera limits, so the bottom row stays visible. Each frame uses a temporary camera to preserve the viewer's zoom on exit.
 
-Playback eases from normal speed starting 0.75 seconds before the peak. It holds 0.4x from 0.25 seconds before impact through 0.25 seconds after, then returns to normal by 0.75 seconds after impact. These times use the recording clock. The SLOW-MO badge follows the slowdown. The camera and world use the same fractional tick. Space and Esc skip directly to the scorecard.
+Playback holds 0.35x for one recorded second on each side of the peak, about 5.7 seconds on screen. The speed eases in and out over a quarter of a recorded second on either side. Near the start or end of a recording, the hold shifts toward the available footage to keep as much of the two seconds as possible. The SLOW-MO badge follows the slowdown. The camera and world use the same fractional tick. Space and Esc skip directly to the scorecard.
 
-The match report tests cover zoom, map edges, banner clearance, fractional playback speed and skipping. The scorecard tests check badge visibility.
+The match report tests cover zoom, map edges, banner clearance, fractional playback speed, turns advanced per second and skipping. The scorecard tests check badge visibility.

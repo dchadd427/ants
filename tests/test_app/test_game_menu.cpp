@@ -343,7 +343,7 @@ void test_table() {
                   gl != nullptr && gl->section == gm::Section::Controls,
               "Controller deadzone, sensitivity, and prompts belong to Section::Controls (not Interface)");
     }
-    check((gm::find_row(gm::kMaster)->show & gm::kShowLive) && !(gm::find_row(gm::kMusic)->show & gm::kShowLive), "Master volume acts while it is dragged, the original's sliders at the release");
+    check((gm::find_row(gm::kMaster)->show & gm::kShowLive) && (gm::find_row(gm::kMusic)->show & gm::kShowLive), "Master and Music volume act while dragged");
 
     for (const bool watching : {false, true}) {
         for (const bool web : {true, false}) {

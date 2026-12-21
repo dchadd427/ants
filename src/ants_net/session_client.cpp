@@ -249,6 +249,11 @@ void ClientSession::poll_host(uint32_t now_ms) {
                 break;
             }
             case MsgType::BotVote:
+                if (msg.size() == 1 + sim::MAX_PLAYERS &&
+                    std::all_of(msg.begin() + 1, msg.end(), [](uint8_t level) { return level <= kFillLevelLast; })) {
+                    difficulty_supported_ = true;
+                    for (size_t i = 0; i < takeovers_.level.size(); ++i) takeovers_.level[i] = static_cast<FillLevel>(msg[i + 1]);
+                }
                 if (msg.size() == 4 && msg[1] < sim::MAX_PLAYERS && msg[1] == presence_.vote_seat &&
                     msg[2] <= presence_.voters && msg[3] <= 1) {
                     bot_vote_ = true;
@@ -806,8 +811,12 @@ uint32_t ClientSession::give_up_ms() const noexcept {
     return static_cast<uint32_t>(std::min<int64_t>(limit, UINT32_MAX));
 }
 
-bool ClientSession::vote(uint8_t seat, bool continue_without, bool no_bot) {
+bool ClientSession::vote(uint8_t seat, bool continue_without, bool no_bot, FillLevel level) {
     if (mode_ != Mode::Normal || !connected() || seat >= sim::MAX_PLAYERS) return false;
+    if (continue_without && !no_bot && bot_vote_ && difficulty_supported_ && level != FillLevel::None) {
+        return seat == presence_.vote_seat && static_cast<uint8_t>(level) <= kFillLevelLast &&
+               conn_->send({static_cast<uint8_t>(MsgType::BotVote), seat, static_cast<uint8_t>(level)});
+    }
     if (no_bot) return bot_vote_ && seat == presence_.vote_seat && conn_->send({static_cast<uint8_t>(MsgType::BotVote), seat});
     return conn_->send(encode(VoteMsg{seat, continue_without}));
 }

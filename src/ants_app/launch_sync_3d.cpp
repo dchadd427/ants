@@ -483,7 +483,13 @@ void LaunchSync3D::render(IRenderer& renderer, const assets::AssetArchive& archi
         renderer.draw_rect(sr.x, sr.y, sr.w, sr.h, row_bd);
         renderer.fill_rect(sr.x, sr.y, 4, sr.h, is_active ? seat_accent : ColorRGBA{72, 82, 96, 120});
 
-        draw_team_dot(renderer, sr.x + 18, sr.y + sr.h / 2, seat_idx, !is_active, view_.custom_colors);
+        const int32_t badge_y = sr.y + sr.h / 2;
+        draw_team_dot(renderer, sr.x + 18, badge_y - (is_active ? 7 : 0), seat_idx, !is_active, view_.custom_colors);
+        if (is_active) {
+            const std::string badge = "P" + std::to_string(s + 1);
+            renderer.draw_text(badge, sr.x + 18 - renderer.get_text_width(badge, FontSize::Px10) / 2,
+                               badge_y + 1, kTextSecondary, FontSize::Px10);
+        }
 
         // Status pill on right edge of seat row
         std::string status_txt;
@@ -493,14 +499,16 @@ void LaunchSync3D::render(IRenderer& renderer, const assets::AssetArchive& archi
         bool with_check = false;
         switch (sv.status) {
             case LaunchSeatStatus::Connected:
-                status_txt = "Connected";
+                status_txt = "Ready";
                 pill_bg = kEmeraldFill;
                 pill_bd = kEmeraldRim;
                 pill_fg = kEmeraldRim;
                 with_check = true;
                 break;
             case LaunchSeatStatus::Loading:
-                status_txt = "Loading" + anim_dots;
+                if (view_.stage == LaunchSyncStage::LoadingMatch) status_txt = "Loading map";
+                else if (sv.progress >= 85) status_txt = "Initializing";
+                else status_txt = sv.is_web || sv.progress > 0 ? "Downloading" : "Launching";
                 pill_bg = kAmberFill;
                 pill_bd = with_alpha(kAmberRim, static_cast<uint8_t>(150 + static_cast<int32_t>(std::lround(90.0f * pulse))));
                 pill_fg = kAmberRim;
@@ -520,6 +528,8 @@ void LaunchSync3D::render(IRenderer& renderer, const assets::AssetArchive& archi
                 break;
         }
 
+        const int32_t percent = with_check ? 100 : std::min<int32_t>(sv.progress, 99);
+        if (is_active) status_txt += " " + std::to_string(percent) + "%";
         const int32_t pill_w = 104;
         const int32_t pill_h = 24;
         const LayoutRect pill_r{sr.right() - pill_w - 10, sr.y + (sr.h - pill_h) / 2, pill_w, pill_h};
@@ -534,6 +544,12 @@ void LaunchSync3D::render(IRenderer& renderer, const assets::AssetArchive& archi
         renderer.draw_text_squeezed(status_txt, ptx, pty, pill_fg, FontSize::Px10, max_pill_txt);
         if (with_check) {
             HubChatPanel3D::draw_checkmark_icon(renderer, ptx + ptw + 4, pill_r.y + (pill_r.h - 8) / 2, pill_fg);
+        }
+
+        if (is_active) {
+            const int32_t width = pill_r.w - 4;
+            renderer.fill_rect(pill_r.x + 2, pill_r.bottom() - 5, width, 3, kGlassDeep);
+            if (percent > 0) renderer.fill_rect(pill_r.x + 2, pill_r.bottom() - 5, width * percent / 100, 3, pill_fg);
         }
 
         // Seat name + optional (You), T1/T2, and platform/leader/ping sub-badges

@@ -524,6 +524,7 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
 
   const sentHere = [];
   const toasts = [];
+  let startChimes = 0;
   let launchResult = { ok: false, error: 'Game executable not found.' };
   const domNodes = {
     roomChatSub: new FakeNode('div'),
@@ -682,6 +683,7 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
   });
 
   // Scenario 1: connect -> server confirms public -> AFK 30-min watch_idle unlists -> MUST NOT re-publish!
+  sandbox.chatPlusCtrl = { playStartChime: () => { startChimes += 1; } };
   await sandbox.out.connectLobbyClient({ code: 'room-1', visibility: 'public', isJoining: false });
   const c1 = lastClient;
   c1.status = 'online';
@@ -767,6 +769,7 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
   c3.emit('room', c3.room);
   launchResult = { ok: true };
   await c3.handlers.starting[0]();
+  assert.equal(startChimes, 2);
   assert.equal(state.lobby.serverRoom, null, 'lobby dropped quietly on launch');
   assert.deepEqual({ ...state.activeMatchMeta }, {
     pub: true,

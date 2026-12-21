@@ -3,7 +3,7 @@
  "mutants": [
   {
    "id": "the_limit_never_looks",
-   "file": "run_tests.sh",
+   "file": "scripts/run_tests.sh",
    "old": "            [ -f \"$RUN_DIR/$k.status\" ] || stop_if_late \"$k\"\n",
    "new": "",
    "test": "python3 -m unittest tests.scripts.test_run_tests.SuiteLimit",
@@ -11,7 +11,7 @@
   },
   {
    "id": "the_limit_leaves_what_is_orphaned",
-   "file": "run_tests.sh",
+   "file": "scripts/run_tests.sh",
    "old": "        set -m                       # (job control:",
    "new": "        :                            # (job control:",
    "test": "python3 -m unittest tests.scripts.test_run_tests.SuiteLimit",
@@ -19,7 +19,7 @@
   },
   {
    "id": "the_limit_leaves_a_session_of_its_own",
-   "file": "run_tests.sh",
+   "file": "scripts/run_tests.sh",
    "old": "    pids=$(processes_below \"$1\")\n",
    "new": "    pids=\"$1\"\n",
    "test": "python3 -m unittest tests.scripts.test_run_tests.SuiteLimit",
@@ -27,7 +27,7 @@
   },
   {
    "id": "the_limit_only_asks",
-   "file": "run_tests.sh",
+   "file": "scripts/run_tests.sh",
    "old": "    kill -KILL -- \"-$1\" 2>/dev/null\n    # shellcheck disable=SC2086\n    kill -KILL $pids 2>/dev/null\n",
    "new": "",
    "test": "python3 -m unittest tests.scripts.test_run_tests.SuiteLimit",
@@ -35,7 +35,7 @@
   },
   {
    "id": "a_line_lowers_the_limit",
-   "file": "run_tests.sh",
+   "file": "scripts/run_tests.sh",
    "old": "if [ \"$own\" -gt \"$SUITE_LIMIT\" ]; then",
    "new": "if [ \"$own\" -gt 0 ]; then",
    "test": "python3 -m unittest tests.scripts.test_run_tests.SuiteLimit",
@@ -43,7 +43,7 @@
   },
   {
    "id": "a_line_does_not_raise_the_limit",
-   "file": "run_tests.sh",
+   "file": "scripts/run_tests.sh",
    "old": "if [ \"$own\" -gt \"$SUITE_LIMIT\" ]; then",
    "new": "if false; then",
    "test": "python3 -m unittest tests.scripts.test_run_tests.SuiteLimit",
@@ -51,7 +51,7 @@
   },
   {
    "id": "one_job_has_no_limit",
-   "file": "run_tests.sh",
+   "file": "scripts/run_tests.sh",
    "old": "if [ \"$EFFECTIVE_JOBS\" -le 1 ] && [ -z \"$SUITE_LIMIT\" ]; then",
    "new": "if [ \"$EFFECTIVE_JOBS\" -le 1 ]; then",
    "test": "python3 -m unittest tests.scripts.test_run_tests.SuiteLimit",

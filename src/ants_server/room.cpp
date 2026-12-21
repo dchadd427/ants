@@ -414,7 +414,11 @@ void Room::build_session(uint32_t restart_vote_after_ms, uint32_t start_delay_ms
         const auto seats = [](uint8_t n) { return std::to_string(static_cast<unsigned>(n)) + (n == 1 ? " seat" : " seats"); };
         notes_.push_back("room " + spec_.code + ": " + seats(differ) + " dropped at turn " + std::to_string(turn) + " for a state that differed from the referee's; " + seats(agree) + " agreed with it");
     });
-    if (spec_.bot_takeover) session_->set_on_take_over([this](uint8_t seat) { return want_take_over(seat); });       // (a room without it has no hook: every seat that goes is dropped, as before)
+    if (spec_.bot_takeover) {
+        net::FillLevel level = net::FillLevel::Medium;
+        net::parse_fill_level(ai::level_name(spec_.takeover_level), level);
+        session_->set_on_take_over([this](uint8_t seat) { return want_take_over(seat); }, level);
+    }
 }
 
 std::vector<std::string> Room::take_notes() {

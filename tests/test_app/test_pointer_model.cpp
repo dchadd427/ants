@@ -868,6 +868,65 @@ void test_shift_group() {
 
 void test_right_button() {
     g_group = "right button";
+    for (bool modern : {false, true}) {
+        Scene s = make_scene();
+        Fixture& f = *s.f;
+        f.hud.set_modern_3d_hud(modern);
+        f.hud.select_base(0);
+        f.look_at(6, 6);
+        auto left = [&](int x, int y) {
+            f.press(x, y, SDL_BUTTON_LEFT);
+            f.release(x, y, SDL_BUTTON_LEFT);
+        };
+        auto arm = [&](bool queue) {
+            const auto& layout = f.hud.hud_3d().layout();
+            const auto& button = queue ? layout.btn_queue : layout.btn_rally;
+            if (modern) left(button.x + 5, button.y + 5);
+            else left(550, queue ? 200 : 160);
+        };
+        auto place = [&](int x, int y) {
+            const auto view = f.hud.layout().view();
+            left(view.x + x * 32 + 16 - f.cam.world_x, view.y + y * 32 + 16 - f.cam.world_y);
+        };
+        arm(false);
+        place(9, 5);
+        check(f.world().hill_orders[0].rally == TileCoord{9, 5}, "Rally Point left placement");
+        arm(true);
+        place(6, 4);
+        check(f.world().hill_orders[0].queue == TileCoord{6, 4}, "Base Queue left placement");
+        arm(false);
+        f.press(250, 180, SDL_BUTTON_RIGHT);
+        f.release(250, 180, SDL_BUTTON_RIGHT);
+        check(f.world().hill_orders[0].rally == TileCoord{9, 5}, "right click cancels without placing");
+        arm(true);
+        f.hud.handle_key_down(SDLK_ESCAPE, f.sim, f.cam);
+        place(8, 4);
+        check(f.world().hill_orders[0].queue == TileCoord{6, 4}, "Escape cancels placement");
+        f.hud.select_base(0);
+        arm(false);
+        arm(false);
+        place(8, 4);
+        check(f.world().hill_orders[0].rally == TileCoord{9, 5}, "repeat button cancels placement");
+    }
+    {
+        Scene s = make_scene();
+        Fixture& f = *s.f;
+        f.hud.select_base(0);
+        f.look_at(6, 6);
+        auto click = [&](int x, int y, uint16_t mod) {
+            f.press(f.sx(x * 32 + 16), f.sy(y * 32 + 16), SDL_BUTTON_RIGHT, mod);
+            f.release(f.sx(x * 32 + 16), f.sy(y * 32 + 16), SDL_BUTTON_RIGHT, mod);
+        };
+        click(9, 8, 0);
+        check(f.world().hill_orders[0].rally == TileCoord{9, 8}, "own hill sets rally");
+        click(6, 4, KMOD_SHIFT);
+        check(f.world().hill_orders[0].queue == TileCoord{6, 4}, "shift sets the incoming queue");
+        click(3, 3, 0);
+        check(f.world().hill_orders[0].rally.x == -1, "own hill clears rally");
+        f.press(540, 80, SDL_BUTTON_RIGHT);
+        f.release(540, 80, SDL_BUTTON_RIGHT);
+        check(f.world().hill_orders[0].rally.x >= 0, "minimap sets rally");
+    }
     std::printf("[pointer] right button: the order at the release, the press point's tile, move for several / worker / combat, else the special order\n");
     // a worker: move
     {

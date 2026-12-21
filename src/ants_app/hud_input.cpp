@@ -3,6 +3,7 @@
 // (FUN_010277f4), the right button (FUN_01027b51), the group order dispatch (FUN_010287b5) and the command pedestals (FUN_010274be /
 // FUN_01028d30 / FUN_01028ee0). docs/GAME_REVERSE_ENGINEERING.md 5.44.
 #include "ants_app/hud.hpp"
+#include "ants_app/visual_fog_memory.hpp"
 
 #include <algorithm>
 #include <string>
@@ -37,13 +38,6 @@ bool ant_hit_distance(const sim::AntSnapshot& ant, int32_t x, int32_t y,
     if (dx < -half_width || dx >= half_width || dy < -half_height || dy >= half_height) return false;
     d2 = dx * dx + dy * dy;
     return true;
-}
-
-const assets::AnthillSpawn* hill_at(const sim::WorldState& world, int32_t tx, int32_t ty) {
-    for (const auto& base : world.anthills) {
-        if (tx >= base.x && tx < base.x + 4 && ty >= base.y && ty < base.y + 4) return &base;
-    }
-    return nullptr;
 }
 
 sim::TileCoord nudge_outside_hill(const sim::Grid& grid, const assets::AnthillSpawn& hill, sim::TileCoord tile) {
@@ -245,20 +239,14 @@ bool HUD::special_target(const sim::SimulationEngine* query, const sim::WorldSta
     }
     if (world.fog_of_war_enabled && world.fog_tactical && !world.is_tile_visible(tile.x, tile.y) &&
         query->grid().in_bounds(tile)) {
-        if (world.explored_start && type != sim::AntType::Thief) {
-            // Hidden occupancy must never affect the pointer.
-            const auto& known = world.cells[static_cast<size_t>(tile.y) * world.width + static_cast<size_t>(tile.x)];
-            if (type == sim::AntType::Bomber && known.has_bomb()) return true;
-            if (type == sim::AntType::Swimmer) return slot_latched_[1] && known.terrain_type == sim::TERRAIN_WATER;
-            return slot_latched_[1] && (type == sim::AntType::Bomber || type == sim::AntType::Fire);
-        }
-        const auto& cell = query->grid().get_cell(tile);
-        const bool allied_owner = cell.interactive_owner < sim::MAX_PLAYERS &&
-                                  world.are_allies(local_player_id_, cell.interactive_owner);
-        // Never leak hidden enemy bombs under Shroud: match plain-ground cursor (Move when unlatched, Target when latched).
-        if (cell.has_bomb() && !allied_owner && (type == sim::AntType::Bomber || type == sim::AntType::Fire)) {
-            return slot_latched_[1];
-        }
+        const auto cell = fog_target_cell(world, tile, local_player_id_);
+        if (type == sim::AntType::Bomber && cell.has_bomb()) return slot_latched_[1] || panel == PanelMode::OneAnt;
+        if (type == sim::AntType::Fire && cell.has_fire()) return slot_latched_[1];
+        if (type == sim::AntType::Swimmer) return slot_latched_[1] &&
+            (cell.has_completed_bridge() || (cell.is_empty_overlay() && cell.terrain_type == sim::TERRAIN_WATER));
+        if (type == sim::AntType::Bomber || type == sim::AntType::Fire)
+            return slot_latched_[1] && fog_open_ground(cell) && !hill_at(world, tile.x, tile.y);
+        if (type != sim::AntType::Thief) return false;
     }
     if (slot_latched_[1] && query->is_special_target_valid(type, tile, false, local_player_id_)) return true;
     if (panel == PanelMode::Ants && type == sim::AntType::Thief && selected_own_count(world) >= 2u &&
@@ -370,9 +358,9 @@ CursorType HUD::evaluate_cursor_with_shift(int32_t screen_x, int32_t screen_y, c
         current_cursor_ = CursorType::Move;
         return current_cursor_;
     }
-    const bool remembered = world.explored_start && !world.is_tile_visible(tx, ty);
-    if (remembered ? world.cells[static_cast<size_t>(ty) * world.width + static_cast<size_t>(tx)].has_food()
-                   : grid.food_object_at_cell(sim::TileCoord{tx, ty}) >= 0) {                              // the object flag: food, lunchbox included
+    const auto food = fog_target_cell(world, {tx, ty}, local_player_id_);
+    const bool shrouded = world.fog_tactical && !world.is_tile_visible(tx, ty);
+    if (shrouded ? (food.has_food() || food.has_lunchbox()) : grid.food_object_at_cell({tx, ty}) >= 0) {
         current_cursor_ = CursorType::Food;
         return current_cursor_;
     }
@@ -652,37 +640,17 @@ sim::GroupSpecialKind HUD::infer_visible_special_kind(const sim::SimulationEngin
     for (const sim::TileCoord& tile : tiles) {
         if (!sim.grid().in_bounds(tile)) continue;
         if (world.fog_of_war_enabled && !world.is_tile_revealed(tile.x, tile.y)) continue;
-        const bool shrouded = world.fog_of_war_enabled && world.fog_tactical && !world.is_tile_visible(tile.x, tile.y);
-        if (shrouded && world.explored_start) {
-            const auto& known = world.cells[static_cast<size_t>(tile.y) * world.width + static_cast<size_t>(tile.x)];
-            if (type == sim::AntType::Fire) return known.has_fire() ? sim::GroupSpecialKind::FireExtinguish : sim::GroupSpecialKind::FireIgnite;
-            if (type == sim::AntType::Bomber) return known.has_bomb() ? sim::GroupSpecialKind::BomberDefuse : sim::GroupSpecialKind::BomberPlant;
-        }
-        const auto& cell = sim.grid().get_cell(tile);
-        const bool allied_owner = cell.interactive_owner < sim::MAX_PLAYERS &&
-                                  world.are_allies(local_player_id_, cell.interactive_owner);
-        if (type == sim::AntType::Fire) {
-            if (cell.has_fire() && (!shrouded || allied_owner)) {
-                return sim::GroupSpecialKind::FireExtinguish;
-            }
-            if (shrouded && cell.has_fire() && !allied_owner) {
-                return sim::GroupSpecialKind::FireIgnite;
-            }
-            if (sim::is_group_special_tile_valid(sim, local_player_id_, sim::GroupSpecialKind::FireIgnite, tile) ||
-                sim::is_group_special_tile_transiently_blocked(sim, sim::GroupSpecialKind::FireIgnite, tile)) {
-                return sim::GroupSpecialKind::FireIgnite;
-            }
-        } else if (type == sim::AntType::Bomber) {
-            if (cell.has_bomb() && (!shrouded || allied_owner)) {
-                return sim::GroupSpecialKind::BomberDefuse;
-            }
-            if (shrouded && cell.has_bomb() && !allied_owner) {
-                return sim::GroupSpecialKind::BomberPlant;
-            }
-            if (sim::is_group_special_tile_valid(sim, local_player_id_, sim::GroupSpecialKind::BomberPlant, tile) ||
-                sim::is_group_special_tile_transiently_blocked(sim, sim::GroupSpecialKind::BomberPlant, tile)) {
-                return sim::GroupSpecialKind::BomberPlant;
-            }
+        using Kind = sim::GroupSpecialKind;
+        const bool shrouded = world.fog_tactical && !world.is_tile_visible(tile.x, tile.y);
+        const auto cell = shrouded ? fog_target_cell(world, tile, local_player_id_) : sim.grid().get_cell(tile);
+        if (type == sim::AntType::Fire && cell.has_fire()) return Kind::FireExtinguish;
+        if (type == sim::AntType::Bomber && cell.has_bomb()) return Kind::BomberDefuse;
+        const auto kind = type == sim::AntType::Fire ? Kind::FireIgnite : Kind::BomberPlant;
+        if (shrouded) {
+            if (fog_open_ground(cell) && !hill_at(world, tile.x, tile.y)) return kind;
+        } else if (sim::is_group_special_tile_valid(sim, local_player_id_, kind, tile) ||
+                   sim::is_group_special_tile_transiently_blocked(sim, kind, tile)) {
+            return kind;
         }
     }
     return sim::GroupSpecialKind::None;
@@ -698,11 +666,9 @@ std::vector<sim::TileCoord> HUD::filter_visible_special_tiles(const sim::Simulat
         if (!sim.grid().in_bounds(tile)) continue;
         if (world.fog_of_war_enabled && !world.is_tile_revealed(tile.x, tile.y)) continue;
         if (world.fog_of_war_enabled && world.fog_tactical && !world.is_tile_visible(tile.x, tile.y)) {
-            const auto& cell = sim.grid().get_cell(tile);
-            const bool allied_owner = cell.interactive_owner < sim::MAX_PLAYERS &&
-                                      world.are_allies(local_player_id_, cell.interactive_owner);
-            if (kind == sim::GroupSpecialKind::BomberDefuse && (!cell.has_bomb() || !allied_owner)) continue;
-            if (kind == sim::GroupSpecialKind::FireExtinguish && (!cell.has_fire() || !allied_owner)) continue;
+            const auto cell = fog_target_cell(world, tile, local_player_id_);
+            if (kind == sim::GroupSpecialKind::BomberDefuse && !cell.has_bomb()) continue;
+            if (kind == sim::GroupSpecialKind::FireExtinguish && !cell.has_fire()) continue;
         }
         out.push_back(tile);
     }
@@ -898,9 +864,27 @@ void HUD::pointer_release(sim::SimulationEngine& sim, ViewportCamera& camera, in
 
 // FUN_01027b51: the right button executes at its release with the tile of the press point
 void HUD::pointer_right_click(sim::SimulationEngine& sim, ViewportCamera& camera, int capture, int32_t press_x, int32_t press_y,
-                              int32_t x, int32_t y) {
+                              int32_t x, int32_t y, bool shift) {
     const auto& world = world_of(sim);
     const PanelMode panel = panel_mode(world);
+    if (!view_only_ && panel == PanelMode::Base && selected_base_team_id_ == local_player_id_) {
+        int32_t wx = 0, wy = 0;
+        if (capture == 2) {
+            const auto mw = static_cast<int32_t>(world.width);
+            const auto mh = static_cast<int32_t>(world.height);
+            minimap_point_px(press_x, press_y, mw * TILE_SIZE, mh * TILE_SIZE, wx, wy, minimap_rect_for_map(mw, mh));
+        } else if (capture == 1 && over_ground(press_x, press_y, camera, sim.grid())) {
+            wx = camera.world_x_at(press_x - layout_.view().x);
+            wy = camera.world_y_at(press_y - layout_.view().y);
+        } else return;
+        sim::Command order;
+        order.type = shift ? sim::CommandType::SetQueuePoint : sim::CommandType::SetRallyPoint;
+        order.issuer = local_player_id_;
+        order.tile_x = static_cast<int16_t>(wx / TILE_SIZE);
+        order.tile_y = static_cast<int16_t>(wy / TILE_SIZE);
+        submit_command(sim, order);
+        return;
+    }
     if (capture == 2) {                                        // pressed on the minimap: own ants only; the press point is a point of the map
         if (panel != PanelMode::OneAnt && panel != PanelMode::Ants) return;
         int32_t wx = 0;

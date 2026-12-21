@@ -948,6 +948,7 @@ const WorldState& SimulationEngine::get_world_state() const {
         impl_->world_state_cache_.has_individual_scores = true;
 
         impl_->world_state_cache_.anthills = impl_->grid_.anthills();
+        impl_->world_state_cache_.hill_orders = impl_->hill_orders_;
         impl_->world_state_cache_.plants = impl_->grid_.plants();
         impl_->world_state_cache_.dropped_mask = impl_->dropped_mask_;
         impl_->world_state_cache_.match_result = impl_->make_match_result();
@@ -1001,6 +1002,7 @@ void SimulationEngine::set_match_time_remaining_ms(uint32_t ms) {
 
 void SimulationEngine::set_game_mode(GameMode mode) {
     impl_->game_mode_ = mode;
+    impl_->rally_rules_ = true;
     impl_->hill_open_187_ = false; impl_->end_fix_187_ = true; impl_->no_drops_187_ = true; impl_->last_side_rule_ = true; impl_->fire_wall_as_original_ = true; impl_->ignore_orphan_water_block4_ = true; impl_->file_bombs_neutral_ = true; impl_->ignore_orphan_block4_all_ = true; impl_->clear_absent_hill_solid_ = true; impl_->bite_skips_empty_record_ = true; impl_->path_answers_after_commands_ = true; impl_->cantgo_holding_returns_home_ = true; impl_->fow_raid_hides_unseen_fire_ = true; impl_->attack_ignores_mate_claims_ = true;       // (the rules of a match that is played now; the player of an old recording says otherwise after this: set_hill_open_187, set_end_fix_187, set_no_drops_187, set_last_side_rule, set_fire_wall_as_original, set_ignore_orphan_water_block4, set_file_bombs_neutral, set_ignore_orphan_block4_all, set_clear_absent_hill_solid, set_bite_skips_empty_record, set_path_answers_after_commands, set_cantgo_holding_returns_home, set_fow_raid_hides_unseen_fire, set_attack_ignores_mate_claims)
     impl_->world_state_dirty_ = true;
 }

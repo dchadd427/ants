@@ -641,7 +641,7 @@
     {
       "id": "the_web_check_script_is_not_run",
       "file": ".github/workflows/ci.yml",
-      "old": "bash ci/web_check.sh",
+      "old": "bash scripts/web_check.sh",
       "new": "true",
       "test": "python3 tests/scripts/test_ci_workflow.py",
       "expect": "test_the_leg_runs_the_check_script_in_an_emscripten_image_pinned_to_a_release_and_its_digest"
@@ -784,7 +784,7 @@
     },
     {
       "id": "a_plain_run_of_run_tests_leaves_the_break_checks_out",
-      "file": "run_tests.sh",
+      "file": "scripts/run_tests.sh",
       "old": "${ANTS_BREAKS_SINCE+--breaks-since=\"$ANTS_BREAKS_SINCE\"}",
       "new": "--breaks-since=\"$ANTS_BREAKS_SINCE\"",
       "test": "python3 tests/scripts/test_break_checks.py",
@@ -792,7 +792,7 @@
     },
     {
       "id": "the_python_tests_have_the_common_limit",
-      "file": "run_tests.sh",
+      "file": "scripts/run_tests.sh",
       "old": "weight=6 limit=2700",
       "new": "weight=6",
       "test": "python3 -m unittest tests.scripts.test_ci_workflow_private",
@@ -800,7 +800,7 @@
     },
     {
       "id": "the_lookups_have_less_than_ctest_gave",
-      "file": "run_tests.sh",
+      "file": "scripts/run_tests.sh",
       "old": "cost=300 limit=1800",
       "new": "cost=300",
       "test": "python3 -m unittest tests.scripts.test_ci_workflow_private",

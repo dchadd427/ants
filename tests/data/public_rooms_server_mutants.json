@@ -354,22 +354,22 @@
   {
    "id": "page_protocol_one_behind",
    "file": "web/front/lobby_net.js",
-   "old": "var PROTOCOL = 37;",
+   "old": "var PROTOCOL = 38;",
    "new": "var PROTOCOL = 36;",
    "test": "node tests/scripts/web_lobby_client_check.js web/front/lobby_net.js && node tests/scripts/web_lobby_net_check.js web/front/lobby_net.js tests/data/lobby_messages.txt"
   },
   {
    "id": "page_visibility_is_type_34",
    "file": "web/front/lobby_net.js",
-   "old": "Visibility: 35, Ready: 41, TransferLeader: 44, Last: 44 };",
-   "new": "Visibility: 34, Ready: 41, TransferLeader: 44, Last: 44 };",
+   "old": "Visibility: 35, Ready: 41, TransferLeader: 44, LaunchProgress: 46, Last: 46 };",
+   "new": "Visibility: 34, Ready: 41, TransferLeader: 44, LaunchProgress: 46, Last: 46 };",
    "test": "node tests/scripts/web_lobby_client_check.js web/front/lobby_net.js && node tests/scripts/web_lobby_net_check.js web/front/lobby_net.js tests/data/lobby_messages.txt"
   },
   {
    "id": "page_last_type_is_34",
    "file": "web/front/lobby_net.js",
-   "old": "Visibility: 35, Ready: 41, TransferLeader: 44, Last: 44 };",
-   "new": "Visibility: 35, Ready: 41, TransferLeader: 44, Last: 34 };",
+   "old": "Visibility: 35, Ready: 41, TransferLeader: 44, LaunchProgress: 46, Last: 46 };",
+   "new": "Visibility: 35, Ready: 41, TransferLeader: 44, LaunchProgress: 46, Last: 34 };",
    "test": "node tests/scripts/web_lobby_client_check.js web/front/lobby_net.js && node tests/scripts/web_lobby_net_check.js web/front/lobby_net.js tests/data/lobby_messages.txt"
   },
   {

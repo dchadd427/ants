@@ -2,6 +2,8 @@
 
 How the game is tested and what GitHub Actions runs. `./run_tests.sh` runs every suite (decoders, simulation, network, server, bots, the application's screens, view fingerprints, an opaque-box E2E runner and the repository checks) and prints each result and time; the full cross-platform workflow (`.github/workflows/ci.yml`) runs the same on manual `workflow_dispatch`, while the fast `Quick tier` (`.github/workflows/quick.yml`) runs automatically on every pull request and merge queue batch. Every suite keeps a 100% pass rate (see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)); the counts of tests and assertions are printed by `./run_tests.sh`, not kept in documents.
 
+For script locations, compatibility entry points and renderer packaging checks, see [Repository layout](REPOSITORY_LAYOUT.md).
+
 Prerequisites and building: [`BUILD_AND_RUN.md`](BUILD_AND_RUN.md).
 
 ## Parts

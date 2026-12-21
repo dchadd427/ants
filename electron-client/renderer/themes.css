@@ -1872,3 +1872,35 @@
 :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .reset-confirm-modal {
   box-shadow: 0 24px 64px var(--lt-shadow-lg);
 }
+
+/* History and its detail dashboard share the active hub palette. */
+:root[data-theme]:not([data-theme="colony-obsidian"]) #viewHistory {
+  --text-muted: var(--text-dim);
+  --history-ink: color-mix(in srgb, var(--gold) 60%, var(--text));
+}
+:root[data-theme]:not([data-theme="colony-obsidian"]) #viewHistory .history-controls-bar {
+  background: var(--glass-card);
+}
+:root[data-theme]:not([data-theme="colony-obsidian"]) #viewHistory :is(
+  .history-search-input, .history-select, .history-who-seg, .history-seat-chip,
+  .history-count-chip, .history-thumb, .history-thumb-fb
+) {
+  background: var(--input-bg);
+  border-color: var(--border-strong);
+}
+:root[data-theme]:not([data-theme="colony-obsidian"]) #viewHistory :is(
+  .history-seat-chip.winner, .history-who-seg button.active, .history-copy-btn.is-copied,
+  .history-thumb-fb, .history-filter-count
+) {
+  color: var(--history-ink);
+  background: var(--accent-soft);
+  border-color: var(--border-gold);
+}
+:root[data-theme]:not([data-theme="colony-obsidian"]) #viewHistory :is(input, select):focus {
+  outline: 2px solid var(--accent);
+}
+:root[data-theme]:not([data-theme="colony-obsidian"]) #viewHistory :is(.btn-emerald, .md-watch-btn) {
+  color: var(--text);
+  background: color-mix(in srgb, var(--emerald) 25%, var(--bg-elev));
+  border-color: var(--border-emerald);
+}

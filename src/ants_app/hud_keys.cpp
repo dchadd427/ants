@@ -146,6 +146,10 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
             if (!repeat || !modern_3d_hud_) send_chat_message(shift);
             return true;
         case SDLK_ESCAPE: {                                    // FUN_01028c44(0): deselect everything, no quit dialog; with nothing to deselect, a first press asks for the settings menu
+            if (placement_ != HillPlacement::None) {
+                placement_ = HillPlacement::None;
+                return true;
+            }
             if (special_paint_.active()) {
                 special_paint_.reset();
                 right_capture_ = 0;
@@ -304,11 +308,11 @@ void HUD::send_chat(bool to_team) {
     chat_input_.clear();
 }
 
-// What a change of one of the original's options does (the callbacks of its options window, which the settings menu has taken over: FUN_01015058 / FUN_01015092 / FUN_010150bc, FUN_01014f5a .. FUN_0101501f, FUN_0100bbf2): the profile is written first, then the setting is applied. The Sound Volume sets the volume and plays the test voice (gantrdy, 0x102bd7e), the Music Volume sets the music volume and restarts the
-// track (the owner's callback). The Scroll Speed is read by the input tick, the two switches and the quick chats by the chat box and the start of the program.
-void HUD::apply_option(OptionSetting setting) {
+// What a change of one of the original's options does (the callbacks of its options window, which the settings menu has taken over: FUN_01015058 / FUN_01015092 / FUN_010150bc, FUN_01014f5a .. FUN_0101501f, FUN_0100bbf2): the profile is written first, then the setting is applied. The Sound Volume sets the volume and plays the test voice (gantrdy, 0x102bd7e). Music Volume adjusts the current track in place.
+// The Scroll Speed is read by the input tick, the two switches and the quick chats by the chat box and the start of the program.
+void HUD::apply_option(OptionSetting setting, bool save) {
     const OptionsState& state = options_;
-    if (config_store_ != nullptr) state.write(*config_store_, setting);
+    if (save && config_store_ != nullptr) state.write(*config_store_, setting);
     switch (setting) {
         case OptionSetting::SoundVolume:
             if (on_sfx_volume_) on_sfx_volume_(state.sound_volume);
@@ -322,7 +326,7 @@ void HUD::apply_option(OptionSetting setting) {
     }
 }
 
-void HUD::set_option(OptionSetting setting, int32_t value) {
+void HUD::set_option(OptionSetting setting, int32_t value, bool save) {
     OptionsState& state = options_;
     switch (setting) {
         case OptionSetting::SoundVolume: state.sound_volume = std::clamp<int32_t>(value, 0, 100); break;
@@ -332,7 +336,7 @@ void HUD::set_option(OptionSetting setting, int32_t value) {
         case OptionSetting::QuickHelp:   state.quick_help = value != 0; break;
         default: return;
     }
-    apply_option(setting);
+    apply_option(setting, save);
 }
 
 // A quick chat text from the settings menu (the original's edit field: printable characters, at most 100): kept, and written to the profile as it is

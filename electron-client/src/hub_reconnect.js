@@ -120,6 +120,7 @@
     let nextRetryAt = 0;
     let lastWakeAt = 0;
     let stopped = false;
+    let connectionId = 0;
 
     let reconnectTimer = null;
     let connectTimer = null;
@@ -205,6 +206,7 @@
     }
 
     function disconnect() {
+      connectionId += 1;
       stopped = true;
       if (reconnectTimer !== null) {
         clearTimer(reconnectTimer);
@@ -222,7 +224,8 @@
       nextRetryAt = 0;
     }
 
-    function connect() {
+    async function connect() {
+      const id = ++connectionId;
       stopped = false;
       if (reconnectTimer !== null) {
         clearTimer(reconnectTimer);
@@ -244,10 +247,21 @@
 
       let ws = null;
       try {
+        if (cfg.beforeConnect) {
+          const allowed = await cfg.beforeConnect();
+          if (id !== connectionId) return;
+          if (!allowed) {
+            connecting = false;
+            scheduleNextAttempt('verification', true);
+            return;
+          }
+          connectStartedAt = now();
+        }
         ws = typeof createSocket === 'function' ? createSocket() : null;
       } catch (_err) {
         ws = null;
       }
+      if (id !== connectionId) return;
       if (!ws) {
         connecting = false;
         scheduleNextAttempt('create-error', true);

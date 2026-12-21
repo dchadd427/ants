@@ -13,7 +13,7 @@ import sys
 import unittest
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-SCRIPT = os.path.join(REPO, "run_tests.sh")
+SCRIPT = os.path.join(REPO, "scripts", "run_tests.sh")
 FILE = os.path.join(REPO, "tests", "suites_server.sh")
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)

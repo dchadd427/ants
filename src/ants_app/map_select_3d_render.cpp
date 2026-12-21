@@ -777,7 +777,7 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
             } else if (smeta.is_ready) {
                 put_tag("Ready", ColorRGBA{22, 92, 54, 230}, kEmeraldRim, true);
             } else if (smeta.needs_ready) {
-                put_tag("Waiting", ColorRGBA{54, 40, 22, 220}, ColorRGBA{236, 186, 108, 255}, false);
+                put_tag("Not Ready", ColorRGBA{54, 40, 22, 220}, ColorRGBA{236, 186, 108, 255}, false);
             }
         };
 
@@ -1083,7 +1083,7 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
     if (lobby_meta_.starting) {
         renderer.fill_rect(lay.notice_box.x, lay.notice_box.y, lay.notice_box.w, lay.notice_box.h, ColorRGBA{46, 34, 14, 232});
         renderer.draw_rect(lay.notice_box.x, lay.notice_box.y, lay.notice_box.w, lay.notice_box.h, with_alpha(kGold, 200));
-        renderer.draw_text_squeezed("Starting \xE2\x80\x94 waiting for Web players...", lay.notice_box.x + 8,
+        renderer.draw_text_squeezed(lobby_meta_.readiness_hint.empty() ? "Starting match..." : lobby_meta_.readiness_hint, lay.notice_box.x + 8,
                                     lay.notice_box.y + (lay.notice_box.h - font_cell_height(FontSize::Px10)) / 2,
                                     ColorRGBA{252, 224, 148, 255}, FontSize::Px10, lay.notice_box.w - 16);
     } else if (!notice_.empty()) {
@@ -1108,11 +1108,15 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
                                     ColorRGBA{166, 236, 194, 255}, FontSize::Px10, lay.notice_box.w - 14);
     }
 
-    // Glowing Emerald START MATCH button
+    // Guests use the same emerald control as the leader.
     const float pulse = 0.5f + 0.5f * std::sin(pulse_sec_ * 2.4f);
-    const std::string start_lbl = is_guest() ? "WAITING FOR HOST..." : ((locked_ || lobby_meta_.starting) ? "STARTING..." : "START MATCH");
+    const bool toggle = can_toggle_ready();
+    const char* start_lbl = "START MATCH";
+    if (locked_ || lobby_meta_.starting) start_lbl = "STARTING...";
+    else if (toggle) start_lbl = lobby_meta_.seats[room_.my_seat].is_ready ? "Ready (Click to Unready)" : "Ready Up";
+    else if (is_guest()) start_lbl = "WAITING FOR HOST...";
     draw_emerald_start_btn(renderer, lay.btn_start, start_lbl, start_glow_,
-                           pressed_.kind == HitKind::StartMatch, can_start_match(), pulse);
+                           pressed_.kind == HitKind::StartMatch, can_start_match() || toggle, pulse);
 
     // 7. Ambience dropdown popover and Custom Colony Color Popover overlay when active
     if (lighting_menu_open_ && can_change_lighting()) {

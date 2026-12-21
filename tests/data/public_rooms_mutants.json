@@ -521,7 +521,7 @@
     {
       "id": "codec_last_type_is_remove",
       "file": "include/ants_net/protocol.hpp",
-      "old": "    Last = BotVote\n",
+      "old": "    Last = LaunchProgress\n",
       "new": "    Last = Remove\n",
       "build": [
         "test_lockstep",
@@ -554,7 +554,7 @@
     {
       "id": "codec_protocol_one_behind",
       "file": "include/ants_net/protocol.hpp",
-      "old": "inline constexpr uint16_t kProtocolVersion = 37;",
+      "old": "inline constexpr uint16_t kProtocolVersion = 38;",
       "new": "inline constexpr uint16_t kProtocolVersion = 36;",
       "build": [
         "test_lockstep",

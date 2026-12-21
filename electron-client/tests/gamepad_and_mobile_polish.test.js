@@ -255,8 +255,8 @@ test('mobile portrait/landscape polish and gamepad assets are wired across rende
   const chatCss = fs.readFileSync(path.join(rootDir, 'electron-client', 'renderer', 'chat_plus.css'), 'utf8');
   const html = fs.readFileSync(path.join(rootDir, 'electron-client', 'renderer', 'index.html'), 'utf8');
   const shell = fs.readFileSync(path.join(rootDir, 'web', 'shell.html'), 'utf8');
-  const buildWeb = fs.readFileSync(path.join(rootDir, 'build_web.sh'), 'utf8');
-  const buildSite = fs.readFileSync(path.join(rootDir, 'build_site.sh'), 'utf8');
+  const buildWeb = fs.readFileSync(path.join(rootDir, 'scripts/build_web.sh'), 'utf8');
+  const buildSite = fs.readFileSync(path.join(rootDir, 'scripts/build_site.sh'), 'utf8');
 
   assert.match(styles, /\.gp-status-badge/);
   assert.match(styles, /body\.is-gamepad-active/);

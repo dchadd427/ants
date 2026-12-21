@@ -57,7 +57,7 @@ class ThePage(unittest.TestCase):
     def test_the_page_and_the_web_build_carry_the_files(self):
         for name in ("touch_keys.js", "touch_keys.css"):
             self.assertIn(name, self.page)
-        self.assertIn('web/touch_keys.js" "${SCRIPT_DIR}/web/touch_keys.css" "${DIST_DIR}/"', read(os.path.join(REPO, "build_web.sh")))
+        self.assertIn('web/touch_keys.js" "${SCRIPT_DIR}/web/touch_keys.css" "${DIST_DIR}/"', read(os.path.join(REPO, "scripts/build_web.sh")))
 
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_image_carries_the_files(self):

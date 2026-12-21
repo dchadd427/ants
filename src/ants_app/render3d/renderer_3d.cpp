@@ -68,9 +68,7 @@ void sync_fill_and_rim_from_key(PbrLightingPreset& p, float key_az_deg, float fi
     dir_from_az_el_deg(key_az_deg - 158.0f, rim_el_deg, p.rim_dir);
 }
 
-/// Builds one of the 5 lighting presets with a distinct solar/lunar direction AND smooth
-/// dynamic time-of-day solar arc (`progress` in `[0, 1]` across the match duration) so
-/// shadows, specular highlights, and warm/cool atmosphere evolve naturally as a match plays out.
+// Gameplay uses the opening lighting of each preset. Flyovers can animate the solar arc.
 PbrLightingPreset make_lighting_preset(LightingPreset preset, float progress) noexcept {
     const float u = std::clamp(progress, 0.0f, 1.0f);
     PbrLightingPreset p{};
@@ -81,7 +79,7 @@ PbrLightingPreset make_lighting_preset(LightingPreset preset, float progress) no
             const float el = 41.0f + 16.0f * std::sin(u * 3.14159265f) - 7.0f * u;  // 41 -> 53 -> 34 deg
             dir_from_az_el_deg(az, el, p.terrain.key_dir);
             sync_fill_and_rim_from_key(p, az, 46.0f, 26.0f);
-            // Subtle warm late-afternoon golden shift as match nears finish
+            // Subtle warm late-afternoon golden shift
             const float warm = u * u;
             p.terrain.key_color[0] *= (1.0f + 0.08f * warm);
             p.terrain.key_color[1] *= (1.0f - 0.03f * warm);
@@ -287,6 +285,15 @@ void build_shadow_light_vp(const float key_dir[3],
 float Renderer3D::shadow_half_extent(float half_w, float half_h) noexcept {
     // A rotated light basis can project the full viewport diagonal onto one axis.
     return std::max(8.0f, std::hypot(half_w, half_h) + kShadowEdgeGuard + kMaxShadowPanPad);
+}
+
+float Renderer3D::dynamic_shadow_half_extent(float half_w, float half_h) noexcept {
+    return std::max(8.0f, std::hypot(half_w, half_h) + kShadowEdgeGuard);
+}
+
+float Renderer3D::solar_progress(bool flyover, float time_sec) noexcept {
+    // Untimed matches and the final frame must keep the same sun as timed play.
+    return flyover && time_sec > 0.0f ? 0.5f - 0.5f * std::cos(time_sec * 0.015f) : 0.0f;
 }
 
 Renderer3D::~Renderer3D() {
@@ -990,20 +997,6 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     size_t items_offset = 0u;
     upload_instances(items_offset);
 
-    // Track match start duration to smoothly arc the sun/moon across the sky as the match progresses.
-    float solar_progress = 0.0f;
-    if (world.match_time_remaining_ms > 0u) {
-        if (world.match_time_remaining_ms > match_start_ms_) {
-            match_start_ms_ = world.match_time_remaining_ms;
-        }
-        const uint32_t denom = std::max<uint32_t>(match_start_ms_, 60000u);
-        solar_progress = std::clamp(
-            1.0f - static_cast<float>(world.match_time_remaining_ms) / static_cast<float>(denom),
-            0.0f, 1.0f);
-    } else if (view.time_sec > 0.0f) {
-        // Gentle slow breathing cycle in menus / zero-timer showcase views
-        solar_progress = 0.5f - 0.5f * std::cos(view.time_sec * 0.015f);
-    }
     const bool use_start_backdrop = flyover && view.flyover.start_backdrop.enabled;
     StartBackdropMood sb_mood{};
     PbrLightingPreset preset{};
@@ -1019,7 +1012,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         std::memcpy(preset.light_mix, sb_mood.light_mix, sizeof(preset.light_mix));
         preset.rim_boost = sb_mood.rim_boost;
     } else {
-        preset = make_lighting_preset(view.lighting_preset, solar_progress);
+        preset = make_lighting_preset(view.lighting_preset, solar_progress(flyover, view.time_sec));
         if (view.lighting_preset == LightingPreset::Storm) {
             // Sheet-lightning & ground-strike flashes modulate ONLY color/rim/ambient uniforms (never key_dir -> zero 4K shadow map busts!).
             const float fl = is_gameplay_storm ? storm_lightning.flash : 0.0f;
@@ -1073,7 +1066,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         if (shadow_dyn_size_ != desired_dyn_size) {
             destroy_shadow_dyn_target();
             shadow_dyn_size_ = desired_dyn_size;
-            shadow_valid_ = false; // Rebuild the shared snap grid, including single-map fallback.
+            shadow_valid_ = false; // Single-map fallback must include dynamic casters.
         }
         if (shadow_fbo_ != 0u && shadow_tex_ != 0u && shadow_dyn_fbo_ == 0u && !shadow_dyn_failed_) {
             init_shadow_dyn_target();
@@ -1124,19 +1117,27 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             view.lighting_preset == last_shadow_lighting_ && view.graphics_quality == last_shadow_quality_ &&
             include_grass_shadows == last_shadow_grass_ && !sun_stepped &&
             std::fabs(shadow_half - last_shadow_half_) <= 0.08f;
+        // The unpadded map follows the camera even while the static map stays cached.
+        bool dyn_projection_changed = false;
+        if (split_dyn) {
+            float next_vp[16];
+            const float shadow_half_dyn = dynamic_shadow_half_extent(half_w, half_h);
+            build_shadow_light_vp(shadow_dir, cx, cz, shadow_half_dyn, shadow_dyn_size_, next_vp);
+            dyn_projection_changed = !std::equal(next_vp, next_vp + 16, dyn_light_vp_);
+            std::copy_n(next_vp, 16, dyn_light_vp_);
+        }
         const bool dyn_unchanged =
-            static_unchanged && (!split_dyn || shadow_dyn_valid_) && !dynamic_moved &&
+            static_unchanged && (!split_dyn || (shadow_dyn_valid_ && !dyn_projection_changed)) && !dynamic_moved &&
             (is_panning || dyn_unit_count == last_shadow_units_);
         if (!static_unchanged || (!split_dyn && !dyn_unchanged)) {
             web_gpu_timer_.begin_frame();
             {
                 WebGpuPassScope shadow_timer(web_gpu_timer_, WebGpuPass::Shadow);
-                const int32_t snap_size = shadow_snap_resolution_for(shadow_map_size_, shadow_dyn_size_, split_dyn);
-                build_shadow_light_vp(shadow_dir, cx, cz, shadow_half, snap_size, cached_light_vp_);
+                build_shadow_light_vp(shadow_dir, cx, cz, shadow_half, shadow_map_size_, cached_light_vp_);
                 shadow_prog_.use();
                 shadow_prog_.set_int("u_weatherGear", weather_gear);
                 draw_shadow_pass(items_offset, cached_light_vp_, include_grass_shadows, high_detail_unit_shadows);
-                if (split_dyn) draw_shadow_dyn_pass(items_offset, cached_light_vp_, high_detail_unit_shadows, weather_gear);
+                if (split_dyn) draw_shadow_dyn_pass(items_offset, dyn_light_vp_, high_detail_unit_shadows, weather_gear);
             }
             last_shadow_cx_ = cx; last_shadow_cz_ = cz; last_shadow_half_ = shadow_half;
             last_shadow_frame_ = frame_id_; last_shadow_match_ms_ = world.match_time_remaining_ms;
@@ -1150,7 +1151,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             web_gpu_timer_.begin_frame();
             {
                 WebGpuPassScope shadow_timer(web_gpu_timer_, WebGpuPass::Shadow);
-                draw_shadow_dyn_pass(items_offset, cached_light_vp_, high_detail_unit_shadows, weather_gear);
+                draw_shadow_dyn_pass(items_offset, dyn_light_vp_, high_detail_unit_shadows, weather_gear);
             }
             last_shadow_units_ = dyn_unit_count;
             last_shadow_pose_hash_ = pose_hash;
@@ -1299,12 +1300,13 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         : (shadow_fallback_tex_ != 0u ? shadow_fallback_tex_ : tex_lib_.fallback_white());
 #if defined(__EMSCRIPTEN__)
     const bool use_shadow_dyn = use_shadow && shadow_dyn_valid_ && shadow_dyn_tex_ != 0u;
+    const float* dyn_light_view_proj = use_shadow_dyn ? dyn_light_vp_ : nullptr;
     const float shadow_dyn_texel = 1.0f / static_cast<float>(shadow_dyn_size_);
     const gl::GLuint shadow_dyn_bind_tex = use_shadow_dyn
         ? shadow_dyn_tex_
         : (shadow_fallback_tex_ != 0u ? shadow_fallback_tex_ : tex_lib_.fallback_white());
 #else
-    const bool use_shadow_dyn = false;
+    const float* dyn_light_view_proj = nullptr;
     const float shadow_dyn_texel = 1.0f / static_cast<float>(kWebDynShadowMapSize);
     const gl::GLuint shadow_dyn_bind_tex = 0u;
 #endif
@@ -1345,10 +1347,10 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 #endif
     stats_.terrain_draw_calls += terrain_.draw_pass(
         0, view_proj, cached_light_vp_, view_dir, preset.terrain, shadow_bind_tex, shadow_texel, use_shadow,
-        fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, use_shadow_dyn);
+        fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, dyn_light_view_proj);
     stats_.terrain_draw_calls += terrain_.draw_pass(
         1, view_proj, cached_light_vp_, view_dir, preset.terrain, shadow_bind_tex, shadow_texel, use_shadow,
-        fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, use_shadow_dyn);
+        fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, dyn_light_view_proj);
 
     auto draw_meadow_apron = [&](float span_tiles, bool alpha_feather) {
         if (!apron_prog_ || sky_vao_ == 0u) return;
@@ -1463,6 +1465,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::active_texture(gl::kTexture5);
         gl::bind_texture(gl::kTexture2D, fog_tex);
 #if defined(__EMSCRIPTEN__)
+        if (use_shadow_dyn) pbr_prog_.set_mat4("u_dynLightViewProj", dyn_light_vp_);
         pbr_prog_.set_float("u_shadowDynTexel", shadow_dyn_texel);
         pbr_prog_.set_int("u_useShadowDynMap", use_shadow_dyn ? 1 : 0);
         gl::active_texture(gl::kTexture6);
@@ -1622,7 +1625,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         WebGpuPassScope water_timer(web_gpu_timer_, WebGpuPass::Water);
         stats_.terrain_draw_calls += terrain_.draw_pass(
             2, view_proj, cached_light_vp_, view_dir, preset.terrain, shadow_bind_tex, shadow_texel, use_shadow,
-            fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, use_shadow_dyn);
+            fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality, shadow_dyn_bind_tex, shadow_dyn_texel, dyn_light_view_proj);
     }
 
     // 8. Blend 3D Ants + Blend 3D Items (glass, translucent jelly)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The public web build (build_web.sh), its check (ci/web_check.sh, tests/scripts/web_dist_check.py) and its server (tools/serve_web.py) run together on a tree of the public files only: run by
+"""The public web build (build_web.sh), its check (scripts/web_check.sh, tests/scripts/web_dist_check.py) and its server (tools/serve_web.py) run together on a tree of the public files only: run by
 ./run_tests.sh --fast and the CI.
 
 Emscripten is stood in for (a folder of three small programs on the PATH makes the files that CMake and the linker would make), so that the quick tier runs the real script in a few seconds; the CI's Web
@@ -8,7 +8,7 @@ copies a file of a site stops where the copy fails. What is held:
   - the build works on that tree, writes the game page (also as play.html), the Map Maker, the catalog, the map core's API and the atlas, with the version, the build and the address stamped in and no
     placeholder left, and a stamps file for a build that adds to it;
   - the seam: dist/site_hooks.js is the stub of the tree, byte for byte, and no other file of a site is in dist/;
-  - the check (web_dist_check.py), run through ci/web_check.sh, passes on the build and fails on a build that lost a file or that a server answers wrongly.
+  - the check (web_dist_check.py), run through scripts/web_check.sh, passes on the build and fails on a build that lost a file or that a server answers wrongly.
 """
 import os
 import re
@@ -25,9 +25,9 @@ import test_web_seam as seam  # noqa: E402  (which files the public repository h
 
 # What the build reads, and nothing more of the tree (the folders are copied whole, the files one by one)
 FOLDERS = ("web", "assets/ui_3d/mapmaker_atlas_3d")
-FILES = ("build_web.sh", "VERSION", "docker/resolve_build_id.sh", "tools/hash_game_assets.py", "tools/serve_web.py", "tests/scripts/web_dist_check.py", "tests/scripts/test_web_seam.py",
+FILES = ("scripts/build_web.sh", "VERSION", "docker/resolve_build_id.sh", "tools/hash_game_assets.py", "tools/serve_web.py", "tests/scripts/web_dist_check.py", "tests/scripts/test_web_seam.py",
          "Original-Ants/Maps/TINY.LVL", "Original-Ants/Maps/SMALL.LVL", "Original-Ants/Maps/MEDIUM.LVL", "Original-Ants/Maps/GAUNTLET.LVL", "Original-Ants/Maps/TREASURE.LVL", "Original-Ants/Maps/ISLANDS.LVL")
-CHECK_SCRIPT = ("ci/web_check.sh",)
+CHECK_SCRIPT = ("scripts/web_check.sh",)
 FAKE_ATLAS = '''import os, sys
 os.makedirs(sys.argv[1], exist_ok=True)
 for name in ("atlas.json", "ground.png", "objects.png"):
@@ -93,7 +93,7 @@ class TheBuild(unittest.TestCase):
         fake_emscripten(cls.bin)
         cls.env = dict(os.environ, PATH=cls.bin + os.pathsep + os.environ["PATH"], ANTS_BUILD_ID="testbuild", HOME=cls.tmp.name)
         cls.env.pop("EMSDK", None)
-        cls.built = subprocess.run(["bash", "build_web.sh"], cwd=cls.tree, env=cls.env, capture_output=True, text=True, timeout=300)
+        cls.built = subprocess.run(["bash", "scripts/build_web.sh"], cwd=cls.tree, env=cls.env, capture_output=True, text=True, timeout=300)
         cls.dist = os.path.join(cls.tree, "dist")
 
     @classmethod
@@ -150,7 +150,7 @@ class TheCheck(unittest.TestCase):
         cls.tmp.cleanup()
 
     def run_check(self, *phases):
-        return subprocess.run(["bash", "ci/web_check.sh"] + list(phases), cwd=self.tree, env=self.env, capture_output=True, text=True, timeout=300)
+        return subprocess.run(["bash", "scripts/web_check.sh"] + list(phases), cwd=self.tree, env=self.env, capture_output=True, text=True, timeout=300)
 
     def test_the_build_and_the_check_pass_and_a_lost_file_or_a_wrong_header_fails_the_check(self):
         done = self.run_check("build", "check")
@@ -175,13 +175,13 @@ class TheCheck(unittest.TestCase):
         os.makedirs(os.path.dirname(runner), exist_ok=True)
         with open(runner, "w") as f:                                    # (a stand-in for the runner: it says what it was asked and ends as the environment says)
             f.write("import os, sys\nopen('runner.said', 'w').write(' '.join(sys.argv[1:]) + '|' + os.environ.get('ANTS_LVL_CORE_DIR', ''))\nsys.exit(int(os.environ.get('RUNNER_STATUS', '0')))\n")
-        done = subprocess.run(["bash", "ci/web_check.sh", "python"], cwd=self.tree, env=self.env, capture_output=True, text=True, timeout=300)
+        done = subprocess.run(["bash", "scripts/web_check.sh", "python"], cwd=self.tree, env=self.env, capture_output=True, text=True, timeout=300)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         said = read(os.path.join(self.tree, "runner.said"))
         arguments, core = said.split("|")
         self.assertEqual(arguments, "--only test_web_game*,test_web_replay*,test_web_mapmaker*")
         self.assertEqual(os.path.realpath(core), os.path.realpath(os.path.join(self.tree, "dist")))
-        failed = subprocess.run(["bash", "ci/web_check.sh", "python"], cwd=self.tree, env=dict(self.env, RUNNER_STATUS="1"), capture_output=True, text=True, timeout=300)
+        failed = subprocess.run(["bash", "scripts/web_check.sh", "python"], cwd=self.tree, env=dict(self.env, RUNNER_STATUS="1"), capture_output=True, text=True, timeout=300)
         self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
         shutil.rmtree(os.path.join(self.tree, "dist"))
         self.assertEqual(self.run_check("python").returncode, 1)         # (no dist/: the build phase comes first)
@@ -189,7 +189,7 @@ class TheCheck(unittest.TestCase):
     def test_a_word_that_is_no_phase_and_a_folder_that_is_no_tree_are_refused_with_status_2(self):
         self.assertEqual(self.run_check("deploy").returncode, 2)
         with tempfile.TemporaryDirectory() as empty:
-            done = subprocess.run(["bash", os.path.join(self.tree, "ci", "web_check.sh")], cwd=empty, capture_output=True, text=True)
+            done = subprocess.run(["bash", os.path.join(self.tree, "scripts", "web_check.sh")], cwd=empty, capture_output=True, text=True)
             self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
 
 
@@ -200,7 +200,7 @@ class TheCheckAsksTheServer(unittest.TestCase):
             public_tree(tree)
             fake_emscripten(os.path.join(tmp, "bin"))
             env = dict(os.environ, PATH=os.path.join(tmp, "bin") + os.pathsep + os.environ["PATH"], ANTS_BUILD_ID="testbuild", HOME=tmp)
-            self.assertEqual(subprocess.run(["bash", "build_web.sh"], cwd=tree, env=env, capture_output=True, text=True).returncode, 0)
+            self.assertEqual(subprocess.run(["bash", "scripts/build_web.sh"], cwd=tree, env=env, capture_output=True, text=True).returncode, 0)
             asking = [sys.executable, "tools/serve_web.py", "--dist", "dist", "--port", "0", "--", "sh", "-c", 'python3 tests/scripts/web_dist_check.py dist --web "$ANTS_WEB_URL"']
             done = subprocess.run(asking, cwd=tree, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

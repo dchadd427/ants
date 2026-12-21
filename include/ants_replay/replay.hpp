@@ -104,7 +104,8 @@ inline constexpr uint8_t kNoSeat = 255;
 /// Issue #228, docs/ORIGINAL_PROGRAM.md). 187 kept 23 (closed hill, no raids); recordings of rules 5 to 24 preserve legacy omniscient `step_cost` bit-identically.
 /// The original's game is 26 now, and 187 is 27: an attack order (`kOrderAttack`) ignores teammate Move/Home tile claims (`kCheckClaims`) on the target enemy's own tile during `adjust_goal` (SimulationEngine::set_attack_ignores_mate_claims,
 /// Issue #226, docs/ORIGINAL_PROGRAM.md), preventing returning teammates heading for the anthill SW waiting ring from downgrading attacks into plain Moves; recordings of rules 5 to 25 (and 187's 6 to 23) preserve legacy claim checks bit-identically.
-inline constexpr uint16_t kSimRules = 26;
+inline constexpr uint16_t kSimRulesBeforeRally = 26;
+inline constexpr uint16_t kSimRules = 28;
 inline constexpr uint16_t kSimRulesBeforeAttackIgnoresMateClaims = 25;
 inline constexpr uint16_t kSimRulesBeforeFowRaidHidesFire = 24;
 inline constexpr uint16_t kSimRulesBeforeCantGoHolding = 22;
@@ -136,7 +137,8 @@ inline constexpr uint16_t kSimRulesMode187BeforeFileBombsNeutral = 17;
 inline constexpr uint16_t kSimRulesMode187BeforeOrphanBlock4All = 19;
 inline constexpr uint16_t kSimRulesMode187BeforeClearAbsentHillSolid = 21;
 inline constexpr uint16_t kSimRulesMode187BeforeAttackIgnoresMateClaims = 23;
-inline constexpr uint16_t kSimRulesMode187 = 27;
+inline constexpr uint16_t kSimRulesMode187BeforeRally = 27;
+inline constexpr uint16_t kSimRulesMode187 = 29;
 /// The first number whose loader reads a fire wall of a map file as the original does (Grid::init_from_level): every number from here on has it, because the numbers are issued in one row and each change keeps the ones
 /// before it; the numbers below it (5 to 8) keep the remake's name-based overlay on a named fire wall. replay::begin_match asks fire_wall_as_original_rules.
 inline constexpr uint16_t kSimRulesFireWallFirst = 9;
@@ -199,10 +201,10 @@ static_assert(kSimRulesCantGoHoldingFirst == kSimRulesBeforeFowRaidHidesFire && 
               "the cantgo-holding-returns-home rule is the original's number before fow-raid-hides-fire, above 187's previous");
 static_assert(kSimRulesFowRaidHidesFireFirst == kSimRulesBeforeAttackIgnoresMateClaims && kSimRulesFowRaidHidesFireFirst > kSimRulesBeforeFowRaidHidesFire && kSimRulesFowRaidHidesFireFirst > kSimRulesMode187BeforeAttackIgnoresMateClaims,
               "the fow-raid-hides-unseen-fire rule is the original's number before attack-ignores-mate-claims, above 187's previous");
-static_assert(kSimRulesAttackIgnoresMateClaimsFirst == kSimRules && kSimRulesAttackIgnoresMateClaimsFirst > kSimRulesBeforeAttackIgnoresMateClaims && kSimRulesAttackIgnoresMateClaimsFirst > kSimRulesMode187BeforeAttackIgnoresMateClaims && kSimRulesMode187 > kSimRulesAttackIgnoresMateClaimsFirst,
+static_assert(kSimRulesAttackIgnoresMateClaimsFirst == kSimRulesBeforeRally && kSimRulesAttackIgnoresMateClaimsFirst > kSimRulesBeforeAttackIgnoresMateClaims && kSimRulesAttackIgnoresMateClaimsFirst > kSimRulesMode187BeforeAttackIgnoresMateClaims && kSimRulesMode187 > kSimRulesAttackIgnoresMateClaimsFirst,
               "the attack-ignores-mate-claims rule is the original's newest number, and 187's number after it");
 constexpr bool rules_numbers_distinct() noexcept {       // every named number belongs to one mode and one meaning
-    const uint16_t all[] = {kSimRules, kSimRulesBeforeAttackIgnoresMateClaims, kSimRulesBeforeFowRaidHidesFire, kSimRulesBeforeCantGoHolding, kSimRulesBeforeClearAbsentHillSolid, kSimRulesBeforeOrphanBlock4All, kSimRulesBeforeFileBombsNeutral, kSimRulesBeforeOrphanWater, kSimRulesBeforeCantGo, kSimRulesBeforeEmptyRecord, kSimRulesBeforeFireWall, kSimRulesBeforeLastSide, kSimRulesMode187Heal, kSimRulesMode187BeforeFireWall,
+    const uint16_t all[] = {kSimRulesBeforeRally, kSimRulesMode187BeforeRally, kSimRules, kSimRulesBeforeAttackIgnoresMateClaims, kSimRulesBeforeFowRaidHidesFire, kSimRulesBeforeCantGoHolding, kSimRulesBeforeClearAbsentHillSolid, kSimRulesBeforeOrphanBlock4All, kSimRulesBeforeFileBombsNeutral, kSimRulesBeforeOrphanWater, kSimRulesBeforeCantGo, kSimRulesBeforeEmptyRecord, kSimRulesBeforeFireWall, kSimRulesBeforeLastSide, kSimRulesMode187Heal, kSimRulesMode187BeforeFireWall,
                             kSimRulesMode187BeforeEndFix, kSimRulesMode187BeforeNoDrops, kSimRulesMode187BeforeCantGo, kSimRulesMode187BeforeOrphanWater, kSimRulesMode187BeforeFileBombsNeutral, kSimRulesMode187BeforeOrphanBlock4All, kSimRulesMode187BeforeClearAbsentHillSolid, kSimRulesMode187BeforeAttackIgnoresMateClaims, kSimRulesMode187};
     for (size_t i = 0; i < sizeof all / sizeof all[0]; ++i) {
         for (size_t j = i + 1; j < sizeof all / sizeof all[0]; ++j) {
@@ -223,8 +225,8 @@ constexpr uint16_t sim_rules_for_mode(uint8_t mode) noexcept {
 /// Whether this build plays a match of game mode `mode` under the rules number `rules`: the original's game under kSimRules, kSimRulesBeforeOrphanBlock4All, kSimRulesBeforeFileBombsNeutral, kSimRulesBeforeOrphanWater, kSimRulesBeforeCantGo, kSimRulesBeforeEmptyRecord, kSimRulesBeforeFireWall or kSimRulesBeforeLastSide, 187 under kSimRulesMode187,
 /// kSimRulesMode187BeforeOrphanBlock4All, kSimRulesMode187BeforeFileBombsNeutral, kSimRulesMode187BeforeOrphanWater, kSimRulesMode187BeforeCantGo, kSimRulesMode187BeforeNoDrops, kSimRulesMode187BeforeEndFix, kSimRulesMode187BeforeFireWall or kSimRulesMode187Heal (a mode that this build does not know: never)
 constexpr bool plays_mode_rules(uint8_t mode, uint16_t rules) noexcept {
-    return mode == static_cast<uint8_t>(sim::GameMode::HighestScore) ? (rules == kSimRules || rules == kSimRulesBeforeAttackIgnoresMateClaims || rules == kSimRulesBeforeFowRaidHidesFire || rules == kSimRulesBeforeCantGoHolding || rules == kSimRulesBeforeClearAbsentHillSolid || rules == kSimRulesBeforeOrphanBlock4All || rules == kSimRulesBeforeFileBombsNeutral || rules == kSimRulesBeforeOrphanWater || rules == kSimRulesBeforeCantGo || rules == kSimRulesBeforeEmptyRecord || rules == kSimRulesBeforeFireWall || rules == kSimRulesBeforeLastSide)
-         : mode == static_cast<uint8_t>(sim::GameMode::Kills187) ? (rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeAttackIgnoresMateClaims || rules == kSimRulesMode187BeforeClearAbsentHillSolid || rules == kSimRulesMode187BeforeOrphanBlock4All || rules == kSimRulesMode187BeforeFileBombsNeutral || rules == kSimRulesMode187BeforeOrphanWater || rules == kSimRulesMode187BeforeCantGo || rules == kSimRulesMode187BeforeNoDrops || rules == kSimRulesMode187BeforeEndFix || rules == kSimRulesMode187BeforeFireWall || rules == kSimRulesMode187Heal)
+    return mode == static_cast<uint8_t>(sim::GameMode::HighestScore) ? (rules == kSimRules || rules == kSimRulesBeforeRally || rules == kSimRulesBeforeAttackIgnoresMateClaims || rules == kSimRulesBeforeFowRaidHidesFire || rules == kSimRulesBeforeCantGoHolding || rules == kSimRulesBeforeClearAbsentHillSolid || rules == kSimRulesBeforeOrphanBlock4All || rules == kSimRulesBeforeFileBombsNeutral || rules == kSimRulesBeforeOrphanWater || rules == kSimRulesBeforeCantGo || rules == kSimRulesBeforeEmptyRecord || rules == kSimRulesBeforeFireWall || rules == kSimRulesBeforeLastSide)
+         : mode == static_cast<uint8_t>(sim::GameMode::Kills187) ? (rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeRally || rules == kSimRulesMode187BeforeAttackIgnoresMateClaims || rules == kSimRulesMode187BeforeClearAbsentHillSolid || rules == kSimRulesMode187BeforeOrphanBlock4All || rules == kSimRulesMode187BeforeFileBombsNeutral || rules == kSimRulesMode187BeforeOrphanWater || rules == kSimRulesMode187BeforeCantGo || rules == kSimRulesMode187BeforeNoDrops || rules == kSimRulesMode187BeforeEndFix || rules == kSimRulesMode187BeforeFireWall || rules == kSimRulesMode187Heal)
          : false;
 }
 

@@ -588,7 +588,7 @@ bool Application::game_menu_set(int id, int value, bool save) {
             sync_game_menu_settings();
             return true;
         }
-        case gm::kMusic:           hud_.set_option(OptionSetting::MusicVolume, value); return true;
+        case gm::kMusic:           hud_.set_option(OptionSetting::MusicVolume, value, save); return true;
         case gm::kEffects:         hud_.set_option(OptionSetting::SoundVolume, value); return true;
         case gm::kScroll:          hud_.set_option(OptionSetting::ScrollSpeed, value); return true;
         case gm::kChat:            hud_.set_option(OptionSetting::Chat, value); return true;

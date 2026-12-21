@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of tools/release.py, the release tool (run by ./run_tests.sh --fast and by the CI).
 
-The tool runs on SCRATCH copies (--root): a small repository of the three files that a release touches (VERSION, CHANGELOG.md, README.md), and a copy of the
+The tool runs on SCRATCH copies (--root): a small repository of the six release files, and a copy of the
 real files with a "## Next" draft put in, so that the tool is held to the real formats. What is checked:
 
   - the draft "## Next" (the template's HTML comment is not a draft) becomes "## vX.Y.Z - date - title"; VERSION and the README's version line follow;
@@ -77,6 +77,8 @@ class Scratch(unittest.TestCase):
         self.tmp.cleanup()
 
     def make(self, changelog, readme=README, version="1.2.3\n"):
+        from tests.scripts.test_version_tools import desktop_versions
+        desktop_versions(self.root, "1.2.3")
         for name, text in (("VERSION", version), ("CHANGELOG.md", changelog), ("README.md", readme)):
             write(os.path.join(self.root, name), text)
 
@@ -91,7 +93,7 @@ class Scratch(unittest.TestCase):
 
 
 class Release(Scratch):
-    def test_the_draft_becomes_the_release_and_the_three_files_agree(self):
+    def test_the_draft_becomes_the_release_and_the_six_files_agree(self):
         result = self.release("1.3.0", "The new thing")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         files = self.snapshot()
@@ -100,7 +102,7 @@ class Release(Scratch):
         self.assertNotIn("\n## Next\n\n", files["CHANGELOG.md"].split("-->")[1])        # the draft heading is gone (the template's comment keeps its own)
         self.assertIn("## v1.2.3 - 2026-01-01 - Old title", files["CHANGELOG.md"])      # the older entries stay
         self.assertEqual(files["README.md"], README.replace("**Current version: v1.2.3**", "**Current version: v1.3.0**"))   # only the version line: v1.2.3 elsewhere stays
-        self.assertEqual(sorted(os.listdir(self.root)), ["CHANGELOG.md", "README.md", "VERSION"])          # (nothing else is read or made: there is no STATUS.md any more)
+        self.assertEqual(sorted(os.listdir(self.root)), ["CHANGELOG.md", "README.md", "VERSION", "electron-client"])          # (nothing else is read or made: there is no STATUS.md any more)
         self.assertEqual(self.consistent().returncode, 0, self.consistent().stderr)
         self.assertIn("released v1.3.0", result.stdout)
         self.assertIn("version consistency", result.stdout)                             # the tool ran the check itself
@@ -244,11 +246,13 @@ class TheRealFormats(unittest.TestCase):
 
     def test_the_real_files_with_a_draft_can_be_released_and_stay_consistent(self):
         with tempfile.TemporaryDirectory() as root:
-            for name in ("VERSION", "CHANGELOG.md", "README.md"):
+            os.makedirs(os.path.join(root, "electron-client", "renderer"))
+            for name in ("VERSION", "CHANGELOG.md", "README.md", "electron-client/package.json",
+                         "electron-client/renderer/index.html", "electron-client/renderer/platform_bridge.js"):
                 shutil.copyfile(os.path.join(REPO, name), os.path.join(root, name))
             changelog = read(os.path.join(root, "CHANGELOG.md"))
-            at = changelog.index("\n## v", changelog.index("-->")) + 1                # the newest release, below the template's comment
-            write(os.path.join(root, "CHANGELOG.md"), changelog[:at] + DRAFT + changelog[at:])
+            at = changelog.index("\n## ", changelog.index("-->")) + 1                # the newest release, below the template's comment
+            write(os.path.join(root, "CHANGELOG.md"), changelog[:at] + DRAFT.replace("\n", "\r\n" if "\r\n" in changelog else "\n") + changelog[at:])
             major, minor, patch = (int(n) for n in read(os.path.join(root, "VERSION")).split("."))
             new_version = "%d.%d.%d" % (major, minor + 1, 0)
             result = subprocess.run([sys.executable, TOOL, new_version, "A test release", "--root", root, "--now", NOW_SUMMER], capture_output=True, text=True)

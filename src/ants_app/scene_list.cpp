@@ -115,8 +115,8 @@ void emit_static_object(const StaticMapObject& obj,
         const int32_t ax = static_cast<int32_t>(obj.anchor_x);
         const int32_t ay = static_cast<int32_t>(obj.anchor_y);
         if (!grid.in_bounds(ax, ay)) return;
-        const auto& anchor = world.explored_start
-            ? world.cells[static_cast<size_t>(ay) * world.width + obj.anchor_x]
+        const auto& anchor = (world.visual_fog_memory || world.explored_start)
+            ? world.cells[static_cast<size_t>(obj.anchor_y) * world.width + obj.anchor_x]
             : grid.get_cell(obj.anchor_x, obj.anchor_y);
         if (anchor.has_food()) {
             // Fog: food is hidden while its anchor is unexplored; explored body cells draw it on their own turn.
@@ -152,7 +152,9 @@ void emit_object_from_body_cell(const ants::sim::Grid& grid,
                                 int32_t col,
                                 int32_t row,
                                 std::vector<SceneStructure>& out) {
-    const auto& cell = grid.get_cell(static_cast<uint32_t>(col), static_cast<uint32_t>(row));
+    const auto& cell = world.visual_fog_memory
+        ? world.cells[static_cast<size_t>(row) * world.width + static_cast<size_t>(col)]
+        : grid.get_cell(static_cast<uint32_t>(col), static_cast<uint32_t>(row));
     if (cell.is_empty_overlay()) return;
     const int32_t ax = static_cast<int32_t>(cell.anchor_x);
     const int32_t ay = static_cast<int32_t>(cell.anchor_y);
@@ -257,7 +259,7 @@ void build_structure_layer(const ants::sim::WorldState& world,
 
     const bool fog = world.fog_of_war_enabled;
     auto explored = [&](int32_t c, int32_t r) { return !fog || world.is_tile_revealed(c, r); };
-    auto visible = [&](int32_t c, int32_t r) { return !fog || world.is_tile_visible(c, r); };
+    auto visible = [&](int32_t c, int32_t r) { return world.visual_fog_memory ? explored(c, r) : !fog || world.is_tile_visible(c, r); };
     auto allied_owner = [&](uint8_t owner) {
         return owner < ants::sim::MAX_PLAYERS && world.are_allies(inputs.viewer_team_id, owner);
     };
@@ -304,7 +306,7 @@ void build_structure_layer(const ants::sim::WorldState& world,
             }
 
             // 3. Runtime item on this cell (fog-gated except bridges)
-            const auto& cell = world.explored_start
+            const auto& cell = (world.visual_fog_memory || world.explored_start)
                 ? world.cells[static_cast<size_t>(r) * world.width + static_cast<size_t>(c)]
                 : grid.get_cell(static_cast<uint32_t>(c), static_cast<uint32_t>(r));
             if (cell.is_empty_overlay()) continue;
@@ -458,8 +460,8 @@ void build_fog_layer(const ants::sim::WorldState& world, const SceneInputs& inpu
     for (int32_t r = b.r0; r <= b.r1; ++r) {
         for (int32_t c = b.c0; c <= b.c1; ++c) {
             if (world.is_tile_revealed(c, r)) {
-                // Sprite zero selects a translucent shroud instead of opaque unexplored dither.
-                if (world.explored_start && !world.is_tile_visible(c, r)) out.fog_tiles.push_back(SceneFogTile{c, r, 0u, 0u});
+                if ((world.fog_tactical || world.explored_start) && !world.is_tile_visible(c, r))
+                    out.fog_tiles.push_back(SceneFogTile{c, r, 0u, 0u});
                 continue;
             }
             const int32_t c0 = is_fog(c, r - 1), c1 = is_fog(c + 1, r), c2 = is_fog(c, r + 1), c3 = is_fog(c - 1, r);

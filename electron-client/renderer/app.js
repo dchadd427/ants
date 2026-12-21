@@ -719,188 +719,12 @@
     return null;
   }
 
-  function isValidPreviewMapFile(raw) {
-    if (typeof raw !== 'string') return false;
-    const s = raw.trim();
-    if (!s || s.length > 96) return false;
-    if (/[\/\\:*?"<>|\x00-\x1f]/.test(s) || s.startsWith('.')) return false;
-    return true;
-  }
-
-  const ELECTRON_PREVIEW_FILE_RE =
-    /^file:\/\/\/[^\0?#]*(?:(?:\/assets\/ui_3d\/map_previews_3d\/|\/web\/front\/)[^\/\\?#]+\.(?:png|webp|jpg|jpeg)|\/maps-cache\/thumbs\/[0-9a-f]{16}_\d+\.(?:png|webp))$/i;
-
-  function resolveSafeAvatarUrl(pic, baseUrl) {
-    if (!pic) return '';
-    const raw = String(pic).trim();
-    if (!raw || /[\x00-\x1f\x7f]/.test(raw)) return '';
-    const cleanBase = typeof baseUrl === 'string' ? baseUrl.trim().replace(/\/+$/, '') : '';
-    let baseOrigin = '';
-    if (cleanBase) {
-      try { baseOrigin = new URL(cleanBase).origin; } catch (_err) { baseOrigin = ''; }
-    }
-    if (/^https?:\/\//i.test(raw)) {
-      try {
-        const parsed = new URL(raw);
-        if (parsed.username || parsed.password) return '';
-        const host = parsed.hostname.toLowerCase();
-        if (parsed.protocol === 'https:' && host === 'cdn.discordapp.com') {
-          return parsed.href;
-        }
-        if (baseOrigin && parsed.origin === baseOrigin) {
-          return parsed.href;
-        }
-      } catch (_err) {}
-      return '';
-    }
-    if (/^[A-Za-z0-9._-]{1,64}$/.test(raw) && cleanBase) {
-      return `${cleanBase}/hub/pic/${encodeURIComponent(raw)}.png`;
-    }
-    return '';
-  }
-
-  const AVATAR_FAIL_MAX = 200;
-  const AVATAR_FAIL_TTL_MS = 10 * 60 * 1000;
-  const failedAvatarUrls = new Map();
-
-  function isAvatarUrlFailed(url, nowMs) {
-    if (!url || typeof url !== 'string') return false;
-    const failedAt = failedAvatarUrls.get(url);
-    if (failedAt === undefined) return false;
-    const now = typeof nowMs === 'number' ? nowMs : Date.now();
-    if (now - failedAt >= AVATAR_FAIL_TTL_MS) {
-      failedAvatarUrls.delete(url);
-      return false;
-    }
-    return true;
-  }
-
-  function markAvatarUrlFailed(url, nowMs) {
-    if (!url || typeof url !== 'string') return;
-    const now = typeof nowMs === 'number' ? nowMs : Date.now();
-    if (failedAvatarUrls.has(url)) {
-      failedAvatarUrls.delete(url);
-    }
-    failedAvatarUrls.set(url, now);
-    while (failedAvatarUrls.size > AVATAR_FAIL_MAX) {
-      const oldestKey = failedAvatarUrls.keys().next().value;
-      if (oldestKey === undefined) break;
-      failedAvatarUrls.delete(oldestKey);
-    }
-  }
-
-  function resolveRenderableAvatarUrl(rawPic, baseUrl) {
-    const url = resolveSafeAvatarUrl(rawPic, baseUrl);
-    if (!url || isAvatarUrlFailed(url)) return '';
-    return url;
-  }
-
-  function normalizePreviewUrl(raw) {
-    if (typeof raw !== 'string') return '';
-    const trimmed = raw.trim();
-    if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed)) return '';
-    if (/^https?:\/\//i.test(trimmed)) {
-      try {
-        const parsed = new URL(trimmed);
-        if (parsed.username || parsed.password) return '';
-        return parsed.href;
-      } catch (_err) {
-        return '';
-      }
-    }
-    if (/^file:\/\//i.test(trimmed)) {
-      if (!platform.isElectron) return '';
-      if (/(?:^|[\/\\])\.\.(?:[\/\\]|$)/.test(trimmed)) return '';
-      return ELECTRON_PREVIEW_FILE_RE.test(trimmed.replace(/\\/g, '/')) ? trimmed : '';
-    }
-    if (/^\.\.\/\.\.\/(?:assets\/ui_3d|web\/front)\//i.test(trimmed) && !/\.\.[/\\].*\.\./.test(trimmed.slice(6))) {
-      return trimmed;
-    }
-    if (/^\/(?!\/)/.test(trimmed)) {
-      if (platform.isElectron && /^\/(?:maps|front|web|assets)\//i.test(trimmed)) {
-        const base = platform.normalizeServerUrl(state.settings.serverUrl);
-        return base ? `${base}${trimmed}` : trimmed;
-      }
-      return trimmed;
-    }
-    if (platform.isElectron && /^[A-Za-z]:[\\/]/.test(trimmed)) {
-      const asFileUrl = `file:///${trimmed.replace(/\\/g, '/')}`;
-      if (/(?:^|[\/\\])\.\.(?:[\/\\]|$)/.test(asFileUrl)) return '';
-      return ELECTRON_PREVIEW_FILE_RE.test(asFileUrl) ? asFileUrl : '';
-    }
-    return '';
-  }
-
-  function is3DPreviewUrl(url) {
-    return typeof url === 'string' && /(?:map_previews_3d\/|\/maps\/previews_3d\/|\/maps-cache\/thumbs\/[0-9a-f]{16}_\d+\.(?:png|webp)$)/i.test(url);
-  }
-
-  function toFallbackImageSrc(previewPath, mapName) {
-    const raw = typeof previewPath === 'string' ? previewPath.trim() : '';
-    if (raw && !is3DPreviewUrl(raw)) {
-      const norm = normalizePreviewUrl(raw);
-      if (norm) return norm;
-    }
-    const found = mapName ? findMapInCatalog(mapName) : null;
-    if (found) {
-      const thumbRaw = String(found.thumb || '').trim();
-      if (thumbRaw && !is3DPreviewUrl(thumbRaw)) {
-        const normThumb = normalizePreviewUrl(thumbRaw);
-        if (normThumb) return normThumb;
-      }
-      const prevRaw = String(found.previewPath || '').trim();
-      if (prevRaw && !is3DPreviewUrl(prevRaw)) {
-        const normPrev = normalizePreviewUrl(prevRaw);
-        if (normPrev) return normPrev;
-      }
-    }
-    const lower = String((found && (found.file || found.name)) || mapName || '').trim().toLowerCase();
-    const key = lower.endsWith('.lvl') ? lower : (lower ? `${lower}.lvl` : '');
-    const fb = OFFICIAL_PREVIEW_FALLBACK[key] || '';
-    if (fb) return platform.isElectron ? fb : fb.replace(/^\.\.\/\.\.\//, '/');
-    return '';
-  }
-
-  function toImageSrc(previewPath, mapName) {
-    const raw = typeof previewPath === 'string' ? previewPath.trim() : '';
-    if (raw && is3DPreviewUrl(raw)) {
-      const norm = normalizePreviewUrl(raw);
-      if (norm) return norm;
-    }
-    const found = mapName ? findMapInCatalog(mapName) : null;
-    const mapFile = String((found && (found.file || found.name)) || mapName || '').trim();
-    const lower = mapFile.toLowerCase();
-    const officialKey = lower.endsWith('.lvl') ? lower : (lower ? `${lower}.lvl` : '');
-
-    if (platform.isElectron) {
-      if (found && found.previewPath && is3DPreviewUrl(found.previewPath)) {
-        const normFound = normalizePreviewUrl(found.previewPath);
-        if (normFound) return normFound;
-      }
-      if (OFFICIAL_PREVIEW_3D_MAP[officialKey]) {
-        return `../../assets/ui_3d/map_previews_3d/${OFFICIAL_PREVIEW_3D_MAP[officialKey]}`;
-      }
-    }
-
-    if (isValidPreviewMapFile(mapFile)) {
-      const base = platform.normalizeServerUrl(state.settings.serverUrl);
-      if (base) {
-        const stem = mapFile.replace(/\.lvl$/i, '');
-        return `${base}/maps/previews_3d/${encodeURIComponent(stem)}.png`;
-      }
-    }
-
-    return toFallbackImageSrc(previewPath, mapName);
-  }
-
-  function formatMapLabel(mapFile) {
-    const found = findMapInCatalog(mapFile);
-    if (found && found.displayName) return found.displayName;
-    const base = String(mapFile || 'Unknown').replace(/\.lvl$/i, '');
-    return base === base.toUpperCase()
-      ? base.toLowerCase().replace(/(^|\s|[_-])([a-z])/g, (_m, sep, ch) => sep + ch.toUpperCase())
-      : base;
-  }
+  const {
+    resolveSafeAvatarUrl, isAvatarUrlFailed, markAvatarUrlFailed, resolveRenderableAvatarUrl,
+    toFallbackImageSrc, toImageSrc, formatMapLabel,
+  } = window.createProfileImages({
+    state, platform, findMapInCatalog, OFFICIAL_PREVIEW_FALLBACK, OFFICIAL_PREVIEW_3D_MAP,
+  });
 
   function showToast(message, isError) {
     const container = $('toastContainer');
@@ -1362,186 +1186,12 @@
     appendRoomChatLine(getActivePlayerName(), normalized, 'gold');
   }
 
-  function isMobileTabMode() {
-    if (typeof window === 'undefined') return false;
-    return window.innerWidth <= 768 || window.innerHeight <= 500;
-  }
-
-  function updateMobileTabLabels() {
-    const lbl = $('mobileTabGamesLabel');
-    if (!lbl) return;
-    if (state.activeView === 'lobby') lbl.textContent = 'Room';
-    else if (state.activeView === 'history' || state.activeView === 'watch') lbl.textContent = 'History';
-    else if (state.activeView === 'mapmaker') lbl.textContent = 'Maps';
-    else lbl.textContent = 'Games';
-  }
-
-  function updateMobileTabBadges() {
-    const chatBadge = $('mobileTabChatBadge');
-    if (chatBadge) {
-      const count = state.mobileTab === 'chat' ? 0 : Math.max(0, state.mobileChatUnread + state.mobileRoomUnread);
-      if (count > 0) {
-        chatBadge.textContent = count > 99 ? '99+' : String(count);
-        chatBadge.classList.remove('hidden');
-      } else {
-        chatBadge.textContent = '0';
-        chatBadge.classList.add('hidden');
-      }
-    }
-    const gamesBadge = $('mobileTabGamesBadge');
-    if (gamesBadge) {
-      const lobbiesCount = Array.isArray(state.hub && state.hub.lobbies) ? state.hub.lobbies.length : 0;
-      const liveCount = Array.isArray(state.hub && state.hub.live) ? state.hub.live.length : 0;
-      const activeGames = lobbiesCount + liveCount;
-      if (activeGames > 0) {
-        gamesBadge.textContent = activeGames > 99 ? '99+' : String(activeGames);
-        gamesBadge.classList.remove('hidden');
-      } else {
-        gamesBadge.textContent = '0';
-        gamesBadge.classList.add('hidden');
-      }
-    }
-    const playersBadge = $('mobileTabPlayersBadge');
-    if (playersBadge) {
-      const statsOnline = state.hub && state.hub.stats && typeof state.hub.stats.online === 'number' ? state.hub.stats.online : 0;
-      const displayOnline = state.onlineCount > 0 ? state.onlineCount : statsOnline;
-      playersBadge.textContent = displayOnline > 99 ? '99+' : String(displayOnline);
-    }
-  }
-
-  function setMobileTab(tab) {
-    const next = tab === 'chat' || tab === 'players' ? tab : 'games';
-    state.mobileTab = next;
-    if (document.body) {
-      document.body.dataset.mobileTab = next;
-    }
-    const nav = $('mobileBottomTabs');
-    if (nav) {
-      nav.querySelectorAll('[data-mobile-tab]').forEach((btn) => {
-        const active = btn.dataset.mobileTab === next;
-        btn.classList.toggle('active', active);
-        btn.setAttribute('aria-selected', active ? 'true' : 'false');
-      });
-    }
-    if (next === 'chat') {
-      state.mobileChatUnread = 0;
-      state.mobileRoomUnread = 0;
-      state.chatExpanded = true;
-      if (state.activeChatTab === 'room') state.roomChatUnread = 0;
-      else state.chatUnread = 0;
-      updateChatDockVisibility();
-      const feed = state.activeChatTab === 'room' ? $('roomChatFeed') : $('globalChatFeed');
-      if (feed) {
-        requestAnimationFrame(() => {
-          feed.scrollTop = feed.scrollHeight;
-        });
-      }
-    }
-    if (next !== 'players' && state.mobilePlayersDrawerOpen) {
-      state.mobilePlayersDrawerOpen = false;
-      const sidebar = $('rightSidebar');
-      const backdrop = $('mobileDrawerBackdrop');
-      const toggleBtn = $('btnMobilePlayers');
-      if (sidebar) sidebar.classList.remove('drawer-open');
-      if (backdrop) backdrop.classList.add('hidden');
-      if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
-    }
-    updateMobileTabBadges();
-  }
-
-  const mobileNavRestoreStack = [];
-
-  function setMobileNavDrawer(open) {
-    const topnav = document.querySelector('header.topnav');
-    const toggleBtn = $('btnMobileNavToggle');
-    const drawer = $('mobileNavDrawer');
-    if (!topnav || !drawer) return;
-    const next = Boolean(open);
-    if (next === state.mobileNavDrawerOpen) return;
-    state.mobileNavDrawerOpen = next;
-
-    if (next) {
-      mobileNavRestoreStack.length = 0;
-      const profileRow = drawer.querySelector('.mobile-nav-profile-row');
-      const authRow = drawer.querySelector('.mobile-nav-auth-row');
-      const linksSlot = drawer.querySelector('.mobile-nav-links');
-      const footerSlot = drawer.querySelector('.mobile-nav-footer');
-      const moveInto = (el, slot) => {
-        if (!el || !slot || el.parentNode === slot) return;
-        mobileNavRestoreStack.push({ el, parent: el.parentNode, next: el.nextSibling });
-        slot.appendChild(el);
-      };
-      moveInto($('profilePill'), profileRow);
-      moveInto($('btnOpenSettings'), profileRow);
-      moveInto($('btnDiscordLogin'), authRow);
-      moveInto($('btnDiscordLogout'), authRow);
-      moveInto(topnav.querySelector('.nav-tabs'), linksSlot);
-      moveInto($('tutorialNavPill'), linksSlot);
-      moveInto($('btnAdminPanel'), linksSlot);
-      moveInto($('btnUpdateReady'), linksSlot);
-      moveInto($('navStatsChip'), footerSlot);
-      if (!(typeof platform !== 'undefined' && platform && platform.isElectron)) {
-        moveInto($('webDesktopAppCta'), footerSlot);
-      }
-      moveInto($('devServerBadge'), footerSlot);
-      topnav.classList.add('is-mobile-menu-open');
-      if (toggleBtn) {
-        toggleBtn.setAttribute('aria-expanded', 'true');
-        toggleBtn.setAttribute('aria-label', 'Close menu');
-      }
-    } else {
-      topnav.classList.remove('is-mobile-menu-open');
-      if (toggleBtn) {
-        toggleBtn.setAttribute('aria-expanded', 'false');
-        toggleBtn.setAttribute('aria-label', 'Open menu');
-      }
-      for (let i = mobileNavRestoreStack.length - 1; i >= 0; i--) {
-        const rec = mobileNavRestoreStack[i];
-        if (!rec.el || !rec.parent) continue;
-        if (rec.next && rec.next.parentNode === rec.parent) {
-          rec.parent.insertBefore(rec.el, rec.next);
-        } else {
-          rec.parent.appendChild(rec.el);
-        }
-      }
-      mobileNavRestoreStack.length = 0;
-    }
-  }
-
-  function setMobilePlayersDrawer(open) {
-    const next = Boolean(open);
-    if (isMobileTabMode()) {
-      if (next) setMobileTab('players');
-      else if (state.mobileTab === 'players') setMobileTab('games');
-      state.mobilePlayersDrawerOpen = false;
-      return;
-    }
-    state.mobilePlayersDrawerOpen = next;
-    const sidebar = $('rightSidebar');
-    const backdrop = $('mobileDrawerBackdrop');
-    const toggleBtn = $('btnMobilePlayers');
-    if (sidebar) sidebar.classList.toggle('drawer-open', next);
-    if (backdrop) backdrop.classList.toggle('hidden', !next);
-    if (toggleBtn) toggleBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
-  }
-
-  function loadChatChimePref() {
-    try {
-      state.chatChimeMuted = localStorage.getItem('ants_chat_chime_muted_v1') === '1';
-    } catch (_err) {
-      state.chatChimeMuted = false;
-    }
-    syncChatChimeButton();
-  }
-
-  function syncChatChimeButton() {
-    const btn = $('btnToggleChatChime');
-    if (!btn) return;
-    const muted = Boolean(state.chatChimeMuted);
-    btn.classList.toggle('is-muted', muted);
-    btn.setAttribute('aria-pressed', muted ? 'false' : 'true');
-    btn.title = muted ? 'Mention & whisper chime: Muted (click to enable)' : 'Mention & whisper chime: On (click to mute)';
-  }
+  const {
+    isMobileTabMode, updateMobileTabLabels, updateMobileTabBadges, setMobileTab,
+    setMobileNavDrawer, setMobilePlayersDrawer, loadChatChimePref, syncChatChimeButton,
+  } = window.createMobileNavigation({
+    state, platform, $, updateChatDockVisibility,
+  });
 
   const chatImagesCtrl = window.AntsChatImages
     ? window.AntsChatImages.createChatImagesController({
@@ -1646,6 +1296,7 @@
         isWsConnected: () => Boolean(state.wsConnected && state.ws && state.ws.readyState === WebSocket.OPEN),
         isSoundMuted: () => Boolean(state.chatChimeMuted || (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked())),
         getUiAudioSettings: () => ({
+          lobbySoundPack: state.settings.lobbySoundPack,
           uiAudioVolume: state.settings.uiAudioVolume,
           uiAudioMuted: Boolean(state.settings.uiAudioMuted),
           notifyJoinSound: state.settings.notifyJoinSound !== false,
@@ -1886,9 +1537,9 @@
       }
       return { signedIn: false };
     },
-    previewUiAudio: (volumePercent) => {
+    previewUiAudio: (volumePercent, pack) => {
       if (chatPlusCtrl && typeof chatPlusCtrl.previewUiAudio === 'function') {
-        chatPlusCtrl.previewUiAudio(volumePercent);
+        chatPlusCtrl.previewUiAudio(volumePercent, pack);
       }
     },
     getDefaultGuestName: () => getDefaultGuestName(),
@@ -1915,6 +1566,7 @@
     },
     onSettingsSaved: (nextSettings, nextGameSettings) => {
       state.settings = { ...platform.DEFAULT_SETTINGS, ...(nextSettings || {}) };
+      syncLobbySoundPack();
       state.settings.theme = applyTheme(state.settings.theme);
       state.gameSettings = {
         ...state.gameSettings,
@@ -1946,6 +1598,7 @@
       const nextSettings = res && res.settings ? res.settings : platform.DEFAULT_SETTINGS;
       const nextGame = res && res.gameSettings ? res.gameSettings : platform.DEFAULT_GAME_SETTINGS;
       state.settings = { ...platform.DEFAULT_SETTINGS, ...nextSettings };
+      syncLobbySoundPack();
       state.gameSettings = { ...platform.DEFAULT_GAME_SETTINGS, ...nextGame };
       state.settings.theme = applyTheme(state.settings.theme);
       state.chatChimeMuted = false;
@@ -2066,6 +1719,13 @@
     }
   }
 
+  function syncLobbySoundPack() {
+    const audio = window.AntsLobbyAudio;
+    if (!audio) return;
+    state.settings.lobbySoundPack = audio.normalizePack(state.settings.lobbySoundPack);
+    try { localStorage.setItem(audio.storageKey, state.settings.lobbySoundPack); } catch (_err) {}
+  }
+
   function buildCloudSettingsSnapshot() {
     const s = state.settings || {};
     const g = state.gameSettings || {};
@@ -2073,6 +1733,7 @@
       theme: typeof s.theme === 'string' && s.theme ? s.theme : 'colony-obsidian',
       lobbyViewMode: state.lobbyViewMode === 'list' ? 'list' : 'tiles',
       hideTutorialBanner: Boolean(s.hideTutorialBanner || g.hideTutorialBanner),
+      lobbySoundPack: s.lobbySoundPack,
       uiAudioVolume: Number.isFinite(Number(s.uiAudioVolume)) ? Math.max(0, Math.min(100, Math.round(Number(s.uiAudioVolume)))) : 70,
       uiAudioMuted: Boolean(s.uiAudioMuted),
       notifyJoinSound: s.notifyJoinSound !== false,
@@ -2140,7 +1801,7 @@
       const clientPatch = {};
       const gamePatch = {};
       const CLIENT_KEYS = [
-        'theme', 'lobbyViewMode', 'hideTutorialBanner', 'uiAudioVolume', 'uiAudioMuted',
+        'theme', 'lobbyViewMode', 'hideTutorialBanner', 'uiAudioVolume', 'lobbySoundPack', 'uiAudioMuted',
         'notifyJoinSound', 'notifyLeaveSound', 'notifyLobbyChatSound', 'startCardSeconds',
         'zoomEnabled', 'showFps', 'showPing',
       ];
@@ -2162,6 +1823,7 @@
       }
       if (Object.keys(clientPatch).length > 0) {
         state.settings = { ...state.settings, ...clientPatch };
+        syncLobbySoundPack();
         if (clientPatch.theme) state.settings.theme = applyTheme(clientPatch.theme);
         if (clientPatch.lobbyViewMode) applyLobbyViewMode(clientPatch.lobbyViewMode, false);
         if (Number.isInteger(clientPatch.startCardSeconds)) state.lobby.countdown = clientPatch.startCardSeconds;
@@ -2639,6 +2301,8 @@
       ((state.activeView === 'history' || state.activeView === 'watch') && Boolean(state.lobby.roomCode));
   }
 
+  let viewerThemeObserver = null;
+
   function openViewer(kind, id) {
     if (!id) return;
     if (state.gameRunning) {
@@ -2650,7 +2314,22 @@
     frame.id = 'watchFrame';
     frame.title = kind === 'spectate' ? 'Live Spectate' : 'Match Replay';
     frame.allow = 'fullscreen; autoplay; cross-origin-isolated';
-    frame.src = url + '&embed=1';
+    // Keep /play's strict two-parameter embed contract. The fragment is
+    // available before first paint without sending the skin to the server.
+    const root = document.documentElement;
+    const currentTheme = () => window.AntsThemes.normalizeThemeId(root.dataset.theme);
+    const origin = new URL(url).origin;
+    const syncTheme = () => {
+      if (frame.contentWindow && origin !== 'null') {
+        frame.contentWindow.postMessage({ type: 'ants-theme', theme: currentTheme() }, origin);
+      }
+    };
+    frame.src = url + '&embed=1' + (platform.isElectron ? '#theme=' + currentTheme() : '');
+    frame.addEventListener('load', syncTheme);
+    // Settings previews and cancellation also change data-theme directly.
+    if (viewerThemeObserver) viewerThemeObserver.disconnect();
+    viewerThemeObserver = new MutationObserver(syncTheme);
+    viewerThemeObserver.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
     $('watchPopOut').href = url;
     $('watchStage').replaceChildren(frame);
     setActiveView('watch');
@@ -2664,6 +2343,8 @@
 
   function setActiveView(view) {
     if (state.activeView === 'watch' && view !== 'watch') {
+      if (viewerThemeObserver) viewerThemeObserver.disconnect();
+      viewerThemeObserver = null;
       $('watchStage').replaceChildren();
       $('watchPopOut').removeAttribute('href');
     }
@@ -4526,6 +4207,15 @@
       return /^\/ws(?:\/[a-z0-9_-]{1,32})?$/.test(s) ? s : '/ws';
     };
 
+    if (!returningFromMatch && !seatKey && !state.lobby.starting && window.AntsTurnstile) {
+      const allowed = await window.AntsTurnstile.ensure(platform.isElectron);
+      if (connectSeq !== state.lobbyConnectSeq) return;
+      if (!allowed) {
+        state.lobby.connecting = false;
+        showToast('Verification failed. Please try again.', true);
+        return;
+      }
+    }
     let effectiveSeatKey = seatKey;
     let savedReturnWsPath = '';
     if (!effectiveSeatKey && code && typeof platform.takeLobbyReturnKey === 'function') {
@@ -4832,6 +4522,7 @@
     client.on('starting', async () => {
       if (client !== state.lobbyClient || state.lobby.starting) return;
       state.lobby.starting = true;
+      chatPlusCtrl?.playStartChime?.();
       const fromExternal = Boolean(state.lobby.fromExternal);
       state.lobby.fromExternal = false;
       const seat = client.seat;
@@ -7547,12 +7238,11 @@
   }
 
   function updateLaunchSummary() {
-    const mapObj = findMapInCatalog(state.lobby.selectedMapName);
-    const mapLabel = mapObj ? mapObj.displayName : formatMapLabel(state.lobby.selectedMapName);
     const lightLabel = LIGHTING_LABELS[state.lobby.lighting] || 'Daylight';
     const fogPart = state.lobby.exploredStart ? ' \u00b7 Fog of War (Explored Start)' : state.lobby.fog ? ' \u00b7 Fog of War' : '';
     const dispLabel = state.settings.displayMode === 'windowed' ? `Windowed ${state.settings.resolution}` : 'Fullscreen';
-    $('launchSummaryText').textContent = `${mapLabel} \u00b7 ${lightLabel}${fogPart} \u00b7 ${dispLabel}`;
+    $('launchSummaryText').textContent = dispLabel;
+    $('launchSummaryText').title = `${lightLabel}${fogPart} \u00b7 ${dispLabel}`;
 
     const isConnected = state.lobby.connected;
     const isLeader = !isConnected || state.lobby.isLeader;
@@ -7614,6 +7304,10 @@
         const waitSeats = window.AntsLobbyNet.waitingFor(state.lobby.serverRoom);
         waitingNames = waitSeats.map((s) => (state.lobby.serverRoom.slots[s] && state.lobby.serverRoom.slots[s].name) || SEAT_META[s].name);
       }
+      const needsNudge = isConnected && waitingNames.length > 0 && !anyProtoMismatch;
+      startBtn.classList.toggle('needs-nudge', needsNudge);
+      $('lobbyStartLabel').textContent = needsNudge ? 'NUDGE PLAYERS' : 'START GAME';
+      startBtn.title = needsNudge ? `Remind ${waitingNames.join(', ')} to Ready Up` : '';
       const nowAllReady = Boolean(isConnected && isLeader && readyInfo.totalGuests > 0 && readyInfo.allReady && !anyProtoMismatch);
       if (nowAllReady && !state.lobby.wasAllGuestsReady) {
         if (chatPlusCtrl && typeof chatPlusCtrl.playAllReadyChime === 'function') {
@@ -9252,6 +8946,8 @@
       return null;
     }
     state.wsController = window.AntsHubReconnect.createHubWsController({
+      beforeConnect: platform.isElectron || !window.AntsTurnstile ? null
+        : () => state.lobby.starting || window.AntsTurnstile.ensure(false),
       createSocket: () => new WebSocket(buildHubWsUrl()),
       connectTimeoutMs: HUB_WS_CONNECT_TIMEOUT_MS,
       livenessTimeoutMs: HUB_WS_LIVENESS_TIMEOUT_MS,
@@ -9289,7 +8985,7 @@
     return state.wsController;
   }
 
-  function connectGlobalChat() {
+  function connectGlobalChat(verified = false) {
     if (state.moderated) return;
     if (typeof isWebTabSessionParked === 'function' && isWebTabSessionParked()) {
       renderGlobalChatStatus('paused', 0);
@@ -9298,6 +8994,13 @@
     const ctrl = ensureWsController();
     if (ctrl) {
       ctrl.connect();
+      return;
+    }
+    if (!verified && typeof window !== 'undefined' && window.AntsTurnstile && !platform.isElectron && !state.lobby.starting) {
+      window.AntsTurnstile.ensure(false).then(ok => {
+        if (ok) connectGlobalChat(true);
+        else scheduleChatReconnect();
+      });
       return;
     }
     disconnectGlobalChat();
@@ -9493,251 +9196,12 @@
     return (state.platformInfo && state.platformInfo.appVersion) || platform.APP_VERSION || '0.30.3';
   }
 
-  function getCurrentBuildInfo() {
-    const info = state.platformInfo && state.platformInfo.buildInfo;
-    const api = window.AntsBuildInfo;
-    if (info && typeof info === 'object') {
-      return api && typeof api.normalizeBuildInfo === 'function' ? api.normalizeBuildInfo(info) : info;
-    }
-    if (api && typeof api.readDomBuildInfo === 'function') {
-      return api.readDomBuildInfo(document);
-    }
-    return { buildNumber: '', buildId: '', buildDate: '' };
-  }
-
-  function formatFooterVersionTooltip(opts) {
-    const api = window.AntsBuildInfo;
-    if (api && typeof api.formatVersionTooltip === 'function') {
-      return api.formatVersionTooltip({
-        ...(opts || {}),
-        buildInfo: getCurrentBuildInfo(),
-        isElectron: Boolean(platform.isElectron),
-      });
-    }
-    const ver = (opts && opts.version) || getCurrentAppVersion();
-    return platform.isElectron
-      ? `Ants & Uncles v${ver} — Click to check for updates`
-      : `Web client (v${ver}) — click to view Profile & Version`;
-  }
-
-  function updateSettingsBuildMetaDisplay() {
-    const buildMetaEl = $('settingsBuildMeta');
-    if (!buildMetaEl) return;
-    const api = window.AntsBuildInfo;
-    const metaText = api && typeof api.formatBuildMetaLine === 'function'
-      ? api.formatBuildMetaLine(getCurrentBuildInfo())
-      : '';
-    buildMetaEl.textContent = metaText;
-    buildMetaEl.classList.toggle('hidden', !metaText);
-  }
-
-  function updateFooterVersionDisplay() {
-    updateSettingsBuildMetaDisplay();
-    const btn = $('btnFooterVersion');
-    if (!btn) return;
-    const ver = getCurrentAppVersion();
-    btn.textContent = `v${ver}`;
-    const payload = state.updaterStatus || {};
-    const st = payload.status || 'idle';
-    if (!platform.isElectron) {
-      const tip = formatFooterVersionTooltip({ status: 'web', version: ver });
-      btn.title = tip;
-      btn.setAttribute('aria-label', tip);
-      return;
-    }
-    if (st === 'idle') {
-      const tip = formatFooterVersionTooltip({ status: 'idle', version: ver });
-      btn.title = tip;
-      btn.setAttribute('aria-label', tip);
-    } else {
-      const tip = formatFooterVersionTooltip({
-        status: st,
-        version: payload.version || ver,
-        targetVersion: payload.version || '',
-        manualDownload: Boolean(payload.manualDownload),
-        percent: payload.percent,
-        error: payload.error,
-      });
-      btn.title = tip;
-      btn.setAttribute('aria-label', tip);
-    }
-  }
-
-  function applyUpdaterStatus(payload) {
-    if (!payload || typeof payload !== 'object') return;
-    const prevStatus = state.updaterStatus && state.updaterStatus.status;
-    const prevVersion = (state.updaterStatus && state.updaterStatus.version) || '';
-    state.updaterStatus = payload;
-    const statusLabel = $('updaterStatusLabel');
-    const pill = $('btnUpdateReady');
-    const checkBtn = $('btnCheckUpdates');
-    const installBtn = $('btnSettingsInstallUpdate');
-    const actionsRow = $('settingsUpdateActions');
-    const footerVerBtn = $('btnFooterVersion');
-    const st = payload.status || 'idle';
-    const currentVer = getCurrentAppVersion();
-    if (!platform.isElectron) {
-      const ver = payload.version || currentVer;
-      if (statusLabel) statusLabel.textContent = `Web client (v${ver}) — always up to date.`;
-      if (actionsRow) actionsRow.classList.add('hidden');
-      if (checkBtn) checkBtn.classList.add('hidden');
-      if (installBtn) installBtn.classList.add('hidden');
-      if (pill) pill.classList.add('hidden');
-      if (footerVerBtn) {
-        footerVerBtn.classList.remove('is-checking', 'is-update-ready');
-        const tip = formatFooterVersionTooltip({ status: 'web', version: ver });
-        footerVerBtn.title = tip;
-        footerVerBtn.setAttribute('aria-label', tip);
-      }
-      return;
-    }
-    const isDuplicateTerminal = prevStatus === st && prevVersion === (payload.version || '');
-    const setSettingsButtons = (mode) => {
-      if (actionsRow) actionsRow.classList.remove('hidden');
-      if (checkBtn) {
-        checkBtn.classList.toggle('hidden', mode === 'install' || mode === 'manual');
-        checkBtn.disabled = mode === 'busy';
-      }
-      if (installBtn) {
-        if (mode === 'install') {
-          installBtn.textContent = '\u21bb Restart & Update';
-          installBtn.title = 'Restart to install update';
-          installBtn.classList.remove('hidden');
-        } else if (mode === 'manual') {
-          installBtn.textContent = 'Download Update';
-          installBtn.title = 'Download update from GitHub Releases';
-          installBtn.classList.remove('hidden');
-        } else {
-          installBtn.classList.add('hidden');
-        }
-      }
-    };
-    const setFooterVerState = (mode, titleText) => {
-      if (!footerVerBtn) return;
-      footerVerBtn.classList.toggle('is-checking', mode === 'checking');
-      footerVerBtn.classList.toggle('is-update-ready', mode === 'ready');
-      if (titleText) {
-        footerVerBtn.title = titleText;
-        footerVerBtn.setAttribute('aria-label', titleText);
-      }
-    };
-    if (st === 'checking') {
-      if (statusLabel) statusLabel.textContent = 'Checking for updates...';
-      setSettingsButtons('busy');
-      setFooterVerState('checking', formatFooterVersionTooltip({ status: 'checking', version: currentVer }));
-    } else if (st === 'available') {
-      if (payload.manualDownload) {
-        if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} available — download from GitHub Releases.`;
-        if (pill) {
-          pill.textContent = 'Download Update';
-          pill.title = 'Download update from GitHub Releases';
-          pill.classList.remove('hidden');
-        }
-        setSettingsButtons('manual');
-        setFooterVerState(
-          'ready',
-          formatFooterVersionTooltip({ status: 'available', version: currentVer, targetVersion: payload.version || '', manualDownload: true })
-        );
-        if (!isDuplicateTerminal) {
-          showToast(`Update v${payload.version || ''} available — click Download Update to open GitHub Releases.`);
-        }
-      } else {
-        if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} found. Downloading...`;
-        setSettingsButtons('busy');
-        setFooterVerState(
-          'ready',
-          formatFooterVersionTooltip({ status: 'available', version: currentVer, targetVersion: payload.version || '', manualDownload: false })
-        );
-      }
-    } else if (st === 'downloading') {
-      const pct = payload.percent || 0;
-      if (statusLabel) statusLabel.textContent = `Downloading update (${pct}%)...`;
-      setSettingsButtons('busy');
-      setFooterVerState('ready', formatFooterVersionTooltip({ status: 'downloading', version: currentVer, percent: pct }));
-    } else if (st === 'downloaded') {
-      if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} ready to install.`;
-      if (pill) {
-        pill.textContent = '\u21bb Update Ready \u2014 Restart';
-        pill.title = 'Restart to install update';
-        pill.classList.remove('hidden');
-      }
-      setSettingsButtons('install');
-      setFooterVerState(
-        'ready',
-        formatFooterVersionTooltip({ status: 'downloaded', version: currentVer, targetVersion: payload.version || '' })
-      );
-      if (!isDuplicateTerminal) {
-        showToast(`Update v${payload.version || ''} ready — click Restart & Update.`);
-      }
-    } else if (st === 'not-available') {
-      const ver = payload.version || currentVer;
-      if (statusLabel) statusLabel.textContent = `Up to date (v${ver}).`;
-      setSettingsButtons('idle');
-      setFooterVerState('idle', formatFooterVersionTooltip({ status: 'not-available', version: ver }));
-    } else if (st === 'web') {
-      const ver = payload.version || currentVer;
-      if (statusLabel) statusLabel.textContent = `Web client (v${ver}) — always up to date.`;
-      setSettingsButtons('idle');
-      setFooterVerState('idle', formatFooterVersionTooltip({ status: 'web', version: ver }));
-    } else if (st === 'dev') {
-      const ver = payload.version || currentVer;
-      if (statusLabel) {
-        statusLabel.textContent = `Development build (v${ver}).`;
-      }
-      setSettingsButtons('idle');
-      setFooterVerState('idle', formatFooterVersionTooltip({ status: 'dev', version: ver }));
-    } else if (st === 'error') {
-      const errText = payload.error || 'Could not check for updates.';
-      if (statusLabel) statusLabel.textContent = errText;
-      setSettingsButtons('idle');
-      setFooterVerState('idle', formatFooterVersionTooltip({ status: 'error', version: currentVer, error: errText }));
-    } else {
-      setSettingsButtons('idle');
-      setFooterVerState('idle', formatFooterVersionTooltip({ status: 'idle', version: currentVer }));
-    }
-    renderProtocolMismatchBanner();
-    renderOutdatedVersionBanner();
-  }
-
-  async function triggerUpdateCheck({ openSettings = false } = {}) {
-    if (openSettings && modalsCtrl && typeof modalsCtrl.openSettingsModal === 'function') {
-      modalsCtrl.openSettingsModal('account');
-    }
-    if (!platform.isElectron) {
-      const webStatus = { ok: true, status: 'web', version: getCurrentAppVersion() };
-      applyUpdaterStatus(webStatus);
-      return webStatus;
-    }
-    const cur = state.updaterStatus && state.updaterStatus.status;
-    if (cur === 'checking' || cur === 'downloading' || cur === 'downloaded') {
-      return state.updaterStatus;
-    }
-    if (cur === 'available' && state.updaterStatus && state.updaterStatus.manualDownload) {
-      return state.updaterStatus;
-    }
-    applyUpdaterStatus({ status: 'checking', version: getCurrentAppVersion() });
-    try {
-      const res = await platform.checkForUpdates();
-      if (res && typeof res === 'object') {
-        if (res.status === 'checking') {
-          const fallback = { ok: false, status: 'error', error: 'Update check did not complete. Please try again.' };
-          applyUpdaterStatus(fallback);
-          return fallback;
-        }
-        applyUpdaterStatus(res);
-        return res;
-      }
-      return res;
-    } catch (err) {
-      const errPayload = {
-        ok: false,
-        status: 'error',
-        error: (err && err.message) || 'Could not check for updates.',
-      };
-      applyUpdaterStatus(errPayload);
-      return errPayload;
-    }
-  }
+  const {
+    updateFooterVersionDisplay, applyUpdaterStatus, triggerUpdateCheck,
+  } = window.createClientUpdater({
+    state, platform, $, getCurrentAppVersion, showToast, renderProtocolMismatchBanner,
+    renderOutdatedVersionBanner, modalsCtrl,
+  });
 
   function extractBarePlayerName(raw) {
     const s = String(raw || '').trim();
@@ -10329,202 +9793,86 @@
     }, 16000);
   }
 
-  // ==================== WEB DESKTOP APP DETECTION ====================
-  function detectWebDownloadLabel() {
-    const ua = (navigator.userAgent || '').toLowerCase();
-    if (ua.includes('mac os') || ua.includes('macintosh')) return 'Download for macOS';
-    if (ua.includes('win')) return 'Download for Windows';
-    if (ua.includes('linux') && !ua.includes('android')) return 'Download for Linux';
-    return 'Download App';
-  }
-
-  const LEGAL_PATHS = Object.freeze({
-    '/legal': '/legal',
-    '/legal#privacy': '/legal#privacy',
-    '/legal#terms': '/legal#terms',
+  const {
+    getLegalOrigin, syncLegalLinks, clearDesktopHandoffBar, renderWebDesktopAppCta,
+    probeLocalDesktopApp, openInstalledDesktopApp,
+  } = window.createDesktopHandoff({
+    state, platform, $, DESKTOP_BEACON_URL, parseRoomSlotSafe, leaveLobby, showToast,
   });
 
-  function getLegalOrigin() {
-    const raw = String(
-      (state.platformInfo && state.platformInfo.serverUrl) ||
-      (state.settings && state.settings.serverUrl) ||
-      'https://play.playants.org'
-    ).trim();
+  // ==================== EVENT WIRING ====================
+  function wireChatResize(handle, dock) {
+    const key = 'ants_chat_height';
+    let drag = null;
+    // CSS caps the preferred height for the current viewport and room.
+    // Keep the preference intact when the window temporarily gets smaller.
     try {
-      const parsed = new URL(raw);
-      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-        return parsed.origin;
-      }
-    } catch (_) {
-      // Fall through to default origin.
-    }
-    return 'https://play.playants.org';
-  }
+      const saved = Number(localStorage.getItem(key));
+      if (Number.isFinite(saved) && saved > 0) dock.style.height = `${saved}px`;
+    } catch (_err) {}
 
-  function syncLegalLinks() {
-    if (!platform.isElectron) return;
-    const origin = getLegalOrigin();
-    document.querySelectorAll('a.legal-link[data-legal-path]').forEach((a) => {
-      const key = a.getAttribute('data-legal-path') || '/legal';
-      const safePath = Object.prototype.hasOwnProperty.call(LEGAL_PATHS, key) ? LEGAL_PATHS[key] : '/legal';
-      a.href = `${origin}${safePath}`;
+    function bounds() {
+      const style = getComputedStyle(dock);
+      return { min: parseFloat(style.minHeight), max: Math.floor(parseFloat(style.maxHeight)) };
+    }
+    function syncRange() {
+      if (!handle.offsetHeight) return;
+      const { min, max } = bounds();
+      handle.setAttribute('aria-valuemin', min);
+      handle.setAttribute('aria-valuemax', max);
+      handle.setAttribute('aria-valuenow', Math.min(max, dock.offsetHeight));
+    }
+    function resize(height, { min, max }) {
+      dock.style.height = `${Math.max(min, Math.min(max, Math.round(height)))}px`;
+    }
+    function save() {
+      try { localStorage.setItem(key, String(parseFloat(dock.style.height))); } catch (_err) {}
+    }
+    const observer = new ResizeObserver(syncRange);
+    observer.observe(dock);
+    // Entering a room can change the maximum without changing the dock size.
+    observer.observe($('viewLobby'));
+    window.addEventListener('resize', syncRange);
+
+    handle.addEventListener('pointerdown', (event) => {
+      if (drag || !event.isPrimary || event.button !== 0) return;
+      handle.setPointerCapture(event.pointerId);
+      drag = { id: event.pointerId, y: event.clientY, height: dock.offsetHeight,
+        previous: dock.style.height, limits: bounds() };
+      handle.classList.add('dragging');
+    });
+    handle.addEventListener('pointermove', (event) => {
+      if (drag && event.pointerId === drag.id) {
+        resize(drag.height + drag.y - event.clientY, drag.limits);
+      }
+    });
+    function finish(event) {
+      if (!drag || event.pointerId !== drag.id) return;
+      if (event.type === 'pointerup' && event.clientY !== drag.y) {
+        resize(drag.height + drag.y - event.clientY, drag.limits);
+        save();
+      } else {
+        dock.style.height = drag.previous;
+      }
+      drag = null;
+      handle.classList.remove('dragging');
+    }
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      handle.addEventListener(type, finish);
+    }
+    handle.addEventListener('keydown', (event) => {
+      if (drag) return;
+      const limits = bounds();
+      const heights = { ArrowUp: dock.offsetHeight + 16, ArrowDown: dock.offsetHeight - 16,
+        Home: limits.min, End: limits.max };
+      if (!Object.hasOwn(heights, event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      resize(heights[event.key], limits);
+      save();
     });
   }
 
-  function computeDesktopHandoffPlan(lobbyState, gameRunning, parseSlotFn) {
-    const lobby = lobbyState && typeof lobbyState === 'object' ? lobbyState : {};
-    const rawCode = !gameRunning && typeof lobby.roomCode === 'string' ? lobby.roomCode.trim() : '';
-    const slotNumber = rawCode
-      ? (Number.isInteger(lobby.slotNumber) && lobby.slotNumber >= 1
-        ? lobby.slotNumber
-        : (typeof parseSlotFn === 'function' ? (parseSlotFn(rawCode) || null) : null))
-      : null;
-    const slotLabel = rawCode
-      ? (slotNumber >= 1 ? `Lobby #${slotNumber}` : `Room ${rawCode}`)
-      : '';
-    const deepLink = rawCode ? `ants3d://join/${encodeURIComponent(rawCode)}` : 'ants3d://open';
-    return {
-      roomCode: rawCode,
-      slotNumber,
-      slotLabel,
-      deepLink,
-    };
-  }
-
-  function renderDesktopHandoffBar() {
-    const bar = $('desktopHandoffBar');
-    if (!bar) return;
-    const handoff = !platform.isElectron ? state.desktopHandoff : null;
-    const shouldShow = Boolean(handoff && handoff.roomCode && !state.lobby.roomCode && !state.gameRunning);
-    bar.classList.toggle('hidden', !shouldShow);
-    if (!shouldShow) return;
-    const pill = $('desktopHandoffRoomPill');
-    if (pill) pill.textContent = handoff.slotLabel || `Room ${handoff.roomCode}`;
-    const note = $('desktopHandoffNote');
-    if (note) {
-      note.textContent = 'Left this browser seat so you only occupy one seat.';
-    }
-  }
-
-  function clearDesktopHandoffBar() {
-    state.desktopHandoff = null;
-    renderDesktopHandoffBar();
-  }
-
-  function renderWebDesktopAppCta() {
-    const wrap = $('webDesktopAppCta');
-    const openBtn = $('btnOpenDesktopApp');
-    const dlBtn = $('btnDownloadDesktopApp');
-    const installedBtn = $('btnLaunchInstalledApp');
-    if (platform.isElectron) {
-      syncLegalLinks();
-      if (wrap) {
-        wrap.classList.add('hidden');
-        wrap.setAttribute('aria-hidden', 'true');
-      }
-      if (openBtn) openBtn.classList.add('hidden');
-      if (dlBtn) dlBtn.classList.add('hidden');
-      if (installedBtn) installedBtn.classList.add('hidden');
-      clearDesktopHandoffBar();
-      return;
-    }
-    if (!wrap) return;
-    wrap.classList.remove('hidden');
-    wrap.removeAttribute('aria-hidden');
-    if (dlBtn) dlBtn.textContent = detectWebDownloadLabel();
-    if (openBtn) openBtn.classList.toggle('hidden', !state.desktopAppDetected);
-    if (dlBtn) dlBtn.classList.toggle('hidden', state.desktopAppDetected);
-    if (installedBtn) installedBtn.classList.toggle('hidden', state.desktopAppDetected);
-  }
-
-  async function probeLocalDesktopApp(force) {
-    if (platform.isElectron) return;
-    const host = window.location && window.location.hostname ? window.location.hostname.toLowerCase() : '';
-    const isLoopback = host === '127.0.0.1' || host === 'localhost';
-    const isCoarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse) and (max-width: 960px)').matches;
-    if (!isLoopback || isCoarsePointer) {
-      state.desktopAppDetected = false;
-      renderWebDesktopAppCta();
-      return;
-    }
-    const now = Date.now();
-    if (!force && now - state.lastBeaconProbeAt < 5000) return;
-    state.lastBeaconProbeAt = now;
-
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 800) : null;
-    try {
-      const res = await fetch(`${DESKTOP_BEACON_URL}/ping`, {
-        method: 'GET',
-        mode: 'cors',
-        cache: 'no-store',
-        signal: controller ? controller.signal : undefined,
-      });
-      if (res && res.ok) {
-        const data = await res.json().catch(() => null);
-        state.desktopAppDetected = Boolean(data && data.ok);
-      } else {
-        state.desktopAppDetected = false;
-      }
-    } catch (_err) {
-      state.desktopAppDetected = false;
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-    renderWebDesktopAppCta();
-  }
-
-  async function openInstalledDesktopApp(opts) {
-    if (platform.isElectron) return;
-    const tryBeacon = !opts || opts.tryBeacon !== false;
-    const plan = computeDesktopHandoffPlan(state.lobby, state.gameRunning, parseRoomSlotSafe);
-
-    // Release the browser tab's lobby seat BEFORE launching/focusing Electron so
-    // the player never sits in duplicate seats or triggers split-brain lobby state.
-    if (plan.roomCode) {
-      leaveLobby();
-      state.desktopHandoff = {
-        roomCode: plan.roomCode,
-        slotNumber: plan.slotNumber,
-        slotLabel: plan.slotLabel,
-        at: Date.now(),
-      };
-      renderDesktopHandoffBar();
-    }
-
-    if (tryBeacon) {
-      const openEndpoint = `${DESKTOP_BEACON_URL}/open`;
-      const controller = typeof AbortController === 'function' ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => controller.abort(), 1000) : null;
-      try {
-        const res = await fetch(openEndpoint, {
-          method: 'POST',
-          mode: 'cors',
-          cache: 'no-store',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(plan.roomCode ? { room: plan.roomCode } : {}),
-          signal: controller ? controller.signal : undefined,
-        });
-        if (res && res.ok) {
-          showToast(plan.roomCode
-            ? 'Opened lobby in Desktop App — browser seat released.'
-            : 'Switched to Ants & Uncles Desktop App.');
-          return;
-        }
-      } catch (_err) {
-        // Fall back to custom URL scheme below.
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
-    }
-
-    if (plan.roomCode) {
-      showToast('Opened lobby in Desktop App — browser seat released.');
-    }
-    window.location.href = plan.deepLink;
-  }
-
-  // ==================== EVENT WIRING ====================
   function wireEvents() {
     $('brandHome').addEventListener('click', () => setActiveView('hub'));
     $('btnPlay').addEventListener('click', () => {
@@ -11223,8 +10571,6 @@
       try {
         const savedSb = Number(localStorage.getItem('ants_sidebar_width'));
         if (sidebar && savedSb >= 200 && savedSb <= 460) sidebar.style.width = `${savedSb}px`;
-        const savedCh = Number(localStorage.getItem('ants_chat_height'));
-        if (chatDock && savedCh >= 120 && savedCh <= 440) chatDock.style.height = `${savedCh}px`;
       } catch (_err) {}
 
       if (sbHandle && sidebar) {
@@ -11248,26 +10594,7 @@
         });
       }
 
-      if (chHandle && chatDock) {
-        chHandle.addEventListener('mousedown', (ev) => {
-          ev.preventDefault();
-          chHandle.classList.add('dragging');
-          const startY = ev.clientY;
-          const startH = chatDock.getBoundingClientRect().height;
-          const onMove = (e) => {
-            const nextH = Math.max(120, Math.min(440, Math.round(startH - (e.clientY - startY))));
-            chatDock.style.height = `${nextH}px`;
-          };
-          const onUp = () => {
-            chHandle.classList.remove('dragging');
-            window.removeEventListener('mousemove', onMove);
-            window.removeEventListener('mouseup', onUp);
-            try { localStorage.setItem('ants_chat_height', String(Math.round(chatDock.getBoundingClientRect().height))); } catch (_err) {}
-          };
-          window.addEventListener('mousemove', onMove);
-          window.addEventListener('mouseup', onUp);
-        });
-      }
+      if (chHandle && chatDock) wireChatResize(chHandle, chatDock);
     })();
     $('btnCheckUpdates').addEventListener('click', () => {
       triggerUpdateCheck({ openSettings: false });
@@ -11989,6 +11316,7 @@
     state.devUser = (state.platformInfo && state.platformInfo.devUser) || '';
     syncProtocolMismatchGuard();
     state.settings = { ...platform.DEFAULT_SETTINGS, ...(loadedSettings || {}) };
+    syncLobbySoundPack();
     state.settings.theme = applyTheme(state.settings.theme);
     state.lobby.countdown = Number.isInteger(state.settings.startCardSeconds) ? state.settings.startCardSeconds : 10;
     state.maps = Array.isArray(maps) ? maps : [];

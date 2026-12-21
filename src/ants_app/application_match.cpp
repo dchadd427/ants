@@ -166,6 +166,7 @@ bool Application::load_match(const std::string& map_path, uint32_t seed, uint8_t
     sim_.set_game_mode(static_cast<sim::GameMode>(game_mode));               // (before init, like the fog: the rules of the match, the same on every machine; the Start decoder and parse_arguments let no other byte through)
     sim_.set_viewing_player_id(local_player_id_);
     sim_.init(current_level_, seed, roster);
+    visual_fog_.begin(sim_);
 
     if (renderer_) {
         menu_backdrop_3d_.deactivate(renderer_.get(), nullptr);
@@ -883,6 +884,7 @@ void Application::sync_launch_sync_3d() {
                 view.seats[s].is_local = true;
 #if defined(__EMSCRIPTEN__)
                 view.seats[s].is_web = true;
+                view.seats[s].progress = 99;
 #else
                 view.seats[s].is_desktop = true;
 #endif
@@ -922,6 +924,7 @@ void Application::sync_launch_sync_3d() {
                     sv.is_web = (static_cast<unsigned>(plat) & static_cast<unsigned>(net::kPlatformBrowser)) != 0u;
                     sv.is_desktop = !sv.is_web && (plat != uint8_t{0} || sv.is_local);
                     sv.is_leader = (s == room.leader);
+                    if (sv.is_local && !map_wait_.empty()) sv.progress = 99;
                     sv.status = (sv.is_local && !map_wait_.empty())
                         ? ui_3d::LaunchSeatStatus::Loading
                         : ui_3d::LaunchSeatStatus::Connected;
@@ -976,6 +979,7 @@ void Application::sync_launch_sync_3d() {
                 const bool in_game = !room.lobby() || room.seat_in_game(s) || sv.is_local;
                 sv.status = in_game ? ui_3d::LaunchSeatStatus::Connected : ui_3d::LaunchSeatStatus::Loading;
                 if (!in_game) {
+                    sv.progress = room.launch_progress[s];
                     waiting_names.push_back(sv.name);
                 } else if (sv.is_local) {
                     if (own_ping) sv.ping_ms = static_cast<int32_t>(std::min<uint32_t>(*own_ping, 999u));

@@ -385,6 +385,7 @@ void Application::start_replay() {
         sim_.set_fog_mode(sim::FogMode::Tactical3State);
     }
     sim_.set_observer_all_vision(spectator_vision_seat_ == kReplayVisionAll);
+    visual_fog_.begin(sim_);
     local_roster_ = roster;
     player_name_ = head.names[seat];
     local_player_name_ = head.names[seat];
@@ -630,6 +631,7 @@ bool Application::replay_turn(bool picture) {
     if (picture) {
         post_tick();
     } else {
+        visual_fog_.record(sim_);
         (void)sim_.poll_audio_events();                                    // (drained: the queue must not grow; the news stay for the chat log)
     }
     return true;
@@ -709,7 +711,7 @@ void Application::run_replay(float dt) {
     float speed = replay_speed_;
     if (potg_active_) {
         const double turn = turn_of(sim_) + static_cast<double>(tick_accumulator_) * MatchReport::kTurnsPerSecond;
-        speed = potg_speed(turn, watched_report_.play.peak_turn);
+        speed = potg_speed(turn, potg_clip_.slow_center);
         potg_overlay_.slow_motion = speed < 1.0f;
     }
     // World rendering and camera tracking share this scaled fraction of a tick.
@@ -722,10 +724,10 @@ void Application::run_replay(float dt) {
     if (replay_failure_ == ReplayFailure::None && !replay_live_ && turn_of(sim_) >= file.total_turns && !replay_cut_ && !sim_.is_match_over()) replay_ends();
     if (potg_active_) {
         const uint32_t cur = turn_of(sim_);
-        const uint32_t span = (potg_end_turn_ > potg_start_turn_) ? (potg_end_turn_ - potg_start_turn_) : 1u;
-        const uint32_t done = (cur > potg_start_turn_) ? (cur - potg_start_turn_) : 0u;
+        const uint32_t span = (potg_clip_.end > potg_clip_.start) ? (potg_clip_.end - potg_clip_.start) : 1u;
+        const uint32_t done = (cur > potg_clip_.start) ? (cur - potg_clip_.start) : 0u;
         potg_overlay_.progress = std::clamp(static_cast<float>(done) / static_cast<float>(span), 0.0f, 1.0f);
-        if (cur >= potg_end_turn_ || sim_.is_match_over() || replay_cut_ || replay_failure_ != ReplayFailure::None) {
+        if (cur >= potg_clip_.end || sim_.is_match_over() || replay_cut_ || replay_failure_ != ReplayFailure::None) {
             finish_potg_to_scorecard();
             return;
         }
@@ -999,14 +1001,17 @@ Application::PotgClip Application::potg_clip(const MatchReport::Play& play, uint
     const uint32_t start = std::min(play.watch_turn(), total);
     const uint32_t action = std::max(play.end_turn, play.turn) - start;
     const uint32_t length = std::clamp(std::min(action, 20u * second) + 3u * second, 8u * second, 20u * second);
-    return {start, start + std::min(total - start, length)};
+    const uint32_t end = start + std::min(total - start, length);
+    // At a recording boundary, borrow the missing side of the hold from the other side.
+    const uint32_t radius = std::min(second, (end - start) / 2);
+    return {start, end, std::clamp(play.peak_turn, start + radius, end - radius)};
 }
 
 float Application::potg_speed(double turn, uint32_t peak) noexcept {
-    // Hold for half a replay second, easing over half a second on either side.
+    // Two simulation seconds at 0.35x take 5.7 seconds on screen. Ease over a quarter second per side.
     const double distance = std::abs(turn - peak) / MatchReport::kTurnsPerSecond;
-    const double t = std::clamp((distance - 0.25) / 0.5, 0.0, 1.0);
-    return static_cast<float>(0.4 + 0.6 * t * t * (3.0 - 2.0 * t));
+    const double t = std::clamp((distance - 1.0) / 0.25, 0.0, 1.0);
+    return static_cast<float>(0.35 + 0.65 * t * t * (3.0 - 2.0 * t));
 }
 
 // Interpolate the winning seat's local action only. Fade events in and out over the maximum
@@ -1049,8 +1054,8 @@ bool Application::start_potg_playback(const MatchReport::Play& play, bool auto_t
     }
     if (!replay_file_ || replay_failure_ != ReplayFailure::None) return false;
 
-    const auto [start_turn, end_turn] = potg_clip(play, replay_file_->total_turns);
-    if (start_turn >= end_turn) return false;
+    const auto clip = potg_clip(play, replay_file_->total_turns);
+    if (clip.start >= clip.end) return false;
 
     const uint8_t seat = play.seat & 3u;
     std::string player_name = replay_file_->head.names[seat];
@@ -1064,8 +1069,7 @@ bool Application::start_potg_playback(const MatchReport::Play& play, bool auto_t
 
     potg_active_ = true;
     potg_auto_triggered_ = auto_triggered;
-    potg_start_turn_ = start_turn;
-    potg_end_turn_ = end_turn;
+    potg_clip_ = clip;
     potg_overlay_ = ui_3d::PotgOverlayState{};
     potg_overlay_.active = true;
     potg_overlay_.auto_triggered = auto_triggered;
@@ -1086,7 +1090,7 @@ bool Application::start_potg_playback(const MatchReport::Play& play, bool auto_t
     sync_replay_camera_guards();
     scorecard_.hide();
     update_picture();
-    replay_jump_to(start_turn);
+    replay_jump_to(clip.start);
     if (!replay_jumping_) {
         auto_camera_.reset();
         focus_watched_tile();
@@ -1126,8 +1130,7 @@ void Application::reset_potg_and_replay_watch() {
     }
     potg_active_ = false;
     potg_auto_triggered_ = false;
-    potg_start_turn_ = 0u;
-    potg_end_turn_ = 0u;
+    potg_clip_ = {};
     potg_overlay_ = ui_3d::PotgOverlayState{};
     if (watching_own_match_) {
         watching_own_match_ = false;

@@ -94,7 +94,7 @@ class ThePages(unittest.TestCase):
 
 class TheFiles(unittest.TestCase):
     def test_the_local_build_puts_the_files_in_the_folder(self):
-        local = read("build_web.sh")
+        local = read("scripts/build_web.sh")
         for name in ("update_notice.css", "update_notice.js"):
             self.assertIn("web/%s" % name, local, name)
 

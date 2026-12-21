@@ -107,6 +107,7 @@ enum class MapSelect3DActionKind : uint8_t {
     None = 0,
     Back,
     StartMatch,
+    SetReady,
     MapChanged,
     FogChanged,
     ModeChanged,
@@ -159,7 +160,7 @@ struct ColorPopoverLayout {
 struct MapSelect3DAction {
     MapSelect3DActionKind kind{MapSelect3DActionKind::None};
     std::string text;   // map_path (StartMatch), filename (MapChanged), chat/hub line, room_title (RoomTitleChanged), or room_code (CopyRoomCode)
-    bool flag{false};   // fog on/off or visibility is_public
+    bool flag{false};   // fog, visibility or desired readiness
     uint8_t seat{0};    // seat index (0..3)
     uint8_t value{0};   // game_mode (0/1), SeatChoice (0..3), PlanKind (0..4), packed seat_teams (TeamsChanged), or target seat (0..3)
 };
@@ -453,6 +454,11 @@ private:
     bool can_change_map() const noexcept { return !locked_ && !lobby_meta_.starting && (!room_.networked || room_.is_host || (leads_server_room() && lobby_meta_.lobby)); }
     bool can_change_rules() const noexcept { return !locked_ && !lobby_meta_.starting && (!room_.networked || room_.is_host || (leads_server_room() && lobby_meta_.lobby)); }
     bool can_change_lighting() const noexcept { return !locked_ && !lobby_meta_.starting; }
+    MapSelect3DAction primary_action() const;
+    bool can_toggle_ready() const noexcept {
+        return is_guest() && lobby_meta_.lobby && !locked_ && !lobby_meta_.starting &&
+               room_.my_seat < lobby_meta_.seats.size() && lobby_meta_.seats[room_.my_seat].needs_ready;
+    }
     bool can_start_match() const noexcept { return !locked_ && !lobby_meta_.starting && (!room_.networked || room_.is_host || room_.leader); }
     bool is_guest() const noexcept { return room_.networked && !room_.is_host && !room_.leader; }
     bool leads_server_room() const noexcept { return room_.networked && !room_.is_host && room_.leader; }

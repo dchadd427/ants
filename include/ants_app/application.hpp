@@ -79,6 +79,7 @@
 #include "ants_app/setup_layout.hpp"
 #include "ants_app/screen_layout.hpp"
 #include "ants_app/view_zoom.hpp"
+#include "ants_app/visual_fog_memory.hpp"
 #include "ants_app/window_layout.hpp"
 
 namespace ants::app {
@@ -245,13 +246,6 @@ struct ApplicationConfig {
     int32_t display_index{-1};
     /// --audio-focus: a window that does not have the input focus is silent (four games on one machine: you hear the one you play)
     bool audio_follows_focus{false};
-    /// The original's rule: losing the input focus closes the music, getting it back starts a new random piece. Off in the web build, where a tab switch, a minimised
-    /// window or a click beside the page takes the focus away: there the piece plays on (and a hidden page's wake-ups start the next one when it ends)
-#if defined(__EMSCRIPTEN__)
-    bool focus_loss_closes_music{false};
-#else
-    bool focus_loss_closes_music{true};
-#endif
     std::string player_name;                    // this player's name (--name); empty: the system user, or "Player" in a network game
     std::string name_pass;                      // the hub's pass for that name (--name-pass; protocol 29, docs/NETWORK_PORT.md "Protocol 29"): told in the Hello of a game on a server, which takes the name as it is only with it (else the name is a guest's)
     std::array<std::string, 4> team_names{};    // names of the teams of a local game (-N<team><name> as in the original, --team-name)
@@ -416,7 +410,7 @@ public:
     /// honors, the Play of the game with Watch, Match stats). Leave Game from there is what it is in a viewer: the program ends.
     bool can_watch_play() const noexcept;
     void watch_play(uint32_t turn, int32_t tile_x = -1, int32_t tile_y = -1);        // (a tile that is not on the map, -1: the view is left to the Auto camera)
-    struct PotgClip { uint32_t start, end; };
+    struct PotgClip { uint32_t start, end, slow_center; };
     static PotgClip potg_clip(const MatchReport::Play& play, uint32_t total) noexcept;
     static float potg_speed(double turn, uint32_t peak) noexcept;
     static ViewportCamera potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_top,
@@ -837,6 +831,7 @@ public:
         LayoutRect keep;
         LayoutRect go_on;
         LayoutRect no_bot;
+        std::array<LayoutRect, 3> levels{};
         LayoutRect leave;
     };
     NetVoteButtons net_vote_buttons() const;
@@ -846,12 +841,9 @@ public:
     /// --aspect 4:3), so that no frame is ever shown in another shape before apply_window_layout runs. For the tests.
     WindowRect window_created_rect() const noexcept { return window_created_; }
     void update_simulation(float dt);
-    /// The music of the original is one sequencer device (docs 5.24e): the intro plays once, every piece that ends is followed by a random in-game piece, the match
-    /// start, the activation of the program and the release of the music slider start one, the deactivation of the program and the end of a match close the device.
-    /// (With --audio-focus, several games on one machine, the deactivation HOLDS the piece and the activation continues it: see `set_app_active`.)
-    /// `update_music` runs once per frame in every state (the tests call it directly).
+    /// The intro and subsequent tracks advance on completion. Match start selects a track and match end closes it.
     void update_music(float dt);
-    /// WM_ACTIVATEAPP (0x100e875): the program loses / gets the input focus. Nothing happens with `focus_loss_closes_music` off (the web build) and no --audio-focus
+    /// Only --audio-focus pauses background playback.
     void set_app_active(bool active);
     /// The results screen (docs 5.49): a match that has ended opens it, in its waiting phase; its clock builds the rows 250 ms later and the machine's one winner or loser
     /// cue plays then. Once per frame in every state (the tests call it directly).
@@ -872,6 +864,7 @@ private:
     uint64_t now_counter() const { return clock_ ? clock_() : SDL_GetPerformanceCounter(); }   // the clock of frames and wake-ups (set_clock)
     void note_orders();                                   // the orders that input gave the predicted engine since the last look begin to be felt (net::FeltDelayMeter)
     bool aimed_tile(const ants::sim::AntSnapshot& picked, ants::sim::TileCoord& tile);       // where an attack order on a picked ant aims (others_view.hpp, aim_at_predicted_ant)
+    VisualFogMemory visual_fog_;
     OthersView others_view_;                              // the world of both engines (others_view.hpp)
     bool others_aim_{true};                               // an attack click aims at the predicted engine's tile (set_others_aim_for_tests)
     sim::SimulationEngine& input_sim();                   // view_sim() for the pointer and the keys: asking for the engine is where a stale prediction is rebuilt, before anything is picked
@@ -1016,6 +1009,7 @@ private:
     int32_t watch_focus_x_{0};
     int32_t watch_focus_y_{0};
     bool watching_own_match_{false};                      // the viewer shows the match that was just played here (the results' Watch or Auto-Play POTG): its end page is the match's Podium again, from the report that was kept
+    std::array<std::string, 4> watched_names_{};
     MatchReport watched_report_{};
     sim::MatchResult watched_match_result_{};
     sim::GameMode watched_game_mode_{sim::GameMode::HighestScore};
@@ -1026,8 +1020,7 @@ private:
     bool replay_use_last_match_level_{false};             // true only while decoding last_replay_ for Watch / Auto-POTG so standalone --replay still enforces disk/embedded map checks
     bool potg_active_{false};                             // active Play of the Game highlight clip playback (auto-triggered on match end or manual Watch)
     bool potg_auto_triggered_{false};
-    uint32_t potg_start_turn_{0u};
-    uint32_t potg_end_turn_{0u};
+    PotgClip potg_clip_{};
     ui_3d::PotgOverlayState potg_overlay_{};
     ui_3d::PotgOverlayLayout potg_layout_{};
     bool replay_cut_{false};                              // the end of a recording that stops before its match did is reached
@@ -1081,12 +1074,17 @@ private:
     bool match_over_handled_{false};
     double held_since_ms_{-1.0};                          // net_time_ms_ when the match began to be held on this screen (a seat missing, or the countdown after a pause): -1 when it is not (track_net_state)
     std::vector<net::PauseInfo::Seat> prev_missing_;      // the seats that were missing at the last look: who came back when the list empties
+    net::FillLevel vote_level_{net::FillLevel::Medium};
+    uint8_t vote_subject_{255};
+    net::FillPlan takeover_levels_{};
+    std::vector<NetOverlayInput::Replacement> replacements_;
     std::string back_name_;                               // the seat that came back, while the countdown that follows its return runs ("" when nobody did)
     bool connections_open_{false};                        // the list of connections is on the screen (a click on the corner's ping text toggles it)
     LayoutRect connections_hit_{};                        // the corner's ping text, a little larger, as the last frame drew it (empty: no corner in this frame)
     bool connections_press_{false};                       // a left press went down on that text (its release inside is the toggle)
     DisconnectPress vote_press_;
     bool disconnect_modal_{false};
+    bool disconnect_dragging_{false};
     bool catch_up_backlog_{false};                        // this machine has caught up: the sounds that the engine queued meanwhile are dropped with the first live tick (post_tick)
     std::string net_notice_;
     std::unique_ptr<MapFetcher> map_fetcher_;             // see set_map_fetcher
@@ -1479,7 +1477,6 @@ private:
     float current_fps_{60.0f};
     int last_music_track_{-1};
     bool music_open_{false};            // the sequencer device is open (the intro or a piece was started and not closed): its end starts the next random piece
-    bool music_resume_on_activate_{false};   // the device was open when the program was deactivated (0x5588)
     bool music_held_{false};            // --audio-focus: the window has no focus, its music is held (paused), not closed
     uint32_t storm_session_seed_{0u};
     uint32_t storm_last_strike_index_{0u};

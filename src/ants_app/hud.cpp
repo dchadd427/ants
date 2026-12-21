@@ -1,4 +1,6 @@
 #include "ants_app/hud.hpp"
+#include "ants_app/team_colors.hpp"
+#include "ants_app/visual_fog_memory.hpp"
 #include "ants_app/health_changes.hpp"
 #include "hud_internal.hpp"
 #include "ants_app/display_name.hpp"
@@ -65,6 +67,7 @@ void HUD::init(uint8_t local_player_id, bool announce) {
     right_pedestal_.reset();
     selected_ant_id_ = 0;
     selected_ant_ids_.clear();
+    placement_ = HillPlacement::None;
     selected_base_team_id_ = -1;
     view_only_pressed_ = false;
     slot_latched_[0] = slot_latched_[1] = false;
@@ -476,6 +479,8 @@ void HUD::render(IRenderer& renderer, const assets::AssetArchive& assets,
     // 2. Right Panel Modules (Authentic Ants reconstruction)
     // 2.1 Minimap Radar at (480, 35..126) and decorative bezel x599y35.bmp at (599, 35)
     render_radar(renderer, assets, world, camera);
+    const auto radar = layout_.minimap_for_map(static_cast<int32_t>(world.width), static_cast<int32_t>(world.height));
+    render_hill_orders(renderer, world, camera, &radar);
 
     // 2.2 Card background x480y126.bmp at (480, 126..254) with embossed "Status"
 
@@ -638,8 +643,10 @@ void HUD::render(IRenderer& renderer, const assets::AssetArchive& assets,
     // 3. Top & Bottom Frames
     render_top_bar(renderer, assets, world);
     render_news_banner(renderer, assets, world);
+    render_placement_buttons(renderer);
 
     // 4. Group Special Paint / Queue Overlay & Marquee Selection Box
+    render_hill_orders(renderer, world, camera, nullptr);
     render_special_paint_overlay(renderer, world, camera);
     if (is_dragging_) {
         render_marquee_box(renderer);
@@ -832,6 +839,91 @@ void HUD::render_marquee_box(IRenderer& renderer) {
     renderer.draw_rect(b.left, b.top, b.right - b.left, b.bottom - b.top, {255, 0, 0, 255});
 }
 
+// Three waiting positions with lane bars, outlined to stay legible over terrain.
+static void draw_queue_icon(IRenderer& renderer, int32_t x, int32_t y, assets::ColorRGBA color) {
+    renderer.fill_rect(x - 10, y - 9, 21, 19, {18, 22, 26, 220});
+    for (int row = -1; row <= 1; ++row) {
+        renderer.fill_rect(x - 8, y + row * 6 - 1, 4, 4, {255, 246, 220, 255});
+        renderer.fill_rect(x - 2, y + row * 6 - 1, 11 - 2 * row, 3, color);
+    }
+}
+
+LayoutRect HUD::placement_button(HillPlacement mode) const noexcept {
+    const bool queue = mode == HillPlacement::Queue;
+    if (modern_3d_hud_) return queue ? hud_3d_.layout().btn_queue : hud_3d_.layout().btn_rally;
+    return {layout_.right(528), queue ? 190 : 152, 66, 36};
+}
+
+void HUD::render_placement_buttons(IRenderer& renderer) const {
+    if (view_only_ || selected_base_team_id_ != local_player_id_) return;
+    for (auto mode : {HillPlacement::Rally, HillPlacement::Queue}) {
+        const auto b = placement_button(mode);
+        if (b.w <= 0) continue;
+        const bool armed = mode == placement_;
+        const assets::ColorRGBA accent = armed || b.contains(mouse_x_, mouse_y_)
+            ? assets::ColorRGBA{255, 195, 74, 255} : assets::ColorRGBA{92, 221, 176, 255};
+        renderer.fill_rect(b.x, b.y, b.w, b.h, armed ? assets::ColorRGBA{92, 61, 18, 255} : assets::ColorRGBA{18, 28, 35, 240});
+        renderer.draw_rect(b.x, b.y, b.w, b.h, accent);
+        const int32_t x = b.x + b.w / 2, y = b.y + (b.h - 12) / 2;
+        const bool queue = mode == HillPlacement::Queue;
+        if (queue) draw_queue_icon(renderer, x, y, accent);
+        else {
+            renderer.fill_rect(x - 7, y - 9, 2, 19, {255, 246, 220, 255});
+            renderer.fill_rect(x - 5, y - 9, 13, 9, accent);
+        }
+        const char* label = queue ? "Base Queue" : "Rally Point";
+        const auto font = modern_3d_hud_ ? FontSize::Px12 : FontSize::Px10;
+        renderer.draw_text(label, x - renderer.get_text_width(label, font) / 2, b.bottom() - (modern_3d_hud_ ? 20 : 13),
+                           {255, 246, 220, 255}, font);
+    }
+}
+
+void HUD::render_hill_orders(IRenderer& renderer, const sim::WorldState& world,
+                             const ViewportCamera& camera, const LayoutRect* radar) const {
+    if (view_only_ || local_player_id_ >= world.hill_orders.size() || !world.width || !world.height) return;
+    if (selected_base_team_id_ != local_player_id_) return;
+    const auto& orders = world.hill_orders[local_player_id_];
+    if (orders.rally.x < 0 && orders.queue.x < 0) return;
+    const auto color = team_colors::minimap_fill(local_player_id_, custom_team_colors_);
+    const assets::ColorRGBA ink{18, 22, 26, 220};
+    const auto view = radar ? *radar : layout_.view();
+    renderer.set_clip_rect(view.x, view.y, view.w, view.h);
+    auto mark = [&](sim::TileCoord tile, bool queue) {
+        if (tile.x < 0) return;
+        int32_t x = 0, y = 0;
+        if (radar) {
+            x = view.x + (2 * tile.x + 1) * view.w / (2 * static_cast<int32_t>(world.width));
+            y = view.y + (2 * tile.y + 1) * view.h / (2 * static_cast<int32_t>(world.height));
+            renderer.fill_rect(x - 2, y - 2, 5, 5, ink);
+            renderer.fill_rect(x - 1, y - 1, 3, 3, color);
+            return;
+        }
+        camera.world_to_screen(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE + 16, x, y);
+        for (const auto& hill : world.anthills) {
+            if (hill.team_id != local_player_id_) continue;
+            int32_t hx = 0, hy = 0;
+            camera.world_to_screen((hill.x + 1) * TILE_SIZE + 16, (hill.y + 1) * TILE_SIZE + 16, hx, hy);
+            const int steps = std::max(std::abs(x - hx), std::abs(y - hy)) / 10;
+            for (int i = 1; i < steps; ++i) {
+                const double f = static_cast<double>(i) / steps;
+                renderer.fill_rect(hx + static_cast<int>((x - hx) * f), hy + static_cast<int>((y - hy) * f),
+                                   2, 2, {color.r, color.g, color.b, 160});
+            }
+        }
+        if (queue) {
+            draw_queue_icon(renderer, x, y, color);
+        } else {
+            renderer.fill_rect(x - 1, y - 19, 3, 20, ink);
+            renderer.fill_rect(x, y - 18, 1, 18, {255, 246, 220, 255});
+            renderer.fill_rect(x + 1, y - 19, 13, 9, ink);
+            renderer.fill_rect(x + 1, y - 18, 12, 7, color);
+        }
+    };
+    mark(orders.rally, false);
+    mark(orders.queue, true);
+    renderer.clear_clip_rect();
+}
+
 void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldState& world, const ViewportCamera& camera) const {
     if (!special_paint_.active() && special_queue_.empty()) return;
     const LayoutRect view = layout_.view();
@@ -924,21 +1016,11 @@ void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldStat
                 } else if (world.fog_of_war_enabled && !world.is_tile_revealed(tile.x, tile.y)) {
                     valid = false;
                 } else {
-                    const bool shrouded = world.fog_of_war_enabled && world.fog_tactical && !world.is_tile_visible(tile.x, tile.y);
-                    const auto& cell = sim_query_->grid().get_cell(tile);
-                    const bool allied_owner = cell.interactive_owner < sim::MAX_PLAYERS &&
-                                              world.are_allies(local_player_id_, cell.interactive_owner);
-                    if (shrouded && preview_kind == sim::GroupSpecialKind::BomberDefuse && (!cell.has_bomb() || !allied_owner)) {
-                        valid = false;
-                    } else if (shrouded && preview_kind == sim::GroupSpecialKind::FireExtinguish && (!cell.has_fire() || !allied_owner)) {
-                        valid = false;
-                    } else if (shrouded && world.explored_start) {
-                        valid = true; // Do not probe hidden occupancy or live overlays for preview feedback.
-                    } else if (shrouded && preview_kind == sim::GroupSpecialKind::BomberPlant && cell.has_bomb() && !allied_owner) {
-                        // Never leak hidden enemy bombs under tactical shroud via preview dimming.
-                        valid = true;
-                    } else if (shrouded && preview_kind == sim::GroupSpecialKind::FireIgnite && cell.has_fire() && !allied_owner) {
-                        valid = true;
+                    if (world.fog_tactical && !world.is_tile_visible(tile.x, tile.y)) {
+                        const auto cell = fog_target_cell(world, tile, local_player_id_);
+                        if (preview_kind == sim::GroupSpecialKind::BomberDefuse) valid = cell.has_bomb();
+                        else if (preview_kind == sim::GroupSpecialKind::FireExtinguish) valid = cell.has_fire();
+                        else valid = fog_open_ground(cell) && !hill_at(world, tile.x, tile.y);
                     } else {
                         valid = sim::is_group_special_tile_valid(*sim_query_, local_player_id_, preview_kind, tile) ||
                                 sim::is_group_special_tile_transiently_blocked(*sim_query_, preview_kind, tile);
@@ -985,10 +1067,13 @@ void HUD::render_modern_3d(IRenderer& renderer, const assets::AssetArchive& asse
     params.modal_open = is_modal_open();
     params.now_ms = clock_ms();
 
+    render_hill_orders(renderer, world, camera, nullptr);
     render_special_paint_overlay(renderer, world, camera);
     hud_3d_.render(renderer, world, params, [&](const LayoutRect& radar_rect) {
         render_radar_modern_3d(renderer, world, camera, radar_rect);
+        render_hill_orders(renderer, world, camera, &radar_rect);
     });
+    render_placement_buttons(renderer);
 
     if (is_dragging_) {
         render_marquee_box(renderer);
