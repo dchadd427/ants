@@ -68,10 +68,10 @@ def sculpt():
         )
         add(bm, material, depth * 0.22 if radius > 0.02 else 0)
 
-    def strip(x, width, height, depth, material):
+    def strip(x, width, height, depth, material, end):
         bm = bmesh.new()
         # Sample the rolled tips more densely than the gentle central arch.
-        for k, t in enumerate([0.447 * i / 9 for i in range(10)] + [0.465, 0.483, 0.501, LENGTH]):
+        for k, t in enumerate([0.447 * i / 9 for i in range(10)] + [0.465, 0.483, 0.501, end]):
             transform = drape(t)
             ring = [
                 bm.verts.new(transform @ Vector((x + u * width / 2, 0, height + v * depth / 2)))
@@ -86,11 +86,13 @@ def sculpt():
         bm.faces.new(ring[::-1])
         add(bm, material)
 
-    strip(0, 0.185, -0.0305, 0.061, EDGE)
-    strip(0, 0.179, -0.007, 0.017, HIDE)
-    strip(0, 0.184, -0.057, 0.009, BRASS)
+    # Leave 0.004 between the leather underside and the brass sole.
+    # Stagger the closing faces inside the cap, clear of its beveled nose.
+    strip(0, 0.185, -0.02875, 0.0575, EDGE, 0.509)
+    strip(0, 0.179, -0.007, 0.017, HIDE, 0.507)
+    strip(0, 0.184, -0.057, 0.009, BRASS, 0.511)
     for sign in (-1, 1):
-        strip(sign * 0.085, 0.007, 0.001, 0.005, THREAD)
+        strip(sign * 0.085, 0.007, 0.001, 0.005, THREAD, 0.505)
     frame = drape(0.509)
     box((0, 0, -0.0305), (0.19, 0.021, 0.069), BRASS, 0.005)
     box((0, 0, 0.004), (0.146, 0.009, 0.005), BRASS, 0.002)
@@ -156,6 +158,7 @@ def unwrap(bm, material):
         if strip:
             # Unroll the strap cross section along the sampled drape.
             k, j = divmod(v.index, 4)
+            # Keep the original UV span even for ends buried in the cap.
             t = 0.447 * k / 9 if k < 10 else (0.465, 0.483, 0.501, LENGTH)[k - 10]
             if abs(face.normal.x) > 0.9:
                 u = (0.04, 0.96, 0.86, 0.14)[j]

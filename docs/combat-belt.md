@@ -23,7 +23,14 @@ kept those references and projected UVs obliquely, leaving 51 triangles with
 zero UV area. The current Blender build unwraps the straps along their sampled
 curves and maps the lids separately from the side walls. Repeated components
 share atlas regions. UV seams split 5,050 positions into 7,090 vertices.
-All 9,180 triangles retain the approved positions and winding.
+The mesh retains 9,180 triangles and the original bounds.
+
+The original brass sole sat only 0.0005 units below the leather, and the
+strips ended in one plane. The leather now ends 0.004 units above the sole.
+The strip ends stop at staggered depths inside the beveled cap. Comparing
+the exported brass and leather core triangles at each curled tip found
+four coplanar pairs before the fix and zero after it (tolerance 0.000001).
+All three embedded PNGs matched the previous export byte for byte.
 
 `combat_textures.py` combines the existing leather, cloth and brass maps into
 four tiles with a dedicated stitched flap. Seeded stains, worn edges, punched
@@ -35,7 +42,7 @@ from the other pickups.
 The 849,668-byte standalone GLB embeds three 512-square indexed PNGs for
 base color, normals and metallic-roughness. The default pack rebuilds the
 same atlas at its 256-pixel cap and shares it with the flower reveal.
-The compressed packs total 18.81 MiB. Two exports matched byte for byte.
-Khronos validation found no errors and six runtime tangent warnings.
+The compressed packs total 18.81 MiB.
+Prior Khronos validation found no errors and six runtime tangent warnings.
 Cycles renders were checked at two elevations. Live renderer review remains
 outstanding.
