@@ -12,6 +12,14 @@
 - **A dialog that needs an answer closes the full menu** and the full menu does not open over one (the small form does): a team-up offer, a vote (F2 / F3), a lost link or the catch-up screen, and the results. The answer is more urgent than a setting, and a dialog drawn on the canvas would sit hidden under the panel.
 - **The frame of a match page** (`play?replay=...&embed=1`, "Show replay") has the menu as a recording's own page has it: the same Settings button in the same place in its bar (after Picture) and the same panel and rows, and Esc opens it. **Back to the matches** does what the frame's own Quit does, it hides the replay (the frame tells the match page, [`REPLAYS.md`](REPLAYS.md)), and **Fullscreen** makes the frame's stage fullscreen. The panel is held to the frame's window (it is fixed over the frame, not over the match page around it), so on a phone's small frame the list inside it scrolls. The page's download has no button yet.
 
+## Music continuity (#596)
+
+Music and Master adjust gain on the active stream. Both use a 12 ms ramp for a full-scale change. At zero volume the decoder keeps advancing silently. Slider previews update playback immediately and only the final value is saved.
+
+The desktop client used to close music when focus left the window and select a new track on return. Releasing Music also selected another track. Both paths now leave playback alone. For multi-window games, `--audio-focus` still pauses the unfocused game and resumes the same track.
+
+The application tests compare decoded samples against uninterrupted playback across focus events, slider previews, releases and mute cycles. This catches a restart even when the filename stays the same.
+
 ## What the game does while it is open
 
 The panel is a child of the stage (`#game-stage`), the element that goes fullscreen, and fixed over the whole window, so it is there in fullscreen too, and its dimmed area covers the whole screen. While it is up:
@@ -31,7 +39,7 @@ The small form has the three rows with `page: 1` that the page serves. The rows 
 | Section | Row | Where its value lives | Applies |
 |---|---|---|---|
 | Sound | **Master volume** | `master=` in the settings file (0 to 100, default 100) | while dragged (`AudioMixer::set_output_gain`, a 12 ms ramp: no click) |
-| Sound | Music volume | the original's `Music Volume` (0 to 100, default 65) | at the release |
+| Sound | Music volume | the original's `Music Volume` (0 to 100, default 65) | live while dragging, saved on release |
 | Sound | Sound effects volume | the original's `Sound Volume` (0 to 100, default 100) | at the release, with the test voice |
 | Sound | **Ambient sound** | `weather_volume=` (0 to 100, default 50; 0 mutes nature, rain, snow wind, and thunder ambience) | while dragged |
 | Sound | **Ant can't-go volume** | `cant_go_volume=` (0 to 100, default 50) | at the release, with a preview voice; volume when a single unit says can't go multiple times in a row (0 mutes all simulation ant can't-go cues; 1 to 100 plays each unit's first cue after a 3.5 s quiet gap at 100% and ducks consecutive repeats from that same unit within 3.5 s) |

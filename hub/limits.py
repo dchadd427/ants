@@ -22,6 +22,8 @@ class Limits:
     violation_window: float = 60.0
     frame_burst: int = 10               # frames of any kind a socket may send at once ...
     frame_refill_seconds: float = 0.2   # ... then five a second
+    guest_joins_per_minute: int = 32
+    registrations_per_hour: int = 5
     sockets_per_address: int = 32
     sockets_total: int = 300            # sockets open in all. Measured with every socket stalled at the limit of `write_buffer_max` (the worst that they can hold): 300 sockets peaked at 135 MB of the process's memory, 500 at 175 to 200 MB, against the 192 MB of the container
     pending_total: int = 64             # connections that have not finished their handshake
@@ -532,3 +534,25 @@ class PerAddress:
             self.counts[key] = left
         else:
             self.counts.pop(key, None)
+
+
+class SlidingWindow:
+    """Bounded per-address timestamps, oldest active address evicted first."""
+
+    def __init__(self, count, seconds, keys_max=20000):
+        self.count = count
+        self.seconds = seconds
+        self.keys_max = keys_max
+        self.windows = collections.OrderedDict()
+
+    def take(self, address, now):
+        window = self.windows.setdefault(address, collections.deque())
+        self.windows.move_to_end(address)
+        if len(self.windows) > self.keys_max:
+            self.windows.popitem(last=False)
+        while window and window[0] <= now - self.seconds:
+            window.popleft()
+        if len(window) >= self.count:
+            return False
+        window.append(now)
+        return True

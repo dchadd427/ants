@@ -226,6 +226,9 @@ bool HostSession::take_over(uint8_t player) {
     sequencer_.set_active(player, false);            // what the person handed in for a turn after the next one goes with it (what it handed in for the next turn stays, as for a Drop)
     bot_seats_ = static_cast<uint8_t>(bot_seats_ | bit(player));
     sequencer_.set_active(player, true);             // level with the sequencer from now on: the host acknowledges every turn for it (run_local), it never reports a hash and is never absent
+    const FillLevel chosen = attendance_.replacement_level(player);
+    takeovers_.level[player] = chosen == FillLevel::None ? default_level_ : chosen;
+    for (uint8_t p = 0; p < sim::MAX_PLAYERS; ++p) send_takeovers(p);
     taken_over_ = static_cast<uint8_t>(taken_over_ | bit(player));
     return true;
 }
@@ -344,7 +347,12 @@ void HostSession::handle_message(uint8_t player, const std::vector<uint8_t>& msg
             return;
         }
         case MsgType::BotVote:
-            // The optional alternative to the room's default takeover vote.
+            if (msg.size() == 3) {
+                if (!cfg_.hold_seats || msg[1] >= sim::MAX_PLAYERS || !msg[2] || msg[2] > kFillLevelLast) return violation(player);
+                if (on_take_over_ && seatless() && sim_ && !sim_->is_fog_of_war_enabled() &&
+                    attendance_.vote(player, msg[1], true, last_ms_, false, static_cast<FillLevel>(msg[2]))) presence_dirty_ = true;
+                return;
+            }
             if (msg.size() != 2 || msg[1] >= sim::MAX_PLAYERS || !cfg_.hold_seats) return violation(player);
             if (on_take_over_ && seatless() && sim_ && !sim_->is_fog_of_war_enabled() &&
                 attendance_.vote(player, msg[1], true, last_ms_, true)) presence_dirty_ = true;
@@ -623,6 +631,14 @@ bool HostSession::uses_connection(const Connection* c) const noexcept {
     return false;
 }
 
+void HostSession::send_takeovers(uint8_t recipient) {
+    const auto& client = clients_[recipient];
+    if (!client.present || !client.conn || !client.conn->is_open()) return;
+    std::vector<uint8_t> frame{static_cast<uint8_t>(MsgType::BotVote)};
+    for (const auto level : takeovers_.level) frame.push_back(static_cast<uint8_t>(level));
+    client.conn->send(frame);
+}
+
 // Who is missing, per recipient (the vote that a player has cast is its own). A failed send is not handled here: the next poll sees the closed link (nothing recursive).
 void HostSession::send_presence() {
     if (!cfg_.hold_seats) return;
@@ -630,6 +646,8 @@ void HostSession::send_presence() {
         if (!clients_[p].present || clients_[p].conn == nullptr || !clients_[p].conn->is_open()) continue;
         const PresenceMsg presence = attendance_.presence_for(p, last_ms_);
         clients_[p].conn->send(encode(presence));
+        // Presence completes catch-up. Send the snapshot after it so a returning client reads it in live mode.
+        if (on_take_over_) send_takeovers(p);
         // Older clients ignore unknown frames. Keep Presence and the majority vote unchanged.
         if (presence.vote_seat < sim::MAX_PLAYERS && on_take_over_ && seatless() && sim_ &&
             !sim_->is_fog_of_war_enabled() && !sim_->is_match_over() && !sim_->is_player_dropped(presence.vote_seat)) {

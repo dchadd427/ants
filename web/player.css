@@ -1339,3 +1339,29 @@ body.embed { padding: 0; }
   .view-controls, .rhead, .replay-actions { gap: 5px; }
   .replay-strip .btn { padding-inline: 6px; }
 }
+
+/* Floating replay controls sit directly over the game. Use opaque surfaces
+   so the map cannot change the contrast of the selected skin. */
+@media (forced-colors: none) {
+  html[data-embed="1"][data-theme]:not([data-theme="colony-obsidian"]) .embed {
+    --text-muted: var(--text-dim);
+    --replay-ink: color-mix(in srgb, var(--gold) 60%, var(--text));
+  }
+  html[data-embed="1"][data-theme]:not([data-theme="colony-obsidian"]) .embed :is(
+    .endnote, .rnote, .replay-full, .rtab, .rhandle, .camlock
+  ) {
+    color: var(--text);
+    background: var(--bg-elev);
+    border-color: var(--border-gold);
+    box-shadow: var(--bevel);
+  }
+  html[data-embed="1"][data-theme]:not([data-theme="colony-obsidian"]) .embed :is(
+    .camlock[data-locked="1"], .camlock:hover, .camb[data-mode="auto"], .rtag b
+  ) {
+    color: var(--replay-ink);
+    background: var(--accent-soft);
+  }
+  html[data-embed="1"][data-theme-mode="light"] .embed #vision-bar button[aria-checked="true"] {
+    color: var(--text);
+  }
+}

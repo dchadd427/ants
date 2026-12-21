@@ -290,7 +290,7 @@ class TheRunnerAndTheTable(unittest.TestCase):
     @unittest.skipUnless(shutil.which("bash"), "bash is needed")
     def test_run_tests_hands_the_base_of_ci_to_the_python_tests_and_a_plain_run_runs_them_all(self):
         """The command of suite 5.2 of the table, run with a stand-in python3 that prints its arguments: without ANTS_BREAKS_SINCE (a run on a person's machine) there is no option."""
-        with open(os.path.join(REPO, "run_tests.sh"), encoding="utf-8") as f:
+        with open(os.path.join(REPO, "scripts", "run_tests.sh"), encoding="utf-8") as f:
             line = next(l for l in f if re.match(r'^\s*suite "5\.2"', l))
         command = next(w for w in __import__("shlex").split(line.strip()) if "run_python_tests.py" in w and "--" not in w.split()[0])
         with tempfile.TemporaryDirectory() as tmp:

@@ -6,7 +6,7 @@ A faithful, deterministic **C++17** 3D remake of the 1998 real-time strategy gam
 
 > **3D-only engine:** This repository is strictly the modern 3D edition of Ants (no 2D fallback renderer). The classic 2D edition lives in the separate `ants-legacy` repository.
 
-**Current version: v0.30.4** (shown in-game alongside FPS and ping when enabled; see [Network play and bots](docs/MULTIPLAYER.md)). The releases since v0.17.2 are in the short **[What’s new](CHANGELOG.md)** (also published at **[play.playants.org/changelog](https://play.playants.org/changelog)**); the releases before v0.17.2 are only in git history.
+**Current version: v0.30.5** (shown in-game alongside FPS and ping when enabled; see [Network play and bots](docs/MULTIPLAYER.md)). The releases since v0.17.2 are in the short **[What’s new](CHANGELOG.md)** (also published at **[play.playants.org/changelog](https://play.playants.org/changelog)**); the releases before v0.17.2 are only in git history.
 
 ---
 

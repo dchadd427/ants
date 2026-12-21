@@ -17,7 +17,7 @@ SIZES = [
 ROOM = """
   window.notifyReady = () => showToast('@Guest 942091, click Ready Up, please.');
   window.showRoom = host => {
-    state.lobbyClient = {canAct: () => true};
+    state.lobbyClient = {canAct: () => true, guardNow: () => 1};
     Object.assign(state.lobby, {
       connected: true, isLeader: host, roomCode: 'room-1', roomTitle: 'Room #1', youSeat: host ? 0 : 1,
       serverRoom: {leader: 0, slots: [{name:'Host'}, {name:'DevAlice'}, {}, {}]},
@@ -79,8 +79,8 @@ host => {
     if (label.textContent.trim() !== 'DevAlice' || rect(label).width < 48 || !rect(label).height ||
         label.scrollWidth > label.clientWidth || !label.checkVisibility())
       throw Error('Guest name missing or clipped at ' + rect(label).width + 'px');
-    // Name, Swap, Make Host, Kick, player menu, four presets and custom color.
-    separate(guest + ' :is(.seat-occupant-name, .seat-occupant-actions button, .seat-color-bar button)', 10);
+    // Name, player menu (including host actions), four presets and custom color.
+    separate(guest + ' :is(.seat-occupant-name, .seat-occupant-bar .seat-mini-btn, .seat-color-bar button)', 7);
   }
   const box = selector => rect(document.querySelector(selector));
   if (devServerBadge.textContent.trim() !== 'DEV' || !devServerBadge.offsetWidth ||

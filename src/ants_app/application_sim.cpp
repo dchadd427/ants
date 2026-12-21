@@ -50,6 +50,11 @@ sim::SimulationEngine& Application::input_sim() {
 const sim::WorldState& Application::shown_world() {
     sim::SimulationEngine& view = view_sim();
     const sim::WorldState& predicted = view.get_world_state();
+    if (!others_view_active() && predicted.fog_of_war_enabled) {
+        const auto& picture = visual_fog_.project(predicted, local_player_id_);
+        hud_.set_shown_world(&picture);
+        return picture;
+    }
     if (!others_view_active()) {
         hud_.set_shown_world(nullptr);                    // (the picture is the shown engine's own world: nothing is made, nothing is copied)
         return predicted;
@@ -62,8 +67,9 @@ const sim::WorldState& Application::shown_world() {
     stamp.starts = stats.starts;
     stamp.orders = stats.commands_predicted;
     const sim::WorldState& world = others_view_.compose(predicted, sim_.get_world_state(), local_player_id_, stamp);
-    hud_.set_shown_world(&world);
-    return world;
+    const auto& picture = visual_fog_.project(world, local_player_id_);
+    hud_.set_shown_world(&picture);
+    return picture;
 }
 
 sim::SimulationEngine& Application::view_sim() {
@@ -151,6 +157,7 @@ void Application::update_simulation(float dt) {
 
 // What one simulation tick shows: the HUD, the events of the tick, the sounds and, once, the end of the match.
 void Application::post_tick() {
+    visual_fog_.record(sim_);
     // The first turn of a match of the network has executed: the ants can move now, and the "Get ready" dialog (which every machine opened when the match began, while the host waited for it)
     // is gone. (A local game's dialog ends before its first tick, in update_simulation.)
     if (hud_.is_match_start_modal_active()) hud_.dismiss_match_start_modal();
@@ -253,6 +260,7 @@ void Application::open_match_scorecard(const sim::MatchResult& result,
                                        sim::GameMode mode,
                                        const MatchReport& report,
                                        bool room_choice) {
+    scorecard_.set_player_names(watched_names_);
     scorecard_.set_report(report);
     scorecard_.set_watch_available(can_watch_play());            // (the Play of the game's Watch: only where the recording of this match can be opened)
     scorecard_.set_room_choice(room_choice);                     // (a lobby room's match, on the page itself: "Back to the room" and "Back to Ants & Uncles" in place of Leave Game)
@@ -261,7 +269,6 @@ void Application::open_match_scorecard(const sim::MatchResult& result,
     refresh_transition_cursor();
     if (background_stepping_) pending_music_ = PendingMusic::Closed;     // (a hidden page changes no sound: the music closes when the page is shown)
     else close_music();                                          // FUN_010226da closes the music sequencer at once (0x1022714); nothing restarts it
-    music_resume_on_activate_ = false;
 }
 
 void Application::check_match_over() {
@@ -286,6 +293,8 @@ void Application::check_match_over() {
     const auto& world = sim_.get_world_state();
     const MatchReport report = live_stats_.report();
     const bool room_choice = room_choice_applies();
+    // Playing the highlight reloads the opening roster. Keep the final controller labels for results.
+    watched_names_ = hud_.team_names();
     watched_match_result_ = world.match_result;
     watched_game_mode_ = world.game_mode;
     watched_local_seat_ = local_player_id_;
@@ -307,7 +316,6 @@ void Application::check_match_over() {
     refresh_transition_cursor();
     if (background_stepping_) pending_music_ = PendingMusic::Closed;     // (a hidden page changes no sound: the music closes when the page is shown)
     else close_music();                                          // FUN_010226da closes the music sequencer at once (0x1022714); nothing restarts it
-    music_resume_on_activate_ = false;
 }
 
 // Once per frame: a match that has ended without a tick of this application (a command, a drop-out) opens the results screen too; the screen's clock builds its

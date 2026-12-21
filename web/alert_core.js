@@ -5,8 +5,7 @@
 //     dot; it stops, and the title and the icon are put back, as soon as the page is shown and has the focus again (or goes away).
 //   * watchMatch(env): for the game page: when the countdown card of a match comes up and the page is in the background, the tab alert starts ("Your match is starting!"), and when the card goes it says "Your match has
 //     started!" until the page is looked at. The game says whether a card is up (env.ask(60): the seconds left, -1 for none), the page says whether it is ready.
-//   * sounds: SOUNDS below is the table of the sound files. NO SOUND IS ASSIGNED: the maintainer hears and approves each one first. A sound exists for an event only when its path is written there; until then no sound
-//     plays, no switch for it is drawn, and nothing else changes.
+//   * sounds: synthesized alerts share the lobby pack and volume. A custom table can supply audio files.
 // ES5 and no module system, as the site's other scripts: a page gets the global AntsAlertCore, node gets module.exports (a test runs it with fakes).
 (function (root, factory) {
     var api = factory();
@@ -22,9 +21,7 @@
     var SOUND_VOLUME = 0.5;
     var NAMES = ['invite', 'mention', 'join', 'start', 'soundJoin', 'soundStart', 'room'];    // the switches: an alert when a person invites me, when one mentions me, when one joins my room, the tab alert of my match, and (only where a sound is wired) a sound for each
     var SOUND_SWITCH = { join: 'soundJoin', start: 'soundStart' };
-    // THE SOUNDS: the path of the file of each event, '' for none. To assign an approved sound, write its path here (the file goes in the folder of the front page's own files, which the image copies whole), for example join: '/home/alert_join.mp3';
-    // nothing else changes: the switch for it appears in the sheet and the sound plays with the alert.
-    var SOUNDS = { join: '', start: '' };
+    var SOUNDS = { join: 'synth', start: 'synth' };
     var TEXT = { starting: '\u25B6 Your match is starting!', started: '\u25B6 Your match has started!', sheet: 'Alerts', sheetSounds: 'Alerts and sounds' };
 
     // ---- the switches ----
@@ -57,9 +54,21 @@
     // ---- the sounds ----
     function wired(table) { return Object.keys(SOUND_SWITCH).filter(function (n) { return !!(table || SOUNDS)[n]; }); }
     function title(table) { return wired(table).length ? TEXT.sheetSounds : TEXT.sheet; }
-    // play(name): the file of the event, when there is one and its switch is on; never twice within SOUND_GAP_MS; never throws. Says whether it started one.
+    // Play at most once per SOUND_GAP_MS.
     function sounds(env) {
         var win = env.win, table = env.table || SOUNDS, set = env.settings, last = null;
+        var ctx;
+        function synth(name) {
+            var audio = win.AntsLobbyAudio, store = win.localStorage;
+            var prefs = JSON.parse(store.getItem('ants_uncles_settings_v2') || '{}');
+            if (prefs.uiAudioMuted || (name === 'join' && prefs.notifyJoinSound === false)) return false;
+            var sound = audio.profile(name, prefs.uiAudioVolume, store.getItem(audio.storageKey) || prefs.lobbySoundPack);
+            if (!sound) return false;
+            if (!ctx) ctx = new (win.AudioContext || win.webkitAudioContext)();
+            if (ctx.state === 'suspended') ctx.resume().catch(function () {});
+            audio.play(ctx, sound);
+            return true;
+        }
         return {
             play: function (name, nowMs) {
                 var path = table[name], now = typeof nowMs === 'number' ? nowMs : Date.now();
@@ -67,11 +76,12 @@
                 if (last !== null && now - last >= 0 && now - last < SOUND_GAP_MS) return false;
                 last = now;
                 try {
+                    if (path === 'synth') return synth(name);
                     var a = new win.Audio(path), p;
                     a.volume = SOUND_VOLUME;
                     p = a.play();
                     if (p && p.catch) p.catch(function () { /* no gesture yet, or the browser refuses: no sound, no error */ });
-                } catch (e) { /* no sound here */ }
+                } catch (e) { return false; }
                 return true;
             }
         };

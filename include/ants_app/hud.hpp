@@ -125,6 +125,7 @@ public:
         return layout_.minimap_for_map(cols, rows);
     }
     LayoutRect minimap_rect() const noexcept { return minimap_rect_for_map(static_cast<int32_t>(radar_map_w_), static_cast<int32_t>(radar_map_h_)); }
+    void pan_camera_to_minimap(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int32_t x, int32_t y) noexcept;
     bool over_minimap(int32_t x, int32_t y) const noexcept { return minimap_rect().contains(x, y); }
 
     /// Enables or disables the modern floating 3D HUD (2D Classic always keeps this false).
@@ -569,7 +570,7 @@ public:
     /// Esc with nothing to cancel (nothing selected, no pedestal latched; a first press, not a held key): the settings menu is asked for (application_game_menu.cpp)
     void set_on_menu_request(std::function<void()> cb) { on_menu_request_ = std::move(cb); }
     /// What the settings menu does to one of the original's options: the value is taken, stored and applied (the same state that the sound, the chat and the edge scroll read)
-    void set_option(OptionSetting setting, int32_t value);
+    void set_option(OptionSetting setting, int32_t value, bool save = true);
     /// A quick chat text (index 0 .. 3: F9 .. F12) from the settings menu: printable ASCII, at most 100 characters, kept and written to the profile
     void set_quick_chat(size_t index, const std::string& text);
     /// The settings menu is drawn over the match (the desktop's panel): the Options button stays down while it is up
@@ -717,7 +718,6 @@ private:
     void render_modern_3d(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world, const ViewportCamera& camera);
     void sync_hud_3d_layout() noexcept;
     void sync_hud_3d_world(const sim::WorldState& world) noexcept;
-    void pan_camera_to_minimap(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int32_t x, int32_t y) noexcept;
     void render_news_banner(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world);
     /// One team's label and score box (Ants.exe FUN_0100dbe2 labels, FUN_01021e36 boxes; docs 5.53): the slot follows the team index (the local team has the top bar's,
     /// the others the three bottom slots in index order, absent teams leave theirs), a team that is absent or has dropped out has its box covered (scorcovr), an allied team's
@@ -1041,7 +1041,7 @@ private:
     bool menu_latched_{false};
     ConfigStore* config_store_{nullptr};
     const HotkeyMap* hotkeys_{nullptr};
-    void apply_option(OptionSetting setting);
+    void apply_option(OptionSetting setting, bool save = true);
     uint32_t clock_ms() const noexcept { return ticks_fn_ ? ticks_fn_() : SDL_GetTicks(); }
     uint32_t voice_seed_{0x2545F491u};      // the original's rand() for the choice of a voice; never feeds the simulation
     std::function<void(int32_t)> on_sfx_volume_{nullptr};

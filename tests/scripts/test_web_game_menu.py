@@ -95,7 +95,7 @@ class ThePage(unittest.TestCase):
         self.assertIn('title="Settings &amp; Controls (Esc)"', self.page)
 
     def test_the_web_build_carries_the_script_and_the_style(self):
-        self.assertIn('web/game_menu.js" "${SCRIPT_DIR}/web/game_menu.css" "${DIST_DIR}/"', read(os.path.join(REPO, "build_web.sh")))
+        self.assertIn('web/game_menu.js" "${SCRIPT_DIR}/web/game_menu.css" "${DIST_DIR}/"', read(os.path.join(REPO, "scripts/build_web.sh")))
 
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_image_carries_the_script_and_the_style(self):
@@ -454,7 +454,7 @@ class TheTable(unittest.TestCase):
         match = json.loads(read(os.path.join(DATA, "game_menu_match.json")))
         self.assertEqual([r["key"] for r in match["rows"]], table_keys(web_only=True), "a match shows every web row, in the order of the table")
 
-        self.assertEqual([r["key"] for r in match["rows"] if r["live"]], ["master", "weather_volume", "cursor_size", "gamepad_deadzone", "gamepad_sensitivity"])
+        self.assertEqual([r["key"] for r in match["rows"] if r["live"]], ["master", "music", "weather_volume", "cursor_size", "gamepad_deadzone", "gamepad_sensitivity"])
 
     def test_the_game_asks_for_the_menu_through_the_pages_function(self):
         glue = read(GLUE)

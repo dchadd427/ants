@@ -76,6 +76,7 @@ INT_RANGES = {
 }
 
 ENUM_KEYS = {
+    "lobbySoundPack": frozenset({"classic", "tactical", "retro", "soft", "muted"}),
     "lobbyViewMode": LOBBY_VIEW_MODES,
     "antHealth": ANT_HEALTH_MODES,
     "antHealthStyle": ANT_HEALTH_STYLES,

@@ -1673,6 +1673,12 @@ void ClientLobby::update(uint32_t now_ms) {
                 ChatMsg c;
                 if ((phase_ == Phase::InRoom || phase_ == Phase::Loading || phase_ == Phase::Loaded) && decode(msg, c) && !c.text.empty() &&
                     (c.sender < sim::MAX_PLAYERS || c.sender == kRoomSender)) {
+                    // Only the current leader can send a Ready reminder. Check before seats can change.
+                    if (room_.lobby() && c.sender < sim::MAX_PLAYERS && c.sender == room_.leader &&
+                        c.text.rfind(kReadyReminder, 0) == 0 && c.text.size() >= sizeof(kReadyReminder)) {
+                        c.sender = kRoomSender;
+                        c.text.erase(0, sizeof(kReadyReminder) - 1);
+                    }
                     chat_.add(ChatLine{c.sender, c.sender < sim::MAX_PLAYERS ? room_.slots[c.sender].name : std::string(), c.text});
                     events_.push_back(Event{Event::Type::Chat, c.sender});
                 }

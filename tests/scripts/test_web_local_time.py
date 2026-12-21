@@ -100,7 +100,7 @@ class TheGamePageAndTheImage(unittest.TestCase):
             self.assertLess(tags[0].start(), page.index(later), later)
 
     def test_the_web_build_carries_the_script(self):
-        self.assertIn('web/local_time.js" "${DIST_DIR}/"', read("build_web.sh"))
+        self.assertIn('web/local_time.js" "${DIST_DIR}/"', read("scripts/build_web.sh"))
 
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_image_and_the_ci_carry_the_script(self):
