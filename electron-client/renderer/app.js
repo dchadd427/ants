@@ -9794,6 +9794,78 @@
   });
 
   // ==================== EVENT WIRING ====================
+  function wireChatResize(handle, dock) {
+    const key = 'ants_chat_height';
+    let drag = null;
+    // CSS caps the preferred height for the current viewport and room.
+    // Keep the preference intact when the window temporarily gets smaller.
+    try {
+      const saved = Number(localStorage.getItem(key));
+      if (Number.isFinite(saved) && saved > 0) dock.style.height = `${saved}px`;
+    } catch (_err) {}
+
+    function bounds() {
+      const style = getComputedStyle(dock);
+      return { min: parseFloat(style.minHeight), max: Math.floor(parseFloat(style.maxHeight)) };
+    }
+    function syncRange() {
+      if (!handle.offsetHeight) return;
+      const { min, max } = bounds();
+      handle.setAttribute('aria-valuemin', min);
+      handle.setAttribute('aria-valuemax', max);
+      handle.setAttribute('aria-valuenow', Math.min(max, dock.offsetHeight));
+    }
+    function resize(height, { min, max }) {
+      dock.style.height = `${Math.max(min, Math.min(max, Math.round(height)))}px`;
+    }
+    function save() {
+      try { localStorage.setItem(key, String(parseFloat(dock.style.height))); } catch (_err) {}
+    }
+    const observer = new ResizeObserver(syncRange);
+    observer.observe(dock);
+    // Entering a room can change the maximum without changing the dock size.
+    observer.observe($('viewLobby'));
+    window.addEventListener('resize', syncRange);
+
+    handle.addEventListener('pointerdown', (event) => {
+      if (drag || !event.isPrimary || event.button !== 0) return;
+      handle.setPointerCapture(event.pointerId);
+      drag = { id: event.pointerId, y: event.clientY, height: dock.offsetHeight,
+        previous: dock.style.height, limits: bounds() };
+      handle.classList.add('dragging');
+    });
+    handle.addEventListener('pointermove', (event) => {
+      if (drag && event.pointerId === drag.id) {
+        resize(drag.height + drag.y - event.clientY, drag.limits);
+      }
+    });
+    function finish(event) {
+      if (!drag || event.pointerId !== drag.id) return;
+      if (event.type === 'pointerup' && event.clientY !== drag.y) {
+        resize(drag.height + drag.y - event.clientY, drag.limits);
+        save();
+      } else {
+        dock.style.height = drag.previous;
+      }
+      drag = null;
+      handle.classList.remove('dragging');
+    }
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      handle.addEventListener(type, finish);
+    }
+    handle.addEventListener('keydown', (event) => {
+      if (drag) return;
+      const limits = bounds();
+      const heights = { ArrowUp: dock.offsetHeight + 16, ArrowDown: dock.offsetHeight - 16,
+        Home: limits.min, End: limits.max };
+      if (!Object.hasOwn(heights, event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      resize(heights[event.key], limits);
+      save();
+    });
+  }
+
   function wireEvents() {
     $('brandHome').addEventListener('click', () => setActiveView('hub'));
     $('btnPlay').addEventListener('click', () => {
@@ -10491,8 +10563,6 @@
       try {
         const savedSb = Number(localStorage.getItem('ants_sidebar_width'));
         if (sidebar && savedSb >= 200 && savedSb <= 460) sidebar.style.width = `${savedSb}px`;
-        const savedCh = Number(localStorage.getItem('ants_chat_height'));
-        if (chatDock && savedCh >= 120 && savedCh <= 440) chatDock.style.height = `${savedCh}px`;
       } catch (_err) {}
 
       if (sbHandle && sidebar) {
@@ -10516,26 +10586,7 @@
         });
       }
 
-      if (chHandle && chatDock) {
-        chHandle.addEventListener('mousedown', (ev) => {
-          ev.preventDefault();
-          chHandle.classList.add('dragging');
-          const startY = ev.clientY;
-          const startH = chatDock.getBoundingClientRect().height;
-          const onMove = (e) => {
-            const nextH = Math.max(120, Math.min(440, Math.round(startH - (e.clientY - startY))));
-            chatDock.style.height = `${nextH}px`;
-          };
-          const onUp = () => {
-            chHandle.classList.remove('dragging');
-            window.removeEventListener('mousemove', onMove);
-            window.removeEventListener('mouseup', onUp);
-            try { localStorage.setItem('ants_chat_height', String(Math.round(chatDock.getBoundingClientRect().height))); } catch (_err) {}
-          };
-          window.addEventListener('mousemove', onMove);
-          window.addEventListener('mouseup', onUp);
-        });
-      }
+      if (chHandle && chatDock) wireChatResize(chHandle, chatDock);
     })();
     $('btnCheckUpdates').addEventListener('click', () => {
       triggerUpdateCheck({ openSettings: false });
