@@ -377,6 +377,10 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     if (v.game_mode() == sim::GameMode::Kills187) {
         // Duels still assemble before their first attack. Allied packs
         // coordinate from the first look, including command refusals.
+        if (team && phase == SquadPhase::Assemble && joint_opening(v, out)) {
+            phase = SquadPhase::Engage;
+            return;
+        }
         if (team || phase == SquadPhase::Engage) dispatch_task(team_brawl, v, out);
         else combat(v, out);
         return;

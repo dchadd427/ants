@@ -56,6 +56,7 @@ struct CommanderBot::State {
     Tile escort{-1, -1}, fallback{-1, -1};
     uint64_t contest_after{}, assist_after{};
     bool water{};
+    bool joint_opening(const BotView& v, Orders& out);
     bool assist(const BotView& v, Orders& out);
     uint64_t next_contact{};
     std::map<std::pair<int, int>, uint64_t> claims;

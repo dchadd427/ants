@@ -570,7 +570,17 @@ bool CommanderBot::State::haul(const BotView& v, Orders& out) {
             // Queueing on a long approach makes small distance differences
             // unreliable. Keep near-equal yields tied in stable pile order.
             const int scale = long_entry() ? 100 : 1000;
-            const int score = scale * p.value / (200 + distance);
+            int score = scale * p.value / (200 + distance);
+            // A distant ferry can arrive after the last bite. Estimate demand
+            // from empty nestmates closer to the pile, without reading orders.
+            const int range = a.tile.chebyshev_dist(p.anchor);
+            // Allied crews share coverage, so our visible roster alone is insufficient.
+            if (v.ally() >= sim::MAX_PLAYERS && p.remaining <= 4 && range > 6) {
+                const auto closer = std::count_if(v.mine().begin(), v.mine().end(), [&](const AntView& other) {
+                    return other.id != a.id && !other.holding && other.tile.chebyshev_dist(p.anchor) < range;
+                });
+                if (closer >= p.remaining) score /= 2;
+            }
             if (score > best) {
                 best = score;
                 food = &p;

@@ -755,4 +755,40 @@ void run_commander_tests() {
         ASSERT_TRUE(sim.get_unit(left).type == sim::AntType::Swimmer);
         ASSERT_TRUE(sim.get_unit(right).type == sim::AntType::Swimmer);
     } TEST_END();
+
+    TEST_CASE("Commander 33. Allied packs pick the enemy both can reach first") {
+        for (uint8_t seat : {uint8_t{0}, uint8_t{2}}) {
+            sim::SimulationEngine sim;
+            sim.set_game_mode(sim::GameMode::Kills187);
+            empty_field(sim);
+            sim.form_alliance(0, 2);
+            for (int x : {15, 16}) {
+                sim.spawn_unit(0, sim::AntType::Worker, {x, 10});
+                sim.spawn_unit(2, sim::AntType::Worker, {x, 40});
+            }
+            for (int y : {10, 25, 40}) sim.spawn_unit(1, sim::AntType::Worker, {23, y});
+            Rig rig(sim, seat, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+            rig.tick();
+            ASSERT_TRUE(rig.proposed.size() == 1);
+            const auto& order = rig.proposed.front().second;
+            ASSERT_TRUE(order.type == CommandType::GroupAttack && order.ants.size() == 2);
+            ASSERT_TRUE(order.tile_x == 23 && order.tile_y == 25);
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander 34. A hostile fighter at the allied entrance draws nearby reinforcements") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        sim.form_alliance(0, 2);
+        sim.spawn_unit(0, sim::AntType::Combat, {21, 52});
+        sim.spawn_unit(0, sim::AntType::Combat, {22, 52});
+        sim.spawn_unit(0, sim::AntType::Worker, {38, 52});
+        sim.spawn_unit(1, sim::AntType::Combat, {10, 52});
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.tick();
+        ASSERT_TRUE(rig.proposed.size() == 1);
+        const auto& order = rig.proposed.front().second;
+        ASSERT_TRUE(order.type == CommandType::GroupAttack && order.ants.size() == 2);
+        ASSERT_TRUE(order.tile_x == 10 && order.tile_y == 52);
+    } TEST_END();
 }

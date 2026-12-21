@@ -9,12 +9,46 @@
 
 namespace ants::ai {
 
+// Minimize the longer of the two approaches so neither squad opens alone.
+bool CommanderBot::State::joint_opening(const BotView& v, Orders& out) {
+    std::vector<uint32_t> pack;
+    for (const auto& a : v.mine()) {
+        if (a.takes_orders() && !a.holding && !a.carried_points && !v.has_pending_path(a.id) &&
+            members[a.id].action != Action::Heal && pack.size() < profile.max_ants_per_command)
+            pack.push_back(a.id);
+    }
+    if (pack.size() < 2) return false;
+    const AntView* victim = nullptr;
+    int best = 10000;
+    for (const auto& e : v.others()) {
+        if (!e.hp || e.team == v.ally() || v.powerup_at(e.tile) || on_mound(v.grid(), e.tile)) continue;
+        int own = 10000, ally = 10000;
+        for (const auto& a : v.mine()) own = std::min(own, a.tile.chebyshev_dist(e.tile));
+        for (const auto& a : v.others())
+            if (a.team == v.ally()) ally = std::min(ally, a.tile.chebyshev_dist(e.tile));
+        const int cost = std::max(own, ally) + 3 * e.hp;
+        if (cost < best || (cost == best && victim && e.id < victim->id)) {
+            best = cost;
+            victim = &e;
+        }
+    }
+    if (!victim) return false;
+    Orders opening;
+    opening.attack(pack, victim->tile, Priority::Urgent, true);
+    return issue(v, out, opening.intents().front());
+}
+
 // Aid is local. Never pull a carrier, a patient or a pilot out of its trip.
 bool CommanderBot::State::assist(const BotView& v, Orders& out) {
     const auto& hill = v.map()->hill(v.ally());
     const auto ready = [&](const AntView& a) {
         return a.takes_orders() && !a.holding && !a.carried_points && !pilot(a.id) &&
                members[a.id].action == Action::Harvest && !v.has_pending_path(a.id);
+    };
+    // While a crossing needs crews, leave field fights to the local support task.
+    // Keep a wider response radius for fighters at the allied doorway.
+    const auto siege = [&](const AntView& enemy) {
+        return hill.present && enemy.type == Type::Combat && enemy.tile.chebyshev_dist(hill.entrance) <= 5;
     };
     const AntView* victim = nullptr;
     int best = 100000;
@@ -30,6 +64,8 @@ bool CommanderBot::State::assist(const BotView& v, Orders& out) {
             }
         }
         if (v.tick() < assist_after) continue;
+        const bool defending = siege(e);
+        if ((sealed || connected) && !raid_threat && !defending) continue;
         const bool melee = std::any_of(v.others().begin(), v.others().end(), [&](const AntView& ally) {
             if (ally.team != v.ally() || !ally.hp || ally.tile.chebyshev_dist(e.tile) > 3) return false;
             if (ally.tile.chebyshev_dist(e.tile) <= 1 || ally.state == sim::UnitState::Attacking ||
@@ -39,11 +75,11 @@ bool CommanderBot::State::assist(const BotView& v, Orders& out) {
                 if (other.tile.chebyshev_dist(ally.tile) <= 3) balance += other.team == v.ally() ? 1 : -1;
             return balance < 0;
         });
-        if (!melee && !raid_threat) continue;
+        if (!melee && !raid_threat && !defending) continue;
         for (const auto& a : v.mine()) {
             if (!ready(a)) continue;
             const int d = a.tile.chebyshev_dist(e.tile);
-            if (d > 10) continue;
+            if (d > (defending ? 14 : 10)) continue;
             const int cost = d + 2 * e.hp - (raid_threat ? 40 : 0);
             if (cost < best) {
                 best = cost;
@@ -52,9 +88,10 @@ bool CommanderBot::State::assist(const BotView& v, Orders& out) {
         }
     }
     if (!victim) return false;
+    const int radius = siege(*victim) ? 14 : 10;
     std::vector<uint32_t> responders;
     for (const auto& a : v.mine()) {
-        if (ready(a) && a.tile.chebyshev_dist(victim->tile) <= 10 &&
+        if (ready(a) && a.tile.chebyshev_dist(victim->tile) <= radius &&
             responders.size() < profile.max_ants_per_command) responders.push_back(a.id);
     }
     Orders order;
@@ -70,7 +107,8 @@ bool CommanderBot::State::assist(const BotView& v, Orders& out) {
         order.attack(responders, victim->tile, Priority::Urgent, true);
     }
     if (!issue(v, out, order.intents().front())) return false;
-    assist_after = v.tick() + 100;
+    // A colony with a combat pair can follow up before workers would return.
+    assist_after = v.tick() + (can_escort ? 48 : 100);
     return true;
 }
 
