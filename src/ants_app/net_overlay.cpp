@@ -16,26 +16,28 @@ std::string color_text(int seat) { return seat >= 0 && seat < 4 ? sim::strings::
 
 bool fits(const NetOverlayInput& in, const std::string& text, int32_t max_width) { return !in.measure || max_width <= 0 || in.measure(text) <= max_width; }
 
-// before + name + after, the name cut and ended with "..." until the whole fits `max_width` (names are printable ASCII: a byte is a character)
+// before + name + after, the name cut and ended with "..." until the whole fits `max_width`
 std::string with_name(const NetOverlayInput& in, const std::string& before, const std::string& name, const std::string& after, int32_t max_width) {
     std::string text = before + name + after;
     if (fits(in, text, max_width)) return text;
     std::string cut = name;
     while (!cut.empty()) {
-        cut.pop_back();
+        size_t last = cut.size() - 1;
+        while (last > 0 && (static_cast<unsigned char>(cut[last]) & 0xC0u) == 0x80u) --last;
+        cut.resize(last);
         text = before + cut + "..." + after;
         if (fits(in, text, max_width)) return text;
     }
     return before + "..." + after;
 }
 
-// "Bob (Red) lost the connection, waiting 0:42", or "Bob (Red) is coming back... 45%"
+// "Bob (Red) lost connection", or "Bob (Red) is coming back... 45%"
 std::string missing_line(const NetOverlayInput& in, const NetOverlaySeat& seat) {
     const std::string name = player_text(seat.name, seat.seat);
     const std::string color = color_text(seat.seat);
     const std::string tag = color.empty() ? std::string() : " (" + color + ")";
     if (seat.catching_up) return with_name(in, "", name, tag + " is coming back... " + std::to_string(std::min<unsigned>(seat.progress, 100u)) + "%", in.max_width);
-    return with_name(in, "", name, tag + " lost the connection, waiting " + net_overlay_clock(seat.away_s), in.max_width);
+    return with_name(in, "", name, tag + " lost connection", in.max_width);
 }
 
 bool is_missing(const NetOverlayInput& in, uint8_t seat) {
@@ -46,11 +48,23 @@ void fill_vote(const NetOverlayInput& in, NetOverlayLine& line) {
     NetOverlayVote& v = line.vote;
     v.open = true;
     v.count = std::to_string(static_cast<unsigned>(in.votes_continue)) + " of " + std::to_string(static_cast<unsigned>(in.voters)) + " voted to continue";
-    v.keep = "F2 Keep waiting";
+    if (in.bot_vote) {
+        if (line.modal) {
+            v.no_bot = "Continue";
+            v.no_bot_pressed = in.my_vote == NetOverlayInput::Choice::NoBot;
+            const std::string total = "/" + std::to_string(in.voters);
+            v.count = "Continue " + std::to_string(in.no_bot_votes) + total + "    Replace with Bot " + std::to_string(in.votes_continue) + total;
+        } else {
+            v.count = with_name(in, "Replace ", player_text(in.vote_name, in.vote_seat),
+                                " with a bot (" + std::to_string(in.votes_continue) + " of " + std::to_string(in.voters) + " votes)", in.max_width);
+        }
+    }
+    v.keep = in.wait_key + " Keep waiting";
     // the two buttons stand in one row: the second label gets what the first leaves (each button has 8 px of padding on both sides, and 8 px lie between them)
     int32_t room = 0;                                                           // (0: no limit; a row that has no room for the second label leaves it 1 px, and the name is gone)
     if (in.measure && in.max_width > 0) room = std::max(1, in.max_width - (in.measure(v.keep) + 16) - 8 - 16);
-    v.go_on = with_name(in, "F3 Continue without ", player_text(in.vote_name, in.vote_seat), "", room);
+    v.go_on = in.bot_vote ? in.continue_key + " Replace with Bot"
+                            : with_name(in, in.continue_key + " Continue without ", player_text(in.vote_name, in.vote_seat), "", room);
     v.keep_pressed = in.my_vote == NetOverlayInput::Choice::KeepWaiting;
     v.go_on_pressed = in.my_vote == NetOverlayInput::Choice::Continue;
 }
@@ -80,9 +94,18 @@ NetOverlayLine net_overlay_line(const NetOverlayInput& in) {
     // 2. and 3. a vote that is open, and the seats that are missing; the missing seats wait a second (a blip is no banner), a vote does not
     const bool show_missing = in.vote_open || in.held_ms >= NET_HELD_MESSAGE_MS;
     if (show_missing) {
+        // Catch-up and a recurring connection vote can outlive the absence. Never block live play.
+        for (const auto& seat : in.missing) {
+            if (seat.catching_up) continue;
+            line.modal = true;
+            line.subject = in.vote_open ? in.vote_seat : seat.seat;
+            line.countdown = in.pause_left_s == 0xFFFF ? "Waiting" : net_overlay_clock(in.pause_left_s);
+            break;
+        }
         for (size_t i = 0; i < in.missing.size() && i < 3; ++i) line.lines.push_back(missing_line(in, in.missing[i]));
     }
     if (in.vote_open) {
+        line.subject = in.vote_seat;
         if (!(show_missing && is_missing(in, in.vote_seat))) {                 // a seat that is back but keeps losing its connection: the block says which one
             const std::string name = player_text(in.vote_name, in.vote_seat);
             const std::string color = color_text(in.vote_seat);
@@ -94,8 +117,10 @@ NetOverlayLine net_overlay_line(const NetOverlayInput& in) {
 
     // 4. the countdown that follows a pause
     if (in.resume_seconds_left > 0) {
-        const std::string seconds = std::to_string(static_cast<unsigned>(in.resume_seconds_left));
-        line.lines.push_back(in.back_name.empty() ? "The match goes on in " + seconds : with_name(in, "", in.back_name, " is back: the match goes on in " + seconds, in.max_width));
+        line.modal = true;
+        line.resuming = true;
+        line.countdown = std::to_string(in.resume_seconds_left);
+        line.lines.push_back(in.back_name.empty() ? "Get ready to play" : with_name(in, "", in.back_name, " is back", in.max_width));
         return done();
     }
 
@@ -142,6 +167,38 @@ NetOverlayLayout net_overlay_layout(const LayoutRect& view, const NetOverlayMetr
         b.box.y += down;
         out.lines.push_back(b);
     }
+    if (m.modal) {
+        const int32_t rows = static_cast<int32_t>(m.line_w.size()) * step;
+        const int32_t height = 184 + rows + (with_vote ? step + 48 : 0);
+        const int32_t extra = m.no_bot_w > 0 ? m.no_bot_w + 44 : 0;
+        int32_t width = std::max({440, m.count_w + 40, m.keep_w + m.go_on_w + 80 + extra});
+        for (int32_t w : m.line_w) width = std::max(width, w + 40);
+        width = std::min(width, view.w);
+        const int32_t cx = view.x + view.w / 2;
+        out.panel = {cx - width / 2, view.y + (view.h - height) / 2, width, height};
+        int32_t y = out.panel.y + 112;
+        for (auto& b : out.lines) {
+            b.box.y = y;
+            b.text_y = y + 3;
+            y += step;
+        }
+        out.leave = {cx - 88, out.panel.bottom() - 52, 176, 36};
+        if (!with_vote) return out;
+        out.has_vote = true;
+        out.count = net_overlay_box(view, m.count_w, m.text_h);
+        out.count.box.y = y;
+        out.count.text_y = y + 3;
+        y += step + 8;
+        const int32_t available = width - 48 - extra;
+        const int32_t left = std::max(m.keep_w + 16, std::min(available / 2, available - 16 - m.go_on_w));
+        out.keep = {out.panel.x + 18, y, left, 40};
+        if (extra > 0) out.no_bot = {out.keep.right() + 12, y, extra - 12, 40};
+        out.go_on = {out.keep.right() + 12 + extra, y, available - left, 40};
+        out.keep_text_x = out.keep.x + (left - m.keep_w) / 2;
+        out.go_on_text_x = out.go_on.x + (out.go_on.w - m.go_on_w) / 2;
+        out.button_text_y = y + (40 - m.text_h) / 2;
+        return out;
+    }
     if (!with_vote) return out;
     out.has_vote = true;
     out.count = net_overlay_box(view, m.count_w, m.text_h);
@@ -161,6 +218,25 @@ NetOverlayLayout net_overlay_layout(const LayoutRect& view, const NetOverlayMetr
     out.go_on_text_x = x0 + keep_w + kGap + kPad;
     out.button_text_y = y0 + 5;
     return out;
+}
+
+bool DisconnectPress::pointer(const NetOverlayLayout& layout, uint8_t seat, bool down, int32_t x, int32_t y, DisconnectAction& choice) {
+    choice = DisconnectAction::None;
+    const bool modal = layout.panel.w > 0;
+    const auto hit = layout.keep.contains(x, y) ? DisconnectAction::Wait
+                   : layout.go_on.contains(x, y) ? DisconnectAction::Continue
+                   : layout.no_bot.contains(x, y) ? DisconnectAction::NoBot
+                   : layout.leave.contains(x, y) ? DisconnectAction::Leave : DisconnectAction::None;
+    if (down) {
+        captured = modal || hit != DisconnectAction::None;
+        subject = seat;
+        action = hit;
+        return captured;
+    }
+    const bool consume = captured || modal;
+    if (captured && seat == subject && hit == action) choice = hit;
+    *this = {};
+    return consume;
 }
 
 int net_overlay_probe(const NetOverlayLine& overlay, int what) {

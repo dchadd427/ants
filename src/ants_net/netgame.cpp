@@ -1193,6 +1193,9 @@ PauseInfo NetGame::pause_info() const {
     if (mode != ClientSession::Mode::Normal) return info;
     const auto name_of = [this](uint8_t seat) { return seat < sim::MAX_PLAYERS ? start_.names[seat] : std::string(); };
     const PresenceMsg& p = s.presence();
+    info.pause_left_s = p.cap_s;
+    info.bot_vote = s.bot_vote();
+    info.no_bot_votes = s.no_bot_votes();
     for (const PresenceMsg::Entry& e : p.missing) {
         PauseInfo::Seat seat;
         seat.seat = e.seat;
@@ -1208,17 +1211,17 @@ PauseInfo NetGame::pause_info() const {
         info.vote_name = name_of(p.vote_seat);
         info.votes_continue = p.votes_continue;
         info.voters = p.voters;
-        info.my_vote = p.your_vote == 1 ? PauseInfo::Choice::KeepWaiting : (p.your_vote == 2 ? PauseInfo::Choice::Continue : PauseInfo::Choice::None);
+        info.my_vote = s.voted_no_bot() ? PauseInfo::Choice::NoBot : p.your_vote == 1 ? PauseInfo::Choice::KeepWaiting : (p.your_vote == 2 ? PauseInfo::Choice::Continue : PauseInfo::Choice::None);
     }
     info.resume_seconds_left = s.resume_seconds_left();
     return info;
 }
 
-bool NetGame::vote(bool keep_waiting) {
+bool NetGame::vote(bool keep_waiting, bool no_bot) {
     if (phase_ != Phase::Playing || !client_session_) return false;
     const uint8_t seat = client_session_->presence().vote_seat;
     if (seat >= sim::MAX_PLAYERS || seat == seat_) return false;      // no vote is open, or it is about this machine's own seat
-    return client_session_->vote(seat, !keep_waiting);          // (the session sends it only while it follows the live match)
+    return client_session_->vote(seat, !keep_waiting, no_bot);          // (the session sends it only while it follows the live match)
 }
 
 // A server that restored the match from a record that lost its last second (the death of its machine: docs/NETWORK_PORT.md "Writing") answers the Hello of a machine that is AHEAD of it, one that

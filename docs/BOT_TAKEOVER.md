@@ -1,6 +1,6 @@
 # Mid-match bot takeover
 
-A dedicated server can let a computer player take over the seat of a person who leaves a running match for good, so the match goes on with the same number of sides instead of losing one. It is **off by default**: a server that is not asked for it drops a departing person exactly as before. The GitHub issue is #12.
+A dedicated server can let a computer player take over the seat of a person who leaves a running match for good, so the match goes on with the same number of sides instead of losing one. The standalone CLI defaults to **off**. The production stack, workers and Electron dev stack pass `--bot-takeover medium`. The GitHub issue is #12.
 
 ## Turning it on
 
@@ -15,7 +15,7 @@ A seat is taken over only at the moment the room would otherwise seal its **Drop
 
 - the person leaves the match (the Leave of the game, or the quit dialog's Yes while more than one other side is left, which is a drop-out and not a forfeit);
 - the room drops the seat for lag (60 s behind, or 30 s with no turn run) or for offences;
-- the seat was held for a lost connection, and the others' vote, the cap on the pauses or the countdown hold ([`MATCH_COUNTDOWN.md`](MATCH_COUNTDOWN.md#how-long-a-seat-can-hold-the-countdown)) gives it up.
+- the seat was held for a lost connection, and a successful replacement vote, the cap on the pauses or the countdown hold ([`MATCH_COUNTDOWN.md`](MATCH_COUNTDOWN.md#how-long-a-seat-can-hold-the-countdown)) gives it up.
 
 A bot does **not** take over:
 
@@ -37,7 +37,7 @@ The seat keeps its person's name, its color, its ants, its team and its score. I
 
 ## Determinism and replays
 
-Nothing new goes over the wire, and no simulation rule changes:
+In an eligible room, the [BotVote hint](NETWORK_PORT.md) enables separate **Continue** and **Replace with Bot** choices on the disconnect card. Continue drops the seat without installing a bot. Replace with Bot uses the room's level. Each choice needs its own majority. Keep waiting withdraws either vote. Older clients still vote for the room default.
 
 - The room's referee runs the match on its own engine, and every game runs exactly the turns the referee's session seals. The bot looks at the referee's engine, which *is* the match at that turn, so there is nothing to catch up.
 - The bot's commands enter the same sequencer as every bot's and every person's (`Room::BotSink` → `HostSession::submit_bot`), carrying the seat's number. The session marks the seat as a bot seat and acknowledges its turns itself, so the room never waits for the person again.

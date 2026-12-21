@@ -311,7 +311,7 @@ int Application::game_menu_where() const {
 bool Application::game_menu_needs_answer() const {
     const bool networked = network_active();
     const net::PauseInfo info = networked ? net_->pause_info() : net::PauseInfo{};
-    const bool modal_needs_answer = hud_.is_modal_open() && !hud_.countdown_takes_chat();
+    const bool modal_needs_answer = disconnect_modal_ || (hud_.is_modal_open() && !hud_.countdown_takes_chat());
     return game_menu::needs_answer(modal_needs_answer, catch_up_screen_active(), networked, info.vote_open, info.reconnecting);
 }
 

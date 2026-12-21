@@ -822,12 +822,14 @@ public:
     /// A test hook: the catch-up screen is up in a match that has no network layer to stand in that phase (the screens' gates are tested without a server)
     void force_catch_up_screen_for_test(bool on) noexcept { catch_up_forced_ = on; }
     int32_t catch_up_percent() const;
-    /// The vote block's buttons where the screen draws them now (net_overlay_layout over the lines of net_overlay_now): `open` is false, and the rectangles are empty, when no vote is on screen.
+    /// The vote block's buttons where the screen draws them now (net_overlay_layout over the lines of net_overlay_now): `open` is false, when no vote is on screen. Leave is also available before voting.
     /// A click inside one is that choice (F2 keeps waiting, F3 goes on without the seat: NetGame::vote). Public for the tests.
     struct NetVoteButtons {
         bool open{false};
         LayoutRect keep;
         LayoutRect go_on;
+        LayoutRect no_bot;
+        LayoutRect leave;
     };
     NetVoteButtons net_vote_buttons() const;
     /// Where the window is now (client area, screen coordinates)
@@ -1075,7 +1077,8 @@ private:
     bool connections_open_{false};                        // the list of connections is on the screen (a click on the corner's ping text toggles it)
     LayoutRect connections_hit_{};                        // the corner's ping text, a little larger, as the last frame drew it (empty: no corner in this frame)
     bool connections_press_{false};                       // a left press went down on that text (its release inside is the toggle)
-    uint8_t vote_press_{0};                               // a left press went down on a button of the vote block: 1 keep waiting, 2 go on without the seat (its release is the choice)
+    DisconnectPress vote_press_;
+    bool disconnect_modal_{false};
     bool catch_up_backlog_{false};                        // this machine has caught up: the sounds that the engine queued meanwhile are dropped with the first live tick (post_tick)
     std::string net_notice_;
     std::unique_ptr<MapFetcher> map_fetcher_;             // see set_map_fetcher
@@ -1264,6 +1267,7 @@ private:
     void net_move_seat(uint8_t seat);                     // a press on a player's row of the leader's screen (protocol 14): the request goes to the server, and the plan's bots follow the room's answer
     bool net_move_seat(uint8_t from, uint8_t to);         // targeted color move / swap from 3D Match Setup (direct host via NetGame::move_seat, or server leader via SeatMoveMsg)
     void sync_room_view();
+    NetOverlayLayout overlay_layout(const NetOverlayLine& line) const;
     void render_net_overlay();
     void render_catch_up_screen();                        // the loading screen's picture with "Catching up N%" instead of the match (page_layout.hpp)
     bool handle_way_back_key(const SDL_KeyboardEvent& key);   // Esc on the way back opens the quit dialog; on the catch-up screen no other key does anything

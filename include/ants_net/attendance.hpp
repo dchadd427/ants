@@ -170,7 +170,7 @@ public:
     bool catch_up_failed(uint8_t seat, uint32_t now_ms);
     /// A connected player's choice about the seat that the vote is about. False (nothing is recorded) when the voter is not a Present seat or is the subject itself, or `subject` is not the
     /// seat that the vote is about now (no vote is open, or it is about another seat): such a vote crossed a change of state on the wire, it is no offence. A second choice replaces the first.
-    bool vote(uint8_t voter, uint8_t subject, bool continue_without, uint32_t now_ms);
+    bool vote(uint8_t voter, uint8_t subject, bool continue_without, uint32_t now_ms, bool no_bot = false);
     /// A seat that left by itself (it said Leave), was thrown out (violations), or was dropped by the room in any other way: final at once, whatever its state was.
     bool dropped(uint8_t seat, uint32_t now_ms);
 
@@ -212,7 +212,11 @@ public:
     /// when nobody is connected). A match has four seats, so a missing one leaves at most three to vote; the rule is general.
     static bool vote_won(uint8_t votes, uint8_t connected) noexcept { return connected > 0 && 2u * votes > connected; }
     /// How many of the connected players chose "continue without it" about `subject` (0 for a seat that is no seat)
-    uint8_t votes_for_continue(uint8_t subject) const noexcept;
+    uint8_t votes_for_continue(uint8_t subject, bool no_bot = false) const noexcept;
+    bool voted_no_bot(uint8_t subject, uint8_t viewer) const noexcept {
+        return subject < sim::MAX_PLAYERS && viewer < sim::MAX_PLAYERS && seats_[subject].vote[viewer] == 3;
+    }
+    bool dropped_without_bot(uint8_t seat) const noexcept { return seat < sim::MAX_PLAYERS && seats_[seat].no_bot; }
     /// The percent that a seat that is catching up has executed (0 for any other)
     uint8_t percent(uint8_t seat) const noexcept { return seat < sim::MAX_PLAYERS && seats_[seat].state == State::CatchingUp ? seats_[seat].percent : uint8_t{0}; }
 
@@ -245,7 +249,8 @@ private:
         uint32_t catch_start_ms{0};                     // CatchingUp: when the attempt that goes on began (a second Hello of it does not change this)
         uint32_t catching_before_ms{0};                 // the time that the earlier attempts of this absence spent catching up
         uint8_t percent{0};                             // CatchingUp: the highest percent acknowledged
-        std::array<uint8_t, sim::MAX_PLAYERS> vote{};   // vote[voter] about THIS seat: 0 none, 1 keep waiting, 2 continue without it
+        std::array<uint8_t, sim::MAX_PLAYERS> vote{};   // vote[voter] about THIS seat: 0 none, 1 keep waiting, 2 room default, 3 continue without a bot
+        bool no_bot{false};
         std::array<uint32_t, kMaxFlapLosses> losses{};  // when the seat was lost last, newest first (losses_n of them are valid)
         uint8_t losses_n{0};
         bool flap{false};                               // the seat flaps (and the vote about it is open until it stops)
