@@ -295,13 +295,11 @@ void run_cpu_tests() {
         ASSERT_NE(mix_shadow_transform(17u, ant, true), idle);
     } TEST_END();
 
-    TEST_CASE("Split shadow grids snap to the coarser map only when both maps are active") {
-        ASSERT_EQ(Renderer3D::shadow_snap_resolution_for(2048, 1024, true), 1024);
-        ASSERT_EQ(Renderer3D::shadow_snap_resolution_for(1024, 1024, true), 1024);
-        ASSERT_EQ(Renderer3D::shadow_snap_resolution_for(1024, 2048, true), 1024);
-        ASSERT_EQ(Renderer3D::shadow_snap_resolution_for(2048, 0, true), 2048);
-        ASSERT_EQ(Renderer3D::shadow_snap_resolution_for(2048, 1024, false), 2048);
-        ASSERT_EQ(Renderer3D::shadow_snap_resolution_for(4096, 1024, false), 4096);
+    TEST_CASE("#572 Dynamic shadows retain the diagonal guard without static pan padding") {
+        ASSERT_EQ(Renderer3D::dynamic_shadow_half_extent(3.0f, 4.0f), 8.0f);
+        const float tight = Renderer3D::dynamic_shadow_half_extent(12.0f, 5.0f);
+        ASSERT_EQ(tight, 13.0f + Renderer3D::kShadowEdgeGuard);
+        ASSERT_EQ(Renderer3D::shadow_half_extent(12.0f, 5.0f), tight + Renderer3D::kMaxShadowPanPad);
     } TEST_END();
 
     TEST_CASE("getpow 50% class morph swap, FD_* 0.78 s clamp, and effect classification") {
@@ -1560,20 +1558,25 @@ void run_cpu_tests() {
             // #504 follow-up: texel-scaled world-space normal offset before projection plus a
             // terminator fade, so rounded food corners do not step along triangle edges.
             ASSERT_TRUE(shader->find("filteredShadowNormal(wp, N, cosLight, u_quality >= 2, u_shadowSkip)") != std::string::npos);
-            ASSERT_TRUE(shader->find("shadowProject(wp + shadowNormalOffset(n, cosLight, u_shadowTexel, wide))") !=
+            ASSERT_TRUE(shader->find("shadowReceiver(u_lightViewProj, wp, n, cosLight, u_shadowTexel, wide, skip)") !=
                         std::string::npos);
             ASSERT_TRUE(shader->find("uniform float u_shadowSkip;") != std::string::npos);
             ASSERT_TRUE(shader->find("0.5 * skip * length(row2)") != std::string::npos);
             ASSERT_TRUE(shader->find("u_shadowSoftness >") == std::string::npos);
-            ASSERT_TRUE(shader->find("highp float texelWorld = shadowTexelWorld(texel);") != std::string::npos);
+            ASSERT_TRUE(shader->find("highp float texelWorld = shadowTexelWorld(lightVP, texel);") != std::string::npos);
             ASSERT_TRUE(shader->find("(kernelTexels + 1.5) * grazing") != std::string::npos);
             ASSERT_TRUE(shader->find("smoothstep(0.02, 0.22, cosLight)") != std::string::npos);
             ASSERT_TRUE(shader->find("u_lightViewProj * vec4(wp + N *") == std::string::npos);
             ASSERT_TRUE(shader->find("float pxWorld = length(fwidth(v_worldPos));") != std::string::npos);
             ASSERT_TRUE(shader->find("pbrBand(105.0, pxWorld)") != std::string::npos);
         }
-        ASSERT_TRUE(webgl_pbr.find("shadowNormalOffset(n, cosLight, u_shadowDynTexel, wide)") !=
+        ASSERT_TRUE(webgl_pbr.find("shadowReceiver(u_dynLightViewProj, wp, n, cosLight, u_shadowDynTexel, wide, skip)") !=
                     std::string::npos);
+        ASSERT_TRUE(webgl_land.find("dynProj = shadowProject(u_dynLightViewProj, wp)") != std::string::npos);
+        for (const auto* shader : {&webgl_land, &webgl_pbr}) {
+            ASSERT_TRUE(shader->find("uniform highp mat4 u_dynLightViewProj;") != std::string::npos);
+            ASSERT_TRUE(shader->find("u_shadowDynTexel != u_shadowTexel") == std::string::npos);
+        }
         // Ground and bake noise is band-limited at half a cycle per pixel (or bake texel).
         for (const auto* shader : {&desktop_land, &webgl_land}) {
             ASSERT_TRUE(shader->find("return 1.0 - smoothstep(0.25, 0.5, freq * fw);") != std::string::npos);

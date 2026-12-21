@@ -163,6 +163,14 @@ int main(int argc, char* argv[]) {
                   Renderer3D::combine_shadow_pose_hashes(kUnitSeed, h2));
     } TEST_END();
 
+    TEST_CASE("#572 Gameplay sun stays at the opening angle across five-second ticks") {
+        using ants::app::render3d::Renderer3D;
+        for (float seconds : {0.0f, 5.0f, 10.0f, 300.0f, 600.0f}) {
+            ASSERT_EQ(Renderer3D::solar_progress(false, seconds), 0.0f);
+        }
+        ASSERT_GT(Renderer3D::solar_progress(true, 60.0f), 0.0f);
+    } TEST_END();
+
     TEST_CASE("#526 shadow sun holds through caster redraws and grass bias resets") {
         using ants::app::render3d::Renderer3D;
         ASSERT_TRUE(Renderer3D::shadow_sun_stepped(false, 0.0f));
@@ -1119,6 +1127,7 @@ int main(int argc, char* argv[]) {
                 renderer.set_storm_seed_3d(42u);
 
                 // Baseline Day frame (must have 0 rain drops/splashes)
+                storm_world.match_time_remaining_ms = 600000u;
                 renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Day);
                 renderer.pin_animation_clock(1200u);
                 renderer.begin_frame();
@@ -1279,7 +1288,9 @@ int main(int argc, char* argv[]) {
                 }
                 ASSERT_GT(snow_diff_px, 5000u);
 
-                // Switching back to Daylight restores 0 rain & 0 snow VFX and exact Day pixels
+                // With animation pinned, returning to Day halfway through the match must
+                // restore the exact opening pixels, including the foliage shadows.
+                storm_world.match_time_remaining_ms = 300000u;
                 renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Day);
                 renderer.pin_animation_clock(1200u);
                 renderer.begin_frame();
