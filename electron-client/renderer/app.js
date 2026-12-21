@@ -3260,7 +3260,14 @@
     container.appendChild(el('span', 'seat-dot dot-' + color));
     const name = container.appendChild(el('span', 'seat-name'));
     appendNameWithTagSafe(name, player.name || 'Player', '');
-    if (player.bot) container.appendChild(el('span', 'seat-bot-tag', 'BOT'));
+    if (player.bot) {
+      const badge = container.appendChild(el('span', 'seat-bot-tag', 'BOT'));
+      const level = player.botDifficulty;
+      if (level) {
+        badge.title = level + ' Bot';
+        badge.appendChild(el('span', 'seat-level-' + level.toLowerCase(), ' · ' + level[0]));
+      }
+    }
   }
 
   function buildLobbyRosterGrid(entries, maxSlots) {
@@ -3407,6 +3414,8 @@
           seat: Number.isInteger(p.seat) ? p.seat : rosterEntries.length,
           name: p.name,
           bot: Boolean(p.bot),
+          // Public /lobbies supplies planned bot seats as "Easy Bot", etc.
+          botDifficulty: p.bot && /^(Easy|Medium|Hard) Bot$/.exec(p.name)?.[1],
           host: Boolean(p.host),
         });
       }
