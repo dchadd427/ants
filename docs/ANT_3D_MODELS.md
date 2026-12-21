@@ -29,7 +29,7 @@ All 88 animation clips match the original 1998 sprite durations from pixel-free 
 
 ### Fire Ant abilities (#258)
 
-In `StartFire` (1.76 s), the ant leans forward and squints over a 39-degree lens, recoils at ignition and returns the glass to its belt. At 0.92 s the lens center is `(0.012, 0.414093, 0.648)` in model space. Keep this anchor in sync with `emit_fire_preignition` and `test_fire_ant_vfx.py`. Standalone GLBs show a translucent cone down to Y = 0.002. The game skips the preview cone and flame meshes so only the visible target receives the incoming shaft, three tapered beams, lens glint, sparks and starter flame. These instances share the lightning renderer without counting as storm strikes.
+In `StartFire` (1.76 s), the ant leans forward and squints over a 39-degree lens, recoils at ignition and returns the glass to its belt. At 0.92 s the lens center is `(0.012, 0.414093, 0.648)` in model space. Keep this anchor in sync with `emit_fire_preignition` and `test_fire_ant_vfx.py`. Standalone GLBs show a translucent cone down to Y = 0.002. The game skips the preview cone and flame meshes. During a cast, the lens glints and the visible target receives a glow, sparks and a starter flame. The cast emits no light beams. The regression test in `test_vfx_3d` checks all eight directions and target fog (#509).
 
 In `Extinguish` (1.20 s), the right hand holds the carry handle and the left steadies the hose. The red tank has a silver valve, split levers, pull ring, dial, generic instruction band and retaining strap. Foam follows the flared nozzle through recoil at every detail level.
 

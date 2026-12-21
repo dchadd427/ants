@@ -946,7 +946,7 @@ int main(int argc, char* argv[]) {
                 make_ant(901u, 0u, ants::sim::AntType::Worker, ants::sim::UnitState::Walking, 4u, bx + 1, by, nullptr, 0u, 1u, true);
                 // Ant 2: Green Worker diving ON TOP of the anthill crater rim (Enter clip, early dive frame 2)
                 make_ant(902u, 0u, ants::sim::AntType::Worker, ants::sim::UnitState::EnteringBase, 4u, bx + 1, by + 1, "agen301", 2u, ants::sim::AntUnit::kActionEnter);
-                // Ant 3: Red Fire Ant mid-PlacingFire (`afsf301`, frame 16 ~1280ms -> brass glass + golden beam + rising volumetric flames!)
+                // Ant 3: Red Fire Ant mid-PlacingFire (`afsf301`, frame 16 ~1280ms -> brass glass + rising volumetric flames!)
                 const int32_t fx = std::max<int32_t>(1, bx - 2);
                 const int32_t fy = std::max<int32_t>(1, by + 2);
                 make_ant(903u, 1u, ants::sim::AntType::Fire, ants::sim::UnitState::PlacingFire, 4u, fx, fy, "afsf301", 16u, ants::sim::AntUnit::kActionIgnite);
