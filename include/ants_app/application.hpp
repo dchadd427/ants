@@ -4,6 +4,7 @@
 #include <ctime>
 #include <deque>
 #include <functional>
+#include <future>
 #include <string>
 #include <memory>
 #include <optional>
@@ -1343,6 +1344,14 @@ private:
     Win32DwmCompositionPlan win32_dwm_plan_{};
     bool zoom_failure_reported_{false};                   // enforce_zoom_limits has said that the target cannot be made (for this failure)
     bool window_focused_{true};                           // false while another window / OS overlay (e.g. Windows Snipping Tool) has input focus
+#if !defined(__EMSCRIPTEN__)
+    unsigned screenshot_requests_{0};
+    std::deque<std::future<std::string>> screenshot_writes_;
+    std::string screenshot_toast_;
+    uint32_t screenshot_toast_until_{0};
+    void render_screenshot_toast();
+    void capture_screenshot();
+#endif
     int swapchain_refresh_frames_{0};                     // remaining frames to present with synchronous GPU flush (purges stale DWM/swapchain buffers)
     uint32_t swapchain_refresh_presents_{0u};             // count of frames presented with synchronous swapchain flush
     bool prev_countdown_active_{false};                   // tracks countdown dismissal to purge stale countdown frames from swapchain buffers

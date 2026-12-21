@@ -24,6 +24,7 @@
 #include "ants_app/config_store.hpp"
 #include "ants_app/game_menu.hpp"
 #include "ants_app/hud.hpp"
+#include "ants_app/screenshot.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/screen_controls.hpp"
 #include "ants_test_paths.hpp"
@@ -124,7 +125,11 @@ void test_table() {
     std::printf("[table] the one list of rows\n");
     size_t count = 0;
     const gm::Row* rows = gm::rows(count);
-    check(count == 33, "thirty-three rows");
+    check(count == 34, "thirty-four rows");
+    const auto* cursor = gm::find_row(gm::kScreenshotCursor);
+    check(cursor && cursor->section == gm::Section::Interface && cursor->kind == gm::Kind::Switch &&
+          cursor->def == 0 && (cursor->show & gm::kShowDesktop) && !(cursor->show & gm::kShowWeb) &&
+          std::string(cursor->label) == "Include cursor in screenshots", "desktop-only cursor opt-in");
     for (size_t i = 0; i < count; ++i) {
         const gm::Row& row = rows[i];
         check(gm::find_row(row.id) == &row, std::string("row ") + row.key + " is found by its id");
@@ -167,7 +172,7 @@ void test_table() {
         }
         check(pic_at < count && wres_at == pic_at + 1, "Render resolution sits right after Picture shape in Video");
     }
-    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(36) == nullptr && gm::find_row(37) == nullptr && gm::find_row(45) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, Start tutorial, desktop Aspect ratio, and the original's options window are gone)");
+    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(36) == nullptr && gm::find_row(37) == nullptr && gm::find_row(46) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, Start tutorial, desktop Aspect ratio, and the original's options window are gone)");
     check(gm::find_row(gm::kMaster)->def == 100 && gm::find_row(gm::kMusic)->def == 65 && gm::find_row(gm::kEffects)->def == 100 && gm::find_row(gm::kWeatherVolume)->def == 50 && gm::find_row(gm::kCantGoVolume)->def == 50 && gm::find_row(gm::kMonitor)->def == 0 && gm::find_row(gm::kScroll)->def == 50, "the defaults are the original's (Master 100, Ambient sound 50, Can't-Go 50, Monitor 0)");
     check((gm::find_row(gm::kMaster)->show & gm::kShowNew) && (gm::find_row(gm::kWeatherVolume)->show & gm::kShowNew) && (gm::find_row(gm::kCantGoVolume)->show & gm::kShowNew) && (gm::find_row(gm::kMute)->show & gm::kShowNew) && (gm::find_row(gm::kDisplayMode)->show & gm::kShowNew) && (gm::find_row(gm::kMonitor)->show & gm::kShowNew) && (gm::find_row(gm::kResolution)->show & gm::kShowNew) && (gm::find_row(gm::kFpsLimit)->show & gm::kShowNew) && (gm::find_row(gm::kAntHealth)->show & gm::kShowNew) && (gm::find_row(gm::kHealthStyle)->show & gm::kShowNew) && (gm::find_row(gm::kHealthChanges)->show & gm::kShowNew) && (gm::find_row(gm::kShowPing)->show & gm::kShowNew) && (gm::find_row(gm::kGraphicsQuality)->show & gm::kShowNew) && (gm::find_row(gm::kShadows)->show & gm::kShowNew) && (gm::find_row(gm::kZoomEnabled)->show & gm::kShowNew) && (gm::find_row(gm::kChatFilter)->show & gm::kShowNew) && !(gm::find_row(gm::kMusic)->show & gm::kShowNew), "the new rows carry the new tag");
     {   // Display mode, Monitor & Resolution: desktop-only rows at the top of Video; Frame rate limit in both skins
@@ -861,6 +866,119 @@ void push_key(SDL_Keycode key) {
     e.key.keysym.sym = key;
     e.key.state = SDL_PRESSED;
     SDL_PushEvent(&e);
+}
+
+DecodedImage read_screenshot_png(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(file)), {});
+    DecodedImage image;
+    check(decode_png_rgba(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size(), image), "saved file decodes as PNG");
+    return image;
+}
+
+void test_screenshot_hotkeys() {
+    namespace fs = std::filesystem;
+    const auto root = fs::temp_directory_path() / ("ants_screenshots_" + std::to_string(SDL_GetPerformanceCounter()));
+    const auto desktop = root / "Desktop";
+    const auto downloads = root / "Downloads";
+    const auto pref = root / "prefs";
+    fs::create_directories(pref);
+    std::tm local{};
+    local.tm_year = 126;
+    local.tm_mday = 2;
+    local.tm_hour = 3;
+    local.tm_min = 4;
+    local.tm_sec = 5;
+    const DecodedImage frame{1, 2, {255, 0, 0, 255, 0, 0, 255, 255}};
+    const std::string stem = "Ants-20260102-030405";
+    check(has(save_live_screenshot(frame, local, root, pref), "settings folder") &&
+          fs::exists(pref / (stem + ".png")), "missing Desktop and Downloads use preferences");
+    fs::create_directory(downloads);
+    check(has(save_live_screenshot(frame, local, root, pref), "Downloads") &&
+          fs::exists(downloads / (stem + ".png")), "missing Desktop uses Downloads");
+    fs::create_directory(desktop);
+    for (const char* suffix : {".png", "-2.png", "-3.png"}) {
+        const auto name = stem + suffix;
+        check(save_live_screenshot(frame, local, root, pref) == "Screenshot saved to Desktop - " + name,
+              "toast names the deduplicated file");
+        const auto image = read_screenshot_png(desktop / name);
+        check(image.width == 1 && image.height == 2 && image.rgba == frame.rgba, "top-down PNG matches source pixels");
+        fs::remove(desktop / name);
+        // Keep the earlier names occupied through the next save.
+        std::ofstream(desktop / name) << "existing";
+    }
+    check(read_file(desktop / (stem + ".png")) == "existing", "same-second capture never overwrites");
+    check(save_live_screenshot({}, local, root, pref) == "Screenshot failed", "failed capture reports an error");
+
+    // Redirect only this test process. Destroying the app joins any outstanding PNG writes.
+#if defined(_WIN32)
+    const auto* old = _wgetenv(L"USERPROFILE");
+    const std::wstring saved = old ? old : L"";
+    const bool redirected = _wputenv_s(L"USERPROFILE", root.c_str()) == 0;
+#else
+    const auto* old = std::getenv("HOME");
+    const bool had_home = old != nullptr;
+    const std::string saved = old ? old : "";
+    const bool redirected = setenv("HOME", root.c_str(), 1) == 0;
+#endif
+    check(redirected, "temporary screenshot home");
+    const auto settings = root / "settings.ini";
+    DecodedImage clean;
+    for (const auto key : {SDLK_F12, SDLK_PRINTSCREEN}) {
+        if (!redirected) break;
+        fs::remove_all(desktop);
+        fs::create_directory(desktop);
+        {
+            AppRig rig(Aspect::Wide16x9, 1.0f, false, settings.string(), true, true);
+            check(rig.ok, "headless screenshot match");
+            if (!rig.ok) break;
+            auto& app = rig.app;
+            check(app.game_menu_get(gm::kScreenshotCursor) == (key == SDLK_F12 ? 0 : 1),
+                  "cursor defaults off and persists across restarts");
+            SDL_Event event{};
+            event.type = SDL_MOUSEMOTION;
+            event.motion.x = 320;
+            event.motion.y = 240;
+            SDL_PushEvent(&event);
+            push_key(key);
+            event = {};
+            event.type = SDL_KEYDOWN;
+            event.key.keysym.sym = key;
+            event.key.repeat = 1;
+            SDL_PushEvent(&event);
+            event.type = SDL_KEYUP;
+            event.key.repeat = 0;
+            SDL_PushEvent(&event);
+            for (int i = 0; i < 3; ++i) app.run_frame_with_delta(0.0f);
+            check(app.game_menu_set(gm::kScreenshotCursor, 1) &&
+                  has(read_file(settings), "include_cursor_in_screenshots=on"), "cursor switch writes settings");
+        }
+        std::vector<fs::path> shots;
+        for (const auto& entry : fs::directory_iterator(desktop)) shots.push_back(entry.path());
+        check(shots.size() == 1, "one screenshot per fresh keydown, none for repeat or release");
+        if (shots.size() != 1) continue;
+        auto image = read_screenshot_png(shots.front());
+        if (key == SDLK_F12) clean = std::move(image);
+        else {
+            bool changed = false;
+            if (image.width == kWideW && image.height == kWideH && clean.rgba.size() == image.rgba.size()) {
+                for (size_t y = 220; y < 280; ++y) {
+                    for (size_t x = 300; x < 360; ++x) {
+                        const size_t i = (y * 960u + x) * 4u;
+                        for (size_t c = 0; c < 3; ++c) changed |= image.rgba[i + c] != clean.rgba[i + c];
+                    }
+                }
+            }
+            check(changed, "the cursor changes pixels around the mouse hot spot");
+        }
+    }
+#if defined(_WIN32)
+    _wputenv_s(L"USERPROFILE", saved.c_str());
+#else
+    if (had_home) setenv("HOME", saved.c_str(), 1);
+    else unsetenv("HOME");
+#endif
+    fs::remove_all(root);
 }
 
 void push_text(const char* text) {
@@ -1799,6 +1917,7 @@ int main(int argc, char* argv[]) {
     test_native_resolution_marking();
     test_show_ping_start();
     test_show_fps_start();
+    test_screenshot_hotkeys();
     test_graphics_start();
     g_failures += test_menu_panel(g_checks);
     test_input();

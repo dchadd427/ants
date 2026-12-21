@@ -165,16 +165,22 @@ void Application::handle_events() {
 
         if (event.type == SDL_WINDOWEVENT) handle_window_event(event.window);
 
-        // Bypass Print Screen / SysReq key (both press and release, scancode or keycode) so the OS
-        // screenshot / Snipping Tool handles it unimpeded and nothing in-game reacts to it.
-        if ((event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) &&
-            (event.key.keysym.scancode == SDL_SCANCODE_PRINTSCREEN ||
-             event.key.keysym.sym == SDLK_PRINTSCREEN ||
-             event.key.keysym.sym == SDLK_SYSREQ)) {
-            if (event.type == SDL_KEYDOWN) {
-                request_swapchain_refresh(2);
+        // Consume both edges before chat, rebinding or modal handlers see the key.
+        if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
+            const auto& key = event.key.keysym;
+            const bool print = key.scancode == SDL_SCANCODE_PRINTSCREEN || key.sym == SDLK_PRINTSCREEN;
+#if !defined(__EMSCRIPTEN__)
+            if (print || key.sym == SDLK_F12) {
+                if (event.type == SDL_KEYDOWN && !event.key.repeat && screenshot_requests_ < 3) {
+                    ++screenshot_requests_;
+                }
+                continue;
             }
-            continue;
+#endif
+            if (print || key.sym == SDLK_SYSREQ) {
+                if (event.type == SDL_KEYDOWN) request_swapchain_refresh(2);
+                continue;
+            }
         }
 
         if (event.type == SDL_MOUSEMOTION || event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) {

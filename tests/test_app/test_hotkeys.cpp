@@ -203,6 +203,7 @@ void test_parse_format_and_reserved() {
     ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_RETURN, KMOD_NONE).valid());
     ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_KP_ENTER, KMOD_NONE).valid());
     ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_BACKSPACE, KMOD_NONE).valid());
+    ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_F12, KMOD_NONE).valid());
     ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_PRINTSCREEN, KMOD_NONE).valid());
     ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_RETURN, KMOD_LALT).valid());
     ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_F4, KMOD_LALT).valid());

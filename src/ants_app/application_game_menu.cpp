@@ -392,6 +392,7 @@ int Application::game_menu_get(int what) {
         case gm::kHealthStyle:     return static_cast<int>(hud_.ant_health().style);
         case gm::kHealthChanges:   return menu_settings_.health_changes ? 1 : 0;
         case gm::kShowPing:        return menu_settings_.show_ping ? 1 : 0;
+        case gm::kScreenshotCursor: return menu_settings_.include_cursor_in_screenshots ? 1 : 0;
         case gm::kShowFps:         return menu_settings_.show_fps ? 1 : 0;
         case gm::kGraphicsQuality: return std::clamp<int32_t>(menu_settings_.graphics_quality, 0, 3);
         case gm::kShadows:         return menu_settings_.shadows ? 1 : 0;
@@ -479,6 +480,11 @@ bool Application::game_menu_set(int id, int value, bool save) {
                 connections_open_ = false;
                 connections_press_ = false;
             }
+            return true;
+        case gm::kScreenshotCursor:
+            if (value != 0 && value != 1) return false;
+            menu_settings_.include_cursor_in_screenshots = value != 0;
+            if (save) menu_settings_.write(config_store_, id);
             return true;
         case gm::kShowFps:
             if (value != 0 && value != 1) return false;                                  // (neither On nor Off)

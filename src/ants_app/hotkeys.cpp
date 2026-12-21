@@ -194,6 +194,9 @@ bool is_allowed_hotkey_chord(const HotkeyChord& chord) noexcept {
     const int32_t sym = normalize_sym(chord.key);
     if (key_name_for_sym(sym) == nullptr) return false;
     // Reject OS window-close chord Alt+F4 (Escape, Enter, Backspace, PrintScreen, and bare modifiers are already excluded above).
+#if !defined(__EMSCRIPTEN__)
+    if (sym == SDLK_F12) return false;
+#endif
     if (chord.alt && sym == SDLK_F4) return false;
     return true;
 }

@@ -51,6 +51,7 @@ The small form has the three rows with `page: 1` that the page serves. The rows 
 | Interface | **Show ping** (new: Off, On) | `show_ping=on` / `off` (Off when the key is absent or says anything else; no key on the keyboard); `--show-ping on` or `off` for one run; [what it draws](MULTIPLAYER.md#ping-and-delay) | at once; Off takes the corner's `ping NN ms` and the list of connections away; in every match of a seat (it does nothing in a game on one machine), not in a recording |
 | Interface | Map scroll speed | the original's `Scroll Speed` (0 to 99, default 50) | at the release (3D mode pans continuously every rendered frame at the same speed) |
 | Interface | **Map zoom** (new: Off, On) | `zoom_enabled=on` / `off` (On when the key is absent or says anything else); `--no-zoom` / `--zoom-enabled on|off` or `?zoom_enabled=` for one run | at once, in a match and while watching; Off locks the camera to the original 1:1 field of view and disables wheel/pinch zoom |
+| Interface | **Include cursor in screenshots** (desktop only) | `include_cursor_in_screenshots=on` / `off` (default Off) | Applies to the next F12 or Print Screen capture. |
 | Interface | **Cursor size** (new) | `cursor_size=` (0 to 99, default 50 = 32 px @ 1x DPI) | while dragged; live-scales the 3D pointer (18 to 64 px) |
 | Interface | **Match chat** (new: All chat, Team only) | `chat_filter=all` / `team` (`all` when the key is absent or invalid) | at once; `Team only` hides All chat while keeping Team chat and News Flashes visible (stored history is preserved when toggling back to `All chat`, and hidden All chat does not wake the auto-hidden 3D chat feed); hidden in a recording or live match that is watched |
 | Interface | **Tutorial banner** (new: Off, On) | `hide_tutorial_banner=off` / `on` (shown by default on both desktop and web) | at once; toggles the lobby tutorial welcome banner |
@@ -129,3 +130,11 @@ A person with a keyboard, a Chromium-based browser and a built game (the beta si
 ## Not yet
 
 Leave game going back to the start menu from a single-player game on the desktop, and a touch screen's way to open the desktop panel (a phone plays in the browser, where the page has the Settings button), are later changes.
+
+## Native screenshots
+
+Press **F12** or **Print Screen** once per picture. The client reads the live game canvas before presentation, using the same renderer readback and PNG encoder as the command-line capture. This avoids stale desktop compositor images. The pointer is omitted by default. When enabled, the renderer draws the active cursor at its hot spot for the capture, including when the OS normally draws it.
+
+The client saves `Ants-YYYYMMDD-HHMMSS.png` in local time on the Desktop. Further captures in the same second add `-2`, `-3` and so on. If a folder is missing or unwritable, it tries Downloads and then the Ants preferences folder. A short message shows the destination and filename after the write completes. PNG compression and disk writes run in the background.
+
+The headless game menu tests exercise both keys through SDL, cursor persistence, PNG decoding, duplicate names and fallback directories in a temporary profile.

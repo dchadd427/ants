@@ -35,7 +35,7 @@ constexpr PictureText picture_words() {
 constexpr PictureText kPictureWords = picture_words();
 
 // The table. Texts are plain ASCII with no markup (a skin puts them in with its text calls). The original's own names stay in the hints, so that a player who knows the options window finds them.
-constexpr std::array<Row, 33> kRows = {{
+constexpr std::array<Row, 34> kRows = {{
     {kMaster, "master", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch | kShowLive | kShowNew, "Master volume", "Everything you hear", ""},
     {kMusic, "music", Section::Sound, Kind::Slider, 0, 100, 65, kBoth | kShowWatch, "Music volume", "The original's \"Music Volume\"", ""},
     {kEffects, "effects", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch, "Sound effects volume", "The original's \"Sound Volume\"", ""},
@@ -59,6 +59,7 @@ constexpr std::array<Row, 33> kRows = {{
     {kShowPing, "show_ping", Section::Interface, Kind::Switch, 0, 1, 0, kBoth | kShowNew, "Show ping", "Your ping to the server, in network games. Click or tap it to see everyone's.", "Off|On"},
     {kScroll, "scroll", Section::Interface, Kind::Slider, 0, 99, 50, kBoth | kShowWatch, "Map scroll speed", "Edge scrolling; the original's \"Scroll Speed\"", ""},
     {kZoomEnabled, "zoom_enabled", Section::Interface, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Map zoom", "Wheel and pinch zoom; Off locks view to original 1:1 field of view", "Off|On"},
+    {kScreenshotCursor, "include_cursor_in_screenshots", Section::Interface, Kind::Switch, 0, 1, 0, kShowDesktop | kShowWatch | kShowNew, "Include cursor in screenshots", "F12 or Print Screen saves a PNG. Cursor off by default.", "Off|On"},
     {kCursorSize, "cursor_size", Section::Interface, Kind::Slider, 0, 99, 50, kBoth | kShowWatch | kShowLive | kShowNew, "Cursor size", "Size of the 3D pointer (18 to 64 px)", ""},
     {kChatFilter, "chat_filter", Section::Interface, Kind::Choice, 0, 1, 0, kBoth | kShowNew, "Match chat", "Show all match chat or only messages with your team", "All chat|Team only"},
     {kTutorialBanner, "hide_tutorial_banner", Section::Interface, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Tutorial banner", "Show the Interactive Tutorial shortcut in the lobby bar", "Off|On"},
@@ -505,6 +506,7 @@ const char* MenuSettings::key(int row_id) noexcept {
         case kHealthChanges:   return "health_changes";
         case kShowPing:        return "show_ping";
         case kShowFps:         return "show_fps";
+        case kScreenshotCursor: return "include_cursor_in_screenshots";
         case kCursorSize:      return "cursor_size";
         case kGraphicsQuality: return "graphics_quality";
         case kShadows:         return "shadows";
@@ -567,6 +569,7 @@ void MenuSettings::load(const ConfigStore& store) {
     health_changes = store.get_string(key(kHealthChanges), "on", 8) != "off";                 // (a word that is not "off", or none: on)
     show_ping = store.get_string(key(kShowPing), "off", 8) == "on";                          // (a word that is not "on", or none: off)
     show_fps = store.get_string(key(kShowFps), "off", 8) == "on";                            // (likewise)
+    include_cursor_in_screenshots = store.get_string(key(kScreenshotCursor), "off", 8) == "on";
     cursor_size = store.get_int(key(kCursorSize), 50, 0, 100);                                // (0 .. 99: 0 -> 18 px, 50 -> 32 px, 99 -> 64 px)
     graphics_quality = kDefaultGraphicsQuality;
     graphics_quality_explicit = false;
@@ -637,6 +640,7 @@ void MenuSettings::write(ConfigStore& store, int row_id) const {
         case kHealthChanges:   store.set_string(key(kHealthChanges), health_changes ? "on" : "off"); break;
         case kShowPing:        store.set_string(key(kShowPing), show_ping ? "on" : "off"); break;
         case kShowFps:         store.set_string(key(kShowFps), show_fps ? "on" : "off"); break;
+        case kScreenshotCursor: store.set_string(key(kScreenshotCursor), include_cursor_in_screenshots ? "on" : "off"); break;
         case kCursorSize:      store.set_int(key(kCursorSize), cursor_size); break;
         case kGraphicsQuality: store.set_string(key(kGraphicsQuality), graphics_quality_word(graphics_quality)); break;
         case kShadows:         store.set_string(key(kShadows), shadows ? "on" : "off"); break;
@@ -662,7 +666,7 @@ void MenuSettings::reset_all_to_defaults(ConfigStore& store) {
         "display_mode", "fullscreen", "monitor", "resolution", "web_resolution", "graphics_quality", "shadows", "fps_limit", "aspect",
         // Interface
         "ant_health", "hp_numbers", "ant_health_style", "health_changes", "show_fps", "show_ping",
-        "Scroll Speed", "zoom_enabled", "zoom", "cursor_size", "chat_filter", "hide_tutorial_banner",
+        "Scroll Speed", "zoom_enabled", "zoom", "cursor_size", "include_cursor_in_screenshots", "chat_filter", "hide_tutorial_banner",
         "gamepad_deadzone", "gamepad_sensitivity", "gamepad_glyphs", "auto_play_potg", "attack_alerts",
         // Game
         "Participate In Chat", "Show Quick Help at Startup",

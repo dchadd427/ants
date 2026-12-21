@@ -1,7 +1,7 @@
 #include "ants_app/renderer.hpp"
 #include "ants_app/attack_alerts.hpp"
 #include "ants_app/canvas_layout.hpp"
-#include "ants_app/png_encode.hpp"
+#include "ants_app/screenshot.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
 #include <algorithm>
 #include <cmath>
@@ -1255,28 +1255,28 @@ void Renderer::draw_gradient_v(int32_t x, int32_t y, int32_t w, int32_t h,
 }
 
 // The screenshot is the picture as the window shows it: the canvas scaled into the window (CanvasLayout::fit), without the black bars around it.
-bool Renderer::save_screenshot(const std::string& path) {
-    if (!backend_) return false;
+DecodedImage Renderer::read_screenshot() {
+    if (!backend_) return {};
     int32_t out_w = 0, out_h = 0;
     backend_->get_output_size(out_w, out_h);
     if (out_w <= 0 || out_h <= 0) { out_w = canvas_w_; out_h = canvas_h_; }
     const CanvasFit fit = CanvasLayout{canvas_w_, canvas_h_}.fit(out_w, out_h);
     const SDL_Rect area = { fit.viewport.x, fit.viewport.y, fit.viewport.w, fit.viewport.h };
-    if (area.w <= 0 || area.h <= 0) return false;
+    if (area.w <= 0 || area.h <= 0) return {};
 
     std::vector<uint8_t> rgba(static_cast<size_t>(area.w) * static_cast<size_t>(area.h) * 4u, 0);
     if (!backend_->read_pixels_rgba(&area, rgba.data(), area.w * 4)) {
-        return false;
+        return {};
     }
 
+    return {area.w, area.h, std::move(rgba)};
+}
+
+bool Renderer::save_screenshot(const std::string& path) {
+    DecodedImage frame = read_screenshot();
+    if (frame.rgba.empty()) return false;
     if (path.size() >= 4 && path.substr(path.size() - 4) == ".png") {
-        std::vector<uint8_t> rgb(static_cast<size_t>(area.w) * static_cast<size_t>(area.h) * 3u);
-        for (size_t i = 0, n = static_cast<size_t>(area.w) * static_cast<size_t>(area.h); i < n; ++i) {
-            rgb[i * 3u + 0u] = rgba[i * 4u + 0u];
-            rgb[i * 3u + 1u] = rgba[i * 4u + 1u];
-            rgb[i * 3u + 2u] = rgba[i * 4u + 2u];
-        }
-        const std::string png = encode_png_rgb(rgb.data(), area.w, area.h);
+        const std::string png = screenshot_png(frame);
         if (png.empty()) return false;
         std::ofstream out(path, std::ios::binary | std::ios::trunc);
         if (!out) return false;
@@ -1284,7 +1284,7 @@ bool Renderer::save_screenshot(const std::string& path) {
         return static_cast<bool>(out);
     }
 
-    SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormatFrom(rgba.data(), area.w, area.h, 32, area.w * 4, SDL_PIXELFORMAT_RGBA32);
+    SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormatFrom(frame.rgba.data(), frame.width, frame.height, 32, frame.width * 4, SDL_PIXELFORMAT_RGBA32);
     if (!surf) return false;
     const bool ok = SDL_SaveBMP(surf, path.c_str()) == 0;
     SDL_FreeSurface(surf);

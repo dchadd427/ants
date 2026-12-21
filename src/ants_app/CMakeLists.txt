@@ -86,6 +86,7 @@ add_library(ants_app STATIC
     map_preview.cpp
     map_thumbnail.cpp
     png_encode.cpp
+    screenshot.cpp
     wide_page.cpp
     setup_layout.cpp
     page_layout.cpp
