@@ -1734,6 +1734,59 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(hud.get_chat_input().empty());
     } TEST_END();
 
+    TEST_CASE("Online Players uses the chat footer space and Lobby Chat restores the composer") {
+        using namespace ants::app::ui_3d;
+        HubChatPanel3D panel;
+        HubAccountView account{};
+        account.signed_in = true;
+        account.hub_connected = true;
+        panel.set_account(account);
+        RecordingRenderer rec;
+        const ants::app::LayoutRect card{500, 60, 420, 420};
+        constexpr auto style = HubChatPanelStyle::DockedCard;
+        const auto chat = HubChatPanel3D::compute_layout(card, style, true, false);
+        ASSERT_TRUE(chat.composer_input.w > 0 && chat.composer_send.w > 0);
+        ASSERT_TRUE(chat.footer_caption.h > 0);
+        const auto x = chat.composer_input.x + 10;
+        const auto y = chat.composer_input.y + 10;
+
+        panel.set_active_tab(HubChatTab::OnlinePlayers);
+        // A pending chat rate notice must also leave the roster at full height.
+        const auto roster = HubChatPanel3D::compute_layout(card, style, true, true, false, panel.active_tab());
+        ASSERT_EQ(roster.composer_input.h, 0);
+        ASSERT_EQ(roster.composer_send.h, 0);
+        ASSERT_EQ(roster.footer_caption.h, 0);
+        ASSERT_EQ(roster.toast.h, 0);
+        ASSERT_EQ(roster.feed.y, chat.feed.y);
+        ASSERT_EQ(roster.feed.bottom(), card.bottom() - 8);
+        ASSERT_EQ(roster.scrollbar.bottom(), roster.feed.bottom());
+        ASSERT_TRUE(roster.feed.h > chat.feed.h);
+        panel.render_panel(rec, card, style);
+        ASSERT_FALSE(rec.has_text_substr("Message Ants & Uncles lobby"));
+        ASSERT_FALSE(rec.has_text("Send"));
+        ASSERT_FALSE(rec.has_text_substr("Signed in as"));
+        ASSERT_TRUE(panel.on_mouse_wheel(-1, x, y, card, style));
+        ASSERT_FALSE(panel.on_mouse_down(x, y, SDL_BUTTON_LEFT, card, style));
+        ASSERT_FALSE(panel.is_input_focused());
+
+        panel.set_active_tab(HubChatTab::Chat);
+        rec.clear();
+        panel.render_panel(rec, card, style);
+        ASSERT_TRUE(rec.has_text_substr("Message Ants & Uncles lobby"));
+        ASSERT_TRUE(rec.has_text("Send"));
+        ASSERT_TRUE(rec.has_text_substr("Signed in as"));
+        ASSERT_TRUE(panel.on_mouse_down(x, y, SDL_BUTTON_LEFT, card, style));
+        (void)panel.on_mouse_up(x, y, SDL_BUTTON_LEFT, card, style);
+        ASSERT_TRUE(panel.is_input_focused());
+        ASSERT_TRUE(panel.on_text("Hello"));
+        const auto sx = chat.composer_send.x + 5;
+        const auto sy = chat.composer_send.y + 5;
+        ASSERT_TRUE(panel.on_mouse_down(sx, sy, SDL_BUTTON_LEFT, card, style));
+        const auto sent = panel.on_mouse_up(sx, sy, SDL_BUTTON_LEFT, card, style);
+        ASSERT_EQ(sent.kind, HubPanelActionKind::SendHubChat);
+        ASSERT_EQ(sent.text, std::string("Hello"));
+    } TEST_END();
+
     // 10. Reusable HubChatPanel3D: Guest lock, Discord pill (no server switcher), handoff modal, and signed-in composer
     TEST_CASE("HubChatPanel3D renders guest moderation lock, Discord sign-in modal, verified pill, and rate-limited composer") {
         ants::app::ui_3d::HubChatPanel3D panel;
@@ -1801,6 +1854,7 @@ int main(int argc, char* argv[]) {
         panel.render_panel(rec, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard);
         ASSERT_TRUE(rec.has_text("Maya"));
         ASSERT_TRUE(rec.has_text("In Lobby #1"));
+        ASSERT_FALSE(rec.has_text("Sign in with Discord"));
         panel.set_active_tab(ants::app::ui_3d::HubChatTab::Chat);
 
         // Discord Sign-In Handoff Modal

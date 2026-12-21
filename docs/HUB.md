@@ -1,5 +1,7 @@
 # The chat hub
 
+In the native lobby, Online Players uses the full roster area down to the bottom padding. Lobby Chat alone shows the message box, Send button, account caption, rate notices or guest sign-in prompt. Both tabs keep the offline Retry control (#558).
+
 `ants-hub` is the site's global chat: a small service of its own, next to the game server and never in its thread. Python 3.12 or newer, standard library only (the image is 3.12; `python -m hub` refuses to start on an older one, with a message: on 3.11 a logout or a forget raced a handshake that was in progress, and a socket of the ended login stayed open), about four thousand lines (`hub/`). It speaks JSON over one WebSocket, `wss://<site>/hub/ws`, keeps the last 50 lines in memory and, in SQLite for moderation, the newest 200 lines and none older than seven days, and enforces every limit below itself. Reading is open to everybody. Writing needs a login with Discord ([Login](HUB_LOGIN.md#login): the one scope `identify`; the id, the username and the display name are all that is kept); a hub that is not given the settings of a Discord application tells every client `login:false` and is read-only for all.
 
 The pages never need the hub: the site, the rooms and the games list work whether or not it runs, and the chat shows "offline" and retries.
