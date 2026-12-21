@@ -8,7 +8,7 @@ from playwright.sync_api import Error, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 SIZES = [
-    (950, 746), (900, 700), (880, 680), (960, 780), (961, 680),
+    (950, 746), (900, 700), (880, 680), (960, 1080), (960, 780), (961, 680),
     (1020, 700), (1024, 768), (1100, 780),
     (1280, 800), (1440, 900), (1920, 1080),
 ]
@@ -16,14 +16,18 @@ SIZES = [
 # Replace network startup only. Use the production room, seat and chat renderers.
 ROOM = """
   window.notifyReady = () => showToast('@Guest 942091, click Ready Up, please.');
+  window.markReady = () => {
+    state.lobby.ready = state.lobby.seats[1].ready = true;
+    updateLaunchSummary();
+  };
   window.showRoom = host => {
     state.lobbyClient = {canAct: () => true, guardNow: () => 1};
     Object.assign(state.lobby, {
-      connected: true, isLeader: host, roomCode: 'room-1', roomTitle: 'Room #1', youSeat: host ? 0 : 1,
+      connected: true, ready: false, isLeader: host, roomCode: 'room-1', roomTitle: 'Room #1', youSeat: host ? 0 : 1,
       serverRoom: {leader: 0, slots: [{name:'Host'}, {name:'DevAlice'}, {}, {}]},
       seats: [
         {role: host ? 'you' : 'human', name:'Host'},
-        {role: host ? 'human' : 'you', name:'DevAlice'},
+        {role: host ? 'human' : 'you', name:'DevAlice', mustReady:true},
         {role:'open'}, {role:'open'}
       ]
     });
@@ -71,6 +75,19 @@ host => {
   separate('#viewLobby, #chatFull', 2);
   separate('.room-header, .lobby-config-panel, .lobby-map-panel', 3);
   separate('#seatGrid .seat-card, .rules-bar .rule-box, .launch-footer', 10);
+  const rules = rect(document.querySelector('.rules-bar'));
+  const footer = rect(document.querySelector('.launch-footer'));
+  if (all('.rules-bar .rule-box').length !== 5 || document.querySelector('#lobbyMapChip') ||
+      rect(seatGrid).bottom > rules.top || rules.top - rect(seatGrid).bottom > 16 ||
+      footer.top < rules.bottom || footer.top - rules.bottom > 16)
+    throw Error('Expected seats, five compact rules and launch controls in sequence');
+  const titleNode = host ? lobbyTitleInput : lobbyTitle;
+  for (const node of [titleNode, roomCodeText, lobbyVisBadge, btnLeaveLobby]) {
+    if (node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight)
+      throw Error(name(node) + ' clipped');
+  }
+  if (host ? lobbyStartLabel.textContent !== 'NUDGE PLAYERS' : lobbyReadyLabel.textContent !== 'READY UP')
+    throw Error('Incorrect waiting action');
   separate('#lobbySelectedMapCard, .selected-map-actions', 2);
   separate('#roomChatInput, #roomChatSendBtn', 2);
   if (host) {
@@ -86,15 +103,26 @@ host => {
   if (devServerBadge.textContent.trim() !== 'DEV' || !devServerBadge.offsetWidth ||
       devServerBadge.scrollWidth > devServerBadge.clientWidth || rect(devServerBadge).right > innerWidth)
     throw Error('DEV label missing or clipped');
-  if (innerWidth <= 1280) {
-    separate('.room-title-text, #lobbyHostCard, #roomCodePill, .room-header-actions', 4);
-    const title = box('.room-title-text'), hostCard = rect(lobbyHostCard);
-    const code = rect(roomCodePill), actions = box('.room-header-actions');
-    const center = r => r.top + r.height / 2;
-    if (Math.abs(center(title) - center(hostCard)) > 1 ||
-        Math.abs(center(code) - center(actions)) > 1 ||
-        Math.abs(hostCard.right - actions.right) > 1 || box('.room-header').height > 108)
-      throw Error('Expected two aligned header rows');
+  separate('.room-title-text, #lobbyHostCard, #roomCodePill, .room-header-actions', 4);
+  const title = box('.room-title-text'), hostCard = rect(lobbyHostCard);
+  const code = rect(roomCodePill), actions = box('.room-header-actions');
+  const center = r => r.top + r.height / 2;
+  if (Math.abs(center(title) - center(hostCard)) > 1 ||
+      Math.abs(center(code) - center(actions)) > 1 ||
+      Math.abs(hostCard.right - actions.right) > 1 || box('.room-header').height > 108)
+    throw Error('Expected two aligned header rows');
+  if (innerWidth === 960 || innerWidth === 1920) {
+    const key = host ? 'value' : 'textContent';
+    const original = titleNode[key];
+    titleNode[key] = 'W'.repeat(40);
+    separate('#lobbyTitle, #lobbyTitleInput, #lobbyVisBadge, #lobbyModeBadge, #lobbyHostCard, #roomCodePill, .room-header-actions', 6);
+    if (titleNode.scrollWidth > titleNode.clientWidth || rect(titleNode).left < 0 ||
+        rect(btnLeaveLobby).right > innerWidth)
+      throw Error('Long title or room actions clipped');
+    titleNode[key] = original;
+    if (rect(lobbySelectedMapCard).left < rect(seatGrid).right ||
+        box('.selected-map-actions').top - rect(lobbySelectedMapCard).bottom > 16)
+      throw Error('Expected map and actions together to the right of seats');
   }
   notifyReady();
   const toast = box('.toast');
@@ -143,6 +171,15 @@ class LobbyLayout(unittest.TestCase):
                     with self.subTest(host=host, width=width, height=height):
                         page.set_viewport_size(dict(width=width, height=height))
                         page.evaluate(CHECK, host)
+                for width in (360, 390, 480):
+                    page.set_viewport_size(dict(width=width, height=800))
+                    page.evaluate("""() => {
+                      for (const chip of document.querySelectorAll('.rules-bar .rule-box')) {
+                        const r = chip.getBoundingClientRect();
+                        if (r.left < 0 || r.right > innerWidth || !r.width || chip.scrollWidth > chip.clientWidth)
+                          throw Error('Rule chip overflow at ' + innerWidth + ': ' + chip.innerText);
+                      }
+                    }""")
                 # Resizing after dragging both splitters to their saved maxima.
                 page.set_viewport_size(dict(width=961, height=680))
                 page.evaluate("""() => {
@@ -151,6 +188,11 @@ class LobbyLayout(unittest.TestCase):
                 }""")
                 page.evaluate(CHECK, host)
                 page.evaluate("() => { rightSidebar.style.width = chatFull.style.height = ''; }")
+                page.evaluate("markReady()")
+                if host:
+                    self.assertEqual(page.inner_text("#btnStartGame"), "START GAME")
+                else:
+                    self.assertIn("UNREADY", page.inner_text("#btnLobbyReady").upper())
             page.set_viewport_size(dict(width=950, height=746))
             page.evaluate("""() => {
               chatFull.classList.add('hidden');

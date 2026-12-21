@@ -7231,12 +7231,11 @@
   }
 
   function updateLaunchSummary() {
-    const mapObj = findMapInCatalog(state.lobby.selectedMapName);
-    const mapLabel = mapObj ? mapObj.displayName : formatMapLabel(state.lobby.selectedMapName);
     const lightLabel = LIGHTING_LABELS[state.lobby.lighting] || 'Daylight';
     const fogPart = state.lobby.fog ? ' \u00b7 Fog of War' : '';
     const dispLabel = state.settings.displayMode === 'windowed' ? `Windowed ${state.settings.resolution}` : 'Fullscreen';
-    $('launchSummaryText').textContent = `${mapLabel} \u00b7 ${lightLabel}${fogPart} \u00b7 ${dispLabel}`;
+    $('launchSummaryText').textContent = dispLabel;
+    $('launchSummaryText').title = `${lightLabel}${fogPart} \u00b7 ${dispLabel}`;
 
     const isConnected = state.lobby.connected;
     const isLeader = !isConnected || state.lobby.isLeader;
@@ -7298,6 +7297,10 @@
         const waitSeats = window.AntsLobbyNet.waitingFor(state.lobby.serverRoom);
         waitingNames = waitSeats.map((s) => (state.lobby.serverRoom.slots[s] && state.lobby.serverRoom.slots[s].name) || SEAT_META[s].name);
       }
+      const needsNudge = isConnected && waitingNames.length > 0 && !anyProtoMismatch;
+      startBtn.classList.toggle('needs-nudge', needsNudge);
+      $('lobbyStartLabel').textContent = needsNudge ? 'NUDGE PLAYERS' : 'START GAME';
+      startBtn.title = needsNudge ? `Remind ${waitingNames.join(', ')} to Ready Up` : '';
       const nowAllReady = Boolean(isConnected && isLeader && readyInfo.totalGuests > 0 && readyInfo.allReady && !anyProtoMismatch);
       if (nowAllReady && !state.lobby.wasAllGuestsReady) {
         if (chatPlusCtrl && typeof chatPlusCtrl.playAllReadyChime === 'function') {

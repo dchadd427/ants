@@ -357,14 +357,14 @@
                 <div class="section-head" style="margin-bottom:0;">
                   <div class="section-label">
                     <span class="bar open"></span>
-                    <span>Colony Seats (4 Colors)</span>
+                    <span>Colony Seats</span>
                   </div>
                   <span id="seatSummaryNote" class="section-note">1 Human &middot; 3 Open</span>
                 </div>
 
                 <div id="seatGrid" class="seat-grid"></div>
 
-                <div class="rules-bar">
+                <div class="rules-bar" role="group" aria-label="Match rules">
                   <div class="rule-box">
                     <span class="rule-label">Teams</span>
                     <div id="lobbyTeamsToggle" class="teams-mode-toggle" role="group" aria-label="Team mode">
@@ -418,17 +418,17 @@
                 <div class="launch-footer">
                   <div class="launch-info">
                     <div class="launch-info-left">
-                      <span id="launchSummaryText">Treasure &middot; Fullscreen</span>
-                      <span id="launchStatusBadge" class="launch-status-ok">Returns to lobby on exit</span>
+                      <span id="launchSummaryText">Fullscreen</span>
+                      <span id="launchStatusBadge" role="status" class="launch-status-ok">Returns to lobby on exit</span>
                     </div>
                     <span id="lobbyReadySummaryPill" class="ready-summary-pill hidden">Ready: 1 / 1</span>
                   </div>
                   <button id="btnStartGame" class="launch-btn-big" type="button">
-                    <span aria-hidden="true">&#9654;</span>
-                    <span>START GAME</span>
+                    <span id="lobbyStartLabel">START GAME</span>
                   </button>
                   <button id="btnLobbyReady" class="launch-btn-ready hidden" type="button">
                     <span id="lobbyReadyLabel">READY UP</span>
+                    <span class="unready-hint">Unready</span>
                   </button>
                 </div>
               </div>
