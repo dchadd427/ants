@@ -580,6 +580,12 @@ bool Application::init(const ApplicationConfig& config) {
         const bool ok = host_role                   ? net_->host(config_.net_port, player_name, config_.net_loopback_only)
                         : !config_.net_url.empty() ? net_->join_url(config_.net_url, player_name, join_seat, config_.net_room, config_.net_token, join_key)
                                                    : net_->join(config_.net_address, config_.net_port, player_name, join_seat, config_.net_room, config_.net_token, join_key);
+#ifndef __EMSCRIPTEN__
+        if (ok && !host_role && use_ui_3d() && !config_.headless && !config_.launch_sync &&
+            !config_.net_room.empty() && net::key_is_zero(join_key)) {
+            net_->enable_lobby_handoff();
+        }
+#endif
         if (!ok && !host_role && !config_.net_url.empty()) {
 #if defined(__EMSCRIPTEN__)
             std::cerr << "[Application] Could not join " << config_.net_url << " (not a usable ws:// or wss:// address, or this browser has no WebSocket)" << std::endl;

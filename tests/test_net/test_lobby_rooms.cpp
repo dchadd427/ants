@@ -2422,17 +2422,57 @@ void run_lobby_rooms_tests() {
         pump(1500);
         ASSERT_TRUE(ann.request_visibility(false));
 
-        // Bob says Ready -> everyone_ready() becomes true -> request_start() succeeds with room_.plan!
+        ASSERT_TRUE(ann.remind_unready());
+        ASSERT_FALSE(ann.remind_unready());
+        ASSERT_FALSE(bob.remind_unready());
+        pump(200);
+        ASSERT_FALSE(bob.pregame_chat().empty());
+        ASSERT_TRUE(bob.pregame_chat().back().notice());
+        ASSERT_EQ(bob.pregame_chat().back().text, std::string("@Bobby, click Ready Up, please."));
+
+        // Native setup remains a page until START. Both clients see the same authoritative marks.
+        bob.enable_lobby_handoff();
+        bob.set_link_maker_for_test([&room]() {
+            auto ends = room.net.connect({10, 0});
+            room.host.add_connection(ends.first, room.now);
+            return std::make_unique<BorrowedLink>(ends.second);
+        });
+        const auto key = bob.seat_key();
+        ASSERT_TRUE(bob.request_ready(true));
+        pump(200);
+        ASSERT_TRUE(ann.room().seat_ready(1) && bob.room().seat_ready(1));
+        ASSERT_TRUE(bob.request_ready(false));
+        pump(1300);  // Refill the Ready request budget.
+        ASSERT_FALSE(ann.room().seat_ready(1) || bob.room().seat_ready(1));
+        ASSERT_FALSE(ann.request_start());
         ASSERT_TRUE(bob.request_ready(true));
         pump(200);
         ASSERT_TRUE(ann.everyone_ready());
         ASSERT_TRUE(ann.request_start());
         pump(200);
         ASSERT_TRUE(ann.room().starting());
+        ASSERT_TRUE(ann.room().seat_in_game(1));
+        ASSERT_EQ(bob.client_kind(), kClientGame);
+        ASSERT_TRUE(bob.seat_key() == key);
+        ASSERT_FALSE(bob.request_ready(false));
         // While starting(), request_plan / request_visibility / request_start are refused cleanly.
         ASSERT_FALSE(ann.request_start());
         ASSERT_FALSE(ann.request_visibility(true));
         ASSERT_FALSE(ann.request_plan(plan));
+
+        room.host.end_start("");
+        pump(300);
+        ASSERT_EQ(bob.client_kind(), kClientPage);
+        ASSERT_TRUE(ann.must_ready(1));
+        ASSERT_FALSE(ann.everyone_ready());
+        pump(1300);
+        ASSERT_TRUE(bob.request_ready(true));
+        pump(200);
+        ASSERT_TRUE(ann.request_start());
+        pump(200);
+        ASSERT_TRUE(room.host.start(42, 123, room.now));
+        pump(200);
+        ASSERT_EQ(bob.phase(), NetGame::Phase::Loading);
 
         // Reset into a fresh lobby room to test leader kick (request_remove), follow_moved_player skip, and solo START with room_.plan.
         HostLobby::Config hc2 = lobby_room_config(96);

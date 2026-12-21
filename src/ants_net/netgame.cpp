@@ -37,6 +37,7 @@ std::string match_lost_text(ClientSession::LostReason reason) {
 }
 
 struct NetGame::Transport {
+    std::unique_ptr<Connection> previous_lobby;  // Keep the seat connected until the replacement receives Welcome.
     std::unique_ptr<Connection> uplink;                     // client: the connection to the host (TCP) or to a server (a WebSocket over TLS natively, the page's WebSocket in the browser; TCP to a server on this machine or the local network)
     std::unique_ptr<Connection> relink;                     // client: the link that the way back made last (the session holds it; the one before it is let go when a new one is made). The lobby holds the first,
                                                             // `uplink`, for as long as this object lives, so that one is never replaced
@@ -329,6 +330,7 @@ void NetGame::begin_client(std::unique_ptr<Connection> uplink, uint16_t peer_por
     pace_remove_.reset();
     pace_visibility_.reset();
     pace_ready_.reset();
+    pace_reminder_.reset();
     if (!key_is_zero(key)) {                                    // (the place that keeps it gave it to this machine: it has to be told when the key is of no use)
         rejoin_key_ = RejoinKey{target_.room, target_.want_seat, key, server_text()};
         have_key_ = true;
@@ -367,6 +369,8 @@ void NetGame::leave() {
     pace_remove_.reset();
     pace_visibility_.reset();
     pace_ready_.reset();
+    pace_reminder_.reset();
+    lobby_handoff_ = false;
 }
 
 std::vector<NetGame::Event> NetGame::take_events() {
@@ -593,6 +597,29 @@ bool NetGame::request_ready(bool ready) {
     if (is_leader() || client_kind_ != kClientPage) return false;
     if (!pace_ready_.take(now_, 2u, 800u)) return false;
     return client_lobby_->request_ready(ready);
+}
+
+bool NetGame::remind_unready() {
+    if (phase_ != Phase::Room || !is_leader() || !room_.lobby() || room_.starting() || everyone_ready()) return false;
+    if (!pace_reminder_.take(now_, 1u, 125u)) return false;  // One reminder every eight seconds.
+    std::vector<std::string> names;
+    for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+        if (!must_ready(s) || room_.seat_ready(s)) continue;
+        std::string name = room_.slots[s].name;
+        if (name.size() >= 8 && name.compare(name.size() - 8, 8, " (Guest)") == 0) name.resize(name.size() - 8);
+        if (!name.empty() && name.find_first_not_of(" ", 0) != std::string::npos &&
+            std::all_of(name.begin(), name.end(), [](unsigned char c) { return c >= 32 && c <= 126; })) {
+            names.push_back("@" + name);
+        }
+    }
+    std::string line = kReadyReminder;
+    for (size_t i = 0; i < names.size(); ++i) {
+        if (i > 0) line += i + 1 < names.size() ? ", " : (i == 1 ? " and " : ", and ");
+        line += names[i];
+    }
+    line += ", click Ready Up, please.";
+    if (names.empty() || line.size() > 100) line = std::string(kReadyReminder) + "Please click Ready Up.";
+    return chat(line);
 }
 
 bool NetGame::request_start() {
@@ -975,6 +1002,16 @@ void NetGame::update_client() {
             if (phase_ == Phase::Playing || phase_ == Phase::Failed) break;
         }
     }
+    if (lobby_handoff_ && phase_ == Phase::Room && room_.lobby()) {
+        // The leader starts with one click. If leadership moves, the former leader must ready too.
+        const uint8_t kind = (room_.starting() || is_leader()) ? kClientGame : kClientPage;
+        if (client_kind_ != kind) {
+            client_kind_ = kind;
+            transport_->previous_lobby = std::move(transport_->uplink);
+            reconnect_lobby(seat_key());
+            return;
+        }
+    }
     if (phase_ == Phase::Loading || phase_ == Phase::Playing) pump_peers();
     if (phase_ == Phase::Playing && client_session_) {
         client_session_->update(now_);
@@ -1122,6 +1159,7 @@ void NetGame::forget_key() {
 void NetGame::note_lobby_welcome() {
     if (welcomed_ || !client_lobby_ || client_lobby_->my_seat() >= sim::MAX_PLAYERS) return;
     welcomed_ = true;
+    transport_->previous_lobby.reset();
     const SeatKey key = client_lobby_->key();
     const bool showed_key = !key_is_zero(join_key_);
     if (showed_key && !client_lobby_->rejoined() && !key_matches(key, join_key_)) {
@@ -1239,6 +1277,10 @@ void NetGame::begin_reload() {
     const SeatKey key = client_session_->key();
     drop_prediction();                                          // (it holds the runner of the session: it goes first)
     client_session_.reset();
+    reconnect_lobby(key);
+}
+
+void NetGame::reconnect_lobby(const SeatKey& key) {
     client_lobby_.reset();
     if (transport_) {
         transport_->relink.reset();
