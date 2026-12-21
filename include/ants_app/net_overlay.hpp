@@ -10,9 +10,9 @@
 //   2. a vote that is open       the VOTE BLOCK under the lines of rule 3: "1 of 2 voted to continue" and two buttons, "F2 Keep waiting" and "F3 Continue without Bob" (centred during a disconnect,
 //                                a banner while play continues); this player's choice is shown as pressed. A seat that keeps losing its connection and is back is put to the vote
 //                                too, then the block says so in a line of its own
-//   3. the seats that are missing "Bob (Red) lost the connection, waiting 0:42", one line for each (at most three), only after a second of pause (a blip of a few hundred
+//   3. the seats that are missing "Bob (Red) lost connection", one line for each (at most three), only after a second of pause (a blip of a few hundred
 //                                milliseconds is not worth a banner); a seat that is back and is being given the match says "Bob is coming back... 45%"
-//   4. the resume countdown      "Bob is back: the match goes on in 7" ("The match goes on in 7" when nobody came back: the others voted to go on without a seat, or it was this machine)
+//   4. the resume countdown      "Match Resuming" with large seconds and an optional returning name
 //   5. today's lines             nothing of these shows while one of the above does:
 //        "Out of sync: the match has stopped."        two machines disagree: the match is frozen (red)
 //        "The host left. Choosing a new host..."      no turns arrive until the guests have agreed (a game on the local network)
@@ -67,6 +67,7 @@ struct NetOverlayInput {
     uint32_t held_ms{0};             // how long this screen has seen the match held (a seat missing, or the countdown): the missing seats are shown after NET_HELD_MESSAGE_MS
     std::vector<NetOverlaySeat> missing;      // the seats that are missing, longest away first
     uint16_t pause_left_s{0xFFFF};
+    uint8_t no_bot_votes{0};
     bool bot_vote{false};
     std::string wait_key{"F2"};
     std::string continue_key{"F3"};
@@ -75,7 +76,7 @@ struct NetOverlayInput {
     std::string vote_name;
     uint8_t votes_continue{0};       // the connected players who chose to go on without it
     uint8_t voters{0};               // the connected players that vote
-    enum class Choice : uint8_t { None, KeepWaiting, Continue };
+    enum class Choice : uint8_t { None, KeepWaiting, Continue, NoBot };
     Choice my_vote{Choice::None};    // this machine's own choice
     uint8_t resume_seconds_left{0};  // the countdown that follows a pause (0: none)
     std::string back_name;           // the seat that came back and begins the countdown ("" when none did)
@@ -93,10 +94,13 @@ struct NetOverlayVote {
     std::string go_on;               // "F3 Continue without Bob"
     bool keep_pressed{false};        // this player's choice, shown as a pressed button
     bool go_on_pressed{false};
+    std::string no_bot;
+    bool no_bot_pressed{false};
 };
 
 struct NetOverlayLine {
     bool modal{false};
+    bool resuming{false};
     std::string countdown;
     uint8_t subject{255};
     std::string text;                // the first line; empty: nothing to say
@@ -134,6 +138,7 @@ struct NetOverlayMetrics {
     int32_t count_w{0};              // the vote's count line, the labels of its buttons
     int32_t keep_w{0};
     int32_t go_on_w{0};
+    int32_t no_bot_w{0};
     bool modal{false};
 };
 
@@ -147,13 +152,14 @@ struct NetOverlayLayout {
     NetOverlayBox count;             // the count line of the vote block
     LayoutRect keep;                 // the buttons; each label is centred in its button
     LayoutRect go_on;
+    LayoutRect no_bot;
     int32_t keep_text_x{0};
     int32_t go_on_text_x{0};
     int32_t button_text_y{0};
 };
 NetOverlayLayout net_overlay_layout(const LayoutRect& view, const NetOverlayMetrics& metrics, bool with_vote);
 
-enum class DisconnectAction : uint8_t { None, Wait, Continue, Leave };
+enum class DisconnectAction : uint8_t { None, Wait, Continue, NoBot, Leave };
 
 struct DisconnectPress {
     bool captured{false};

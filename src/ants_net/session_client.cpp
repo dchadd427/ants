@@ -249,7 +249,12 @@ void ClientSession::poll_host(uint32_t now_ms) {
                 break;
             }
             case MsgType::BotVote:
-                if (msg.size() == 2 && msg[1] < sim::MAX_PLAYERS && msg[1] == presence_.vote_seat) bot_vote_ = true;
+                if (msg.size() == 4 && msg[1] < sim::MAX_PLAYERS && msg[1] == presence_.vote_seat &&
+                    msg[2] <= presence_.voters && msg[3] <= 1) {
+                    bot_vote_ = true;
+                    no_bot_votes_ = msg[2];
+                    voted_no_bot_ = msg[3] != 0;
+                }
                 break;
             case MsgType::Presence: {                // who is missing, the vote, the cap, the resume countdown (a server that holds seats)
                 PresenceMsg p;
@@ -782,6 +787,8 @@ void ClientSession::send_rejoin_hello() {
 void ClientSession::apply_presence(PresenceMsg p, uint32_t now_ms) {
     const bool was_held = paused();
     bot_vote_ = false;
+    no_bot_votes_ = 0;
+    voted_no_bot_ = false;
     presence_ = std::move(p);
     cap_known_ = true;
     cap_s_ = presence_.cap_s;
@@ -799,8 +806,9 @@ uint32_t ClientSession::give_up_ms() const noexcept {
     return static_cast<uint32_t>(std::min<int64_t>(limit, UINT32_MAX));
 }
 
-bool ClientSession::vote(uint8_t seat, bool continue_without) {
+bool ClientSession::vote(uint8_t seat, bool continue_without, bool no_bot) {
     if (mode_ != Mode::Normal || !connected() || seat >= sim::MAX_PLAYERS) return false;
+    if (no_bot) return bot_vote_ && seat == presence_.vote_seat && conn_->send({static_cast<uint8_t>(MsgType::BotVote), seat});
     return conn_->send(encode(VoteMsg{seat, continue_without}));
 }
 

@@ -808,6 +808,7 @@ NetOverlayInput Application::net_overlay_input() const {
     for (const net::PauseInfo::Seat& seat : pause.missing) in.missing.push_back(NetOverlaySeat{seat.seat, seat.name, seat.away_s, seat.catching_up, seat.progress});
     in.pause_left_s = pause.pause_left_s;
     in.bot_vote = pause.bot_vote;
+    in.no_bot_votes = pause.no_bot_votes;
     if (pause.vote_open) {
         in.wait_key = hotkeys_.formatted(HotkeyAction::VoteWait);
         in.continue_key = hotkeys_.formatted(HotkeyAction::VoteContinue);
@@ -817,7 +818,8 @@ NetOverlayInput Application::net_overlay_input() const {
     in.vote_name = pause.vote_name;
     in.votes_continue = pause.votes_continue;
     in.voters = pause.voters;
-    in.my_vote = pause.my_vote == net::PauseInfo::Choice::KeepWaiting ? NetOverlayInput::Choice::KeepWaiting
+    in.my_vote = pause.my_vote == net::PauseInfo::Choice::NoBot ? NetOverlayInput::Choice::NoBot
+                 : pause.my_vote == net::PauseInfo::Choice::KeepWaiting ? NetOverlayInput::Choice::KeepWaiting
                  : pause.my_vote == net::PauseInfo::Choice::Continue  ? NetOverlayInput::Choice::Continue
                                                                        : NetOverlayInput::Choice::None;
     in.resume_seconds_left = pause.resume_seconds_left;
@@ -836,6 +838,7 @@ NetOverlayMetrics Application::net_overlay_metrics(const NetOverlayLine& line) c
     if (line.vote.open) {
         m.count_w = renderer_->get_text_width(line.vote.count, FontSize::Px14);
         m.keep_w = renderer_->get_text_width(line.vote.keep, FontSize::Px14);
+        if (!line.vote.no_bot.empty()) m.no_bot_w = renderer_->get_text_width(line.vote.no_bot, FontSize::Px14);
         m.go_on_w = renderer_->get_text_width(line.vote.go_on, FontSize::Px14);
     }
     return m;
@@ -854,6 +857,7 @@ Application::NetVoteButtons Application::net_vote_buttons() const {
     out.leave = where.leave;
     out.keep = where.keep;
     out.go_on = where.go_on;
+    out.no_bot = where.no_bot;
     return out;
 }
 
@@ -903,9 +907,9 @@ void Application::render_net_overlay() {
         const auto centered = [&](const std::string& text, int32_t y, FontSize font, ColorRGBA color) {
             renderer_->draw_text(text, panel.x + (panel.w - renderer_->get_text_width(text, font)) / 2, y, color, font);
         };
-        centered("Player Disconnected", panel.y + 12, FontSize::Px24, white);
+        centered(line.resuming ? "Match Resuming" : "Player Disconnected", panel.y + 12, FontSize::Px24, white);
         centered(line.countdown, panel.y + 42, FontSize::Px35, amber);
-        centered("Pause time remaining", panel.y + 86, FontSize::Px14, white);
+        centered(line.resuming ? "Seconds to resume" : "Pause time remaining", panel.y + 86, FontSize::Px14, white);
         const auto& leave = where.leave;
         const bool hover = leave.contains(mouse_screen_x_, mouse_screen_y_);
         renderer_->fill_rect(leave.x, leave.y, leave.w, leave.h, hover ? ColorRGBA{123, 54, 49, 255} : ColorRGBA{74, 39, 39, 255});
@@ -927,6 +931,10 @@ void Application::render_net_overlay() {
         renderer_->draw_text(label, text_x, where.button_text_y, white, FontSize::Px14);
     };
     button(where.keep, line.vote.keep, where.keep_text_x, line.vote.keep_pressed);
+    if (where.no_bot.w > 0) {
+        const int32_t x = where.no_bot.x + (where.no_bot.w - renderer_->get_text_width(line.vote.no_bot, FontSize::Px14)) / 2;
+        button(where.no_bot, line.vote.no_bot, x, line.vote.no_bot_pressed);
+    }
     button(where.go_on, line.vote.go_on, where.go_on_text_x, line.vote.go_on_pressed);
 }
 
@@ -941,7 +949,7 @@ void Application::note_seat() {
 }
 
 // Every frame of a match of the network: how long the match has been held on this screen (the missing seats are shown after a second), and who came back (the countdown that follows a return
-// names the seat: "Bob is back: the match goes on in 7"). A seat that was catching up when the list of the missing emptied is back; one that was still absent was dropped by the vote or the
+// names the seat: "Bob is back"). A seat that was catching up when the list of the missing emptied is back; one that was still absent was dropped by the vote or the
 // cap, and nobody is named. This machine's own way back says nothing of the others: what was known of them is old.
 void Application::track_net_state() {
     if (!net_ || !net_->active() || net_->phase() != net::NetGame::Phase::Playing) {
@@ -958,7 +966,7 @@ void Application::track_net_state() {
     if (!held) held_since_ms_ = -1.0;
     else if (held_since_ms_ < 0.0) held_since_ms_ = net_time_ms_;
     // Use the same visibility decision as drawing and hit testing, including the blip delay.
-    const bool modal = !p.missing.empty() && net_overlay_now().modal;
+    const bool modal = held && net_overlay_now().modal;
     if (modal && !disconnect_modal_) {
         hud_.cancel_press();
         cancel_touch();

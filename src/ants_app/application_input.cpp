@@ -1723,6 +1723,7 @@ bool Application::handle_vote_mouse(const SDL_MouseButtonEvent& button) {
     const NetOverlayLine line = net_overlay_now();
     DisconnectAction choice{};
     const bool consumed = vote_press_.pointer(overlay_layout(line), line.subject, down, button.x, button.y, choice);
+    if (choice == DisconnectAction::NoBot) net_->vote(false, true);
     if (choice == DisconnectAction::Leave) hud_.open_quit_dialog();
     if (choice == DisconnectAction::Wait || choice == DisconnectAction::Continue) net_->vote(choice == DisconnectAction::Wait);
     return consumed;

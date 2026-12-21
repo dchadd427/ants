@@ -5825,6 +5825,7 @@ async function main() {
   const serverArgs = [
     '--maps', mapsDir,
     '--community-maps', communityDir,
+    '--bot-takeover', 'medium',
     '--port', String(TCP_PORT),
     '--ws-port', String(WS_PORT),
     '--ctl-port', String(CTL_PORT),

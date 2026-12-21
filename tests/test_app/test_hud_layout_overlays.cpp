@@ -678,10 +678,10 @@ void test_net_overlay() {
         check(net_overlay_line(m).lines.empty(), "overlay: a blip of less than a second is not worth a banner");
         m.held_ms = NET_HELD_MESSAGE_MS;
         NetOverlayLine l = net_overlay_line(m);
-        check(l.lines.size() == 1 && l.lines[0] == "Bob (Red) lost the connection, waiting 0:42" && l.text == l.lines[0] && !l.alarm && !l.vote.open, "overlay: a seat that is missing: name, color and the seconds");
+        check(l.lines.size() == 1 && l.lines[0] == "Bob (Red) lost connection" && l.text == l.lines[0] && !l.alarm && !l.vote.open, "overlay: a seat that is missing: name and color without elapsed time");
         m.missing = {NetOverlaySeat{0, "Ann", 65, false, 0}, NetOverlaySeat{2, "", 20, false, 0}, NetOverlaySeat{3, "Dee", 7, true, 45}};
         l = net_overlay_line(m);
-        check(l.lines.size() == 3 && l.lines[0] == "Ann (Green) lost the connection, waiting 1:05" && l.lines[1] == "Player 3 (Blue) lost the connection, waiting 0:20" &&
+        check(l.lines.size() == 3 && l.lines[0] == "Ann (Green) lost connection" && l.lines[1] == "Player 3 (Blue) lost connection" &&
                   l.lines[2] == "Dee (Black) is coming back... 45%",
               "overlay: one line each in the order given (longest away first), a nameless seat is \"Player 3\", a seat that is back says how far it has caught up");
         m.missing.push_back(NetOverlaySeat{1, "Bob", 1, false, 0});
@@ -703,7 +703,7 @@ void test_net_overlay() {
         v.voters = 2;
         v.held_ms = 0;                                                           // (a seat with a long total absence that is lost again: the vote is open at once)
         NetOverlayLine l = net_overlay_line(v);
-        check(l.lines.size() == 1 && l.lines[0] == "Bob (Red) lost the connection, waiting 0:45" && l.vote.open && l.vote.count == "1 of 2 voted to continue" && l.vote.keep == "F2 Keep waiting" &&
+        check(l.lines.size() == 1 && l.lines[0] == "Bob (Red) lost connection" && l.vote.open && l.vote.count == "1 of 2 voted to continue" && l.vote.keep == "F2 Keep waiting" &&
                   l.vote.go_on == "F3 Continue without Bob" && !l.vote.keep_pressed && !l.vote.go_on_pressed,
               "overlay: a vote shows the seat that is missing, the count and the two buttons with their keys, at once");
         v.my_vote = NetOverlayInput::Choice::Continue;
@@ -739,9 +739,9 @@ void test_net_overlay() {
         c.resume_seconds_left = 7;
         c.back_name = "Bob";
         NetOverlayLine l = net_overlay_line(c);
-        check(l.lines.size() == 1 && l.lines[0] == "Bob is back: the match goes on in 7" && !l.vote.open, "overlay: the countdown names the seat that came back");
+        check(l.lines.size() == 1 && l.lines[0] == "Bob is back" && l.modal && l.resuming && l.countdown == "7" && !l.vote.open, "overlay: the countdown names the seat that came back");
         c.back_name.clear();
-        check(net_overlay_line(c).lines[0] == "The match goes on in 7", "overlay: and says nothing of anybody when nobody came back (the others voted to go on without it)");
+        check(net_overlay_line(c).lines[0] == "Get ready to play", "overlay: and says nothing of anybody when nobody came back (the others voted to go on without it)");
         c.resume_seconds_left = 0;
         check(net_overlay_line(c).lines.empty(), "overlay: no countdown, no line");
         c.resume_seconds_left = 10;
@@ -750,7 +750,7 @@ void test_net_overlay() {
         c.lag_seat = 1;
         c.lag_behind_ms = 9000;
         c.stalled_ms = 2000;
-        check(net_overlay_line(c).lines.size() == 1 && net_overlay_line(c).lines[0] == "The match goes on in 10" && !net_overlay_line(c).alarm, "overlay: the countdown comes before today's lines");
+        check(net_overlay_line(c).lines.size() == 1 && net_overlay_line(c).lines[0] == "Get ready to play" && !net_overlay_line(c).alarm, "overlay: the countdown comes before today's lines");
     }
     {   // the priorities as a table: the states that apply (in the columns) against the first line that is shown
         struct Row {
@@ -763,10 +763,10 @@ void test_net_overlay() {
             {"lag only",                               false, false, false, false, false, false, true,  "Bob is lagging (9 s behind)"},
             {"wait and lag",                           false, false, false, false, false, true,  true,  "Waiting for the other players..."},
             {"desync and wait",                        false, false, false, false, true,  true,  false, "Out of sync: the match has stopped."},
-            {"countdown and desync",                   false, false, false, true,  true,  false, false, "Bob is back: the match goes on in 7"},
-            {"missing and countdown",                  false, false, true,  true,  false, false, false, "Bob (Red) lost the connection, waiting 0:45"},
-            {"missing and wait and desync",            false, false, true,  false, true,  true,  false, "Bob (Red) lost the connection, waiting 0:45"},
-            {"vote and missing",                       false, true,  true,  false, false, false, false, "Bob (Red) lost the connection, waiting 0:45"},
+            {"countdown and desync",                   false, false, false, true,  true,  false, false, "Bob is back"},
+            {"missing and countdown",                  false, false, true,  true,  false, false, false, "Bob (Red) lost connection"},
+            {"missing and wait and desync",            false, false, true,  false, true,  true,  false, "Bob (Red) lost connection"},
+            {"vote and missing",                       false, true,  true,  false, false, false, false, "Bob (Red) lost connection"},
             {"vote and countdown and lag",             false, true,  false, true,  false, false, true,  "Bob (Red) keeps losing the connection"},
             {"way back and vote and missing",          true,  true,  true,  true,  true,  true,  true,  "Connection lost. Reconnecting... 0:05"},
             {"way back and wait",                      true,  false, false, false, false, true,  false, "Connection lost. Reconnecting... 0:05"},
@@ -826,8 +826,8 @@ void test_net_overlay() {
             check(f.measure(l.vote.count) <= width, "overlay: the count fits");
             check(f.measure(l.vote.keep) + 16 + 8 + f.measure(l.vote.go_on) + 16 <= width, "overlay: the two buttons fit in one row");
             check(l.lines[0].find("...") != std::string::npos, "overlay: a name that does not fit ends with the dots, at the name");
-            check(l.lines[0].find("lost the connection, waiting 0:42") != std::string::npos && l.lines[1].find("is coming back... 99%") != std::string::npos,
-                  "overlay: what is cut is the name, never the seconds or the percent");
+            check(l.lines[0].find("lost connection") != std::string::npos && l.lines[1].find("is coming back... 99%") != std::string::npos,
+                  "overlay: what is cut is the name, never the status or the percent");
             check(l.vote.go_on.compare(0, 20, "F3 Continue without ") == 0, "overlay: and the label keeps its key and its words");
         }
         NetOverlayInput tiny;                                                     // a width that nothing fits in: the name is gone, the words stay, and nothing loops or breaks
@@ -842,7 +842,7 @@ void test_net_overlay() {
         NetOverlayInput plain;                                                    // no measure, no limit: nothing is cut
         plain.held_ms = 5000;
         plain.missing = {NetOverlaySeat{1, name32, 42, false, 0}};
-        check(net_overlay_line(plain).lines[0] == name32 + " (Red) lost the connection, waiting 0:42", "overlay: without a measure nothing is cut");
+        check(net_overlay_line(plain).lines[0] == name32 + " (Red) lost connection", "overlay: without a measure nothing is cut");
     }
     {   // where it all stands: the first line where it always stood, the others under it, the block under them; everything inside the view, at the original's picture and at the wide one
         const LayoutRect views[] = {LayoutRect{16, 21, 442, 440}, ScreenLayout::with_size(960, 540).view()};
@@ -896,15 +896,17 @@ void test_net_overlay() {
             m.line_w = {310, 340};
             m.keep_w = 105;
             m.go_on_w = 164;
+            m.no_bot_w = 68;
             const auto lay = net_overlay_layout(area, m, true);
             const auto& p = lay.panel;
             check(std::abs(p.x * 2 + p.w - area.x * 2 - area.w) <= 1 && std::abs(p.y * 2 + p.h - area.y * 2 - area.h) <= 1, "disconnect: centred in the picture");
-            check(lay.keep.right() < lay.go_on.x && lay.leave.y > lay.keep.bottom() && lay.leave.bottom() < p.bottom(), "disconnect: distinct click targets");
+            check(lay.keep.right() < lay.no_bot.x && lay.no_bot.right() < lay.go_on.x && lay.leave.y > lay.keep.bottom() && lay.leave.bottom() < p.bottom(), "disconnect: distinct click targets");
             DisconnectPress press;
             DisconnectAction action{};
             const auto pointer = [&](bool down, const LayoutRect& r) { return press.pointer(lay, 1, down, r.x, r.y, action); };
             check(pointer(true, lay.keep) && pointer(false, lay.keep) && action == DisconnectAction::Wait, "disconnect: wait");
             check(pointer(true, lay.go_on) && pointer(false, lay.go_on) && action == DisconnectAction::Continue, "disconnect: continue");
+            check(pointer(true, lay.no_bot) && pointer(false, lay.no_bot) && action == DisconnectAction::NoBot, "disconnect: continue without bot");
             check(pointer(true, lay.leave) && pointer(false, lay.leave) && action == DisconnectAction::Leave, "disconnect: leave");
             check(pointer(true, area) && pointer(false, lay.leave) && action == DisconnectAction::None, "disconnect: backdrop captures without acting");
             check(pointer(true, lay.keep) && pointer(false, lay.go_on) && action == DisconnectAction::None, "disconnect: drag across buttons cancels");
@@ -919,7 +921,10 @@ void test_net_overlay() {
         check(!net_overlay_line(paused).modal, "disconnect: catch-up dismisses modal immediately");
         paused.missing.clear();
         paused.resume_seconds_left = 5;
-        check(!net_overlay_line(paused).modal, "disconnect: resume countdown stays nonmodal");
+        const auto resume = net_overlay_line(paused);
+        check(resume.modal && resume.resuming && resume.countdown == "5" && !resume.vote.open, "disconnect: centered resume countdown");
+        paused.resume_seconds_left = 0;
+        check(!net_overlay_line(paused).modal, "disconnect: resume dismisses at zero");
     }
     {   // what the browser check reads of the lines (ants_probe 16 and 10000 +, read-only): how many there are, and each character of each line
         const auto text_of = [](const NetOverlayLine& overlay, int line) {
@@ -934,9 +939,9 @@ void test_net_overlay() {
         const NetOverlayLine none;
         check(net_overlay_probe(none, 16) == 0 && net_overlay_probe(none, 10000) == -1, "overlay probe: nothing shown is no line, and no character");
         NetOverlayLine shown;
-        shown.lines = {"Bob is back: the match goes on in 7", "Esc leaves the match", ""};
+        shown.lines = {"Bob is back", "Esc leaves the match", ""};
         check(net_overlay_probe(shown, 16) == 3, "overlay probe: it counts the lines");
-        check(text_of(shown, 0) == "Bob is back: the match goes on in 7" && text_of(shown, 1) == "Esc leaves the match" && text_of(shown, 2).empty(), "overlay probe: the characters of each line, read one at a time, are the line");
+        check(text_of(shown, 0) == "Bob is back" && text_of(shown, 1) == "Esc leaves the match" && text_of(shown, 2).empty(), "overlay probe: the characters of each line, read one at a time, are the line");
         check(net_overlay_probe(shown, 10000 + 35) == 0 && net_overlay_probe(shown, 10000 + 999) == 0 && net_overlay_probe(shown, 10000 + 1000 * 2) == 0, "overlay probe: past the end of a line (or an empty one) is 0");
         check(net_overlay_probe(shown, 10000 + 1000 * 3) == -1 && net_overlay_probe(shown, 10000 + 1000 * 9 + 5) == -1, "overlay probe: a line that is not there is -1");
         NetOverlayLine accent;

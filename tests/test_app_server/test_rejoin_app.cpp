@@ -1336,7 +1336,7 @@ void run_screen_tests() {
         ASSERT_TRUE(w.status("RA-12").rejoins == 1);
     } TEST_END();
 
-    TEST_CASE("RA2.1 The Other Player's Link Is Cut (Three In The Room): No Banner For A Blip, After A Second \"Bob (Red) lost the connection, waiting 0:NN\" With The Seconds; When The Vote Opens The Block Shows \"0 of 2 voted to continue\" With F2 Keep waiting And F3 Continue without Bob; F3 Votes To Continue (The Count And The Pressed Button Change, The Server Counts It, The Seat Stays), F2 Takes It Back, F3 Again, And The Mouse Does The Same Without Touching The Map; A Dialog Over The Match Takes The Keys") {
+    TEST_CASE("RA2.1 The Other Player's Link Is Cut (Three In The Room): No Banner For A Blip, After A Second \"Bob (Red) lost connection\" Without Elapsed Time; When The Vote Opens The Block Shows \"0 of 2 voted to continue\" With F2 Keep waiting And F3 Continue without Bob; F3 Votes To Continue (The Count And The Pressed Button Change, The Server Counts It, The Seat Stays), F2 Takes It Back, F3 Again, And The Mouse Does The Same Without Touching The Map; A Dialog Over The Match Takes The Keys") {
         const Captured output;
         World w;
         ASSERT_TRUE(w.server.start(w.now));
@@ -1356,15 +1356,15 @@ void run_screen_tests() {
         w.run(500);
         ASSERT_TRUE(app.net_overlay_now().lines.empty() && !app.net_overlay_now().vote.open);
         ASSERT_TRUE(w.run_until([&]() { return !app.net_overlay_now().lines.empty(); }, 2000));  // a second after the pause began
-        ASSERT_TRUE(begins(first_line(app), "Bob (Red) lost the connection, waiting 0:0"));
+        ASSERT_TRUE(begins(first_line(app), "Bob (Red) lost connection"));
         ASSERT_FALSE(app.net_overlay_now().vote.open);
         ASSERT_FALSE(app.net_vote_buttons().open);
-        // the seconds go up
-        ASSERT_TRUE(w.run_until([&]() { return first_line(app) == "Bob (Red) lost the connection, waiting 0:03"; }, 4000));
+        w.run(2000);
+        ASSERT_EQ(first_line(app), std::string("Bob (Red) lost connection"));
         // the vote opens after 5 s of absence
         ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().vote.open; }, 8000));
         NetOverlayLine l = app.net_overlay_now();
-        ASSERT_TRUE(l.lines.size() == 1 && begins(l.lines[0], "Bob (Red) lost the connection, waiting 0:0") && l.vote.count == "0 of 2 voted to continue" && l.vote.keep == "F2 Keep waiting" &&
+        ASSERT_TRUE(l.lines.size() == 1 && begins(l.lines[0], "Bob (Red) lost connection") && l.vote.count == "0 of 2 voted to continue" && l.vote.keep == "F2 Keep waiting" &&
                     l.vote.go_on == "F3 Continue without Bob" && !l.vote.keep_pressed && !l.vote.go_on_pressed);
         Application::NetVoteButtons buttons = app.net_vote_buttons();
         ASSERT_TRUE(buttons.open && buttons.keep.w > 0 && buttons.go_on.w > 0 && buttons.keep.x + buttons.keep.w < buttons.go_on.x);
@@ -1446,7 +1446,7 @@ void run_screen_tests() {
         ASSERT_TRUE(w.status("RA-21").ticks > ticks + 20);                                       // the match goes on
     } TEST_END();
 
-    TEST_CASE("RA3.1 The Countdown That Follows A Pause: When The Missing Player Is Back, \"Bob is back: the match goes on in 10\" Counts Down Once A Second To The Match's First Turn; After A Vote That Dropped The Seat Nobody Is Named (\"The match goes on in 3\"); A Blip Has None") {
+    TEST_CASE("RA3.1 The Countdown That Follows A Pause: When The Missing Player Is Back, \"Bob is back\" Counts Down Once A Second To The Match's First Turn; After A Vote That Dropped The Seat Nobody Is Named (\"Get ready to play\"); A Blip Has None") {
         const Captured output;
         World w;
         ASSERT_TRUE(w.server.start(w.now));
@@ -1472,30 +1472,30 @@ void run_screen_tests() {
         ASSERT_TRUE(w.server.cut_wire(2));                                                       // (Bob's second link is the third that the door accepted)
         ASSERT_TRUE(w.run_until([&]() { return w.status("RA-31").paused; }, 3000));
         w.run(4000);
-        ASSERT_TRUE(begins(first_line(app), "Bob (Red) lost the connection, waiting 0:0"));
+        ASSERT_TRUE(begins(first_line(app), "Bob (Red) lost connection"));
         bob.net.set_link_maker_for_test(nullptr);                                                // the network is back
         ASSERT_TRUE(app.net_overlay_now().modal && !app.net_overlay_now().countdown.empty());
         w.hold_until_app_saw_catching_up(bob, "RA-31");
-        ASSERT_TRUE(w.run_until([&]() { return first_line(app) == "Bob is back: the match goes on in 10"; }, 20000));
-        ASSERT_FALSE(app.net_overlay_now().modal);
+        ASSERT_TRUE(w.run_until([&]() { return first_line(app) == "Bob is back"; }, 20000));
+        ASSERT_TRUE(app.net_overlay_now().modal && app.net_overlay_now().resuming);
         w.release_held(bob);
         std::vector<std::string> counted;
         for (int i = 0; i < 1300 && !app.net_overlay_now().lines.empty(); ++i) {
-            const std::string t = first_line(app);
+            const std::string t = app.net_overlay_now().countdown;
             if (counted.empty() || counted.back() != t) counted.push_back(t);
             w.run(10);
         }
         ASSERT_TRUE(counted.size() >= 8);                                                        // 10, 9, 8 ... (the last second or two may pass between two looks)
-        ASSERT_EQ(counted.front(), std::string("Bob is back: the match goes on in 10"));
-        for (const std::string& t : counted) ASSERT_TRUE(begins(t, "Bob is back: the match goes on in "));
-        for (size_t i = 1; i < counted.size(); ++i) ASSERT_TRUE(counted[i] != counted[i - 1]);
+        ASSERT_EQ(counted.front(), std::string("10"));
+        for (size_t i = 1; i < counted.size(); ++i) ASSERT_EQ(std::stoi(counted[i]), std::stoi(counted[i - 1]) - 1);
+        ASSERT_FALSE(app.net_overlay_now().modal);
         ASSERT_TRUE(app.net_overlay_now().lines.empty() && !app.net()->paused());                // then the line is gone and the match goes on
         const uint32_t ticks = w.status("RA-31").ticks;
         w.run(1500);
         ASSERT_TRUE(w.status("RA-31").ticks > ticks + 15);
     } TEST_END();
 
-    TEST_CASE("RA3.2 After A Vote Dropped The Seat The Countdown Names Nobody: \"The match goes on in 3\", Counting Down To The First Turn") {
+    TEST_CASE("RA3.2 After A Vote Dropped The Seat The Countdown Names Nobody: \"Get ready to play\", Counting Down To The First Turn") {
         const Captured output;
         World w;
         ASSERT_TRUE(w.server.start(w.now));
@@ -1514,7 +1514,7 @@ void run_screen_tests() {
         ASSERT_TRUE(w.run_until([&]() { return cat.net.pause_info().vote_open; }, 5000));      // (Cat is told that the vote is open on her own link, not when the application is)
         ASSERT_TRUE(cat.net.vote(false));
         ASSERT_TRUE(w.run_until([&]() { return w.status("RA-32").drops_by_vote == 1; }, 5000));
-        ASSERT_TRUE(w.run_until([&]() { return first_line(app) == "The match goes on in 3"; }, 5000));
+        ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().resuming && app.net_overlay_now().countdown == "3"; }, 5000));
         ASSERT_FALSE(app.net_overlay_now().vote.open);
         ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().lines.empty(); }, 6000));
         const uint32_t ticks = w.status("RA-32").ticks;
@@ -1579,15 +1579,15 @@ void run_overlay_table_tests() {
         make_dead(bob);
         ASSERT_TRUE(w.server.cut_wire(1));
         ASSERT_TRUE(w.run_until([&]() { return !app.net_overlay_now().lines.empty(); }, 4000));
-        ASSERT_TRUE(table("a seat that is missing", "Bob (Red) lost the connection, waiting 0:", false));
+        ASSERT_TRUE(table("a seat that is missing", "Bob (Red) lost connection", false));
         ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().vote.open; }, 8000));
-        ASSERT_TRUE(table("a vote", "Bob (Red) lost the connection, waiting 0:", true));
+        ASSERT_TRUE(table("a vote", "Bob (Red) lost connection", true));
         // Ann and Cat go on without Bob: the countdown names nobody
         app.handle_key_down(key_event(SDLK_F3));
         ASSERT_TRUE(w.run_until([&]() { return cat.net.pause_info().vote_open; }, 5000));      // (Cat is told that the vote is open on her own link, not when the application is)
         ASSERT_TRUE(cat.net.vote(false));
-        ASSERT_TRUE(w.run_until([&]() { return first_line(app) == "The match goes on in 3"; }, 8000));
-        ASSERT_TRUE(table("the countdown", "The match goes on in 3", false));
+        ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().resuming && app.net_overlay_now().countdown == "3"; }, 8000));
+        ASSERT_TRUE(table("the countdown", "Get ready to play", false));
         ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().lines.empty(); }, 6000));
         ASSERT_TRUE(table("running again", "", false));
         // this machine's own link is cut: the way back says so, whatever else is true
@@ -1644,8 +1644,8 @@ void run_overlay_table_tests() {
             make_dead(bob);
             ASSERT_TRUE(w.server.cut_wire(1));
             ASSERT_TRUE(w.run_until([&]() { return !app.net_overlay_now().lines.empty(); }, 4000));
-            ASSERT_TRUE(begins(first_line(app), "WWW") && first_line(app).find(" (Red) lost the connection, waiting 0:") != std::string::npos);
-            ASSERT_EQ(first_line(app).find("...") != std::string::npos, aspect == Aspect::Classic4x3);      // the 32 letters do not fit the original's picture, and fit the 16:9 one
+            ASSERT_TRUE(begins(first_line(app), "WWW") && first_line(app).find(" (Red) lost connection") != std::string::npos);
+            ASSERT_TRUE(first_line(app) == long_name + " (Red) lost connection" || first_line(app).find("...") != std::string::npos);
             ASSERT_TRUE(fit_check("missing"));
             ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().vote.open; }, 8000));
             ASSERT_TRUE(fit_check("vote"));
@@ -1656,9 +1656,9 @@ void run_overlay_table_tests() {
             // Bob comes back: the countdown names him, cut to fit
             bob.net.set_link_maker_for_test(nullptr);
             w.hold_until_app_saw_catching_up(bob, "RA-82");
-            ASSERT_TRUE(w.run_until([&]() { return first_line(app).find(" is back: the match goes on in ") != std::string::npos; }, 20000));
+            ASSERT_TRUE(w.run_until([&]() { return first_line(app).find(" is back") != std::string::npos; }, 20000));
             w.release_held(bob);
-            ASSERT_TRUE(begins(first_line(app), "WWW") && (first_line(app).find("...") != std::string::npos) == (aspect == Aspect::Classic4x3));
+            ASSERT_TRUE(begins(first_line(app), "WWW") && app.net_overlay_now().resuming);
             const std::string line = first_line(app);
             ASSERT_TRUE(app.renderer().get_text_width(line, FontSize::Px14) <= net_overlay_max_width(view));
             app.render_frame();
@@ -1837,13 +1837,43 @@ void run_way_back_tests() {
         ASSERT_FALSE(app.net()->desynced());
     } TEST_END();
 
+    TEST_CASE("Continue and Replace with Bot require separate majorities in a takeover room") {
+        const Captured output;
+        World w;
+        ASSERT_TRUE(w.server.start(w.now));
+        server::RoomSpec spec = held_spec("RA-508C", 3);
+        spec.bot_takeover = true;
+        spec.vote_after_ms = 5000;
+        spec.resume_countdown_ms = 10000;
+        ASSERT_TRUE(w.server.mgr->create_room(spec, w.server_now()).ok);
+        Application& app = w.start_app(w.config(scratch_dir("ra508c"), "RA-508C", "Ann"));
+        Machine& bob = w.join("Bob", "RA-508C");
+        Machine& cat = w.join("Cat", "RA-508C");
+        ASSERT_TRUE(w.run_until([&]() { return w.running({&bob, &cat}); }, 12000 + kPre));
+        make_dead(bob);
+        ASSERT_TRUE(w.server.cut_wire(1));
+        ASSERT_TRUE(w.run_until([&]() { return app.net_vote_buttons().no_bot.w > 0 && cat.net.pause_info().bot_vote; }, 12000));
+        click(app, app.net_vote_buttons().no_bot);
+        ASSERT_TRUE(cat.net.vote(false));
+        ASSERT_TRUE(w.run_until([&]() {
+            const auto vote = app.net_overlay_now().vote;
+            return vote.no_bot_pressed && vote.count == "Continue 1/2    Replace with Bot 1/2";
+        }, 3000));
+        ASSERT_TRUE(w.status("RA-508C").drops_by_vote == 0);
+        ASSERT_TRUE(cat.net.vote(false, true));
+        ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().resuming; }, 5000));
+        ASSERT_TRUE(w.status("RA-508C").taken_over == 0 && w.status("RA-508C").drops_by_vote == 1);
+        ASSERT_TRUE(w.run_until([&]() { return !app.net_overlay_now().modal && !app.net()->paused(); }, 12000));
+    } TEST_END();
+
     TEST_CASE("Disconnect modal offers a bot only for a takeover vote and clicking it seats the bot") {
         const Captured output;
         World w;
         ASSERT_TRUE(w.server.start(w.now));
         server::RoomSpec spec = held_spec("RA-508");
-        spec.vote_after_ms = 5000;
+        spec.max_pause_ms = server::kDemoMaxPauseMs;
         spec.bot_takeover = true;
+        spec.resume_countdown_ms = 10000;
         ASSERT_TRUE(w.server.mgr->create_room(spec, w.server_now()).ok);
         Application& app = w.start_app(w.config(scratch_dir("ra508"), "RA-508", "Ann"));
         Machine& bob = w.join("Bob", "RA-508");
@@ -1853,11 +1883,16 @@ void run_way_back_tests() {
         ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().modal; }, 4000));
         const auto initial = app.net_overlay_now();
         ASSERT_FALSE(initial.vote.open);
-        ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().vote.go_on == "F3 Replace with Bot"; }, 8000));
-        // The pause budget charges at least five seconds. At vote opening it can still show that first charge.
-        ASSERT_TRUE(w.run_until([&]() { return initial.countdown != app.net_overlay_now().countdown; }, 3000));
+        ASSERT_EQ(initial.countdown, std::string("9:55"));
+        w.run(27000);
+        ASSERT_FALSE(app.net_overlay_now().vote.open);
+        ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().vote.go_on == "F3 Replace with Bot"; }, 4000));
+        ASSERT_EQ(app.net_overlay_now().countdown, std::string("9:30"));
+        ASSERT_EQ(app.net_overlay_now().vote.no_bot, std::string("Continue"));
         click(app, app.net_vote_buttons().go_on);
-        ASSERT_TRUE(w.run_until([&]() { return w.status("RA-508").taken_over == 2 && !app.net_overlay_now().modal; }, 5000));
+        ASSERT_TRUE(w.run_until([&]() { return w.status("RA-508").taken_over == 2 && app.net_overlay_now().resuming; }, 5000));
+        ASSERT_TRUE(app.net_overlay_now().modal && app.net_overlay_now().countdown == "10" && !app.net_vote_buttons().open);
+        ASSERT_TRUE(w.run_until([&]() { return !app.net_overlay_now().modal && !app.net()->paused(); }, 12000));
     } TEST_END();
 
     TEST_CASE("RA5.1 The \"Get ready to play!\" Dialog Gives Way To A Pause: A Player Whose Link Is Cut Two Seconds After The Match Began (Three In The Room) Holds The Match Before Its First Turn; The Dialog Of Another Machine Closes At Once (It Would Take The Keys And Hide The Overlay), The Seat Is Named, The Vote Block Opens And F3 Votes, The Dialog Does Not Come Back, And The Match Goes On After The Vote") {
@@ -1880,7 +1915,7 @@ void run_way_back_tests() {
         ASSERT_FALSE(app.hud().is_match_start_modal_active());                                    // the dialog gave way in the moment of the pause
         ASSERT_EQ(app.sim().current_tick(), uint64_t{0});                                         // (the match has not begun to run: its first turn waits for the seat)
         ASSERT_TRUE(w.run_until([&]() { return !app.net_overlay_now().lines.empty(); }, 3000));
-        ASSERT_TRUE(begins(first_line(app), "Bob (Red) lost the connection, waiting 0:0"));
+        ASSERT_TRUE(begins(first_line(app), "Bob (Red) lost connection"));
         ASSERT_TRUE(w.run_until([&]() { return app.net_overlay_now().vote.open; }, 8000));
         ASSERT_TRUE(app.net_overlay_now().vote.count == "0 of 2 voted to continue");
         ASSERT_FALSE(app.hud().is_match_start_modal_active());
@@ -1941,7 +1976,7 @@ void run_way_back_tests() {
         make_dead(bob);
         ASSERT_TRUE(w.server.cut_wire(1));
         ASSERT_TRUE(w.run_until([&]() { return app.net()->paused() && !app.net_overlay_now().lines.empty(); }, 4000));
-        ASSERT_TRUE(begins(first_line(app), "Bob (Red) lost the connection, waiting 0:"));
+        ASSERT_TRUE(begins(first_line(app), "Bob (Red) lost connection"));
         ASSERT_EQ(app.rejoin_store()->entries().size(), size_t{1});
         const net::SeatKey key = app.rejoin_store()->entries()[0].key;
         quit_by_dialog(app);                                                                      // Ctrl+Q, Y
@@ -2266,6 +2301,8 @@ int make_shots(const std::string& out, bool wide) {
         World w;
         if (!w.server.start(w.now)) return 1;
         server::RoomSpec spec = held_spec("SHOT-1", 3);
+        spec.max_pause_ms = server::kDemoMaxPauseMs;
+        spec.bot_takeover = true;
         spec.vote_after_ms = 5000;
         spec.resume_countdown_ms = 10000;
         w.server.mgr->create_room(spec, w.server_now());
@@ -2278,7 +2315,7 @@ int make_shots(const std::string& out, bool wide) {
         w.server.cut_wire(1);
         w.run(2500);
         shot(app, out + "/01_a_seat_is_missing.bmp");
-        if (!w.run_until([&]() { return app.net_overlay_now().vote.open; }, 8000)) return 1;
+        if (!w.run_until([&]() { return app.net_overlay_now().vote.no_bot == "Continue"; }, 8000)) return 1;
         shot(app, out + "/02_the_vote.bmp");
         app.handle_key_down(key_event(SDLK_F3));
         w.run(300);
@@ -2287,7 +2324,7 @@ int make_shots(const std::string& out, bool wide) {
         w.run(300);
         shot(app, out + "/04_the_vote_f2.bmp");
         bob.net.set_link_maker_for_test(nullptr);
-        if (!w.run_until([&]() { return first_line(app).find(" is back: the match goes on in ") != std::string::npos; }, 20000)) return 1;
+        if (!w.run_until([&]() { return first_line(app).find(" is back") != std::string::npos; }, 20000)) return 1;
         shot(app, out + "/05_the_countdown.bmp");
     }
     {   // this machine's own link is cut

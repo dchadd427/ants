@@ -827,6 +827,7 @@ public:
         bool open{false};
         LayoutRect keep;
         LayoutRect go_on;
+        LayoutRect no_bot;
         LayoutRect leave;
     };
     NetVoteButtons net_vote_buttons() const;
