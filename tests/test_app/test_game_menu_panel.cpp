@@ -200,7 +200,9 @@ int test_menu_panel(int& checks) {
         Rig watch(true);
         size_t watch_tabs = 0;
         for (const Item& it : watch.items()) watch_tabs += it.part == Part::Tab ? 1u : 0u;
-        check(watch_tabs == 5, "a recording includes Game for screenshot settings");
+        check(watch_tabs == 5, "recordings include Game");
+        watch.tab(4);
+        check(find_item(watch.items(), Part::Word, gm::kAutoPlayPotg, 0) != nullptr, "Game offers highlight playback in recordings");
         check(rig.items().size() > 0 && Rig().panel.items().size() == list.size(), "the same walk gives the same places");
         GameMenuPanel closed(rig.host);
         check(closed.items().empty() && !closed.on_key(SDLK_ESCAPE, false) && !closed.on_mouse_down(10, 10, kLeft), "a panel that is closed has no places and takes nothing");
@@ -300,7 +302,7 @@ int test_menu_panel(int& checks) {
         }
     }
 
-    // ---- the Video section (Display mode, Resolution stepper, Graphics quality, Shadows) and Interface section (HUD, health, overlays, camera)
+    // ---- the Video section (Display mode, Resolution stepper, Graphics quality, Shadows) and Interface section (HUD, health, overlays, cursor)
     {
         Rig rig;
         rig.tab(1);
@@ -395,6 +397,8 @@ int test_menu_panel(int& checks) {
             for (const auto& ln : spy3d.lines) {
                 if (ln.text == "3840 x 2160 (Native)") saw_full_closed = true;
             }
+            check(std::none_of(spy3d.lines.begin(), spy3d.lines.end(), [](const auto& line) { return line.text == "NEW"; }),
+                  "3D tabs and settings have no stale NEW badges");
             check(saw_full_closed, "3D closed Resolution dropdown displays full '3840 x 2160 (Native)' without truncation");
 
             const std::vector<Item> s_items = small3d.items();
@@ -428,7 +432,7 @@ int test_menu_panel(int& checks) {
                   "Resolution dropdown is disabled in Borderless mode");
         }
 
-        // Interface tab (index 2): holds HUD, health, overlays, and camera rows
+        // Interface tab (index 2): holds HUD, health, overlays, and cursor rows
         rig.tab(2);
         check(rig.panel.tab() == 2, "a click on Interface opens it");
         std::vector<int> seen;
@@ -438,9 +442,9 @@ int test_menu_panel(int& checks) {
             }
             rig.panel.on_wheel(-1);
         }
-        const auto order = [&](int a, int b) { return std::find(seen.begin(), seen.end(), a) < std::find(seen.begin(), seen.end(), b); };
-        check(std::find(seen.begin(), seen.end(), gm::kShowFps) != seen.end() && std::find(seen.begin(), seen.end(), gm::kShowPing) != seen.end() && order(gm::kHealthChanges, gm::kShowFps) && order(gm::kShowFps, gm::kShowPing) && order(gm::kShowPing, gm::kZoomEnabled),
-              "Interface, scrolled: Show FPS, Show ping, Map zoom, in the table's order");
+
+        check(seen == std::vector<int>{gm::kAntHealth, gm::kHealthStyle, gm::kHealthChanges, gm::kShowFps, gm::kShowPing, gm::kCursorSize},
+              "Interface contains only the six HUD and cursor settings");
         // a choice: Hurt ants, All ants, Off: the word's index
         rig.panel.on_wheel(100);
         rig.host.sets.clear();
@@ -483,6 +487,7 @@ int test_menu_panel(int& checks) {
               find_item(scrolled_iface, Part::Word, gm::kGamepadGlyphs, 0) == nullptr,
               "Interface no longer contains controller settings");
         rig.tab(4);
+        rig.panel.on_wheel(-100);
         const std::vector<Item> list = rig.items();
         check(find_item(list, Part::Word, gm::kChat, 0) != nullptr &&
               find_item(list, Part::Button) == nullptr,
@@ -571,29 +576,32 @@ int test_menu_panel(int& checks) {
     // ---- the scroll: the rows that the well shows, the rows that it does not are not clickable
     {
         Rig rig;
-        rig.tab(2);
-        const std::vector<Item> top = rig.items();
-        const int rows_in_view = static_cast<int>(std::count_if(top.begin(), top.end(), [](const Item& it) { return it.part == Part::Word || it.part == Part::Button || it.part == Part::Slider; }));
-        check(rows_in_view > 0 && find_item(top, Part::Slider, gm::kCursorSize) == nullptr, "Interface: the first rows are in the well, the last one is below it (not a place to click)");
+        rig.tab(3);
+        check(find_item(rig.items(), Part::Slider, gm::kScroll) == nullptr, "Map scroll speed starts below the controls reference");
         rig.panel.on_wheel(1);
         check(rig.panel.scroll() == 0, "a wheel up at the top stays at the top");
-        for (int i = 0; i < 32; ++i) rig.panel.on_wheel(-1);
+        bool saw_scroll = false, saw_zoom = false;
+        for (int i = 0; i < 32; ++i) {
+            rig.panel.on_wheel(-1);
+            const auto items = rig.items();
+            saw_scroll = saw_scroll || find_item(items, Part::Slider, gm::kScroll) != nullptr;
+            saw_zoom = saw_zoom || find_item(items, Part::Word, gm::kZoomEnabled, 0) != nullptr;
+        }
         const int bottom = rig.panel.scroll();
-        const std::vector<Item> bot_items = rig.items();
-        const Item* chat_team = find_item(bot_items, Part::Word, gm::kChatFilter, 1);
-        const Item* potg_off = find_item(bot_items, Part::Word, gm::kAutoPlayPotg, 0);
-        check(bottom > 0 && chat_team != nullptr && potg_off != nullptr,
-              "scrolled to the end: Match chat and Auto-play Play of the Game are there");
+        check(bottom > 0 && saw_scroll && saw_zoom, "Controls exposes map scroll speed and zoom while scrolling");
+        rig.panel.on_wheel(-1);
+        check(rig.panel.scroll() == bottom, "...and no further");
+        rig.tab(4);
+        check(rig.panel.scroll() == 0, "another section starts at its top");
+        const auto game = rig.items();
+        const Item* chat_team = find_item(game, Part::Word, gm::kChatFilter, 1);
+        check(chat_team != nullptr, "Game offers Team only for Match chat");
         if (chat_team != nullptr) {
             rig.host.sets.clear();
             click(rig.panel, chat_team->rect);
             check(rig.host.sets.size() == 1 && rig.host.sets[0].id == gm::kChatFilter && rig.host.sets[0].value == 1 && rig.host.sets[0].save,
                   "clicking Team only sets kChatFilter to 1 and saves");
         }
-        rig.panel.on_wheel(-1);
-        check(rig.panel.scroll() == bottom, "...and no further");
-        rig.tab(0);
-        check(rig.panel.scroll() == 0, "another section starts at its top");
         // every place is inside the panel, and a row's places are inside the well
         bool inside = true;
         const LayoutRect panel = rig.panel.panel_rect();
@@ -674,6 +682,12 @@ int test_menu_panel(int& checks) {
         {   // the version row
             Rig rig;
             rig.tab(4);
+            rig.items();  // Measure Game before scrolling to the last row.
+            rig.panel.on_wheel(-100);
+            const auto bottom = rig.items();
+            check(find_item(bottom, Part::Word, gm::kScreenshotCursor, 1) != nullptr &&
+                      find_item(bottom, Part::Word, gm::kScreenshotFolder, 1) != nullptr,
+                  "Game scrolls to the screenshot cursor and folder controls");
             PanelSpy spy(arc);
             rig.panel.render(spy, 0);
             bool version = false;

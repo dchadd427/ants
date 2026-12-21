@@ -22,9 +22,9 @@ for tests/scripts/test_web_camera.sh) makes the parts that watch a replay run. N
     a phone on its side (844 x 390): the panel is the screen's height less the gutter and every button is on the screen; in fullscreen on a touch screen no Settings button is on the screen (there is no Esc either: fullscreen is left first), and it is back when it is left;
   * scrolling: in every section whose list is taller than the pane, at 1280 x 720, 1024 x 600 and 800 x 500 with a wheel, in fullscreen with a wheel (the stage cancels the wheel over its bars: not over the panel),
     and at 390 x 844 and 844 x 390 with a finger and a wheel, the pane can be moved to its end and the last row is then whole inside it (the Video section is taller than the pane on every computer);
-  * a recording (play.html?replay=...): the button is in the bar, Esc opens the panel with no Game section, the replay goes on meanwhile, "Back to the matches" asks nothing and leaves for the list;
+  * a recording (play.html?replay=...): the button is in the bar, Esc opens the panel with all five sections, the replay goes on meanwhile, "Back to the matches" asks nothing and leaves for the list;
   * the frame of a match page (the match page itself, with the door's answers made by the check, and "Show replay" pressed) at 1280 x 800, 1920 x 1080 and 390 x 844: the same Settings button in the bar of
-    the frame as on the recording's own page (before the picture's button), a click or Esc opens the same panel (Sound, Video, Controls, "Watching a replay", Resume and Back to the matches), the panel is
+    the frame as on the recording's own page (before the picture's button), a click or Esc opens the same panel (Sound, Video, Interface, Controls, Game, "Watching a replay", Resume and Back to the matches), the panel is
     whole inside the frame's window, Fullscreen makes the frame's stage fullscreen, and Back to the matches hides the replay (the match page stays where it is).
 
 Exit status 0: every check passed; 1: a check failed, or the browser or the page broke down during the check; 3: the check could not be made because the environment is not there; 2: a bad command line.
@@ -576,7 +576,7 @@ def phone(p, args, check):
         tab.save_shot(args.shots, "menu-phone-" + section)
     p.tab_to("controls")
     heads = tab.ev("[].map.call(document.querySelectorAll('.gm-gh'), function (h) { return h.textContent; }).join()")
-    check(heads == "TOUCH,KEYS", "the Controls list is the touch list on a touch screen (%s)" % heads)
+    check(heads == "TOUCH,GAMEPAD,KEYS,MAP & CONTROLLER", "the Controls list is the touch list on a touch screen (%s)" % heads)
     p.tab_to("video")
     rows = tab.ev("[].map.call(document.querySelectorAll('.gm-name'), function (h) { return h.textContent; }).join()")
     check("Fullscreen mouse" not in rows, "a touch screen has no Fullscreen mouse row")
@@ -902,7 +902,7 @@ def recording(p, args, check):
     s = p.state()
     check(s["open"] and s["where"] == 1, "Esc opens the panel over a recording (where %s)" % s["where"])
     tabs = tab.ev("[].map.call(document.querySelectorAll('[role=tab]'), function (t) { return t.textContent; }).join()")
-    check(tabs == "Sound,Video,Interface,Controls", "no Game section (%s)" % tabs)
+    check(tabs == "Sound,Video,Interface,Controls,Game", "recording includes Game (%s)" % tabs)
     check(tab.ev("document.querySelector('.gm-tag').textContent") == "Watching a replay" and tab.ev("document.querySelector('.gm-note').textContent") == "The replay keeps playing. Pause it with the bar.", "the tag and the note say what is watched")
     check(tab.ev("[].map.call(document.querySelectorAll('.gm-btns button'), function (t) { return t.textContent; }).join()") == "Resume,Back to the matches", "Resume and Back to the matches")
     tab.save_shot(args.shots, "menu-replay")
@@ -997,7 +997,7 @@ def frame_of_a_match_page(p, args, check):
         # the button opens the panel
         press("#settings-btn-bar", touch)
         s = fr()
-        check(s["open"] and s["tabs"] == "Sound,Video,Interface,Controls" and s["tag"] == "Watching a replay", "%s: the button opens the panel of a recording: Sound, Video, Interface, Controls (%s, %s)" % (label, s["tabs"], s["tag"]))
+        check(s["open"] and s["tabs"] == "Sound,Video,Interface,Controls,Game" and s["tag"] == "Watching a replay", "%s: the button opens the panel of a recording: Sound, Video, Interface, Controls, Game (%s, %s)" % (label, s["tabs"], s["tag"]))
         check(s["btns"] == "Resume,Back to the matches", "%s: Resume and Back to the matches (%s)" % (label, s["btns"]))
         check(inside(s["panel"], [0, 0, s["inner"][0], s["inner"][1]]) and inside(s["resume"], s["panel"]) and inside(s["back"], s["panel"]), "%s: the panel and its buttons are whole inside the frame's window (panel %s, window %s)" % (label, s["panel"], s["inner"]))
         check(all(a[1] <= b[0] + 0.5 for a, b in zip(s["head"], s["head"][1:])) and not any(h[2] for h in s["head"]), "%s: the pieces of the panel's header lie side by side, none over another or cut (%s)" % (label, s["head"]))

@@ -2443,7 +2443,7 @@ int main(int argc, char* argv[]) {
         v.app.shutdown();
     } TEST_END();
 
-    TEST_CASE("RA10.1 The settings menu in a recording: it is a screen that is watched (no Game section), Esc with nothing to cancel asks for it, Leave game asks nothing and goes back to the list, and the panel takes the input") {
+    TEST_CASE("RA10.1 The settings menu in a recording: it is a screen that is watched (Game without chat), Esc with nothing to cancel asks for it, Leave game asks nothing and goes back to the list, and the panel takes the input") {
         ASSERT_FALSE(bot_match().bytes.empty());
         Viewer v(bot_match().bytes);
         ASSERT_TRUE(v.ok);
@@ -2455,7 +2455,9 @@ int main(int argc, char* argv[]) {
         const std::string json = app.game_menu_describe();
         ASSERT_TRUE(json.find("\"key\":\"master\"") != std::string::npos);
         ASSERT_TRUE(json.find("\"key\":\"chat\"") == std::string::npos);
-        ASSERT_TRUE(json.find("\"id\":\"game\"") == std::string::npos);
+        ASSERT_TRUE(json.find("\"id\":\"game\"") != std::string::npos);
+        ASSERT_TRUE(json.find("\"key\":\"auto_play_potg\"") != std::string::npos);
+        ASSERT_TRUE(json.find("\"key\":\"chat_filter\"") == std::string::npos);
         int asked = 0;
         app.set_on_game_menu([&]() { ++asked; });
         press(app, SDLK_ESCAPE);

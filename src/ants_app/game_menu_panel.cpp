@@ -572,7 +572,7 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
             y += 6;
             const LayoutRect hdr_rect = s.rect(kWellX, y, kWellW, 24);
             if (renderer != nullptr && visible(hdr_rect)) {
-                t.text("CONTROLLER", left, y + 13, kGold, 11.0);
+                t.text("MAP & CONTROLLER", left, y + 13, kGold, 11.0);
                 t.fill(left, y + 17, right - left, 1, kRule);
             }
             y += 22;
@@ -914,12 +914,6 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                 t.fill(kSideX3D + 4, uy + 1, kSideW3D - 5, 1, ColorRGBA{255, 255, 255, active ? uint8_t{28} : uint8_t{18}});
             }
             t.text(sections_[i].label, kSideX3D + 15, uy + 22, active ? kGold3D : (hov ? ColorRGBA{255, 255, 255, 255} : kTextSecondary3D), 13.5, 0);
-            if (sections_[i].section == game_menu::Section::Interface) {
-                const int32_t bx = kSideX3D + kSideW3D - 36;
-                t.fill(bx, uy + 10, 28, 13, ColorRGBA{52, 40, 16, 232});
-                t.outline(bx, uy + 10, 28, 13, ColorRGBA{240, 188, 86, 185});
-                t.text("NEW", bx + 14, uy + 20, kGold3D, 8.0, 1);
-            }
         }
     }
 
@@ -948,7 +942,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
             y += 8;
             const LayoutRect hdr_rect = s.rect(kWellX3D, y, kWellW3D, 24);
             if (renderer != nullptr && visible(hdr_rect)) {
-                t.text("CONTROLLER", left, y + 13, kGold3D, 11.0);
+                t.text("MAP & CONTROLLER", left, y + 13, kGold3D, 11.0);
                 t.fill(left, y + 17, right - left, 1, kDivider3D);
             }
             y += 23;
