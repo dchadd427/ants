@@ -139,6 +139,7 @@ void CommanderBot::State::assess_food(const BotView& v) {
             std::none_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
                 return a.tile.chebyshev_dist(p.anchor) <= 5;
             });
+        if (z.open && !covered && !race_reserves && !opening_race && !z.opposition) continue;
         if (!z.open || yield || covered) limits[p.index] = 0;
         // A large stack of cheap bites can otherwise crowd out both rich routes.
         else if (race_reserves && z.neutral && p.value < rich_bite) limits[p.index] = 0;
@@ -153,6 +154,8 @@ void CommanderBot::State::assess_food(const BotView& v) {
         } else if (best >= 0 && z.ratio < 55 && v.score() >= 200 &&
                    info->approach[v.seat()].cost >= frontier_cost && z.power == 0) limits[p.index] = 0;
     }
+    // Short-handed crews cannot afford to leave a reachable route unused.
+    if (opening_crew <= 4 && map.piles().size() > 2) limits.clear();
     harvest.set_pile_limits(limits);
 }
 
@@ -175,7 +178,7 @@ void CommanderBot::State::command(const BotView& v) {
         const auto hats = std::count_if(map.powerups().begin(), map.powerups().end(), [&](const PowerUpInfo& p) {
             return p.type == Type::Combat && p.approach[v.seat()].reachable();
         });
-        can_escort = ready + hats >= 2;
+        escort_opening = ready + hats >= 2;
     }
     if (!brawl) {
         std::vector<Tile> obstacles;
@@ -208,7 +211,7 @@ void CommanderBot::State::command(const BotView& v) {
             return path.reachable() && path.cost < 700;
         });
         // A temporary launch bomb on an island is not a map minefield.
-        if (opening && sealed) can_escort = false;
+        if (opening && sealed) escort_opening = false;
         if (opening) minefield = sealed && gates.bomb_cell_count() > 0;
         tactics.gate_map = sealed && minefield;
         if (opening && sealed && !minefield) {
@@ -240,6 +243,10 @@ void CommanderBot::State::command(const BotView& v) {
         if (bridge.x >= 0) break;
     }
     if (!brawl) assess_food(v);
+    // Give a contested squad time to reach its formation before reallocating.
+    // Actual casualties, interrupted casts and raids can still force an early look.
+    if (!sealed && ((!long_haul && escort_opening) || (v.ally() < sim::MAX_PLAYERS && opening_crew > 4)))
+        next_plan += params.cadence;
     leader = sim::MAX_PLAYERS;
     int32_t loot = 0;
     for (uint8_t team = 0; team < sim::MAX_PLAYERS; ++team) {
@@ -254,7 +261,7 @@ void CommanderBot::State::command(const BotView& v) {
             return e.team != v.ally() && e.type == Type::Thief &&
                 e.tile.chebyshev_dist(hill.raid) <= 8;
         }));
-    if (danger) defend_until = v.tick() + 240;
+    if (danger) defend_until = std::max(defend_until, v.tick() + 240);
     const bool blocked = fire.x >= 0 || mine.x >= 0;
     const bool empty = v.piles().empty();
     CommanderPlan::Scores scores{
@@ -265,7 +272,7 @@ void CommanderBot::State::command(const BotView& v) {
     };
     // Preserve paired escort assignments. Elsewhere the style bonuses stay
     // below active defense and decisive endgames even with Easy jitter.
-    if (!brawl && !can_escort) {
+    if (!brawl && !escort_opening) {
         if (style == CommanderStyle::Eco && !empty && !sealed && !scarce)
             scores[static_cast<size_t>(ColonyGoal::Economy)] += 55;
         if (style == CommanderStyle::Raider && loot > 0)
@@ -321,7 +328,7 @@ void CommanderBot::State::command(const BotView& v) {
     contested = !brawl && !sealed && std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
         if (e.team == v.ally() || !e.hp) return false;
         if (e.holding || e.carried_points) return true;
-        if (can_escort && std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
+        if (escort_opening && std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
             return a.type == Type::Combat && a.tile.chebyshev_dist(e.tile) <= 3;
         })) return true;
         return std::any_of(zones.begin(), zones.end(), [&](const auto& entry) {
@@ -329,12 +336,20 @@ void CommanderBot::State::command(const BotView& v) {
         });
     });
     if (contested) budget.fighters = 3;
-    if (hill.present && !sealed && !brawl && (can_escort || contested || danger)) {
-        for (const auto t : east_tiles(hill)) {
-            if (!bomb_ground(v.grid(), t)) continue;
-            fire = t;
-            budget.fire = 1;
-            break;
+    // Once construction begins, a quiet look must not release the keeper.
+    const auto ring = east_tiles(hill);
+    const bool partial = std::any_of(ring.begin(), ring.end(), [&](Tile t) { return v.grid().has_fire_at(t); });
+    maintain_wall |= hill.present && !brawl && !sealed && (partial || thefts || danger);
+    repairing = false;
+    if (!sealed && hill.present && !brawl && (maintain_wall || contested || escort_opening)) {
+        for (const auto t : ring) {
+            if (v.grid().has_fire_at(t)) continue;
+            if (bomb_ground(v.grid(), t)) {
+                fire = t;
+                repairing = maintain_wall;
+                budget.fire = 1;
+                break;
+            }
         }
     }
     if (long_haul) budget.thieves = 0;
@@ -350,7 +365,8 @@ void CommanderBot::State::allocate(const BotView& v, Budget budget) {
     auto fill = [&](Role role, Type type, size_t count, bool any) {
         for (int pass = 0; pass < 2; ++pass) {
             for (const auto& a : v.mine()) {
-                if (!count || roster.count(a.id) || (!any && type != a.type)) continue;
+                if (!count || members[a.id].recovering || roster.count(a.id) || (!any && type != a.type)) continue;
+                if (role == Role::Assault && a.type == Type::Worker && !v.piles().empty() && a.hp <= 4) continue;
                 const bool incumbent = members[a.id].role == role;
                 if ((pass == 0) != incumbent || (!incumbent && (a.holding || a.carried_points > 0))) continue;
                 roster.emplace(a.id, role);
@@ -363,17 +379,19 @@ void CommanderBot::State::allocate(const BotView& v, Budget budget) {
     fill(Role::Bomber, Type::Bomber, budget.bombers, false);
     fill(Role::Fire, Type::Fire, budget.fire, false);
     fill(Role::Swimmer, Type::Swimmer, budget.swimmers, false);
-    // Form a complete team or keep the spare ant working until a partner is available.
+    // A single defender can still intercept a thief.
     const auto vacancies = fill(Role::Assault, Type::Combat, budget.fighters, brawl);
-    if (!brawl && budget.fighters && v.piles().empty())
-        fill(Role::Assault, Type::Worker, vacancies, false);
-    if (!brawl && std::count_if(roster.begin(), roster.end(), [](const auto& p) { return p.second == Role::Assault; }) == 1) {
+    const bool understaffed = plan.goal == ColonyGoal::Defend && vacancies == budget.fighters && thefts >= 2;
+    if (!brawl && budget.fighters && (v.piles().empty() || understaffed))
+        fill(Role::Assault, Type::Worker, v.piles().empty() ? vacancies : 1, false);
+    const auto fighters = std::count_if(roster.begin(), roster.end(), [](const auto& p) { return p.second == Role::Assault; });
+    if (!brawl && plan.goal != ColonyGoal::Defend && fighters == 1) {
         for (auto& p : roster) if (p.second == Role::Assault) p.second = Role::Economy;
     }
     for (const auto& a : v.mine()) {
         auto& m = members[a.id];
         const Role wanted = roster[a.id];
-        if (wanted == m.role || m.action == Action::Heal || m.action == Action::Return || m.action == Action::Plant) continue;
+        if (wanted == m.role || m.recovering || m.action == Action::Heal || m.action == Action::Return || m.action == Action::Plant) continue;
         if (m.role == Role::Assault && phase != SquadPhase::Assemble) {
             phase = SquadPhase::Withdraw;
             continue;

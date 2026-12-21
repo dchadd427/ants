@@ -29,7 +29,7 @@ struct CommanderBot::State {
         Action action{Action::Harvest};
         Tile site{-1, -1};
         uint64_t retry{}, idle_since{};
-        bool waiting{}, heal_bite{};
+        bool waiting{}, heal_bite{}, recovering{};
         int retreat_hp{};
     };
     struct Budget {
@@ -102,7 +102,12 @@ struct CommanderBot::State {
     GateTask doorway;
     BridgeHeadOnTask headon{24, tactics};
     StripTask strip{25, tactics};
-    bool contested{}, connected{}, can_escort{};
+    bool contested{}, connected{}, escort_opening{}, can_escort{};
+    bool maintain_wall{}, repairing{};
+    int32_t last_score{};
+    unsigned thefts{};
+    void update_defense(const BotView& v);
+    bool repair(const BotView& v, Orders& out);
     bool guide{}, staffed{}, ferrying{};
     std::vector<Tile> home_span;
     uint64_t next_repair{};

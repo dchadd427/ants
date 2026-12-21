@@ -220,6 +220,109 @@ void run_commander_tests() {
         ASSERT_TRUE(first.ants.front() != worker && first.ants.back() != worker);
     } TEST_END();
 
+    TEST_CASE("Commander repairs all three fire tiles after an interrupted approach and a later gap") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        sim.set_player_score(0, 300);
+        const auto keeper = sim.spawn_unit(0, sim::AntType::Fire, {9, 7});
+        const auto thief = sim.spawn_unit(1, sim::AntType::Thief, {15, 6});
+        add_pile(sim, 24, 18, 20, 5);
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.tick();
+        sim.kill_unit(thief);
+        rig.run(4);
+        ASSERT_TRUE(rig.proposed_count(CommandType::GroupSpecial) >= 1);
+        sim.issue_move_order(keeper, {15, 10});
+        rig.run(500);
+        for (int y = 5; y <= 7; ++y) ASSERT_TRUE(sim.grid().has_fire_at({8, y}));
+        ASSERT_TRUE(rig.proposed_count(CommandType::GroupSpecial) >= 4);
+        sim.grid_mut().clear_firewall(8, 6);
+        rig.run(300);
+        for (int y = 5; y <= 7; ++y) ASSERT_TRUE(sim.grid().has_fire_at({8, y}));
+    } TEST_END();
+
+    TEST_CASE("Commander steps off the last gap before igniting it") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        sim.grid_mut().place_firewall(8, 5, 0);
+        sim.grid_mut().place_firewall(8, 7, 0);
+        sim.spawn_unit(0, sim::AntType::Fire, {8, 6});
+        sim.spawn_unit(1, sim::AntType::Worker, {44, 44});
+        add_pile(sim, 24, 18, 20, 5);
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.run(180);
+        for (int y = 5; y <= 7; ++y) ASSERT_TRUE(sim.grid().has_fire_at({8, y}));
+    } TEST_END();
+
+    TEST_CASE("Commander breaks a losing trade at six HP and leaves a knockback edge earlier") {
+        for (bool water : {false, true}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            if (water) sim.set_terrain(14, 15, sim::TERRAIN_WATER);
+            const auto hurt = sim.spawn_unit(0, sim::AntType::Combat, {15, 15});
+            sim.spawn_unit(0, sim::AntType::Combat, {15, 16});
+            sim.spawn_unit(1, sim::AntType::Combat, {18, 15});
+            add_pile(sim, 12, 18, 20, 5);
+            Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+            rig.tick();
+            ASSERT_TRUE(rig.proposed_count(CommandType::GroupAttack) == 1);
+            sim.get_unit(hurt).hp = water ? 8 : 6;
+            rig.run(30);
+            bool retreat = false, regroup = false;
+            for (size_t i = 1; i < rig.proposed.size(); ++i) {
+                const auto& c = rig.proposed[i].second;
+                ASSERT_TRUE(c.type != CommandType::GroupAttack);
+                if (c.type == CommandType::GroupMove && (c.ants.front() != hurt || c.ants.size() == 2)) regroup = true;
+                if (c.type == CommandType::GroupMove && c.tile_x == 5 && c.tile_y == 5 &&
+                    std::find(c.ants.begin(), c.ants.end(), hurt) != c.ants.end()) retreat = true;
+            }
+            ASSERT_TRUE(retreat && regroup);
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander keeps a singleton on defense after losing half the escort") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        const auto lost = sim.spawn_unit(0, sim::AntType::Combat, {10, 8});
+        const auto guard = sim.spawn_unit(0, sim::AntType::Combat, {10, 7});
+        sim.spawn_unit(1, sim::AntType::Thief, {14, 6});
+        add_pile(sim, 12, 18, 20, 5);
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.tick();
+        ASSERT_TRUE(rig.as<CommanderBot>().goal() == ColonyGoal::Defend);
+        sim.kill_unit(lost);
+        rig.run(90);
+        bool intercept = false;
+        for (const auto& entry : rig.proposed) {
+            const auto& c = entry.second;
+            if (c.type == CommandType::GroupAttack && c.ants.size() == 1 && c.ants.front() == guard) intercept = true;
+        }
+        ASSERT_TRUE(intercept);
+    } TEST_END();
+
+    TEST_CASE("Commander diverts a healthy worker after repeated raids without a Combat hat") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        sim.set_player_score(0, 500);
+        sim.set_player_score(1, 0);
+        const auto worker = sim.spawn_unit(0, sim::AntType::Worker, {12, 9});
+        sim.spawn_unit(1, sim::AntType::Thief, {9, 6});
+        add_pile(sim, 24, 18, 20, 5);
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.tick();
+        sim.set_player_score(0, 450);
+        rig.tick();
+        sim.set_player_score(0, 400);
+        rig.run(90);
+        ASSERT_TRUE(rig.as<CommanderBot>().goal() == ColonyGoal::Defend);
+        bool intercepted = false;
+        for (const auto& entry : rig.proposed) {
+            const auto& c = entry.second;
+            if (entry.first > 2 && c.type == CommandType::GroupAttack && c.ants.front() == worker) intercepted = true;
+        }
+        ASSERT_TRUE(intercepted);
+    } TEST_END();
+
     TEST_CASE("Commander Arena. Two different selections on one tick count once, a group click is legal") {
         CantGoTally tally;
         Orders orders;

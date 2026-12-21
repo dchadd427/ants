@@ -162,6 +162,18 @@ bool CommanderBot::State::valid_click(const BotView& v, const Intent& intent) co
         for (const auto id : c.ants) {
             const auto it = std::find_if(v.mine().begin(), v.mine().end(), [id](const AntView& a) { return a.id == id; });
             if (it == v.mine().end() || !it->takes_orders()) return reject("unavailable");
+            const auto member = members.find(id);
+            if (member != members.end()) {
+                const auto& m = member->second;
+                if (m.recovering && (c.type != Kind::GroupMove || intent.priority != Priority::Urgent)) return reject("recovering");
+                if (repairing && m.role == Role::Fire && !it->holding && !it->carried_points &&
+                    t != v.map()->hill(v.seat()).entrance) {
+                    const auto ring = east_tiles(v.map()->hill(v.seat()));
+                    const bool ignite = c.type == Kind::GroupSpecial && std::find(ring.begin(), ring.end(), t) != ring.end();
+                    const bool aside = c.type == Kind::GroupMove && intent.priority == Priority::Urgent;
+                    if (!ignite && !aside) return reject("wall");
+                }
+            }
             if (id != active_pilot && pilot(id)) return reject("pilot");
             if (connected && (it->holding || it->carried_points) && it->state == sim::UnitState::Walking)
                 return reject("returning");
@@ -250,7 +262,9 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
     if (fate != Fate::Sent) {
         for (auto id : c.ants) {
             auto it = s.members.find(id);
-            if (it != s.members.end()) it->second.action = State::Action::Harvest;
+            if (it == s.members.end()) continue;
+            if (it->second.action == State::Action::Ignite) it->second.retry = 0;
+            it->second.action = State::Action::Harvest;
         }
         s.march_again = 0;
         return;
@@ -325,6 +339,7 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
             if (a.idle() && !a.holding && !v.has_pending_path(a.id)) ++stats.bomber_idle;
         }
     }
+    update_defense(v);
     if (v.tick() >= next_plan) command(v);
     if (pending || v.tick() < next_click) return;
     const auto& home = v.map()->hill(v.seat());
@@ -332,20 +347,23 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         auto& m = members[a.id];
         if (a.idle() && v.tick() >= m.retry && (m.action == Action::Ignite || m.action == Action::Extinguish ||
             m.action == Action::Bridge)) m.action = Action::Harvest;
-        if (can_escort) m.retreat_hp = 3;
+        if (escort_opening) m.retreat_hp = 3;
         else if (!m.retreat_hp) m.retreat_hp = 2 + static_cast<int>(rng.below(3));
-        const bool finish_hit = !can_escort && std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
+        const bool finish_hit = !m.recovering && !escort_opening && std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
             return e.team != v.ally() && e.hp && e.hp <= 2 && a.tile.chebyshev_dist(e.tile) <= 1;
         });
-        if (m.action == Action::Heal && (a.hp > m.retreat_hp || finish_hit)) m.action = Action::Harvest;
-        if (!a.takes_orders() || a.holding || a.hp > m.retreat_hp || finish_hit || !home.present || !v.hill_enterable()) continue;
+        const bool retreat = m.recovering || (a.hp <= m.retreat_hp && !finish_hit);
+        if (!retreat && m.action == Action::Heal) m.action = Action::Harvest;
+        if (!retreat || !a.takes_orders() || a.holding || !home.present || !v.hill_enterable()) continue;
         const bool chased = std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
             return e.team != v.ally() && e.hp && a.tile.chebyshev_dist(e.tile) <= 4;
         });
+        const bool regroup = m.recovering && a.hp == 10;
+        if (regroup && a.tile.chebyshev_dist(home.queue) <= 3) continue;
         if (m.action == Action::Heal && !a.idle() && !(m.heal_bite && chased)) continue;
-        Tile destination = home.entrance;
+        Tile destination = regroup ? home.queue : home.entrance;
         if (!v.bombs().empty() && !heal_route(v, a, destination)) continue;
-        if (!chased && m.action != Action::Heal && destination == home.entrance) {
+        if (!m.recovering && !chased && m.action != Action::Heal && destination == home.entrance) {
             const auto bite = heal_food(v, a);
             if (bite.x >= 0) {
                 Orders snack;
@@ -357,11 +375,23 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
                 }
             }
         }
+        std::vector<uint32_t> patients{a.id};
+        if (m.recovering && v.bombs().empty()) {
+            for (const auto& partner : v.mine()) {
+                const auto& other = members[partner.id];
+                if (partner.id == a.id || !other.recovering || other.action == Action::Heal ||
+                    !partner.takes_orders() || partner.holding || patients.size() >= profile.max_ants_per_command) continue;
+                patients.push_back(partner.id);
+                destination = home.entrance;
+            }
+        }
         Orders heal;
-        heal.move({a.id}, destination, Priority::Urgent);
+        heal.move(patients, destination, Priority::Urgent);
         if (issue(v, out, heal.intents().front())) {
-            m.action = Action::Heal;
-            m.heal_bite = false;
+            for (auto id : patients) {
+                members[id].action = Action::Heal;
+                members[id].heal_bite = false;
+            }
             return;
         }
     }
@@ -402,6 +432,10 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         active_pilot = 0;
         if (sent || job.pilot) return;
     }
+    // After repeated raids the keeper gets the first click, even before recruitment.
+    if (thefts >= 2 && repair(v, out)) return;
+    if (escort_opening && !sealed && !can_escort && pickup(v, out)) return;
+    if (thefts < 2 && repair(v, out)) return;
     if (contact(v, out) || claim_adjacent(v, out)) return;
     if (team && (sealed || connected) && dispatch_task(support, v, out)) return;
     if (team && assist(v, out)) return;
@@ -459,10 +493,10 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     }
     if (!sealed && v.ally() < sim::MAX_PLAYERS && team_supplies(v, out)) return;
     // Dedicated escort and long-haul openings already recruit their own scouts.
-    if (!sealed && !minefield && ((!can_escort && !long_haul) || v.ally() < sim::MAX_PLAYERS) && utility(v, out)) return;
+    if (!sealed && !minefield && ((!escort_opening && !long_haul) || v.ally() < sim::MAX_PLAYERS) && utility(v, out)) return;
     if (reset_trapped(v, out)) return;
     if (sealed && minefield && pocket(v, out)) return;
-    if (!can_escort && hunt(v, out)) return;
+    if (!escort_opening && hunt(v, out)) return;
     if (raid.x >= 0) {
         for (const auto& a : v.mine()) {
             if (a.type != Type::Thief || a.holding || a.carried_points || !a.idle() || v.has_pending_path(a.id)) continue;
@@ -664,7 +698,8 @@ void CommanderBot::State::economy(const BotView& v, Orders& out) {
         auto& m = members[a.id];
         if (a.holding || a.carried_points || assignment(a.id) != m.role) continue;
         const bool fetching = (long_haul || crossing.active()) && v.tick() < m.retry;
-        if ((minefield && a.hp <= GateInfo::kBombHp) || (lockout && (a.type == Type::Combat || a.type == Type::Fire || a.type == Type::Swimmer)) ||
+        if ((repairing && m.role == Role::Fire) || m.recovering ||
+            (minefield && a.hp <= GateInfo::kBombHp) || (lockout && (a.type == Type::Combat || a.type == Type::Fire || a.type == Type::Swimmer)) ||
             (pursuit && a.type == Type::Swimmer) ||
             (m.role == Role::Assault && (contested || defend_until > v.tick())) || m.action != Action::Harvest || fetching) ledger.take(a.id, reserved);
     }

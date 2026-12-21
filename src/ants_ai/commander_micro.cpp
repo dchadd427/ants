@@ -43,6 +43,7 @@ bool CommanderBot::State::assist(const BotView& v, Orders& out) {
     const auto& hill = v.map()->hill(v.ally());
     const auto ready = [&](const AntView& a) {
         return a.takes_orders() && !a.holding && !a.carried_points && !pilot(a.id) &&
+               !(repairing && members[a.id].role == Role::Fire) && !members[a.id].recovering &&
                members[a.id].action == Action::Harvest && !v.has_pending_path(a.id);
     };
     // While a crossing needs crews, leave field fights to the local support task.
@@ -372,7 +373,7 @@ bool CommanderBot::State::claim_adjacent(const BotView& v, Orders& out) {
                     return p.tile == r.swimmer || p.tile == r.bomber;
                 })) continue;
             if (v.ally() >= sim::MAX_PLAYERS && p.kind != Type::Swimmer && !v.piles().empty() &&
-                (can_escort || long_haul || minefield || ledger.owner(a.id) == harvest.id())) continue;
+                (escort_opening || long_haul || minefield || ledger.owner(a.id) == harvest.id())) continue;
             const bool swim = p.kind == Type::Swimmer && water && (sealed || connected || crossing.active());
             if (a.type != Type::Worker && !(swim && a.type == Type::Bomber && !minefield)) continue;
             if (!swim && !(p.kind == Type::Combat && demand.fighters) &&
@@ -438,12 +439,92 @@ bool CommanderBot::State::hunt(const BotView& v, Orders& out) {
     return true;
 }
 
+void CommanderBot::State::update_defense(const BotView& v) {
+    const auto& home = v.map()->hill(v.seat());
+    if (!home.present || v.game_mode() == sim::GameMode::Kills187) return;
+    if (v.score() < last_score && std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
+        return e.team != v.ally() && e.type == Type::Thief && e.tile.chebyshev_dist(home.raid) <= 2;
+    })) {
+        ++thefts;
+        defend_until = v.tick() + (thefts >= 2 ? 900 : 300);
+        next_plan = 0;
+    }
+    last_score = v.score();
+
+    // Evaluate damage even while another selection owns the next click.
+    // Recovery stays latched through knockback and the walk home.
+    bool regroup = false;
+    int ready = 0;
+    for (const auto& a : v.mine()) {
+        auto& m = members[a.id];
+        if (m.action == Action::Ignite && (v.grid().has_fire_at(m.site) ||
+            a.state == sim::UnitState::Knockback || a.state == sim::UnitState::CantGo ||
+            (!pending && !v.has_pending_path(a.id) && a.state != sim::UnitState::Walking &&
+             a.state != sim::UnitState::PlacingFire))) {
+            m.action = Action::Harvest;
+            m.retry = next_plan = 0;
+        }
+        if (a.type != Type::Combat) continue;
+        if (a.hp == 10) m.recovering = false;
+        if (a.hp < 10 && v.hill_enterable()) {
+            int opponents = 0;
+            for (const auto& e : v.others()) {
+                if (e.team != v.ally() && e.hp && a.tile.chebyshev_dist(e.tile) <= 3)
+                    opponents += strength(e);
+            }
+            int backup = 0;
+            for (const auto& ally : v.mine()) {
+                if (ally.id != a.id && ally.type == Type::Combat && ally.tile.chebyshev_dist(a.tile) <= 2)
+                    backup += strength(ally) / 3;
+            }
+            const bool edge = opponents && on_hazard_edge(v.grid(), a.tile, a.type);
+            m.recovering |= a.hp <= 3 || (a.hp <= 6 && opponents >= strength(a) + backup) || (edge && a.hp <= 8);
+        }
+        regroup |= m.recovering && m.role == Role::Assault;
+        if (!m.recovering && !a.holding && !a.carried_points && a.takes_orders()) ++ready;
+    }
+    if (regroup) {
+        phase = SquadPhase::Withdraw;
+        target = 0;
+        for (const auto& a : v.mine()) {
+            auto& m = members[a.id];
+            if (a.type == Type::Combat && m.role == Role::Assault) m.recovering = true;
+        }
+    }
+    if (can_escort && ready < 2 && (v.ally() >= sim::MAX_PLAYERS || opening_crew > 4)) next_plan = 0;
+    can_escort = ready >= 2 && !regroup;
+}
+
+bool CommanderBot::State::repair(const BotView& v, Orders& out) {
+    if (!repairing) return false;
+    for (const auto& a : v.mine()) {
+        auto& m = members[a.id];
+        if (m.role != Role::Fire || a.type != Type::Fire || !a.takes_orders() || a.holding ||
+            a.carried_points || m.action != Action::Harvest || v.has_pending_path(a.id)) continue;
+        for (const auto t : east_tiles(v.map()->hill(v.seat()))) {
+            if (!bomb_ground(v.grid(), t)) continue;
+            if (t == a.tile) {
+                if (!a.idle()) continue;
+                for (int dy : {0, -1, 1}) {
+                    Tile step{t.x + 1, t.y + dy};
+                    if (!bomb_ground(v.grid(), step)) continue;
+                    Orders aside;
+                    aside.move({a.id}, step, Priority::Urgent);
+                    if (issue(v, out, aside.intents().front())) return true;
+                }
+            } else if (cast(v, out, a, m, t, Action::Ignite)) return true;
+        }
+    }
+    return false;
+}
+
 bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters) {
     const AntView* prey = nullptr;
     int32_t best = 100000;
     for (const auto& e : v.others()) {
         if (e.team == v.ally() || !e.hp || e.state == sim::UnitState::Knockback ||
             e.state == sim::UnitState::EnteringBase || e.state == sim::UnitState::Drowning) continue;
+        if (plan.goal == ColonyGoal::Defend && e.tile.chebyshev_dist(v.map()->hill(v.seat()).raid) > 14) continue;
         // Knockback can split the formation. Retarget from the nearest
         // available escort, giving a carrier a six-tile head start.
         int distance = 10000;
@@ -457,7 +538,7 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
         }
     }
     if (!prey) {
-        if (v.others().empty()) phase = SquadPhase::Withdraw;
+        if (v.others().empty() || plan.goal == ColonyGoal::Defend) phase = SquadPhase::Withdraw;
         return false;
     }
     std::vector<uint32_t> pack;
@@ -480,6 +561,7 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
     const bool brawl = v.game_mode() == sim::GameMode::Kills187;
     for (const auto& a : v.mine()) {
         if (members[a.id].role != Role::Assault) continue;
+        if (members[a.id].recovering) continue;
         if (members[a.id].action == Action::Heal || a.holding || a.carried_points) {
             if (!brawl) {
                 phase = SquadPhase::Assemble;
@@ -496,6 +578,19 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
     }
     const auto& home = v.map()->hill(v.seat());
     const Tile lead = fighters.front()->tile;
+    if (!brawl && plan.goal == ColonyGoal::Defend && pack.size() == 1 && phase != SquadPhase::Withdraw) {
+        for (const auto& e : v.others()) {
+            if (!e.hp || e.team == v.ally() || e.tile.chebyshev_dist(home.raid) > 8 ||
+                (e.type != Type::Thief && lead.chebyshev_dist(e.tile) > 3)) continue;
+            if (target == e.id && !fighters.front()->idle() && lead.chebyshev_dist(e.tile) > 1) return false;
+            Orders strike;
+            strike.attack(pack, e.tile, Priority::Urgent, true);
+            if (issue(v, out, strike.intents().front())) {
+                target = e.id;
+                return true;
+            }
+        }
+    }
     const bool duel = brawl && fighters.size() == 1;
     if (pack.size() < 2 && !duel) phase = SquadPhase::Withdraw;
     if (v.tick() < march_again && (phase != SquadPhase::Move ||
@@ -646,6 +741,7 @@ bool CommanderBot::State::thief(const BotView& v, Orders& out, const AntView& a,
 }
 
 bool CommanderBot::State::firefighter(const BotView& v, Orders& out, const AntView& a, Member& m) {
+    if (repairing) return false;
     if (plan.goal == ColonyGoal::Breach) {
         return cast(v, out, a, m, v.grid().has_fire_at(fire) ? fire : Tile{-1, -1}, Action::Extinguish);
     }
@@ -719,20 +815,20 @@ bool CommanderBot::State::pickup(const BotView& v, Orders& out) {
     const AntView* worker = nullptr;
     int32_t distance = 1000000;
     for (const auto& p : v.powerups()) {
-        if (!can_escort && p.kind == Type::Combat && defend_until <= v.tick() && earliest_enemy_contact_ticks(v, p.tile, 60) > 60 &&
+        if (!escort_opening && p.kind == Type::Combat && defend_until <= v.tick() && earliest_enemy_contact_ticks(v, p.tile, 60) > 60 &&
             !std::any_of(zones.begin(), zones.end(), [](const auto& entry) {
                 return entry.second.frontier || entry.second.opposition > 0;
             })) continue;
         const bool disarm = p.kind == Type::Bomber && mine.x >= 0 && v.grid().has_bomb_at(mine);
         // When every pile is a long trip, raid as soon as there is a bank to contest.
-        const bool opportunist = style == CommanderStyle::Thief && !can_escort && !crossing.active();
+        const bool opportunist = style == CommanderStyle::Thief && !escort_opening && !crossing.active();
         const bool steal = p.kind == Type::Thief && (long_haul || opportunist || plan.goal == ColonyGoal::Endgame) && raid.x >= 0;
         if (p.kind != Type::Fire && p.kind != Type::Swimmer && p.kind != Type::Combat && !disarm && !steal) continue;
         if ((!long_haul && pickup_after[p.kind] > v.tick()) || p.standing_team != 255 || (p.kind == Type::Swimmer && islands.channels().empty()) ||
             (p.kind == Type::Fire && fire.x < 0 && raid.x < 0)) continue;
         if (std::count_if(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
             return a.type == p.kind;
-        }) >= (p.kind == Type::Swimmer ? 4 : p.kind == Type::Combat ? 3 : 1)) continue;
+        }) >= (p.kind == Type::Swimmer ? 4 : p.kind == Type::Combat ? (v.ally() < sim::MAX_PLAYERS ? 3 : 2) : 1)) continue;
         if (long_haul && std::any_of(members.begin(), members.end(), [&](const auto& m) {
             return m.second.retry > v.tick() && m.second.site.chebyshev_dist(p.tile) <= 2;
         })) continue;
