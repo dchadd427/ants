@@ -55,6 +55,8 @@ void CommanderBot::State::assess_food(const BotView& v) {
     for (const auto& a : v.mine()) last_seen[a.id] = a.tile;
     for (auto& entry : zones) entry.second.open = false;
     limits.clear();
+    constexpr int rich_bite = 25;
+    bool has_reserve = false, rich_center = false;
     escort = fallback = Tile{-1, -1};
     int best = -1, nearest = 10000, frontier_cost = 0;
     uint64_t units = 0, initial = 0;
@@ -67,8 +69,11 @@ void CommanderBot::State::assess_food(const BotView& v) {
         z.anchor = p.anchor;
         const int own = p.anchor.chebyshev_dist(home.entrance);
         int other = 10000;
+        z.enemy_closer = false;
         for (uint8_t i = 0; i < sim::MAX_PLAYERS; ++i) {
             if (i == v.seat() || i == v.ally() || v.rows()[i].dropped || !map.hill(i).present) continue;
+            const auto& path = info->approach[i];
+            if (path.reachable() && path.cost < info->approach[v.seat()].cost) z.enemy_closer = true;
             const int d = p.anchor.chebyshev_dist(map.hill(i).entrance);
             if (d < other) {
                 other = d;
@@ -93,6 +98,10 @@ void CommanderBot::State::assess_food(const BotView& v) {
             z.opposition > 2 * z.power) z.conceded_until = v.tick() + cooldown;
         z.open = v.tick() >= z.conceded_until;
         if (!z.open || !info->approach[v.seat()].reachable()) continue;
+        if (z.ratio < 55 && p.remaining <= 10) has_reserve = true;
+        if (z.neutral && p.value >= rich_bite && p.remaining >= 10 && (z.enemy_closer || v.score() < 100) &&
+            MapInfo::trip_ticks_for_cost(info->approach[v.seat()].cost) < static_cast<int64_t>(v.ticks_left()))
+            rich_center = true;
         if (z.ratio <= 145 && own < nearest && z.allies < 2) {
             nearest = own;
             fallback = info->approach[v.seat()].click;
@@ -106,8 +115,9 @@ void CommanderBot::State::assess_food(const BotView& v) {
         escort = {p.anchor.x + 3 * (z.enemy.x - p.anchor.x) / scale,
                   p.anchor.y + 3 * (z.enemy.y - p.anchor.y) / scale};
     }
-    // HarvestTask already weights contested value per trip. Preserve a
-    // shorter income route when a distant frontier cannot feed the gate.
+    // Allied squads already divide coverage. In a solo race, keep pressure
+    // beyond the first deposits where the enemy has the shorter route.
+    race_reserves = rich_center && has_reserve && opening_crew > 3 && v.ally() >= sim::MAX_PLAYERS;
     // Give the first wave a frontier destination when the bank can
     // already pay for a replacement. Empty starts need a fast deposit.
     const bool opening_race = best >= 0 && v.tick() < 80 && v.score() >= 200;
@@ -130,6 +140,10 @@ void CommanderBot::State::assess_food(const BotView& v) {
                 return a.tile.chebyshev_dist(p.anchor) <= 5;
             });
         if (!z.open || yield || covered) limits[p.index] = 0;
+        // A large stack of cheap bites can otherwise crowd out both rich routes.
+        else if (race_reserves && z.neutral && p.value < rich_bite) limits[p.index] = 0;
+        // Leave a gatherer for the next rich pile when we lose the footrace.
+        else if (race_reserves && z.frontier) limits[p.index] = z.enemy_closer ? 3u : 4u;
         // Small crews need nearby reserves, even during the opening race.
         else if (opening_crew <= 3 && v.ally() < sim::MAX_PLAYERS) continue;
         else if (opening_race && !z.frontier) limits[p.index] = 0;

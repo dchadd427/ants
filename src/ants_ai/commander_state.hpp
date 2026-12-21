@@ -50,11 +50,12 @@ struct CommanderBot::State {
         Tile anchor{}, enemy{};
         uint64_t loss_until{}, conceded_until{};
         int power{}, opposition{}, allies{}, ratio{};
-        bool neutral{}, frontier{}, open{};
+        bool neutral{}, frontier{}, open{}, enemy_closer{};
     };
     std::map<uint32_t, Zone> zones;
     std::map<uint32_t, Tile> last_seen;
     std::map<uint32_t, uint32_t> limits;
+    bool race_reserves{};
     Tile escort{-1, -1}, fallback{-1, -1};
     uint64_t contest_after{}, assist_after{};
     bool water{};

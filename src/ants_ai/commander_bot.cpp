@@ -669,6 +669,12 @@ void CommanderBot::State::economy(const BotView& v, Orders& out) {
             (m.role == Role::Assault && (contested || defend_until > v.tick())) || m.action != Action::Harvest || fetching) ledger.take(a.id, reserved);
     }
     auto p = harvesting();
+    if (race_reserves) {
+        // Rank by points left / round-trip ticks. A contested bite also
+        // denies its value to the rival. HarvestTask fades that bonus over time.
+        p.rank_by_remaining = true;
+        p.deny_one_percent = 200;
+    }
     // Small allied crews need short trips more than distant contested food.
     if (opening_crew <= 3 && v.ally() < sim::MAX_PLAYERS) p.denial_order = false;
     // Refresh blocked routes sooner while temporary bridges change.

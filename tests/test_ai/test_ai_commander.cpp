@@ -49,6 +49,20 @@ void run_commander_tests() {
         ASSERT_TRUE(distinct_seats && styles.size() == 6 && openings.size() >= 2);
     } TEST_END();
 
+    TEST_CASE("Commander races for a rich center before a short reserve even with an empty bank") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        sim.set_player_score(0, 0);
+        add_pile(sim, 12, 14, 10, 30);
+        add_pile(sim, 28, 10, 30, 25);
+        for (int i = 0; i < 5; ++i) sim.spawn_unit(0, sim::AntType::Worker, {10 + i, 12});
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.run(3);
+        ASSERT_TRUE(!rig.sent.empty());
+        const auto& order = rig.sent.front().second;
+        ASSERT_TRUE(pile_of_tile(rig.map(), 2, {order.tile_x, order.tile_y}) == 1);
+    } TEST_END();
+
     TEST_CASE("Commander 2. A minimum term and a quarter lead are both required") {
         CommanderPlan plan;
         ASSERT_TRUE(!plan.select({100, 0, 0, 0, 0, 0}, 0, 120));
