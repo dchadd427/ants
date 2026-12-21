@@ -29,7 +29,7 @@ import time
 import unittest
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-SCRIPT = os.path.join(REPO, "run_tests.sh")
+SCRIPT = os.path.join(REPO, "scripts", "run_tests.sh")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import process_state  # noqa: E402  (a zombie, a stopped process that is not collected yet, counts as stopped)
 

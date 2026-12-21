@@ -530,12 +530,12 @@ class TheFiles(unittest.TestCase):
         self.assertIn(r"ants-[A-Za-z0-9_]{1,24}-[0-9]{8}-[0-9]{6}Z(-[0-9]{1,4})?\.antsrep", nginx)
 
     def test_the_web_build_carries_the_script_of_the_replay_page(self):
-        self.assertIn('"${SCRIPT_DIR}/web/replay_page.js"', read("build_web.sh"))
+        self.assertIn('"${SCRIPT_DIR}/web/replay_page.js"', read("scripts/build_web.sh"))
 
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_image_the_ci_and_the_local_web_build_carry_the_files_of_the_replay_pages(self):
         dockerfile, ci = read("Dockerfile"), read(".github", "workflows", "ci.yml")
-        build = "".join(read(name) for name in sorted(os.listdir(REPO)) if re.fullmatch(r"build_[a-z]+\.sh", name))          # (the web build, and the script of a site's build beside it when the tree has one)
+        build = "".join(read("scripts", name) for name in sorted(os.listdir(os.path.join(REPO, "scripts"))) if re.fullmatch(r"build_[a-z]+\.sh", name))          # (the web build, and the script of a site's build beside it when the tree has one)
         for name in ("replay_page.js", "history_page.js", "match_stats.js", "death_map.js", "matches.css", "match_stats.css", "death_map.css", "replay_stats.css"):
             self.assertIn("COPY web/%s " % name, dockerfile, name)
             self.assertIn(name, build, name)

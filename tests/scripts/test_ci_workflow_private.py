@@ -50,7 +50,7 @@ def step_named(workflow, job, name):
 
 def suite_table():
     """[(ID, QUICK, command, resources)] of the table of ./run_tests.sh (tests/suites_server.sh with it); a command that is a function of the script is the function's text"""
-    script = read(os.path.join(REPO, "run_tests.sh"))
+    script = read(os.path.join(REPO, "scripts", "run_tests.sh"))
     rows = []
     for line in (script + "\n" + read(os.path.join(REPO, "tests", "suites_server.sh"))).splitlines():
         if re.match(r'^\s*suite\s+"', line):

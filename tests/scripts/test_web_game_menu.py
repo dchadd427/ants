@@ -95,7 +95,7 @@ class ThePage(unittest.TestCase):
         self.assertIn('title="Settings &amp; Controls (Esc)"', self.page)
 
     def test_the_web_build_carries_the_script_and_the_style(self):
-        self.assertIn('web/game_menu.js" "${SCRIPT_DIR}/web/game_menu.css" "${DIST_DIR}/"', read(os.path.join(REPO, "build_web.sh")))
+        self.assertIn('web/game_menu.js" "${SCRIPT_DIR}/web/game_menu.css" "${DIST_DIR}/"', read(os.path.join(REPO, "scripts/build_web.sh")))
 
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_image_carries_the_script_and_the_style(self):

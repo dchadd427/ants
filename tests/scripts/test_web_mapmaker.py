@@ -1647,7 +1647,7 @@ class TheGroundAndTheSprites(unittest.TestCase):
 
 class TheImageCarriesThePage(unittest.TestCase):
     def test_the_local_build_has_it(self):
-        self.assertIn('web/mapmaker.html', read("build_web.sh"))
+        self.assertIn('web/mapmaker.html', read("scripts/build_web.sh"))
 
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_dockerfile_and_the_ci_have_it(self):

@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_web_build as public_build  # noqa: E402  (the stand-in for Emscripten)
 import test_web_image_files as image_files  # noqa: E402  (what the pages load)
 
-FILES = ("build_web.sh", "build_site.sh", "VERSION", "docker/resolve_build_id.sh", "tools/hash_game_assets.py")
+FILES = ("scripts/build_web.sh", "scripts/build_site.sh", "VERSION", "docker/resolve_build_id.sh", "tools/hash_game_assets.py")
 FAKE_MAP_PAGES = '''import os, sys
 out = sys.argv[2]
 os.makedirs(os.path.join(out, "html", "map_pages"), exist_ok=True)
@@ -69,7 +69,7 @@ class TheSiteBuild(unittest.TestCase):
         public_build.fake_emscripten(bin_folder)
         env = dict(os.environ, PATH=bin_folder + os.pathsep + os.environ["PATH"], ANTS_BUILD_ID="sitebuild", HOME=cls.tmp.name)
         env.pop("EMSDK", None)
-        cls.built = subprocess.run(["bash", "build_site.sh"], cwd=cls.tree, env=env, capture_output=True, text=True, timeout=300)
+        cls.built = subprocess.run(["bash", "scripts/build_site.sh"], cwd=cls.tree, env=env, capture_output=True, text=True, timeout=300)
         cls.dist = os.path.join(cls.tree, "dist")
 
     @classmethod
@@ -124,7 +124,7 @@ class TheSiteBuild(unittest.TestCase):
             server.server_close()
 
     def test_what_the_public_build_does_not_copy_is_there(self):
-        for name in ("styles.css", "app.js", "platform_bridge.js", "auth_popup_done.js", "src/themes.js", "assets/ui_3d/app_icon_3d.png", "map-library.html", "robots.txt", "sitemap.xml", "ai/skills/index.json", "matches.css", "site_nav.js", "site_topnav.js", "analytics.js", "history_page.js", "hub_here.js", "lvl_core.wasm", "mapmaker_atlas_3d/atlas.json"):
+        for name in ("styles.css", "compact_rooms.css", "app.js", "desktop_handoff.js", "client_updater.js", "mobile_navigation.js", "profile_images.js", "platform_bridge.js", "auth_popup_done.js", "src/themes.js", "assets/ui_3d/app_icon_3d.png", "map-library.html", "robots.txt", "sitemap.xml", "ai/skills/index.json", "matches.css", "site_nav.js", "site_topnav.js", "analytics.js", "history_page.js", "hub_here.js", "lvl_core.wasm", "mapmaker_atlas_3d/atlas.json"):
             self.assertTrue(os.path.isfile(os.path.join(self.dist, name)), name)
         self.assertIn("v", read(os.path.join(self.dist, "map-library.html")), "the map pages are made with the stamps of the build")
         self.assertIn("--build-id sitebuild", read(os.path.join(self.dist, "map-library.html")))

@@ -6146,6 +6146,7 @@ async function main() {
     }
     if (
       p === '/styles.css' ||
+      p === '/compact_rooms.css' ||
       p === '/themes.css' ||
       p === '/map_picker.css' ||
       p === '/match_detail.css' ||
@@ -6153,6 +6154,10 @@ async function main() {
       p === '/chat_images.css' ||
       p === '/chat_talk.css' ||
       p === '/app.js' ||
+      p === '/desktop_handoff.js' ||
+      p === '/client_updater.js' ||
+      p === '/mobile_navigation.js' ||
+      p === '/profile_images.js' ||
       p === '/platform_bridge.js' ||
       p === '/auth_popup_done.js' ||
       p === '/name_sheet.js' ||

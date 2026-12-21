@@ -412,7 +412,7 @@ class TheWayIntoTheImage(unittest.TestCase):
         self.assertIn("COPY web/front/ /usr/share/nginx/html/front/", read("Dockerfile"))
 
     def test_the_local_web_build_packs_it_too(self):
-        script = read("build_web.sh")
+        script = read("scripts/build_web.sh")
         self.assertIn('mkdir -p "${DIST_DIR}/front"', script)
         self.assertIn('cp -f "${SCRIPT_DIR}/web/front"/* "${DIST_DIR}/front/"', script)
 
