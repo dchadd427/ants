@@ -11,6 +11,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -46,6 +47,33 @@ struct alignas(16) InstanceData3D {
     float team_id{0.0f}, allow_underwater{0.0f}, flags{0.0f}, phase{0.0f};  // loc 7: i_teamMeta
 };
 static_assert(sizeof(InstanceData3D) == 48, "InstanceData3D must be 48 bytes");
+
+// Cache the transform actually uploaded to the caster shader. Rounding positions,
+// angles or fractional animation rows can hold a moving silhouette for several frames.
+inline uint64_t mix_shadow_transform(uint64_t hash, const InstanceData3D& inst, bool settled_idle = false) noexcept {
+    const auto mix = [&hash](float value) {
+        uint32_t bits{};
+        static_assert(sizeof(bits) == sizeof(value));
+        std::memcpy(&bits, &value, sizeof(bits));
+        hash = (hash ^ bits) * UINT64_C(1099511628211);
+    };
+    mix(inst.x);
+    mix(inst.y);
+    mix(inst.z);
+    mix(inst.yaw);
+    mix(inst.scale);
+    if (!settled_idle) {
+        mix(inst.pose_row);
+        mix(inst.clip_max_row);
+    }
+    mix(inst.allow_underwater);
+    // Only carried items use pitch and roll. Ant blink phase is color-pass only.
+    if (inst.flags < -0.5f || inst.flags > 1.5f) {
+        mix(inst.extra);
+        mix(inst.phase);
+    }
+    return hash;
+}
 
 /// std140 MaterialBlock UBO payload uploaded per asset (binding point 2).
 struct alignas(16) MaterialBlockUbo {

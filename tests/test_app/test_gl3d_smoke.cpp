@@ -130,14 +130,14 @@ int main(int argc, char* argv[]) {
         constexpr uint64_t kItemSeed = UINT64_C(14695981039346656037);
         uint64_t prev_combined = 0u;
         int frame_changes = 0;
-        for (int f = 0; f < 60; ++f) {
-            const float t = static_cast<float>(f) / 60.0f;
+        for (int f = 0; f < 144; ++f) {
+            const float t = static_cast<float>(f) / 144.0f;
             InstanceData3D pu{};
             pu.x = 24.0f;
             pu.y = 0.08f + 0.055f * std::sin(t * 2.8f + 0.5f);
             pu.z = 28.0f;
             pu.yaw = t * 1.15f + 0.5f;
-            pu.pose_row = std::fmod(t * 24.0f, 24.0f);
+            pu.pose_row = 0.0f;  // Spin and bob alone must invalidate depth.
             pu.scale = 1.0f;
             const uint64_t item_hash = ItemsRenderer3D::mix_dynamic_shadow_instance(kItemSeed, 64, pu);
             const uint64_t combined = Renderer3D::combine_shadow_pose_hashes(kUnitSeed, item_hash);
@@ -146,9 +146,8 @@ int main(int argc, char* argv[]) {
             }
             prev_combined = combined;
         }
-        // Every 60 FPS step rotates spin_yaw by 1.15/60 rad (~1.1 deg), advancing the quantized
-        // shadow pose hash smoothly on every frame rather than stalling at ~1 Hz.
-        ASSERT_EQ(frame_changes, 59);
+        // At 144 Hz each step is smaller than the old 1/64 radian yaw bucket.
+        ASSERT_EQ(frame_changes, 143);
 
         // Identical static pose produces an identical hash (no spurious shadow rebuilds when paused).
         InstanceData3D paused{};
@@ -164,7 +163,7 @@ int main(int argc, char* argv[]) {
                   Renderer3D::combine_shadow_pose_hashes(kUnitSeed, h2));
     } TEST_END();
 
-    TEST_CASE("Mobile WebGL2 quality budgets, shadow map sizes, and cadences keep desktop/native unchanged") {
+    TEST_CASE("Mobile WebGL2 quality budgets and shadow map sizes keep desktop/native unchanged") {
         using ants::app::render3d::GraphicsQuality;
         using ants::app::render3d::Renderer3D;
 
@@ -198,14 +197,6 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Medium, true), 1000000);
         ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::High, true), 1600000);
         ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Ultra, true), 0);
-
-        // Web shadow rebuild cadence: desktop Medium/High/Ultra run lockstep (0.0s); mobile Medium & desktop Low at 30 Hz (0.033s); mobile Low at 20 Hz (0.050s).
-        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Low, false), 0.033f, 1e-5f);
-        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Medium, false), 0.0f, 1e-5f);
-        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::High, false), 0.0f, 1e-5f);
-        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Low, true), 0.050f, 1e-5f);
-        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Medium, true), 0.033f, 1e-5f);
-        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::High, true), 0.0f, 1e-5f);
     } TEST_END();
 
     TEST_CASE("WebGL2 dynamic resolution, VRAM-budgeted MSAA, chunk bake cap, and FSR 1 / mip shaders") {
@@ -2196,16 +2187,31 @@ int main(int argc, char* argv[]) {
                     renderer.camera().set_zoom(2.0f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
                     renderer.camera().center_on(spot_x * 32 + 126, spot_y * 32 + 16, level.width, level.height);
 
+                    // Count geometry against a matching empty depth buffer. Color deltas also
+                    // include cast shadows and vary with the weather's lighting and PCF radius.
+                    std::vector<float> empty_depth(nbytes / 4u);
+                    std::vector<float> depth(empty_depth.size());
                     auto render_weather_shot = [&](ants::app::render3d::LightingPreset preset,
                                                    const ants::sim::WorldState& wstate,
                                                    uint32_t clock_ms,
                                                    std::vector<uint8_t>& out_rgba,
                                                    const char* fname,
-                                                   bool expect_shadow_update) {
+                                                   bool expect_shadow_update,
+                                                   size_t* coverage = nullptr) {
                         renderer.set_lighting_preset_3d(preset);
                         renderer.pin_animation_clock(clock_ms);
                         renderer.begin_frame();
                         renderer.render_world(wstate, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                        if (wstate.ants.empty() || coverage != nullptr) {
+                            auto& target = coverage == nullptr ? empty_depth : depth;
+                            ants::gl::read_pixels(0, 0, ww, wh, ants::gl::kDepthComponent, ants::gl::kFloat, target.data());
+                            if (coverage != nullptr) {
+                                *coverage = 0u;
+                                for (size_t i = 0; i < depth.size(); ++i) {
+                                    if (depth[i] < empty_depth[i]) ++(*coverage);
+                                }
+                            }
+                        }
                         out_rgba.assign(nbytes, 0u);
                         ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, out_rgba.data(), ww * 4));
                         if (fname != nullptr && !dump_dir.empty()) {
@@ -2233,18 +2239,19 @@ int main(int argc, char* argv[]) {
                     };
 
                     // Front & 3/4 lineup (all 6 classes x 4 teams) in Day, Snow, and Storm + empty baselines for ant-silhouette proof
+                    size_t day_ant_px = 0u, snow_ant_px = 0u, rain_ant_px = 0u;
                     std::vector<uint8_t> day_empty, day_front, day_front_restored;
                     std::vector<uint8_t> snow_empty, snow_front, snow_back;
                     std::vector<uint8_t> rain_empty, rain_front, rain_back;
 
                     render_weather_shot(ants::app::render3d::LightingPreset::Day, empty_weather_world, 1200u, day_empty, nullptr, false);
-                    render_weather_shot(ants::app::render3d::LightingPreset::Day, fworld, 1200u, day_front, "weather_day_classic_all6.png", true);
+                    render_weather_shot(ants::app::render3d::LightingPreset::Day, fworld, 1200u, day_front, "weather_day_classic_all6.png", true, &day_ant_px);
 
                     render_weather_shot(ants::app::render3d::LightingPreset::Snow, empty_weather_world, 1200u, snow_empty, nullptr, true);
-                    render_weather_shot(ants::app::render3d::LightingPreset::Snow, fworld, 1200u, snow_front, "weather_snow_all6_front.png", true);
+                    render_weather_shot(ants::app::render3d::LightingPreset::Snow, fworld, 1200u, snow_front, "weather_snow_all6_front.png", true, &snow_ant_px);
 
                     render_weather_shot(ants::app::render3d::LightingPreset::Storm, empty_weather_world, 1200u, rain_empty, nullptr, true);
-                    render_weather_shot(ants::app::render3d::LightingPreset::Storm, fworld, 1200u, rain_front, "weather_rain_all6_front.png", true);
+                    render_weather_shot(ants::app::render3d::LightingPreset::Storm, fworld, 1200u, rain_front, "weather_rain_all6_front.png", true, &rain_ant_px);
 
                     // Rear full-back & rear 3/4 walking lineup in Snow and Storm
                     renderer.camera().set_zoom(2.0f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
@@ -2258,11 +2265,8 @@ int main(int argc, char* argv[]) {
                     render_weather_shot(ants::app::render3d::LightingPreset::Day, fworld, 1200u, day_front_restored, nullptr, true);
                     ASSERT_TRUE(day_front == day_front_restored);
 
-                    // Verify ant silhouettes exist in all 3 modes, weather outfits visibly expand silhouette coverage,
-                    // and ant-masked pixels differ strongly across Day, Snow, and Storm.
-                    const size_t day_ant_px = count_diff_pixels(day_front, day_empty, 18);
-                    const size_t snow_ant_px = count_diff_pixels(snow_front, snow_empty, 18);
-                    const size_t rain_ant_px = count_diff_pixels(rain_front, rain_empty, 18);
+                    std::cout << " [ant depth pixels] day=" << day_ant_px << " snow=" << snow_ant_px
+                              << " rain=" << rain_ant_px << "\n";
                     ASSERT_GT(day_ant_px, 12000u);
                     ASSERT_GT(snow_ant_px, day_ant_px + 400u);
                     ASSERT_GT(rain_ant_px, day_ant_px + 400u);
@@ -2607,6 +2611,9 @@ int main(int argc, char* argv[]) {
                 set_pu(sim_med.grid_mut(), 29u, 29u, ants::sim::TILE_EMPTY, 0u);
                 set_pu(sim_med.grid_mut(), 31u, 27u, ants::sim::TILE_EMPTY, 0u);
 
+                // A waving hill would independently invalidate the same depth map.
+                sim_med.grid_mut().anthills_mut().clear();
+
                 // F2: Combat Ant sub-tick North walk step refreshes the 4K shadow map in lockstep
                 // even with unchanged match_time_remaining_ms, while stationary frames reuse it.
                 {
@@ -2634,14 +2641,14 @@ int main(int argc, char* argv[]) {
                     render_step(900u);  // initial ant spawn -> shadow refresh
                     ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
 
-                    render_step(916u);  // stationary -> cached shadow reused
+                    render_step(900u);  // paused walk cycle -> cached shadow reused
                     ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
 
-                    med_w.ants[0].py -= 4;  // sub-tick -4 px (-1/8 tile) North walk step, same match clock
-                    render_step(932u);
+                    med_w.ants[0].py -= 4;  // sub-tick -4 px (-1/8 tile) North walk step, both clocks pinned
+                    render_step(900u);
                     ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
 
-                    render_step(948u);  // stationary at new position -> cached shadow reused
+                    render_step(900u);  // paused at the new position -> cached shadow reused
                     ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
 
                     // F2b (#118): Spinning power-up with 0 ants and unchanged match_time_remaining_ms
@@ -2722,6 +2729,7 @@ int main(int argc, char* argv[]) {
             renderer.set_level(level.for_roster(0u));  // Exclude waving flags from the no-motion pan.
 
             ants::sim::WorldState pan_world = snap;
+            pan_world.ants.clear();  // No walking or carrying poses in the static pan fixture.
             pan_world.fog_of_war_enabled = false;
             pan_world.match_time_remaining_ms = 600000u;
             // Clear pre-placed spinning power-ups on a local grid copy so the 10 Hz no-motion pan throttle
@@ -2751,11 +2759,11 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(renderer.renderer_3d()->last_terrain_chunks_baked(), 4u);
             ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
 
-            // Multi-tile pan within shadow padding (~3.2 tiles Z, ~2.4 tiles X across 4 frames at 60 FPS):
+            // Multi-tile pan within shadow padding (2.5 tiles Z, 2 tiles X, diagonal below 3.5 tiles):
             // 0 new item models, 0 terrain chunk bakes, AND 0 shadow map thrashing rebuilds!
             for (int f = 1; f <= 4; ++f) {
                 if (f == 3) pan_world.match_time_remaining_ms -= 50u;  // 1 sim tick (< 100 ms throttle)
-                renderer.camera().center_on(30 * 32 + f * 20, 30 * 32 + f * 26, level.width, level.height);
+                renderer.camera().center_on(30 * 32 + f * 16, 30 * 32 + f * 20, level.width, level.height);
                 renderer.pin_animation_clock(static_cast<uint32_t>(1000 + f * 16));
                 renderer.begin_frame();
                 renderer.render_world(pan_world, pan_grid, -1, {}, false, false, -1, -1, -1, 0.0f);
@@ -2768,7 +2776,7 @@ int main(int argc, char* argv[]) {
 
             // Crossing the 100 ms throttle window cleanly triggers a single shadow refresh
             pan_world.match_time_remaining_ms -= 50u;  // total 100 ms elapsed since initial shadow
-            renderer.camera().center_on(30 * 32 + 96, 30 * 32 + 128, level.width, level.height);
+            renderer.camera().center_on(30 * 32 + 68, 30 * 32 + 84, level.width, level.height);
             renderer.pin_animation_clock(1110u);
             renderer.begin_frame();
             renderer.render_world(pan_world, pan_grid, -1, {}, false, false, -1, -1, -1, 0.0f);

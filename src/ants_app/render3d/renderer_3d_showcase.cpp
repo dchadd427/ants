@@ -1647,7 +1647,6 @@ void Renderer3D::destroy_shadow_dyn_target() noexcept {
     shadow_dyn_tex_ = 0u;
     shadow_dyn_valid_ = false;
     shadow_dyn_failed_ = false;
-    last_shadow_dyn_time_sec_ = -1e9f;
 }
 
 void Renderer3D::draw_shadow_dyn_pass(size_t items_offset,

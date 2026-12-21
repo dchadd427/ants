@@ -5,45 +5,38 @@ constexpr const char* kShadowPcf = R"GLSL(
 // offsets in the sampled map's own texels so the weights vary continuously.
 highp float shadowPcf3(highp sampler2DShadow depthMap, highp vec2 uv, highp float z, highp float texel) {
     highp vec2 f = fract(uv / max(texel, 1e-6) + 0.5);
-    float uw0 = 3.0 - 2.0 * f.x;
-    float uw1 = 1.0 + 2.0 * f.x;
-    float u0 = ((2.0 - f.x) / uw0 - 1.0 - f.x) * texel;
-    float u1 = (f.x / uw1 + 1.0 - f.x) * texel;
-    float vw0 = 3.0 - 2.0 * f.y;
-    float vw1 = 1.0 + 2.0 * f.y;
-    float v0 = ((2.0 - f.y) / vw0 - 1.0 - f.y) * texel;
-    float v1 = (f.y / vw1 + 1.0 - f.y) * texel;
-    highp float vis = uw0 * vw0 * texture(depthMap, vec3(uv + vec2(u0, v0), z))
-              + uw1 * vw0 * texture(depthMap, vec3(uv + vec2(u1, v0), z))
-              + uw0 * vw1 * texture(depthMap, vec3(uv + vec2(u0, v1), z))
-              + uw1 * vw1 * texture(depthMap, vec3(uv + vec2(u1, v1), z));
-    return vis * (1.0 / 16.0);
+    // [1 1 1] convolved with linear interpolation. A single changing
+    // depth texel contributes at most 1/9 instead of 1/4.
+    highp vec2 w0 = 2.0 - f;
+    highp vec2 w1 = 1.0 + f;
+    highp vec2 a = uv + (1.0 / w0 - 1.0 - f) * texel;
+    highp vec2 b = uv + (f / w1 + 1.0 - f) * texel;
+    highp float vis = w0.x * w0.y * texture(depthMap, vec3(a, z))
+                    + w1.x * w0.y * texture(depthMap, vec3(b.x, a.y, z))
+                    + w0.x * w1.y * texture(depthMap, vec3(a.x, b.y, z))
+                    + w1.x * w1.y * texture(depthMap, vec3(b, z));
+    return vis * (1.0 / 9.0);
 }
 
 highp float shadowPcf5(highp sampler2DShadow depthMap, highp vec2 uv, highp float z, highp float texel) {
     highp vec2 f = fract(uv / max(texel, 1e-6) + 0.5);
-    float uw0 = 4.0 - 3.0 * f.x;
-    float uw1 = 7.0;
-    float uw2 = 1.0 + 3.0 * f.x;
-    float u0 = ((3.0 - 2.0 * f.x) / uw0 - 2.0 - f.x) * texel;
-    float u1 = ((3.0 + f.x) / uw1 - f.x) * texel;
-    float u2 = (f.x / uw2 + 2.0 - f.x) * texel;
-    float vw0 = 4.0 - 3.0 * f.y;
-    float vw1 = 7.0;
-    float vw2 = 1.0 + 3.0 * f.y;
-    float v0 = ((3.0 - 2.0 * f.y) / vw0 - 2.0 - f.y) * texel;
-    float v1 = ((3.0 + f.y) / vw1 - f.y) * texel;
-    float v2 = (f.y / vw2 + 2.0 - f.y) * texel;
-    highp float vis = uw0 * vw0 * texture(depthMap, vec3(uv + vec2(u0, v0), z))
-              + uw1 * vw0 * texture(depthMap, vec3(uv + vec2(u1, v0), z))
-              + uw2 * vw0 * texture(depthMap, vec3(uv + vec2(u2, v0), z))
-              + uw0 * vw1 * texture(depthMap, vec3(uv + vec2(u0, v1), z))
-              + uw1 * vw1 * texture(depthMap, vec3(uv + vec2(u1, v1), z))
-              + uw2 * vw1 * texture(depthMap, vec3(uv + vec2(u2, v1), z))
-              + uw0 * vw2 * texture(depthMap, vec3(uv + vec2(u0, v2), z))
-              + uw1 * vw2 * texture(depthMap, vec3(uv + vec2(u1, v2), z))
-              + uw2 * vw2 * texture(depthMap, vec3(uv + vec2(u2, v2), z));
-    return vis * (1.0 / 144.0);
+    // [1 2 2 2 1] gives a 1/16 peak with the same nine hardware taps.
+    // The middle pair always weighs 2 + 2, independent of subtexel phase.
+    highp vec2 w0 = 3.0 - 2.0 * f;
+    highp vec2 w2 = 1.0 + 2.0 * f;
+    highp vec2 a = uv + ((2.0 - f) / w0 - 2.0 - f) * texel;
+    highp vec2 b = uv + (0.5 - f) * texel;
+    highp vec2 c = uv + (f / w2 + 2.0 - f) * texel;
+    highp float vis = w0.x * w0.y * texture(depthMap, vec3(a, z))
+                    + 4.0  * w0.y * texture(depthMap, vec3(b.x, a.y, z))
+                    + w2.x * w0.y * texture(depthMap, vec3(c.x, a.y, z))
+                    + w0.x * 4.0  * texture(depthMap, vec3(a.x, b.y, z))
+                    + 16.0        * texture(depthMap, vec3(b, z))
+                    + w2.x * 4.0  * texture(depthMap, vec3(c.x, b.y, z))
+                    + w0.x * w2.y * texture(depthMap, vec3(a.x, c.y, z))
+                    + 4.0  * w2.y * texture(depthMap, vec3(b.x, c.y, z))
+                    + w2.x * w2.y * texture(depthMap, vec3(c, z));
+    return vis * (1.0 / 64.0);
 }
 
 // One map width spans at most 0.625 normalized depth units.
@@ -81,24 +74,14 @@ highp vec3 shadowNormalOffset(highp vec3 n, highp float cosLight, highp float te
 
 highp float filteredShadow(highp vec3 proj, highp float cosLight, bool wide) {
     highp float z = proj.z - shadowBias(cosLight, u_shadowTexel, 0.00032);
-#if !defined(ANTS_WEBGL)
-    // Desktop High already budgets nine compares. Use the wider kernel
-    // on soft weather presets without stretching the texel spacing.
-    wide = wide || (u_quality == 2 && u_shadowSoftness > 2.2);
-#endif
-    highp float staticSh;
-    if (u_quality <= 0) {
-        staticSh = texture(u_shadowMap, vec3(proj.xy, z));
-    } else if (!wide) {
-        staticSh = shadowPcf3(u_shadowMap, proj.xy, z, u_shadowTexel);
-    } else {
-        staticSh = shadowPcf5(u_shadowMap, proj.xy, z, u_shadowTexel);
-    }
+    highp float staticSh = wide
+        ? shadowPcf5(u_shadowMap, proj.xy, z, u_shadowTexel)
+        : shadowPcf3(u_shadowMap, proj.xy, z, u_shadowTexel);
 #if defined(ANTS_WEBGL)
     if (u_useShadowDynMap == 0) return staticSh;
     highp float zDyn = proj.z - shadowBias(cosLight, u_shadowDynTexel, 0.00050);
-    highp float dynSh = u_quality <= 0
-        ? texture(u_shadowDynMap, vec3(proj.xy, zDyn))
+    highp float dynSh = wide
+        ? shadowPcf5(u_shadowDynMap, proj.xy, zDyn, u_shadowDynTexel)
         : shadowPcf3(u_shadowDynMap, proj.xy, zDyn, u_shadowDynTexel);
     return min(staticSh, dynSh);
 #else
@@ -109,6 +92,8 @@ highp float filteredShadow(highp vec3 proj, highp float cosLight, bool wide) {
 // Mesh receivers. WebGL2 moving casters use a coarser map, so offset by the
 // coarser of the two texels before projecting.
 highp float filteredShadowNormal(highp vec3 wp, highp vec3 n, highp float cosLight, bool wide) {
+    // Choose the footprint before computing the matching receiver offset.
+    wide = wide || (u_quality == 2 && u_shadowSoftness > 2.2);
     highp float texel = u_shadowTexel;
 #if defined(ANTS_WEBGL)
     if (u_useShadowDynMap != 0) texel = max(texel, u_shadowDynTexel);

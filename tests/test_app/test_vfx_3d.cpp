@@ -16,6 +16,7 @@
 #include "ants_app/hud.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/render3d/vfx_3d.hpp"
+#include "ants_app/render3d/web_dynamic_res.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/scene_list.hpp"
 #include "ants_assets/asset_archive.hpp"
@@ -265,6 +266,33 @@ void run_cpu_tests() {
             ASSERT_EQ(ItemsRenderer3D::mix_dynamic_shadow_instance(seed, 0, hill), current);
             previous = current;
         }
+    } TEST_END();
+
+    TEST_CASE("Sub-texel caster motion invalidates depth while idle breathing and blinks reuse it") {
+        const auto item_hash = [](const InstanceData3D& item) {
+            return ItemsRenderer3D::mix_dynamic_shadow_instance(17u, 2, item);
+        };
+        InstanceData3D item{};
+        const auto start = item_hash(item);
+        item.pose_row = 0.03125f;
+        ASSERT_NE(item_hash(item), start);
+        item.pose_row = 0.0f;
+        item.y = 0.001f;
+        ASSERT_NE(item_hash(item), start);
+        item.y = 0.0f;
+        item.yaw = 0.005f;
+        ASSERT_NE(item_hash(item), start);
+
+        InstanceData3D ant{};
+        const auto idle = mix_shadow_transform(17u, ant, true);
+        const auto active = mix_shadow_transform(17u, ant);
+        ant.phase = 0.5f;
+        ASSERT_EQ(mix_shadow_transform(17u, ant), active);
+        ant.pose_row = 0.0625f;
+        ASSERT_EQ(mix_shadow_transform(17u, ant, true), idle);
+        ASSERT_NE(mix_shadow_transform(17u, ant), active);
+        ant.x = 0.002f;
+        ASSERT_NE(mix_shadow_transform(17u, ant, true), idle);
     } TEST_END();
 
     TEST_CASE("Split shadow grids snap to the coarser map only when both maps are active") {
@@ -1575,6 +1603,9 @@ void run_cpu_tests() {
         ASSERT_TRUE(webgl_bake.find("mix(0.5, lbNoise(p * 14.5), lbBand(14.5, bakeFw))") != std::string::npos);
         ASSERT_TRUE(webgl_bake.find("lbBand(19.0, bakeFw)") != std::string::npos);
         for (const auto* shader : {&desktop_land, &desktop_pbr, &webgl_land, &webgl_pbr}) {
+            ASSERT_TRUE(shader->find("highp vec2 w0 = 2.0 - f;") != std::string::npos);
+            ASSERT_TRUE(shader->find("highp vec2 w0 = 3.0 - 2.0 * f;") != std::string::npos);
+            ASSERT_TRUE(shader->find("highp vec2 b = uv + (0.5 - f) * texel;") != std::string::npos);
             ASSERT_TRUE(shader->find("highp float shadowBias(highp float cosLight,") != std::string::npos);
             ASSERT_TRUE(shader->find("highp float shadowPcf3(highp sampler2DShadow depthMap,") != std::string::npos);
             ASSERT_TRUE(shader->find("return filteredShadow(proj,") != std::string::npos);
@@ -1584,9 +1615,10 @@ void run_cpu_tests() {
         for (const auto* shader : {&webgl_land, &webgl_pbr}) {
             ASSERT_TRUE(shader->find("precision highp sampler2DShadow;") != std::string::npos);
             ASSERT_TRUE(shader->find("uniform sampler2DShadow u_shadowDynMap;") != std::string::npos);
-            ASSERT_TRUE(shader->find("uw0 * vw0 * texture(depthMap,") != std::string::npos);
-            ASSERT_TRUE(shader->find("return vis * (1.0 / 16.0);") != std::string::npos);
-            ASSERT_TRUE(shader->find("return vis * (1.0 / 144.0);") != std::string::npos);
+            ASSERT_TRUE(shader->find("shadowPcf5(u_shadowDynMap, proj.xy, zDyn, u_shadowDynTexel)") != std::string::npos);
+            ASSERT_TRUE(shader->find("w0.x * w0.y * texture(depthMap,") != std::string::npos);
+            ASSERT_TRUE(shader->find("return vis * (1.0 / 9.0);") != std::string::npos);
+            ASSERT_TRUE(shader->find("return vis * (1.0 / 64.0);") != std::string::npos);
             ASSERT_TRUE(shader->find("shadowPcf3(u_shadowMap, proj.xy, z, u_shadowTexel)") != std::string::npos);
             ASSERT_TRUE(shader->find("shadowPcf5(u_shadowMap, proj.xy, z, u_shadowTexel)") != std::string::npos);
             ASSERT_TRUE(shader->find("shadowPcf3(u_shadowDynMap, proj.xy, zDyn, u_shadowDynTexel)") != std::string::npos);
@@ -1911,9 +1943,9 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
                   << " diff(behind,empty)=" << diff_behind
                   << " diff(front,empty)=" << diff_front << "\n    ";
 
-        ASSERT_EQ(st_empty.ant_instances, 0u);
-        ASSERT_EQ(st_behind.ant_instances, 1u);
-        ASSERT_EQ(st_front.ant_instances, 1u);
+        // The pinned background includes ambient anthill ants in the same instance buffer.
+        ASSERT_EQ(st_behind.ant_instances, st_empty.ant_instances + 1u);
+        ASSERT_EQ(st_front.ant_instances, st_empty.ant_instances + 1u);
         ASSERT_GT(diff_front, 300u);
         ASSERT_LT(diff_behind, diff_front / 4u);
 
@@ -1936,7 +1968,7 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
         Render3DStats st_fog_empty{}, st_fog_enemy{};
         render_snap(fog_empty, "", px_fog_empty, st_fog_empty);
         render_snap(fog_enemy, "", px_fog_enemy, st_fog_enemy);
-        ASSERT_EQ(st_fog_enemy.ant_instances, 0u);
+        ASSERT_EQ(st_fog_enemy.ant_instances, st_fog_empty.ant_instances);
         ASSERT_EQ(count_diff_pixels(px_fog_enemy, px_fog_empty, out_w, out_h, 1), 0u);
     } TEST_END();
 
@@ -1979,7 +2011,7 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
         ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
         uint64_t previous = renderer.renderer_3d()->last_dynamic_shadow_item_hash();
         for (uint32_t step = 1u; step <= 4u; ++step) {
-            const uint32_t clock_ms = 800u + step * 16u;
+            const uint32_t clock_ms = 800u + step * 2u;  // Below the old 1/8-row cache step.
             render_hill(clock_ms);
             ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
             const uint64_t current = renderer.renderer_3d()->last_dynamic_shadow_item_hash();
@@ -2264,10 +2296,10 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
         ASSERT_EQ(bake_prog.uniform_gl_queries(), 0u);
 
         ASSERT_TRUE(renderer.renderer_3d() != nullptr);
-        // Project WebGL2 High VRAM from Desktop High EXT 1024x256 at native 1080p with MSAA FBO + split shadows:
+        // Project WebGL2 High VRAM from Desktop High EXT 1024x256 at native 1080p with split shadows:
         // WebGL2 High uses 2048 static shadow map vs Desktop 4096 (-48 MiB) + 1024 dynamic ant shadow map (+4 MiB),
         // kMaxWebSlots (20) vs kMaxDesktopSlots (26) mask slots (-17.1 MiB), 512x512x20 RGBA8 + mipmaps
-        // baked_land_array_ (+26.67 MiB), and 1920x1080 2x MSAA FBO + resolve texture (+39.55 MiB).
+        // baked_land_array_ (+26.67 MiB). Select MSAA after accounting for both depth maps.
         const uint64_t desktop_vram = renderer.renderer_3d()->approx_vram_bytes();
         const uint64_t shadow_savings =
             (4096ull * 4096ull - static_cast<uint64_t>(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false)) *
@@ -2279,18 +2311,21 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
             static_cast<int64_t>(TerrainRenderer3D::kChunkTexSize) * 4ll;
         const int64_t mask_delta =
             static_cast<int64_t>(TerrainRenderer3D::kMaxWebSlots - TerrainRenderer3D::kMaxDesktopSlots) * mask_slot_bytes;
-        const int32_t web_msaa = Renderer3D::web_msaa_samples_for(
-            GraphicsQuality::High, false, 1920ll * 1080ll, 4, TerrainRenderer3D::kMaxWebSlots);
-        ASSERT_EQ(web_msaa, 2);
-        const uint64_t msaa_fbo_bytes = Renderer3D::web_msaa_fbo_vram_bytes(1920, 1080, web_msaa);
-        const int64_t web_projected_signed =
+        const int64_t base_signed =
             static_cast<int64_t>(desktop_vram) - static_cast<int64_t>(shadow_savings) +
             static_cast<int64_t>(dyn_shadow_bytes) + mask_delta +
-            static_cast<int64_t>(TerrainRenderer3D::web_baked_land_vram_bytes(TerrainRenderer3D::kMaxWebSlots)) +
-            static_cast<int64_t>(msaa_fbo_bytes);
-        ASSERT_GT(web_projected_signed, 0ll);
-        const uint64_t web_projected_vram = static_cast<uint64_t>(web_projected_signed);
-        std::cout << " [WebGL2 High 1080p+" << web_msaa << "xMSAA+SplitShadow projected VRAM: "
+            static_cast<int64_t>(TerrainRenderer3D::web_baked_land_vram_bytes(TerrainRenderer3D::kMaxWebSlots));
+        ASSERT_GT(base_signed, 0ll);
+        const uint64_t base_bytes = static_cast<uint64_t>(base_signed);
+        const int32_t web_msaa = web_msaa_samples_for_vram_budget(
+            static_cast<uint8_t>(GraphicsQuality::High), false, 1920, 1080, 4, base_bytes);
+        const uint64_t two_samples = Renderer3D::web_msaa_fbo_vram_bytes(1920, 1080, 2);
+        ASSERT_EQ(web_msaa, base_bytes + two_samples <= kWebVramBudgetBytes ? 2 : 0);
+        // Single-sample fallback includes RGBA8 + depth and the FXAA color target.
+        const uint64_t scene_bytes = web_msaa == 2 ? two_samples : 1920ull * 1080ull * 12ull;
+        const uint64_t web_projected_vram = base_bytes + scene_bytes;
+        std::cout << " [WebGL2 High 1080p " << (web_msaa == 2 ? "2xMSAA" : "FXAA")
+                  << " + split shadows projected VRAM: "
                   << (static_cast<double>(web_projected_vram) / (1024.0 * 1024.0)) << " MiB] ";
         ASSERT_LT(web_projected_vram, 256ull * 1024ull * 1024ull);
     } TEST_END();

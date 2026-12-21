@@ -6,7 +6,17 @@ The original light projection already snapped to a common texel grid. Both clien
 
 The object shader now offsets the receiver along the mesh normal before material detail changes the lighting normal. This keeps normal-map grain out of the projected coordinates. Both clients use the same texel-aligned weighted PCF. Bias depends on light incidence and the texel size of each map. The WebGL2 moving shadow map retains its own resolution and bias floor.
 
-Low uses one comparison. Medium uses four. High uses nine for ground and four for objects, with nine for desktop objects under soft weather presets. Ultra uses nine. WebGL2 moving casters use one or four. Desktop soft weather no longer spreads taps across a 29-sample disk, so those shadows can look sharper.
+### Moving silhouettes (#526)
+
+The light grid stabilizes a stationary silhouette. An animated edge still crosses depth texels, and each comparison can switch between fully lit and fully shadowed. The old center weights let one texel change visibility by up to 1/4 in the small kernel and 1/9 in the wide kernel. Low used a single bilinear lookup. WebGL2 always used the smaller filter for moving casters above Low, even on High ground.
+
+- Both clients now interpolate a separable [1, 1, 1] or [1, 2, 2, 2, 1] kernel. The maximum contribution from one texel is 1/9 or 1/16. Four or nine bilinear lookups cover the same radii as before. High ground, Ultra and soft High mesh lighting use nine. Other cases use four. The mesh offset uses the selected radius before projection.
+- The visible and depth passes already interpolate fractional pose rows and apply instance translation, scale and rotation. Cache keys previously rounded item animation to 1/8 row and ant animation to 1/4 row, with position and angle buckets too. Small changes could reuse stale depth, then jump. The cache now hashes the uploaded transform values, including carried-item tilt. Settled idle breathing and ant blinks still reuse depth.
+- WebGL2 Low and mobile Medium could hold changed poses for 33 to 50 ms. Changed poses now refresh immediately. The separate static map remains cached. Desktop still draws one combined map. Low costs more texture lookups and mobile may redraw moving depth more often. Map sizes and depth formats are unchanged.
+
+Validation included a single lit texel in a linearly compared 24-bit WebGL2 depth texture. Across a 129 by 129 grid at 1/16 texel intervals, both filters matched the reference weights within half an 8-bit output step. For a visual check, pause and resume beside a waving hill, a rotating power-up and walking ants. Check a stationary camera first, then pan slowly at fixed zoom. Watch for detached shadows and check mobile frame time.
+
+The GL regressions pin both clocks when testing a position change and remove animated casters from the static pan. The pan stays inside the diagonal guard even at the 100 ms refresh. Occlusion compares against the ambient ant count. Disabling shadows alone still left weather lighting in color differences, so the outfit test measures geometry against empty depth while retaining shadowed color checks. The WebGL2 memory projection runs the production MSAA selector after counting both maps and includes the fallback buffers when 2x MSAA would exceed the cap.
 
 ### Follow-up after live playtest
 

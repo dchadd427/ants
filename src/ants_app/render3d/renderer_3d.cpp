@@ -588,7 +588,6 @@ void Renderer3D::on_level_changed() noexcept {
     last_shadow_pose_hash_ = 0u;
 #if defined(__EMSCRIPTEN__)
     shadow_dyn_valid_ = false;
-    last_shadow_dyn_time_sec_ = -1e9f;
 #endif
     storm_lightning_anchor_ = StormLightningAnchor{};
 }
@@ -1109,9 +1108,6 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             ? (item_count >= dyn_item_count ? (item_count - dyn_item_count) : 0u)
             : item_count;
         const size_t dyn_unit_count = split_dyn ? (unit_count + dyn_item_count) : unit_count;
-        const float web_shadow_dt = web_shadow_cadence_for(view.graphics_quality, web_is_mobile_gpu());
-        const float time_since_dyn = std::fabs(view.time_sec - last_shadow_dyn_time_sec_);
-        const bool web_motion_ok = !dynamic_moved || (web_shadow_dt > 0.0f && time_since_dyn < web_shadow_dt);
         const bool static_unchanged =
             shadow_valid_ && !flyover && within_shadow_pad &&
             (is_panning || static_item_count == last_shadow_items_) &&
@@ -1120,7 +1116,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             include_grass_shadows == last_shadow_grass_ && sun_delta <= 0.003f &&
             std::fabs(shadow_half - last_shadow_half_) <= 0.08f;
         const bool dyn_unchanged =
-            static_unchanged && (!split_dyn || shadow_dyn_valid_) && web_motion_ok &&
+            static_unchanged && (!split_dyn || shadow_dyn_valid_) && !dynamic_moved &&
             (is_panning || dyn_unit_count == last_shadow_units_);
         if (!static_unchanged || (!split_dyn && !dyn_unchanged)) {
             web_gpu_timer_.begin_frame();
@@ -1135,7 +1131,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             }
             last_shadow_cx_ = cx; last_shadow_cz_ = cz; last_shadow_half_ = shadow_half;
             last_shadow_frame_ = frame_id_; last_shadow_match_ms_ = world.match_time_remaining_ms;
-            last_shadow_time_sec_ = view.time_sec; last_shadow_dyn_time_sec_ = view.time_sec;
+            last_shadow_time_sec_ = view.time_sec;
             last_shadow_key_dir_[0] = preset.terrain.key_dir[0];
             last_shadow_key_dir_[1] = preset.terrain.key_dir[1];
             last_shadow_key_dir_[2] = preset.terrain.key_dir[2];
@@ -1150,7 +1146,6 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                 WebGpuPassScope shadow_timer(web_gpu_timer_, WebGpuPass::Shadow);
                 draw_shadow_dyn_pass(items_offset, cached_light_vp_, high_detail_unit_shadows, weather_gear);
             }
-            last_shadow_dyn_time_sec_ = view.time_sec;
             last_shadow_units_ = dyn_unit_count;
             last_shadow_pose_hash_ = pose_hash;
             stats_.shadow_updated_this_frame = true;

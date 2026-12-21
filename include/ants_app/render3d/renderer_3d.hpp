@@ -237,12 +237,6 @@ public:
         return 1500000;
     }
 
-    static constexpr float web_shadow_cadence_for(GraphicsQuality quality, bool is_mobile = false) noexcept {
-        if (quality == GraphicsQuality::Low) return is_mobile ? 0.050f : 0.033f;
-        if (quality == GraphicsQuality::Medium) return is_mobile ? 0.033f : 0.0f;
-        return 0.0f;
-    }
-
     static constexpr bool web_use_fxaa_for(GraphicsQuality quality) noexcept {
         return quality > GraphicsQuality::Low;
     }
@@ -609,7 +603,6 @@ private:
     gl::GLuint shadow_dyn_tex_{0};
     bool shadow_dyn_valid_{false};
     bool shadow_dyn_failed_{false};
-    float last_shadow_dyn_time_sec_{-1e9f};
 #endif
 
     // Lazy offscreen 3D scene FBO for crisp macOS Retina / WebGL2 resolution-budget & FXAA scaling (2D HUD stays native)
