@@ -685,8 +685,12 @@ function applyDesktopWsBeforeSendHeaders(details, options) {
     }
     if (!curOrigin || curOrigin === 'file://' || curOrigin === 'null') {
       if (originKey) delete headers[originKey];
-      headers.Origin = httpOrigin;
       deleteHeaderCaseInsensitive(headers, 'sec-fetch-site');
+      // Use the native handshake for desktop guests. Cookie sessions require Origin.
+      if (!opts.cookieHeader && !Object.keys(headers).some(key => key.toLowerCase() === 'cookie')) {
+        return headers;
+      }
+      headers.Origin = httpOrigin;
       headers['Sec-Fetch-Site'] = 'same-origin';
     }
     if (httpOrigin) {

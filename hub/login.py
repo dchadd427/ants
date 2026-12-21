@@ -396,6 +396,9 @@ class DiscordLogin(session.Sessions):
                     self.desktop_confirms.popitem(last=False)
             html = DESKTOP_CONFIRM_HTML.replace("@USER_CODE@", code_entry[2]).replace("@CODE@", raw_code).replace("@CSRF@", confirm_token)
             return http.response(200, headers=self.confirm_page_headers() + [("Set-Cookie", cookie_line(STATE_COOKIE, confirm_token, int(self.limits.desktop_start_seconds), "Lax"))], page=html)
+        if (self.hub.admission.site and not self.hub.admission.trusted(request.headers, address, "login")
+                and not await self.identify(request.headers)):
+            return self.hub.admission.widget("login")
         wanted = params.get("next")
         back = wanted if wanted in NEXT else "home"                      # (a word of the list, else Home: the address is never made from what was sent)
         ident = params.get("id") if back == "match" else None
@@ -526,11 +529,16 @@ class DiscordLogin(session.Sessions):
         try:
             def _save_login():
                 fresh_acc = self.store.profile(account) is None                       # (no profile yet: a person who logs in for the first time, one more for the counter's sign-ups: a number, nothing else; a person who used Forget me has no profile and counts again, docs/ANALYTICS.md)
+                if fresh_acc and not self.hub.admission.register(address):
+                    return None
                 self.store.set_profile(account, name, display, self.limits.profiles_total)
                 self.store.add_session(digest(value), account, name, self.limits.session_seconds, self.limits.sessions_per_account, self.limits.sessions_total, kind=kind)
                 dropped = bool(old_key and self.store.delete_session(old_key, kind="web"))
                 return fresh_acc, dropped
-            fresh, dropped_old = await self.hub.run_db(_save_login)
+            saved = await self.hub.run_db(_save_login)
+            if saved is None:
+                return self.page("busy", back, gone)
+            fresh, dropped_old = saved
             if dropped_old:
                 self.hub.end_logins(session=old_key)
                 await self.sync_pictures_async()                                      # (the old login may have been another account's last: its picture went with it)
