@@ -115,7 +115,7 @@ void emit_static_object(const StaticMapObject& obj,
         const int32_t ax = static_cast<int32_t>(obj.anchor_x);
         const int32_t ay = static_cast<int32_t>(obj.anchor_y);
         if (!grid.in_bounds(ax, ay)) return;
-        const auto& anchor = world.visual_fog_memory
+        const auto& anchor = (world.visual_fog_memory || world.explored_start)
             ? world.cells[static_cast<size_t>(obj.anchor_y) * world.width + obj.anchor_x]
             : grid.get_cell(obj.anchor_x, obj.anchor_y);
         if (anchor.has_food()) {
@@ -301,12 +301,12 @@ void build_structure_layer(const ants::sim::WorldState& world,
             }
 
             // 2b. Explored body cell whose object anchor is unexplored (FUN_01008089 second path)
-            if (fog && cache.valid) {
+            if (fog && !world.explored_start && cache.valid) {
                 emit_object_from_body_cell(grid, world, cache, c, r, out.structures);
             }
 
             // 3. Runtime item on this cell (fog-gated except bridges)
-            const auto& cell = world.visual_fog_memory
+            const auto& cell = (world.visual_fog_memory || world.explored_start)
                 ? world.cells[static_cast<size_t>(r) * world.width + static_cast<size_t>(c)]
                 : grid.get_cell(static_cast<uint32_t>(c), static_cast<uint32_t>(r));
             if (cell.is_empty_overlay()) continue;
@@ -324,7 +324,7 @@ void build_structure_layer(const ants::sim::WorldState& world,
             } else if (cell.has_lunchbox() && explored(c, r)) {
                 out.structures.push_back(
                     SceneStructure{SceneStructureKind::Lunchbox, anim_lunchbox, ants::sim::TILE_LUNCHBOX, c, r, 0u, false});
-            } else if (cell.has_powerup() && visible(c, r) && cell.powerup_type >= 1 && cell.powerup_type <= 5) {
+            } else if (cell.has_powerup() && (world.explored_start || visible(c, r)) && cell.powerup_type >= 1 && cell.powerup_type <= 5) {
                 out.structures.push_back(SceneStructure{SceneStructureKind::PowerUp, anim_powerup[cell.powerup_type],
                                                         powerup_tile_id_for_type(cell.powerup_type), c, r, cell.powerup_type, false});
             }
@@ -460,7 +460,7 @@ void build_fog_layer(const ants::sim::WorldState& world, const SceneInputs& inpu
     for (int32_t r = b.r0; r <= b.r1; ++r) {
         for (int32_t c = b.c0; c <= b.c1; ++c) {
             if (world.is_tile_revealed(c, r)) {
-                if (world.fog_tactical && !world.is_tile_visible(c, r))
+                if ((world.fog_tactical || world.explored_start) && !world.is_tile_visible(c, r))
                     out.fog_tiles.push_back(SceneFogTile{c, r, 0u, 0u});
                 continue;
             }

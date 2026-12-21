@@ -509,7 +509,7 @@ void Application::sync_room_view() {
     map_select_.set_chat_panel(std::move(panel));
     map_select_.set_fill_footer(std::move(fill_first), std::move(fill_second));
     if (!net_->is_host() && net_->phase() == net::NetGame::Phase::Room) {
-        map_select_.follow_host_choice(room.map_name, room.fog);
+        map_select_.follow_host_choice(room.map_name, room.fog, room.explored_start);
     }
     std::array<net::SlotState, 4> slot_states{};
     if (net_->phase() == net::NetGame::Phase::Connecting || net_->phase() == net::NetGame::Phase::Failed) {
@@ -572,7 +572,7 @@ void Application::sync_room_view() {
         }
         map_select_3d_.set_lobby_room_meta(meta);
     }
-    map_select_3d_.set_fog_of_war(room.fog);
+    map_select_3d_.set_fog_of_war(room.fog, room.explored_start);
     map_select_3d_.set_game_mode(room.mode);
     map_select_3d_.set_locked(map_select_.is_locked());
     if (view.is_host || view.leader) {

@@ -220,6 +220,7 @@ struct MapSelect3DLayout {
     LayoutRect rule_time_row{};
     LayoutRect rule_fog_row{};
     LayoutRect btn_fog_on{};
+    LayoutRect btn_explored{};
     LayoutRect btn_fog_off{};
     LayoutRect rule_lighting_row{};
     LayoutRect btn_lighting{};
@@ -277,7 +278,8 @@ public:
     bool can_kick_seat(uint8_t seat) const noexcept;
     void set_seat_choices(const std::array<SeatChoice, 4>& seats) noexcept { seat_choices_ = seats; }
     const std::array<SeatChoice, 4>& seat_choices() const noexcept { return seat_choices_; }
-    void set_fog_of_war(bool on) noexcept { fog_of_war_ = on; }
+    void set_fog_of_war(bool on, bool explored = false) noexcept { fog_of_war_ = on; explored_start_ = on && explored; }
+    bool explored_start() const noexcept { return explored_start_; }
     bool fog_of_war() const noexcept { return fog_of_war_; }
     void set_game_mode(uint8_t mode) noexcept { game_mode_ = mode; }
     uint8_t game_mode() const noexcept { return game_mode_; }
@@ -423,6 +425,7 @@ private:
         TeamsMode,
         Team1Swatch,
         Team2Swatch,
+        FogExplored,
         FogOn,
         FogOff,
         LightingBtn,
@@ -540,6 +543,7 @@ private:
     std::string room_title_input_;
     bool room_title_dirty_{false};
     float room_title_debounce_sec_{0.0f};
+    bool explored_start_{false};
     bool fog_of_war_{false};
     uint8_t game_mode_{0};
     render3d::LightingPreset lighting_preset_{render3d::LightingPreset::Day};

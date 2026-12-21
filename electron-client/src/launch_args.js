@@ -426,7 +426,7 @@ function buildGameArgs(options, settings, policyOpts) {
   }
 
   if (!isTutorial && !isOnline && opts.fog === true) {
-    args.push('--fog');
+    args.push(opts.exploredStart === true ? '--explored-start' : '--fog');
   }
 
   const graphicsQuality = normalizeGraphicsQuality(

@@ -579,6 +579,7 @@
       teamsExpanded: false,
       gameMode: 'highest-score',
       fog: false,
+      exploredStart: false,
       lighting: 'day',
       countdown: 10,
       selectedMapName: 'TREASURE.LVL',
@@ -3858,7 +3859,7 @@
       map: state.lobby.selectedMapName || 'TREASURE.LVL',
       title: state.lobby.roomTitle || '',
       gameMode: state.lobby.gameMode || 'highest-score',
-      fog: Boolean(state.lobby.fog),
+      fog: Boolean(state.lobby.fog), exploredStart: state.lobby.exploredStart,
       seatTeams: state.lobby.seatTeams || 0,
       seats: Array.isArray(state.lobby.seats)
         ? state.lobby.seats.map((s) => ({ ...s }))
@@ -3976,6 +3977,8 @@
       ? (patch.mode === 1 ? 1 : 0)
       : ((patch.gameMode !== undefined ? patch.gameMode : state.lobby.gameMode) === '187' ? 1 : 0);
     const fog = patch.fog !== undefined ? Boolean(patch.fog) : Boolean(state.lobby.fog);
+    const exploredStart = fog && state.lobby.exploredStart;
+    state.lobby.exploredStart = exploredStart;
     state.lobby.fog = fog;
     const title = sanitizeRoomTitleSafe(patch.title !== undefined ? patch.title : state.lobby.roomTitle);
     state.lobby.roomTitle = title;
@@ -4002,6 +4005,7 @@
       seatTeams,
       mode: gameMode,
       fog,
+      exploredStart,
       title,
       lighting,
       customColors: customColors.slice(0, 4),
@@ -4011,7 +4015,7 @@
     };
     state.lobby.pendingPlan = desired;
 
-    const ok = client.setPlan({ map: mapFile, kinds, seatTeams, mode: gameMode, fog, title, lighting, customColors, countdown });
+    const ok = client.setPlan({ map: mapFile, kinds, seatTeams, mode: gameMode, fog, exploredStart, title, lighting, customColors, countdown });
     if (ok) {
       if (state.planSyncTimer) {
         clearTimeout(state.planSyncTimer);
@@ -4079,6 +4083,7 @@
       const srvTeams = NET.validSeatTeams(room.seatTeams) ? room.seatTeams : 0;
       if (planMatches && srvTeams !== pending.seatTeams) planMatches = false;
       if (planMatches && (room.mode === 1 ? 1 : 0) !== pending.mode) planMatches = false;
+      if (planMatches && Boolean(room.exploredStart) !== pending.exploredStart) planMatches = false;
       if (planMatches && Boolean(room.fog) !== Boolean(pending.fog)) planMatches = false;
       if (planMatches && (typeof room.title === 'string' ? room.title : '') !== pending.title) planMatches = false;
       if (planMatches && typeof room.lighting === 'number' && room.lighting !== pending.lighting) planMatches = false;
@@ -4108,6 +4113,7 @@
       }
       state.lobby.gameMode = pending.mode === 1 ? '187' : 'highest-score';
       state.lobby.fog = Boolean(pending.fog);
+      state.lobby.exploredStart = Boolean(pending.exploredStart);
       state.lobby.roomTitle = typeof pending.title === 'string' ? pending.title : '';
       if (typeof pending.lighting === 'number' && pending.lighting >= 0 && pending.lighting < lightingNames.length) {
         state.lobby.lighting = lightingNames[pending.lighting];
@@ -4124,6 +4130,7 @@
       }
       state.lobby.gameMode = room.mode === 1 ? '187' : 'highest-score';
       state.lobby.fog = Boolean(room.fog);
+      state.lobby.exploredStart = Boolean(room.exploredStart);
       state.lobby.roomTitle = typeof room.title === 'string' ? room.title : '';
       if (typeof room.lighting === 'number' && room.lighting >= 0 && room.lighting < lightingNames.length) {
         state.lobby.lighting = lightingNames[room.lighting];
@@ -5162,7 +5169,7 @@
     }
     const fogSel = $('lobbyFogSelect');
     if (fogSel) {
-      const nextFog = state.lobby.fog ? 'on' : 'off';
+      const nextFog = state.lobby.exploredStart ? 'explored' : state.lobby.fog ? 'on' : 'off';
       const fogDisabled = !isLeader;
       if (fogSel.disabled !== fogDisabled) fogSel.disabled = fogDisabled;
       if ((document.activeElement !== fogSel || fogDisabled) && fogSel.value !== nextFog) {
@@ -5170,7 +5177,7 @@
       }
       fogSel.title = !isLeader
         ? 'Host controls Fog of War'
-        : 'Enable Fog of War';
+        : 'Explored Start shows the starting layout under fog. Scout to see units and changes.';
     }
     const cdSel = $('lobbyCountdownSelect');
     if (cdSel) {
@@ -7232,7 +7239,7 @@
 
   function updateLaunchSummary() {
     const lightLabel = LIGHTING_LABELS[state.lobby.lighting] || 'Daylight';
-    const fogPart = state.lobby.fog ? ' \u00b7 Fog of War' : '';
+    const fogPart = state.lobby.exploredStart ? ' \u00b7 Fog of War (Explored Start)' : state.lobby.fog ? ' \u00b7 Fog of War' : '';
     const dispLabel = state.settings.displayMode === 'windowed' ? `Windowed ${state.settings.resolution}` : 'Fullscreen';
     $('launchSummaryText').textContent = dispLabel;
     $('launchSummaryText').title = `${lightLabel}${fogPart} \u00b7 ${dispLabel}`;
@@ -7429,7 +7436,7 @@
           alone: true,
           teams: 'ffa',
           gameMode: state.lobby.gameMode,
-          fog: Boolean(state.lobby.fog),
+          fog: Boolean(state.lobby.fog), exploredStart: state.lobby.exploredStart,
           startCardSeconds: Number(state.lobby.countdown),
           lighting: state.lobby.lighting,
           teamColors: launchTeamColors,
@@ -7495,7 +7502,7 @@
       startCardSeconds: Number(state.lobby.countdown),
       teams: localTeamsArg,
       gameMode: state.lobby.gameMode,
-      fog: Boolean(state.lobby.fog),
+      fog: Boolean(state.lobby.fog), exploredStart: state.lobby.exploredStart,
       lighting: state.lobby.lighting,
       teamColors: state.lobby.customColors.slice(),
       userInitiated: true,
@@ -10218,13 +10225,14 @@
         const nextVal = ev.target.value;
         const keepKeyboardFocus = Boolean(fogSel._antsLastNavWasKeyboard);
         if (!keepKeyboardFocus && typeof fogSel.blur === 'function') fogSel.blur();
-        const nextEnabled = nextVal === 'on' || nextVal === 'tactical';
+        const nextEnabled = nextVal === 'explored' || nextVal === 'on' || nextVal === 'tactical';
         if (state.lobby.connected && !state.lobby.isLeader) {
-          fogSel.value = state.lobby.fog ? 'on' : 'off';
+          fogSel.value = state.lobby.exploredStart ? 'explored' : state.lobby.fog ? 'on' : 'off';
           return;
         }
+        state.lobby.exploredStart = nextVal === 'explored';
         state.lobby.fog = nextEnabled;
-        fogSel.value = state.lobby.fog ? 'on' : 'off';
+        fogSel.value = state.lobby.exploredStart ? 'explored' : state.lobby.fog ? 'on' : 'off';
         updateLaunchSummary();
         if (state.lobby.connected && state.lobby.isLeader) {
           pushLobbyPlan({ fog: state.lobby.fog });
@@ -10834,6 +10842,7 @@
             state.lobby.roomTitle = snap.title || '';
             state.lobby.gameMode = snap.gameMode || 'highest-score';
             state.lobby.fog = Boolean(snap.fog);
+            state.lobby.exploredStart = Boolean(snap.exploredStart);
             state.lobby.seatTeams = snap.seatTeams || 0;
             state.lobby.seats = Array.isArray(snap.seats)
               ? snap.seats.map((s) =>

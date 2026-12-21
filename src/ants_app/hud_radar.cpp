@@ -456,7 +456,7 @@ void HUD::render_radar_in_rect(IRenderer& renderer, const assets::AssetArchive& 
                 const uint8_t flags = sim::movement::tile_flags_of(id);
                 const bool allied_fire = id == sim::TILE_FIREWALL && cell.interactive_owner < sim::MAX_PLAYERS &&
                                          world.are_allies(local_player_id_, cell.interactive_owner);
-                object = (flags & sim::movement::kTileFlagPowerUp) == 0 && (id != sim::TILE_FIREWALL || allied_fire);
+                object = (world.explored_start || (flags & sim::movement::kTileFlagPowerUp) == 0) && (id != sim::TILE_FIREWALL || allied_fire);
             }
             uint8_t color;
             if (object) {
@@ -973,7 +973,7 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
             } else if (show_object && !active_vis && !world.visual_fog_memory) {
                 const bool allied_fire = id == sim::TILE_FIREWALL && cell.interactive_owner < sim::MAX_PLAYERS &&
                                          world.are_allies(local_player_id_, cell.interactive_owner);
-                show_object = (flags & sim::movement::kTileFlagPowerUp) == 0u &&
+                show_object = (world.explored_start || (flags & sim::movement::kTileFlagPowerUp) == 0u) &&
                               (id != sim::TILE_FIREWALL || allied_fire);
             }
             if (!show_object || is_anthill_tile(id)) continue;

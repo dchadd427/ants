@@ -126,7 +126,7 @@ bool Application::start_game(const std::string& map_path) {
         roster = bot_roster(local_player_id_ < 4 ? local_player_id_ : uint8_t{0});
         local_roster_ = roster;
     }
-    if (!load_match(map_path, config_.random_seed, roster, map_select_.is_fog_of_war_enabled(), config_.game_mode)) return false;
+    if (!load_match(map_path, config_.random_seed, roster, map_select_.is_fog_of_war_enabled(), config_.game_mode, map_select_.explored_start())) return false;
     apply_team_names(config_.bots.empty() ? config_.team_names : local_team_names(), roster);
     enter_match();
     if (config_.start_card_seconds > 0 && !network_active() && !replay_mode_) begin_local_countdown(roster, config_.start_card_seconds);
@@ -139,7 +139,7 @@ bool Application::start_game(const std::string& map_path) {
 
 // The level, the simulation and the renderer of a match (the map file, the seed, the teams that play, the Fog of War option and the game mode are the whole
 // shared state: every machine of a network match calls this with the same values).
-bool Application::load_match(const std::string& map_path, uint32_t seed, uint8_t roster, bool fog, uint8_t game_mode) {
+bool Application::load_match(const std::string& map_path, uint32_t seed, uint8_t roster, bool fog, uint8_t game_mode, bool explored_start) {
     ants::assets::LevelValidation verdict;
     if (!current_level_.load_from_file(map_path, &verdict, ants::assets::LevelLimits::for_play_extended())) {
         std::cerr << "[Application] Failed to load level: " << map_path << std::endl;
@@ -161,6 +161,7 @@ bool Application::load_match(const std::string& map_path, uint32_t seed, uint8_t
 
     sim_.set_fog_mode(network_active() ? sim::FogMode::Tactical3State : config_.fog_mode);
     sim_.set_observer_all_vision(false);
+    sim_.set_explored_start(explored_start);
     sim_.set_fog_of_war_enabled(fog);
     sim_.set_game_mode(static_cast<sim::GameMode>(game_mode));               // (before init, like the fog: the rules of the match, the same on every machine; the Start decoder and parse_arguments let no other byte through)
     sim_.set_viewing_player_id(local_player_id_);
@@ -409,6 +410,7 @@ void Application::begin_local_recording(uint32_t seed, bool teams_made) {
     head.venue = "local game";
     head.seed = seed;
     head.roster = sim_.roster_mask();
+    head.explored_start = sim_.initial_layout() != nullptr;
     head.fog = sim_.is_fog_of_war_enabled();
     head.fog_mode = head.fog ? static_cast<uint8_t>(sim_.fog_mode()) : uint8_t{0};
     head.set_mode(static_cast<uint8_t>(sim_.game_mode()));        // (the rules the engine plays by: field 17 and the rules number of the file when it is not the original's game)
@@ -525,6 +527,7 @@ void Application::back_to_room() {
             const CustomTeamColors saved_colors = config_.custom_team_colors;
             const uint8_t prev_mode = prev_room.mode;
             const bool prev_fog = prev_room.fog;
+            const bool prev_explored = prev_room.explored_start;
             const LocalTeams prev_teams = was_lobby ? prev_room.teams() : net_->effective_teams();
             const std::string prev_map = !prev_room.map_name.empty()
                 ? prev_room.map_name
@@ -554,7 +557,7 @@ void Application::back_to_room() {
             wheel_.reset();
 
             config_.game_mode = prev_mode;
-            map_select_.set_fog_of_war(prev_fog);
+            map_select_.set_fog_of_war(prev_fog, prev_explored);
             set_fill_bots(prev_fill);
             set_start_teams(was_lobby ? LocalTeams{} : prev_teams);
             apply_custom_team_colors(saved_colors, false);
@@ -626,7 +629,7 @@ void Application::back_to_room() {
                     }
                     attach_net();
                     net_->set_mode(prev_mode);
-                    net_->set_fog(prev_fog);
+                    net_->set_fog(prev_fog, prev_explored);
                     if (!prev_map.empty()) net_->set_map(prev_map);
                     enter_map_select();
                     sync_room_view();

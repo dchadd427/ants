@@ -292,6 +292,7 @@ struct Header {
     uint64_t map_hash{0};                              // FNV-1a 64 of the map file (net::hash_file): another file under the same name is another map
     uint32_t seed{0};
     uint8_t roster{0};                                 // bit p: seat p takes part
+    bool explored_start{false};
     bool fog{false};
     uint8_t heavy_orders{0};                           // head field 18, written only when it is not 0: the seats (a bit for each) that went over the budget of orders (net::Sequencer::Config::order_burst) at some time of the match: their orders beyond it were not sealed, so they are not in the file. Information only: nothing plays differently
     uint8_t mode{0};                                   // sim::GameMode as a byte (head field 17, written only when it is not 0): the rules the match was played by; set_mode() keeps it and sim_rules together

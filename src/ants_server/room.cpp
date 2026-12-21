@@ -469,6 +469,7 @@ void Room::notify_people(const std::string& text) {
 void Room::begin_match(uint32_t now_ms) {
     const net::StartMsg& start = lobby_.start_info();
     sim_ = std::make_unique<sim::SimulationEngine>();
+    sim_->set_explored_start(start.explored_start);
     sim_->set_fog_of_war_enabled(start.fog);
     sim_->set_game_mode(start.game_mode());                      // (protocol 17: the rules of the match, before init like every client)
     sim_->init(level_, start.seed, start.roster);                // exactly what every client does with the same values
@@ -1002,6 +1003,7 @@ void Room::replay_begin(const net::StartMsg& start, bool register_live) {
     head.map_hash = start.map_hash;
     head.seed = start.seed;
     head.roster = start.roster;
+    head.explored_start = start.explored_start;
     head.fog = start.fog;
     head.fog_mode = start.fog ? static_cast<uint8_t>(sim::FogMode::Tactical3State) : uint8_t{0};
     head.set_mode(start.mode);                                   // (field 17 and the rules number that goes with the mode, when it is not the original's game)
@@ -1240,6 +1242,7 @@ Room::ReplayBegin Room::begin_replay(const RestartLoaded& rec, uint32_t restart_
     roster_ = start.roster;
     from_record_ = true;
     sim_ = std::make_unique<sim::SimulationEngine>();
+    sim_->set_explored_start(start.explored_start);
     sim_->set_fog_of_war_enabled(start.fog);
     sim_->set_game_mode(start.game_mode());                      // (the record's Start has the mode: a record of protocol 17 is the only one that is restored)
     sim_->init(level_, start.seed, start.roster);                // exactly what begin_match does, and every client

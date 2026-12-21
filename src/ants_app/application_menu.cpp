@@ -598,6 +598,7 @@ void Application::send_initial_lobby_plan_and_visibility() {
     }
     plan.set_teams(menu_conn_.initial_teams);
     plan.mode = config_.game_mode;
+    plan.explored_start = map_select_.explored_start();
     plan.fog = map_select_.is_fog_of_war_enabled();
     plan.room_title = menu_conn_.initial_title;
     net_->request_plan(plan);
@@ -1268,7 +1269,7 @@ void Application::sync_map_select_3d_settings() {
     const uint8_t own = local_player_id_ < 4 ? local_player_id_ : uint8_t{0};
     map_select_3d_.set_local_seat(own);
     map_select_3d_.set_player_name(player_name_);
-    map_select_3d_.set_fog_of_war(map_select_.is_fog_of_war_enabled());
+    map_select_3d_.set_fog_of_war(map_select_.is_fog_of_war_enabled(), map_select_.explored_start());
     map_select_3d_.set_game_mode(config_.game_mode);
     if (renderer_) map_select_3d_.set_lighting_preset(renderer_->lighting_preset_3d());
     map_select_3d_.set_seat_teams(network_active() ? net_->effective_teams().packed() : config_.teams.packed());
@@ -1316,6 +1317,7 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
         plan.plan = room.plan;
         plan.seat_teams = room.seat_teams;
         plan.mode = room.mode;
+        plan.explored_start = room.explored_start;
         plan.fog = room.fog;
         plan.room_title = room.room_title;
         return plan;
@@ -1356,15 +1358,16 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
         }
         case ui_3d::MapSelect3DActionKind::FogChanged: {
             map_select_3d_.set_notice(std::string());
-            map_select_.set_fog_of_war(act.flag);
+            map_select_.set_fog_of_war(act.flag, map_select_3d_.explored_start());
             if (net_ && net_->is_host()) {
-                net_->set_fog(act.flag);
+                net_->set_fog(act.flag, map_select_3d_.explored_start());
                 if (act.flag && !net_->room().fog) {
                     map_select_.set_fog_of_war(false);
                     map_select_3d_.set_fog_of_war(false);
                 }
             } else if (leads_lobby()) {
                 net::PlanMsg plan = build_lobby_plan();
+                plan.explored_start = map_select_3d_.explored_start();
                 plan.fog = act.flag;
                 net_->request_plan(plan);
             }

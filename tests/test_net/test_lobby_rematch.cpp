@@ -550,14 +550,18 @@ void run_lobby_rematch_tests() {
             Room room(lobby_room_config(160));
             PlanMsg plan = plan_of({K::Open, K::Open, K::Nobody, K::Nobody});
             plan.fog = true;
+            plan.explored_start = true;
             play_to_begun(room, plan);
             ASSERT_EQ(room.host.phase(), HostLobby::Phase::Begun);
+            StartMsg start;
+            ASSERT_TRUE(decode(encode(room.host.start_info()), start) && start.explored_start);
             ASSERT_TRUE(room.host.start_info().fog);                                                   // (the Start that every engine of the match gets)
             const Rematch r = room.host.rematch();
             ASSERT_TRUE(r.fog && r.plan == (std::array<K, 4>{K::Open, K::Open, K::Nobody, K::Nobody}));
             Room next(lobby_room_config(161), false);
             ASSERT_TRUE(reopened(next, r));
             ASSERT_TRUE(next.host.fog() && next.host.room().fog);
+            ASSERT_TRUE(next.host.room().explored_start);
         }
         {   // a match without
             Room room(lobby_room_config(162));

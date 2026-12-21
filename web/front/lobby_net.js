@@ -245,7 +245,7 @@
         }
         return out;
     }
-    function encodePlan(map, kinds, seatTeams, mode, fog, title, lighting, customColors, countdown) {
+    function encodePlan(map, kinds, seatTeams, mode, fog, title, lighting, customColors, countdown, exploredStart) {
         var st = seatTeams === undefined ? 0 : seatTeams;
         if (!validSeatTeams(st)) throw new RangeError('seatTeams ' + seatTeams);
         var gameMode = mode === undefined ? 0 : mode;
@@ -258,7 +258,7 @@
         if (!validPlanCountdown(cd)) throw new RangeError('countdown ' + countdown);
         var w = new Writer().u8(MSG.Plan).str8(map || '');
         for (var i = 0; i < PLAYERS; i++) w.u8(kinds[i]);
-        w.u8(st).u8(gameMode).u8(fog ? 1 : 0).strRoomTitle(title || '').u8(light);
+        w.u8(st).u8(gameMode).u8(fog ? (exploredStart ? 3 : 1) : 0).strRoomTitle(title || '').u8(light);
         return writeCustomColors(w, customColors).u8(cd).done();
     }
     // a person's new name (protocol 29: with the hub's pass for it, or none)
@@ -320,7 +320,7 @@
         m.lighting = r.u8();                                         // (protocol 35: host-controlled shared match ambience 0..6)
         var colors = readCustomColors(r);                            // (protocol 35: host-controlled custom colony RGB colors)
         m.countdown = r.u8();                                        // (protocol 36: lobby room countdown seconds, 0..60)
-        if (!colors || !r.done() || m.mode > LAST_GAME_MODE || m.lighting > LAST_LIGHTING || !validRoomCountdown(m.countdown) || m.fog > 1 || (m.map !== '' && !validMapName(m.map)) || (m.you !== 255 && m.you >= PLAYERS)) return null;
+        if (!colors || !r.done() || m.mode > LAST_GAME_MODE || m.lighting > LAST_LIGHTING || !validRoomCountdown(m.countdown) || (m.fog > 1 && m.fog !== 3) || (m.map !== '' && !validMapName(m.map)) || (m.you !== 255 && m.you >= PLAYERS)) return null;
         m.customColors = colors;
         if (m.leader !== NO_LEADER && (m.leader >= PLAYERS || slots[m.leader].state !== SLOT.Client)) return null;
         if (!validSeatTeams(m.seatTeams)) return null;
@@ -341,7 +341,8 @@
         }
         if ((m.inGame & ~15) !== 0 || (m.ready & ~15) !== 0) return null;
         for (var q = 0; q < PLAYERS; q++) { if (((m.ready >> q) & 1) !== 0 && (!m.lobby || slots[q].state !== SLOT.Client || q === m.leader || ((m.inGame >> q) & 1) !== 0)) return null; }       // (protocol 27: a mark belongs to a lobby room's person who is a page and does not lead)
-        m.fog = m.fog === 1;
+        if (m.fog === 3) m.exploredStart = true;
+        m.fog = m.fog !== 0;
         return m;
     }
     function decodePing(bytes) {
@@ -414,7 +415,7 @@
                 events.push({ type: 'host', seat: next.leader, name: next.slots[next.leader].name, you: next.leader === next.you, before: before, back: back });
             }
         }
-        var planChanged = prev.map !== next.map || prev.seatTeams !== next.seatTeams || prev.mode !== next.mode || prev.fog !== next.fog || prev.title !== next.title || prev.countdown !== next.countdown;
+        var planChanged = prev.map !== next.map || prev.seatTeams !== next.seatTeams || prev.mode !== next.mode || prev.fog !== next.fog || prev.exploredStart !== next.exploredStart || prev.title !== next.title || prev.countdown !== next.countdown;
         for (s = 0; s < PLAYERS; s++) { if (prev.plan[s] !== next.plan[s]) planChanged = true; }
         if (planChanged) events.push({ type: 'plan' });
         if (prev.fog !== next.fog && next.leader !== NO_LEADER) events.push({ type: 'fog', on: next.fog, name: next.slots[next.leader].name, you: next.leader === next.you });       // (protocol 28: the leader switched Fog of War)
@@ -755,6 +756,8 @@
         if (!kinds || kinds.length !== PLAYERS) return false;
         for (var i = 0; i < PLAYERS; i++) { if (!isWhole(kinds[i]) || kinds[i] < PLAN.Open || kinds[i] > PLAN.Nobody) return false; }
         var fog = plan.fog === undefined ? !!r.fog : plan.fog;           // (protocol 28: a plan that says nothing of fog keeps the room's, so a click on a map or a team never switches it off)
+        var exploredStart = plan.exploredStart === undefined ? !!r.exploredStart : plan.exploredStart;
+        if (typeof exploredStart !== "boolean") return false;
         if (typeof fog !== 'boolean') return false;
         var title = plan.title === undefined ? (r.title || '') : plan.title;
         if (typeof title !== 'string' || !NL.validRoomTitle(title)) return false;
@@ -763,7 +766,7 @@
         var customColors = plan.customColors === undefined ? (r.customColors || ['', '', '', '']) : plan.customColors;
         var countdown = plan.countdown === undefined ? COUNTDOWN_UNSET : plan.countdown;
         if (!validPlanCountdown(countdown)) return false;
-        return this.send('plan', encodePlan(map, kinds, seatTeams, plan.mode, fog, title, lighting, customColors, countdown));
+        return this.send('plan', encodePlan(map, kinds, seatTeams, plan.mode, fog, title, lighting, customColors, countdown, exploredStart));
     };
     // The leader makes the room public (listed on the server's list of games) or private; saying public to a public room is the refresh that keeps it so (the server makes an unused public room private after 30 minutes)
     LobbyClient.prototype.setPublic = function (isPublic) {

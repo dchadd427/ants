@@ -212,6 +212,39 @@ public:
 
     // Fog of War State
     bool fog_of_war_enabled_{false};
+    bool explored_start_{false};
+    std::shared_ptr<const Grid> initial_layout_;
+    std::array<std::vector<TileCell>, MAX_PLAYERS> remembered_cells_;
+
+    // Never retain units, traps or transient drops in the map shown under shroud.
+    static TileCell remembered_cell(TileCell cell, bool initial) {
+        cell.occupant_ant_id = -1;
+        if (cell.has_bomb() || cell.has_fire() || cell.has_lunchbox() || (!initial && cell.has_powerup())) {
+            cell.interactive_id = TILE_EMPTY;
+            cell.interactive_owner = 255;
+            cell.is_powerup = false;
+            cell.powerup_type = 0;
+            cell.timer_ticks = 0;
+            cell.static_solid = false;
+        }
+        return cell;
+    }
+
+    void init_layout() {
+        initial_layout_.reset();
+        for (auto& cells : remembered_cells_) cells.clear();
+        if (!explored_start_ || !sim_fog_active() || fog_mode_ != FogMode::Tactical3State) return;
+        auto layout = std::make_shared<Grid>(grid_);
+        for (uint32_t y = 0; y < layout->height(); ++y) {
+            for (uint32_t x = 0; x < layout->width(); ++x) {
+                auto& cell = layout->get_cell_mut(x, y);
+                cell = remembered_cell(cell, true);
+            }
+        }
+        for (auto& cells : remembered_cells_) cells = layout->cells();
+        initial_layout_ = std::move(layout);
+    }
+
     bool match_fog_of_war_{false};
     bool observer_all_vision_{false};
     FogMode fog_mode_{FogMode::Tactical3State};
@@ -254,7 +287,7 @@ public:
         fog_revealed_.assign(clamped, 0u);
         fog_visibility_.assign(clamped, 0u);
         for (auto& g : team_fog_state_) {
-            g.assign(clamped, 0u);
+            g.assign(clamped, initial_layout_ && fog_mode_ == FogMode::Tactical3State ? static_cast<uint8_t>(TileVisibility::Shroud) : uint8_t{0});
         }
         for (auto& ant : ants_) {
             if (ant) ant->fog_tile_x = ant->fog_tile_y = -1;
@@ -478,6 +511,15 @@ public:
             }
         }
 
+        if (initial_layout_) {
+            for (uint8_t t = 0; t < MAX_PLAYERS; ++t) {
+                for (size_t i = 0; i < total_tiles; ++i) {
+                    if (team_fog_state_[t][i] == static_cast<uint8_t>(TileVisibility::Visible)) {
+                        remembered_cells_[t][i] = remembered_cell(grid_.cells()[i], false);
+                    }
+                }
+            }
+        }
         sync_viewer_fog_from_team();
     }
 

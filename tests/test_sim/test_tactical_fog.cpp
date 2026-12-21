@@ -246,9 +246,28 @@ void test_replay_determinism_and_legacy_fog_mode() {
     ants::assets::LevelData level;
     ASSERT_TRUE(level.load_from_file(map_path));
 
-    auto run_match = [&](bool fog_on, FogMode mode) -> std::vector<uint64_t> {
+    SimulationEngine ordinary;
+    ordinary.set_fog_of_war_enabled(true);
+    ordinary.init(level, 4242u, 0x0Fu);
+    ASSERT_TRUE(ordinary.initial_layout() == nullptr);
+    SimulationEngine preview;
+    preview.set_fog_of_war_enabled(true);
+    preview.set_explored_start(true);
+    preview.init(level, 4242u, 0x0Fu);
+    for (uint8_t team = 0; team < MAX_PLAYERS; ++team) {
+        const auto& blind = ordinary.team_visibility_grid(team);
+        const auto& explored = preview.team_visibility_grid(team);
+        ASSERT_FALSE(blind.empty());
+        ASSERT_EQ(blind.size(), explored.size());
+        for (size_t i = 0; i < blind.size(); ++i) {
+            ASSERT_EQ(explored[i], blind[i] == 0 ? uint8_t{1} : blind[i]);
+        }
+    }
+
+    auto run_match = [&](bool fog_on, FogMode mode, bool explored = false) -> std::vector<uint64_t> {
         SimulationEngine sim;
         sim.set_fog_mode(mode);
+        sim.set_explored_start(explored);
         sim.set_fog_of_war_enabled(fog_on);
         sim.set_viewing_player_id(0);
         sim.init(level, 4242u, 0x0Fu);
@@ -270,6 +289,7 @@ void test_replay_determinism_and_legacy_fog_mode() {
     const auto h_classic = run_match(true, FogMode::Classic2State);
     const auto h_tactical = run_match(true, FogMode::Tactical3State);
 
+    ASSERT_TRUE(h_tactical == run_match(true, FogMode::Tactical3State, true));
     ASSERT_EQ(h_off.size(), h_classic.size());
     ASSERT_EQ(h_off.size(), h_tactical.size());
     for (size_t i = 0; i < h_off.size(); ++i) {
@@ -283,6 +303,7 @@ void test_replay_determinism_and_legacy_fog_mode() {
     rep.head.map_hash = 0x123456789ABCDEF0ull;
     rep.head.seed = 4242u;
     rep.head.roster = 0x0Fu;
+    rep.head.explored_start = true;
     rep.head.fog = true;
     rep.head.fog_mode = static_cast<uint8_t>(FogMode::Tactical3State);
     rep.complete = true;
@@ -303,8 +324,10 @@ void test_replay_determinism_and_legacy_fog_mode() {
     ants::replay::begin_match(restored_tactical, decoded, level, decoded.head.fog);
     ASSERT_TRUE(restored_tactical.is_fog_of_war_enabled());
     ASSERT_TRUE(restored_tactical.is_tactical_fog());
+    ASSERT_TRUE(restored_tactical.initial_layout() != nullptr);
 
     // Legacy replay without fog_mode field (fog_mode == 0) restores Classic2State
+    rep.head.explored_start = false;
     rep.head.fog_mode = 0;
     const auto bytes_legacy = ants::replay::encode(rep, err);
     ASSERT_TRUE(err.empty());

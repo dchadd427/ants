@@ -132,6 +132,65 @@ int main(int argc, char* argv[]) {
     (void)argv;
     std::cout << "=== test_fog_bots ===\n";
 
+    TEST_CASE("Explored start seeds a late bot from the starting map without hidden changes") {
+        ants::sim::SimulationEngine sim;
+        sim.set_explored_start(true);
+        ASSERT_TRUE(load_level_sim(sim, "TREASURE.LVL", 235u, 0x03u, true));
+        const auto t = find_tile_with_vis(sim, 0, ants::sim::TileVisibility::Shroud, 12);
+        ASSERT_GE(t.x, 0);
+        ASSERT_TRUE(sim.initial_layout() != nullptr);
+        const auto& original = sim.initial_layout()->food_objects();
+        ASSERT_FALSE(original.empty());
+        bool depleted = false;
+        for (size_t i = 0; i < original.size(); ++i) {
+            const auto& food = original[i];
+            if (!food.remaining || sim.tile_visibility(0, food.col, food.row) != 1) continue;
+            bool changed = false;
+            sim.grid_mut().take_food(static_cast<int32_t>(i), food.remaining, changed);
+            depleted = true;
+            break;
+        }
+        ASSERT_TRUE(depleted);
+        sim.grid_mut().place_powerup(t.x, t.y, 2u);
+        sim.tick();
+        ASSERT_TRUE(sim.grid().has_powerup_at(t));
+        const auto& world = sim.get_world_state();
+        ASSERT_TRUE(world.explored_start && world.is_tile_revealed(t.x, t.y) && !world.is_tile_visible(t.x, t.y));
+        ASSERT_FALSE(world.cells[static_cast<size_t>(t.y) * world.width + static_cast<size_t>(t.x)].has_powerup());
+        ants::ai::FogMemory fog(0);
+        fog.sync(sim);
+        const auto view = ants::ai::BotView::build(sim, 0, &fog.map(), &fog);
+        ASSERT_TRUE(fog.map().hill(1).present);
+        ASSERT_TRUE(view.powerup_at(t) == nullptr);
+        ASSERT_EQ(view.grid().food_objects().size(), original.size());
+        for (size_t i = 0; i < original.size(); ++i) {
+            ASSERT_EQ(view.grid().food_objects()[i].remaining, original[i].remaining);
+        }
+        for (const auto& cell : view.grid().cells()) ASSERT_EQ(cell.occupant_ant_id, -1);
+        for (const auto& ant : view.others()) ASSERT_TRUE(view.is_tile_visible(ant.tile));
+
+        // Replace a starting power-up with a hidden enemy trap before either viewer looks.
+        ants::assets::LevelData level;
+        ASSERT_TRUE(level.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL"));
+        const size_t index = static_cast<size_t>(t.y) * level.width + static_cast<size_t>(t.x);
+        level.layer2_interactive[index] = ants::assets::MapCell{64u, 1u, 0u};
+        sim.init(level, 235u, 0x03u);
+        ASSERT_TRUE(sim.grid().has_powerup_at(t));
+        sim.grid_mut().clear_powerup(t.x, t.y);
+        sim.grid_mut().place_bomb(static_cast<uint32_t>(t.x), static_cast<uint32_t>(t.y), 1u);
+        sim.tick();
+        ASSERT_TRUE(sim.grid().has_bomb_at(t));
+        ASSERT_TRUE(sim.get_world_state().cells[index].has_powerup());
+        const auto late = ants::ai::BotView::build(sim, 0);
+        ASSERT_TRUE(late.powerup_at(t) != nullptr);
+        ASSERT_FALSE(late.grid().has_bomb_at(t));
+        sim.spawn_unit(0, ants::sim::AntType::Worker, {t.x + 1, t.y});
+        sim.tick();
+        ASSERT_TRUE(sim.get_world_state().is_tile_visible(t.x, t.y));
+        ASSERT_TRUE(sim.get_world_state().cells[index].has_bomb());
+        ASSERT_TRUE(ants::ai::BotView::build(sim, 0).powerup_at(t) == nullptr);
+    } TEST_END();
+
     TEST_CASE("FogMemory & BotView strictly enforce 0=Unexplored, 1=Shroud, 2=Active Vision with zero peeking") {
         ants::sim::SimulationEngine sim;
         sim.init_test_world(48u, 48u, 123u);

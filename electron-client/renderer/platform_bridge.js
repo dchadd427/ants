@@ -1826,7 +1826,7 @@
           }
         }
         if (lighting) params.set('lighting', lighting);
-        if (opts.fog === true) params.set('fog', 'on');
+        if (opts.fog === true) params.set('fog', opts.exploredStart === true ? 'explored' : 'on');
         appendGraphicsParams(params);
         params.set('view', '3d');
         const localUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;

@@ -112,6 +112,7 @@ struct Rematch {
     std::array<PlanKind, sim::MAX_PLAYERS> plan{};
     uint8_t seat_teams{0};              // protocol 32: packed 2-bit per-seat teams
     uint8_t mode{0};
+    bool explored_start{false};
     bool fog{false};                    // protocol 28: the match's Fog of War, which the lobby that follows has again
     std::string room_title;             // protocol 32: custom lobby title preserved across rematch
     uint8_t lighting{0};                // protocol 35: shared match ambience preserved across rematch
@@ -225,7 +226,7 @@ public:
     explicit HostLobby(Config config);
 
     void set_map(const std::string& map_name);
-    void set_fog(bool fog);
+    void set_fog(bool fog, bool explored_start = false);
     /// The rules of the room's match (protocol 17; sim::GameMode as a byte, 0 the original's highest score). The owner of the lobby chooses it, like the fog option; in a lobby room the leader's plan (PlanMsg::mode)
     /// does. Only while the room is open, and a byte above sim::kLastGameMode is not taken. start() puts it in the Start message.
     void set_mode(uint8_t mode);

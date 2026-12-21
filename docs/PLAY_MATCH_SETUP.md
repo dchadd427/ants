@@ -35,11 +35,16 @@ The match side of the lobby has one **Game type** field under the map (the front
 
 ## Fog of War
 
-The leader of a room switches **Fog of War** in the **Rules** sheet (or the Electron/Web lobby **Rules** bar selector: `Off` / `Tactical (3-State)`), the second row after Who can join (the front page's fog switch: a button with the role `switch`; Space and Enter work). When enabled, matches use **3-State Tactical Fog of War** (Unexplored / Explored Shroud / Active Vision: [`TACTICAL_FOG.md`](TACTICAL_FOG.md)). It is the room's rule: the leader's plan carries it (the last byte of the plan, network protocol 28: [`NETWORK_PORT.md`](NETWORK_PORT.md#protocol-28-fog-of-war-in-the-leaders-plan)), the Room message shows it to everybody, and the match is made with it. A new room starts with fog off; the browser keeps no choice of it.
+The leader chooses **Fog of War** in the lobby rules. Guests see the confirmed choice. A new room defaults to **Off** and a rematch keeps the previous setting.
 
-- **The leader** has the switch, and the row's line says what it does ("Hides the map on players' screens. Not cheat-proof yet. No bots with fog."); while fog is on the **Rules** button says "Fog" after who can join. The line's honesty: (every machine of a match still holds the whole state, so a changed game can see through it; the server-side redesign will remove the note). The switch shows what the Room message says, never the press; a press that no Room has answered yet is kept as the page's pick, so that the next plan (a color, a map, the teams, two colors that swap their plans) does not carry the old value back; the same holds for the game type, which every one of those plans carries. While START waits the switch is off.
-- **A guest** reads the switch (it shows the room's state and takes no press), and the **Rules** button says "Fog" while it is on. The room's chat says it to everybody when the leader switches it ("Hazel turned Fog of War on."); the marks of Ready stay as they were ([`READY_UP.md`](READY_UP.md)).
-- **No computer players with fog** (the rule of [`BOTS.md`](BOTS.md): a bot would see through it): while fog is on, the menu of a color has Easy, Medium and Hard bot off (Open and Closed stay) and says why when one is pressed anyway, and a plan with fog and a bot color is refused as a whole by the room with the notice "Bots cannot play with Fog of War." When the leader presses the switch with bots planned, the Games list's own notice asks "Fog of War has no computer players. Set Blue to Open and turn fog on?" with the button **Turn fog on**: one plan then sets the bot colors to Open and fog on. A rematch of a fog match is a fog room.
-- **The Games list** says it: the tag **Fog** beside the map's name on an open card and in the tags of a locked card (Home; the rows carry `fog`, [`PUBLIC_ROOMS.md`](PUBLIC_ROOMS.md)). A match with fog is not on the live board while it runs (the game server's documentation).
-- **The room still fits** at 1920 x 1080, 1600 x 900, 1366 x 768 and 1280 x 800 with the sheet open as well as closed (`tests/scripts/web_room_in_home_browser.js` measures it).
-- **Tests:** `tests/scripts/web_room_fog_check.js` (the switch, the plan bytes, the guest, the question, the menus, the pending pick, the swap of two colors; the mutants of `tests/data/room_fog_mutants.json` through `test_web_room_fog.py`), `web_lobby_net_check.js`, `web_lobby_client_check.js`, `web_lobby_rules_check.js`, `web_home_games_check.js`, the C++ `test_lobby` N4.65 - N4.68, `test_lockstep` N2.115 and the server's tests S3.308 - S3.310.
+| Setting | What players and bots see |
+| --- | --- |
+| Off | The whole match is visible. |
+| On | Terrain starts unexplored outside normal team vision. |
+| Explored Start | The starting layout is visible under shroud. Scouts reveal live units and changes. |
+
+For example, a food pile can still appear on the starting map after an opponent empties it. Your team needs to see the pile to update that information. Bots use the same starting layout and sight rules.
+
+Both fog options keep the match off the public live board while it runs. Lockstep clients still simulate the whole match locally. These visibility rules govern the game UI and bot views and cannot prevent inspection by a modified client.
+
+See [Tactical Fog](TACTICAL_FOG.md) for setup shortcuts, vision rules and replay compatibility.

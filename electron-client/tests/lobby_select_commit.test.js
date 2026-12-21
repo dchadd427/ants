@@ -396,6 +396,20 @@ function createHarness(overrides = {}) {
   };
 }
 
+test('Explored Start keeps fog enabled and clears on either ordinary selection', () => {
+  const h = createHarness({ connected: true });
+  h.wireRuleSelects();
+  const select = h.elements.lobbyFogSelect;
+  for (const value of ['explored', 'on', 'explored', 'off']) {
+    select.value = value;
+    select.dispatchEvent('change');
+    assert.equal(h.state.lobby.fog, value !== 'off');
+    assert.equal(h.state.lobby.exploredStart, value === 'explored');
+    h.syncLobbyRuleSelects();
+    assert.equal(select.value, value);
+  }
+});
+
 test('Issue #158: seat select pointer change immediately commits and updates card, summary, and FoW without external blur', () => {
   const h = createHarness({ connected: true, fog: true });
   h.syncLobbyRuleSelects();
