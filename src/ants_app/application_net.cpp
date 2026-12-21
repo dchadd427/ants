@@ -880,19 +880,29 @@ bool Application::handle_vote_mouse(const SDL_MouseButtonEvent& button) {
     }
     if (button.button != SDL_BUTTON_LEFT) {
         if (!disconnect_modal_) return false;
+        if (button.button == SDL_BUTTON_MIDDLE) disconnect_dragging_ = false;
         if (down) {
             SDL_KeyboardEvent key{};
             key.keysym.sym = hotkey_keycode_for_mouse_button(button.button);
             key.keysym.mod = static_cast<uint16_t>(SDL_GetModState());
-            if (key.keysym.sym != 0 && !handle_vote_key(key) &&
-                hotkeys_.matches(HotkeyAction::QuitDialog, key.keysym.sym, key.keysym.mod)) hud_.open_quit_dialog();
+            if (key.keysym.sym != 0 && handle_vote_key(key)) return true;
+            if (key.keysym.sym != 0 && hotkeys_.matches(HotkeyAction::QuitDialog, key.keysym.sym, key.keysym.mod)) {
+                hud_.open_quit_dialog();
+            } else if (button.button == SDL_BUTTON_MIDDLE && hud_.over_map(button.x, button.y)) {
+                disconnect_dragging_ = !overlay_layout(net_overlay_now()).panel.contains(button.x, button.y);
+            }
         }
         return true;
     }
     if (!disconnect_modal_ && !vote_press_.captured && !net_->pause_info().vote_open) return false;
     const NetOverlayLine line = net_overlay_now();
     DisconnectAction choice{};
-    const bool consumed = vote_press_.pointer(overlay_layout(line), line.subject, down, button.x, button.y, choice);
+    const auto layout = overlay_layout(line);
+    // Keep the release captured even when a minimap click moves the camera.
+    if (down && line.modal && renderer_ && !layout.panel.contains(button.x, button.y) && hud_.over_minimap(button.x, button.y)) {
+        hud_.pan_camera_to_minimap(renderer_->camera(), current_level_.width(), current_level_.height(), button.x, button.y);
+    }
+    const bool consumed = vote_press_.pointer(layout, line.subject, down, button.x, button.y, choice);
     const auto previous_level = vote_level_;
     if (choice == DisconnectAction::Easy) vote_level_ = net::FillLevel::Easy;
     if (choice == DisconnectAction::Medium) vote_level_ = net::FillLevel::Medium;
@@ -970,7 +980,9 @@ void Application::render_net_overlay() {
         const bool hover = leave.contains(mouse_screen_x_, mouse_screen_y_);
         renderer_->fill_rect(leave.x, leave.y, leave.w, leave.h, hover ? ColorRGBA{123, 54, 49, 255} : ColorRGBA{74, 39, 39, 255});
         renderer_->draw_rect(leave.x, leave.y, leave.w, leave.h, {210, 119, 105, 255});
-        centered(hotkeys_.formatted(HotkeyAction::QuitDialog) + " Leave Match", leave.y + (leave.h - renderer_->get_text_height(FontSize::Px14)) / 2, FontSize::Px14, white);
+        const std::string quit = hotkeys_.formatted(HotkeyAction::QuitDialog) + " Quit";
+        renderer_->draw_text(quit, leave.x + (leave.w - renderer_->get_text_width(quit, FontSize::Px14)) / 2,
+                             leave.y + (leave.h - renderer_->get_text_height(FontSize::Px14)) / 2, white, FontSize::Px14);
     }
     for (size_t i = 0; i < line.lines.size() && i < where.lines.size(); ++i) {
         renderer_->fill_rect(where.lines[i].box.x, where.lines[i].box.y, where.lines[i].box.w, where.lines[i].box.h, shade);
@@ -1052,6 +1064,7 @@ void Application::track_net_state() {
     else if (held_since_ms_ < 0.0) held_since_ms_ = net_time_ms_;
     // Use the same visibility decision as drawing and hit testing, including the blip delay.
     const bool modal = held && net_overlay_now().modal;
+    if (!modal || !disconnect_modal_ || hud_.is_modal_open()) disconnect_dragging_ = false;
     if (modal && !disconnect_modal_) {
         hud_.cancel_press();
         cancel_touch();

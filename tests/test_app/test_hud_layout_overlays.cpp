@@ -703,7 +703,7 @@ void test_net_overlay() {
         v.voters = 2;
         v.held_ms = 0;                                                           // (a seat with a long total absence that is lost again: the vote is open at once)
         NetOverlayLine l = net_overlay_line(v);
-        check(l.lines.size() == 1 && l.lines[0] == "Bob (Red) lost connection" && l.vote.open && l.vote.count == "1 of 2 voted to continue" && l.vote.keep == "F2 Keep waiting" &&
+        check(l.lines.size() == 1 && l.lines[0] == "Bob (Red) lost connection" && l.vote.open && l.vote.count == "1 of 2 voted to continue" && l.vote.keep == "F2 Keep Waiting" &&
                   l.vote.go_on == "F3 Continue without Bob" && !l.vote.keep_pressed && !l.vote.go_on_pressed,
               "overlay: a vote shows the seat that is missing, the count and the two buttons with their keys, at once");
         v.my_vote = NetOverlayInput::Choice::Continue;
@@ -888,7 +888,7 @@ void test_net_overlay() {
         paused.difficulty = 2;
         paused.continue_key = "F5";
         const auto vote = net_overlay_line(paused);
-        check(vote.modal && vote.countdown == "0:59" && vote.vote.go_on == "F5 Replace with Bot", "disconnect: live budget and permitted takeover with rebound key");
+        check(vote.modal && vote.countdown == "0:59" && vote.vote.go_on == "F5 Continue With Bot" && vote.vote.no_bot == "Continue Without Bot" && vote.vote.keep == "F2 Keep Waiting", "disconnect: live budget and permitted takeover with rebound key");
         paused.bot_vote = false;
         check(net_overlay_line(paused).vote.go_on == "F5 Continue without Bob", "disconnect: ordinary rooms only offer continue");
         for (const LayoutRect area : {LayoutRect{0, 0, 640, 480}, LayoutRect{0, 0, 960, 540}, LayoutRect{20, 10, 1280, 720}}) {
@@ -898,12 +898,14 @@ void test_net_overlay() {
             m.line_w = {310, 340};
             m.keep_w = 105;
             m.go_on_w = 164;
-            m.no_bot_w = 68;
+            m.no_bot_w = 186;
             m.difficulty = vote.vote.difficulty == 2;
             const auto lay = net_overlay_layout(area, m, true);
             const auto& p = lay.panel;
             check(std::abs(p.x * 2 + p.w - area.x * 2 - area.w) <= 1 && std::abs(p.y * 2 + p.h - area.y * 2 - area.h) <= 1, "disconnect: centred in the picture");
-            check(lay.keep.right() < lay.no_bot.x && lay.no_bot.right() < lay.go_on.x && lay.leave.y > lay.keep.bottom() && lay.leave.bottom() < p.bottom(), "disconnect: distinct click targets");
+            check(lay.levels[2].bottom() < lay.go_on.y && lay.no_bot.right() < lay.go_on.x && lay.keep.y > lay.no_bot.bottom() && lay.keep.right() < lay.leave.x && lay.leave.bottom() < p.bottom(), "disconnect: distinct click targets");
+            check(lay.no_bot.w >= m.no_bot_w + 16 && lay.go_on.w >= m.go_on_w + 16 && lay.keep.w >= m.keep_w + 16 &&
+                  lay.no_bot.x > p.x && lay.go_on.right() < p.right() && lay.leave.right() < p.right(), "disconnect: labels have padding inside the panel");
             DisconnectPress press;
             DisconnectAction action{};
             const auto pointer = [&](bool down, const LayoutRect& r) { return press.pointer(lay, 1, down, r.x, r.y, action); };

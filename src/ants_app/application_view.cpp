@@ -320,7 +320,7 @@ void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
 // Camera panning: in interactive 3D mode integrates continuous per-frame sub-pixel edge scrolling at the exact Scroll Speed
 // rate (eliminating 20 Hz teleporting); in 2D Classic and headless runs preserves the original 50 ms INPUT task (Ants.exe 0x100ae26).
 void Application::handle_camera_panning(float dt) {
-    if (disconnect_modal_ || state_ == AppState::MapSelect || scorecard_.is_open() || opening_fly_in_.active()) return;
+    if ((disconnect_modal_ && disconnect_dragging_) || state_ == AppState::MapSelect || scorecard_.is_open() || opening_fly_in_.active()) return;
     if (renderer_ && renderer_->is_view_3d_active() && !config_.headless) {
         input_accumulator_ = 0.0f;
 #if !defined(__EMSCRIPTEN__)

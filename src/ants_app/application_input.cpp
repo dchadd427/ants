@@ -340,7 +340,7 @@ void Application::handle_events() {
         }
         switch (event.type) {
             case SDL_TEXTINPUT:
-                if (state_ == AppState::Playing && !catch_up_screen_active()) {
+                if (state_ == AppState::Playing && !disconnect_modal_ && !catch_up_screen_active()) {
                     hud_.handle_text_input(event.text.text);
                 }
                 break;
@@ -439,6 +439,7 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
         cancel_touch();                                                        // (a finger whose lift will never be heard of must not hold a press, nor block the next ones)
         cancel_gamepad_holds();
         vote_press_ = {};
+        disconnect_dragging_ = false;
         wheel_.reset();                                                        // drop partial wheel/trackpad scroll accumulator across OS overlay / focus transitions
         if (smooth_zoom_active_) {
             smooth_zoom_active_ = false;
@@ -1420,6 +1421,19 @@ void Application::handle_key_down(const SDL_KeyboardEvent& key) {
     if (handle_way_back_key(key)) return;                    // Esc on the way back asks to leave; nothing else works on the catch-up screen
     if (handle_vote_key(key)) return;                        // F2 and F3 are the vote block's keys while a vote is open (the original's keys are F1 and F9 - F12)
 
+    if (disconnect_modal_ && !hud_.is_modal_open()) {
+        const auto sym = key.keysym.sym;
+        if (hotkeys_.matches(HotkeyAction::QuitDialog, sym, key.keysym.mod)) {
+            if (!key.repeat) hud_.open_quit_dialog();
+        } else if (renderer_ && window_focused_) {
+            const int32_t step = hud_.get_scroll_speed() + 10;
+            const int32_t dx = (sym == SDLK_RIGHT || sym == SDLK_d) - (sym == SDLK_LEFT || sym == SDLK_a);
+            const int32_t dy = (sym == SDLK_DOWN || sym == SDLK_s) - (sym == SDLK_UP || sym == SDLK_w);
+            if (dx || dy) renderer_->camera().scroll_screen(dx * step, dy * step, current_level_.width(), current_level_.height());
+        }
+        return;
+    }
+
     if (key.keysym.sym == SDLK_TAB) {
         const bool has_mod = (key.keysym.mod & (KMOD_ALT | KMOD_CTRL | KMOD_GUI)) != 0;
         if (!has_mod && state_ == AppState::Playing && !game_menu_open_ &&
@@ -1463,6 +1477,10 @@ void Application::handle_key_down(const SDL_KeyboardEvent& key) {
 }
 
 void Application::handle_mouse_motion(const SDL_MouseMotionEvent& motion) {
+    if (disconnect_dragging_ && disconnect_modal_ && !hud_.is_modal_open() && renderer_) {
+        renderer_->camera().scroll_screen(mouse_screen_x_ - motion.x, mouse_screen_y_ - motion.y,
+                                          current_level_.width(), current_level_.height());
+    }
     mouse_screen_x_ = motion.x;
     mouse_screen_y_ = motion.y;
     mouse_has_moved_ = true;

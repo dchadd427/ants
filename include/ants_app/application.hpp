@@ -1092,6 +1092,7 @@ private:
     bool connections_press_{false};                       // a left press went down on that text (its release inside is the toggle)
     DisconnectPress vote_press_;
     bool disconnect_modal_{false};
+    bool disconnect_dragging_{false};
     bool catch_up_backlog_{false};                        // this machine has caught up: the sounds that the engine queued meanwhile are dropped with the first live tick (post_tick)
     std::string net_notice_;
     std::unique_ptr<MapFetcher> map_fetcher_;             // see set_map_fetcher

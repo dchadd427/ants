@@ -125,6 +125,7 @@ public:
         return layout_.minimap_for_map(cols, rows);
     }
     LayoutRect minimap_rect() const noexcept { return minimap_rect_for_map(static_cast<int32_t>(radar_map_w_), static_cast<int32_t>(radar_map_h_)); }
+    void pan_camera_to_minimap(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int32_t x, int32_t y) noexcept;
     bool over_minimap(int32_t x, int32_t y) const noexcept { return minimap_rect().contains(x, y); }
 
     /// Enables or disables the modern floating 3D HUD (2D Classic always keeps this false).
@@ -717,7 +718,6 @@ private:
     void render_modern_3d(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world, const ViewportCamera& camera);
     void sync_hud_3d_layout() noexcept;
     void sync_hud_3d_world(const sim::WorldState& world) noexcept;
-    void pan_camera_to_minimap(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int32_t x, int32_t y) noexcept;
     void render_news_banner(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world);
     /// One team's label and score box (Ants.exe FUN_0100dbe2 labels, FUN_01021e36 boxes; docs 5.53): the slot follows the team index (the local team has the top bar's,
     /// the others the three bottom slots in index order, absent teams leave theirs), a team that is absent or has dropped out has its box covered (scorcovr), an allied team's
