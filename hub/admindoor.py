@@ -566,10 +566,10 @@ class Door:
             if row is None:
                 return self.fail(409, "bad")
             if name == "unban":
-                address = row["name"]
-                deadline = chat.guest_bans[address]
+                address = row["address"]
+                ban = chat.guest_bans[address]
                 await self.hub.run_db(store.set_guest_ban, address, None, (by, name, argument[6:], ""))
-                if chat.guest_bans.get(address) == deadline:
+                if chat.guest_bans.get(address) is ban:
                     del chat.guest_bans[address]
             else:
                 guest = chat.presence.guest_by_handle(argument[6:])
@@ -630,6 +630,7 @@ class Door:
             whom = chat.ref(target)
         if name == "mute":
             until = await self.hub.run_db(store.mute, target, minutes, by, shown, (by, "mute", whom, str(minutes)))
+            chat.notify_mute(target, minutes)
             if self.hub.db_adapter is not None:
                 await chat.presence.refresh_restricted_async(self.hub.run_db)
             return http.response(200, {"ok": True, "until": until})
@@ -641,6 +642,7 @@ class Door:
                 return True
             if not await self.hub.run_db(_unmute):
                 return self.fail(409, "bad")
+            chat.notify_mute(target, 0)
             if self.hub.db_adapter is not None:
                 await chat.presence.refresh_restricted_async(self.hub.run_db)
         elif name == "ban":

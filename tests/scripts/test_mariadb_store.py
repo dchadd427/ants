@@ -558,8 +558,8 @@ class MariaDbErrorsAndPoolTests(unittest.TestCase):
 class MariaDbDdlSchemaFidelityTests(unittest.TestCase):
     """1:1 DDL & TABLE_SPECS verification against live SQLite schemas and InnoDB invariants."""
 
-    def test_hub_table_specs_match_live_sqlite_store_all_28_tables(self):
-        self.assertEqual(len(mariadb_ddl.HUB_TABLE_SPECS), 28)
+    def test_hub_table_specs_match_live_sqlite_store_all_29_tables(self):
+        self.assertEqual(len(mariadb_ddl.HUB_TABLE_SPECS), 29)
         self.assertEqual(mariadb_ddl.SCHEMA_VERSIONS["hub"], sqlite_store.SCHEMA)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -587,6 +587,7 @@ class MariaDbDdlSchemaFidelityTests(unittest.TestCase):
                 st.save_user_settings("1001", '{"theme":"colony-obsidian"}')
                 st.reaction_toggle(line.id, ref_a, "alice", "\U0001f44d")
                 st.pinned_set("Welcome to Ants!", "alice", ref_a)
+                st.set_guest_ban("bucket", 0, None, "Juniper (Guest)")
                 live = _sqlite_schema_info(st.db)
             finally:
                 st.close()
@@ -1396,6 +1397,24 @@ class MariaDbAsyncOffloadRegressionTests(unittest.TestCase):
 
         asyncio.run(exercise())
 
+    def test_async_mute_notifies_only_the_target_account(self):
+        hub, _ = self._make_hub({"ANTS_HUB_OWNER": "9001"})
+        admin = _FakePeer(sessionmod.Identity("9001", "admin", False))
+        target = _FakePeer(sessionmod.Identity("2002", "player", False))
+        hub.chat.peers.update((admin, target))
+
+        async def exercise():
+            await hub.ensure_secret_async()
+            await hub.chat.carry_out_async(admin, ("mute", "player", 5), hub.run_db)
+            notice = {"t": "account_mute", "seconds": 300}
+            self.assertIn(notice, target.sent)
+            self.assertNotIn(notice, admin.sent)
+            self.assertFalse(target.closed)
+            await hub.chat.carry_out_async(admin, ("unmute", "player", 0), hub.run_db)
+            self.assertIn({"t": "account_mute", "seconds": 0}, target.sent)
+
+        asyncio.run(exercise())
+
     def test_kick_async_closes_socket_opened_during_rtt(self):
         hub, _ = self._make_hub({"ANTS_HUB_OWNER": "9001"})
         chat = hub.chat
@@ -1417,7 +1436,7 @@ class MariaDbAsyncOffloadRegressionTests(unittest.TestCase):
             for sock in (victim_1, victim_2):
                 self.assertTrue(sock.closed)
                 self.assertEqual(sock.closed_with, (1000, "kicked"))
-                self.assertTrue(any(m == {"t": "bye", "why": "kicked"} for m in sock.sent))
+                self.assertIn({"t": "bye", "why": "kicked", "guest": False, "seconds": 60}, sock.sent)
 
         asyncio.run(exercise())
 

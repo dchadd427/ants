@@ -655,6 +655,7 @@
     onlineGuestRows: [],
     myGuestHandle: '',
     guestMuteUntil: 0,
+    muteDialog: null,
     discordChannels: { guild: '', list: [] },
     lastSidebarPlayersSig: '',
     onlineCount: 0,
@@ -8810,13 +8811,44 @@
     dialog.showModal();
   }
 
+  function showMuteNotice(seconds) {
+    if (state.muteDialog) state.muteDialog.close();
+    if (!seconds) {
+      showToast('You have been unmuted.');
+      return;
+    }
+    const dialog = el('dialog', 'moderation-dialog');
+    const heading = el('h2', '', 'You have been muted');
+    heading.id = 'muteNoticeTitle';
+    dialog.setAttribute('role', 'alertdialog');
+    dialog.setAttribute('aria-labelledby', heading.id);
+    const minutes = seconds / 60;
+    const detail = el('p', '', 'You can keep playing. Chat is muted for ' + minutes + (minutes === 1 ? ' minute.' : ' minutes.'));
+    detail.id = 'muteNoticeDetail';
+    dialog.setAttribute('aria-describedby', detail.id);
+    const ok = el('button', 'btn-sm btn-gold-outline prompt-btn-full', 'OK');
+    ok.addEventListener('click', () => dialog.close());
+    const timer = setTimeout(() => dialog.close(), seconds * 1000);
+    dialog.addEventListener('close', () => {
+      clearTimeout(timer);
+      dialog.remove();
+      if (state.muteDialog === dialog) state.muteDialog = null;
+    });
+    dialog.append(heading, detail, ok);
+    document.body.appendChild(dialog);
+    state.muteDialog = dialog;
+    dialog.showModal();
+  }
+
   function handleGlobalChatMessage(msg) {
-    if (msg.t === 'guest_mute' && !state.wsAuthenticated) {
-      state.guestMuteUntil = Date.now() + msg.seconds * 1000;
-      showToast(msg.seconds ? 'Muted for ' + msg.seconds / 60 + ' minutes.' : 'You have been unmuted.', Boolean(msg.seconds));
+    if ((msg.t === 'guest_mute' && !state.wsAuthenticated) || (msg.t === 'account_mute' && state.wsAuthenticated)) {
+      if (!Number.isInteger(msg.seconds) || msg.seconds < 0) return;
+      if (msg.t === 'guest_mute') state.guestMuteUntil = Date.now() + msg.seconds * 1000;
+      showMuteNotice(msg.seconds);
       return;
     }
     if (msg.t === 'bye' && (msg.why === 'kicked' || msg.why === 'banned')) {
+      if (state.muteDialog) state.muteDialog.close();
       const signBackIn = msg.why === 'kicked' && (msg.guest === false || state.wsAuthenticated);
       state.moderated = true;
       disconnectGlobalChat();

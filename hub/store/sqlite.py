@@ -150,6 +150,8 @@ class Store(StoreBase):
                 CREATE INDEX IF NOT EXISTS modlog_at ON modlog (at);
                 PRAGMA user_version = 4;
                 COMMIT;""")
+        if self.has_guest_bans() and "name" not in [r[1] for r in self.db.execute("PRAGMA table_info(guest_bans)")]:
+            self.db.execute("ALTER TABLE guest_bans ADD COLUMN name TEXT NOT NULL DEFAULT ''")
         if "tag" not in [r[1] for r in self.db.execute("PRAGMA table_info(lines)")]:
             self.db.execute("ALTER TABLE lines ADD COLUMN tag TEXT NOT NULL DEFAULT ''")        # (the tag that the author had when it wrote the line, docs/HUB_NICKNAMES.md: additive, an earlier hub never looks at it)
         if "kind" not in [r[1] for r in self.db.execute("PRAGMA table_info(sessions)")]:
@@ -1693,14 +1695,14 @@ class Store(StoreBase):
         if not self.has_guest_bans():
             return []
         self.db.execute("DELETE FROM guest_bans WHERE until > 0 AND until <= ?", (int(self.clock()),))
-        return self.db.execute("SELECT address, until FROM guest_bans").fetchall()
+        return self.db.execute("SELECT address, until, name FROM guest_bans").fetchall()
 
-    def set_guest_ban(self, address, until, note):
+    def set_guest_ban(self, address, until, note, name=""):
         with self.transaction():
-            self.db.execute("CREATE TABLE IF NOT EXISTS guest_bans (address TEXT PRIMARY KEY, until INTEGER NOT NULL)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS guest_bans (address TEXT PRIMARY KEY, until INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '')")
             self.db.execute("DELETE FROM guest_bans WHERE address = ? OR (until > 0 AND until <= ?)", (address, int(self.clock())))
             if until is not None:
-                self.db.execute("INSERT INTO guest_bans (address, until) VALUES (?, ?)", (address, until))
+                self.db.execute("INSERT INTO guest_bans (address, until, name) VALUES (?, ?, ?)", (address, until, name))
             self.write_note(note)
 
     def is_banned(self, account):
