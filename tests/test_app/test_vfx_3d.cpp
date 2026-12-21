@@ -2311,8 +2311,15 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
             static_cast<uint8_t>(GraphicsQuality::High), false, 1920, 1080, 4, base_bytes);
         const uint64_t two_samples = Renderer3D::web_msaa_fbo_vram_bytes(1920, 1080, 2);
         ASSERT_EQ(web_msaa, base_bytes + two_samples <= kWebVramBudgetBytes ? 2 : 0);
-        // Single-sample fallback includes RGBA8 + depth and the FXAA color target.
-        const uint64_t scene_bytes = web_msaa == 2 ? two_samples : 1920ull * 1080ull * 12ull;
+        // Native FXAA writes directly to the default framebuffer. Only upscaling needs
+        // a separate RGBA8 target in addition to the scene color and depth textures.
+        const uint64_t scene_bytes = web_msaa == 2 ? two_samples : 1920ull * 1080ull * 8ull;
+        const auto scaled = Renderer3D::compute_web_scaled_fbo_target(
+            1920, 1080, 1920, 1080, GraphicsQuality::High, false, 0, 0,
+            WebDynamicResController::kMaxScale - WebDynamicResController::kStep, true);
+        const uint64_t scaled_fxaa_bytes =
+            static_cast<uint64_t>(scaled.width) * static_cast<uint64_t>(scaled.height) * 12ull;
+        ASSERT_LT(base_bytes + scaled_fxaa_bytes, kWebVramBudgetBytes);
         const uint64_t web_projected_vram = base_bytes + scene_bytes;
         std::cout << " [WebGL2 High 1080p " << (web_msaa == 2 ? "2xMSAA" : "FXAA")
                   << " + split shadows projected VRAM: "
