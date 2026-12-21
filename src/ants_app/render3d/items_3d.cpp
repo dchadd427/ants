@@ -482,6 +482,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         if (obstacle != nullptr && !m.is_plant && !skip_shadow_[uidx]) {
             fit_obstacle(world, *obstacle, asset->bbox_min(), asset->size(), wx, wz, sc);
         }
+        // Fit in logical cells first. Fitting recentres the model and would erase deck travel.
+        if (obstacle && hyper_terrain) wx += hyper_terrain->deck_offset(anchor_x, anchor_z);
         const bool fire_only = hyper_terrain != nullptr && hyper_terrain->hyperrealism_active() && kind == SceneStructureKind::FireWall;
         const bool bridge = hyper_terrain != nullptr && kind == SceneStructureKind::Bridge;
         const bool is_firewall = (kind == SceneStructureKind::FireWall);
@@ -677,8 +679,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                         dz_adj = -0.44f;
                         sc_adj = 0.94f;
                     }
-                    const float deck_dx = hyper_terrain ? hyper_terrain->deck_offset(ac, ar) : 0.0f;   // (#400: the pizza rides its deck)
-                    emit_item(item_idx, ac + deck_dx, ar + dz_adj, 0.0f, 0.0f, sc_adj, "idle", time_sec + phase, fog.instance_flags,
+                    emit_item(item_idx, ac, ar + dz_adj, 0.0f, 0.0f, sc_adj, "idle", time_sec + phase, fog.instance_flags,
                               true, -1.0f, 1.0f, 0u, true, &s);
                 }
                 break;

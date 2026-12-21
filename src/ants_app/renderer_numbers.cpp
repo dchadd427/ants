@@ -374,7 +374,6 @@ void Renderer::draw_font_changes() {
     const floating_text::ScaleMetrics sm = floating_text::compute_scale(canvas_w_, canvas_h_, out_w, out_h);
     if (!sm.valid) return;
     const double scale = sm.output_scale;
-    const double zoom = static_cast<double>(camera_.zoom);
     const LayoutRect view = layout_.view();
     const health::Rect screen{view.x, view.y, view.w, view.h};
     for (size_t i = 0; i < changes_->count(); ++i) {
@@ -400,9 +399,8 @@ void Renderer::draw_font_changes() {
         const NumberPicture* pic = number_picture(text, fr.digit_px, 0);
         if (pic == nullptr) continue;
         int32_t sx = 0;
-        int32_t sy = 0;
-        camera_.world_to_screen(num.wx, num.wy, sx, sy);
-        const int32_t centre = sy - static_cast<int32_t>(std::lround(static_cast<double>(health::kBodyCentreAbove) * zoom));
+        int32_t centre = 0;
+        health_change_position(num.id, num.wx, num.wy, sx, centre);
         const int32_t rise = health::rise_at(age) + static_cast<int32_t>(num.level) * health::kLineHeight;
         const int32_t width = static_cast<int32_t>(text.size()) * health::kGlyphAdvance + 2;
         if (!health::overlaps(health::Rect{sx - width / 2, centre - rise - 6, width, 12}, screen)) continue;

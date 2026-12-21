@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ants_app/render3d/deck_motion.hpp"
+
 // Epic #339 Stage 2 Milestone C: live gameplay bridge from the game's SceneList / Grid / Camera3D onto the
 // Stage 2B SDL_GPU 3D RHI (Gpu3DDevice + Gpu3DSceneRenderer).
 //
@@ -314,6 +316,7 @@ private:
 
     Gpu3DHeightfield heightfield_{};
     std::array<ants::sim::MovingPlatform, 3> decks_{};
+    DeckMotion motion_{};
     GpuTexture height_tex_;
     GpuTexture material_tex_;
     Gpu3DPhotoSet photos_;

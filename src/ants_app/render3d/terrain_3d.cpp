@@ -1384,19 +1384,29 @@ void TerrainRenderer3D::sync_sim_elevation(const ants::sim::Grid& grid) {
         // texture for their extents instead (west RG, east BA, unsigned 8.8).
         namespace rim = sim::canyon_rim;
         sim_elev_tiles_.assign(total, 0.0f);
-        elev_rgba_.resize(4u * (rim::kSegments + 1u));
-        for (int i = 0; i <= rim::kSegments; ++i) {
-            for (int side : {0, 1}) {
-                const auto q = static_cast<uint32_t>(std::lround(rim::extent(i, side) * 256.0f));
-                const auto offset = static_cast<size_t>(4 * i + 2 * side);
-                elev_rgba_[offset] = static_cast<uint8_t>(q >> 8u);
-                elev_rgba_[offset + 1u] = static_cast<uint8_t>(q & 255u);
+        if (volcano_) {
+            // The caldera shader averages four bilinear taps over CELL coverage,
+            // unlike the canyon shader which looks up two extents per row.
+            elev_rgba_.assign(4u * total, 0u);
+            for (size_t i = 0; i < total; ++i)
+                elev_rgba_[4u * i] = grid.cells()[i].elevation != 0 ? 255u : 0u;
+        } else {
+            elev_rgba_.resize(4u * (rim::kSegments + 1u));
+            for (int i = 0; i <= rim::kSegments; ++i) {
+                for (int side : {0, 1}) {
+                    const auto q = static_cast<uint32_t>(std::lround(rim::extent(i, side) * 256.0f));
+                    const auto offset = static_cast<size_t>(4 * i + 2 * side);
+                    elev_rgba_[offset] = static_cast<uint8_t>(q >> 8u);
+                    elev_rgba_[offset + 1u] = static_cast<uint8_t>(q & 255u);
+                }
             }
         }
         gl::active_texture(gl::kTexture0);
         gl::bind_texture(gl::kTexture2D, elev_tex_);
         gl::pixel_store_i(gl::kUnpackAlignment, 1);
-        gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba8), 1, rim::kSegments + 1, 0,
+        gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba8),
+                         volcano_ ? static_cast<gl::GLsizei>(cols_) : 1,
+                         volcano_ ? static_cast<gl::GLsizei>(rows_) : rim::kSegments + 1, 0,
                          gl::kRgba, gl::kUnsignedByte, elev_rgba_.data());
         gl::bind_texture(gl::kTexture2D, 0u);
         has_sim_elevation_ = elev_uploaded_ = true;

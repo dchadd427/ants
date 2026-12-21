@@ -48,10 +48,10 @@ void main() {
         vec2 p=world.xz;
         float silt=noise(p*3.)+.35*noise(p*13.);
         float d=abs(p.x-22.-1.52*sin(.53*p.y)-.58*sin(p.y*1.18)-.46*silt);
-        c=mix(vec3(.024,.021,.045),vec3(.094,.076,.099),silt*.76)*grit;
-        c=mix(c,vec3(.033,.132,.156)*(.74+.38*noise(p*vec2(10,49))),1.-smoothstep(.67,.84,d));
+        c=mix(vec3(.095,.077,.086),vec3(.255,.183,.144),silt*.76)*grit;
+        c=mix(c,vec3(.055,.242,.276)*(.74+.38*noise(p*vec2(10,49))),1.-smoothstep(.67,.84,d));
         c+=vec3(.16,.2,.19)*(1.-smoothstep(.0,.09,abs(d-.74)))*silt;
-        c*=.36+.64*smoothstep(0.,3.8,5.-abs(p.x-22.));
+        c*=.68+.32*smoothstep(0.,3.8,5.-abs(p.x-22.));
         for(int i=0;i<3;++i) {
             vec2 q=abs(p-vec2(u_decks[i]+2.36,8.96+float(i)*10.))-vec2(1.98,1.46);
             c*=.15+.85*smoothstep(-.14,.28,max(q.x,q.y));
@@ -103,8 +103,12 @@ std::vector<CanyonVertex> canyon_mesh(bool banks = true) {
     box(12, 0, 0, 20, 0, 36, 0, 1);
     // Join successive sections directly so there are no internal row end caps.
     for (int side : {0, 1}) {
-        if (!banks) break;
         const float sign = side ? -1.0f : 1.0f;
+        // The surrounding lawn is at zero. Close the south face up to
+        // each bank's final sample without bridging the river opening.
+        const float width = banks ? rim::extent(rim::kSegments, side) : volcano_rim_x(36.0f);
+        box(side ? rim::kWidth - width : 0.0f, 0, 36, width, top, 0, 1, 1.55f);
+        if (!banks) continue;
         CanyonVertex previous[14]{};
         for (int j = 0; j <= rim::kSegments; ++j) {
             const float z = static_cast<float>(j) / static_cast<float>(rim::kSteps);

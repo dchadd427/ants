@@ -391,7 +391,7 @@ const ants::sim::MovingPlatform* Gpu3DWorldRenderer::on_deck(float wx_tiles, flo
 
 float Gpu3DWorldRenderer::deck_offset(float wx_tiles, float wz_tiles) const noexcept {
     const ants::sim::MovingPlatform* p = on_deck(wx_tiles, wz_tiles);
-    return p != nullptr ? static_cast<float>(p->offset256()) / 256.0f : 0.0f;
+    return p != nullptr ? motion_.offset(*p, static_cast<size_t>(p - decks_.data())) : 0.0f;
 }
 
 float Gpu3DWorldRenderer::sample_sim_elevation(float wx_tiles, float wz_tiles) const noexcept {
@@ -629,6 +629,8 @@ bool Gpu3DWorldRenderer::build_frame(const ants::sim::WorldState& world, const a
     }
     if (!ensure_terrain(grid)) return false;
     decks_ = grid.canyon() ? grid.platforms() : std::array<ants::sim::MovingPlatform, 3>{};
+    if (grid.canyon()) motion_.update(decks_, view.time_sec);
+    else motion_ = {};
     const bool flyover = view.flyover.active;
     placement_ = flyover ? compute_world_placement(view.canvas_w, view.canvas_h, target_w, target_h, view.picture, 0, 0,
                                                    view.picture.w, view.picture.h)
@@ -856,7 +858,7 @@ bool Gpu3DWorldRenderer::build_frame(const ants::sim::WorldState& world, const a
         if (impl_->canyon_deck) {
             for (const ants::sim::MovingPlatform& deck : decks_) {
                 Gpu3DModelInstance di{};
-                di.pos_yaw[0] = static_cast<float>(deck.x256) / 256.0f;
+                di.pos_yaw[0] = motion_.x[static_cast<size_t>(&deck - decks_.data())];
                 di.pos_yaw[1] = lift + kGpuWorldCanyonRim;
                 di.pos_yaw[2] = static_cast<float>(deck.row);
                 di.anim_scale[2] = 1.0f;

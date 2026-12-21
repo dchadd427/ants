@@ -1413,7 +1413,7 @@ out vec4 fragColor;
 vec3 maVolcano(vec3 c) {
     if (u_volcano == 0) return c;
     float l = dot(c, vec3(0.299, 0.587, 0.114));
-    return mix(c, vec3(l) * vec3(0.60, 0.50, 0.45) * 0.72, 0.9);
+    return mix(c, vec3(0.065) + vec3(l) * vec3(0.84, 0.76, 0.70), 0.94);
 }
 
 float maHash(vec2 p) {

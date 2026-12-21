@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ants_app/render3d/deck_motion.hpp"
+
 // Chunked 32x32 PBR terrain, recessed pond bed with caustics, translucent animated water surface,
 // south-edge pond basin seal, RGBA8 mapTex, R8 fogTex shroud, and bounded LRU smoothed mask cache
 // (GL_TEXTURE_2D_ARRAY <= 64 slots desktop / <= 32 slots Emscripten, safe for 512x512 & 1024x256 maps).
@@ -142,9 +144,11 @@ public:
         }
         return nullptr;
     }
+    const std::array<float, 3>& deck_positions() const noexcept { return motion_.x; }
+    void update_decks(float now) noexcept { if (canyon_) motion_.update(decks_, now); else motion_ = {}; }
     float deck_offset(float x, float z) const noexcept {
         const auto* p = on_deck(x, z);
-        return p ? static_cast<float>(p->offset256()) / 256.0f : 0.0f;
+        return p ? motion_.offset(*p, static_cast<size_t>(p - decks_.data())) : 0.0f;
     }
     bool has_sim_elevation() const noexcept { return has_sim_elevation_; }
     bool hyperrealism_active() const noexcept { return hyperrealism_active_; }
@@ -307,6 +311,7 @@ private:
     bool canyon_{false};
     bool volcano_{false};   // VOLCANO.LVL (#418): canyon geometry with basalt terraces
     std::array<sim::MovingPlatform, 3> decks_{};
+    DeckMotion motion_{};
     bool has_sim_elevation_{false};
     bool hyperrealism_active_{false};
     uint64_t sim_elev_sig_{0u};

@@ -120,6 +120,23 @@ bool load_level(const char* name, ants::assets::LevelData& out) {
 // 1. Headless pure checks
 // ------------------------------------------------------------------------------------------------
 void test_pure(const Options& opt) {
+    // Food and deck must stay locked together through both half-cell
+    // crossings, direction changes and dock waits.
+    ants::app::render3d::DeckMotion motion;
+    using Deck = ants::sim::MovingPlatform;
+    for (uint64_t tick = 0; tick <= 2u * Deck::half; ++tick) {
+        const std::array<Deck, 3> decks{Deck::at(0, tick), Deck::at(1, tick), Deck::at(2, tick)};
+        const float now = static_cast<float>(tick) * 0.05f;
+        motion.update(decks, now);
+        motion.update(decks, now + 0.025f);
+        for (size_t lane = 0; lane < decks.size(); ++lane) {
+            const auto& deck = decks[lane];
+            const auto prior = Deck::at(lane, tick == 0 ? 0 : tick - 1);
+            const float midpoint = static_cast<float>(prior.x256 + deck.x256) / 512.0f;
+            const float pizza = static_cast<float>(deck.col() + 2) + motion.offset(deck, lane);
+            CHECK(std::abs(pizza - (midpoint + 2.0f)) < 0.0001f);
+        }
+    }
     // Procedural meshes.
     for (uint32_t cls = 0; cls < kGpuWorldAntClasses; ++cls) {
         const Gpu3DMeshCpu m = make_procedural_ant_mesh(cls);

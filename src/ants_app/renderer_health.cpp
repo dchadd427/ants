@@ -195,6 +195,21 @@ const Renderer::ChangePicture* Renderer::change_picture(const std::string& text)
     return tex ? &change_pictures_.back() : nullptr;
 }
 
+void Renderer::health_change_position(uint32_t id, int32_t wx, int32_t wy, int32_t& x, int32_t& y) const {
+    const double zoom = static_cast<double>(camera_.zoom);
+    if (view_3d_active_ && ((renderer_3d_ && renderer_3d_->initialized()) || gpu_world_3d_ready()) &&
+        !in_world_image_ && !backend_->get_render_target()) {
+        // Match the live health bar (including flight and deck motion). A despawned
+        // ant falls back to projected terrain at its last known position.
+        const auto feet = overlay_ant_point_3d(id, wx, wy);
+        x = static_cast<int32_t>(std::lround(feet.x));
+        y = static_cast<int32_t>(std::lround(feet.y - health::kHeadAbove * zoom)) - health::kLineHeight;
+        return;
+    }
+    camera_.world_to_screen(wx, wy, x, y);
+    y -= static_cast<int32_t>(std::lround(static_cast<double>(health::kBodyCentreAbove) * zoom));
+}
+
 // The numbers of the frame, over the ants: one size at every zoom and on every canvas (the font's own 1x), centred on the middle of the ant's drawn body (8 world pixels over the sprite position, scaled by the zoom),
 // rising 8 pixels at an even pace and fading in the last part of their life. Clipped by the clip that the world pass has set (the map's part of the view), as the bars are.
 void Renderer::draw_health_changes() {
@@ -205,7 +220,6 @@ void Renderer::draw_health_changes() {
         draw_font_changes();
         return;
     }
-    const double zoom = static_cast<double>(camera_.zoom);
     const LayoutRect view = layout_.view();
     const health::Rect screen{view.x, view.y, view.w, view.h};
     for (size_t i = 0; i < changes_->count(); ++i) {
@@ -216,9 +230,8 @@ void Renderer::draw_health_changes() {
         const ChangePicture* pic = change_picture(std::string(num.heal ? "+" : "-") + std::to_string(std::min<int32_t>(num.amount, 9999)));
         if (pic == nullptr) continue;
         int32_t sx = 0;
-        int32_t sy = 0;
-        camera_.world_to_screen(num.wx, num.wy, sx, sy);
-        const int32_t centre = sy - static_cast<int32_t>(std::lround(static_cast<double>(health::kBodyCentreAbove) * zoom));
+        int32_t centre = 0;
+        health_change_position(num.id, num.wx, num.wy, sx, centre);
         const int32_t rise = health::rise_at(age) + static_cast<int32_t>(num.level) * health::kLineHeight;
         const int32_t top = centre - pic->h / 2 - rise;                  // (the picture is the glyphs, nothing round them)
         const int32_t left = sx - pic->w / 2;

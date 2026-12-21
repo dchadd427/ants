@@ -1128,6 +1128,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 
     // 1. Sync map/fog & collect visible fog-gated 3D instances and VFX
     terrain_.sync_map_and_fog(grid, world, level_cache.tile_anim_id, level_cache.valid, view.hud_team_id);
+    terrain_.update_decks(view.time_sec);
     terrain_.prepare_visible_chunks(min_tx, max_tx, min_tz, max_tz, frame_id_, 0u, hyperrealism_preview_ && !use_glsl_es300());
 
     glows_.clear();
@@ -1309,10 +1310,10 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         }
     }
     if (!flyover && grid.volcano()) {
-        // VOLCANO.LVL (#418): the sun burns dim and amber through the ash plume, the sky light turns smoky and the
+        // VOLCANO.LVL (#418): the sun burns amber through the ash plume, the sky light turns smoky and the
         // fill becomes the caldera's red bounce light.
-        const float key_tint[3] = {0.78f, 0.58f, 0.42f};
-        const float sky_tint[3] = {0.52f, 0.40f, 0.34f};
+        const float key_tint[3] = {1.08f, 0.93f, 0.78f};
+        const float sky_tint[3] = {0.98f, 0.92f, 0.90f};
         for (int i = 0; i < 3; ++i) {
             preset.terrain.key_color[i] *= key_tint[i];
             preset.terrain.sky_color[i] *= sky_tint[i];
@@ -1956,9 +1957,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         volcano_prog_.set_int("u_fog", 4);
         volcano_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
         volcano_prog_.set_float("u_time", view.time_sec);
-        const auto& decks = grid.platforms();
-        volcano_prog_.set_vec3("u_decks", static_cast<float>(decks[0].x256)/256.0f,
-                               static_cast<float>(decks[1].x256)/256.0f, static_cast<float>(decks[2].x256)/256.0f);
+        const auto& decks = terrain_.deck_positions();
+        volcano_prog_.set_vec3("u_decks", decks[0],
+                               decks[1], decks[2]);
         float vents[16]{};
         const auto& hz = grid.hazards();
         for (size_t i = 0; i < hz.vent_count() && i < 4u; ++i) {
@@ -2039,9 +2040,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         canyon_prog_.set_int("u_photos", has_photo ? 1 : 0);
         canyon_prog_.set_int("u_fog", 4);
         canyon_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
-        const auto& decks = grid.platforms();
-        canyon_prog_.set_vec3("u_decks", static_cast<float>(decks[0].x256)/256.0f,
-                              static_cast<float>(decks[1].x256)/256.0f, static_cast<float>(decks[2].x256)/256.0f);
+        const auto& decks = terrain_.deck_positions();
+        canyon_prog_.set_vec3("u_decks", decks[0],
+                              decks[1], decks[2]);
         gl::bind_vertex_array(canyon_vao_);
         gl::draw_arrays(gl::kTriangles, 0, canyon_count_);
         ++stats_.terrain_draw_calls;
