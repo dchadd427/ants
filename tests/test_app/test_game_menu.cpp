@@ -1,7 +1,7 @@
 // The settings menu that Esc, Ctrl+O and the Options button open (src/ants_app/game_menu.cpp, application_game_menu.cpp; docs/GAME_MENU.md; the page's side is tests/scripts/test_web_game_menu.py, the
 // desktop's drawn panel is test_game_menu_panel.cpp):
 //   * the one table of rows: ids and names are unique, every text is plain (no markup), the JSON that the page gets is valid for a match and for a recording, in the browser and in the desktop build,
-//     and a recording has no Game and no Quick Chat section; the Controls list and the Quick Chat texts are in it;
+//     and desktop recordings retain Game without Quick Chat; the Controls list and the Quick Chat texts are in it;
 //   * Leave game: what it does in every state (a forfeit with one opponent left, a drop out with more, the match held, a recording) and the words that ask;
 //   * the new settings (Master volume, Mute, the ant health marks, Show FPS, Show ping): read with the original's reader, written under their own names, the old hit point numbers read once as Off, and the gain they make;
 //   * Esc: it cancels what is open or selected first, and asks for the menu only when there was nothing, only on a first press, never over a dialog that needs its answer;
@@ -127,11 +127,11 @@ void test_table() {
     const gm::Row* rows = gm::rows(count);
     check(count == 35, "thirty-five rows");
     const auto* folder = gm::find_row(gm::kScreenshotFolder);
-    check(folder && folder->section == gm::Section::Interface && folder->kind == gm::Kind::Choice &&
+    check(folder && folder->section == gm::Section::Game && folder->kind == gm::Kind::Choice &&
           (folder->show & gm::kShowDesktop) && !(folder->show & gm::kShowWeb) &&
           std::string(folder->words) == "Default|Choose...", "desktop screenshot folder actions");
     const auto* cursor = gm::find_row(gm::kScreenshotCursor);
-    check(cursor && cursor->section == gm::Section::Interface && cursor->kind == gm::Kind::Switch &&
+    check(cursor && cursor->section == gm::Section::Game && cursor->kind == gm::Kind::Switch &&
           cursor->def == 0 && (cursor->show & gm::kShowDesktop) && !(cursor->show & gm::kShowWeb) &&
           std::string(cursor->label) == "Include cursor in screenshots", "desktop-only cursor opt-in");
     for (size_t i = 0; i < count; ++i) {
@@ -272,10 +272,10 @@ void test_table() {
         }
         check(changes_at < n_rows && row_at == changes_at + 1, "...right after Damage & heal numbers");
     }
-    {   // sections: Sound, Video, Interface, Controls, Game in a match; Sound, Video, Interface, Controls in a recording (no Game)
+    {   // sections: Sound, Video, Interface, Controls, Game in matches and desktop recordings
         const std::vector<gm::SectionInfo> match = gm::sections_for(false), watch = gm::sections_for(true);
-        check(match.size() == 5 && std::string(match[2].id) == "interface" && std::string(match[2].label) == "Interface" && std::string(match[4].id) == "game" && std::string(match[4].label) == "Game" && watch.size() == 4,
-              "five sections in a match (Interface between Video and Controls, Game last) and four in a recording");
+        check(match.size() == 5 && std::string(match[2].id) == "interface" && std::string(match[2].label) == "Interface" && std::string(match[4].id) == "game" && std::string(match[4].label) == "Game" && watch.size() == 5 && watch.back().section == gm::Section::Game,
+              "five sections in a match (Interface between Video and Controls, Game last) and five in a recording");
     }
     {   // the Controls list: the mouse, the touch screen and the keys, in the table; a recording leaves out what it ignores; the key that was the original's options window is this menu now
         size_t keys = 0, mouse = 0, watch_mouse = 0, touch = 0;
@@ -356,7 +356,10 @@ void test_table() {
             check(!has(json, "\"id\":\"quickchat\"") && !has(json, "quickchat_one") && !has(json, "quickhelp") && !has(json, "options_window"), "Quick Chat, Quick Help, and the original's options window are not in the menu");
             check(has(json, "\"controls\":{\"mouse\":[[\"Left click\",\"Select, order\",0]") && !has(json, "F9|~to|F12") && !has(json, "Quick help") && has(json, "\"note\":\"On a Mac, Cmd works as Ctrl.\""), "the Controls list is in the JSON without Quick help or Quick chat");
             check(has(json, "\"id\":\"controls\"") && has(json, "\"id\":\"sound\"") && has(json, "\"id\":\"video\"") && has(json, "\"id\":\"interface\""), "the Sound, Video, Interface and Controls sections are there");
-            check(has(json, "\"key\":\"chat\"") == !watching && has(json, "\"id\":\"game\"") == !watching && has(json, "\"key\":\"version\"") == !watching, "the Game section is in a match and not in a recording");
+            check(has(json, "\"key\":\"chat\"") == !watching && has(json, "\"id\":\"game\"") == (!watching || !web) && has(json, "\"key\":\"version\"") == !watching, "Game remains available in desktop replays");
+            check(has(json, "\"key\":\"screenshot_dir\",\"sec\":\"game\"") == !web &&
+                  has(json, "\"key\":\"include_cursor_in_screenshots\",\"sec\":\"game\"") == !web,
+                  "desktop Game includes both screenshot settings in matches and replays");
             check(has(json, "\"key\":\"picture\"") == web && has(json, "\"key\":\"web_resolution\"") == web && has(json, "\"key\":\"lockmouse\"") == web && has(json, "\"key\":\"fullscreen\"") == web, "Fullscreen, picture shape, render resolution and fullscreen mouse are browser-only rows");
             check(has(json, "\"key\":\"display_mode\"") == !web && has(json, "\"key\":\"monitor\"") == !web && has(json, "\"key\":\"resolution\"") == !web, "Display mode, Monitor and Resolution are desktop-only rows");
             check(has(json, "Forfeit and leave?") && has(json, "You will drop out.") && has(json, "This match ends. Your game is not saved.") && has(json, "Back to the matches") && has(json, "Watching a replay"), "the words of Leave game are in it");
@@ -939,11 +942,11 @@ void test_screenshot_hotkeys() {
     check(redirected, "temporary screenshot home");
     const auto settings = root / "settings.ini";
     DecodedImage clean;
-    for (const auto key : {SDLK_F12, SDLK_PRINTSCREEN}) {
+    for (const auto key : {SDLK_F12, SDLK_F8, SDLK_PRINTSCREEN}) {
         if (!redirected) break;
         const auto destination = key == SDLK_F12 ? pictures : custom;
         fs::remove_all(destination);
-        if (key == SDLK_PRINTSCREEN) {
+        if (key != SDLK_F12) {
             ConfigStore store;
             store.set_location(settings.string());
             store.load();
@@ -965,10 +968,21 @@ void test_screenshot_hotkeys() {
             event.motion.x = 320;
             event.motion.y = 240;
             SDL_PushEvent(&event);
-            push_key(key);
+            if (key != SDLK_F12) {
+                if (key == SDLK_F8) {
+                    check(app.game_menu_hotkey_set(static_cast<int>(HotkeyAction::Screenshot), "Ctrl+F8") == 1,
+                          "screenshot shortcut can be changed");
+                }
+                check(app.hotkeys().matches(HotkeyAction::Screenshot, SDLK_F8, KMOD_CTRL),
+                      "rebound screenshot shortcut persists across restarts");
+                push_key(SDLK_F12);
+                push_key(SDLK_F8);
+            }
             event = {};
             event.type = SDL_KEYDOWN;
             event.key.keysym.sym = key;
+            if (key == SDLK_F8) event.key.keysym.mod = KMOD_CTRL;
+            SDL_PushEvent(&event);
             event.key.repeat = 1;
             SDL_PushEvent(&event);
             event.type = SDL_KEYUP;
@@ -986,7 +1000,8 @@ void test_screenshot_hotkeys() {
         if (fs::is_directory(destination)) {
             for (const auto& entry : fs::directory_iterator(destination)) shots.push_back(entry.path());
         }
-        check(shots.size() == 1, "one screenshot per fresh keydown, none for repeat or release");
+        check(shots.size() == 1, std::string(SDL_GetKeyName(key)) + ": expected one screenshot, got " +
+              std::to_string(shots.size()));
         if (shots.size() != 1) continue;
         auto image = read_screenshot_png(shots.front());
         if (key == SDLK_F12) clean = std::move(image);

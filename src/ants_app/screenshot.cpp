@@ -3,6 +3,11 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#if __has_include(<SDL_syswm.h>)
+#include <SDL_syswm.h>
+#else
+#include <SDL2/SDL_syswm.h>
+#endif
 #include <shobjidl.h>
 #include <wrl/client.h>
 #endif
@@ -28,11 +33,25 @@ std::string screenshot_png(const DecodedImage& frame) {
 #if !defined(__EMSCRIPTEN__)
 namespace fs = std::filesystem;
 
-std::string pick_screenshot_folder() {
+std::string pick_screenshot_folder([[maybe_unused]] SDL_Window* window) {
     std::string result;
 #if defined(_WIN32)
+    SDL_SysWMinfo info{};
+    SDL_VERSION(&info.version);
+    if (!window || !SDL_GetWindowWMInfo(window, &info) || info.subsystem != SDL_SYSWM_WINDOWS) return {};
+    HWND hwndOwner = info.info.win.window;
+    if (!hwndOwner) return {};
+
     using Microsoft::WRL::ComPtr;
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return {};
+    // Keep borderless windows in place. Temporarily leave exclusive display mode
+    // so the desktop compositor can present the owned dialog above the game.
+    const bool exclusive = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN;
+    if (exclusive && SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP) != 0) {
+        CoUninitialize();
+        return {};
+    }
+    SDL_RaiseWindow(window);
     {
         ComPtr<IFileOpenDialog> dialog;
         ComPtr<IShellItem> item;
@@ -41,7 +60,7 @@ std::string pick_screenshot_folder() {
         if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))) &&
             SUCCEEDED(dialog->GetOptions(&flags)) &&
             SUCCEEDED(dialog->SetOptions(flags | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR)) &&
-            SUCCEEDED(dialog->Show(GetActiveWindow())) &&
+            SUCCEEDED(dialog->Show(hwndOwner)) &&
             SUCCEEDED(dialog->GetResult(&item)) &&
             SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
             result = fs::path(path).u8string();
@@ -49,6 +68,9 @@ std::string pick_screenshot_folder() {
         }
     }
     CoUninitialize();
+    if (exclusive) SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN);
+    SDL_RaiseWindow(window);
+    SetFocus(hwndOwner);
 #else
     // Only fixed commands, never interpolate the user's path into a shell.
 #if defined(__APPLE__)

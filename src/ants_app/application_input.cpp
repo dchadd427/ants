@@ -171,7 +171,16 @@ void Application::handle_events() {
 
         if (event.type == SDL_WINDOWEVENT) handle_window_event(event.window);
 
-        // Consume both edges before chat, rebinding or modal handlers see the key.
+        // Let Controls capture the current shortcut, including F12, when rebinding.
+#if !defined(__EMSCRIPTEN__)
+        const bool rebinding = menu_panel_ && menu_panel_->capturing_hotkey() >= 0;
+        if (!rebinding && (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) &&
+            hotkeys_.matches(HotkeyAction::Screenshot, hotkey_keycode_for_mouse_button(event.button.button),
+                             static_cast<uint16_t>(SDL_GetModState()))) {
+            if (event.type == SDL_MOUSEBUTTONDOWN && screenshot_requests_ < 3) ++screenshot_requests_;
+            continue;
+        }
+#endif
         if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
             const auto& key = event.key.keysym;
             const bool print = key.scancode == SDL_SCANCODE_PRINTSCREEN || key.sym == SDLK_PRINTSCREEN;
@@ -179,7 +188,9 @@ void Application::handle_events() {
 #ifdef _WIN32
             if (print && PrintScreenHook::installed()) continue; // Never count an SDL echo twice.
 #endif
-            if (print || key.sym == SDLK_F12) {
+            const bool typing = (key.mod & (KMOD_CTRL | KMOD_GUI | KMOD_ALT)) == 0 &&
+                                key.sym >= 32 && key.sym <= 126 && hud_.chat_takes_text();
+            if (print || (!rebinding && !typing && hotkeys_.matches(HotkeyAction::Screenshot, key.sym, key.mod))) {
                 if (event.type == SDL_KEYDOWN && !event.key.repeat && screenshot_requests_ < 3) {
                     ++screenshot_requests_;
                 }

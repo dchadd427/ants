@@ -23,7 +23,7 @@
   const VALID_CHAT_FILTERS = new Set(['all', 'team']);
   const VALID_GAMEPAD_GLYPHS = new Set(['auto', 'xbox', 'playstation', 'nintendo']);
 
-  // Canonical 12-action hotkey contract shared across C++ engine, Electron, and Web.
+  // Canonical 13-action hotkey contract shared across C++ engine, Electron, and Web.
   const HOTKEY_ACTIONS = Object.freeze([
     Object.freeze({ id: 0, action: 'select_all', iniKey: 'hotkey_select_all', label: 'Select all ants', group: 'units', defaultChord: 'Ctrl+A', playOnly: true }),
     Object.freeze({ id: 1, action: 'home_hill', iniKey: 'hotkey_home_hill', label: 'Home anthill', group: 'units', defaultChord: 'Ctrl+H', playOnly: true }),
@@ -37,6 +37,7 @@
     Object.freeze({ id: 9, action: 'vote_wait', iniKey: 'hotkey_vote_wait', label: 'Vote: Wait for player', group: 'system', defaultChord: 'F2', playOnly: true }),
     Object.freeze({ id: 10, action: 'vote_continue', iniKey: 'hotkey_vote_continue', label: 'Vote: Continue match', group: 'system', defaultChord: 'F3', playOnly: true }),
     Object.freeze({ id: 11, action: 'jump_alert', iniKey: 'hotkey_jump_alert', label: 'Jump to attack alert', group: 'hud', defaultChord: 'Space', playOnly: true }),
+    Object.freeze({ id: 12, action: 'screenshot', iniKey: 'hotkey_screenshot', label: 'Take screenshot', group: 'hud', defaultChord: 'F12', playOnly: false }),
   ]);
 
   const DEFAULT_HOTKEYS = Object.freeze(
@@ -46,7 +47,7 @@
     }, {})
   );
 
-  // All 40 engine settings.ini keys erased during Master Reset All Settings (preserving name & server).
+  // All engine settings.ini keys erased during Master Reset All Settings (preserving name & server).
   const ENGINE_RESET_KEYS = Object.freeze([
     // Audio (6)
     'master', 'Music Volume', 'Sound Volume', 'weather_volume', 'cant_go_volume', 'mute',
@@ -59,7 +60,7 @@
     // Game (6)
     'Participate In Chat', 'Show Quick Help at Startup',
     'Quick Chat F9', 'Quick Chat F10', 'Quick Chat F11', 'Quick Chat F12',
-    // Hotkeys (12)
+    // Hotkeys (13)
     ...HOTKEY_ACTIONS.map((item) => item.iniKey),
   ]);
 

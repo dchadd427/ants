@@ -59,8 +59,8 @@ constexpr std::array<Row, 35> kRows = {{
     {kShowPing, "show_ping", Section::Interface, Kind::Switch, 0, 1, 0, kBoth | kShowNew, "Show ping", "Your ping to the server, in network games. Click or tap it to see everyone's.", "Off|On"},
     {kScroll, "scroll", Section::Interface, Kind::Slider, 0, 99, 50, kBoth | kShowWatch, "Map scroll speed", "Edge scrolling; the original's \"Scroll Speed\"", ""},
     {kZoomEnabled, "zoom_enabled", Section::Interface, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Map zoom", "Wheel and pinch zoom; Off locks view to original 1:1 field of view", "Off|On"},
-    {kScreenshotCursor, "include_cursor_in_screenshots", Section::Interface, Kind::Switch, 0, 1, 0, kShowDesktop | kShowWatch | kShowNew, "Include cursor in screenshots", "F12 or Print Screen saves a PNG. Cursor off by default.", "Off|On"},
-    {kScreenshotFolder, "screenshot_dir", Section::Interface, Kind::Choice, 0, 1, 0, kShowDesktop | kShowWatch | kShowNew, "Screenshot folder", "Pictures/Ants & Uncles", "Default|Choose..."},
+    {kScreenshotCursor, "include_cursor_in_screenshots", Section::Game, Kind::Switch, 0, 1, 0, kShowDesktop | kShowWatch | kShowNew, "Include cursor in screenshots", "Include the pointer in saved PNGs. Off by default.", "Off|On"},
+    {kScreenshotFolder, "screenshot_dir", Section::Game, Kind::Choice, 0, 1, 0, kShowDesktop | kShowWatch | kShowNew, "Screenshot folder", "Pictures/Ants & Uncles", "Default|Choose..."},
     {kCursorSize, "cursor_size", Section::Interface, Kind::Slider, 0, 99, 50, kBoth | kShowWatch | kShowLive | kShowNew, "Cursor size", "Size of the 3D pointer (18 to 64 px)", ""},
     {kChatFilter, "chat_filter", Section::Interface, Kind::Choice, 0, 1, 0, kBoth | kShowNew, "Match chat", "Show all match chat or only messages with your team", "All chat|Team only"},
     {kTutorialBanner, "hide_tutorial_banner", Section::Interface, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Tutorial banner", "Show the Interactive Tutorial shortcut in the lobby bar", "Off|On"},
@@ -84,7 +84,7 @@ constexpr std::array<SectionName, 5> kSections = {{
     {Section::Video, "video", "Video", true},
     {Section::Interface, "interface", "Interface", true},
     {Section::Controls, "controls", "Controls", true},
-    {Section::Game, "game", "Game", false},
+    {Section::Game, "game", "Game", true},
 }};
 
 constexpr std::array<ControlLine, 6> kMouse = {{{"Left click", "Select, order", false}, {"Right click", "Special order, move", false}, {"Drag", "Rubber band", false}, {"Wheel", "Zoom", false},
@@ -212,6 +212,8 @@ std::string describe_json(bool watching, bool web, const HotkeyMap* hotkeys) {
     bool first = true;
     for (const SectionName& s : kSections) {
         if (!section_shown(s.section, watching)) continue;
+        // Watch mode only has desktop screenshot settings in Game.
+        if (web && watching && s.section == Section::Game) continue;
         if (!first) out += ',';
         first = false;
         out += "{\"id\":";

@@ -77,6 +77,7 @@ constexpr std::array<HotkeyMeta, kHotkeyActionCount> kCatalog = {{
     {HotkeyAction::VoteWait,        "hotkey_vote_wait",     "Vote: Wait for player",  "F2",     true},
     {HotkeyAction::VoteContinue,    "hotkey_vote_continue", "Vote: Continue match",   "F3",     true},
     {HotkeyAction::JumpAttackAlert, "hotkey_jump_alert",    "Jump to attack alert",   "Space",  true},
+    {HotkeyAction::Screenshot,      "hotkey_screenshot",    "Take screenshot",   "F12",    false},
 }};
 
 constexpr std::array<HotkeyChord, kHotkeyActionCount> kDefaultChords = {{
@@ -92,6 +93,7 @@ constexpr std::array<HotkeyChord, kHotkeyActionCount> kDefaultChords = {{
     {SDLK_F2,    false, false, false},  // VoteWait
     {SDLK_F3,    false, false, false},  // VoteContinue
     {SDLK_SPACE, false, false, false},  // JumpAttackAlert
+    {SDLK_F12,   false, false, false},  // Screenshot
 }};
 
 int32_t normalize_sym(int32_t sym) noexcept {
@@ -194,9 +196,6 @@ bool is_allowed_hotkey_chord(const HotkeyChord& chord) noexcept {
     const int32_t sym = normalize_sym(chord.key);
     if (key_name_for_sym(sym) == nullptr) return false;
     // Reject OS window-close chord Alt+F4 (Escape, Enter, Backspace, PrintScreen, and bare modifiers are already excluded above).
-#if !defined(__EMSCRIPTEN__)
-    if (sym == SDLK_F12) return false;
-#endif
     if (chord.alt && sym == SDLK_F4) return false;
     return true;
 }

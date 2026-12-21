@@ -6,6 +6,8 @@
 #include <filesystem>
 #include <string>
 
+struct SDL_Window;
+
 namespace ants::app {
 
 std::string screenshot_png(const DecodedImage& frame);
@@ -15,7 +17,7 @@ std::string screenshot_png(const DecodedImage& frame);
 std::string save_live_screenshot(const DecodedImage& frame, const std::tm& local,
                                  const std::filesystem::path& home, const std::filesystem::path& pref,
                                  const std::filesystem::path& custom = {});
-std::string pick_screenshot_folder();
+std::string pick_screenshot_folder(SDL_Window* window);
 #endif
 
 } // namespace ants::app
