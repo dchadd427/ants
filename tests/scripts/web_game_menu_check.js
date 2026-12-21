@@ -1,7 +1,7 @@
 // Runs the page's OWN code for the settings menu (web/game_menu.js, AntsGameMenu.forPage, which web/shell.html calls once the game runs), without a browser, on a strict fake of the DOM that is written here
 // (a node that throws when the script reads or writes what it does not know, and when it writes markup: every text must go in with textContent) and a model of the game's exports
 // (Module._ants_menu_describe / get / set / do / open: the rows are tests/data/game_menu_match.json and game_menu_watch.json, which tests/test_app/test_game_menu.cpp keeps equal to what the game says).
-//   * the rows: every row of the table is drawn once, in its section, with its label, its hint and its NEW tag, and a row that is not in the table is not drawn; a recording has no Game section; the Controls list
+//   * the rows: every row of the table is drawn once, in its section, with its label, its hint and its NEW tag, and a row that is not in the table is not drawn; recordings include Game; the Controls list
 //     is the view-only list of a computer or of a touch screen; the page's own rows (Fullscreen, Picture shape, Fullscreen mouse) use the page's functions and buttons;
 //   * the values: a slider shows the game's value and changes it (Master volume while it is dragged, the others at the release), a switch and a choice change it, a button does its act, and a change is read back;
 //   * the way in and out: the buttons (header, under the picture, the replay's bar; none over the picture in fullscreen) show only when the game runs and the style is there and are off when a dialog needs its answer;
@@ -337,6 +337,17 @@ const names = (rows, sec) => rows.filter((r) => r.sec === sec).map((r) => r.labe
     p.doc.timers = [];
 }
 
+// A future row can still opt into a badge without marking existing settings.
+{
+    const p = makePage().ready();
+    const preview = JSON.parse(MATCH);
+    preview.rows[0].new = 1;
+    p.game.module._ants_menu_describe = () => JSON.stringify(preview);
+    p.open();
+    expect('only the flagged row gets a badge', p.rows().filter((r) => r.fresh).map((r) => r.name), [preview.rows[0].label]);
+    p.menu.close();
+}
+
 // ---- the panel: what is drawn --------------------------------------------------------------------------------------------------------------------------------------------------------
 {
     const p = makePage().ready();
@@ -348,7 +359,7 @@ const names = (rows, sec) => rows.filter((r) => r.sec === sec).map((r) => r.labe
     expect('five sections in a tab list', p.qa('[role=tab]').map((t) => t.textContent), ['Sound', 'Video', 'Interface', 'Controls', 'Game']);
     expect('the first is chosen, and the only one in the tab order', p.qa('[role=tab]').map((t) => [t.getAttribute('aria-selected'), t.getAttribute('tabindex')]), [['true', '0'], ['false', '-1'], ['false', '-1'], ['false', '-1'], ['false', '-1']]);
     expect('the Sound section: the table\'s rows in the table\'s order', p.rows().map((r) => r.name), names(MATCH_ROWS, 'sound'));
-    expect('the NEW tags are on Master volume, Ambient sound, Ant can\'t-go volume and Mute only', p.rows().map((r) => r.fresh), [true, false, false, true, true, true]);
+    ok('Sound has no stale badges', p.rows().every((r) => !r.fresh));
     expect('the hints are the table\'s', p.rows().map((r) => r.hint), MATCH_ROWS.filter((r) => r.sec === 'sound').map((r) => r.hint));
     expect('the note says that the game runs', p.q('.gm-note').textContent, 'The game keeps running while this menu is open.');
     expect('Resume and Leave game', p.qa('.gm-btns button').map((b) => b.textContent), ['Resume', 'Leave game']);
@@ -363,7 +374,7 @@ const names = (rows, sec) => rows.filter((r) => r.sec === sec).map((r) => r.labe
     ['sound', 'video', 'interface', 'controls', 'game'].forEach((s) => { p.tab(s); drawn.push.apply(drawn, p.rows().map((r) => r.name).filter((n) => n !== null)); });
     expect('every row of the table is drawn once, and nothing else', drawn.slice().sort(), MATCH_ROWS.map((r) => r.label).sort());
     p.tab('controls');
-    ok('the Controls list: the mouse, the gamepad, the keys, controller settings, and a note', p.qa('.gm-gh').map((h) => h.textContent).join() === 'MOUSE,GAMEPAD,KEYS,CONTROLLER' && p.qa('.gm-krow').length === CONTROLS.mouse.length + CONTROLS.gamepad.length + CONTROLS.keys.length && p.qa('.gm-fine').length === 1 && p.qa('.gm-panel input').length === 2);
+    ok('the Controls list: the mouse, the gamepad, the keys, controller settings, and a note', p.qa('.gm-gh').map((h) => h.textContent).join() === 'MOUSE,GAMEPAD,KEYS,MAP & CONTROLLER' && p.qa('.gm-krow').length === CONTROLS.mouse.length + CONTROLS.gamepad.length + CONTROLS.keys.length && p.qa('.gm-fine').length === 1 && p.qa('.gm-panel input').length === 3);
     ok('...each group\'s lines are in one grid under its heading (two columns of pairs on a wide panel: both columns have the heading above them)', p.qa('.gm-kgrid').length === 3 && p.qa('.gm-kgrid')[0].children.length === CONTROLS.mouse.length && p.qa('.gm-kgrid')[1].children.length === CONTROLS.gamepad.length && p.qa('.gm-kgrid')[2].children.length === CONTROLS.keys.length);
     ok('...the Esc line says what Esc does now', p.qa('.gm-krow').some((r) => r.textContent.indexOf('Esc') === 0 && r.textContent.indexOf('Deselect; then this menu') > 0));
     ok('...a chord is its keys', p.qa('.gm-krow').some((r) => r.querySelectorAll('.gm-kbd').map((k) => k.textContent).join('+') === 'Ctrl+N+P' && r.textContent.indexOf('/') > 0));
@@ -373,7 +384,7 @@ const names = (rows, sec) => rows.filter((r) => r.sec === sec).map((r) => r.labe
     const p = makePage({ touch: true }).ready();
     p.open();
     p.tab('controls');
-    ok('a touch screen has the touch list and not the mouse\'s', p.qa('.gm-gh').map((h) => h.textContent).join() === 'TOUCH,GAMEPAD,KEYS,CONTROLLER' && p.qa('.gm-krow').length === CONTROLS.touch.length + CONTROLS.gamepad.length + CONTROLS.keys.length);
+    ok('a touch screen has the touch list and not the mouse\'s', p.qa('.gm-gh').map((h) => h.textContent).join() === 'TOUCH,GAMEPAD,KEYS,MAP & CONTROLLER' && p.qa('.gm-krow').length === CONTROLS.touch.length + CONTROLS.gamepad.length + CONTROLS.keys.length);
     p.tab('video');
     ok('...and no Fullscreen mouse row (a finger never locks)', p.rows().map((r) => r.name).indexOf('Fullscreen mouse') < 0 && p.rows().length === names(MATCH_ROWS, 'video').length - 1);
     expect('the tabs are a row there', p.q('[role=tablist]').getAttribute('aria-orientation'), 'horizontal');
@@ -452,7 +463,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     const p = makePage({ watch: true }).ready();
     const scrim = p.open();
     ok('a recording opens it too', !!scrim);
-    expect('Sound, Video, Interface and Controls only (no Game: chat and quick help do nothing there)', p.qa('[role=tab]').map((t) => t.textContent), ['Sound', 'Video', 'Interface', 'Controls']);
+    expect('Recordings include Game', p.qa('[role=tab]').map((t) => t.textContent), ['Sound', 'Video', 'Interface', 'Controls', 'Game']);
     expect('the tag says what is watched', p.q('.gm-tag').textContent, 'Watching a replay');
     expect('the note says that the replay keeps playing and where the pause is', p.q('.gm-note').textContent, 'The replay keeps playing. Pause it with the bar.');
     expect('"Back to the matches" is the second button', p.qa('.gm-btns button').map((b) => b.textContent), ['Resume', 'Back to the matches']);
@@ -463,6 +474,8 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     expect('the Interface section is the same rows', p.rows().map((r) => r.name), names(WATCH_ROWS, 'interface'));
     p.tab('controls');
     ok('the Controls list is the view-only one', p.qa('.gm-krow').length === CONTROLS.mouseWatch.length + CONTROLS.gamepadWatch.length + CONTROLS.keys.filter((k) => !k[2]).length);
+    p.tab('game');
+    expect('Replay Game settings omit chat and version', p.rows().map((r) => r.name), ['Tutorial banner', 'Auto-play Play of the Game', 'Attack alerts']);
     p.menu.close();
     const live = makePage({ watch: true, live: true }).ready();
     live.open();
@@ -587,7 +600,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     p.game.calls.length = 0;
     p.tab('interface');
     const iface = p.qa('[role=radiogroup]');
-    expect('the Interface section button groups', iface.map((g) => g.children.map((b) => b.textContent)), [['Hurt ants', 'All ants', 'Off'], ['Bar', 'Number'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On'], ['All chat', 'Team only'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On']]);
+    expect('the Interface section button groups', iface.map((g) => g.children.map((b) => b.textContent)), [['Hurt ants', 'All ants', 'Off'], ['Bar', 'Number'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On']]);
     expect('Ant health starts on the game\'s value (Hurt ants), Show health as on Bar', [iface[0], iface[1]].map((g) => g.children.map((b) => b.getAttribute('aria-checked'))), [['true', 'false', 'false'], ['true', 'false']]);
     iface[0].children[2].click();
     expect('Ant health is row 8, and its words are its values in their order (Off is 2), shown pressed in', [p.game.calls[0], iface[0].children.map((b) => b.getAttribute('aria-checked'))], [['set', 8, 2], ['false', 'false', 'true']]);
@@ -597,17 +610,17 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     expect('Show health as is row 15: Number is value 1, and is shown pressed in', [p.game.calls[2], iface[1].children.map((b) => b.getAttribute('aria-checked'))], [['set', 15, 1], ['false', 'true']]);
     expect('...and the game\'s own rows are kept at once (the save flag is 1)', p.game.saves.filter((x) => x[0] === 8 || x[0] === 15), [[8, 2, 1], [8, 1, 1], [15, 1, 1]]);
     const ifaceSliders = p.qa('.gm-panel input');
-    expect('Map scroll speed and Cursor size stay 0..99 in Interface', ifaceSliders.map((s) => [s.min, s.max]), [['0', '99'], ['0', '99']]);
-    const scroll = ifaceSliders[0];
-    scroll.value = '12';
-    scroll.fire('change', {});
-    expect('the scroll speed is row 9', p.game.calls[3], ['set', 9, 12]);
+    expect('Cursor size stays 0..99 in Interface', ifaceSliders.map((s) => [s.min, s.max]), [['0', '99']]);
     expect('Damage & heal numbers is the row of its name, On (value 1) by default, a switch after Show health as', [p.qa('.gm-name').map((n) => n.textContent).filter((t) => /numbers$/.test(t)), iface[2].children.map((b) => b.getAttribute('aria-checked'))], [['Damage & heal numbers'], ['false', 'true']]);
     p.tab('controls');
     const ctrlGroups = p.qa('[role=radiogroup]');
-    expect('the Controls section holds Controller prompts choice group', ctrlGroups.map((g) => g.children.map((b) => b.textContent)), [['Auto', 'Xbox', 'PlayStation', 'Nintendo']]);
+    expect('the Controls section holds Map zoom and Controller prompts choice group', ctrlGroups.map((g) => g.children.map((b) => b.textContent)), [['Off', 'On'], ['Auto', 'Xbox', 'PlayStation', 'Nintendo']]);
     const ctrlSliders = p.qa('.gm-panel input');
-    expect('the Controls section holds controller deadzone 5..45 and sensitivity 10..100 sliders', ctrlSliders.map((s) => [s.min, s.max]), [['5', '45'], ['10', '100']]);
+    expect('the Controls section holds map scroll speed, controller deadzone 5..45 and sensitivity 10..100 sliders', ctrlSliders.map((s) => [s.min, s.max]), [['0', '99'], ['5', '45'], ['10', '100']]);
+    const scroll = ctrlSliders[0];
+    scroll.value = '12';
+    scroll.fire('change', {});
+    expect('the scroll speed is row 9', p.game.calls[3], ['set', 9, 12]);
     p.tab('interface');
     iface[2].children[0].click();
     expect('Off is row 16, value 0, shown pressed in, and kept at once', [p.game.calls[4], iface[2].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 16, 0], ['true', 'false'], [16, 0, 1]]);
@@ -618,37 +631,39 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     expect('On is row 19, value 1, shown pressed in, and kept at once', [p.game.calls[6], iface[3].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 19, 1], ['false', 'true'], [19, 1, 1]]);
     iface[3].children[0].click();
     expect('Off is value 0 of row 19', [p.game.calls[7], iface[3].children.map((b) => b.getAttribute('aria-checked'))], [['set', 19, 0], ['true', 'false']]);
-    expect('Show ping is the row of its name, Off (value 0) by default, a switch after Show FPS and before Map zoom, tagged new', [p.qa('.gm-name').map((n) => n.textContent).filter((t) => /^(Show FPS|Show ping|Map zoom)/.test(t)), iface[4].children.map((b) => b.getAttribute('aria-checked'))], [['Show FPS', 'Show ping', 'Map zoom'], ['true', 'false']]);
+    expect('Show ping is the row of its name, Off (value 0) by default, a switch after Show FPS and before Cursor size', [p.qa('.gm-name').map((n) => n.textContent).filter((t) => /^(Show FPS|Show ping|Cursor size)/.test(t)), iface[4].children.map((b) => b.getAttribute('aria-checked'))], [['Show FPS', 'Show ping', 'Cursor size'], ['true', 'false']]);
     iface[4].children[1].click();
     expect('On is row 18, value 1, shown pressed in, and kept at once', [p.game.calls[8], iface[4].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 18, 1], ['false', 'true'], [18, 1, 1]]);
     iface[4].children[0].click();
     expect('Off is value 0 of row 18', [p.game.calls[9], iface[4].children.map((b) => b.getAttribute('aria-checked'))], [['set', 18, 0], ['true', 'false']]);
-    iface[5].children[0].click();
-    expect('Map zoom Off is row 28, value 0, shown pressed in, and kept at once', [p.game.calls[10], iface[5].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 28, 0], ['true', 'false'], [28, 0, 1]]);
-    iface[5].children[1].click();
-    expect('Map zoom On is row 28, value 1', [p.game.calls[11], iface[5].children.map((b) => b.getAttribute('aria-checked'))], [['set', 28, 1], ['false', 'true']]);
-    expect('Match chat starts on All chat (value 0)', iface[6].children.map((b) => b.getAttribute('aria-checked')), ['true', 'false']);
-    iface[6].children[1].click();
-    expect('Match chat Team only is row 32, value 1, shown pressed in, and kept at once', [p.game.calls[12], iface[6].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 32, 1], ['false', 'true'], [32, 1, 1]]);
-    iface[6].children[0].click();
-    expect('Match chat All chat is row 32, value 0', [p.game.calls[13], iface[6].children.map((b) => b.getAttribute('aria-checked'))], [['set', 32, 0], ['true', 'false']]);
-    expect('Tutorial banner starts On (value 1)', iface[7].children.map((b) => b.getAttribute('aria-checked')), ['false', 'true']);
-    iface[7].children[0].click();
-    expect('Tutorial banner Off is row 35, value 0, shown pressed in, and kept at once', [p.game.calls[14], iface[7].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 35, 0], ['true', 'false'], [35, 0, 1]]);
-    iface[7].children[1].click();
-    expect('Tutorial banner On is row 35, value 1', [p.game.calls[15], iface[7].children.map((b) => b.getAttribute('aria-checked'))], [['set', 35, 1], ['false', 'true']]);
-
+    p.tab('controls');
+    const zoom = p.qa('[role=radiogroup]')[0];
+    zoom.children[0].click();
+    expect('Map zoom Off is row 28, value 0, shown pressed in, and kept at once', [p.game.calls[10], zoom.children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 28, 0], ['true', 'false'], [28, 0, 1]]);
+    zoom.children[1].click();
+    expect('Map zoom On is row 28, value 1', [p.game.calls[11], zoom.children.map((b) => b.getAttribute('aria-checked'))], [['set', 28, 1], ['false', 'true']]);
     p.tab('game');
     const game = p.qa('[role=radiogroup]');
-    expect('the Game section has one switch (Participate in chat)', game.length, 1);
+    expect('Match chat starts on All chat (value 0)', game[0].children.map((b) => b.getAttribute('aria-checked')), ['true', 'false']);
+    game[0].children[1].click();
+    expect('Match chat Team only is row 32, value 1, shown pressed in, and kept at once', [p.game.calls[12], game[0].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 32, 1], ['false', 'true'], [32, 1, 1]]);
     game[0].children[0].click();
+    expect('Match chat All chat is row 32, value 0', [p.game.calls[13], game[0].children.map((b) => b.getAttribute('aria-checked'))], [['set', 32, 0], ['true', 'false']]);
+    expect('Tutorial banner starts On (value 1)', game[1].children.map((b) => b.getAttribute('aria-checked')), ['false', 'true']);
+    game[1].children[0].click();
+    expect('Tutorial banner Off is row 35, value 0, shown pressed in, and kept at once', [p.game.calls[14], game[1].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 35, 0], ['true', 'false'], [35, 0, 1]]);
+    game[1].children[1].click();
+    expect('Tutorial banner On is row 35, value 1', [p.game.calls[15], game[1].children.map((b) => b.getAttribute('aria-checked'))], [['set', 35, 1], ['false', 'true']]);
+
+    expect('Game has four switches and a chat filter', game.length, 5);
+    game[4].children[0].click();
     expect('Participate in chat is row 10', p.game.calls.slice(-1), [['set', 10, 0]]);
     const acts = p.qa('.gm-act');
     expect('the Game section has no Start tutorial action button', acts.length, 0);
     p.menu.close();
     const w = makePage({ watch: true }).ready();
     w.open();
-    expect('a recording has no Game section', w.qa('[role=tab]').map((t) => t.textContent), ['Sound', 'Video', 'Interface', 'Controls']);
+    expect('recordings include Game', w.qa('[role=tab]').map((t) => t.textContent), ['Sound', 'Video', 'Interface', 'Controls', 'Game']);
 }
 
 // ---- opening and closing -------------------------------------------------------------------------------------------------------------------------------------------------------

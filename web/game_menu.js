@@ -476,7 +476,7 @@
                 pane.appendChild(controlsList(watching));
                 var ctrlRows = info.rows.filter(function (row) { return row.sec === 'controls'; });
                 if (ctrlRows.length) {
-                    pane.appendChild(el('h3', 'gm-gh', 'CONTROLLER'));
+                    pane.appendChild(el('h3', 'gm-gh', 'MAP & CONTROLLER'));
                     ctrlRows.forEach(function (row) { var line = rowOf(row, ++n); if (line) pane.appendChild(line); });
                 }
                 return;

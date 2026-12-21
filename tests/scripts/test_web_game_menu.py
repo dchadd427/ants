@@ -441,18 +441,15 @@ class TheTable(unittest.TestCase):
             self.assertEqual(data["v"], 1)
             keys = [r["key"] for r in data["rows"]]
             self.assertTrue(set(keys) <= set(table_keys()), "every row of the file is a row of the table: %s" % keys)
-            self.assertEqual("game" in [s["id"] for s in data["sections"]], not watching)
+            self.assertIn("game", [s["id"] for s in data["sections"]])
             self.assertEqual("chat" in keys, not watching)
             self.assertEqual("chat_filter" in keys, not watching)
             self.assertTrue(all(r["sec"] in [s["id"] for s in data["sections"]] for r in data["rows"]))
+            self.assertFalse(any(r["new"] for r in data["rows"]))
             self.assertEqual(len(data["hotkeys"]), 12)
         match = json.loads(read(os.path.join(DATA, "game_menu_match.json")))
         self.assertEqual([r["key"] for r in match["rows"]], table_keys(web_only=True), "a match shows every web row, in the order of the table")
 
-    def test_the_new_rows_are_tagged_and_only_they(self):
-        match = json.loads(read(os.path.join(DATA, "game_menu_match.json")))
-        self.assertEqual([r["key"] for r in match["rows"] if r["new"]], ["master", "weather_volume", "cant_go_volume", "mute", "graphics_quality", "shadows", "fps_limit", "ant_health", "ant_health_style", "health_changes", "show_fps", "show_ping", "zoom_enabled", "cursor_size", "chat_filter", "hide_tutorial_banner", "gamepad_deadzone", "gamepad_sensitivity", "gamepad_glyphs", "auto_play_potg", "attack_alerts"])
-        self.assertEqual([r["key"] for r in match["rows"] if r["page"]], ["fullscreen", "picture", "web_resolution", "lockmouse"])
         self.assertEqual([r["key"] for r in match["rows"] if r["live"]], ["master", "weather_volume", "cursor_size", "gamepad_deadzone", "gamepad_sensitivity"])
 
     def test_the_game_asks_for_the_menu_through_the_pages_function(self):

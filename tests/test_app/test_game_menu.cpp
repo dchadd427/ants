@@ -1,7 +1,7 @@
 // The settings menu that Esc, Ctrl+O and the Options button open (src/ants_app/game_menu.cpp, application_game_menu.cpp; docs/GAME_MENU.md; the page's side is tests/scripts/test_web_game_menu.py, the
 // desktop's drawn panel is test_game_menu_panel.cpp):
 //   * the one table of rows: ids and names are unique, every text is plain (no markup), the JSON that the page gets is valid for a match and for a recording, in the browser and in the desktop build,
-//     and a recording has no Game and no Quick Chat section; the Controls list and the Quick Chat texts are in it;
+//     and recordings omit chat settings; the Controls list and the Quick Chat texts are in it;
 //   * Leave game: what it does in every state (a forfeit with one opponent left, a drop out with more, the match held, a recording) and the words that ask;
 //   * the new settings (Master volume, Mute, the ant health marks, Show FPS, Show ping): read with the original's reader, written under their own names, the old hit point numbers read once as Off, and the gain they make;
 //   * Esc: it cancels what is open or selected first, and asks for the menu only when there was nothing, only on a first press, never over a dialog that needs its answer;
@@ -127,6 +127,7 @@ void test_table() {
     check(count == 33, "thirty-three rows");
     for (size_t i = 0; i < count; ++i) {
         const gm::Row& row = rows[i];
+        check((row.show & gm::kShowNew) == 0, std::string(row.key) + " has no stale NEW badge");
         check(gm::find_row(row.id) == &row, std::string("row ") + row.key + " is found by its id");
         for (size_t j = i + 1; j < count; ++j) check(row.id != rows[j].id && std::string(row.key) != rows[j].key, std::string("the row ") + row.key + " has an id and a name of its own");
         for (const char* p = row.key; *p != '\0'; ++p) check((*p >= 'a' && *p <= 'z') || *p == '_', std::string("the name ") + row.key + " is lower case letters and _");
@@ -158,7 +159,7 @@ void test_table() {
         check(wres != nullptr && std::string(wres->key) == "web_resolution" && wres->section == gm::Section::Video && wres->kind == gm::Kind::Choice &&
                   std::string(wres->label) == "Render resolution" &&
                   std::string(wres->hint) == "Sharpness for active shape; Auto uses quality cap" &&
-                  (wres->show & gm::kShowWeb) && !(wres->show & gm::kShowDesktop) && (wres->show & gm::kShowWatch) && (wres->show & gm::kShowPage) && !(wres->show & gm::kShowNew),
+                  (wres->show & gm::kShowWeb) && !(wres->show & gm::kShowDesktop) && (wres->show & gm::kShowWatch) && (wres->show & gm::kShowPage),
               "Render resolution row: web-only page-owned choice in Video");
         size_t pic_at = count, wres_at = count;
         for (size_t i = 0; i < count; ++i) {
@@ -169,28 +170,31 @@ void test_table() {
     }
     check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(36) == nullptr && gm::find_row(37) == nullptr && gm::find_row(45) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, Start tutorial, desktop Aspect ratio, and the original's options window are gone)");
     check(gm::find_row(gm::kMaster)->def == 100 && gm::find_row(gm::kMusic)->def == 65 && gm::find_row(gm::kEffects)->def == 100 && gm::find_row(gm::kWeatherVolume)->def == 50 && gm::find_row(gm::kCantGoVolume)->def == 50 && gm::find_row(gm::kMonitor)->def == 0 && gm::find_row(gm::kScroll)->def == 50, "the defaults are the original's (Master 100, Ambient sound 50, Can't-Go 50, Monitor 0)");
-    check((gm::find_row(gm::kMaster)->show & gm::kShowNew) && (gm::find_row(gm::kWeatherVolume)->show & gm::kShowNew) && (gm::find_row(gm::kCantGoVolume)->show & gm::kShowNew) && (gm::find_row(gm::kMute)->show & gm::kShowNew) && (gm::find_row(gm::kDisplayMode)->show & gm::kShowNew) && (gm::find_row(gm::kMonitor)->show & gm::kShowNew) && (gm::find_row(gm::kResolution)->show & gm::kShowNew) && (gm::find_row(gm::kFpsLimit)->show & gm::kShowNew) && (gm::find_row(gm::kAntHealth)->show & gm::kShowNew) && (gm::find_row(gm::kHealthStyle)->show & gm::kShowNew) && (gm::find_row(gm::kHealthChanges)->show & gm::kShowNew) && (gm::find_row(gm::kShowPing)->show & gm::kShowNew) && (gm::find_row(gm::kGraphicsQuality)->show & gm::kShowNew) && (gm::find_row(gm::kShadows)->show & gm::kShowNew) && (gm::find_row(gm::kZoomEnabled)->show & gm::kShowNew) && (gm::find_row(gm::kChatFilter)->show & gm::kShowNew) && !(gm::find_row(gm::kMusic)->show & gm::kShowNew), "the new rows carry the new tag");
+    check(gm::find_row(gm::kScroll)->section == gm::Section::Controls, "Map scroll speed belongs in Controls");
+    check(gm::find_row(gm::kAutoPlayPotg)->section == gm::Section::Game &&
+              gm::find_row(gm::kTutorialBanner)->section == gm::Section::Game,
+          "Highlight playback and the tutorial banner belong in Game");
     {   // Display mode, Monitor & Resolution: desktop-only rows at the top of Video; Frame rate limit in both skins
         const gm::Row* dm = gm::find_row(gm::kDisplayMode);
         check(dm != nullptr && std::string(dm->key) == "display_mode" && dm->section == gm::Section::Video && dm->kind == gm::Kind::Choice &&
                   dm->min == 0 && dm->max == 2 && dm->def == static_cast<int>(gm::DisplayMode::Borderless) && std::string(dm->words) == "Windowed|Borderless|Fullscreen" &&
-                  (dm->show & gm::kShowDesktop) && !(dm->show & gm::kShowWeb) && (dm->show & gm::kShowWatch) && (dm->show & gm::kShowNew),
+                  (dm->show & gm::kShowDesktop) && !(dm->show & gm::kShowWeb) && (dm->show & gm::kShowWatch),
               "Display mode row: desktop-only 3-way choice in Video");
         const gm::Row* mon = gm::find_row(gm::kMonitor);
         check(mon != nullptr && std::string(mon->key) == "monitor" && std::string(mon->label) == "Monitor" &&
                   mon->section == gm::Section::Video && mon->kind == gm::Kind::Cycle &&
                   mon->min == 0 && mon->max == 0 && mon->def == 0 &&
-                  (mon->show & gm::kShowDesktop) && !(mon->show & gm::kShowWeb) && (mon->show & gm::kShowWatch) && (mon->show & gm::kShowNew),
+                  (mon->show & gm::kShowDesktop) && !(mon->show & gm::kShowWeb) && (mon->show & gm::kShowWatch),
               "Monitor row: desktop-only Cycle selector in Video");
         const gm::Row* res = gm::find_row(gm::kResolution);
         check(res != nullptr && std::string(res->key) == "resolution" && res->section == gm::Section::Video && res->kind == gm::Kind::Cycle &&
-                  (res->show & gm::kShowDesktop) && !(res->show & gm::kShowWeb) && (res->show & gm::kShowWatch) && (res->show & gm::kShowNew),
+                  (res->show & gm::kShowDesktop) && !(res->show & gm::kShowWeb) && (res->show & gm::kShowWatch),
               "Resolution row: desktop-only Cycle selector in Video");
         const gm::Row* fps = gm::find_row(gm::kFpsLimit);
         check(fps != nullptr && std::string(fps->key) == "fps_limit" && fps->section == gm::Section::Video && fps->kind == gm::Kind::Choice &&
                   fps->min == 0 && fps->max == 4 && fps->def == 0 && std::string(fps->words) == "Unlimited|30|60|120|144" &&
                   std::string(fps->hint) == "Cap frame rate (Unlimited uses VSync)" &&
-                  (fps->show & gm::kShowDesktop) && (fps->show & gm::kShowWeb) && (fps->show & gm::kShowWatch) && (fps->show & gm::kShowNew),
+                  (fps->show & gm::kShowDesktop) && (fps->show & gm::kShowWeb) && (fps->show & gm::kShowWatch),
               "Frame rate limit row: 5-way choice in Video (Unlimited, 30, 60, 120, 144), tear-free VSync hint, both skins");
         size_t n_vrows = 0;
         const gm::Row* vall = gm::rows(n_vrows);
@@ -213,7 +217,7 @@ void test_table() {
                   wv->section == gm::Section::Sound && wv->kind == gm::Kind::Slider &&
                   wv->min == 0 && wv->max == 100 && wv->def == 50 &&
                   (wv->show & gm::kShowDesktop) && (wv->show & gm::kShowWeb) && (wv->show & gm::kShowWatch) &&
-                  (wv->show & gm::kShowLive) && (wv->show & gm::kShowNew),
+                  (wv->show & gm::kShowLive),
               "Ambient sound row: 0..100 live slider in Sound, default 50, in both skins and watch mode");
         const gm::Row* cg = gm::find_row(gm::kCantGoVolume);
         check(cg != nullptr && std::string(cg->key) == "cant_go_volume" && cg->section == gm::Section::Sound && cg->kind == gm::Kind::Slider &&
@@ -224,16 +228,16 @@ void test_table() {
         const gm::Row* cf = gm::find_row(gm::kChatFilter);
         check(cf != nullptr && std::string(cf->key) == "chat_filter" && std::string(cf->label) == "Match chat" &&
                   std::string(cf->hint) == "Show all match chat or only messages with your team" &&
-                  std::string(cf->words) == "All chat|Team only" && cf->section == gm::Section::Interface &&
+                  std::string(cf->words) == "All chat|Team only" && cf->section == gm::Section::Game &&
                   cf->kind == gm::Kind::Choice && cf->min == 0 && cf->max == 1 && cf->def == 0 &&
-                  !(cf->show & gm::kShowWatch) && (cf->show & gm::kShowWeb) && (cf->show & gm::kShowDesktop) && (cf->show & gm::kShowNew),
-              "Match chat row: All chat | Team only choice in Interface, hidden in Watch/Replay, tagged new");
+                  !(cf->show & gm::kShowWatch) && (cf->show & gm::kShowWeb) && (cf->show & gm::kShowDesktop),
+              "Match chat row: All chat | Team only choice in Game, hidden in Watch/Replay");
         const gm::Row* aa = gm::find_row(gm::kAttackAlerts);
         check(aa != nullptr && std::string(aa->key) == "attack_alerts" && std::string(aa->label) == "Attack alerts" &&
-                  std::string(aa->words) == "Off|On" && aa->section == gm::Section::Interface &&
+                  std::string(aa->words) == "Off|On" && aa->section == gm::Section::Game &&
                   aa->kind == gm::Kind::Switch && aa->min == 0 && aa->max == 1 && aa->def == 1 &&
-                  (aa->show & gm::kShowWatch) && (aa->show & gm::kShowWeb) && (aa->show & gm::kShowDesktop) && (aa->show & gm::kShowNew),
-              "Attack alerts row: Off | On switch in Interface, default On, in both skins and watch mode");
+                  (aa->show & gm::kShowWatch) && (aa->show & gm::kShowWeb) && (aa->show & gm::kShowDesktop),
+              "Attack alerts row: Off | On switch in Game, default On, in both skins and watch mode");
     }
     {   // Damage & heal numbers: one On / Off row in Interface right after "Show health as", on by default, in a match and while watching, in both skins
         const gm::Row* row = gm::find_row(gm::kHealthChanges);
@@ -252,8 +256,8 @@ void test_table() {
     {   // Show FPS: one On / Off switch in Interface right after the damage and heal numbers, Off by default, in a match and in a recording (a recording has a corner), in both skins
         const gm::Row* row = gm::find_row(gm::kShowFps);
         check(row != nullptr && std::string(row->key) == "show_fps" && std::string(row->label) == "Show FPS" && row->section == gm::Section::Interface && row->kind == gm::Kind::Switch &&
-                  row->def == 0 && row->min == 0 && row->max == 1 && std::string(row->words) == "Off|On" && (row->show & gm::kShowWatch) && (row->show & gm::kShowWeb) && (row->show & gm::kShowDesktop) && (row->show & gm::kShowNew),
-              "the Show FPS row: a switch in Interface, Off by default, in both skins, tagged new, and in a recording");
+                  row->def == 0 && row->min == 0 && row->max == 1 && std::string(row->words) == "Off|On" && (row->show & gm::kShowWatch) && (row->show & gm::kShowWeb) && (row->show & gm::kShowDesktop),
+              "the Show FPS row: a switch in Interface, Off by default, in both skins, and in a recording");
         size_t n_rows = 0;
         const gm::Row* all = gm::rows(n_rows);
         size_t changes_at = n_rows, row_at = n_rows;
@@ -263,10 +267,10 @@ void test_table() {
         }
         check(changes_at < n_rows && row_at == changes_at + 1, "...right after Damage & heal numbers");
     }
-    {   // sections: Sound, Video, Interface, Controls, Game in a match; Sound, Video, Interface, Controls in a recording (no Game)
+    {   // The same five sections appear in matches and recordings.
         const std::vector<gm::SectionInfo> match = gm::sections_for(false), watch = gm::sections_for(true);
-        check(match.size() == 5 && std::string(match[2].id) == "interface" && std::string(match[2].label) == "Interface" && std::string(match[4].id) == "game" && std::string(match[4].label) == "Game" && watch.size() == 4,
-              "five sections in a match (Interface between Video and Controls, Game last) and four in a recording");
+        check(match.size() == 5 && std::string(match[2].id) == "interface" && std::string(match[2].label) == "Interface" && std::string(match[4].id) == "game" && std::string(match[4].label) == "Game" && watch.size() == 5 && watch[4].section == gm::Section::Game,
+              "five sections in a match (Interface between Video and Controls, Game last) and five in a recording");
     }
     {   // the Controls list: the mouse, the touch screen and the keys, in the table; a recording leaves out what it ignores; the key that was the original's options window is this menu now
         size_t keys = 0, mouse = 0, watch_mouse = 0, touch = 0;
@@ -286,8 +290,8 @@ void test_table() {
     {   // Show ping: one On / Off switch in Interface right after Show FPS, Off by default, in a match of a seat and not in a recording, in both skins
         const gm::Row* row = gm::find_row(gm::kShowPing);
         check(row != nullptr && std::string(row->key) == "show_ping" && std::string(row->label) == "Show ping" && row->section == gm::Section::Interface && row->kind == gm::Kind::Switch &&
-                  row->def == 0 && row->min == 0 && row->max == 1 && std::string(row->words) == "Off|On" && !(row->show & gm::kShowWatch) && (row->show & gm::kShowWeb) && (row->show & gm::kShowDesktop) && (row->show & gm::kShowNew),
-              "the Show ping row: a switch in Interface, Off by default, in both skins, tagged new, and not in a recording");
+                  row->def == 0 && row->min == 0 && row->max == 1 && std::string(row->words) == "Off|On" && !(row->show & gm::kShowWatch) && (row->show & gm::kShowWeb) && (row->show & gm::kShowDesktop),
+              "the Show ping row: a switch in Interface, Off by default, in both skins, and not in a recording");
         check(row != nullptr && std::string(row->hint).find("in network games") != std::string::npos, "...and its hint says that it is for network games");
         size_t n_rows = 0;
         const gm::Row* all = gm::rows(n_rows);
@@ -298,16 +302,16 @@ void test_table() {
         }
         check(changes_at < n_rows && row_at == changes_at + 1, "...right after Show FPS");
     }
-    {   // Graphics quality & Shadows stay in Video; Map zoom & Map scroll speed & Cursor size move to Interface
+    {   // Graphics quality & Shadows stay in Video; Map zoom and scroll speed belong in Controls
         const gm::Row* gq = gm::find_row(gm::kGraphicsQuality);
         check(gq != nullptr && std::string(gq->key) == "graphics_quality" && std::string(gq->label) == "Graphics quality" && gq->section == gm::Section::Video && gq->kind == gm::Kind::Choice &&
                   gq->min == 0 && gq->max == 3 && gq->def == gm::kDefaultGraphicsQuality && std::string(gq->words) == "Low|Medium|High|Ultra" &&
-                  (gq->show & gm::kShowWatch) && (gq->show & gm::kShowWeb) && (gq->show & gm::kShowDesktop) && (gq->show & gm::kShowNew),
+                  (gq->show & gm::kShowWatch) && (gq->show & gm::kShowWeb) && (gq->show & gm::kShowDesktop),
               "the Graphics quality row: a Low/Medium/High/Ultra choice in Video, in both skins and in a recording");
         const gm::Row* sh = gm::find_row(gm::kShadows);
         check(sh != nullptr && std::string(sh->key) == "shadows" && std::string(sh->label) == "Shadows" && sh->section == gm::Section::Video && sh->kind == gm::Kind::Switch &&
                   sh->min == 0 && sh->max == 1 && sh->def == 1 && std::string(sh->words) == "Off|On" &&
-                  (sh->show & gm::kShowWatch) && (sh->show & gm::kShowWeb) && (sh->show & gm::kShowDesktop) && (sh->show & gm::kShowNew),
+                  (sh->show & gm::kShowWatch) && (sh->show & gm::kShowWeb) && (sh->show & gm::kShowDesktop),
               "the Shadows row: an Off/On switch in Video, On by default, in both skins and in a recording");
         size_t n_rows = 0;
         const gm::Row* all = gm::rows(n_rows);
@@ -318,10 +322,10 @@ void test_table() {
         }
         check(gq_at < n_rows && sh_at == gq_at + 1, "Shadows comes right after Graphics quality in Video");
         const gm::Row* zm = gm::find_row(gm::kZoomEnabled);
-        check(zm != nullptr && std::string(zm->key) == "zoom_enabled" && std::string(zm->label) == "Map zoom" && zm->section == gm::Section::Interface && zm->kind == gm::Kind::Switch &&
+        check(zm != nullptr && std::string(zm->key) == "zoom_enabled" && std::string(zm->label) == "Map zoom" && zm->section == gm::Section::Controls && zm->kind == gm::Kind::Switch &&
                   zm->min == 0 && zm->max == 1 && zm->def == 1 && std::string(zm->words) == "Off|On" &&
-                  (zm->show & gm::kShowWatch) && (zm->show & gm::kShowWeb) && (zm->show & gm::kShowDesktop) && (zm->show & gm::kShowNew),
-              "the Map zoom row: an Off/On switch in Interface, On by default, in both skins and in a recording");
+                  (zm->show & gm::kShowWatch) && (zm->show & gm::kShowWeb) && (zm->show & gm::kShowDesktop),
+              "the Map zoom row: an Off/On switch in Controls, On by default, in both skins and in a recording");
         const gm::Row* dz = gm::find_row(gm::kGamepadDeadzone);
         const gm::Row* sn = gm::find_row(gm::kGamepadSensitivity);
         const gm::Row* gl = gm::find_row(gm::kGamepadGlyphs);
@@ -347,7 +351,7 @@ void test_table() {
             check(!has(json, "\"id\":\"quickchat\"") && !has(json, "quickchat_one") && !has(json, "quickhelp") && !has(json, "options_window"), "Quick Chat, Quick Help, and the original's options window are not in the menu");
             check(has(json, "\"controls\":{\"mouse\":[[\"Left click\",\"Select, order\",0]") && !has(json, "F9|~to|F12") && !has(json, "Quick help") && has(json, "\"note\":\"On a Mac, Cmd works as Ctrl.\""), "the Controls list is in the JSON without Quick help or Quick chat");
             check(has(json, "\"id\":\"controls\"") && has(json, "\"id\":\"sound\"") && has(json, "\"id\":\"video\"") && has(json, "\"id\":\"interface\""), "the Sound, Video, Interface and Controls sections are there");
-            check(has(json, "\"key\":\"chat\"") == !watching && has(json, "\"id\":\"game\"") == !watching && has(json, "\"key\":\"version\"") == !watching, "the Game section is in a match and not in a recording");
+            check(has(json, "\"key\":\"chat\"") == !watching && has(json, "\"id\":\"game\"") && has(json, "\"key\":\"version\"") == !watching, "Game hides chat participation and Version in recordings");
             check(has(json, "\"key\":\"picture\"") == web && has(json, "\"key\":\"web_resolution\"") == web && has(json, "\"key\":\"lockmouse\"") == web && has(json, "\"key\":\"fullscreen\"") == web, "Fullscreen, picture shape, render resolution and fullscreen mouse are browser-only rows");
             check(has(json, "\"key\":\"display_mode\"") == !web && has(json, "\"key\":\"monitor\"") == !web && has(json, "\"key\":\"resolution\"") == !web, "Display mode, Monitor and Resolution are desktop-only rows");
             check(has(json, "Forfeit and leave?") && has(json, "You will drop out.") && has(json, "This match ends. Your game is not saved.") && has(json, "Back to the matches") && has(json, "Watching a replay"), "the words of Leave game are in it");
