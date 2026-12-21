@@ -645,10 +645,10 @@ class StoreBase:
         raise NotImplementedError
 
     def guest_bans(self):
-        """Active (address bucket, expiry in Unix seconds) pairs. Zero means permanent."""
+        """Active (address bucket, expiry in Unix seconds, guest name at ban time) rows. Zero means permanent."""
         raise NotImplementedError
 
-    def set_guest_ban(self, address, until, note):
+    def set_guest_ban(self, address, until, note, name=""):
         """Set the expiry, or remove with None, and record the pseudonymous action."""
         raise NotImplementedError
 

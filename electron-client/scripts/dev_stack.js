@@ -1701,7 +1701,7 @@ function createDevHub(hubOpts) {
       ? process.env.ANTS_ADMIN_GATE_SECRET.trim()
       : crypto.randomBytes(32).toString('hex');
   const wss = new WebSocketServer({ noServer: true, maxPayload: DEV_WS_MAX_PAYLOAD });
-  const guestBans = new Map(); // address -> { until (ms, Infinity for permanent), ref }
+  const guestBans = new Map(); // address -> { until (ms, Infinity for permanent), ref, name }
   const accountKicks = new Map();
   const guestKicks = new Map();
   const gameSockets = new Map(); // live /ws sockets, including clients without a chat tab
@@ -2759,7 +2759,13 @@ function createDevHub(hubOpts) {
     return denied;
   }
 
-  function enforce(user, address, why, minutes) {
+  function notifyMute(lower, seconds) {
+    for (const [socket, peer] of clients) {
+      if (peer.user && peer.user.toLowerCase() === lower) sendWs(socket, { t: 'account_mute', seconds });
+    }
+  }
+
+  function enforce(user, address, why, minutes, name = '') {
     const lower = user.toLowerCase();
     const now = nowFn();
     const matches = (p) => user ? p.user.toLowerCase() === lower : !p.user && p.address === address;
@@ -2776,7 +2782,7 @@ function createDevHub(hubOpts) {
         }
       } else guestKicks.set(address, now + 60000);
     } else if (!user) {
-      guestBans.set(address, { until: now + minutes * 60000, ref: 'guest:' + crypto.randomBytes(12).toString('hex') });
+      guestBans.set(address, { name, until: now + minutes * 60000, ref: 'guest:' + crypto.randomBytes(12).toString('hex') });
     }
     for (const [socket, p] of clients) {
       if (!matches(p)) continue;
@@ -3357,7 +3363,7 @@ function createDevHub(hubOpts) {
               sendWs(socket, { t: 'guest_mute', seconds });
             } else {
               const why = cmd === 'ban' ? 'banned' : 'kicked';
-              enforce('', guest.address, why, duration || 60);
+              enforce('', guest.address, why, duration || 60, guest.guestName || guest.defaultGuestName);
               recordAndBroadcastLine({ who: 'System', sys: true, text: (guest.guestName || guest.defaultGuestName) + ' was ' + why + '.' });
             }
             sendWs(ws, { t: 'ok', c: cmd });
@@ -3462,6 +3468,7 @@ function createDevHub(hubOpts) {
             }
             const expMs = nowFn() + mins * 60 * 1000;
             mutedUsers.set(target.toLowerCase(), expMs);
+            notifyMute(target.toLowerCase(), mins * 60);
             muteMeta.set(target.toLowerCase(), {
               ref: accountRefOf(target),
               name: target,
@@ -3480,7 +3487,7 @@ function createDevHub(hubOpts) {
               sendWs(ws, { t: 'reply', c: 'unmute', r: 'usage', text: 'Usage: /unmute NAME' });
               return;
             }
-            mutedUsers.delete(target.toLowerCase());
+            if (mutedUsers.delete(target.toLowerCase())) notifyMute(target.toLowerCase(), 0);
             muteMeta.delete(target.toLowerCase());
             appendModlog(info.user, 'unmute', target, '');
             sendWs(ws, { t: 'ok', action: 'unmute', text: `Unmuted ${target}.` });
@@ -5383,7 +5390,7 @@ function createDevHub(hubOpts) {
         const guests = [];
         for (const [address, ban] of guestBans) {
           if (ban.until <= nowFn()) guestBans.delete(address);
-          else guests.push({ ref: ban.ref, name: address, until: Number.isFinite(ban.until) ? Math.ceil(ban.until / 1000) : 0 });
+          else guests.push({ ref: ban.ref, name: ban.name, address, until: Number.isFinite(ban.until) ? Math.ceil(ban.until / 1000) : 0 });
         }
         sendJson(req, res, 200, { bans: out, guests, untrusted: true, untrusted_fields: ['name', 'by_name'] }, extraHdr);
         return true;
@@ -5547,6 +5554,7 @@ function createDevHub(hubOpts) {
         const expMs = nowFn() + mins * 60 * 1000;
         const untilSec = Math.floor(expMs / 1000);
         mutedUsers.set(resolved.lower, expMs);
+        notifyMute(resolved.lower, mins * 60);
         muteMeta.set(resolved.lower, {
           ref: resolved.ref,
           name: resolved.user,
@@ -5634,6 +5642,7 @@ function createDevHub(hubOpts) {
           return true;
         }
         mutedUsers.delete(resolved.lower);
+        notifyMute(resolved.lower, 0);
         muteMeta.delete(resolved.lower);
         appendModlog(cookieSession.user, 'unmute', resolved.user, '');
         sendJson(req, res, 200, { ok: true }, extraHdr);

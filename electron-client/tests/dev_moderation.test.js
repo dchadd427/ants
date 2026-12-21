@@ -103,7 +103,9 @@ test('#518 account and guest bans block both sockets until lifted, guest mute ca
   assert.equal((await connect()).first.why, 'banned');
   assert.equal(game().seconds, 1020);
   assert.equal(game(player), null);
-  const { ref, until } = (await call('bans')).guests[0];
+  const { ref, until, name, address } = (await call('bans')).guests[0];
+  assert.match(name, /^Guest [0-9]{6}$/);
+  assert.ok(address);
   assert.ok(until > 0);
   assert.equal((await api('/hub/admin/api/unban', { ref }, player)).status, 403);
   assert.equal((await call('unban', { ref })).status, 200);
@@ -114,6 +116,21 @@ test('#518 account and guest bans block both sockets until lifted, guest mute ca
   assert.equal((await permanent).seconds, 0);
   assert.equal((await call('bans')).guests[0].until, 0);
   assert.equal((await call('unban', { ref })).status, 404);
+});
+
+test('#525 admin and chat mutes notify each signed-in socket immediately', async t => {
+  const { api, player, connect, staff } = await setup(t);
+  const peers = await Promise.all([connect(player), connect(player)]);
+  const notices = () => Promise.all(peers.map(peer => peer.next('account_mute').then(m => m.seconds)));
+  let pending = notices();
+  assert.equal((await api('/hub/admin/api/mute', { account: 'Player', minutes: 5 })).status, 200);
+  assert.deepEqual(await pending, [300, 300]);
+  pending = notices();
+  staff.say('/unmute Player');
+  assert.deepEqual(await pending, [0, 0]);
+  pending = notices();
+  staff.say('/mute Player 1');
+  assert.deepEqual(await pending, [60, 60]);
 });
 
 test('#518 Rooms forwards a fresh pass to the game API only after role and CSRF checks', async t => {
