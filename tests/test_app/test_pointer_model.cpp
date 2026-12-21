@@ -868,6 +868,25 @@ void test_shift_group() {
 
 void test_right_button() {
     g_group = "right button";
+    {
+        Scene s = make_scene();
+        Fixture& f = *s.f;
+        f.hud.select_base(0);
+        f.look_at(6, 6);
+        auto click = [&](int x, int y, uint16_t mod) {
+            f.press(f.sx(x * 32 + 16), f.sy(y * 32 + 16), SDL_BUTTON_RIGHT, mod);
+            f.release(f.sx(x * 32 + 16), f.sy(y * 32 + 16), SDL_BUTTON_RIGHT, mod);
+        };
+        click(9, 8, 0);
+        check(f.world().hill_orders[0].rally == TileCoord{9, 8}, "own hill sets rally");
+        click(6, 4, KMOD_SHIFT);
+        check(f.world().hill_orders[0].queue == TileCoord{6, 4}, "shift sets the incoming queue");
+        click(3, 3, 0);
+        check(f.world().hill_orders[0].rally.x == -1, "own hill clears rally");
+        f.press(540, 80, SDL_BUTTON_RIGHT);
+        f.release(540, 80, SDL_BUTTON_RIGHT);
+        check(f.world().hill_orders[0].rally.x >= 0, "minimap sets rally");
+    }
     std::printf("[pointer] right button: the order at the release, the press point's tile, move for several / worker / combat, else the special order\n");
     // a worker: move
     {

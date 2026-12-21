@@ -27,6 +27,10 @@ bool SimulationEngine::fow_raid_hides_unseen_fire() const noexcept {
     return impl_->fow_raid_hides_unseen_fire_;
 }
 
+void SimulationEngine::set_rally_rules(bool on) {
+    impl_->rally_rules_ = on;
+}
+
 void SimulationEngine::set_attack_ignores_mate_claims(bool on) {
     impl_->attack_ignores_mate_claims_ = on;
     impl_->world_state_dirty_ = true;

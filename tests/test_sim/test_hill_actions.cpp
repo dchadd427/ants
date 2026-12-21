@@ -92,6 +92,101 @@ int main() {
               << " Ants hill actions: enter, ring, hatch, raid\n"
               << "=======================================================\n";
 
+    TEST_CASE("Hill orders affect the hash, survive copies and respect legacy rules") {
+        SimulationEngine sim;
+        make_world(sim);
+        const auto initial = sim.state_hash().total;
+        Command cmd;
+        cmd.issuer = 0;
+        cmd.type = CommandType::SetRallyPoint;
+        cmd.tile_x = 30;
+        cmd.tile_y = 25;
+        sim.apply_command(cmd);
+        ASSERT_TRUE(initial != sim.state_hash().total);
+        SimulationEngine copy(sim);
+        ASSERT_EQ(copy.get_world_state().hill_orders[0].rally, (TileCoord{30, 25}));
+        uint32_t id = 0;
+        run_enter(copy, id, AntType::Worker, 5, false);
+        ASSERT_EQ(copy.get_unit(id).final_dest, (TileCoord{30, 25}));
+        cmd.tile_x = cmd.tile_y = 21;
+        sim.apply_command(cmd);
+        ASSERT_EQ(initial, sim.state_hash().total);
+        sim.set_rally_rules(false);
+        cmd.tile_x = 30;
+        sim.apply_command(cmd);
+        ASSERT_EQ(initial, sim.state_hash().total);
+    } TEST_END();
+
+    TEST_CASE("Idle doorway clears deterministically and a newborn follows the rally") {
+        SimulationEngine sim;
+        make_world(sim);
+        Command cmd;
+        cmd.issuer = 0;
+        cmd.type = CommandType::SetRallyPoint;
+        cmd.tile_x = 30;
+        cmd.tile_y = 25;
+        sim.apply_command(cmd);
+        const auto id = sim.spawn_unit(0, AntType::Worker, {21, 21});
+        sim.set_player_eggs(0, 1);
+        sim.set_player_score(0, 300);
+        sim.set_hatch_delay_ticks(1);
+        sim.try_hatch(0);
+        SimulationEngine peer(sim);
+        for (int i = 0; i < 180; ++i) {
+            sim.tick();
+            peer.tick();
+            ASSERT_EQ(sim.state_hash().total, peer.state_hash().total);
+        }
+        ASSERT_TRUE(sim.get_unit(id).pos != (TileCoord{21, 21}));
+        ASSERT_EQ(sim.get_world_state().ants.size(), 2u);
+        ASSERT_EQ(sim.get_unit(id + 1).pos, (TileCoord{30, 25}));
+    } TEST_END();
+
+    TEST_CASE("A second returning worker stages at the selected perimeter tile") {
+        SimulationEngine sim;
+        make_world(sim);
+        Command cmd;
+        cmd.type = CommandType::SetQueuePoint;
+        cmd.issuer = 0;
+        cmd.tile_x = 24;
+        cmd.tile_y = 21;
+        sim.apply_command(cmd);
+        const auto first = sim.spawn_unit(0, AntType::Worker, {21, 28});
+        const auto second = sim.spawn_unit(0, AntType::Worker, {28, 21});
+        sim.join_base_queue(first);
+        sim.join_base_queue(second);
+        ASSERT_EQ(sim.get_unit(second).orig_order_tile, (TileCoord{24, 21}));
+        ASSERT_EQ(sim.get_unit(second).home_state, 1);
+    } TEST_END();
+
+    TEST_CASE("A disconnected rally falls back to tile42 and malformed orders leave it unchanged") {
+        SimulationEngine sim;
+        make_world(sim);
+        Command cmd;
+        cmd.type = CommandType::SetRallyPoint;
+        cmd.issuer = 0;
+        cmd.tile_x = cmd.tile_y = 32;
+        sim.apply_command(cmd);
+        for (int x = 31; x <= 33; ++x) {
+            for (int y = 31; y <= 33; ++y) {
+                if (x != 32 || y != 32) sim.grid_mut().set_terrain(x, y, TERRAIN_OBSTACLE);
+            }
+        }
+        const auto hash = sim.state_hash().total;
+        cmd.tile_x = -1;
+        sim.apply_command(cmd);
+        cmd.tile_x = 31;
+        sim.apply_command(cmd);
+        cmd.type = CommandType::SetQueuePoint;
+        cmd.tile_x = 36;
+        sim.apply_command(cmd);
+        ASSERT_EQ(sim.state_hash().total, hash);
+        uint32_t id = 0;
+        run_enter(sim, id, AntType::Worker, 5, false);
+        for (int i = 0; i < 400; ++i) sim.tick();
+        ASSERT_EQ(sim.get_unit(id).pos, (TileCoord{24, 24}));
+    } TEST_END();
+
     TEST_CASE("1.1 Enter clip lasts the table length plus (10 - hp) * 200 ms - 40 ms, every type") {
         struct Row { AntType type; uint32_t total_ms; };
         const Row rows[] = { {AntType::Worker, 1000}, {AntType::Bomber, 1240}, {AntType::Fire, 1240},
@@ -193,6 +288,7 @@ int main() {
     TEST_CASE("1.5 A click-ordered ant is queued with priority and goes first; a new order releases the queue place") {
         SimulationEngine sim;
         make_world(sim);
+        sim.set_rally_rules(false); // This fixture needs a permanent idle blocker.
         const uint32_t blocker = sim.spawn_unit(0, AntType::Worker, TileCoord{21, 21});   // stands on the entrance
         const uint32_t early = sim.spawn_unit(0, AntType::Worker, TileCoord{19, 26});
         const uint32_t clicked = sim.spawn_unit(0, AntType::Worker, TileCoord{12, 25});
@@ -230,6 +326,7 @@ int main() {
     TEST_CASE("1.6 Ants that find the entrance blocked take the waiting tile and then the ring around it in scan order") {
         SimulationEngine sim;
         make_world(sim);
+        sim.set_rally_rules(false); // This fixture needs a permanent idle blocker.
         sim.spawn_unit(0, AntType::Worker, TileCoord{21, 21});                            // stands on the entrance
         // one step from their future places, so that the walking ants do not get in each other's way
         const TileCoord start[4] = { {19, 24}, {17, 22}, {17, 23}, {17, 24} };
@@ -307,6 +404,7 @@ int main() {
     TEST_CASE("2.4 A hatch waits while an own ant stands on the entrance and appears as soon as it is free") {
         SimulationEngine sim;
         make_world(sim);
+        sim.set_rally_rules(false); // Legacy idle blockers stay on the doorway.
         sim.set_player_eggs(0, 1);
         sim.set_player_score(0, 200);
         const uint32_t blocker = sim.spawn_unit(0, AntType::Worker, TileCoord{21, 21});
@@ -332,6 +430,7 @@ int main() {
     TEST_CASE("2.5 A blocked hatch looks again after 1000 ms, not at the next scheduler slot ([task+0x1c] = 1000, 0x1025100; the list scheduler is the default)") {
         SimulationEngine sim;
         make_world(sim);
+        sim.set_rally_rules(false); // Legacy idle blockers stay on the doorway.
         sim.set_player_eggs(0, 1);
         sim.set_player_score(0, 200);
         const uint32_t blocker = sim.spawn_unit(0, AntType::Worker, TileCoord{21, 21});
@@ -505,6 +604,7 @@ int main() {
     TEST_CASE("4.1 An ant that is re-routed on its way to the ring keeps its queue flag and is queued at the end") {
         SimulationEngine sim;
         make_world(sim);
+        sim.set_rally_rules(false); // This fixture needs a permanent idle blocker.
         sim.spawn_unit(0, AntType::Worker, TileCoord{21, 21});                       // sits on the entrance
         const uint32_t b = sim.spawn_unit(0, AntType::Worker, TileCoord{19, 30});
         sim.get_unit(b).pick_up_food(1, 25);
@@ -528,6 +628,7 @@ int main() {
     TEST_CASE("4.2 A ring tile that is blocked when the ant arrives queues the ant where it stands") {
         SimulationEngine sim;
         make_world(sim);
+        sim.set_rally_rules(false); // This fixture needs a permanent idle blocker.
         sim.spawn_unit(0, AntType::Worker, TileCoord{21, 21});                       // entrance taken
         const uint32_t b = sim.spawn_unit(0, AntType::Worker, TileCoord{19, 28});
         sim.get_unit(b).pick_up_food(1, 25);

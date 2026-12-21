@@ -588,10 +588,10 @@ bool HUD::handle_mouse_up(int32_t x, int32_t y, uint8_t button,
                     };
                     commit_group_special_tiles(sim, {press_tile}, true);
                 } else {
-                    pointer_right_click(sim, camera, capture, right_press_x_, right_press_y_, x, y);
+                    pointer_right_click(sim, camera, capture, right_press_x_, right_press_y_, x, y, paint_shift);
                 }
             } else {
-                pointer_right_click(sim, camera, capture, right_press_x_, right_press_y_, x, y);
+                pointer_right_click(sim, camera, capture, right_press_x_, right_press_y_, x, y, paint_shift);
             }
         }
         right_capture_ = 0;

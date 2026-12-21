@@ -912,7 +912,9 @@ void run_drop_tests() {
         for (uint8_t t = 1; t <= 11; ++t) ASSERT_TRUE(is_client_command(static_cast<CommandType>(t)));          // 11 = Quit: the quit dialog's Yes is a player's command
         ASSERT_EQ(static_cast<uint8_t>(CommandType::Quit), 11);
         ASSERT_EQ(static_cast<uint8_t>(CommandType::Drop), 12);
-        ASSERT_TRUE(CommandType::Last == CommandType::Drop);
+        ASSERT_TRUE(CommandType::Last == CommandType::SetQueuePoint);
+        ASSERT_TRUE(is_client_command(CommandType::SetRallyPoint));
+        ASSERT_TRUE(is_client_command(CommandType::SetQueuePoint));
         // the wire form of a drop has no ant list
         std::vector<uint8_t> bytes;
         encode(make_command(CommandType::Drop, 2), bytes);

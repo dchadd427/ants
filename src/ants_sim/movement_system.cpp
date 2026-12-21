@@ -87,6 +87,7 @@ void SimulationEngineImpl::movement_reset() {
     anthillq_next_ms_ = 200;
     fdtask_next_ms_ = 0;                                    // FDTASK (task, 0, 3000): its first run is at once
     hatch_ = {};
+    hill_orders_ = {};
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1375,7 +1376,7 @@ bool SimulationEngineImpl::adjust_goal(AntUnit& a, TileCoord& t, bool user_cmd) 
     if (can_enter(a, t, initial_flags)) return true;
     if (home.x >= 0 && t == home) {
         const TileCoord save = t;
-        t = TileCoord{home.x - 2, home.y + 2};                // player +0x46: entrance + (2, -2)
+        t = team_ring_tile(a.player_id);                // player +0x46: entrance + (2, -2)
         if (adjust_goal(a, t, user_cmd)) return true;   // (+0x68 is set by the order, see go_to)
         t = save;
         return false;
@@ -1501,6 +1502,12 @@ void SimulationEngineImpl::deliver_path(uint32_t ant_id, const std::vector<TileC
     const bool stale = (it == path_request_serial_.end() || (it->second & ~kEventRequestBit) != a->move_serial);
     if (it != path_request_serial_.end()) path_request_serial_.erase(it);
     if (stale) return;                                     // cancelled by a remake clear_path()
+    if (path.empty() && rally_rules_ && a->player_id < MAX_PLAYERS &&
+        pixel_tile(*a) == team_entrance(a->player_id) &&
+        a->final_dest == hill_orders_[a->player_id].rally && a->final_dest != team_tile42(a->player_id)) {
+        // The normal asynchronous planner also detects disconnected rally destinations.
+        if (go_to(*a, team_tile42(a->player_id), false, false)) return;
+    }
     if (path.empty()) {                                    // "Can't go there."
         if (loco_trace_enabled_) trace_loco(LocoTraceEvent::Kind::PathFailed, *a, 0, 0);
         stop_sync(*a);

@@ -12,7 +12,7 @@
     'use strict';
 
     var NL = (typeof self !== 'undefined' && self.AntsNameLetters) || (typeof globalThis !== 'undefined' && globalThis.AntsNameLetters) || null;       // (front/name_letters.js: a script tag before this one; the node checks set the global first)
-    var PROTOCOL = 37;                                             // kProtocolVersion
+    var PROTOCOL = 38;                                             // kProtocolVersion
     var LAST_GAME_MODE = 1;                                        // sim::kLastGameMode: 0 the original's highest score, 1 "187"; a byte above it is refused, never played as another mode
     var LAST_LIGHTING = 6;                                         // protocol 35: 0=day, 1=sunset, 2=night, 3=twilight, 4=overcast, 5=storm, 6=snow
     var LIGHTING_NAMES = ['day', 'sunset', 'night', 'twilight', 'overcast', 'storm', 'snow'];

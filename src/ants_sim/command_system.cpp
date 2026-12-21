@@ -5,6 +5,7 @@
 // are range checked, an answer to an invitation needs the invitation.
 #include "ants_sim/sim_engine.hpp"
 #include "sim_engine_impl.hpp"
+#include "ants_sim/movement_tables.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -79,6 +80,39 @@ CommandResult SimulationEngine::apply_command(const Command& cmd) {
             for (uint32_t id : own) {
                 if (stop_ant(id)) ++res.ants_ordered;
             }
+            res.status = Status::Applied;
+            return res;
+        }
+        case CommandType::SetRallyPoint:
+        case CommandType::SetQueuePoint: {
+            const TileCoord target{cmd.tile_x, cmd.tile_y};
+            if (!cmd.ants.empty() || !impl_->grid_.in_bounds(target)) {
+                res.status = Status::RejectedMalformed;
+                return res;
+            }
+            res.status = Status::Ignored;
+            const bool queue = cmd.type == CommandType::SetQueuePoint;
+            const auto* hill = impl_->grid_.find_anthill(cmd.issuer);
+            if (!impl_->rally_rules_ || !hill || (queue && impl_->hill_closed())) return res;
+            auto& orders = impl_->hill_orders_[cmd.issuer];
+            auto& point = queue ? orders.queue : orders.rally;
+            const int32_t dx = target.x - hill->x;
+            const int32_t dy = target.y - hill->y;
+            if (dx >= 0 && dx < 4 && dy >= 0 && dy < 4) {
+                point = {-1, -1};
+            } else {
+                const auto& grid = impl_->grid_;
+                if (queue && (dx < -1 || dx > 4 || dy < -1 || dy > 4)) return res;
+                if (!movement::terrain_walkable(grid.terrain_class_at(target)) ||
+                    (grid.is_solid_object(target) && (queue || impl_->food_object_at(target) < 0))) return res;
+                for (const auto& other : grid.anthills()) {
+                    if (target.x >= other.x && target.x < other.x + 4 &&
+                        target.y >= other.y && target.y < other.y + 4) return res;
+                }
+                if (target == (queue ? orders.rally : orders.queue)) return res;
+                point = target;
+            }
+            impl_->world_state_dirty_ = true;
             res.status = Status::Applied;
             return res;
         }

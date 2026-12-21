@@ -1,4 +1,5 @@
 #include "ants_app/hud.hpp"
+#include "ants_app/team_colors.hpp"
 #include "ants_app/health_changes.hpp"
 #include "hud_internal.hpp"
 #include "ants_app/display_name.hpp"
@@ -476,6 +477,8 @@ void HUD::render(IRenderer& renderer, const assets::AssetArchive& assets,
     // 2. Right Panel Modules (Authentic Ants reconstruction)
     // 2.1 Minimap Radar at (480, 35..126) and decorative bezel x599y35.bmp at (599, 35)
     render_radar(renderer, assets, world, camera);
+    const auto radar = layout_.minimap_for_map(static_cast<int32_t>(world.width), static_cast<int32_t>(world.height));
+    render_hill_orders(renderer, world, camera, &radar);
 
     // 2.2 Card background x480y126.bmp at (480, 126..254) with embossed "Status"
 
@@ -640,6 +643,7 @@ void HUD::render(IRenderer& renderer, const assets::AssetArchive& assets,
     render_news_banner(renderer, assets, world);
 
     // 4. Group Special Paint / Queue Overlay & Marquee Selection Box
+    render_hill_orders(renderer, world, camera, nullptr);
     render_special_paint_overlay(renderer, world, camera);
     if (is_dragging_) {
         render_marquee_box(renderer);
@@ -832,6 +836,54 @@ void HUD::render_marquee_box(IRenderer& renderer) {
     renderer.draw_rect(b.left, b.top, b.right - b.left, b.bottom - b.top, {255, 0, 0, 255});
 }
 
+void HUD::render_hill_orders(IRenderer& renderer, const sim::WorldState& world,
+                             const ViewportCamera& camera, const LayoutRect* radar) const {
+    if (view_only_ || local_player_id_ >= world.hill_orders.size() || !world.width || !world.height) return;
+    const auto& orders = world.hill_orders[local_player_id_];
+    if (orders.rally.x < 0 && orders.queue.x < 0) return;
+    const auto color = team_colors::minimap_fill(local_player_id_, custom_team_colors_);
+    const assets::ColorRGBA ink{18, 22, 26, 220};
+    const auto view = radar ? *radar : layout_.view();
+    renderer.set_clip_rect(view.x, view.y, view.w, view.h);
+    auto mark = [&](sim::TileCoord tile, bool queue) {
+        if (tile.x < 0) return;
+        int32_t x = 0, y = 0;
+        if (radar) {
+            x = view.x + (2 * tile.x + 1) * view.w / (2 * static_cast<int32_t>(world.width));
+            y = view.y + (2 * tile.y + 1) * view.h / (2 * static_cast<int32_t>(world.height));
+            renderer.fill_rect(x - 2, y - 2, 5, 5, ink);
+            renderer.fill_rect(x - 1, y - 1, 3, 3, color);
+            return;
+        }
+        camera.world_to_screen(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE + 16, x, y);
+        if (panel_mode(world) == PanelMode::Base && selected_base_team_id_ == local_player_id_) {
+            for (const auto& hill : world.anthills) {
+                if (hill.team_id != local_player_id_) continue;
+                int32_t hx = 0, hy = 0;
+                camera.world_to_screen((hill.x + 1) * TILE_SIZE + 16, (hill.y + 1) * TILE_SIZE + 16, hx, hy);
+                const int steps = std::max(std::abs(x - hx), std::abs(y - hy)) / 10;
+                for (int i = 1; i < steps; ++i) {
+                    const double f = static_cast<double>(i) / steps;
+                    renderer.fill_rect(hx + static_cast<int>((x - hx) * f), hy + static_cast<int>((y - hy) * f),
+                                       2, 2, {color.r, color.g, color.b, 160});
+                }
+            }
+        }
+        if (queue) {
+            renderer.draw_rect(x - 5, y - 5, 11, 11, ink);
+            renderer.draw_rect(x - 4, y - 4, 9, 9, color);
+        } else {
+            renderer.fill_rect(x - 1, y - 19, 3, 20, ink);
+            renderer.fill_rect(x, y - 18, 1, 18, {255, 246, 220, 255});
+            renderer.fill_rect(x + 1, y - 19, 13, 9, ink);
+            renderer.fill_rect(x + 1, y - 18, 12, 7, color);
+        }
+    };
+    mark(orders.rally, false);
+    mark(orders.queue, true);
+    renderer.clear_clip_rect();
+}
+
 void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldState& world, const ViewportCamera& camera) const {
     if (!special_paint_.active() && special_queue_.empty()) return;
     const LayoutRect view = layout_.view();
@@ -983,9 +1035,11 @@ void HUD::render_modern_3d(IRenderer& renderer, const assets::AssetArchive& asse
     params.modal_open = is_modal_open();
     params.now_ms = clock_ms();
 
+    render_hill_orders(renderer, world, camera, nullptr);
     render_special_paint_overlay(renderer, world, camera);
     hud_3d_.render(renderer, world, params, [&](const LayoutRect& radar_rect) {
         render_radar_modern_3d(renderer, world, camera, radar_rect);
+        render_hill_orders(renderer, world, camera, &radar_rect);
     });
 
     if (is_dragging_) {

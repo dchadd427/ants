@@ -1,5 +1,8 @@
 # Replays
 
+Protocol 38 records rules 28 for highest score and 29 for 187. Both support rally orders and idle doorway clearing. Highest score also supports a custom waiting tile. Playback through rules 27 retains the original exit and queue behavior. Unset markers contribute no bytes to the state hash.
+
+
 ## Live stats and camera controls
 
 In the desktop and web lobby, hover over a live match or tab to its card to see the roster and current stats (#86). Move the pointer onto the table to keep reading. Escape dismisses it without moving focus. A dash means the server has no value for that seat. A **Left** label means the seat has a null score. In team matches (2v2, 2v1, 2v1v1, 3v1), `GET /live` also includes per-seat `individual_scores` alongside combined team `scores` and `sides`, and the hover popover groups teammates under a **Team N Combined** total row while showing each player's individual score underneath; FFA matches remain a flat per-player table (#160). In Mode 187 (#98), live cards show each seat's kill score, living ants, and elimination (`OUT`) or `Left` status along with the remaining active colony count, and kills determine the lead in the popover.

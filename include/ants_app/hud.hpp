@@ -524,7 +524,7 @@ public:
     void pointer_click(sim::SimulationEngine& sim, ViewportCamera& camera, int32_t x, int32_t y, bool shift);
     /// A right release (FUN_01027b51): `capture` is what the press captured (0 nothing, 1 the map view, 2 the minimap); the order goes to the
     /// tile of the press point, the cursor mode is the one of the release point.
-    void pointer_right_click(sim::SimulationEngine& sim, ViewportCamera& camera, int capture, int32_t press_x, int32_t press_y, int32_t x, int32_t y);
+    void pointer_right_click(sim::SimulationEngine& sim, ViewportCamera& camera, int capture, int32_t press_x, int32_t press_y, int32_t x, int32_t y, bool shift);
     /// A left release (FUN_01027530): a rubber band of at most 4 px in both directions is a click at the release point, a bigger one selects.
     void pointer_release(sim::SimulationEngine& sim, ViewportCamera& camera, int32_t x, int32_t y, bool shift);
     /// The stop order of the selected own ants (FUN_01028a60) with its status text.
@@ -741,6 +741,7 @@ private:
     void draw_fullscreen_button(IRenderer& renderer, const assets::AssetArchive& assets);
     void render_match_start_modal(IRenderer& renderer, const assets::AssetArchive& assets);
     void render_marquee_box(IRenderer& renderer);
+    void render_hill_orders(IRenderer& renderer, const sim::WorldState& world, const ViewportCamera& camera, const LayoutRect* radar) const;
     void render_special_paint_overlay(IRenderer& renderer, const sim::WorldState& world, const ViewportCamera& camera) const;
     void render_pedestal_glow(IRenderer& renderer, const assets::AssetArchive& assets, int pedestal_idx);
     /// A piece of the panel or the top bar that the original draws as frame 0 of the animation `name` at (dx, dy)

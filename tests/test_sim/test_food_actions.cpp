@@ -157,6 +157,27 @@ void run_suite_1_maps() {
               << " [SUITE] 1. Food objects of the original maps\n"
               << "=======================================================\n";
 
+    TEST_CASE("Rally to food starts harvesting and deliveries keep their own source") {
+        SimulationEngine sim;
+        make_world(sim);
+        const auto pile = place_crackers(sim, 15, 15);
+        sim.grid_mut().set_food_tile({15, 15}, object(sim, pile).stage_tile());
+        Command cmd;
+        cmd.issuer = 0;
+        cmd.type = CommandType::SetRallyPoint;
+        cmd.tile_x = cmd.tile_y = 15;
+        sim.apply_command(cmd);
+        const auto id = sim.spawn_unit(0, AntType::Worker, {3, 3});
+        sim.join_base_queue(id);
+        run_ms(sim, 1600);
+        ASSERT_EQ(sim.get_unit(id).orig_order, AntUnit::kOrderHarvest);
+        cmd.tile_x = cmd.tile_y = 25;
+        sim.apply_command(cmd);
+        for (int i = 0; i < 600 && sim.get_player_score(0) == 0; ++i) sim.tick();
+        ASSERT_TRUE(sim.get_player_score(0) > 0);
+        ASSERT_EQ(sim.get_unit(id).final_dest, (TileCoord{15, 15}));
+    } TEST_END();
+
     TEST_CASE("1.1 Every Block-2 entry of the six maps is one food object: anchor, units, points per unit, stage list") {
         struct Expect { const char* map; size_t count; };
         const Expect maps[] = {{"GAUNTLET", 2}, {"ISLANDS", 10}, {"MEDIUM", 4}, {"SMALL", 5}, {"TINY", 14}, {"TREASURE", 18}};
