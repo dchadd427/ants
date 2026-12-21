@@ -154,7 +154,7 @@ class ThePageAndTheImage(unittest.TestCase):
 
     def test_the_local_web_build_copies_it(self):
         copied = []
-        for line in read("build_web.sh").splitlines():
+        for line in read("scripts/build_web.sh").splitlines():
             words = words_of(line)
             if words[:2] == ["cp", "-f"] and len(words) > 3:
                 copied += [(word, words[-1]) for word in words[2:-1]]

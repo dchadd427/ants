@@ -320,7 +320,7 @@ void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
 // Camera panning: in interactive 3D mode integrates continuous per-frame sub-pixel edge scrolling at the exact Scroll Speed
 // rate (eliminating 20 Hz teleporting); in 2D Classic and headless runs preserves the original 50 ms INPUT task (Ants.exe 0x100ae26).
 void Application::handle_camera_panning(float dt) {
-    if (disconnect_modal_ || state_ == AppState::MapSelect || scorecard_.is_open() || opening_fly_in_.active()) return;
+    if ((disconnect_modal_ && disconnect_dragging_) || state_ == AppState::MapSelect || scorecard_.is_open() || opening_fly_in_.active()) return;
     if (renderer_ && renderer_->is_view_3d_active() && !config_.headless) {
         input_accumulator_ = 0.0f;
 #if !defined(__EMSCRIPTEN__)
@@ -535,7 +535,9 @@ void Application::take_camera() {
 
 ViewportCamera Application::potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_top,
                                         uint32_t map_w, uint32_t map_h, bool can_zoom) noexcept {
-    camera.zoom = can_zoom ? std::min(zoom::kIn, 2.0f * camera.zoom) : zoom::kNormal;
+    // Use a fixed projection for this world pass, independent of the viewer's tactical zoom.
+    camera.zoom = can_zoom ? 2.8f : zoom::kNormal;
+    camera.overscroll_px = 0;  // Keep the 3D meadow outside the clear view.
     // Clamp the clear view so even the southernmost tile stays above the banner.
     // Restore the full projection to draw scenery underneath the overlay.
     const int32_t full_h = camera.viewport_h;

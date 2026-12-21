@@ -451,6 +451,29 @@ void run_reconnect_core_tests() {
         }
     } TEST_END();
 
+    TEST_CASE("Replacement votes preserve the majority and resolve difficulty before clearing ballots") {
+        for (const auto level : {FillLevel::None, FillLevel::Easy, FillLevel::Medium, FillLevel::Hard}) {
+            Attendance a;
+            a.seat_humans(7, 0);
+            ASSERT_TRUE(a.lost(2, 0));
+            ASSERT_FALSE(a.vote(0, 2, true, 30000, false, static_cast<FillLevel>(4)));
+            ASSERT_TRUE(a.vote(0, 2, true, 30000, false, FillLevel::Hard));
+            ASSERT_TRUE(a.vote(0, 2, false, 30000));
+            ASSERT_TRUE(a.vote(1, 2, true, 30000, false, level));
+            ASSERT_TRUE(a.update(30000).empty());
+            ASSERT_TRUE(a.vote(0, 2, true, 30001));
+            ASSERT_EQ(a.update(30001).size(), size_t{1});
+            ASSERT_EQ(a.replacement_level(2), level);
+        }
+        Attendance split;
+        split.seat_humans(7, 0);
+        ASSERT_TRUE(split.lost(2, 0));
+        ASSERT_TRUE(split.vote(0, 2, true, 30000, false, FillLevel::Easy));
+        ASSERT_TRUE(split.vote(1, 2, true, 30000, false, FillLevel::Hard));
+        ASSERT_EQ(split.update(30000).size(), size_t{1});
+        ASSERT_EQ(split.replacement_level(2), FillLevel::Medium);
+    } TEST_END();
+
     TEST_CASE("N2.43 Attendance: The Vote Opens At 30 s In All, One Seat At A Time (The One Away Longest, Never One That Is Catching Up); More Than Half Of The Connected Players Win It (1, 2 And 3 Connected, Every Number Of Votes); A Lost Voter Leaves The Count") {
         using S = Attendance::State;
         const uint32_t t0 = 5000000;

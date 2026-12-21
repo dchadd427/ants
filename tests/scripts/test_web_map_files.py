@@ -86,7 +86,7 @@ class TheGameSide(unittest.TestCase):
         self.assertTrue("carried ? Promise.resolve(window.AntsMapFiles.carriedVerdict(carried))" in self.replay)                   # (the map goes to the game unless it starts more ants than a replay is set up with: map_files.js carriedVerdict)
 
     def test_the_script_is_in_the_web_build(self):
-        self.assertIn('cp -f "${SCRIPT_DIR}/web/map_files.js" "${DIST_DIR}/"', read("build_web.sh"))
+        self.assertIn('cp -f "${SCRIPT_DIR}/web/map_files.js" "${DIST_DIR}/"', read("scripts/build_web.sh"))
 
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_script_is_in_the_image_and_the_ci_looks_for_it(self):

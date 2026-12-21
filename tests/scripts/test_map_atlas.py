@@ -214,7 +214,7 @@ class ThePlacesThatCarryIt(unittest.TestCase):
         self.assertNotRegex(read("Dockerfile"), r"(?m)^COPY\s+(--\S+\s+)*docs")
 
     def test_the_local_web_build_copies_the_3d_atlas(self):
-        script = read("build_web.sh")
+        script = read("scripts/build_web.sh")
         self.assertIn("assets/ui_3d/mapmaker_atlas_3d", script)
         self.assertNotIn("tools/map_atlas.py", script)
 

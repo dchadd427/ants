@@ -198,8 +198,8 @@ class ThePagesLoadTheTable(unittest.TestCase):
         self.assertIn("case 42: return aspect_place(g_web_app->aspect());", game)                            # (the probe that the browser check reads back)
 
     def test_the_web_build_carries_it(self):
-        self.assertIn('"${SCRIPT_DIR}/web/shapes.js"', read("build_web.sh"))
-        self.assertIn('"${SCRIPT_DIR}/web/shape_picker.js"', read("build_web.sh"))
+        self.assertIn('"${SCRIPT_DIR}/web/shapes.js"', read("scripts/build_web.sh"))
+        self.assertIn('"${SCRIPT_DIR}/web/shape_picker.js"', read("scripts/build_web.sh"))
 
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_image_and_the_ci_check_carry_it(self):
@@ -329,7 +329,7 @@ class TheMutantsOfThePicker(unittest.TestCase):
 
 # the classes that read the files (the mutants' own class is not among them: the copy runs these)
 CHECKS = ["TheTwoTablesAgree", "NoCopyOfTheListIsLeft", "TheDropdownsAreTheTable", "ThePagesLoadTheTable", "TheTablesFunctions"]
-READS = [os.path.join("include", "ants_app", "canvas_layout.hpp"), "Dockerfile", "build_web.sh", os.path.join(".github", "workflows", "ci.yml")]       # (the files of the site's tree are read when they are there)
+READS = [os.path.join("include", "ants_app", "canvas_layout.hpp"), "Dockerfile", "scripts/build_web.sh", os.path.join(".github", "workflows", "ci.yml")]       # (the files of the site's tree are read when they are there)
 
 
 class TheMutantsOfTheTable(unittest.TestCase):

@@ -340,7 +340,7 @@ void Application::handle_events() {
         }
         switch (event.type) {
             case SDL_TEXTINPUT:
-                if (state_ == AppState::Playing && !catch_up_screen_active()) {
+                if (state_ == AppState::Playing && !disconnect_modal_ && !catch_up_screen_active()) {
                     hud_.handle_text_input(event.text.text);
                 }
                 break;
@@ -439,6 +439,7 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
         cancel_touch();                                                        // (a finger whose lift will never be heard of must not hold a press, nor block the next ones)
         cancel_gamepad_holds();
         vote_press_ = {};
+        disconnect_dragging_ = false;
         wheel_.reset();                                                        // drop partial wheel/trackpad scroll accumulator across OS overlay / focus transitions
         if (smooth_zoom_active_) {
             smooth_zoom_active_ = false;
@@ -1420,6 +1421,19 @@ void Application::handle_key_down(const SDL_KeyboardEvent& key) {
     if (handle_way_back_key(key)) return;                    // Esc on the way back asks to leave; nothing else works on the catch-up screen
     if (handle_vote_key(key)) return;                        // F2 and F3 are the vote block's keys while a vote is open (the original's keys are F1 and F9 - F12)
 
+    if (disconnect_modal_ && !hud_.is_modal_open()) {
+        const auto sym = key.keysym.sym;
+        if (hotkeys_.matches(HotkeyAction::QuitDialog, sym, key.keysym.mod)) {
+            if (!key.repeat) hud_.open_quit_dialog();
+        } else if (renderer_ && window_focused_) {
+            const int32_t step = hud_.get_scroll_speed() + 10;
+            const int32_t dx = (sym == SDLK_RIGHT || sym == SDLK_d) - (sym == SDLK_LEFT || sym == SDLK_a);
+            const int32_t dy = (sym == SDLK_DOWN || sym == SDLK_s) - (sym == SDLK_UP || sym == SDLK_w);
+            if (dx || dy) renderer_->camera().scroll_screen(dx * step, dy * step, current_level_.width(), current_level_.height());
+        }
+        return;
+    }
+
     if (key.keysym.sym == SDLK_TAB) {
         const bool has_mod = (key.keysym.mod & (KMOD_ALT | KMOD_CTRL | KMOD_GUI)) != 0;
         if (!has_mod && state_ == AppState::Playing && !game_menu_open_ &&
@@ -1463,6 +1477,10 @@ void Application::handle_key_down(const SDL_KeyboardEvent& key) {
 }
 
 void Application::handle_mouse_motion(const SDL_MouseMotionEvent& motion) {
+    if (disconnect_dragging_ && disconnect_modal_ && !hud_.is_modal_open() && renderer_) {
+        renderer_->camera().scroll_screen(mouse_screen_x_ - motion.x, mouse_screen_y_ - motion.y,
+                                          current_level_.width(), current_level_.height());
+    }
     mouse_screen_x_ = motion.x;
     mouse_screen_y_ = motion.y;
     mouse_has_moved_ = true;
@@ -1706,53 +1724,6 @@ bool Application::handle_way_back_key(const SDL_KeyboardEvent& key) {
     }
     if (hud_.is_quit_dialog_open()) return false;                        // (the dialog takes its keys: Y and N)
     return catching_up;                                                  // (the match is not on the screen: no other key reaches it)
-}
-
-// The vote block's keys (default F2 keep waiting, F3 continue without player; customizable via HotkeyMap).
-bool Application::handle_vote_key(const SDL_KeyboardEvent& key) {
-    const bool is_wait = hotkeys_.matches(HotkeyAction::VoteWait, key.keysym.sym, key.keysym.mod);
-    const bool is_cont = !is_wait && hotkeys_.matches(HotkeyAction::VoteContinue, key.keysym.sym, key.keysym.mod);
-    if (!is_wait && !is_cont) return false;
-    if (state_ != AppState::Playing || scorecard_.is_open() || !network_active()) return false;
-    if (hud_.is_modal_open() && !hud_.is_match_start_modal_active()) return false;               // a dialog takes every key
-    if (!net_->pause_info().vote_open) return false;
-    const bool unmodified_printable = (key.keysym.mod & (KMOD_CTRL | KMOD_GUI | KMOD_ALT)) == 0 &&
-                                      key.keysym.sym >= 32 && key.keysym.sym <= 126;
-    if (unmodified_printable && hud_.chat_takes_text()) return false;
-    if (key.repeat == 0) net_->vote(is_wait);
-    return true;
-}
-
-// The vote block's buttons are the button class of the original's screens: the press captures, the release inside the same button is the choice, and what the button took never reaches the map
-bool Application::handle_vote_mouse(const SDL_MouseButtonEvent& button) {
-    if (state_ != AppState::Playing || scorecard_.is_open() || !network_active()) return false;
-    const bool down = button.type == SDL_MOUSEBUTTONDOWN;
-    if (hud_.is_modal_open() || game_menu_open_) {
-        if (!down && button.button == SDL_BUTTON_LEFT && vote_press_.captured) {
-            vote_press_ = {};
-            return true;
-        }
-        return false;
-    }
-    if (button.button != SDL_BUTTON_LEFT) {
-        if (!disconnect_modal_) return false;
-        if (down) {
-            SDL_KeyboardEvent key{};
-            key.keysym.sym = hotkey_keycode_for_mouse_button(button.button);
-            key.keysym.mod = static_cast<uint16_t>(SDL_GetModState());
-            if (key.keysym.sym != 0 && !handle_vote_key(key) &&
-                hotkeys_.matches(HotkeyAction::QuitDialog, key.keysym.sym, key.keysym.mod)) hud_.open_quit_dialog();
-        }
-        return true;
-    }
-    if (!disconnect_modal_ && !vote_press_.captured && !net_->pause_info().vote_open) return false;
-    const NetOverlayLine line = net_overlay_now();
-    DisconnectAction choice{};
-    const bool consumed = vote_press_.pointer(overlay_layout(line), line.subject, down, button.x, button.y, choice);
-    if (choice == DisconnectAction::NoBot) net_->vote(false, true);
-    if (choice == DisconnectAction::Leave) hud_.open_quit_dialog();
-    if (choice == DisconnectAction::Wait || choice == DisconnectAction::Continue) net_->vote(choice == DisconnectAction::Wait);
-    return consumed;
 }
 
 void Application::handle_online_lobbies_event(const SDL_Event& event) {

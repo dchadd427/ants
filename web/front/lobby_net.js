@@ -23,12 +23,12 @@
     var PLAYERS = 4;                                               // sim::MAX_PLAYERS
     var NO_TEAM = 255, NO_LEADER = 255, ROOM_SENDER = 255;
     var SEAT_TEAM = { Solo: 0, Team1: 1, Team2: 2 };
-    var CLIENT_GAME = 0, CLIENT_PAGE = 1;                          // kClientGame (the game page's own Hello on its results screen: the rematch) and kClientPage
+    var CLIENT_GAME = 0, CLIENT_PAGE = 1, CLIENT_LOADER = 2;                          // kClientGame (the game page's own Hello on its results screen: the rematch) and kClientPage
     var CREATE_LEADER_STARTS = 1, CREATE_LOBBY = 2;                // CreateBlock.flags
     var WELCOME_REJOIN = 1, WELCOME_CREATED = 2;                   // Welcome.flags
     var ROOM_LEADER_STARTS = 1, ROOM_LOBBY = 2, ROOM_STARTING = 4, ROOM_PUBLIC = 8; // Room.flags
 
-    var MSG = { Hello: 1, Welcome: 2, Reject: 3, Chat: 9, Ping: 10, Pong: 11, Room: 12, Start: 13, Cancel: 16, Leave: 17, StartRequest: 24, SeatMove: 31, Plan: 32, Name: 33, Remove: 34, Visibility: 35, Ready: 41, TransferLeader: 44, Last: 44 };
+    var MSG = { Hello: 1, Welcome: 2, Reject: 3, Chat: 9, Ping: 10, Pong: 11, Room: 12, Start: 13, Cancel: 16, Leave: 17, StartRequest: 24, SeatMove: 31, Plan: 32, Name: 33, Remove: 34, Visibility: 35, Ready: 41, TransferLeader: 44, LaunchProgress: 46, Last: 46 };
     var REJECT = { Full: 1, VersionMismatch: 2, MatchRunning: 3, Kicked: 4, BadRequest: 5, NoSuchRoom: 6, Dropped: 7, RejoinFailed: 8, Superseded: 9 };
     var SLOT = { Empty: 0, Host: 1, Client: 2, Bot: 3 };
     var PLAN = { Open: 0, Easy: 1, Medium: 2, Hard: 3, Nobody: 4 };
@@ -186,7 +186,7 @@
     function encodeHello(h) {
         var w = new Writer().u8(MSG.Hello).u16(PROTOCOL).strName(h.name).u16(0).u8(255).str8(typeof h.room === 'string' ? h.room : '').str8('');
         var game = h.kind === 'game';
-        w.bytes(isKey(h.key) ? h.key : zeroKey()).u32(0).u8(validPlatform(h.platform) ? h.platform : 0).u8(game ? CLIENT_GAME : CLIENT_PAGE).str8(validPass(h.pass) ? h.pass : '');
+        w.bytes(isKey(h.key) ? h.key : zeroKey()).u32(0).u8(validPlatform(h.platform) ? h.platform : 0).u8(game ? CLIENT_GAME : h.kind === 'loader' ? CLIENT_LOADER : CLIENT_PAGE).str8(validPass(h.pass) ? h.pass : '');
         if (h.create && !game) w.str8(validMapName(h.create.map) ? h.create.map : '').u8(PLAYERS).u8(validSeatTeams(h.create.seatTeams) ? h.create.seatTeams : 0).u8(CREATE_LEADER_STARTS | CREATE_LOBBY).strRoomTitle(h.create.title || '');
         return w.done();
     }
@@ -362,13 +362,18 @@
         var bytes = toBytes(data);
         if (bytes.length === 0) return null;
         var type = bytes[0];
+        if (type === MSG.LaunchProgress) {
+            if (bytes.length !== PLAYERS + 1) return null;
+            var values = Array.prototype.slice.call(bytes, 1);
+            return values.every(function (v) { return v <= 99; }) ? { type: 'progress', values: values } : null;
+        }
         if (type === MSG.Ping || type === MSG.Pong) return decodePing(bytes);
         var r = new Reader(bytes, 1);
         if (type === MSG.Welcome) return decodeWelcome(r);
         if (type === MSG.Reject) return decodeReject(r);
         if (type === MSG.Room) return decodeRoom(r);
         if (type === MSG.Chat) return decodeChat(r);
-        if (type >= MSG.Hello && type <= MSG.Last) return { type: 'other', code: type };      // (Start, Cancel, Begin ... : a lobby page leaves the match to the game page)
+        if (type >= MSG.Hello && type <= MSG.Last && type !== 45) return { type: 'other', code: type };      // (Start, Cancel, Begin ... : a lobby page leaves the match to the game page)
         return null;
     }
 
@@ -500,7 +505,7 @@
         this.keyBytes = isKey(opts.key) ? new Uint8Array(opts.key) : null;      // a copy: the caller's array is the caller's; read it with .key (a copy again)
         this.joinOnly = opts.join === true || opts.joinFirst === true;                          // a Hello with no lobby block: the room of the code is joined and never made (a code that somebody typed: no such room is NoSuchRoom)
         this.joinOnce = opts.joinFirst === true && opts.join !== true;     // ... but only until the room has welcomed us (a link): after that a room that is lost is made again
-        this.kind = opts.kind === 'game' ? 'game' : 'page';
+        this.kind = opts.kind === 'game' || opts.kind === 'loader' ? opts.kind : 'page';
         this.keyOnly = opts.keyOnly === true;
         this.WS = 'WebSocket' in opts ? opts.WebSocket : (typeof WebSocket !== 'undefined' ? WebSocket : null);
         this.setTimer = opts.setTimeout || function (fn, ms) { return setTimeout(fn, ms); };
@@ -654,6 +659,8 @@
             this.setStatus('online');
             if (this.final()) return;
             this.emit('welcome', { seat: m.player, created: m.created, rejoin: m.rejoin, replaced: replaced });
+        } else if (m.type === 'progress') {
+            this.emit('progress', m.values);
         } else if (m.type === 'room') {
             var prev = this.room;
             this.room = m;

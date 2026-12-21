@@ -13,6 +13,7 @@
 #include "ants_test_paths.hpp"
 #include "test_assert.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -52,12 +53,16 @@ class RecordingRenderer final : public ants::app::IRenderer {
 public:
     std::vector<std::string> texts;
     int rect_fills{0};
+    std::vector<int32_t> bar_widths;
 
     void draw_sprite(uint32_t, int32_t, int32_t, bool) override {}
     void draw_named_sprite(const std::string&, int32_t, int32_t, bool) override {}
     void set_origin(int32_t, int32_t) override {}
     void set_alpha_scale(int32_t) override {}
-    void fill_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA) override { ++rect_fills; }
+    void fill_rect(int32_t, int32_t, int32_t w, int32_t h, ants::assets::ColorRGBA) override {
+        ++rect_fills;
+        if (h == 3) bar_widths.push_back(w);
+    }
     void draw_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA) override {}
     void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA) override { texts.push_back(text); }
     void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA, ants::app::FontSize) override {
@@ -165,7 +170,7 @@ int main(int argc, char* argv[]) {
         view.fog_of_war = false;
         view.lighting_preset = ants::app::render3d::LightingPreset::Storm;
         view.seats[0] = {0, "Alice", LaunchSeatStatus::Connected, true, false, true, true, 0, 22};
-        view.seats[1] = {1, "BobWeb", LaunchSeatStatus::Loading, false, true, false, false, 0, -1};
+        view.seats[1] = {1, "BobWeb", LaunchSeatStatus::Loading, false, true, false, false, 0, -1, 55};
         view.seats[2] = {2, "Bot (Hard)", LaunchSeatStatus::BotReady, false, false, false, false, 0, -1};
         view.seats[3] = {3, "", LaunchSeatStatus::Closed, false, false, false, false, 0, -1};
         view.status_detail = "Waiting for BobWeb to finish loading...";
@@ -189,8 +194,10 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(rec.has_text("Alice"));
         ASSERT_TRUE(rec.has_text("BobWeb"));
         ASSERT_TRUE(rec.has_text("Bot (Hard)"));
-        ASSERT_TRUE(rec.has_text("Connected"));
-        ASSERT_TRUE(rec.has_text_substr("Loading"));
+        ASSERT_TRUE(rec.has_text("Ready 100%"));
+        ASSERT_TRUE(rec.has_text("P2"));
+        ASSERT_TRUE(rec.has_text("Downloading 55%"));
+        ASSERT_TRUE(std::find(rec.bar_widths.begin(), rec.bar_widths.end(), 55) != rec.bar_widths.end());
         ASSERT_TRUE(rec.has_text_substr("Bot"));
         ASSERT_TRUE(rec.has_text("Closed"));
         ASSERT_TRUE(rec.has_text("Back to Lobby"));
@@ -385,6 +392,25 @@ int main(int argc, char* argv[]) {
         ASSERT_NE(app.renderer().lighting_preset_3d(), ants::app::render3d::LightingPreset::Night);
 
         // 3. Slower Web client finishes loading WASM and connects as kClientGame with key1!
+        // A keyed loader may report only its own progress and cannot complete the handoff.
+        auto [loader, server] = wire.connect(ants::net::LoopbackNetwork::Link{5u, 0u, 0u, 0u});
+        host.add_connection(server, now_ms);
+        ants::net::HelloMsg hello{};
+        hello.room = "room-1";
+        hello.name = "BobWeb";
+        hello.key = key1;
+        hello.client_kind = ants::net::kClientLoader;
+        hello.platform = ants::net::kPlatformBrowser;
+        loader->send(ants::net::encode(hello));
+        for (int i = 0; i < 8; ++i) pump_wire(15u, &app, nullptr, nullptr);
+        const auto progress = static_cast<uint8_t>(ants::net::MsgType::LaunchProgress);
+        loader->send({progress, 65});
+        loader->send({progress, 30});
+        loader->send({progress, 100});
+        for (int i = 0; i < 8; ++i) pump_wire(15u, &app, nullptr, nullptr);
+        ASSERT_EQ(app.launch_sync_3d().view().seats[1].progress, 65);
+        ASSERT_FALSE(host.in_game(1));
+
         auto [g1_c, g1_s] = wire.connect(ants::net::LoopbackNetwork::Link{5u, 0u, 0u, 0u});
         host.add_connection(g1_s, now_ms);
         ants::net::ClientLobby::Config g1_cfg{};

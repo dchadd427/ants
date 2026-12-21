@@ -28,6 +28,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.parse
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -120,7 +121,7 @@ class TheText(unittest.TestCase):
 
     def test_only_these_headers_go_on_and_no_body(self):
         base = ["Connection", "Content-Length", "Host", "X-Client-Address"]
-        self.assertEqual(headers_set(LOGIN), sorted(base + ["Sec-Fetch-Site"]))
+        self.assertEqual(headers_set(LOGIN), sorted(base + ["Sec-Fetch-Site", "X-Ants-Login", "Cookie"]))
         self.assertEqual(headers_set(CALLBACK), sorted(base + ["Cookie"]))
         for block in (ME, LOGOUT, FORGET):
             self.assertEqual(headers_set(block), sorted(base + ["Cookie", "Origin", "Sec-Fetch-Site"]))
@@ -157,7 +158,7 @@ class TheText(unittest.TestCase):
 
     def test_the_hubs_cookies_reach_no_other_place_and_no_other_cookie_reaches_the_hub(self):
         locations = re.findall(r"^\s*location\s+(.*?)\s*\{", CONF, re.M)
-        allowed = {"= /hub/ws": "$hub_cookie_session", "= /hub/login": None, "= /hub/login/confirm": "$hub_cookie_state", "= /hub/callback": "$hub_cookie_state", "= /hub/me": "$hub_cookie_session", "= /hub/logout": "$hub_cookie_session",
+        allowed = {"= /hub/ws": "$hub_cookie_session", "= /hub/login": "$hub_cookie_session", "= /hub/config": "$hub_cookie_session", "= /hub/login/confirm": "$hub_cookie_state", "= /hub/callback": "$hub_cookie_state", "= /hub/me": "$hub_cookie_session", "= /hub/logout": "$hub_cookie_session",
                    "= /hub/settings": "$hub_cookie_session", "= /hub/game/gate": "$hub_cookie_session",
                    "= /hub/forget": "$hub_cookie_session", "= /hub/active-match": "$hub_cookie_session", "= /hub/admin/gate": "$hub_cookie_session", "= /hub/likes/gate": "$hub_cookie_session", "^~ /admin/api/": None, "^~ /hub/admin/api/": "$hub_cookie_session",
                    "= /hub/img/up": "$hub_cookie_session",      # (the images' upload: the login's cookie and nothing else of the visitor's, tests/scripts/test_nginx_hub_img.py)
@@ -292,7 +293,7 @@ def mini_conf(tmp, port, hub_port, stand_port, dead_port, error_level="error"):
     zones += "\n  map $request_uri $ants_path {%s}" % stats.block_of(HEAD, "map $request_uri $ants_path ")                              # (the format writes the path that was asked for)
     zones += "\n  map \"$http_origin|$host\" $ants_ws_origin_ok {%s}" % stats.block_of(HEAD, "map \"$http_origin|$host\" $ants_ws_origin_ok ")      # (the game door refuses the origin of another site)
     maps = "\n  ".join(
-        ["map $http_cookie $%s {%s}" % (name, stats.block_of(HEAD, "map $http_cookie $%s " % name)) for name in ("hub_cookie_session", "hub_cookie_state", "hub_has_cookie")]
+        ["map $http_cookie $%s {%s}" % (name, stats.block_of(HEAD, "map $http_cookie $%s " % name)) for name in ("hub_cookie_session", "hub_cookie_state", "hub_has_cookie", "ants_guest", "ants_login")]
         + ["map $http_authorization $hub_bearer_session {%s}" % stats.block_of(HEAD, "map $http_authorization $hub_bearer_session ")]
         + ['map "$http_origin|$http_cookie|$http_sec_fetch_site|$http_authorization" $hub_ws_authorization {%s}' % stats.block_of(HEAD, 'map "$http_origin|$http_cookie|$http_sec_fetch_site|$http_authorization" $hub_ws_authorization ')]
     )
@@ -309,7 +310,7 @@ def mini_conf(tmp, port, hub_port, stand_port, dead_port, error_level="error"):
         return "location %s {%s}" % (header[len("location "):].strip(), text)
 
     blocks = []
-    for name in ("login", "callback", "me", "logout", "forget", "ws"):
+    for name in ("login", "callback", "me", "logout", "forget", "ws", "config"):
         blocks.append(block("location = /hub/%s " % name, hub_port))
     # the same pages, with a hub that is not there (a port that nothing listens on): the names of the pages change, the text does not
     for name in ("login", "callback", "me"):
@@ -406,6 +407,29 @@ class TheBlocksRun(unittest.TestCase):
 
     # ---- the whole login through nginx -----------------------------------------------------------------------------------------------
 
+    def test_verification_cookies_through_nginx(self):
+        gate = self.rig.hub.admission
+        gate.site = "test-public"
+        v = self.visitor()
+        self.assertIn('data-widget="login"', v.start().text())
+        self.assertIn('data-widget="guest"', v.call("GET", "/hub/config?widget").text())
+        for action in ("guest", "login"):
+            answer = dict(success=True, action=action, hostname=gate.hostname)
+            with mock.patch("hub.turnstile.siteverify", return_value=answer):
+                r = v.call("POST", "/hub/config", [("X-Turnstile-Token", "test"), ("X-Ants-Action", action)])
+                self.assertEqual(r.status, 204)
+        self.assertFalse(v.call("GET", "/hub/config").json()["turnstileSiteKey"])
+        c = hc.Client(self.nginx.port, origin=self.site, headers={"Cookie": v.jar.header()})
+        self.clients.append(c)
+        self.assertTrue(c.ok)
+        start = v.start()
+        self.assertEqual(start.status, 302)
+        self.assertIn('data-widget="login"', v.start().text())
+        back = v.at_discord(start.get("location"))
+        with mock.patch.object(gate, "register", return_value=False):
+            self.assertEqual(v.callback(back).status, 429)
+        self.assertFalse(v.session())
+
     def test_the_whole_login_goes_through_nginx_and_the_cookies_and_the_addresses_arrive_whole(self):
         v = self.visitor()
         start = v.start("room")
@@ -476,8 +500,9 @@ class TheBlocksRun(unittest.TestCase):
         site = {"Sec-Fetch-Site": "same-origin", "Origin": "https://chat.example.org", "Authorization": "Bearer canary-auth", "X-Forwarded-For": "6.6.6.6", "User-Agent": "canary-agent",
                 "Referer": "https://evil.example/", "X-Client-Address": "9.9.9.9", "Cookie": "a=b; ants_other=v2.canary-other-6f; %s; z=1; %s; track=canary-track" % (session, state)}
         expect = {
-            "/hub/login": ("GET", None, ["connection", "host", "sec-fetch-site", "x-client-address"]),
+            "/hub/login": ("GET", session, ["connection", "cookie", "host", "sec-fetch-site", "x-client-address"]),
             "/hub/callback?code=%s&state=%s" % (CANARY, "cd" * 16): ("GET", state, ["connection", "cookie", "host", "x-client-address"]),
+            "/hub/config": ("GET", session, ["connection", "cookie", "host", "origin", "sec-fetch-site", "x-client-address"]),
             "/hub/me": ("GET", session, ["connection", "cookie", "host", "origin", "sec-fetch-site", "x-client-address"]),
             "/hub/logout": ("POST", session, ["connection", "content-length", "cookie", "host", "origin", "sec-fetch-site", "x-client-address"]),
             "/hub/forget": ("POST", session, ["connection", "content-length", "cookie", "host", "origin", "sec-fetch-site", "x-client-address"]),

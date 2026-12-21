@@ -920,7 +920,7 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
   assert.ok(!lobbyPoolJs.includes('Math.random'), 'lobby_pool.js must not use Math.random');
   assert.ok(!bridgeJs.includes('Math.random'), 'platform_bridge.js must not use Math.random');
   assert.ok(appJs.includes('needsPrivateRotation'), 'app.js must rotate private room code on Public -> Private');
-  assert.ok(appJs.includes("'Content-Type': 'application/json'"), 'companion /open call must send Content-Type: application/json');
+  assert.ok(readClient('renderer/desktop_handoff.js').includes("'Content-Type': 'application/json'"), 'companion /open call must send Content-Type: application/json');
 });
 
 test('browser loginDiscord survives COOP-severed popup.closed and completes via BroadcastChannel + /hub/me', async () => {

@@ -55,7 +55,7 @@ class ThePage(unittest.TestCase):
             self.assertRegex(net, r"case %d: return " % code)
 
     def test_the_web_build_carries_the_script(self):
-        self.assertIn('web/hud_fullscreen.js" "${DIST_DIR}/"', read("build_web.sh"))
+        self.assertIn('web/hud_fullscreen.js" "${DIST_DIR}/"', read("scripts/build_web.sh"))
 
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_image_carries_the_script(self):

@@ -88,7 +88,7 @@ void run_takeover_tests() {
         }
     } TEST_END();
 
-    TEST_CASE("S3.381 A Person Leaves A Match Of Two And A Bot Takes The Seat Over: No Drop (Every Engine Keeps The Seat), \"Bot took over Bob (Red)\" To The Other Person, The Bot Of The Room's Level Plays (Its Orders In The Turns), The Status And Its JSON Say So, The Match Runs To Its End With The Person's Game And The Referee At The Same Hash, And The Kept Replay Plays Out To That Hash With The Seat Never Dropped") {
+    TEST_CASE("S3.381 A Person Leaves A Match Of Two And A Bot Takes The Seat Over: No Drop (Every Engine Keeps The Seat), \"Bot (Hard) took over Bob (Red)\" To The Other Person, The Bot Of The Room's Level Plays (Its Orders In The Turns), The Status And Its JSON Say So, The Match Runs To Its End With The Person's Game And The Referee At The Same Hash, And The Kept Replay Plays Out To That Hash With The Seat Never Dropped") {
         World w;
         std::string why;
         ASSERT_TRUE(w.mgr.enable_replays(takeover_replays("takeover-replay"), false, why));
@@ -109,7 +109,7 @@ void run_takeover_tests() {
         ASSERT_TRUE(s.bots[0].seat == 1 && s.bots[0].takeover && !s.bots[0].fill && s.bots[0].kind == "standard" && s.bots[0].level == "hard");
         ASSERT_TRUE(s.names[1] == "Bob" && s.bot_controller);                               // (the seat keeps its person's name)
         ASSERT_FALSE(ann.sim.is_player_dropped(1));
-        ASSERT_TRUE(said(ann.chats, "Bot took over Bob (Red)"));
+        ASSERT_TRUE(said(ann.chats, "Bot (Hard) took over Bob (Red)"));
         ASSERT_EQ(room_notices(ann.chats).size(), size_t{1});
         {
             const ctl::JsonValue j = status_to_json(s);
@@ -191,7 +191,7 @@ void run_takeover_tests() {
             ASSERT_EQ(s.taken_over, uint8_t{0x2});
             ASSERT_TRUE(bot_of(s, 1) != nullptr && bot_of(s, 1)->takeover && bot_of(s, 1)->level == "medium");
             ASSERT_FALSE(ann.sim.is_player_dropped(1));
-            ASSERT_TRUE(said(ann.chats, "Bot took over Bob (Red)"));
+            ASSERT_TRUE(said(ann.chats, "Bot (Medium) took over Bob (Red)"));
             const uint32_t after_vote = s.ticks;
             w.run(8000);
             s = w.status("TO-RC2");
@@ -223,7 +223,7 @@ void run_takeover_tests() {
         w.run(1000);
         RoomStatus s = w.status("TO-ALL");
         ASSERT_TRUE(s.state == RoomState::Running && s.taken_over == 0x6u && s.bots.size() == 2u);
-        ASSERT_TRUE(said(ann.chats, "Bot took over Bob (Red)") && said(ann.chats, "Bot took over Cat (Blue)"));
+        ASSERT_TRUE(said(ann.chats, "Bot (Medium) took over Bob (Red)") && said(ann.chats, "Bot (Medium) took over Cat (Blue)"));
         ASSERT_TRUE(!ann.sim.is_player_dropped(1) && !ann.sim.is_player_dropped(2));
         w.run(5000);
         s = w.status("TO-ALL");
@@ -264,7 +264,7 @@ void run_takeover_tests() {
         s = w.status("TO-SPEC");
         ASSERT_TRUE(s.state == RoomState::Running && s.taken_over == 0x2u && s.bots.size() == 2u && s.ticks == 0u);
         ASSERT_TRUE(bot_of(s, 1) != nullptr && bot_of(s, 1)->takeover && !bot_of(s, 2)->takeover);
-        ASSERT_TRUE(said(ann.chats, "Bot took over Bob (Red)"));
+        ASSERT_TRUE(said(ann.chats, "Bot (Medium) took over Bob (Red)"));
         w.run(kPre + 8000);
         s = w.status("TO-SPEC");
         ASSERT_TRUE(s.state == RoomState::Running && s.ticks > 100u && s.drops_by_state == 0u && s.bot_decisions > 0u);

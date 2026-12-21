@@ -4624,6 +4624,7 @@ function createDevHub(hubOpts) {
         scrollSpeed: [0, 99], cursorSize: [0, 99], startCardSeconds: [0, 30],
       };
       const ENUMS = {
+        lobbySoundPack: new Set(['classic', 'tactical', 'retro', 'soft', 'muted']),
         lobbyViewMode: new Set(['tiles', 'list']),
         antHealth: new Set(['hurt', 'all', 'off']),
         antHealthStyle: new Set(['bar', 'number']),
@@ -6146,6 +6147,7 @@ async function main() {
     }
     if (
       p === '/styles.css' ||
+      p === '/compact_rooms.css' ||
       p === '/themes.css' ||
       p === '/map_picker.css' ||
       p === '/match_detail.css' ||
@@ -6153,12 +6155,17 @@ async function main() {
       p === '/chat_images.css' ||
       p === '/chat_talk.css' ||
       p === '/app.js' ||
+      p === '/desktop_handoff.js' ||
+      p === '/client_updater.js' ||
+      p === '/mobile_navigation.js' ||
+      p === '/profile_images.js' ||
       p === '/platform_bridge.js' ||
       p === '/auth_popup_done.js' ||
       p === '/name_sheet.js' ||
       p === '/match_detail.js' ||
       p === '/match_history.js' ||
       p === '/map_picker.js' ||
+      p === '/lobby_audio.js' ||
       p === '/chat_plus.js' ||
       p === '/chat_images.js' ||
       p === '/chat_talk.js' ||

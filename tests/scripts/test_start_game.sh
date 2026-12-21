@@ -150,7 +150,7 @@ done
 
 # the banner of the setup screen says what that screen takes (MapSelectScreen::handle_key_down: Up, Down, Enter, S, Q, X; the fog is a pair of buttons) and nothing that it does not
 for f in start_game.sh start_game.bat; do
-    banner="$(grep -F -A2 'SETUP SCREEN:' "$ROOT/$f")"
+    banner="$(grep -F -A2 'SETUP SCREEN:' "$ROOT/scripts/$f")"
     check "$f: the setup screen's banner names Up / Down, Enter or S, Q or X" "$({ has "$banner" 'Up / Down' && has "$banner" 'Enter or S' && has "$banner" 'Q or X'; } ; echo $?)"
     check "$f: the setup screen's banner has no digit keys" "$({ has "$banner" '[1-6]'; } ; [ $? -ne 0 ]; echo $?)"
     check "$f: the setup screen's banner has no F key for the fog (it is two buttons)" "$({ has "$banner" '[F] toggles'; } ; [ $? -ne 0 ]; echo $?)"
@@ -165,6 +165,8 @@ echo "[start script] the build step: on every start, never a game from an older 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ants_start_test.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/build/src/ants_app"
+mkdir -p "$WORK/scripts"
+cp "$ROOT/scripts/start_game.sh" "$WORK/scripts/"
 cp "$SCRIPT" "$WORK/start_game.sh"
 printf '#!/bin/sh\necho "$@" >> "%s/game.ran"\n' "$WORK" > "$WORK/build/src/ants_app/ants"
 cat > "$WORK/fake_cmake" <<'FAKE'

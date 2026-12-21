@@ -544,7 +544,7 @@ jobs:
           exit 1
 
   # The one leg of the required check "Web (Emscripten)": the web build (build_web.sh: the game page, the Map Maker, the sprite and sound catalog and the map core) in the pinned Emscripten image, and its
-  # checks (ci/web_check.sh): the files of dist/ and what tools/serve_web.py answers for them, the map core's browser module run in node together with the Map Maker's checks, and the python tests of
+  # checks (scripts/web_check.sh): the files of dist/ and what tools/serve_web.py answers for them, the map core's browser module run in node together with the Map Maker's checks, and the python tests of
   # the game page, the replay pages and the Map Maker. The job `web` below carries the name.
   web_build:
     name: Web leg (Emscripten build and checks)
@@ -566,8 +566,8 @@ jobs:
           sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-numpy python3-pil
           bash tools/build_3d_packs_private.sh
 
-      - name: Build the web page and check it (ci/web_check.sh in the Emscripten image)
-        run: docker run --rm -v "$PWD":/src -w /src "$EMSDK_IMAGE" bash ci/web_check.sh
+      - name: Build the web page and check it (scripts/web_check.sh in the Emscripten image)
+        run: docker run --rm -v "$PWD":/src -w /src "$EMSDK_IMAGE" bash scripts/web_check.sh
 
   # The required check "Web (Emscripten)": it passes when the leg passed, or when `changes` succeeded and said `skip_web=true` (docs, hub, or electron-client only) and the leg was skipped.
   # It runs whatever the leg did, and fails when `changes` did not succeed.
@@ -614,7 +614,7 @@ jobs:
           run=true
           case "$EVENT" in
             pull_request)
-              changed=$(git diff --name-only "$PR_BASE_SHA" HEAD -- Dockerfile Dockerfile.server Dockerfile.hub Dockerfile.img .dockerignore docker/ docker-compose.stack.yml docker-compose.scale.yml docker-compose.worker.yml build_web.sh web/ electron-client/renderer/ electron-client/src/ hub/ imgconv/ src/ include/ assets/ Original-Ants/ Community-Maps/ CMakeLists.txt cmake/ VERSION CHANGELOG.md tools/changelog_to_html.py)
+              changed=$(git diff --name-only "$PR_BASE_SHA" HEAD -- Dockerfile Dockerfile.server Dockerfile.hub Dockerfile.img .dockerignore docker/ docker-compose.stack.yml docker-compose.scale.yml docker-compose.worker.yml build_web.sh scripts/build_web.sh scripts/build_site.sh web/ electron-client/renderer/ electron-client/src/ hub/ imgconv/ src/ include/ assets/ Original-Ants/ Community-Maps/ CMakeLists.txt cmake/ VERSION CHANGELOG.md tools/changelog_to_html.py)
               echo "changed image-affecting files: ${changed:-none}"
               [ -n "$changed" ] || run=false
               ;;

@@ -406,6 +406,10 @@ struct WorldState {
     std::vector<uint8_t> fog_revealed{};   // size: width * height (1 = explored or visible, 0 = unexplored; backward-compatible)
     std::vector<uint8_t> fog_visibility{}; // size: width * height (0 = Unexplored, 1 = Explored Shroud, 2 = Active Vision)
 
+    // Populated only on the client's presentation copy, never by the engine.
+    bool visual_fog_memory{false};
+    std::vector<uint32_t> default_hat_spawns{};
+
     uint8_t tile_visibility(int32_t x, int32_t y) const noexcept {
         if (!fog_of_war_enabled) return static_cast<uint8_t>(TileVisibility::Visible);
         if (x < 0 || y < 0 || static_cast<uint32_t>(x) >= width || static_cast<uint32_t>(y) >= height) {
