@@ -454,8 +454,92 @@ int main(int argc, char* argv[]) {
         }
     } TEST_END();
 
+    TEST_CASE("Issue #510: extending a short stem keeps the root and leaf shape intact") {
+        using namespace ants::app::render3d;
+        BakedGltfCpu plant;
+        plant.bbox_min[1] = -0.1f;
+        plant.bbox_max[1] = 0.4f;
+        plant.size[1] = 0.5f;
+        plant.canopy_material[1] = true;
+        plant.vertices.resize(3);
+        plant.vertices[0].py = -0.1f;
+        plant.vertices[1].py = 0.2f;
+        plant.vertices[2].py = 0.4f;
+        plant.vertices[1].mat_idx = plant.vertices[2].mat_idx = 1u;
+        fit_canopy_clearance(plant, 2.0f);
+        ASSERT_EQ(plant.vertices[0].py, -0.1f);
+        ASSERT_GT((plant.vertices[1].py + 0.1f) * 2.0f * kMinCanopyScale, 1.70f);
+        ASSERT_NEAR(plant.vertices[2].py - plant.vertices[1].py, 0.2f, 1e-5f);
+        ASSERT_EQ(plant.bbox_max[1], plant.vertices[2].py);
+        const float height = plant.size[1];
+        fit_canopy_clearance(plant, 3.0f);
+        ASSERT_EQ(plant.size[1], height);
+    } TEST_END();
+
     const std::string models_dir = ants::app::render3d::discover_models_3d_dir({}, {});
     if (!models_dir.empty()) {
+        TEST_CASE("Issue #510: overhead leaves and petals clear walking ants and headgear") {
+            using namespace ants::app::render3d;
+            using ants::sim::AntType;
+            ModelPackBundle pack;
+            ASSERT_TRUE(pack.load_from_dir(models_dir, false, nullptr));
+            auto vertex_y = [](const BakedGltfCpu& mesh, const RigidVertex& v, uint32_t row) {
+                if (mesh.pose_rows == 0u) return v.py - mesh.bbox_min[1];
+                const auto* y = mesh.pose_rgba32f.data() + (row * mesh.node_count + v.node_idx) * 12u + 4u;
+                return y[0] * v.px + y[1] * v.py + y[2] * v.pz + y[3] - mesh.bbox_min[1];
+            };
+            const uint8_t* data = nullptr;
+            size_t bytes = 0u;
+            float tallest = 0.0f;
+            constexpr const char* names[] = {"worker", "bomber", "fire", "thief", "combat", "swimmer"};
+            static_assert(std::size(names) == UnitsRenderer3D::kAntClassCount);
+            for (size_t i = 0; i < UnitsRenderer3D::kAntClassCount; ++i) {
+                const float scale = UnitsRenderer3D::kAntScale * UnitsRenderer3D::class_scale_mul(static_cast<AntType>(i));
+                for (const char* lod : {"_lod0.glb", "_lod1.glb"}) {
+                    BakedGltfCpu ant;
+                    ASSERT_TRUE(pack.ants_pack().read_entry(std::string("ant_") + names[i] + lod, data, bytes));
+                    ASSERT_TRUE(bake_glb_cpu(data, bytes, true, ant));
+                    bool walked = false;
+                    for (const auto& clip : ant.clips) {
+                        if (clip.key_lower != "walk" && clip.key_lower != "carrywalk") continue;
+                        if (clip.key_lower == "walk") walked = true;
+                        for (uint32_t f = 0; f < clip.frame_count; ++f) {
+                            for (const auto& v : ant.vertices) {
+                                tallest = std::max(tallest, scale * vertex_y(ant, v, clip.start_row + f));
+                            }
+                        }
+                    }
+                    ASSERT_TRUE(walked);
+                }
+            }
+            ASSERT_GT(tallest, 1.0f);
+            for (const char* name : {"clover1", "clover2", "clover3", "clover4", "clovers",
+                                     "flower1a", "flower1b", "flower2a", "flower2b", "flower3a",
+                                     "flower3b", "flower3c", "flower1", "dflower1"}) {
+                const auto* metric = pack.find_item_by_name(name);
+                ASSERT_TRUE(metric != nullptr);
+                BakedGltfCpu plant;
+                ASSERT_TRUE(pack.items_pack().read_entry(metric->id + ".glb", data, bytes));
+                ASSERT_TRUE(bake_glb_cpu(data, bytes, false, plant, nullptr, 24.0f));
+                fit_canopy_clearance(plant, metric->scale);
+                float lowest = plant.size[1];
+                bool found = false;
+                for (const auto& v : plant.vertices) {
+                    if (!plant.canopy_material[v.mat_idx]) continue;
+                    found = true;
+                    for (uint32_t row = 0; row < std::max(1u, plant.pose_rows); ++row) {
+                        lowest = std::min(lowest, vertex_y(plant, v, row));
+                    }
+                }
+                ASSERT_TRUE(found);
+                const float clearance = lowest * metric->scale * kMinCanopyScale;
+                if (clearance <= tallest + 0.05f) {
+                    std::cerr << name << " clearance " << clearance << ", walking height " << tallest << '\n';
+                }
+                ASSERT_GT(clearance, tallest + 0.05f);
+            }
+        } TEST_END();
+
         TEST_CASE("Issue #217 & #468: passable-anchor obstacles shift cleanly while food & multi-tile props keep natural scale") {
             using namespace ants::app::render3d;
             ModelPackBundle pack;
