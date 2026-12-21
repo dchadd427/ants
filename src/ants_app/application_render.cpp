@@ -289,7 +289,7 @@ void Application::start_intro_music() {
     if (music_held_) hold_music(true);                       // a window without the focus starts nothing audible
 }
 
-// `close AntsMidi`: the device is closed and stays closed until a match start, a piece's end is not waited for any more, the activation of the program or the music slider starts it again
+// End the playlist until the next explicit music start.
 void Application::close_music() {
     music_open_ = false;
     audio_mixer_.stop_music();
@@ -328,27 +328,11 @@ void Application::update_music(float dt) {
     }
 }
 
-// WM_ACTIVATEAPP: deactivating closes the music (and remembers that it was open), activating starts a NEW random piece.
-// --audio-focus (several games on one machine, the start scripts; the original ran one game per machine): a window without the input focus is silent, and its music
-// is HELD, not closed: with the original's rule every click on another window would close a piece and the click back would start a new one, so that no piece
-// is ever heard to its end. The piece goes on where it was left when the window has the focus again; a piece that starts meanwhile (a match begins in a
-// window behind the others) starts held.
 void Application::set_app_active(bool active) {
-    if (config_.audio_follows_focus) {
-        audio_mixer_.set_sound_volume(active ? hud_.get_sound_volume() : 0);      // every sound, playing or new, is silent without the focus
-        hold_music(!active);
-        return;
-    }
-    if (!config_.focus_loss_closes_music) return;            // the web build: the piece plays on while the page is not the focused one
-    if (!active) {
-        if (music_open_) {
-            music_resume_on_activate_ = true;
-            close_music();
-        }
-    } else if (music_resume_on_activate_) {
-        music_resume_on_activate_ = false;
-        play_next_ingame_music();
-    }
+    // Multi-window sessions can opt in to hearing only the focused game.
+    if (!config_.audio_follows_focus) return;
+    audio_mixer_.set_sound_volume(active ? hud_.get_sound_volume() : 0);
+    hold_music(!active);
 }
 
 void Application::hold_music(bool hold) {

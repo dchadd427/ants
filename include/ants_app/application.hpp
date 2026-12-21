@@ -245,13 +245,6 @@ struct ApplicationConfig {
     int32_t display_index{-1};
     /// --audio-focus: a window that does not have the input focus is silent (four games on one machine: you hear the one you play)
     bool audio_follows_focus{false};
-    /// The original's rule: losing the input focus closes the music, getting it back starts a new random piece. Off in the web build, where a tab switch, a minimised
-    /// window or a click beside the page takes the focus away: there the piece plays on (and a hidden page's wake-ups start the next one when it ends)
-#if defined(__EMSCRIPTEN__)
-    bool focus_loss_closes_music{false};
-#else
-    bool focus_loss_closes_music{true};
-#endif
     std::string player_name;                    // this player's name (--name); empty: the system user, or "Player" in a network game
     std::string name_pass;                      // the hub's pass for that name (--name-pass; protocol 29, docs/NETWORK_PORT.md "Protocol 29"): told in the Hello of a game on a server, which takes the name as it is only with it (else the name is a guest's)
     std::array<std::string, 4> team_names{};    // names of the teams of a local game (-N<team><name> as in the original, --team-name)
@@ -847,12 +840,9 @@ public:
     /// --aspect 4:3), so that no frame is ever shown in another shape before apply_window_layout runs. For the tests.
     WindowRect window_created_rect() const noexcept { return window_created_; }
     void update_simulation(float dt);
-    /// The music of the original is one sequencer device (docs 5.24e): the intro plays once, every piece that ends is followed by a random in-game piece, the match
-    /// start, the activation of the program and the release of the music slider start one, the deactivation of the program and the end of a match close the device.
-    /// (With --audio-focus, several games on one machine, the deactivation HOLDS the piece and the activation continues it: see `set_app_active`.)
-    /// `update_music` runs once per frame in every state (the tests call it directly).
+    /// The intro and subsequent tracks advance on completion. Match start selects a track and match end closes it.
     void update_music(float dt);
-    /// WM_ACTIVATEAPP (0x100e875): the program loses / gets the input focus. Nothing happens with `focus_loss_closes_music` off (the web build) and no --audio-focus
+    /// Only --audio-focus pauses background playback.
     void set_app_active(bool active);
     /// The results screen (docs 5.49): a match that has ended opens it, in its waiting phase; its clock builds the rows 250 ms later and the machine's one winner or loser
     /// cue plays then. Once per frame in every state (the tests call it directly).
@@ -1486,7 +1476,6 @@ private:
     float current_fps_{60.0f};
     int last_music_track_{-1};
     bool music_open_{false};            // the sequencer device is open (the intro or a piece was started and not closed): its end starts the next random piece
-    bool music_resume_on_activate_{false};   // the device was open when the program was deactivated (0x5588)
     bool music_held_{false};            // --audio-focus: the window has no focus, its music is held (paused), not closed
     uint32_t storm_session_seed_{0u};
     uint32_t storm_last_strike_index_{0u};

@@ -269,7 +269,6 @@ void Application::open_match_scorecard(const sim::MatchResult& result,
     refresh_transition_cursor();
     if (background_stepping_) pending_music_ = PendingMusic::Closed;     // (a hidden page changes no sound: the music closes when the page is shown)
     else close_music();                                          // FUN_010226da closes the music sequencer at once (0x1022714); nothing restarts it
-    music_resume_on_activate_ = false;
 }
 
 void Application::check_match_over() {
@@ -317,7 +316,6 @@ void Application::check_match_over() {
     refresh_transition_cursor();
     if (background_stepping_) pending_music_ = PendingMusic::Closed;     // (a hidden page changes no sound: the music closes when the page is shown)
     else close_music();                                          // FUN_010226da closes the music sequencer at once (0x1022714); nothing restarts it
-    music_resume_on_activate_ = false;
 }
 
 // Once per frame: a match that has ended without a tick of this application (a command, a drop-out) opens the results screen too; the screen's clock builds its
