@@ -235,7 +235,7 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(tall_mini.h, 104);
         ASSERT_LT(tall_mini.w, 136);
 
-        // Camera3D and zoom::floor_zoom: 2D max-axis fairness vs 3D whole-map zoom-out (min * 0.85)
+        // Camera3D and zoom::floor_zoom: 2D max-axis fairness vs 3D whole-map zoom-out (min * 0.72)
         const ScreenLayout fb = ScreenLayout::full_bleed_size(960, 540);
         const zoom::Fit fit_cap = render3d::SmoothZoom::make_fit(fb.view(), 512, 512, 4096);
         const float min_z = zoom::floor_zoom(fit_cap);
@@ -246,7 +246,7 @@ int main(int argc, char* argv[]) {
         const float floor_2d = zoom::floor_zoom(fit_2d);
         const float floor_3d = zoom::floor_zoom(fit_3d);
         ASSERT_NEAR(floor_2d, 0.50f, 0.01f);
-        ASSERT_NEAR(floor_3d, (540.0f / 1920.0f) * 0.85f, 0.005f);
+        ASSERT_NEAR(floor_3d, (540.0f / 1920.0f) * 0.72f, 0.005f);
         ASSERT_LT(floor_3d, floor_2d);
         ASSERT_GT(zoom::visible(960, floor_3d), 60 * 32);
         ASSERT_GT(zoom::visible(540, floor_3d), 60 * 32);

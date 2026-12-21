@@ -156,6 +156,8 @@ float4 ps_terrain(TerrainOut input) : SV_Target0 {
     // Domain-warped material lookup: rounded, noise-feathered boundaries instead of straight tile seams.
     float2 warp = gpu3d_bank(xz) - xz;
     float4 mat = u_mat_tex.Sample(u_mat_samp, (xz + warp) / map);
+    // One mineral surface right up to the geometric cliff break.
+    if (canyon && u_world_fs.y < 1.5f) mat = float4(1, 0, 0, 0);
     float edge_n = gpu3d_noise(xz * 6.5f) - 0.5f;
     float w_sand = smoothstep(0.28f, 0.72f, mat.r + edge_n * 0.28f);
     float w_mud = smoothstep(0.30f, 0.70f, mat.g + edge_n * 0.28f);
@@ -205,16 +207,16 @@ float4 ps_terrain(TerrainOut input) : SV_Target0 {
         float3 mesa = lerp(mesa_base, sand * float3(1.04f, 0.92f, 0.78f), w_sand * 0.72f);
         mesa = lerp(mesa, slate * float3(0.96f, 0.92f, 0.86f), w_slate * 0.82f);
         mesa = lerp(mesa, mud, w_mud * 0.85f);
-        float3 floor_c = lerp(float3(0.042f, 0.036f, 0.056f), float3(0.16f, 0.125f, 0.135f), gpu3d_fbm(xz * 3.0f));
+        float3 floor_c = lerp(float3(0.095f, 0.077f, 0.086f), float3(0.255f, 0.183f, 0.144f), gpu3d_fbm(xz * 3.0f));
         // Meandering sunlit river channel along the gorge floor (OpenGL canyon_3d.inc parity).
         float silt = gpu3d_noise(xz * 3.0f) + 0.35f * gpu3d_noise(xz * 13.0f);
         float d = abs(xz.x - map.x * 0.5f - 1.52f * sin(0.53f * xz.y) - 0.58f * sin(xz.y * 1.18f) - 0.46f * silt);
         float w_river = (1.0f - smoothstep(0.67f, 0.92f, d)) * (1.0f - smoothstep(0.4f, 1.4f, y));
         float rip = 0.78f + 0.34f * gpu3d_noise(xz * float2(9.0f, 38.0f) + float2(0.0f, -t * 1.8f));
-        float3 river = float3(0.022f, 0.135f, 0.16f) * rip;
+        float3 river = float3(0.055f, 0.242f, 0.276f) * rip;
         float foam_r = (1.0f - smoothstep(0.0f, 0.11f, abs(d - 0.78f))) * silt * (1.0f - smoothstep(0.4f, 1.4f, y));
         floor_c = lerp(floor_c, river, w_river) + float3(0.18f, 0.24f, 0.24f) * foam_r;
-        floor_c *= 0.42f + 0.58f * smoothstep(0.0f, 4.2f, 6.0f - abs(xz.x - map.x * 0.5f));
+        floor_c *= 0.68f + 0.32f * smoothstep(0.0f, 4.2f, 6.0f - abs(xz.x - map.x * 0.5f));
         float3 ground = lerp(floor_c, mesa, smoothstep(2.4f, 3.65f, y));
         albedo = lerp(ground, canyon_strata(wp, lift), smoothstep(0.20f, 0.44f, slope));
         roughness = lerp(0.86f, 0.14f, w_river);
@@ -333,12 +335,14 @@ float4 ps_terrain(TerrainOut input) : SV_Target0 {
         float heat = saturate(melt * (0.06f + smoothstep(0.71f, 0.99f, seam) + 0.18f * fissure
                             + smoothstep(0.65f, 0.88f, flow)) + crater);
         heat += fissure * (0.20f * slope + 0.36f * smoothstep(4.1f, 5.6f, y));
-        float3 basalt = (0.012f + 0.068f * flow) * float3(1.05f, 0.82f, 0.72f) * (0.48f + sand * 3.0f);
+        float3 basalt = (0.13f + 0.13f * flow) * float3(1.0f, 0.92f, 0.87f) * clamp(0.65f + sand * 1.65f, 0.65f, 1.45f);
+        float3 ash = 0.06f + albedo * float3(0.55f, 0.48f, 0.43f);
+        basalt = lerp(basalt, ash, smoothstep(0.0f, 2.0f, outside));
         albedo = basalt * (1.0f + grit) * (1.0f - 0.42f * fissure) * (1.0f - 0.65f * melt);
         albedo *= 0.65f + 0.66f * gpu3d_noise(xz * 0.72f);
         emission = float3(3.4f, 0.18f, 0.002f) * heat * heat + float3(3.0f, 1.12f, 0.035f) * pow(heat, 5.0f);
         emission += float3(0.34f, 0.039f, 0.004f) * (seam * seam + 0.13f) * exp(-max(0.0f, y) * 0.72f);
-        roughness = 0.48f + 0.24f * flow;
+        roughness = lerp(roughness, 0.56f + 0.24f * flow, 0.55f);
         river_spec = 0.0f;
     }
     float n_l = dot(n, normalize(u_key_dir.xyz));

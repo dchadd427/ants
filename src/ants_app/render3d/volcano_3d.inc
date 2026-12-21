@@ -107,7 +107,7 @@ void main() {
         float joint=smoothstep(.0,.08,col);
         float band=noise(vec2(world.y*3.2,world.z*.4));
         float chips=noise(rock*vec2(6.,9.))*.6+noise(rock*23.)*.4;
-        c=mix(vec3(.010,.009,.010),vec3(.050,.045,.043),chips)*(.45+.55*joint)*(.8+.35*band);
+        c=mix(vec3(.072,.062,.060),vec3(.182,.161,.148),chips)*(.45+.55*joint)*(.8+.35*band);
         c=mix(c,vec3(.11,.045,.025),smoothstep(.7,.95,noise(rock*vec2(1.,3.)+4.))*.5);
         float depth=1.-smoothstep(0.,3.4,world.y);
         float crack=(1.-smoothstep(0.,.025,col))*smoothstep(.45,.8,noise(vec2(rock.x*.7,world.y*1.3)+11.));

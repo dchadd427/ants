@@ -64,10 +64,13 @@ uint32_t smoke_clock_ms() { return g_smoke_clock_ms; }
 int main(int argc, char* argv[]) {
     bool require_gl = false;
     bool bench_retina = false;
+    std::string photo_dir;
     std::string dump_dir;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--require-gl") == 0) {
             require_gl = true;
+        } else if (std::strcmp(argv[i], "--photo-dir") == 0 && i + 1 < argc) {
+            photo_dir = argv[++i];
         } else if (std::strcmp(argv[i], "--bench-retina") == 0) {
             bench_retina = true;
         } else if (std::strcmp(argv[i], "--dump-screenshots") == 0 && i + 1 < argc) {
@@ -2637,7 +2640,10 @@ int main(int argc, char* argv[]) {
                     const size_t rain_ant_px = count_diff_pixels(rain_front, rain_empty, 18);
                     ASSERT_GT(day_ant_px, 12000u);
                     ASSERT_GT(snow_ant_px, day_ant_px + 400u);
-                    // The storm grade darkens ants and background alike, so poncho coverage is measured against a darker diff\n                    // threshold than Day; it must still be a full silhouette (>= 90% of Day). Day/Snow/Storm are separately\n                    // proven distinct by the ant_diff_* assertions below.\n                    ASSERT_GT(rain_ant_px, day_ant_px * 9u / 10u);\n
+                    // The storm grade darkens ants and background alike, so poncho coverage is measured against a darker diff
+                    // threshold than Day; it must still be a full silhouette (>= 90% of Day). Day/Snow/Storm are separately
+                    // proven distinct by the ant_diff_* assertions below.
+                    ASSERT_GT(rain_ant_px, day_ant_px * 9u / 10u);
                     size_t ant_diff_snow_day = 0u;
                     size_t ant_diff_rain_day = 0u;
                     size_t ant_diff_snow_rain = 0u;
@@ -3345,6 +3351,25 @@ int main(int argc, char* argv[]) {
 
         // Exercise the real HDR transitions even when the optional photos are absent.
         renderer.set_hyperrealism_preview(true);
+        if (!photo_dir.empty()) ASSERT_TRUE(renderer.load_hyper_photo_assets(photo_dir));
+        // Same dimensions, different elevation texture layouts. Exercise both
+        // transitions so stale masks cannot hide the mesas on a map change.
+        for (const std::string name : {"GRANDCANYON", "VOLCANO", "GRANDCANYON"}) {
+            ants::assets::LevelData mesa;
+            ASSERT_TRUE(mesa.load_from_file(std::string(ANTS_SOURCE_DIR) + "/assets/maps/" + name + ".LVL"));
+            ants::sim::SimulationEngine game;
+            game.init(mesa, 446u);
+            game.set_fog_of_war_enabled(false);
+            renderer.set_level(mesa);
+            renderer.set_layout(ants::app::ScreenLayout::full_bleed_size(960, 540));
+            renderer.camera().set_zoom(0.42f, 480, 270, mesa.width, mesa.height);
+            renderer.camera().center_on(22 * 32, 18 * 32, mesa.width, mesa.height);
+            renderer.begin_frame();
+            renderer.render_world(game.get_world_state(), game.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+            if (!dump_dir.empty()) renderer.request_screenshot(dump_dir + "/" + name + ".png");
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+        }
         renderer.set_level(level);
         ants::app::render3d::FlyoverCamera3D fly{};
         fly.active = true;

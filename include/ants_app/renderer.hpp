@@ -1087,6 +1087,7 @@ private:
     void draw_font_changes();
 
     void draw_health_changes();
+    void health_change_position(uint32_t id, int32_t wx, int32_t wy, int32_t& x, int32_t& y) const;
     void draw_ant_number(const SceneAnt& ant);
     std::vector<TransientEffect> transient_effects_{};
     uint32_t sub_tick_ms_{0};

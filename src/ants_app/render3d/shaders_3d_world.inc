@@ -1213,10 +1213,9 @@ float volcanoRim(vec2 p) {
     float s = 0.0;
     for (int i = 0; i < 4; ++i) {
         vec2 o = vec2((i == 0 || i == 2) ? -0.42 : 0.42, i < 2 ? -0.42 : 0.42);
-        vec2 e = texture(u_elevTex, (p + o) / sz).rg;
-        s += (e.x * 65280.0 + e.y * 255.0) * (4.5 / 65535.0);
+        s += texture(u_elevTex, (p + o) / sz).r;
     }
-    return s * 0.25 / 3.912;
+    return s * 0.25;
 }
 void main() {
     vec2 p = clamp(v_worldPos.xz, vec2(0.0), u_mapSize - vec2(1e-4));
@@ -1754,7 +1753,9 @@ void main() {
         return;
     }
 
-    vec4 m0 = sampleMaskRaw(p);
+    // The gorge is cut geometrically. Its underlying map tiles must not
+    // change the sand, photo normals or roughness at a mesa edge.
+    vec4 m0 = u_hasSimElev == 2 ? vec4(0.0, 1.0, 0.0, 0.0) : sampleMaskRaw(p);
     float waterW = m0.a;
 #if !defined(TERRAIN_HYPER_NODISCARD)
 #if !defined(ANTS_WEBGL)
@@ -2181,7 +2182,7 @@ void main() {
             // Compute mud mask FIRST so dry-only pixels (~75% of map) skip mud hex-bombing & warp/finger noise!
             const vec2 soak = vec2(0.14, 0.113);
             const vec2 across = vec2(-soak.y, soak.x);
-            float mTight = 0.25 * (
+            float mTight = u_hasSimElev == 2 ? 0.0 : 0.25 * (
                 sampleMaskRaw(p + soak).r + sampleMaskRaw(p - soak).r +
                 sampleMaskRaw(p + across).r + sampleMaskRaw(p - across).r);
             // Carry the bank material under the shallows until silt takes over.
@@ -2577,14 +2578,14 @@ void main() {
         float ashF = smoothstep(0.46, 0.80, tgNoise(q*0.42)*0.72 + tgNoise(q*2.6)*0.28);
         float vesic = tgNoise(q*26.0);
         float plate = tgNoise(q*5.2);
-        vec3 basalt = mix(vec3(0.020,0.019,0.021), vec3(0.074,0.068,0.064), plate);
+        vec3 basalt = mix(vec3(0.122,0.116,0.119), vec3(0.248,0.225,0.207), plate);
         basalt *= 0.70 + 0.42*smoothstep(0.22,0.78,vesic);
         float rust = smoothstep(0.64, 0.90, tgNoise(q*1.25+vec2(11.0,4.0)));
         basalt = mix(basalt, vec3(0.120,0.046,0.024), rust*0.58);
-        vec3 ash = mix(vec3(0.090,0.085,0.081), vec3(0.165,0.155,0.146), tgNoise(q*9.0));
-        float shade = mix(1.0, clamp(dot(albedo, vec3(0.333))*2.2, 0.62, 1.22), 0.35);
+        vec3 ash = mix(vec3(0.19,0.18,0.17), vec3(0.32,0.30,0.28), tgNoise(q*9.0));
+        float shade = clamp(0.65 + dot(albedo, vec3(0.55)), 0.65, 1.45);
         albedo = mix(basalt, ash, ashF*0.78) * shade;
-        rough = mix(0.90, 0.58, (1.0-ashF)*smoothstep(0.55,0.92,vesic));
+        rough = mix(rough, mix(0.90, 0.58, (1.0-ashF)*smoothstep(0.55,0.92,vesic)), 0.55);
         specBoost = mix(specBoost, 0.22, 1.0-ashF);
         // Ridged noise fissures, sparse and away from the ash drifts.
         float r1 = abs(tgNoise(q*0.95) - 0.5);

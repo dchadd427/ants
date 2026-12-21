@@ -92,3 +92,15 @@ Also: the full `ctest` suite (including `test_gpu2d_backend`, `test_gpu3d_rhi`, 
   the data paths.
 - **3D HUD widgets that render through `Renderer3D`** (podium, ant portraits, lunchbox / power-up icons) fall back to their 2D versions.
 - **Metal:** the MSL is generated and the bridge is API-neutral, but it has not been run on macOS yet.
+
+## Elevated terrain and deck motion (#446)
+
+Grand Canyon and Volcano share a grid size and platform schedule. They need different OpenGL textures. Canyon stores two bank widths per sample along the river. Volcano stores one coverage value per cell so the shader can match the rounded caldera walls. Reading widths as coverage discarded the basalt before shading. The south face now runs from the terrace height to the lawn on each side, leaving the channel open.
+
+The mesa uses a continuous sand material across the underlying tile boundaries. Both renderers lift the riverbed and basalt while keeping surface variation, normals and shadows. Regenerate the embedded GPU shader with `tools/compile_gpu_shaders.py --only 3d` after editing HLSL.
+
+Deck rendering interpolates absolute positions over a simulation tick. Food and riders use that position relative to the current logical column. Apply translation after fitting a model to solid cells, since fitting can recenter the model. Damage and healing use the projected ant anchor and health-bar clearance, including the last terrain position when the ant disappears.
+
+For regression checks, run `test_gpu3d_gameplay` through a full simulated ferry cycle and `test_gl3d_smoke --require-gl` with the model packs installed. Pass `--photo-dir` with the photo assets and `--dump-screenshots` with an output directory to inspect both maps. Check both south edges and compare the rims to the outer sand. Run the health mark, health change, HUD and GPU RHI suites alongside these checks.
+
+Release verification passed all six suites under MSVC and GCC 13. Live OpenGL passed on both, and Windows Direct3D 12 and Vulkan passed. After rebuilding all renderer consumers and switching the Linux Vulkan run from offscreen to X11, the first run exceeded the single-frame limit and the repeat passed. The photo shader compiled separately. The captures used the standard assets because the optional photo set was unavailable. All 179 affected mutations applied after LF normalization. The wider scan found an unrelated stale Map Maker mutation.
