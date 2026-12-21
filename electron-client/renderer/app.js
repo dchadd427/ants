@@ -664,6 +664,7 @@
     mobileNavDrawerOpen: false,
     mobileTab: 'games',
     mobileChatUnread: 0,
+    mobileRoomUnread: 0,
     pollTimer: null,
     pollScheduler: null,
     pollInFlight: false,
@@ -1376,7 +1377,7 @@
   function updateMobileTabBadges() {
     const chatBadge = $('mobileTabChatBadge');
     if (chatBadge) {
-      const count = state.mobileTab === 'chat' ? 0 : Math.max(0, state.mobileChatUnread || 0);
+      const count = state.mobileTab === 'chat' ? 0 : Math.max(0, state.mobileChatUnread + state.mobileRoomUnread);
       if (count > 0) {
         chatBadge.textContent = count > 99 ? '99+' : String(count);
         chatBadge.classList.remove('hidden');
@@ -1422,6 +1423,7 @@
     }
     if (next === 'chat') {
       state.mobileChatUnread = 0;
+      state.mobileRoomUnread = 0;
       state.chatExpanded = true;
       if (state.activeChatTab === 'room') state.roomChatUnread = 0;
       else state.chatUnread = 0;
@@ -5383,7 +5385,7 @@
       updateChatDockVisibility();
     }
     if (state.mobileTab !== 'chat') {
-      state.mobileChatUnread++;
+      state.mobileRoomUnread++;
       updateMobileTabBadges();
     }
     renderRoomChat(true);
@@ -8128,6 +8130,28 @@
     }
   }
 
+  function hydrateGlobalChat(history) {
+    state.chatUnread = 0;
+    state.mobileChatUnread = 0;
+    state.chatScrollTop.global = null;
+    if (Array.isArray(history)) {
+      state.globalChatLines = [];
+      $('chatCompactPreview').textContent = '';
+      for (const h of history.slice(-50)) {
+        if (!h || (typeof h.text !== 'string' && !(h.img && typeof h.img === 'object'))) continue;
+        appendGlobalChatLine(
+          h.who || h.name || 'Player', typeof h.text === 'string' ? h.text : '',
+          h.sys ? 'sys' : h.mod ? 'gold' : '',
+          typeof h.at === 'number' ? h.at * 1000 : Date.now(), true, h
+        );
+      }
+    }
+    updateChatDockVisibility();
+    updateMobileTabBadges();
+    renderGlobalChat(false);
+    if (chatPlusCtrl) chatPlusCtrl.scrollFeedToBottom($('globalChatFeed'));
+  }
+
   function appendGlobalChatLine(author, text, kind, tsMs, skipUnread, extra) {
     const resolvedMs = typeof tsMs === 'number' && Number.isFinite(tsMs) ? tsMs : Date.now();
     const meta = extra && typeof extra === 'object' ? extra : {};
@@ -8176,7 +8200,8 @@
       ? `Whisper (${entry.from || entry.author}): ${previewBody}`
       : `${entry.author}: ${previewBody}`;
     $('chatCompactPreview').textContent = previewLabel;
-    renderGlobalChat(!skipUnread);
+    // The welcome snapshot renders once after the entire batch is loaded.
+    if (!skipUnread) renderGlobalChat(true);
   }
 
   function renderGlobalChat(hadNewMessage) {
@@ -8896,33 +8921,7 @@
         };
       }
       if (typeof msg.online === 'number') state.onlineCount = msg.online;
-      if (Array.isArray(msg.history)) {
-        state.globalChatLines = [];
-        for (const h of msg.history.slice(-50)) {
-          if (h && (typeof h.text === 'string' || (h.img && typeof h.img === 'object'))) {
-            appendGlobalChatLine(
-              h.who || h.name || 'Player',
-              typeof h.text === 'string' ? h.text : '',
-              h.sys ? 'sys' : h.mod ? 'gold' : '',
-              typeof h.at === 'number' ? h.at * 1000 : Date.now(),
-              true,
-              {
-                id: h.id,
-                tag: typeof h.tag === 'string' ? h.tag : '',
-                role: h.role || '',
-                mod: Boolean(h.mod),
-                sys: Boolean(h.sys),
-                emote: Boolean(h.emote),
-                replyTo: h.replyTo || null,
-                reactions: h.reactions || {},
-                img: h.img || null,
-                k: typeof h.k === 'string' ? h.k : '',
-                u: typeof h.u === 'string' ? h.u : '',
-              }
-            );
-          }
-        }
-      }
+      hydrateGlobalChat(msg.history);
       if (Array.isArray(msg.players)) { state.onlinePlayers = msg.players; renderSidebarPlayers(); }
       if (msg.pin && typeof msg.pin.text === 'string') {
         state.pinnedAnnouncement = msg.pin;
@@ -11443,7 +11442,7 @@
           if (unexpectedError) {
             showToast(payload.error || `Game exited unexpectedly (code ${payload.code}).`, true);
           } else {
-            showToast('Returned to Ants & Uncles hub.');
+            showToast('Returned to Ants & Uncles.');
           }
         } else if (exitAction === 'back_to_hub') {
           clearLobbyReturnRetryTimer();
@@ -11456,7 +11455,7 @@
           if (unexpectedError) {
             showToast(payload.error || `Game exited unexpectedly (code ${payload.code}).`, true);
           } else {
-            showToast('Returned to Ants & Uncles hub.');
+            showToast('Returned to Ants & Uncles.');
           }
         } else if (
           state.activeView === 'lobby' ||
@@ -11533,7 +11532,7 @@
           if (unexpectedError) {
             showToast(payload.error || `Game exited unexpectedly (code ${payload.code}).`, true);
           } else {
-            showToast('Returned to Ants & Uncles hub.');
+            showToast('Returned to Ants & Uncles.');
           }
         }
 

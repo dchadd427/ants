@@ -359,7 +359,7 @@ MapSelect3DAction MapSelect3D::take_pending_action() {
 }
 
 void MapSelect3D::set_active_chat_tab(MatchChatTab tab) noexcept {
-    if (chat_tab_ == tab) return;
+    if (chat_tab_ == tab && tab != MatchChatTab::Hub) return;
     chat_tab_ = tab;
     if (tab == MatchChatTab::Hub) {
         if (focus_ == Focus::Chat) focus_ = Focus::None;
