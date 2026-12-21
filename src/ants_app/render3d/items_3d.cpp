@@ -56,6 +56,8 @@ ObjectFogEval evaluate_cell_fog(const ants::sim::WorldState& world, int32_t col,
 ObjectFogEval evaluate_structure_fog(const ants::sim::WorldState& world,
                                      const SceneStructure& structure, uint8_t hud_team_id) noexcept {
     switch (structure.kind) {
+        case SceneStructureKind::PowerUp:
+            return evaluate_cell_fog(world, structure.anchor_col, structure.anchor_row);
         case SceneStructureKind::Food:
         case SceneStructureKind::StaticObject:
         case SceneStructureKind::Anthill:

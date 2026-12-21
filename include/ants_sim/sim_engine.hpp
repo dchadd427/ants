@@ -396,6 +396,7 @@ struct WorldState {
 
     // Authentic / 3-State Tactical Fog of War State
     bool fog_of_war_enabled{false};
+    bool explored_start{false}; // Shrouded cells contain only remembered map data.
     bool fog_tactical{false};              // true = 3-state (0=Unexplored, 1=Shroud, 2=Active Vision); false = classic 2-state
     std::vector<uint8_t> fog_revealed{};   // size: width * height (1 = explored or visible, 0 = unexplored; backward-compatible)
     std::vector<uint8_t> fog_visibility{}; // size: width * height (0 = Unexplored, 1 = Explored Shroud, 2 = Active Vision)
@@ -644,6 +645,9 @@ public:
     static constexpr int32_t kMinAntSightRadius = 2;
     static constexpr int32_t kHillSightRadius = 7;
 
+    /// Configure before init. Only tactical fog can publish an explored layout.
+    void set_explored_start(bool enabled);
+    const Grid* initial_layout() const noexcept;
     void set_fog_of_war_enabled(bool enabled);
     bool is_fog_of_war_enabled() const;
     /// Simulation-only Fog of War flag (kept true for replay spectators watching a Fog-of-War replay with the visual fog veil off):

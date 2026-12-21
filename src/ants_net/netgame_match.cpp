@@ -136,9 +136,9 @@ void NetGame::set_map(const std::string& map_name) {
     room_.you = seat_;
 }
 
-void NetGame::set_fog(bool fog) {
+void NetGame::set_fog(bool fog, bool explored_start) {
     if (role_ != Role::Host || phase_ != Phase::Room || !host_lobby_) return;
-    host_lobby_->set_fog(fog);
+    host_lobby_->set_fog(fog, explored_start);
     room_ = host_lobby_->room();
     room_.you = seat_;
 }

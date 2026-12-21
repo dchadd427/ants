@@ -70,12 +70,16 @@ void run_lobby_fog_tests() {
         room.run(100);
         notices_of(*room.guests[ann].lobby);
         // fog with a Medium bot in Blue, a new map and a team pair: accepted with fair Fog-of-War bots
-        ASSERT_TRUE(room.guests[ann].lobby->request_plan(fog_plan({K::Open, K::Open, K::Medium, K::Open}, true, 0, 2, "SMALL.LVL")));
+        auto explored = fog_plan({K::Open, K::Open, K::Medium, K::Open}, true, 0, 2, "SMALL.LVL");
+        ASSERT_FALSE(explored.explored_start);
+        explored.explored_start = true;
+        ASSERT_TRUE(room.guests[ann].lobby->request_plan(explored));
         room.run(100);
         ASSERT_TRUE(room.host.fog() && fog_shown(room) == '1' && plan_text(room.host.room()) == "oomo 0+2" && room.host.map_name() == "SMALL.LVL");
         ASSERT_TRUE(room.host.plan_changes() == 1u && room.host.ignored_plans() == 0u);
         ASSERT_TRUE(notices_of(*room.guests[ann].lobby).empty());
         ASSERT_TRUE(notices_of(*room.guests[bob].lobby).empty());
+        ASSERT_TRUE(room.guests[bob].lobby->room().explored_start);
         // Easy and Hard bots work with fog too
         for (const K bot : {K::Easy, K::Hard}) {
             room.run(1000);

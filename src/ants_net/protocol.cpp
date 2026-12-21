@@ -490,7 +490,9 @@ std::vector<uint8_t> encode(const RoomMsg& m) {
         w.u8(slot.platform);
     }
     w.str8(m.map_name);
-    w.u8(m.fog ? 1 : 0);
+    // Room, Plan and Start share one byte. Bit 0 enables fog, bit 1 requires fog.
+    // Values 0 and 1 retain the original wire format. Older peers reject 3.
+    w.u8(m.fog ? (m.explored_start ? 3 : 1) : 0);
     w.u8(m.you);
     w.u8(m.leader);
     w.u8(m.seat_teams);
@@ -536,7 +538,7 @@ bool decode(const uint8_t* data, size_t size, RoomMsg& out) {
     if (!read_packed_colors(*r, m.custom_colors)) return false;
     m.countdown_seconds = r->u8();
     // an empty map name = the host has not chosen a map yet
-    if (!r->done() || fog > 1 || !sim::valid_game_mode(m.mode) || !valid_lighting(m.lighting) || !valid_room_countdown(m.countdown_seconds) || (!m.map_name.empty() && !valid_map_name(m.map_name)) || (m.you != 255 && m.you >= sim::MAX_PLAYERS)) return false;
+    if (!r->done() || (fog > 1 && fog != 3) || !sim::valid_game_mode(m.mode) || !valid_lighting(m.lighting) || !valid_room_countdown(m.countdown_seconds) || (!m.map_name.empty() && !valid_map_name(m.map_name)) || (m.you != 255 && m.you >= sim::MAX_PLAYERS)) return false;
     // the leader: nobody (255), or a seat that a person holds as a guest (a server's room has no host in a seat; a bot, an empty seat or the host of a LAN room never leads)
     if (m.leader != kNoLeader && (m.leader >= sim::MAX_PLAYERS || m.slots[m.leader].state != SlotState::Client)) return false;
     // protocol 32: per-seat 2-bit teams and optional lobby room title
@@ -567,7 +569,8 @@ bool decode(const uint8_t* data, size_t size, RoomMsg& out) {
         ai::BotLabel label;
         if (plan_fill_level(m.plan[seat]) == FillLevel::None || !ai::parse_bot_label(slot.name, label)) return false;
     }
-    m.fog = fog == 1;
+    m.fog = fog != 0;
+    m.explored_start = fog == 3;
     out = std::move(m);
     return true;
 }
@@ -579,7 +582,7 @@ std::vector<uint8_t> encode(const StartMsg& m) {
     w.u32(m.seed);
     w.str8(m.map_name);
     w.u64(m.map_hash);
-    w.u8(m.fog ? 1 : 0);
+    w.u8(m.fog ? (m.explored_start ? 3 : 1) : 0);
     w.u8(m.roster);
     for (const auto& n : m.names) w.str8(clip_wire_name(n));
     for (const auto& e : m.endpoints) {
@@ -619,7 +622,7 @@ bool decode(const uint8_t* data, size_t size, StartMsg& out) {
     if (!read_packed_colors(*r, m.custom_colors)) return false;
     int players = 0;
     for (uint8_t p = 0; p < sim::MAX_PLAYERS; ++p) players += (m.roster >> p) & 1;
-    if (!r->done() || fog > 1 || !sim::valid_game_mode(m.mode) || !valid_lighting(m.lighting) || !valid_map_name(m.map_name) || (m.roster & 0xF0) != 0 || players < 2) return false;
+    if (!r->done() || (fog > 1 && fog != 3) || !sim::valid_game_mode(m.mode) || !valid_lighting(m.lighting) || !valid_map_name(m.map_name) || (m.roster & 0xF0) != 0 || players < 2) return false;
     for (uint8_t p = 0; p < sim::MAX_PLAYERS; ++p) {
         if (!valid_platform(m.platforms[p]) || (m.platforms[p] != kPlatformUnknown && (m.roster & (1u << p)) == 0)) return false;     // (a seat that plays says what it runs on or nothing; one that does not play says nothing)
     }
@@ -638,7 +641,8 @@ bool decode(const uint8_t* data, size_t size, StartMsg& out) {
         const sim::StartTeamsPlan plan = sim::plan_start_teams(m.teams(), m.roster);
         if (!plan.why.empty() || plan.groups.empty()) return false;
     }
-    m.fog = fog == 1;
+    m.fog = fog != 0;
+    m.explored_start = fog == 3;
     out = std::move(m);
     return true;
 }
@@ -846,7 +850,7 @@ std::vector<uint8_t> encode(const PlanMsg& m) {
     for (const PlanKind kind : m.plan) w.u8(static_cast<uint8_t>(kind));
     w.u8(m.seat_teams);                                                                 // (protocol 32)
     w.u8(m.mode);                                                                       // (protocol 17)
-    w.u8(m.fog ? 1 : 0);                                                                // (protocol 28)
+    w.u8(m.fog ? (m.explored_start ? 3 : 1) : 0);                                                                // (protocol 28)
     w.str8(m.room_title);                                                               // (protocol 32)
     w.u8(m.lighting);                                                                   // (protocol 35)
     write_packed_colors(w, m.custom_colors);                                            // (protocol 35)
@@ -868,9 +872,10 @@ bool decode(const uint8_t* data, size_t size, PlanMsg& out) {
     m.lighting = r->u8();
     if (!read_packed_colors(*r, m.custom_colors)) return false;
     m.countdown_seconds = r->u8();
-    if (!r->done() || fog > 1 || !sim::valid_game_mode(m.mode) || !valid_lighting(m.lighting) || !valid_plan_countdown(m.countdown_seconds) || (!m.map_name.empty() && !valid_map_name(m.map_name))) return false;
+    if (!r->done() || (fog > 1 && fog != 3) || !sim::valid_game_mode(m.mode) || !valid_lighting(m.lighting) || !valid_plan_countdown(m.countdown_seconds) || (!m.map_name.empty() && !valid_map_name(m.map_name))) return false;
     if (!sim::valid_seat_teams(m.seat_teams) || !valid_room_title(m.room_title)) return false;
-    m.fog = fog == 1;
+    m.fog = fog != 0;
+    m.explored_start = fog == 3;
     for (size_t seat = 0; seat < plan.size(); ++seat) {
         if (plan[seat] > kPlanKindLast) return false;
         m.plan[seat] = static_cast<PlanKind>(plan[seat]);

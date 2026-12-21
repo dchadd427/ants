@@ -2416,7 +2416,7 @@ void run_protocol16_tests() {
             ASSERT_TRUE(decode(encode(nolead), got));                                                                // (no leader: every person's mark may be shown)
         }
     } TEST_END();
-    TEST_CASE("N2.115 Protocol 28, Fog Of War: PlanMsg Ends With One More Byte, 0 Or 1 (Every Other Value, And A Plan Of Protocol 27 With No Such Byte, Is Refused); A Room Message Has The Byte Already And Is None When It Shows Fog Together With A Color For A Computer Player Or A Computer Player In A Seat") {
+    TEST_CASE("N2.115 Protocol 28, Fog Of War: PlanMsg Carries Fog Flags 0, 1 Or 3 (Every Other Value, And A Plan Of Protocol 27 With No Such Byte, Is Refused); A Room Message Has The Byte Already And Is None When It Shows Fog Together With A Color For A Computer Player Or A Computer Player In A Seat") {
         ASSERT_EQ(kProtocolVersion, ants_test::kPinnedProtocol);
         PlanMsg m;
         m.map_name = "SMALL.LVL";
@@ -2437,6 +2437,10 @@ void run_protocol16_tests() {
             loud[loud.size() - 5] = static_cast<uint8_t>(value);
             PlanMsg keep;
             keep.fog = true;
+            if (value == 3) {
+                ASSERT_TRUE(decode(loud, keep) && keep.fog && keep.explored_start && encode(keep) == loud);
+                continue;
+            }
             ASSERT_FALSE(decode(loud, keep));
             ASSERT_TRUE(keep.fog);
         }

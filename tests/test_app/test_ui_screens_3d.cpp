@@ -680,6 +680,11 @@ int main(int argc, char* argv[]) {
         ms.on_mouse_down(lay.btn_fog_on.x + 10, lay.btn_fog_on.y + 10, SDL_BUTTON_LEFT, 960, 540);
         const auto f_act = ms.on_mouse_up(lay.btn_fog_on.x + 10, lay.btn_fog_on.y + 10, SDL_BUTTON_LEFT, 960, 540);
         ASSERT_EQ(f_act.kind, ants::app::ui_3d::MapSelect3DActionKind::FogChanged);
+        ASSERT_FALSE(ms.explored_start());
+        ms.on_mouse_down(lay.btn_explored.x + 8, lay.btn_explored.y + 8, SDL_BUTTON_LEFT, 960, 540);
+        const auto explored = ms.on_mouse_up(lay.btn_explored.x + 8, lay.btn_explored.y + 8, SDL_BUTTON_LEFT, 960, 540);
+        ASSERT_EQ(explored.kind, ants::app::ui_3d::MapSelect3DActionKind::FogChanged);
+        ASSERT_TRUE(explored.flag && ms.fog_of_war() && ms.explored_start());
         ASSERT_TRUE(f_act.flag);
 
         // Render and assert exact owner-approved labels & STRICT absence of "2D Classic" / "Graphics" / "3D Remake"

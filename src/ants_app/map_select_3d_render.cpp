@@ -1028,14 +1028,18 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
                                 time_pill.y + (time_pill.h - font_cell_height(FontSize::Px12)) / 2,
                                 kTextPrimary, FontSize::Px12, time_pill.w - 8);
 
-    // Row 4: Fog of War (Off | On)
+    // Row 4: Fog of War (Off | On | Explored)
     const int32_t f_ty = lay.rule_fog_row.y + (lay.rule_fog_row.h - font_cell_height(FontSize::Px12)) / 2;
     renderer.draw_text("Fog of War", lay.rule_fog_row.x, f_ty, kTextSecondary, FontSize::Px12);
     draw_pill_btn(renderer, lay.btn_fog_off, "Off", !fog_of_war_,
                   hovered_.kind == HitKind::FogOff, pressed_.kind == HitKind::FogOff,
                   can_change_rules(), kEmeraldRim, FontSize::Px12);
-    draw_pill_btn(renderer, lay.btn_fog_on, "On", fog_of_war_,
+    draw_pill_btn(renderer, lay.btn_fog_on, "On", fog_of_war_ && !explored_start_,
                   hovered_.kind == HitKind::FogOn, pressed_.kind == HitKind::FogOn,
+                  can_change_rules(), kEmeraldRim, FontSize::Px12);
+
+    draw_pill_btn(renderer, lay.btn_explored, "Explored", explored_start_,
+                  hovered_.kind == HitKind::FogExplored, pressed_.kind == HitKind::FogExplored,
                   can_change_rules(), kEmeraldRim, FontSize::Px12);
 
     // Row 5: Ambience (local 3D atmosphere selector: Daylight .. Snow Storm)

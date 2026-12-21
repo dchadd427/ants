@@ -2,6 +2,14 @@
 
 **TL;DR:** Matches with Fog of War enabled use a deterministic, per-team 3-state visibility grid (`0 = Unexplored`, `1 = Explored Shroud`, `2 = Active Vision`) in `ants_sim`, rendered with an R8 `fogTex` (`0 / 128 / 255`) across Desktop OpenGL 3.3 Core and WebGL2, while preserving 100% bit-identical classic 2-state fog playback for legacy `.antsrep` replays.
 
+## Explored Start
+
+Choose **Explored Start** in the lobby Fog of War menu or **Explored** in 3D setup. In classic setup turn fog on first, then check **Explored Start**. For a direct match use `--explored-start` or the web query parameter `fog=explored`.
+
+The map starts in shroud. Players and bots know the starting terrain, hills, bridges, food, flowers and power-up locations. A pickup marker can be stale until a scout visits. Vision still comes from the normal team sight sources. Hidden enemies, traps, new drops and changes to food piles stay hidden.
+
+The Plan, Room and Start fog byte uses 0 for off, 1 for ordinary fog and 3 for explored fog. The second bit requires the first. Older peers reject 3. Replay header field 23 is present only for explored matches. It defaults to off when absent.
+
 ## Visibility States
 
 Each team (`0..MAX_PLAYERS-1`) owns a deterministic per-tile visibility grid (`sim::TileVisibility`):

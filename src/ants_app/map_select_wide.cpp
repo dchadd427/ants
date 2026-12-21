@@ -35,6 +35,7 @@ void MapSelectScreen::place_buttons() {
     down_ = ScreenButton(moved(ButtonRect{BTN_DOWN_X, BTN_DOWN_Y, BTN_DOWN_W, BTN_DOWN_H}, ldx, dy), moved(BTN_DOWN_PRESSED, ldx, dy));
     start_ = ScreenButton(moved(ButtonRect{BTN_START_X, BTN_START_Y, BTN_START_W, BTN_START_H}, rdx, dy), moved(BTN_START_PRESSED, rdx, dy));
     quit_ = ScreenButton(moved(ButtonRect{BTN_QUIT_X, BTN_QUIT_Y, BTN_QUIT_W, BTN_QUIT_H}, rdx, 0), moved(BTN_QUIT_PRESSED, rdx, 0));
+    explored_button_ = ScreenButton(367 + rdx, 396 + dy, 184, 28);
     fow_on_ = ScreenButton(BTN_FOW_ON_X + rdx, BTN_FOW_ON_Y + dy, BTN_FOW_ON_W, BTN_FOW_ON_H);
     fow_off_ = ScreenButton(BTN_FOW_OFF_X + rdx, BTN_FOW_OFF_Y + dy, BTN_FOW_OFF_W, BTN_FOW_OFF_H);
 }

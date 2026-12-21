@@ -138,6 +138,7 @@ struct ApplicationConfig {
     /// --gl-backend: always true for interactive 3D launches (Gl2dBackend + Renderer3D on GL 3.3 Core / WebGL2; --headless uses SDL dummy stub).
     bool gl_backend{true};
     std::string lighting_preset{"day"};               // --lighting / --ambience day|sunset|night|twilight|overcast|storm|snow (3D world ambience preset)
+    bool explored_start{false};
     bool fog_of_war{false};                           // --fog / --fog-mode tactical|classic|off: Fog of War for local/direct matches
     sim::FogMode fog_mode{sim::FogMode::Tactical3State}; // 3-state Tactical Fog (default) or Classic 2-State Fog
     float start_sky_phase{0.0f};                      // --start-sky-phase 0..1 (optional deterministic Start Menu diurnal sky phase)
@@ -1168,7 +1169,7 @@ private:
     void seed_pointer_from_window_mouse(bool has_mouse_focus, int global_x, int global_y, int win_x, int win_y);
 
     // The match set-up shared by the local game and the network game
-    bool load_match(const std::string& map_path, uint32_t seed, uint8_t roster, bool fog, uint8_t game_mode);   // level, simulation, renderer (no HUD, no sound)
+    bool load_match(const std::string& map_path, uint32_t seed, uint8_t roster, bool fog, uint8_t game_mode, bool explored_start = false);   // level, simulation, renderer (no HUD, no sound)
     void enter_match(bool rejoin = false);                // music, start sound, camera, HUD reset, "Get ready", state Playing (a match that this machine rejoins: no start sound, no dialog)
     void post_tick();                                     // what every simulation tick shows: HUD, events, audio, the end of the match
     void check_match_over();                              // the match is over and not yet shown: the results screen opens (waiting), the music closes

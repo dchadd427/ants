@@ -245,6 +245,13 @@ bool HUD::special_target(const sim::SimulationEngine* query, const sim::WorldSta
     }
     if (world.fog_of_war_enabled && world.fog_tactical && !world.is_tile_visible(tile.x, tile.y) &&
         query->grid().in_bounds(tile)) {
+        if (world.explored_start && type != sim::AntType::Thief) {
+            // Hidden occupancy must never affect the pointer.
+            const auto& known = world.cells[static_cast<size_t>(tile.y) * world.width + static_cast<size_t>(tile.x)];
+            if (type == sim::AntType::Bomber && known.has_bomb()) return true;
+            if (type == sim::AntType::Swimmer) return slot_latched_[1] && known.terrain_type == sim::TERRAIN_WATER;
+            return slot_latched_[1] && (type == sim::AntType::Bomber || type == sim::AntType::Fire);
+        }
         const auto& cell = query->grid().get_cell(tile);
         const bool allied_owner = cell.interactive_owner < sim::MAX_PLAYERS &&
                                   world.are_allies(local_player_id_, cell.interactive_owner);
@@ -363,7 +370,9 @@ CursorType HUD::evaluate_cursor_with_shift(int32_t screen_x, int32_t screen_y, c
         current_cursor_ = CursorType::Move;
         return current_cursor_;
     }
-    if (grid.food_object_at_cell(sim::TileCoord{tx, ty}) >= 0) {                              // the object flag: food, lunchbox included
+    const bool remembered = world.explored_start && !world.is_tile_visible(tx, ty);
+    if (remembered ? world.cells[static_cast<size_t>(ty) * world.width + static_cast<size_t>(tx)].has_food()
+                   : grid.food_object_at_cell(sim::TileCoord{tx, ty}) >= 0) {                              // the object flag: food, lunchbox included
         current_cursor_ = CursorType::Food;
         return current_cursor_;
     }
@@ -644,6 +653,11 @@ sim::GroupSpecialKind HUD::infer_visible_special_kind(const sim::SimulationEngin
         if (!sim.grid().in_bounds(tile)) continue;
         if (world.fog_of_war_enabled && !world.is_tile_revealed(tile.x, tile.y)) continue;
         const bool shrouded = world.fog_of_war_enabled && world.fog_tactical && !world.is_tile_visible(tile.x, tile.y);
+        if (shrouded && world.explored_start) {
+            const auto& known = world.cells[static_cast<size_t>(tile.y) * world.width + static_cast<size_t>(tile.x)];
+            if (type == sim::AntType::Fire) return known.has_fire() ? sim::GroupSpecialKind::FireExtinguish : sim::GroupSpecialKind::FireIgnite;
+            if (type == sim::AntType::Bomber) return known.has_bomb() ? sim::GroupSpecialKind::BomberDefuse : sim::GroupSpecialKind::BomberPlant;
+        }
         const auto& cell = sim.grid().get_cell(tile);
         const bool allied_owner = cell.interactive_owner < sim::MAX_PLAYERS &&
                                   world.are_allies(local_player_id_, cell.interactive_owner);

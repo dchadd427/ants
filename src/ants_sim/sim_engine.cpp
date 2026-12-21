@@ -211,6 +211,7 @@ void SimulationEngine::init(const ants::assets::LevelData& level_in, uint32_t ra
     }
 
     impl_->started_mask_ = impl_->alive_mask();
+    impl_->init_layout();
     impl_->reset_fog_grids(static_cast<size_t>(impl_->grid_.width()) * static_cast<size_t>(impl_->grid_.height()));
     if (impl_->sim_fog_active()) {
         impl_->update_fog_of_war();
@@ -248,6 +249,7 @@ void SimulationEngine::init_test_world(uint32_t width, uint32_t height, uint32_t
     }
     impl_->started_mask_ = 0x0Fu;                       // (every team of a test world has its eggs and is in the match, whether a hill could hatch them or not)
 
+    impl_->init_layout();
     impl_->reset_fog_grids(static_cast<size_t>(impl_->grid_.width()) * static_cast<size_t>(impl_->grid_.height()));
     if (impl_->sim_fog_active()) {
         impl_->update_fog_of_war();
@@ -953,6 +955,20 @@ const WorldState& SimulationEngine::get_world_state() const {
         const bool expose_fog = impl_->fog_of_war_enabled_ && !impl_->observer_all_vision_;
         impl_->world_state_cache_.fog_of_war_enabled = expose_fog;
         impl_->world_state_cache_.fog_tactical = expose_fog && (impl_->fog_mode_ == FogMode::Tactical3State);
+        auto& world = impl_->world_state_cache_;
+        world.explored_start = world.fog_tactical && initial_layout();
+        if (world.explored_start) {
+            const auto viewer = impl_->viewing_player_id_ < MAX_PLAYERS ? impl_->viewing_player_id_ : uint8_t{0};
+            const auto& memory = impl_->remembered_cells_[viewer];
+            for (size_t i = 0; i < impl_->fog_visibility_.size(); ++i) {
+                if (impl_->fog_visibility_[i] == static_cast<uint8_t>(TileVisibility::Visible)) continue;
+                auto& cell = world.cells[i];
+                cell.occupant_ant_id = -1;
+                if ((cell.has_bomb() || cell.has_fire()) && cell.interactive_owner < MAX_PLAYERS &&
+                    (cell.interactive_owner == viewer || impl_->stats_.are_allies(viewer, cell.interactive_owner))) continue;
+                world.cells[i] = memory[i];
+            }
+        }
         if (expose_fog) {
             impl_->world_state_cache_.fog_revealed = impl_->fog_revealed_;
             impl_->world_state_cache_.fog_visibility = impl_->fog_visibility_;
@@ -991,6 +1007,14 @@ void SimulationEngine::set_game_mode(GameMode mode) {
 
 GameMode SimulationEngine::game_mode() const noexcept {
     return impl_->game_mode_;
+}
+
+void SimulationEngine::set_explored_start(bool enabled) {
+    impl_->explored_start_ = enabled;
+}
+
+const Grid* SimulationEngine::initial_layout() const noexcept {
+    return impl_->initial_layout_.get();
 }
 
 void SimulationEngine::set_fog_of_war_enabled(bool enabled) {
@@ -1083,6 +1107,10 @@ void SimulationEngine::adopt_explored_ground_of(const SimulationEngine& other) {
     if (impl_->fog_visibility_ != other.impl_->fog_visibility_) {
         impl_->fog_visibility_ = other.impl_->fog_visibility_;
         changed = true;
+    }
+    if (other.impl_->initial_layout_) {
+        impl_->remembered_cells_ = other.impl_->remembered_cells_;
+        impl_->world_state_dirty_ = true;
     }
     if (impl_->team_fog_state_ != other.impl_->team_fog_state_) {
         impl_->team_fog_state_ = other.impl_->team_fog_state_;

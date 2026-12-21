@@ -305,6 +305,11 @@ check('welcome flags 3 is refused', N.decode(mutate('welcome-created', 19, 3)) =
         [61, 100, 254, 256, -1, 10.5, '10', null, NaN].every((cd) => { try { N.encodePlan('', [0, 0, 0, 0], 0, 0, false, '', 0, undefined, cd); return false; } catch (e) { return e instanceof RangeError; } }));
     // a room with fog decodes cleanly with Open, Nobody, and Easy/Medium/Hard bot seats (Issue #74 fair Fog-of-War bots)
     const lobby = Array.from(bytesOf('room-lobby-public'));
+    const explored = Uint8Array.from(lobby);
+    explored[explored.length - 16] = 3;
+    check('explored room retains fog', N.decode(explored).fog && N.decode(explored).exploredStart);
+    const planExplored = N.encodePlan('SMALL.LVL', [0, 0, 0, 0], 0, 0, true, '', 0, undefined, 0, true);
+    check('explored plan sets both bits', planExplored[planExplored.length - 5] === 3);
     const fogRoom = (kinds) => { const c = Uint8Array.from(lobby); c[c.length - 16] = 1; kinds.forEach((k, i) => { c[c.length - 11 + i] = k; }); return N.decode(c); };
     check('room: the fog byte is 16 from the end (before you, leader, seat_teams, flags, plan, games, mode, ready, empty title, lighting, colors, countdown)', Uint8Array.from(lobby)[lobby.length - 16] === 0 && fogRoom([0, 0, 0, 0]) !== null && fogRoom([0, 0, 0, 0]).fog === true);
     check('room: fog with Open and Nobody colors is a room', fogRoom([0, 4, 0, 4]) !== null && fogRoom([0, 4, 0, 4]).fog === true);

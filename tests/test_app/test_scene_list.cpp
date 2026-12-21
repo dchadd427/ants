@@ -950,6 +950,18 @@ void test_tactical_3state_shroud_gating() {
     check(fire_from(17, 1u), "own shrouded fire retains Red owner");
     in.viewer_team_id = 0u;
 
+    // An unseen pickup was collected and a new one dropped elsewhere.
+    world.explored_start = true;
+    world.cells = grid.cells();
+    world.cells[8 * 32 + 19] = world.cells[8 * 32 + 18];
+    world.cells[8 * 32 + 18] = {};
+    scene_list::build(world, grid, cache, in, sc);
+    check(!sc.fog_tiles.empty() && sc.fog_tiles.front().sprite_id == 0u, "explored terrain is dimmed in 2D");
+    check(has_structure_at(sc, SceneStructureKind::PowerUp, 19, 8), "starting pickup remembered under shroud");
+    check(!has_structure_at(sc, SceneStructureKind::PowerUp, 18, 8), "live drop hidden under shroud");
+    check(!has_ant(sc, 203) && sc.effects.empty(), "explored layout grants no active sight");
+    world.explored_start = false;
+
     // Promote tiles to Active Vision (2) -> live enemy units/items/VFX appear.
     set_vis(11, 8, sim::TileVisibility::Visible);
     set_vis(13, 8, sim::TileVisibility::Visible);

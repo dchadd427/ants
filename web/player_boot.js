@@ -643,6 +643,8 @@ function antsWriteIniAspect(val) {
     }
     if (!ANTS_TUTORIAL && /^(1|true|on|tactical|3state)$/.test(rawFog)) {
         ANTS_ARGS.push('--fog');
+    } else if (!ANTS_TUTORIAL && rawFog === 'explored') {
+        ANTS_ARGS.push('--explored-start');
     } else if (!ANTS_TUTORIAL && /^(classic|2state)$/.test(rawFog)) {
         ANTS_ARGS.push('--fog-mode', 'classic');
     }

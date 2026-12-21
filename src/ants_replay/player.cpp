@@ -164,6 +164,7 @@ std::string rules_refusal(const Header& head) {
 }
 
 void begin_match(sim::SimulationEngine& engine, const Replay& replay, const assets::LevelData& level, bool fog) {
+    engine.set_explored_start(replay.head.explored_start);
     engine.set_fog_mode(replay.head.fog_mode == static_cast<uint8_t>(sim::FogMode::Tactical3State)
                             ? sim::FogMode::Tactical3State
                             : sim::FogMode::Classic2State);

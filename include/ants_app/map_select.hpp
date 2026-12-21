@@ -172,12 +172,14 @@ public:
     const std::vector<MapSelectEntry>& get_maps() const noexcept { return maps_; }
 
     bool is_fog_of_war_enabled() const noexcept { return fog_of_war_; }
-    void set_fog_of_war(bool on) noexcept { fog_of_war_ = on; }
+    void set_fog_of_war(bool on, bool explored = false) noexcept { fog_of_war_ = on; explored_start_ = on && explored; }
+    bool explored_start() const noexcept { return explored_start_; }
     const ScreenButton& up_button() const noexcept { return up_; }
     const ScreenButton& down_button() const noexcept { return down_; }
     const ScreenButton& start_button() const noexcept { return start_; }
     const ScreenButton& quit_button() const noexcept { return quit_; }
     const ScreenButton& fog_on_button() const noexcept { return fow_on_; }
+    const ScreenButton& explored_button() const noexcept { return explored_button_; }
     const ScreenButton& fog_off_button() const noexcept { return fow_off_; }
 
     /// The thumb beside a player's name (the original's netgood / netok / netbad / netunk animations: connection quality)
@@ -231,7 +233,7 @@ public:
     void set_on_map_changed(std::function<void(const std::string& filename)> cb) { on_map_changed_ = std::move(cb); }
     void set_on_fog_changed(std::function<void(bool)> cb) { on_fog_changed_ = std::move(cb); }
     /// A guest (and the leader of a server's room) shows the host's / the room's choice (no callbacks fire); false when the map is not in the list
-    bool follow_host_choice(const std::string& filename, bool fog);
+    bool follow_host_choice(const std::string& filename, bool fog, bool explored = false);
     /// START on the leader's screen (button, Enter, S, s): the leader asks the server to start now. Nothing else fires on that screen but Leave.
     void set_on_request_start(std::function<void()> cb) { on_request_start_ = std::move(cb); }
     /// The leader of a server's room moves a player to another color by pressing the player's row of the Players' Status box (protocol 14): `seat` is the seat of the player whose row was pressed and let
@@ -308,8 +310,10 @@ private:
     ScreenButton start_{ButtonRect{BTN_START_X, BTN_START_Y, BTN_START_W, BTN_START_H}, BTN_START_PRESSED};
     ScreenButton quit_{ButtonRect{BTN_QUIT_X, BTN_QUIT_Y, BTN_QUIT_W, BTN_QUIT_H}, BTN_QUIT_PRESSED};
     ScreenButton fow_on_{BTN_FOW_ON_X, BTN_FOW_ON_Y, BTN_FOW_ON_W, BTN_FOW_ON_H};
+    ScreenButton explored_button_{367, 396, 184, 28};
     ScreenButton fow_off_{BTN_FOW_OFF_X, BTN_FOW_OFF_Y, BTN_FOW_OFF_W, BTN_FOW_OFF_H};
 
+    bool explored_start_{false};
     bool fog_of_war_{false};
     bool started_{false};                 // +0x130: START ran
     double elapsed_ms_{0.0};              // since the screen was created
@@ -333,7 +337,7 @@ private:
     std::string resolved_room_path_;
     std::function<void(const std::string& filename)> on_map_changed_{nullptr};
     std::function<void(bool)> on_fog_changed_{nullptr};
-    void change_fog(bool on);
+    void change_fog(bool on, bool explored = false);
     std::function<void(const std::string& map_path)> on_start_{nullptr};
     std::function<void()> on_request_start_{nullptr};
     std::function<void(uint8_t seat)> on_move_seat_{nullptr};

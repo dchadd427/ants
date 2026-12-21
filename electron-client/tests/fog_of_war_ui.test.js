@@ -31,12 +31,12 @@ test('Issue #146: lobby Fog of War control uses plain Off / On label without 3-S
   const appJs = readClient('renderer/app.js');
   assert.doesNotMatch(appJs, /3-State Tactical Fog/i, 'app.js must not display 3-State Tactical Fog tooltips');
   assert.doesNotMatch(appJs, /Tactical Fog/, 'app.js must display plain Fog of War instead of Tactical Fog');
-  assert.ok(appJs.includes("const nextFog = state.lobby.fog ? 'on' : 'off';"), 'renderLobbyView must map fog boolean to on/off');
+  assert.ok(appJs.includes("const nextFog = state.lobby.exploredStart ? 'explored' : state.lobby.fog ? 'on' : 'off';"), 'renderLobbyView must map fog boolean to on/off');
   assert.doesNotMatch(appJs, /subParts\.push\('Fog of War'\)/);
   assert.match(appJs, /footer\.appendChild\(buildFowBadge\(room\.fog\)\)/);
   assert.match(appJs, /'FOW ON' : 'FOW OFF'/);
   assert.match(appJs, /'Fog of War: On' : 'Fog of War: Off'/);
-  assert.ok(appJs.includes("const fogPart = state.lobby.fog ? ' \\u00b7 Fog of War' : '';"), 'launch summary must display plain Fog of War');
+  assert.ok(appJs.includes("state.lobby.fog ? ' \\u00b7 Fog of War' : '';"), 'launch summary must display plain Fog of War');
   assert.ok(
     appJs.includes("fogSel.addEventListener('change'") && appJs.includes('pushLobbyPlan({ fog: state.lobby.fog });'),
     'lobbyFogSelect change listener must immediately push lobby plan without requiring blur'
@@ -116,6 +116,9 @@ test('Issue #146 & #74: Web platform_bridge.js propagates fog=on on /play launch
   assert.equal(fogOn.ok, true);
   assert.equal(new URL(fogOn.url).searchParams.get('fog'), 'on');
 
+  const explored = await runWebLaunch({ map: 'TREASURE.LVL', fog: true, exploredStart: true, userInitiated: true });
+  assert.equal(new URL(explored.url).searchParams.get('fog'), 'explored');
+
   const fogOff = await runWebLaunch({ map: 'TREASURE.LVL', fog: false, userInitiated: true });
   assert.equal(fogOff.ok, true);
   assert.equal(new URL(fogOff.url).searchParams.get('fog'), null);
@@ -137,6 +140,12 @@ test('Issue #146 & #74: Web platform_bridge.js propagates fog=on on /play launch
   assert.ok(allowed.includes('on'), 'web/player_boot.js must accept fog=on');
 
   // Confirm desktop launch_args.js emits --fog for solo launches (with or without bots)
+  const desktopExplored = buildGameArgs(
+    { map: 'TREASURE.LVL', player: 0, fog: true, exploredStart: true, bots: [{ seat: 1, level: 'hard' }] },
+    { resolution: '1920x1080', displayMode: 'borderless' }
+  );
+  assert.ok(desktopExplored.includes('--explored-start'));
+  assert.ok(!desktopExplored.includes('--fog'));
   const desktopFog = buildGameArgs({ map: 'TREASURE.LVL', player: 0, fog: true }, { resolution: '1920x1080', displayMode: 'borderless' });
   assert.ok(desktopFog.includes('--fog'), 'Electron desktop solo launch must pass --fog');
   const desktopFogBots = buildGameArgs(

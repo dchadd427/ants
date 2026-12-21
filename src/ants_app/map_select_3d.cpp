@@ -193,11 +193,12 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h,
     lay.rule_time_row = LayoutRect{right_x + rpad, ry, inner_w, rule_h};
     ry += rule_h + rule_gap;
 
-    // Fog of War: Off | On (STRICTLY NO 2D Classic toggle!)
+    // Fog of War: Off | On | Explored
     lay.rule_fog_row = LayoutRect{right_x + rpad, ry, inner_w, rule_h};
-    const int32_t fog_w = (ctrl_w - 4) / 2;
+    const int32_t fog_w = (ctrl_w - 8) / 4;
     lay.btn_fog_off = LayoutRect{ctrl_x, ry + 1, fog_w, rule_h - 2};
-    lay.btn_fog_on = LayoutRect{ctrl_x + fog_w + 4, ry + 1, ctrl_w - fog_w - 4, rule_h - 2};
+    lay.btn_fog_on = LayoutRect{ctrl_x + fog_w + 4, ry + 1, fog_w, rule_h - 2};
+    lay.btn_explored = LayoutRect{ctrl_x + 2 * fog_w + 8, ry + 1, ctrl_w - 2 * fog_w - 8, rule_h - 2};
     ry += rule_h + rule_gap;
 
     // Ambience: local 3D world lighting & weather preset dropdown (Daylight .. Snow Storm)
@@ -717,6 +718,7 @@ MapSelect3D::HitTarget MapSelect3D::hit_test(int32_t x, int32_t y, const MapSele
             if (lay.team2_swatches[static_cast<size_t>(c)].contains(x, y)) return HitTarget{HitKind::Team2Swatch, -1, c};
         }
     }
+    if (lay.btn_explored.contains(x, y)) return HitTarget{HitKind::FogExplored, -1};
     if (lay.btn_fog_on.contains(x, y)) return HitTarget{HitKind::FogOn, -1};
     if (lay.btn_fog_off.contains(x, y)) return HitTarget{HitKind::FogOff, -1};
     if (can_change_lighting() && lay.btn_lighting.contains(x, y)) return HitTarget{HitKind::LightingBtn, -1};
@@ -1048,16 +1050,17 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
             }
             return act;
         }
+        case HitKind::FogExplored:
         case HitKind::FogOn:
-            if (can_change_rules() && !fog_of_war_) {
-                fog_of_war_ = true;
+            if (can_change_rules() && (!fog_of_war_ || explored_start_ != (now.kind == HitKind::FogExplored))) {
+                set_fog_of_war(true, now.kind == HitKind::FogExplored);
                 act.kind = MapSelect3DActionKind::FogChanged;
                 act.flag = true;
             }
             return act;
         case HitKind::FogOff:
             if (can_change_rules() && fog_of_war_) {
-                fog_of_war_ = false;
+                set_fog_of_war(false);
                 act.kind = MapSelect3DActionKind::FogChanged;
                 act.flag = false;
             }

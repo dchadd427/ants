@@ -307,7 +307,7 @@ BotView BotView::build(const sim::SimulationEngine& sim, uint8_t seat, const Map
                     v.fire_walls_.push_back(FireWallView{tile});
                 }
             } else if (c.is_powerup && c.powerup_type >= 1 && c.powerup_type <= 5 && !c.is_empty_overlay()) {    // TileCell::has_powerup(), and a kind that makes an ant
-                if (!fog_on || v.is_tile_visible(tile)) {
+                if (!fog_on || sim.initial_layout() || v.is_tile_visible(tile)) {
                     PowerUpView p;
                     p.tile = tile;
                     p.kind = static_cast<sim::AntType>(c.powerup_type);                                          // 1 Bomber, 2 Fire, 3 Thief, 4 Combat, 5 Swimmer: the AntType numbers

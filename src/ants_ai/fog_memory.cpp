@@ -62,6 +62,14 @@ void FogMemory::sync(const sim::SimulationEngine& sim) {
         known_flowers_.clear();
         explored_tiles_ = 0u;
         known_hills_mask_ = 0u;
+        // Even a bot attached later receives only the immutable starting layout.
+        if (const auto* layout = sim.initial_layout()) {
+            grid_ = *layout;
+            for (const auto& hill : grid_.anthills()) {
+                if (hill.team_id < sim::MAX_PLAYERS) known_hills_mask_ |= static_cast<uint8_t>(1u << hill.team_id);
+            }
+            for (uint32_t i = 0; i < grid_.food_objects().size(); ++i) sim_to_fog_food_.emplace(i, i);
+        }
         initialized_ = true;
         map_dirty = true;
     }
@@ -138,7 +146,7 @@ void FogMemory::sync(const sim::SimulationEngine& sim) {
                 // Active Vision tick. Clear ephemeral live-only overlays (power-ups, enemy/neutral bombs & fires)
                 // and sync ONLY own/allied bombs & fires. NEVER read hidden enemy state from src_grid!
                 const sim::TileCell before = dst;
-                if (dst.has_powerup()) {
+                if (dst.has_powerup() && ever_visible_[idx] != 0u) {
                     clear_ephemeral_overlay(dst);
                 } else if (dst.has_bomb() && !is_friendly_owner(dst.interactive_owner, ally)) {
                     clear_ephemeral_overlay(dst);
@@ -228,7 +236,7 @@ void FogMemory::sync(const sim::SimulationEngine& sim) {
     // 4. Discover static flower droppers strictly when their plant or drop tile is in Active Vision (2).
     const sim::WorldState& ws = sim.get_world_state();
     for (const sim::FlowerDropperSnapshot& fd : ws.flower_droppers) {
-        if (!is_vis(fd.x, fd.y) && !is_vis(fd.drop_x, fd.drop_y)) continue;
+        if (!sim.initial_layout() && !is_vis(fd.x, fd.y) && !is_vis(fd.drop_x, fd.drop_y)) continue;
         const bool already = std::any_of(known_flowers_.begin(), known_flowers_.end(), [&](const sim::FlowerDropperSnapshot& k) {
             return k.x == fd.x && k.y == fd.y && k.drop_x == fd.drop_x && k.drop_y == fd.drop_y;
         });

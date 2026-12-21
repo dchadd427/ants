@@ -860,8 +860,15 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(app.init(cfg));
         click_fog(app, true);
         ASSERT_TRUE(app.map_select().is_fog_of_war_enabled());
+        ASSERT_FALSE(app.map_select().explored_start());
+        const auto box = app.map_select().explored_button().up_rect();
+        app.map_select().handle_mouse_down(box.x + 2, box.y + 2, 1);
+        app.map_select().handle_mouse_up(box.x + 2, box.y + 2, 1);
+        ASSERT_TRUE(app.map_select().explored_start());
         ASSERT_TRUE(app.start_game(cfg.default_map_path));
+        ASSERT_TRUE(app.sim().get_world_state().explored_start);
         ASSERT_TRUE(app.recorder() != nullptr);
+        ASSERT_TRUE(app.recorder()->replay().head.explored_start);
         ASSERT_TRUE(app.recorder()->replay().head.fog);
         app.hud().dismiss_match_start_modal();
         for (int i = 0; i < 60; ++i) app.update_simulation(0.05f);

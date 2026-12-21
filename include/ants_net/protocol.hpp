@@ -443,6 +443,7 @@ struct RoomMsg {
     };
     std::array<Slot, sim::MAX_PLAYERS> slots{};
     std::string map_name;         // the file name of the host's map ("" until the host has chosen one)
+    bool explored_start{false};
     bool fog{false};
     uint8_t you{255};             // the receiver's own seat (set per recipient by the host)
     /// The seat of the room's leader, kNoLeader (255) when there is none; the same value goes to everybody (protocol 7). Only a dedicated server's room has a leader: the first
@@ -569,6 +570,7 @@ struct PlanMsg {
     std::array<PlanKind, sim::MAX_PLAYERS> plan{};
     uint8_t seat_teams{0};        // protocol 32: packed 2-bit per-seat teams (0=Solo, 1=Team 1, 2=Team 2)
     uint8_t mode{0};              // protocol 17: sim::GameMode as a byte
+    bool explored_start{false};
     bool fog{false};              // protocol 28: Fog of War for the room's match (the room's Room message shows it to everybody)
     std::string room_title;       // protocol 32: optional custom room title (valid_room_title; empty clears custom title)
     uint8_t lighting{0};          // protocol 35: host-controlled shared match ambience (0=Day .. 6=Snow)
@@ -627,6 +629,7 @@ struct StartMsg {
     uint32_t seed{1};
     std::string map_name;
     uint64_t map_hash{0};         // FNV-1a 64 of the map file: a client whose file differs cannot play
+    bool explored_start{false};
     bool fog{false};
     uint8_t roster{0};            // bit p: seat p takes part
     std::array<std::string, sim::MAX_PLAYERS> names;

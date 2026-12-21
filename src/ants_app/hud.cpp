@@ -932,6 +932,8 @@ void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldStat
                         valid = false;
                     } else if (shrouded && preview_kind == sim::GroupSpecialKind::FireExtinguish && (!cell.has_fire() || !allied_owner)) {
                         valid = false;
+                    } else if (shrouded && world.explored_start) {
+                        valid = true; // Do not probe hidden occupancy or live overlays for preview feedback.
                     } else if (shrouded && preview_kind == sim::GroupSpecialKind::BomberPlant && cell.has_bomb() && !allied_owner) {
                         // Never leak hidden enemy bombs under tactical shroud via preview dimming.
                         valid = true;

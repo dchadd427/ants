@@ -96,10 +96,12 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                     cfg.start_sky_phase_given = true;
                 }
             }
-        } else if (std::strcmp(argv[i], "--fog") == 0) {
+        } else if (std::strcmp(argv[i], "--fog") == 0 || std::strcmp(argv[i], "--explored-start") == 0) {
+            cfg.explored_start = std::strcmp(argv[i], "--explored-start") == 0;
             cfg.fog_of_war = true;
             cfg.fog_mode = sim::FogMode::Tactical3State;
         } else if (std::strcmp(argv[i], "--fog-mode") == 0) {
+            cfg.explored_start = false;
             if (i + 1 >= argc) {
                 if (cfg.startup_error.empty()) cfg.startup_error = "--fog-mode needs off, tactical or classic";
             } else {

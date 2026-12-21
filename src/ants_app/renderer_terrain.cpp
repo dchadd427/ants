@@ -108,7 +108,11 @@ void Renderer::render_fog_of_war(const SceneList& scene) {
         int32_t sx = 0;
         int32_t sy = 0;
         camera_.world_to_screen(ft.col * TILE_SIZE, ft.row * TILE_SIZE, sx, sy);
-        draw_sprite(ft.sprite_id, sx, sy);
+        if (ft.sprite_id == 0u) {
+            fill_rect(sx, sy, TILE_SIZE, TILE_SIZE, ants::assets::ColorRGBA{12, 19, 32, 112});
+        } else {
+            draw_sprite(ft.sprite_id, sx, sy);
+        }
     }
 }
 

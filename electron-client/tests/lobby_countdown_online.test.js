@@ -84,7 +84,7 @@ test('Issue #165: app.js wires lobbyCountdownSelect to host-only online PlanMsg/
   assert.ok(appJs.includes("'Host controls countdown'"),
     'renderLobbyView must explain host ownership to non-leader guests');
   // pushLobbyPlan must send countdown to client.setPlan
-  assert.ok(appJs.includes('client.setPlan({ map: mapFile, kinds, seatTeams, mode: gameMode, fog, title, lighting, customColors, countdown })'),
+  assert.ok(appJs.includes('client.setPlan({ map: mapFile, kinds, seatTeams, mode: gameMode, fog, exploredStart, title, lighting, customColors, countdown })'),
     'pushLobbyPlan must include countdown in client.setPlan');
   // applyServerRoomToState must sync room.countdown (and match against pendingPlan)
   assert.ok(appJs.includes('room.countdown !== pending.countdown'),

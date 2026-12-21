@@ -84,7 +84,7 @@ bool continues(const replay::Replay& now, const replay::Replay& later) {
     const replay::Header& a = now.head;
     const replay::Header& b = later.head;
     if (a.format_version != b.format_version || a.engine_rules != b.engine_rules || a.sim_rules != b.sim_rules || a.game_version != b.game_version || a.build_id != b.build_id || a.venue != b.venue ||
-        a.map_name != b.map_name || a.map_hash != b.map_hash || a.seed != b.seed || a.roster != b.roster || a.fog != b.fog || a.fog_mode != b.fog_mode || a.mode != b.mode || a.names != b.names || !(a.teams == b.teams) || a.recorder_seat != b.recorder_seat ||
+        a.map_name != b.map_name || a.map_hash != b.map_hash || a.seed != b.seed || a.roster != b.roster || a.explored_start != b.explored_start || a.fog != b.fog || a.fog_mode != b.fog_mode || a.mode != b.mode || a.names != b.names || !(a.teams == b.teams) || a.recorder_seat != b.recorder_seat ||
         a.hash_period != b.hash_period) {
         return false;
     }
@@ -172,6 +172,7 @@ void Application::begin_net_recording() {
     head.map_hash = start.map_hash;
     head.seed = start.seed;
     head.roster = start.roster;
+    head.explored_start = start.explored_start;
     head.fog = start.fog;
     head.fog_mode = start.fog ? static_cast<uint8_t>(sim_.fog_mode()) : uint8_t{0};
     head.set_mode(start.mode);

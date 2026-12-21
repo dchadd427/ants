@@ -119,8 +119,10 @@ void HostLobby::set_map(const std::string& map_name) {
     broadcast_room();
 }
 
-void HostLobby::set_fog(bool fog) {
-    if (phase_ != Phase::Room || fog == room_.fog) return;
+void HostLobby::set_fog(bool fog, bool explored_start) {
+    explored_start = fog && explored_start;
+    if (phase_ != Phase::Room || (fog == room_.fog && explored_start == room_.explored_start)) return;
+    room_.explored_start = explored_start;
     room_.fog = fog;
     broadcast_room();
 }
@@ -460,6 +462,7 @@ bool HostLobby::start(uint32_t seed, uint64_t map_hash, uint32_t now_ms, const s
     start_.seed = seed;
     start_.map_name = room_.map_name;
     start_.map_hash = map_hash;
+    start_.explored_start = room_.explored_start;
     start_.fog = room_.fog;
     start_.mode = room_.mode;                                    // (protocol 17: the rules of the match, the same on every machine)
     start_.lighting = room_.lighting;                            // (protocol 35: shared match ambience)
@@ -1084,6 +1087,7 @@ Rematch HostLobby::rematch() const {
     r.plan = room_.plan;
     r.seat_teams = room_.seat_teams;
     r.mode = room_.mode;
+    r.explored_start = room_.explored_start;
     r.fog = room_.fog;                                                                   // (protocol 28: the lobby that follows a fog match is a fog lobby until its leader says otherwise)
     r.room_title = room_.room_title;                                                     // (protocol 32: keep the custom room title across rematch)
     r.lighting = room_.lighting;                                                         // (protocol 35: keep shared ambience across rematch)
@@ -1121,6 +1125,7 @@ bool HostLobby::reopen(const Rematch& r, uint32_t now_ms) {
     if (valid_map_name(r.map_name)) room_.map_name = r.map_name;                         // (the file that the match was played on: the room loads it again at START)
     room_.plan = r.plan;
     room_.seat_teams = r.seat_teams;
+    room_.explored_start = r.explored_start;
     room_.mode = r.mode;
     room_.fog = r.fog;
     room_.room_title = r.room_title;
@@ -1306,6 +1311,10 @@ bool HostLobby::apply_plan(const PlanMsg& plan) {
     }
     if (room_.mode != plan.mode) {                               // (protocol 17; the decoder refused a mode above sim::kLastGameMode)
         room_.mode = plan.mode;
+        changed = true;
+    }
+    if (room_.explored_start != plan.explored_start) {
+        room_.explored_start = plan.explored_start;
         changed = true;
     }
     if (room_.fog != plan.fog) {                                 // (protocol 28)

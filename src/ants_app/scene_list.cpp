@@ -115,7 +115,9 @@ void emit_static_object(const StaticMapObject& obj,
         const int32_t ax = static_cast<int32_t>(obj.anchor_x);
         const int32_t ay = static_cast<int32_t>(obj.anchor_y);
         if (!grid.in_bounds(ax, ay)) return;
-        const auto& anchor = grid.get_cell(obj.anchor_x, obj.anchor_y);
+        const auto& anchor = world.explored_start
+            ? world.cells[static_cast<size_t>(ay) * world.width + obj.anchor_x]
+            : grid.get_cell(obj.anchor_x, obj.anchor_y);
         if (anchor.has_food()) {
             // Fog: food is hidden while its anchor is unexplored; explored body cells draw it on their own turn.
             if (fog && !world.is_tile_revealed(ax, ay)) return;
@@ -297,12 +299,14 @@ void build_structure_layer(const ants::sim::WorldState& world,
             }
 
             // 2b. Explored body cell whose object anchor is unexplored (FUN_01008089 second path)
-            if (fog && cache.valid) {
+            if (fog && !world.explored_start && cache.valid) {
                 emit_object_from_body_cell(grid, world, cache, c, r, out.structures);
             }
 
             // 3. Runtime item on this cell (fog-gated except bridges)
-            const auto& cell = grid.get_cell(static_cast<uint32_t>(c), static_cast<uint32_t>(r));
+            const auto& cell = world.explored_start
+                ? world.cells[static_cast<size_t>(r) * world.width + static_cast<size_t>(c)]
+                : grid.get_cell(static_cast<uint32_t>(c), static_cast<uint32_t>(r));
             if (cell.is_empty_overlay()) continue;
 
             if (is_bridge_tile_or_4b(cell.interactive_id)) {
@@ -318,7 +322,7 @@ void build_structure_layer(const ants::sim::WorldState& world,
             } else if (cell.has_lunchbox() && explored(c, r)) {
                 out.structures.push_back(
                     SceneStructure{SceneStructureKind::Lunchbox, anim_lunchbox, ants::sim::TILE_LUNCHBOX, c, r, 0u, false});
-            } else if (cell.has_powerup() && visible(c, r) && cell.powerup_type >= 1 && cell.powerup_type <= 5) {
+            } else if (cell.has_powerup() && (world.explored_start || visible(c, r)) && cell.powerup_type >= 1 && cell.powerup_type <= 5) {
                 out.structures.push_back(SceneStructure{SceneStructureKind::PowerUp, anim_powerup[cell.powerup_type],
                                                         powerup_tile_id_for_type(cell.powerup_type), c, r, cell.powerup_type, false});
             }
@@ -453,7 +457,11 @@ void build_fog_layer(const ants::sim::WorldState& world, const SceneInputs& inpu
     };
     for (int32_t r = b.r0; r <= b.r1; ++r) {
         for (int32_t c = b.c0; c <= b.c1; ++c) {
-            if (world.is_tile_revealed(c, r)) continue;
+            if (world.is_tile_revealed(c, r)) {
+                // Sprite zero selects a translucent shroud instead of opaque unexplored dither.
+                if (world.explored_start && !world.is_tile_visible(c, r)) out.fog_tiles.push_back(SceneFogTile{c, r, 0u, 0u});
+                continue;
+            }
             const int32_t c0 = is_fog(c, r - 1), c1 = is_fog(c + 1, r), c2 = is_fog(c, r + 1), c3 = is_fog(c - 1, r);
             const int32_t idx = ((c0 * 2 + c1) * 2 + 2 + c2) * 2 + c3;
             if (idx < 4 || idx > 19) continue;
