@@ -7,6 +7,7 @@ import bpy  # noqa: F401  Initialize Blender before importing bmesh.
 import bmesh
 import numpy as np
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 from .gltf_writer import scene_to_glb_bytes, validate_glb
 from .map_items.item_materials import register_item_materials
@@ -139,6 +140,47 @@ def sculpt():
     return pieces
 
 
+def unwrap(bm, material):
+    """Map local surfaces before repeating the arm. Keep gutters around all tiles."""
+    coords = np.array([v.co for v in bm.verts])
+    center = Vector((coords.min(0) + coords.max(0)) / 2)
+    extent = np.ptp(coords, axis=0)
+    strip = extent[1] > 0.4
+    tile_x = 0 if material in (THREAD, HIDE) else 256
+    tile_y = 256 if material in (THREAD, HIDE, BRASS) else 0
+    axis = int(np.argmin(extent))
+    a, b = [i for i in range(3) if i != axis]
+
+    def uv(face, v):
+        q = v.co - center
+        if strip:
+            # Unroll the strap cross section along the sampled drape.
+            k, j = divmod(v.index, 4)
+            t = 0.447 * k / 9 if k < 10 else (0.465, 0.483, 0.501, LENGTH)[k - 10]
+            if abs(face.normal.x) > 0.9:
+                u = (0.04, 0.96, 0.86, 0.14)[j]
+            else:
+                u = (0.14, 0.86, 0.86, 0.14)[j]
+            w = 0.08 + 0.84 * t / LENGTH
+            if k in (0, 13) and j < 2:
+                w += -0.04 if k == 0 else 0.04
+        elif material == FLAP and axis == 2 and face.normal.z > 0.99:
+            # The top face spans the seam tile, with bevels in plain leather.
+            return (
+                (128 + 111 * q.x / (extent[0] / 2 - 0.011)) / 512,
+                (128 + 111 * q.y / (extent[1] / 2 - 0.011)) / 512,
+            )
+        else:
+            # Expand the silhouette to unfold side walls around the broad face.
+            side = face.normal[axis] < -0.01
+            depth = q[axis] / extent[axis] * (-1 if side else 1)
+            scale = (0.73 - 0.37 * depth) / max(extent)
+            u, w = 0.5 + scale * q[a], 0.5 + scale * q[b]
+        return ((tile_x + 256 * u) / 512, (tile_y + 256 * w) / 512)
+
+    return uv
+
+
 def build():
     register_item_materials()
     pieces = sculpt()
@@ -147,7 +189,24 @@ def build():
     fit = Matrix.Diagonal((0.4413442 / max(points[:, 0]), 0.39425093 / max(points[:, 1]), 1, 1))
     fit[2][3] = -min(points[:, 2])
     groups = defaultdict(list)
+    # Short hemisphere rays darken recesses without baking a light direction.
+    polygons = []
+    offset = 0
+    for bm, _, _ in pieces:
+        bm.verts.index_update()
+        polygons.extend([[offset + v.index for v in f.verts] for f in bm.faces])
+        offset += len(bm.verts)
+    tree = BVHTree.FromPolygons(points.tolist(), polygons)
+    rays = [Vector((np.cos(i * 2.4), np.sin(i * 2.4), (i + 1) / 14)).normalized() for i in range(32)]
     for bm, material, transform in pieces:
+        uv = unwrap(bm, material)
+        shade = {}
+        for v in bm.verts:
+            n = transform.to_3x3() @ v.normal
+            origin = transform @ v.co + 0.0003 * n
+            rotate = n.to_track_quat("Z", "Y")
+            hits = [tree.ray_cast(origin, rotate @ ray, 0.045)[3] for ray in rays]
+            shade[v] = 1 - 0.76 * sum(1 - d / 0.045 for d in hits if d is not None) / len(rays)
         world = fit @ transform
         normal_matrix = world.to_3x3().inverted().transposed()
         for face in bm.faces:
@@ -155,9 +214,7 @@ def build():
             for v in face.verts:
                 x, y, z = world @ v.co
                 nx, ny, nz = (normal_matrix @ v.normal).normalized()
-                # Oblique projection keeps the grain continuous across bevels.
-                u, w = v.co.x + 0.42 * v.co.z, v.co.y + 0.58 * v.co.z
-                corners.append((x, z, -y, nx, nz, -ny, u * 5, w * 5))
+                corners.append((x, z, -y, nx, nz, -ny, *uv(face, v), shade[v]))
             # BMesh can change the start loop and face order between processes.
             start = corners.index(min(corners))
             corners = corners[start:] + corners[:start]
@@ -172,18 +229,17 @@ def build():
         parts.append(
             MeshPart(
                 material,
-                material,
+                "combat_" + material,
                 data[:, :3],
                 data[:, 3:6],
                 triangles[order].flatten().astype(np.uint32),
                 uvs=data[:, 6:8],
-                colors=np.tile(np.asarray(TINT[material], dtype=np.float32), (len(data), 1)),
+                colors=data[:, 8:] * np.asarray(TINT[material], dtype=np.float32),
             )
         )
     scene.add("pu_comb", parts)
-    textures = {}
-    glb = scene_to_glb_bytes(scene, embed_textures=False, texture_registry=textures, tag_team_slot=True)
-    print(validate_glb(glb, texture_registry=textures))
+    glb = scene_to_glb_bytes(scene, embed_textures=True, tag_team_slot=True)
+    print(validate_glb(glb))
     (SCULPTED_DIR / "pu_comb.glb").write_bytes(glb)
 
 
