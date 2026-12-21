@@ -9,6 +9,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
+from .combat_harness import finish_harness
 from .gltf_writer import scene_to_glb_bytes, validate_glb
 from .map_items.item_materials import register_item_materials
 from .mesh_core import MeshPart, SceneBuilder
@@ -242,6 +243,7 @@ def build():
         )
     scene.add("pu_comb", parts)
     glb = scene_to_glb_bytes(scene, embed_textures=True, tag_team_slot=True)
+    glb = finish_harness(glb)
     print(validate_glb(glb))
     (SCULPTED_DIR / "pu_comb.glb").write_bytes(glb)
 
