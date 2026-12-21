@@ -105,8 +105,8 @@
           Admin
         </button>
 
-        <button id="btnDiscordLogin" class="btn-sm btn-discord" type="button" title="Sign in with Discord for Global Chat">
-          Sign in with Discord
+        <button id="btnDiscordLogin" class="btn-sm btn-discord" type="button" title="Sign in or create an account">
+          Sign In
         </button>
 
         <button id="profilePill" class="profile-pill" type="button" title="Edit Your Name" aria-label="Edit Your Name">
@@ -128,7 +128,7 @@
           </svg>
         </button>
 
-        <button id="btnDiscordLogout" class="btn-sm btn-ghost btn-signout hidden" type="button" title="Sign out of Discord">
+        <button id="btnDiscordLogout" class="btn-sm btn-ghost btn-signout hidden" type="button" title="Sign out">
           Sign Out
         </button>
       </div>
@@ -1411,7 +1411,7 @@
           </div>
 
           <h2 id="guestWelcomeTitle" class="gw-title">Welcome to Ants &amp; Uncles</h2>
-          <p id="guestWelcomeSubtitle" class="gw-subtitle">Chatting in the main lobby needs a Discord sign-in. You can play and watch without one.</p>
+          <p id="guestWelcomeSubtitle" class="gw-subtitle">Sign in to chat in the main lobby. You can play and watch without one.</p>
 
           <div class="gw-identity-pill">
             <div class="gw-identity-left">
@@ -1426,7 +1426,7 @@
               <svg class="gw-discord-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.028C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.11 13.11 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.291a.074.074 0 0 1 .078-.01c3.928 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .079.01c.12.099.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.029zM8.02 15.33c-1.183 0-2.157-1.086-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.086-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
               </svg>
-              <span>Sign in with Discord to chat</span>
+              <span>Sign in to chat</span>
             </button>
 
             <button id="btnGuestWelcomeSetName" class="gw-btn gw-btn-nick" type="button">
@@ -1537,8 +1537,8 @@
           </div>
 
           <div id="nameSheetGuestNotice" class="ns-guest-notice hidden">
-            <span>Sign in with Discord to add a Clan Tag</span>
-            <button id="btnNameSheetDiscordSignIn" class="ns-guest-link" type="button">Sign in with Discord</button>
+            <span>Sign in to add a Clan Tag</span>
+            <button id="btnNameSheetDiscordSignIn" class="ns-guest-link" type="button">Sign In</button>
           </div>
         </div>
 
@@ -1714,6 +1714,30 @@
   <script src="../src/build_info.js"></script>
   <script src="../../web/front/name_letters.js"></script>
   <script src="../../web/front/lobby_net.js"></script>
+  <dialog id="accountDialog" class="moderation-dialog account-dialog" aria-labelledby="accountTitle">
+    <h2 id="accountTitle">Ants &amp; Uncles</h2>
+    <div class="account-modes" role="group" aria-label="Account action">
+      <button type="button" id="accountLogin" aria-pressed="true">Sign In</button>
+      <button type="button" id="accountRegister" aria-pressed="false">Create Account</button>
+    </div>
+    <form id="accountForm" method="post">
+      <label>Username
+        <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false"
+               required minlength="3" maxlength="16" pattern="[a-zA-Z0-9_.]{3,16}" aria-describedby="accountHint">
+      </label>
+      <label>Password
+        <input type="password" name="password" required minlength="12" maxlength="128"
+               autocomplete="current-password" aria-describedby="accountHint">
+      </label>
+      <p id="accountHint" hidden>Use 3?16 letters, digits, dots or underscores with at least one letter. Choose a password of 12?128 characters and save it. Password recovery is unavailable.</p>
+      <p id="accountError" role="alert" hidden></p>
+      <button id="accountSubmit" class="btn-sm btn-gold-outline" type="submit">Sign In</button>
+    </form>
+    <div class="account-divider">or</div>
+    <button id="accountDiscord" class="btn-sm btn-discord" type="button">Sign in with Discord</button>
+    <button id="accountCancel" class="btn-sm btn-ghost" type="button">Cancel</button>
+  </dialog>
+
   <script src="platform_bridge.js"></script>
   <script src="name_sheet.js"></script>
   <script src="map_picker.js"></script>

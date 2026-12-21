@@ -30,6 +30,8 @@ class Identity(collections.namedtuple("Identity", "account_id name young session
 def renamed(who, username, display, pick):
     """The Identity `who` with the names of an account as they are now (its username, its display name or '' for none, and the pick): what a socket that stays open is shown by. An account that has a nickname
     (docs/HUB_NICKNAMES.md) is shown by it whatever its login says: only its username can change."""
+    if config.LOCAL_ID.fullmatch(who.account_id):
+        return who._replace(name=who.nick or username.removeprefix(".."), username=username, pick="", other="")
     if who.nick:
         return who._replace(username=username)
     if not display:

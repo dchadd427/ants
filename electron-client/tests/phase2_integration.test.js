@@ -391,7 +391,7 @@ test('#63 & #64 & #66: Host colony color matrix, /hub/ws room_colors sync, 0xFFF
   assert.ok(appJs.includes("msg.t === 'who'"), 'app.js handles prod t:who presence snapshots/diffs');
   assert.ok(appJs.includes("sendCustomPresence({ at: 'look' }"), 'app.js sends valid prod at:look instead of at:home');
   assert.ok(!appJs.includes('?user=${encodeURIComponent(state.devUser)}'), 'app.js no longer passes ?user= query spoof');
-  assert.ok(appJs.includes('globalChatAuthLock') && appJs.includes('Sign in with Discord to chat'), 'app.js visibly locks Hub chat for unauthenticated guests');
+  assert.ok(appJs.includes('globalChatAuthLock') && appJs.includes('Sign in to chat'), 'app.js visibly locks Hub chat for unauthenticated guests');
   const mainJs = readText('main.js');
   assert.ok(mainJs.includes('fetchHubPlayIdentity') && mainJs.includes('opts.namePass'), 'main.js fetches /hub/me play.pass for online launches');
 
@@ -1191,12 +1191,12 @@ test('Track 16: First-Load Guest Welcome Card (Preview 10), auth-resolution gati
     'id="guestWelcomeModal"',
     'id="guestWelcomeTitle"',
     'Welcome to Ants &amp; Uncles',
-    'Chatting in the main lobby needs a Discord sign-in. You can play and watch without one.',
+    'Sign in to chat in the main lobby. You can play and watch without one.',
     'id="guestWelcomeAvatar"',
     'id="guestWelcomeName"',
     'Assigned guest name',
     'id="btnGuestWelcomeDiscord"',
-    'Sign in with Discord to chat',
+    'Sign in to chat',
     'id="btnGuestWelcomeSetName"',
     'Set a Guest Nickname',
     'Play as Name (Guest)',
@@ -1216,7 +1216,7 @@ test('Track 16: First-Load Guest Welcome Card (Preview 10), auth-resolution gati
   assert.ok(appJs.includes('WELCOME_AUTH_FALLBACK_MS = 2200'), 'app.js must define bounded offline fallback timer');
   assert.ok(appJs.includes('async function probeInitialHubAuth()'), 'app.js must probe initial /hub/me auth state');
   assert.ok(appJs.includes('function markInitialAuthResolved('), 'app.js must gate welcome card on resolved auth');
-  assert.ok(appJs.includes('Sign in with Discord to chat in the main lobby'), 'app.js global chat lock must match Preview 10 copy');
+  assert.ok(appJs.includes('Sign in to chat in the main lobby'), 'app.js global chat lock must match Preview 10 copy');
   assert.ok(appJs.includes('resolveGuestDisplayNameSafe('), 'app.js must resolve guest names via resolveGuestDisplayNameSafe');
   assert.equal(appJs.includes("return state.settings.playerName || 'Player'"), false, 'app.js must never fall back to Player');
 
@@ -1530,7 +1530,7 @@ test('Track 16: First-Load Guest Welcome Card (Preview 10), auth-resolution gati
     clearNode: (n) => { n.childNodes.length = 0; n.textContent = ''; },
     isAdminRole: (r) => r === 'admin' || r === 'owner',
     appendRoleBadge: () => {},
-    handleDiscordLogin: () => {},
+    openAccountDialog: () => {},
   };
   vm.runInNewContext(
     `${appFnMatches.map((m) => m[0]).join('\n')}\nthis.api = { getActivePlayerName, getActivePlayDisplayName, updateProfileHeader, syncGlobalChatAuthLock };`,
@@ -1558,7 +1558,7 @@ test('Track 16: First-Load Guest Welcome Card (Preview 10), auth-resolution gati
   const lockBar = appDom.get('globalChatAuthLock');
   assert.ok(lockBar, 'globalChatAuthLock must be mounted');
   assert.equal(lockBar.classList.contains('hidden'), false, 'guest global chat lock bar must be visible');
-  assert.ok(textOf(lockBar).includes('Sign in with Discord to chat in the main lobby'));
+  assert.ok(textOf(lockBar).includes('Sign in to chat in the main lobby'));
 
   // Row B: Custom guest nickname "Wren" -> "Wren (Guest)" with dimmer .nm-guest span, initial W, global chat still locked
   appStore.set('ants.guestname', 'Wren');

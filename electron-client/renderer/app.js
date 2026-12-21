@@ -1174,6 +1174,7 @@
       resolvedPic || (!hasAuthoritativePics && samePrevUser && prevUser.avatarUrl ? prevUser.avatarUrl : '');
     const prevK = prevUser && prevUser.k ? prevUser.k : '';
     return {
+      provider: you.provider === 'local' ? 'local' : 'discord',
       name: String(you.name),
       nick: typeof you.nick === 'string' ? you.nick : '',
       tag: typeof you.tag === 'string' ? you.tag : '',
@@ -1794,6 +1795,7 @@
           if (!signedIn) return { signedIn: false };
           return {
             signedIn: true,
+            provider: state.discordUser.provider,
             name: state.discordUser.name || '',
             nick: state.discordUser.nick || '',
             tag: state.discordUser.tag || '',
@@ -1833,7 +1835,7 @@
         },
         onTriggerDiscordLogin: () => {
           if (nameSheetCtrl) nameSheetCtrl.close();
-          handleDiscordLogin();
+          openAccountDialog();
         },
         onStartTutorial: () => {
           launchTutorial();
@@ -1864,7 +1866,7 @@
           typeof isAvatarUrlFailed === 'function' && rawAvatarUrl ? isAvatarUrlFailed(rawAvatarUrl) : false;
         return {
           signedIn: true,
-          provider: 'discord',
+          provider: state.discordUser.provider || 'discord',
           name: state.discordUser.name || '',
           nick: state.discordUser.nick || state.discordUser.name || '',
           tag: state.discordUser.tag || '',
@@ -1895,7 +1897,7 @@
     hasCustomGuestName: () => Boolean(loadStoredGuestName()),
     canShowGuestWelcome: () => {
       if (!platform.isElectron && window.name === 'ants_discord_login') return false;
-      if (state.hubLoginDisabled) return false;
+      if ($('accountDialog')?.open || state.hubLoginDisabled) return false;
       if (state.activeView !== 'hub') return false;
       if (state.lobby.roomCode || state.lobbyClient) return false;
       if (nameSheetCtrl && nameSheetCtrl.isOpen()) return false;
@@ -1906,7 +1908,7 @@
     openUnifiedLobby: (opts) => openUnifiedLobby(opts),
     openNameSheet: (opts) => { if (nameSheetCtrl) nameSheetCtrl.open(opts); },
     launchTutorial: () => { launchTutorial(); },
-    triggerDiscordLogin: () => handleDiscordLogin(),
+    triggerDiscordLogin: () => openAccountDialog(),
     onCloseActionRemembered: (action) => {
       if (action === 'tray' || action === 'quit' || action === 'ask') {
         state.settings.closeAction = action;
@@ -2748,17 +2750,17 @@
     left.appendChild(createLockIconSvg('chat-auth-lock-ico'));
 
     const copy = el('div', 'chat-auth-lock-copy');
-    const title = el('span', 'chat-auth-lock-title', 'Sign in with Discord to chat in the main lobby');
+    const title = el('span', 'chat-auth-lock-title', 'Sign in to chat in the main lobby');
     const sub = el('span', 'chat-auth-lock-sub', 'You can still play and watch without signing in \u00b7 Room chat is open to guests');
 
     copy.appendChild(title);
     copy.appendChild(sub);
     left.appendChild(copy);
 
-    const signInBtn = el('button', 'btn-sm btn-discord chat-auth-lock-btn', 'Sign in with Discord');
+    const signInBtn = el('button', 'btn-sm btn-discord chat-auth-lock-btn', 'Sign In');
     signInBtn.id = 'btnGlobalChatDiscordSignIn';
     signInBtn.type = 'button';
-    signInBtn.addEventListener('click', handleDiscordLogin);
+    signInBtn.addEventListener('click', openAccountDialog);
 
     lockBar.appendChild(left);
     lockBar.appendChild(signInBtn);
@@ -2792,11 +2794,11 @@
       } else if (w <= 860) {
         input.placeholder = signedIn
           ? `Message as ${getActivePlayerName()}...`
-          : 'Sign in with Discord to chat';
+          : 'Sign in to chat';
       } else {
         input.placeholder = signedIn
           ? `Message Ants & Uncles as ${getActivePlayerName()}... (/ commands, @ mention, # channel)`
-          : 'Sign in with Discord to chat in the main lobby';
+          : 'Sign in to chat in the main lobby';
       }
     }
     if (roomInput) {
@@ -2893,7 +2895,7 @@
       }
     }
     let statusText = signedIn
-      ? (reconnectingAuth ? (navigator.onLine === false ? 'Offline' : (state.wsReconnecting ? 'Reconnecting...' : 'Connecting...')) : 'Discord')
+      ? (reconnectingAuth ? (navigator.onLine === false ? 'Offline' : (state.wsReconnecting ? 'Reconnecting...' : 'Connecting...')) : (state.discordUser?.provider === 'local' ? 'Local account' : 'Discord'))
       : 'Guest';
     if (state.gameRunning) {
       statusText = (state.gameLaunchKind === 'spectate' || state.gameLaunchKind === 'replay') ? 'Spectating' : 'In Match';
@@ -8113,12 +8115,12 @@
 
   function describeHubError(code) {
     switch (String(code || '')) {
-      case 'login': return 'Sign in with Discord to send messages.';
+      case 'login': return 'Sign in to send messages.';
       case 'rate': return 'Slow down — you are sending messages too quickly.';
       case 'quota': return 'You reached your hourly or daily chat limit.';
       case 'muted': return 'You are currently muted in global chat.';
       case 'banned': return 'Your access to Ants & Uncles has been suspended.';
-      case 'young': return 'Your Discord account must be at least 7 days old to chat.';
+      case 'young': return 'Your account is too new to chat.';
       case 'long': return 'That message is too long.';
       case 'empty': return 'Cannot send an empty message.';
       case 'img': return 'You cannot post images in global chat right now.';
@@ -8827,7 +8829,7 @@
       if (signBackIn) {
         // Keep the reconnect guard during OAuth, including popup broadcast events.
         let signedIn = false;
-        try { signedIn = await handleDiscordLogin(); } catch (_err) {}
+        try { signedIn = await openAccountDialog(); } catch (_err) {}
         if (!signedIn) {
           retry.disabled = false;
           status.textContent = 'Sign-in did not finish. Please try again.';
@@ -9443,12 +9445,90 @@
     } catch (_err) {}
   }
 
-  async function handleDiscordLogin() {
-    const res = await platform.loginDiscord();
+  function openAccountDialog() {
+    const dialog = $('accountDialog');
+    if (dialog.open) return Promise.resolve(false);
+    const form = $('accountForm');
+    const error = $('accountError');
+    const login = $('accountLogin');
+    const create = $('accountRegister');
+    const submit = $('accountSubmit');
+    const discord = $('accountDiscord');
+    const cancel = $('accountCancel');
+    let registering = false;
+    let busy = false;
+
+    function mode(register) {
+      registering = register;
+      login.setAttribute('aria-pressed', String(!register));
+      create.setAttribute('aria-pressed', String(register));
+      form.elements.password.autocomplete = register ? 'new-password' : 'current-password';
+      form.elements.password.value = '';
+      $('accountHint').hidden = !register;
+      error.hidden = true;
+      submit.textContent = register ? 'Create Account' : 'Sign In';
+      form.elements.username.focus();
+    }
+    function pending(value) {
+      busy = value;
+      for (const control of [...form.elements, login, create, discord, cancel]) control.disabled = value;
+      submit.textContent = value ? 'Please wait?' : registering ? 'Create Account' : 'Sign In';
+    }
+    login.onclick = () => mode(false);
+    create.onclick = () => mode(true);
+    cancel.onclick = () => dialog.close();
+    dialog.oncancel = (e) => { if (busy) e.preventDefault(); };
+    dialog.onkeydown = (e) => e.stopPropagation();
+    dialog.showModal();
+    mode(false);
+    return new Promise((resolve) => {
+      let result = false;
+      dialog.onclose = () => {
+        form.reset();
+        resolve(result);
+      };
+      discord.onclick = () => {
+        result = platform.loginDiscord().then(finishLogin);
+        dialog.close();
+      };
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        if (busy) return;
+        pending(true);
+        error.hidden = true;
+        let response;
+        try {
+          response = await platform.loginLocal(registering, form.elements.username.value, form.elements.password.value);
+        } catch (_) {
+          response = { ok: false };
+        } finally {
+          pending(false);
+          form.elements.password.value = '';
+        }
+        if (response?.ok) {
+          result = finishLogin(response);
+          dialog.close();
+          return;
+        }
+        const messages = {
+          username: 'Choose a different username. Start and end with a letter or digit.',
+          password: 'Use a password of 12?128 characters.',
+          credentials: 'Incorrect username or password.',
+          taken: 'That username is taken. Try another.',
+          rate: 'Too many attempts. Wait a few minutes and try again.',
+        };
+        error.textContent = messages[response?.error] || 'Sign-in unavailable. Please try again later.';
+        error.hidden = false;
+        form.elements[response?.error === 'taken' || response?.error === 'username' ? 'username' : 'password'].focus();
+      };
+    });
+  }
+
+  function finishLogin(res) {
     if (res && res.ok) {
       if (res.devUser) state.devUser = res.devUser;
       markInitialAuthResolved(true);
-      showToast(res.devUser ? `Signed in as ${res.devUser}!` : 'Signed in with Discord!');
+      showToast(res.devUser ? `Signed in as ${res.devUser}!` : 'Signed in!');
       updateProfileHeader();
       if (state.activeView === 'lobby') renderLobbyView();
       connectGlobalChat();
@@ -11163,7 +11243,7 @@
     });
     $('chatTabGlobal').addEventListener('click', () => setActiveChatTab('global'));
     $('chatTabRoom').addEventListener('click', () => setActiveChatTab('room'));
-    $('btnDiscordLogin').addEventListener('click', handleDiscordLogin);
+    $('btnDiscordLogin').addEventListener('click', openAccountDialog);
     $('btnDiscordLogout').addEventListener('click', handleDiscordLogout);
     const adminBtn = $('btnAdminPanel');
     if (adminBtn) {
@@ -11391,7 +11471,7 @@
       if (state.ws && state.ws.readyState === WebSocket.OPEN && state.wsAuthenticated) {
         try { state.ws.send(JSON.stringify({ t: 'say', text })); } catch (_err) { showToast('Could not send message.', true); }
       } else if (state.wsConnected && !state.wsAuthenticated) {
-        appendGlobalChatLine('System', 'Sign in with Discord to send messages.', 'sys');
+        appendGlobalChatLine('System', 'Sign in to send messages.', 'sys');
       } else {
         appendGlobalChatLine('System', 'Chat is offline right now.', 'sys');
       }
@@ -11942,6 +12022,8 @@
           }
           if (actionParam === 'play') {
             modalsCtrl.openHostPrompt(null);
+          } else if (actionParam === 'signin') {
+            openAccountDialog();
           } else if (actionParam === 'settings') {
             modalsCtrl.openSettingsModal('appearance');
           } else if (actionParam === 'profile') {

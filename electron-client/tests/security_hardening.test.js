@@ -1380,3 +1380,107 @@ test('desktop viewer accepts only embedded player subframes and preserves isolat
   assert.deepEqual(headers('/play?replay=abc'), responseHeaders);
   assert.deepEqual(headers('/play?join=1&embed=1'), responseHeaders);
 });
+
+
+test('browser local login and registration use same-origin JSON and surface account errors', async () => {
+  const calls = [];
+  const win = {
+    location: new URL('https://example.org/'), URL, URLSearchParams, AbortSignal,
+    fetch: async (url, options) => {
+      calls.push({ url, options });
+      return calls.length === 1
+        ? { ok: true, json: async () => ({ ok: true }) }
+        : { ok: false, json: async () => ({ error: 'credentials' }) };
+    },
+  };
+  win.window = win;
+  require('vm').runInNewContext(readClient('renderer/platform_bridge.js'), win);
+  const api = win.AntsPlatform;
+  assert.equal((await api.loginLocal(true, 'Fern', 'test phrase with spaces')).ok, true);
+  assert.equal((await api.loginLocal(false, 'Fern', 'different test phrase')).error, 'credentials');
+  assert.deepEqual(calls.map(c => c.url), ['/hub/register', '/hub/login/local']);
+  assert.deepEqual(JSON.parse(calls[0].options.body), { username: 'Fern', password: 'test phrase with spaces' });
+  for (const { options } of calls) {
+    assert.equal(options.method, 'POST');
+    assert.equal(options.credentials, 'same-origin');
+    assert.equal(options.redirect, 'error');
+  }
+  assert.equal(typeof api.loginDiscord, 'function');
+});
+
+test('desktop local login only persists a valid hub cookie and returns no token', async () => {
+  const main = readClient('main.js');
+  const source = main.slice(main.indexOf('async function loginLocal('), main.indexOf('async function loginDiscord('));
+  const cookies = [];
+  const token = 'f'.repeat(32);
+  const context = {
+    getActiveServerUrl: () => 'https://example.org', URL, AbortSignal,
+    fetchHubSessionCookieHeader: async () => '',
+    session: { defaultSession: { cookies: { set: async c => cookies.push(c) } } },
+    fetch: async (url, options) => {
+      assert.equal(url, 'https://example.org/hub/login/local');
+      assert.equal(options.redirect, 'error');
+      return {
+        ok: true, json: async () => ({ ok: true }),
+        headers: { get: () => '__Host-ants_hub=' + token + '; Path=/; Max-Age=600; Secure; HttpOnly; SameSite=Strict' },
+      };
+    },
+  };
+  require('vm').runInNewContext(source, context);
+  const result = await context.loginLocal(false, 'Fern', 'test password');
+  assert.equal(JSON.stringify(result), '{"ok":true}');
+  assert.equal(cookies.length, 1);
+  assert.equal(cookies[0].value, token);
+  assert.ok(cookies[0].secure && cookies[0].httpOnly && cookies[0].sameSite === 'strict');
+  context.fetch = async () => ({ ok: false, json: async () => ({ error: 'credentials' }) });
+  assert.equal((await context.loginLocal(false, 'Fern', 'wrong password')).error, 'credentials');
+  assert.equal(cookies.length, 1);
+});
+
+test('shared sign-in dialog supports retry, account creation, Discord and guest cancellation', async () => {
+  const app = readClient('renderer/app.js');
+  const html = readClient('renderer/index.html');
+  const nodes = {};
+  const input = () => ({ value: '', focus() {}, setAttribute() {} });
+  for (const [, id] of html.matchAll(/id="(account[A-Za-z]+)"/g)) nodes[id] = input();
+  const dialog = nodes.accountDialog;
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; dialog.onclose(); };
+  const form = nodes.accountForm;
+  const username = input(), password = input();
+  form.elements = Object.assign([username, password, nodes.accountSubmit], { username, password });
+  form.reset = () => { username.value = password.value = ''; };
+  const calls = [];
+  const ctx = {
+    $: id => nodes[id],
+    platform: {
+      loginLocal: async (register, name, phrase) => {
+        calls.push([register, name, phrase]);
+        return register ? { ok: true } : { ok: false, error: 'credentials' };
+      },
+      loginDiscord: async () => { calls.push('discord'); return { ok: true }; },
+    },
+    finishLogin: result => result.ok,
+  };
+  require('vm').runInNewContext(app.slice(app.indexOf('function openAccountDialog()'), app.indexOf('function finishLogin(')), ctx);
+  const submitted = ctx.openAccountDialog();
+  username.value = 'Fern';
+  password.value = 'wrong test password';
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(dialog.open, true);
+  assert.equal(nodes.accountError.hidden, false);
+  assert.equal(password.value, '');
+  nodes.accountRegister.onclick();
+  assert.equal(password.autocomplete, 'new-password');
+  password.value = 'a new test password';
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(await submitted, true);
+  assert.equal(password.value, '');
+  const discord = ctx.openAccountDialog();
+  nodes.accountDiscord.onclick();
+  assert.equal(await discord, true);
+  const guest = ctx.openAccountDialog();
+  nodes.accountCancel.onclick();
+  assert.equal(await guest, false);
+  assert.deepEqual(calls, [[false, 'Fern', 'wrong test password'], [true, 'Fern', 'a new test password'], 'discord']);
+});

@@ -169,6 +169,78 @@ class LoginTest(unittest.TestCase):
 
 
 # ===================================================================================================================================================
+class LocalAccounts(LoginTest):
+    def submit(self, v, name="Maple123", password="a long test phrase", register=False, site="same-origin"):
+        headers = [("Origin", v.origin), ("Sec-Fetch-Site", site), ("X-Client-Address", v.address),
+                   ("Content-Type", "application/json"), ("Cookie", v.jar.header())]
+        body = json.dumps({"username": name, "password": password}).encode()
+        response = hc.request(v.port, "POST", "/hub/register" if register else "/hub/login/local", headers, body)
+        v.jar.update(response)
+        return response
+
+    def test_register_sign_in_logout_and_forget(self):
+        v = self.visitor()
+        response = self.submit(v, register=True)
+        self.assertEqual(response.status, 200, response.text())
+        self.assertRegex(response.get("set-cookie"), SESSION_COOKIE)
+        identity = v.call("GET", "/hub/me").json()
+        self.assertEqual(identity["you"]["provider"], "local")
+        self.assertEqual(identity["play"]["name"], "maple123")
+        account = self.rows()[0][1]
+        self.assertEqual(self.rows()[0][0], sha(v.session()))
+        self.assertEqual(self.submit(v, "MAPLE123", register=True).status, 409)
+        v.call("POST", "/hub/logout")
+        self.assertIsNone(v.call("GET", "/hub/me").json()["you"])
+        for name in ("maple123", "unknown"):
+            r = self.submit(v, name, "wrong test phrase")
+            self.assertEqual((r.status, r.json()), (401, {"error": "credentials"}))
+            self.assertFalse(v.session())
+        self.assertEqual(self.submit(v, "maple123").status, 200)
+        self.assertEqual(self.rows()[0][1], account)
+        self.assertEqual(v.call("GET", "/hub/me").json()["you"], identity["you"])
+        v.call("POST", "/hub/forget")
+        self.assertEqual(self.rows("local_accounts"), [])
+        self.assertEqual(self.submit(v).status, 401)
+
+    def test_oauth_coexists_and_registration_uses_unique_salts(self):
+        discord = self.member()
+        a, b = self.visitor(), self.visitor()
+        self.assertEqual(self.submit(a, self.user[1], register=True).status, 409)
+        self.assertEqual(self.submit(a, register=True).status, 200)
+        self.assertEqual(self.submit(b, "cedar123", register=True).status, 200)
+        first, second = self.rows("local_accounts")
+        self.assertNotEqual(first[2], second[2])
+        self.assertNotEqual(first[3], second[3])
+        self.assertEqual((len(first[2]), len(first[3])), (16, 32))
+        self.assertEqual(discord.call("GET", "/hub/me").json()["you"]["name"], self.user[1])
+        old = a.session()
+        self.assertEqual(a.login().status, 302)
+        self.assertNotIn(sha(old), [r[0] for r in self.rows()])
+
+    def test_persistent_session_socket_and_ban(self):
+        v = self.visitor()
+        self.assertEqual(self.submit(v, register=True).status, 200)
+        account = self.rows()[0][1]
+        self.assertEqual(self.socket(v).welcome["you"]["provider"], "local")
+        self.assertEqual(self.rig.call(self.rig.store.account_of_username, "..maple123"), account)
+        with hub_rig.Rig(db=self.rig.db, discord=self.fake) as reopened:
+            self.assertEqual(v.call("GET", "/hub/me", port=reopened.port).json()["you"]["name"], "maple123")
+            reopened.call(reopened.store.ban, account, OLD)
+        self.assertEqual(self.submit(v).status, 200)
+        self.assertIsNone(v.call("GET", "/hub/me").json()["play"]["name"])
+
+    def test_origin_validation_and_limits(self):
+        v = self.visitor()
+        self.assertEqual(self.submit(v, site="cross-site").status, 403)
+        for name, password in [("admin", "a long test phrase"), ("a b", "a long test phrase"), ("maple123", "short")]:
+            self.assertEqual(self.submit(v, name, password, True).status, 400)
+        self.assertEqual(self.submit(v, register=True).status, 429)
+        self.assertEqual(self.submit(self.visitor(), register=True).status, 200)
+        for _ in range(4):
+            self.assertEqual(self.submit(v, password="short").status, 400)
+        self.assertEqual(self.submit(v).status, 429)
+
+
 class TheStart(LoginTest):
     def test_it_sends_the_visitor_to_discord_with_a_state_and_a_cookie_for_it(self):
         v = self.visitor()

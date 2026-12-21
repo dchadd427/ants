@@ -581,6 +581,7 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                 )
                 ids = [int(r[0]) for r in cur.fetchall()]
                 cur.execute("DELETE FROM `sessions` WHERE `account` = %s", (account,))
+                cur.execute("DELETE FROM `local_accounts` WHERE `account` = %s", (account,))
                 cur.execute("DELETE FROM `profiles` WHERE `account` = %s", (account,))
                 cur.execute("DELETE FROM `pictures` WHERE `ref` = %s AND `show` != %s", (ref, SHOW_BLOCKED))
                 if cur.rowcount:
@@ -608,6 +609,19 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
         return ids
 
     # ---- profiles ------------------------------------------------------------------------------------
+
+    def local_credentials(self, username):
+        return self._fetchone("SELECT `account`, `salt`, `verifier` FROM `local_accounts` WHERE `username` = %s", (username,))
+
+    def create_local(self, username, account, salt, verifier):
+        with self._pool.transaction() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1 FROM `profiles` WHERE `username` = %s LIMIT 1", (username,))
+                if cur.fetchone():
+                    return False
+                cur.execute("INSERT IGNORE INTO `local_accounts` (`username`, `account`, `salt`, `verifier`) VALUES (%s, %s, %s, %s)",
+                            (username, account, salt, verifier))
+                return cur.rowcount == 1
 
     def set_profile(self, account, username, display, total):
         now = int(self.clock())

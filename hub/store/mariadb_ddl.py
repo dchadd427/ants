@@ -195,6 +195,20 @@ CREATE TABLE IF NOT EXISTS `modlog` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
     ),
     TableSpec(
+        name="local_accounts",
+        columns=("username", "account", "salt", "verifier"),
+        primary_key=("username",),
+        blob_columns=("salt", "verifier"),
+        lazy=True,
+        ddl="""CREATE TABLE IF NOT EXISTS `local_accounts` (
+    `username` VARCHAR(16) NOT NULL,
+    `account` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL UNIQUE,
+    `salt` BINARY(16) NOT NULL,
+    `verifier` BINARY(32) NOT NULL,
+    PRIMARY KEY (`username`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
+    ),
+    TableSpec(
         name="profiles",
         columns=("account", "username", "display", "pick", "updated"),
         primary_key=("account",),

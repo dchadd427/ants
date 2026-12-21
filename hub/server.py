@@ -526,6 +526,12 @@ class Hub:
                 return await self.image_page(request, reader, writer)
             if path == settingsdoor.PATH:
                 return await self.settings_page(request, reader, writer)
+            if path in ("/hub/register", "/hub/login/local"):
+                serve = getattr(self.sessions, "local_serve", None)
+                if serve is None:
+                    raise http.HttpError(404, "not_found")
+                writer.write(await serve(request, reader, self.address_of(request.headers, writer)))
+                return
             if path == CONFIRM_PATH:
                 return await self.confirm_page(request, reader, writer)
             if path in (activematchmod.WEB_PATH, activematchmod.DESKTOP_PATH):

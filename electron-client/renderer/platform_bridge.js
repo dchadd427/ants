@@ -1826,6 +1826,16 @@
         root.location.href = localUrl;
         return { ok: true, mode: 'browser', url: localUrl };
       },
+      async loginLocal(register, username, password) {
+        const response = await fetch(register ? '/hub/register' : '/hub/login/local', {
+          method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
+          cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password }), signal: AbortSignal.timeout(12000),
+        });
+        if (response.status === 429) return { ok: false, error: 'rate' };
+        const body = await response.json();
+        return { ok: response.ok && body.ok === true, error: body.error };
+      },
       async loginDiscord() {
         const popupUrl = `${WEB_SERVER_URL}/hub/login?next=popup`;
         const fallbackUrl = `${WEB_SERVER_URL}/hub/login?next=home`;
@@ -2242,6 +2252,7 @@
         typeof bridge.rejoinActiveMatch === 'function'
           ? bridge.rejoinActiveMatch(options)
           : Promise.resolve({ ok: false, error: 'Rejoin is unavailable.' }),
+      loginLocal: (register, username, password) => bridge.loginLocal(register, username, password),
       loginDiscord: () => (typeof bridge.loginDiscord === 'function' ? bridge.loginDiscord() : Promise.resolve({ ok: false })),
       logoutDiscord: () => (typeof bridge.logoutDiscord === 'function' ? bridge.logoutDiscord() : Promise.resolve({ ok: false })),
       openAdminPage: () =>

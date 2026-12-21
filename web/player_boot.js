@@ -688,11 +688,11 @@ function nameCheck(text) {
     return { ok: true, name: name };
 }
 var NAME_HINT = {
-    login: 'This is your Discord name. The other players see it.',
+    login: 'This is your account name. The other players see it.',
     nick: 'This is your nickname. The other players see it.',
     swap: ' The chat menu switches it between your display name and your username.',
     other: ' Your display name has characters that the game cannot show, so your username is used.',
-    guest: 'A guest cannot chat in the lobby or get messages. Log in with Discord to play under your own name.'
+    guest: 'A guest cannot chat in the lobby or get messages. Sign in to play under your own name.'
 };
 function runNameStep(ui, person, onDone) {
     var done = false, pressed = false, chosen = null, chosenPass = '', hide = ui.hide;

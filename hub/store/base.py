@@ -692,6 +692,14 @@ class StoreBase:
 
     # ---- profiles: who an account is, as its last login said ----
 
+    def local_credentials(self, username):
+        """Return (account, salt, verifier) or None. Never expose this row to clients."""
+        raise NotImplementedError
+
+    def create_local(self, username, account, salt, verifier):
+        """Atomically reserve a canonical username. Return False on a collision."""
+        raise NotImplementedError
+
     def set_profile(self, account, username, display, total):
         """Keep what a login of the account just said: its `username` (the key of the account for a moderator) and its `display` name ('' when it has none that may be shown). The account's
         pick stays as it was; a new profile picks the display name when there is one, else the username, and so does one that had no display name and now has one. At most `total` profiles are

@@ -2439,6 +2439,27 @@ button.ping-bars:focus-visible {
 }
 
 /* ==================== MODALS (SETTINGS, USERNAME, HOST PROMPT) ==================== */
+dialog.account-dialog { text-align: left; padding: clamp(18px, 5vw, 30px); }
+.account-dialog h2 { text-align: center; }
+.account-modes { display: flex; margin: 20px 0; border-bottom: 1px solid var(--border-gold); }
+.account-modes button {
+  flex: 1; padding: 10px 0; background: transparent; color: var(--text);
+  border: 0; border-bottom: 3px solid transparent; font: inherit; font-weight: 700; cursor: pointer;
+}
+.account-modes [aria-pressed="true"] { color: var(--gold); border-color: currentColor; }
+.account-dialog label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 16px; }
+.account-dialog input {
+  display: block; width: 100%; box-sizing: border-box; margin-top: 6px; padding: 10px 12px;
+  border: 1px solid var(--border-gold); border-radius: 8px; background: var(--glass-solid);
+  color: var(--text); font-size: 16px;
+}
+.account-dialog :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.account-dialog .btn-sm { width: 100%; justify-content: center; }
+.account-divider { display: flex; align-items: center; gap: 10px; margin: 10px 0; font-size: 13px; }
+.account-divider::before, .account-divider::after { content: ""; flex: 1; height: 1px; background: var(--border-gold); }
+#accountError { color: var(--red, #fa927e); }
+#accountCancel { margin-top: 8px; }
+
 dialog.moderation-dialog {
   position: fixed; inset: 0; margin: auto; width: min(420px, 92vw); max-height: 90dvh;
   padding: 26px; border-radius: 16px; text-align: center; overflow-wrap: anywhere;

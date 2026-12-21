@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('antsBridge', {
   uploadChatImage: (bytes) => ipcRenderer.invoke('hub:uploadImage', bytes),
   saveChatImage: (imgPath, suggestedName) => ipcRenderer.invoke('hub:saveChatImage', imgPath, suggestedName),
   openAdminWindow: () => ipcRenderer.invoke('hub:openAdminWindow'),
+  loginLocal: (register, username, password) => ipcRenderer.invoke('auth:loginLocal', register, username, password),
   loginDiscord: () => ipcRenderer.invoke('auth:loginDiscord'),
   logoutDiscord: () => ipcRenderer.invoke('auth:logoutDiscord'),
   checkForUpdates: () => ipcRenderer.invoke('updater:check'),

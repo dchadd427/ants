@@ -1469,7 +1469,7 @@ test('#518 kicked accounts stay signed out and disconnected until a deliberate s
       logoutDiscord: async () => calls.push('logout'),
       leaveOnlineGame: async () => calls.push('exit'),
     },
-    handleDiscordLogin: async () => { calls.push('login'); return true; },
+    openAccountDialog: async () => { calls.push('login'); return true; },
     disconnectGlobalChat: () => calls.push('disconnect'),
     clearOnlinePresenceOnDisconnect: () => { state.wsAuthenticated = false; },
     leaveLobby: () => calls.push('leave'),

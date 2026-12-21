@@ -1197,7 +1197,7 @@
           subEl.appendChild(doc.createTextNode('Signed in with '));
           const pill = doc.createElement('span');
           pill.className = 'ns-discord-pill';
-          pill.textContent = 'Discord';
+          pill.textContent = user.provider === 'local' ? 'a local account' : 'Discord';
           subEl.appendChild(pill);
         } else {
           subEl.textContent = 'Guest profile \u00b7 Saved locally on this device';

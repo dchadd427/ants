@@ -259,15 +259,15 @@
     {
       "id": "old_login_of_the_browser_stays",
       "file": "hub/login.py",
-      "old": "                dropped = bool(old_key and self.store.delete_session(old_key, kind=\"web\"))",
-      "new": "                dropped = False",
+      "old": "            dropped = bool(old_key and self.store.delete_session(old_key, kind=\"web\"))",
+      "new": "            dropped = False",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCookie"
     },
     {
       "id": "old_sockets_of_the_browser_stay",
       "file": "hub/login.py",
-      "old": "            if dropped_old:\n                self.hub.end_logins(session=old_key)",
-      "new": "            if dropped_old:\n                pass",
+      "old": "        if dropped:\n            self.hub.end_logins(session=old_key)",
+      "new": "        if dropped:\n            pass",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCookie"
     },
     {
@@ -1743,7 +1743,7 @@
     {
       "id": "the_login_makes_no_profile",
       "file": "hub/login.py",
-      "old": "            self.store.set_profile(account, name, display, self.limits.profiles_total)\n",
+      "old": "            self.store.set_profile(account, handle, display, self.limits.profiles_total)\n",
       "new": "",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheDisplayName tests.scripts.test_hub_login.TheTwoNamesAndTheModerators tests.scripts.test_hub_login.ThePickOnTheWire"
     },
@@ -1820,8 +1820,8 @@
     {
       "id": "the_login_hands_the_store_no_cap_on_profiles",
       "file": "hub/login.py",
-      "old": "self.store.set_profile(account, name, display, self.limits.profiles_total)",
-      "new": "self.store.set_profile(account, name, display, 10 ** 9)",
+      "old": "self.store.set_profile(account, handle, display, self.limits.profiles_total)",
+      "new": "self.store.set_profile(account, handle, display, 10 ** 9)",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCapOfProfiles"
     },
     {

@@ -475,6 +475,8 @@ class Store(StoreBase):
         of the logins are left in it (a reader that holds the file up leaves them there until a later look: `unsettled`)."""
         with self.transaction():
             ids = [r[0] for r in self.db.execute("SELECT id FROM lines WHERE account = ? AND (deleted = 0 OR del_seq > ?)", (account, int(since)))]
+            if self.has_local_accounts():
+                self.db.execute("DELETE FROM local_accounts WHERE account = ?", (account,))
             self.db.execute("DELETE FROM sessions WHERE account = ?", (account,))
             self.db.execute("DELETE FROM profiles WHERE account = ?", (account,))
             if self.db.execute("DELETE FROM pictures WHERE ref = ? AND show != ?", (self.ref(account), SHOW_BLOCKED)).rowcount:      # (a block stays, as a ban does, and holds no picture)
@@ -927,6 +929,24 @@ class Store(StoreBase):
             return True
 
     # ---- profiles -------------------------------------------------------------------------------------------------------------------------
+
+    def has_local_accounts(self):
+        return self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'local_accounts'").fetchone() is not None
+
+    def local_credentials(self, username):
+        if not self.has_local_accounts():
+            return None
+        return self.db.execute("SELECT account, salt, verifier FROM local_accounts WHERE username = ?", (username,)).fetchone()
+
+    def create_local(self, username, account, salt, verifier):
+        with self.transaction():
+            self.db.execute("""CREATE TABLE IF NOT EXISTS local_accounts (
+                username TEXT PRIMARY KEY, account TEXT NOT NULL UNIQUE, salt BLOB NOT NULL, verifier BLOB NOT NULL
+            )""")
+            if self.db.execute("SELECT 1 FROM profiles WHERE username = ?", (username,)).fetchone():
+                return False
+            return self.db.execute("INSERT OR IGNORE INTO local_accounts VALUES (?, ?, ?, ?)",
+                                   (username, account, salt, verifier)).rowcount == 1
 
     def set_profile(self, account, username, display, total):
         """What a login of the account just said: its username and its display name ('' for none that may be shown). The pick stays; a new profile, and one that had no display name and now

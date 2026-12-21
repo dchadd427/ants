@@ -270,10 +270,10 @@
         statsChip.appendChild(onlineWrap);
         right.appendChild(statsChip);
 
-        var loginBtn = makeEl(doc, 'button', 'btn-sm btn-discord hidden', 'Sign in with Discord');
+        var loginBtn = makeEl(doc, 'button', 'btn-sm btn-discord hidden', 'Sign In');
         loginBtn.id = 'btnDiscordLogin';
         loginBtn.type = 'button';
-        loginBtn.setAttribute('title', 'Sign in with Discord');
+        loginBtn.setAttribute('title', 'Sign In');
         right.appendChild(loginBtn);
 
         var pill = makeEl(doc, 'a', 'profile-pill');
@@ -307,7 +307,7 @@
         var logoutBtn = makeEl(doc, 'button', 'btn-sm btn-ghost btn-signout hidden', 'Sign Out');
         logoutBtn.id = 'btnDiscordLogout';
         logoutBtn.type = 'button';
-        logoutBtn.setAttribute('title', 'Sign out of Discord');
+        logoutBtn.setAttribute('title', 'Sign out');
         right.appendChild(logoutBtn);
 
         topnav.appendChild(left);
@@ -837,7 +837,7 @@
                         avatarEl.textContent = initial;
                     }
                 }
-                if (isSiteMode && profileSub) profileSub.textContent = 'Discord';
+                if (isSiteMode && profileSub) profileSub.textContent = you.provider === 'local' ? 'Local account' : 'Discord';
                 if (isSiteMode && profilePill) {
                     profilePill.setAttribute('title', 'Edit Name & Clan Tag');
                     profilePill.setAttribute('aria-label', 'Edit Name & Clan Tag');
@@ -873,8 +873,7 @@
 
         function fallbackLoginUrl() {
             if (pageKind === 'admin') return '/hub/login?next=admin';
-            if (pageKind === 'matches') return '/hub/login?next=matches';
-            return '/hub/login?next=home';
+            return '/?action=signin';
         }
 
         if (loginBtn) {
@@ -886,7 +885,7 @@
                 var popup = null;
                 try {
                     if (typeof win.open === 'function') {
-                        popup = win.open('/hub/login?next=home', 'antsDiscordLogin', 'width=520,height=680,noopener=no');
+                        popup = win.open('/?action=signin', 'antsAccountLogin', 'width=520,height=680,noopener=no');
                     }
                 } catch (e) { popup = null; }
                 if (!popup && win.location && typeof win.location.assign === 'function') {

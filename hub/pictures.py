@@ -28,7 +28,7 @@ import re
 import secrets
 import zlib
 
-from . import discord as discordmod, http, limits as limitmod, pseudo
+from . import config, discord as discordmod, http, limits as limitmod, pseudo
 from .store import StoreError
 from .store.base import SHOW_BLOCKED, SHOW_OFF, SHOW_ON
 
@@ -335,6 +335,8 @@ class Pictures:
     def allowed(self, account):
         """Whether Discord may be looked at, or a copy made, for the account now: its picture is on (not switched off, not hidden by the operator), it is not banned and it has a login (no login, no picture:
         a person who is not logged in is never looked up, whatever asked). Asked again right before every call to Discord, because the request may have waited."""
+        if config.LOCAL_ID.fullmatch(account):
+            return False
         return self.store.picture_state(account) == SHOW_ON and not self.store.is_banned(account) and self.store.has_login(account)
 
     def settle(self, account, avatar, key):

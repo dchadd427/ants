@@ -2938,6 +2938,38 @@ function getCleanChromeUserAgent() {
   );
 }
 
+// Use the same Chromium cookie jar as OAuth. Never send a token back over IPC.
+async function loginLocal(register, username, password) {
+  if (typeof register !== 'boolean' || typeof username !== 'string' || typeof password !== 'string' ||
+      username.length > 16 || password.length > 256) return { ok: false };
+  try {
+    const base = new URL(getActiveServerUrl());
+    if (base.protocol !== 'https:') return { ok: false };
+    const cookie = await fetchHubSessionCookieHeader(base.origin);
+    const response = await fetch(base.origin + (register ? '/hub/register' : '/hub/login/local'), {
+      method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(12000),
+      headers: {
+        'Content-Type': 'application/json', Origin: base.origin, 'Sec-Fetch-Site': 'same-origin',
+        ...(cookie ? { Cookie: cookie } : {}),
+      },
+      body: JSON.stringify({ username, password }),
+    });
+    if (response.status === 429) return { ok: false, error: 'rate' };
+    const body = await response.json();
+    if (!response.ok || body.ok !== true) return { ok: false, error: body.error };
+    const match = /^__Host-ants_hub=([a-f0-9]{32}); Path=\/; Max-Age=(\d+); Secure; HttpOnly; SameSite=Strict$/i
+      .exec(response.headers.get('set-cookie') || '');
+    if (!match) return { ok: false };
+    await session.defaultSession.cookies.set({
+      url: base.origin, name: '__Host-ants_hub', value: match[1], path: '/',
+      secure: true, httpOnly: true, sameSite: 'strict', expirationDate: Date.now() / 1000 + Number(match[2]),
+    });
+    return { ok: true };
+  } catch (_) {
+    return { ok: false };
+  }
+}
+
 async function loginDiscord() {
   const baseUrl = getActiveServerUrl();
   let targetOrigin = '';
@@ -3720,6 +3752,10 @@ function registerIpcHandlers() {
   ipcMain.handle('hub:openAdminWindow', (event) => {
     assertAuthorizedIpc(event);
     return openAdminWindow();
+  });
+  ipcMain.handle('auth:loginLocal', (event, register, username, password) => {
+    assertAuthorizedIpc(event);
+    return loginLocal(register, username, password);
   });
   ipcMain.handle('auth:loginDiscord', (event) => {
     assertAuthorizedIpc(event);

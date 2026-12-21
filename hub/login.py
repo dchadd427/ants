@@ -28,7 +28,7 @@ import re
 import secrets
 import urllib.parse
 
-from . import config, discord as discordmod, gamedoor, http, limits as limitmod, pictures as picturesmod, session, text
+from . import config, discord as discordmod, gamedoor, http, limits as limitmod, pictures as picturesmod, nickrules, session, text
 from .store import StoreError
 
 COOKIE = "__Host-ants_hub"                  # the login: a random 128-bit value, Path=/, Secure, HttpOnly, SameSite=Strict (only its SHA-256 is kept)
@@ -193,6 +193,9 @@ class DiscordLogin(session.Sessions):
         hub.chat.pictures = self.pictures
         hub.chat.roles.on_avatar, hub.chat.roles.on_absent = self.pictures.refresh, self.pictures.absent       # (the roles' check hands over the picture code that it sees, and who is not in the server)
         self.rate_login = limitmod.RateByAddress(self.limits.login_burst, self.limits.login_refill_seconds)
+        self.rate_local = limitmod.RateByAddress(8, 10)
+        self.rate_register = limitmod.RateByAddress(3, 300)
+        self.hash_slots = asyncio.Semaphore(2)
         self.rate_callback = limitmod.RateByAddress(self.limits.login_burst, self.limits.login_refill_seconds)
         self.rate_session = limitmod.RateByAddress(self.limits.session_burst, self.limits.session_refill_seconds)
         self.rate_desktop_start = limitmod.RateByAddress(self.limits.desktop_start_burst, self.limits.desktop_start_refill_seconds)
@@ -213,14 +216,14 @@ class DiscordLogin(session.Sessions):
 
     def forget_idle(self, now, wall):
         """Called by the hub's clock once a minute: the buckets that are full again, and the logins that were started and never finished."""
-        for rate in (self.rate_login, self.rate_callback, self.rate_session, self.rate_desktop_start, self.rate_desktop_poll):
+        for rate in (self.rate_local, self.rate_register, self.rate_login, self.rate_callback, self.rate_session, self.rate_desktop_start, self.rate_desktop_poll):
             rate.forget_idle(now)
         self.sweep(wall)
         self.sweep_desktop(wall)
         self.pictures.forget_idle(now)
 
     async def forget_idle_async(self, now, wall):
-        for rate in (self.rate_login, self.rate_callback, self.rate_session, self.rate_desktop_start, self.rate_desktop_poll):
+        for rate in (self.rate_local, self.rate_register, self.rate_login, self.rate_callback, self.rate_session, self.rate_desktop_start, self.rate_desktop_poll):
             rate.forget_idle(now)
         self.sweep(wall)
         await self.sweep_desktop_async(wall)
@@ -279,6 +282,8 @@ class DiscordLogin(session.Sessions):
         days = self.cfg.min_account_days
         if days <= 0:
             return False
+        if config.LOCAL_ID.fullmatch(account):
+            return self.store.clock() - int(account[1:11]) < days * 86400
         made = (int(account) >> 22) + DISCORD_EPOCH_MS
         return self.store.clock() * 1000 - made < days * 86400 * 1000
 
@@ -299,6 +304,10 @@ class DiscordLogin(session.Sessions):
         scope = kind or "web"
         account, username, expires = row
         young = self.young(account)
+        if config.LOCAL_ID.fullmatch(account):
+            # Consecutive dots cannot occur in a Discord handle. Keep moderation
+            # keys distinct even if someone later adopts the same Discord name.
+            return session.Identity(account, username, young, key, expires, ".." + username, kind=scope)
         profile = self.store.profile(account)
         if profile is None or not text.valid_name(profile.username):
             return session.Identity(account, username, young, key, expires, kind=scope)          # (a login from before profiles were kept: the username, as it always was)
@@ -515,6 +524,8 @@ class DiscordLogin(session.Sessions):
         if not config.ACCOUNT_ID.match(account) or not text.valid_name(name):
             self.log.event("login_failed", kind="name", tag=self.log.tag(address))
             return self.page("name", back, gone)
+        if config.LOCAL_ID.fullmatch(account) or name.startswith(".."):
+            return self.page("name", back, gone)
         if text.reserved(name):
             self.log.event("login_failed", kind="reserved", tag=self.log.tag(address))
             return self.page("reserved", back, gone)
@@ -524,16 +535,7 @@ class DiscordLogin(session.Sessions):
         old = cookies.get(COOKIE) if not desktop_poll_key else None
         old_key = digest(old) if (old and VALUE.match(old)) else None
         try:
-            def _save_login():
-                fresh_acc = self.store.profile(account) is None                       # (no profile yet: a person who logs in for the first time, one more for the counter's sign-ups: a number, nothing else; a person who used Forget me has no profile and counts again, docs/ANALYTICS.md)
-                self.store.set_profile(account, name, display, self.limits.profiles_total)
-                self.store.add_session(digest(value), account, name, self.limits.session_seconds, self.limits.sessions_per_account, self.limits.sessions_total, kind=kind)
-                dropped = bool(old_key and self.store.delete_session(old_key, kind="web"))
-                return fresh_acc, dropped
-            fresh, dropped_old = await self.hub.run_db(_save_login)
-            if dropped_old:
-                self.hub.end_logins(session=old_key)
-                await self.sync_pictures_async()                                      # (the old login may have been another account's last: its picture went with it)
+            fresh = await self.save_login(account, name, display, value, kind, old_key)
         except StoreError as e:
             self.log.event("login_failed", kind="database", error=type(e).__name__)
             return self.page("unavailable", back, gone)
@@ -556,11 +558,102 @@ class DiscordLogin(session.Sessions):
         if fresh and self.hub.analytics.collector is not None:
             await self.hub.run_analytics(self.hub.analytics.collector.signup)
         await self.pictures.offer_async(account, avatar)                              # (the picture is fetched after this answer, in the background: it never delays or fails a login)
-        session_cookie = cookie_line(COOKIE, value, int(self.limits.session_seconds), "Strict")
+        session_cookie = self.session_cookie(value)
         if kept[1] == "popup":
             return http.response(200, headers=list(POPUP_DONE_HEADERS) + [("Set-Cookie", session_cookie), ("Set-Cookie", gone[0])], page=POPUP_DONE_HTML)
         return http.response(302, headers=[("Location", back), ("Referrer-Policy", "no-referrer"), ("Set-Cookie", session_cookie),
                                            ("Set-Cookie", gone[0])])
+
+    def session_cookie(self, value):
+        return cookie_line(COOKIE, value, int(self.limits.session_seconds), "Strict")
+
+    async def save_login(self, account, name, display, value, kind, old_key, credentials=None):
+        def save():
+            local = credentials is not None
+            # Recheck after hashing so a concurrent Forget cannot revive a login.
+            if local and self.store.local_credentials(name) != credentials:
+                return None
+            fresh = self.store.profile(account) is None
+            handle = ".." + name if local else name
+            self.store.set_profile(account, handle, display, self.limits.profiles_total)
+            self.store.add_session(digest(value), account, name, self.limits.session_seconds,
+                                   self.limits.sessions_per_account, self.limits.sessions_total, kind=kind)
+            dropped = bool(old_key and self.store.delete_session(old_key, kind="web"))
+            return fresh, dropped
+
+        result = await self.hub.run_db(save)
+        if result is None:
+            return None
+        fresh, dropped = result
+        if dropped:
+            self.hub.end_logins(session=old_key)
+            await self.sync_pictures_async()
+        return fresh
+
+    async def local_serve(self, request, reader, address):
+        if request.method != "POST":
+            return self.fail(405, "method", {"Allow": "POST"})
+        if "?" in request.path or "transfer-encoding" in request.headers:
+            return self.fail(400, "body")
+        if not self.same_origin(request, True):
+            return self.fail(403, "origin")
+        if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return self.fail(415, "body")
+        length = request.headers.get("content-length", "")
+        if not DIGITS.fullmatch(length) or not 0 < int(length) <= 2048:
+            return self.fail(400, "body")
+        register = request.path == "/hub/register"
+        now = self.hub.clock()
+        if not self.rate_local.take(address, now) or (register and not self.rate_register.take(address, now)):
+            return self.fail(429, "rate")
+        try:
+            raw = await asyncio.wait_for(reader.readexactly(int(length)), self.limits.handshake_seconds)
+            data = json.loads(raw.decode("utf-8"), object_pairs_hook=no_duplicate_keys)
+            if not isinstance(data, dict) or set(data) != {"username", "password"}:
+                return self.fail(400, "body")
+            name, password = data["username"], data["password"]
+            if not isinstance(name, str) or not name.isascii() or not text.valid_name(name.lower()):
+                return self.fail(400, "username")
+            name = name.lower()
+            if register and nickrules.check_nickname(name)[1]:
+                return self.fail(400, "username")
+            if not isinstance(password, str) or not 12 <= len(password) <= 128 or not password.strip():
+                return self.fail(400, "password")
+            encoded = password.encode("utf-8")
+        except (asyncio.IncompleteReadError, asyncio.TimeoutError, ValueError, RecursionError):
+            return self.fail(400, "body")
+
+        try:
+            row = None if register else await self.hub.run_db(self.store.local_credentials, name)
+            salt = row[1] if row else secrets.token_bytes(16)
+            # Unknown users do the same work. Bound memory even on cancellation.
+            if self.hash_slots.locked():
+                return self.fail(503, "busy")
+            await self.hash_slots.acquire()
+            task = asyncio.create_task(asyncio.to_thread(hashlib.scrypt, encoded, salt=salt,
+                                                         n=32768, r=8, p=3, maxmem=48 << 20, dklen=32))
+            task.add_done_callback(lambda _: self.hash_slots.release())
+            verifier = await asyncio.shield(task)
+            if register:
+                account = "9%010d%09d" % (int(self.store.clock()), secrets.randbelow(10**9))
+                if (await self.hub.run_db(self.store.nick_owner, text.squash(name)) or
+                        not await self.hub.run_db(self.store.create_local, name, account, salt, verifier)):
+                    return self.fail(409, "taken")
+                row = (account, salt, verifier)
+            elif not hmac.compare_digest(verifier, row[2] if row else bytes(32)) or not row:
+                return self.fail(401, "credentials")
+
+            value = secrets.token_hex(16)
+            old = cookies_of(request.headers.get("cookie", "")).get(COOKIE)
+            old_key = digest(old) if old and VALUE.match(old) else None
+            if await self.save_login(row[0], name, "", value, "web", old_key, row) is None:
+                return self.fail(401, "credentials")
+        except (StoreError, MemoryError, ValueError):
+            return self.fail(503, "busy")
+        if register and self.hub.analytics.collector is not None:
+            await self.hub.run_analytics(self.hub.analytics.collector.signup)
+        cookie = self.session_cookie(value)
+        return http.response(200, {"ok": True}, [("Set-Cookie", cookie)])
 
     def display_of(self, shown, username):
         """The display name to keep for what Discord said of it: what text.clean_shown makes of it, and none when that is the username itself (there is nothing to choose between). It never fails

@@ -134,7 +134,7 @@ class Roles:
 
     def knows(self, account):
         """Whether the account's role is known now (the owner's always is; anybody else's on an answer within the belief): what tells `no role` from `not known just now`."""
-        if self.owner and account == self.owner:
+        if config.LOCAL_ID.fullmatch(account) or (self.owner and account == self.owner):
             return True
         entry = self.entries.get(account)
         return entry is not None and entry.ok_at is not None and self.clock() - entry.ok_at <= self.grace
@@ -146,6 +146,8 @@ class Roles:
             return True
         now = self.clock()
         for account in accounts:
+            if config.LOCAL_ID.fullmatch(account):
+                continue
             if self.owner and account == self.owner:
                 continue
             entry = self.entries.get(account)
@@ -156,7 +158,7 @@ class Roles:
     async def confirm(self, accounts):
         """True when every one of `accounts` has a fresh answer (see `fresh`) now, after an urgent lookup of those that had not: the lookups go to the front of the queue and are one at a time like all of
         them. False (fail closed) when one cannot be had within `roles_urgent_seconds`, whatever the reason (Discord down, slow, busy, refusing: the roles are paused, which is told at once)."""
-        accounts = [a for a in dict.fromkeys(accounts)]
+        accounts = [a for a in dict.fromkeys(accounts) if not config.LOCAL_ID.fullmatch(a)]
         if self.fresh(accounts):
             return True
         if self.task is None or self.clock() < self.pause_until:
@@ -216,6 +218,8 @@ class Roles:
 
     def want(self, account):
         """A socket of `account` was let in: its role is asked at the front of the queue, unless an answer that is young is already known."""
+        if config.LOCAL_ID.fullmatch(account):
+            return
         if not self.on or (self.owner and account == self.owner):
             return
         now = self.clock()

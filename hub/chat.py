@@ -38,7 +38,7 @@ import math
 import os
 import re
 
-from . import PROTOCOL, admin as adminmod, commands as commandsmod, follows as followsmod, images as imagesmod, messages as messagesmod, nicknames as nicknamesmod, people as peoplemod, presence as presencemod, pseudo, reactions as reactionsmod, session as sessionmod, text as textrules, whispers as whispersmod
+from . import PROTOCOL, config, admin as adminmod, commands as commandsmod, follows as followsmod, images as imagesmod, messages as messagesmod, nicknames as nicknamesmod, people as peoplemod, presence as presencemod, pseudo, reactions as reactionsmod, session as sessionmod, text as textrules, whispers as whispersmod
 from .commands import NEEDS, RANK
 from .limits import AccountLimits, RateByAccount, TokenBucket
 from .store import PICKS, StoreError
@@ -299,6 +299,8 @@ class Chat:
         or "username") and `other` (the name that it is not shown by). Nothing else."""
         role = self.roles.role_of(who.account_id)
         you = {"name": who.name, "mod": role != "none", "role": role, "k": self.key_of(who.account_id)}
+        if config.LOCAL_ID.fullmatch(who.account_id):
+            you["provider"] = "local"
         if who.nick:
             you.update(self.nicknames.state_of_row(nick_row) if nick_row is not _UNSET else self.nicknames.state(who))       # (the nickname and the tag, when each was set and when it may change again: hub/nicknames.py)
         if who.other:

@@ -10,6 +10,8 @@ from . import limits as limitmod, shards as shardsmod
 from .store import mariadb_conn
 
 ACCOUNT_ID = re.compile(r"[1-9][0-9]{0,19}\Z")           # a Discord id: digits, no leading zero
+# Local IDs remain decimal hub keys but exceed the unsigned 64-bit Discord range.
+LOCAL_ID = re.compile(r"9[0-9]{19}\Z")
 CLIENT_ID = re.compile(r"[0-9]{5,30}\Z")                 # the number of the Discord application
 CLIENT_SECRET = re.compile(r"[\x21-\x7e]{8,256}\Z")      # printable characters, no blank
 BOT_TOKEN = re.compile(r"[A-Za-z0-9._-]{30,200}\Z")        # a bot's token is one plain word; one that is not is not Discord's, and is never put in a header
