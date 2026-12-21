@@ -268,7 +268,7 @@ void run_team_tests() {
         const FillPlan ehm(std::array<FillLevel, 4>{FillLevel::None, FillLevel::Easy, FillLevel::Hard, FillLevel::Medium});
         const FillPlan eh(std::array<FillLevel, 4>{FillLevel::None, FillLevel::None, FillLevel::Easy, FillLevel::Hard});
         const FillPlan medium_for_others(std::array<FillLevel, 4>{FillLevel::None, FillLevel::Medium, FillLevel::Medium, FillLevel::Medium});
-        // nothing to say: the original's prompt stands
+        // nothing to say: the Ready prompt stands
         ASSERT_TRUE(NetGame::start_prompt_texts(none, ffa, room_with({0}), false).empty());
         ASSERT_TRUE(NetGame::start_footer(none, ffa, room_with({0}), false).empty());
         ASSERT_TRUE(NetGame::start_prompt_texts(FillPlan(std::array<FillLevel, 4>{FillLevel::Hard, FillLevel::None, FillLevel::None, FillLevel::None}), ffa, room_with({0, 1, 2, 3}), false).empty());     // (a level for the seat of a person asks for nothing now)
@@ -338,7 +338,7 @@ void run_team_tests() {
             host.net.set_fill_bots(FillPlan());
             host.net.set_start_teams(sim::StartTeams{});
             t.run(100);
-            ASSERT_EQ(host.net.status_text(), std::string(sim::strings::text(sim::strings::kPressStart)));      // nothing chosen: the original's prompt
+            ASSERT_EQ(host.net.status_text(), std::string(sim::strings::text(sim::strings::kPressStart)));      // nothing chosen: the Ready prompt
             ASSERT_TRUE(host.net.prompt_texts().empty());
         }
     } TEST_END();

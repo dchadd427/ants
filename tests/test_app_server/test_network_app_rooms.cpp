@@ -965,13 +965,13 @@ void run_room_chat_ui_tests() {
         fog_app.quit();
     } TEST_END();
 
-    TEST_CASE("N5.52 The Status Line Of A Setup Screen That Can START With Bots Says What START Will Do: \"Press START: the empty seats get Medium bots.\" For The Leader Of A Server's Room And The Host Of A Room On The Local Network With A Fill Level, The Original's Prompt Without One, \"Fog of War is on, so START seats no bots.\" In A Room With Fog; A Guest Keeps Its Own Line") {
+    TEST_CASE("N5.52 The Status Line Of A Setup Screen That Can START With Bots Says What START Will Do: \"Press START: the empty seats get Medium bots.\" For The Leader Of A Server's Room And The Host Of A Room On The Local Network With A Fill Level, The Ready Prompt Without One, \"Fog of War is on, so START seats no bots.\" In A Room With Fog; A Guest Keeps Its Own Line") {
         // the text as a function
         ASSERT_EQ(net::NetGame::start_prompt(net::FillLevel::Medium, false), std::string("Press START: the empty seats get Medium bots."));
         ASSERT_EQ(net::NetGame::start_prompt(net::FillLevel::Easy, false), std::string("Press START: the empty seats get Easy bots."));
         ASSERT_EQ(net::NetGame::start_prompt(net::FillLevel::Hard, false), std::string("Press START: the empty seats get Hard bots."));
         ASSERT_EQ(net::NetGame::start_prompt(net::FillLevel::Hard, true), std::string("Press START: the empty seats get Hard bots."));
-        ASSERT_EQ(net::NetGame::start_prompt(net::FillLevel::None, false), std::string("Press START when all players' thumbs have appeared."));
+        ASSERT_EQ(net::NetGame::start_prompt(net::FillLevel::None, false), std::string("Press START MATCH when all players are Ready."));
         {   // the leader of a server's room, and a guest of it
             Server server;
             ASSERT_TRUE(server.make_room("PROMPT-1", 4));
@@ -989,7 +989,7 @@ void run_room_chat_ui_tests() {
             ASSERT_EQ(app.map_select().room().status, std::string("Press START: the empty seats get Hard bots."));
             app.set_fill_bots(net::FillLevel::None);
             hall.step(30);
-            ASSERT_EQ(app.map_select().room().status, std::string("Press START when all players' thumbs have appeared."));
+            ASSERT_EQ(app.map_select().room().status, std::string("Press START MATCH when all players are Ready."));
             app.set_fill_bots(net::FillLevel::Easy);
             ASSERT_TRUE(bob.net.join("127.0.0.1", server.port(), "Bob", 255, "PROMPT-1"));
             ASSERT_TRUE(hall.until([&]() { return bob.net.phase() == net::NetGame::Phase::Room; }, 8000));
@@ -1031,7 +1031,7 @@ void run_room_chat_ui_tests() {
             ASSERT_EQ(app.map_select().room().status, std::string("Press START: the empty seats get Medium bots."));
             app.set_fill_bots(net::FillLevel::None);
             for (int i = 0; i < 20; ++i) app.pump_network(0.010f);
-            ASSERT_EQ(app.map_select().room().status, std::string("Press START when all players' thumbs have appeared."));
+            ASSERT_EQ(app.map_select().room().status, std::string("Press START MATCH when all players are Ready."));
             app.quit();
         }
     } TEST_END();
@@ -1493,7 +1493,7 @@ void run_room_chat_ui_tests() {
             v.status = net_cut.substr(0, net::NetGame::kStatusNoticeChars - 3) + "...";
             ASSERT_TRUE(fits(MS::status_lines(r, v)));
         }
-        {   // a text that is cut ends in "..." and keeps its beginning; one that fits is untouched (and is what the original's prompt was)
+        {   // a text that is cut ends in "..." and keeps its beginning; one that fits is untouched
             MS::RoomView v;
             v.networked = true;
             v.status = "Bob: " + std::string(100, 'W');
@@ -1501,13 +1501,13 @@ void run_room_chat_ui_tests() {
             ASSERT_EQ(got.size(), size_t{2});
             ASSERT_TRUE(got[0].rfind("Bob:", 0) == 0);
             ASSERT_EQ(got[1].substr(got[1].size() - 3), std::string("..."));
-            v.status = "Press START when all players' thumbs have appeared.";
+            v.status = "Press START MATCH when all players are Ready.";
             const std::vector<std::string> original = MS::status_lines(r, v);
             ASSERT_TRUE(!original.empty() && original.size() <= 2 && original == wrap_label_text(r, v.status, MS::STATUS_W, FontSize::Px14));
             v.status = "hi";
             ASSERT_EQ(MS::status_lines(r, v), (std::vector<std::string>{"hi"}));
             v.status.clear();
-            ASSERT_EQ(MS::status_lines(r, v), original);                                       // an empty status is the original's prompt
+            ASSERT_EQ(MS::status_lines(r, v), original);                                       // an empty status uses the Ready prompt
         }
         {   // the blink moves nothing: the got are the same on and off, apart from the caret's own character
             MS::RoomView v;

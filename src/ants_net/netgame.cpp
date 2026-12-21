@@ -461,7 +461,7 @@ StartFacts start_facts(const FillPlan& plan, const sim::StartTeams& teams, const
 }  // namespace
 
 // The plan of a START in one line: the bots that it seats (the one level of the empty seats, or each seat's own) and the teams, longest way first. A room whose START seats nothing and makes no teams has
-// no line of its own: the original's prompt stands.
+// no line of its own: the Ready prompt stands.
 std::vector<std::string> NetGame::start_prompt_texts(const FillPlan& plan, const sim::StartTeams& teams, const RoomMsg& room, bool fog, bool room_teams) {
     const StartFacts f = start_facts(plan, teams, room, fog);
     struct Part {
