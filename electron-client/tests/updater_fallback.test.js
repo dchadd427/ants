@@ -356,7 +356,7 @@ test('bottom-right legal footer includes clickable version shortcut wired to che
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
   const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
   const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'styles.css'), 'utf8');
-  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'client_updater.js'), 'utf8');
 
   const footerMatch = html.match(/<footer class="legal-links-bar"[\s\S]*?<\/footer>/);
   assert.ok(footerMatch, 'Expected legal-links-bar footer in index.html');
@@ -380,7 +380,7 @@ test('Electron legal/privacy/terms links open in default browser via guarded she
   const mainJs = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
   const preloadJs = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
   const bridgeJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'platform_bridge.js'), 'utf8');
-  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'desktop_handoff.js'), 'utf8');
 
   for (const legalUrl of [
     'https://play.playants.org/legal',
@@ -398,7 +398,7 @@ test('Electron legal/privacy/terms links open in default browser via guarded she
   assert.match(bridgeJs, /openExternal:\s*\(url\)\s*=>/);
   assert.match(appJs, /function syncLegalLinks\(/);
   assert.match(appJs, /syncLegalLinks\(\);/);
-  assert.match(appJs, /platform\.openExternal\(targetUrl\)/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8'), /platform\.openExternal\(targetUrl\)/);
 });
 
 test('Issue #45: web client shows clean web version info without Electron dev fallback or Check for Updates button', async () => {
@@ -406,7 +406,7 @@ test('Issue #45: web client shows clean web version info without Electron dev fa
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
   const bridgeSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'platform_bridge.js'), 'utf8');
   const modalsSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'ui_modals.js'), 'utf8');
-  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'client_updater.js'), 'utf8');
 
   // 1. Web platform_bridge.checkForUpdates returns status: 'web' (not 'dev')
   const webRoot = {

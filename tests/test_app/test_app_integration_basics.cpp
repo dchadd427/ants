@@ -2047,9 +2047,7 @@ void run_suite_9_gameplay_mechanics_and_options() {
         ASSERT_EQ(app.audio_mixer().active_channel_count(), before + 1);
     } TEST_END();
 
-    // ---- the music of the original: one MCI sequencer device (0x100e627 .. 0x100e8cc). The intro plays once; every piece that ends is followed by a random in-game piece (never the one
-    // before), also on the setup screen; a match start, the activation of the program and the release of the music slider start a random piece; the deactivation of the program and the
-    // end of a match close the device, and a closed device is not started by anything else ---------------------------------------------------------------------------------------
+    // Music transitions and continuous playback across settings and focus changes.
     TEST_CASE("9.8 Music: The Intro Plays Once, Then Random In-Game Pieces Follow, Never The Same Twice In A Row, Also On The Setup Screen (MM_MCINOTIFY 0x100e8cc)") {
         Application app;
         ApplicationConfig cfg;
@@ -2076,29 +2074,32 @@ void run_suite_9_gameplay_mechanics_and_options() {
         ASSERT_EQ(static_cast<int>(app.state()), static_cast<int>(AppState::MapSelect));   // the setup screen all the time
     } TEST_END();
 
-    TEST_CASE("9.9 Music: Deactivating The Program Closes It, Activating It Starts A New Random Piece; A Closed Music Is Not Started By The Activation (0x100e875 .. 0x100e8bc)") {
+    TEST_CASE("9.9 Music: focus loss and regain keep decoding the same track") {
         Application app;
         ApplicationConfig cfg;
         cfg.headless = true;
         cfg.start_in_map_select = true;
         ASSERT_TRUE(app.init(cfg));
         auto& mixer = app.audio_mixer();
-        ASSERT_TRUE(mixer.is_music_playing());
-        app.set_app_active(false);                                                // WM_ACTIVATEAPP(false): `close AntsMidi`
-        ASSERT_FALSE(mixer.is_music_playing());
-        app.update_music(0.016f);
-        ASSERT_FALSE(mixer.is_music_playing());                                   // the closed device does not play on
-        app.set_app_active(true);                                                 // a NEW random piece, not the intro again
-        ASSERT_TRUE(mixer.is_music_playing());
-        const std::string piece = mixer.music_filepath();
-        ASSERT_TRUE(piece.find("INTRO") == std::string::npos);
-        // a second deactivation / activation pair: again a new piece
-        app.set_app_active(false);
-        app.set_app_active(false);                                                // (a repeated event changes nothing)
-        ASSERT_FALSE(mixer.is_music_playing());
-        app.set_app_active(true);
-        app.set_app_active(true);
-        ASSERT_TRUE(mixer.is_music_playing());
+        mixer.stop_all(); // Isolate music from UI sound effects.
+        const auto track = mixer.music_filepath();
+        AudioMixer reference;
+        reference.set_music_volume(mixer.get_music_volume());
+        ASSERT_TRUE(reference.play_music(track, false));
+        // Advance past the lead-in. A restart of even the same file must fail the PCM comparison.
+        ASSERT_TRUE(mixer.render_frames(132300) == reference.render_frames(132300));
+        SDL_WindowEvent event{};
+        event.type = SDL_WINDOWEVENT;
+        for (const auto focus : {SDL_WINDOWEVENT_FOCUS_LOST, SDL_WINDOWEVENT_FOCUS_GAINED}) {
+            event.event = static_cast<Uint8>(focus);
+            app.handle_window_event(event);
+            app.update_music(0.016f);
+            ASSERT_TRUE(mixer.is_music_playing());
+            ASSERT_TRUE(mixer.music_filepath() == track);
+            const auto pcm = mixer.render_frames(2048);
+            ASSERT_TRUE(std::any_of(pcm.begin(), pcm.end(), [](int16_t s) { return s != 0; }));
+            ASSERT_TRUE(pcm == reference.render_frames(2048));
+        }
     } TEST_END();
 
     TEST_CASE("9.9b Music With --audio-focus (Several Games On One Machine): A Window Without The Focus HOLDS Its Music, The Focus Continues The Same Piece; A Piece That Starts Meanwhile Starts Held") {
@@ -2160,7 +2161,6 @@ void run_suite_9_gameplay_mechanics_and_options() {
         ApplicationConfig cfg;
         cfg.headless = true;
         cfg.start_in_map_select = true;
-        cfg.focus_loss_closes_music = false;                                      // (what the web build's config says)
         ASSERT_TRUE(app.init(cfg));
         auto& mixer = app.audio_mixer();
         ASSERT_TRUE(app.start_game("Original-Ants/Maps/TREASURE.LVL"));
@@ -2179,7 +2179,6 @@ void run_suite_9_gameplay_mechanics_and_options() {
         ApplicationConfig cfg;
         cfg.headless = true;
         cfg.start_in_map_select = true;
-        cfg.focus_loss_closes_music = false;
         ASSERT_TRUE(app.init(cfg));
         auto& mixer = app.audio_mixer();
         ASSERT_TRUE(app.start_game("Original-Ants/Maps/TREASURE.LVL"));
@@ -2201,21 +2200,40 @@ void run_suite_9_gameplay_mechanics_and_options() {
         ASSERT_FALSE(mixer.is_music_playing());
     } TEST_END();
 
-    TEST_CASE("9.10 Music: The Release Of The Music Slider Starts A New Random Piece (0x100e714, 0x100e795); The Sound Slider Does Not") {
+    TEST_CASE("9.10 Music: live gain, mute and release preserve the exact playback position") {
         Application app;
         ApplicationConfig cfg;
         cfg.headless = true;
         cfg.start_in_map_select = true;
         ASSERT_TRUE(app.init(cfg));
         auto& mixer = app.audio_mixer();
-        ASSERT_TRUE(mixer.music_filepath().find("INTRO") != std::string::npos);
-        ASSERT_TRUE(app.game_menu_set(game_menu::kEffects, 30));                  // the Sound effects volume row
-        ASSERT_TRUE(mixer.music_filepath().find("INTRO") != std::string::npos);   // still the intro
-        ASSERT_TRUE(app.game_menu_set(game_menu::kMusic, 64));                    // the Music volume row (the menu changes it at the release of its slider)
-        ASSERT_TRUE(mixer.is_music_playing());
-        ASSERT_TRUE(mixer.music_filepath().find("INTRO") == std::string::npos);   // the running piece was closed and a random in-game piece started
-        ASSERT_EQ(app.hud().get_music_volume(), 64);
-        ASSERT_NEAR(mixer.get_music_volume(), 0.64f, 0.001f);
+        mixer.stop_all(); // Isolate music from UI sound effects.
+        const auto track = mixer.music_filepath();
+        AudioMixer reference;
+        reference.set_music_volume(mixer.get_music_volume());
+        ASSERT_TRUE(reference.play_music(track, false));
+        // Advance past the lead-in. A restart of even the same file must fail the PCM comparison.
+        ASSERT_TRUE(mixer.render_frames(132300) == reference.render_frames(132300));
+        for (const int row : {game_menu::kMusic, game_menu::kMaster}) {
+            for (const int value : {40, 0, 80}) {
+                ASSERT_TRUE(app.game_menu_set(row, value, false));
+                const float gain = static_cast<float>(value) / 100.0f;
+                if (row == game_menu::kMusic) {
+                    ASSERT_NEAR(mixer.get_music_volume(), gain, 0.001f);
+                    reference.set_music_volume(gain);
+                } else {
+                    ASSERT_NEAR(mixer.output_gain(), gain, 0.001f);
+                    reference.set_output_gain(gain);
+                }
+                ASSERT_TRUE(mixer.render_frames(2048) == reference.render_frames(2048));
+                ASSERT_TRUE(app.game_menu_set(row, value, true));
+                ASSERT_TRUE(mixer.is_music_playing());
+                ASSERT_TRUE(mixer.music_filepath() == track);
+                const auto pcm = mixer.render_frames(2048);
+                ASSERT_TRUE(pcm == reference.render_frames(2048));
+                ASSERT_TRUE(std::any_of(pcm.begin(), pcm.end(), [](int16_t s) { return s != 0; }) == (value != 0));
+            }
+        }
     } TEST_END();
 
     TEST_CASE("9.11 Music: A Match Start Starts A Random Piece; The End Of The Match Closes The Music At Once And Nothing Starts It Again (0x1022714)") {
@@ -2300,9 +2318,9 @@ void run_suite_9_gameplay_mechanics_and_options() {
                         track.find("ANTS2B.mp3") != std::string::npos ||
                         track.find("ANTSFUN3.mp3") != std::string::npos);
             ASSERT_GT(count_non_zero_music_samples(mixer), 1000);
-            // Focus loss/regain resumes music cleanly because music_open_ is armed
             app.set_app_active(false);
-            ASSERT_FALSE(mixer.is_music_playing());
+            ASSERT_TRUE(mixer.is_music_playing());
+            ASSERT_TRUE(mixer.music_filepath() == track);
             app.set_app_active(true);
             ASSERT_TRUE(mixer.is_music_playing());
         }

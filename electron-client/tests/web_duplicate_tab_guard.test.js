@@ -484,7 +484,7 @@ test('#474: app.js renderWebTabGuardBanner, parkWebLobbySession, ants-watch resp
 
   const dockerfile = fs.readFileSync(path.join(REPO, 'Dockerfile'), 'utf8');
   assert.match(dockerfile, /electron-client\/src\/web_tab_guard\.js/);
-  const buildSite = fs.readFileSync(path.join(REPO, 'build_site.sh'), 'utf8');
+  const buildSite = fs.readFileSync(path.join(REPO, 'scripts/build_site.sh'), 'utf8');
   assert.match(buildSite, /electron-client\/src\/web_tab_guard\.js/);
   const devStack = fs.readFileSync(path.join(ROOT, 'scripts', 'dev_stack.js'), 'utf8');
   assert.match(devStack, /\/src\/web_tab_guard\.js/);

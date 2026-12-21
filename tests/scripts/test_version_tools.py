@@ -23,6 +23,14 @@ STAMP = os.path.join(REPO, "cmake", "ants_stamp_build_id.cmake")
 RESOLVE = os.path.join(REPO, "docker", "resolve_build_id.sh")
 
 
+def desktop_versions(root, version):
+    client = os.path.join(root, "electron-client")
+    write(os.path.join(client, "package.json"), '{"version": "%s"}' % version)
+    write(os.path.join(client, "renderer", "platform_bridge.js"), "const APP_VERSION = '%s';" % version)
+    write(os.path.join(client, "renderer", "index.html"),
+          f'<button id="btnFooterVersion">v{version}</button><span id="settingsAppVersion">v{version}</span>')
+
+
 def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as f:
@@ -35,6 +43,7 @@ def read(path):
 
 
 def make_tree(root, version="1.2.3", changelog=None, readme=None, version_file=None):
+    desktop_versions(root, version)
     write(os.path.join(root, "VERSION"), version_file if version_file is not None else version + "\n")
     write(os.path.join(root, "CHANGELOG.md"), changelog if changelog is not None else
           "# Changelog\n\nIntro.\n\n## Unreleased - next\n\n**For players:**\n- x\n\n## v%s - 2026-01-01 - Title\n\n**For players:**\n- y\n\n## v0.0.1 - 2025-01-01 - Old\n" % version)

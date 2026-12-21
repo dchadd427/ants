@@ -240,9 +240,9 @@ test('topnav.css scopes single-row 54px bar + hamburger drawer strictly to mobil
 });
 
 test('app.js mobile nav drawer toggles cleanly, restores DOM on close, and obeys strict CSP', () => {
-  const appSrc = readRepoFile('electron-client/renderer/app.js').replace(/\r\n/g, '\n');
+  const appSrc = readRepoFile('electron-client/renderer/mobile_navigation.js').replace(/\r\n/g, '\n');
   const fnMatch = appSrc.match(/const mobileNavRestoreStack = \[\];[\s\S]*?function setMobileNavDrawer\(open\) \{[\s\S]*?\n  \}\n\n  function setMobilePlayersDrawer/);
-  assert.ok(fnMatch, 'expected setMobileNavDrawer helper in app.js');
+  assert.ok(fnMatch, 'expected setMobileNavDrawer helper in mobile_navigation.js');
 
   const fnCode = fnMatch[0].replace(/\n\n  function setMobilePlayersDrawer$/, '');
   const { doc, header, navLeft, navRight, toggle, backdrop, drawer } = makeFakeDom();

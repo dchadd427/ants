@@ -843,7 +843,7 @@
     {
       "id": "option_not_applied",
       "file": "src/ants_app/hud_keys.cpp",
-      "old": "        default: return;\n    }\n    apply_option(setting);",
+      "old": "        default: return;\n    }\n    apply_option(setting, save);",
       "new": "        default: return;\n    }",
       "build": [
         "test_game_menu"
@@ -1835,10 +1835,10 @@
       "test": "./build/tests/test_app/test_game_menu"
     },
     {
-      "id": "panel_music_heard_while_dragged",
+      "id": "panel_music_silent_while_dragged",
       "file": "src/ants_app/game_menu_panel.cpp",
       "old": "if ((row->show & game_menu::kShowLive) != 0 || save) host_.set(row->id, value, save);",
-      "new": "host_.set(row->id, value, save);",
+      "new": "if (row->id != game_menu::kMusic || save) host_.set(row->id, value, save);",
       "build": [
         "test_game_menu"
       ],

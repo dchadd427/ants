@@ -325,9 +325,11 @@ uint8_t Attendance::vote_subject(uint32_t now_ms) const noexcept {
     return best;
 }
 
-bool Attendance::vote(uint8_t voter, uint8_t subject, bool continue_without, uint32_t now_ms, bool no_bot) {
+bool Attendance::vote(uint8_t voter, uint8_t subject, bool continue_without, uint32_t now_ms, bool no_bot, FillLevel level) {
+    if (static_cast<uint8_t>(level) > kFillLevelLast) return false;
     if (voter >= sim::MAX_PLAYERS || subject >= sim::MAX_PLAYERS || voter == subject || seats_[voter].state != State::Present) return false;
     if (vote_subject(now_ms) != subject) return false;
+    seats_[subject].preference[voter] = level;
     seats_[subject].vote[voter] = continue_without ? (no_bot ? 3 : 2) : 1;
     return true;
 }
@@ -354,7 +356,19 @@ std::vector<uint8_t> Attendance::update(uint32_t now_ms) {
     // A split vote must not trigger either outcome without its own majority.
     const bool no_bot = subject != 255 && vote_won(votes_for_continue(subject, true), connected_humans(subject));
     if (subject != 255 && (no_bot || vote_won(votes_for_continue(subject), connected_humans(subject)))) {
-        seats_[subject].no_bot = no_bot;
+        Seat& seat = seats_[subject];
+        seat.no_bot = no_bot;
+        // Only active replacement ballots count. Legacy votes defer to the room.
+        if (!no_bot) {
+            std::array<unsigned, 4> counts{};
+            for (size_t i = 0; i < seat.vote.size(); ++i) {
+                if (seat.vote[i] == 2) ++counts[static_cast<size_t>(seat.preference[i])];
+            }
+            if (counts[1] || counts[2] || counts[3]) {
+                seat.replacement = counts[1] > counts[2] && counts[1] > counts[3] ? FillLevel::Easy
+                                 : counts[3] > counts[1] && counts[3] > counts[2] ? FillLevel::Hard : FillLevel::Medium;
+            }
+        }
         ++drops_by_vote_;
         drop_seat(subject, now_ms);
         drops.push_back(subject);

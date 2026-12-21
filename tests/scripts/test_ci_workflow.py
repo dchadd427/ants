@@ -11,7 +11,7 @@ is checked too):
     none of them and they were skipped; they are RUN here in bash against every combination of results (a failed, cancelled or skipped job, a failed `changes`, a light answer that is not true)
   - the legs: ctest in three parts that are every test once, the tool self-tests and script suites, the python tests in slices that are every test once; macOS: the system-dependent python tests;
     Windows: each compiler in two halves (the tests of CTEST_WINDOWS_LONG, and ctest's other tests with the tool self-tests and the E2E runner), every test once on each compiler;
-    the web job in one leg behind the name (the pinned Emscripten image runs ci/web_check.sh)
+    the web job in one leg behind the name (the pinned Emscripten image runs scripts/web_check.sh)
   - the image of the Linux jobs: Ubuntu 24.04 for the legs and for the small job behind "Linux (GCC)" (so that the compiler under the required check changes only with the workflow)
   - the light checks of a pull request that changes pages, documents and page tests only: what skips (the macOS and Windows legs, at job level; their small jobs report the names), what does
     not (Linux, the web leg, a push, a manual run), and that no text of a pull request reaches a script
@@ -133,7 +133,7 @@ class NoDeploy(unittest.TestCase):
 class SameSuitesAsTheRunner(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.runner = read(os.path.join(REPO, "run_tests.sh"))
+        cls.runner = read(os.path.join(REPO, "scripts", "run_tests.sh"))
         server_suites = os.path.join(REPO, "tests", "suites_server.sh")                     # (the suites of the game server are in a file of their own, when the tree has it)
         if os.path.exists(server_suites):
             cls.runner += "\n" + read(server_suites)
@@ -295,7 +295,7 @@ class TheCommunityMapsFailTheirStep(unittest.TestCase):
             self.assertNotEqual(self.run_script(script, FAKE_TOOL_EXIT="1")[0], 0, job)
 
     def test_the_suite_of_the_runner_fails_when_the_sweep_or_the_check_fails(self):
-        runner = read(os.path.join(REPO, "run_tests.sh"))
+        runner = read(os.path.join(REPO, "scripts", "run_tests.sh"))
         function = function_of(runner, "run_community_maps_suite")
         self.assertIn("run_community_maps_suite", runner[runner.index(function) + len(function):])        # (a suite of the table calls it)
 
@@ -326,7 +326,7 @@ class TheCommunityMapsFailTheirStep(unittest.TestCase):
 
 
 class TheWebJob(unittest.TestCase):
-    """The required check "Web (Emscripten)": the web build and its checks, run by ci/web_check.sh in the pinned Emscripten image (the script's own phases are held by test_web_build.py, which runs
+    """The required check "Web (Emscripten)": the web build and its checks, run by scripts/web_check.sh in the pinned Emscripten image (the script's own phases are held by test_web_build.py, which runs
     it, and the public build, on a tree of the public files with Emscripten stood in for)."""
 
     def test_the_leg_runs_the_check_script_in_an_emscripten_image_pinned_to_a_release_and_its_digest(self):
@@ -335,14 +335,14 @@ class TheWebJob(unittest.TestCase):
         self.assertEqual(len(pinned), 1, "the image is a release of emscripten/emsdk and its digest, not a moving tag")
         self.assertEqual(len([l for l in block if "EMSDK_IMAGE:" in l]), 1, "one image, named once")
         runs = [l for l in block if l.startswith("        run:")]
-        self.assertEqual(runs[-1], '        run: docker run --rm -v "$PWD":/src -w /src "$EMSDK_IMAGE" bash ci/web_check.sh')
+        self.assertEqual(runs[-1], '        run: docker run --rm -v "$PWD":/src -w /src "$EMSDK_IMAGE" bash scripts/web_check.sh')
         self.assertEqual(len([l for l in block if "docker " in l]), 1, "nothing is built, pushed or logged in to: the script's phases are the whole check")
         self.assertNotIn("--privileged", "\n".join(block))
         self.assertNotIn("-p ", "\n".join(block), "no port of the runner is opened to the container")
 
     def test_the_script_is_in_the_tree_that_runs_the_workflow(self):
-        self.assertTrue(os.path.isfile(os.path.join(REPO, "ci", "web_check.sh")), "ci/web_check.sh")
-        for path in ("build_web.sh", "tools/serve_web.py", "tests/scripts/web_dist_check.py", "tests/scripts/run_python_tests.py"):
+        self.assertTrue(os.path.isfile(os.path.join(REPO, "scripts", "web_check.sh")), "scripts/web_check.sh")
+        for path in ("scripts/build_web.sh", "tools/serve_web.py", "tests/scripts/web_dist_check.py", "tests/scripts/run_python_tests.py"):
             self.assertTrue(os.path.isfile(os.path.join(REPO, path)), "the script runs " + path)
 
     def test_nothing_in_the_job_names_a_site_a_registry_or_a_secret(self):
@@ -798,16 +798,16 @@ class TheChecksCanFail(unittest.TestCase):
                 ('build/lvl_tool.exe --selftest || status=1', '! build/lvl_tool.exe --selftest', "windows_tests: 'Tool self-tests"),
                 ("          status=0\n          build/map_sweep.exe --selftest", "          build/map_sweep.exe --selftest", "windows_tests: 'Tool self-tests"),
                 ("build/lvl_tool.exe --selftest || status=1\n          exit $status\n", "build/lvl_tool.exe --selftest || status=1\n", "windows_tests: 'Tool self-tests"),
-                ('bash ci/web_check.sh', 'bash ci/web_check.sh || true', "web_build: 'Build the web page and check it"),
-                ('bash ci/web_check.sh', 'bash ci/web_check.sh || exit 0', "web_build: 'Build the web page and check it"),
+                ('bash scripts/web_check.sh', 'bash scripts/web_check.sh || true', "web_build: 'Build the web page and check it"),
+                ('bash scripts/web_check.sh', 'bash scripts/web_check.sh || exit 0', "web_build: 'Build the web page and check it"),
                 ("      - name: Did the web job pass (or was it right to skip it)?\n", "      - name: Did the web job pass (or was it right to skip it)?\n        if: ${{ failure() }}\n", "web: the step 'Did the web job pass (or was it right to skip it)?' has `if`"),
                 ("      - name: Did every Linux job pass (or were the C++ legs rightly skipped)?\n", "      - name: Did every Linux job pass (or were the C++ legs rightly skipped)?\n        if: ${{ github.event_name == 'push' }}\n", "linux: the step 'Did every Linux job pass (or were the C++ legs rightly skipped)?' has `if`"),
                 ("      - name: Did every macOS job pass (or was it right to skip them)?\n", "      - name: Did every macOS job pass (or was it right to skip them)?\n        if: ${{ github.event_name == 'push' }}\n", "macos: the step"),
                 ("build/lvl_tool.exe --selftest || status=1\n", "build/lvl_tool.exe --selftest || status=1\n          set +o errexit\n", "windows_tests: 'Tool self-tests"),
                 ("defaults:\n  run:\n    shell: bash\n", "defaults:\n  run:\n    shell: bash {0}\n", "the workflow does not pin"),
                 ("      - name: Did the web job pass (or was it right to skip it)?\n", "      - name: Did the web job pass (or was it right to skip it)?\n        shell: bash --noprofile --norc {0}\n", "web: the step 'Did the web job pass (or was it right to skip it)?' has `shell`"),
-                ("      - name: Build the web page and check it (ci/web_check.sh in the Emscripten image)\n", "      - name: Build the web page and check it (ci/web_check.sh in the Emscripten image)\n        shell: bash --noprofile --norc {0}\n",
-                 "web_build: 'Build the web page and check it (ci/web_check.sh in the Emscripten image)' has a shell of its own")):
+                ("      - name: Build the web page and check it (scripts/web_check.sh in the Emscripten image)\n", "      - name: Build the web page and check it (scripts/web_check.sh in the Emscripten image)\n        shell: bash --noprofile --norc {0}\n",
+                 "web_build: 'Build the web page and check it (scripts/web_check.sh in the Emscripten image)' has a shell of its own")):
             with self.subTest(word):
                 problems = self.judged(old, new, problems_of_swallowed_failures)
                 self.assertTrue(any(p.startswith(word) for p in problems), (word, problems))

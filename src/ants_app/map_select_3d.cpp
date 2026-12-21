@@ -634,7 +634,7 @@ void MapSelect3D::update(float dt_seconds) noexcept {
         hub_chat_.update(dt);
     }
 
-    const float target_start = (hovered_.kind == HitKind::StartMatch && can_start_match()) ? 1.0f : 0.0f;
+    const float target_start = (hovered_.kind == HitKind::StartMatch && (can_start_match() || can_toggle_ready())) ? 1.0f : 0.0f;
     const float rate = dt * 8.0f;
     if (start_glow_ < target_start) start_glow_ = std::min(target_start, start_glow_ + rate);
     else if (start_glow_ > target_start) start_glow_ = std::max(target_start, start_glow_ - rate);
@@ -1083,12 +1083,7 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
             }
             return act;
         case HitKind::StartMatch:
-            if (can_start_match()) {
-                act.kind = MapSelect3DActionKind::StartMatch;
-                const std::string local_path = selected_map_path();
-                act.text = !local_path.empty() ? local_path : selected_map_filename();
-            }
-            return act;
+            return primary_action();
         default:
             return act;
     }
@@ -1225,7 +1220,16 @@ MapSelect3DAction MapSelect3D::on_key(SDL_Keycode key, uint16_t modifiers, bool 
         act.text = chosen.filename;
         return act;
     }
-    if (!repeat && (key == SDLK_RETURN || key == SDLK_KP_ENTER) && can_start_match()) {
+    if (!repeat && (key == SDLK_RETURN || key == SDLK_KP_ENTER)) return primary_action();
+    return act;
+}
+
+MapSelect3DAction MapSelect3D::primary_action() const {
+    MapSelect3DAction act{};
+    if (can_toggle_ready()) {
+        act.kind = MapSelect3DActionKind::SetReady;
+        act.flag = !lobby_meta_.seats[room_.my_seat].is_ready;
+    } else if (can_start_match()) {
         act.kind = MapSelect3DActionKind::StartMatch;
         const std::string local_path = selected_map_path();
         act.text = !local_path.empty() ? local_path : selected_map_filename();

@@ -1024,7 +1024,7 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
     }
 
     // 2. Fast flat dirty scan of terrain + fire signatures: skip full map_rgba_ rebuild when unchanged.
-    const auto& cells_vec = grid.cells();
+    const auto& cells_vec = world.visual_fog_memory ? world.cells : grid.cells();
     bool skip_map_rebuild = false;
     if (!resized && same_alliances && map_uploaded_ &&
         cached_cell_sig_.size() == total_cells &&
@@ -1094,7 +1094,7 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
                                                   : world.tile_visibility(static_cast<int32_t>(c), static_cast<int32_t>(r)));
                     const bool allied_fire = cell.interactive_owner < ants::sim::MAX_PLAYERS &&
                                              world.are_allies(hud_team_id, cell.interactive_owner);
-                    fire_visible = (vis >= 2u) || (allied_fire && vis >= 1u);
+                    fire_visible = (vis >= 2u) || ((allied_fire || world.visual_fog_memory) && vis >= 1u);
                 }
             }
             const size_t o = idx * 4u;

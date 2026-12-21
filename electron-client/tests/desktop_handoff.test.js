@@ -109,7 +109,7 @@ function makeFakeElement(id, initialClasses = []) {
 }
 
 function loadDesktopHandoffHarness(options = {}) {
-  const appJs = fs.readFileSync(APP_JS_PATH, 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'desktop_handoff.js'), 'utf8');
   const fns = [
     extractFunctionSource(appJs, 'function computeDesktopHandoffPlan('),
     extractFunctionSource(appJs, 'function renderDesktopHandoffBar('),

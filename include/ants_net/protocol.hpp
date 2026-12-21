@@ -165,6 +165,8 @@ enum class MsgType : uint8_t {
     Pings = 43,        // dedicated server (or a host with a seat) -> every player (protocol 31): the round trip of each seat to the host, once a second
     TransferLeader = 44, // leader -> dedicated server (protocol 34): transfer lobby ownership to another seated player, with the seating guard
     BotVote = 45,   // server [45, seat, no-bot votes, your no-bot vote] after Presence. Client [45, seat] votes against replacement.
+    // Optional BotVote variants by length. Server [45, four FillLevels] advertises difficulty support
+    // and lists taken-over seats. Only then may a client send [45, seat, level] to replace.
     Last = BotVote
 };
 /// The type bytes of the messages that protocol 31 took out (Hint, P2pConfig, IceConfig, P2pPeers and Signal): no type, so a message that starts with one is an unknown message (the offence that any other is)

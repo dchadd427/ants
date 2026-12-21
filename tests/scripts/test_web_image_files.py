@@ -57,12 +57,12 @@ def loaded_files():
 class ThePagesAndTheImage(unittest.TestCase):
     dockerfile = read("Dockerfile")
     ci = read(".github", "workflows", "ci.yml")
-    build = read("build_web.sh") + read("build_site.sh")          # (the public build copies the game's files, the site's build the others)
+    build = read("scripts/build_web.sh") + read("scripts/build_site.sh")          # (the public build copies the game's files, the site's build the others)
 
     def test_a_canonical_link_names_the_clean_address_of_its_own_page_and_loads_nothing(self):
         conf = read("docker", "nginx.conf")
         clean = {"/" + name: name + ".html" for name in re.findall(r"location = /(\w+) \{\s*rewrite \^ /\1\.html last;", conf)}        # (the pages that have a clean address: /legal serves legal.html)
-        self.assertTrue({"/legal", "/matches", "/play"} <= set(clean), sorted(clean))
+        self.assertTrue({"/legal", "/mapmaker", "/play"} <= set(clean), sorted(clean))
         found = {}
         for page in sorted(glob.glob(os.path.join(REPO, "web", "*.html"))):
             for tag in re.findall(r"<link\b[^>]*>", read("web", os.path.basename(page))):
@@ -73,7 +73,11 @@ class ThePagesAndTheImage(unittest.TestCase):
             address = {"shell.html": "/play"}.get(page, "/" + page[:-5])           # (shell.html is the template of the game page, which the image serves as play.html)
             served = {"shell.html": "play.html"}.get(page, page)
             self.assertEqual(hrefs, ["@@SITE_ORIGIN@@" + address], page)                  # (one, the page's own clean address on the site's one address, which the build writes in: a page that answers at its file too says which address is the one)
-            self.assertEqual(clean.get(address), served, page)                # (and that address serves this page: tests/scripts/test_nginx_clean_urls.py asks the real server for a 200)
+            if page == "matches.html":
+                # The legacy canonical URL now opens the Hub history view.
+                self.assertRegex(conf, r"location = /matches \{\s*return 302 /\?view=history;\s*\}")
+            else:
+                self.assertEqual(clean.get(address), served, page)
         self.assertNotIn("legal", loaded_files())
         self.assertNotIn("matches", loaded_files())
 

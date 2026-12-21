@@ -239,6 +239,8 @@ bool Application::init(const ApplicationConfig& config) {
         sim_.init(current_level_, config_.random_seed);
     }
 
+    visual_fog_.begin(sim_);
+
     // 5. Initialize Audio Subsystem from standalone assets/audio/{sfx,music,midi}/
     audio_mixer_.set_headless_mode(config_.headless);
     (void)audio_mixer_.init_from_directory(config_.data_root + "assets/audio/sfx");
@@ -439,6 +441,7 @@ bool Application::init(const ApplicationConfig& config) {
             sim_.init(current_level_, config_.random_seed + 1);
             begin_local_recording(config_.random_seed + 1, false);
         }
+        visual_fog_.begin(sim_);
         match_over_handled_ = false;
         hud_.reset();
         play_next_ingame_music();
@@ -476,7 +479,6 @@ bool Application::init(const ApplicationConfig& config) {
         const float volume = music_volume_of(v);
         audio_mixer_.set_music_volume(volume);
         midi_player_.set_volume(volume);
-        if (music_open_) play_next_ingame_music();              // 0x100e714: the option is applied at the release; a running piece is closed and a new random one starts
     });
 
     hud_.set_on_play_sfx([this](uint32_t sound_id) { play_ui_sound(sound_id); });
@@ -580,6 +582,12 @@ bool Application::init(const ApplicationConfig& config) {
         const bool ok = host_role                   ? net_->host(config_.net_port, player_name, config_.net_loopback_only)
                         : !config_.net_url.empty() ? net_->join_url(config_.net_url, player_name, join_seat, config_.net_room, config_.net_token, join_key)
                                                    : net_->join(config_.net_address, config_.net_port, player_name, join_seat, config_.net_room, config_.net_token, join_key);
+#ifndef __EMSCRIPTEN__
+        if (ok && !host_role && use_ui_3d() && !config_.headless && !config_.launch_sync &&
+            !config_.net_room.empty() && net::key_is_zero(join_key)) {
+            net_->enable_lobby_handoff();
+        }
+#endif
         if (!ok && !host_role && !config_.net_url.empty()) {
 #if defined(__EMSCRIPTEN__)
             std::cerr << "[Application] Could not join " << config_.net_url << " (not a usable ws:// or wss:// address, or this browser has no WebSocket)" << std::endl;

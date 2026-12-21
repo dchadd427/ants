@@ -508,7 +508,7 @@ class NginxImmutableAssetConfigTests(unittest.TestCase):
 
     def test_dockerfile_compose_and_build_web_wiring(self):
         dockerfile = stats.read("Dockerfile")
-        build_web = stats.read("build_web.sh")
+        build_web = stats.read("scripts/build_web.sh")
         self.assertIn("COPY tools/hash_game_assets.py /src/tools/hash_game_assets.py", dockerfile)
         self.assertIn("python3 tools/hash_game_assets.py", dockerfile)
         self.assertIn("--no-emit", dockerfile)
