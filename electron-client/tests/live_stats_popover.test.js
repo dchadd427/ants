@@ -462,6 +462,21 @@ test('FFA pods keep BOT beside the name and team tags only on allies', () => {
   }
 });
 
+test('shared web and Electron cards show compact bot levels with full hover labels', () => {
+  const { buildOpenRoomCard, buildLiveMatchCard } = setup();
+  const levels = ['Easy Bot', 'Medium Bot', 'Hard Bot', 'Bot'];
+  const open = buildOpenRoomCard({
+    code: 'abc', size: 4, bots: 4, players: levels.map(name => ({ name, bot: true })),
+  }, '');
+  const players = ['Green (Scout (bot, Easy))', 'Red (Bot (Medium))', 'Blue (Pip (bot, Hard))', 'Black (Bot)'];
+  for (const card of [open, buildLiveMatchCard({ ...match, players, sides: [0, 0, 1, 1] }),
+    buildLiveMatchCard({ ...match, players, sides: [0, 1, 2, 3] })]) {
+    const badges = find(card, 'seat-bot-tag');
+    assert.deepEqual(badges.map(b => b.textContent), ['BOT · E', 'BOT · M', 'BOT · H', 'BOT']);
+    assert.deepEqual(badges.map(b => b.title), ['Easy Bot', 'Medium Bot', 'Hard Bot', undefined]);
+  }
+});
+
 test('waiting tiles keep the four seat grid, host marker, inline bot and Join action', () => {
   const card = setup().buildOpenRoomCard({
     code: 'abc', people: 1, bots: 1, size: 4,
