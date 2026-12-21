@@ -1694,7 +1694,7 @@ int main(int argc, char* argv[]) {
 
         // Server error code mapping
         ASSERT_TRUE(hub.note_server_error("muted", t0 + 600u).find("muted") != std::string::npos);
-        ASSERT_TRUE(hub.note_server_error("banned", t0 + 600u).find("cannot chat") != std::string::npos);
+        ASSERT_EQ(hub.note_server_error("banned", t0 + 600u), std::string("Your access to Ants & Uncles has been suspended."));
         ASSERT_TRUE(hub.note_server_error("quota", t0 + 600u).find("quota") != std::string::npos);
         ASSERT_TRUE(hub.note_server_error("young", t0 + 600u).find("7 days") != std::string::npos);
         ASSERT_TRUE(hub.note_server_error("login", t0 + 600u).find("Sign in with Discord") != std::string::npos);

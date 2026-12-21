@@ -112,6 +112,7 @@ class Chat:
         self.end_logins = None                      # end_logins(account=...): the hub's call that closes every socket of an account (a logout's and a forget's too); the hub sets it
         self.on_command_error = None                # called with the error when a command that waited for a lookup failed for a bug (the hub logs its class)
         self.kicks = {}  # (account or address, key) -> monotonic deadline
+        self.ip_bans = {}  # address -> display name, all sessions
         self.guest_bans = {}  # address bucket -> (monotonic deadline, guest name at ban time)
         self.busy = {}                              # peer -> the task of its command that waits for a lookup of roles (one at a time for a socket)
         self.bg_tasks = set()                       # background tasks spawned by MariaDB callbacks (cancelled on hub stop)
@@ -1047,7 +1048,7 @@ class Chat:
         guest = who is None
         key = ("address", address) if guest else ("account", who.account_id)
         if banned or (guest and self.guest_banned(address)):
-            end = self.guest_bans[address][0] if guest else math.inf
+            end = self.guest_bans[address][0] if guest and not banned else math.inf
             why = "banned"
         else:
             end = self.kicks.get(key, -math.inf)
@@ -1055,11 +1056,16 @@ class Chat:
                 self.kicks.pop(key, None)
                 return None
             why = "kicked"
-        return {"t": "bye", "why": why, "guest": guest, "seconds": 0 if math.isinf(end) else math.ceil(end - now)}
+        notice = {"t": "bye", "why": why, "seconds": 0 if math.isinf(end) else math.ceil(end - now)}
+        if why == "kicked":
+            notice["guest"] = guest
+        return notice
 
     def guest_rows(self, bans):
         now, wall = self.clock(), int(self.store.clock())
         if bans:
+            for address, name in self.ip_bans.items():
+                yield {"name": name, "address": address, "ref": "ip:" + self.ref("ip:" + address), "until": 0}
             for address, (end, shown) in list(self.guest_bans.items()):
                 if end <= now:
                     del self.guest_bans[address]
@@ -1557,7 +1563,8 @@ class Chat:
                     self.kicks["address", address] = now + 60
                 if peer.identity is not None:
                     self.kicks["account", peer.identity.account_id] = now + 60
-            peer.send_text(dumps(self.restriction(peer.identity, address, why == "banned")))
+            permanent = why == "banned" and (peer.identity is not None or getattr(peer, "moderation_ip", "") in self.ip_bans)
+            peer.send_text(dumps(self.restriction(peer.identity, address, permanent)))
             peer.close(1000, why)
             self.on_close(peer)
             if peer.identity is not None:

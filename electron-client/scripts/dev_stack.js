@@ -1701,6 +1701,7 @@ function createDevHub(hubOpts) {
       ? process.env.ANTS_ADMIN_GATE_SECRET.trim()
       : crypto.randomBytes(32).toString('hex');
   const wss = new WebSocketServer({ noServer: true, maxPayload: DEV_WS_MAX_PAYLOAD });
+  const ipBans = new Map();
   const guestBans = new Map(); // address -> { until (ms, Infinity for permanent), ref, name }
   const accountKicks = new Map();
   const guestKicks = new Map();
@@ -2138,9 +2139,9 @@ function createDevHub(hubOpts) {
     }
   }
 
-  function buildPlayPayload(user) {
+  function buildPlayPayload(user, address) {
     if (!user) return undefined;
-    if (restriction(user)) {
+    if (restriction(user, address)) {
       return { name: null };
     }
     const display = effectiveDisplayNameOf(user);
@@ -2774,9 +2775,9 @@ function createDevHub(hubOpts) {
     const now = nowFn();
     const ban = user ? null : guestBans.get(address);
     if (ban && ban.until <= now) guestBans.delete(address);
-    const until = user ? (bannedUsers.has(lower) ? Infinity : 0) : ban?.until;
+    const until = ipBans.has(address) || bannedUsers.has(lower) ? Infinity : ban?.until;
     if (until > now) {
-      return { t: 'bye', why: 'banned', seconds: Number.isFinite(until) ? Math.ceil((until - now) / 1000) : 0, guest: !user };
+      return { t: 'bye', why: 'banned', seconds: Number.isFinite(until) ? Math.ceil((until - now) / 1000) : 0 };
     }
     const end = user ? accountKicks.get(lower) : guestKicks.get(address);
     return end > now ? { t: 'bye', why: 'kicked', seconds: Math.ceil((end - now) / 1000), guest: !user } : null;
@@ -2791,6 +2792,21 @@ function createDevHub(hubOpts) {
       socket.once('close', () => gameSockets.delete(socket));
     }
     return denied;
+  }
+
+  function liveGuests() {
+    return [...clients].filter(([socket, p]) => !p.user && socket.readyState === 1)
+      .map(([, p]) => ({ ref: 'guest:g' + p.rowId, name: p.guestName || p.defaultGuestName, address: p.address }));
+  }
+
+  function banAddress(address, name) {
+    ipBans.set(address, { name, ref: 'ip:' + crypto.randomBytes(12).toString('hex') });
+    for (const [socket, p] of clients) {
+      if (p.address !== address) continue;
+      sendWs(socket, restriction(p.user, address));
+      socket.close(1000, 'banned');
+    }
+    for (const [socket, p] of gameSockets) if (p.address === address) socket.destroy();
   }
 
   function notifyMute(lower, seconds) {
@@ -4196,7 +4212,7 @@ function createDevHub(hubOpts) {
           done: true,
           token: entry.token,
           you: you ? { ...you, mod: isMod(you.role) } : null,
-          play: buildPlayPayload(resolved.user),
+          play: buildPlayPayload(resolved.user, clientAddressOf(req)),
         });
         return true;
       }
@@ -4221,7 +4237,7 @@ function createDevHub(hubOpts) {
           login: true,
           ...(discordCfg.clientId ? { discord_client_id: discordCfg.clientId } : {}),
           you: you ? { ...you, mod: isMod(you.role) } : null,
-          play: buildPlayPayload(resolved.user),
+          play: buildPlayPayload(resolved.user, clientAddressOf(req)),
         });
         return true;
       }
@@ -4514,7 +4530,7 @@ function createDevHub(hubOpts) {
         discordOAuth: discordCfg.enabled,
         ...(discordCfg.clientId ? { discord_client_id: discordCfg.clientId } : {}),
         you: you ? { ...you, mod: isMod(you.role) } : null,
-        ...(currentUser ? { play: buildPlayPayload(currentUser) } : {}),
+        ...(currentUser ? { play: buildPlayPayload(currentUser, clientAddressOf(req)) } : {}),
       });
       return true;
     }
@@ -5457,7 +5473,9 @@ function createDevHub(hubOpts) {
           if (ban.until <= nowFn()) guestBans.delete(address);
           else guests.push({ ref: ban.ref, name: ban.name, address, until: Number.isFinite(ban.until) ? Math.ceil(ban.until / 1000) : 0 });
         }
-        sendJson(req, res, 200, { bans: out, guests, untrusted: true, untrusted_fields: ['name', 'by_name'] }, extraHdr);
+        for (const [address, ban] of ipBans) guests.push({ ...ban, address, until: 0 });
+        const online = liveGuests().map(({ ref, name }) => ({ ref, name }));
+        sendJson(req, res, 200, { bans: out, guests, online, untrusted: true, untrusted_fields: ['name', 'by_name'] }, extraHdr);
         return true;
       }
       if (name === 'mutes') {
@@ -5653,7 +5671,29 @@ function createDevHub(hubOpts) {
         return true;
       }
 
-      if (Object.keys(data).length !== 1 || typeof data.account !== 'string') {
+      if (name === 'unban' && Object.keys(data).length === 1 && typeof data.ref === 'string' && data.ref.startsWith('ip:')) {
+        const match = [...ipBans].find(([, ban]) => ban.ref === data.ref);
+        if (match) {
+          ipBans.delete(match[0]);
+          appendModlog(cookieSession.user, name, '', 'ip');
+        }
+        sendJson(req, res, match ? 200 : 409, match ? { ok: true } : { error: 'bad' }, extraHdr);
+        return true;
+      }
+      const scope = name === 'ban' && data.scope !== undefined ? data.scope : 'account';
+      if (name === 'ban' && data.scope !== undefined) delete data.scope;
+      if (scope === 'ip' && Object.keys(data).length === 1 && typeof data.ref === 'string') {
+        const guest = liveGuests().find(p => p.ref === data.ref);
+        if (!guest || ipBans.has(guest.address)) {
+          sendJson(req, res, 409, { error: guest ? 'bad' : 'offline' }, extraHdr);
+          return true;
+        }
+        banAddress(guest.address, guest.name);
+        appendModlog(cookieSession.user, name, '', 'ip');
+        sendJson(req, res, 200, { ok: true }, extraHdr);
+        return true;
+      }
+      if (!['account', 'ip', 'both'].includes(scope) || Object.keys(data).length !== 1 || typeof data.account !== 'string') {
         sendJson(req, res, 400, { error: 'bad' }, extraHdr);
         return true;
       }
@@ -5670,6 +5710,25 @@ function createDevHub(hubOpts) {
       }
 
       if (name === 'ban') {
+        if (scope !== 'account') {
+          const addresses = new Set([...clients].filter(([socket, p]) => socket.readyState === 1 && p.user.toLowerCase() === resolved.lower)
+            .map(([, p]) => p.address));
+          const [address] = addresses;
+          if (addresses.size !== 1 || !address || address === 'unknown') {
+            sendJson(req, res, 409, { error: 'offline' }, extraHdr);
+            return true;
+          }
+          if (ipBans.has(address) || (scope === 'both' && bannedUsers.has(resolved.lower))) {
+            sendJson(req, res, 409, { error: 'bad' }, extraHdr);
+            return true;
+          }
+          banAddress(address, resolved.user);
+          if (scope === 'ip') {
+            appendModlog(cookieSession.user, name, resolved.user, scope);
+            sendJson(req, res, 200, { ok: true }, extraHdr);
+            return true;
+          }
+        }
         if (bannedUsers.has(resolved.lower)) {
           sendJson(req, res, 409, { error: 'bad' }, extraHdr);
           return true;
@@ -5682,8 +5741,8 @@ function createDevHub(hubOpts) {
           by: actorRef,
           by_name: cookieSession.user,
         });
-        enforce(resolved.user, '', 'banned');
-        appendModlog(cookieSession.user, 'ban', resolved.user, '');
+        if (scope === 'account') enforce(resolved.user, '', 'banned');
+        appendModlog(cookieSession.user, 'ban', resolved.user, scope);
         sendJson(req, res, 200, { ok: true }, extraHdr);
         return true;
       }

@@ -119,6 +119,17 @@ CREATE TABLE IF NOT EXISTS `mutes` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
     ),
     TableSpec(
+        name="ip_bans",
+        columns=("address", "name"),
+        primary_key=("address",),
+        lazy=True,
+        ddl="""CREATE TABLE IF NOT EXISTS `ip_bans` (
+    `address` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+    `name` VARCHAR(128) NOT NULL,
+    PRIMARY KEY (`address`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
+    ),
+    TableSpec(
         name="guest_bans",
         columns=("address", "until", "name"),
         primary_key=("address",),

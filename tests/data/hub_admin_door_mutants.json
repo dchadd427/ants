@@ -231,8 +231,8 @@
     {
       "id": "a_ban_is_not_logged",
       "file": "hub/admindoor.py",
-      "old": "store.ban(target, by, shown, note=(by, \"ban\", whom, \"\"))",
-      "new": "store.ban(target, by, shown, note=None)",
+      "old": "store.ban(account, by, shown, note=(by, \"ban\", chat.ref(account), scope or \"\"), address=address)",
+      "new": "store.ban(account, by, shown, note=None, address=address)",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_admin_door"
     },
     {
@@ -266,7 +266,7 @@
     {
       "id": "a_ban_leaves_the_sockets_open",
       "file": "hub/admindoor.py",
-      "old": "            chat.remove(chat.sockets_of(target), \"banned\")\n",
+      "old": "            chat.remove(chat.sockets_of(account), \"banned\")\n",
       "new": "            pass\n",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_admin_door"
     },
@@ -336,8 +336,8 @@
     {
       "id": "the_list_of_bans_is_not_marked_as_typed",
       "file": "hub/admindoor.py",
-      "old": "            return http.response(200, {\"bans\": await self.hub.run_db(_bans), \"guests\": list(chat.guest_rows(True)), \"untrusted\": True, \"untrusted_fields\": [\"name\", \"by_name\"]})",
-      "new": "            return http.response(200, {\"bans\": await self.hub.run_db(_bans), \"guests\": list(chat.guest_rows(True))})",
+      "old": "            return http.response(200, {\"bans\": bans, \"guests\": list(chat.guest_rows(True)), \"online\": online,\n                                       \"untrusted\": True, \"untrusted_fields\": [\"name\", \"by_name\"]})",
+      "new": "            return http.response(200, {\"bans\": bans, \"guests\": list(chat.guest_rows(True)), \"online\": online})",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_admin_door"
     },
     {
@@ -644,8 +644,8 @@
     {
       "id": "the_ban_does_not_say_who_did_it",
       "file": "hub/admindoor.py",
-      "old": "\"by\": by_name(store, by), \"by_name\": untyped_id(names.get(by_name(store, by), \"\"))} for a, n, at, by in rows]\n            return http.response(200, {\"bans\"",
-      "new": "\"by\": by_name(store, by), \"by_name\": \"\"} for a, n, at, by in rows]\n            return http.response(200, {\"bans\"",
+      "old": "\"by\": by_name(store, by), \"by_name\": untyped_id(names.get(by_name(store, by), \"\"))} for a, n, at, by in rows]",
+      "new": "\"by\": by_name(store, by), \"by_name\": \"\"} for a, n, at, by in rows]",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_admin_door"
     },
     {

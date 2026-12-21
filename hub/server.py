@@ -34,6 +34,7 @@ class Peer:
         self.hub = hub
         self.writer = writer
         self.key = key
+        self.moderation_ip = ""
         self.tag = tag
         self.identity = identity
         self.parser = ws.Parser(hub.limits.frame_max)
@@ -385,6 +386,7 @@ class Hub:
         await self.chat.sync_deletions_async(self.run_db)
 
     async def start(self, host, port):
+        self.chat.ip_bans = dict(await self.run_db(self.store.ip_bans))
         self.chat.restore_guest_bans(await self.run_db(self.store.guest_bans))
         self.server = await asyncio.start_server(self.handle, host, port, limit=8192, backlog=128)
         self.port = self.server.sockets[0].getsockname()[1]
@@ -503,7 +505,7 @@ class Hub:
                 if request.method != "GET":
                     raise http.HttpError(405, "method")
                 who = await asyncio.wait_for(self.sessions.identify(request.headers), self.limits.identify_seconds)
-                if await self.entry_restriction(who, address):
+                if await self.entry_restriction(who, address, self.moderation_address(request.headers, writer)):
                     raise http.HttpError(403, "restricted")
                 return writer.write(http.response(204))
             if path == aidoor.WS_PATH:
@@ -589,6 +591,11 @@ class Hub:
             return None
         return headers.get("x-client-address")
 
+    def moderation_address(self, headers, writer):
+        # Rate limits group IPv6 clients by prefix. An explicit IP ban must match only one host.
+        peer = writer.get_extra_info("peername")
+        return limitmod.raw_address(self.trusted_client_address(headers, writer), peer[0] if peer else "")
+
     def address_of(self, headers, writer):
         """The key that counts the visitor of a request: the X-Client-Address set by a trusted reverse proxy, else the peer's own address. A request from an untrusted peer or the image converter is counted under its TCP peer address whatever the header says."""
         peername = writer.get_extra_info("peername")
@@ -659,9 +666,9 @@ class Hub:
         """Shard directory, merged lobbies/live/busy views, and drain-aware placement (`/hub/shards*`, hub/shards.py)."""
         writer.write(await self.shards.serve(request, self.address_of(request.headers, writer)))
 
-    async def entry_restriction(self, identity, address):
+    async def entry_restriction(self, identity, address, ip):
         banned = identity is not None and await self.run_db(self.store.is_banned, identity.account_id)
-        return self.chat.restriction(identity, address, banned)
+        return self.chat.restriction(identity, address, banned or ip in self.chat.ip_bans)
 
     async def upgrade(self, request, reader, writer):
         """Check the handshake and take the socket in: an HttpError says no; otherwise the 101 and the welcome are written and the Peer is returned."""
@@ -716,10 +723,12 @@ class Hub:
                         names = await self.chat.usernames_async([l.account for l in lines], self.run_db)
                 if len(self.chat.peers) >= self.limits.sockets_total:
                     raise http.HttpError(503, "full", {"Retry-After": "30"})
-            refusal = await self.entry_restriction(identity, address)
+            ip = self.moderation_address(h, writer)
+            refusal = await self.entry_restriction(identity, address, ip)
             if len(self.chat.peers) >= self.limits.sockets_total:
                 raise http.HttpError(503, "full", {"Retry-After": "30"})
             peer = Peer(self, writer, address, self.log.tag(address), identity, self.clock())
+            peer.moderation_ip = ip
             writer.write(http.response(101, headers={"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Accept": ws.accept_key(key)}))
             if refusal:
                 # Browsers hide failed upgrade bodies. Send only the notice, never a welcome or presence.

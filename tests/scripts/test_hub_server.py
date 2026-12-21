@@ -930,7 +930,7 @@ class TheModeratorsOnTheWire(RigTest):
         self.assertEqual(alice.recv_reply(), {"t": "err", "code": "banned"})
         reborn = hc.Client(self.rig.port, login="1001:alice.again")
         self.clients.append(reborn)
-        self.assertEqual(reborn.recv_json(), {"t": "bye", "why": "banned", "guest": False, "seconds": 0})
+        self.assertEqual(reborn.recv_json(), {"t": "bye", "why": "banned", "seconds": 0})
 
 
 class TheYoungAndTheOthers(RigTest):
@@ -1661,7 +1661,7 @@ class TheProcess(unittest.TestCase):
         # the same database in a new process: the history is back (without the deleted line) and the ban stands
         proc2, port2, _, log2, _ = self.run_hub({"ANTS_HUB_TEST_LOGIN": "1"}, db=db)
         again = self.client(port2, login="710200300400:alice")
-        self.assertEqual(again.recv_json(), {"t": "bye", "why": "banned", "guest": False, "seconds": 0})
+        self.assertEqual(again.recv_json(), {"t": "bye", "why": "banned", "seconds": 0})
         admin("unban", "alice")
         again = self.client(port2, login="710200300400:alice")
         self.assertEqual(again.recv_json()["history"], [])

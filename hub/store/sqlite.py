@@ -1669,8 +1669,10 @@ class Store(StoreBase):
         row = self.db.execute("SELECT until FROM mutes WHERE account = ?", (account,)).fetchone()
         return row[0] if row and row[0] > self.clock() else 0
 
-    def ban(self, account, by, name="", note=None):
+    def ban(self, account, by, name="", note=None, *, address=None):
         with self.transaction():
+            if address:
+                self._write_ip_ban(address, name)
             self.count_restriction()
             self.db.execute("INSERT OR REPLACE INTO bans (account, at, by, name) VALUES (?, ?, ?, ?)", (account, int(self.clock()), by, name))
             self.drop_picture(self.ref(account))                    # (a banned account is a guest in the list: it shows no picture, and none is fetched while the ban stands)
@@ -1687,6 +1689,23 @@ class Store(StoreBase):
             if done:
                 self.write_note(note)
             return done
+
+    def ip_bans(self):
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ip_bans'").fetchone():
+            return []
+        return self.db.execute("SELECT address, name FROM ip_bans").fetchall()
+
+    def _write_ip_ban(self, address, name):
+        self.db.execute("CREATE TABLE IF NOT EXISTS ip_bans (address TEXT PRIMARY KEY, name TEXT NOT NULL)")
+        if name is None:
+            self.db.execute("DELETE FROM ip_bans WHERE address = ?", (address,))
+        else:
+            self.db.execute("INSERT OR REPLACE INTO ip_bans (address, name) VALUES (?, ?)", (address, name))
+
+    def set_ip_ban(self, address, name, note):
+        with self.transaction():
+            self._write_ip_ban(address, name)
+            self.write_note(note)
 
     def has_guest_bans(self):
         return self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'guest_bans'").fetchone() is not None

@@ -1501,8 +1501,8 @@ test('#518 kicked accounts stay signed out and disconnected until a deliberate s
   assert.equal(body.firstChild, null);
   ctx.handleGlobalChatMessage({ t: 'bye', why: 'banned', guest: true, seconds: 7200, reason: 'Spam' });
   const [title, reason, remaining, reconnect] = body.firstChild.children;
-  assert.equal(title.textContent, 'You are banned');
-  assert.equal(reason.textContent, 'Spam');
+  assert.equal(title.textContent, 'Access suspended');
+  assert.equal(reason.textContent, 'Your access to Ants & Uncles has been suspended.');
   assert.equal(remaining.textContent, '2h 0m 0s remaining');
   assert.equal(reconnect.textContent, 'Reconnect');
   assert.equal(reconnect.disabled, true);

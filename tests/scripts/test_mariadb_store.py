@@ -558,8 +558,8 @@ class MariaDbErrorsAndPoolTests(unittest.TestCase):
 class MariaDbDdlSchemaFidelityTests(unittest.TestCase):
     """1:1 DDL & TABLE_SPECS verification against live SQLite schemas and InnoDB invariants."""
 
-    def test_hub_table_specs_match_live_sqlite_store_all_29_tables(self):
-        self.assertEqual(len(mariadb_ddl.HUB_TABLE_SPECS), 29)
+    def test_hub_table_specs_match_live_sqlite_store_all_30_tables(self):
+        self.assertEqual(len(mariadb_ddl.HUB_TABLE_SPECS), 30)
         self.assertEqual(mariadb_ddl.SCHEMA_VERSIONS["hub"], sqlite_store.SCHEMA)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -588,6 +588,7 @@ class MariaDbDdlSchemaFidelityTests(unittest.TestCase):
                 st.reaction_toggle(line.id, ref_a, "alice", "\U0001f44d")
                 st.pinned_set("Welcome to Ants!", "alice", ref_a)
                 st.set_guest_ban("bucket", 0, None, "Juniper (Guest)")
+                st.set_ip_ban("address", "alice", None)
                 live = _sqlite_schema_info(st.db)
             finally:
                 st.close()

@@ -140,7 +140,7 @@
   {
    "id": "a_closed_socket_is_not_told_why",
    "file": "hub/chat.py",
-   "old": "            peer.send_text(dumps(self.restriction(peer.identity, address, why == \"banned\")))",
+   "old": "            peer.send_text(dumps(self.restriction(peer.identity, address, permanent)))",
    "new": "            pass",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.ThePowerTable tests.scripts.test_hub_powers.ThePowersOfEveryRole tests.scripts.test_hub_powers.TheCommands"
   },

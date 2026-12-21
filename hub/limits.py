@@ -463,8 +463,8 @@ def address_key(value, peer):
 
 
 def raw_address(value, peer):
-    """The visitor's address as a text of the same rule as address_key (the X-Client-Address that the site's nginx sets, else the peer's own; an IPv4-in-IPv6 as the IPv4), whole and not cut to a /64: only for
-    a lookup that is made at once and forgotten (the country of the counter's events). "" when there is none."""
+    """The visitor's address as a text of the same rule as address_key (the X-Client-Address that the site's nginx sets, else the peer's own; an IPv4-in-IPv6 as the IPv4), whole and not cut to a /64: for
+    exact moderation decisions and transient country lookups. "" when there is none."""
     for candidate in [value, peer]:
         try:
             ip = ipaddress.ip_address((candidate or "").strip())

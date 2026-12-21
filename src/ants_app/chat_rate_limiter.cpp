@@ -169,7 +169,7 @@ std::string ChatRateLimiter::describe_server_error(std::string_view code, uint32
         return "You are currently muted in Ants & Uncles Lobby";
     }
     if (code == "banned") {
-        return "Your account cannot chat in Ants & Uncles Lobby";
+        return "Your access to Ants & Uncles has been suspended.";
     }
     if (code == "young") {
         return "Discord account must be at least 7 days old to chat";

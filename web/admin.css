@@ -495,3 +495,6 @@ html[data-embed="1"] header.topnav, body.embed header.topnav, .adm header.topnav
     .adm .dc-hpager { flex-direction: column; align-items: stretch; }
     .adm .dc-hpnav .btn { flex: 1 1 0; }
 }
+
+.adm .ban-scope { display: inline-block; padding: .1rem .45rem; border: 1px solid currentColor; border-radius: 1rem; font-size: .8rem; font-weight: bold; }
+.adm .ban-address { margin-left: .5rem; overflow-wrap: anywhere; }

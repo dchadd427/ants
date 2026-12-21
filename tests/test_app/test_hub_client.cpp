@@ -435,6 +435,10 @@ int main(int argc, char* argv[]) {
 
         ASSERT_TRUE(hub_parse_ws_message("{\"t\":\"err\",\"code\":\"rate\",\"retry_after_ms\":3500}", st, 2000u));
         ASSERT_EQ(st.last_error_code, std::string("rate"));
+        HubSnapshot suspended{};
+        ASSERT_TRUE(hub_parse_ws_message(R"({"t":"bye","why":"banned"})", suspended, 2000u));
+        ASSERT_EQ(suspended.last_error, std::string("Your access to Ants & Uncles has been suspended."));
+        ASSERT_EQ(map_hub_error_code("banned", "private"), suspended.last_error);
         ASSERT_EQ(st.rate_limit_until_ms, uint64_t{5500u});
 
         HubAccount acc;

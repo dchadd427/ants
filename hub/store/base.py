@@ -636,16 +636,24 @@ class StoreBase:
         """The mutes that are on: (account, name, until, by), the soonest to end first."""
         raise NotImplementedError
 
-    def ban(self, account, by, name="", note=None):
-        """Ban the account (a ban that is there is made again, with a new time). `note` goes into the moderators' log in the same step."""
+    def ban(self, account, by, name="", note=None, *, address=None):
+        """Ban the account, optionally its address, and record the moderation note in one transaction."""
         raise NotImplementedError
 
     def unban(self, account, note=None):
         """True when the account was banned (and `note` went into the moderators' log, in the same step; none when it was not)."""
         raise NotImplementedError
 
+    def ip_bans(self):
+        """Permanent address restrictions for all sessions, as (address, display name)."""
+        raise NotImplementedError
+
+    def set_ip_ban(self, address, name, note):
+        """Set a restriction or remove it when name is None, recording the action atomically."""
+        raise NotImplementedError
+
     def guest_bans(self):
-        """Active (address bucket, expiry in Unix seconds, guest name at ban time) rows. Zero means permanent."""
+        """Active (address bucket, expiry in Unix seconds, display name) rows. Zero means permanent."""
         raise NotImplementedError
 
     def set_guest_ban(self, address, until, note, name=""):

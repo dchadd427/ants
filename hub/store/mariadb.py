@@ -1000,12 +1000,14 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
         row = self._fetchone("SELECT `until` FROM `mutes` WHERE `account` = %s", (account,))
         return int(row[0]) if row and row[0] > self.clock() else 0
 
-    def ban(self, account, by, name="", note=None):
+    def ban(self, account, by, name="", note=None, *, address=None):
         ref = self._ref(account)
         with self._pool.transaction() as conn:
             cur = conn.cursor()
             try:
                 self._count_restriction(cur)
+                if address:
+                    self._write_ip_ban(cur, address, name)
                 cur.execute(
                     "INSERT INTO `bans` (`account`, `at`, `by`, `name`) VALUES (%s, %s, %s, %s) "
                     "ON DUPLICATE KEY UPDATE `at` = VALUES(`at`), `by` = VALUES(`by`), `name` = VALUES(`name`)",
@@ -1029,6 +1031,25 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                 if done:
                     self._write_note(cur, note)
                 return done
+            finally:
+                cur.close()
+
+    def ip_bans(self):
+        return self._fetchall("SELECT address, name FROM ip_bans")
+
+    @staticmethod
+    def _write_ip_ban(cur, address, name):
+        if name is None:
+            cur.execute("DELETE FROM ip_bans WHERE address = %s", (address,))
+        else:
+            cur.execute("INSERT INTO ip_bans (address, name) VALUES (%s, %s) ON DUPLICATE KEY UPDATE name = VALUES(name)", (address, name))
+
+    def set_ip_ban(self, address, name, note):
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                self._write_ip_ban(cur, address, name)
+                self._write_note(cur, note)
             finally:
                 cur.close()
 

@@ -1004,7 +1004,7 @@
         const items = muteActions();
         items.push({ id: 'kick', label: 'Kick from Lobby / Hub', icon: '\u23cf', danger: true });
         if (isAdminRole(v.selfRole)) {
-          items.push({ id: 'ban', label: 'Ban Guest (IP, 1h)', icon: '\u26d4', danger: true });
+          items.push({ id: 'ban', label: 'Ban Guest (1h)', icon: '\u26d4', danger: true });
           items.push({ id: 'ban-custom', label: 'Ban Guest (Custom...)', icon: '\u26d4', danger: true });
         }
         sections.push({ id: 'moderation', label: 'Moderation', items });
@@ -2146,7 +2146,7 @@
       dialog.setAttribute('aria-label', 'Ban Guest');
       const form = createEl('form');
       const title = createEl('h2', '', 'Ban Guest');
-      const note = createEl('p', '', 'This blocks ' + name + ' and other guests using the same IP address.');
+      const note = createEl('p', '', 'This blocks ' + name + ' and may affect other guests.');
       const amount = createEl('input');
       amount.type = 'number';
       amount.required = true;
