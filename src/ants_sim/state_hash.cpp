@@ -203,6 +203,14 @@ StateHash SimulationEngine::state_hash() const {
         h.u32(e.checkgo_threshold_ms_);
         h.u32(e.next_ant_id_);
         h.u32(e.hatch_delay_ticks_);
+        // Omit unset orders to preserve historical hashes.
+        for (uint8_t team = 0; team < MAX_PLAYERS; ++team) {
+            const auto& orders = e.hill_orders_[team];
+            if (orders.rally.x < 0 && orders.queue.x < 0) continue;
+            h.u8(team);
+            h.tile(orders.rally);
+            h.tile(orders.queue);
+        }
         for (const auto& hs : e.hatch_) {
             h.boolean(hs.active);
             h.u32(hs.due_ms);

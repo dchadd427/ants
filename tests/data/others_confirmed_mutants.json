@@ -114,8 +114,8 @@
     {
       "id": "right_click_picks_from_engine",
       "file": "src/ants_app/hud_input.cpp",
-      "old": "int32_t x, int32_t y) {\n    const auto& world = world_of(sim);",
-      "new": "int32_t x, int32_t y) {\n    const auto& world = sim.get_world_state();",
+      "old": "int32_t press_y,\n                              int32_t x, int32_t y, bool shift) {\n    const auto& world = world_of(sim);",
+      "new": "int32_t press_y,\n                              int32_t x, int32_t y, bool shift) {\n    const auto& world = sim.get_world_state();",
       "build": [
         "test_others_view"
       ],

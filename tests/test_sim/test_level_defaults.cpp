@@ -302,6 +302,7 @@ struct Lcg {
 // on a random tile, or a hatch. A team that has fewer points than a hatch costs is given them, as a player who has harvested would have them.
 std::vector<uint64_t> play_with_orders(const LevelData& level, uint8_t roster, uint32_t seed, const std::vector<uint32_t>& at) {
     SimulationEngine sim;
+    sim.set_rally_rules(false); // These reference matches predate doorway clearing.
     sim.set_path_answers_after_commands(false);                                          // (the pins are of the rules of the numbers 13 and before: the answers of the path manager given at once)
     sim.set_ignore_orphan_water_block4(false);                                           // (and 1998 Block-4 solidity on orphaned water tiles, rules 15 and before)
     sim.set_ignore_orphan_block4_all(false);                                             // (and 1998 Block-4 solidity on orphaned land tiles, rules 19 and before)
@@ -527,6 +528,7 @@ int main() {
             LevelData level;
             ASSERT_TRUE(level.load_from_file(maps_dir() + pin.map + ".LVL"));
             SimulationEngine sim;
+            sim.set_rally_rules(false); // These reference matches predate doorway clearing.
             sim.set_path_answers_after_commands(false);                                      // (the pins are of the build before the default ant type existed: the rules of the numbers 13 and before, the answers of the path manager given at once)
             sim.set_ignore_orphan_water_block4(false);                                       // (and 1998 Block-4 solidity on orphaned water tiles, rules 15 and before)
             sim.set_ignore_orphan_block4_all(false);                                         // (and 1998 Block-4 solidity on orphaned land tiles, rules 19 and before)

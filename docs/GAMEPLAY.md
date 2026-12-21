@@ -175,6 +175,10 @@ Ground truth: [`GAME_REVERSE_ENGINEERING.md`](GAME_REVERSE_ENGINEERING.md) secti
 
 ## Anthill Enter, Heal, Hatch & Raid
 
+Select your hill and right-click the map or minimap to place a rally flag. Newborns and healed ants walk there. A food pile starts a harvest route. Workers delivering food still return to their original pile.
+
+Shift+right-click a clear tile on the border just outside the hill to choose where returning ants wait when the entrance is busy. A square marks the queue. Use the same gesture on your hill to reset either destination. Only your colony sees its markers. Idle ants on the doorway step away on the next queue check.
+
 - An ant that reaches its hill's entrance plays the original's enter clip: `?h0`, or `h?h0` when it carries food (about 1 s).
 - Its food scores and its health is restored when the clip ends. The heal frame of a wounded ant's clip lasts `(10 - hp) * 200` ms instead of 40 ms.
 - Ants wait on a ring in front of the hill until the waiting-queue task (ANTHILLQ, every 200 ms) admits them one by one.

@@ -354,7 +354,7 @@
   {
    "id": "page_protocol_one_behind",
    "file": "web/front/lobby_net.js",
-   "old": "var PROTOCOL = 37;",
+   "old": "var PROTOCOL = 38;",
    "new": "var PROTOCOL = 36;",
    "test": "node tests/scripts/web_lobby_client_check.js web/front/lobby_net.js && node tests/scripts/web_lobby_net_check.js web/front/lobby_net.js tests/data/lobby_messages.txt"
   },

@@ -864,9 +864,27 @@ void HUD::pointer_release(sim::SimulationEngine& sim, ViewportCamera& camera, in
 
 // FUN_01027b51: the right button executes at its release with the tile of the press point
 void HUD::pointer_right_click(sim::SimulationEngine& sim, ViewportCamera& camera, int capture, int32_t press_x, int32_t press_y,
-                              int32_t x, int32_t y) {
+                              int32_t x, int32_t y, bool shift) {
     const auto& world = world_of(sim);
     const PanelMode panel = panel_mode(world);
+    if (!view_only_ && panel == PanelMode::Base && selected_base_team_id_ == local_player_id_) {
+        int32_t wx = 0, wy = 0;
+        if (capture == 2) {
+            const auto mw = static_cast<int32_t>(world.width);
+            const auto mh = static_cast<int32_t>(world.height);
+            minimap_point_px(press_x, press_y, mw * TILE_SIZE, mh * TILE_SIZE, wx, wy, minimap_rect_for_map(mw, mh));
+        } else if (capture == 1 && over_ground(press_x, press_y, camera, sim.grid())) {
+            wx = camera.world_x_at(press_x - layout_.view().x);
+            wy = camera.world_y_at(press_y - layout_.view().y);
+        } else return;
+        sim::Command order;
+        order.type = shift ? sim::CommandType::SetQueuePoint : sim::CommandType::SetRallyPoint;
+        order.issuer = local_player_id_;
+        order.tile_x = static_cast<int16_t>(wx / TILE_SIZE);
+        order.tile_y = static_cast<int16_t>(wy / TILE_SIZE);
+        submit_command(sim, order);
+        return;
+    }
     if (capture == 2) {                                        // pressed on the minimap: own ants only; the press point is a point of the map
         if (panel != PanelMode::OneAnt && panel != PanelMode::Ants) return;
         int32_t wx = 0;

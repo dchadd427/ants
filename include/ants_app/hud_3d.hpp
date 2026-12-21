@@ -91,6 +91,8 @@ struct Layout {
 
     LayoutRect selection_card{};
     LayoutRect btn_hatch{};
+    LayoutRect btn_rally{};
+    LayoutRect btn_queue{};
     LayoutRect replay_dock{};
 
     LayoutRect minimap_frame{};

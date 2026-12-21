@@ -146,6 +146,10 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
             if (!repeat || !modern_3d_hud_) send_chat_message(shift);
             return true;
         case SDLK_ESCAPE: {                                    // FUN_01028c44(0): deselect everything, no quit dialog; with nothing to deselect, a first press asks for the settings menu
+            if (placement_ != HillPlacement::None) {
+                placement_ = HillPlacement::None;
+                return true;
+            }
             if (special_paint_.active()) {
                 special_paint_.reset();
                 right_capture_ = 0;

@@ -35,7 +35,9 @@ enum class CommandType : uint8_t {
                             // issuer's row goes last on every results screen; otherwise the issuer's team drops out
     Drop = 12,              // FUN_0100d03b: the issuer's team drops out of the match. A SYSTEM command: only the sequencer creates it (a peer
                             // that left or stopped answering); a client cannot send it (is_client_command)
-    Last = Drop
+    SetRallyPoint = 13,
+    SetQueuePoint = 14,
+    Last = SetQueuePoint
 };
 
 /// The most ants one command may name. A bigger selection goes out as several commands (the HUD's click, hud.hpp kMaxCommandsPerClick); what the original does beyond its drag select
@@ -65,7 +67,7 @@ inline bool is_group_order(CommandType t) noexcept {
 }
 inline bool has_ant_list(CommandType t) noexcept { return is_group_order(t) || t == CommandType::Stop; }
 /// The commands a player may send: everything except the system command Drop.
-inline bool is_client_command(CommandType t) noexcept { return t != CommandType::None && t < CommandType::Drop; }
+inline bool is_client_command(CommandType t) noexcept { return t != CommandType::None && t != CommandType::Drop && t <= CommandType::Last; }
 
 inline size_t encoded_size(const Command& c) noexcept { return kCommandHeaderBytes + 4 * c.ants.size(); }
 
