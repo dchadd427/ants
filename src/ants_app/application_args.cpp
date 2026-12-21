@@ -509,6 +509,21 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
             } else if (cfg.startup_error.empty()) {
                 cfg.startup_error = "--zoom " + why;
             }
+        } else if (std::strcmp(argv[i], "--bot-ai") == 0) {
+            const std::string_view name = i + 1 < argc ? argv[++i] : "";
+            if (name == "commander" || name == "standard") cfg.local_commander = name == "commander";
+            else if (cfg.startup_error.empty()) cfg.startup_error = "--bot-ai needs standard or commander";
+        } else if (std::strcmp(argv[i], "--bot-style") == 0) {
+            const std::string_view name = i + 1 < argc ? argv[++i] : "";
+            using Style = ai::CommanderStyle;
+            if (name == "auto") cfg.commander_style = Style::Auto;
+            else if (name == "balanced") cfg.commander_style = Style::Balanced;
+            else if (name == "raider") cfg.commander_style = Style::Raider;
+            else if (name == "eco") cfg.commander_style = Style::Eco;
+            else if (name == "powerup") cfg.commander_style = Style::Powerup;
+            else if (name == "siege") cfg.commander_style = Style::Siege;
+            else if (name == "thief") cfg.commander_style = Style::Thief;
+            else if (cfg.startup_error.empty()) cfg.startup_error = "--bot-style needs auto, balanced, raider, eco, powerup, siege or thief";
         } else if (std::strcmp(argv[i], "--bot") == 0) {                       // a computer player: --bot SEAT[:SPEC], repeatable (docs/BOTS.md)
             mode_given = true;
             ai::BotSpec spec;
@@ -619,6 +634,8 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
     (void)menu_forced;
     (void)direct_match;
 #endif
+    if (cfg.startup_error.empty() && !cfg.local_commander && cfg.commander_style != ai::CommanderStyle::Auto)
+        cfg.startup_error = "--bot-style requires --bot-ai commander";
     return cfg;
 }
 

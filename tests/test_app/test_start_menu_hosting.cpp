@@ -706,6 +706,30 @@ void run_start_menu_hosting_tests() {
 #endif
     } TEST_END();
 
+    TEST_CASE("Local bot selection defaults to Standard and opts all three seats into Commander") {
+        const auto parse = [](std::vector<std::string> args) {
+            std::vector<std::string> full = {"ants"};
+            full.insert(full.end(), args.begin(), args.end());
+            std::vector<char*> arg_ptrs;
+            for (std::string& a : full) arg_ptrs.push_back(a.data());
+            arg_ptrs.push_back(nullptr);
+            return Application::parse_arguments(static_cast<int>(full.size()), arg_ptrs.data());
+        };
+        const auto standard = parse({"--bot", "1:hard"});
+        ASSERT_TRUE(standard.startup_error.empty() && standard.bots.size() == 1);
+        ASSERT_EQ(std::string(standard.make_local_bot(standard.bots.front())->kind()), std::string("standard"));
+        const auto team = parse({"--bot-style", "siege", "--bot-ai", "commander", "--teams", "0+2",
+                                 "--bot", "1:hard", "--bot", "2:hard", "--bot", "3:hard"});
+        ASSERT_TRUE(team.startup_error.empty() && team.bots.size() == 3);
+        for (const auto& seat : team.bots) {
+            const auto bot = team.make_local_bot(seat);
+            ASSERT_EQ(std::string(bot->kind()), std::string("commander"));
+            ASSERT_TRUE(static_cast<const ants::ai::CommanderBot&>(*bot).style() == ants::ai::CommanderStyle::Siege);
+        }
+        ASSERT_FALSE(parse({"--bot-ai", "invalid"}).startup_error.empty());
+        ASSERT_FALSE(parse({"--bot-ai", "commander", "--bot-style", "invalid"}).startup_error.empty());
+    } TEST_END();
+
     TEST_CASE("M9.3 Command line: --play is the setup screen's own START at its first visit: no flag, no play_at_once; with it (either order of --map) the game keeps the setup screen's way, the map and the bots are the ones named, nothing else changes") {
         const auto parse = [](std::vector<std::string> args) {
             std::vector<std::string> full = {"ants"};

@@ -99,7 +99,7 @@ void CommanderBot::State::assess_food(const BotView& v) {
         }
         if (!z.frontier || z.allies >= 2) continue;
         const int rank = 10000 * p.value / (1 + info->approach[v.seat()].cost);
-        if (rank <= best) continue;
+        if (rank < best || (rank == best && !(mix64(preference ^ p.index) & 1))) continue;
         best = rank;
         frontier_cost = info->approach[v.seat()].cost;
         const int scale = std::max(1, other);
@@ -130,6 +130,8 @@ void CommanderBot::State::assess_food(const BotView& v) {
                 return a.tile.chebyshev_dist(p.anchor) <= 5;
             });
         if (!z.open || yield || covered) limits[p.index] = 0;
+        // Small crews need nearby reserves, even during the opening race.
+        else if (opening_crew <= 3 && v.ally() < sim::MAX_PLAYERS) continue;
         else if (opening_race && !z.frontier) limits[p.index] = 0;
         else if (z.ratio > 145) {
             const bool steal = !z.opposition && p.value >= 25 && z.ratio <= 250;
@@ -247,6 +249,18 @@ void CommanderBot::State::command(const BotView& v) {
         blocked ? 160u : 0u, bridge.x >= 0 ? 135u : 0u,
         scarce || empty ? 180u : 0u
     };
+    // Preserve paired escort assignments. Elsewhere the style bonuses stay
+    // below active defense and decisive endgames even with Easy jitter.
+    if (!brawl && !can_escort) {
+        if (style == CommanderStyle::Eco && !empty && !sealed && !scarce)
+            scores[static_cast<size_t>(ColonyGoal::Economy)] += 55;
+        if (style == CommanderStyle::Raider && loot > 0)
+            scores[static_cast<size_t>(ColonyGoal::Raid)] = 175;
+        if (style == CommanderStyle::Thief && loot > 0)
+            scores[static_cast<size_t>(ColonyGoal::Raid)] = 155;
+        if (style == CommanderStyle::Siege && blocked)
+            scores[static_cast<size_t>(ColonyGoal::Breach)] += 45;
+    }
     const bool decisive = !brawl && scarce && v.score() != loot;
     if (decisive) scores[static_cast<size_t>(ColonyGoal::Endgame)] = 400;
     for (auto& s : scores) if (s) s += rng.below(params.noise + 1);

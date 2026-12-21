@@ -183,6 +183,8 @@ bool CommanderBot::State::utility(const BotView& v, Orders& out) {
     const AntView* worker = nullptr;
     const PowerUpView* choice = nullptr;
     int best = 1000;
+    int best_rank = 100000;
+    const int radius = style == CommanderStyle::Powerup ? 10 : style == CommanderStyle::Eco ? 4 : 6;
     const bool unarmed = v.tick() > 1200 && std::all_of(v.mine().begin(), v.mine().end(),
         [](const AntView& a) { return a.type == Type::Worker; });
     for (const auto& p : v.powerups()) {
@@ -198,8 +200,13 @@ bool CommanderBot::State::utility(const BotView& v, Orders& out) {
                 members[a.id].action != Action::Harvest || assignment(a.id) != Role::Economy) continue;
             const int d = a.tile.chebyshev_dist(p.tile);
             const bool passing = a.state == sim::UnitState::Walking && d <= 1;
-            if ((!a.idle() && !passing) || d > (unarmed ? 30 : 6) || d >= best ||
+            const bool preferred = (style == CommanderStyle::Raider && p.kind == Type::Combat) ||
+                                   (style == CommanderStyle::Siege && p.kind == Type::Bomber);
+            const int tie = static_cast<int>(mix64(preference ^ static_cast<uint64_t>(p.kind)) % 16);
+            const int rank = (d - (preferred ? 3 : 0)) * 16 + tie;
+            if ((!a.idle() && !passing) || d > (unarmed ? 30 : radius) || rank >= best_rank ||
                 v.map()->ant_component(v.seat(), a.tile) != v.map()->ant_component(v.seat(), p.tile)) continue;
+            best_rank = rank;
             best = d;
             worker = &a;
             choice = &p;
@@ -718,7 +725,8 @@ bool CommanderBot::State::pickup(const BotView& v, Orders& out) {
             })) continue;
         const bool disarm = p.kind == Type::Bomber && mine.x >= 0 && v.grid().has_bomb_at(mine);
         // When every pile is a long trip, raid as soon as there is a bank to contest.
-        const bool steal = p.kind == Type::Thief && (long_haul || plan.goal == ColonyGoal::Endgame) && raid.x >= 0;
+        const bool opportunist = style == CommanderStyle::Thief && !can_escort && !crossing.active();
+        const bool steal = p.kind == Type::Thief && (long_haul || opportunist || plan.goal == ColonyGoal::Endgame) && raid.x >= 0;
         if (p.kind != Type::Fire && p.kind != Type::Swimmer && p.kind != Type::Combat && !disarm && !steal) continue;
         if ((!long_haul && pickup_after[p.kind] > v.tick()) || p.standing_team != 255 || (p.kind == Type::Swimmer && islands.channels().empty()) ||
             (p.kind == Type::Fire && fire.x < 0 && raid.x < 0)) continue;

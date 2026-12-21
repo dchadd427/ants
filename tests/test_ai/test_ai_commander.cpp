@@ -5,6 +5,7 @@
 #include "ants_ai/commander_bot.hpp"
 #include "ants_ai/bot_trace.hpp"
 #include "ants_ai/arena.hpp"
+#include "ants_ai/rng.hpp"
 
 using namespace ai_test;
 using namespace ants;
@@ -12,11 +13,40 @@ using namespace ants::ai;
 using namespace b41;
 
 void run_commander_tests() {
-    TEST_CASE("Commander 1. The product cannot select this Arena opponent") {
+    TEST_CASE("Commander 1. The shared registry excludes Commander") {
         BotSpec spec;
         spec.kind = "commander";
         ASSERT_TRUE(!known_bot_kind(spec.kind));
         ASSERT_TRUE(!make_bot(spec));
+    } TEST_END();
+
+    TEST_CASE("Commander seeded openings replay every command and vary across matches") {
+        const auto play = [](uint64_t seed, uint8_t seat) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.spawn_unit(seat, sim::AntType::Worker, {11, 10});
+            sim.grid_mut().place_powerup(14, 10, static_cast<uint8_t>(sim::AntType::Combat));
+            sim.grid_mut().place_powerup(11, 13, static_cast<uint8_t>(sim::AntType::Bomber));
+            add_pile(sim, 16, 10, 20, 10);
+            auto bot = std::make_unique<CommanderBot>(Level::Hard);
+            const auto* observer = bot.get();
+            BotRng stream(seat_seed(seed, seat, bot->kind()));
+            Rig rig(sim, seat, Level::Hard, std::move(bot), 1, 1, stream.next());
+            rig.run(300);
+            return std::make_pair(observer->style(), rig.sent);
+        };
+        std::set<CommanderStyle> styles;
+        std::set<int> openings;
+        bool distinct_seats = false;
+        for (uint64_t seed = 1; seed <= 32; ++seed) {
+            const auto result = play(seed, 0);
+            ASSERT_TRUE(result == play(seed, 0));
+            ASSERT_TRUE(!result.second.empty());
+            styles.insert(result.first);
+            openings.insert(result.second.front().second.tile_x);
+            distinct_seats |= result.first != play(seed, 1).first;
+        }
+        ASSERT_TRUE(distinct_seats && styles.size() == 6 && openings.size() >= 2);
     } TEST_END();
 
     TEST_CASE("Commander 2. A minimum term and a quarter lead are both required") {

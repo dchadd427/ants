@@ -297,6 +297,19 @@ A bot has a random name, shown as `Pip (bot, Hard)`; the list, the picker, the l
 
 ## Running bots
 
+### Local Commander playtests
+
+Standard remains the default. For an offline match, add `--bot-ai commander` to replace the standard AI in each configured bot seat. The first example is a duel. The second pairs you in seat 0 with the Commander in seat 2 against seats 1 and 3.
+
+```
+ants --map Original-Ants/Maps/TREASURE.LVL --bot-ai commander --bot 1:hard --seed 42
+ants --map Original-Ants/Maps/TREASURE.LVL --bot-ai commander --bot 1:hard --bot 2:hard --bot 3:hard --teams 0+2 --seed 42
+```
+
+Change `--seed` for another opening. With the default `--bot-style auto`, each Commander draws a style from the match seed and seat. To pin the style for every Commander, use `--bot-style` with `balanced`, `raider`, `eco`, `powerup`, `siege` or `thief`. Tie-breaks remain seeded. Network rooms keep their existing bot selection.
+
+### Other examples
+
 ```
 ants --map Original-Ants/Maps/TINY.LVL --bot 1:medium              # you (seat 0) against one bot
 ants --player 2 --bot 0:hard --bot 1:easy --bot 3:easy             # three bots

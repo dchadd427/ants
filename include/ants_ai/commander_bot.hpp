@@ -32,10 +32,13 @@ struct CommanderStats {
     }
 };
 
-// Only the headless Arena supplies this kind. The product registry stays closed.
+enum class CommanderStyle : uint8_t { Auto, Balanced, Raider, Eco, Powerup, Siege, Thief };
+
+// Supplied explicitly by Arena or local play. The shared registry stays closed.
 class CommanderBot final : public Bot {
 public:
-    explicit CommanderBot(Level level);
+    explicit CommanderBot(Level level, CommanderStyle style = CommanderStyle::Auto);
+    CommanderStyle style() const;
     ~CommanderBot() override;
     const char* kind() const noexcept override { return "commander"; }
     void start(const BotContext& context) override;
@@ -49,6 +52,7 @@ public:
 private:
     struct State;
     Level level_;
+    CommanderStyle requested_;
     std::unique_ptr<State> state_;
 };
 

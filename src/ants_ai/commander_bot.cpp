@@ -47,12 +47,16 @@ HarvestTask::Params harvesting() {
 
 }  // namespace
 
-CommanderBot::CommanderBot(Level level) : level_(level) {}
+CommanderBot::CommanderBot(Level level, CommanderStyle style) : level_(level), requested_(style) {}
+CommanderStyle CommanderBot::style() const { return state_ ? state_->style : requested_; }
 CommanderBot::~CommanderBot() = default;
 
-CommanderBot::State::State(Level level, const BotContext& c)
-    : params(CommanderParams::for_level(level)), profile(c.profile), trace(c.trace), rng(c.rng_seed), harvest(1, harvesting()),
-      doorway(11, guiding(c, params)) {
+CommanderBot::State::State(Level level, CommanderStyle requested, const BotContext& c)
+    // Sample the seat seed without advancing the tactical stream. BotController
+    // derives it from the match seed, seat and fixed "commander" kind.
+    : style(requested == CommanderStyle::Auto ? static_cast<CommanderStyle>(1 + BotRng(c.rng_seed).below(6)) : requested),
+      preference(mix64(c.rng_seed + 1)), params(CommanderParams::for_level(level)), profile(c.profile), trace(c.trace),
+      rng(c.rng_seed), harvest(1, harvesting()), doorway(11, guiding(c, params)) {
     // All levels use the same mechanics. Profile timings come from BotController.
     profile.value_aware_piles = true;
     profile.max_ants_per_pile = 8;
@@ -108,7 +112,7 @@ CommanderBot::State::State(Level level, const BotContext& c)
     ledger.set_rank(harvest.id(), 1);
 }
 
-void CommanderBot::start(const BotContext& context) { state_ = std::make_unique<State>(level_, context); }
+void CommanderBot::start(const BotContext& context) { state_ = std::make_unique<State>(level_, requested_, context); }
 bool CommanderBot::resetting(uint32_t id, sim::TileCoord tile, uint64_t tick) const {
     return state_->last_reset == id && state_->last_bomb == tile && tick <= state_->last_reset_until;
 }
@@ -665,6 +669,8 @@ void CommanderBot::State::economy(const BotView& v, Orders& out) {
             (m.role == Role::Assault && (contested || defend_until > v.tick())) || m.action != Action::Harvest || fetching) ledger.take(a.id, reserved);
     }
     auto p = harvesting();
+    // Small allied crews need short trips more than distant contested food.
+    if (opening_crew <= 3 && v.ally() < sim::MAX_PLAYERS) p.denial_order = false;
     // Refresh blocked routes sooner while temporary bridges change.
     if (connected) p.reask_ticks = 180;
     p.rescue = !guide || !doorway.usable();
