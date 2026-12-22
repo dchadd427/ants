@@ -103,6 +103,7 @@ test('both grids switch columns together on tablets, phones and short screens', 
   for (const grid of ['.view-tiles .lobby-list-container', '.view-tiles .empty-list-container']) {
     assert.deepEqual(values(grid, 'grid-template-columns', css.slice(tablet, mobile)),
       ['repeat(2, minmax(0, 1fr))']);
-    assert.deepEqual(values(grid, 'grid-template-columns', css.slice(mobile)), ['minmax(0, 1fr)']);
+    assert.deepEqual(values(grid, 'grid-template-columns', css.slice(mobile)),
+      ['minmax(0, 1fr)', 'repeat(2, minmax(0, 1fr))']);
   }
 });
