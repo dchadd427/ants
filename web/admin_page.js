@@ -1,9 +1,7 @@
 // The admin page (docs/MAP_SUBMISSIONS.md, "The admin page"), reached only by typing /admin: the bar at the top links out of it and nothing links in. The page asks for no login of its own: the site's web server asks the chat hub
 // (the Discord login) before it passes any /admin/api call on, the game server decides again on every call, and the hub decides again on every call of /hub/admin/api (docs/HUB_ROLES.md, "The admin page's door"). The page asks who is
 // here (GET /admin/api/me) and shows only what it is told:
-//   * an Admin or an Owner: the title with the person's chip (name, role, Front page, Log out) and seven sections: Maps (the maps that players sent), Chat (mute, ban, hide a picture), Bot matches (start matches of
-//     computer players and their schedules: web/admin_bots.js, loaded before this file), Rooms (the open rooms and the Force-close of a stuck one: web/admin_rooms.js, loaded before this file), Analytics (the visits to the site: web/admin_analytics.js, loaded before this file), Log (what moderators, admins and the map
-//     and bot match decisions did) and Status (how the site is doing);
+//   * an Admin or an Owner: the title with the person's chip (name, role, Front page, Log out) and grouped navigation, including owner-only Discord tools.
 //   * nobody logged in (401): one card with a link to the Discord login; logged in without the admin role (403 not_allowed): the same card with the person's name, Front page and Log out (a moderator is told where the
 //     moderators' tools are); anything else (a part that is off or not running, no answer): one line. The line says plainly which part is off, with the name of the setting, only when the answer proves that an
 //     admin is looking: the game server's submissions door is off (503 submissions_off), the game server does not accept the pass (403 closed), the chat hub's door is shut (the gate says door_off, and the hub's
@@ -19,7 +17,10 @@
     if (typeof module === 'object' && module.exports) module.exports = api;
     else {
         root.AntsAdmin = api;
-        if (root.document && root.document.getElementById('app')) api.create({ doc: root.document, fetch: root.fetch.bind(root), now: function () { return Date.now(); }, tick: function () { return root.performance && root.performance.now ? root.performance.now() : Date.now(); }, setTimeout: root.setTimeout.bind(root), clearTimeout: root.clearTimeout.bind(root) }).start();
+        if (/Electron\//i.test(root.navigator.userAgent) || new URLSearchParams(root.location.search).get('embed') === '1') {
+            root.document.documentElement.setAttribute('data-embed', '1');
+        }
+        if (root.document && root.document.getElementById('app')) api.create({ doc: root.document, initialSection: root.location.hash.slice(1), fetch: root.fetch.bind(root), now: function () { return Date.now(); }, tick: function () { return root.performance && root.performance.now ? root.performance.now() : Date.now(); }, setTimeout: root.setTimeout.bind(root), clearTimeout: root.clearTimeout.bind(root) }).start();
     }
 })(typeof self !== 'undefined' ? self : this, function () {
     'use strict';
@@ -119,7 +120,7 @@
         var hubAsk = null;                                  // the call for it, while it is on its way
         var current = null;                                 // the section that is shown
         var host = null;                                    // where the section is drawn
-        var tabsBox = null, select = null, waiting = 0;     // the tabs, the select of a phone, and the number of maps that wait (the badge)
+        var tabsBox, toggle, waiting = 0;
         var botRunning = 0, botTools = null;                // the number of bot matches that go (the badge of its tab), and the section's code when it has been made
         var cleanup = null;                                 // what a section must undo when another screen takes its place (the key listener of a question)
         var toastTimer = null;
@@ -374,15 +375,16 @@
             return { node: scrim, focus: cancel, onKey: onKey };
         }
 
-        // ---- the admin's shell: the title and the chip, the sections as tabs (a select on a phone), and the section that is shown ----
+        var GROUPS = { overview: 'Operations', chat: 'Moderation', maps: 'Content', analytics: 'Analytics & logs', discord: 'Integrations' };
         var BASE_SECTIONS = [
-            { id: 'maps', title: 'Maps', render: renderMaps },
-            { id: 'chat', title: 'Moderation', render: renderChat },
-            { id: 'bots', title: 'Bot matches', render: renderBots },
+            { id: 'overview', title: 'Overview', render: renderOverview },
             { id: 'rooms', title: 'Rooms', render: renderRooms },
+            { id: 'bots', title: 'Bot matches', render: renderBots },
+            { id: 'status', title: 'Status', render: renderStatus },
+            { id: 'chat', title: 'Moderation', render: renderChat },
+            { id: 'maps', title: 'Maps', render: renderMaps },
             { id: 'analytics', title: 'Analytics', render: renderAnalytics },
-            { id: 'log', title: 'Log', render: renderLog },
-            { id: 'status', title: 'Status', render: renderStatus }
+            { id: 'log', title: 'Log', render: renderLog }
         ].filter(function (s) { return (s.id !== 'bots' || BOTS) && (s.id !== 'analytics' || ANALYTICS) && (s.id !== 'rooms' || ROOMS); });
         var SECTIONS = BASE_SECTIONS.slice();
 
@@ -395,14 +397,16 @@
                 if (s.id === 'maps' && waiting > 0) add(b, el('span', 'cnt', String(waiting)));
                 if (s.id === 'bots' && botRunning > 0) add(b, el('span', 'cnt', String(botRunning)));
             });
-            Array.prototype.slice.call(select.children).forEach(function (o, i) {
-                var s = SECTIONS[i];
-                o.textContent = s.title + (s.id === 'maps' && waiting > 0 ? ' (' + waiting + ' waiting)' : s.id === 'bots' && botRunning > 0 ? ' (' + botRunning + ' running)' : '');
-                o.selected = s === current;
-            });
-            select.value = current.id;
+            toggle.textContent = '☰  ' + current.title;
+            host.setAttribute('aria-labelledby', 'tab-' + current.id);
         }
-        function show(section) {
+        function drawer(open) {
+            toggle.setAttribute('aria-expanded', String(open));
+            if (open) tabsBox.querySelector('[aria-selected="true"]').focus();
+            else toggle.focus();
+        }
+        function show(section, navigating) {
+            if (!navigating && toggle.getAttribute('aria-expanded') === 'true') drawer(false);
             if (section === current && host.children.length) return;
             leave();
             current = section;
@@ -411,35 +415,37 @@
             section.render(host);
         }
         function sectionBox() {
-            var wrap = el('div');
+            var wrap = el('div', 'admin-nav');
+            toggle = button('Sections', 'nav-toggle', function () { drawer(toggle.getAttribute('aria-expanded') !== 'true'); });
+            toggle.setAttribute('aria-expanded', 'false');
+            toggle.setAttribute('aria-controls', 'sections');
+            wrap.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape' && toggle.getAttribute('aria-expanded') === 'true') drawer(false);
+            });
             tabsBox = el('div', 'atabs');
             tabsBox.setAttribute('role', 'tablist');
             tabsBox.setAttribute('aria-label', 'Sections');
-            select = el('select');
-            select.id = 'asec';
+            tabsBox.id = 'sections';
+            tabsBox.setAttribute('aria-orientation', 'vertical');
             SECTIONS.forEach(function (s, i) {
                 var b = el('button', 'atab');
                 b.type = 'button';
                 b.id = 'tab-' + s.id;
+                if (GROUPS[s.id]) b.setAttribute('data-group', GROUPS[s.id]);
+                b.setAttribute('aria-label', s.title);
                 b.setAttribute('role', 'tab');
                 b.setAttribute('aria-controls', 'secpanel');
                 b.addEventListener('click', function () { show(s); });
                 b.addEventListener('keydown', function (e) {                    // (the arrow keys move between the tabs, as a tab list does)
-                    var to = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : -1;
+                    var to = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? i - 1 : -1;
                     if (to < 0 || to >= SECTIONS.length) return;
                     e.preventDefault();
-                    show(SECTIONS[to]);
+                    show(SECTIONS[to], true);
                     tabsBox.children[to].focus();
                 });
                 add(tabsBox, b);
-                var o = el('option');
-                o.value = s.id;
-                add(select, o);
             });
-            select.addEventListener('change', function () { SECTIONS.forEach(function (s) { if (s.id === select.value) show(s); }); });
-            var label = el('label', null, 'Section');
-            label.setAttribute('for', 'asec');
-            add(wrap, tabsBox, add(el('div', 'asel'), label, select));
+            add(wrap, toggle, tabsBox);
             return wrap;
         }
         function showShell() {
@@ -458,7 +464,7 @@
             current = null;
             waiting = 0;
             botRunning = 0;
-            show(SECTIONS[0]);
+            show(SECTIONS.filter(function (s) { return s.id === env.initialSection; })[0] || SECTIONS[0]);
             if (BOTS) tools().count();                       // (the badge of the Bot matches tab: how many go now)
         }
 
@@ -1036,10 +1042,63 @@
         }
 
         // ---- the section "Log": what moderators and admins did in the chat, and the decisions on maps, newest first ----
-        function renderLog(host) {
+        function renderOverview(host) {
+            var metrics = el('div', 'metrics'), activity = panel('Recent admin actions');
+            var refresh = button('Refresh', 'sm', function () { host.textContent = ''; renderOverview(host); });
+            var owner = DISCORD && me.role === 'owner';
+            var agents = owner ? panel('Recent agent actions') : null;
+            function metric(label, target) {
+                var value = el('b', null, '…');
+                var link = button('', 'metric', function () {
+                    SECTIONS.forEach(function (s) { if (s.id === target) show(s); });
+                });
+                add(metrics, add(link, el('span', null, label), value));
+                return value;
+            }
+            var matches = metric('Active matches', ROOMS ? 'rooms' : 'status');
+            var online = metric('Online incl. guests', 'status');
+            var pending = metric('Pending maps', 'maps');
+            var bridge = owner ? metric('Discord Bridge', 'discord') : null;
+            add(host, add(el('div', 'stop'), el('h2', null, 'Overview'), refresh), metrics, agents, activity);
+            function count(node, number) { node.textContent = typeof number === 'number' ? String(number) : 'Unavailable'; }
+            refresh.disabled = true;
+            var tasks = [busyCounts().then(function (data) { count(matches, data && data.matches); }),
+                call('GET', HUB_API + 'status').then(function (r) {
+                    if (!refused(r)) count(online, r.status === 200 && r.json && r.json.online);
+                }, function () { count(online); }),
+                call('GET', '/admin/api/maps?state=' + 'waiting').then(function (r) {
+                    if (refused(r)) return;
+                    var n = r.status === 200 && r.json && r.json.counts && r.json.counts.waiting;
+                    count(pending, n);
+                    if (typeof n === 'number' && current.id === 'overview') { waiting = n; paintTabs(); }
+                }, function () { count(pending); }),
+                renderLog(activity, true)];
+            function showBridge(state) {
+                bridge.textContent = !state ? 'Unavailable' : state.active ? 'Active' : state.configured ? 'Paused' : 'Off';
+                var entries = state && state.recent_log;
+                if (!entries || !entries.length) add(agents, el('p', 'none', entries ? 'No recent agent actions.' : 'Agent history unavailable.'));
+                (entries || []).slice(0, 5).forEach(function (e) {
+                    add(agents, add(el('div', 'arow2'), el('span', 'tm', AntsTime.whenText(e.at, env.now(), true)),
+                        typed('span', 'wh', e.key_name || 'Unknown agent'), el('span', 'wt', e.tool + (e.ok ? ' · OK' : ' · Error'))));
+                });
+            }
+            if (owner) tasks.push(call('GET', DISCORD.statusPath).then(function (r) {
+                if (!refused(r)) showBridge(r.status === 200 && r.json && r.json.ok ? r.json : null);
+            }, function () { showBridge(null); }));
+            Promise.all(tasks).then(function () { refresh.disabled = false; });
+        }
+
+        function renderLog(host, compact) {
             var st = { mode: 'all', chat: null, maps: null, bots: null, rooms: null };
             var tools = el('div', 'mtools lhead'), lead = el('p', 'alead'), body = el('div');
-            add(host, tools, lead, body);
+            var search = el('input', 'log-search');
+            search.type = 'search';
+            search.placeholder = 'Search actions or names';
+            search.setAttribute('aria-label', search.placeholder);
+            search.addEventListener('input', draw);
+            if (!compact) add(host, tools, search, lead);
+            add(host, body);
+            body.textContent = 'Loading actions…';
 
             function who(actor, name) {                                                                 // a person is a username, else the short code that the hub keeps; the command line is the terminal
                 var w = el('span', 'wh');
@@ -1112,6 +1171,11 @@
                 if (st.mode === 'all' || st.mode === 'maps') maps.forEach(function (r) { rows.push({ at: r.at, src: 'map', who: who(r.ref, r.who), what: mapText(r, st.mode === 'all') }); });
                 if (st.mode === 'all' || st.mode === 'rooms') rooms.forEach(function (r) { rows.push({ at: r.at, src: 'room', who: who(r.ref, r.who), what: roomText(r, st.mode === 'all') }); });
                 rows.sort(function (a, b) { return b.at - a.at; });                                        // (newest first; a stable sort keeps the order of the log for one second)
+                var query = (search.value || '').trim().toLowerCase();
+                if (compact) rows = rows.slice(0, 5);
+                else if (query) rows = rows.filter(function (row) {
+                    return (row.who.textContent + ' ' + row.what.textContent).toLowerCase().indexOf(query) !== -1;
+                });
                 var hd = el('div', 'ahd');
                 add(hd, el('span', null, 'When'), el('span', null, 'Who'), el('span', null, 'What'));
                 var list = el('div', 'alist2');
@@ -1119,10 +1183,9 @@
                     add(list, add(el('div', 'arow2'), el('span', 'tm', AntsTime.whenText(r.at, now, true)), r.who, r.what));
                 });
                 if (rows.length) add(body, hd, list);
-                else if (st.chat !== null && st.maps !== null && st.bots !== null && st.rooms !== null) add(body, el('p', 'none', 'Nothing was done in this time.'));
-                add(body, el('div', 'logfoot', 'People are shown by their Discord username. A person with no profile left is shown by the short code that the hub keeps for them.'));
+                else if (st.chat !== null && st.maps !== null && st.bots !== null && st.rooms !== null) add(body, el('p', 'none', query ? 'No matching actions.' : 'Nothing was done in this time.'));
+                if (!compact) add(body, el('div', 'logfoot', 'People are shown by their Discord username. A person with no profile left is shown by the short code that the hub keeps for them.'));
             }
-            draw();
             // the server filters the log by the kind of line (maps, bots), so that a kind that is busy never pushes the other kind out of the newest lines that each call gives
             return Promise.all([call('GET', HUB_API + 'modlog'), call('GET', '/admin/api/audit?kind=maps'), call('GET', '/admin/api/audit?kind=bots'), call('GET', '/admin/api/audit?kind=rooms')]).then(function (rs) {
                 for (var i = 0; i < rs.length; i++) if (refused(rs[i])) return;
@@ -1135,6 +1198,11 @@
         }
 
         // ---- the section "Status": matches and players, the role checks, the pictures, the chat's store and the versions ----
+        function busyCounts() {
+            return env.fetch('/busy', { credentials: 'omit' }).then(function (r) {
+                return r.status === 200 ? r.json() : null;
+            }).catch(function () { return null; });
+        }
         function renderStatus(host) {
             var top = el('div', 'stop'), upd = el('span', 'upd'), grid = el('div', 'sgrid'), refresh = button('Refresh', 'sm', function () { load(); });
             add(top, upd, refresh);
@@ -1207,7 +1275,7 @@
             }
             function load() {
                 refresh.disabled = true;
-                return Promise.all([env.fetch('/busy', { credentials: 'omit' }).then(function (r) { return r.status === 200 ? r.json() : null; }).catch(function () { return null; }), call('GET', HUB_API + 'status')]).then(function (rs) {
+                return Promise.all([busyCounts(), call('GET', HUB_API + 'status')]).then(function (rs) {
                     refresh.disabled = false;
                     if (refused(rs[1])) return;
                     var busy = rs[0] && typeof rs[0].matches === 'number' && typeof rs[0].players === 'number' ? rs[0] : null;
