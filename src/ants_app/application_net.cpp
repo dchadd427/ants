@@ -181,11 +181,18 @@ void Application::handle_net_events() {
                 if (net_->is_leader() || net_->is_host()) config_.fill_bots = net_->fill_bots();      // move, and the application's copy of the plan, which the footer of the setup screen shows, follows
                 if (net_->my_seat() < sim::MAX_PLAYERS) local_player_id_ = net_->my_seat();
                 break;
-            case net::NetGame::Event::Type::Chat:                    // (protocol 11) a line in the waiting room: the log of the program has it; the status line shows it for a few seconds
-                for (const std::string& text : room_chat_log_.take(net_->take_pregame_chat(), static_cast<uint32_t>(net_time_ms_))) {       // (a budget: a flooded room does not flood the log)
+            case net::NetGame::Event::Type::Chat: {
+                const auto lines = net_->take_pregame_chat();
+                if (state_ == AppState::MapSelect && use_ui_3d() &&
+                    std::any_of(lines.begin(), lines.end(), [](const net::ChatLine& line) { return line.ready_reminder; }) &&
+                    map_select_3d_.receive_ready_reminder()) {
+                    audio_mixer_.play_sfx(kLobbyReadyReminder, 0.90f, 230, false, 0);
+                }
+                for (const std::string& text : room_chat_log_.take(lines, static_cast<uint32_t>(net_time_ms_))) {
                     std::cerr << "[Application] Room chat: " << text << std::endl;
                 }
                 break;
+            }
             case net::NetGame::Event::Type::HostLeft:                // the host is gone and no other machine could take over (or the server dropped this player for being away)
                 net_notice_ = net_->status_text();                   // the reason, as the network layer says it: "The connection to the other players was lost." or "You were away too long ..."
                 std::cerr << "[Application] " << net_notice_ << std::endl;                    // (for the scripts that run a headless client: nothing else says it)
@@ -686,8 +693,11 @@ bool Application::room_mouse_up(int32_t /*x*/, int32_t /*y*/, uint8_t button) {
 // START on the leader's screen: the request goes to the server, which starts the match with the players who are in the room if it can. With fewer than two players the
 // answer is the host's: the can't-go cue (and nothing else: no message, no change of the screen); the room of the server has no thumbs to wait for.
 void Application::net_request_start() {
+    if (net_ && use_ui_3d() && net_->is_leader() && net_->room().lobby() && !net_->everyone_ready()) {
+        net_->remind_unready();
+        return;
+    }
     if (net_ && net_->request_start()) return;
-    if (net_ && use_ui_3d()) net_->remind_unready();
     play_effect(sim::SoundID::CantGo);
 }
 

@@ -26,12 +26,12 @@ test('Issue #146: lobby Fog of War control uses plain Off / On label without 3-S
   assert.match(block, />Fog of War<\/label>/);
   assert.match(block, /<option value="off"[^>]*>Off<\/option>/);
   assert.match(block, /<option value="on"[^>]*>On<\/option>/);
-  assert.doesNotMatch(block, /3-State|Tactical/i);
+  assert.doesNotMatch(block, /3-State|Tactical|Explored/i);
 
   const appJs = readClient('renderer/app.js');
   assert.doesNotMatch(appJs, /3-State Tactical Fog/i, 'app.js must not display 3-State Tactical Fog tooltips');
   assert.doesNotMatch(appJs, /Tactical Fog/, 'app.js must display plain Fog of War instead of Tactical Fog');
-  assert.ok(appJs.includes("const nextFog = state.lobby.exploredStart ? 'explored' : state.lobby.fog ? 'on' : 'off';"), 'renderLobbyView must map fog boolean to on/off');
+  assert.ok(appJs.includes("const nextFog = state.lobby.fog ? 'on' : 'off';"), 'renderLobbyView must map fog boolean to on/off');
   assert.doesNotMatch(appJs, /subParts\.push\('Fog of War'\)/);
   assert.match(appJs, /footer\.appendChild\(buildFowBadge\(room\.fog\)\)/);
   assert.match(appJs, /'FOW ON' : 'FOW OFF'/);

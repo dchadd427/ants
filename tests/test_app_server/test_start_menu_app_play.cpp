@@ -1164,6 +1164,26 @@ void run_start_menu_app_play_tests() {
             ASSERT_TRUE(app.net() == nullptr);
             ASSERT_EQ(app.window_title(), std::string("Ants"));
         }
+        for (const bool browser : {false, true}) {
+            Application app;
+            Hall hall{&server, &app, {}, nullptr, false};
+            ASSERT_TRUE(app.init(menu_config(server.address(), temp.file("s.ini"))));
+            const std::string code = browser ? "back0001" : "back0002";
+            ASSERT_TRUE(server.make_room(code, 4));
+            if (browser) {
+                app.enter_online_lobbies();
+                app.apply_online_lobbies_action({ants::app::ui_3d::OnlineLobbiesActionKind::JoinRoom, code});
+            } else {
+                menu_join(app, "Dave", code);
+            }
+            ASSERT_TRUE(hall.until([&]() { return app.state() == AppState::MapSelect && app.network_active(); }, 8000));
+            ants::app::ui_3d::MapSelect3DAction back{};
+            back.kind = ants::app::ui_3d::MapSelect3DActionKind::Back;
+            app.apply_map_select_3d_action(back);
+            ASSERT_EQ(app.state(), browser ? AppState::OnlineLobbies : AppState::StartMenu);
+            ASSERT_TRUE(app.net() == nullptr);
+            ASSERT_TRUE(hall.until([&]() { return server.status(code).joined == 0; }, 4000));
+        }
         {   // Leave on the room's screen
             Application app;
             Hall hall{&server, &app, {}, nullptr, false};

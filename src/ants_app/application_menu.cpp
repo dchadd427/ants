@@ -872,7 +872,7 @@ void Application::pump_menu_connection() {
                     if (has_custom_colors && net_->is_leader()) {
                         apply_custom_team_colors(config_.custom_team_colors, true);
                     }
-                    menu_conn_ = MenuConnection{};
+                    menu_conn_.stage = MenuConnection::Stage::None;
                     show_opening_screens();
 #if !defined(__EMSCRIPTEN__)
                     if (lobby_directory_.running()) lobby_directory_.refresh_now();
@@ -1053,7 +1053,7 @@ void Application::menu_start_single(const MenuRequest& request) {
 }
 
 // A network game is over, left or lost: nothing of it stays (the room, the match, the bots of a host, the results screen, the names of its players), and the player is at the menu again
-void Application::return_to_start_menu(const std::string& notice_in) {
+void Application::return_to_start_menu(const std::string& notice_in, bool to_lobbies) {
     reset_potg_and_replay_watch();
     const std::string notice = notice_in;                                    // (a copy: the caller may pass net_notice_ or the status text of the net, which this function clears and destroys)
     if (net_) {
@@ -1083,7 +1083,8 @@ void Application::return_to_start_menu(const std::string& notice_in) {
     apply_player_name(local_player_name_);
     set_local_player(config_.local_player_id < 4 ? config_.local_player_id : uint8_t{0});      // (the HUD's init closes the quit dialog, the quick help and the options, and forgets the match's chat and selection)
     set_window_title(config_.title);
-    enter_start_menu(notice);
+    if (to_lobbies) enter_online_lobbies(notice);
+    else enter_start_menu(notice);
 #if !defined(__EMSCRIPTEN__)
     if (lobby_directory_.running()) lobby_directory_.refresh_now();
 #endif
@@ -1327,7 +1328,7 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
             break;
         case ui_3d::MapSelect3DActionKind::Back:
             if (menu_enabled_) {
-                if (network_active()) return_to_start_menu(std::string());
+                if (network_active()) return_to_start_menu(std::string(), menu_conn_.from_online_lobbies);
                 else enter_start_menu(std::string());
             } else {
                 leave_game();

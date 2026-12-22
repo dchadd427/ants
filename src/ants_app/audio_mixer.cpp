@@ -93,7 +93,7 @@ static void remap_moved_synth_clips(std::array<MixerChannel, AUDIO_MIXER_MAX_CHA
 
 AudioMixer::AudioMixer() : music_stream_(std::make_unique<MusicStream>()) {
     init_synth_ping_clips();
-    init_synth_tutorial_clips();
+    init_synth_chime_clips();
     init_synth_attack_alert_clips();
 }
 
@@ -109,12 +109,12 @@ AudioMixer::AudioMixer(AudioMixer&& other) noexcept {
     archive_ = other.archive_;
     owned_clips_ = std::move(other.owned_clips_);
     synth_ping_clips_ = std::move(other.synth_ping_clips_);
-    synth_tutorial_clips_ = std::move(other.synth_tutorial_clips_);
+    synth_chime_clips_ = std::move(other.synth_chime_clips_);
     synth_attack_alert_clips_ = std::move(other.synth_attack_alert_clips_);
     output_sample_rate_ = other.output_sample_rate_;
     channels_ = other.channels_;
     remap_moved_synth_clips(channels_, other.synth_ping_clips_, synth_ping_clips_);
-    remap_moved_synth_clips(channels_, other.synth_tutorial_clips_, synth_tutorial_clips_);
+    remap_moved_synth_clips(channels_, other.synth_chime_clips_, synth_chime_clips_);
     remap_moved_synth_clips(channels_, other.synth_attack_alert_clips_, synth_attack_alert_clips_);
     listener_x_ = other.listener_x_;
     listener_y_ = other.listener_y_;
@@ -151,12 +151,12 @@ AudioMixer& AudioMixer::operator=(AudioMixer&& other) noexcept {
         archive_ = other.archive_;
         owned_clips_ = std::move(other.owned_clips_);
         synth_ping_clips_ = std::move(other.synth_ping_clips_);
-        synth_tutorial_clips_ = std::move(other.synth_tutorial_clips_);
+        synth_chime_clips_ = std::move(other.synth_chime_clips_);
         synth_attack_alert_clips_ = std::move(other.synth_attack_alert_clips_);
         output_sample_rate_ = other.output_sample_rate_;
         channels_ = other.channels_;
         remap_moved_synth_clips(channels_, other.synth_ping_clips_, synth_ping_clips_);
-        remap_moved_synth_clips(channels_, other.synth_tutorial_clips_, synth_tutorial_clips_);
+        remap_moved_synth_clips(channels_, other.synth_chime_clips_, synth_chime_clips_);
         remap_moved_synth_clips(channels_, other.synth_attack_alert_clips_, synth_attack_alert_clips_);
         listener_x_ = other.listener_x_;
         listener_y_ = other.listener_y_;
@@ -341,8 +341,8 @@ const ants::assets::SoundClip* AudioMixer::lookup_clip(uint32_t sound_id) const 
         const auto& clip = synth_ping_clips_[sound_id - kPingSoundBase];
         return clip.pcm_data.empty() ? nullptr : &clip;
     }
-    if (sound_id >= kTutorialSoundBase && sound_id < kTutorialSoundBase + synth_tutorial_clips_.size()) {
-        const auto& clip = synth_tutorial_clips_[sound_id - kTutorialSoundBase];
+    if (sound_id >= kTutorialSoundBase && sound_id < kTutorialSoundBase + synth_chime_clips_.size()) {
+        const auto& clip = synth_chime_clips_[sound_id - kTutorialSoundBase];
         return clip.pcm_data.empty() ? nullptr : &clip;
     }
     if (sound_id >= kAttackAlertSoundBase && sound_id < kAttackAlertSoundBase + synth_attack_alert_clips_.size()) {

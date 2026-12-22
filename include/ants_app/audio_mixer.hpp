@@ -31,11 +31,12 @@ constexpr float AUDIO_GAIN_RAMP_MS = 12.0f;
 /// from that same unit within this window scale by cant_go_volume / 100 (other units still play their first cue at 100%).
 constexpr uint32_t AUDIO_CANT_GO_REPEAT_WINDOW_MS = 3500u;
 
-// Custom synthesized tutorial chime sound IDs (generated at 44.1 kHz 16-bit PCM by AudioMixer).
+// Custom synthesized tutorial and lobby chime sound IDs (generated at 44.1 kHz 16-bit PCM by AudioMixer).
 inline constexpr uint32_t kTutorialSoundBase = 10101u;
 inline constexpr uint32_t kTutorialSoundStep = 10101u;
 inline constexpr uint32_t kTutorialSoundLesson = 10102u;
 inline constexpr uint32_t kTutorialSoundGraduated = 10103u;
+inline constexpr uint32_t kLobbyReadyReminder = 10104u;
 
 /**
  * @brief Represents an active playback channel in the software mixer.
@@ -194,7 +195,7 @@ private:
     int allocate_channel(uint8_t priority);
     const ants::assets::SoundClip* lookup_clip(uint32_t sound_id) const noexcept;
     void init_synth_ping_clips();
-    void init_synth_tutorial_clips();
+    void init_synth_chime_clips();
     void init_synth_attack_alert_clips();
     void apply_law(MixerChannel& ch, bool snap = true) const;       // the caller holds the mutex; `snap`: the mixed gains take the law's at once (a sound's start, the option), else they ramp there
     bool any_ambience_active_locked() const noexcept;               // caller holds mixer_mutex_
@@ -204,7 +205,7 @@ private:
     const ants::assets::AssetArchive* archive_{nullptr};
     std::vector<ants::assets::SoundClip> owned_clips_;
     std::array<ants::assets::SoundClip, 5> synth_ping_clips_{};
-    std::array<ants::assets::SoundClip, 3> synth_tutorial_clips_{};
+    std::array<ants::assets::SoundClip, 4> synth_chime_clips_{};
     std::array<ants::assets::SoundClip, 1> synth_attack_alert_clips_{};
     uint32_t output_sample_rate_{AUDIO_DEFAULT_SAMPLE_RATE};
     std::array<MixerChannel, AUDIO_MIXER_MAX_CHANNELS> channels_{};

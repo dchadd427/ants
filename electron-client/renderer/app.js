@@ -5169,7 +5169,7 @@
     }
     const fogSel = $('lobbyFogSelect');
     if (fogSel) {
-      const nextFog = state.lobby.exploredStart ? 'explored' : state.lobby.fog ? 'on' : 'off';
+      const nextFog = state.lobby.fog ? 'on' : 'off';
       const fogDisabled = !isLeader;
       if (fogSel.disabled !== fogDisabled) fogSel.disabled = fogDisabled;
       if ((document.activeElement !== fogSel || fogDisabled) && fogSel.value !== nextFog) {
@@ -5177,7 +5177,7 @@
       }
       fogSel.title = !isLeader
         ? 'Host controls Fog of War'
-        : 'Explored Start shows the starting layout under fog. Scout to see units and changes.';
+        : 'On shows the starting layout under fog. Scout to see units and changes.';
     }
     const cdSel = $('lobbyCountdownSelect');
     if (cdSel) {
@@ -7239,7 +7239,7 @@
 
   function updateLaunchSummary() {
     const lightLabel = LIGHTING_LABELS[state.lobby.lighting] || 'Daylight';
-    const fogPart = state.lobby.exploredStart ? ' \u00b7 Fog of War (Explored Start)' : state.lobby.fog ? ' \u00b7 Fog of War' : '';
+    const fogPart = state.lobby.fog ? ' \u00b7 Fog of War' : '';
     const dispLabel = state.settings.displayMode === 'windowed' ? `Windowed ${state.settings.resolution}` : 'Fullscreen';
     $('launchSummaryText').textContent = dispLabel;
     $('launchSummaryText').title = `${lightLabel}${fogPart} \u00b7 ${dispLabel}`;
@@ -10225,14 +10225,14 @@
         const nextVal = ev.target.value;
         const keepKeyboardFocus = Boolean(fogSel._antsLastNavWasKeyboard);
         if (!keepKeyboardFocus && typeof fogSel.blur === 'function') fogSel.blur();
-        const nextEnabled = nextVal === 'explored' || nextVal === 'on' || nextVal === 'tactical';
+        const nextEnabled = nextVal === 'on';
         if (state.lobby.connected && !state.lobby.isLeader) {
-          fogSel.value = state.lobby.exploredStart ? 'explored' : state.lobby.fog ? 'on' : 'off';
+          fogSel.value = state.lobby.fog ? 'on' : 'off';
           return;
         }
-        state.lobby.exploredStart = nextVal === 'explored';
+        state.lobby.exploredStart = nextEnabled;
         state.lobby.fog = nextEnabled;
-        fogSel.value = state.lobby.exploredStart ? 'explored' : state.lobby.fog ? 'on' : 'off';
+        fogSel.value = state.lobby.fog ? 'on' : 'off';
         updateLaunchSummary();
         if (state.lobby.connected && state.lobby.isLeader) {
           pushLobbyPlan({ fog: state.lobby.fog });

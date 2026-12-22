@@ -396,15 +396,15 @@ function createHarness(overrides = {}) {
   };
 }
 
-test('Explored Start keeps fog enabled and clears on either ordinary selection', () => {
+test('Fog On always enables Explored Start and Off clears both', () => {
   const h = createHarness({ connected: true });
   h.wireRuleSelects();
   const select = h.elements.lobbyFogSelect;
-  for (const value of ['explored', 'on', 'explored', 'off']) {
+  for (const value of ['on', 'off', 'on']) {
     select.value = value;
     select.dispatchEvent('change');
     assert.equal(h.state.lobby.fog, value !== 'off');
-    assert.equal(h.state.lobby.exploredStart, value === 'explored');
+    assert.equal(h.state.lobby.exploredStart, value === 'on');
     h.syncLobbyRuleSelects();
     assert.equal(select.value, value);
   }
