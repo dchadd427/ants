@@ -5,6 +5,7 @@ Pure functions with no I/O: the MCP `tools/list`, the OpenAPI schema, and the ru
 import dataclasses
 import json
 import re
+import urllib.parse
 
 from . import config
 
@@ -18,6 +19,7 @@ URL_RE = re.compile(r"https?://[^\s<>\"']{1,500}\Z")
 ERRORS = {
     "bridge_off": (503, "The Discord bridge is disabled."),
     "bad_key": (401, "Missing, expired, revoked, or invalid API key."),
+    "not_bot_author": (403, "Only messages authored by this bot can be edited or deleted."),
     "read_only": (403, "This API key has read-only scope and cannot perform write actions."),
     "channel_not_allowed": (403, "This channel is blocked by the server-side disallow list or is outside the configured guild."),
     "unknown_tool": (400, "Unknown tool."),
@@ -40,12 +42,13 @@ class Tool:
     schema: dict
     untrusted_fields: tuple = ()
     idempotent: bool = None
+    destructive: bool = False
 
     def annotations(self):
         return {
             "title": self.title,
             "readOnlyHint": self.scope == READ,
-            "destructiveHint": False,
+            "destructiveHint": self.destructive,
             "idempotentHint": (self.scope == READ) if self.idempotent is None else bool(self.idempotent),
             "openWorldHint": self.scope == WRITE,
         }
@@ -54,6 +57,49 @@ class Tool:
 def _snowflake_schema(desc):
     return {"type": "string", "pattern": r"^[1-9][0-9]{4,19}$", "description": desc}
 
+
+EMBED_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "description": "Optional formatted Discord embed (ideal for What's New release announcements).",
+    "properties": {
+        "title": {"type": "string", "minLength": 1, "maxLength": 256},
+        "description": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "color": {"type": "integer", "minimum": 0, "maximum": 16777215},
+        "url": {"type": "string", "maxLength": 500},
+        "footer": {"type": "string", "minLength": 1, "maxLength": 2048},
+        "fields": {
+            "type": "array",
+            "maxItems": 15,
+            "items": {
+                "type": "object",
+                "required": ["name", "value"],
+                "additionalProperties": False,
+                "properties": {
+                    "name": {"type": "string", "minLength": 1, "maxLength": 256},
+                    "value": {"type": "string", "minLength": 1, "maxLength": 1024},
+                    "inline": {"type": "boolean"},
+                },
+            },
+        },
+    },
+}
+
+
+def _write_schema(required, **properties):
+    return {
+        "type": "object", "additionalProperties": False,
+        "required": ["channel_id", *required],
+        "properties": {"channel_id": _snowflake_schema("Writable guild channel ID."), **properties},
+    }
+
+
+MESSAGE_TARGET = {
+    "message_id": _snowflake_schema("Target message ID."),
+    "thread_id": _snowflake_schema("Optional child thread ID."),
+}
+CONTENT = {"type": "string", "minLength": 1, "maxLength": 2000}
+TAG_NAME = {"type": "string", "minLength": 1, "maxLength": 20}
 
 TOOLS_LIST = (
     Tool(
@@ -98,7 +144,9 @@ TOOLS_LIST = (
                 "after": _snowflake_schema("Optional message ID to fetch messages after."),
             },
         },
-        untrusted_fields=("messages[].content", "messages[].author"),
+        untrusted_fields=("messages[].content", "messages[].author", "messages[].attachment_items[].filename",
+                          "messages[].attachment_items[].content_type", "messages[].attachment_items[].url",
+                          "messages[].attachment_items[].proxy_url"),
     ),
     Tool(
         name="search_messages",
@@ -119,7 +167,9 @@ TOOLS_LIST = (
                 "before": _snowflake_schema("Optional message ID to scan messages before."),
             },
         },
-        untrusted_fields=("messages[].content", "messages[].author"),
+        untrusted_fields=("messages[].content", "messages[].author", "messages[].attachment_items[].filename",
+                          "messages[].attachment_items[].content_type", "messages[].attachment_items[].url",
+                          "messages[].attachment_items[].proxy_url"),
     ),
     Tool(
         name="post_message",
@@ -134,32 +184,7 @@ TOOLS_LIST = (
                 "channel_id": _snowflake_schema("Discord guild channel ID (must not be blocked or marked read-only on the disallow list)."),
                 "thread_id": _snowflake_schema("Optional thread/forum-post ID whose parent_id must match channel_id."),
                 "content": {"type": "string", "minLength": 1, "maxLength": 2000, "description": "Message text (1 to 2000 characters). Required unless embed is provided."},
-                "embed": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "description": "Optional formatted Discord embed (ideal for What's New release announcements).",
-                    "properties": {
-                        "title": {"type": "string", "minLength": 1, "maxLength": 256},
-                        "description": {"type": "string", "minLength": 1, "maxLength": 4000},
-                        "color": {"type": "integer", "minimum": 0, "maximum": 16777215},
-                        "url": {"type": "string", "maxLength": 500},
-                        "footer": {"type": "string", "minLength": 1, "maxLength": 2048},
-                        "fields": {
-                            "type": "array",
-                            "maxItems": 15,
-                            "items": {
-                                "type": "object",
-                                "required": ["name", "value"],
-                                "additionalProperties": False,
-                                "properties": {
-                                    "name": {"type": "string", "minLength": 1, "maxLength": 256},
-                                    "value": {"type": "string", "minLength": 1, "maxLength": 1024},
-                                    "inline": {"type": "boolean"},
-                                },
-                            },
-                        },
-                    },
-                },
+                "embed": EMBED_SCHEMA,
             },
         },
         untrusted_fields=(),
@@ -191,6 +216,35 @@ TOOLS_LIST = (
         untrusted_fields=("name",),
         idempotent=True,
     ),
+    Tool("edit_message", "Edit a bot message", WRITE,
+         "Edit this bot's own message with mentions disabled. Omit embed to retain existing embeds.",
+         _write_schema(["message_id", "content"], **MESSAGE_TARGET, content=CONTENT, embed=EMBED_SCHEMA),
+         idempotent=True, destructive=True),
+    Tool("delete_message", "Delete a bot message", WRITE,
+         "Permanently delete only a message authored by this bot.",
+         _write_schema(["message_id"], **MESSAGE_TARGET), destructive=True),
+    Tool("add_reaction", "React to a message", WRITE,
+         "Add a Unicode emoji (raw or URL-encoded) or a custom emoji in name:id form.",
+         _write_schema(["message_id", "emoji"], **MESSAGE_TARGET, emoji={"type": "string", "minLength": 1, "maxLength": 768}),
+         idempotent=True),
+    Tool("pin_message", "Pin or unpin a message", WRITE,
+         "Set pinned to true to pin or false to unpin.",
+         _write_schema(["message_id", "pinned"], **MESSAGE_TARGET, pinned={"type": "boolean"}),
+         idempotent=True, destructive=True),
+    Tool("create_thread", "Create a forum post or public thread", WRITE,
+         "Create a forum post (optional tag IDs) or a public text-channel thread with a first message.",
+         _write_schema(["name", "content"], name={"type": "string", "minLength": 1, "maxLength": 100},
+                       content=CONTENT, applied_tags={"type": "array", "maxItems": 5,
+                                                     "items": _snowflake_schema("Forum tag ID.")})),
+    Tool("manage_forum_tags", "Manage forum tags", WRITE,
+         "Add or remove tags by name. Set replaces the full list, retaining matching tags by name.",
+         _write_schema(["action", "tags"], action={"type": "string", "enum": ["add", "remove", "set"]},
+                       tags={"type": "array", "maxItems": 20, "items": TAG_NAME}),
+         untrusted_fields=("available_tags[].name",), destructive=True),
+    Tool("update_forum_guidelines", "Update forum post guidelines", WRITE,
+         "Replace the forum topic (post guidelines). Use an empty string to clear.",
+         _write_schema(["topic"], topic={"type": "string", "maxLength": 4096}),
+         idempotent=True, destructive=True),
 )
 
 TOOLS = {t.name: t for t in TOOLS_LIST}
@@ -287,10 +341,50 @@ def validate_arguments(name, args):
             return ("bad_args", "before must be a valid Discord snowflake."), None
         return None, {"channel_id": channel_id, "thread_id": thread_id, "query": query.strip(), "author": author.strip() if author else None, "limit": limit, "scan_limit": scan_limit, "before": before}
 
-    if name == "post_message":
+    if name == "update_forum_guidelines":
+        if not isinstance(args.get("topic"), str) or len(args["topic"]) > 4096:
+            return ("bad_args", "topic must be a string up to 4096 characters."), None
+        return None, args
+
+    if name == "manage_forum_tags":
+        tags = args.get("tags")
+        if args.get("action") not in ("add", "remove", "set"):
+            return ("bad_args", "action must be add, remove or set."), None
+        if (not isinstance(tags, list) or len(tags) > 20 or (not tags and args["action"] != "set")
+                or any(not isinstance(t, str) or not t.strip() or len(t) > 20 for t in tags)):
+            return ("bad_args", "Provide up to 20 tag names of 1 to 20 characters each."), None
+        tags = [t.strip() for t in tags]
+        if len({t.casefold() for t in tags}) != len(tags):
+            return ("bad_args", "Duplicate tag names."), None
+        return None, dict(args, tags=tags)
+
+    if name in ("edit_message", "delete_message", "add_reaction", "pin_message", "post_message"):
         thread_id = args.get("thread_id")
         if thread_id is not None and not _is_snowflake(thread_id):
             return ("bad_args", "thread_id must be a valid Discord snowflake."), None
+        if name != "post_message" and not _is_snowflake(args.get("message_id")):
+            return ("bad_args", "message_id must be a valid Discord snowflake."), None
+        if name == "pin_message" and type(args.get("pinned")) is not bool:
+            return ("bad_args", "pinned must be a boolean."), None
+        if name == "add_reaction":
+            emoji = args.get("emoji")
+            if isinstance(emoji, str) and len(emoji) <= 768 and "%" in emoji:
+                try:
+                    emoji = urllib.parse.unquote(emoji, errors="strict")
+                except UnicodeDecodeError:
+                    return ("bad_args", "Invalid UTF-8 emoji."), None
+                args = dict(args, emoji=emoji)
+            if not isinstance(emoji, str) or not 1 <= len(emoji) <= 64 or not (
+                re.fullmatch(r"[A-Za-z0-9_]{2,32}:[1-9][0-9]{4,19}", emoji)
+                or re.fullmatch(r"[#*0-9]\ufe0f?\u20e3|[^\x00-\x7f\s\ud800-\udfff]+", emoji)
+            ):
+                return ("bad_args", "Provide a Unicode emoji or custom name:id."), None
+        if name not in ("edit_message", "post_message"):
+            return None, args
+
+    if name in ("post_message", "edit_message"):
+        if name == "edit_message" and "content" not in args:
+            return ("bad_args", "content is required for edits."), None
         content = args.get("content", "")
         if "content" in args and (not isinstance(content, str) or not 1 <= len(content) <= 2000 or not content.strip()):
             return ("bad_args", "content must be a non-empty string up to 2000 characters."), None
@@ -341,11 +435,11 @@ def validate_arguments(name, args):
                 return ("bad_args", "embed must include at least title, description, or fields."), None
         if not content and embed is None:
             return ("bad_args", "Provide content, embed, or both."), None
-        return None, {"channel_id": channel_id, "thread_id": thread_id, "content": content, "embed": embed}
+        return None, dict(args, thread_id=thread_id, content=content, embed=embed)
 
-    if name == "update_thread":
+    if name in ("update_thread", "create_thread"):
         thread_id = args.get("thread_id")
-        if not _is_snowflake(thread_id):
+        if name == "update_thread" and not _is_snowflake(thread_id):
             return ("bad_args", "thread_id must be a valid Discord snowflake."), None
         patch = {}
         if "archived" in args:
@@ -374,6 +468,11 @@ def validate_arguments(name, args):
             if not isinstance(raw_name, str) or len(raw_name) > 100 or not 1 <= len(raw_name.strip()) <= 100:
                 return ("bad_args", "name must be a non-empty string up to 100 characters."), None
             patch["name"] = raw_name.strip()
+        if name == "create_thread":
+            content = args.get("content")
+            if "name" not in patch or not isinstance(content, str) or not content.strip() or len(content) > 2000:
+                return ("bad_args", "Provide name and non-empty content up to 2000 characters."), None
+            return None, dict(patch, channel_id=channel_id, content=content)
         if not patch:
             return ("bad_args", "Specify at least one of archived, locked, applied_tags, or name."), None
         return None, {"channel_id": channel_id, "thread_id": thread_id, "patch": patch}
@@ -388,6 +487,18 @@ def mark(name, result):
     if fields:
         out["untrusted"] = True
         out["untrusted_fields"] = list(fields)
+    return out
+
+
+def _attachment(item):
+    out = {k: item.get(k) if isinstance(item.get(k), str) else None for k in ("id", "filename", "content_type")}
+    for key in ("size", "width", "height"):
+        value = item.get(key)
+        out[key] = value if type(value) is int and value >= 0 else None
+    for key in ("url", "proxy_url"):
+        url = item.get(key)
+        out[key] = url if isinstance(url, str) and re.fullmatch(
+            r"https://(?:cdn\.discordapp\.com|media\.discordapp\.net)/[^\s\\\x00-\x1f\x7f]+", url) else None
     return out
 
 
@@ -410,6 +521,7 @@ def format_message(raw):
         "timestamp": str(raw.get("timestamp", "")),
         "content": str(raw.get("content", "")),
         "attachments": len(attachments),
+        "attachment_items": [_attachment(a) for a in attachments if isinstance(a, dict)],
         "embeds": len(embeds),
     }
 

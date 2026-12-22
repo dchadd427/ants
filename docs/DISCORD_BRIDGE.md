@@ -18,14 +18,14 @@ A self-hosted **Discord MCP (Streamable HTTP) + REST bridge** built into `ants-h
    - The full key is shown **once** on creation and can be revoked immediately by the Owner.
    - Scopes:
      - `read`: `list_channels`, `list_threads`, `read_messages`, `search_messages`.
-     - `write`: all `read` tools plus `post_message` (to channels or verified threads) and `update_thread` (only on guild channels/threads not blocked on the disallow list).
+     - `write`: all `read` tools plus the message, thread, and forum actions below (only on guild channels/threads not blocked on the disallow list).
 4. **Guild-Scoped Default-Allow with Disallow List (Blocklist) & Mention Safety:**
    - All non-category channels inside the configured Discord guild (`ANTS_DISCORD_BRIDGE_GUILD`, falling back to `ANTS_HUB_DISCORD_GUILD`) that the bot has Discord permissions to see are allowed by default (readable by `read` and `write` keys, writable by `write` keys).
    - **Strict Guild Boundary:** If no guild ID is configured, or if an AI passes a channel/thread ID outside the configured guild (e.g. another server or DM), the bridge fails closed with `403 {"error": "channel_not_allowed"}`.
    - **Owner Disallow List (Blocklist):** The Owner can explicitly add sensitive/private channel (or thread) IDs to the disallow list in two modes:
-     - `block_all` (default): completely hides the channel from `list_channels` and blocks `list_threads`, `read_messages`, `search_messages`, `post_message`, and `update_thread` (including any child threads).
-     - `block_write`: keeps the channel readable (`can_write: false` in `list_channels`) while blocking `post_message` and `update_thread` even for `write`-scoped keys.
-   - `post_message` and `update_thread` require a `write`-scoped key on a non-blocked guild channel (and verify `thread_id`'s `parent_id == channel_id` in the configured guild whenever `thread_id` is supplied). `post_message` always sends `allowed_mentions: {"parse": []}` so AI agents can never ping `@everyone`, `@here`, or roles.
+     - `block_all` (default): completely hides the channel from `list_channels` and blocks every read and write on that channel and its children.
+     - `block_write`: keeps the channel readable (`can_write: false` in `list_channels`) while blocking all mutations, even with a write key.
+   - All mutations require a `write`-scoped key on a non-blocked guild channel (and verify `thread_id`'s `parent_id == channel_id` in the configured guild whenever `thread_id` is supplied). Posts, edits, and thread starters always use `allowed_mentions: {"parse": []}` to suppress everyone, here, role, and user pings.
    - All human-typed Discord message contents, author names, thread titles, forum tag names, and channel labels are marked with `untrusted: true` and `untrusted_fields` (plus an explicit untrusted-data warning in MCP responses).
 5. **Rate Limiting & Full Persistent Audit Logging:**
    - Enforced at both nginx (`ants_hub_discord`, `ants_hub_discord_calls`) and hub levels: per-key burst/refill, global hourly cap, stricter write burst/refill, and per-address bad-key lockout.
@@ -39,7 +39,7 @@ Set the following environment variables on `ants-hub` (e.g. in your server `.env
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
 | `ANTS_HUB_OWNER` | Yes (for management) | *(unset)* | Discord user ID (snowflake) of the site Owner. Only this account can view/manage the Discord Bridge. |
-| `DISCORD_BOT_TOKEN` | Yes (to enable) | *(unset = OFF)* | Discord bot token with `View Channels`, `Read Message History`, and (for write/thread actions) `Send Messages`, `Send Messages in Threads`, `Embed Links`, and `Manage Threads` permissions. |
+| `DISCORD_BOT_TOKEN` | Yes (to enable) | *(unset = OFF)* | Discord bot token with `View Channels`, `Read Message History`, and (for write/thread actions) `Send Messages`, `Send Messages in Threads`, `Embed Links`, and `Manage Threads` permissions. Grant additional permissions only for the actions in use, such as Add Reactions, Pin Messages, Create Public Threads, and Manage Channels for forum settings. |
 | `ANTS_DISCORD_BRIDGE` | No | `on` | Set to `off` to force-disable the bridge at the server level even when `DISCORD_BOT_TOKEN` is set. |
 | `ANTS_DISCORD_BRIDGE_GUILD` | Yes (or `ANTS_HUB_DISCORD_GUILD`) | `ANTS_HUB_DISCORD_GUILD` | Discord guild/server ID whose channels are exposed by the bridge. Enforces the guild boundary; if unset, all channel tools fail closed with `403 channel_not_allowed`. |
 
@@ -91,6 +91,19 @@ OpenAPI 3.1 schema (when enabled): `GET https://<your-site>/hub/discord/v1/opena
 | `search_messages` | `read` | `channel_id`, `query`, optional `thread_id`, `author`, `limit` (1-50), `scan_limit` (1-100), `before` |
 | `post_message` | `write` | `channel_id`, optional `thread_id` (verified child of `channel_id`), `content` (1-2000 chars) and/or `embed` (`title`, `description`, `color`, `url`, `fields`, `footer`) |
 | `update_thread` | `write` | `channel_id`, `thread_id` (verified child of `channel_id`), and at least one of `archived` (bool), `locked` (bool), `applied_tags` (0-5 tag snowflakes), or `name` (1-100 chars) |
+| `edit_message` | `write` | `channel_id`, optional `thread_id`, `message_id`, `content` (1-2000 chars), optional `embed` as for posting |
+| `delete_message` | `write` | `channel_id`, optional `thread_id`, `message_id` |
+| `add_reaction` | `write` | `channel_id`, optional `thread_id`, `message_id`, `emoji` (Unicode or `name:id`, encoded by the bridge) |
+| `pin_message` | `write` | `channel_id`, optional `thread_id`, `message_id`, `pinned` (true to pin, false to unpin) |
+| `create_thread` | `write` | `channel_id`, `name` (1-100 chars), `content` (1-2000 chars), optional `applied_tags` (up to five IDs, forums only) |
+| `manage_forum_tags` | `write` | Forum `channel_id`, `action` (`add`, `remove`, `set`), `tags` (array of names, 1-20 chars each, up to 20 total tags) |
+| `update_forum_guidelines` | `write` | Forum `channel_id`, `topic` (up to 4096 chars, empty string clears guidelines) |
+
+Reads and searches keep the numeric `attachments` count. Each `attachment_items` entry includes `id`, `filename`, `content_type`, `size`, `width`, `height`, `url`, and `proxy_url`. Only HTTPS links on `cdn.discordapp.com` and `media.discordapp.net` survive filtering. Other links become null. Treat filenames and linked content as untrusted data.
+
+Edits and deletes fetch the exact message and require its author ID to match the bot identity cached for the current token. A mismatch returns `403 not_bot_author`. A forum post includes its starter in one request. A public text thread requires two requests. If the second fails, use the returned thread ID with `post_message` to retry the starter.
+
+Forum tag names match case-insensitively. For example, `{"action":"add","tags":["Tracked","In Progress","Shipped","Duplicate","Needs Info"]}` with a forum `channel_id` keeps existing IDs, moderation flags, and emoji. `set` replaces the full list and `set` with `[]` clears it. The bridge serializes local tag changes, but simultaneous edits from other clients can overwrite one another.
 
 ### Common Workflows
 

@@ -18,7 +18,7 @@ Security invariants:
   - DISCORD_BOT_TOKEN lives strictly in server memory (`cfg.discord_bridge_token`, `repr=False`) and is NEVER returned in any API response, error, or log.
   - Key format: `antsdc_<8-hex-id>_<43-base64url-secret>`. Only SHA-256 of secret is stored; verified with `hmac.compare_digest` even on missing IDs.
   - Guild-scoped default-allow with Disallow List (blocklist): all non-category channels in the configured guild (`ANTS_DISCORD_BRIDGE_GUILD` / `ANTS_HUB_DISCORD_GUILD`) that the bot can see are allowed by default unless listed on the Owner's disallow list (`block_all` hides and blocks read/write; `block_write` restricts to read-only). Channels outside the configured guild (or when no guild is configured) are ALWAYS refused.
-  - Write protection: `post_message` (including optional `thread_id`) and `update_thread` require a `write`-scoped key on a guild channel not blocked for reads or writes; `post_message` always sends `allowed_mentions: {"parse": []}`.
+  - Every mutation requires a write key and writable guild target. Message writes disable mentions.
 """
 import asyncio
 import hashlib
@@ -26,6 +26,7 @@ import hmac
 import re
 import secrets
 import time
+import urllib.parse
 
 from . import aikeys, config, discord as discordmod, discordmcp, discordtools, http, limits as limitmod, text as textrules
 from .store import StoreError
@@ -157,6 +158,8 @@ class Door:
         self.budgets = Budgets(hub.limits, hub.clock)
         self.manage_rate = limitmod.RateByAddress(hub.limits.discord_bridge_manage_burst, hub.limits.discord_bridge_manage_refill_seconds)
         self.in_flight = 0
+        self.bot_identity = None
+        self.forum_tag_lock = asyncio.Lock()
         self.csrf_key = None
         self.next_log = float("-inf")
 
@@ -760,6 +763,15 @@ class Door:
                 result = await self._exec_post_message(norm, token, audit=audit)
                 if isinstance(result.get("id"), str):
                     audit["message_id"] = result["id"]
+            elif name in ("edit_message", "delete_message", "add_reaction", "pin_message"):
+                audit["message_id"] = norm["message_id"]
+                result = await self._message_action(name, norm, token, audit)
+            elif name == "create_thread":
+                result = await self._create_thread(norm, live_channels[channel_id], token, audit, disallowed)
+            elif name in ("manage_forum_tags", "update_forum_guidelines"):
+                if live_channels[channel_id].get("type") != DISCORD_FORUM_TYPE:
+                    raise ToolError("bad_args", "A forum channel is required.")
+                result = await self._forum_settings(name, norm, token)
             elif name == "update_thread":
                 result = await self._exec_update_thread(norm, token, audit=audit)
             else:
@@ -986,3 +998,128 @@ class Door:
             "applied_tags": applied_tags,
             "name": str(data.get("name", "")),
         }
+
+    async def _discord_request(self, token, method, path, payload=None):
+        """Only return successful Discord objects. Never forward upstream error bodies."""
+        try:
+            status, data, _ = await self.client.bot_json(method, path, token, payload)
+        except discordmod.DiscordError as e:
+            raise ToolError("discord_busy" if e.kind == "busy" else "discord_down")
+        if status == 429:
+            raise ToolError("discord_busy")
+        if status in (401, 403, 404):
+            raise ToolError("channel_not_allowed", "Discord target is inaccessible or missing.")
+        if status == 400:
+            raise ToolError("bad_args", "Discord rejected the request.")
+        if method in ("DELETE", "PUT") and status == 204:
+            return {}
+        if status not in (200, 201) or not isinstance(data, dict):
+            raise ToolError("discord_error")
+        return data
+
+    async def _require_bot_author(self, token, path, target, message_id):
+        message = await self._discord_request(token, "GET", path)
+        if message.get("id") != message_id or message.get("channel_id") != target:
+            raise ToolError("discord_error")
+        if self.bot_identity is None or self.bot_identity[0] != token:
+            me = await self._discord_request(token, "GET", "/users/@me")
+            if not isinstance(me.get("id"), str) or not config.SNOWFLAKE.match(me["id"]):
+                raise ToolError("discord_error")
+            self.bot_identity = (token, me["id"])
+        author = message.get("author")
+        if not isinstance(author, dict) or author.get("id") != self.bot_identity[1]:
+            raise ToolError("not_bot_author")
+
+    async def _message_action(self, name, args, token, audit):
+        target = await self._resolve_target_channel(args["channel_id"], args.get("thread_id"), token, audit)
+        mid = args["message_id"]
+        base = "/channels/%s/messages" % target
+        path = "%s/%s" % (base, mid)
+        result = {"channel_id": args["channel_id"], "message_id": mid}
+        if args.get("thread_id"):
+            result["thread_id"] = target
+        if name == "pin_message":
+            method = "PUT" if args["pinned"] else "DELETE"
+            await self._discord_request(token, method, "%s/pins/%s" % (base, mid))
+            result["pinned"] = args["pinned"]
+        elif name == "add_reaction":
+            emoji = urllib.parse.quote(args["emoji"], safe="")
+            await self._discord_request(token, "PUT", path + "/reactions/%s/@me" % emoji)
+        else:
+            await self._require_bot_author(token, path, target, mid)
+            if name == "delete_message":
+                await self._discord_request(token, "DELETE", path)
+            else:
+                payload = {"content": args["content"], "allowed_mentions": {"parse": []}}
+                if args["embed"] is not None:
+                    payload["embeds"] = [args["embed"]]
+                await self._discord_request(token, "PATCH", path, payload)
+        return result
+
+    async def _create_thread(self, args, channel, token, audit, disallowed):
+        parent = args["channel_id"]
+        forum = channel.get("type") == DISCORD_FORUM_TYPE
+        payload = {"name": args["name"]}
+        message = {"content": args["content"], "allowed_mentions": {"parse": []}}
+        if forum:
+            payload.update(message=message, applied_tags=args.get("applied_tags", []))
+        elif channel.get("type") == 0 and "applied_tags" not in args:
+            payload["type"] = 11  # GUILD_PUBLIC_THREAD
+        else:
+            raise ToolError("bad_args", "Use a text or forum channel. Only forums support applied_tags.")
+        data = await self._discord_request(token, "POST", "/channels/%s/threads" % parent, payload)
+        tid = data.get("id")
+        if (not isinstance(tid, str) or not config.SNOWFLAKE.match(tid) or data.get("parent_id") != parent
+                or data.get("guild_id", self.hub.cfg.discord_bridge_guild) != self.hub.cfg.discord_bridge_guild
+                or tid in disallowed):
+            raise ToolError("discord_error")
+        audit.update(thread_id=tid, thread_name=args["name"])
+        if not forum:
+            try:
+                await self._discord_request(token, "POST", "/channels/%s/messages" % tid, message)
+            except ToolError as e:
+                raise ToolError(e.code, "Thread %s was created but its first message failed. Retry with post_message." % tid)
+        return {"channel_id": parent, "thread_id": tid}
+
+    async def _forum_settings(self, name, args, token):
+        cid = args["channel_id"]
+        path = "/channels/%s" % cid
+        if name == "update_forum_guidelines":
+            await self._discord_request(token, "PATCH", path, {"topic": args["topic"]})
+            return {"channel_id": cid}
+        # Discord replaces the entire list. Serialize read/modify/write within this bridge.
+        async with self.forum_tag_lock:
+            current = await self._discord_request(token, "GET", path)
+            if (current.get("id") != cid or current.get("type") != DISCORD_FORUM_TYPE
+                    or current.get("guild_id", self.hub.cfg.discord_bridge_guild) != self.hub.cfg.discord_bridge_guild):
+                raise ToolError("channel_not_allowed")
+            tags = self._forum_tags(current)
+            requested = {tag.casefold(): tag for tag in args["tags"]}
+            existing = {tag["name"].casefold(): tag for tag in tags}
+            action = args["action"]
+            if action == "remove":
+                tags = [tag for tag in tags if tag["name"].casefold() not in requested]
+            elif action == "add":
+                tags.extend({"name": label} for key, label in requested.items() if key not in existing)
+            else:
+                tags = [existing.get(key, {"name": label}) for key, label in requested.items()]
+            if len(tags) > 20:
+                raise ToolError("bad_args", "A forum supports at most 20 tags.")
+            updated = await self._discord_request(token, "PATCH", path, {"available_tags": tags})
+        return {"channel_id": cid, "available_tags": [
+            {"id": tag["id"], "name": tag["name"], "moderated": bool(tag.get("moderated"))}
+            for tag in self._forum_tags(updated)
+        ]}
+
+    @staticmethod
+    def _forum_tags(channel):
+        raw = channel.get("available_tags")
+        if not isinstance(raw, list):
+            raise ToolError("discord_error")
+        tags = []
+        for tag in raw:
+            if (not isinstance(tag, dict) or not isinstance(tag.get("name"), str)
+                    or not isinstance(tag.get("id"), str) or not config.SNOWFLAKE.match(tag["id"])):
+                raise ToolError("discord_error")
+            tags.append({k: tag[k] for k in ("id", "name", "moderated", "emoji_id", "emoji_name") if k in tag})
+        return tags

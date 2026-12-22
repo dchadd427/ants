@@ -127,9 +127,9 @@ class Discord:
         raise DiscordError("down")
 
     async def bot_json(self, method, path, token, payload=None, cap=None):
-        """One bot-authenticated JSON API call (`GET`, `POST`, or `PATCH`) returning `(status, data, rate_limits)` where `data` may be a dict or a list.
+        """One bot-authenticated JSON API call including bodyless PUT and DELETE returning `(status, data, rate_limits)` where `data` may be a dict or a list.
         Never includes the token in any error or exception chain."""
-        if method not in ("GET", "POST", "PATCH") or not isinstance(token, str) or not config.BOT_TOKEN.match(token):
+        if method not in ("GET", "POST", "PATCH", "PUT", "DELETE") or not isinstance(token, str) or not config.BOT_TOKEN.match(token):
             raise DiscordError("down")
         headers = {}
         headers["Authorization"] = "Bot %s" % token
@@ -151,6 +151,8 @@ class Discord:
                 data = json.loads(answer.decode("utf-8"), parse_constant=self.refuse_constant) if answer else None
             except ValueError:
                 data = None
+            if status == 204 and method in ("PUT", "DELETE"):
+                data = {}
             if not isinstance(data, (dict, list)):
                 if 200 <= status < 300:
                     raise DiscordError("down", status)
