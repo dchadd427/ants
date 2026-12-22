@@ -1538,6 +1538,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         // 6c. Opaque 3D Ants (win depth over power-ups while occluding normally against hills/walls;
         //     zero static-prop snow frost dusting so living ants' helmets, flippers & class gear stay vivid)
         if (!units_.draw_groups().empty()) {
+#if defined(__EMSCRIPTEN__)
+            if (is_mobile_web) pbr_prog_.set_int("u_mobileAntReceiver", 1);
+#endif
             pbr_prog_.set_vec4("u_snowParams", 0.0f, preset.terrain.snow_params[1],
                                preset.terrain.snow_params[2], preset.terrain.snow_params[3]);
             for (const auto& g : units_.draw_groups()) {
@@ -1545,6 +1548,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                     draw_model_pass(*g.asset, g.base_instance, g.instance_count, false, false, view.time_sec, stats_.unit_draw_calls);
                 }
             }
+#if defined(__EMSCRIPTEN__)
+            if (is_mobile_web) pbr_prog_.set_int("u_mobileAntReceiver", 0);
+#endif
         }
 
         // 6d. Tall overhead canopy plants (flowers, clovers) with normal GL_LESS depth so overhead blossoms
