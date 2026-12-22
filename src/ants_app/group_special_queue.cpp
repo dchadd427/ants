@@ -105,7 +105,13 @@ bool GroupSpecialQueue::promote_pending(uint8_t issuer, sim::TileCoord tile, con
         if (job.issuer != issuer) continue;
         auto& pending = job.pending_tiles;
         auto it = std::find(pending.begin(), pending.end(), tile);
-        if (it == pending.end()) continue;
+        if (it == pending.end()) {
+            // An approaching target is already next. Consume the click without issuing a move.
+            if (std::any_of(job.squad.begin(), job.squad.end(), [&](const ActiveAntTask& task) {
+                    return task.dispatched && task.tile == tile;
+                })) return true;
+            continue;
+        }
         std::rotate(pending.begin(), it, it + 1);
         if (!submit_fn || !tile_available(sim, job, tile)) return true;
 
@@ -140,46 +146,56 @@ bool GroupSpecialQueue::promote_pending(uint8_t issuer, sim::TileCoord tile, con
     return false;
 }
 
-bool GroupSpecialQueue::erase_tile(uint8_t issuer, sim::TileCoord tile, const sim::SimulationEngine& sim,
-                                   const SubmitFn& submit_fn) {
+bool GroupSpecialQueue::planned(uint8_t issuer, const std::vector<uint32_t>& squad, sim::TileCoord tile) const {
+    for (const auto& job : jobs_) {
+        if (!squad_matches(job, issuer, squad)) continue;
+        return std::find(job.pending_tiles.begin(), job.pending_tiles.end(), tile) != job.pending_tiles.end() ||
+               std::any_of(job.squad.begin(), job.squad.end(), [&](const ActiveAntTask& task) {
+                   return task.dispatched && task.tile == tile;
+               });
+    }
+    return false;
+}
+
+void GroupSpecialQueue::erase_tiles(uint8_t issuer, const std::vector<uint32_t>& squad,
+                                    const std::vector<sim::TileCoord>& tiles, const sim::SimulationEngine& sim,
+                                    const SubmitFn& submit_fn) {
     for (auto& job : jobs_) {
-        if (job.issuer != issuer) continue;
+        if (!squad_matches(job, issuer, squad)) continue;
         auto& pending = job.pending_tiles;
-        auto it = std::find(pending.begin(), pending.end(), tile);
-        if (it != pending.end()) {
-            pending.erase(it);
-        } else {
-            auto task = std::find_if(job.squad.begin(), job.squad.end(), [&](const ActiveAntTask& t) {
-                return t.dispatched && t.tile == tile;
-            });
-            if (task == job.squad.end()) continue;
-            // Consume the click even during a cast so it cannot become a normal order.
+        // Remove the whole cut before redirecting walkers, even if the stroke began on a walker.
+        auto cut = [&](sim::TileCoord tile) {
+            if (std::find(tiles.begin(), tiles.end(), tile) == tiles.end()) return false;
+            job.tile_retries.erase(tile_key(tile));
+            return true;
+        };
+        pending.erase(std::remove_if(pending.begin(), pending.end(), cut), pending.end());
+        for (auto& task : job.squad) {
+            if (!task.dispatched || !cut(task.tile)) continue;
             const auto& snaps = sim.get_ant_snapshots();
             auto ant = std::find_if(snaps.begin(), snaps.end(), [&](const sim::AntSnapshot& a) {
-                return a.id == task->ant_id;
+                return a.id == task.ant_id;
             });
-            if (!submit_fn || ant == snaps.end() || is_casting(*ant) || interrupted(*ant, *task) ||
-                sim::is_group_special_tile_done(sim, job.kind, tile)) return true;
+            if (!submit_fn || ant == snaps.end() || is_casting(*ant) || interrupted(*ant, task) ||
+                sim::is_group_special_tile_done(sim, job.kind, task.tile)) continue;
             const bool redirect = !pending.empty() && tile_available(sim, job, pending.front());
             // Stop can ignore a walk while its path is pending. A normal move
             // to the current square supersedes the special order immediately.
-            const auto cmd = redirect ? tile_command(issuer, task->ant_id, pending.front())
-                : tile_command(issuer, task->ant_id, {ant->tile_x, ant->tile_y}, sim::CommandType::GroupMove);
+            const auto cmd = redirect ? tile_command(issuer, task.ant_id, pending.front())
+                : tile_command(issuer, task.ant_id, {ant->tile_x, ant->tile_y}, sim::CommandType::GroupMove);
             const auto result = submit_fn(cmd);
-            if (!result.accepted() && !result.needing_order) return true;
+            if (!result.accepted() && !result.needing_order) continue;
             if (redirect) {
-                mark_dispatched(*task, pending.front(), sim.current_tick());
+                mark_dispatched(task, pending.front(), sim.current_tick());
                 pending.erase(pending.begin());
             } else {
-                task->dispatched = false;
+                task.dispatched = false;
             }
         }
-        job.tile_retries.erase(tile_key(tile));
         job.last_progress_tick = sim.current_tick();
-        prune_empty_jobs();
-        return true;
+        break;
     }
-    return false;
+    prune_empty_jobs();
 }
 
 void GroupSpecialQueue::release_ants(const std::vector<uint32_t>& ant_ids) {
@@ -209,10 +225,12 @@ bool GroupSpecialQueue::tile_claimed_by_any_job(sim::TileCoord tile, const Speci
 
 bool GroupSpecialQueue::squad_matches(const SpecialJob& job,
                                       uint8_t issuer,
-                                      sim::GroupSpecialKind kind,
                                       const std::vector<uint32_t>& selected_ant_ids) const noexcept {
-    if (job.issuer != issuer || job.kind != kind) return false;
+    if (job.issuer != issuer) return false;
     if (job.squad.empty() || selected_ant_ids.empty()) return false;
+    if (job.squad.size() == selected_ant_ids.size() &&
+        std::equal(job.squad.begin(), job.squad.end(), selected_ant_ids.begin(),
+                   [](const ActiveAntTask& task, uint32_t id) { return task.ant_id == id; })) return true;
     std::unordered_set<uint32_t> job_set;
     job_set.reserve(job.squad.size() * 2u + 1u);
     for (const ActiveAntTask& t : job.squad) job_set.insert(t.ant_id);
@@ -495,45 +513,43 @@ GroupSpecialDispatchResult GroupSpecialQueue::submit_tiles(const sim::Simulation
     const auto& lead = *snap_by_id.at(clean_ants.front());
     const sim::TileCoord origin{lead.tile_x, lead.tile_y};
 
-    // A plain stroke replaces the plan unless it overlaps this squad's pending work.
-    SpecialJob* target_job = nullptr;
-    for (SpecialJob& job : jobs_) {
-        if (!squad_matches(job, issuer, kind, clean_ants)) continue;
-        if (append || std::any_of(accepted_tiles.begin(), accepted_tiles.end(), [&](sim::TileCoord tile) {
-                return std::find(job.pending_tiles.begin(), job.pending_tiles.end(), tile) != job.pending_tiles.end();
-            })) {
-            target_job = &job;
-            break;
+    if (append) {
+        for (auto& job : jobs_) {
+            if (!squad_matches(job, issuer, clean_ants)) continue;
+            if (job.kind != kind) return {};
+            auto& pending = job.pending_tiles;
+            for (const auto tile : accepted_tiles) {
+                if (pending.size() >= sim::kMaxGroupSpecialTiles) break;
+                if (std::find(pending.begin(), pending.end(), tile) != pending.end()) continue;
+                if (std::none_of(job.squad.begin(), job.squad.end(), [&](const ActiveAntTask& task) {
+                        return task.dispatched && task.tile == tile;
+                    })) pending.push_back(tile);
+            }
+            sim::order_special_tiles(sim.grid(), kind, pending, origin);
+            job.last_progress_tick = now_tick;
+            out.commands_sent = dispatch_free_ants(job, sim, submit_fn, true, &out.dispatched_tiles, &out.ack_ant);
+            out.queued_tiles = job.pending_tiles.size();
+            prune_empty_jobs();
+            return out;
         }
     }
 
-    if (target_job != nullptr) {
-        auto& pending = target_job->pending_tiles;
-        // Remove before adding so even a full plan can be edited in one stroke.
-        std::vector<sim::TileCoord> additions;
-        for (const auto tile : accepted_tiles) {
-            auto it = std::find(pending.begin(), pending.end(), tile);
-            if (it != pending.end()) {
-                pending.erase(it);
-                target_job->tile_retries.erase(tile_key(tile));
-            } else if (std::none_of(target_job->squad.begin(), target_job->squad.end(),
-                       [&](const ActiveAntTask& task) { return task.dispatched && task.tile == tile; })) {
-                additions.push_back(tile);
+    // A smaller replacement may leave walkers without a new target. Remember
+    // their positions before dispatch so their old special orders can be cancelled.
+    std::unordered_map<uint32_t, sim::TileCoord> old_walkers;
+    for (const auto& old : jobs_) {
+        if (old.issuer != issuer) continue;
+        for (const auto& task : old.squad) {
+            if (!task.dispatched || !seen_ants.count(task.ant_id)) continue;
+            const auto it = snap_by_id.find(task.ant_id);
+            if (it == snap_by_id.end()) continue;
+            const auto& ant = *it->second;
+            if (!is_casting(ant) && !interrupted(ant, task) &&
+                !sim::is_group_special_tile_done(sim, old.kind, task.tile)) {
+                old_walkers.emplace(task.ant_id, sim::TileCoord{ant.tile_x, ant.tile_y});
             }
         }
-        for (const auto tile : additions) {
-            if (pending.size() >= sim::kMaxGroupSpecialTiles) break;
-            pending.push_back(tile);
-        }
-        sim::order_special_tiles(sim.grid(), kind, pending, origin);
-        target_job->last_progress_tick = now_tick;
-        out.commands_sent = dispatch_free_ants(*target_job, sim, submit_fn, true, &out.dispatched_tiles, &out.ack_ant);
-        out.queued_tiles = target_job->pending_tiles.size();
-        prune_empty_jobs();
-        return out;
     }
-
-    // Fresh job: release these ants from any older job they participated in.
     release_ants(clean_ants);
     if (jobs_.size() >= kMaxJobs) {
         jobs_.erase(jobs_.begin());
@@ -554,6 +570,12 @@ GroupSpecialDispatchResult GroupSpecialQueue::submit_tiles(const sim::Simulation
     sim::order_special_tiles(sim.grid(), kind, job.pending_tiles, origin);
     out.commands_sent = dispatch_free_ants(job, sim, submit_fn, true, &out.dispatched_tiles, &out.ack_ant);
     out.queued_tiles = job.pending_tiles.size();
+    for (const auto& task : job.squad) {
+        const auto it = old_walkers.find(task.ant_id);
+        if (!task.dispatched && it != old_walkers.end()) {
+            submit_fn(tile_command(issuer, task.ant_id, it->second, sim::CommandType::GroupMove));
+        }
+    }
     jobs_.push_back(std::move(job));
     prune_empty_jobs();
     return out;

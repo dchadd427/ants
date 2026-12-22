@@ -282,6 +282,41 @@ void test_cursor_with_own_ants() {
     }
 }
 
+void test_paint_modifiers() {
+    g_group = "paint modifiers #652";
+    Fixture f;
+    const auto id = f.spawn(0, AntType::Fire, 18, 23);
+    f.settle();
+    f.look_at(20, 20);
+    f.hud.select_ant(id);
+    const auto& queue = f.hud.special_queue();
+    auto stroke = [&](int x, int y, int end_x, int end_y, uint16_t mod) {
+        f.press(f.sx(x * 32 + 16), f.sy(y * 32 + 16), SDL_BUTTON_RIGHT, mod);
+        // Release the modifiers before the mouse. No intermediate motion event is required.
+        f.release(f.sx(end_x * 32 + 16), f.sy(end_y * 32 + 16), SDL_BUTTON_RIGHT, 0);
+    };
+    stroke(18, 19, 22, 19, 0);
+    check(queue.pending_tile_count() == 5, "fresh path");
+    stroke(19, 19, 19, 19, 0);
+    check(queue.pending_tile_count() == 1, "fresh click");
+    stroke(20, 19, 20, 19, KMOD_RCTRL);
+    check(queue.pending_tile_count() == 2, "add click");
+    stroke(20, 19, 20, 19, KMOD_RCTRL);
+    check(queue.pending_tile_count() == 1, "erase click");
+    stroke(18, 19, 21, 19, KMOD_RCTRL);
+    check(queue.pending_tile_count() == 4, "add across existing tile");
+    stroke(20, 19, 22, 19, KMOD_RCTRL);
+    check(queue.pending_tile_count() == 2, "erase across gap");
+    stroke(18, 19, 20, 21, KMOD_RSHIFT);
+    check(queue.pending_tile_count() == 9, "fresh box");
+    stroke(21, 20, 20, 19, KMOD_RCTRL | KMOD_RSHIFT);
+    check(queue.pending_tile_count() == 11, "extend box");
+    stroke(21, 20, 20, 19, KMOD_RCTRL | KMOD_RSHIFT);
+    check(queue.pending_tile_count() == 7, "cut box");
+    f.click_tile(20, 21, SDL_BUTTON_LEFT, KMOD_RCTRL);
+    check(!queue.empty() && queue.jobs().front().squad.front().tile == TileCoord{20, 21}, "promote immediately");
+}
+
 void test_swimmer_pick_bounds() {
     g_group = "swimmer brackets #506";
     for (const float zoom : {1.0f, 2.0f}) {
@@ -338,7 +373,7 @@ void test_paint_priority() {
         const auto id = f.spawn(0, AntType::Fire, 19, 23);
         f.settle();
         f.hud.set_selected_ant_ids({id});
-        for (int x = 18; x <= 21; ++x) f.click_tile(x, 19, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
+        for (int x = 18; x <= 21; ++x) f.click_tile(x, 19, SDL_BUTTON_RIGHT, KMOD_LCTRL);
         check(f.hud.special_queue().pending_tile_count() == 4, "four planned tiles");
         f.click_tile(21, 19, SDL_BUTTON_LEFT, KMOD_LCTRL);
         check(f.selected(id), "promotion leaves selection intact");
@@ -857,14 +892,14 @@ void test_shift_group() {
         // the next plain selection is panel 3 again
         f.click_tile(f.unit(bomber).pos.x, f.unit(bomber).pos.y);
     }
-    {   // the right button follows the panel as well
+    {   // right-click placement is independent of the panel
         Fixture f;
         uint32_t bomber = 0, worker = 0;
         scene(f, bomber, worker);
         f.click_tile(16, 20);
         drag(f, 500, 620, 560, 680, KMOD_LSHIFT);
         f.click_tile(bomb.x, bomb.y, SDL_BUTTON_RIGHT);
-        check(f.unit(bomber).orig_order == sim::AntUnit::kOrderBomb, "right button in panel 4: a move onto the bomb");
+        check(f.unit(bomber).orig_order == sim::AntUnit::kOrderDefuse, "right button starts a fresh defuse plan");
     }
     {   // shift click: joining is panel 4, leaving recounts (one left: panel 3, the automatic target cursor is back)
         Fixture f;
@@ -2654,6 +2689,7 @@ int main(int argc, char* argv[]) {
     test_cursor_with_own_ants();
     test_cursor_special_targets();
     test_paint_priority();
+    test_paint_modifiers();
     test_swimmer_pick_bounds();
     test_cursor_misc();
     test_click_modes();

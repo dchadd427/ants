@@ -710,6 +710,11 @@ GroupSpecialDispatchResult HUD::commit_group_special_tiles(sim::SimulationEngine
         return empty_res;
     }
 
+    // Preserve normal click orders for a busy ant that cannot start a special.
+    if (!append && !special_paint_.active() && tiles.size() == 1u) {
+        sim::AntType ready = sim::AntType::Worker;
+        if (!homogeneous_type(sim_world, ready, true) || ready != common_type) return empty_res;
+    }
     const sim::WorldState& drawn = world_of(sim);
     const sim::GroupSpecialKind kind = infer_visible_special_kind(sim, drawn, common_type, tiles);
     if (kind == sim::GroupSpecialKind::None) return empty_res;

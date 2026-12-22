@@ -155,21 +155,32 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
         return true;
     }
 
-    auto edit_at_pointer = [&]() {
+    auto promote_at_pointer = [&]() {
         if (!(mod & KMOD_CTRL) || special_queue_.empty() || !over_ground(x, y, camera, sim.grid())) return false;
         const auto view = layout_.view();
         const sim::TileCoord tile{camera.world_x_at(x - view.x) / TILE_SIZE,
                                   camera.world_y_at(y - view.y) / TILE_SIZE};
         auto submit = [this, &sim](const sim::Command& cmd) { return submit_command(sim, cmd); };
-        if (button == SDL_BUTTON_RIGHT) {
-            if (!special_queue_.erase_tile(local_player_id_, tile, sim, submit)) return false;
-            right_capture_ = 0;
-            right_press_shift_ = false;
-            return true;
-        }
         if (!special_queue_.promote_pending(local_player_id_, tile, sim, submit)) return false;
         swallow_release_ = true;
         return true;
+    };
+
+    auto begin_paint = [&]() {
+        special_paint_.reset();
+        if (right_capture_ != 1 || view_only_ || !over_ground(x, y, camera, sim.grid())) return;
+        sim::AntType common = sim::AntType::Worker;
+        if (!homogeneous_type(world_of(sim), common, false) || !sim::supports_group_special_paint(common)) return;
+        const auto view = layout_.view();
+        const sim::TileCoord anchor{camera.world_x_at(x - view.x) / TILE_SIZE,
+                                    camera.world_y_at(y - view.y) / TILE_SIZE};
+        using Edit = GroupSpecialPaintState::Edit;
+        Edit edit = Edit::Replace;
+        if (mod & KMOD_CTRL) {
+            edit = special_queue_.planned(local_player_id_, selected_ant_ids_, anchor) ? Edit::Erase : Edit::Add;
+        }
+        special_paint_.begin_candidate(common, anchor, x, y, right_press_shift_, edit);
+        sim_query_ = &sim;
     };
 
     // 0. Overlays and Modals intercept clicks first
@@ -304,20 +315,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
             right_press_y_ = y;
             right_capture_ = over_map(x, y) ? 1 : 0;
             right_press_shift_ = is_shift_held() || (mod & KMOD_SHIFT) != 0;
-            special_paint_.reset();
-            if (right_capture_ == 1 && !view_only_ && edit_at_pointer()) return true;
-            if (right_capture_ == 1 && !view_only_ && over_ground(x, y, camera, sim.grid())) {
-                sim::AntType common = sim::AntType::Worker;
-                if (homogeneous_type(world, common, false) && sim::supports_group_special_paint(common)) {
-                    const LayoutRect view = layout_.view();
-                    const sim::TileCoord anchor{
-                        camera.world_x_at(x - view.x) / TILE_SIZE,
-                        camera.world_y_at(y - view.y) / TILE_SIZE
-                    };
-                    special_paint_.begin_candidate(common, anchor, x, y, right_press_shift_);
-                    sim_query_ = &sim;
-                }
-            }
+            begin_paint();
             return right_capture_ != 0;
         }
         if (over_map(x, y)) {
@@ -327,7 +325,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
                 view_only_press_y_ = y;
                 return false;
             }
-            if (edit_at_pointer()) return true;
+            if (promote_at_pointer()) return true;
             is_dragging_ = true;
             drag_start_x_ = x;
             drag_start_y_ = y;
@@ -355,20 +353,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
         right_press_y_ = y;
         right_capture_ = over_minimap(x, y) ? 2 : (over_map(x, y) ? 1 : 0);
         right_press_shift_ = is_shift_held() || (mod & KMOD_SHIFT) != 0;
-        special_paint_.reset();
-        if (right_capture_ == 1 && !view_only_ && edit_at_pointer()) return true;
-        if (right_capture_ == 1 && !view_only_ && over_ground(x, y, camera, sim.grid())) {
-            sim::AntType common = sim::AntType::Worker;
-            if (homogeneous_type(world_of(sim), common, false) && sim::supports_group_special_paint(common)) {
-                const LayoutRect view = layout_.view();
-                const sim::TileCoord anchor{
-                    camera.world_x_at(x - view.x) / TILE_SIZE,
-                    camera.world_y_at(y - view.y) / TILE_SIZE
-                };
-                special_paint_.begin_candidate(common, anchor, x, y, right_press_shift_);
-                sim_query_ = &sim;
-            }
-        }
+        begin_paint();
         return right_capture_ != 0;
     }
 
@@ -425,7 +410,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
             view_only_press_y_ = y;
             return false;                                   // (a replay: no rubber band, preserves touch pan)
         }
-        if (edit_at_pointer()) return true;
+        if (promote_at_pointer()) return true;
         is_dragging_ = true;
         drag_start_x_ = x;
         drag_start_y_ = y;
@@ -624,30 +609,25 @@ bool HUD::handle_mouse_up(int32_t x, int32_t y, uint8_t button,
             };
             special_paint_.update_motion(x, y, release_tile, paint_shift);
         }
-        const bool was_painting = special_paint_.active();
-        const std::vector<sim::TileCoord> painted_tiles = was_painting ? special_paint_.preview_tiles() : std::vector<sim::TileCoord>{};
-        special_paint_.reset();
-        right_press_shift_ = false;
-        if (!in_strip) {
-            if (capture == 1 && was_painting && !view_only_) {
-                commit_group_special_tiles(sim, painted_tiles, paint_shift);
-            } else if (capture == 1 && paint_shift && !view_only_ &&
-                       over_ground(right_press_x_, right_press_y_, camera, sim.grid())) {
-                sim::AntType common = sim::AntType::Worker;
-                if (homogeneous_type(world_of(sim), common, false) && sim::supports_group_special_paint(common)) {
-                    const LayoutRect view = layout_.view();
-                    const sim::TileCoord press_tile{
-                        camera.world_x_at(right_press_x_ - view.x) / TILE_SIZE,
-                        camera.world_y_at(right_press_y_ - view.y) / TILE_SIZE
-                    };
-                    commit_group_special_tiles(sim, {press_tile}, true);
-                } else {
+        if (!in_strip && capture == 1 && special_paint_.armed() && !view_only_) {
+            // A click is the one-tile preview. Keep the press-time edit mode through release.
+            const auto edit = special_paint_.edit();
+            const auto& tiles = special_paint_.preview_tiles();
+            if (edit == GroupSpecialPaintState::Edit::Erase) {
+                special_queue_.erase_tiles(local_player_id_, selected_ant_ids_, tiles, sim,
+                    [this, &sim](const sim::Command& cmd) { return submit_command(sim, cmd); });
+            } else {
+                const auto result = commit_group_special_tiles(sim, tiles, edit == GroupSpecialPaintState::Edit::Add);
+                if (result.kind == sim::GroupSpecialKind::None && !special_paint_.active() &&
+                    edit == GroupSpecialPaintState::Edit::Replace) {
                     pointer_right_click(sim, camera, capture, right_press_x_, right_press_y_, x, y, paint_shift);
                 }
-            } else {
-                pointer_right_click(sim, camera, capture, right_press_x_, right_press_y_, x, y, paint_shift);
             }
+        } else if (!in_strip) {
+            pointer_right_click(sim, camera, capture, right_press_x_, right_press_y_, x, y, paint_shift);
         }
+        special_paint_.reset();
+        right_press_shift_ = false;
         right_capture_ = 0;
         return capture != 0;
     }

@@ -1,8 +1,8 @@
 // Comprehensive HUD & GroupSpecialQueue unit tests for group special commands (Issue #79):
 // multi-Thief simultaneous raid (cursor, left/right/minimap click, >32 chunking, guardrails),
 // multi-Fire & multi-Bomber right-drag path paint, Shift+right-drag filled rectangle,
-// Shift+right-click multi-click pattern queue, cancel & manual-override release, ant-death recovery,
-// legacy shift-group bomb-jump preservation, 3-state tactical fog anti-leak, and overlay rendering.
+// Ctrl+right-click multi-click pattern queue, cancel & manual-override release, ant-death recovery,
+// single-tile placement, 3-state tactical fog anti-leak, and overlay rendering.
 #include "ants_app/hud.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_assets/asset_archive.hpp"
@@ -354,7 +354,7 @@ int main(int argc, char* argv[]) {
         ASSERT_GT(f.sim.get_unit(b2).hp, 0u);
     } TEST_END();
 
-    TEST_CASE("2.3 Shift+Right-Click multi-click queued pattern dispatches immediately and queues overflow") {
+    TEST_CASE("2.3 Ctrl+Right-Click multi-click queued pattern dispatches immediately and queues overflow") {
         HudFixture f;
         const uint32_t f1 = f.sim.spawn_unit(0, AntType::Fire, TileCoord{18, 22});
         const uint32_t f2 = f.sim.spawn_unit(0, AntType::Fire, TileCoord{22, 22});
@@ -363,13 +363,13 @@ int main(int argc, char* argv[]) {
         f.look_at(20, 20);
         f.sink.commands.clear();
 
-        // 4 non-adjacent Shift+Right-Clicks with 2 Fire Ants.
-        f.click_tile(18, 19, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
+        // 4 non-adjacent Ctrl+Right-Clicks with 2 Fire Ants.
+        f.click_tile(18, 19, SDL_BUTTON_RIGHT, KMOD_LCTRL);
         ASSERT_EQ(f.sink.commands.size(), 1u);
-        f.click_tile(22, 19, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
+        f.click_tile(22, 19, SDL_BUTTON_RIGHT, KMOD_LCTRL);
         ASSERT_EQ(f.sink.commands.size(), 2u);
-        f.click_tile(18, 17, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
-        f.click_tile(22, 17, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
+        f.click_tile(18, 17, SDL_BUTTON_RIGHT, KMOD_LCTRL);
+        f.click_tile(22, 17, SDL_BUTTON_RIGHT, KMOD_LCTRL);
         ASSERT_EQ(f.hud.special_queue().job_count(), 1u);
         ASSERT_EQ(f.hud.special_queue().pending_tile_count(), 4u);
 
@@ -452,16 +452,74 @@ int main(int argc, char* argv[]) {
         ASSERT_GT(f.sim.get_unit(id).hp, 0u);
     } TEST_END();
 
-    TEST_CASE("2.6 Repainting pending tiles preserves unrelated work and the current assignment") {
+    TEST_CASE("Press tile chooses a single edit for the whole stroke in both HUD layouts") {
+        for (bool modern : {false, true}) {
+            for (auto type : {AntType::Fire, AntType::Bomber, AntType::Swimmer}) {
+                HudFixture f;
+                f.hud.set_modern_3d_hud(modern);
+                f.cam.set_view(f.hud.layout().view());
+                f.look_at(20, 20);
+                if (type == AntType::Swimmer) {
+                    for (int y = 19; y <= 21; ++y)
+                        for (int x = 18; x <= 22; ++x) f.sim.set_terrain(x, y, TERRAIN_WATER);
+                }
+                const auto id = f.sim.spawn_unit(0, type, {20, 23});
+                f.sim.tick();
+                f.hud.set_selected_ant_ids({id});
+                const auto& queue = f.hud.special_queue();
+                f.right_drag_tiles({{18, 19}, {22, 19}});
+                ASSERT_EQ(queue.pending_tile_count(), 5u);
+                f.right_drag_tiles({{19, 19}, {20, 19}});
+                ASSERT_EQ(queue.pending_tile_count(), 2u);
+                f.click_tile(20, 19, SDL_BUTTON_RIGHT);
+                ASSERT_EQ(queue.pending_tile_count(), 1u);
+                f.click_tile(21, 19, SDL_BUTTON_RIGHT, KMOD_LCTRL);
+                ASSERT_EQ(queue.pending_tile_count(), 2u);
+                f.click_tile(21, 19, SDL_BUTTON_RIGHT, KMOD_LCTRL);
+                ASSERT_EQ(queue.pending_tile_count(), 1u);
+                f.right_drag_tiles({{18, 19}, {22, 19}}, KMOD_LCTRL);
+                ASSERT_EQ(queue.pending_tile_count(), 5u);
+                f.right_drag_tiles({{18, 19}, {18, 21}}, KMOD_LCTRL);
+                ASSERT_EQ(queue.pending_tile_count(), 4u);
+                f.right_drag_tiles({{19, 19}, {20, 20}}, KMOD_LSHIFT);
+                ASSERT_EQ(queue.pending_tile_count(), 4u);
+                ASSERT_FALSE(queue.planned(0, {id}, {22, 19}));
+                constexpr uint16_t box = KMOD_LCTRL | KMOD_LSHIFT;
+                f.right_drag_tiles({{21, 21}, {20, 20}}, box);
+                ASSERT_EQ(queue.pending_tile_count(), 7u);
+                f.right_drag_tiles({{21, 21}, {19, 20}}, box);
+                ASSERT_EQ(queue.pending_tile_count(), 2u);
+                ASSERT_TRUE(queue.planned(0, {id}, {19, 19}));
+                ASSERT_TRUE(queue.planned(0, {id}, {20, 19}));
+            }
+        }
+    } TEST_END();
+
+    TEST_CASE("Replacing a path with one tile cancels the extra walker") {
+        HudFixture f;
+        const auto a = f.sim.spawn_unit(0, AntType::Fire, {18, 23});
+        const auto b = f.sim.spawn_unit(0, AntType::Fire, {22, 23});
+        f.sim.tick();
+        f.hud.set_selected_ant_ids({a, b});
+        f.right_drag_tiles({{18, 19}, {22, 19}});
+        ASSERT_EQ(f.sink.commands.size(), 2u);
+        f.click_tile(20, 20, SDL_BUTTON_RIGHT);
+        ASSERT_EQ(f.hud.special_queue().pending_tile_count(), 1u);
+        ASSERT_EQ(f.sink.commands.size(), 4u);
+        ASSERT_EQ(f.sink.commands.back().type, CommandType::GroupMove);
+        ASSERT_NE(f.sink.commands[2].ants.front(), f.sink.commands.back().ants.front());
+    } TEST_END();
+
+    TEST_CASE("2.6 Ctrl-erasing pending tiles preserves unrelated work and the current assignment") {
         HudFixture f;
         const auto id = f.sim.spawn_unit(0, AntType::Fire, {18, 23});
         f.sim.tick();
         f.hud.set_selected_ant_ids({id});
         f.right_drag_tiles({{18, 19}, {22, 19}});
-        f.right_drag_tiles({{20, 19}, {21, 19}});
+        f.right_drag_tiles({{20, 19}, {21, 19}}, KMOD_LCTRL);
         ASSERT_EQ(f.hud.special_queue().jobs().front().pending_tiles,
                   (std::vector<TileCoord>{{19, 19}, {22, 19}}));
-        f.click_tile(19, 19, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
+        f.click_tile(19, 19, SDL_BUTTON_RIGHT, KMOD_LCTRL);
         ASSERT_EQ(f.hud.special_queue().pending_tile_count(), 2u);
         ASSERT_EQ(f.sink.commands.size(), 1u);
         f.step_ticks(800, [&] { return !f.hud.has_active_special_queue(); });
@@ -514,6 +572,9 @@ int main(int argc, char* argv[]) {
         f.hud.render(rec, empty_assets, f.sim.get_world_state(), f.cam);
         ASSERT_TRUE(f.highlighted(rec, {18, 18}));
         ASSERT_FALSE(f.highlighted(rec, {19, 18}));
+        f.click_tile(18, 18, SDL_BUTTON_LEFT, KMOD_LCTRL);
+        ASSERT_EQ(f.sink.commands.size(), 1u);
+        ASSERT_TRUE(f.hud.has_active_special_queue());
         f.click_tile(20, 20, SDL_BUTTON_LEFT, KMOD_LCTRL);
         rec.clear_records();
         f.hud.render(rec, empty_assets, f.sim.get_world_state(), f.cam);
@@ -691,7 +752,7 @@ int main(int argc, char* argv[]) {
         }
     } TEST_END();
 
-    TEST_CASE("3.1 Legacy interactions preserved: single-tile 2-Bomber move, <=4px jitter, shift-group bomb-jump, mixed rejection") {
+    TEST_CASE("3.1 Single-tile group placement, jitter and mixed rejection") {
         HudFixture f;
         const uint32_t b1 = f.sim.spawn_unit(0, AntType::Bomber, TileCoord{16, 20});
         const uint32_t b2 = f.sim.spawn_unit(0, AntType::Bomber, TileCoord{17, 20});
@@ -699,12 +760,12 @@ int main(int argc, char* argv[]) {
         f.sim.tick();
         f.look_at(20, 20);
 
-        // Single-tile non-Shift right-click with 2 Bombers stays GroupMove.
+        // A fresh click assigns exactly one Bomber.
         f.hud.set_selected_ant_ids({b1, b2});
         f.sink.commands.clear();
         f.click_tile(22, 20, SDL_BUTTON_RIGHT);
         ASSERT_EQ(f.sink.commands.size(), 1u);
-        ASSERT_EQ(f.sink.commands[0].type, CommandType::GroupMove);
+        ASSERT_EQ(f.sink.commands[0].type, CommandType::GroupSpecial);
 
         // Small <= 4px jitter on single Bomber stays a normal single right-click (plant), never enters drag-paint.
         f.hud.select_ant(b1, false);
@@ -718,7 +779,7 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(f.sink.commands.size(), 1u);
         ASSERT_EQ(f.sink.commands[0].type, CommandType::GroupSpecial);
 
-        // Shift-group of 1 Bomber (panel 4) plain right-click on friendly bomb stays GroupMove (bomb-jump).
+        // Shift-group of 1 Bomber (panel 4) plain right-click on friendly bomb starts a defuse plan.
         const uint32_t bomb_planter = f.sim.spawn_unit(0, AntType::Bomber, TileCoord{23, 20});
         f.sim.tick();
         ASSERT_TRUE(f.sim.plant_bomb(bomb_planter, TileCoord{24, 20}, true));
@@ -726,13 +787,15 @@ int main(int argc, char* argv[]) {
         f.sink.commands.clear();
         f.click_tile(24, 20, SDL_BUTTON_RIGHT);
         ASSERT_EQ(f.sink.commands.size(), 1u);
-        ASSERT_EQ(f.sink.commands[0].type, CommandType::GroupMove);
+        ASSERT_EQ(f.sink.commands[0].type, CommandType::GroupSpecial);
 
         // Mixed Fire + Bomber drag does NOT arm paint and emits plain GroupMove.
         f.hud.set_selected_ant_ids({b1, f1});
         f.sink.commands.clear();
         f.right_drag_tiles({{20, 22}, {23, 22}});
-        ASSERT_FALSE(f.hud.has_active_special_queue());
+        // The nearer Bomber kept the first order and was not selected for the move.
+        ASSERT_EQ(f.hud.special_queue().pending_tile_count(), 1u);
+        ASSERT_TRUE(f.hud.special_queue().planned(0, {b2}, {22, 20}));
         ASSERT_EQ(f.sink.commands.size(), 1u);
         ASSERT_EQ(f.sink.commands[0].type, CommandType::GroupMove);
     } TEST_END();
