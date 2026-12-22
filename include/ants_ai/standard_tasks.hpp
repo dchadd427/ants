@@ -965,6 +965,9 @@ public:
         uint32_t leaver_wait_ticks{0};       // the entrance click waits at most this long while an own ant without food stands on the ramp (0: it does not wait; it does not either with cantgo_aware off): LevelPlan::gate_leaver_ticks
         uint32_t unjam_ticks{0};             // an own ant without food that has stood on the ramp this long (idle or in the can't-go loop) while a carrier waits is sent to a free tile at the side of the doorstep (0: never): LevelPlan::ramp_unjam_ticks
         bool predictive{true};
+        /// (Commander) the engine's own hill queue goes first: a carrier that waits at the waiting ring (the engine queued it, or a click onto a busy entrance put it there with
+        /// priority) is the one clicked in, it is never moved off the ring, and an ant the engine sends in from the ring holds the gate like a clicked one. Off: the cheapest carrier is clicked
+        bool honor_queue{false};
         bool door_yield{false};              // (#457) no entrance click while a critically hurt own ant waits at the hill (tactics_guards.hpp, door_wanted): every click claims the entrance, and the engine's waiting ring lets nobody in while an own ant heads for it
         int32_t doorstep_dx0{-4};
         int32_t doorstep_dx1{6};
@@ -987,6 +990,10 @@ public:
     /// Times the gate stopped guiding because its clicks delivered nothing (Params::user_fail_limit)
     uint32_t pauses() const noexcept { return pauses_; }
     /// (review experiment) the gate could guide at the last look: the hill has room at its doorstep
+    /// (honor_queue) carriers that wait at the waiting ring now, the first to go in first
+    std::vector<uint32_t> queued() const;
+    /// (honor_queue) the ant that the engine sent in from the ring (0: none)
+    uint32_t engine_user() const noexcept { return engine_user_; }
     bool usable() const noexcept { return usable_; }
     /// Whether the controller refused a click of this task onto the tile lately (Fate::Filtered): it is not chosen again before blocked_ticks are over
     bool blocked(sim::TileCoord t, uint64_t tick) const noexcept;
@@ -1035,6 +1042,13 @@ private:
     uint32_t ramp_unjams_{0};
     uint32_t user_{0};
     uint64_t user_release_{0};
+    struct Queued {
+        uint64_t since{0};
+        bool priority{false};                    // it was clicked onto the entrance and the engine put it on the ring: it goes in before the ants the engine queued itself
+    };
+    std::map<uint32_t, Queued> queued_;          // (honor_queue) carriers waiting at the waiting ring
+    uint32_t engine_user_{0};                     // (honor_queue) the queued ant that the engine sent to the entrance
+    uint64_t engine_since_{0};
     int user_cost0_{0};
     int user_eta0_{0};
     uint32_t entrance_clicks_{0};

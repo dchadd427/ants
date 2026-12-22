@@ -13,6 +13,9 @@ enum class SquadPhase : uint8_t { Assemble, Move, Engage, Withdraw };
 
 struct CommanderParams {
     uint32_t cadence, minimum_hold, noise, apm, focus_ticks;
+    // Keep safe home Cheerios for heals, a short-handed hatch or the final bank.
+    // Off by default: every timing tried lost TREASURE games to Standard (Phase 16).
+    bool cheerio_reserve{false};
     static CommanderParams for_level(Level level) noexcept;
 };
 
@@ -28,9 +31,11 @@ struct CommanderStats {
     uint64_t peak_releases_1200{}, reflex_releases{}, retaliations{}, tunnel_breaks{}, hill_point_clicks{};
     uint64_t owner_flips{}, goal_switches{}, solo_engagements{}, simultaneous_violations{};
     uint64_t bomber_idle{}, bomber_samples{};
+    uint64_t drown_strikes{}, drown_aims{}, idle_rejoins{};
     auto counters() const noexcept {
         return std::tie(peak_releases_1200, reflex_releases, retaliations, tunnel_breaks, hill_point_clicks,
-                        owner_flips, goal_switches, solo_engagements, simultaneous_violations, bomber_idle, bomber_samples);
+                        owner_flips, goal_switches, solo_engagements, simultaneous_violations, bomber_idle, bomber_samples,
+                        drown_strikes, drown_aims, idle_rejoins);
     }
 };
 
@@ -51,11 +56,14 @@ public:
     SquadPhase phase() const;
     ColonyGoal goal() const;
     bool contested() const;
+    /// Arena experiments: hold the Cheerio reserve (CommanderParams::cheerio_reserve). Call before start().
+    void set_cheerio_reserve(bool on) noexcept { cheerio_reserve_ = on; }
 
 private:
     struct State;
     Level level_;
     CommanderStyle requested_;
+    bool cheerio_reserve_{false};
     std::unique_ptr<State> state_;
 };
 

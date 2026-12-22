@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cstdio>
 #include <set>
 
 #include "ai_test.hpp"
@@ -7,6 +9,9 @@
 #include "ants_ai/bot_trace.hpp"
 #include "ants_ai/arena.hpp"
 #include "ants_ai/rng.hpp"
+#include "ants_ai/knock.hpp"
+#include "ants_ai/standard_tasks.hpp"
+#include "ants_ai/tasks.hpp"
 
 using namespace ai_test;
 using namespace ants;
@@ -89,6 +94,67 @@ Orders worker_hit(bool carrier, bool punch, bool hazard, bool fire = false) {
     return reply;
 }
 }  // namespace
+
+// Phase 16 fixtures.
+struct QueueScene {
+    sim::SimulationEngine sim;
+    TileCoord hill{26, 26};
+    uint32_t queued{}, nearer{};
+    explicit QueueScene(bool blocked_entrance = false) {
+        sim.init_test_world(60, 60, 5, 14400 * sim::TICK_MS);
+        sim.grid_mut().set_anthill(0, hill);
+        sim.grid_mut().set_anthill(1, {4, 4});
+        // The engine's waiting ring when no queue point is set (team_ring_tile).
+        queued = sim.spawn_unit(0, sim::AntType::Worker, {hill.x - 1, hill.y + 3});
+        sim.get_unit(queued).pick_up_food(1, 25);
+        // A carrier straight in front of the ramp: the cheapest by distance alone.
+        nearer = sim.spawn_unit(0, sim::AntType::Worker, {hill.x + 1, hill.y - 1});
+        sim.get_unit(nearer).pick_up_food(1, 25);
+        if (blocked_entrance) sim.spawn_unit(0, sim::AntType::Worker, {hill.x + 1, hill.y + 1});
+    }
+};
+
+struct GateLook {
+    uint32_t entrance{};
+    std::set<uint32_t> moved;
+};
+
+GateLook gate_look(sim::SimulationEngine& sim, GateTask& gate, AntLedger& ledger, const MapInfo& map) {
+    tick_all(sim, 1);
+    const auto view = BotView::build(sim, 0, &map);
+    const auto profile = profile_for(Level::Hard);
+    Orders orders;
+    TaskContext context{view, orders, ledger, profile, map, 0};
+    gate.step(context);
+    GateLook look;
+    for (const auto& in : orders.intents()) {
+        const auto& c = in.command;
+        gate.on_command(c, Bot::Fate::Sent, view.tick());
+        if (c.type != CommandType::GroupMove) continue;
+        if (TileCoord{c.tile_x, c.tile_y} == map.hill(0).entrance) look.entrance = c.ants.front();
+        else look.moved.insert(c.ants.begin(), c.ants.end());
+    }
+    return look;
+}
+
+// The pile that one idle worker is sent to by HarvestTask at its first look.
+int harvest_pick(sim::SimulationEngine& sim, const HarvestTask::Params& params, size_t piles) {
+    const MapInfo map(sim);
+    HarvestTask task(1, params);
+    AntLedger ledger;
+    auto profile = profile_for(Level::Hard);
+    profile.value_aware_piles = true;
+    tick_all(sim, 1);
+    const auto view = BotView::build(sim, 0, &map);
+    Orders orders;
+    TaskContext context{view, orders, ledger, profile, map, 0};
+    task.step(context);
+    for (const auto& in : orders.intents()) {
+        const auto& c = in.command;
+        if (c.type == CommandType::GroupMove) return pile_of_tile(map, piles, {c.tile_x, c.tile_y});
+    }
+    return -1;
+}
 
 void run_commander_tests() {
     TEST_CASE("Commander P14.1 Only opted-in packs switch and the switch locks") {
@@ -1125,5 +1191,194 @@ void run_commander_tests() {
         const auto& order = rig.proposed.front().second;
         ASSERT_TRUE(order.type == CommandType::GroupAttack && order.ants.size() == 2);
         ASSERT_TRUE(order.tile_x == 10 && order.tile_y == 52);
+    } TEST_END();
+    TEST_CASE("Commander P16.1 The carrier holding the hill queue goes in before a nearer one") {
+        for (const bool honor : {false, true}) {
+            QueueScene scene;
+            const MapInfo map(scene.sim);
+            GateTask::Params p;
+            p.honor_queue = honor;
+            GateTask gate(1, p);
+            AntLedger ledger;
+            const auto look = gate_look(scene.sim, gate, ledger, map);
+            if (!honor) {
+                // StandardBot's rule is unchanged: the cheapest carrier is clicked.
+                ASSERT_TRUE(look.entrance == scene.nearer);
+                ASSERT_TRUE(gate.queued().empty());
+                continue;
+            }
+            ASSERT_TRUE(look.entrance == scene.queued);
+            ASSERT_TRUE(look.moved.count(scene.queued) == 0);
+            ASSERT_TRUE(gate.queued() == std::vector<uint32_t>{scene.queued});
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P16.2 A queued ant the engine sends in holds the gate and is never moved off the ring") {
+        QueueScene scene(true);
+        const MapInfo map(scene.sim);
+        GateTask::Params p;
+        p.honor_queue = true;
+        GateTask gate(1, p);
+        AntLedger ledger;
+        // The entrance is taken: nobody is clicked in, and the queued ant keeps its place.
+        auto look = gate_look(scene.sim, gate, ledger, map);
+        ASSERT_TRUE(look.entrance == 0 && look.moved.count(scene.queued) == 0);
+        ASSERT_TRUE(gate.queued() == std::vector<uint32_t>{scene.queued});
+        // The blocker leaves and the queued ant walks in on its own: a click on the
+        // nearer carrier would only be redirected to the ring behind it.
+        for (const auto& a : BotView::build(scene.sim, 0, &map).mine())
+            if (a.tile == map.hill(0).entrance) scene.sim.reset_unit_for_scenario(a.id, sim::AntType::Worker, {40, 40});
+        scene.sim.apply_command(command_of(CommandType::GroupMove, 0, {scene.queued}, map.hill(0).entrance.x, map.hill(0).entrance.y));
+        for (int i = 0; i < 30; ++i) {
+            const auto view = BotView::build(scene.sim, 0, &map);
+            const bool walking = std::any_of(view.mine().begin(), view.mine().end(), [&](const AntView& a) {
+                return a.id == scene.queued && a.state == sim::UnitState::Walking;
+            });
+            if (walking) break;
+            tick_all(scene.sim, 1);
+        }
+        look = gate_look(scene.sim, gate, ledger, map);
+        ASSERT_TRUE(gate.engine_user() == scene.queued);
+        ASSERT_TRUE(look.entrance == 0);
+    } TEST_END();
+
+    TEST_CASE("Commander P16.3 Home Cheerios wait while ordinary food is left") {
+        for (const uint16_t reserve : {uint16_t{0}, uint16_t{30}}) {
+            sim::SimulationEngine sim;
+            sim.init_test_world(60, 60, 5, 14400 * sim::TICK_MS);
+            sim.grid_mut().set_anthill(0, {26, 26});
+            sim.grid_mut().set_anthill(1, {4, 50});
+            sim.spawn_unit(1, sim::AntType::Worker, {6, 48});
+            add_pile(sim, 27, 21, 10, 30);   // 0: Cheerios beside the hill, nobody else near
+            add_pile(sim, 27, 9, 40, 25);    // 1: ordinary food further out
+            sim.spawn_unit(0, sim::AntType::Worker, {27, 24});
+            HarvestTask::Params p;
+            p.reserve_value = reserve;
+            const int pick = harvest_pick(sim, p, 2);
+            ASSERT_TRUE(pick == (reserve ? 1 : 0));
+        }
+        // With nothing else left the reserve is eaten.
+        sim::SimulationEngine sim;
+        sim.init_test_world(60, 60, 5, 14400 * sim::TICK_MS);
+        sim.grid_mut().set_anthill(0, {26, 26});
+        sim.grid_mut().set_anthill(1, {4, 50});
+        sim.spawn_unit(1, sim::AntType::Worker, {6, 48});
+        add_pile(sim, 27, 21, 10, 30);
+        sim.spawn_unit(0, sim::AntType::Worker, {27, 24});
+        HarvestTask::Params p;
+        p.reserve_value = 30;
+        ASSERT_TRUE(harvest_pick(sim, p, 1) == 0);
+    } TEST_END();
+
+    TEST_CASE("Commander P16.4 Equal contested food goes before nearer food only we reach") {
+        for (const uint32_t percent : {0u, 300u}) {
+            sim::SimulationEngine sim;
+            sim.init_test_world(60, 60, 5, 14400 * sim::TICK_MS);
+            sim.grid_mut().set_anthill(0, {8, 26});
+            sim.grid_mut().set_anthill(1, {48, 26});
+            sim.spawn_unit(1, sim::AntType::Worker, {50, 24});
+            add_pile(sim, 9, 17, 40, 25);    // 0: our side, nobody else near
+            add_pile(sim, 30, 27, 40, 25);   // 1: the center, both hills about as near
+            sim.spawn_unit(0, sim::AntType::Worker, {9, 23});
+            HarvestTask::Params p;
+            p.denial_order = true;
+            p.contested_trip_percent = percent;
+            const int pick = harvest_pick(sim, p, 2);
+            ASSERT_TRUE(pick == (percent ? 1 : 0));
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P16.5 Water knockback: strike from the land side or step there first") {
+        for (const bool beside : {true, false}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            for (int y = 0; y < 60; ++y)
+                for (int x = 31; x <= 36; ++x) sim.set_terrain(x, y, sim::TERRAIN_WATER);
+            const auto enemy = sim.spawn_unit(1, sim::AntType::Worker, {30, 20});
+            const auto ant = sim.spawn_unit(0, sim::AntType::Combat, beside ? TileCoord{29, 20} : TileCoord{30, 22});
+            Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+            rig.tick();
+            ASSERT_TRUE(!rig.proposed.empty());
+            const auto& order = rig.proposed.front().second;
+            ASSERT_TRUE(order.ants == std::vector<uint32_t>{ant});
+            const auto& grid = sim.grid();
+            if (beside) {
+                // Punching east from (29,20) throws the victim into the river (Score play).
+                ASSERT_TRUE(order.type == CommandType::GroupAttack && order.tile_x == 30 && order.tile_y == 20);
+                ASSERT_TRUE(rig.as<CommanderBot>().stats().drown_strikes == 1);
+            } else {
+                // From the south the blow would throw it north along the bank: step to a land-side tile.
+                ASSERT_TRUE(order.type == CommandType::GroupMove);
+                const TileCoord stand{order.tile_x, order.tile_y};
+                ASSERT_TRUE(stand.chebyshev_dist({30, 20}) == 1 && stand.x < 31);
+                ASSERT_TRUE(kill_shot(grid, {30, 20}, 10, sim::AntType::Worker, stand, sim::AntType::Combat).kind == KillKind::Water);
+                ASSERT_TRUE(rig.as<CommanderBot>().stats().drown_aims == 1);
+            }
+            (void)enemy;
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P16.6 Never aim from a tile where another enemy could knock us into water") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        for (int y = 0; y < 60; ++y)
+            for (int x = 31; x <= 36; ++x) sim.set_terrain(x, y, sim::TERRAIN_WATER);
+        sim.spawn_unit(1, sim::AntType::Worker, {30, 20});
+        // A guard west of every land-side tile: a punch there would throw us into the river.
+        for (int y = 19; y <= 21; ++y) sim.spawn_unit(1, sim::AntType::Combat, {28, y});
+        sim.spawn_unit(0, sim::AntType::Combat, {30, 22});
+        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.tick();
+        ASSERT_TRUE(rig.as<CommanderBot>().stats().drown_aims == 0);
+    } TEST_END();
+
+    TEST_CASE("Commander P16.7 A ready Combat squad keeps pressing scattered carriers") {
+        sim::SimulationEngine world;
+        empty_field(world);
+        for (int x : {20, 21, 22}) world.spawn_unit(0, sim::AntType::Combat, {x, 20});
+        add_pile(world, 12, 12, 100, 25);
+        for (const TileCoord t : {TileCoord{30, 30}, TileCoord{40, 12}, TileCoord{12, 40}, TileCoord{34, 22}}) {
+            const auto rival = world.spawn_unit(1, sim::AntType::Worker, t);
+            world.set_unit_holding_for_scenario(rival, 25);
+        }
+        Rig rig(world, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        uint64_t samples = 0, idle = 0;
+        for (int i = 0; i < 900; ++i) {
+            rig.tick();
+            const auto view = BotView::build(world, 0, &rig.map());
+            if (std::none_of(view.others().begin(), view.others().end(), [](const AntView& e) { return e.hp > 0; })) break;
+            for (const auto& a : view.mine()) {
+                if (a.type != sim::AntType::Combat) continue;
+                ++samples;
+                if (a.idle() && !view.has_pending_path(a.id)) ++idle;
+            }
+        }
+        ASSERT_TRUE(samples > 0);
+        std::printf("    P16.7 combat idle %llu of %llu samples\n", static_cast<unsigned long long>(idle), static_cast<unsigned long long>(samples));
+        ASSERT_TRUE(idle * 5 < samples);
+        ASSERT_TRUE(rig.as<CommanderBot>().stats().peak_releases_1200 <= 100);
+    } TEST_END();
+    TEST_CASE("Commander P16.8 The Cheerio reserve switch holds the bank only when enabled") {
+        for (const bool hold : {false, true}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            add_pile(sim, 6, 12, 10, 30);    // 0: Cheerios beside our hill (4,4), nobody else near
+            add_pile(sim, 6, 30, 40, 25);    // 1: ordinary food further out
+            // Three ants: a short-handed colony would take the Cheerios for a hatch.
+            for (int x : {5, 6, 7}) sim.spawn_unit(0, sim::AntType::Worker, {x, 10});
+            auto bot = std::make_unique<CommanderBot>(Level::Hard);
+            bot->set_cheerio_reserve(hold);
+            Rig rig(sim, 0, Level::Hard, std::move(bot), 1, 1);
+            int pick = -1;
+            for (int i = 0; i < 60 && pick < 0; ++i) {
+                rig.tick();
+                for (const auto& sent : rig.proposed) {
+                    if (sent.second.type != CommandType::GroupMove) continue;
+                    pick = pile_of_tile(rig.map(), 2, {sent.second.tile_x, sent.second.tile_y});
+                    if (pick >= 0) break;
+                }
+            }
+            ASSERT_TRUE(pick == (hold ? 1 : 0));
+        }
     } TEST_END();
 }

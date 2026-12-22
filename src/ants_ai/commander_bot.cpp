@@ -30,6 +30,8 @@ GateTask::Params guiding(const BotContext& context, const CommanderParams& param
     if (fastest && static_cast<uint32_t>(slowest - fastest) <= params.focus_ticks)
         p.latency_ticks = params.focus_ticks + context.profile.reaction_delay;
     p.door_yield = true;
+    // Phase 16: the ant that already holds the hill queue goes in first.
+    p.honor_queue = true;
     return p;
 }
 
@@ -117,7 +119,10 @@ CommanderBot::State::State(Level level, CommanderStyle requested, const BotConte
     ledger.set_rank(harvest.id(), 1);
 }
 
-void CommanderBot::start(const BotContext& context) { state_ = std::make_unique<State>(level_, requested_, context); }
+void CommanderBot::start(const BotContext& context) {
+    state_ = std::make_unique<State>(level_, requested_, context);
+    state_->params.cheerio_reserve = cheerio_reserve_;
+}
 bool CommanderBot::resetting(uint32_t id, sim::TileCoord tile, uint64_t tick) const {
     return state_->last_reset == id && state_->last_bomb == tile && tick <= state_->last_reset_until;
 }
@@ -413,11 +418,12 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         if (!m.recovering && !chased && m.action != Action::Heal && destination == home.entrance) {
             const auto bite = heal_food(v, a);
             if (bite.x >= 0) {
-                Orders snack;
-                snack.move({a.id}, bite, Priority::Urgent);
-                if (issue(v, out, snack.intents().front())) {
+                Orders nibble;
+                nibble.move({a.id}, bite, Priority::Urgent);
+                if (issue(v, out, nibble.intents().front())) {
                     m.action = Action::Heal;
                     m.heal_bite = true;
+                    snack[a.id] = bite;
                     return;
                 }
             }
@@ -568,6 +574,16 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     if (!sealed && !minefield && ((!escort_opening && !long_haul) || v.ally() < sim::MAX_PLAYERS) && utility(v, out)) return;
     if (reset_trapped(v, out)) return;
     if (sealed && minefield && pocket(v, out)) return;
+    // Phase 16: a land-side blow drowns a non-Swimmer at any HP. Score play only:
+    // in 187 the extra clicks cost more brawls than the drownings won.
+    {
+        std::vector<const AntView*> fighters;
+        for (const auto& a : v.mine()) {
+            if ((members[a.id].role == Role::Assault || a.type == Type::Combat) && !members[a.id].recovering &&
+                members[a.id].action != Action::Heal) fighters.push_back(&a);
+        }
+        if (drown(v, out, fighters)) return;
+    }
     if (!escort_opening && hunt(v, out)) return;
     if (raid.x >= 0) {
         for (const auto& a : v.mine()) {
@@ -812,8 +828,80 @@ void CommanderBot::State::economy(const BotView& v, Orders& out) {
     // Refresh blocked routes sooner while temporary bridges change.
     if (connected) p.reask_ticks = 180;
     p.rescue = !guide || !doorway.usable();
+    // Phase 16: drain equal contested food before the food only we reach, and
+    // keep the Cheerios beside the hill for heals, a hatch or the final bank.
+    p.contested_trip_percent = 300;
+    const bool reserve = params.cheerio_reserve && !reserve_released(v);
+    p.reserve_value = reserve ? kReserveValue : uint16_t{0};
     harvest.set_params(p);
+    if (reserve && keep_reserve(v, out)) return;
     dispatch_task(harvest, v, out);
+}
+
+bool CommanderBot::State::reserve_pile(const BotView& v, const PileInfo& info) const {
+    // HarvestTask's Safe class: no other team reaches the pile within 130% of our walk.
+    const int32_t own = info.approach[v.seat()].cost;
+    if (own < 0 || info.value < kReserveValue) return false;
+    for (uint8_t t = 0; t < sim::MAX_PLAYERS; ++t) {
+        const auto& row = v.rows()[t];
+        if (t == v.seat() || !row.present || row.dropped) continue;
+        const int32_t cost = info.approach[t].cost;
+        if (cost >= 0 && static_cast<int64_t>(cost) * 100 <= static_cast<int64_t>(own) * 130) return false;
+    }
+    return true;
+}
+
+bool CommanderBot::State::reserve_released(const BotView& v) const {
+    uint32_t units = 0;
+    for (const auto& p : v.piles()) {
+        const auto* info = v.map()->pile(p.index);
+        if (info && reserve_pile(v, *info)) units += p.remaining;
+    }
+    if (!units) return true;
+    // Bank the reserve before the clock runs out: about three seconds a unit through one gate.
+    if (static_cast<uint64_t>(v.ticks_left()) < 600ull + 60ull * units) return true;
+    // A colony that cannot afford its next hatch takes the quick points.
+    return v.eggs() && !v.hatching() && v.mine().size() <= 2 && v.score() < 200;
+}
+
+bool CommanderBot::State::keep_reserve(const BotView& v, Orders& out) {
+    // An ant that ate a Cheerio walks back to it after banking. Stop it once,
+    // so HarvestTask can send it to ordinary food.
+    for (const auto& a : v.mine()) {
+        auto it = snack.find(a.id);
+        uint32_t pile = 0;
+        Tile site{-1, -1};
+        if (it != snack.end()) site = it->second;
+        else if (harvest.assigned_pile(a.id, pile)) {
+            const auto* info = v.map()->pile(pile);
+            if (info) site = info->anchor;
+        }
+        if (site.x < 0) continue;
+        if (a.idle() && it != snack.end()) {
+            snack.erase(it);
+            continue;
+        }
+        if (a.holding || a.carried_points || a.state != sim::UnitState::Walking || members[a.id].action == Action::Heal) continue;
+        const auto food = v.grid().in_bounds(site) ? v.grid().food_object_at_cell(site) : -1;
+        const PileInfo* info = nullptr;
+        for (const auto& p : v.map()->piles()) {
+            if (static_cast<int32_t>(p.index) == food || p.anchor == site) {
+                info = &p;
+                break;
+            }
+        }
+        if (!info || !reserve_pile(v, *info)) {
+            if (it != snack.end()) snack.erase(it);
+            continue;
+        }
+        Orders hold;
+        hold.stop({a.id});
+        if (issue(v, out, hold.intents().front())) {
+            snack.erase(a.id);
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace ants::ai

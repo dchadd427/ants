@@ -1208,6 +1208,9 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
                 j.field("simultaneous_violations", c.simultaneous_violations);
                 j.field("bomber_idle", c.bomber_idle);
                 j.field("bomber_samples", c.bomber_samples);
+                j.field("drown_strikes", c.drown_strikes);
+                j.field("drown_aims", c.drown_aims);
+                j.field("idle_rejoins", c.idle_rejoins);
             }
             j.field("decisions", uint64_t{s.stats.decisions});
             j.field("intents", uint64_t{s.stats.intents});

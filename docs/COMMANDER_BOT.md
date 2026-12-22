@@ -2,6 +2,43 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 16 coaching fixes from the TREASURE replay
+
+**TL;DR** Four of David's five fixes ship: hill queue priority, contested food first, a squad that keeps moving, and drowning enemies by knocking them into water. They change how Commander plays without changing its win rate. Score duels stayed at 112/200, Score teams went from 16/40 to 17/40, and 187 is unchanged at 62/200 duels and 8/60 teams. The Cheerio reserve is built and tested but off by default. Every timing tried lost games to Standard. Commander stays Arena-only. StandardBot output is byte-identical.
+
+### Results
+
+All seats Hard, latency 3. Score duels and 187 duels use TINY, SMALL, MEDIUM, GAUNTLET and TREASURE with seeds 1-20 and both arrangements. Team rows use seeds 1-10 and both seat arrangements. 187 runs only on maps with walking routes between hills. POPcOrN, HELLRAISER and ISLANDS are excluded.
+
+| Schedule | Phase 15 | Phase 16 |
+| --- | ---: | ---: |
+| Score duels, five maps | 112/200 | 112/200 |
+| Score duels, TREASURE seeds 1-60 | 77/120 | 76/120 |
+| Score 2v2, TREASURE and TINY | 16/40 | 17/40 |
+| 187 duels, five maps | 62/200 | 62/200 |
+| 187 2v2, TREASURE, TINY and SMALL | 8/60 | 8/60 |
+
+### What changed
+
+- **Hill queue priority** (`GateTask::Params::honor_queue`, Commander only). The engine keeps a queue at the waiting ring. Ants that a click sent there go first, then others in arrival order. The gate now clicks the ant that holds that place. It never moves a queued ant off the ring, and it treats an ant the engine sends in from the ring as the gate user. Before, it clicked the nearest carrier. The engine then sent that ant to the ring behind the queued one, which wasted the click.
+- **Contested food first** (`HarvestTask::Params::contested_trip_percent = 300`). With the denial order, a pile that an enemy competes for is worked before every other pile when two conditions hold. It is worth at least as much per unit, and its trip is no more than three times the shortest uncontested trip. Pile caps still send extra ants to the safe piles.
+- **No idle fighters.** When fewer than two fighters can join the pack, `pursue()` used to return with nobody ordered. Now a ready fighter attacks the nearest enemy within eight tiles, or else walks to the mate closest to the prey. In a test with three Combat Ants chasing scattered carriers, the fighters were idle in 17 of 2,700 samples.
+- **Water knockback in Score play.** A blow throws its victim away from the attacker, one tile for a worker and four for a Combat Ant. A non-Swimmer that lands in unbridged water drowns at any HP. Commander strikes at once from a tile that throws the victim into water. It also takes a single step to such a tile if one is adjacent. It skips any tile where another enemy's blow would throw our ant into water. Score duels recorded 251 drowning strikes and 497 aim steps in 200 games.
+- **Cheerio reserve** (`CommanderParams::cheerio_reserve`, `CommanderBot::set_cheerio_reserve`, `HarvestTask::Params::reserve_value = 30`). When enabled, uncontested home piles worth 30 or more per unit wait while any other food is reachable. They are released for a heal bite, when two or fewer ants cannot afford a hatch, and for the final bank. Final bank timing allows 600 ticks plus 60 per unit left. An ant that loops back to a reserve pile after banking gets a single Stop.
+
+### Tried and left out
+
+TREASURE Score duels, seeds 1-60, both arrangements (120 games). No reserve scored 76.
+
+- Strict reserve released only for the final bank: 33/120. Released with 300 or 500 ticks per unit left: 67 and 69. With 400: 72/120, but TREASURE 2v2 fell from 12/20 to 6/20. The reserve also waited while any contested food remained, and in another variant it was released once a rival came within 12 or 20 tiles. Neither variant helped. With the reserve held, Standard averaged about 200 more points and Commander about 300 fewer. The undefended bank feeds the rival, and both seats eat from the same finite food.
+- Aiming at water from up to six tiles in Score play: 74/120 with drowning off and 69/120 with it on. Most aims never turned into a strike. One-step aims scored 76.
+- Drowning in 187, through the brawl and the duel assemble path: 187 duels on MEDIUM, TREASURE and SMALL fell from 42/120 to 23/120 with long aims and to 26/120 with one-step aims. The extra clicks broke up focus fire. This matches Phase 15's finding on water knockback ranking.
+- Without the queue rule, TREASURE Score duels scored 66/120 against 69/120 with it. Contested-first and the idle rejoin each moved the result by one win at most.
+
+### Checks
+
+Standard self-play on the shipped maps with seeds 1-2 produced byte-identical JSON in Score and 187. Four Standard seats on TREASURE and TINY did too. 70 Commander matches repeated deterministically and passed `--replay-check`. Peak load was 100 releases per rolling 1,200 ticks, with zero simultaneous releases, focus collisions or own-bomb deaths. Eight new tests cover queue priority, the engine's own entry, the reserve, contested-first, water strikes and aims, exposed tiles, squad idle time and the reserve switch. On an LF-normalized tree all 13 mutant specs that touch the changed files validate. MSVC Release built `bot_arena` and `test_ai` with zero warnings. The changed lines were audited for `-Wconversion` and `-Wsign-conversion`.
+
 ## Phase 15 click economy in 187 and duel pacing
 
 **TL;DR** 187 duels rose from 21/90 to 33/90 on the Phase 14 schedule and from 69/280 to 114/280 on seeds 1-20 (75 to 98 on held-out seeds 21-40). Score duels rose from 361/720 to 383/720 over seeds 1-40. Score teams are unchanged. Commander stays Arena-only. Neither mode reaches the 65% target.

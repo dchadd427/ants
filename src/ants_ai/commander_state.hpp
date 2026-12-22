@@ -210,6 +210,19 @@ struct CommanderBot::State {
     bool pickup(const BotView& v, Orders& out);
     bool dispatch_task(Task& task, const BotView& v, Orders& out);
     void economy(const BotView& v, Orders& out);
+    // Phase 16: the Cheerio reserve, water knockback and a squad that never waits.
+    static constexpr uint16_t kReserveValue = 30;
+    bool reserve_pile(const BotView& v, const PileInfo& info) const;
+    bool reserve_released(const BotView& v) const;
+    bool keep_reserve(const BotView& v, Orders& out);
+    std::map<uint32_t, Tile> snack;
+    struct Aim {
+        uint32_t ant{}, enemy{};
+        Tile stand{-1, -1};
+        uint64_t until{};
+    } aim;
+    Tile drown_stand(const BotView& v, const AntView& a, const AntView& e) const;
+    bool drown(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters);
 };
 
 }  // namespace ants::ai
