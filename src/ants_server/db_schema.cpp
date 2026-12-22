@@ -301,6 +301,11 @@ const char* const kReplayCountsSql =
     ") WITHOUT ROWID;"
     "CREATE INDEX replay_likes_ref ON replay_likes (ref, id);";
 
+// A substring cannot seek into a B-tree. Keep the searchable text with the ordered
+// ids so a name search can skip the large match details until it has a page.
+constexpr char kHistorySearchSql[] =
+    "CREATE INDEX history_matches_search ON history_matches (ended, id, search);";
+
 }  // namespace
 
 const std::vector<db::Migration>& db_migrations() {
@@ -317,6 +322,7 @@ const std::vector<db::Migration>& db_migrations() {
         {10, "bot_rotation", kBotRotationSql},
         {11, "history_action", kActionSql},
         {12, "replay_counts", kReplayCountsSql},
+        {13, "history_search", kHistorySearchSql},
     };
     return list;
 }
@@ -330,6 +336,7 @@ const std::vector<db::Migration>& history_db_migrations() {
         {4, "history_deaths", kDeathsSql},
         {5, "history_action", kActionSql},
         {6, "replay_counts", kReplayCountsSql},
+        {7, "history_search", kHistorySearchSql},
     };
     return list;
 }

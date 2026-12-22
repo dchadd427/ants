@@ -245,6 +245,8 @@
 
   function createMatchHistoryController(ctx) {
     let items = [];
+    const pageSize = 50;
+    let offset = 0;
     let totalCount = 0;
     let source = 'none';
     let serverUrl = '';
@@ -347,7 +349,7 @@
       return bar;
     }
 
-    function renderFilterBar(filteredCount, totalCount) {
+    function renderFilterBar() {
       if (!playerFilter) {
         const existing = document.getElementById('historyPlayerFilterBar');
         if (existing) {
@@ -363,9 +365,9 @@
       pill.appendChild(el('span', 'history-filter-label', 'Filtered'));
       pill.appendChild(document.createTextNode('Matches for '));
       pill.appendChild(el('span', 'history-filter-name', playerFilter));
-      const countText = loading && totalCount === 0
+      const countText = lastError ? 'Search failed' : loading
         ? 'Searching...'
-        : `${filteredCount} ${filteredCount === 1 ? 'match' : 'matches'}`;
+        : `${totalCount} ${totalCount === 1 ? 'match' : 'matches'}`;
       pill.appendChild(el('span', 'history-filter-count', countText));
       bar.appendChild(pill);
 
@@ -390,6 +392,8 @@
       if (head) head.classList.toggle('hidden', showingDetail);
       if (controlsBar) controlsBar.classList.toggle('hidden', showingDetail);
       if (filterBar) filterBar.classList.toggle('hidden', showingDetail || !playerFilter);
+      const pager = document.getElementById('historyPager');
+      if (pager) pager.classList.toggle('hidden', showingDetail || !!lastError || !totalCount);
       if (detail) detail.classList.toggle('hidden', !showingDetail);
     }
 
@@ -438,6 +442,10 @@
       const bar = document.getElementById('historyFilterControls');
       if (!bar) return;
       filterListenersBound = true;
+      const previous = document.getElementById('historyPrevious');
+      const next = document.getElementById('historyNext');
+      if (previous) previous.addEventListener('click', () => refresh(Math.max(0, offset - pageSize)));
+      if (next) next.addEventListener('click', () => refresh(offset + pageSize));
 
       const whoTabs = document.getElementById('historyWhoTabs');
       if (whoTabs) {
@@ -459,6 +467,7 @@
           const run = () => {
             const q = String(searchIn.value || '').replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
             if (q === filters.q) return;
+            playerFilter = '';
             filters.q = q;
             syncFilterControlsUi();
             refresh();
@@ -508,6 +517,7 @@
 
     function setPlayerFilter(name) {
       const clean = String(name || '').trim();
+      offset = 0;
       playerFilter = clean;
       if (activeMatchId) closeMatch();
       syncFilterControlsUi();
@@ -606,16 +616,18 @@
       });
     }
 
-    async function refresh() {
+    async function refresh(start = 0) {
       bindNavigationShortcuts();
       bindFilterControls();
       const seq = ++refreshSeq;
+      offset = start;
       loading = true;
       lastError = '';
       render();
       try {
         const queryOpts = {
-          limit: (playerFilter || hasActiveCustomFilters()) ? 100 : 50,
+          limit: pageSize,
+          offset,
           who: filters.who,
           mode: filters.mode,
           format: filters.format,
@@ -629,7 +641,10 @@
         }
         if (res && res.ok) {
           items = Array.isArray(res.items) ? res.items : [];
-          totalCount = typeof res.total === 'number' ? res.total : items.length;
+          totalCount = res.count ?? res.total ?? items.length;
+          if (offset && offset >= totalCount) return refresh(0);
+          const view = getHistoryView();
+          if (view) view.scrollTop = 0;
           source = res.source || 'history';
         } else {
           items = [];
@@ -640,6 +655,7 @@
       } catch (_err) {
         if (seq !== refreshSeq) return;
         items = [];
+        totalCount = 0;
         source = 'none';
         lastError = 'Could not load match history.';
       } finally {
@@ -826,16 +842,14 @@
 
       const countChip = document.getElementById('historyCountChip');
       if (countChip) {
-        if (!loading && (visibleItems.length > 0 || hasActiveCustomFilters() || playerFilter)) {
-          const totalLabel = totalCount > visibleItems.length ? ` of ${totalCount}` : '';
-          countChip.textContent = `${visibleItems.length}${totalLabel}`;
-          countChip.classList.remove('hidden');
-        } else {
-          countChip.classList.add('hidden');
-        }
+        countChip.textContent = loading ? 'Loading...' :
+          `Showing ${offset + 1}–${offset + items.length} of ${totalCount.toLocaleString()}`;
       }
-
-      renderFilterBar(visibleItems.length, items.length);
+      const previous = document.getElementById('historyPrevious');
+      const next = document.getElementById('historyNext');
+      if (previous) previous.disabled = loading || offset === 0;
+      if (next) next.disabled = loading || offset + pageSize >= totalCount;
+      renderFilterBar();
 
       if (loading && items.length === 0) {
         list.appendChild(el('div', 'empty-state-box', 'Loading match history...'));
@@ -843,7 +857,7 @@
         return;
       }
 
-      if (!items.length && !hasActiveCustomFilters() && !playerFilter) {
+      if (lastError || (!items.length && !hasActiveCustomFilters() && !playerFilter)) {
         const msg = lastError || 'No completed matches recorded on the server yet.';
         list.appendChild(el('div', 'empty-state-box', msg));
         syncVisibility();
@@ -872,7 +886,7 @@
     }
 
     return {
-      refresh,
+      refresh: () => refresh(offset),
       render,
       openMatch,
       closeMatch,
