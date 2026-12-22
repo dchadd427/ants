@@ -343,7 +343,9 @@ void test_paint_priority() {
         f.click_tile(21, 19, SDL_BUTTON_LEFT, KMOD_LCTRL);
         check(f.selected(id), "promotion leaves selection intact");
         check(f.hud.has_active_special_queue() && f.hud.special_queue().jobs().front().pending_tiles ==
-              std::vector<TileCoord>{{21, 19}, {19, 19}, {20, 19}}, "Ctrl-click moves only the chosen tile to the front");
+              std::vector<TileCoord>{{18, 19}, {19, 19}, {20, 19}}, "Ctrl-click restores the old target as next");
+        check(f.hud.has_active_special_queue() && f.hud.special_queue().jobs().front().squad.front().tile ==
+              TileCoord{21, 19}, "Ctrl-click immediately redirects the active ant");
     }
 }
 

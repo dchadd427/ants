@@ -139,8 +139,8 @@ std::vector<TileCoord> rasterize_tile_rect(TileCoord a,
 
 bool can_take_group_special(const AntSnapshot& ant) noexcept;
 
-/// Stable multi-source BFS from walkable neighbors outside the painted set.
-void order_special_tiles(const Grid& grid, GroupSpecialKind kind, std::vector<TileCoord>& tiles);
+/// Sweep open bomb boxes toward the squad. Use distance to walkable exits for other shapes.
+void order_special_tiles(const Grid& grid, GroupSpecialKind kind, std::vector<TileCoord>& tiles, TileCoord origin = {-1, -1});
 
 /// Plans standard lockstep CommandType::GroupSpecial commands for a homogeneous group of Thieves,
 /// Fire Ants, Swimmers, or Bombers over `candidate_tiles`.

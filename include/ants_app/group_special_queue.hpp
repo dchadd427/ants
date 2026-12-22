@@ -108,6 +108,7 @@ public:
         uint64_t assigned_tick{0};
         uint64_t step_aside_cooldown_tick{0};
         bool resume_after_harvest{false};
+        uint16_t last_hp{0};
     };
 
     struct SpecialJob {
@@ -123,8 +124,9 @@ public:
     bool empty() const noexcept { return jobs_.empty(); }
     size_t job_count() const noexcept { return jobs_.size(); }
 
-    /// Move a local pending tile to the front without interrupting active work.
-    bool promote_pending(uint8_t issuer, sim::TileCoord tile);
+    /// Redirect an available ant immediately, or prioritize the tile for the next wave.
+    bool promote_pending(uint8_t issuer, sim::TileCoord tile, const sim::SimulationEngine& sim,
+                         const SubmitFn& submit_fn);
 
     /// Removes `ant_ids` from any active cooperative jobs (e.g. when manually re-ordered or stopped).
     void release_ants(const std::vector<uint32_t>& ant_ids);

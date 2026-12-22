@@ -160,7 +160,9 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
         const auto view = layout_.view();
         const sim::TileCoord tile{camera.world_x_at(x - view.x) / TILE_SIZE,
                                   camera.world_y_at(y - view.y) / TILE_SIZE};
-        if (!special_queue_.promote_pending(local_player_id_, tile)) return false;
+        if (!special_queue_.promote_pending(local_player_id_, tile, sim, [this, &sim](const sim::Command& cmd) {
+                return submit_command(sim, cmd);
+            })) return false;
         swallow_release_ = true;
         return true;
     };

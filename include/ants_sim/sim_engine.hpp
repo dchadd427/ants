@@ -258,6 +258,7 @@ struct AntSnapshot {
     int32_t  carried_points{0};
 
     bool     is_stunned{false};
+    bool     engaged{false};
     bool     is_swimming{false};
     bool     is_drowning{false};
     bool     is_on_mud{false};

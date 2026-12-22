@@ -150,6 +150,11 @@ bool is_group_special_tile_done(const SimulationEngine& sim,
 bool is_group_special_tile_transiently_blocked(const SimulationEngine& sim,
                                                GroupSpecialKind kind,
                                                TileCoord tile) {
+    if (kind == GroupSpecialKind::SwimmerBuild && sim.grid().in_bounds(tile)) {
+        const auto& cell = sim.grid().get_cell(tile);
+        return sim.grid().terrain_class_at(tile) == movement::kTerrainWater && cell.is_empty_overlay() &&
+               !sim.grid().is_solid_object(tile) && sim.has_living_ant_at(tile);
+    }
     if (kind != GroupSpecialKind::FireIgnite && kind != GroupSpecialKind::BomberPlant) return false;
     if (!sim.grid().in_bounds(tile)) return false;
     const TileCell& cell = sim.grid().get_cell(tile);
@@ -255,9 +260,43 @@ std::vector<TileCoord> rasterize_tile_rect(TileCoord a,
     return out;
 }
 
-void order_special_tiles(const Grid& grid, GroupSpecialKind kind, std::vector<TileCoord>& tiles) {
+void order_special_tiles(const Grid& grid, GroupSpecialKind kind, std::vector<TileCoord>& tiles, TileCoord origin) {
     const bool bridge = kind == GroupSpecialKind::SwimmerBuild;
     if ((!bridge && kind != GroupSpecialKind::BomberPlant) || tiles.size() < 2u) return;
+
+    // A full box with a clear retreat row can be swept in one continuous snake.
+    // Sorting it by distance to *all* edges would split the sweep into rings.
+    if (!bridge) {
+        TileCoord lo = tiles.front(), hi = lo;
+        for (const auto t : tiles) {
+            lo.x = std::min(lo.x, t.x);
+            lo.y = std::min(lo.y, t.y);
+            hi.x = std::max(hi.x, t.x);
+            hi.y = std::max(hi.y, t.y);
+        }
+        auto open_row = [&](int y) {
+            for (int x = lo.x; x <= hi.x; ++x) {
+                const TileCoord t{x, y};
+                if (!grid.in_bounds(t) || !grid.get_cell(t).is_passable() || grid.is_solid_object(t) ||
+                    grid.get_cell(t).has_bomb() || grid.get_cell(t).has_fire() || grid.get_cell(t).has_reserved()) return false;
+            }
+            return true;
+        };
+        if (hi.x > lo.x && hi.y > lo.y &&
+            static_cast<size_t>(hi.x - lo.x + 1) * static_cast<size_t>(hi.y - lo.y + 1) == tiles.size()) {
+            const bool north = open_row(lo.y - 1);
+            const bool south = open_row(hi.y + 1);
+            if (north || south) {
+                const bool retreat_north = north && (!south || (origin.y >= 0 && 2 * origin.y < lo.y + hi.y));
+                tiles = rasterize_tile_rect(lo, hi, tiles.size());
+                for (auto& t : tiles) {
+                    if (retreat_north) t.y = hi.y - (t.y - lo.y);
+                    if (origin.x > hi.x) t.x = hi.x - (t.x - lo.x);
+                }
+                return;
+            }
+        }
+    }
 
     // Only cross painted edges. A diagonal across a wall corner is not an exit.
     constexpr TileCoord offsets[] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
@@ -333,8 +372,6 @@ GroupSpecialPlan plan_group_special_commands(const SimulationEngine& sim,
         return plan;
     }
 
-    order_special_tiles(sim.grid(), kind, valid_tiles);
-
     // Build lookup of ready issuer-owned ants in selection order.
     const std::vector<AntSnapshot>& snaps = sim.get_ant_snapshots();
     std::unordered_map<uint32_t, const AntSnapshot*> snap_by_id;
@@ -358,6 +395,9 @@ GroupSpecialPlan plan_group_special_commands(const SimulationEngine& sim,
         if (kind == GroupSpecialKind::ThiefRaid && a->raw_type != AntType::Thief) continue;
         ready_ants.push_back(a);
     }
+    const TileCoord origin = ready_ants.empty() ? TileCoord{-1, -1}
+                                                : TileCoord{ready_ants.front()->tile_x, ready_ants.front()->tile_y};
+    order_special_tiles(sim.grid(), kind, valid_tiles, origin);
     if (ready_ants.empty()) {
         if (kind != GroupSpecialKind::ThiefRaid) {
             plan.kind = kind;
