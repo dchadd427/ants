@@ -1553,6 +1553,12 @@ void run_cpu_tests() {
         ASSERT_TRUE(webgl_pbr.find("#define ANTS_WEBGL 1") != std::string::npos);
         ASSERT_TRUE(webgl_pbr.find("bool doProcNoise = false;") != std::string::npos);
         ASSERT_TRUE(webgl_pbr.find("#define PBR_MP mediump") != std::string::npos);
+        // Mobile ants use the caster map's spacing, including the single-map fallback.
+        ASSERT_TRUE(webgl_pbr.find("#if defined(ANTS_WEBGL)\n    if (u_mobileAntReceiver)") != std::string::npos);
+        ASSERT_TRUE(webgl_pbr.find("highp float casterTexel = u_useShadowDynMap != 0") != std::string::npos);
+        ASSERT_TRUE(webgl_pbr.find("? shadowTexelWorld(u_dynLightViewProj, u_shadowDynTexel)") != std::string::npos);
+        ASSERT_TRUE(webgl_pbr.find(": shadowTexelWorld(u_lightViewProj, u_shadowTexel)") != std::string::npos);
+        ASSERT_TRUE(webgl_pbr.find("wp += N * min(0.012, casterTexel *") != std::string::npos);
         for (const auto* shader : {&desktop_pbr, &webgl_pbr}) {
             ASSERT_TRUE(shader->find("samplePbrShadow(v_worldPos, receiverNormal, u_keyDir)") != std::string::npos);
             // #504 follow-up: texel-scaled world-space normal offset before projection plus a

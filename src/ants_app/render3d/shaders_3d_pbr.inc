@@ -218,6 +218,7 @@ uniform sampler2D u_fogTex;
 uniform sampler2DShadow u_shadowDynMap;
 uniform float u_shadowDynTexel;
 uniform int u_useShadowDynMap;
+uniform bool u_mobileAntReceiver;
 #endif
 out vec4 fragColor;
 
@@ -226,6 +227,16 @@ out vec4 fragColor;
         + R"GLSL(// Deterministic noise-free weighted PCF over hardware 2x2 bilinear depth compare (sampler2DShadow + GL_LINEAR).
 highp float samplePbrShadow(highp vec3 wp, highp vec3 N, highp vec3 L) {
     highp float cosLight = clamp(dot(N, L), 0.0, 1.0);
+#if defined(ANTS_WEBGL)
+    if (u_mobileAntReceiver) {
+        // Rounded ant meshes can still cross their own depth between taps.
+        // Add up to a quarter caster texel at grazing angles, capped at zoom-out.
+        highp float casterTexel = u_useShadowDynMap != 0
+            ? shadowTexelWorld(u_dynLightViewProj, u_shadowDynTexel)
+            : shadowTexelWorld(u_lightViewProj, u_shadowTexel);
+        wp += N * min(0.012, casterTexel * (0.125 + 0.125 * (1.0 - cosLight)));
+    }
+#endif
     highp float sh = filteredShadowNormal(wp, N, cosLight, u_quality >= 2, u_shadowSkip);
     // Smooth-shaded curves keep lit vertex normals on facets that turn away
     // from the light. N.L already darkens that band, so fade the self-shadow
