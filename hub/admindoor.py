@@ -423,7 +423,7 @@ class Door:
                           "pictures": count, "pictures_max": limits.pictures_rows_max, "picture_bytes": size, "picture_bytes_max": limits.pictures_bytes_max, "off": marks.count(SHOW_OFF), "blocked": marks.count(SHOW_BLOCKED)},
                 "images": {"on": images.on, "files": rows, "files_max": limits.image_files_max, "bytes": img_size, "bytes_max": limits.image_bytes_max, "off": img_off,
                            "converter": self.hub.image_door.converter_state(), "last": None if last_img is None else max(0, int(store.clock() - last_img))},
-                "health": self.health(), "last_picture": {"kind": last[0], "age": last[1]} if last else None, "version": dict(self.version)}
+                "online": self.hub.chat.presence.people(), "health": self.health(), "last_picture": {"kind": last[0], "age": last[1]} if last else None, "version": dict(self.version)}
 
     def status(self):
         """What the page's Status shows, as numbers (the page draws the meter and the words from them): the store (`hub.admin status` says the same in lines), the roles' health, the last fetch of a
@@ -435,7 +435,7 @@ class Door:
         return {"store": {"bytes": used.bytes, "limit": limits.db_max_bytes, "log": used.log, "free": used.free, "lines": used.lines, "oldest": used.oldest if used.lines else None,
                           "pictures": count, "pictures_max": limits.pictures_rows_max, "picture_bytes": size, "picture_bytes_max": limits.pictures_bytes_max, "off": marks.count(SHOW_OFF), "blocked": marks.count(SHOW_BLOCKED)},
                 "images": self.images_status(),
-                "health": self.health(), "last_picture": {"kind": last[0], "age": last[1]} if last else None, "version": dict(self.version)}
+                "online": self.hub.chat.presence.people(), "health": self.health(), "last_picture": {"kind": last[0], "age": last[1]} if last else None, "version": dict(self.version)}
 
     def images_status(self):
         """The Status page's numbers of the images: the files kept and their bytes, of the two limits, the accounts whose posting is taken away, whether the converter can be asked (`off`: the hub has none, `ok`: the last
