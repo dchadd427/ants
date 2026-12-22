@@ -558,8 +558,8 @@ class MariaDbErrorsAndPoolTests(unittest.TestCase):
 class MariaDbDdlSchemaFidelityTests(unittest.TestCase):
     """1:1 DDL & TABLE_SPECS verification against live SQLite schemas and InnoDB invariants."""
 
-    def test_hub_table_specs_match_live_sqlite_store_all_30_tables(self):
-        self.assertEqual(len(mariadb_ddl.HUB_TABLE_SPECS), 30)
+    def test_hub_table_specs_match_live_sqlite_store_all_33_tables(self):
+        self.assertEqual(len(mariadb_ddl.HUB_TABLE_SPECS), 33)
         self.assertEqual(mariadb_ddl.SCHEMA_VERSIONS["hub"], sqlite_store.SCHEMA)
 
         with tempfile.TemporaryDirectory() as tmp:

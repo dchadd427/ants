@@ -76,6 +76,7 @@ class Entry:
 
 class Roles:
     def __init__(self, cfg, limits, clock, log, client=None, rng=random.random):
+        self.resolve_discord = None
         self.on = cfg.roles_on
         self.owner = cfg.owner
         self.guild, self.admin_id, self.mod_id, self.images_id = cfg.discord_guild, cfg.role_admin, cfg.role_mod, cfg.role_images
@@ -350,7 +351,11 @@ class Roles:
     async def check(self, account):
         """Ask Discord about one account and take the answer in."""
         try:
-            status, data, rl = await self.client.member(self.guild, account, self._token)
+            discord_id = await self.resolve_discord(account) if self.resolve_discord else account
+            if discord_id is None:
+                status, data, rl = 404, {"code": UNKNOWN_USER}, {}
+            else:
+                status, data, rl = await self.client.member(self.guild, discord_id, self._token)
         except discordmod.DiscordError:
             self.failed(account, "down")
             return False
@@ -368,7 +373,7 @@ class Roles:
         absent = False
         images = False
         if status == 200:
-            role = self.role_in(data, account)
+            role = self.role_in(data, discord_id)
             images = role is not None and self.images_in(data)
         elif status == 404 and code in (NOT_A_MEMBER, UNKNOWN_USER):
             role = NONE

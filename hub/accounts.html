@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Account · Ants &amp; Uncles</title>
+<style>
+  * { box-sizing:border-box }
+  body { color-scheme:dark; margin:0; background:#0c121a; color:#eef3f8; font:16px/1.5 system-ui;
+         display:grid; min-height:100dvh; place-items:center; padding:12px }
+  main { background:#15202c; border:1px solid #314355; border-radius:20px; width:min(100%,410px); padding:clamp(16px,5vw,32px) }
+  small { color:#f0bc56; text-transform:uppercase; letter-spacing:2px; font-weight:700 }
+  h1 { font-size:26px; margin:.35em 0 .8em }
+  button,input { display:block; font:inherit; color:inherit; width:100%; border-radius:9px; padding:11px; margin:6px 0 14px }
+  input { border:1px solid #506276; background:#0c121a }
+  button { cursor:pointer; font-weight:650; border:0; background:#33475b }
+  button:disabled { opacity:.65; cursor:wait }
+  #discord { background:#4955cc }
+  #submit { background:#f0bc56; color:#191507 }
+  #forgot { background:transparent; color:#cadcf3; font-size:14px; margin:0 }
+  [hidden] { display:none }
+  p { color:#c8d7e8; margin:.6em 0 }
+</style>
+<main>
+  <small>Ants &amp; Uncles</small>
+  <h1 id="title">Sign in</h1>
+  <p id="methods"></p>
+  <button id="discord" hidden>Continue with Discord</button>
+  <form id="form" hidden>
+    <label id="address">Email<input id="email" type="email" autocomplete="email" maxlength="254" required></label>
+    <label id="secret">Password<input id="password" type="password" minlength="10" maxlength="256" required placeholder="At least 10 characters"></label>
+    <div id="widget"></div>
+    <button id="submit">Sign in with Email</button>
+  </form>
+  <button id="switch" hidden>Create Account with Email</button>
+  <button id="forgot" hidden>Forgot password?</button>
+  <p role="status" id="message">Loading…</p>
+</main>
+<script nonce="@NONCE@">
+'use strict';
+const el = id => document.getElementById(id);
+const next = new URLSearchParams(location.search).get('next') === 'popup' ? 'popup' : 'home';
+const fragment = new URLSearchParams(location.hash.slice(1));
+history.replaceState(null, '', location.pathname + location.search);
+let config, action, widget, challenge = '';
+const labels = {
+  login: 'Sign in with Email', register: 'Create Account with Email',
+  'link-email': 'Link Email', 'forgot-password': 'Send reset link',
+  'reset-password': 'Save new password', 'verify-email': 'Verify email and sign in'
+};
+function show(mode) {
+  action = mode;
+  const linking = mode === 'link-email';
+  const verifying = mode === 'verify-email';
+  const reset = mode === 'reset-password';
+  const forgot = mode === 'forgot-password';
+  const login = mode === 'login';
+  el('title').textContent = linking ? 'Linked Sign-In Methods' : login ? 'Sign in' : labels[mode];
+  el('methods').textContent = linking ? ['Email', 'Discord'].map(name =>
+    name + (config.methods[name.toLowerCase()] ? ' linked' : ' unlinked')).join(' · ') : '';
+  el('discord').hidden = !config.discord || !(login || (linking && !config.methods.discord));
+  el('discord').textContent = linking ? 'Link Discord' : 'Continue with Discord';
+  el('address').hidden = el('email').disabled = verifying || reset;
+  el('secret').hidden = el('password').disabled = verifying || forgot;
+  el('password').autocomplete = login ? 'current-password' : 'new-password';
+  el('password').value = '';
+  el('form').hidden = linking && (config.methods.email || !config.mail);
+  el('submit').textContent = labels[mode];
+  el('switch').hidden = linking || !config.mail || verifying || reset;
+  el('switch').textContent = login ? labels.register : 'Back to sign in';
+  el('forgot').hidden = !login || !config.mail;
+  el('message').textContent = verifying ? 'Continue only if you requested this account or link.' : '';
+  challenge = '';
+  if (widget !== undefined) window.turnstile.remove(widget);
+  widget = undefined;
+  if (config.site && (forgot || mode === 'register')) {
+    if (!window.turnstile) {
+      el('message').textContent = 'Waiting for verification…';
+      return;
+    }
+    widget = window.turnstile.render('#widget', {
+      sitekey:config.site, action:mode, size:'flexible',
+      callback: value => { challenge = value; },
+      'expired-callback': () => { challenge = ''; }
+    });
+  }
+}
+async function send(mode) {
+  el('message').textContent = 'Please wait…';
+  el('submit').disabled = el('discord').disabled = true;
+  try {
+    const data = {next};
+    if (mode !== 'link-discord') {
+      if (!el('email').disabled) data.email = el('email').value;
+      if (!el('password').disabled) data.password = el('password').value;
+      data.token = fragment.get('verify') || fragment.get('reset') || '';
+      data.turnstileToken = challenge;
+    }
+    const response = await fetch('/hub/auth/' + mode, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      const errors = {credentials:'Check your email and password.', email:'Enter a valid email.',
+        token:'This link is invalid or expired.', challenge:'Complete verification and retry.',
+        rate:'Too many attempts. Try again later.', mail:'Email is unavailable. Try again later.'};
+      el('message').textContent = errors[result.error] || 'Unable to continue. Please try again.';
+      if (widget !== undefined) window.turnstile.reset(widget);
+    } else if (mode === 'link-discord') location.assign(result.url);
+    else if (mode === 'login' || mode === 'verify-email') {
+      if (next === 'popup') {
+        try { localStorage.setItem('ants_hub_auth_ts', String(Date.now())); } catch (_) {}
+        el('message').textContent = 'Signed in. You can close this window.';
+        window.close();
+      } else location.replace('/');
+    } else if (mode === 'reset-password') {
+      show('login');
+      el('message').textContent = 'Password updated. Sign in with your new password.';
+    } else {
+      if (mode !== 'link-email') show('login');
+      el('password').value = '';
+      el('message').textContent = mode === 'forgot-password'
+        ? 'If the account exists, check your email for a reset link.'
+        : 'Check your inbox for a verification link. If already registered, sign in.';
+    }
+  } catch (_) {
+    el('message').textContent = 'Could not connect. Please try again.';
+  } finally {
+    el('submit').disabled = el('discord').disabled = false;
+  }
+}
+el('form').onsubmit = event => { event.preventDefault(); send(action); };
+el('discord').onclick = () => {
+  if (action === 'link-email') send('link-discord');
+  else location.assign('/hub/login?next=' + next);
+};
+el('switch').onclick = () => show(action === 'login' ? 'register' : 'login');
+el('forgot').onclick = () => show('forgot-password');
+fetch('/hub/auth/methods').then(response => response.json()).then(info => {
+  config = info;
+  show(fragment.has('verify') ? 'verify-email' : fragment.has('reset') ? 'reset-password'
+    : info.methods ? 'link-email' : 'login');
+  if (info.site) {
+    const script = document.createElement('script');
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    script.onload = () => { if (['register','forgot-password'].includes(action)) show(action); };
+    document.head.append(script);
+  }
+}).catch(() => { el('message').textContent = 'Accounts unavailable. Reload to retry.'; });
+</script>
+</html>

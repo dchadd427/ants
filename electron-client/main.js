@@ -3004,7 +3004,7 @@ async function loginDiscord() {
       parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
       minimizable: false,
       maximizable: false,
-      title: 'Sign in with Discord — Ants & Uncles',
+      title: 'Account — Ants & Uncles',
       backgroundColor: '#0c121a',
       autoHideMenuBar: true,
       webPreferences: {
@@ -3046,7 +3046,7 @@ async function loginDiscord() {
       }
       if (parsed.origin !== targetOrigin) return;
       const p = parsed.pathname || '/';
-      if (p.startsWith('/hub/login') || p.startsWith('/hub/callback')) return;
+      if (p === '/hub/auth/account' || p.startsWith('/hub/login') || p.startsWith('/hub/callback')) return;
       checking = true;
       try {
         if (p === '/' || p.startsWith('/hub/')) {
@@ -3080,7 +3080,8 @@ async function loginDiscord() {
       }
     });
 
-    win.loadURL(`${baseUrl}/hub/login?next=home`, { userAgent: chromeUa }).catch((err) => {
+    const path = !IS_DEV_SERVER ? '/hub/auth/account' : '/hub/login';
+    win.loadURL(`${baseUrl}${path}?next=home`, { userAgent: chromeUa }).catch((err) => {
       // Ignore benign ERR_ABORTED (-3) when OAuth redirects or closes after completing sign-in.
       if (settled || (err && (err.code === 'ERR_ABORTED' || err.errno === -3))) return;
       finish({ ok: false, error: err && err.message ? err.message : String(err) });

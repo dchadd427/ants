@@ -126,7 +126,7 @@
     {
       "id": "profile_of_another_account_believed",
       "file": "hub/pictures.py",
-      "old": " and data.get(\"id\") == account else (False, None)",
+      "old": " and data.get(\"id\") == discord_id else (False, None)",
       "new": " else (False, None)",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_pictures_refresh.TheLookupFails"
     },
