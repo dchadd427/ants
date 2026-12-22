@@ -1224,7 +1224,7 @@ void test_countdown_card(const assets::AssetArchive& arc) {
         const std::string group_on = line_at_hint(true, seats, 2, pl, card_group_chat);
         const std::string group_off = line_at_hint(false, seats, 2, pl, card_group_quiet);
         check(card_alone && card_group_chat && card_group_quiet, "countdown alone: the card has the count and the Fullscreen button, as with two or more people");
-        check(!solo_on.empty() && solo_on == solo_off, "countdown alone: one line under the colors, the same whether the chat is on or off");
+        check(solo_on == "Get ready." && solo_on == solo_off, "countdown alone: one line under the colors, the same whether the chat is on or off");
         check(!group_on.empty() && !group_off.empty() && group_on != group_off && solo_on != group_on && solo_on != group_off, "countdown alone: that line is not the invitation to the chat (or the soon line) that two or more people get");
         // a card whose only people are one (the others computer players) and one with nobody listed are both 'alone'
         const std::array<CountdownSeat, 4> two_bots = {CountdownSeat{true, false, "Juniper"}, CountdownSeat{true, true, "Pip (bot, Hard)"}, CountdownSeat{true, true, "Moss (bot, Easy)"}, CountdownSeat{}};

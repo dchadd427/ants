@@ -221,6 +221,7 @@ public:
     uint8_t     pause_saved_dir{0};
     uint8_t     orig_order{kOrderNone};     // +0xa8
     TileCoord   orig_order_tile{kNoOrderTileX, kNoOrderTileY}; // +0xac
+    bool        following_rally{false};    // Automatic walk from the hill, distinct from a click on the same tile.
     uint8_t     home_state{0};              // +0x68: 0 none, 1 heading to the waiting ring, 2 queued at the ring
     uint8_t     home_priority{0};           // +0x6c: 1 = ordered by a click or a retreat, queued first
     uint32_t    home_time_ms{0};            // +0x70: arrival time at the ring tile (0 for priority ants)

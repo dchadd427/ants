@@ -161,6 +161,7 @@ void hash_ant(Fnv& h, const AntUnit& a, uint16_t rules) {
     h.u8(a.home_state);
     h.u8(a.home_priority);
     h.u32(a.home_time_ms);
+    if (a.following_rally) h.boolean(true); // Keep existing hashes for orders without a rally.
     h.u32(static_cast<uint32_t>(a.raid_amount));
     h.u8(a.orig_target_team);
     h.u32(a.orig_target_ant);
