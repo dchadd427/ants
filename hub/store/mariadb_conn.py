@@ -92,13 +92,8 @@ class MariaDbConfig:
         cafile = self.ca_file or None
         ctx = ssl.create_default_context(cafile=cafile)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        if self.tls == "verify_identity":
-            ctx.check_hostname = True
-            ctx.verify_mode = ssl.CERT_REQUIRED
-        else:
-            # `required`: encrypted transport; verify CA if pinned, else skip hostname/cert check.
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_REQUIRED if cafile else ssl.CERT_NONE
+        ctx.check_hostname = self.tls == "verify_identity"
+        ctx.verify_mode = ssl.CERT_REQUIRED
         return ctx
 
     def connect_kwargs(self):
@@ -200,7 +195,7 @@ def config_from_env(env, schema="hub", *, required=False):
     Reads `ANTS_DB_HOST`, `ANTS_DB_PORT`, `ANTS_DB_TLS`, `ANTS_DB_CA_FILE`, `ANTS_DB_POOL_SIZE`,
     timeout overrides, and `ANTS_DB_HUB` / `ANTS_DB_ANALYTICS` / `ANTS_DB_SERVER`. Credentials
     resolve per-schema first (`ANTS_DB_USER_<SCHEMA>` and `ANTS_DB_PASSWORD_<SCHEMA>` or
-    `ANTS_DB_PASS_<SCHEMA>`) for least-privilege Plesk DB users, falling back to shared
+    `ANTS_DB_PASS_<SCHEMA>`) for least-privilege users on a managed MariaDB host, falling back to shared
     `ANTS_DB_USER` and `ANTS_DB_PASSWORD`. Returns None when `ANTS_DB_HOST` is unset and
     `required` is False.
     """

@@ -85,7 +85,7 @@
 #                                                   below: no port is published for it. Empty (the default): `/bots` answers that it is off. Needs ANTS_SUBMIT_PORT=4030 and the admin key (optional)
 #   ANTS_DB_HOST, ANTS_DB_PORT, ANTS_DB_USER, ANTS_DB_PASSWORD, ANTS_DB_USER_HUB, ANTS_DB_PASSWORD_HUB, ANTS_DB_USER_ANALYTICS, ANTS_DB_PASSWORD_ANALYTICS, ANTS_DB_HUB, ANTS_DB_ANALYTICS, ANTS_DB_TLS, ANTS_DB_CA_FILE, ANTS_DB_POOL_SIZE
 #                                                   optional external MariaDB server for the chat hub and visit counter (pre-created databases; no MariaDB container is part of this stack). Per-schema
-#                                                   credentials (`ANTS_DB_USER_<SCHEMA>` / `ANTS_DB_PASSWORD_<SCHEMA>`) support least-privilege Plesk DB users and fall back to shared `ANTS_DB_USER` / `ANTS_DB_PASSWORD`.
+#                                                   credentials (`ANTS_DB_USER_<SCHEMA>` / `ANTS_DB_PASSWORD_<SCHEMA>`) support least-privilege users on a managed MariaDB host and fall back to shared `ANTS_DB_USER` / `ANTS_DB_PASSWORD`.
 #                                                   Leave ANTS_DB_HOST empty (the default) to keep local SQLite files in the ants-hub-data volume. All credentials come from the stack's environment, never from this file.
 #
 # The TCP game port (4001) is not published on the host (the site uses /ws). The WebSocket port (the site's nginx passes /ws to it over the network below) and the control

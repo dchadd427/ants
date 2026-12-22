@@ -130,8 +130,8 @@ is_valid_hostname() {
 
 validate_host() {
     case "$1" in
-        ''|*"$NL"*|*[!][A-Za-z0-9.:-]*) return 1 ;;
         '['*) is_valid_ipv6_bracketed "$1"; return $? ;;
+        ''|*"$NL"*|*[!A-Za-z0-9.:-]*) return 1 ;;
         *:*) return 1 ;;
         *) is_valid_hostname "$1"; return $? ;;
     esac
@@ -139,7 +139,6 @@ validate_host() {
 
 validate_resolver() {
     case "$1" in
-        ''|*"$NL"*|*[!][A-Za-z0-9.:-]*) return 1 ;;
         '['*']:'*)
             host_part=${1%:*}
             port_part=${1##*:}
@@ -150,6 +149,7 @@ validate_resolver() {
             is_valid_ipv6_bracketed "$1"
             return $?
             ;;
+        ''|*"$NL"*|*[!A-Za-z0-9.:-]*) return 1 ;;
         *:*)
             host_part=${1%%:*}
             port_part=${1#*:}
@@ -172,7 +172,8 @@ validate_origin() {
         *) return 1 ;;
     esac
     case "$origin_rest" in
-        ''|*/*|*\?*|*#*|*@*|*[!][A-Za-z0-9.:-]*) return 1 ;;
+        '['*) validate_resolver "$origin_rest"; return $? ;;
+        ''|*/*|*\?*|*#*|*@*|*[!A-Za-z0-9.:-]*) return 1 ;;
     esac
     validate_resolver "$origin_rest"
 }

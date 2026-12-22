@@ -339,12 +339,18 @@ function createLaunchSplashController(deps) {
             contextIsolation: true,
             nodeIntegration: false,
             sandbox: true,
+            webSecurity: true,
+            allowRunningInsecureContent: false,
+            webviewTag: false,
             zoomFactor: 1,
             backgroundThrottling: false,
             paintWhenInitiallyHidden: true,
           },
         });
         splashWindow = win;
+        win.webContents.on('will-navigate', (event) => event.preventDefault());
+        win.webContents.on('will-redirect', (event) => event.preventDefault());
+        win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
         windowLoaded = false;
         windowShown = false;
 

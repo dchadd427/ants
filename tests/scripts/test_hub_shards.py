@@ -204,6 +204,11 @@ class ConfigParsing(unittest.TestCase):
             "s1=ants-server-1:04002",                # leading zero port
             "s1=ants-server-1:4002:4020:4030",       # too many ports
             "s1=999.999.999.999",                    # bad IPv4
+            "s1=169.254.169.254:80",
+            "s1=169.254.0.1",
+            "s1=[fe80::1]",
+            "s1=[febf::1]",
+            "s1=[::ffff:169.254.169.254]",
             "s1=-badhost",                           # leading hyphen
             "s1=bad..host",                          # double dot
             "s1=[::1",                               # unclosed IPv6
@@ -701,12 +706,13 @@ class RealHttpAndHubIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(st, 200)
         self.assertEqual(add2["shard"], "s2")
 
-        # Invalid spec rejected 400
-        st, _ = await raw_http_request(
-            hub.port, "POST", "/hub/admin/api/shardadd", headers=post_hdrs,
-            body=json.dumps({"spec": "BAD=evil;host"}).encode("utf-8"),
-        )
-        self.assertEqual(st, 400)
+        for spec in ("BAD=evil;host", "meta=169.254.169.254:80", "local=[fe80::1]"):
+            with self.subTest(spec=spec):
+                st, _ = await raw_http_request(
+                    hub.port, "POST", "/hub/admin/api/shardadd", headers=post_hdrs,
+                    body=json.dumps({"spec": spec}).encode("utf-8"),
+                )
+                self.assertEqual(st, 400)
 
         # Busy shard s1 refused 409 shard_busy unless force=true; idle s2 removed cleanly
         st, busy_err = await raw_http_request(

@@ -69,7 +69,7 @@ def _valid_host(host):
             ip = ipaddress.ip_address(inner)
         except ValueError:
             return False
-        return ip.version == 6
+        return ip.version == 6 and not (ip.ipv4_mapped or ip).is_link_local
     if ":" in host:
         return False
     if not SHARD_HOST.match(host):
@@ -80,7 +80,7 @@ def _valid_host(host):
             ip = ipaddress.ip_address(host)
         except ValueError:
             return False
-        return ip.version == 4
+        return ip.version == 4 and not ip.is_link_local
     return ".." not in host and not any(label.startswith("-") or label.endswith("-") for label in host.split("."))
 
 
