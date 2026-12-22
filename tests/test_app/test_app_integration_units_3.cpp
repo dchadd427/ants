@@ -1363,6 +1363,8 @@ void run_suite_12_unit_selection_and_occupied_tile_movement_3() {
         ASSERT_TRUE(ah != nullptr);
         TileCoord hole{ah->x + 1, ah->y + 1}; // (21, 21)
 
+        sim.set_rally_rules(false); // This retry test needs an idle blocker that stays on the entrance.
+
         // 1. Place a stationary own ant directly on the hole
         uint32_t blocker = sim.spawn_unit(0, AntType::Worker, hole);
         sim.tick();
