@@ -130,6 +130,7 @@ const DEFAULT_SETTINGS = {
   showPing: false,
   autoMinimizeOnLaunch: true,
   launchAtLogin: false,
+  inlineViewer: false,
   closeAction: 'ask',
   startCardSeconds: 10,
   hideTutorialBanner: false,

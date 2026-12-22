@@ -175,7 +175,7 @@ void run_lobby_rematch_tests() {
             const size_t stranger = join_with(room, page_config("Sid"));
             room.run(200);
             ClientLobby& sid = *room.guests[stranger].lobby;
-            ASSERT_TRUE(sid.phase() == ClientLobby::Phase::InRoom && sid.my_seat() == 0 && sid.is_leader());
+            ASSERT_TRUE(sid.phase() == ClientLobby::Phase::InRoom && sid.my_seat() == 3 && sid.is_leader());
             ASSERT_FALSE(room.host.any_reserved());
 
             // Bob returns with his key: his color (1) is still Open, so he reclaims color 1 and leads ahead of newcomer Sid (order 2 < 3)
@@ -185,13 +185,13 @@ void run_lobby_rematch_tests() {
             ASSERT_TRUE(bp.phase() == ClientLobby::Phase::InRoom && bp.my_seat() == 1 && key_matches(bp.key(), key_with(2)));
             ASSERT_TRUE(bp.is_leader() && !sid.is_leader() && room.host.returns() == 1u);
 
-            // Ann returns with her key: Sid took color 0 while it was open, so Ann cleanly takes the remaining open color 3 and reclaims host lead (order 1 < 2 < 3)!
+            // Ann returns with her key: Sid took the unclaimed color, so Ann returns to color 0 and reclaims host lead (order 1 < 2 < 3)!
             const size_t ann_page = join_with(room, page_with_key("Ann", key_with(1)));
             room.run(200);
             ClientLobby& ap = *room.guests[ann_page].lobby;
-            ASSERT_TRUE(ap.phase() == ClientLobby::Phase::InRoom && ap.my_seat() == 3 && key_matches(ap.key(), key_with(1)));
+            ASSERT_TRUE(ap.phase() == ClientLobby::Phase::InRoom && ap.my_seat() == 0 && key_matches(ap.key(), key_with(1)));
             ASSERT_TRUE(ap.is_leader() && !bp.is_leader() && !sid.is_leader() && room.host.returns() == 2u);
-            ASSERT_EQ(layout(room.host.room()), std::string("Sid@0 Bob@1 Ann@3"));
+            ASSERT_EQ(layout(room.host.room()), std::string("Ann@0 Bob@1 Sid@3"));
             ap.leave();                                                                                 // Ann leaves: Bob leads (before newcomer Sid)
             room.run(200);
             ASSERT_EQ(room.host.leader(), 1);
@@ -530,7 +530,7 @@ void run_lobby_rematch_tests() {
         Rematch r = rematch_of({K::Open, K::Open, K::Open, K::Open});
         ASSERT_TRUE(reopened(room, r));
         const size_t ann = join_with(room, page_with_key("Ann", key_with(1)));
-        const size_t b1 = join_with(room, page_config(n1));
+        const size_t b1 = join_with(room, page_with_key(n1, key_with(2)));
         const size_t b2 = join_with(room, page_config(n2));
         const size_t b3 = join_with(room, page_config(n3));
         room.run(200);

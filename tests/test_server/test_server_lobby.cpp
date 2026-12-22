@@ -244,6 +244,28 @@ void run_lobby_room_tests() {
         }
     } TEST_END();
 
+    TEST_CASE("S3.619 Solo lobby stays in match without a replay store") {
+        World w(lobby_limits());
+        Client& host = w.connect_page("Solo", "room-7", lobby_block_of());
+        const auto key = host.lobby->key();
+        ASSERT_TRUE(host.lobby->request_visibility(true));
+        ASSERT_TRUE(host.lobby->request_plan(plan_msg({K::Open, K::Easy, K::Nobody, K::Nobody})));
+        w.run(300);
+        ASSERT_TRUE(host.lobby->request_start());
+        w.run(300);
+        w.connect_game("Solo", "room-7", key);
+        w.run(3500);
+        ASSERT_TRUE(w.status("room-7").state == RoomState::Running);
+        ctl::HttpRequest rq;
+        rq.method = "GET";
+        rq.path = "/live";
+        const auto res = handle_public_replays(w.mgr, rq, w.now);
+        ASSERT_EQ(res.status, 200);
+        ASSERT_TRUE(res.body.find("\"slot\":7") != std::string::npos);
+        ASSERT_TRUE(res.body.find("\"spectatable\":false") != std::string::npos);
+        ASSERT_TRUE(res.body.find("Solo") != std::string::npos);
+    } TEST_END();
+
     TEST_CASE("S3.135 The Plan's Bots And Teams Are The Match's: One Person And The Plan's Medium And Easy Bots Start A Match Of Three With The Plan's Teams, The Bots Are Named For Their Levels And Seated In The Colors Of The Plan, Nobody's Color Stays Empty") {
         World w(lobby_limits());
         Client& pia = w.connect_page("Pia", "bots0001", lobby_block_of());

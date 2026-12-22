@@ -439,18 +439,18 @@ void rematch_process_scenario() {
     ASSERT_EQ(finished, size_t{1});
     // A newcomer joins immediately before any prior player returns (NOT turned away with MatchRunning)
     RClient& stranger = w.connect("Sid", code, lobby_block_of(), net::kClientPage);
-    ASSERT_TRUE(w.until([&]() { return stranger.lobby->phase() == net::ClientLobby::Phase::InRoom && stranger.lobby->my_seat() == 0; }, 10000));
+    ASSERT_TRUE(w.until([&]() { return stranger.lobby->phase() == net::ClientLobby::Phase::InRoom && stranger.lobby->my_seat() == 2; }, 10000));
     ASSERT_FALSE(stranger.was_rejected);
-    // Pia's page comes back with her key: she takes the next open seat (Red = 1), keeps her key, reclaims leadership, and can START immediately once Sid is ready without waiting on absent Bob
+    // Pia's page comes back with her key: she takes her original seat (Green = 0), keeps her key, reclaims leadership, and can START immediately once Sid is ready without waiting on absent Bob
     RClient& pia_back = w.connect("Pia", code, lobby_block_of(), net::kClientPage, pia_key);
     const auto pia_reclaims_lead = [&]() {
-        return pia_back.lobby->phase() == net::ClientLobby::Phase::InRoom && pia_back.lobby->is_leader() && pia_back.lobby->my_seat() == 1 && pia_back.lobby->key() == pia_key &&
+        return pia_back.lobby->phase() == net::ClientLobby::Phase::InRoom && pia_back.lobby->is_leader() && pia_back.lobby->my_seat() == 0 && pia_back.lobby->key() == pia_key &&
                !stranger.lobby->is_leader();
     };
     ASSERT_TRUE(w.until(pia_reclaims_lead, 10000));
     ASSERT_TRUE(pia_reclaims_lead());
     ASSERT_TRUE(stranger.lobby->request_ready(true));
-    ASSERT_TRUE(w.until([&]() { return pia_back.lobby->room().seat_ready(0); }, 10000));
+    ASSERT_TRUE(w.until([&]() { return pia_back.lobby->room().seat_ready(2); }, 10000));
     ASSERT_TRUE(pia_back.lobby->request_start());
     ASSERT_TRUE(w.until([&]() { return pia_back.lobby->room().starting(); }, 10000));
     server.signal_it(SIGTERM);

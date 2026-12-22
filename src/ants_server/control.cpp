@@ -505,9 +505,11 @@ ctl::HttpResponse handle_public_live(const RoomManager& rooms, const ctl::HttpRe
     const LiveBoard& board = rooms.live_board();
     const bool serving = request.method == "GET" && store != nullptr && request.query.empty();
     if (request.path == "/live") {
-        if (!serving) return error_response(404, "not found");
+        if (request.method != "GET" || !request.query.empty()) return error_response(404, "not found");
         std::vector<LiveMatch> matches = board.list();
         std::vector<LiveMatch> extra = rooms.unlisted_slot_matches();
+        // Room occupancy survives even when this server has no replay store.
+        if (!serving && extra.empty()) return error_response(404, "not found");
         if (!extra.empty()) {
             matches.insert(matches.end(), std::make_move_iterator(extra.begin()), std::make_move_iterator(extra.end()));
             const auto newest_first = [](const LiveMatch& a, const LiveMatch& b) { return a.started > b.started; };

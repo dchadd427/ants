@@ -381,7 +381,7 @@ void run_rematch_tests() {
             Client& stranger = w.connect_page("Pia", "rmt00013", lobby_block_of());
             w.next_key = net::SeatKey{};
             w.run(300);
-            ASSERT_TRUE(stranger.lobby->phase() == net::ClientLobby::Phase::InRoom && stranger.lobby->my_seat() == 0 && !net::key_matches(stranger.lobby->key(), a.pia));
+            ASSERT_TRUE(stranger.lobby->phase() == net::ClientLobby::Phase::InRoom && stranger.lobby->my_seat() == 2 && !net::key_matches(stranger.lobby->key(), a.pia));
             w.next_key = b.bob;                                                                         // Bob of match 2 returns: gets his color 1 and leads ahead of newcomer!
             Client& bob_back = w.connect_page("Bob", "rmt00013", lobby_block_of());
             w.next_key = net::SeatKey{};
@@ -762,13 +762,17 @@ void run_rematch_tests() {
             ASSERT_EQ(row.get("free").as_int_or(-1), 2);
             ASSERT_EQ(row.get("size").as_int_or(-1), 3);
 
-            // A newcomer joins directly from the public listing!
+            // A newcomer takes the spare color, leaving Bob's former seat available.
             Client& newcomer = w.connect_page("Ned", code, lobby_block_of());
             w.run(300);
-            ASSERT_TRUE(newcomer.lobby->phase() == net::ClientLobby::Phase::InRoom && newcomer.lobby->my_seat() == 1);
+            ASSERT_TRUE(newcomer.lobby->phase() == net::ClientLobby::Phase::InRoom && newcomer.lobby->my_seat() == 2);
             ASSERT_EQ(row_of(w, code).get("people").as_int_or(-1), 2);
             ASSERT_EQ(row_of(w, code).get("free").as_int_or(-1), 1);
             ASSERT_FALSE(row_of(w, code).has("reserved"));
+            w.next_key = p.bob;
+            Client& bob_back = w.connect_page("Bob", code, lobby_block_of());
+            w.run(300);
+            ASSERT_TRUE(bob_back.lobby->my_seat() == 1 && net::key_matches(bob_back.lobby->key(), p.bob));
         }
         {   // private room rematch: omitted while empty, listed as locked private row without code/players/reserved once someone returns
             World w(rematch_limits());

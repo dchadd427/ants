@@ -23,6 +23,20 @@ function player(url) {
 }
 
 for (const kind of ['replay', 'spectate']) {
+  test(kind + ' launches the desktop game by default', async () => {
+    const launches = [];
+    const context = {
+      state: { settings: {} },
+      platform: { isElectron: true, launchGame: async opts => { launches.push(opts); return { ok: true }; } },
+      buildCommonDisplayLaunchOpts: () => ({ display: 1 }),
+    };
+    vm.runInNewContext(app.slice(app.indexOf('let viewerThemeObserver'), app.indexOf('function backToHistory')), context);
+    const id = kind === 'spectate' ? 's2/match' : 'match.antsrep';
+    await Promise.all([context.openViewer(kind, id), context.openViewer(kind, id)]);
+    assert.deepEqual({ ...launches[0] }, { display: 1, [kind === 'spectate' ? 'liveId' : 'replayFile']: id, userInitiated: true });
+    assert.equal(launches.length, 1);
+  });
+
   test(kind + ' follows the hub skin at creation, load and live preview', () => {
     const root = { dataset: { theme: 'lavender-mist' } };
     let refresh, loaded;
@@ -30,7 +44,7 @@ for (const kind of ['replay', 'spectate']) {
     const popOut = {};
     const url = 'https://game.example/play?' + kind + '=a%2Fb';
     const context = {
-      window: { AntsThemes }, state: { settings: {} }, URL,
+      window: { AntsThemes }, state: { settings: { inlineViewer: true } }, URL,
       platform: { isElectron: true, viewerUrl: () => url },
       document: { documentElement: root, createElement: () => frame },
       MutationObserver: class {

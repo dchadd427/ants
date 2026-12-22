@@ -444,6 +444,20 @@ class TheList(WorldTest):
             self.assertEqual(row["at"], "look")
             self.assertRegex(row["name"], r"^Guest [1-9][0-9]{5}\Z")
 
+    def test_desktop_and_web_share_one_signed_in_row_through_disconnect(self):
+        account = person(1, "alice")
+        web = self.w.join(account._replace(session="web-login"))
+        desktop = self.w.join(account._replace(session="desktop-login", kind="desktop"))
+        watcher = self.w.watch(web)
+        self.w.here(desktop, "play", name="Guest 123456")
+        self.w.advance(2.5)
+        before = watcher.update().rows.copy()
+        self.assertEqual([(r["name"], r.get("guest", False)) for r in before.values()], [("alice", False)])
+        self.w.leave(desktop)
+        self.w.advance(2.5)
+        self.assertEqual(watcher.update().rows.keys(), before.keys())
+        self.assertEqual(watcher.g, 0)
+
     def test_an_account_with_two_sockets_is_one_row_and_the_one_that_does_the_most_is_its_row(self):
         a1, a2 = self.w.join(person(1, "alice")), self.w.join(person(1, "alice"))
         watcher = self.w.watch(self.w.join(None))

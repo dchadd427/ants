@@ -20,6 +20,7 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'showPing',
   'autoMinimizeOnLaunch',
   'launchAtLogin',
+  'inlineViewer',
   'closeAction',
   'startCardSeconds',
   'hideTutorialBanner',
@@ -160,7 +161,7 @@ function sanitizeSettingsPatch(patch) {
       }
       continue;
     }
-    if (key === 'hideTutorialBanner' || key === 'launchAtLogin') {
+    if (key === 'hideTutorialBanner' || key === 'launchAtLogin' || key === 'inlineViewer') {
       out[key] = Boolean(patch[key]);
       continue;
     }
@@ -590,10 +591,12 @@ function attachHubSessionCookie(headers, cookieHeader) {
     if (key.toLowerCase() === 'cookie') cookieKey = key;
   }
   const existingCookie = cookieKey ? String(headers[cookieKey] || '').trim() : '';
-  if (!/(?:^|;\s*)(?:__Host-ants_hub|ants_hub|ants_dev_user)=/.test(existingCookie)) {
-    if (cookieKey && cookieKey !== 'Cookie') delete headers[cookieKey];
-    headers.Cookie = existingCookie ? `${existingCookie}; ${cleanCookie}` : cleanCookie;
-  }
+  // The request may have been prepared before login completed. Use the same
+  // current session as /hub/me, preserving unrelated browser cookies.
+  const other = existingCookie.split(';').map(part => part.trim())
+    .filter(part => part && !/^(?:__Host-ants_hub|ants_hub|ants_dev_user)=/.test(part));
+  if (cookieKey && cookieKey !== 'Cookie') delete headers[cookieKey];
+  headers.Cookie = [...other, cleanCookie].join('; ');
 }
 
 function stripFrameAncestorsDirective(cspValue) {
