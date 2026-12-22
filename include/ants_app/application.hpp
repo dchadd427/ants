@@ -23,7 +23,6 @@
 #endif
 
 #include "ants_ai/bot.hpp"
-#include "ants_ai/commander_bot.hpp"
 #include "ants_ai/bot_controller.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_assets/lvl_parser.hpp"
@@ -280,10 +279,6 @@ struct ApplicationConfig {
     /// the room or the file and refuse this option.
     uint8_t game_mode{0};
     bool game_mode_given{false};
-    bool local_commander{false};
-    ai::CommanderStyle commander_style{ai::CommanderStyle::Auto};
-    std::unique_ptr<ai::Bot> make_local_bot(const ai::BotSpec& spec) const;
-
     /// For the tests: builds the bot of a spec instead of the registry (which has the idle bot and, since B3, the worker bot), so that the application's door for a
     /// bot's commands (the local sink, the room's sink) can be exercised with a bot of the test's own that acts in a way it wants to. Empty in a game that is played.
     std::function<std::unique_ptr<ai::Bot>(const ai::BotSpec&)> bot_factory;

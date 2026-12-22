@@ -193,6 +193,9 @@ public:
     /// Whether an ant of this match can enter its own hill, which is what heals it: true in the original's game, false in 187 now (an ant cannot enter its hill there, docs/GAMEPLAY.md "187"), true again
     /// in a 187 match of the earlier rules. Public to every player, like the game type; the brawl sends no ant home to heal when it is false.
     bool hill_enterable() const noexcept { return hill_enterable_; }
+    bool rally_rules() const noexcept { return rally_rules_; }
+    /// Own points only. Queue includes the engine's default waiting tile.
+    const sim::HillOrders& hill_orders() const noexcept { return hill_orders_; }
     /// The analysis of the match, null when the view was built without one
     const MapInfo* map() const noexcept { return map_; }
     /// What the engine's dynamic walking rules need besides the grid for this seat's ants: its ally (own and allied bombs block) and the teams that dropped out (their queue rows are
@@ -251,6 +254,8 @@ private:
     sim::AntType default_ant_type_{sim::AntType::Worker};
     sim::GameMode game_mode_{sim::GameMode::HighestScore};
     bool hill_enterable_{true};
+    bool rally_rules_{false};
+    sim::HillOrders hill_orders_{};
     std::array<TeamRow, sim::MAX_PLAYERS> rows_{};
     std::vector<AntView> mine_;
     std::vector<AntView> others_;

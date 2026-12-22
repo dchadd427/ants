@@ -369,7 +369,7 @@ bool Application::start_local_bots(uint32_t match_seed) {
     for (const ai::BotSpec& spec : config_.bots) {
         bot_sinks_.push_back(std::make_unique<LocalSink>(sim_, recorder_));
         std::string why;
-        if (!bots_->add(spec, config_.make_local_bot(spec), *bot_sinks_.back(), why)) {
+        if (!add_bot(spec, *bot_sinks_.back(), why)) {
             std::cerr << "[Application] No bot at seat " << static_cast<unsigned>(spec.seat) << ": " << why << std::endl;
             all = false;
         }
@@ -450,13 +450,6 @@ void Application::start_net_bots() {
         std::string why;
         if (!add_bot(spec, *bot_sinks_.back(), why)) std::cerr << "[Application] No bot at seat " << static_cast<unsigned>(spec.seat) << ": " << why << std::endl;
     }
-}
-
-std::unique_ptr<ai::Bot> ApplicationConfig::make_local_bot(const ai::BotSpec& spec) const {
-    if (bot_factory) return bot_factory(spec);
-    if (local_commander && spec.kind == "standard")
-        return std::make_unique<ai::CommanderBot>(spec.level, commander_style);
-    return ai::make_bot(spec);
 }
 
 bool Application::add_bot(const ai::BotSpec& spec, sim::CommandSink& sink, std::string& why) {

@@ -1,7 +1,5 @@
 # Bots (computer players)
 
-The [CommanderBot experiment](COMMANDER_BOT.md) is available only in the headless Arena.
-
 ## What a bot is
 
 The original 1998 game has no computer players: it was an internet game and every ant command came from a person. This document describes how computer players are added without touching the 1:1 core.
@@ -296,19 +294,6 @@ Everything else is the same at every level: a hit carrier is sent home at once, 
 A bot has a random name, shown as `Pip (bot, Hard)`; the list, the picker, the label, the names a person may not take and network protocol 20 are in [`BOT_NAMES.md`](BOT_NAMES.md).
 
 ## Running bots
-
-### Local Commander playtests
-
-Standard remains the default. For an offline match, add `--bot-ai commander` to replace the standard AI in each configured bot seat. The first example is a duel. The second pairs you in seat 0 with the Commander in seat 2 against seats 1 and 3.
-
-```
-ants --map Original-Ants/Maps/TREASURE.LVL --bot-ai commander --bot 1:hard --seed 42
-ants --map Original-Ants/Maps/TREASURE.LVL --bot-ai commander --bot 1:hard --bot 2:hard --bot 3:hard --teams 0+2 --seed 42
-```
-
-Change `--seed` for another opening. With the default `--bot-style auto`, each Commander draws a style from the match seed and seat. To pin the style for every Commander, use `--bot-style` with `balanced`, `raider`, `eco`, `powerup`, `siege` or `thief`. Tie-breaks remain seeded. Network rooms keep their existing bot selection.
-
-### Other examples
 
 ```
 ants --map Original-Ants/Maps/TINY.LVL --bot 1:medium              # you (seat 0) against one bot
