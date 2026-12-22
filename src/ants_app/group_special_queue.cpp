@@ -318,6 +318,7 @@ size_t GroupSpecialQueue::dispatch_free_ants(SpecialJob& job,
                     cell.has_fire() || cell.has_reserved() || sim.has_living_ant_at(next)) continue;
                 // end() ranks unpainted ground above every pending square.
                 auto rank = std::find(job.pending_tiles.begin(), job.pending_tiles.end(), next);
+                if (rank == job.pending_tiles.end() && !job.bomb_field.has_exit(grid, next, job.pending_tiles)) continue;
                 if (turning && rank != job.pending_tiles.end() &&
                     next.x == 2 * front.x - task.tile.x && next.y == 2 * front.y - task.tile.y) {
                     step = next;
@@ -525,6 +526,7 @@ GroupSpecialDispatchResult GroupSpecialQueue::submit_tiles(const sim::Simulation
             if (pending.size() >= sim::kMaxGroupSpecialTiles) break;
             pending.push_back(tile);
         }
+        if (kind == sim::GroupSpecialKind::BomberPlant) target_job->bomb_field.include(pending);
         sim::order_special_tiles(sim.grid(), kind, pending, origin);
         target_job->last_progress_tick = now_tick;
         out.commands_sent = dispatch_free_ants(*target_job, sim, submit_fn, true, &out.dispatched_tiles, &out.ack_ant);
@@ -551,6 +553,7 @@ GroupSpecialDispatchResult GroupSpecialQueue::submit_tiles(const sim::Simulation
 
     // Include temporarily occupied tiles in the BFS so they cannot become false exits.
     job.pending_tiles = std::move(accepted_tiles);
+    if (kind == sim::GroupSpecialKind::BomberPlant) job.bomb_field.include(job.pending_tiles);
     sim::order_special_tiles(sim.grid(), kind, job.pending_tiles, origin);
     out.commands_sent = dispatch_free_ants(job, sim, submit_fn, true, &out.dispatched_tiles, &out.ack_ant);
     out.queued_tiles = job.pending_tiles.size();
