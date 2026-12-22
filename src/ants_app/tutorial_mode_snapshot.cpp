@@ -158,7 +158,7 @@ void TutorialDirector::rebuild_snapshot(const sim::WorldState& world) {
         }
 
         case TutorialLessonId::FoodAndHatching: {
-            s.step_count = 4u;
+            s.step_count = 5u;
             s.title = "Food, Hatch & Heal";
             if (step_ == 0u) {
                 s.objective = "Left-Click the Pretzel to grab food and bring it back to your Green Anthill.";
@@ -174,6 +174,16 @@ void TutorialDirector::rebuild_snapshot(const sim::WorldState& world) {
                 s.beacons.push_back(make_beacon(tmap::kGreenHillEntrance, TutorialBeaconStyle::PrimaryGold, 1.10f, true, 2u, "Green Hill"));
                 set_primary(tmap::kGreenHillEntrance);
             } else if (step_ == 2u) {
+                const bool rally = world.hill_orders[tmap::kPlayerTeam].rally.x >= 0;
+                s.objective = rally
+                    ? "With your Anthill selected, Shift + Right-Click near it to set the Base Queue."
+                    : "Select your Green Anthill. Right-Click ground, food or the minimap to set a Rally Point.";
+                s.tip = rally ? "Returning ants wait here when the entrance is busy."
+                              : "Newly hatched ants head to your Rally Point.";
+                s.chips.push_back({hints_.select_hill(), rally ? "Base Queue" : "Rally Point"});
+                s.beacons.push_back(make_beacon(tmap::kGreenHillEntrance, TutorialBeaconStyle::PrimaryGold, 1.1f, true, 3u, "Green Hill"));
+                set_primary(tmap::kGreenHillEntrance);
+            } else if (step_ == 3u) {
                 if (lesson2_hatch_started_) {
                     s.objective = "Egg incubating... Watch your Green Anthill as your new Worker emerges!";
                     s.tip = "Each egg takes 8s to hatch; you can only incubate one egg at a time.";
@@ -182,14 +192,14 @@ void TutorialDirector::rebuild_snapshot(const sim::WorldState& world) {
                     s.objective = "Select your Green Anthill and click Hatch at the bottom card.";
                     s.tip = "Hatching spends 1 egg + up to 200 pts for a new Worker in 8s.";
                     s.chips.push_back({hints_.select_hill(), "Open hill -> Hatch"});
-                    s.beacons.push_back(make_beacon(tmap::kGreenHillEntrance, TutorialBeaconStyle::CompleteEmerald, 1.15f, true, 3u, "Hatch Egg"));
+                    s.beacons.push_back(make_beacon(tmap::kGreenHillEntrance, TutorialBeaconStyle::CompleteEmerald, 1.15f, true, 4u, "Hatch Egg"));
                 }
                 set_primary(tmap::kGreenHillEntrance);
             } else {
                 s.objective = "Send your wounded Worker (2 HP) into your Green Anthill to heal to 10 HP! At 1 HP, ants auto-retreat home (overrideable).";
                 s.tip = "Anthills are the ONLY way to heal (not Power-Ups; closed in 187). Press " + hints_.health_marks_key() + " for Green/Amber/Red HP bars.";
                 s.chips.push_back({hints_.move_order(), "Enter Anthill -> 10 HP"});
-                s.beacons.push_back(make_beacon(tmap::kGreenHillEntrance, TutorialBeaconStyle::CompleteEmerald, 1.12f, true, 4u, "Heal 10 HP"));
+                s.beacons.push_back(make_beacon(tmap::kGreenHillEntrance, TutorialBeaconStyle::CompleteEmerald, 1.12f, true, 5u, "Heal 10 HP"));
                 if (const auto* h = find_ant(world, hero_ant_id_)) {
                     if (ant_alive(h)) {
                         s.beacons.push_back(make_beacon(tmap::TilePos{h->tile_x, h->tile_y}, TutorialBeaconStyle::AlertCrimson, 0.58f, false, 0u, "2 HP"));

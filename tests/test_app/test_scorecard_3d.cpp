@@ -940,9 +940,10 @@ int main(int argc, char* argv[]) {
         for (const auto& [cw, ch] : sizes) {
             const ui3d::PotgOverlayLayout l = ui3d::compute_potg_overlay_layout(cw, ch);
             ASSERT_TRUE(inside(l.banner, cw, ch));
-            ASSERT_LE(l.banner.bottom(), ch - 24);
-            const std::array<LayoutRect, 6> parts = {{
-                l.accent_bar, l.eyebrow_box, l.name_box, l.summary_box, l.skip_btn, l.progress_track
+            ASSERT_LE(l.banner.bottom(), 48);
+            ASSERT_EQ(l.banner.x * 2 + l.banner.w, cw);
+            const std::array<LayoutRect, 5> parts = {{
+                l.accent_bar, l.eyebrow_box, l.name_box, l.skip_btn, l.progress_track
             }};
             for (size_t i = 0; i < parts.size(); ++i) {
                 ASSERT_TRUE(contains(l.banner, parts[i]));
@@ -996,7 +997,7 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(rec.sprite_draws, 0);
         ASSERT_EQ(rec.png_draws, 0);
         ASSERT_TRUE(rec.has_substr("PLAY OF THE GAME"));
-        ASSERT_TRUE(rec.has_substr("7:00"));
+        ASSERT_FALSE(rec.has_substr("7:00"));
         ASSERT_FALSE(rec.has_substr("SLOW-MO"));
         st.slow_motion = true;
         ui3d::render_potg_overlay_3d(rec, st, lay);

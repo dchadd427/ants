@@ -548,21 +548,36 @@ void test_director_basic_track_8_lessons_and_graduation() {
     sim.set_player_score(tmap::kPlayerTeam, tmap::kLesson2TargetScore);
     tick_sim(sim, dir, sel, 2);
     ASSERT_EQ(dir.current_step(), 2u);
+    ASSERT_TRUE(dir.snapshot().objective.find("Rally Point") != std::string::npos);
+    sim::Command point{};
+    point.issuer = tmap::kPlayerTeam;
+    point.tile_x = 14;
+    point.tile_y = 10;
+    point.type = sim::CommandType::SetRallyPoint;
+    sim.apply_command(point);
+    tick_sim(sim, dir, sel, 2);
+    ASSERT_EQ(dir.current_step(), 2u);
+    ASSERT_TRUE(dir.snapshot().objective.find("Base Queue") != std::string::npos);
+    point.type = sim::CommandType::SetQueuePoint;
+    point.tile_x = 9;
+    sim.apply_command(point);
+    tick_sim(sim, dir, sel, 2);
+    ASSERT_EQ(dir.current_step(), 3u);
     ASSERT_EQ(sim.try_hatch(tmap::kPlayerTeam, sim::AntType::Worker), sim::SimulationEngine::HatchResult::Started);
     // F12.9: Must wait during the 8s incubation AND while the newborn climbs out of the anthill hole (`kActionHatch`)!
     tick_sim(sim, dir, sel, 2);
-    ASSERT_EQ(dir.current_step(), 2u);
+    ASSERT_EQ(dir.current_step(), 3u);
     ASSERT_TRUE(sim.get_pending_hatch_count(tmap::kPlayerTeam) > 0u);
     ASSERT_TRUE(dir.snapshot().objective.find("incubating") != std::string::npos);
-    // Tick through 8s incubation (160 ticks) -> newborn spawns in kActionHatch -> still Step 2 until emergence completes!
+    // Tick through 8s incubation (160 ticks) -> newborn spawns in kActionHatch -> still Step 3 until emergence completes!
     tick_sim(sim, dir, sel, 159);
-    ASSERT_EQ(dir.current_step(), 2u);
-    for (int i = 0; i < 60 && dir.current_step() == 2u; ++i) {
+    ASSERT_EQ(dir.current_step(), 3u);
+    for (int i = 0; i < 60 && dir.current_step() == 3u; ++i) {
         tick_sim(sim, dir, sel, 1);
     }
     // Step 2c: Healing & 1-HP Auto-Return — wounded 2-HP Worker spawns at kBasicHealAntSpawn; entering Green Hill heals to 10 HP!
-    ASSERT_EQ(dir.current_step(), 3u);
-    ASSERT_EQ(dir.snapshot().step_count, 4u);
+    ASSERT_EQ(dir.current_step(), 4u);
+    ASSERT_EQ(dir.snapshot().step_count, 5u);
     ASSERT_TRUE((dir.completed_mask() & (1u << 1u)) == 0u);
     const uint32_t hurt_worker = dir.take_auto_select_ant_id();
     ASSERT_TRUE(hurt_worker != 0u);

@@ -1195,50 +1195,60 @@ int main(int argc, char* argv[]) {
         ViewportCamera view;
         view.set_view({0, 20, 960, 520});
         view.zoom = zoom::series(-2);
-        const auto top = ui_3d::compute_potg_overlay_layout(960, 540).banner.y;
-        const auto shot = Application::potg_camera(view, {960, 960}, top, 60, 60);
+        const auto banner_bottom = ui_3d::compute_potg_overlay_layout(960, 540).banner.bottom();
+        const auto shot = Application::potg_camera(view, {960, 960}, banner_bottom, 60, 60);
         ASSERT_EQ(shot.zoom, 2.8f);
         ASSERT_EQ(shot.viewport_h, view.viewport_h);
         ASSERT_TRUE(std::abs((960 - shot.x) * shot.zoom - 480) <= 1);
-        ASSERT_TRUE(std::abs((960 - shot.y) * shot.zoom - static_cast<float>(top - view.view_y) / 2) <= 1);
+        ASSERT_TRUE(std::abs((960 - shot.y) * shot.zoom - static_cast<float>(view.viewport_h + banner_bottom - view.view_y) / 2) <= 1);
         view.zoom = 1.5f;
         view.overscroll_px = 6 * 32;  // Live 3D camera allows a meadow beyond the map.
-        const auto edge = Application::potg_camera(view, {1904, 1904}, top, 60, 60);
+        const auto edge = Application::potg_camera(view, {1904, 1904}, banner_bottom, 60, 60);
         ASSERT_EQ(edge.zoom, 2.8f);
         ASSERT_TRUE(static_cast<double>(edge.x) + edge.visible_w() <= 1920);
-        ASSERT_TRUE(edge.view_y + (1904.0 - edge.y) * edge.zoom < top);
-        const auto corner = Application::potg_camera(view, {16, 16}, top, 60, 60);
+        ASSERT_TRUE(edge.view_y + (1904.0 - edge.y) * edge.zoom < view.view_y + view.viewport_h);
+        const auto corner = Application::potg_camera(view, {16, 16}, banner_bottom, 60, 60);
         ASSERT_EQ(corner.x, 0.0f);
-        ASSERT_EQ(corner.y, 0.0f);
+        ASSERT_TRUE(corner.view_y + (16.0 - corner.y) * corner.zoom > banner_bottom);
     } TEST_END();
 
     TEST_CASE("POTG eases through fractional ticks and holds 0.35x for two seconds across impact") {
-        ASSERT_EQ(Application::potg_speed(75, 100), 1.0f);
-        ASSERT_EQ(Application::potg_speed(77.5, 100), 0.675f);
-        ASSERT_TRUE(Application::potg_speed(78, 100) < Application::potg_speed(77.5, 100));
-        for (int i = 80; i <= 120; ++i) ASSERT_EQ(Application::potg_speed(i, 100), 0.35f);
-        ASSERT_EQ(Application::potg_speed(122.5, 100), 0.675f);
-        ASSERT_EQ(Application::potg_speed(125, 100), 1.0f);
-
         MatchReport::Play play;
-        play.turn = play.peak_turn = 5;
-        ASSERT_EQ(Application::potg_clip(play, 200).slow_center, 20u);
-        play.turn = play.peak_turn = 195;
-        ASSERT_EQ(Application::potg_clip(play, 200).slow_center, 180u);
-        ASSERT_EQ(Application::potg_clip(play, 250).slow_center, 195u);
+        play.peak_turn = 100;
+        ASSERT_EQ(Application::potg_speed(70, play), 1.0f);
+        ASSERT_EQ(Application::potg_speed(75, play), 0.675f);
+        for (int i = 80; i <= 120; ++i) ASSERT_EQ(Application::potg_speed(i, play), 0.35f);
+        ASSERT_EQ(Application::potg_speed(125, play), 1.925f);
+        ASSERT_EQ(Application::potg_speed(130, play), 3.5f);
+        ASSERT_TRUE(Application::potg_speed(75.5, play) < Application::potg_speed(75, play));
+    } TEST_END();
+
+    TEST_CASE("POTG slows at every impact and accelerates between and after them") {
+        MatchReport::Play play;
+        for (uint32_t peak : {100u, 160u, 220u, 280u, 340u}) {
+            play.focus.push_back({peak, 0, 0, 1});
+            ASSERT_EQ(Application::potg_speed(60, play), 1.0f);
+            for (const auto& event : play.focus) {
+                ASSERT_EQ(Application::potg_speed(event.turn, play), 0.35f);
+                ASSERT_EQ(Application::potg_speed(event.turn + 30, play), 3.5f);
+                if (play.focus.size() > 1) {
+                    ASSERT_TRUE(Application::potg_speed(event.turn + 10.5, play) < Application::potg_speed(event.turn + 11, play));
+                }
+            }
+        }
     } TEST_END();
 
     TEST_CASE("MR1.6b POTG clips use exact action turns, including the last connected turn and replay boundaries") {
         MatchStats st = empty_stats();
         add_kill(st, kill_of(500, 1, 0));
         const auto short_clip = Application::potg_clip(report_of(st, seat_wins(0)).play, 1000);
-        ASSERT_TRUE(short_clip.start == 460 && short_clip.end == 620);
+        ASSERT_TRUE(short_clip.start == 460 && short_clip.end == 509);
         for (uint32_t t : {600u, 700u, 799u}) add_kill(st, kill_of(t, 1, 0));
         const auto play = report_of(st, seat_wins(0)).play;
         ASSERT_TRUE(play.turn == 500 && play.end_turn == 799 && play.kills == 4);
         const auto clip = Application::potg_clip(play, 1000);
-        ASSERT_TRUE(clip.start == 460 && clip.end == 859);
-        ASSERT_EQ(Application::potg_clip(play, 820).end, 820u);
+        ASSERT_TRUE(clip.start == 460 && clip.end == 808);
+        ASSERT_EQ(Application::potg_clip(play, 804).end, 804u);
         st.kills.back().turn = 800;
         ASSERT_EQ(report_of(st, seat_wins(0)).play.kills, 3u);
     } TEST_END();
@@ -1583,7 +1593,7 @@ int main(int argc, char* argv[]) {
                 app.update_simulation(1.0f / 60.0f);
             }
             ASSERT_EQ(app.replay_value(ReplayValue::Turn), start);
-            for (int second = 1; second <= 5; ++second) {
+            for (int second = 1; second <= 3; ++second) {
                 for (int frame = 0; frame < 60; ++frame) {
                     app.update_simulation(1.0f / 60.0f);
                     ASSERT_TRUE(app.potg_overlay().slow_motion);
@@ -1618,10 +1628,14 @@ int main(int argc, char* argv[]) {
                            app.scorecard().report().play.tile_y);
             ASSERT_TRUE(app.potg_active());
             ASSERT_FALSE(app.scorecard().is_open());
+            const int last = static_cast<int>(app.scorecard().report().play.end_turn);
+            int outro_frames = 0;
             for (int i = 0; i < 600 && app.potg_active(); ++i) {
+                if (app.replay_value(ReplayValue::Turn) >= last) ++outro_frames;
                 app.update_simulation(0.05f);
                 app.update_results(0.05f);
             }
+            ASSERT_TRUE(outro_frames >= 20 && outro_frames <= 30);
             ASSERT_FALSE(app.potg_active());
             ASSERT_TRUE(app.scorecard().is_open());
             ASSERT_TRUE(app.scorecard().watch_available());

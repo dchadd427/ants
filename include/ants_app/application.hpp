@@ -412,10 +412,10 @@ public:
     /// honors, the Play of the game with Watch, Match stats). Leave Game from there is what it is in a viewer: the program ends.
     bool can_watch_play() const noexcept;
     void watch_play(uint32_t turn, int32_t tile_x = -1, int32_t tile_y = -1);        // (a tile that is not on the map, -1: the view is left to the Auto camera)
-    struct PotgClip { uint32_t start, end, slow_center; };
+    struct PotgClip { uint32_t start, end; };
     static PotgClip potg_clip(const MatchReport::Play& play, uint32_t total) noexcept;
-    static float potg_speed(double turn, uint32_t peak) noexcept;
-    static ViewportCamera potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_top,
+    static float potg_speed(double turn, const MatchReport::Play& play) noexcept;
+    static ViewportCamera potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_bottom,
                                       uint32_t map_w, uint32_t map_h, bool can_zoom = true) noexcept;
     static AutoCamera::Point potg_focus(const MatchReport::Play& play, double turn) noexcept;
     bool potg_active() const noexcept { return potg_active_; }

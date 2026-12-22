@@ -491,6 +491,15 @@ int main(int argc, char* argv[]) {
     (void)argv;
     std::cout << "=== Replays in the application ===\n";
 
+    TEST_CASE("POTG outro respects recording boundaries even near the turn counter limit") {
+        MatchReport::Play play;
+        play.turn = play.peak_turn = play.end_turn = UINT32_MAX - 4u;
+        ASSERT_EQ(Application::potg_clip(play, UINT32_MAX).end, UINT32_MAX);
+        const auto empty = Application::potg_clip(play, 0);
+        ASSERT_EQ(empty.start, 0u);
+        ASSERT_EQ(empty.end, 0u);
+    } TEST_END();
+
     TEST_CASE("RA1.1 A game on this computer is recorded from its first tick: the HUD's order, the computer player's orders and the quit stand at their turns, and the file plays out to the state in which the match ended") {
         Application app;
         const ApplicationConfig cfg = local_config(0x02);

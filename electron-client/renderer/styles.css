@@ -5835,3 +5835,83 @@ body.is-gamepad-active :focus-visible {
     .lobby-host-name { max-width: 80px; }
   }
 }
+
+/* Short landscape phones share the mobile tabs. Keep actions within the
+   available height, including when the visual viewport shrinks for typing. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .main-stage, .main-stage.lobby-stage {
+    padding-block: 5px;
+    gap: 6px;
+    scroll-padding-block-end: 60px;
+  }
+  .hub-toolbar, .hub-actions, .filter-pills {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .hub-toolbar, .room-header { flex-shrink: 0; }
+  .hub-toolbar .pill { padding: 5px 9px; }
+  .mobile-tab-btn { flex-direction: row; gap: 6px; min-height: 38px; }
+  .room-header {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    padding-block: 4px;
+  }
+  .room-header-actions { width: auto; flex-wrap: wrap; }
+  .lobby-config-panel { gap: 6px; padding: 8px; }
+  .lobby-config-panel .launch-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    background: var(--bg-elev, #101824);
+    flex-direction: row;
+    align-items: center;
+    padding: 4px;
+  }
+  .launch-footer .launch-info { min-width: 0; flex: 1; flex-wrap: wrap; }
+  .launch-footer button { width: auto; height: 40px; padding-inline: 14px; }
+  .modal-backdrop { height: var(--app-vvh, 100dvh); }
+  .modal-backdrop > div {
+    max-height: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .modal-backdrop .modal-head, .modal-backdrop .modal-foot, .gw-foot {
+    flex: none;
+    padding: 4px 12px;
+  }
+  .modal-foot, .modal-foot-actions { flex-wrap: wrap; }
+  .prompt-body, .ns-body, .gw-body, .settings-nav, .settings-content {
+    min-height: 0;
+    min-width: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 8px 12px;
+    gap: 6px;
+  }
+  .prompt-body > *, .settings-content > * { flex-shrink: 0; }
+  .prompt-modal { width: min(720px, 100%); }
+  .host-choice-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+    gap: 6px;
+  }
+  .host-choice-card { padding: 10px; }
+  .settings-modal .modal-body { flex-direction: row; }
+  .settings-nav { width: 160px; flex-direction: column; }
+  .s-nav-item { white-space: normal; padding: 6px; }
+}
+
+@media (min-width: 740px) and (max-height: 500px) {
+  .view-tiles .lobby-list-container, .view-tiles .empty-list-container {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lobby-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 8px;
+  }
+  .lobby-map-panel { min-width: 0; }
+}
