@@ -22,7 +22,7 @@ git checkout -b fix/short-description upstream/main
 ```
 
 3. **Implement your change and regression tests** following the build, test, and coding standards below.
-4. **Verify locally** with `-DANTS_WERROR=ON`, `./run_tests.sh --fast`, and `python3 tools/check_hygiene.py`.
+4. **Verify locally** with `-DANTS_WERROR=ON`, `./run_tests.sh --fast`, and [the Quick pre-push check](docs/TESTING_PYTHON.md#before-pushing).
 5. **Push to your fork and open a pull request into `main`**, completing the checklist in `.github/PULL_REQUEST_TEMPLATE.md`.
 6. **Pass required checks and maintainer review:**
    - Every pull request is automatically routed for maintainer review via `.github/CODEOWNERS` (`@dchadd427`).
