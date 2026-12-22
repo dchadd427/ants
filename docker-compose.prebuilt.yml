@@ -1,0 +1,29 @@
+# Optional pre-built image Compose override for registry-backed deployments.
+# Layer onto docker-compose.stack.yml (and optionally docker-compose.scale.yml):
+#
+#   ANTS_IMAGE_PREFIX=ghcr.io/your-org \
+#   docker compose -f docker-compose.stack.yml -f docker-compose.scale.yml -f docker-compose.prebuilt.yml up -d
+#
+# Environment variables:
+#   ANTS_IMAGE_PREFIX  Registry/namespace prefix (required when using this override; no trailing slash).
+#   ANTS_IMAGE_TAG     Image tag to pull for all four services (default: latest).
+services:
+  ants:
+    build: !reset null
+    image: ${ANTS_IMAGE_PREFIX:?set ANTS_IMAGE_PREFIX}/ants-web:${ANTS_IMAGE_TAG:-latest}
+    pull_policy: always
+
+  ants-server:
+    build: !reset null
+    image: ${ANTS_IMAGE_PREFIX:?set ANTS_IMAGE_PREFIX}/ants-server:${ANTS_IMAGE_TAG:-latest}
+    pull_policy: always
+
+  ants-hub:
+    build: !reset null
+    image: ${ANTS_IMAGE_PREFIX:?set ANTS_IMAGE_PREFIX}/ants-hub:${ANTS_IMAGE_TAG:-latest}
+    pull_policy: always
+
+  ants-img:
+    build: !reset null
+    image: ${ANTS_IMAGE_PREFIX:?set ANTS_IMAGE_PREFIX}/ants-img:${ANTS_IMAGE_TAG:-latest}
+    pull_policy: always
