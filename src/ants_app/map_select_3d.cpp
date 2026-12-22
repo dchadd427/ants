@@ -253,7 +253,7 @@ void MapSelect3D::enter(bool animate) noexcept {
     chat_tab_ = MatchChatTab::Room;
     hub_chat_.set_input_focused(false);
     room_rate_limiter_.reset();
-    ready_pulse_until_ms_ = 0.0;
+    ready_reminder_ms_ = -kReminderCooldownMs;
     if (animate) transition_.trigger(1.0f);
     else transition_.snap_complete();
 }
@@ -288,8 +288,9 @@ void MapSelect3D::set_room_slot_states(const std::array<net::SlotState, 4>& stat
 }
 
 bool MapSelect3D::receive_ready_reminder() noexcept {
-    if (!can_toggle_ready() || lobby_meta_.seats[room_.my_seat].is_ready || ready_pulsing()) return false;
-    ready_pulse_until_ms_ = clock_ms_ + 8000.0;
+    if (!can_toggle_ready() || lobby_meta_.seats[room_.my_seat].is_ready ||
+        clock_ms_ - ready_reminder_ms_ < kReminderCooldownMs) return false;
+    ready_reminder_ms_ = clock_ms_;
     return true;
 }
 
@@ -299,7 +300,7 @@ void MapSelect3D::set_lobby_room_meta(const LobbyRoomMeta& meta) {
     const bool was_lobby = lobby_meta_.lobby;
     lobby_meta_ = meta;
     if (meta.room_code != prev_code || !can_toggle_ready() || meta.seats[room_.my_seat].is_ready) {
-        ready_pulse_until_ms_ = 0.0;
+        ready_reminder_ms_ = -kReminderCooldownMs;
     }
     seat_teams_ = sim::valid_seat_teams(meta.seat_teams) ? meta.seat_teams : uint8_t{0};
     lobby_meta_.seat_teams = seat_teams_;

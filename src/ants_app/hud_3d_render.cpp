@@ -1,3 +1,4 @@
+#include "ants_app/chat_mentions.hpp"
 #include "ants_app/hud_3d.hpp"
 #include "ants_app/hud.hpp"
 
@@ -1138,7 +1139,7 @@ void Hud3D::render(IRenderer& renderer,
                 renderer.set_clip_rect(feed.x, feed.y, feed.w, feed.h);
                 int32_t y = feed.bottom() - static_cast<int32_t>(lines.size()) * line_h;
                 for (const auto& rl : lines) {
-                    renderer.draw_text(rl.text, feed.x + 2, y, rl.color, FontSize::Px12);
+                    draw_chat_line(renderer, rl.text, feed.x + 2, y, rl.color, params.player_name, feed.w - 4);
                     y += line_h;
                 }
                 renderer.clear_clip_rect();

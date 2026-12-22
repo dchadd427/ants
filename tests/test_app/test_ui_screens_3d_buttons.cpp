@@ -2,6 +2,7 @@
 // tactile hover nudge (+5 px), press sink (+2 px), dirt-crumb kick bursts, fallback path, and bottom-left hint pill.
 
 #include "ants_app/application.hpp"
+#include "ants_app/chat_mentions.hpp"
 #include "ants_app/game_menu.hpp"
 #include "ants_app/gl_api.hpp"
 #include "ants_app/map_select_3d.hpp"
@@ -86,6 +87,7 @@ public:
     std::vector<BoxCall> rects;
     std::vector<SoftParticleCall> soft_particles;
     std::vector<std::string> texts;
+    std::vector<ants::assets::ColorRGBA> squeezed_colors;
 
     void draw_sprite(uint32_t, int32_t, int32_t, bool) override {}
     void draw_named_sprite(const std::string&, int32_t, int32_t, bool) override {}
@@ -106,8 +108,9 @@ public:
     void draw_text(const std::string& t, int32_t, int32_t, ants::assets::ColorRGBA, ants::app::FontSize) override {
         texts.push_back(t);
     }
-    void draw_text_squeezed(const std::string& t, int32_t, int32_t, ants::assets::ColorRGBA,
+    void draw_text_squeezed(const std::string& t, int32_t, int32_t, ants::assets::ColorRGBA color,
                             ants::app::FontSize, int32_t) override {
+        squeezed_colors.push_back(color);
         texts.push_back(t);
     }
     void set_hud_team(uint8_t) override {}
@@ -147,6 +150,7 @@ public:
         rects.clear();
         soft_particles.clear();
         texts.clear();
+        squeezed_colors.clear();
     }
 };
 
@@ -778,6 +782,26 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         ASSERT_FALSE(ms.teams_mode_expanded());
     } TEST_END();
 
+    TEST_CASE("Native chat highlights whole mentions and marks only the local nickname") {
+        ButtonRecordingRenderer rec;
+        ants::app::draw_chat_line(rec, "mail@oak (@OaK), @oak_2 @Red-Ant!", 0, 0,
+                                  {120, 120, 120, 170}, "Oak (Guest)", 600);
+        const std::vector<std::string> expected{"mail@oak (", "@OaK", "), ", "@oak_2", " ", "@Red-Ant", "!"};
+        ASSERT_TRUE(rec.texts == expected);
+        ASSERT_EQ(rec.fills.size(), 1u);
+        ASSERT_EQ(rec.squeezed_colors.size(), expected.size());
+        if (rec.squeezed_colors.size() == expected.size()) {
+            ASSERT_EQ(rec.squeezed_colors[0].r, 120);
+            ASSERT_EQ(rec.squeezed_colors[1].g, 234);
+            ASSERT_EQ(rec.squeezed_colors[3].g, 193);
+            ASSERT_EQ(rec.squeezed_colors[5].a, 170);
+        }
+        rec.clear();
+        ants::app::draw_chat_line(rec, "@red ant, click Ready Up!", 0, 0, {}, "[AB] Red Ant", 600);
+        ASSERT_TRUE(rec.has_text("@red ant"));
+        ASSERT_EQ(rec.fills.size(), 1u);
+    } TEST_END();
+
     TEST_CASE("MapSelect3D guest readiness follows the server and locks during start") {
         using namespace ants::app::ui_3d;
         ants::assets::AssetArchive archive;
@@ -803,7 +827,17 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         ASSERT_TRUE(ms.receive_ready_reminder());
         ASSERT_TRUE(ms.ready_pulsing());
         ASSERT_FALSE(ms.receive_ready_reminder());
-        for (int i = 0; i < 32; ++i) ms.update(0.25f);
+        for (int i = 0; i < 17; ++i) ms.update(0.25f);
+        ASSERT_TRUE(ms.ready_pulsing());
+        ms.render(rec, archive, 1280, 720, true);
+        ASSERT_TRUE(rec.has_text("Host nudged you - click READY!"));
+        ms.update(0.25f);
+        ASSERT_FALSE(ms.ready_pulsing());
+        rec.clear();
+        ms.render(rec, archive, 1280, 720, true);
+        ASSERT_FALSE(rec.has_text_substr("Host nudged"));
+        ASSERT_FALSE(ms.receive_ready_reminder());
+        for (int i = 0; i < 14; ++i) ms.update(0.25f);
         ASSERT_FALSE(ms.ready_pulsing());
         ASSERT_TRUE(ms.receive_ready_reminder());
         ASSERT_TRUE(rec.has_text("Not Ready"));

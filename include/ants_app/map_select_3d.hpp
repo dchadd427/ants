@@ -271,7 +271,7 @@ public:
     void set_room_view(const MapSelectScreen::RoomView& room);
     void set_room_slot_states(const std::array<net::SlotState, 4>& states) noexcept;
     bool receive_ready_reminder() noexcept;
-    bool ready_pulsing() const noexcept { return clock_ms_ < ready_pulse_until_ms_; }
+    bool ready_pulsing() const noexcept { return clock_ms_ - ready_reminder_ms_ < 4500.0; }
     void set_lobby_room_meta(const LobbyRoomMeta& meta);
     const LobbyRoomMeta& lobby_room_meta() const noexcept { return lobby_meta_; }
     bool shows_color_picker(uint8_t seat) const noexcept;
@@ -567,7 +567,8 @@ private:
     HitTarget pressed_{};
 
     ScreenTransition transition_{};
-    double ready_pulse_until_ms_{0.0};
+    static constexpr double kReminderCooldownMs = 8000.0;
+    double ready_reminder_ms_{-kReminderCooldownMs};
     double clock_ms_{0.0};
     float pulse_sec_{0.0f};
     float start_glow_{0.0f};
