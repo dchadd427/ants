@@ -389,7 +389,7 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
     #auto-edges-mob { display: none; }
     .fbrow { grid-column: 1 / -1; } #fill-box-btn { height: 44px; }
     .toolnote { display: none; }
-    .tool { justify-content: center; min-height: 32px; font-size: 12px; padding: 2px; text-align: center; } .tool:not([disabled]) { min-height: 44px; } .tool { flex-direction: column; gap: 2px; }
+    .tool { flex-direction: column; justify-content: center; gap: 2px; min-height: 32px; font-size: 12px; padding: 2px; text-align: center; } .tool:not([disabled]) { min-height: 44px; }
     .eb { min-width: 44px; height: 44px; padding: 0 8px; } #edges-btn { padding: 0 3px; } .brange { min-width: 44px; height: 44px; }
     .dsk { display: none !important; } .mob { display: flex; } .sidetags { display: none; } .cvbar .dsk { display: none; } .side .sumbox, .side .convertbox { display: none; }       /* (the summary has no room beside the map: Menu, Properties... is there) */
     .side { padding: 8px 10px; gap: 8px; }
@@ -599,7 +599,7 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 }
 @media (min-width: 601px) and (max-height: 450px) {
     #editor > .sb { margin: 1px 10px; padding: 1px 6px; min-height: 44px; }
-    .ed .edbody { padding: 2px 6px 4px; gap: 6px; grid-template-columns: 162px minmax(0, 1fr) 148px; }
+    .ed .edbody { padding: 2px 6px 10px; gap: 6px; grid-template-columns: 162px minmax(0, 1fr) 148px; }
     .ed .tools { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; padding: 3px; }
     .ed .tool { font-size: 11px; letter-spacing: -.03em; }
     .ed .fbrow { grid-column: span 2; padding: 0; }
