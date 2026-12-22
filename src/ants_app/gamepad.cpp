@@ -344,16 +344,16 @@ std::vector<GamepadAction> GamepadModel::update(const GamepadInputSnapshot& snap
     nav_timer_ = 0.0f;
     nav_repeating_ = false;
 
-    // 1. Left Stick -> smooth camera panning.
-    if (left_stick.x != 0.0f || left_stick.y != 0.0f) {
-        const float dx = left_stick.x * kBasePanSpeedPxPerSec * sens * dt;
-        const float dy = left_stick.y * kBasePanSpeedPxPerSec * sens * dt;
+    // 1. Right Stick -> smooth camera panning.
+    if (right_stick.x != 0.0f || right_stick.y != 0.0f) {
+        const float dx = right_stick.x * kBasePanSpeedPxPerSec * sens * dt;
+        const float dy = right_stick.y * kBasePanSpeedPxPerSec * sens * dt;
         if (std::fabs(dx) > 1.0e-4f || std::fabs(dy) > 1.0e-4f) {
             out.push_back(GamepadAction{GamepadActionKind::CameraPan, 0, 0, dx, dy});
         }
     }
 
-    // 2. Tactical Ping Wheel (RS click or Back/View held; Right Stick aims the 5-way radial sectors).
+    // 2. Tactical Ping Wheel (RS click or Back/View held; Left Stick aims the 5-way radial sectors).
     const bool ping_pressed = just_pressed(GamepadButton::RightStick) || just_pressed(GamepadButton::Back);
     const bool ping_released = just_released(GamepadButton::RightStick) || just_released(GamepadButton::Back);
     const bool ping_still_down = snap.down(GamepadButton::RightStick) || snap.down(GamepadButton::Back);
@@ -377,10 +377,10 @@ std::vector<GamepadAction> GamepadModel::update(const GamepadInputSnapshot& snap
             return out;
         }
         const int32_t aim_x = std::clamp(
-            ping_anchor_x_ + static_cast<int32_t>(std::lround(right_stick.x * kPingWheelRadiusPx)),
+            ping_anchor_x_ + static_cast<int32_t>(std::lround(left_stick.x * kPingWheelRadiusPx)),
             0, std::max(0, pic_w_ - 1));
         const int32_t aim_y = std::clamp(
-            ping_anchor_y_ + static_cast<int32_t>(std::lround(right_stick.y * kPingWheelRadiusPx)),
+            ping_anchor_y_ + static_cast<int32_t>(std::lround(left_stick.y * kPingWheelRadiusPx)),
             0, std::max(0, pic_h_ - 1));
         out.push_back(GamepadAction{GamepadActionKind::PingWheelUpdate, aim_x, aim_y, 0.0f, 0.0f});
         if ((ping_held_ && ping_released && !ping_still_down) || just_pressed(GamepadButton::South)) {
@@ -391,12 +391,12 @@ std::vector<GamepadAction> GamepadModel::update(const GamepadInputSnapshot& snap
     }
     ping_held_ = false;
 
-    // 3. Right Stick -> virtual cursor movement.
-    if (right_stick.x != 0.0f || right_stick.y != 0.0f) {
+    // 3. Left Stick -> virtual cursor movement.
+    if (left_stick.x != 0.0f || left_stick.y != 0.0f) {
         const int32_t before_x = cursor_x();
         const int32_t before_y = cursor_y();
-        cursor_x_ += right_stick.x * kBaseCursorSpeedPxPerSec * sens * dt;
-        cursor_y_ += right_stick.y * kBaseCursorSpeedPxPerSec * sens * dt;
+        cursor_x_ += left_stick.x * kBaseCursorSpeedPxPerSec * sens * dt;
+        cursor_y_ += left_stick.y * kBaseCursorSpeedPxPerSec * sens * dt;
         clamp_cursor();
         if (cursor_x() != before_x || cursor_y() != before_y) {
             out.push_back(GamepadAction{GamepadActionKind::CursorMove, cursor_x(), cursor_y(), 0.0f, 0.0f});

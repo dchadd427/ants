@@ -1157,6 +1157,8 @@ private:
     std::function<uint32_t()> touch_clock_;                // set_touch_clock: a test's clock (empty: SDL's ticks)
     uint32_t touch_feedbacks_{0};
     GamepadModel gamepad_{};                               // SDL2 controller state machine (camera pan, virtual cursor, box-select, ping wheel, menu nav)
+    bool virtual_gamepad_active_{false};
+    bool controller_cursor_active() const noexcept { return virtual_gamepad_active_ || gamepad_.active(); }
     SDL_GameController* game_controller_{nullptr};
     SDL_JoystickID gamepad_instance_id_{-1};
     bool catch_up_forced_{false};                          // force_catch_up_screen_for_test
@@ -1407,7 +1409,9 @@ private:
     void track_look_around();                             // the countdown card: when the view moved since the last frame the card turns see-through (application_view.cpp)
     void update_auto_camera(float dt);                    // a replay's frame: the camera model moves the view (Auto) and the minimap's ring shows the busiest place (application_view.cpp)
     bool replay_camera_locked() const noexcept { return replay_mode_ && replay_camera_locked_; }
-    bool replay_edge_scroll_disabled() const noexcept { return replay_mode_ && (replay_camera_locked_ || auto_camera_.mode() == CameraMode::Auto); }
+    bool edge_scroll_disabled() const noexcept {
+        return controller_cursor_active() || (replay_mode_ && (replay_camera_locked_ || auto_camera_.mode() == CameraMode::Auto));
+    }
     void sync_replay_camera_guards();                     // syncs HUD edge-scroll/minimap lock flags and window mouse grab with replay camera state
     void take_camera();                                   // the viewer moved the view by hand (the minimap, middle/right map drag, two fingers): Manual (no-op while Camera Lock is active)
     void rebuild_replay_activity_curve(bool start_stats_pass = true);

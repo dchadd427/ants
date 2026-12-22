@@ -236,12 +236,12 @@ Two fingers act on the map view of a match only: not under a dialog, the results
 
 ## Gamepad / Controller Controls
 
-Desktop builds (`SDL_GameController` hotplug) and browser/Electron builds (W3C Browser Gamepad API) support full controller play for matches, radial tactical pings, menus, and lobby navigation. Switching to mouse or touch immediately hides the virtual cursor reticle and contextual button prompt strip.
+Desktop builds (`SDL_GameController` hotplug) and browser/Electron builds (W3C Browser Gamepad API) support full controller play for matches, radial tactical pings, menus, and lobby navigation. On mobile, choose **Settings > Controls > Control Type > Classic Touch** (default) or **Virtual Gamepad**. Start toggles the match menu. The left stick moves the action cursor up to the screen edge without scrolling. Only the right stick pans the map.
 
 | Action | Xbox | PlayStation | Nintendo |
 |---|---|---|---|
-| **Pan camera / Navigate menus** | Left Stick | Left Stick | Left Stick |
-| **Virtual cursor / Aim ping wheel** | Right Stick | Right Stick | Right Stick |
+| **Virtual cursor / Aim ping wheel / Navigate menus** | Left Stick | Left Stick | Left Stick |
+| **Pan camera** | Right Stick | Right Stick | Right Stick |
 | **Select / Hold to Box-Select** | `A` / `RT` (hold) | `Cross` / `R2` (hold) | `B` / `ZR` (hold) |
 | **Move order / Class ability** | `LT` / `Y` | `L2` / `Triangle` | `ZL` / `X` |
 | **Stop selected ants / Cancel or Back** | `X` / `B` | `Square` / `Circle` | `Y` / `A` |
