@@ -102,3 +102,17 @@
     .aik-arm { grid-template-columns: 1fr; }
     .aikey .kinds { grid-template-columns: 1fr; gap: 8px; }
 }
+
+/* Keep the connection status and disconnect control visible above the editing area. */
+.ed .aik-bar {
+    background: var(--bg-elev, #101b28);
+    border: 1px solid var(--rule);
+    border-left: 3px solid var(--gold);
+    box-shadow: none;
+}
+@media (min-width: 960px) {
+    .ed .aik-bar { grid-template-columns: auto minmax(0, 1fr) auto; margin-inline: 16px; padding: 4px 10px; }
+    .ed .aik-bar .who { font-size: 14px; }
+    .ed .aik-bar .meta { grid-column: 2; }
+    .ed .aik-bar .btns { grid-column: 3; grid-row: 1; }
+}

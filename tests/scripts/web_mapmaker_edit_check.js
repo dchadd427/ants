@@ -421,8 +421,9 @@ function toolsPage(file, opts) {
     const autoBtn = el('button'), autoMob = el('button');
     autoBtn.appendChild(el('span')); autoBtn.appendChild(el('span'));
     autoMob.appendChild(el('span')); autoMob.appendChild(el('span'));
-    const host = { tools: [], box: el('div'), title: el('h3'), swatches: el('div'), name: el('div'), tile: el('button'), hint: el('p'), brushes: [], fill: el('button'), autoEdges: [autoBtn, autoMob], undo: el('button'), redo: el('button'),
+    const host = { history: el('span'), mirror: el('select'), tools: [], box: el('div'), title: el('h3'), swatches: el('div'), name: el('div'), tile: el('button'), hint: el('p'), brushes: [], fill: el('button'), autoEdges: [autoBtn, autoMob], undo: el('button'), redo: el('button'),
         stepper: el('div'), stepperLabel: el('span'), stepLess: el('button'), stepValue: el('output'), stepMore: el('button') };
+    host.mirror.value = 'off';
     host.stepper.hidden = true;
     host.name.scrollIntoView = (where) => { log.scrolls.push(where); };          // (the line asks the browser to show all of itself in the column that scrolls)
     host.tile.appendChild(el('i')); host.tile.appendChild(el('span'));
@@ -506,6 +507,27 @@ function caseG() {
         a.host.swatches.children[1].click();
         ap.begin({ row: 5, column: 5 }); ap.extend({ row: 5, column: 5 }, { row: 5, column: 8 }); ap.away({ outside: true, x: 900, y: 0 }); ap.abandon();
         check([5, 6, 7, 8].every((c) => Edit.tile(a.file(), 1, 5 * 30 + c) === 487) && a.tools.state().history.strokes === 1, 'a painting stroke whose pointer was lost is kept, as a lift keeps it');
+    }
+    // A reflected drag on a rectangular board must be one history entry.
+    for (const mode of ['x', 'y', 'xy']) {
+        const m = toolsPage(open(9, 20, 30)), brush = m.painter();
+        m.host.swatches.children[1].click();
+        m.host.mirror.value = mode;
+        check(brush.mirroredRects({ row: 2, column: 3 }).length === (mode === 'xy' ? 3 : 1), 'preview all mirrored footprints');
+        brush.begin({ row: 2, column: 3 });
+        brush.extend({ row: 2, column: 3 }, { row: 2, column: 5 });
+        brush.end();
+        const painted = () => Array.from({ length: 600 }, (_, i) => i).filter(i => Edit.tile(m.file(), 1, i) === 487);
+        const rows = mode.includes('y') ? [2, 17] : [2];
+        const cols = mode.includes('x') ? [3, 4, 5, 24, 25, 26] : [3, 4, 5];
+        const expected = rows.flatMap(row => cols.map(col => row * 30 + col));
+        check(String(painted()) === String(expected), 'mirrored cells for ' + mode);
+        m.host.undo.click();
+        check(!painted().length && m.host.history.textContent === '0 undo  /  1 redo', 'undo all reflected cells');
+        m.host.redo.click();
+        check(String(painted()) === String(expected) && m.host.history.textContent === '1 undo  /  0 redo', 'redo all reflected cells');
+        m.host.fill.click();
+        check(m.host.mirror.disabled, 'flood fill does not mirror');
     }
     // a stroke through the painter, undo and redo
     const r = toolsPage(open(9, 30, 30)), pt = r.painter(), start = digest(r.file().bytes);

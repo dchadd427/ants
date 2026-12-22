@@ -2,6 +2,12 @@
 
 A page of the site, `mapmaker.html`, where a player makes a map, opens one from their own computer, looks at it, checks it and saves it. It is built on the map core that runs in the browser ([`MAP_FORMAT.md`](MAP_FORMAT.md), "In the browser"): the page never judges a map itself, it shows what the core answers (the check, the limits, the refusal of a size) in the core's own sentences. This page says what the editor is, what each of its pull requests does and which are done.
 
+## Editing and playtesting
+
+Choose a tool and a tile, then drag on the map. On desktop, collapse the Tools list or the current palette with its heading. Hold Shift or Ctrl to constrain a stroke. **Mirror brush** reflects the preview and stroke left to right, top to bottom, or both. It works with a painting brush or eraser. Flood fill, box fill and individual placements keep their usual behavior. Each reflected stroke takes one Undo step.
+
+Use **Check map** to review the latest findings. Choose **Play this map** to try the map against bots or host a test with other players. On small screens, open **File** for playtesting and submission. If guests need verification when joining an online room, see [browser admission settings](TURNSTILE.md). When the map is ready, use **Submit for approval** and follow its progress in **My maps**.
+
 ## Parts
 
 | Section | Page |

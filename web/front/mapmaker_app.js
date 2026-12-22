@@ -483,6 +483,7 @@
         tools = MapTools.create({
             doc: doc, win: win, canvas: canvas,
             host: {
+                mirror: $('mirror'), history: $('history'),
                 tools: doc.querySelectorAll('[data-tool]'), box: $('palette-box'), title: $('palette-title'), swatches: $('palette'), name: $('palette-name'), hint: $('tool-hint'),
                 tile: $('tile-btn'), map: $('map'), side: doc.querySelector('aside.side'), brushes: doc.querySelectorAll('[data-brush]'), fill: $('fill-btn'), autoEdges: [$('auto-edges-btn'), $('auto-edges-mob')], undo: $('undo-btn'), redo: $('redo-btn'),
                 stepper: $('stepper'), stepperLabel: $('stepper-label'), stepLess: $('step-less'), stepValue: $('step-val'), stepMore: $('step-more'), fillRow: $('fill-row'), fillBtn: $('fill-box-btn')
@@ -497,6 +498,11 @@
             if (!act) return;
             b.addEventListener('click', function () { act(); });
             b.disabled = false;
+        });
+        Array.prototype.forEach.call(doc.querySelectorAll('.fold'), function (button) {
+            button.addEventListener('click', function () {
+                button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
+            });
         });
         $('map-name').disabled = false;
         $('map-name').addEventListener('input', function () { map.name = $('map-name').value; doc.title = map.name + ' - Map maker - Ants!'; });

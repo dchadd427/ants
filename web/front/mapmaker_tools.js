@@ -94,6 +94,11 @@
             host.undo.disabled = !editor || !editor.history.canUndo();
             host.redo.disabled = !editor || !editor.history.canRedo();
             var on = paints();
+            if (host.mirror) host.mirror.disabled = !on || state.fill || fillMode();
+            if (host.history && editor) {
+                var counts = editor.history.size();
+                host.history.textContent = counts.strokes + ' undo  /  ' + counts.redo + ' redo';
+            }
             host.fill.disabled = !on || state.tool === 'erase';
             host.fill.setAttribute('aria-pressed', String(state.fill && !host.fill.disabled));
             Array.prototype.forEach.call(host.brushes, function (b) {
@@ -479,6 +484,26 @@
         function act(change) { if (!editor || canvas.isStroking()) return false; var dirty = editor.act(change); if (dirty) changed(dirty); return !!dirty; }
 
         // ---- the painter: what the canvas calls ----
+        // Reflect the brush footprint, including the extra cell on the positive side of even brushes.
+        // All copies use the same stroke so guards, dirty tiles and undo retain their usual semantics.
+        var mirrors = [];
+        function mirrorAxes() {
+            var mode = host.mirror && !host.mirror.disabled ? host.mirror.value : 'off';
+            return mode === 'xy' ? ['x', 'y', 'xy'] : mode === 'off' ? [] : [mode];
+        }
+        function reflect(cell, axes) {
+            var file = env.file(), inset = state.brush % 2 ? 1 : 2;
+            return {
+                row: axes.indexOf('y') < 0 ? cell.row : file.rows - inset - cell.row,
+                column: axes.indexOf('x') < 0 ? cell.column : file.columns - inset - cell.column
+            };
+        }
+        function dragBrush(from, to) {
+            current.segment(from.row, from.column, to.row, to.column, state.brush);
+            canvas.markDirty(current.takeDirty());
+            var a = Edit.brushRect(env.file(), from.row, from.column, state.brush), b = Edit.brushRect(env.file(), to.row, to.column, state.brush);
+            if (applyAuto({ r0: Math.min(a.r0, b.r0), r1: Math.max(a.r1, b.r1), c0: Math.min(a.c0, b.c0), c1: Math.max(a.c1, b.c1) })) canvas.markDirty(current.takeDirty());
+        }
         function startStroke() {
             var kind = state.tool, id = tileOf();
             if (id !== null) {
@@ -561,6 +586,12 @@
         // the box of the Ants tool takes the canvas's taps and drags (One at a time, Clump and the drag of a Mix)
         function mine() { return fillOn() ? fill.painter : (!!ants && state.tool === 'ants' ? ants.painter : (!!pick && state.tool === 'pickup' ? pick.painter : null)); }
         var painter = {
+            mirroredRects: function (cell) {
+                return (current ? mirrors : mirrorAxes()).map(function (axes) {
+                    var copy = reflect(cell, axes);
+                    return Edit.brushRect(env.file(), copy.row, copy.column, state.brush);
+                });
+            },
             // the size of the square that the canvas marks under the pointer: the brush, a hill (4 x 4), a cell for ants, food and plants (a bigger object marks its own box: shape); 0 for a tool that does not mark
             size: function () { return !editor ? 0 : (mine() ? mine().size() : (paints() ? state.brush : (places() ? (state.tool === 'hills' ? Blocks.HILL : 1) : 0))); },
             // the picture that follows the pointer: a bigger object's or a plant's tile id (0 for the other tools)
@@ -584,6 +615,7 @@
                 if (mine()) return mine().begin(cell);
                 if (places()) { place(cell); return false; }
                 if (!paints()) return false;
+                mirrors = mirrorAxes();
                 current = startStroke();
                 told = false;
                 if (!current) return false;
@@ -597,6 +629,11 @@
                     return false;
                 }
                 var changed = current.stamp(cell.row, cell.column, state.brush);
+                mirrors.forEach(function (axes) {
+                    var copy = reflect(cell, axes);
+                    changed += current.stamp(copy.row, copy.column, state.brush);
+                    changed += applyAuto(Edit.brushRect(env.file(), copy.row, copy.column, state.brush));
+                });
                 changed += applyAuto(Edit.brushRect(env.file(), cell.row, cell.column, state.brush));
                 canvas.markDirty(current.takeDirty());
                 var why = current.refusal();
@@ -610,10 +647,8 @@
             extend: function (from, to) {
                 if (mine()) return mine().extend(from, to);
                 if (!current) return;
-                current.segment(from.row, from.column, to.row, to.column, state.brush);
-                canvas.markDirty(current.takeDirty());
-                var a = Edit.brushRect(env.file(), from.row, from.column, state.brush), b = Edit.brushRect(env.file(), to.row, to.column, state.brush);
-                if (applyAuto({ r0: Math.min(a.r0, b.r0), r1: Math.max(a.r1, b.r1), c0: Math.min(a.c0, b.c0), c1: Math.max(a.c1, b.c1) })) canvas.markDirty(current.takeDirty());
+                dragBrush(from, to);
+                mirrors.forEach(function (axes) { dragBrush(reflect(from, axes), reflect(to, axes)); });
                 var why = current.refusal();
                 if (why && !told) { told = true; if (env.say) env.say('It cannot be put there', why); }
             },
@@ -690,6 +725,7 @@
                 Array.prototype.filter.call(host.brushes, function (n) { return +n.getAttribute('data-brush') === state.brush; })[0].focus();
             });
         });
+        if (host.mirror) host.mirror.addEventListener('change', function () { canvas.refresh(); });
         host.fill.addEventListener('click', function () { state.fill = !state.fill; showButtons(); });
         if (host.fillBtn) host.fillBtn.addEventListener('click', function () { setFillBox(!state.fillBox); });
         Array.prototype.forEach.call(host.autoEdges || [], function (b) { if (b) b.addEventListener('click', function () { setAutoEdges(!state.autoEdges); }); });

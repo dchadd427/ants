@@ -59,7 +59,7 @@
 </header>
 <div class="edbody" id="body">
     <aside class="panel tools" aria-label="Tools">
-        <h3>Tools</h3>
+        <button class="fold" type="button" aria-controls="toolbtns" aria-expanded="true">Tools</button>
         <div class="toolbtns" id="toolbtns" role="group" aria-label="Tools">
             <button class="tool" type="button" data-tool="ground" aria-pressed="true" aria-keyshortcuts="G" disabled><i style="background:#8d7871"></i>Ground</button>
             <button class="tool" type="button" data-tool="objects" aria-pressed="false" aria-keyshortcuts="O" disabled><i style="background:#2f6b2a"></i>Objects</button>
@@ -73,7 +73,7 @@
         </div>
         <button class="tilebtn" type="button" id="tile-btn" aria-haspopup="dialog" hidden><i id="tile-chip"></i><span id="tile-name"></span></button>
         <div class="palette" id="palette-box" hidden>
-            <h3 id="palette-title">Ground</h3>
+            <button class="fold" type="button" aria-controls="palette" aria-expanded="true" id="palette-title">Ground</button>
             <div class="swatches" id="palette" role="radiogroup" aria-label="Ground to paint with"></div>
             <div class="stepper" id="stepper" hidden><span class="stl" id="stepper-label"></span><span class="stbtns"><button class="stp" type="button" id="step-less" aria-label="Fewer">&minus;</button><output class="stv" id="step-val" aria-live="polite"></output><button class="stp" type="button" id="step-more" aria-label="More">+</button></span></div>
             <div class="pname" id="palette-name"></div>
@@ -81,10 +81,23 @@
         <div class="fbrow" id="fill-row" hidden>
             <button class="eb tog" type="button" id="fill-box-btn" role="switch" aria-checked="false" title="Fill a box: drag a box on the map and it fills with the pattern you choose" disabled><span class="tk" aria-hidden="true"></span><span>Fill a box</span></button>
         </div>
+        <label class="mirror">Mirror brush
+            <select id="mirror" disabled>
+                <option value="off">Off</option>
+                <option value="x">Left / right</option>
+                <option value="y">Top / bottom</option>
+                <option value="xy">Both axes</option>
+            </select>
+        </label>
         <p class="toolnote" id="tool-hint"></p>
         <button class="eb tog mob" type="button" id="auto-edges-mob" role="switch" aria-checked="false" disabled hidden><span class="tk" aria-hidden="true"></span><span>Auto edges: Off</span></button>
     </aside>
     <main class="panel canvaswrap">
+        <div class="workspace-bar">
+            <strong>Map Maker</strong>
+            <span class="gesture">Shift / Ctrl · straight line &nbsp; B · fill &nbsp; Space · pan &nbsp; 0 · fit</span>
+            <span class="history" id="history" title="Undo with Ctrl or Cmd + Z. Add Shift to redo."></span>
+        </div>
         <div class="cv" id="cv">
             <canvas class="map" id="map" tabindex="0" role="application" aria-label="The map. Arrow keys move the marked square, Enter paints it with the chosen tool, plus and minus zoom, zero shows the whole map." aria-describedby="where"></canvas>
             <div class="minimap" id="minimap" hidden>
@@ -117,8 +130,10 @@
         <div class="meterbox"><div class="meter" id="meter" role="meter" aria-label="Cells of the most this kind of map can have" aria-valuemin="0"><i id="meter-fill"></i></div><div class="meter-cap" id="meter-cap"></div></div>
         <div class="convertbox"><button class="link" type="button" id="resize-link" data-act="resize" disabled>Resize map...</button><button class="link" type="button" id="convert-link" data-act="convert" disabled></button></div>
         <div class="sumbox" id="sumbox"><div class="hd"><h3>Details</h3><button class="link" type="button" data-act="props" disabled>Edit</button></div><div class="desc" id="s-desc"></div><div id="s-time"></div><div id="s-ant"></div></div>
-        <div class="checkline"><span class="dot" id="check-dot"></span><span id="check-line">Not checked</span></div>
+        <h3 class="review">Map validation</h3>
+        <div class="checkline" role="status"><span class="dot" id="check-dot"></span><span id="check-line">Not checked</span></div>
         <div class="chkbtn"><button class="btn full" type="button" data-act="check" disabled>Check map</button></div>
+        <p class="next-step">Check the map, play a test against bots, then submit for review.</p>
         <div class="phone-row"><span id="size-line"></span><button class="btn sm" type="button" data-act="check" disabled>Check map</button></div>
         <div class="phsum"><span class="t" id="phone-sum"></span><button class="link" type="button" data-act="props" disabled>Edit</button></div>
     </aside>
