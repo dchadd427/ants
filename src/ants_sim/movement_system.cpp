@@ -19,6 +19,7 @@ namespace {
 constexpr int32_t kTile = 32;
 constexpr uint32_t kBlockedCost = 8000;          // impassable edge / tile (FUN_01020951)
 constexpr uint32_t kPauseMs = 300;
+constexpr uint32_t kDoorwayWaitMs = 2000;
 constexpr uint32_t kEventRequestBit = 0x80000000u;   // in the serial of a path request: asked by an event of the tick (a clip's end, an arrival), not by a command (rules number 14 and later)
 constexpr uint32_t kAnthillqPeriodMs = 200;     // ANTHILLQ task period (0x100e556)               // ANTPAUSE wait (FUN_0101cc1e -> FUN_0103057b(task, 0, 300))
 // FDTASK (0x1025063 -> 0x100fc0d) is added with (delay 0, interval 3000); a list scheduler task runs again INTERVAL + its run time + the pass
@@ -875,6 +876,7 @@ void SimulationEngineImpl::stop_sync(AntUnit& a) {
 }
 
 void SimulationEngineImpl::stop_at(AntUnit& a, TileCoord t) {
+    a.doorway_wait_until_ms = 0;
     a.following_rally = false;
     set_position(a, centre_x(t), centre_y(t));
     cancel_pause(a);
@@ -909,9 +911,23 @@ void SimulationEngineImpl::cancel_pause(AntUnit& a) {
     event_refresh(a);
 }
 
+static bool exiting_mate(SimulationEngineImpl& sim, const AntUnit& a, const AntUnit* mate) {
+    return mate && mate != &a && mate->player_id == a.player_id && mate->orig_order != AntUnit::kOrderHome &&
+           (!mate->waypoints.empty() || sim.has_pending_path(mate->id));
+}
+
 void SimulationEngineImpl::pause_fire(AntUnit& a) {
     const EventRefreshOnExit refresh_events(*this, a);               // pause_active is cleared here, and set_action may return before it writes anything
     a.pause_active = false;
+    // Keep the saved walk frame while the exit is still occupied. Poll once
+    // per turn after the initial pause so we follow closely behind the exit.
+    if (a.doorway_wait_until_ms > now_ms_ && a.orig_order == AntUnit::kOrderHome &&
+        a.current_waypoint_idx < a.waypoints.size() &&
+        exiting_mate(*this, a, occupant_at(a.waypoints[a.current_waypoint_idx]))) {
+        a.pause_active = true;
+        a.pause_fire_ms = now_ms_ + TICK_MS;
+        return;
+    }
     const uint8_t saved_action = a.pause_saved_action;
     const uint8_t saved_dir = a.pause_saved_dir;
     const bool attack_type = (a.orig_order == AntUnit::kOrderRaid || a.orig_order == AntUnit::kOrderAttack || a.orig_order == 0x0F);
@@ -977,8 +993,7 @@ int SimulationEngineImpl::try_enter_tile(AntUnit& a, TileCoord nt) {
         return i < mate->waypoints.size() && mate->waypoints[i] == target;
     };
     const auto exiting = [&](const AntUnit* mate) {
-        return mate && mate != &a && mate->player_id == a.player_id && mate->orig_order != AntUnit::kOrderHome &&
-               (!mate->waypoints.empty() || has_pending_path(mate->id));
+        return exiting_mate(*this, a, mate);
     };
     // Reserve the sole lane even before the exit path arrives. Recheck on
     // each pause expiry so an idle worker never holds the reservation.
@@ -986,7 +1001,12 @@ int SimulationEngineImpl::try_enter_tile(AntUnit& a, TileCoord nt) {
         (exiting(occ) || stepping_to(occupant_at({ent.x, ent.y - 1}), nt) ||
          (last_doorway_lane(*this, a, nt, ent.x) &&
           (exiting(occupant_at(ent)) || exiting(occupant_at({ent.x, ent.y - 1})))));
-    if (!yielding && can_enter(a, nt, flags)) return 1;
+    if (!yielding && can_enter(a, nt, flags)) {
+        a.doorway_wait_until_ms = 0;
+        return 1;
+    }
+    const uint32_t deadline = a.doorway_wait_until_ms;
+    const bool timed_out = deadline && now_ms_ >= deadline;
 
     // C. blocked
     const TileCoord final_tile = a.waypoints.empty() ? nt : a.waypoints.back();
@@ -994,7 +1014,8 @@ int SimulationEngineImpl::try_enter_tile(AntUnit& a, TileCoord nt) {
     if (!is_final) {
         // Repath the outbound ant instead of restarting both pause timers together.
         const bool head_on = doorway(own) && occ && occ->orig_order == AntUnit::kOrderHome && stepping_to(occ, own);
-        if (yielding || (!head_on && occ && !is_stationary_action(orig_action_of(*occ)))) {
+        if (!timed_out && (yielding || (!head_on && occ && !is_stationary_action(orig_action_of(*occ))))) {
+            if (yielding && !deadline) a.doorway_wait_until_ms = now_ms_ + kDoorwayWaitMs;
             start_pause(a);
             set_action(a, AntUnit::kActionIdle, static_cast<uint8_t>(a.facing), -1, -1, false);
             return 1;
@@ -1050,6 +1071,8 @@ int SimulationEngineImpl::try_enter_tile(AntUnit& a, TileCoord nt) {
             }
             break;
     }
+    // Keep the expired deadline for this replan so it cannot restart the same wait.
+    if (timed_out && a.orig_order == AntUnit::kOrderHome) a.doorway_wait_until_ms = deadline;
     if (was_home) a.home_state = 1;       // 0x101cad1 .. 0x101cad6: after the Order, if (wasHome) +0x68 = 1
     // FUN_010100e5: positional "bump" effect (CHD anim 0xDC: an empty sprite with sound 47) at the top-left of the blocked tile.
     // The re-path branch (0x101cae3) only runs for the local player's own ants, so only the viewer hears his ants bump.
@@ -1184,7 +1207,14 @@ uint32_t SimulationEngineImpl::step_cost(const AntUnit& a, TileCoord from, TileC
         AntUnit* occ = occupant_at(to);
         if (occ) {
             if (occ->player_id == lt) {
-                if (occ->pause_active) return kBlockedCost;
+                // A worker leaving the sole lane may itself be paused behind
+                // the arrival. Plan through it, but still yield at tile entry.
+                if (occ->pause_active) {
+                    const TileCoord ent = team_entrance(lt);
+                    if (!rally_rules_ || a.orig_order != AntUnit::kOrderHome || ent.x < 0 ||
+                        to.y != ent.y - 2 || std::abs(to.x - ent.x) > 1 ||
+                        !exiting_mate(*this, a, occ) || !last_doorway_lane(*this, a, to, ent.x)) return kBlockedCost;
+                }
                 // A head-on replan can run between the arrival's pause timers.
                 // Route around it even if its walk animation has just resumed.
                 if (rally_rules_ && occ->orig_order == AntUnit::kOrderHome && to.y < from.y) {
@@ -1215,6 +1245,9 @@ uint32_t SimulationEngineImpl::step_cost(const AntUnit& a, TileCoord from, TileC
                 const int32_t by = static_cast<int32_t>(ah.y);
                 if (to.y == by - 1 && to.x >= bx && to.x <= bx + 2) {
                     if (ah.team_id != lt) return kBlockedCost;
+                    if (a.doorway_wait_until_ms && now_ms_ >= a.doorway_wait_until_ms &&
+                        (occ || exiting_mate(*this, a, occupant_at({bx + 1, by + 1})) ||
+                         exiting_mate(*this, a, occupant_at({bx + 1, by})))) return kBlockedCost;
                     if (rally_rules_ && !hill_transit(a, from, {bx + 1, by + 1}) &&
                         last_doorway_lane(*this, a, to, bx + 1)) return kBlockedCost;
                     break;
@@ -1471,6 +1504,7 @@ bool SimulationEngineImpl::adjust_goal(AntUnit& a, TileCoord& t, bool user_cmd) 
 // FUN_0101fc50: snap, idle, classify, adjust the goal and queue an asynchronous path request.
 bool SimulationEngineImpl::go_to(AntUnit& a, TileCoord t, bool user_cmd, bool special) {
     if (user_cmd && !can_take_user_order(a)) return false;
+    a.doorway_wait_until_ms = 0;
     occ_refresh_for_order(); if (hill_goal_refused(a, t)) return false;     // 187 now: no ant enters its hill, and a raid would take kills that nobody could bring home
     // Anthill clicked: own hill -> entrance; enemy hill -> raid tile for thieves, otherwise stop.
     for (const auto& ah : grid_.anthills()) {
