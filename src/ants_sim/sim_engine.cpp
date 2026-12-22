@@ -867,6 +867,7 @@ void SimulationEngineImpl::snapshot_ants(std::vector<AntSnapshot>& out) const {
         s.is_holding = a->is_holding();
         s.carried_points = a->carried_signed();
         s.is_stunned = a->is_stunned();
+        s.engaged = a->engaged;
         s.is_swimming = (a->state == UnitState::Swimming || a->in_water);
         s.is_drowning = (a->state == UnitState::Drowning);
         s.is_on_mud = a->is_on_mud;

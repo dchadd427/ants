@@ -246,6 +246,14 @@ std::string check_setup(const SetupInfo& info) {
 
 // ---- Orders ------------------------------------------------------------------------------------------------------------------------------------
 
+void Orders::rally_point(sim::TileCoord tile, bool queue) {
+    sim::Command c;
+    c.type = queue ? sim::CommandType::SetQueuePoint : sim::CommandType::SetRallyPoint;
+    c.tile_x = clamp16(tile.x);
+    c.tile_y = clamp16(tile.y);
+    intents_.push_back(Intent{std::move(c), queue ? Priority::Urgent : Priority::Normal});
+}
+
 void Orders::group(sim::CommandType type, const std::vector<uint32_t>& ants, sim::TileCoord tile, Priority priority) {
     for (size_t from = 0; from < ants.size(); from += sim::kMaxCommandAnts) {
         const size_t to = std::min(ants.size(), from + sim::kMaxCommandAnts);

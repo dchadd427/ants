@@ -258,6 +258,7 @@ struct AntSnapshot {
     int32_t  carried_points{0};
 
     bool     is_stunned{false};
+    bool     engaged{false};
     bool     is_swimming{false};
     bool     is_drowning{false};
     bool     is_on_mud{false};
@@ -644,6 +645,8 @@ public:
     /// heading for the anthill SW waiting ring from silently downgrading an attack order into a plain Move to a shifted neighbor tile; with `on` unset, `adjust_goal` checks teammate claims on attack targets as 1998 Ants.exe did, keeping legacy
     /// replay playback bit-identical. Chosen after set_game_mode (which resets it to true) and before init(), which keeps it.
     void set_rally_rules(bool on);
+    bool rally_rules() const noexcept;
+    TileCoord base_queue_tile(uint8_t team) const noexcept;
     void set_attack_ignores_mate_claims(bool on);
     bool attack_ignores_mate_claims() const noexcept;
     /// Whether an ant of this match can enter its own hill: always in the original's game, in 187 only while the rule of the old recordings is set (set_hill_open_187)

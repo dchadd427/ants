@@ -155,6 +155,23 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
         return true;
     }
 
+    auto edit_at_pointer = [&]() {
+        if (!(mod & KMOD_CTRL) || special_queue_.empty() || !over_ground(x, y, camera, sim.grid())) return false;
+        const auto view = layout_.view();
+        const sim::TileCoord tile{camera.world_x_at(x - view.x) / TILE_SIZE,
+                                  camera.world_y_at(y - view.y) / TILE_SIZE};
+        auto submit = [this, &sim](const sim::Command& cmd) { return submit_command(sim, cmd); };
+        if (button == SDL_BUTTON_RIGHT) {
+            if (!special_queue_.erase_tile(local_player_id_, tile, sim, submit)) return false;
+            right_capture_ = 0;
+            right_press_shift_ = false;
+            return true;
+        }
+        if (!special_queue_.promote_pending(local_player_id_, tile, sim, submit)) return false;
+        swallow_release_ = true;
+        return true;
+    };
+
     // 0. Overlays and Modals intercept clicks first
     // (the windows and the dialogs have the original's own numbers, drawn moved by the layout's window / modal offset: the pointer is taken back to them)
     const LayoutPoint page = open_window_offset();
@@ -288,6 +305,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
             right_capture_ = over_map(x, y) ? 1 : 0;
             right_press_shift_ = is_shift_held() || (mod & KMOD_SHIFT) != 0;
             special_paint_.reset();
+            if (right_capture_ == 1 && !view_only_ && edit_at_pointer()) return true;
             if (right_capture_ == 1 && !view_only_ && over_ground(x, y, camera, sim.grid())) {
                 sim::AntType common = sim::AntType::Worker;
                 if (homogeneous_type(world, common, false) && sim::supports_group_special_paint(common)) {
@@ -309,6 +327,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
                 view_only_press_y_ = y;
                 return false;
             }
+            if (edit_at_pointer()) return true;
             is_dragging_ = true;
             drag_start_x_ = x;
             drag_start_y_ = y;
@@ -337,6 +356,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
         right_capture_ = over_minimap(x, y) ? 2 : (over_map(x, y) ? 1 : 0);
         right_press_shift_ = is_shift_held() || (mod & KMOD_SHIFT) != 0;
         special_paint_.reset();
+        if (right_capture_ == 1 && !view_only_ && edit_at_pointer()) return true;
         if (right_capture_ == 1 && !view_only_ && over_ground(x, y, camera, sim.grid())) {
             sim::AntType common = sim::AntType::Worker;
             if (homogeneous_type(world_of(sim), common, false) && sim::supports_group_special_paint(common)) {
@@ -405,6 +425,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
             view_only_press_y_ = y;
             return false;                                   // (a replay: no rubber band, preserves touch pan)
         }
+        if (edit_at_pointer()) return true;
         is_dragging_ = true;
         drag_start_x_ = x;
         drag_start_y_ = y;

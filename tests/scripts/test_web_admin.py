@@ -2,7 +2,7 @@
 """The admin page, web/admin.html with web/admin_page.js and web/admin.css (run by ./run_tests.sh --fast and by the CI; docs/MAP_SUBMISSIONS.md "The admin page").
 
   - the page's own code is RUN (node, when it is installed) against a fake of the DOM and a fake of the game server, the hub and /busy (tests/scripts/web_admin_check.js): who is let in and what each of them sees
-    (nobody logged in, a player, a moderator, an admin, the owner, a door that is closed or a part that is not running), the chip and its menu, the five sections (Maps, Chat, Bot matches, Log, Status) as tabs and as a select, the
+    (nobody logged in, a player, a moderator, an admin, the owner, a door that is closed or a part that is not running), the chip and its menu, the sidebar and mobile drawer, the
     Maps lists and their questions, the Chat form and its Ban question and its lists, the section Bot matches (Start now, Running, Schedules: what each button sends, the questions, every refusal in words, the badge), the Log
     and its filters, the Status in every state, what each button sends and with which token (the game server's for the maps, the
     hub's for the chat, none for a change that has no token), that a later call that the door refuses swaps the page to the same card, that nothing a person typed becomes markup and that no Discord id is on the page or
@@ -165,11 +165,11 @@ class TheChecksAreNotVacuous(unittest.TestCase):
             'the menu leaves its listeners behind': ('            menu.off();\n            if (menu.node.parentNode)', '            if (menu.node.parentNode)'),
             'the owner is not in gold': ("el('small', me.role === 'owner' ? 'own' : null, String(me.role))", "el('small', null, String(me.role))"),
             'a tab does not show its section': ("b.addEventListener('click', function () { show(s); });", ''),
-            'the select does not change the section': ("select.addEventListener('change', function () { SECTIONS.forEach(function (s) { if (s.id === select.value) show(s); }); });", ''),
-            'the arrow keys do not move between the tabs': ("var to = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : -1;", 'var to = -1;'),
+            'the drawer does not open': ("toggle.setAttribute('aria-expanded', String(open));", ''),
+            'the arrow keys do not move between the tabs': ("var to = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? i - 1 : -1;", 'var to = -1;'),
             'the number of maps that wait is not on the tab': ("if (s.id === 'maps' && waiting > 0) add(b, el('span', 'cnt', String(waiting)));", ''),
             'Ban asks no question': ("var banButton = button('Ban', 'big bad', function () { askBan(); });", "var banButton = button('Ban', 'big bad', function () { var a = named(user.input); if (a) change('ban', { account: a.account }, typed('span', null, a.shown), 'is banned', user.input); });"),
-            'the Ban question bans somebody else': ("change('ban', { account: a.account }, typed('span', null, a.shown), 'is banned', user.input); });", "change('ban', { account: user.input.value + 'x' }, typed('span', null, a.shown), 'is banned', user.input); });"),
+            'the Ban question bans somebody else': ("{ account: a.account, scope: scope }", "{ account: user.input.value + 'x', scope: scope }"),
             'an account number is accepted in a box': ("if (ID_SHAPED.test(t)) return { why: 'That looks like an account number. Type the username instead.' };", ''),
             'a username of digits is sent without its @': ("return { account: /^[0-9]+$/.test(t) ? '@' + t : t, shown: t };", 'return { account: t, shown: t };'),
             'a name is not trimmed': ("var t = String(text === undefined || text === null ? '' : text).replace(/^\\s+|\\s+$/g, '');", "var t = String(text === undefined || text === null ? '' : text);"),
@@ -187,7 +187,7 @@ class TheChecksAreNotVacuous(unittest.TestCase):
             'the map name of the log is not marked': ("add(wt, doc.createTextNode(MAP_ACTIONS[r.action] || ''), typed('em', null, r.target));", "add(wt, doc.createTextNode(MAP_ACTIONS[r.action] || ''), el('em', null, r.target));"),
             'the reason of a decline in the log is not marked': ("add(el('span', 'why', 'Reason: '), typed('span', null, r.detail))", "add(el('span', 'why', 'Reason: '), el('span', null, r.detail))"),
             'the time that is left of a mute that is not a time stops the list': ("    function leftWords(seconds, nowMs) {\n        if (!isTime(seconds)) return '';", '    function leftWords(seconds, nowMs) {'),
-            'the Ban question can be confirmed at once': ("if (tick() - opened < ASK_DELAY) return; closeAsk(); change('ban',", "closeAsk(); change('ban',"),
+            'the Ban question can be confirmed at once': ("if (tick() - opened < ASK_DELAY) return;\n                        closeAsk();", "closeAsk();"),
             'the Approve and Take down questions can be confirmed at once': ('                    if (tick() - st.dialogAt < ASK_DELAY) return;                 // (a press that comes at once is the second click of a double click, not an answer)\n', ''),
             'the delay of a question is none': ('var ASK_DELAY = 500;', 'var ASK_DELAY = 0;'),
             'the Cancel of a question waits too': ("var cancel = button('Cancel', 'ghost', closeAsk);", "var cancel = button('Cancel', 'ghost', function () { if (tick() - opened < ASK_DELAY) return; closeAsk(); });"),
@@ -250,7 +250,7 @@ class TheOnlyWayIsTheTypedAddress(unittest.TestCase):
             self.assertRegex(rule, r"min-height: (4[4-9]|[5-9][0-9])px", rule)
         self.assertEqual(len(re.findall(r"\.adm \.chip \{", css)), 2)                            # (twice: wide and phone)
         self.assertTrue(any(re.search(r"min-height: (4[4-9]|[5-9][0-9])px", r) for r in re.findall(r"\.adm \.btn \{[^}]*\}", css)))        # (the login link is a finger too)
-        for selector in (".adm .atab", ".adm .acct", ".adm .amenu button, .adm .amenu a", ".adm .inw input", ".adm .asel select"):             # (every other control of the shell, the chat and the menu: 44 px at least)
+        for selector in (".adm .atab", ".adm .acct", ".adm .amenu button, .adm .amenu a", ".adm .inw input", ".adm .nav-toggle"):             # (every other control of the shell, the chat and the menu: 44 px at least)
             rule = re.search(re.escape(selector) + r" \{[^}]*\}", css)
             self.assertIsNotNone(rule, selector)
             self.assertRegex(rule.group(0), r"min-height: (4[4-9]|[5-9][0-9])px", selector)

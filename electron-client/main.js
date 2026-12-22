@@ -130,6 +130,7 @@ const DEFAULT_SETTINGS = {
   showPing: false,
   autoMinimizeOnLaunch: true,
   launchAtLogin: false,
+  inlineViewer: false,
   closeAction: 'ask',
   startCardSeconds: 10,
   hideTutorialBanner: false,
@@ -678,7 +679,7 @@ async function fetchJsonWithTimeout(url, timeoutMs = FETCH_TIMEOUT_MS) {
     });
     if (!response.ok) {
       let errData = null;
-      if (response.status === 503 && typeof response.json === 'function') {
+      if (typeof response.json === 'function') {
         try { errData = await response.json(); } catch (_e) {}
       }
       return { ok: false, status: response.status, data: errData };
@@ -884,6 +885,9 @@ async function fetchMatchHistory(options) {
   const params = new URLSearchParams();
   params.set('limit', String(limit));
   if (options && typeof options === 'object') {
+    if (Number.isInteger(options.offset) && options.offset >= 0 && options.offset <= 1000000) {
+      params.set('offset', String(options.offset));
+    }
     if (options.who === 'people' || options.who === 'computers') params.set('who', options.who);
     if (options.mode === 'highest-score' || options.mode === '187') params.set('mode', options.mode);
     if (options.format === '1v1' || options.format === 'team' || options.format === 'ffa') params.set('format', options.format);
@@ -904,11 +908,20 @@ async function fetchMatchHistory(options) {
       source: 'history',
       serverUrl: baseUrl,
       items: historyRes.data.history,
+      count: historyRes.data.count,
       total: typeof historyRes.data.total === 'number' ? historyRes.data.total : historyRes.data.history.length,
       error: '',
     };
   }
 
+  // Only older servers without /history need the replay list.
+  if (historyRes.status !== 404) {
+    const message = historyRes.data && historyRes.data.error;
+    const error = typeof message === 'string' && message.trim()
+      ? message.slice(0, 200)
+      : historyRes.error || 'Match history is unavailable.';
+    return { ok: false, source: 'none', serverUrl: baseUrl, items: [], total: 0, error };
+  }
   const replaysRes = await fetchJsonWithTimeout(`${baseUrl}/replays`, 6000);
   if (replaysRes.ok && replaysRes.data && Array.isArray(replaysRes.data.replays)) {
     return {

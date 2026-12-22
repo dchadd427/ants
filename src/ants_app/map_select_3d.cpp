@@ -193,12 +193,11 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h,
     lay.rule_time_row = LayoutRect{right_x + rpad, ry, inner_w, rule_h};
     ry += rule_h + rule_gap;
 
-    // Fog of War: Off | On | Explored
+    // Fog of War: Off | On
     lay.rule_fog_row = LayoutRect{right_x + rpad, ry, inner_w, rule_h};
-    const int32_t fog_w = (ctrl_w - 8) / 4;
+    const int32_t fog_w = (ctrl_w - 4) / 2;
     lay.btn_fog_off = LayoutRect{ctrl_x, ry + 1, fog_w, rule_h - 2};
     lay.btn_fog_on = LayoutRect{ctrl_x + fog_w + 4, ry + 1, fog_w, rule_h - 2};
-    lay.btn_explored = LayoutRect{ctrl_x + 2 * fog_w + 8, ry + 1, ctrl_w - 2 * fog_w - 8, rule_h - 2};
     ry += rule_h + rule_gap;
 
     // Ambience: local 3D world lighting & weather preset dropdown (Daylight .. Snow Storm)
@@ -254,6 +253,7 @@ void MapSelect3D::enter(bool animate) noexcept {
     chat_tab_ = MatchChatTab::Room;
     hub_chat_.set_input_focused(false);
     room_rate_limiter_.reset();
+    ready_reminder_ms_ = -kReminderCooldownMs;
     if (animate) transition_.trigger(1.0f);
     else transition_.snap_complete();
 }
@@ -287,11 +287,21 @@ void MapSelect3D::set_room_slot_states(const std::array<net::SlotState, 4>& stat
     has_room_slot_states_ = true;
 }
 
+bool MapSelect3D::receive_ready_reminder() noexcept {
+    if (!can_toggle_ready() || lobby_meta_.seats[room_.my_seat].is_ready ||
+        clock_ms_ - ready_reminder_ms_ < kReminderCooldownMs) return false;
+    ready_reminder_ms_ = clock_ms_;
+    return true;
+}
+
 void MapSelect3D::set_lobby_room_meta(const LobbyRoomMeta& meta) {
     const uint8_t prev_teams = seat_teams_;
     const std::string prev_code = lobby_meta_.room_code;
     const bool was_lobby = lobby_meta_.lobby;
     lobby_meta_ = meta;
+    if (meta.room_code != prev_code || !can_toggle_ready() || meta.seats[room_.my_seat].is_ready) {
+        ready_reminder_ms_ = -kReminderCooldownMs;
+    }
     seat_teams_ = sim::valid_seat_teams(meta.seat_teams) ? meta.seat_teams : uint8_t{0};
     lobby_meta_.seat_teams = seat_teams_;
     if (seat_teams_ != 0u) {
@@ -718,7 +728,6 @@ MapSelect3D::HitTarget MapSelect3D::hit_test(int32_t x, int32_t y, const MapSele
             if (lay.team2_swatches[static_cast<size_t>(c)].contains(x, y)) return HitTarget{HitKind::Team2Swatch, -1, c};
         }
     }
-    if (lay.btn_explored.contains(x, y)) return HitTarget{HitKind::FogExplored, -1};
     if (lay.btn_fog_on.contains(x, y)) return HitTarget{HitKind::FogOn, -1};
     if (lay.btn_fog_off.contains(x, y)) return HitTarget{HitKind::FogOff, -1};
     if (can_change_lighting() && lay.btn_lighting.contains(x, y)) return HitTarget{HitKind::LightingBtn, -1};
@@ -1050,10 +1059,9 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
             }
             return act;
         }
-        case HitKind::FogExplored:
         case HitKind::FogOn:
-            if (can_change_rules() && (!fog_of_war_ || explored_start_ != (now.kind == HitKind::FogExplored))) {
-                set_fog_of_war(true, now.kind == HitKind::FogExplored);
+            if (can_change_rules() && (!fog_of_war_ || !explored_start_)) {
+                set_fog_of_war(true, true);
                 act.kind = MapSelect3DActionKind::FogChanged;
                 act.flag = true;
             }

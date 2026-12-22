@@ -120,7 +120,7 @@ def library():
     for folder in ("Original-Ants/Maps", "Community-Maps"):
         for name in sorted(os.listdir(os.path.join(REPO, folder))):
             if name.lower().endswith(".lvl"):
-                found.append(os.path.join(folder, name))
+                found.append(os.path.normpath(os.path.join(folder, name)))
     return found
 
 
@@ -554,7 +554,7 @@ class TheCodeRuns(unittest.TestCase):
             "a letter that is a tool while a dialog is open": ("mapmaker_tools.js", "if (e.defaultPrevented || !editor || env.busy() ||", "if (e.defaultPrevented || !editor ||"),
             "a fill for the eraser": ("mapmaker_tools.js", "host.fill.disabled = !on || state.tool === 'erase';", "host.fill.disabled = !on;"),
             "an undo in the middle of a stroke": ("mapmaker_tools.js", "function undo() { if (editor && !canvas.isStroking())", "function undo() { if (editor)"),
-            "a stroke that does not tell the canvas what changed": ("mapmaker_tools.js", "                current.segment(from.row, from.column, to.row, to.column, state.brush);\n                canvas.markDirty(current.takeDirty());", "                current.segment(from.row, from.column, to.row, to.column, state.brush);"),
+            "a stroke that does not tell the canvas what changed": ("mapmaker_tools.js", "            current.segment(from.row, from.column, to.row, to.column, state.brush);\n            canvas.markDirty(current.takeDirty());", "            current.segment(from.row, from.column, to.row, to.column, state.brush);"),
             "a tile that is not named in the dictionary before it is used": ("mapmaker_tools.js", "if (made.grew) editor.rebase(env.rebase(made.bytes));", "void 0;"),
             "a history that forgets the strokes it dropped when it says a map is clean": ("mapmaker_edit.js", "isClean: function () { return undo.length === 0 && dropped === 0; },", "isClean: function () { return undo.length === 0; },"),
             "a saved marker that forgets the strokes that were dropped": ("mapmaker_edit.js", "return lastId() === savedId && dropped === savedDropped;", "return lastId() === savedId;"),
@@ -593,8 +593,8 @@ class TheCodeRuns(unittest.TestCase):
             "a Resize that gives back the low byte of the word only": ("mapmaker_blocks.js", "removed: file.bytes.slice(14, 16), inserted: new Uint8Array([rules & 255, rules >> 8])", "removed: new Uint8Array([file.bytes[14], 0]), inserted: new Uint8Array([rules & 255, rules >> 8])"),
             "a Resize that writes the word the map has again": ("mapmaker_blocks.js", "if (file.version === 9 && rules !== undefined && rules !== rd(file.bytes, 14)) {", "if (file.version === 9 && rules !== undefined) {"),
             "a change of the properties that is put in while a stroke goes on": ("mapmaker_tools.js", "function act(change) { if (!editor || canvas.isStroking()) return false;", "function act(change) { if (!editor) return false;"),
-            "a frame with places that have no piece that is painted cell by cell": ("mapmaker_canvas.js", "!View.useSprites(view, sprites) && !gaps && !gapsShown ? cellsToPaint(rect) : null;", "!View.useSprites(view, sprites) ? cellsToPaint(rect) : null;"),
-            "a frame after the places went that keeps their lines": ("mapmaker_canvas.js", "!View.useSprites(view, sprites) && !gaps && !gapsShown ? cellsToPaint(rect) : null;", "!View.useSprites(view, sprites) && !gaps ? cellsToPaint(rect) : null;"),
+            "a frame with places that have no piece that is painted cell by cell": ("mapmaker_canvas.js", "!View.useSprites(view, sprites) && !gaps && !gapsShown ? cellsToPaint(rects) : null;", "!View.useSprites(view, sprites) ? cellsToPaint(rects) : null;"),
+            "a frame after the places went that keeps their lines": ("mapmaker_canvas.js", "!View.useSprites(view, sprites) && !gaps && !gapsShown ? cellsToPaint(rects) : null;", "!View.useSprites(view, sprites) && !gaps ? cellsToPaint(rects) : null;"),
             "a note about the places that is never hidden": ("mapmaker_canvas.js", "if (env.gapNote) env.gapNote.hidden = !gaps;", "if (env.gapNote) env.gapNote.hidden = false;"),
             "places asked for at tiles too small to show them": ("mapmaker_canvas.js", "view.scale >= View.GAPS_FROM ? painter.gaps(", "true ? painter.gaps("),
             "places told to the canvas while a stroke goes on": ("mapmaker_tools.js", "|| current || !vis) return null;", "|| !vis) return null;"),
@@ -730,7 +730,7 @@ class TheCodeRuns(unittest.TestCase):
         seen = {}
         for line in done.stdout.splitlines():
             name, ok1, ok2, records, marks, piles, listing = line.split("\t")
-            seen[name] = (int(ok1), int(ok2), int(records), tuple(int(v) for v in marks.split(",")), int(piles), listing)
+            seen[os.path.normpath(name)] = (int(ok1), int(ok2), int(records), tuple(int(v) for v in marks.split(",")), int(piles), listing)
         files = library()
         self.assertEqual(sorted(seen), sorted(files))
         for path in files:
@@ -742,7 +742,7 @@ class TheCodeRuns(unittest.TestCase):
         seen = {}
         for line in done.stdout.splitlines():
             name, rows, columns, digest = line.split("\t")
-            seen[name] = (int(rows), int(columns), digest)
+            seen[os.path.normpath(name)] = (int(rows), int(columns), digest)
         files = library()
         self.assertEqual(len(files), 540)
         self.assertEqual(sorted(seen), sorted(files))

@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "ants_ai/idle_bot.hpp"
+#include "ants_ai/standard_bot.hpp"
 
 using namespace ai_test;
 using namespace ants;
@@ -128,6 +129,81 @@ std::vector<ChainStep> steps_of(const std::vector<std::tuple<int32_t, uint32_t, 
 }  // namespace
 
 void run_controller_tests() {
+    TEST_CASE("AI629 StandardBot moves a threatened queue and rallies to active food through the human command path") {
+        sim::SimulationEngine sim;
+        build_world(sim, 629, 3);
+        const auto food = place_crackers(sim, 24, 24);
+        const auto original = sim.base_queue_tile(0);
+        sim.grid_mut().place_bomb(3, 7, 1);
+        ASSERT_TRUE(sim.grid().has_bomb_at(original));
+        sim::SimulationEngine peer(sim);
+        RecordingSink sink(sim, true);
+        BotController controller(sim, 7);
+        std::string why;
+        ASSERT_TRUE(controller.add(spec_of(0, Level::Hard, "standard"), std::make_unique<StandardBot>(Level::Hard), sink, why));
+        size_t sent = 0;
+        int queues = 0, rallies = 0;
+        for (int tick = 0; tick < 180; ++tick) {
+            sim.tick();
+            peer.tick();
+            controller.on_tick(sim);
+            while (sent < sink.log.size()) {
+                const auto& cmd = sink.log[sent++].second;
+                const auto result = peer.apply_command(cmd);
+                const bool queue = cmd.type == sim::CommandType::SetQueuePoint;
+                if (!queue && cmd.type != sim::CommandType::SetRallyPoint) continue;
+                ASSERT_TRUE(cmd.ants.empty() && cmd.issuer == 0);
+                ASSERT_TRUE(result.status == sim::CommandResult::Status::Applied);
+                const TileCoord tile{cmd.tile_x, cmd.tile_y};
+                const auto& points = peer.get_world_state().hill_orders[0];
+                if (queue) {
+                    ++queues;
+                    ASSERT_TRUE(tile == points.queue && tile != original);
+                    ASSERT_TRUE(tile.x >= 0 && tile.x <= 11 && tile.y >= 0 && tile.y <= 11);
+                    ASSERT_TRUE(!sim.grid().has_bomb_at(tile) && !sim.grid().is_solid_object(tile));
+                } else {
+                    ++rallies;
+                    ASSERT_TRUE(tile == points.rally && peer.grid().food_object_at_cell(tile) == food);
+                }
+            }
+            ASSERT_TRUE(sim.state_hash().total == peer.state_hash().total);
+        }
+        ASSERT_EQ(queues, 1);
+        ASSERT_EQ(rallies, 1);
+    } TEST_END();
+
+    TEST_CASE("AI629 StandardBot respects disabled rally rules and rate limits a burning custom queue") {
+        for (bool enabled : {false, true}) {
+            sim::SimulationEngine sim;
+            build_world(sim, 629, 3);
+            place_crackers(sim, 24, 24);
+            sim::Command custom;
+            custom.type = sim::CommandType::SetQueuePoint;
+            custom.issuer = 0;
+            custom.tile_x = 9;
+            custom.tile_y = 5;
+            ASSERT_TRUE(sim.apply_command(custom).status == sim::CommandResult::Status::Applied);
+            sim.grid_mut().place_firewall(9, 5, 1);
+            sim.grid_mut().place_bomb(3, 7, 1);
+            sim.set_rally_rules(enabled);
+            RecordingSink sink(sim); // keep the threat and the old orders in place
+            BotController controller(sim, 7);
+            std::string why;
+            ASSERT_TRUE(controller.add(spec_of(0, Level::Hard, "standard"), std::make_unique<StandardBot>(Level::Hard), sink, why));
+            run_ticks(sim, controller, 90);
+            int queues = 0;
+            for (const auto& entry : sink.log) {
+                const auto& cmd = entry.second;
+                if (cmd.type == sim::CommandType::SetRallyPoint) ASSERT_TRUE(enabled);
+                if (cmd.type == sim::CommandType::SetQueuePoint) {
+                    ++queues;
+                    ASSERT_TRUE(!sim.grid().has_fire_at(tc(cmd.tile_x, cmd.tile_y)));
+                }
+            }
+            ASSERT_EQ(queues, enabled ? 1 : 0);
+        }
+    } TEST_END();
+
     TEST_CASE("AI2.3 Budget: A Bot That Floods Never Gets More Commands Out Than The Bucket And The Rate Allow, In Any Window, At Every Level") {
         for (const Level level : {Level::Easy, Level::Medium, Level::Hard}) {
             sim::SimulationEngine sim;

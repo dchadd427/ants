@@ -396,7 +396,6 @@
                     <select id="lobbyFogSelect" class="ui-select">
                       <option value="off" selected>Off</option>
                       <option value="on">On</option>
-                      <option value="explored">Explored Start</option>
                     </select>
                   </div>
                   <div class="rule-box">
@@ -495,7 +494,6 @@
             <div class="section-label">
               <span class="bar"></span>
               <span>Match History</span>
-              <span id="historyCountChip" class="history-count-chip hidden"></span>
             </div>
             <button id="btnRefreshHistory" class="btn-sm btn-gold-outline" type="button">Refresh</button>
           </div>
@@ -528,6 +526,11 @@
             <button id="btnClearHistoryFilters" class="btn-sm btn-ghost hidden" type="button">Clear</button>
           </div>
           <div id="historyPlayerFilterBar" class="history-filter-bar hidden"></div>
+          <nav id="historyPager" class="history-controls-bar hidden" aria-label="Match history pages">
+            <button id="historyPrevious" class="btn-sm btn-gold-outline" type="button">Previous</button>
+            <span id="historyCountChip" class="history-count-chip" aria-live="polite"></span>
+            <button id="historyNext" class="btn-sm btn-gold-outline" type="button">Next</button>
+          </nav>
           <div id="historyList" class="history-list"></div>
           <div id="historyDetail" class="history-detail-host hidden"></div>
         </main>
@@ -1275,6 +1278,16 @@
                     <div class="toggle-sub">Minimize while playing and restore automatically when the game closes</div>
                   </div>
                   <button id="toggleAutoMinimize" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
+                <div id="inlineViewerRow">
+                  <div class="s-divider"></div>
+                  <div class="toggle-row">
+                    <div>
+                      <div id="inlineViewerTitle" class="toggle-title">Watch inside the lobby</div>
+                      <div class="toggle-sub">Use the inline viewer for replays and live matches instead of launching the 3D game</div>
+                    </div>
+                    <button id="toggleInlineViewer" class="switch toggle-switch" type="button" role="switch" aria-labelledby="inlineViewerTitle" aria-checked="false"></button>
+                  </div>
                 </div>
                 <div id="gameplayLaunchAtLoginRow">
                   <div class="s-divider"></div>

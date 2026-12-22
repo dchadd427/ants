@@ -601,5 +601,5 @@
         load();
     }
 
-    return { render: render, parseDateEpoch: parseDateEpoch, discordMessageUrl: discordMessageUrl };
+    return { statusPath: BASE + 'status', render: render, parseDateEpoch: parseDateEpoch, discordMessageUrl: discordMessageUrl };
 });

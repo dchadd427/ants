@@ -132,6 +132,77 @@ void StandardBot::start(const BotContext& context) {
     ledger_.set_rank(kExplore, kRankGuard);                       // (Fog of War scouting: takes idle/spare ants from economy; fights/walls/power-ups preempt it)
 }
 
+void StandardBot::update_hill_orders(const BotView& view, const MapInfo& map, Orders& orders) {
+    const auto now = view.tick();
+    const HillInfo& hill = map.hill(seat_);
+    if (!view.rally_rules() || !hill.present || !view.has_grid()) return;
+    const bool check_queue = view.hill_enterable() && now >= next_queue_check_;
+    const bool check_rally = now >= next_rally_check_;
+    if (!check_queue && !check_rally) return;
+
+    const auto& grid = view.grid();
+    const auto& points = view.hill_orders();
+    const auto field = map.field_now(grid, seat_, view.walk_context(), view.walkable_mask(seat_));
+    if (!field.valid()) return;
+    const auto dangerous = [&](sim::TileCoord tile) {
+        if (grid.has_fire_at(tile) || grid.has_bomb_at(tile)) return true;
+        for (const auto& ant : view.others()) {
+            if (ant.team != view.ally() && tile.chebyshev_dist(ant.tile) <= 2) return true;
+        }
+        return false;
+    };
+
+    if (check_queue) {
+        next_queue_check_ = now + 20;
+        const auto safe = [&](sim::TileCoord tile) {
+            if (!grid.in_bounds(tile) || tile == points.rally || dangerous(tile)) return false;
+            const auto index = static_cast<size_t>(tile.y) * grid.width() + static_cast<size_t>(tile.x);
+            return field.cost[index] >= 0 && !grid.is_solid_object(tile);
+        };
+        if (!safe(points.queue)) {
+            // Search the same four-tile margin around the 4x4 hill as SetQueuePoint.
+            // Prefer a short walk to the door, breaking ties in reading order.
+            sim::TileCoord best{-1, -1};
+            int32_t distance = INT32_MAX;
+            for (int32_t y = hill.origin.y - 4; y <= hill.origin.y + 7; ++y) {
+                for (int32_t x = hill.origin.x - 4; x <= hill.origin.x + 7; ++x) {
+                    const sim::TileCoord tile{x, y};
+                    const auto d = tile.chebyshev_dist(hill.queue);
+                    if (d > 0 && d < distance && safe(tile)) {
+                        best = tile;
+                        distance = d;
+                    }
+                }
+            }
+            if (best.x >= 0) {
+                orders.rally_point(best, true);
+                next_queue_check_ = now + 100; // allow for reaction, command budget and delivery
+            }
+        }
+    }
+
+    if (!check_rally) return;
+    next_rally_check_ = now + 120;
+    // Follow the busiest active harvest route. Pile index breaks ties.
+    std::map<uint32_t, size_t> workers;
+    for (const auto& ant : view.mine()) {
+        uint32_t pile;
+        if (harvest_.assigned_pile(ant.id, pile)) ++workers[pile];
+    }
+    size_t most = 0;
+    sim::TileCoord target{-1, -1};
+    for (const auto& pile : view.piles()) {
+        const auto it = workers.find(pile.index);
+        if (it == workers.end() || it->second <= most) continue;
+        const auto route = map.approach_now(grid, pile.index, field);
+        if (!route.reachable() || route.click == points.queue || dangerous(route.click)) continue;
+        target = route.click;
+        most = it->second;
+    }
+    // Clicking the hill clears a stale rally when the last route closes.
+    if (target != points.rally) orders.rally_point(most ? target : hill.origin, false);
+}
+
 void StandardBot::think(const BotView& view, Orders& orders) {
     const uint64_t now = view.tick();
 
@@ -450,6 +521,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     mud_hump_.apply(view, plan, profile_, ledger_, orders, plan.gate && gate_.usable() && !fallback);
     if (plan.r5_tactics) survival_.veto(context);
     if (plan.r5_tactics) solo_charges_dropped_ += static_cast<uint32_t>(solo_charge_veto(context, {kSurvival, kFight, kHarass, kStrike}));     // (#456) no ant charges alone into an enemy group (the tasks that weigh the odds themselves are left to their numbers)
+    update_hill_orders(view, *map, orders);
     if (trace_ != nullptr) emit_trace_look(view, orders, false, fallback, gate_breaching, raiding);
 }
 

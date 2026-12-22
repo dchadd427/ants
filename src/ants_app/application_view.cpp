@@ -327,7 +327,7 @@ void Application::handle_camera_panning(float dt) {
         // In focused, grabbed fullscreen on Windows, keep edge-panning responsive even when pinned to y = 0 / H - 1
         // or over letterbox bars where WM_MOUSEMOTION may pause or a spurious WM_MOUSELEAVE could fire.
         if (window_ != nullptr && window_focused_ && state_ == AppState::Playing && mouse_has_moved_ &&
-            !catch_up_screen_active() && !game_menu_open_ && !replay_edge_scroll_disabled()) {
+            !catch_up_screen_active() && !game_menu_open_ && !edge_scroll_disabled()) {
             const uint32_t wf = SDL_GetWindowFlags(window_);
             const bool fs_grabbed = (wf & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0 &&
                                     (wf & SDL_WINDOW_INPUT_FOCUS) != 0 &&
@@ -355,8 +355,8 @@ void Application::handle_camera_panning(float dt) {
         if (tutorial_shields_point(mouse_screen_x_, mouse_screen_y_)) return;
         const float clamped_dt = std::clamp(dt, 0.0f, 0.1f);
         if (clamped_dt <= 0.0f) return;
-        hud_.set_edge_scroll_disabled(replay_edge_scroll_disabled());
-        hud_.set_minimap_pan_locked(replay_camera_locked());
+        hud_.set_edge_scroll_disabled(edge_scroll_disabled());
+        hud_.set_minimap_pan_locked(controller_cursor_active() || replay_camera_locked());
         ViewportCamera& camera = renderer_->camera();
         const float was_x = camera.x;
         const float was_y = camera.y;
@@ -374,8 +374,8 @@ void Application::handle_camera_panning(float dt) {
         if (!window_focused_) continue;
         if (mouse_screen_x_ < 0 || mouse_screen_x_ >= layout_.width || mouse_screen_y_ < 0 || mouse_screen_y_ >= layout_.height) continue;
         if (tutorial_shields_point(mouse_screen_x_, mouse_screen_y_)) continue;
-        hud_.set_edge_scroll_disabled(replay_edge_scroll_disabled());
-        hud_.set_minimap_pan_locked(replay_camera_locked());
+        hud_.set_edge_scroll_disabled(edge_scroll_disabled());
+        hud_.set_minimap_pan_locked(controller_cursor_active() || replay_camera_locked());
         ViewportCamera& camera = renderer_->camera();
         const float was_x = camera.x;
         const float was_y = camera.y;
@@ -517,8 +517,8 @@ void Application::interrupt_opening_fly_in() {
 
 // Syncs HUD edge-scroll / minimap lock guards and native mouse grab with the current replay camera mode & lock state.
 void Application::sync_replay_camera_guards() {
-    hud_.set_edge_scroll_disabled(replay_edge_scroll_disabled());
-    hud_.set_minimap_pan_locked(replay_camera_locked());
+    hud_.set_edge_scroll_disabled(edge_scroll_disabled());
+    hud_.set_minimap_pan_locked(controller_cursor_active() || replay_camera_locked());
     update_mouse_grab();
 }
 
@@ -533,18 +533,20 @@ void Application::take_camera() {
     }
 }
 
-ViewportCamera Application::potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_top,
+ViewportCamera Application::potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_bottom,
                                         uint32_t map_w, uint32_t map_h, bool can_zoom) noexcept {
     // Use a fixed projection for this world pass, independent of the viewer's tactical zoom.
     camera.zoom = can_zoom ? 2.8f : zoom::kNormal;
     camera.overscroll_px = 0;  // Keep the 3D meadow outside the clear view.
-    // Clamp the clear view so even the southernmost tile stays above the banner.
-    // Restore the full projection to draw scenery underneath the overlay.
-    const int32_t full_h = camera.viewport_h;
-    camera.viewport_h = std::clamp(banner_top - camera.view_y, 1, std::max(1, full_h));
+    // Clamp within the clear area, then extend the projection behind the title.
+    // This keeps even the northernmost row of tiles below the banner.
+    const int32_t inset = std::clamp(banner_bottom - camera.view_y, 0, std::max(0, camera.viewport_h - 1));
+    camera.viewport_h -= inset;
     camera.set_origin(focus.x - zoom::visible_exact(camera.viewport_w, camera.zoom) * 0.5,
                       focus.y - zoom::visible_exact(camera.viewport_h, camera.zoom) * 0.5, map_w, map_h);
-    camera.viewport_h = full_h;
+    camera.viewport_h += inset;
+    camera.y -= static_cast<float>(zoom::visible_exact(inset, camera.zoom));
+    camera.world_y = static_cast<int32_t>(std::floor(camera.y));
     return camera;
 }
 

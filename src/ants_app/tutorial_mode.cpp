@@ -509,6 +509,15 @@ void TutorialDirector::setup_lesson(sim::SimulationEngine& sim, TutorialLessonId
     pending_clear_selection_ = false;
     last_selection_ = TutorialSelectionView{};
 
+    // Targeting the hill itself clears custom orders on restart and lesson changes.
+    for (auto type : {sim::CommandType::SetRallyPoint, sim::CommandType::SetQueuePoint}) {
+        sim::Command reset{};
+        reset.issuer = tmap::kPlayerTeam;
+        reset.type = type;
+        reset.tile_x = tmap::kGreenHillEntrance.x;
+        reset.tile_y = tmap::kGreenHillEntrance.y;
+        sim.apply_command(reset);
+    }
     clear_training_units_and_props(sim);
 
     switch (lesson_) {
@@ -619,7 +628,7 @@ void TutorialDirector::setup_current_step(sim::SimulationEngine& sim, bool show_
             break;
 
         case TutorialLessonId::FoodAndHatching:
-            if (step_ == 2u) {
+            if (step_ == 3u) {
                 lesson2_hatch_started_ = false;
                 baseline_eggs_ = sim.get_player_eggs(tmap::kPlayerTeam);
                 if (baseline_eggs_ == 0u) {
@@ -629,7 +638,7 @@ void TutorialDirector::setup_current_step(sim::SimulationEngine& sim, bool show_
                 if (sim.get_player_score(tmap::kPlayerTeam) < tmap::kLesson2TargetScore) {
                     sim.set_player_score(tmap::kPlayerTeam, tmap::kLesson2TargetScore);
                 }
-            } else if (step_ == 3u) {
+            } else if (step_ == 4u) {
                 // Step 2c: Wounded Green Worker at kBasicHealAntSpawn (2 HP -> shows red HP bar; enter Green Anthill to heal to 10 HP!).
                 if (hero_ant_id_ == 0u || !sim.reset_unit_for_scenario(hero_ant_id_, sim::AntType::Worker, to_coord(tmap::kBasicHealAntSpawn))) {
                     hero_ant_id_ = sim.spawn_unit(tmap::kPlayerTeam, sim::AntType::Worker, to_coord(tmap::kBasicHealAntSpawn), false);
@@ -943,16 +952,21 @@ void TutorialDirector::tick_lesson_2(sim::SimulationEngine& sim, const TutorialS
         if ((hero != nullptr && hero->is_holding) || cur_score >= tmap::kLesson2TargetScore) {
             if (cur_score >= tmap::kLesson2TargetScore) {
                 step_ = 1u;
-                advance_step(sim, "Food banked (+50)! Now hatch an egg.");
+                advance_step(sim, "Food banked! Select your Green Anthill.");
             } else {
                 advance_step(sim, "Food grabbed! Bring it back to your Green Anthill.");
             }
         }
     } else if (step_ == 1u) {
         if (cur_score >= tmap::kLesson2TargetScore) {
-            advance_step(sim, "200 pts reached! Select your Anthill and click Hatch.");
+            advance_step(sim, "200 pts reached! Select your Green Anthill.");
         }
     } else if (step_ == 2u) {
+        const auto& orders = world.hill_orders[tmap::kPlayerTeam];
+        if (orders.rally.x >= 0 && orders.queue.x >= 0) {
+            advance_step(sim, "Points set! Click Hatch to send a Worker to your Rally Point.");
+        }
+    } else if (step_ == 3u) {
         const bool hatching_now = sim.get_pending_hatch_count(tmap::kPlayerTeam) > 0u;
         if (!lesson2_hatch_started_) {
             if (hatching_now || sim.get_player_eggs(tmap::kPlayerTeam) < baseline_eggs_) {
@@ -972,7 +986,7 @@ void TutorialDirector::tick_lesson_2(sim::SimulationEngine& sim, const TutorialS
                 advance_step(sim, "New Worker hatched! Now send your wounded Worker (2 HP) into your Anthill to heal.");
             }
         }
-    } else if (step_ == 3u) {
+    } else if (step_ == 4u) {
         if (!ant_alive(hero)) {
             setup_current_step(sim, true, "Respawning wounded Worker for healing drill.");
             return;

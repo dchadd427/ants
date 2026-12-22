@@ -552,9 +552,9 @@ void test_minimap(const assets::AssetArchive& arc) {
     const auto& oim = ro.images[0];
     check(pixel(oim, 80, 8) == rgb_of(0), "a tile id without a record in the color table shows palette color 0");
     check(pixel(oim, 90, 8) == rgb_of(250), "a fire wall shows color 250");
-    const auto hat = minimap_object_id(world.cells[5 * 60 + 47]);
-    check((minimap_object_entry(hat) & 0xffu) == 171, "a dropped combat power-up maps to palette color 171");
-    check(pixel(oim, 94, 8) == std::array<uint8_t, 3>{255, 220, 69}, "the visible hat marker covers the tile color");
+    const auto dropped = minimap_object_id(world.cells[5 * 60 + 47]);
+    check((minimap_object_entry(dropped) & 0xffu) == 171, "a dropped Combat power-up maps to palette color 171");
+    check(pixel(oim, 94, 8) == std::array<uint8_t, 3>{255, 220, 69}, "the visible hat marker overlays the power-up tile");
 
     // Fog: unexplored cells use the fog colors by class
     world.fog_of_war_enabled = true;

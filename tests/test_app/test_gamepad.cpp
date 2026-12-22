@@ -112,30 +112,38 @@ void test_in_match_gamepad_flows() {
     model.sync_cursor(640, 360);
     model.set_connected(true, "Xbox Wireless Controller");
 
-    // 1. Left stick pans camera; right stick moves virtual cursor.
+    // 1. Only the right stick pans, even at the cursor boundary.
     GamepadInputSnapshot snap;
-    snap.left_x = 0.8f;
-    snap.left_y = -0.5f;
-    snap.right_x = 0.6f;
-    snap.right_y = 0.4f;
+    snap.left_x = 0.6f;
+    snap.left_y = 0.4f;
     auto acts = model.update(snap, 0.05f, true, false, false);
     CHECK(model.active());
-    CHECK(has_action(acts, GamepadActionKind::CameraPan));
+    CHECK(!has_action(acts, GamepadActionKind::CameraPan));
     CHECK(has_action(acts, GamepadActionKind::CursorMove));
     CHECK(model.cursor_x() > 640);
     CHECK(model.cursor_y() > 360);
 
-    // 2. Hold RT + move Right Stick -> box select drag (LeftDown -> CursorMove -> LeftUp).
+    model.sync_cursor(1279, 719);
+    acts = model.update(snap, 0.05f, true, false, false);
+    CHECK(!has_action(acts, GamepadActionKind::CameraPan));
+    model.sync_cursor(640, 360);
+    snap = {};
+    snap.right_x = 1.0f;
+    acts = model.update(snap, 0.05f, true, false, false);
+    CHECK(has_action(acts, GamepadActionKind::CameraPan));
+    CHECK(!has_action(acts, GamepadActionKind::CursorMove));
+
+    // 2. Hold RT + move Left Stick -> box select drag (LeftDown -> CursorMove -> LeftUp).
     GamepadInputSnapshot drag_start;
     drag_start.right_trigger = 0.8f;
     acts = model.update(drag_start, 0.02f, true, false, false);
     CHECK(has_action(acts, GamepadActionKind::LeftDown));
     CHECK(model.left_held());
 
-    // Hysteresis keeps RT held at 0.25 (> 0.20 release threshold) while moving right stick.
+    // Hysteresis keeps RT held at 0.25 (> 0.20 release threshold) while moving left stick.
     GamepadInputSnapshot drag_move;
     drag_move.right_trigger = 0.25f;
-    drag_move.right_x = 1.0f;
+    drag_move.left_x = 1.0f;
     acts = model.update(drag_move, 0.05f, true, false, false);
     CHECK(model.left_held());
     CHECK(!has_action(acts, GamepadActionKind::LeftUp));
@@ -171,7 +179,7 @@ void test_in_match_gamepad_flows() {
     acts = model.update(GamepadInputSnapshot{}, 0.02f, true, false, false);
     CHECK(has_action(acts, GamepadActionKind::RightUp));
 
-    // 4. Radial Tactical Ping Wheel (RS hold -> Right Stick steer -> release confirm).
+    // 4. Radial Tactical Ping Wheel (RS hold -> Left Stick steer -> release confirm).
     GamepadInputSnapshot ping_open;
     ping_open.set(GamepadButton::RightStick, true);
     acts = model.update(ping_open, 0.02f, true, false, false);
@@ -180,7 +188,7 @@ void test_in_match_gamepad_flows() {
 
     GamepadInputSnapshot ping_aim;
     ping_aim.set(GamepadButton::RightStick, true);
-    ping_aim.right_y = -1.0f;  // Up -> Danger sector
+    ping_aim.left_y = -1.0f;  // Up -> Danger sector
     acts = model.update(ping_aim, 0.02f, true, false, true);
     CHECK(has_action(acts, GamepadActionKind::PingWheelUpdate));
     for (const GamepadAction& a : acts) {
@@ -319,15 +327,27 @@ void test_headless_application_gamepad_integration() {
     CHECK(app.gamepad_model().settings().sensitivity == 75);
     CHECK(app.gamepad_model().settings().glyphs == GamepadGlyphStyle::Nintendo);
 
-    // Connect a virtual controller and drive camera pan + virtual cursor.
+    // Hold the cursor against an edge through multiple HUD scroll ticks.
     app.gamepad_model().set_connected(true, "Xbox Wireless Controller");
     const float cam_x_before = app.renderer().camera().x;
     GamepadInputSnapshot move;
+    app.gamepad_model().set_picture_size(app.picture().w, app.picture().h);
+    app.gamepad_model().sync_cursor(app.picture().w - 2, app.picture().h / 2);
     move.left_x = 1.0f;
-    move.right_x = 0.8f;
-    app.feed_gamepad_snapshot(move, 0.05f);
+    for (int i = 0; i < 4; ++i) {
+        app.feed_gamepad_snapshot(move, 0.05f);
+        app.handle_camera_panning(0.05f);
+    }
     CHECK(app.gamepad_model().active());
-    CHECK(app.renderer().camera().x >= cam_x_before);
+    CHECK(app.renderer().camera().x == cam_x_before);
+    app.set_stale_pointer_outside_for_test(true);
+    const auto cursor = app.sync_cursor_visibility(CursorType::Attack);
+    CHECK(cursor.draw_software_cursor);
+    CHECK(cursor.cursor_type == CursorType::Attack);
+    move.left_x = 0.0f;
+    move.right_x = cam_x_before > 0 ? -1.0f : 1.0f;
+    app.feed_gamepad_snapshot(move, 0.05f);
+    CHECK(app.renderer().camera().x != cam_x_before);
 
     app.shutdown();
     std::filesystem::remove(cfg.settings_path, ec);

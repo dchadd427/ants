@@ -454,6 +454,9 @@ private:
     uint32_t denials_{0};
     uint32_t accepts_{0};
     uint64_t deny_after_{0};
+    uint64_t next_queue_check_{0};
+    uint64_t next_rally_check_{0};
+    void update_hill_orders(const BotView& view, const MapInfo& map, Orders& orders);
     // the stall detector
     uint64_t fallback_until_{0};                     // the plain economy runs until this tick (0: normal play)
     uint32_t stalls_{0};

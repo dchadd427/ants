@@ -85,7 +85,6 @@ void MapSelectScreen::enter() {
     down_.reset();
     start_.reset();
     quit_.reset();
-    explored_button_.reset();
     fow_on_.reset();
     fow_off_.reset();
     row_hover_ = -1;
@@ -135,9 +134,9 @@ bool MapSelectScreen::follow_host_choice(const std::string& filename, bool fog, 
     return false;
 }
 
-void MapSelectScreen::change_fog(bool on, bool explored) {
-    if (!can_change_setup() || (fog_of_war_ == on && explored_start_ == explored)) return;
-    set_fog_of_war(on, explored);
+void MapSelectScreen::change_fog(bool on) {
+    if (!can_change_setup() || (fog_of_war_ == on && explored_start_ == on)) return;
+    set_fog_of_war(on, on);
     if (room_.networked && on_fog_changed_) on_fog_changed_(on);
 }
 
@@ -191,11 +190,11 @@ void MapSelectScreen::draw_row_light(IRenderer& renderer, size_t row) const {
 void MapSelectScreen::handle_mouse_motion(int32_t screen_x, int32_t screen_y) {
     row_hover_ = static_cast<int8_t>(player_row_at(screen_x, screen_y));
     if (is_guest()) {                                                         // the guest screen has no Up / Down / START / Fog buttons: only Leave (FUN_01014228)
-        for (ScreenButton* b : {&up_, &down_, &start_, &fow_on_, &fow_off_, &explored_button_}) b->reset();
+        for (ScreenButton* b : {&up_, &down_, &start_, &fow_on_, &fow_off_}) b->reset();
         quit_.on_move(screen_x, screen_y);
         return;
     }
-    for (ScreenButton* b : {&up_, &down_, &start_, &quit_, &fow_on_, &fow_off_, &explored_button_}) b->on_move(screen_x, screen_y);
+    for (ScreenButton* b : {&up_, &down_, &start_, &quit_, &fow_on_, &fow_off_}) b->on_move(screen_x, screen_y);
 }
 
 // FUN_01013fc9: the previous / next entry of the list, wrapping round; nothing once START has run. (The map, the fog option and START belong to the host of a room.)
@@ -228,7 +227,6 @@ void MapSelectScreen::handle_mouse_down(int32_t screen_x, int32_t screen_y, uint
     if (is_guest() || started_) return;                                       // (the leader of a server's room has the host's buttons: they act or do not act when released)
     if (up_.on_press(screen_x, screen_y)) play_sfx(sim::SoundID::ButtonClick);
     if (down_.on_press(screen_x, screen_y)) play_sfx(sim::SoundID::ButtonClick);
-    if (fog_of_war_) explored_button_.on_press(screen_x, screen_y);
     fow_on_.on_press(screen_x, screen_y);
     fow_off_.on_press(screen_x, screen_y);
     if (start_.on_press(screen_x, screen_y)) play_sfx(sim::SoundID::ButtonClick);
@@ -248,7 +246,7 @@ void MapSelectScreen::handle_mouse_up(int32_t screen_x, int32_t screen_y, uint8_
         if (seat >= 0 && seat == pressed_seat && room_.seats[static_cast<size_t>(seat)].name == pressed_name) on_move_seat_(static_cast<uint8_t>(seat));
     }
     if (is_guest()) {                                                         // the buttons that are not on the guest screen get no pointer events either
-        for (ScreenButton* b : {&up_, &down_, &start_, &fow_on_, &fow_off_, &explored_button_}) b->reset();
+        for (ScreenButton* b : {&up_, &down_, &start_, &fow_on_, &fow_off_}) b->reset();
         if (quit_.on_release(screen_x, screen_y)) trigger_quit();
         return;
     }
@@ -256,7 +254,6 @@ void MapSelectScreen::handle_mouse_up(int32_t screen_x, int32_t screen_y, uint8_
     const bool fire_down = down_.on_release(screen_x, screen_y);
     const bool fire_start = start_.on_release(screen_x, screen_y);
     const bool fire_quit = quit_.on_release(screen_x, screen_y);
-    if (explored_button_.on_release(screen_x, screen_y) && fog_of_war_ && !started_) change_fog(true, !explored_start_);
     const bool fire_on = fow_on_.on_release(screen_x, screen_y);
     const bool fire_off = fow_off_.on_release(screen_x, screen_y);
     if (fire_up) step_map(-1);
@@ -268,7 +265,7 @@ void MapSelectScreen::handle_mouse_up(int32_t screen_x, int32_t screen_y, uint8_
 }
 
 void MapSelectScreen::release_buttons() {
-    for (ScreenButton* b : {&up_, &down_, &start_, &quit_, &fow_on_, &fow_off_, &explored_button_}) b->reset();
+    for (ScreenButton* b : {&up_, &down_, &start_, &quit_, &fow_on_, &fow_off_}) b->reset();
     row_pressed_ = -1;
     row_pressed_seat_ = -1;
     row_pressed_name_.clear();
@@ -315,17 +312,8 @@ std::vector<std::string> MapSelectScreen::status_lines(const IRenderer& renderer
 void MapSelectScreen::render(IRenderer& renderer, const ants::assets::AssetArchive& archive) {
     using ants::assets::ColorRGBA;
 
-    const auto draw_explored = [&]() {
-        if (!fog_of_war_) return;
-        const auto& box = explored_button_.up_rect();
-        const bool hot = can_change_setup() && explored_button_.hovered();
-        renderer.fill_rect(box.x, box.y, box.w, box.h, hot ? ColorRGBA{86, 66, 43, 255} : ColorRGBA{47, 36, 25, 255});
-        renderer.draw_text(explored_start_ ? "[X] Explored Start" : "[ ] Explored Start",
-                           box.x + 6, box.y + 5, ColorRGBA{239, 231, 223, 255}, FontSize::Px14);
-    };
     if (wide_) {                                                              // the 960 x 540 screen (map_select_wide.cpp); the original's page below is not touched
         render_wide(renderer, archive);
-        draw_explored();
         return;
     }
 
@@ -364,7 +352,6 @@ void MapSelectScreen::render(IRenderer& renderer, const ants::assets::AssetArchi
 
     // The labels start empty: the refresh task's first run, 500 ms after the screen was created, fills them and puts the portraits and thumbs on the screen
     if (!refreshed()) return;
-    draw_explored();
     const ColorRGBA label_color{239, 231, 223, 255};                 // every label: 0xdfe7ef
 
     // 5. The map name (36, 312) 179 x 26 and its description (36, 380) 293 x 26, 18 px lines. A guest shows the HOST's choice (game message 0x22: the file name; the

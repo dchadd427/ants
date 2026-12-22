@@ -51,14 +51,180 @@
     }
   }
 
+  function createVirtualPad(win, doc, replay, overlay, startLoop) {
+    var stage = doc.getElementById('game-stage');
+    if (replay || !stage) return null;
+
+    var key = 'ants.virtualGamepad';
+    var enabled = false;
+    var axes = [0, 0, 0, 0];
+    var held = 0, taps = 0;
+    var owners = new Map();
+    var menu = null;
+    var pad = doc.createElement('div');
+    pad.className = 'virtual-pad';
+    pad.id = 'virtual-pad';
+    stage.appendChild(pad);
+
+    function button(parent, label, name) {
+      var b = doc.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.setAttribute('aria-label', name);
+      parent.appendChild(b);
+      return b;
+    }
+
+    function release(id, cancel) {
+      var control = owners.get(id);
+      if (!control) return;
+      owners.delete(id);
+      control.element.classList.remove('pressed');
+      if (control.axis != null) {
+        axes[control.axis] = axes[control.axis + 1] = 0;
+        control.element.style.setProperty('--x', '0px');
+        control.element.style.setProperty('--y', '0px');
+      } else {
+        held &= ~control.bit;
+        if (cancel) taps &= ~control.bit;
+      }
+    }
+
+    function clear() {
+      owners.forEach(function (_, id) { release(id, true); });
+      taps = 0;
+    }
+
+    function bind(b, index, axis) {
+      function move(e) {
+        var owner = owners.get(e.pointerId);
+        if (axis == null || !owner || owner.element !== b) return;
+        var rect = b.getBoundingClientRect();
+        var radius = rect.width / 2;
+        var x = e.clientX - rect.left - radius, y = e.clientY - rect.top - radius;
+        var scale = Math.max(radius, Math.hypot(x, y), 1);
+        axes[axis] = x / scale;
+        axes[axis + 1] = y / scale;
+        b.style.setProperty('--x', x / scale * radius * 0.58 + 'px');
+        b.style.setProperty('--y', y / scale * radius * 0.58 + 'px');
+      }
+      b.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        if (!enabled || e.button !== 0 || b.classList.contains('pressed')) return;
+        // Start belongs to the web menu. Never also send it to SDL.
+        var root = syncMenu();
+        if (index === 9 && !root && typeof win.antsGameMenuAsk === 'function') {
+          win.antsGameMenuAsk();
+          syncMenu();
+          return;
+        }
+        b.setPointerCapture(e.pointerId);
+        var bit = axis == null ? 1 << index : 0;
+        owners.set(e.pointerId, { element: b, axis: axis, bit: bit });
+        b.classList.add('pressed');
+        if (bit && e.pointerType === 'touch' && win.navigator.vibrate) {
+          try { win.navigator.vibrate(8); } catch (_) {}
+        }
+        held |= bit;
+        taps |= bit; // Keep short presses until the next game or menu frame.
+        move(e);
+      });
+      b.addEventListener('pointermove', move);
+      ['pointerup', 'pointercancel', 'lostpointercapture', 'pointerleave'].forEach(function (type) {
+        b.addEventListener(type, function (e) { release(e.pointerId, type !== 'pointerup'); });
+      });
+    }
+
+    function group(cls, indices) {
+      var box = doc.createElement('div');
+      box.className = cls;
+      pad.appendChild(box);
+      indices.forEach(function (i) {
+        var labels = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Select', 'Start', 'L3', 'R3', '▲', '▼', '◀', '▶'];
+        var names = ['Select', 'Cancel', 'Stop', 'Special ability', 'Previous ant', 'Next ant',
+          'Order', 'Box select', 'Ping wheel', 'Menu', 'Left stick click', 'Right stick click',
+          'Up / zoom in', 'Down / zoom out', 'Left', 'Right'];
+        bind(button(box, labels[i], labels[i] + ' · ' + names[i]), i);
+      });
+    }
+
+    group('pad-left pad-shoulders', [6, 4, 10]);
+    group('pad-right pad-shoulders', [11, 5, 7]);
+    group('pad-left pad-diamond', [12, 14, 15, 13]);
+    group('pad-right pad-diamond', [3, 2, 1, 0]);
+    group('pad-center', [8, 9]);
+    [0, 2].forEach(function (axis) {
+      var stick = button(pad, '', axis ? 'Pan camera' : 'Move cursor');
+      stick.className = 'pad-stick ' + (axis ? 'pad-right' : 'pad-left');
+      bind(stick, null, axis);
+    });
+    // WebKit otherwise synthesizes a tap that blurs the selected menu item.
+    pad.addEventListener('touchstart', function (e) { e.preventDefault(); }, { passive: false });
+    pad.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    win.addEventListener('blur', clear);
+    win.addEventListener('pagehide', clear);
+    win.addEventListener('resize', clear);
+    doc.addEventListener('visibilitychange', clear);
+
+    function syncMenu() {
+      var next = overlay();
+      if (menu !== next) {
+        clear();
+        menu = next;
+        pad.setAttribute('data-menu', menu ? 'on' : 'off');
+      }
+      return menu;
+    }
+
+    function set(on, initial) {
+      clear();
+      enabled = !!on;
+      pad.hidden = !enabled;
+      syncMenu();
+      if (enabled) startLoop();
+      if (!initial && win.antsTouchKeys) win.antsTouchKeys.refresh();
+      if (initial) return;
+      try { win.localStorage.setItem(key, enabled ? 'on' : 'off'); } catch (_) {}
+    }
+
+    var saved = false;
+    try { saved = win.localStorage.getItem(key) === 'on'; } catch (_) {}
+    set(saved, true);
+    return {
+      get: function () { return enabled; },
+      set: set,
+      sample: function (heap, offset) {
+        if (!enabled || syncMenu() || doc.hidden) return -1;
+        heap.set(axes, offset);
+        var mask = held | taps;
+        taps = 0;
+        return mask;
+      },
+      menuPad: function () {
+        if (!enabled || !syncMenu()) return null;
+        var mask = held | taps;
+        taps = 0;
+        var buttons = [];
+        for (var i = 0; i < 16; i++) buttons.push({ pressed: !!(mask & (1 << i)) });
+        return { id: 'Virtual Xbox', axes: axes, buttons: buttons };
+      }
+    };
+  }
+
+
   function attach(win, doc) {
     if (!win || !doc || !win.navigator) return null;
     var rafId = 0;
     var prev = {};
 
+    var virtual = createVirtualPad(win, doc, win.ANTS_REPLAY_MODE, openOverlayRoot, startLoop);
+    win.antsVirtualPad = virtual;
+
     function readPad() {
+      if (virtual && virtual.get()) return virtual.menuPad() || { id: 'Virtual Xbox' };
       if (typeof win.navigator.getGamepads !== 'function') return null;
-      var pads = win.navigator.getGamepads();
+      var pads;
+      try { pads = win.navigator.getGamepads(); } catch (_) { return null; }
       if (!pads) return null;
       for (var i = 0; i < pads.length; i++) {
         if (pads[i] && pads[i].connected !== false) return pads[i];
@@ -83,7 +249,9 @@
 
     function dispatchKey(key, code) {
       if (typeof win.KeyboardEvent !== 'function') return;
-      doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: key, code: code || key, bubbles: true, cancelable: true }));
+      ['keydown', 'keyup'].forEach(function (type) {
+        doc.dispatchEvent(new win.KeyboardEvent(type, { key: key, code: code || key, bubbles: true, cancelable: true }));
+      });
     }
 
     function tick() {
@@ -111,8 +279,9 @@
       };
       var root = openOverlayRoot();
       if (root) {
-        var focusables = Array.prototype.slice.call(
-          root.querySelectorAll('button:not([disabled]), input:not([disabled]), a[href]')
+        var focusables = Array.prototype.filter.call(
+          root.querySelectorAll('button:not([disabled]), input:not([disabled]), a[href]'),
+          function (el) { return !el.closest('[inert], [hidden]') && el.getClientRects().length; }
         );
         var active = doc.activeElement;
         var idx = focusables.indexOf(active);
@@ -151,7 +320,7 @@
             tabsR[(tiR + 1 + tabsR.length) % tabsR.length].click();
           }
         }
-        if (cur.a && !prev.a && active && typeof active.click === 'function') {
+        if (cur.a && !prev.a && idx >= 0 && active && typeof active.click === 'function') {
           active.click();
         }
         if ((cur.b && !prev.b) || (cur.start && !prev.start)) {
@@ -200,6 +369,7 @@
     ROW_GLYPHS: ROW_GLYPHS,
     detectGlyphStyle: detectGlyphStyle,
     applySettingsToModule: applySettingsToModule,
+    createVirtualPad: createVirtualPad,
     attach: attach,
   };
 });

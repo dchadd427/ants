@@ -491,6 +491,15 @@ int main(int argc, char* argv[]) {
     (void)argv;
     std::cout << "=== Replays in the application ===\n";
 
+    TEST_CASE("POTG outro respects recording boundaries even near the turn counter limit") {
+        MatchReport::Play play;
+        play.turn = play.peak_turn = play.end_turn = UINT32_MAX - 4u;
+        ASSERT_EQ(Application::potg_clip(play, UINT32_MAX).end, UINT32_MAX);
+        const auto empty = Application::potg_clip(play, 0);
+        ASSERT_EQ(empty.start, 0u);
+        ASSERT_EQ(empty.end, 0u);
+    } TEST_END();
+
     TEST_CASE("RA1.1 A game on this computer is recorded from its first tick: the HUD's order, the computer player's orders and the quit stand at their turns, and the file plays out to the state in which the match ended") {
         Application app;
         const ApplicationConfig cfg = local_config(0x02);
@@ -860,10 +869,6 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(app.init(cfg));
         click_fog(app, true);
         ASSERT_TRUE(app.map_select().is_fog_of_war_enabled());
-        ASSERT_FALSE(app.map_select().explored_start());
-        const auto box = app.map_select().explored_button().up_rect();
-        app.map_select().handle_mouse_down(box.x + 2, box.y + 2, 1);
-        app.map_select().handle_mouse_up(box.x + 2, box.y + 2, 1);
         ASSERT_TRUE(app.map_select().explored_start());
         ASSERT_TRUE(app.start_game(cfg.default_map_path));
         ASSERT_TRUE(app.sim().get_world_state().explored_start);
@@ -2638,7 +2643,8 @@ int main(int argc, char* argv[]) {
         cfg.play_at_once = false;
         cfg.local_player_id = 2;                                                           // (not seat 0: the tracker is given the viewer's seat, not the first one)
         ASSERT_TRUE(app.init(cfg));
-        click_fog(app, true);
+        // Exercise legacy fog with unexplored terrain, still supported by replays and older hosts.
+        app.map_select().set_fog_of_war(true, false);
         ASSERT_TRUE(app.start_game(cfg.default_map_path));
         ASSERT_EQ(app.local_player_id(), 2);
         app.hud().dismiss_match_start_modal();

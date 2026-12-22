@@ -95,12 +95,12 @@ constexpr std::array<ControlLine, 3> kTouchWatch = {{{"Two fingers", "Move the m
 constexpr std::array<ControlLine, 10> kKeys = {{{"Esc", "Deselect; then this menu", false}, {"Enter", "Send chat", true}, {"Ctrl|A", "Select all ants", true},
                                                   {"Ctrl|H", "Home hill", true}, {"Ctrl|N|~/|P", "Next / previous ant", true}, {"Ctrl|S", "Stop", true}, {"Ctrl|L", "Health marks", false},
                                                   {"Ctrl|O", "This menu", false}, {"Ctrl|Q", "Quit question", false}, {"F2|~/|F3", "Vote (network match)", true}}};
-constexpr std::array<ControlLine, 9> kGamepad = {{{"Left stick", "Pan the camera", false}, {"Right stick", "Move cursor / aim ping", false},
+constexpr std::array<ControlLine, 9> kGamepad = {{{"Right stick", "Pan the camera", false}, {"Left stick", "Move cursor / aim ping", false},
                                                   {"A / RT (hold)", "Select, box-select drag", true}, {"LT / Y", "Order / class ability", true},
                                                   {"X / B", "Stop ants / cancel", true}, {"LB / RB", "Prev / next ant", true},
                                                   {"RS / View (hold)", "Radial ping wheel", true}, {"D-pad", "Zoom / Hill / Select all", false},
                                                   {"Start", "Pause / Settings menu", false}}};
-constexpr std::array<ControlLine, 4> kGamepadWatch = {{{"Left stick", "Pan the camera", false}, {"Right stick", "Move virtual cursor", false},
+constexpr std::array<ControlLine, 4> kGamepadWatch = {{{"Right stick", "Pan the camera", false}, {"Left stick", "Move virtual cursor", false},
                                                        {"D-pad Up / Down", "Zoom in / out", false}, {"Start", "Settings menu", false}}};
 
 const char* kind_name(Kind kind) noexcept {

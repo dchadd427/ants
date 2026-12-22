@@ -131,6 +131,7 @@ struct ChatLine {
     uint8_t seat{kRoomSender};
     std::string name;
     std::string text;
+    bool ready_reminder{false};  // Verified at receipt, before the leader or seats can change.
     bool notice() const noexcept { return seat >= sim::MAX_PLAYERS; }
 };
 

@@ -1,4 +1,5 @@
 // The chat of the match screen (hud.hpp): the entries and their lines, the news flashes, the scroll and the drag of the chat box, its drawing and the transcript that is written when the program ends.
+#include "ants_app/chat_mentions.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/display_name.hpp"
 #include "ants_app/renderer.hpp"
@@ -9,8 +10,67 @@
 #include <cstdio>
 #include <string>
 #include <utility>
+#include <string_view>
 
 namespace ants::app {
+
+namespace {
+
+bool name_char(char value) {
+    const auto c = static_cast<unsigned char>(value);
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 128;
+}
+
+bool continues_name(const std::string& text, size_t i) {
+    if (i >= text.size()) return false;
+    const char c = text[i];
+    return name_char(c) || ((c == '-' || c == '.' || c == '\'') && i + 1 < text.size() && name_char(text[i + 1]));
+}
+
+} // namespace
+
+void draw_chat_line(IRenderer& renderer, const std::string& line, int32_t x, int32_t y,
+                    assets::ColorRGBA color, const std::string& player, int32_t max_width) {
+    constexpr auto font = FontSize::Px12;
+    if (line.find('@') == std::string::npos) {
+        renderer.draw_text_squeezed(line, x, y, color, font, max_width);
+        return;
+    }
+
+    const std::string nickname = without_clan_tag(player);
+    std::string_view local = nickname;
+    constexpr std::string_view guest = " (Guest)";
+    if (local.size() >= guest.size() && local.substr(local.size() - guest.size()) == guest) local.remove_suffix(guest.size());
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : int(c); };
+    size_t start = 0;
+    auto draw = [&](size_t end, assets::ColorRGBA ink, bool self = false) {
+        if (start == end || max_width <= 0) return;
+        const auto span = line.substr(start, end - start);
+        const int32_t width = std::min(max_width, renderer.get_text_width(span, font));
+        if (self) renderer.fill_rect(x, y, width, font_cell_height(font),
+                                     assets::ColorRGBA{125, 57, 3, static_cast<uint8_t>(color.a * 4 / 5)});
+        renderer.draw_text_squeezed(span, x, y, ink, font, width);
+        x += width;
+        max_width -= width;
+        start = end;
+    };
+    for (size_t i = 0; i + 1 < line.size(); ++i) {
+        if (line[i] != '@' || (i && (name_char(line[i - 1]) || line[i - 1] == '@'))) continue;
+        const size_t first = i + 1;
+        size_t end = first + local.size();
+        const bool self = !local.empty() && end <= line.size() && !continues_name(line, end) &&
+            std::equal(local.begin(), local.end(), line.data() + first, [&](char a, char b) { return lower(a) == lower(b); });
+        if (!self) {
+            if (!name_char(line[first])) continue;
+            end = first + 1;
+            while (continues_name(line, end)) ++end;
+        }
+        draw(i, color);
+        draw(end, self ? assets::ColorRGBA{255, 234, 134, color.a} : assets::ColorRGBA{255, 193, 39, color.a}, self);
+        i = end - 1;
+    }
+    draw(line.size(), color);
+}
 
 namespace {
 
@@ -241,7 +301,7 @@ void HUD::render_chat_log(IRenderer& renderer) {
         draw_single_line_label(renderer, entry.header, view.x, y, view.w, true, kChatColors[std::min<size_t>(entry.color, 5)], FontSize::Px12);
         int32_t body_y = y + entry.header_h;
         for (const std::string& body_line : entry.body_lines) {
-            renderer.draw_text(body_line, view.x + kChatBodyX, body_y, kChatColors[5], FontSize::Px12);
+            draw_chat_line(renderer, body_line, view.x + kChatBodyX, body_y, kChatColors[5], player_name_, kChatBodyW);
             body_y += line;
         }
     }

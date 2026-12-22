@@ -140,8 +140,8 @@ std::string error_of(const HttpResponse& r) { return json_of(r).get("error").str
 int main() {
     std::cout << "=======================================================\n REPLAY COUNTS SUITE (the plays and the likes of replays: the store, the list, the pass and the door)\n=======================================================\n";
 
-    TEST_CASE("RC1.1 The schema: version 12 of the server's database and version 6 of the history service's file have the two numbers on a match's row, an index for each sort, and the table of the likes") {
-        ASSERT_TRUE(db_migrations().back().version == 12 && history_db_migrations().back().version == 6);
+    TEST_CASE("RC1.1 The schema: version 13 of the server's database and version 7 of the history service's file have the two numbers on a match's row, an index for each sort, and the table of the likes") {
+        ASSERT_TRUE(db_migrations().back().version == 13 && history_db_migrations().back().version == 7);
         for (const bool service : {false, true}) {
             db::Database database;
             ASSERT_TRUE(db::open_and_migrate(database, ":memory:", service ? history_db_migrations() : db_migrations(), db::OpenOptions()).ok());

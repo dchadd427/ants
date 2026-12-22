@@ -260,6 +260,7 @@
 
         // Why the buttons are not usable now ('' when they are)
         function why() {
+            if (win.antsVirtualPad && win.antsVirtualPad.get()) return 'setting';
             if (!on) return 'setting';
             if (!page.touch()) return 'pointer';
             if (!page.ready()) return 'loading';

@@ -1044,10 +1044,15 @@ void HostLobby::forgive(Guest& g, uint32_t now_ms) const noexcept {
 // The color a joiner takes: the one it asked for when nobody holds it and the plan calls it Open, else the lowest such color; 255 when there is none (the room is Full for it)
 uint8_t HostLobby::joiner_seat(uint8_t want) const noexcept {
     if (want < sim::MAX_PLAYERS && open_color(want)) return want;
+    // Prefer colors nobody is returning to. Absent players must never block a new match.
+    uint8_t fallback = 255;
     for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
-        if (open_color(s)) return s;
+        if (!open_color(s)) continue;
+        if (std::none_of(rematch_people_.begin(), rematch_people_.end(),
+                         [s](const RematchReturn& person) { return person.seat == s; })) return s;
+        if (fallback == 255) fallback = s;
     }
-    return 255;
+    return fallback;
 }
 
 // A color a newcomer can take: nobody holds it (a held or kept seat is somebody) and the plan calls it Open
@@ -1683,12 +1688,13 @@ void ClientLobby::update(uint32_t now_ms) {
                 if ((phase_ == Phase::InRoom || phase_ == Phase::Loading || phase_ == Phase::Loaded) && decode(msg, c) && !c.text.empty() &&
                     (c.sender < sim::MAX_PLAYERS || c.sender == kRoomSender)) {
                     // Only the current leader can send a Ready reminder. Check before seats can change.
-                    if (room_.lobby() && c.sender < sim::MAX_PLAYERS && c.sender == room_.leader &&
-                        c.text.rfind(kReadyReminder, 0) == 0 && c.text.size() >= sizeof(kReadyReminder)) {
+                    const bool reminder = room_.lobby() && c.sender < sim::MAX_PLAYERS && c.sender == room_.leader &&
+                                          c.text.rfind(kReadyReminder, 0) == 0 && c.text.size() >= sizeof(kReadyReminder);
+                    if (reminder) {
                         c.sender = kRoomSender;
                         c.text.erase(0, sizeof(kReadyReminder) - 1);
                     }
-                    chat_.add(ChatLine{c.sender, c.sender < sim::MAX_PLAYERS ? room_.slots[c.sender].name : std::string(), c.text});
+                    chat_.add(ChatLine{c.sender, c.sender < sim::MAX_PLAYERS ? room_.slots[c.sender].name : std::string(), c.text, reminder});
                     events_.push_back(Event{Event::Type::Chat, c.sender});
                 }
                 break;

@@ -223,7 +223,7 @@ async function open(w, stamps) {
     doc.body.appendChild(app);
     doc.getElementById = (id) => (id === 'app' ? app : null);
     const timers = [];
-    const page = A.create({ doc, fetch: w.fetch, now: () => w.now || NOW, tick: () => (guard.t += guard.step), setTimeout: (f) => { timers.push(f); return timers.length; }, clearTimeout: () => {} });
+    const page = A.create({ doc, initialSection: 'maps', fetch: w.fetch, now: () => w.now || NOW, tick: () => (guard.t += guard.step), setTimeout: (f) => { timers.push(f); return timers.length; }, clearTimeout: () => {} });
     await page.start();
     await settle();
     return { doc, app, page, timers, bar };
@@ -301,7 +301,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         const w = world({ me: who('Dave', role) });
         const { app, page } = await open(w);
         same(role + ': the question who is here is asked once, with the cookie, then the list of the Maps section and the number of bot matches that go (the badge) and nothing else', [w.calls.map((c) => c.url), w.calls[0].credentials, w.calls[0].method], [['/admin/api/me', '/admin/api/maps?state=waiting', '/admin/api/bot-matches'], 'same-origin', 'GET']);
-        same(role + ': the title, the line under it and the seven sections as tabs', [texts(app, 'h1'), texts(app, '.pt p'), all(app, '.atab').map((b) => b.id), page.sections()], [['Admin'], ['Manage maps, moderation, matches and rooms. Check visitor trends, logs and site health.'], ['tab-maps', 'tab-chat', 'tab-bots', 'tab-rooms', 'tab-analytics', 'tab-log', 'tab-status'], ['maps', 'chat', 'bots', 'rooms', 'analytics', 'log', 'status']]);
+        same(role + ': the title, the line under it and the eight sections as tabs', [texts(app, 'h1'), texts(app, '.pt p'), all(app, '.atab').map((b) => b.id), page.sections()], [['Admin'], ['Manage maps, moderation, matches and rooms. Check visitor trends, logs and site health.'], ['tab-overview', 'tab-rooms', 'tab-bots', 'tab-status', 'tab-chat', 'tab-maps', 'tab-analytics', 'tab-log'], ['overview', 'rooms', 'bots', 'status', 'chat', 'maps', 'analytics', 'log']]);
         same(role + ': the chip shows the name, the role and the first letter, once', [texts(app, '.acct .wn b'), texts(app, '.acct .wn small'), texts(app, '.acct .av'), all(app, '.acct').length], [['Dave'], [roleWords], ['D'], 1]);
         same(role + ': the chip is a button that opens a menu, and the menu is closed', [all(app, '.acct')[0].tagName, all(app, '.acct')[0].getAttribute('aria-haspopup'), all(app, '.acct')[0].getAttribute('aria-expanded'), all(app, '.amenu').length, all(app, 'a').length], ['button', 'menu', 'false', 0, 0]);
         same(role + ': only the owner\'s role is in gold', all(app, '.acct .wn small')[0].className, role === 'owner' ? 'own' : '');
@@ -407,30 +407,29 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
     {
         const w = world();
         const { app, page } = await open(w);
-        same('the tabs: a tab list with its name, the Maps one chosen, the number of maps that wait on it', [all(app, '.atabs')[0].getAttribute('role'), all(app, '.atabs')[0].getAttribute('aria-label'), texts(app, '.atab'), all(app, '.atab').map((b) => b.getAttribute('aria-selected')), all(app, '.atab').map((b) => b.getAttribute('role')), texts(app, '.atab .cnt')],
-            ['tablist', 'Sections', ['Maps2', 'Moderation', 'Bot matches4', 'Rooms', 'Analytics', 'Log', 'Status'], ['true', 'false', 'false', 'false', 'false', 'false', 'false'], ['tab', 'tab', 'tab', 'tab', 'tab', 'tab', 'tab'], ['2', '4']]);
-        same('the select of a phone: a label, the seven sections, the Maps one chosen with its count in words', [texts(app, '.asel label'), all(app, '.asel label')[0].getAttribute('for'), all(app, 'select')[0].id, all(app, 'option').map((o) => o.value), all(app, 'option').map((o) => o.textContent), all(app, 'select')[0].value],
-            [['Section'], 'asec', 'asec', ['maps', 'chat', 'bots', 'rooms', 'analytics', 'log', 'status'], ['Maps (2 waiting)', 'Moderation', 'Bot matches (4 running)', 'Rooms', 'Analytics', 'Log', 'Status'], 'maps']);
-        same('the section is a panel that the tabs control', [all(app, '#secpanel')[0].getAttribute('role'), all(app, '.atab').map((b) => b.getAttribute('aria-controls'))], ['tabpanel', ['secpanel', 'secpanel', 'secpanel', 'secpanel', 'secpanel', 'secpanel', 'secpanel']]);
+        const selected = () => all(app, '.atab').filter(b => b.getAttribute('aria-selected') === 'true').map(b => b.id);
+        const tabs = all(app, '.atab');
+        same('vertical tab list', [all(app, '.atabs')[0].getAttribute('role'), all(app, '.atabs')[0].getAttribute('aria-orientation'), texts(app, '.atab'), selected()],
+            ['tablist', 'vertical', ['Overview', 'Rooms', 'Bot matches4', 'Status', 'Moderation', 'Maps2', 'Analytics', 'Log'], ['tab-maps']]);
+        check('tabs control the panel', tabs.every(b => b.getAttribute('role') === 'tab' && b.getAttribute('aria-controls') === 'secpanel'));
         w.calls.length = 0;
+        const toggle = all(app, '.nav-toggle')[0];
+        toggle.fire('click', {});
+        same('drawer opens', toggle.getAttribute('aria-expanded'), 'true');
         await section(app, 'Moderation');
-        same('a tab shows its section: the chosen tab, the select and the content change, and Maps is gone', [all(app, '.atab').map((b) => b.getAttribute('aria-selected')), all(app, 'select')[0].value, all(app, '.cgrid').length, all(app, '.chip').length > 0 && all(app, '.arow').length > 0], [['false', 'true', 'false', 'false', 'false', 'false', 'false'], 'chat', 1, false]);
-        same('the badges stay on the tabs while another section is shown: the maps that wait and the bot matches that go', texts(app, '.atab .cnt'), ['2', '4']);
-        all(app, 'select')[0].value = 'log';
-        all(app, 'select')[0].fire('change', {});
+        same('choosing a tab closes the drawer and changes the content', [selected(), toggle.getAttribute('aria-expanded'), all(app, '.cgrid').length], [['tab-chat'], 'false', 1]);
+        same('badges persist', texts(app, '.atab .cnt'), ['4', '2']);
+        await section(app, 'Log');
+        same('log is shown', [selected(), all(app, '.alist2').length], [['tab-log'], 1]);
+        tabs[7].fire('keydown', { key: 'ArrowDown', preventDefault() { throw Error('past end'); } });
+        same('last tab stays selected', selected(), ['tab-log']);
+        await section(app, 'Moderation');
+        tabs[4].fire('keydown', { key: 'ArrowUp', preventDefault() {} });
         await settle();
-        same('the select changes the section too', [all(app, '.atab').map((b) => b.getAttribute('aria-selected')), all(app, '.alist2').length, all(app, '.cgrid').length], [['false', 'false', 'false', 'false', 'false', 'true', 'false'], 1, 0]);
-        const tab = all(app, '.atab')[5];
-        const ev = { key: 'ArrowRight', prevented: false, preventDefault() { this.prevented = true; } };
-        tab.fire('keydown', ev);
+        same('up goes to status', selected(), ['tab-status']);
+        tabs[3].fire('keydown', { key: 'ArrowRight', preventDefault() {} });
         await settle();
-        same('the arrow keys move between the tabs: the next one is shown and has the focus, the last one has no next', [ev.prevented, all(app, '.atab').map((b) => b.getAttribute('aria-selected')), all(app, '.sgrid').length], [true, ['false', 'false', 'false', 'false', 'false', 'false', 'true'], 1]);
-        const last = { key: 'ArrowRight', prevented: false, preventDefault() { this.prevented = true; } };
-        all(app, '.atab')[6].fire('keydown', last);
-        same('past the last tab nothing happens', [last.prevented, all(app, '.atab')[6].getAttribute('aria-selected')], [false, 'true']);
-        all(app, '.atab')[6].fire('keydown', { key: 'ArrowLeft', preventDefault() {} });
-        await settle();
-        same('and back', all(app, '.atab').map((b) => b.getAttribute('aria-selected')), ['false', 'false', 'false', 'false', 'false', 'true', 'false']);
+        same('and back', selected(), ['tab-chat']);
         await section(app, 'Maps');
         same('Maps again: its list is asked for again, from the first tab', [all(app, '.arow').length, all(app, '.chip.on').map((c) => c.textContent)], [2, ['Waiting (2)']]);
         same('every call of all these changes was a read', w.calls.filter((c) => c.method !== 'GET').length, 0);
@@ -584,8 +583,8 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
     {
         const w = world();
         const { app, page } = await open(w);
-        same('admin page: the section registry holds the seven sections', page.sections(), ['maps', 'chat', 'bots', 'rooms', 'analytics', 'log', 'status']);
-        same('admin page: the title once, and the Maps tab is the chosen one', [texts(app, 'h1'), all(app, '.atab').map((b) => b.getAttribute('aria-selected'))], [['Admin'], ['true', 'false', 'false', 'false', 'false', 'false', 'false']]);
+        same('admin page: the section registry holds the eight sections', page.sections(), ['overview', 'rooms', 'bots', 'status', 'chat', 'maps', 'analytics', 'log']);
+        same('admin page: the title once, and the Maps tab is the chosen one', [texts(app, 'h1'), all(app, '.atab').map((b) => b.getAttribute('aria-selected'))], [['Admin'], ['false', 'false', 'false', 'false', 'false', 'true', 'false', 'false']]);
         same('admin page: four tabs with their counts, the first chosen', [texts(app, '.chip'), all(app, '.chip').map((c) => c.className.indexOf(' on') > 0)], [['Waiting (2)', 'Approved (1)', 'Declined (1)', 'Taken down (1)'], [true, false, false, false]]);
         check('admin page: no link anywhere (no navigation, nothing that leads out)', all(app, 'a').length === 0);
         same('admin page: the lead of the tab and its foot', [texts(app, '.alead'), texts(app, '.qfoot')], [['Maps players sent that wait for you. Approve puts a map in the lobby list.'], ['Declining asks for a short reason that the maker can read. Nothing is deleted.']]);
@@ -1781,7 +1780,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
             // Stop (the fake server forgets the match, as the real one does)
             w.bots.matches = w.bots.matches.filter((m) => m.id !== 'm2');
             await press(app, 'Stop', 1);
-            same('the badge follows the number of matches that go', [texts(app, '.atab .cnt'), texts(app, '.b-run .cap')], [['2', '3'], ['3 running, 80 at once at the most']]);
+            same('the badge follows the number of matches that go', [texts(app, '.atab .cnt'), texts(app, '.b-run .cap')], [['3', '2'], ['3 running, 80 at once at the most']]);
             same('Stop sends one call for that match (its own name, never the room\'s) and asks the lists again', [posts(w).map((c) => c.url), posts(w)[0].body, w.calls.filter((c) => c.method === 'GET').map((c) => c.url)], [['/admin/api/bot-matches/m2/stop'], {}, ['/admin/api/bot-matches', '/admin/api/bot-schedules']]);
             // Stop all asks first
             w.calls.length = 0;
@@ -1809,7 +1808,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
             same('the words under the number of matches follow the server\'s number, not a constant of the page', [texts(f.app, '.b-now .f .fh').filter((t) => /run at once/.test(t))], [['Any number up to 10,000. 8 run at once; the rest wait and start as each one ends, and people’s matches always come first. 30 an hour are kept as replays; the others are played but not kept (watch them live while they run).']]);
             const big = await opened({ bots: Object.assign(botWorld(), { cap: 120 }) });
             same('... 120 in another world', [texts(big.app, '.b-now .f .fh').filter((t) => /run at once/.test(t)).map((t) => t.slice(0, 50)), texts(big.app, '.b-run .cap')], [['Any number up to 10,000. 120 run at once; the rest'], ['4 running, 120 at once at the most']]);
-            same('and the badge says 8, in words on the select', [texts(f.app, '.atab .cnt'), all(f.app, 'option').map((o) => o.textContent)[2]], [['2', '8'], 'Bot matches (8 running)']);
+            same('and the badge says 8', texts(f.app, '.atab .cnt'), ['8', '2']);
             const noReplays = await opened({ bots: Object.assign(botWorld(), { replays: false }) });
             same('a server that keeps no replays: Start is off and the line says why', [all(noReplays.app, '.b-now .startrow .btn')[0].disabled, texts(noReplays.app, '.b-now .msg.bad')], [true, ['This server keeps no replays, so it plays no bot matches: a match that nobody could look at again is not played.']]);
         }
@@ -2074,7 +2073,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
             same('the bar is how many of the batch have ended, and the line under it says done, running, kept as replays, when the next start comes (or what holds it) and who started it', [all(app, '.b-run .bq .meter i').map((i) => i.style.width), all(app, '.b-run .bq .bs').map((n) => n.textContent)],
                 [['31%', '0%'], ['312 done, 4 running, 30 kept as replays · next start in 6 min · Start now by basil · map the rotation', '0 done, 0 running, 0 kept as replays · its time has come: it waits for a free place · schedule Evening swarm · map <b>Loud</b>']]);
             same('a batch row has one button, Stop the rest (a start that waits is never a row of its own)', [all(app, '.b-run .bq').map((r) => r.querySelectorAll('button').map((b) => b.textContent)), all(app, '.b-run .bwait').length, all(app, '.b-run .brow.wait').length], [[['Stop the rest'], ['Stop the rest']], 0, 0]);
-            same('the places and the badge count the matches that go, not the starts that wait; Stop all counts both', [texts(app, '.b-run .cap'), texts(app, '.atab .cnt'), button(app, 'Stop all 672').length], [['4 running, 80 at once at the most'], ['2', '4'], 1]);
+            same('the places and the badge count the matches that go, not the starts that wait; Stop all counts both', [texts(app, '.b-run .cap'), texts(app, '.atab .cnt'), button(app, 'Stop all 672').length], [['4 running, 80 at once at the most'], ['4', '2'], 1]);
             same('every name of a batch that came from the server is marked as typed text, and no markup is made of it', [all(app, '.b-run .bq [data-untrusted]').map((n) => n.textContent)], [['basil', 'the rotation', 'Evening swarm', '<b>Loud</b>']]);
             noMarkup('Running with a batch whose map is markup', app);
             same('the note says that a queue does not survive a restart', texts(app, '.b-run .note').filter((t) => /A queue is lost if the server restarts: a schedule is not\./.test(t)).length, 1);

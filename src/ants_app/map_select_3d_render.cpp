@@ -1,3 +1,4 @@
+#include "ants_app/chat_mentions.hpp"
 #include "ants_app/map_select_3d.hpp"
 
 #include <algorithm>
@@ -660,8 +661,10 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
         const size_t start_line = wrapped.size() > static_cast<size_t>(max_lines)
             ? (wrapped.size() - static_cast<size_t>(max_lines)) : 0u;
         int32_t cy = feed_r.bottom() - 4 - static_cast<int32_t>(wrapped.size() - start_line) * line_h;
+        const auto& local_name = room_.my_seat < room_.seats.size() && !room_.seats[room_.my_seat].name.empty()
+            ? room_.seats[room_.my_seat].name : player_name_;
         for (size_t i = start_line; i < wrapped.size(); ++i) {
-            renderer.draw_text_squeezed(wrapped[i].text, feed_r.x + 7, cy, wrapped[i].color, FontSize::Px12, feed_inner_w);
+            draw_chat_line(renderer, wrapped[i].text, feed_r.x + 7, cy, wrapped[i].color, local_name, feed_inner_w);
             cy += line_h;
         }
         renderer.clear_clip_rect();
@@ -1028,18 +1031,14 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
                                 time_pill.y + (time_pill.h - font_cell_height(FontSize::Px12)) / 2,
                                 kTextPrimary, FontSize::Px12, time_pill.w - 8);
 
-    // Row 4: Fog of War (Off | On | Explored)
+    // Row 4: Fog of War (Off | On)
     const int32_t f_ty = lay.rule_fog_row.y + (lay.rule_fog_row.h - font_cell_height(FontSize::Px12)) / 2;
     renderer.draw_text("Fog of War", lay.rule_fog_row.x, f_ty, kTextSecondary, FontSize::Px12);
     draw_pill_btn(renderer, lay.btn_fog_off, "Off", !fog_of_war_,
                   hovered_.kind == HitKind::FogOff, pressed_.kind == HitKind::FogOff,
                   can_change_rules(), kEmeraldRim, FontSize::Px12);
-    draw_pill_btn(renderer, lay.btn_fog_on, "On", fog_of_war_ && !explored_start_,
+    draw_pill_btn(renderer, lay.btn_fog_on, "On", fog_of_war_,
                   hovered_.kind == HitKind::FogOn, pressed_.kind == HitKind::FogOn,
-                  can_change_rules(), kEmeraldRim, FontSize::Px12);
-
-    draw_pill_btn(renderer, lay.btn_explored, "Explored", explored_start_,
-                  hovered_.kind == HitKind::FogExplored, pressed_.kind == HitKind::FogExplored,
                   can_change_rules(), kEmeraldRim, FontSize::Px12);
 
     // Row 5: Ambience (local 3D atmosphere selector: Daylight .. Snow Storm)
@@ -1115,8 +1114,33 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
     if (locked_ || lobby_meta_.starting) start_lbl = "STARTING...";
     else if (toggle) start_lbl = lobby_meta_.seats[room_.my_seat].is_ready ? "Ready (Click to Unready)" : "Ready Up";
     else if (is_guest()) start_lbl = "WAITING FOR HOST...";
-    draw_emerald_start_btn(renderer, lay.btn_start, start_lbl, start_glow_,
+    else if (lobby_meta_.lobby && std::any_of(lobby_meta_.seats.begin(), lobby_meta_.seats.end(),
+             [](const LobbySeatMeta& seat) { return seat.needs_ready && !seat.is_ready; })) {
+        start_lbl = "NUDGE PLAYERS";
+    }
+    const float glow = ready_pulsing()
+        ? 0.5f + 0.5f * std::cos(static_cast<float>(clock_ms_ - ready_reminder_ms_) * 0.008f) : start_glow_;
+    draw_emerald_start_btn(renderer, lay.btn_start, start_lbl, glow,
                            pressed_.kind == HitKind::StartMatch, can_start_match() || toggle, pulse);
+
+    if (ready_pulsing()) {
+        const auto gold = lerp_color({255, 159, 15, 255}, {255, 232, 100, 255}, glow);
+        const auto& b = lay.btn_start;
+        for (int pad = 1; pad <= 9; ++pad) {
+            const auto alpha = static_cast<uint8_t>(pad <= 2 ? 255 : static_cast<float>(10 - pad) * (8.0f + 16.0f * glow));
+            renderer.draw_rect(b.x - pad, b.y - pad, b.w + 2 * pad, b.h + 2 * pad, with_alpha(gold, alpha));
+        }
+
+        const int32_t w = std::min(420, std::max(32, canvas_w - 24));
+        const int32_t x = (canvas_w - w) / 2;
+        const int32_t y = lay.header_bar.y;
+        renderer.fill_rect(x - 3, y - 3, w + 6, 48, ColorRGBA{43, 23, 4, 245});
+        renderer.fill_rect(x, y, w, 42, gold);
+        renderer.draw_rect(x + 2, y + 2, w - 4, 38, ColorRGBA{255, 248, 189, 220});
+        const std::string alert = "Host nudged you - click READY!";
+        const int32_t tw = std::min(w - 20, renderer.get_text_width(alert, FontSize::Px20));
+        renderer.draw_text_squeezed(alert, x + (w - tw) / 2, y + 11, ColorRGBA{46, 23, 0, 255}, FontSize::Px20, tw);
+    }
 
     // 7. Ambience dropdown popover and Custom Colony Color Popover overlay when active
     if (lighting_menu_open_ && can_change_lighting()) {

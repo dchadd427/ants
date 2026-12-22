@@ -1262,6 +1262,7 @@ antsRefreshCustomChords();
 function antsResetWebGamePrefs() {
     try {
         if (typeof antsLock !== 'undefined' && antsLock && antsLock.set) antsLock.set(true);
+        if (window.antsVirtualPad) window.antsVirtualPad.set(false);
         if (typeof antsTouchKeys !== 'undefined' && antsTouchKeys && antsTouchKeys.set) antsTouchKeys.set(true);
         if (window.AntsShapes && typeof antsPickShape === 'function') antsPickShape(window.AntsShapes.AUTO);
         if (typeof window.antsPickWebResolution === 'function') {

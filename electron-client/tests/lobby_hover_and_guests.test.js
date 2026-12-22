@@ -947,7 +947,7 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
       extractFunctionSource(APP_SRC, 'sendCustomPresence'),
       extractFunctionSource(APP_SRC, 'sendHubPresence'),
       extractAsyncOrSyncFn(APP_SRC, 'launchFromLobby'),
-      extractFunctionSource(APP_SRC, 'openViewer'),
+      extractAsyncOrSyncFn(APP_SRC, 'openViewer'),
       extractAsyncOrSyncFn(APP_SRC, 'spectateLiveMatch'),
       'this.out = { openViewer, launchFromLobby, spectateLiveMatch, sendHubPresence };',
     ].join('\n'),

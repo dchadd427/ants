@@ -125,6 +125,17 @@ struct HudFixture {
 
     int32_t sx(int32_t wx) const { return hud.layout().view().x + (wx - cam.world_x); }
     int32_t sy(int32_t wy) const { return hud.layout().view().y + (wy - cam.world_y); }
+    bool highlighted(const RecordingRenderer& rec, TileCoord tile) const {
+        auto outline = [&](int inset, int green, int blue) {
+            return std::any_of(rec.rects.begin(), rec.rects.end(), [&](const auto& rect) {
+                return !rect.filled && rect.x == tile_sx(tile.x) - TILE_SIZE / 2 + inset &&
+                       rect.y == tile_sy(tile.y) - TILE_SIZE / 2 + inset &&
+                       rect.color.r == 255 && rect.color.g == green && rect.color.b == blue;
+            });
+        };
+        return outline(1, 255, 255) && outline(5, 215, 0);
+    }
+
     int32_t tile_sx(int32_t tx) const { return sx(tx * TILE_SIZE + TILE_SIZE / 2); }
     int32_t tile_sy(int32_t ty) const { return sy(ty * TILE_SIZE + TILE_SIZE / 2); }
 
@@ -338,7 +349,7 @@ int main(int argc, char* argv[]) {
         };
         f.step_ticks(900, all_planted);
         ASSERT_TRUE(all_planted());
-        // Both Bombers survived (farthest-first planting prevented self-detonation).
+        // Both Bombers survived.
         ASSERT_GT(f.sim.get_unit(b1).hp, 0u);
         ASSERT_GT(f.sim.get_unit(b2).hp, 0u);
     } TEST_END();
@@ -370,6 +381,314 @@ int main(int argc, char* argv[]) {
         };
         f.step_ticks(900, all_four);
         ASSERT_TRUE(all_four());
+    } TEST_END();
+
+    TEST_CASE("2.4 Swimmer reverse drag builds from shore and skips finished bridges") {
+        HudFixture f;
+        for (int x = 20; x <= 25; ++x) {
+            for (int y = 18; y <= 22; ++y) f.sim.set_terrain(x, y, TERRAIN_WATER);
+        }
+        const auto id = f.sim.spawn_unit(0, AntType::Swimmer, {18, 20});
+        f.sim.tick();
+        f.hud.set_selected_ant_ids({id});
+        f.right_drag_tiles({{22, 20}, {19, 20}});
+        ASSERT_EQ(f.sink.commands.size(), 1u);
+        ASSERT_EQ(f.sink.commands.front().tile_x, 20);
+        ASSERT_EQ(f.hud.special_queue().jobs().front().pending_tiles,
+                  (std::vector<TileCoord>{{21, 20}, {22, 20}}));
+        f.step_ticks(1500, [&] { return !f.hud.has_active_special_queue(); });
+        for (int x = 20; x <= 22; ++x) ASSERT_TRUE(f.sim.grid().get_cell({x, 20}).has_completed_bridge());
+        f.right_drag_tiles({{20, 20}, {22, 20}});
+        ASSERT_EQ(f.sink.commands.size(), 3u);
+    } TEST_END();
+
+    TEST_CASE("Boxed-in idle Bomber steps south onto the next planned tile and finishes the sweep") {
+        HudFixture f;
+        f.sim.set_terrain(20, 19, TERRAIN_OBSTACLE);
+        const auto id = f.sim.spawn_unit(0, AntType::Bomber, {20, 20});
+        ASSERT_TRUE(f.sim.plant_bomb(id, {19, 20}, true));
+        ASSERT_TRUE(f.sim.plant_bomb(id, {21, 20}, true));
+        f.sim.tick();
+        ASSERT_EQ(f.sim.get_unit(id).state, UnitState::Idle);
+        f.hud.set_selected_ant_ids({id});
+        f.right_drag_tiles({{20, 20}, {20, 22}});
+        ASSERT_TRUE(f.hud.has_active_special_queue());
+        ASSERT_EQ(f.hud.special_queue().jobs().front().pending_tiles.front(), (TileCoord{20, 20}));
+        ASSERT_EQ(f.sink.commands.size(), 1u);
+        ASSERT_EQ(f.sink.commands.front().type, CommandType::GroupMove);
+        ASSERT_EQ(f.sink.commands.front().tile_x, 20);
+        ASSERT_EQ(f.sink.commands.front().tile_y, 21);
+        for (int y = 20; y <= 22; ++y) {
+            f.step_ticks(120, [&] { return f.sim.has_bomb_at({20, y}); });
+            ASSERT_TRUE(f.sim.has_bomb_at({20, y}));
+        }
+        f.step_ticks(60, [&] { return !f.hud.has_active_special_queue(); });
+        ASSERT_FALSE(f.hud.has_active_special_queue());
+        ASSERT_GT(f.sink.commands.size(), 1u);
+        ASSERT_EQ(f.sink.commands[1].type, CommandType::GroupSpecial);
+        ASSERT_EQ(f.sink.commands[1].tile_y, 20);
+    } TEST_END();
+
+    TEST_CASE("2.5 Bomber retreats along a vertical dead end without sealing the middle") {
+        HudFixture f;
+        for (int y = 19; y <= 21; ++y) {
+            f.sim.set_terrain(19, y, TERRAIN_OBSTACLE);
+            f.sim.set_terrain(21, y, TERRAIN_OBSTACLE);
+        }
+        f.sim.set_terrain(20, 18, TERRAIN_OBSTACLE);
+        const auto id = f.sim.spawn_unit(0, AntType::Bomber, {20, 23});
+        f.sim.tick();
+        f.hud.set_selected_ant_ids({id});
+        f.right_drag_tiles({{20, 21}, {20, 19}});
+        f.step_ticks(1200, [&] { return !f.hud.has_active_special_queue(); });
+        std::vector<TileCoord> planted;
+        for (const auto& cmd : f.sink.commands) {
+            if (cmd.type == CommandType::GroupSpecial) planted.push_back({cmd.tile_x, cmd.tile_y});
+        }
+        ASSERT_EQ(planted, (std::vector<TileCoord>{{20, 19}, {20, 20}, {20, 21}}));
+        for (int y = 19; y <= 21; ++y) {
+            ASSERT_TRUE(f.sim.has_bomb_at({20, y}));
+        }
+        ASSERT_GT(f.sim.get_unit(id).hp, 0u);
+    } TEST_END();
+
+    TEST_CASE("2.6 Repainting pending tiles preserves unrelated work and the current assignment") {
+        HudFixture f;
+        const auto id = f.sim.spawn_unit(0, AntType::Fire, {18, 23});
+        f.sim.tick();
+        f.hud.set_selected_ant_ids({id});
+        f.right_drag_tiles({{18, 19}, {22, 19}});
+        f.right_drag_tiles({{20, 19}, {21, 19}});
+        ASSERT_EQ(f.hud.special_queue().jobs().front().pending_tiles,
+                  (std::vector<TileCoord>{{19, 19}, {22, 19}}));
+        f.click_tile(19, 19, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
+        ASSERT_EQ(f.hud.special_queue().pending_tile_count(), 2u);
+        ASSERT_EQ(f.sink.commands.size(), 1u);
+        f.step_ticks(800, [&] { return !f.hud.has_active_special_queue(); });
+        ASSERT_EQ(f.sink.commands.size(), 2u);
+        ASSERT_EQ(f.sink.commands.back().tile_x, 22);
+    } TEST_END();
+
+    TEST_CASE("2.7 Fire and Bomber paint takes over after a live food grab") {
+        for (const auto type : {AntType::Fire, AntType::Bomber}) {
+            HudFixture f;
+            FoodObject food;
+            food.col = 21;
+            food.row = 22;
+            food.units = food.remaining = 4;
+            food.value = 25;
+            food.thresholds = {4, 3, 2, 1, 0};
+            food.stage_tiles = {369, 370, 371, 372, 0x7FFE};
+            f.sim.grid_mut().add_food_object(std::move(food));
+            const auto id = f.sim.spawn_unit(0, type, {19, 22});
+            f.sim.issue_move_order(id, {21, 22});
+            f.step_ticks(100, [&] { return f.sim.get_unit(id).loco_action == AntUnit::kActionHarvest; });
+            ASSERT_EQ(f.sim.get_unit(id).loco_action, AntUnit::kActionHarvest);
+            f.hud.set_selected_ant_ids({id});
+            f.right_drag_tiles({{19, 19}, {20, 19}});
+            ASSERT_EQ(f.hud.special_queue().pending_tile_count(), 2u);
+            f.step_ticks(30, [&] { return !f.sink.commands.empty(); });
+            ASSERT_EQ(f.sink.commands.size(), 1u);
+            ASSERT_EQ(f.sink.commands.front().type, CommandType::GroupSpecial);
+            f.step_ticks(800, [&] { return !f.hud.has_active_special_queue(); });
+            for (int x = 19; x <= 20; ++x) {
+                ASSERT_TRUE(type == AntType::Fire ? f.sim.has_fire_at({x, 19}) : f.sim.has_bomb_at({x, 19}));
+            }
+        }
+    } TEST_END();
+
+    TEST_CASE("2.8 Shift box zigzags and Ctrl-click chooses the next actual dispatch") {
+        HudFixture f;
+        const auto id = f.sim.spawn_unit(0, AntType::Fire, {18, 23});
+        f.sim.tick();
+        f.hud.set_selected_ant_ids({id});
+        f.right_drag_tiles({{20, 20}, {18, 18}}, KMOD_LSHIFT);
+        ASSERT_EQ(f.sink.commands.size(), 1u);
+        ASSERT_EQ(f.hud.special_queue().jobs().front().pending_tiles,
+                  (std::vector<TileCoord>{{19, 18}, {20, 18}, {20, 19}, {19, 19},
+                                          {18, 19}, {18, 20}, {19, 20}, {20, 20}}));
+        f.step_ticks(30, [&] { return f.sim.get_unit(id).state == UnitState::Walking; });
+        ASSERT_EQ(f.sim.get_unit(id).state, UnitState::Walking);
+        RecordingRenderer rec;
+        ants::assets::AssetArchive empty_assets;
+        f.hud.render(rec, empty_assets, f.sim.get_world_state(), f.cam);
+        ASSERT_TRUE(f.highlighted(rec, {18, 18}));
+        ASSERT_FALSE(f.highlighted(rec, {19, 18}));
+        f.click_tile(20, 20, SDL_BUTTON_LEFT, KMOD_LCTRL);
+        rec.clear_records();
+        f.hud.render(rec, empty_assets, f.sim.get_world_state(), f.cam);
+        ASSERT_TRUE(f.highlighted(rec, {20, 20}));
+        ASSERT_FALSE(f.highlighted(rec, {18, 18}));
+        const auto& job = f.hud.special_queue().jobs().front();
+        ASSERT_EQ(job.pending_tiles.front(), (TileCoord{18, 18}));
+        ASSERT_EQ(job.squad.front().tile, (TileCoord{20, 20}));
+        ASSERT_EQ(f.sink.commands.size(), 2u);
+        ASSERT_EQ(f.sink.commands.back().tile_x, 20);
+        ASSERT_EQ(f.sink.commands.back().tile_y, 20);
+    } TEST_END();
+
+    TEST_CASE("Ctrl-right-click erases one pending tile or redirects a walking Bomber") {
+        HudFixture f;
+        const auto id = f.sim.spawn_unit(0, AntType::Bomber, {18, 16});
+        f.sim.tick();
+        f.hud.set_selected_ant_ids({id});
+        f.right_drag_tiles({{18, 20}, {20, 20}});
+        f.step_ticks(30, [&] { return f.sim.get_unit(id).state == UnitState::Walking; });
+        ASSERT_EQ(f.sim.get_unit(id).state, UnitState::Walking);
+        f.click_tile(19, 20, SDL_BUTTON_RIGHT, KMOD_LCTRL);
+        ASSERT_EQ(f.sink.commands.size(), 1u);
+        ASSERT_EQ(f.hud.special_queue().pending_tile_count(), 2u);
+        f.click_tile(18, 20, SDL_BUTTON_RIGHT, KMOD_LCTRL);
+        ASSERT_EQ(f.sink.commands.size(), 2u);
+        ASSERT_EQ(f.sink.commands.back().type, CommandType::GroupSpecial);
+        ASSERT_EQ(f.sink.commands.back().tile_x, 20);
+        f.step_ticks(400, [&] { return !f.hud.has_active_special_queue(); });
+        ASSERT_FALSE(f.hud.has_active_special_queue());
+        ASSERT_FALSE(f.sim.has_bomb_at({18, 20}));
+        ASSERT_FALSE(f.sim.has_bomb_at({19, 20}));
+        ASSERT_TRUE(f.sim.has_bomb_at({20, 20}));
+    } TEST_END();
+
+    TEST_CASE("Ctrl-right-click cancels the last walking order") {
+        HudFixture f;
+        const auto id = f.sim.spawn_unit(0, AntType::Bomber, {18, 16});
+        f.sim.tick();
+        f.hud.set_selected_ant_ids({id});
+        f.right_drag_tiles({{18, 20}, {19, 20}});
+        f.step_ticks(30, [&] { return f.sim.get_unit(id).state == UnitState::Walking; });
+        ASSERT_EQ(f.sim.get_unit(id).state, UnitState::Walking);
+        f.click_tile(19, 20, SDL_BUTTON_RIGHT, KMOD_LCTRL);
+        f.click_tile(18, 20, SDL_BUTTON_RIGHT, KMOD_LCTRL);
+        ASSERT_FALSE(f.hud.has_active_special_queue());
+        ASSERT_EQ(f.sink.commands.back().type, CommandType::GroupMove);
+        f.step_ticks(200, [] { return false; });
+        ASSERT_FALSE(f.sim.has_bomb_at({18, 20}));
+        ASSERT_FALSE(f.sim.has_bomb_at({19, 20}));
+    } TEST_END();
+
+    TEST_CASE("2.9 Bomber plants the middle first when both corridor ends are exits") {
+        HudFixture f;
+        for (int y = 19; y <= 21; ++y) {
+            f.sim.set_terrain(19, y, TERRAIN_OBSTACLE);
+            f.sim.set_terrain(21, y, TERRAIN_OBSTACLE);
+        }
+        const auto id = f.sim.spawn_unit(0, AntType::Bomber, {20, 23});
+        f.sim.tick();
+        f.hud.set_selected_ant_ids({id});
+        f.right_drag_tiles({{20, 19}, {20, 21}});
+        ASSERT_EQ(f.sink.commands.size(), 1u);
+        ASSERT_EQ(f.sink.commands.front().tile_y, 20);
+        ASSERT_EQ(f.hud.special_queue().jobs().front().pending_tiles,
+                  (std::vector<TileCoord>{{20, 19}, {20, 21}}));
+
+        RecordingRenderer rec;
+        ants::assets::AssetArchive empty_assets;
+        f.step_ticks(30, [&] { return f.sim.get_unit(id).state == UnitState::Walking; });
+        ASSERT_EQ(f.sim.get_unit(id).state, UnitState::Walking);
+        f.hud.render(rec, empty_assets, f.sim.get_world_state(), f.cam);
+        ASSERT_TRUE(f.highlighted(rec, {20, 20}));
+        ASSERT_FALSE(f.highlighted(rec, {20, 19}));
+
+        f.step_ticks(200, [&] { return f.sim.get_unit(id).state == UnitState::PlantingBomb; });
+        ASSERT_EQ(f.sim.get_unit(id).state, UnitState::PlantingBomb);
+        rec.clear_records();
+        f.hud.render(rec, empty_assets, f.sim.get_world_state(), f.cam);
+        ASSERT_FALSE(f.highlighted(rec, {20, 20}));
+        ASSERT_TRUE(f.highlighted(rec, {20, 19}));
+    } TEST_END();
+
+    TEST_CASE("2.10 Swimmer completes a water box without losing occupied tiles") {
+        HudFixture f;
+        for (int x = 19; x <= 21; ++x) {
+            for (int y = 19; y <= 21; ++y) f.sim.set_terrain(x, y, TERRAIN_WATER);
+        }
+        const auto id = f.sim.spawn_unit(0, AntType::Swimmer, {20, 20});
+        f.sim.tick();
+        f.hud.set_selected_ant_ids({id});
+        f.right_drag_tiles({{19, 19}, {21, 21}}, KMOD_LSHIFT);
+        bool exited_water = false;
+        f.step_ticks(2400, [&] {
+            exited_water |= f.sim.get_unit(id).state == UnitState::ExitingWater;
+            return !f.hud.has_active_special_queue();
+        });
+        ASSERT_TRUE(exited_water);
+        ASSERT_FALSE(f.hud.has_active_special_queue());
+        for (const auto tile : rasterize_tile_rect({19, 19}, {21, 21})) {
+            ASSERT_TRUE(f.sim.grid().get_cell(tile).has_completed_bridge());
+        }
+    } TEST_END();
+
+    TEST_CASE("2.11 Damage cancels the paint order even after recovery") {
+        HudFixture f;
+        const auto id = f.sim.spawn_unit(0, AntType::Bomber, {20, 16});
+        f.sim.tick();
+        f.hud.set_selected_ant_ids({id});
+        f.right_drag_tiles({{19, 20}, {21, 20}});
+        ASSERT_TRUE(f.hud.has_active_special_queue());
+        ASSERT_TRUE(f.sim.set_unit_hp_for_scenario(id, f.sim.get_unit(id).hp - 1));
+        f.step_ticks(1, [] { return false; });
+        ASSERT_FALSE(f.hud.has_active_special_queue());
+        f.step_ticks(300, [] { return false; });
+        ASSERT_EQ(f.sink.commands.size(), 1u);
+    } TEST_END();
+
+    TEST_CASE("2.11b Engagement removes only the affected squad member before damage") {
+        HudFixture f;
+        const auto first = f.sim.spawn_unit(0, AntType::Fire, {18, 16});
+        const auto second = f.sim.spawn_unit(0, AntType::Fire, {21, 16});
+        f.sim.tick();
+        f.hud.set_selected_ant_ids({first, second});
+        f.right_drag_tiles({{18, 20}, {21, 20}});
+        f.sim.get_unit(first).engaged = true;
+        f.sim.tick();
+        f.hud.tick_special_queue(f.sim);
+        ASSERT_TRUE(f.hud.has_active_special_queue());
+        const auto& squad = f.hud.special_queue().jobs().front().squad;
+        ASSERT_EQ(squad.size(), 1u);
+        ASSERT_EQ(squad.front().ant_id, second);
+    } TEST_END();
+
+    TEST_CASE("2.12 Open bomb box backs out one row at a time without perimeter laps") {
+        for (const TileCoord start : {TileCoord{20, 16}, TileCoord{20, 23}, TileCoord{16, 19}, TileCoord{23, 20}}) {
+            HudFixture f;
+            const auto id = f.sim.spawn_unit(0, AntType::Bomber, start);
+            f.sim.tick();
+            f.hud.set_selected_ant_ids({id});
+            f.right_drag_tiles({{18, 18}, {21, 21}}, KMOD_LSHIFT);
+            auto expected = rasterize_tile_rect({18, 18}, {21, 21});
+            if (start.y < 20) {
+                for (auto& t : expected) t.y = 39 - t.y;
+            }
+            if (start.x > 21) {
+                for (auto& t : expected) t.x = 39 - t.x;
+            }
+            size_t planted = 0;
+            int steps = 0;
+            int longest_leg = 0;
+            TileCoord prev = start;
+            f.step_ticks(2000, [&] {
+                const auto& a = f.sim.get_unit(id);
+                const TileCoord cur{a.pixel_x / 32, a.pixel_y / 32};
+                if (cur != prev) ++steps;
+                prev = cur;
+                if (planted < expected.size() && f.sim.has_bomb_at(expected[planted])) {
+                    if (planted > 0) longest_leg = std::max(longest_leg, steps);
+                    ++planted;
+                    steps = 0;
+                }
+                return !f.hud.has_active_special_queue();
+            });
+            ASSERT_FALSE(f.hud.has_active_special_queue());
+            ASSERT_EQ(planted, 16u);
+            ASSERT_EQ(longest_leg, 1);
+            std::vector<TileCoord> orders;
+            for (const auto& cmd : f.sink.commands) {
+                if (cmd.type == CommandType::GroupSpecial) orders.push_back({cmd.tile_x, cmd.tile_y});
+            }
+            ASSERT_EQ(orders, expected);
+            for (const auto tile : expected) ASSERT_TRUE(f.sim.has_bomb_at(tile));
+            ASSERT_GT(f.sim.get_unit(id).hp, 0u);
+        }
     } TEST_END();
 
     TEST_CASE("3.1 Legacy interactions preserved: single-tile 2-Bomber move, <=4px jitter, shift-group bomb-jump, mixed rejection") {
@@ -507,6 +826,30 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(f.hud.has_active_special_queue());
     } TEST_END();
 
+    TEST_CASE("4.0 Idle Swimmer highlights the first available water tile") {
+        struct IgnoredSink final : CommandSink {
+            CommandResult submit(const Command&) override { return {}; }
+        } ignored;
+        HudFixture f;
+        f.hud.set_command_sink(&ignored);
+        f.sim.set_terrain(19, 20, TERRAIN_WATER);
+        f.sim.set_terrain(20, 20, TERRAIN_WATER);
+        const auto id = f.sim.spawn_unit(0, AntType::Swimmer, {18, 20});
+        f.sim.tick();
+        f.hud.set_selected_ant_ids({id});
+        f.right_drag_tiles({{19, 20}, {20, 20}});
+        ASSERT_TRUE(f.hud.has_active_special_queue());
+        const auto& job = f.hud.special_queue().jobs().front();
+        ASSERT_FALSE(job.squad.front().dispatched);
+        ASSERT_EQ(job.pending_tiles.front(), (TileCoord{19, 20}));
+        f.sim.set_terrain(19, 20, TERRAIN_WALKABLE);
+        RecordingRenderer rec;
+        ants::assets::AssetArchive empty_assets;
+        f.hud.render(rec, empty_assets, f.sim.get_world_state(), f.cam);
+        ASSERT_FALSE(f.highlighted(rec, {19, 20}));
+        ASSERT_TRUE(f.highlighted(rec, {20, 20}));
+    } TEST_END();
+
     TEST_CASE("4.1 Overlay rendering: zero extra draw calls when idle, clipped preview/queue rects when active (2D & 3D)") {
         HudFixture f;
         const uint32_t f1 = f.sim.spawn_unit(0, AntType::Fire, TileCoord{18, 22});
@@ -538,6 +881,14 @@ int main(int argc, char* argv[]) {
         rec.clear_records();
         f.hud.render(rec, empty_assets, f.sim.get_world_state(), f.cam);
         ASSERT_GT(rec.rects.size(), idle_rects_2d);
+        const auto& job = f.hud.special_queue().jobs().front();
+        ASSERT_EQ(job.squad.size(), 2u);
+        for (const auto& task : job.squad) {
+            ASSERT_TRUE(task.dispatched);
+            ASSERT_TRUE(f.highlighted(rec, task.tile));
+        }
+        ASSERT_EQ(job.pending_tiles.size(), 1u);
+        ASSERT_FALSE(f.highlighted(rec, job.pending_tiles.front()));
 
         // Modern 3D HUD mode renders overlay as well and emits zero overlay clips when cleared.
         f.hud.set_modern_3d_hud(true);

@@ -83,21 +83,15 @@ PotgOverlayLayout compute_potg_overlay_layout(int32_t canvas_w, int32_t canvas_h
     layout.canvas_h = canvas_h;
     if (canvas_w < 320 || canvas_h < 200) return layout;
 
-    const int32_t width = std::min(760, canvas_w - 48);
+    const int32_t width = std::min(440, canvas_w - 16);
     const int32_t left = (canvas_w - width) / 2;
-    constexpr int32_t height = 84;
-    const int32_t top = canvas_h - std::clamp(canvas_h / 16, 28, 48) - height;
-    layout.banner = {left, top, width, height};
-    layout.accent_bar = {left + 2, top + 3, 4, height - 10};
-    layout.progress_track = {left + 2, layout.banner.bottom() - 5, width - 4, 3};
-
-    const int32_t button_w = width >= 640 ? 164 : (width >= 400 ? 104 : 66);
-    layout.skip_btn = {layout.banner.right() - 16 - button_w, top + 22, button_w, 36};
-    const int32_t text_x = left + 20;
-    const int32_t text_w = layout.skip_btn.x - 20 - text_x;
-    layout.eyebrow_box = {text_x, top + 8, text_w, 16};
-    layout.name_box = {text_x, top + 26, text_w, 22};
-    layout.summary_box = {text_x, top + 52, text_w, 18};
+    layout.banner = {left, 6, width, 38};
+    layout.accent_bar = {left + 2, 9, 3, 28};
+    layout.progress_track = {left + 2, 40, width - 4, 2};
+    const int32_t side = width >= 400 ? 110 : 72;
+    layout.skip_btn = {left + width - side, 8, side - 4, 30};
+    layout.name_box = {left + 9, 8, side - 10, 30};
+    layout.eyebrow_box = {left + side, 8, width - 2 * side, 30};
     return layout;
 }
 
@@ -165,35 +159,15 @@ void render_potg_overlay_3d(IRenderer& r, const PotgOverlayState& state, const P
     r.fill_rect(bar.right(), bar.y, 4, bar.h, with_alpha(team, 48));
     r.fill_rect(bar.right() + 4, bar.y, 6, bar.h, with_alpha(team, 20));
 
-    std::string eyebrow = "PLAY OF THE GAME";
-    if (!state.clock_label.empty()) eyebrow += kSeparator + state.clock_label;
-    draw_label(r, entering(layout.eyebrow_box), eyebrow, FontSize::Px12, kGold);
-    auto name = entering(layout.name_box);
-    const int32_t dot_y = name.y + (name.h - 8) / 2;
-    r.fill_rect(name.x - 2, dot_y - 2, 12, 12, with_alpha(team, 44));
-    r.fill_rect(name.x, dot_y, 8, 8, team);
-    name.x += 16;
-    name.w -= 16;
-    draw_label(r, name, state.player_name, FontSize::Px18, kTextPrimary);
-    const auto summary_font = r.get_text_width(state.summary_line, FontSize::Px14) < layout.summary_box.w
-        ? FontSize::Px14 : FontSize::Px12;
-    draw_label(r, entering(layout.summary_box), state.summary_line, summary_font, kTextSecondary);
+    draw_label(r, layout.eyebrow_box, "PLAY OF THE GAME", FontSize::Px14, kGold, true);
+    draw_label(r, entering(layout.name_box), state.slow_motion ? "SLOW-MO" : state.player_name,
+               FontSize::Px12, kTextSecondary, true);
 
     const auto& track = layout.progress_track;
     r.fill_rect(track.x, track.y, track.w, track.h, with_alpha(team, 58));
     const float progress = std::clamp(state.progress, 0.0f, 1.0f);
     const int32_t filled = static_cast<int32_t>(std::lround(static_cast<float>(track.w) * progress));
     if (filled > 0) r.fill_rect(track.x, track.y, filled, track.h, kGold);
-    if (state.slow_motion) {
-        const auto& skip = layout.skip_btn;
-        const LayoutRect pill{skip.x + (skip.w - 72) / 2, skip.bottom() + 2, 72, 16};
-        constexpr std::array<int32_t, 8> pill_insets{{5, 3, 2, 1, 1, 0, 0, 0}};
-        for (int32_t row = 0; row < pill.h; ++row) {
-            const int32_t pad = pill_insets[static_cast<size_t>(std::min(row, pill.h - 1 - row))];
-            r.fill_rect(pill.x + pad, pill.y + row, pill.w - 2 * pad, 1, with_alpha(kGold, 42));
-        }
-        draw_label(r, pill, "SLOW-MO", FontSize::Px12, kGold, true);
-    }
     draw_skip(r, layout.skip_btn, state);
 }
 

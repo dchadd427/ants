@@ -1,3 +1,4 @@
+#include "ants_app/chat_mentions.hpp"
 #include "ants_app/hub_chat_panel_3d.hpp"
 
 #include <algorithm>
@@ -924,7 +925,7 @@ void HubChatPanel3D::render_panel(IRenderer& renderer, const LayoutRect& bounds,
                 }
                 if (!vr.body.empty()) {
                     const int32_t rem_w = std::max(24, lay.feed.right() - x - pad_x);
-                    renderer.draw_text_squeezed(vr.body, x, y, vr.body_col, FontSize::Px12, rem_w);
+                    draw_chat_line(renderer, vr.body, x, y, vr.body_col, account_.display_name, rem_w);
                 }
             }
             y += line_h + vr.extra_gap_after;

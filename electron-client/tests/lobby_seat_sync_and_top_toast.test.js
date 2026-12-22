@@ -424,6 +424,7 @@ function makeLobbyHarness(opts = {}) {
       extractFunctionSource(APP_SRC, 'applyServerRoomToState'),
       extractFunctionSource(APP_SRC, 'restoreWebLobbyAfterPlay'),
       extractFunctionSource(APP_SRC, 'handleReturnToHeldRoom'),
+      extractFunctionSource(APP_SRC, 'clearWebReturn'),
       extractFunctionSource(APP_SRC, 'connectLobbyClient'),
       extractFunctionSource(APP_SRC, 'swapCustomColors'),
       extractFunctionSource(APP_SRC, 'swapPendingPlanSeats'),
@@ -620,6 +621,18 @@ test('Issue #101 (Race & Rate Limit): stale server room echoes never clobber in-
   assert.equal(h.state.lobby.pendingPlan, null);
 });
 
+test('solo host starts the server plan even before bot seats render', async () => {
+  const h = makeLobbyHarness({ connected: false });
+  await h.out.connectLobbyClient({ code: 'room-1', visibility: 'public', isJoining: false });
+  const client = h.createdClients[0];
+  client.status = 'online';
+  client.room = h.state.lobby.serverRoom = makeRoomMsg({ plan: [0, 2, 0, 0] });
+  h.state.lobby.seats = [{ role: 'you' }, { role: 'open' }, { role: 'open' }, { role: 'open' }];
+  await h.out.launchFromLobby();
+  assert.equal(client.started, 1);
+  assert.equal(client.left, false);
+});
+
 test('Issue #101 (Rematch Return): returning to reopened 3-bot lobby never overwrites server plan with default seats', async () => {
   // 1. Reopened room on server (created: false) with 3 bots, isPublic: false, while local client starts with default seats & visibility 'public'
   const h = makeLobbyHarness({
@@ -672,6 +685,11 @@ test('Issue #101 (Rematch Return): returning to reopened 3-bot lobby never overw
   // and keeps START GAME disabled / blocks accidental offline-solo fallback during reconnect (Issue #476)!
   const h3 = makeLobbyHarness({ connected: false });
   h3.state.activeView = 'lobby';
+  let held = JSON.stringify({ c: 'room-3', k: 'ef'.repeat(16) });
+  h3.sandbox.window.sessionStorage = {
+    getItem: () => held,
+    removeItem: () => { held = null; },
+  };
   await h3.out.connectLobbyClient({
     code: 'room-3',
     visibility: 'invite',
@@ -682,6 +700,7 @@ test('Issue #101 (Rematch Return): returning to reopened 3-bot lobby never overw
     allowRetry: true,
   });
   assert.equal(h3.createdClients.length, 1);
+  assert.equal(h3.createdClients[0].cfg.keyOnly, true);
   assert.equal(h3.createdClients[0].cfg.join, true);
   assert.match(h3.createdClients[0].cfg.url, /\/ws\/s2$/);
   h3.createdClients[0].emit('refused', { reason: h3.NET.REJECT.MatchRunning });
@@ -690,6 +709,14 @@ test('Issue #101 (Rematch Return): returning to reopened 3-bot lobby never overw
   assert.equal(h3.createdClients.length, 2, 'MatchRunning retry reconnects after 900ms');
   assert.equal(h3.createdClients[1].cfg.join, true, 'retry must preserve isJoining: true so Web handoff never creates an empty room');
   assert.match(h3.createdClients[1].cfg.url, /\/ws\/s2$/, 'retry must preserve shard wsPath');
+  h3.createdClients[1].emit('refused', { reason: h3.NET.REJECT.NoSuchRoom });
+  h3.clock.advance(950);
+  assert.deepEqual(h3.createdClients[2].cfg.key, h3.createdClients[0].cfg.key);
+  assert.equal(h3.createdClients[2].cfg.keyOnly, true);
+  assert.equal(h3.createdClients[2].cfg.join, true);
+  assert.ok(held);
+  h3.createdClients[2].emit('welcome', { seat: 0, created: false });
+  assert.equal(held, null);
 });
 
 test('Issue #476 & #101: host handover of a public room-12 keeps room-12 public (never rotates to p12-<rand>), while a never-public private room-12 still rotates', async () => {

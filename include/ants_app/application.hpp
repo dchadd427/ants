@@ -375,6 +375,8 @@ public:
     /// The keys, the text and the mouse of the start menu (what the event loop does with an event while the menu is up; public for the tests)
     void handle_menu_event(const SDL_Event& event);
     /// Syncs and applies 3D Match Setup actions (public for unit and integration tests).
+    void enter_online_lobbies(const std::string& notice = std::string());
+    void apply_online_lobbies_action(const ui_3d::OnlineLobbiesAction& act);
     void sync_map_select_3d_settings();
     void handle_map_select_3d_event(const SDL_Event& event);
     void handle_launch_sync_3d_event(const SDL_Event& event);
@@ -410,10 +412,10 @@ public:
     /// honors, the Play of the game with Watch, Match stats). Leave Game from there is what it is in a viewer: the program ends.
     bool can_watch_play() const noexcept;
     void watch_play(uint32_t turn, int32_t tile_x = -1, int32_t tile_y = -1);        // (a tile that is not on the map, -1: the view is left to the Auto camera)
-    struct PotgClip { uint32_t start, end, slow_center; };
+    struct PotgClip { uint32_t start, end; };
     static PotgClip potg_clip(const MatchReport::Play& play, uint32_t total) noexcept;
-    static float potg_speed(double turn, uint32_t peak) noexcept;
-    static ViewportCamera potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_top,
+    static float potg_speed(double turn, const MatchReport::Play& play) noexcept;
+    static ViewportCamera potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_bottom,
                                       uint32_t map_w, uint32_t map_h, bool can_zoom = true) noexcept;
     static AutoCamera::Point potg_focus(const MatchReport::Play& play, double turn) noexcept;
     bool potg_active() const noexcept { return potg_active_; }
@@ -1155,6 +1157,8 @@ private:
     std::function<uint32_t()> touch_clock_;                // set_touch_clock: a test's clock (empty: SDL's ticks)
     uint32_t touch_feedbacks_{0};
     GamepadModel gamepad_{};                               // SDL2 controller state machine (camera pan, virtual cursor, box-select, ping wheel, menu nav)
+    bool virtual_gamepad_active_{false};
+    bool controller_cursor_active() const noexcept { return virtual_gamepad_active_ || gamepad_.active(); }
     SDL_GameController* game_controller_{nullptr};
     SDL_JoystickID gamepad_instance_id_{-1};
     bool catch_up_forced_{false};                          // force_catch_up_screen_for_test
@@ -1210,9 +1214,7 @@ private:
     std::string effective_online_player_name(const std::string& fallback) const;
     std::string effective_name_pass(const std::string& player_name, const ServerAddress& target) const;
     void enter_start_menu(const std::string& notice = std::string());   // state StartMenu, the first panel (with a line of notice when there is one)
-    void enter_online_lobbies(const std::string& notice = std::string()); // state OnlineLobbies, the 3D cross-play lobby browser & Hub chat
     void handle_online_lobbies_event(const SDL_Event& event);
-    void apply_online_lobbies_action(const ui_3d::OnlineLobbiesAction& act);
     void update_start_menu(float dt);                     // the menu's clock, what it asked for, its connection (once per frame, from pump_network)
     void process_menu_request(const MenuRequest& request);
     void begin_lobby_host(int slot, bool is_private, int map_idx, int players, const net::FillPlan& fill, const LocalTeams& teams, const std::string& name,
@@ -1236,7 +1238,7 @@ private:
     std::string menu_failure_text(const net::NetGame* source = nullptr) const;  // what a failed join says, in the menu's words
     bool room_has_chosen_map() const;                     // hosting: the room that the server made is on the map that the player chose
     void show_opening_screens();                          // after the menu (or the loading screen of a game without one): the quick help when the option asks for it, else the setup screen
-    void return_to_start_menu(const std::string& notice); // a network game is over (left, ended, lost): back to the menu, nothing of it stays
+    void return_to_start_menu(const std::string& notice, bool to_lobbies = false); // a network game is over (left, ended, lost): back to the menu, nothing of it stays
     void leave_game();                                    // Leave of a network game's screens: back to the menu when this run has one, else the program ends as always (the browser: the front page)
     void attach_net();                                    // the tick, chat and HUD hooks of a NetGame that the application owns
     void make_rejoin_store();                             // where the keys of the seats are kept (rejoin_store.hpp)
@@ -1407,7 +1409,9 @@ private:
     void track_look_around();                             // the countdown card: when the view moved since the last frame the card turns see-through (application_view.cpp)
     void update_auto_camera(float dt);                    // a replay's frame: the camera model moves the view (Auto) and the minimap's ring shows the busiest place (application_view.cpp)
     bool replay_camera_locked() const noexcept { return replay_mode_ && replay_camera_locked_; }
-    bool replay_edge_scroll_disabled() const noexcept { return replay_mode_ && (replay_camera_locked_ || auto_camera_.mode() == CameraMode::Auto); }
+    bool edge_scroll_disabled() const noexcept {
+        return controller_cursor_active() || (replay_mode_ && (replay_camera_locked_ || auto_camera_.mode() == CameraMode::Auto));
+    }
     void sync_replay_camera_guards();                     // syncs HUD edge-scroll/minimap lock flags and window mouse grab with replay camera state
     void take_camera();                                   // the viewer moved the view by hand (the minimap, middle/right map drag, two fingers): Manual (no-op while Camera Lock is active)
     void rebuild_replay_activity_curve(bool start_stats_pass = true);

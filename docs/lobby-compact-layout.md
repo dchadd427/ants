@@ -50,3 +50,12 @@ Run the Electron suite with Node from the client directory using
 the Python rendering dependencies available and a short local drive mapping.
 The separate preview cache test exceeded its 5ms limit on the longer path
 even with one worker. The timing threshold is unchanged.
+
+## Mobile landscape regression checks (#609)
+
+With Playwright and Chromium installed, run `node --test tests/scripts/mobile_landscape.js`
+from the repository root. Set `NODE_PATH` if Playwright is installed outside the
+project. The test checks 844×390 and 932×430 viewports, including the room,
+Host a Game, guest welcome, name and settings dialogs. It loads the shared
+markup without scripts to isolate layout from connection and account state.
+For a live browser session, see [browser admission and registration](TURNSTILE.md).

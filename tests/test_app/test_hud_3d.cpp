@@ -2809,19 +2809,16 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(rec.has_text("2"));
         ASSERT_FALSE(rec.has_text_substr("/"));
 
-        // Multi-select mixed squad (2 Combat + 1 Worker + 1 carrying Thief) -> dominant Combat (4) with "2/4",
-        // shifted cleanly left of the 70x34 carry badge ("1/4")!
+        // Mixed groups have no shared class. Carry counts remain independent.
+        render_sel({301u, 308u}, 308u, -1);
+        ASSERT_TRUE(rec.powerup_icons.empty());
+        render_sel({302u, 304u}, 302u, -1);
+        ASSERT_TRUE(rec.powerup_icons.empty());
         render_sel({301u, 305u, 306u, 307u}, 306u, -1);
-        ASSERT_EQ(rec.powerup_icons.size(), 1u);
-        ASSERT_EQ(rec.powerup_icons[0].second, 4u);
+        ASSERT_TRUE(rec.powerup_icons.empty());
         ASSERT_EQ(rec.lunchbox_wells.size(), 1u);
-        ASSERT_TRUE(rec.has_text("2/4"));
+        ASSERT_FALSE(rec.has_text("2/4"));
         ASSERT_TRUE(rec.has_text("1/4"));
-        {
-            const int32_t shift = hud3d.layout().carry_badge_group.w + 6;
-            ASSERT_EQ(rec.powerup_icons[0].first.x, hud3d.layout().powerup_icon_group.x - shift);
-            ASSERT_FALSE(rects_overlap(rec.powerup_icons[0].first, rec.lunchbox_wells[0]));
-        }
 
         // Enemy, dead, or anthill selected -> hidden
         render_sel({401u}, 401u, -1);

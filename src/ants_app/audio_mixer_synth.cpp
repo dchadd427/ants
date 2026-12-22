@@ -142,13 +142,13 @@ void AudioMixer::init_synth_ping_clips() {
     }
 }
 
-void AudioMixer::init_synth_tutorial_clips() {
+void AudioMixer::init_synth_chime_clips() {
     // 0: Step complete (~0.32 s) — Crisp, gentle 2-note soft-bell chime (G5 -> B5).
     {
         std::vector<float> buf(static_cast<size_t>(0.32 * static_cast<double>(kSynthRate)), 0.0f);
         add_tone(buf, 0.000, 0.190, 783.99, 783.99, 0.001, 0.006, 0.062, 0.68, 0.16, 0.04);
         add_tone(buf, 0.085, 0.235, 987.77, 987.77, 0.001, 0.006, 0.082, 0.82, 0.15, 0.04);
-        synth_tutorial_clips_[0] = build_synth_clip(kTutorialSoundStep, "tutorial_step", buf, kSynthRate);
+        synth_chime_clips_[0] = build_synth_clip(kTutorialSoundStep, "tutorial_step", buf, kSynthRate);
     }
 
     // 1: Lesson complete (~0.55 s) — Simple, uplifting 3-note ascending bell triad (C5 -> E5 -> G5).
@@ -158,7 +158,7 @@ void AudioMixer::init_synth_tutorial_clips() {
         add_tone(buf, 0.095, 0.290, 659.25, 659.25, 0.001, 0.007, 0.110, 0.72, 0.17, 0.04);
         add_tone(buf, 0.190, 0.360, 783.99, 783.99, 0.001, 0.007, 0.135, 0.84, 0.16, 0.04);
         add_tone(buf, 0.190, 0.320, 523.25, 523.25, 0.001, 0.012, 0.125, 0.22, 0.06, 0.00);
-        synth_tutorial_clips_[1] = build_synth_clip(kTutorialSoundLesson, "tutorial_lesson", buf, kSynthRate);
+        synth_chime_clips_[1] = build_synth_clip(kTutorialSoundLesson, "tutorial_lesson", buf, kSynthRate);
     }
 
     // 2: Track graduated (~0.85 s) — Warm 4-note completion arpeggio (C5 -> E5 -> G5 -> C6) with gentle shimmer tail.
@@ -172,7 +172,15 @@ void AudioMixer::init_synth_tutorial_clips() {
         add_tone(buf, 0.285, 0.520, 523.25, 523.25, 0.001, 0.018, 0.200, 0.20, 0.05, 0.00);
         add_tone(buf, 0.320, 0.500, 1318.51, 1318.51, 0.001, 0.035, 0.180, 0.14, 0.04, 0.00);
         add_tone(buf, 0.340, 0.460, 2093.00, 2093.00, 0.001, 0.045, 0.140, 0.07, 0.00, 0.00);
-        synth_tutorial_clips_[2] = build_synth_clip(kTutorialSoundGraduated, "tutorial_graduated", buf, kSynthRate);
+        synth_chime_clips_[2] = build_synth_clip(kTutorialSoundGraduated, "tutorial_graduated", buf, kSynthRate);
+    }
+
+    // Match the invite cue in electron-client/renderer/lobby_audio.js (D5 then A5).
+    {
+        std::vector<float> buf(static_cast<size_t>(0.56 * kSynthRate), 0.0f);
+        add_tone(buf, 0.000, 0.490, 587.33, 587.33, 0.001, 0.006, 0.12, 0.68, 0.16, 0.04);
+        add_tone(buf, 0.115, 0.445, 880.00, 880.00, 0.001, 0.006, 0.12, 0.82, 0.15, 0.04);
+        synth_chime_clips_[3] = build_synth_clip(kLobbyReadyReminder, "lobby_ready", buf, kSynthRate);
     }
 }
 

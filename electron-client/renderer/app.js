@@ -626,6 +626,7 @@
     wsNextRetryAt: 0,
     wsRetryStatusTimer: null,
     wsSawWelcome: false,
+    guestAuthRetry: false,
     cloudSettingsSyncedFor: '',
     unmatchedPlaySince: new Map(),
     wsReconnecting: false,
@@ -1660,7 +1661,8 @@
     if (typeof platform.fetchHubPlayIdentity !== 'function') return;
     try {
       const res = await platform.fetchHubPlayIdentity();
-      if (state.moderated || !res || !res.ok) return;
+      // A late HTTP response must not override welcome.
+      if (state.moderated || state.myWhoRowId || !res || !res.ok) return;
       if (res.authed) {
         state.playIdentity = {
           name: typeof res.name === 'string' ? res.name : '',
@@ -2303,10 +2305,27 @@
 
   let viewerThemeObserver = null;
 
-  function openViewer(kind, id) {
+  async function openViewer(kind, id) {
     if (!id) return;
     if (state.gameRunning) {
       showToast('A game instance is already running.', true);
+      return;
+    }
+    if (platform.isElectron && state.settings.inlineViewer !== true) {
+      if (state.gameLaunching) return;
+      state.gameLaunching = true;
+      try {
+        const res = await platform.launchGame({
+          ...buildCommonDisplayLaunchOpts(),
+          ...(kind === 'spectate' ? { liveId: id } : { replayFile: id }),
+          userInitiated: true,
+        });
+        if (!res || !res.ok) showToast((res && res.error) || 'Could not start the viewer.', true);
+      } catch (err) {
+        showToast(err.message || 'Could not start the viewer.', true);
+      } finally {
+        state.gameLaunching = false;
+      }
       return;
     }
     const url = platform.viewerUrl(kind, id, state.settings.serverUrl);
@@ -4293,6 +4312,8 @@
       name: playName,
       pass: playPass,
       key: keyBytes,
+      // Do not let NoSuchRoom discard a return key and create a new room.
+      keyOnly: Boolean(returningFromMatch && keyBytes),
       join: Boolean(isJoining),
       platform: getLocalPlatformByte(),
     });
@@ -4360,6 +4381,10 @@
     client.on('welcome', (info) => {
       if (client !== state.lobbyClient) return;
       clearTimeout(connectUnlockTimer);
+      if (returningFromMatch && keyBytes) {
+        client.keyOnly = false;
+        clearWebReturn(code, keyHex);
+      }
       createdOnServer = Boolean(info && info.created);
       state.lobby.connected = true;
       state.lobby.connecting = false;
@@ -4687,6 +4712,7 @@
 
     client.on('superseded', () => {
       if (client !== state.lobbyClient) return;
+      if (returningFromMatch) clearWebReturn(code, keyHex);
       closeColorPopover();
       closeMapPickerModal();
       disconnectLobbyClient('drop');
@@ -4734,6 +4760,7 @@
 
     client.on('removed', () => {
       if (client !== state.lobbyClient) return;
+      if (returningFromMatch) clearWebReturn(code, keyHex);
       closeColorPopover();
       closeMapPickerModal();
       disconnectLobbyClient('drop');
@@ -4759,7 +4786,7 @@
       const reason = ev && typeof ev.reason === 'number' ? ev.reason : 0;
       disconnectLobbyClient('drop');
 
-      if (returningFromMatch && reason === NET.REJECT.MatchRunning) {
+      if (returningFromMatch && (reason === NET.REJECT.MatchRunning || (keyBytes && reason === NET.REJECT.NoSuchRoom))) {
         if (allowRetry && returnRetryCount < 6) {
           const nextAttempt = returnRetryCount + 1;
           state.lobby.connecting = true;
@@ -4786,7 +4813,8 @@
           state.lobby.connecting = false;
           state.lobby.roomCode = '';
           state.lobby.slotNumber = null;
-          showToast(`Match in "${code}" is still in progress.`, true);
+          clearWebReturn(code, keyHex);
+          showToast(`Could not return to room "${code}".`, true);
           setActiveView('hub');
         }
         sendHubPresence(true);
@@ -4864,6 +4892,7 @@
         return;
       }
 
+      if (returningFromMatch) clearWebReturn(code, keyHex);
       const reasonMessages = {
         [NET.REJECT.Full]: `Room "${code}" is full.`,
         [NET.REJECT.NoSuchRoom]: `Room "${code}" was not found.`,
@@ -5041,6 +5070,7 @@
   }
 
   function leaveLobby(opts) {
+    if (state.lobby.roomCode) clearWebReturn(state.lobby.roomCode);
     const stayOnCurrentView = Boolean(opts && opts.stayOnCurrentView && state.activeView !== 'lobby');
     closeColorPopover();
     closeMapPickerModal();
@@ -5169,7 +5199,7 @@
     }
     const fogSel = $('lobbyFogSelect');
     if (fogSel) {
-      const nextFog = state.lobby.exploredStart ? 'explored' : state.lobby.fog ? 'on' : 'off';
+      const nextFog = state.lobby.fog ? 'on' : 'off';
       const fogDisabled = !isLeader;
       if (fogSel.disabled !== fogDisabled) fogSel.disabled = fogDisabled;
       if ((document.activeElement !== fogSel || fogDisabled) && fogSel.value !== nextFog) {
@@ -5177,7 +5207,7 @@
       }
       fogSel.title = !isLeader
         ? 'Host controls Fog of War'
-        : 'Explored Start shows the starting layout under fog. Scout to see units and changes.';
+        : 'On shows the starting layout under fog. Scout to see units and changes.';
     }
     const cdSel = $('lobbyCountdownSelect');
     if (cdSel) {
@@ -7239,7 +7269,7 @@
 
   function updateLaunchSummary() {
     const lightLabel = LIGHTING_LABELS[state.lobby.lighting] || 'Daylight';
-    const fogPart = state.lobby.exploredStart ? ' \u00b7 Fog of War (Explored Start)' : state.lobby.fog ? ' \u00b7 Fog of War' : '';
+    const fogPart = state.lobby.fog ? ' \u00b7 Fog of War' : '';
     const dispLabel = state.settings.displayMode === 'windowed' ? `Windowed ${state.settings.resolution}` : 'Fullscreen';
     $('launchSummaryText').textContent = dispLabel;
     $('launchSummaryText').title = `${lightLabel}${fogPart} \u00b7 ${dispLabel}`;
@@ -7373,7 +7403,13 @@
         showToast('Only the lobby leader can start the match.', true);
         return;
       }
-      const totalPlayers = humanCount + bots.length;
+      // A room update can arrive before the seat controls have caught up.
+      // Never leave a server room for local practice while its plan has bots.
+      const plan = state.lobby.pendingPlan?.kinds || state.lobby.serverRoom?.plan;
+      const plannedBots = Array.isArray(plan) && NET?.PLAN
+        ? plan.filter(kind => [NET.PLAN.Easy, NET.PLAN.Medium, NET.PLAN.Hard].includes(kind)).length
+        : 0;
+      const totalPlayers = humanCount + Math.max(bots.length, plannedBots);
       if (totalPlayers >= 2) {
         if (NET && state.lobby.serverRoom) {
           const unready = NET.waitingFor(state.lobby.serverRoom);
@@ -8609,6 +8645,17 @@
     }
 
     if (msg.t === 'welcome') {
+      // A handshake can race cookie installation. Only a fresh server check
+      // can justify replacing a guest socket. Retry once per login.
+      if (msg.you && msg.you.name) state.guestAuthRetry = false;
+      else if (!state.guestAuthRetry && typeof platform.fetchHubPlayIdentity === 'function') {
+        const socket = state.ws;
+        platform.fetchHubPlayIdentity().then(res => {
+          if (socket !== state.ws || state.wsAuthenticated || state.moderated || !res?.ok || !res.authed) return;
+          state.guestAuthRetry = true;
+          connectGlobalChat();
+        }).catch(() => {});
+      }
       state.pendingUiDeleteCount = 0;
       if (state.whoPendingLeaves instanceof Map) {
         for (const pending of state.whoPendingLeaves.values()) {
@@ -9156,6 +9203,7 @@
   async function handleDiscordLogin() {
     const res = await platform.loginDiscord();
     if (res && res.ok) {
+      state.guestAuthRetry = false;
       if (res.devUser) state.devUser = res.devUser;
       markInitialAuthResolved(true);
       showToast(res.devUser ? `Signed in as ${res.devUser}!` : 'Signed in with Discord!');
@@ -10225,14 +10273,14 @@
         const nextVal = ev.target.value;
         const keepKeyboardFocus = Boolean(fogSel._antsLastNavWasKeyboard);
         if (!keepKeyboardFocus && typeof fogSel.blur === 'function') fogSel.blur();
-        const nextEnabled = nextVal === 'explored' || nextVal === 'on' || nextVal === 'tactical';
+        const nextEnabled = nextVal === 'on';
         if (state.lobby.connected && !state.lobby.isLeader) {
-          fogSel.value = state.lobby.exploredStart ? 'explored' : state.lobby.fog ? 'on' : 'off';
+          fogSel.value = state.lobby.fog ? 'on' : 'off';
           return;
         }
-        state.lobby.exploredStart = nextVal === 'explored';
+        state.lobby.exploredStart = nextEnabled;
         state.lobby.fog = nextEnabled;
-        fogSel.value = state.lobby.exploredStart ? 'explored' : state.lobby.fog ? 'on' : 'off';
+        fogSel.value = state.lobby.fog ? 'on' : 'off';
         updateLaunchSummary();
         if (state.lobby.connected && state.lobby.isLeader) {
           pushLobbyPlan({ fog: state.lobby.fog });
@@ -11234,22 +11282,37 @@
     return true;
   }
 
+  function clearWebReturn(code, key) {
+    if (platform.isElectron) return;
+    try {
+      const saved = JSON.parse(window.sessionStorage.getItem('ants.lobby'));
+      if (saved && saved.c.toLowerCase() === code && (!key || saved.k.toLowerCase() === key)) {
+        window.sessionStorage.removeItem('ants.lobby');
+      }
+    } catch (_err) {}
+  }
+
   function applyInitialDeepLinks() {
     if (!platform.isElectron) {
       // Check post-match "Back to the room" handoff written by web/front/rematch.js (sessionStorage['ants.lobby']).
       try {
         const rawHandover = window.sessionStorage ? window.sessionStorage.getItem('ants.lobby') : null;
         if (rawHandover) {
-          window.sessionStorage.removeItem('ants.lobby');
-          const parsed = JSON.parse(rawHandover);
+          let parsed;
+          try { parsed = JSON.parse(rawHandover); } catch (_err) { parsed = null; }
           const handCode = parsed && typeof parsed.c === 'string' ? parsed.c.trim().toLowerCase() : '';
           const handKey = parsed && typeof parsed.k === 'string' ? parsed.k.trim().toLowerCase() : '';
           const handWsPath = parsed && typeof parsed.w === 'string' ? normalizeShardWsPath(parsed.w) : '';
-          if (handCode) {
+          const requested = new URLSearchParams(window.location.search).get('room');
+          if (!/^[a-z0-9_-]{1,32}$/.test(handCode) || !/^[0-9a-f]{32}$/.test(handKey) || /^0+$/.test(handKey) ||
+              (requested && requested.toLowerCase() !== handCode) ||
+              (parsed.t !== undefined && (!Number.isFinite(parsed.t) || Math.abs(Date.now() - parsed.t) > 3 * 60 * 60 * 1000))) {
+            window.sessionStorage.removeItem('ants.lobby');
+          } else {
             openUnifiedLobby({
               visibility: 'invite',
               joinCode: handCode,
-              seatKey: /^[0-9a-f]{32}$/.test(handKey) ? handKey : '',
+              seatKey: handKey,
               wsPath: handWsPath,
               returningFromMatch: true,
             });

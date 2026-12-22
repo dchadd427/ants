@@ -11,9 +11,7 @@
 
 namespace ants::sim {
 
-namespace {
-
-bool snapshot_can_take_order(const AntSnapshot& a) noexcept {
+bool can_take_group_special(const AntSnapshot& a) noexcept {
     if (a.hp == 0 || a.is_drowning || a.frozen) return false;
     if (a.state == UnitState::Attacking || a.state == UnitState::Dead ||
         a.state == UnitState::Drowning || a.state == UnitState::Knockback || a.state == UnitState::Burn) {
@@ -21,6 +19,8 @@ bool snapshot_can_take_order(const AntSnapshot& a) noexcept {
     }
     return a.action == AntUnit::kActionIdle || a.action == AntUnit::kActionWalk || a.action == AntUnit::kActionStun;
 }
+
+namespace {
 
 const assets::AnthillSpawn* anthill_at(const Grid& grid, TileCoord tile) noexcept {
     for (const auto& ah : grid.anthills()) {
@@ -112,6 +112,9 @@ bool is_group_special_tile_valid(const SimulationEngine& sim,
             return !sim.has_fire_at(tile) && sim.is_special_target_valid(AntType::Fire, tile, false, issuer);
         case GroupSpecialKind::FireExtinguish:
             return sim.has_fire_at(tile);
+        case GroupSpecialKind::SwimmerBuild:
+            return !sim.grid().get_cell(tile).has_any_bridge() &&
+                   sim.is_special_target_valid(AntType::Swimmer, tile, false, issuer);
         case GroupSpecialKind::BomberPlant:
             return !sim.has_bomb_at(tile) && sim.is_special_target_valid(AntType::Bomber, tile, false, issuer);
         case GroupSpecialKind::BomberDefuse:
@@ -133,6 +136,8 @@ bool is_group_special_tile_done(const SimulationEngine& sim,
             return !sim.has_fire_at(tile);
         case GroupSpecialKind::BomberPlant:
             return sim.has_bomb_at(tile);
+        case GroupSpecialKind::SwimmerBuild:
+            return sim.grid().get_cell(tile).has_completed_bridge();
         case GroupSpecialKind::BomberDefuse:
             return !sim.has_bomb_at(tile);
         case GroupSpecialKind::ThiefRaid:
@@ -145,6 +150,11 @@ bool is_group_special_tile_done(const SimulationEngine& sim,
 bool is_group_special_tile_transiently_blocked(const SimulationEngine& sim,
                                                GroupSpecialKind kind,
                                                TileCoord tile) {
+    if (kind == GroupSpecialKind::SwimmerBuild && sim.grid().in_bounds(tile)) {
+        const auto& cell = sim.grid().get_cell(tile);
+        return sim.grid().terrain_class_at(tile) == movement::kTerrainWater && cell.is_empty_overlay() &&
+               !sim.grid().is_solid_object(tile) && sim.has_living_ant_at(tile);
+    }
     if (kind != GroupSpecialKind::FireIgnite && kind != GroupSpecialKind::BomberPlant) return false;
     if (!sim.grid().in_bounds(tile)) return false;
     const TileCell& cell = sim.grid().get_cell(tile);
@@ -177,6 +187,11 @@ GroupSpecialKind infer_group_special_kind(const SimulationEngine& sim,
                 }
                 if (is_group_special_tile_valid(sim, issuer, GroupSpecialKind::FireIgnite, tile)) {
                     return GroupSpecialKind::FireIgnite;
+                }
+                break;
+            case AntType::Swimmer:
+                if (is_group_special_tile_valid(sim, issuer, GroupSpecialKind::SwimmerBuild, tile)) {
+                    return GroupSpecialKind::SwimmerBuild;
                 }
                 break;
             case AntType::Bomber:
@@ -239,10 +254,86 @@ std::vector<TileCoord> rasterize_tile_rect(TileCoord a,
     out.reserve(reserve_count);
     for (int32_t y = min_y; y <= max_y && out.size() < max_tiles; ++y) {
         for (int32_t x = min_x; x <= max_x && out.size() < max_tiles; ++x) {
-            out.push_back(TileCoord{x, y});
+            out.push_back(TileCoord{(y - min_y) % 2 == 0 ? x : max_x - (x - min_x), y});
         }
     }
     return out;
+}
+
+void order_special_tiles(const Grid& grid, GroupSpecialKind kind, std::vector<TileCoord>& tiles, TileCoord origin) {
+    const bool bridge = kind == GroupSpecialKind::SwimmerBuild;
+    if ((!bridge && kind != GroupSpecialKind::BomberPlant) || tiles.size() < 2u) return;
+
+    // A full box with a clear retreat row can be swept in one continuous snake.
+    // Sorting it by distance to *all* edges would split the sweep into rings.
+    if (!bridge) {
+        TileCoord lo = tiles.front(), hi = lo;
+        for (const auto t : tiles) {
+            lo.x = std::min(lo.x, t.x);
+            lo.y = std::min(lo.y, t.y);
+            hi.x = std::max(hi.x, t.x);
+            hi.y = std::max(hi.y, t.y);
+        }
+        auto open_row = [&](int y) {
+            for (int x = lo.x; x <= hi.x; ++x) {
+                const TileCoord t{x, y};
+                if (!grid.in_bounds(t) || !grid.get_cell(t).is_passable() || grid.is_solid_object(t) ||
+                    grid.get_cell(t).has_bomb() || grid.get_cell(t).has_fire() || grid.get_cell(t).has_reserved()) return false;
+            }
+            return true;
+        };
+        if (hi.x > lo.x && hi.y > lo.y &&
+            static_cast<size_t>(hi.x - lo.x + 1) * static_cast<size_t>(hi.y - lo.y + 1) == tiles.size()) {
+            const bool north = open_row(lo.y - 1);
+            const bool south = open_row(hi.y + 1);
+            if (north || south) {
+                const bool retreat_north = north && (!south || (origin.y >= 0 && 2 * origin.y < lo.y + hi.y));
+                tiles = rasterize_tile_rect(lo, hi, tiles.size());
+                for (auto& t : tiles) {
+                    if (retreat_north) t.y = hi.y - (t.y - lo.y);
+                    if (origin.x > hi.x) t.x = hi.x - (t.x - lo.x);
+                }
+                return;
+            }
+        }
+    }
+
+    // Only cross painted edges. A diagonal across a wall corner is not an exit.
+    constexpr TileCoord offsets[] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    auto key = [&](TileCoord t) { return static_cast<uint32_t>(t.y) * grid.width() + static_cast<uint32_t>(t.x); };
+    std::unordered_map<uint32_t, int> depth;
+    for (TileCoord t : tiles) depth.emplace(key(t), -1);
+    std::vector<TileCoord> frontier;
+    for (TileCoord t : tiles) {
+        for (TileCoord d : offsets) {
+            const TileCoord n{t.x + d.x, t.y + d.y};
+            if (!grid.in_bounds(n) || depth.count(key(n))) continue;
+            const auto& cell = grid.get_cell(n);
+            if (!cell.is_passable() || grid.is_solid_object(n) || cell.has_bomb() ||
+                cell.has_reserved() || cell.has_fire()) continue;
+            depth.at(key(t)) = 0;
+            frontier.push_back(t);
+            break;
+        }
+    }
+    for (size_t i = 0; i < frontier.size(); ++i) {
+        const TileCoord t = frontier[i];
+        for (TileCoord d : offsets) {
+            const TileCoord n{t.x + d.x, t.y + d.y};
+            if (!grid.in_bounds(n)) continue;
+            auto it = depth.find(key(n));
+            if (it == depth.end() || it->second >= 0) continue;
+            it->second = depth.at(key(t)) + 1;
+            frontier.push_back(n);
+        }
+    }
+    // Equal depths retain the stroke or serpentine order. Leave isolated islands last.
+    std::stable_sort(tiles.begin(), tiles.end(), [&](TileCoord a, TileCoord b) {
+        const int lhs = depth.at(key(a));
+        const int rhs = depth.at(key(b));
+        if (lhs < 0 || rhs < 0) return lhs > rhs;
+        return bridge ? lhs < rhs : lhs > rhs;
+    });
 }
 
 GroupSpecialPlan plan_group_special_commands(const SimulationEngine& sim,
@@ -300,10 +391,13 @@ GroupSpecialPlan plan_group_special_commands(const SimulationEngine& sim,
         const auto it = snap_by_id.find(id);
         if (it == snap_by_id.end()) continue;
         const AntSnapshot* a = it->second;
-        if (!snapshot_can_take_order(*a)) continue;
+        if (!can_take_group_special(*a)) continue;
         if (kind == GroupSpecialKind::ThiefRaid && a->raw_type != AntType::Thief) continue;
         ready_ants.push_back(a);
     }
+    const TileCoord origin = ready_ants.empty() ? TileCoord{-1, -1}
+                                                : TileCoord{ready_ants.front()->tile_x, ready_ants.front()->tile_y};
+    order_special_tiles(sim.grid(), kind, valid_tiles, origin);
     if (ready_ants.empty()) {
         if (kind != GroupSpecialKind::ThiefRaid) {
             plan.kind = kind;
@@ -360,41 +454,10 @@ GroupSpecialPlan plan_group_special_commands(const SimulationEngine& sim,
     // -------------------------------------------------------------------------
     // Multi-Fire / Multi-Bomber cooperative tile assignment
     // -------------------------------------------------------------------------
-    // Order tiles for this wave:
-    //   - BomberPlant with overflow tiles: prioritize tiles farthest from the bombers' centroid first
-    //     so Bombers lay mines from the far edge back toward themselves without boxing themselves in.
-    //   - All other cases: preserve painted stroke/area order.
     const size_t wave_count = std::min({ready_ants.size(), valid_tiles.size(), max_commands});
-    std::vector<size_t> tile_order(valid_tiles.size());
-    for (size_t i = 0; i < valid_tiles.size(); ++i) tile_order[i] = i;
-
-    if (kind == GroupSpecialKind::BomberPlant && valid_tiles.size() > wave_count) {
-        int64_t sum_tx = 0;
-        int64_t sum_ty = 0;
-        for (const AntSnapshot* a : ready_ants) {
-            sum_tx += static_cast<int64_t>(a->px / 32);
-            sum_ty += static_cast<int64_t>(a->py / 32);
-        }
-        const int64_t n_ants = static_cast<int64_t>(ready_ants.size());
-        auto centroid_dist_sq = [&](size_t idx) noexcept -> int64_t {
-            const int64_t dx = static_cast<int64_t>(valid_tiles[idx].x) * n_ants - sum_tx;
-            const int64_t dy = static_cast<int64_t>(valid_tiles[idx].y) * n_ants - sum_ty;
-            return dx * dx + dy * dy;
-        };
-        std::stable_sort(tile_order.begin(), tile_order.end(), [&](size_t lhs, size_t rhs) {
-            return centroid_dist_sq(lhs) > centroid_dist_sq(rhs);
-        });
-    }
-
-    std::vector<TileCoord> wave_tiles;
-    wave_tiles.reserve(wave_count);
-    for (size_t i = 0; i < wave_count; ++i) {
-        wave_tiles.push_back(valid_tiles[tile_order[i]]);
-    }
-    plan.remaining_tiles.reserve(valid_tiles.size() - wave_count);
-    for (size_t i = wave_count; i < tile_order.size(); ++i) {
-        plan.remaining_tiles.push_back(valid_tiles[tile_order[i]]);
-    }
+    const auto split = valid_tiles.begin() + static_cast<std::ptrdiff_t>(wave_count);
+    const std::vector<TileCoord> wave_tiles(valid_tiles.begin(), split);
+    plan.remaining_tiles.assign(split, valid_tiles.end());
 
     // Cooperative minimum-cost matching: repeatedly pair the closest unassigned (ant, wave_tile) pair
     // by Chebyshev distance (tie-break: squared Euclidean distance, selection order, tile order)

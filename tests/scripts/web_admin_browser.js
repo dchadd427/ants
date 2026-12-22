@@ -5,7 +5,7 @@
 //   1. the page does not scroll sideways, and nothing is wider than the window;
 //   2. every button, link, box and select that is shown is 44 px tall (and wide) or more, and inside the window;
 //   3. no error of the script and no refusal of the content security policy;
-//   4. the sections are a row of tabs from 601 px and a select under that, never both;
+//   4. a sidebar or drawer trigger is visible at each width;
 //   5. the names are text: a name that is markup is shown as it is, and no tag of it is in the page;
 //   6. a real double click on the form's Ban of a short phone, where the Ban of the question that it opens comes to stand under the second click, bans nobody (the question ignores a press in its first half second).
 //   --shots DIR takes a picture of every scene (NAME_phone.png, NAME_desktop.png; the phone's is the whole page, the window for the question and the menu; a scene of the section Bot matches is one subject cut out of the page:
@@ -79,7 +79,7 @@ function world() {
         audit: [{ at: at('2026-11-16T19:30:00Z'), who: 'basil', ref: REF.basil, action: 'map_approved', target: 'Mossy Ridge', detail: '' }, { at: at('2026-11-16T18:02:00Z'), who: 'tess', ref: REF.tess, action: 'map_declined', target: 'Test 1', detail: 'Same as an existing map.' },
             { at: at('2026-11-15T20:00:00Z'), who: 'basil', ref: REF.basil, action: 'map_taken_down', target: 'Old Bridge', detail: '' }, { at: at('2026-11-12T20:00:00Z'), who: 'tess', ref: REF.tess, action: 'map_put_back', target: 'Old Bridge', detail: '' }],
         busy: { matches: 2, players: 5 }, posts: [], bots: botsWorld(),
-        status: { store: { bytes: 4404019, limit: 67108864, log: 314572, free: 0, lines: 187, oldest: at('2026-11-09T20:00:00Z'), pictures: 41, pictures_max: 1000, picture_bytes: 1153434, picture_bytes_max: 25165824, off: 6, blocked: 1 },
+        status: { online: 7, store: { bytes: 4404019, limit: 67108864, log: 314572, free: 0, lines: 187, oldest: at('2026-11-09T20:00:00Z'), pictures: 41, pictures_max: 1000, picture_bytes: 1153434, picture_bytes_max: 25165824, off: 6, blocked: 1 },
             health: { roles: 'ok', roles_known: 14, kind: null, status: null, retry: null }, last_picture: { kind: 'ok', age: 180 }, version: { code: '9f3c1a2e', started: at('2026-11-16T17:30:00Z') } }
     };
 }
@@ -216,6 +216,10 @@ const server = http.createServer((req, res) => {
     if (p === '/hub/me') return json(who.you[0], who.you[1]);
     if (p === '/live') return json(200, { live: [] });
     if (p === '/stats') return json(200, { now: { matches: W.busy.matches, players: W.busy.players } });
+    if (p === '/hub/discord/manage/status') {
+        W.bridgeCalls = (W.bridgeCalls || 0) + 1;
+        return json(200, { ok: true, active: true, recent_log: [{ at: NOW_MS / 1000, key_name: '<agent>', tool: 'post_message', ok: true }] });
+    }
     if (p === '/busy') return json(200, W.busy);
     if (p === '/admin/api/audit') {                        // (the server filters by the kind of line: maps = every action that is not a bot's, bots = the actions that start with bot_)
         const kind = url.searchParams.get('kind');
@@ -266,22 +270,42 @@ const server = http.createServer((req, res) => {
 });
 
 // ---- the scenes: a name, who is here, what to do after the page has opened, and whether the picture is the window alone -----------------------------------------------------------------------------------------------
-async function openSection(pg, id) {                               // by the value of the select (a phone) or the id of the tab (a desktop)
-    if (await pg.locator('.atabs').isVisible()) await pg.click('#tab-' + id);
-    else await pg.selectOption('#asec', id);
+async function openSection(pg, id) {
+    await pg.waitForSelector('#tab-' + id, { state: 'attached' });
+    if (!await pg.locator('.atabs').isVisible()) await pg.click('.nav-toggle');
+    await pg.click('#tab-' + id);
 }
 const SCENES = [
     ['1_signed_out', { who: 'out' }, async (pg) => { await pg.waitForSelector('.lcard a'); }],
     ['1b_not_allowed_player', { who: 'player' }, async (pg) => { await pg.waitForSelector('.lcard .l2'); }],
     ['1c_not_allowed_moderator', { who: 'mod' }, async (pg) => { await pg.waitForSelector('.lcard .l2'); }],
-    ['2_maps_waiting', { who: 'admin' }, async (pg) => { await pg.waitForSelector('.alist .arow'); }],
-    ['2b_maps_approved_by_username', { who: 'admin' }, async (pg) => { await pg.waitForSelector('.alist .arow'); await pg.click('.chip:has-text("Approved")'); await pg.waitForFunction(() => /Mossy/.test(document.querySelector('.alist .arow .t1').textContent)); }],
+    ['1_overview', { who: 'admin' }, async (pg) => {
+        await pg.waitForSelector('.metrics + .panel .arow2');
+        check('non-owner dashboard', !W.bridgeCalls && (await pg.locator('.metric b').allTextContents()).join() === '2,7,3' && !await pg.locator('#tab-discord').count());
+        await pg.click('.metric:has-text("Pending maps")');
+        await pg.waitForSelector('.alist .arow');
+        await openSection(pg, 'overview');
+        await pg.waitForSelector('.metrics + .panel .arow2');
+    }],
+    ['1_owner_embedded', { who: 'owner', embed: true }, async (pg) => {
+        await pg.waitForSelector('.metric:has-text("Active"):has-text("Discord Bridge")');
+        check('embedded header hidden', !await pg.locator('header.topnav').isVisible());
+        check('agent name marked as typed text', await pg.locator('.wh[data-untrusted]').first().textContent() === '<agent>');
+        await pg.click('.stop .btn');
+        await pg.waitForSelector('.wh[data-untrusted]');
+        check('refresh reloads owner status', W.bridgeCalls === 2);
+    }],
+    ['2_maps_waiting', { who: 'admin' }, async (pg) => { await openSection(pg, 'maps'); await pg.waitForSelector('.alist .arow'); }],
+    ['2b_maps_approved_by_username', { who: 'admin' }, async (pg) => { await openSection(pg, 'maps'); await pg.waitForSelector('.alist .arow'); await pg.click('.chip:has-text("Approved")'); await pg.waitForFunction(() => /Mossy/.test(document.querySelector('.alist .arow .t1').textContent)); }],
     ['3_chat', { who: 'admin' }, async (pg) => { await openSection(pg, 'chat'); await pg.waitForSelector('.p-banned .prow'); }],
     ['3b_chat_ban_confirm', { who: 'admin', window: true }, async (pg) => { await openSection(pg, 'chat'); await pg.waitForSelector('.p-banned .prow'); await pg.fill('#cm-user', 'clover.4782'); await pg.click('.acts .btn.bad'); await pg.waitForSelector('.dlg'); }],
     ['3c_chat_refused', { who: 'admin' }, async (pg) => { await openSection(pg, 'chat'); await pg.waitForSelector('.p-banned .prow'); await pg.fill('#cm-user', 'clove'); await pg.click('.acts .btn:has-text("Mute")'); await pg.waitForSelector('.panel .msg'); }],
     ['3d_chat_done', { who: 'admin' }, async (pg) => { await openSection(pg, 'chat'); await pg.waitForSelector('.p-banned .prow'); await pg.fill('#cm-user', 'hazel_b'); await pg.click('.acts .btn:has-text("Mute")'); await pg.waitForSelector('.panel .msg.ok'); }],
     ['4_log_all', { who: 'admin' }, async (pg) => { await openSection(pg, 'log'); await pg.waitForSelector('.arow2'); }],
-    ['4b_log_chat_actions', { who: 'admin' }, async (pg) => { await openSection(pg, 'log'); await pg.waitForSelector('.arow2'); await pg.click('.lhead .chip:has-text("Chat actions")'); }],
+    ['4b_log_chat_actions', { who: 'admin' }, async (pg) => { await openSection(pg, 'log'); await pg.waitForSelector('.arow2'); await pg.click('.lhead .chip:has-text("Chat actions")');
+        await pg.fill('.log-search', 'no-such-action');
+        check('empty filtered log', await pg.locator('.none').isVisible());
+        await pg.fill('.log-search', ''); await pg.waitForSelector('.arow2'); }],
     ['4c_log_map_decisions', { who: 'admin' }, async (pg) => { await openSection(pg, 'log'); await pg.waitForSelector('.arow2'); await pg.click('.lhead .chip:has-text("Map decisions")'); }],
     ['5_status_ok', { who: 'admin' }, async (pg) => { await openSection(pg, 'status'); await pg.waitForSelector('.kv'); }],
     ['5b_status_trouble', { who: 'owner', trouble: true }, async (pg) => { await openSection(pg, 'status'); await pg.waitForSelector('.kv'); }],
@@ -310,7 +334,7 @@ async function fillStart(pg) {                         // three matches, Fight I
     await pg.selectOption('#now-split', '12-34');
 }
 const BOT_SCENES = [
-    ['0_tabs', { who: 'admin', clip: ['.pt.apt', '.atabs', '.asel'], width: 1000 }, async (pg) => { await pg.waitForFunction(() => document.querySelectorAll('.atab .cnt').length === 2); await openBots(pg); }],
+    ['0_tabs', { who: 'admin', clip: ['.pt.apt', '.atabs', '.nav-toggle'], width: 1000 }, async (pg) => { await pg.waitForFunction(() => document.querySelectorAll('.atab .cnt').length === 2); await openBots(pg); }],
     ['1_start_now', { who: 'admin', crop: '.b-now' }, openBots],
     ['1b_start_now_filled_in', { who: 'admin', crop: '.b-now' }, async (pg) => { await openBots(pg); await fillStart(pg); }],
     ['1c_start_now_done', { who: 'admin', crop: '.b-now' }, async (pg) => { await openBots(pg); await pg.fill('#now-count', '2'); await pg.click('.b-now .startrow .btn'); await pg.waitForSelector('.b-now .msg.ok'); await pg.waitForTimeout(300); }],
@@ -488,11 +512,11 @@ async function checks_of(pg, label, size) {
             if (r.right > w + 1 || r.left < -1) bad.push('outside: ' + (n.textContent || n.id).trim().slice(0, 24));
         });
         if (bad.length) found.push('controls: ' + bad.join('; '));
-        const row = document.querySelector('.atabs'), sel = document.querySelector('.asel');
+        const row = document.querySelector('.atabs'), sel = document.querySelector('.nav-toggle');
         if (row && sel) {
             const rowShown = getComputedStyle(row).display !== 'none', selShown = getComputedStyle(sel).display !== 'none';
-            if (rowShown === selShown) found.push('the tabs and the select are shown ' + (rowShown ? 'both' : 'neither'));
-            if (rowShown !== (w > 600)) found.push('the row of tabs is ' + (rowShown ? 'shown' : 'hidden') + ' at ' + w);
+            if (rowShown === selShown) found.push('the tabs and the drawer trigger are shown ' + (rowShown ? 'both' : 'neither'));
+            if (rowShown !== (w > 1140)) found.push('the row of tabs is ' + (rowShown ? 'shown' : 'hidden') + ' at ' + w);
         }
         return found;
     }, { w: size.width, mobile: !!size.mobile });
@@ -523,7 +547,7 @@ async function checks_of(pg, label, size) {
             const errors = [];
             pg.on('pageerror', (e) => errors.push(String(e)));
             pg.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
-            await pg.goto(base + '/admin', { waitUntil: 'load' });
+            await pg.goto(base + '/admin' + (spec.embed ? '?embed=1' : ''), { waitUntil: 'load' });
             try { await steps(pg); } catch (e) { check(name + '_' + sizeName + ': the scene could not be drawn', false, String(e.message).split('\n')[0]); await ctx.close(); continue; }
             await pg.evaluate(() => document.fonts.ready);
             await pg.waitForTimeout(250);
@@ -544,13 +568,13 @@ async function checks_of(pg, label, size) {
         const errors = [];
         pg.on('pageerror', (e) => errors.push(String(e)));
         await pg.goto(base + '/admin', { waitUntil: 'load' });
-        await pg.waitForSelector('.alist .arow');
+        await openSection(pg, 'maps'); await pg.waitForSelector('.alist .arow');
         await openSection(pg, 'chat');
         await pg.waitForSelector('.p-banned .prow');
         await pg.fill('#cm-user', 'clover.4782');
         await pg.click('.acts .btn.bad');                                                      // (once, to see where the question's Ban stands)
         await pg.waitForSelector('.dlg');
-        const sheet = await pg.locator('.dlg-foot .btn.bad').boundingBox();
+        const sheet = await pg.getByRole('button', { name: 'Ban Both (Account + IP)', exact: true }).boundingBox();
         await pg.keyboard.press('Escape');
         await pg.waitForSelector('.dlg', { state: 'detached' });
         const form = await pg.locator('.acts .btn.bad').boundingBox();
@@ -560,11 +584,11 @@ async function checks_of(pg, label, size) {
         await pg.mouse.dblclick(x, y);
         await pg.waitForTimeout(100);
         const over = await pg.evaluate(([px, py]) => { const e = document.elementFromPoint(px, py); return e && e.closest('.dlg-foot') ? e.textContent : null; }, [x, y]);
-        check('the second click of a double click lands on the Ban of the question (else this check shows nothing)', over === 'Ban', String(over));
+        check('the second click of a double click lands on the Ban of the question (else this check shows nothing)', over === 'Ban Both (Account + IP)', String(over));
         check('and it banned nobody: the question is open and nothing was sent', (await pg.locator('.dlg').count()) === 1 && W.posts.length === 0, JSON.stringify(W.posts));
         if ((await pg.locator('.dlg').count()) === 1) {
             await pg.waitForTimeout(700);
-            await pg.locator('.dlg-foot .btn.bad').click();
+            await pg.getByRole('button', { name: 'Ban Both (Account + IP)', exact: true }).click();
             await pg.waitForTimeout(200);
             check('a press on it a moment later is the answer: the ban is sent, once', W.posts.length === 1 && W.posts[0] === 'ban', JSON.stringify(W.posts));
         }
@@ -583,7 +607,7 @@ async function checks_of(pg, label, size) {
         const errors = [];
         pg.on('pageerror', (e) => errors.push(String(e)));
         await pg.goto(base + '/admin', { waitUntil: 'load' });
-        await pg.waitForSelector('.alist .arow');
+        await openSection(pg, 'maps'); await pg.waitForSelector('.alist .arow');
         for (const id of ['chat', 'log', 'status']) { await openSection(pg, id); await pg.waitForTimeout(300); }
         await openSection(pg, 'chat');
         await pg.waitForSelector('.p-banned .prow');

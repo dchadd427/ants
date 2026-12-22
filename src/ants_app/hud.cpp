@@ -932,6 +932,10 @@ void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldStat
     auto colors_for = [](sim::GroupSpecialKind kind, uint8_t fill_a, uint8_t border_a,
                          assets::ColorRGBA& fill, assets::ColorRGBA& border) {
         switch (kind) {
+            case sim::GroupSpecialKind::SwimmerBuild:
+                fill = {48, 180, 220, fill_a};
+                border = {128, 240, 255, border_a};
+                return;
             case sim::GroupSpecialKind::FireIgnite:
                 fill = {255, 132, 24, fill_a};
                 border = {255, 206, 86, border_a};
@@ -975,6 +979,11 @@ void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldStat
 
     renderer.set_clip_rect(view.x, view.y, view.w, view.h);
 
+    auto highlight = [&](sim::TileCoord tile) {
+        draw_tile(tile, {255, 210, 32, 90}, {255, 255, 255, 255}, 1);
+        draw_tile(tile, {0, 0, 0, 0}, {255, 215, 0, 255}, 5);
+    };
+
     for (const GroupSpecialQueue::SpecialJob& job : special_queue_.jobs()) {
         if (job.issuer != local_player_id_) continue;
         assets::ColorRGBA pending_fill{};
@@ -983,12 +992,32 @@ void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldStat
         for (const sim::TileCoord& tile : job.pending_tiles) {
             draw_tile(tile, pending_fill, pending_border, 3);
         }
+        bool dispatched = false;
+        bool casting = false;
         assets::ColorRGBA active_fill{};
         assets::ColorRGBA active_border{};
         colors_for(job.kind, 68u, 218u, active_fill, active_border);
         for (const GroupSpecialQueue::ActiveAntTask& task : job.squad) {
             if (task.dispatched) {
                 draw_tile(task.tile, active_fill, active_border, 2);
+                const auto ant = std::find_if(world.ants.begin(), world.ants.end(),
+                    [&](const auto& a) { return a.id == task.ant_id; });
+                if (ant != world.ants.end() && GroupSpecialQueue::is_casting(*ant)) {
+                    casting = true;
+                } else {
+                    highlight(task.tile);
+                }
+                dispatched = true;
+            }
+        }
+        if ((!dispatched || casting) && sim_query_) {
+            for (const auto tile : job.pending_tiles) {
+                if (special_queue_.tile_available(*sim_query_, job, tile)) {
+                    highlight(tile);
+                    break;
+                }
+                // Bombers must wait for the next square to clear before advancing.
+                if (job.kind == sim::GroupSpecialKind::BomberPlant) break;
             }
         }
     }
@@ -997,7 +1026,8 @@ void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldStat
         const auto& tiles = special_paint_.preview_tiles();
         sim::GroupSpecialKind preview_kind = (special_paint_.ant_type() == sim::AntType::Fire)
             ? sim::GroupSpecialKind::FireIgnite
-            : sim::GroupSpecialKind::BomberPlant;
+            : special_paint_.ant_type() == sim::AntType::Swimmer
+                ? sim::GroupSpecialKind::SwimmerBuild : sim::GroupSpecialKind::BomberPlant;
         if (sim_query_ != nullptr) {
             const sim::GroupSpecialKind inferred = infer_visible_special_kind(*sim_query_, world, special_paint_.ant_type(), tiles);
             if (inferred != sim::GroupSpecialKind::None) preview_kind = inferred;
@@ -1020,6 +1050,8 @@ void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldStat
                         const auto cell = fog_target_cell(world, tile, local_player_id_);
                         if (preview_kind == sim::GroupSpecialKind::BomberDefuse) valid = cell.has_bomb();
                         else if (preview_kind == sim::GroupSpecialKind::FireExtinguish) valid = cell.has_fire();
+                        else if (preview_kind == sim::GroupSpecialKind::SwimmerBuild)
+                            valid = cell.terrain_type == sim::TERRAIN_WATER && cell.is_empty_overlay();
                         else valid = fog_open_ground(cell) && !hill_at(world, tile.x, tile.y);
                     } else {
                         valid = sim::is_group_special_tile_valid(*sim_query_, local_player_id_, preview_kind, tile) ||

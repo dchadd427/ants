@@ -1,3 +1,4 @@
+#include "ants_app/chat_mentions.hpp"
 #include "ants_app/hud_3d.hpp"
 #include "ants_app/hud.hpp"
 
@@ -447,9 +448,7 @@ SelectedCarrySummary summarize_selected_carrying(const sim::WorldState& world,
 
 struct SelectedPowerupSummary {
     uint32_t selected_friendly{0u};
-    uint32_t specialized_count{0u};
-    uint32_t dominant_count{0u};
-    uint8_t dominant_type{0u};  // 1=Bomber, 2=Fire, 3=Thief, 4=Combat, 5=Swimmer
+    uint8_t type{0u};  // 1=Bomber, 2=Fire, 3=Thief, 4=Combat, 5=Swimmer
 };
 
 SelectedPowerupSummary summarize_selected_powerup(const sim::WorldState& world,
@@ -467,8 +466,6 @@ SelectedPowerupSummary summarize_selected_powerup(const sim::WorldState& world,
         return id == params.selected_ant_id;
     };
 
-    std::array<uint32_t, 6> class_counts{};
-    uint8_t primary_type = 0u;
     for (const sim::AntSnapshot& a : world.ants) {
         if (a.hp == 0u || a.state == sim::UnitState::Dead ||
             a.state == sim::UnitState::Drowning || a.is_drowning) {
@@ -476,26 +473,11 @@ SelectedPowerupSummary summarize_selected_powerup(const sim::WorldState& world,
         }
         if (a.player_id != params.local_team) continue;
         if (!is_selected(a.id)) continue;
+        const uint8_t type = static_cast<uint8_t>(a.type);
+        if (type < 1u || type > 5u || (out.selected_friendly && type != out.type)) return {};
+        out.type = type;
         ++out.selected_friendly;
-        const uint8_t t = static_cast<uint8_t>(a.type);
-        if (t >= 1u && t <= 5u) {
-            ++out.specialized_count;
-            ++class_counts[t];
-            if (a.id == params.selected_ant_id) primary_type = t;
-        }
     }
-    if (out.specialized_count == 0u) return out;
-
-    uint8_t best_t = 0u;
-    uint32_t best_c = 0u;
-    for (uint8_t t = 1u; t <= 5u; ++t) {
-        if (class_counts[t] > best_c || (class_counts[t] == best_c && best_c > 0u && t == primary_type)) {
-            best_c = class_counts[t];
-            best_t = t;
-        }
-    }
-    out.dominant_type = best_t;
-    out.dominant_count = best_c;
     return out;
 }
 
@@ -1075,25 +1057,23 @@ void Hud3D::render(IRenderer& renderer,
 
         // 1c. Ultra-compact top-right real 3D Power-Up class badge for selected specialized ants (Issue #214)
         const SelectedPowerupSummary pu = summarize_selected_powerup(world, params);
-        if (pu.dominant_type >= 1u && pu.dominant_type <= 5u && pu.selected_friendly > 0u) {
+        if (pu.type >= 1u && pu.type <= 5u && pu.selected_friendly > 0u) {
             const bool group_mode = (pu.selected_friendly >= 2u);
             LayoutRect badge = group_mode ? layout_.powerup_badge_group : layout_.powerup_badge_single;
             LayoutRect well = group_mode ? layout_.powerup_icon_group : layout_.powerup_icon_single;
             badge.x -= carry_right_shift;
             well.x -= carry_right_shift;
-            const ColorRGBA accent = powerup_badge_accent(pu.dominant_type);
+            const ColorRGBA accent = powerup_badge_accent(pu.type);
             draw_glass_panel(renderer, badge, ColorRGBA{12, 17, 22, 218}, with_alpha(accent, 215));
             if (badge.w > 4) {
                 renderer.fill_rect(badge.x + 2, badge.bottom() - 2, badge.w - 4, 1, with_alpha(accent, 105));
             }
             renderer.fill_rect(well.x, well.y, well.w, well.h, ColorRGBA{8, 12, 17, 138});
-            renderer.draw_hud_powerup_icon(well, pu.dominant_type, static_cast<float>(params.now_ms) * 0.001f);
+            renderer.draw_hud_powerup_icon(well, pu.type, static_cast<float>(params.now_ms) * 0.001f);
             if (group_mode) {
                 const int32_t div_x = well.right() + 2;
                 renderer.fill_rect(div_x, badge.y + 6, 1, badge.h - 12, kDivider);
-                const std::string count_txt = (pu.dominant_count == pu.selected_friendly)
-                    ? std::to_string(pu.dominant_count)
-                    : (std::to_string(pu.dominant_count) + "/" + std::to_string(pu.selected_friendly));
+                const std::string count_txt = std::to_string(pu.selected_friendly);
                 const int32_t tx_min = div_x + 3;
                 const int32_t avail_w = std::max(12, badge.right() - 4 - tx_min);
                 const int32_t fw = std::min(avail_w, renderer.get_text_width(count_txt, FontSize::Px14));
@@ -1159,7 +1139,7 @@ void Hud3D::render(IRenderer& renderer,
                 renderer.set_clip_rect(feed.x, feed.y, feed.w, feed.h);
                 int32_t y = feed.bottom() - static_cast<int32_t>(lines.size()) * line_h;
                 for (const auto& rl : lines) {
-                    renderer.draw_text(rl.text, feed.x + 2, y, rl.color, FontSize::Px12);
+                    draw_chat_line(renderer, rl.text, feed.x + 2, y, rl.color, params.player_name, feed.w - 4);
                     y += line_h;
                 }
                 renderer.clear_clip_rect();
