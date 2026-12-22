@@ -9,26 +9,28 @@
 
 namespace ants::app {
 
-namespace {
-
-bool is_ability_working_snapshot(const sim::AntSnapshot& s, bool pending_path) noexcept {
-    if (pending_path) return true;
-    if (s.state == sim::UnitState::Walking ||
-        s.state == sim::UnitState::DivingInWater ||
-        s.state == sim::UnitState::ExitingWater ||
-        s.state == sim::UnitState::PlacingFire ||
+bool GroupSpecialQueue::is_casting(const sim::AntSnapshot& s) noexcept {
+    if (s.state == sim::UnitState::PlacingFire ||
         s.state == sim::UnitState::ExtinguishingFire ||
         s.state == sim::UnitState::BuildingBridge ||
         s.state == sim::UnitState::PlantingBomb ||
         s.state == sim::UnitState::DefusingBomb) {
         return true;
     }
-    return s.action == sim::AntUnit::kActionWalk ||
-           s.action == sim::AntUnit::kActionIgnite ||
+    return s.action == sim::AntUnit::kActionIgnite ||
            s.action == sim::AntUnit::kActionExtinguish ||
            s.action == sim::AntUnit::kActionBridgeBuild ||
            s.action == sim::AntUnit::kActionPlant ||
            s.action == sim::AntUnit::kActionDefuse;
+}
+
+namespace {
+
+bool is_ability_working_snapshot(const sim::AntSnapshot& s, bool pending_path) noexcept {
+    return pending_path || s.state == sim::UnitState::Walking ||
+           s.state == sim::UnitState::DivingInWater ||
+           s.state == sim::UnitState::ExitingWater ||
+           s.action == sim::AntUnit::kActionWalk || GroupSpecialQueue::is_casting(s);
 }
 
 bool is_ant_idle_for_followup(const sim::AntSnapshot& s, bool pending_path) noexcept {

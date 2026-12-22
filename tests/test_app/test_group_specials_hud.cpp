@@ -514,6 +514,21 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(f.sink.commands.front().tile_y, 20);
         ASSERT_EQ(f.hud.special_queue().jobs().front().pending_tiles,
                   (std::vector<TileCoord>{{20, 19}, {20, 21}}));
+
+        RecordingRenderer rec;
+        ants::assets::AssetArchive empty_assets;
+        f.step_ticks(30, [&] { return f.sim.get_unit(id).state == UnitState::Walking; });
+        ASSERT_EQ(f.sim.get_unit(id).state, UnitState::Walking);
+        f.hud.render(rec, empty_assets, f.sim.get_world_state(), f.cam);
+        ASSERT_TRUE(f.highlighted(rec, {20, 20}));
+        ASSERT_FALSE(f.highlighted(rec, {20, 19}));
+
+        f.step_ticks(200, [&] { return f.sim.get_unit(id).state == UnitState::PlantingBomb; });
+        ASSERT_EQ(f.sim.get_unit(id).state, UnitState::PlantingBomb);
+        rec.clear_records();
+        f.hud.render(rec, empty_assets, f.sim.get_world_state(), f.cam);
+        ASSERT_FALSE(f.highlighted(rec, {20, 20}));
+        ASSERT_TRUE(f.highlighted(rec, {20, 19}));
     } TEST_END();
 
     TEST_CASE("2.10 Swimmer completes a water box without losing occupied tiles") {

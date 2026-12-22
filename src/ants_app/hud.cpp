@@ -993,17 +993,24 @@ void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldStat
             draw_tile(tile, pending_fill, pending_border, 3);
         }
         bool dispatched = false;
+        bool casting = false;
         assets::ColorRGBA active_fill{};
         assets::ColorRGBA active_border{};
         colors_for(job.kind, 68u, 218u, active_fill, active_border);
         for (const GroupSpecialQueue::ActiveAntTask& task : job.squad) {
             if (task.dispatched) {
                 draw_tile(task.tile, active_fill, active_border, 2);
-                highlight(task.tile);
+                const auto ant = std::find_if(world.ants.begin(), world.ants.end(),
+                    [&](const auto& a) { return a.id == task.ant_id; });
+                if (ant != world.ants.end() && GroupSpecialQueue::is_casting(*ant)) {
+                    casting = true;
+                } else {
+                    highlight(task.tile);
+                }
                 dispatched = true;
             }
         }
-        if (!dispatched && sim_query_) {
+        if ((!dispatched || casting) && sim_query_) {
             for (const auto tile : job.pending_tiles) {
                 if (special_queue_.tile_available(*sim_query_, job, tile)) {
                     highlight(tile);

@@ -148,6 +148,7 @@ public:
     /// Read-only view of active jobs for HUD tile overlay rendering and test inspection.
     const std::vector<SpecialJob>& jobs() const noexcept { return jobs_; }
 
+    static bool is_casting(const sim::AntSnapshot& ant) noexcept;
     bool tile_available(const sim::SimulationEngine& sim, const SpecialJob& job, sim::TileCoord tile) const;
 
     /// Total number of pending (not yet dispatched) + in-flight tiles across active jobs.
