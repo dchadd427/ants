@@ -567,6 +567,7 @@ class MariaDbDdlSchemaFidelityTests(unittest.TestCase):
             st = sqlite_store.Store(path, clock=lambda: 1_700_000_000.0)
             try:
                 # Materialize every lazy additive table through the real public Store API.
+                st.ensure_accounts()
                 ref_a = st.ref("1001")
                 ref_b = st.ref("1002")
                 line = st.add_line("1001", "alice", "hello", False)

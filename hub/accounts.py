@@ -27,6 +27,8 @@ class Accounts:
         self.auth = sessions
         self.hub = sessions.hub
         self.store = sessions.store
+        if hasattr(self.store, "ensure_accounts"):
+            self.store.ensure_accounts()
         self.mail = sessions.cfg.mailer
         self.rates = {action: limits.SlidingWindow(8, 300) for action in ACTIONS}
         self.work = asyncio.Semaphore(2)

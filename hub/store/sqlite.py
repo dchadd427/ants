@@ -150,13 +150,6 @@ class Store(StoreBase):
                 CREATE INDEX IF NOT EXISTS modlog_at ON modlog (at);
                 PRAGMA user_version = 4;
                 COMMIT;""")
-        self.db.executescript("""
-                CREATE TABLE IF NOT EXISTS email_accounts (account TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, created INTEGER NOT NULL, email_verified_at INTEGER NULL);
-                CREATE TABLE IF NOT EXISTS email_tokens (digest TEXT PRIMARY KEY, account TEXT NOT NULL, purpose TEXT NOT NULL, expires INTEGER NOT NULL);
-                CREATE INDEX IF NOT EXISTS tokens_account ON email_tokens (account);
-                CREATE INDEX IF NOT EXISTS tokens_expiry ON email_tokens (expires);
-                CREATE TABLE IF NOT EXISTS discord_links (discord_id TEXT PRIMARY KEY, account TEXT NOT NULL UNIQUE);
-        """)
         if self.has_guest_bans() and "name" not in [r[1] for r in self.db.execute("PRAGMA table_info(guest_bans)")]:
             self.db.execute("ALTER TABLE guest_bans ADD COLUMN name TEXT NOT NULL DEFAULT ''")
         if "tag" not in [r[1] for r in self.db.execute("PRAGMA table_info(lines)")]:
@@ -217,6 +210,22 @@ class Store(StoreBase):
         self.discord_bridge_log_migrated = False
         if self.discord_bridge_tables:
             self._ensure_discord_bridge_log_columns()
+
+    def has_accounts(self):
+        return self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='email_accounts'").fetchone() is not None
+
+    def ensure_accounts(self):
+        """Only hubs offering sign-in need the additive credential tables."""
+        if self.has_accounts():
+            return
+        self.db.executescript("""
+                BEGIN;
+                CREATE TABLE IF NOT EXISTS email_accounts (account TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, created INTEGER NOT NULL, email_verified_at INTEGER NULL);
+                CREATE TABLE IF NOT EXISTS email_tokens (digest TEXT PRIMARY KEY, account TEXT NOT NULL, purpose TEXT NOT NULL, expires INTEGER NOT NULL);
+                CREATE INDEX IF NOT EXISTS tokens_account ON email_tokens (account);
+                CREATE INDEX IF NOT EXISTS tokens_expiry ON email_tokens (expires);
+                CREATE TABLE IF NOT EXISTS discord_links (discord_id TEXT PRIMARY KEY, account TEXT NOT NULL UNIQUE);
+                COMMIT;""")
 
     def close(self):
         self.db.close()
@@ -482,9 +491,10 @@ class Store(StoreBase):
         of the logins are left in it (a reader that holds the file up leaves them there until a later look: `unsettled`)."""
         with self.transaction():
             ids = [r[0] for r in self.db.execute("SELECT id FROM lines WHERE account = ? AND (deleted = 0 OR del_seq > ?)", (account, int(since)))]
-            self.db.execute("DELETE FROM email_accounts WHERE account = ?", (account,))
-            self.db.execute("DELETE FROM email_tokens WHERE account = ?", (account,))
-            self.db.execute("DELETE FROM discord_links WHERE account = ?", (account,))
+            if self.has_accounts():
+                self.db.execute("DELETE FROM email_accounts WHERE account = ?", (account,))
+                self.db.execute("DELETE FROM email_tokens WHERE account = ?", (account,))
+                self.db.execute("DELETE FROM discord_links WHERE account = ?", (account,))
             self.db.execute("DELETE FROM sessions WHERE account = ?", (account,))
             self.db.execute("DELETE FROM profiles WHERE account = ?", (account,))
             if self.db.execute("DELETE FROM pictures WHERE ref = ? AND show != ?", (self.ref(account), SHOW_BLOCKED)).rowcount:      # (a block stays, as a ban does, and holds no picture)
