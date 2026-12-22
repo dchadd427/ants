@@ -234,8 +234,8 @@ class Limits:
     discord_bridge_key_burst: int = 10          # calls of one bridge key: burst of 10, then 1/s
     discord_bridge_key_refill_seconds: float = 1.0
     discord_bridge_hour: int = 300              # total bridge calls per hour across all keys
-    discord_bridge_write_burst: int = 3         # post_message calls: burst of 3, then 1 every 5s across all keys
-    discord_bridge_write_refill_seconds: float = 5.0
+    discord_bridge_write_burst: int = 15        # write calls: burst of 15, then 1 every 1.5s across all keys
+    discord_bridge_write_refill_seconds: float = 1.5
     discord_bridge_bad_burst: int = 10          # bad bearer keys per client address: burst of 10, then 1 every 6s
     discord_bridge_bad_refill_seconds: float = 6.0
     discord_bridge_manage_burst: int = 30       # Owner management endpoints per client address
