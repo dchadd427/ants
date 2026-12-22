@@ -64,10 +64,6 @@
     var pad = doc.createElement('div');
     pad.className = 'virtual-pad';
     pad.id = 'virtual-pad';
-    var toggle = button(stage, 'Pad', 'Toggle virtual gamepad');
-    toggle.className = 'pad-toggle';
-    toggle.setAttribute('aria-controls', pad.id);
-    toggle.addEventListener('click', function () { toggle.blur(); set(!enabled); });
     stage.appendChild(pad);
 
     function button(parent, label, name) {
@@ -115,7 +111,13 @@
       b.addEventListener('pointerdown', function (e) {
         e.preventDefault();
         if (!enabled || e.button !== 0 || b.classList.contains('pressed')) return;
-        syncMenu();
+        // Start belongs to the web menu. Never also send it to SDL.
+        var root = syncMenu();
+        if (index === 9 && !root && typeof win.antsGameMenuAsk === 'function') {
+          win.antsGameMenuAsk();
+          syncMenu();
+          return;
+        }
         b.setPointerCapture(e.pointerId);
         var bit = axis == null ? 1 << index : 0;
         owners.set(e.pointerId, { element: b, axis: axis, bit: bit });
@@ -174,18 +176,11 @@
       return menu;
     }
 
-    function refreshToggle() {
-      toggle.hidden = !enabled && !(win.navigator.maxTouchPoints || win.antsFinger ||
-        (win.matchMedia && win.matchMedia('(any-pointer: coarse)').matches));
-    }
-    win.addEventListener('resize', refreshToggle);
-
     function set(on, initial) {
       clear();
       enabled = !!on;
       pad.hidden = !enabled;
-      toggle.setAttribute('aria-pressed', String(enabled));
-      refreshToggle();
+      syncMenu();
       if (enabled) startLoop();
       if (!initial && win.antsTouchKeys) win.antsTouchKeys.refresh();
       if (initial) return;

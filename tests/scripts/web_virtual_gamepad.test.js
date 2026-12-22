@@ -34,29 +34,28 @@ function page(storage = new Map(), replay = false, touch = true) {
         getElementById: id => id === 'game-stage' ? stage : id === 'game-menu' ? doc.menu : null
     });
     attach(win, doc);
-    const [toggle, overlay] = stage.children;
+    const [overlay] = stage.children;
     const pad = win.antsVirtualPad;
     const buttons = overlay && overlay.children.flatMap(group => group.children.length ? group.children : [group]);
     const axes = new Float32Array(4);
-    return { win, doc, toggle, overlay, pad, axes, buttons, sample: () => pad.sample(axes, 0) };
+    return { win, doc, stage, overlay, pad, axes, buttons, sample: () => pad.sample(axes, 0) };
 }
 
-test('hidden initially, HUD and Controls share the preference, replay never mounts', () => {
+test('hidden initially, only Settings enables the pad, replay never mounts', () => {
     const saved = new Map();
     const p = page(saved);
-    assert.equal(p.toggle.hidden, false);
+    assert.equal(p.stage.children.length, 1);
     assert.equal(p.overlay.hidden, true);
     assert.equal(p.sample(), -1);
-    p.toggle.dispatchEvent(new Event('click'));
+    p.pad.set(true);
     assert.equal(p.overlay.hidden, false);
     assert.equal(page(saved).pad.get(), true);
     const watch = page(saved, true);
     assert.equal(watch.pad, null);
-    assert.equal(watch.toggle, undefined);
     assert.equal(watch.overlay, undefined);
     page(saved).pad.set(false);
     assert.equal(page(saved).pad.get(), false);
-    assert.equal(page(saved, false, false).toggle.hidden, true);
+    assert.equal(page(saved, false, false).stage.children.length, 1);
 });
 
 test('standard button indices and taps shorter than a game frame', () => {

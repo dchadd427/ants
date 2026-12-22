@@ -233,7 +233,7 @@ void Application::render_frame() {
     // Authentic Software Cursor (Matching Ants.exe 0x1026c5c / 0x1027e65): the pointer is the picture's
     renderer_->set_picture(picture_);
     render_touch_feedback();                                 // (the ring of a coming hold: over everything of the picture, under the pointer)
-    render_gamepad_overlay();                                // (virtual cursor reticle + contextual glyph hints when a controller is driving input)
+    render_gamepad_overlay();                                // (contextual glyph hints when a controller is driving input)
     CursorType cur = CursorType::Normal;
     if (state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !game_menu_open_) {         // (the catch-up screen has no map to point at, nor has a settings panel)
         if (potg_active_ || tutorial_shields_point(mouse_screen_x_, mouse_screen_y_)) {
@@ -468,12 +468,12 @@ CursorVisibilityPlan Application::sync_cursor_visibility(CursorType desired_curs
     CursorVisibilityInputs in{};
     in.headless = config_.headless;
     in.window_focused = window_focused_;
-    in.pointer_outside = pointer_outside_;
+    in.pointer_outside = pointer_outside_ && !controller_cursor_active();
     in.pointer_left_explicitly = pointer_left_explicitly_;
     in.touch_pointer_lifted = touch_pointer_lifted_;
     in.has_sdl_mouse_focus = has_mouse_focus;
     in.global_mouse_inside_window = global_inside;
-    in.uses_hardware_cursor_3d = uses_hw;
+    in.uses_hardware_cursor_3d = uses_hw && !controller_cursor_active();
     in.sdl_cursor_visible = config_.headless ? true : (SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE);
 #if !defined(__EMSCRIPTEN__)
     in.bake_software_cursor = render_pass && screenshot_requests_ != 0 && menu_settings_.include_cursor_in_screenshots;

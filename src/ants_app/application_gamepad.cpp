@@ -145,8 +145,9 @@ void Application::cancel_gamepad_holds() {
 }
 
 void Application::update_gamepad(float dt) {
-    if (!window_focused_) return;
 #ifdef __EMSCRIPTEN__
+    // A DOM menu can blur the SDL canvas without blurring the page.
+    // The touch bridge checks page visibility and clears holds on blur.
     float axes[4]{};
     const int mask = sample_touch_pad(axes);
     const bool use_touch = mask >= 0;
@@ -186,7 +187,7 @@ void Application::update_gamepad(float dt) {
         return;
     }
 #endif
-    if (game_controller_ == nullptr) return;
+    if (!window_focused_ || game_controller_ == nullptr) return;
     update_picture();
     gamepad_.set_picture_size(picture_.w, picture_.h);
     const GamepadInputSnapshot snap = sample_sdl_controller(game_controller_);
@@ -202,16 +203,9 @@ void Application::feed_gamepad_snapshot(const GamepadInputSnapshot& snap, float 
     const bool modal_or_menu = (game_menu_open_ || (menu_panel_ && menu_panel_->is_open()) ||
                                 (in_match && hud_.is_modal_open() && !hud_.countdown_takes_camera()));
     const bool ping_open = in_match && hud_.is_ping_wheel_active();
-    auto input = snap;
-#ifdef __EMSCRIPTEN__
-    // The left thumb navigates menus and drives the cursor (including ping aim)
-    // in matches. The physical model uses the opposite stick for that cursor.
-    if (virtual_gamepad_active_ && in_match && !modal_or_menu) {
-        std::swap(input.left_x, input.right_x);
-        std::swap(input.left_y, input.right_y);
-    }
-#endif
-    const std::vector<GamepadAction> actions = gamepad_.update(input, dt, in_match, modal_or_menu, ping_open);
+    const std::vector<GamepadAction> actions = gamepad_.update(snap, dt, in_match, modal_or_menu, ping_open);
+    hud_.set_edge_scroll_disabled(edge_scroll_disabled());
+    hud_.set_minimap_pan_locked(controller_cursor_active() || replay_camera_locked());
     for (const GamepadAction& act : actions) {
         dispatch_gamepad_action(act);
     }
@@ -512,33 +506,16 @@ void Application::dispatch_gamepad_action(const GamepadAction& action) {
 void Application::render_gamepad_overlay() {
     if (!renderer_ || !gamepad_.active()) return;
 
-    const int32_t cx = gamepad_.cursor_x();
-    const int32_t cy = gamepad_.cursor_y();
-
-    // 1. High-contrast virtual cursor reticle (hidden while Ping Wheel owns the stick).
-    const bool hide_reticle = (state_ == AppState::Playing && hud_.is_ping_wheel_active());
-    if (!hide_reticle) {
-        const assets::ColorRGBA dark{10, 14, 20, 220};
-        const assets::ColorRGBA gold{246, 208, 88, 240};
-        const int32_t r = 10;
-        renderer_->draw_rect(cx - r - 1, cy - r - 1, (r + 1) * 2 + 1, (r + 1) * 2 + 1, dark);
-        renderer_->draw_rect(cx - r, cy - r, r * 2 + 1, r * 2 + 1, gold);
-        renderer_->fill_rect(cx - 5, cy - 1, 11, 3, dark);
-        renderer_->fill_rect(cx - 1, cy - 5, 3, 11, dark);
-        renderer_->fill_rect(cx - 4, cy, 9, 1, gold);
-        renderer_->fill_rect(cx, cy - 4, 1, 9, gold);
-    }
-
-    // 2. Subtle contextual button prompt bar using the active Xbox/PlayStation/Nintendo glyphs.
+    // Subtle contextual button prompt bar using the active Xbox/PlayStation/Nintendo glyphs.
     const GamepadPrompts& p = gamepad_.prompts();
     std::string hint;
     if (menu_panel_ && menu_panel_->is_open()) {
         hint = std::string("[") + p.tab_prev + "/" + p.tab_next + "] Tabs   [" + p.confirm +
                "] Select   [" + p.cancel + "] Close";
     } else if (state_ == AppState::Playing && hud_.is_ping_wheel_active()) {
-        hint = std::string("[R-Stick] Aim Ping   [") + p.confirm + "] Send   [" + p.cancel + "] Cancel";
+        hint = std::string("[L-Stick] Aim Ping   [") + p.confirm + "] Send   [" + p.cancel + "] Cancel";
     } else if (state_ == AppState::Playing && !scorecard_.is_open()) {
-        hint = std::string("[L-Stick] Pan   [") + p.confirm + "/" + p.select_drag + "] Select/Box   [" +
+        hint = std::string("[R-Stick] Pan   [") + p.confirm + "/" + p.select_drag + "] Select/Box   [" +
                p.order + "/" + p.special + "] Order/Ability   [" + p.ping_wheel + "] Ping   [" +
                p.prev_ant + "/" + p.next_ant + "] Ants   [" + p.pause + "] Menu";
     } else {

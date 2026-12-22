@@ -475,15 +475,13 @@
             if (id === 'controls') {
                 if (!watching && !page.replay && win.antsVirtualPad) {
                     var pad = win.antsVirtualPad;
-                    var toggle = el('button', 'btn gm-pad', 'Virtual gamepad');
-                    toggle.type = 'button';
-                    function redraw() {
-                        toggle.textContent = 'Virtual gamepad: ' + (pad.get() ? 'On' : 'Off');
-                        toggle.setAttribute('aria-pressed', String(pad.get()));
-                    }
-                    toggle.addEventListener('click', function () { pad.set(!pad.get()); redraw(); });
-                    redraw();
-                    pane.appendChild(toggle);
+                    var line = el('div', 'gm-row');
+                    var label = el('span', 'gm-name', 'Control Type');
+                    label.id = 'gm-control-type';
+                    line.appendChild(label);
+                    line.appendChild(choice({ key: 'control_type', words: ['Classic Touch', 'Virtual Gamepad'] },
+                        label.id, pad.get, pad.set, [false, true]));
+                    pane.appendChild(line);
                 }
                 pane.appendChild(controlsList(watching));
                 var ctrlRows = info.rows.filter(function (row) { return row.sec === 'controls'; });
@@ -797,7 +795,8 @@
 
         function close(opts) {
             if (!state) return;
-            var again = !(opts && opts.relock === false);
+            var usingPad = win.antsVirtualPad && win.antsVirtualPad.get();
+            var again = !usingPad && !(opts && opts.relock === false);
             hideAsk(true);
             dropPicker();
             for (var i = 0; i < removers.length; i++) removers[i]();
@@ -810,7 +809,7 @@
             call('_ants_menu_open', 0);
             if (again && page.requestLock && (wasLocked || (page.isFullscreen && page.isFullscreen()))) page.requestLock(); // (Resume is a click: the gesture that the browser wants)
             try {
-                var back = opener && !opener.disabled && !opener.hidden ? opener : canvas;
+                var back = !usingPad && opener && !opener.disabled && !opener.hidden ? opener : canvas;
                 opener = null;
                 if (back && back.focus) back.focus();
             } catch (e) { /* no focus to give */ }

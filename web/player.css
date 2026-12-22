@@ -1366,7 +1366,7 @@ body.embed { padding: 0; }
   }
 }
 /* Touch controller. Only the individual controls intercept the picture. */
-.pad-toggle, .virtual-pad button {
+.virtual-pad button {
   pointer-events: auto;
   touch-action: none;
   box-sizing: border-box;
@@ -1378,16 +1378,6 @@ body.embed { padding: 0; }
   padding: 0;
   border-radius: 50%;
 }
-.pad-toggle {
-  position: absolute;
-  z-index: 65;
-  top: max(6px, env(safe-area-inset-top));
-  left: 50%;
-  transform: translateX(-50%);
-  width: 54px;
-  height: 34px;
-  border-radius: 18px;
-}
 .virtual-pad {
   position: absolute;
   inset: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
@@ -1396,7 +1386,7 @@ body.embed { padding: 0; }
   z-index: 1201;
   pointer-events: none;
 }
-.virtual-pad[hidden], .pad-toggle[hidden] { display: none; }
+.virtual-pad[hidden] { display: none; }
 .virtual-pad > * {
   --unit: min(46px, 10cqw, 14cqh);
   position: absolute;
@@ -1437,7 +1427,7 @@ body.embed { padding: 0; }
 .pad-diamond button:nth-child(2) { grid-area: 2 / 1; }
 .pad-diamond button:nth-child(3) { grid-area: 2 / 3; }
 .pad-diamond button:last-child { grid-row: 3; }
-.virtual-pad button.pressed, .pad-toggle[aria-pressed="true"] {
+.virtual-pad button.pressed {
   color: #152132;
   background-color: #ffda82;
   border-color: white;
@@ -1453,7 +1443,7 @@ body.embed { padding: 0; }
 
 /* Keep menu navigation in one row so the panel remains touchable. */
 .virtual-pad[data-menu="on"] .pad-stick,
-.virtual-pad[data-menu="on"] .pad-center,
+.virtual-pad[data-menu="on"] .pad-center button:first-child,
 .virtual-pad[data-menu="on"] .pad-shoulders button:not(:nth-child(2)),
 .virtual-pad[data-menu="on"] .pad-right.pad-diamond button:nth-child(-n+2) { display: none; }
 .virtual-pad[data-menu="on"] > div {
@@ -1466,3 +1456,5 @@ body.embed { padding: 0; }
 .virtual-pad[data-menu="on"] .pad-right.pad-diamond { right: 0; }
 .virtual-pad[data-menu="on"] .pad-left.pad-shoulders { left: calc(4 * var(--unit) + 4cqw); }
 .virtual-pad[data-menu="on"] .pad-right.pad-shoulders { right: calc(2 * var(--unit) + 2cqw); }
+
+.virtual-pad[data-menu="on"] .pad-center { top: 0; bottom: auto; }

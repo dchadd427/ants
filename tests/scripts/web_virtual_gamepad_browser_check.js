@@ -8,11 +8,42 @@ const browserType = require(process.env.PLAYWRIGHT_MODULE || 'playwright')[engin
 const web = path.resolve(__dirname, '../../web');
 
 async function check(page) {
+    page.setDefaultTimeout(5000);
+    await page.route('http://pad.test/', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
+    await page.goto('http://pad.test/');
+    await page.route('**/game_menu.css', route => route.fulfill({ path: path.join(web, 'game_menu.css') }));
     await page.setContent('<meta name="viewport" content="width=device-width">' +
-        '<div id="game-stage" style="width:100vw;height:100vh"></div>');
+        '<div id="game-stage" style="width:100vw;height:100vh"><canvas tabindex="-1"></canvas></div>');
     await page.addStyleTag({ path: path.join(web, 'player.css') });
     await page.addScriptTag({ path: path.join(web, 'gamepad_bridge.js') });
-    await page.tap('.pad-toggle');
+    assert.equal(await page.locator('.pad-toggle').count(), 0);
+    await page.addScriptTag({ path: path.join(web, 'game_menu.js') });
+    await page.evaluate(() => {
+        const mod = {
+            _ants_menu_get: () => 0,
+            _ants_menu_describe: () => JSON.stringify({
+                rows: [], sections: [{ id: 'controls', label: 'Controls' }],
+                words: { title: 'Settings', resume: 'Resume' }
+            }),
+            UTF8ToString: text => text
+        };
+        window.menu = window.AntsGameMenu.forPage({
+            win: window, doc: document, stage: document.querySelector('#game-stage'),
+            canvas: document.querySelector('canvas'), module: () => mod
+        });
+    });
+    await page.waitForFunction(() => window.menu.open());
+    await page.getByRole('radio', { name: 'Virtual Gamepad' }).tap();
+    await page.tap('.gm-resume');
+    for (const close of ['.pad-center button:last-child', '.gm-resume', '.gm-x']) {
+        await page.tap('.pad-center button:last-child');
+        await page.waitForSelector('#game-menu');
+        await page.tap(close);
+        await page.waitForSelector('#game-menu', { state: 'detached' });
+        assert.equal(await page.evaluate(() => document.activeElement.tagName), 'CANVAS');
+        await page.tap('.pad-right.pad-diamond button:last-child');
+        assert.equal(await page.evaluate(() => window.antsVirtualPad.sample(new Float32Array(4), 0)), 1);
+    }
     for (const [width, height] of [[390, 844], [844, 390], [320, 480], [568, 320], [768, 1024]]) {
         await page.setViewportSize({ width, height });
         const points = await page.locator('.virtual-pad button').evaluateAll(buttons => buttons.map(b => {
@@ -55,7 +86,8 @@ async function check(page) {
     await page.waitForFunction(() => document.activeElement.id === 'second');
     await page.locator('.pad-right.pad-diamond button').last().tap();
     await page.waitForSelector('.virtual-pad[data-menu=off]');
-    await page.tap('.pad-toggle');
+    await page.tap('.pad-center button:last-child');
+    await page.getByRole('radio', { name: 'Classic Touch' }).tap();
     assert(await page.locator('.virtual-pad').isHidden());
 }
 
