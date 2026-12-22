@@ -19,7 +19,7 @@
     function create(env) {
         var doc = env.doc, win = env.win, canvas = env.canvas, file = null, view = null, cursor = null, hover = null, w = 0, h = 0, dpr = 1, frame = 0;
         var mm = Mini.create(env, redraw), scratch = doc.createElement('canvas'), mini = null, pointers = {}, drag = null, pinch = null;
-        var painter = null, stroke = null, pending = null, line = null, spaceHeld = false, full = null, dirty = [], lastRect = null, sprites = null, gapsShown = false;       // (sprites: the game's pictures, once loaded: mapmaker_sprites.js)
+        var painter = null, stroke = null, pending = null, line = null, spaceHeld = false, full = null, dirty = [], lastRects = [], sprites = null, gapsShown = false;       // (sprites: the game's pictures, once loaded: mapmaker_sprites.js)
 
         function makeCanvas(cw, ch) { var c = doc.createElement('canvas'); c.width = cw; c.height = ch; return c; }
 
@@ -59,7 +59,7 @@
         }
 
         // The cells to paint again after the last frame: the ones that changed, and those under the marked square before and after (its lines reach a little past it)
-        function cellsToPaint(rect) {
+        function cellsToPaint(rects) {
             var set = {}, list = [], margin = view.scale >= SMALL_TILE ? 1 : Math.ceil(6 / view.scale) + 1, i;
             function add(idx) { if (!set[idx]) { set[idx] = 1; list.push(idx); } }
             function addRect(a) {
@@ -67,7 +67,7 @@
                 for (var r = Math.max(0, a.r0 - margin); r <= Math.min(file.rows - 1, a.r1 + margin); r++) for (var c = Math.max(0, a.c0 - margin); c <= Math.min(file.columns - 1, a.c1 + margin); c++) { add(r * file.columns + c); if (list.length > MANY) return; }
             }
             for (i = 0; i < dirty.length && list.length <= MANY; i++) add(dirty[i]);
-            addRect(lastRect); addRect(rect);
+            lastRects.forEach(addRect); rects.forEach(addRect);
             return list;
         }
 
@@ -77,7 +77,9 @@
             var t0 = win.performance ? win.performance.now() : 0, ctx = canvas.getContext('2d'), brush = brushNow(), cell = markedCell(), shape = shapeNow(), rect = View.cursorRect(file, cell, brush || 1, shape), kind = 'full', count = 0;
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             var gaps = painter && painter.gaps && view.scale >= View.GAPS_FROM ? painter.gaps(View.visible(view, file, w, h)) : null;          // (the places that have no piece in the game: drawn over a whole frame, so a frame that has them, or had them, is a whole one)
-            var list = sameAsFull() && !View.useSprites(view, sprites) && !gaps && !gapsShown ? cellsToPaint(rect) : null;          // (pictures reach beyond their cells: the sprite frame is always a whole one)
+            var copies = cell && painter && painter.mirroredRects ? painter.mirroredRects(cell) : [];
+            var rects = copies.concat(rect);
+            var list = sameAsFull() && !View.useSprites(view, sprites) && !gaps && !gapsShown ? cellsToPaint(rects) : null;          // (pictures reach beyond their cells: the sprite frame is always a whole one)
             gapsShown = !!gaps;
             if (env.gapNote) env.gapNote.hidden = !gaps;
             if (list && list.length <= MANY && (view.scale >= SMALL_TILE || scratch.keptImage)) {
@@ -96,7 +98,11 @@
                 full = { file: file, stamp: View.stamp(file), cx: view.cx, cy: view.cy, scale: view.scale, w: w, h: h, dpr: dpr };
                 count = -1;
             }
-            dirty = []; lastRect = rect;
+            copies.forEach(function (box) {
+                // Use the clipped footprint even when an even-sized brush has its reflected centre off the map.
+                View.drawCursor(ctx, view, file, w, h, { row: 0, column: 0 }, 1, false, box);
+            });
+            dirty = []; lastRects = rects;
             chrome();
             canvas.setAttribute('data-paint', kind + ':' + count + ':' + (win.performance ? (win.performance.now() - t0).toFixed(2) : '0'));       // (what a test reads: the last frame's way, its cells and its milliseconds)
         }
@@ -105,7 +111,7 @@
 
         function setFile(next) {
             file = next;
-            cursor = null; hover = null; setStroke(null); pending = null; full = null; dirty = []; lastRect = null; gapsShown = false;
+            cursor = null; hover = null; setStroke(null); pending = null; full = null; dirty = []; lastRects = []; gapsShown = false;
             if (sprites) sprites.reset();
             measure();
             if (!file) { mm.update(false); mini = null; return; }
