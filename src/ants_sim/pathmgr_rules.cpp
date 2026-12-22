@@ -31,6 +31,14 @@ void SimulationEngine::set_rally_rules(bool on) {
     impl_->rally_rules_ = on;
 }
 
+bool SimulationEngine::rally_rules() const noexcept {
+    return impl_->rally_rules_;
+}
+
+TileCoord SimulationEngine::base_queue_tile(uint8_t team) const noexcept {
+    return impl_->team_ring_tile(team);
+}
+
 void SimulationEngine::set_attack_ignores_mate_claims(bool on) {
     impl_->attack_ignores_mate_claims_ = on;
     impl_->world_state_dirty_ = true;
