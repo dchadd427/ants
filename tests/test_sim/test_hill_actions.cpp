@@ -142,35 +142,76 @@ int main() {
         ASSERT_EQ(sim.get_unit(id + 1).pos, (TileCoord{30, 25}));
     } TEST_END();
 
-    TEST_CASE("An exiting worker cannot fill the third doorway tile while another heads home") {
+    TEST_CASE("Two parked workers leave the last doorway tile open for a food delivery") {
         SimulationEngine sim;
         make_world(sim);
         const auto left = sim.spawn_unit(0, AntType::Worker, {20, 19});
         const auto right = sim.spawn_unit(0, AntType::Worker, {22, 19});
-        Command cmd;
-        cmd.issuer = 0;
-        cmd.type = CommandType::SetRallyPoint;
-        cmd.tile_x = 21;
-        cmd.tile_y = 12;
-        sim.apply_command(cmd);
-        uint32_t exiting = 0;
-        ASSERT_TRUE(run_enter(sim, exiting, AntType::Worker, 5, false).end_tick >= 0);
-        for (int i = 0; i < 30 && sim.get_unit(exiting).pos.y == 21; ++i) sim.tick();
-        ASSERT_EQ(sim.get_unit(exiting).pos, (TileCoord{21, 20}));
-        const auto returning = sim.spawn_unit(0, AntType::Worker, {21, 15});
-        sim.join_base_queue(returning);
-        ASSERT_EQ(sim.get_unit(returning).orig_order_tile, (TileCoord{21, 21}));
+        const auto worker = sim.spawn_unit(0, AntType::Worker, {21, 15});
+        sim.issue_move_order(worker, {21, 19});
+        ASSERT_TRUE(sim.get_unit(worker).final_dest != (TileCoord{21, 19}));
+        sim.get_unit(worker).pick_up_food(1, 25);
+        sim.join_base_queue(worker);
+        bool crossed = false;
+        bool entered = false;
         for (int tick = 0; tick < 160; ++tick) {
-            if (tick == 20) sim.issue_move_order(left, {16, 19});
             sim.tick();
-            int occupied = 0;
-            for (auto id : {left, right, exiting, returning}) {
-                const auto t = sim.get_unit(id).pos;
-                if (t.y == 19 && t.x >= 20 && t.x <= 22) ++occupied;
-            }
-            ASSERT_TRUE(occupied <= 2);
+            const auto& ant = sim.get_unit(worker);
+            if (ant.pos == TileCoord{21, 19}) crossed = true;
+            if (ant.state == UnitState::EnteringBase) entered = true;
         }
-        ASSERT_TRUE(sim.get_unit(exiting).pos.y < 19);
+        ASSERT_TRUE(crossed);
+        ASSERT_TRUE(entered);
+        ASSERT_EQ(sim.get_player_score(0), 25);
+        ASSERT_EQ(sim.get_unit(left).pos, (TileCoord{20, 19}));
+        ASSERT_EQ(sim.get_unit(right).pos, (TileCoord{22, 19}));
+    } TEST_END();
+
+    TEST_CASE("An exiting worker clears the last doorway tile before a returning worker enters") {
+        for (bool returning_first : {false, true}) {
+            SimulationEngine sim;
+            make_world(sim);
+            const auto left = sim.spawn_unit(0, AntType::Worker, {20, 19});
+            const auto right = sim.spawn_unit(0, AntType::Worker, {22, 19});
+            Command cmd;
+            cmd.issuer = 0;
+            cmd.type = CommandType::SetRallyPoint;
+            cmd.tile_x = 21;
+            cmd.tile_y = 12;
+            sim.apply_command(cmd);
+            uint32_t returning = 0;
+            if (returning_first) returning = sim.spawn_unit(0, AntType::Worker, {21, 18});
+            uint32_t exiting = 0;
+            ASSERT_TRUE(run_enter(sim, exiting, AntType::Worker, 5, false).end_tick >= 0);
+            for (int i = 0; i < 30 && sim.get_unit(exiting).pos.y == 21; ++i) sim.tick();
+            ASSERT_EQ(sim.get_unit(exiting).pos, (TileCoord{21, 20}));
+            if (!returning_first) returning = sim.spawn_unit(0, AntType::Worker, {21, 18});
+            sim.join_base_queue(returning);
+            ASSERT_EQ(sim.get_unit(returning).orig_order_tile, (TileCoord{21, 21}));
+            bool waited = false;
+            bool exited = false;
+            bool crossed = false;
+            bool entered = false;
+            for (int tick = 0; tick < 160; ++tick) {
+                sim.tick();
+                const auto out = sim.get_unit(exiting).pos;
+                const auto& in = sim.get_unit(returning);
+                if (in.pause_active && !crossed) waited = true;
+                ASSERT_TRUE(out != in.pos);
+                if (out == TileCoord{21, 19}) exited = true;
+                if (in.pos == TileCoord{21, 19}) {
+                    ASSERT_TRUE(exited);
+                    crossed = true;
+                }
+                if (in.state == UnitState::EnteringBase) entered = true;
+            }
+            ASSERT_TRUE(waited);
+            ASSERT_TRUE(crossed);
+            ASSERT_TRUE(entered);
+            ASSERT_EQ(sim.get_unit(exiting).pos, (TileCoord{21, 12}));
+            ASSERT_EQ(sim.get_unit(left).pos, (TileCoord{20, 19}));
+            ASSERT_EQ(sim.get_unit(right).pos, (TileCoord{22, 19}));
+        }
     } TEST_END();
 
     TEST_CASE("Moving the queue redirects waiting and incoming workers and keeps them queued") {
