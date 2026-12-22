@@ -929,6 +929,8 @@ HistoryPage HistoryStore::query(const HistoryQuery& q, const std::function<Recor
         args.push_back(int_arg(q.color));
     }
     const std::string needle = lower(q.text);
+    const bool search_index = !needle.empty() && where.empty() &&
+                              (q.sort == HistoryQuery::Sort::New || q.sort == HistoryQuery::Sort::Old);
     if (!needle.empty()) {
         add("m.search LIKE ? ESCAPE '\\'");
         args.push_back(text_arg(like_contains(needle)));
@@ -948,7 +950,7 @@ HistoryPage HistoryStore::query(const HistoryQuery& q, const std::function<Recor
     const size_t limit = std::min(std::max<size_t>(q.limit, 1), HistoryQuery::kMaxLimit);
 
     db::Error e;
-    if (q.rec == HistoryQuery::Rec::All) {
+    if (q.rec == HistoryQuery::Rec::All && !search_index) {
         int64_t total = 0;
         e = scalar(db_, ("SELECT count(*) FROM history_matches m" + where).c_str(), args, total);
         page.count = static_cast<size_t>(total);
@@ -970,20 +972,23 @@ HistoryPage HistoryStore::query(const HistoryQuery& q, const std::function<Recor
         }
         if (e.ok()) e = load_seats_many(db_, page.items);
     } else {
-        // the state of a recording is not in the database: the ids of the matches that fit the other filters are read from the index alone and asked about in order (`recording` is a lookup in memory),
-        // and the page is cut from those that have that state
+        // Count and collect the page in one pass over ordered ids. For text alone,
+        // use the covering index. Recording filters also need an in-memory lookup.
+        const std::string index = search_index ? " INDEXED BY history_matches_search" : "";
         std::vector<std::string> window;
         db::Statement st;
-        e = db_.prepare(st, ("SELECT m.id FROM history_matches m" + where + order).c_str());
+        e = db_.prepare(st, ("SELECT m.id FROM history_matches m" + index + where + order).c_str());
         if (e.ok()) e = bind_args(st, args);
         while (e.ok()) {
             const db::Statement::Step step = st.step();
             if (step == db::Statement::Step::Failed) e = st.error();
             if (step != db::Statement::Step::Row) break;
             const std::string id = st.column_text(0);
-            const Recording state = recording ? recording(id) : Recording::Removed;
-            const bool wanted = q.rec == HistoryQuery::Rec::Watch ? state == Recording::Watch : q.rec == HistoryQuery::Rec::Old ? state == Recording::Old : state == Recording::Removed;
-            if (!wanted) continue;
+            if (q.rec != HistoryQuery::Rec::All) {
+                const Recording state = recording ? recording(id) : Recording::Removed;
+                const bool wanted = q.rec == HistoryQuery::Rec::Watch ? state == Recording::Watch : q.rec == HistoryQuery::Rec::Old ? state == Recording::Old : state == Recording::Removed;
+                if (!wanted) continue;
+            }
             if (page.count >= q.offset && window.size() < limit) window.push_back(id);
             ++page.count;
         }

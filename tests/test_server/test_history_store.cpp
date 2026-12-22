@@ -539,7 +539,7 @@ int main() {
         ASSERT_TRUE(took < 2000);
     } TEST_END();
 
-    TEST_CASE("HS2.8 The time box: a query that runs longer than its box is stopped by the database, the answer says TooHeavy and the store stays available; the owner's box is larger than a visitor's") {
+    TEST_CASE("A public player search counts and pages 3000 matches within one scan budget") {
         Db d;
         ASSERT_TRUE(d.ok && fill_synthetic(d.database, 3000));
         TickClock clock;
@@ -547,7 +547,25 @@ int main() {
         config.clock_us = [&clock]() { return clock(); };
         HistoryStore store(d.database, config);
         std::string why;
-        ASSERT_TRUE(store.prepare(why) && store.count() == 3000);
+        ASSERT_TRUE(store.prepare(why));
+        HistoryQuery q;
+        q.text = "Player 10";
+        q.offset = 100;
+        clock.set_step(80);
+        const HistoryPage page = store.query(q, kNoRecordings, HistoryStore::Door::Public);
+        ASSERT_TRUE(page.ok && page.count == 111 && page.items.size() == 11);
+        ASSERT_TRUE(page.items.front().turns == 709 && page.items.back().turns == 610);
+    } TEST_END();
+
+    TEST_CASE("HS2.8 The time box: a query that runs longer than its box is stopped by the database, the answer says TooHeavy and the store stays available; the owner's box is larger than a visitor's") {
+        Db d;
+        ASSERT_TRUE(d.ok && fill_synthetic(d.database, 9000));
+        TickClock clock;
+        HistoryStore::Config config;
+        config.clock_us = [&clock]() { return clock(); };
+        HistoryStore store(d.database, config);
+        std::string why;
+        ASSERT_TRUE(store.prepare(why) && store.count() == 9000);
         HistoryQuery scan;
         scan.text = "zzzz";                                                     // matches nothing: the whole table is read to know it
         clock.set_step(0);                                                      // (time stands still: nothing is too long)
@@ -574,7 +592,7 @@ int main() {
 
     TEST_CASE("HS2.9 The budget of the public door: queries are paid for by the time they take; when it is used up the answer is Busy at once and the database is not touched; it fills again with time; the owner is not held by it") {
         Db d;
-        ASSERT_TRUE(d.ok && fill_synthetic(d.database, 3000));
+        ASSERT_TRUE(d.ok && fill_synthetic(d.database, 9000));
         TickClock clock;
         HistoryStore::Config config;
         config.clock_us = [&clock]() { return clock(); };
@@ -1305,7 +1323,7 @@ int main() {
         HistoryStore::Config config;
         config.clock_us = [&clock]() { return clock(); };
         ASSERT_TRUE(s.open(true, config));
-        ASSERT_TRUE(fill_synthetic(s.database, 3000));
+        ASSERT_TRUE(fill_synthetic(s.database, 9000));
         std::string why;
         ASSERT_TRUE(s.mgr.history_store()->prepare(why));                          // (the count of the rows made outside the store)
         clock.set_step(1000);
@@ -1334,14 +1352,14 @@ int main() {
         ASSERT_EQ(s.door("GET", "/history", "limit=5").status, 503);               // (any list with a query: the budget is the door's)
         clock.set_step(10);
         const ctl::HttpResponse plain = s.door("GET", "/history");                 // ... but the plain list, which nginx keeps for five seconds, is not held back by it
-        ASSERT_TRUE(plain.status == 200 && parse_text(plain.body).get("count").as_int_or(-1) == 3000);
+        ASSERT_TRUE(plain.status == 200 && parse_text(plain.body).get("count").as_int_or(-1) == 9000);
         clock.set_step(0);
         ASSERT_EQ(s.control("GET", "/history").status, 200);
         ASSERT_EQ(s.control("GET", "/stats").status, 200);
         ASSERT_EQ(s.door("GET", "/history/nonsense").status, 404);                 // (a match by its id is no list: no budget)
         clock.base += 5000000;                                                     // five seconds later the door has its budget again
         const ctl::HttpResponse again = s.door("GET", "/history");
-        ASSERT_TRUE(again.status == 200 && parse_text(again.body).get("count").as_int_or(-1) == 3000);
+        ASSERT_TRUE(again.status == 200 && parse_text(again.body).get("count").as_int_or(-1) == 9000);
         ASSERT_TRUE(lines_with(s.mgr.take_notices(), "unavailable") == 0);          // (nothing of this was a failure of the database)
     } TEST_END();
 

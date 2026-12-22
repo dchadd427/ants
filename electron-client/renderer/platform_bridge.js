@@ -818,7 +818,7 @@
         });
         if (!res.ok) {
           let errData = null;
-          if (res.status === 503 && typeof res.json === 'function') {
+          if (typeof res.json === 'function') {
             try { errData = await res.json(); } catch (_e) {}
           }
           return { ok: false, status: res.status, data: errData };
@@ -1547,6 +1547,9 @@
         const params = new URLSearchParams();
         params.set('limit', String(limit));
         if (options && typeof options === 'object') {
+          if (Number.isInteger(options.offset) && options.offset >= 0 && options.offset <= 1000000) {
+            params.set('offset', String(options.offset));
+          }
           if (options.who === 'people' || options.who === 'computers') params.set('who', options.who);
           if (options.mode === 'highest-score' || options.mode === '187') params.set('mode', options.mode);
           if (options.format === '1v1' || options.format === 'team' || options.format === 'ffa') params.set('format', options.format);
@@ -1561,7 +1564,15 @@
         }
         const historyRes = await fetchJson(`${baseUrl}/history?${params.toString()}`, 6000);
         if (historyRes.ok && historyRes.data && Array.isArray(historyRes.data.history)) {
-          return { ok: true, source: 'history', serverUrl: baseUrl, items: historyRes.data.history, total: historyRes.data.total || historyRes.data.history.length, error: '' };
+          return { ok: true, source: 'history', serverUrl: baseUrl, items: historyRes.data.history, count: historyRes.data.count, total: historyRes.data.total || historyRes.data.history.length, error: '' };
+        }
+        // Only older servers without /history need the replay list.
+        if (historyRes.status !== 404) {
+          const message = historyRes.data && historyRes.data.error;
+          const error = typeof message === 'string' && message.trim()
+            ? message.slice(0, 200)
+            : historyRes.error || 'Match history is unavailable.';
+          return { ok: false, source: 'none', serverUrl: baseUrl, items: [], total: 0, error };
         }
         const replaysRes = await fetchJson(`${baseUrl}/replays`, 6000);
         if (replaysRes.ok && replaysRes.data && Array.isArray(replaysRes.data.replays)) {

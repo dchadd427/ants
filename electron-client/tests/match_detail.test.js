@@ -1364,3 +1364,59 @@ test('Issue #255: clicking × Clear on the player filter banner clears playerFil
     global.document = prevDoc;
   }
 });
+
+test('History pages use the filtered count and show server errors for player searches', async () => {
+  const { doc } = createFakeDocument();
+  const prevDoc = global.document;
+  global.document = doc;
+  try {
+    for (const id of ['viewHistory', 'historyFilterControls', 'historyPlayerFilterBar', 'historyList',
+      'historyWhoTabs', 'historyPager', 'historyPrevious', 'historyNext', 'historyCountChip']) {
+      const node = doc.createElement(id === 'historyNext' || id === 'historyPrevious' ? 'button' : 'div');
+      node.id = id;
+      doc.body.appendChild(node);
+    }
+    const queries = [];
+    const ctrl = MH.createMatchHistoryController({
+      platform: {
+        async fetchMatchHistory(opts) {
+          queries.push(opts);
+          if (opts.q) return { ok: false, error: 'Please narrow this search' };
+          return { ok: true, items: Array(opts.offset ? 1 : 50).fill(makeRichRecord()), count: 51, total: 2628 };
+        },
+      },
+      toImageSrc: () => '',
+      formatMapLabel: (m) => MD.mapTitle(m),
+    });
+    const previous = doc.getElementById('historyPrevious');
+    const next = doc.getElementById('historyNext');
+    const chip = doc.getElementById('historyCountChip');
+    await ctrl.refresh();
+    assert.equal(chip.textContent, 'Showing 1–50 of 51');
+    assert.equal(previous.disabled, true);
+    next.click();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(chip.textContent, 'Showing 51–51 of 51');
+    assert.equal(next.disabled, true);
+    previous.click();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(queries.map((q) => q.offset), [0, 50, 0]);
+    next.click();
+    await new Promise((resolve) => setImmediate(resolve));
+    doc.getElementById('historyWhoTabs').dispatchEvent({
+      type: 'click', target: { closest: () => ({ getAttribute: () => 'people' }) },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(queries.at(-1).offset, 0);
+    next.click();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(queries.at(-1).who, 'people');
+    assert.equal(queries.at(-1).offset, 50);
+    ctrl.setPlayerFilter('Ann');
+    await ctrl.refresh();
+    assert.equal(doc.getElementById('historyList').byClass('empty-state-box')[0].textContent, 'Please narrow this search');
+    assert.ok(doc.getElementById('historyPager').classList.contains('hidden'));
+  } finally {
+    global.document = prevDoc;
+  }
+});

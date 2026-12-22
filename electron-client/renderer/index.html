@@ -495,7 +495,6 @@
             <div class="section-label">
               <span class="bar"></span>
               <span>Match History</span>
-              <span id="historyCountChip" class="history-count-chip hidden"></span>
             </div>
             <button id="btnRefreshHistory" class="btn-sm btn-gold-outline" type="button">Refresh</button>
           </div>
@@ -528,6 +527,11 @@
             <button id="btnClearHistoryFilters" class="btn-sm btn-ghost hidden" type="button">Clear</button>
           </div>
           <div id="historyPlayerFilterBar" class="history-filter-bar hidden"></div>
+          <nav id="historyPager" class="history-controls-bar hidden" aria-label="Match history pages">
+            <button id="historyPrevious" class="btn-sm btn-gold-outline" type="button">Previous</button>
+            <span id="historyCountChip" class="history-count-chip" aria-live="polite"></span>
+            <button id="historyNext" class="btn-sm btn-gold-outline" type="button">Next</button>
+          </nav>
           <div id="historyList" class="history-list"></div>
           <div id="historyDetail" class="history-detail-host hidden"></div>
         </main>
