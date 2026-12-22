@@ -1242,13 +1242,13 @@ int main(int argc, char* argv[]) {
         MatchStats st = empty_stats();
         add_kill(st, kill_of(500, 1, 0));
         const auto short_clip = Application::potg_clip(report_of(st, seat_wins(0)).play, 1000);
-        ASSERT_TRUE(short_clip.start == 460 && short_clip.end == 620);
+        ASSERT_TRUE(short_clip.start == 460 && short_clip.end == 509);
         for (uint32_t t : {600u, 700u, 799u}) add_kill(st, kill_of(t, 1, 0));
         const auto play = report_of(st, seat_wins(0)).play;
         ASSERT_TRUE(play.turn == 500 && play.end_turn == 799 && play.kills == 4);
         const auto clip = Application::potg_clip(play, 1000);
-        ASSERT_TRUE(clip.start == 460 && clip.end == 859);
-        ASSERT_EQ(Application::potg_clip(play, 820).end, 820u);
+        ASSERT_TRUE(clip.start == 460 && clip.end == 808);
+        ASSERT_EQ(Application::potg_clip(play, 804).end, 804u);
         st.kills.back().turn = 800;
         ASSERT_EQ(report_of(st, seat_wins(0)).play.kills, 3u);
     } TEST_END();
@@ -1593,7 +1593,7 @@ int main(int argc, char* argv[]) {
                 app.update_simulation(1.0f / 60.0f);
             }
             ASSERT_EQ(app.replay_value(ReplayValue::Turn), start);
-            for (int second = 1; second <= 5; ++second) {
+            for (int second = 1; second <= 3; ++second) {
                 for (int frame = 0; frame < 60; ++frame) {
                     app.update_simulation(1.0f / 60.0f);
                     ASSERT_TRUE(app.potg_overlay().slow_motion);
@@ -1628,10 +1628,14 @@ int main(int argc, char* argv[]) {
                            app.scorecard().report().play.tile_y);
             ASSERT_TRUE(app.potg_active());
             ASSERT_FALSE(app.scorecard().is_open());
+            const int last = static_cast<int>(app.scorecard().report().play.end_turn);
+            int outro_frames = 0;
             for (int i = 0; i < 600 && app.potg_active(); ++i) {
+                if (app.replay_value(ReplayValue::Turn) >= last) ++outro_frames;
                 app.update_simulation(0.05f);
                 app.update_results(0.05f);
             }
+            ASSERT_TRUE(outro_frames >= 20 && outro_frames <= 30);
             ASSERT_FALSE(app.potg_active());
             ASSERT_TRUE(app.scorecard().is_open());
             ASSERT_TRUE(app.scorecard().watch_available());

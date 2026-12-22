@@ -999,10 +999,12 @@ bool Application::should_auto_play_potg(const MatchReport& report) const noexcep
 Application::PotgClip Application::potg_clip(const MatchReport::Play& play, uint32_t total) noexcept {
     constexpr uint32_t second = MatchReport::kTurnsPerSecond;
     const uint32_t start = std::min(play.watch_turn(), total);
-    const uint32_t action = std::max(play.end_turn, play.turn) - start;
-    const uint32_t length = std::clamp(std::min(action, 20u * second) + 3u * second, 8u * second, 20u * second);
-    const uint32_t end = start + std::min(total - start, length);
-    return {start, end};
+    // At 20 Hz and 0.35x, nine turns take about 1.3 wall seconds, including
+    // the start of the speed ramp after a chain. Keep every hit after the peak.
+    constexpr uint32_t outro_turns = 9;
+    const uint32_t limit = start + std::min(total - start, 20u * second);
+    const uint32_t last = std::min(limit, std::max({play.turn, play.peak_turn, play.end_turn}));
+    return {start, last + std::min(limit - last, outro_turns)};
 }
 
 float Application::potg_speed(double turn, const MatchReport::Play& play) noexcept {

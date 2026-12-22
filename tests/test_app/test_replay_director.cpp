@@ -322,6 +322,25 @@ int main(int argc, char* argv[]) {
     std::cout << "=== test_replay_director ===\n";
 
     // 1. AutoCamera locked to Player P tracks P's commands & combat and ignores other players' distant fights
+    TEST_CASE("POTG ends within 1 to 1.5 wall seconds of the final impact at common frame rates") {
+        MatchReport::Play play;
+        play.turn = play.peak_turn = 100;
+        for (uint32_t last : {100u, 150u}) {
+            play.end_turn = last;
+            play.focus.push_back({last, 0, 0, 1});
+            const auto clip = Application::potg_clip(play, 1000);
+            for (int fps : {30, 60, 120}) {
+                double turn = last;
+                int frames = 0;
+                while (turn < clip.end && frames < 2 * fps) {
+                    turn += Application::potg_speed(turn, play) * MatchReport::kTurnsPerSecond / static_cast<double>(fps);
+                    ++frames;
+                }
+                ASSERT_TRUE(frames >= fps && frames * 2 <= 3 * fps);
+            }
+        }
+    } TEST_END();
+
     TEST_CASE("RD1.1 AutoCamera Player Action Lock tracks Player P commands & combat and ignores other players' distant fights") {
         CameraRig r;
         r.cam.set_hills({
