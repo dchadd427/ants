@@ -25,7 +25,8 @@ import test_web_seam as seam  # noqa: E402  (which files the public repository h
 
 # What the build reads, and nothing more of the tree (the folders are copied whole, the files one by one)
 FOLDERS = ("web", "assets/ui_3d/mapmaker_atlas_3d")
-FILES = ("scripts/build_web.sh", "VERSION", "docker/resolve_build_id.sh", "tools/hash_game_assets.py", "tools/serve_web.py", "tests/scripts/web_dist_check.py", "tests/scripts/test_web_seam.py",
+FILES = ("electron-client/renderer/pwa.js", "electron-client/renderer/lobby_audio.js",
+         "scripts/build_web.sh", "VERSION", "docker/resolve_build_id.sh", "tools/hash_game_assets.py", "tools/serve_web.py", "tests/scripts/web_dist_check.py", "tests/scripts/test_web_seam.py",
          "Original-Ants/Maps/TINY.LVL", "Original-Ants/Maps/SMALL.LVL", "Original-Ants/Maps/MEDIUM.LVL", "Original-Ants/Maps/GAUNTLET.LVL", "Original-Ants/Maps/TREASURE.LVL", "Original-Ants/Maps/ISLANDS.LVL")
 CHECK_SCRIPT = ("scripts/web_check.sh",)
 FAKE_ATLAS = '''import os, sys
@@ -130,7 +131,11 @@ class TheBuild(unittest.TestCase):
         for name in top:
             if name in ("index.js", "index.wasm", "index.data", "index.html", "play.html", "mapmaker.html", "lvl_core.js", "lvl_core.wasm"):
                 continue
-            self.assertTrue(os.path.isfile(os.path.join(self.tree, "web", name)), name + " is in dist/ and is no file of web/")
+            source = "electron-client/renderer" if name in ("lobby_audio.js", "pwa.js") else "web"
+            self.assertTrue(os.path.isfile(os.path.join(self.tree, source, name)), name + " has no public source")
+        for name in ("pwa.js", "sw.js", "manifest.webmanifest", "icon-192.png", "icon-512.png",
+                     "icon-maskable-192.png", "icon-maskable-512.png"):
+            self.assertIn(name, top)
         self.assertFalse(os.path.exists(os.path.join(self.dist, "serve_web.json")), "the folder names no front page: the game page is the front")
 
 
@@ -208,7 +213,7 @@ class TheCheckAsksTheServer(unittest.TestCase):
             text = read(path)
             self.assertIn('REVALIDATED = (".html"', text)
             with open(path, "w") as f:
-                f.write(text.replace('REVALIDATED = (".html", ".js", ".css", ".wasm", ".data")', "REVALIDATED = ()"))
+                f.write(text.replace('REVALIDATED = (".html", ".js", ".css", ".wasm", ".data", ".webmanifest")', "REVALIDATED = ()"))
             done = subprocess.run(asking, cwd=tree, capture_output=True, text=True)
             self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertIn("Cache-Control", done.stdout)

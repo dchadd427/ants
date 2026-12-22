@@ -98,6 +98,7 @@ const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
+  '.webmanifest': 'application/manifest+json',
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
   '.webp': 'image/webp',
@@ -239,6 +240,7 @@ function serveStaticFile(res, filePath) {
     const ext = path.extname(filePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
     const data = fs.readFileSync(filePath);
+    if (path.basename(filePath) === 'sw.js') res.setHeader('Service-Worker-Allowed', '/');
     res.writeHead(200, {
       'Content-Type': contentType,
       'Cache-Control': 'no-cache, must-revalidate',
@@ -6155,6 +6157,7 @@ async function main() {
       p === '/chat_images.css' ||
       p === '/chat_talk.css' ||
       p === '/app.js' ||
+      p === '/pwa.js' ||
       p === '/desktop_handoff.js' ||
       p === '/client_updater.js' ||
       p === '/mobile_navigation.js' ||
@@ -6194,6 +6197,9 @@ async function main() {
       p === '/hub_here.js' ||
       p === '/admin_analytics.js' ||
       p === '/admin_map_pick.js' ||
+      p === '/manifest.webmanifest' ||
+      p === '/sw.js' ||
+      /^\/icon-(?:maskable-)?(?:192|512)\.png$/.test(p) ||
       p === '/favicon.png' ||
       p === '/matches.css' ||
       p === '/match_stats.css' ||

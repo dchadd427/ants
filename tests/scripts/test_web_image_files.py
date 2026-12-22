@@ -26,7 +26,9 @@ def read(*parts):
 
 
 # Files that a page loads and that the web build makes (they are not in web/): name -> the line of the Dockerfile that copies it and the text of build_web.sh that copies it
-BUILT = {"lvl_core.js": ("COPY --from=builder /src/build_web/lvl_core/lvl_core.js ", "lvl_core/lvl_core.js")}
+BUILT = {"pwa.js": ("electron-client/renderer/pwa.js ", "electron-client/renderer/pwa.js"),
+         "lobby_audio.js": ("electron-client/renderer/lobby_audio.js ", "electron-client/renderer/lobby_audio.js"),
+         "lvl_core.js": ("COPY --from=builder /src/build_web/lvl_core/lvl_core.js ", "lvl_core/lvl_core.js")}
 
 
 def in_the_site_folder(ref):
