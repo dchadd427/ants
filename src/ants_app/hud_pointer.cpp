@@ -155,6 +155,16 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
         return true;
     }
 
+    auto promote_at_pointer = [&]() {
+        if (!(mod & KMOD_CTRL) || special_queue_.empty() || !over_ground(x, y, camera, sim.grid())) return false;
+        const auto view = layout_.view();
+        const sim::TileCoord tile{camera.world_x_at(x - view.x) / TILE_SIZE,
+                                  camera.world_y_at(y - view.y) / TILE_SIZE};
+        if (!special_queue_.promote_pending(local_player_id_, tile)) return false;
+        swallow_release_ = true;
+        return true;
+    };
+
     // 0. Overlays and Modals intercept clicks first
     // (the windows and the dialogs have the original's own numbers, drawn moved by the layout's window / modal offset: the pointer is taken back to them)
     const LayoutPoint page = open_window_offset();
@@ -309,6 +319,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
                 view_only_press_y_ = y;
                 return false;
             }
+            if (promote_at_pointer()) return true;
             is_dragging_ = true;
             drag_start_x_ = x;
             drag_start_y_ = y;
@@ -405,6 +416,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
             view_only_press_y_ = y;
             return false;                                   // (a replay: no rubber band, preserves touch pan)
         }
+        if (promote_at_pointer()) return true;
         is_dragging_ = true;
         drag_start_x_ = x;
         drag_start_y_ = y;

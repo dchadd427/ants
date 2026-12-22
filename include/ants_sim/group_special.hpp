@@ -2,7 +2,7 @@
 
 // Deterministic group special command planning for multi-selected specialized ants (Issue #79):
 //   - Multi-Thief simultaneous raid: sends all selected Thieves to raid an enemy anthill together.
-//   - Multi-Fire / Multi-Bomber cooperative pattern & area placement: rasterizes painted tile paths
+//   - Fire / Bomber / Swimmer cooperative pattern & area placement: rasterizes painted tile paths
 //     and rectangular areas, validates target tiles against simulation rules, and cooperatively assigns
 //     distinct tiles to ready ants via standard lockstep-compatible CommandType::GroupSpecial commands.
 //
@@ -25,17 +25,18 @@ enum class GroupSpecialKind : uint8_t {
     FireIgnite,
     FireExtinguish,
     BomberPlant,
-    BomberDefuse
+    BomberDefuse,
+    SwimmerBuild
 };
 
-/// Tile-painting geometry mode for multi-Fire and multi-Bomber placement.
+/// Tile-painting geometry mode for cooperative placement.
 enum class PaintShape : uint8_t {
     Path = 0,
     FilledRect = 1
 };
 
 /// Maximum distinct tiles accepted in a single painted stroke, area fill, or queued pattern.
-inline constexpr size_t kMaxGroupSpecialTiles = 64u;
+inline constexpr size_t kMaxGroupSpecialTiles = 512u;
 
 /// Maximum standard commands emitted by a single group special planning burst (matches HUD::kMaxCommandsPerClick).
 inline constexpr size_t kMaxGroupSpecialCommands = 48u;
@@ -59,12 +60,12 @@ struct GroupSpecialPlan {
 
 /// True for the specialized ant types that support multi-selected group special commands.
 inline bool supports_group_special(AntType type) noexcept {
-    return type == AntType::Thief || type == AntType::Fire || type == AntType::Bomber;
+    return type == AntType::Thief || type == AntType::Fire || type == AntType::Bomber || type == AntType::Swimmer;
 }
 
-/// True for tile-painting / cooperative area placement types (Fire Ant and Bomber).
+/// True for tile-painting / cooperative area placement types (Fire Ant, Swimmer and Bomber).
 inline bool supports_group_special_paint(AntType type) noexcept {
-    return type == AntType::Fire || type == AntType::Bomber;
+    return type == AntType::Fire || type == AntType::Bomber || type == AntType::Swimmer;
 }
 
 /// Returns the specialized AntType expected for `kind` (Worker when `kind == None`).
@@ -78,6 +79,8 @@ inline AntType ant_type_for_group_special(GroupSpecialKind kind) noexcept {
         case GroupSpecialKind::BomberPlant:
         case GroupSpecialKind::BomberDefuse:
             return AntType::Bomber;
+        case GroupSpecialKind::SwimmerBuild:
+            return AntType::Swimmer;
         case GroupSpecialKind::None:
         default:
             return AntType::Worker;
@@ -98,6 +101,7 @@ bool is_homogeneous_group_special(const SimulationEngine& sim,
 /// - FireExtinguish: in-bounds tile currently holding a fire wall.
 /// - BomberPlant: plantable ground without an existing bomb or solid/stationary blocker.
 /// - BomberDefuse: in-bounds tile currently holding a bomb.
+/// - SwimmerBuild: unoccupied water without an existing bridge.
 bool is_group_special_tile_valid(const SimulationEngine& sim,
                                  uint8_t issuer,
                                  GroupSpecialKind kind,
@@ -128,19 +132,24 @@ void append_tile_segment(std::vector<TileCoord>& tiles,
                          TileCoord to,
                          size_t max_tiles = kMaxGroupSpecialTiles);
 
-/// Deterministic filled rectangle tile rasterizer over [min(a,b)..max(a,b)] capped at `max_tiles`.
+/// Serpentine filled rectangle tile rasterizer over [min(a,b)..max(a,b)] capped at `max_tiles`.
 std::vector<TileCoord> rasterize_tile_rect(TileCoord a,
                                            TileCoord b,
                                            size_t max_tiles = kMaxGroupSpecialTiles);
 
+bool can_take_group_special(const AntSnapshot& ant) noexcept;
+
+/// Stable multi-source BFS from walkable neighbors outside the painted set.
+void order_special_tiles(const Grid& grid, GroupSpecialKind kind, std::vector<TileCoord>& tiles);
+
 /// Plans standard lockstep CommandType::GroupSpecial commands for a homogeneous group of Thieves,
-/// Fire Ants, or Bombers over `candidate_tiles`.
+/// Fire Ants, Swimmers, or Bombers over `candidate_tiles`.
 ///
 /// - ThiefRaid: chunks all eligible Thieves (nearest-first, <= kMaxCommandAnts per command, up to
 ///   `max_commands`) into GroupSpecial commands targeting the enemy anthill tile.
-/// - FireIgnite / FireExtinguish / BomberPlant / BomberDefuse: assigns distinct valid tiles to distinct
-///   ready ants via deterministic minimum-cost cooperative matching (with farthest-first tile priority
-///   for BomberPlant so Bombers never trap themselves behind their own planted bombs), emitting one
+/// - Painted specials: assigns distinct valid tiles to distinct
+///   ready ants via deterministic minimum-cost cooperative matching (with deepest-first tile priority
+///   for BomberPlant and shore-first priority for SwimmerBuild), emitting one
 ///   per-ant GroupSpecial command per assignment and returning overflow tiles in `remaining_tiles`.
 GroupSpecialPlan plan_group_special_commands(const SimulationEngine& sim,
                                              uint8_t issuer,

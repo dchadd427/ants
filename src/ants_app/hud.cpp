@@ -932,6 +932,10 @@ void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldStat
     auto colors_for = [](sim::GroupSpecialKind kind, uint8_t fill_a, uint8_t border_a,
                          assets::ColorRGBA& fill, assets::ColorRGBA& border) {
         switch (kind) {
+            case sim::GroupSpecialKind::SwimmerBuild:
+                fill = {48, 180, 220, fill_a};
+                border = {128, 240, 255, border_a};
+                return;
             case sim::GroupSpecialKind::FireIgnite:
                 fill = {255, 132, 24, fill_a};
                 border = {255, 206, 86, border_a};
@@ -983,6 +987,11 @@ void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldStat
         for (const sim::TileCoord& tile : job.pending_tiles) {
             draw_tile(tile, pending_fill, pending_border, 3);
         }
+        if (!job.pending_tiles.empty()) {
+            const auto next = job.pending_tiles.front();
+            draw_tile(next, {255, 210, 32, 90}, {255, 255, 255, 255}, 1);
+            draw_tile(next, {0, 0, 0, 0}, {255, 215, 0, 255}, 5);
+        }
         assets::ColorRGBA active_fill{};
         assets::ColorRGBA active_border{};
         colors_for(job.kind, 68u, 218u, active_fill, active_border);
@@ -997,7 +1006,8 @@ void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldStat
         const auto& tiles = special_paint_.preview_tiles();
         sim::GroupSpecialKind preview_kind = (special_paint_.ant_type() == sim::AntType::Fire)
             ? sim::GroupSpecialKind::FireIgnite
-            : sim::GroupSpecialKind::BomberPlant;
+            : special_paint_.ant_type() == sim::AntType::Swimmer
+                ? sim::GroupSpecialKind::SwimmerBuild : sim::GroupSpecialKind::BomberPlant;
         if (sim_query_ != nullptr) {
             const sim::GroupSpecialKind inferred = infer_visible_special_kind(*sim_query_, world, special_paint_.ant_type(), tiles);
             if (inferred != sim::GroupSpecialKind::None) preview_kind = inferred;
@@ -1020,6 +1030,8 @@ void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldStat
                         const auto cell = fog_target_cell(world, tile, local_player_id_);
                         if (preview_kind == sim::GroupSpecialKind::BomberDefuse) valid = cell.has_bomb();
                         else if (preview_kind == sim::GroupSpecialKind::FireExtinguish) valid = cell.has_fire();
+                        else if (preview_kind == sim::GroupSpecialKind::SwimmerBuild)
+                            valid = cell.terrain_type == sim::TERRAIN_WATER && cell.is_empty_overlay();
                         else valid = fog_open_ground(cell) && !hill_at(world, tile.x, tile.y);
                     } else {
                         valid = sim::is_group_special_tile_valid(*sim_query_, local_player_id_, preview_kind, tile) ||

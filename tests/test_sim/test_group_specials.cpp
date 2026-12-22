@@ -104,7 +104,7 @@ int main() {
         // Unsupported types and empty / foreign selections are rejected.
         ASSERT_FALSE(is_homogeneous_group_special(sim, 0, {w1}, out));
         ASSERT_FALSE(is_homogeneous_group_special(sim, 0, {c1}, out));
-        ASSERT_FALSE(is_homogeneous_group_special(sim, 0, {s1}, out));
+        ASSERT_TRUE(is_homogeneous_group_special(sim, 0, {s1}, out));
         ASSERT_FALSE(is_homogeneous_group_special(sim, 0, {}, out));
         ASSERT_FALSE(is_homogeneous_group_special(sim, 0, {enemy_t}, out));
 
@@ -136,7 +136,9 @@ int main() {
         const std::vector<TileCoord> rect = rasterize_tile_rect(TileCoord{12, 11}, TileCoord{10, 10});
         ASSERT_EQ(rect.size(), 6u);
         ASSERT_EQ(rect.front(), (TileCoord{10, 10}));
-        ASSERT_EQ(rect.back(), (TileCoord{12, 11}));
+        ASSERT_EQ(rect.back(), (TileCoord{10, 11}));
+        ASSERT_EQ(rect[3], (TileCoord{12, 11}));
+        ASSERT_EQ(rasterize_tile_rect({0, 0}, {31, 31}).size(), 512u);
 
         // Cap enforcement.
         const std::vector<TileCoord> capped = rasterize_tile_rect(TileCoord{0, 0}, TileCoord{20, 20}, 10u);
@@ -299,7 +301,7 @@ int main() {
         ASSERT_FALSE(sim.has_fire_at(TileCoord{24, 20}));
     } TEST_END();
 
-    TEST_CASE("3.2 Multi-Bomber farthest-first area planting, cooperative defuse, and lockstep determinism") {
+    TEST_CASE("3.2 Multi-Bomber deepest-first area planting, cooperative defuse, and lockstep determinism") {
         SimulationEngine sim_a;
         SimulationEngine sim_b;
         make_world(sim_a, 777u);
@@ -307,6 +309,12 @@ int main() {
 
         auto spawn_squad = [](SimulationEngine& s) {
             std::vector<uint32_t> ids;
+            // Enclose three sides so the only exits are west of the box.
+            for (int i = 20; i <= 22; ++i) {
+                s.set_terrain(i, 19, TERRAIN_OBSTACLE);
+                s.set_terrain(i, 23, TERRAIN_OBSTACLE);
+                s.set_terrain(23, i, TERRAIN_OBSTACLE);
+            }
             ids.push_back(s.spawn_unit(0, AntType::Bomber, TileCoord{14, 20}));
             ids.push_back(s.spawn_unit(0, AntType::Bomber, TileCoord{14, 21}));
             ids.push_back(s.spawn_unit(0, AntType::Bomber, TileCoord{14, 22}));

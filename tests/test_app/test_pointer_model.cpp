@@ -328,6 +328,25 @@ void test_swimmer_pick_bounds() {
     }
 }
 
+void test_paint_priority() {
+    g_group = "paint priority";
+    for (bool modern : {false, true}) {
+        Fixture f;
+        f.hud.set_modern_3d_hud(modern);
+        f.cam.set_view(f.hud.layout().view());
+        f.look_at(20, 20);
+        const auto id = f.spawn(0, AntType::Fire, 19, 23);
+        f.settle();
+        f.hud.set_selected_ant_ids({id});
+        for (int x = 18; x <= 21; ++x) f.click_tile(x, 19, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
+        check(f.hud.special_queue().pending_tile_count() == 4, "four planned tiles");
+        f.click_tile(21, 19, SDL_BUTTON_LEFT, KMOD_LCTRL);
+        check(f.selected(id), "promotion leaves selection intact");
+        check(f.hud.has_active_special_queue() && f.hud.special_queue().jobs().front().pending_tiles ==
+              std::vector<TileCoord>{{21, 19}, {19, 19}, {20, 19}}, "Ctrl-click moves only the chosen tile to the front");
+    }
+}
+
 void test_cursor_special_targets() {
     g_group = "cursor special";
     std::printf("[pointer] special targets (FUN_01026f91): bomber, fire ant, thief, swimmer; the auto flag needs one ant, the pedestal flag the latched ability\n");
@@ -2632,6 +2651,7 @@ int main(int argc, char* argv[]) {
     test_cursor_without_own_ants();
     test_cursor_with_own_ants();
     test_cursor_special_targets();
+    test_paint_priority();
     test_swimmer_pick_bounds();
     test_cursor_misc();
     test_click_modes();

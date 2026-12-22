@@ -1,7 +1,7 @@
 #pragma once
 
 // Client-side tile-painting preview and cooperative multi-wave special-order queue for multi-selected
-// Fire Ants and Bombers (Issue #79).
+// Fire Ants, Swimmers and Bombers (Issue #79).
 //
 // Translates painted paths, Shift-dragged rectangular areas, and Shift+Right-Click queued patterns into
 // standard per-ant sim::CommandType::GroupSpecial commands submitted through the normal CommandSink,
@@ -90,7 +90,7 @@ struct GroupSpecialDispatchResult {
     std::vector<sim::TileCoord> dispatched_tiles;
 };
 
-/// Coordinates multi-wave cooperative Fire Ant and Bomber special tile placement via standard GroupSpecial commands.
+/// Coordinates multi-wave cooperative Fire Ant, Swimmer and Bomber special tile placement via standard GroupSpecial commands.
 class GroupSpecialQueue {
 public:
     using SubmitFn = std::function<sim::CommandResult(const sim::Command&)>;
@@ -107,6 +107,7 @@ public:
         bool observed_working{false};
         uint64_t assigned_tick{0};
         uint64_t step_aside_cooldown_tick{0};
+        bool resume_after_harvest{false};
     };
 
     struct SpecialJob {
@@ -122,11 +123,14 @@ public:
     bool empty() const noexcept { return jobs_.empty(); }
     size_t job_count() const noexcept { return jobs_.size(); }
 
+    /// Move a local pending tile to the front without interrupting active work.
+    bool promote_pending(uint8_t issuer, sim::TileCoord tile);
+
     /// Removes `ant_ids` from any active cooperative jobs (e.g. when manually re-ordered or stopped).
     void release_ants(const std::vector<uint32_t>& ant_ids);
 
-    /// Starts (or appends when `append` is true and a matching squad+kind job exists) a cooperative
-    /// Fire/Bomber special job over `candidate_tiles` and immediately dispatches ready ants.
+    /// Repaint toggles pending tiles for a matching squad. A disjoint stroke
+    /// replaces the plan unless append is set. Active assignments survive edits.
     GroupSpecialDispatchResult submit_tiles(const sim::SimulationEngine& sim,
                                             uint8_t issuer,
                                             const std::vector<uint32_t>& selected_ant_ids,
@@ -158,7 +162,7 @@ private:
     size_t dispatch_free_ants(SpecialJob& job,
                               const sim::SimulationEngine& sim,
                               const SubmitFn& submit_fn,
-                              bool allow_walking_interrupt,
+                              bool allow_interrupt,
                               std::vector<sim::TileCoord>* dispatched_tiles_out,
                               uint32_t* first_ack_out);
 

@@ -643,6 +643,13 @@ sim::GroupSpecialKind HUD::infer_visible_special_kind(const sim::SimulationEngin
         using Kind = sim::GroupSpecialKind;
         const bool shrouded = world.fog_tactical && !world.is_tile_visible(tile.x, tile.y);
         const auto cell = shrouded ? fog_target_cell(world, tile, local_player_id_) : sim.grid().get_cell(tile);
+        if (type == sim::AntType::Swimmer) {
+            if (shrouded ? cell.terrain_type == sim::TERRAIN_WATER && cell.is_empty_overlay()
+                         : sim::is_group_special_tile_valid(sim, local_player_id_, Kind::SwimmerBuild, tile)) {
+                return Kind::SwimmerBuild;
+            }
+            continue;
+        }
         if (type == sim::AntType::Fire && cell.has_fire()) return Kind::FireExtinguish;
         if (type == sim::AntType::Bomber && cell.has_bomb()) return Kind::BomberDefuse;
         const auto kind = type == sim::AntType::Fire ? Kind::FireIgnite : Kind::BomberPlant;
@@ -667,6 +674,8 @@ std::vector<sim::TileCoord> HUD::filter_visible_special_tiles(const sim::Simulat
         if (world.fog_of_war_enabled && !world.is_tile_revealed(tile.x, tile.y)) continue;
         if (world.fog_of_war_enabled && world.fog_tactical && !world.is_tile_visible(tile.x, tile.y)) {
             const auto cell = fog_target_cell(world, tile, local_player_id_);
+            if (kind == sim::GroupSpecialKind::SwimmerBuild &&
+                (cell.terrain_type != sim::TERRAIN_WATER || !cell.is_empty_overlay())) continue;
             if (kind == sim::GroupSpecialKind::BomberDefuse && !cell.has_bomb()) continue;
             if (kind == sim::GroupSpecialKind::FireExtinguish && !cell.has_fire()) continue;
         }
