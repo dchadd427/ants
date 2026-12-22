@@ -125,6 +125,17 @@ struct HudFixture {
 
     int32_t sx(int32_t wx) const { return hud.layout().view().x + (wx - cam.world_x); }
     int32_t sy(int32_t wy) const { return hud.layout().view().y + (wy - cam.world_y); }
+    bool highlighted(const RecordingRenderer& rec, TileCoord tile) const {
+        auto outline = [&](int inset, int green, int blue) {
+            return std::any_of(rec.rects.begin(), rec.rects.end(), [&](const auto& rect) {
+                return !rect.filled && rect.x == tile_sx(tile.x) - TILE_SIZE / 2 + inset &&
+                       rect.y == tile_sy(tile.y) - TILE_SIZE / 2 + inset &&
+                       rect.color.r == 255 && rect.color.g == green && rect.color.b == blue;
+            });
+        };
+        return outline(1, 255, 255) && outline(5, 215, 0);
+    }
+
     int32_t tile_sx(int32_t tx) const { return sx(tx * TILE_SIZE + TILE_SIZE / 2); }
     int32_t tile_sy(int32_t ty) const { return sy(ty * TILE_SIZE + TILE_SIZE / 2); }
 
@@ -471,7 +482,16 @@ int main(int argc, char* argv[]) {
                                           {18, 19}, {18, 20}, {19, 20}, {20, 20}}));
         f.step_ticks(30, [&] { return f.sim.get_unit(id).state == UnitState::Walking; });
         ASSERT_EQ(f.sim.get_unit(id).state, UnitState::Walking);
+        RecordingRenderer rec;
+        ants::assets::AssetArchive empty_assets;
+        f.hud.render(rec, empty_assets, f.sim.get_world_state(), f.cam);
+        ASSERT_TRUE(f.highlighted(rec, {18, 18}));
+        ASSERT_FALSE(f.highlighted(rec, {19, 18}));
         f.click_tile(20, 20, SDL_BUTTON_LEFT, KMOD_LCTRL);
+        rec.clear_records();
+        f.hud.render(rec, empty_assets, f.sim.get_world_state(), f.cam);
+        ASSERT_TRUE(f.highlighted(rec, {20, 20}));
+        ASSERT_FALSE(f.highlighted(rec, {18, 18}));
         const auto& job = f.hud.special_queue().jobs().front();
         ASSERT_EQ(job.pending_tiles.front(), (TileCoord{18, 18}));
         ASSERT_EQ(job.squad.front().tile, (TileCoord{20, 20}));
@@ -725,6 +745,30 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(f.hud.has_active_special_queue());
     } TEST_END();
 
+    TEST_CASE("4.0 Idle Swimmer highlights the first available water tile") {
+        struct IgnoredSink final : CommandSink {
+            CommandResult submit(const Command&) override { return {}; }
+        } ignored;
+        HudFixture f;
+        f.hud.set_command_sink(&ignored);
+        f.sim.set_terrain(19, 20, TERRAIN_WATER);
+        f.sim.set_terrain(20, 20, TERRAIN_WATER);
+        const auto id = f.sim.spawn_unit(0, AntType::Swimmer, {18, 20});
+        f.sim.tick();
+        f.hud.set_selected_ant_ids({id});
+        f.right_drag_tiles({{19, 20}, {20, 20}});
+        ASSERT_TRUE(f.hud.has_active_special_queue());
+        const auto& job = f.hud.special_queue().jobs().front();
+        ASSERT_FALSE(job.squad.front().dispatched);
+        ASSERT_EQ(job.pending_tiles.front(), (TileCoord{19, 20}));
+        f.sim.set_terrain(19, 20, TERRAIN_WALKABLE);
+        RecordingRenderer rec;
+        ants::assets::AssetArchive empty_assets;
+        f.hud.render(rec, empty_assets, f.sim.get_world_state(), f.cam);
+        ASSERT_FALSE(f.highlighted(rec, {19, 20}));
+        ASSERT_TRUE(f.highlighted(rec, {20, 20}));
+    } TEST_END();
+
     TEST_CASE("4.1 Overlay rendering: zero extra draw calls when idle, clipped preview/queue rects when active (2D & 3D)") {
         HudFixture f;
         const uint32_t f1 = f.sim.spawn_unit(0, AntType::Fire, TileCoord{18, 22});
@@ -756,12 +800,14 @@ int main(int argc, char* argv[]) {
         rec.clear_records();
         f.hud.render(rec, empty_assets, f.sim.get_world_state(), f.cam);
         ASSERT_GT(rec.rects.size(), idle_rects_2d);
-        const auto next = f.hud.special_queue().jobs().front().pending_tiles.front();
-        ASSERT_TRUE(std::any_of(rec.rects.begin(), rec.rects.end(), [&](const auto& rect) {
-            return !rect.filled && rect.x == f.tile_sx(next.x) - TILE_SIZE / 2 + 5 &&
-                   rect.y == f.tile_sy(next.y) - TILE_SIZE / 2 + 5 &&
-                   rect.color.r == 255 && rect.color.g == 215 && rect.color.b == 0;
-        }));
+        const auto& job = f.hud.special_queue().jobs().front();
+        ASSERT_EQ(job.squad.size(), 2u);
+        for (const auto& task : job.squad) {
+            ASSERT_TRUE(task.dispatched);
+            ASSERT_TRUE(f.highlighted(rec, task.tile));
+        }
+        ASSERT_EQ(job.pending_tiles.size(), 1u);
+        ASSERT_FALSE(f.highlighted(rec, job.pending_tiles.front()));
 
         // Modern 3D HUD mode renders overlay as well and emits zero overlay clips when cleared.
         f.hud.set_modern_3d_hud(true);

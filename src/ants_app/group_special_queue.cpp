@@ -104,8 +104,7 @@ bool GroupSpecialQueue::promote_pending(uint8_t issuer, sim::TileCoord tile, con
         auto it = std::find(pending.begin(), pending.end(), tile);
         if (it == pending.end()) continue;
         std::rotate(pending.begin(), it, it + 1);
-        if (!submit_fn || !sim::is_group_special_tile_valid(sim, issuer, job.kind, tile) ||
-            tile_claimed_by_any_job(tile, &job)) return true;
+        if (!submit_fn || !tile_available(sim, job, tile)) return true;
 
         ActiveAntTask* best = nullptr;
         int64_t distance = std::numeric_limits<int64_t>::max();
@@ -201,6 +200,12 @@ size_t GroupSpecialQueue::pending_tile_count() const noexcept {
     return total;
 }
 
+bool GroupSpecialQueue::tile_available(const sim::SimulationEngine& sim, const SpecialJob& job,
+                                       sim::TileCoord tile) const {
+    return sim::is_group_special_tile_valid(sim, job.issuer, job.kind, tile) &&
+           !tile_claimed_by_any_job(tile, &job);
+}
+
 size_t GroupSpecialQueue::dispatch_free_ants(SpecialJob& job,
                                              const sim::SimulationEngine& sim,
                                              const SubmitFn& submit_fn,
@@ -242,8 +247,7 @@ size_t GroupSpecialQueue::dispatch_free_ants(SpecialJob& job,
     std::vector<sim::TileCoord> assignable;
     assignable.reserve(job.pending_tiles.size());
     for (const sim::TileCoord& tile : job.pending_tiles) {
-        if (!sim::is_group_special_tile_valid(sim, job.issuer, job.kind, tile) ||
-            tile_claimed_by_any_job(tile, &job)) {
+        if (!tile_available(sim, job, tile)) {
             // Wait for the bomber to step off its next square before sealing the exit.
             if (job.kind == sim::GroupSpecialKind::BomberPlant) break;
             continue;

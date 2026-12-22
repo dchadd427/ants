@@ -979,6 +979,11 @@ void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldStat
 
     renderer.set_clip_rect(view.x, view.y, view.w, view.h);
 
+    auto highlight = [&](sim::TileCoord tile) {
+        draw_tile(tile, {255, 210, 32, 90}, {255, 255, 255, 255}, 1);
+        draw_tile(tile, {0, 0, 0, 0}, {255, 215, 0, 255}, 5);
+    };
+
     for (const GroupSpecialQueue::SpecialJob& job : special_queue_.jobs()) {
         if (job.issuer != local_player_id_) continue;
         assets::ColorRGBA pending_fill{};
@@ -987,17 +992,25 @@ void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldStat
         for (const sim::TileCoord& tile : job.pending_tiles) {
             draw_tile(tile, pending_fill, pending_border, 3);
         }
-        if (!job.pending_tiles.empty()) {
-            const auto next = job.pending_tiles.front();
-            draw_tile(next, {255, 210, 32, 90}, {255, 255, 255, 255}, 1);
-            draw_tile(next, {0, 0, 0, 0}, {255, 215, 0, 255}, 5);
-        }
+        bool dispatched = false;
         assets::ColorRGBA active_fill{};
         assets::ColorRGBA active_border{};
         colors_for(job.kind, 68u, 218u, active_fill, active_border);
         for (const GroupSpecialQueue::ActiveAntTask& task : job.squad) {
             if (task.dispatched) {
                 draw_tile(task.tile, active_fill, active_border, 2);
+                highlight(task.tile);
+                dispatched = true;
+            }
+        }
+        if (!dispatched && sim_query_) {
+            for (const auto tile : job.pending_tiles) {
+                if (special_queue_.tile_available(*sim_query_, job, tile)) {
+                    highlight(tile);
+                    break;
+                }
+                // Bombers must wait for the next square to clear before advancing.
+                if (job.kind == sim::GroupSpecialKind::BomberPlant) break;
             }
         }
     }
