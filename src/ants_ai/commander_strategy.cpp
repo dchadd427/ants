@@ -34,7 +34,9 @@ void CommanderBot::State::assess_food(const BotView& v) {
     const auto& map = *v.map();
     const auto& home = map.hill(v.seat());
     constexpr uint64_t cooldown = 27 * 20;
-    for (const auto& [id, tile] : last_seen) {
+    for (const auto& seen : last_seen) {
+        const auto id = seen.first;
+        const auto tile = seen.second;
         if (std::any_of(v.mine().begin(), v.mine().end(), [id](const AntView& a) { return a.id == id; })) continue;
         Zone* lost = nullptr;
         int distance = 6;
@@ -220,6 +222,7 @@ void CommanderBot::State::command(const BotView& v) {
         }
         if (connected) long_haul = false;
     }
+    shore_rally = {-1, -1};
     bridge = mine = fire = raid = Tile{-1, -1};
     for (const auto& gate : gates.piles()) {
         if (gate.free()) continue;
@@ -237,6 +240,12 @@ void CommanderBot::State::command(const BotView& v) {
             const Tile t = ch.tiles[ch.a == home ? i : ch.tiles.size() - 1 - i];
             if (bridge_water(v.grid(), t) && !v.grid().get_cell(t).has_completed_bridge()) {
                 bridge = t;
+                const auto first = ch.a == home ? ch.tiles.front() : ch.tiles.back();
+                for (int y = first.y - 1; y <= first.y + 1; ++y)
+                    for (int x = first.x - 1; x <= first.x + 1; ++x)
+                        if (map.component(v.seat(), {x, y}) == home &&
+                            (shore_rally.x < 0 || Tile{x, y}.chebyshev_dist(hill.entrance) < shore_rally.chebyshev_dist(hill.entrance)))
+                            shore_rally = {x, y};
                 break;
             }
         }
@@ -335,6 +344,8 @@ void CommanderBot::State::command(const BotView& v) {
             return entry.second.frontier && e.tile.chebyshev_dist(entry.second.anchor) <= 6;
         });
     });
+    if (contested) contested_until = v.tick() + 240;
+    contested = contested || (!sealed && !brawl && v.tick() < contested_until);
     if (contested) budget.fighters = 3;
     // Once construction begins, a quiet look must not release the keeper.
     const auto ring = east_tiles(hill);
@@ -392,12 +403,15 @@ void CommanderBot::State::allocate(const BotView& v, Budget budget) {
         auto& m = members[a.id];
         const Role wanted = roster[a.id];
         if (wanted == m.role || m.recovering || m.action == Action::Heal || m.action == Action::Return || m.action == Action::Plant) continue;
+        if ((m.role == Role::Assault || m.role == Role::Fire || m.role == Role::Thief) &&
+            v.tick() < m.role_since + params.minimum_hold) continue;
         if (m.role == Role::Assault && phase != SquadPhase::Assemble) {
             phase = SquadPhase::Withdraw;
             continue;
         }
         m = Member{};
         m.role = wanted;
+        m.role_since = v.tick();
     }
 }
 

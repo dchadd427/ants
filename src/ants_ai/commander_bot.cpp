@@ -63,8 +63,11 @@ CommanderBot::State::State(Level level, CommanderStyle requested, const BotConte
     tactics.plan = plan_for(Level::Hard);
     auto packs = tactics.plan.brawl;
     packs.follow_up = true;
+    packs.retaliate_ticks = 40;
+    packs.chase_timeout_ticks = 160;
     packs.solo_ants = 0;
-    packs.per_target = packs.crowd = profile.max_ants_per_command;
+    packs.per_target = 2;
+    packs.crowd = 3;
     packs.ring_bonus = 0;
     team_brawl.set_params(packs);
     ledger.set_rank(support.id(), 5);
@@ -120,6 +123,7 @@ bool CommanderBot::resetting(uint32_t id, sim::TileCoord tile, uint64_t tick) co
 const CommanderStats& CommanderBot::stats() const { return state_->stats; }
 SquadPhase CommanderBot::phase() const { return state_->phase; }
 ColonyGoal CommanderBot::goal() const { return state_->plan.goal; }
+bool CommanderBot::contested() const { return state_->contested; }
 
 bool CommanderBot::State::on_mound(const sim::Grid& grid, Tile t) {
     for (const auto& h : grid.anthills()) {
@@ -224,6 +228,7 @@ bool CommanderBot::State::issue(const BotView& v, Orders& out, Intent intent, co
                 (item.step && (!item.gap_lo || !valid_click(v, item)))) return false;
             clicks.push_back({{step.tile_x, step.tile_y}, item.pickup, item.gap_lo, item.gap_hi});
         }
+        if (releases.size() + clicks.size() > params.apm) return false;
         out.chain(c.ants.front(), clicks, intent.priority);
         chain_left = clicks.size();
     } else {
@@ -270,6 +275,18 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
         return;
     }
     s.refusals.sent(c, tick);
+    while (!s.releases.empty() && tick - s.releases.front() >= 1200) s.releases.pop_front();
+    s.releases.push_back(tick);
+    s.stats.peak_releases_1200 = std::max<uint64_t>(s.stats.peak_releases_1200, s.releases.size());
+    ++s.total;
+    if (s.reflex) ++s.stats.reflex_releases;
+    if (s.response) {
+        ++s.stats.retaliations;
+        for (auto id : c.ants) s.struck.erase(id);
+    }
+    s.stats.tunnel_breaks = s.team_brawl.tunnel_breaks();
+    if (c.type == sim::CommandType::SetQueuePoint || c.type == sim::CommandType::SetRallyPoint)
+        ++s.stats.hill_point_clicks;
     if (s.released && tick == s.last_release) ++s.stats.simultaneous_violations;
     if (c.type == sim::CommandType::GroupAttack && c.ants.size() == 1) {
         // Repeated blows by the same ant on the same victim are one engagement.
@@ -287,12 +304,22 @@ void CommanderBot::on_command(const sim::Command& c, Fate fate, uint64_t tick) {
     // before admitting the next order, including short gaps within it.
     s.next_click = std::max(s.next_click, tick) + (1200u + s.params.apm - 1u) / s.params.apm;
     s.next_focus = tick + s.params.focus_ticks;
+    // In score play the controller already holds each click for reaction.
+    // Allow aiming during that delay. The release window includes every
+    // click of a timed chain regardless of jitter.
+    if (!s.brawling) {
+        const auto credit = std::min(s.profile.reaction_delay, 1200u / s.params.apm);
+        s.next_click -= credit;
+        s.next_focus -= std::min(credit, s.params.focus_ticks);
+    }
 }
 
 void CommanderBot::think(const BotView& v, Orders& orders) {
     if (!v.has_grid() || !v.map()) return;
     auto& s = *state_;
     s.run(v, orders);
+    if (orders.intents().empty() && !s.pending && v.tick() >= s.next_click && s.releases.size() < s.params.apm)
+        s.hill_points(v, orders);
     // Observe the final assignment, including temporary island crews.
     for (const auto& a : v.mine()) {
         const auto role = s.assignment(a.id);
@@ -304,6 +331,7 @@ void CommanderBot::think(const BotView& v, Orders& orders) {
 
 void CommanderBot::State::run(const BotView& v, Orders& out) {
     tactics.memory.update(v, *v.map(), true);
+    observe_hits(v);
     tactics.standing = standing_of(tactics.plan, v, *v.map());
     refusals.look(v);
     ledger.forget_missing(v.mine());
@@ -341,7 +369,22 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     }
     update_defense(v);
     if (v.tick() >= next_plan) command(v);
-    if (pending || v.tick() < next_click) return;
+    while (!releases.empty() && v.tick() - releases.front() >= 1200) releases.pop_front();
+    // Once the enemy advances in a duel or strikes our team, spend the
+    // remaining minute budget in bursts instead of pacing the opening.
+    // Wait for every acknowledgement and the controller's own reaction delay.
+    brawling = v.game_mode() == sim::GameMode::Kills187;
+    if (brawling && (!struck.empty() ||
+        (v.ally() >= sim::MAX_PLAYERS && std::any_of(v.others().begin(), v.others().end(),
+            [](const AntView& e) { return e.state == sim::UnitState::Walking; })))) battle_started = true;
+    // In team score play, coordinate with our ally at controller speed.
+    // The same selection, rolling APM and single pending order limits apply.
+    const bool coordinated = !brawling && v.ally() < sim::MAX_PLAYERS;
+    if (!pending && (battle_started || coordinated) && released && v.tick() > last_release && releases.size() < params.apm) {
+        next_click = next_focus = v.tick();
+    }
+    if (pending || v.tick() < next_click || releases.size() >= params.apm) return;
+    reflex = response = false;
     const auto& home = v.map()->hill(v.seat());
     for (const auto& a : v.mine()) {
         auto& m = members[a.id];
@@ -359,9 +402,9 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
             return e.team != v.ally() && e.hp && a.tile.chebyshev_dist(e.tile) <= 4;
         });
         const bool regroup = m.recovering && a.hp == 10;
-        if (regroup && a.tile.chebyshev_dist(home.queue) <= 3) continue;
+        if (regroup && a.tile.chebyshev_dist(queue_of(v)) <= 3) continue;
         if (m.action == Action::Heal && !a.idle() && !(m.heal_bite && chased)) continue;
-        Tile destination = regroup ? home.queue : home.entrance;
+        Tile destination = regroup ? queue_of(v) : home.entrance;
         if (!v.bombs().empty() && !heal_route(v, a, destination)) continue;
         if (!m.recovering && !chased && m.action != Action::Heal && destination == home.entrance) {
             const auto bite = heal_food(v, a);
@@ -415,6 +458,10 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
             phase = SquadPhase::Engage;
             return;
         }
+        std::map<uint32_t, uint32_t> attackers;
+        if (stats.reflex_releases * 2 < total)
+            for (const auto& hit : struck) attackers.emplace(hit.first, hit.second.enemy);
+        team_brawl.set_attackers(attackers);
         if (team || phase == SquadPhase::Engage) dispatch_task(team_brawl, v, out);
         else combat(v, out);
         return;
@@ -436,7 +483,17 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     if (thefts >= 2 && repair(v, out)) return;
     if (escort_opening && !sealed && !can_escort && pickup(v, out)) return;
     if (thefts < 2 && repair(v, out)) return;
-    if (contact(v, out) || claim_adjacent(v, out)) return;
+    if (stats.reflex_releases * 2 < total) {
+        if (retaliate(v, out)) {
+            reflex = response = true;
+            return;
+        }
+        if (contact(v, out)) {
+            reflex = true;
+            return;
+        }
+    }
+    if (claim_adjacent(v, out)) return;
     if (team && (sealed || connected) && dispatch_task(support, v, out)) return;
     if (team && assist(v, out)) return;
     if (!breakouts.empty() && breakout(v, out)) return;
@@ -455,7 +512,7 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
                 v.has_pending_path(a.id) || !v.hill_enterable()) continue;
             auto& m = members[a.id];
             if (a.type != Type::Thief && (!long_entry() || a.type == Type::Swimmer || v.tick() < m.idle_since + 200 ||
-                m.retry > v.tick() || a.tile.chebyshev_dist(home.queue) < 6)) continue;
+                m.retry > v.tick() || a.tile.chebyshev_dist(queue_of(v)) < 6)) continue;
             Orders bank;
             bank.move({a.id}, home.entrance, Priority::Urgent);
             if (issue(v, out, bank.intents().front())) {
@@ -658,9 +715,8 @@ bool CommanderBot::State::deposit(const BotView& v, Orders& out) {
     if (!v.hill_enterable()) return false;
     if (guide) {
         if (v.tick() < next_focus) return false;
-        const auto& hill = v.map()->hill(v.seat());
         if (crossing.active() && std::none_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
-            return a.holding && a.tile.chebyshev_dist(hill.queue) <= 8;
+            return a.holding && a.tile.chebyshev_dist(queue_of(v)) <= 8;
         })) return false;
         return dispatch_task(doorway, v, out);
     }
@@ -677,6 +733,26 @@ bool CommanderBot::State::dispatch_task(Task& task, const BotView& v, Orders& ou
     Orders candidates;
     TaskContext context{v, candidates, ledger, profile, *v.map(), v.seat()};
     task.step(context);
+    if (&task == &team_brawl) {
+        // One adjacent fighter outweighs a short approach. Answering
+        // damage is worth two adjacent fighters. Stable ties preserve order.
+        auto rank = [&](const Intent& in) {
+            const auto& c = in.command;
+            if (c.type != sim::CommandType::GroupAttack) return -1;
+            const Tile t{c.tile_x, c.tile_y};
+            int score = 0;
+            for (const auto& a : v.mine()) {
+                if (std::find(c.ants.begin(), c.ants.end(), a.id) == c.ants.end()) continue;
+                const int d = a.tile.chebyshev_dist(t);
+                score += d <= 1 ? 100 : d <= 3 ? 50 : 1;
+                if (team_brawl.answering(a.id)) score += 200;
+            }
+            return score;
+        };
+        auto& offers = candidates.edit();
+        std::stable_sort(offers.begin(), offers.end(), [&](const Intent& a, const Intent& b) { return rank(a) > rank(b); });
+        for (auto& in : offers) if (in.command.type == sim::CommandType::GroupAttack) in.follow_up = true;
+    }
     // GateTask emits takeovers before entry. With one click, admit the
     // entrance first and let the task re-evaluate unissued slots.
     if (&task == &doorway) std::reverse(candidates.edit().begin(), candidates.edit().end());
@@ -685,9 +761,13 @@ bool CommanderBot::State::dispatch_task(Task& task, const BotView& v, Orders& ou
     uint32_t accepted = 0;
     for (const auto& in : candidates.intents()) {
         if (in.chain && in.chain == accepted) continue;
-        const bool split = &task == &team_brawl && v.ally() >= sim::MAX_PLAYERS && v.others().size() == 1 &&
+        const bool answer = &task == &team_brawl && !in.command.ants.empty() && team_brawl.answering(in.command.ants.front());
+        const bool split = !answer && &task == &team_brawl && v.ally() >= sim::MAX_PLAYERS && v.others().size() == 1 &&
             v.mine().size() > 1 && in.command.type == sim::CommandType::GroupAttack && in.command.ants.size() == 1;
-        if (!split && issue(v, out, in, &candidates)) accepted = in.chain;
+        if (!split && issue(v, out, in, &candidates)) {
+            accepted = in.chain;
+            if (answer) reflex = response = true;
+        }
         else task.on_command(in.command, &task == &doorway ? Fate::Filtered : Fate::Expired, v.tick());
     }
     return !out.intents().empty();

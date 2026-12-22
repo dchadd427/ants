@@ -3,6 +3,7 @@
 #include "ai_test.hpp"
 #include "b41_helpers.hpp"
 #include "ants_ai/commander_bot.hpp"
+#include "ants_ai/brawl_task.hpp"
 #include "ants_ai/bot_trace.hpp"
 #include "ants_ai/arena.hpp"
 #include "ants_ai/rng.hpp"
@@ -12,7 +13,190 @@ using namespace ants;
 using namespace ants::ai;
 using namespace b41;
 
+namespace {
+struct CounterFight {
+    sim::SimulationEngine world;
+    AntLedger ledger;
+    uint32_t ant{}, victim{};
+    BrawlTask task{3, {}};
+    CounterFight(bool respond = true) {
+        world.set_game_mode(sim::GameMode::Kills187);
+        empty_field(world);
+        ant = world.spawn_unit(0, sim::AntType::Worker, {20, 20});
+        victim = world.spawn_unit(1, sim::AntType::Worker, {21, 20});
+        if (respond) {
+            BrawlParams p;
+            p.retaliate_ticks = 40;
+            p.chase_timeout_ticks = 160;
+            task.set_params(p);
+        }
+        look();
+    }
+    Orders look() {
+        const MapInfo map(world);
+        const auto view = BotView::build(world, 0, &map);
+        const auto profile = profile_for(Level::Hard);
+        Orders orders;
+        TaskContext context{view, orders, ledger, profile, map, 0};
+        task.step(context);
+        for (const auto& in : orders.intents()) task.on_command(in.command, Bot::Fate::Sent, view.tick());
+        return orders;
+    }
+    uint32_t hit() {
+        const auto attacker = world.spawn_unit(1, sim::AntType::Combat, {19, 20});
+        task.set_attackers({{ant, attacker}});
+        return attacker;
+    }
+};
+
+bool hits_tile(const Orders& orders, int x) {
+    for (const auto& in : orders.intents())
+        if (in.command.type == CommandType::GroupAttack && in.command.tile_x == x) return true;
+    return false;
+}
+
+// Record a harvest click, then inject the loss during the selection delay.
+Orders worker_hit(bool carrier, bool punch, bool hazard, bool fire = false) {
+    sim::SimulationEngine world;
+    empty_field(world);
+    const auto id = world.spawn_unit(0, sim::AntType::Worker, {20, 20});
+    add_pile(world, 35, 20, 40, 5);
+    const MapInfo map(world);
+    CommanderBot bot(Level::Hard);
+    bot.start(BotContext{0, profile_for(Level::Hard), 5, &map});
+    Orders first;
+    bot.think(BotView::build(world, 0, &map), first);
+    for (const auto& in : first.intents()) bot.on_command(in.command, Bot::Fate::Sent, 0);
+    world.tick();
+    if (punch) world.reset_unit_for_scenario(id, sim::AntType::Worker, {24, 20});
+    if (!hazard) {
+        const auto enemy = world.spawn_unit(1, sim::AntType::Worker, {19, 20});
+        world.set_unit_hp_for_scenario(enemy, 4);
+    } else if (fire) world.grid_mut().place_firewall(19, 20, 1);
+    else world.grid_mut().place_bomb(19, 20, 1);
+    world.set_unit_hp_for_scenario(id, 8);
+    if (carrier) world.set_unit_holding_for_scenario(id, 50);
+    Orders during;
+    bot.think(BotView::build(world, 0, &map), during);
+    for (int i = 0; i < 18; ++i) world.tick();
+    world.get_unit(id).state = sim::UnitState::Walking;
+    Orders reply;
+    bot.think(BotView::build(world, 0, &map), reply);
+    return reply;
+}
+}  // namespace
+
 void run_commander_tests() {
+    TEST_CASE("Commander P14.1 Only opted-in packs switch and the switch locks") {
+        for (bool enabled : {false, true}) {
+            CounterFight f(enabled);
+            f.hit();
+            ASSERT_TRUE(hits_tile(f.look(), 19) == enabled);
+            f.task.set_attackers({{f.ant, f.victim}});
+            ASSERT_TRUE(!hits_tile(f.look(), 21));
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P14.2 Finish a two hp adjacent victim") {
+        CounterFight f;
+        f.world.set_unit_hp_for_scenario(f.victim, 2);
+        f.hit();
+        ASSERT_TRUE(!hits_tile(f.look(), 19));
+        ASSERT_TRUE(f.task.tunnel_breaks() == 0);
+    } TEST_END();
+
+    TEST_CASE("Commander P14.3 Retreat from three to one at four hp") {
+        CounterFight f;
+        f.hit();
+        f.world.spawn_unit(1, sim::AntType::Worker, {20, 21});
+        f.world.spawn_unit(0, sim::AntType::Worker, {20, 26});
+        f.world.set_unit_hp_for_scenario(f.ant, 4);
+        auto reply = f.look();
+        ASSERT_TRUE(!reply.intents().empty());
+        const auto& cmd = reply.intents().front().command;
+        ASSERT_TRUE(cmd.type == CommandType::GroupMove && cmd.tile_y == 26);
+    } TEST_END();
+
+    TEST_CASE("Commander P14.4 Environmental damage has no attacker") {
+        for (bool fire : {false, true}) {
+            const auto reply = worker_hit(false, false, true, fire);
+            for (const auto& in : reply.intents()) ASSERT_TRUE(in.command.type != CommandType::GroupAttack);
+            ASSERT_TRUE(!hits_tile(reply, 19));
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P14.5 A punch is attributed from the pre-knockback tile") {
+        ASSERT_TRUE(hits_tile(worker_hit(false, true, false), 19));
+    } TEST_END();
+
+    TEST_CASE("Commander P14.6 Stalled chases expire after 160 ticks") {
+        CounterFight f;
+        f.look();
+        for (int i = 0; i < 160; ++i) f.world.tick();
+        f.world.spawn_unit(1, sim::AntType::Worker, {24, 20});
+        ASSERT_TRUE(hits_tile(f.look(), 24));
+        ASSERT_TRUE(f.task.tunnel_breaks() == 1);
+    } TEST_END();
+
+    TEST_CASE("Commander P14.7 Walking workers respond and carriers keep banking") {
+        ASSERT_TRUE(hits_tile(worker_hit(false, false, false), 19));
+        ASSERT_TRUE(!hits_tile(worker_hit(true, false, false), 19));
+    } TEST_END();
+
+    TEST_CASE("Commander P14.8 Queue and rally clicks replay on a peer") {
+        sim::SimulationEngine world;
+        empty_field(world);
+        world.spawn_unit(0, sim::AntType::Worker, {12, 12});
+        add_pile(world, 17, 17, 100, 5);
+        const auto old = world.base_queue_tile(0);
+        world.grid_mut().place_bomb(static_cast<uint32_t>(old.x), static_cast<uint32_t>(old.y), 1);
+        sim::SimulationEngine peer(world);
+        Rig rig(world, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        size_t sent = 0;
+        for (int i = 0; i < 400; ++i) {
+            rig.tick();
+            peer.tick();
+            while (sent < rig.sent.size()) peer.apply_command(rig.sent[sent++].second);
+            ASSERT_TRUE(peer.state_hash().total == world.state_hash().total);
+        }
+        ASSERT_TRUE(rig.proposed_count(CommandType::SetQueuePoint) == 1);
+        ASSERT_TRUE(rig.proposed_count(CommandType::SetRallyPoint) >= 1);
+        ASSERT_TRUE(world.base_queue_tile(0) != old);
+    } TEST_END();
+
+    TEST_CASE("Commander P14.9 Briefly losing sight of contested cargo preserves the pair") {
+        sim::SimulationEngine world;
+        empty_field(world);
+        for (int y : {20, 21}) world.spawn_unit(0, sim::AntType::Combat, {20, y});
+        add_pile(world, 25, 20, 40, 5);
+        const auto rival = world.spawn_unit(1, sim::AntType::Worker, {32, 20});
+        world.set_unit_holding_for_scenario(rival, 50);
+        Rig rig(world, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.tick();
+        ASSERT_TRUE(rig.as<CommanderBot>().contested());
+        world.kill_unit(rival);
+        rig.run(180);
+        ASSERT_TRUE(rig.as<CommanderBot>().contested());
+        ASSERT_TRUE(rig.as<CommanderBot>().stats().owner_flips == 0);
+        rig.run(100);
+        ASSERT_TRUE(!rig.as<CommanderBot>().contested());
+    } TEST_END();
+
+    TEST_CASE("Commander P14.10 Hard rolling minute, reflex share and simultaneous releases") {
+        sim::SimulationEngine world;
+        world.set_game_mode(sim::GameMode::Kills187);
+        empty_field(world);
+        for (int i = 0; i < 8; ++i) {
+            world.spawn_unit(0, sim::AntType::Worker, {20, 20 + i});
+            world.spawn_unit(1, sim::AntType::Worker, {30, 20 + i});
+        }
+        Rig rig(world, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        rig.run(2400);
+        const auto& stats = rig.as<CommanderBot>().stats();
+        ASSERT_TRUE(stats.peak_releases_1200 > 0 && stats.peak_releases_1200 <= 100);
+        ASSERT_TRUE(stats.reflex_releases * 2 <= rig.sent.size() && !stats.simultaneous_violations);
+    } TEST_END();
+
     TEST_CASE("Commander 1. The shared registry excludes Commander") {
         BotSpec spec;
         spec.kind = "commander";

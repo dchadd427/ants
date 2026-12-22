@@ -33,6 +33,9 @@ public:
     BrawlTask(TaskId id, const BrawlParams& params) : Task(id), params_(params) {}
 
     void set_params(const BrawlParams& params) noexcept { params_ = params; }
+    void set_attackers(const std::map<uint32_t, uint32_t>& attackers) { attackers_ = attackers; }
+    bool answering(uint32_t id) const { return answering_.count(id) != 0; }
+    uint64_t tunnel_breaks() const { return tunnel_breaks_; }
     /// The ring of the seats of a match, from the hills alone (so every bot of the match reads the same one): the seats in the order of the shortest way round them all; each seat names the
     /// next one of the ring first (BrawlParams::ring_bonus). Empty for fewer than three seats.
     static std::vector<uint8_t> ring_of(const BotView& view, const MapInfo& map);
@@ -74,6 +77,15 @@ private:
     /// The seat that this bot names first: the next one of the ring that has ants and is no ally; 255 when there is none
     uint8_t prey_of(const BotView& view) const;
 
+    struct Chase {
+        uint32_t target{};
+        int gap{}, hp{};
+        uint64_t progress{}, locked_until{};
+    };
+    std::map<uint32_t, Chase> chases_;
+    std::map<uint32_t, uint32_t> attackers_;
+    std::set<uint32_t> answering_;
+    uint64_t tunnel_breaks_{};
     BrawlParams params_;
     std::vector<uint8_t> ring_;          // the seats of the match in the order of the ring: each seat names the next one first (empty: fewer than three seats, or not built yet)
     bool ring_built_{false};

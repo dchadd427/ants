@@ -1200,6 +1200,11 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
                 j.field("owner_flips", c.owner_flips);
                 j.field("goal_switches", c.goal_switches);
                 j.field("solo_engagements", c.solo_engagements);
+                j.field("peak_releases_1200", c.peak_releases_1200);
+                j.field("reflex_releases", c.reflex_releases);
+                j.field("retaliations", c.retaliations);
+                j.field("tunnel_breaks", c.tunnel_breaks);
+                j.field("hill_point_clicks", c.hill_point_clicks);
                 j.field("simultaneous_violations", c.simultaneous_violations);
                 j.field("bomber_idle", c.bomber_idle);
                 j.field("bomber_samples", c.bomber_samples);

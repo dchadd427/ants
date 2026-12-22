@@ -25,16 +25,18 @@ struct CommanderPlan {
 };
 
 struct CommanderStats {
+    uint64_t peak_releases_1200{}, reflex_releases{}, retaliations{}, tunnel_breaks{}, hill_point_clicks{};
     uint64_t owner_flips{}, goal_switches{}, solo_engagements{}, simultaneous_violations{};
     uint64_t bomber_idle{}, bomber_samples{};
     auto counters() const noexcept {
-        return std::tie(owner_flips, goal_switches, solo_engagements, simultaneous_violations, bomber_idle, bomber_samples);
+        return std::tie(peak_releases_1200, reflex_releases, retaliations, tunnel_breaks, hill_point_clicks,
+                        owner_flips, goal_switches, solo_engagements, simultaneous_violations, bomber_idle, bomber_samples);
     }
 };
 
 enum class CommanderStyle : uint8_t { Auto, Balanced, Raider, Eco, Powerup, Siege, Thief };
 
-// Supplied explicitly by Arena or local play. The shared registry stays closed.
+// Supplied explicitly by Arena. The shared registry stays closed.
 class CommanderBot final : public Bot {
 public:
     explicit CommanderBot(Level level, CommanderStyle style = CommanderStyle::Auto);
@@ -48,6 +50,7 @@ public:
     const CommanderStats& stats() const;
     SquadPhase phase() const;
     ColonyGoal goal() const;
+    bool contested() const;
 
 private:
     struct State;

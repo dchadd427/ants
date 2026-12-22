@@ -68,6 +68,99 @@ struct Routes {
 
 }  // namespace
 
+bool CommanderBot::State::hill_points(const BotView& v, Orders& out) {
+    const auto& h = v.map()->hill(v.seat());
+    if (!v.rally_rules() || !h.present || v.tick() < next_focus) return false;
+    auto send = [&](Tile t, bool queue) {
+        Orders click;
+        click.rally_point(t, queue);
+        return issue(v, out, click.intents().front());
+    };
+    const auto& grid = v.grid();
+    const auto current = queue_of(v);
+    if (v.hill_enterable() && v.tick() >= next_queue) {
+        next_queue = v.tick() + 20;
+        Routes routes(v);
+        const auto wall = east_tiles(h);
+        auto open = [&](Tile t) {
+            return grid.in_bounds(t) && routes.mask[routes.index(t)] && !grid.has_fire_at(t) &&
+                !grid.has_bomb_at(t) && !grid.is_solid_object(t) && !on_mound(grid, t);
+        };
+        auto safe = [&](Tile t) {
+            return open(t) && std::find(wall.begin(), wall.end(), t) == wall.end() &&
+                std::none_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
+                    return e.team != v.ally() && e.hp && e.tile.chebyshev_dist(t) <= 2;
+                }) && std::count_if(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
+                    return a.idle() && a.tile == t;
+                }) < 3;
+        };
+        // Flood only the hill neighbourhood in the usual case.
+        std::vector<Tile> reachable;
+        auto visit = [&](Tile t) {
+            if (!open(t)) return;
+            routes.mask[routes.index(t)] = 0;
+            reachable.push_back(t);
+        };
+        const bool keep = safe(current);
+        for (Tile t : h.starts) visit(t);
+        Tile best{-1, -1};
+        int distance = 1000;
+        for (size_t i = 0; i < reachable.size(); ++i) {
+            const auto t = reachable[i];
+            if (keep && t == current) break;
+            for (auto d : steps) visit({t.x + d.x, t.y + d.y});
+        }
+        for (Tile t : reachable) routes.mask[routes.index(t)] = 1;
+        if (!keep || std::find(reachable.begin(), reachable.end(), current) == reachable.end()) {
+            for (Tile t : reachable) {
+                const int dx = t.x - h.origin.x, dy = t.y - h.origin.y;
+                if (dx < -4 || dy < -4 || dx > 7 || dy > 7 || t == v.hill_orders().rally ||
+                    grid.get_cell(t).has_completed_bridge() || bridge_water(grid, t) || !safe(t)) continue;
+                int exits = 0;
+                for (int i = 0; i < 4; ++i) if (open({t.x + steps[i].x, t.y + steps[i].y})) ++exits;
+                if (exits < 3 || t.chebyshev_dist(h.entrance) >= distance) continue;
+                best = t;
+                distance = t.chebyshev_dist(h.entrance);
+            }
+            if (best.x >= 0 && send(best, true)) return true;
+        }
+    }
+    if (v.tick() < next_rally) return false;
+    next_rally = v.tick() + 120;
+    Tile point{-1, -1};
+    if (defend_until > v.tick() || plan.goal == ColonyGoal::Defend) point = choke(v);
+    if (point.x < 0 && contested) point = escort;
+    if (point.x < 0 && shore_rally.x >= 0) point = shore_rally;
+    if (point.x < 0 && v.game_mode() == sim::GameMode::Kills187) {
+        int n = 0, x = 0, y = 0;
+        for (const auto& a : v.mine()) if (members[a.id].role == Role::Assault) {
+            x += a.tile.x;
+            y += a.tile.y;
+            ++n;
+        }
+        if (n) point = {x / n, y / n};
+    }
+    if (point.x < 0) {
+        int busiest = -1;
+        for (const auto& p : v.piles()) {
+            const auto z = zones.find(p.index);
+            if (z == zones.end() || !z->second.open || z->second.ratio > 145) continue;
+            int count = 0;
+            for (const auto& a : v.mine()) {
+                uint32_t pile{};
+                if (harvest.assigned_pile(a.id, pile) && pile == p.index) ++count;
+            }
+            if (count > busiest) {
+                busiest = count;
+                point = p.anchor;
+            }
+        }
+    }
+    const Tile old = v.hill_orders().rally;
+    return grid.in_bounds(point) && !on_mound(grid, point) && point != current &&
+        (old.x < 0 || old.chebyshev_dist(point) >= 4) && send(point, false);
+}
+
 // Find the cheapest accessible approach from a real hostile position.
 // Keep the queue clear for our own outgoing workers.
 CommanderBot::State::Tile CommanderBot::State::choke(const BotView& v) const {
@@ -81,7 +174,7 @@ CommanderBot::State::Tile CommanderBot::State::choke(const BotView& v) const {
     auto best = Routes::infinity;
     for (Tile d : steps) {
         const Tile t{hill.raid.x + d.x, hill.raid.y + d.y};
-        if (!v.grid().in_bounds(t) || !bomb_ground(v.grid(), t) || t.chebyshev_dist(hill.queue) <= 1) continue;
+        if (!v.grid().in_bounds(t) || !bomb_ground(v.grid(), t) || t.chebyshev_dist(queue_of(v)) <= 1) continue;
         const auto cost = field.cost[routes.index(t)];
         if (cost < best) {
             site = t;
@@ -118,7 +211,7 @@ bool CommanderBot::State::finish(const BotView& v, Orders& out) {
         }
     }
     const auto field = routes.search(home.starts, false, pursuit);
-    Tile site{-1, -1}, shore = home.queue;
+    Tile site{-1, -1}, shore = queue_of(v);
     for (uint8_t i = 0; i < sim::MAX_PLAYERS && site.x < 0; ++i) {
         if (i == v.seat() || i == v.ally() || !map.hill(i).present || v.rows()[i].dropped ||
             (pursuit && i != leader)) continue;
@@ -155,7 +248,7 @@ bool CommanderBot::State::finish(const BotView& v, Orders& out) {
     for (const auto& a : v.mine()) {
         if (a.holding || !a.idle() || v.has_pending_path(a.id)) continue;
         if (lockout && (a.type == Type::Fire || a.type == Type::Combat)) {
-            const Tile post = shore.x >= 0 && a.type == Type::Combat ? shore : home.queue;
+            const Tile post = shore.x >= 0 && a.type == Type::Combat ? shore : queue_of(v);
             for (const auto& e : v.others()) {
                 if (e.team == v.ally() || e.tile.chebyshev_dist(post) > 6) continue;
                 Orders strike;
@@ -195,11 +288,11 @@ CommanderBot::State::Tile CommanderBot::State::heal_food(const BotView& v, const
     const auto back = routes.search(home.starts, true);
     if (back.cost[routes.index(a.tile)] >= routes.penalty) return none;
     for (Tile t = a.tile; t.x >= 0; t = back.parent[routes.index(t)]) {
-        if (t.chebyshev_dist(home.queue) > 5) continue;
+        if (std::min(t.chebyshev_dist(home.entrance), t.chebyshev_dist(queue_of(v))) > 5) continue;
         for (const auto d : steps) {
             const Tile bite{t.x + d.x, t.y + d.y};
             if (!v.grid().in_bounds(bite) || v.grid().food_object_at_cell(bite) < 0 || v.powerup_at(bite) ||
-                bite.chebyshev_dist(home.queue) >= a.tile.chebyshev_dist(home.queue)) continue;
+                bite.chebyshev_dist(queue_of(v)) >= a.tile.chebyshev_dist(queue_of(v))) continue;
             if (EngineWalks(v).click(a, bite) == EngineWalks::Walk::Clear) return bite;
         }
     }

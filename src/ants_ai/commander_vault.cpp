@@ -105,7 +105,7 @@ bool CommanderBot::State::regroup(const BotView& v, const AntView& a) {
     if (here == map.hill_component(v.seat())) return false;
     m.retry = v.tick() + 200;
     auto choice = hop_choice(v);
-    choice.near = map.hill(v.seat()).queue;
+    choice.near = queue_of(v);
     const auto component = gates.component(a.tile);
     const auto hop = GateInfo::best_hop_between(gates, v.grid(), component, gates.home(), choice);
     if (!hop.bombs || hop.hp >= a.hp || !clear_tile(v, hop.land(), a.id)) return false;
@@ -191,7 +191,7 @@ bool CommanderBot::State::pocket(const BotView& v, Orders& out) {
             else {
                 if (a.type == Type::Bomber && gates.component(a.tile) >= 0) {
                     auto choice = hop_choice(v);
-                    choice.near = v.map()->hill(v.seat()).queue;
+                    choice.near = queue_of(v);
                     const auto back = GateInfo::best_hop_between(gates, v.grid(), gates.component(a.tile), gates.home(), choice);
                     if (back.bombs && back.hp < a.hp && clear_tile(v, back.bomb, a.id) && clear_tile(v, back.land(), a.id)) {
                         if (a.tile == back.from) order.special(a.id, back.bomb);
@@ -555,7 +555,7 @@ bool CommanderBot::State::haul(const BotView& v, Orders& out) {
     // Staging a moving carrier breaks its repeat order. In the last third,
     // give the doorway a turn when a loaded walker stalls near the queue.
     if (v.tick() > 2ull * v.ticks_left() && std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
-        return a.holding && a.type != Type::Swimmer && a.idle() && a.tile.chebyshev_dist(hill.queue) <= 5;
+        return a.holding && a.type != Type::Swimmer && a.idle() && a.tile.chebyshev_dist(queue_of(v)) <= 5;
     }) && deposit(v, out)) return true;
 
     // The ferry discounts small piles. Send unassigned swimmers after
@@ -731,7 +731,7 @@ bool CommanderBot::State::vault(const BotView& v, Orders& out, const AntView& a)
             })) {
                 if (!crossing.active() || here != home) continue;
             }
-            const int distance = (f.diagonal() ? 8 : 0) + a.tile.chebyshev_dist(f.from) + (a.holding ? f.land.chebyshev_dist(map.hill(v.seat()).queue) : 0);
+            const int distance = (f.diagonal() ? 8 : 0) + a.tile.chebyshev_dist(f.from) + (a.holding ? f.land.chebyshev_dist(queue_of(v)) : 0);
             if (distance < cost) {
                 cost = distance;
                 best = &f;

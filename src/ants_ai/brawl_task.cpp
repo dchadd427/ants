@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 
+#include "ants_ai/bomb_detour.hpp"
 #include "ants_ai/hazard_safety.hpp"
 #include "ants_ai/tactics.hpp"
 
@@ -27,6 +28,30 @@ const AntView* find_ant(const std::vector<AntView>& ants, uint32_t id) noexcept 
 }
 
 bool ally_of(const BotView& v, uint8_t team) noexcept { return v.ally() < sim::MAX_PLAYERS && team == v.ally(); }
+
+// An isolated ant may need to disengage on open ground where the usual
+// hazard-edge search deliberately returns no destination.
+sim::TileCoord retreat_tile(const BotView& v, const AntView& a, const AntView* nearest,
+                            sim::TileCoord t, const ReservedTiles& reserved_safe) {
+    auto safe = nearest ? nearest->tile : sim::TileCoord{-1, -1};
+    if (v.has_grid() && (!nearest || safe.chebyshev_dist(t) <= 1 || is_hazard_tile(v.grid(), safe, a.type)))
+        safe = find_safe_inland_tile(v, v.seat(), a, reserved_safe);
+    if (safe.x < 0 && v.has_grid()) {
+        EngineWalks walks(v);
+        int best = a.tile.chebyshev_dist(t);
+        for (int y = a.tile.y - 3; y <= a.tile.y + 3; ++y) {
+            for (int x = a.tile.x - 3; x <= a.tile.x + 3; ++x) {
+                const sim::TileCoord step{x, y};
+                if (step.chebyshev_dist(t) <= best || !v.grid().in_bounds(step) ||
+                    is_hazard_tile(v.grid(), step, a.type) || v.powerup_at(step) ||
+                    walks.click(a, step) != EngineWalks::Walk::Clear) continue;
+                best = step.chebyshev_dist(t);
+                safe = step;
+            }
+        }
+    }
+    return safe;
+}
 
 // The next arrangement of tour[1..] in lexicographic order (the first seat stays where it is; the tour has at least three seats), false after the last one: what std::next_permutation does there. It is
 // written with indices because GCC 14 reads std's reversal of a vector of bytes as a write before the vector's start (-Wstringop-overflow, an error under -DANTS_WERROR=ON).
@@ -102,8 +127,13 @@ void BrawlTask::on_command(const sim::Command& command, Bot::Fate fate, uint64_t
         Job& job = it->second;
         if (job.sent != kPending) continue;
         if (command.tile_x != job.tile.x || command.tile_y != job.tile.y) continue;       // not this job's order
-        if (fate == Bot::Fate::Sent) job.sent = tick;
-        else job.kind = Kind::None;                                                        // it never left: the ant is asked again at the next look
+        if (fate == Bot::Fate::Sent) {
+            job.sent = tick;
+            if (params_.retaliate_ticks && answering(ant)) {
+                chases_[ant].locked_until = tick + params_.retaliate_ticks;
+                ++tunnel_breaks_;
+            }
+        } else job.kind = Kind::None;                                                        // it never left: the ant is asked again at the next look
     }
 }
 
@@ -120,7 +150,10 @@ void BrawlTask::step(TaskContext& c) {
     const uint8_t prey = params_.ring_bonus != 0 ? prey_of(v) : uint8_t{255};
 
     for (auto it = jobs_.begin(); it != jobs_.end();) {
-        if (find_ant(v.mine(), it->first) == nullptr) it = jobs_.erase(it);
+        if (find_ant(v.mine(), it->first) == nullptr) {
+            if (params_.retaliate_ticks || params_.chase_timeout_ticks) chases_.erase(it->first);
+            it = jobs_.erase(it);
+        }
         else ++it;
     }
     for (auto it = reposition_cooldown_.begin(); it != reposition_cooldown_.end();) {
@@ -173,6 +206,7 @@ void BrawlTask::step(TaskContext& c) {
     std::vector<const AntView*> ready;
     std::vector<const AntView*> post_kill_hazard;
     std::vector<uint32_t> going_home;
+    if (params_.retaliate_ticks) answering_.clear();
     ReservedTiles reserved_safe;
     for (const AntView& a : v.mine()) {
         Job& job = jobs_[a.id];
@@ -190,6 +224,56 @@ void BrawlTask::step(TaskContext& c) {
                 continue;
             }
             job.kind = Kind::None;
+        }
+        if (params_.retaliate_ticks || params_.chase_timeout_ticks) {
+            auto& chase = chases_[a.id];
+            const auto* victim = job.kind == Kind::Attack ? foe_by_id(job.target) : nullptr;
+            const auto hit = attackers_.find(a.id);
+            const auto* attacker = hit == attackers_.end() ? nullptr : find_ant(v.others(), hit->second);
+            const bool finish = victim && victim->hp <= 2 && a.tile.chebyshev_dist(victim->tile) <= 1;
+            if (params_.retaliate_ticks && attacker && attacker->hp && attacker->team != v.ally() &&
+                victim != attacker && !finish && now >= chase.locked_until && a.takes_orders()) {
+                int friends = 0, enemies = 0;
+                const AntView* nearest = nullptr;
+                for (const auto& mate : v.mine()) {
+                    if (mate.tile.chebyshev_dist(a.tile) <= 3) ++friends;
+                    if (mate.id != a.id && (!nearest || mate.tile.chebyshev_dist(a.tile) < nearest->tile.chebyshev_dist(a.tile)))
+                        nearest = &mate;
+                }
+                for (const auto& e : v.others()) {
+                    if (!e.hp || e.tile.chebyshev_dist(a.tile) > 3) continue;
+                    if (e.team == v.ally()) ++friends;
+                    else ++enemies;
+                }
+                const auto t = attacker->tile;
+                const bool blocked = !foe_by_id(attacker->id) || shunned(a.id, attacker->id, now) ||
+                    (v.has_grid() && (v.grid().get_cell(t).base_owner_team != 255 ||
+                    (a.tile.chebyshev_dist(t) > 1 && EngineWalks(v).special(a, t) != EngineWalks::Walk::Clear)));
+                if (blocked || (a.hp <= 4 && enemies > 2 * friends)) {
+                    const auto safe = retreat_tile(v, a, nearest, t, reserved_safe);
+                    if (safe.x >= 0 && safe != a.tile) {
+                        job = Job{Kind::Reposition, 0, safe, now, kPending, false};
+                        c.orders.move({a.id}, safe, Priority::Urgent);
+                        answering_.insert(a.id);
+                        continue;
+                    }
+                } else {
+                    job = Job{Kind::Attack, attacker->id, t, now, kPending, false};
+                    c.orders.attack({a.id}, t, Priority::Urgent, true);
+                    answering_.insert(a.id);
+                    continue;
+                }
+            }
+            if (victim && params_.chase_timeout_ticks) {
+                const int gap = a.tile.chebyshev_dist(victim->tile);
+                if (chase.target != victim->id || gap < chase.gap || victim->hp < chase.hp)
+                    chase = {victim->id, gap, victim->hp, now, chase.locked_until};
+                else if (!finish && now >= chase.progress + params_.chase_timeout_ticks) {
+                    shun_[{a.id, victim->id}] = now + params_.chase_timeout_ticks;
+                    chase.target = 0;
+                    ++tunnel_breaks_;
+                }
+            } else chase.target = 0;
         }
         if (job.kind == Kind::Attack) {
             if (foe_by_id(job.target) != nullptr && now < job.decided + kAttackTicks && !shunned(a.id, job.target, now)) {
@@ -337,7 +421,8 @@ void BrawlTask::step(TaskContext& c) {
             joined = joined || fresh.count(id) != 0;
             const AntView* m = find_ant(v.mine(), id);
             if (m == nullptr) continue;
-            idle_member = idle_member || (m->idle() && !pending(jobs_[id], c.profile, now));
+            const bool ready_to_reply = params_.retaliate_ticks && m->state == sim::UnitState::Stunned;
+            idle_member = idle_member || ((m->idle() || ready_to_reply) && !pending(jobs_[id], c.profile, now));
             close = close || m->tile.chebyshev_dist(f->tile) <= 2;
         }
         if (fight.hp_tick == 0 || f->hp < fight.last_hp) {
@@ -358,7 +443,7 @@ void BrawlTask::step(TaskContext& c) {
         std::vector<uint32_t> ants;
         for (const uint32_t id : entry.second) {
             const AntView* m = find_ant(v.mine(), id);
-            if (m != nullptr && m->takes_orders() && m->state != sim::UnitState::Stunned) ants.push_back(id);
+            if (m != nullptr && m->takes_orders() && (params_.retaliate_ticks || m->state != sim::UnitState::Stunned)) ants.push_back(id);
         }
         if (ants.empty()) continue;
         for (const uint32_t id : ants) {

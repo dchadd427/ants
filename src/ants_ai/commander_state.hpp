@@ -1,4 +1,5 @@
 #pragma once
+#include <deque>
 
 #include "ants_ai/commander_bot.hpp"
 #include "ants_ai/brawl_task.hpp"
@@ -28,7 +29,7 @@ struct CommanderBot::State {
         Role role{Role::Economy};
         Action action{Action::Harvest};
         Tile site{-1, -1};
-        uint64_t retry{}, idle_since{};
+        uint64_t retry{}, idle_since{}, role_since{};
         bool waiting{}, heal_bite{}, recovering{};
         int retreat_hp{};
     };
@@ -64,6 +65,18 @@ struct CommanderBot::State {
     uint64_t next_contact{};
     std::map<std::pair<int, int>, uint64_t> claims;
     static bool on_mound(const sim::Grid& grid, Tile t);
+    struct Strike { uint32_t enemy{}; uint64_t until{}; };
+    std::map<uint32_t, Strike> struck;
+    std::map<uint32_t, Tile> previous_tiles;
+    std::deque<uint64_t> releases;
+    uint64_t total{}, contested_until{}, next_queue{20}, next_rally{120};
+    bool reflex{}, response{}, brawling{}, battle_started{};
+    Tile shore_rally{-1, -1};
+    static Tile queue_of(const BotView& v) { return v.hill_orders().queue; }
+    bool hill_points(const BotView& v, Orders& out);
+    void observe_hits(const BotView& v);
+    bool retaliate(const BotView& v, Orders& out);
+    bool attacking_squad(uint32_t enemy, const std::vector<const AntView*>& fighters) const;
     bool contact(const BotView& v, Orders& out);
     bool claim_adjacent(const BotView& v, Orders& out);
     bool team_supplies(const BotView& v, Orders& out);

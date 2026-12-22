@@ -2,6 +2,47 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 14 combat, attention and hill orders
+
+**Arena only.** The desktop seat selection matches main. This branch takes the hill order interfaces from #636 and leaves StandardBot's policies alone. Both new BrawlParams fields default to zero. The Phase 14 comparison uses #532 rebased onto `5f0489f43` as the baseline. P2 remains on hold.
+
+### Results
+
+All seats played Hard with three ticks of latency. Each nine-map row covers seeds 1–5 and both arrangements. The extended sets overlap those seeds. We count wins by comparing sums of individual scores on each side, with ties excluded from wins.
+
+| Schedule | Before | Phase 14 |
+| --- | ---: | ---: |
+| 187 duels | 11/90 | 21/90 |
+| 187 TREASURE teams | 0/10 | 3/10 |
+| Score duels | 54/90 | 51/90 |
+| Score teams | 49/90 | 47/90 |
+| Score TREASURE, seeds 1–50 | 30/100 | 54/100 |
+| Score Bombz Away, seeds 1–10 | 19/20 | 20/20 |
+| Worker, Aggressor and Rusher, six shipped maps | 143/180 | 144/180 |
+
+**Open regressions.** Score duels cleared 47 wins but missed the rebased baseline. ISLANDS fell from six wins to four and POPcOrN from three to one. Each exceeds the one-win per-map allowance. Score teams lost two wins overall. The longer TREASURE series improved but remains below the historical 66 wins. Against the individual bench opponents, Worker fell from 51 to 48, Aggressor rose from 57 to 60 and Rusher rose from 35 to 36. The results support continued Arena testing.
+
+### Behavior and checks
+
+- Each look records HP losses before attention can block orders. A nearby enemy at the previous position is a possible attacker, even after knockback. Attribution is an estimate. A loss with no nearby enemy creates no entry.
+- Commander uses a 40-tick switch lock and a 160-tick chase timeout. A wounded ant can finish a weak adjacent enemy, retreat or change targets. A lost proposal never starts the switch lock. The controller still accounts for reaction and camera delay. Team play and active brawls can use short bursts within the rolling limit.
+- The hill gets spare clicks after urgent work. The queue check uses the live waiting tile and a walk from the hill. The rally check favors defense, contested food, crossing approaches, 187 formations and then harvest traffic. Each hill order goes through the same pending selection as an ant order.
+- Across the six Commander versus Standard rows, Hard peaked at 100 releases per rolling 1,200 ticks. No two commands left together. Reflexes accounted for 6,980 of 175,311 releases and at most 27.8% for any seat. Arena counted 5,270 retaliations, 3,541 tunnel breaks and 5,349 hill clicks. These counters record actions and timeouts. They cannot prove every attacker was identified.
+- GCC and Clang matched on all 190 hashes for the two duel schedules and the 187 teams. All 100 187 games repeated deterministically and passed command replay. Hard Standard self-play on the shipped maps with seeds 1–2 produced byte-identical JSON before and after, including the interface port, using `--no-wall-time`.
+
+MSVC also matched the 90 GCC 187 duel hashes and all 12 Standard self-play hashes. The occupied-gate fixture in AI57.12 failed on the rebased baseline because rally rules clear idle ants from the entrance. That single scenario now disables automatic clearing and checks the blocker is still at the entrance before testing the original wait threshold.
+
+### Reproduction
+
+Run from the repository root with the Release Arena executable on PATH. For score duels, omit the game mode flag. For teams, swap both pairs of seat specifications for the other arrangement. For the bench, rotate Commander against each of `worker:hard`, `aggressor:hard` and `rusher:hard` on `shipped`.
+
+```sh
+maps="TREASURE,SMALL,MEDIUM,ISLANDS,GAUNTLET,TINY,Community-Maps/Bombz Away.lvl,Community-Maps/HELLRAISER.lvl,Community-Maps/POPcOrN.lvl"
+bot_arena --no-wall-time --map shipped --seeds 1..2 --seat 0=standard:hard --seat 1=standard:hard --out standard.json
+bot_arena --no-wall-time --map "$maps" --seeds 1..5 --rotate --seat 0=commander:hard --seat 1=standard:hard --game-mode 187 --repeat 2 --replay-check --threads 8 --out duels187.json
+bot_arena --no-wall-time --map TREASURE --seeds 1..5 --teams 0+2 --seat 0=commander:hard --seat 1=standard:hard --seat 2=commander:hard --seat 3=standard:hard --game-mode 187 --repeat 2 --replay-check --out teams187.json
+```
+
 ## Phase 9 delivery, bridge traffic and team play
 
 **TL;DR** Commander won 51/90 score duels, 8/20 on the comparable island schedule and 17/50 team games. It remains Arena-only. Team 187 is still a loss in both starting arrangements.
