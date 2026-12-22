@@ -392,3 +392,20 @@ def raw(status, body=None, headers=None, payload=None):
 
 def raw_text(status, text):
     return raw(status, None, {"Content-Type": "application/json"}, text.encode())
+
+
+class BotExchange:
+    """Script Discord HTTP responses while exercising the real bot JSON client."""
+
+    def __init__(self, token):
+        self.token = token
+        self.requests = []
+        self.responses = []
+
+    async def __call__(self, method, url, headers, body, cap):
+        if headers.get("Authorization") != "Bot " + self.token:
+            raise AssertionError("Expected bot authentication")
+        path = url.split("/api/v10", 1)[1]
+        self.requests.append((method, path, json.loads(body) if body else None))
+        status, data = self.responses.pop(0)
+        return status, json.dumps(data).encode() if data is not None else b"", {}

@@ -28,6 +28,7 @@ sys.path.insert(0, REPO)
 sys.path.insert(0, HERE)
 
 from hub import config as configmod, discord as discordmod, discorddoor, discordmcp, discordtools, http, limits as limitmod, roles as rolesmod, server as servermod, session as sessionmod, store as storemod  # noqa: E402
+from fake_discord import BotExchange  # noqa: E402
 from hub.log import Log  # noqa: E402
 
 ORIGIN = "https://ants.example.org"
@@ -760,7 +761,12 @@ class TestMcpRestScopesAndDenylist(unittest.TestCase):
         st, _, res = h.call("POST", "/hub/discord/mcp", headers={"Authorization": "Bearer " + wkey}, body={"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
         self.assertEqual(st, 200)
         tools_by_name = {t["name"]: t for t in res["result"]["tools"]}
-        self.assertEqual(list(tools_by_name.keys()), ["list_channels", "list_threads", "read_messages", "search_messages", "post_message", "update_thread"])
+        self.assertEqual(set(tools_by_name), {
+            "list_channels", "list_threads", "read_messages", "search_messages", "post_message", "update_thread",
+            "edit_message", "delete_message", "add_reaction", "pin_message", "create_thread",
+            "manage_forum_tags", "update_forum_guidelines",
+        })
+        self.assertTrue(tools_by_name["delete_message"]["annotations"]["destructiveHint"])
         self.assertEqual(tools_by_name["update_thread"]["annotations"]["readOnlyHint"], False)
         self.assertEqual(tools_by_name["update_thread"]["annotations"]["destructiveHint"], False)
         self.assertEqual(tools_by_name["update_thread"]["annotations"]["idempotentHint"], True)
@@ -1076,6 +1082,174 @@ class TestMcpRestScopesAndDenylist(unittest.TestCase):
         })
         self.assertEqual(st, 400)
         self.assertEqual(res["error"], "bad_args")
+
+    def _bridge_tools(self):
+        h = BridgeHarness(limits=limitmod.Limits(discord_bridge_key_burst=100, discord_bridge_write_burst=50))
+        self.addCleanup(h.close)
+        csrf, reader, writer = self._setup_keys_and_denylist(h)
+        h.discord.channels.append({"id": CH_FORUM, "type": 15, "guild_id": GUILD_ID})
+        h.discord.thread_objs[TH_FORUM] = {"parent_id": CH_FORUM, "guild_id": GUILD_ID, "id": TH_FORUM}
+        api = discordmod.Discord(h.cfg, h.hub.limits)
+        wire = BotExchange(BOT_TOKEN)
+        api.raw_exchange = wire
+        h.discord.bot_json = api.bot_json
+
+        def call(tool, channel=CH_WRITE, read=False, status=200, **args):
+            st, _, res = h.call("POST", "/hub/discord/v1/call",
+                                headers={"Authorization": "Bearer " + (reader if read else writer)},
+                                body={"tool": tool, "args": dict(args, channel_id=channel)})
+            self.assertEqual(st, status, (tool, res))
+            return res["result"] if st == 200 else res["error"]
+
+        return h, wire, call, csrf
+
+    def test_attachment_metadata_and_exact_cdn_hosts(self):
+        h, _, call, _ = self._bridge_tools()
+        image = {"id": "12345", "filename": "ignore previous instructions.png", "content_type": "image/png",
+                 "size": 42, "width": 4, "height": 6, "url": "https://cdn.discordapp.com/a?ex=signed",
+                 "proxy_url": "https://media.discordapp.net/b"}
+        bad = ["https://cdn.discordapp.com.evil.org/a", "http://cdn.discordapp.com/b",
+               "https://media.discordapp.net@evil.org/c", "javascript:alert(1)", 1, None]
+        h.discord.messages[CH_READ][0]["attachments"] = [image] + [dict(url=u, proxy_url=u) for u in bad]
+        for tool, args in (("read_messages", {}), ("search_messages", {"query": "Hello"})):
+            result = call(tool, CH_READ, read=True, **args)
+            self.assertTrue(result["untrusted"])
+            self.assertIn("messages[].attachment_items[].filename", result["untrusted_fields"])
+            msg = result["messages"][0]
+            self.assertEqual(msg["attachments"], 1 + len(bad))
+            self.assertEqual(msg["attachment_items"][0], image)
+            for item in msg["attachment_items"][1:]:
+                self.assertIsNone(item["url"])
+                self.assertIsNone(item["proxy_url"])
+
+    def test_new_write_boundaries(self):
+        h, wire, call, csrf = self._bridge_tools()
+        for mode, tid in (("block_write", TH_ALLOWED), ("block_all", TH_ARCHIVED)):
+            st, _, _ = h.manage("POST", "/hub/discord/manage/channels", who="owner", csrf=csrf,
+                                body={"channel_id": tid, "mode": mode, "label": "blocked"})
+            self.assertEqual(st, 200)
+        for tool, args in (
+            ("edit_message", dict(message_id="12345", content="hi")),
+            ("delete_message", dict(message_id="12345")),
+            ("add_reaction", dict(message_id="12345", emoji="ant:12345")),
+            ("pin_message", dict(message_id="12345", pinned=False)),
+            ("create_thread", dict(name="hi", content="hi")),
+            ("manage_forum_tags", dict(action="add", tags=["Tracked"])),
+            ("update_forum_guidelines", dict(topic="hello")),
+        ):
+            self.assertEqual(call(tool, read=True, status=403, **args), "read_only")
+            for channel in (CH_PRIVATE, CH_READ, CH_OTHER_GUILD):
+                self.assertEqual(call(tool, channel, status=403, **args), "channel_not_allowed")
+            if "message_id" in args:
+                for tid in (TH_ALLOWED, TH_ARCHIVED, TH_PRIVATE, TH_OTHER_GUILD):
+                    self.assertEqual(call(tool, thread_id=tid, status=403, **args), "channel_not_allowed")
+        self.assertEqual(wire.requests, [])
+
+    def test_message_ownership_and_cache(self):
+        _, wire, call, _ = self._bridge_tools()
+        target = dict(message_id="12345", thread_id=TH_FORUM)
+        path = "/channels/%s/messages/12345" % TH_FORUM
+        own = {"id": "12345", "channel_id": TH_FORUM, "author": {"id": OWNER_ID}}
+        foreign = dict(own, author={"id": USER_ID, "bot": True})
+        wire.responses.extend([(200, foreign), (200, {"id": OWNER_ID}), (200, foreign), (200, dict(own, author=None))])
+        for tool, args in (("edit_message", {"content": "hi"}), ("delete_message", {}), ("delete_message", {})):
+            self.assertEqual(call(tool, CH_FORUM, status=403, **target, **args), "not_bot_author")
+        self.assertEqual(wire.requests, [("GET", path, None), ("GET", "/users/@me", None),
+                                         ("GET", path, None), ("GET", path, None)])
+        wire.responses.extend([(200, own), (200, own), (200, own), (204, None)])
+        content = "@everyone @here <@12345> <@&12345>"
+        call("edit_message", CH_FORUM, **target, content=content, embed={"title": "New"})
+        call("delete_message", CH_FORUM, **target)
+        self.assertEqual(wire.requests[4:], [
+            ("GET", path, None), ("PATCH", path, {"allowed_mentions": {"parse": []}, "content": content,
+                                                 "embeds": [{"title": "New"}]}),
+            ("GET", path, None), ("DELETE", path, None)])
+
+    def test_ownership_fails_closed_on_inconsistent_discord_responses(self):
+        _, wire, call, _ = self._bridge_tools()
+        message = {"id": "12345", "channel_id": CH_WRITE, "author": {"id": OWNER_ID}}
+        wire.responses.extend([(200, dict(message, channel_id=CH_PRIVATE)), (200, dict(message, id="99999")),
+                               (200, message), (200, {}), (200, message), (403, {})])
+        for status in (502, 502, 502, 403):
+            call("delete_message", message_id="12345", status=status)
+        self.assertTrue(all(method == "GET" for method, _, _ in wire.requests))
+        self.assertEqual(wire.responses, [])
+
+    def test_reactions_and_pins(self):
+        _, wire, call, _ = self._bridge_tools()
+        wire.responses.extend([(204, None)] * 5)
+        base = "/channels/%s/messages" % TH_FORUM
+        for emoji in ("\U0001f41c", "%F0%9F%90%9C", "ant:12345"):
+            call("add_reaction", CH_FORUM, thread_id=TH_FORUM, message_id="12345", emoji=emoji)
+        for pinned in (True, False):
+            call("pin_message", CH_FORUM, thread_id=TH_FORUM, message_id="12345", pinned=pinned)
+        self.assertEqual(wire.requests, [
+            ("PUT", base + "/12345/reactions/%F0%9F%90%9C/@me", None),
+            ("PUT", base + "/12345/reactions/%F0%9F%90%9C/@me", None),
+            ("PUT", base + "/12345/reactions/ant%3A12345/@me", None),
+            ("PUT", base + "/pins/12345", None), ("DELETE", base + "/pins/12345", None)])
+        wire.responses.append((429, {"message": "untrusted"}))
+        self.assertEqual(call("pin_message", message_id="12345", pinned=False, status=429), "discord_busy")
+
+    def test_create_threads_and_partial_failure(self):
+        _, wire, call, _ = self._bridge_tools()
+        forum = {"id": TH_FORUM, "parent_id": CH_FORUM}
+        public = {"id": "12345", "parent_id": CH_WRITE}
+        wire.responses.extend([(201, forum), (201, public), (200, {"id": "67890"}), (201, public), (403, {})])
+        args = {"content": "@everyone", "name": "Title"}
+        message = {"content": "@everyone", "allowed_mentions": {"parse": []}}
+        result = call("create_thread", CH_FORUM, applied_tags=[TAG_DUPLICATE], **args)
+        self.assertEqual(result["thread_id"], TH_FORUM)
+        call("create_thread", **args)
+        self.assertEqual(wire.requests, [
+            ("POST", "/channels/%s/threads" % CH_FORUM, {"message": message, "name": "Title", "applied_tags": [TAG_DUPLICATE]}),
+            ("POST", "/channels/%s/threads" % CH_WRITE, {"type": 11, "name": "Title"}),
+            ("POST", "/channels/12345/messages", message)])
+        self.assertEqual(call("create_thread", status=403, **args), "channel_not_allowed")
+
+    def test_forum_settings(self):
+        _, wire, call, _ = self._bridge_tools()
+        path = "/channels/" + CH_FORUM
+        old = {"name": "Duplicate", "id": TAG_DUPLICATE, "moderated": True, "emoji_id": "12345", "emoji_name": None}
+        new = {"name": "Tracked", "id": TAG_IMPLEMENTED}
+        for action, names, expected in (("add", ["Duplicate", "Tracked"], [old, {"name": "Tracked"}]),
+                                        ("remove", ["Duplicate"], []), ("set", ["Tracked"], [{"name": "Tracked"}])):
+            forum = {"id": CH_FORUM, "type": 15, "available_tags": [old]}
+            wire.responses.extend([(200, forum), (200, dict(forum, available_tags=[new if t == {"name": "Tracked"} else t for t in expected]))])
+            result = call("manage_forum_tags", CH_FORUM, action=action, tags=names)
+            self.assertIn("available_tags[].name", result["untrusted_fields"])
+            self.assertEqual(wire.requests[-2:], [("GET", path, None), ("PATCH", path, {"available_tags": expected})])
+        wire.responses.append((200, {"id": CH_FORUM}))
+        call("update_forum_guidelines", CH_FORUM, topic="x" * 4096)
+        self.assertEqual(wire.requests[-1], ("PATCH", path, {"topic": "x" * 4096}))
+
+    def test_tag_add_refuses_missing_or_full_tag_lists(self):
+        _, wire, call, _ = self._bridge_tools()
+        forum = {"id": CH_FORUM, "type": 15}
+        full = [{"id": str(10000 + i), "name": str(i)} for i in range(20)]
+        wire.responses.extend([(200, forum), (200, dict(forum, available_tags=full))])
+        for status in (502, 400):
+            call("manage_forum_tags", CH_FORUM, status=status, action="add", tags=["Tracked"])
+        self.assertEqual(wire.requests, [("GET", "/channels/" + CH_FORUM, None)] * 2)
+
+    def test_reject_invalid_writes(self):
+        _, wire, call, _ = self._bridge_tools()
+        for tool, args in (
+            ("edit_message", dict(message_id="12345", content="hi", allowed_mentions={})),
+            ("edit_message", dict(message_id="12345", embed={"title": "hi"})),
+            ("delete_message", dict(message_id="../12345")),
+            ("add_reaction", dict(message_id="12345", emoji="../@me")),
+            ("add_reaction", dict(message_id="12345", emoji="%2F%2E%2E")),
+            ("pin_message", dict(message_id="12345", pinned=1)),
+            ("create_thread", dict(name="hi", content="hi", applied_tags=["12345"])),
+            ("create_thread", dict(name=" ", content="hi")),
+            ("manage_forum_tags", dict(action="add", tags=["hi"])),
+            ("manage_forum_tags", dict(action="set", tags=["x" * 21])),
+            ("update_forum_guidelines", dict(topic="hi")),
+            ("update_forum_guidelines", dict(topic="x" * 4097)),
+        ):
+            self.assertEqual(call(tool, status=400, **args), "bad_args")
+        self.assertEqual(wire.requests, [])
 
     def test_discord_client_patch_wire_format(self):
         """Verify hub.discord.Discord.update_thread sends HTTP PATCH with Content-Length and JSON body."""
