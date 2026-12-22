@@ -875,6 +875,7 @@ void SimulationEngineImpl::stop_sync(AntUnit& a) {
 }
 
 void SimulationEngineImpl::stop_at(AntUnit& a, TileCoord t) {
+    a.following_rally = false;
     set_position(a, centre_x(t), centre_y(t));
     cancel_pause(a);
     const uint8_t act = orig_action_of(a);
@@ -1005,7 +1006,11 @@ int SimulationEngineImpl::try_enter_tile(AntUnit& a, TileCoord nt) {
             go_to(a, a.orig_special_tile, false, true);
             break;
         default:
-            go_to(a, final_tile, false, false);
+            if (a.following_rally && order == AntUnit::kOrderMove) {
+                a.following_rally = go_to(a, a.final_dest, false, false) && a.orig_order == AntUnit::kOrderMove;
+            } else {
+                go_to(a, final_tile, false, false);
+            }
             break;
     }
     if (was_home) a.home_state = 1;       // 0x101cad1 .. 0x101cad6: after the Order, if (wasHome) +0x68 = 1
@@ -1056,6 +1061,23 @@ bool SimulationEngineImpl::can_enter(const AntUnit& a, TileCoord t, uint32_t fla
         }
         goto claims;
     }
+    // Check the other two tiles at the actual crossing, including through traffic.
+    // Planning also counts reservations, once per tile. A step within the row
+    // releases the mover's old tile in the same occupancy update.
+    if (rally_rules_) {
+        for (const auto& ah : grid_.anthills()) {
+            const int32_t bx = ah.x;
+            if (t.y != static_cast<int32_t>(ah.y) - 1 || t.x < bx || t.x > bx + 2 || team_dropped(ah.team_id)) continue;
+            int taken = 0;
+            for (int32_t x = bx; x <= bx + 2; ++x) {
+                if (x == t.x) continue;
+                const TileCoord q{x, t.y};
+                const auto* occupant = occupant_at(q);
+                if ((occupant && occupant != &a) || ((flags & kFinalTile) && claimed_by_mate(a, q))) ++taken;
+            }
+            if (taken >= 2) return false;
+        }
+    }
     // R4 solid layer-1 object
     if (grid_.is_solid_object(t)) {
         if ((flags & kPowerUpOk) && cell.has_powerup()) return true;
@@ -1072,7 +1094,7 @@ bool SimulationEngineImpl::can_enter(const AntUnit& a, TileCoord t, uint32_t fla
             const int32_t by = static_cast<int32_t>(ah.y);
             if (t.y != by - 1 || t.x < bx || t.x > bx + 2) continue;
             if (ah.team_id != a.player_id) return false;
-            if (!(flags & kFinalTile) || !(flags & kQueueCount)) continue;
+            if (rally_rules_ || !(flags & kFinalTile) || !(flags & kQueueCount)) continue; // Original counting for legacy replays.
             uint16_t sum = 0;
             for (int32_t qx = bx; qx <= bx + 2; ++qx) {
                 const TileCoord q{qx, by - 1};
@@ -1436,6 +1458,7 @@ bool SimulationEngineImpl::go_to(AntUnit& a, TileCoord t, bool user_cmd, bool sp
     set_order_tile(a, no_order_tile());
     cancel_combat_timer(a);                                                                 // FUN_0101c152
     a.last_order_ms = now_ms_;                                                              // +0x98 = now
+    a.following_rally = false;
     const TileCoord requested = t;
     classify_order(a, t, special, user_cmd);
     bool ok = true;

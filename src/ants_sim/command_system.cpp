@@ -96,6 +96,7 @@ CommandResult SimulationEngine::apply_command(const Command& cmd) {
             if (!impl_->rally_rules_ || !hill || (queue && impl_->hill_closed())) return res;
             auto& orders = impl_->hill_orders_[cmd.issuer];
             auto& point = queue ? orders.queue : orders.rally;
+            const TileCoord previous = queue ? impl_->team_ring_tile(cmd.issuer) : point;
             const int32_t dx = target.x - hill->x;
             const int32_t dy = target.y - hill->y;
             if (dx >= 0 && dx < 4 && dy >= 0 && dy < 4) {
@@ -135,6 +136,22 @@ CommandResult SimulationEngine::apply_command(const Command& cmd) {
                     if (nearest == INT64_MAX) return res;
                 }
                 point = best;
+            }
+            const TileCoord next = queue ? impl_->team_ring_tile(cmd.issuer) : point;
+            if (next != previous && impl_->grid_.in_bounds(next)) {
+                for (auto& unit : impl_->ants_) {
+                    if (!unit || unit->player_id != cmd.issuer || !unit->is_alive() || unit->engaged) continue;
+                    auto& a = *unit;
+                    if (queue) {
+                        const bool idle = a.orig_order == AntUnit::kOrderNone && impl_->orig_action_of(a) == AntUnit::kActionIdle &&
+                                          !a.pause_active && a.waypoints.empty() && a.pos == previous;
+                        if (!a.home_state && !idle) continue;
+                        // Reuse normal goal spreading and keep click priority on arrival.
+                        if (impl_->go_to(a, next, false, false)) a.home_state = 1;
+                    } else if (a.following_rally && a.orig_order == AntUnit::kOrderMove && a.final_dest == previous) {
+                        a.following_rally = impl_->go_to(a, next, false, false) && a.orig_order == AntUnit::kOrderMove;
+                    }
+                }
             }
             impl_->world_state_dirty_ = true;
             res.status = Status::Applied;

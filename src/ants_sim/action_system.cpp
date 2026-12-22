@@ -174,7 +174,10 @@ void SimulationEngineImpl::enter_clip_end(AntUnit& a) {
     if (rally_rules_ && a.player_id < MAX_PLAYERS && (!to_food || !grid_.in_bounds(a.harvest_origin))) {
         const TileCoord rally = hill_orders_[a.player_id].rally;
         if (grid_.in_bounds(rally) && movement::terrain_walkable(grid_.terrain_class_at(rally)) &&
-            (!grid_.is_solid_object(rally) || food_object_at(rally) >= 0)) dst = rally;
+            (!grid_.is_solid_object(rally) || food_object_at(rally) >= 0)) {
+            a.following_rally = go_to(a, rally, false, false) && a.orig_order == AntUnit::kOrderMove;
+            return;
+        }
     }
     go_to(a, dst, false, false);
 }

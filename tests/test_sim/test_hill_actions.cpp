@@ -142,6 +142,98 @@ int main() {
         ASSERT_EQ(sim.get_unit(id + 1).pos, (TileCoord{30, 25}));
     } TEST_END();
 
+    TEST_CASE("An exiting worker cannot fill the third doorway tile while another heads home") {
+        SimulationEngine sim;
+        make_world(sim);
+        const auto left = sim.spawn_unit(0, AntType::Worker, {20, 19});
+        const auto right = sim.spawn_unit(0, AntType::Worker, {22, 19});
+        Command cmd;
+        cmd.issuer = 0;
+        cmd.type = CommandType::SetRallyPoint;
+        cmd.tile_x = 21;
+        cmd.tile_y = 12;
+        sim.apply_command(cmd);
+        uint32_t exiting = 0;
+        ASSERT_TRUE(run_enter(sim, exiting, AntType::Worker, 5, false).end_tick >= 0);
+        for (int i = 0; i < 30 && sim.get_unit(exiting).pos.y == 21; ++i) sim.tick();
+        ASSERT_EQ(sim.get_unit(exiting).pos, (TileCoord{21, 20}));
+        const auto returning = sim.spawn_unit(0, AntType::Worker, {21, 15});
+        sim.join_base_queue(returning);
+        ASSERT_EQ(sim.get_unit(returning).orig_order_tile, (TileCoord{21, 21}));
+        for (int tick = 0; tick < 160; ++tick) {
+            if (tick == 20) sim.issue_move_order(left, {16, 19});
+            sim.tick();
+            int occupied = 0;
+            for (auto id : {left, right, exiting, returning}) {
+                const auto t = sim.get_unit(id).pos;
+                if (t.y == 19 && t.x >= 20 && t.x <= 22) ++occupied;
+            }
+            ASSERT_TRUE(occupied <= 2);
+        }
+        ASSERT_TRUE(sim.get_unit(exiting).pos.y < 19);
+    } TEST_END();
+
+    TEST_CASE("Moving the queue redirects waiting and incoming workers and keeps them queued") {
+        SimulationEngine sim;
+        make_world(sim);
+        const auto first = sim.spawn_unit(0, AntType::Worker, {52, 52});
+        const auto waiting = sim.spawn_unit(0, AntType::Worker, {19, 24});
+        const auto incoming = sim.spawn_unit(0, AntType::Worker, {5, 25});
+        for (auto id : {first, waiting, incoming}) sim.join_base_queue(id);
+        for (int i = 0; i < 40 && sim.get_unit(waiting).home_state != 2; ++i) sim.tick();
+        ASSERT_EQ(sim.get_unit(waiting).home_state, 2);
+        ASSERT_EQ(sim.get_unit(incoming).home_state, 1);
+        Command cmd;
+        cmd.issuer = 0;
+        cmd.type = CommandType::SetQueuePoint;
+        cmd.tile_x = 17;
+        cmd.tile_y = 23;
+        sim.apply_command(cmd);
+        for (auto id : {waiting, incoming}) {
+            ASSERT_EQ(sim.get_unit(id).home_state, 1);
+            ASSERT_EQ(sim.get_unit(id).final_dest, (TileCoord{17, 23}));
+        }
+        for (int i = 0; i < 40 && sim.get_unit(waiting).home_state != 2; ++i) sim.tick();
+        ASSERT_EQ(sim.get_unit(waiting).home_state, 2);
+        ASSERT_EQ(sim.get_unit(waiting).pos, (TileCoord{17, 23}));
+    } TEST_END();
+
+    TEST_CASE("An idle worker standing on the previous queue tile follows the moved queue") {
+        SimulationEngine sim;
+        make_world(sim);
+        Command cmd;
+        cmd.issuer = 0;
+        cmd.type = CommandType::SetQueuePoint;
+        cmd.tile_x = 17;
+        cmd.tile_y = 23;
+        sim.apply_command(cmd);
+        const auto idle = sim.spawn_unit(0, AntType::Worker, {17, 23});
+        cmd.tile_y = 26;
+        sim.apply_command(cmd);
+        ASSERT_EQ(sim.get_unit(idle).final_dest, (TileCoord{17, 26}));
+        ASSERT_EQ(sim.get_unit(idle).home_state, 1);
+    } TEST_END();
+
+    TEST_CASE("A moved rally redirects only the automatic walk from the hill") {
+        SimulationEngine sim;
+        make_world(sim);
+        Command cmd;
+        cmd.issuer = 0;
+        cmd.type = CommandType::SetRallyPoint;
+        cmd.tile_x = 30;
+        cmd.tile_y = 25;
+        sim.apply_command(cmd);
+        const auto manual = sim.spawn_unit(0, AntType::Worker, {55, 25});
+        sim.issue_move_order(manual, {30, 25});
+        uint32_t worker = 0;
+        run_enter(sim, worker, AntType::Worker, 5, false);
+        ASSERT_EQ(sim.get_unit(manual).final_dest, (TileCoord{30, 25}));
+        cmd.tile_y = 15;
+        sim.apply_command(cmd);
+        ASSERT_EQ(sim.get_unit(worker).final_dest, (TileCoord{30, 15}));
+        ASSERT_EQ(sim.get_unit(manual).final_dest, (TileCoord{30, 25}));
+    } TEST_END();
+
     TEST_CASE("Hill points clamp and snap to the nearest legal tile") {
         SimulationEngine sim;
         make_world(sim);

@@ -373,7 +373,7 @@ void render_match_countdown_3d(IRenderer& renderer,
     size_t people_in = 0;
     for (const CountdownSeat& who : seats) people_in += (who.plays && !who.computer) ? 1u : 0u;
     const std::string hint = people_in <= 1
-        ? "Get ready. Fullscreen is one press away."
+        ? "Get ready."
         : (chat_enabled ? "Everybody is in. Say hello in the chat." : "Everybody is in. The match starts soon.");
     const int32_t hint_x = card.x(24);
     const int32_t hint_room = std::max<int32_t>(80, card.button.x - hint_x - 10);
@@ -586,7 +586,7 @@ void HUD::render_match_countdown(IRenderer& renderer, const assets::AssetArchive
     // one person alone (with or without computer players) has nobody to say hello to: the card says what is at hand instead
     size_t people_in = 0;
     for (const CountdownSeat& who : countdown_seats_) people_in += who.plays && !who.computer ? 1u : 0u;
-    centred(people_in <= 1 ? "Get ready. Fullscreen is one press away."
+    centred(people_in <= 1 ? "Get ready."
                            : (options_.chat ? "Everybody is in. Say hello in the chat." : "Everybody is in. The match starts soon."),
             c, l.hint_y, FontSize::Px18, ink);
 
