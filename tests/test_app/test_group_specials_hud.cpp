@@ -402,6 +402,33 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(f.sink.commands.size(), 3u);
     } TEST_END();
 
+    TEST_CASE("Boxed-in idle Bomber steps south onto the next planned tile and finishes the sweep") {
+        HudFixture f;
+        f.sim.set_terrain(20, 19, TERRAIN_OBSTACLE);
+        const auto id = f.sim.spawn_unit(0, AntType::Bomber, {20, 20});
+        ASSERT_TRUE(f.sim.plant_bomb(id, {19, 20}, true));
+        ASSERT_TRUE(f.sim.plant_bomb(id, {21, 20}, true));
+        f.sim.tick();
+        ASSERT_EQ(f.sim.get_unit(id).state, UnitState::Idle);
+        f.hud.set_selected_ant_ids({id});
+        f.right_drag_tiles({{20, 20}, {20, 22}});
+        ASSERT_TRUE(f.hud.has_active_special_queue());
+        ASSERT_EQ(f.hud.special_queue().jobs().front().pending_tiles.front(), (TileCoord{20, 20}));
+        ASSERT_EQ(f.sink.commands.size(), 1u);
+        ASSERT_EQ(f.sink.commands.front().type, CommandType::GroupMove);
+        ASSERT_EQ(f.sink.commands.front().tile_x, 20);
+        ASSERT_EQ(f.sink.commands.front().tile_y, 21);
+        for (int y = 20; y <= 22; ++y) {
+            f.step_ticks(120, [&] { return f.sim.has_bomb_at({20, y}); });
+            ASSERT_TRUE(f.sim.has_bomb_at({20, y}));
+        }
+        f.step_ticks(60, [&] { return !f.hud.has_active_special_queue(); });
+        ASSERT_FALSE(f.hud.has_active_special_queue());
+        ASSERT_GT(f.sink.commands.size(), 1u);
+        ASSERT_EQ(f.sink.commands[1].type, CommandType::GroupSpecial);
+        ASSERT_EQ(f.sink.commands[1].tile_y, 20);
+    } TEST_END();
+
     TEST_CASE("2.5 Bomber retreats along a vertical dead end without sealing the middle") {
         HudFixture f;
         for (int y = 19; y <= 21; ++y) {
@@ -498,6 +525,45 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(f.sink.commands.size(), 2u);
         ASSERT_EQ(f.sink.commands.back().tile_x, 20);
         ASSERT_EQ(f.sink.commands.back().tile_y, 20);
+    } TEST_END();
+
+    TEST_CASE("Ctrl-right-click erases one pending tile or redirects a walking Bomber") {
+        HudFixture f;
+        const auto id = f.sim.spawn_unit(0, AntType::Bomber, {18, 16});
+        f.sim.tick();
+        f.hud.set_selected_ant_ids({id});
+        f.right_drag_tiles({{18, 20}, {20, 20}});
+        f.step_ticks(30, [&] { return f.sim.get_unit(id).state == UnitState::Walking; });
+        ASSERT_EQ(f.sim.get_unit(id).state, UnitState::Walking);
+        f.click_tile(19, 20, SDL_BUTTON_RIGHT, KMOD_LCTRL);
+        ASSERT_EQ(f.sink.commands.size(), 1u);
+        ASSERT_EQ(f.hud.special_queue().pending_tile_count(), 2u);
+        f.click_tile(18, 20, SDL_BUTTON_RIGHT, KMOD_LCTRL);
+        ASSERT_EQ(f.sink.commands.size(), 2u);
+        ASSERT_EQ(f.sink.commands.back().type, CommandType::GroupSpecial);
+        ASSERT_EQ(f.sink.commands.back().tile_x, 20);
+        f.step_ticks(400, [&] { return !f.hud.has_active_special_queue(); });
+        ASSERT_FALSE(f.hud.has_active_special_queue());
+        ASSERT_FALSE(f.sim.has_bomb_at({18, 20}));
+        ASSERT_FALSE(f.sim.has_bomb_at({19, 20}));
+        ASSERT_TRUE(f.sim.has_bomb_at({20, 20}));
+    } TEST_END();
+
+    TEST_CASE("Ctrl-right-click cancels the last walking order") {
+        HudFixture f;
+        const auto id = f.sim.spawn_unit(0, AntType::Bomber, {18, 16});
+        f.sim.tick();
+        f.hud.set_selected_ant_ids({id});
+        f.right_drag_tiles({{18, 20}, {19, 20}});
+        f.step_ticks(30, [&] { return f.sim.get_unit(id).state == UnitState::Walking; });
+        ASSERT_EQ(f.sim.get_unit(id).state, UnitState::Walking);
+        f.click_tile(19, 20, SDL_BUTTON_RIGHT, KMOD_LCTRL);
+        f.click_tile(18, 20, SDL_BUTTON_RIGHT, KMOD_LCTRL);
+        ASSERT_FALSE(f.hud.has_active_special_queue());
+        ASSERT_EQ(f.sink.commands.back().type, CommandType::GroupMove);
+        f.step_ticks(200, [] { return false; });
+        ASSERT_FALSE(f.sim.has_bomb_at({18, 20}));
+        ASSERT_FALSE(f.sim.has_bomb_at({19, 20}));
     } TEST_END();
 
     TEST_CASE("2.9 Bomber plants the middle first when both corridor ends are exits") {

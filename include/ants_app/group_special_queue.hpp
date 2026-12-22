@@ -128,6 +128,10 @@ public:
     bool promote_pending(uint8_t issuer, sim::TileCoord tile, const sim::SimulationEngine& sim,
                          const SubmitFn& submit_fn);
 
+    /// Cancel a pending or approaching target, leaving casts in progress alone.
+    bool erase_tile(uint8_t issuer, sim::TileCoord tile, const sim::SimulationEngine& sim,
+                    const SubmitFn& submit_fn);
+
     /// Removes `ant_ids` from any active cooperative jobs (e.g. when manually re-ordered or stopped).
     void release_ants(const std::vector<uint32_t>& ant_ids);
 
