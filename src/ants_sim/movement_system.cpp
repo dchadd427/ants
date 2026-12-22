@@ -930,6 +930,22 @@ void SimulationEngineImpl::pause_fire(AntUnit& a) {
 // Tile entry (FUN_0101c4f2) and passability (FUN_0101f780 / FUN_01020951)
 // ------------------------------------------------------------------------------------------------
 
+static bool last_doorway_lane(SimulationEngineImpl& sim, const AntUnit& a, TileCoord lane,
+                              int32_t center, bool count_claims = false) {
+    for (int32_t x = center - 1; x <= center + 1; ++x) {
+        if (x == lane.x) continue;
+        const TileCoord other{x, lane.y};
+        const auto* occupant = sim.occupant_at(other);
+        if ((!occupant || occupant == &a) && !(count_claims && sim.claimed_by_mate(a, other))) return false;
+    }
+    return true;
+}
+
+static bool hill_transit(const AntUnit& a, TileCoord from, TileCoord entrance) {
+    return a.orig_order == AntUnit::kOrderHome || from == entrance ||
+           (from.y == entrance.y - 1 && std::abs(from.x - entrance.x) <= 1);
+}
+
 int SimulationEngineImpl::try_enter_tile(AntUnit& a, TileCoord nt) {
     const TileCoord own = pixel_tile(a);
     const bool was_home = (a.home_state == 1);
@@ -960,11 +976,16 @@ int SimulationEngineImpl::try_enter_tile(AntUnit& a, TileCoord nt) {
         if (i < mate->waypoints.size() && mate->waypoints[i] == pixel_tile(*mate)) ++i;
         return i < mate->waypoints.size() && mate->waypoints[i] == target;
     };
-    // Give an outbound worker the first step through the shared lane. Keep
-    // the home path even while the worker replans around the arrival.
+    const auto exiting = [&](const AntUnit* mate) {
+        return mate && mate != &a && mate->player_id == a.player_id && mate->orig_order != AntUnit::kOrderHome &&
+               (!mate->waypoints.empty() || has_pending_path(mate->id));
+    };
+    // Reserve the sole lane even before the exit path arrives. Recheck on
+    // each pause expiry so an idle worker never holds the reservation.
     const bool yielding = a.orig_order == AntUnit::kOrderHome && doorway(nt) &&
-        (stepping_to(occupant_at({ent.x, ent.y - 1}), nt) ||
-         (occ && occ->player_id == a.player_id && (!occ->waypoints.empty() || has_pending_path(occ->id))));
+        (exiting(occ) || stepping_to(occupant_at({ent.x, ent.y - 1}), nt) ||
+         (last_doorway_lane(*this, a, nt, ent.x) &&
+          (exiting(occupant_at(ent)) || exiting(occupant_at({ent.x, ent.y - 1})))));
     if (!yielding && can_enter(a, nt, flags)) return 1;
 
     // C. blocked
@@ -1077,21 +1098,14 @@ bool SimulationEngineImpl::can_enter(const AntUnit& a, TileCoord t, uint32_t fla
         }
         goto claims;
     }
-    // Reserve one lane for through traffic. Check parking both when selecting
-    // the goal and when crossing into the last tile of an already planned path.
-    if (const bool parking = (flags & kFinalTile) || (!a.waypoints.empty() && t == a.waypoints.back());
-        rally_rules_ && parking) {
+    // Recheck routes planned before the other two lanes filled.
+    if (rally_rules_) {
         for (const auto& ah : grid_.anthills()) {
             const int32_t bx = ah.x;
             if (t.y != static_cast<int32_t>(ah.y) - 1 || t.x < bx || t.x > bx + 2 || team_dropped(ah.team_id)) continue;
-            int taken = 0;
-            for (int32_t x = bx; x <= bx + 2; ++x) {
-                if (x == t.x) continue;
-                const TileCoord q{x, t.y};
-                const auto* occupant = occupant_at(q);
-                if ((occupant && occupant != &a) || ((flags & kFinalTile) && claimed_by_mate(a, q))) ++taken;
-            }
-            if (taken >= 2) return false;
+            const bool parking = (flags & kFinalTile) || (!a.waypoints.empty() && t == a.waypoints.back());
+            if (!parking && ah.team_id == a.player_id && hill_transit(a, pixel_tile(a), {bx + 1, t.y + 2})) continue;
+            if (last_doorway_lane(*this, a, t, bx + 1, flags & kFinalTile)) return false;
         }
     }
     // R4 solid layer-1 object
@@ -1171,6 +1185,13 @@ uint32_t SimulationEngineImpl::step_cost(const AntUnit& a, TileCoord from, TileC
         if (occ) {
             if (occ->player_id == lt) {
                 if (occ->pause_active) return kBlockedCost;
+                // A head-on replan can run between the arrival's pause timers.
+                // Route around it even if its walk animation has just resumed.
+                if (rally_rules_ && occ->orig_order == AntUnit::kOrderHome && to.y < from.y) {
+                    const TileCoord ent = team_entrance(lt);
+                    if (ent.x >= 0 && from.y == ent.y - 2 && std::abs(from.x - ent.x) <= 1 &&
+                        last_doorway_lane(*this, a, from, ent.x)) return kBlockedCost;
+                }
                 if (occ->waypoints.empty() && is_stationary_action(orig_action_of(*occ)) && !occ->has_order_tile(grid_.rules())) {
                     return kBlockedCost;
                 }
@@ -1194,6 +1215,8 @@ uint32_t SimulationEngineImpl::step_cost(const AntUnit& a, TileCoord from, TileC
                 const int32_t by = static_cast<int32_t>(ah.y);
                 if (to.y == by - 1 && to.x >= bx && to.x <= bx + 2) {
                     if (ah.team_id != lt) return kBlockedCost;
+                    if (rally_rules_ && !hill_transit(a, from, {bx + 1, by + 1}) &&
+                        last_doorway_lane(*this, a, to, bx + 1)) return kBlockedCost;
                     break;
                 }
             }
