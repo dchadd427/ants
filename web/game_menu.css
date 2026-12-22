@@ -166,6 +166,19 @@
     .gm-x { display: inline-flex; margin-left: 0; }
 }
 
+/* Allow for the maximum menu button height, the panel shadow and the pad inset. */
+.virtual-pad:not([hidden]) ~ .gm-scrim {
+    padding-bottom: calc(44px + 16px + max(8px, env(safe-area-inset-bottom)));
+}
+.virtual-pad:not([hidden]) ~ .gm-scrim .gm-tabs { overflow-y: auto; }
+@media (max-width: 700px) and (max-height: 520px) {
+    .virtual-pad:not([hidden]) ~ .gm-scrim { padding-top: 6px; }
+    .virtual-pad:not([hidden]) ~ .gm-scrim .gm-panel { padding: 6px; gap: 5px; }
+    .virtual-pad:not([hidden]) ~ .gm-scrim .gm-tabs { flex-wrap: nowrap; overflow-x: auto; }
+    .virtual-pad:not([hidden]) ~ .gm-scrim .gm-tab { flex-shrink: 0; }
+    .virtual-pad:not([hidden]) ~ .gm-scrim .gm-note { padding: 2px 6px; font-size: 13px; }
+}
+
 /* the small form (outside a match): the page's own rows, one line and Close; no tab column, as high as its rows (the pane scrolls when the window is short), centered like the full menu */
 .gm-panel.gm-small { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto; grid-template-areas: "head" "pane" "note" "btns"; width: min(520px, 100%); height: auto; max-height: 100%; gap: 14px; }
 .gm-small .gm-gh { margin: 8px 0 0; }

@@ -1457,4 +1457,7 @@ body.embed { padding: 0; }
 .virtual-pad[data-menu="on"] .pad-left.pad-shoulders { left: calc(4 * var(--unit) + 4cqw); }
 .virtual-pad[data-menu="on"] .pad-right.pad-shoulders { right: calc(2 * var(--unit) + 2cqw); }
 
-.virtual-pad[data-menu="on"] .pad-center { top: 0; bottom: auto; }
+/* Settings covers the viewport even when the game stage is shorter. */
+.virtual-pad[data-settings="on"] { position: fixed; }
+.virtual-pad[data-settings="on"] .pad-center { display: none; }
+.virtual-pad[data-settings="off"][data-menu="on"] .pad-center { top: 0; bottom: auto; }

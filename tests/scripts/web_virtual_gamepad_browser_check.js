@@ -13,7 +13,7 @@ async function check(page) {
     await page.goto('http://pad.test/');
     await page.route('**/game_menu.css', route => route.fulfill({ path: path.join(web, 'game_menu.css') }));
     await page.setContent('<meta name="viewport" content="width=device-width">' +
-        '<div id="game-stage" style="width:100vw;height:100vh"><canvas tabindex="-1"></canvas></div>');
+        '<div id="game-stage" style="flex:none;width:100vw;height:85vh"><canvas tabindex="-1"></canvas></div>');
     await page.addStyleTag({ path: path.join(web, 'player.css') });
     await page.addScriptTag({ path: path.join(web, 'gamepad_bridge.js') });
     assert.equal(await page.locator('.pad-toggle').count(), 0);
@@ -22,8 +22,9 @@ async function check(page) {
         const mod = {
             _ants_menu_get: () => 0,
             _ants_menu_describe: () => JSON.stringify({
-                rows: [], sections: [{ id: 'controls', label: 'Controls' }],
-                words: { title: 'Settings', resume: 'Resume' }
+                rows: [{ id: 1, key: 'ambient', label: 'Ambient sound', kind: 'slider', sec: 'controls', min: 0, max: 100 }],
+                sections: [{ id: 'controls', label: 'Controls' }],
+                words: { title: 'Settings', resume: 'Resume', leave: 'Leave game', note: 'The game keeps running while this menu is open' }
             }),
             UTF8ToString: text => text
         };
@@ -35,7 +36,7 @@ async function check(page) {
     await page.waitForFunction(() => window.menu.open());
     await page.getByRole('radio', { name: 'Virtual Gamepad' }).tap();
     await page.tap('.gm-resume');
-    for (const close of ['.pad-center button:last-child', '.gm-resume', '.gm-x']) {
+    for (const close of ['.gm-resume', '.gm-x']) {
         await page.tap('.pad-center button:last-child');
         await page.waitForSelector('#game-menu');
         await page.tap(close);
@@ -53,6 +54,22 @@ async function check(page) {
         }));
         assert.equal(points.length, 18);
         assert.deepEqual(points.filter(p => !p.ok), [], 'unreachable controls at width ' + width);
+        const start = page.locator('.pad-center button:last-child');
+        await start.tap();
+        await page.waitForSelector('#game-menu');
+        assert(await start.isHidden());
+        const controls = page.locator('.virtual-pad button:visible');
+        assert.equal(await controls.count(), 8);
+        const top = await controls.evaluateAll(bs => Math.min(...bs.map(b => b.getBoundingClientRect().top)));
+        await page.locator('.gm-leave').tap({ trial: true });
+        await page.locator('.gm-slide input').tap({ trial: true });
+        for (const selector of ['.gm-panel', '.gm-resume', '.gm-leave', '.gm-slide input']) {
+            const rect = await page.locator(selector).boundingBox();
+            assert(rect && rect.y + rect.height <= top, selector + ' overlaps pad at width ' + width);
+        }
+        await page.tap('.gm-resume');
+        await page.waitForSelector('#game-menu', { state: 'detached' });
+        await start.waitFor({ state: 'visible' });
         if (engine === 'chromium' && width === 390) {
             const session = await page.context().newCDPSession(page);
             const touchPoints = ['Move cursor', 'LT', 'Y'].map((label, id) => {
