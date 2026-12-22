@@ -533,18 +533,20 @@ void Application::take_camera() {
     }
 }
 
-ViewportCamera Application::potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_top,
+ViewportCamera Application::potg_camera(ViewportCamera camera, AutoCamera::Point focus, int32_t banner_bottom,
                                         uint32_t map_w, uint32_t map_h, bool can_zoom) noexcept {
     // Use a fixed projection for this world pass, independent of the viewer's tactical zoom.
     camera.zoom = can_zoom ? 2.8f : zoom::kNormal;
     camera.overscroll_px = 0;  // Keep the 3D meadow outside the clear view.
-    // Clamp the clear view so even the southernmost tile stays above the banner.
-    // Restore the full projection to draw scenery underneath the overlay.
-    const int32_t full_h = camera.viewport_h;
-    camera.viewport_h = std::clamp(banner_top - camera.view_y, 1, std::max(1, full_h));
+    // Clamp within the clear area, then extend the projection behind the title.
+    // This keeps even the northernmost row of tiles below the banner.
+    const int32_t inset = std::clamp(banner_bottom - camera.view_y, 0, std::max(0, camera.viewport_h - 1));
+    camera.viewport_h -= inset;
     camera.set_origin(focus.x - zoom::visible_exact(camera.viewport_w, camera.zoom) * 0.5,
                       focus.y - zoom::visible_exact(camera.viewport_h, camera.zoom) * 0.5, map_w, map_h);
-    camera.viewport_h = full_h;
+    camera.viewport_h += inset;
+    camera.y -= static_cast<float>(zoom::visible_exact(inset, camera.zoom));
+    camera.world_y = static_cast<int32_t>(std::floor(camera.y));
     return camera;
 }
 

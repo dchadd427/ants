@@ -33,7 +33,6 @@ struct PotgOverlayLayout {
     LayoutRect accent_bar{};
     LayoutRect eyebrow_box{};
     LayoutRect name_box{};
-    LayoutRect summary_box{};
     LayoutRect skip_btn{};
     LayoutRect progress_track{};
 };

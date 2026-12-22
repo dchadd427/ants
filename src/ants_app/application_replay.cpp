@@ -711,7 +711,7 @@ void Application::run_replay(float dt) {
     float speed = replay_speed_;
     if (potg_active_) {
         const double turn = turn_of(sim_) + static_cast<double>(tick_accumulator_) * MatchReport::kTurnsPerSecond;
-        speed = potg_speed(turn, potg_clip_.slow_center);
+        speed = potg_speed(turn, watched_report_.play);
         potg_overlay_.slow_motion = speed < 1.0f;
     }
     // World rendering and camera tracking share this scaled fraction of a tick.
@@ -1002,16 +1002,23 @@ Application::PotgClip Application::potg_clip(const MatchReport::Play& play, uint
     const uint32_t action = std::max(play.end_turn, play.turn) - start;
     const uint32_t length = std::clamp(std::min(action, 20u * second) + 3u * second, 8u * second, 20u * second);
     const uint32_t end = start + std::min(total - start, length);
-    // At a recording boundary, borrow the missing side of the hold from the other side.
-    const uint32_t radius = std::min(second, (end - start) / 2);
-    return {start, end, std::clamp(play.peak_turn, start + radius, end - radius)};
+    return {start, end};
 }
 
-float Application::potg_speed(double turn, uint32_t peak) noexcept {
-    // Two simulation seconds at 0.35x take 5.7 seconds on screen. Ease over a quarter second per side.
-    const double distance = std::abs(turn - peak) / MatchReport::kTurnsPerSecond;
-    const double t = std::clamp((distance - 1.0) / 0.25, 0.0, 1.0);
-    return static_cast<float>(0.35 + 0.65 * t * t * (3.0 - 2.0 * t));
+float Application::potg_speed(double turn, const MatchReport::Play& play) noexcept {
+    // Chronological focus samples let adjacent slow zones merge without speed spikes.
+    const auto& events = play.focus;
+    const auto next = std::lower_bound(events.begin(), events.end(), turn,
+        [](const auto& event, double t) { return event.turn < t; });
+    const double first = events.empty() ? play.peak_turn : events.front().turn;
+    double distance = std::abs(turn - first);
+    if (next != events.begin()) distance = turn - (next - 1)->turn;
+    if (next != events.end()) distance = std::min(distance, next->turn - turn);
+
+    // Keep a longer hold for a single impact. Compress quiet gaps and the outro.
+    const double hold = events.size() <= 1 ? 1.0 : 0.35;
+    const double t = std::clamp((distance / MatchReport::kTurnsPerSecond - hold) / 0.5, 0.0, 1.0);
+    return static_cast<float>(0.35 + (turn < first ? 0.65 : 3.15) * t * t * (3.0 - 2.0 * t));
 }
 
 // Interpolate the winning seat's local action only. Fade events in and out over the maximum

@@ -145,7 +145,7 @@ void Application::render_frame() {
         if (potg_active_ && !replay_jumping_) {
             const double turn = static_cast<double>(sim_.current_tick()) + static_cast<double>(tick_accumulator_) * MatchReport::kTurnsPerSecond;
             const auto banner = ui_3d::compute_potg_overlay_layout(picture_.w, picture_.h).banner;
-            renderer_->camera() = potg_camera(saved_camera, potg_focus(watched_report_.play, turn), banner.y,
+            renderer_->camera() = potg_camera(saved_camera, potg_focus(watched_report_.play, turn), banner.bottom(),
                                               current_level_.width(), current_level_.height(), !renderer_->world_target_failed());
         }
         renderer_->render_world(world, view.grid(), static_cast<int32_t>(hud_.get_selected_ant_id()),
