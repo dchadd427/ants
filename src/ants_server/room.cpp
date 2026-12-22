@@ -1517,7 +1517,8 @@ bool Room::private_listing(PrivateListing& out) const {
 
 bool Room::unlisted_slot_match(LiveMatch& out) const {
     const uint32_t slot = room_slot_of_code(spec_.code);
-    if (!spec_.lobby || state_ != RoomState::Running || !live_id_.empty() || slot == 0 || sim_ == nullptr) return false;
+    if (!spec_.lobby || state_ != RoomState::Running || sim_ == nullptr || (slot == 0 && !lobby_.is_public())) return false;
+    if (!live_id_.empty() && recorder_ && recorder_->failure().empty()) return false;
     if (MapStore::is_test_map_name(map_.name)) return false;  // Unlisted test maps stay private.
     out = LiveMatch{};
     out.map = map_.name;

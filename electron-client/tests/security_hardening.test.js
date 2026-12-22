@@ -238,6 +238,13 @@ test('security_guards: combined webRequest handlers scope strictly to mainWindow
   assert.equal(hubMain.Origin, 'https://play.playants.org');
   assert.equal(hubMain['Sec-Fetch-Site'], 'same-origin');
   assert.equal(hubMain.Cookie, '__Host-ants_hub=secret');
+  const renewed = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 10, frame: mainFrame, url: 'wss://play.playants.org/hub/ws',
+      requestHeaders: { Origin: 'file://', cookie: 'theme=dark; __Host-ants_hub=old' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org', cookieHeader: '__Host-ants_hub=current' }
+  );
+  assert.equal(renewed.Cookie, 'theme=dark; __Host-ants_hub=current');
+  assert.equal(renewed.cookie, undefined);
 
   // Other webContents or subFrame must NOT get forged Origin, Cookie, or X-Frame-Options stripping
   const hubOtherWc = guards.applyDesktopWsBeforeSendHeaders(

@@ -777,6 +777,8 @@
       setSwitchVisual($('toggleShowPing'), Boolean(g.showPing));
       syncCloseActionVisual(s.closeAction);
       setSwitchVisual($('toggleAutoMinimize'), s.autoMinimizeOnLaunch !== false);
+      $('inlineViewerRow')?.classList.toggle('hidden', !isDesktop);
+      setSwitchVisual($('toggleInlineViewer'), s.inlineViewer === true);
       syncLaunchAtLoginVisual(Boolean(s.launchAtLogin));
 
       // Gameplay & Controls
@@ -1242,6 +1244,7 @@
         hideTutorialBanner: Boolean(settingsDraft.hideTutorialBanner),
         closeAction: normalizeCloseAction(settingsDraft.closeAction),
         launchAtLogin: Boolean(settingsDraft.launchAtLogin),
+        ...(isDesktop ? { inlineViewer: settingsDraft.inlineViewer === true } : {}),
         lobbySoundPack: settingsDraft.lobbySoundPack,
         uiAudioVolume: $('sliderUiAudioVol')
           ? Math.max(0, Math.min(100, Math.round(Number($('sliderUiAudioVol').value) || 0)))
@@ -1708,6 +1711,10 @@
       $('toggleAutoMinimize').addEventListener('click', () => {
         settingsDraft.autoMinimizeOnLaunch = !(settingsDraft.autoMinimizeOnLaunch !== false);
         setSwitchVisual($('toggleAutoMinimize'), settingsDraft.autoMinimizeOnLaunch);
+      });
+      $('toggleInlineViewer')?.addEventListener('click', () => {
+        settingsDraft.inlineViewer = !settingsDraft.inlineViewer;
+        setSwitchVisual($('toggleInlineViewer'), settingsDraft.inlineViewer);
       });
       const toggleLaunchAtLogin = $('toggleLaunchAtLogin');
       if (toggleLaunchAtLogin) {

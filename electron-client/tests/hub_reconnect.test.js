@@ -538,3 +538,30 @@ test('#553 inline lobby suspends its watchdog and gives queued replies time afte
   clock.advance(WS_LIVENESS_TIMEOUT_MS);
   assert.equal(ws.closed, true);
 });
+
+test('a guest welcome retries the current socket only once after verified login', async () => {
+  const app = require('node:fs').readFileSync(require('node:path').join(__dirname, '../renderer/app.js'), 'utf8');
+  let retries = 0;
+  const noop = () => {};
+  const ctx = {
+    state: { ws: {} }, window: {},
+    platform: { fetchHubPlayIdentity: async () => ({ ok: true, authed: true }) },
+    connectGlobalChat: () => { retries++; },
+    markInitialAuthResolved: noop, hydrateGlobalChat: noop, renderPinnedBanner: noop,
+    updateProfileHeader: noop, updateNavStats: noop, chatImagesCtrl: null,
+    nameSheetCtrl: null, sendHubPresence: noop, refreshRejoinMatchOffer: noop,
+  };
+  require('node:vm').runInNewContext(app.slice(app.indexOf('function handleGlobalChatMessage('),
+    app.indexOf('function onGlobalChatOpen(')), ctx);
+  const welcome = () => ctx.handleGlobalChatMessage({ t: 'welcome', me: 8 });
+  welcome();
+  ctx.state.ws = {};
+  await Promise.resolve();
+  assert.equal(retries, 0, 'an obsolete socket cannot replace its successor');
+  welcome();
+  await Promise.resolve();
+  welcome();
+  await Promise.resolve();
+  assert.equal(retries, 1);
+  assert.equal(ctx.state.wsAuthenticated, false, 'the new socket must authenticate itself');
+});

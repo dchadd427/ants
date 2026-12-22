@@ -219,7 +219,7 @@ async function main() {
         const T = 1760600000000;
         const s = storage();
         check('the hand-over is written', R.handOver(s, two, KEYHEX, 'Sam', T + 0.6) === true);
-        same('ants.lobby is the front page\'s own entry: the code, the key of the seat, the name, not the room\'s maker', JSON.parse(s.items['ants.lobby']), { c: 'k7m2xq', k: KEYHEX, n: 'Sam', o: 0 });
+        same('ants.lobby is the front page\'s own entry: the code, the key of the seat, the name, not the room\'s maker', JSON.parse(s.items['ants.lobby']), { c: 'k7m2xq', k: KEYHEX, n: 'Sam', o: 0, t: 1760600000000 });
         same('ants.back is the match: the code, the time, the map, the four names, the winner in words and this seat\'s place', JSON.parse(s.items['ants.back']), { c: 'k7m2xq', t: T, m: 'TREASURE.LVL', p: ['Maple', 'Sam', '', ''], w: 'Maple won with 2,040.', r: 2 });
         same('the front page reads it back: the people are the names that played, the names are the four by seat', R.readBack(s, 'k7m2xq', T + 5000),
             { code: 'k7m2xq', t: T, map: 'TREASURE.LVL', people: ['Maple', 'Sam'], names: ['Maple', 'Sam', '', ''], winner: 'Maple won with 2,040.', place: 2 });
@@ -339,14 +339,14 @@ async function main() {
 
         byClass(p.host, 'btn').fire('click');
         same('Back to Lobby hands the room, the key, the name and the match to sessionStorage', [JSON.parse(p.session.items['ants.lobby']), JSON.parse(p.session.items['ants.back'])],
-            [{ c: 'k7m2xq', k: KEYHEX, n: 'Sam', o: 0 }, { c: 'k7m2xq', t: 1760600000000, m: 'TREASURE.LVL', p: ['Maple', 'Sam', '', ''], w: 'Maple won with 2,040.', r: 2 }]);
+            [{ c: 'k7m2xq', k: KEYHEX, n: 'Sam', o: 0, t: 1760600000000 }, { c: 'k7m2xq', t: 1760600000000, m: 'TREASURE.LVL', p: ['Maple', 'Sam', '', ''], w: 'Maple won with 2,040.', r: 2 }]);
         same('... and navigates to the room address', p.loc.assigned, ['/?room=k7m2xq']);
 
         // Multi-shard join=/ws/s2 preserves shard path in ants.lobby hand-over
         const shardPage = page({ search: '?join=/ws/s2&room=k7m2xq&seat=1&name=Sam' });
         shardPage.win.antsMatchOver(golden['two-players']);
         byClass(shardPage.host, 'btn').fire('click');
-        same('multi-shard join path is preserved in ants.lobby hand-over', JSON.parse(shardPage.session.items['ants.lobby']), { c: 'k7m2xq', k: KEYHEX, n: 'Sam', o: 0, w: '/ws/s2' });
+        same('multi-shard join path is preserved in ants.lobby hand-over', JSON.parse(shardPage.session.items['ants.lobby']), { c: 'k7m2xq', k: KEYHEX, n: 'Sam', o: 0, t: 1760600000000, w: '/ws/s2' });
     }
     {   // LobbyClient key-affinity, keyOnly, NoSuchRoom, and drop() invariants
         const p = page();
@@ -405,12 +405,19 @@ async function main() {
         byClass(r.host, 'btn').fire('click');
         check('... a second press while blocked does nothing', r.loc.assigned.length === 0);
     }
+    {
+        const nav = page({ search: '?join=/ws/s2&room=k7m2xq&seat=1' });
+        nav.win.antsMatchOver(golden['two-players']);
+        nav.win.fire('pagehide');
+        const held = JSON.parse(nav.session.items['ants.lobby']);
+        same('navigation from results preserves the seat and shard', [held.k, held.w], [KEYHEX, '/ws/s2']);
+    }
     {   // programmatic antsLeaveToHub fallback
         const p = page();
         check('antsLeaveToHub is false before match over', typeof p.win.antsLeaveToHub === 'function' && p.win.antsLeaveToHub() === false && p.loc.assigned.length === 0);
         check('... undefined on non-game page', page({ search: '' }).win.antsLeaveToHub === undefined);
         p.win.antsMatchOver(golden['two-players']);
-        check('antsLeaveToHub navigates to / without writing ants.lobby', p.win.antsLeaveToHub() === true && p.session.items['ants.lobby'] === undefined && p.loc.assigned.length === 1 && p.loc.assigned[0] === '/');
+        check('antsLeaveToHub navigates to / with the same seat', p.win.antsLeaveToHub() === true && JSON.parse(p.session.items['ants.lobby']).k === KEYHEX && p.loc.assigned.length === 1 && p.loc.assigned[0] === '/');
         const u = page();
         u.session.setItem = () => { throw new Error('blocked'); };
         u.win.antsMatchOver(golden['two-players']);
@@ -750,7 +757,7 @@ async function main() {
         // (6) LaunchSync3D "Back to Lobby" before the match starts (?launchsync=1) hands the seat key back to /?room=<code> via ants.lobby
         const ls = page({ search: '?join=/ws/s2&room=k7m2xq&seat=1&name=Sam&launchsync=1' });
         same('LaunchSync3D antsLeaveToRoom hands seat key and shard wsPath back to the room before match start', [ls.win.antsLeaveToRoom(), ls.loc.assigned, JSON.parse(ls.session.getItem('ants.lobby'))], [
-            true, ['/?room=k7m2xq'], { c: 'k7m2xq', k: KEYHEX.toLowerCase(), n: 'Sam', o: 0, w: '/ws/s2' }
+            true, ['/?room=k7m2xq'], { c: 'k7m2xq', k: KEYHEX.toLowerCase(), n: 'Sam', o: 0, t: 1760600000000, w: '/ws/s2' }
         ]);
     }
 

@@ -1,10 +1,6 @@
-// The rematch on the two pages (docs/PLAY_IN_BROWSER.md "After a match"): when the rules end a match that a lobby room began, the game server opens a lobby room with the same code at
-// once, with the match's plan and a seat reserved for each person's key. This file is the pages' side of it, with no game in it:
-//   * the game page (web/shell.html): the game tells the page that its match is over (window.antsMatchOver, src/ants_app/application.cpp); the page reads the key of its seat (the game's own entry, before the game
-//     lets go of it), holds its reserved seat from the results screen with that key (a game's Hello: the seat stays reserved, and the others see "on the results screen"), and shows the strip under the game:
-//     "The match is over", who is back, and the person's choice: "Back to the room", which hands the key to the front page (this tab's session storage) and goes there, and "Back to Ants & Uncles", which
-//     gives the seat up and goes to the front page without it (the game's results screen has the same two buttons: window.antsLeaveToRoom, window.antsLeaveToHub; nothing is chosen for the person: the screen waits);
-//   * the front page: the strip "Back from the match." at the top of the page, with the winner and a link to the match's stats and replay.
+// Keep the seat key in this tab through post-match navigation. The hub retries
+// the keyed page Hello while the server changes from match to rematch.
+// No results-screen socket competes with the returning page.
 // ES5 and no module system, as the site's other scripts: a page gets the global AntsRematch, node gets module.exports (tests/scripts/web_rematch_check.js). A name is only ever set as text.
 (function (root, factory) {
     var api = factory();
@@ -83,7 +79,7 @@
     // "Back to the room": the front page of this tab finds its room (the code and the key: it takes the reserved seat back with them) and the match it comes back from. False when the storage refuses
     // the room (the front page could not take the seat back: nothing may go); a match that is not kept only leaves the front page without its strip.
     function handOver(session, over, key, name, nowMs, wsPath) {
-        var entry = { c: over.room, k: key, n: printable(name, 32) ? name : '', o: 0 };
+        var entry = { c: over.room, k: key, t: Math.floor(nowMs), n: printable(name, 32) ? name : '', o: 0 };
         if (typeof wsPath === 'string' && /^\/ws\/[A-Za-z0-9._~\/-]+$/.test(wsPath) && wsPath.indexOf('//') === -1 && wsPath.indexOf('..') === -1) entry.w = wsPath;
         var lobby = JSON.stringify(entry);
         if (!storageSet(session, LOBBY_KEY, lobby)) return false;
@@ -178,14 +174,11 @@
     }
 
     // ---- the game page ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-    // env: { win, doc, Net (AntsLobbyNet), host (the strip's element); for the checks also loc (location: search, protocol, host, assign; else win.location), local and session (the storages; else the window's),
-    // now() (else Date.now), later(fn, ms) (else setTimeout), clientOptions (more options of the LobbyClient: WebSocket, setTimeout, clearTimeout, now) }. Sets win.antsMatchOver; the strip is built in `host`
-    // when the room of the match is there again and our seat is ours. Returns the state and back(), for the checks.
+    // Capture the key before the game releases its rejoin record.
     function gamePage(env) {
         var win = env.win, loc = env.loc || win.location;
         var local = 'local' in env ? env.local : storageOf(win, 'localStorage'), session = 'session' in env ? env.session : storageOf(win, 'sessionStorage');
         var now = env.now || function () { return Date.now(); };
-        var later = env.later || function (fn, ms) { return setTimeout(fn, ms); };
         var q = null;
         try { q = new URLSearchParams(loc.search); } catch (e) { return null; }
         var join = q.get('join');
@@ -194,7 +187,6 @@
         var launchRoom = q.get('launchsync') === '1' ? (q.get('room') || '').trim() : '';
         var launchSeatRaw = q.get('seat');
         var launchSeat = launchSeatRaw !== null && /^[0-3]$/.test(launchSeatRaw) ? Number(launchSeatRaw) : -1;
-        var url = (loc.protocol === 'https:' ? 'wss://' : 'ws://') + loc.host + join;
         var st = { over: null, key: null, client: null, shown: false, removed: false, blocked: false, left: false, room: null };
         var nodes = null, hereState = '';
         function tellHere(state, info) {
@@ -244,21 +236,6 @@
             paint();
             tellHere('wait');
         }
-        function hide() {
-            if (!st.shown) return;
-            st.shown = false;
-            env.host.hidden = true;
-            relayout();
-        }
-        function removed() {                                       // the host took this player out of the room (or the seat waited three hours): the strip says so, and has no button
-            st.removed = true;
-            tellHere('none');
-            if (!nodes) return;
-            nodes.text.textContent = 'Your seat in the room is not kept any more. The game’s buttons go to the front page.';
-            nodes.who.textContent = '';
-            nodes.go.hidden = true;
-            relayout();
-        }
         function blocked() {                                       // the browser refused this tab's storage: the front page could not take the seat back, so the tab stays (no key goes into an address)
             st.blocked = true;
             if (!nodes) return;
@@ -266,44 +243,20 @@
             nodes.go.hidden = true;
             relayout();
         }
+        function saveReturn() {
+            if (!st.over || !st.key || st.removed || st.blocked) return false;
+            return handOver(session, st.over, st.key, name || st.over.names[st.over.seat], now(), join);
+        }
         function back() {
-            if (!st.over || !st.key || st.removed || st.blocked) return;
-            var shown = st.room && st.room.you < 4 ? st.room.slots[st.room.you].name : '';           // (the name that the room shows for the seat, else the address's, else the match's)
-            if (!handOver(session, st.over, st.key, shown || name || st.over.names[st.over.seat], now(), join)) { blocked(); return; }
-            if (st.client) st.client.drop();
+            if (!saveReturn()) { blocked(); return; }
             st.left = true;
             loc.assign('/?room=' + encodeURIComponent(st.over.room));
         }
-        // "Back to Ants & Uncles": the seat is given up (a Leave: the room keeps the others and its host passes as ever) and the tab goes to the front page, where nothing is waiting for this person. It needs no key
-        // and no strip: a person whose seat is gone, or whose browser refuses the storage, can always go
         function toHub() {
             tellHere('none');
-            if (st.client) st.client.leave();
+            saveReturn();
             st.left = true;
             loc.assign('/');
-        }
-        // The results screen's link: a game's Hello with the key of the seat. A Welcome of the MATCH (the rejoin flag: only a match that still runs says it, when the server had not ended it yet) is let go
-        // of without a word, and the seat is asked for again a moment later, `tries` times in all
-        function ask(opts, tries) {
-            var c = new env.Net.LobbyClient(opts);
-            var retrying = false;
-            st.client = c;
-            c.on('welcome', function (w) {
-                if (w && w.rejoin) {
-                    retrying = true;
-                    c.drop();
-                    if (tries > 1) later(function () { if (!st.left) ask(opts, tries - 1); }, ASK_AFTER_MS);
-                    else tellHere('none');
-                    return;
-                }
-                show();
-            });
-            c.on('room', function (room) { st.room = room; if (st.shown) { paint(); tellHere('wait', { pub: room.isPublic === true, map: room.map }); } });
-            c.on('removed', function () { if (c === st.client) removed(); });
-            c.on('refused', function () { if (c === st.client) { hide(); tellHere('none'); } });
-            c.on('superseded', function () { if (c === st.client) { hide(); tellHere('none'); } });
-            c.on('status', function (s) { if (c === st.client && !retrying && !st.left && (s === 'offline' || s === 'closed')) tellHere('none'); });
-            c.connect();
         }
         win.antsMatchOver = function (text) {
             if (st.over) return;
@@ -314,9 +267,6 @@
             if (!key) { tellHere('none'); return; }
             st.over = over;
             st.key = key;
-            void url;
-            void later;
-            void ask;
             show();
         };
         // The game's own "Back to the room" on the results screen (src/ants_app/application_match.cpp, Application::back_to_room; the original's page has Leave Game, Application::quit) asks the page before it goes to the front page: while the strip's button works, the same hand-over is made
@@ -337,15 +287,14 @@
             }
             return false;
         };
-        // The game's "Back to Ants & Uncles" on the results screen (Application::back_to_hub): the same as the strip's button. True: the seat is given up and the tab is on its way to the front page
         win.antsLeaveToHub = function () {
             if (!st.over) return false;
             toHub();
             return true;
         };
-        // The page goes some other way (the game's results screen with no strip, a closed tab, a reload, the Home button): the seat is given up (Leave), so that START does not wait for a person who cannot come back to it (the game let go of
-        // the key when the match ended, and this page's copy goes with the page). After "Back to the room", which hands the seat over, the client has let go already and says nothing.
-        if (win.addEventListener) win.addEventListener('pagehide', function () { if (st.client) st.client.leave(); });
+        if (win.addEventListener) win.addEventListener('pagehide', function () {
+            if (!st.left) saveReturn();
+        });
         return { state: st, back: back };
     }
 

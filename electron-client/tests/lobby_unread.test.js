@@ -28,7 +28,7 @@ test('welcome resets global unread, only live lines count until jump or scroll t
   const state = { chatScrollTop: {}, chatExpanded: true, activeChatTab: 'global', mobileTab: 'chat' };
   const noop = () => {};
   const ctx = {
-    state, window: {}, MAX_CHAT_LINES: 200, formatTime: noop, clearNode: noop,
+    state, platform: {}, window: {}, MAX_CHAT_LINES: 200, formatTime: noop, clearNode: noop,
     $: id => id === 'globalChatFeed' ? feed : {},
     chatPlusCtrl: { ...ctrl, getKnownNamesSnapshot: () => [], renderMessageRow: noop, noteIncomingLine: noop },
     chatImagesCtrl: null, nameSheetCtrl: null, markInitialAuthResolved: noop,
