@@ -2,6 +2,12 @@
 
 Part of [Testing and CI](TESTING.md). The table of the other suites, with the row of suite 5.2 that leads here, is in [What the test suites cover](TESTING_SUITES.md).
 
+## Before pushing
+
+After committing, run `python3 tools/prepush_quick.py` (Windows `py tools/prepush_quick.py`). It checks committed HEAD in a temporary Git checkout with LF text, leaving local edits out. Use Git, Python with PyYAML, Node, CMake, CTest and SDL2/SDL2_ttf development packages. On Windows the command uses the default WSL distribution for Bash scripts and POSIX symlinks. Install the dependencies inside WSL. Use Ubuntu for runner parity. The CMake registration test can skip locally if configuration fails. Check the test summary for skips.
+
+Quick checks versions, repository hygiene, portable paths, JavaScript and Python syntax and six smoke suites including every mutant spec. Fix the first error, commit and rerun. For a new Markdown page, add a relative link from README or a page reachable from it in the same commit. An untracked page is invisible to the hygiene check. If an unrelated page fails, check the base revision and update the branch before retrying. GitHub tests the PR merge result, which can differ from HEAD.
+
 ## The python tests (suite 5.2)
 
 Suite 5.2 runs every `tests/scripts/test_*.py`:

@@ -175,6 +175,12 @@ class TheQuickWorkflow(unittest.TestCase):
             quick_on = triggers_of(QUICK.doc)
             self.assertEqual(set(quick_on), {"pull_request", "merge_group"})
 
+    def test_local_quick_matches_workflow_checks(self):
+        from tools import prepush_quick
+        hygiene = "\n".join(step_named(QUICK, "quick", "Repository hygiene, version consistency, and portable paths"))
+        self.assertEqual(re.findall(r"python3 tools/(\w+)\.py", hygiene), list(prepush_quick.CHECKS))
+        self.assertEqual(QUICK_SMOKE_STEP.split()[3:], ["tests.scripts." + name for name in prepush_quick.SMOKE])
+
     def test_quick_runs_fast_hygiene_syntax_and_workflow_smoke_checks(self):
         hygiene = "\n".join(step_named(QUICK, "quick", "Repository hygiene, version consistency, and portable paths"))
         for needle in ("python3 tools/check_version_consistency.py || status=1", "python3 tools/check_hygiene.py || status=1", "python3 tools/check_portable_paths.py || status=1"):

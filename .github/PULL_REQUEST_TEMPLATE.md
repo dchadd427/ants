@@ -12,7 +12,7 @@
 
 - [ ] Built cleanly with `-DANTS_WERROR=ON` (zero compiler warnings)
 - [ ] Ran `./run_tests.sh --fast`
-- [ ] Ran `python3 tools/check_hygiene.py`
+- [ ] Ran `python3 tools/prepush_quick.py` on the commit being pushed (includes hygiene)
 - [ ] Ran `cd electron-client && npm test` (if `electron-client/` changed)
 
 ## Contributor Checklist
