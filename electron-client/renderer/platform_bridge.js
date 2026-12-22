@@ -1,7 +1,7 @@
 (function (root) {
   'use strict';
 
-  const APP_VERSION = '0.30.6';
+  const APP_VERSION = '0.30.7';
   const DEFAULT_SERVER_URL = 'https://play.playants.org';
   const IS_HTTP_ORIGIN = Boolean(root.location && /^https?:$/i.test(root.location.protocol) && root.location.origin);
   const WEB_SERVER_URL = IS_HTTP_ORIGIN ? root.location.origin.replace(/\/+$/, '') : DEFAULT_SERVER_URL;

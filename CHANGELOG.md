@@ -24,6 +24,20 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## [0.30.7] - 2026-12-22
+
+**For players:**
+- **Multi-Tile Paint Overhaul (Swimmer, Fire & Bomber):** Drag-paint multi-tile **Swimmer mud bridges**, sweep large **Fire/Bomb** grids up to 512 tiles in zig-zag rows with anti-trap backing-out, use **Ctrl + Left-Click** to promote the next tile or **Ctrl + Right-Click** to erase a single tile, and override ants mid-food-grab immediately.
+- **Native Replays, Ready Nudge & Cleaner 3D HUD:** Desktop replays and live spectating now launch in the native 3D game by default, Ready Nudges trigger a pulsing amber-gold banner and `@mention` chat highlights in native 3D lobbies, Fog of War simplifies to **Off / On (Explored Start)**, and mixed multi-select cards show clean unit summaries.
+- **Play of the Game & Tutorial Upgrades:** Play of the Game features a compact top banner, smooth multi-event speed ramps, and a tighter outro; Lesson 1 now walks through setting Anthill **Rally Points** and **Base Queues**.
+- **Mobile Virtual Gamepad & Landscape Polish:** Toggleable virtual gamepad in Settings with right-stick panning, context cursors, and Start-button menu support, alongside improved mobile landscape lobby layouts and reduced WebGL2 ant shadow shimmer.
+- **Map Maker & Match History Improvements:** Redesigned Map Maker workspace with collapsible palettes and 4-way mirrored brush symmetry, plus fixed **All**-player Match History search and pagination past 50 matches.
+
+**Fixes:**
+- Anthill doorway traffic keeps the third entrance lane clear for entering/exiting ants and yields cleanly on head-on transit; moving Base Queue or Rally Point immediately reroutes queued ants.
+- Fixed web post-match room drops, dual-client same-account Guest fallbacks, solo-host bot lobby In Match visibility, and Native 3D Back returning to Online Lobbies.
+- Bots now dynamically relocate unsafe Base Queues and rally toward active harvests.
+
 ## [0.30.6] - 2026-12-21
 
 **For players:**
