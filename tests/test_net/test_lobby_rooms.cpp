@@ -2422,11 +2422,17 @@ void run_lobby_rooms_tests() {
         pump(1500);
         ASSERT_TRUE(ann.request_visibility(false));
 
+        ASSERT_TRUE(bob.chat("[READY?] Please click Ready Up."));
+        pump(200);
+        ASSERT_FALSE(ann.pregame_chat().empty());
+        ASSERT_FALSE(ann.pregame_chat().back().ready_reminder);
+        ASSERT_FALSE(ann.pregame_chat().back().notice());
         ASSERT_TRUE(ann.remind_unready());
         ASSERT_FALSE(ann.remind_unready());
         ASSERT_FALSE(bob.remind_unready());
         pump(200);
         ASSERT_FALSE(bob.pregame_chat().empty());
+        ASSERT_TRUE(bob.pregame_chat().back().ready_reminder);
         ASSERT_TRUE(bob.pregame_chat().back().notice());
         ASSERT_EQ(bob.pregame_chat().back().text, std::string("@Bobby, click Ready Up, please."));
 

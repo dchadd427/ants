@@ -680,12 +680,7 @@ int main(int argc, char* argv[]) {
         ms.on_mouse_down(lay.btn_fog_on.x + 10, lay.btn_fog_on.y + 10, SDL_BUTTON_LEFT, 960, 540);
         const auto f_act = ms.on_mouse_up(lay.btn_fog_on.x + 10, lay.btn_fog_on.y + 10, SDL_BUTTON_LEFT, 960, 540);
         ASSERT_EQ(f_act.kind, ants::app::ui_3d::MapSelect3DActionKind::FogChanged);
-        ASSERT_FALSE(ms.explored_start());
-        ms.on_mouse_down(lay.btn_explored.x + 8, lay.btn_explored.y + 8, SDL_BUTTON_LEFT, 960, 540);
-        const auto explored = ms.on_mouse_up(lay.btn_explored.x + 8, lay.btn_explored.y + 8, SDL_BUTTON_LEFT, 960, 540);
-        ASSERT_EQ(explored.kind, ants::app::ui_3d::MapSelect3DActionKind::FogChanged);
-        ASSERT_TRUE(explored.flag && ms.fog_of_war() && ms.explored_start());
-        ASSERT_TRUE(f_act.flag);
+        ASSERT_TRUE(f_act.flag && ms.fog_of_war() && ms.explored_start());
 
         // Render and assert exact owner-approved labels & STRICT absence of "2D Classic" / "Graphics" / "3D Remake"
         RecordingRenderer rec;
@@ -1504,7 +1499,7 @@ int main(int argc, char* argv[]) {
         SDL_DestroyWindow(win);
 
         // Live OpenGL Renderer initialized with metadata-only anim_meta.bin (exact Desktop Single Player path):
-        // TextureCache::get_sprite_texture and Renderer::render_world_image refuse cleanly without crashing,
+        // The 3D preview works without legacy sprite pixels,
         // and MapSelect3D renders a crisp non-blank frame.
         {
             ants::assets::AssetArchive meta_arc;
@@ -1533,8 +1528,8 @@ int main(int argc, char* argv[]) {
                 sim_check.init(treasure, 1u, 0x0F);
                 ants::app::WorldImage wimg;
                 std::string why;
-                ASSERT_FALSE(meta_renderer.render_world_image(treasure, sim_check.get_world_state(), sim_check.grid(), wimg, &why));
-                ASSERT_EQ(why, std::string("metadata-only archive has no 2D sprite pixels"));
+                ASSERT_TRUE(meta_renderer.render_world_image(treasure, sim_check.get_world_state(), sim_check.grid(), wimg, &why));
+                ASSERT_TRUE(wimg.valid());
 
                 ants::app::ui_3d::MapSelect3D ms_meta;
                 ms_meta.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", "Community-Maps");

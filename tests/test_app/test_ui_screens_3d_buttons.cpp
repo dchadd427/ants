@@ -800,6 +800,12 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         ButtonRecordingRenderer rec;
         ms.render(rec, archive, 1280, 720, true);
         ASSERT_TRUE(rec.has_text("Ready Up"));
+        ASSERT_TRUE(ms.receive_ready_reminder());
+        ASSERT_TRUE(ms.ready_pulsing());
+        ASSERT_FALSE(ms.receive_ready_reminder());
+        for (int i = 0; i < 32; ++i) ms.update(0.25f);
+        ASSERT_FALSE(ms.ready_pulsing());
+        ASSERT_TRUE(ms.receive_ready_reminder());
         ASSERT_TRUE(rec.has_text("Not Ready"));
         const auto button = ms.current_layout(1280, 720).btn_start;
         auto click = [&]() {
@@ -814,6 +820,8 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         ms.set_lobby_room_meta(meta);
         rec.clear();
         ms.render(rec, archive, 1280, 720, true);
+        ASSERT_FALSE(ms.ready_pulsing());
+        ASSERT_FALSE(ms.receive_ready_reminder());
         ASSERT_TRUE(rec.has_text("Ready (Click to Unready)"));
         ASSERT_TRUE(rec.has_text("Ready"));
         const auto unready = click();
@@ -828,7 +836,15 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         ms.set_lobby_room_meta(meta);
         ASSERT_EQ(click().kind, MapSelect3DActionKind::None);
         room.leader = true;
+        room.my_seat = 0;
         ms.set_room_view(room);
+        meta.lobby = true;
+        meta.seats[1].is_ready = false;
+        ms.set_lobby_room_meta(meta);
+        ASSERT_FALSE(ms.receive_ready_reminder());
+        rec.clear();
+        ms.render(rec, archive, 1280, 720, true);
+        ASSERT_TRUE(rec.has_text("NUDGE PLAYERS"));
         ASSERT_EQ(click().kind, MapSelect3DActionKind::StartMatch);
     } TEST_END();
 

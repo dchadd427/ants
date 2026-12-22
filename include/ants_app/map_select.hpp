@@ -179,7 +179,6 @@ public:
     const ScreenButton& start_button() const noexcept { return start_; }
     const ScreenButton& quit_button() const noexcept { return quit_; }
     const ScreenButton& fog_on_button() const noexcept { return fow_on_; }
-    const ScreenButton& explored_button() const noexcept { return explored_button_; }
     const ScreenButton& fog_off_button() const noexcept { return fow_off_; }
 
     /// The thumb beside a player's name (the original's netgood / netok / netbad / netunk animations: connection quality)
@@ -310,7 +309,6 @@ private:
     ScreenButton start_{ButtonRect{BTN_START_X, BTN_START_Y, BTN_START_W, BTN_START_H}, BTN_START_PRESSED};
     ScreenButton quit_{ButtonRect{BTN_QUIT_X, BTN_QUIT_Y, BTN_QUIT_W, BTN_QUIT_H}, BTN_QUIT_PRESSED};
     ScreenButton fow_on_{BTN_FOW_ON_X, BTN_FOW_ON_Y, BTN_FOW_ON_W, BTN_FOW_ON_H};
-    ScreenButton explored_button_{367, 396, 184, 28};
     ScreenButton fow_off_{BTN_FOW_OFF_X, BTN_FOW_OFF_Y, BTN_FOW_OFF_W, BTN_FOW_OFF_H};
 
     bool explored_start_{false};
@@ -337,7 +335,7 @@ private:
     std::string resolved_room_path_;
     std::function<void(const std::string& filename)> on_map_changed_{nullptr};
     std::function<void(bool)> on_fog_changed_{nullptr};
-    void change_fog(bool on, bool explored = false);
+    void change_fog(bool on);
     std::function<void(const std::string& map_path)> on_start_{nullptr};
     std::function<void()> on_request_start_{nullptr};
     std::function<void(uint8_t seat)> on_move_seat_{nullptr};

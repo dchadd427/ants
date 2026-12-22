@@ -375,6 +375,8 @@ public:
     /// The keys, the text and the mouse of the start menu (what the event loop does with an event while the menu is up; public for the tests)
     void handle_menu_event(const SDL_Event& event);
     /// Syncs and applies 3D Match Setup actions (public for unit and integration tests).
+    void enter_online_lobbies(const std::string& notice = std::string());
+    void apply_online_lobbies_action(const ui_3d::OnlineLobbiesAction& act);
     void sync_map_select_3d_settings();
     void handle_map_select_3d_event(const SDL_Event& event);
     void handle_launch_sync_3d_event(const SDL_Event& event);
@@ -1210,9 +1212,7 @@ private:
     std::string effective_online_player_name(const std::string& fallback) const;
     std::string effective_name_pass(const std::string& player_name, const ServerAddress& target) const;
     void enter_start_menu(const std::string& notice = std::string());   // state StartMenu, the first panel (with a line of notice when there is one)
-    void enter_online_lobbies(const std::string& notice = std::string()); // state OnlineLobbies, the 3D cross-play lobby browser & Hub chat
     void handle_online_lobbies_event(const SDL_Event& event);
-    void apply_online_lobbies_action(const ui_3d::OnlineLobbiesAction& act);
     void update_start_menu(float dt);                     // the menu's clock, what it asked for, its connection (once per frame, from pump_network)
     void process_menu_request(const MenuRequest& request);
     void begin_lobby_host(int slot, bool is_private, int map_idx, int players, const net::FillPlan& fill, const LocalTeams& teams, const std::string& name,
@@ -1236,7 +1236,7 @@ private:
     std::string menu_failure_text(const net::NetGame* source = nullptr) const;  // what a failed join says, in the menu's words
     bool room_has_chosen_map() const;                     // hosting: the room that the server made is on the map that the player chose
     void show_opening_screens();                          // after the menu (or the loading screen of a game without one): the quick help when the option asks for it, else the setup screen
-    void return_to_start_menu(const std::string& notice); // a network game is over (left, ended, lost): back to the menu, nothing of it stays
+    void return_to_start_menu(const std::string& notice, bool to_lobbies = false); // a network game is over (left, ended, lost): back to the menu, nothing of it stays
     void leave_game();                                    // Leave of a network game's screens: back to the menu when this run has one, else the program ends as always (the browser: the front page)
     void attach_net();                                    // the tick, chat and HUD hooks of a NetGame that the application owns
     void make_rejoin_store();                             // where the keys of the seats are kept (rejoin_store.hpp)

@@ -1696,7 +1696,7 @@ void test_audio_mixer_tutorial_chimes_pcm() {
         return peak;
     };
 
-    const uint32_t kChimes[3] = {kTutorialSoundStep, kTutorialSoundLesson, kTutorialSoundGraduated};
+    const uint32_t kChimes[] = {kTutorialSoundStep, kTutorialSoundLesson, kTutorialSoundGraduated, kLobbyReadyReminder};
     for (uint32_t id : kChimes) {
         mixer.stop_all();
         const int ch = mixer.play_sfx(id, 0.95f, 245, false, 0);

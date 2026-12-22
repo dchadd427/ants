@@ -1028,18 +1028,14 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
                                 time_pill.y + (time_pill.h - font_cell_height(FontSize::Px12)) / 2,
                                 kTextPrimary, FontSize::Px12, time_pill.w - 8);
 
-    // Row 4: Fog of War (Off | On | Explored)
+    // Row 4: Fog of War (Off | On)
     const int32_t f_ty = lay.rule_fog_row.y + (lay.rule_fog_row.h - font_cell_height(FontSize::Px12)) / 2;
     renderer.draw_text("Fog of War", lay.rule_fog_row.x, f_ty, kTextSecondary, FontSize::Px12);
     draw_pill_btn(renderer, lay.btn_fog_off, "Off", !fog_of_war_,
                   hovered_.kind == HitKind::FogOff, pressed_.kind == HitKind::FogOff,
                   can_change_rules(), kEmeraldRim, FontSize::Px12);
-    draw_pill_btn(renderer, lay.btn_fog_on, "On", fog_of_war_ && !explored_start_,
+    draw_pill_btn(renderer, lay.btn_fog_on, "On", fog_of_war_,
                   hovered_.kind == HitKind::FogOn, pressed_.kind == HitKind::FogOn,
-                  can_change_rules(), kEmeraldRim, FontSize::Px12);
-
-    draw_pill_btn(renderer, lay.btn_explored, "Explored", explored_start_,
-                  hovered_.kind == HitKind::FogExplored, pressed_.kind == HitKind::FogExplored,
                   can_change_rules(), kEmeraldRim, FontSize::Px12);
 
     // Row 5: Ambience (local 3D atmosphere selector: Daylight .. Snow Storm)
@@ -1115,7 +1111,12 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
     if (locked_ || lobby_meta_.starting) start_lbl = "STARTING...";
     else if (toggle) start_lbl = lobby_meta_.seats[room_.my_seat].is_ready ? "Ready (Click to Unready)" : "Ready Up";
     else if (is_guest()) start_lbl = "WAITING FOR HOST...";
-    draw_emerald_start_btn(renderer, lay.btn_start, start_lbl, start_glow_,
+    else if (lobby_meta_.lobby && std::any_of(lobby_meta_.seats.begin(), lobby_meta_.seats.end(),
+             [](const LobbySeatMeta& seat) { return seat.needs_ready && !seat.is_ready; })) {
+        start_lbl = "NUDGE PLAYERS";
+    }
+    const float glow = ready_pulsing() ? 0.5f + 0.5f * std::cos(pulse_sec_ * 8.0f) : start_glow_;
+    draw_emerald_start_btn(renderer, lay.btn_start, start_lbl, glow,
                            pressed_.kind == HitKind::StartMatch, can_start_match() || toggle, pulse);
 
     // 7. Ambience dropdown popover and Custom Colony Color Popover overlay when active
