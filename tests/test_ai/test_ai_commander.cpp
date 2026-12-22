@@ -55,7 +55,8 @@ bool hits_tile(const Orders& orders, int x) {
     return false;
 }
 
-// Record a harvest click, then inject the loss during the selection delay.
+// Record a harvest click, then inject the loss. Score play runs at controller
+// speed, so the answer may leave at the next look or after the stun. Both count.
 Orders worker_hit(bool carrier, bool punch, bool hazard, bool fire = false) {
     sim::SimulationEngine world;
     empty_field(world);
@@ -77,11 +78,14 @@ Orders worker_hit(bool carrier, bool punch, bool hazard, bool fire = false) {
     world.set_unit_hp_for_scenario(id, 8);
     if (carrier) world.set_unit_holding_for_scenario(id, 50);
     Orders during;
-    bot.think(BotView::build(world, 0, &map), during);
+    const auto seen = BotView::build(world, 0, &map);
+    bot.think(seen, during);
+    for (const auto& in : during.intents()) bot.on_command(in.command, Bot::Fate::Sent, seen.tick());
     for (int i = 0; i < 18; ++i) world.tick();
     world.get_unit(id).state = sim::UnitState::Walking;
     Orders reply;
     bot.think(BotView::build(world, 0, &map), reply);
+    for (const auto& in : during.intents()) reply.edit().push_back(in);
     return reply;
 }
 }  // namespace

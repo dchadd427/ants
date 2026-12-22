@@ -2,6 +2,58 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 15 click economy in 187 and duel pacing
+
+**TL;DR** 187 duels rose from 21/90 to 33/90 on the Phase 14 schedule and from 69/280 to 114/280 on seeds 1-20 (75 to 98 on held-out seeds 21-40). Score duels rose from 361/720 to 383/720 over seeds 1-40. Score teams are unchanged. Commander stays Arena-only. Neither mode reaches the 65% target.
+
+### Results
+
+All seats Hard, latency 3, both arrangements. The schedule rows match the Phase 14 commands. The wider rows drop ISLANDS and HELLRAISER from 187 because no walk joins the hills and every game there is a 0-0 draw.
+
+| Schedule | Phase 14 | Phase 15 |
+| --- | ---: | ---: |
+| 187 duels, nine maps, seeds 1-5 | 21/90 | 33/90 |
+| 187 TREASURE teams, seeds 1-5 | 3/10 | 1/10 |
+| Score duels, nine maps, seeds 1-5 | 51/90 | 43/90 |
+| Score teams, nine maps, seeds 1-5 | 47/90 | 47/90 |
+| 187 duels, seven joined maps, seeds 1-20 | 69/280 | 114/280 |
+| 187 duels, seven joined maps, seeds 21-40 | 75/280 | 98/280 |
+| 187 teams, TREASURE, MEDIUM and GAUNTLET, seeds 1-20 | 13/120 | 23/120 |
+| 187 teams, same maps, seeds 21-40 | 11/120 | 16/120 |
+| Score duels, nine maps, seeds 1-20 | 179/360 | 193/360 |
+| Score duels, nine maps, seeds 21-40 | 182/360 | 190/360 |
+
+Five-seed rows are noisy. Over seeds 1-40 the baseline's five-seed blocks of Score duels ranged from 41 to 51 wins. Phase 15 won five of the eight blocks, tied one and lost two. The 1-5 block was the baseline's best, so the schedule row falls while the 40-seed total rises. The ten-game 187 team row is equally noisy. On the 120-game team rows Phase 15 gains in both seed ranges.
+
+### Root causes found
+
+- **187 seat order.** In Standard self-play seat 0 won 76 of 100 187 duels on the five joined shipped maps, including 19/20 on GAUNTLET and SMALL. Commander wins about half its games from seat 0 but only 16/100 from seat 1. Part of the deficit is the seat, not the bot.
+- **187 clicks per kill.** Each blow needs a fresh click because the engine clears an attack order at the strike. Standard spent 29 attack clicks per kill and Commander 41. Commander peaks at its 100-release cap in a fight. Raising the cap to 200 as a diagnostic only reached 121/280, so the single-click attention model rather than the cap limits it.
+- **POPcOrN 187 squad never assembled.** The Combat Ants start in separate walk components. Every rally click was refused as unreachable, so Commander sent zero orders in most games.
+- **Wasted 187 clicks.** Commander answered every hit (40-tick retaliation lock) and sent about 19 rally point clicks per game at a closed hill.
+- **Score duel pacing.** Duels waited a full release interval and focus window between clicks while team play already ran at controller speed under the same limits.
+- **Duel contesting.** `control()` re-orders ants assigned to a conceded pile on every look, including ants already walking to the fallback. In duels `control()` and the contact reflex cost more score than they saved.
+
+### What changed
+
+- 187 packs no longer retaliate (`retaliate_ticks = 0`). BrawlTask keeps the feature for other callers.
+- No hill point clicks in 187.
+- A 187 duel squad split across walk components fights pack by pack at once instead of trying to assemble.
+- Score play runs at controller speed in duels too. The rolling 100-release minute, single pending order and selection rules still apply.
+- Duels skip `control()` and the contact reflex. Allied play keeps both.
+
+### Tried and left out
+
+Seeds 1-20 unless noted. 187 values are duel wins out of 280. Score values are out of 360 against 179.
+
+- 187: pack size 1 or 3, crowd 2 or 5, solo threshold 4, HP weight 10 or 60, regap 4 or 16, no follow-up lane, no chase timeout or a 300-tick one, holding position instead of marching, squad-only focus fire (37), team squad openings and click ranking by victim HP, water knockback, victim state or pack size. All stayed within 100-114 of the improved base or fell.
+- Score: harvest gap, ants per look, quiet banking, denial order and pile caps changed nothing. Disabling deposit guidance, concession, loss tracking, the pivot or allied features did not help teams. TINY teams stay at about 7/20 with each Commander seat banking 200-400 less than the Standard seat in its place. The cause remains open.
+- POPcOrN and HELLRAISER score openings and ISLANDS seat 0 were not addressed.
+
+### Checks
+
+Standard self-play on the shipped maps with seeds 1-2 produced byte-identical JSON before and after, in score and in 187. The 187 duel, score duel and 187 team schedules repeated deterministically and passed `--replay-check` (185 games). Commander peaked at 100 releases per rolling 1,200 ticks with zero simultaneous releases, focus collisions or own-bomb deaths. All 201 mutant specs validate on an LF-normalized tree. No spec touches Commander files. MSVC Release built `bot_arena` and `test_ai` with zero warnings. The changed lines only compare `int32_t` components and booleans.
+
 ## Phase 14 combat, attention and hill orders
 
 **Arena only.** The desktop seat selection matches main. This branch takes the hill order interfaces from #636 and leaves StandardBot's policies alone. Both new BrawlParams fields default to zero. The Phase 14 comparison uses #532 rebased onto `5f0489f43` as the baseline. P2 remains on hold.

@@ -63,7 +63,9 @@ CommanderBot::State::State(Level level, CommanderStyle requested, const BotConte
     tactics.plan = plan_for(Level::Hard);
     auto packs = tactics.plan.brawl;
     packs.follow_up = true;
-    packs.retaliate_ticks = 40;
+    // Answering each hit spent a click per blow under the single-click budget
+    // and lost 187 duels (Phase 15: 87 vs 69 of 280). Packs keep their victims.
+    packs.retaliate_ticks = 0;
     packs.chase_timeout_ticks = 160;
     packs.solo_ants = 0;
     packs.per_target = 2;
@@ -318,7 +320,9 @@ void CommanderBot::think(const BotView& v, Orders& orders) {
     if (!v.has_grid() || !v.map()) return;
     auto& s = *state_;
     s.run(v, orders);
-    if (orders.intents().empty() && !s.pending && v.tick() >= s.next_click && s.releases.size() < s.params.apm)
+    // The 187 hill is closed and its rally clicks only spent the fight budget.
+    if (orders.intents().empty() && !s.pending && v.tick() >= s.next_click && s.releases.size() < s.params.apm &&
+        v.game_mode() != sim::GameMode::Kills187)
         s.hill_points(v, orders);
     // Observe the final assignment, including temporary island crews.
     for (const auto& a : v.mine()) {
@@ -377,9 +381,9 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     if (brawling && (!struck.empty() ||
         (v.ally() >= sim::MAX_PLAYERS && std::any_of(v.others().begin(), v.others().end(),
             [](const AntView& e) { return e.state == sim::UnitState::Walking; })))) battle_started = true;
-    // In team score play, coordinate with our ally at controller speed.
+    // Score play runs at controller speed in duels and teams alike.
     // The same selection, rolling APM and single pending order limits apply.
-    const bool coordinated = !brawling && v.ally() < sim::MAX_PLAYERS;
+    const bool coordinated = !brawling;
     if (!pending && (battle_started || coordinated) && released && v.tick() > last_release && releases.size() < params.apm) {
         next_click = next_focus = v.tick();
     }
@@ -462,7 +466,17 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         if (stats.reflex_releases * 2 < total)
             for (const auto& hit : struck) attackers.emplace(hit.first, hit.second.enemy);
         team_brawl.set_attackers(attackers);
-        if (team || phase == SquadPhase::Engage) dispatch_task(team_brawl, v, out);
+        // A squad split across walk components can never assemble. Its rally
+        // clicks were all refused, so such a duel fights pack by pack at once.
+        int32_t part = -2;
+        bool scattered = false;
+        for (const auto& a : v.mine()) {
+            if (members[a.id].role != Role::Assault) continue;
+            const auto c = v.map()->ant_component(v.seat(), a.tile);
+            scattered = scattered || (part != -2 && c != part);
+            part = c;
+        }
+        if (team || phase == SquadPhase::Engage || scattered) dispatch_task(team_brawl, v, out);
         else combat(v, out);
         return;
     }
@@ -488,7 +502,8 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
             reflex = response = true;
             return;
         }
-        if (contact(v, out)) {
+        // Duel contact reflexes traded harvest clicks for even fights.
+        if (team && contact(v, out)) {
             reflex = true;
             return;
         }
@@ -565,7 +580,9 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         }
     }
     if ((lockout || pursuit) && finish(v, out)) return;
-    if (control(v, out)) return;
+    // Contesting piles and flowers helps allied crews. In duels the same
+    // clicks cost more score than they saved (Phase 15, 40 seeds).
+    if (team && control(v, out)) return;
     if (lockout || pursuit) {
         if (!deposit(v, out)) economy(v, out);
         return;
