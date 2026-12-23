@@ -137,6 +137,11 @@
                 read: function () { var fn = getWebResFn(); return normalizeWebRes(fn ? fn() : ''); },
                 write: function (val) { var fn = pickWebResFn(); if (fn) fn(val); }
             },
+            video_view: {
+                has: function () { return true; },
+                read: function () { return Number(state.advancedVideo); },
+                write: function (v) { state.advancedVideo = !!v; }
+            },
             touchkeys: {
                 has: function () { return !!page.touchKeys && page.touchKeys.available(); },
                 read: function () { return page.touchKeys.get() ? 1 : 0; },
@@ -414,12 +419,6 @@
             var own = row.page ? PAGE_ROWS[row.key] : null;
             if (row.page && (!own && row.kind !== 'button')) return null;
             if (own && !own.has()) return null;
-            if (row.key === 'video_view') own = {
-                read: function () { return Number(state.advancedVideo); },
-                write: function (v) {
-                    state.advancedVideo = !!v;
-                }
-            };
             var mine = { read: function () { return get(row.id); }, write: function (v) { call('_ants_menu_set', row.id, v, 1); } };
             if (row.kind === 'slider') control = slider(row, id);
             else if (row.kind === 'switch') control = choice(row, id, mine.read, mine.write, [0, 1]);
@@ -519,7 +518,7 @@
                 if (row.sec !== id) return;
                 if (row.key === 'graphics_quality') {
                     if (state.advancedVideo === undefined) state.advancedVideo = get(row.id) === 3;
-                    pane.appendChild(rowOf({ key: 'video_view', sec: 'video', kind: 'choice', label: 'Graphics Controls',
+                    pane.appendChild(rowOf({ key: 'video_view', page: 1, sec: 'video', kind: 'choice', label: 'Graphics Controls',
                         words: ['Simple', 'Advanced'] }, ++n));
                 }
                 var line = rowOf(row, ++n);

@@ -87,7 +87,7 @@ using Item = GameMenuPanel::Item;
 
 const Item* find_item(const std::vector<Item>& list, Part part, int row = -1, int word = -1) {
     for (const Item& it : list) {
-        if (it.part == part && (row < 0 || it.row == row) && (word < 0 || it.word == word)) return &it;
+        if (it.part == part && (row == -1 || it.row == row) && (word < 0 || it.word == word)) return &it;
     }
     return nullptr;
 }
