@@ -389,6 +389,8 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         }
     }
     update_defense(v);
+    // Phase 20: an early rush replans at once (next_plan = 0).
+    watch_rush(v);
     if (v.tick() >= next_plan) command(v);
     while (!releases.empty() && v.tick() - releases.front() >= 1200) releases.pop_front();
     // Once the enemy advances in a duel or strikes our team, spend the
@@ -526,8 +528,10 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
             return;
         }
     }
+    if (punish_rush(v, out)) return;
     if (claim_adjacent(v, out)) return;
     if (team && (sealed || connected) && dispatch_task(support, v, out)) return;
+    if (team_on(v) && ally_defense(v, out)) return;
     if (team && assist(v, out)) return;
     if (!breakouts.empty() && breakout(v, out)) return;
     // Avoid competing flight plans while a pilot owns the launch site.

@@ -1747,4 +1747,148 @@ void run_commander_tests() {
             }
         }
     } TEST_END();
+
+    TEST_CASE("Commander P20.1 Team and rush guard knobs have defaults and are set by name") {
+        const auto p = CommanderParams::for_level(Level::Hard);
+        ASSERT_TRUE(p.team_coord == 1 && p.team_yield_percent == 80 && p.team_pile_crowd == 3 && p.team_defend_radius == 18);
+        ASSERT_TRUE(p.team_focus_radius == 5 && p.team_assist_reach == 10 && p.team_worker_fights == 0);
+        ASSERT_TRUE(p.rush_guard == 1 && p.rush_window_ticks == 3600 && p.rush_radius == 14 && p.rush_line_radius == 3 && p.rush_defenders == 2);
+        size_t count = 0;
+        const CommanderKnob* knobs = commander_knobs(count);
+        std::set<std::string> names;
+        for (size_t i = 0; i < count; ++i) names.insert(knobs[i].name);
+        ASSERT_TRUE(names.size() == count);
+        for (const char* name : {"team_coord", "team_yield_percent", "team_pile_crowd", "team_defend_radius", "team_focus_radius",
+                                 "team_assist_reach", "team_worker_fights", "rush_guard", "rush_window_ticks", "rush_radius",
+                                 "rush_line_radius", "rush_defenders"})
+            ASSERT_TRUE(names.count(name) == 1);
+        auto q = p;
+        std::string err;
+        ASSERT_TRUE(set_commander_param(q, "team_coord", 0, err) && q.team_coord == 0);
+        ASSERT_TRUE(!set_commander_param(q, "team_coord", 2, err));
+        ASSERT_TRUE(set_commander_param(q, "rush_guard", 0, err) && q.rush_guard == 0);
+        ASSERT_TRUE(!set_commander_param(q, "rush_defenders", 6, err));
+    } TEST_END();
+
+    TEST_CASE("Commander P20.2 A pile the ally works from much nearer is left to it") {
+        for (const int64_t coord : {int64_t{1}, int64_t{0}}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.form_alliance(0, 2);
+            add_pile(sim, 8, 34, 80, 60);     // 0: rich, but beside the ally's hill (4,50), where an ally Worker works
+            add_pile(sim, 30, 10, 80, 10);    // 1: poorer, on our side of the field
+            sim.spawn_unit(2, sim::AntType::Worker, {9, 36});
+            for (int x : {6, 7}) sim.spawn_unit(0, sim::AntType::Worker, {x, 10});
+            Rig rig(sim, 0, Level::Hard, tuned_commander({{"team_coord", coord}}), 1, 1);
+            int pick = -1;
+            for (int i = 0; i < 60 && pick < 0; ++i) {
+                rig.tick();
+                for (const auto& sent : rig.proposed) {
+                    if (sent.second.type != CommandType::GroupMove) continue;
+                    pick = pile_of_tile(rig.map(), 2, {sent.second.tile_x, sent.second.tile_y});
+                    if (pick >= 0) break;
+                }
+            }
+            // Phase 19 races the ally to the rich pile; Phase 20 takes the food the ally does not work.
+            ASSERT_TRUE(pick == (coord ? 1 : 0));
+            ASSERT_TRUE((rig.as<CommanderBot>().stats().team_yields > 0) == (coord != 0));
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P20.3 Free Combat Ants answer a raid on the ally's hill while ours is quiet") {
+        for (const int64_t coord : {int64_t{1}, int64_t{0}}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.form_alliance(0, 2);
+            add_pile(sim, 30, 10, 80, 10);
+            const auto raider = sim.spawn_unit(1, sim::AntType::Combat, {7, 48});    // at the ally's hill (4,50)
+            const auto guard = sim.spawn_unit(0, sim::AntType::Combat, {8, 32});     // 16 tiles away: beyond the Phase 19 assist
+            sim.spawn_unit(0, sim::AntType::Worker, {6, 10});
+            Rig rig(sim, 0, Level::Hard, tuned_commander({{"team_coord", coord}}), 1, 1);
+            bool answered = false;
+            for (int i = 0; i < 40 && !answered; ++i) {
+                rig.tick();
+                const auto* e = snapshot_of(sim, raider);
+                for (const auto& sent : rig.proposed) {
+                    const auto& c = sent.second;
+                    answered = answered || (c.type == CommandType::GroupAttack && e && c.tile_x == e->tile_x && c.tile_y == e->tile_y &&
+                                            std::find(c.ants.begin(), c.ants.end(), guard) != c.ants.end());
+                }
+            }
+            ASSERT_TRUE(answered == (coord != 0));
+            ASSERT_TRUE((rig.as<CommanderBot>().stats().ally_defenses > 0) == (coord != 0));
+        }
+        // Our own hill comes first: with an enemy Combat Ant at it, the guard stays.
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        sim.form_alliance(0, 2);
+        add_pile(sim, 30, 10, 80, 10);
+        sim.spawn_unit(1, sim::AntType::Combat, {7, 48});
+        sim.spawn_unit(3, sim::AntType::Combat, {12, 8});
+        sim.spawn_unit(0, sim::AntType::Combat, {8, 32});
+        sim.spawn_unit(0, sim::AntType::Worker, {6, 10});
+        Rig rig(sim, 0, Level::Hard, tuned_commander({}), 1, 1);
+        rig.run(40);
+        ASSERT_TRUE(rig.as<CommanderBot>().stats().ally_defenses == 0);
+    } TEST_END();
+
+    TEST_CASE("Commander P20.4 Workers leave empty enemy Workers at a shared pile alone in team play") {
+        for (const int64_t fights : {int64_t{0}, int64_t{1}}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.form_alliance(0, 2);
+            add_pile(sim, 27, 10, 80, 25);    // halfway between our hill (4,4) and the rival's (50,4)
+            const auto mine = sim.spawn_unit(0, sim::AntType::Worker, {26, 9});
+            const auto rival = sim.spawn_unit(1, sim::AntType::Worker, {27, 9});
+            Rig rig(sim, 0, Level::Hard, tuned_commander({{"team_worker_fights", fights}}), 1, 1);
+            rig.run(12);
+            const bool struck = std::any_of(rig.proposed.begin(), rig.proposed.end(), [&](const auto& e) {
+                return e.second.type == CommandType::GroupAttack && e.second.ants == std::vector<uint32_t>{mine};
+            });
+            (void)rival;
+            ASSERT_TRUE(struck == (fights != 0));
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P20.5 An early Combat rush raises Defend at once, is punished and the Workers keep harvesting") {
+        for (const int64_t guard : {int64_t{1}, int64_t{0}}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            add_pile(sim, 30, 30, 200, 10);
+            std::vector<uint32_t> workers;
+            for (int x : {6, 7}) workers.push_back(sim.spawn_unit(0, sim::AntType::Worker, {x, 10}));
+            for (int x : {4, 5}) sim.spawn_unit(0, sim::AntType::Combat, {x, 12});
+            // An enemy Combat Ant 12 tiles out, walking at our hill (4,4): too far for the Phase 19 contact alarm.
+            const auto rusher = sim.spawn_unit(1, sim::AntType::Combat, {19, 6});
+            Command go;
+            go.type = CommandType::GroupMove;
+            go.issuer = 1;
+            go.ants = {rusher};
+            go.tile_x = 9;
+            go.tile_y = 6;
+            sim.apply_command(go);
+            Rig rig(sim, 0, Level::Hard, tuned_commander({{"rush_guard", guard}}), 1, 1);
+            uint64_t defended_at = 0;
+            for (int i = 0; i < 200; ++i) {
+                rig.tick();
+                if (!defended_at && rig.as<CommanderBot>().goal() == ColonyGoal::Defend) defended_at = sim.current_tick();
+            }
+            const auto& stats = rig.as<CommanderBot>().stats();
+            if (guard) {
+                ASSERT_TRUE(stats.rushes == 1);
+                ASSERT_TRUE(defended_at > 0);
+                ASSERT_TRUE(stats.rush_punishes >= 1);
+                // The Workers were never sent at the rusher: they keep the harvest going.
+                for (const auto& e : rig.proposed) {
+                    if (e.second.type != CommandType::GroupAttack) continue;
+                    for (const auto w : workers) ASSERT_TRUE(std::find(e.second.ants.begin(), e.second.ants.end(), w) == e.second.ants.end());
+                }
+                ASSERT_TRUE(std::any_of(rig.proposed.begin(), rig.proposed.end(), [&](const auto& e) {
+                    return e.second.type == CommandType::GroupMove && pile_of_tile(rig.map(), 1, {e.second.tile_x, e.second.tile_y}) == 0;
+                }));
+            } else {
+                ASSERT_TRUE(stats.rushes == 0 && stats.rush_punishes == 0);
+            }
+        }
+    } TEST_END();
 }

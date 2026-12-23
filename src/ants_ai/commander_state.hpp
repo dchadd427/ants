@@ -1,5 +1,6 @@
 #pragma once
 #include <deque>
+#include <set>
 
 #include "ants_ai/commander_bot.hpp"
 #include "ants_ai/brawl_task.hpp"
@@ -259,6 +260,25 @@ struct CommanderBot::State {
     bool fire_hold(const BotView& v, Orders& out, const AntView& a, Member& m);
     bool guard_fire(const BotView& v, Orders& out, const AntView& a, Member& m);
     bool playbook_guard(const BotView& v, Orders& out);
+
+    // Phase 20 (#683): 2v2 team coordination and the early rush guard (commander_team.cpp).
+    bool team_on(const BotView& v) const;
+    bool ally_claims(const BotView& v, Tile t, int32_t own) const;
+    void yield_hat(Tile t);
+    void team_food(const BotView& v);
+    bool ally_defense(const BotView& v, Orders& out);
+    int32_t ally_strength(const BotView& v, Tile t, int32_t radius) const;
+    int32_t enemy_strength(const BotView& v, Tile t, int32_t radius) const;
+    bool team_focus(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters, const AntView& victim);
+    bool rushing(const BotView& v) const { return v.tick() < rush_until; }
+    void watch_rush(const BotView& v);
+    bool punish_rush(const BotView& v, Orders& out);
+    struct Gap { int32_t distance{}; uint64_t at{}; };
+    std::map<uint32_t, Gap> rush_gaps;    // enemy fighter -> its distance to our hill, sampled every 40 ticks
+    std::set<uint32_t> rushers;
+    std::set<uint32_t> yielded_piles;
+    std::set<std::pair<int32_t, int32_t>> yielded_hats;
+    uint64_t rush_until{}, ally_defend_after{}, punish_after{};
 };
 
 }  // namespace ants::ai
