@@ -1324,6 +1324,13 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
                 if (c.fire_escort_waits) j.field("fire_escort_waits", c.fire_escort_waits);
                 if (c.fire_retreats) j.field("fire_retreats", c.fire_retreats);
                 if (c.cutoff_aborts) j.field("cutoff_aborts", c.cutoff_aborts);
+                // Phase 20 team coordination and rush guard counters, also only when nonzero.
+                if (c.team_yields) j.field("team_yields", c.team_yields);
+                if (c.team_hat_yields) j.field("team_hat_yields", c.team_hat_yields);
+                if (c.ally_defenses) j.field("ally_defenses", c.ally_defenses);
+                if (c.team_regroups) j.field("team_regroups", c.team_regroups);
+                if (c.rushes) j.field("rushes", c.rushes);
+                if (c.rush_punishes) j.field("rush_punishes", c.rush_punishes);
             }
             j.field("decisions", uint64_t{s.stats.decisions});
             j.field("intents", uint64_t{s.stats.intents});

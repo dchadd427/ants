@@ -54,6 +54,11 @@ bool CommanderBot::State::assist(const BotView& v, Orders& out) {
     const auto siege = [&](const AntView& enemy) {
         return hill.present && enemy.type == Type::Combat && enemy.tile.chebyshev_dist(hill.entrance) <= 5;
     };
+    // Phase 20: a Worker helps from team_assist_reach tiles at most, so the harvest keeps going.
+    const bool coordinated = team_on(v);
+    const auto reach = [&](const AntView& a, int base, bool is_raid) {
+        return coordinated && a.type == Type::Worker && !is_raid ? std::min(base, static_cast<int>(params.team_assist_reach)) : base;
+    };
     const AntView* victim = nullptr;
     int best = 100000;
     for (const auto& e : v.others()) {
@@ -83,7 +88,7 @@ bool CommanderBot::State::assist(const BotView& v, Orders& out) {
         for (const auto& a : v.mine()) {
             if (!ready(a)) continue;
             const int d = a.tile.chebyshev_dist(e.tile);
-            if (d > (defending ? 14 : 10)) continue;
+            if (d > reach(a, defending ? 14 : 10, raid_threat)) continue;
             const int cost = d + 2 * e.hp - (raid_threat ? 40 : 0);
             if (cost < best) {
                 best = cost;
@@ -93,9 +98,10 @@ bool CommanderBot::State::assist(const BotView& v, Orders& out) {
     }
     if (!victim) return false;
     const int radius = siege(*victim) ? 14 : 10;
+    const bool thief_raid = hill.present && victim->type == Type::Thief && victim->tile.chebyshev_dist(hill.raid) <= 10;
     std::vector<uint32_t> responders;
     for (const auto& a : v.mine()) {
-        if (ready(a) && a.tile.chebyshev_dist(victim->tile) <= radius &&
+        if (ready(a) && a.tile.chebyshev_dist(victim->tile) <= reach(a, radius, thief_raid) &&
             responders.size() < profile.max_ants_per_command) responders.push_back(a.id);
     }
     Orders order;
@@ -166,6 +172,11 @@ bool CommanderBot::State::team_supplies(const BotView& v, Orders& out) {
                 if (!worker || a.tile.chebyshev_dist(f.drop) < worker->tile.chebyshev_dist(f.drop)) worker = &a;
             }
             if (!worker) continue;
+            // Phase 20: an allied Worker nearer to the hat takes it.
+            if (team_on(v) && ally_claims(v, f.drop, worker->tile.chebyshev_dist(f.drop))) {
+                yield_hat(f.drop);
+                continue;
+            }
             Orders order;
             order.pick_up(worker->id, f.drop);
             if (issue(v, out, order.intents().front())) {
@@ -210,6 +221,11 @@ bool CommanderBot::State::utility(const BotView& v, Orders& out) {
             const int rank = (d - (preferred ? static_cast<int>(params.siege_bomber_pickup) : 0)) * 16 + tie;
             if ((!a.idle() && !passing) || d > (unarmed ? 30 : radius) || rank >= best_rank ||
                 v.map()->ant_component(v.seat(), a.tile) != v.map()->ant_component(v.seat(), p.tile)) continue;
+            // Phase 20: an allied Worker nearer to the hat takes it.
+            if (team_on(v) && ally_claims(v, p.tile, d)) {
+                yield_hat(p.tile);
+                continue;
+            }
             best_rank = rank;
             best = d;
             worker = &a;
@@ -238,6 +254,8 @@ bool CommanderBot::State::control(const BotView& v, Orders& out) {
             if (e.team == v.ally()) friendly += power;
             else {
                 enemy += power;
+                // Phase 20: leave an empty enemy Worker at a pile alone in coordinated team play.
+                if (!flower && !params.team_worker_fights && team_on(v) && e.type == Type::Worker && !e.holding) continue;
                 if (!victim || e.hp < victim->hp) victim = &e;
             }
         }
@@ -274,8 +292,14 @@ bool CommanderBot::State::control(const BotView& v, Orders& out) {
         if (a.holding || !a.takes_orders() || v.has_pending_path(a.id)) continue;
         uint32_t id{};
         if (harvest.assigned_pile(a.id, id) && zones.count(id) && zones.at(id).conceded_until > v.tick()) {
+            const Tile away = fallback.x >= 0 ? fallback : queue_of(v);
+            // Phase 20: pivot only off a pile the harvest is also barred from. Small crews clear their pile
+            // limits (assess_food), so the harvest sent the ant straight back and it walked to and fro all match.
+            // An ant already standing at the fallback is left to the harvest too: clicking it onto its own tile
+            // every look kept it idle for thousands of ticks.
+            if (team_on(v) && (a.tile.chebyshev_dist(away) <= 1 || !limits.count(id) || limits.at(id))) continue;
             Orders pivot;
-            pivot.move({a.id}, fallback.x >= 0 ? fallback : queue_of(v));
+            pivot.move({a.id}, away);
             if (issue(v, out, pivot.intents().front())) {
                 ledger.take(a.id, reserved);
                 return true;
@@ -380,6 +404,8 @@ bool CommanderBot::State::contact(const BotView& v, Orders& out) {
     for (const auto& e : v.others()) {
         if (!e.hp || e.team == v.ally() || v.powerup_at(e.tile) || e.state == sim::UnitState::EnteringBase ||
             on_mound(v.grid(), e.tile)) continue;
+        // Phase 20: an empty enemy Worker at a shared pile is not worth a harvester's time.
+        if (!params.team_worker_fights && team_on(v) && e.type == Type::Worker && !e.holding) continue;
         targets.push_back(&e);
     }
     std::stable_sort(targets.begin(), targets.end(), [](const AntView* a, const AntView* b) {
@@ -451,6 +477,7 @@ bool CommanderBot::State::claim_adjacent(const BotView& v, Orders& out) {
 
 bool CommanderBot::State::hunt(const BotView& v, Orders& out) {
     const auto& map = *v.map();
+    const bool spare_workers = !params.team_worker_fights && team_on(v);
     const AntView* prey = nullptr;
     std::vector<uint32_t> pack;
     int best = 100000;
@@ -468,6 +495,8 @@ bool CommanderBot::State::hunt(const BotView& v, Orders& out) {
             if (d > 1 && (minefield || ledger.rank(ledger.owner(a.id)) > 1 || flights.count(a.id))) continue;
             if (d > 1 && (side < 0 || map.ant_component(v.seat(), a.tile) != side ||
                 d > (stranded ? 8 : a.type == Type::Combat ? 4 : 1))) continue;
+            // Phase 20: in coordinated team play a Worker leaves an empty enemy Worker alone (team_worker_fights).
+            if (spare_workers && a.type != Type::Combat && e.type == Type::Worker && !e.holding) continue;
             const bool intercept = a.type == Type::Combat && d <= 1 && e.type == Type::Thief;
             if (a.holding || a.carried_points || (!a.idle() && !(intercept && a.takes_orders())) || v.has_pending_path(a.id) ||
                 members[a.id].action == Action::Heal || ready.size() >= profile.max_ants_per_command) continue;
@@ -479,9 +508,12 @@ bool CommanderBot::State::hunt(const BotView& v, Orders& out) {
         for (const auto& other : v.others()) {
             if (other.team != v.ally() && other.tile.chebyshev_dist(e.tile) <= 3) enemy += strength(other);
         }
+        // Phase 20: allied fighters beside the prey join the odds, and their prey goes first.
+        const bool joint = team_on(v) && ally_strength(v, e.tile, 1) > 0;
+        if (team_on(v)) friendly += ally_strength(v, e.tile, static_cast<int32_t>(params.team_focus_radius));
         if (!adjacent && friendly < enemy) continue;
         const int cost = 10 * centroid(ready).chebyshev_dist(e.tile) + 30 * e.hp -
-            (adjacent ? 500 : 0) - (stranded && e.type == Type::Thief ? 60 : 0);
+            (adjacent ? 500 : 0) - (stranded && e.type == Type::Thief ? 60 : 0) - (joint ? 40 : 0);
         if (cost >= best) continue;
         best = cost;
         prey = &e;
@@ -691,7 +723,8 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
         for (const auto* a : fighters) {
             if (a->takes_orders()) distance = std::min(distance, a->tile.chebyshev_dist(e.tile));
         }
-        const int cost = (attacking_squad(e.id, fighters) ? -10000 : 0) + 10 * distance + 20 * e.hp - (e.holding ? 60 : 0);
+        const int joint = team_on(v) && ally_strength(v, e.tile, 1) > 0 ? 40 : 0;   // Phase 20: the ally's victim first
+        const int cost = (attacking_squad(e.id, fighters) ? -10000 : 0) + 10 * distance + 20 * e.hp - (e.holding ? 60 : 0) - joint;
         if (cost < best) {
             best = cost;
             prey = &e;
@@ -830,7 +863,8 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
             victim = &e;
             break;
         }
-        const int cost = brawl ? 10 * center.chebyshev_dist(e.tile) + 30 * e.hp : anchor.chebyshev_dist(e.tile);
+        int cost = brawl ? 10 * center.chebyshev_dist(e.tile) + 30 * e.hp : anchor.chebyshev_dist(e.tile);
+        if (!brawl && team_on(v) && ally_strength(v, e.tile, 1) > 0) cost -= 3;   // Phase 20: the ally's victim first
         if (!brawl && e.id == target && cost <= fight.contact) {
             victim = &e;
             best = -1;
@@ -845,6 +879,8 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
         phase = SquadPhase::Withdraw;
         return false;
     }
+    // Phase 20: never dive one against two while an allied fighter is near; fight beside it.
+    if (!brawl && team_on(v) && team_focus(v, out, fighters, *victim)) return true;
     const int32_t distance = lead.chebyshev_dist(victim->tile);
     if (brawl && distance > fight.contact && victim->state == sim::UnitState::Walking) {
         const Tile approach{center.x + (victim->tile.x - center.x) / 2, center.y + (victim->tile.y - center.y) / 2};

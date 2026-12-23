@@ -69,6 +69,19 @@ constexpr CommanderKnob kKnobs[] = {
     {"cutoff_min_tick", &P::cutoff_min_tick, 100000},
     {"cutoff_min_gain", &P::cutoff_min_gain, 1000},
     {"cutoff_threat_radius", &P::cutoff_threat_radius, 20},
+    // Phase 20 team coordination and the early rush guard.
+    {"team_coord", &P::team_coord, 1},
+    {"team_yield_percent", &P::team_yield_percent, 1000},
+    {"team_pile_crowd", &P::team_pile_crowd, 10},
+    {"team_defend_radius", &P::team_defend_radius, 40},
+    {"team_focus_radius", &P::team_focus_radius, 20},
+    {"team_assist_reach", &P::team_assist_reach, 20},
+    {"team_worker_fights", &P::team_worker_fights, 1},
+    {"rush_guard", &P::rush_guard, 1},
+    {"rush_window_ticks", &P::rush_window_ticks, 100000},
+    {"rush_radius", &P::rush_radius, 40},
+    {"rush_line_radius", &P::rush_line_radius, 10},
+    {"rush_defenders", &P::rush_defenders, 5},
 };
 
 constexpr const char* kStyleNames[] = {"auto", "balanced", "raider", "eco", "powerup", "siege", "thief"};
@@ -266,6 +279,8 @@ void CommanderBot::State::assess_food(const BotView& v) {
     }
     // Short-handed crews cannot afford to leave a reachable route unused.
     if (opening_crew <= 4 && map.piles().size() > 2) limits.clear();
+    // Phase 20: leave the piles the ally works from nearer to it.
+    if (team_on(v)) team_food(v);
     harvest.set_pile_limits(limits);
 }
 
@@ -379,6 +394,7 @@ void CommanderBot::State::command(const BotView& v) {
                 e.tile.chebyshev_dist(hill.raid) <= 8;
         }));
     if (danger) defend_until = std::max(defend_until, v.tick() + params.defend_ticks);
+    const bool rush = rushing(v) && !danger;
     const bool blocked = fire.x >= 0 || mine.x >= 0;
     const bool empty = v.piles().empty();
     CommanderPlan::Scores scores{
@@ -412,7 +428,7 @@ void CommanderBot::State::command(const BotView& v) {
             if (escort.x >= 0 && earliest_enemy_contact_ticks(v, escort, 60) <= 60) budget.fighters = 2;
             break;
         case ColonyGoal::Defend:
-            budget.fighters = danger ? 3u : 2u;
+            budget.fighters = danger ? 3u : rush ? params.rush_defenders : 2u;
             if (danger) {
                 const auto site = choke(v);
                 if (site.x >= 0) {

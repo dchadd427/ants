@@ -75,6 +75,20 @@ struct CommanderParams {
     uint32_t cutoff_min_tick{900};          // no Bomber Cut-Off before this tick: the opening economy comes first
     uint32_t cutoff_min_gain{50};           // the Cut-Off playbook needs a cut worth this % detour (a full cut counts 1000)
     uint32_t cutoff_threat_radius{5};       // a Bomber on a cut aborts home when an enemy Combat Ant comes this close
+    // Phase 20 (#683): 2v2 team coordination (commander_team.cpp). It acts only when the seat has an ally.
+    uint32_t team_coord{1};                 // 1: de-conflict food and power-ups, defend the ally's hill, fight beside the ally
+    uint32_t team_yield_percent{80};        // leave a pile to the ally working it when its walk is at most this % of ours
+    uint32_t team_pile_crowd{3};            // a pile this many allied ants work gets one of ours at most
+    uint32_t team_defend_radius{18};        // own Combat and Fire Ants this close to a raid on the ally's hill answer it
+    uint32_t team_focus_radius{5};          // allied fighters this close to a fight count toward its odds
+    uint32_t team_assist_reach{10};         // a Worker helps an ally's melee from this close at most (10: Phase 19)
+    uint32_t team_worker_fights{0};         // 1: Workers still brawl empty enemy Workers at shared piles (Phase 19)
+    // Phase 20 (#683): early rush guard. It acts in duels and teams alike.
+    uint32_t rush_guard{1};                 // 1: watch for an early Combat or Thief rush on our hill or food line
+    uint32_t rush_window_ticks{3600};       // a rush is early until this tick
+    uint32_t rush_radius{14};               // an enemy closing in on our hill this close is rushing
+    uint32_t rush_line_radius{3};           // or this close to the walk between our hill and our busiest pile
+    uint32_t rush_defenders{2};             // fighters the guard keeps home; Workers keep harvesting
 
     static CommanderParams for_level(Level level) noexcept;
 };
@@ -115,11 +129,15 @@ struct CommanderStats {
     uint64_t playbook_switches{}, playbook_stalls{}, enemy_fires{}, cutoff_bombs{}, cheerio_holds{};
     // Phase 19: looks a Fire Ant held for its escort, Fire Ants and Bombers pulled back from a threat.
     uint64_t fire_escort_waits{}, fire_retreats{}, cutoff_aborts{};
+    // Phase 20: piles and power-ups left to the ally, answers to a raid on the ally's hill, fights the squad
+    // left to regroup beside an ally, early rushes seen and the blows that punished them.
+    uint64_t team_yields{}, team_hat_yields{}, ally_defenses{}, team_regroups{}, rushes{}, rush_punishes{};
     auto counters() const noexcept {
         return std::tie(peak_releases_1200, reflex_releases, retaliations, tunnel_breaks, hill_point_clicks,
                         owner_flips, goal_switches, solo_engagements, simultaneous_violations, bomber_idle, bomber_samples,
                         drown_strikes, drown_aims, idle_rejoins, playbook_switches, playbook_stalls, enemy_fires,
-                        cutoff_bombs, cheerio_holds, fire_escort_waits, fire_retreats, cutoff_aborts);
+                        cutoff_bombs, cheerio_holds, fire_escort_waits, fire_retreats, cutoff_aborts,
+                        team_yields, team_hat_yields, ally_defenses, team_regroups, rushes, rush_punishes);
     }
 };
 

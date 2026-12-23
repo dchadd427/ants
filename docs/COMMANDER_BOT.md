@@ -2,6 +2,71 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 20 2v2 team coordination and early rush guard
+
+**TL;DR** Issue #683 adds 2v2 team coordination (`src/ants_ai/commander_team.cpp`, `team_coord=1`) and an early rush guard (`rush_guard=1`) to CommanderBot. In 2v2 teams (`--teams 0+2`, 120 games across the six shipped Score maps against `standard:hard`), CommanderBot rose from **58.0/120 (48.3%, avg team score 2,172 vs 2,154)** to **60.0/120 (50.0%, avg team score 2,239 vs 2,173, +49 net pts/game)**. In 1v1 Score duels (180 games across nine maps), win rate against `rusher:hard` jumped from **109.5/180 (60.8%)** to **117.0/180 (65.0%, +4.2 pp)** — with HELLRAISER rising from 55.0% to 92.5% — while holding **91.0/180 (50.6%)** against the Phase 19 baseline and **102.5/180 (56.9%)** against `standard:hard` (up from 102.0/180, 56.7%). Both features are on by default and exposed in `CommanderParams`, `bot_arena`, and `tools/league.py`.
+
+### 2v2 team coordination (`commander_team.cpp`, active only with an ally)
+
+- **Food de-confliction (`team_food`).** When an ally is already working a pile with no enemy present and the ally's walk is at most `team_yield_percent` (default 80%) of ours, CommanderBot yields that pile (`team_yields`) so both teammates do not race the same harvest route. If `team_pile_crowd` (default 3) or more allied ants are working a pile, CommanderBot caps its own crew there at 1. We always keep at least one open pile.
+- **Power-up de-confliction (`ally_claims`).** When an allied Worker within 6 tiles is nearer to a power-up hat (lower seat breaks ties), CommanderBot yields the hat (`team_hat_yields`) instead of sending a second Worker to race it.
+- **Ally hill defense (`ally_defense`).** When an enemy Combat Ant or Thief raids the ally's hill while our own hill is quiet, free Combat and Fire Ants within `team_defend_radius` (default 18) answer the raid (`ally_defenses`) once combined friendly strength matches the raiders.
+- **Joint focus and regrouping (`team_focus`, `hunt`, `pursue`, `combat`).** Allied fighters within `team_focus_radius` (default 5) count toward local engagement odds, and enemies already engaged by an ally are prioritized first. If a squad would dive outnumbered while an allied Combat Ant is nearby, it regroups onto the ally instead (`team_regroups`).
+- **Harvest-preserving micro (`assist`, `control`, `contact`, `hunt`).** In coordinated team play, Workers only assist an ally's melee within `team_assist_reach` (default 10) and leave empty enemy Workers at shared piles alone (`team_worker_fights=0`) so harvesting keeps running.
+
+### Early rush guard (`watch_rush`, `punish_rush`, duels and teams)
+
+- Before `rush_window_ticks` (default 3,600 ticks / 3 minutes), an enemy Combat Ant or Thief closing in on our hill within `rush_radius` (default 14) or standing within `rush_line_radius` (default 3) of the walk to our busiest pile triggers `rushes` and immediately replans (`next_plan = 0`) into `ColonyGoal::Defend` with `rush_defenders` (default 2) fighters.
+- `punish_rush` strikes detected rushers near home with Combat Ants (and adjacent bystanders against a Thief) whenever local strength outweighs the enemy (`rush_punishes`), while Workers keep harvesting.
+
+### New knobs
+
+| Knob | Default | League range | What it does |
+| --- | ---: | --- | --- |
+| `team_coord` | 1 | 0/1 | Master switch for 2v2 team coordination (only acts with an ally) |
+| `team_yield_percent` | 80 | 40-120 | Yield a pile the ally works when the ally's walk is at most this % of ours |
+| `team_pile_crowd` | 3 | 0-6 | Cap our crew to 1 when this many allied ants work a pile |
+| `team_defend_radius` | 18 | 6-30 | Own Combat and Fire Ants this close answer a raid on the ally's hill |
+| `team_focus_radius` | 5 | 2-12 | Allied fighters this close count toward local combat odds |
+| `team_assist_reach` | 10 | 2-14 | Max distance a Worker leaves harvesting to assist an ally's melee |
+| `team_worker_fights` | 0 | 0/1 | 1 restores Phase 19 Worker brawling against empty enemy Workers in team play |
+| `rush_guard` | 1 | 0/1 | Master switch for early rush detection and punishment |
+| `rush_window_ticks` | 3600 | 1200-7200 | Early-game window during which rush detection is active |
+| `rush_radius` | 14 | 6-24 | Distance from our hill at which a closing Combat Ant or Thief is a rusher |
+| `rush_line_radius` | 3 | 1-6 | Distance from our busiest food line that triggers the rush guard |
+| `rush_defenders` | 2 | 1-4 | Fighters held on Defend while a rush is active |
+
+The Arena reports `team_yields`, `team_hat_yields`, `ally_defenses`, `team_regroups`, `rushes` and `rush_punishes` only when nonzero. In `tools/league.py`, `team_*` knobs are gated by `team_coord` and `rush_*` knobs by `rush_guard`.
+
+### Results
+
+All seats Hard, `--no-wall-time`. Phase 19 baseline is `commander+team_coord=0,rush_guard=0:hard`; Phase 20 is `commander:hard`. Points are 1 per win and 0.5 per draw.
+
+**2v2 teams (`--teams 0+2`, six shipped Score maps, seeds 1-10 on both team seat pairs, 120 games per build):**
+
+| Build | W-D-L | Points | Avg team score (Cmd vs Std) | Net score diff | Phase 20 counters |
+| --- | --- | ---: | --- | ---: | --- |
+| Phase 19 baseline | 57-2-61 | 58.0 / 120 (48.3%) | 2,172 vs 2,154 | +17 | all 0 |
+| Phase 20 default | **59-2-59** | **60.0 / 120 (50.0%)** | **2,239 vs 2,173** | **+66** | yields 468, hats 96, ally def 533, regroups 7, rushes 315, punishes 3,245 |
+
+Per-map 2v2 highlights: TINY 37.5% -> 42.5% (+179 avg pts), SMALL 25.0% -> 30.0%, ISLANDS 10.0% -> 15.0%, TREASURE 50.0% -> 52.5% (+201 avg pts), GAUNTLET net score +79 -> +225.
+
+**1v1 Score duels (nine Score maps, seeds 1-10 rotated, 180 games per row):**
+
+| Matchup | Phase 19 baseline | Phase 20 default | Delta |
+| --- | ---: | ---: | ---: |
+| vs `rusher:hard` | 109.5 / 180 (60.8%, avg +157) | **117.0 / 180 (65.0%, avg +186)** | **+4.2 pp** (HELLRAISER 55.0% -> 92.5%) |
+| vs Phase 19 baseline | — | **91.0 / 180 (50.6%, avg +8)** | **+0.6 pp** |
+| vs `standard:hard` | 102.0 / 180 (56.7%, avg +118) | **102.5 / 180 (56.9%, avg +100)** | **+0.2 pp** |
+
+### Checks
+
+- Five new `test_ai` cases (P20.1-P20.5) covering defaults/names, allied pile yielding, ally hill defense (and prioritizing own hill under threat), skipping empty enemy Worker brawls in team play, and early rush detection/punishment while Workers keep harvesting. Full `test_ai` suite passed **835/835** (939,818 assertions, 0 failed).
+- MSVC Release `/WX` builds `ants_ai`, `test_ai`, and `bot_arena` with 0 warnings.
+- WSL GCC 13 (`-std=c++20 -Wall -Wextra -Werror -Wconversion -Wsign-conversion -Wshadow -Wpedantic -Woverlength-strings`) checks all modified/added C++ files with 0 warnings.
+- `--repeat 2 --replay-check` passed on 2v2 (`TINY,SMALL,TREASURE`, seeds 1-3, 9 matches x2) and 1v1 vs `rusher:hard` (`TINY,SMALL,GAUNTLET,TREASURE`, seeds 1-3 rotated, 24 matches x2).
+- `py tools/league.py --smoke` passed all 9 checks (122 games in 14 s).
+
 ## Phase 19 escorted Fire Base-Burn, safer Bomber Cut-Off and an active league search
 
 **TL;DR** Issue #681 fixes the three reasons League Run #3 (88,272 games) rated full `playbooks=1` candidates at 1458-1490 Elo, below champion_0 at 1500. (1) A Fire Ant no longer walks alone onto the enemy's half. It waits for a Combat Ant escort or a clear route, and it pulls back when a fighter closes in. (2) Bomber Cut-Off waits for the opening economy, needs a high-value chokepoint, never runs while we contest food or defend, and aborts home when an enemy Combat Ant threatens the Bomber. (3) `tools/league.py` now turns `playbooks` (or `cheerio_situational`) on whenever a mutation changes one of its knobs, so the search stops wasting children on no-op mutations. In 360 Score duels against champion_0, `playbooks=1` went from 175.0 (48.6%) to 180.5 (50.1%), which closes the gap to a tie without beating it. Commander losses fell about 12%. Defaults (`playbooks=0`) stay byte-identical to Phase 16/17/18.

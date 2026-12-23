@@ -122,12 +122,30 @@ SPACE = {
     "cutoff_min_tick": (0, 3600, 150),
     "cutoff_min_gain": (0, 1000, 25),
     "cutoff_threat_radius": (0, 12, 1),
+    # Phase 20 2v2 team coordination and early rush guard.
+    "team_coord": (0, 1, 1),
+    "team_yield_percent": (40, 120, 10),
+    "team_pile_crowd": (0, 6, 1),
+    "team_defend_radius": (6, 30, 2),
+    "team_focus_radius": (2, 12, 1),
+    "team_assist_reach": (2, 14, 2),
+    "team_worker_fights": (0, 1, 1),
+    "rush_guard": (0, 1, 1),
+    "rush_window_ticks": (1200, 7200, 600),
+    "rush_radius": (6, 24, 2),
+    "rush_line_radius": (1, 6, 1),
+    "rush_defenders": (1, 4, 1),
 }
 # On/off switches: a mutation flips them (15% of the times one is drawn) instead of stepping.
-FLAGS = {"cheerio_reserve", "playbooks", "cheerio_situational"}
+FLAGS = {"cheerio_reserve", "playbooks", "cheerio_situational", "team_coord", "team_worker_fights", "rush_guard"}
 # A knob that only acts under a switch turns the switch on when a mutation changes it (#681): otherwise a
 # mutated playbook or situational-reserve knob is a no-op while its switch is 0 and the search wastes the child.
-GATED_BY = {"playbooks": ("playbook_", "fire_", "cutoff_"), "cheerio_situational": ("cheerio_tight_margin", "cheerio_threat_radius")}
+GATED_BY = {
+    "playbooks": ("playbook_", "fire_", "cutoff_"),
+    "cheerio_situational": ("cheerio_tight_margin", "cheerio_threat_radius"),
+    "team_coord": ("team_",),
+    "rush_guard": ("rush_",),
+}
 
 
 def gate_switches(child: dict, changed: set) -> dict:
