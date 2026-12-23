@@ -64,7 +64,9 @@ On the 8-thread Windows desktop, `--benchmark` played 80 full-length Commander v
 
 - Commander vs Standard Score duels and 187 duels on the shipped maps, Score 2v2, Commander at Medium and Easy, and Standard self-play in Score and 187 all match Phase 16 byte for byte. That covers six JSON reports and 96 games. The same holds with `--params tools/league_hof/champion_0.json` and with every default spelled out as `commander+K=V`, which matched every hash and score.
 - Three new `test_ai` cases cover the defaults, setting knobs by name with refusal of bad keys and values, style names, and the 125% lead rule against the old 5/4 integer rule.
-- MSVC Release built `bot_arena` and `test_ai` with `/WX` and zero warnings. The changed C++ was audited for `-Wconversion` and `-Wsign-conversion`. The knob values are `uint32_t`, they are compared after explicit `static_cast<int>` or `int64_t` casts, and the lead rule uses `uint64_t` products.
+- MSVC Release built `bot_arena` and `test_ai` with `/WX` and zero warnings, and the full suite passed (821 cases). GCC 13 built both targets from an LF tree with `-Werror -Wconversion -Wsign-conversion -Wshadow -Wpedantic` and zero warnings. Its Score and 187 duel reports match the MSVC Phase 16 reports byte for byte (66 games).
+- GCC found a Phase 16 test that looped over `mine()` of a temporary `BotView`. That reference dangles in C++17. The test now names the view first.
+- The eight mutant specs that touch the changed files give the same `--check` result before and after this change. Their anchors that fail had already drifted on this branch, in files this phase did not touch.
 
 ### League standings
 

@@ -1226,7 +1226,8 @@ void run_commander_tests() {
         ASSERT_TRUE(gate.queued() == std::vector<uint32_t>{scene.queued});
         // The blocker leaves and the queued ant walks in on its own: a click on the
         // nearer carrier would only be redirected to the ring behind it.
-        for (const auto& a : BotView::build(scene.sim, 0, &map).mine())
+        const auto before = BotView::build(scene.sim, 0, &map);   // (a named view: the range of a temporary's member would dangle)
+        for (const auto& a : before.mine())
             if (a.tile == map.hill(0).entrance) scene.sim.reset_unit_for_scenario(a.id, sim::AntType::Worker, {40, 40});
         scene.sim.apply_command(command_of(CommandType::GroupMove, 0, {scene.queued}, map.hill(0).entrance.x, map.hill(0).entrance.y));
         for (int i = 0; i < 30; ++i) {
