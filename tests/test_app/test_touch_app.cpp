@@ -462,7 +462,7 @@ void test_tap_is_the_click() {
 }
 
 void test_touch_tools() {
-    group("tools", "pan, nearby selection, paint and thumb placement");
+    group("tools", "pan, viewport selection, paint and thumb placement");
     Match m;
     if (!m.ok) return check(false, "the match is up");
     Application& app = m.app();
@@ -478,13 +478,25 @@ void test_touch_tools() {
     const auto old = app.renderer().camera().x;
     hand.drag(a, b);
     check(app.renderer().camera().x > old && s.sink.commands.empty(), "unarmed drag moves camera only");
+    const auto combat = s.place(sim::AntType::Combat, 0, 14, 0);
+    const auto fire = s.place(sim::AntType::Fire, 0, 7, -2);
+    const auto swimmer = s.place(sim::AntType::Swimmer, 0, 8, 2);
+    const auto thief = s.place(sim::AntType::Thief, 0, 9, -2);
+    const auto outside = s.place(sim::AntType::Worker, 0, 32, 0);
+    app.sim().tick();
     s.look();
     const Pt worker = s.on_ant(s.worker);
+    check(s.ant(combat) && s.on_ant(combat).x > worker.x + 6 * 32 &&
+          s.ant(outside) && s.on_ant(outside).x >= view.x + view.w, "distant and off-screen fixtures");
     hand.tap(worker);
+    check(app.hud().is_ant_selected(s.worker) && !app.hud().is_ant_selected(s.bomber), "first tap selects one ant");
     hand.tap(worker);
     check(app.hud().is_ant_selected(s.worker) && app.hud().is_ant_selected(s.second) &&
-          !app.hud().is_ant_selected(s.bomber) && !app.hud().is_ant_selected(s.foe) &&
-          s.sink.commands.empty(), "double tap selects nearby own workers without orders");
+          app.hud().is_ant_selected(s.bomber) && app.hud().is_ant_selected(combat) &&
+          app.hud().is_ant_selected(fire) && app.hud().is_ant_selected(swimmer) &&
+          app.hud().is_ant_selected(thief) && !app.hud().is_ant_selected(outside) &&
+          !app.hud().is_ant_selected(s.foe) && s.sink.commands.empty(),
+          "double tap selects all six own classes in view without orders");
     hand.tap(s.on_ant(s.bomber));
     hand.tap(hand.pill(true));
     hand.down(1, a);

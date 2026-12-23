@@ -224,7 +224,7 @@ The gestures of a touch screen, and why they have these numbers, are described i
 | **Right click** | Hold without moving (a ring closes, the phone buzzes where it can); lift to release | Right click (the game acts at the release); on the minimap: send the selected ants there |
 | **Rubber band** | Tap Box Select, then drag | Left drag |
 | **Paint** | Tap Paint with Bombers, Fire Ants or Swimmers selected, then drag | Right drag |
-| **Select nearby** | Double-tap your ant for visible ants of the same class within six tiles | Group selection |
+| **Select all in view** | Double-tap one of your ants to select all your living ants on screen, across all classes | Group selection |
 | **Minimap** | Touch and move | Hold Left Button on Minimap |
 | **Move the map** | Drag with one or two fingers | The edge scroll (the map follows the fingers) |
 | **Zoom** | Pinch with two fingers | The wheel (the same levels, towards the fingers' middle point) |

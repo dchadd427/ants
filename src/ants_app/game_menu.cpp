@@ -91,7 +91,7 @@ constexpr std::array<SectionName, 5> kSections = {{
 constexpr std::array<ControlLine, 6> kMouse = {{{"Left click", "Select, order", false}, {"Right click", "Special order, move", false}, {"Drag", "Rubber band", false}, {"Wheel", "Zoom", false},
                                                   {"Middle button", "Reset zoom", false}, {"Screen edge", "Scroll the map", false}}};
 constexpr std::array<ControlLine, 4> kMouseWatch = {{{"Wheel", "Zoom", false}, {"Middle button", "Reset zoom", false}, {"Screen edge", "Scroll the map", false}, {"Minimap", "Move the view", false}}};
-constexpr std::array<ControlLine, 7> kTouch = {{{"Tap", "Select or order", false}, {"Hold, then lift", "Right click", false}, {"Drag", "Pan map", false}, {"Double tap", "Nearby same class", false}, {"Box Select / Paint", "Next drag", false}, {"Hold button", "Lock, tap to exit", false}, {"Pinch", "Zoom", false}}};
+constexpr std::array<ControlLine, 7> kTouch = {{{"Tap", "Select or order", false}, {"Hold, then lift", "Right click", false}, {"Drag", "Pan map", false}, {"Double tap", "All yours in view", false}, {"Box Select / Paint", "Next drag", false}, {"Hold button", "Lock, tap to exit", false}, {"Pinch", "Zoom", false}}};
 constexpr std::array<ControlLine, 3> kTouchWatch = {{{"Two fingers", "Move the map", false}, {"Pinch", "Zoom", false}, {"Minimap", "Move the view", false}}};
 constexpr std::array<ControlLine, 10> kKeys = {{{"Esc", "Deselect; then this menu", false}, {"Enter", "Send chat", true}, {"Ctrl|A", "Select all ants", true},
                                                   {"Ctrl|H", "Home hill", true}, {"Ctrl|N|~/|P", "Next / previous ant", true}, {"Ctrl|S", "Stop", true}, {"Ctrl|L", "Health marks", false},

@@ -14,7 +14,7 @@ guide on the game page (Touch & Mobile) says it to the player. A touch screen on
 | 1, on the minimap, a button, a dialog, any other screen | **Touch** | the press at once, as a mouse (nothing to wait for); a finger that rests on the minimap turns it into a right click there ("send the selected ants there") | 450 ms |
 | 2, on the map view | **Pan and pinch** | the map follows the middle point; the fingers' distance picks a level of the wheel's list, towards the middle point | hysteresis 0.15 of a step, a span under 3 slops counts as 3 (at the start and afterwards: fingers that touch zoom nothing) |
 
-Tap an own ant to select it. Tap the same ant again within 320 ms to select visible own ants of that class within six tiles, measured from the tapped ant in world space. Ground, food and enemy taps use the existing order rules.
+Tap one of your ants to select it. Tap the same ant again within 320 ms to select all your living ants in the current camera view, regardless of class or distance. Ants outside the view stay unselected. Ground, food and enemy taps use the existing order rules.
 
 Tap **Box Select** for one rubber-band drag. **Paint** appears for a selection of Bombers, Fire Ants or Swimmers of a single class and uses the existing special-order preview and tile validation. Hold either pill for 400 ms to lock it with a gold ring. Tap it again to pan. A tap on the map leaves the tool armed. A second finger cancels a drag before zooming. A stationary map hold issues a right click only in Pan mode.
 

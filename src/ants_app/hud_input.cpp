@@ -764,18 +764,13 @@ uint32_t HUD::touch_select_ant(const sim::SimulationEngine& sim, const ViewportC
     const auto& world = world_of(sim);
     const auto view = layout_.view();
     const auto* hit = pick_ant_at(world, camera.world_x_at(x - view.x), camera.world_y_at(y - view.y));
-    if (!hit || hit->player_id != local_player_id_) return 0;
+    if (!hit || hit->player_id != local_player_id_ || hit->hp == 0 || hit->frozen) return 0;
     is_dragging_ = false;
-    const bool nearby = previous == hit->id && selected_ant_id_ == hit->id && selected_ant_ids_.size() == 1;
+    const bool double_tap = previous == hit->id && selected_ant_id_ == hit->id && selected_ant_ids_.size() == 1;
     select_ant(hit->id, false);
-    if (nearby) {
-        constexpr int32_t radius = 6 * TILE_SIZE;
+    if (double_tap) {
         for (const auto& ant : world.ants) {
-            if (ant.id == hit->id || ant.player_id != local_player_id_ || ant.type != hit->type ||
-                !health::ant_drawn(world, local_player_id_, ant)) continue;
-            const int32_t dx = ant.px - hit->px;
-            const int32_t dy = ant.py - hit->py;
-            if (dx * dx + dy * dy > radius * radius) continue;
+            if (ant.id == hit->id || ant.player_id != local_player_id_ || ant.hp == 0 || ant.frozen) continue;
             if (ant.px < camera.world_x_at(0) || ant.px >= camera.world_x_at(view.w) ||
                 ant.py < camera.world_y_at(0) || ant.py >= camera.world_y_at(view.h)) continue;
             selected_ant_ids_.push_back(ant.id);
