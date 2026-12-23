@@ -84,6 +84,15 @@ function mountSettingsModal({ displays, initialSettings, iniPath }) {
   ]) {
     ensureNode(id);
   }
+  for (const mode of ['simple', 'advanced']) {
+    const btn = ensureNode(mode, 'button');
+    btn.classList.add('seg-btn');
+    btn.dataset.value = mode;
+    ensureNode('setVideoView').appendChild(btn);
+  }
+  for (const key of Object.keys(settingsIni.videoPreset('high'))) {
+    ensureNode('video-' + key).parentElement = { style: {} };
+  }
   const modeGroup = ensureNode('setDisplayModeGroup');
   for (const mode of ['windowed', 'borderless', 'fullscreen']) {
     const btn = new SelectNode(`mode_${mode}`, 'button');
@@ -100,6 +109,7 @@ function mountSettingsModal({ displays, initialSettings, iniPath }) {
     },
     addEventListener: () => {},
   };
+  modalsWin.AntsSettingsIni = settingsIni;
   modalsWin.window = modalsWin;
   vm.runInNewContext(modalsSrc, modalsWin);
 
@@ -240,6 +250,16 @@ test('Settings modal switches (Native) marker live when changing #setMonitor and
     });
 
     await h.ctrl.openSettingsModal('video');
+    const shadows = h.$('video-shadows');
+    assert.equal(shadows.parentElement.style.display, 'none');
+    assert.notEqual(h.$('video-visual_style').parentElement.style.display, 'none');
+    h.$('advanced').click();
+    assert.equal(shadows.parentElement.style.display, '');
+    assert.equal(h.$('advanced').getAttribute('aria-pressed'), 'true');
+    const before = shadows.value;
+    h.$('simple').click();
+    assert.equal(shadows.parentElement.style.display, 'none');
+    assert.equal(shadows.value, before);
     const resSelect = h.$('setResolution');
     const monSelect = h.$('setMonitor');
 

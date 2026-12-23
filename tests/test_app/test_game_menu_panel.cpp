@@ -313,6 +313,11 @@ int test_menu_panel(int& checks) {
         const std::vector<Item> vlist = rig.items();
         check(find_item(vlist, Part::Word, gm::kDisplayMode, 0) != nullptr && find_item(vlist, Part::Word, gm::kDisplayMode, 1) != nullptr && find_item(vlist, Part::Word, gm::kDisplayMode, 2) != nullptr,
               "Video: Display mode has Windowed, Borderless, Fullscreen");
+        check(!find_item(vlist, Part::Word, gm::kGraphicsQuality, 3), "Simple only offers standard presets");
+        const Item* advanced = find_item(vlist, Part::Word, GameMenuPanel::kVideoView, 1);
+        check(advanced != nullptr, "Video offers Advanced controls");
+        if (advanced) click(rig.panel, advanced->rect);
+        check(rig.host.sets.empty(), "Changing views leaves the graphics settings alone");
         bool saw_quality = find_item(vlist, Part::Word, gm::kGraphicsQuality, 0) != nullptr;
         bool saw_custom = find_item(vlist, Part::Word, gm::kGraphicsQuality, 3) != nullptr;
         bool saw_shadows = find_item(vlist, Part::Word, gm::kShadows, 0) != nullptr;

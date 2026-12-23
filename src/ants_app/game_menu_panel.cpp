@@ -452,7 +452,24 @@ void GameMenuPanel::build_sections() {
     sections_ = game_menu::sections_for(watching_);
 }
 
+std::vector<const game_menu::Row*> GameMenuPanel::panel_rows(game_menu::Section section) const {
+    auto rows = game_menu::rows_for(section, watching_, false);
+    if (section != game_menu::Section::Video) return rows;
+    static constexpr game_menu::Row view{kVideoView, "video_view", game_menu::Section::Video,
+        game_menu::Kind::Choice, 0, 1, 0, 0, "Graphics Controls", "", "Simple|Advanced"};
+    if (!advanced_video_) {
+        rows.erase(std::remove_if(rows.begin(), rows.end(), [](const game_menu::Row* row) {
+            return row->id == game_menu::kShadows || row->id == game_menu::kTerrainDetail ||
+                   row->id == game_menu::kLighting || row->id == game_menu::kParticles ||
+                   row->id == game_menu::kAntSheen || row->id == game_menu::kResolutionScale;
+        }), rows.end());
+    }
+    rows.insert(std::find(rows.begin(), rows.end(), game_menu::find_row(game_menu::kGraphicsQuality)), &view);
+    return rows;
+}
+
 void GameMenuPanel::open(bool watching) {
+    advanced_video_ = host_.get(game_menu::kGraphicsQuality) == 3;
     watching_ = watching;
     build_sections();
     open_ = true;
@@ -580,7 +597,7 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
     }
     {
         bool first = true;
-        for (const game_menu::Row* row : game_menu::rows_for(section, watching_, false)) {
+        for (const game_menu::Row* row : panel_rows(section)) {
             // what the row needs at its right, to know how much room the words of its hint have
             std::vector<int32_t> word_w;
             int32_t control_w = 0;
@@ -598,6 +615,8 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
                     words.push_back(all.substr(pos, bar - pos));
                     pos = bar + 1;
                 }
+                if (row->id == game_menu::kGraphicsQuality && !advanced_video_ && host_.get(row->id) != 3)
+                    words.resize(3);
                 const int32_t min_choice_w = words.size() >= 5u ? 38 : (words.size() >= 4u ? 48 : 56);
                 const int32_t pad_choice_w = words.size() >= 5u ? 14 : (words.size() >= 4u ? 18 : 26);
                 for (const std::string& w : words) {
@@ -667,7 +686,7 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
                     break;
                 }
                 case game_menu::Kind::Choice: {
-                    const int now = host_.get(id);
+                    const int now = id == kVideoView ? static_cast<int>(advanced_video_) : host_.get(id);
                     int32_t x = right;
                     for (size_t i = words.size(); i-- > 0;) {
                         x -= word_w[i];
@@ -953,7 +972,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
     }
     {
         bool first = true;
-        for (const game_menu::Row* row : game_menu::rows_for(section, watching_, false)) {
+        for (const game_menu::Row* row : panel_rows(section)) {
             std::vector<int32_t> word_w;
             int32_t control_w = 0;
             std::vector<std::string> words;
@@ -970,6 +989,8 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                     words.push_back(all.substr(pos, bar - pos));
                     pos = bar + 1;
                 }
+                if (row->id == game_menu::kGraphicsQuality && !advanced_video_ && host_.get(row->id) != 3)
+                    words.resize(3);
                 const int32_t min_choice_w = words.size() >= 5u ? 38 : (words.size() >= 4u ? 48 : 56);
                 const int32_t pad_choice_w = words.size() >= 5u ? 14 : (words.size() >= 4u ? 18 : 22);
                 for (const std::string& w : words) {
@@ -1082,7 +1103,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                     break;
                 }
                 case game_menu::Kind::Choice: {
-                    const int now = host_.get(id);
+                    const int now = id == kVideoView ? static_cast<int>(advanced_video_) : host_.get(id);
                     int32_t x = right;
                     for (size_t i = words.size(); i-- > 0;) {
                         x -= word_w[i];
@@ -1357,6 +1378,11 @@ void GameMenuPanel::fire(const Item& item) {
             select_tab(item.row);
             break;
         case Part::Word: {
+            if (item.row == kVideoView) {
+                advanced_video_ = item.word == 1;
+                break;
+            }
+            if (item.row == game_menu::kGraphicsQuality && item.word == 3) advanced_video_ = true;
             const game_menu::Row* row = game_menu::find_row(item.row);
             if (row == nullptr) break;
             const int value = row->kind == game_menu::Kind::Switch ? (item.word == 1 ? 1 : 0) : item.word;

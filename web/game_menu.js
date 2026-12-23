@@ -239,18 +239,27 @@
             if (row.sec === 'video') state.videoMarks.push(mark);
             group.setAttribute('role', 'radiogroup');
             group.setAttribute('aria-labelledby', labelId);
-            function mark() { var now = read(); for (var i = 0; i < items.length; i++) { var on = values[i] === now; items[i].setAttribute('aria-checked', on ? 'true' : 'false'); items[i].classList.toggle('on', on); } }
+            function mark() {
+                var now = read();
+                if (row.key === 'graphics_quality' && items[3]) show(items[3], state.advancedVideo || now === 3);
+                for (var i = 0; i < items.length; i++) {
+                    var on = values[i] === now;
+                    items[i].setAttribute('aria-checked', on ? 'true' : 'false');
+                    items[i].classList.toggle('on', on);
+                }
+            }
             row.words.forEach(function (word, i) {
                 var b = el('button', 'btn gm-opt', word);
                 b.type = 'button';
                 b.setAttribute('role', 'radio');
                 b.addEventListener('click', function () {
                     write(values[i]);
+                    if (row.key === 'graphics_quality' && i === 3) state.advancedVideo = true;
                     if (row.sec === 'video' && state) {
                         state.videoMarks.forEach(function (refresh) { refresh(); });
                         if (state.refreshRes) state.refreshRes(false);
                     } else mark();
-                    if (page.onSettingChanged) page.onSettingChanged(row.key, values[i]);
+                    if (row.key !== 'video_view' && page.onSettingChanged) page.onSettingChanged(row.key, values[i]);
                 });
                 items.push(b);
                 group.appendChild(b);
@@ -405,6 +414,12 @@
             var own = row.page ? PAGE_ROWS[row.key] : null;
             if (row.page && (!own && row.kind !== 'button')) return null;
             if (own && !own.has()) return null;
+            if (row.key === 'video_view') own = {
+                read: function () { return Number(state.advancedVideo); },
+                write: function (v) {
+                    state.advancedVideo = !!v;
+                }
+            };
             var mine = { read: function () { return get(row.id); }, write: function (v) { call('_ants_menu_set', row.id, v, 1); } };
             if (row.kind === 'slider') control = slider(row, id);
             else if (row.kind === 'switch') control = choice(row, id, mine.read, mine.write, [0, 1]);
@@ -500,7 +515,22 @@
                 }
                 return;
             }
-            info.rows.forEach(function (row) { if (row.sec === id) { var line = rowOf(row, ++n); if (line) pane.appendChild(line); } });
+            info.rows.forEach(function (row) {
+                if (row.sec !== id) return;
+                if (row.key === 'graphics_quality') {
+                    if (state.advancedVideo === undefined) state.advancedVideo = get(row.id) === 3;
+                    pane.appendChild(rowOf({ key: 'video_view', sec: 'video', kind: 'choice', label: 'Graphics Controls',
+                        words: ['Simple', 'Advanced'] }, ++n));
+                }
+                var line = rowOf(row, ++n);
+                if (!line) return;
+                if (['shadows', 'terrain_detail', 'lighting', 'particles', 'ant_sheen', 'resolution_scale'].indexOf(row.key) >= 0) {
+                    var refresh = function () { show(line, state.advancedVideo); };
+                    state.videoMarks.push(refresh);
+                    refresh();
+                }
+                pane.appendChild(line);
+            });
         }
 
         function selectTab(id, focus) {
@@ -629,7 +659,7 @@
             stay.type = 'button';
             go.type = 'button';
             stay.addEventListener('click', function () { hideAsk(); });
-            go.addEventListener('click', isReset ? function () { hideAsk(true); call('_ants_menu_do', 6); if (page.resetPagePrefs) page.resetPagePrefs(); if (page.onHotkeysChanged) page.onHotkeysChanged(); info = describe() || info; if (state && state.tab) fillPane(state.tab); say('All settings reset to defaults.'); } : leaveNow);
+            go.addEventListener('click', isReset ? function () { hideAsk(true); state.advancedVideo = false; call('_ants_menu_do', 6); if (page.resetPagePrefs) page.resetPagePrefs(); if (page.onHotkeysChanged) page.onHotkeysChanged(); info = describe() || info; if (state && state.tab) fillPane(state.tab); say('All settings reset to defaults.'); } : leaveNow);
             row.appendChild(stay);
             row.appendChild(go);
             [t, b, n, row].forEach(function (c) { ask.appendChild(c); });

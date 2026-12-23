@@ -274,7 +274,8 @@ function makePage(opts) {
 
 const MATCH_ROWS = JSON.parse(MATCH).rows, WATCH_ROWS = JSON.parse(WATCH).rows;
 const HAS_WEB_RES_ROW = MATCH_ROWS.some((r) => r.key === 'web_resolution');
-const names = (rows, sec) => rows.filter((r) => r.sec === sec).map((r) => r.label);
+const names = (rows, sec) => rows.filter((r) => r.sec === sec)
+    .flatMap((r) => r.key === 'graphics_quality' ? ['Graphics Controls', r.label] : [r.label]);
 
 // ---- the buttons: when they show, where they stand, when they are off ---------------------------------------------------------------------------------------------------
 {
@@ -378,7 +379,7 @@ const names = (rows, sec) => rows.filter((r) => r.sec === sec).map((r) => r.labe
     ok('the version is the page\'s', p.qa('.gm-info').length === 1 && p.q('.gm-info').textContent === 'v0.12.111');
     const drawn = [];
     ['sound', 'video', 'interface', 'controls', 'game'].forEach((s) => { p.tab(s); drawn.push.apply(drawn, p.rows().map((r) => r.name).filter((n) => n !== null)); });
-    expect('every row of the table is drawn once, and nothing else', drawn.slice().sort(), MATCH_ROWS.map((r) => r.label).sort());
+    expect('every row of the table is drawn once, and nothing else', drawn.slice().sort(), MATCH_ROWS.map((r) => r.label).concat('Graphics Controls').sort());
     p.tab('controls');
     ok('the Controls list: the mouse, the gamepad, the keys, controller settings, and a note', p.qa('.gm-gh').map((h) => h.textContent).join() === 'MOUSE,GAMEPAD,KEYS,MAP & CONTROLLER' && p.qa('.gm-krow').length === CONTROLS.mouse.length + CONTROLS.gamepad.length + CONTROLS.keys.length && p.qa('.gm-fine').length === 1 && p.qa('.gm-panel input').length === 3);
     ok('...each group\'s lines are in one grid under its heading (two columns of pairs on a wide panel: both columns have the heading above them)', p.qa('.gm-kgrid').length === 3 && p.qa('.gm-kgrid')[0].children.length === CONTROLS.mouse.length && p.qa('.gm-kgrid')[1].children.length === CONTROLS.gamepad.length && p.qa('.gm-kgrid')[2].children.length === CONTROLS.keys.length);
@@ -553,6 +554,13 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     p.game.calls.length = 0;
     p.tab('video');
     const video = p.qa('[role=radiogroup]');
+    const view = video.splice(1, 1)[0];
+    expect('video view choices', view.children.map((b) => b.textContent), ['Simple', 'Advanced']);
+    const effects = video.slice(3, 9).map((g) => g.parentNode);
+    ok('Simple hides all six effects', effects.every((line) => line.hidden));
+    ok('Simple offers the three standard presets', video[1].children[3].hidden);
+    view.children[1].click();
+    ok('Advanced reveals all effects without editing settings', effects.every((line) => !line.hidden) && !p.game.calls.length);
     const gqFixtureRow = MATCH_ROWS.filter((r) => r.key === 'graphics_quality')[0];
     expect('the Video section: the mouse, Graphics quality, Shadows and Frame rate limit are button groups (the picture\'s shape is a dropdown)', video.map((g) => g.children.map((b) => b.textContent)), [['Locked', 'Free'], gqFixtureRow.words,
         ['Stylized (Classic)', 'Balanced', 'Detailed'], ['Off', 'Low', 'High'], ['Off', 'Low', 'High'],
@@ -595,6 +603,8 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     expect('Shadows Off is row 27, value 0, shown pressed in, and kept at once', [p.game.calls[3], video[3].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 27, 0], ['true', 'false', 'false'], [27, 0, 1]]);
     video[3].children[1].click();
     expect('Shadows Low is row 27, value 1', [p.game.calls[4], video[3].children.map((b) => b.getAttribute('aria-checked'))], [['set', 27, 1], ['false', 'true', 'false']]);
+    view.children[0].click();
+    ok('Simple preserves Custom while hiding effects', effects.every((line) => line.hidden) && !video[1].children[3].hidden);
     expect('Frame rate limit starts on Unlimited (value 0)', video[9].children.map((b) => b.getAttribute('aria-checked')), ['true', 'false', 'false', 'false', 'false']);
     video[9].children[2].click();
     expect('Frame rate limit 60 is row 39, value 2, shown pressed in, and kept at once', [p.game.calls[5], video[9].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 39, 2], ['false', 'false', 'true', 'false', 'false'], [39, 2, 1]]);

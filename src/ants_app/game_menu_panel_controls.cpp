@@ -277,6 +277,8 @@ void GameMenuPanel::fire_controls_or_reset(const Item& item) {
             cancel_hotkey_capture();
             hotkey_notice_.clear();
             hotkey_notice_error_ = false;
+            advanced_video_ = false;
+            scroll_ = 0;
             host_.act(game_menu::kActResetAllSettings);
             break;
         default:
