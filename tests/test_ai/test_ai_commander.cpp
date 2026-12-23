@@ -95,6 +95,27 @@ Orders worker_hit(bool carrier, bool punch, bool hazard, bool fire = false) {
 }
 }  // namespace
 
+// Phase 18 fixtures: a Hard Commander with named knobs over the defaults (Balanced: no style bonus).
+namespace {
+std::unique_ptr<CommanderBot> tuned_commander(std::initializer_list<std::pair<const char*, int64_t>> knobs) {
+    auto p = CommanderParams::for_level(Level::Hard);
+    std::string err;
+    for (const auto& k : knobs) {
+        if (!set_commander_param(p, k.first, k.second, err)) std::fprintf(stderr, "bad knob %s\n", err.c_str());
+    }
+    return std::make_unique<CommanderBot>(Level::Hard, CommanderStyle::Balanced, p);
+}
+
+// Water rows 20..22 across the field except a two-tile gap at x = 50..51 below the enemy hill (50,4).
+void gap_wall(sim::SimulationEngine& sim) {
+    for (int y = 20; y <= 22; ++y)
+        for (int x = 0; x < 60; ++x)
+            if (x != 50 && x != 51) sim.set_terrain(x, y, sim::TERRAIN_WATER);
+}
+
+bool in_gap(TileCoord t) { return t.x >= 50 && t.x <= 51 && t.y >= 20 && t.y <= 22; }
+}  // namespace
+
 // Phase 16 fixtures.
 struct QueueScene {
     sim::SimulationEngine sim;
@@ -1448,5 +1469,157 @@ void run_commander_tests() {
         eager.select(s, 0, 0, 101);
         s[1] = 101;
         ASSERT_TRUE(eager.select(s, 1, 0, 101));
+    } TEST_END();
+    TEST_CASE("Commander P18.1 Playbook and Cheerio knobs default off and are set by name") {
+        const auto p = CommanderParams::for_level(Level::Hard);
+        ASSERT_TRUE(p.playbooks == 0 && p.cheerio_situational == 0 && !p.cheerio_reserve);
+        ASSERT_TRUE(p.playbook_fire == 120 && p.playbook_cutoff == 120 && p.playbook_eco == 100 && p.playbook_raid == 100);
+        ASSERT_TRUE(p.playbook_stall_ticks == 1200 && p.playbook_pivot_percent == 40 && p.cutoff_trench_tiles == 3);
+        size_t count = 0;
+        const CommanderKnob* knobs = commander_knobs(count);
+        std::set<std::string> names;
+        for (size_t i = 0; i < count; ++i) names.insert(knobs[i].name);
+        for (const char* name : {"playbooks", "playbook_eco", "playbook_raid", "playbook_fire", "playbook_cutoff", "playbook_stall_ticks",
+                                 "playbook_pivot_percent", "fire_base_radius", "fire_min_traffic", "cutoff_min_food", "cutoff_min_detour",
+                                 "cutoff_self_percent", "cutoff_trench_tiles", "cheerio_situational", "cheerio_tight_margin", "cheerio_threat_radius"})
+            ASSERT_TRUE(names.count(name) == 1);
+        auto q = p;
+        std::string err;
+        ASSERT_TRUE(set_commander_param(q, "playbooks", 1, err) && q.playbooks == 1);
+        ASSERT_TRUE(!set_commander_param(q, "playbooks", 2, err));
+        ASSERT_TRUE(!set_commander_param(q, "playbook_pivot_percent", 101, err));
+        ASSERT_TRUE(set_commander_param(q, "cheerio_situational", 1, err) && q.cheerio_situational == 1);
+        ASSERT_TRUE(std::string(playbook_name(Playbook::FireBurn)) == "fire_burn" && std::string(playbook_name(Playbook::Cutoff)) == "cutoff");
+    } TEST_END();
+
+    TEST_CASE("Commander P18.2 Fire Base-Burn lights walls at the enemy hill exit, never on our side") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        add_pile(sim, 6, 20, 40, 25);     // 0: our food, west
+        add_pile(sim, 52, 30, 60, 25);    // 1: the enemy's food, south of its hill (50,4)
+        for (const TileCoord t : {TileCoord{51, 26}, TileCoord{53, 27}}) {
+            const auto rival = sim.spawn_unit(1, sim::AntType::Worker, t);
+            sim.set_unit_holding_for_scenario(rival, 25);
+        }
+        sim.spawn_unit(0, sim::AntType::Worker, {6, 10});
+        const auto torch = sim.spawn_unit(0, sim::AntType::Fire, {30, 10});
+        Rig rig(sim, 0, Level::Hard, tuned_commander({{"playbooks", 1}}), 1, 1);
+        bool chose = false, lit = false;
+        for (int i = 0; i < 2400 && !lit; ++i) {
+            rig.tick();
+            auto& bot = rig.as<CommanderBot>();
+            if (bot.playbook() == Playbook::FireBurn) chose = true;
+            for (int y = 0; y < 60 && !lit; ++y)
+                for (int x = 30; x < 60 && !lit; ++x) lit = sim.grid().has_fire_at({x, y});
+        }
+        ASSERT_TRUE(chose);
+        ASSERT_TRUE(lit);
+        ASSERT_TRUE(rig.as<CommanderBot>().stats().enemy_fires >= 1);
+        // Every Ignite click went to the enemy's side: near its exit or its corridor, far from our hill and food.
+        size_t ignites = 0;
+        for (const auto& sent : rig.sent) {
+            if (sent.second.type != CommandType::GroupSpecial || sent.second.ants != std::vector<uint32_t>{torch}) continue;
+            const TileCoord t{sent.second.tile_x, sent.second.tile_y};
+            // The only ignite on our side is the Phase 8 wall in front of our own thief hole (7,6).
+            if (t.chebyshev_dist({7, 6}) <= 2) continue;
+            ++ignites;
+            ASSERT_TRUE(t.x >= 30 && t.chebyshev_dist({6, 20}) >= 8);
+            ASSERT_TRUE(t.chebyshev_dist({51, 3}) <= 12 || t.chebyshev_dist({52, 30}) <= 30);
+        }
+        ASSERT_TRUE(ignites >= 1);
+    } TEST_END();
+
+    TEST_CASE("Commander P18.3 Bomber Food Cut-Off trenches the enemy's only gap, but never our own") {
+        for (const bool shared : {false, true}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            gap_wall(sim);
+            add_pile(sim, 52, 40, 60, 25);                  // 0: the enemy's food, through the gap
+            add_pile(sim, 6, shared ? 40 : 12, 40, 25);    // 1: ours: north of the wall, or also through the gap
+            sim.spawn_unit(1, sim::AntType::Worker, {50, 8});
+            sim.spawn_unit(0, sim::AntType::Worker, {6, 8});
+            const auto bomber = sim.spawn_unit(0, sim::AntType::Bomber, {30, 12});
+            Rig rig(sim, 0, Level::Hard, tuned_commander({{"playbooks", 1}}), 1, 1);
+            bool chose = false, mined = false;
+            for (int i = 0; i < 2400 && !mined; ++i) {
+                rig.tick();
+                auto& bot = rig.as<CommanderBot>();
+                if (bot.playbook() == Playbook::Cutoff) {
+                    chose = true;
+                    ASSERT_TRUE(in_gap(bot.playbook_site()));
+                }
+                for (int y = 20; y <= 22; ++y)
+                    for (int x = 50; x <= 51; ++x) mined = mined || sim.grid().has_bomb_at({x, y});
+            }
+            rig.run(40);
+            if (!shared) {
+                ASSERT_TRUE(chose && mined);
+                ASSERT_TRUE(rig.as<CommanderBot>().stats().cutoff_bombs >= 1);
+                ASSERT_TRUE(std::any_of(rig.sent.begin(), rig.sent.end(), [&](const auto& s) {
+                    return s.second.type == CommandType::GroupSpecial && s.second.ants == std::vector<uint32_t>{bomber} &&
+                        in_gap({s.second.tile_x, s.second.tile_y});
+                }));
+            } else {
+                // Anti-self-trap: the gap is our only walk to food too.
+                ASSERT_TRUE(!chose && !mined);
+                ASSERT_TRUE(rig.as<CommanderBot>().stats().cutoff_bombs == 0);
+            }
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P18.4 A stalled raid pivots to another playbook; 187 never scores playbooks") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        add_pile(sim, 8, 24, 80, 25);
+        add_pile(sim, 50, 30, 80, 25);
+        sim.spawn_unit(1, sim::AntType::Worker, {52, 10});
+        for (int x : {10, 11, 12}) sim.spawn_unit(0, sim::AntType::Combat, {x, 30});
+        Rig rig(sim, 0, Level::Hard,
+                tuned_commander({{"playbooks", 1}, {"playbook_raid", 200}, {"playbook_stall_ticks", 200}, {"playbook_pivot_percent", 40}}), 1, 1);
+        bool raided = false, pivoted = false;
+        for (int i = 0; i < 1200 && !pivoted; ++i) {
+            rig.tick();
+            const auto book = rig.as<CommanderBot>().playbook();
+            if (book == Playbook::Raid) raided = true;
+            else if (raided) pivoted = true;
+        }
+        ASSERT_TRUE(raided && pivoted);
+        const auto& stats = rig.as<CommanderBot>().stats();
+        ASSERT_TRUE(stats.playbook_stalls >= 1 && stats.playbook_switches >= 1);
+        ASSERT_TRUE(rig.as<CommanderBot>().playbook() == Playbook::Eco);
+
+        sim::SimulationEngine brawl;
+        brawl.set_game_mode(sim::GameMode::Kills187);
+        empty_field(brawl);
+        for (int x : {10, 11, 12}) brawl.spawn_unit(0, sim::AntType::Combat, {x, 30});
+        brawl.spawn_unit(1, sim::AntType::Worker, {52, 10});
+        Rig fight(brawl, 0, Level::Hard, tuned_commander({{"playbooks", 1}, {"playbook_stall_ticks", 50}}), 1, 1);
+        fight.run(600);
+        ASSERT_TRUE(fight.as<CommanderBot>().playbook() == Playbook::Raid);
+        ASSERT_TRUE(fight.as<CommanderBot>().stats().playbook_switches == 0);
+    } TEST_END();
+
+    TEST_CASE("Commander P18.5 The situational Cheerio reserve holds only under a threat") {
+        for (const bool threat : {false, true}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            add_pile(sim, 6, 12, 10, 30);    // 0: Cheerios beside our hill (4,4), nobody else near
+            add_pile(sim, 6, 30, 40, 25);    // 1: ordinary food further out
+            for (int x : {5, 6, 7}) sim.spawn_unit(0, sim::AntType::Worker, {x, 10});
+            // A rival Thief beside our raid tile (7,6), or far away at its own hill.
+            sim.spawn_unit(1, sim::AntType::Thief, threat ? TileCoord{12, 7} : TileCoord{52, 10});
+            Rig rig(sim, 0, Level::Hard, tuned_commander({{"cheerio_situational", 1}}), 1, 1);
+            int pick = -1;
+            for (int i = 0; i < 60 && pick < 0; ++i) {
+                rig.tick();
+                for (const auto& sent : rig.proposed) {
+                    if (sent.second.type != CommandType::GroupMove) continue;
+                    pick = pile_of_tile(rig.map(), 2, {sent.second.tile_x, sent.second.tile_y});
+                    if (pick >= 0) break;
+                }
+            }
+            ASSERT_TRUE(pick == (threat ? 1 : 0));
+            ASSERT_TRUE((rig.as<CommanderBot>().stats().cheerio_holds > 0) == threat);
+        }
     } TEST_END();
 }

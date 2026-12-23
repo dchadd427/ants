@@ -31,6 +31,7 @@ struct CommanderBot::State {
         Tile site{-1, -1};
         uint64_t retry{}, idle_since{}, role_since{};
         bool waiting{}, heal_bite{}, recovering{};
+        bool playbook{};   // the cast serves the Phase 18 burn or cut site
         int retreat_hp{};
     };
     struct Budget {
@@ -223,6 +224,30 @@ struct CommanderBot::State {
     } aim;
     Tile drown_stand(const BotView& v, const AntView& a, const AntView& e) const;
     bool drown(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters);
+
+    // Phase 18: adaptive playbooks (commander_playbooks.cpp) and their sites (commander_routes.cpp).
+    Playbook book{Playbook::Raid};
+    std::array<uint64_t, 4> stalled_until{};
+    uint64_t book_since{}, book_progress{}, next_scan{};
+    Tile burn{-1, -1}, cut{-1, -1};      // the active playbook's site, cleared at every strategy look
+    struct Sites {
+        Tile burn{-1, -1}, cut{-1, -1};
+        std::vector<Tile> burns;          // the best burn sites, best first
+        int32_t burn_score{}, cut_gain{}, traffic{};
+        uint8_t enemy{sim::MAX_PLAYERS};
+    } sites;
+    struct Tally {
+        int32_t score{}, enemies{}, combat{}, fire{}, bombers{};
+        uint64_t fires{}, bombs{};
+    } tally;
+    int32_t book_kills{}, book_losses{};
+    bool booked{};
+    bool playbooks_on(const BotView& v) const;
+    void scan_sites(const BotView& v);
+    bool site_ok(const BotView& v, Tile t) const;
+    void choose_playbook(const BotView& v);
+    void apply_playbook(const BotView& v, Budget& budget);
+    bool hold_cheerios(const BotView& v) const;
 };
 
 }  // namespace ants::ai

@@ -2,6 +2,92 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 18 adaptive playbooks and the situational Cheerio reserve
+
+**TL;DR** CommanderBot can now play four playbooks instead of always sending three Combat Ants at the leader: Eco (contested food), Raid (the Phase 17 Combat raid), Fire Base-Burn and Bomber Food Cut-Off. Every strategy look scores them from the live map, the power-ups we hold or can reach, and each playbook's recent progress. It pivots when a playbook stalls or a raid trades badly. A situational Cheerio reserve holds the home Cheerios only under a threat or while the score is tight. All 16 new knobs are in `CommanderParams`, `bot_arena` and the league search space. They are **off by default**, so the default Commander is byte-identical to Phase 17. In Arena tests the playbooks were neutral without Fire Base-Burn and cost about 9 of 360 Score duels with it, so the league tunes them before any default changes.
+
+### Playbooks (`src/ants_ai/commander_playbooks.cpp`)
+
+- **Scoring.** Eco scores `playbook_eco` while food is left. Raid scores `playbook_raid` when we hold or can reach at least two Combat Ants. It gets +50 when the leader has banked `raid_min_loot` and +30 while the squad is contested. Fire Base-Burn scores `playbook_fire` when a Fire Ant or a reachable Fire hat and a burn site exist. Busy sites and sites at the enemy exit add up to +100, enemy traffic adds 10 per ant (up to +100), and an enemy Fire Ant, which can put the walls out, takes away 60. Cut-Off scores `playbook_cutoff` when a Bomber or a reachable Bomber hat and a cut site exist, plus up to 100 for the detour it causes. A setting of 0 turns a playbook off.
+- **Selection.** The best score wins. An incumbent keeps the plan for `minimum_hold` ticks, and a challenger must reach `challenger_lead_percent` of its score, the same rule as the goals. Ties go in order Eco, Raid, FireBurn, Cutoff. No playbook uses the random stream, so seeds replay exactly.
+- **Progress and pivot.** Eco progresses when our score rises. Raid progresses when an enemy ant dies or we gain a Combat Ant. FireBurn progresses when a fire it ordered is burning or we gain a Fire Ant. Cutoff progresses when a bomb it ordered appears or we gain a Bomber. A playbook with no progress for `playbook_stall_ticks` has stalled. So has a raid that loses two more Combat Ants than it kills. A stalled playbook keeps `playbook_pivot_percent` of its score for another `playbook_stall_ticks`, so the colony pivots to the next best one.
+- **Effects.** Raid is the Phase 17 behavior. The other three keep the Combat Ants on food. They give the Raid goal no fighters unless the squad is contested, and they skip Combat hats unless there is an escort opening, a contest or a defense. Fire Base-Burn gives one Fire Ant the burn site once defense, the home wall and breaches have what they need. Cut-Off gives one Bomber the cut site and lets the colony take a Bomber hat for it. A fire or bomb that defense or the wall asks for always comes first. 187 games, sealed starts and minefields never use playbooks.
+
+### Sites (`scan_sites` in `src/ants_ai/commander_routes.cpp`)
+
+- The target is the leader, or else the first rival with a hill. Its main food is the pile with the most points per step of its walk that still holds `cutoff_min_food` points.
+- The scan follows the enemy's cheapest walk from its hill exits to that pile. A **trench** is the narrowest row or column of the enemy's walkable ground through a path tile, at most `cutoff_trench_tiles` wide. Tiles we already mined stay in the trench but need no new bomb. Our bombs do not block the enemy's engine walk (rule R7), but bots detour around them. Wider ground is tested as a single tile. Each scan tests every narrow crossing first and fills up to eight tests with single tiles spread along the walk. It reruns every 200 ticks and at once when the last site burns or is mined.
+- **Gain** is the percentage the trench adds to the enemy's walk. A full cut counts 1000. Cut-Off needs `cutoff_min_detour` and a cardinal tile beside the site that we can still walk to. Fire Base-Burn takes sites within `fire_base_radius` of an enemy hill exit, sites with `fire_min_traffic` enemy traffic, or sites that meet the detour threshold. It keeps the best four sites and lights the first one that no enemy is about to reach (`cast_threatened`). Otherwise the Fire Ant walks to five tiles short of the best site and waits there.
+- **Safety against trapping ourselves.** A site must be open ground (`bomb_ground`, no fire, no bomb) at least 6 tiles from our hill entrance. With the whole trench blocked, our walk to the three cheapest piles on our side must stay within `cutoff_self_percent` of its length, and so must our walk to piles our ants work now and our cheapest food anywhere. Our own bombs block our ants (R7) and fire blocks everyone, so this check covers both. The Bomber plants from a cardinal tile on our side and then walks home as before. It never plants on a mined tile, which would defuse its own bomb.
+- Bridges cannot be bombed. Only Swimmers remove them. A bridge crossing is cut at its narrow land approach when one exists.
+
+### Situational Cheerio reserve (`hold_cheerios`)
+
+`cheerio_reserve = 1` still holds the reserve at all times. With `cheerio_situational = 1` the Phase 16 reserve (safe home piles worth 30 or more) is held only in these cases:
+
+- **A threat.** Defend is active, or an enemy Thief or Combat Ant is within `cheerio_threat_radius` of our raid tile or entrance. Food on the map cannot be stolen from the bank.
+- **A tight score.** The gap to the best rival is within `cheerio_tight_margin` in the second half of the match, which keeps the quickest food for the final bank.
+
+It is spent freely when we lead by more than the margin, trail by more than it, or nothing threatens us. The Phase 16 releases still apply: the final bank timing, a short-handed hatch and heal bites.
+
+### Knobs (all off or neutral by default)
+
+| Knob | Default | League range | What it does |
+| --- | ---: | --- | --- |
+| `playbooks` | 0 | 0/1 | 1 scores and pivots between the four playbooks |
+| `playbook_eco`, `playbook_raid` | 100, 100 | 40-200 | Base scores of Eco and Raid |
+| `playbook_fire`, `playbook_cutoff` | 120, 120 | 0-250 | Base scores of Fire Base-Burn and Cut-Off, 0 never |
+| `playbook_stall_ticks` | 1200 | 400-3600 | No progress for this long is a stall, and a stall lasts this long |
+| `playbook_pivot_percent` | 40 | 0-100 | Share of its score a stalled playbook keeps |
+| `fire_base_radius` | 4 | 0-10 | Burn sites this close to an enemy hill exit count as the base |
+| `fire_min_traffic` | 2 | 1-10 | Enemy traffic near a corridor site that makes it worth burning (carriers count twice) |
+| `cutoff_min_food` | 200 | 0-1000 | Points the enemy's main pile must still hold |
+| `cutoff_min_detour` | 10 | 0-200 | Percentage a cut must add to the enemy's walk |
+| `cutoff_self_percent` | 110 | 100-200 | Largest growth allowed in our own trips |
+| `cutoff_trench_tiles` | 3 | 1-6 | Widest corridor that is trenched tile by tile |
+| `cheerio_situational` | 0 | 0/1 | 1 holds the Cheerio reserve case by case |
+| `cheerio_tight_margin` | 300 | 0-1000 | Score gap that counts as tight |
+| `cheerio_threat_radius` | 10 | 2-20 | Distance from our hill at which an enemy Thief or Combat Ant is a threat |
+
+`bot_arena --print-commander-params` prints all of them. `commander+playbooks=1,playbook_fire=60` tunes a seat. In `tools/league.py`, `playbooks`, `cheerio_situational` and `cheerio_reserve` are flags that a mutation flips. Older Hall of Fame files that lack a knob get its default, which means Phase 17 play. The Gauntlet specialists `bomber_siege` and `fire_base_burner` now play their real playbooks (`playbooks=1` with the other attacking playbooks off) on top of the Siege and Thief styles. The Arena reports `playbook_switches`, `playbook_stalls`, `enemy_fires`, `cutoff_bombs` and `cheerio_holds` for a Commander seat only when they are nonzero, so default reports stay byte-identical.
+
+### Results
+
+All seats Hard, `--rotate --no-wall-time`, Commander against Standard. The duels use the nine Score maps (TINY, SMALL, MEDIUM, GAUNTLET, TREASURE, ISLANDS, Bombz Away, HELLRAISER and POPcOrN) on seeds 1-20 (360 games). The teams are 2v2 on TREASURE and TINY with seeds 1-10 (20 games).
+
+| Commander seat | Score duels | Points (Commander : Standard) | Commander losses | Fires at the enemy | Cut bombs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| defaults (Phase 17) | 193/360 | 519,410 : 479,100 | 392 | 0 | 0 |
+| `playbooks=1` | 184/360 | 498,405 : 475,460 | 484 | 552 | 7 |
+| `playbooks=1,playbook_fire=0` | 193/360 | 515,500 : 481,120 | 433 | 0 | 7 |
+| `playbooks=1,playbook_fire=60` | 192/360 | 512,955 : 479,575 | 453 | 60 | 7 |
+| `playbooks=1,fire_base_radius=0,fire_min_traffic=4` | 186/360 | 508,645 : 480,925 | 452 | 196 | 7 |
+| `cheerio_situational=1` | 188/360 | 518,325 : 477,825 | 393 | 0 | 0 |
+| `playbooks=1,cheerio_situational=1` | 180/360 | 495,530 : 478,850 | 482 | 548 | 9 |
+
+| 2v2 teams | Wins |
+| --- | ---: |
+| defaults | 7/20 |
+| `playbooks=1` | 4/20 |
+| `cheerio_situational=1` | 6/20 |
+| `playbooks=1,cheerio_situational=1` | 4/20 |
+| `playbooks=1,playbook_fire=0` | 9/20 |
+
+- The Eco/Raid pivot and Cut-Off are neutral. Fire Base-Burn at full weight lit 552 fires near enemy hills and corridors, but its Fire Ants walked into enemy territory and died more often: about 0.25 more losses a game. At `playbook_fire=60` it rarely wins the plan and costs one game.
+- Cut-Off finds real chokepoints only where the map has them. In the traced games a trench added between 1% and 11% to the enemy's walk (11% at the narrowest GAUNTLET crossing), so it planted only 7 cut bombs in 360 games. In the gap test (P18.3) the gap is the only way to the enemy's food, so the cut is total.
+- The situational reserve held on 26,582 economy looks and changed 5 of 360 duels, a little worse than never holding.
+- In 2v2 teams `playbooks=1,playbook_fire=0` won 9/20, against 7/20 for the defaults. Twenty games are too few to change a default, but this is a good start for the league.
+- The defaults therefore stay at Phase 17. The next league run (`py tools/league.py --threads 8`) searches all 16 new knobs. A champion that turns a playbook on must pass the same promotion gate as any other.
+
+### Checks
+
+- With the default knobs, Score and 187 reports (TINY, TREASURE and SMALL, seeds 1-3 rotated, and 187 on TINY and TREASURE, seeds 1-2) are byte-identical to the Phase 17 `bot_arena`.
+- Five new `test_ai` cases: P18.1 defaults and names, P18.2 Fire Base-Burn lights the enemy exit and never our side, P18.3 Cut-Off trenches the enemy's only gap but not when the gap is our own only way to food, P18.4 a stalled raid pivots to Eco and 187 never scores playbooks, P18.5 the situational reserve holds under a threat only.
+- 24 Commander games with `playbooks=1,cheerio_situational=1` on TINY, SMALL, GAUNTLET and TREASURE, seeds 1-3 rotated, repeated deterministically and passed `--replay-check` (`--repeat 2`).
+- MSVC and GCC 13 give identical match JSON with `playbooks=1,cheerio_situational=1` on TINY, GAUNTLET and SMALL, seeds 1-2 rotated (12 games).
+- A clean MSVC Release build of `ants_ai`, `bot_arena` and `test_ai` with `/WX` had zero warnings, and the full suite passed (826 cases, 821 before this phase). GCC 13 built `test_ai` and `bot_arena` from an LF tree with `-Werror -Wconversion -Wsign-conversion -Wshadow -Wpedantic -Woverlength-strings` and zero warnings.
+- `py tools/league.py --smoke` passed: 122 games in 12 s, with mutants drawn from the 41-knob space. On an LF tree, both mutant specs that touch the changed files (`bot_brawl_mutants.json` and `library_guard_mutants.json`) validate with `--check`.
+
 ## Phase 17 tuning knobs and the Hall-of-Fame league
 
 **TL;DR** CommanderBot's hand-set tuning numbers are now 24 named knobs in `CommanderParams` plus the existing `cheerio_reserve` switch. Their defaults are the Phase 16 numbers, and every Phase 16 report is byte-identical. `bot_arena` can seat a tuned Commander (`commander+K=V`), pin a Commander style (`commander:hard:siege`) or load knobs from a JSON file (`--params`). `tools/league.py` mutates the newest champion, plays mirrored seats, rates everyone with Elo and proposes a new champion only if it passes a strict gate. It never changes the shipped defaults. A person reviews every proposal and ports it.
@@ -43,7 +129,7 @@ Styles change fewer games than expected. With the same seeds, Siege, Eco, Poweru
 
 - **Hall of Fame.** `tools/league_hof/champion_N.json` holds the frozen champions. `champion_0.json` is the Phase 16 defaults, written from `--print-commander-params`. The newest file is the current champion.
 - **Mirrored seats.** Every pairing runs with `--rotate --no-wall-time --threads N`, so both seat orders play the same seed. Score runs use TREASURE, SMALL, MEDIUM, GAUNTLET, TINY, ISLANDS, Bombz Away, HELLRAISER and POPcOrN. 187 runs leave out POPcOrN, HELLRAISER and ISLANDS because no walk joins their hills.
-- **Specialist Gauntlet.** The opponents are `standard`, `aggressor`, `rusher`, `saboteur`, `doser`, `turtle`, `predator` and `gang` at Hard, plus four Commander styles at the defaults. Those are Bomber Siege (`siege`), Fire Base-Burner (`thief`), Combat Rush (`raider`) and Eco Greedy (`eco`).
+- **Specialist Gauntlet.** The opponents are `standard`, `aggressor`, `rusher`, `saboteur`, `doser`, `turtle`, `predator` and `gang` at Hard, plus four Commander styles at the defaults. Those are Bomber Siege (`siege`), Fire Base-Burner (`thief`), Combat Rush (`raider`) and Eco Greedy (`eco`). Since Phase 18, Bomber Siege and Fire Base-Burner also turn on their own playbook.
 - **Successive halving.** Sixteen mutants of the champion each change one to three knobs within the league's search ranges. All of them play the champion on seeds 1-4. The better half plays seeds 5-16. The best four play seeds 17-48 and the Gauntlet on seeds 17-24. Search seeds stay below 1000. `--quick` shrinks every stage for a shorter run.
 - **Promotion gate.** It runs on held-out seeds 1000-1029, and the best finalist must pass all four checks:
   1. The Wilson 95% lower bound of its points rate against the champion is above 50%. A draw counts as half a point.

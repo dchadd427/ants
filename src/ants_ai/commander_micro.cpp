@@ -514,6 +514,14 @@ void CommanderBot::State::update_defense(const BotView& v) {
     int ready = 0;
     for (const auto& a : v.mine()) {
         auto& m = members[a.id];
+        if (m.action == Action::Ignite && m.playbook && v.grid().has_fire_at(m.site)) {
+            ++stats.enemy_fires;
+            m.playbook = false;
+        }
+        if (m.action == Action::Plant && m.playbook && v.grid().has_bomb_at(m.site)) {
+            ++stats.cutoff_bombs;
+            m.playbook = false;
+        }
         if (m.action == Action::Ignite && (v.grid().has_fire_at(m.site) ||
             a.state == sim::UnitState::Knockback || a.state == sim::UnitState::CantGo ||
             (!pending && !v.has_pending_path(a.id) && a.state != sim::UnitState::Walking &&
@@ -933,7 +941,25 @@ bool CommanderBot::State::firefighter(const BotView& v, Orders& out, const AntVi
     if (plan.goal == ColonyGoal::Breach) {
         return cast(v, out, a, m, v.grid().has_fire_at(fire) ? fire : Tile{-1, -1}, Action::Extinguish);
     }
-    return cast(v, out, a, m, bomb_ground(v.grid(), fire) ? fire : Tile{-1, -1}, Action::Ignite);
+    if (burn.x < 0 || fire != burn) return cast(v, out, a, m, bomb_ground(v.grid(), fire) ? fire : Tile{-1, -1}, Action::Ignite);
+    // Phase 18: light the first burn site (scan_sites: open ground that leaves our own trips
+    // alone) that no enemy is about to reach. Otherwise walk up to the best one and wait there.
+    for (const Tile t : sites.burns) {
+        if (!site_ok(v, t) || cast_threatened(v, a, t)) continue;
+        if (!cast(v, out, a, m, t, Action::Ignite)) return false;
+        burn = fire = t;
+        m.playbook = true;
+        return true;
+    }
+    m.action = Action::Harvest;
+    const int32_t d = a.tile.chebyshev_dist(burn);
+    if (d <= 6 || !a.idle() || v.has_pending_path(a.id)) return false;
+    const Tile stage{burn.x + (a.tile.x - burn.x) * 5 / d, burn.y + (a.tile.y - burn.y) * 5 / d};
+    Orders walk;
+    walk.move({a.id}, stage);
+    if (!issue(v, out, walk.intents().front())) return false;
+    m.retry = v.tick() + 100;
+    return true;
 }
 
 bool CommanderBot::State::swimmer(const BotView& v, Orders& out, const AntView& a, Member& m) {
@@ -963,7 +989,14 @@ bool CommanderBot::State::bomber(const BotView& v, Orders& out, const AntView& a
     }
     m.action = Action::Harvest;
     if (mine.x < 0 || (!bomb_ground(v.grid(), mine) && !v.grid().has_bomb_at(mine))) return false;
-    if (std::abs(a.tile.x - mine.x) + std::abs(a.tile.y - mine.y) == 1) return cast(v, out, a, m, mine, Action::Plant);
+    // Phase 18: a cut site is open ground that leaves our own trips alone (scan_sites).
+    const bool cutting = cut.x >= 0 && mine == cut;
+    if (cutting && !site_ok(v, cut)) return false;
+    if (std::abs(a.tile.x - mine.x) + std::abs(a.tile.y - mine.y) == 1) {
+        if (!cast(v, out, a, m, mine, Action::Plant)) return false;
+        m.playbook = cutting;
+        return true;
+    }
     Tile best{-1, -1};
     int32_t distance = 1000000;
     for (int32_t y = -1; y <= 1; ++y) {
@@ -1007,7 +1040,11 @@ bool CommanderBot::State::pickup(const BotView& v, Orders& out) {
             !std::any_of(zones.begin(), zones.end(), [](const auto& entry) {
                 return entry.second.frontier || entry.second.opposition > 0;
             })) continue;
-        const bool disarm = p.kind == Type::Bomber && mine.x >= 0 && v.grid().has_bomb_at(mine);
+        // Phase 18: outside the Raid playbook, Combat hats wait for an actual fight.
+        if (params.playbooks && book != Playbook::Raid && p.kind == Type::Combat && !escort_opening && !contested &&
+            defend_until <= v.tick()) continue;
+        const bool cutter = params.playbooks && book == Playbook::Cutoff && p.kind == Type::Bomber;
+        const bool disarm = cutter || (p.kind == Type::Bomber && mine.x >= 0 && v.grid().has_bomb_at(mine));
         // When every pile is a long trip, raid as soon as there is a bank to contest.
         const bool opportunist = style == CommanderStyle::Thief && !escort_opening && !crossing.active();
         const bool steal = p.kind == Type::Thief && (long_haul || opportunist || plan.goal == ColonyGoal::Endgame) && raid.x >= 0;

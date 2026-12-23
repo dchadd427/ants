@@ -29,6 +29,10 @@ struct Routes {
     explicit Routes(const BotView& v) : grid(v.grid()), width(grid.width()),
         mask(MapInfo::walkable_mask(grid, v.seat(), v.walk_context())),
         penalty(100 + 56 * static_cast<int64_t>(mask.size())) {}
+    // Another team's walks (Phase 18): its own queue row is open to it.
+    Routes(const BotView& v, uint8_t team) : grid(v.grid()), width(grid.width()),
+        mask(MapInfo::walkable_mask(grid, team)),
+        penalty(100 + 56 * static_cast<int64_t>(mask.size())) {}
 
     size_t index(Tile t) const { return static_cast<size_t>(t.y) * width + static_cast<size_t>(t.x); }
 
@@ -63,6 +67,20 @@ struct Routes {
             }
         }
         return f;
+    }
+
+    // The cheapest walk that ends next to `click` (a pile cell need not be walkable), and where it ends.
+    int64_t beside(const Field& f, Tile click, Tile* end = nullptr) const {
+        int64_t best = infinity;
+        for (int32_t dy = -1; dy <= 1; ++dy) {
+            for (int32_t dx = -1; dx <= 1; ++dx) {
+                const Tile n{click.x + dx, click.y + dy};
+                if (!grid.in_bounds(n) || f.cost[index(n)] >= best) continue;
+                best = f.cost[index(n)];
+                if (end) *end = n;
+            }
+        }
+        return best;
     }
 };
 
@@ -471,6 +489,185 @@ bool CommanderBot::State::reset_trapped(const BotView& v, Orders& out) {
         }
     }
     return false;
+}
+
+// Phase 18: open ground for a fire wall or a bomb, away from our own hill.
+bool CommanderBot::State::site_ok(const BotView& v, Tile t) const {
+    const auto& grid = v.grid();
+    if (!grid.in_bounds(t) || !bomb_ground(grid, t) || grid.has_fire_at(t) || grid.has_bomb_at(t)) return false;
+    const auto& home = v.map()->hill(v.seat());
+    return !home.present || t.chebyshev_dist(home.entrance) >= 6;
+}
+
+// Phase 18: the tiles on the enemy's walk to its main food where a fire wall or
+// a bomb costs it the most. A site must leave each of our three cheapest trips
+// within cutoff_self_percent of its length, so neither playbook traps our ants.
+void CommanderBot::State::scan_sites(const BotView& v) {
+    sites = Sites{};
+    const auto& map = *v.map();
+    const auto& home = map.hill(v.seat());
+    if (!home.present || home.starts.empty()) return;
+    uint8_t enemy = leader;
+    for (uint8_t t = 0; enemy >= sim::MAX_PLAYERS && t < sim::MAX_PLAYERS; ++t) {
+        if (t != v.seat() && t != v.ally() && v.rows()[t].present && !v.rows()[t].dropped &&
+            map.hill(t).present && !map.hill(t).starts.empty()) enemy = t;
+    }
+    if (enemy >= sim::MAX_PLAYERS) return;
+    const auto& their = map.hill(enemy);
+    if (!their.present || their.starts.empty()) return;
+    sites.enemy = enemy;
+    // The enemy's main food: the most points per step of its walk.
+    const PileInfo* food = nullptr;
+    int64_t rank = -1;
+    for (const auto& p : v.piles()) {
+        const auto* info = map.pile(p.index);
+        if (!info || !info->approach[enemy].reachable()) continue;
+        const int64_t points = int64_t{p.value} * int64_t{p.remaining};
+        if (points < static_cast<int64_t>(params.cutoff_min_food)) continue;
+        const int64_t r = points * 1000 / (1 + int64_t{info->approach[enemy].cost});
+        if (r > rank) {
+            rank = r;
+            food = info;
+        }
+    }
+    if (!food) return;
+    const Tile click = food->approach[enemy].click;
+    Routes theirs(v, enemy);
+    Routes ours(v);
+    const auto field = theirs.search(their.starts, false);
+    Tile end{-1, -1};
+    const int64_t base = theirs.beside(field, click, &end);
+    if (base >= theirs.penalty || end.x < 0) return;
+    std::vector<Tile> path;
+    for (Tile t = end; t.x >= 0 && path.size() < theirs.mask.size(); t = field.parent[theirs.index(t)]) path.push_back(t);
+    std::reverse(path.begin(), path.end());
+    // Our own trips: the three cheapest piles on our side (no farther for us than for the
+    // enemy) or that one of our ants works now. The enemy's side may be cut.
+    const auto own = ours.search(home.starts, false);
+    std::vector<std::pair<Tile, int64_t>> trips;
+    std::pair<Tile, int64_t> nearest{Tile{-1, -1}, Routes::infinity};
+    for (const auto& p : v.piles()) {
+        const auto* info = map.pile(p.index);
+        if (!info || !info->approach[v.seat()].reachable()) continue;
+        const bool ours_side = !info->approach[enemy].reachable() || info->approach[v.seat()].cost <= info->approach[enemy].cost;
+        const bool worked = std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
+            uint32_t pile{};
+            return harvest.assigned_pile(a.id, pile) && pile == p.index;
+        });
+        const auto c = ours.beside(own, info->approach[v.seat()].click);
+        if (c >= ours.penalty) continue;
+        // Our cheapest walk to food always counts, wherever it is.
+        if (c < nearest.second) nearest = {info->approach[v.seat()].click, c};
+        if (ours_side || worked) trips.emplace_back(info->approach[v.seat()].click, c);
+    }
+    std::stable_sort(trips.begin(), trips.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+    if (trips.size() > 3) trips.resize(3);
+    if (nearest.first.x >= 0) trips.push_back(nearest);
+    const auto traffic = [&](Tile t) {
+        int32_t n = 0;
+        for (const auto& e : v.others()) {
+            if (e.team == enemy && e.hp && e.tile.chebyshev_dist(t) <= 3) n += e.holding || e.carried_points ? 2 : 1;
+        }
+        return n;
+    };
+    // A trench: the narrowest row or column of the enemy's walkable ground through a path tile.
+    // Our bombs do not stop the enemy (rule R7), so a tile already mined stays in the run but
+    // needs no new bomb. A run wider than cutoff_trench_tiles is no chokepoint: only the tile.
+    const auto width = static_cast<size_t>(params.cutoff_trench_tiles);
+    const auto trench = [&](Tile t) {
+        std::vector<Tile> best;
+        for (const Tile axis : {Tile{1, 0}, Tile{0, 1}}) {
+            std::vector<Tile> run{t};
+            size_t open = 1;
+            for (const int32_t sign : {-1, 1}) {
+                for (Tile n{t.x + sign * axis.x, t.y + sign * axis.y};
+                     v.grid().in_bounds(n) && theirs.mask[theirs.index(n)] && open <= width;
+                     n = Tile{n.x + sign * axis.x, n.y + sign * axis.y}) {
+                    run.push_back(n);
+                    if (!v.grid().has_bomb_at(n)) ++open;
+                }
+            }
+            if (open <= width && (best.empty() || run.size() < best.size())) best = std::move(run);
+        }
+        if (best.empty() || std::any_of(best.begin(), best.end(), [&](Tile n) {
+            return !v.grid().has_bomb_at(n) && !site_ok(v, n);
+        })) best.assign(1, t);
+        return best;
+    };
+    std::vector<std::vector<Tile>> narrow, single;
+    for (const Tile t : path) {
+        if (!site_ok(v, t) || t.chebyshev_dist(click) <= 1 ||
+            std::any_of(v.mine().begin(), v.mine().end(), [t](const AntView& a) { return a.tile == t; })) continue;
+        auto run = trench(t);
+        (run.size() > 1 ? narrow : single).push_back(std::move(run));
+    }
+    // At most eight search pairs a scan: every narrow crossing first, then single tiles spread along the walk.
+    constexpr size_t kTests = 8;
+    std::vector<std::vector<Tile>> candidates;
+    for (size_t i = 0; i < narrow.size() && candidates.size() < kTests; ++i) candidates.push_back(narrow[i]);
+    const size_t room = kTests - candidates.size();
+    for (size_t i = 0; i < room && !single.empty(); ++i) {
+        candidates.push_back(single[room == 1 ? 0 : std::min(single.size() - 1, i * (single.size() - 1) / (room - 1))]);
+    }
+    std::vector<std::pair<int32_t, Tile>> burns;
+    for (const auto& run : candidates) {
+        std::vector<std::pair<size_t, uint8_t>> saved;
+        for (const Tile t : run) {
+            const size_t i = theirs.index(t);
+            saved.emplace_back(i, ours.mask[i]);
+            ours.mask[i] = 0;
+            if (!v.grid().has_bomb_at(t)) theirs.mask[i] = 0;
+        }
+        const int64_t after = theirs.beside(theirs.search(their.starts, false), click);
+        const auto blocked = ours.search(home.starts, false);
+        for (const auto& s : saved) {
+            ours.mask[s.first] = s.second;
+            theirs.mask[s.first] = 1;
+        }
+        bool safe = true;
+        for (const auto& trip : trips) {
+            const auto c = ours.beside(blocked, trip.first);
+            if (c >= ours.penalty || c * 100 > trip.second * int64_t{params.cutoff_self_percent}) safe = false;
+        }
+        if (!safe) continue;
+        // The site: the first open tile of the run that a Bomber can stand beside (a cardinal
+        // neighbour) or a Fire Ant can reach, both on our side of the finished trench.
+        Tile stand_site{-1, -1}, reach_site{-1, -1};
+        for (const Tile t : run) {
+            if (!site_ok(v, t)) continue;
+            for (size_t k = 0; k < 8; ++k) {
+                const Tile n{t.x + steps[k].x, t.y + steps[k].y};
+                if (!v.grid().in_bounds(n) || blocked.cost[ours.index(n)] >= ours.penalty) continue;
+                if (reach_site.x < 0) reach_site = t;
+                if (k < 4 && stand_site.x < 0 && bomb_ground(v.grid(), n)) stand_site = t;
+            }
+        }
+        const int32_t gain = after >= theirs.penalty ? 1000 :
+            static_cast<int32_t>(std::min<int64_t>(1000, (after - base) * 100 / std::max<int64_t>(1, base)));
+        int32_t local = 0, exit = 1000;
+        for (const Tile t : run) {
+            local = std::max(local, traffic(t));
+            for (const Tile s : their.starts) exit = std::min(exit, t.chebyshev_dist(s));
+        }
+        sites.traffic = std::max(sites.traffic, local);
+        const bool at_base = exit <= static_cast<int32_t>(params.fire_base_radius);
+        if (reach_site.x >= 0 && (at_base || local >= static_cast<int32_t>(params.fire_min_traffic) ||
+                                  gain >= static_cast<int32_t>(params.cutoff_min_detour))) {
+            const int32_t score = gain + (at_base ? 100 : 0) + 10 * local;
+            burns.emplace_back(score, reach_site);
+        }
+        if (stand_site.x >= 0 && gain >= static_cast<int32_t>(params.cutoff_min_detour) && (sites.cut.x < 0 || gain > sites.cut_gain)) {
+            sites.cut = stand_site;
+            sites.cut_gain = gain;
+        }
+    }
+    // The best four burn sites: the Fire Ant lights the first one no enemy is about to reach.
+    std::stable_sort(burns.begin(), burns.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (size_t i = 0; i < burns.size() && i < 4; ++i) sites.burns.push_back(burns[i].second);
+    if (!burns.empty()) {
+        sites.burn = burns.front().second;
+        sites.burn_score = burns.front().first;
+    }
 }
 
 }  // namespace ants::ai

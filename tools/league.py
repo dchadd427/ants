@@ -65,8 +65,9 @@ GAUNTLET = {
     "turtle": "turtle:hard",
     "predator": "predator:hard",
     "gang": "gang:hard",
-    "bomber_siege": "commander:hard:siege",
-    "fire_base_burner": "commander:hard:thief",
+    # Phase 18: the two playbook specialists play their own playbook (and nothing else besides Eco).
+    "bomber_siege": "commander+playbook_fire=0,playbook_raid=0,playbooks=1,style=siege:hard",
+    "fire_base_burner": "commander+playbook_cutoff=0,playbook_raid=0,playbooks=1,style=thief:hard",
     "combat_rush": "commander:hard:raider",
     "eco_greedy": "commander:hard:eco",
 }
@@ -98,7 +99,26 @@ SPACE = {
     "drown_aim_tiles": (0, 6, 1),
     "rejoin_reach": (0, 20, 1),
     "cheerio_reserve": (0, 1, 1),
+    # Phase 18 adaptive playbooks and the situational Cheerio reserve.
+    "playbooks": (0, 1, 1),
+    "playbook_eco": (40, 200, 10),
+    "playbook_raid": (40, 200, 10),
+    "playbook_fire": (0, 250, 10),
+    "playbook_cutoff": (0, 250, 10),
+    "playbook_stall_ticks": (400, 3600, 100),
+    "playbook_pivot_percent": (0, 100, 5),
+    "fire_base_radius": (0, 10, 1),
+    "fire_min_traffic": (1, 10, 1),
+    "cutoff_min_food": (0, 1000, 50),
+    "cutoff_min_detour": (0, 200, 5),
+    "cutoff_self_percent": (100, 200, 5),
+    "cutoff_trench_tiles": (1, 6, 1),
+    "cheerio_situational": (0, 1, 1),
+    "cheerio_tight_margin": (0, 1000, 50),
+    "cheerio_threat_radius": (2, 20, 1),
 }
+# On/off switches: a mutation flips them (15% of the times one is drawn) instead of stepping.
+FLAGS = {"cheerio_reserve", "playbooks", "cheerio_situational"}
 
 
 @dataclass
@@ -139,7 +159,7 @@ def full_config(candidates: int, quick: bool) -> Config:
 
 
 def smoke_config() -> Config:
-    gauntlet = {"standard": "standard:hard", "rusher": "rusher:hard", "bomber_siege": "commander:hard:siege"}
+    gauntlet = {"standard": "standard:hard", "rusher": "rusher:hard", "bomber_siege": GAUNTLET["bomber_siege"]}
     stages = [Stage("screen", "1", 2), Stage("mid", "2", 1), Stage("final", "3", 1, "3")]
     return Config(Schedule(["TINY", "SMALL"], ["TINY"], 0, gauntlet), stages, "1000..1001", gauntlet, 4, smoke=True)
 
@@ -351,7 +371,7 @@ def mutate(parent: dict, rng: random.Random, seen: set) -> dict:
         child = dict(parent)
         for key in rng.sample(keys, rng.choice((1, 1, 2, 2, 3))):
             low, high, step = SPACE[key]
-            if key == "cheerio_reserve":
+            if key in FLAGS:
                 if rng.random() < 0.15:
                     child[key] = 1 - int(child.get(key, 0))
                 continue
@@ -543,6 +563,8 @@ def run_league(args, cfg: Config, hof: Path, out: Path, doc: Path | None) -> int
         unknown = set(m["params"]) - set(defaults)
         if unknown:
             raise SystemExit(f"league: {m['_path'].name} has unknown knobs {sorted(unknown)}")
+        # A champion from before a knob existed played its default (Phase 18 knobs default to Phase 17 play).
+        m["params"] = {**defaults, **m["params"]}
     champion = members[-1]
     log(f"bot_arena {arena.exe.name}, {args.threads} threads, champion {champion['name']}, {len(members)} hall of fame member(s)")
     rng = random.Random(args.rng_seed)

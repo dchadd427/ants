@@ -1314,6 +1314,13 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
                 j.field("drown_strikes", c.drown_strikes);
                 j.field("drown_aims", c.drown_aims);
                 j.field("idle_rejoins", c.idle_rejoins);
+                // Phase 18 counters appear only when a playbook or the situational reserve acted, so the
+                // reports of the default Commander stay byte-identical to Phase 17.
+                if (c.playbook_switches) j.field("playbook_switches", c.playbook_switches);
+                if (c.playbook_stalls) j.field("playbook_stalls", c.playbook_stalls);
+                if (c.enemy_fires) j.field("enemy_fires", c.enemy_fires);
+                if (c.cutoff_bombs) j.field("cutoff_bombs", c.cutoff_bombs);
+                if (c.cheerio_holds) j.field("cheerio_holds", c.cheerio_holds);
             }
             j.field("decisions", uint64_t{s.stats.decisions});
             j.field("intents", uint64_t{s.stats.intents});

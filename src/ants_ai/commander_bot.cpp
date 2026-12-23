@@ -843,7 +843,9 @@ void CommanderBot::State::economy(const BotView& v, Orders& out) {
     // Phase 16: drain equal contested food before the food only we reach, and
     // keep the Cheerios beside the hill for heals, a hatch or the final bank.
     p.contested_trip_percent = params.contested_trip_percent;
-    const bool reserve = params.cheerio_reserve && !reserve_released(v);
+    // Phase 18: cheerio_situational holds the reserve case by case (hold_cheerios).
+    const bool reserve = hold_cheerios(v) && !reserve_released(v);
+    if (reserve && !params.cheerio_reserve) ++stats.cheerio_holds;
     p.reserve_value = reserve ? kReserveValue : uint16_t{0};
     harvest.set_params(p);
     if (reserve && keep_reserve(v, out)) return;
