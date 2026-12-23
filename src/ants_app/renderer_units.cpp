@@ -546,9 +546,9 @@ void Renderer::apply_hardware_cursor_3d(CursorType type) {
     if (idx >= kCursorTypeCount) idx = 0;
     SDL_Cursor* cur = hw_cursors_3d_[idx] != nullptr ? hw_cursors_3d_[idx] : hw_cursors_3d_[0];
     if (cur == nullptr) return;
-    const bool was_hidden = (SDL_ShowCursor(SDL_QUERY) != SDL_ENABLE);
+    const bool was_hidden = !SDL_CursorVisible();
     if (was_hidden) {
-        SDL_ShowCursor(SDL_ENABLE);
+        SDL_ShowCursor();
     }
     bool win32_cursor_null = false;
 #if defined(_WIN32)

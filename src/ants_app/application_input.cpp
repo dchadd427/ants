@@ -989,7 +989,7 @@ bool Application::apply_display_mode(game_menu::DisplayMode mode, int32_t w, int
                 SDL_Rect area{0, 0, 0, 0};
                 if (query_display_area(true, area)) {
                     int btop = 0, bleft = 0, bbottom = 0, bright = 0;
-                    const bool b_ok = (SDL_GetWindowBordersSize(window_, &btop, &bleft, &bbottom, &bright) == 0);
+                    const bool b_ok = (SDL_GetWindowBordersSize(window_, &btop, &bleft, &bbottom, &bright));
                     const WindowBorders borders = (!is_dummy_driver || display_probe_.has_value())
                         ? normalize_window_borders(btop, bleft, bbottom, bright, b_ok)
                         : WindowBorders{0, 0, 0, 0};
@@ -1004,7 +1004,7 @@ bool Application::apply_display_mode(game_menu::DisplayMode mode, int32_t w, int
             SDL_Rect area{0, 0, 0, 0};
             if (query_display_area(true, area)) {
                 int btop = 0, bleft = 0, bbottom = 0, bright = 0;
-                const bool b_ok = (SDL_GetWindowBordersSize(window_, &btop, &bleft, &bbottom, &bright) == 0);
+                const bool b_ok = (SDL_GetWindowBordersSize(window_, &btop, &bleft, &bbottom, &bright));
                 const WindowBorders borders = normalize_window_borders(btop, bleft, bbottom, bright, b_ok);
                 const WindowRect target = fit_windowed_client_rect(
                     WindowRect{area.x, area.y, area.w, area.h},
@@ -1306,7 +1306,7 @@ void Application::apply_window_layout() {
             SDL_Rect area{0, 0, 0, 0};
             if (query_usable(area)) {
                 int top = 0, left = 0, bottom = 0, right = 0;
-                const bool b_ok = (SDL_GetWindowBordersSize(window_, &top, &left, &bottom, &right) == 0);
+                const bool b_ok = (SDL_GetWindowBordersSize(window_, &top, &left, &bottom, &right));
                 const WindowBorders borders = normalize_window_borders(top, left, bottom, right, b_ok);
                 const int32_t avail_w = std::max<int32_t>(0, area.w - borders.left - borders.right);
                 const int32_t avail_h = std::max<int32_t>(0, area.h - borders.top - borders.bottom);
@@ -1319,7 +1319,7 @@ void Application::apply_window_layout() {
         SDL_Rect area{0, 0, 0, 0};
         if (query_usable(area)) {
             int top = 0, left = 0, bottom = 0, right = 0;
-            const bool b_ok = !config_.fullscreen && (SDL_GetWindowBordersSize(window_, &top, &left, &bottom, &right) == 0);
+            const bool b_ok = !config_.fullscreen && (SDL_GetWindowBordersSize(window_, &top, &left, &bottom, &right));
             const WindowBorders borders = normalize_window_borders(top, left, bottom, right, b_ok);
             const WindowRect r = fit_windowed_client_rect(
                 WindowRect{area.x, area.y, area.w, area.h},

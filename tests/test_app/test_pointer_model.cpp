@@ -338,9 +338,9 @@ void test_paint_priority() {
         const auto id = f.spawn(0, AntType::Fire, 19, 23);
         f.settle();
         f.hud.set_selected_ant_ids({id});
-        for (int x = 18; x <= 21; ++x) f.click_tile(x, 19, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
+        for (int x = 18; x <= 21; ++x) f.click_tile(x, 19, SDL_BUTTON_RIGHT, SDL_KMOD_LSHIFT);
         check(f.hud.special_queue().pending_tile_count() == 4, "four planned tiles");
-        f.click_tile(21, 19, SDL_BUTTON_LEFT, KMOD_LCTRL);
+        f.click_tile(21, 19, SDL_BUTTON_LEFT, SDL_KMOD_LCTRL);
         check(f.selected(id), "promotion leaves selection intact");
         check(f.hud.has_active_special_queue() && f.hud.special_queue().jobs().front().pending_tiles ==
               std::vector<TileCoord>{{18, 19}, {19, 19}, {20, 19}}, "Ctrl-click restores the old target as next");
@@ -940,7 +940,7 @@ void test_right_button() {
         };
         click(9, 8, 0);
         check(f.world().hill_orders[0].rally == TileCoord{9, 8}, "own hill sets rally");
-        click(6, 4, KMOD_SHIFT);
+        click(6, 4, SDL_KMOD_SHIFT);
         check(f.world().hill_orders[0].queue == TileCoord{6, 4}, "shift sets the incoming queue");
         click(3, 3, 0);
         check(f.world().hill_orders[0].rally.x == -1, "own hill clears rally");

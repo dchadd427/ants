@@ -2087,9 +2087,8 @@ void run_suite_9_gameplay_mechanics_and_options() {
         // Advance past the lead-in. A restart of even the same file must fail the PCM comparison.
         ASSERT_TRUE(mixer.render_frames(132300) == reference.render_frames(132300));
         SDL_WindowEvent event{};
-        event.type = SDL_WINDOWEVENT;
-        for (const auto focus : {SDL_WINDOWEVENT_FOCUS_LOST, SDL_WINDOWEVENT_FOCUS_GAINED}) {
-            event.event = static_cast<Uint8>(focus);
+        for (const auto focus : {SDL_EVENT_WINDOW_FOCUS_LOST, SDL_EVENT_WINDOW_FOCUS_GAINED}) {
+            event.type = focus;
             app.handle_window_event(event);
             app.update_music(0.016f);
             ASSERT_TRUE(mixer.is_music_playing());

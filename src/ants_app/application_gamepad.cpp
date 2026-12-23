@@ -157,7 +157,7 @@ void Application::update_gamepad(float dt) {
         gamepad_.set_connected(false);
         virtual_gamepad_active_ = use_touch;
         if (!use_touch && !game_controller_) open_first_gamepad();
-        const char* name = game_controller_ ? SDL_GameControllerName(game_controller_) : nullptr;
+        const char* name = game_controller_ ? SDL_GetGamepadName(game_controller_) : nullptr;
         if (use_touch || game_controller_) {
             gamepad_.set_connected(true, use_touch ? "Virtual Xbox" : (name ? name : "Gamepad"));
             gamepad_.sync_cursor(mouse_screen_x_, mouse_screen_y_);

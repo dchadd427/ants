@@ -649,9 +649,9 @@ void test_game_menu_panel_controls_and_reset_modal() {
         LayoutRect screenshot_rect{};
         ASSERT_TRUE(scroll_find_rect(GameMenuPanel::Part::HotkeyBind, static_cast<int>(HotkeyAction::Screenshot), screenshot_rect));
         click_rect(panel, screenshot_rect);
-        panel.on_key(SDLK_F8, false, KMOD_LCTRL);
-        ASSERT_TRUE(host.hotkeys.matches(HotkeyAction::Screenshot, SDLK_F8, KMOD_RCTRL));
-        ASSERT_FALSE(host.hotkeys.matches(HotkeyAction::Screenshot, SDLK_F12, KMOD_NONE));
+        panel.on_key(SDLK_F8, false, SDL_KMOD_LCTRL);
+        ASSERT_TRUE(host.hotkeys.matches(HotkeyAction::Screenshot, SDLK_F8, SDL_KMOD_RCTRL));
+        ASSERT_FALSE(host.hotkeys.matches(HotkeyAction::Screenshot, SDLK_F12, SDL_KMOD_NONE));
 
         // Scroll back up to Reset hotkeys button and reset all bindings
         for (int s = 0; s < 16; ++s) panel.on_wheel(1);
@@ -660,7 +660,7 @@ void test_game_menu_panel_controls_and_reset_modal() {
         click_rect(panel, reset_hk_rect);
         ASSERT_FALSE(host.hotkeys.any_modified());
 
-        ASSERT_TRUE(host.hotkeys.matches(HotkeyAction::Screenshot, SDLK_F12, KMOD_NONE));
+        ASSERT_TRUE(host.hotkeys.matches(HotkeyAction::Screenshot, SDLK_F12, SDL_KMOD_NONE));
 
         // Switch to Game tab (tab 4) and exercise Master Reset confirmation modal
         LayoutRect game_tab_rect{};

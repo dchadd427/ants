@@ -968,7 +968,7 @@ void test_screenshot_hotkeys() {
             check(app.game_menu_get(gm::kScreenshotCursor) == (key == SDLK_F12 ? 0 : 1),
                   "cursor defaults off and persists across restarts");
             SDL_Event event{};
-            event.type = SDL_MOUSEMOTION;
+            event.type = SDL_EVENT_MOUSE_MOTION;
             event.motion.x = 320;
             event.motion.y = 240;
             SDL_PushEvent(&event);
@@ -977,19 +977,19 @@ void test_screenshot_hotkeys() {
                     check(app.game_menu_hotkey_set(static_cast<int>(HotkeyAction::Screenshot), "Ctrl+F8") == 1,
                           "screenshot shortcut can be changed");
                 }
-                check(app.hotkeys().matches(HotkeyAction::Screenshot, SDLK_F8, KMOD_CTRL),
+                check(app.hotkeys().matches(HotkeyAction::Screenshot, SDLK_F8, SDL_KMOD_CTRL),
                       "rebound screenshot shortcut persists across restarts");
                 push_key(SDLK_F12);
                 push_key(SDLK_F8);
             }
             event = {};
-            event.type = SDL_KEYDOWN;
-            event.key.keysym.sym = key;
-            if (key == SDLK_F8) event.key.keysym.mod = KMOD_CTRL;
+            event.type = SDL_EVENT_KEY_DOWN;
+            event.key.key = key;
+            if (key == SDLK_F8) event.key.mod = SDL_KMOD_CTRL;
             SDL_PushEvent(&event);
             event.key.repeat = 1;
             SDL_PushEvent(&event);
-            event.type = SDL_KEYUP;
+            event.type = SDL_EVENT_KEY_UP;
             event.key.repeat = 0;
             SDL_PushEvent(&event);
             for (int i = 0; i < 3; ++i) app.run_frame_with_delta(0.0f);

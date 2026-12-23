@@ -1737,8 +1737,8 @@ void test_audio_mixer_tutorial_chimes_pcm() {
 }
 
 void test_tutorial_resets_custom_team_colors() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
-    SDL_SetHint(SDL_HINT_AUDIODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
     ApplicationConfig cfg;
     cfg.headless = true;
     cfg.start_menu = true;

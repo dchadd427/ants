@@ -1,13 +1,9 @@
 #include "ants_app/screenshot.hpp"
 #include "ants_app/png_encode.hpp"
+#include "ants_app/sdl_platform.hpp"
 
 #if defined(_WIN32)
 #include <windows.h>
-#if __has_include(<SDL_syswm.h>)
-#include <SDL_syswm.h>
-#else
-#include <SDL2/SDL_syswm.h>
-#endif
 #include <shobjidl.h>
 #include <wrl/client.h>
 #endif
@@ -36,18 +32,19 @@ namespace fs = std::filesystem;
 std::string pick_screenshot_folder([[maybe_unused]] SDL_Window* window) {
     std::string result;
 #if defined(_WIN32)
-    SDL_SysWMinfo info{};
-    SDL_VERSION(&info.version);
-    if (!window || !SDL_GetWindowWMInfo(window, &info) || info.subsystem != SDL_SYSWM_WINDOWS) return {};
-    HWND hwndOwner = info.info.win.window;
+    if (!window) return {};
+    HWND hwndOwner = static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
     if (!hwndOwner) return {};
 
     using Microsoft::WRL::ComPtr;
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return {};
     // Keep borderless windows in place. Temporarily leave exclusive display mode
     // so the desktop compositor can present the owned dialog above the game.
-    const bool exclusive = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN;
-    if (exclusive && SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP) != 0) {
+    const bool exclusive = ants::app::sdl::is_exclusive_fullscreen(window);
+    SDL_DisplayMode exclusive_mode{};
+    const bool have_exclusive_mode = exclusive && SDL_GetWindowFullscreenMode(window) != nullptr;
+    if (have_exclusive_mode) exclusive_mode = *SDL_GetWindowFullscreenMode(window);
+    if (exclusive && !ants::app::sdl::set_desktop_fullscreen(window)) {
         CoUninitialize();
         return {};
     }
@@ -68,7 +65,7 @@ std::string pick_screenshot_folder([[maybe_unused]] SDL_Window* window) {
         }
     }
     CoUninitialize();
-    if (exclusive) SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN);
+    if (exclusive) ants::app::sdl::set_exclusive_fullscreen(window, have_exclusive_mode ? &exclusive_mode : nullptr);
     SDL_RaiseWindow(window);
     SetFocus(hwndOwner);
 #else

@@ -1415,13 +1415,13 @@ void run_screen_tests() {
         auto& camera = app.renderer().camera();
         camera.set_origin(100, 100, bob.map_w, bob.map_h);
         const float start_x = camera.x;
-        app.handle_key_down(key_event(SDLK_a));
+        app.handle_key_down(key_event(SDLK_A));
         ASSERT_TRUE(camera.x < start_x);
         const float left_x = camera.x;
         app.handle_key_down(key_event(SDLK_RIGHT));
         ASSERT_TRUE(camera.x > left_x);
         const float before_drag = camera.x;
-        auto middle = mouse_event(SDL_MOUSEBUTTONDOWN, 40, 80);
+        auto middle = mouse_event(SDL_EVENT_MOUSE_BUTTON_DOWN, 40, 80);
         middle.button = SDL_BUTTON_MIDDLE;
         app.handle_mouse_button(middle);
         SDL_MouseMotionEvent motion{};
@@ -1429,7 +1429,7 @@ void run_screen_tests() {
         motion.y = 80;
         app.handle_mouse_motion(motion);
         ASSERT_TRUE(camera.x < before_drag);
-        middle.type = SDL_MOUSEBUTTONUP;
+        middle.type = SDL_EVENT_MOUSE_BUTTON_UP;
         middle.x = motion.x;
         app.handle_mouse_button(middle);
         const float before_edge = camera.x;
@@ -1444,11 +1444,11 @@ void run_screen_tests() {
         ASSERT_TRUE(app.net()->paused());
         click(app, LayoutRect{40, 40, 10, 10});
         ASSERT_EQ(app.hud().get_selected_ant_id(), mine[0]);
-        auto right = mouse_event(SDL_MOUSEBUTTONDOWN, 140, 140);
+        auto right = mouse_event(SDL_EVENT_MOUSE_BUTTON_DOWN, 140, 140);
         right.button = SDL_BUTTON_RIGHT;
         app.handle_mouse_button(right);
         ASSERT_FALSE(app.hud().is_input_captured());
-        right.type = SDL_MOUSEBUTTONUP;
+        right.type = SDL_EVENT_MOUSE_BUTTON_UP;
         app.handle_mouse_button(right);
         ASSERT_EQ(app.hud().get_selected_ant_id(), mine[0]);
         click(app, buttons.keep);
