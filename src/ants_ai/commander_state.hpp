@@ -40,7 +40,7 @@ struct CommanderBot::State {
     static bool ready_after_blast(const AntView& a) {
         return a.idle() || a.state == sim::UnitState::Stunned;
     }
-    State(Level level, CommanderStyle requested, const BotContext& context);
+    State(Level level, CommanderStyle requested, const CommanderParams& tuned, const BotContext& context);
     CommanderStyle style;
     uint64_t preference;
     CommanderParams params;

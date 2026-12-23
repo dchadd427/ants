@@ -13,7 +13,8 @@
 //                     bench bots of tools/bench_aggressor.hpp, which are not bots of the game: aggressor, aggressor2 (a double-thief opening), rusher (the contested middle first),
 //                     saboteur, doser (puts out the walls of the victim's thief hole and raids it), rival (the standard bot of Hard with a style drawn per match: plain, doser, fire-in or bunker; tools/bench_rival.hpp), gang (harvests, raids and fights as a group), gang2 (the same, every free ant in the group), turtle (shuts itself in: walls, bombs, its own piles only), aggr1 .. aggr9 (an aggressor with that many strikers)); LEVEL easy, medium, hard; STYLE aggressive, economic, raider, defensive or random (a standard
 //                     bot's style: Hard plays aggressive or raider only; none: it draws its own per match). KIND may be `standard+K=V,K=V`, a standard bot with its own tuning of
-//                     the keys of apply_tune (the tournaments' ablations).
+//                     the keys of apply_tune (the tournaments' ablations). KIND may be `commander+K=V,K=V`, a CommanderBot with its own CommanderParams (the knobs of
+//                     ants::ai::commander_knobs(); `style=siege` pins its style), and `commander:LEVEL:STYLE` pins a CommanderBot style (auto balanced raider eco powerup siege thief).
 //                     Repeat it for every seat that plays. Default: four standard bots at medium level. A seat that is not named has no hill and no ants. idle stands still; worker harvests (B3, the frozen yardstick); standard is the standard bot (B4-1: the worker's economy plus the tactics of its level).
 //   --ticks full|N    play until the match is over (the map's own length, default) or at most N ticks (50 ms each)
 //   --latency-ticks N the sink latency: 0 applies a command the moment a bot releases it; N > 0 plays like a lock-step room (applied at the first 100 ms turn
@@ -25,6 +26,8 @@
 //   --swimmer-trace   after every match one SWT line per seat (the ticks of its 3rd, 5th and 8th Swimmer, the most it had alive, the Swimmers alive and the score at every minute, its idle ants
 //                     from the third minute on, the water tiles its Swimmers finished as bridges, the power-ups its ants took by kind) and one SWL line (the power-ups left on the ground at every minute); nothing is sent, the match is the same
 //   --tune K=V,...    the same tuning for every standard bot of the run (the keys of apply_tune). BOT_DIAG=1 in the environment makes the standard bots print what their tasks did (counts of attack orders, raids, walls, ...) to stderr when a match is over.
+//   --params FILE     CommanderParams from a JSON file (a flat object of knobs, or an object whose "params" member is one) for every commander seat; a seat's own
+//                     `commander+K=V` goes over it. --print-commander-params prints the Hard defaults with --params applied, as JSON, and exits (tools/league.py).
 //   --teams A+B       the match starts with seats A and B as a team and the other two as the other team (the rooms' and the game's own way: apply_start_teams after init; seats given as digits 0 to 3); free for all by default
 //   --ally-standard   the first two standard bots of a match team up (the lower seat invites at its first look, the other accepts by its accept rule); --ally-pairs: every two seats with the same standard spec team up (2 + 2 for [A, A, B, B]). Test-only: no bot of the game invites.
 //   --threads N       matches played at the same time (default 1; every match is independent, the report is sorted by map, seed and arrangement)
@@ -53,6 +56,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -65,9 +69,11 @@
 #include "ants_ai/arena.hpp"
 #include "ants_ai/baselines.hpp"
 #include "ants_ai/bot.hpp"
+#include "ants_ai/commander_bot.hpp"
 #include "ants_ai/standard_bot.hpp"
 #include "ants_app/version.hpp"
 #include "ants_assets/lvl_parser.hpp"
+#include "ants_ctl/json.hpp"
 #include "ants_net/netgame.hpp"
 #include "ants_net/protocol.hpp"
 #include "ants_replay/recorder.hpp"
@@ -87,6 +93,7 @@
 
 namespace fs = std::filesystem;
 namespace ai = ants::ai;
+namespace ctl = ants::ctl;
 namespace sim = ants::sim;
 namespace assets = ants::assets;
 namespace net = ants::net;
@@ -224,6 +231,8 @@ void print_usage(std::FILE* to) {
         "  --seeds A..B       \"3\", \"1..8\" or \"1,4,9..12\" (default 1)\n"
         "  --seat N=SPEC      a bot on seat N (0 to 3); SPEC is KIND, KIND:LEVEL, LEVEL, KIND:LEVEL:STYLE or LEVEL:STYLE (kinds idle worker standard commander and the bench bots aggressor aggressor2\n"
         "                     saboteur doser rival rusher gang gang2 human predator turtle aggr1 .. aggr9; levels easy medium hard; styles aggressive economic raider defensive random, standard bots only: Hard plays aggressive or raider).\n"
+        "                     KIND may be commander+K=V,K=V: a CommanderBot with its own CommanderParams (style=NAME pins its style); commander:LEVEL:STYLE pins a\n"
+        "                     Commander style (auto balanced raider eco powerup siege thief).\n"
         "                     KIND may be standard+K=V,K=V: a standard bot with its own tuning (see --tune). Default: four standard bots at medium level. %s.\n"
         "  --game-mode M      highest-score (the original's game, default) or 187 (no food, the kills are the score)\n"
         "  --teams A+B        seats A and B start as a team and the other two as the other team (digits 0 to 3, like the game's --teams; default: free for all)\n"
@@ -244,6 +253,8 @@ void print_usage(std::FILE* to) {
         "  --quiet            no line per match\n"
         "  --no-wall-time     leave wall times out of the report (the file is then bit-reproducible)\n"
         "  --tune K=V,...     ablations of the standard bot's plan, for the tournaments (the keys are those of apply_tune in tools/bot_arena_tune.cpp)\n"
+        "  --params FILE      CommanderParams for every commander seat from JSON (flat, or under \"params\"); a seat's commander+K=V goes over it\n"
+        "  --print-commander-params  print the Hard CommanderParams (with --params) as JSON and exit\n"
         "  --maps-dir DIR     where map names are looked for\n"
         "  --selftest         check the tool itself\n"
         "  --write-baselines  print the pinned reference table of the worker bot (tests/test_ai/baselines.inc) to stdout\n",
@@ -273,6 +284,70 @@ bool parse_seeds(const std::string& text, std::vector<uint32_t>& out, std::strin
     return true;
 }
 
+// --params FILE: the CommanderParams of every commander seat (set while the options are parsed, read-only afterwards)
+std::vector<std::pair<std::string, int64_t>> g_commander_params;
+
+// The CommanderParams and style of a commander kind: --params first, then the seat's own `commander+K=V,K=V` (`style=NAME` pins the style)
+bool commander_of(const std::string& kind, bool with_global, ai::CommanderParams& params, ai::CommanderStyle& style, std::string& err) {
+    style = ai::CommanderStyle::Auto;
+    if (with_global) {
+        for (const auto& kv : g_commander_params) {
+            if (!ai::set_commander_param(params, kv.first, kv.second, err)) return false;
+        }
+    }
+    if (kind.size() <= 10) return true;                                                // "commander"
+    for (const std::string& kv : split(kind.substr(10), ',')) {
+        const size_t eq = kv.find('=');
+        if (eq == std::string::npos) { err = "commander+ needs KEY=VALUE,..., not '" + kv + "'"; return false; }
+        const std::string key = kv.substr(0, eq);
+        const std::string val = kv.substr(eq + 1);
+        if (key == "style") {
+            if (!ai::parse_commander_style(val, style)) { err = "unknown commander style '" + val + "'"; return false; }
+            continue;
+        }
+        uint64_t num = 0;
+        if (!parse_uint(val, num) || num > 0xFFFFFFFFu) { err = "commander+ needs KEY=NUMBER, not '" + kv + "'"; return false; }
+        if (!ai::set_commander_param(params, key, static_cast<int64_t>(num), err)) return false;
+    }
+    return true;
+}
+
+// --params FILE: a flat JSON object of knobs, or an object whose "params" member is one (the champions of tools/league.py)
+bool load_commander_params(const std::string& path, std::string& err) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) { err = "--params: cannot read " + path; return false; }
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    ctl::JsonValue root;
+    std::string why;
+    if (!ctl::parse_json(text, root, &why)) { err = "--params " + path + ": " + why; return false; }
+    const ctl::JsonValue& obj = root.has("params") ? root.get("params") : root;
+    if (!obj.is_object()) { err = "--params " + path + ": not a JSON object"; return false; }
+    g_commander_params.clear();
+    ai::CommanderParams probe = ai::CommanderParams::for_level(ai::Level::Hard);
+    for (size_t i = 0; i < obj.size(); ++i) {
+        const std::string& key = obj.key_at(i);
+        const ctl::JsonValue& value = obj.at(i);
+        const int64_t num = value.is_bool() ? (value.as_bool_or(false) ? 1 : 0) : value.as_int_or(-1);
+        if (!value.is_bool() && !value.is_int()) { err = "--params " + path + ": " + key + " is not an integer"; return false; }
+        if (!ai::set_commander_param(probe, key, num, err)) { err = "--params " + path + ": " + err; return false; }
+        g_commander_params.emplace_back(key, num);
+    }
+    return true;
+}
+
+// --print-commander-params: the Hard CommanderParams with --params over them, as one JSON object
+void print_commander_params(std::FILE* to) {
+    ai::CommanderParams p = ai::CommanderParams::for_level(ai::Level::Hard);
+    ai::CommanderStyle style = ai::CommanderStyle::Auto;
+    std::string err;
+    commander_of("commander", true, p, style, err);
+    size_t count = 0;
+    const ai::CommanderKnob* knobs = ai::commander_knobs(count);
+    std::fprintf(to, "{\n  \"cheerio_reserve\": %d", p.cheerio_reserve ? 1 : 0);
+    for (size_t i = 0; i < count; ++i) std::fprintf(to, ",\n  \"%s\": %u", knobs[i].name, static_cast<unsigned>(p.*knobs[i].field));
+    std::fprintf(to, "\n}\n");
+}
+
 // "N=KIND:LEVEL" (also "N:KIND:LEVEL"): the spec of ants::ai::parse_bot_spec with the seat in front. The kind "aggressor" (any case) is the arena's own bench bot
 // (tools/bench_aggressor.hpp: it raids and harasses, it is not in the registry): the registry parses it as a worker and the kind is put back afterwards
 bool parse_seat(const std::string& text, ai::BotSpec& out, std::string& err) {
@@ -280,10 +355,17 @@ bool parse_seat(const std::string& text, ai::BotSpec& out, std::string& err) {
     const size_t eq = spec.find('=');
     if (eq != std::string::npos) spec[eq] = ':';
     bool aggressor = false;
+    bool commander = false;
     std::string bench_kind = "aggressor";
     std::vector<std::string> parts = split(spec, ':');
     for (size_t i = 1; i < parts.size(); ++i) {
-        const std::string bench = upper(parts[i]) == "COMMANDER" ? "commander" : ai::bench::bench_kind_of(parts[i]);                  // aggressor, ..., gang (any case): a bench bot of tools/bench_aggressor.hpp
+        if (upper(parts[i]) == "COMMANDER" || upper(parts[i]).rfind("COMMANDER+", 0) == 0) {   // "commander+K=V,K=V": a CommanderBot with its own CommanderParams
+            aggressor = commander = true;
+            bench_kind = "commander" + parts[i].substr(9);
+            parts[i] = "worker";
+            continue;
+        }
+        const std::string bench = ai::bench::bench_kind_of(parts[i]);                                                                 // aggressor, ..., gang (any case): a bench bot of tools/bench_aggressor.hpp
         if (!bench.empty()) {
             aggressor = true;
             bench_kind = bench;
@@ -295,6 +377,17 @@ bool parse_seat(const std::string& text, ai::BotSpec& out, std::string& err) {
         }
     }
     ai::Style pinned = ai::Style::Random;
+    if (commander && parts.size() == 4) {                                              // "commander:LEVEL:STYLE": the style goes into the kind (the registry's styles are the standard bot's)
+        ai::CommanderStyle style = ai::CommanderStyle::Auto;
+        if (!ai::parse_commander_style(parts[3], style)) { err = "unknown commander style '" + parts[3] + "' (auto balanced raider eco powerup siege thief)"; return false; }
+        if (style != ai::CommanderStyle::Auto) bench_kind += std::string(bench_kind == "commander" ? "+" : ",") + "style=" + ai::commander_style_name(style);
+        parts.pop_back();
+    }
+    if (commander) {
+        ai::CommanderParams probe = ai::CommanderParams::for_level(ai::Level::Hard);
+        ai::CommanderStyle style = ai::CommanderStyle::Auto;
+        if (!commander_of(bench_kind, false, probe, style, err)) return false;
+    }
     if (aggressor && parts.size() == 4) {                                              // "KIND:LEVEL:STYLE" of a tuned standard bot: the registry's parser would refuse a style for 'worker'
         if (!ai::parse_style(parts[3], pinned)) { err = "unknown bot style '" + parts[3] + "'"; return false; }
         parts.pop_back();
@@ -344,7 +437,13 @@ void apply_tuning(ai::LevelPlan& plan, const std::vector<std::pair<std::string, 
 }
 
 std::unique_ptr<ai::Bot> arena_factory(const ai::BotSpec& spec) {
-    if (spec.kind == "commander") return std::make_unique<ai::CommanderBot>(spec.level);
+    if (ai::is_commander_kind(spec.kind)) {                                           // the CommanderBot: --params and the seat's own knobs over the level's (a bad key refuses the match)
+        ai::CommanderParams params = ai::CommanderParams::for_level(spec.level);
+        ai::CommanderStyle style = ai::CommanderStyle::Auto;
+        std::string err;
+        if (!commander_of(spec.kind, true, params, style, err)) return nullptr;
+        return std::make_unique<ai::CommanderBot>(spec.level, style, params);
+    }
     if (spec.kind.rfind("standard+", 0) == 0) {                                      // a tuned standard bot: the tuning of this seat over the global one
         std::vector<std::pair<std::string, int64_t>> keys;
         if (!tuning_of(spec, keys)) return nullptr;
@@ -466,6 +565,10 @@ bool parse_args(const std::vector<std::string>& a, Options& o, std::string& err)
                 if (!apply_tune(probe, kv.substr(0, eq), static_cast<int64_t>(num), err)) return false;
                 g_tune.emplace_back(kv.substr(0, eq), static_cast<int64_t>(num));
             }
+        } else if (s == "--params") {
+            if (!value("--params", v) || !load_commander_params(v, err)) return false;
+        } else if (s == "--print-commander-params") {
+            o.print_commander_params = true;
         } else if (s == "--maps-dir") {
             if (!value("--maps-dir", o.maps_dir)) return false;
         } else {
@@ -669,7 +772,7 @@ ai::ArenaSpec spec_of(const Options& o, const LoadedMap& m, const Job& j, bool r
     s.record = record;
     s.extra_kinds = {"commander", "aggressor", "aggressor2", "saboteur", "doser", "rival", "rusher", "gang", "gang2", "human", "predator", "turtle", "aggr1", "aggr2", "aggr3", "aggr4", "aggr5", "aggr6", "aggr7", "aggr8", "aggr9"};
     for (const ai::BotSpec& b : j.bots) {
-        if (b.kind.rfind("standard+", 0) == 0) s.extra_kinds.push_back(b.kind);
+        if (b.kind.rfind("standard+", 0) == 0 || b.kind.rfind("commander+", 0) == 0) s.extra_kinds.push_back(b.kind);
     }
     return s;
 }
@@ -707,13 +810,13 @@ void save_replay(const LoadedMap& m, const Job& job, const ai::ArenaSpec& spec, 
     head.set_mode(static_cast<uint8_t>(spec.game_mode));
     head.teams = spec.teams;
     const bool comparison = std::any_of(job.bots.begin(), job.bots.end(), [](const ai::BotSpec& b) {
-        return b.kind == "commander";
+        return ai::is_commander_kind(b.kind);
     });
     for (const ai::BotSpec& b : job.bots) {
         if (b.seat >= sim::MAX_PLAYERS) return;
         head.roster = static_cast<uint8_t>(head.roster | (1u << b.seat));
         auto& name = head.names[b.seat];
-        if (b.kind == "commander") name = "[NEW] CommanderBot";
+        if (ai::is_commander_kind(b.kind)) name = "[NEW] CommanderBot";
         else if (b.kind == "standard") name = comparison ? "[OLD] StandardBot" : "StandardBot";
         else {
             name = b.kind + "Bot";
@@ -1190,7 +1293,7 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
             j.field("first_start", s.miner_flight.first_start);
             j.field("first_landing", s.miner_flight.first_landing);
             j.end_object();
-            if (s.spec.kind == "commander") {
+            if (ai::is_commander_kind(s.spec.kind)) {
                 const auto& c = s.commander;
                 const double minutes = static_cast<double>(std::max<uint64_t>(1, r.result.ticks)) / 1200.0;
                 j.field("owner_flips_per_min", static_cast<double>(c.owner_flips) / minutes, 6);
@@ -1531,6 +1634,10 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (o.selftest) return selftest();
+    if (o.print_commander_params) {
+        print_commander_params(stdout);
+        return 0;
+    }
     if (o.write_baselines) return write_baselines(o);
     return run_tool(o);
 }

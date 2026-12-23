@@ -207,7 +207,7 @@ bool CommanderBot::State::utility(const BotView& v, Orders& out) {
             const bool preferred = (style == CommanderStyle::Raider && p.kind == Type::Combat) ||
                                    (style == CommanderStyle::Siege && p.kind == Type::Bomber);
             const int tie = static_cast<int>(mix64(preference ^ static_cast<uint64_t>(p.kind)) % 16);
-            const int rank = (d - (preferred ? 3 : 0)) * 16 + tie;
+            const int rank = (d - (preferred ? static_cast<int>(params.siege_bomber_pickup) : 0)) * 16 + tie;
             if ((!a.idle() && !passing) || d > (unarmed ? 30 : radius) || rank >= best_rank ||
                 v.map()->ant_component(v.seat(), a.tile) != v.map()->ant_component(v.seat(), p.tile)) continue;
             best_rank = rank;
@@ -649,7 +649,7 @@ bool CommanderBot::State::drown(const BotView& v, Orders& out, const std::vector
             const Tile s = drown_stand(v, *a, e);
             // Only a one-step correction: longer walks rarely arrive before the
             // victim moves and cost the squad its click (Phase 16, 187 duels).
-            if (s.x < 0 || a->tile.chebyshev_dist(s) > 1) continue;
+            if (s.x < 0 || a->tile.chebyshev_dist(s) > static_cast<int>(params.drown_aim_tiles)) continue;
             const int cost = 10 * a->tile.chebyshev_dist(s) + e.hp - (e.holding ? 5 : 0);
             if (cost >= best) continue;
             best = cost;
@@ -706,7 +706,7 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
         for (const auto* a : fighters) if (a->takes_orders() && a->idle() && !spare) spare = a;
         if (!spare) return false;
         const AntView* foe = nullptr;
-        int reach = 9;
+        int reach = static_cast<int>(params.rejoin_reach) + 1;
         for (const auto& e : v.others()) {
             if (e.team == v.ally() || !e.hp || e.state == sim::UnitState::Knockback || e.state == sim::UnitState::EnteringBase ||
                 e.state == sim::UnitState::Drowning || v.powerup_at(e.tile) || on_mound(v.grid(), e.tile)) continue;

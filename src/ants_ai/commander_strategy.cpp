@@ -1,6 +1,7 @@
 #include "commander_state.hpp"
 
 #include <algorithm>
+#include <cstring>
 
 #include "ants_ai/contact_eta.hpp"
 
@@ -16,11 +17,89 @@ CommanderParams CommanderParams::for_level(Level level) noexcept {
     return levels[static_cast<size_t>(level)];
 }
 
-bool CommanderPlan::select(const Scores& scores, uint64_t tick, uint32_t minimum_hold) {
+namespace {
+
+using P = CommanderParams;
+// Bounds keep every product below 2^32 in the goal and harvest arithmetic.
+constexpr CommanderKnob kKnobs[] = {
+    {"goal_economy", &P::goal_economy, 1000},
+    {"goal_defend", &P::goal_defend, 1000},
+    {"goal_raid", &P::goal_raid, 1000},
+    {"raid_min_loot", &P::raid_min_loot, 100000},
+    {"goal_breach", &P::goal_breach, 1000},
+    {"goal_island", &P::goal_island, 1000},
+    {"goal_endgame", &P::goal_endgame, 1000},
+    {"goal_decisive", &P::goal_decisive, 1000},
+    {"challenger_lead_percent", &P::challenger_lead_percent, 1000},
+    {"defend_ticks", &P::defend_ticks, 100000},
+    {"contested_ticks", &P::contested_ticks, 100000},
+    {"contested_fighters", &P::contested_fighters, 10},
+    {"eco_bonus", &P::eco_bonus, 1000},
+    {"siege_breach_bonus", &P::siege_breach_bonus, 1000},
+    {"siege_bomber_pickup", &P::siege_bomber_pickup, 30},
+    {"contested_trip_percent", &P::contested_trip_percent, 10000},
+    {"pack_per_target", &P::pack_per_target, 10},
+    {"pack_crowd", &P::pack_crowd, 10},
+    {"pack_hp_weight", &P::pack_hp_weight, 1000},
+    {"pack_regap_ticks", &P::pack_regap_ticks, 1000},
+    {"chase_timeout_ticks", &P::chase_timeout_ticks, 100000},
+    {"retaliate_ticks", &P::retaliate_ticks, 100000},
+    {"drown_aim_tiles", &P::drown_aim_tiles, 6},
+    {"rejoin_reach", &P::rejoin_reach, 40},
+};
+
+constexpr const char* kStyleNames[] = {"auto", "balanced", "raider", "eco", "powerup", "siege", "thief"};
+
+}  // namespace
+
+const CommanderKnob* commander_knobs(size_t& count) noexcept {
+    count = sizeof(kKnobs) / sizeof(kKnobs[0]);
+    return kKnobs;
+}
+
+bool set_commander_param(CommanderParams& p, const std::string& key, int64_t value, std::string& err) {
+    if (key == "cheerio_reserve") {
+        if (value < 0 || value > 1) {
+            err = "cheerio_reserve is 0 or 1";
+            return false;
+        }
+        p.cheerio_reserve = value != 0;
+        return true;
+    }
+    for (const auto& knob : kKnobs) {
+        if (key != knob.name) continue;
+        if (value < 0 || value > static_cast<int64_t>(knob.max)) {
+            err = key + " must be 0.." + std::to_string(knob.max);
+            return false;
+        }
+        p.*knob.field = static_cast<uint32_t>(value);
+        return true;
+    }
+    err = "unknown commander parameter '" + key + "'";
+    return false;
+}
+
+bool parse_commander_style(const std::string& text, CommanderStyle& out) noexcept {
+    std::string lower = text;
+    for (auto& ch : lower) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    for (size_t i = 0; i < sizeof(kStyleNames) / sizeof(kStyleNames[0]); ++i) {
+        if (lower != kStyleNames[i]) continue;
+        out = static_cast<CommanderStyle>(i);
+        return true;
+    }
+    return false;
+}
+
+const char* commander_style_name(CommanderStyle style) noexcept {
+    const auto i = static_cast<size_t>(style);
+    return i < sizeof(kStyleNames) / sizeof(kStyleNames[0]) ? kStyleNames[i] : "auto";
+}
+
+bool CommanderPlan::select(const Scores& scores, uint64_t tick, uint32_t minimum_hold, uint32_t lead_percent) {
     const auto best = std::max_element(scores.begin(), scores.end());
     const auto candidate = static_cast<ColonyGoal>(best - scores.begin());
     if (initialized && (candidate == goal || tick - since < minimum_hold ||
-                        4ull * *best < 5ull * scores[static_cast<size_t>(goal)])) return false;
+                        100ull * *best < uint64_t{lead_percent} * scores[static_cast<size_t>(goal)])) return false;
     const bool switched = initialized;
     goal = candidate;
     since = tick;
@@ -270,31 +349,31 @@ void CommanderBot::State::command(const BotView& v) {
             return e.team != v.ally() && e.type == Type::Thief &&
                 e.tile.chebyshev_dist(hill.raid) <= 8;
         }));
-    if (danger) defend_until = std::max(defend_until, v.tick() + 240);
+    if (danger) defend_until = std::max(defend_until, v.tick() + params.defend_ticks);
     const bool blocked = fire.x >= 0 || mine.x >= 0;
     const bool empty = v.piles().empty();
     CommanderPlan::Scores scores{
-        empty ? 20u : 100u, v.tick() < defend_until ? 240u : 10u,
-        brawl ? 500u : loot >= 50 ? 140u : 0u,
-        blocked ? 160u : 0u, bridge.x >= 0 ? 135u : 0u,
-        scarce || empty ? 180u : 0u
+        empty ? 20u : params.goal_economy, v.tick() < defend_until ? params.goal_defend : 10u,
+        brawl ? 500u : loot >= static_cast<int64_t>(params.raid_min_loot) ? params.goal_raid : 0u,
+        blocked ? params.goal_breach : 0u, bridge.x >= 0 ? params.goal_island : 0u,
+        scarce || empty ? params.goal_endgame : 0u
     };
     // Preserve paired escort assignments. Elsewhere the style bonuses stay
     // below active defense and decisive endgames even with Easy jitter.
     if (!brawl && !escort_opening) {
         if (style == CommanderStyle::Eco && !empty && !sealed && !scarce)
-            scores[static_cast<size_t>(ColonyGoal::Economy)] += 55;
+            scores[static_cast<size_t>(ColonyGoal::Economy)] += params.eco_bonus;
         if (style == CommanderStyle::Raider && loot > 0)
             scores[static_cast<size_t>(ColonyGoal::Raid)] = 175;
         if (style == CommanderStyle::Thief && loot > 0)
             scores[static_cast<size_t>(ColonyGoal::Raid)] = 155;
         if (style == CommanderStyle::Siege && blocked)
-            scores[static_cast<size_t>(ColonyGoal::Breach)] += 45;
+            scores[static_cast<size_t>(ColonyGoal::Breach)] += params.siege_breach_bonus;
     }
     const bool decisive = !brawl && scarce && v.score() != loot;
-    if (decisive) scores[static_cast<size_t>(ColonyGoal::Endgame)] = 400;
+    if (decisive) scores[static_cast<size_t>(ColonyGoal::Endgame)] = params.goal_decisive;
     for (auto& s : scores) if (s) s += rng.below(params.noise + 1);
-    if (plan.select(scores, v.tick(), params.minimum_hold)) ++stats.goal_switches;
+    if (plan.select(scores, v.tick(), params.minimum_hold, params.challenger_lead_percent)) ++stats.goal_switches;
 
     lockout = decisive && plan.goal == ColonyGoal::Endgame && v.score() > loot;
     pursuit = decisive && plan.goal == ColonyGoal::Endgame && v.score() < loot;
@@ -344,9 +423,9 @@ void CommanderBot::State::command(const BotView& v) {
             return entry.second.frontier && e.tile.chebyshev_dist(entry.second.anchor) <= 6;
         });
     });
-    if (contested) contested_until = v.tick() + 240;
+    if (contested) contested_until = v.tick() + params.contested_ticks;
     contested = contested || (!sealed && !brawl && v.tick() < contested_until);
-    if (contested) budget.fighters = 3;
+    if (contested) budget.fighters = params.contested_fighters;
     // Once construction begins, a quiet look must not release the keeper.
     const auto ring = east_tiles(hill);
     const bool partial = std::any_of(ring.begin(), ring.end(), [&](Tile t) { return v.grid().has_fire_at(t); });

@@ -2,6 +2,80 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 17 tuning knobs and the Hall-of-Fame league
+
+**TL;DR** CommanderBot's hand-set tuning numbers are now 24 named knobs in `CommanderParams` plus the existing `cheerio_reserve` switch. Their defaults are the Phase 16 numbers, and every Phase 16 report is byte-identical. `bot_arena` can seat a tuned Commander (`commander+K=V`), pin a Commander style (`commander:hard:siege`) or load knobs from a JSON file (`--params`). `tools/league.py` mutates the newest champion, plays mirrored seats, rates everyone with Elo and proposes a new champion only if it passes a strict gate. It never changes the shipped defaults. A person reviews every proposal and ports it.
+
+### Knobs
+
+All knobs are unsigned integers. `commander_knobs()` lists them with their upper bounds, and `bot_arena --print-commander-params` prints the defaults as JSON.
+
+| Group | Knob | Default | What it does |
+| --- | --- | ---: | --- |
+| Goals | `goal_economy`, `goal_defend`, `goal_raid`, `goal_breach`, `goal_island`, `goal_endgame`, `goal_decisive` | 100, 240, 140, 160, 135, 180, 400 | The score of each colony goal when its condition holds. The highest score wins the plan. |
+| Goals | `raid_min_loot` | 50 | The leader's bank that makes Raid a goal. |
+| Goals | `challenger_lead_percent` | 125 | A new goal must score this percentage of the current goal to replace it. 125 is the old 5/4 rule. |
+| Goals | `defend_ticks`, `contested_ticks` | 240, 240 | How long a threat keeps Defend up and how long contact keeps the squad contested. |
+| Goals | `contested_fighters` | 3 | Squad size while contested. |
+| Styles | `eco_bonus`, `siege_breach_bonus`, `siege_bomber_pickup` | 55, 45, 3 | The Eco bonus to Economy and the Siege bonus to Breach. Siege also ranks Bomber hats this many tiles nearer. |
+| Harvest | `contested_trip_percent` | 300 | Contested food goes first while its trip is within this percentage of the shortest safe trip. |
+| 187 packs | `pack_per_target`, `pack_crowd`, `pack_hp_weight`, `pack_regap_ticks`, `chase_timeout_ticks`, `retaliate_ticks` | 2, 3, 30, 8, 160, 0 | The BrawlParams that Commander gives its packs. |
+| Micro | `drown_aim_tiles` | 1 | The longest step to a water knockback tile. |
+| Micro | `rejoin_reach` | 8 | An idle fighter strikes an enemy this close, otherwise it walks to a mate. |
+| Switch | `cheerio_reserve` | 0 | The Phase 16 reserve, 0 or 1. |
+
+The level timing (`cadence`, `minimum_hold`, `noise`, `apm`, `focus_ticks`) stays with `for_level` and is not tunable.
+
+### Arena seats
+
+```sh
+bot_arena --seat 0=commander+pack_crowd=4,goal_raid=150:hard --seat 1=commander:hard --rotate
+bot_arena --seat 0=commander:hard:siege --seat 1=standard:hard            # styles: auto balanced raider eco powerup siege thief
+bot_arena --params tools/league_hof/champion_0.json --seat 0=commander:hard --seat 1=standard:hard
+bot_arena --print-commander-params
+```
+
+`--params` takes a flat JSON object of knobs or an object with a `params` member, like the champion files. It applies to every Commander seat, and a seat's own `commander+K=V` goes over it. An unknown knob or an out of range value is refused when the options are read. A style becomes part of the kind (`commander+style=siege`), so reports name it. Before this phase the Arena factory dropped the style and every Commander drew its own.
+
+Styles change fewer games than expected. With the same seeds, Siege, Eco, Powerup and Thief differ from each other on only 1 to 4 of 15 Score games. The reason is that Phase 16 turns the style bonuses off during escort openings, which most maps have.
+
+### The league (`tools/league.py`)
+
+- **Hall of Fame.** `tools/league_hof/champion_N.json` holds the frozen champions. `champion_0.json` is the Phase 16 defaults, written from `--print-commander-params`. The newest file is the current champion.
+- **Mirrored seats.** Every pairing runs with `--rotate --no-wall-time --threads N`, so both seat orders play the same seed. Score runs use TREASURE, SMALL, MEDIUM, GAUNTLET, TINY, ISLANDS, Bombz Away, HELLRAISER and POPcOrN. 187 runs leave out POPcOrN, HELLRAISER and ISLANDS because no walk joins their hills.
+- **Specialist Gauntlet.** The opponents are `standard`, `aggressor`, `rusher`, `saboteur`, `doser`, `turtle`, `predator` and `gang` at Hard, plus four Commander styles at the defaults. Those are Bomber Siege (`siege`), Fire Base-Burner (`thief`), Combat Rush (`raider`) and Eco Greedy (`eco`).
+- **Successive halving.** Sixteen mutants of the champion each change one to three knobs within the league's search ranges. All of them play the champion on seeds 1-4. The better half plays seeds 5-16. The best four play seeds 17-48 and the Gauntlet on seeds 17-24. Search seeds stay below 1000. `--quick` shrinks every stage for a shorter run.
+- **Promotion gate.** It runs on held-out seeds 1000-1029, and the best finalist must pass all four checks:
+  1. The Wilson 95% lower bound of its points rate against the champion is above 50%. A draw counts as half a point.
+  2. Against every older champion and every specialist, it scores no more than 2 points (percent) worse than the champion does.
+  3. Every gate match passes `--replay-check`.
+  4. StandardBot self-play gives byte-identical JSON with and without the candidate's `--params`.
+- **Output.** `report.md` and `ratings.json` go to `--out` (a temp folder by default). Elo comes from a Bradley-Terry fit with `champion_0` anchored at 1500. A passing candidate becomes `champion_N.json` with `"status": "proposed"`, its gate numbers and its changed knobs. The block below is refreshed, and `--no-docs` skips that.
+
+```sh
+py tools/league.py --smoke                    # the whole pipeline on TINY and SMALL; touches neither hof nor docs
+py tools/league.py --benchmark                # games per hour on this machine
+py tools/league.py --threads 8 --rng-seed 7    # report.md and ratings.json go to a new temp folder
+```
+
+### Speed and checks
+
+On the 8-thread Windows desktop, `--benchmark` played 80 full-length Commander vs Standard games in 8.1 s. That is about 21,400 Score games and 107,000 187 games an hour, or 35,700 overall. `--smoke` played 122 games and passed every check in 12 s. A default full run plays about 29,000 games, about 25,600 of them Score games. Most of those are the Gauntlet in the gate, which also replays every match, so expect one and a half to two hours.
+
+- Commander vs Standard Score duels and 187 duels on the shipped maps, Score 2v2, Commander at Medium and Easy, and Standard self-play in Score and 187 all match Phase 16 byte for byte. That covers six JSON reports and 96 games. The same holds with `--params tools/league_hof/champion_0.json` and with every default spelled out as `commander+K=V`, which matched every hash and score.
+- Three new `test_ai` cases cover the defaults, setting knobs by name with refusal of bad keys and values, style names, and the 125% lead rule against the old 5/4 integer rule.
+- MSVC Release built `bot_arena` and `test_ai` with `/WX` and zero warnings, and the full suite passed (821 cases). GCC 13 built both targets from an LF tree with `-Werror -Wconversion -Wsign-conversion -Wshadow -Wpedantic` and zero warnings. Its Score and 187 duel reports match the MSVC Phase 16 reports byte for byte (66 games).
+- GCC found a Phase 16 test that looped over `mine()` of a temporary `BotView`. That reference dangles in C++17. The test now names the view first.
+- The eight mutant specs that touch the changed files give the same `--check` result before and after this change. Their anchors that fail had already drifted on this branch, in files this phase did not touch.
+
+### League standings
+
+<!-- league:begin -->
+| Champion | Status | Elo | Source |
+| --- | --- | ---: | --- |
+| champion_0 | shipped | 1500 | Phase 16 defaults |
+<!-- league:end -->
+
 ## Phase 16 coaching fixes from the TREASURE replay
 
 **TL;DR** Four of David's five fixes ship: hill queue priority, contested food first, a squad that keeps moving, and drowning enemies by knocking them into water. They change how Commander plays without changing its win rate. Score duels stayed at 112/200, Score teams went from 16/40 to 17/40, and 187 is unchanged at 62/200 duels and 8/60 teams. The Cheerio reserve is built and tested but off by default. Every timing tried lost games to Standard. Commander stays Arena-only. StandardBot output is byte-identical.
@@ -97,7 +171,7 @@ Standard self-play on the shipped maps with seeds 1-2 produced byte-identical JS
 
 ### Results
 
-All seats played Hard with three ticks of latency. Each nine-map row covers seeds 1–5 and both arrangements. The extended sets overlap those seeds. We count wins by comparing sums of individual scores on each side, with ties excluded from wins.
+All seats played Hard with three ticks of latency. Each nine-map row covers seeds 1-5 and both arrangements. The extended sets overlap those seeds. We count wins by comparing sums of individual scores on each side, with ties excluded from wins.
 
 | Schedule | Before | Phase 14 |
 | --- | ---: | ---: |
@@ -105,8 +179,8 @@ All seats played Hard with three ticks of latency. Each nine-map row covers seed
 | 187 TREASURE teams | 0/10 | 3/10 |
 | Score duels | 54/90 | 51/90 |
 | Score teams | 49/90 | 47/90 |
-| Score TREASURE, seeds 1–50 | 30/100 | 54/100 |
-| Score Bombz Away, seeds 1–10 | 19/20 | 20/20 |
+| Score TREASURE, seeds 1-50 | 30/100 | 54/100 |
+| Score Bombz Away, seeds 1-10 | 19/20 | 20/20 |
 | Worker, Aggressor and Rusher, six shipped maps | 143/180 | 144/180 |
 
 **Open regressions.** Score duels cleared 47 wins but missed the rebased baseline. ISLANDS fell from six wins to four and POPcOrN from three to one. Each exceeds the one-win per-map allowance. Score teams lost two wins overall. The longer TREASURE series improved but remains below the historical 66 wins. Against the individual bench opponents, Worker fell from 51 to 48, Aggressor rose from 57 to 60 and Rusher rose from 35 to 36. The results support continued Arena testing.
@@ -117,7 +191,7 @@ All seats played Hard with three ticks of latency. Each nine-map row covers seed
 - Commander uses a 40-tick switch lock and a 160-tick chase timeout. A wounded ant can finish a weak adjacent enemy, retreat or change targets. A lost proposal never starts the switch lock. The controller still accounts for reaction and camera delay. Team play and active brawls can use short bursts within the rolling limit.
 - The hill gets spare clicks after urgent work. The queue check uses the live waiting tile and a walk from the hill. The rally check favors defense, contested food, crossing approaches, 187 formations and then harvest traffic. Each hill order goes through the same pending selection as an ant order.
 - Across the six Commander versus Standard rows, Hard peaked at 100 releases per rolling 1,200 ticks. No two commands left together. Reflexes accounted for 6,980 of 175,311 releases and at most 27.8% for any seat. Arena counted 5,270 retaliations, 3,541 tunnel breaks and 5,349 hill clicks. These counters record actions and timeouts. They cannot prove every attacker was identified.
-- GCC and Clang matched on all 190 hashes for the two duel schedules and the 187 teams. All 100 187 games repeated deterministically and passed command replay. Hard Standard self-play on the shipped maps with seeds 1–2 produced byte-identical JSON before and after, including the interface port, using `--no-wall-time`.
+- GCC and Clang matched on all 190 hashes for the two duel schedules and the 187 teams. All 100 187 games repeated deterministically and passed command replay. Hard Standard self-play on the shipped maps with seeds 1-2 produced byte-identical JSON before and after, including the interface port, using `--no-wall-time`.
 
 MSVC also matched the 90 GCC 187 duel hashes and all 12 Standard self-play hashes. The occupied-gate fixture in AI57.12 failed on the rebased baseline because rally rules clear idle ants from the entrance. That single scenario now disables automatic clearing and checks the blocker is still at the entrance before testing the original wait threshold.
 
