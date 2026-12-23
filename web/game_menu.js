@@ -236,6 +236,7 @@
         // Off / On (value 0 is the first word) or a choice of words: radio buttons, as the page's selector has them
         function choice(row, labelId, read, write, values) {
             var group = el('div', 'gm-ctl gm-seg'), items = [];
+            if (row.sec === 'video') state.videoMarks.push(mark);
             group.setAttribute('role', 'radiogroup');
             group.setAttribute('aria-labelledby', labelId);
             function mark() { var now = read(); for (var i = 0; i < items.length; i++) { var on = values[i] === now; items[i].setAttribute('aria-checked', on ? 'true' : 'false'); items[i].classList.toggle('on', on); } }
@@ -243,7 +244,14 @@
                 var b = el('button', 'btn gm-opt', word);
                 b.type = 'button';
                 b.setAttribute('role', 'radio');
-                b.addEventListener('click', function () { write(values[i]); mark(); if (row.key === 'graphics_quality' && state && state.refreshRes) state.refreshRes(false); if (page.onSettingChanged) page.onSettingChanged(row.key, values[i]); });
+                b.addEventListener('click', function () {
+                    write(values[i]);
+                    if (row.sec === 'video' && state) {
+                        state.videoMarks.forEach(function (refresh) { refresh(); });
+                        if (state.refreshRes) state.refreshRes(false);
+                    } else mark();
+                    if (page.onSettingChanged) page.onSettingChanged(row.key, values[i]);
+                });
                 items.push(b);
                 group.appendChild(b);
             });
@@ -291,7 +299,7 @@
                 if (q === 0) return { name: 'Low', cap: '720p', uncapped: false };
                 if (q === 1) return { name: 'Medium', cap: '1080p', uncapped: false };
                 if (q === 2) return { name: 'High', cap: '1440p', uncapped: false };
-                if (q === 3) return { name: 'Ultra', cap: '', uncapped: true };
+                // Custom retains its base cap. Read the applied backing limits below.
                 if (st && st.scaleSet !== false && typeof st.maxPixels === 'number') {
                     if (st.maxPixels <= 0) return { name: 'Ultra', cap: '', uncapped: true };
                     if (st.maxPixels <= 1280 * 720) return { name: 'Low', cap: '720p', uncapped: false };
@@ -457,6 +465,7 @@
         function dropPicker() {
             if (!state) return;
             state.refreshRes = null;
+            state.videoMarks = [];
             if (state.pickers && state.pickers.length) {
                 for (var i = 0; i < state.pickers.length; i++) state.pickers[i].destroy();
                 state.pickers = [];
@@ -530,7 +539,7 @@
         function build(lite) {
             var w = info.words, watching = where() === 1;
             if (lite) watching = false;
-            state = { small: !!lite, watching: watching, tabs: [], pickers: [], pane: null, fsButton: null, fsWords: ['', ''], tab: '', cap: -1, hm: '' };
+            state = { videoMarks: [], small: !!lite, watching: watching, tabs: [], pickers: [], pane: null, fsButton: null, fsWords: ['', ''], tab: '', cap: -1, hm: '' };
             scrim = el('div', 'gm-scrim');
             scrim.id = 'game-menu';
             panel = el('div', 'gm-panel' + (lite ? ' gm-small' : ''));

@@ -852,6 +852,8 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
             pbr_prog_.set_int("u_isOrtho", 0);
             pbr_prog_.set_int("u_useShadowMap", use_shadow ? 1 : 0);
             pbr_prog_.set_int("u_quality", 2);
+            pbr_prog_.set_int("u_lighting", 2);
+            pbr_prog_.set_int("u_highShadow", 1);
             pbr_prog_.set_int("u_fogEnabled", 0);
             pbr_prog_.set_vec2("u_mapSize", 64.0f, 64.0f);
             pbr_prog_.set_vec4("u_flyoverFog", no_fog);
@@ -1034,6 +1036,8 @@ void Renderer3D::render_ant_portraits(const std::vector<AntPortraitRequest>& req
     pbr_prog_.set_int("u_isOrtho", 0);
     pbr_prog_.set_int("u_useShadowMap", 0);
     pbr_prog_.set_int("u_quality", 2);
+    pbr_prog_.set_int("u_lighting", 2);
+    pbr_prog_.set_int("u_highShadow", 1);
     pbr_prog_.set_int("u_fogEnabled", 0);
     pbr_prog_.set_vec2("u_mapSize", 64.0f, 64.0f);
     pbr_prog_.set_vec4("u_flyoverFog", no_fog);
@@ -1230,6 +1234,8 @@ void Renderer3D::render_hud_item_icon(const char* item_name,
     pbr_prog_.set_int("u_isOrtho", 0);
     pbr_prog_.set_int("u_useShadowMap", 0);
     pbr_prog_.set_int("u_quality", 2);
+    pbr_prog_.set_int("u_lighting", 2);
+    pbr_prog_.set_int("u_highShadow", 1);
     pbr_prog_.set_int("u_fogEnabled", 0);
     pbr_prog_.set_vec2("u_mapSize", 64.0f, 64.0f);
     pbr_prog_.set_vec4("u_flyoverFog", no_fog);

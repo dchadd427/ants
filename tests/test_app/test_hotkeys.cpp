@@ -334,6 +334,9 @@ void test_config_store_roundtrip_and_master_reset() {
     store.set_string("web_resolution", "2560x1440", false);
     store.set_string("graphics_quality", "low", false);
     store.set_string("shadows", "off", false);
+    for (const char* key : {"video_custom", "visual_style", "terrain_detail", "lighting", "particles", "ant_sheen", "resolution_scale"}) {
+        store.set_string(key, "1", false);
+    }
     store.set_string("aspect", "4:3", false);
     store.set_string("ant_health", "off", false);
     store.set_string("hp_numbers", "off", false);
@@ -372,7 +375,9 @@ void test_config_store_roundtrip_and_master_reset() {
     ASSERT_EQ(ms.web_resolution, std::string("auto"));
     ASSERT_EQ(ms.graphics_quality, gm::kDefaultGraphicsQuality);
     ASSERT_FALSE(ms.graphics_quality_explicit);
-    ASSERT_TRUE(ms.shadows);
+    ASSERT_TRUE(ms.video.shadows == 2);
+    ASSERT_FALSE(ms.custom_video);
+    ASSERT_EQ(ms.video.scaled(1920), 1920);
     ASSERT_TRUE(ms.zoom_enabled);
     ASSERT_EQ(ms.cursor_size, 50);
     ASSERT_TRUE(ms.chat_filter == gm::ChatFilter::All);
@@ -382,6 +387,7 @@ void test_config_store_roundtrip_and_master_reset() {
     for (const char* erased : {
              "master", "Music Volume", "Sound Volume", "weather_volume", "cant_go_volume", "mute",
              "display_mode", "fullscreen", "monitor", "resolution", "web_resolution", "graphics_quality", "shadows", "aspect",
+             "video_custom", "visual_style", "terrain_detail", "lighting", "particles", "ant_sheen", "resolution_scale",
              "ant_health", "hp_numbers", "ant_health_style", "health_changes", "show_fps", "show_ping",
              "Scroll Speed", "zoom_enabled", "zoom", "cursor_size", "chat_filter", "hide_tutorial_banner", "attack_alerts",
              "Participate In Chat", "Show Quick Help at Startup", "Quick Chat F9",
@@ -553,7 +559,7 @@ void test_application_single_key_3d_and_master_reset() {
         ASSERT_TRUE(app.game_menu_do(gm::kActResetAllSettings));
         ASSERT_EQ(app.menu_settings().master, 100);
         ASSERT_FALSE(app.menu_settings().mute);
-        ASSERT_TRUE(app.menu_settings().shadows);
+        ASSERT_TRUE(app.menu_settings().video.shadows == 2);
         ASSERT_FALSE(app.menu_settings().hide_tutorial_banner);
         ASSERT_EQ(app.hud().get_sound_volume(), 100);
         ASSERT_EQ(app.hud().get_music_volume(), 65);

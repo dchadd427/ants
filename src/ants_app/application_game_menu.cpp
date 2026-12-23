@@ -51,7 +51,8 @@ void Application::load_game_menu_settings() {
     if (config_.show_ping_given) menu_settings_.show_ping = config_.show_ping;              // (--show-ping says it for this run; the settings file is not changed by it)
     if (config_.show_fps_given) menu_settings_.show_fps = config_.show_fps;                 // (--show-fps likewise)
     if (config_.graphics_quality_given) {
-        menu_settings_.graphics_quality = std::clamp<int32_t>(config_.graphics_quality, 0, 3);
+        if (menu_settings_.graphics_quality != config_.graphics_quality)
+            menu_settings_.select_preset(std::clamp<int32_t>(config_.graphics_quality, 0, 3));
         menu_settings_.graphics_quality_explicit = true;
         config_.graphics_quality_explicit = true;
     } else if (menu_settings_.graphics_quality_explicit) {
@@ -59,10 +60,15 @@ void Application::load_game_menu_settings() {
     }
 #if defined(__EMSCRIPTEN__)
     else {
-        menu_settings_.graphics_quality = std::clamp<int32_t>(config_.graphics_quality, 0, 3);
+        if (menu_settings_.graphics_quality != config_.graphics_quality)
+            menu_settings_.select_preset(std::clamp<int32_t>(config_.graphics_quality, 0, 3));
     }
 #endif
-    if (config_.shadows_given) menu_settings_.shadows = config_.shadows;
+    if (config_.shadows_given) {
+        auto& level = menu_settings_.video.shadows;
+        level = config_.shadows ? std::max(1, level) : 0;
+        if (level != VideoControls::preset(menu_settings_.graphics_quality).shadows) menu_settings_.custom_video = true;
+    }
     if (config_.fps_limit_given) menu_settings_.fps_limit = config_.fps_limit;
     if (config_.zoom_enabled_given) menu_settings_.zoom_enabled = config_.zoom_enabled;
     if (config_.display_mode_given || config_.fullscreen_given) {
@@ -92,7 +98,7 @@ void Application::apply_graphics_settings() {
     menu_settings_.graphics_quality = clamped;
     if (renderer_) {
         renderer_->set_graphics_quality_3d(static_cast<render3d::GraphicsQuality>(clamped));
-        renderer_->set_shadows_3d(menu_settings_.shadows);
+        renderer_->set_video_controls(menu_settings_.video);
     }
 #if defined(__EMSCRIPTEN__)
     // Apply tier-appropriate backing pixel caps and DPR limits when web_resolution == "auto"
@@ -397,8 +403,14 @@ int Application::game_menu_get(int what) {
         case gm::kScreenshotFolder: return menu_settings_.screenshot_dir.empty() ? 0 : 1;
         case gm::kScreenshotCursor: return menu_settings_.include_cursor_in_screenshots ? 1 : 0;
         case gm::kShowFps:         return menu_settings_.show_fps ? 1 : 0;
-        case gm::kGraphicsQuality: return std::clamp<int32_t>(menu_settings_.graphics_quality, 0, 3);
-        case gm::kShadows:         return menu_settings_.shadows ? 1 : 0;
+        case gm::kGraphicsQuality: return menu_settings_.custom_video ? 3 : std::min(2, menu_settings_.graphics_quality);
+        case gm::kVisualStyle: return menu_settings_.video.visual_style;
+        case gm::kShadows: return menu_settings_.video.shadows;
+        case gm::kTerrainDetail: return menu_settings_.video.terrain_detail;
+        case gm::kLighting: return menu_settings_.video.lighting;
+        case gm::kParticles: return menu_settings_.video.particles;
+        case gm::kAntSheen: return menu_settings_.video.ant_sheen;
+        case gm::kResolutionScale: return menu_settings_.video.resolution_scale;
         case gm::kFpsLimit:        return gm::fps_limit_to_index(menu_settings_.fps_limit);
         case gm::kZoomEnabled:     return menu_settings_.zoom_enabled ? 1 : 0;
         case gm::kCursorSize:      return menu_settings_.cursor_size;
@@ -505,19 +517,36 @@ bool Application::game_menu_set(int id, int value, bool save) {
             menu_settings_.write(config_store_, id);
             return true;
         case gm::kGraphicsQuality:
-            if (value < 0 || value > 3) return false;                                    // (Low, Medium, High, Ultra)
-            menu_settings_.graphics_quality = value;
+        case gm::kVisualStyle:
+        case gm::kShadows:
+        case gm::kTerrainDetail:
+        case gm::kLighting:
+        case gm::kParticles:
+        case gm::kAntSheen:
+        case gm::kResolutionScale:
+        {
+            if (value < 0 || value > gm::find_row(id)->max) return false;
+            if (id == gm::kGraphicsQuality && value < 3) {
+                menu_settings_.select_preset(value);
+            } else {
+                menu_settings_.custom_video = true;
+                switch (id) {
+                    case gm::kVisualStyle: menu_settings_.video.visual_style = value; break;
+                    case gm::kShadows: menu_settings_.video.shadows = value; break;
+                    case gm::kTerrainDetail: menu_settings_.video.terrain_detail = value; break;
+                    case gm::kLighting: menu_settings_.video.lighting = value; break;
+                    case gm::kParticles: menu_settings_.video.particles = value; break;
+                    case gm::kAntSheen: menu_settings_.video.ant_sheen = value; break;
+                    case gm::kResolutionScale: menu_settings_.video.resolution_scale = value; break;
+                    default: break;  // Selecting Custom keeps the current mix.
+                }
+            }
             menu_settings_.graphics_quality_explicit = true;
             config_.graphics_quality_explicit = true;
-            if (save) menu_settings_.write(config_store_, id);
+            if (save) menu_settings_.write_video(config_store_);
             apply_graphics_settings();
             return true;
-        case gm::kShadows:
-            if (value != 0 && value != 1) return false;                                  // (neither On nor Off)
-            menu_settings_.shadows = value != 0;
-            if (save) menu_settings_.write(config_store_, id);
-            apply_graphics_settings();
-            return true;
+        }
         case gm::kFpsLimit:
             if (value < 0 || value > 4) return false;                                     // (Unlimited, 30, 60, 120, 144)
             menu_settings_.fps_limit = gm::fps_limit_from_index(value);
@@ -732,7 +761,7 @@ void Application::reset_all_settings() {
     config_.graphics_quality_explicit = false;
 #if defined(__EMSCRIPTEN__)
     const int32_t tier = std::clamp<int32_t>(static_cast<int32_t>(ants_web_gpu_tier()), 0, 3);
-    menu_settings_.graphics_quality = tier;
+    menu_settings_.select_preset(tier);
     config_.graphics_quality = tier;
 #endif
     apply_graphics_settings();

@@ -125,7 +125,7 @@ void test_table() {
     std::printf("[table] the one list of rows\n");
     size_t count = 0;
     const gm::Row* rows = gm::rows(count);
-    check(count == 35, "thirty-five rows");
+    check(count == 41, "forty-one rows");
     const auto* folder = gm::find_row(gm::kScreenshotFolder);
     check(folder && folder->section == gm::Section::Game && folder->kind == gm::Kind::Choice &&
           (folder->show & gm::kShowDesktop) && !(folder->show & gm::kShowWeb) &&
@@ -177,7 +177,7 @@ void test_table() {
         }
         check(pic_at < count && wres_at == pic_at + 1, "Render resolution sits right after Picture shape in Video");
     }
-    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(36) == nullptr && gm::find_row(37) == nullptr && gm::find_row(47) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, Start tutorial, desktop Aspect ratio, and the original's options window are gone)");
+    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(36) == nullptr && gm::find_row(37) == nullptr && gm::find_row(53) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, Start tutorial, desktop Aspect ratio, and the original's options window are gone)");
     check(gm::find_row(gm::kMaster)->def == 100 && gm::find_row(gm::kMusic)->def == 65 && gm::find_row(gm::kEffects)->def == 100 && gm::find_row(gm::kWeatherVolume)->def == 50 && gm::find_row(gm::kCantGoVolume)->def == 50 && gm::find_row(gm::kMonitor)->def == 0 && gm::find_row(gm::kScroll)->def == 50, "the defaults are the original's (Master 100, Ambient sound 50, Can't-Go 50, Monitor 0)");
     check(gm::find_row(gm::kScroll)->section == gm::Section::Controls, "Map scroll speed belongs in Controls");
     check(gm::find_row(gm::kAutoPlayPotg)->section == gm::Section::Game &&
@@ -218,7 +218,7 @@ void test_table() {
             if (vall[i].id == gm::kWeatherVolume) wv_at = i;
             if (vall[i].id == gm::kCantGoVolume) cg_at = i;
         }
-        check(dm_at < n_vrows && mon_at == dm_at + 1 && res_at == mon_at + 1 && sh_at < n_vrows && fps_at == sh_at + 1, "Monitor sits right after Display mode, followed by Resolution; Frame rate limit follows Shadows");
+        check(dm_at < n_vrows && mon_at == dm_at + 1 && res_at == mon_at + 1 && sh_at < n_vrows && fps_at == sh_at + 6, "Monitor sits right after Display mode, followed by Resolution; Frame rate limit follows the video controls");
         check(eff_at < n_vrows && wv_at == eff_at + 1 && cg_at == wv_at + 1, "Ambient sound sits right after Sound effects and before Ant can't-go volume");
         const gm::Row* wv = gm::find_row(gm::kWeatherVolume);
         check(wv != nullptr && std::string(wv->key) == "weather_volume" && std::string(wv->label) == "Ambient sound" &&
@@ -313,15 +313,15 @@ void test_table() {
     }
     {   // Graphics quality & Shadows stay in Video; Map zoom and scroll speed belong in Controls
         const gm::Row* gq = gm::find_row(gm::kGraphicsQuality);
-        check(gq != nullptr && std::string(gq->key) == "graphics_quality" && std::string(gq->label) == "Graphics quality" && gq->section == gm::Section::Video && gq->kind == gm::Kind::Choice &&
-                  gq->min == 0 && gq->max == 3 && gq->def == gm::kDefaultGraphicsQuality && std::string(gq->words) == "Low|Medium|High|Ultra" &&
+        check(gq != nullptr && std::string(gq->key) == "graphics_quality" && std::string(gq->label) == "Quality Preset" && gq->section == gm::Section::Video && gq->kind == gm::Kind::Choice &&
+                  gq->min == 0 && gq->max == 3 && gq->def == gm::kDefaultGraphicsQuality && std::string(gq->words) == "Low|Medium|High|Custom" &&
                   (gq->show & gm::kShowWatch) && (gq->show & gm::kShowWeb) && (gq->show & gm::kShowDesktop),
-              "the Graphics quality row: a Low/Medium/High/Ultra choice in Video, in both skins and in a recording");
+              "the Graphics quality row: a Low/Medium/High/Custom choice in Video, in both skins and in a recording");
         const gm::Row* sh = gm::find_row(gm::kShadows);
-        check(sh != nullptr && std::string(sh->key) == "shadows" && std::string(sh->label) == "Shadows" && sh->section == gm::Section::Video && sh->kind == gm::Kind::Switch &&
-                  sh->min == 0 && sh->max == 1 && sh->def == 1 && std::string(sh->words) == "Off|On" &&
+        check(sh != nullptr && std::string(sh->key) == "shadows" && std::string(sh->label) == "Shadows" && sh->section == gm::Section::Video && sh->kind == gm::Kind::Choice &&
+                  sh->min == 0 && sh->max == 2 && sh->def == 2 && std::string(sh->words) == "Off|Low|High" &&
                   (sh->show & gm::kShowWatch) && (sh->show & gm::kShowWeb) && (sh->show & gm::kShowDesktop),
-              "the Shadows row: an Off/On switch in Video, On by default, in both skins and in a recording");
+              "the Shadows row: a three-level choice in Video, High by default, in both skins and in a recording");
         size_t n_rows = 0;
         const gm::Row* all = gm::rows(n_rows);
         size_t gq_at = n_rows, sh_at = n_rows;
@@ -329,7 +329,7 @@ void test_table() {
             if (all[i].id == gm::kGraphicsQuality) gq_at = i;
             if (all[i].id == gm::kShadows) sh_at = i;
         }
-        check(gq_at < n_rows && sh_at == gq_at + 1, "Shadows comes right after Graphics quality in Video");
+        check(gq_at < n_rows && sh_at == gq_at + 2, "Visual Style separates Quality Preset and Shadows in Video");
         const gm::Row* zm = gm::find_row(gm::kZoomEnabled);
         check(zm != nullptr && std::string(zm->key) == "zoom_enabled" && std::string(zm->label) == "Map zoom" && zm->section == gm::Section::Controls && zm->kind == gm::Kind::Switch &&
                   zm->min == 0 && zm->max == 1 && zm->def == 1 && std::string(zm->words) == "Off|On" &&
@@ -351,9 +351,9 @@ void test_table() {
             Json reader(json);
             check(reader.valid(), std::string("the JSON is valid (watching ") + (watching ? "yes" : "no") + ", " + (web ? "web" : "desktop") + ")");
             check(has(json, "\"key\":\"master\"") && has(json, "\"key\":\"weather_volume\"") && has(json, "\"key\":\"cant_go_volume\"") && has(json, "\"key\":\"mute\"") && has(json, "\"key\":\"ant_health\"") && has(json, "\"key\":\"ant_health_style\"") && has(json, "\"key\":\"health_changes\"") && !has(json, "\"key\":\"hud_art\"") && has(json, "\"key\":\"graphics_quality\"") && has(json, "\"key\":\"shadows\"") && has(json, "\"key\":\"zoom_enabled\"") && !has(json, "hp_numbers") && has(json, "\"key\":\"scroll\""), "the sound, video and interface rows are there");
-            check(has(json, web ? "\"key\":\"graphics_quality\",\"sec\":\"video\",\"kind\":\"choice\",\"label\":\"Graphics quality\",\"hint\":\"3D shadow, shader detail, and Auto resolution cap\",\"min\":0,\"max\":3,\"def\":1"
-                                : "\"key\":\"graphics_quality\",\"sec\":\"video\",\"kind\":\"choice\",\"label\":\"Graphics quality\",\"hint\":\"3D shadow, shader detail, and Auto resolution cap\",\"min\":0,\"max\":3,\"def\":2"),
-                  "Graphics quality JSON default is Medium (1) on web and High (2) on desktop, with max 3 (Ultra)");
+            check(has(json, web ? "\"key\":\"graphics_quality\",\"sec\":\"video\",\"kind\":\"choice\",\"label\":\"Quality Preset\",\"hint\":\"Choose a starting point or tune each setting\",\"min\":0,\"max\":3,\"def\":1"
+                                : "\"key\":\"graphics_quality\",\"sec\":\"video\",\"kind\":\"choice\",\"label\":\"Quality Preset\",\"hint\":\"Choose a starting point or tune each setting\",\"min\":0,\"max\":3,\"def\":2"),
+                  "Graphics quality JSON default is Medium (1) on web and High (2) on desktop, with max 3 (Custom)");
             check(has(json, "\"key\":\"show_ping\"") == !watching, "Show ping is in a match of a seat and not in a recording, in both skins");
             check(has(json, "\"key\":\"chat_filter\"") == !watching, "Match chat filter is in a match and not in a recording, in both skins");
             check(has(json, "\"key\":\"show_fps\""), "Show FPS is in a match and in a recording, in both skins");
@@ -516,7 +516,7 @@ void test_settings() {
         check(m.master == 100 && m.health_changes, "...and defaults are loaded");
     }
     {   // Graphics quality, web_resolution & Shadows: defaults, explicit tracking, round trips, numeric/case-insensitive parsing, legacy migration, and invalid fallbacks
-        check(defaults.graphics_quality == gm::kDefaultGraphicsQuality && !defaults.graphics_quality_explicit && defaults.web_resolution == "auto" && defaults.shadows,
+        check(defaults.graphics_quality == gm::kDefaultGraphicsQuality && !defaults.graphics_quality_explicit && defaults.web_resolution == "auto" && defaults.video.shadows,
               "graphics_quality defaults to platform preset (not explicit), web_resolution defaults to auto, and shadows default on");
         check(std::string(gm::MenuSettings::key(gm::kGraphicsQuality)) == "graphics_quality" &&
                   std::string(gm::MenuSettings::key(gm::kWebResolution)) == "web_resolution" &&
@@ -541,15 +541,15 @@ void test_settings() {
             numeric.set_string("shadows", "off");
             gm::MenuSettings in;
             in.load(numeric);
-            check(in.graphics_quality == 0 && in.graphics_quality_explicit && !in.shadows, "numeric graphics_quality=0 and shadows=off load cleanly");
+            check(in.graphics_quality == 0 && in.graphics_quality_explicit && !in.video.shadows, "numeric graphics_quality=0 and shadows=off load cleanly");
             numeric.set_string("graphics_quality", "1");
             numeric.set_string("shadows", "0");
             in.load(numeric);
-            check(in.graphics_quality == 1 && in.graphics_quality_explicit && !in.shadows, "numeric graphics_quality=1 and shadows=0 load cleanly");
+            check(in.graphics_quality == 1 && in.graphics_quality_explicit && !in.video.shadows, "numeric graphics_quality=1 and shadows=0 load cleanly");
             numeric.set_string("graphics_quality", "HIGH");
             numeric.set_string("shadows", "on");
             in.load(numeric);
-            check(in.graphics_quality == 2 && in.graphics_quality_explicit && in.shadows, "case-insensitive graphics_quality=HIGH and shadows=on load cleanly");
+            check(in.graphics_quality == 2 && in.graphics_quality_explicit && in.video.shadows, "case-insensitive graphics_quality=HIGH and shadows=on load cleanly");
             numeric.set_string("graphics_quality", "ULTRA");
             in.load(numeric);
             check(in.graphics_quality == 3 && in.graphics_quality_explicit, "case-insensitive graphics_quality=ULTRA loads as 3");
@@ -559,7 +559,7 @@ void test_settings() {
             numeric.set_string("graphics_quality", "extreme");
             numeric.set_string("shadows", "maybe");
             in.load(numeric);
-            check(in.graphics_quality == gm::kDefaultGraphicsQuality && !in.graphics_quality_explicit && in.shadows, "invalid graphics_quality and shadows fall back to defaults without explicit flag");
+            check(in.graphics_quality == gm::kDefaultGraphicsQuality && !in.graphics_quality_explicit && in.video.shadows, "invalid graphics_quality and shadows fall back to defaults without explicit flag");
             numeric.parse("web_resolution=2560x1440\n");
             check(!numeric.graphics_quality_explicit() && numeric.web_resolution() == "1440p", "ConfigStore::parse tracks absent graphics_quality and migrates legacy WxH web_resolution");
             in.load(numeric);
@@ -640,15 +640,15 @@ void test_settings() {
         for (const bool on : {true, false}) {
             ConfigStore each;
             gm::MenuSettings out;
-            out.shadows = on;
+            out.video.shadows = on;
             out.zoom_enabled = on;
             out.write(each, gm::kShadows);
             out.write(each, gm::kZoomEnabled);
             gm::MenuSettings in;
-            in.shadows = !on;
+            in.video.shadows = !on;
             in.zoom_enabled = !on;
             in.load(each);
-            check(in.shadows == on && each.get_string("shadows", "", 8) == (on ? "on" : "off"), std::string("round trip of shadows=") + (on ? "on" : "off"));
+            check(in.video.shadows == (on ? 1 : 0) && each.get_string("shadows", "", 8) == (on ? "low" : "off"), std::string("round trip of shadows=") + (on ? "on" : "off"));
             check(in.zoom_enabled == on && each.get_string("zoom_enabled", "", 8) == (on ? "on" : "off"), std::string("round trip of zoom_enabled=") + (on ? "on" : "off"));
         }
         for (const int32_t cap : {0, 30, 60, 120, 144}) {
@@ -1199,17 +1199,29 @@ void test_values() {
         check(!app.game_menu_set(gm::kGraphicsQuality, -1) && !app.game_menu_set(gm::kGraphicsQuality, 4) && app.game_menu_get(gm::kGraphicsQuality) == 0,
               "out-of-range Graphics quality values are refused");
         check(app.game_menu_set(gm::kGraphicsQuality, 3) && app.game_menu_get(gm::kGraphicsQuality) == 3 &&
-                  app.renderer().graphics_quality_3d() == render3d::GraphicsQuality::Ultra && has(read_file(file), "graphics_quality=ultra\n"),
-              "Graphics quality Ultra updates the renderer and is written");
+                  app.renderer().graphics_quality_3d() == render3d::GraphicsQuality::Low && has(read_file(file), "video_custom=1\n"),
+              "Custom keeps the base tier");
+        for (const int id : {gm::kVisualStyle, gm::kShadows, gm::kTerrainDetail, gm::kLighting,
+                             gm::kParticles, gm::kAntSheen, gm::kResolutionScale}) {
+            const int hi = gm::find_row(id)->max;
+            check(app.game_menu_set(gm::kGraphicsQuality, 2) && app.game_menu_get(id) == hi &&
+                  app.game_menu_set(id, 0) && app.game_menu_get(id) == 0 && app.game_menu_get(gm::kGraphicsQuality) == 3 &&
+                  !app.game_menu_set(id, hi + 1), "High restores every control and editing any control selects Custom");
+        }
+        check(app.renderer().video_controls().scaled(1920) == 960, "50 percent scene resolution");
         check(app.game_menu_set(gm::kGraphicsQuality, 1) && app.renderer().graphics_quality_3d() == render3d::GraphicsQuality::Medium && has(read_file(file), "graphics_quality=medium\n"),
               "Graphics quality Medium updates the renderer and is written");
+        check(app.renderer().video_controls().scaled(1920) == 1440, "75 percent scene resolution");
         check(app.game_menu_set(gm::kGraphicsQuality, 0), "(Low again, for reload verification)");
-        check(app.game_menu_get(gm::kShadows) == 1 && app.menu_settings().shadows && app.renderer().shadows_3d(), "Shadows start On in menu and renderer");
-        check(app.game_menu_set(gm::kShadows, 0) && app.game_menu_get(gm::kShadows) == 0 && !app.menu_settings().shadows && !app.renderer().shadows_3d() && has(read_file(file), "shadows=off\n"),
+        check(app.game_menu_set(gm::kVisualStyle, 1) && app.game_menu_set(gm::kResolutionScale, 2) &&
+              app.game_menu_set(gm::kAntSheen, 1) && app.game_menu_set(gm::kTerrainDetail, 2) &&
+              app.game_menu_set(gm::kParticles, 1) && app.game_menu_set(gm::kLighting, 2), "mix settings over Low");
+        check(app.game_menu_get(gm::kShadows) == 0 && !app.renderer().shadows_3d(), "Low disables dynamic shadows");
+        check(app.game_menu_set(gm::kShadows, 0) && app.game_menu_get(gm::kShadows) == 0 && !app.menu_settings().video.shadows && !app.renderer().shadows_3d() && has(read_file(file), "shadows=off\n"),
               "Shadows Off updates the renderer and is written");
-        check(!app.game_menu_set(gm::kShadows, -1) && !app.game_menu_set(gm::kShadows, 2) && app.game_menu_get(gm::kShadows) == 0,
+        check(!app.game_menu_set(gm::kShadows, -1) && !app.game_menu_set(gm::kShadows, 3) && app.game_menu_get(gm::kShadows) == 0,
               "out-of-range Shadows values are refused");
-        check(app.game_menu_set(gm::kShadows, 1) && app.renderer().shadows_3d() && has(read_file(file), "shadows=on\n"),
+        check(app.game_menu_set(gm::kShadows, 1) && app.renderer().shadows_3d() && has(read_file(file), "shadows=low\n"),
               "Shadows On updates the renderer and is written");
         check(app.game_menu_set(gm::kShadows, 0), "(Off again, for reload verification)");
         check(app.game_menu_get(gm::kShowPing) == 0 && !app.menu_settings().show_ping, "Show ping starts Off");
@@ -1295,7 +1307,11 @@ void test_values() {
                       app.hud().ant_health() == health::Setting{health::When::Off, health::Style::Number}, "Master, Mute and the health marks come back");
             check(app.game_menu_get(gm::kHealthChanges) == 0, "...and so does the switch of the damage and heal numbers");
             check(app.game_menu_get(gm::kShowPing) == 1 && app.menu_settings().show_ping, "...and Show ping");
-            check(app.game_menu_get(gm::kGraphicsQuality) == 0 && app.renderer().graphics_quality_3d() == render3d::GraphicsQuality::Low, "...and Graphics quality comes back into the renderer");
+            check(app.game_menu_get(gm::kGraphicsQuality) == 3 && app.renderer().graphics_quality_3d() == render3d::GraphicsQuality::Low, "...and Graphics quality comes back into the renderer");
+            const auto& video = app.renderer().video_controls();
+            check(video.visual_style == 1 && video.terrain_detail == 2 && video.lighting == 2 &&
+                  video.particles == 1 && video.ant_sheen == 1 && video.resolution_scale == 2,
+                  "custom controls reach the renderer after reload");
             check(app.game_menu_get(gm::kShadows) == 0 && !app.renderer().shadows_3d(), "...and Shadows Off comes back into the renderer");
             check(app.game_menu_get(gm::kWeatherVolume) == 62 && app.audio_mixer().weather_volume() == 62, "...and Ambient sound comes back into AudioMixer");
             check(app.game_menu_get(gm::kCantGoVolume) == 35 && app.audio_mixer().cant_go_volume() == 35, "...and Ant can't-go volume comes back into AudioMixer");

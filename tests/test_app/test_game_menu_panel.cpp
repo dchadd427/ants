@@ -314,19 +314,19 @@ int test_menu_panel(int& checks) {
         check(find_item(vlist, Part::Word, gm::kDisplayMode, 0) != nullptr && find_item(vlist, Part::Word, gm::kDisplayMode, 1) != nullptr && find_item(vlist, Part::Word, gm::kDisplayMode, 2) != nullptr,
               "Video: Display mode has Windowed, Borderless, Fullscreen");
         bool saw_quality = find_item(vlist, Part::Word, gm::kGraphicsQuality, 0) != nullptr;
-        bool saw_ultra = find_item(vlist, Part::Word, gm::kGraphicsQuality, 3) != nullptr;
+        bool saw_custom = find_item(vlist, Part::Word, gm::kGraphicsQuality, 3) != nullptr;
         bool saw_shadows = find_item(vlist, Part::Word, gm::kShadows, 0) != nullptr;
         bool saw_fps_limit = find_item(vlist, Part::Word, gm::kFpsLimit, 0) != nullptr && find_item(vlist, Part::Word, gm::kFpsLimit, 4) != nullptr;
-        for (int step = 0; step < 6 && (!saw_quality || !saw_ultra || !saw_shadows || !saw_fps_limit); ++step) {
+        for (int step = 0; step < 24 && (!saw_quality || !saw_custom || !saw_shadows || !saw_fps_limit); ++step) {
             rig.panel.on_wheel(-1);
             const std::vector<Item> scrolled = rig.items();
             if (find_item(scrolled, Part::Word, gm::kGraphicsQuality, 0) != nullptr) saw_quality = true;
-            if (find_item(scrolled, Part::Word, gm::kGraphicsQuality, 3) != nullptr) saw_ultra = true;
+            if (find_item(scrolled, Part::Word, gm::kGraphicsQuality, 3) != nullptr) saw_custom = true;
             if (find_item(scrolled, Part::Word, gm::kShadows, 0) != nullptr) saw_shadows = true;
             if (find_item(scrolled, Part::Word, gm::kFpsLimit, 0) != nullptr && find_item(scrolled, Part::Word, gm::kFpsLimit, 4) != nullptr) saw_fps_limit = true;
         }
         rig.panel.on_wheel(100);
-        check(saw_quality && saw_ultra && saw_shadows && saw_fps_limit, "Video: Graphics quality (including Ultra), Shadows, and Frame rate limit are present");
+        check(saw_quality && saw_custom && saw_shadows && saw_fps_limit, "Video: Graphics quality (including Custom), Shadows, and Frame rate limit are present");
         check(find_item(vlist, Part::Button, gm::kFullscreen) == nullptr && find_item(vlist, Part::Word, gm::kPicture) == nullptr && find_item(vlist, Part::Word, gm::kWebResolution) == nullptr && find_item(vlist, Part::Word, gm::kLockMouse) == nullptr,
               "Video: browser-only Fullscreen, Picture shape, Render resolution and Fullscreen mouse are absent on desktop");
         // Monitor & Resolution Kind::Cycle dropdown selectors (floating list, click/keyboard/wheel, Esc/outside close, Borderless disable)

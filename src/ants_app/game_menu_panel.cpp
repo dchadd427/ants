@@ -611,9 +611,12 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
             } else if (row->kind == game_menu::Kind::Info && std::string(row->key) == "version") {
                 control_w = 90;
             }
-            const int32_t room = std::max<int32_t>(80, right - left - control_w - 12);
+            const bool stacked = row->kind == game_menu::Kind::Choice &&
+                t.width(row->label, 14.0) / s.f + control_w + 12 > right - left;
+            const int32_t room = stacked ? right - left : std::max(80, right - left - control_w - 12);
             const std::vector<std::string> hint = row->hint[0] != '\0' ? wrap_hint(t, row_hint(host_, *row, t, room), room, 10.0) : std::vector<std::string>{};
-            const int32_t height = std::max<int32_t>(kRowH, 26 + static_cast<int32_t>(hint.size()) * kHintLine + 4);
+            const int32_t height = std::max<int32_t>(kRowH, 26 + static_cast<int32_t>(hint.size()) * kHintLine + 4)
+                + (stacked ? kButtonH + 4 : 0);
             const int32_t top = y;
             const LayoutRect row_rect = s.rect(kWellX, top, kWellW, height);
             const bool shown = visible(row_rect);
@@ -628,7 +631,7 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
                 }
                 for (size_t i = 0; i < hint.size(); ++i) t.text(hint[i], left, top + 31 + static_cast<int32_t>(i) * kHintLine, kDim, 10.0);
             }
-            const int32_t cy = top + 10;                           // the controls' top
+            const int32_t cy = stacked ? top + height - kButtonH - 6 : top + 10;                           // the controls' top
             const int id = row->id;
             switch (row->kind) {
                 case game_menu::Kind::Slider: {
@@ -981,11 +984,14 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                 control_w = 96;
             }
 
-            const int32_t room = std::max(80, right - left - control_w - 14);
+            const bool stacked = row->kind == game_menu::Kind::Choice &&
+                t.width(row->label, 13.5) / s.f + control_w + 14 > right - left;
+            const int32_t room = stacked ? right - left : std::max(80, right - left - control_w - 14);
             const std::vector<std::string> hint = row->hint[0] != '\0'
                 ? wrap_hint(t, row_hint(host_, *row, t, room), room, 10.0)
                 : std::vector<std::string>{};
-            const int32_t height = std::max<int32_t>(48, 28 + static_cast<int32_t>(hint.size()) * kHintLine + 6);
+            const int32_t height = std::max<int32_t>(48, 28 + static_cast<int32_t>(hint.size()) * kHintLine + 6)
+                + (stacked ? kBtnH3D + 4 : 0);
             const int32_t top = y;
             const LayoutRect row_rect = s.rect(kWellX3D, top, kWellW3D, height);
             const bool shown = visible(row_rect);
@@ -1008,7 +1014,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                 }
             }
 
-            const int32_t cy = top + (height - kBtnH3D) / 2;
+            const int32_t cy = stacked ? top + height - kBtnH3D - 6 : top + (height - kBtnH3D) / 2;
             const int id = row->id;
             switch (row->kind) {
                 case game_menu::Kind::Slider: {

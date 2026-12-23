@@ -196,14 +196,20 @@ function makeDocument() {
 function makeGame(json) {
     const g = {
         where: 0, needsAnswer: 0, leave: 2, tutorial: 0, opened: false, calls: [],
-        values: { 1: 100, 2: 65, 3: 100, 4: 0, 8: 0, 9: 50, 10: 1, 15: 0, 16: 1, 18: 0, 19: 0, 25: 50, 26: 1, 27: 1, 28: 1, 29: 50, 32: 0, 33: 100, 35: 1, 39: 0 },
+        values: { 1: 100, 2: 65, 3: 100, 4: 0, 8: 0, 9: 50, 10: 1, 15: 0, 16: 1, 18: 0, 19: 0, 25: 50, 26: 1, 27: 1, 28: 1, 29: 50, 32: 0, 33: 100, 35: 1, 39: 0, 47: 1, 48: 1, 49: 1, 50: 1, 51: 1, 52: 1 },
         describes: 0, saves: [],
     };
     g.module = {
         UTF8ToString: (p) => p,
         _ants_menu_describe: () => { g.describes++; return json; },
         _ants_menu_get: (what) => (what === 100 ? g.where : what === 101 ? g.needsAnswer : what === 102 ? g.leave : what === 103 ? g.tutorial : (what in g.values ? g.values[what] : -1)),
-        _ants_menu_set: (id, v, save) => { g.calls.push(['set', id, v]); g.saves.push([id, v, save]); if (!(id in g.values)) return 0; g.values[id] = v; return 1; },
+        _ants_menu_set: (id, v, save) => { g.calls.push(['set', id, v]); g.saves.push([id, v, save]); if (!(id in g.values)) return 0; g.values[id] = v;
+            if (id === 26 && v < 3) {
+                for (const key of [27, 47, 48, 49, 50, 52]) g.values[key] = v;
+                g.values[51] = Math.min(1, v);
+            } else if (id === 27 || (id >= 47 && id <= 52)) g.values[26] = 3;
+            return 1;
+        },
         _ants_menu_do: (what) => { g.calls.push(['do', what]); return 1; },
         _ants_menu_open: (on) => { g.calls.push(['open', on]); g.opened = !!on; },
     };
@@ -548,7 +554,9 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     p.tab('video');
     const video = p.qa('[role=radiogroup]');
     const gqFixtureRow = MATCH_ROWS.filter((r) => r.key === 'graphics_quality')[0];
-    expect('the Video section: the mouse, Graphics quality, Shadows and Frame rate limit are button groups (the picture\'s shape is a dropdown)', video.map((g) => g.children.map((b) => b.textContent)), [['Locked', 'Free'], gqFixtureRow.words, ['Off', 'On'], ['Unlimited', '30', '60', '120', '144']]);
+    expect('the Video section: the mouse, Graphics quality, Shadows and Frame rate limit are button groups (the picture\'s shape is a dropdown)', video.map((g) => g.children.map((b) => b.textContent)), [['Locked', 'Free'], gqFixtureRow.words,
+        ['Stylized (Classic)', 'Balanced', 'Detailed'], ['Off', 'Low', 'High'], ['Off', 'Low', 'High'],
+        ['Minimal', 'Standard', 'Rich'], ['Low', 'Standard', 'High'], ['Matte (Classic)', 'Glossy'], ['50%', '75%', '100%'], ['Unlimited', '30', '60', '120', '144']]);
     const dropdown = p.qa('.pick-select');
     expect('dropdowns in the Video panel: Picture shape (plus Render resolution when in table), the page\'s picker', [dropdown.length, dropdown[0].tagName, dropdown[0].parentNode.className + '/' + dropdown[0].parentNode.parentNode.className, dropdown[0].parentNode.parentNode.parentNode.querySelector('.gm-name').textContent], [HAS_WEB_RES_ROW ? 2 : 1, 'button', 'pick/gm-ctl gm-pick', 'Picture shape']);
     ok('...no native select is in the panel', !p.q('select') && p.qa('option').length === 0);
@@ -576,18 +584,20 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     video[0].children[1].click();
     expect('Free is the page\'s setting (the page\'s lock object is told, the row shows it)', [p.game.calls, p.lockState.on, video[0].children.map((b) => b.getAttribute('aria-checked'))], [[['lock', 'off']], false, ['false', 'true']]);
     const gqChecked = (activeIdx) => gqFixtureRow.words.map((_, i) => (i === activeIdx ? 'true' : 'false'));
-    expect('Graphics quality starts on Medium (value 1 on web) and Shadows starts On (value 1)', [video[1].children.map((b) => b.getAttribute('aria-checked')), video[2].children.map((b) => b.getAttribute('aria-checked'))], [gqChecked(1), ['false', 'true']]);
+    expect('Graphics quality starts on Medium (value 1 on web) and Shadows starts On (value 1)', [video[1].children.map((b) => b.getAttribute('aria-checked')), video[3].children.map((b) => b.getAttribute('aria-checked'))], [gqChecked(1), ['false', 'true', 'false']]);
     video[1].children[0].click();
     expect('Low is row 26, value 0, shown pressed in, and kept at once', [p.game.calls[1], video[1].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 26, 0], gqChecked(0), [26, 0, 1]]);
     video[1].children[2].click();
     expect('High is row 26, value 2', [p.game.calls[2], video[1].children.map((b) => b.getAttribute('aria-checked'))], [['set', 26, 2], gqChecked(2)]);
-    video[2].children[0].click();
-    expect('Shadows Off is row 27, value 0, shown pressed in, and kept at once', [p.game.calls[3], video[2].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 27, 0], ['true', 'false'], [27, 0, 1]]);
-    video[2].children[1].click();
-    expect('Shadows On is row 27, value 1', [p.game.calls[4], video[2].children.map((b) => b.getAttribute('aria-checked'))], [['set', 27, 1], ['false', 'true']]);
-    expect('Frame rate limit starts on Unlimited (value 0)', video[3].children.map((b) => b.getAttribute('aria-checked')), ['true', 'false', 'false', 'false', 'false']);
-    video[3].children[2].click();
-    expect('Frame rate limit 60 is row 39, value 2, shown pressed in, and kept at once', [p.game.calls[5], video[3].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 39, 2], ['false', 'false', 'true', 'false', 'false'], [39, 2, 1]]);
+    expect('High refreshes resolution scale', video[8].children[2].getAttribute('aria-checked'), 'true');
+    video[3].children[0].click();
+    expect('Editing shadows marks the preset Custom', video[1].children[3].getAttribute('aria-checked'), 'true');
+    expect('Shadows Off is row 27, value 0, shown pressed in, and kept at once', [p.game.calls[3], video[3].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 27, 0], ['true', 'false', 'false'], [27, 0, 1]]);
+    video[3].children[1].click();
+    expect('Shadows Low is row 27, value 1', [p.game.calls[4], video[3].children.map((b) => b.getAttribute('aria-checked'))], [['set', 27, 1], ['false', 'true', 'false']]);
+    expect('Frame rate limit starts on Unlimited (value 0)', video[9].children.map((b) => b.getAttribute('aria-checked')), ['true', 'false', 'false', 'false', 'false']);
+    video[9].children[2].click();
+    expect('Frame rate limit 60 is row 39, value 2, shown pressed in, and kept at once', [p.game.calls[5], video[9].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 39, 2], ['false', 'false', 'true', 'false', 'false'], [39, 2, 1]]);
 
     p.game.calls.length = 0;
     const fsButton = p.qa('.gm-act')[0];
@@ -1406,7 +1416,7 @@ function sdlModel(p) {
     }
 }
 
-// ---- #btnOpenSettings topbar trigger, web_resolution (id 38) dropdown, Ultra quality (3), and fullscreen top-layer mount ----
+// ---- #btnOpenSettings topbar trigger, web_resolution (id 38) dropdown, Custom quality (3), and fullscreen top-layer mount ----
 {
     const doc = makeDocument();
     const win = { matchMedia: () => ({ matches: false }), listeners: {}, screen: { width: 1920, height: 1080 }, devicePixelRatio: 2, innerWidth: 1920, innerHeight: 1080 };
@@ -1435,14 +1445,14 @@ function sdlModel(p) {
     fsHost.setAttribute('id', 'fs-host');
     doc.body.appendChild(fsHost);
 
-    // Build descriptor with web_resolution (id 38) and 4-tier Low|Medium|High|Ultra graphics_quality
+    // Build descriptor with web_resolution (id 38) and 4-tier Low|Medium|High|Custom graphics_quality
     const rich = JSON.parse(MATCH);
     const picIdx = rich.rows.findIndex((r) => r.key === 'picture');
     if (!rich.rows.some((r) => r.key === 'web_resolution')) {
         rich.rows.splice(picIdx + 1, 0, { id: 38, key: 'web_resolution', sec: 'video', kind: 'choice', label: 'Render resolution', hint: 'Sharpness for active shape; Auto uses quality cap', words: ['Auto'], page: 1 });
     }
     rich.rows.forEach((r) => {
-        if (r.key === 'graphics_quality') { r.max = 3; r.words = ['Low', 'Medium', 'High', 'Ultra']; }
+        if (r.key === 'graphics_quality') { r.max = 3; r.words = ['Low', 'Medium', 'High', 'Custom']; }
     });
     const game = makeGame(JSON.stringify(rich));
     game.values[26] = 2; // High
@@ -1530,11 +1540,11 @@ function sdlModel(p) {
     resOpts21[0].click();
     expect('Switching back to Auto calls antsPickWebResolution("auto")', [pickedWebRes.slice(-1), resBtn21.textContent], [['auto'], 'Auto (Native \u2014 1918 \u00d7 822)']);
 
-    // Graphics quality renders all 4 options including Ultra (3) and updates the Auto note
+    // Graphics quality renders all 4 options including Custom (3) and updates the Auto note
     const gqBtns = doc.querySelectorAll('.gm-k-graphics_quality .gm-opt');
-    expect('Graphics quality renders Low|Medium|High|Ultra with High checked', [gqBtns.map((b) => b.textContent), gqBtns[2].getAttribute('aria-checked')], [['Low', 'Medium', 'High', 'Ultra'], 'true']);
+    expect('Graphics quality renders Low|Medium|High|Custom with High checked', [gqBtns.map((b) => b.textContent), gqBtns[2].getAttribute('aria-checked')], [['Low', 'Medium', 'High', 'Custom'], 'true']);
     gqBtns[3].click();
-    expect('Clicking Ultra sets row 26 to value 3 and updates Auto note to uncapped', [game.calls.slice(-1), resFits.textContent], [[['set', 26, 3]], 'Auto uses native pixels (Ultra \u2014 uncapped)']);
+    expect('Custom retains the High backing cap', [game.calls.slice(-1), resFits.textContent], [[['set', 26, 3]], 'Auto uses native pixels (High cap: up to 1440p)']);
     resState.autoCapped = true; resState.maxPixels = 1280 * 720;
     gqBtns[0].click();
     expect('Clicking Low updates Auto note to show Low cap', [game.calls.slice(-1), resFits.textContent], [[['set', 26, 0]], 'Auto capped by Low quality (up to 720p)']);
