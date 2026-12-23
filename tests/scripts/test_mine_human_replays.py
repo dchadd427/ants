@@ -17,6 +17,17 @@ class Miner(unittest.TestCase):
         self.assertIn("-3 | 1:02 | win.antsrep", report)
         self.assertNotIn("loss.antsrep", report)
 
+    def test_team_margins_and_mixed_sides(self):
+        seats = [dict(seat=i, score=10+i, bot="Hard" if i < 2 else "", winner=i >= 2) for i in range(4)]
+        coop = dict(id="pair", map="TREASURE", mode="187", seconds=65, seats=seats,
+                    rows=[dict(seats=[0, 1]), dict(seats=[2, 3])])
+        solo = dict(coop, id="solo", format="2v1", seats=seats[:3], rows=[dict(seats=[0, 1]), dict(seats=[2])])
+        mixed = dict(coop, id="mixed", rows=[dict(seats=[0, 2]), dict(seats=[1, 3])])
+        report = summary([coop, solo, mixed])
+        self.assertIn("2v2 | Hard | +4 | 1:05", report)
+        self.assertIn("1v2 | Hard | -9 | 1:05", report)
+        self.assertNotIn("mixed", report)
+
     def test_json_and_directory(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

@@ -85,7 +85,7 @@ HUB_TABLE_SPECS = (
     ),
     TableSpec(
         name="challenge_matches",
-        columns=('match_id', 'bot_tier', 'map_name', 'mode', 'human_won', 'ended'),
+        columns=('match_id', 'bot_tier', 'map_name', 'mode', 'human_won', 'ended', 'match_format'),
         primary_key=("match_id",),
         lazy=True,
         int_columns=('human_won', 'ended'),
@@ -96,6 +96,7 @@ HUB_TABLE_SPECS = (
     `mode` VARCHAR(32) NOT NULL,
     `human_won` INT NOT NULL,
     `ended` BIGINT NOT NULL,
+    `match_format` VARCHAR(3) NOT NULL DEFAULT '1v1',
     PRIMARY KEY (`match_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
     ),

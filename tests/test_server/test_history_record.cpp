@@ -82,10 +82,10 @@ struct Fake {
     }
 };
 
-HistoryRecord record_of(const Fake& f, bool challenge = false) {
+HistoryRecord record_of(const Fake& f, bool challenge = false, const std::string& map = "TREASURE.LVL") {
     replay::Replay rep;
     rep.head.game_version = "v0.12.0-test";
-    rep.head.map_name = "TINY.LVL";
+    rep.head.map_name = challenge ? map : "TINY.LVL";
     rep.head.bot_challenge = challenge;
     rep.head.roster = f.roster;
     rep.head.names = f.names;
@@ -150,6 +150,29 @@ bool seat_wins(const HistoryRecord& r, uint8_t seat) {
 
 int main() {
     std::cout << "=======================================================\n MATCH HISTORY RECORD SUITE (who won, by the rule of the game mode)\n=======================================================\n";
+
+    TEST_CASE("Rated teams must start and finish as humans against allied Hard bots") {
+        Fake f;
+        f.roster = 7;
+        f.names[1] = f.names[2] = "Bot (Hard)";
+        f.seat(0, 500, 0);
+        f.allies = {{1, 2}};
+        ASSERT_FALSE(record_of(f, true).bot_challenge);
+        f.teams = sim::StartTeams{true, 1, 2};
+        ASSERT_FALSE(record_of(f, true, "TINY.LVL").bot_challenge);
+        const auto solo = record_of(f, true, "ISLANDS.LVL");
+        ASSERT_TRUE(solo.bot_challenge && solo.format == "1v2");
+        f.roster = 15;
+        f.allies.push_back({0, 3});
+        const auto coop = record_of(f, true);
+        ASSERT_TRUE(coop.bot_challenge && coop.format == "2v2");
+        ASSERT_TRUE(history_record_to_json(coop, false).get("human_won").as_bool_or(false));
+        f.names[3] = "Di (Guest)";
+        ASSERT_FALSE(record_of(f, true).bot_challenge);
+        f.names[3] = "Di";
+        f.allies = {{0, 1}, {2, 3}};
+        ASSERT_FALSE(record_of(f, true).bot_challenge);
+    } TEST_END();
 
     TEST_CASE("Rated duels need opt-in, a human, and a rated bot") {
         Fake f;

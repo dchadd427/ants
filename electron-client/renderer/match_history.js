@@ -207,7 +207,7 @@
     if (f.format && f.format !== 'all') {
       const fmt = String(item.format || '').toLowerCase();
       if (f.format === '1v1' && fmt !== '1v1') return false;
-      if (f.format === 'team' && !['2v2', '2v1', '2v1v1', '3v1'].includes(fmt)) return false;
+      if (f.format === 'team' && !['2v2', '1v2', '2v1', '2v1v1', '3v1'].includes(fmt)) return false;
       if (f.format === 'ffa' && !fmt.startsWith('ffa')) return false;
     }
     const q = String(f.q || '').trim().toLowerCase();
@@ -696,7 +696,7 @@
       top.appendChild(el('span', 'badge mode', is187 ? 'Mode 187' : 'Highest Score'));
 
       if (item.format) {
-        top.appendChild(el('span', 'badge locked', String(item.format).toUpperCase()));
+        top.appendChild(el('span', 'badge locked', item.bot_challenge ? item.format : String(item.format).toUpperCase()));
       }
       if (item.draw) {
         top.appendChild(el('span', 'badge locked', 'Draw'));

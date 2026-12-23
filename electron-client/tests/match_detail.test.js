@@ -1172,6 +1172,8 @@ test('match_history custom filters: Real Players vs Bots Only, player/map search
   assert.equal(matchHistory.matchesCustomFilters(botsOnly, { who: 'people' }), false);
   assert.equal(matchHistory.matchesCustomFilters(humanVsBot, { who: 'computers' }), false);
   assert.equal(matchHistory.matchesCustomFilters(botsOnly, { who: 'computers' }), true);
+  assert.equal(matchHistory.matchesCustomFilters({ ...humanVsBot, format: '1v2', bot_challenge: true },
+    { who: 'challenge', format: 'team' }), true);
   assert.equal(matchHistory.matchesCustomFilters(humanVsBot, { who: 'challenge' }), false);
   assert.equal(matchHistory.matchesCustomFilters({ ...humanVsBot, bot_challenge: true }, { who: 'challenge' }), true);
 

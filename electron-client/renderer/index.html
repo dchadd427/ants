@@ -278,7 +278,7 @@
           <dialog id="slayers" aria-labelledby="slayerTitle">
             <form method="dialog"><button class="btn-sm btn-gold-outline">Close</button></form>
             <h2 id="slayerTitle">Bot Challenge Leaderboard</h2>
-            <p>Start at 1200. Only rated bot duels count here. PvP ratings stay separate.</p>
+            <p>Start at 1200. Only rated bot matches count here. PvP ratings stay separate.</p>
             <div id="slayerResults" aria-live="polite"></div>
           </dialog>
           <section id="allRoomsSection">
@@ -362,6 +362,14 @@
             </div>
           </div>
 
+          <div id="challengeOptions" class="hidden" role="group" aria-label="Rated Bot Challenge">
+            <button class="btn-sm" type="button" data-format="1v1">1v1</button>
+            <button class="btn-sm" type="button" data-format="2v2">2v2 Co-op</button>
+            <button class="btn-sm" type="button" data-format="1v2">1v2 (Solo vs 2 Bots)</button>
+            <button class="btn-sm" type="button" data-map="TREASURE.LVL">TREASURE</button>
+            <button class="btn-sm" type="button" data-map="ISLANDS.LVL">ISLANDS</button>
+            <span id="challengeHint" aria-live="polite"></span>
+          </div>
           <div class="split-2 lobby-grid">
             <div class="lobby-left-col">
               <div class="panel-box lobby-config-panel">

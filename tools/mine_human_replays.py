@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mine decided human vs bot duels from Match History JSON or verified recordings."""
+"""Mine decided human vs bot matches from Match History JSON or verified recordings."""
 import argparse
 from collections import defaultdict
 import json
@@ -41,31 +41,42 @@ def summary(matches):
         if not isinstance(match, dict) or match.get("result", "decided") != "decided":
             continue
         seats = match.get("seats")
-        if not isinstance(seats, list) or len(seats) != 2 or not all(isinstance(s, dict) for s in seats):
+        if not isinstance(seats, list) or not all(isinstance(s, dict) for s in seats):
             continue
-        human, bot = sorted(seats, key=lambda s: bool(s.get("bot")))
-        if human.get("bot") or not bot.get("bot") or match.get("finished") is False or match.get("draw"):
+        humans = [s for s in seats if not s.get("bot")]
+        bots = [s for s in seats if s.get("bot")]
+        fmt = f"{len(humans)}v{len(bots)}"
+        if fmt not in ("1v1", "1v2", "2v2") or match.get("finished") is False or match.get("draw"):
             continue
-        won = match.get("human_won", human.get("winner"))
-        if type(won) is not bool or bot.get("winner", not won) is not (not won):
+        # Ordinary history calls a pair against a solo player 2v1, irrespective of which side is human.
+        if len(seats) > 2:
+            sides = {frozenset(s.get("seat") for s in team) for team in (humans, bots)}
+            rows = match.get("rows", [])
+            if (len(rows) != 2 or len({s.get("seat") for s in seats}) != len(seats)
+                    or sides != {frozenset(r["seats"]) for r in rows}):
+                continue
+        won = match.get("human_won", humans[0].get("winner"))
+        if (type(won) is not bool or any(s.get("winner", won) is not won for s in humans)
+                or any(s.get("winner", not won) is not (not won) for s in bots)):
             continue
         mid = match.get("id") or Path(match.get("file", "")).stem
         if not mid or mid in seen:
             continue
         seen.add(mid)
-        key = (cell(match.get("map", "?")), cell(match.get("mode", "?")))
+        key = (cell(match.get("map", "?")), cell(match.get("mode", "?")), fmt)
         totals[key].append(won)
         if won:
-            margin = human["score"] - bot["score"]
+            margin = sum(s["score"] for s in humans) - sum(s["score"] for s in bots)
+            tiers = " + ".join(sorted({cell(s["bot"]) for s in bots}))
             seconds = int(match.get("seconds", match.get("turns", 0) // 20))
             file = match.get("file") or ("removed" if match.get("recording") == "removed" else mid + ".antsrep")
-            victories.append(f"| {cell(mid)} | {key[0]} | {key[1]} | {cell(bot['bot'])} | {margin:+d} | "
+            victories.append(f"| {cell(mid)} | {key[0]} | {key[1]} | {fmt} | {tiers} | {margin:+d} | "
                              f"{seconds // 60}:{seconds % 60:02d} | {cell(file)} |")
-    lines = ["# Human victories against bots", "", "| Map | Mode | Wins / duels | Win rate |", "|---|---|---:|---:|"]
-    for (name, mode), results in sorted(totals.items()):
-        lines.append(f"| {name} | {mode} | {sum(results)} / {len(results)} | {sum(results)/len(results):.1%} |")
+    lines = ["# Human victories against bots", "", "| Map | Mode | Format | Wins / matches | Win rate |", "|---|---|---|---:|---:|"]
+    for (name, mode, fmt), results in sorted(totals.items()):
+        lines.append(f"| {name} | {mode} | {fmt} | {sum(results)} / {len(results)} | {sum(results)/len(results):.1%} |")
     lines.extend(["", f"## Winning replays ({len(victories)})", "",
-                  "| Match | Map | Mode | Bot | Margin | Duration | Replay |", "|---|---|---|---|---:|---:|---|"])
+                  "| Match | Map | Mode | Format | Bot | Margin | Duration | Replay |", "|---|---|---|---|---|---:|---:|---|"])
     return "\n".join(lines + victories)
 
 

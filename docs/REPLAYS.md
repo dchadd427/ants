@@ -133,16 +133,22 @@ The match report tests cover zoom, map edges, banner clearance, fractional playb
 
 ## Rated Bot Challenge
 
-Choose **Challenge the Bot (Rated)** while signed in. The private room starts with one Hard bot, two closed seats and a random available classic map from TREASURE, SMALL and MEDIUM. Press **Start Game** when ready. The room title `Rated Bot Challenge` carries the opt-in through the existing lobby plan. Changing the title opts out. The badge requires the duel setup. Ordinary practice stays unrated.
+Choose **Challenge the Bot (Rated)** while signed in. The private room defaults to 1v1 on TREASURE. Hosts can switch between TREASURE and ISLANDS and choose a format before starting. The room title `Rated Bot Challenge` carries the opt-in through the existing lobby plan. Renaming the room opts out.
 
-The referee requires a signed name and one bot. Optional replay HEAD field 24 carries the flag through history rebuilds. Match History checks the sides and tier, then exposes `bot_challenge`, `bot_tier` and `human_won` alongside the existing game version. Use **Bot Challenge** in Matches or request `GET /history?bot_challenge=1`. The filter runs before pagination. Commander tiers are accepted when available.
+| Format | Human side | Hard bot side | Opponent Elo |
+|---|---|---|---:|
+| 1v1 | One player | One bot | 1200 |
+| 2v2 Co-op | Two signed-in teammates | Two allies | 1200 |
+| 1v2 (Solo vs 2 Bots) | One player | Two allies | 1350 |
 
-The hub polls referee history every 15 seconds and rechecks the past hour for delayed indexing. Only decided duels affect the ladder. The hub binds the issued game name to the account, records each match ID once and updates only the challenge tables. Elo starts at 1200 with K = 24 against a fixed 1200 opponent. A loss resets the consecutive-win streak. Forgetting an account removes its name bindings and standings. Anonymous match totals remain.
+The referee checks the map, signed names and starting sides. Optional replay HEAD field 24 carries the flag through history rebuilds. Match History checks the final sides and exposes `bot_challenge`, `bot_tier`, `human_won` and `format`. Use **Bot Challenge** in Matches or request `GET /history?bot_challenge=1`. The filter runs before pagination.
 
-`GET /hub/bot-challenge/leaderboard` returns the top 50 `players` with rating, wins, losses and streak, plus `bots` grouped by tier, map and mode. Bot win rates are percentages of decided games.
+The hub polls referee history every 15 seconds and rechecks the past hour for delayed indexing. Only decided challenges affect the ladder. Each issued game name must identify a distinct account. The hub records the match once and updates all human ratings in one transaction. Challenge Elo starts at 1200 with K = 24 and stays separate from PvP. A loss resets the consecutive-win streak. Forgetting an account removes its name bindings and standings. Anonymous match totals remain.
+
+`GET /hub/bot-challenge/leaderboard` returns the top 50 `players` with rating, wins, losses and streak, plus `bots` grouped by tier, format, map and mode. Bot win rates count each decided match once.
 
 ### Mining wins
 
 Run `py tools/mine_human_replays.py history.json` on one or more history pages or individual match records. For raw recordings build the native helper with `cmake --build build --target replay_history` and run `py tools/mine_human_replays.py recordings --engine build/replay_history`. Pass `--maps` for a different map directory. The helper verifies recordings and ranks them with the same engine as Match History. Incomplete or incompatible files are skipped with a diagnostic.
 
-The Markdown report counts all decided human versus bot duels in the inputs and lists human wins only. Margins are human score minus bot score, using kills in 187. The winner comes from the game rules, so a winning margin can be negative. Use filtered history for rated games only.
+The Markdown report counts all decided human versus bot matches by map, mode and format in the inputs and lists human wins only. Margins are the sum of human scores minus the sum of bot scores, using kills in 187. The winner comes from the game rules, so a winning margin can be negative. Use filtered history for rated games only.

@@ -906,7 +906,7 @@ HistoryPage HistoryStore::query(const HistoryQuery& q, const std::function<Recor
     switch (q.format) {
         case HistoryQuery::Format::All: break;
         case HistoryQuery::Format::OneVsOne: add("m.format = ?"); args.push_back(text_arg("1v1")); break;
-        case HistoryQuery::Format::Teams: add("m.format IN (?, ?, ?)"); args.push_back(text_arg("2v1")); args.push_back(text_arg("2v1v1")); args.push_back(text_arg("2v2")); break;
+        case HistoryQuery::Format::Teams: add("m.format IN (?, ?, ?, ?)"); args.push_back(text_arg("1v2")); args.push_back(text_arg("2v1")); args.push_back(text_arg("2v1v1")); args.push_back(text_arg("2v2")); break;
         case HistoryQuery::Format::Free: add("m.format IN (?, ?)"); args.push_back(text_arg("ffa3")); args.push_back(text_arg("ffa4")); break;
     }
     switch (q.result) {

@@ -925,6 +925,11 @@ button.ping-bars:focus-visible {
 
 /* ==================== VIEW 1: MAIN HUB LOBBIES (LIST & COMPACT TILES) ==================== */
 .challenge-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-block: 8px; }
+#challengeOptions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#challengeOptions button { background: #192d29; border: 1px solid #527269; color: #ecf5ea; }
+#challengeOptions button:hover { border-color: #ffda82; }
+#challengeOptions button[aria-pressed="true"] { color: #13211b; background: #ffda82; }
+#challengeHint { color: #bce9ce; font-size: 13px; }
 #slayers { width: min(560px, 92vw); max-height: 80vh; padding: 22px; color: #f7eed7; background: #172421; border: 1px solid #be9b58; border-radius: 16px; }
 #slayers::backdrop { background: rgb(0 0 0 / 66%); }
 #slayers form { float: right; }

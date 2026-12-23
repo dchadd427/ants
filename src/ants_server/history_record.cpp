@@ -1,6 +1,8 @@
 #include "ants_server/history_record.hpp"
 
 #include <algorithm>
+#include "bot_challenge.hpp"
+#include "ants_net/name_rules.hpp"
 
 #include "ants_ai/bot_names.hpp"
 #include "ants_server/history_action.hpp"
@@ -189,9 +191,22 @@ HistoryRecord make_history_record(const std::string& id, int64_t ended_s, const 
     for (HistorySeat& s : rec.seats) {
         for (const HistoryRow& row : rec.rows) s.winner = s.winner || (row.winner && row_has(row, s.seat));
     }
-    if (replay.head.bot_challenge && people == 1 && computers == 1 && rec.rows.size() == 2) {
-        const auto& tier = rec.seats[0].bot.empty() ? rec.seats[1].bot : rec.seats[0].bot;
-        rec.bot_challenge = tier == "Hard" || tier == "Commander" || tier == "CommanderBot";
+    if (replay.head.bot_challenge && rec.rows.size() == 2) {
+        unsigned bots = 0;
+        bool eligible = true;
+        for (const auto& seat : rec.seats) {
+            if (!seat.bot.empty()) {
+                bots |= 1u << seat.seat;
+                if (seat.bot != "Hard") eligible = false;
+            } else if (seat.name.empty() || seat.name.find(net::kGuestSuffix) != std::string::npos) {
+                eligible = false;
+            }
+        }
+        unsigned first = 0;
+        for (const auto seat : rec.rows.front().seats) first |= 1u << seat;
+        rec.bot_challenge = eligible && challenge_sides(rec.map, replay.head.roster, bots, plan) &&
+                            (first == bots || first == (replay.head.roster & ~bots));
+        if (rec.bot_challenge && people == 1 && computers == 2) rec.format = "1v2";
     }
     return rec;
 }
@@ -244,9 +259,11 @@ JsonValue history_record_to_json(const HistoryRecord& r, bool full) {
     o.set("result", JsonValue::make_string(r.result()));
     if (r.bot_challenge) {
         o.set("bot_challenge", JsonValue::make_bool(true));
+        o.set("bot_tier", JsonValue::make_string("Hard"));
         for (const auto& seat : r.seats) {
-            if (seat.bot.empty()) o.set("human_won", JsonValue::make_bool(seat.winner));
-            else o.set("bot_tier", JsonValue::make_string(seat.bot));
+            if (!seat.bot.empty()) continue;
+            o.set("human_won", JsonValue::make_bool(seat.winner));
+            break;
         }
     }
     o.set("computers_only", JsonValue::make_bool(r.computers_only));

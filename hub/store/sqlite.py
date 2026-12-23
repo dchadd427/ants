@@ -1811,6 +1811,8 @@ class Store(StoreBase):
 
     def ensure_challenges(self):
         if self.has_challenges():
+            if not any(row[1] == "match_format" for row in self.db.execute("PRAGMA table_info(challenge_matches)")):
+                self.db.execute("ALTER TABLE challenge_matches ADD COLUMN match_format VARCHAR(3) NOT NULL DEFAULT '1v1'")
             return
         self.db.execute("""CREATE TABLE IF NOT EXISTS challenge_names (
             name VARCHAR(64) NOT NULL,
@@ -1832,6 +1834,7 @@ class Store(StoreBase):
             mode VARCHAR(32) NOT NULL,
             human_won INTEGER NOT NULL,
             ended BIGINT NOT NULL,
+            match_format VARCHAR(3) NOT NULL DEFAULT '1v1',
             PRIMARY KEY (match_id))""")
 
     def has_active_matches(self):

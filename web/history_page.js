@@ -15,7 +15,7 @@
     var ID_RE = /^ants-[A-Za-z0-9_]{1,24}-[0-9]{8}-[0-9]{6}Z(-[0-9]{1,4})?$/;
     var FILE_RE = /^ants-[A-Za-z0-9_]{1,24}-[0-9]{8}-[0-9]{6}Z(-[0-9]{1,4})?\.antsrep$/;
     var COLORS = ['Green', 'Red', 'Blue', 'Black'];
-    var FORMATS = { '1v1': '1 v 1', '2v1': '2 v 1', '2v1v1': '2 v 1 v 1', '2v2': '2 v 2', 'ffa3': 'Free for all', 'ffa4': 'Free for all', 'solo': 'Alone' };
+    var FORMATS = { '1v1': '1 v 1', '1v2': '1v2', '2v1': '2 v 1', '2v1v1': '2 v 1 v 1', '2v2': '2 v 2', 'ffa3': 'Free for all', 'ffa4': 'Free for all', 'solo': 'Alone' };
     var MODES = { 'highest-score': 'Highest score', '187': '187' };
 
     // The id that an address asks for (?id=<id>): the id when it has the shape above, else null

@@ -10,7 +10,7 @@ from hub.store.sqlite import Store
 
 def duel(mid="one", won=True):
     return dict(id=mid, bot_challenge=True, bot_tier="Hard", human_won=won,
-                result="decided", format="1v1", map="SMALL.LVL", mode="187", ended=200,
+                result="decided", format="1v1", map="TREASURE.LVL", mode="187", ended=200,
                 seats=[dict(bot="Hard", winner=not won), dict(name="Alice", bot="", winner=won)])
 
 
@@ -31,8 +31,41 @@ class Challenges(unittest.TestCase):
         self.store.forget("private-account")
         self.assertEqual(challenge.leaderboard(self.store)["players"], [])
 
+    def test_previous_duels_keep_their_format(self):
+        self.store.db.execute("ALTER TABLE challenge_matches DROP COLUMN match_format")
+        self.store.db.execute("INSERT INTO challenge_matches VALUES ('old', 'Hard', 'TREASURE.LVL', '187', 1, 100)")
+        self.assertEqual(challenge.leaderboard(self.store)["bots"][0]["format"], "1v1")
+
+    def test_coop_atomic_and_solo_weighting(self):
+        def team(mid, coop, won=True):
+            humans = ["Alice", "Bob"] if coop else ["Alice"]
+            seats = [dict(seat=i, name=name, winner=won) for i, name in enumerate(humans)]
+            seats.extend(dict(seat=i, bot="Hard", winner=not won) for i in (2, 3))
+            return dict(duel(mid, won), format="2v2" if coop else "1v2", seats=seats,
+                        rows=[dict(seats=list(range(len(humans)))), dict(seats=[2, 3])], map="ISLANDS.LVL")
+        coop = team("pair", True)
+        self.assertFalse(challenge.record(self.store, coop))
+        challenge.remember_name(self.store, "private-account", "Bob", 100)
+        self.assertFalse(challenge.record(self.store, coop))
+        challenge.remember_name(self.store, "second", "Bob", 100)
+        self.assertFalse(challenge.record(self.store, dict(coop, rows=[dict(seats=[0, 2]), dict(seats=[1, 3])])))
+        self.assertTrue(challenge.record(self.store, coop))
+        self.assertFalse(challenge.record(self.store, coop))
+        self.assertEqual([p["bot_challenge_rating"] for p in challenge.leaderboard(self.store)["players"]], [1212]*2)
+        self.assertTrue(challenge.record(self.store, team("loss", True, False)))
+        self.assertEqual([p["bot_challenge_rating"] for p in challenge.leaderboard(self.store)["players"]], [1200]*2)
+        self.assertTrue(challenge.record(self.store, team("solo", False)))
+        self.assertEqual(challenge.leaderboard(self.store)["players"][0]["bot_challenge_rating"], 1217)
+        self.assertTrue(challenge.record(self.store, team("solo-loss", False, False)))
+        self.assertEqual(challenge.leaderboard(self.store)["players"][0]["bot_challenge_rating"], 1209)
+        self.assertTrue(challenge.record(self.store, dict(duel("duel", False), map="ISLANDS.LVL")))
+        board = challenge.leaderboard(self.store)
+        self.assertEqual(board["players"][0]["bot_challenge_rating"], 1200)
+        self.assertEqual([(b["format"], b["wins"], b["losses"]) for b in board["bots"]],
+                         [("1v1", 1, 0), ("1v2", 1, 1), ("2v2", 1, 1)])
+
     def test_eligibility(self):
-        for overrides in [dict(bot_challenge=False), dict(result="draw"), dict(result="cut"),
+        for overrides in [dict(map="SMALL.LVL"), dict(bot_challenge=False), dict(result="draw"), dict(result="cut"),
                           dict(format="ffa3"), dict(ended=1), dict(human_won=False), dict(bot_tier="Easy"),
                           dict(seats=[dict(bot="", name="Alice"), dict(bot="", name="Bob")])]:
             self.assertFalse(challenge.record(self.store, {**duel(), **overrides}))
@@ -47,7 +80,7 @@ class Challenges(unittest.TestCase):
         response = asyncio.run(challenge.serve(hub, SimpleNamespace(method="GET")))
         self.assertNotIn(b"private-account", response)
         body = json.loads(response.split(b"\r\n\r\n")[1])
-        self.assertEqual(body["bots"], [dict(bot_tier="Hard", map="SMALL.LVL", mode="187",
+        self.assertEqual(body["bots"], [dict(bot_tier="Hard", map="TREASURE.LVL", mode="187", format="1v1",
                                             wins=1, losses=1, win_rate=50)])
         with self.assertRaises(http.HttpError):
             asyncio.run(challenge.serve(hub, SimpleNamespace(method="POST")))
