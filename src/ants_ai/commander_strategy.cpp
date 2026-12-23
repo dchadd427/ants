@@ -46,9 +46,27 @@ constexpr CommanderKnob kKnobs[] = {
     {"retaliate_ticks", &P::retaliate_ticks, 100000},
     {"drown_aim_tiles", &P::drown_aim_tiles, 6},
     {"rejoin_reach", &P::rejoin_reach, 40},
+    // Phase 18 playbooks and the situational Cheerio reserve.
+    {"playbooks", &P::playbooks, 1},
+    {"playbook_eco", &P::playbook_eco, 1000},
+    {"playbook_raid", &P::playbook_raid, 1000},
+    {"playbook_fire", &P::playbook_fire, 1000},
+    {"playbook_cutoff", &P::playbook_cutoff, 1000},
+    {"playbook_stall_ticks", &P::playbook_stall_ticks, 100000},
+    {"playbook_pivot_percent", &P::playbook_pivot_percent, 100},
+    {"fire_base_radius", &P::fire_base_radius, 20},
+    {"fire_min_traffic", &P::fire_min_traffic, 50},
+    {"cutoff_min_food", &P::cutoff_min_food, 100000},
+    {"cutoff_min_detour", &P::cutoff_min_detour, 1000},
+    {"cutoff_self_percent", &P::cutoff_self_percent, 1000},
+    {"cutoff_trench_tiles", &P::cutoff_trench_tiles, 8},
+    {"cheerio_situational", &P::cheerio_situational, 1},
+    {"cheerio_tight_margin", &P::cheerio_tight_margin, 100000},
+    {"cheerio_threat_radius", &P::cheerio_threat_radius, 40},
 };
 
 constexpr const char* kStyleNames[] = {"auto", "balanced", "raider", "eco", "powerup", "siege", "thief"};
+constexpr const char* kPlaybookNames[] = {"eco", "raid", "fire_burn", "cutoff"};
 
 }  // namespace
 
@@ -93,6 +111,11 @@ bool parse_commander_style(const std::string& text, CommanderStyle& out) noexcep
 const char* commander_style_name(CommanderStyle style) noexcept {
     const auto i = static_cast<size_t>(style);
     return i < sizeof(kStyleNames) / sizeof(kStyleNames[0]) ? kStyleNames[i] : "auto";
+}
+
+const char* playbook_name(Playbook playbook) noexcept {
+    const auto i = static_cast<size_t>(playbook);
+    return i < sizeof(kPlaybookNames) / sizeof(kPlaybookNames[0]) ? kPlaybookNames[i] : "eco";
 }
 
 bool CommanderPlan::select(const Scores& scores, uint64_t tick, uint32_t minimum_hold, uint32_t lead_percent) {
@@ -442,6 +465,8 @@ void CommanderBot::State::command(const BotView& v) {
             }
         }
     }
+    // Phase 18: the playbook may add a burn or cut site after defense and the wall have theirs.
+    apply_playbook(v, budget);
     if (long_haul) budget.thieves = 0;
     if (crossing.active() && !sealed) budget.swimmers = 0;
     demand = budget;

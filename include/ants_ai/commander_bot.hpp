@@ -12,6 +12,8 @@ namespace ants::ai {
 enum class ColonyGoal : uint8_t { Economy, Defend, Raid, Breach, Island, Endgame };
 enum class SquadPhase : uint8_t { Assemble, Move, Engage, Withdraw };
 enum class CommanderStyle : uint8_t { Auto, Balanced, Raider, Eco, Powerup, Siege, Thief };
+/// Phase 18 tactical playbooks (commander_playbooks.cpp), scored at every strategy look when CommanderParams::playbooks is on.
+enum class Playbook : uint8_t { Eco, Raid, FireBurn, Cutoff };
 
 struct CommanderParams {
     // Level timing (for_level). The seat profile supplies reaction time and jitter.
@@ -49,6 +51,24 @@ struct CommanderParams {
     // Squad micro.
     uint32_t drown_aim_tiles{1};            // longest step to a water knockback tile
     uint32_t rejoin_reach{8};               // an idle fighter strikes an enemy this close
+    // Phase 18 adaptive playbooks (commander_playbooks.cpp). playbooks 0 plays Phase 17 exactly.
+    uint32_t playbooks{0};                  // 1: score Eco, Raid, Fire Base-Burn and Food Cut-Off and pivot between them
+    uint32_t playbook_eco{100};             // base score of Eco / contested food
+    uint32_t playbook_raid{100};            // base score of the Combat raid (Phase 17 recruiting)
+    uint32_t playbook_fire{120};            // base score of Fire Base-Burn, 0 never
+    uint32_t playbook_cutoff{120};          // base score of Bomber Siege / Food Cut-Off, 0 never
+    uint32_t playbook_stall_ticks{1200};    // a playbook without progress for this long has stalled
+    uint32_t playbook_pivot_percent{40};    // a stalled playbook keeps this % of its score for a while
+    uint32_t fire_base_radius{4};           // burn sites this close to an enemy hill exit count as the base
+    uint32_t fire_min_traffic{2};           // enemy traffic (carriers count twice) that makes a corridor worth burning
+    uint32_t cutoff_min_food{200};          // the enemy's main pile must still hold this many points
+    uint32_t cutoff_min_detour{10};         // a cut must lengthen the enemy's trip by this % (a full cut counts 1000)
+    uint32_t cutoff_self_percent{110};      // anti-self-trap: our own trips may grow to this % at most
+    uint32_t cutoff_trench_tiles{3};        // a corridor this many tiles wide or narrower is trenched tile by tile
+    // Situational Cheerio reserve. cheerio_reserve 1 still holds it always.
+    uint32_t cheerio_situational{0};        // 1: hold the reserve only under threat or while the score is tight
+    uint32_t cheerio_tight_margin{300};     // a score gap this small or smaller is tight
+    uint32_t cheerio_threat_radius{10};     // an enemy Thief or Combat Ant this close to our hill is a threat
 
     static CommanderParams for_level(Level level) noexcept;
 };
@@ -65,6 +85,7 @@ const CommanderKnob* commander_knobs(size_t& count) noexcept;
 bool set_commander_param(CommanderParams& p, const std::string& key, int64_t value, std::string& err);
 bool parse_commander_style(const std::string& text, CommanderStyle& out) noexcept;
 const char* commander_style_name(CommanderStyle style) noexcept;
+const char* playbook_name(Playbook playbook) noexcept;
 /// "commander" or a tuned "commander+K=V,..." kind of the Arena.
 inline bool is_commander_kind(const std::string& kind) noexcept {
     return kind == "commander" || kind.rfind("commander+", 0) == 0;
@@ -84,10 +105,13 @@ struct CommanderStats {
     uint64_t owner_flips{}, goal_switches{}, solo_engagements{}, simultaneous_violations{};
     uint64_t bomber_idle{}, bomber_samples{};
     uint64_t drown_strikes{}, drown_aims{}, idle_rejoins{};
+    // Phase 18: playbook pivots, the fires and bombs they placed, and looks that held the Cheerio reserve.
+    uint64_t playbook_switches{}, playbook_stalls{}, enemy_fires{}, cutoff_bombs{}, cheerio_holds{};
     auto counters() const noexcept {
         return std::tie(peak_releases_1200, reflex_releases, retaliations, tunnel_breaks, hill_point_clicks,
                         owner_flips, goal_switches, solo_engagements, simultaneous_violations, bomber_idle, bomber_samples,
-                        drown_strikes, drown_aims, idle_rejoins);
+                        drown_strikes, drown_aims, idle_rejoins, playbook_switches, playbook_stalls, enemy_fires,
+                        cutoff_bombs, cheerio_holds);
     }
 };
 
@@ -108,6 +132,9 @@ public:
     SquadPhase phase() const;
     ColonyGoal goal() const;
     bool contested() const;
+    Playbook playbook() const;
+    /// The tile the active playbook burns or bombs ({-1, -1}: none).
+    sim::TileCoord playbook_site() const;
     /// Arena experiments: hold the Cheerio reserve (CommanderParams::cheerio_reserve). Call before start().
     void set_cheerio_reserve(bool on) noexcept { params_.cheerio_reserve = on; }
     const CommanderParams& params() const noexcept { return params_; }
