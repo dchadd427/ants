@@ -2,6 +2,7 @@
 
 #include <array>
 #include <memory>
+#include <string>
 #include <tuple>
 
 #include "ants_ai/bot.hpp"
@@ -10,21 +11,72 @@ namespace ants::ai {
 
 enum class ColonyGoal : uint8_t { Economy, Defend, Raid, Breach, Island, Endgame };
 enum class SquadPhase : uint8_t { Assemble, Move, Engage, Withdraw };
+enum class CommanderStyle : uint8_t { Auto, Balanced, Raider, Eco, Powerup, Siege, Thief };
 
 struct CommanderParams {
+    // Level timing (for_level). The seat profile supplies reaction time and jitter.
     uint32_t cadence, minimum_hold, noise, apm, focus_ticks;
     // Keep safe home Cheerios for heals, a short-handed hatch or the final bank.
     // Off by default: every timing tried lost TREASURE games to Standard (Phase 16).
     bool cheerio_reserve{false};
+
+    // Phase 17 tuning knobs (commander_knobs()). The defaults are Phase 16 exactly.
+    // Goal scores: the highest scoring goal wins the plan (commander_strategy.cpp).
+    uint32_t goal_economy{100};             // food is on the map
+    uint32_t goal_defend{240};              // an enemy is near the hill, or a Thief is close
+    uint32_t goal_raid{140};                // the leader has banked raid_min_loot or more
+    uint32_t raid_min_loot{50};
+    uint32_t goal_breach{160};              // a fire wall or bomb blocks a pile gate
+    uint32_t goal_island{135};              // a bridge would reach food
+    uint32_t goal_endgame{180};             // food is scarce or gone
+    uint32_t goal_decisive{400};            // scarce food and the scores differ
+    uint32_t challenger_lead_percent{125};  // a new goal must score this % of the current one
+    uint32_t defend_ticks{240};             // how long a threat keeps the Defend score up
+    uint32_t contested_ticks{240};          // how long contact keeps the squad contested
+    uint32_t contested_fighters{3};         // squad size while contested
+    uint32_t eco_bonus{55};                 // Eco style: added to the Economy score
+    uint32_t siege_breach_bonus{45};        // Siege style: added to the Breach score
+    uint32_t siege_bomber_pickup{3};        // Siege style: Bomber hats rank this many tiles nearer
+    // Harvest.
+    uint32_t contested_trip_percent{300};   // contested food first while its trip is within this % of the safe one
+    // 187 packs (BrawlParams).
+    uint32_t pack_per_target{2};
+    uint32_t pack_crowd{3};
+    uint32_t pack_hp_weight{30};
+    uint32_t pack_regap_ticks{8};
+    uint32_t chase_timeout_ticks{160};
+    uint32_t retaliate_ticks{0};
+    // Squad micro.
+    uint32_t drown_aim_tiles{1};            // longest step to a water knockback tile
+    uint32_t rejoin_reach{8};               // an idle fighter strikes an enemy this close
+
     static CommanderParams for_level(Level level) noexcept;
 };
+
+/// One tunable field of CommanderParams, by its JSON and `commander+K=V` name.
+struct CommanderKnob {
+    const char* name;
+    uint32_t CommanderParams::*field;
+    uint32_t max;
+};
+/// The tunable fields in a fixed order (cheerio_reserve, a flag, is set by name too).
+const CommanderKnob* commander_knobs(size_t& count) noexcept;
+/// Puts one value over the params. False, with `err`, for an unknown key or an out of range value.
+bool set_commander_param(CommanderParams& p, const std::string& key, int64_t value, std::string& err);
+bool parse_commander_style(const std::string& text, CommanderStyle& out) noexcept;
+const char* commander_style_name(CommanderStyle style) noexcept;
+/// "commander" or a tuned "commander+K=V,..." kind of the Arena.
+inline bool is_commander_kind(const std::string& kind) noexcept {
+    return kind == "commander" || kind.rfind("commander+", 0) == 0;
+}
 
 struct CommanderPlan {
     using Scores = std::array<uint32_t, 6>;
     ColonyGoal goal{ColonyGoal::Economy};
     uint64_t since{0};
     bool initialized{false};
-    bool select(const Scores& scores, uint64_t tick, uint32_t minimum_hold);
+    // A challenger replaces the goal once it scores lead_percent of the current goal (125: 5/4).
+    bool select(const Scores& scores, uint64_t tick, uint32_t minimum_hold, uint32_t lead_percent = 125);
 };
 
 struct CommanderStats {
@@ -39,12 +91,12 @@ struct CommanderStats {
     }
 };
 
-enum class CommanderStyle : uint8_t { Auto, Balanced, Raider, Eco, Powerup, Siege, Thief };
-
 // Supplied explicitly by Arena. The shared registry stays closed.
 class CommanderBot final : public Bot {
 public:
     explicit CommanderBot(Level level, CommanderStyle style = CommanderStyle::Auto);
+    /// Arena tuning: level timing from for_level(level), every knob from `tuned`.
+    CommanderBot(Level level, CommanderStyle style, const CommanderParams& tuned);
     CommanderStyle style() const;
     ~CommanderBot() override;
     const char* kind() const noexcept override { return "commander"; }
@@ -57,13 +109,14 @@ public:
     ColonyGoal goal() const;
     bool contested() const;
     /// Arena experiments: hold the Cheerio reserve (CommanderParams::cheerio_reserve). Call before start().
-    void set_cheerio_reserve(bool on) noexcept { cheerio_reserve_ = on; }
+    void set_cheerio_reserve(bool on) noexcept { params_.cheerio_reserve = on; }
+    const CommanderParams& params() const noexcept { return params_; }
 
 private:
     struct State;
     Level level_;
     CommanderStyle requested_;
-    bool cheerio_reserve_{false};
+    CommanderParams params_;
     std::unique_ptr<State> state_;
 };
 

@@ -243,7 +243,7 @@ if(NOT EMSCRIPTEN AND ANTS_BUILD_TOOLS)
     #   cmake --build build --target bot_arena && ./build/bot_arena --map TINY --seeds 1..8 --seat 0=worker:hard --seat 1=worker:easy --rotate --out report.json
     #   (./build/bot_arena --selftest checks the tool itself)
     add_executable(bot_arena EXCLUDE_FROM_ALL tools/bot_arena.cpp tools/bot_arena_selftest.cpp tools/bot_arena_tune.cpp tools/bot_arena_trace_replay.cpp)
-    target_link_libraries(bot_arena PRIVATE ants_ai ants_replay ants_net ants_sim ants_assets ants_version ants_test_paths Threads::Threads)
+    target_link_libraries(bot_arena PRIVATE ants_ai ants_ctl ants_replay ants_net ants_sim ants_assets ants_version ants_test_paths Threads::Threads)
 
     # Bot watcher (not part of the normal build): plays matches like bot_arena and counts what the bots do badly, per seat and minute (docs/BOT_FIGHT.md)
     #   cmake --build build --target bot_watch && ./build/bot_watch --map TREASURE --seeds 1..4 --seat 0=standard:hard --seat 1=standard:medium --out watch.json

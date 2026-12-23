@@ -733,7 +733,7 @@ ArenaResult play_match(const ArenaSpec& spec) {
         r.cantgo_began = tally.seat(b.seat).began;
         r.comparison = idle_tally.seat(b.seat).comparison;
         r.comparison.simultaneous = tally.seat(b.seat).simultaneous;
-        if (r.spec.kind == "commander") r.comparison.owner_flips = r.commander.owner_flips;
+        if (is_commander_kind(r.spec.kind)) r.comparison.owner_flips = r.commander.owner_flips;
         r.orders = tally.seat(b.seat).orders;
         r.attack_orders = tally.seat(b.seat).attacks;
         r.refused_orders = tally.seat(b.seat).refused;

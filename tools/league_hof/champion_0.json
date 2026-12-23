@@ -1,0 +1,32 @@
+{
+  "name": "champion_0",
+  "status": "shipped",
+  "source": "Phase 16 defaults",
+  "params": {
+    "cheerio_reserve": 0,
+    "goal_economy": 100,
+    "goal_defend": 240,
+    "goal_raid": 140,
+    "raid_min_loot": 50,
+    "goal_breach": 160,
+    "goal_island": 135,
+    "goal_endgame": 180,
+    "goal_decisive": 400,
+    "challenger_lead_percent": 125,
+    "defend_ticks": 240,
+    "contested_ticks": 240,
+    "contested_fighters": 3,
+    "eco_bonus": 55,
+    "siege_breach_bonus": 45,
+    "siege_bomber_pickup": 3,
+    "contested_trip_percent": 300,
+    "pack_per_target": 2,
+    "pack_crowd": 3,
+    "pack_hp_weight": 30,
+    "pack_regap_ticks": 8,
+    "chase_timeout_ticks": 160,
+    "retaliate_ticks": 0,
+    "drown_aim_tiles": 1,
+    "rejoin_reach": 8
+  }
+}

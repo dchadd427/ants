@@ -49,15 +49,26 @@ HarvestTask::Params harvesting() {
 
 }  // namespace
 
-CommanderBot::CommanderBot(Level level, CommanderStyle style) : level_(level), requested_(style) {}
+CommanderBot::CommanderBot(Level level, CommanderStyle style)
+    : level_(level), requested_(style), params_(CommanderParams::for_level(level)) {}
+CommanderBot::CommanderBot(Level level, CommanderStyle style, const CommanderParams& tuned)
+    : CommanderBot(level, style) {
+    const auto timing = params_;
+    params_ = tuned;
+    params_.cadence = timing.cadence;
+    params_.minimum_hold = timing.minimum_hold;
+    params_.noise = timing.noise;
+    params_.apm = timing.apm;
+    params_.focus_ticks = timing.focus_ticks;
+}
 CommanderStyle CommanderBot::style() const { return state_ ? state_->style : requested_; }
 CommanderBot::~CommanderBot() = default;
 
-CommanderBot::State::State(Level level, CommanderStyle requested, const BotContext& c)
+CommanderBot::State::State(Level level, CommanderStyle requested, const CommanderParams& tuned, const BotContext& c)
     // Sample the seat seed without advancing the tactical stream. BotController
     // derives it from the match seed, seat and fixed "commander" kind.
     : style(requested == CommanderStyle::Auto ? static_cast<CommanderStyle>(1 + BotRng(c.rng_seed).below(6)) : requested),
-      preference(mix64(c.rng_seed + 1)), params(CommanderParams::for_level(level)), profile(c.profile), trace(c.trace),
+      preference(mix64(c.rng_seed + 1)), params(tuned), profile(c.profile), trace(c.trace),
       rng(c.rng_seed), harvest(1, harvesting()), doorway(11, guiding(c, params)) {
     // All levels use the same mechanics. Profile timings come from BotController.
     profile.value_aware_piles = true;
@@ -67,11 +78,13 @@ CommanderBot::State::State(Level level, CommanderStyle requested, const BotConte
     packs.follow_up = true;
     // Answering each hit spent a click per blow under the single-click budget
     // and lost 187 duels (Phase 15: 87 vs 69 of 280). Packs keep their victims.
-    packs.retaliate_ticks = 0;
-    packs.chase_timeout_ticks = 160;
+    packs.retaliate_ticks = params.retaliate_ticks;
+    packs.chase_timeout_ticks = params.chase_timeout_ticks;
     packs.solo_ants = 0;
-    packs.per_target = 2;
-    packs.crowd = 3;
+    packs.per_target = params.pack_per_target;
+    packs.crowd = params.pack_crowd;
+    packs.hp_weight = params.pack_hp_weight;
+    packs.regap_ticks = params.pack_regap_ticks;
     packs.ring_bonus = 0;
     team_brawl.set_params(packs);
     ledger.set_rank(support.id(), 5);
@@ -120,8 +133,7 @@ CommanderBot::State::State(Level level, CommanderStyle requested, const BotConte
 }
 
 void CommanderBot::start(const BotContext& context) {
-    state_ = std::make_unique<State>(level_, requested_, context);
-    state_->params.cheerio_reserve = cheerio_reserve_;
+    state_ = std::make_unique<State>(level_, requested_, params_, context);
 }
 bool CommanderBot::resetting(uint32_t id, sim::TileCoord tile, uint64_t tick) const {
     return state_->last_reset == id && state_->last_bomb == tile && tick <= state_->last_reset_until;
@@ -830,7 +842,7 @@ void CommanderBot::State::economy(const BotView& v, Orders& out) {
     p.rescue = !guide || !doorway.usable();
     // Phase 16: drain equal contested food before the food only we reach, and
     // keep the Cheerios beside the hill for heals, a hatch or the final bank.
-    p.contested_trip_percent = 300;
+    p.contested_trip_percent = params.contested_trip_percent;
     const bool reserve = params.cheerio_reserve && !reserve_released(v);
     p.reserve_value = reserve ? kReserveValue : uint16_t{0};
     harvest.set_params(p);

@@ -1381,4 +1381,71 @@ void run_commander_tests() {
             ASSERT_TRUE(pick == (hold ? 1 : 0));
         }
     } TEST_END();
+    TEST_CASE("Commander P17.1 CommanderParams defaults are the Phase 16 constants") {
+        for (const Level level : {Level::Easy, Level::Medium, Level::Hard}) {
+            const auto p = CommanderParams::for_level(level);
+            ASSERT_TRUE(p.goal_economy == 100 && p.goal_defend == 240 && p.goal_raid == 140 && p.raid_min_loot == 50);
+            ASSERT_TRUE(p.goal_breach == 160 && p.goal_island == 135 && p.goal_endgame == 180 && p.goal_decisive == 400);
+            ASSERT_TRUE(p.challenger_lead_percent == 125 && p.defend_ticks == 240 && p.contested_ticks == 240);
+            ASSERT_TRUE(p.contested_fighters == 3 && p.eco_bonus == 55 && p.siege_breach_bonus == 45 && p.siege_bomber_pickup == 3);
+            ASSERT_TRUE(p.contested_trip_percent == 300 && p.pack_per_target == 2 && p.pack_crowd == 3);
+            ASSERT_TRUE(p.pack_hp_weight == BrawlParams{}.hp_weight && p.pack_regap_ticks == BrawlParams{}.regap_ticks);
+            ASSERT_TRUE(p.chase_timeout_ticks == 160 && p.retaliate_ticks == 0 && p.drown_aim_tiles == 1 && p.rejoin_reach == 8);
+            ASSERT_TRUE(!p.cheerio_reserve);
+        }
+        // Tuning keeps the level timing.
+        auto tuned = CommanderParams::for_level(Level::Hard);
+        tuned.goal_economy = 150;
+        tuned.cadence = 1;
+        CommanderBot bot(Level::Easy, CommanderStyle::Siege, tuned);
+        ASSERT_TRUE(bot.params().goal_economy == 150);
+        ASSERT_TRUE(bot.params().cadence == CommanderParams::for_level(Level::Easy).cadence);
+        ASSERT_TRUE(bot.style() == CommanderStyle::Siege);
+    } TEST_END();
+    TEST_CASE("Commander P17.2 Knobs are set by name and refuse bad keys and values") {
+        size_t count = 0;
+        const CommanderKnob* knobs = commander_knobs(count);
+        ASSERT_TRUE(count >= 15);
+        std::set<std::string> names;
+        for (size_t i = 0; i < count; ++i) names.insert(knobs[i].name);
+        ASSERT_TRUE(names.size() == count);
+        auto p = CommanderParams::for_level(Level::Hard);
+        std::string err;
+        ASSERT_TRUE(set_commander_param(p, "pack_crowd", 5, err) && p.pack_crowd == 5);
+        ASSERT_TRUE(set_commander_param(p, "cheerio_reserve", 1, err) && p.cheerio_reserve);
+        ASSERT_TRUE(!set_commander_param(p, "pack_crowd", 11, err) && p.pack_crowd == 5);
+        ASSERT_TRUE(!set_commander_param(p, "goal_raid", -1, err));
+        ASSERT_TRUE(!set_commander_param(p, "cadence", 1, err));
+        ASSERT_TRUE(!set_commander_param(p, "nope", 1, err) && err.find("nope") != std::string::npos);
+        CommanderStyle style = CommanderStyle::Auto;
+        for (const char* name : {"auto", "balanced", "raider", "eco", "powerup", "siege", "thief"}) {
+            ASSERT_TRUE(parse_commander_style(name, style));
+            ASSERT_TRUE(std::string(commander_style_name(style)) == name);
+        }
+        ASSERT_TRUE(parse_commander_style("SIEGE", style) && style == CommanderStyle::Siege);
+        ASSERT_TRUE(!parse_commander_style("wizard", style));
+        ASSERT_TRUE(is_commander_kind("commander") && is_commander_kind("commander+pack_crowd=2"));
+        ASSERT_TRUE(!is_commander_kind("commanderx") && !is_commander_kind("standard"));
+    } TEST_END();
+    TEST_CASE("Commander P17.3 The challenger lead is the Phase 16 5/4 rule at 125 percent") {
+        for (uint32_t current = 1; current < 300; current += 7) {
+            for (uint32_t best = current + 1; best < 400; best += 3) {
+                CommanderPlan a, b;
+                CommanderPlan::Scores s{};
+                s[0] = current;
+                a.select(s, 0, 0);
+                b.select(s, 0, 0, 125);
+                s[2] = best;
+                const bool old_rule = !(4ull * best < 5ull * current);
+                ASSERT_TRUE(a.select(s, 10, 0) == old_rule);
+                ASSERT_TRUE(b.select(s, 10, 0, 125) == old_rule);
+            }
+        }
+        CommanderPlan eager;
+        CommanderPlan::Scores s{};
+        s[0] = 100;
+        eager.select(s, 0, 0, 101);
+        s[1] = 101;
+        ASSERT_TRUE(eager.select(s, 1, 0, 101));
+    } TEST_END();
 }
