@@ -69,6 +69,12 @@ struct CommanderParams {
     uint32_t cheerio_situational{0};        // 1: hold the reserve only under threat or while the score is tight
     uint32_t cheerio_tight_margin{300};     // a score gap this small or smaller is tight
     uint32_t cheerio_threat_radius{10};     // an enemy Thief or Combat Ant this close to our hill is a threat
+    // Phase 19 (#681): escorted Fire Base-Burn and safer Bomber Cut-Off. They act only with playbooks 1.
+    uint32_t fire_escort_min{1};            // Combat escorts a Fire Ant needs before it walks onto the enemy's half, 0 lone
+    uint32_t fire_escort_radius{4};         // an own Combat Ant this close to the Fire Ant escorts it
+    uint32_t cutoff_min_tick{900};          // no Bomber Cut-Off before this tick: the opening economy comes first
+    uint32_t cutoff_min_gain{50};           // the Cut-Off playbook needs a cut worth this % detour (a full cut counts 1000)
+    uint32_t cutoff_threat_radius{5};       // a Bomber on a cut aborts home when an enemy Combat Ant comes this close
 
     static CommanderParams for_level(Level level) noexcept;
 };
@@ -107,11 +113,13 @@ struct CommanderStats {
     uint64_t drown_strikes{}, drown_aims{}, idle_rejoins{};
     // Phase 18: playbook pivots, the fires and bombs they placed, and looks that held the Cheerio reserve.
     uint64_t playbook_switches{}, playbook_stalls{}, enemy_fires{}, cutoff_bombs{}, cheerio_holds{};
+    // Phase 19: looks a Fire Ant held for its escort, Fire Ants and Bombers pulled back from a threat.
+    uint64_t fire_escort_waits{}, fire_retreats{}, cutoff_aborts{};
     auto counters() const noexcept {
         return std::tie(peak_releases_1200, reflex_releases, retaliations, tunnel_breaks, hill_point_clicks,
                         owner_flips, goal_switches, solo_engagements, simultaneous_violations, bomber_idle, bomber_samples,
                         drown_strikes, drown_aims, idle_rejoins, playbook_switches, playbook_stalls, enemy_fires,
-                        cutoff_bombs, cheerio_holds);
+                        cutoff_bombs, cheerio_holds, fire_escort_waits, fire_retreats, cutoff_aborts);
     }
 };
 

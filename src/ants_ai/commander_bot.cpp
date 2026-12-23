@@ -647,6 +647,7 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         if (dispatch_task(raiders, v, out) || (recruiting_scouts && pickup(v, out))) return;
     }
     if (combat(v, out)) return;
+    if (params.playbooks && playbook_guard(v, out)) return;
     for (const auto& a : v.mine()) {
         auto& m = members[a.id];
         if (assignment(a.id) != m.role) continue;
@@ -657,6 +658,7 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
             case Role::Thief: if (!long_haul && thief(v, out, a, m)) return; break;
             case Role::Fire: if (firefighter(v, out, a, m)) return; break;
             case Role::Swimmer: if (swimmer(v, out, a, m)) return; break;
+            case Role::Escort: if (guard_fire(v, out, a, m)) return; break;
             default: break;
         }
     }
@@ -826,7 +828,8 @@ void CommanderBot::State::economy(const BotView& v, Orders& out) {
         if ((repairing && m.role == Role::Fire) || m.recovering ||
             (minefield && a.hp <= GateInfo::kBombHp) || (lockout && (a.type == Type::Combat || a.type == Type::Fire || a.type == Type::Swimmer)) ||
             (pursuit && a.type == Type::Swimmer) ||
-            (m.role == Role::Assault && (contested || defend_until > v.tick())) || m.action != Action::Harvest || fetching) ledger.take(a.id, reserved);
+            (m.role == Role::Assault && (contested || defend_until > v.tick())) || m.role == Role::Escort ||
+            m.action != Action::Harvest || fetching) ledger.take(a.id, reserved);
     }
     auto p = harvesting();
     if (race_reserves) {

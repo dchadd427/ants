@@ -944,13 +944,20 @@ bool CommanderBot::State::firefighter(const BotView& v, Orders& out, const AntVi
     if (burn.x < 0 || fire != burn) return cast(v, out, a, m, bomb_ground(v.grid(), fire) ? fire : Tile{-1, -1}, Action::Ignite);
     // Phase 18: light the first burn site (scan_sites: open ground that leaves our own trips
     // alone) that no enemy is about to reach. Otherwise walk up to the best one and wait there.
+    // Phase 19: a site on the enemy's half waits for the escort or a clear route (fire_covered).
+    bool uncovered = false;
     for (const Tile t : sites.burns) {
         if (!site_ok(v, t) || cast_threatened(v, a, t)) continue;
+        if (!fire_covered(v, a, t)) {
+            uncovered = true;
+            continue;
+        }
         if (!cast(v, out, a, m, t, Action::Ignite)) return false;
         burn = fire = t;
         m.playbook = true;
         return true;
     }
+    if (uncovered || !fire_covered(v, a, burn)) return fire_hold(v, out, a, m);
     m.action = Action::Harvest;
     const int32_t d = a.tile.chebyshev_dist(burn);
     if (d <= 6 || !a.idle() || v.has_pending_path(a.id)) return false;

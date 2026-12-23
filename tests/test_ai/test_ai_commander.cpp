@@ -1622,4 +1622,129 @@ void run_commander_tests() {
             ASSERT_TRUE((rig.as<CommanderBot>().stats().cheerio_holds > 0) == threat);
         }
     } TEST_END();
+
+    TEST_CASE("Commander P19.1 Escort and Cut-Off timing knobs have defaults and are set by name") {
+        const auto p = CommanderParams::for_level(Level::Hard);
+        ASSERT_TRUE(p.fire_escort_min == 1 && p.fire_escort_radius == 4);
+        ASSERT_TRUE(p.cutoff_min_tick == 900 && p.cutoff_min_gain == 50 && p.cutoff_threat_radius == 5);
+        size_t count = 0;
+        const CommanderKnob* knobs = commander_knobs(count);
+        std::set<std::string> names;
+        for (size_t i = 0; i < count; ++i) names.insert(knobs[i].name);
+        for (const char* name : {"fire_escort_min", "fire_escort_radius", "cutoff_min_tick", "cutoff_min_gain", "cutoff_threat_radius"})
+            ASSERT_TRUE(names.count(name) == 1);
+        auto q = p;
+        std::string err;
+        ASSERT_TRUE(set_commander_param(q, "fire_escort_min", 0, err) && q.fire_escort_min == 0);
+        ASSERT_TRUE(!set_commander_param(q, "fire_escort_min", 5, err));
+        ASSERT_TRUE(set_commander_param(q, "cutoff_min_tick", 0, err) && q.cutoff_min_tick == 0);
+        ASSERT_TRUE(!set_commander_param(q, "cutoff_min_gain", 1001, err));
+    } TEST_END();
+
+    // The P18.2 field with an enemy Combat Ant at its exit (so the route is never clear) and our own
+    // Combat Ant far to the south-west. Our Fire Ant starts on our half.
+    struct BurnScene {
+        sim::SimulationEngine sim;
+        uint32_t torch{}, guard{};
+        explicit BurnScene(bool own_guard) {
+            empty_field(sim);
+            add_pile(sim, 6, 20, 40, 25);
+            add_pile(sim, 52, 30, 60, 25);
+            for (const TileCoord t : {TileCoord{51, 26}, TileCoord{53, 27}}) {
+                const auto rival = sim.spawn_unit(1, sim::AntType::Worker, t);
+                sim.set_unit_holding_for_scenario(rival, 25);
+            }
+            sim.spawn_unit(1, sim::AntType::Combat, {46, 14});
+            sim.spawn_unit(0, sim::AntType::Worker, {6, 10});
+            torch = sim.spawn_unit(0, sim::AntType::Fire, {20, 10});
+            if (own_guard) guard = sim.spawn_unit(0, sim::AntType::Combat, {8, 40});
+        }
+    };
+
+    TEST_CASE("Commander P19.2 Fire Base-Burn waits for its Combat escort before entering enemy ground") {
+        for (const int64_t need : {int64_t{1}, int64_t{0}}) {
+            BurnScene f(true);
+            Rig rig(f.sim, 0, Level::Hard, tuned_commander({{"playbooks", 1}, {"fire_escort_min", need}}), 1, 1);
+            size_t deep_ignites = 0, lone_ignites = 0;
+            bool chose = false;
+            for (int i = 0; i < 3600 && deep_ignites == 0; ++i) {
+                const size_t before = rig.proposed.size();
+                rig.tick();
+                if (rig.as<CommanderBot>().playbook() == Playbook::FireBurn) chose = true;
+                for (size_t k = before; k < rig.proposed.size(); ++k) {
+                    const auto& c = rig.proposed[k].second;
+                    if (c.type != CommandType::GroupSpecial || c.ants != std::vector<uint32_t>{f.torch} || c.tile_x < 30) continue;
+                    ++deep_ignites;
+                    const auto* guard = snapshot_of(f.sim, f.guard);
+                    const auto* torch = snapshot_of(f.sim, f.torch);
+                    if (!alive(f.sim, f.guard) || !torch ||
+                        TileCoord{guard->tile_x, guard->tile_y}.chebyshev_dist({torch->tile_x, torch->tile_y}) > 4) ++lone_ignites;
+                }
+            }
+            ASSERT_TRUE(chose);
+            ASSERT_TRUE(deep_ignites >= 1);
+            const auto& stats = rig.as<CommanderBot>().stats();
+            if (need) {
+                // Escorted: every Ignite click on the enemy's half left with our Combat Ant beside the Fire Ant.
+                ASSERT_TRUE(lone_ignites == 0);
+            } else {
+                // fire_escort_min 0 plays Phase 18: the lone Fire Ant walks in at once.
+                ASSERT_TRUE(lone_ignites >= 1);
+                ASSERT_TRUE(stats.fire_escort_waits == 0);
+            }
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P19.3 A lone Fire Ant never walks into a guarded enemy exit") {
+        BurnScene f(false);
+        // A FireBurn score high enough to be chosen even though no escort can come.
+        Rig rig(f.sim, 0, Level::Hard, tuned_commander({{"playbooks", 1}, {"playbook_fire", 250}, {"playbook_eco", 40}}), 1, 1);
+        for (int i = 0; i < 2400; ++i) {
+            const size_t before = rig.proposed.size();
+            rig.tick();
+            for (size_t k = before; k < rig.proposed.size(); ++k) {
+                const auto& c = rig.proposed[k].second;
+                // No Ignite click on the enemy's half while its Combat Ant guards the exit.
+                ASSERT_TRUE(!(c.type == CommandType::GroupSpecial && c.ants == std::vector<uint32_t>{f.torch} && c.tile_x >= 30));
+            }
+        }
+        // The Fire Ant held for an escort that never came instead of walking in alone.
+        ASSERT_TRUE(rig.as<CommanderBot>().stats().fire_escort_waits >= 1);
+        ASSERT_TRUE(rig.as<CommanderBot>().stats().enemy_fires == 0);
+    } TEST_END();
+
+    TEST_CASE("Commander P19.4 Bomber Cut-Off waits for the opening economy and aborts from a guarded gap") {
+        for (const bool guarded : {false, true}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            gap_wall(sim);
+            add_pile(sim, 52, 40, 60, 25);
+            add_pile(sim, 6, 12, 40, 25);
+            sim.spawn_unit(1, sim::AntType::Worker, {50, 8});
+            if (guarded) sim.spawn_unit(1, sim::AntType::Combat, {51, 25});
+            sim.spawn_unit(0, sim::AntType::Worker, {6, 8});
+            const auto bomber = sim.spawn_unit(0, sim::AntType::Bomber, {30, 12});
+            Rig rig(sim, 0, Level::Hard, tuned_commander({{"playbooks", 1}}), 1, 1);
+            bool mined = false;
+            uint64_t first_cut = 0;
+            for (int i = 0; i < 3600 && !mined; ++i) {
+                rig.tick();
+                if (rig.as<CommanderBot>().playbook() == Playbook::Cutoff && !first_cut) first_cut = sim.current_tick();
+                for (int y = 20; y <= 22; ++y)
+                    for (int x = 50; x <= 51; ++x) mined = mined || sim.grid().has_bomb_at({x, y});
+            }
+            const auto& stats = rig.as<CommanderBot>().stats();
+            if (!guarded) {
+                ASSERT_TRUE(first_cut >= 900);
+                ASSERT_TRUE(mined && stats.cutoff_aborts == 0);
+            } else {
+                // The Bomber turned back home instead of mining under the enemy Combat Ant.
+                ASSERT_TRUE(!mined && stats.cutoff_bombs == 0);
+                ASSERT_TRUE(stats.cutoff_aborts >= 1);
+                ASSERT_TRUE(std::any_of(rig.sent.begin(), rig.sent.end(), [&](const auto& s) {
+                    return s.second.type == CommandType::GroupMove && s.second.ants == std::vector<uint32_t>{bomber} && s.second.tile_y < 20;
+                }));
+            }
+        }
+    } TEST_END();
 }

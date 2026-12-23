@@ -9,6 +9,16 @@
 // that loses two more Combat Ants than it kills, keeps only playbook_pivot_percent of its score
 // for a while, so the colony pivots to the next best. The sites come from scan_sites
 // (commander_routes.cpp), which refuses any tile that would lengthen our own trips.
+//
+// Phase 19 (#681): League Run #3 showed lone Fire Ants dying on long walks into enemy ground and
+// Bombers leaving the economy too early for marginal cuts. Now
+//   - a Fire Ant walks onto the enemy's half only with fire_escort_min Combat Ants within
+//     fire_escort_radius, or while no enemy Combat Ant is near its route. The FireBurn playbook
+//     casts Escort members that follow the Fire Ant and strike whoever closes in on it, and a Fire
+//     Ant left alone in enemy ground with a fighter closing in pulls back to its escort or home;
+//   - the Cut-Off playbook waits for cutoff_min_tick, needs a cut worth cutoff_min_gain, never runs
+//     while the colony is contested or defending, and a Bomber on its way to the cut aborts home
+//     (and the cut waits) when an enemy Combat Ant comes within cutoff_threat_radius.
 #include "commander_state.hpp"
 
 #include <algorithm>
@@ -99,10 +109,20 @@ void CommanderBot::State::choose_playbook(const BotView& v) {
         const bool doused = std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
             return e.team != v.ally() && e.hp && e.type == Type::Fire;
         });
-        score[slot(Playbook::FireBurn)] = std::max<int64_t>(0, int64_t{params.playbook_fire} + std::min(100, sites.burn_score / 4) +
+        int64_t fire_score = std::max<int64_t>(0, int64_t{params.playbook_fire} + std::min(100, sites.burn_score / 4) +
             10 * std::min(10, sites.traffic) - (doused ? 60 : 0));
+        // Phase 19: a deep site that an enemy Combat Ant guards, without enough Combat Ants of ours to
+        // escort the Fire Ant, waits for a clear route, so it is worth half.
+        const auto need = static_cast<int64_t>(params.fire_escort_min);
+        const int32_t clear = 2 * static_cast<int32_t>(params.fire_escort_radius) + 2;
+        if (need && deep(v, sites.burn) && int64_t{now.combat} + combat_hats < need && enemy_fighter_near(v, sites.burn, clear))
+            fire_score /= 2;
+        score[slot(Playbook::FireBurn)] = fire_score;
     }
-    if (bomb_hand && sites.cut.x >= 0)
+    // Phase 19: no Cut-Off in the opening economy, for a marginal cut, after an abort, or while the
+    // squad is contesting food or defending the hill.
+    const bool cut_time = v.tick() >= params.cutoff_min_tick && v.tick() >= cut_hold_until && !contested && v.tick() >= defend_until;
+    if (bomb_hand && sites.cut.x >= 0 && cut_time && sites.cut_gain >= static_cast<int32_t>(params.cutoff_min_gain))
         score[slot(Playbook::Cutoff)] = int64_t{params.playbook_cutoff} + std::min(100, sites.cut_gain / 4);
     for (size_t i = 0; i < score.size(); ++i) {
         if (v.tick() < stalled_until[i]) score[i] = score[i] * params.playbook_pivot_percent / 100;
@@ -138,11 +158,149 @@ void CommanderBot::State::apply_playbook(const BotView& v, Budget& budget) {
     if (book == Playbook::FireBurn && budget.fire == 0 && sites.burn.x >= 0) {
         burn = fire = sites.burn;
         budget.fire = 1;
+        // Phase 19: Combat Ants escort the Fire Ant onto the enemy's half.
+        if (deep(v, burn)) budget.escorts = params.fire_escort_min;
     }
-    if (book == Playbook::Cutoff && budget.bombers == 0 && mine.x < 0 && sites.cut.x >= 0) {
+    if (book == Playbook::Cutoff && budget.bombers == 0 && mine.x < 0 && sites.cut.x >= 0 && v.tick() >= cut_hold_until) {
         cut = mine = sites.cut;
         budget.bombers = 1;
     }
+}
+
+bool CommanderBot::State::enemy_fighter_near(const BotView& v, Tile t, int32_t radius) const {
+    return std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
+        return e.team != v.ally() && e.hp && e.type == Type::Combat && e.tile.chebyshev_dist(t) <= radius;
+    });
+}
+
+bool CommanderBot::State::deep(const BotView& v, Tile t) const {
+    if (t.x < 0 || sites.enemy >= sim::MAX_PLAYERS) return false;
+    const auto& home = v.map()->hill(v.seat());
+    const auto& their = v.map()->hill(sites.enemy);
+    return home.present && their.present && t.chebyshev_dist(their.entrance) < t.chebyshev_dist(home.entrance);
+}
+
+size_t CommanderBot::State::escorts_near(const BotView& v, const AntView& a) const {
+    const auto radius = static_cast<int32_t>(params.fire_escort_radius);
+    return static_cast<size_t>(std::count_if(v.mine().begin(), v.mine().end(), [&](const AntView& o) {
+        return o.id != a.id && o.hp && o.type == Type::Combat && o.tile.chebyshev_dist(a.tile) <= radius;
+    }));
+}
+
+// A Fire Ant may walk to a site on our half at once. On the enemy's half it needs its escort, or a
+// route with no enemy Combat Ant near the site or near itself.
+bool CommanderBot::State::fire_covered(const BotView& v, const AntView& a, Tile site) const {
+    if (!params.fire_escort_min || !deep(v, site)) return true;
+    if (escorts_near(v, a) >= params.fire_escort_min) return true;
+    const int32_t clear = 2 * static_cast<int32_t>(params.fire_escort_radius) + 2;
+    return !enemy_fighter_near(v, site, clear) && !enemy_fighter_near(v, a.tile, clear);
+}
+
+// Where a Fire Ant falls back to: its nearest escort, else the hill queue.
+CommanderBot::State::Tile CommanderBot::State::fire_fallback(const BotView& v, const AntView& a) const {
+    Tile back = queue_of(v);
+    int32_t best = 1000000;
+    for (const auto& o : v.mine()) {
+        const auto it = members.find(o.id);
+        if (it == members.end() || it->second.role != Role::Escort || o.tile.chebyshev_dist(a.tile) >= best) continue;
+        best = o.tile.chebyshev_dist(a.tile);
+        back = o.tile;
+    }
+    return back;
+}
+
+// The Fire Ant waits for its escort: it keeps harvesting on our half, or walks back to the nearest
+// escort (else home) when it stands alone in enemy ground.
+bool CommanderBot::State::fire_hold(const BotView& v, Orders& out, const AntView& a, Member& m) {
+    ++stats.fire_escort_waits;
+    m.action = Action::Harvest;
+    m.playbook = false;
+    m.retry = v.tick() + 30;
+    if (!deep(v, a.tile) || !a.idle() || v.has_pending_path(a.id)) return false;
+    const Tile back = fire_fallback(v, a);
+    if (back.x < 0 || a.tile.chebyshev_dist(back) <= 2) return false;
+    Orders walk;
+    walk.move({a.id}, back);
+    if (!issue(v, out, walk.intents().front())) return false;
+    ++stats.fire_retreats;
+    m.retry = v.tick() + 60;
+    return true;
+}
+
+// An Escort follows the playbook's Fire Ant and strikes an enemy that closes in on it.
+bool CommanderBot::State::guard_fire(const BotView& v, Orders& out, const AntView& a, Member& m) {
+    if (m.recovering || a.holding || a.carried_points) return false;
+    const AntView* torch = nullptr;
+    for (const auto& o : v.mine()) {
+        const auto it = members.find(o.id);
+        if (o.type == Type::Fire && it != members.end() && it->second.role == Role::Fire) {
+            torch = &o;
+            break;
+        }
+    }
+    if (!torch) return false;
+    m.action = Action::Harvest;
+    const auto radius = static_cast<int32_t>(params.fire_escort_radius);
+    const AntView* threat = nullptr;
+    int32_t closest = 1000000;
+    for (const auto& e : v.others()) {
+        if (e.team == v.ally() || !e.hp || e.type == Type::Worker || e.tile.chebyshev_dist(torch->tile) > radius + 1) continue;
+        if (a.tile.chebyshev_dist(e.tile) < closest) {
+            closest = a.tile.chebyshev_dist(e.tile);
+            threat = &e;
+        }
+    }
+    if (threat && closest <= radius + 3) {
+        Orders strike;
+        strike.attack({a.id}, threat->tile, Priority::Urgent, true);
+        if (!issue(v, out, strike.intents().front())) return false;
+        m.retry = v.tick() + 20;
+        return true;
+    }
+    // Keep within half the escort radius (one tile at least) of the Fire Ant.
+    if (a.tile.chebyshev_dist(torch->tile) <= std::max(1, radius / 2)) return false;
+    Orders walk;
+    walk.move({a.id}, torch->tile);
+    if (!issue(v, out, walk.intents().front())) return false;
+    m.retry = v.tick() + 20;
+    return true;
+}
+
+// Every think while a playbook runs: pull a Bomber off its cut, or a lone Fire Ant out of enemy
+// ground, as soon as an enemy Combat Ant closes in.
+bool CommanderBot::State::playbook_guard(const BotView& v, Orders& out) {
+    if (!playbooks_on(v)) return false;
+    for (const auto& a : v.mine()) {
+        auto& m = members[a.id];
+        if (!a.takes_orders() || a.holding || a.carried_points) continue;
+        if (m.role == Role::Bomber && m.action == Action::GoToSite && cut.x >= 0 && m.site == cut) {
+            const auto radius = static_cast<int32_t>(params.cutoff_threat_radius);
+            if (!enemy_fighter_near(v, a.tile, radius) && !enemy_fighter_near(v, cut, radius)) continue;
+            Orders back;
+            back.move({a.id}, queue_of(v), Priority::Urgent);
+            if (!issue(v, out, back.intents().front())) continue;
+            ++stats.cutoff_aborts;
+            m.action = Action::Return;
+            m.site = Tile{-1, -1};
+            cut_hold_until = v.tick() + params.playbook_stall_ticks / 2;
+            if (mine == cut) mine = Tile{-1, -1};
+            cut = Tile{-1, -1};
+            return true;
+        }
+        if (m.role == Role::Fire && m.playbook && m.action == Action::Ignite && params.fire_escort_min &&
+            a.state == sim::UnitState::Walking && deep(v, m.site) && escorts_near(v, a) < params.fire_escort_min &&
+            enemy_fighter_near(v, a.tile, static_cast<int32_t>(params.fire_escort_radius) + 2)) {
+            m.action = Action::Harvest;
+            m.playbook = false;
+            Orders walk;
+            walk.move({a.id}, fire_fallback(v, a), Priority::Urgent);
+            if (!issue(v, out, walk.intents().front())) continue;
+            ++stats.fire_retreats;
+            m.retry = v.tick() + 60;
+            return true;
+        }
+    }
+    return false;
 }
 
 // Cheerios left on the map cannot be stolen from the bank, and they are the quickest final bank.

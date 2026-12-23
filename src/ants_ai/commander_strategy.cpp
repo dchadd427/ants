@@ -63,6 +63,12 @@ constexpr CommanderKnob kKnobs[] = {
     {"cheerio_situational", &P::cheerio_situational, 1},
     {"cheerio_tight_margin", &P::cheerio_tight_margin, 100000},
     {"cheerio_threat_radius", &P::cheerio_threat_radius, 40},
+    // Phase 19 escorted Fire Base-Burn and Bomber Cut-Off timing.
+    {"fire_escort_min", &P::fire_escort_min, 4},
+    {"fire_escort_radius", &P::fire_escort_radius, 20},
+    {"cutoff_min_tick", &P::cutoff_min_tick, 100000},
+    {"cutoff_min_gain", &P::cutoff_min_gain, 1000},
+    {"cutoff_threat_radius", &P::cutoff_threat_radius, 20},
 };
 
 constexpr const char* kStyleNames[] = {"auto", "balanced", "raider", "eco", "powerup", "siege", "thief"};
@@ -499,6 +505,8 @@ void CommanderBot::State::allocate(const BotView& v, Budget budget) {
     const bool understaffed = plan.goal == ColonyGoal::Defend && vacancies == budget.fighters && thefts >= 2;
     if (!brawl && budget.fighters && (v.piles().empty() || understaffed))
         fill(Role::Assault, Type::Worker, v.piles().empty() ? vacancies : 1, false);
+    // Phase 19: the Combat Ants left over escort a Fire Base-Burn onto the enemy's half.
+    fill(Role::Escort, Type::Combat, budget.escorts, false);
     const auto fighters = std::count_if(roster.begin(), roster.end(), [](const auto& p) { return p.second == Role::Assault; });
     if (!brawl && plan.goal != ColonyGoal::Defend && fighters == 1) {
         for (auto& p : roster) if (p.second == Role::Assault) p.second = Role::Economy;
