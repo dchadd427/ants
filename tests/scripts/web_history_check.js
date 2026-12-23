@@ -119,6 +119,7 @@ same('the details are a plain object or nothing', [H.detailsOf({ details: { a: 1
 
 // ---- the state of the list: the address, the words of the server, the page ----
 const D = H.defaults();
+same('Bot Challenge queries the rated list', H.planOf(H.stateOf('?bot_challenge=1')).query.includes('bot_challenge=1'), true);
 same('the default state', D, { who: 'all', format: 'all', result: 'all', rec: 'all', color: 'all', mode: 'all', sort: 'new', q: '', page: 1 });
 same('an address with nothing is the default', [H.stateOf(''), H.stateOf('?')], [D, D]);
 same('every key is read', H.stateOf('?who=people&format=team&result=cut&rec=old&color=blue&mode=187&sort=kills&q=Ann&page=4'),

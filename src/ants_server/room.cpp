@@ -1013,6 +1013,13 @@ void Room::replay_begin(const net::StartMsg& start, bool register_live) {
         if ((start.roster & (1u << seat)) == 0) continue;
         head.names[seat] = lobby_.room().slots[seat].state == net::SlotState::Bot ? ascii_text(start.names[seat], replay::kMaxTextBytes / 2) : replay_person_name(start.names[seat]);
     }
+    // The preset opts in via the existing plan. Only a gated room can attest a human name.
+    if (spec_.name_gate && lobby_.room_title() == "Rated Bot Challenge" && bot_specs_.size() == 1 && seats_in(start.roster) == 2) {
+        for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
+            if (seat == bot_specs_.front().seat || head.names[seat].empty()) continue;
+            head.bot_challenge = head.names[seat].find(net::kGuestSuffix) == std::string::npos;
+        }
+    }
     head.teams = start.teams();
     head.recorder_seat = replay::kNoSeat;                        // (the server plays nobody)
     recorder_ = std::make_unique<replay::Recorder>(std::move(head), spec_.max_recording_bytes);

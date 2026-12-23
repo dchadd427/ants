@@ -197,6 +197,7 @@
   function matchesCustomFilters(item, filters) {
     if (!item || typeof item !== 'object') return false;
     const f = filters && typeof filters === 'object' ? filters : {};
+    if (f.who === 'challenge' && !item.bot_challenge) return false;
     if (f.who === 'people' && !matchHasRealPlayer(item)) return false;
     if (f.who === 'computers' && !matchIsBotsOnly(item)) return false;
     if (f.mode && f.mode !== 'all') {

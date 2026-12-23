@@ -82,10 +82,11 @@ struct Fake {
     }
 };
 
-HistoryRecord record_of(const Fake& f) {
+HistoryRecord record_of(const Fake& f, bool challenge = false) {
     replay::Replay rep;
     rep.head.game_version = "v0.12.0-test";
     rep.head.map_name = "TINY.LVL";
+    rep.head.bot_challenge = challenge;
     rep.head.roster = f.roster;
     rep.head.names = f.names;
     rep.head.teams = f.teams;
@@ -149,6 +150,19 @@ bool seat_wins(const HistoryRecord& r, uint8_t seat) {
 
 int main() {
     std::cout << "=======================================================\n MATCH HISTORY RECORD SUITE (who won, by the rule of the game mode)\n=======================================================\n";
+
+    TEST_CASE("Rated duels need opt-in, a human, and a rated bot") {
+        Fake f;
+        f.seat(0, 400, 0).seat(1, 500, 0);
+        ASSERT_FALSE(record_of(f, true).bot_challenge);
+        f.names[0] = "Pip (bot, Hard)";
+        ASSERT_FALSE(record_of(f).bot_challenge);
+        const auto item = history_record_to_json(record_of(f, true), false);
+        ASSERT_TRUE(item.get("bot_challenge").as_bool_or(false));
+        ASSERT_TRUE(item.get("human_won").as_bool_or(false));
+        f.names[1] = "Bot (Hard)";
+        ASSERT_FALSE(record_of(f, true).bot_challenge);
+    } TEST_END();
 
     TEST_CASE("HR1.1 Highest score: the score decides, whatever the kills, the losses, the hatched ants or the seat") {
         Fake f;

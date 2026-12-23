@@ -736,7 +736,7 @@ class NginxShardsConfig(unittest.TestCase):
             conf = f.read()
         self.assertIn("zone=ants_hub_shards:1m rate=30r/s;", conf)
         self.assertIn('map "$request_method $uri" $hub_shards_call {', conf)
-        self.assertIn("location = /hub/shards {", conf)
+        self.assertIn("location ~ ^(?:/hub/shards|/hub/bot-challenge/leaderboard)$ {", conf)
         self.assertIn("location ^~ /hub/shards/ {", conf)
         self.assertIn("shards", conf.split('$hub_admin_call {')[1].split("}")[0])
         self.assertIn("shardadd|shardremove", conf.split('$hub_admin_call {')[1].split("}")[0])

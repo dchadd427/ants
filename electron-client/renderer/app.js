@@ -4960,6 +4960,51 @@
     client.connect();
   }
 
+  const challengeTitle = 'Rated Bot Challenge';
+
+  async function challengeBot() {
+    if (!state.wsAuthenticated) return showToast('Sign in to play a rated challenge.', true);
+    const identity = await refreshPlayIdentity();
+    if (!identity.pass || Date.now() - identity.fetchedAt > 90000) {
+      return showToast('A verified game name is required. Check your profile and connection.', true);
+    }
+    const maps = state.maps.filter(m => m && m.online !== false).map(m => m.file || m.name).filter(m => /^(TREASURE|SMALL|MEDIUM)[.]LVL$/i.test(m));
+    if (!maps.length) return showToast('Waiting for classic maps. Try again shortly.', true);
+    openUnifiedLobby({ visibility: 'invite', title: challengeTitle, bot_challenge: true,
+      map: maps[Math.floor(Math.random() * maps.length)] });
+  }
+
+  async function showSlayers() {
+    const dialog = $('slayers');
+    const body = $('slayerResults');
+    dialog.showModal();
+    body.textContent = 'Loading standings?';
+    const row = (label, value) => {
+      const line = el('div', 'slayer-row');
+      line.append(el('span', '', label), el('strong', '', value));
+      body.appendChild(line);
+    };
+    try {
+      const res = await platform.fetchMatchHistory({ action: 'slayers' });
+      if (!res.ok) throw new Error();
+      const { players, bots } = res.data;
+      body.replaceChildren(el('h3', '', 'Top Bot Slayers'));
+      if (!players.length) body.appendChild(el('p', '', 'Finish the first rated duel to claim a spot.'));
+      players.forEach((p, i) => row(`${i + 1}. ${p.name}`,
+        `${p.bot_challenge_rating} ? ${p.wins}W ${p.losses}L ? Streak ${p.streak}`));
+      if (bots.length) body.appendChild(el('h3', '', 'Bot win rate vs humans'));
+      for (const tier of new Set(bots.map(b => b.bot_tier))) {
+        const groups = bots.filter(b => b.bot_tier === tier);
+        const wins = groups.reduce((n, b) => n + b.wins, 0);
+        const games = groups.reduce((n, b) => n + b.wins + b.losses, 0);
+        row(tier + ' Bot', `${Math.round(100 * wins / games)}% ? ${games} games`);
+        groups.forEach(b => row(`${b.map} ? ${b.mode}`, b.win_rate + '%'));
+      }
+    } catch (_) {
+      body.textContent = 'Standings unavailable. Reopen to retry.';
+    }
+  }
+
   function openUnifiedLobby(opts) {
     if (state.moderated) return;
     const options = opts || {};
@@ -5008,6 +5053,12 @@
     state.lobby.teamsExpanded = false;
     state.lobby.gameMode = 'highest-score';
     state.lobby.seats = createDefaultSeats();
+    if (options.bot_challenge) {
+      state.lobby.selectedMapName = options.map;
+      state.lobby.fog = false;
+      state.lobby.exploredStart = false;
+      state.lobby.seats = ['you', 'bot-hard', 'empty', 'empty'].map(role => ({ role }));
+    }
     state.lobby.customColors = ['', '', '', ''];
     state.lobby.countdown = normalizeLobbyCountdown(Number.isInteger(state.settings.startCardSeconds) ? state.settings.startCardSeconds : 10);
     state.lobby.chatLines = [];
@@ -5236,6 +5287,9 @@
   }
 
   function renderLobbyView() {
+    const roles = state.lobby.seats.map(s => s.role).sort().join(',');
+    $('ratedBadge')?.classList.toggle('hidden', !(state.wsAuthenticated && state.lobby.connected && state.lobby.roomTitle === challengeTitle &&
+      roles === 'bot-hard,empty,empty,you' && !state.lobby.seatTeams));
     const isConnected = state.lobby.connected;
     const isLeader = !isConnected || state.lobby.isLeader;
     const room = state.lobby.serverRoom;
@@ -10053,6 +10107,8 @@
       }
     });
     $('joinCodeInput').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('btnQuickJoin').click(); } });
+    $('btnChallenge')?.addEventListener('click', challengeBot);
+    $('btnSlayers')?.addEventListener('click', showSlayers);
     $('btnQuickHost').addEventListener('click', () => modalsCtrl.openHostPrompt(null));
 
     $('lobbyVisToggle').querySelectorAll('.vis-opt').forEach((btn) => {

@@ -87,7 +87,7 @@ db::Error scalar(db::Database& d, const char* sql, const std::vector<Arg>& args,
 }
 
 // ---- the columns of a match ---------------------------------------------------------------------------------------------------------
-const char* const kMatchColumns = "m.id, m.ended, m.map, m.game, m.turns, m.finished, m.quitter, m.mode, m.format, m.result, m.computers_only, m.rows_json, m.details, m.plays, m.likes";
+const char* const kMatchColumns = "m.id, m.ended, m.map, m.game, m.turns, m.finished, m.quitter, m.mode, m.format, m.result, m.computers_only, m.rows_json, m.details, m.plays, m.likes, m.bot_challenge";
 const char* const kSeatColumns = "seat, name, bot, score, killed, lost, hatched, bombs_planted, bombs_defused, fires_lit, left_early, winner";
 
 uint32_t to_u32(int64_t v) { return v < 0 ? 0u : v > 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<uint32_t>(v); }
@@ -107,6 +107,7 @@ bool read_match(db::Statement& st, HistoryRecord& r) {
     r.format = st.column_text(8);
     const std::string result = st.column_text(9);
     r.draw = result == "draw";
+    r.bot_challenge = st.column_int64(15) != 0;
     r.computers_only = st.column_int64(10) != 0;
     if (!history_rows_from_json(st.column_text(11), r.rows)) r.rows.clear();
     if (!st.column_is_null(12)) r.details = st.column_text(12);
@@ -367,12 +368,12 @@ bool HistoryStore::put(const HistoryRecord& record, std::string& why) {
     if (e.ok()) e = run(db_, "DELETE FROM history_markers WHERE id = ?1", {text_arg(record.id)});
     if (!e.ok()) return refused("a record could not be replaced", e);
     e = run(db_,
-            "INSERT INTO history_matches (id, ended, map, game, turns, finished, quitter, mode, format, result, computers_only, best_score, best_kills, best_hatched, search, rows_json, details, counted_at, plays, likes)"
-            " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+            "INSERT INTO history_matches (id, ended, map, game, turns, finished, quitter, mode, format, result, computers_only, best_score, best_kills, best_hatched, search, rows_json, details, counted_at, plays, likes, bot_challenge)"
+            " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
             {text_arg(record.id), int_arg(record.ended_s), text_arg(record.map), text_arg(record.game), int_arg(record.turns), int_arg(record.finished ? 1 : 0),
              record.quitter >= 0 ? int_arg(record.quitter) : null_arg(), text_arg(record.mode), text_arg(record.format), text_arg(record.result()), int_arg(record.computers_only ? 1 : 0),
              int_arg(best_score), int_arg(best_kills), int_arg(best_hatched), text_arg(search_text(record)), text_arg(history_rows_to_json(record.rows)),
-             record.details.empty() ? null_arg() : text_arg(record.details), int_arg(now_s()), int_arg(plays), int_arg(likes)});
+             record.details.empty() ? null_arg() : text_arg(record.details), int_arg(now_s()), int_arg(plays), int_arg(likes), int_arg(record.bot_challenge ? 1 : 0)});
     if (!e.ok()) return refused("a record could not be kept", e);
     for (const HistorySeat& s : record.seats) {
         e = run(db_,
@@ -914,6 +915,7 @@ HistoryPage HistoryStore::query(const HistoryQuery& q, const std::function<Recor
         case HistoryQuery::Result::Draw: add("m.result = ?"); args.push_back(text_arg("draw")); break;
         case HistoryQuery::Result::Cut: add("m.result = ?"); args.push_back(text_arg("cut")); break;
     }
+    if (q.bot_challenge) add("m.bot_challenge = 1");
     switch (q.who) {
         case HistoryQuery::Who::Anyone: break;
         case HistoryQuery::Who::People: add("m.computers_only = ?"); args.push_back(int_arg(0)); break;

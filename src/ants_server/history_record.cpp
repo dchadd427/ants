@@ -189,6 +189,10 @@ HistoryRecord make_history_record(const std::string& id, int64_t ended_s, const 
     for (HistorySeat& s : rec.seats) {
         for (const HistoryRow& row : rec.rows) s.winner = s.winner || (row.winner && row_has(row, s.seat));
     }
+    if (replay.head.bot_challenge && people == 1 && computers == 1 && rec.rows.size() == 2) {
+        const auto& tier = rec.seats[0].bot.empty() ? rec.seats[1].bot : rec.seats[0].bot;
+        rec.bot_challenge = tier == "Hard" || tier == "Commander" || tier == "CommanderBot";
+    }
     return rec;
 }
 
@@ -238,6 +242,13 @@ JsonValue history_record_to_json(const HistoryRecord& r, bool full) {
     o.set("format", JsonValue::make_string(r.format));
     o.set("draw", JsonValue::make_bool(r.draw));
     o.set("result", JsonValue::make_string(r.result()));
+    if (r.bot_challenge) {
+        o.set("bot_challenge", JsonValue::make_bool(true));
+        for (const auto& seat : r.seats) {
+            if (seat.bot.empty()) o.set("human_won", JsonValue::make_bool(seat.winner));
+            else o.set("bot_tier", JsonValue::make_string(seat.bot));
+        }
+    }
     o.set("computers_only", JsonValue::make_bool(r.computers_only));
     o.set("plays", JsonValue::make_int(r.plays));
     o.set("likes", JsonValue::make_int(r.likes));

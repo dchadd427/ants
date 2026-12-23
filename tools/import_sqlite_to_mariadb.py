@@ -2,7 +2,7 @@
 """Plesk-ready SQLite-to-MariaDB importer and verifier for Ants databases.
 
 Imports any subset (or all three) of the SQLite databases into pre-created MariaDB schemas:
-  - `server`    (`ants.db`, schema v12 -> `ANTS_DB_SERVER`, default `ants_server`)
+  - `server`    (`ants.db`, schema v14 -> `ANTS_DB_SERVER`, default `ants_server`)
   - `hub`       (`hub.db`, schema v4 -> `ANTS_DB_HUB`, default `ants_hub`)
   - `analytics` (`analytics.db`, schema v1 -> `ANTS_DB_ANALYTICS`, default `ants_analytics`)
 
@@ -957,7 +957,7 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Validate, import, and verify Ants SQLite snapshots (ants.db, hub.db, analytics.db) into pre-created Plesk MariaDB databases. Defaults to --dry-run and --no-create-db.",
     )
     inputs = parser.add_argument_group("SQLite snapshot inputs (must reside outside the git checkout)")
-    inputs.add_argument("--server-db", metavar="PATH", help="path to game-server SQLite snapshot (schema v12)")
+    inputs.add_argument("--server-db", metavar="PATH", help="path to game-server SQLite snapshot (schema v14)")
     inputs.add_argument("--hub-db", metavar="PATH", help="path to chat hub SQLite snapshot (schema v4)")
     inputs.add_argument("--analytics-db", metavar="PATH", help="path to analytics SQLite snapshot (schema v1)")
 

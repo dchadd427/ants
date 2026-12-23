@@ -25,7 +25,7 @@ LIVE_MARIADB_URL = os.environ.get("ANTS_MARIADB_TEST_URL", "").strip()
 
 
 def _load_server_migrations():
-    """Parse all 12 server SQLite migrations directly from src/ants_server/db_schema.cpp."""
+    """Parse all 14 server SQLite migrations directly from src/ants_server/db_schema.cpp."""
     path = os.path.join(REPO, "src", "ants_server", "db_schema.cpp")
     with open(path, encoding="utf-8") as fh:
         src = fh.read()
@@ -46,7 +46,7 @@ def _load_server_migrations():
 
 
 def _make_server_sqlite(path):
-    """Build a populated schema-v12 server SQLite snapshot covering FKs, CHECKs, NULLs, and all-PK tables."""
+    """Build a populated schema-v14 server SQLite snapshot covering FKs, CHECKs, NULLs, and all-PK tables."""
     conn = sqlite3.connect(path)
     try:
         conn.execute("PRAGMA foreign_keys = ON")

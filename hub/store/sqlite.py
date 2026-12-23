@@ -115,6 +115,27 @@ class Store(StoreBase):
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
         if version > SCHEMA:
             raise RuntimeError("hub.db is from a newer hub (schema %d)" % version)
+        self.db.execute("""CREATE TABLE IF NOT EXISTS challenge_names (
+            name VARCHAR(64) NOT NULL,
+            account VARCHAR(64) NOT NULL,
+            issued BIGINT NOT NULL,
+            PRIMARY KEY (name))""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS challenge_players (
+            account VARCHAR(64) NOT NULL,
+            name VARCHAR(64) NOT NULL,
+            bot_challenge_rating INTEGER NOT NULL,
+            wins INTEGER NOT NULL,
+            losses INTEGER NOT NULL,
+            streak INTEGER NOT NULL,
+            PRIMARY KEY (account))""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS challenge_matches (
+            match_id VARCHAR(128) NOT NULL,
+            bot_tier VARCHAR(32) NOT NULL,
+            map_name VARCHAR(128) NOT NULL,
+            mode VARCHAR(32) NOT NULL,
+            human_won INTEGER NOT NULL,
+            ended BIGINT NOT NULL,
+            PRIMARY KEY (match_id))""")
         if version < 1:
             self.db.executescript("""
                 BEGIN;
@@ -476,6 +497,8 @@ class Store(StoreBase):
         with self.transaction():
             ids = [r[0] for r in self.db.execute("SELECT id FROM lines WHERE account = ? AND (deleted = 0 OR del_seq > ?)", (account, int(since)))]
             self.db.execute("DELETE FROM sessions WHERE account = ?", (account,))
+            self.db.execute("DELETE FROM challenge_names WHERE account = ?", (account,))
+            self.db.execute("DELETE FROM challenge_players WHERE account = ?", (account,))
             self.db.execute("DELETE FROM profiles WHERE account = ?", (account,))
             if self.db.execute("DELETE FROM pictures WHERE ref = ? AND show != ?", (self.ref(account), SHOW_BLOCKED)).rowcount:      # (a block stays, as a ban does, and holds no picture)
                 self.count_picture_change()

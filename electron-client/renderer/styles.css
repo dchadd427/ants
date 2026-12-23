@@ -924,6 +924,15 @@ button.ping-bars:focus-visible {
 }
 
 /* ==================== VIEW 1: MAIN HUB LOBBIES (LIST & COMPACT TILES) ==================== */
+.challenge-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-block: 8px; }
+#slayers { width: min(560px, 92vw); max-height: 80vh; padding: 22px; color: #f7eed7; background: #172421; border: 1px solid #be9b58; border-radius: 16px; }
+#slayers::backdrop { background: rgb(0 0 0 / 66%); }
+#slayers form { float: right; }
+#slayers h2, #slayers h3 { color: #ffda82; margin: 0 0 12px; }
+#slayers h3 { margin-top: 22px; }
+#slayers p { line-height: 1.5; color: #ccdbd3; }
+.slayer-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; padding: 10px 0; border-top: 1px solid #405048; font-variant-numeric: tabular-nums; }
+.slayer-row strong { color: #93edbd; }
 .hub-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .filter-pills { display: flex; gap: 6px; flex-wrap: wrap; }
 .pill {
