@@ -1321,6 +1321,9 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
                 if (c.enemy_fires) j.field("enemy_fires", c.enemy_fires);
                 if (c.cutoff_bombs) j.field("cutoff_bombs", c.cutoff_bombs);
                 if (c.cheerio_holds) j.field("cheerio_holds", c.cheerio_holds);
+                if (c.fire_escort_waits) j.field("fire_escort_waits", c.fire_escort_waits);
+                if (c.fire_retreats) j.field("fire_retreats", c.fire_retreats);
+                if (c.cutoff_aborts) j.field("cutoff_aborts", c.cutoff_aborts);
             }
             j.field("decisions", uint64_t{s.stats.decisions});
             j.field("intents", uint64_t{s.stats.intents});

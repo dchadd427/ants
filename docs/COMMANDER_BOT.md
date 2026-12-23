@@ -2,6 +2,67 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 19 escorted Fire Base-Burn, safer Bomber Cut-Off and an active league search
+
+**TL;DR** Issue #681 fixes the three reasons League Run #3 (88,272 games) rated full `playbooks=1` candidates at 1458-1490 Elo, below champion_0 at 1500. (1) A Fire Ant no longer walks alone onto the enemy's half. It waits for a Combat Ant escort or a clear route, and it pulls back when a fighter closes in. (2) Bomber Cut-Off waits for the opening economy, needs a high-value chokepoint, never runs while we contest food or defend, and aborts home when an enemy Combat Ant threatens the Bomber. (3) `tools/league.py` now turns `playbooks` (or `cheerio_situational`) on whenever a mutation changes one of its knobs, so the search stops wasting children on no-op mutations. In 360 Score duels against champion_0, `playbooks=1` went from 175.0 (48.6%) to 180.5 (50.1%), which closes the gap to a tie without beating it. Commander losses fell about 12%. Defaults (`playbooks=0`) stay byte-identical to Phase 16/17/18.
+
+### Escorted Fire Base-Burn (`commander_playbooks.cpp`, `firefighter` in `commander_micro.cpp`)
+
+- A burn site is **deep** when it is nearer the target's hill entrance than ours.
+- Before a Fire Ant is sent to a deep site, it needs `fire_escort_min` of our Combat Ants within `fire_escort_radius`. It may also go when the route is clear, meaning no enemy Combat Ant within `2 * fire_escort_radius + 2` of the site or of itself. Otherwise it **holds** (`fire_escort_waits`). On our half it keeps harvesting. In enemy ground it walks back to its nearest escort or the hill queue (`fire_retreats`).
+- While FireBurn is active with a deep site, `allocate` casts up to `fire_escort_min` spare Combat Ants (after defense and the Assault squad) as **Escort** members. An Escort leaves harvesting and stays within half the escort radius of the Fire Ant. It strikes any enemy that is not a Worker and comes within `fire_escort_radius + 1` of the Fire Ant.
+- On every think, a playbook Fire Ant walking to a deep site with no escort beside it and an enemy Combat Ant within `fire_escort_radius + 2` stops and falls back (`playbook_guard`).
+- A guarded deep site that we cannot escort (too few Combat Ants or reachable Combat hats) scores half, so the colony prefers Eco or Raid there.
+- `fire_escort_min = 0` plays the Phase 18 lone Fire Ant.
+
+### Bomber Cut-Off timing and cohesion
+
+- Cut-Off scores nothing before tick `cutoff_min_tick`, for a cut worth less than `cutoff_min_gain` (a percentage of the enemy's walk, where a full cut counts 1000), while the squad is contested, while Defend is active, or until `playbook_stall_ticks / 2` after an abort.
+- On every think, a Bomber walking to the cut aborts to the hill queue when an enemy Combat Ant is within `cutoff_threat_radius` of it or of the site (`cutoff_aborts`). The cut then waits as above, so the playbook pivots.
+
+### League search (`tools/league.py`)
+
+- `GATED_BY` maps `playbooks` to every `playbook_*`, `fire_*` and `cutoff_*` knob, and maps `cheerio_situational` to `cheerio_tight_margin` and `cheerio_threat_radius`. When `mutate()` changes a gated knob, it sets the switch to 1, unless the same mutation flipped that switch itself.
+- The five new knobs are in `SPACE`. `--smoke` also checks 300 mutants of an all-off parent for the gating.
+
+### New knobs (active only with `playbooks=1`)
+
+| Knob | Default | League range | What it does |
+| --- | ---: | --- | --- |
+| `fire_escort_min` | 1 | 0-3 | Combat escorts a Fire Ant needs before a deep site, 0 lone (Phase 18) |
+| `fire_escort_radius` | 4 | 2-10 | An own Combat Ant this close escorts the Fire Ant |
+| `cutoff_min_tick` | 900 | 0-3600 | No Cut-Off in the opening economy |
+| `cutoff_min_gain` | 50 | 0-1000 | Detour % a cut must cause for the playbook (full cut 1000) |
+| `cutoff_threat_radius` | 5 | 0-12 | A Bomber on its way to the cut aborts when an enemy Combat Ant comes this close |
+
+The Arena reports `fire_escort_waits`, `fire_retreats` and `cutoff_aborts` only when they are nonzero.
+
+### Results
+
+All seats Hard, `--rotate --no-wall-time`, on the nine Score maps with seeds 1-20 (360 games per row). Points are 1 per win and 0.5 per draw, from the tuned Commander's side. Phase 18 is the `feat/commander-playbooks-674` build. `fire only` is `playbook_cutoff=0,playbook_raid=0,playbooks=1`.
+
+| Seat | vs champion_0 | vs Standard | Losses (vs champion_0) | Fires lit (vs champion_0) | Escort waits / retreats |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Phase 18 `playbooks=1` | 175.0 (48.6%) | 199.5 (55.4%) | 506 | 1006 | - |
+| Phase 19 `playbooks=1` | **180.5 (50.1%)** | **201.5 (56.0%)** | **447** | 441 | 1651 / 243 |
+| Phase 18 fire only | 182.5 (50.7%) | 198.5 (55.1%) | 429 | 1405 | - |
+| Phase 19 fire only | 178.0 (49.4%) | 195.0 (54.2%) | 424 | 549 | 2099 / 325 |
+
+- Full playbooks: escorts cut Commander losses by 59 against champion_0 and 56 against Standard (484 to 428). Banked food rose (484,135 to 494,540 against champion_0). The win rate moved from 1.4 points under even to even, but that is within noise at 360 games (one standard error is about 2.6%).
+- Fire only: the Fire Ant lights 61% fewer walls because it now waits. Losses barely move because Fire-only seats have few Combat Ants to escort with. The 4.5-point drop is within noise. The league should tune `fire_escort_radius` and `fire_escort_min` for this archetype.
+- Cut-Off planted 0 bombs (Phase 18: 7 in 360). On the shipped Score maps no trench adds 50% or more to the enemy's walk (Phase 18 traces: 1-11%). Cut-Off now only runs where a real chokepoint exists, such as the P18.3 gap. The league can lower `cutoff_min_gain`.
+- Phase 19 does not beat champion_0 outright. It removes the deficit, so the next league run explores the playbook space on even terms with the new gating.
+
+### Checks
+
+- With default knobs, Score reports (TINY, TREASURE and SMALL, seeds 1-3 rotated) and 187 reports (TINY and TREASURE, seeds 1-2) are byte-identical to the Phase 18 `bot_arena`.
+- Four new `test_ai` cases. P19.1 checks defaults and names. P19.2 checks that every deep Ignite click leaves with the escort beside the Fire Ant, and that `fire_escort_min=0` walks in alone. P19.3 checks that a lone Fire Ant never enters a guarded enemy exit and records escort waits. P19.4 checks that Cut-Off waits for tick 900 and that a Bomber aborts home from a guarded gap without mining it. The full suite passed 830/830.
+- MSVC Release `/WX` builds `ants_ai`, `bot_arena` and `test_ai` with zero warnings. GCC 13 builds `test_ai` and `bot_arena` from an LF tree with `-Werror -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Woverlength-strings`, also with zero warnings.
+- MSVC and GCC 13 give identical match JSON with `playbooks=1,cheerio_situational=1` on TINY, GAUNTLET and SMALL, seeds 1-2 rotated.
+- 24 matches with `playbooks=1,cheerio_situational=1` on TINY, SMALL, GAUNTLET and TREASURE, seeds 1-3 rotated, passed `--repeat 2 --replay-check`.
+- `py tools/league.py --smoke` passed: 122 games in 14 s, all nine checks including the new gating check.
+- On an LF tree, `bot_brawl_mutants.json` (38) and `library_guard_mutants.json` (33) validate with `--check`.
+
 ## Phase 18 adaptive playbooks and the situational Cheerio reserve
 
 **TL;DR** CommanderBot can now play four playbooks instead of always sending three Combat Ants at the leader: Eco (contested food), Raid (the Phase 17 Combat raid), Fire Base-Burn and Bomber Food Cut-Off. Every strategy look scores them from the live map, the power-ups we hold or can reach, and each playbook's recent progress. It pivots when a playbook stalls or a raid trades badly. A situational Cheerio reserve holds the home Cheerios only under a threat or while the score is tight. All 16 new knobs are in `CommanderParams`, `bot_arena` and the league search space. They are **off by default**, so the default Commander is byte-identical to Phase 17. In Arena tests the playbooks were neutral without Fire Base-Burn and cost about 9 of 360 Score duels with it, so the league tunes them before any default changes.

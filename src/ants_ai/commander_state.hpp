@@ -23,7 +23,7 @@ namespace ants::ai {
 struct CommanderBot::State {
     using Tile = sim::TileCoord;
     using Type = sim::AntType;
-    enum class Role { Economy, Assault, Thief, Fire, Bomber, Swimmer, Expedition, Ferry, Link, Recruit, Vault };
+    enum class Role { Economy, Assault, Thief, Fire, Bomber, Swimmer, Expedition, Ferry, Link, Recruit, Vault, Escort };
     enum class Action { Harvest, GoToSite, Plant, Return, Raid, Bridge, Extinguish, Ignite, Heal };
     struct Member {
         Role role{Role::Economy};
@@ -35,7 +35,7 @@ struct CommanderBot::State {
         int retreat_hp{};
     };
     struct Budget {
-        size_t fighters{}, thieves{}, fire{}, bombers{}, swimmers{};
+        size_t fighters{}, thieves{}, fire{}, bombers{}, swimmers{}, escorts{};
     };
 
     static bool ready_after_blast(const AntView& a) {
@@ -248,6 +248,17 @@ struct CommanderBot::State {
     void choose_playbook(const BotView& v);
     void apply_playbook(const BotView& v, Budget& budget);
     bool hold_cheerios(const BotView& v) const;
+
+    // Phase 19 (#681): escorted Fire Base-Burn and safer Bomber Cut-Off (commander_playbooks.cpp).
+    uint64_t cut_hold_until{};            // no Cut-Off until then after a Bomber aborted from a threat
+    bool enemy_fighter_near(const BotView& v, Tile t, int32_t radius) const;
+    bool deep(const BotView& v, Tile t) const;   // on the enemy's half: nearer its hill than ours
+    size_t escorts_near(const BotView& v, const AntView& a) const;
+    bool fire_covered(const BotView& v, const AntView& a, Tile site) const;
+    Tile fire_fallback(const BotView& v, const AntView& a) const;
+    bool fire_hold(const BotView& v, Orders& out, const AntView& a, Member& m);
+    bool guard_fire(const BotView& v, Orders& out, const AntView& a, Member& m);
+    bool playbook_guard(const BotView& v, Orders& out);
 };
 
 }  // namespace ants::ai

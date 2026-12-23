@@ -116,9 +116,26 @@ SPACE = {
     "cheerio_situational": (0, 1, 1),
     "cheerio_tight_margin": (0, 1000, 50),
     "cheerio_threat_radius": (2, 20, 1),
+    # Phase 19 escorted Fire Base-Burn and Bomber Cut-Off timing.
+    "fire_escort_min": (0, 3, 1),
+    "fire_escort_radius": (2, 10, 1),
+    "cutoff_min_tick": (0, 3600, 150),
+    "cutoff_min_gain": (0, 1000, 25),
+    "cutoff_threat_radius": (0, 12, 1),
 }
 # On/off switches: a mutation flips them (15% of the times one is drawn) instead of stepping.
 FLAGS = {"cheerio_reserve", "playbooks", "cheerio_situational"}
+# A knob that only acts under a switch turns the switch on when a mutation changes it (#681): otherwise a
+# mutated playbook or situational-reserve knob is a no-op while its switch is 0 and the search wastes the child.
+GATED_BY = {"playbooks": ("playbook_", "fire_", "cutoff_"), "cheerio_situational": ("cheerio_tight_margin", "cheerio_threat_radius")}
+
+
+def gate_switches(child: dict, changed: set) -> dict:
+    """Turns on the switch of every gated knob in `changed` (a switch the mutation itself flipped stays as flipped)."""
+    for switch, prefixes in GATED_BY.items():
+        if switch not in changed and any(k != switch and k.startswith(prefixes) for k in changed):
+            child[switch] = 1
+    return child
 
 
 @dataclass
@@ -369,15 +386,20 @@ def mutate(parent: dict, rng: random.Random, seen: set) -> dict:
     keys = sorted(SPACE)
     for _ in range(200):
         child = dict(parent)
+        changed = set()
         for key in rng.sample(keys, rng.choice((1, 1, 2, 2, 3))):
             low, high, step = SPACE[key]
             if key in FLAGS:
                 if rng.random() < 0.15:
                     child[key] = 1 - int(child.get(key, 0))
+                    changed.add(key)
                 continue
             span = max(1, (high - low) // step)
             jump = rng.choice((-1, 1)) * max(1, int(abs(rng.gauss(0, span / 6)) + 0.5))
             child[key] = min(high, max(low, int(child[key]) + jump * step))
+            if child[key] != parent.get(key):
+                changed.add(key)
+        gate_switches(child, changed)
         sig = tuple(sorted(child.items()))
         if child != parent and sig not in seen:
             seen.add(sig)
@@ -600,6 +622,20 @@ def run_league(args, cfg: Config, hof: Path, out: Path, doc: Path | None) -> int
     return 0
 
 
+def mutation_gates_ok() -> bool:
+    """Every mutant of an all-off parent that changed a gated knob has the knob's switch on (#681)."""
+    parent = {k: (0 if k in FLAGS else low) for k, (low, _high, _step) in SPACE.items()}
+    rng, seen = random.Random(681), set()
+    for _ in range(300):
+        child = mutate(parent, rng, seen)
+        changed = {k for k in child if child[k] != parent[k]}
+        for switch, prefixes in GATED_BY.items():
+            if switch not in changed and any(k.startswith(prefixes) for k in changed if k != switch) and child[switch] != 1:
+                return False
+    gated = gate_switches(dict(parent), {"cutoff_min_tick", "cheerio_threat_radius"})
+    return gated["playbooks"] == 1 and gated["cheerio_situational"] == 1
+
+
 def run_smoke(args) -> int:
     start = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="league_smoke_") as tmp:
@@ -619,6 +655,7 @@ def run_smoke(args) -> int:
             "proposal written": proposal is not None and proposal.is_file() and "params" in json.loads(proposal.read_text()),
             "docs block written": DOC_BEGIN in doc.read_text(encoding="utf-8", errors="surrogateescape"),
             "report written": (out / "report.md").is_file(),
+            "gated knob mutations switch playbooks / cheerio_situational on": mutation_gates_ok(),
         }
     elapsed = time.monotonic() - start
     for name, ok in checks.items():
