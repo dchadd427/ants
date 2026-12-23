@@ -3,8 +3,8 @@
 // Touch controls: what one finger or two do on the match screen. A pure model: no SDL, no window; positions are picture pixels, times are the caller's milliseconds.
 // It turns finger events into ACTIONS that the application runs with the calls that mouse events use (and the zoom API), so the game sees nothing a mouse cannot send.
 //
-// ONE finger on the map view waits to be understood: a TAP (up before kTapMs, within the slop) is a left click at the DOWN point; a finger that leaves the slop is a left DRAG
-// (the rubber band); a finger that stays within the slop for kHoldMs is a HOLD, a right click (down at the down point when the time is up, up where the finger lifts: the game acts
+// ONE finger on the map view waits to be understood: a TAP (up before kTapMs, within the slop) is a left click at the DOWN point; a drag pans by default or sends the armed
+// tool's left or right drag. In Pan mode a stationary finger held for kHoldMs is a HOLD, a right click (down at the down point when the time is up, up where the finger lifts: the game acts
 // at the release). On the minimap and on everything else (the HUD's controls, dialogs, every other screen) the left press is made at once, as SDL's touch-to-mouse emulation made it;
 // a finger that holds still on the minimap turns that press into a right click there ("send the selected ants there").
 // TWO fingers on the map view PAN (the middle point's movement scrolls the map by the same distance) and ZOOM (the fingers' distance picks a level, with hysteresis) together. The pair is
@@ -76,6 +76,8 @@ struct TouchAction {
     int32_t dy{0};
     float level{1.0f};
     uint32_t at{0};             // when it happened (the caller's ms: a hold fires at down + kHoldMs, whenever the model got to hear of it)
+    bool map_tap{false};
+    bool tool_finished{false};
     bool late{false};           // the first action of a press that WAITED on the map view: the game hears of the finger only now, and the screen may have changed since (a dialog opened over the map)
     bool right{false};          // a Cancel of the right button's press (a hold); the left button's otherwise
 
@@ -99,8 +101,10 @@ public:
     /// Does the press that the first finger made hold anything (a button, the minimap, the chat log, a control of a dialog or of another screen)? Asked when another finger lands while the first is
     /// a plain press away from the map view: a press that holds nothing (the frame, a blank part of the panel) must not block the new finger. A model alone knows no better: it holds.
     virtual bool press_held() const { return true; }
-    /// May a single finger dragging on the map view pan the map camera directly (Spectator & Replay modes)? When true, leaving the slop emits Pan actions instead of a box-selection drag,
-    /// holding still does not fire a right-click hold/ring, and landing a second finger still transitions smoothly into two-finger pan + pinch-zoom.
+    /// Snapshot these on landing. Players can hold for a right click in Pan mode. Spectators only pan.
+    /// With pan disabled, a drag holds the right button for Paint or the left button for Box Select.
+    virtual bool map_hold_allowed() const { return !one_finger_pan_allowed(); }
+    virtual bool paint_drag() const { return false; }
     virtual bool one_finger_pan_allowed() const { return false; }
 };
 
@@ -146,7 +150,7 @@ public:
         Right,          // the right button is down (a hold)
         MinimapWait,    // the left button is down on the minimap, the finger has not left the slop: a hold makes it a right click
         Two,            // two fingers: pan and zoom
-        Pan,            // one finger panning the map directly (Spectator & Replay modes)
+        Pan,            // one finger panning the map directly
     };
     Mode mode() const noexcept { return fingers_.empty() ? Mode::Idle : mode_; }
     size_t fingers() const noexcept { return fingers_.size(); }
@@ -201,7 +205,9 @@ private:
     uint32_t down_at_{0};
     double gesture_slop_{8.0};
     bool on_map_{false};                    // it began on the map view: a second finger may take it over
-    bool one_finger_pan_{false};            // single-finger map drag pans the camera directly (Spectator & Replay modes)
+    bool one_finger_pan_{false};
+    bool map_hold_{false};
+    bool paint_{false};
     int32_t pan_x_{0};                      // whole picture pixels panned so far during a single-finger pan
     int32_t pan_y_{0};
 

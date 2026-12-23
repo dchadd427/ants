@@ -196,7 +196,7 @@ function makeDocument() {
 function makeGame(json) {
     const g = {
         where: 0, needsAnswer: 0, leave: 2, tutorial: 0, opened: false, calls: [],
-        values: { 1: 100, 2: 65, 3: 100, 4: 0, 8: 0, 9: 50, 10: 1, 15: 0, 16: 1, 18: 0, 19: 0, 25: 50, 26: 1, 27: 1, 28: 1, 29: 50, 32: 0, 33: 100, 35: 1, 39: 0 },
+        values: { 1: 100, 2: 65, 3: 100, 4: 0, 8: 0, 9: 50, 10: 1, 15: 0, 16: 1, 18: 0, 19: 0, 25: 50, 26: 1, 27: 1, 28: 1, 29: 50, 32: 0, 33: 100, 35: 1, 39: 0, 47: 0 },
         describes: 0, saves: [],
     };
     g.module = {
@@ -384,6 +384,10 @@ const names = (rows, sec) => rows.filter((r) => r.sec === sec).map((r) => r.labe
     const p = makePage({ touch: true }).ready();
     p.open();
     p.tab('controls');
+    const side = p.qa('[role=radiogroup]')[0];
+    expect('touch starts on the right', side.children.map((b) => b.getAttribute('aria-checked')), ['true', 'false']);
+    side.children[1].click();
+    expect('left thumb is saved immediately', p.game.saves[p.game.saves.length - 1], [47, 1, 1]);
     ok('a touch screen has the touch list and not the mouse\'s', p.qa('.gm-gh').map((h) => h.textContent).join() === 'TOUCH,GAMEPAD,KEYS,MAP & CONTROLLER' && p.qa('.gm-krow').length === CONTROLS.touch.length + CONTROLS.gamepad.length + CONTROLS.keys.length);
     p.tab('video');
     ok('...and no Fullscreen mouse row (a finger never locks)', p.rows().map((r) => r.name).indexOf('Fullscreen mouse') < 0 && p.rows().length === names(MATCH_ROWS, 'video').length - 1);
@@ -616,7 +620,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     expect('Damage & heal numbers is the row of its name, On (value 1) by default, a switch after Show health as', [p.qa('.gm-name').map((n) => n.textContent).filter((t) => /numbers$/.test(t)), iface[2].children.map((b) => b.getAttribute('aria-checked'))], [['Damage & heal numbers'], ['false', 'true']]);
     p.tab('controls');
     const ctrlGroups = p.qa('[role=radiogroup]');
-    expect('the Controls section holds Map zoom and Controller prompts choice group', ctrlGroups.map((g) => g.children.map((b) => b.textContent)), [['Off', 'On'], ['Auto', 'Xbox', 'PlayStation', 'Nintendo']]);
+    expect('Controls offers thumb side, map zoom and controller prompts', ctrlGroups.map((g) => g.children.map((b) => b.textContent)), [['Right', 'Left'], ['Off', 'On'], ['Auto', 'Xbox', 'PlayStation', 'Nintendo']]);
     const ctrlSliders = p.qa('.gm-panel input');
     expect('the Controls section holds map scroll speed, controller deadzone 5..45 and sensitivity 10..100 sliders', ctrlSliders.map((s) => [s.min, s.max]), [['0', '99'], ['5', '45'], ['10', '100']]);
     const scroll = ctrlSliders[0];
@@ -639,7 +643,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     iface[4].children[0].click();
     expect('Off is value 0 of row 18', [p.game.calls[9], iface[4].children.map((b) => b.getAttribute('aria-checked'))], [['set', 18, 0], ['true', 'false']]);
     p.tab('controls');
-    const zoom = p.qa('[role=radiogroup]')[0];
+    const zoom = p.qa('[role=radiogroup]')[1];
     zoom.children[0].click();
     expect('Map zoom Off is row 28, value 0, shown pressed in, and kept at once', [p.game.calls[10], zoom.children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 28, 0], ['true', 'false'], [28, 0, 1]]);
     zoom.children[1].click();

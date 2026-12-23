@@ -757,6 +757,37 @@ size_t HUD::tick_special_queue(sim::SimulationEngine& sim) {
 // ------------------------------------------------------------------------------------------------
 
 // FUN_010277f4: the click at the release point, by the cursor mode found there
+// Only a completed touch tap can take this path. Keep the desktop cursor policy for orders and Shift.
+uint32_t HUD::touch_select_ant(const sim::SimulationEngine& sim, const ViewportCamera& camera,
+                               int32_t x, int32_t y, uint32_t previous) {
+    if (!is_dragging_ || view_only_ || is_shift_held() || !over_ground(x, y, camera, sim.grid())) return 0;
+    const auto& world = world_of(sim);
+    const auto view = layout_.view();
+    const auto* hit = pick_ant_at(world, camera.world_x_at(x - view.x), camera.world_y_at(y - view.y));
+    if (!hit || hit->player_id != local_player_id_) return 0;
+    is_dragging_ = false;
+    const bool nearby = previous == hit->id && selected_ant_id_ == hit->id && selected_ant_ids_.size() == 1;
+    select_ant(hit->id, false);
+    if (nearby) {
+        constexpr int32_t radius = 6 * TILE_SIZE;
+        for (const auto& ant : world.ants) {
+            if (ant.id == hit->id || ant.player_id != local_player_id_ || ant.type != hit->type ||
+                !health::ant_drawn(world, local_player_id_, ant)) continue;
+            const int32_t dx = ant.px - hit->px;
+            const int32_t dy = ant.py - hit->py;
+            if (dx * dx + dy * dy > radius * radius) continue;
+            if (ant.px < camera.world_x_at(0) || ant.px >= camera.world_x_at(view.w) ||
+                ant.py < camera.world_y_at(0) || ant.py >= camera.world_y_at(view.h)) continue;
+            selected_ant_ids_.push_back(ant.id);
+        }
+        is_multi_select_mode_ = selected_ant_ids_.size() > 1;
+        sync_hud_3d_world(world);
+    }
+    unlatch_pedestals();
+    voice_ready(hit->type);
+    return hit->id;
+}
+
 void HUD::pointer_click(sim::SimulationEngine& sim, ViewportCamera& camera, int32_t x, int32_t y, bool shift) {
     const auto& world = world_of(sim);
     if (!over_ground(x, y, camera, sim.grid())) return;     // the black around a small map is no ground: a click there does nothing at all (no deselect, no order, no marker)

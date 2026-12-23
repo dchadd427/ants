@@ -1,3 +1,8 @@
+#canvas {
+  --ants-touch-left: env(safe-area-inset-left, 0px);
+  --ants-touch-right: env(safe-area-inset-right, 0px);
+}
+
 /* ==========================================================================
    Ants & Uncles — Modular Web Player Stylesheet
    Viewport-locked flex shell under the shared 62px lobby top bar
