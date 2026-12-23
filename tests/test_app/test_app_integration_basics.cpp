@@ -802,10 +802,10 @@ void run_suite_4_audio_mixer() {
 
         // 3. Live 3D Application routes all 7 LightingPresets during gameplay and silences on pause/scorecard/Start Menu
         {
-            const char* prev_audio = std::getenv("SDL_AUDIODRIVER");
+            const char* prev_audio = std::getenv("SDL_AUDIO_DRIVER");
             const std::string saved_audio = (prev_audio != nullptr) ? std::string(prev_audio) : std::string();
             const bool had_audio = (prev_audio != nullptr);
-            SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+            SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
 
             const std::filesystem::path tmp_ini = temp_path_of_this_run("ants_nature_ambience_3d").replace_extension(".ini");
             std::error_code ec;
@@ -827,10 +827,10 @@ void run_suite_4_audio_mixer() {
             cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
             cfg.default_map_path = std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL";
 
-            const char* vd = std::getenv("SDL_VIDEODRIVER");
+            const char* vd = std::getenv("SDL_VIDEO_DRIVER");
             const bool dummy_video = (vd != nullptr && std::string(vd) == "dummy");
             if (dummy_video) {
-                std::cout << "(skipped under SDL_VIDEODRIVER=dummy) ";
+                std::cout << "(skipped under SDL_VIDEO_DRIVER=dummy) ";
                 return;
             }
             Application app;
@@ -884,15 +884,13 @@ void run_suite_4_audio_mixer() {
                 ASSERT_EQ(app.audio_mixer().nature_ambience(), NatureAmbience::Day);
 
                 SDL_WindowEvent pause_ev{};
-                pause_ev.type = SDL_WINDOWEVENT;
-                pause_ev.event = SDL_WINDOWEVENT_MINIMIZED;
+                pause_ev.type = SDL_EVENT_WINDOW_MINIMIZED;
                 app.handle_window_event(pause_ev);
                 app.run_frame_with_delta(0.016f);
                 ASSERT_EQ(app.audio_mixer().nature_ambience(), NatureAmbience::None);
 
                 SDL_WindowEvent resume_ev{};
-                resume_ev.type = SDL_WINDOWEVENT;
-                resume_ev.event = SDL_WINDOWEVENT_RESTORED;
+                resume_ev.type = SDL_EVENT_WINDOW_RESTORED;
                 app.handle_window_event(resume_ev);
                 app.run_frame_with_delta(0.016f);
                 ASSERT_EQ(app.audio_mixer().nature_ambience(), NatureAmbience::Day);
@@ -917,10 +915,10 @@ void run_suite_4_audio_mixer() {
             ASSERT_EQ(app.audio_mixer().nature_ambience(), NatureAmbience::None);
             std::filesystem::remove(tmp_ini, ec);
             if (had_audio) {
-                SDL_setenv("SDL_AUDIODRIVER", saved_audio.c_str(), 1);
+                SDL_setenv_unsafe("SDL_AUDIO_DRIVER", saved_audio.c_str(), 1);
             } else {
 #if !defined(_WIN32)
-                unsetenv("SDL_AUDIODRIVER");
+                unsetenv("SDL_AUDIO_DRIVER");
 #endif
             }
         }
@@ -1609,14 +1607,14 @@ void run_suite_6_scorecard_and_audio_routing() {
 
         // Click Leave Game button via Application input handler
         SDL_MouseButtonEvent down_ev{};
-        down_ev.type = SDL_MOUSEBUTTONDOWN;
+        down_ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
         down_ev.button = SDL_BUTTON_LEFT;
         down_ev.x = 550;
         down_ev.y = 20;
         app.handle_mouse_button(down_ev);
 
         SDL_MouseButtonEvent up_ev{};
-        up_ev.type = SDL_MOUSEBUTTONUP;
+        up_ev.type = SDL_EVENT_MOUSE_BUTTON_UP;
         up_ev.button = SDL_BUTTON_LEFT;
         up_ev.x = 550;
         up_ev.y = 20;
@@ -1640,24 +1638,24 @@ void run_suite_6_scorecard_and_audio_routing() {
         ASSERT_TRUE(app.scorecard().is_quit_hovered());
         for (uint8_t b : {static_cast<uint8_t>(SDL_BUTTON_RIGHT), static_cast<uint8_t>(SDL_BUTTON_MIDDLE)}) {
             SDL_MouseButtonEvent ev{};
-            ev.type = SDL_MOUSEBUTTONDOWN;
+            ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
             ev.button = b;
             ev.x = 550;
             ev.y = 20;
             app.handle_mouse_button(ev);
             ASSERT_FALSE(app.scorecard().is_quit_pressed());                      // another button does not press it ...
-            ev.type = SDL_MOUSEBUTTONUP;
+            ev.type = SDL_EVENT_MOUSE_BUTTON_UP;
             app.handle_mouse_button(ev);
             ASSERT_TRUE(app.is_running());                                        // ... and does not leave
         }
         SDL_MouseButtonEvent left{};
-        left.type = SDL_MOUSEBUTTONDOWN;
+        left.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
         left.button = SDL_BUTTON_LEFT;
         left.x = 550;
         left.y = 20;
         app.handle_mouse_button(left);
         ASSERT_TRUE(app.scorecard().is_quit_pressed());
-        left.type = SDL_MOUSEBUTTONUP;
+        left.type = SDL_EVENT_MOUSE_BUTTON_UP;
         app.handle_mouse_button(left);
         ASSERT_FALSE(app.is_running());
     } TEST_END();
@@ -1676,14 +1674,14 @@ void run_suite_6_scorecard_and_audio_routing() {
         app.sim().set_player_score(0, 900);                                  // the quitter's score does not help: its row is the last
         app.sim().set_player_score(1, 50);
         SDL_KeyboardEvent q_ev{};
-        q_ev.type = SDL_KEYDOWN;
-        q_ev.keysym.sym = SDLK_q;
-        q_ev.keysym.mod = KMOD_LCTRL;
+        q_ev.type = SDL_EVENT_KEY_DOWN;
+        q_ev.key = SDLK_Q;
+        q_ev.mod = SDL_KMOD_LCTRL;
         app.handle_key_down(q_ev);
         ASSERT_TRUE(app.hud().is_quit_dialog_open());
         SDL_KeyboardEvent y_ev{};
-        y_ev.type = SDL_KEYDOWN;
-        y_ev.keysym.sym = SDLK_y;
+        y_ev.type = SDL_EVENT_KEY_DOWN;
+        y_ev.key = SDLK_Y;
         app.handle_key_down(y_ev);
         ASSERT_FALSE(app.hud().is_quit_dialog_open());
         ASSERT_TRUE(app.is_running());                                       // the quit is the end of the match: the results come first
@@ -1698,11 +1696,11 @@ void run_suite_6_scorecard_and_audio_routing() {
     } TEST_END();
 
     TEST_CASE("6.5 Results Screen Keys (FUN_01015b17): Enter, C, Q And X Leave (Either Case) At Any Time, Even While It Waits; Esc And Every Other Key Do Nothing") {
-        const SDL_Keycode leaving[] = {SDLK_RETURN, SDLK_KP_ENTER, SDLK_c, SDLK_q, SDLK_x};
-        const SDL_Keycode staying[] = {SDLK_ESCAPE, SDLK_SPACE, SDLK_a, SDLK_y, SDLK_n, SDLK_l, SDLK_TAB, SDLK_F1, SDLK_BACKSPACE, SDLK_1, SDLK_UP};
+        const SDL_Keycode leaving[] = {SDLK_RETURN, SDLK_KP_ENTER, SDLK_C, SDLK_Q, SDLK_X};
+        const SDL_Keycode staying[] = {SDLK_ESCAPE, SDLK_SPACE, SDLK_A, SDLK_Y, SDLK_N, SDLK_L, SDLK_TAB, SDLK_F1, SDLK_BACKSPACE, SDLK_1, SDLK_UP};
         for (int rows_built = 0; rows_built < 2; ++rows_built) {
             for (SDL_Keycode sym : leaving) {
-                for (uint16_t mod : {static_cast<uint16_t>(KMOD_NONE), static_cast<uint16_t>(KMOD_LSHIFT), static_cast<uint16_t>(KMOD_LCTRL)}) {
+                for (uint16_t mod : {static_cast<uint16_t>(SDL_KMOD_NONE), static_cast<uint16_t>(SDL_KMOD_LSHIFT), static_cast<uint16_t>(SDL_KMOD_LCTRL)}) {
                     Application app;
                     ApplicationConfig cfg;
                     cfg.headless = true;
@@ -1712,9 +1710,9 @@ void run_suite_6_scorecard_and_audio_routing() {
                     if (rows_built != 0) app.scorecard().update(0.25f);
                     ASSERT_EQ(app.scorecard().is_waiting(), rows_built == 0);
                     SDL_KeyboardEvent key{};
-                    key.type = SDL_KEYDOWN;
-                    key.keysym.sym = sym;
-                    key.keysym.mod = mod;
+                    key.type = SDL_EVENT_KEY_DOWN;
+                    key.key = sym;
+                    key.mod = mod;
                     app.handle_key_down(key);
                     ASSERT_FALSE(app.is_running());                               // Leave = quit()
                 }
@@ -1728,8 +1726,8 @@ void run_suite_6_scorecard_and_audio_routing() {
                 app.scorecard().show(app.sim().get_world_state().match_result, 0);
                 if (rows_built != 0) app.scorecard().update(0.25f);
                 SDL_KeyboardEvent key{};
-                key.type = SDL_KEYDOWN;
-                key.keysym.sym = sym;
+                key.type = SDL_EVENT_KEY_DOWN;
+                key.key = sym;
                 app.handle_key_down(key);
                 ASSERT_TRUE(app.is_running());
                 ASSERT_TRUE(app.scorecard().is_open());
@@ -2031,14 +2029,14 @@ void run_suite_9_gameplay_mechanics_and_options() {
         ASSERT_TRUE(app.init(cfg));
         const size_t before = app.audio_mixer().active_channel_count();         // (the start voice of the match may be playing: nothing mixes without a device)
         SDL_MouseButtonEvent down{};
-        down.type = SDL_MOUSEBUTTONDOWN;
+        down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
         down.button = SDL_BUTTON_LEFT;
         down.x = 490;                                                            // the Help button of the top bar
         down.y = 15;
         app.handle_mouse_button(down);
         ASSERT_EQ(app.audio_mixer().active_channel_count(), before + 1);        // buttonclick.wav (277 ms) of the pressed picture
         SDL_MouseButtonEvent up = down;
-        up.type = SDL_MOUSEBUTTONUP;
+        up.type = SDL_EVENT_MOUSE_BUTTON_UP;
         app.handle_mouse_button(up);
         ASSERT_EQ(app.audio_mixer().active_channel_count(), before);            // released after a moment: the click stops with the pressed picture
         // the other UI sounds and the cues are not tied to a release
@@ -2459,7 +2457,7 @@ void run_suite_9_gameplay_mechanics_and_options() {
         // clicks elsewhere and the wrong keys do nothing
         app.quick_help_press(300, 200);
         app.quick_help_release(300, 200);
-        for (SDL_Keycode k : {SDLK_SPACE, SDLK_m, SDLK_q, SDLK_s, SDLK_a, SDLK_TAB, SDLK_F1}) {
+        for (SDL_Keycode k : {SDLK_SPACE, SDLK_M, SDLK_Q, SDLK_S, SDLK_A, SDLK_TAB, SDLK_F1}) {
             app.quick_help_key(k);
             ASSERT_EQ(app.state(), AppState::QuickHelp);
         }
@@ -2505,7 +2503,7 @@ void run_suite_9_gameplay_mechanics_and_options() {
         app.quick_help_press(529, 437);
         ASSERT_FALSE(app.quick_help_start_button().pressed());                 // a press in a dead strip never shows the pressed picture
         // the keys Enter, Esc, C and X (either case) are the same callback
-        for (SDL_Keycode k : {SDLK_RETURN, SDLK_KP_ENTER, SDLK_ESCAPE, SDLK_c, SDLK_x}) {
+        for (SDL_Keycode k : {SDLK_RETURN, SDLK_KP_ENTER, SDLK_ESCAPE, SDLK_C, SDLK_X}) {
             show();
             ASSERT_EQ(app.state(), AppState::QuickHelp);
             app.quick_help_key(k);
@@ -2569,15 +2567,15 @@ void run_suite_9_gameplay_mechanics_and_options() {
             ASSERT_TRUE(rig.window != nullptr);
             app.finish_loading();
             ASSERT_EQ(app.state(), AppState::QuickHelp);
-            rig.button(SDL_MOUSEBUTTONDOWN, 1160, 900, 0, -1, 1);                  // picture (580, 450), the window is twice the picture
-            rig.button(SDL_MOUSEBUTTONUP, 1160, 900, 0, -1, 1);
+            rig.button(SDL_EVENT_MOUSE_BUTTON_DOWN, 1160, 900, 0, -1, 1);                  // picture (580, 450), the window is twice the picture
+            rig.button(SDL_EVENT_MOUSE_BUTTON_UP, 1160, 900, 0, -1, 1);
             rig.deliver();
             ASSERT_EQ(app.state(), AppState::MapSelect);
             ASSERT_EQ(app.mouse_screen_x(), 580);
             ASSERT_EQ(app.mouse_screen_y(), 450);
             ASSERT_FALSE(app.closing_click_pending());                              // nothing is held back on a local game's screen
-            rig.button(SDL_MOUSEBUTTONDOWN, 1160, 900, 0, -1, 2);
-            rig.button(SDL_MOUSEBUTTONUP, 1160, 900, 0, -1, 2);
+            rig.button(SDL_EVENT_MOUSE_BUTTON_DOWN, 1160, 900, 0, -1, 2);
+            rig.button(SDL_EVENT_MOUSE_BUTTON_UP, 1160, 900, 0, -1, 2);
             rig.deliver();
             ASSERT_EQ(app.state(), AppState::Playing);
             app.shutdown();
@@ -2591,10 +2589,10 @@ void run_suite_9_gameplay_mechanics_and_options() {
             const PointerRig rig(app);
             app.finish_loading();
             ASSERT_EQ(app.state(), AppState::QuickHelp);
-            rig.key(SDL_KEYDOWN, SDLK_RETURN, false);
+            rig.key(SDL_EVENT_KEY_DOWN, SDLK_RETURN, false);
             rig.deliver();
             ASSERT_EQ(app.state(), AppState::MapSelect);
-            rig.key(SDL_KEYDOWN, SDLK_RETURN, true);
+            rig.key(SDL_EVENT_KEY_DOWN, SDLK_RETURN, true);
             rig.deliver();
             ASSERT_EQ(app.state(), AppState::Playing);
             app.shutdown();
@@ -2608,15 +2606,15 @@ void run_suite_9_gameplay_mechanics_and_options() {
             ASSERT_TRUE(app.init(cfg));
             const PointerRig rig(app);
             app.finish_loading();
-            rig.button(SDL_MOUSEBUTTONDOWN, 1160, 900);
+            rig.button(SDL_EVENT_MOUSE_BUTTON_DOWN, 1160, 900);
             rig.deliver();
             ASSERT_TRUE(app.quick_help_start_button().pressed());
-            rig.key(SDL_KEYDOWN, SDLK_RETURN, false);
+            rig.key(SDL_EVENT_KEY_DOWN, SDLK_RETURN, false);
             rig.deliver();
             ASSERT_EQ(app.state(), AppState::MapSelect);
             ASSERT_FALSE(app.quick_help_start_button().pressed());                  // (the window is gone: nothing stays pressed in it)
             ASSERT_FALSE(app.map_select().start_button().pressed());
-            rig.button(SDL_MOUSEBUTTONUP, 1160, 900);
+            rig.button(SDL_EVENT_MOUSE_BUTTON_UP, 1160, 900);
             rig.deliver();
             ASSERT_EQ(app.state(), AppState::MapSelect);                            // nothing started
             ASSERT_FALSE(app.map_select().start_button().pressed());
@@ -2638,33 +2636,33 @@ void run_suite_9_gameplay_mechanics_and_options() {
 
         // 1. Verify that neither bare nor Ctrl hotkeys trigger any developer shortcut (there are none)
         SDL_KeyboardEvent key_ev{};
-        key_ev.type = SDL_KEYDOWN;
+        key_ev.type = SDL_EVENT_KEY_DOWN;
 
-        // Bare SDLK_t should not toggle tile grid
+        // Bare SDLK_T should not toggle tile grid
         bool initial_grid = app.is_tile_grid_visible();
-        key_ev.keysym.sym = SDLK_t;
-        key_ev.keysym.mod = 0; // No Ctrl!
+        key_ev.key = SDLK_T;
+        key_ev.mod = 0; // No Ctrl!
         app.handle_key_down(key_ev);
         ASSERT_EQ(app.is_tile_grid_visible(), initial_grid);
 
         // With Ctrl Ctrl+T does not either: there is no such key in the original
-        key_ev.keysym.mod = KMOD_LCTRL;
+        key_ev.mod = SDL_KMOD_LCTRL;
         app.handle_key_down(key_ev);
         ASSERT_EQ(app.is_tile_grid_visible(), initial_grid);
 
-        // 2. The chat box is always active: the text of the keys (SDL_TEXTINPUT) lands in it without any focus
+        // 2. The chat box is always active: the text of the keys (SDL_EVENT_TEXT_INPUT) lands in it without any focus
         ASSERT_TRUE(hud.get_chat_input().empty());
         hud.handle_text_input("Rush the base!");
         ASSERT_EQ(hud.get_chat_input(), "Rush the base!");
 
         // Backspace removes a character
-        key_ev.keysym.sym = SDLK_BACKSPACE;
-        key_ev.keysym.mod = 0;
+        key_ev.key = SDLK_BACKSPACE;
+        key_ev.mod = 0;
         app.handle_key_down(key_ev);
         ASSERT_EQ(hud.get_chat_input(), "Rush the base");
 
         // The key event of a printable key is not typed a second time (its text arrives as a text input event)
-        key_ev.keysym.sym = SDLK_x;
+        key_ev.key = SDLK_X;
         app.handle_key_down(key_ev);
         ASSERT_EQ(hud.get_chat_input(), "Rush the base");
 
@@ -2675,7 +2673,7 @@ void run_suite_9_gameplay_mechanics_and_options() {
         });
 
         // Enter sends the text (to everybody: the local player has no ally) and clears the box
-        key_ev.keysym.sym = SDLK_RETURN;
+        key_ev.key = SDLK_RETURN;
         app.handle_key_down(key_ev);
         ASSERT_TRUE(hud.get_chat_input().empty());
         ASSERT_EQ(played_sound, 0u); // Chat sound effect disabled per user request
@@ -2767,7 +2765,7 @@ void run_suite_9_gameplay_mechanics_and_options() {
         // 5. Escape is not a chat key: it deselects (FUN_01028c44) and leaves the typed text alone
         hud.set_chat_input("Unsent message");
         hud.select_ant(sim_engine.get_world_state().ants.front().id, false);
-        key_ev.keysym.sym = SDLK_ESCAPE;
+        key_ev.key = SDLK_ESCAPE;
         app.handle_key_down(key_ev);
         ASSERT_EQ(hud.get_chat_input(), "Unsent message");
         ASSERT_EQ(hud.get_selected_ant_id(), 0u);

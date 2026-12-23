@@ -89,7 +89,7 @@ void run_start_menu_hosting_tests() {
         ASSERT_EQ(plain.menu.elements().size() + 1, with_teams);                               // free for all: the panel is what it was
         room.clipboard.writable = false;
         room.menu.show_room("k7m2xq", 1, 4);
-        room.key(SDLK_c, KMOD_GUI);
+        room.key(SDLK_C, SDL_KMOD_GUI);
         ASSERT_TRUE(has_text(room.menu.elements(), "Copy failed") && !has_text(room.menu.elements(), "Room teams:"));
         // the settings file: written under `host_teams` (ffa or the pair), read back, anything else is free for all
         {
@@ -1204,17 +1204,17 @@ void run_start_menu_hosting_tests() {
         ASSERT_EQ(r.menu.message(), std::string(StartMenu::kRefusedCharsText));
         // a paste: an accent in the clipboard says it, a line end or a tab does not
         r.clipboard.text = "k7m2\xC3\xA9xq";
-        r.key(SDLK_a, KMOD_CTRL);
-        r.key(SDLK_v, KMOD_CTRL);
+        r.key(SDLK_A, SDL_KMOD_CTRL);
+        r.key(SDLK_V, SDL_KMOD_CTRL);
         ASSERT_EQ(r.menu.code(), std::string("k7m2xq"));
         ASSERT_EQ(r.menu.message(), std::string(StartMenu::kRefusedCharsText));
         r.clipboard.text = "room-9\r\n";
-        r.key(SDLK_a, KMOD_CTRL);
-        r.key(SDLK_v, KMOD_CTRL);
+        r.key(SDLK_A, SDL_KMOD_CTRL);
+        r.key(SDLK_V, SDL_KMOD_CTRL);
         ASSERT_EQ(r.menu.code(), std::string("room-9"));
         ASSERT_TRUE(r.menu.message().empty());
         r.clipboard.text = "\t\n";
-        r.key(SDLK_v, KMOD_CTRL);
+        r.key(SDLK_V, SDL_KMOD_CTRL);
         ASSERT_EQ(r.menu.code(), std::string("room-9"));
         ASSERT_TRUE(r.menu.message().empty());
         // the Host panel's name field too (its line stands where the server's note was)

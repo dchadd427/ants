@@ -1,6 +1,6 @@
 // Pure-CPU tests for vendored cgltf v1.14 (.glb parsing & validation) and extended 8-bit PNG decoding
 // (RGB color_type=2, Grayscale color_type=0, Grayscale+Alpha color_type=4, and RGBA color_type=6).
-// Runs cleanly under SDL_VIDEODRIVER=dummy with no GPU or window required.
+// Runs cleanly under SDL_VIDEO_DRIVER=dummy with no GPU or window required.
 
 #include "../../src/ants_app/render3d/anthill_ambient.hpp"
 #include "ants_app/png_decode.hpp"

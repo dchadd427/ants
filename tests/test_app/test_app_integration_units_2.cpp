@@ -1116,7 +1116,7 @@ void run_suite_12_unit_selection_and_occupied_tile_movement_2() {
         ViewportCamera camera;
 
         // Control key (e.g. Ctrl+A) MUST NOT be appended to chat input
-        hud.handle_key_down('a', sim, camera, KMOD_CTRL);
+        hud.handle_key_down('a', sim, camera, SDL_KMOD_CTRL);
         ASSERT_TRUE(hud.get_chat_input().empty());
 
         // Without Ctrl a printable key is typed at once: there is no focus to gain (FUN_0102609a: the chat edit is always active)

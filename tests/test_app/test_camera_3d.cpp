@@ -13,7 +13,7 @@
 //      Shift+clicks, drag boxes, minimap clicks/drags, and zooms across TINY, TREASURE, ISLANDS,
 //      small 20x20, and synthetic 512x512 Extended maps between 2D and 3D Game Camera.
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <array>
@@ -576,7 +576,7 @@ void run_command_parity_scenario(const char* name,
             const int32_t y0 = rng.range(view.y + 2, view.bottom() - 3);
             const int32_t x1 = rng.range(view.x + 2, view.right() - 3);
             const int32_t y1 = rng.range(view.y + 2, view.bottom() - 3);
-            const uint16_t mod = (op >= 40u) ? static_cast<uint16_t>(KMOD_LSHIFT) : uint16_t{0};
+            const uint16_t mod = (op >= 40u) ? static_cast<uint16_t>(SDL_KMOD_LSHIFT) : uint16_t{0};
             int32_t x0_3 = 0, y0_3 = 0, x1_3 = 0, y1_3 = 0;
             verify_3d_pick(x0, y0, x0_3, y0_3);
             verify_3d_pick(x1, y1, x1_3, y1_3);
@@ -608,7 +608,7 @@ void run_command_parity_scenario(const char* name,
             if (c2 != c3) ++cursor_mismatches;
 
             const uint8_t btn = (op >= 76u) ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
-            const uint16_t mod = (btn == SDL_BUTTON_LEFT && op >= 64u) ? static_cast<uint16_t>(KMOD_LSHIFT) : uint16_t{0};
+            const uint16_t mod = (btn == SDL_BUTTON_LEFT && op >= 64u) ? static_cast<uint16_t>(SDL_KMOD_LSHIFT) : uint16_t{0};
             r2d.hud.handle_mouse_down(sx, sy, btn, r2d.sim, r2d.cam, mod);
             r3d.hud.handle_mouse_down(sx3, sy3, btn, r3d.sim, r3d.cam, mod);
             r2d.hud.handle_mouse_up(sx, sy, btn, r2d.sim, r2d.cam, mod);

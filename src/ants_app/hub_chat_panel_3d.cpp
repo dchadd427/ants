@@ -498,7 +498,7 @@ bool HubChatPanel3D::on_mouse_wheel(int32_t wheel_y, int32_t x, int32_t y, const
 HubPanelAction HubChatPanel3D::on_key(SDL_Keycode key, uint16_t modifiers, bool repeat) {
     HubPanelAction act{};
     if (!input_focused_ || !account_.signed_in || active_tab_ != HubChatTab::Chat) return act;
-    const bool accel = (modifiers & (KMOD_CTRL | KMOD_GUI)) != 0;
+    const bool accel = (modifiers & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
     if (key == SDLK_ESCAPE) {
         input_focused_ = false;
         return act;

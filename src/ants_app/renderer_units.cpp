@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "ants_app/health_marks.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_app/png_decode.hpp"
 #include "ants_app/render3d/vfx_3d.hpp"
 #include "ants_app/renderer.hpp"
@@ -421,10 +422,10 @@ void Renderer::ensure_cursors_3d_loaded() {
         double dpi = (win_w > 0 && out_w > 0) ? (static_cast<double>(out_w) / static_cast<double>(win_w)) : 1.0;
 #if defined(_WIN32)
         if (dpi <= 1.01 && sdl_window_ != nullptr) {
-            const int display = std::max(0, SDL_GetWindowDisplayIndex(sdl_window_));
-            float ddpi = 0.0f;
-            if (SDL_GetDisplayDPI(display, &ddpi, nullptr, nullptr) == 0 && ddpi > 96.0f) {
-                dpi = static_cast<double>(ddpi) / 96.0;
+            const int display = std::max(0, sdl::window_display_index(sdl_window_));
+            const float scale = sdl::display_content_scale(display);   // (SDL3's replacement for SDL_GetDisplayDPI / 96)
+            if (scale > 1.0f) {
+                dpi = static_cast<double>(scale);
             }
         }
 #endif
@@ -459,7 +460,7 @@ void Renderer::ensure_cursors_3d_loaded() {
             const int32_t hy = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(def.hot_v) * static_cast<double>(target_px))), 0, target_px - 1);
 #if !defined(__EMSCRIPTEN__)
             std::vector<uint8_t> scaled = scale_rgba_bilinear(img.rgba.data(), img.width, img.height, target_px, target_px);
-            SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormat(0, target_px, target_px, 32, SDL_PIXELFORMAT_RGBA32);
+            SDL_Surface* surf = SDL_CreateSurface(target_px, target_px, SDL_PIXELFORMAT_RGBA32);
             if (surf != nullptr) {
                 if (surf->pixels != nullptr && surf->pitch >= target_px * 4) {
                     const size_t row_bytes = static_cast<size_t>(target_px) * 4u;
@@ -471,7 +472,7 @@ void Renderer::ensure_cursors_3d_loaded() {
                     }
                     hw_cursors_3d_[i] = SDL_CreateColorCursor(surf, hx, hy);
                 }
-                SDL_FreeSurface(surf);
+                SDL_DestroySurface(surf);
             }
 #else
             if (img.rgba.size() >= static_cast<size_t>(img.width) * static_cast<size_t>(img.height) * 4u &&
@@ -511,7 +512,7 @@ void Renderer::drop_cursors_3d() noexcept {
 #endif
     for (SDL_Cursor*& c : hw_cursors_3d_) {
         if (c != nullptr) {
-            SDL_FreeCursor(c);
+            SDL_DestroyCursor(c);
             c = nullptr;
         }
     }
@@ -664,7 +665,7 @@ void Renderer::render_software_cursor(CursorType type, int32_t screen_x, int32_t
             total_dur_ms += (sub.val3 > 0) ? sub.val3 : 100u;
         }
         if (total_dur_ms == 0) total_dur_ms = 1000;
-        const uint32_t now_ms = SDL_GetTicks() % total_dur_ms;
+        const uint32_t now_ms = ants::app::sdl::ticks_ms() % total_dur_ms;
         uint32_t accum = 0;
         for (size_t i = 0; i < anim.subitems.size(); ++i) {
             const uint32_t dur = (anim.subitems[i].val3 > 0) ? anim.subitems[i].val3 : 100u;

@@ -6,15 +6,7 @@
 #include <vector>
 #include <functional>
 
-#if defined(__has_include)
-  #if __has_include(<SDL.h>)
-    #include <SDL.h>
-  #elif __has_include(<SDL2/SDL.h>)
-    #include <SDL2/SDL.h>
-  #endif
-#else
-  #include <SDL2/SDL.h>
-#endif
+#include <SDL3/SDL.h>
 
 #include "ants_assets/asset_archive.hpp"
 #include "ants_app/map_preview.hpp"

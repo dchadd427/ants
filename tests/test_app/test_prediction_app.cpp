@@ -10,9 +10,10 @@
 //   - the HUD's per-tick step reads the predicted engine (the alliance that a turn in hand has made shows in the HUD before the confirmed engine has run that turn);
 //   - switching the prediction off (the application's own switch, which the tests use) gives the confirmed engine back at once.
 // Real sockets on the loopback interface; one Application per test (SDL is initialised once per process).
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include "ants_app/application.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_app/audio_mixer.hpp"
 #include "ants_app/health_changes.hpp"
 #include "ants_app/hud.hpp"
@@ -209,18 +210,18 @@ bool far_goal(const sim::SimulationEngine& sim, uint8_t team, int16_t& gx, int16
 
 void mouse_button(Application& app, uint32_t type, uint8_t button, int32_t x, int32_t y) {
     SDL_MouseButtonEvent b{};
-    b.type = type;
+    b.type = static_cast<SDL_EventType>(type);
     b.button = button;
-    b.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED;
+    b.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
     b.clicks = 1;
-    b.x = x;
-    b.y = y;
+    b.x = static_cast<float>(x);
+    b.y = static_cast<float>(y);
     app.handle_mouse_button(b);
 }
 
 void click(Application& app, uint8_t button, int32_t x, int32_t y) {
-    mouse_button(app, SDL_MOUSEBUTTONDOWN, button, x, y);
-    mouse_button(app, SDL_MOUSEBUTTONUP, button, x, y);
+    mouse_button(app, SDL_EVENT_MOUSE_BUTTON_DOWN, button, x, y);
+    mouse_button(app, SDL_EVENT_MOUSE_BUTTON_UP, button, x, y);
 }
 
 // The camera is put so that world point (wx, wy) is where the picture shows it at (sx, sy) of the playfield: the centre of the view minus the offset
@@ -238,11 +239,11 @@ std::vector<uint8_t> canvas_region(Application& app, int32_t x, int32_t y, int32
     SDL_Renderer* sr = app.renderer().get_sdl_renderer();
     int32_t out_w = 0;
     int32_t out_h = 0;
-    if (SDL_GetRendererOutputSize(sr, &out_w, &out_h) != 0 || out_w <= 0) return {};
+    if (!ants::app::sdl::render_output_size(sr, &out_w, &out_h) || out_w <= 0) return {};
     const int32_t scale = std::max(1, out_w / std::max(1, app.renderer().canvas_w()));
     SDL_Rect rect{x * scale, y * scale, w * scale, h * scale};
     std::vector<uint8_t> px(static_cast<size_t>(rect.w) * static_cast<size_t>(rect.h) * 4u, 0);
-    if (SDL_RenderReadPixels(sr, &rect, SDL_PIXELFORMAT_RGBA32, px.data(), rect.w * 4) != 0) px.clear();
+    if (!ants::app::sdl::read_pixels_rgba32(sr, &rect, px.data(), rect.w * 4)) px.clear();
     return px;
 }
 
@@ -419,9 +420,9 @@ int main(int argc, char* argv[]) {
         const auto deselect = [&]() { app.hud().handle_key_down(SDLK_ESCAPE, app.sim(), app.renderer().camera()); };
         const auto point_at = [&](int32_t x, int32_t y) {
             SDL_MouseMotionEvent motion{};
-            motion.type = SDL_MOUSEMOTION;
-            motion.x = x;
-            motion.y = y;
+            motion.type = SDL_EVENT_MOUSE_MOTION;
+            motion.x = static_cast<float>(x);
+            motion.y = static_cast<float>(y);
             app.handle_mouse_motion(motion);
         };
         deselect();
@@ -671,9 +672,9 @@ int main(int argc, char* argv[]) {
         const int32_t rh = std::abs(psy - csy) + 70;
         const LayoutRect view = app.layout().view();
         SDL_MouseMotionEvent motion{};
-        motion.type = SDL_MOUSEMOTION;
-        motion.x = view.x + 30;
-        motion.y = view.y + view.h - 30;
+        motion.type = SDL_EVENT_MOUSE_MOTION;
+        motion.x = static_cast<float>(view.x + 30);
+        motion.y = static_cast<float>(view.y + view.h - 30);
         app.handle_mouse_motion(motion);                                                   // (the pointer far from the ant, nothing selected: the interface is the same in every frame)
         size_t ahead = 0;
         ASSERT_TRUE(picture_is_made_of_both(app, 0, ahead));
@@ -699,9 +700,9 @@ int main(int argc, char* argv[]) {
         const int32_t away_x = p0.px - c0.px;
         const int32_t away_y = p0.py - c0.py;
         SDL_MouseMotionEvent edge{};
-        edge.type = SDL_MOUSEMOTION;
-        edge.x = std::abs(away_x) >= std::abs(away_y) ? psx + (away_x > 0 ? 19 : -20) : psx;
-        edge.y = std::abs(away_x) >= std::abs(away_y) ? psy : psy + (away_y > 0 ? 15 : -32);
+        edge.type = SDL_EVENT_MOUSE_MOTION;
+        edge.x = static_cast<float>(std::abs(away_x) >= std::abs(away_y) ? psx + (away_x > 0 ? 19 : -20) : psx);
+        edge.y = static_cast<float>(std::abs(away_x) >= std::abs(away_y) ? psy : psy + (away_y > 0 ? 15 : -32));
         app.handle_mouse_motion(edge);
         app.render_frame();
         ASSERT_TRUE(app.hud().current_cursor() == CursorType::Move);
@@ -754,9 +755,9 @@ int main(int argc, char* argv[]) {
         const int32_t rh = std::abs(psy - csy) + 70;
         const LayoutRect view = app.layout().view();
         SDL_MouseMotionEvent motion{};
-        motion.type = SDL_MOUSEMOTION;
-        motion.x = view.x + 30;
-        motion.y = view.y + view.h - 30;
+        motion.type = SDL_EVENT_MOUSE_MOTION;
+        motion.x = static_cast<float>(view.x + 30);
+        motion.y = static_cast<float>(view.y + view.h - 30);
         app.handle_mouse_motion(motion);
         app.set_on_game_menu([]() {});                                       // (an Esc with nothing selected asks for the settings menu: this test only wants the deselect)
         app.hud().handle_key_down(SDLK_ESCAPE, app.sim(), app.renderer().camera());        // (nothing selected: the interface is the same in every frame)

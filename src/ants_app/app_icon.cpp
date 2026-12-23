@@ -2,15 +2,7 @@
 #include "ants_app/app_icon.hpp"
 #include "ants_app/png_decode.hpp"
 
-#if defined(__has_include)
-  #if __has_include(<SDL.h>)
-    #include <SDL.h>
-  #elif __has_include(<SDL2/SDL.h>)
-    #include <SDL2/SDL.h>
-  #endif
-#else
-  #include <SDL2/SDL.h>
-#endif
+#include <SDL3/SDL.h>
 
 #include <cstddef>
 #include <cstring>
@@ -43,7 +35,7 @@ SDL_Surface* surface_from_rgba(int32_t width, int32_t height, const std::vector<
     const size_t w = static_cast<size_t>(width);
     const size_t h = static_cast<size_t>(height);
     if (pixels.size() != w * h * 4u) return nullptr;
-    SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, width, height, 32, SDL_PIXELFORMAT_RGBA32);
+    SDL_Surface* surface = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_RGBA32);
     if (surface == nullptr) return nullptr;
     const size_t row = w * 4u;
     for (size_t y = 0; y < h; ++y) {         // (row by row: the surface's rows may be longer than the picture's)
@@ -112,7 +104,7 @@ bool set_window_icon(SDL_Window* window) {
     SDL_Surface* surface = make_surface(window_zoom());
     if (surface == nullptr) return false;
     SDL_SetWindowIcon(window, surface);                              // (SDL keeps its own copy: the surface is ours to free)
-    SDL_FreeSurface(surface);
+    SDL_DestroySurface(surface);
     return true;
 }
 
@@ -137,7 +129,7 @@ bool set_window_icon_3d(SDL_Window* window, const std::string& data_root) {
     SDL_Surface* surface = make_surface_3d(data_root);
     if (surface == nullptr) return false;
     SDL_SetWindowIcon(window, surface);
-    SDL_FreeSurface(surface);
+    SDL_DestroySurface(surface);
     return true;
 }
 

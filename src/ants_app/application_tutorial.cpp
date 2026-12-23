@@ -448,21 +448,21 @@ bool Application::handle_tutorial_mouse_motion(int32_t x, int32_t y) {
 bool Application::handle_tutorial_mouse_button(const SDL_MouseButtonEvent& button) {
     if (!tutorial_active() || !tutorial_overlay_) return false;
     const auto& snap = tutorial_->snapshot();
-    if (button.type == SDL_MOUSEBUTTONDOWN) {
-        if (tutorial_overlay_->on_mouse_down(button.x, button.y, button.button, snap)) {
+    if (button.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+        if (tutorial_overlay_->on_mouse_down(static_cast<int32_t>(button.x), static_cast<int32_t>(button.y), button.button, snap)) {
             if (button.button == SDL_BUTTON_LEFT && !background_stepping_) {
                 audio_mixer_.play_sfx(sim::SoundID::ButtonClick, 0.70f, 180, false, 0);
             }
             return true;
         }
-        if (hud_.over_minimap(button.x, button.y)) {
+        if (hud_.over_minimap(static_cast<int32_t>(button.x), static_cast<int32_t>(button.y))) {
             tutorial_cancel_camera_glide();
         }
         return false;
     }
-    if (button.type == SDL_MOUSEBUTTONUP) {
+    if (button.type == SDL_EVENT_MOUSE_BUTTON_UP) {
         const bool had_press = tutorial_overlay_->has_captured_press();
-        const TutorialOverlayAction act = tutorial_overlay_->on_mouse_up(button.x, button.y, button.button, snap);
+        const TutorialOverlayAction act = tutorial_overlay_->on_mouse_up(static_cast<int32_t>(button.x), static_cast<int32_t>(button.y), button.button, snap);
         switch (act.kind) {
             case TutorialOverlayActionKind::None:
                 return had_press;

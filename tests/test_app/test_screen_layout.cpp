@@ -7,7 +7,7 @@
 //     renderer's view and the application (listener, pointer gate, the plate, the network overlay's box) all follow a layout that is not the classic one, consistently; and with
 //     the classic one they give what they always gave (tests/test_app/test_view_fingerprint*.cpp pins the picture and the pointer, this program pins the model and the wiring).
 // Usage: test_screen_layout. Exit code 0 when every check passes.
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <array>
@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "ants_app/application.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_app/edge_scroll.hpp"
 #include "ants_app/fps_overlay.hpp"
 #include "ants_app/hud.hpp"
@@ -71,7 +72,7 @@ LayoutRect rect_of(const UIButton& b) { return LayoutRect{b.x, b.y, b.w, b.h}; }
 
 /// SDL's video system on the dummy driver (an Application that ended has quit it)
 void ensure_sdl() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     if (SDL_WasInit(SDL_INIT_VIDEO) == 0) SDL_Init(SDL_INIT_VIDEO);
 }
 
@@ -341,9 +342,9 @@ void test_edge_scroll_follows_layout() {
 SDL_Event motion_at(int32_t x, int32_t y) {
     SDL_Event e;
     std::memset(&e, 0, sizeof(e));
-    e.type = SDL_MOUSEMOTION;
-    e.motion.x = x;
-    e.motion.y = y;
+    e.type = SDL_EVENT_MOUSE_MOTION;
+    e.motion.x = static_cast<float>(x);
+    e.motion.y = static_cast<float>(y);
     return e;
 }
 
@@ -351,8 +352,8 @@ SDL_Event button_at(Uint32 type, int32_t x, int32_t y) {
     SDL_Event e;
     std::memset(&e, 0, sizeof(e));
     e.type = type;
-    e.button.x = x;
-    e.button.y = y;
+    e.button.x = static_cast<float>(x);
+    e.button.y = static_cast<float>(y);
     return e;
 }
 
@@ -369,9 +370,9 @@ void test_pointer_limits() {
             SDL_Event b = motion_at(x, y);
             clamp_pointer_event(a);
             clamp_pointer_event(b, classic);
-            SDL_Event c = button_at(SDL_MOUSEBUTTONUP, x, y);
+            SDL_Event c = button_at(SDL_EVENT_MOUSE_BUTTON_UP, x, y);
             clamp_pointer_event(c);
-            if (a.motion.x != b.motion.x || a.motion.y != b.motion.y || a.motion.x != std::clamp(x, 0, 639) || a.motion.y != std::clamp(y, 0, 479) ||
+            if (a.motion.x != b.motion.x || a.motion.y != b.motion.y || a.motion.x != static_cast<float>(std::clamp(x, 0, 639)) || a.motion.y != static_cast<float>(std::clamp(y, 0, 479)) ||
                 c.button.x != a.motion.x || c.button.y != a.motion.y) {
                 same = false;
                 break;
@@ -389,10 +390,10 @@ void test_pointer_limits() {
     e = motion_at(700, 500);
     clamp_pointer_event(e, wide);
     check(e.motion.x == 700 && e.motion.y == 500, "960 x 540: a point of the picture beyond the classic 640 x 480 is left alone");
-    e = button_at(SDL_MOUSEBUTTONDOWN, 960, 540);
+    e = button_at(SDL_EVENT_MOUSE_BUTTON_DOWN, 960, 540);
     clamp_pointer_event(e, wide);
     check(e.button.x == 959 && e.button.y == 539, "960 x 540: a press on the first pixel beyond is on the edge");
-    e = button_at(SDL_MOUSEBUTTONUP, 959, 539);
+    e = button_at(SDL_EVENT_MOUSE_BUTTON_UP, 959, 539);
     clamp_pointer_event(e, wide);
     check(e.button.x == 959 && e.button.y == 539, "960 x 540: a release on the last pixel stays");
 
@@ -407,21 +408,21 @@ void test_pointer_limits() {
     e = motion_at(900, 535);
     clamp_pointer_event(e, picture);
     check(e.motion.x == 639 && e.motion.y == 479, "... over the right and bottom bar: its last pixel");
-    e = button_at(SDL_MOUSEBUTTONDOWN, 160, 30);
+    e = button_at(SDL_EVENT_MOUSE_BUTTON_DOWN, 160, 30);
     clamp_pointer_event(e, picture);
     check(e.button.x == 0 && e.button.y == 0, "... the picture's first pixel is (0, 0) for a button event too");
 
     // nothing else is touched
     SDL_Event k;
     std::memset(&k, 0, sizeof(k));
-    k.type = SDL_KEYDOWN;
-    k.key.keysym.sym = SDLK_a;
+    k.type = SDL_EVENT_KEY_DOWN;
+    k.key.key = SDLK_A;
     SDL_Event before = k;
     clamp_pointer_event(k, wide);
     check(std::memcmp(&before, &k, sizeof(SDL_Event)) == 0, "a key event is untouched");
     SDL_Event wheel;
     std::memset(&wheel, 0, sizeof(wheel));
-    wheel.type = SDL_MOUSEWHEEL;
+    wheel.type = SDL_EVENT_MOUSE_WHEEL;
     wheel.wheel.x = 7;
     wheel.wheel.y = -3;
     before = wheel;
@@ -432,8 +433,8 @@ void test_pointer_limits() {
     for (const ScreenLayout& l : {classic, wide, ScreenLayout::with_size(1280, 720)}) {
         SDL_Event far_event = motion_at(100000, 100000);
         clamp_pointer_event(far_event, l);
-        check(far_event.motion.x == l.width - 1 && far_event.motion.y == l.height - 1, "the pointer's limit is the picture's last pixel (" + std::to_string(l.width) + " x " + std::to_string(l.height) + ")");
-        check(detail::inside(detail::inner(3, l.width, l.height), far_event.motion.x, far_event.motion.y), "... and that pixel is in the south east strip that scrolls");
+        check(far_event.motion.x == static_cast<float>(l.width - 1) && far_event.motion.y == static_cast<float>(l.height - 1), "the pointer's limit is the picture's last pixel (" + std::to_string(l.width) + " x " + std::to_string(l.height) + ")");
+        check(detail::inside(detail::inner(3, l.width, l.height), static_cast<int32_t>(far_event.motion.x), static_cast<int32_t>(far_event.motion.y)), "... and that pixel is in the south east strip that scrolls");
     }
 }
 
@@ -868,7 +869,7 @@ void test_ctrl_n_follows_layout() {
         cam.world_y = 0;
         const int32_t px = sim.get_world_state().ants.front().px;
         const int32_t py = sim.get_world_state().ants.front().py;
-        hud.handle_key_down('n', sim, cam, KMOD_CTRL);
+        hud.handle_key_down('n', sim, cam, SDL_KMOD_CTRL);
         check(cam.world_x == px + 128 - view.w && cam.world_y == py + 128 - view.h,
               std::string(layout.is_classic() ? "classic" : "960 x 540") + ": the view scrolls to (" + std::to_string(px + 128 - view.w) + ", " + std::to_string(py + 128 - view.h) + ") to show the ant's square");
     }
@@ -991,7 +992,7 @@ struct RendererRig {
     RendererRig(const assets::AssetArchive& archive, int32_t w, int32_t h) {
         const QuietStdout quiet;
         ensure_sdl();
-        win = SDL_CreateWindow("screen-layout", 0, 0, w, h, SDL_WINDOW_HIDDEN);
+        win = SDL_CreateWindow("screen-layout", w, h, SDL_WINDOW_HIDDEN);
         if (win == nullptr) return;
         if (!level.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TINY.LVL")) return;
         engine.init(level, 1337);
@@ -1011,7 +1012,7 @@ struct RendererRig {
     std::vector<uint8_t> read(int32_t x, int32_t y, int32_t w, int32_t h) {
         std::vector<uint8_t> px(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, 0);
         SDL_Rect r{x, y, w, h};
-        SDL_RenderReadPixels(renderer.get_sdl_renderer(), &r, SDL_PIXELFORMAT_RGBA32, px.data(), w * 4);
+        ants::app::sdl::read_pixels_rgba32(renderer.get_sdl_renderer(), &r, px.data(), w * 4);
         return px;
     }
     /// How many pixels of the rectangle are still the magenta that the frame was cleared with
@@ -1047,15 +1048,15 @@ void test_renderer(const assets::AssetArchive& arc) {
     SDL_Renderer* sr = rig.renderer.get_sdl_renderer();
     int32_t lw = 0;
     int32_t lh = 0;
-    SDL_RenderGetLogicalSize(sr, &lw, &lh);
+    SDL_GetRenderLogicalPresentation(sr, &lw, &lh, nullptr);
     check(lw == 640 && lh == 480 && rig.renderer.canvas_w() == 640 && rig.renderer.canvas_h() == 480, "a new renderer's canvas is the original's 640 x 480");
     check(rig.renderer.layout().is_classic() && rig.renderer.camera().viewport_w == 442, "... with the classic layout");
     rig.renderer.set_canvas_size(960, 540);
-    SDL_RenderGetLogicalSize(sr, &lw, &lh);
+    SDL_GetRenderLogicalPresentation(sr, &lw, &lh, nullptr);
     check(lw == 960 && lh == 540 && rig.renderer.canvas_w() == 960 && rig.renderer.canvas_h() == 540, "set_canvas_size gives SDL's logical size");
-    SDL_RenderSetLogicalSize(sr, 100, 100);                         // (what a lost logical size looks like)
+    SDL_SetRenderLogicalPresentation(sr, 100, 100, SDL_LOGICAL_PRESENTATION_LETTERBOX);                         // (what a lost logical size looks like)
     rig.renderer.refit_canvas();
-    SDL_RenderGetLogicalSize(sr, &lw, &lh);
+    SDL_GetRenderLogicalPresentation(sr, &lw, &lh, nullptr);
     check(lw == 960 && lh == 540, "refit_canvas applies it again (the application does so on every size event)");
 
     // the classic view in a 960 x 540 canvas: 442 x 440 at (16, 21)
@@ -1234,27 +1235,26 @@ struct AppRig {
     void motion_at_canvas(float cx, float cy) const {
         int wx = 0;
         int wy = 0;
-        SDL_RenderLogicalToWindow(app.renderer().get_sdl_renderer(), cx, cy, &wx, &wy);
+        ants::app::sdl::render_coordinates_to_window(app.renderer().get_sdl_renderer(), cx, cy, &wx, &wy);
         SDL_Event e{};
-        e.type = SDL_MOUSEMOTION;
+        e.type = SDL_EVENT_MOUSE_MOTION;
         e.motion.windowID = id;
-        e.motion.x = wx;
-        e.motion.y = wy;
+        e.motion.x = static_cast<float>(wx);
+        e.motion.y = static_cast<float>(wy);
         SDL_PushEvent(&e);
     }
     void motion_at_window(int wx, int wy) const {
         SDL_Event e{};
-        e.type = SDL_MOUSEMOTION;
+        e.type = SDL_EVENT_MOUSE_MOTION;
         e.motion.windowID = id;
-        e.motion.x = wx;
-        e.motion.y = wy;
+        e.motion.x = static_cast<float>(wx);
+        e.motion.y = static_cast<float>(wy);
         SDL_PushEvent(&e);
     }
-    void window_event(Uint8 what) const {
+    void window_event(SDL_EventType what) const {
         SDL_Event e{};
-        e.type = SDL_WINDOWEVENT;
         e.window.windowID = id;
-        e.window.event = what;
+        e.type = what;
         SDL_PushEvent(&e);
     }
     void deliver() const { app.run_frame_with_delta(0.001f); }       // (a headless application stops after 10 frames: this test delivers fewer)
@@ -1330,12 +1330,12 @@ void test_application() {
     check(app.renderer().camera().viewport_w == 442 && app.hud().layout().is_classic(), "... with the classic view");
 
     // every size event of the window applies SDL's logical size again: a canvas size that was lost is back
-    SDL_RenderSetLogicalSize(app.renderer().get_sdl_renderer(), 100, 100);
-    rig.window_event(SDL_WINDOWEVENT_SIZE_CHANGED);
+    SDL_SetRenderLogicalPresentation(app.renderer().get_sdl_renderer(), 100, 100, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    rig.window_event(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED);
     rig.deliver();
     int lw = 0;
     int lh = 0;
-    SDL_RenderGetLogicalSize(app.renderer().get_sdl_renderer(), &lw, &lh);
+    SDL_GetRenderLogicalPresentation(app.renderer().get_sdl_renderer(), &lw, &lh, nullptr);
     check(lw == 960 && lh == 540, "a size event of the window applies the canvas size again");
 
     // the start view of a match shows the square around the hill by the layout's view size: the larger view needs less scrolling
@@ -1376,7 +1376,7 @@ void test_application() {
     auto green_bars = [&](int32_t x, int32_t y, int32_t w, int32_t h) {
         std::vector<uint8_t> px(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, 0);
         SDL_Rect r{x, y, w, h};
-        SDL_RenderReadPixels(sr, &r, SDL_PIXELFORMAT_RGBA32, px.data(), w * 4);
+        ants::app::sdl::read_pixels_rgba32(sr, &r, px.data(), w * 4);
         int count = 0;
         for (size_t i = 0; i + 3 < px.size(); i += 4) count += (px[i + 1] >= 185 && px[i] < 100 && px[i + 2] < 120) ? 1 : 0;
         return count;
@@ -1386,11 +1386,11 @@ void test_application() {
     int ly = 0;
     int rx = 0;
     int ry = 0;
-    SDL_RenderLogicalToWindow(sr, 834.0f, 527.0f, &lx, &ly);
-    SDL_RenderLogicalToWindow(sr, 952.0f, 540.0f, &rx, &ry);
+    ants::app::sdl::render_coordinates_to_window(sr, 834.0f, 527.0f, &lx, &ly);
+    ants::app::sdl::render_coordinates_to_window(sr, 952.0f, 540.0f, &rx, &ry);
     check(green_bars(lx, ly, rx - lx, ry - ly) > 20, "960 x 540: the sparkline is in the canvas's bottom right corner");
-    SDL_RenderLogicalToWindow(sr, 514.0f, 467.0f, &lx, &ly);
-    SDL_RenderLogicalToWindow(sr, 632.0f, 480.0f, &rx, &ry);
+    ants::app::sdl::render_coordinates_to_window(sr, 514.0f, 467.0f, &lx, &ly);
+    ants::app::sdl::render_coordinates_to_window(sr, 632.0f, 480.0f, &rx, &ry);
     check(green_bars(lx, ly, rx - lx, ry - ly) == 0, "... and not where the 640 x 480 picture's corner would be");
     app.shutdown();
 }

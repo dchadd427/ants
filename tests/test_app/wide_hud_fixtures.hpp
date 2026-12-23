@@ -1,7 +1,7 @@
 // The fixtures of the wide match screen tests (test_wide_hud.cpp holds main(); the cases are in test_wide_hud_frame.cpp, test_wide_hud_hud.cpp and test_wide_hud_view.cpp). Inline or in an anonymous namespace.
 #pragma once
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 #include "ants_app/application.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_app/canvas_layout.hpp"
 #include "ants_app/edge_scroll.hpp"
 #include "ants_app/fps_overlay.hpp"
@@ -65,7 +66,7 @@ inline void check_rect(const LayoutRect& got, const LayoutRect& want, const std:
 }
 
 inline void ensure_sdl() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     if (SDL_WasInit(SDL_INIT_VIDEO) == 0) SDL_Init(SDL_INIT_VIDEO);
 }
 
@@ -139,7 +140,7 @@ struct RendererRig {
     RendererRig(const assets::AssetArchive& archive, int32_t w, int32_t h) : arc(archive), width(w), height(h) {
         const QuietStdout quiet;
         ensure_sdl();
-        win = SDL_CreateWindow("wide-hud", 0, 0, w, h, SDL_WINDOW_HIDDEN);
+        win = SDL_CreateWindow("wide-hud", w, h, SDL_WINDOW_HIDDEN);
         if (win == nullptr || !renderer.init(win, archive)) return;
         renderer.set_canvas_size(w, h);
         ok = true;
@@ -153,7 +154,7 @@ struct RendererRig {
 
     std::vector<uint8_t> read() {
         std::vector<uint8_t> px(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u, 0);
-        SDL_RenderReadPixels(renderer.get_sdl_renderer(), nullptr, SDL_PIXELFORMAT_RGBA32, px.data(), width * 4);
+        ants::app::sdl::read_pixels_rgba32(renderer.get_sdl_renderer(), nullptr, px.data(), width * 4);
         return px;
     }
 

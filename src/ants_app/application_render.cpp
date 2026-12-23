@@ -550,7 +550,7 @@ void Application::close_quick_help(bool by_click) {
     quick_help_start_.reset();
     enter_map_select();
     closing_click_pending_ = by_click && joined_a_room();
-    closing_click_ms_ = SDL_GetTicks();
+    closing_click_ms_ = ants::app::sdl::ticks_ms();
 }
 
 // A left press on the setup screen. After a click closed the quick help of a machine that joined a room, a press that continues that click is not for the screen: the second
@@ -574,7 +574,7 @@ bool Application::swallow_the_rest_of_a_click(uint8_t clicks, uint32_t timestamp
 // FUN_010147c2: Enter (0x18), Esc (0x1a), C (0x43), X (0x58), c (0x63) and x (0x78) run the same callback; M and m open the More Help dialog (not built); no other key does anything
 void Application::quick_help_key(SDL_Keycode sym) {
     if (state_ != AppState::QuickHelp) return;
-    if (sym == SDLK_RETURN || sym == SDLK_KP_ENTER || sym == SDLK_ESCAPE || sym == SDLK_c || sym == SDLK_x) close_quick_help(false);
+    if (sym == SDLK_RETURN || sym == SDLK_KP_ENTER || sym == SDLK_ESCAPE || sym == SDLK_C || sym == SDLK_X) close_quick_help(false);
 }
 
 void Application::play_startup_sound() {

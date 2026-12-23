@@ -24,7 +24,7 @@ RoomChatInput::Result RoomChatInput::on_key(SDL_Keycode key, uint16_t modifiers)
             close();
             return Result::Closed;
         case SDLK_BACKSPACE:
-            if ((modifiers & (KMOD_CTRL | KMOD_GUI)) != 0) text_.clear();
+            if ((modifiers & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0) text_.clear();
             else if (!text_.empty()) text_.pop_back();
             return Result::None;
         default:

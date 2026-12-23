@@ -38,8 +38,8 @@ permissions:
 
 env:
   # The tests choose SDL's dummy drivers themselves; this is for the game binary that the script suites start (no window, no sound card on a runner).
-  SDL_VIDEODRIVER: dummy
-  SDL_AUDIODRIVER: dummy
+  SDL_VIDEO_DRIVER: dummy
+  SDL_AUDIO_DRIVER: dummy
   CTEST_OUTPUT_ON_FAILURE: "1"
   # How the two Windows legs share ctest (the times are those of a run of the whole of ctest on a Windows runner, in seconds): test_ai_part2 takes 620 and decides the time of the
   # leg that has it; that leg takes the six tests that take 90 to 620 seconds, and the other one takes every other test (test_engine_lookups, 550, and the ones that are short: a new

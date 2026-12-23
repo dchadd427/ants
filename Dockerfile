@@ -1,7 +1,7 @@
 # =============================================================================
 # Stage 1: Emscripten's libraries and ports, made once per Emscripten version
 # =============================================================================
-# Emscripten makes its system libraries (libc, libc++, ...) and fetches and builds its ports (SDL2, SDL2_ttf, FreeType, HarfBuzz) the first time that a program needs them: about 100 seconds of
+# Emscripten makes its system libraries (libc, libc++, ...) and fetches and builds its ports (SDL3, SDL3_ttf, FreeType, HarfBuzz) the first time that a program needs them: about 100 seconds of
 # a build that starts from a clean emsdk. This stage does it with a small program (docker/emsdk_warm.cpp) before any file of the game is copied, in the two flavours that CMake builds (the game's
 # flags of src/ants_app/CMakeLists.txt, the map core's of CMakeLists.txt), so that its layers are reused by every build until the version below or the program changes. The build log of the
 # stage after it must show no "generating system library" and no "retrieving port" line. ccache (the compile of the stage after it uses it through EM_COMPILER_WRAPPER) is installed here too.
@@ -21,7 +21,7 @@ RUN apt-get update && \
 
 COPY docker/emsdk_warm.cpp /warm/emsdk_warm.cpp
 RUN cd /warm && \
-    em++ -O3 -DNDEBUG -std=c++17 -msimd128 emsdk_warm.cpp -sUSE_SDL=2 -sUSE_SDL_TTF=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=536870912 -sWASM=1 -sFORCE_FILESYSTEM=1 "-sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString']" -o warm_game.html && \
+    em++ -O3 -DNDEBUG -std=c++17 -msimd128 emsdk_warm.cpp --use-port=sdl3 --use-port=sdl3_ttf -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=536870912 -sWASM=1 -sFORCE_FILESYSTEM=1 "-sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString']" -o warm_game.html && \
     em++ -Oz -flto -fwasm-exceptions -std=c++17 -DWARM_CORE emsdk_warm.cpp --no-entry -sMODULARIZE=1 -sEXPORT_NAME=createWarm -sENVIRONMENT=web,worker,node -sFILESYSTEM=0 -sALLOW_MEMORY_GROWTH=1 -sMALLOC=emmalloc -sEXPORTED_FUNCTIONS=_warm_core -o warm_core.js && \
     test -s warm_game.wasm && test -s warm_core.wasm && \
     rm -rf /warm

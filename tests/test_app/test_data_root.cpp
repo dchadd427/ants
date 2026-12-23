@@ -21,15 +21,7 @@
 #include <vector>
 #include "../common/test_assert.hpp"
 
-#if defined(__has_include)
-  #if __has_include(<SDL.h>)
-    #include <SDL.h>
-  #elif __has_include(<SDL2/SDL.h>)
-    #include <SDL2/SDL.h>
-  #endif
-#else
-  #include <SDL2/SDL.h>
-#endif
+#include <SDL3/SDL.h>
 
 #if defined(_WIN32)
 #include <process.h>
@@ -289,11 +281,11 @@ int main(int argc, char* argv[]) {
                     had = true;
                     saved = cur;
                 }
-                SDL_setenv(key, val, 1);
+                SDL_setenv_unsafe(key, val, 1);
             }
             ~ScopedEnv() {
                 if (had) {
-                    SDL_setenv(name.c_str(), saved.c_str(), 1);
+                    SDL_setenv_unsafe(name.c_str(), saved.c_str(), 1);
                 } else {
 #if defined(_WIN32)
                     _putenv_s(name.c_str(), "");
@@ -306,8 +298,8 @@ int main(int argc, char* argv[]) {
             ScopedEnv& operator=(const ScopedEnv&) = delete;
         };
 
-        const ScopedEnv vid_dummy("SDL_VIDEODRIVER", "dummy");
-        const ScopedEnv aud_dummy("SDL_AUDIODRIVER", "dummy");
+        const ScopedEnv vid_dummy("SDL_VIDEO_DRIVER", "dummy");
+        const ScopedEnv aud_dummy("SDL_AUDIO_DRIVER", "dummy");
 
         const fs::path pkg = scratch().fresh("app_pkg_3d_meta_only");
         const fs::path src_root = fs::path(ANTS_SOURCE_DIR);

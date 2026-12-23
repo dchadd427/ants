@@ -7,15 +7,7 @@
 #include <algorithm>
 #include <iostream>
 
-#if defined(__has_include)
-  #if __has_include(<SDL.h>)
-    #include <SDL.h>
-  #elif __has_include(<SDL2/SDL.h>)
-    #include <SDL2/SDL.h>
-  #endif
-#else
-  #include <SDL2/SDL.h>
-#endif
+#include <SDL3/SDL.h>
 
 #include <fstream>
 #include <filesystem>
@@ -70,11 +62,17 @@ struct AudioMixer::MusicStream {
     }
 };
 
-static void sdl_audio_callback(void* userdata, uint8_t* stream, int len) {
+// SDL3 asks for `additional_amount` more bytes of the stream (S16 stereo): mix that much and put it (SDL2 handed the callback the device's buffer instead)
+static void SDLCALL sdl_audio_callback(void* userdata, SDL_AudioStream* stream, int additional_amount, int /*total_amount*/) {
     auto* mixer = static_cast<AudioMixer*>(userdata);
-    if (!mixer) return;
-    size_t num_frames = static_cast<size_t>(len) / (2 * sizeof(int16_t));
-    mixer->mix_samples_i16(reinterpret_cast<int16_t*>(stream), num_frames);
+    if (!mixer || additional_amount <= 0) return;
+    constexpr size_t kFrameBytes = 2 * sizeof(int16_t);
+    const size_t num_frames = static_cast<size_t>(additional_amount) / kFrameBytes;
+    if (num_frames == 0) return;
+    thread_local std::vector<int16_t> buffer;                       // (the audio thread's own: no allocation once it has grown)
+    buffer.resize(num_frames * 2u);
+    mixer->mix_samples_i16(buffer.data(), num_frames);
+    SDL_PutAudioStreamData(stream, buffer.data(), static_cast<int>(num_frames * kFrameBytes));
 }
 
 template <size_t N>
@@ -128,13 +126,13 @@ AudioMixer::AudioMixer(AudioMixer&& other) noexcept {
     sample_clock_ = other.sample_clock_;
     cant_go_last_sample_by_owner_ = std::move(other.cant_go_last_sample_by_owner_);
     headless_mode_ = other.headless_mode_;
-    sdl_audio_device_ = other.sdl_audio_device_;
+    sdl_audio_stream_ = other.sdl_audio_stream_;
     music_stream_ = std::move(other.music_stream_);
     storm_ = other.storm_;
     music_cache_ = std::move(other.music_cache_);
 
     other.archive_ = nullptr;
-    other.sdl_audio_device_ = 0;
+    other.sdl_audio_stream_ = nullptr;
     other.limiter_env_ = 0.0f;
     other.storm_ = StormSynthState{};
     for (auto& ch : other.channels_) {
@@ -170,13 +168,13 @@ AudioMixer& AudioMixer::operator=(AudioMixer&& other) noexcept {
         sample_clock_ = other.sample_clock_;
         cant_go_last_sample_by_owner_ = std::move(other.cant_go_last_sample_by_owner_);
         headless_mode_ = other.headless_mode_;
-        sdl_audio_device_ = other.sdl_audio_device_;
+        sdl_audio_stream_ = other.sdl_audio_stream_;
         music_stream_ = std::move(other.music_stream_);
         storm_ = other.storm_;
         music_cache_ = std::move(other.music_cache_);
 
         other.archive_ = nullptr;
-        other.sdl_audio_device_ = 0;
+        other.sdl_audio_stream_ = nullptr;
         other.limiter_env_ = 0.0f;
         other.storm_ = StormSynthState{};
         for (auto& ch : other.channels_) {
@@ -376,27 +374,26 @@ bool AudioMixer::init_sdl_audio(uint16_t buffer_samples) {
     if (headless_mode_) return true;
 
 #if defined(SDL_INIT_AUDIO)
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) {
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         std::cerr << "[AudioMixer] SDL_InitSubSystem(AUDIO) failed: " << SDL_GetError() << "\n";
         return false;
     }
 
-    SDL_AudioSpec desired{}, obtained{};
-    desired.freq = static_cast<int>(output_sample_rate_);
-    desired.format = AUDIO_S16SYS;
-    desired.channels = 2;
-    desired.samples = buffer_samples;
-    desired.callback = sdl_audio_callback;
-    desired.userdata = this;
+    SDL_AudioSpec spec{};
+    spec.freq = static_cast<int>(output_sample_rate_);
+    spec.format = SDL_AUDIO_S16;
+    spec.channels = 2;
+    // the device's buffer, in sample frames (a hint in SDL3: SDL2's SDL_AudioSpec::samples)
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, std::to_string(static_cast<unsigned>(buffer_samples)).c_str());
 
-    sdl_audio_device_ = SDL_OpenAudioDevice(nullptr, 0, &desired, &obtained, 0);
-    if (sdl_audio_device_ == 0) {
-        std::cerr << "[AudioMixer] SDL_OpenAudioDevice failed: " << SDL_GetError() << "\n";
+    // The stream converts the mixer's rate and format to the device's, so the mixer keeps its own rate (SDL2 reported the device's in `obtained`)
+    sdl_audio_stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, sdl_audio_callback, this);
+    if (sdl_audio_stream_ == nullptr) {
+        std::cerr << "[AudioMixer] SDL_OpenAudioDeviceStream failed: " << SDL_GetError() << "\n";
         return false;
     }
 
-    output_sample_rate_ = static_cast<uint32_t>(obtained.freq);
-    SDL_PauseAudioDevice(sdl_audio_device_, 0); // Unpause audio
+    SDL_ResumeAudioStreamDevice(sdl_audio_stream_);   // (opened paused)
     return true;
 #else
     return false;
@@ -406,9 +403,9 @@ bool AudioMixer::init_sdl_audio(uint16_t buffer_samples) {
 void AudioMixer::shutdown_sdl_audio() {
     stop_music_preload();
 #if defined(SDL_INIT_AUDIO)
-    if (sdl_audio_device_ != 0) {
-        SDL_CloseAudioDevice(sdl_audio_device_);
-        sdl_audio_device_ = 0;
+    if (sdl_audio_stream_ != nullptr) {
+        SDL_DestroyAudioStream(sdl_audio_stream_);   // (closes the device it opened)
+        sdl_audio_stream_ = nullptr;
     }
 #endif
 }

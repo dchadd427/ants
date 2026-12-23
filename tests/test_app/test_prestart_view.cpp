@@ -7,7 +7,7 @@
 //     tick), and the first tick runs when the dialog is over.
 //   * NETWORK: the same for a guest of a match whose first turn has not been executed yet (the dialog waits for it), and for the frame after that turn.
 // Usage: test_prestart_view. Exit code 0 when every check passes.
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <array>
@@ -332,8 +332,8 @@ int main(int argc, char* argv[]) {
         }
     }
     const auto run = [&only](const char* name) { return only.empty() || only == name; };
-    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);                      // nothing is shown or heard
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);                      // nothing is shown or heard
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
     SDL_Init(SDL_INIT_VIDEO);
     if (run("local")) test_local();
     if (run("still")) test_nothing_moves();

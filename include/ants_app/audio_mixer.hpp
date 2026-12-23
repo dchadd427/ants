@@ -16,6 +16,8 @@
 #include "ants_assets/asset_archive.hpp"
 #include "ants_sim/sim_engine.hpp"
 
+struct SDL_AudioStream;   // (SDL3's, <SDL3/SDL_audio.h>)
+
 namespace ants::app {
 
 constexpr size_t AUDIO_MIXER_MAX_CHANNELS = 32;
@@ -225,7 +227,7 @@ private:
     std::unordered_map<uint32_t, uint64_t> cant_go_last_sample_by_owner_;  // per-unit (ev.owner) sample_clock_ of previous simulation ant CantGo cue
 
     bool headless_mode_{false};
-    uint32_t sdl_audio_device_{0};
+    SDL_AudioStream* sdl_audio_stream_{nullptr};   // SDL3's playback stream on the default device (its callback mixes; nullptr: no audio)
 
     struct MusicStream;
     std::unique_ptr<MusicStream> music_stream_;

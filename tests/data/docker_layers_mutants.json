@@ -84,8 +84,8 @@
     {
       "id": "web_warm_stage_has_no_ttf_port",
       "file": "Dockerfile",
-      "old": "emsdk_warm.cpp -sUSE_SDL=2 -sUSE_SDL_TTF=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1",
-      "new": "emsdk_warm.cpp -sUSE_SDL=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1",
+      "old": "emsdk_warm.cpp --use-port=sdl3 --use-port=sdl3_ttf -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1",
+      "new": "emsdk_warm.cpp --use-port=sdl3 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1",
       "test": "python3 tests/scripts/test_docker_layers.py",
       "expect": "test_the_ports_are_the_ones_of_the_game"
     },

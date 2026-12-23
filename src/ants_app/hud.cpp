@@ -513,7 +513,7 @@ void HUD::render(IRenderer& renderer, const assets::AssetArchive& assets,
     }
 
     const uint32_t eggs_now = (local_player_id_ < world.player_eggs.size()) ? world.player_eggs[local_player_id_] : 0;
-    const uint32_t now_ms = ticks_fn_ ? ticks_fn_() : SDL_GetTicks();
+    const uint32_t now_ms = ticks_fn_ ? ticks_fn_() : ants::app::sdl::ticks_ms();
     auto flashing = [&](int slot) { return is_pedestal_flashing(slot); };           // BTNPUSH: pressed for 125 ms after an order
     PedestalKind left_kind = PedestalKind::Hidden;
     int left_mode = 1;
@@ -1189,7 +1189,7 @@ void HUD::render_pedestal_glow(IRenderer& renderer, const assets::AssetArchive& 
     if (!seq || seq->subitems.empty()) return;
 
     // 4-step cycle: 150ms + 120ms + 120ms + 120ms = 510ms total (Ants.exe.c FUN_010285f0)
-    uint32_t now_ms = SDL_GetTicks();
+    uint32_t now_ms = ants::app::sdl::ticks_ms();
     uint32_t cycle_ms = now_ms % 510;
     size_t sub_idx = 0;
     if (cycle_ms < 150) sub_idx = 0;

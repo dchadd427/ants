@@ -1,5 +1,6 @@
-// SDL2 GameController adapter and virtual-cursor / prompt-hint overlay for Application.
+// SDL3 gamepad adapter and virtual-cursor / prompt-hint overlay for Application.
 #include "ants_app/application.hpp"
+#include "ants_app/sdl_platform.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -32,35 +33,35 @@ float norm_trigger_axis(int16_t raw) noexcept {
     return std::clamp(static_cast<float>(raw) / 32767.0f, 0.0f, 1.0f);
 }
 
-GamepadInputSnapshot sample_sdl_controller(SDL_GameController* ctrl) noexcept {
+GamepadInputSnapshot sample_sdl_controller(SDL_Gamepad* ctrl) noexcept {
     GamepadInputSnapshot snap;
     if (ctrl == nullptr) return snap;
-    snap.left_x = norm_stick_axis(SDL_GameControllerGetAxis(ctrl, SDL_CONTROLLER_AXIS_LEFTX));
-    snap.left_y = norm_stick_axis(SDL_GameControllerGetAxis(ctrl, SDL_CONTROLLER_AXIS_LEFTY));
-    snap.right_x = norm_stick_axis(SDL_GameControllerGetAxis(ctrl, SDL_CONTROLLER_AXIS_RIGHTX));
-    snap.right_y = norm_stick_axis(SDL_GameControllerGetAxis(ctrl, SDL_CONTROLLER_AXIS_RIGHTY));
-    snap.left_trigger = norm_trigger_axis(SDL_GameControllerGetAxis(ctrl, SDL_CONTROLLER_AXIS_TRIGGERLEFT));
-    snap.right_trigger = norm_trigger_axis(SDL_GameControllerGetAxis(ctrl, SDL_CONTROLLER_AXIS_TRIGGERRIGHT));
+    snap.left_x = norm_stick_axis(SDL_GetGamepadAxis(ctrl, SDL_GAMEPAD_AXIS_LEFTX));
+    snap.left_y = norm_stick_axis(SDL_GetGamepadAxis(ctrl, SDL_GAMEPAD_AXIS_LEFTY));
+    snap.right_x = norm_stick_axis(SDL_GetGamepadAxis(ctrl, SDL_GAMEPAD_AXIS_RIGHTX));
+    snap.right_y = norm_stick_axis(SDL_GetGamepadAxis(ctrl, SDL_GAMEPAD_AXIS_RIGHTY));
+    snap.left_trigger = norm_trigger_axis(SDL_GetGamepadAxis(ctrl, SDL_GAMEPAD_AXIS_LEFT_TRIGGER));
+    snap.right_trigger = norm_trigger_axis(SDL_GetGamepadAxis(ctrl, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
 
-    const auto read_btn = [ctrl, &snap](SDL_GameControllerButton sdl_btn, GamepadButton btn) noexcept {
-        if (SDL_GameControllerGetButton(ctrl, sdl_btn) != 0) {
+    const auto read_btn = [ctrl, &snap](SDL_GamepadButton sdl_btn, GamepadButton btn) noexcept {
+        if (SDL_GetGamepadButton(ctrl, sdl_btn)) {
             snap.set(btn, true);
         }
     };
-    read_btn(SDL_CONTROLLER_BUTTON_A, GamepadButton::South);
-    read_btn(SDL_CONTROLLER_BUTTON_B, GamepadButton::East);
-    read_btn(SDL_CONTROLLER_BUTTON_X, GamepadButton::West);
-    read_btn(SDL_CONTROLLER_BUTTON_Y, GamepadButton::North);
-    read_btn(SDL_CONTROLLER_BUTTON_BACK, GamepadButton::Back);
-    read_btn(SDL_CONTROLLER_BUTTON_START, GamepadButton::Start);
-    read_btn(SDL_CONTROLLER_BUTTON_LEFTSTICK, GamepadButton::LeftStick);
-    read_btn(SDL_CONTROLLER_BUTTON_RIGHTSTICK, GamepadButton::RightStick);
-    read_btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER, GamepadButton::LeftShoulder);
-    read_btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, GamepadButton::RightShoulder);
-    read_btn(SDL_CONTROLLER_BUTTON_DPAD_UP, GamepadButton::DpadUp);
-    read_btn(SDL_CONTROLLER_BUTTON_DPAD_DOWN, GamepadButton::DpadDown);
-    read_btn(SDL_CONTROLLER_BUTTON_DPAD_LEFT, GamepadButton::DpadLeft);
-    read_btn(SDL_CONTROLLER_BUTTON_DPAD_RIGHT, GamepadButton::DpadRight);
+    read_btn(SDL_GAMEPAD_BUTTON_SOUTH, GamepadButton::South);
+    read_btn(SDL_GAMEPAD_BUTTON_EAST, GamepadButton::East);
+    read_btn(SDL_GAMEPAD_BUTTON_WEST, GamepadButton::West);
+    read_btn(SDL_GAMEPAD_BUTTON_NORTH, GamepadButton::North);
+    read_btn(SDL_GAMEPAD_BUTTON_BACK, GamepadButton::Back);
+    read_btn(SDL_GAMEPAD_BUTTON_START, GamepadButton::Start);
+    read_btn(SDL_GAMEPAD_BUTTON_LEFT_STICK, GamepadButton::LeftStick);
+    read_btn(SDL_GAMEPAD_BUTTON_RIGHT_STICK, GamepadButton::RightStick);
+    read_btn(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, GamepadButton::LeftShoulder);
+    read_btn(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, GamepadButton::RightShoulder);
+    read_btn(SDL_GAMEPAD_BUTTON_DPAD_UP, GamepadButton::DpadUp);
+    read_btn(SDL_GAMEPAD_BUTTON_DPAD_DOWN, GamepadButton::DpadDown);
+    read_btn(SDL_GAMEPAD_BUTTON_DPAD_LEFT, GamepadButton::DpadLeft);
+    read_btn(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, GamepadButton::DpadRight);
     return snap;
 }
 
@@ -68,8 +69,8 @@ GamepadInputSnapshot sample_sdl_controller(SDL_GameController* ctrl) noexcept {
 
 void Application::init_gamepad() {
     gamepad_.set_settings(menu_settings_.gamepad);
-    if ((SDL_WasInit(SDL_INIT_GAMECONTROLLER) & SDL_INIT_GAMECONTROLLER) == 0u) {
-        if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) {
+    if ((SDL_WasInit(SDL_INIT_GAMEPAD) & SDL_INIT_GAMEPAD) == 0u) {
+        if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
             return;  // non-fatal under headless/dummy environments
         }
     }
@@ -78,43 +79,43 @@ void Application::init_gamepad() {
 
 void Application::shutdown_gamepad() {
     if (game_controller_ != nullptr) {
-        SDL_GameControllerClose(game_controller_);
+        SDL_CloseGamepad(game_controller_);
         game_controller_ = nullptr;
     }
-    gamepad_instance_id_ = -1;
+    gamepad_instance_id_ = 0;
     gamepad_.set_connected(false);
 }
 
 void Application::open_first_gamepad() {
     if (game_controller_ != nullptr) return;
-    const int count = SDL_NumJoysticks();
+    int count = 0;
+    SDL_JoystickID* ids = SDL_GetGamepads(&count);         // (SDL3: the connected gamepads' instance IDs, not device indexes)
+    if (ids == nullptr) return;
     for (int i = 0; i < count; ++i) {
-        if (!SDL_IsGameController(i)) continue;
-        SDL_GameController* opened = SDL_GameControllerOpen(i);
+        SDL_Gamepad* opened = SDL_OpenGamepad(ids[i]);
         if (opened == nullptr) continue;
         game_controller_ = opened;
-        SDL_Joystick* joy = SDL_GameControllerGetJoystick(opened);
-        gamepad_instance_id_ = (joy != nullptr) ? SDL_JoystickInstanceID(joy) : -1;
-        const char* raw_name = SDL_GameControllerName(opened);
+        gamepad_instance_id_ = SDL_GetGamepadID(opened);
+        const char* raw_name = SDL_GetGamepadName(opened);
         gamepad_.set_connected(true, raw_name != nullptr ? std::string(raw_name) : std::string("Gamepad"));
         gamepad_.set_picture_size(picture_.w, picture_.h);
         gamepad_.sync_cursor(mouse_screen_x_, mouse_screen_y_);
         break;
     }
+    SDL_free(ids);
 }
 
 void Application::handle_gamepad_device_event(const SDL_Event& event) {
-    if (event.type == SDL_CONTROLLERDEVICEADDED) {
+    if (event.type == SDL_EVENT_GAMEPAD_ADDED) {
 #ifdef __EMSCRIPTEN__
         if (virtual_gamepad_active_) return;  // Rescan on return to physical input.
 #endif
-        if (game_controller_ == nullptr && SDL_IsGameController(event.cdevice.which)) {
-            SDL_GameController* opened = SDL_GameControllerOpen(event.cdevice.which);
+        if (game_controller_ == nullptr && SDL_IsGamepad(event.gdevice.which)) {
+            SDL_Gamepad* opened = SDL_OpenGamepad(event.gdevice.which);
             if (opened != nullptr) {
                 game_controller_ = opened;
-                SDL_Joystick* joy = SDL_GameControllerGetJoystick(opened);
-                gamepad_instance_id_ = (joy != nullptr) ? SDL_JoystickInstanceID(joy) : -1;
-                const char* raw_name = SDL_GameControllerName(opened);
+                gamepad_instance_id_ = SDL_GetGamepadID(opened);
+                const char* raw_name = SDL_GetGamepadName(opened);
                 gamepad_.set_connected(true, raw_name != nullptr ? std::string(raw_name) : std::string("Gamepad"));
                 gamepad_.set_picture_size(picture_.w, picture_.h);
                 gamepad_.sync_cursor(mouse_screen_x_, mouse_screen_y_);
@@ -122,12 +123,12 @@ void Application::handle_gamepad_device_event(const SDL_Event& event) {
         }
         return;
     }
-    if (event.type == SDL_CONTROLLERDEVICEREMOVED) {
-        if (game_controller_ != nullptr && event.cdevice.which == gamepad_instance_id_) {
+    if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
+        if (game_controller_ != nullptr && event.gdevice.which == gamepad_instance_id_) {
             cancel_gamepad_holds();
-            SDL_GameControllerClose(game_controller_);
+            SDL_CloseGamepad(game_controller_);
             game_controller_ = nullptr;
-            gamepad_instance_id_ = -1;
+            gamepad_instance_id_ = 0;
 #ifdef __EMSCRIPTEN__
             if (virtual_gamepad_active_) return;
 #endif
@@ -212,16 +213,16 @@ void Application::feed_gamepad_snapshot(const GamepadInputSnapshot& snap, float 
 }
 
 void Application::dispatch_gamepad_action(const GamepadAction& action) {
-    const Uint32 now = SDL_GetTicks();
+    const Uint64 now = SDL_GetTicksNS();   // (SDL3 event timestamps: nanoseconds)
     const Uint32 win_id = (window_ != nullptr) ? SDL_GetWindowID(window_) : 0u;
 
     const auto send_mouse_motion = [&](int32_t x, int32_t y) {
         SDL_Event ev{};
-        ev.type = SDL_MOUSEMOTION;
+        ev.type = SDL_EVENT_MOUSE_MOTION;
         ev.motion.timestamp = now;
         ev.motion.windowID = win_id;
-        ev.motion.x = x;
-        ev.motion.y = y;
+        ev.motion.x = static_cast<float>(x);
+        ev.motion.y = static_cast<float>(y);
         ev.motion.state = (gamepad_.left_held() ? SDL_BUTTON_LMASK : 0u) |
                           (gamepad_.right_held() ? SDL_BUTTON_RMASK : 0u);
         mouse_screen_x_ = x;
@@ -252,10 +253,10 @@ void Application::dispatch_gamepad_action(const GamepadAction& action) {
         ev.button.timestamp = now;
         ev.button.windowID = win_id;
         ev.button.button = button;
-        ev.button.state = (type == SDL_MOUSEBUTTONDOWN) ? SDL_PRESSED : SDL_RELEASED;
+        ev.button.down = (type == SDL_EVENT_MOUSE_BUTTON_DOWN);
         ev.button.clicks = 1;
-        ev.button.x = x;
-        ev.button.y = y;
+        ev.button.x = static_cast<float>(x);
+        ev.button.y = static_cast<float>(y);
         mouse_screen_x_ = x;
         mouse_screen_y_ = y;
         mouse_has_moved_ = true;
@@ -264,12 +265,12 @@ void Application::dispatch_gamepad_action(const GamepadAction& action) {
         touch_pointer_lifted_ = false;
         if (feed_game_menu_panel(ev)) return;
         if (state_ == AppState::Loading) {
-            if (type == SDL_MOUSEBUTTONDOWN) finish_loading();
+            if (type == SDL_EVENT_MOUSE_BUTTON_DOWN) finish_loading();
             return;
         }
         if (state_ == AppState::QuickHelp) {
             if (button == SDL_BUTTON_LEFT) {
-                if (type == SDL_MOUSEBUTTONDOWN) quick_help_press(x, y);
+                if (type == SDL_EVENT_MOUSE_BUTTON_DOWN) quick_help_press(x, y);
                 else quick_help_release(x, y);
             }
             return;
@@ -285,7 +286,7 @@ void Application::dispatch_gamepad_action(const GamepadAction& action) {
         if (state_ == AppState::MapSelect) {
             if (launch_sync_active()) handle_launch_sync_3d_event(ev);
             else if (use_ui_3d()) handle_map_select_3d_event(ev);
-            else if (type == SDL_MOUSEBUTTONDOWN) map_select_.handle_mouse_down(x, y, button);
+            else if (type == SDL_EVENT_MOUSE_BUTTON_DOWN) map_select_.handle_mouse_down(x, y, button);
             else map_select_.handle_mouse_up(x, y, button);
             return;
         }
@@ -296,13 +297,13 @@ void Application::dispatch_gamepad_action(const GamepadAction& action) {
 
     const auto send_key = [&](SDL_Keycode sym, uint16_t mod = 0u) {
         SDL_Event ev{};
-        ev.type = SDL_KEYDOWN;
+        ev.type = SDL_EVENT_KEY_DOWN;
         ev.key.timestamp = now;
         ev.key.windowID = win_id;
-        ev.key.state = SDL_PRESSED;
+        ev.key.down = true;
         ev.key.repeat = 0;
-        ev.key.keysym.sym = sym;
-        ev.key.keysym.mod = mod;
+        ev.key.key = sym;
+        ev.key.mod = mod;
         if (feed_game_menu_panel(ev)) return;
         if (state_ == AppState::Loading) {
             finish_loading();
@@ -334,10 +335,10 @@ void Application::dispatch_gamepad_action(const GamepadAction& action) {
     const auto send_hotkey = [&](HotkeyAction action_id) {
         const HotkeyChord chord = hotkeys_.get(action_id);
         if (!chord.valid()) return;
-        const uint16_t mod = static_cast<uint16_t>((chord.ctrl ? KMOD_CTRL : 0) |
-                                                   (chord.alt ? KMOD_ALT : 0) |
-                                                   (chord.shift ? KMOD_SHIFT : 0));
-        send_key(chord.key, mod);
+        const uint16_t mod = static_cast<uint16_t>((chord.ctrl ? SDL_KMOD_CTRL : 0) |
+                                                   (chord.alt ? SDL_KMOD_ALT : 0) |
+                                                   (chord.shift ? SDL_KMOD_SHIFT : 0));
+        send_key(static_cast<SDL_Keycode>(chord.key), mod);
     };
 
     switch (action.kind) {
@@ -357,28 +358,28 @@ void Application::dispatch_gamepad_action(const GamepadAction& action) {
 
         case GamepadActionKind::LeftDown:
             if (state_ == AppState::Playing && opening_fly_in_.active()) interrupt_opening_fly_in();
-            send_mouse_button(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, action.x, action.y);
+            send_mouse_button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, action.x, action.y);
             break;
 
         case GamepadActionKind::LeftUp:
-            send_mouse_button(SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, action.x, action.y);
+            send_mouse_button(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, action.x, action.y);
             break;
 
         case GamepadActionKind::RightDown:
             if (state_ == AppState::Playing && opening_fly_in_.active()) interrupt_opening_fly_in();
-            send_mouse_button(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, action.x, action.y);
+            send_mouse_button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT, action.x, action.y);
             break;
 
         case GamepadActionKind::RightUp:
-            send_mouse_button(SDL_MOUSEBUTTONUP, SDL_BUTTON_RIGHT, action.x, action.y);
+            send_mouse_button(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_RIGHT, action.x, action.y);
             break;
 
         case GamepadActionKind::SpecialAbility:
             if (state_ == AppState::Playing && !scorecard_.is_open()) {
                 if (opening_fly_in_.active()) interrupt_opening_fly_in();
                 send_mouse_motion(action.x, action.y);
-                send_mouse_button(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, action.x, action.y);
-                send_mouse_button(SDL_MOUSEBUTTONUP, SDL_BUTTON_RIGHT, action.x, action.y);
+                send_mouse_button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT, action.x, action.y);
+                send_mouse_button(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_RIGHT, action.x, action.y);
             }
             break;
 
@@ -428,7 +429,7 @@ void Application::dispatch_gamepad_action(const GamepadAction& action) {
             if (state_ == AppState::Playing && !scorecard_.is_open() && !hud_.view_only() &&
                 (!hud_.is_modal_open() || hud_.countdown_takes_camera())) {
                 if (!hud_.is_quick_ping_armed()) hud_.toggle_quick_ping();
-                send_mouse_button(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, action.x, action.y);
+                send_mouse_button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, action.x, action.y);
             }
             break;
 
@@ -456,8 +457,8 @@ void Application::dispatch_gamepad_action(const GamepadAction& action) {
 
         case GamepadActionKind::Confirm:
             if (state_ == AppState::StartMenu && !(menu_panel_ && menu_panel_->is_open())) {
-                send_mouse_button(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, action.x, action.y);
-                send_mouse_button(SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, action.x, action.y);
+                send_mouse_button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, action.x, action.y);
+                send_mouse_button(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, action.x, action.y);
             } else {
                 send_key(SDLK_RETURN);
             }
@@ -492,7 +493,7 @@ void Application::dispatch_gamepad_action(const GamepadAction& action) {
         case GamepadActionKind::MenuTabPrev:
             if (menu_panel_ && menu_panel_->is_open()) send_key(SDLK_UP);
             else if (scorecard_.is_open()) send_key(SDLK_LEFT);
-            else send_key(SDLK_TAB, KMOD_SHIFT);
+            else send_key(SDLK_TAB, SDL_KMOD_SHIFT);
             break;
 
         case GamepadActionKind::MenuTabNext:

@@ -1,4 +1,5 @@
 #include "ants_app/application.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_app/app_icon.hpp"
 #include "ants_app/net_overlay.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
@@ -132,21 +133,14 @@ bool Application::init(const ApplicationConfig& config) {
     const bool local_seats = local_bots || game_for_one();                       // the seats were chosen: you and the bots, or you alone (--alone); every other seat has no colony
     local_roster_ = local_seats ? bot_roster(own_seat) : uint8_t{0x0F};
 
-    // 1. Initialize SDL2
-    uint32_t sdl_flags = SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER;
+    // 1. Initialize SDL
+    SDL_InitFlags sdl_flags = SDL_INIT_VIDEO | SDL_INIT_AUDIO;   // (SDL3's timers need no init flag)
     if (config_.headless) {
-#ifdef SDL_HINT_VIDEODRIVER
-        SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
-#else
-        SDL_SetHint("SDL_VIDEODRIVER", "dummy");
-#endif
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     }
 #if defined(_WIN32)
-    // Declare Per-Monitor-V2 DPI awareness on Windows before SDL_Init so SDL_GetDesktopDisplayMode
-    // reports true physical resolution (e.g. 2560x1600 instead of 125%-virtualized 2048x1280).
-    if (!config_.headless) {
-        SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
-    }
+    // (SDL3 declares Per-Monitor-V2 DPI awareness itself, so SDL_GetDesktopDisplayMode reports the true physical resolution: 2560x1600, not a
+    // 125%-virtualized 2048x1280; SDL2 needed SDL_HINT_WINDOWS_DPI_AWARENESS for it)
 #endif
 
     // Several games on one screen: the click that activates a window is also a click in it (the first click on a background window is not lost)
@@ -158,7 +152,7 @@ bool Application::init(const ApplicationConfig& config) {
     // SDL's highest priority: an environment variable SDL_TOUCH_MOUSE_EVENTS=1 would beat an ordinary SDL_SetHint, and the fingers would reach the game twice.
     SDL_SetHintWithPriority(SDL_HINT_TOUCH_MOUSE_EVENTS, "0", SDL_HINT_OVERRIDE);
 
-    if (SDL_Init(sdl_flags) != 0) {
+    if (!SDL_Init(sdl_flags)) {
         std::cerr << "[Application] SDL_Init Error: " << SDL_GetError() << std::endl;
         return false;
     }
@@ -274,27 +268,30 @@ bool Application::init(const ApplicationConfig& config) {
     make_rejoin_store();
 
     // 6 & 7. Create Desktop Window and Initialize Renderer (with automatic fallback from Gl2dBackend to Sdl2dBackend)
-    uint32_t base_win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+    SDL_WindowFlags base_win_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;   // (SDL3 windows are shown unless SDL_WINDOW_HIDDEN)
 #if !defined(__EMSCRIPTEN__)
     if (config_.fullscreen && display_mode_ == game_menu::DisplayMode::Borderless) {
-        base_win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+        base_win_flags |= SDL_WINDOW_FULLSCREEN;   // borderless: no fullscreen display mode is set on the window (sdl_platform.hpp)
     }
 #endif
     if (config_.headless)   base_win_flags = SDL_WINDOW_HIDDEN;
 
     window_created_ = initial_window_rect();                 // (the shape of the picture that it will show: no frame is ever shown in another shape)
     auto create_window_and_renderer = [&](bool use_gl) -> bool {
-        uint32_t win_flags = base_win_flags;
+        SDL_WindowFlags win_flags = base_win_flags;
         if (use_gl) {
             Gl2dBackend::configure_gl_attributes();
             win_flags |= SDL_WINDOW_OPENGL;
         }
-        window_ = SDL_CreateWindow(
-            config_.title.c_str(),
-            window_created_.x, window_created_.y,
-            window_created_.w, window_created_.h,
-            win_flags
-        );
+        const SDL_PropertiesID window_props = SDL_CreateProperties();
+        SDL_SetStringProperty(window_props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, config_.title.c_str());
+        SDL_SetNumberProperty(window_props, SDL_PROP_WINDOW_CREATE_X_NUMBER, window_created_.x);
+        SDL_SetNumberProperty(window_props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, window_created_.y);
+        SDL_SetNumberProperty(window_props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, window_created_.w);
+        SDL_SetNumberProperty(window_props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, window_created_.h);
+        SDL_SetNumberProperty(window_props, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, static_cast<Sint64>(win_flags));
+        window_ = SDL_CreateWindowWithProperties(window_props);
+        SDL_DestroyProperties(window_props);
         if (!window_) {
             return false;
         }
@@ -324,7 +321,7 @@ bool Application::init(const ApplicationConfig& config) {
             pointer_outside_ = SDL_GetMouseFocus() != window_;
             pointer_left_explicitly_ = false;
             touch_pointer_lifted_ = false;
-            if (SDL_ShowCursor(SDL_QUERY) != SDL_ENABLE) SDL_ShowCursor(SDL_ENABLE);
+            if (!SDL_CursorVisible()) SDL_ShowCursor();
         }
 
         renderer_ = std::make_unique<Renderer>();
@@ -516,7 +513,7 @@ bool Application::init(const ApplicationConfig& config) {
     if (config_.local_player_id < 4) {
         set_local_player(config_.local_player_id);
     }
-    SDL_StartTextInput();
+    if (window_) SDL_StartTextInput(window_);
     map_select_.set_on_start([this](const std::string& map_path) {
         if (network_active()) net_start_from_setup(map_path);
         else start_game(map_path);
@@ -1286,17 +1283,17 @@ int32_t Application::active_display_refresh_hz() const noexcept {
 #else
     if (window_ == nullptr || config_.headless) return FramePacingPolicy::kDefaultRefreshHz;
     SDL_DisplayMode dm{};
-    const int display = SDL_GetWindowDisplayIndex(window_);
+    const int display = sdl::window_display_index(window_);
     if (display >= 0) {
-        if (SDL_GetCurrentDisplayMode(display, &dm) == 0 && dm.refresh_rate > 0) {
+        if (sdl::current_display_mode(display, &dm) && dm.refresh_rate > 0) {
             return static_cast<int32_t>(dm.refresh_rate);
         }
-        if (SDL_GetDesktopDisplayMode(display, &dm) == 0 && dm.refresh_rate > 0) {
+        if (sdl::desktop_display_mode(display, &dm) && dm.refresh_rate > 0) {
             return static_cast<int32_t>(dm.refresh_rate);
         }
     }
-    if (SDL_GetWindowDisplayMode(window_, &dm) == 0 && dm.refresh_rate > 0) {
-        return static_cast<int32_t>(dm.refresh_rate);
+    if (const SDL_DisplayMode* fm = SDL_GetWindowFullscreenMode(window_); fm != nullptr && fm->refresh_rate > 0) {
+        return static_cast<int32_t>(fm->refresh_rate);
     }
     return FramePacingPolicy::kDefaultRefreshHz;
 #endif

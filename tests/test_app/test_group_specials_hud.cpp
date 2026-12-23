@@ -334,12 +334,12 @@ int main(int argc, char* argv[]) {
         f.look_at(20, 20);
 
         // Shift+Right-Drag 2x2 area (20..21, 20..21).
-        f.hud.handle_mouse_down(f.tile_sx(20), f.tile_sy(20), SDL_BUTTON_RIGHT, f.sim, f.cam, KMOD_LSHIFT);
+        f.hud.handle_mouse_down(f.tile_sx(20), f.tile_sy(20), SDL_BUTTON_RIGHT, f.sim, f.cam, SDL_KMOD_LSHIFT);
         f.hud.handle_mouse_motion(f.tile_sx(21), f.tile_sy(21), f.sim, f.cam);
         ASSERT_TRUE(f.hud.is_special_painting());
         ASSERT_EQ(f.hud.special_paint().shape(), PaintShape::FilledRect);
         ASSERT_EQ(f.hud.special_paint().preview_tiles().size(), 4u);
-        f.hud.handle_mouse_up(f.tile_sx(21), f.tile_sy(21), SDL_BUTTON_RIGHT, f.sim, f.cam, KMOD_LSHIFT);
+        f.hud.handle_mouse_up(f.tile_sx(21), f.tile_sy(21), SDL_BUTTON_RIGHT, f.sim, f.cam, SDL_KMOD_LSHIFT);
 
         auto all_planted = [&]() {
             return f.sim.has_bomb_at(TileCoord{20, 20}) &&
@@ -364,12 +364,12 @@ int main(int argc, char* argv[]) {
         f.sink.commands.clear();
 
         // 4 non-adjacent Shift+Right-Clicks with 2 Fire Ants.
-        f.click_tile(18, 19, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
+        f.click_tile(18, 19, SDL_BUTTON_RIGHT, SDL_KMOD_LSHIFT);
         ASSERT_EQ(f.sink.commands.size(), 1u);
-        f.click_tile(22, 19, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
+        f.click_tile(22, 19, SDL_BUTTON_RIGHT, SDL_KMOD_LSHIFT);
         ASSERT_EQ(f.sink.commands.size(), 2u);
-        f.click_tile(18, 17, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
-        f.click_tile(22, 17, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
+        f.click_tile(18, 17, SDL_BUTTON_RIGHT, SDL_KMOD_LSHIFT);
+        f.click_tile(22, 17, SDL_BUTTON_RIGHT, SDL_KMOD_LSHIFT);
         ASSERT_EQ(f.hud.special_queue().job_count(), 1u);
         ASSERT_EQ(f.hud.special_queue().pending_tile_count(), 4u);
 

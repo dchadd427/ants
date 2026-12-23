@@ -745,12 +745,12 @@ void run_room_chat_ui_tests() {
         Application& app = d.app;
         ASSERT_TRUE(app.room_chat_available() && !app.room_chat().is_open());
         // the keys that must not open it
-        app.room_key_down(SDLK_t, KMOD_CTRL, false);
-        app.room_key_down(SDLK_t, KMOD_GUI, false);
-        app.room_key_down(SDLK_t, 0, true);                                                   // a held key's repeat
+        app.room_key_down(SDLK_T, SDL_KMOD_CTRL, false);
+        app.room_key_down(SDLK_T, SDL_KMOD_GUI, false);
+        app.room_key_down(SDLK_T, 0, true);                                                   // a held key's repeat
         ASSERT_FALSE(app.room_chat().is_open());
         // T opens it, and the text event of the same key press is not the first letter
-        app.room_key_down(SDLK_t, 0, false);
+        app.room_key_down(SDLK_T, 0, false);
         ASSERT_TRUE(app.room_chat().is_open());
         app.room_text_input("t");
         ASSERT_EQ(app.room_chat().text(), std::string());
@@ -759,7 +759,7 @@ void run_room_chat_ui_tests() {
         d.hall.step(30);
         ASSERT_TRUE(app.map_select().room().status_input && app.map_select().room().status_prefix == "Say: " && app.map_select().room().status == "hello bob");   // the status line shows the line, typed (the screen draws the prompt, the end and a caret that blinks)
         // the screen's keys do nothing while the line is typed: not START (S), not Leave (Q, X), not the map (the arrows), and they are not typed either
-        for (const SDL_Keycode k : {SDLK_s, SDLK_q, SDLK_x, SDLK_UP, SDLK_DOWN}) app.room_key_down(k, 0, false);
+        for (const SDL_Keycode k : {SDLK_S, SDLK_Q, SDLK_X, SDLK_UP, SDLK_DOWN}) app.room_key_down(k, 0, false);
         d.hall.step(600);
         ASSERT_TRUE(app.room_chat().is_open() && app.room_chat().text() == "hello bob");
         ASSERT_TRUE(!app.map_select().is_locked() && app.state() == AppState::MapSelect && app.is_running() && app.network_active());
@@ -784,7 +784,7 @@ void run_room_chat_ui_tests() {
         app.room_text_input("never sent");
         app.room_key_down(SDLK_BACKSPACE, 0, false);
         ASSERT_EQ(app.room_chat().text(), std::string("never sen"));
-        app.room_key_down(SDLK_BACKSPACE, KMOD_CTRL, false);                                  // Ctrl / Cmd with Backspace clears the line
+        app.room_key_down(SDLK_BACKSPACE, SDL_KMOD_CTRL, false);                                  // Ctrl / Cmd with Backspace clears the line
         ASSERT_EQ(app.room_chat().text(), std::string());
         app.room_text_input("x");
         app.room_key_down(SDLK_ESCAPE, 0, false);
@@ -792,14 +792,14 @@ void run_room_chat_ui_tests() {
         d.hall.step(300);
         ASSERT_EQ(d.bob.net.pregame_chat().size(), size_t{1});                                // nothing was sent
         // an empty line sends nothing and is no START
-        app.room_key_down(SDLK_t, 0, false);
+        app.room_key_down(SDLK_T, 0, false);
         app.room_text_input("t");
         app.room_key_down(SDLK_RETURN, 0, false);
         ASSERT_FALSE(app.room_chat().is_open());
         d.hall.step(400);
         ASSERT_TRUE(d.bob.net.pregame_chat().size() == 1 && !app.map_select().is_locked() && d.server.status("CHATUI-1").state == server::RoomState::Waiting);
         // printable ASCII only, at most 100 characters; the status line shows the end of a long line
-        app.room_key_down(SDLK_t, 0, false);
+        app.room_key_down(SDLK_T, 0, false);
         app.room_text_input("t");
         app.room_text_input(std::string("a\x01\x7f") + "b" + "\xC3\xA9" + "c");
         ASSERT_EQ(app.room_chat().text(), std::string("abc"));
@@ -812,7 +812,7 @@ void run_room_chat_ui_tests() {
         app.room_key_down(SDLK_ESCAPE, 0, false);
         // the screen has its keys back (START's after the guard of 400 ms, N5.53): S starts the match for both
         d.hall.step(450);
-        app.room_key_down(SDLK_s, 0, false);
+        app.room_key_down(SDLK_S, 0, false);
         ASSERT_TRUE(d.hall.until([&]() { return app.state() == AppState::Playing && d.bob.net.phase() == net::NetGame::Phase::Playing; }, 15000));
         ASSERT_EQ(app.sim().roster_mask(), 0x03);
         app.quit();
@@ -823,7 +823,7 @@ void run_room_chat_ui_tests() {
             Application local;
             ASSERT_TRUE(local.init(headless_config()));
             ASSERT_FALSE(local.room_chat_available());
-            local.room_key_down(SDLK_t, 0, false);
+            local.room_key_down(SDLK_T, 0, false);
             ASSERT_FALSE(local.room_chat().is_open());
             ASSERT_FALSE(local.room_mouse_down(MapSelectScreen::LABEL_X + 5, MapSelectScreen::STATUS_Y + 5, SDL_BUTTON_LEFT));
             local.quit();
@@ -840,30 +840,30 @@ void run_room_chat_ui_tests() {
         // the keyboard, as SDL delivers it: the key press and then the text of the same key, in one batch of events
         SDL_Event t_key;
         std::memset(&t_key, 0, sizeof(t_key));
-        t_key.type = SDL_KEYDOWN;
-        t_key.key.keysym.sym = SDLK_t;
+        t_key.type = SDL_EVENT_KEY_DOWN;
+        t_key.key.key = SDLK_T;
         push(t_key);
         SDL_Event t_text;
         std::memset(&t_text, 0, sizeof(t_text));
-        t_text.type = SDL_TEXTINPUT;
-        std::snprintf(t_text.text.text, sizeof(t_text.text.text), "t");
+        t_text.type = SDL_EVENT_TEXT_INPUT;
+        t_text.text.text = "t";
         push(t_text);
         SDL_Event hi;
         std::memset(&hi, 0, sizeof(hi));
-        hi.type = SDL_TEXTINPUT;
-        std::snprintf(hi.text.text, sizeof(hi.text.text), "hi");
+        hi.type = SDL_EVENT_TEXT_INPUT;
+        hi.text.text = "hi";
         push(hi);
         app.run_frame_with_delta(0.016f);
         ASSERT_TRUE(app.room_chat().is_open());
         ASSERT_EQ(app.room_chat().text(), std::string("hi"));                                 // the T of the key is not in it (the frame took all three events)
         SDL_Event s_key = t_key;
-        s_key.key.keysym.sym = SDLK_s;
+        s_key.key.key = SDLK_S;
         push(s_key);                                                                          // an S while the line is typed: not a START
         app.run_frame_with_delta(0.016f);
         d.hall.step(500);
         ASSERT_TRUE(app.room_chat().is_open() && !app.map_select().is_locked() && d.server.status("CHATUI-2").state == server::RoomState::Waiting);
         SDL_Event enter = t_key;
-        enter.key.keysym.sym = SDLK_RETURN;
+        enter.key.key = SDLK_RETURN;
         push(enter);
         app.run_frame_with_delta(0.016f);
         ASSERT_FALSE(app.room_chat().is_open());
@@ -872,19 +872,19 @@ void run_room_chat_ui_tests() {
         // the mouse: a click on the status line (motion, press and release, as the window queues them)
         SDL_Event motion;
         std::memset(&motion, 0, sizeof(motion));
-        motion.type = SDL_MOUSEMOTION;
+        motion.type = SDL_EVENT_MOUSE_MOTION;
         motion.motion.x = MapSelectScreen::LABEL_X + 20;
         motion.motion.y = MapSelectScreen::STATUS_Y + 10;
         push(motion);
         SDL_Event press = motion;
-        press.type = SDL_MOUSEBUTTONDOWN;
+        press.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
         press.button.x = motion.motion.x;
         press.button.y = motion.motion.y;
         press.button.button = SDL_BUTTON_LEFT;
         press.button.clicks = 1;
         push(press);
         SDL_Event release = press;
-        release.type = SDL_MOUSEBUTTONUP;
+        release.type = SDL_EVENT_MOUSE_BUTTON_UP;
         push(release);
         app.run_frame_with_delta(0.016f);
         ASSERT_TRUE(app.room_chat().is_open());
@@ -898,7 +898,7 @@ void run_room_chat_ui_tests() {
         ASSERT_TRUE(d.hall.until([&]() { return app.state() == AppState::Playing && d.bob.net.phase() == net::NetGame::Phase::Playing; }, 15000));
         ASSERT_FALSE(app.room_chat().is_open());
         ASSERT_FALSE(app.room_chat_available());                                              // (a match has its own chat: the HUD's)
-        app.room_key_down(SDLK_t, 0, false);
+        app.room_key_down(SDLK_T, 0, false);
         ASSERT_FALSE(app.room_chat().is_open());
         app.quit();
     } TEST_END();
@@ -918,7 +918,7 @@ void run_room_chat_ui_tests() {
         ASSERT_TRUE(bob.net.join("127.0.0.1", server.port(), "Bob", 255, "CHATUI-3"));
         ASSERT_TRUE(hall.until([&]() { return bob.net.phase() == net::NetGame::Phase::Room && app.net()->room().slots[1].rtt_ms != net::kRttUnknown; }, 8000));
         hall.step(700);
-        app.room_key_down(SDLK_t, 0, false);
+        app.room_key_down(SDLK_T, 0, false);
         app.room_text_input("t");
         app.room_text_input("ready when you are");
         app.room_key_down(SDLK_RETURN, 0, false);
@@ -927,7 +927,7 @@ void run_room_chat_ui_tests() {
         ASSERT_TRUE(hall.until([&]() { return app.net()->pregame_chat().size() == 2; }, 8000));
         ASSERT_EQ(lines(app.net()->pregame_chat()), (std::vector<std::string>{"0|Leader|ready when you are", "1|Bob|one moment"}));
         hall.step(450);                                                                       // (START's guard after the input closed: N5.53)
-        app.room_key_down(SDLK_s, 0, false);
+        app.room_key_down(SDLK_S, 0, false);
         ASSERT_TRUE(hall.until([&]() { return app.state() == AppState::Playing && bob.net.phase() == net::NetGame::Phase::Playing; }, 15000));
         const std::string log = app.hud().chat_transcript("t");
         const size_t first = log.find("Leader: ready when you are\n");
@@ -956,7 +956,7 @@ void run_room_chat_ui_tests() {
         ASSERT_TRUE(cat.net.join("127.0.0.1", fog_server.port(), "Cat", 255, "CHATUI-4"));
         ASSERT_TRUE(fog_hall.until([&]() { return cat.net.phase() == net::NetGame::Phase::Room && fog_app.net()->room().slots[1].rtt_ms != net::kRttUnknown; }, 8000));
         fog_hall.step(700);
-        fog_app.room_key_down(SDLK_s, 0, false);
+        fog_app.room_key_down(SDLK_S, 0, false);
         ASSERT_TRUE(fog_hall.until([&]() { return fog_app.state() == AppState::Playing && cat.net.phase() == net::NetGame::Phase::Playing; }, 15000));
         ASSERT_TRUE(fog_app.net()->pregame_chat().empty());
         ASSERT_EQ(fog_app.hud().chat_transcript("t").find(net::kNoticeFillFog), std::string::npos);
@@ -1040,8 +1040,8 @@ void run_room_chat_ui_tests() {
     const auto push_key = [](SDL_Keycode sym, bool repeat) {
         SDL_Event e;
         std::memset(&e, 0, sizeof(e));
-        e.type = SDL_KEYDOWN;
-        e.key.keysym.sym = sym;
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key.key = sym;
         e.key.repeat = repeat ? 1 : 0;
         return SDL_PushEvent(&e) == 1;
     };
@@ -1049,8 +1049,8 @@ void run_room_chat_ui_tests() {
         SDL_Event e;
         std::memset(&e, 0, sizeof(e));
         e.type = type;
-        e.button.x = x;
-        e.button.y = y;
+        e.button.x = static_cast<float>(x);
+        e.button.y = static_cast<float>(y);
         e.button.button = SDL_BUTTON_LEFT;
         e.button.clicks = 1;
         return SDL_PushEvent(&e) == 1;
@@ -1073,7 +1073,7 @@ void run_room_chat_ui_tests() {
         const auto room_state = [&]() { return d.server.status("GUARD-1").state; };
         const auto still_waiting = [&]() { return room_state() == server::RoomState::Waiting && !app.map_select().is_locked() && app.state() == AppState::MapSelect; };
         // RP1: T, a line, Enter (it sends and closes), a second Enter 20 ms later
-        app.room_key_down(SDLK_t, 0, false);
+        app.room_key_down(SDLK_T, 0, false);
         app.room_text_input("t");
         app.room_text_input("hi bob");
         app.room_key_down(SDLK_RETURN, 0, false);
@@ -1084,15 +1084,15 @@ void run_room_chat_ui_tests() {
         ASSERT_TRUE(still_waiting());
         ASSERT_EQ(d.bob.net.pregame_chat().size(), size_t{1});                                 // (the line did go: the second Enter was no line and no START)
         // RP2: T, nothing typed, Enter (it closes, sends nothing), Enter
-        app.room_key_down(SDLK_t, 0, false);
+        app.room_key_down(SDLK_T, 0, false);
         app.room_text_input("t");
         app.room_key_down(SDLK_RETURN, 0, false);
         app.room_key_down(SDLK_RETURN, 0, false);
         d.hall.step(1500);
         ASSERT_TRUE(still_waiting());
         // RP4: Esc, then S (the habit of typing "ss"), and the other START keys, a repeat among them
-        for (const SDL_Keycode key : {SDLK_s, SDLK_RETURN, SDLK_KP_ENTER}) {
-            app.room_key_down(SDLK_t, 0, false);
+        for (const SDL_Keycode key : {SDLK_S, SDLK_RETURN, SDLK_KP_ENTER}) {
+            app.room_key_down(SDLK_T, 0, false);
             app.room_text_input("t");
             app.room_text_input("oops");
             app.room_key_down(SDLK_ESCAPE, 0, false);
@@ -1103,24 +1103,24 @@ void run_room_chat_ui_tests() {
         }
         ASSERT_EQ(d.bob.net.pregame_chat().size(), size_t{1});                                 // (nothing of "oops" was sent)
         // the other keys are not held back: Q leaves, but the map keys and the like are the screen's at once (here the Down key moves nothing for a leader, but it is not swallowed: T works at once)
-        app.room_key_down(SDLK_t, 0, false);
+        app.room_key_down(SDLK_T, 0, false);
         app.room_text_input("t");
         app.room_key_down(SDLK_ESCAPE, 0, false);
-        app.room_key_down(SDLK_t, 0, false);                                                    // T right after the closing opens it again
+        app.room_key_down(SDLK_T, 0, false);                                                    // T right after the closing opens it again
         ASSERT_TRUE(app.room_chat().is_open());
         app.room_key_down(SDLK_ESCAPE, 0, false);
         // a held Enter that was never a press starts nothing, now or later (the leader's screen)
         d.hall.step(450);
         for (int i = 0; i < 5; ++i) app.room_key_down(SDLK_RETURN, 0, true);
-        app.room_key_down(SDLK_s, 0, true);
+        app.room_key_down(SDLK_S, 0, true);
         d.hall.step(1000);
         ASSERT_TRUE(still_waiting());
-        for (const SDL_Keycode key : {SDLK_RETURN, SDLK_KP_ENTER, SDLK_s}) ASSERT_TRUE(push_key(key, true));      // the same through the window's own event loop: SDL says repeat
+        for (const SDL_Keycode key : {SDLK_RETURN, SDLK_KP_ENTER, SDLK_S}) ASSERT_TRUE(push_key(key, true));      // the same through the window's own event loop: SDL says repeat
         app.run_frame_with_delta(0.016f);
         d.hall.step(1000);
         ASSERT_TRUE(still_waiting());
         // the boundary: after Esc, 350 ms later the key is still held back, 450 ms after it is a fresh decision
-        app.room_key_down(SDLK_t, 0, false);
+        app.room_key_down(SDLK_T, 0, false);
         app.room_text_input("t");
         app.room_key_down(SDLK_ESCAPE, 0, false);
         d.hall.step(350);
@@ -1147,11 +1147,11 @@ void run_room_chat_ui_tests() {
             ASSERT_TRUE(duo.until([&]() { return host.net()->room().slots[1].state == net::SlotState::Client && host.net()->can_start() && host.room_chat_available(); }, 8000));
             duo.step(700);
             for (int i = 0; i < 5; ++i) host.room_key_down(SDLK_RETURN, 0, true);
-            host.room_key_down(SDLK_s, 0, true);
+            host.room_key_down(SDLK_S, 0, true);
             host.room_key_down(SDLK_KP_ENTER, 0, true);
             duo.step(1000);
             ASSERT_TRUE(host.state() == AppState::MapSelect && !host.map_select().is_locked() && guest.net.phase() == net::NetGame::Phase::Room);     // nothing started
-            host.room_key_down(SDLK_t, 0, false);                                                // the same guard on a LAN host: a line, Enter, Enter
+            host.room_key_down(SDLK_T, 0, false);                                                // the same guard on a LAN host: a line, Enter, Enter
             host.room_text_input("t");
             host.room_text_input("ready?");
             host.room_key_down(SDLK_RETURN, 0, false);
@@ -1172,7 +1172,7 @@ void run_room_chat_ui_tests() {
             local.quit();
         }
         {   // ... and so does the repeat of the keypad's Enter and of S; and a press starts it too
-            for (const SDL_Keycode key : {SDLK_KP_ENTER, SDLK_s}) {
+            for (const SDL_Keycode key : {SDLK_KP_ENTER, SDLK_S}) {
                 Application local;
                 ASSERT_TRUE(local.init(headless_config()));
                 local.room_key_down(key, 0, true);
@@ -1218,7 +1218,7 @@ void run_room_chat_ui_tests() {
         ASSERT_TRUE(app.room_mouse_up(line_x, line_y, SDL_BUTTON_LEFT));
         ASSERT_FALSE(app.room_chat().is_open());
         app.room_key_down(SDLK_RETURN, 0, false);
-        app.room_key_down(SDLK_s, 0, false);
+        app.room_key_down(SDLK_S, 0, false);
         d.hall.step(300);
         ASSERT_TRUE(quiet());
         d.hall.step(300);                                                                       // (more than 400 ms in all since the click: START keys are the screen's again, but not pressed here)
@@ -1246,7 +1246,7 @@ void run_room_chat_ui_tests() {
         app.map_select().handle_mouse_motion(sx, sy);
         app.map_select().handle_mouse_down(sx, sy, SDL_BUTTON_LEFT);
         ASSERT_TRUE(app.map_select().start_button().pressed());
-        app.room_key_down(SDLK_t, 0, false);
+        app.room_key_down(SDLK_T, 0, false);
         ASSERT_TRUE(app.room_chat().is_open());
         ASSERT_TRUE(app.room_mouse_up(sx, sy, SDL_BUTTON_LEFT));
         ASSERT_FALSE(app.map_select().start_button().pressed());
@@ -1255,12 +1255,12 @@ void run_room_chat_ui_tests() {
         app.room_key_down(SDLK_ESCAPE, 0, false);
         // the same through the window's own event loop (motion, press, release as SDL queues them): a click on START with the input open starts nothing
         SDL_Delay(600);                                                                         // (the double-click time of the click that closed the input before is over: its rest is not this click, N5.73)
-        ASSERT_TRUE(push_button(SDL_MOUSEBUTTONDOWN, line_x, line_y));
-        ASSERT_TRUE(push_button(SDL_MOUSEBUTTONUP, line_x, line_y));
+        ASSERT_TRUE(push_button(SDL_EVENT_MOUSE_BUTTON_DOWN, line_x, line_y));
+        ASSERT_TRUE(push_button(SDL_EVENT_MOUSE_BUTTON_UP, line_x, line_y));
         app.run_frame_with_delta(0.016f);
         ASSERT_TRUE(app.room_chat().is_open());
-        ASSERT_TRUE(push_button(SDL_MOUSEBUTTONDOWN, sx, sy));
-        ASSERT_TRUE(push_button(SDL_MOUSEBUTTONUP, sx, sy));
+        ASSERT_TRUE(push_button(SDL_EVENT_MOUSE_BUTTON_DOWN, sx, sy));
+        ASSERT_TRUE(push_button(SDL_EVENT_MOUSE_BUTTON_UP, sx, sy));
         app.run_frame_with_delta(0.016f);
         ASSERT_FALSE(app.room_chat().is_open());
         d.hall.step(1500);
@@ -1268,8 +1268,8 @@ void run_room_chat_ui_tests() {
         // and with the input closed the same click is START: the match begins (the mouse has no guard: a click is a decision; only the rest of the click that closed the input is not one, N5.73:
         // a click after its double-click time is)
         SDL_Delay(600);
-        ASSERT_TRUE(push_button(SDL_MOUSEBUTTONDOWN, sx, sy));
-        ASSERT_TRUE(push_button(SDL_MOUSEBUTTONUP, sx, sy));
+        ASSERT_TRUE(push_button(SDL_EVENT_MOUSE_BUTTON_DOWN, sx, sy));
+        ASSERT_TRUE(push_button(SDL_EVENT_MOUSE_BUTTON_UP, sx, sy));
         app.run_frame_with_delta(0.016f);
         ASSERT_TRUE(d.hall.until([&]() { return app.state() == AppState::Playing && d.bob.net.phase() == net::NetGame::Phase::Playing; }, 15000));
         app.quit();
@@ -1299,7 +1299,7 @@ void run_room_chat_ui_tests() {
         ASSERT_TRUE(cat.net.chat("Cat here"));
         ASSERT_TRUE(hall.until([&]() { return app.net()->pregame_chat().size() == 2; }, 8000));
         hall.step(700);
-        app.room_key_down(SDLK_s, 0, false);
+        app.room_key_down(SDLK_S, 0, false);
         ASSERT_TRUE(hall.until([&]() { return app.state() == AppState::Playing && cat.net.phase() == net::NetGame::Phase::Playing; }, 15000));
         ASSERT_EQ(app.sim().get_player_name(1), std::string("Cat"));                         // (the seat has another player now)
         const std::string log = app.hud().chat_transcript("t");
@@ -1376,11 +1376,11 @@ void run_room_chat_ui_tests() {
         ASSERT_TRUE(open_room(d, "LOAD-1"));
         Application& app = d.app;
         d.bob.hold_report = true;                                                             // Bob loads the map and does not report: the room stays in Loading
-        app.room_key_down(SDLK_s, 0, false);
+        app.room_key_down(SDLK_S, 0, false);
         ASSERT_TRUE(d.hall.until([&]() { return d.bob.report_pending; }, 8000));
         ASSERT_TRUE(d.hall.until([&]() { return app.net()->phase() == net::NetGame::Phase::Loading; }, 8000));
         ASSERT_TRUE(app.state() == AppState::MapSelect && app.room_chat_available());
-        app.room_key_down(SDLK_t, 0, false);
+        app.room_key_down(SDLK_T, 0, false);
         ASSERT_TRUE(app.room_chat().is_open());
         app.room_text_input("t");
         app.room_text_input("loading, loading");

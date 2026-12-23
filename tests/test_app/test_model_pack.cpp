@@ -6,7 +6,7 @@
 //   - glTF 2.0 (.glb) rigid-node merger, extras.team_slot tagging, RGBA32F pose texture baker,
 //     and root-bone XZ translation stripping (preserving vertical Y lift & rotation)
 //   - Optional live verification of local assets/models_3d/ packs when present.
-// Runs cleanly under SDL_VIDEODRIVER=dummy.
+// Runs cleanly under SDL_VIDEO_DRIVER=dummy.
 
 #include "ants_app/render3d/gl_shader.hpp"
 #include "ants_app/render3d/gltf_asset.hpp"

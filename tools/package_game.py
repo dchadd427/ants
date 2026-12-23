@@ -1136,7 +1136,7 @@ def check(args) -> int:
             raise PackageError("%s: %s" % (archive.name, "; ".join(problems)))
         elsewhere = Path(work) / "elsewhere"
         elsewhere.mkdir()
-        env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+        env = dict(os.environ, SDL_VIDEO_DRIVER="dummy", SDL_AUDIO_DRIVER="dummy")
         before = snapshot(folder)
         said = subprocess.run([str(program), "--version"], capture_output=True, text=True, cwd=elsewhere, env=env, timeout=120)
         print(said.stdout.strip())

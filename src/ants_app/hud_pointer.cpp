@@ -52,7 +52,7 @@ bool HUD::is_ant_selected(uint32_t id) const noexcept {
 }
 
 bool HUD::is_shift_held() const noexcept {
-    return shift_held_ || ((static_cast<uint16_t>(SDL_GetModState()) & KMOD_SHIFT) != 0);
+    return shift_held_ || ((static_cast<uint16_t>(SDL_GetModState()) & SDL_KMOD_SHIFT) != 0);
 }
 
 
@@ -303,7 +303,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
             right_press_x_ = x;
             right_press_y_ = y;
             right_capture_ = over_map(x, y) ? 1 : 0;
-            right_press_shift_ = is_shift_held() || (mod & KMOD_SHIFT) != 0;
+            right_press_shift_ = is_shift_held() || (mod & SDL_KMOD_SHIFT) != 0;
             special_paint_.reset();
             if (right_capture_ == 1 && !view_only_ && edit_at_pointer()) return true;
             if (right_capture_ == 1 && !view_only_ && over_ground(x, y, camera, sim.grid())) {
@@ -354,7 +354,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
         right_press_x_ = x;
         right_press_y_ = y;
         right_capture_ = over_minimap(x, y) ? 2 : (over_map(x, y) ? 1 : 0);
-        right_press_shift_ = is_shift_held() || (mod & KMOD_SHIFT) != 0;
+        right_press_shift_ = is_shift_held() || (mod & SDL_KMOD_SHIFT) != 0;
         special_paint_.reset();
         if (right_capture_ == 1 && !view_only_ && edit_at_pointer()) return true;
         if (right_capture_ == 1 && !view_only_ && over_ground(x, y, camera, sim.grid())) {
@@ -609,13 +609,13 @@ bool HUD::handle_mouse_up(int32_t x, int32_t y, uint8_t button,
             return was_view_click || over_map(x, y);
         }
         view_only_pressed_ = false;
-        if (!in_strip) pointer_release(sim, camera, x, y, is_shift_held() || (mod & KMOD_SHIFT) != 0);
+        if (!in_strip) pointer_release(sim, camera, x, y, is_shift_held() || (mod & SDL_KMOD_SHIFT) != 0);
         is_dragging_ = false;
         return was_dragging || over_map(x, y);
     }
     if (right) {
         const int capture = right_capture_;
-        const bool paint_shift = right_press_shift_ || is_shift_held() || (mod & KMOD_SHIFT) != 0;
+        const bool paint_shift = right_press_shift_ || is_shift_held() || (mod & SDL_KMOD_SHIFT) != 0;
         if (capture == 1 && special_paint_.armed() && !view_only_ && over_ground(x, y, camera, sim.grid())) {
             const LayoutRect view = layout_.view();
             const sim::TileCoord release_tile{

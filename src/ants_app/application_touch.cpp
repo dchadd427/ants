@@ -1,5 +1,5 @@
 // Touch controls in the application (touch_control.hpp is the model): the fingers of a touch screen in, the mouse events and the pan and zoom of the map view out. SDL's own touch-to-mouse
-// emulation is off (Application::init), so every finger comes here as SDL_FINGERDOWN / SDL_FINGERMOTION / SDL_FINGERUP, in coordinates that SDL's renderer has already put on the logical canvas
+// emulation is off (Application::init), so every finger comes here as SDL_EVENT_FINGER_DOWN / SDL_EVENT_FINGER_MOTION / SDL_EVENT_FINGER_UP, in coordinates that SDL's renderer has already put on the logical canvas
 // (0 .. 1 over the whole canvas); what the model says is queued and the event loop (Application::handle_events) does it in order, as mouse events through the very code that the mouse uses.
 
 #include <algorithm>
@@ -7,6 +7,7 @@
 #include <cstdlib>
 
 #include "ants_app/application.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_app/touch_feedback.hpp"
 
 #if defined(__EMSCRIPTEN__)
@@ -151,7 +152,7 @@ bool Application::counts_as_finger(SDL_TouchID device, SDL_TouchDeviceType kind)
 
 // A finger's event: its place (SDL gives it as a fraction of the canvas, the renderer's logical size having been taken off already) in the picture's pixels, and its time (SDL's own ticks)
 void Application::feed_touch(const SDL_TouchFingerEvent& finger) {
-    if (!counts_as_finger(finger.touchId, SDL_GetTouchDeviceType(finger.touchId))) return;
+    if (!counts_as_finger(finger.touchID, SDL_GetTouchDeviceType(finger.touchID))) return;
     if (!renderer_) return;
     update_picture();
     double logical_x = static_cast<double>(finger.x) * static_cast<double>(renderer_->canvas_w());
@@ -171,15 +172,15 @@ void Application::feed_touch(const SDL_TouchFingerEvent& finger) {
     const double x = std::clamp(logical_x - static_cast<double>(picture_.x), 0.0, std::max(0.0, static_cast<double>(picture_.w) - 0.001));
     const double y = std::clamp(logical_y - static_cast<double>(picture_.y), 0.0, std::max(0.0, static_cast<double>(picture_.h) - 0.001));
     switch (finger.type) {
-        case SDL_FINGERDOWN:
+        case SDL_EVENT_FINGER_DOWN:
             touch_.set_slop(touch_slop());
-            queue_touch(touch_.finger_down(finger.touchId, finger.fingerId, x, y, finger.timestamp));
+            queue_touch(touch_.finger_down(static_cast<int64_t>(finger.touchID), static_cast<int64_t>(finger.fingerID), x, y, sdl::event_ms(finger.timestamp)));
             break;
-        case SDL_FINGERMOTION:
-            queue_touch(touch_.finger_motion(finger.touchId, finger.fingerId, x, y, finger.timestamp));
+        case SDL_EVENT_FINGER_MOTION:
+            queue_touch(touch_.finger_motion(static_cast<int64_t>(finger.touchID), static_cast<int64_t>(finger.fingerID), x, y, sdl::event_ms(finger.timestamp)));
             break;
-        case SDL_FINGERUP:
-            queue_touch(touch_.finger_up(finger.touchId, finger.fingerId, x, y, finger.timestamp));
+        case SDL_EVENT_FINGER_UP:
+            queue_touch(touch_.finger_up(static_cast<int64_t>(finger.touchID), static_cast<int64_t>(finger.fingerID), x, y, sdl::event_ms(finger.timestamp)));
             break;
         default:
             break;
@@ -213,23 +214,23 @@ bool Application::take_touch_event(SDL_Event& event) {
             const int32_t x = action.x + picture_.x;
             const int32_t y = action.y + picture_.y;
             if (action.kind == Kind::Motion) {
-                event.type = SDL_MOUSEMOTION;
-                event.motion.timestamp = action.at;
+                event.type = SDL_EVENT_MOUSE_MOTION;
+                event.motion.timestamp = sdl::ms_to_event_ns(action.at);
                 event.motion.windowID = window_id;
                 event.motion.which = SDL_TOUCH_MOUSEID;
-                event.motion.x = x;
-                event.motion.y = y;
+                event.motion.x = static_cast<float>(x);
+                event.motion.y = static_cast<float>(y);
             } else {
                 const bool down = action.kind == Kind::LeftDown || action.kind == Kind::RightDown;
-                event.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
-                event.button.timestamp = action.at;
+                event.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+                event.button.timestamp = sdl::ms_to_event_ns(action.at);
                 event.button.windowID = window_id;
                 event.button.which = SDL_TOUCH_MOUSEID;
                 event.button.button = (action.kind == Kind::LeftDown || action.kind == Kind::LeftUp) ? SDL_BUTTON_LEFT : SDL_BUTTON_RIGHT;
-                event.button.state = down ? SDL_PRESSED : SDL_RELEASED;
+                event.button.down = down;
                 event.button.clicks = 1;
-                event.button.x = x;
-                event.button.y = y;
+                event.button.x = static_cast<float>(x);
+                event.button.y = static_cast<float>(y);
             }
             return true;
         }
@@ -312,14 +313,14 @@ void Application::render_touch_feedback() {
 namespace {
 // An Enter key press through SDL's queue, as a keyboard makes it (it is dealt with in the next frame)
 void push_return_key() {
-    for (const Uint32 type : {static_cast<Uint32>(SDL_KEYDOWN), static_cast<Uint32>(SDL_KEYUP)}) {
+    for (const SDL_EventType type : {SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP}) {
         SDL_Event event;
         SDL_zero(event);
         event.type = type;
         event.key.type = type;
-        event.key.state = type == SDL_KEYDOWN ? SDL_PRESSED : SDL_RELEASED;
-        event.key.keysym.sym = SDLK_RETURN;
-        event.key.keysym.scancode = SDL_SCANCODE_RETURN;
+        event.key.down = type == SDL_EVENT_KEY_DOWN;
+        event.key.key = SDLK_RETURN;
+        event.key.scancode = SDL_SCANCODE_RETURN;
         SDL_PushEvent(&event);
     }
 }
