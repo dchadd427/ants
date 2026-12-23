@@ -496,9 +496,9 @@ class Store(StoreBase):
         of the logins are left in it (a reader that holds the file up leaves them there until a later look: `unsettled`)."""
         with self.transaction():
             ids = [r[0] for r in self.db.execute("SELECT id FROM lines WHERE account = ? AND (deleted = 0 OR del_seq > ?)", (account, int(since)))]
-            self.db.execute("DELETE FROM sessions WHERE account = ?", (account,))
             self.db.execute("DELETE FROM challenge_names WHERE account = ?", (account,))
             self.db.execute("DELETE FROM challenge_players WHERE account = ?", (account,))
+            self.db.execute("DELETE FROM sessions WHERE account = ?", (account,))
             self.db.execute("DELETE FROM profiles WHERE account = ?", (account,))
             if self.db.execute("DELETE FROM pictures WHERE ref = ? AND show != ?", (self.ref(account), SHOW_BLOCKED)).rowcount:      # (a block stays, as a ban does, and holds no picture)
                 self.count_picture_change()
