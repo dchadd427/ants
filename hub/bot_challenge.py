@@ -17,6 +17,8 @@ def transaction(store):
     """Share queries across the two DB-API drivers, including row locking on InnoDB."""
     pool = getattr(store, "_pool", None)
     with (pool.transaction() if pool else store.transaction()) as conn:
+        if not pool:
+            store.ensure_challenges()
         with contextlib.closing((conn if pool else store.db).cursor()) as cursor:
             def query(sql, *args):
                 if pool:
