@@ -340,12 +340,7 @@ bool Application::touch_tools_available() const {
     const int ui = ants_touch_ui();
     return ui > 0 || (ui == 0 && touch_seen_);
 #else
-    if (touch_seen_) return true;
-    const int devices = SDL_GetNumTouchDevices();
-    for (int i = 0; i < devices; ++i) {
-        if (SDL_GetTouchDeviceType(SDL_GetTouchDevice(i)) == SDL_TOUCH_DEVICE_DIRECT) return true;
-    }
-    return false;
+    return touch_seen_;
 #endif
 }
 
