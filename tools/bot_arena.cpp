@@ -1331,6 +1331,13 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
                 if (c.team_regroups) j.field("team_regroups", c.team_regroups);
                 if (c.rushes) j.field("rushes", c.rushes);
                 if (c.rush_punishes) j.field("rush_punishes", c.rush_punishes);
+                // Phase 21 Bomber and Fire Ant meta counters, also only when nonzero.
+                if (c.bomber_hats) j.field("bomber_hats", c.bomber_hats);
+                if (c.perimeter_bombs) j.field("perimeter_bombs", c.perimeter_bombs);
+                if (c.fight_bombs) j.field("fight_bombs", c.fight_bombs);
+                if (c.defusals) j.field("defusals", c.defusals);
+                if (c.torch_locks) j.field("torch_locks", c.torch_locks);
+                if (c.torch_hunts) j.field("torch_hunts", c.torch_hunts);
             }
             j.field("decisions", uint64_t{s.stats.decisions});
             j.field("intents", uint64_t{s.stats.intents});

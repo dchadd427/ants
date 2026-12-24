@@ -66,6 +66,7 @@ int main(int argc, char** argv) {
         run_field_tests();
         run_brawl_tests();
         run_commander_tests();
+        run_commander_meta_tests();
         run_kill_tests();
         run_people_tests();
         run_defence_tests();

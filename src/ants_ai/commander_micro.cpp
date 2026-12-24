@@ -561,6 +561,11 @@ void CommanderBot::State::update_defense(const BotView& v) {
             m.action = Action::Harvest;
             m.retry = next_plan = 0;
         }
+        // Phase 21: a meta Bomber thrown or blocked on its way gives the plant up instead of freezing beside a melee.
+        if (m.action == Action::Plant && m.role == Role::Economy && params.bomber_meta &&
+            (a.state == sim::UnitState::Knockback || a.state == sim::UnitState::CantGo)) {
+            m.action = Action::Harvest;
+        }
         if (a.type != Type::Combat) continue;
         if (a.hp == 10) m.recovering = false;
         if (a.hp < 10 && v.hill_enterable()) {
@@ -1088,10 +1093,12 @@ bool CommanderBot::State::pickup(const BotView& v, Orders& out) {
             defend_until <= v.tick()) continue;
         const bool cutter = params.playbooks && book == Playbook::Cutoff && p.kind == Type::Bomber;
         const bool disarm = cutter || (p.kind == Type::Bomber && mine.x >= 0 && v.grid().has_bomb_at(mine));
+        // Phase 21: on open ground too, take a near Bomber hat while we have none.
+        const bool meta_hat = bomber_hat(v, p);
         // When every pile is a long trip, raid as soon as there is a bank to contest.
         const bool opportunist = style == CommanderStyle::Thief && !escort_opening && !crossing.active();
         const bool steal = p.kind == Type::Thief && (long_haul || opportunist || plan.goal == ColonyGoal::Endgame) && raid.x >= 0;
-        if (p.kind != Type::Fire && p.kind != Type::Swimmer && p.kind != Type::Combat && !disarm && !steal) continue;
+        if (p.kind != Type::Fire && p.kind != Type::Swimmer && p.kind != Type::Combat && !disarm && !steal && !meta_hat) continue;
         if ((!long_haul && pickup_after[p.kind] > v.tick()) || p.standing_team != 255 || (p.kind == Type::Swimmer && islands.channels().empty()) ||
             (p.kind == Type::Fire && fire.x < 0 && raid.x < 0)) continue;
         if (std::count_if(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
@@ -1120,6 +1127,7 @@ bool CommanderBot::State::pickup(const BotView& v, Orders& out) {
     if (long_haul) members[worker->id].site = choice->tile;
     if (long_haul || crossing.active()) members[worker->id].retry = v.tick() + 120 + tiles * 12;
     pickup_after[choice->kind] = v.tick() + profile.reaction_delay + tiles * 5 + 20;
+    if (bomber_hat(v, *choice)) ++stats.bomber_hats;
     return true;
 }
 

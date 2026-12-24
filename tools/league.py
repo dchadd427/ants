@@ -135,9 +135,23 @@ SPACE = {
     "rush_radius": (6, 24, 2),
     "rush_line_radius": (1, 6, 1),
     "rush_defenders": (1, 4, 1),
+    # Phase 21 Bomber and Fire Ant meta.
+    "bomber_meta": (0, 1, 1),
+    "bomb_hat_reach": (8, 40, 4),
+    "bomb_duel_hat_reach": (0, 30, 2),
+    "bomb_perimeter": (0, 6, 1),
+    "bomb_ring": (3, 10, 1),
+    "bomb_lane_gap": (1, 4, 1),
+    "bomb_fight_reach": (0, 10, 1),
+    "bomb_defuse_radius": (0, 20, 2),
+    "torch_lock": (0, 1, 1),
+    "torch_far": (8, 40, 4),
+    "torch_window_ticks": (0, 9600, 600),
+    "torch_hunt_reach": (0, 10, 1),
 }
 # On/off switches: a mutation flips them (15% of the times one is drawn) instead of stepping.
-FLAGS = {"cheerio_reserve", "playbooks", "cheerio_situational", "team_coord", "team_worker_fights", "rush_guard"}
+FLAGS = {"cheerio_reserve", "playbooks", "cheerio_situational", "team_coord", "team_worker_fights", "rush_guard",
+         "bomber_meta", "torch_lock"}
 # A knob that only acts under a switch turns the switch on when a mutation changes it (#681): otherwise a
 # mutated playbook or situational-reserve knob is a no-op while its switch is 0 and the search wastes the child.
 GATED_BY = {
@@ -145,7 +159,19 @@ GATED_BY = {
     "cheerio_situational": ("cheerio_tight_margin", "cheerio_threat_radius"),
     "team_coord": ("team_",),
     "rush_guard": ("rush_",),
+    "bomber_meta": ("bomb_",),
+    "torch_lock": ("torch_",),
 }
+
+
+# Knobs that only act with an ally. Every league match is a 1v1 duel, so mutating one is a no-op that wastes the child
+# (about 12% of draws before Phase 21's refinement). They stay in SPACE, FLAGS and --params so a team run can set them.
+TEAM_ONLY = ("team_", "bomb_hat_reach")
+
+
+def duel_keys() -> list:
+    """The SPACE knobs a 1v1 mutation may draw."""
+    return sorted(k for k in SPACE if not k.startswith(TEAM_ONLY))
 
 
 def gate_switches(child: dict, changed: set) -> dict:
@@ -401,7 +427,7 @@ def seed_hof(hof: Path, defaults: dict) -> None:
 # ----------------------------------------------------------------------------------------------------------------------
 
 def mutate(parent: dict, rng: random.Random, seen: set) -> dict:
-    keys = sorted(SPACE)
+    keys = duel_keys()
     for _ in range(200):
         child = dict(parent)
         changed = set()
@@ -650,8 +676,10 @@ def mutation_gates_ok() -> bool:
         for switch, prefixes in GATED_BY.items():
             if switch not in changed and any(k.startswith(prefixes) for k in changed if k != switch) and child[switch] != 1:
                 return False
+        if any(k.startswith(TEAM_ONLY) for k in changed):
+            return False
     gated = gate_switches(dict(parent), {"cutoff_min_tick", "cheerio_threat_radius"})
-    return gated["playbooks"] == 1 and gated["cheerio_situational"] == 1
+    return gated["playbooks"] == 1 and gated["cheerio_situational"] == 1 and "bomb_duel_hat_reach" in duel_keys()
 
 
 def run_smoke(args) -> int:
@@ -673,7 +701,7 @@ def run_smoke(args) -> int:
             "proposal written": proposal is not None and proposal.is_file() and "params" in json.loads(proposal.read_text()),
             "docs block written": DOC_BEGIN in doc.read_text(encoding="utf-8", errors="surrogateescape"),
             "report written": (out / "report.md").is_file(),
-            "gated knob mutations switch playbooks / cheerio_situational on": mutation_gates_ok(),
+            "gated knob mutations switch playbooks / cheerio_situational on, never draw team-only knobs": mutation_gates_ok(),
         }
     elapsed = time.monotonic() - start
     for name, ok in checks.items():

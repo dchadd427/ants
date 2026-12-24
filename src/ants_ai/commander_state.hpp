@@ -279,6 +279,26 @@ struct CommanderBot::State {
     std::set<uint32_t> yielded_piles;
     std::set<std::pair<int32_t, int32_t>> yielded_hats;
     uint64_t rush_until{}, ally_defend_after{}, punish_after{};
+
+    // Phase 21 (#689): Bomber and Fire Ant meta (commander_meta.cpp).
+    bool meta_bombs(const BotView& v) const;
+    bool bomber_free(const BotView& v) const;
+    bool bomber_hat(const BotView& v, const PowerUpView& p) const;
+    bool on_lane(Tile t) const;
+    void plan_perimeter(const BotView& v);
+    Tile fight_site(const BotView& v, const AntView& a) const;
+    bool bomber_meta(const BotView& v, Orders& out);
+    bool torch_absent(const BotView& v, uint8_t enemy) const;
+    std::vector<Tile> lock_ring(const BotView& v, uint8_t enemy) const;
+    void plan_lock(const BotView& v, Budget& budget);
+    bool torch(const BotView& v, Orders& out, const AntView& a, Member& m);
+    bool hunt_torch(const BotView& v, Orders& out);
+    std::vector<Tile> perimeter, lock;    // the perimeter sites; the open tiles of the active lock
+    std::vector<uint8_t> lane_mask;       // tiles within bomb_lane_gap of our busiest walks
+    size_t lane_width{}, perimeter_piles{};
+    bool locking{};
+    Tile lock_guard{-1, -1};              // where an enemy Combat Ant would guard the active lock
+    uint64_t next_perimeter{}, fight_bomb_after{}, torch_hunt_after{};
 };
 
 }  // namespace ants::ai
