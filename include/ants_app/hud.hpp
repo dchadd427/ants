@@ -403,6 +403,8 @@ public:
     int32_t get_selected_base_team_id() const noexcept { return selected_base_team_id_; }
     bool is_ant_selected(uint32_t id) const noexcept;
     void select_all_friendly(const sim::WorldState& world);
+    uint32_t touch_select_ant(const sim::SimulationEngine& sim, const ViewportCamera& camera,
+                              int32_t x, int32_t y, uint32_t previous);
     void select_ants_in_rect(int32_t x1, int32_t y1, int32_t x2, int32_t y2, const sim::WorldState& world, bool additive = false);
     bool is_multi_select() const noexcept { return is_multi_select_mode_ || selected_ant_ids_.size() > 1; }
 

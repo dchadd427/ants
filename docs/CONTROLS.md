@@ -222,15 +222,19 @@ The gestures of a touch screen, and why they have these numbers, are described i
 |---|---|---|
 | **Click, select, order** | Tap | Left click, at the point where the finger went down |
 | **Right click** | Hold without moving (a ring closes, the phone buzzes where it can); lift to release | Right click (the game acts at the release); on the minimap: send the selected ants there |
-| **Rubber band** | Drag (the finger leaves the slop) | Left drag |
+| **Rubber band** | Tap Box Select, then drag | Left drag |
+| **Paint** | Tap Paint with Bombers, Fire Ants or Swimmers selected, then drag | Right drag |
+| **Select all in view** | Double-tap one of your ants to select all your living ants on screen, across all classes | Group selection |
 | **Minimap** | Touch and move | Hold Left Button on Minimap |
-| **Move the map** | Drag with two fingers | The edge scroll (the map follows the fingers) |
+| **Move the map** | Drag with one or two fingers | The edge scroll (the map follows the fingers) |
 | **Zoom** | Pinch with two fingers | The wheel (the same levels, towards the fingers' middle point) |
 | **Buttons, dialogs, other screens** | Tap | Left click (a finger there is a mouse until it lifts) |
 
+Box Select and Paint return to Pan after one drag. Hold a pill for 400 ms to lock it, then tap to unlock. Choose the left or right edge under **Controls > Touch thumb side**.
+
 **Buttons for the keys.** A touch screen has no Ctrl+A, so during a match that you play the game page shows a few buttons for the hotkeys ([`TOUCH.md`](TOUCH.md#the-hotkey-buttons)): **All ants** (`Ctrl + A`), **Stop** (`Ctrl + S`), **Home** (`Ctrl + H`), **Next** (`Ctrl + N`), **None** (`Esc`), **Shift** (below) and **More** (`Ctrl + P` previous ant, `Ctrl + L` health marks). A button sends exactly the key a keyboard sends, so what it does is the key's row in [Camera & Hotkeys](#camera--hotkeys). They are in a row under the picture when the window is taller than wide and in one column at the left edge when it is wider (beside the picture in the page, so the picture keeps its size), they are not there for a mouse, a recording or a live match, and the settings menu's **Touch buttons** row (Interface) turns them off.
 
-**Shift on a touch screen.** Tap **Shift**, then tap or drag on the map: that one tap or drag is a Shift-click (a Shift tap on one of your ants adds it to your selection or takes it out, a Shift drag adds the ants inside the box; a second tap on **Shift**, or a hold on the map, leaves it as it was, and a press of half a second on **Shift** locks it until it is tapped again; [`TOUCH.md`](TOUCH.md#the-hotkey-buttons) has the rules). A lone Bomber's tap on a bomb defuses it; a group of one moves, and the Bomber sets the bomb off when it steps on it. A touch player makes that group of one with Shift: tap the Bomber, tap **Shift**, drag a box of more than 4 px around the Bomber (a Shift tap on it would take it out of the selection), then tap the bomb.
+**Shift on a touch screen.** Arm **Box Select** before a drag. Tap **Shift**, then tap or drag on the map: that one tap or drag is a Shift-click (a Shift tap on one of your ants adds it to your selection or takes it out, a Shift drag adds the ants inside the box; a second tap on **Shift**, or a hold on the map, leaves it as it was, and a press of half a second on **Shift** locks it until it is tapped again; [`TOUCH.md`](TOUCH.md#the-hotkey-buttons) has the rules). A lone Bomber's tap on a bomb defuses it; a group of one moves, and the Bomber sets the bomb off when it steps on it. A touch player makes that group of one with Shift: tap the Bomber, tap **Box Select**, tap **Shift**, drag a box of more than 4 px around the Bomber (a Shift tap on it would take it out of the selection), then tap the bomb.
 
 Two fingers act on the map view of a match only: not under a dialog, the results screen or the catch-up screen of a network match, and not while a press is held on a button, the minimap or the chat log. The first finger's own press on the map (a rubber band or a right-button hold) does not block them: the second finger ends it with no selection and no order. Elsewhere a tap is still a click. A thumb that rests where no control took the touch (the frame, a blank part of the panel) never blocks the other finger. [`TOUCH.md`](TOUCH.md) has the numbers (the times and the slop), the page's guards for Android's Chrome and for iOS Safari, and what only a real phone can prove.
 

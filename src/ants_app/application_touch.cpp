@@ -15,6 +15,16 @@
 
 // A short buzz where the browser has one (Android's Chrome; an iPhone's Safari has none): never required, and nothing here can throw. (EM_JS and not EM_ASM: see application_sim.cpp.)
 extern "C" {
+EM_JS(int, ants_touch_ui, (), {
+    if (window.antsVirtualPad && window.antsVirtualPad.get()) return -1;
+    return navigator.maxTouchPoints > 0 ? 1 : 0;
+});
+EM_JS(int, ants_touch_inset, (int left), {
+    var canvas = document.getElementById('canvas');
+    if (!canvas) return 0;
+    var style = getComputedStyle(canvas);
+    return Math.ceil(parseFloat(style.getPropertyValue(left ? '--ants-touch-left' : '--ants-touch-right')) || 0);
+});
 EM_JS(void, ants_touch_buzz, (int milliseconds), {
     try { if (navigator.vibrate) navigator.vibrate(milliseconds); } catch (e) {}
 });
@@ -40,9 +50,9 @@ bool Application::touch_two_fingers_allowed(double x, double y) const {
     return hud_.over_map(static_cast<int32_t>(std::floor(std::clamp(x, -1.0e6, 1.0e6))), static_cast<int32_t>(std::floor(std::clamp(y, -1.0e6, 1.0e6))));
 }
 
-// Single-finger map dragging pans the camera directly when watching a replay or live match (view-only spectator mode: no unit selection or orders).
+// Snapshot the drag policy on landing. A second finger can still take over for pinch.
 bool Application::touch_one_finger_pan_allowed() const {
-    return touch_view_open() && (replay_mode_ || hud_.view_only()) && hud_.view_gesture_allowed();
+    return touch_view_open() && (replay_mode_ || hud_.view_only() || tool_ == TouchTool::Pan) && hud_.view_gesture_allowed();
 }
 
 // The match is on the screen with nothing over it (no results, no dialog): its HUD holds the presses that a cancel ends. A network match's catch-up screen is this too, though no match is drawn.
@@ -120,6 +130,9 @@ bool Application::pan_view(int32_t dx, int32_t dy) {
 }
 
 void Application::cancel_touch() {
+    pressed_tool_ = tool_ = TouchTool::Pan;
+    tool_locked_ = false;
+    last_tap_ant_ = 0;
     queue_touch(touch_.cancel());
 }
 
@@ -170,6 +183,41 @@ void Application::feed_touch(const SDL_TouchFingerEvent& finger) {
     }
     const double x = std::clamp(logical_x - static_cast<double>(picture_.x), 0.0, std::max(0.0, static_cast<double>(picture_.w) - 0.001));
     const double y = std::clamp(logical_y - static_cast<double>(picture_.y), 0.0, std::max(0.0, static_cast<double>(picture_.h) - 0.001));
+    const int32_t px = static_cast<int32_t>(x);
+    const int32_t py = static_cast<int32_t>(y);
+    if (pressed_tool_ != TouchTool::Pan) {
+        if (finger.fingerId != pill_finger_ || finger.touchId != pill_device_) return;
+        const bool inside = touch_tools_available() && touch_pill_rect(pressed_tool_ == TouchTool::Paint).contains(px, py);
+        if (!inside || finger.type == SDL_FINGERUP) {
+            if (inside && (pressed_tool_ != TouchTool::Paint || touch_can_paint())) {
+                tool_locked_ = finger.timestamp - pill_down_ >= 400u;
+                tool_ = !tool_locked_ && tool_ == pressed_tool_ ? TouchTool::Pan : pressed_tool_;
+                touch_feedback();
+            }
+            pressed_tool_ = TouchTool::Pan;
+        }
+        return;
+    }
+    if (finger.type == SDL_FINGERDOWN) {
+        touch_seen_ = true;
+        if (touch_.fingers() == 0 && touch_tools_available()) {
+            const bool paint = touch_can_paint();
+            if (!paint && tool_ == TouchTool::Paint) {
+                tool_ = TouchTool::Pan;
+                tool_locked_ = false;
+            }
+            if (touch_pill_rect(false).contains(px, py)) pressed_tool_ = TouchTool::Box;
+            else if (paint && touch_pill_rect(true).contains(px, py)) pressed_tool_ = TouchTool::Paint;
+            if (pressed_tool_ != TouchTool::Pan) {
+                pill_device_ = finger.touchId;
+                pill_finger_ = finger.fingerId;
+                pill_down_ = finger.timestamp;
+                last_tap_ant_ = 0;
+                return;
+            }
+        }
+        if (touch_.fingers() != 0 || touch_zone_at(x, y) != TouchZone::Map) last_tap_ant_ = 0;
+    }
     switch (finger.type) {
         case SDL_FINGERDOWN:
             touch_.set_slop(touch_slop());
@@ -197,6 +245,11 @@ bool Application::take_touch_event(SDL_Event& event) {
     const TouchAction action = touch_queue_.front();
     touch_queue_.pop_front();
     using Kind = TouchAction::Kind;
+    if (action.tool_finished || action.kind == Kind::Cancel) {
+        if (!tool_locked_) tool_ = TouchTool::Pan;
+        last_tap_ant_ = 0;
+    }
+    if (action.kind == Kind::Pan || action.kind == Kind::HoldFired) last_tap_ant_ = 0;
     switch (action.kind) {
         case Kind::Motion:
         case Kind::LeftDown:
@@ -222,6 +275,7 @@ bool Application::take_touch_event(SDL_Event& event) {
             } else {
                 const bool down = action.kind == Kind::LeftDown || action.kind == Kind::RightDown;
                 event.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+                map_tap_ = action.map_tap;
                 event.button.timestamp = action.at;
                 event.button.windowID = window_id;
                 event.button.which = SDL_TOUCH_MOUSEID;
@@ -280,11 +334,86 @@ void Application::touch_feedback() {
 #endif
 }
 
+bool Application::touch_tools_available() const {
+    if (!touch_view_open() || game_menu_open_ || replay_mode_ || hud_.view_only() || hud_.is_modal_open() || potg_active_) return false;
+#if defined(__EMSCRIPTEN__)
+    const int ui = ants_touch_ui();
+    return ui > 0 || (ui == 0 && touch_seen_);
+#else
+    return touch_seen_;
+#endif
+}
+
+bool Application::touch_can_paint() {
+    sim::AntType type{};
+    return !hud_.get_selected_ant_ids().empty() && hud_.homogeneous_type(shown_world(), type) &&
+           sim::supports_group_special_paint(type);
+}
+
+// Inset from the map edge, including the browser safe area. Keep the stack above the lower HUD.
+LayoutRect Application::touch_pill_rect(bool paint) const {
+    const auto view = hud_.layout().view();
+    const double scale = canvas_density().per_css;
+    const int32_t h = std::min(view.h / 6, std::max(32, static_cast<int32_t>(std::ceil(46.0 * scale))));
+    const int32_t w = std::min(view.w / 3, h * 5 / 2);
+    int32_t inset = 0;
+#if defined(__EMSCRIPTEN__)
+    inset = ants_touch_inset(menu_settings_.touch_left ? 1 : 0);
+#endif
+    const int32_t pad = std::min(view.w / 5, static_cast<int32_t>(std::ceil((14.0 + inset) * scale)));
+    const int32_t x = menu_settings_.touch_left ? view.x + pad : view.right() - pad - w;
+    return {x, view.y + view.h * 2 / 3 - h / 2 - (paint ? h + h / 6 : 0), w, h};
+}
+
+void Application::render_touch_tools(uint32_t now) {
+    using assets::ColorRGBA;
+    const bool can_paint = touch_can_paint();
+    if (!can_paint && tool_ == TouchTool::Paint) {
+        tool_ = TouchTool::Pan;
+        tool_locked_ = false;
+    }
+    const auto capsule = [this](LayoutRect r, ColorRGBA color) {
+        const int32_t radius = r.h / 2;
+        for (int32_t y = 0; y < r.h; ++y) {
+            const int32_t dy = radius - std::min(y, r.h - 1 - y) - 1;
+            const int32_t dx = radius - static_cast<int32_t>(std::lround(std::sqrt(radius * radius - dy * dy)));
+            renderer_->fill_rect(r.x + dx, r.y + y, r.w - 2 * dx, 1, color);
+        }
+    };
+    const auto draw = [&](TouchTool tool, const std::string& name) {
+        const auto r = touch_pill_rect(tool == TouchTool::Paint);
+        const bool pressing = pressed_tool_ == tool;
+        const bool active = tool_ == tool || pressing;
+        const bool locked = pressing ? now - pill_down_ >= 400u : active && tool_locked_;
+        const ColorRGBA gold{255, 211, 54, 255};
+        const ColorRGBA white{248, 252, 251, 255};
+        const ColorRGBA ink{10, 28, 34, 255};
+        const int32_t border = std::max(2, r.h / (locked ? 10 : 20));
+        capsule(r, locked ? gold : active ? white : ColorRGBA{119, 208, 201, 255});
+        capsule({r.x + border, r.y + border, r.w - 2 * border, r.h - 2 * border},
+                active && !locked ? ColorRGBA{104, 242, 215, 255} : ink);
+        const ColorRGBA text = locked ? gold : active ? ink : white;
+        const auto label = [&](const std::string& line, int32_t cy, int32_t height) {
+            const int32_t cx = r.x + r.w / 2;
+            if (!renderer_->draw_world_label(line, cx, cy - height / 2, r.w - r.h / 2, height, text)) {
+                const auto font = height >= 16 ? FontSize::Px18 : FontSize::Px12;
+                const int32_t width = std::min(r.w - r.h / 2, renderer_->get_text_width(line, font));
+                renderer_->draw_text_squeezed(line, cx - width / 2, cy - font_cell_height(font) / 2, text, font, width);
+            }
+        };
+        label(name, r.y + (active ? r.h / 3 : r.h / 2), r.h / 4);
+        if (active) label(locked ? "LOCKED" : "ONCE", r.y + r.h * 2 / 3, r.h / 5);
+    };
+    draw(TouchTool::Box, "Box Select");
+    if (can_paint) draw(TouchTool::Paint, "Paint");
+}
+
 // The ring closes around a finger that waits to become a hold, and a pulse goes out where one fired: drawn only while the model has one to show (and only over the map view of a match,
 // nothing open over it), so that no other picture changes; the renderer keeps what is drawn inside the picture
 void Application::render_touch_feedback() {
     if (!touch_view_open()) return;
     const uint32_t now = touch_now();
+    if (touch_tools_available()) render_touch_tools(now);
     std::optional<TouchControl::Mark> ring = touch_.ring(now);
     std::optional<TouchControl::Mark> pulse = touch_.pulse(now);
     if (!ring && !pulse) return;

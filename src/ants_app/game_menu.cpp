@@ -35,7 +35,7 @@ constexpr PictureText picture_words() {
 constexpr PictureText kPictureWords = picture_words();
 
 // The table. Texts are plain ASCII with no markup (a skin puts them in with its text calls). The original's own names stay in the hints, so that a player who knows the options window finds them.
-constexpr std::array<Row, 35> kRows = {{
+constexpr std::array<Row, 36> kRows = {{
     {kMaster, "master", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch | kShowLive, "Master volume", "Everything you hear", ""},
     {kMusic, "music", Section::Sound, Kind::Slider, 0, 100, 65, kBoth | kShowWatch | kShowLive, "Music volume", "The original's \"Music Volume\"", ""},
     {kEffects, "effects", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch, "Sound effects volume", "The original's \"Sound Volume\"", ""},
@@ -59,6 +59,7 @@ constexpr std::array<Row, 35> kRows = {{
     {kShowPing, "show_ping", Section::Interface, Kind::Switch, 0, 1, 0, kBoth, "Show ping", "Your ping to the server, in network games. Click or tap it to see everyone's.", "Off|On"},
     {kCursorSize, "cursor_size", Section::Interface, Kind::Slider, 0, 99, 50, kBoth | kShowWatch | kShowLive, "Cursor size", "Size of the 3D pointer (18 to 64 px)", ""},
     {kScroll, "scroll", Section::Controls, Kind::Slider, 0, 99, 50, kBoth | kShowWatch, "Map scroll speed", "Edge scrolling; the original's \"Scroll Speed\"", ""},
+    {kTouchSide, "touch_side", Section::Controls, Kind::Choice, 0, 1, 0, kBoth, "Touch thumb side", "Dock Box Select and Paint on this side. Tap once or hold to lock.", "Right|Left"},
     {kZoomEnabled, "zoom_enabled", Section::Controls, Kind::Switch, 0, 1, 1, kBoth | kShowWatch, "Map zoom", "Wheel and pinch zoom; Off locks view to original 1:1 field of view", "Off|On"},
     {kGamepadDeadzone, "gamepad_deadzone", Section::Controls, Kind::Slider, GamepadSettings::kMinDeadzone, GamepadSettings::kMaxDeadzone, GamepadSettings::kDefaultDeadzone, kBoth | kShowWatch | kShowLive, "Controller deadzone", "Analog stick deadzone percent (5 to 45%)", ""},
     {kGamepadSensitivity, "gamepad_sensitivity", Section::Controls, Kind::Slider, GamepadSettings::kMinSensitivity, GamepadSettings::kMaxSensitivity, GamepadSettings::kDefaultSensitivity, kBoth | kShowWatch | kShowLive, "Controller sensitivity", "Stick camera pan and virtual cursor speed", ""},
@@ -90,7 +91,7 @@ constexpr std::array<SectionName, 5> kSections = {{
 constexpr std::array<ControlLine, 6> kMouse = {{{"Left click", "Select, order", false}, {"Right click", "Special order, move", false}, {"Drag", "Rubber band", false}, {"Wheel", "Zoom", false},
                                                   {"Middle button", "Reset zoom", false}, {"Screen edge", "Scroll the map", false}}};
 constexpr std::array<ControlLine, 4> kMouseWatch = {{{"Wheel", "Zoom", false}, {"Middle button", "Reset zoom", false}, {"Screen edge", "Scroll the map", false}, {"Minimap", "Move the view", false}}};
-constexpr std::array<ControlLine, 5> kTouch = {{{"Tap", "Select or order", false}, {"Hold, then lift", "Right click", false}, {"Drag", "Rubber band", false}, {"Two fingers", "Move the map", false}, {"Pinch", "Zoom", false}}};
+constexpr std::array<ControlLine, 7> kTouch = {{{"Tap", "Select or order", false}, {"Hold, then lift", "Right click", false}, {"Drag", "Pan map", false}, {"Double tap", "All yours in view", false}, {"Box Select / Paint", "Next drag", false}, {"Hold button", "Lock, tap to exit", false}, {"Pinch", "Zoom", false}}};
 constexpr std::array<ControlLine, 3> kTouchWatch = {{{"Two fingers", "Move the map", false}, {"Pinch", "Zoom", false}, {"Minimap", "Move the view", false}}};
 constexpr std::array<ControlLine, 10> kKeys = {{{"Esc", "Deselect; then this menu", false}, {"Enter", "Send chat", true}, {"Ctrl|A", "Select all ants", true},
                                                   {"Ctrl|H", "Home hill", true}, {"Ctrl|N|~/|P", "Next / previous ant", true}, {"Ctrl|S", "Stop", true}, {"Ctrl|L", "Health marks", false},
@@ -512,6 +513,7 @@ const char* MenuSettings::key(int row_id) noexcept {
         case kCursorSize:      return "cursor_size";
         case kGraphicsQuality: return "graphics_quality";
         case kShadows:         return "shadows";
+        case kTouchSide:       return "touch_side";
         case kZoomEnabled:     return "zoom_enabled";
         case kChatFilter:         return "chat_filter";
         case kTutorialBanner:     return "hide_tutorial_banner";
@@ -586,6 +588,7 @@ void MenuSettings::load(const ConfigStore& store) {
     std::string shadows_raw = store.get_string(key(kShadows), kDefaultShadows ? "on" : "off", 8);
     for (char& c : shadows_raw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     shadows = shadows_raw != "off" && shadows_raw != "0" && shadows_raw != "false";
+    touch_left = store.get_int(key(kTouchSide), 0, 0, 2) == 1;
     std::string zoom_enabled_raw = store.get_string(key(kZoomEnabled), "on", 8);
     for (char& c : zoom_enabled_raw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     zoom_enabled = zoom_enabled_raw != "off" && zoom_enabled_raw != "0" && zoom_enabled_raw != "false";
@@ -648,6 +651,7 @@ void MenuSettings::write(ConfigStore& store, int row_id) const {
         case kCursorSize:      store.set_int(key(kCursorSize), cursor_size); break;
         case kGraphicsQuality: store.set_string(key(kGraphicsQuality), graphics_quality_word(graphics_quality)); break;
         case kShadows:         store.set_string(key(kShadows), shadows ? "on" : "off"); break;
+        case kTouchSide:       store.set_int(key(kTouchSide), touch_left ? 1 : 0); break;
         case kZoomEnabled:     store.set_string(key(kZoomEnabled), zoom_enabled ? "on" : "off"); break;
         case kChatFilter:         store.set_string(key(kChatFilter), chat_filter_word(chat_filter)); break;
         case kTutorialBanner:     store.set_string(key(kTutorialBanner), hide_tutorial_banner ? "on" : "off"); break;
@@ -670,7 +674,7 @@ void MenuSettings::reset_all_to_defaults(ConfigStore& store) {
         "display_mode", "fullscreen", "monitor", "resolution", "web_resolution", "graphics_quality", "shadows", "fps_limit", "aspect",
         // Interface
         "ant_health", "hp_numbers", "ant_health_style", "health_changes", "show_fps", "show_ping",
-        "Scroll Speed", "zoom_enabled", "zoom", "cursor_size", "include_cursor_in_screenshots", "screenshot_dir", "chat_filter", "hide_tutorial_banner",
+        "Scroll Speed", "touch_side", "zoom_enabled", "zoom", "cursor_size", "include_cursor_in_screenshots", "screenshot_dir", "chat_filter", "hide_tutorial_banner",
         "gamepad_deadzone", "gamepad_sensitivity", "gamepad_glyphs", "auto_play_potg", "attack_alerts",
         // Game
         "Participate In Chat", "Show Quick Help at Startup",

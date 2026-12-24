@@ -54,6 +54,7 @@ enum RowId : int {
     kGamepadGlyphs = 42,    // Controller button prompt glyph family (Auto, Xbox, PlayStation, Nintendo), both desktop and web, remembered under `gamepad_glyphs`
     kAutoPlayPotg = 43,     // Automatically play Play of the Game highlight clip on match end (default On), both desktop and web, remembered under `auto_play_potg`
     kAttackAlerts = 44,     // Automatic minimap under-attack pulses and off-screen alert audio cues (default On), both desktop and web, remembered under `attack_alerts`
+    kTouchSide = 47,
     kScreenshotFolder = 46,
     kScreenshotCursor = 45, // Native screenshot hotkeys omit the cursor by default.
 };
@@ -208,6 +209,7 @@ struct MenuSettings {
     bool graphics_quality_explicit{false};              // true when `graphics_quality` was explicitly present in settings or chosen by the user
     bool shadows{kDefaultShadows};  // 3D dynamic sun shadows: off by default on Web, on by default on desktop
     int32_t fps_limit{kDefaultFpsLimit};                // frame rate limit in FPS: 0 = Unlimited (tear-free VSync), else 30, 60, 120, or 144
+    bool touch_left{false};
     bool zoom_enabled{true};        // map wheel and pinch zoom: on until a player switches it off (Off locks to original 1:1 FOV)
     DisplayMode display_mode{DisplayMode::Borderless};  // desktop display mode: Windowed, Borderless, or exclusive Fullscreen
     bool display_mode_explicit{false};                  // true when `display_mode` was explicitly set in settings.ini (applies to both menus and matches)

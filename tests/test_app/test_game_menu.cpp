@@ -125,7 +125,7 @@ void test_table() {
     std::printf("[table] the one list of rows\n");
     size_t count = 0;
     const gm::Row* rows = gm::rows(count);
-    check(count == 35, "thirty-five rows");
+    check(count == 36, "thirty-six rows");
     const auto* folder = gm::find_row(gm::kScreenshotFolder);
     check(folder && folder->section == gm::Section::Game && folder->kind == gm::Kind::Choice &&
           (folder->show & gm::kShowDesktop) && !(folder->show & gm::kShowWeb) &&
@@ -177,7 +177,7 @@ void test_table() {
         }
         check(pic_at < count && wres_at == pic_at + 1, "Render resolution sits right after Picture shape in Video");
     }
-    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(36) == nullptr && gm::find_row(37) == nullptr && gm::find_row(47) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, Start tutorial, desktop Aspect ratio, and the original's options window are gone)");
+    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(36) == nullptr && gm::find_row(37) == nullptr && gm::find_row(48) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, Start tutorial, desktop Aspect ratio, and the original's options window are gone)");
     check(gm::find_row(gm::kMaster)->def == 100 && gm::find_row(gm::kMusic)->def == 65 && gm::find_row(gm::kEffects)->def == 100 && gm::find_row(gm::kWeatherVolume)->def == 50 && gm::find_row(gm::kCantGoVolume)->def == 50 && gm::find_row(gm::kMonitor)->def == 0 && gm::find_row(gm::kScroll)->def == 50, "the defaults are the original's (Master 100, Ambient sound 50, Can't-Go 50, Monitor 0)");
     check(gm::find_row(gm::kScroll)->section == gm::Section::Controls, "Map scroll speed belongs in Controls");
     check(gm::find_row(gm::kAutoPlayPotg)->section == gm::Section::Game &&
@@ -293,7 +293,7 @@ void test_table() {
             options_word = options_word || std::string(k[i].what).find("options") != std::string::npos;
             if (std::string(k[i].keys) == "F1" || std::string(k[i].keys).find("F9") != std::string::npos) quick_removed = false;
         }
-        check(keys == 10 && mouse == 6 && watch_mouse == 4 && touch == 5 && menu_key && !options_word && quick_removed, "the Controls list: ten keys (no F1 Quick help, no F9-F12 Quick chat), six mouse lines, five touch lines, and Ctrl+O opens this menu");
+        check(keys == 10 && mouse == 6 && watch_mouse == 4 && touch == 7 && menu_key && !options_word && quick_removed, "the Controls list: ten keys (no F1 Quick help, no F9-F12 Quick chat), six mouse lines, seven touch lines, and Ctrl+O opens this menu");
         check(std::string(gm::controls_note()) == "On a Mac, Cmd works as Ctrl.", "...and the Mac note");
     }
     {   // Show ping: one On / Off switch in Interface right after Show FPS, Off by default, in a match of a seat and not in a recording, in both skins
@@ -1260,6 +1260,9 @@ void test_values() {
             check(app.game_menu_set(gm::kChatFilter, 1), "(Team only again, for reload verification)");
         }
         {   // Attack alerts switch: live HUD reset when toggled Off + settings.ini persistence
+            check(app.game_menu_get(gm::kTouchSide) == 0 && !app.game_menu_set(gm::kTouchSide, 2) &&
+                  app.game_menu_set(gm::kTouchSide, 1, true) && has(read_file(file), "touch_side=1\n"),
+                  "Touch side defaults right and saves left");
             check(app.game_menu_get(gm::kAttackAlerts) == 1 && app.menu_settings().attack_alerts,
                   "Attack alerts starts On");
             app.hud().set_attack_alert_clock_ms(1000u);
@@ -1300,6 +1303,7 @@ void test_values() {
             check(app.game_menu_get(gm::kWeatherVolume) == 62 && app.audio_mixer().weather_volume() == 62, "...and Ambient sound comes back into AudioMixer");
             check(app.game_menu_get(gm::kCantGoVolume) == 35 && app.audio_mixer().cant_go_volume() == 35, "...and Ant can't-go volume comes back into AudioMixer");
             check(app.game_menu_get(gm::kChatFilter) == 1 && app.hud().chat_filter() == gm::ChatFilter::TeamOnly, "...and Match chat filter comes back into HUD");
+            check(app.game_menu_get(gm::kTouchSide) == 1, "Touch side comes back left");
             check(app.game_menu_get(gm::kAttackAlerts) == 0 && !app.menu_settings().attack_alerts, "...and Attack alerts Off comes back");
             check(app.game_menu_get(gm::kDisplayMode) == static_cast<int>(gm::DisplayMode::Windowed), "...and Display mode comes back");
             check(app.game_menu_get(gm::kMusic) == 30 && app.game_menu_get(gm::kScroll) == 12, "and the original's");

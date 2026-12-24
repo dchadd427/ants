@@ -1,7 +1,7 @@
 // The touch controls in the application (src/ants_app/application_touch.cpp; the model is test_touch_model): synthetic SDL finger events through the real event loop of a headless application
 // (the dummy video driver, a match on GAUNTLET and the setup screens), and what is done with them:
 //   * SDL's own touch-to-mouse emulation is off (nothing reaches the game twice); a trackpad's touches and a platform's own are not fingers;
-//   * a TAP, a DRAG and a HOLD are the mouse's left click, rubber band and right click: the commands, the selection and the cursor are the same as the mouse's, point by point (the
+//   * a TAP, an armed BOX DRAG and a HOLD are the mouse's left click, rubber band and right click: the commands, the selection and the cursor are the same as the mouse's, point by point (the
 //     differential groups), and no gesture sends a command that the mouse cannot send;
 //   * a hold on a lone powered ant is its special power, a hold on the minimap sends the group there, a hold that is due when the finger lifts still acts, a hold needs a frame to
 //     fire when the finger rests, and the second finger turns all of it into a pan and a pinch;
@@ -139,6 +139,10 @@ struct Hand {
         wait(rest);
         up(finger, lift);
         frame();
+    }
+    Pt pill(bool paint = false) const {
+        const auto r = app.touch_pill_rect(paint);
+        return {r.x + r.w / 2, r.y + r.h / 2};
     }
     /// A drag from a to b in `steps` moves, a frame after each
     void drag(Pt a, Pt b, int steps = 6, int64_t finger = 1) {
@@ -422,6 +426,9 @@ void test_tap_is_the_click() {
             }
             s.clear();
             s.select(selections[k]);
+            // Sample the map itself, outside the floating controls.
+            if (app.touch_pill_rect(false).contains(p.x, p.y) || app.touch_pill_rect(true).contains(p.x, p.y)) p.x = view.x + view.w / 2;
+            hand.wait(321);
             hand.tap(p);
             const Outcome by_finger = outcome_of(s);
             s.clear();
@@ -454,6 +461,72 @@ void test_tap_is_the_click() {
     check(s.sink.commands.size() == 1 && s.sink.commands[0].tile_x == down_tile.x && s.sink.commands[0].tile_y == down_tile.y, "a wobbly tap orders the tile of the down point");
 }
 
+void test_touch_tools() {
+    group("tools", "pan, viewport selection, paint and thumb placement");
+    Match m;
+    if (!m.ok) return check(false, "the match is up");
+    Application& app = m.app();
+    Scene& s = *m.scene;
+    Hand hand(app);
+    const auto view = app.layout().view();
+    const Pt right = hand.pill();
+    check(right.x > view.x + view.w / 2 && app.game_menu_set(game_menu::kTouchSide, 1, false) &&
+          hand.pill().x < view.x + view.w / 2, "thumb side mirrors the target");
+    const Pt box = hand.pill();
+    const Pt a = s.ground(1, 1);
+    const Pt b{a.x - 70, a.y - 40};
+    const auto old = app.renderer().camera().x;
+    hand.drag(a, b);
+    check(app.renderer().camera().x > old && s.sink.commands.empty(), "unarmed drag moves camera only");
+    const auto combat = s.place(sim::AntType::Combat, 0, 14, 0);
+    const auto fire = s.place(sim::AntType::Fire, 0, 7, -2);
+    const auto swimmer = s.place(sim::AntType::Swimmer, 0, 8, 2);
+    const auto thief = s.place(sim::AntType::Thief, 0, 9, -2);
+    const auto outside = s.place(sim::AntType::Worker, 0, 32, 0);
+    app.sim().tick();
+    s.look();
+    const Pt worker = s.on_ant(s.worker);
+    check(s.ant(combat) && s.on_ant(combat).x > worker.x + 6 * 32 &&
+          s.ant(outside) && s.on_ant(outside).x >= view.x + view.w, "distant and off-screen fixtures");
+    hand.tap(worker);
+    check(app.hud().is_ant_selected(s.worker) && !app.hud().is_ant_selected(s.bomber), "first tap selects one ant");
+    hand.tap(worker);
+    check(app.hud().is_ant_selected(s.worker) && app.hud().is_ant_selected(s.second) &&
+          app.hud().is_ant_selected(s.bomber) && app.hud().is_ant_selected(combat) &&
+          app.hud().is_ant_selected(fire) && app.hud().is_ant_selected(swimmer) &&
+          app.hud().is_ant_selected(thief) && !app.hud().is_ant_selected(outside) &&
+          !app.hud().is_ant_selected(s.foe) && s.sink.commands.empty(),
+          "double tap selects all six own classes in view without orders");
+    hand.tap(s.on_ant(s.bomber));
+    hand.tap(hand.pill(true));
+    hand.down(1, a);
+    hand.move(1, b);
+    hand.frame();
+    check(app.touch().mode() == TouchControl::Mode::Right && app.hud().is_special_painting() &&
+          app.hud().special_paint().preview_tiles().size() > 1, "paint drag previews multiple tiles");
+    hand.up(1, b);
+    hand.frame();
+    check(!app.hud().is_input_captured() && !s.sink.commands.empty() &&
+          s.sink.commands.front().type == sim::CommandType::GroupSpecial, "paint releases capture and orders a special");
+    hand.down(1, a);
+    hand.move(1, b);
+    hand.frame();
+    check(app.touch().mode() == TouchControl::Mode::Pan, "paint returns to pan after a stroke");
+    hand.up(1, b);
+    hand.frame();
+    hand.down(1, box);
+    hand.rest(400);
+    hand.up(1, box);
+    hand.frame();
+    hand.tap(box);
+    hand.down(1, a);
+    hand.move(1, b);
+    hand.frame();
+    check(app.touch().mode() == TouchControl::Mode::Pan, "tap turns off locked box");
+    hand.up(1, b);
+    hand.frame();
+}
+
 void test_drag_is_the_band() {
     group("drag", "a drag is the rubber band: the same selection as the mouse's, no click at its end");
     Match m;
@@ -468,6 +541,8 @@ void test_drag_is_the_band() {
     const Pt top_left = s.screen_of(std::min(w->px, b->px) - 60, std::min(w->py, b->py) - 70);
     const Pt bottom_right = s.screen_of(std::max(w->px, b->px) + 60, std::max(w->py, b->py) + 40);
     s.clear();
+    const Pt box = hand.pill();
+    hand.tap(box);
     hand.drag(top_left, bottom_right);
     const Outcome by_finger = outcome_of(s);
     check(by_finger.selected.size() >= 2 && s.sink.commands.empty() && !by_finger.captured, "a drag over two ants selects them and sends no command: " + describe(by_finger));
@@ -482,6 +557,14 @@ void test_drag_is_the_band() {
     // the band is held while the finger is down, and begins at the origin (not where the finger had gone when the slop was left)
     s.clear();
     const Pt a{top_left.x + 20, top_left.y + 20};
+    hand.down(1, a);
+    hand.move(1, bottom_right);
+    hand.frame();
+    check(app.touch().mode() == TouchControl::Mode::Pan && !app.hud().is_input_captured(), "one shot returns to pan");
+    hand.up(1, bottom_right);
+    hand.frame();
+    s.look();
+    hand.hold(box, box);
     hand.down(1, a);
     hand.frame();
     check(!app.hud().is_input_captured(), "nothing is held while the finger waits");
@@ -498,10 +581,11 @@ void test_drag_is_the_band() {
     uint32_t seed = 99;
     int different = 0;
     for (int n = 0; n < 30; ++n) {
-        const Pt p{view.x + 4 + static_cast<int32_t>(lcg(seed) % static_cast<uint32_t>(view.w - 8)), view.y + 4 + static_cast<int32_t>(lcg(seed) % static_cast<uint32_t>(view.h - 8))};
+        Pt p{view.x + 4 + static_cast<int32_t>(lcg(seed) % static_cast<uint32_t>(view.w - 8)), view.y + 4 + static_cast<int32_t>(lcg(seed) % static_cast<uint32_t>(view.h - 8))};
         const Pt q{view.x + 4 + static_cast<int32_t>(lcg(seed) % static_cast<uint32_t>(view.w - 8)), view.y + 4 + static_cast<int32_t>(lcg(seed) % static_cast<uint32_t>(view.h - 8))};
         s.clear();
         s.select({s.worker});
+        if (app.touch_pill_rect(false).contains(p.x, p.y)) p.x = view.x + view.w / 2;
         hand.drag(p, q, 3);
         const Outcome f = outcome_of(s);
         s.clear();
@@ -568,6 +652,7 @@ void test_hold_is_the_right_click() {
         for (int n = 0; n < 16; ++n) {
             Pt p{view.x + 6 + static_cast<int32_t>(lcg(seed) % static_cast<uint32_t>(view.w - 12)), view.y + 6 + static_cast<int32_t>(lcg(seed) % static_cast<uint32_t>(view.h - 12))};
             if (n < 4) p = s.on_ant(std::vector<uint32_t>{s.worker, s.bomber, s.foe, s.second}[static_cast<size_t>(n)]);
+            if (app.touch_pill_rect(false).contains(p.x, p.y) || app.touch_pill_rect(true).contains(p.x, p.y)) p.x = view.x + view.w / 2;
             const Pt lift{p.x + static_cast<int32_t>(lcg(seed) % 5u) - 2, p.y + static_cast<int32_t>(lcg(seed) % 5u) - 2};
             s.clear();
             s.select(selections[k]);
@@ -693,12 +778,13 @@ void test_hold_timing() {
         hand.wait(470);
         hand.move(1, Pt{g.x + 40, g.y});
         hand.frame();
-        check(app.touch().stats().drags == before.drags + 1 && app.touch().stats().holds == before.holds && app.touch().mode() == TouchControl::Mode::Left && app.hud().is_input_captured(),
-              "a first move stamped 500 ms after the down, the frame before it at 30 ms: a drag (the band), not a hold");
+        check(app.touch().stats().drags == before.drags + 1 && app.touch().stats().holds == before.holds && app.touch().mode() == TouchControl::Mode::Pan && !app.hud().is_input_captured(),
+              "a first move stamped 500 ms after the down, the frame before it at 30 ms: a pan, not a hold");
         hand.up(1, Pt{g.x + 40, g.y});
         hand.frame();
         check(app.touch().fingers() == 0 && !app.hud().is_input_captured() && app.touch_feedbacks() == buzzes, "... which ends with the lift, and nothing buzzed");
 
+        s.look();  // Restore the camera after the pan before reusing the worker's screen point.
         s.clear();
         before = app.touch().stats();
         hand.down(1, on);
@@ -774,7 +860,7 @@ void test_hold_timing() {
         hand.wait(700);
         hand.frame();
         const TouchControl::Stats dragging = app.touch().stats();
-        check(dragging.drags == after.drags + 1 && dragging.holds == after.holds && app.touch().mode() == TouchControl::Mode::Left, "a move stamped at 100 ms and handled at 800 ms is a drag, not a hold that was due first");
+        check(dragging.drags == after.drags + 1 && dragging.holds == after.holds && app.touch().mode() == TouchControl::Mode::Pan, "a move stamped at 100 ms and handled at 800 ms is a drag, not a hold that was due first");
         hand.up(1, Pt{g.x + 40, g.y});
         hand.frame();
     }
@@ -918,6 +1004,7 @@ void test_ring() {
     const Pt g = s.ground(2, 2);
     const double cx = static_cast<double>(g.x) + 0.37;                    // (the finger is not in the middle of its pixel: no pixel of the ring lies exactly on a circle, where a rounding of the
     const double cy = static_cast<double>(g.y) + 0.21;                    // finger's float could change what the ring covers)
+    hand.tap(g);  // Reveal the touch tools before comparing hold feedback.
     const Picture base = still_frame(app);
     check(app.pointer_outside() && same_view(app, base, still_frame(app)), "(a frame that moves nothing is the same picture again: the comparisons below are exact)");
 
@@ -977,6 +1064,7 @@ void test_ring() {
     hand.up(1, g);
     hand.wait(10);
     check(same_view(app, still_frame(app), base), "(and after its lift)");
+    hand.tap(hand.pill());
     // a drag: the finger leaves the slop at once, the band is drawn, and no ring joins it at 300 ms
     hand.down(1, g);
     hand.wait(20);
@@ -1602,6 +1690,7 @@ void test_second_finger_cancels() {
     const LayoutRect view = app.layout().view();
     const sim::AntSnapshot* w = s.ant(s.worker);
     if (w == nullptr) return check(false, "the worker is there");
+    hand.tap(hand.pill());
     // a drag over the worker, then a second finger: the band is dropped, nothing is selected
     s.clear();
     const Pt p = s.screen_of(w->px - 50, w->py - 60);
@@ -1669,6 +1758,7 @@ void test_cancel() {
     const Pt p = s.screen_of(w->px - 50, w->py - 60);
     const Pt q = s.screen_of(w->px + 50, w->py + 30);
     const auto begin_band = [&]() {
+        hand.tap(hand.pill());
         s.clear();
         hand.down(1, p);
         hand.frame();
@@ -1796,6 +1886,7 @@ void test_cancel() {
         hand.up(1, on_help);
         hand.frame();
         check(!app.hud().is_quick_help_open() && !app.hud().help_button().is_pressed && app.touch().fingers() == 0, "... nor the press of a button: the Help button neither opens its page nor stays pressed");
+        hand.tap(hand.pill());
         hand.down(1, on);                                                  // a finger that is tracked already (a band is held): the queued cancel ends it in its order
         hand.frame();
         hand.wait(30);
@@ -2414,6 +2505,7 @@ void test_shift_with_a_finger() {
         check(is_order(tap_the_bomb(), sim::CommandType::GroupSpecial), "...with Shift down at the tap it is the same order");
     }
 
+    hand.hold(hand.pill(), hand.pill());
     // a Shift drag around the one selected Bomber: it stays selected, as a group of one; the tap on the bomb is then a move to its tile
     s.clear();
     s.select({s.bomber});
@@ -2508,6 +2600,7 @@ int main(int argc, char* argv[]) {
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     test_setup_of_sdl();
     test_tap_is_the_click();
+    test_touch_tools();
     test_drag_is_the_band();
     test_hold_is_the_right_click();
     test_hold_timing();
