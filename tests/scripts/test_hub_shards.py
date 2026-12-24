@@ -226,6 +226,24 @@ class ConfigParsing(unittest.TestCase):
 
 
 class ShardDirectoryLogic(unittest.IsolatedAsyncioTestCase):
+    async def test_launch_during_lobbies_read_cannot_leave_both_feeds_empty(self):
+        launched = False
+
+        async def fetch(host, port, path, body_max):
+            nonlocal launched
+            if path == "/lobbies":
+                await asyncio.sleep(0)  # A concurrent live read would see the old state.
+                launched = True
+                return 200, {"lobbies": []}
+            if path == "/live":
+                return 200, {"live": [{"slot": 7, "id": "new"}] if launched else []}
+            return 200, {"ok": True}
+
+        directory = shardsmod.ShardDirectory(shardsmod.parse_shards("s1=shard-1:4002:4020"), fetcher=fetch)
+        await directory.poll_once()
+        self.assertEqual(directory.merged_lobbies()["lobbies"], [])
+        self.assertEqual([row["slot"] for row in directory.merged_live()["live"]], [7])
+
     async def test_merges_lobbies_and_live_and_picks_least_loaded_ready_shard(self):
         clock = FakeClock(100.0)
         specs = shardsmod.parse_shards("s1=shard-1:4002:4020,s2=shard-2:4002:4020")

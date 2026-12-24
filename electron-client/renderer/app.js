@@ -2744,12 +2744,6 @@
       const result = await platform.fetchHubState();
       const lobbies = Array.isArray(result.lobbies) ? result.lobbies : [];
       const live = Array.isArray(result.live) ? result.live : [];
-      const layout = computeSlotLayoutSafe(lobbies, live);
-      const pool = {
-        totalSlots: layout.totalSlots,
-        takenCount: layout.takenCount,
-        emptySlots: layout.emptySlots,
-      };
       const serverProtocol =
         (window.AntsProtocolGuard && typeof window.AntsProtocolGuard.extractServerProtocol === 'function')
           ? window.AntsProtocolGuard.extractServerProtocol(result)
@@ -2767,8 +2761,6 @@
         stats: result.stats || null,
         serverProtocol,
         serverAppVersion,
-        pool,
-        layout,
         fetchedAt: Number.isFinite(result.fetchedAt) ? result.fetchedAt : Date.now(),
         error: result.error || '',
       };
@@ -2894,8 +2886,23 @@
     updateMobileTabBadges();
   }
 
+  let handoffServer;
+  let handoff;
+  let handoffTimer;
+
   function renderHubView() {
-    const layout = computeSlotLayoutSafe(state.hub.lobbies, state.hub.live);
+    const { serverUrl, lobbies, live } = state.hub;
+    if (!handoff || handoffServer !== serverUrl) {
+      handoffServer = serverUrl;
+      handoff = window.AntsLobbyPool?.createLobbyHandoff?.(POOL_BASE_SIZE, POOL_STEP_SIZE);
+    }
+    // Keep raw hub data intact. Only the grid and host slot picker see held rooms.
+    const now = performance.now();
+    const { layout, expiresAt } = handoff
+      ? handoff(lobbies, live, now)
+      : { layout: computeSlotLayoutSafe(lobbies, live) };
+    clearTimeout(handoffTimer);
+    if (Number.isFinite(expiresAt)) handoffTimer = setTimeout(renderHubView, expiresAt - now);
     state.hub.layout = layout;
     state.hub.pool = {
       totalSlots: layout.totalSlots,

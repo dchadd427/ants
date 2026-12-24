@@ -100,6 +100,8 @@ A value outside its range, or one that is no number, stops the server with statu
 
 ### Lobby rooms
 
+See [Lobby card handoff](LOBBY_HANDOFF.md) for how the hub and clients keep a slot occupied during launch.
+
 The lobby room, in which the front page waits from its first second (`--demo-lobbies N`, network protocol 16), and the Hello that makes or joins one are described in [`NETWORK_PORT.md`](NETWORK_PORT.md#protocol-16-the-lobby-room-the-front-page-waits-in-v0120).
 
 - **It lives while a person is in it.** The first player to join leads. The leader sets the plan (the map, what each color is: the next player, an easy, medium or hard bot, or nobody, and the teams) and everybody sees every change; the players who join take the colors that the plan calls open. When the leader goes, the player who has been in the room the longest leads; a bot never does. Any player can change the name they go by (a name that looks like a bot's is not taken). The leader can take another player out of the room, also while the START waits for a game that never opens: the player is told, their color is free at once, and they can come back through the link as a new player (except while the START waits, when nobody new is taken).
