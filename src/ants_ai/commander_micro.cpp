@@ -561,6 +561,11 @@ void CommanderBot::State::update_defense(const BotView& v) {
             m.action = Action::Harvest;
             m.retry = next_plan = 0;
         }
+        // Phase 21: a meta Bomber thrown or blocked on its way gives the plant up instead of freezing beside a melee.
+        if (m.action == Action::Plant && m.role == Role::Economy && params.bomber_meta &&
+            (a.state == sim::UnitState::Knockback || a.state == sim::UnitState::CantGo)) {
+            m.action = Action::Harvest;
+        }
         if (a.type != Type::Combat) continue;
         if (a.hp == 10) m.recovering = false;
         if (a.hp < 10 && v.hill_enterable()) {

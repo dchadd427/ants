@@ -21,6 +21,9 @@ struct Routes {
     const size_t width;
     std::vector<uint8_t> mask;
     const int64_t penalty;
+    // Phase 21 refinement: walk over hostile mines as open ground. The lane mask uses it, so a lane an enemy
+    // mined stays a lane (and its bomb gets defused) instead of being rerouted round the bomb and forgotten.
+    bool ignore_bombs{false};
     struct Field {
         std::vector<int64_t> cost;
         std::vector<Tile> parent;
@@ -35,6 +38,7 @@ struct Routes {
         penalty(100 + 56 * static_cast<int64_t>(mask.size())) {}
 
     size_t index(Tile t) const { return static_cast<size_t>(t.y) * width + static_cast<size_t>(t.x); }
+    bool bomb(Tile t) const { return !ignore_bombs && grid.has_bomb_at(t); }
 
     Field search(const std::vector<Tile>& starts, bool reverse, bool swim = false) const {
         Field f;
@@ -44,7 +48,7 @@ struct Routes {
         std::priority_queue<Node, std::vector<Node>, std::greater<Node>> open;
         for (Tile t : starts) {
             if (!grid.in_bounds(t) || !mask[index(t)]) continue;
-            const auto cost = reverse && grid.has_bomb_at(t) ? penalty : 0;
+            const auto cost = reverse && bomb(t) ? penalty : 0;
             f.cost[index(t)] = cost;
             open.emplace(cost, index(t));
         }
@@ -57,8 +61,8 @@ struct Routes {
                 Tile n{t.x + d.x, t.y + d.y};
                 if (!grid.in_bounds(n) || !mask[index(n)]) continue;
                 const bool diagonal = d.x && d.y;
-                if (diagonal && grid.has_bomb_at(reverse ? t : n)) continue;
-                const auto next = cost + (diagonal ? 14 : 10) + (grid.has_bomb_at(n) ? penalty : 0) +
+                if (diagonal && bomb(reverse ? t : n)) continue;
+                const auto next = cost + (diagonal ? 14 : 10) + (bomb(n) ? penalty : 0) +
                     (swim && bridge_water(grid, n) ? 1000 : 0);
                 if (next >= f.cost[index(n)]) continue;
                 f.cost[index(n)] = next;

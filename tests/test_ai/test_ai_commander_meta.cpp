@@ -226,4 +226,139 @@ void run_commander_meta_tests() {
             if (hunts) ASSERT_TRUE(struck);
         }
     } TEST_END();
+
+    TEST_CASE("Commander P21.8 Surviving perimeter mines count against the cap: replans only refill missing slots") {
+        // One of our mines already lies in the ring; over five 600-tick replans the perimeter never exceeds bomb_perimeter.
+        sim::SimulationEngine sim;
+        empty_field(sim, 1, 6000);
+        add_pile(sim, 22, 6, 400, 10);
+        sim.spawn_unit(0, sim::AntType::Bomber, {8, 9});
+        for (int x : {6, 7}) sim.spawn_unit(0, sim::AntType::Worker, {x, 10});
+        sim.spawn_unit(1, sim::AntType::Worker, {50, 10});
+        const MapInfo before(sim);
+        const TileCoord entrance = before.hill(0).entrance;
+        const TileCoord seeded{entrance.x + 6, entrance.y + 6};
+        sim.grid_mut().place_bomb(static_cast<uint32_t>(seeded.x), static_cast<uint32_t>(seeded.y), 0);
+        Rig rig(sim, 0, Level::Hard, meta_commander({{"bomb_perimeter", 3}, {"bomb_fight_reach", 0}, {"torch_lock", 0}}), 1, 1);
+        size_t most = 0;
+        for (int i = 0; i < 3000; ++i) {
+            rig.tick();
+            if (i % 50) continue;
+            size_t own = 0;
+            const BotView view = BotView::build(sim, 0, &rig.map());
+            for (const auto& b : view.bombs()) {
+                const int32_t d = b.tile.chebyshev_dist(entrance);
+                if (b.owner == 0 && d >= 6 && d <= 7) ++own;
+            }
+            most = std::max(most, own);
+        }
+        ASSERT_TRUE(sim.grid().has_bomb_at(seeded));
+        ASSERT_TRUE(most <= 3);
+        ASSERT_TRUE(rig.as<CommanderBot>().stats().perimeter_bombs <= 2);
+    } TEST_END();
+
+    TEST_CASE("Commander P21.9 A mined harvest lane stays a lane: the Bomber defuses its mine far from the hill") {
+        // An enemy trench (x = 20, y 0..20) crosses the walk to the pile at (34,6), 15 tiles from our hill: a lane that
+        // routed round the mines went south of the trench and left the bombs on the straight walk off the lane.
+        for (const int64_t radius : {int64_t{10}, int64_t{0}}) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            add_pile(sim, 34, 6, 400, 10);
+            for (uint32_t y = 0; y <= 20; ++y) sim.grid_mut().place_bomb(20, y, 1);
+            const auto bomber = sim.spawn_unit(0, sim::AntType::Bomber, {17, 6});
+            for (int x : {6, 7}) sim.spawn_unit(0, sim::AntType::Worker, {x, 10});
+            sim.spawn_unit(1, sim::AntType::Worker, {50, 30});
+            Rig rig(sim, 0, Level::Hard, meta_commander({{"bomb_defuse_radius", radius}, {"bomb_perimeter", 0}, {"bomb_fight_reach", 0}, {"torch_lock", 0}}), 1, 1);
+            bool lane = false;
+            for (int i = 0; i < 60 && !lane; ++i) {
+                rig.tick();
+                for (const TileCoord t : specials_of(rig, bomber)) lane = lane || (t.x == 20 && t.y >= 4 && t.y <= 8);
+            }
+            ASSERT_TRUE(lane == (radius != 0));
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P21.10 A finished r=1 fire ring shuts the hill: the Fire Ant does not burn a second ring") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        add_pile(sim, 10, 30, 200, 10);
+        const auto torch = sim.spawn_unit(0, sim::AntType::Fire, {40, 12});
+        sim.spawn_unit(0, sim::AntType::Worker, {6, 10});
+        sim.spawn_unit(1, sim::AntType::Worker, {50, 30});
+        const MapInfo before(sim);
+        const auto& starts = before.hill(1).starts;
+        const auto gap = [&](TileCoord t) {
+            int32_t d = 1 << 20;
+            for (const TileCoord s : starts) d = std::min(d, s.chebyshev_dist(t));
+            return d;
+        };
+        const auto open = MapInfo::walkable_mask(sim.grid(), 1);
+        size_t lit = 0;
+        for (int y = 0; y < 60; ++y)
+            for (int x = 0; x < 60; ++x) {
+                const TileCoord t{x, y};
+                if (gap(t) == 1 && open[static_cast<size_t>(y) * 60 + static_cast<size_t>(x)]) {
+                    sim.set_fire_at(t, 6000);
+                    ++lit;
+                }
+            }
+        ASSERT_TRUE(lit > 0);
+        // The ring holds: the hill's ants reach nothing beyond it, so its carriers outside cannot bank either.
+        const auto field = MapInfo::cost_field(sim.grid(), MapInfo::walkable_mask(sim.grid(), 1), starts);
+        for (int y = 0; y < 60; ++y)
+            for (int x = 0; x < 60; ++x)
+                if (gap({x, y}) > 2) ASSERT_TRUE(field[static_cast<size_t>(y) * 60 + static_cast<size_t>(x)] < 0);
+        Rig rig(sim, 0, Level::Hard, meta_commander({{"torch_window_ticks", 0}, {"bomber_meta", 0}}), 1, 1);
+        rig.run(120);
+        for (const TileCoord t : specials_of(rig, torch)) ASSERT_TRUE(gap(t) != 2);
+        ASSERT_TRUE(rig.as<CommanderBot>().stats().torch_locks == 0);
+    } TEST_END();
+
+    TEST_CASE("Commander P21.11 The meta Bomber walks to a plant once and goes back to food afterwards") {
+        // The Bomber starts far from the ring: its walk outlasts the retry, which used to re-click the same site.
+        sim::SimulationEngine sim;
+        empty_field(sim, 1, 6000);
+        add_pile(sim, 22, 6, 400, 10);
+        const auto bomber = sim.spawn_unit(0, sim::AntType::Bomber, {6, 34});
+        for (int x : {6, 7}) sim.spawn_unit(0, sim::AntType::Worker, {x, 10});
+        sim.spawn_unit(1, sim::AntType::Worker, {50, 10});
+        Rig rig(sim, 0, Level::Hard, meta_commander({{"bomb_perimeter", 1}, {"bomb_fight_reach", 0}, {"bomb_defuse_radius", 0}, {"torch_lock", 0}}), 1, 1);
+        bool planted = false, fed = false;
+        for (int i = 0; i < 3000 && !fed; ++i) {
+            rig.tick();
+            for (int y = 0; y < 60 && !planted; ++y)
+                for (int x = 0; x < 60 && !planted; ++x) planted = sim.grid().has_bomb_at({x, y});
+            const auto* s = snapshot_of(sim, bomber);
+            fed = planted && s && (s->is_holding || s->carried_points > 0);
+        }
+        ASSERT_TRUE(planted);
+        ASSERT_TRUE(fed);
+        // One order per site: no fresh click while the Bomber is still on its way.
+        const auto sent = specials_of(rig, bomber);
+        ASSERT_TRUE(!sent.empty());
+        for (const TileCoord t : sent) ASSERT_TRUE(std::count(sent.begin(), sent.end(), t) <= 1);
+    } TEST_END();
+
+    TEST_CASE("Commander P21.12 In 2v2 our Bomber defuses an enemy bomb at our ally's hill unless the ally has a Bomber") {
+        // 0: allied, the ally has no Bomber: ours clears it. 1: the ally has its own Bomber. 2: no alliance (seat 2 is an enemy).
+        for (int scene = 0; scene < 3; ++scene) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            if (scene != 2) sim.form_alliance(0, 2);
+            add_pile(sim, 30, 10, 200, 10);
+            sim.grid_mut().place_bomb(12, 50, 1);        // an enemy bomb 8 tiles east of seat 2's hill (4,50)
+            const auto bomber = sim.spawn_unit(0, sim::AntType::Bomber, {15, 45});
+            for (int x : {6, 7}) sim.spawn_unit(0, sim::AntType::Worker, {x, 10});
+            sim.spawn_unit(2, sim::AntType::Worker, {6, 46});
+            if (scene == 1) sim.spawn_unit(2, sim::AntType::Bomber, {8, 44});
+            sim.spawn_unit(1, sim::AntType::Worker, {50, 10});
+            Rig rig(sim, 0, Level::Hard, meta_commander({{"bomb_perimeter", 0}, {"bomb_fight_reach", 0}, {"torch_lock", 0}}), 1, 1);
+            bool defused = false;
+            for (int i = 0; i < 60 && !defused; ++i) {
+                rig.tick();
+                for (const TileCoord t : specials_of(rig, bomber)) defused = defused || t == TileCoord{12, 50};
+            }
+            ASSERT_TRUE(defused == (scene == 0));
+        }
+    } TEST_END();
 }

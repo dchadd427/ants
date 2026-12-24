@@ -4,7 +4,7 @@ Issue #528 keeps CommanderBot behind the headless Arena factory. The game and ro
 
 ## Phase 21 Bomber and Fire Ant meta
 
-**TL;DR** Issue #689 teaches CommanderBot the veteran Bomber and Fire Ant game (`src/ants_ai/commander_meta.cpp`). It takes a near Bomber hat on open maps, defuses enemy bombs at its hill and on its harvest lanes, plants bombs in the middle of melees, and mines the enemy-facing outskirts of its hill without touching its own harvest lanes. In the last minutes of a match, a Fire Ant rings an enemy hill's exit with fire when that enemy has no Fire Ant near it. In **2v2 Top vs Bottom** (`--teams 0+1`, six shipped Score maps against `standard:hard`), CommanderBot rose from **58/120 (48.3%) to 63.5/120 (52.9%)** on seeds 1-10, and from **167.5/360 (46.5%) to 182.0/360 (50.6%)** on seeds 1-30. In 360-game 1v1 Score duels it is unchanged against `rusher:hard` (67.4%), up against `standard:hard` (50.0% to 50.3%), and wins 51.8% head to head against Phase 20. All features are on by default. With `bomber_meta=0,torch_lock=0`, play is byte-identical to Phase 20.
+**TL;DR** Issue #689 teaches CommanderBot the veteran Bomber and Fire Ant game (`src/ants_ai/commander_meta.cpp`). It takes a near Bomber hat on open maps, defuses enemy bombs at its hill and on its harvest lanes, plants bombs in the middle of melees, and mines the enemy-facing outskirts of its hill without touching its own harvest lanes. In the last minutes of a match, a Fire Ant rings an enemy hill's exit with fire when that enemy has no Fire Ant near it. In **2v2 Top vs Bottom** (`--teams 0+1`, six shipped Score maps against `standard:hard`), CommanderBot rose from **58/120 (48.3%) to 63.5/120 (52.9%)** on seeds 1-10, and from **167.5/360 (46.5%) to 182.0/360 (50.6%)** on seeds 1-30. In 360-game 1v1 Score duels it is unchanged against `rusher:hard` (67.4%), up against `standard:hard` (50.0% to 50.3%), and wins 51.8% head to head against Phase 20. All features are on by default. With `bomber_meta=0,torch_lock=0`, play is byte-identical to Phase 20. A refinement pass after a two-consultant review fixed six bugs. Against Phase 20 head to head it rose from 51.8% to 53.2% (1v1). Across 720 2v2 games it went from 349.0 to 352.5, a statistical tie with a different spread over the maps (see "Phase 21 refinement" below).
 
 ### Engine rules this phase plays to
 
@@ -15,14 +15,15 @@ Issue #528 keeps CommanderBot behind the headless Arena factory. The game and ro
 ### Bomber meta (`bomber_meta=1`, Score play, open ground, three or more ants)
 
 - **Pick-up (`bomber_hat`).** With no Bomber of its own, a Worker takes a Bomber hat within `bomb_hat_reach` (24) tiles of the hill in teams, or within `bomb_duel_hat_reach` (10) in a duel. In duels the TREASURE hat (10-14 tiles out) cost more harvest than its Bomber won back: 27/60 against Standard with it, 35/60 without. In a team a hat an allied Worker is nearer to is left to the ally.
-- **Counter-bomber defusal.** An enemy bomb within `bomb_defuse_radius` (10) of the hill, or on one of our harvest lanes, is defused, nearest first. A defusal is skipped when the walk crosses another enemy bomb or an enemy can interrupt the clip (`cast_threatened`).
-- **Mid-fight bombing.** A Bomber within `bomb_fight_reach` (6) of a melee (an enemy beside our ants, or two tiles from a Combat Ant) plants on a free tile next to the enemy fighters. The tile scores +10 per adjacent enemy and -8 per adjacent ant of ours. It is never a tile an ant stands on, never on a lane, and never within 3 tiles of our entrance. At most one fight bomb per 60 ticks.
-- **Base perimeter ("bombing up your base").** Up to `bomb_perimeter` (3) bombs lie `bomb_ring` (6) or 7 tiles from our entrance, on the tiles nearest every enemy's shortest walk to our raid tile, at least two tiles apart. Tiles within `bomb_lane_gap` (2) of the walks to our three cheapest piles, and of every pile our ants work, are never used. Each pick must also leave every one of those trips within 105% of its length once masked. The perimeter is replanned every 600 ticks, or when the pile count changes, and is planted only while the hill is quiet.
+- **Counter-bomber defusal.** An enemy bomb within `bomb_defuse_radius` (10) of the hill, of our ally's hill when the ally has no Bomber of its own, or on one of our harvest lanes, is defused, nearest first. The lanes are mapped as if hostile mines were open ground, so a mined lane stays a lane. A defusal is skipped when the walk crosses another enemy bomb or an enemy can interrupt the clip (`cast_threatened`).
+- **Mid-fight bombing.** A Bomber within `bomb_fight_reach` (6) of a melee (an enemy beside our ants, or two tiles from a Combat Ant) plants on a free tile next to the enemy fighters. The tile scores +10 per adjacent enemy and -8 per adjacent ant of ours or of our ally. Ties go to the side of the enemy's own hill, where a 1 HP engine retreat walks. It is never a tile an ant stands on, never on a lane, and never within 3 tiles of our entrance. At most one fight bomb per 60 ticks.
+- **Base perimeter ("bombing up your base").** Up to `bomb_perimeter` (3) bombs lie `bomb_ring` (6) or 7 tiles from our entrance, on the tiles nearest every enemy's shortest walk to our raid tile, at least two tiles apart. Tiles within `bomb_lane_gap` (2) of the walks to our three cheapest piles, and of every pile our ants work, are never used. Each pick must also leave every one of those trips within 105% of its length once masked. The perimeter is replanned every 600 ticks, or when the pile count changes, and is planted only while the hill is quiet. Our mines still in the ring count against the cap, so a replan only refills slots whose mines went off.
+- After a plant or a defusal the Bomber goes back to food: when it stands idle, is thrown (Knockback) or gets a can't-go. While it walks to a site, the same site is not clicked again.
 - A colony of one or two ants keeps its Bomber on food. The older "a lone Bomber works food" tests (Commander 4b, 5 and 10) pin this.
 
 ### Fire Ant lockdown (`torch_lock=1`)
 
-- **Endgame hill lock.** In the last `torch_window_ticks` (4200 ticks, 3.5 min; a wall lives 3600), an enemy team with living ants and no Fire Ant within `torch_far` (20) of its hill gets its exit ringed with fire. `lock_ring` takes the tiles one (else two) tiles around the hill's queue row. It is used only when fire can burn on every open tile of the ring and a path search with the ring lit proves the hill's ants reach nothing beyond it. The first version lit three tiles of a ring that mud left open, which stopped nobody.
+- **Endgame hill lock.** In the last `torch_window_ticks` (4200 ticks, 3.5 min; a wall lives 3600), an enemy team with living ants and no Fire Ant within `torch_far` (20) of its hill gets its exit ringed with fire. `lock_ring` takes the tiles one (else two) tiles around the hill's queue row. It is used only when fire can burn on every open tile of the ring and a path search with the ring lit proves the hill's ants reach nothing beyond it. The first version lit three tiles of a ring that mud left open, which stopped nobody. Lit tiles count as part of the ring. Once every ring tile burns, the hill is shut and the lock moves on to the next enemy hill (2v2) instead of burning a needless outer ring.
 - **Why only the endgame.** A mid-match lock only delays enemy banking, which resumes when the walls go out. A hill with less banked score also yields less to our Thieves. On MEDIUM an always-on lock cut our raid haul from 818 to 562-607 points a game and won 80% instead of 97.5%. In the endgame, carriers locked outside never bank and the ants inside never come out.
 - **Corridor cut fallback.** Without a hill to lock, the Fire Ant burns the Phase 18 burn site that cuts that enemy off its main food completely (burn score 1000 or more).
 - The lock outranks a wall the quiet hill does not need yet, never a defense, a repair or a breach. It obeys the Phase 19 escort rule: a lock guarded by an enemy Combat Ant waits for `fire_escort_min` escorts (`fire_escort_waits`), and a Fire Ant at 5 HP or less with a fighter on it backs off home.
@@ -45,7 +46,7 @@ Issue #528 keeps CommanderBot behind the headless Arena factory. The game and ro
 | `torch_window_ticks` | 4200 | 100000 | lock only this close to the end, 0 any time |
 | `torch_hunt_reach` | 6 | 20 | Combat reach to an enemy Fire Ant, 0 never |
 
-In `tools/league.py`, `bomber_meta` and `torch_lock` are FLAGS. Mutating a `bomb_*` or `torch_*` knob switches its flag on (`GATED_BY`). The Arena reports `bomber_hats`, `perimeter_bombs`, `fight_bombs`, `defusals`, `torch_locks` and `torch_hunts` for a Commander seat only when they are nonzero. `champion_0.json` lacks these knobs, so it now plays the Phase 21 defaults. Phase 20 play is `commander+bomber_meta=0,torch_lock=0`. The `Routes` cost field moved from `commander_routes.cpp` into `commander_paths.hpp` unchanged, so the playbook sites and the perimeter share it.
+In `tools/league.py`, `bomber_meta` and `torch_lock` are FLAGS. Mutating a `bomb_*` or `torch_*` knob switches its flag on (`GATED_BY`). League matches are 1v1 duels, so `mutate()` never draws the team-only knobs (`TEAM_ONLY`: every `team_*` knob and `bomb_hat_reach`, 8 of 70). These were about 11% of draws, and each produced a no-op child. They stay in `SPACE`, `FLAGS` and `--params`. The Arena reports `bomber_hats`, `perimeter_bombs`, `fight_bombs`, `defusals`, `torch_locks` and `torch_hunts` for a Commander seat only when they are nonzero. `champion_0.json` lacks these knobs, so it now plays the Phase 21 defaults. Phase 20 play is `commander+bomber_meta=0,torch_lock=0`. The `Routes` cost field moved from `commander_routes.cpp` into `commander_paths.hpp` unchanged, so the playbook sites and the perimeter share it.
 
 ### Benchmarks (`bot_arena`, Hard, every run against the Phase 20 binary built from `2de7c3638`)
 
@@ -70,9 +71,42 @@ In `tools/league.py`, `bomber_meta` and `torch_lock` are FLAGS. Mutating a `bomb
 ### Checks
 
 - MSVC Release `/WX` (`-DANTS_WERROR=ON`) builds `ants_ai`, `test_ai` and `bot_arena` with 0 warnings. WSL GCC 13 (`-std=c++20 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Woverlength-strings -Werror`) builds `test_ai` and `bot_arena` from an LF tree with 0 warnings.
-- `test_ai` passed 842/842 cases, including P21.1-P21.7 in `tests/test_ai/test_ai_commander_meta.cpp`. They cover the knobs; hat reach in duels and teams; a perimeter that faces the enemy, keeps the lane trip within 105% and costs no Worker any HP; melee bombs never on our fighter's tile; defusal at the hill; a lock only without an enemy Fire Ant, only in the endgame window and never on an empty hill; and the hunt, spared at the enemy's hill in a duel.
+- `test_ai` passed 847/847 cases after the refinement (842 before it), including P21.1-P21.12 in `tests/test_ai/test_ai_commander_meta.cpp`. They cover the knobs; hat reach in duels and teams; a perimeter that faces the enemy, keeps the lane trip within 105% and costs no Worker any HP; melee bombs never on our fighter's tile; defusal at the hill; a lock only without an enemy Fire Ant, only in the endgame window and never on an empty hill; and the hunt, spared at the enemy's hill in a duel.
 - With `bomber_meta=0,torch_lock=0`, match hashes equal the Phase 20 binary on 36 duels and 12 Top-vs-Bottom games.
 - `--repeat 2 --replay-check` passed on 15 Top-vs-Bottom matches and 30 duels against `rusher:hard`. `py tools/league.py --smoke` passed. `tools/check_portable_paths.py` passed. The LF mutant specs touching changed files (`bot_brawl`, `library_guard`) validate.
+
+### Phase 21 refinement (Codex Astra and Gemini Carbon review)
+
+Both reviewers returned REFINE_FIRST. The pass fixed these issues:
+
+| # | Bug | Fix | Test |
+| --- | --- | --- | --- |
+| 1 | Every 600-tick replan picked `bomb_perimeter` *new* sites. Our surviving mines are walls in our own mask, so they were skipped and used no budget. The Bomber kept leaving food to mine more. | Our mines still in the ring fill their slots first. A replan only refills slots whose mines went off. | P21.8 |
+| 2 | The lane mask was built on a field that prices bombs out. A mined lane was rerouted round the mines, so its bombs fell off the lane and were never defused beyond 10 tiles. | `Routes::ignore_bombs` maps the lanes as the walks we mean to take. The 105% safety check keeps the bomb-aware field. The ally's hill is defended too, when the ally has no Bomber. | P21.9, P21.12 |
+| 3 | `lock_ring` skipped lit tiles, because fire is a wall in the mask. A finished r=1 ring looked empty, and the lock went on to burn a needless r=2 ring. | Lit tiles count as part of the ring. A shut hill makes the lock `continue` to the next enemy hill, so in 2v2 the second hill can be locked. | P21.10 |
+| 4 | The meta Bomber kept `Action::Plant` after its plant, so `economy()` held it off food for good. It was also re-clicked on the same site after every retry while walking. | `Plant` resets to `Harvest` when the Bomber is idle, thrown or gets a can't-go (Economy role only, so the Phase 18 Cut-Off Bomber's Plant to Return flow is unchanged). No re-click while it walks to the same site. | P21.11 |
+| 5 | Fight bombs ignored our ally's fighters. | -8 per adjacent ally ant. Ties go toward the enemy's own hill, where a 1 HP retreat walks. | P21.4 |
+| 6 | `league.py` spent about 11% of 1v1 mutations on team-only knobs. | `duel_keys()` / `TEAM_ONLY`. The smoke check now asserts this. | `--smoke` |
+
+Not done: a gap-free mine line across chokes of 3 tiles or less, against StandardBot's `BombDetour`, which weaves through 1-tile gaps. It is left for a later phase.
+
+Paired benchmarks (Hard, `--no-wall-time`). "Before" is the Phase 21 binary at `61a18dcce` and "after" is this pass. 2v2 is Top vs Bottom (`--teams 0+1`) against `standard:hard` on the six shipped Score maps.
+
+| Run | Before | After |
+| --- | ---: | ---: |
+| 2v2 seeds 1-10 (120) | 63.5 (52.9%) | 63.0 (52.5%) |
+| 2v2 seeds 1-30 (360) | 182.0 (50.6%), team score 2,232 vs 2,102 | 176.5 (49.0%), 2,226 vs 2,119 |
+| 2v2 seeds 1-30, per map (of 60) | TINY 6, SMALL 22.5, MEDIUM 58, GAUNTLET 51, TREASURE 36, ISLANDS 8.5 | TINY 6, SMALL 25, MEDIUM 58, GAUNTLET 51, TREASURE 28, ISLANDS 8.5 |
+| 2v2 fresh seeds 31-60 (360) | 167.0 (46.4%) | **176.0 (48.9%)** |
+| 2v2 seeds 31-60, per map (of 60) | TINY 9, SMALL 13.5, MEDIUM 53, GAUNTLET 45, TREASURE 36.5, ISLANDS 10 | TINY 9, SMALL 17.5, MEDIUM 54, GAUNTLET 44.5, TREASURE 41, ISLANDS 10 |
+| 2v2 all 720 games | 349.0 (48.5%) | **352.5 (49.0%)** |
+| 1v1 vs `rusher:hard` (360) | 242.5 (67.4%) | 242.5 (67.4%) |
+| 1v1 vs `standard:hard` (360) | 181.0 (50.3%) | 181.5 (50.4%) |
+| 1v1 vs Phase 20 (360) | 186.5 (51.8%) | **191.5 (53.2%)**, SMALL 34.5 to 38.5 |
+
+TREASURE carries the swing in both directions: -8 on seeds 1-30 and +4.5 on seeds 31-60. A TREASURE ablation over 180 games (seeds 1-90) found no single fix behind the seeds 1-30 dip. Each fix moved the result within noise, about ±7 points on 180 games. The lane fix held up (90/180 with it off). The one consistent loss was ally-hill defusal while the ally had a Bomber of its own (98/180 with it off against 92/180 with it on). That case is now skipped. TINY and ISLANDS play the same as before.
+
+Checks: MSVC Release `/WX` 0 warnings (`test_ai`, `bot_arena`). WSL GCC 13 strict (the flags above) 0 warnings. `test_ai` 847/847 (943,459 assertions). P21.8-P21.11 fail on the pre-refinement code. With `bomber_meta=0,torch_lock=0`, hashes equal the Phase 20 binary on 36 duels and 6 Top-vs-Bottom games. `--repeat 2 --replay-check` passed on 18 Top-vs-Bottom matches and 30 duels against `rusher:hard`. `league.py --smoke` passed 9/9. `check_portable_paths.py` passed. The LF mutant specs `bot_brawl`, `library_guard`, `bot_bombs` and `bot_homemines` validate (no changed file is a mutant target).
 
 ## Phase 20 2v2 team coordination and early rush guard
 

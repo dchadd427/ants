@@ -80,15 +80,20 @@ void CommanderBot::State::plan_perimeter(const BotView& v) {
     if (!home.present || home.starts.empty()) return;
     Routes ours(v);
     const auto own = ours.search(home.starts, false);
-    struct Trip { Tile click{}, end{}; int64_t cost{}; bool worked{}; };
+    // The lanes are the walks we mean to take, so a hostile mine on one does not move the lane (it is defused).
+    Routes lanes(v);
+    lanes.ignore_bombs = true;
+    const auto intended = lanes.search(home.starts, false);
+    struct Trip { Tile click{}, end{}; int64_t cost{}, safe{}; bool worked{}; };
     std::vector<Trip> trips;
     for (const auto& p : v.piles()) {
         const auto* info = map.pile(p.index);
         if (!info || !p.remaining || !info->approach[v.seat()].reachable()) continue;
         Trip trip;
         trip.click = info->approach[v.seat()].click;
-        trip.cost = ours.beside(own, trip.click, &trip.end);
-        if (trip.cost >= ours.penalty || trip.end.x < 0) continue;
+        trip.cost = lanes.beside(intended, trip.click, &trip.end);
+        if (trip.cost >= lanes.penalty || trip.end.x < 0) continue;
+        trip.safe = ours.beside(own, trip.click);
         trip.worked = std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
             uint32_t pile{};
             return harvest.assigned_pile(a.id, pile) && pile == p.index;
@@ -104,7 +109,7 @@ void CommanderBot::State::plan_perimeter(const BotView& v) {
     const auto gap = static_cast<int32_t>(params.bomb_lane_gap);
     const auto& grid = v.grid();
     for (const auto& trip : kept) {
-        for (Tile t = trip.end; t.x >= 0; t = own.parent[ours.index(t)]) {
+        for (Tile t = trip.end; t.x >= 0; t = intended.parent[lanes.index(t)]) {
             for (int32_t dy = -gap; dy <= gap; ++dy)
                 for (int32_t dx = -gap; dx <= gap; ++dx) {
                     const Tile n{t.x + dx, t.y + dy};
@@ -135,6 +140,12 @@ void CommanderBot::State::plan_perimeter(const BotView& v) {
         }
     }
     const auto ring = static_cast<int32_t>(params.bomb_ring);
+    // Our perimeter mines still in the ground fill their slots: a replan only replaces the ones that went
+    // off (the first version picked bomb_perimeter new sites every 600 ticks and kept the Bomber off food).
+    for (const auto& b : v.bombs()) {
+        const int32_t d = b.tile.chebyshev_dist(home.entrance);
+        if (b.owner == v.seat() && d >= ring && d <= ring + 1) perimeter.push_back(b.tile);
+    }
     std::vector<std::pair<int64_t, Tile>> band;
     for (int32_t dy = -ring - 1; dy <= ring + 1; ++dy) {
         for (int32_t dx = -ring - 1; dx <= ring + 1; ++dx) {
@@ -147,21 +158,22 @@ void CommanderBot::State::plan_perimeter(const BotView& v) {
         }
     }
     std::stable_sort(band.begin(), band.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    // Greedy picks two tiles apart; each must leave our kept trips within 105%.
+    // Greedy picks two tiles apart; each must leave our kept trips within 105%. A trip a hostile mine already
+    // blocks is left to the defusal.
+    const auto base = ours.mask;
     for (const auto& [s, t] : band) {
         if (perimeter.size() >= params.bomb_perimeter) break;
         if (std::any_of(perimeter.begin(), perimeter.end(), [t](Tile p) { return p.chebyshev_dist(t) < 2; })) continue;
-        const size_t i = ours.index(t);
-        ours.mask[i] = 0;
+        ours.mask[ours.index(t)] = 0;
         for (const Tile p : perimeter) ours.mask[ours.index(p)] = 0;
         const auto blocked = ours.search(home.starts, false);
         bool safe = true;
         for (const auto& trip : kept) {
+            if (trip.safe >= ours.penalty) continue;
             const auto c = ours.beside(blocked, trip.click);
-            if (c >= ours.penalty || c * 100 > trip.cost * 105) safe = false;
+            if (c >= ours.penalty || c * 100 > trip.safe * 105) safe = false;
         }
-        ours.mask[i] = 1;
-        for (const Tile p : perimeter) ours.mask[ours.index(p)] = 1;
+        ours.mask = base;
         if (safe) perimeter.push_back(t);
     }
 }
@@ -179,19 +191,27 @@ CommanderBot::State::Tile CommanderBot::State::fight_site(const BotView& v, cons
             return o.id != a.id && o.hp && o.type != Type::Bomber && o.tile.chebyshev_dist(e.tile) <= (o.type == Type::Combat ? 2 : 1);
         });
         if (!melee) continue;
+        // The enemy falls back toward its own hill (a 1 HP engine retreat walks straight, past BombDetour).
+        const auto& their = v.map()->hill(e.team);
+        const int32_t back = their.present ? e.tile.chebyshev_dist(their.entrance) : 0;
         for (int32_t dy = -1; dy <= 1; ++dy) {
             for (int32_t dx = -1; dx <= 1; ++dx) {
                 const Tile t{e.tile.x + dx, e.tile.y + dy};
                 if ((!dx && !dy) || !bomb_ground(grid, t) || grid.has_bomb_at(t) || grid.has_fire_at(t) || grid.has_powerup_at(t) ||
                     on_lane(t) || occupied(v, t) || (home.present && t.chebyshev_dist(home.entrance) < 3)) continue;
                 int32_t score = 0;
-                for (const auto& o : v.others())
-                    if (o.team != v.ally() && o.hp && o.tile.chebyshev_dist(t) <= 1) score += 10;
+                for (const auto& o : v.others()) {
+                    if (!o.hp || o.tile.chebyshev_dist(t) > 1) continue;
+                    score += o.team == v.ally() ? -8 : 10;      // an ally's fighter is as dear as our own
+                }
                 for (const auto& o : v.mine())
                     if (o.id != a.id && o.tile.chebyshev_dist(t) <= 1) score -= 8;
                 score = score * 4 - a.tile.chebyshev_dist(t);
-                if (score > top) {
-                    top = score;
+                if (score <= 0) continue;
+                // Ties go to the retreat side.
+                const int32_t key = score * 2 + (their.present && t.chebyshev_dist(their.entrance) < back ? 1 : 0);
+                if (key > top) {
+                    top = key;
                     best = t;
                 }
             }
@@ -223,7 +243,14 @@ bool CommanderBot::State::bomber_meta(const BotView& v, Orders& out) {
     auto& m = members[a.id];
     const auto& home = v.map()->hill(v.seat());
     EngineWalks walks(v);
+    // A Bomber already walking to this very site keeps its order: a fresh click would cost an order and
+    // restart its path (`busy`, and the meta stops there without an order this look).
+    bool busy = false;
     const auto send = [&](Tile t, Priority priority) {
+        if (m.action == Action::Plant && m.site == t && a.state == sim::UnitState::Walking) {
+            busy = true;
+            return false;
+        }
         if (walks.special(a, t) != EngineWalks::Walk::Clear) return false;
         Orders order;
         order.special(a.id, t, priority);
@@ -233,12 +260,21 @@ bool CommanderBot::State::bomber_meta(const BotView& v, Orders& out) {
         m.retry = v.tick() + profile.reaction_delay + 60;
         return true;
     };
-    // 1. Counter-bomber defusal: enemy bombs at our hill or on our lanes, nearest first.
+    // 1. Counter-bomber defusal: enemy bombs at our hill, at our ally's hill or on our lanes, nearest first.
     if (params.bomb_defuse_radius) {
+        const auto radius = static_cast<int32_t>(params.bomb_defuse_radius);
+        // The ally's hill too (2v2), unless the ally has a Bomber of its own to clear it: sending ours across the
+        // map to an ally that can defuse cost us more than it saved (TREASURE 2v2, 180 games: 92 with it, 98 without).
+        const HillInfo* ally_hill = nullptr;
+        const bool ally_bomber = std::any_of(v.others().begin(), v.others().end(), [&](const AntView& o) {
+            return o.team == v.ally() && o.hp && o.type == Type::Bomber;
+        });
+        if (v.ally() < sim::MAX_PLAYERS && !ally_bomber && v.map()->hill(v.ally()).present) ally_hill = &v.map()->hill(v.ally());
         std::vector<std::pair<int32_t, Tile>> threats;
         for (const auto& b : v.bombs()) {
             if (b.owner == v.seat() || b.owner == v.ally() || occupied(v, b.tile)) continue;
-            const bool near_home = b.tile.chebyshev_dist(home.entrance) <= static_cast<int32_t>(params.bomb_defuse_radius);
+            const bool near_home = b.tile.chebyshev_dist(home.entrance) <= radius ||
+                (ally_hill && b.tile.chebyshev_dist(ally_hill->entrance) <= radius);
             if (!near_home && !on_lane(b.tile)) continue;
             threats.emplace_back(a.tile.chebyshev_dist(b.tile), b.tile);
         }
@@ -250,6 +286,7 @@ bool CommanderBot::State::bomber_meta(const BotView& v, Orders& out) {
                 ++stats.defusals;
                 return true;
             }
+            if (busy) return false;
         }
     }
     // 2. Mid-fight bombing.
@@ -260,6 +297,7 @@ bool CommanderBot::State::bomber_meta(const BotView& v, Orders& out) {
             fight_bomb_after = v.tick() + 60;
             return true;
         }
+        if (busy) return false;
     }
     // 3. The perimeter, while the hill is quiet.
     if (v.tick() < defend_until) return false;
@@ -269,6 +307,7 @@ bool CommanderBot::State::bomber_meta(const BotView& v, Orders& out) {
             ++stats.perimeter_bombs;
             return true;
         }
+        if (busy) return false;
     }
     return false;
 }
@@ -301,8 +340,10 @@ std::vector<CommanderBot::State::Tile> CommanderBot::State::lock_ring(const BotV
             for (int32_t dy = -r; dy <= r && !leaky; ++dy) {
                 for (int32_t dx = -r; dx <= r; ++dx) {
                     const Tile t{s.x + dx, s.y + dy};
-                    if (!grid.in_bounds(t) || gap(t) != r || !theirs.mask[theirs.index(t)] || on_mound(grid, t) ||
-                        std::find(ring.begin(), ring.end(), t) != ring.end()) continue;
+                    // A lit tile is a wall in the mask but still part of the ring: skipping it made a finished
+                    // r=1 ring look empty, and the lock went on to burn a needless r=2 ring.
+                    if (!grid.in_bounds(t) || gap(t) != r || (!theirs.mask[theirs.index(t)] && !grid.has_fire_at(t)) ||
+                        on_mound(grid, t) || std::find(ring.begin(), ring.end(), t) != ring.end()) continue;
                     if (!grid.has_fire_at(t) && !bomb_ground(grid, t)) {
                         leaky = true;
                         break;
@@ -343,6 +384,7 @@ void CommanderBot::State::plan_lock(const BotView& v, Budget& budget) {
     if (leader < sim::MAX_PLAYERS) order.push_back(leader);
     for (uint8_t e = 0; e < sim::MAX_PLAYERS; ++e)
         if (e != leader) order.push_back(e);
+    bool shut = false;
     for (const uint8_t e : order) {
         if (e == v.seat() || e == v.ally() || !v.rows()[e].present || v.rows()[e].dropped) continue;
         const auto& their = map.hill(e);
@@ -350,14 +392,21 @@ void CommanderBot::State::plan_lock(const BotView& v, Budget& budget) {
         // A hill with no ant left out here is not worth the walk.
         if (std::none_of(v.others().begin(), v.others().end(), [e](const AntView& o) { return o.team == e && o.hp; })) continue;
         std::vector<Tile> unlit;
-        bool any = false;
+        bool any = false, blocked = false;
         for (const Tile t : lock_ring(v, e)) {
             any = true;
-            if (!v.grid().has_fire_at(t) && !occupied(v, t)) unlit.push_back(t);
+            if (v.grid().has_fire_at(t)) continue;
+            if (occupied(v, t)) blocked = true;
+            else unlit.push_back(t);
         }
         if (!any) continue;
-        // A shut hill needs nothing more until a wall goes out.
-        if (unlit.empty()) return;
+        // A ring whose last open tile an ant stands on waits for it to move.
+        if (unlit.empty() && blocked) return;
+        // A shut hill needs nothing more until a wall goes out: the next enemy hill (2v2) may still be open.
+        if (unlit.empty()) {
+            shut = true;
+            continue;
+        }
         lock = std::move(unlit);
         locking = true;
         fire = lock.front();
@@ -366,6 +415,7 @@ void CommanderBot::State::plan_lock(const BotView& v, Budget& budget) {
         if (enemy_fighter_near(v, their.entrance, 8)) budget.escorts = std::max<size_t>(1, params.fire_escort_min);
         return;
     }
+    if (shut) return;
     // No hill to lock: burn a corridor that cuts an enemy off its main food completely.
     if (!playbooks_on(v) && v.tick() >= next_scan) {
         scan_sites(v);

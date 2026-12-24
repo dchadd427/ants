@@ -413,6 +413,9 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         auto& m = members[a.id];
         if (a.idle() && v.tick() >= m.retry && (m.action == Action::Ignite || m.action == Action::Extinguish ||
             m.action == Action::Bridge)) m.action = Action::Harvest;
+        // Phase 21: the meta Bomber (an Economy ant) goes back to food once its plant or defusal is over.
+        if (a.idle() && v.tick() >= m.retry && m.action == Action::Plant && m.role == Role::Economy && params.bomber_meta)
+            m.action = Action::Harvest;
         if (escort_opening) m.retreat_hp = 3;
         else if (!m.retreat_hp) m.retreat_hp = 2 + static_cast<int>(rng.below(3));
         const bool finish_hit = !m.recovering && !escort_opening && std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
