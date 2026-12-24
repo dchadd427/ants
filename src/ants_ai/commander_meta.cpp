@@ -22,6 +22,15 @@
 //   - without a lock to light it burns a corridor that cuts that enemy off its main food completely;
 //   - free Combat Ants strike an enemy Fire Ant within torch_hunt_reach that they outmatch; in a duel only on
 //     our half of the map or while we lock (a Fire Ant at home keeping its own wall is no clean shot).
+// Phase 22 (#691), from a human playtest on TREASURE that Phase 21 lost 1,675 to 2,840:
+//   - thief_guard: an enemy Thief within thief_guard_radius of our raid tile is swarmed on every map while we
+//     have a bank to lose, before it steals: Combat Ants first, else up to thief_guard_workers empty Workers;
+//   - torch_opportunist: once an enemy team has lost its Fire Ant (or, from torch_open_tick, banks with none),
+//     the lock runs mid-game too, unless a Fire hat lies within torch_hat_radius of that hill or our own Thief
+//     is raiding it. Nobody there can put the wall out, so it holds for its whole 180 s. Duels only at 1; 2 adds
+//     teams, where it cost MEDIUM's Thief raids;
+//   - bomb_duel_near: in a duel an empty Worker already within bomb_duel_near of a Bomber hat (twice that under
+//     enemy bomb, Thief or Fire pressure) takes it, up to bomb_duel_far from our hill, after bomb_duel_after.
 #include "commander_state.hpp"
 
 #include <algorithm>
@@ -372,7 +381,9 @@ void CommanderBot::State::plan_lock(const BotView& v, Budget& budget) {
     if ((budget.fire && plan.goal == ColonyGoal::Defend) || plan.goal == ColonyGoal::Breach) return;
     // A lock only delays banking that resumes once the walls go out, and it starves our raids meanwhile:
     // it pays where the clock runs out before the walls do.
-    if (params.torch_window_ticks && v.ticks_left() > params.torch_window_ticks) return;
+    // Phase 22: a team with no Fire Ant left cannot put a wall out, so its hill may be locked mid-game too.
+    const bool endgame = !params.torch_window_ticks || v.ticks_left() <= params.torch_window_ticks;
+    if (!endgame && !params.torch_opportunist) return;
     const auto& map = *v.map();
     const auto& home = map.hill(v.seat());
     if (!home.present) return;
@@ -389,6 +400,7 @@ void CommanderBot::State::plan_lock(const BotView& v, Budget& budget) {
         if (e == v.seat() || e == v.ally() || !v.rows()[e].present || v.rows()[e].dropped) continue;
         const auto& their = map.hill(e);
         if (!their.present || their.starts.empty() || !torch_absent(v, e)) continue;
+        if (!endgame && !torch_opening(v, e)) continue;
         // A hill with no ant left out here is not worth the walk.
         if (std::none_of(v.others().begin(), v.others().end(), [e](const AntView& o) { return o.team == e && o.hp; })) continue;
         std::vector<Tile> unlit;
@@ -413,9 +425,11 @@ void CommanderBot::State::plan_lock(const BotView& v, Budget& budget) {
         budget.fire = 1;
         lock_guard = their.entrance;
         if (enemy_fighter_near(v, their.entrance, 8)) budget.escorts = std::max<size_t>(1, params.fire_escort_min);
+        if (!endgame) ++stats.torch_opportunist_plans;
         return;
     }
-    if (shut) return;
+    // The corridor burn below stays an endgame play.
+    if (shut || !endgame) return;
     // No hill to lock: burn a corridor that cuts an enemy off its main food completely.
     if (!playbooks_on(v) && v.tick() >= next_scan) {
         scan_sites(v);
@@ -504,6 +518,195 @@ bool CommanderBot::State::hunt_torch(const BotView& v, Orders& out) {
         return true;
     }
     return false;
+}
+
+// Phase 22: an enemy Thief closing on our hill is swarmed before it steals. Phase 21 only answered one on
+// bridged maps, or after a theft; a human's Thief spam on TREASURE drained a bank whose Workers kept eating.
+bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
+    if (!params.thief_guard || v.game_mode() == sim::GameMode::Kills187) return false;
+    const auto& home = v.map()->hill(v.seat());
+    if (!home.present) return false;
+    const auto radius = static_cast<int32_t>(params.thief_guard_radius);
+    const AntView* thief = nullptr;
+    int32_t best = 1 << 20;
+    for (const auto& e : v.others()) {
+        if (e.team == v.ally() || !e.hp || e.type != Type::Thief || v.powerup_at(e.tile)) continue;
+        // A Thief carrying loot drops it as a lunchbox when it dies: worth a few more tiles of chase.
+        const bool loot = e.holding || e.carried_points;
+        const int32_t d = e.tile.chebyshev_dist(home.raid);
+        if (d > radius + (loot ? 4 : 0) || (v.score() <= 0 && !loot)) continue;
+        if (d < best) {
+            best = d;
+            thief = &e;
+        }
+    }
+    // Guards whose Thief is gone go back to food.
+    for (auto& [id, m] : members) {
+        if (m.action != Action::Guard) continue;
+        if (thief && v.tick() < m.retry) continue;
+        m.action = Action::Harvest;
+        m.retry = 0;
+    }
+    if (!thief || v.tick() < guard_after) return false;
+    const auto reach = static_cast<int32_t>(params.thief_guard_reach);
+    const auto free_ant = [&](const AntView& a) {
+        const auto& m = members[a.id];
+        if (!a.takes_orders() || a.holding || a.carried_points || pilot(a.id) || a.id == reset_ant || m.recovering ||
+            m.action == Action::Heal || m.playbook || (repairing && m.role == Role::Fire) || v.has_pending_path(a.id)) return false;
+        const auto owner = assignment(a.id);
+        return owner != Role::Vault && owner != Role::Expedition && owner != Role::Ferry && owner != Role::Link;
+    };
+    std::vector<std::pair<int32_t, const AntView*>> fighters, workers;
+    for (const auto& a : v.mine()) {
+        const int32_t d = a.tile.chebyshev_dist(thief->tile);
+        if (d > reach || !free_ant(a)) continue;
+        if (a.type == Type::Combat) {
+            if (a.hp >= 4) fighters.emplace_back(d, &a);
+        } else if (a.type != Type::Thief && a.hp >= 3 &&
+                   (members[a.id].action == Action::Harvest || members[a.id].action == Action::Guard)) {
+            workers.emplace_back(d, &a);
+        }
+    }
+    const auto near = [](const auto& x, const auto& y) { return x.first < y.first; };
+    std::stable_sort(fighters.begin(), fighters.end(), near);
+    std::stable_sort(workers.begin(), workers.end(), near);
+    std::vector<const AntView*> pack;
+    for (const auto& f : fighters)
+        if (pack.size() < profile.max_ants_per_command) pack.push_back(f.second);
+    // Combat Ants that cannot intercept quickly get help from the nearest empty Workers.
+    const bool quick = !fighters.empty() && fighters.front().first <= 4;
+    size_t pulled = 0;
+    if (!quick) {
+        for (const auto& w : workers) {
+            if (pulled >= params.thief_guard_workers || pack.size() >= profile.max_ants_per_command) break;
+            pack.push_back(w.second);
+            ++pulled;
+        }
+    }
+    if (pack.empty()) return false;
+    // Workers never walk into an escort that outweighs them.
+    int32_t ours = 0;
+    for (const auto* a : pack) ours += power(*a);
+    if (ours + ally_strength(v, thief->tile, 2) < enemy_strength(v, thief->tile, 2)) return false;
+    // Every guard already striking this Thief keeps its order.
+    if (std::all_of(pack.begin(), pack.end(), [&](const AntView* a) {
+        return a->state == sim::UnitState::Attacking && a->tile.chebyshev_dist(thief->tile) <= 1;
+    })) return false;
+    std::vector<uint32_t> ids;
+    for (const auto* a : pack) ids.push_back(a->id);
+    Orders order;
+    if (on_mound(v.grid(), thief->tile)) {
+        // A mound cannot be attacked. Cover the exit until the Thief comes out with the loot.
+        if (thief->tile != home.raid) return false;
+        for (const auto t : east_tiles(home)) {
+            if (!bomb_ground(v.grid(), t)) continue;
+            if (std::all_of(pack.begin(), pack.end(), [&](const AntView* a) { return a->tile.chebyshev_dist(t) <= 1; })) return false;
+            order.move(ids, t, Priority::Urgent);
+            break;
+        }
+        if (order.intents().empty()) return false;
+    } else {
+        order.attack(ids, thief->tile, Priority::Urgent, true);
+    }
+    if (!issue(v, out, order.intents().front())) return false;
+    for (const auto* a : pack) {
+        auto& m = members[a->id];
+        // The harvest leaves a guard alone until the Thief is gone or the chase runs out.
+        if (a->type != Type::Combat && m.action == Action::Harvest) {
+            m.action = Action::Guard;
+            m.retry = v.tick() + 200;
+        }
+    }
+    guard_after = v.tick() + 40;
+    ++stats.thief_guards;
+    stats.thief_guard_workers += pulled;
+    return true;
+}
+
+// Phase 22: count every enemy team's living Fire Ants at each look; a drop is a lost Fire Ant.
+void CommanderBot::State::watch_torches(const BotView& v) {
+    std::array<uint8_t, sim::MAX_PLAYERS> now{};
+    for (const auto& e : v.others()) {
+        if (e.team >= sim::MAX_PLAYERS || e.team == v.ally() || e.team == v.seat() || !e.hp || e.type != Type::Fire) continue;
+        if (now[e.team] < 255) ++now[e.team];
+    }
+    for (size_t t = 0; t < now.size(); ++t) {
+        if (now[t] < enemy_torches[t]) {
+            torch_lost[t] = true;
+            ++stats.torch_kills_seen;
+        }
+    }
+    enemy_torches = now;
+}
+
+// Phase 22: may the lock run before the endgame on this enemy's hill?
+bool CommanderBot::State::torch_opening(const BotView& v, uint8_t enemy) const {
+    if (!params.torch_opportunist || enemy >= sim::MAX_PLAYERS || enemy_torches[enemy]) return false;
+    // 2v2 MEDIUM, seeds 31-90: 114 of 120 without the mid-game lock, 109.5 with it (our Thieves need those doors open).
+    if (v.ally() < sim::MAX_PLAYERS && params.torch_opportunist < 2) return false;
+    // A team that never had a Fire Ant counts once it banks after torch_open_tick.
+    if (!torch_lost[enemy] && (!params.torch_open_tick || v.tick() < params.torch_open_tick || v.rows()[enemy].score <= 0))
+        return false;
+    const auto& their = v.map()->hill(enemy);
+    const auto hats = static_cast<int32_t>(params.torch_hat_radius);
+    // A Fire hat beside the hill arms the team again within seconds.
+    if (std::any_of(v.powerups().begin(), v.powerups().end(), [&](const PowerUpView& p) {
+        return p.kind == Type::Fire && p.tile.chebyshev_dist(their.entrance) <= hats;
+    })) return false;
+    // Our own Thief raiding that hill needs its door open.
+    return std::none_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
+        if (a.type != Type::Thief || !a.hp) return false;
+        const auto it = members.find(a.id);
+        return (it != members.end() && it->second.action == Action::Raid) || a.tile.chebyshev_dist(their.raid) <= 12;
+    });
+}
+
+// Phase 22: Phase 21 duels took a Bomber hat only within 10 tiles of the hill and only with an idle Worker,
+// which on TREASURE meant no Bomber at all. A Worker already near a hat during its work takes it now.
+bool CommanderBot::State::grab_bomber(const BotView& v, Orders& out) {
+    if (!params.bomb_duel_near || v.ally() < sim::MAX_PLAYERS || !bomber_free(v) || v.tick() < params.bomb_duel_after ||
+        pickup_after[Type::Bomber] > v.tick()) return false;
+    if (std::any_of(v.mine().begin(), v.mine().end(), [](const AntView& a) { return a.type == Type::Bomber; })) return false;
+    const auto& home = v.map()->hill(v.seat());
+    // Enemy pressure: a hostile bomb on the map, or an enemy Thief or Fire Ant alive.
+    const bool pressure = thefts || std::any_of(v.bombs().begin(), v.bombs().end(), [&](const BombView& b) {
+        return b.owner != v.seat() && b.owner != v.ally();
+    }) || std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
+        return e.team != v.ally() && e.hp && (e.type == Type::Thief || e.type == Type::Fire);
+    });
+    const auto near = static_cast<int32_t>(params.bomb_duel_near) * (pressure ? 2 : 1);
+    const auto far = static_cast<int32_t>(params.bomb_duel_far);
+    const AntView* worker = nullptr;
+    const PowerUpView* hat = nullptr;
+    int32_t best = near + 1;
+    for (const auto& p : v.powerups()) {
+        if (p.kind != Type::Bomber || p.standing_ant || p.standing_team != 255 || p.tile.chebyshev_dist(home.entrance) > far)
+            continue;
+        for (const auto& a : v.mine()) {
+            const auto& m = members[a.id];
+            if (a.type != Type::Worker || !a.takes_orders() || a.holding || a.carried_points || a.hp < 4 ||
+                v.has_pending_path(a.id) || (!a.idle() && a.state != sim::UnitState::Walking) ||
+                assignment(a.id) != Role::Economy || m.role != Role::Economy || m.action != Action::Harvest ||
+                m.recovering || v.tick() < m.retry ||
+                v.map()->ant_component(v.seat(), a.tile) != v.map()->ant_component(v.seat(), p.tile)) continue;
+            const int32_t d = a.tile.chebyshev_dist(p.tile);
+            if (d >= best) continue;
+            best = d;
+            worker = &a;
+            hat = &p;
+        }
+    }
+    if (!worker) return false;
+    Orders order;
+    order.pick_up(worker->id, hat->tile);
+    if (!issue(v, out, order.intents().front())) {
+        if (v.tick() >= next_focus) pickup_after[Type::Bomber] = v.tick() + params.cadence;
+        return false;
+    }
+    pickup_after[Type::Bomber] = v.tick() + profile.reaction_delay + static_cast<uint64_t>(best) * 5 + 20;
+    ++stats.bomber_hats;
+    ++stats.duel_bomber_grabs;
+    return true;
 }
 
 }  // namespace ants::ai

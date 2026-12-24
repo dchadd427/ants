@@ -148,10 +148,27 @@ SPACE = {
     "torch_far": (8, 40, 4),
     "torch_window_ticks": (0, 9600, 600),
     "torch_hunt_reach": (0, 10, 1),
+    # Phase 22 human-playtest fixes (#691). The team_* ones act only with an ally (TEAM_ONLY).
+    "thief_guard": (0, 1, 1),
+    "thief_guard_radius": (3, 16, 1),
+    "thief_guard_reach": (4, 16, 1),
+    "thief_guard_workers": (0, 4, 1),
+    "torch_opportunist": (0, 2, 1),
+    "torch_open_tick": (0, 9600, 600),
+    "torch_hat_radius": (0, 16, 2),
+    "bomb_duel_near": (0, 16, 1),
+    "bomb_duel_far": (10, 40, 2),
+    "bomb_duel_after": (0, 3600, 300),
+    "team_supply_flow": (0, 1, 1),
+    "team_hatch_cap": (2, 6, 1),
+    "team_control": (0, 1, 1),
+    "team_assist": (0, 1, 1),
+    "team_rally": (0, 1, 1),
 }
 # On/off switches: a mutation flips them (15% of the times one is drawn) instead of stepping.
 FLAGS = {"cheerio_reserve", "playbooks", "cheerio_situational", "team_coord", "team_worker_fights", "rush_guard",
-         "bomber_meta", "torch_lock"}
+         "bomber_meta", "torch_lock", "thief_guard", "team_supply_flow", "team_control",
+         "team_assist", "team_rally"}
 # A knob that only acts under a switch turns the switch on when a mutation changes it (#681): otherwise a
 # mutated playbook or situational-reserve knob is a no-op while its switch is 0 and the search wastes the child.
 GATED_BY = {
@@ -161,6 +178,8 @@ GATED_BY = {
     "rush_guard": ("rush_",),
     "bomber_meta": ("bomb_",),
     "torch_lock": ("torch_",),
+    "thief_guard": ("thief_guard_",),
+    "torch_opportunist": ("torch_open_tick", "torch_hat_radius"),
 }
 
 
@@ -679,7 +698,9 @@ def mutation_gates_ok() -> bool:
         if any(k.startswith(TEAM_ONLY) for k in changed):
             return False
     gated = gate_switches(dict(parent), {"cutoff_min_tick", "cheerio_threat_radius"})
-    return gated["playbooks"] == 1 and gated["cheerio_situational"] == 1 and "bomb_duel_hat_reach" in duel_keys()
+    return (gated["playbooks"] == 1 and gated["cheerio_situational"] == 1 and "bomb_duel_hat_reach" in duel_keys() and
+            "bomb_duel_near" in duel_keys() and "thief_guard" in duel_keys() and
+            not any(k.startswith("team_") for k in duel_keys()))
 
 
 def run_smoke(args) -> int:

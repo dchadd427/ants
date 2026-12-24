@@ -156,6 +156,10 @@ bool CommanderBot::State::team_supplies(const BotView& v, Orders& out) {
                 }
             }
         }
+        // Phase 22 (team_supply_flow): the fight reflexes go before the harvest click. Ending the look on any
+        // harvest click starved drown, hunt_torch and the Bomber meta all match long on SMALL 2v2. Letting the whole
+        // look run on instead (combat, pickup, island orders) cost SMALL a third of its wins.
+        if (params.team_supply_flow && (drown(v, out, drown_fighters(v)) || hunt_torch(v, out) || bomber_meta(v, out))) return true;
         if (!deposit(v, out) && !utility(v, out)) economy(v, out);
         return !out.intents().empty();
     }

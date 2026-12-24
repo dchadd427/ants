@@ -1338,6 +1338,12 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
                 if (c.defusals) j.field("defusals", c.defusals);
                 if (c.torch_locks) j.field("torch_locks", c.torch_locks);
                 if (c.torch_hunts) j.field("torch_hunts", c.torch_hunts);
+                // Phase 22 human-playtest counters, also only when nonzero.
+                if (c.thief_guards) j.field("thief_guards", c.thief_guards);
+                if (c.thief_guard_workers) j.field("thief_guard_workers", c.thief_guard_workers);
+                if (c.torch_kills_seen) j.field("torch_kills_seen", c.torch_kills_seen);
+                if (c.torch_opportunist_plans) j.field("torch_opportunist_plans", c.torch_opportunist_plans);
+                if (c.duel_bomber_grabs) j.field("duel_bomber_grabs", c.duel_bomber_grabs);
             }
             j.field("decisions", uint64_t{s.stats.decisions});
             j.field("intents", uint64_t{s.stats.intents});

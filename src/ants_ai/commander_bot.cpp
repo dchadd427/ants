@@ -338,8 +338,10 @@ void CommanderBot::think(const BotView& v, Orders& orders) {
     auto& s = *state_;
     s.run(v, orders);
     // The 187 hill is closed and its rally clicks only spent the fight budget.
+    // Phase 22 (team_rally): a 2v2 colony on open ground spends those clicks on its ants instead. Bridged and
+    // sealed maps keep them (ISLANDS 2v2, seeds 31-90: 28 of 120 with them, 21 without).
     if (orders.intents().empty() && !s.pending && v.tick() >= s.next_click && s.releases.size() < s.params.apm &&
-        v.game_mode() != sim::GameMode::Kills187)
+        v.game_mode() != sim::GameMode::Kills187 && (v.ally() >= sim::MAX_PLAYERS || s.params.team_rally || s.sealed || s.connected))
         s.hill_points(v, orders);
     // Observe the final assignment, including temporary island crews.
     for (const auto& a : v.mine()) {
@@ -391,6 +393,8 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     update_defense(v);
     // Phase 20: an early rush replans at once (next_plan = 0).
     watch_rush(v);
+    // Phase 22: note every enemy Fire Ant that dies, for the mid-game lock.
+    if (params.torch_opportunist) watch_torches(v);
     if (v.tick() >= next_plan) command(v);
     while (!releases.empty() && v.tick() - releases.front() >= 1200) releases.pop_front();
     // Once the enemy advances in a duel or strikes our team, spend the
@@ -532,10 +536,14 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         }
     }
     if (punish_rush(v, out)) return;
+    // Phase 22: swarm an enemy Thief closing on our hill on every map, before it steals.
+    if (guard_hill(v, out)) return;
     if (claim_adjacent(v, out)) return;
     if (team && (sealed || connected) && dispatch_task(support, v, out)) return;
     if (team_on(v) && ally_defense(v, out)) return;
-    if (team && assist(v, out)) return;
+    // Phase 22 (team_assist): Workers walking to an ally's skirmish lost the food race (TINY, GAUNTLET 2v2). On
+    // bridged and sealed maps assist only answers raids on the ally's hill, and ISLANDS needs that.
+    if (team && (params.team_assist || sealed || connected) && assist(v, out)) return;
     if (!breakouts.empty() && breakout(v, out)) return;
     // Avoid competing flight plans while a pilot owns the launch site.
     if (!connected && std::any_of(breakouts.begin(), breakouts.end(), [](const Breakout& r) { return r.pilot; })) {
@@ -595,14 +603,7 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     if (sealed && minefield && pocket(v, out)) return;
     // Phase 16: a land-side blow drowns a non-Swimmer at any HP. Score play only:
     // in 187 the extra clicks cost more brawls than the drownings won.
-    {
-        std::vector<const AntView*> fighters;
-        for (const auto& a : v.mine()) {
-            if ((members[a.id].role == Role::Assault || a.type == Type::Combat) && !members[a.id].recovering &&
-                members[a.id].action != Action::Heal) fighters.push_back(&a);
-        }
-        if (drown(v, out, fighters)) return;
-    }
+    if (drown(v, out, drown_fighters(v))) return;
     // Phase 21: an enemy Fire Ant we outmatch goes first: it is the only ant that puts our walls out.
     if (hunt_torch(v, out)) return;
     if (!escort_opening && hunt(v, out)) return;
@@ -619,7 +620,8 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     if ((lockout || pursuit) && finish(v, out)) return;
     // Contesting piles and flowers helps allied crews. In duels the same
     // clicks cost more score than they saved (Phase 15, 40 seeds).
-    if (team && control(v, out)) return;
+    // Phase 22 (team_control): in 2v2 the zone contests and pivots cost more trips than they won.
+    if (team && params.team_control && control(v, out)) return;
     if (lockout || pursuit) {
         if (!deposit(v, out)) economy(v, out);
         return;
@@ -657,8 +659,8 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     }
     if (combat(v, out)) return;
     if (params.playbooks && playbook_guard(v, out)) return;
-    // Phase 21: put a free Bomber to work.
-    if (bomber_meta(v, out)) return;
+    // Phase 22: a duel Worker near a Bomber hat takes it. Phase 21: put a free Bomber to work.
+    if (grab_bomber(v, out) || bomber_meta(v, out)) return;
     for (const auto& a : v.mine()) {
         auto& m = members[a.id];
         if (assignment(a.id) != m.role) continue;
@@ -673,13 +675,24 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
             default: break;
         }
     }
-    if (v.mine().size() < 3 && v.eggs() && !v.hatching() && v.score() >= 200 && hatch_pays(hatch_case(v, *v.map(), v.seat()))) {
+    // Phase 22: a 2v2 colony hatches its fourth Worker like StandardBot (team_hatch_cap).
+    const size_t hatch_cap = v.ally() < sim::MAX_PLAYERS ? params.team_hatch_cap : 3u;
+    if (v.mine().size() < hatch_cap && v.eggs() && !v.hatching() && v.score() >= 200 && hatch_pays(hatch_case(v, *v.map(), v.seat()))) {
         Orders hatch;
         hatch.hatch();
         if (issue(v, out, hatch.intents().front())) return;
     }
     if (!long_haul && pickup(v, out)) return;
     economy(v, out);
+}
+
+std::vector<const AntView*> CommanderBot::State::drown_fighters(const BotView& v) {
+    std::vector<const AntView*> fighters;
+    for (const auto& a : v.mine()) {
+        if ((members[a.id].role == Role::Assault || a.type == Type::Combat) && !members[a.id].recovering &&
+            members[a.id].action != Action::Heal) fighters.push_back(&a);
+    }
+    return fighters;
 }
 
 CommanderBot::State::Role CommanderBot::State::assignment(uint32_t id) const {
