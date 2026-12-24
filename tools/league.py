@@ -135,9 +135,23 @@ SPACE = {
     "rush_radius": (6, 24, 2),
     "rush_line_radius": (1, 6, 1),
     "rush_defenders": (1, 4, 1),
+    # Phase 21 Bomber and Fire Ant meta.
+    "bomber_meta": (0, 1, 1),
+    "bomb_hat_reach": (8, 40, 4),
+    "bomb_duel_hat_reach": (0, 30, 2),
+    "bomb_perimeter": (0, 6, 1),
+    "bomb_ring": (3, 10, 1),
+    "bomb_lane_gap": (1, 4, 1),
+    "bomb_fight_reach": (0, 10, 1),
+    "bomb_defuse_radius": (0, 20, 2),
+    "torch_lock": (0, 1, 1),
+    "torch_far": (8, 40, 4),
+    "torch_window_ticks": (0, 9600, 600),
+    "torch_hunt_reach": (0, 10, 1),
 }
 # On/off switches: a mutation flips them (15% of the times one is drawn) instead of stepping.
-FLAGS = {"cheerio_reserve", "playbooks", "cheerio_situational", "team_coord", "team_worker_fights", "rush_guard"}
+FLAGS = {"cheerio_reserve", "playbooks", "cheerio_situational", "team_coord", "team_worker_fights", "rush_guard",
+         "bomber_meta", "torch_lock"}
 # A knob that only acts under a switch turns the switch on when a mutation changes it (#681): otherwise a
 # mutated playbook or situational-reserve knob is a no-op while its switch is 0 and the search wastes the child.
 GATED_BY = {
@@ -145,6 +159,8 @@ GATED_BY = {
     "cheerio_situational": ("cheerio_tight_margin", "cheerio_threat_radius"),
     "team_coord": ("team_",),
     "rush_guard": ("rush_",),
+    "bomber_meta": ("bomb_",),
+    "torch_lock": ("torch_",),
 }
 
 

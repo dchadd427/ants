@@ -82,6 +82,19 @@ constexpr CommanderKnob kKnobs[] = {
     {"rush_radius", &P::rush_radius, 40},
     {"rush_line_radius", &P::rush_line_radius, 10},
     {"rush_defenders", &P::rush_defenders, 5},
+    // Phase 21 Bomber and Fire Ant meta.
+    {"bomber_meta", &P::bomber_meta, 1},
+    {"bomb_hat_reach", &P::bomb_hat_reach, 200},
+    {"bomb_duel_hat_reach", &P::bomb_duel_hat_reach, 200},
+    {"bomb_perimeter", &P::bomb_perimeter, 8},
+    {"bomb_ring", &P::bomb_ring, 20},
+    {"bomb_lane_gap", &P::bomb_lane_gap, 6},
+    {"bomb_fight_reach", &P::bomb_fight_reach, 20},
+    {"bomb_defuse_radius", &P::bomb_defuse_radius, 40},
+    {"torch_lock", &P::torch_lock, 1},
+    {"torch_far", &P::torch_far, 200},
+    {"torch_window_ticks", &P::torch_window_ticks, 100000},
+    {"torch_hunt_reach", &P::torch_hunt_reach, 20},
 };
 
 constexpr const char* kStyleNames[] = {"auto", "balanced", "raider", "eco", "powerup", "siege", "thief"};
@@ -489,6 +502,8 @@ void CommanderBot::State::command(const BotView& v) {
     }
     // Phase 18: the playbook may add a burn or cut site after defense and the wall have theirs.
     apply_playbook(v, budget);
+    // Phase 21: a Fire Ant may lock an enemy hill that has no Fire Ant to put the walls out.
+    plan_lock(v, budget);
     if (long_haul) budget.thieves = 0;
     if (crossing.active() && !sealed) budget.swimmers = 0;
     demand = budget;

@@ -600,6 +600,8 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         }
         if (drown(v, out, fighters)) return;
     }
+    // Phase 21: an enemy Fire Ant we outmatch goes first: it is the only ant that puts our walls out.
+    if (hunt_torch(v, out)) return;
     if (!escort_opening && hunt(v, out)) return;
     if (raid.x >= 0) {
         for (const auto& a : v.mine()) {
@@ -652,6 +654,8 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     }
     if (combat(v, out)) return;
     if (params.playbooks && playbook_guard(v, out)) return;
+    // Phase 21: put a free Bomber to work.
+    if (bomber_meta(v, out)) return;
     for (const auto& a : v.mine()) {
         auto& m = members[a.id];
         if (assignment(a.id) != m.role) continue;
@@ -660,7 +664,7 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         switch (m.role) {
             case Role::Bomber: if (bomber(v, out, a, m)) return; break;
             case Role::Thief: if (!long_haul && thief(v, out, a, m)) return; break;
-            case Role::Fire: if (firefighter(v, out, a, m)) return; break;
+            case Role::Fire: if (locking ? torch(v, out, a, m) : firefighter(v, out, a, m)) return; break;
             case Role::Swimmer: if (swimmer(v, out, a, m)) return; break;
             case Role::Escort: if (guard_fire(v, out, a, m)) return; break;
             default: break;

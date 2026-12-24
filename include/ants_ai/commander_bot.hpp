@@ -89,6 +89,19 @@ struct CommanderParams {
     uint32_t rush_radius{14};               // an enemy closing in on our hill this close is rushing
     uint32_t rush_line_radius{3};           // or this close to the walk between our hill and our busiest pile
     uint32_t rush_defenders{2};             // fighters the guard keeps home; Workers keep harvesting
+    // Phase 21 (#689): the Bomber and Fire Ant meta (commander_meta.cpp). Score play only.
+    uint32_t bomber_meta{1};                // 1: take a near Bomber hat, defuse at home, bomb melees and mine the base perimeter
+    uint32_t bomb_hat_reach{24};            // with no Bomber of ours, a Bomber hat this close to our hill is taken (teams)
+    uint32_t bomb_duel_hat_reach{10};       // the same in a duel, where a lone colony can spare less of a walk
+    uint32_t bomb_perimeter{3};             // own bombs kept on the enemy's walks round our hill, 0 none
+    uint32_t bomb_ring{6};                  // how far out from our hill entrance they lie (this or one more)
+    uint32_t bomb_lane_gap{2};              // tiles kept clear either side of the walks to our busiest piles
+    uint32_t bomb_fight_reach{6};           // a Bomber this close to a melee plants beside the enemy fighters, 0 never
+    uint32_t bomb_defuse_radius{10};        // enemy bombs this close to our hill (or on our lanes) are defused, 0 never
+    uint32_t torch_lock{1};                 // 1: a Fire Ant fire-locks an enemy hill that has no Fire Ant near it
+    uint32_t torch_far{20};                 // an enemy Fire Ant farther than this from the hill does not count
+    uint32_t torch_window_ticks{4200};      // lock only this close to the end (a wall lives 3600), 0 any time
+    uint32_t torch_hunt_reach{6};           // Combat Ants strike an enemy Fire Ant this close that they outmatch, 0 never
 
     static CommanderParams for_level(Level level) noexcept;
 };
@@ -132,12 +145,15 @@ struct CommanderStats {
     // Phase 20: piles and power-ups left to the ally, answers to a raid on the ally's hill, fights the squad
     // left to regroup beside an ally, early rushes seen and the blows that punished them.
     uint64_t team_yields{}, team_hat_yields{}, ally_defenses{}, team_regroups{}, rushes{}, rush_punishes{};
+    // Phase 21: Bomber hats taken, perimeter, melee and defusal orders, lock fires and Fire Ant hunts.
+    uint64_t bomber_hats{}, perimeter_bombs{}, fight_bombs{}, defusals{}, torch_locks{}, torch_hunts{};
     auto counters() const noexcept {
         return std::tie(peak_releases_1200, reflex_releases, retaliations, tunnel_breaks, hill_point_clicks,
                         owner_flips, goal_switches, solo_engagements, simultaneous_violations, bomber_idle, bomber_samples,
                         drown_strikes, drown_aims, idle_rejoins, playbook_switches, playbook_stalls, enemy_fires,
                         cutoff_bombs, cheerio_holds, fire_escort_waits, fire_retreats, cutoff_aborts,
-                        team_yields, team_hat_yields, ally_defenses, team_regroups, rushes, rush_punishes);
+                        team_yields, team_hat_yields, ally_defenses, team_regroups, rushes, rush_punishes,
+                        bomber_hats, perimeter_bombs, fight_bombs, defusals, torch_locks, torch_hunts);
     }
 };
 
