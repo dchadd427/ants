@@ -10,7 +10,7 @@ usage: serve_web.py [--dist DIR] [--port N] [--maps DIR]... [-- COMMAND [ARG ...
   --maps DIR   a folder of map files (.lvl) that the Map Maker may list and download, as /maps/all and /maps/files/NAME (default: Original-Ants/Maps and Community-Maps of this tree, those that exist)
 
 What it does that python's own file server does not (this is the page's side of what a real site does, and nothing of a site's own):
-  - the headers: the game, the pages' scripts and styles (.html .js .css .wasm .data) are sent with `Cache-Control: no-cache, must-revalidate` (AGENTS.md rule 6: revalidated at every use, never
+  - the headers: the game, the pages' scripts and styles (.html .js .css .wasm .data .webmanifest) are sent with `Cache-Control: no-cache, must-revalidate` (AGENTS.md rule 6: revalidated at every use, never
     kept as they are); pictures and sounds are kept for a week; every answer carries the isolation headers that the game needs (Cross-Origin-Opener-Policy: same-origin, Cross-Origin-Embedder-Policy:
     require-corp) and `X-Content-Type-Options: nosniff`;
   - the clean page addresses: /play is play.html, any other /NAME is NAME.html when the folder has it, a folder is its index.html (and one with none is a 404, never a listing), and "/" is the game
@@ -31,7 +31,7 @@ import threading
 import urllib.parse
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-REVALIDATED = (".html", ".js", ".css", ".wasm", ".data")       # AGENTS.md rule 6: sent with Cache-Control: no-cache, must-revalidate
+REVALIDATED = (".html", ".js", ".css", ".wasm", ".data", ".webmanifest")       # AGENTS.md rule 6: sent with Cache-Control: no-cache, must-revalidate
 KEPT = (".png", ".jpg", ".jpeg", ".gif", ".ico", ".bmp", ".wav", ".mp3", ".ogg")
 MAP_FILE = re.compile(r"[ -.0-9;-@A-\[\]-~]{1,80}\.(?:lvl|LVL)")     # a name that is no path: no slash, no backslash, no colon (Windows drive-relative paths)
 ORIGINALS = ("tiny", "small", "medium", "gauntlet", "treasure", "islands")
@@ -70,7 +70,7 @@ def map_names(folders):
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     maps = []
-    extensions_map = dict(http.server.SimpleHTTPRequestHandler.extensions_map, **{".wasm": "application/wasm", ".js": "text/javascript", ".lvl": "application/octet-stream", ".LVL": "application/octet-stream"})
+    extensions_map = dict(http.server.SimpleHTTPRequestHandler.extensions_map, **{".webmanifest": "application/manifest+json", ".wasm": "application/wasm", ".js": "text/javascript", ".lvl": "application/octet-stream", ".LVL": "application/octet-stream"})
 
     def log_message(self, fmt, *args):
         if os.environ.get("ANTS_SERVE_WEB_LOG"):

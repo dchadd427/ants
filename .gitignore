@@ -42,6 +42,7 @@ Desktop.ini
 !web/favicon-48.png
 !web/favicon-96.png
 !web/apple-touch-icon.png
+!web/icon-*.png
 !web/front/
 !web/front/**
 !assets/ui_3d/
