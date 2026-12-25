@@ -55,6 +55,7 @@ struct HistoryQuery {
     Sort sort{Sort::New};
     Format format{Format::All};
     Result result{Result::All};
+    bool bot_challenge{false};
     Who who{Who::Anyone};
     Rec rec{Rec::All};
     Mode mode{Mode::All};

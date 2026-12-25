@@ -870,6 +870,7 @@ async function fetchDeathMap(mapName) {
 
 async function fetchMatchHistory(options) {
   if (options && typeof options === 'object') {
+    if (options?.action === 'slayers') return fetchJsonWithTimeout(getActiveServerUrl() + '/hub/bot-challenge/leaderboard', 6000);
     if (options.action === 'detail' || typeof options.matchId === 'string') {
       return fetchMatchDetail(options.id || options.matchId);
     }
@@ -888,6 +889,7 @@ async function fetchMatchHistory(options) {
     if (Number.isInteger(options.offset) && options.offset >= 0 && options.offset <= 1000000) {
       params.set('offset', String(options.offset));
     }
+    if (options.who === 'challenge') params.set('bot_challenge', '1');
     if (options.who === 'people' || options.who === 'computers') params.set('who', options.who);
     if (options.mode === 'highest-score' || options.mode === '187') params.set('mode', options.mode);
     if (options.format === '1v1' || options.format === 'team' || options.format === 'ffa') params.set('format', options.format);

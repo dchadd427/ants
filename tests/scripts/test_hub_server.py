@@ -177,6 +177,10 @@ class TheHandshake(RigTest):
         with self.assertRaises(EOFError):
             client.recv_exact(1, 2)                                      # and the connection is closed
 
+    def test_challenge_leaderboard(self):
+        status, body = hc.http_get(self.rig.port, "/hub/bot-challenge/leaderboard")
+        self.assertEqual((status, json.loads(body)), (200, {"players": [], "bots": []}))
+
     def test_other_paths_and_methods(self):
         self.assertEqual(hc.http_get(self.rig.port, "/hub/healthz"), (200, b'{"ok":true}'))
         for path in ("/", "/hub", "/hub/", "/hub/ws/", "/hub/ws?x=1", "/hub/healthz?x", "/hub/healthz/", "/HUB/WS", "/hub/ws%20", "/hub/login", "/hub/me", "/hub/desktop/start", "/hub/desktop/me", "/%2e%2e/hub/ws", "/hub/../hub/ws"):

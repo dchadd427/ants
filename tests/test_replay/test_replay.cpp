@@ -141,7 +141,7 @@ Command make_command(CommandType type, uint8_t issuer, int16_t x, int16_t y, std
 
 bool same_head(const Header& a, const Header& b) {
     return a.format_version == b.format_version && a.engine_rules == b.engine_rules && a.sim_rules == b.sim_rules && a.game_version == b.game_version && a.build_id == b.build_id && a.venue == b.venue &&
-           a.map_name == b.map_name && a.map_hash == b.map_hash && a.seed == b.seed && a.roster == b.roster && a.fog == b.fog && a.explored_start == b.explored_start && a.mode == b.mode && a.names == b.names && a.teams == b.teams &&
+           a.map_name == b.map_name && a.map_hash == b.map_hash && a.seed == b.seed && a.roster == b.roster && a.fog == b.fog && a.explored_start == b.explored_start && a.mode == b.mode && a.bot_challenge == b.bot_challenge && a.names == b.names && a.teams == b.teams &&
            a.recorder_seat == b.recorder_seat && a.hash_period == b.hash_period;
 }
 
@@ -2329,11 +2329,17 @@ int main(int argc, char* argv[]) {
         // so the file of a mode must not be made with rules 1 by any writer of this build: nothing in this build writes a mode with rules 1 (RP7.5), and a file that did not get its mode (field 17 lost) is refused
         // by this reader too, because rules 2 means "a mode" and the head does not say which
         ASSERT_TRUE(!decoded(file_with_head(p, [&](std::vector<HeadField>& f) { drop_field(f, 17); })).ok);
+        const auto rated = decoded(file_with_head(p, [](std::vector<HeadField>& f) { f.push_back(HeadField{24, {1}}); }));
+        ASSERT_TRUE(rated.ok && rated.replay.head.bot_challenge);
+        std::string error;
+        const auto roundtrip = decoded(encode(rated.replay, error));
+        ASSERT_TRUE(roundtrip.ok && roundtrip.replay.head.bot_challenge && play(roundtrip.replay, tiny.level).hash == p.hash);
+        ASSERT_TRUE(!decoded(file_with_head(p, [](std::vector<HeadField>& f) { f.push_back(HeadField{24, {2}}); })).ok);
         // an id that no build knows yet is skipped: the head still reads and the match plays, whichever mode it is
         for (const Played* base : {&p, &original}) {
-            const Decoded d = decoded(file_with_head(*base, [&](std::vector<HeadField>& f) { f.insert(f.begin() + 3, HeadField{24, {9, 9, 9}}); }));
+            const Decoded d = decoded(file_with_head(*base, [&](std::vector<HeadField>& f) { f.insert(f.begin() + 3, HeadField{25, {9, 9, 9}}); }));
             ASSERT_TRUE(d.ok && same(d.replay, base->replay));
-            const Decoded last = decoded(file_with_head(*base, [&](std::vector<HeadField>& f) { f.push_back(HeadField{24, {}}); f.push_back(HeadField{99, {1}}); }));
+            const Decoded last = decoded(file_with_head(*base, [&](std::vector<HeadField>& f) { f.push_back(HeadField{25, {}}); f.push_back(HeadField{99, {1}}); }));
             ASSERT_TRUE(last.ok && same(last.replay, base->replay) && plays_here(last.replay.head));
             const Outcome o = play(last.replay, tiny.level);
             ASSERT_TRUE(o.ok && o.hash == base->hash);
@@ -2397,7 +2403,7 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(legacy_rules == 29 && legacy_rules != kSimRules);
         ASSERT_TRUE(!decoded(file_with_head(p, [&](std::vector<HeadField>& f) { drop_field(f, 17); })).ok);
         ASSERT_TRUE(!decoded(file_with_head(p, [&](std::vector<HeadField>& f) { set_field(f, 16, {5, 0}); })).ok);
-        const Decoded unknown = decoded(file_with_head(p, [&](std::vector<HeadField>& f) { f.push_back(HeadField{24, {7}}); }));
+        const Decoded unknown = decoded(file_with_head(p, [&](std::vector<HeadField>& f) { f.push_back(HeadField{25, {7}}); }));
         ASSERT_TRUE(unknown.ok && same(unknown.replay, p.replay));
         o = play(unknown.replay, tiny.level);
         ASSERT_TRUE(o.ok && o.hash == p.hash);

@@ -271,6 +271,16 @@
             </div>
           </div>
 
+          <div class="challenge-actions">
+            <button id="btnChallenge" class="btn-sm btn-emerald" type="button">Challenge the Bot (Rated)</button>
+            <button id="btnSlayers" class="btn-sm btn-gold-outline" type="button">Bot Challenge Leaderboard</button>
+          </div>
+          <dialog id="slayers" aria-labelledby="slayerTitle">
+            <form method="dialog"><button class="btn-sm btn-gold-outline">Close</button></form>
+            <h2 id="slayerTitle">Bot Challenge Leaderboard</h2>
+            <p>Start at 1200. Only rated bot matches count here. PvP ratings stay separate.</p>
+            <div id="slayerResults" aria-live="polite"></div>
+          </dialog>
           <section id="allRoomsSection">
             <div class="section-head">
               <div class="section-label">
@@ -323,6 +333,7 @@
                   <span id="lobbyVisBadge" class="badge open">Public Game</span>
                   <span id="lobbyModeBadge" class="badge mode">Highest Score</span>
                 </div>
+                <span id="ratedBadge" class="badge mode hidden">Rated Bot Challenge</span>
                 <div id="lobbySubtitle" class="room-sub">Configure seats, teams, and map &mdash; then click START GAME.</div>
               </div>
               <div id="lobbyHostCard" class="lobby-host-card" title="Current lobby host">
@@ -351,6 +362,14 @@
             </div>
           </div>
 
+          <div id="challengeOptions" class="hidden" role="group" aria-label="Rated Bot Challenge">
+            <button class="btn-sm" type="button" data-format="1v1">1v1</button>
+            <button class="btn-sm" type="button" data-format="2v2">2v2 Co-op</button>
+            <button class="btn-sm" type="button" data-format="1v2">1v2 (Solo vs 2 Bots)</button>
+            <button class="btn-sm" type="button" data-map="TREASURE.LVL">TREASURE</button>
+            <button class="btn-sm" type="button" data-map="ISLANDS.LVL">ISLANDS</button>
+            <span id="challengeHint" aria-live="polite"></span>
+          </div>
           <div class="split-2 lobby-grid">
             <div class="lobby-left-col">
               <div class="panel-box lobby-config-panel">
@@ -502,6 +521,7 @@
               <button class="active" type="button" data-who="all" aria-pressed="true">All</button>
               <button type="button" data-who="people" aria-pressed="false">Real Players</button>
               <button type="button" data-who="computers" aria-pressed="false">Bots Only</button>
+              <button type="button" data-who="challenge" aria-pressed="false">Bot Challenge</button>
             </div>
             <input id="historySearchInput" class="history-search-input" type="search" maxlength="40" placeholder="Search player or map..." aria-label="Search matches by player or map" />
             <select id="historyModeSelect" class="history-select" aria-label="Filter by game mode">

@@ -303,7 +303,11 @@ const char* const kReplayCountsSql =
 
 // A substring cannot seek into a B-tree. Keep the searchable text with the ordered
 // ids so a name search can skip the large match details until it has a page.
-constexpr char kHistorySearchSql[] =
+const char* const kBotChallengeSql =
+    "ALTER TABLE history_matches ADD COLUMN bot_challenge INTEGER NOT NULL DEFAULT 0;"
+    "CREATE INDEX history_matches_challenge ON history_matches (bot_challenge, ended, id);";
+
+const char* const kHistorySearchSql =
     "CREATE INDEX history_matches_search ON history_matches (ended, id, search);";
 
 }  // namespace
@@ -323,6 +327,7 @@ const std::vector<db::Migration>& db_migrations() {
         {11, "history_action", kActionSql},
         {12, "replay_counts", kReplayCountsSql},
         {13, "history_search", kHistorySearchSql},
+        {14, "bot_challenge", kBotChallengeSql},
     };
     return list;
 }
@@ -337,6 +342,7 @@ const std::vector<db::Migration>& history_db_migrations() {
         {5, "history_action", kActionSql},
         {6, "replay_counts", kReplayCountsSql},
         {7, "history_search", kHistorySearchSql},
+        {8, "bot_challenge", kBotChallengeSql},
     };
     return list;
 }

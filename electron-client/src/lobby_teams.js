@@ -349,6 +349,33 @@
     return validTeamPair(teamA, teamB) ? `${teamA}+${teamB}` : 'ffa';
   }
 
+  function challengePlan(format, seats) {
+    const host = seats.findIndex(s => s.role === 'you');
+    const partner = seats.findIndex(s => s.role === 'human');
+    if (host < 0 || seats.filter(s => s.role === 'human').length > 1 ||
+        (partner >= 0 && format !== '2v2')) return null;
+    const free = [0, 1, 2, 3].filter(i => i !== host && i !== partner);
+    const next = seats.map(s => ['human', 'you'].includes(s.role) ? s : { role: 'empty' });
+    let seatTeams = 0;
+    if (format === '2v2') {
+      const ally = partner >= 0 ? partner : free.shift();
+      if (partner < 0) next[ally] = { role: 'open' };
+      seatTeams = packPair2v2(host, ally);
+    } else if (format === '1v2') {
+      seatTeams = packSinglePair(free[0], free[1]);
+    } else if (format !== '1v1') return null;
+    for (const i of free.slice(0, format === '1v1' ? 1 : 2)) next[i] = { role: 'bot-hard' };
+    return { seats: next, seatTeams };
+  }
+
+  function challengeFormat(seats, packed) {
+    for (const fmt of ['1v1', '2v2', '1v2']) {
+      const plan = challengePlan(fmt, seats);
+      if (plan && plan.seatTeams === packed && plan.seats.every((s, i) => s.role === seats[i].role)) return fmt;
+    }
+    return '';
+  }
+
   function activeSeatsFromSeats(seats) {
     if (!Array.isArray(seats)) return [0, 1, 2, 3];
     const out = [];
@@ -872,6 +899,8 @@
     normalizeTeamPair,
     parseTeamPairText,
     formatTeamsCliArg,
+    challengePlan,
+    challengeFormat,
     activeSeatsFromSeats,
     defaultTeamPairForSeats,
     coercePairToActiveSeats,

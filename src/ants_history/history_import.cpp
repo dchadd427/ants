@@ -40,7 +40,7 @@ const std::vector<Table>& tables() {
         {"history_matches",
          {{"id", 't', false}, {"ended", 'i', false}, {"map", 't', false}, {"game", 't', false}, {"turns", 'i', false}, {"finished", 'i', false}, {"quitter", 'i', true}, {"mode", 't', false},
           {"format", 't', false}, {"result", 't', false}, {"computers_only", 'i', false}, {"best_score", 'i', false}, {"best_kills", 'i', false}, {"best_hatched", 'i', false}, {"search", 't', false},
-          {"rows_json", 't', false}, {"details", 't', true}, {"counted_at", 'i', false}, {"plays", 'i', false, true}, {"likes", 'i', false, true}},
+          {"rows_json", 't', false}, {"details", 't', true}, {"counted_at", 'i', false}, {"plays", 'i', false, true}, {"likes", 'i', false, true}, {"bot_challenge", 'i', false, true}},
          false},
         {"history_seats",
          {{"match_id", 't', false}, {"seat", 'i', false}, {"name", 't', false}, {"bot", 't', false}, {"score", 'i', false}, {"killed", 'i', false}, {"lost", 'i', false}, {"hatched", 'i', false},

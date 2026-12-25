@@ -25,7 +25,7 @@
   const ANT_TYPES = ['Worker', 'Bomber', 'Fire', 'Thief', 'Combat', 'Swimmer'];
   const FORMATS = {
     '1v1': '1 v 1',
-    '2v1': '2 v 1',
+    '1v2': '1v2', '2v1': '2 v 1',
     '2v1v1': '2 v 1 v 1',
     '2v2': '2 v 2',
     ffa3: 'Free for all',

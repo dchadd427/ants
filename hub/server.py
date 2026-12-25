@@ -16,6 +16,7 @@ import time
 
 from . import turnstile
 from . import activematch as activematchmod, admindoor, aidoor, analytics as analyticsmod, analytics_store, analyticsdoor, channels as channelsmod, chat as chatmod, config as configmod, discorddoor, gamedoor, geodata, http, images as imagesmod, imgdoor, likedoor, limits as limitmod, namepass, roles as rolesmod, session as sessionmod, settingsdoor, shards as shardsmod, store as storemod, text as textrules, ws
+from . import bot_challenge
 from .log import Log
 
 WS_PATH = "/hub/ws"
@@ -405,6 +406,7 @@ class Hub:
         self.ticker = asyncio.ensure_future(self.tick())
         self.chat.roles.start()
         self.shards.start()
+        self.challenge_task = asyncio.create_task(bot_challenge.poll(self))
         self.channels.maybe_refresh(self.clock(), self.run_db if self.db_adapter is not None else None)
         if self.images.files:
             try:
@@ -431,6 +433,9 @@ class Hub:
         self.likes.stop()
         self.ai.relay.stop()
         self.shards.stop()
+        if getattr(self, "challenge_task", None):
+            self.challenge_task.cancel()
+            await asyncio.gather(self.challenge_task, return_exceptions=True)
         self.channels.stop()
         for peer in list(self.chat.peers):
             peer.close(1001, "the hub restarts")
@@ -503,6 +508,8 @@ class Hub:
                 raise http.HttpError(429, "rate", {"Retry-After": "5"})
             client_pending_key = address
             path = request.split()[0]
+            if path == bot_challenge.PATH:
+                return writer.write(await bot_challenge.serve(self, request))
             if path == "/hub/config":
                 headers = request.headers
                 if request.method == "POST":

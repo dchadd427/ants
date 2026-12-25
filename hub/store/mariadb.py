@@ -94,6 +94,10 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                 altered = "name" not in {str(r[0]).lower() for r in cur.fetchall()}
                 if altered:
                     cur.execute("ALTER TABLE `guest_bans` ADD COLUMN `name` VARCHAR(128) NOT NULL DEFAULT ''")
+                cur.execute("SHOW COLUMNS FROM `challenge_matches`")
+                if "match_format" not in {str(r[0]).lower() for r in cur.fetchall()}:
+                    cur.execute("ALTER TABLE `challenge_matches` ADD COLUMN `match_format` VARCHAR(3) NOT NULL DEFAULT '1v1'")
+                    altered = True
                 cur.execute("SHOW COLUMNS FROM `discord_bridge_log`")
                 existing = {str(r[0]).lower() for r in cur.fetchall()}
                 for col, decl in self._DC_LOG_MIGRATE_COLS:
@@ -581,6 +585,8 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                 )
                 ids = [int(r[0]) for r in cur.fetchall()]
                 cur.execute("DELETE FROM `sessions` WHERE `account` = %s", (account,))
+                cur.execute("DELETE FROM challenge_names WHERE account = %s", (account,))
+                cur.execute("DELETE FROM challenge_players WHERE account = %s", (account,))
                 cur.execute("DELETE FROM `profiles` WHERE `account` = %s", (account,))
                 cur.execute("DELETE FROM `pictures` WHERE `ref` = %s AND `show` != %s", (ref, SHOW_BLOCKED))
                 if cur.rowcount:

@@ -4960,6 +4960,96 @@
     client.connect();
   }
 
+  const challengeTitle = 'Rated Bot Challenge';
+
+  function challengeMaps() {
+    return ['TREASURE.LVL', 'ISLANDS.LVL'].filter(file =>
+      state.maps.some(m => m && m.online !== false && (m.file || m.name) === file));
+  }
+
+  function challengeReady() {
+    const l = state.lobby;
+    return state.wsAuthenticated && l.connected && challengeMaps().includes(l.selectedMapName) &&
+      getTeamsApi().challengeFormat(l.seats, l.seatTeams) &&
+      !l.seats.some(s => s.role === 'open' || (s.role === 'human' && /\(Guest\)$/.test(s.name)));
+  }
+
+  function configureChallenge(event) {
+    const l = state.lobby;
+    if (l.roomTitle !== challengeTitle || !l.connected || !l.isLeader || l.starting) return;
+    const { format, map } = event.target.dataset;
+    if (format) {
+      const plan = getTeamsApi().challengePlan(format, l.seats);
+      if (!plan) return showToast('Your teammate must leave before switching to solo play.', true);
+      Object.assign(l, plan);
+    } else if (challengeMaps().includes(map)) {
+      l.selectedMapName = map;
+    } else return;
+    pushLobbyPlan();
+    renderLobbyView();
+    sendHubPresence();
+  }
+
+  function renderChallenge() {
+    const l = state.lobby;
+    const rated = l.roomTitle === challengeTitle;
+    const controls = $('challengeOptions');
+    $('ratedBadge')?.classList.toggle('hidden', !rated || !challengeReady());
+    controls.classList.toggle('hidden', !rated || !l.isLeader);
+    if (!rated || !l.isLeader) return;
+    const fmt = getTeamsApi().challengeFormat(l.seats, l.seatTeams);
+    controls.querySelectorAll('button').forEach(btn => {
+      const { format, map } = btn.dataset;
+      btn.disabled = !l.connected || l.starting || Boolean(map && !challengeMaps().includes(map));
+      btn.setAttribute('aria-pressed', String(map ? map === l.selectedMapName : format === fmt));
+    });
+    $('challengeHint').textContent = challengeReady() ? (fmt === '1v2' ? 'Opponent Elo 1350' : 'Opponent Elo 1200')
+      : fmt === '2v2' ? 'Invite a signed-in teammate' : 'Select a rated format and map';
+  }
+
+  async function challengeBot() {
+    if (!state.wsAuthenticated) return showToast('Sign in to play a rated challenge.', true);
+    const identity = await refreshPlayIdentity();
+    if (!identity.pass || Date.now() - identity.fetchedAt > 90000) {
+      return showToast('A verified game name is required. Check your profile and connection.', true);
+    }
+    const maps = challengeMaps();
+    if (!maps.length) return showToast('Waiting for challenge maps. Try again shortly.', true);
+    openUnifiedLobby({ visibility: 'invite', title: challengeTitle, bot_challenge: true, map: maps[0] });
+  }
+
+  async function showSlayers() {
+    const dialog = $('slayers');
+    const body = $('slayerResults');
+    dialog.showModal();
+    body.textContent = 'Loading standings...';
+    const row = (label, value, format) => {
+      const line = el('div', 'slayer-row');
+      if (format) line.appendChild(el('span', 'badge mode', format));
+      line.append(el('span', '', label), el('strong', '', value));
+      body.appendChild(line);
+    };
+    try {
+      const res = await platform.fetchMatchHistory({ action: 'slayers' });
+      if (!res.ok) throw new Error();
+      const { players, bots } = res.data;
+      body.replaceChildren(el('h3', '', 'Top Bot Slayers'));
+      if (!players.length) body.appendChild(el('p', '', 'Finish the first rated match to claim a spot.'));
+      players.forEach((p, i) => row(`${i + 1}. ${p.name}`,
+        `${p.bot_challenge_rating} \u00b7 ${p.wins}W ${p.losses}L \u00b7 Streak ${p.streak}`));
+      if (bots.length) body.appendChild(el('h3', '', 'Bot win rate vs humans'));
+      for (const tier of new Set(bots.map(b => b.bot_tier))) {
+        const groups = bots.filter(b => b.bot_tier === tier);
+        const wins = groups.reduce((n, b) => n + b.wins, 0);
+        const games = groups.reduce((n, b) => n + b.wins + b.losses, 0);
+        row(tier + ' Bot', `${Math.round(100 * wins / games)}% \u00b7 ${games} games`);
+        groups.forEach(b => row(`${formatMapLabel(b.map)} \u00b7 ${b.mode}`, b.win_rate + '%', b.format));
+      }
+    } catch (_) {
+      body.textContent = 'Standings unavailable. Reopen to retry.';
+    }
+  }
+
   function openUnifiedLobby(opts) {
     if (state.moderated) return;
     const options = opts || {};
@@ -5008,6 +5098,12 @@
     state.lobby.teamsExpanded = false;
     state.lobby.gameMode = 'highest-score';
     state.lobby.seats = createDefaultSeats();
+    if (options.bot_challenge) {
+      state.lobby.selectedMapName = options.map;
+      state.lobby.fog = false;
+      state.lobby.exploredStart = false;
+      Object.assign(state.lobby, getTeamsApi().challengePlan('1v1', state.lobby.seats));
+    }
     state.lobby.customColors = ['', '', '', ''];
     state.lobby.countdown = normalizeLobbyCountdown(Number.isInteger(state.settings.startCardSeconds) ? state.settings.startCardSeconds : 10);
     state.lobby.chatLines = [];
@@ -5236,6 +5332,7 @@
   }
 
   function renderLobbyView() {
+    renderChallenge();
     const isConnected = state.lobby.connected;
     const isLeader = !isConnected || state.lobby.isLeader;
     const room = state.lobby.serverRoom;
@@ -6995,12 +7092,14 @@
 
     const openBtn = $('btnOpenMapPicker');
     const openLbl = $('btnOpenMapPickerLabel');
+    const rated = state.lobby.roomTitle === 'Rated Bot Challenge';
+    if (openBtn) openBtn.classList.toggle('hidden', rated);
     if (openLbl) openLbl.textContent = isLeader ? 'Change Map' : 'Browse Maps';
     if (openBtn) openBtn.title = isLeader ? 'Open map picker' : 'Browse available maps (read-only)';
 
     const randBtn = $('btnQuickRandomMap');
     if (randBtn) {
-      randBtn.classList.toggle('hidden', !isLeader);
+      randBtn.classList.toggle('hidden', !isLeader || rated);
       randBtn.disabled = !isLeader || state.maps.length <= 1;
     }
     const guestHint = $('lobbyMapGuestHint');
@@ -7135,6 +7234,7 @@
   }
 
   function openMapPickerModal() {
+    if (state.lobby.roomTitle === challengeTitle) return showToast('Choose TREASURE or ISLANDS in the challenge controls.');
     const modal = $('mapPickerModal');
     if (!modal) return;
     closeColorPopover();
@@ -7178,6 +7278,7 @@
   }
 
   function pickQuickRandomMap() {
+    if (state.lobby.roomTitle === challengeTitle) return showToast('Choose TREASURE or ISLANDS in the challenge controls.');
     const isConnected = state.lobby.connected;
     const isLeader = !isConnected || state.lobby.isLeader;
     if (!isLeader || !state.maps.length) return;
@@ -7211,7 +7312,7 @@
       getImageSrc: (map) => toImageSrc(map && map.previewPath, map && (map.file || map.name)),
       getFallbackImageSrc: (map) => toFallbackImageSrc(map && map.thumb, map && (map.file || map.name)),
       onSelect: (map) => {
-        if (!map) return;
+        if (!map || state.lobby.roomTitle === challengeTitle) return;
         const isLeader = !state.lobby.connected || state.lobby.isLeader;
         if (!isLeader) return;
         const nextFile = map.file || map.name;
@@ -7373,6 +7474,9 @@
 
   // ==================== GAME LAUNCH ACTIONS ====================
   async function launchFromLobby(launchOpts) {
+    if (state.lobby.roomTitle && state.lobby.roomTitle === challengeTitle && !challengeReady()) {
+      return showToast('Choose a rated setup and make sure all human seats are signed in.', true);
+    }
     const NET = window.AntsLobbyNet;
     const mapObj = findMapInCatalog(state.lobby.selectedMapName);
     const mapArg = mapObj ? mapObj.file || mapObj.name : state.lobby.selectedMapName;
@@ -10053,6 +10157,9 @@
       }
     });
     $('joinCodeInput').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('btnQuickJoin').click(); } });
+    $('challengeOptions')?.addEventListener('click', configureChallenge);
+    $('btnChallenge')?.addEventListener('click', challengeBot);
+    $('btnSlayers')?.addEventListener('click', showSlayers);
     $('btnQuickHost').addEventListener('click', () => modalsCtrl.openHostPrompt(null));
 
     $('lobbyVisToggle').querySelectorAll('.vis-opt').forEach((btn) => {

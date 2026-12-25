@@ -1,9 +1,9 @@
 """Single-source-of-truth InnoDB DDL and table metadata for all three MariaDB schemas.
 
 Covers:
-  - `hub`       (`hub.db`, schema v4 + additive/lazy tables: 21 tables)
+  - `hub`       (`hub.db`, schema v4 + additive/lazy tables: 33 tables)
   - `analytics` (`analytics.db`, schema v1: 5 tables)
-  - `server`    (`ants.db`, schema v12: 17 active tables)
+  - `server`    (`ants.db`, schema v14: 17 active tables)
 
 Design invariants:
   - Every table uses InnoDB, `utf8mb4` character set, and `utf8mb4_nopad_bin` collation by default
@@ -23,7 +23,7 @@ from typing import Optional
 SCHEMA_VERSIONS = {
     "hub": 4,
     "analytics": 1,
-    "server": 12,
+    "server": 14,
 }
 
 
@@ -54,6 +54,52 @@ class TableSpec:
 # =============================================================================
 
 HUB_TABLE_SPECS = (
+    TableSpec(
+        name="challenge_names",
+        columns=('name', 'account', 'issued'),
+        primary_key=("name",),
+        lazy=True,
+        int_columns=('issued',),
+        ddl="""CREATE TABLE IF NOT EXISTS `challenge_names` (
+    `name` VARCHAR(64) NOT NULL,
+    `account` VARCHAR(64) NOT NULL,
+    `issued` BIGINT NOT NULL,
+    PRIMARY KEY (`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
+    ),
+    TableSpec(
+        name="challenge_players",
+        columns=('account', 'name', 'bot_challenge_rating', 'wins', 'losses', 'streak'),
+        primary_key=("account",),
+        lazy=True,
+        int_columns=('bot_challenge_rating', 'wins', 'losses', 'streak'),
+        ddl="""CREATE TABLE IF NOT EXISTS `challenge_players` (
+    `account` VARCHAR(64) NOT NULL,
+    `name` VARCHAR(64) NOT NULL,
+    `bot_challenge_rating` INT NOT NULL,
+    `wins` INT NOT NULL,
+    `losses` INT NOT NULL,
+    `streak` INT NOT NULL,
+    PRIMARY KEY (`account`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
+    ),
+    TableSpec(
+        name="challenge_matches",
+        columns=('match_id', 'bot_tier', 'map_name', 'mode', 'human_won', 'ended', 'match_format'),
+        primary_key=("match_id",),
+        lazy=True,
+        int_columns=('human_won', 'ended'),
+        ddl="""CREATE TABLE IF NOT EXISTS `challenge_matches` (
+    `match_id` VARCHAR(128) NOT NULL,
+    `bot_tier` VARCHAR(32) NOT NULL,
+    `map_name` VARCHAR(128) NOT NULL,
+    `mode` VARCHAR(32) NOT NULL,
+    `human_won` INT NOT NULL,
+    `ended` BIGINT NOT NULL,
+    `match_format` VARCHAR(3) NOT NULL DEFAULT '1v1',
+    PRIMARY KEY (`match_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
+    ),
     TableSpec(
         name="meta",
         columns=("k", "v"),
@@ -706,7 +752,7 @@ CREATE TABLE IF NOT EXISTS `events` (
 )
 
 # =============================================================================
-# Schema 3: `server` (src/ants_server/db_schema.cpp v12 + schema_version)
+# Schema 3: `server` (src/ants_server/db_schema.cpp v14 + schema_version)
 # Ordered strictly parent-before-child for foreign-key safe imports.
 # =============================================================================
 
@@ -740,12 +786,12 @@ CREATE TABLE IF NOT EXISTS `meta` (
         columns=(
             "id", "ended", "map", "game", "turns", "finished", "quitter", "mode", "format",
             "result", "computers_only", "best_score", "best_kills", "best_hatched",
-            "search", "rows_json", "details", "counted_at", "plays", "likes",
+            "search", "rows_json", "details", "counted_at", "plays", "likes", "bot_challenge",
         ),
         primary_key=("id",),
         int_columns=(
             "ended", "turns", "finished", "quitter", "computers_only",
-            "best_score", "best_kills", "best_hatched", "counted_at", "plays", "likes",
+            "best_score", "best_kills", "best_hatched", "counted_at", "plays", "likes", "bot_challenge",
         ),
         ddl="""\
 CREATE TABLE IF NOT EXISTS `history_matches` (
@@ -769,7 +815,9 @@ CREATE TABLE IF NOT EXISTS `history_matches` (
     `counted_at` BIGINT NOT NULL,
     `plays` BIGINT NOT NULL DEFAULT 0,
     `likes` BIGINT NOT NULL DEFAULT 0,
+    `bot_challenge` TINYINT NOT NULL DEFAULT 0,
     PRIMARY KEY (`id`),
+    KEY `history_matches_challenge` (`bot_challenge`, `ended`, `id`),
     KEY `history_matches_ended` (`ended`, `id`),
     KEY `history_matches_mode` (`mode`, `ended`, `id`),
     KEY `history_matches_format` (`format`, `ended`, `id`),

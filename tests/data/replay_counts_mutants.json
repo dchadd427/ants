@@ -404,8 +404,8 @@
   {
    "id": "put_forgets_the_numbers",
    "file": "src/ants_server/history_store.cpp",
-   "old": "int_arg(now_s()), int_arg(plays), int_arg(likes)});",
-   "new": "int_arg(now_s()), int_arg(0), int_arg(0)});"
+   "old": "int_arg(now_s()), int_arg(plays), int_arg(likes), int_arg(record.bot_challenge ? 1 : 0)});",
+   "new": "int_arg(now_s()), int_arg(0), int_arg(0), int_arg(record.bot_challenge ? 1 : 0)});"
   },
   {
    "id": "sort_plays_by_likes",

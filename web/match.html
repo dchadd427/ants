@@ -98,7 +98,7 @@
         var s = panel('result', 'h1'); s.className = 'panel hero';
         var tv = pics.node(rec.map, 'page'); s.appendChild(tv);
         var top = el('div', 'top'), h1 = el('h1', '', R.mapTitle(rec.map)); h1.id = 'h1';
-        var tags = el('span', 'tags'); tags.appendChild(el('span', 'pill fmt', H.formatText(rec.format))); tags.appendChild(el('span', 'pill ' + (rec.mode === '187' ? 'mode' : 'fmt'), H.modeText(rec.mode)));
+        var tags = el('span', 'tags'); tags.appendChild(el('span', 'pill fmt', rec.bot_challenge ? rec.format : H.formatText(rec.format))); tags.appendChild(el('span', 'pill ' + (rec.mode === '187' ? 'mode' : 'fmt'), H.modeText(rec.mode)));
         if (rec.draw === true) tags.appendChild(el('span', 'pill draw', 'Draw')); else if (rec.result === 'cut') tags.appendChild(el('span', 'pill cut', 'Cut short'));
         h1.appendChild(tags); top.appendChild(h1);
         top.appendChild(el('p', 'meta', AntsTime.whenText(rec.ended, new Date()) + ' · ' + R.lengthText(rec.seconds) + ' long'));
