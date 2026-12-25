@@ -69,7 +69,7 @@ class TestLogin(Sessions):
 
 
 def make(cfg):
-    if cfg.login_on:
-        from . import login                 # (only a hub with the Discord settings loads it)
+    if cfg.login_on or (cfg.origin and not cfg.test_login and cfg.mailer.enabled):
+        from . import login
         return login.DiscordLogin(cfg)
     return TestLogin() if cfg.test_login else NoLogin()

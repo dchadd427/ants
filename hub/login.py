@@ -29,7 +29,7 @@ import secrets
 import urllib.parse
 
 from . import config, discord as discordmod, gamedoor, http, limits as limitmod, pictures as picturesmod, session, text
-from .store import StoreError
+from .store import StoreError, accounts as account_store
 
 COOKIE = "__Host-ants_hub"                  # the login: a random 128-bit value, Path=/, Secure, HttpOnly, SameSite=Strict (only its SHA-256 is kept)
 STATE_COOKIE = "__Host-ants_oauth"          # the state of a login on its way: SameSite=Lax, because Discord's way back is a navigation from another site
@@ -177,7 +177,7 @@ class DiscordLogin(session.Sessions):
     def __init__(self, cfg):
         self.cfg = cfg
         self.hub = self.store = self.limits = self.log = self.discord = self.pictures = self.picture_route = None        # (attach() has them)
-        self.states = collections.OrderedDict()                     # SHA-256 of a state -> (when it runs out, the word for where the visitor goes back to, the match id that the word `match` needs else '', desktop poll key else '')
+        self.states = collections.OrderedDict()  # digest -> (expiry, destination, match id, desktop poll key[, linking session])
         self.desktop_codes = collections.OrderedDict()              # SHA-256 of a desktop login_code -> (when it runs out, poll_key, user_code, address)
         self.desktop_confirms = collections.OrderedDict()           # SHA-256 of a desktop confirm CSRF token -> (when it runs out, code_key, address)
         self.desktop_polls = collections.OrderedDict()              # SHA-256 of a desktop poll_token -> {"exp", "code_key", "address", "done", "token"}
@@ -185,8 +185,12 @@ class DiscordLogin(session.Sessions):
 
     def attach(self, hub):
         self.hub, self.store, self.limits, self.log = hub, hub.store, hub.limits, hub.log
+        from .accounts import Accounts
+        self.accounts = Accounts(self)
+        hub.chat.roles.resolve_discord = self.resolve_discord
         self.discord = discordmod.Discord(self.cfg, self.limits)
         self.pictures = picturesmod.Pictures(self.store, self.discord, self.limits, self.log, hub.clock, self.cfg.discord_bot_token, hub.chat.roles)
+        self.pictures.resolve_discord = self.resolve_discord
         self.pictures.run_db = hub.run_db if hub.db_adapter is not None else None
         self.picture_route = self.pictures.serve             # (GET /hub/pic/<name>.png: the hub asks for it by its prefix)
         self.pictures.on_change = hub.chat.picture_changed    # (the chat tells the sockets of an account whose picture arrived, went or was switched)
@@ -197,6 +201,11 @@ class DiscordLogin(session.Sessions):
         self.rate_session = limitmod.RateByAddress(self.limits.session_burst, self.limits.session_refill_seconds)
         self.rate_desktop_start = limitmod.RateByAddress(self.limits.desktop_start_burst, self.limits.desktop_start_refill_seconds)
         self.rate_desktop_poll = limitmod.RateByAddress(self.limits.desktop_poll_burst, self.limits.desktop_poll_refill_seconds)
+
+    async def resolve_discord(self, account):
+        if not account_store.local(account):
+            return account
+        return await self.hub.run_db(account_store.discord_id, self.store, account)
 
     def sync_pictures(self):
         """The pictures are read again after something here ended a login (the pages of the account are told at once); a database that refuses leaves it to the hub's clock, one tick later."""
@@ -279,6 +288,9 @@ class DiscordLogin(session.Sessions):
         days = self.cfg.min_account_days
         if days <= 0:
             return False
+        if account_store.local(account):
+            created = account_store.created(self.store, account)
+            return created is None or self.store.clock() - created < days * 86400
         made = (int(account) >> 22) + DISCORD_EPOCH_MS
         return self.store.clock() * 1000 - made < days * 86400 * 1000
 
@@ -360,6 +372,8 @@ class DiscordLogin(session.Sessions):
     # ---- /hub/login ------------------------------------------------------------------------------------------------------------------------
 
     async def start(self, request, address):
+        if not self.cfg.login_on:
+            return self.page("unavailable")
         if request.method != "GET":
             return self.fail(405, "method", {"Allow": "GET"})
         site = request.headers.get("sec-fetch-site")
@@ -526,6 +540,11 @@ class DiscordLogin(session.Sessions):
         old = cookies.get(COOKIE) if not desktop_poll_key else None
         old_key = digest(old) if (old and VALUE.match(old)) else None
         try:
+            link = kept[4] if len(kept) > 4 else None
+            account = await self.hub.run_db(account_store.discord_account, self.store, account, link)
+            if account is None:
+                return self.page("rejected", back, gone)
+
             def _save_login():
                 fresh_acc = self.store.profile(account) is None                       # (no profile yet: a person who logs in for the first time, one more for the counter's sign-ups: a number, nothing else; a person who used Forget me has no profile and counts again, docs/ANALYTICS.md)
                 if fresh_acc and not self.hub.admission.register(address):

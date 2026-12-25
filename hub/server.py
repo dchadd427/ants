@@ -421,6 +421,9 @@ class Hub:
         if self.ticker:
             self.ticker.cancel()
         self.chat.roles.stop()
+        accounts = getattr(self.sessions, "accounts", None)
+        if accounts and accounts.pending:
+            await asyncio.gather(*accounts.pending, return_exceptions=True)
         if getattr(self.sessions, "pictures", None) is not None:
             self.sessions.pictures.stop()
         for task in list(self.chat.busy.values()):
@@ -503,6 +506,8 @@ class Hub:
                 raise http.HttpError(429, "rate", {"Retry-After": "5"})
             client_pending_key = address
             path = request.split()[0]
+            if path.startswith("/hub/auth/") and hasattr(self.sessions, "accounts"):
+                return writer.write(await self.sessions.accounts.serve(request, reader, address))
             if path == "/hub/config":
                 headers = request.headers
                 if request.method == "POST":

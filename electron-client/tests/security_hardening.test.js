@@ -982,7 +982,7 @@ test('browser loginDiscord survives COOP-severed popup.closed and completes via 
   assert.equal(platform.isElectron, false);
 
   const loginPromise = platform.loginDiscord();
-  assert.equal(openedUrl, 'http://127.0.0.1:8080/hub/login?next=popup', 'popup must open /hub/login?next=popup');
+  assert.equal(openedUrl, 'http://127.0.0.1:8080/hub/auth/account?next=popup', 'popup must open /hub/auth/account?next=popup');
   // Wait 300ms while popup.closed is already true (old buggy code canceled at 250ms!).
   await new Promise((r) => setTimeout(r, 300));
   authed = true;
@@ -995,7 +995,7 @@ test('browser loginDiscord survives COOP-severed popup.closed and completes via 
   assert.equal(result.mode, 'browser');
 });
 
-test('browser loginDiscord falls back to /hub/login?next=home when popup is blocked', async () => {
+test('browser loginDiscord falls back to /hub/auth/account?next=home when popup is blocked', async () => {
   const vm = require('vm');
   const src = readClient('renderer/platform_bridge.js');
   const fakeWindow = {
@@ -1013,7 +1013,7 @@ test('browser loginDiscord falls back to /hub/login?next=home when popup is bloc
   const result = await fakeWindow.AntsPlatform.loginDiscord();
   assert.equal(result.ok, true);
   assert.equal(result.mode, 'browser');
-  assert.equal(fakeWindow.location.href, 'https://beta.playants.org/hub/login?next=home');
+  assert.equal(fakeWindow.location.href, 'https://beta.playants.org/hub/auth/account?next=home');
 });
 
 test('auth_popup_done.js notifies BroadcastChannel and localStorage, auto-closes, and wires Close button', () => {

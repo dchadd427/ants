@@ -558,8 +558,8 @@ class MariaDbErrorsAndPoolTests(unittest.TestCase):
 class MariaDbDdlSchemaFidelityTests(unittest.TestCase):
     """1:1 DDL & TABLE_SPECS verification against live SQLite schemas and InnoDB invariants."""
 
-    def test_hub_table_specs_match_live_sqlite_store_all_30_tables(self):
-        self.assertEqual(len(mariadb_ddl.HUB_TABLE_SPECS), 30)
+    def test_hub_table_specs_match_live_sqlite_store_all_33_tables(self):
+        self.assertEqual(len(mariadb_ddl.HUB_TABLE_SPECS), 33)
         self.assertEqual(mariadb_ddl.SCHEMA_VERSIONS["hub"], sqlite_store.SCHEMA)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -567,6 +567,7 @@ class MariaDbDdlSchemaFidelityTests(unittest.TestCase):
             st = sqlite_store.Store(path, clock=lambda: 1_700_000_000.0)
             try:
                 # Materialize every lazy additive table through the real public Store API.
+                st.ensure_accounts()
                 ref_a = st.ref("1001")
                 ref_b = st.ref("1002")
                 line = st.add_line("1001", "alice", "hello", False)

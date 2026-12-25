@@ -2,6 +2,35 @@
 
 Part of [The chat hub](HUB.md). The roles that a login leads to, the moderators' log and the admin page's door are in [HUB_ROLES.md](HUB_ROLES.md).
 
+## Email accounts and linked Discord sign-in
+
+The web popup and Electron's sandboxed account window both open `/hub/auth/account`.
+The hub reads the public link origin from `ANTS_HUB_PUBLIC_URL`. Configure
+`ANTS_HUB_SMTP_HOST` and `ANTS_HUB_SMTP_FROM` in the deployment environment to
+enable verification and reset mail. Set `ANTS_HUB_SMTP_USER` and `ANTS_HUB_SMTP_PASS`
+when the relay requires authentication. `ANTS_HUB_SMTP_PORT` defaults to 587
+with STARTTLS. Port 465 uses implicit TLS. `ANTS_HUB_SMTP_TLS` accepts `ssl` or
+`starttls` to override the port convention. Both modes verify the server certificate.
+With mail disabled, Discord sign-in remains available. Configure both Turnstile
+keys together. Registration and recovery check separate actions and the site's hostname.
+
+Users choose **Settings > Account > Linked Sign-In Methods** to link another
+method. Start from the profile you want to keep. An existing Discord profile
+retains its ID. Email-first accounts have their own numeric ID and a separate
+Discord mapping. The hub refuses to combine independently registered profiles.
+The OAuth state records the session that requested linking and the callback
+checks that it is still valid.
+
+The additive tables are `email_accounts`, `email_tokens` and `discord_links`.
+Only the normalized email, salted scrypt password hash, timestamps and internal
+account ID are stored for a local login. The hub stores a SHA-256 digest of each
+single-use token. Verification expires after 24 hours and reset after 30 minutes.
+The emailed link carries the token in its fragment. The page asks for confirmation
+before submitting it, so a mail scanner fetching the page cannot consume the token.
+Password reset ends all web and desktop sessions. Forget me deletes the credentials,
+tokens and provider mapping along with the existing profile data.
+
+
 ## Data
 
 The hub, the login and the command line reach the data only through the interface of `hub/store/base.py`: lines, deletions (a counter that only goes up), purge, mutes and bans (with a counter of their changes that only goes up), logins, forget and size. A store that cannot do one now (locked, full, out of reach) raises `StoreError`, which is the only error a caller catches. `hub/store/sqlite.py` is the one backend and the default; what only it has (the log file's cut, `secure_delete`) stays on its class. `tests/scripts/test_hub_store_contract.py` runs the same checks against any backend. The rest of this section describes the SQLite one.

@@ -4843,6 +4843,11 @@ function createDevHub(hubOpts) {
       }
     }
 
+    if (pathname === '/hub/auth/account') {
+      res.writeHead(302, { Location: '/hub/login' + parsedUrl.search });
+      res.end();
+      return true;
+    }
     if (pathname === '/hub/login/confirm') {
       if (parsedUrl.search) {
         sendErrorHtml(req, res, 404, 'Not found');

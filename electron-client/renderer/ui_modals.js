@@ -916,14 +916,14 @@
 
         const badgeEl = $('settingsProfileProviderBadge');
         if (badgeEl) {
-          badgeEl.textContent = isDev ? 'Dev Account' : 'Discord';
+          badgeEl.textContent = isDev ? 'Dev Account' : 'Account';
         }
 
         const subEl = $('settingsProfileSub');
         if (subEl) {
           subEl.textContent = isDev
             ? 'Signed in with dev account \u00b7 Use Edit Name & Tag to update your profile.'
-            : 'Signed in via Discord \u00b7 Use Edit Name & Tag to update your nickname or clan tag.';
+            : 'Signed in \u00b7 Use Edit Name & Tag to update your nickname or clan tag.';
         }
 
         const avEl = $('settingsProfileAvatar');
