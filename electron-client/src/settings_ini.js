@@ -52,7 +52,8 @@
     // Audio (6)
     'master', 'Music Volume', 'Sound Volume', 'weather_volume', 'cant_go_volume', 'mute',
     // Video (9)
-    'display_mode', 'fullscreen', 'monitor', 'resolution', 'web_resolution', 'graphics_quality', 'shadows', 'fps_limit', 'aspect',
+    'display_mode', 'fullscreen', 'monitor', 'resolution', 'web_resolution', 'graphics_quality', 'shadows', 'video_custom',
+    'visual_style', 'terrain_detail', 'lighting', 'particles', 'ant_sheen', 'resolution_scale', 'fps_limit', 'aspect',
     // Interface (17)
     'ant_health', 'hp_numbers', 'ant_health_style', 'health_changes', 'show_fps', 'show_ping',
     'Scroll Speed', 'zoom_enabled', 'zoom', 'cursor_size', 'chat_filter', 'hide_tutorial_banner',
@@ -374,6 +375,14 @@
     return `${w}x${h}`;
   }
 
+  function videoPreset(quality) {
+    const tier = quality === 'low' ? 0 : quality === 'medium' ? 1 : 2;
+    return {
+      visual_style: tier, shadows: tier, terrain_detail: tier, lighting: tier,
+      particles: tier, ant_sheen: tier ? 1 : 0, resolution_scale: tier,
+    };
+  }
+
   const DEFAULT_GAME_SETTINGS = {
     // Audio
     master: 100,
@@ -390,6 +399,8 @@
     fullscreen: true,
     aspect: 'auto',
     graphicsQuality: 'high',
+    video: videoPreset('high'),
+    customVideo: false,
     shadows: true,
     fpsLimit: 'unlimited',
     // Interface
@@ -504,6 +515,17 @@
     const shadows = map.has('shadows')
       ? shadowsRaw !== 'off' && shadowsRaw !== '0' && shadowsRaw !== 'false'
       : DEFAULT_GAME_SETTINGS.shadows;
+    const video = videoPreset(graphicsQuality);
+    const defaultShadows = video.shadows;
+    if (map.has('shadows')) {
+      video.shadows = !shadows ? 0 : shadowsRaw === 'low' ? 1 : shadowsRaw === 'high' ? 2 : Math.max(1, defaultShadows);
+    }
+    for (const key of Object.keys(video)) {
+      const value = map.get(key);
+      if (key !== 'shadows' && /^[012]$/.test(value) && (key !== 'ant_sheen' || value !== '2')) {
+        video[key] = Number(value);
+      }
+    }
     const fpsLimit = normalizeFpsLimit(map.get('fps_limit'), DEFAULT_GAME_SETTINGS.fpsLimit);
     const zoomEnabledRaw = map.has('zoom_enabled') ? String(map.get('zoom_enabled') || '').trim().toLowerCase() : '';
     const zoomEnabled = map.has('zoom_enabled')
@@ -557,7 +579,9 @@
       fullscreen,
       aspect,
       graphicsQuality,
-      shadows,
+      video,
+      customVideo: map.get('video_custom') === '1' || video.shadows !== defaultShadows,
+      shadows: video.shadows !== 0,
       fpsLimit,
       showFps: map.get('show_fps') === 'on',
       showPing: map.get('show_ping') === 'on',
@@ -635,7 +659,17 @@
       const q = normalizeGraphicsQuality(patch.graphicsQuality, '');
       if (VALID_GRAPHICS_QUALITY.has(q)) map.set('graphics_quality', q);
     }
-    if (patch.shadows !== undefined) map.set('shadows', patch.shadows ? 'on' : 'off');
+    if (patch.video && typeof patch.video === 'object') {
+      for (const key of Object.keys(videoPreset('high'))) {
+        const value = patch.video[key];
+        if (!Number.isInteger(value) || value < 0 || value > (key === 'ant_sheen' ? 1 : 2)) continue;
+        map.set(key, key === 'shadows' ? ['off', 'low', 'high'][value] : String(value));
+      }
+      map.set('video_custom', patch.customVideo ? '1' : '0');
+    } else if (patch.shadows !== undefined &&
+               !(patch.shadows && ['low', 'high'].includes(map.get('shadows')))) {
+      map.set('shadows', patch.shadows ? 'on' : 'off');
+    }
     if (patch.fpsLimit !== undefined) {
       const fl = normalizeFpsLimit(patch.fpsLimit, '');
       if (VALID_FPS_LIMITS.has(fl)) map.set('fps_limit', fl);
@@ -795,6 +829,7 @@
     DEFAULT_HOTKEYS,
     ENGINE_RESET_KEYS,
     DEFAULT_GAME_SETTINGS,
+    videoPreset,
     cloneDefaultHotkeys,
     normalizeHotkeyChord,
     eventToHotkeyChord,

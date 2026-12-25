@@ -243,6 +243,7 @@
     let settingsDraft = { ...ctx.platform.DEFAULT_SETTINGS };
     let gameSettingsDraft = { ...ctx.platform.DEFAULT_GAME_SETTINGS };
     let graphicsQualityTouched = false;
+    let advancedVideo = false;
     let loginItemSupported = true;
     let savedThemeBeforeOpen = null;
     let resetConfirmOpen = false;
@@ -599,25 +600,39 @@
       resSelect.value = selectedValue;
     }
 
-    function ensureUltraQualityButton(gfxGroup) {
-      if (!gfxGroup) return;
-      const existing = Array.from(gfxGroup.querySelectorAll('.seg-btn'));
-      if (!existing.length) return;
-      if (existing.some((b) => b.dataset && b.dataset.value === 'ultra')) {
-        if (gfxGroup.style) gfxGroup.style.gridTemplateColumns = 'repeat(4, 1fr)';
-        return;
-      }
-      const ultraBtn = el('button', 'seg-btn', 'Ultra');
-      ultraBtn.type = 'button';
-      ultraBtn.dataset.value = 'ultra';
-      ultraBtn.addEventListener('click', () => {
-        graphicsQualityTouched = true;
-        gameSettingsDraft.graphicsQuality = 'ultra';
-        settingsDraft.graphicsQuality = 'ultra';
-        populateSettingsForm();
+    const videoKeys = ['visual_style', 'shadows', 'terrain_detail', 'lighting', 'particles', 'ant_sheen', 'resolution_scale'];
+
+    function showVideoControls(advanced) {
+      advancedVideo = advanced;
+      $('setVideoView')?.querySelectorAll('.seg-btn').forEach((button) => {
+        const active = button.dataset.value === (advanced ? 'advanced' : 'simple');
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
       });
-      gfxGroup.appendChild(ultraBtn);
-      if (gfxGroup.style) gfxGroup.style.gridTemplateColumns = 'repeat(4, 1fr)';
+      $('setGraphicsQualityGroup')?.querySelectorAll('.seg-btn').forEach((button) => {
+        if (button.dataset.value === 'custom') button.style.display = advanced || gameSettingsDraft.customVideo ? '' : 'none';
+      });
+      for (const key of videoKeys) {
+        if (key === 'visual_style') continue;
+        const field = $('video-' + key)?.parentElement;
+        if (field) field.style.display = advanced ? '' : 'none';
+      }
+    }
+
+    function updateVideo(quality, key, value) {
+      if (quality === 'custom' && !key) advancedVideo = true;
+      graphicsQualityTouched = true;
+      const g = gameSettingsDraft;
+      g.customVideo = quality === 'custom';
+      if (!g.customVideo) {
+        g.graphicsQuality = quality;
+        g.video = root.AntsSettingsIni.videoPreset(quality);
+      }
+      if (key) g.video = { ...g.video, [key]: value };
+      g.shadows = g.video.shadows !== 0;
+      settingsDraft.shadows = g.shadows;
+      settingsDraft.graphicsQuality = g.graphicsQuality;
+      populateSettingsForm();
     }
 
     function populateSettingsForm() {
@@ -754,17 +769,25 @@
         $('setAspectRatio').value = isDesktop ? 'auto' : (g.aspect || 'auto');
       }
 
+      showVideoControls(advancedVideo);
       const gfxQuality = String(
         g.graphicsQuality || s.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality || 'high'
       ).toLowerCase();
       const gfxGroup = $('setGraphicsQualityGroup');
       if (gfxGroup) {
-        ensureUltraQualityButton(gfxGroup);
         gfxGroup.querySelectorAll('.seg-btn').forEach((b) => {
-          b.classList.toggle('active', b.dataset.value === gfxQuality);
+          const active = b.dataset.value === (g.customVideo ? 'custom' : gfxQuality === 'ultra' ? 'high' : gfxQuality);
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-pressed', String(active));
         });
       }
-      setSwitchVisual($('toggleShadows'), g.shadows !== false);
+      for (const key of videoKeys) {
+        const select = $('video-' + key);
+        if (!select) continue;
+        if (!g.video && !root.AntsSettingsIni) continue;
+        if (!g.video) g.video = root.AntsSettingsIni.videoPreset(gfxQuality);
+        select.value = String(g.video[key]);
+      }
       const fpsVal = String(g.fpsLimit || s.fpsLimit || 'unlimited').toLowerCase();
       const fpsGroup = $('setFpsLimitGroup');
       if (fpsGroup) {
@@ -986,6 +1009,7 @@
       } catch (_err) {
         gameSettingsDraft = { ...ctx.platform.DEFAULT_GAME_SETTINGS };
       }
+      advancedVideo = Boolean(gameSettingsDraft.customVideo);
       gameSettingsDraft.chatFilter = normalizeChatFilter(gameSettingsDraft.chatFilter);
       gameSettingsDraft.gamepadDeadzone = Number.isFinite(Number(gameSettingsDraft.gamepadDeadzone))
         ? Math.max(5, Math.min(45, Math.round(Number(gameSettingsDraft.gamepadDeadzone))))
@@ -1118,6 +1142,7 @@
       }
 
       graphicsQualityTouched = false;
+      advancedVideo = false;
       settingsDraft = { ...resetClient, theme: normalizeThemeId(resetClient.theme) };
       if (ctx.platform && ctx.platform.isElectron) {
         delete settingsDraft.pointerLock;
@@ -1180,6 +1205,7 @@
       const chosenRes = $('setResolution').value;
 
       const gamePatch = {
+        ...(graphicsQualityTouched ? { video: gameSettingsDraft.video, customVideo: gameSettingsDraft.customVideo } : {}),
         master: Number($('sliderMasterVol').value),
         mute: Boolean(gameSettingsDraft.mute),
         soundVolume: Number($('sliderSoundVol').value),
@@ -1658,26 +1684,20 @@
           });
         });
       }
+      $('setVideoView')?.querySelectorAll('.seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => showVideoControls(btn.dataset.value === 'advanced'));
+      });
       const gfxGroup = $('setGraphicsQualityGroup');
       if (gfxGroup) {
         gfxGroup.querySelectorAll('.seg-btn').forEach((btn) => {
           btn.addEventListener('click', () => {
-            const val = btn.dataset.value;
-            graphicsQualityTouched = true;
-            gameSettingsDraft.graphicsQuality = val;
-            settingsDraft.graphicsQuality = val;
-            populateSettingsForm();
+            updateVideo(btn.dataset.value);
           });
         });
-        ensureUltraQualityButton(gfxGroup);
       }
-      const toggleShadows = $('toggleShadows');
-      if (toggleShadows) {
-        toggleShadows.addEventListener('click', () => {
-          gameSettingsDraft.shadows = !(gameSettingsDraft.shadows !== false);
-          settingsDraft.shadows = gameSettingsDraft.shadows;
-          setSwitchVisual(toggleShadows, gameSettingsDraft.shadows);
-        });
+      for (const key of videoKeys) {
+        const select = $('video-' + key);
+        if (select) select.addEventListener('change', () => updateVideo('custom', key, Number(select.value)));
       }
       const fpsGroup = $('setFpsLimitGroup');
       if (fpsGroup) {

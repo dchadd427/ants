@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "ants_app/gamepad.hpp"
+#include "ants_app/video_controls.hpp"
 #include "ants_app/health_marks.hpp"
 
 namespace ants::app {
@@ -37,8 +38,8 @@ enum RowId : int {
     kShowPing = 18,         // "ping NN ms" in the corner of a network game (On, Off: latency_corner.hpp), remembered; no key; in a match of a seat, not in a recording
     kShowFps = 19,          // the frame rate and its graph in the corner (On, Off), remembered; no key; off until a player switches it on; the version stays
     kCursorSize = 25,       // 3D pointer size slider (0..99, default 50 = 32 px @ 1x DPI), remembered; live-updating
-    kGraphicsQuality = 26,  // 3D graphics quality preset (Low, Medium, High, Ultra; default Medium on web unless GPU-detected, High on desktop), remembered; live-updating
-    kShadows = 27,          // 3D dynamic sun shadows (On, Off; default On), remembered; live-updating
+    kGraphicsQuality = 26,  // 3D graphics quality preset (Low, Medium, High, Custom; default Medium on web unless GPU-detected, High on desktop), remembered; live-updating
+    kShadows = 27,          // 3D dynamic sun shadows (Off, Low, High)
     kZoomEnabled = 28,      // Map wheel/pinch zoom enabled (On, Off; default On; Off locks view to original 1:1 FOV), remembered; live-updating
     kCantGoVolume = 29,     // Ant can't-go volume slider (0..100, default 50; 0 mutes all ant CantGo, 1..100 ducks repeats within 3.5s), remembered
     kDisplayMode = 30,      // Desktop display mode (Windowed, Borderless, Fullscreen; default Borderless), desktop-only, remembered
@@ -55,6 +56,12 @@ enum RowId : int {
     kAutoPlayPotg = 43,     // Automatically play Play of the Game highlight clip on match end (default On), both desktop and web, remembered under `auto_play_potg`
     kAttackAlerts = 44,     // Automatic minimap under-attack pulses and off-screen alert audio cues (default On), both desktop and web, remembered under `attack_alerts`
     kScreenshotFolder = 46,
+    kVisualStyle = 47,
+    kTerrainDetail = 48,
+    kLighting = 49,
+    kParticles = 50,
+    kAntSheen = 51,
+    kResolutionScale = 52,
     kScreenshotCursor = 45, // Native screenshot hotkeys omit the cursor by default.
 };
 inline constexpr const char* kDefaultWebResolution = "auto";
@@ -206,7 +213,10 @@ struct MenuSettings {
     int32_t cursor_size{50};        // 3D pointer size slider, 0 .. 99 (0 -> 18 px, 50 -> 32 px, 99 -> 64 px @ 1x DPI)
     int32_t graphics_quality{kDefaultGraphicsQuality};  // 3D graphics quality preset: 0 = Low, 1 = Medium, 2 = High, 3 = Ultra (default Medium on web unless GPU-detected, High on desktop)
     bool graphics_quality_explicit{false};              // true when `graphics_quality` was explicitly present in settings or chosen by the user
-    bool shadows{kDefaultShadows};  // 3D dynamic sun shadows: off by default on Web, on by default on desktop
+    VideoControls video{VideoControls::preset(kDefaultGraphicsQuality)};
+    bool custom_video{false};
+    void select_preset(int32_t tier) noexcept;
+    void write_video(ConfigStore& store) const;
     int32_t fps_limit{kDefaultFpsLimit};                // frame rate limit in FPS: 0 = Unlimited (tear-free VSync), else 30, 60, 120, or 144
     bool zoom_enabled{true};        // map wheel and pinch zoom: on until a player switches it off (Off locks to original 1:1 FOV)
     DisplayMode display_mode{DisplayMode::Borderless};  // desktop display mode: Windowed, Borderless, or exclusive Fullscreen

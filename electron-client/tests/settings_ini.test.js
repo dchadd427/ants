@@ -452,3 +452,17 @@ test('attack_alerts defaults to true, round-trips on/off, parses falsey variants
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('custom video choices survive launcher saves and reset as a group', () => {
+  const ini = require('../src/settings_ini');
+  const map = new Map();
+  const video = { ...ini.videoPreset('low'), shadows: 2, particles: 1, resolution_scale: 2 };
+  ini.applyGameSettingsToMap(map, { graphicsQuality: 'low', customVideo: true, video });
+  ini.applyGameSettingsToMap(map, { shadows: true });
+  const loaded = ini.mapToGameSettings(map);
+  assert.equal(loaded.customVideo, true);
+  assert.deepEqual(loaded.video, video);
+  const reset = ini.resetIniText(ini.serializeIniMap(map)).settings;
+  assert.equal(reset.customVideo, false);
+  assert.deepEqual(reset.video, ini.videoPreset('high'));
+});

@@ -983,24 +983,79 @@
                 <div class="s-card-head">
                   <div>
                     <div class="s-card-title">3D Graphics</div>
-                    <div class="s-card-desc">Tune 3D shadow resolution, shader detail, and dynamic sun shadows.</div>
+                    <div class="s-card-desc">Choose a preset or fine-tune individual effects.</div>
                   </div>
                 </div>
                 <div class="s-field">
-                  <label class="rule-label">3D Graphics Quality</label>
-                  <div class="seg-2" id="setGraphicsQualityGroup" style="grid-template-columns: repeat(3, 1fr);">
+                  <label class="rule-label" id="videoViewLabel">Graphics Controls</label>
+                  <div class="seg-2" id="setVideoView" role="group" aria-labelledby="videoViewLabel">
+                    <button class="seg-btn active" type="button" data-value="simple" aria-pressed="true">Simple</button>
+                    <button class="seg-btn" type="button" data-value="advanced" aria-pressed="false">Advanced</button>
+                  </div>
+                </div>
+                <div class="s-field">
+                  <label class="rule-label">Quality Preset</label>
+                  <div class="seg-2" id="setGraphicsQualityGroup" style="grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));">
                     <button class="seg-btn" type="button" data-value="low">Low</button>
                     <button class="seg-btn" type="button" data-value="medium">Medium</button>
                     <button class="seg-btn active" type="button" data-value="high">High</button>
+                    <button class="seg-btn" type="button" data-value="custom">Custom</button>
                   </div>
                 </div>
-                <div class="s-divider"></div>
-                <div class="toggle-row">
-                  <div>
-                    <div class="toggle-title">Shadows</div>
-                    <div class="toggle-sub">Dynamic 3D sun shadows under ants, hills, and plants</div>
-                  </div>
-                  <button id="toggleShadows" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                <div class="s-field">
+                  <label class="rule-label" for="video-visual_style">Visual Style</label>
+                  <select id="video-visual_style" class="ui-select" title="Surface texture and color clarity">
+                    <option value="0">Stylized (Classic)</option>
+                    <option value="1">Balanced</option>
+                    <option value="2">Detailed</option>
+                  </select>
+                </div>
+                <div class="s-field">
+                  <label class="rule-label" for="video-shadows">Shadows</label>
+                  <select id="video-shadows" class="ui-select" title="Dynamic sun shadows">
+                    <option value="0">Off</option>
+                    <option value="1">Low</option>
+                    <option value="2">High</option>
+                  </select>
+                </div>
+                <div class="s-field">
+                  <label class="rule-label" for="video-terrain_detail">Terrain Detail</label>
+                  <select id="video-terrain_detail" class="ui-select" title="Grass, pebbles and ground texture">
+                    <option value="0">Off</option>
+                    <option value="1">Low</option>
+                    <option value="2">High</option>
+                  </select>
+                </div>
+                <div class="s-field">
+                  <label class="rule-label" for="video-lighting">Lighting &amp; Atmosphere</label>
+                  <select id="video-lighting" class="ui-select" title="Rim light and reflections">
+                    <option value="0">Minimal</option>
+                    <option value="1">Standard</option>
+                    <option value="2">Rich</option>
+                  </select>
+                </div>
+                <div class="s-field">
+                  <label class="rule-label" for="video-particles">Particles &amp; Weather VFX</label>
+                  <select id="video-particles" class="ui-select" title="Effect density and storm detail">
+                    <option value="0">Low</option>
+                    <option value="1">Standard</option>
+                    <option value="2">High</option>
+                  </select>
+                </div>
+                <div class="s-field">
+                  <label class="rule-label" for="video-ant_sheen">Ant Surface Sheen</label>
+                  <select id="video-ant_sheen" class="ui-select" title="Highlights on ant shells">
+                    <option value="0">Matte (Classic)</option>
+                    <option value="1">Glossy</option>
+                  </select>
+                </div>
+                <div class="s-field">
+                  <label class="rule-label" for="video-resolution_scale">Resolution Scale</label>
+                  <select id="video-resolution_scale" class="ui-select" title="3D scene only. HUD stays sharp.">
+                    <option value="0">50%</option>
+                    <option value="1">75%</option>
+                    <option value="2">100%</option>
+                  </select>
                 </div>
                 <div class="s-divider"></div>
                 <div class="s-field">
