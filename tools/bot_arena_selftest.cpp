@@ -775,8 +775,8 @@ void selftest_tool(SelfTest& t) {
         const bool decoded = !bytes.empty() && replay::decode(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size(), back, why);
         t.check(decoded && back.head.map_name == "TINY.LVL" && back.head.seed == 1 && back.head.roster == 7 && !back.head.fog && back.head.venue == "bot arena" && replay::plays_here(back.head),
                 "... that reads back: the map, the seed, the three seats, no fog of war, and this build's rules");
-        t.check(decoded && back.head.names[0] == ai::bot_display_name(o.seats[0]) && back.head.names[1] == ai::bot_display_name(o.seats[1]) && back.head.names[2] == ai::bot_display_name(o.seats[2]),
-                "... with the names that the server's rooms show for bots (\"Bot (Hard)\")");
+        t.check(decoded && back.head.names[0] == "WorkerBot" && back.head.names[1] == "WorkerBot" && back.head.names[2] == "IdleBot",
+                "... with the actual bot kinds for each seat");
         assets::LevelData level;
         const bool mapped = decoded && replay::load_map(back.head, std::string(ORIGINAL_ASSETS_DIR) + "/Maps", level, why);
         const replay::Outcome outcome = mapped ? replay::play(back, level) : replay::Outcome{};

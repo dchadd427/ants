@@ -894,10 +894,14 @@ void run_unstick_tests() {
         {   // an ant stands on the entrance: the gate is in use, so the carriers by it may be its queue and the clock alone helps them
             sim::SimulationEngine sim;
             empty_field(sim, 35);
+            // Rally rules automatically clear an idle ant from the entrance.
+            // Keep this fixture's blocker on the gate for the entire wait.
+            sim.set_rally_rules(false);
             Banker banker(sim);
-            sim.spawn_unit(0, sim::AntType::Worker, banker.map.hill(0).entrance);
+            const auto blocker = sim.spawn_unit(0, sim::AntType::Worker, banker.map.hill(0).entrance);
             carriers(sim, 3);
             banker.run(800);
+            ASSERT_TRUE(sim.get_unit(blocker).pos == banker.map.hill(0).entrance);
             ASSERT_TRUE(banker.sent.empty());
             banker.run(400);
             ASSERT_TRUE(!banker.sent.empty());                                                       // (900 ticks of standing: the old rule)

@@ -2,6 +2,11 @@
 # uses. They depend on the simulation only: no SDL, no sockets, no threads, no clock, so the library builds for the web too.
 add_library(ants_ai STATIC
     bot.cpp
+    commander_bot.cpp
+    commander_strategy.cpp
+    commander_micro.cpp
+    commander_vault.cpp
+    commander_routes.cpp
     bot_trace.cpp
     bot_view.cpp
     fog_memory.cpp

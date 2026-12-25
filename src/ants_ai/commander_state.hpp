@@ -1,0 +1,228 @@
+#pragma once
+#include <deque>
+
+#include "ants_ai/commander_bot.hpp"
+#include "ants_ai/brawl_task.hpp"
+#include "ants_ai/fight_plan.hpp"
+#include "ants_ai/gate_task.hpp"
+#include "ants_ai/field_task.hpp"
+#include "ants_ai/bridge_headon.hpp"
+#include "ants_ai/strip_task.hpp"
+#include "ants_ai/standard_tasks.hpp"
+#include "ants_ai/island_info.hpp"
+#include "ants_ai/island_expedition.hpp"
+#include "ants_ai/island_ferry.hpp"
+#include "ants_ai/island_link.hpp"
+#include "ants_ai/miner_flight_task.hpp"
+#include "ants_ai/island_swarm.hpp"
+#include "ants_ai/refusal_memory.hpp"
+#include "ants_ai/rng.hpp"
+
+namespace ants::ai {
+
+struct CommanderBot::State {
+    using Tile = sim::TileCoord;
+    using Type = sim::AntType;
+    enum class Role { Economy, Assault, Thief, Fire, Bomber, Swimmer, Expedition, Ferry, Link, Recruit, Vault };
+    enum class Action { Harvest, GoToSite, Plant, Return, Raid, Bridge, Extinguish, Ignite, Heal };
+    struct Member {
+        Role role{Role::Economy};
+        Action action{Action::Harvest};
+        Tile site{-1, -1};
+        uint64_t retry{}, idle_since{}, role_since{};
+        bool waiting{}, heal_bite{}, recovering{};
+        int retreat_hp{};
+    };
+    struct Budget {
+        size_t fighters{}, thieves{}, fire{}, bombers{}, swimmers{};
+    };
+
+    static bool ready_after_blast(const AntView& a) {
+        return a.idle() || a.state == sim::UnitState::Stunned;
+    }
+    State(Level level, CommanderStyle requested, const BotContext& context);
+    CommanderStyle style;
+    uint64_t preference;
+    CommanderParams params;
+    Profile profile;
+    BotTraceSink* trace;
+    BotRng rng;
+    struct Zone {
+        Tile anchor{}, enemy{};
+        uint64_t loss_until{}, conceded_until{};
+        int power{}, opposition{}, allies{}, ratio{};
+        bool neutral{}, frontier{}, open{}, enemy_closer{};
+    };
+    std::map<uint32_t, Zone> zones;
+    std::map<uint32_t, Tile> last_seen;
+    std::map<uint32_t, uint32_t> limits;
+    bool race_reserves{};
+    Tile escort{-1, -1}, fallback{-1, -1};
+    uint64_t contest_after{}, assist_after{};
+    bool water{};
+    bool joint_opening(const BotView& v, Orders& out);
+    bool assist(const BotView& v, Orders& out);
+    uint64_t next_contact{};
+    std::map<std::pair<int, int>, uint64_t> claims;
+    static bool on_mound(const sim::Grid& grid, Tile t);
+    struct Strike { uint32_t enemy{}; uint64_t until{}; };
+    std::map<uint32_t, Strike> struck;
+    std::map<uint32_t, Tile> previous_tiles;
+    std::deque<uint64_t> releases;
+    uint64_t total{}, contested_until{}, next_queue{20}, next_rally{120};
+    bool reflex{}, response{}, brawling{}, battle_started{};
+    Tile shore_rally{-1, -1};
+    static Tile queue_of(const BotView& v) { return v.hill_orders().queue; }
+    bool hill_points(const BotView& v, Orders& out);
+    void observe_hits(const BotView& v);
+    bool retaliate(const BotView& v, Orders& out);
+    bool attacking_squad(uint32_t enemy, const std::vector<const AntView*>& fighters) const;
+    bool contact(const BotView& v, Orders& out);
+    bool claim_adjacent(const BotView& v, Orders& out);
+    bool team_supplies(const BotView& v, Orders& out);
+    bool utility(const BotView& v, Orders& out);
+    bool scarce{}, lockout{}, pursuit{};
+    uint8_t leader{sim::MAX_PLAYERS};
+    void assess_food(const BotView& v);
+    bool control(const BotView& v, Orders& out);
+    bool finish(const BotView& v, Orders& out);
+    CommanderPlan plan;
+    CommanderStats stats;
+    std::map<uint32_t, Role> observed;
+    uint64_t defend_until{};
+    uint64_t next_plan{}, next_click{}, next_focus{}, last_release{};
+    bool pending{}, released{};
+    size_t chain_left{};
+    std::vector<uint32_t> focus;
+    RefusalMemory refusals;
+    static constexpr TaskId reserved = 2;
+    HarvestTask harvest;
+    AntLedger ledger;
+    Tactics tactics{};
+    FightTask support{27, tactics};
+    BrawlTask team_brawl{28, {}};
+    IslandTask crossing{14, tactics};
+    ExpeditionTask crew{15, tactics};
+    FerryTask ferry{16};
+    FlowerLinkTask link{17, tactics};
+    SwarmTask recruits{18, tactics};
+    MinerFlightTask miners{21, tactics};
+    MineTask traps{22, tactics};
+    PowerUpTask tokens{20, tactics};
+    RaidTask raiders{12, tactics};
+    GateGoalTask breach{19, tactics};
+    FieldTask field_work{26, tactics};
+    GateTask doorway;
+    BridgeHeadOnTask headon{24, tactics};
+    StripTask strip{25, tactics};
+    bool contested{}, connected{}, escort_opening{}, can_escort{};
+    bool maintain_wall{}, repairing{};
+    int32_t last_score{};
+    unsigned thefts{};
+    void update_defense(const BotView& v);
+    bool repair(const BotView& v, Orders& out);
+    bool guide{}, staffed{}, ferrying{};
+    std::vector<Tile> home_span;
+    uint64_t next_repair{};
+    bool extend_crossing(const BotView& v, Orders& out);
+    bool haul(const BotView& v, Orders& out);
+    bool reinforce(const BotView& v, Orders& out);
+    bool serving(const BotView& v, int32_t side) const;
+    bool pocket(const BotView& v, Orders& out);
+    bool hunt(const BotView& v, Orders& out);
+    Tile choke(const BotView& v) const;
+    bool raid_open(const BotView& v, const AntView& a) const;
+    std::vector<uint8_t> terrain;
+    std::vector<Tile> hazards;
+    GateInfo gates;
+    bool sealed{}, minefield{}, long_haul{};
+    std::map<uint32_t, Flight> flights;
+    Tile heal_food(const BotView& v, const AntView& a) const;
+    bool heal_route(const BotView& v, const AntView& a, Tile& destination) const;
+    bool route_food(const BotView& v, Orders& out);
+    bool reset_trapped(const BotView& v, Orders& out);
+    uint32_t reset_ant{}, last_reset{};
+    Tile last_bomb{-1, -1};
+    uint64_t last_reset_until{};
+    Tile reset_bomb{-1, -1};
+    uint64_t reset_until{};
+    bool reset_sent{}, replace{};
+    size_t opening_crew{};
+    struct Breakout {
+        uint32_t pilot{};
+        Tile bomber{-1, -1}, swimmer{-1, -1};
+        Flight hop;
+        std::vector<Tile> span, row;
+        uint64_t deadline{};
+    } relief;
+    std::vector<Breakout> breakouts;
+    uint32_t active_pilot{};
+    bool pilot(uint32_t id) const;
+    bool advance(Breakout& job, const BotView& v, Orders& out);
+    bool clear_bridge(const BotView& v, Orders& out);
+    std::vector<Tile> second_lane;
+    bool long_entry() const {
+        return home_span.size() > 1 && home_span.back().chebyshev_dist(home_span[home_span.size() - 2]) == 1;
+    }
+    bool wide(const BotView& v) const;
+    bool widen(const BotView& v, Orders& out);
+    bool return_lane{};
+    size_t outbound{};
+    uint64_t next_widen{};
+    void plan_breakout(const BotView& v);
+    bool breakout(const BotView& v, Orders& out);
+    bool vault_orders(const BotView& v, Orders& out);
+    bool vault(const BotView& v, Orders& out, const AntView& a);
+    bool relay(const BotView& v, Orders& out, const AntView& carrier);
+    bool regroup(const BotView& v, const AntView& a);
+    bool safe_launch(const BotView& v, const AntView& a, Tile bomb) const;
+    IslandInfo islands;
+    std::map<uint32_t, Member> members;
+    SquadPhase phase{SquadPhase::Assemble};
+    uint64_t march_again{};
+    uint32_t target{};
+    uint32_t solo_actor{}, solo_target{};
+    uint64_t solo_tick{};
+    std::map<Type, uint64_t> pickup_after;
+    Tile rally{-1, -1};
+    Tile raid{-1, -1};
+    Tile bridge{-1, -1};
+    Tile mine{-1, -1};
+    Tile fire{-1, -1};
+
+    void command(const BotView& v);
+    Budget demand{};
+    void allocate(const BotView& v, Budget budget);
+    bool valid_click(const BotView& v, const Intent& intent) const;
+    bool issue(const BotView& v, Orders& out, Intent intent, const Orders* batch = nullptr);
+    void run(const BotView& v, Orders& out);
+    Role assignment(uint32_t id) const;
+    bool island_orders(const BotView& v, Orders& out);
+    bool deposit(const BotView& v, Orders& out);
+    bool pursue(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters);
+    bool combat(const BotView& v, Orders& out);
+    bool release_thief(const BotView& v, Orders& out, const AntView& a, Member& m);
+    bool thief(const BotView& v, Orders& out, const AntView& a, Member& m);
+    bool bomber(const BotView& v, Orders& out, const AntView& a, Member& m);
+    bool swimmer(const BotView& v, Orders& out, const AntView& a, Member& m);
+    bool firefighter(const BotView& v, Orders& out, const AntView& a, Member& m);
+    bool cast(const BotView& v, Orders& out, const AntView& a, Member& m, Tile site, Action action);
+    bool pickup(const BotView& v, Orders& out);
+    bool dispatch_task(Task& task, const BotView& v, Orders& out);
+    void economy(const BotView& v, Orders& out);
+    // Phase 16: the Cheerio reserve, water knockback and a squad that never waits.
+    static constexpr uint16_t kReserveValue = 30;
+    bool reserve_pile(const BotView& v, const PileInfo& info) const;
+    bool reserve_released(const BotView& v) const;
+    bool keep_reserve(const BotView& v, Orders& out);
+    std::map<uint32_t, Tile> snack;
+    struct Aim {
+        uint32_t ant{}, enemy{};
+        Tile stand{-1, -1};
+        uint64_t until{};
+    } aim;
+    Tile drown_stand(const BotView& v, const AntView& a, const AntView& e) const;
+    bool drown(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters);
+};
+
+}  // namespace ants::ai

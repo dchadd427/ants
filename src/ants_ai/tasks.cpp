@@ -618,7 +618,31 @@ void HarvestTask::step(TaskContext& c, bool keep_fire_near_home) {
             if (params_.deny_fade && weight > 100u) weight = 100u + static_cast<uint32_t>(static_cast<uint64_t>(weight - 100u) * v.ticks_left() / std::max<uint64_t>(1u, now + v.ticks_left()));
             k.rank = k.rank * static_cast<int64_t>(weight) / 100;
         }
+        if (params_.reserve_value > 0 || (deny_on && params_.contested_trip_percent > 0)) {
+            const uint8_t cls = deny_on ? k.cls : tier_for(c, *info, ap.cost, true, true);
+            k.reserve = params_.reserve_value > 0 && cls == static_cast<uint8_t>(PileClass::Safe) && p.value >= params_.reserve_value;
+            k.contest = deny_on && (cls == static_cast<uint8_t>(PileClass::One) || cls == static_cast<uint8_t>(PileClass::Multi));
+            k.value = p.value;
+        }
         cands.push_back(k);
+    }
+    // (reserve_value) the reserve waits while any other pile has food
+    if (params_.reserve_value > 0 && std::any_of(cands.begin(), cands.end(), [](const Candidate& k) { return !k.reserve; })) {
+        cands.erase(std::remove_if(cands.begin(), cands.end(), [](const Candidate& k) { return k.reserve; }), cands.end());
+    }
+    // (contested_trip_percent) equal or better contested food goes before the food that nobody else reaches, unless it is far longer to walk
+    if (deny_on && params_.contested_trip_percent > 0 && !params_.contest_aware && !params_.contest_reactive) {
+        int32_t quiet_trip = 0;
+        uint16_t quiet_value = 0;
+        for (const Candidate& k : cands) {
+            if (k.contest || k.cls == static_cast<uint8_t>(PileClass::Hopeless)) continue;     // (a pile the rival eats first is no yardstick)
+            if (quiet_trip == 0 || k.trip < quiet_trip) quiet_trip = k.trip;
+            quiet_value = std::max(quiet_value, k.value);
+        }
+        for (Candidate& k : cands) {
+            const bool short_walk = quiet_trip == 0 || static_cast<int64_t>(k.trip) * 100 <= static_cast<int64_t>(quiet_trip) * params_.contested_trip_percent;
+            k.tier = (k.contest && k.value >= quiet_value && short_walk) ? 0 : 1;
+        }
     }
     if (cands.empty()) {
         unplaced_ = pool.size();

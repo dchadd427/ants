@@ -87,7 +87,7 @@ Browse the **[Complete Documentation Index](docs/INDEX.md)** for every player, o
 
 | Topic | Guide |
 |---|---|
-| Playing & Controls | [Gameplay](docs/GAMEPLAY.md), [Controls](docs/CONTROLS.md), [Play in the browser](docs/PLAY_IN_BROWSER.md), [Multiplayer & Bots](docs/MULTIPLAYER.md) |
+| Playing & Controls | [Gameplay](docs/GAMEPLAY.md), [Controls](docs/CONTROLS.md), [Play in the browser](docs/PLAY_IN_BROWSER.md), [Multiplayer & Bots](docs/MULTIPLAYER.md), [Commander bot](docs/COMMANDER_BOT.md) |
 | Server, Hub & Scaling | [Dedicated Server](docs/SERVER.md), [The chat hub](docs/HUB.md), [Docker Self-Hosting](docs/BUILD_AND_RUN_DOCKER.md), [Load Balancing](docs/LOAD_BALANCING.md) |
 | Map Maker & AI | [Map Maker](docs/MAP_EDITOR.md), [Map Maker AI](docs/MAP_AI.md), [Owner Discord Bridge](docs/DISCORD_BRIDGE.md) |
 | Development & Testing | [Architecture](docs/ARCHITECTURE.md), [Build & Run](docs/BUILD_AND_RUN.md), [Testing & CI](docs/TESTING.md), [Contributing](CONTRIBUTING.md) |

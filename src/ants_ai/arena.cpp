@@ -156,7 +156,11 @@ void ScoreLedger::sample(const sim::SimulationEngine& sim) {
 void CantGoTally::command(const sim::Command& c, uint64_t tick) {
     if (!sim::is_group_order(c.type) || c.ants.empty()) return;                    // a Stop, a hatch and the rest ask for no walk
     const uint8_t seat = c.issuer < sim::MAX_PLAYERS ? c.issuer : 0;
-    ++seats_[seat].orders;
+    auto& stats = seats_[seat];
+    if (stats.orders && stats.last_order_tick == tick && stats.selection != c.ants) ++stats.simultaneous;
+    stats.last_order_tick = tick;
+    stats.selection = c.ants;
+    ++stats.orders;
     if (c.type == sim::CommandType::GroupAttack) ++seats_[seat].attacks;
     refused_.push_back(0);
     order_seat_.push_back(seat);
@@ -317,6 +321,15 @@ void IdleTally::scan(sim::SimulationEngine& sim) {
     started_ = true;
     for (const sim::AntSnapshot& a : sim.get_world_state().ants) {
         if (a.id > (1u << 20) || a.player_id >= sim::MAX_PLAYERS) continue;
+        auto& counts = seats_[a.player_id].comparison;
+        if (a.hp == 0) {
+            const auto& unit = sim.get_unit(a.id);
+            if (unit.loco_action == sim::AntUnit::kActionBlast && lethal_blasts_.insert(a.id).second) {
+                const auto* bot = commanders[a.player_id];
+                if (bot && bot->resetting(a.id, {a.tile_x, a.tile_y}, tick)) ++counts.tactical_resets;
+                else if (unit.killer_team == a.player_id) ++counts.own_bomb_deaths;
+            }
+        }
         if (a.id >= idle_since_.size()) {
             idle_since_.resize(static_cast<size_t>(a.id) + 1, 0);
             target_team_.resize(static_cast<size_t>(a.id) + 1, 255);
@@ -328,6 +341,18 @@ void IdleTally::scan(sim::SimulationEngine& sim) {
             continue;
         }
         Seat& seat = seats_[a.player_id];
+        if (const auto* ledger = owners[a.player_id]) {
+            const auto owner = ledger->owner(a.id);
+            auto& previous = previous_owner_[a.id];
+            if (owner != kNoTask) {
+                if (previous != kNoTask && previous != owner) ++counts.owner_flips;
+                previous = owner;
+            }
+        }
+        if (a.type == sim::AntType::Bomber) {
+            ++counts.bomber_samples;
+            if (a.state == sim::UnitState::Idle && !a.is_holding && !sim.has_pending_path(a.id)) ++counts.bomber_idle;
+        }
         seat.ant_ticks += kPeriod;
         seat.after_ant_ticks += kPeriod;
         bool standing = (a.state == sim::UnitState::Idle || a.state == sim::UnitState::GuardIdle || a.state == sim::UnitState::Swimming) && !a.is_holding && a.carried_points <= 0;
@@ -601,6 +626,11 @@ ArenaResult play_match(const ArenaSpec& spec) {
         }
     }
 
+    for (const auto& b : spec.bots) {
+        idle_tally.commanders[b.seat] = dynamic_cast<const CommanderBot*>(controller.bot(b.seat));
+        if (const auto* sb = dynamic_cast<const StandardBot*>(controller.bot(b.seat)))
+            idle_tally.owners[b.seat] = &sb->ledger();
+    }
     const uint64_t limit = spec.max_ticks != 0 ? spec.max_ticks : out.initial_ticks + kEndSlackTicks;
     while (sim.current_tick() < limit) {
         sim.tick();
@@ -651,6 +681,7 @@ ArenaResult play_match(const ArenaSpec& spec) {
         ArenaSeatResult r;
         r.spec = b;
         const Bot* bot = controller.bot(b.seat);
+        if (const auto* commander = dynamic_cast<const CommanderBot*>(bot)) r.commander = commander->stats();
         r.runs = bot != nullptr ? bot->kind() : "";
         if (const StandardBot* sb = dynamic_cast<const StandardBot*>(bot)) {
             r.style = style_name(sb->style());
@@ -700,6 +731,9 @@ ArenaResult play_match(const ArenaSpec& spec) {
         r.raided = ledger.raided(b.seat);
         r.cantgo = tally.seat(b.seat).reactions;
         r.cantgo_began = tally.seat(b.seat).began;
+        r.comparison = idle_tally.seat(b.seat).comparison;
+        r.comparison.simultaneous = tally.seat(b.seat).simultaneous;
+        if (r.spec.kind == "commander") r.comparison.owner_flips = r.commander.owner_flips;
         r.orders = tally.seat(b.seat).orders;
         r.attack_orders = tally.seat(b.seat).attacks;
         r.refused_orders = tally.seat(b.seat).refused;
