@@ -153,7 +153,9 @@ SPACE = {
     "thief_guard_radius": (3, 16, 1),
     "thief_guard_reach": (4, 16, 1),
     "thief_guard_workers": (0, 4, 1),
-    "torch_opportunist": (0, 2, 1),
+    # 0/1 only: in a duel 2 acts exactly as 1, and in a team run it adds the 2v2 mid-game lock that cost MEDIUM
+    # (114 -> 109.5 of 120). A team run may still pass torch_opportunist=2 through --params.
+    "torch_opportunist": (0, 1, 1),
     "torch_open_tick": (0, 9600, 600),
     "torch_hat_radius": (0, 16, 2),
     "bomb_duel_near": (0, 16, 1),
@@ -167,7 +169,7 @@ SPACE = {
 }
 # On/off switches: a mutation flips them (15% of the times one is drawn) instead of stepping.
 FLAGS = {"cheerio_reserve", "playbooks", "cheerio_situational", "team_coord", "team_worker_fights", "rush_guard",
-         "bomber_meta", "torch_lock", "thief_guard", "team_supply_flow", "team_control",
+         "bomber_meta", "torch_lock", "thief_guard", "torch_opportunist", "team_supply_flow", "team_control",
          "team_assist", "team_rally"}
 # A knob that only acts under a switch turns the switch on when a mutation changes it (#681): otherwise a
 # mutated playbook or situational-reserve knob is a no-op while its switch is 0 and the search wastes the child.
@@ -186,6 +188,10 @@ GATED_BY = {
 # Knobs that only act with an ally. Every league match is a 1v1 duel, so mutating one is a no-op that wastes the child
 # (about 12% of draws before Phase 21's refinement). They stay in SPACE, FLAGS and --params so a team run can set them.
 TEAM_ONLY = ("team_", "bomb_hat_reach")
+
+
+# The largest value a 1v1 mutant may carry: torch_opportunist=2 only adds the losing 2v2 lock (#691).
+DUEL_CAPS = {"torch_opportunist": 1}
 
 
 def duel_keys() -> list:
@@ -454,7 +460,7 @@ def mutate(parent: dict, rng: random.Random, seen: set) -> dict:
             low, high, step = SPACE[key]
             if key in FLAGS:
                 if rng.random() < 0.15:
-                    child[key] = 1 - int(child.get(key, 0))
+                    child[key] = 0 if int(child.get(key, 0)) else 1
                     changed.add(key)
                 continue
             span = max(1, (high - low) // step)
@@ -463,6 +469,10 @@ def mutate(parent: dict, rng: random.Random, seen: set) -> dict:
             if child[key] != parent.get(key):
                 changed.add(key)
         gate_switches(child, changed)
+        # A parent from a team run may carry a value past a duel's range (torch_opportunist=2): clamp it back.
+        for key, cap in DUEL_CAPS.items():
+            if key in child and int(child[key]) > cap:
+                child[key] = cap
         sig = tuple(sorted(child.items()))
         if child != parent and sig not in seen:
             seen.add(sig)
@@ -703,6 +713,20 @@ def mutation_gates_ok() -> bool:
             not any(k.startswith("team_") for k in duel_keys()))
 
 
+def duel_caps_ok() -> bool:
+    """No duel mutant carries torch_opportunist > 1, whether its parent had 0, 1 or a team run's 2 (#691)."""
+    if SPACE["torch_opportunist"][1] != 1 or "torch_opportunist" not in FLAGS:
+        return False
+    for start in (0, 1, 2):
+        parent = {k: (0 if k in FLAGS else low) for k, (low, _high, _step) in SPACE.items()}
+        parent["torch_opportunist"] = start
+        rng, seen = random.Random(691 + start), set()
+        for _ in range(300):
+            if not 0 <= int(mutate(parent, rng, seen)["torch_opportunist"]) <= 1:
+                return False
+    return True
+
+
 def run_smoke(args) -> int:
     start = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="league_smoke_") as tmp:
@@ -723,6 +747,7 @@ def run_smoke(args) -> int:
             "docs block written": DOC_BEGIN in doc.read_text(encoding="utf-8", errors="surrogateescape"),
             "report written": (out / "report.md").is_file(),
             "gated knob mutations switch playbooks / cheerio_situational on, never draw team-only knobs": mutation_gates_ok(),
+            "duel mutants never carry torch_opportunist > 1": duel_caps_ok(),
         }
     elapsed = time.monotonic() - start
     for name, ok in checks.items():

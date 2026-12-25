@@ -167,6 +167,8 @@ struct CommanderStats {
     // Phase 22: Thief swarms at our hill (and Workers pulled into them), Fire Ant losses seen on enemy teams,
     // looks with a mid-game lock planned and Bomber hats a passing duel Worker took.
     uint64_t thief_guards{}, thief_guard_workers{}, torch_kills_seen{}, torch_opportunist_plans{}, duel_bomber_grabs{};
+    // Phase 22.1: guards sent at a closing multi-ant raid pack, and Bomber hats skipped because an enemy fighter camps them.
+    uint64_t raid_pack_guards{}, camped_hats_skipped{};
     auto counters() const noexcept {
         return std::tie(peak_releases_1200, reflex_releases, retaliations, tunnel_breaks, hill_point_clicks,
                         owner_flips, goal_switches, solo_engagements, simultaneous_violations, bomber_idle, bomber_samples,
@@ -174,7 +176,8 @@ struct CommanderStats {
                         cutoff_bombs, cheerio_holds, fire_escort_waits, fire_retreats, cutoff_aborts,
                         team_yields, team_hat_yields, ally_defenses, team_regroups, rushes, rush_punishes,
                         bomber_hats, perimeter_bombs, fight_bombs, defusals, torch_locks, torch_hunts,
-                        thief_guards, thief_guard_workers, torch_kills_seen, torch_opportunist_plans, duel_bomber_grabs);
+                        thief_guards, thief_guard_workers, torch_kills_seen, torch_opportunist_plans, duel_bomber_grabs,
+                        raid_pack_guards, camped_hats_skipped);
     }
 };
 

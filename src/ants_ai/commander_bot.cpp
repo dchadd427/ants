@@ -395,6 +395,9 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     watch_rush(v);
     // Phase 22: note every enemy Fire Ant that dies, for the mid-game lock.
     if (params.torch_opportunist) watch_torches(v);
+    // Phase 22.1: the approach radar reads every look, so a closing or hovering ant is judged on fresh steps.
+    if (params.thief_guard && v.game_mode() != sim::GameMode::Kills187 && v.map()->hill(v.seat()).present)
+        track_approach(v, v.map()->hill(v.seat()).raid);
     if (v.tick() >= next_plan) command(v);
     while (!releases.empty() && v.tick() - releases.front() >= 1200) releases.pop_front();
     // Once the enemy advances in a duel or strikes our team, spend the

@@ -1,4 +1,5 @@
 // Phase 22 (#691): CommanderBot's human-playtest fixes (src/ants_ai/commander_meta.cpp, commander_bot.cpp).
+// Phase 22.1: the approach radar, the sealed gate, the specialist bait, the mound pin, fog and camped hats (P22.6+).
 #include <algorithm>
 #include <cstdio>
 #include <set>
@@ -6,6 +7,7 @@
 #include "ai_test.hpp"
 #include "b41_helpers.hpp"
 #include "ants_ai/commander_bot.hpp"
+#include "ants_ai/tactics.hpp"
 
 using namespace ai_test;
 using namespace ants;
@@ -24,6 +26,20 @@ std::unique_ptr<CommanderBot> p22_commander(std::initializer_list<std::pair<cons
 }
 
 bool has(const std::vector<uint32_t>& ids, uint32_t id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); }
+
+// A seat-0 scene for the Thief guard: our bank holds 300, food lies far south-east, our hill is at (4,4) (raid tile (7,6)).
+void guard_scene(sim::SimulationEngine& sim) {
+    empty_field(sim);
+    sim.set_player_score(0, 300);
+    add_pile(sim, 24, 30, 200, 10);
+}
+
+// Whether any GroupAttack the rig proposed this tick names `id`.
+bool attacked_with(const Rig& rig, uint32_t id) {
+    return std::any_of(rig.proposed.begin(), rig.proposed.end(), [id](const auto& sent) {
+        return sent.second.type == CommandType::GroupAttack && has(sent.second.ants, id);
+    });
+}
 
 }  // namespace
 
@@ -63,10 +79,11 @@ void run_commander_p22_tests() {
             std::vector<uint32_t> workers;
             for (int x : {10, 11, 12}) workers.push_back(sim.spawn_unit(0, sim::AntType::Worker, {x, 10}));
             const auto combat = scene == 2 ? sim.spawn_unit(0, sim::AntType::Combat, {13, 8}) : 0u;
-            const auto thief = sim.spawn_unit(1, sim::AntType::Thief, {14, 6});
+            const auto thief = sim.spawn_unit(1, sim::AntType::Thief, {17, 6});
+            sim.apply_command(command_of(CommandType::GroupMove, 1, {thief}, 9, 6));
             Rig rig(sim, 0, Level::Hard, p22_commander({{"thief_guard", scene == 1 ? 0 : 1}, {"bomber_meta", 0}, {"torch_lock", 0}}), 1, 1);
             bool struck = false, pulled = false;
-            for (int i = 0; i < 40 && !struck; ++i) {
+            for (int i = 0; i < 80 && !struck; ++i) {
                 rig.tick();
                 const auto* e = snapshot_of(sim, thief);
                 for (const auto& sent : rig.proposed) {
@@ -178,5 +195,186 @@ void run_commander_p22_tests() {
         }
         ASSERT_TRUE(hunts[1] > 0);
         ASSERT_TRUE(hunts[0] == 0 || hunts[0] > hunts[1]);
+    } TEST_END();
+
+    TEST_CASE("Commander P22.6 Approach radar: a Thief closing from 14 tiles is met early; one hovering or kiting at 8 pulls no Worker") {
+        // 0: the Thief walks in from 14 tiles (Phase 22 waited for 8); a Combat Ant answers it while it is still far out.
+        // 1: an unlooted Thief stands 8 tiles out. 2: it kites sideways along the 8-tile ring. Neither pulls a Worker.
+        for (int scene = 0; scene < 3; ++scene) {
+            sim::SimulationEngine sim;
+            guard_scene(sim);
+            std::vector<uint32_t> workers;
+            for (int x : {12, 13, 14}) workers.push_back(sim.spawn_unit(0, sim::AntType::Worker, {x, 10}));
+            const auto combat = scene == 0 ? sim.spawn_unit(0, sim::AntType::Combat, {15, 9}) : 0u;
+            const TileCoord start = scene == 0 ? TileCoord{21, 6} : scene == 1 ? TileCoord{15, 6} : TileCoord{15, 2};
+            const auto thief = sim.spawn_unit(1, sim::AntType::Thief, start);
+            if (scene == 0) sim.apply_command(command_of(CommandType::GroupMove, 1, {thief}, 9, 6));
+            if (scene == 2) sim.apply_command(command_of(CommandType::GroupMove, 1, {thief}, 15, 13));
+            Rig rig(sim, 0, Level::Hard, p22_commander({{"bomber_meta", 0}, {"torch_lock", 0}}), 1, 1);
+            const TileCoord raid = rig.map().hill(0).raid;
+            ASSERT_TRUE(start.chebyshev_dist(raid) == (scene == 0 ? 14 : 8));
+            int32_t met_at = -1;
+            bool pulled = false;
+            for (int i = 0; i < 100; ++i) {
+                rig.tick();
+                for (const auto w : workers) pulled = pulled || attacked_with(rig, w);
+                const auto* e = snapshot_of(sim, thief);
+                if (scene == 0 && met_at < 0 && rig.as<CommanderBot>().stats().thief_guards > 0 && e)
+                    met_at = TileCoord{e->tile_x, e->tile_y}.chebyshev_dist(raid);
+            }
+            const auto& stats = rig.as<CommanderBot>().stats();
+            if (scene == 0) {
+                // Met beyond the old 8-tile ring (Phase 22 waited until it was 8 tiles out).
+                ASSERT_TRUE(combat != 0 && stats.thief_guards > 0);
+                ASSERT_TRUE(met_at > static_cast<int32_t>(CommanderParams::for_level(Level::Hard).thief_guard_radius));
+            } else {
+                ASSERT_TRUE(!pulled && stats.thief_guard_workers == 0 && stats.thief_guards == 0);
+            }
+            ASSERT_TRUE(sim.get_player_score(0) == 300);
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P22.7 Approach radar: two enemy raiders closing from 16 tiles are intercepted before the front door") {
+        // 0: guard on. 1: guard off: nothing stages early.
+        for (int scene = 0; scene < 2; ++scene) {
+            sim::SimulationEngine sim;
+            guard_scene(sim);
+            sim.spawn_unit(0, sim::AntType::Combat, {14, 8});
+            sim.spawn_unit(0, sim::AntType::Combat, {14, 9});
+            sim.spawn_unit(0, sim::AntType::Worker, {6, 12});
+            const auto r1 = sim.spawn_unit(1, sim::AntType::Combat, {23, 6});
+            const auto r2 = sim.spawn_unit(1, sim::AntType::Worker, {23, 9});
+            sim.apply_command(command_of(CommandType::GroupMove, 1, {r1}, 10, 6));
+            sim.apply_command(command_of(CommandType::GroupMove, 1, {r2}, 10, 9));
+            Rig rig(sim, 0, Level::Hard, p22_commander({{"thief_guard", scene == 0 ? 1 : 0}, {"bomber_meta", 0}, {"torch_lock", 0}}), 1, 1);
+            const TileCoord raid = rig.map().hill(0).raid;
+            ASSERT_TRUE((TileCoord{23, 6}.chebyshev_dist(raid) == 16));
+            int32_t met_at = -1;
+            for (int i = 0; i < 80 && met_at < 0; ++i) {
+                rig.tick();
+                if (rig.as<CommanderBot>().stats().raid_pack_guards == 0) continue;
+                const auto* e = snapshot_of(sim, r1);
+                met_at = e ? TileCoord{e->tile_x, e->tile_y}.chebyshev_dist(raid) : 0;
+            }
+            if (scene == 0) {
+                ASSERT_TRUE(met_at > static_cast<int32_t>(CommanderParams::for_level(Level::Hard).thief_guard_radius));
+            } else {
+                ASSERT_TRUE(met_at < 0);
+            }
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P22.8 Only plain Workers back up the Thief guard: a kited Bomber or Fire Ant keeps its job") {
+        sim::SimulationEngine sim;
+        guard_scene(sim);
+        const auto bomber = sim.spawn_unit(0, sim::AntType::Bomber, {11, 9});
+        const auto fire = sim.spawn_unit(0, sim::AntType::Fire, {12, 9});
+        const auto worker = sim.spawn_unit(0, sim::AntType::Worker, {13, 10});
+        const auto thief = sim.spawn_unit(1, sim::AntType::Thief, {17, 6});
+        sim.apply_command(command_of(CommandType::GroupMove, 1, {thief}, 9, 6));
+        Rig rig(sim, 0, Level::Hard, p22_commander({{"bomber_meta", 0}, {"torch_lock", 0}}), 1, 1);
+        bool worker_in = false, specialist_in = false;
+        for (int i = 0; i < 80; ++i) {
+            rig.tick();
+            worker_in = worker_in || attacked_with(rig, worker);
+            specialist_in = specialist_in || attacked_with(rig, bomber) || attacked_with(rig, fire);
+        }
+        ASSERT_TRUE(worker_in && !specialist_in);
+        ASSERT_TRUE(rig.as<CommanderBot>().stats().thief_guard_workers >= 1);
+    } TEST_END();
+
+    TEST_CASE("Commander P22.9 A gate shut by fire walls pulls no Worker for an empty-handed Thief outside it") {
+        // 0: fire walls on all three east tiles of our hill. 1: the gate is open (control).
+        for (int scene = 0; scene < 2; ++scene) {
+            sim::SimulationEngine sim;
+            guard_scene(sim);
+            std::vector<uint32_t> workers;
+            for (int x : {10, 11, 12}) workers.push_back(sim.spawn_unit(0, sim::AntType::Worker, {x, 10}));
+            const auto thief = sim.spawn_unit(1, sim::AntType::Thief, {17, 6});
+            sim.apply_command(command_of(CommandType::GroupMove, 1, {thief}, 10, 6));
+            Rig rig(sim, 0, Level::Hard, p22_commander({{"bomber_meta", 0}, {"torch_lock", 0}}), 1, 1);
+            if (scene == 0)
+                for (const auto t : east_tiles(rig.map().hill(0))) sim.set_fire_at(t, 6000);
+            bool pulled = false;
+            for (int i = 0; i < 80; ++i) {
+                rig.tick();
+                for (const auto w : workers) pulled = pulled || attacked_with(rig, w);
+            }
+            ASSERT_TRUE(pulled == (scene == 1));
+            ASSERT_TRUE((rig.as<CommanderBot>().stats().thief_guard_workers > 0) == (scene == 1));
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P22.10 A Thief on our raid tile is awaited one tile east of the open exit, never pinned on the mound") {
+        sim::SimulationEngine sim;
+        guard_scene(sim);
+        const auto combat = sim.spawn_unit(0, sim::AntType::Combat, {14, 6});
+        sim.spawn_unit(0, sim::AntType::Worker, {6, 12});
+        Rig rig(sim, 0, Level::Hard, p22_commander({{"bomber_meta", 0}, {"torch_lock", 0}}), 1, 1);
+        const auto& home = rig.map().hill(0);
+        sim.spawn_unit(1, sim::AntType::Thief, home.raid);
+        const auto exits = east_tiles(home);
+        bool posted = false, on_exit = false;
+        for (int i = 0; i < 60 && !posted; ++i) {
+            rig.tick();
+            for (const auto& sent : rig.proposed) {
+                const auto& c = sent.second;
+                if (c.type != CommandType::GroupMove || !has(c.ants, combat)) continue;
+                for (const auto t : exits) {
+                    posted = posted || (c.tile_x == t.x + 1 && c.tile_y == t.y);
+                    on_exit = on_exit || (c.tile_x == t.x && c.tile_y == t.y);
+                }
+            }
+        }
+        ASSERT_TRUE(posted && !on_exit);
+        ASSERT_TRUE(rig.as<CommanderBot>().stats().thief_guards > 0);
+    } TEST_END();
+
+    TEST_CASE("Commander P22.11 Under Fog of War an enemy Fire Ant that leaves our sight is not counted as lost") {
+        // Their Fire Ant stands in our Fire Ant's sight, then vanishes. 0: fog off: a loss, the mid-game lock goes in.
+        // 1: fog on: it may only have walked into the fog, so nothing latches and no lock is planned.
+        for (int scene = 0; scene < 2; ++scene) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.set_fog_of_war_enabled(scene == 1);
+            add_pile(sim, 10, 30, 200, 10);
+            sim.spawn_unit(0, sim::AntType::Fire, {40, 12});
+            sim.spawn_unit(0, sim::AntType::Worker, {6, 10});
+            sim.spawn_unit(1, sim::AntType::Worker, {50, 30});
+            const auto theirs = sim.spawn_unit(1, sim::AntType::Fire, {38, 13});
+            Rig rig(sim, 0, Level::Hard, p22_commander({{"bomber_meta", 0}, {"torch_hunt_reach", 0}}), 1, 1);
+            rig.run(20);
+            sim.kill_unit(theirs);
+            rig.run(200);
+            const auto& stats = rig.as<CommanderBot>().stats();
+            ASSERT_TRUE((stats.torch_kills_seen > 0) == (scene == 0));
+            ASSERT_TRUE((stats.torch_opportunist_plans > 0) == (scene == 0));
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P22.12 A duel Worker skips a Bomber hat camped by an enemy Combat Ant") {
+        // The P22.4 hat 16 tiles out with a Worker 6 tiles from it. 0: an enemy Combat Ant camps beside the hat.
+        // 1: the same, but our own Combat Ant stands guard over the hat too. 2: nobody camps (control).
+        for (int scene = 0; scene < 3; ++scene) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            add_pile(sim, 30, 30, 200, 10);
+            sim.grid_mut().place_powerup(24, 9, 1);
+            for (int dx : {0, 1, 2}) sim.spawn_unit(0, sim::AntType::Worker, {18 - dx, 10 + dx});
+            if (scene == 1) sim.spawn_unit(0, sim::AntType::Combat, {23, 8});
+            sim.spawn_unit(1, sim::AntType::Worker, {50, 10});
+            if (scene <= 1) sim.spawn_unit(1, sim::AntType::Combat, {25, 10});
+            Rig rig(sim, 0, Level::Hard, p22_commander({{"bomb_duel_after", 0}, {"torch_lock", 0}, {"thief_guard", 0}}), 1, 1);
+            bool sent = false;
+            for (int i = 0; i < 40 && !sent; ++i) {
+                rig.tick();
+                for (const auto& e : rig.proposed)
+                    sent = sent || (e.second.type == CommandType::GroupMove && e.second.tile_x == 24 && e.second.tile_y == 9);
+            }
+            const auto& stats = rig.as<CommanderBot>().stats();
+            ASSERT_TRUE(sent == (scene != 0));
+            ASSERT_TRUE((stats.duel_bomber_grabs > 0) == (scene != 0));
+            ASSERT_TRUE((stats.camped_hats_skipped > 0) == (scene == 0));
+        }
     } TEST_END();
 }

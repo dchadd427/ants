@@ -1344,6 +1344,8 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
                 if (c.torch_kills_seen) j.field("torch_kills_seen", c.torch_kills_seen);
                 if (c.torch_opportunist_plans) j.field("torch_opportunist_plans", c.torch_opportunist_plans);
                 if (c.duel_bomber_grabs) j.field("duel_bomber_grabs", c.duel_bomber_grabs);
+                if (c.raid_pack_guards) j.field("raid_pack_guards", c.raid_pack_guards);
+                if (c.camped_hats_skipped) j.field("camped_hats_skipped", c.camped_hats_skipped);
             }
             j.field("decisions", uint64_t{s.stats.decisions});
             j.field("intents", uint64_t{s.stats.intents});

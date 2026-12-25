@@ -520,24 +520,90 @@ bool CommanderBot::State::hunt_torch(const BotView& v, Orders& out) {
     return false;
 }
 
+// Phase 22.1 approach radar: a human reads the minimap's moving dots, not a fixed ring around the hill. Each look
+// records every visible enemy ant's distance to our raid tile; an ant whose last step took it nearer is closing.
+// A sideways step (same distance, new tile) or kStillTicks without a step clears the flag: a kiting Thief hovers.
+void CommanderBot::State::track_approach(const BotView& v, Tile raid_tile) {
+    constexpr uint64_t kStillTicks = 32;
+    std::map<uint32_t, Closing> next;
+    for (const auto& e : v.others()) {
+        if (e.team == v.ally() || e.team == v.seat() || !e.hp) continue;
+        Closing c;
+        c.d = e.tile.chebyshev_dist(raid_tile);
+        c.tile = e.tile;
+        c.moved = v.tick();
+        const auto it = radar.find(e.id);
+        if (it != radar.end()) {
+            if (it->second.tile == e.tile) {
+                c.closing = it->second.closing && v.tick() <= it->second.moved + kStillTicks;
+                c.moved = it->second.moved;
+            } else {
+                c.closing = c.d < it->second.d;
+            }
+        }
+        next.emplace(e.id, c);
+    }
+    radar.swap(next);
+}
+
 // Phase 22: an enemy Thief closing on our hill is swarmed before it steals. Phase 21 only answered one on
 // bridged maps, or after a theft; a human's Thief spam on TREASURE drained a bank whose Workers kept eating.
+// Phase 22.1: the radar sees a Thief closing from 18 tiles and a pack of two or more closers closing from 20,
+// so the guard stands before the front door is reached. A Thief hovering within the guard radius only gets
+// Combat Ants (kiting it must not pull our Workers off food), and a gate shut by fire walls pulls no Worker
+// for an empty-handed threat outside it.
 bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
     if (!params.thief_guard || v.game_mode() == sim::GameMode::Kills187) return false;
     const auto& home = v.map()->hill(v.seat());
     if (!home.present) return false;
+    constexpr int32_t kThiefRadar = 18, kPackRadar = 20, kPackSpread = 8, kEmergency = 4;
     const auto radius = static_cast<int32_t>(params.thief_guard_radius);
+    const auto closing = [&](const AntView& e) {
+        const auto it = radar.find(e.id);
+        return it != radar.end() && it->second.closing;
+    };
     const AntView* thief = nullptr;
+    bool incoming = false, pack = false;
     int32_t best = 1 << 20;
     for (const auto& e : v.others()) {
         if (e.team == v.ally() || !e.hp || e.type != Type::Thief || v.powerup_at(e.tile)) continue;
         // A Thief carrying loot drops it as a lunchbox when it dies: worth a few more tiles of chase.
         const bool loot = e.holding || e.carried_points;
+        if (v.score() <= 0 && !loot) continue;
         const int32_t d = e.tile.chebyshev_dist(home.raid);
-        if (d > radius + (loot ? 4 : 0) || (v.score() <= 0 && !loot)) continue;
-        if (d < best) {
-            best = d;
+        const bool near_hill = d <= radius + (loot ? 4 : 0);
+        const bool coming = (closing(e) && d <= kThiefRadar) || (near_hill && (loot || d <= kEmergency));
+        if (!coming && !near_hill) continue;
+        // An incoming Thief outranks a hovering one at any distance.
+        const int32_t key = d + (coming ? 0 : 1 << 16);
+        if (key < best) {
+            best = key;
             thief = &e;
+            incoming = coming;
+        }
+    }
+    // A raid pack: two or more enemy ants closing on the hill within kPackSpread of each other. Its Thief is the
+    // target, else its closest ant.
+    if (!incoming) {
+        std::vector<std::pair<int32_t, const AntView*>> closers;
+        for (const auto& e : v.others()) {
+            if (e.team == v.ally() || e.team == v.seat() || !e.hp || !closing(e) || v.powerup_at(e.tile)) continue;
+            const int32_t d = e.tile.chebyshev_dist(home.raid);
+            if (d <= kPackRadar) closers.emplace_back(d, &e);
+        }
+        std::stable_sort(closers.begin(), closers.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+        for (const auto& lead : closers) {
+            size_t members_near = 0;
+            const AntView* pick = lead.second;
+            for (const auto& r : closers) {
+                if (r.second->tile.chebyshev_dist(lead.second->tile) > kPackSpread) continue;
+                ++members_near;
+                if (r.second->type == Type::Thief && pick->type != Type::Thief) pick = r.second;
+            }
+            if (members_near < 2) continue;
+            thief = pick;
+            incoming = pack = true;
+            break;
         }
     }
     // Guards whose Thief is gone go back to food.
@@ -548,6 +614,14 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
         m.retry = 0;
     }
     if (!thief || v.tick() < guard_after) return false;
+    const bool loot = thief->holding || thief->carried_points;
+    bool gate_closed = true;
+    for (const auto t : east_tiles(home)) {
+        const auto k = classify_tile(v.grid(), t);
+        gate_closed = gate_closed && k != EastTile::Open && k != EastTile::Bare;
+    }
+    // Workers leave their food only for a real threat: one coming in (or with loot) through an open gate.
+    const bool workers_ok = incoming && (loot || !gate_closed);
     const auto reach = static_cast<int32_t>(params.thief_guard_reach);
     const auto free_ant = [&](const AntView& a) {
         const auto& m = members[a.id];
@@ -562,46 +636,52 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
         if (d > reach || !free_ant(a)) continue;
         if (a.type == Type::Combat) {
             if (a.hp >= 4) fighters.emplace_back(d, &a);
-        } else if (a.type != Type::Thief && a.hp >= 3 &&
+        } else if (a.type == Type::Worker && a.hp >= 3 &&
                    (members[a.id].action == Action::Harvest || members[a.id].action == Action::Guard)) {
+            // Only plain Workers: a kited Bomber, Fire Ant, Swimmer or Thief keeps its specialist job.
             workers.emplace_back(d, &a);
         }
     }
     const auto near = [](const auto& x, const auto& y) { return x.first < y.first; };
     std::stable_sort(fighters.begin(), fighters.end(), near);
     std::stable_sort(workers.begin(), workers.end(), near);
-    std::vector<const AntView*> pack;
+    std::vector<const AntView*> squad;
     for (const auto& f : fighters)
-        if (pack.size() < profile.max_ants_per_command) pack.push_back(f.second);
+        if (squad.size() < profile.max_ants_per_command) squad.push_back(f.second);
     // Combat Ants that cannot intercept quickly get help from the nearest empty Workers.
     const bool quick = !fighters.empty() && fighters.front().first <= 4;
     size_t pulled = 0;
-    if (!quick) {
+    if (!quick && workers_ok) {
         for (const auto& w : workers) {
-            if (pulled >= params.thief_guard_workers || pack.size() >= profile.max_ants_per_command) break;
-            pack.push_back(w.second);
+            if (pulled >= params.thief_guard_workers || squad.size() >= profile.max_ants_per_command) break;
+            squad.push_back(w.second);
             ++pulled;
         }
     }
-    if (pack.empty()) return false;
+    if (squad.empty()) return false;
     // Workers never walk into an escort that outweighs them.
     int32_t ours = 0;
-    for (const auto* a : pack) ours += power(*a);
+    for (const auto* a : squad) ours += power(*a);
     if (ours + ally_strength(v, thief->tile, 2) < enemy_strength(v, thief->tile, 2)) return false;
     // Every guard already striking this Thief keeps its order.
-    if (std::all_of(pack.begin(), pack.end(), [&](const AntView* a) {
+    if (std::all_of(squad.begin(), squad.end(), [&](const AntView* a) {
         return a->state == sim::UnitState::Attacking && a->tile.chebyshev_dist(thief->tile) <= 1;
     })) return false;
     std::vector<uint32_t> ids;
-    for (const auto* a : pack) ids.push_back(a->id);
+    for (const auto* a : squad) ids.push_back(a->id);
     Orders order;
     if (on_mound(v.grid(), thief->tile)) {
-        // A mound cannot be attacked. Cover the exit until the Thief comes out with the loot.
+        // A mound cannot be attacked. Wait one tile east of the open exit: standing on the exit itself would shut
+        // the hole and pin the Thief, and its loot, on the mound for good.
         if (thief->tile != home.raid) return false;
         for (const auto t : east_tiles(home)) {
-            if (!bomb_ground(v.grid(), t)) continue;
-            if (std::all_of(pack.begin(), pack.end(), [&](const AntView* a) { return a->tile.chebyshev_dist(t) <= 1; })) return false;
-            order.move(ids, t, Priority::Urgent);
+            const auto k = classify_tile(v.grid(), t);
+            if (k != EastTile::Open && k != EastTile::Bare) continue;
+            Tile post{t.x + 1, t.y};
+            const auto kp = classify_tile(v.grid(), post);
+            if (kp != EastTile::Open && kp != EastTile::Bare) post = t;
+            if (std::all_of(squad.begin(), squad.end(), [&](const AntView* a) { return a->tile.chebyshev_dist(post) <= 1; })) return false;
+            order.move(ids, post, Priority::Urgent);
             break;
         }
         if (order.intents().empty()) return false;
@@ -609,7 +689,7 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
         order.attack(ids, thief->tile, Priority::Urgent, true);
     }
     if (!issue(v, out, order.intents().front())) return false;
-    for (const auto* a : pack) {
+    for (const auto* a : squad) {
         auto& m = members[a->id];
         // The harvest leaves a guard alone until the Thief is gone or the chase runs out.
         if (a->type != Type::Combat && m.action == Action::Harvest) {
@@ -618,19 +698,21 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
         }
     }
     guard_after = v.tick() + 40;
-    ++stats.thief_guards;
+    ++(pack ? stats.raid_pack_guards : stats.thief_guards);
     stats.thief_guard_workers += pulled;
     return true;
 }
 
 // Phase 22: count every enemy team's living Fire Ants at each look; a drop is a lost Fire Ant.
+// Phase 22.1: with Fog of War an ant that leaves our sight is gone from v.others() as surely as a dead one, so a
+// drop proves nothing and nothing latches (torch_opening also stays shut under fog: zero seen is not zero alive).
 void CommanderBot::State::watch_torches(const BotView& v) {
     std::array<uint8_t, sim::MAX_PLAYERS> now{};
     for (const auto& e : v.others()) {
         if (e.team >= sim::MAX_PLAYERS || e.team == v.ally() || e.team == v.seat() || !e.hp || e.type != Type::Fire) continue;
         if (now[e.team] < 255) ++now[e.team];
     }
-    for (size_t t = 0; t < now.size(); ++t) {
+    for (size_t t = 0; t < now.size() && !v.fog_of_war(); ++t) {
         if (now[t] < enemy_torches[t]) {
             torch_lost[t] = true;
             ++stats.torch_kills_seen;
@@ -641,7 +723,7 @@ void CommanderBot::State::watch_torches(const BotView& v) {
 
 // Phase 22: may the lock run before the endgame on this enemy's hill?
 bool CommanderBot::State::torch_opening(const BotView& v, uint8_t enemy) const {
-    if (!params.torch_opportunist || enemy >= sim::MAX_PLAYERS || enemy_torches[enemy]) return false;
+    if (!params.torch_opportunist || enemy >= sim::MAX_PLAYERS || enemy_torches[enemy] || v.fog_of_war()) return false;
     // 2v2 MEDIUM, seeds 31-90: 114 of 120 without the mid-game lock, 109.5 with it (our Thieves need those doors open).
     if (v.ally() < sim::MAX_PLAYERS && params.torch_opportunist < 2) return false;
     // A team that never had a Fire Ant counts once it banks after torch_open_tick.
@@ -682,6 +764,20 @@ bool CommanderBot::State::grab_bomber(const BotView& v, Orders& out) {
     for (const auto& p : v.powerups()) {
         if (p.kind != Type::Bomber || p.standing_ant || p.standing_team != 255 || p.tile.chebyshev_dist(home.entrance) > far)
             continue;
+        // Phase 22.1: an enemy Combat Ant camping the hat farms the 4-HP Worker we send. Skip it unless our own
+        // fighters (and the ally's) beside the hat match the campers.
+        const bool camper = std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
+            return e.team != v.ally() && e.hp && e.type == Type::Combat && e.tile.chebyshev_dist(p.tile) <= 2;
+        });
+        if (camper) {
+            int32_t guard = ally_strength(v, p.tile, 2);
+            for (const auto& a : v.mine())
+                if (a.hp && a.type == Type::Combat && a.tile.chebyshev_dist(p.tile) <= 2) guard += power(a);
+            if (enemy_strength(v, p.tile, 2) > guard) {
+                ++stats.camped_hats_skipped;
+                continue;
+            }
+        }
         for (const auto& a : v.mine()) {
             const auto& m = members[a.id];
             if (a.type != Type::Worker || !a.takes_orders() || a.holding || a.carried_points || a.hp < 4 ||
