@@ -396,9 +396,8 @@ class DiscordLogin(session.Sessions):
                     self.desktop_confirms.popitem(last=False)
             html = DESKTOP_CONFIRM_HTML.replace("@USER_CODE@", code_entry[2]).replace("@CODE@", raw_code).replace("@CSRF@", confirm_token)
             return http.response(200, headers=self.confirm_page_headers() + [("Set-Cookie", cookie_line(STATE_COOKIE, confirm_token, int(self.limits.desktop_start_seconds), "Lax"))], page=html)
-        if (self.hub.admission.site and not self.hub.admission.trusted(request.headers, address, "login")
-                and not await self.identify(request.headers)):
-            return self.hub.admission.widget("login")
+        # Do not gate /hub/login with Turnstile: embedded Electron login windows fail Cloudflare Turnstile,
+        # while /hub/login is already protected by nginx rate limits, Discord OAuth itself, and admission.register().
         wanted = params.get("next")
         back = wanted if wanted in NEXT else "home"                      # (a word of the list, else Home: the address is never made from what was sent)
         ident = params.get("id") if back == "match" else None
