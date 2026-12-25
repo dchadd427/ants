@@ -767,6 +767,8 @@
                 var fsEl = (doc && (doc.fullscreenElement || doc.webkitFullscreenElement)) || null;
                 if (fsEl && String(fsEl.tagName || '').toUpperCase() !== 'CANVAS' && typeof fsEl.appendChild === 'function') fsEl.appendChild(scrim);
                 else stage.appendChild(scrim);
+                // Update touch controls before the first paint, even when opened via the gear.
+                if (win.antsVirtualPad) win.antsVirtualPad.syncMenu();
                 inertBehind();
                 call('_ants_menu_open', 1);
                 if (page.releaseLock) page.releaseLock();
@@ -802,6 +804,7 @@
             for (var i = 0; i < removers.length; i++) removers[i]();
             removers = [];
             if (scrim.parentNode) scrim.parentNode.removeChild(scrim);
+            if (win.antsVirtualPad) win.antsVirtualPad.syncMenu();
             for (var j = 0; j < behind.length; j++) behind[j].removeAttribute('inert');
             behind = [];
             scrim = panel = state = null;
