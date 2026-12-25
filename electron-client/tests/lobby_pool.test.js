@@ -11,6 +11,7 @@ const {
   roomCodeForSlot,
   describeLiveMatchSpectate,
   computeSlotLayout,
+  createLobbyHandoff,
   DEFAULT_BASE_SIZE,
   DEFAULT_STEP_SIZE,
   DEFAULT_BATCH_SIZE,
@@ -457,4 +458,87 @@ test('Issue #494: buildLiveMatchCard renders IN MATCH badge, disabled "Spectate 
   await readyBtn.events.click();
   assert.equal(launches.length, 1);
   assert.equal(launches[0].liveId, 'TREASURE-20261219-210000Z');
+});
+
+test('launch survives two missing polls and hands the same slot to live once', () => {
+  const update = createLobbyHandoff();
+  const room = { code: 'room-7', shard: 'a', starting: true };
+  const match = { slot: 7, shard: 'a', id: '', spectatable: false };
+  update([room], [], 0);
+  for (const now of [2000, 4000]) {
+    const { layout } = update([], [], now);
+    assert.equal(layout.slots[6].item.starting, true);
+    assert.equal(layout.emptySlotNumbers.includes(7), false);
+    assert.equal(layout.takenCount, 1);
+  }
+  assert.equal(update([], [match], 6000).layout.slots[6].kind, 'live');
+  assert.equal(update([], [], 6100).layout.slots[6].kind, 'empty');
+});
+
+test('missing launch expires on a fixed deadline and releases Quick Host', () => {
+  const update = createLobbyHandoff();
+  update([{ private: true, slot: 1, starting: true }], [], 0);
+  const { expiresAt } = update([], [], 2000);
+  assert.equal(expiresAt, 7000);
+  assert.equal(update([], [], 6999).layout.firstAvailableSlot, 2);
+  assert.equal(update([], [], 7000).layout.firstAvailableSlot, 1);
+});
+
+test('waiting rooms and cancelled starts clear immediately, including after a gap', () => {
+  const update = createLobbyHandoff();
+  const room = { code: 'room-1' };
+  update([room], [], 0);
+  assert.equal(update([], [], 1).layout.takenCount, 0);
+  update([{ ...room, starting: true }], [], 2);
+  update([], [], 3);
+  assert.equal(update([room], [], 4).layout.slots[0].item.starting, undefined);
+  assert.equal(update([], [], 5).layout.takenCount, 0);
+});
+
+test('same numbered rooms on different shards keep their display slots through launch', () => {
+  const update = createLobbyHandoff();
+  const a = { shard: 'a', slot: 3, starting: true };
+  const b = { shard: 'b', slot: 3, starting: true };
+  update([a, b], [], 0);
+  const match = { shard: 'b', slot: 3, id: 'b/new' };
+  const { layout } = update([], [match], 1);
+  assert.equal(layout.slots[2].item.shard, 'a');
+  assert.equal(layout.slots[0].item.id, match.id);
+  assert.equal(update([a], [match], 2).layout.takenCount, 2);
+});
+
+test('web renderer expires the hold without another poll and resets on server change', () => {
+  const app = fs.readFileSync(path.join(__dirname, '../renderer/app.js'), 'utf8');
+  const pool = fs.readFileSync(path.join(__dirname, '../src/lobby_pool.js'), 'utf8');
+  const state = { hubFilter: 'all', hub: { serverUrl: 'a', lobbies: [], live: [] } };
+  let now = 0;
+  let timer;
+  const context = vm.createContext({
+    state, POOL_BASE_SIZE: 25, POOL_STEP_SIZE: 10,
+    performance: { now: () => now },
+    setTimeout(fn, delay) { timer = { fn, delay }; return timer; },
+    clearTimeout(id) { if (id === timer) timer = undefined; },
+    $: () => ({ classList: { toggle() {} } }),
+    renderAllRoomsUnified() {},
+  });
+  vm.runInContext('window = globalThis;', context);
+  vm.runInContext(pool, context);
+  vm.runInContext(app.slice(app.indexOf('let handoffServer;'), app.indexOf('function buildMapThumb(')), context);
+  const launch = () => {
+    state.hub.lobbies = [{ slot: 4, starting: true }];
+    context.renderHubView();
+    state.hub.lobbies = [];
+    context.renderHubView();
+    assert.equal(state.hub.layout.slots[3].item.starting, true);
+    assert.equal(state.hub.lobbies.length, 0);
+  };
+  launch();
+  now += timer.delay;
+  timer.fn();
+  assert.equal(state.hub.layout.slots[3].kind, 'empty');
+  launch();
+  state.hub.serverUrl = 'b';
+  context.renderHubView();
+  assert.equal(state.hub.layout.slots[3].kind, 'empty');
+  assert.equal(timer, undefined);
 });
