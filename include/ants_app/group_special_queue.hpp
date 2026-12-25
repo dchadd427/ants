@@ -116,6 +116,7 @@ public:
         sim::GroupSpecialKind kind{sim::GroupSpecialKind::None};
         std::vector<ActiveAntTask> squad;
         std::vector<sim::TileCoord> pending_tiles;
+        sim::BombFieldBounds bomb_field;
         std::unordered_map<uint64_t, uint8_t> tile_retries;
         uint64_t last_progress_tick{0};
     };

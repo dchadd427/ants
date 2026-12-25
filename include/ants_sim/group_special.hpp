@@ -139,7 +139,17 @@ std::vector<TileCoord> rasterize_tile_rect(TileCoord a,
 
 bool can_take_group_special(const AntSnapshot& ant) noexcept;
 
-/// Sweep open bomb boxes toward the squad. Use distance to walkable exits for other shapes.
+/// Keep the original extent as pending tiles are consumed. Otherwise a pocket
+/// inside the planted perimeter can appear to be outside the remaining paint.
+struct BombFieldBounds {
+    TileCoord lo{-1, -1};
+    TileCoord hi{-1, -1};
+
+    void include(const std::vector<TileCoord>& tiles);
+    bool has_exit(const Grid& grid, TileCoord start, const std::vector<TileCoord>& pending) const;
+};
+
+/// Sweep open bomb boxes toward the squad. Peel other bomb fields toward one exit per component.
 void order_special_tiles(const Grid& grid, GroupSpecialKind kind, std::vector<TileCoord>& tiles, TileCoord origin = {-1, -1});
 
 /// Plans standard lockstep CommandType::GroupSpecial commands for a homogeneous group of Thieves,
