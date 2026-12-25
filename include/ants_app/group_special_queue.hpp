@@ -3,7 +3,7 @@
 // Client-side tile-painting preview and cooperative multi-wave special-order queue for multi-selected
 // Fire Ants, Swimmers and Bombers (Issue #79).
 //
-// Translates painted paths, Shift-dragged rectangular areas, and Shift+Right-Click queued patterns into
+// Translates painted paths, Shift-dragged rectangular areas, and Ctrl+Right-Click queued patterns into
 // standard per-ant sim::CommandType::GroupSpecial commands submitted through the normal CommandSink,
 // preserving 100% network lockstep and replay compatibility without wire or simulation rule changes.
 
@@ -26,6 +26,7 @@ public:
 
     void reset() noexcept {
         armed_ = false;
+        edit_ = Edit::Replace;
         active_ = false;
         ant_type_ = sim::AntType::Worker;
         shape_ = sim::PaintShape::Path;
@@ -37,14 +38,18 @@ public:
         preview_tiles_.clear();
     }
 
+    enum class Edit { Replace, Add, Erase };
+    Edit edit() const noexcept { return edit_; }
+
     void begin_candidate(sim::AntType ant_type,
                          sim::TileCoord anchor_tile,
                          int32_t press_x,
                          int32_t press_y,
-                         bool shift) {
+                         bool shift, Edit edit = Edit::Replace) {
         reset();
         if (!sim::supports_group_special_paint(ant_type)) return;
         armed_ = true;
+        edit_ = edit;
         ant_type_ = ant_type;
         shape_ = shift ? sim::PaintShape::FilledRect : sim::PaintShape::Path;
         anchor_tile_ = anchor_tile;
@@ -69,6 +74,7 @@ public:
     const std::vector<sim::TileCoord>& preview_tiles() const noexcept { return preview_tiles_; }
 
 private:
+    Edit edit_{Edit::Replace};
     bool armed_{false};
     bool active_{false};
     sim::AntType ant_type_{sim::AntType::Worker};
@@ -128,15 +134,15 @@ public:
     bool promote_pending(uint8_t issuer, sim::TileCoord tile, const sim::SimulationEngine& sim,
                          const SubmitFn& submit_fn);
 
-    /// Cancel a pending or approaching target, leaving casts in progress alone.
-    bool erase_tile(uint8_t issuer, sim::TileCoord tile, const sim::SimulationEngine& sim,
-                    const SubmitFn& submit_fn);
+    bool planned(uint8_t issuer, const std::vector<uint32_t>& squad, sim::TileCoord tile) const;
+    void erase_tiles(uint8_t issuer, const std::vector<uint32_t>& squad,
+                     const std::vector<sim::TileCoord>& tiles, const sim::SimulationEngine& sim,
+                     const SubmitFn& submit_fn);
 
     /// Removes `ant_ids` from any active cooperative jobs (e.g. when manually re-ordered or stopped).
     void release_ants(const std::vector<uint32_t>& ant_ids);
 
-    /// Repaint toggles pending tiles for a matching squad. A disjoint stroke
-    /// replaces the plan unless append is set. Active assignments survive edits.
+    /// Replace the plan, or add missing tiles to the matching squad's plan.
     GroupSpecialDispatchResult submit_tiles(const sim::SimulationEngine& sim,
                                             uint8_t issuer,
                                             const std::vector<uint32_t>& selected_ant_ids,
@@ -165,7 +171,7 @@ private:
     }
 
     bool tile_claimed_by_any_job(sim::TileCoord tile, const SpecialJob* ignore_job = nullptr) const noexcept;
-    bool squad_matches(const SpecialJob& job, uint8_t issuer, sim::GroupSpecialKind kind,
+    bool squad_matches(const SpecialJob& job, uint8_t issuer,
                        const std::vector<uint32_t>& selected_ant_ids) const noexcept;
     void prune_empty_jobs() noexcept;
     size_t dispatch_free_ants(SpecialJob& job,
