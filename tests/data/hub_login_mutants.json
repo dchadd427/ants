@@ -231,15 +231,15 @@
     {
       "id": "session_cookie_of_a_few_bits",
       "file": "hub/login.py",
-      "old": "        value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
-      "new": "        value = secrets.token_hex(2) * 8\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
+      "old": "        value = secrets.token_hex(16)\n        kind = poll_entry[\"kind\"] if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
+      "new": "        value = secrets.token_hex(2) * 8\n        kind = poll_entry[\"kind\"] if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCallback tests.scripts.test_hub_login.TheCookie"
     },
     {
       "id": "session_value_per_account",
       "file": "hub/login.py",
-      "old": "        value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
-      "new": "        value = digest(account)[:32]\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
+      "old": "        value = secrets.token_hex(16)\n        kind = poll_entry[\"kind\"] if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
+      "new": "        value = digest(account)[:32]\n        kind = poll_entry[\"kind\"] if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCookie"
     },
     {
@@ -252,8 +252,8 @@
     {
       "id": "session_value_taken_over",
       "file": "hub/login.py",
-      "old": "        value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
-      "new": "        value = cookies.get(COOKIE) if cookies.get(COOKIE) and VALUE.match(cookies.get(COOKIE)) else secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
+      "old": "        value = secrets.token_hex(16)\n        kind = poll_entry[\"kind\"] if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
+      "new": "        value = cookies.get(COOKIE) if cookies.get(COOKIE) and VALUE.match(cookies.get(COOKIE)) else secrets.token_hex(16)\n        kind = poll_entry[\"kind\"] if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCookie"
     },
     {
@@ -1526,15 +1526,15 @@
     {
       "id": "session_value_from_the_clock",
       "file": "hub/login.py",
-      "old": "        value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
-      "new": "        value = hashlib.sha256(str(self.store.clock()).encode()).hexdigest()[:32]\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
+      "old": "        value = secrets.token_hex(16)\n        kind = poll_entry[\"kind\"] if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
+      "new": "        value = hashlib.sha256(str(self.store.clock()).encode()).hexdigest()[:32]\n        kind = poll_entry[\"kind\"] if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCookie"
     },
     {
       "id": "session_value_of_sixty_four_bits",
       "file": "hub/login.py",
-      "old": "        value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
-      "new": "        value = secrets.token_hex(8) * 2\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
+      "old": "        value = secrets.token_hex(16)\n        kind = poll_entry[\"kind\"] if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
+      "new": "        value = secrets.token_hex(8) * 2\n        kind = poll_entry[\"kind\"] if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCookie"
     },
     {

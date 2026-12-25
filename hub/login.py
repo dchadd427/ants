@@ -180,7 +180,7 @@ class DiscordLogin(session.Sessions):
         self.states = collections.OrderedDict()                     # SHA-256 of a state -> (when it runs out, the word for where the visitor goes back to, the match id that the word `match` needs else '', desktop poll key else '')
         self.desktop_codes = collections.OrderedDict()              # SHA-256 of a desktop login_code -> (when it runs out, poll_key, user_code, address)
         self.desktop_confirms = collections.OrderedDict()           # SHA-256 of a desktop confirm CSRF token -> (when it runs out, code_key, address)
-        self.desktop_polls = collections.OrderedDict()              # SHA-256 of a desktop poll_token -> {"exp", "code_key", "address", "done", "token"}
+        self.desktop_polls = collections.OrderedDict()              # SHA-256 of a desktop poll_token -> {"kind", "exp", "code_key", "address", "done", "token"}
         self.routes = {"/hub/login": self.start, "/hub/callback": self.callback, "/hub/me": self.me, "/hub/logout": self.logout, "/hub/forget": self.forget}
 
     def attach(self, hub):
@@ -230,21 +230,21 @@ class DiscordLogin(session.Sessions):
         while self.states and next(iter(self.states.values()))[0] <= wall:
             self.states.popitem(last=False)
 
-    def drop_orphan_desktop_session(self, token):
+    def drop_orphan_desktop_session(self, token, kind):
         """Delete a completed desktop login whose client never picked it up (expired or evicted)."""
         if not token:
             return
         try:
-            if self.store.delete_session(digest(token), kind="desktop"):
+            if self.store.delete_session(digest(token), kind=kind):
                 self.sync_pictures()
         except StoreError:
             pass
 
-    async def drop_orphan_desktop_session_async(self, token):
+    async def drop_orphan_desktop_session_async(self, token, kind):
         if not token:
             return
         try:
-            deleted = await self.hub.run_db(self.store.delete_session, digest(token), "desktop")
+            deleted = await self.hub.run_db(self.store.delete_session, digest(token), kind)
             if deleted:
                 await self.sync_pictures_async()
         except StoreError:
@@ -261,16 +261,16 @@ class DiscordLogin(session.Sessions):
             if entry is not None:
                 self.desktop_codes.pop(entry["code_key"], None)
                 if entry["done"] and entry["token"]:
-                    orphans.append(entry["token"])
+                    orphans.append((entry["token"], entry["kind"]))
         return orphans
 
     def sweep_desktop(self, wall):
-        for token in self._collect_expired_desktop_tokens(wall):
-            self.drop_orphan_desktop_session(token)
+        for token, kind in self._collect_expired_desktop_tokens(wall):
+            self.drop_orphan_desktop_session(token, kind)
 
     async def sweep_desktop_async(self, wall):
-        for token in self._collect_expired_desktop_tokens(wall):
-            await self.drop_orphan_desktop_session_async(token)
+        for token, kind in self._collect_expired_desktop_tokens(wall):
+            await self.drop_orphan_desktop_session_async(token, kind)
 
     # ---- who a socket is -------------------------------------------------------------------------------------------------------------------
 
@@ -522,7 +522,7 @@ class DiscordLogin(session.Sessions):
             return self.page("reserved", back, gone)
         display = self.display_of(shown, name)
         value = secrets.token_hex(16)
-        kind = "desktop" if desktop_poll_key else "web"
+        kind = poll_entry["kind"] if desktop_poll_key else "web"
         old = cookies.get(COOKIE) if not desktop_poll_key else None
         old_key = digest(old) if (old and VALUE.match(old)) else None
         try:
@@ -549,7 +549,7 @@ class DiscordLogin(session.Sessions):
             await self.sweep_desktop_async(wall)
             poll_entry = self.desktop_polls.get(desktop_poll_key)
             if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"]:
-                await self.drop_orphan_desktop_session_async(value)
+                await self.drop_orphan_desktop_session_async(value, kind)
                 return self.page("expired", NEXT["home"], gone)
             poll_entry["done"] = True
             poll_entry["token"] = value
@@ -701,6 +701,8 @@ class DiscordLogin(session.Sessions):
             return self.fail(413, "body")
         if not self.rate_desktop_start.take(address, self.hub.clock()):
             return self.fail(429, "rate", {"Retry-After": "6"})
+        # Bind scope before browser consent. Poll cannot upgrade a native handoff.
+        parsed = {}
         if length > 0:
             try:
                 raw = await asyncio.wait_for(reader.readexactly(length), self.limits.handshake_seconds)
@@ -713,6 +715,7 @@ class DiscordLogin(session.Sessions):
             return self.fail(503, "unavailable")
         wall = self.store.clock()
         await self.sweep_desktop_async(wall)
+        kind = "web" if parsed.get("session_kind") == "web" else "desktop"
         poll_token = secrets.token_hex(32)
         login_code = secrets.token_hex(16)
         user_code = make_user_code()
@@ -720,13 +723,14 @@ class DiscordLogin(session.Sessions):
         code_key = digest(login_code)
         exp = wall + self.limits.desktop_start_seconds
         self.desktop_codes[code_key] = (exp, poll_key, user_code, address)
-        self.desktop_polls[poll_key] = {"exp": exp, "code_key": code_key, "address": address, "done": False, "token": None}
+        self.desktop_polls[poll_key] = {"kind": kind, "exp": exp, "code_key": code_key, "address": address, "done": False, "token": None}
         while len(self.desktop_polls) > self.limits.desktop_pending_max:
             _, dropped = self.desktop_polls.popitem(last=False)
             self.desktop_codes.pop(dropped["code_key"], None)
             if dropped["done"] and dropped["token"]:
-                await self.drop_orphan_desktop_session_async(dropped["token"])
+                await self.drop_orphan_desktop_session_async(dropped["token"], dropped["kind"])
         return http.response(200, {
+            **({"session_kind": "web"} if kind == "web" else {}),
             "login_url": "%s/hub/login?desktop=%s" % (self.cfg.origin, login_code),
             "poll_token": poll_token,
             "user_code": user_code,
@@ -766,7 +770,7 @@ class DiscordLogin(session.Sessions):
         self.desktop_polls.pop(poll_key, None)
         token = entry["token"]
         try:
-            who = await self.hub.run_db(self.who_of_token, token, "desktop")
+            who = await self.hub.run_db(self.who_of_token, token, entry["kind"])
             if who is None:
                 self.desktop_codes.pop(entry["code_key"], None)
                 return self.fail(404, "expired")
@@ -779,6 +783,9 @@ class DiscordLogin(session.Sessions):
                 "you": await self.hub.you_of_async(who),
                 "play": await self.hub.run_db(self.hub.chat.nicknames.play, who),
             }
+            if entry["kind"] == "web":
+                reply["session_kind"] = "web"
+                reply["expires_in"] = max(0, int(who.expires - self.store.clock()))
         except StoreError:
             self.desktop_polls[poll_key] = entry
             return self.fail(503, "busy")
