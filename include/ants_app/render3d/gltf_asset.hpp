@@ -19,15 +19,16 @@
 
 namespace ants::app::render3d {
 
-inline constexpr uint32_t kMaxMaterialsPerAsset = 32u;
+inline constexpr uint32_t kMaxMaterialsPerAsset = 64u;
 inline constexpr uint32_t kMaxNodesPerAsset = 255u;
 
 inline constexpr uint8_t kRigidFlagHasUv         = 1u << 0;  // 1u
 inline constexpr uint8_t kRigidFlagEyelid        = 1u << 1;  // 2u
 inline constexpr uint8_t kRigidFlagWeatherWinter = 1u << 2;  // 4u
 inline constexpr uint8_t kRigidFlagWeatherRain   = 1u << 3;  // 8u
+inline constexpr uint8_t kRigidFlagSkinned       = 1u << 5;  // 32u (glTF linear blend skinning via a_joints/a_weights)
 
-/// 40-byte tightly packed merged rigid-node vertex.
+/// 52-byte tightly packed merged rigid + skinned vertex.
 struct RigidVertex {
     float px{0.0f}, py{0.0f}, pz{0.0f};      // location 0: vec3 a_pos
     float nx{0.0f}, ny{1.0f}, nz{0.0f};      // location 1: vec3 a_normal
@@ -35,10 +36,12 @@ struct RigidVertex {
     uint8_t cr{255}, cg{255}, cb{255}, ca{255};  // location 3: normalized ubyte4 a_color
     uint8_t node_idx{0};                     // location 4.x: rigid node index
     uint8_t team_slot{0};                    // location 4.y: 0=fixed, 1=chitin_team, 2=chitin_dark
-    uint8_t mat_idx{0};                      // location 4.z: index into MaterialBlock[32]
-    uint8_t flags{0};                        // location 4.w: bit 0=has_uv, bit 1=eyelid, bit 2=weather_winter, bit 3=weather_rain
+    uint8_t mat_idx{0};                      // location 4.z: index into MaterialBlock[64]
+    uint8_t flags{0};                        // location 4.w: bit 0=has_uv, 1=eyelid, 2=winter, 3=rain, 5=skinned
+    uint16_t j0{0}, j1{0}, j2{0}, j3{0};     // location 8: uvec4 a_joints (pose texture slot indices)
+    uint8_t w0{255}, w1{0}, w2{0}, w3{0};    // location 9: normalized vec4 a_weights
 };
-static_assert(sizeof(RigidVertex) == 40, "RigidVertex must be 40 bytes");
+static_assert(sizeof(RigidVertex) == 52, "RigidVertex must be 52 bytes");
 
 /// 48-byte aligned per-instance GPU attribute payload (3 x vec4 at locations 5, 6, 7).
 struct alignas(16) InstanceData3D {
@@ -100,6 +103,17 @@ struct BakedBatch {
     bool double_sided{false};
 };
 
+/// Local-space open/closed pose of one translation/scale-driven eyelid node, captured from the model's "Blink" clip.
+/// Row-major 3x4 affine local matrices; the vertex shader blends them by the per-instance blink weight and composes
+/// the result with the parent node's current animated pose so the lid stays attached during any body clip.
+struct EyelidBlink {
+    int32_t node{-1};
+    int32_t parent{-1};
+    float open[12]{};
+    float closed[12]{};
+};
+inline constexpr size_t kMaxEyelidBlinks = 16;
+
 struct BakedClip {
     std::string name;
     std::string key_lower;
@@ -139,6 +153,7 @@ struct BakedGltfCpu {
     bool has_blend{false};
     bool is_jello{false};
     float eyelid_closed_angle{0.0f};  // Max local +X eyelid closure radians extracted from "Blink" clip
+    std::vector<EyelidBlink> eyelid_blinks;  // Translation/scale lids ("Closing lid N", "eyelid_left") from "Blink"
 
     const BakedClip* find_clip(std::string_view lower_name) const noexcept;
 };
@@ -187,13 +202,36 @@ public:
     gl::GLuint fallback_white() const noexcept { return white_tex_; }
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
 
+    /// Layers currently allocated / handed out per array (layer 0 is the solid fallback and is never handed out).
+    uint32_t layer_capacity(TextureKind3D kind) const noexcept { return array_cap_[static_cast<size_t>(kind) % 3u]; }
+    uint32_t layers_used(TextureKind3D kind) const noexcept { return next_layer_[static_cast<size_t>(kind) % 3u] - 1u; }
+    /// Times a decodable texture could not get its own layer and silently fell back to layer 0 (solid white albedo).
+    /// The arrays now grow on demand, so this stays 0 unless the driver refuses to allocate a larger array.
+    uint32_t overflow_count() const noexcept { return overflow_count_; }
+    /// Number of times an array was re-allocated larger because the library ran out of layers.
+    uint32_t grow_count() const noexcept { return grow_count_; }
+    /// The next capacity the library would grow to from `cap` layers (0 when `cap` already is the limit).
+    static constexpr uint32_t next_array_capacity(uint32_t cap, uint32_t max_layers) noexcept {
+        if (cap >= max_layers) return 0u;
+        const uint32_t step = cap / 2u > 64u ? cap / 2u : 64u;
+        return cap + step < max_layers ? cap + step : max_layers;
+    }
+
 private:
     bool upload_rgba_to_layer(TextureKind3D kind, uint32_t layer, const uint8_t* rgba, int32_t w, int32_t h);
+    void fill_fallback_layer(size_t ki);
+    bool grow_array(size_t ki);
 
     const ModelPack* pack_{nullptr};
     gl::GLuint arrays_[3]{0u, 0u, 0u};
     uint32_t array_cap_[3]{0u, 0u, 0u};
     uint32_t next_layer_[3]{1u, 1u, 1u};
+    uint32_t max_layers_{256u};
+    uint32_t overflow_count_{0u};
+    uint32_t grow_count_{0u};
+    // Source PNG of every handed-out layer (index = layer; layer 0 is empty) so an array that outgrows its
+    // capacity can be re-created larger and refilled without touching the model packs again.
+    std::vector<std::vector<uint8_t>> layer_png_[3];
     gl::GLuint white_tex_{0u};
     std::unordered_map<std::string, uint32_t> layer_cache_;
     uint64_t vram_bytes_{0u};
@@ -239,6 +277,9 @@ public:
     bool has_blend() const noexcept { return has_blend_; }
     bool is_jello() const noexcept { return is_jello_; }
     float eyelid_closed_angle() const noexcept { return eyelid_closed_angle_; }
+    const std::vector<EyelidBlink>& eyelid_blinks() const noexcept { return eyelid_blinks_; }
+    /// True when the per-ant procedural blink overlay can drive this model's eyelids.
+    bool has_eyelid_blink() const noexcept { return eyelid_closed_angle_ > 0.01f || !eyelid_blinks_.empty(); }
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
 
     const BakedClip* find_clip(std::string_view lower_name) const noexcept;
@@ -264,6 +305,7 @@ private:
     bool has_blend_{false};
     bool is_jello_{false};
     float eyelid_closed_angle_{0.0f};
+    std::vector<EyelidBlink> eyelid_blinks_;
     uint64_t vram_bytes_{0};
 };
 

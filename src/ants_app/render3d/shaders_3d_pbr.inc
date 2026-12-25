@@ -1,6 +1,6 @@
 // Shared GLSL 330 Core / 300 ES shaders for instanced rigid-node 3D ants and 221 map items,
 // with RGBA32F texelFetch pose lookup (zero float-filtering extensions), 8-vec3 TeamColorBlock UBO,
-// 32-entry MaterialBlock UBO, directional PBR lighting + shadow map, and instanced shadow depth pass.
+// 64-entry MaterialBlock UBO, directional PBR lighting + shadow map, and instanced shadow depth pass.
 // Included strictly by renderer_3d.cpp (never carries a #version line; gl_shader.cpp prepends the platform header).
 
 #include <string>
@@ -20,11 +20,17 @@ layout(location = 4) in uvec4 a_meta;     // x=nodeIdx, y=teamSlot (0/1/2), z=ma
 layout(location = 5) in vec4 i_posYaw;    // xyz=worldPos, w=yawRad
 layout(location = 6) in vec4 i_animScale; // x=poseRowFloat, y=clipMaxRow, z=scale, w=jelloTopH
 layout(location = 7) in vec4 i_teamMeta;  // x=teamId (0..3), y=allowUnderwater, z=fogExempt, w=phase
+layout(location = 8) in uvec4 a_joints;   // glTF linear blend skinning pose-texture slot indices
+layout(location = 9) in vec4 a_weights;   // glTF linear blend skinning normalized weights
 
 uniform mat4 u_viewProj;
 uniform sampler2D u_poseTex;
 uniform int u_poseRows;
 uniform float u_blinkAngle;   // max local +X eyelid closure radians for ant models (0 for non-blinking assets)
+uniform int u_lidCount;       // translation/scale eye parts replayed from the Blink clip (<= 16)
+uniform vec4 u_lidIds[16];    // x=eye-part node, y=parent node (-1 = none)
+uniform vec4 u_lidOpen[48];   // 3 row-major local 3x4 rows per eye part, open pose
+uniform vec4 u_lidClosed[48]; // same, fully closed pose
 uniform int u_weatherGear;    // 0=off, 1=snow winter jacket, 2=rain storm poncho
 uniform vec4 u_jelloWobble; // xyz = shearX, shearZ, bellyBulge; w = enabled (>0)
 
@@ -83,7 +89,6 @@ void main() {
     vec3 mp = lp;
     vec3 mn = normalize(ln);
     if (u_poseRows > 0) {
-        int baseX = int(a_meta.x) * 3;
         int maxR = u_poseRows - 1;
         float pr = clamp(i_animScale.x, 0.0, float(maxR));
         int rA = int(floor(pr));
@@ -91,15 +96,60 @@ void main() {
         int rB = min(rA + 1, rCap);
         float f = fract(pr);
 
-        vec4 r0 = mix(texelFetch(u_poseTex, ivec2(baseX + 0, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 0, rB), 0), f);
-        vec4 r1 = mix(texelFetch(u_poseTex, ivec2(baseX + 1, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 1, rB), 0), f);
-        vec4 r2 = mix(texelFetch(u_poseTex, ivec2(baseX + 2, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 2, rB), 0), f);
+        vec4 r0, r1, r2;
+)GLSL")
+        + R"GLSL(
+        if ((a_meta.w & 32u) != 0u) {
+            r0 = vec4(0.0); r1 = vec4(0.0); r2 = vec4(0.0);
+            int jIdx[4] = int[4](int(a_joints.x), int(a_joints.y), int(a_joints.z), int(a_joints.w));
+            float jW[4] = float[4](a_weights.x, a_weights.y, a_weights.z, a_weights.w);
+            for (int k = 0; k < 4; ++k) {
+                if (jW[k] <= 0.0001) continue;
+                int bx = jIdx[k] * 3;
+                r0 += jW[k] * mix(texelFetch(u_poseTex, ivec2(bx + 0, rA), 0), texelFetch(u_poseTex, ivec2(bx + 0, rB), 0), f);
+                r1 += jW[k] * mix(texelFetch(u_poseTex, ivec2(bx + 1, rA), 0), texelFetch(u_poseTex, ivec2(bx + 1, rB), 0), f);
+                r2 += jW[k] * mix(texelFetch(u_poseTex, ivec2(bx + 2, rA), 0), texelFetch(u_poseTex, ivec2(bx + 2, rB), 0), f);
+            }
+        } else {
+            int baseX = int(a_meta.x) * 3;
+            r0 = mix(texelFetch(u_poseTex, ivec2(baseX + 0, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 0, rB), 0), f);
+            r1 = mix(texelFetch(u_poseTex, ivec2(baseX + 1, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 1, rB), 0), f);
+            r2 = mix(texelFetch(u_poseTex, ivec2(baseX + 2, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 2, rB), 0), f);
+)GLSL"
+        + R"GLSL(
+            // Per-ant eyelid blink: blend the lid's local open/closed pose by the blink weight and compose it with the
+            // parent's current animated pose, so the lid stays seated on the face during every body clip.
+            if ((a_meta.w & 2u) != 0u && u_lidCount > 0 && i_teamMeta.w > 0.001 &&
+                i_teamMeta.z >= -0.5 && i_teamMeta.z <= 1.5) {
+                for (int li = 0; li < 16; ++li) {
+                    if (li >= u_lidCount) break;
+                    if (int(floor(u_lidIds[li].x + 0.5)) != int(a_meta.x)) continue;
+                    float ph = clamp(i_teamMeta.w, 0.0, 1.0);
+                    vec4 l0 = mix(u_lidOpen[li * 3 + 0], u_lidClosed[li * 3 + 0], ph);
+                    vec4 l1 = mix(u_lidOpen[li * 3 + 1], u_lidClosed[li * 3 + 1], ph);
+                    vec4 l2 = mix(u_lidOpen[li * 3 + 2], u_lidClosed[li * 3 + 2], ph);
+                    vec4 p0 = vec4(1.0, 0.0, 0.0, 0.0), p1 = vec4(0.0, 1.0, 0.0, 0.0), p2 = vec4(0.0, 0.0, 1.0, 0.0);
+                    int pn = int(floor(u_lidIds[li].y + 0.5));
+                    if (pn >= 0) {
+                        int pb = pn * 3;
+                        p0 = mix(texelFetch(u_poseTex, ivec2(pb + 0, rA), 0), texelFetch(u_poseTex, ivec2(pb + 0, rB), 0), f);
+                        p1 = mix(texelFetch(u_poseTex, ivec2(pb + 1, rA), 0), texelFetch(u_poseTex, ivec2(pb + 1, rB), 0), f);
+                        p2 = mix(texelFetch(u_poseTex, ivec2(pb + 2, rA), 0), texelFetch(u_poseTex, ivec2(pb + 2, rB), 0), f);
+                    }
+                    vec3 lt = vec3(l0.w, l1.w, l2.w);
+                    r0 = vec4(p0.x * l0.xyz + p0.y * l1.xyz + p0.z * l2.xyz, dot(p0.xyz, lt) + p0.w);
+                    r1 = vec4(p1.x * l0.xyz + p1.y * l1.xyz + p1.z * l2.xyz, dot(p1.xyz, lt) + p1.w);
+                    r2 = vec4(p2.x * l0.xyz + p2.y * l1.xyz + p2.z * l2.xyz, dot(p2.xyz, lt) + p2.w);
+                    break;
+                }
+            }
+        }
 
 )GLSL" R"GLSL(
         vec4 lp4 = vec4(lp, 1.0);
         mp = vec3(dot(r0, lp4), dot(r1, lp4), dot(r2, lp4));
 
-)GLSL")
+)GLSL"
         + R"GLSL(        vec3 c0 = vec3(r0.x, r1.x, r2.x);
         vec3 c1 = vec3(r0.y, r1.y, r2.y);
         vec3 c2 = vec3(r0.z, r1.z, r2.z);
@@ -162,10 +212,10 @@ layout(std140) uniform TeamColorBlock {
 };
 
 layout(std140) uniform MaterialBlock {
-    vec4 u_matBase[32];      // linear rgb + alpha
-    vec4 u_matPbr[32];       // metallic, roughness, normalScale, matKind
-    vec4 u_matEmissive[32];  // linear emissive rgb, hasNormalTex (0/1)
-    vec4 u_matTexLayers[32]; // baseLayer, normalLayer, mrLayer, unused
+    vec4 u_matBase[64];      // linear rgb + alpha
+    vec4 u_matPbr[64];       // metallic, roughness, normalScale, matKind
+    vec4 u_matEmissive[64];  // linear emissive rgb, hasNormalTex (0/1)
+    vec4 u_matTexLayers[64]; // baseLayer, normalLayer, mrLayer, unused
 };
 
 in vec3 v_worldPos;
@@ -399,7 +449,7 @@ void main() {
         }
     }
 
-    int mi = clamp(int(v_matIdx), 0, 31);
+    int mi = clamp(int(v_matIdx), 0, 63);
     vec4 matBase = u_matBase[mi];
     vec4 matPbr = u_matPbr[mi];
     vec4 matEmis = u_matEmissive[mi];
@@ -712,6 +762,8 @@ layout(location = 4) in uvec4 a_meta;
 layout(location = 5) in vec4 i_posYaw;
 layout(location = 6) in vec4 i_animScale;
 layout(location = 7) in vec4 i_teamMeta;
+layout(location = 8) in uvec4 a_joints;
+layout(location = 9) in vec4 a_weights;
 
 uniform mat4 u_lightViewProj;
 uniform sampler2D u_poseTex;
@@ -743,7 +795,6 @@ void main() {
     }
     vec3 mp = a_pos;
     if (u_poseRows > 0) {
-        int baseX = int(a_meta.x) * 3;
         int maxR = u_poseRows - 1;
         float pr = clamp(i_animScale.x, 0.0, float(maxR));
         int rA = int(floor(pr));
@@ -751,9 +802,24 @@ void main() {
         int rB = min(rA + 1, rCap);
         float f = fract(pr);
 
-        vec4 r0 = mix(texelFetch(u_poseTex, ivec2(baseX + 0, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 0, rB), 0), f);
-        vec4 r1 = mix(texelFetch(u_poseTex, ivec2(baseX + 1, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 1, rB), 0), f);
-        vec4 r2 = mix(texelFetch(u_poseTex, ivec2(baseX + 2, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 2, rB), 0), f);
+        vec4 r0, r1, r2;
+        if ((a_meta.w & 32u) != 0u) {
+            r0 = vec4(0.0); r1 = vec4(0.0); r2 = vec4(0.0);
+            int jIdx[4] = int[4](int(a_joints.x), int(a_joints.y), int(a_joints.z), int(a_joints.w));
+            float jW[4] = float[4](a_weights.x, a_weights.y, a_weights.z, a_weights.w);
+            for (int k = 0; k < 4; ++k) {
+                if (jW[k] <= 0.0001) continue;
+                int bx = jIdx[k] * 3;
+                r0 += jW[k] * mix(texelFetch(u_poseTex, ivec2(bx + 0, rA), 0), texelFetch(u_poseTex, ivec2(bx + 0, rB), 0), f);
+                r1 += jW[k] * mix(texelFetch(u_poseTex, ivec2(bx + 1, rA), 0), texelFetch(u_poseTex, ivec2(bx + 1, rB), 0), f);
+                r2 += jW[k] * mix(texelFetch(u_poseTex, ivec2(bx + 2, rA), 0), texelFetch(u_poseTex, ivec2(bx + 2, rB), 0), f);
+            }
+        } else {
+            int baseX = int(a_meta.x) * 3;
+            r0 = mix(texelFetch(u_poseTex, ivec2(baseX + 0, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 0, rB), 0), f);
+            r1 = mix(texelFetch(u_poseTex, ivec2(baseX + 1, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 1, rB), 0), f);
+            r2 = mix(texelFetch(u_poseTex, ivec2(baseX + 2, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 2, rB), 0), f);
+        }
 
         vec4 lp4 = vec4(a_pos, 1.0);
         mp = vec3(dot(r0, lp4), dot(r1, lp4), dot(r2, lp4));

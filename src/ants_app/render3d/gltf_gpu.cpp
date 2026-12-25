@@ -144,9 +144,16 @@ bool TextureLibrary3D::init(const ModelPack* textures_pack) {
     }
 
     const uint8_t white_px[4] = {255u, 255u, 255u, 255u};
-    const uint8_t flat_n_px[4] = {128u, 128u, 255u, 255u};
     white_tex_ = upload_rgba8_1x1(white_px);
     if (white_tex_ == 0u) return false;
+
+    // GL guarantees at least 256 array layers (ES 3.0) and typically 2048; never allocate beyond what the driver offers.
+    constexpr gl::GLenum kMaxArrayTextureLayers = 0x88FFu;
+    gl::GLint queried_layers = 0;
+    gl::get_integerv(kMaxArrayTextureLayers, &queried_layers);
+    max_layers_ = std::clamp<uint32_t>(queried_layers > 0 ? static_cast<uint32_t>(queried_layers) : 256u, 256u, 2048u);
+    overflow_count_ = 0u;
+    grow_count_ = 0u;
 
     vram_bytes_ = 4u;
     static constexpr bool kKindSrgb[3] = {true, false, false};
@@ -159,17 +166,8 @@ bool TextureLibrary3D::init(const ModelPack* textures_pack) {
         }
         array_cap_[k] = cap;
         next_layer_[k] = 1u;
-
-        // Populate fallback layer 0 across all mip levels.
-        const uint8_t* fill = (k == 1) ? flat_n_px : white_px;
-        std::vector<uint8_t> solid(static_cast<size_t>(kArrayTexSize) * static_cast<size_t>(kArrayTexSize) * 4u);
-        for (size_t i = 0; i < solid.size(); i += 4u) {
-            solid[i + 0u] = fill[0];
-            solid[i + 1u] = fill[1];
-            solid[i + 2u] = fill[2];
-            solid[i + 3u] = fill[3];
-        }
-        upload_rgba_to_layer(static_cast<TextureKind3D>(k), 0u, solid.data(), kArrayTexSize, kArrayTexSize);
+        layer_png_[k].assign(1u, std::vector<uint8_t>{});
+        fill_fallback_layer(static_cast<size_t>(k));
 
         const uint64_t base_bytes = static_cast<uint64_t>(cap) *
                                     static_cast<uint64_t>(kArrayTexSize) *
@@ -190,6 +188,7 @@ void TextureLibrary3D::shutdown() noexcept {
         arrays_[k] = 0u;
         array_cap_[k] = 0u;
         next_layer_[k] = 1u;
+        layer_png_[k].clear();
     }
     white_tex_ = 0u;
     layer_cache_.clear();
@@ -230,15 +229,77 @@ bool TextureLibrary3D::upload_rgba_to_layer(TextureKind3D kind, uint32_t layer,
 
 uint32_t TextureLibrary3D::create_png_layer(const uint8_t* png_bytes, size_t png_size, TextureKind3D kind) {
     const size_t ki = static_cast<size_t>(kind);
-    if (!gl::loaded() || ki >= 3u || png_bytes == nullptr || png_size == 0u || next_layer_[ki] >= array_cap_[ki]) {
+    if (!gl::loaded() || ki >= 3u || png_bytes == nullptr || png_size == 0u) {
         return 0u;
     }
+    uint64_t h = UINT64_C(14695981039346656037);
+    for (size_t i = 0u; i < png_size; ++i) {
+        h ^= static_cast<uint64_t>(png_bytes[i]);
+        h *= UINT64_C(1099511628211);
+    }
+    const std::string dedup_key = "#png|" + std::to_string(static_cast<unsigned>(kind)) + "|" +
+                                  std::to_string(png_size) + "|" + std::to_string(h);
+    auto it = layer_cache_.find(dedup_key);
+    if (it != layer_cache_.end()) return it->second;
     DecodedImage img{};
     if (!decode_png_rgba(png_bytes, png_size, img) || img.width <= 0 || img.height <= 0) return 0u;
+    // A level can reference more distinct textures than the array was sized for. Grow the array instead of
+    // silently handing out the solid-white fallback layer (the "white food" bug on ISLANDS.LVL).
+    if (next_layer_[ki] >= array_cap_[ki] && !grow_array(ki)) {
+        ++overflow_count_;
+        return 0u;
+    }
     const uint32_t layer = next_layer_[ki];
     if (!upload_rgba_to_layer(kind, layer, img.rgba.data(), img.width, img.height)) return 0u;
+    layer_png_[ki].resize(static_cast<size_t>(layer) + 1u);
+    layer_png_[ki][layer].assign(png_bytes, png_bytes + png_size);
     ++next_layer_[ki];
+    layer_cache_.emplace(dedup_key, layer);
     return layer;
+}
+
+void TextureLibrary3D::fill_fallback_layer(size_t ki) {
+    // Layer 0 is the neutral fallback for untextured materials: white albedo / ORM, flat tangent-space normal.
+    const uint8_t fill[4] = {static_cast<uint8_t>(ki == 1u ? 128u : 255u), static_cast<uint8_t>(ki == 1u ? 128u : 255u),
+                             255u, 255u};
+    std::vector<uint8_t> solid(static_cast<size_t>(kArrayTexSize) * static_cast<size_t>(kArrayTexSize) * 4u);
+    for (size_t i = 0; i < solid.size(); i += 4u) {
+        solid[i + 0u] = fill[0];
+        solid[i + 1u] = fill[1];
+        solid[i + 2u] = fill[2];
+        solid[i + 3u] = fill[3];
+    }
+    upload_rgba_to_layer(static_cast<TextureKind3D>(ki), 0u, solid.data(), kArrayTexSize, kArrayTexSize);
+}
+
+bool TextureLibrary3D::grow_array(size_t ki) {
+    if (ki >= 3u || arrays_[ki] == 0u) return false;
+    const uint32_t new_cap = next_array_capacity(array_cap_[ki], max_layers_);
+    if (new_cap == 0u) return false;
+    const bool srgb = (ki == 0u);
+    const gl::GLuint fresh = create_empty_array(new_cap, srgb);
+    if (fresh == 0u) return false;
+
+    // Re-create the array larger and refill it from the stored source PNGs. Layer indices stay identical, so every
+    // material already uploaded keeps pointing at the right texture.
+    const gl::GLuint old_array = arrays_[ki];
+    const uint32_t old_cap = array_cap_[ki];
+    arrays_[ki] = fresh;
+    array_cap_[ki] = new_cap;
+    fill_fallback_layer(ki);
+    for (uint32_t layer = 1u; layer < next_layer_[ki] && layer < layer_png_[ki].size(); ++layer) {
+        const std::vector<uint8_t>& png = layer_png_[ki][layer];
+        DecodedImage img{};
+        if (png.empty() || !decode_png_rgba(png.data(), png.size(), img) || img.width <= 0 || img.height <= 0) continue;
+        upload_rgba_to_layer(static_cast<TextureKind3D>(ki), layer, img.rgba.data(), img.width, img.height);
+    }
+    gl::delete_textures(1, &old_array);
+
+    const uint64_t layer_bytes = static_cast<uint64_t>(kArrayTexSize) * static_cast<uint64_t>(kArrayTexSize) * 4ull;
+    const uint64_t added = static_cast<uint64_t>(new_cap - old_cap) * layer_bytes;
+    vram_bytes_ += added + added / 3ull;
+    ++grow_count_;
+    return true;
 }
 
 uint32_t TextureLibrary3D::resolve_pack_layer(const std::string& uri, TextureKind3D kind) {
@@ -287,6 +348,7 @@ GlModelAsset::GlModelAsset(GlModelAsset&& other) noexcept
       has_blend_(other.has_blend_),
       is_jello_(other.is_jello_),
       eyelid_closed_angle_(other.eyelid_closed_angle_),
+      eyelid_blinks_(std::move(other.eyelid_blinks_)),
       vram_bytes_(other.vram_bytes_) {
     other.vao_ = other.vbo_ = other.ibo_ = other.pose_tex_ = 0u;
     other.pose_rows_ = 0u;
@@ -320,6 +382,7 @@ GlModelAsset& GlModelAsset::operator=(GlModelAsset&& other) noexcept {
         has_blend_ = other.has_blend_;
         is_jello_ = other.is_jello_;
         eyelid_closed_angle_ = other.eyelid_closed_angle_;
+        eyelid_blinks_ = std::move(other.eyelid_blinks_);
         vram_bytes_ = other.vram_bytes_;
         other.vao_ = other.vbo_ = other.ibo_ = other.pose_tex_ = 0u;
         other.pose_rows_ = 0u;
@@ -362,6 +425,10 @@ bool GlModelAsset::upload(const BakedGltfCpu& cpu, TextureLibrary3D& tex_lib, gl
     gl::vertex_attrib_pointer(3, 4, gl::kUnsignedByte, gl::kTrue, vstride, reinterpret_cast<const void*>(offsetof(RigidVertex, cr)));
     gl::enable_vertex_attrib_array(4);
     gl::vertex_attrib_i_pointer(4, 4, gl::kUnsignedByte, vstride, reinterpret_cast<const void*>(offsetof(RigidVertex, node_idx)));
+    gl::enable_vertex_attrib_array(8);
+    gl::vertex_attrib_i_pointer(8, 4, gl::kUnsignedShort, vstride, reinterpret_cast<const void*>(offsetof(RigidVertex, j0)));
+    gl::enable_vertex_attrib_array(9);
+    gl::vertex_attrib_pointer(9, 4, gl::kUnsignedByte, gl::kTrue, vstride, reinterpret_cast<const void*>(offsetof(RigidVertex, w0)));
 
     // Pre-configure instanced attribute slots 5, 6, 7 (divisor = 1) on the shared instance VBO.
     if (shared_instance_vbo != 0u) {
@@ -468,6 +535,7 @@ bool GlModelAsset::upload(const BakedGltfCpu& cpu, TextureLibrary3D& tex_lib, gl
     has_blend_ = cpu.has_blend;
     is_jello_ = cpu.is_jello;
     eyelid_closed_angle_ = cpu.eyelid_closed_angle;
+    eyelid_blinks_ = cpu.eyelid_blinks;
     vram_bytes_ = vbo_bytes + ibo_bytes + sizeof(MaterialBlockUbo) + pose_bytes;
     return true;
 }
@@ -490,6 +558,7 @@ void GlModelAsset::destroy() noexcept {
     has_blend_ = false;
     is_jello_ = false;
     eyelid_closed_angle_ = 0.0f;
+    eyelid_blinks_.clear();
     vram_bytes_ = 0u;
 }
 

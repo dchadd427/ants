@@ -988,7 +988,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
 
         // Overlay analytical eyelid blink directly on top of calm loops (Idle, CarryIdle, Walk,
         // CarryWalk, Swim, IdleWater) via vertex-shader hinge rotation so body motion never pops.
-        if (model.eyelid_closed_angle() > 0.01f && !is_land_death && !is_burn_overlay && !is_drowning &&
+        if (model.has_eyelid_blink() && !is_land_death && !is_burn_overlay && !is_drowning &&
             !ant.is_powering_up()) {
             const bool calm_state =
                 (ant.state == ants::sim::UnitState::Idle ||

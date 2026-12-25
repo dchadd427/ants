@@ -677,6 +677,27 @@ void Renderer3D::bind_instance_attribs(const GlModelAsset& asset, uint32_t base_
                               reinterpret_cast<const void*>(base_bytes + offsetof(InstanceData3D, team_id)));
 }
 
+static void upload_eyelid_uniforms(GlShaderProgram& prog, const GlModelAsset& asset) {
+    float lid_ids[kMaxEyelidBlinks * 4u] = {};
+    float lid_open[kMaxEyelidBlinks * 12u] = {};
+    float lid_closed[kMaxEyelidBlinks * 12u] = {};
+    const std::vector<EyelidBlink>& lids = asset.eyelid_blinks();
+    const size_t lid_n = std::min(lids.size(), kMaxEyelidBlinks);
+    for (size_t i = 0; i < lid_n; ++i) {
+        lid_ids[i * 4u + 0u] = static_cast<float>(lids[i].node);
+        lid_ids[i * 4u + 1u] = static_cast<float>(lids[i].parent);
+        for (size_t k = 0; k < 12u; ++k) {
+            lid_open[i * 12u + k] = lids[i].open[k];
+            lid_closed[i * 12u + k] = lids[i].closed[k];
+        }
+    }
+    prog.set_int("u_lidCount", static_cast<int32_t>(lid_n));
+    if (lid_n == 0u) return;
+    prog.set_vec4_array("u_lidIds[0]", static_cast<gl::GLsizei>(kMaxEyelidBlinks), lid_ids);
+    prog.set_vec4_array("u_lidOpen[0]", static_cast<gl::GLsizei>(kMaxEyelidBlinks * 3u), lid_open);
+    prog.set_vec4_array("u_lidClosed[0]", static_cast<gl::GLsizei>(kMaxEyelidBlinks * 3u), lid_closed);
+}
+
 void Renderer3D::draw_model_pass(const GlModelAsset& asset,
                                  uint32_t base_instance,
                                  uint32_t instance_count,
@@ -700,6 +721,7 @@ void Renderer3D::draw_model_pass(const GlModelAsset& asset,
     const uint32_t pose_rows = asset.pose_rows();
     pbr_prog_.set_int("u_poseRows", static_cast<int32_t>(pose_rows));
     pbr_prog_.set_float("u_blinkAngle", asset.eyelid_closed_angle());
+    upload_eyelid_uniforms(pbr_prog_, asset);
     if (is_jello) {
         const float w = time_sec * 4.2f;
         const float sx = std::sin(w) * 0.042f + std::sin(w * 2.13f + 0.7f) * 0.015f;

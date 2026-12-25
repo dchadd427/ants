@@ -460,7 +460,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         float pose_row = 0.0f;
         float clip_max = 0.0f;
         sample_model_clip(*model, clip_name, fallback_clip, clip_t, ap.phase, pose_row, clip_max);
-        const float blink_w = (model->eyelid_closed_angle() > 0.01f)
+        const float blink_w = (model->has_eyelid_blink())
             ? eval_showcase_blink(t, ap.phase * 1.7f, celebrating ? 4.1f : 4.8f)
             : 0.0f;
 
@@ -961,7 +961,7 @@ void Renderer3D::render_ant_portraits(const std::vector<AntPortraitRequest>& req
         float pose_row = 0.0f;
         float clip_max = 0.0f;
         sample_model_clip(*model, primary, "idle", req.time_sec, req.phase_offset, pose_row, clip_max);
-        const float blink_w = (model->eyelid_closed_angle() > 0.01f)
+        const float blink_w = (model->has_eyelid_blink())
             ? eval_showcase_blink(req.time_sec, req.phase_offset * 1.9f, 4.2f)
             : 0.0f;
 

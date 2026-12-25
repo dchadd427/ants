@@ -49,9 +49,13 @@ uint32_t smoke_clock_ms() { return g_smoke_clock_ms; }
 int main(int argc, char* argv[]) {
     bool require_gl = false;
     bool bench_retina = false;
+    std::string studio_dir;
     std::string dump_dir;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--require-gl") == 0) {
+            require_gl = true;
+        } else if (std::strcmp(argv[i], "--studio-models") == 0 && i + 1 < argc) {
+            studio_dir = argv[++i];
             require_gl = true;
         } else if (std::strcmp(argv[i], "--bench-retina") == 0) {
             bench_retina = true;
@@ -62,7 +66,8 @@ int main(int argc, char* argv[]) {
 
     std::cout << "=== test_gl3d_smoke ===\n";
 
-    const std::string models_dir = ants::app::render3d::discover_models_3d_dir({}, {});
+    const std::string models_dir = studio_dir.empty()
+        ? ants::app::render3d::discover_models_3d_dir({}, {}) : studio_dir;
     gl3d_smoke::run_cpu_tests(models_dir);
 
     if (!require_gl && is_dummy_driver_env()) {
@@ -872,6 +877,23 @@ int main(int argc, char* argv[]) {
             // Direct UnitsRenderer3D::collect() unit verification inside the live GL context
             ModelPackBundle u_bundle;
             ASSERT_TRUE(u_bundle.load_from_dir(models_dir, false, nullptr));
+            if (!studio_dir.empty()) {
+                for (const auto& entry : u_bundle.ants_pack().entries()) {
+                    const uint8_t* data = nullptr;
+                    size_t size = 0u;
+                    ASSERT_TRUE(u_bundle.ants_pack().read_entry(entry.name, data, size));
+                    BakedGltfCpu cpu{};
+                    ASSERT_TRUE(bake_glb_cpu(data, size, true, cpu));
+                    size_t skinned = 0u;
+                    for (const auto& v : cpu.vertices) {
+                        if ((v.flags & kRigidFlagSkinned) == 0u) continue;
+                        ++skinned;
+                        ASSERT_EQ(v.w0 + v.w1 + v.w2 + v.w3, 255);
+                        ASSERT_LT(std::max({v.j0, v.j1, v.j2, v.j3}), cpu.node_count);
+                    }
+                    ASSERT_GT(skinned, 0u);
+                }
+            }
             TextureLibrary3D u_tex;
             ASSERT_TRUE(u_tex.init(nullptr));
             ants::gl::GLuint u_inst_vbo = 0u;
@@ -978,19 +1000,31 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(cbt_cnt, 0u);
 
             // Verify 3D analytical ant eye blinking across all 6 ant classes (Idle, Walking, Carrying):
-            // eyelid_closed_angle() > 0 drives collapse-free local +X eyelid hinge rotation via inst.phase in [0, 1].
+            // Studio Combat uses hinges, the other five studio rigs use local TRS keys.
+            ASSERT_EQ(u_tex.overflow_count(), 0u);
             for (uint32_t cls = 0u; cls < static_cast<uint32_t>(UnitsRenderer3D::kAntClassCount); ++cls) {
                 const auto atype = static_cast<ants::sim::AntType>(cls);
                 const GlModelAsset* amodel = units_chk.model(atype, 0u);
                 ASSERT_TRUE(amodel != nullptr);
-                ASSERT_GT(amodel->eyelid_closed_angle(), 0.5f);
+                if (studio_dir.empty() || atype == ants::sim::AntType::Combat) {
+                    ASSERT_GT(amodel->eyelid_closed_angle(), 0.5f);
+                } else {
+                    ASSERT_FALSE(amodel->eyelid_blinks().empty());
+                }
                 const BakedClip* bclip = amodel->find_clip("blink");
                 const BakedClip* iclip = amodel->find_clip("idle");
                 const BakedClip* wclip = amodel->find_clip("walk");
                 ASSERT_TRUE(bclip != nullptr);
                 ASSERT_TRUE(iclip != nullptr);
                 ASSERT_TRUE(wclip != nullptr);
-                ASSERT_GE(bclip->duration, 2.60f);
+                if (studio_dir.empty()) {
+                    ASSERT_GE(bclip->duration, 2.60f);
+                } else {
+                    ASSERT_NEAR(bclip->duration, 0.36f, 0.001f);
+                    const GlModelAsset* distant = units_chk.model(atype, 1u);
+                    ASSERT_TRUE(distant != nullptr);
+                    ASSERT_TRUE(distant->has_eyelid_blink());
+                }
 
                 ants::app::SceneList bsc{};
                 bsc.map_width = 32u;
@@ -1819,8 +1853,15 @@ int main(int argc, char* argv[]) {
                     std::cout << " [ant depth pixels] day=" << day_ant_px << " snow=" << snow_ant_px
                               << " rain=" << rain_ant_px << "\n";
                     ASSERT_GT(day_ant_px, 12000u);
-                    ASSERT_GT(snow_ant_px, day_ant_px + 400u);
-                    ASSERT_GT(rain_ant_px, day_ant_px + 400u);
+                    if (studio_dir.empty()) {
+                        ASSERT_GT(snow_ant_px, day_ant_px + 400u);
+                        ASSERT_GT(rain_ant_px, day_ant_px + 400u);
+                    } else {
+                        // Studio masters have no jacket/poncho nodes. Lighting changes
+                        // below must preserve the full silhouette in each preset.
+                        ASSERT_EQ(snow_ant_px, day_ant_px);
+                        ASSERT_EQ(rain_ant_px, day_ant_px);
+                    }
 
                     size_t ant_diff_snow_day = 0u;
                     size_t ant_diff_rain_day = 0u;

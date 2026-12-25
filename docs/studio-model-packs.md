@@ -1,0 +1,46 @@
+# Studio model packs for OpenGL and WebGL2 (#697)
+
+**TL;DR** The default build still produces the compact game packs. To package the studio models, supply the native GLB exports explicitly. Keep the outputs separate and stage the four raw packs and their matching manifest together.
+
+## Build
+
+Run from the repository root with NumPy and Pillow installed.
+
+```sh
+python tools/ant_models/build_game_pack.py
+```
+
+For the studio build, also install SciPy and meshoptimizer (tested with 0.2.30a0). Point STUDIO_EXPORTS at the directory containing all six hyper_ant_*_pbr.glb masters and the hyper_*.glb item files. A directory containing only hill variants fails the master check. The masters are read-only inputs and are outside the repository.
+
+```sh
+python tools/ant_models/build_game_pack.py --studio-exports "$STUDIO_EXPORTS" --out "$STUDIO_PACK_DIR"
+```
+
+To reuse a standalone build and tune the texture or triangle targets, run the repacker directly.
+
+```sh
+python tools/ant_models/repack_hyperreal_pack.py --src-pack assets/models_3d --exports "$STUDIO_EXPORTS" --out "$STUDIO_PACK_DIR"
+```
+
+The standalone 28 MiB compressed budget applies only to the compact set. Each studio pack must fit the existing 256 MiB reader limit. The packer regenerates gzip companions, checksums, per-LOD statistics and totals. Use the raw files for desktop packaging. No release workflow fetches the masters.
+
+## Compatibility decisions
+
+- Main replaced the older procedural pickups in #470, #562 and #595. The standalone build keeps the sculpted GLBs, harness, belt textures and placement metrics. The studio build maps Combat, Thief, Bomber, Swimmer and Fire exports to the five existing pickup IDs. It keeps the original models where there is no matching export and retains the gameplay fire wall. The studio wall uses only morph animation and lacks the gameplay emitter. Refitting Green Hill broke the four-tile entrance and fire-wall alignment, so all hill scales stay fixed.
+- The studio build refreshes Worker, Bomber, Combat, Fire, Swimmer and Thief at both LODs. Combat receives the low neck, rounded shoulders, fitted harness and recessed hinged eyes after simplification. Bomber walk clips must loop one stride. The fitted Fire helmet band is protected.
+- The first simplification pass could prune entire parts and fall back to the full geometry. Retrying without pruning restores the smaller LOD. Swimmer tank morph deltas use the same surviving vertex indices as the mesh. Triangle targets are approximate because seams, fit, per-part floors and error limits constrain simplification.
+- Both render paths use the existing zoom selection and alpha blending. Skin joints extend the pose texture for legs and accessories. The studio eye clips use local transforms except for Combat's hinge. Main has no separate dynamic head tilt, so the authored neck hierarchy drives the head. Embedded PNGs share growing texture arrays. Material tables cover 64 slots. The renderer preserves rigid assets and does not animate morph weights. The studio masters contain no winter jackets or rain ponchos. The standalone smoke test requires the outfits and the studio smoke test requires unchanged silhouettes under weather lighting.
+
+## Verify
+
+Set STUDIO_PACK_DIR and COMBAT_PACK_DIR to the same repacked output for the integration cases. Run the smoke executable from the Release build twice.
+
+```sh
+python -m unittest tests.scripts.test_ant_models tests.scripts.test_combat_neck_stocky tests.scripts.test_hyperreal_pack -v
+test_gl3d_smoke --require-gl
+test_gl3d_smoke --studio-models "$STUDIO_PACK_DIR"
+```
+
+## Validation on the native export set
+
+The compact packs total 19.00 MiB compressed. The studio run replaced 201 of 221 item models. Both sets have 12 ant entries and 127 clips across the six LOD0 models. The studio ant and item packs are 172.3 and 186.5 MiB respectively before gzip. All six LOD1 models have fewer triangles than LOD0. The first Swimmer pass left the tank intact at over 150,000 triangles for the whole ant. Remapping the morph deltas reduced the totals to 16,651 and 10,306.
