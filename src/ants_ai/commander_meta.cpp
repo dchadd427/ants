@@ -583,15 +583,22 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
         }
     }
     // A raid pack: two or more enemy ants closing on the hill within kPackSpread of each other. Its Thief is the
-    // target, else its closest ant.
+    // target, else its closest ant. In teams enemy Workers make no pack and only a bank threat (a Thief or loot in
+    // the pack) pulls our Workers: on TINY 2v2 the walks of four enemy Workers to the food beside our hill read as
+    // raids, and our Workers chased them off food (34 -> 10 of 40). Duels keep both (TREASURE seeds 1-60: 62 of
+    // 120 so, 45 with the team rule, 57 without packs, 61 for Phase 22).
+    const bool duel = v.ally() >= sim::MAX_PLAYERS;
+    bool bank_threat = false;
     if (!incoming) {
         std::vector<std::pair<int32_t, const AntView*>> closers;
         for (const auto& e : v.others()) {
-            if (e.team == v.ally() || e.team == v.seat() || !e.hp || !closing(e) || v.powerup_at(e.tile)) continue;
+            if (e.team == v.ally() || e.team == v.seat() || !e.hp || (e.type == Type::Worker && !duel) || !closing(e) ||
+                v.powerup_at(e.tile)) continue;
             const int32_t d = e.tile.chebyshev_dist(home.raid);
             if (d <= kPackRadar) closers.emplace_back(d, &e);
         }
         std::stable_sort(closers.begin(), closers.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+        bool pack_loot = false;
         for (const auto& lead : closers) {
             size_t members_near = 0;
             const AntView* pick = lead.second;
@@ -599,10 +606,15 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
                 if (r.second->tile.chebyshev_dist(lead.second->tile) > kPackSpread) continue;
                 ++members_near;
                 if (r.second->type == Type::Thief && pick->type != Type::Thief) pick = r.second;
+                pack_loot = pack_loot || r.second->type == Type::Thief || r.second->holding || r.second->carried_points;
             }
-            if (members_near < 2) continue;
+            if (members_near < 2) {
+                pack_loot = false;
+                continue;
+            }
             thief = pick;
             incoming = pack = true;
+            bank_threat = duel || (pack_loot && v.score() > 0);
             break;
         }
     }
@@ -620,8 +632,9 @@ bool CommanderBot::State::guard_hill(const BotView& v, Orders& out) {
         const auto k = classify_tile(v.grid(), t);
         gate_closed = gate_closed && k != EastTile::Open && k != EastTile::Bare;
     }
-    // Workers leave their food only for a real threat: one coming in (or with loot) through an open gate.
-    const bool workers_ok = incoming && (loot || !gate_closed);
+    // Workers leave their food only for a real threat to the bank: a Thief coming in (or loot) through an open gate.
+    // A pack of fighters alone gets our Combat Ants.
+    const bool workers_ok = incoming && (loot || !gate_closed) && (!pack || bank_threat);
     const auto reach = static_cast<int32_t>(params.thief_guard_reach);
     const auto free_ant = [&](const AntView& a) {
         const auto& m = members[a.id];

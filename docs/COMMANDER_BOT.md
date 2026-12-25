@@ -27,7 +27,7 @@ Issue #528 keeps CommanderBot behind the headless Arena factory. The game and ro
 | `thief_guard_radius` | 8 | 30 | | Thief distance to our raid tile (+4 carrying loot) |
 | `thief_guard_reach` | 9 | 30 | | our ants this close to the Thief answer |
 | `thief_guard_workers` | 2 | 5 | | empty Workers pulled when no Combat Ant is near, 0 never |
-| `torch_opportunist` | 1 | 2 | 0 | mid-game lock after an enemy lost its Fire Ant: 1 duels, 2 teams too |
+| `torch_opportunist` | 1 | 2 | 0 | mid-game lock after an enemy lost its Fire Ant: 1 duels, 2 teams too (league duel range 0-1, Phase 22.1) |
 | `torch_open_tick` | 3600 | 100000 | | or from this tick for a banking team with none (0: only after a loss) |
 | `torch_hat_radius` | 8 | 40 | | no mid-game lock with a Fire hat this close to the enemy hill |
 | `bomb_duel_near` | 8 | 40 | 0 | duel: an empty Worker this close to a Bomber hat takes it, 0 never |
@@ -74,6 +74,30 @@ Duel ablations against Standard: without the Thief guard 175.0, without the Bomb
 - Phase 21 identity: the Phase 21 knob values above give byte-identical scores, kills and hatches to the `0c142f4e7` binary on 18 2v2 and 18 duel matches.
 - `--replay-check --repeat 2`: 30 duels against `rusher:hard` (5 maps, seeds 1-3, rotated) and 18 TRUE 2v2 matches (`--teams 0+3`, 6 maps, seeds 1-3). Every check passed.
 - `py tools/league.py --smoke` passed (9/9 checks, including that team-only knobs are never drawn in 1v1 mutations). `tools/check_portable_paths.py` passed. LF-normalized mutant specs touching the changed files (`bot_brawl`, `library_guard`) apply cleanly.
+
+### Phase 22.1 refinement (Codex Astra, Gemini Carbon and David's review)
+
+**TL;DR** Four review fixes on top of `f9ff1c335`. The Thief guard now reads the minimap the way a human does: it meets a Thief that is walking in from 18 tiles, and a pack of two or more raiders closing from 20. A Thief that only hovers or kites 7-8 tiles out gets Combat Ants and never pulls Workers off food. Kited Bombers and Fire Ants keep their jobs, a fire-sealed gate pulls no Workers, and a Thief on our raid tile is no longer pinned on the mound with its loot. Under Fog of War, an enemy Fire Ant that walks out of sight no longer counts as killed. A duel Worker skips a Bomber hat that an enemy Combat Ant camps. In `tools/league.py`, duel mutants can no longer produce `torch_opportunist=2`. Results are flat to slightly up against the `f9ff1c335` binary: 1v1 TREASURE 33/60, equal; 2v2 Top vs Bottom 115.0/160 against 114.5.
+
+- **Approach radar (`track_approach`, `guard_hill`).** `State::radar` is a map ordered by ant id (no hash order), refreshed every look. For each visible enemy ant it keeps the Chebyshev distance to our raid tile, its tile, and whether its last step took it nearer. A sideways step, or 32 ticks without one, clears that flag. **Trigger A:** a Thief within 18 tiles that is closing, or one inside `thief_guard_radius` (+4 with loot) that carries loot or is within 4. Our bank must hold points unless the Thief carries loot. A Thief inside the radius that is not closing gets Combat Ants only. **Trigger B:** two or more enemy ants closing within 20 tiles and within 8 of each other. The target is the pack's Thief, else its closest ant. Counter: `raid_pack_guards`.
+- **Packs in teams vs duels.** The first version let enemy Workers form a pack in 2v2. On TINY 2v2 their walks to the food beside our hill fired the guard 5,587 times, pulled our Workers 9,154 times for one kill, and TINY fell from 34 to 10 of 40. In teams, enemy Workers therefore make no pack, and only a bank threat (a Thief or loot in the pack) pulls our Workers. Duels keep both. TREASURE duels, seeds 1-60 (120 games): 62 with the duel rule, 45 with the team rule, 57 without packs, 61 for `f9ff1c335`. Five other maps, seeds 1-10 (100 games): 52, 52 without packs, 53 for `f9ff1c335`.
+- **Sealed gate.** If none of the three `east_tiles` is Open or Bare (walls, bombs or rock shut them, the same test as `ThiefGuardTask`'s `gate_closed`), an empty-handed threat pulls no Worker.
+- **Specialist bait.** The Worker fallback takes only `Type::Worker`. A kited Bomber, Fire Ant, Swimmer or Thief never joins.
+- **Mound pin.** A Thief on our raid tile is awaited one tile east of the first open exit (`{t.x + 1, t.y}`, or `t` when that tile is blocked). Standing on the exit shut the hole and kept the Thief and its loot on the unattackable mound.
+- **Fog of War (`watch_torches`, `torch_opening`).** With `BotView::fog_of_war()`, a drop in the count of visible enemy Fire Ants latches nothing, and no mid-game lock is planned. Zero seen is not zero alive.
+- **Camped Bomber hat (`grab_bomber`).** A hat with an enemy Combat Ant within 2 tiles is skipped unless our own and our ally's fighters within 2 tiles match the campers' strength. Counter: `camped_hats_skipped`.
+- **`tools/league.py`.** `torch_opportunist` is now a 0/1 flag in `SPACE` and `FLAGS`. In a duel 2 acts exactly as 1, and in teams it adds the 2v2 mid-game lock that cost MEDIUM (114 to 109.5 of 120). A duel mutant of a parent carrying 2 is clamped to 1 (`DUEL_CAPS`), and `--smoke` checks it (`duel_caps_ok`). A team run can still pass 2 through `--params`.
+
+Benchmarks against the `f9ff1c335` binary (Hard, `standard:hard` opponents):
+
+| Run | `f9ff1c335` | Phase 22.1 |
+| --- | ---: | ---: |
+| 1v1 TREASURE, seeds 1-30 rotated (60 games) | 33.0 (55.0%) | 33.0 (55.0%) |
+| 1v1 TREASURE, seeds 31-60 (60 games, duel rule) | 28.0 | 29.0 |
+| 2v2 TRUE Top vs Bottom (`--teams 0+3`), TINY/SMALL/MEDIUM/TREASURE, seeds 1-20 (160 games) | 114.5 (71.6%) | **115.0 (71.9%)** |
+| per map (of 40) | TINY 34, SMALL 20, MEDIUM 39, TREASURE 21.5 | TINY 34, SMALL 20, MEDIUM 38, TREASURE 23 |
+
+Checks: `test_ai` 859 of 859 cases passed (943,565 assertions; new cases P22.6-P22.12; P22.2's Thief now walks in, since a standing unlooted Thief 7 tiles out only hovers), `league.py --smoke` 10/10, MSVC `/WX` and WSL GCC 13 (`-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Woverlength-strings -Werror`) with 0 warnings on every changed C++ file, and LF-normalized `test_mutant_specs` passed.
 
 ## Phase 21 Bomber and Fire Ant meta
 

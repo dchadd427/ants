@@ -235,15 +235,18 @@ void run_commander_p22_tests() {
     } TEST_END();
 
     TEST_CASE("Commander P22.7 Approach radar: two enemy raiders closing from 16 tiles are intercepted before the front door") {
-        // 0: guard on. 1: guard off: nothing stages early.
-        for (int scene = 0; scene < 2; ++scene) {
+        // 0: guard on. 1: guard off: nothing stages early. 2: a 2v2, two enemy Workers walk the same way (to food beside
+        // our hill, TINY 2v2): in teams Workers make no pack.
+        for (int scene = 0; scene < 3; ++scene) {
             sim::SimulationEngine sim;
             guard_scene(sim);
+            if (scene == 2) sim.form_alliance(0, 2);
             sim.spawn_unit(0, sim::AntType::Combat, {14, 8});
             sim.spawn_unit(0, sim::AntType::Combat, {14, 9});
             sim.spawn_unit(0, sim::AntType::Worker, {6, 12});
-            const auto r1 = sim.spawn_unit(1, sim::AntType::Combat, {23, 6});
-            const auto r2 = sim.spawn_unit(1, sim::AntType::Worker, {23, 9});
+            const auto kind = scene == 2 ? sim::AntType::Worker : sim::AntType::Combat;
+            const auto r1 = sim.spawn_unit(1, kind, {23, 6});
+            const auto r2 = sim.spawn_unit(1, kind, {23, 9});
             sim.apply_command(command_of(CommandType::GroupMove, 1, {r1}, 10, 6));
             sim.apply_command(command_of(CommandType::GroupMove, 1, {r2}, 10, 9));
             Rig rig(sim, 0, Level::Hard, p22_commander({{"thief_guard", scene == 0 ? 1 : 0}, {"bomber_meta", 0}, {"torch_lock", 0}}), 1, 1);
