@@ -29,6 +29,7 @@ const {
   putRejoinFileEntry,
   removeRejoinFileEntry,
 } = require('./src/rejoin_store');
+const { createDesktopLogin } = require('./src/desktop_login');
 const { DEFAULT_SERVER_URL, isLoopbackUrl, isPinnedOriginUrl, resolveServerPolicy } = require('./src/server_policy');
 const { DEFAULT_THEME_ID, normalizeThemeId } = require('./src/themes');
 const { normalizeBuildInfo } = require('./src/build_info');
@@ -2294,6 +2295,7 @@ function createWindow() {
     notifyRendererWake('focus');
   });
   mainWindow.on('closed', () => {
+    desktopLogin.cancel();
     mainWindow = null;
   });
 }
@@ -2546,14 +2548,14 @@ async function fetchHubSessionCookieHeader(baseUrl) {
   }
 }
 
-async function fetchHubPlayIdentity(baseUrl) {
+async function fetchHubPlayIdentity(baseUrl, candidateCookie) {
   let targetOrigin = '';
   try {
     targetOrigin = new URL(baseUrl).origin;
   } catch (_err) {
     return null;
   }
-  const cookieHeader = await fetchHubSessionCookieHeader(baseUrl);
+  const cookieHeader = candidateCookie ?? await fetchHubSessionCookieHeader(baseUrl);
   if (!cookieHeader) return null;
 
   const controller = new AbortController();
@@ -2912,9 +2914,9 @@ async function launchVerifiedActiveMatch(options) {
   });
 }
 
-async function verifyAuthenticatedHubSession(baseUrl) {
+async function verifyAuthenticatedHubSession(baseUrl, candidateCookie) {
   try {
-    const identity = await fetchHubPlayIdentity(baseUrl);
+    const identity = await fetchHubPlayIdentity(baseUrl, candidateCookie);
     if (identity && (identity.authed || identity.name)) {
       const displayName = identity.name || (identity.you && typeof identity.you.name === 'string' ? identity.you.name.trim() : '');
       if (displayName) return { authed: true, name: displayName };
@@ -2952,6 +2954,18 @@ function getCleanChromeUserAgent() {
   );
 }
 
+const desktopLogin = createDesktopLogin({
+  openExternal: (url) => shell.openExternal(url),
+  cookies: () => session.defaultSession.cookies,
+  verify: verifyAuthenticatedHubSession,
+  showCode: (code, signal) => dialog.showMessageBox(mainWindow, {
+    title: 'Sign in with Discord',
+    message: 'Match this code in your browser',
+    detail: code + '\n\nContinue only if the codes match. This window closes when you sign in.',
+    buttons: ['Cancel'], cancelId: 0, signal,
+  }),
+});
+
 async function loginDiscord() {
   const baseUrl = getActiveServerUrl();
   let targetOrigin = '';
@@ -2961,14 +2975,13 @@ async function loginDiscord() {
     return { ok: false, error: 'Invalid server URL.' };
   }
 
-  if (IS_DEV_SERVER) {
-    const me = await fetchJsonWithTimeout(`${baseUrl}/hub/me`, 2500);
-    if (!me.ok || !me.data) {
-      return {
-        ok: false,
-        error: `Local dev server (${baseUrl}) is not reachable. Run "npm run dev" to start it.`,
-      };
-    }
+  if (!IS_DEV_SERVER) return desktopLogin.login(targetOrigin);
+  const me = await fetchJsonWithTimeout(`${baseUrl}/hub/me`, 2500);
+  if (!me.ok || !me.data) {
+    return {
+      ok: false,
+      error: `Local dev server (${baseUrl}) is not reachable. Run "npm run dev" to start it.`,
+    };
   }
 
   if (authWindow && !authWindow.isDestroyed()) {
@@ -3089,6 +3102,7 @@ async function loginDiscord() {
 }
 
 async function logoutDiscord() {
+  await desktopLogin.cancel();
   const baseUrl = getActiveServerUrl();
   try {
     const targetOrigin = new URL(baseUrl).origin;
