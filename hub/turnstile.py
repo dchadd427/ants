@@ -11,10 +11,13 @@ import urllib.parse
 from . import http, limits
 
 
-def siteverify(secret, token):
+def siteverify(secret, token, remoteip=None):
     conn = client.HTTPSConnection("challenges.cloudflare.com", timeout=3)
     try:
-        body = urllib.parse.urlencode({"secret": secret, "response": token})
+        fields = {"secret": secret, "response": token}
+        if remoteip:
+            fields["remoteip"] = remoteip
+        body = urllib.parse.urlencode(fields)
         conn.request("POST", "/turnstile/v0/siteverify", body,
                      {"Content-Type": "application/x-www-form-urlencoded"})
         response = conn.getresponse()
@@ -60,7 +63,7 @@ class Admission:
         if self.site and "origin" in headers and not self.trusted(headers, address):
             raise http.HttpError(403, "challenge")
 
-    async def verify(self, headers, address):
+    async def verify(self, headers, address, remoteip=None):
         if not self.site:
             return http.response(204)
         if not self.attempts.take(address, self.clock()):
@@ -70,7 +73,7 @@ class Admission:
         if action not in ("guest", "login") or not 1 <= len(token) <= 2048:
             raise http.HttpError(403, "challenge")
         try:
-            result = await asyncio.wait_for(asyncio.to_thread(siteverify, self.secret, token), 4)
+            result = await asyncio.wait_for(asyncio.to_thread(siteverify, self.secret, token, remoteip), 4)
         except (OSError, ValueError, client.HTTPException, asyncio.TimeoutError):
             raise http.HttpError(503, "challenge_unavailable") from None
         if (not isinstance(result, dict) or result.get("success") is not True

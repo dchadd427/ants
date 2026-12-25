@@ -26,6 +26,8 @@ class SiteverifyTests(unittest.TestCase):
         self.assertEqual(parse_qs(body), {"secret": ["test-private"], "response": ["a+b"]})
         self.assertEqual(headers["Content-Type"], "application/x-www-form-urlencoded")
         conn.close.assert_called_once()
+        turnstile.siteverify("test-private", "a+b", "2001:db8::7")
+        self.assertEqual(parse_qs(conn.request.call_args.args[2])["remoteip"], ["2001:db8::7"])
 
 
 class AdmissionTests(unittest.TestCase):
@@ -43,6 +45,11 @@ class AdmissionTests(unittest.TestCase):
     def call(self, method="GET", path="/hub/config", **headers):
         return hc.request(self.rig.port, method, path, {"Origin": hc.SITE, **headers})
 
+    def test_verify_sends_full_ipv6_address_instead_of_rate_limit_prefix(self):
+        response = self.call("POST", **{"X-Turnstile-Token": "answer", "X-Client-Address": "2001:db8::7"})
+        self.assertEqual(response.status, 204)
+        self.verify.assert_called_once_with("test-private", "answer", "2001:db8::7")
+
     def test_guest_refresh_and_exemption(self):
         self.assertEqual(self.call().json(), {"turnstileSiteKey": "test-public"})
         game = "/hub/game/gate"
@@ -50,7 +57,7 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(self.call(path=game, **{"X-Hub-Test-Login": "123456789012345678:alice"}).status, 204)
         response = self.call("POST", **{"X-Turnstile-Token": "answer"})
         self.assertEqual(response.status, 204)
-        self.verify.assert_called_once_with("test-private", "answer")
+        self.verify.assert_called_once_with("test-private", "answer", "127.0.0.1")
         cookie = response.get("set-cookie")
         self.assertIn("HttpOnly", cookie)
         headers = {"X-Ants-Guest": re.search("=([a-f0-9]+);", cookie)[1]}

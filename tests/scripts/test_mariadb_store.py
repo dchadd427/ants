@@ -159,14 +159,14 @@ class MariaDbConfigAndUrlTests(unittest.TestCase):
             self.assertEqual(cfg.read_timeout, 6.5)
             self.assertEqual(cfg.write_timeout, 7.5)
 
-        overrides = dict(base_env, ANTS_DB_HUB="plesk_hub_1", ANTS_DB_ANALYTICS="plesk_an_2", ANTS_DB_SERVER="plesk_srv_3")
-        self.assertEqual(mariadb_conn.config_from_env(overrides, "hub").database, "plesk_hub_1")
-        self.assertEqual(mariadb_conn.config_from_env(overrides, "analytics").database, "plesk_an_2")
-        self.assertEqual(mariadb_conn.config_from_env(overrides, "server").database, "plesk_srv_3")
+        overrides = dict(base_env, ANTS_DB_HUB="managed_hub_1", ANTS_DB_ANALYTICS="managed_an_2", ANTS_DB_SERVER="managed_srv_3")
+        self.assertEqual(mariadb_conn.config_from_env(overrides, "hub").database, "managed_hub_1")
+        self.assertEqual(mariadb_conn.config_from_env(overrides, "analytics").database, "managed_an_2")
+        self.assertEqual(mariadb_conn.config_from_env(overrides, "server").database, "managed_srv_3")
 
-    def test_config_from_env_plesk_per_schema_credentials_and_fallback(self):
+    def test_config_from_env_managed_per_schema_credentials_and_fallback(self):
         env = {
-            "ANTS_DB_HOST": "plesk.internal",
+            "ANTS_DB_HOST": "managed.internal",
             "ANTS_DB_USER": "shared_user",
             "ANTS_DB_PASSWORD": "shared_pw",
             "ANTS_DB_USER_SERVER": "ants_server_user",
@@ -237,12 +237,12 @@ class MariaDbConfigAndUrlTests(unittest.TestCase):
 
     def test_password_redaction_in_repr_summary_and_url_errors(self):
         cfg = mariadb_conn.MariaDbConfig(
-            host="plesk.host.example", port=3306, user="u_prod", password=self.SECRET, database="ants_hub"
+            host="managed.host.example", port=3306, user="u_prod", password=self.SECRET, database="ants_hub"
         ).validate()
         self.assertNotIn(self.SECRET, repr(cfg))
         summary = cfg.summary()
         self.assertNotIn(self.SECRET, repr(summary))
-        self.assertNotIn("plesk.host.example", repr(summary))
+        self.assertNotIn("managed.host.example", repr(summary))
         self.assertNotIn("u_prod", repr(summary))
         self.assertEqual(summary, {"port": 3306, "database": "ants_hub", "tls": "verify_identity", "has_ca": 0, "pool_size": 8})
 
@@ -251,12 +251,12 @@ class MariaDbConfigAndUrlTests(unittest.TestCase):
         self.assertEqual(cfg2.password, self.SECRET)
         self.assertNotIn(self.SECRET, repr(cfg2))
 
-        url_with_secret = "mariadb://u_prod:%s@plesk.host.example:3307/ants_hub?tls=required&pool_size=4" % self.SECRET
+        url_with_secret = "mariadb://u_prod:%s@managed.host.example:3307/ants_hub?tls=required&pool_size=4" % self.SECRET
         redacted = mariadb_conn.redact_url(url_with_secret)
         self.assertEqual(redacted, "mariadb://<host>:3307/ants_hub")
         self.assertNotIn(self.SECRET, redacted)
         self.assertNotIn("u_prod", redacted)
-        self.assertNotIn("plesk.host.example", redacted)
+        self.assertNotIn("managed.host.example", redacted)
         self.assertEqual(mariadb_conn.redact_url("mariadb://user:pw@[::invalid:bad"), "mariadb://<invalid>")
 
         for bad_url in (
@@ -309,7 +309,7 @@ class MariaDbConfigAndUrlTests(unittest.TestCase):
         ctx_req = cfg_req.ssl_context()
         self.assertEqual(ctx_req.minimum_version, ssl.TLSVersion.TLSv1_2)
         self.assertFalse(ctx_req.check_hostname)
-        self.assertEqual(ctx_req.verify_mode, ssl.CERT_NONE)
+        self.assertEqual(ctx_req.verify_mode, ssl.CERT_REQUIRED)
 
         # `required` with a pinned CA file verifies the cert chain without hostname check.
         real_create = ssl.create_default_context
@@ -925,36 +925,36 @@ class MariaDbAnalyticsStoreTests(unittest.TestCase):
 
 
 class HubConfigAdminAndServerMariaDbTests(unittest.TestCase):
-    """Plesk env var wiring in hub/config.py, hub/admin.py, and async offloading in hub/server.py."""
+    """Managed MariaDB host env var wiring in hub/config.py, hub/admin.py, and async offloading in hub/server.py."""
 
-    def test_config_sqlite_default_and_plesk_mariadb_env_vars(self):
+    def test_config_sqlite_default_and_managed_mariadb_env_vars(self):
         # Default (ANTS_DB_HOST unset): 100% SQLite behavior preserved.
         cfg_sq = configmod.load({})
         self.assertIsNone(cfg_sq.mariadb_hub)
         self.assertIsNone(cfg_sq.mariadb_analytics)
         self.assertNotIn("db_backend", cfg_sq.summary())
 
-        # External Plesk MariaDB settings parsed without leaking credentials.
-        secret = "PleskHubPass!42"
+        # External managed MariaDB settings parsed without leaking credentials.
+        secret = "ManagedHubPass!42"
         env = {
-            "ANTS_DB_HOST": "plesk-db.internal",
+            "ANTS_DB_HOST": "managed-db.internal",
             "ANTS_DB_PORT": "3306",
             "ANTS_DB_USER": "hub_user",
             "ANTS_DB_PASSWORD": secret,
-            "ANTS_DB_HUB": "plesk_hub_prod",
-            "ANTS_DB_ANALYTICS": "plesk_an_prod",
+            "ANTS_DB_HUB": "managed_hub_prod",
+            "ANTS_DB_ANALYTICS": "managed_an_prod",
             "ANTS_DB_TLS": "verify_identity",
             "ANTS_DB_POOL_SIZE": "6",
         }
         cfg_my = configmod.load(env)
-        self.assertEqual(cfg_my.mariadb_hub.database, "plesk_hub_prod")
-        self.assertEqual(cfg_my.mariadb_analytics.database, "plesk_an_prod")
+        self.assertEqual(cfg_my.mariadb_hub.database, "managed_hub_prod")
+        self.assertEqual(cfg_my.mariadb_analytics.database, "managed_an_prod")
         self.assertEqual(cfg_my.mariadb_hub.pool_size, 6)
         self.assertEqual(cfg_my.summary()["db_backend"], "mariadb")
         self.assertEqual(cfg_my.summary()["db_tls"], "verify_identity")
         self.assertNotIn(secret, repr(cfg_my))
         self.assertNotIn(secret, repr(cfg_my.summary()))
-        self.assertNotIn("plesk-db.internal", repr(cfg_my.summary()))
+        self.assertNotIn("managed-db.internal", repr(cfg_my.summary()))
 
         # Invalid MariaDB env raises ConfigError without echoing password.
         with self.assertRaises(configmod.ConfigError) as ctx:
@@ -964,7 +964,7 @@ class HubConfigAdminAndServerMariaDbTests(unittest.TestCase):
         # ANTS_HUB_ANALYTICS=off with least-privilege per-schema hub creds (no analytics creds) must load cleanly.
         cfg_no_an = configmod.load({
             "ANTS_HUB_ANALYTICS": "off",
-            "ANTS_DB_HOST": "plesk-db.internal",
+            "ANTS_DB_HOST": "managed-db.internal",
             "ANTS_DB_USER_HUB": "ants_hub_user",
             "ANTS_DB_PASSWORD_HUB": secret,
         })
@@ -973,13 +973,13 @@ class HubConfigAdminAndServerMariaDbTests(unittest.TestCase):
         self.assertIsNone(cfg_no_an.mariadb_analytics)
 
     def test_admin_cli_selects_mariadb_when_configured_and_sqlite_when_db_flag_passed(self):
-        srv = fake_mariadb.FakeMariaDbServer(precreated=("plesk_hub",))
+        srv = fake_mariadb.FakeMariaDbServer(precreated=("managed_hub",))
         self.addCleanup(srv.close)
         env = {
             "ANTS_DB_HOST": "127.0.0.1",
             "ANTS_DB_USER": "u",
             "ANTS_DB_PASSWORD": "p",
-            "ANTS_DB_HUB": "plesk_hub",
+            "ANTS_DB_HUB": "managed_hub",
             "ANTS_DB_TLS": "off",
         }
         real_cls = storemod.MariaDbStore

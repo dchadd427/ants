@@ -3011,6 +3011,9 @@ async function loginDiscord() {
         nodeIntegration: false,
         contextIsolation: true,
         sandbox: true,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        webviewTag: false,
       },
     });
     authWindow = win;
@@ -3018,20 +3021,13 @@ async function loginDiscord() {
     win.webContents.on('will-attach-webview', (event) => {
       event.preventDefault();
     });
-    win.webContents.on('will-navigate', (event, url) => {
-      if (!isAllowedAuthNavUrl(url, targetOrigin, { isPackaged: IS_PACKAGED })) {
-        event.preventDefault();
-      }
-    });
+    win.webContents.on('will-navigate', (event) => event.preventDefault());
     win.webContents.on('will-redirect', (event, url) => {
       if (!isAllowedAuthNavUrl(url, targetOrigin, { isPackaged: IS_PACKAGED })) {
         event.preventDefault();
       }
     });
-    win.webContents.setWindowOpenHandler(({ url }) => {
-      openExternalWithPrompt(url, win);
-      return { action: 'deny' };
-    });
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('render-process-gone', () => {
       finish({ ok: false, error: 'Sign-in window closed unexpectedly.' });
     });
