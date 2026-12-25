@@ -273,6 +273,40 @@ body.pseudo-fullscreen {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* The header menu and the gear drawn inside the game both need corner
+   clearance. The viewport fitter subtracts stage padding before sizing the canvas. */
+@media (max-width: 768px), (max-height: 500px), (pointer: coarse) {
+  body {
+    --corner-top: calc(env(safe-area-inset-top, 0px) + 16px);
+    --corner-right: calc(env(safe-area-inset-right, 0px) + 16px);
+  }
+  header.topnav:not(.topnav--site) {
+    padding-top: var(--corner-top);
+    padding-right: var(--corner-right);
+    height: auto;
+  }
+  #game-stage:is(:fullscreen, :-webkit-full-screen, .pseudo-fullscreen) {
+    padding-top: var(--corner-top);
+    padding-right: var(--corner-right);
+  }
+  /* Leave the 44px exit target and a gap outside the game's hit area. */
+  #game-stage.pseudo-fullscreen {
+    padding-right: calc(var(--corner-right) + 52px);
+  }
+  #game-stage.pseudo-fullscreen #pseudo-exit {
+    top: var(--corner-top);
+    right: var(--corner-right);
+  }
+}
+
+/* Align the open drawer with the padded header (44px button + 1px border). */
+@media (max-width: 768px) and (min-height: 501px) {
+  header.topnav.is-mobile-menu-open :is(.mobile-nav-backdrop, .mobile-nav-drawer) {
+    top: calc(var(--corner-top) + 45px);
+    max-height: calc(100dvh - var(--corner-top) - 45px);
+  }
+}
+
 /* ==================== SOFTWARE WEBGL / SWIFTSHADER WARNING BANNER ==================== */
 .gpu-warn-banner {
   position: absolute;
