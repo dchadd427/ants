@@ -411,7 +411,9 @@ class TheBlocksRun(unittest.TestCase):
         gate = self.rig.hub.admission
         gate.site = "test-public"
         v = self.visitor()
-        self.assertIn('data-widget="login"', v.start().text())
+        # /hub/login redirects directly to Discord OAuth without Turnstile (Electron embedded login windows fail Turnstile; #693).
+        start = v.start()
+        self.assertEqual(start.status, 302)
         self.assertIn('data-widget="guest"', v.call("GET", "/hub/config?widget").text())
         for action in ("guest", "login"):
             answer = dict(success=True, action=action, hostname=gate.hostname)
@@ -422,9 +424,6 @@ class TheBlocksRun(unittest.TestCase):
         c = hc.Client(self.nginx.port, origin=self.site, headers={"Cookie": v.jar.header()})
         self.clients.append(c)
         self.assertTrue(c.ok)
-        start = v.start()
-        self.assertEqual(start.status, 302)
-        self.assertIn('data-widget="login"', v.start().text())
         back = v.at_discord(start.get("location"))
         with mock.patch.object(gate, "register", return_value=False):
             self.assertEqual(v.callback(back).status, 429)
