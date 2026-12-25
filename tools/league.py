@@ -148,10 +148,29 @@ SPACE = {
     "torch_far": (8, 40, 4),
     "torch_window_ticks": (0, 9600, 600),
     "torch_hunt_reach": (0, 10, 1),
+    # Phase 22 human-playtest fixes (#691). The team_* ones act only with an ally (TEAM_ONLY).
+    "thief_guard": (0, 1, 1),
+    "thief_guard_radius": (3, 16, 1),
+    "thief_guard_reach": (4, 16, 1),
+    "thief_guard_workers": (0, 4, 1),
+    # 0/1 only: in a duel 2 acts exactly as 1, and in a team run it adds the 2v2 mid-game lock that cost MEDIUM
+    # (114 -> 109.5 of 120). A team run may still pass torch_opportunist=2 through --params.
+    "torch_opportunist": (0, 1, 1),
+    "torch_open_tick": (0, 9600, 600),
+    "torch_hat_radius": (0, 16, 2),
+    "bomb_duel_near": (0, 16, 1),
+    "bomb_duel_far": (10, 40, 2),
+    "bomb_duel_after": (0, 3600, 300),
+    "team_supply_flow": (0, 1, 1),
+    "team_hatch_cap": (2, 6, 1),
+    "team_control": (0, 1, 1),
+    "team_assist": (0, 1, 1),
+    "team_rally": (0, 1, 1),
 }
 # On/off switches: a mutation flips them (15% of the times one is drawn) instead of stepping.
 FLAGS = {"cheerio_reserve", "playbooks", "cheerio_situational", "team_coord", "team_worker_fights", "rush_guard",
-         "bomber_meta", "torch_lock"}
+         "bomber_meta", "torch_lock", "thief_guard", "torch_opportunist", "team_supply_flow", "team_control",
+         "team_assist", "team_rally"}
 # A knob that only acts under a switch turns the switch on when a mutation changes it (#681): otherwise a
 # mutated playbook or situational-reserve knob is a no-op while its switch is 0 and the search wastes the child.
 GATED_BY = {
@@ -161,12 +180,18 @@ GATED_BY = {
     "rush_guard": ("rush_",),
     "bomber_meta": ("bomb_",),
     "torch_lock": ("torch_",),
+    "thief_guard": ("thief_guard_",),
+    "torch_opportunist": ("torch_open_tick", "torch_hat_radius"),
 }
 
 
 # Knobs that only act with an ally. Every league match is a 1v1 duel, so mutating one is a no-op that wastes the child
 # (about 12% of draws before Phase 21's refinement). They stay in SPACE, FLAGS and --params so a team run can set them.
 TEAM_ONLY = ("team_", "bomb_hat_reach")
+
+
+# The largest value a 1v1 mutant may carry: torch_opportunist=2 only adds the losing 2v2 lock (#691).
+DUEL_CAPS = {"torch_opportunist": 1}
 
 
 def duel_keys() -> list:
@@ -435,7 +460,7 @@ def mutate(parent: dict, rng: random.Random, seen: set) -> dict:
             low, high, step = SPACE[key]
             if key in FLAGS:
                 if rng.random() < 0.15:
-                    child[key] = 1 - int(child.get(key, 0))
+                    child[key] = 0 if int(child.get(key, 0)) else 1
                     changed.add(key)
                 continue
             span = max(1, (high - low) // step)
@@ -444,6 +469,10 @@ def mutate(parent: dict, rng: random.Random, seen: set) -> dict:
             if child[key] != parent.get(key):
                 changed.add(key)
         gate_switches(child, changed)
+        # A parent from a team run may carry a value past a duel's range (torch_opportunist=2): clamp it back.
+        for key, cap in DUEL_CAPS.items():
+            if key in child and int(child[key]) > cap:
+                child[key] = cap
         sig = tuple(sorted(child.items()))
         if child != parent and sig not in seen:
             seen.add(sig)
@@ -679,7 +708,23 @@ def mutation_gates_ok() -> bool:
         if any(k.startswith(TEAM_ONLY) for k in changed):
             return False
     gated = gate_switches(dict(parent), {"cutoff_min_tick", "cheerio_threat_radius"})
-    return gated["playbooks"] == 1 and gated["cheerio_situational"] == 1 and "bomb_duel_hat_reach" in duel_keys()
+    return (gated["playbooks"] == 1 and gated["cheerio_situational"] == 1 and "bomb_duel_hat_reach" in duel_keys() and
+            "bomb_duel_near" in duel_keys() and "thief_guard" in duel_keys() and
+            not any(k.startswith("team_") for k in duel_keys()))
+
+
+def duel_caps_ok() -> bool:
+    """No duel mutant carries torch_opportunist > 1, whether its parent had 0, 1 or a team run's 2 (#691)."""
+    if SPACE["torch_opportunist"][1] != 1 or "torch_opportunist" not in FLAGS:
+        return False
+    for start in (0, 1, 2):
+        parent = {k: (0 if k in FLAGS else low) for k, (low, _high, _step) in SPACE.items()}
+        parent["torch_opportunist"] = start
+        rng, seen = random.Random(691 + start), set()
+        for _ in range(300):
+            if not 0 <= int(mutate(parent, rng, seen)["torch_opportunist"]) <= 1:
+                return False
+    return True
 
 
 def run_smoke(args) -> int:
@@ -702,6 +747,7 @@ def run_smoke(args) -> int:
             "docs block written": DOC_BEGIN in doc.read_text(encoding="utf-8", errors="surrogateescape"),
             "report written": (out / "report.md").is_file(),
             "gated knob mutations switch playbooks / cheerio_situational on, never draw team-only knobs": mutation_gates_ok(),
+            "duel mutants never carry torch_opportunist > 1": duel_caps_ok(),
         }
     elapsed = time.monotonic() - start
     for name, ok in checks.items():

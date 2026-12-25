@@ -2,6 +2,103 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 22 human-playtest fixes
+
+**TL;DR** Issue #691 fixes the gaps one live human 1v1 on TREASURE showed (`[bLiNd] dAwGy 2,840` against CommanderBot Phase 21's 1,675), plus the root causes behind CommanderBot's 2v2 losses on TINY and SMALL. CommanderBot now swarms an enemy Thief on every map before it steals. It fire-locks an enemy hill mid-game in a duel once that enemy has lost its Fire Ant. In duels it takes a Bomber hat when a Worker is already near it. In 2v2 on open ground it drops three team extras that cost a pure food race its trips. Benchmarks use **TRUE 2v2 Top vs Bottom** (`--teams 0+3`: Green+Black against Red+Blue, six shipped Score maps, against `standard:hard`). CommanderBot rose from **57/120 (47.5%) to 83.5/120 (69.6%)** on seeds 1-10, from **171.0/360 (47.5%) to 245.0/360 (68.1%)** on seeds 1-30, and from **171.5/360 (47.6%) to 241.5/360 (67.1%)** on fresh seeds 31-60. TINY went from 1/60 to 50.5/60 and 56/60. In 360-game 1v1 duels it went from 50.4% to **53.3%** against `standard:hard`, was flat against `rusher:hard` (67.4% to 67.2%), and beat Phase 21 head to head **189.5/360 (52.6%)**. On 1v1 TREASURE, Phase 21 took no Bomber hat in 60 games against Standard. Phase 22 took one in 60 of 60 and planted bombs in 55. Every new knob has a Phase 21 value, and with all of them set to it play is byte-identical to Phase 21 (`0c142f4e7`).
+
+### What the human playtest showed, and the fix
+
+1. **Thief spam on an open map.** Phase 21 answered a Thief at the raid entrance only on bridged maps, or only after a theft had already lowered the score (`update_defense`). On TREASURE the Workers kept eating while the bank drained. **`guard_hill`** (`thief_guard`) runs on every map in Score play while we have a bank, or the Thief carries loot. An enemy Thief within `thief_guard_radius` (8) of our raid tile (12 when carrying loot) is attacked by our free Combat Ants within `thief_guard_reach` (9). When no Combat Ant is within 4 tiles of it, up to `thief_guard_workers` (2) empty Workers with 3 HP or more join. They never walk into an escort that outweighs them. A Thief already on the raid tile (the mound cannot be attacked) is waited for at the exit. Pulled Workers are marked `Guard`, so the harvest leaves them alone for up to 200 ticks, then they go back to food. Ablation, 360 games each: duels against Standard 48.6% without the guard and 53.3% with it (TREASURE 23 to 33 of 60). 2v2 63.1% to 64.3%.
+2. **No fire lock after killing the human's Fire Ant.** Phase 21 locked only in the last 3.5 minutes (`torch_window_ticks`). **`watch_torches`** counts every enemy team's living Fire Ants at each look. A drop means that team lost one (`torch_kills_seen`). **`torch_opening`** then allows the lock mid-game (`torch_opportunist`) under three conditions. The team has no Fire Ant left anywhere. No Fire hat lies within `torch_hat_radius` (8) of its hill. Our own Thief is not raiding that hill (it needs the door open). A team that never had a Fire Ant also counts once it banks after `torch_open_tick` (3600). Nobody there can put the wall out, so it holds its full 180 s. The endgame lock and the corridor burn are unchanged. Value 1 locks mid-game in duels only. In 2v2 the mid-game lock cost MEDIUM's Thief raids (seeds 31-90: 114/120 without it, 109.5 with it), so it takes value 2.
+3. **No Bombers on 1v1 TREASURE.** Phase 21 took a duel Bomber hat only within 10 tiles of the hill (`bomb_duel_hat_reach`), and only with an idle Worker. TREASURE's hats lie farther out, and harvest Workers are rarely idle. **`grab_bomber`** (duels, three or more ants, no Bomber yet, after `bomb_duel_after` = 600 ticks) sends the nearest empty Worker within `bomb_duel_near` (8) of a Bomber hat, even mid-walk. The hat must lie within `bomb_duel_far` (24) of our hill. Under enemy pressure (a hostile bomb, an enemy Thief or Fire Ant alive, or a theft seen) the reach doubles. The Bomber then plays the Phase 21 meta: defusal, fight bombs and perimeter. Against Standard on TREASURE: Phase 21 had 0 hats and 0 bombs in 60 games. Phase 22 had 158 hats, 172 bombs (115 perimeter, 132 fight bombs, 82 defusals) and bombs in 55 of 60 games.
+
+### 2v2 root causes (TINY and SMALL)
+
+- **TINY is a pure food race.** Every seat keeps its 3 ants all match. Nobody hatches, fights or takes a power-up, and Standard banked about a fifth more food. Probing the team-only branches one at a time on TINY (60 games each) gave these results. `control()` off (pile-zone contests, pivots off conceded piles, column escorts) took TINY from 2 to 14.5. `assist()` off (free Workers walking up to 10 tiles to help an ally's skirmish) took it to 11. The hill queue and rally clicks off took it to 6. All three off took it to 42. Across all six maps the three together went from 178.5 to 230.5 of 360. New 2v2-only knobs: `team_control`, `team_assist` and `team_rally`, all 0 by default, with 1 playing Phase 21. On bridged and sealed maps `assist()` and the rally clicks still run. There assist only answers raids on the ally's hill, and ISLANDS needs both (rally clicks over 120 games, seeds 31-90: 28 with them, 21 without, 26.5 for Phase 21).
+- **SMALL `team_supplies`.** SMALL's lake gives it a water channel. On a channel map `team_supplies` ended every look on its own harvest click, before `drown`, `hunt_torch` and the Bomber meta ever ran. Letting the whole look run on instead (combat, pickup, island orders) cost SMALL a third of its wins (28 to 20 of 60). `team_supply_flow` (1) gives just those three fight reflexes the click first, then falls back to the Phase 21 harvest.
+- **The fourth hatch.** `team_hatch_cap` (4) lets a 2v2 colony hatch while it has fewer than 4 ants, matching StandardBot (Phase 21: 3). In 720 2v2 games it never fired. On TINY nobody hatches, because the food left never repays the 200 points (`hatch_pays`). On MEDIUM and GAUNTLET, Standard hatches only while behind, and `hatch_pays` declines a hatch for a colony that leads with three ants. The cap was never the binding limit. The knob stays at StandardBot parity.
+- **Tried and dropped.** Keeping denial-order harvest for small allied crews (TINY 42 to 50.5 without it). StandardBot Hard's harvest footrace parameters (no effect: the Hard plan does not arm the race).
+
+### Knobs (`CommanderParams`, `bot_arena commander+K=V`, `tools/league.py`)
+
+| Knob | Default | Max | Phase 21 value | Meaning |
+| --- | ---: | ---: | ---: | --- |
+| `thief_guard` | 1 | 1 | 0 | swarm an enemy Thief near our hill on every map |
+| `thief_guard_radius` | 8 | 30 | | Thief distance to our raid tile (+4 carrying loot) |
+| `thief_guard_reach` | 9 | 30 | | our ants this close to the Thief answer |
+| `thief_guard_workers` | 2 | 5 | | empty Workers pulled when no Combat Ant is near, 0 never |
+| `torch_opportunist` | 1 | 2 | 0 | mid-game lock after an enemy lost its Fire Ant: 1 duels, 2 teams too (league duel range 0-1, Phase 22.1) |
+| `torch_open_tick` | 3600 | 100000 | | or from this tick for a banking team with none (0: only after a loss) |
+| `torch_hat_radius` | 8 | 40 | | no mid-game lock with a Fire hat this close to the enemy hill |
+| `bomb_duel_near` | 8 | 40 | 0 | duel: an empty Worker this close to a Bomber hat takes it, 0 never |
+| `bomb_duel_far` | 24 | 200 | | that hat at most this far from our hill |
+| `bomb_duel_after` | 600 | 100000 | | not before this tick |
+| `team_supply_flow` | 1 | 1 | 0 | 2v2 channel maps: fight reflexes before the supply harvest click |
+| `team_hatch_cap` | 4 | 8 | 3 | 2v2: hatch below this many ants |
+| `team_control` | 0 | 1 | 1 | 2v2 pile-zone contests, pivots and column escorts |
+| `team_assist` | 0 | 1 | 1 | 2v2 open maps: Workers help an ally's melee (bridged and sealed maps keep it) |
+| `team_rally` | 0 | 1 | 1 | 2v2 open maps: hill queue and rally point clicks (bridged and sealed maps keep them) |
+
+Phase 21 play is `commander+thief_guard=0,torch_opportunist=0,bomb_duel_near=0,team_supply_flow=0,team_hatch_cap=3,team_control=1,team_assist=1,team_rally=1`. It was checked byte-identical against the `0c142f4e7` binary on 2v2 (6 maps x 3 seeds) and duels (3 maps x 3 seeds, rotated). In `tools/league.py`, `thief_guard` is a FLAG and its `thief_guard_*` knobs switch it on. Mutating `torch_open_tick` or `torch_hat_radius` sets `torch_opportunist` to 1. Every `team_*` knob is `TEAM_ONLY`, so 1v1 league mutations never draw it. The Arena reports `thief_guards`, `thief_guard_workers`, `torch_kills_seen`, `torch_opportunist_plans` and `duel_bomber_grabs` when they are nonzero.
+
+### Benchmarks (`bot_arena`, Hard, against the Phase 21 binary built from `0c142f4e7`)
+
+2v2 TRUE Top vs Bottom (`--teams 0+3`): Commander on seats 0+3 (Green+Black, Top) and on 1+2 (Red+Blue, Bottom), against `standard:hard`.
+
+| Run | Phase 21 | Phase 22 | Delta |
+| --- | ---: | ---: | ---: |
+| seeds 1-10 (120 games) | 57.0, 47.5% (2,210 vs 2,080) | **83.5, 69.6%** (2,524 vs 2,092) | **+22.1 pp** |
+| seeds 1-10, per map (of 20) | TINY 1, SMALL 9, MEDIUM 19, GAUNTLET 15, TREASURE 9, ISLANDS 4 | TINY 17.5, SMALL 10, MEDIUM 20, GAUNTLET 20, TREASURE 11, ISLANDS 5 | every map up |
+| seeds 1-30 (360 games) | 171.0, 47.5% (team score 2,221 vs 2,113) | **245.0, 68.1%** (2,499 vs 2,103) | **+20.6 pp** |
+| seeds 1-30, per map (of 60) | TINY 1, SMALL 28, MEDIUM 54, GAUNTLET 50.5, TREASURE 26, ISLANDS 11.5 | TINY 50.5, SMALL 30, MEDIUM 59, GAUNTLET 59, TREASURE 34.5, ISLANDS 12 | every map up |
+| seeds 31-60 (360 games) | 171.5, 47.6% (2,258 vs 2,139) | **241.5, 67.1%** (2,484 vs 2,158) | **+19.4 pp** |
+| seeds 31-60, per map (of 60) | TINY 1.5, SMALL 26, MEDIUM 56, GAUNTLET 41, TREASURE 33, ISLANDS 14 | TINY 56, SMALL 27.5, MEDIUM 55, GAUNTLET 59, TREASURE 29, ISLANDS 15 | TREASURE -4, MEDIUM -1, the rest up |
+| 720 games | 342.5 (47.6%) | **486.5 (67.6%)** | **+20.0 pp** |
+
+TREASURE swings by about ±8 of 60 with the seed range (see Phase 21), and over the 720 games it rose from 59 to 63.5 of 120. Side split over the 720 games: Top (0+3) 213.5 of 360, Bottom (1+2) 273 of 360. The ablations quoted above ran on intermediate builds of this phase with the same features.
+
+1v1 Score duels (6 shipped maps, seeds 1-30, both seat orders, 360 games each):
+
+| Opponent | Phase 21 | Phase 22 |
+| --- | ---: | ---: |
+| `rusher:hard` | 242.5 (67.4%) | 242.0 (67.2%) |
+| `standard:hard` | 181.5 (50.4%) | **192.0 (53.3%)** |
+| Phase 21 (knobs above) | | **189.5 (52.6%)** |
+
+Duel ablations against Standard: without the Thief guard 175.0, without the Bomber grab 187.0, without the mid-game lock 192.0 (against Phase 21: 186.5 without it, 189.5 with it).
+
+### Checks
+
+- MSVC Release with `/WX` (`ANTS_WERROR=ON`): 0 warnings. WSL GCC 13 with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Woverlength-strings -Werror`: 0 warnings, and the 100 Commander cases pass under GCC.
+- `test_ai`: 852 of 852 cases passed (943,528 assertions). New cases P22.1-P22.5 cover the knobs, the open-map Thief swarm before any theft (Workers only when no Combat Ant is near), the mid-game lock after an enemy Fire Ant dies (duel on, 2v2 only at 2, none with a Fire hat by the hill), the duel Bomber hat 16 tiles out, and SMALL 2v2's Fire Ant hunt ahead of the supply harvest click. Commander 24, 25 and 27 (Phase 20's ally assist) now pin `team_assist=1`.
+- Phase 21 identity: the Phase 21 knob values above give byte-identical scores, kills and hatches to the `0c142f4e7` binary on 18 2v2 and 18 duel matches.
+- `--replay-check --repeat 2`: 30 duels against `rusher:hard` (5 maps, seeds 1-3, rotated) and 18 TRUE 2v2 matches (`--teams 0+3`, 6 maps, seeds 1-3). Every check passed.
+- `py tools/league.py --smoke` passed (9/9 checks, including that team-only knobs are never drawn in 1v1 mutations). `tools/check_portable_paths.py` passed. LF-normalized mutant specs touching the changed files (`bot_brawl`, `library_guard`) apply cleanly.
+
+### Phase 22.1 refinement (Codex Astra, Gemini Carbon and David's review)
+
+**TL;DR** Four review fixes on top of `f9ff1c335`. The Thief guard now reads the minimap the way a human does: it meets a Thief that is walking in from 18 tiles, and a pack of two or more raiders closing from 20. A Thief that only hovers or kites 7-8 tiles out gets Combat Ants and never pulls Workers off food. Kited Bombers and Fire Ants keep their jobs, a fire-sealed gate pulls no Workers, and a Thief on our raid tile is no longer pinned on the mound with its loot. Under Fog of War, an enemy Fire Ant that walks out of sight no longer counts as killed. A duel Worker skips a Bomber hat that an enemy Combat Ant camps. In `tools/league.py`, duel mutants can no longer produce `torch_opportunist=2`. Results are flat to slightly up against the `f9ff1c335` binary: 1v1 TREASURE 33/60, equal; 2v2 Top vs Bottom 115.0/160 against 114.5.
+
+- **Approach radar (`track_approach`, `guard_hill`).** `State::radar` is a map ordered by ant id (no hash order), refreshed every look. For each visible enemy ant it keeps the Chebyshev distance to our raid tile, its tile, and whether its last step took it nearer. A sideways step, or 32 ticks without one, clears that flag. **Trigger A:** a Thief within 18 tiles that is closing, or one inside `thief_guard_radius` (+4 with loot) that carries loot or is within 4. Our bank must hold points unless the Thief carries loot. A Thief inside the radius that is not closing gets Combat Ants only. **Trigger B:** two or more enemy ants closing within 20 tiles and within 8 of each other. The target is the pack's Thief, else its closest ant. Counter: `raid_pack_guards`.
+- **Packs in teams vs duels.** The first version let enemy Workers form a pack in 2v2. On TINY 2v2 their walks to the food beside our hill fired the guard 5,587 times, pulled our Workers 9,154 times for one kill, and TINY fell from 34 to 10 of 40. In teams, enemy Workers therefore make no pack, and only a bank threat (a Thief or loot in the pack) pulls our Workers. Duels keep both. TREASURE duels, seeds 1-60 (120 games): 62 with the duel rule, 45 with the team rule, 57 without packs, 61 for `f9ff1c335`. Five other maps, seeds 1-10 (100 games): 52, 52 without packs, 53 for `f9ff1c335`.
+- **Sealed gate.** If none of the three `east_tiles` is Open or Bare (walls, bombs or rock shut them, the same test as `ThiefGuardTask`'s `gate_closed`), an empty-handed threat pulls no Worker.
+- **Specialist bait.** The Worker fallback takes only `Type::Worker`. A kited Bomber, Fire Ant, Swimmer or Thief never joins.
+- **Mound pin.** A Thief on our raid tile is awaited one tile east of the first open exit (`{t.x + 1, t.y}`, or `t` when that tile is blocked). Standing on the exit shut the hole and kept the Thief and its loot on the unattackable mound.
+- **Fog of War (`watch_torches`, `torch_opening`).** With `BotView::fog_of_war()`, a drop in the count of visible enemy Fire Ants latches nothing, and no mid-game lock is planned. Zero seen is not zero alive.
+- **Camped Bomber hat (`grab_bomber`).** A hat with an enemy Combat Ant within 2 tiles is skipped unless our own and our ally's fighters within 2 tiles match the campers' strength. Counter: `camped_hats_skipped`.
+- **`tools/league.py`.** `torch_opportunist` is now a 0/1 flag in `SPACE` and `FLAGS`. In a duel 2 acts exactly as 1, and in teams it adds the 2v2 mid-game lock that cost MEDIUM (114 to 109.5 of 120). A duel mutant of a parent carrying 2 is clamped to 1 (`DUEL_CAPS`), and `--smoke` checks it (`duel_caps_ok`). A team run can still pass 2 through `--params`.
+
+Benchmarks against the `f9ff1c335` binary (Hard, `standard:hard` opponents):
+
+| Run | `f9ff1c335` | Phase 22.1 |
+| --- | ---: | ---: |
+| 1v1 TREASURE, seeds 1-30 rotated (60 games) | 33.0 (55.0%) | 33.0 (55.0%) |
+| 1v1 TREASURE, seeds 31-60 (60 games, duel rule) | 28.0 | 29.0 |
+| 2v2 TRUE Top vs Bottom (`--teams 0+3`), TINY/SMALL/MEDIUM/TREASURE, seeds 1-20 (160 games) | 114.5 (71.6%) | **115.0 (71.9%)** |
+| per map (of 40) | TINY 34, SMALL 20, MEDIUM 39, TREASURE 21.5 | TINY 34, SMALL 20, MEDIUM 38, TREASURE 23 |
+
+Checks: `test_ai` 859 of 859 cases passed (943,565 assertions; new cases P22.6-P22.12; P22.2's Thief now walks in, since a standing unlooted Thief 7 tiles out only hovers), `league.py --smoke` 10/10, MSVC `/WX` and WSL GCC 13 (`-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Woverlength-strings -Werror`) with 0 warnings on every changed C++ file, and LF-normalized `test_mutant_specs` passed.
+
 ## Phase 21 Bomber and Fire Ant meta
 
 **TL;DR** Issue #689 teaches CommanderBot the veteran Bomber and Fire Ant game (`src/ants_ai/commander_meta.cpp`). It takes a near Bomber hat on open maps, defuses enemy bombs at its hill and on its harvest lanes, plants bombs in the middle of melees, and mines the enemy-facing outskirts of its hill without touching its own harvest lanes. In the last minutes of a match, a Fire Ant rings an enemy hill's exit with fire when that enemy has no Fire Ant near it. In **2v2 Top vs Bottom** (`--teams 0+1`, six shipped Score maps against `standard:hard`), CommanderBot rose from **58/120 (48.3%) to 63.5/120 (52.9%)** on seeds 1-10, and from **167.5/360 (46.5%) to 182.0/360 (50.6%)** on seeds 1-30. In 360-game 1v1 Score duels it is unchanged against `rusher:hard` (67.4%), up against `standard:hard` (50.0% to 50.3%), and wins 51.8% head to head against Phase 20. All features are on by default. With `bomber_meta=0,torch_lock=0`, play is byte-identical to Phase 20. A refinement pass after a two-consultant review fixed six bugs. Against Phase 20 head to head it rose from 51.8% to 53.2% (1v1). Across 720 2v2 games it went from 349.0 to 352.5, a statistical tie with a different spread over the maps (see "Phase 21 refinement" below).

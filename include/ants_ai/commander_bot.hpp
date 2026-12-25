@@ -102,6 +102,23 @@ struct CommanderParams {
     uint32_t torch_far{20};                 // an enemy Fire Ant farther than this from the hill does not count
     uint32_t torch_window_ticks{4200};      // lock only this close to the end (a wall lives 3600), 0 any time
     uint32_t torch_hunt_reach{6};           // Combat Ants strike an enemy Fire Ant this close that they outmatch, 0 never
+    // Phase 22 (#691): human-playtest fixes (commander_meta.cpp, commander_bot.cpp). Each off value plays Phase 21.
+    uint32_t thief_guard{1};                // 1: swarm an enemy Thief closing on our hill on every map, before it steals
+    uint32_t thief_guard_radius{8};         // an enemy Thief this close to our raid tile (or carrying our loot near it)
+    uint32_t thief_guard_reach{9};          // our ants this close to the Thief answer it
+    uint32_t thief_guard_workers{2};        // empty Workers pulled in when no Combat Ant is near enough, 0 never
+    uint32_t torch_opportunist{1};          // fire-lock a hill mid-game once its team lost its Fire Ant: 1 duels, 2 teams too
+    uint32_t torch_open_tick{3600};         // or, from this tick, a banking team that never had one (0: only after a loss)
+    uint32_t torch_hat_radius{8};           // no mid-game lock while a Fire hat lies this close to the enemy hill
+    uint32_t bomb_duel_near{8};             // duels: an empty Worker this close to a Bomber hat takes it, 0 never
+    uint32_t bomb_duel_far{24};             // the same hat at most this far from our hill
+    uint32_t bomb_duel_after{600};          // not before this tick: the opening's food comes first
+    uint32_t team_supply_flow{1};           // 1: 2v2 water-lane supplies no longer end the look on a harvest click
+    uint32_t team_hatch_cap{4};             // 2v2: hatch while the colony is smaller than this (Phase 21: 3)
+    // 2v2 extras that cost a pure harvest race its trips (TINY 2v2 Top vs Bottom: 1 of 60 won with them on). Phase 21: 1.
+    uint32_t team_control{0};               // 1: contest pile zones and flowers, pivot off conceded piles and escort columns
+    uint32_t team_assist{0};                // 1: free ants walk up to 10 tiles to help an ally's melee (bridged maps keep it)
+    uint32_t team_rally{0};                 // 1: hill queue and rally point clicks in team play (bridged maps keep them)
 
     static CommanderParams for_level(Level level) noexcept;
 };
@@ -147,13 +164,20 @@ struct CommanderStats {
     uint64_t team_yields{}, team_hat_yields{}, ally_defenses{}, team_regroups{}, rushes{}, rush_punishes{};
     // Phase 21: Bomber hats taken, perimeter, melee and defusal orders, lock fires and Fire Ant hunts.
     uint64_t bomber_hats{}, perimeter_bombs{}, fight_bombs{}, defusals{}, torch_locks{}, torch_hunts{};
+    // Phase 22: Thief swarms at our hill (and Workers pulled into them), Fire Ant losses seen on enemy teams,
+    // looks with a mid-game lock planned and Bomber hats a passing duel Worker took.
+    uint64_t thief_guards{}, thief_guard_workers{}, torch_kills_seen{}, torch_opportunist_plans{}, duel_bomber_grabs{};
+    // Phase 22.1: guards sent at a closing multi-ant raid pack, and Bomber hats skipped because an enemy fighter camps them.
+    uint64_t raid_pack_guards{}, camped_hats_skipped{};
     auto counters() const noexcept {
         return std::tie(peak_releases_1200, reflex_releases, retaliations, tunnel_breaks, hill_point_clicks,
                         owner_flips, goal_switches, solo_engagements, simultaneous_violations, bomber_idle, bomber_samples,
                         drown_strikes, drown_aims, idle_rejoins, playbook_switches, playbook_stalls, enemy_fires,
                         cutoff_bombs, cheerio_holds, fire_escort_waits, fire_retreats, cutoff_aborts,
                         team_yields, team_hat_yields, ally_defenses, team_regroups, rushes, rush_punishes,
-                        bomber_hats, perimeter_bombs, fight_bombs, defusals, torch_locks, torch_hunts);
+                        bomber_hats, perimeter_bombs, fight_bombs, defusals, torch_locks, torch_hunts,
+                        thief_guards, thief_guard_workers, torch_kills_seen, torch_opportunist_plans, duel_bomber_grabs,
+                        raid_pack_guards, camped_hats_skipped);
     }
 };
 

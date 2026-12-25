@@ -1,5 +1,6 @@
 #pragma once
 #include <deque>
+#include <map>
 #include <set>
 
 #include "ants_ai/commander_bot.hpp"
@@ -25,7 +26,7 @@ struct CommanderBot::State {
     using Tile = sim::TileCoord;
     using Type = sim::AntType;
     enum class Role { Economy, Assault, Thief, Fire, Bomber, Swimmer, Expedition, Ferry, Link, Recruit, Vault, Escort };
-    enum class Action { Harvest, GoToSite, Plant, Return, Raid, Bridge, Extinguish, Ignite, Heal };
+    enum class Action { Harvest, GoToSite, Plant, Return, Raid, Bridge, Extinguish, Ignite, Heal, Guard };
     struct Member {
         Role role{Role::Economy};
         Action action{Action::Harvest};
@@ -225,6 +226,7 @@ struct CommanderBot::State {
     } aim;
     Tile drown_stand(const BotView& v, const AntView& a, const AntView& e) const;
     bool drown(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters);
+    std::vector<const AntView*> drown_fighters(const BotView& v);
 
     // Phase 18: adaptive playbooks (commander_playbooks.cpp) and their sites (commander_routes.cpp).
     Playbook book{Playbook::Raid};
@@ -299,6 +301,21 @@ struct CommanderBot::State {
     bool locking{};
     Tile lock_guard{-1, -1};              // where an enemy Combat Ant would guard the active lock
     uint64_t next_perimeter{}, fight_bomb_after{}, torch_hunt_after{};
+
+    // Phase 22 (#691): human-playtest fixes (commander_meta.cpp).
+    bool guard_hill(const BotView& v, Orders& out);
+    void watch_torches(const BotView& v);
+    bool torch_opening(const BotView& v, uint8_t enemy) const;
+    bool grab_bomber(const BotView& v, Orders& out);
+    std::array<uint8_t, sim::MAX_PLAYERS> enemy_torches{};   // the enemy team's living Fire Ants at the last look
+    std::array<bool, sim::MAX_PLAYERS> torch_lost{};         // we saw that team lose a Fire Ant
+    uint64_t guard_after{};
+    // Phase 22.1: the minimap approach radar. Every visible enemy ant's Chebyshev distance to our raid tile at the last
+    // look, keyed by ant id (an ordered map: the iteration order never depends on a hash). `closing` holds while the
+    // ant's last move took it nearer; an ant that has not moved for kStillTicks counts as hovering.
+    struct Closing { int32_t d{}; Tile tile{-1, -1}; bool closing{}; uint64_t moved{}; };
+    std::map<uint32_t, Closing> radar;
+    void track_approach(const BotView& v, Tile raid_tile);
 };
 
 }  // namespace ants::ai

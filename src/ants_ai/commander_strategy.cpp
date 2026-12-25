@@ -95,6 +95,22 @@ constexpr CommanderKnob kKnobs[] = {
     {"torch_far", &P::torch_far, 200},
     {"torch_window_ticks", &P::torch_window_ticks, 100000},
     {"torch_hunt_reach", &P::torch_hunt_reach, 20},
+    // Phase 22 human-playtest fixes.
+    {"thief_guard", &P::thief_guard, 1},
+    {"thief_guard_radius", &P::thief_guard_radius, 30},
+    {"thief_guard_reach", &P::thief_guard_reach, 30},
+    {"thief_guard_workers", &P::thief_guard_workers, 5},
+    {"torch_opportunist", &P::torch_opportunist, 2},
+    {"torch_open_tick", &P::torch_open_tick, 100000},
+    {"torch_hat_radius", &P::torch_hat_radius, 40},
+    {"bomb_duel_near", &P::bomb_duel_near, 40},
+    {"bomb_duel_far", &P::bomb_duel_far, 200},
+    {"bomb_duel_after", &P::bomb_duel_after, 100000},
+    {"team_supply_flow", &P::team_supply_flow, 1},
+    {"team_hatch_cap", &P::team_hatch_cap, 8},
+    {"team_control", &P::team_control, 1},
+    {"team_assist", &P::team_assist, 1},
+    {"team_rally", &P::team_rally, 1},
 };
 
 constexpr const char* kStyleNames[] = {"auto", "balanced", "raider", "eco", "powerup", "siege", "thief"};

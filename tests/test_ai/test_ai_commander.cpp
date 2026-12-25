@@ -19,6 +19,13 @@ using namespace ants::ai;
 using namespace b41;
 
 namespace {
+// Phase 20's ally assist (Commander 24, 25 and 27). Phase 22 turned it off by default (team_assist).
+std::unique_ptr<CommanderBot> assisting_commander() {
+    auto p = CommanderParams::for_level(Level::Hard);
+    p.team_assist = 1;
+    return std::make_unique<CommanderBot>(Level::Hard, CommanderStyle::Auto, p);
+}
+
 struct CounterFight {
     sim::SimulationEngine world;
     AntLedger ledger;
@@ -1040,7 +1047,7 @@ void run_commander_tests() {
         sim.spawn_unit(2, sim::AntType::Worker, {18, 10});
         sim.spawn_unit(1, sim::AntType::Worker, {20, 10});
         sim.spawn_unit(3, sim::AntType::Worker, {21, 11});
-        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        Rig rig(sim, 0, Level::Hard, assisting_commander(), 1, 1);
         rig.tick();
         ASSERT_TRUE(rig.proposed.size() == 1);
         const auto& order = rig.proposed.front().second;
@@ -1056,7 +1063,7 @@ void run_commander_tests() {
             sim.set_player_score(2, 500);
             sim.spawn_unit(0, fire ? sim::AntType::Fire : sim::AntType::Worker, {9, 52});
             sim.spawn_unit(1, sim::AntType::Thief, {16, 52});
-            Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+            Rig rig(sim, 0, Level::Hard, assisting_commander(), 1, 1);
             rig.tick();
             ASSERT_TRUE(rig.proposed.size() == 1);
             const auto& order = rig.proposed.front().second;
@@ -1091,7 +1098,7 @@ void run_commander_tests() {
         sim.set_player_score(2, 500);
         sim.spawn_unit(0, sim::AntType::Worker, {12, 52});
         sim.spawn_unit(1, sim::AntType::Thief, {7, 52});
-        Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard), 1, 1);
+        Rig rig(sim, 0, Level::Hard, assisting_commander(), 1, 1);
         rig.tick();
         ASSERT_TRUE(rig.proposed.size() == 1);
         const auto& order = rig.proposed.front().second;
