@@ -26,6 +26,8 @@
     "chase_timeout_ticks": 160,
     "retaliate_ticks": 0,
     "drown_aim_tiles": 1,
-    "rejoin_reach": 8
+    "rejoin_reach": 8,
+    "midfield_first": 1,
+    "midfield_rate_percent": 50
   }
 }

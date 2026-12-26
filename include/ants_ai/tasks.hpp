@@ -294,6 +294,9 @@ public:
     /// At most this many ants of the task are sent to the pile (the island task: two ants that meet head-on on a one-wide bridge stop for good, so a pile over a bridge gets one ant at a
     /// time); a pile that is not in the map has no limit of its own. Replaced at every look by the bot, empty by default
     void set_pile_limits(const std::map<uint32_t, uint32_t>& limits) { limits_ = limits; }
+    /// (Commander Phase 24, #703) piles that go before every other pile, whatever their tier (the midfield food that the rival also eats); the rest keep their order after them. An
+    /// ordering only: a priority pile that is full, limited or excluded for an ant leaves the ant to the next pile at the same look. Replaced at every look by the bot, empty by default
+    void set_priority_piles(const std::set<uint32_t>& piles) { priority_ = piles; }
     /// The map as it is now is asked again at the next look, not after reask_ticks (the island task finished a bridge)
     void reask_soon() noexcept { next_reask_ = 0; }
     /// The pile that the ant works at for this task (its order is pending, on its way or at work, the engine's harvest loop included); false when it has none: the island task asks
@@ -358,6 +361,7 @@ private:
     std::map<uint32_t, uint64_t> black_;     // pile index -> the tick until which it is left alone
     std::set<uint32_t> closed_;              // piles that are not sent to now (set_closed_piles)
     std::map<uint32_t, uint32_t> limits_;    // pile index -> the most ants sent to it (set_pile_limits)
+    std::set<uint32_t> priority_;            // (set_priority_piles) piles that go first
     std::map<std::pair<uint32_t, uint32_t>, uint64_t> excluded_;   // (ant id, pile index) -> the tick until which the ant is not sent to the pile
     std::map<uint32_t, std::map<uint32_t, uint64_t>> failers_;     // pile index -> the ants whose orders to it failed lately, and when
     std::map<uint32_t, Watch> watch_;        // ordered ants that walk or wait for a path: the watchdog's memory

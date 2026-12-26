@@ -175,6 +175,10 @@ SPACE = {
     "base_bomb_count": (1, 4, 1),
     "base_bomb_guard": (3, 12, 1),
     "base_bomb_reach": (10, 60, 5),
+    # Phase 24 (#703): contested-midfield-first harvesting. 1 acts only with an ally and 2 adds duels, so they are
+    # TEAM_ONLY too: 2 lost TREASURE duels to Standard (25 -> 20 of 40, docs/COMMANDER_BOT.md).
+    "midfield_first": (0, 2, 1),
+    "midfield_rate_percent": (20, 100, 10),
 }
 # On/off switches: a mutation flips them (15% of the times one is drawn) instead of stepping.
 # cheerio_reserve, team_control, team_assist and team_rally were removed (#701): their non-default play lost.
@@ -196,12 +200,13 @@ GATED_BY = {
 
 # Knobs that only act with an ally. Every league match is a 1v1 duel, so mutating one is a no-op that wastes the child
 # (about 12% of draws before Phase 21's refinement). They stay in SPACE, FLAGS and --params so a team run can set them.
-TEAM_ONLY = ("team_", "bomb_hat_reach", "combat_", "base_bomb")
+TEAM_ONLY = ("team_", "bomb_hat_reach", "combat_", "base_bomb", "midfield_")
 
 
 # The largest value a 1v1 mutant may carry: torch_opportunist=2 only adds the losing 2v2 lock (#691), and
-# combat_harvest=2 / base_bomb=2 switch the Phase 23 2v2 features on in duels, where TREASURE lost (#699).
-DUEL_CAPS = {"torch_opportunist": 1, "combat_harvest": 1, "base_bomb": 1}
+# combat_harvest=2 / base_bomb=2 switch the Phase 23 2v2 features on in duels, where TREASURE lost (#699), and
+# midfield_first=2 does the same for Phase 24's midfield-first harvest (#703).
+DUEL_CAPS = {"torch_opportunist": 1, "combat_harvest": 1, "base_bomb": 1, "midfield_first": 1}
 
 
 def duel_keys() -> list:
@@ -740,11 +745,11 @@ def mutation_gates_ok() -> bool:
 
 
 def duel_caps_ok() -> bool:
-    """No duel mutant carries torch_opportunist, combat_harvest or base_bomb > 1, whether its parent had 0, 1 or a
-    team run's 2 (#691, #699)."""
+    """No duel mutant carries torch_opportunist, combat_harvest, base_bomb or midfield_first > 1, whether its parent
+    had 0, 1 or a team run's 2 (#691, #699, #703)."""
     if SPACE["torch_opportunist"][1] != 1 or "torch_opportunist" not in FLAGS:
         return False
-    for key in ("torch_opportunist", "combat_harvest", "base_bomb"):
+    for key in ("torch_opportunist", "combat_harvest", "base_bomb", "midfield_first"):
         if DUEL_CAPS.get(key) != 1:
             return False
         for start in (0, 1, 2):
@@ -792,7 +797,7 @@ def run_smoke(args) -> int:
             "docs block written": DOC_BEGIN in doc.read_text(encoding="utf-8", errors="surrogateescape"),
             "report written": (out / "report.md").is_file(),
             "gated knob mutations switch playbooks / cheerio_situational on, never draw team-only knobs": mutation_gates_ok(),
-            "duel mutants never carry torch_opportunist, combat_harvest or base_bomb > 1": duel_caps_ok(),
+            "duel mutants never carry torch_opportunist, combat_harvest, base_bomb or midfield_first > 1": duel_caps_ok(),
             "legacy HoF JSONs with retired #701 knobs at 0 load cleanly and reject nonzero": retired_hof_compat_ok(arena.defaults()),
         }
     elapsed = time.monotonic() - start

@@ -77,7 +77,7 @@ For horizontal stateless scaling (`ants` + `ants-img` replicas behind a reverse 
 docker compose -f docker-compose.stack.yml -f docker-compose.scale.yml up -d
 ```
 
-Optional operator features include external MariaDB TLS storage (`ANTS_DB_HOST`), Map Maker AI keys (`ANTS_HUB_AI_KEYS=on`), multi-shard aggregation (`ANTS_SERVER_SHARDS`), and the Owner-only Discord MCP/REST bridge (`ANTS_DISCORD_BRIDGE`). See [Self-hosting with Docker](docs/BUILD_AND_RUN_DOCKER.md), [Load balancing and scaling](docs/LOAD_BALANCING.md), and [The dedicated server](docs/SERVER.md).
+Optional operator features include external MariaDB TLS storage (`ANTS_DB_HOST`), Map Maker AI keys (`ANTS_HUB_AI_KEYS=on`), multi-shard aggregation (`ANTS_SERVER_SHARDS`), and the Owner-only Discord MCP/REST bridge (`ANTS_DISCORD_BRIDGE`). See [Self-hosting with Docker](docs/BUILD_AND_RUN_DOCKER.md), [Load balancing and scaling](docs/LOAD_BALANCING.md), [Turnstile](docs/TURNSTILE.md), and [The dedicated server](docs/SERVER.md).
 
 ---
 

@@ -442,6 +442,14 @@ struct CommanderBot::State {
     bool contest_held(const BotView& v, uint32_t ant) const;     // contest_harvest backs off this ant for now
     Tile base_target{-1, -1};                                    // the site the Bomber walks to
     uint64_t base_hold_until{};                                  // no base mine until then after an abort
+
+    // Phase 24 (#703): contested-midfield-first harvesting (commander_midfield.cpp).
+    struct PileForces { int64_t prey{}, guards{}, ours{}; };     // enemy non-fighters (carriers twice), enemy and own+ally Combat Ants
+    PileForces pile_forces(const BotView& v, Tile anchor, int32_t radius, uint32_t skip) const;   // shared with contest_pile
+    bool midfield_on(const BotView& v) const;                    // the knob's seats, Score play on open land, the crew hatched
+    bool midfield_hot(const BotView& v, const PileView& p) const;   // more enemy Combat Ants than our escorts at the pile
+    void midfield(const BotView& v);                             // HarvestTask's priority piles and hot-pile limits
+    bool midfield_applied{};                                     // the last look set them (an off look restores assess_food's)
 };
 
 }  // namespace ants::ai
