@@ -328,6 +328,9 @@ struct CommanderBot::State {
     std::map<uint32_t, std::pair<uint32_t, uint64_t>> forage;   // the contested pile we sent a Combat Ant to, and when it may move again
     Tile base_site(const BotView& v, const AntView& a, uint8_t& enemy) const;
     bool base_abort(const BotView& v, Orders& out);
+    bool base_threat(const BotView& v, Tile t) const;            // Phase 23.1: an enemy Combat/Fire Ant or a crowd of 3 near t
+    std::map<uint32_t, uint64_t> contest_skip;                   // Phase 23.1: Combat Ants contest_harvest could not click, until
+    bool contest_held(const BotView& v, uint32_t ant) const;     // contest_harvest backs off this ant for now
     Tile base_target{-1, -1};                                    // the site the Bomber walks to
     uint64_t base_hold_until{};                                  // no base mine until then after an abort
 };

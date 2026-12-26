@@ -209,4 +209,243 @@ void run_commander_p23_tests() {
         ASSERT_TRUE(home);
         ASSERT_TRUE(rig.as<CommanderBot>().stats().base_bomb_aborts == 1);
     } TEST_END();
+    TEST_CASE("Commander P23.6 Phase 23.1: a carrier marks only the pile it walks from as worked, not every pile on the map") {
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        add_pile(sim, 20, 40, 200, 10);
+        add_pile(sim, 40, 40, 200, 10);
+        const auto carrier = sim.spawn_unit(1, sim::AntType::Worker, {40, 45});
+        sim.get_unit(carrier).holding = 1;
+        sim.tick();
+        const MapInfo map(sim);
+        const BotView v = BotView::build(sim, 0, &map);
+        ASSERT_TRUE((commander_pile_worked(v, 1, {40, 40})));     // the carrier 5 tiles from its pile
+        ASSERT_TRUE((!commander_pile_worked(v, 1, {20, 40})));    // Phase 23: true (any carrier on the map)
+        ASSERT_TRUE((!commander_pile_worked(v, 2, {40, 40})));    // another team's pile
+        sim.spawn_unit(1, sim::AntType::Worker, {23, 40});      // an empty-handed ant 3 tiles out works it
+        sim.tick();
+        const BotView w = BotView::build(sim, 0, &map);
+        ASSERT_TRUE((commander_pile_worked(w, 1, {20, 40})));
+    } TEST_END();
+
+    TEST_CASE("Commander P23.7 Phase 23.1: enemy Fire Ants and a crowd of three threaten a base-mine walk, carriers and allies do not") {
+        // scene 0: an enemy Fire Ant. 1: two enemy Workers. 2: three. 3: three carrying food home. 4: an allied Combat Ant.
+        // 5: an enemy Combat Ant one tile past the guard.
+        for (int scene = 0; scene < 6; ++scene) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.form_alliance(0, 3);
+            add_pile(sim, 12, 14, 200, 10);
+            sim.spawn_unit(0, sim::AntType::Bomber, {30, 30});
+            if (scene == 0) sim.spawn_unit(1, sim::AntType::Fire, {34, 30});
+            if (scene >= 1 && scene <= 3) {
+                for (int i = 0; i < (scene == 1 ? 2 : 3); ++i) {
+                    const auto id = sim.spawn_unit(1, sim::AntType::Worker, {33, 28 + 2 * i});
+                    if (scene == 3) sim.get_unit(id).holding = 1;
+                }
+            }
+            if (scene == 4) sim.spawn_unit(3, sim::AntType::Combat, {32, 30});
+            if (scene == 5) sim.spawn_unit(1, sim::AntType::Combat, {37, 30});
+            sim.tick();
+            const MapInfo map(sim);
+            const BotView v = BotView::build(sim, 0, &map);
+            ASSERT_TRUE((commander_base_threat(v, {30, 30}, 6) == (scene == 0 || scene == 2)));
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P23.8 Phase 23.1: a guarded far doorway stops the Bomber to harvest, a threat at the Bomber sends it home even below three ants") {
+        // The P23.5 walk. 0: an enemy Combat Ant turns up at their doorway, far from our Bomber: a Stop, no walk home, and
+        // the Bomber goes back to food. 1: our colony drops to two ants mid-walk (bomber_free fails), then an enemy Combat
+        // Ant closes on the Bomber: it still turns home (Phase 23: base_abort sat behind bomber_free).
+        for (int scene = 0; scene < 2; ++scene) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.form_alliance(0, 3);
+            add_pile(sim, 12, 14, 400, 10);
+            add_pile(sim, 50, 24, 400, 10);
+            add_pile(sim, 30, 16, 400, 10);
+            const auto bomber = sim.spawn_unit(0, sim::AntType::Bomber, {30, 10});
+            std::vector<uint32_t> workers;
+            for (int x : {6, 7}) workers.push_back(sim.spawn_unit(0, sim::AntType::Worker, {x, 10}));
+            sim.spawn_unit(1, sim::AntType::Worker, {50, 18});
+            Rig rig(sim, 0, Level::Hard, p23_commander({{"bomb_perimeter", 0}, {"torch_lock", 0}, {"thief_guard", 0}, {"combat_harvest", 0}}), 1, 1);
+            const auto& their = rig.map().hill(1);
+            bool sent = false;
+            for (int i = 0; i < 200 && !sent; ++i) {
+                rig.tick();
+                for (const auto& e : rig.proposed) {
+                    const auto& c = e.second;
+                    sent = sent || (c.type == CommandType::GroupSpecial && c.ants == std::vector<uint32_t>{bomber} &&
+                        std::any_of(their.starts.begin(), their.starts.end(), [&](TileCoord st) { return st.chebyshev_dist({c.tile_x, c.tile_y}) <= 3; }));
+                }
+            }
+            ASSERT_TRUE((sent));
+            rig.run(10);
+            const auto* b = snapshot_of(sim, bomber);
+            ASSERT_TRUE((b != nullptr && TileCoord{b->tile_x, b->tile_y}.chebyshev_dist(their.entrance) > 12));
+            if (scene == 0) {
+                sim.spawn_unit(1, sim::AntType::Combat, {their.entrance.x, std::min(their.entrance.y + 3, 59)});
+            } else {
+                sim.kill_unit(workers[0]);
+                rig.run(2);
+                sim.spawn_unit(1, sim::AntType::Combat, {std::min(b->tile_x + 3, 59), b->tile_y});
+            }
+            const size_t before = rig.proposed.size();
+            bool home = false, stopped = false;
+            for (int i = 0; i < 30 && !home && !stopped; ++i) {
+                rig.tick();
+                for (size_t k = before; k < rig.proposed.size(); ++k) {
+                    const auto& c = rig.proposed[k].second;
+                    if (c.ants != std::vector<uint32_t>{bomber}) continue;
+                    home = home || (c.type == CommandType::GroupMove && TileCoord{c.tile_x, c.tile_y}.chebyshev_dist(rig.map().hill(0).entrance) <= 4);
+                    stopped = stopped || c.type == CommandType::Stop;
+                }
+            }
+            const auto& stats = rig.as<CommanderBot>().stats();
+            if (scene == 0) {
+                ASSERT_TRUE(stopped && !home);
+                ASSERT_TRUE(stats.base_bomb_redirects == 1 && stats.base_bomb_aborts == 0);
+                bool fed = false;
+                for (int i = 0; i < 600 && !fed; ++i) {
+                    rig.tick();
+                    fed = holds_food(sim, bomber);
+                }
+                ASSERT_TRUE(fed);
+            } else {
+                ASSERT_TRUE(home && !stopped);
+                ASSERT_TRUE(stats.base_bomb_aborts == 1);
+            }
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P23.9 Phase 23.1: under Fog of War the Bomber never walks to a shrouded enemy doorway") {
+        // Our Bomber beside a pile the enemy reaches through its doorway, 14 tiles from their hill. 0: fog off: sent to
+        // the doorway. 1: fog on (the doorway out of every ant's sight): never.
+        for (int scene = 0; scene < 2; ++scene) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.set_fog_of_war_enabled(scene == 1);
+            sim.form_alliance(0, 3);
+            add_pile(sim, 12, 14, 400, 10);
+            add_pile(sim, 40, 12, 400, 10);         // in the Bomber's sight; their doorway (14 tiles off) is not
+            const auto bomber = sim.spawn_unit(0, sim::AntType::Bomber, {36, 10});
+            for (int x : {6, 7}) sim.spawn_unit(0, sim::AntType::Worker, {x, 10});
+            sim.spawn_unit(1, sim::AntType::Worker, {50, 18});
+            Rig rig(sim, 0, Level::Hard, p23_commander({{"bomb_perimeter", 0}, {"torch_lock", 0}, {"thief_guard", 0}, {"combat_harvest", 0}}), 1, 1);
+            const auto& their = rig.map().hill(1);
+            bool sent = false;
+            for (int i = 0; i < 300 && !sent; ++i) {
+                rig.tick();
+                for (const auto& e : rig.proposed) {
+                    const auto& c = e.second;
+                    sent = sent || (c.type == CommandType::GroupSpecial && c.ants == std::vector<uint32_t>{bomber} &&
+                        std::any_of(their.starts.begin(), their.starts.end(), [&](TileCoord st) { return st.chebyshev_dist({c.tile_x, c.tile_y}) <= 3; }));
+                }
+            }
+            ASSERT_TRUE(sent == (scene == 0));
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P23.10 Phase 23.1: contest_harvest asks the map as it is now, and an ant it cannot click goes to HarvestTask") {
+        // A contested pile (an enemy Worker on it) that our own mines ring after the start: its tick-0 approach is
+        // walled off now (own bombs block, R7). 0: the ring: no Combat Ant is clicked into the ring, and the free
+        // Combat Ants still carry food from the open pile (Phase 23: the stale click failed and economy() held the idle
+        // ant for contest_harvest forever). 1: no ring (control): contest_harvest clicks the contested pile.
+        for (int scene = 0; scene < 2; ++scene) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.form_alliance(0, 3);
+            add_pile(sim, 12, 14, 400, 10);
+            const auto pile = add_pile(sim, 28, 10, 400, 10);
+            std::vector<uint32_t> fighters;
+            for (int x : {9, 10}) fighters.push_back(sim.spawn_unit(0, sim::AntType::Combat, {x, 12}));
+            sim.spawn_unit(0, sim::AntType::Worker, {7, 10});
+            sim.spawn_unit(1, sim::AntType::Worker, {31, 13});
+            Rig rig(sim, 0, Level::Hard, p23_commander({{"bomber_meta", 0}, {"torch_lock", 0}, {"thief_guard", 0}}), 1, 1);
+            const auto index = static_cast<uint32_t>(pile);
+            const auto* info = rig.map().pile(index);
+            ASSERT_TRUE(info != nullptr && info->approach[0].reachable());
+            std::set<std::pair<int32_t, int32_t>> cells;
+            for (const auto& c : info->cells) cells.insert({c.x, c.y});
+            if (scene == 0) {
+                for (const auto& c : info->cells)
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            const TileCoord t{c.x + dx, c.y + dy};
+                            if (!cells.count({t.x, t.y}) && !sim.grid().has_bomb_at(t)) sim.grid_mut().place_bomb(static_cast<uint32_t>(t.x), static_cast<uint32_t>(t.y), 0);
+                        }
+            }
+            size_t seen = 0, into = 0;
+            bool carried = false;
+            for (int i = 0; i < 900 && !carried; ++i) {
+                rig.tick();
+                for (; seen < rig.proposed.size(); ++seen) {
+                    const auto& c = rig.proposed[seen].second;
+                    if (c.type != CommandType::GroupMove || c.ants.size() != 1 ||
+                        std::find(fighters.begin(), fighters.end(), c.ants.front()) == fighters.end()) continue;
+                    if (cells.count({c.tile_x, c.tile_y})) ++into;
+                }
+                for (const auto f : fighters) carried = carried || holds_food(sim, f);
+            }
+            if (scene == 0) {
+                ASSERT_TRUE(into == 0);
+                ASSERT_TRUE(carried);
+            } else {
+                ASSERT_TRUE(into > 0);
+            }
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P23.11 Phase 23.1: a hat camper never leashes a Combat Ant, and the leash pack is per fighter") {
+        // scene 0: an enemy Worker stands on a power-up 3 tiles from our two Combat Ants: they go to food, no attack on it.
+        // 1: our Combat Ants stand 30 tiles apart, each with an enemy Worker 3 tiles away: no attack names both.
+        for (int scene = 0; scene < 2; ++scene) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.form_alliance(0, 3);
+            add_pile(sim, 12, 14, 400, 10);
+            add_pile(sim, 28, 30, 400, 10);
+            std::vector<uint32_t> fighters;
+            if (scene == 0) {
+                for (int x : {20, 21}) fighters.push_back(sim.spawn_unit(0, sim::AntType::Combat, {x, 24}));
+                sim.grid_mut().place_powerup(24, 24, 1);
+                sim.spawn_unit(1, sim::AntType::Worker, {24, 24});
+            } else {
+                fighters.push_back(sim.spawn_unit(0, sim::AntType::Combat, {14, 24}));
+                fighters.push_back(sim.spawn_unit(0, sim::AntType::Combat, {44, 24}));
+                sim.spawn_unit(1, sim::AntType::Worker, {17, 24});
+                sim.spawn_unit(1, sim::AntType::Worker, {47, 24});
+            }
+            sim.spawn_unit(0, sim::AntType::Worker, {7, 10});
+            sim.spawn_unit(1, sim::AntType::Worker, {30, 32});
+            Rig rig(sim, 0, Level::Hard, p23_commander({{"bomber_meta", 0}, {"torch_lock", 0}, {"thief_guard", 0}}), 1, 1);
+            bool both = false, at_hat = false, carried = false;
+            size_t seen = 0, apart_attacks = 0;
+            for (int i = 0; i < 400; ++i) {
+                rig.tick();
+                for (const auto f : fighters) carried = carried || holds_food(sim, f);
+                // Only attacks proposed while the two fighters are still far apart (later both may meet at one pile).
+                const auto* f0 = snapshot_of(sim, fighters[0]);
+                const auto* f1 = snapshot_of(sim, fighters[1]);
+                const bool apart = f0 && f1 && TileCoord{f0->tile_x, f0->tile_y}.chebyshev_dist(TileCoord{f1->tile_x, f1->tile_y}) > 12;
+                for (; seen < rig.proposed.size(); ++seen) {
+                    const auto& c = rig.proposed[seen].second;
+                    if (c.type != CommandType::GroupAttack) continue;
+                    const auto names = [&](uint32_t id) { return std::find(c.ants.begin(), c.ants.end(), id) != c.ants.end(); };
+                    if (apart) {
+                        ++apart_attacks;
+                        both = both || (names(fighters[0]) && names(fighters[1]));
+                    }
+                    at_hat = at_hat || (TileCoord{c.tile_x, c.tile_y} == TileCoord{24, 24});
+                }
+            }
+            if (scene == 0) {
+                ASSERT_TRUE(!at_hat);
+                ASSERT_TRUE(carried);
+            } else {
+                ASSERT_TRUE(apart_attacks > 0);
+                ASSERT_TRUE(!both);
+            }
+        }
+    } TEST_END();
 }

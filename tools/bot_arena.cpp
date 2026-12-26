@@ -1356,6 +1356,7 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
                 if (c.combat_harvests) j.field("combat_harvests", c.combat_harvests);
                 if (c.base_bombs) j.field("base_bombs", c.base_bombs);
                 if (c.base_bomb_aborts) j.field("base_bomb_aborts", c.base_bomb_aborts);
+                if (c.base_bomb_redirects) j.field("base_bomb_redirects", c.base_bomb_redirects);
             }
             j.field("decisions", uint64_t{s.stats.decisions});
             j.field("intents", uint64_t{s.stats.intents});

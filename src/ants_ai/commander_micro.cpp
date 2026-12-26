@@ -745,7 +745,8 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
         if (e.team == v.ally() || !e.hp || e.state == sim::UnitState::Knockback ||
             e.state == sim::UnitState::EnteringBase || e.state == sim::UnitState::Drowning) continue;
         if (plan.goal == ColonyGoal::Defend && e.tile.chebyshev_dist(v.map()->hill(v.seat()).raid) > 14) continue;
-        if (leash && on_mound(v.grid(), e.tile)) continue;
+        // Phase 23.1: on the leash an enemy on a power-up hat (it cannot be hurt there) is no prey.
+        if (leash && (on_mound(v.grid(), e.tile) || v.powerup_at(e.tile))) continue;
         // Knockback can split the formation. Retarget from the nearest
         // available escort, giving a carrier a six-tile head start.
         int distance = 10000;
@@ -769,7 +770,10 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
     // A blow interrupts the victim. Leave moving ants on their current
     // opponents while the ready group focuses a fresh target.
     for (const auto* a : fighters) {
-        if (a->takes_orders() && (a->idle() || a->tile.chebyshev_dist(prey->tile) <= 5)) pack.push_back(a->id);
+        if (!a->takes_orders() || (!a->idle() && a->tile.chebyshev_dist(prey->tile) > 5)) continue;
+        // Phase 23.1: on the leash each fighter answers only for prey on its own leash; a mate across the map stays on food.
+        if (leash && a->tile.chebyshev_dist(prey->tile) > static_cast<int>(params.combat_leash)) continue;
+        pack.push_back(a->id);
     }
     if (pack.size() < 2) {
         // Phase 16: a ready fighter never stands while the rest of the squad works.

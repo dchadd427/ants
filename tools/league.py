@@ -199,8 +199,9 @@ GATED_BY = {
 TEAM_ONLY = ("team_", "bomb_hat_reach", "combat_", "base_bomb")
 
 
-# The largest value a 1v1 mutant may carry: torch_opportunist=2 only adds the losing 2v2 lock (#691).
-DUEL_CAPS = {"torch_opportunist": 1}
+# The largest value a 1v1 mutant may carry: torch_opportunist=2 only adds the losing 2v2 lock (#691), and
+# combat_harvest=2 / base_bomb=2 switch the Phase 23 2v2 features on in duels, where TREASURE lost (#699).
+DUEL_CAPS = {"torch_opportunist": 1, "combat_harvest": 1, "base_bomb": 1}
 
 
 def duel_keys() -> list:
@@ -723,16 +724,20 @@ def mutation_gates_ok() -> bool:
 
 
 def duel_caps_ok() -> bool:
-    """No duel mutant carries torch_opportunist > 1, whether its parent had 0, 1 or a team run's 2 (#691)."""
+    """No duel mutant carries torch_opportunist, combat_harvest or base_bomb > 1, whether its parent had 0, 1 or a
+    team run's 2 (#691, #699)."""
     if SPACE["torch_opportunist"][1] != 1 or "torch_opportunist" not in FLAGS:
         return False
-    for start in (0, 1, 2):
-        parent = {k: (0 if k in FLAGS else low) for k, (low, _high, _step) in SPACE.items()}
-        parent["torch_opportunist"] = start
-        rng, seen = random.Random(691 + start), set()
-        for _ in range(300):
-            if not 0 <= int(mutate(parent, rng, seen)["torch_opportunist"]) <= 1:
-                return False
+    for key in ("torch_opportunist", "combat_harvest", "base_bomb"):
+        if DUEL_CAPS.get(key) != 1:
+            return False
+        for start in (0, 1, 2):
+            parent = {k: (0 if k in FLAGS else low) for k, (low, _high, _step) in SPACE.items()}
+            parent[key] = start
+            rng, seen = random.Random(691 + start), set()
+            for _ in range(300):
+                if not 0 <= int(mutate(parent, rng, seen)[key]) <= 1:
+                    return False
     return True
 
 
@@ -756,7 +761,7 @@ def run_smoke(args) -> int:
             "docs block written": DOC_BEGIN in doc.read_text(encoding="utf-8", errors="surrogateescape"),
             "report written": (out / "report.md").is_file(),
             "gated knob mutations switch playbooks / cheerio_situational on, never draw team-only knobs": mutation_gates_ok(),
-            "duel mutants never carry torch_opportunist > 1": duel_caps_ok(),
+            "duel mutants never carry torch_opportunist, combat_harvest or base_bomb > 1": duel_caps_ok(),
         }
     elapsed = time.monotonic() - start
     for name, ok in checks.items():

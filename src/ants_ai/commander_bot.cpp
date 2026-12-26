@@ -868,8 +868,9 @@ void CommanderBot::State::economy(const BotView& v, Orders& out) {
         // Phase 23 (combat_harvest): a squad Combat Ant with no enemy on its leash goes to food instead of waiting.
         const bool squad_hold = m.role == Role::Assault && (contested || defend_until > v.tick());
         const bool freed = squad_hold && m.action == Action::Harvest && squad_free(v, a);
-        // An idle one bound for a contested pile waits for contest_harvest's click.
-        const bool contesting = a.idle() && contest_pile(v, a) >= 0;
+        // An idle one bound for a contested pile waits for contest_harvest's click. Phase 23.1: not one that
+        // contest_harvest could not click this look (HarvestTask takes it at once instead of leaving it idle).
+        const bool contesting = a.idle() && !contest_held(v, a.id) && contest_pile(v, a) >= 0;
         if ((repairing && m.role == Role::Fire) || m.recovering || contesting ||
             (minefield && a.hp <= GateInfo::kBombHp) || (lockout && (a.type == Type::Combat || a.type == Type::Fire || a.type == Type::Swimmer)) ||
             (pursuit && a.type == Type::Swimmer) ||

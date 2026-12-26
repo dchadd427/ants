@@ -231,9 +231,10 @@ CommanderBot::State::Tile CommanderBot::State::fight_site(const BotView& v, cons
 
 // Phase 21: our harvesting Bomber defuses, bombs a fight or mines the perimeter, in that order.
 bool CommanderBot::State::bomber_meta(const BotView& v, Orders& out) {
-    if (!bomber_free(v)) return false;
-    // Phase 23: a Bomber walking to an enemy doorway that an enemy Combat Ant closes on turns home first.
+    // Phase 23: a Bomber walking to an enemy doorway that a threat closes on gives it up first. Phase 23.1: before
+    // bomber_free, so a colony that fell below three ants mid-walk still pulls its Bomber back.
     if (params.base_bomb && base_abort(v, out)) return true;
+    if (!bomber_free(v)) return false;
     if (v.tick() >= next_perimeter || v.piles().size() != perimeter_piles) {
         plan_perimeter(v);
         perimeter_piles = v.piles().size();
@@ -856,12 +857,7 @@ CommanderBot::State::Tile CommanderBot::State::base_site(const BotView& v, const
     int64_t top = 0;
     const auto& map = *v.map();
     const auto& grid = v.grid();
-    const auto guard = static_cast<int32_t>(params.base_bomb_guard);
-    const auto fighter_near = [&](Tile t) {
-        return std::any_of(v.others().begin(), v.others().end(), [&](const AntView& o) {
-            return o.team != v.ally() && o.hp && o.type == Type::Combat && o.tile.chebyshev_dist(t) <= guard;
-        });
-    };
+    const auto fighter_near = [&](Tile t) { return base_threat(v, t); };
     const auto friend_near = [&](Tile t) {
         const auto close = [&](const AntView& o) { return o.id != a.id && o.hp && o.tile.chebyshev_dist(t) <= 1; };
         return std::any_of(v.mine().begin(), v.mine().end(), close) ||
@@ -871,6 +867,8 @@ CommanderBot::State::Tile CommanderBot::State::base_site(const BotView& v, const
         if (e == v.seat() || e == v.ally() || !v.rows()[e].present || v.rows()[e].dropped) continue;
         const auto& their = map.hill(e);
         if (!their.present || their.starts.empty()) continue;
+        // Phase 23.1: under fog a shrouded doorway may hide its guards; the Bomber never walks there blind.
+        if (v.fog_of_war() && !v.is_tile_visible(their.entrance)) continue;
         if (a.tile.chebyshev_dist(their.entrance) > static_cast<int32_t>(params.base_bomb_reach) || fighter_near(their.entrance)) continue;
         // Our Thief raids this hill: a mine at its door could throw it back onto our own bomb.
         if (std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& o) {
@@ -895,9 +893,8 @@ CommanderBot::State::Tile CommanderBot::State::base_site(const BotView& v, const
             Trip trip;
             trip.cost = theirs.beside(field, info->approach[e].click, &trip.end);
             if (trip.cost >= theirs.penalty || trip.end.x < 0) continue;
-            trip.worked = std::any_of(v.others().begin(), v.others().end(), [&](const AntView& o) {
-                return o.team == e && o.hp && (o.holding || o.carried_points || o.tile.chebyshev_dist(p.anchor) <= 3);
-            });
+            // Phase 23.1: a carrier counts for the pile it walks from (within 6 tiles), not for every pile on the map.
+            trip.worked = commander_pile_worked(v, e, p.anchor);
             trips.push_back(trip);
         }
         std::stable_sort(trips.begin(), trips.end(), [](const Trip& x, const Trip& y) { return x.cost < y.cost; });
@@ -931,26 +928,47 @@ CommanderBot::State::Tile CommanderBot::State::base_site(const BotView& v, const
     return best;
 }
 
+bool commander_pile_worked(const BotView& v, uint8_t team, Tile anchor) {
+    return std::any_of(v.others().begin(), v.others().end(), [&](const AntView& o) {
+        return o.team == team && o.hp && o.tile.chebyshev_dist(anchor) <= (o.holding || o.carried_points ? 6 : 3);
+    });
+}
+
+bool commander_base_threat(const BotView& v, Tile t, int32_t guard) {
+    int32_t crowd = 0;
+    for (const auto& o : v.others()) {
+        if (o.team == v.ally() || !o.hp || o.tile.chebyshev_dist(t) > guard) continue;
+        if (o.type == sim::AntType::Combat || o.type == sim::AntType::Fire) return true;
+        if (o.state != sim::UnitState::EnteringBase && !o.holding && !o.carried_points && ++crowd >= 3) return true;
+    }
+    return false;
+}
+
+// Phase 23.1: a threat to a base-mine walk at `t` (commander_base_threat within base_bomb_guard).
+bool CommanderBot::State::base_threat(const BotView& v, Tile t) const {
+    return commander_base_threat(v, t, static_cast<int32_t>(params.base_bomb_guard));
+}
+
 bool CommanderBot::State::base_abort(const BotView& v, Orders& out) {
     if (base_target.x < 0) return false;
-    const auto guard = static_cast<int32_t>(params.base_bomb_guard);
     for (const auto& a : v.mine()) {
         auto& m = members[a.id];
         if (a.type != Type::Bomber || m.action != Action::Plant || m.site != base_target) continue;
         if (!a.takes_orders()) return false;
-        const bool threat = std::any_of(v.others().begin(), v.others().end(), [&](const AntView& o) {
-            return o.team != v.ally() && o.hp && o.type == Type::Combat &&
-                (o.tile.chebyshev_dist(a.tile) <= guard || o.tile.chebyshev_dist(base_target) <= guard);
-        });
-        if (!threat) return false;
+        // Phase 23.1: only a threat at the Bomber itself sends it home. A far site that became guarded stops it where
+        // it stands, and HarvestTask puts it on the nearest food (no empty-handed walk back across the map).
+        const bool here = base_threat(v, a.tile);
+        if (!here && !base_threat(v, base_target)) return false;
         Orders back;
-        back.move({a.id}, queue_of(v), Priority::Urgent);
+        if (here) back.move({a.id}, queue_of(v), Priority::Urgent);
+        else back.stop({a.id}, Priority::Urgent);
         if (!issue(v, out, back.intents().front())) return false;
-        m.action = Action::Return;
-        m.retry = v.tick() + profile.reaction_delay + 60;
+        m.action = here ? Action::Return : Action::Harvest;
+        m.retry = here ? v.tick() + profile.reaction_delay + 60 : 0;
         base_target = Tile{-1, -1};
         base_hold_until = v.tick() + 600;
-        ++stats.base_bomb_aborts;
+        if (here) ++stats.base_bomb_aborts;
+        else ++stats.base_bomb_redirects;
         return true;
     }
     base_target = Tile{-1, -1};   // no Bomber walks there any more
@@ -976,8 +994,9 @@ bool CommanderBot::State::leash_on(const BotView& v) const {
 bool CommanderBot::State::leashed(const BotView& v, const AntView& a) const {
     const auto leash = static_cast<int32_t>(params.combat_leash);
     return std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
+        // Phase 23.1: an enemy on a power-up hat cannot be hurt; it never holds a Combat Ant off food.
         return e.team != v.ally() && e.hp && e.state != sim::UnitState::EnteringBase && !on_mound(v.grid(), e.tile) &&
-            e.tile.chebyshev_dist(a.tile) <= leash;
+            !v.powerup_at(e.tile) && e.tile.chebyshev_dist(a.tile) <= leash;
     });
 }
 
@@ -1032,18 +1051,25 @@ int32_t CommanderBot::State::contest_pile(const BotView& v, const AntView& a) co
     return best;
 }
 
+bool CommanderBot::State::contest_held(const BotView& v, uint32_t ant) const {
+    const auto it = contest_skip.find(ant);
+    return it != contest_skip.end() && v.tick() < it->second;
+}
+
 // Phase 23: a free Combat Ant is sent to the contested pile; with none, HarvestTask takes it like a Worker. One already
 // looping on a quiet pile is sent over too (at most every 200 ticks): the engine's harvest loop never makes it idle.
 bool CommanderBot::State::contest_harvest(const BotView& v, Orders& out) {
     if (!leash_on(v)) return false;
     for (auto it = forage.begin(); it != forage.end();)
         it = std::none_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) { return a.id == it->first; }) ? forage.erase(it) : std::next(it);
+    for (auto it = contest_skip.begin(); it != contest_skip.end();)
+        it = v.tick() >= it->second ? contest_skip.erase(it) : std::next(it);
     for (const auto& a : v.mine()) {
         if (v.has_pending_path(a.id) || !a.takes_orders()) continue;
         const bool idle = a.idle();
         if (!idle && a.state != sim::UnitState::Walking) continue;
         auto& m = members[a.id];
-        if (v.tick() < m.retry) continue;
+        if (v.tick() < m.retry || contest_held(v, a.id)) continue;
         const auto pile = contest_pile(v, a);
         if (pile < 0) continue;
         const auto index = static_cast<uint32_t>(pile);
@@ -1057,9 +1083,22 @@ bool CommanderBot::State::contest_harvest(const BotView& v, Orders& out) {
             if (known != forage.end() && (known->second.first == index || v.tick() < known->second.second)) continue;
             if (harvest.assigned_pile(a.id, assigned) && assigned == index) continue;
         }
+        // Phase 23.1: a shrunk pile, a fire wall or a bomb may have moved the tick-0 click (a footprint cell no longer
+        // food, or a cell behind a blocker): ask the map as it is now.
+        Tile click = info->approach[v.seat()].click;
+        const auto live = std::find_if(v.piles().begin(), v.piles().end(), [&](const PileView& p) { return p.index == index; });
+        if (live != v.piles().end() && (live->remaining < info->units || !v.fire_walls().empty() || !v.bombs().empty())) {
+            const auto now = v.map()->approach_now(v.grid(), v.seat(), index, v.walk_context());
+            click = now.reachable() ? now.click : Tile{-1, -1};
+        }
         Orders work;
-        work.move({a.id}, info->approach[v.seat()].click);
-        if (!issue(v, out, work.intents().front())) continue;
+        if (click.x >= 0 && !v.grid().has_powerup_at(click)) work.move({a.id}, click);
+        if (work.intents().empty() || !issue(v, out, work.intents().front())) {
+            // No click this look: HarvestTask takes the ant at once (economy() stops holding it for us).
+            contest_skip[a.id] = v.tick() + 40;
+            continue;
+        }
+        contest_skip.erase(a.id);
         m.retry = v.tick() + 40;
         forage[a.id] = {index, v.tick() + 200};
         ++stats.combat_harvests;
