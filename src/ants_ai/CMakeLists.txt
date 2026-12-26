@@ -2,14 +2,30 @@
 # uses. They depend on the simulation only: no SDL, no sockets, no threads, no clock, so the library builds for the web too.
 add_library(ants_ai STATIC
     bot.cpp
+    # CommanderBot (docs/COMMANDER_BOT.md): one single-purpose module per job (Issue #701).
     commander_bot.cpp
+    commander_steps.cpp
+    commander_steps_open.cpp
+    commander_steps_bridged.cpp
+    commander_threats.cpp
+    commander_economy.cpp
+    commander_dispatch.cpp
     commander_strategy.cpp
-    commander_micro.cpp
+    commander_reflex.cpp
+    commander_squad.cpp
+    commander_drown.cpp
+    commander_support.cpp
+    commander_roles.cpp
     commander_vault.cpp
     commander_routes.cpp
     commander_playbooks.cpp
     commander_team.cpp
-    commander_meta.cpp
+    commander_bomber.cpp
+    commander_bomb_sites.cpp
+    commander_base_bomb.cpp
+    commander_torch.cpp
+    commander_thief_guard.cpp
+    commander_combat_food.cpp
     bot_trace.cpp
     bot_view.cpp
     fog_memory.cpp

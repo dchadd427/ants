@@ -27,14 +27,42 @@ struct CommanderBot::State {
     using Type = sim::AntType;
     enum class Role { Economy, Assault, Thief, Fire, Bomber, Swimmer, Expedition, Ferry, Link, Recruit, Vault, Escort };
     enum class Action { Harvest, GoToSite, Plant, Return, Raid, Bridge, Extinguish, Ignite, Heal, Guard };
+    // Issue #701: who commands an ant at the harvest step of a look (economy()). Exactly one owner per ant: Harvest
+    // lets HarvestTask click it; every other owner reserves it from the harvest (the first matching reason wins).
+    enum class Owner : uint8_t {
+        Harvest,    // HarvestTask may click it
+        Task,       // a ledger task (raid, vault, island crew...) owns it: its role differs from its assignment
+        Carrier,    // carrying food: the doorway and HarvestTask bank it
+        Repair,     // a Fire Ant keeping our wall
+        Recovery,   // a hurt fighter walking home to heal
+        Contest,    // an idle food fighter waiting for contest_harvest's click
+        MineSafe,   // too weak to walk a minefield
+        Lockout,    // a decisive endgame while we lead: fighters, Fire Ants and Swimmers hold the enemy out
+        Pursuit,    // a decisive endgame while we trail: Swimmers are held for the chase
+        Squad,      // the squad keeps it (contested map or Defend) and the leash has not freed it
+        Escort,     // a Fire Ant's escort
+        Order,      // busy with its own order (plant, ignite, raid, heal, guard...)
+        Fetch,      // walking to a token for a long haul or a crossing
+    };
     struct Member {
         Role role{Role::Economy};
         Action action{Action::Harvest};
+        Owner owner{Owner::Harvest};   // set at each harvest step
         Tile site{-1, -1};
         uint64_t retry{}, idle_since{}, role_since{};
         bool waiting{}, heal_bite{}, recovering{};
         bool playbook{};   // the cast serves the Phase 18 burn or cut site
         int retreat_hp{};
+        // Issue #701: per-ant memory that lived in State-level maps keyed by ant id. It dies with the Member and,
+        // like those maps, survives a role change (allocate() keeps it across `m = Member{}`).
+        struct Memory {
+            Tile snack{-1, -1};            // the Cheerio pile a heal bite walked to (keep_reserve stops the loop back)
+            uint64_t peel_until{};         // Phase 23: the leash just sent this Combat Ant at an enemy, until
+            uint64_t contest_skip_until{}; // Phase 23.1: contest_harvest could not click it, until
+            bool foraging{};               // Phase 23: contest_harvest sent it to forage_pile
+            uint32_t forage_pile{};
+            uint64_t forage_until{};       // ... and it may be sent elsewhere from then on
+        } memory;
     };
     struct Budget {
         size_t fighters{}, thieves{}, fire{}, bombers{}, swimmers{}, escorts{};
@@ -61,7 +89,7 @@ struct CommanderBot::State {
     std::map<uint32_t, uint32_t> limits;
     bool race_reserves{};
     Tile escort{-1, -1}, fallback{-1, -1};
-    uint64_t contest_after{}, assist_after{};
+    uint64_t assist_after{};
     bool water{};
     bool joint_opening(const BotView& v, Orders& out);
     bool assist(const BotView& v, Orders& out);
@@ -87,7 +115,6 @@ struct CommanderBot::State {
     bool scarce{}, lockout{}, pursuit{};
     uint8_t leader{sim::MAX_PLAYERS};
     void assess_food(const BotView& v);
-    bool control(const BotView& v, Orders& out);
     bool finish(const BotView& v, Orders& out);
     CommanderPlan plan;
     CommanderStats stats;
@@ -213,12 +240,97 @@ struct CommanderBot::State {
     bool pickup(const BotView& v, Orders& out);
     bool dispatch_task(Task& task, const BotView& v, Orders& out);
     void economy(const BotView& v, Orders& out);
+    static HarvestTask::Params harvesting();   // HarvestTask's CommanderBot settings
+    Owner harvest_owner(const BotView& v, const AntView& a, const Member& m) const;   // economy()'s one owner per ant
+
+    // ---- Issue #701: the look's shared enemy snapshot (commander_threats.cpp) ----
+    // The enemy ants (not ours, not the ally's) in v.others() order, filtered once per look at the top of run().
+    // The snapshot checks that it belongs to this very view and tick, and refreshes itself if not.
+    enum ThreatFilter : uint8_t {
+        kAnyEnemy = 0,
+        kFighters = 1,       // Combat Ants only
+        kSkipHats = 2,       // not one standing on a power-up hat (it cannot be hurt there)
+        kSkipEntering = 4,   // not one walking into its hill
+        kSkipMound = 8,      // not one on a hill mound (a mound cannot be attacked)
+        kTargetable = kSkipHats | kSkipEntering | kSkipMound,
+    };
+    struct Threats {
+        std::vector<const AntView*> enemies;
+        const BotView* view{};
+        const AntView* data{};
+        size_t count{};
+        uint64_t tick{};
+    };
+    mutable Threats threats;
+    void look_threats(const BotView& v) const;
+    const std::vector<const AntView*>& enemies(const BotView& v) const;
+    bool threat_ok(const BotView& v, const AntView& e, uint8_t filter) const;
+    bool enemy_near(const BotView& v, Tile t, int32_t radius, uint8_t filter = kAnyEnemy) const;
+    template <class Pred> bool any_enemy(const BotView& v, Pred pred) const {
+        for (const AntView* e : enemies(v)) if (pred(*e)) return true;
+        return false;
+    }
+
+    // ---- Issue #701: State::run()'s explicit priority table (commander_steps.cpp) ----
+    // Each step either ends the look (true: it issued the look's click, or it owns the rest of the look) or passes
+    // to the next step (false). The tables list the steps in priority order.
+    using Step = bool (State::*)(const BotView&, Orders&);
+    struct StepRow { const char* name; Step step; };
+    bool run_steps(const StepRow* rows, size_t count, const BotView& v, Orders& out);
+    bool step_heal(const BotView& v, Orders& out);
+    bool step_lost_target(const BotView& v, Orders& out);
+    bool step_brawl(const BotView& v, Orders& out);
+    bool step_hop(const BotView& v, Orders& out);
+    bool step_repair_first(const BotView& v, Orders& out);
+    bool step_escort_pickup(const BotView& v, Orders& out);
+    bool step_repair(const BotView& v, Orders& out);
+    bool step_reflexes(const BotView& v, Orders& out);
+    bool step_punish_rush(const BotView& v, Orders& out);
+    bool step_guard_hill(const BotView& v, Orders& out);
+    bool step_claim_adjacent(const BotView& v, Orders& out);
+    bool step_team_support(const BotView& v, Orders& out);
+    bool step_ally_defense(const BotView& v, Orders& out);
+    bool step_assist(const BotView& v, Orders& out);
+    bool step_breakout(const BotView& v, Orders& out);
+    bool step_pilot_hold(const BotView& v, Orders& out);
+    bool step_clear_bridge(const BotView& v, Orders& out);
+    bool step_connected(const BotView& v, Orders& out);
+    bool step_headon(const BotView& v, Orders& out);
+    bool step_bank_connected(const BotView& v, Orders& out);
+    bool step_swimmer_reinforce(const BotView& v, Orders& out);
+    bool step_widen(const BotView& v, Orders& out);
+    bool step_extend_crossing(const BotView& v, Orders& out);
+    bool step_cargo_guard(const BotView& v, Orders& out);
+    bool step_ferry(const BotView& v, Orders& out);
+    bool step_economy(const BotView& v, Orders& out);
+    bool step_team_supplies(const BotView& v, Orders& out);
+    bool step_utility(const BotView& v, Orders& out);
+    bool step_reset_trapped(const BotView& v, Orders& out);
+    bool step_pocket(const BotView& v, Orders& out);
+    bool step_drown(const BotView& v, Orders& out);
+    bool step_hunt_torch(const BotView& v, Orders& out);
+    bool step_hunt(const BotView& v, Orders& out);
+    bool step_free_thieves(const BotView& v, Orders& out);
+    bool step_finish(const BotView& v, Orders& out);
+    bool step_lockout_hold(const BotView& v, Orders& out);
+    bool step_route_food(const BotView& v, Orders& out);
+    bool step_loaded_pilot(const BotView& v, Orders& out);
+    bool step_sealed(const BotView& v, Orders& out);
+    bool step_deposit(const BotView& v, Orders& out);
+    bool step_island_orders(const BotView& v, Orders& out);
+    bool step_long_haul(const BotView& v, Orders& out);
+    bool step_combat(const BotView& v, Orders& out);
+    bool step_contest_harvest(const BotView& v, Orders& out);
+    bool step_playbook_guard(const BotView& v, Orders& out);
+    bool step_bomber_meta(const BotView& v, Orders& out);
+    bool step_specialists(const BotView& v, Orders& out);
+    bool step_hatch(const BotView& v, Orders& out);
+    bool step_pickup(const BotView& v, Orders& out);
     // Phase 16: the Cheerio reserve, water knockback and a squad that never waits.
     static constexpr uint16_t kReserveValue = 30;
     bool reserve_pile(const BotView& v, const PileInfo& info) const;
     bool reserve_released(const BotView& v) const;
     bool keep_reserve(const BotView& v, Orders& out);
-    std::map<uint32_t, Tile> snack;
     struct Aim {
         uint32_t ant{}, enemy{};
         Tile stand{-1, -1};
@@ -282,7 +394,7 @@ struct CommanderBot::State {
     std::set<std::pair<int32_t, int32_t>> yielded_hats;
     uint64_t rush_until{}, ally_defend_after{}, punish_after{};
 
-    // Phase 21 (#689): Bomber and Fire Ant meta (commander_meta.cpp).
+    // Phase 21 (#689): Bomber meta (commander_bomber.cpp) and Fire Ant lock (commander_torch.cpp).
     bool meta_bombs(const BotView& v) const;
     bool bomber_free(const BotView& v) const;
     bool bomber_hat(const BotView& v, const PowerUpView& p) const;
@@ -302,7 +414,7 @@ struct CommanderBot::State {
     Tile lock_guard{-1, -1};              // where an enemy Combat Ant would guard the active lock
     uint64_t next_perimeter{}, fight_bomb_after{}, torch_hunt_after{};
 
-    // Phase 22 (#691): human-playtest fixes (commander_meta.cpp).
+    // Phase 22 (#691): human-playtest fixes (commander_thief_guard.cpp, commander_torch.cpp, commander_bomber.cpp).
     bool guard_hill(const BotView& v, Orders& out);
     void watch_torches(const BotView& v);
     bool torch_opening(const BotView& v, uint8_t enemy) const;
@@ -317,19 +429,16 @@ struct CommanderBot::State {
     std::map<uint32_t, Closing> radar;
     void track_approach(const BotView& v, Tile raid_tile);
 
-    // Phase 23 (#699): zero-idle Combat Ants and offensive enemy-base mines (commander_meta.cpp).
+    // Phase 23 (#699): zero-idle Combat Ants (commander_combat_food.cpp) and enemy-base mines (commander_base_bomb.cpp).
     bool leash_on(const BotView& v) const;                        // combat_harvest acts: Score play on open ground
     bool leashed(const BotView& v, const AntView& a) const;      // an enemy within combat_leash of this Combat Ant
     bool squad_free(const BotView& v, const AntView& a) const;   // a squad Combat Ant with no fight near goes to food
-    std::map<uint32_t, uint64_t> peeled;                         // Combat Ants the leash just sent at an enemy, until
     bool food_fighter(const BotView& v, const AntView& a) const; // a free Combat Ant that harvests where the enemy does
     int32_t contest_pile(const BotView& v, const AntView& a) const;   // the pile it works (-1: HarvestTask decides)
     bool contest_harvest(const BotView& v, Orders& out);
-    std::map<uint32_t, std::pair<uint32_t, uint64_t>> forage;   // the contested pile we sent a Combat Ant to, and when it may move again
     Tile base_site(const BotView& v, const AntView& a, uint8_t& enemy) const;
     bool base_abort(const BotView& v, Orders& out);
     bool base_threat(const BotView& v, Tile t) const;            // Phase 23.1: an enemy Combat/Fire Ant or a crowd of 3 near t
-    std::map<uint32_t, uint64_t> contest_skip;                   // Phase 23.1: Combat Ants contest_harvest could not click, until
     bool contest_held(const BotView& v, uint32_t ant) const;     // contest_harvest backs off this ant for now
     Tile base_target{-1, -1};                                    // the site the Bomber walks to
     uint64_t base_hold_until{};                                  // no base mine until then after an abort

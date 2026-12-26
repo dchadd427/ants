@@ -1,6 +1,6 @@
 #pragma once
 // Cost fields over a team's walkable mask, shared by the Phase 18 playbook sites (commander_routes.cpp)
-// and the Phase 21 base perimeter (commander_meta.cpp).
+// and the Phase 21 base perimeter (commander_bomb_sites.cpp).
 #include <limits>
 #include <queue>
 #include <vector>

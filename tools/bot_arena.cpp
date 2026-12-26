@@ -343,8 +343,8 @@ void print_commander_params(std::FILE* to) {
     commander_of("commander", true, p, style, err);
     size_t count = 0;
     const ai::CommanderKnob* knobs = ai::commander_knobs(count);
-    std::fprintf(to, "{\n  \"cheerio_reserve\": %d", p.cheerio_reserve ? 1 : 0);
-    for (size_t i = 0; i < count; ++i) std::fprintf(to, ",\n  \"%s\": %u", knobs[i].name, static_cast<unsigned>(p.*knobs[i].field));
+    for (size_t i = 0; i < count; ++i)
+        std::fprintf(to, "%s\n  \"%s\": %u", i ? "," : "{", knobs[i].name, static_cast<unsigned>(p.*knobs[i].field));
     std::fprintf(to, "\n}\n");
 }
 

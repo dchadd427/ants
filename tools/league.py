@@ -98,7 +98,6 @@ SPACE = {
     "retaliate_ticks": (0, 120, 10),
     "drown_aim_tiles": (0, 6, 1),
     "rejoin_reach": (0, 20, 1),
-    "cheerio_reserve": (0, 1, 1),
     # Phase 18 adaptive playbooks and the situational Cheerio reserve.
     "playbooks": (0, 1, 1),
     "playbook_eco": (40, 200, 10),
@@ -163,9 +162,6 @@ SPACE = {
     "bomb_duel_after": (0, 3600, 300),
     "team_supply_flow": (0, 1, 1),
     "team_hatch_cap": (2, 6, 1),
-    "team_control": (0, 1, 1),
-    "team_assist": (0, 1, 1),
-    "team_rally": (0, 1, 1),
     # Phase 23 (#699): zero-idle Combat Ants and offensive base mines. 1 acts only with an ally and 2 adds duels, so they
     # are TEAM_ONLY: a duel mutant at 1 would change nothing, and 2 lost TREASURE duels to Standard (docs/COMMANDER_BOT.md).
     "combat_harvest": (0, 2, 1),
@@ -177,9 +173,9 @@ SPACE = {
     "base_bomb_reach": (10, 60, 5),
 }
 # On/off switches: a mutation flips them (15% of the times one is drawn) instead of stepping.
-FLAGS = {"cheerio_reserve", "playbooks", "cheerio_situational", "team_coord", "team_worker_fights", "rush_guard",
-         "bomber_meta", "torch_lock", "thief_guard", "torch_opportunist", "team_supply_flow", "team_control",
-         "team_assist", "team_rally"}
+# cheerio_reserve, team_control, team_assist and team_rally were removed (#701): their non-default play lost.
+FLAGS = {"playbooks", "cheerio_situational", "team_coord", "team_worker_fights", "rush_guard",
+         "bomber_meta", "torch_lock", "thief_guard", "torch_opportunist", "team_supply_flow"}
 # A knob that only acts under a switch turns the switch on when a mutation changes it (#681): otherwise a
 # mutated playbook or situational-reserve knob is a no-op while its switch is 0 and the search wastes the child.
 GATED_BY = {

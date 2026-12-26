@@ -108,9 +108,6 @@ constexpr CommanderKnob kKnobs[] = {
     {"bomb_duel_after", &P::bomb_duel_after, 100000},
     {"team_supply_flow", &P::team_supply_flow, 1},
     {"team_hatch_cap", &P::team_hatch_cap, 8},
-    {"team_control", &P::team_control, 1},
-    {"team_assist", &P::team_assist, 1},
-    {"team_rally", &P::team_rally, 1},
     // Phase 23 zero-idle Combat Ants and offensive base mines.
     {"combat_harvest", &P::combat_harvest, 2},
     {"combat_leash", &P::combat_leash, 20},
@@ -120,6 +117,10 @@ constexpr CommanderKnob kKnobs[] = {
     {"base_bomb_guard", &P::base_bomb_guard, 20},
     {"base_bomb_reach", &P::base_bomb_reach, 200},
 };
+
+// Issue #701: removed switches. Each one's non-default branch lost league play: cheerio_reserve (Phase 16, every
+// timing lost TREASURE to Standard), team_control, team_assist and team_rally (Phase 22, TINY 2v2: 1 of 60 won).
+constexpr const char* kRetiredKnobs[] = {"cheerio_reserve", "team_control", "team_assist", "team_rally"};
 
 constexpr const char* kStyleNames[] = {"auto", "balanced", "raider", "eco", "powerup", "siege", "thief"};
 constexpr const char* kPlaybookNames[] = {"eco", "raid", "fire_burn", "cutoff"};
@@ -131,14 +132,17 @@ const CommanderKnob* commander_knobs(size_t& count) noexcept {
     return kKnobs;
 }
 
+const char* const* commander_retired_knobs(size_t& count) noexcept {
+    count = sizeof(kRetiredKnobs) / sizeof(kRetiredKnobs[0]);
+    return kRetiredKnobs;
+}
+
 bool set_commander_param(CommanderParams& p, const std::string& key, int64_t value, std::string& err) {
-    if (key == "cheerio_reserve") {
-        if (value < 0 || value > 1) {
-            err = "cheerio_reserve is 0 or 1";
-            return false;
-        }
-        p.cheerio_reserve = value != 0;
-        return true;
+    for (const char* retired : kRetiredKnobs) {
+        if (key != retired) continue;
+        if (value == 0) return true;   // the old default: nothing to change
+        err = key + " was removed (#701): only 0, its old default, is accepted";
+        return false;
     }
     for (const auto& knob : kKnobs) {
         if (key != knob.name) continue;
@@ -426,10 +430,7 @@ void CommanderBot::State::command(const BotView& v) {
         raid = map.hill(team).entrance;
     }
     const bool danger = hill.present && !brawl && (earliest_enemy_contact_ticks(v, hill.raid, 60) <= 60 ||
-        std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
-            return e.team != v.ally() && e.type == Type::Thief &&
-                e.tile.chebyshev_dist(hill.raid) <= 8;
-        }));
+        any_enemy(v, [&](const AntView& e) { return e.type == Type::Thief && e.tile.chebyshev_dist(hill.raid) <= 8; }));
     if (danger) defend_until = std::max(defend_until, v.tick() + params.defend_ticks);
     const bool rush = rushing(v) && !danger;
     const bool blocked = fire.x >= 0 || mine.x >= 0;
@@ -495,8 +496,7 @@ void CommanderBot::State::command(const BotView& v) {
             budget.fighters = empty ? 4u : 0u;
             break;
     }
-    contested = !brawl && !sealed && std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
-        if (e.team == v.ally() || !e.hp) return false;
+    contested = !brawl && !sealed && any_enemy(v, [&](const AntView& e) {
         if (e.holding || e.carried_points) return true;
         if (escort_opening && std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
             return a.type == Type::Combat && a.tile.chebyshev_dist(e.tile) <= 3;
@@ -576,7 +576,9 @@ void CommanderBot::State::allocate(const BotView& v, Budget budget) {
             phase = SquadPhase::Withdraw;
             continue;
         }
+        const auto memory = m.memory;
         m = Member{};
+        m.memory = memory;
         m.role = wanted;
         m.role_since = v.tick();
     }

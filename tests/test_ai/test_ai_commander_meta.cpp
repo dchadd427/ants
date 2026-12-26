@@ -1,4 +1,4 @@
-// Phase 21 (#689): the Bomber and Fire Ant meta of CommanderBot (src/ants_ai/commander_meta.cpp).
+// Phase 21 (#689): the Bomber and Fire Ant meta of CommanderBot (src/ants_ai/commander_bomber.cpp, commander_bomb_sites.cpp, commander_torch.cpp).
 #include <algorithm>
 #include <cstdio>
 #include <set>

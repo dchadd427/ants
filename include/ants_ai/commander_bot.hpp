@@ -18,9 +18,6 @@ enum class Playbook : uint8_t { Eco, Raid, FireBurn, Cutoff };
 struct CommanderParams {
     // Level timing (for_level). The seat profile supplies reaction time and jitter.
     uint32_t cadence, minimum_hold, noise, apm, focus_ticks;
-    // Keep safe home Cheerios for heals, a short-handed hatch or the final bank.
-    // Off by default: every timing tried lost TREASURE games to Standard (Phase 16).
-    bool cheerio_reserve{false};
 
     // Phase 17 tuning knobs (commander_knobs()). The defaults are Phase 16 exactly.
     // Goal scores: the highest scoring goal wins the plan (commander_strategy.cpp).
@@ -65,7 +62,7 @@ struct CommanderParams {
     uint32_t cutoff_min_detour{10};         // a cut must lengthen the enemy's trip by this % (a full cut counts 1000)
     uint32_t cutoff_self_percent{110};      // anti-self-trap: our own trips may grow to this % at most
     uint32_t cutoff_trench_tiles{3};        // a corridor this many tiles wide or narrower is trenched tile by tile
-    // Situational Cheerio reserve. cheerio_reserve 1 still holds it always.
+    // Situational Cheerio reserve: safe home Cheerios kept for heals, a short-handed hatch or the final bank.
     uint32_t cheerio_situational{0};        // 1: hold the reserve only under threat or while the score is tight
     uint32_t cheerio_tight_margin{300};     // a score gap this small or smaller is tight
     uint32_t cheerio_threat_radius{10};     // an enemy Thief or Combat Ant this close to our hill is a threat
@@ -89,7 +86,7 @@ struct CommanderParams {
     uint32_t rush_radius{14};               // an enemy closing in on our hill this close is rushing
     uint32_t rush_line_radius{3};           // or this close to the walk between our hill and our busiest pile
     uint32_t rush_defenders{2};             // fighters the guard keeps home; Workers keep harvesting
-    // Phase 21 (#689): the Bomber and Fire Ant meta (commander_meta.cpp). Score play only.
+    // Phase 21 (#689): the Bomber and Fire Ant meta (commander_bomber.cpp, commander_bomb_sites.cpp, commander_torch.cpp). Score play only.
     uint32_t bomber_meta{1};                // 1: take a near Bomber hat, defuse at home, bomb melees and mine the base perimeter
     uint32_t bomb_hat_reach{24};            // with no Bomber of ours, a Bomber hat this close to our hill is taken (teams)
     uint32_t bomb_duel_hat_reach{10};       // the same in a duel, where a lone colony can spare less of a walk
@@ -102,7 +99,8 @@ struct CommanderParams {
     uint32_t torch_far{20};                 // an enemy Fire Ant farther than this from the hill does not count
     uint32_t torch_window_ticks{4200};      // lock only this close to the end (a wall lives 3600), 0 any time
     uint32_t torch_hunt_reach{6};           // Combat Ants strike an enemy Fire Ant this close that they outmatch, 0 never
-    // Phase 22 (#691): human-playtest fixes (commander_meta.cpp, commander_bot.cpp). Each off value plays Phase 21.
+    // Phase 22 (#691): human-playtest fixes (commander_thief_guard.cpp, commander_torch.cpp, commander_bomber.cpp,
+    // commander_steps_open.cpp). Each off value plays Phase 21.
     uint32_t thief_guard{1};                // 1: swarm an enemy Thief closing on our hill on every map, before it steals
     uint32_t thief_guard_radius{8};         // an enemy Thief this close to our raid tile (or carrying our loot near it)
     uint32_t thief_guard_reach{9};          // our ants this close to the Thief answer it
@@ -115,11 +113,8 @@ struct CommanderParams {
     uint32_t bomb_duel_after{600};          // not before this tick: the opening's food comes first
     uint32_t team_supply_flow{1};           // 1: 2v2 water-lane supplies no longer end the look on a harvest click
     uint32_t team_hatch_cap{4};             // 2v2: hatch while the colony is smaller than this (Phase 21: 3)
-    // 2v2 extras that cost a pure harvest race its trips (TINY 2v2 Top vs Bottom: 1 of 60 won with them on). Phase 21: 1.
-    uint32_t team_control{0};               // 1: contest pile zones and flowers, pivot off conceded piles and escort columns
-    uint32_t team_assist{0};                // 1: free ants walk up to 10 tiles to help an ally's melee (bridged maps keep it)
-    uint32_t team_rally{0};                 // 1: hill queue and rally point clicks in team play (bridged maps keep them)
-    // Phase 23 (#699): zero-idle Combat Ants and offensive enemy-base mines (commander_meta.cpp). Each 0 plays Phase 22.1.
+    // Phase 23 (#699): zero-idle Combat Ants and offensive enemy-base mines (commander_combat_food.cpp,
+    // commander_base_bomb.cpp). Each 0 plays Phase 22.1.
     uint32_t combat_harvest{1};             // squad Combat Ants harvest (contested food first) while no enemy is on their leash: 1 2v2, 2 duels too
     uint32_t combat_leash{5};               // an enemy this close pulls a Combat Ant off food (the engine's own reflex is 2)
     uint32_t combat_contest_radius{6};      // enemy ants this close to a pile make it the one a free Combat Ant works
@@ -137,10 +132,14 @@ struct CommanderKnob {
     uint32_t CommanderParams::*field;
     uint32_t max;
 };
-/// The tunable fields in a fixed order (cheerio_reserve, a flag, is set by name too).
+/// The tunable fields in a fixed order.
 const CommanderKnob* commander_knobs(size_t& count) noexcept;
-/// Puts one value over the params. False, with `err`, for an unknown key or an out of range value.
+/// Puts one value over the params. False, with `err`, for an unknown key or an out of range value. The retired
+/// switches (commander_retired_knobs) are accepted at 0, their old default, and change nothing.
 bool set_commander_param(CommanderParams& p, const std::string& key, int64_t value, std::string& err);
+/// Issue #701: switches whose non-default play lost league play and were removed (cheerio_reserve, team_control,
+/// team_assist, team_rally). Older --params files and Hall of Fame entries may still name them at 0.
+const char* const* commander_retired_knobs(size_t& count) noexcept;
 bool parse_commander_style(const std::string& text, CommanderStyle& out) noexcept;
 const char* commander_style_name(CommanderStyle style) noexcept;
 const char* playbook_name(Playbook playbook) noexcept;
@@ -222,8 +221,6 @@ public:
     Playbook playbook() const;
     /// The tile the active playbook burns or bombs ({-1, -1}: none).
     sim::TileCoord playbook_site() const;
-    /// Arena experiments: hold the Cheerio reserve (CommanderParams::cheerio_reserve). Call before start().
-    void set_cheerio_reserve(bool on) noexcept { params_.cheerio_reserve = on; }
     const CommanderParams& params() const noexcept { return params_; }
 
 private:

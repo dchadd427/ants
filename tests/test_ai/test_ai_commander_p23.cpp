@@ -1,4 +1,4 @@
-// Phase 23 (#699): CommanderBot's zero-idle Combat Ants and offensive enemy-base mines (src/ants_ai/commander_meta.cpp).
+// Phase 23 (#699): CommanderBot's zero-idle Combat Ants and offensive enemy-base mines (src/ants_ai/commander_combat_food.cpp, commander_base_bomb.cpp).
 #include <algorithm>
 #include <cstdio>
 #include <set>
