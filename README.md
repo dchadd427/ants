@@ -91,7 +91,7 @@ Browse the **[Complete Documentation Index](docs/INDEX.md)** for every player, o
 | Server, Hub & Scaling | [Dedicated Server](docs/SERVER.md), [The chat hub](docs/HUB.md), [Docker Self-Hosting](docs/BUILD_AND_RUN_DOCKER.md), [Load Balancing](docs/LOAD_BALANCING.md) |
 | Map Maker & AI | [Map Maker](docs/MAP_EDITOR.md), [Map Maker AI](docs/MAP_AI.md), [Owner Discord Bridge](docs/DISCORD_BRIDGE.md) |
 | Development & Testing | [Architecture](docs/ARCHITECTURE.md), [Build & Run](docs/BUILD_AND_RUN.md), [Testing & CI](docs/TESTING.md), [Contributing](CONTRIBUTING.md) |
-| Issue tracking | [Steam v1 labels and automatic closure](docs/steam-v1-issues.md) |
+| Issue tracking | [Steam v1 issue tracking](docs/steam-v1-issues.md) |
 | Preservation & RE | [The original program](docs/ORIGINAL_PROGRAM.md), [Game Reverse Engineering](docs/GAME_REVERSE_ENGINEERING.md) |
 
 ## Contributing & Support

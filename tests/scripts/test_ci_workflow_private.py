@@ -27,8 +27,7 @@ QUICK = Workflow(os.path.join(REPO, ".github", "workflows", "quick.yml"))
 PROMOTE_LIVE = Workflow(os.path.join(REPO, ".github", "workflows", "promote-live.yml"))
 INSTALLERS = Workflow(os.path.join(REPO, ".github", "workflows", "release-installers.yml"))
 PACKAGES = Workflow(os.path.join(REPO, ".github", "workflows", "release-packages.yml"))
-STEAM_ISSUES = Workflow(os.path.join(REPO, ".github", "workflows", "close-steam-v1-issues.yml"))
-ALL_WORKFLOWS = (FULL, CODEQL, QUICK, PROMOTE_LIVE, INSTALLERS, PACKAGES, STEAM_ISSUES)
+ALL_WORKFLOWS = (FULL, CODEQL, QUICK, PROMOTE_LIVE, INSTALLERS, PACKAGES)
 yaml = ci.yaml
 
 DEFAULT_SUITE_LIMIT = 900
@@ -113,9 +112,10 @@ class NoSelfHostedRunners(unittest.TestCase):
 
     def test_the_workflows_are_these_and_none_uses_a_self_hosted_runner(self):
         self.assertEqual(sorted(os.listdir(os.path.join(REPO, ".github", "workflows"))),
-                         ["ci.yml", "close-steam-v1-issues.yml", "codeql.yml", "promote-live.yml", "quick.yml", "release-installers.yml", "release-packages.yml"])
+                         ["ci.yml", "codeql.yml", "promote-live.yml", "quick.yml", "release-installers.yml", "release-packages.yml"])
         for workflow in ALL_WORKFLOWS:
             self.assertTrue(workflow.exists, workflow.path)
+            self.assertNotRegex(workflow.head(), r"(?m)^  pull_request_target:", workflow.path)
             self.assertNotIn("self-hosted", workflow.code().lower(), workflow.path)
             self.assertNotIn("ants-ci", workflow.code().lower(), workflow.path)
             self.assertNotIn("dry_run.sh", workflow.code(), workflow.path)
