@@ -72,6 +72,10 @@ GAUNTLET = {
     "eco_greedy": "commander:hard:eco",
 }
 
+# Knobs removed in #701: legacy Hall of Fame JSONs that carry them at their old default (0)
+# still load cleanly; nonzero values fail loudly just like C++ set_commander_param().
+RETIRED_KNOBS = frozenset({"cheerio_reserve", "team_control", "team_assist", "team_rally"})
+
 # Search space: (low, high, step). Bounds sit inside the C++ limits of commander_knobs().
 SPACE = {
     "goal_economy": (60, 160, 10),
@@ -98,7 +102,6 @@ SPACE = {
     "retaliate_ticks": (0, 120, 10),
     "drown_aim_tiles": (0, 6, 1),
     "rejoin_reach": (0, 20, 1),
-    "cheerio_reserve": (0, 1, 1),
     # Phase 18 adaptive playbooks and the situational Cheerio reserve.
     "playbooks": (0, 1, 1),
     "playbook_eco": (40, 200, 10),
@@ -163,9 +166,6 @@ SPACE = {
     "bomb_duel_after": (0, 3600, 300),
     "team_supply_flow": (0, 1, 1),
     "team_hatch_cap": (2, 6, 1),
-    "team_control": (0, 1, 1),
-    "team_assist": (0, 1, 1),
-    "team_rally": (0, 1, 1),
     # Phase 23 (#699): zero-idle Combat Ants and offensive base mines. 1 acts only with an ally and 2 adds duels, so they
     # are TEAM_ONLY: a duel mutant at 1 would change nothing, and 2 lost TREASURE duels to Standard (docs/COMMANDER_BOT.md).
     "combat_harvest": (0, 2, 1),
@@ -177,9 +177,9 @@ SPACE = {
     "base_bomb_reach": (10, 60, 5),
 }
 # On/off switches: a mutation flips them (15% of the times one is drawn) instead of stepping.
-FLAGS = {"cheerio_reserve", "playbooks", "cheerio_situational", "team_coord", "team_worker_fights", "rush_guard",
-         "bomber_meta", "torch_lock", "thief_guard", "torch_opportunist", "team_supply_flow", "team_control",
-         "team_assist", "team_rally"}
+# cheerio_reserve, team_control, team_assist and team_rally were removed (#701): their non-default play lost.
+FLAGS = {"playbooks", "cheerio_situational", "team_coord", "team_worker_fights", "rush_guard",
+         "bomber_meta", "torch_lock", "thief_guard", "torch_opportunist", "team_supply_flow"}
 # A knob that only acts under a switch turns the switch on when a mutation changes it (#681): otherwise a
 # mutated playbook or situational-reserve knob is a no-op while its switch is 0 and the search wastes the child.
 GATED_BY = {
@@ -658,6 +658,26 @@ def update_doc_block(doc: Path, hof_entries: list, ratings: dict) -> None:
 # Modes
 # ----------------------------------------------------------------------------------------------------------------------
 
+def normalize_hof_params(params: dict, defaults: dict, source_name: str) -> dict:
+    cleaned = {}
+    unknown = []
+    for k, v in params.items():
+        if k in RETIRED_KNOBS:
+            if int(v) != 0:
+                raise SystemExit(
+                    f"league: {source_name} sets retired knob {k}={v} (#701): only 0, its old default, is accepted"
+                )
+            continue
+        if k not in defaults:
+            unknown.append(k)
+            continue
+        cleaned[k] = v
+    if unknown:
+        raise SystemExit(f"league: {source_name} has unknown knobs {sorted(unknown)}")
+    # A champion from before a knob existed played its default (Phase 18 knobs default to Phase 17 play).
+    return {**defaults, **cleaned}
+
+
 def run_league(args, cfg: Config, hof: Path, out: Path, doc: Path | None) -> int:
     arena = Arena(find_arena(args.arena), args.threads, out / "scratch")
     arena.scratch.mkdir(parents=True, exist_ok=True)
@@ -665,11 +685,7 @@ def run_league(args, cfg: Config, hof: Path, out: Path, doc: Path | None) -> int
     seed_hof(hof, defaults)
     members = load_hof(hof)
     for m in members:
-        unknown = set(m["params"]) - set(defaults)
-        if unknown:
-            raise SystemExit(f"league: {m['_path'].name} has unknown knobs {sorted(unknown)}")
-        # A champion from before a knob existed played its default (Phase 18 knobs default to Phase 17 play).
-        m["params"] = {**defaults, **m["params"]}
+        m["params"] = normalize_hof_params(m["params"], defaults, m["_path"].name)
     champion = members[-1]
     log(f"bot_arena {arena.exe.name}, {args.threads} threads, champion {champion['name']}, {len(members)} hall of fame member(s)")
     rng = random.Random(args.rng_seed)
@@ -741,6 +757,21 @@ def duel_caps_ok() -> bool:
     return True
 
 
+def retired_hof_compat_ok(defaults: dict) -> bool:
+    legacy = {**defaults, **{k: 0 for k in RETIRED_KNOBS}}
+    loaded = normalize_hof_params(legacy, defaults, "legacy_zero.json")
+    if loaded != defaults or any(k in loaded for k in RETIRED_KNOBS):
+        return False
+    for k in RETIRED_KNOBS:
+        try:
+            normalize_hof_params({**defaults, k: 1}, defaults, "legacy_nonzero.json")
+            return False
+        except SystemExit as exc:
+            if "#701" not in str(exc):
+                return False
+    return True
+
+
 def run_smoke(args) -> int:
     start = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="league_smoke_") as tmp:
@@ -762,6 +793,7 @@ def run_smoke(args) -> int:
             "report written": (out / "report.md").is_file(),
             "gated knob mutations switch playbooks / cheerio_situational on, never draw team-only knobs": mutation_gates_ok(),
             "duel mutants never carry torch_opportunist, combat_harvest or base_bomb > 1": duel_caps_ok(),
+            "legacy HoF JSONs with retired #701 knobs at 0 load cleanly and reject nonzero": retired_hof_compat_ok(arena.defaults()),
         }
     elapsed = time.monotonic() - start
     for name, ok in checks.items():

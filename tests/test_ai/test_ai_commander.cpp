@@ -19,13 +19,6 @@ using namespace ants::ai;
 using namespace b41;
 
 namespace {
-// Phase 20's ally assist (Commander 24, 25 and 27). Phase 22 turned it off by default (team_assist).
-std::unique_ptr<CommanderBot> assisting_commander() {
-    auto p = CommanderParams::for_level(Level::Hard);
-    p.team_assist = 1;
-    return std::make_unique<CommanderBot>(Level::Hard, CommanderStyle::Auto, p);
-}
-
 struct CounterFight {
     sim::SimulationEngine world;
     AntLedger ledger;
@@ -1036,46 +1029,6 @@ void run_commander_tests() {
         ASSERT_TRUE(sim.get_player_score(0) > 0);
     } TEST_END();
 
-    TEST_CASE("Commander 24. Reinforce an outnumbered ally with one nearby group") {
-        sim::SimulationEngine sim;
-        empty_field(sim);
-        sim.form_alliance(0, 2);
-        add_pile(sim, 15, 15, 20, 10);
-        sim.spawn_unit(0, sim::AntType::Worker, {12, 10});
-        sim.spawn_unit(0, sim::AntType::Combat, {13, 10});
-        sim.spawn_unit(0, sim::AntType::Worker, {35, 10});
-        sim.spawn_unit(2, sim::AntType::Worker, {18, 10});
-        sim.spawn_unit(1, sim::AntType::Worker, {20, 10});
-        sim.spawn_unit(3, sim::AntType::Worker, {21, 11});
-        Rig rig(sim, 0, Level::Hard, assisting_commander(), 1, 1);
-        rig.tick();
-        ASSERT_TRUE(rig.proposed.size() == 1);
-        const auto& order = rig.proposed.front().second;
-        ASSERT_TRUE(order.type == CommandType::GroupAttack && order.ants.size() == 2);
-        ASSERT_TRUE(order.tile_x == 20 && order.tile_y == 10);
-    } TEST_END();
-
-    TEST_CASE("Commander 25. Intercept a thief or protect the allied raid approach with fire") {
-        for (bool fire : {false, true}) {
-            sim::SimulationEngine sim;
-            empty_field(sim);
-            sim.form_alliance(0, 2);
-            sim.set_player_score(2, 500);
-            sim.spawn_unit(0, fire ? sim::AntType::Fire : sim::AntType::Worker, {9, 52});
-            sim.spawn_unit(1, sim::AntType::Thief, {16, 52});
-            Rig rig(sim, 0, Level::Hard, assisting_commander(), 1, 1);
-            rig.tick();
-            ASSERT_TRUE(rig.proposed.size() == 1);
-            const auto& order = rig.proposed.front().second;
-            if (fire) {
-                ASSERT_TRUE(order.type == CommandType::GroupSpecial && order.tile_x == 8);
-                ASSERT_TRUE(order.tile_y >= 51 && order.tile_y <= 53);
-            } else {
-                ASSERT_TRUE(order.type == CommandType::GroupAttack && order.tile_x == 16 && order.tile_y == 52);
-            }
-        }
-    } TEST_END();
-
     TEST_CASE("Commander 26. Free utility hats lead back to food and a deposit") {
         for (auto type : {sim::AntType::Fire, sim::AntType::Combat, sim::AntType::Bomber, sim::AntType::Swimmer}) {
             sim::SimulationEngine sim;
@@ -1089,20 +1042,6 @@ void run_commander_tests() {
             ASSERT_TRUE(sim.get_unit(id).type == type);
             ASSERT_TRUE(sim.get_player_score(0) > 0);
         }
-    } TEST_END();
-
-    TEST_CASE("Commander 27. Cover the exit while a thief is inside the allied mound") {
-        sim::SimulationEngine sim;
-        empty_field(sim);
-        sim.form_alliance(0, 2);
-        sim.set_player_score(2, 500);
-        sim.spawn_unit(0, sim::AntType::Worker, {12, 52});
-        sim.spawn_unit(1, sim::AntType::Thief, {7, 52});
-        Rig rig(sim, 0, Level::Hard, assisting_commander(), 1, 1);
-        rig.tick();
-        ASSERT_TRUE(rig.proposed.size() == 1);
-        const auto& order = rig.proposed.front().second;
-        ASSERT_TRUE(order.type == CommandType::GroupMove && order.tile_x == 8);
     } TEST_END();
 
     TEST_CASE("Commander 28. A stunned pilot can start a flight immediately") {
@@ -1387,7 +1326,8 @@ void run_commander_tests() {
         ASSERT_TRUE(idle * 5 < samples);
         ASSERT_TRUE(rig.as<CommanderBot>().stats().peak_releases_1200 <= 100);
     } TEST_END();
-    TEST_CASE("Commander P16.8 The Cheerio reserve switch holds the bank only when enabled") {
+    TEST_CASE("Commander P16.8 The situational Cheerio reserve holds the bank only under threat") {
+        // Issue #701: the always-on cheerio_reserve switch is gone; cheerio_situational holds it under threat.
         for (const bool hold : {false, true}) {
             sim::SimulationEngine sim;
             empty_field(sim);
@@ -1395,9 +1335,12 @@ void run_commander_tests() {
             add_pile(sim, 6, 30, 40, 25);    // 1: ordinary food further out
             // Three ants: a short-handed colony would take the Cheerios for a hatch.
             for (int x : {5, 6, 7}) sim.spawn_unit(0, sim::AntType::Worker, {x, 10});
-            auto bot = std::make_unique<CommanderBot>(Level::Hard);
-            bot->set_cheerio_reserve(hold);
-            Rig rig(sim, 0, Level::Hard, std::move(bot), 1, 1);
+            auto p = CommanderParams::for_level(Level::Hard);
+            if (hold) {
+                p.cheerio_situational = 1;
+                sim.spawn_unit(1, sim::AntType::Thief, {14, 6});   // an enemy Thief within cheerio_threat_radius
+            }
+            Rig rig(sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard, CommanderStyle::Auto, p), 1, 1);
             int pick = -1;
             for (int i = 0; i < 60 && pick < 0; ++i) {
                 rig.tick();
@@ -1420,7 +1363,6 @@ void run_commander_tests() {
             ASSERT_TRUE(p.contested_trip_percent == 300 && p.pack_per_target == 2 && p.pack_crowd == 3);
             ASSERT_TRUE(p.pack_hp_weight == BrawlParams{}.hp_weight && p.pack_regap_ticks == BrawlParams{}.regap_ticks);
             ASSERT_TRUE(p.chase_timeout_ticks == 160 && p.retaliate_ticks == 0 && p.drown_aim_tiles == 1 && p.rejoin_reach == 8);
-            ASSERT_TRUE(!p.cheerio_reserve);
         }
         // Tuning keeps the level timing.
         auto tuned = CommanderParams::for_level(Level::Hard);
@@ -1441,7 +1383,7 @@ void run_commander_tests() {
         auto p = CommanderParams::for_level(Level::Hard);
         std::string err;
         ASSERT_TRUE(set_commander_param(p, "pack_crowd", 5, err) && p.pack_crowd == 5);
-        ASSERT_TRUE(set_commander_param(p, "cheerio_reserve", 1, err) && p.cheerio_reserve);
+        ASSERT_TRUE(set_commander_param(p, "cheerio_reserve", 0, err) && !set_commander_param(p, "cheerio_reserve", 1, err));
         ASSERT_TRUE(!set_commander_param(p, "pack_crowd", 11, err) && p.pack_crowd == 5);
         ASSERT_TRUE(!set_commander_param(p, "goal_raid", -1, err));
         ASSERT_TRUE(!set_commander_param(p, "cadence", 1, err));
@@ -1479,7 +1421,7 @@ void run_commander_tests() {
     } TEST_END();
     TEST_CASE("Commander P18.1 Playbook and Cheerio knobs default off and are set by name") {
         const auto p = CommanderParams::for_level(Level::Hard);
-        ASSERT_TRUE(p.playbooks == 0 && p.cheerio_situational == 0 && !p.cheerio_reserve);
+        ASSERT_TRUE(p.playbooks == 0 && p.cheerio_situational == 0);
         ASSERT_TRUE(p.playbook_fire == 120 && p.playbook_cutoff == 120 && p.playbook_eco == 100 && p.playbook_raid == 100);
         ASSERT_TRUE(p.playbook_stall_ticks == 1200 && p.playbook_pivot_percent == 40 && p.cutoff_trench_tiles == 3);
         size_t count = 0;

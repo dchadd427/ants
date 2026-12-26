@@ -3,7 +3,6 @@
   "status": "shipped",
   "source": "Phase 16 defaults",
   "params": {
-    "cheerio_reserve": 0,
     "goal_economy": 100,
     "goal_defend": 240,
     "goal_raid": 140,

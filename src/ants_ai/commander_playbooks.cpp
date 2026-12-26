@@ -50,7 +50,7 @@ void CommanderBot::State::choose_playbook(const BotView& v) {
     };
     Tally now;
     now.score = v.score();
-    for (const auto& e : v.others()) if (e.team != v.ally() && e.hp) ++now.enemies;
+    now.enemies = static_cast<int32_t>(enemies(v).size());
     now.combat = count(Type::Combat);
     now.fire = count(Type::Fire);
     now.bombers = count(Type::Bomber);
@@ -106,9 +106,7 @@ void CommanderBot::State::choose_playbook(const BotView& v) {
     }
     if (fire_hand && sites.burn.x >= 0) {
         // An enemy Fire Ant can put the walls out.
-        const bool doused = std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
-            return e.team != v.ally() && e.hp && e.type == Type::Fire;
-        });
+        const bool doused = any_enemy(v, [](const AntView& e) { return e.type == Type::Fire; });
         int64_t fire_score = std::max<int64_t>(0, int64_t{params.playbook_fire} + std::min(100, sites.burn_score / 4) +
             10 * std::min(10, sites.traffic) - (doused ? 60 : 0));
         // Phase 19: a deep site that an enemy Combat Ant guards, without enough Combat Ants of ours to
@@ -168,9 +166,7 @@ void CommanderBot::State::apply_playbook(const BotView& v, Budget& budget) {
 }
 
 bool CommanderBot::State::enemy_fighter_near(const BotView& v, Tile t, int32_t radius) const {
-    return std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
-        return e.team != v.ally() && e.hp && e.type == Type::Combat && e.tile.chebyshev_dist(t) <= radius;
-    });
+    return enemy_near(v, t, radius, kFighters);
 }
 
 bool CommanderBot::State::deep(const BotView& v, Tile t) const {
@@ -243,8 +239,9 @@ bool CommanderBot::State::guard_fire(const BotView& v, Orders& out, const AntVie
     const auto radius = static_cast<int32_t>(params.fire_escort_radius);
     const AntView* threat = nullptr;
     int32_t closest = 1000000;
-    for (const auto& e : v.others()) {
-        if (e.team == v.ally() || !e.hp || e.type == Type::Worker || e.tile.chebyshev_dist(torch->tile) > radius + 1) continue;
+    for (const AntView* hostile : enemies(v)) {
+        const auto& e = *hostile;
+        if (e.type == Type::Worker || e.tile.chebyshev_dist(torch->tile) > radius + 1) continue;
         if (a.tile.chebyshev_dist(e.tile) < closest) {
             closest = a.tile.chebyshev_dist(e.tile);
             threat = &e;
@@ -307,14 +304,13 @@ bool CommanderBot::State::playbook_guard(const BotView& v, Orders& out) {
 // Hold them while a raid or base threat is near or while the score is tight in the second half.
 // Spend them freely when safe: ahead by more than the margin, or far behind.
 bool CommanderBot::State::hold_cheerios(const BotView& v) const {
-    if (params.cheerio_reserve) return true;
     if (!params.cheerio_situational || v.game_mode() == sim::GameMode::Kills187) return false;
     const auto& home = v.map()->hill(v.seat());
     if (!home.present) return false;
     if (v.tick() < defend_until) return true;
     const int32_t radius = static_cast<int32_t>(params.cheerio_threat_radius);
-    if (std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
-        return e.team != v.ally() && e.hp && (e.type == Type::Thief || e.type == Type::Combat) &&
+    if (any_enemy(v, [&](const AntView& e) {
+        return (e.type == Type::Thief || e.type == Type::Combat) &&
             (e.tile.chebyshev_dist(home.raid) <= radius || e.tile.chebyshev_dist(home.entrance) <= radius);
     })) return true;
     int32_t rival = 0;

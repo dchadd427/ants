@@ -1,4 +1,4 @@
-// Phase 22 (#691): CommanderBot's human-playtest fixes (src/ants_ai/commander_meta.cpp, commander_bot.cpp).
+// Phase 22 (#691): CommanderBot's human-playtest fixes (src/ants_ai/commander_thief_guard.cpp, commander_torch.cpp, commander_bomber.cpp).
 // Phase 22.1: the approach radar, the sealed gate, the specialist bait, the mound pin, fog and camped hats (P22.6+).
 #include <algorithm>
 #include <cstdio>
@@ -50,7 +50,6 @@ void run_commander_p22_tests() {
         ASSERT_TRUE(p.torch_opportunist == 1 && p.torch_open_tick == 3600 && p.torch_hat_radius == 8);
         ASSERT_TRUE(p.bomb_duel_near == 8 && p.bomb_duel_far == 24 && p.bomb_duel_after == 600);
         ASSERT_TRUE(p.team_supply_flow == 1 && p.team_hatch_cap == 4);
-        ASSERT_TRUE(p.team_control == 0 && p.team_assist == 0 && p.team_rally == 0);
         size_t count = 0;
         const CommanderKnob* knobs = commander_knobs(count);
         std::set<std::string> names;
@@ -58,7 +57,7 @@ void run_commander_p22_tests() {
         ASSERT_TRUE(names.size() == count);
         for (const char* name : {"thief_guard", "thief_guard_radius", "thief_guard_reach", "thief_guard_workers", "torch_opportunist",
                                  "torch_open_tick", "torch_hat_radius", "bomb_duel_near", "bomb_duel_far", "bomb_duel_after",
-                                 "team_supply_flow", "team_hatch_cap", "team_control", "team_assist", "team_rally"})
+                                 "team_supply_flow", "team_hatch_cap"})
             ASSERT_TRUE(names.count(name) == 1);
         auto q = p;
         std::string err;

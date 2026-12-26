@@ -2,6 +2,50 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Issue #701 architectural cleanup (behavior-preserving)
+
+**TL;DR** CommanderBot was restructured without changing a single decision. `State::run()` is now an explicit priority table, every module reads enemies from one shared per-look snapshot, `economy()` gives each ant exactly one named owner, the two 1,100-line files are split into single-purpose modules, and four losing switches are gone (`cheerio_reserve`, `team_control`, `team_assist`, `team_rally`). Fixed-seed replays from before and after the change are **bit-identical** on all six shipped maps: 132 games in total, covering 1v1 Score duels (rotated), 1v1 187 duels and TRUE 2v2 Top vs Bottom (`--teams 0+3`, both sides).
+
+### What changed
+
+- **Priority table (`commander_steps.cpp`).** `run()` first refreshes what every step reads, then walks `kLook`. This is a table of named steps (`heal`, `lost_target`, `brawl`, `hop`, `repair_first`, ... `pickup`, `economy`), one per block of the old early-return chain, in the same order. A step returns true when it issued the look's click or owns the rest of the look (a 187 brawl, a pilot's launch site, a bridged map, a lockout, a sealed island). Bridged maps run their own table, `kConnected`, in `commander_steps_bridged.cpp`. The open-ground and sealed-island steps are in `commander_steps_open.cpp`.
+- **Shared threat snapshot (`commander_threats.cpp`).** `run()` takes the enemy ants (not ours, not the ally's) once, in `v.others()` order, so every first match and every tie is unchanged. Modules ask `enemies(v)`, `enemy_near(v, tile, radius, filter)` or `any_enemy(v, pred)` with an explicit `ThreatFilter`: `kFighters`, `kSkipHats`, `kSkipEntering`, `kSkipMound`, or `kTargetable` (the last three together). 49 inline enemy loops across 16 modules now use it. Loops that also count allies, or that name one enemy team, are unchanged. The snapshot checks that it belongs to the current view and tick, and refreshes itself if not.
+- **One owner per ant (`commander_economy.cpp`).** The 11-term flag expression in `economy()` (`contesting`, `squad_hold`, `freed`, `fetching`, ...) is now `harvest_owner()`. It returns one `Owner`: `Harvest`, `Repair`, `Recovery`, `Contest`, `MineSafe`, `Lockout`, `Pursuit`, `Squad`, `Escort`, `Order` or `Fetch`. Carriers are `Carrier`, and ants a ledger task holds are `Task`. Every owner except `Harvest` reserves the ant from `HarvestTask`. The tests are pure, so the order only names the owner. The ant is reserved exactly when the old expression reserved it. The owner is stored in `Member::owner` at each harvest step.
+- **Per-ant memory in `Member`.** The State-level maps `snack`, `peeled`, `contest_skip` and `forage` are now `Member::memory` fields. They die with the ant (ids are never reused) and survive a role change (`allocate()` keeps `memory` across `m = Member{}`), just as the maps did. `flights`, `struck` and `observed` stay as maps.
+- **Retired switches.** `cheerio_reserve` (Phase 16: every timing lost TREASURE to Standard) and `team_control`, `team_assist` and `team_rally` (Phase 22: TINY 2v2 won 1 of 60 with them on) are gone, along with their branches, `control()` and `CommanderBot::set_cheerio_reserve`. `set_commander_param` still accepts the four names at 0, their old default, so older `--params` files and Hall of Fame entries load. Any other value is an error. `tools/league.py` no longer mutates them, and `champion_0.json` no longer lists `cheerio_reserve`. Bridged and sealed maps keep `assist()` and the hill rally clicks, as before. The situational reserve (`cheerio_situational`) is unchanged.
+
+### Module map (`src/ants_ai/`)
+
+| Module | Lines | Job |
+| --- | ---: | --- |
+| `commander_bot.cpp` | 343 | construction, click validation and issue, command fates, `think()` |
+| `commander_steps.cpp` | 324 | `run()`: the look's refresh, the `kLook` table, the common steps |
+| `commander_steps_open.cpp` | 132 | open-ground and sealed-island steps |
+| `commander_steps_bridged.cpp` | 89 | the `kConnected` table and its steps |
+| `commander_threats.cpp` | 43 | the per-look enemy snapshot and its filters |
+| `commander_economy.cpp` | 144 | `harvest_owner()`, `economy()`, the Cheerio reserve |
+| `commander_dispatch.cpp` | 162 | the ledger role of an ant, island orders, the doorway, task proposals |
+| `commander_reflex.cpp` | 210 | hits taken, retaliation, adjacent contact, hat claims, the hunt |
+| `commander_squad.cpp` | 329 | damage and recovery, pursuit, the squad fight |
+| `commander_drown.cpp` | 108 | water knockback strikes |
+| `commander_support.cpp` | 244 | the 187 joint opening, ally assist, supply drops, utility hats |
+| `commander_roles.cpp` | 231 | the wall keeper, casts, Thief, Fire Ant, Swimmer, Bomber, hat pickups |
+| `commander_bomber.cpp` | 225 | the Bomber meta and the duel Bomber hat |
+| `commander_bomb_sites.cpp` | 173 | our lanes, perimeter sites, fight-bomb tiles |
+| `commander_base_bomb.cpp` | 149 | Phase 23 enemy-doorway mines and their abort |
+| `commander_torch.cpp` | 271 | the Fire Ant lock, the Fire Ant hunt, the mid-game lock |
+| `commander_thief_guard.cpp` | 212 | the approach radar and the Thief guard |
+| `commander_combat_food.cpp` | 131 | Phase 23 zero-idle Combat Ants |
+| `commander_util.hpp` | 31 | `occupied`, `power`, `centroid` (previously private copies in three files) |
+
+`commander_strategy.cpp` (587), `commander_routes.cpp` (603), `commander_vault.cpp` (765), `commander_playbooks.cpp` (327) and `commander_team.cpp` (286) kept their jobs. Before the change, `commander_meta.cpp` had 1,110 lines, `commander_micro.cpp` 1,180 and `commander_bot.cpp` 970. Every module now has 350 lines or fewer, except the three older ones above, which this change did not split. In total the CommanderBot sources grew from 6,260 to 6,657 lines. The additions are file headers, the step wrappers and the owner enum. `control()` (85 lines) was removed.
+
+### Verification
+
+- **Bit-identical replays.** Before and after binaries were built from `4320abc06`. `bot_arena --no-wall-time --save-replays` was run with `commander:hard` against `standard:hard` on TINY, SMALL, MEDIUM, GAUNTLET, TREASURE and ISLANDS. Runs covered 1v1 Score seeds 1-3 rotated (36 games), 1v1 187 seeds 1-2 rotated (24), and TRUE 2v2 `--teams 0+3` seeds 1-6 with Commander as Top and as Bottom (72). Every report JSON and every `.antsrep` replay file had the same SHA-256 (replay content is deterministic; only the file name carries the wall clock).
+- `test_ai` passed. Commander 24, 25 and 27 pinned the removed open-ground assist and are retired. P16.8 now covers the situational reserve under threat. P701.1 covers the retired switches and P701.2 covers the open-ground 2v2 assist staying off.
+- MSVC `/WX` and the GCC 13 strict build (`-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Woverlength-strings -Wunused -Werror`) both completed with 0 warnings. `league.py --smoke` passed, and the LF-normalized mutant specs (`bot_brawl`, `library_guard`, `test_mutant_specs.py`) passed.
+
 ## Phase 23 zero-idle Combat Ants and offensive base mines
 
 **TL;DR** Issue #699 comes from David's review of a Phase 22.1 TREASURE replay. It found Combat Ants standing or walking empty-handed for long spans, and no Bomber pressure on enemy hills. Two 2v2 features answer it. **Zero-idle Combat Ants** (`combat_harvest`): a squad Combat Ant with no enemy within `combat_leash` (5) of it harvests, going first to the pile the enemy is working. It peels off for a carrier, Thief or specialist on its leash and returns to food afterwards. **Offensive base mines** (`base_bomb`): once our perimeter is laid, a healthy Bomber mines the doorway of an undefended enemy hill, the tiles every enemy trip crosses. It turns home if an enemy Combat Ant closes in. In TRUE 2v2 Top vs Bottom (`--teams 0+3`, six Score maps, against `standard:hard`, 480 games) CommanderBot went from **321.5 (67.0%) to 325.5 (67.8%)**. TREASURE rose from 43 to 48 of 80, MEDIUM fell from 77 to 75, and there were **0 own-bomb deaths**. Both features act only with an ally (value 1). In 1v1 the defaults are byte-identical to Phase 22.1. On TREASURE against Standard, both features lost duels (see below), so they are opt-in there (value 2).
@@ -10,12 +54,12 @@ Issue #528 keeps CommanderBot behind the headless Arena factory. The game and ro
 
 New Arena counters sample every living Combat Ant at every look. `combat_carrying` counts looks with food. `combat_idle` counts looks empty-handed with no enemy within 3 tiles. `combat_stand` is the part of `combat_idle` with no order and no walk. Phase 22.1 on 1v1 TREASURE against Standard (60 games): carrying **5.3%**, idle 55.4%, standing 12.5%. The "idle" spans are mostly squad walks after far enemies (`pursue` chases any enemy on the map) and the walk home after `Withdraw`.
 
-### Zero-idle Combat Ants (`combat_harvest`, `commander_meta.cpp`, `commander_micro.cpp`)
+### Zero-idle Combat Ants (`combat_harvest`, `commander_combat_food.cpp`, `commander_squad.cpp`, `commander_reflex.cpp`)
 
 - **Engine fact.** A Combat Ant carries food at Worker speed. A walking Combat Ant that got no order for 2 s strikes any enemy within 2 tiles, then resumes its saved order, including a harvest loop (`auto_engage_check`, `combat_system.cpp`). A harvesting Combat Ant therefore still fights at close range.
 - **Release (`squad_free`).** An `Assault` Combat Ant is released to food while no enemy (not on a mound, not entering a base) is within `combat_leash` of it. Exceptions: our Defend window (`defend_until`), recovery and heal walks. `economy()` no longer reserves it, and `combat()` leaves it out of the squad.
 - **Leash squad.** The Combat Ants an enemy came near strike it where they stand: no rally walk and no walk home. `pursue` only takes prey within the leash. A lone one is left to `hunt` and the engine reflex. A pack already walking at its prey is not clicked again. The first version re-clicked every look, used up the 100-click APM window and froze the colony (found by P23.2).
-- **Peel (`hunt`).** A Combat Ant walking to food may be sent at a carrier, Thief or non-Worker within the leash (the odds check is unchanged). It gets a 60-tick no-repeat window (`peeled`).
+- **Peel (`hunt`).** A Combat Ant walking to food may be sent at a carrier, Thief or non-Worker within the leash (the odds check is unchanged). It gets a 60-tick no-repeat window (`Member::memory.peel_until`).
 - **Contested food (`contest_pile`, `contest_harvest`).** A free Combat Ant goes to the pile with enemy ants within `combat_contest_radius` (6) of it: most enemy ants (a carrier counts twice) per trip, and never into more enemy Combat Ants than ours there. One already looping on a quiet pile is moved at most every 200 ticks, because the engine's harvest loop never makes it idle. With no contested pile, `HarvestTask` takes it like a Worker.
 
 ### Offensive base mines (`base_bomb`, `bomber_meta` step 4)
@@ -92,7 +136,7 @@ Checks: `test_ai` 870 cases, 0 failed (118 Commander cases). MSVC Release `/WX` 
 
 ### 2v2 root causes (TINY and SMALL)
 
-- **TINY is a pure food race.** Every seat keeps its 3 ants all match. Nobody hatches, fights or takes a power-up, and Standard banked about a fifth more food. Probing the team-only branches one at a time on TINY (60 games each) gave these results. `control()` off (pile-zone contests, pivots off conceded piles, column escorts) took TINY from 2 to 14.5. `assist()` off (free Workers walking up to 10 tiles to help an ally's skirmish) took it to 11. The hill queue and rally clicks off took it to 6. All three off took it to 42. Across all six maps the three together went from 178.5 to 230.5 of 360. New 2v2-only knobs: `team_control`, `team_assist` and `team_rally`, all 0 by default, with 1 playing Phase 21. On bridged and sealed maps `assist()` and the rally clicks still run. There assist only answers raids on the ally's hill, and ISLANDS needs both (rally clicks over 120 games, seeds 31-90: 28 with them, 21 without, 26.5 for Phase 21).
+- **TINY is a pure food race.** Every seat keeps its 3 ants all match. Nobody hatches, fights or takes a power-up, and Standard banked about a fifth more food. Probing the team-only branches one at a time on TINY (60 games each) gave these results. `control()` off (pile-zone contests, pivots off conceded piles, column escorts) took TINY from 2 to 14.5. `assist()` off (free Workers walking up to 10 tiles to help an ally's skirmish) took it to 11. The hill queue and rally clicks off took it to 6. All three off took it to 42. Across all six maps the three together went from 178.5 to 230.5 of 360. New 2v2-only knobs: `team_control`, `team_assist` and `team_rally`, all 0 by default, with 1 playing Phase 21. Issue #701 removed all three and their open-ground branches (`control()` is gone). On bridged and sealed maps `assist()` and the rally clicks still run. There assist only answers raids on the ally's hill, and ISLANDS needs both (rally clicks over 120 games, seeds 31-90: 28 with them, 21 without, 26.5 for Phase 21).
 - **SMALL `team_supplies`.** SMALL's lake gives it a water channel. On a channel map `team_supplies` ended every look on its own harvest click, before `drown`, `hunt_torch` and the Bomber meta ever ran. Letting the whole look run on instead (combat, pickup, island orders) cost SMALL a third of its wins (28 to 20 of 60). `team_supply_flow` (1) gives just those three fight reflexes the click first, then falls back to the Phase 21 harvest.
 - **The fourth hatch.** `team_hatch_cap` (4) lets a 2v2 colony hatch while it has fewer than 4 ants, matching StandardBot (Phase 21: 3). In 720 2v2 games it never fired. On TINY nobody hatches, because the food left never repays the 200 points (`hatch_pays`). On MEDIUM and GAUNTLET, Standard hatches only while behind, and `hatch_pays` declines a hatch for a colony that leads with three ants. The cap was never the binding limit. The knob stays at StandardBot parity.
 - **Tried and dropped.** Keeping denial-order harvest for small allied crews (TINY 42 to 50.5 without it). StandardBot Hard's harvest footrace parameters (no effect: the Hard plan does not arm the race).
@@ -113,11 +157,9 @@ Checks: `test_ai` 870 cases, 0 failed (118 Commander cases). MSVC Release `/WX` 
 | `bomb_duel_after` | 600 | 100000 | | not before this tick |
 | `team_supply_flow` | 1 | 1 | 0 | 2v2 channel maps: fight reflexes before the supply harvest click |
 | `team_hatch_cap` | 4 | 8 | 3 | 2v2: hatch below this many ants |
-| `team_control` | 0 | 1 | 1 | 2v2 pile-zone contests, pivots and column escorts |
-| `team_assist` | 0 | 1 | 1 | 2v2 open maps: Workers help an ally's melee (bridged and sealed maps keep it) |
-| `team_rally` | 0 | 1 | 1 | 2v2 open maps: hill queue and rally point clicks (bridged and sealed maps keep them) |
+| `team_control`, `team_assist`, `team_rally` | 0 | removed (#701) | 1 | 2v2 zone contests, open-ground assist, open-ground rally clicks: gone, accepted only at 0 |
 
-Phase 21 play is `commander+thief_guard=0,torch_opportunist=0,bomb_duel_near=0,team_supply_flow=0,team_hatch_cap=3,team_control=1,team_assist=1,team_rally=1`. It was checked byte-identical against the `0c142f4e7` binary on 2v2 (6 maps x 3 seeds) and duels (3 maps x 3 seeds, rotated). In `tools/league.py`, `thief_guard` is a FLAG and its `thief_guard_*` knobs switch it on. Mutating `torch_open_tick` or `torch_hat_radius` sets `torch_opportunist` to 1. Every `team_*` knob is `TEAM_ONLY`, so 1v1 league mutations never draw it. The Arena reports `thief_guards`, `thief_guard_workers`, `torch_kills_seen`, `torch_opportunist_plans` and `duel_bomber_grabs` when they are nonzero.
+Phase 21 play was `commander+thief_guard=0,torch_opportunist=0,bomb_duel_near=0,team_supply_flow=0,team_hatch_cap=3,team_control=1,team_assist=1,team_rally=1` (the last three are removed since #701, so 2v2 Phase 21 play can no longer be reproduced; duels can, without them). It was checked byte-identical against the `0c142f4e7` binary on 2v2 (6 maps x 3 seeds) and duels (3 maps x 3 seeds, rotated). In `tools/league.py`, `thief_guard` is a FLAG and its `thief_guard_*` knobs switch it on. Mutating `torch_open_tick` or `torch_hat_radius` sets `torch_opportunist` to 1. Every `team_*` knob is `TEAM_ONLY`, so 1v1 league mutations never draw it. The Arena reports `thief_guards`, `thief_guard_workers`, `torch_kills_seen`, `torch_opportunist_plans` and `duel_bomber_grabs` when they are nonzero.
 
 ### Benchmarks (`bot_arena`, Hard, against the Phase 21 binary built from `0c142f4e7`)
 
@@ -179,7 +221,7 @@ Checks: `test_ai` 859 of 859 cases passed (943,565 assertions; new cases P22.6-P
 
 ## Phase 21 Bomber and Fire Ant meta
 
-**TL;DR** Issue #689 teaches CommanderBot the veteran Bomber and Fire Ant game (`src/ants_ai/commander_meta.cpp`). It takes a near Bomber hat on open maps, defuses enemy bombs at its hill and on its harvest lanes, plants bombs in the middle of melees, and mines the enemy-facing outskirts of its hill without touching its own harvest lanes. In the last minutes of a match, a Fire Ant rings an enemy hill's exit with fire when that enemy has no Fire Ant near it. In **2v2 Top vs Bottom** (`--teams 0+1`, six shipped Score maps against `standard:hard`), CommanderBot rose from **58/120 (48.3%) to 63.5/120 (52.9%)** on seeds 1-10, and from **167.5/360 (46.5%) to 182.0/360 (50.6%)** on seeds 1-30. In 360-game 1v1 Score duels it is unchanged against `rusher:hard` (67.4%), up against `standard:hard` (50.0% to 50.3%), and wins 51.8% head to head against Phase 20. All features are on by default. With `bomber_meta=0,torch_lock=0`, play is byte-identical to Phase 20. A refinement pass after a two-consultant review fixed six bugs. Against Phase 20 head to head it rose from 51.8% to 53.2% (1v1). Across 720 2v2 games it went from 349.0 to 352.5, a statistical tie with a different spread over the maps (see "Phase 21 refinement" below).
+**TL;DR** Issue #689 teaches CommanderBot the veteran Bomber and Fire Ant game (now `commander_bomber.cpp`, `commander_bomb_sites.cpp` and `commander_torch.cpp`). It takes a near Bomber hat on open maps, defuses enemy bombs at its hill and on its harvest lanes, plants bombs in the middle of melees, and mines the enemy-facing outskirts of its hill without touching its own harvest lanes. In the last minutes of a match, a Fire Ant rings an enemy hill's exit with fire when that enemy has no Fire Ant near it. In **2v2 Top vs Bottom** (`--teams 0+1`, six shipped Score maps against `standard:hard`), CommanderBot rose from **58/120 (48.3%) to 63.5/120 (52.9%)** on seeds 1-10, and from **167.5/360 (46.5%) to 182.0/360 (50.6%)** on seeds 1-30. In 360-game 1v1 Score duels it is unchanged against `rusher:hard` (67.4%), up against `standard:hard` (50.0% to 50.3%), and wins 51.8% head to head against Phase 20. All features are on by default. With `bomber_meta=0,torch_lock=0`, play is byte-identical to Phase 20. A refinement pass after a two-consultant review fixed six bugs. Against Phase 20 head to head it rose from 51.8% to 53.2% (1v1). Across 720 2v2 games it went from 349.0 to 352.5, a statistical tie with a different spread over the maps (see "Phase 21 refinement" below).
 
 ### Engine rules this phase plays to
 
@@ -352,7 +394,7 @@ Per-map 2v2 highlights: TINY 37.5% -> 42.5% (+179 avg pts), SMALL 25.0% -> 30.0%
 
 **TL;DR** Issue #681 fixes the three reasons League Run #3 (88,272 games) rated full `playbooks=1` candidates at 1458-1490 Elo, below champion_0 at 1500. (1) A Fire Ant no longer walks alone onto the enemy's half. It waits for a Combat Ant escort or a clear route, and it pulls back when a fighter closes in. (2) Bomber Cut-Off waits for the opening economy, needs a high-value chokepoint, never runs while we contest food or defend, and aborts home when an enemy Combat Ant threatens the Bomber. (3) `tools/league.py` now turns `playbooks` (or `cheerio_situational`) on whenever a mutation changes one of its knobs, so the search stops wasting children on no-op mutations. In 360 Score duels against champion_0, `playbooks=1` went from 175.0 (48.6%) to 180.5 (50.1%), which closes the gap to a tie without beating it. Commander losses fell about 12%. Defaults (`playbooks=0`) stay byte-identical to Phase 16/17/18.
 
-### Escorted Fire Base-Burn (`commander_playbooks.cpp`, `firefighter` in `commander_micro.cpp`)
+### Escorted Fire Base-Burn (`commander_playbooks.cpp`, `firefighter` in `commander_roles.cpp`)
 
 - A burn site is **deep** when it is nearer the target's hill entrance than ours.
 - Before a Fire Ant is sent to a deep site, it needs `fire_escort_min` of our Combat Ants within `fire_escort_radius`. It may also go when the route is clear, meaning no enemy Combat Ant within `2 * fire_escort_radius + 2` of the site or of itself. Otherwise it **holds** (`fire_escort_waits`). On our half it keeps harvesting. In enemy ground it walks back to its nearest escort or the hill queue (`fire_retreats`).
@@ -430,7 +472,7 @@ All seats Hard, `--rotate --no-wall-time`, on the nine Score maps with seeds 1-2
 
 ### Situational Cheerio reserve (`hold_cheerios`)
 
-`cheerio_reserve = 1` still holds the reserve at all times. With `cheerio_situational = 1` the Phase 16 reserve (safe home piles worth 30 or more) is held only in these cases:
+The always-on `cheerio_reserve` switch was removed in #701. With `cheerio_situational = 1` the Phase 16 reserve (safe home piles worth 30 or more) is held only in these cases:
 
 - **A threat.** Defend is active, or an enemy Thief or Combat Ant is within `cheerio_threat_radius` of our raid tile or entrance. Food on the map cannot be stolen from the bank.
 - **A tight score.** The gap to the best rival is within `cheerio_tight_margin` in the second half of the match, which keeps the quickest food for the final bank.
@@ -456,7 +498,7 @@ It is spent freely when we lead by more than the margin, trail by more than it, 
 | `cheerio_tight_margin` | 300 | 0-1000 | Score gap that counts as tight |
 | `cheerio_threat_radius` | 10 | 2-20 | Distance from our hill at which an enemy Thief or Combat Ant is a threat |
 
-`bot_arena --print-commander-params` prints all of them. `commander+playbooks=1,playbook_fire=60` tunes a seat. In `tools/league.py`, `playbooks`, `cheerio_situational` and `cheerio_reserve` are flags that a mutation flips. Older Hall of Fame files that lack a knob get its default, which means Phase 17 play. The Gauntlet specialists `bomber_siege` and `fire_base_burner` now play their real playbooks (`playbooks=1` with the other attacking playbooks off) on top of the Siege and Thief styles. The Arena reports `playbook_switches`, `playbook_stalls`, `enemy_fires`, `cutoff_bombs` and `cheerio_holds` for a Commander seat only when they are nonzero, so default reports stay byte-identical.
+`bot_arena --print-commander-params` prints all of them. `commander+playbooks=1,playbook_fire=60` tunes a seat. In `tools/league.py`, `playbooks` and `cheerio_situational` are flags that a mutation flips. Older Hall of Fame files that lack a knob get its default, which means Phase 17 play. The Gauntlet specialists `bomber_siege` and `fire_base_burner` now play their real playbooks (`playbooks=1` with the other attacking playbooks off) on top of the Siege and Thief styles. The Arena reports `playbook_switches`, `playbook_stalls`, `enemy_fires`, `cutoff_bombs` and `cheerio_holds` for a Commander seat only when they are nonzero, so default reports stay byte-identical.
 
 ### Results
 
@@ -515,7 +557,7 @@ All knobs are unsigned integers. `commander_knobs()` lists them with their upper
 | 187 packs | `pack_per_target`, `pack_crowd`, `pack_hp_weight`, `pack_regap_ticks`, `chase_timeout_ticks`, `retaliate_ticks` | 2, 3, 30, 8, 160, 0 | The BrawlParams that Commander gives its packs. |
 | Micro | `drown_aim_tiles` | 1 | The longest step to a water knockback tile. |
 | Micro | `rejoin_reach` | 8 | An idle fighter strikes an enemy this close, otherwise it walks to a mate. |
-| Switch | `cheerio_reserve` | 0 | The Phase 16 reserve, 0 or 1. |
+| Switch | `cheerio_reserve` | 0 | The Phase 16 reserve. Removed in #701 (accepted only at 0). |
 
 The level timing (`cadence`, `minimum_hold`, `noise`, `apm`, `focus_ticks`) stays with `for_level` and is not tunable.
 
@@ -591,7 +633,7 @@ All seats Hard, latency 3. Score duels and 187 duels use TINY, SMALL, MEDIUM, GA
 - **Contested food first** (`HarvestTask::Params::contested_trip_percent = 300`). With the denial order, a pile that an enemy competes for is worked before every other pile when two conditions hold. It is worth at least as much per unit, and its trip is no more than three times the shortest uncontested trip. Pile caps still send extra ants to the safe piles.
 - **No idle fighters.** When fewer than two fighters can join the pack, `pursue()` used to return with nobody ordered. Now a ready fighter attacks the nearest enemy within eight tiles, or else walks to the mate closest to the prey. In a test with three Combat Ants chasing scattered carriers, the fighters were idle in 17 of 2,700 samples.
 - **Water knockback in Score play.** A blow throws its victim away from the attacker, one tile for a worker and four for a Combat Ant. A non-Swimmer that lands in unbridged water drowns at any HP. Commander strikes at once from a tile that throws the victim into water. It also takes a single step to such a tile if one is adjacent. It skips any tile where another enemy's blow would throw our ant into water. Score duels recorded 251 drowning strikes and 497 aim steps in 200 games.
-- **Cheerio reserve** (`CommanderParams::cheerio_reserve`, `CommanderBot::set_cheerio_reserve`, `HarvestTask::Params::reserve_value = 30`). When enabled, uncontested home piles worth 30 or more per unit wait while any other food is reachable. They are released for a heal bite, when two or fewer ants cannot afford a hatch, and for the final bank. Final bank timing allows 600 ticks plus 60 per unit left. An ant that loops back to a reserve pile after banking gets a single Stop.
+- **Cheerio reserve** (`HarvestTask::Params::reserve_value = 30`; the always-on switch `cheerio_reserve` was removed in #701, and `cheerio_situational` now drives it). When enabled, uncontested home piles worth 30 or more per unit wait while any other food is reachable. They are released for a heal bite, when two or fewer ants cannot afford a hatch, and for the final bank. Final bank timing allows 600 ticks plus 60 per unit left. An ant that loops back to a reserve pile after banking gets a single Stop.
 
 ### Tried and left out
 

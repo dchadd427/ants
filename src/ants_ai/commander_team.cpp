@@ -16,10 +16,12 @@
 
 #include <algorithm>
 
+#include "commander_util.hpp"
+
 namespace ants::ai {
 namespace {
 
-int32_t power(const AntView& a) { return a.hp * (a.type == sim::AntType::Combat ? 2 : 1); }
+using commander_util::power;
 
 // The shortest Chebyshev distance from t to the straight walk a -> b.
 int32_t line_gap(sim::TileCoord t, sim::TileCoord a, sim::TileCoord b) {
@@ -48,8 +50,8 @@ int32_t CommanderBot::State::ally_strength(const BotView& v, Tile t, int32_t rad
 
 int32_t CommanderBot::State::enemy_strength(const BotView& v, Tile t, int32_t radius) const {
     int32_t sum = 0;
-    for (const auto& e : v.others())
-        if (e.team != v.ally() && e.hp && e.tile.chebyshev_dist(t) <= radius) sum += power(e);
+    for (const AntView* e : enemies(v))
+        if (e->tile.chebyshev_dist(t) <= radius) sum += power(*e);
     return sum;
 }
 
@@ -91,9 +93,7 @@ void CommanderBot::State::team_food(const BotView& v) {
             if (a.team == mate && a.hp && a.tile.chebyshev_dist(p.anchor) <= 5) ++workers;
         if (!workers) continue;
         // An enemy at the pile makes it a fight, not a share: both of us stay.
-        if (std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
-            return e.team != mate && e.hp && e.tile.chebyshev_dist(p.anchor) <= 5;
-        })) continue;
+        if (enemy_near(v, p.anchor, 5)) continue;   // mate is v.ally(): every other team's ant is an enemy
         const bool nearer = int64_t{theirs.cost} * 100 <= int64_t{own.cost} * params.team_yield_percent;
         if (nearer && open > 1) {
             limits[p.index] = 0;
@@ -111,14 +111,14 @@ bool CommanderBot::State::ally_defense(const BotView& v, Orders& out) {
     if (v.tick() < ally_defend_after || v.tick() < defend_until || rushing(v)) return false;
     const auto& hill = v.map()->hill(v.ally());
     const auto& home = v.map()->hill(v.seat());
-    if (home.present && std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
-        return e.team != v.ally() && e.hp && e.type != Type::Worker &&
-            (e.tile.chebyshev_dist(home.raid) <= 10 || e.tile.chebyshev_dist(home.entrance) <= 10);
+    if (home.present && any_enemy(v, [&](const AntView& e) {
+        return e.type != Type::Worker && (e.tile.chebyshev_dist(home.raid) <= 10 || e.tile.chebyshev_dist(home.entrance) <= 10);
     })) return false;
     const AntView* raider = nullptr;
     int32_t best = 1 << 20;
-    for (const auto& e : v.others()) {
-        if (e.team == v.ally() || !e.hp || (e.type != Type::Combat && e.type != Type::Thief) || v.powerup_at(e.tile)) continue;
+    for (const AntView* hostile : enemies(v)) {
+        const auto& e = *hostile;
+        if ((e.type != Type::Combat && e.type != Type::Thief) || !threat_ok(v, e, kSkipHats)) continue;
         const int32_t d = std::min(e.tile.chebyshev_dist(hill.entrance), e.tile.chebyshev_dist(hill.raid));
         if (d > 6) continue;
         const int32_t cost = 10 * d + e.hp - (e.type == Type::Thief ? 15 : 0);
@@ -225,8 +225,9 @@ void CommanderBot::State::watch_rush(const BotView& v) {
         food = info->anchor;
     }
     const auto radius = static_cast<int32_t>(params.rush_radius);
-    for (const auto& e : v.others()) {
-        if (e.team == v.ally() || !e.hp || (e.type != Type::Combat && e.type != Type::Thief)) continue;
+    for (const AntView* hostile : enemies(v)) {
+        const auto& e = *hostile;
+        if (e.type != Type::Combat && e.type != Type::Thief) continue;
         const int32_t d = std::min(e.tile.chebyshev_dist(home.raid), e.tile.chebyshev_dist(home.entrance));
         auto gap = rush_gaps.find(e.id);
         if (gap == rush_gaps.end()) gap = rush_gaps.emplace(e.id, Gap{d, v.tick()}).first;

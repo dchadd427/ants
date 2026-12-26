@@ -1,0 +1,144 @@
+// The harvest step of a look: one owner per ant (Issue #701), then HarvestTask; the Phase 16 Cheerio reserve.
+#include "commander_state.hpp"
+
+#include <algorithm>
+
+namespace ants::ai {
+
+HarvestTask::Params CommanderBot::State::harvesting() {
+    HarvestTask::Params p;
+    p.extra_types = 0x3f;
+    p.cantgo_aware = true;
+    p.denial_order = true;
+    p.fire_aware = true;
+    p.bank_quiet = true;
+    p.gate_gap_ticks = 47;
+    p.max_ants_per_look = 8;
+    return p;
+}
+
+// Issue #701: the one owner of an empty ant whose ledger role is its own at the harvest step. Every owner but
+// Harvest reserves the ant from HarvestTask. The reasons are pure tests of this look's state; their order only names
+// the owner (the old flag expression reserved the ant when any of them held).
+CommanderBot::State::Owner CommanderBot::State::harvest_owner(const BotView& v, const AntView& a, const Member& m) const {
+    if (repairing && m.role == Role::Fire) return Owner::Repair;
+    if (m.recovering) return Owner::Recovery;
+    // An idle one bound for a contested pile waits for contest_harvest's click. Phase 23.1: not one that
+    // contest_harvest could not click this look (HarvestTask takes it at once instead of leaving it idle).
+    if (a.idle() && !contest_held(v, a.id) && contest_pile(v, a) >= 0) return Owner::Contest;
+    if (minefield && a.hp <= GateInfo::kBombHp) return Owner::MineSafe;
+    if (lockout && (a.type == Type::Combat || a.type == Type::Fire || a.type == Type::Swimmer)) return Owner::Lockout;
+    if (pursuit && a.type == Type::Swimmer) return Owner::Pursuit;
+    // Phase 23 (combat_harvest): a squad Combat Ant with no enemy on its leash goes to food instead of waiting.
+    const bool squad_hold = m.role == Role::Assault && (contested || defend_until > v.tick());
+    if (squad_hold && !(m.action == Action::Harvest && squad_free(v, a))) return Owner::Squad;
+    if (m.role == Role::Escort) return Owner::Escort;
+    if (m.action != Action::Harvest) return Owner::Order;
+    if ((long_haul || crossing.active()) && v.tick() < m.retry) return Owner::Fetch;
+    return Owner::Harvest;
+}
+
+void CommanderBot::State::economy(const BotView& v, Orders& out) {
+    // One owner per ant: a carrier is the doorway's and the harvest's, an ant a ledger task holds is that task's,
+    // and every other ant is the harvest's unless harvest_owner names another owner, which reserves it.
+    for (const auto& a : v.mine()) {
+        auto& m = members[a.id];
+        if (a.holding || a.carried_points) m.owner = Owner::Carrier;
+        else if (assignment(a.id) != m.role) m.owner = Owner::Task;
+        else {
+            m.owner = harvest_owner(v, a, m);
+            if (m.owner != Owner::Harvest) ledger.take(a.id, reserved);
+        }
+    }
+    auto p = harvesting();
+    if (race_reserves) {
+        // Rank by points left / round-trip ticks. A contested bite also
+        // denies its value to the rival. HarvestTask fades that bonus over time.
+        p.rank_by_remaining = true;
+        p.deny_one_percent = 200;
+    }
+    // Small allied crews need short trips more than distant contested food.
+    if (opening_crew <= 3 && v.ally() < sim::MAX_PLAYERS) p.denial_order = false;
+    // Refresh blocked routes sooner while temporary bridges change.
+    if (connected) p.reask_ticks = 180;
+    p.rescue = !guide || !doorway.usable();
+    // Phase 16: drain equal contested food before the food only we reach, and
+    // keep the Cheerios beside the hill for heals, a hatch or the final bank.
+    p.contested_trip_percent = params.contested_trip_percent;
+    // Phase 18: cheerio_situational holds the reserve case by case (hold_cheerios).
+    const bool reserve = hold_cheerios(v) && !reserve_released(v);
+    if (reserve) ++stats.cheerio_holds;
+    p.reserve_value = reserve ? kReserveValue : uint16_t{0};
+    harvest.set_params(p);
+    if (reserve && keep_reserve(v, out)) return;
+    dispatch_task(harvest, v, out);
+}
+
+bool CommanderBot::State::reserve_pile(const BotView& v, const PileInfo& info) const {
+    // HarvestTask's Safe class: no other team reaches the pile within 130% of our walk.
+    const int32_t own = info.approach[v.seat()].cost;
+    if (own < 0 || info.value < kReserveValue) return false;
+    for (uint8_t t = 0; t < sim::MAX_PLAYERS; ++t) {
+        const auto& row = v.rows()[t];
+        if (t == v.seat() || !row.present || row.dropped) continue;
+        const int32_t cost = info.approach[t].cost;
+        if (cost >= 0 && static_cast<int64_t>(cost) * 100 <= static_cast<int64_t>(own) * 130) return false;
+    }
+    return true;
+}
+
+bool CommanderBot::State::reserve_released(const BotView& v) const {
+    uint32_t units = 0;
+    for (const auto& p : v.piles()) {
+        const auto* info = v.map()->pile(p.index);
+        if (info && reserve_pile(v, *info)) units += p.remaining;
+    }
+    if (!units) return true;
+    // Bank the reserve before the clock runs out: about three seconds a unit through one gate.
+    if (static_cast<uint64_t>(v.ticks_left()) < 600ull + 60ull * units) return true;
+    // A colony that cannot afford its next hatch takes the quick points.
+    return v.eggs() && !v.hatching() && v.mine().size() <= 2 && v.score() < 200;
+}
+
+bool CommanderBot::State::keep_reserve(const BotView& v, Orders& out) {
+    // An ant that ate a Cheerio walks back to it after banking. Stop it once,
+    // so HarvestTask can send it to ordinary food.
+    for (const auto& a : v.mine()) {
+        auto& snack = members[a.id].memory.snack;
+        const bool bite = snack.x >= 0;
+        uint32_t pile = 0;
+        Tile site{-1, -1};
+        if (bite) site = snack;
+        else if (harvest.assigned_pile(a.id, pile)) {
+            const auto* info = v.map()->pile(pile);
+            if (info) site = info->anchor;
+        }
+        if (site.x < 0) continue;
+        if (a.idle() && bite) {
+            snack = Tile{-1, -1};
+            continue;
+        }
+        if (a.holding || a.carried_points || a.state != sim::UnitState::Walking || members[a.id].action == Action::Heal) continue;
+        const auto food = v.grid().in_bounds(site) ? v.grid().food_object_at_cell(site) : -1;
+        const PileInfo* info = nullptr;
+        for (const auto& p : v.map()->piles()) {
+            if (static_cast<int32_t>(p.index) == food || p.anchor == site) {
+                info = &p;
+                break;
+            }
+        }
+        if (!info || !reserve_pile(v, *info)) {
+            if (bite) snack = Tile{-1, -1};
+            continue;
+        }
+        Orders hold;
+        hold.stop({a.id});
+        if (issue(v, out, hold.intents().front())) {
+            snack = Tile{-1, -1};
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace ants::ai

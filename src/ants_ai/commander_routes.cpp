@@ -38,9 +38,7 @@ bool CommanderBot::State::hill_points(const BotView& v, Orders& out) {
         };
         auto safe = [&](Tile t) {
             return open(t) && std::find(wall.begin(), wall.end(), t) == wall.end() &&
-                std::none_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
-                    return e.team != v.ally() && e.hp && e.tile.chebyshev_dist(t) <= 2;
-                }) && std::count_if(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
+                !enemy_near(v, t, 2) && std::count_if(v.mine().begin(), v.mine().end(), [&](const AntView& a) {
                     return a.idle() && a.tile == t;
                 }) < 3;
         };
@@ -116,7 +114,7 @@ bool CommanderBot::State::hill_points(const BotView& v, Orders& out) {
 CommanderBot::State::Tile CommanderBot::State::choke(const BotView& v) const {
     const auto& hill = v.map()->hill(v.seat());
     std::vector<Tile> starts;
-    for (const auto& e : v.others()) if (e.team != v.ally() && e.hp) starts.push_back(e.tile);
+    for (const AntView* e : enemies(v)) starts.push_back(e->tile);
     if (starts.empty()) return {-1, -1};
     const Routes routes(v);
     const auto field = routes.search(starts, false);
@@ -199,10 +197,10 @@ bool CommanderBot::State::finish(const BotView& v, Orders& out) {
         if (a.holding || !a.idle() || v.has_pending_path(a.id)) continue;
         if (lockout && (a.type == Type::Fire || a.type == Type::Combat)) {
             const Tile post = shore.x >= 0 && a.type == Type::Combat ? shore : queue_of(v);
-            for (const auto& e : v.others()) {
-                if (e.team == v.ally() || e.tile.chebyshev_dist(post) > 6) continue;
+            for (const AntView* e : enemies(v)) {
+                if (e->tile.chebyshev_dist(post) > 6) continue;
                 Orders strike;
-                strike.attack({a.id}, e.tile);
+                strike.attack({a.id}, e->tile);
                 if (issue(v, out, strike.intents().front())) return true;
             }
             if (a.tile.chebyshev_dist(post) > 3) {
