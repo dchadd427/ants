@@ -2,7 +2,7 @@
 """Triangle-budget decimation for GLB models (Phase 5.6 lean game pack).
 
 ``decimate_glb(data, target_tris)`` simplifies every triangle primitive of a GLB with the meshoptimizer
-edge-collapse simplifier (attribute aware: normals, UVs, colours, skin weights), then rewrites the buffer
+edge-collapse simplifier (attribute aware: normals, UVs, colors, skin weights), then rewrites the buffer
 so only referenced data remains. Nodes, skins, animations, materials, textures and every vertex attribute
 the runtime reads (POSITION, NORMAL, TANGENT, TEXCOORD_0, COLOR_0, JOINTS_0, WEIGHTS_0) are preserved, because
 the simplifier only ever collapses edges onto *existing* vertices (no new vertices are invented, so joint

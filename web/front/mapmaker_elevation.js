@@ -50,7 +50,7 @@
         return model.platforms.length === 0;
     }
 
-    // The colour of a height: a tier's own colour, and a blend between two tiers for a height on a ramp
+    // The color of a height: a tier's own color, and a blend between two tiers for a height on a ramp
     function hex(c) { return [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)]; }
     function heightColor(h) {
         var i, k, a, b, t, ca, cb, out = [];
