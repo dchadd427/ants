@@ -232,6 +232,8 @@ CommanderBot::State::Tile CommanderBot::State::fight_site(const BotView& v, cons
 // Phase 21: our harvesting Bomber defuses, bombs a fight or mines the perimeter, in that order.
 bool CommanderBot::State::bomber_meta(const BotView& v, Orders& out) {
     if (!bomber_free(v)) return false;
+    // Phase 23: a Bomber walking to an enemy doorway that an enemy Combat Ant closes on turns home first.
+    if (params.base_bomb && base_abort(v, out)) return true;
     if (v.tick() >= next_perimeter || v.piles().size() != perimeter_piles) {
         plan_perimeter(v);
         perimeter_piles = v.piles().size();
@@ -310,15 +312,35 @@ bool CommanderBot::State::bomber_meta(const BotView& v, Orders& out) {
     }
     // 3. The perimeter, while the hill is quiet.
     if (v.tick() < defend_until) return false;
+    bool laid = true;
     for (const Tile t : perimeter) {
-        if (v.grid().has_bomb_at(t) || !bomb_ground(v.grid(), t) || occupied(v, t) || cast_threatened(v, a, t)) continue;
+        if (v.grid().has_bomb_at(t)) continue;
+        laid = false;
+        if (!bomb_ground(v.grid(), t) || occupied(v, t) || cast_threatened(v, a, t)) continue;
         if (send(t, Priority::Normal)) {
             ++stats.perimeter_bombs;
             return true;
         }
         if (busy) return false;
     }
-    return false;
+    // 4. Phase 23: an undefended enemy doorway, once our own perimeter is laid (base_bomb). A Bomber already on its way
+    // there keeps its walk.
+    // base_bomb 1: 2v2 only (TREASURE duels lost the Bomber's harvest walks, see docs); 2: duels too.
+    const bool offense = params.base_bomb >= 2 || (params.base_bomb == 1 && v.ally() < sim::MAX_PLAYERS);
+    if (!offense || !laid || a.hp < 6 || v.tick() < base_hold_until) return false;
+    if (base_target.x >= 0 && m.action == Action::Plant && m.site == base_target && a.state == sim::UnitState::Walking) return false;
+    uint8_t enemy{};
+    const Tile t = base_site(v, a, enemy);
+    if (t.x < 0) {
+        base_hold_until = v.tick() + 100;
+        return false;
+    }
+    if (cast_threatened(v, a, t) || !send(t, Priority::Normal)) {
+        if (!busy) base_hold_until = v.tick() + 100;
+        return false;
+    }
+    base_target = t;
+    return true;
 }
 
 bool CommanderBot::State::torch_absent(const BotView& v, uint8_t enemy) const {
@@ -816,6 +838,234 @@ bool CommanderBot::State::grab_bomber(const BotView& v, Orders& out) {
     ++stats.bomber_hats;
     ++stats.duel_bomber_grabs;
     return true;
+}
+
+// ---- Phase 23 (#699): offensive enemy-base mines ----
+//
+// Every enemy trip leaves and comes back through its hill's queue row (HillInfo::starts), and an enemy's walk does
+// not route round our bomb. So once our own perimeter is laid and no melee wants a fight bomb, a healthy Bomber
+// mines the tiles just outside an enemy hill's queue row that its walks to its piles cross most (the piles it works
+// count three times), and second the tiles beside a pile it works. Never at a hill an enemy Combat Ant guards
+// (base_bomb_guard), never on our own lanes or beside our or the ally's ants (0 self-bomb hits), never where our
+// Thief raids, at most base_bomb_count of our mines at one door. A walking Bomber an enemy Combat Ant closes on
+// gives the mine up and comes home (base_abort).
+
+CommanderBot::State::Tile CommanderBot::State::base_site(const BotView& v, const AntView& a, uint8_t& enemy) const {
+    enemy = sim::MAX_PLAYERS;
+    Tile best{-1, -1};
+    int64_t top = 0;
+    const auto& map = *v.map();
+    const auto& grid = v.grid();
+    const auto guard = static_cast<int32_t>(params.base_bomb_guard);
+    const auto fighter_near = [&](Tile t) {
+        return std::any_of(v.others().begin(), v.others().end(), [&](const AntView& o) {
+            return o.team != v.ally() && o.hp && o.type == Type::Combat && o.tile.chebyshev_dist(t) <= guard;
+        });
+    };
+    const auto friend_near = [&](Tile t) {
+        const auto close = [&](const AntView& o) { return o.id != a.id && o.hp && o.tile.chebyshev_dist(t) <= 1; };
+        return std::any_of(v.mine().begin(), v.mine().end(), close) ||
+            std::any_of(v.others().begin(), v.others().end(), [&](const AntView& o) { return o.team == v.ally() && close(o); });
+    };
+    for (uint8_t e = 0; e < sim::MAX_PLAYERS; ++e) {
+        if (e == v.seat() || e == v.ally() || !v.rows()[e].present || v.rows()[e].dropped) continue;
+        const auto& their = map.hill(e);
+        if (!their.present || their.starts.empty()) continue;
+        if (a.tile.chebyshev_dist(their.entrance) > static_cast<int32_t>(params.base_bomb_reach) || fighter_near(their.entrance)) continue;
+        // Our Thief raids this hill: a mine at its door could throw it back onto our own bomb.
+        if (std::any_of(v.mine().begin(), v.mine().end(), [&](const AntView& o) {
+            return o.type == Type::Thief && o.tile.chebyshev_dist(their.entrance) <= 12;
+        })) continue;
+        const auto door = [&](Tile t) {
+            int32_t d = 1000;
+            for (const Tile s : their.starts) d = std::min(d, s.chebyshev_dist(t));
+            return d;
+        };
+        const auto live = std::count_if(v.bombs().begin(), v.bombs().end(), [&](const BombView& b) {
+            return b.owner == v.seat() && door(b.tile) <= 4;
+        });
+        if (static_cast<uint32_t>(live) >= params.base_bomb_count) continue;
+        Routes theirs(v, e);
+        const auto field = theirs.search(their.starts, false);
+        struct Trip { int64_t cost{}; Tile end{-1, -1}; bool worked{}; };
+        std::vector<Trip> trips;
+        for (const auto& p : v.piles()) {
+            const auto* info = map.pile(p.index);
+            if (!info || !p.remaining || !info->approach[e].reachable()) continue;
+            Trip trip;
+            trip.cost = theirs.beside(field, info->approach[e].click, &trip.end);
+            if (trip.cost >= theirs.penalty || trip.end.x < 0) continue;
+            trip.worked = std::any_of(v.others().begin(), v.others().end(), [&](const AntView& o) {
+                return o.team == e && o.hp && (o.holding || o.carried_points || o.tile.chebyshev_dist(p.anchor) <= 3);
+            });
+            trips.push_back(trip);
+        }
+        std::stable_sort(trips.begin(), trips.end(), [](const Trip& x, const Trip& y) { return x.cost < y.cost; });
+        std::vector<int64_t> traffic(theirs.mask.size(), 0);
+        std::vector<uint8_t> choke(theirs.mask.size(), 0);
+        for (size_t i = 0; i < trips.size(); ++i) {
+            if (i >= 3 && !trips[i].worked) continue;
+            const int64_t weight = trips[i].worked ? 3 : 1;
+            for (Tile t = trips[i].end; t.x >= 0; t = field.parent[theirs.index(t)]) {
+                traffic[theirs.index(t)] += weight;
+                if (trips[i].worked && t.chebyshev_dist(trips[i].end) <= 2) choke[theirs.index(t)] = 1;
+            }
+        }
+        for (size_t i = 0; i < traffic.size(); ++i) {
+            if (!traffic[i]) continue;
+            const Tile t{static_cast<int32_t>(i % theirs.width), static_cast<int32_t>(i / theirs.width)};
+            const int32_t d = door(t);
+            const bool at_door = d >= 1 && d <= 3;
+            if ((!at_door && !choke[i]) || on_mound(grid, t) || !bomb_ground(grid, t) || grid.has_bomb_at(t) || grid.has_fire_at(t) ||
+                grid.has_powerup_at(t) || occupied(v, t) || on_lane(t) || t.chebyshev_dist(their.raid) <= 2 || friend_near(t) ||
+                fighter_near(t)) continue;
+            if (std::any_of(v.bombs().begin(), v.bombs().end(), [&](const BombView& b) { return b.tile.chebyshev_dist(t) <= 1; })) continue;
+            // The doorway first (every trip of that hill passes it), a busy pile's choke second.
+            const int64_t score = traffic[i] * (at_door ? 100 : 60) - (at_door ? 20 * d : 0) - a.tile.chebyshev_dist(t);
+            if (score <= top) continue;
+            top = score;
+            best = t;
+            enemy = e;
+        }
+    }
+    return best;
+}
+
+bool CommanderBot::State::base_abort(const BotView& v, Orders& out) {
+    if (base_target.x < 0) return false;
+    const auto guard = static_cast<int32_t>(params.base_bomb_guard);
+    for (const auto& a : v.mine()) {
+        auto& m = members[a.id];
+        if (a.type != Type::Bomber || m.action != Action::Plant || m.site != base_target) continue;
+        if (!a.takes_orders()) return false;
+        const bool threat = std::any_of(v.others().begin(), v.others().end(), [&](const AntView& o) {
+            return o.team != v.ally() && o.hp && o.type == Type::Combat &&
+                (o.tile.chebyshev_dist(a.tile) <= guard || o.tile.chebyshev_dist(base_target) <= guard);
+        });
+        if (!threat) return false;
+        Orders back;
+        back.move({a.id}, queue_of(v), Priority::Urgent);
+        if (!issue(v, out, back.intents().front())) return false;
+        m.action = Action::Return;
+        m.retry = v.tick() + profile.reaction_delay + 60;
+        base_target = Tile{-1, -1};
+        base_hold_until = v.tick() + 600;
+        ++stats.base_bomb_aborts;
+        return true;
+    }
+    base_target = Tile{-1, -1};   // no Bomber walks there any more
+    return false;
+}
+
+// ---- Phase 23 (#699): zero-idle Combat Ants ----
+//
+// A Combat Ant carries food as fast as a Worker, and the engine's own reflex (auto-engage, combat_system.cpp) makes a
+// walking Combat Ant strike any enemy within 2 tiles and then resume its harvest order. Phase 22.1's squad kept every
+// Combat Ant off food while the map was contested (that is: while any enemy carried food), so they spent about 55% of
+// a match empty-handed with no enemy within 3 tiles. With combat_harvest a squad Combat Ant harvests (contested food
+// first, HarvestTask's own order) whenever no enemy is within combat_leash of it; the leash pulls it off for an enemy
+// that close and lets it go back to food as soon as the fight moves off.
+
+bool CommanderBot::State::leash_on(const BotView& v) const {
+    // 1: 2v2 only (team runs: even; TREASURE duels against Standard lost the Combat Ants' kills, see docs). 2: duels too.
+    const bool seat_ok = params.combat_harvest >= 2 || (params.combat_harvest == 1 && v.ally() < sim::MAX_PLAYERS);
+    return seat_ok && v.game_mode() != sim::GameMode::Kills187 && !sealed && !connected && !long_haul &&
+        !v.piles().empty();
+}
+
+bool CommanderBot::State::leashed(const BotView& v, const AntView& a) const {
+    const auto leash = static_cast<int32_t>(params.combat_leash);
+    return std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
+        return e.team != v.ally() && e.hp && e.state != sim::UnitState::EnteringBase && !on_mound(v.grid(), e.tile) &&
+            e.tile.chebyshev_dist(a.tile) <= leash;
+    });
+}
+
+bool CommanderBot::State::squad_free(const BotView& v, const AntView& a) const {
+    // The hill's own defense keeps its squad: a short Defend window (an enemy about to reach our raid tile).
+    if (a.type != Type::Combat || !leash_on(v) || v.tick() < defend_until) return false;
+    const auto it = members.find(a.id);
+    if (it != members.end() && (it->second.recovering || it->second.action == Action::Heal)) return false;
+    return !leashed(v, a);
+}
+
+bool CommanderBot::State::food_fighter(const BotView& v, const AntView& a) const {
+    if (a.type != Type::Combat || !leash_on(v) || a.holding || a.carried_points || !a.hp) return false;
+    const auto it = members.find(a.id);
+    if (it == members.end() || it->second.action != Action::Harvest || it->second.recovering) return false;
+    if (it->second.role == Role::Assault) return squad_free(v, a);
+    return it->second.role == Role::Economy && assignment(a.id) == Role::Economy && !leashed(v, a);
+}
+
+// The pile where enemy ants harvest now (within 5 tiles of its anchor), so a Combat Ant on it scores and brawls at
+// once: the most enemy ants (a carrier counts twice) per trip, never into more enemy Combat Ants than ours there.
+int32_t CommanderBot::State::contest_pile(const BotView& v, const AntView& a) const {
+    if (!food_fighter(v, a)) return -1;
+    const auto& map = *v.map();
+    const auto radius = static_cast<int32_t>(params.combat_contest_radius);
+    int32_t best = -1;
+    int64_t top = 0;
+    for (const auto& p : v.piles()) {
+        const auto* info = map.pile(p.index);
+        if (!info || !p.remaining || !info->approach[v.seat()].reachable()) continue;
+        const auto limit = limits.find(p.index);
+        if (limit != limits.end() && !limit->second) continue;   // conceded to an army, or left to the ally
+        const int64_t trip = MapInfo::trip_ticks_for_cost(info->approach[v.seat()].cost);
+        if (trip < 0 || trip + 200 > static_cast<int64_t>(v.ticks_left())) continue;
+        int64_t prey = 0, guards = 0, ours = 1;
+        for (const auto& e : v.others()) {
+            if (!e.hp || e.tile.chebyshev_dist(p.anchor) > radius) continue;
+            if (e.team == v.ally()) {
+                if (e.type == Type::Combat) ++ours;
+            } else if (e.type == Type::Combat) ++guards;
+            else prey += e.holding || e.carried_points ? 2 : 1;
+        }
+        if (!prey) continue;
+        for (const auto& o : v.mine())
+            if (o.id != a.id && o.type == Type::Combat && o.tile.chebyshev_dist(p.anchor) <= radius) ++ours;
+        if (guards > ours) continue;
+        const int64_t score = 1000 * prey - trip - 10 * a.tile.chebyshev_dist(p.anchor);
+        if (best >= 0 && score <= top) continue;
+        best = static_cast<int32_t>(p.index);
+        top = score;
+    }
+    return best;
+}
+
+// Phase 23: a free Combat Ant is sent to the contested pile; with none, HarvestTask takes it like a Worker. One already
+// looping on a quiet pile is sent over too (at most every 200 ticks): the engine's harvest loop never makes it idle.
+bool CommanderBot::State::contest_harvest(const BotView& v, Orders& out) {
+    if (!leash_on(v)) return false;
+    for (auto it = forage.begin(); it != forage.end();)
+        it = std::none_of(v.mine().begin(), v.mine().end(), [&](const AntView& a) { return a.id == it->first; }) ? forage.erase(it) : std::next(it);
+    for (const auto& a : v.mine()) {
+        if (v.has_pending_path(a.id) || !a.takes_orders()) continue;
+        const bool idle = a.idle();
+        if (!idle && a.state != sim::UnitState::Walking) continue;
+        auto& m = members[a.id];
+        if (v.tick() < m.retry) continue;
+        const auto pile = contest_pile(v, a);
+        if (pile < 0) continue;
+        const auto index = static_cast<uint32_t>(pile);
+        const auto* info = v.map()->pile(index);
+        if (!info) continue;
+        if (!idle) {
+            const auto peel = peeled.find(a.id);
+            if (peel != peeled.end() && v.tick() < peel->second) continue;      // walking at its prey
+            const auto known = forage.find(a.id);
+            uint32_t assigned{};
+            if (known != forage.end() && (known->second.first == index || v.tick() < known->second.second)) continue;
+            if (harvest.assigned_pile(a.id, assigned) && assigned == index) continue;
+        }
+        Orders work;
+        work.move({a.id}, info->approach[v.seat()].click);
+        if (!issue(v, out, work.intents().front())) continue;
+        m.retry = v.tick() + 40;
+        forage[a.id] = {index, v.tick() + 200};
+        ++stats.combat_harvests;
+        return true;
+    }
+    return false;
 }
 
 }  // namespace ants::ai

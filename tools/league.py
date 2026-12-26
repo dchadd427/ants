@@ -166,6 +166,15 @@ SPACE = {
     "team_control": (0, 1, 1),
     "team_assist": (0, 1, 1),
     "team_rally": (0, 1, 1),
+    # Phase 23 (#699): zero-idle Combat Ants and offensive base mines. 1 acts only with an ally and 2 adds duels, so they
+    # are TEAM_ONLY: a duel mutant at 1 would change nothing, and 2 lost TREASURE duels to Standard (docs/COMMANDER_BOT.md).
+    "combat_harvest": (0, 2, 1),
+    "combat_leash": (2, 10, 1),
+    "combat_contest_radius": (3, 12, 1),
+    "base_bomb": (0, 2, 1),
+    "base_bomb_count": (1, 4, 1),
+    "base_bomb_guard": (3, 12, 1),
+    "base_bomb_reach": (10, 60, 5),
 }
 # On/off switches: a mutation flips them (15% of the times one is drawn) instead of stepping.
 FLAGS = {"cheerio_reserve", "playbooks", "cheerio_situational", "team_coord", "team_worker_fights", "rush_guard",
@@ -187,7 +196,7 @@ GATED_BY = {
 
 # Knobs that only act with an ally. Every league match is a 1v1 duel, so mutating one is a no-op that wastes the child
 # (about 12% of draws before Phase 21's refinement). They stay in SPACE, FLAGS and --params so a team run can set them.
-TEAM_ONLY = ("team_", "bomb_hat_reach")
+TEAM_ONLY = ("team_", "bomb_hat_reach", "combat_", "base_bomb")
 
 
 # The largest value a 1v1 mutant may carry: torch_opportunist=2 only adds the losing 2v2 lock (#691).

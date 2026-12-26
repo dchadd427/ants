@@ -44,6 +44,7 @@ add_executable(test_ai
     test_ai_commander.cpp
     test_ai_commander_meta.cpp
     test_ai_commander_p22.cpp
+    test_ai_commander_p23.cpp
     test_ai_kill.cpp
     test_ai_people.cpp
     test_ai_defence.cpp

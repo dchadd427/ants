@@ -1346,6 +1346,16 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
                 if (c.duel_bomber_grabs) j.field("duel_bomber_grabs", c.duel_bomber_grabs);
                 if (c.raid_pack_guards) j.field("raid_pack_guards", c.raid_pack_guards);
                 if (c.camped_hats_skipped) j.field("camped_hats_skipped", c.camped_hats_skipped);
+                // Phase 23 Combat Ant activity and offensive base mines, also only when nonzero.
+                if (c.combat_samples) {
+                    j.field("combat_samples", c.combat_samples);
+                    j.field("combat_carrying", c.combat_carrying);
+                    j.field("combat_idle", c.combat_idle);
+                    j.field("combat_stand", c.combat_stand);
+                }
+                if (c.combat_harvests) j.field("combat_harvests", c.combat_harvests);
+                if (c.base_bombs) j.field("base_bombs", c.base_bombs);
+                if (c.base_bomb_aborts) j.field("base_bomb_aborts", c.base_bomb_aborts);
             }
             j.field("decisions", uint64_t{s.stats.decisions});
             j.field("intents", uint64_t{s.stats.intents});

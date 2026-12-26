@@ -389,6 +389,17 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
             ++stats.bomber_samples;
             if (a.idle() && !a.holding && !v.has_pending_path(a.id)) ++stats.bomber_idle;
         }
+        // Phase 23: a Combat Ant scores only while it carries food and fights only beside an enemy.
+        if (a.type == Type::Combat && a.hp) {
+            ++stats.combat_samples;
+            if (a.holding || a.carried_points) ++stats.combat_carrying;
+            else if (std::none_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
+                         return e.team != v.ally() && e.hp && e.tile.chebyshev_dist(a.tile) <= 3;
+                     })) {
+                ++stats.combat_idle;
+                if (a.idle() && !v.has_pending_path(a.id)) ++stats.combat_stand;
+            }
+        }
     }
     update_defense(v);
     // Phase 20: an early rush replans at once (next_plan = 0).
@@ -421,8 +432,8 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         if (a.idle() && v.tick() >= m.retry && (m.action == Action::Ignite || m.action == Action::Extinguish ||
             m.action == Action::Bridge)) m.action = Action::Harvest;
         // Phase 21: the meta Bomber (an Economy ant) goes back to food once its plant or defusal is over.
-        if (a.idle() && v.tick() >= m.retry && m.action == Action::Plant && m.role == Role::Economy && params.bomber_meta)
-            m.action = Action::Harvest;
+        if (a.idle() && v.tick() >= m.retry && (m.action == Action::Plant || m.action == Action::Return) && m.role == Role::Economy &&
+            params.bomber_meta) m.action = Action::Harvest;
         if (escort_opening) m.retreat_hp = 3;
         else if (!m.retreat_hp) m.retreat_hp = 2 + static_cast<int>(rng.below(3));
         const bool finish_hit = !m.recovering && !escort_opening && std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
@@ -661,6 +672,8 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         if (dispatch_task(raiders, v, out) || (recruiting_scouts && pickup(v, out))) return;
     }
     if (combat(v, out)) return;
+    // Phase 23: a free Combat Ant harvests where the enemy harvests: it scores and brawls on the same trip.
+    if (contest_harvest(v, out)) return;
     if (params.playbooks && playbook_guard(v, out)) return;
     // Phase 22: a duel Worker near a Bomber hat takes it. Phase 21: put a free Bomber to work.
     if (grab_bomber(v, out) || bomber_meta(v, out)) return;
@@ -852,10 +865,15 @@ void CommanderBot::State::economy(const BotView& v, Orders& out) {
         auto& m = members[a.id];
         if (a.holding || a.carried_points || assignment(a.id) != m.role) continue;
         const bool fetching = (long_haul || crossing.active()) && v.tick() < m.retry;
-        if ((repairing && m.role == Role::Fire) || m.recovering ||
+        // Phase 23 (combat_harvest): a squad Combat Ant with no enemy on its leash goes to food instead of waiting.
+        const bool squad_hold = m.role == Role::Assault && (contested || defend_until > v.tick());
+        const bool freed = squad_hold && m.action == Action::Harvest && squad_free(v, a);
+        // An idle one bound for a contested pile waits for contest_harvest's click.
+        const bool contesting = a.idle() && contest_pile(v, a) >= 0;
+        if ((repairing && m.role == Role::Fire) || m.recovering || contesting ||
             (minefield && a.hp <= GateInfo::kBombHp) || (lockout && (a.type == Type::Combat || a.type == Type::Fire || a.type == Type::Swimmer)) ||
             (pursuit && a.type == Type::Swimmer) ||
-            (m.role == Role::Assault && (contested || defend_until > v.tick())) || m.role == Role::Escort ||
+            (squad_hold && !freed) || m.role == Role::Escort ||
             m.action != Action::Harvest || fetching) ledger.take(a.id, reserved);
     }
     auto p = harvesting();

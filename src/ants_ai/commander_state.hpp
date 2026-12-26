@@ -316,6 +316,20 @@ struct CommanderBot::State {
     struct Closing { int32_t d{}; Tile tile{-1, -1}; bool closing{}; uint64_t moved{}; };
     std::map<uint32_t, Closing> radar;
     void track_approach(const BotView& v, Tile raid_tile);
+
+    // Phase 23 (#699): zero-idle Combat Ants and offensive enemy-base mines (commander_meta.cpp).
+    bool leash_on(const BotView& v) const;                        // combat_harvest acts: Score play on open ground
+    bool leashed(const BotView& v, const AntView& a) const;      // an enemy within combat_leash of this Combat Ant
+    bool squad_free(const BotView& v, const AntView& a) const;   // a squad Combat Ant with no fight near goes to food
+    std::map<uint32_t, uint64_t> peeled;                         // Combat Ants the leash just sent at an enemy, until
+    bool food_fighter(const BotView& v, const AntView& a) const; // a free Combat Ant that harvests where the enemy does
+    int32_t contest_pile(const BotView& v, const AntView& a) const;   // the pile it works (-1: HarvestTask decides)
+    bool contest_harvest(const BotView& v, Orders& out);
+    std::map<uint32_t, std::pair<uint32_t, uint64_t>> forage;   // the contested pile we sent a Combat Ant to, and when it may move again
+    Tile base_site(const BotView& v, const AntView& a, uint8_t& enemy) const;
+    bool base_abort(const BotView& v, Orders& out);
+    Tile base_target{-1, -1};                                    // the site the Bomber walks to
+    uint64_t base_hold_until{};                                  // no base mine until then after an abort
 };
 
 }  // namespace ants::ai
