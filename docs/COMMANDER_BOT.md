@@ -2,6 +2,84 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 23 zero-idle Combat Ants and offensive base mines
+
+**TL;DR** Issue #699 comes from David's review of a Phase 22.1 TREASURE replay. It found Combat Ants standing or walking empty-handed for long spans, and no Bomber pressure on enemy hills. Two 2v2 features answer it. **Zero-idle Combat Ants** (`combat_harvest`): a squad Combat Ant with no enemy within `combat_leash` (5) of it harvests, going first to the pile the enemy is working. It peels off for a carrier, Thief or specialist on its leash and returns to food afterwards. **Offensive base mines** (`base_bomb`): once our perimeter is laid, a healthy Bomber mines the doorway of an undefended enemy hill, the tiles every enemy trip crosses. It turns home if an enemy Combat Ant closes in. In TRUE 2v2 Top vs Bottom (`--teams 0+3`, six Score maps, against `standard:hard`, 480 games) CommanderBot went from **321.5 (67.0%) to 325.5 (67.8%)**. TREASURE rose from 43 to 48 of 80, MEDIUM fell from 77 to 75, and there were **0 own-bomb deaths**. Both features act only with an ally (value 1). In 1v1 the defaults are byte-identical to Phase 22.1. On TREASURE against Standard, both features lost duels (see below), so they are opt-in there (value 2).
+
+### What the replay showed (measured)
+
+New Arena counters sample every living Combat Ant at every look. `combat_carrying` counts looks with food. `combat_idle` counts looks empty-handed with no enemy within 3 tiles. `combat_stand` is the part of `combat_idle` with no order and no walk. Phase 22.1 on 1v1 TREASURE against Standard (60 games): carrying **5.3%**, idle 55.4%, standing 12.5%. The "idle" spans are mostly squad walks after far enemies (`pursue` chases any enemy on the map) and the walk home after `Withdraw`.
+
+### Zero-idle Combat Ants (`combat_harvest`, `commander_meta.cpp`, `commander_micro.cpp`)
+
+- **Engine fact.** A Combat Ant carries food at Worker speed. A walking Combat Ant that got no order for 2 s strikes any enemy within 2 tiles, then resumes its saved order, including a harvest loop (`auto_engage_check`, `combat_system.cpp`). A harvesting Combat Ant therefore still fights at close range.
+- **Release (`squad_free`).** An `Assault` Combat Ant is released to food while no enemy (not on a mound, not entering a base) is within `combat_leash` of it. Exceptions: our Defend window (`defend_until`), recovery and heal walks. `economy()` no longer reserves it, and `combat()` leaves it out of the squad.
+- **Leash squad.** The Combat Ants an enemy came near strike it where they stand: no rally walk and no walk home. `pursue` only takes prey within the leash. A lone one is left to `hunt` and the engine reflex. A pack already walking at its prey is not clicked again. The first version re-clicked every look, used up the 100-click APM window and froze the colony (found by P23.2).
+- **Peel (`hunt`).** A Combat Ant walking to food may be sent at a carrier, Thief or non-Worker within the leash (the odds check is unchanged). It gets a 60-tick no-repeat window (`peeled`).
+- **Contested food (`contest_pile`, `contest_harvest`).** A free Combat Ant goes to the pile with enemy ants within `combat_contest_radius` (6) of it: most enemy ants (a carrier counts twice) per trip, and never into more enemy Combat Ants than ours there. One already looping on a quiet pile is moved at most every 200 ticks, because the engine's harvest loop never makes it idle. With no contested pile, `HarvestTask` takes it like a Worker.
+
+### Offensive base mines (`base_bomb`, `bomber_meta` step 4)
+
+- **Gate.** Score play on open ground (`meta_bombs`), three or more ants, Bomber HP 6 or more. Every perimeter site must already hold a bomb, there must be no defusal or fight bomb to make (steps 1 and 2 come first), and the hill must be quiet (`defend_until`).
+- **Site (`base_site`).** For each enemy team, `Routes(v, enemy)` maps its walks from its queue row (`HillInfo::starts`) to its three cheapest piles and to every pile it works. A worked pile has an enemy ant within 3 tiles of it, or an enemy carrier within 6 (Phase 23.1: before, any carrier anywhere marked every pile worked), and counts 3 times. The best tile 1 to 3 tiles outside the queue row carries the most trips (the doorway, ×100). The second choice is a tile within 2 of a worked pile's end (a food choke, ×60). Skipped: a hill farther than `base_bomb_reach` (40) from the Bomber. Under Fog of War, a hill whose entrance is not in Active Vision. A hill with a threat (`commander_base_threat`: an enemy Combat Ant or Fire Ant, or three other enemy ants not carrying and not entering their hill) within `base_bomb_guard` (6) of its entrance or of the site. A hill our Thief is within 12 of, because a throw could land it on our own mine. A hill that already has `base_bomb_count` (2) of our mines within 4 of its door. Tiles on the mound, on our lanes (`on_lane`), within 2 of the raid tile, beside our or our ally's ants, or beside another bomb.
+- **Abort (`base_abort`).** Runs before the three-ant check (`bomber_free`), so a colony that shrank mid-walk still pulls its Bomber back. A threat within `base_bomb_guard` of the Bomber itself turns it home (`Return`, `base_bomb_aborts`). A threat only at the far site stops the Bomber where it stands, and `HarvestTask` puts it on the nearest food (`base_bomb_redirects`) instead of an empty-handed walk home across the map. No new site is chosen for 600 ticks.
+- **Self-bomb safety.** Our own and allied bombs are walls to our own paths, so only a knockback or throw can land one of ours on our mine. Over the 480 validation games: 0 own-bomb deaths.
+
+### Knobs (`CommanderParams`, `bot_arena commander+K=V`, `tools/league.py`)
+
+| Knob | Default | Max | Phase 22.1 value | Meaning |
+| --- | ---: | ---: | ---: | --- |
+| `combat_harvest` | 1 | 2 | 0 | squad Combat Ants harvest while no enemy is on their leash: 1 2v2, 2 duels too |
+| `combat_leash` | 5 | 20 | | an enemy this close pulls a Combat Ant off food |
+| `combat_contest_radius` | 6 | 20 | | enemy ants this close to a pile make it the Combat Ants' pile |
+| `base_bomb` | 1 | 2 | 0 | a healthy Bomber mines an undefended enemy doorway: 1 2v2, 2 duels too |
+| `base_bomb_count` | 2 | 6 | | our live mines at one enemy door at most |
+| `base_bomb_guard` | 6 | 20 | | an enemy Combat Ant this close to the hill, site or walking Bomber calls it off |
+| `base_bomb_reach` | 40 | 200 | | the enemy hill lies at most this far from the Bomber |
+
+`commander+combat_harvest=0,base_bomb=0` plays Phase 22.1. In 1v1 the defaults already do: 240 duels each against `standard:hard` (132.0) and `rusher:hard` (156.5), seeds 1-20 on all six maps, gave the same points and average scores as `combat_harvest=0`. All seven knobs are `TEAM_ONLY` in `tools/league.py`, because the league plays duels, where value 1 changes nothing. The Arena reports `combat_samples`, `combat_carrying`, `combat_idle`, `combat_stand`, `combat_harvests` (contested-pile clicks), `base_bombs`, `base_bomb_aborts` and `base_bomb_redirects`. `tools/league.py` caps `combat_harvest` and `base_bomb` at 1 in duel mutants (`DUEL_CAPS`), so a parent from a team run never carries 2 into a duel.
+
+### Benchmarks (`bot_arena`, Hard, `standard:hard` opponents)
+
+TRUE 2v2 Top vs Bottom (`--teams 0+3`), Commander on 0+3 and on 1+2, six Score maps, 240 games per row:
+
+| Seeds | Phase 22.1 | `combat_harvest` only | `base_bomb` only | Phase 23 (both) |
+| --- | ---: | ---: | ---: | ---: |
+| 1-20 | 160.0 | 158.0 | 166.0 | 160.0 |
+| 31-50 | 161.5 | 165.5 | 159.5 | 165.5 |
+| 480 games | 321.5 (67.0%) | 323.5 | 325.5 | **325.5 (67.8%)** |
+
+Per map over the 480 games (of 80), Phase 22.1 against Phase 23: TINY 71 / 71, SMALL 38 / 39, MEDIUM 77 / 75, GAUNTLET 79 / 79, TREASURE 43 / **48**, ISLANDS 13.5 / 13.5. Phase 23 counters per 240-game side: 120-157 doorway mines, 103-180 aborts, 0 own-bomb deaths. Combat Ants carried food on 9.1% of looks instead of 7.1%, with about 4% fewer kills.
+
+### Duels, and what was tried
+
+Against Standard on 1v1 TREASURE, Phase 22.1's Combat Ant "idling" is mostly a squad hunting Standard's Workers across the map: 156 kills for 49 losses in 60 games. Kills deny more than a Combat Ant's harvest earns:
+
+- **Plain release, 60 games (seeds 1-30):** Phase 22.1 scored 33/60. Release to `HarvestTask` scored 19 to 20.5. Leash 8 scored 21, leash 12 23.5, leash 16 22.5 and leash 20 22. Ablation: the release alone scored 20.5. The leash squad without the release collapsed to 5. The peel alone changed nothing.
+- **Contested-pile harvest, 120 games (seeds 1-60):** Phase 22.1 scored 62. Radius 6 scored 54 and radius 12 scored 58.5. A latch that freed only Combat Ants standing still did not help and was removed. After the APM fix, `combat_harvest=2` scores **60/120** (average 2,657 vs 2,676). The other five maps and Rusher did not move (240-game runs).
+- **`base_bomb=2`, 120 games:** 55 against 62. Variants: reach 20 scored 52, reach 20 with guard 10 scored 54, guard 12 scored 56.5. The Bomber's walks (and frequent aborts) cost harvest that a duel colony cannot spare.
+
+### Checks
+
+- MSVC Release with `/WX` (`ANTS_WERROR=ON`): 0 warnings. GCC 13 strict (`-Werror`, including `-Wconversion`, `-Wsign-conversion`, `-Woverlength-strings`): 0 warnings, 112 Commander cases pass.
+- `test_ai`: 864 cases, 0 failed (known-fail cases unchanged). New cases P23.1-P23.5 cover the knobs and ranges, 2v2 Combat Ants carrying food (and none at 0 or in a default duel, some in a duel at 2), the leash peel (a Thief 4 tiles out is struck, one 9 tiles out is not), the doorway mine (2v2 yes, `base_bomb=0` no, a guarded hill no, a default duel no, a duel at 2 yes, at most 2, no HP lost) and the abort.
+- `--replay-check --repeat 2`: 30 duels against `rusher:hard` (5 maps, seeds 1-3, rotated) and 18 TRUE 2v2 matches (`--teams 0+3`, 6 maps, seeds 1-3). Every check passed.
+- `py tools/league.py --smoke` passed 10 of 10 checks. LF-normalized mutant specs touching the changed files (`bot_brawl` 38, `library_guard` 33) apply cleanly.
+
+### Phase 23.1 refinement (Codex Astra and Gemini Carbon review)
+
+Both reviewers returned `REFINE_FIRST` with five fixes, all applied:
+
+1. **Bounded traffic.** `base_site` counted a pile as worked when any enemy anywhere carried food, so every pile was worked. A carrier now counts only within 6 tiles of the pile (`commander_pile_worked`).
+2. **`base_abort`.** Runs before `bomber_free`. It turns the Bomber home only for a threat at the Bomber; a threat only at the far site gives a Stop and a harvest in place. A threat now includes enemy Fire Ants and a crowd of three (`commander_base_threat`). Under fog, a shrouded doorway is never a target.
+3. **`contest_harvest`.** It asks `MapInfo::approach_now` when the pile has shrunk or any fire wall or bomb is on the map, and never clicks a power-up tile. When it cannot click an idle Combat Ant, it backs off that ant for 40 ticks (`contest_skip`). `economy()` stops reserving the ant, so `HarvestTask` takes it at once. Before, the ant stayed idle and reserved.
+4. **Leash.** An enemy on a power-up tile never leashes a Combat Ant or becomes `pursue` prey. On the leash, each fighter joins the attack pack only for prey within its own `combat_leash`.
+5. **`tools/league.py`.** `DUEL_CAPS` adds `combat_harvest: 1` and `base_bomb: 1`, and `--smoke` asserts all three caps.
+
+TRUE 2v2 Top vs Bottom (`--teams 0+3`, six maps, seeds 1-20, 240 games against `standard:hard`): **160.0 to 164.0 (66.7% to 68.3%)**. MEDIUM went from 38 to **40**/40, TREASURE from 23 to **26**, SMALL from 20 to 19, and the other maps were unchanged. Base-mine walks home fell from **283 to 134**, with 258 stop-and-harvest redirects. Doorway mines fell from 252 to 105, because crowded and Fire-guarded doors are now skipped. There were 0 own-bomb deaths. 1v1 duels against `standard:hard` and `rusher:hard` (240 each, seeds 1-20) gave identical scores in every game. New tests P23.6 to P23.11 each fail when their fix is reverted.
+
+Checks: `test_ai` 870 cases, 0 failed (118 Commander cases). MSVC Release `/WX` and GCC 13 strict (`-Wconversion`, `-Wsign-conversion`, `-Woverlength-strings`, `-Werror`): 0 warnings. `py tools/league.py --smoke` passed 10 of 10 checks. The LF-normalized mutant specs (`test_mutant_specs` 8/8, `bot_brawl` 38, `library_guard` 33) apply cleanly.
+
 ## Phase 22 human-playtest fixes
 
 **TL;DR** Issue #691 fixes the gaps one live human 1v1 on TREASURE showed (`[bLiNd] dAwGy 2,840` against CommanderBot Phase 21's 1,675), plus the root causes behind CommanderBot's 2v2 losses on TINY and SMALL. CommanderBot now swarms an enemy Thief on every map before it steals. It fire-locks an enemy hill mid-game in a duel once that enemy has lost its Fire Ant. In duels it takes a Bomber hat when a Worker is already near it. In 2v2 on open ground it drops three team extras that cost a pure food race its trips. Benchmarks use **TRUE 2v2 Top vs Bottom** (`--teams 0+3`: Green+Black against Red+Blue, six shipped Score maps, against `standard:hard`). CommanderBot rose from **57/120 (47.5%) to 83.5/120 (69.6%)** on seeds 1-10, from **171.0/360 (47.5%) to 245.0/360 (68.1%)** on seeds 1-30, and from **171.5/360 (47.6%) to 241.5/360 (67.1%)** on fresh seeds 31-60. TINY went from 1/60 to 50.5/60 and 56/60. In 360-game 1v1 duels it went from 50.4% to **53.3%** against `standard:hard`, was flat against `rusher:hard` (67.4% to 67.2%), and beat Phase 21 head to head **189.5/360 (52.6%)**. On 1v1 TREASURE, Phase 21 took no Bomber hat in 60 games against Standard. Phase 22 took one in 60 of 60 and planted bombs in 55. Every new knob has a Phase 21 value, and with all of them set to it play is byte-identical to Phase 21 (`0c142f4e7`).

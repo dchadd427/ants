@@ -111,6 +111,14 @@ constexpr CommanderKnob kKnobs[] = {
     {"team_control", &P::team_control, 1},
     {"team_assist", &P::team_assist, 1},
     {"team_rally", &P::team_rally, 1},
+    // Phase 23 zero-idle Combat Ants and offensive base mines.
+    {"combat_harvest", &P::combat_harvest, 2},
+    {"combat_leash", &P::combat_leash, 20},
+    {"combat_contest_radius", &P::combat_contest_radius, 20},
+    {"base_bomb", &P::base_bomb, 2},
+    {"base_bomb_count", &P::base_bomb_count, 6},
+    {"base_bomb_guard", &P::base_bomb_guard, 20},
+    {"base_bomb_reach", &P::base_bomb_reach, 200},
 };
 
 constexpr const char* kStyleNames[] = {"auto", "balanced", "raider", "eco", "powerup", "siege", "thief"};

@@ -166,6 +166,15 @@ SPACE = {
     "team_control": (0, 1, 1),
     "team_assist": (0, 1, 1),
     "team_rally": (0, 1, 1),
+    # Phase 23 (#699): zero-idle Combat Ants and offensive base mines. 1 acts only with an ally and 2 adds duels, so they
+    # are TEAM_ONLY: a duel mutant at 1 would change nothing, and 2 lost TREASURE duels to Standard (docs/COMMANDER_BOT.md).
+    "combat_harvest": (0, 2, 1),
+    "combat_leash": (2, 10, 1),
+    "combat_contest_radius": (3, 12, 1),
+    "base_bomb": (0, 2, 1),
+    "base_bomb_count": (1, 4, 1),
+    "base_bomb_guard": (3, 12, 1),
+    "base_bomb_reach": (10, 60, 5),
 }
 # On/off switches: a mutation flips them (15% of the times one is drawn) instead of stepping.
 FLAGS = {"cheerio_reserve", "playbooks", "cheerio_situational", "team_coord", "team_worker_fights", "rush_guard",
@@ -187,11 +196,12 @@ GATED_BY = {
 
 # Knobs that only act with an ally. Every league match is a 1v1 duel, so mutating one is a no-op that wastes the child
 # (about 12% of draws before Phase 21's refinement). They stay in SPACE, FLAGS and --params so a team run can set them.
-TEAM_ONLY = ("team_", "bomb_hat_reach")
+TEAM_ONLY = ("team_", "bomb_hat_reach", "combat_", "base_bomb")
 
 
-# The largest value a 1v1 mutant may carry: torch_opportunist=2 only adds the losing 2v2 lock (#691).
-DUEL_CAPS = {"torch_opportunist": 1}
+# The largest value a 1v1 mutant may carry: torch_opportunist=2 only adds the losing 2v2 lock (#691), and
+# combat_harvest=2 / base_bomb=2 switch the Phase 23 2v2 features on in duels, where TREASURE lost (#699).
+DUEL_CAPS = {"torch_opportunist": 1, "combat_harvest": 1, "base_bomb": 1}
 
 
 def duel_keys() -> list:
@@ -714,16 +724,20 @@ def mutation_gates_ok() -> bool:
 
 
 def duel_caps_ok() -> bool:
-    """No duel mutant carries torch_opportunist > 1, whether its parent had 0, 1 or a team run's 2 (#691)."""
+    """No duel mutant carries torch_opportunist, combat_harvest or base_bomb > 1, whether its parent had 0, 1 or a
+    team run's 2 (#691, #699)."""
     if SPACE["torch_opportunist"][1] != 1 or "torch_opportunist" not in FLAGS:
         return False
-    for start in (0, 1, 2):
-        parent = {k: (0 if k in FLAGS else low) for k, (low, _high, _step) in SPACE.items()}
-        parent["torch_opportunist"] = start
-        rng, seen = random.Random(691 + start), set()
-        for _ in range(300):
-            if not 0 <= int(mutate(parent, rng, seen)["torch_opportunist"]) <= 1:
-                return False
+    for key in ("torch_opportunist", "combat_harvest", "base_bomb"):
+        if DUEL_CAPS.get(key) != 1:
+            return False
+        for start in (0, 1, 2):
+            parent = {k: (0 if k in FLAGS else low) for k, (low, _high, _step) in SPACE.items()}
+            parent[key] = start
+            rng, seen = random.Random(691 + start), set()
+            for _ in range(300):
+                if not 0 <= int(mutate(parent, rng, seen)[key]) <= 1:
+                    return False
     return True
 
 
@@ -747,7 +761,7 @@ def run_smoke(args) -> int:
             "docs block written": DOC_BEGIN in doc.read_text(encoding="utf-8", errors="surrogateescape"),
             "report written": (out / "report.md").is_file(),
             "gated knob mutations switch playbooks / cheerio_situational on, never draw team-only knobs": mutation_gates_ok(),
-            "duel mutants never carry torch_opportunist > 1": duel_caps_ok(),
+            "duel mutants never carry torch_opportunist, combat_harvest or base_bomb > 1": duel_caps_ok(),
         }
     elapsed = time.monotonic() - start
     for name, ok in checks.items():

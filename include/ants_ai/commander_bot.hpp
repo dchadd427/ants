@@ -119,6 +119,14 @@ struct CommanderParams {
     uint32_t team_control{0};               // 1: contest pile zones and flowers, pivot off conceded piles and escort columns
     uint32_t team_assist{0};                // 1: free ants walk up to 10 tiles to help an ally's melee (bridged maps keep it)
     uint32_t team_rally{0};                 // 1: hill queue and rally point clicks in team play (bridged maps keep them)
+    // Phase 23 (#699): zero-idle Combat Ants and offensive enemy-base mines (commander_meta.cpp). Each 0 plays Phase 22.1.
+    uint32_t combat_harvest{1};             // squad Combat Ants harvest (contested food first) while no enemy is on their leash: 1 2v2, 2 duels too
+    uint32_t combat_leash{5};               // an enemy this close pulls a Combat Ant off food (the engine's own reflex is 2)
+    uint32_t combat_contest_radius{6};      // enemy ants this close to a pile make it the one a free Combat Ant works
+    uint32_t base_bomb{1};                  // a healthy Bomber mines an undefended enemy hill's doorway once our perimeter is laid: 1 2v2, 2 duels too
+    uint32_t base_bomb_count{2};            // our live mines kept at one enemy hill at most
+    uint32_t base_bomb_guard{6};            // an enemy Combat or Fire Ant this close to the site (or to the walking Bomber) calls it off
+    uint32_t base_bomb_reach{40};           // the enemy hill lies at most this far from our Bomber
 
     static CommanderParams for_level(Level level) noexcept;
 };
@@ -136,6 +144,12 @@ bool set_commander_param(CommanderParams& p, const std::string& key, int64_t val
 bool parse_commander_style(const std::string& text, CommanderStyle& out) noexcept;
 const char* commander_style_name(CommanderStyle style) noexcept;
 const char* playbook_name(Playbook playbook) noexcept;
+/// Phase 23.1 (#699), base_bomb: whether enemy `team` works the pile at `anchor` now (an ant of it within 3 tiles, a
+/// carrier within 6). A carrier elsewhere on the map says nothing about this pile.
+bool commander_pile_worked(const BotView& v, uint8_t team, sim::TileCoord anchor);
+/// Phase 23.1 (#699), base_bomb: an enemy Combat Ant or Fire Ant within `guard` tiles of `t`, or three other enemy
+/// ants there (ants walking into their hill or carrying food home do not count toward the crowd).
+bool commander_base_threat(const BotView& v, sim::TileCoord t, int32_t guard);
 /// "commander" or a tuned "commander+K=V,..." kind of the Arena.
 inline bool is_commander_kind(const std::string& kind) noexcept {
     return kind == "commander" || kind.rfind("commander+", 0) == 0;
@@ -169,6 +183,12 @@ struct CommanderStats {
     uint64_t thief_guards{}, thief_guard_workers{}, torch_kills_seen{}, torch_opportunist_plans{}, duel_bomber_grabs{};
     // Phase 22.1: guards sent at a closing multi-ant raid pack, and Bomber hats skipped because an enemy fighter camps them.
     uint64_t raid_pack_guards{}, camped_hats_skipped{};
+    // Phase 23: looks of our living Combat Ants, those carrying food, those empty-handed with no enemy within 3 tiles
+    // (zero score, no fight), harvest releases of squad Combat Ants, and offensive mines laid at an enemy hill.
+    // combat_stand: of the idle looks, those standing still (no order, no walk).
+    uint64_t combat_samples{}, combat_carrying{}, combat_idle{}, combat_stand{}, combat_harvests{}, base_bombs{}, base_bomb_aborts{};
+    // Phase 23.1: base-mine walks given up because only the far site became guarded (the Bomber stops and harvests).
+    uint64_t base_bomb_redirects{};
     auto counters() const noexcept {
         return std::tie(peak_releases_1200, reflex_releases, retaliations, tunnel_breaks, hill_point_clicks,
                         owner_flips, goal_switches, solo_engagements, simultaneous_violations, bomber_idle, bomber_samples,
@@ -177,7 +197,8 @@ struct CommanderStats {
                         team_yields, team_hat_yields, ally_defenses, team_regroups, rushes, rush_punishes,
                         bomber_hats, perimeter_bombs, fight_bombs, defusals, torch_locks, torch_hunts,
                         thief_guards, thief_guard_workers, torch_kills_seen, torch_opportunist_plans, duel_bomber_grabs,
-                        raid_pack_guards, camped_hats_skipped);
+                        raid_pack_guards, camped_hats_skipped, combat_samples, combat_carrying, combat_idle, combat_stand,
+                        combat_harvests, base_bombs, base_bomb_aborts, base_bomb_redirects);
     }
 };
 

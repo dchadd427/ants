@@ -482,6 +482,9 @@ bool CommanderBot::State::claim_adjacent(const BotView& v, Orders& out) {
 bool CommanderBot::State::hunt(const BotView& v, Orders& out) {
     const auto& map = *v.map();
     const bool spare_workers = !params.team_worker_fights && team_on(v);
+    // Phase 23 (combat_harvest): a Combat Ant may peel off its walk to food for a valuable enemy on its leash.
+    const bool leash = leash_on(v);
+    const int32_t combat_reach = leash ? std::max<int32_t>(4, static_cast<int32_t>(params.combat_leash)) : 4;
     const AntView* prey = nullptr;
     std::vector<uint32_t> pack;
     int best = 100000;
@@ -498,11 +501,15 @@ bool CommanderBot::State::hunt(const BotView& v, Orders& out) {
             const auto d = a.tile.chebyshev_dist(e.tile);
             if (d > 1 && (minefield || ledger.rank(ledger.owner(a.id)) > 1 || flights.count(a.id))) continue;
             if (d > 1 && (side < 0 || map.ant_component(v.seat(), a.tile) != side ||
-                d > (stranded ? 8 : a.type == Type::Combat ? 4 : 1))) continue;
+                d > (stranded ? 8 : a.type == Type::Combat ? combat_reach : 1))) continue;
             // Phase 20: in coordinated team play a Worker leaves an empty enemy Worker alone (team_worker_fights).
             if (spare_workers && a.type != Type::Combat && e.type == Type::Worker && !e.holding) continue;
             const bool intercept = a.type == Type::Combat && d <= 1 && e.type == Type::Thief;
-            if (a.holding || a.carried_points || (!a.idle() && !(intercept && a.takes_orders())) || v.has_pending_path(a.id) ||
+            const auto peel_at = peeled.find(a.id);
+            const bool peel = leash && a.type == Type::Combat && a.state == sim::UnitState::Walking &&
+                members[a.id].action == Action::Harvest && (peel_at == peeled.end() || v.tick() >= peel_at->second) &&
+                (e.holding || e.carried_points || e.type != Type::Worker);
+            if (a.holding || a.carried_points || (!a.idle() && !((intercept || peel) && a.takes_orders())) || v.has_pending_path(a.id) ||
                 members[a.id].action == Action::Heal || ready.size() >= profile.max_ants_per_command) continue;
             ready.push_back(&a);
             friendly += strength(a);
@@ -529,6 +536,11 @@ bool CommanderBot::State::hunt(const BotView& v, Orders& out) {
     order.attack(pack, prey->tile, Priority::Urgent, true);
     if (!issue(v, out, order.intents().front())) return false;
     target = prey->id;
+    // A peeled Combat Ant walks at its prey now: no second peel click while it does.
+    if (leash) {
+        for (const auto id : pack) peeled[id] = v.tick() + 60;
+        for (auto it = peeled.begin(); it != peeled.end();) it = it->second + 600 < v.tick() ? peeled.erase(it) : std::next(it);
+    }
     return true;
 }
 
@@ -557,6 +569,11 @@ void CommanderBot::State::update_defense(const BotView& v) {
         if (m.action == Action::Plant && m.playbook && v.grid().has_bomb_at(m.site)) {
             ++stats.cutoff_bombs;
             m.playbook = false;
+        }
+        // Phase 23: the doorway mine is in the ground.
+        if (m.action == Action::Plant && base_target.x >= 0 && m.site == base_target && v.grid().has_bomb_at(m.site)) {
+            ++stats.base_bombs;
+            base_target = Tile{-1, -1};
         }
         if (m.action == Action::Ignite && (v.grid().has_fire_at(m.site) ||
             a.state == sim::UnitState::Knockback || a.state == sim::UnitState::CantGo ||
@@ -722,16 +739,21 @@ bool CommanderBot::State::drown(const BotView& v, Orders& out, const std::vector
 bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vector<const AntView*>& fighters) {
     const AntView* prey = nullptr;
     int32_t best = 100000;
+    // Phase 23: on the leash the squad only strikes what came near it.
+    const bool leash = leash_on(v) && v.tick() >= defend_until;
     for (const auto& e : v.others()) {
         if (e.team == v.ally() || !e.hp || e.state == sim::UnitState::Knockback ||
             e.state == sim::UnitState::EnteringBase || e.state == sim::UnitState::Drowning) continue;
         if (plan.goal == ColonyGoal::Defend && e.tile.chebyshev_dist(v.map()->hill(v.seat()).raid) > 14) continue;
+        // Phase 23.1: on the leash an enemy on a power-up hat (it cannot be hurt there) is no prey.
+        if (leash && (on_mound(v.grid(), e.tile) || v.powerup_at(e.tile))) continue;
         // Knockback can split the formation. Retarget from the nearest
         // available escort, giving a carrier a six-tile head start.
         int distance = 10000;
         for (const auto* a : fighters) {
             if (a->takes_orders()) distance = std::min(distance, a->tile.chebyshev_dist(e.tile));
         }
+        if (leash && distance > static_cast<int>(params.combat_leash)) continue;
         const int joint = team_on(v) && ally_strength(v, e.tile, 1) > 0 ? 40 : 0;   // Phase 20: the ally's victim first
         const int cost = (attacking_squad(e.id, fighters) ? -10000 : 0) + 10 * distance + 20 * e.hp - (e.holding ? 60 : 0) - joint;
         if (cost < best) {
@@ -740,14 +762,18 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
         }
     }
     if (!prey) {
-        if (v.others().empty() || plan.goal == ColonyGoal::Defend) phase = SquadPhase::Withdraw;
+        if (leash) phase = SquadPhase::Assemble;
+        else if (v.others().empty() || plan.goal == ColonyGoal::Defend) phase = SquadPhase::Withdraw;
         return false;
     }
     std::vector<uint32_t> pack;
     // A blow interrupts the victim. Leave moving ants on their current
     // opponents while the ready group focuses a fresh target.
     for (const auto* a : fighters) {
-        if (a->takes_orders() && (a->idle() || a->tile.chebyshev_dist(prey->tile) <= 5)) pack.push_back(a->id);
+        if (!a->takes_orders() || (!a->idle() && a->tile.chebyshev_dist(prey->tile) > 5)) continue;
+        // Phase 23.1: on the leash each fighter answers only for prey on its own leash; a mate across the map stays on food.
+        if (leash && a->tile.chebyshev_dist(prey->tile) > static_cast<int>(params.combat_leash)) continue;
+        pack.push_back(a->id);
     }
     if (pack.size() < 2) {
         // Phase 16: a ready fighter never stands while the rest of the squad works.
@@ -756,7 +782,7 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
         for (const auto* a : fighters) if (a->takes_orders() && a->idle() && !spare) spare = a;
         if (!spare) return false;
         const AntView* foe = nullptr;
-        int reach = static_cast<int>(params.rejoin_reach) + 1;
+        int reach = static_cast<int>(leash ? std::min(params.rejoin_reach, params.combat_leash) : params.rejoin_reach) + 1;
         for (const auto& e : v.others()) {
             if (e.team == v.ally() || !e.hp || e.state == sim::UnitState::Knockback || e.state == sim::UnitState::EnteringBase ||
                 e.state == sim::UnitState::Drowning || v.powerup_at(e.tile) || on_mound(v.grid(), e.tile)) continue;
@@ -779,6 +805,10 @@ bool CommanderBot::State::pursue(const BotView& v, Orders& out, const std::vecto
         ++stats.idle_rejoins;
         return true;
     }
+    // Phase 23: on the leash a pack already walking at this prey keeps its walk; the clicks go to food instead.
+    if (leash && prey->id == target && std::none_of(fighters.begin(), fighters.end(), [&](const AntView* a) {
+        return std::find(pack.begin(), pack.end(), a->id) != pack.end() && a->idle();
+    })) return false;
     Orders follow;
     follow.attack(pack, prey->tile, Priority::Urgent, true);
     if (!issue(v, out, follow.intents().front())) return false;
@@ -796,6 +826,8 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
         if (members[a.id].action == Action::Heal || a.holding || a.carried_points) {
             continue;
         }
+        // Phase 23: a Combat Ant with no enemy on its leash is on food, not in the squad.
+        if (squad_free(v, a)) continue;
         fighters.push_back(&a);
         pack.push_back(a.id);
     }
@@ -823,6 +855,16 @@ bool CommanderBot::State::combat(const BotView& v, Orders& out) {
                 return true;
             }
         }
+    }
+    // Phase 23 (combat_harvest): the squad is only the Combat Ants an enemy came near. They strike it where they stand
+    // (no rally walk, no walk home); a lone one is left to the hunt and the engine's reflex, and goes back to food after.
+    if (!brawl && leash_on(v) && fighters.front()->type == Type::Combat && v.tick() >= defend_until) {
+        if (pack.size() < 2) {
+            phase = SquadPhase::Assemble;
+            return false;
+        }
+        phase = SquadPhase::Engage;
+        return pursue(v, out, fighters);
     }
     const bool duel = brawl && fighters.size() == 1;
     if (pack.size() < 2 && !duel) phase = SquadPhase::Withdraw;
