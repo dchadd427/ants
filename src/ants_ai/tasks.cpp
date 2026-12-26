@@ -658,6 +658,10 @@ void HarvestTask::step(TaskContext& c, bool keep_fire_near_home) {
         tiers_.clear();
         for (const Candidate& k : cands) tiers_[k.pile] = k.cls;
     }
+    // (set_priority_piles) the bot's priority piles go first, the others keep their tiers after them (after the report of the tiers: tier_of still tells the class)
+    if (!priority_.empty()) {
+        for (Candidate& k : cands) k.tier = priority_.count(k.pile) != 0 ? uint8_t{0} : static_cast<uint8_t>(k.tier + 1u);
+    }
     std::stable_sort(cands.begin(), cands.end(), [](const Candidate& x, const Candidate& y) { return x.tier != y.tier ? x.tier < y.tier : x.rank > y.rank; });     // ties: the lower pile index (the view's order)
 
     // 4. every ant of the pool to the first pile with room that it can walk to, else to the best one; the groups are cut at max_group_ants

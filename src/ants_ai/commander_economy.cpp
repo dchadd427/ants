@@ -70,6 +70,8 @@ void CommanderBot::State::economy(const BotView& v, Orders& out) {
     if (reserve) ++stats.cheerio_holds;
     p.reserve_value = reserve ? kReserveValue : uint16_t{0};
     harvest.set_params(p);
+    // Phase 24: after the owners above, so the priority only orders the ants that are the harvest's this look.
+    midfield(v);
     if (reserve && keep_reserve(v, out)) return;
     dispatch_task(harvest, v, out);
 }

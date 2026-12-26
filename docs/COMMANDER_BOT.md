@@ -2,6 +2,62 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 24 contested-midfield-first harvesting
+
+**TL;DR** Issue #703 is a veteran meta: every unit of contested midfield food is a two-fold swing (ours, and denied to the rival), while the food behind our own hill waits for us. With `midfield_first` (`commander_midfield.cpp`), once the opening crew is hatched, a 2v2 colony eats neutral-zone food before its safe home food. A midfield pile goes first only while it earns at least half (`midfield_rate_percent` 50) of the best home pile's points per trip. Workers never take a midfield pile that more enemy Combat Ants guard than we escort; those piles are left to the Combat Ants' `contest_pile`. In TRUE 2v2 Top vs Bottom (`--teams 0+3`, six maps, 480 games against `standard:hard`) CommanderBot went from **333.5 (69.5%) to 340.5 (70.9%)**. TREASURE went from 52 to **59** of 80, and no map lost a point. Duels lost TREASURE with the feature on (25 to 20 of 40), so the default `1` acts only with an ally. In 1v1 and in 187 the default is byte-identical to #701.
+
+### Design
+
+- **One ranking, three modules.** Midfield and home come from `assess_food`'s zones (`commander_strategy.cpp`): midfield is `z.neutral` (distance ratio 55 to 145) and `z.open` (not conceded); home is a ratio under 55. Its `limits` still hold, so a pile conceded to an army or yielded to the ally (limit 0) is never midfield.
+- **Ordering, not clicks.** `HarvestTask::set_priority_piles` (`tasks.cpp`) puts the chosen piles in tier 0 and moves every other pile one tier back; within a tier, points per trip still decide. `economy()` sets it after `harvest_owner()` has stamped every `m.owner`, so nothing reads a stale owner (the `kLook` invariant from #701). No click is ever suppressed: a priority pile that is full, limited or excluded for an ant leaves that ant to the next pile on the same look. Zero idle holds without a `contest_skip_until` of its own.
+- **Workers and Combat Ants agree (`pile_forces`).** One count of enemy non-fighters, enemy Combat Ants and our and the ally's Combat Ants within `combat_contest_radius` (6) of a pile serves both sides. A midfield pile is hot when its guards outnumber our escorts. Escorts are those Combat Ants plus the ones `contest_harvest` is walking there. A hot pile gets limit 0 for `HarvestTask` (`midfield_hot_skips`). `contest_pile` (rewritten on the same count, behavior unchanged) still sends a free Combat Ant there while the guards number at most ours plus itself. A lone enemy Combat Ant (opposition 20) is below `assess_food`'s concession bar of 30, yet it kills Workers; this is the case the hot rule exists for.
+- **Gate (`midfield_on`).** The knob's seats (1: with an ally, 2: duels too). Score play, not 187. Open land only: not `sealed`, `connected`, `long_haul` or an active crossing, so ISLANDS and bridged maps are untouched. Post-hatch: the colony has its full opening crew (`team_hatch_cap` 4 in 2v2, 3 in duels), so the TINY and SMALL hatch tempo is untouched. The look also needs home food to save, and enough clock to bank it afterwards (`reserve_released`'s rate: 600 ticks plus 60 a unit).
+
+### Knobs (`CommanderParams`, `bot_arena commander+K=V`, `tools/league.py`)
+
+| Knob | Default | Max | #701 value | Meaning |
+| --- | ---: | ---: | ---: | --- |
+| `midfield_first` | 1 | 2 | 0 | neutral-zone food before the safe home food once the crew is hatched: 1 2v2, 2 duels too |
+| `midfield_rate_percent` | 50 | 200 | | a midfield pile goes first while it earns this % of the best home pile's points per trip |
+
+`commander+midfield_first=0` plays #701 byte for byte. Fixed-seed captures (1v1 Score, 1v1 187 and TRUE 2v2 `--teams 0+3`, all six maps, 132 games): every report is byte-identical, and every replay is byte-identical apart from the embedded commit id and its header CRC. Both knobs are `TEAM_ONLY` in `tools/league.py`, `DUEL_CAPS` caps `midfield_first` at 1, and `--smoke` asserts the cap. The Arena reports `midfield_looks` (looks that put midfield first) and `midfield_hot_skips` (guarded midfield piles left to the Combat Ants).
+
+### Benchmarks (`bot_arena`, Hard, `standard:hard` opponents)
+
+TRUE 2v2 Top vs Bottom (`--teams 0+3`), Commander on 0+3 and on 1+2, six Score maps, 240 games per row:
+
+| Seeds | #701 (`midfield_first=0`) | Phase 24 (default 1) |
+| --- | ---: | ---: |
+| 1-20 | 164.0 (68.3%) | **170.0 (70.8%)** |
+| 31-50 | 169.5 (70.6%) | **170.5 (71.0%)** |
+| 480 games | 333.5 (69.5%) | **340.5 (70.9%)** |
+
+Per map over the 480 games (of 80), #701 against Phase 24: TINY 71 / 71, SMALL 39 / 39, MEDIUM 79 / 79, GAUNTLET 79 / 79, TREASURE 52 / **59**, ISLANDS 13.5 / 13.5. Over the four 240-game sides, `midfield_looks` were almost all on TREASURE (117,000 looks); SMALL had 160 and the others none. `midfield_hot_skips` came to 4,384 on TREASURE and 239 on MEDIUM.
+
+1v1 against `standard:hard`, six maps, seeds 1-20 rotated (240 games): #701 and the default both scored **132.0** (same games). With `midfield_first=2` the score was 126.0, with TREASURE falling from 25 to 20 of 40 and TINY from 20 to 19. 1v1 187 (120 games): 43.0 at every setting, because the feature never acts in 187.
+
+### Tried and left out
+
+- **Midfield strictly first (a trip budget of 300% of the nearest home pile, no rate check):** 2v2 seeds 1-20 scored 162.0 against #701's 164.0 (MEDIUM 40 to 37), and duels 123.5 against 132.0 (TREASURE 25 to 17.5). Putting thin midfield food ahead of rich home food overrides the denial order's points-per-trip weights, which already price the swing.
+- **Ablations on TINY, MEDIUM and TREASURE** (1v1: 120 games, #701 66.0; 2v2 MEDIUM and TREASURE: 80 games, #701 66):
+
+  | Variant | 1v1 | 2v2 |
+  | --- | ---: | ---: |
+  | priority at rate 50 plus hot caps (shipped) | 60.0 | **72** |
+  | priority at rate 50, no hot caps | 57.0 | 68 |
+  | hot caps only | 67.0 | 70 |
+  | priority at rate 100 plus hot caps | 67.0 | 63 |
+  | priority at rate 30 plus hot caps | 56.5 | 64.5 |
+
+  In duels every priority setting lost TREASURE, so duels stay off at the default. Hot caps alone gained 1 duel point, which is noise at 120 games, so the feature stays a single switch.
+
+### Checks
+
+- `test_ai`: P24.1 to P24.6 are new. They cover the knobs and their bounds, midfield before home once the crew is hatched (duel at 2, 2v2 at 1; not at 0, and not in a duel at 1), an untouched opening (two Workers: the same orders at 0 and 2), Workers leaving a guarded pile while an escort lets them go (including a pile that Phase 16's contested order alone would send them into), zero idle (six Workers all ordered within the first looks), and 0 and 1-in-duels giving identical orders. Each fix, reverted alone, fails a case: no hot caps (P24.4), no crew gate (P24.3), no priority (P24.2, P24.4, P24.5), no escort count (P24.4), mode 1 acting in duels (P24.2, P24.6). The full suite runs 875 cases with 0 failures.
+- MSVC Release `/WX`: 0 warnings. GCC 13 strict (`-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Woverlength-strings -Wunused -Werror`): 0 warnings, all 46 Commander P2x cases pass.
+- `py tools/league.py --smoke` passed 11 of 11 checks. LF-normalized mutant specs touching the changed files (`bot_homemines`, `powerup_gate_cap`, `docker_layers`, `lvl_core`, `bot_bombs`, `bot_defence`, `bot_fight`, `bot_food`, `bot_gone`, `bot_hits`, `bots_kill`, `bot_brawl`, `library_guard`) all apply, and `test_mutant_specs` passes 8 of 8.
+- New and changed modules stay small: `commander_midfield.cpp` is 126 lines, `commander_combat_food.cpp` 122 and `commander_economy.cpp` 146.
+
 ## Issue #701 architectural cleanup (behavior-preserving)
 
 **TL;DR** CommanderBot was restructured without changing a single decision. `State::run()` is now an explicit priority table, every module reads enemies from one shared per-look snapshot, `economy()` gives each ant exactly one named owner, the two 1,100-line files are split into single-purpose modules, and four losing switches are gone (`cheerio_reserve`, `team_control`, `team_assist`, `team_rally`). Fixed-seed replays from before and after the change are **bit-identical** on all six shipped maps: 132 games in total, covering 1v1 Score duels (rotated), 1v1 187 duels and TRUE 2v2 Top vs Bottom (`--teams 0+3`, both sides).

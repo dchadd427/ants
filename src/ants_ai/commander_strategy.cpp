@@ -116,6 +116,9 @@ constexpr CommanderKnob kKnobs[] = {
     {"base_bomb_count", &P::base_bomb_count, 6},
     {"base_bomb_guard", &P::base_bomb_guard, 20},
     {"base_bomb_reach", &P::base_bomb_reach, 200},
+    // Phase 24 contested-midfield-first harvesting.
+    {"midfield_first", &P::midfield_first, 2},
+    {"midfield_rate_percent", &P::midfield_rate_percent, 200},
 };
 
 // Issue #701: removed switches. Each one's non-default branch lost league play: cheerio_reserve (Phase 16, every

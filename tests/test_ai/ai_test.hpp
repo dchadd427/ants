@@ -239,6 +239,7 @@ void run_commander_meta_tests();
 void run_commander_p22_tests();
 void run_commander_p23_tests();
 void run_commander_p701_tests();
+void run_commander_p24_tests();
 void run_kill_tests();
 void run_people_tests();
 void run_defence_tests();

@@ -122,6 +122,9 @@ struct CommanderParams {
     uint32_t base_bomb_count{2};            // our live mines kept at one enemy hill at most
     uint32_t base_bomb_guard{6};            // an enemy Combat or Fire Ant this close to the site (or to the walking Bomber) calls it off
     uint32_t base_bomb_reach{40};           // the enemy hill lies at most this far from our Bomber
+    // Phase 24 (#703): contested-midfield-first harvesting (commander_midfield.cpp). 0 plays Phase 23.1 / #701.
+    uint32_t midfield_first{1};             // once the opening crew is hatched, neutral-zone food goes before the safe home food: 1 2v2, 2 duels too
+    uint32_t midfield_rate_percent{50};     // a midfield pile goes first while its points per trip are at least this % of the best home pile's
 
     static CommanderParams for_level(Level level) noexcept;
 };
@@ -188,6 +191,8 @@ struct CommanderStats {
     uint64_t combat_samples{}, combat_carrying{}, combat_idle{}, combat_stand{}, combat_harvests{}, base_bombs{}, base_bomb_aborts{};
     // Phase 23.1: base-mine walks given up because only the far site became guarded (the Bomber stops and harvests).
     uint64_t base_bomb_redirects{};
+    // Phase 24: looks that ordered midfield food first, and guarded midfield piles left to the Combat Ants at them.
+    uint64_t midfield_looks{}, midfield_hot_skips{};
     auto counters() const noexcept {
         return std::tie(peak_releases_1200, reflex_releases, retaliations, tunnel_breaks, hill_point_clicks,
                         owner_flips, goal_switches, solo_engagements, simultaneous_violations, bomber_idle, bomber_samples,
@@ -197,7 +202,7 @@ struct CommanderStats {
                         bomber_hats, perimeter_bombs, fight_bombs, defusals, torch_locks, torch_hunts,
                         thief_guards, thief_guard_workers, torch_kills_seen, torch_opportunist_plans, duel_bomber_grabs,
                         raid_pack_guards, camped_hats_skipped, combat_samples, combat_carrying, combat_idle, combat_stand,
-                        combat_harvests, base_bombs, base_bomb_aborts, base_bomb_redirects);
+                        combat_harvests, base_bombs, base_bomb_aborts, base_bomb_redirects, midfield_looks, midfield_hot_skips);
     }
 };
 

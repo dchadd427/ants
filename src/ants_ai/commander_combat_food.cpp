@@ -56,19 +56,10 @@ int32_t CommanderBot::State::contest_pile(const BotView& v, const AntView& a) co
         if (limit != limits.end() && !limit->second) continue;   // conceded to an army, or left to the ally
         const int64_t trip = MapInfo::trip_ticks_for_cost(info->approach[v.seat()].cost);
         if (trip < 0 || trip + 200 > static_cast<int64_t>(v.ticks_left())) continue;
-        int64_t prey = 0, guards = 0, ours = 1;
-        for (const auto& e : v.others()) {
-            if (!e.hp || e.tile.chebyshev_dist(p.anchor) > radius) continue;
-            if (e.team == v.ally()) {
-                if (e.type == Type::Combat) ++ours;
-            } else if (e.type == Type::Combat) ++guards;
-            else prey += e.holding || e.carried_points ? 2 : 1;
-        }
-        if (!prey) continue;
-        for (const auto& o : v.mine())
-            if (o.id != a.id && o.type == Type::Combat && o.tile.chebyshev_dist(p.anchor) <= radius) ++ours;
-        if (guards > ours) continue;
-        const int64_t score = 1000 * prey - trip - 10 * a.tile.chebyshev_dist(p.anchor);
+        // Phase 24: the same count as midfield_hot, so a pile Workers leave to the Combat Ants is one they contest.
+        const auto forces = pile_forces(v, p.anchor, radius, a.id);
+        if (!forces.prey || forces.guards > forces.ours + 1) continue;   // (+1: this Combat Ant)
+        const int64_t score = 1000 * forces.prey - trip - 10 * a.tile.chebyshev_dist(p.anchor);
         if (best >= 0 && score <= top) continue;
         best = static_cast<int32_t>(p.index);
         top = score;
