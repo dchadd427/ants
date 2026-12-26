@@ -1,0 +1,299 @@
+# CommanderBot early phases
+
+Back to [CommanderBot in the Arena](COMMANDER_BOT.md), which holds Phase 16 onward and the league.
+
+## Phase 15 click economy in 187 and duel pacing
+
+**TL;DR** 187 duels rose from 21/90 to 33/90 on the Phase 14 schedule and from 69/280 to 114/280 on seeds 1-20 (75 to 98 on held-out seeds 21-40). Score duels rose from 361/720 to 383/720 over seeds 1-40. Score teams are unchanged. Commander stays Arena-only. Neither mode reaches the 65% target.
+
+### Results
+
+All seats Hard, latency 3, both arrangements. The schedule rows match the Phase 14 commands. The wider rows drop ISLANDS and HELLRAISER from 187 because no walk joins the hills and every game there is a 0-0 draw.
+
+| Schedule | Phase 14 | Phase 15 |
+| --- | ---: | ---: |
+| 187 duels, nine maps, seeds 1-5 | 21/90 | 33/90 |
+| 187 TREASURE teams, seeds 1-5 | 3/10 | 1/10 |
+| Score duels, nine maps, seeds 1-5 | 51/90 | 43/90 |
+| Score teams, nine maps, seeds 1-5 | 47/90 | 47/90 |
+| 187 duels, seven joined maps, seeds 1-20 | 69/280 | 114/280 |
+| 187 duels, seven joined maps, seeds 21-40 | 75/280 | 98/280 |
+| 187 teams, TREASURE, MEDIUM and GAUNTLET, seeds 1-20 | 13/120 | 23/120 |
+| 187 teams, same maps, seeds 21-40 | 11/120 | 16/120 |
+| Score duels, nine maps, seeds 1-20 | 179/360 | 193/360 |
+| Score duels, nine maps, seeds 21-40 | 182/360 | 190/360 |
+
+Five-seed rows are noisy. Over seeds 1-40 the baseline's five-seed blocks of Score duels ranged from 41 to 51 wins. Phase 15 won five of the eight blocks, tied one and lost two. The 1-5 block was the baseline's best, so the schedule row falls while the 40-seed total rises. The ten-game 187 team row is equally noisy. On the 120-game team rows Phase 15 gains in both seed ranges.
+
+### Root causes found
+
+- **187 seat order.** In Standard self-play seat 0 won 76 of 100 187 duels on the five joined shipped maps, including 19/20 on GAUNTLET and SMALL. Commander wins about half its games from seat 0 but only 16/100 from seat 1. Part of the deficit is the seat, not the bot.
+- **187 clicks per kill.** Each blow needs a fresh click because the engine clears an attack order at the strike. Standard spent 29 attack clicks per kill and Commander 41. Commander peaks at its 100-release cap in a fight. Raising the cap to 200 as a diagnostic only reached 121/280, so the single-click attention model rather than the cap limits it.
+- **POPcOrN 187 squad never assembled.** The Combat Ants start in separate walk components. Every rally click was refused as unreachable, so Commander sent zero orders in most games.
+- **Wasted 187 clicks.** Commander answered every hit (40-tick retaliation lock) and sent about 19 rally point clicks per game at a closed hill.
+- **Score duel pacing.** Duels waited a full release interval and focus window between clicks while team play already ran at controller speed under the same limits.
+- **Duel contesting.** `control()` re-orders ants assigned to a conceded pile on every look, including ants already walking to the fallback. In duels `control()` and the contact reflex cost more score than they saved.
+
+### What changed
+
+- 187 packs no longer retaliate (`retaliate_ticks = 0`). BrawlTask keeps the feature for other callers.
+- No hill point clicks in 187.
+- A 187 duel squad split across walk components fights pack by pack at once instead of trying to assemble.
+- Score play runs at controller speed in duels too. The rolling 100-release minute, single pending order and selection rules still apply.
+- Duels skip `control()` and the contact reflex. Allied play keeps both.
+
+### Tried and left out
+
+Seeds 1-20 unless noted. 187 values are duel wins out of 280. Score values are out of 360 against 179.
+
+- 187: pack size 1 or 3, crowd 2 or 5, solo threshold 4, HP weight 10 or 60, regap 4 or 16, no follow-up lane, no chase timeout or a 300-tick one, holding position instead of marching, squad-only focus fire (37), team squad openings and click ranking by victim HP, water knockback, victim state or pack size. All stayed within 100-114 of the improved base or fell.
+- Score: harvest gap, ants per look, quiet banking, denial order and pile caps changed nothing. Disabling deposit guidance, concession, loss tracking, the pivot or allied features did not help teams. TINY teams stay at about 7/20 with each Commander seat banking 200-400 less than the Standard seat in its place. The cause remains open.
+- POPcOrN and HELLRAISER score openings and ISLANDS seat 0 were not addressed.
+
+### Checks
+
+Standard self-play on the shipped maps with seeds 1-2 produced byte-identical JSON before and after, in score and in 187. The 187 duel, score duel and 187 team schedules repeated deterministically and passed `--replay-check` (185 games). Commander peaked at 100 releases per rolling 1,200 ticks with zero simultaneous releases, focus collisions or own-bomb deaths. All 201 mutant specs validate on an LF-normalized tree. No spec touches Commander files. MSVC Release built `bot_arena` and `test_ai` with zero warnings. The changed lines only compare `int32_t` components and booleans.
+
+## Phase 14 combat, attention and hill orders
+
+**Arena only.** The desktop seat selection matches main. This branch takes the hill order interfaces from #636 and leaves StandardBot's policies alone. Both new BrawlParams fields default to zero. The Phase 14 comparison uses #532 rebased onto `5f0489f43` as the baseline. P2 remains on hold.
+
+### Results
+
+All seats played Hard with three ticks of latency. Each nine-map row covers seeds 1-5 and both arrangements. The extended sets overlap those seeds. We count wins by comparing sums of individual scores on each side, with ties excluded from wins.
+
+| Schedule | Before | Phase 14 |
+| --- | ---: | ---: |
+| 187 duels | 11/90 | 21/90 |
+| 187 TREASURE teams | 0/10 | 3/10 |
+| Score duels | 54/90 | 51/90 |
+| Score teams | 49/90 | 47/90 |
+| Score TREASURE, seeds 1-50 | 30/100 | 54/100 |
+| Score Bombz Away, seeds 1-10 | 19/20 | 20/20 |
+| Worker, Aggressor and Rusher, six shipped maps | 143/180 | 144/180 |
+
+**Open regressions.** Score duels cleared 47 wins but missed the rebased baseline. ISLANDS fell from six wins to four and POPcOrN from three to one. Each exceeds the one-win per-map allowance. Score teams lost two wins overall. The longer TREASURE series improved but remains below the historical 66 wins. Against the individual bench opponents, Worker fell from 51 to 48, Aggressor rose from 57 to 60 and Rusher rose from 35 to 36. The results support continued Arena testing.
+
+### Behavior and checks
+
+- Each look records HP losses before attention can block orders. A nearby enemy at the previous position is a possible attacker, even after knockback. Attribution is an estimate. A loss with no nearby enemy creates no entry.
+- Commander uses a 40-tick switch lock and a 160-tick chase timeout. A wounded ant can finish a weak adjacent enemy, retreat or change targets. A lost proposal never starts the switch lock. The controller still accounts for reaction and camera delay. Team play and active brawls can use short bursts within the rolling limit.
+- The hill gets spare clicks after urgent work. The queue check uses the live waiting tile and a walk from the hill. The rally check favors defense, contested food, crossing approaches, 187 formations and then harvest traffic. Each hill order goes through the same pending selection as an ant order.
+- Across the six Commander versus Standard rows, Hard peaked at 100 releases per rolling 1,200 ticks. No two commands left together. Reflexes accounted for 6,980 of 175,311 releases and at most 27.8% for any seat. Arena counted 5,270 retaliations, 3,541 tunnel breaks and 5,349 hill clicks. These counters record actions and timeouts. They cannot prove every attacker was identified.
+- GCC and Clang matched on all 190 hashes for the two duel schedules and the 187 teams. All 100 187 games repeated deterministically and passed command replay. Hard Standard self-play on the shipped maps with seeds 1-2 produced byte-identical JSON before and after, including the interface port, using `--no-wall-time`.
+
+MSVC also matched the 90 GCC 187 duel hashes and all 12 Standard self-play hashes. The occupied-gate fixture in AI57.12 failed on the rebased baseline because rally rules clear idle ants from the entrance. That single scenario now disables automatic clearing and checks the blocker is still at the entrance before testing the original wait threshold.
+
+### Reproduction
+
+Run from the repository root with the Release Arena executable on PATH. For score duels, omit the game mode flag. For teams, swap both pairs of seat specifications for the other arrangement. For the bench, rotate Commander against each of `worker:hard`, `aggressor:hard` and `rusher:hard` on `shipped`.
+
+```sh
+maps="TREASURE,SMALL,MEDIUM,ISLANDS,GAUNTLET,TINY,Community-Maps/Bombz Away.lvl,Community-Maps/HELLRAISER.lvl,Community-Maps/POPcOrN.lvl"
+bot_arena --no-wall-time --map shipped --seeds 1..2 --seat 0=standard:hard --seat 1=standard:hard --out standard.json
+bot_arena --no-wall-time --map "$maps" --seeds 1..5 --rotate --seat 0=commander:hard --seat 1=standard:hard --game-mode 187 --repeat 2 --replay-check --threads 8 --out duels187.json
+bot_arena --no-wall-time --map TREASURE --seeds 1..5 --teams 0+2 --seat 0=commander:hard --seat 1=standard:hard --seat 2=commander:hard --seat 3=standard:hard --game-mode 187 --repeat 2 --replay-check --out teams187.json
+```
+
+## Phase 9 delivery, bridge traffic and team play
+
+**TL;DR** Commander won 51/90 score duels, 8/20 on the comparable island schedule and 17/50 team games. It remains Arena-only. Team 187 is still a loss in both starting arrangements.
+
+| Hard vs Standard Hard | Phase 8 | Phase 9 |
+|---|---:|---:|
+| Nine score maps | 50/90 | 51/90 |
+| TREASURE | 66/100 | 66/100 |
+| Bombz Away | 19/20 | 19/20 |
+| HELLRAISER | 6/10 | 6/10 |
+| ISLANDS | 7/20 | 8/20 |
+| Teams on TREASURE | 1/10 | 2/10 |
+| Teams on SMALL | 3/10 | 4/10 |
+| Teams on MEDIUM | 9/10 | 10/10 |
+| Teams on ISLANDS | 0/10 | 1/10 |
+| Teams in 187 on TREASURE | 0/10 | 0/10 |
+
+Use the Phase 8 schedule below. The nine-map duel wins in order were TINY 5, SMALL 6, MEDIUM 5, GAUNTLET 6, TREASURE 7, ISLANDS 4, HELLRAISER 6, POPcOrN 3 and Bombz Away 9. Draws stay in the denominator. The longer rows overlap the first five seeds.
+
+The wider duel check won 96/180 across ten distinct seeds per map, playing both seats. Selecting just one seat per seed and alternating from seat 0 gives 41/90. The inverse schedule gives 55/90. On ISLANDS, seeds 1 through 20 in both seats gave 11/40. The alternating schedules gave 1/20 and 10/20 respectively. The 8/20 comparison uses the Phase 8 schedule and the improvement did not carry through the second ten seeds.
+
+### What changed
+
+* A rank-10 reservation follows each pilot through the flight and hat change. Two launch components can target separate Swimmers. Pilots can act during stun. While a pilot travels, harvesting and deposits continue without another expedition trying to take the same launch. A planted hop and a timed row retain focus.
+* Idle ants compare local strength before attacking, ignore protected mound targets and prefer Thieves. A short attack skips the long bomb detour check. Adjacent pickup claims belong to tiles. An assigned land delivery, escort formation or dedicated allied supply run can keep its existing job.
+* Allies use approach costs and seat order to split covered food. A contested frontier stays open to help. Allied 187 uses BrawlTask from the opening. Duel squads assemble before handing off follow-up attacks. Refused and expired proposals feed back to the tasks.
+* A loaded Thief has a direct bank order when stalled. Empty blockers yield first. On narrow crossings returning loads take priority over new outbound groups. Spare Swimmers can widen the span. Commander uses its own pile limits. A queue on consecutive bridge tiles can leave a carrier idle with no order. After ten seconds a distant walker can retry the entrance. Normal ferry loops and moving loaded walkers keep their orders.
+
+### Trials and remaining gaps
+
+Unrestricted yielding let competing flight plans stall the first bridge. Broad hat diversions cut the duel result to 36/90. Individual contact clicks interrupted the escort and dropped the extended duel to 63/100. Staging workers before the bridge opened, delaying widening, cutting distant opponent bridges and buying extra workers early all failed to improve the relevant comparisons reliably. A blast chain changed direction after launch and killed a pilot on a friendly mine. The launch check now examines the clockwise fallback at each link. No shared task defaults changed.
+
+The final builds passed all 39 Commander cases, including stun cancellation, separate Swimmer claims, protected targets, yielding for cargo and two simultaneous routes. Across 390 benchmark entries and four replay checks, Commander recorded zero simultaneous releases, focus collisions or own-bomb deaths. The entries include overlapping seed ranges. The replay checks verified the final hashes and seat labels.
+
+The team goal of 25/50 remains open. Neither increasing the attack pack size nor prioritizing a single enemy closed the 187 gap under the click budget. Further tests should measure how long separated members wait to rejoin a fight.
+
+## Phase 8 team support, utility hats and bridge hauling
+
+**TL;DR** Commander Hard won 50/90 score duels and 13/50 team games against Standard Hard. The island and team goals remain open. Keep Commander in the Arena.
+
+| Schedule | Phase 7 | Phase 8 |
+|---|---:|---:|
+| Nine maps, both seats | 49/90 | 50/90 |
+| TREASURE | 66/100 | 66/100 |
+| SMALL | 6/10 | 6/10 |
+| Bombz Away | 19/20 | 19/20 |
+| HELLRAISER | 6/10 | 6/10 |
+| ISLANDS | 4/20 | 7/20 |
+| Teams on TREASURE | 1/10 | 1/10 |
+| Teams on SMALL | 1/10 | 3/10 |
+| Teams on MEDIUM | 2/10 | 9/10 |
+| Teams on ISLANDS | 0/10 | 0/10 |
+| Teams in 187 on TREASURE | 0/10 | 0/10 |
+
+Full matches used three ticks of latency. Ten games means seeds 1 through 5 in both arrangements. Longer duel rows extend the same seeds and overlap the nine-map row. For teams use `--teams 0+2` and four Hard seats alternating Commander and Standard. Repeat with the bot kinds swapped, keeping the teams fixed. Count the shared score once per side. In 187 the surviving side wins. The Phase 7 team comparison reruns the prior revision on this schedule.
+
+* **Support.** A threatened ally or a raid can draw one group within ten tiles. Empty ants help while carriers and patients stay on their routes. A nearby Fire Ant can wall the raid approach. When the Thief enters the mound, responders cover the exits. Tests 24, 25 and 27 cover these decisions.
+* **Utility.** A passing worker can take an adjacent hat. Idle workers look farther afield after a minute with no specialists. Promoted ants remain eligible for food. Test 26 checks a deposit for each of four classes. All ten SMALL duels recorded pickups. A wider opening search cost two wins in ten.
+* **Hauling.** The first bridge already carried workers. Staging every return through GateTask interrupted repeat trips and won only once in 20. Keep working loops intact, open a short extra link to food, prioritize valuable bites for free Swimmers and repair a broken span when cargo stalls. GateTask helps stalled walkers near the queue in the last third. Test 23 now requires orders across the span for both workers.
+* **Remaining gaps.** Contested flower drops improved MEDIUM. Whole-squad attacks and a defensive rally failed to win team 187. Unconditional bridge repairs diverted Swimmers from food. The next comparison needs eight island wins in 20 and 25 team wins in 50.
+
+## Phase 7 bridge opening and escorts
+
+**TL;DR** Hard won 49/90 against Standard Hard, up from 38/90 in Phase 6 and 47/90 in Phase 5. The median deposit gap held at 56 ticks. The bridge opened reliably in the traced starts, but the colony still lost too many long hauling races. Keep the experiment in the Arena.
+
+* **Breakout.** Search occupied starting components for one safe flight to a Swimmer, including a straight token row. Rank routes by walking distance, launch direction and the water tiles needed to link back to the hill. A stepping stone can shorten the crossing. Keep one pilot through takeoff, conversion and bridge construction. Cancel on a lost pilot, blocked target or timeout. Send the next worker over the link and let the ferry repeat trips without staging clicks. Check the walking route before sending ordinary workers. In seed 1 the two seats took the hat by ticks 497 and 482, then finished the four-tile link by 945 and 1,014. The launch started on an occupied satellite because the hill had no direct shot.
+* **Pressure.** Recruit a pair when Combat hats are accessible. Reserve attackers while the enemy contests frontier food, carries loot or closes on the pair. Reassemble when a member heals or banks cargo. Fire covers the raid lane. Let unneeded fighters harvest. Permanent reservations, independent pursuit, forcing first contact with a distant carrier and changing the order of gate and combat clicks did not give a consistent advantage.
+* **Healing.** Look for a bite beside the safe return path that brings the ant closer to home. A nearby enemy cancels the stop. Commander tests 22 and 23 cover chased and safe healing, conversion, bridge use by workers and banking.
+* **Replay review.** Arena exports name each bot by kind. The comparison header labels Commander as `[NEW] CommanderBot` and Standard as `[OLD] StandardBot` in either seat. Re-run a winning seed in its original seat with `--replay-check --save-replays DIR` and compare the simulation hash with the rotated run.
+* **Matched score games.** Seeds 1 through 5 in both seats gave TINY 5, SMALL 6, MEDIUM 5, GAUNTLET 6, TREASURE 7, ISLANDS 3, HELLRAISER 6, POPcOrN 2 and Bombz Away 9 wins out of ten each. When all food trips are long, a scout can now take a Thief once there is loot to raid. Reserving the scout until endgame cost two GAUNTLET wins.
+* **Extended checks.** With both seats over seeds 1 through 50, TREASURE recovered from 4 to 66 wins out of 100. Kills rose from 1.07 to 3.97 per game. With seeds 1 through 10, Bombz Away held 19/20. The two-ferry limit after bridge completion lifted ISLANDS from 3 to 4 wins out of 20. Idle empty Bomber samples fell from 65.09% in Phase 6 to 17.17%. Refusals fell from 17.20 to 4.10 per game, still above Phase 5's 2.65. The 55/90, 70/100 and 7/20 goals remain open.
+* **Trials.** Changing pilot priority, suppressing pocket collection and delaying field work did not improve the minefield results. Extra Bomber launches, forced Thief conversions, shorter links, different flower staging limits and ferry staffing were tested. The remaining island deficit is mainly food income. On the measured 20 games Standard took more flower drops and spent less time idle.
+
+## Phase 6 doorway, routing and combat
+
+**TL;DR** Hard matched Standard's median deposit gap in the queue test. It won fewer duels. Keep Commander in the Arena. Reliable minefield scoring and island returns remain open.
+
+* **Banking.** Hard runs GateTask through the same single-click dispatcher as every other task. Admit the entrance first and let the task reconsider the remaining proposals. Forecast focus and reaction time for closely spaced trips. Applying that forecast everywhere cut nine-map wins to 27/90. In the eight-worker GateScene with one pile, seed 5, fixed Hard timing and 14,400 ticks, the median gap after the first 1,200 ticks fell from 109 to 56 ticks. Standard measured 56. The 47-tick setting is a target.
+* **Food and defense.** Trace enemy approaches to the hill and inspect all eight entry neighbors. Economy can use unthreatened specialists. A blocked Thief looks for a useful token or food. Refresh gates when obstacles change, release the breach crew when a live pile opens and let idle ants retry after two reaction delays. Pocket workers can take local tokens. If breach and banking offer no click, try pickup and harvest.
+* **Crossings.** Use staffing and active ferry assignments to schedule flights. Keep a loaded pilot's return route when no Swimmer serves that island. Request three Swimmers while food remains across water. Run bridge conflict and stripping tasks. Trials varied ferry staffing, pilot priority, mine returns and field work. Discarded independent launches and field variants that caused own-bomb deaths.
+* **Combat.** Exclude healing and carrying ants individually. Pick targets by pack distance and HP, vary retreat thresholds from two to four HP and finish adjacent weakened targets. Step away from hazards after a kill. Hunt locally vulnerable enemies without the opening wait in 187.
+* **Matched Hard duels.** Seeds 1-5, both seats, latency 3. Score wins fell from 47/90 to 38/90. SMALL rose from 2/10 to 6/10. Across the same nine maps in 187, wins fell from 14/90 to 9/90. On the extended sets TREASURE fell from 69/100 to 4/100 and ISLANDS from 5/20 to 1/20. Empty Bomber idle samples rose from 42.66% to 65.09% on ISLANDS. POPcOrN scored in 9/20 games, up from 7/20, but mean points fell from 365 to 30. Check pilot survival and return routes before rollout.
+* **Safety.** Across 310 score games, 90 in 187 and six team games, Commander recorded zero simultaneous releases, focus collisions or accidental own-bomb deaths. Six repeated replay hashes matched between compilers.
+
+## Phase 5 food control and score defense
+
+**TL;DR** In matched Hard duels, Commander won 47/90 on nine maps, up from 43/90. The six shipped maps went from 24/60 to 27/60. The opening on POPcOrN still needs work.
+
+* **Food.** At each planning look, compare Chebyshev distances from the pile to home and to the closest opposing hill. Group duplicate footprints by bite index. Score the 0.65–1.25 frontier by value per walking cost and escort the deployed harvesters on the enemy side. The existing denial order still handles trip efficiency. A funded first wave prioritizes the frontier. Below 0.55, keep a reserve unless a short trip, an existing crew or a need for early income justifies using it. Above 1.45, allow one opportunist for an undefended valuable bite or a low-risk late trip. Two allied harvesters leave the flank to the ally when another route is available.
+* **Contact.** Weight Combat HP twice. A decisive local disadvantage or two nearby losses in 27 seconds closes a contested pile for 27 seconds. Redirect empty workers and fight over drops and neutral bites with a single selection. Fall back when overmatched. The controller accepts only pickup orders on a power-up tile.
+* **Endgame.** At three units or 10% of initial stock, compare the team score boxes. Ahead, trace a live route to an opposing hill, cut a completed bridge nearest home and guard the shore and queue. Only Swimmers can demolish bridges. An available Thief can take a Swimmer token if needed. Behind, bridge toward the highest scoring enemy and send a Thief to its mound. Ties keep ordinary goal selection. The separate 187 path stays intact.
+* **Openings.** A lost pilot on a fire-blocked minefield can leave the gate task waiting 90 seconds before the colony can afford a hatch. Below 200 points, retry after 25 seconds without progress and give the remaining crew more attempts. Earlier healing, sending spare pilots independently, taking food before Fire and immediate retreat all fared worse. One rejected launch variant incurred an own-bomb death. Longer intervals between large land deposits leave room for escort orders. Swimmers now retry stalled cargo sooner and may open longer links after five minutes.
+
+### Matched score games
+
+Both rotations, latency 3, full games, StandardBot Hard as opponent. Draws count in the denominator. The extended sets include seeds 1–5.
+
+| Map | Seeds | Phase 4 wins | Phase 5 wins |
+|---|---:|---:|---:|
+| TINY and TREASURE | 1–50 | 117/200 | 120/200 |
+| ISLANDS | 1–10 | 3/20 | 5/20 |
+| POPcOrN | 1–10 | 5/20 | 6/20 |
+| Bombz Away | 1–10 | 20/20 | 20/20 |
+| HELLRAISER | 1–10 | 9/20 | 9/20 |
+| SMALL | 1–5 | 2/10 | 2/10 |
+| GAUNTLET | 1–5 | 4/10 | 4/10 |
+| MEDIUM | 1–5 | 4/10 | 4/10 |
+
+POPcOrN scored in 7/20, up from 6/20. Thirteen scoreless games remain. The final 376-game set had no Commander own-bomb deaths, focus collisions or simultaneous releases. TINY, Bombz Away, SMALL, MEDIUM and GAUNTLET held their win counts but lost mean score. Commander tests 12–16 cover a live flower, losses and expiry, bridge removal, leader selection, allied saturation, fortification and a raid across newly bridged water.
+
+## Phase 4 harvest routes and recovery
+
+On foot, Bombers search from the worker and back from the hill. They compare pile approaches by mine crossings first, then by walking cost relative to bite value. A clean trip wins over a mined shortcut. One pilot handles the next obstruction from a cardinal neighbour. The next look replans after the defuse. The engine walk check limits detours to safe waypoints. Trying to choose a shared corridor from the hill first stalled workers on the approach.
+
+A score-mode ant at two HP or less may deliberately trigger an adjacent lethal enemy or neutral mine. The check excludes cargo, fog, alliances, pending moves, a busy hatch, insufficient time, missing eggs and balances below the hatch price. It searches for home, food and useful pickups and allows for class-specific escapes. The hatch follows the death. Arena counts a tactical reset only on a matching lethal blast after a sent order. Commander tests 10 and 11 exercise the route, hatch, telemetry and negative cases including 187.
+
+### What the matches showed
+
+- Bombz Away went from 2 wins to 20 in 20 mirrored Hard games. The idle metric alone misses the cost of clearing irrelevant mines.
+- ISLANDS had loaded ants waiting for transport. On seeds 1?5, carrier stalls dropped from 31 to 7, bridge orders rose from 86 to 137 and average banked points rose from 1,981 to 2,130. Timed token pickups lock focus on one pilot. The expedition gets a spare and more Swimmer recruitment before independent flights resume. Immediate flights stranded carriers, while waiting indefinitely left spare Bombers unused. Empty Bomber idle rose from 12.99% to 41.99%. The second five seeds still had no wins.
+- POPcOrN scored in 6 of 20 games, up from 3. Discarding stale unsafe launch plans and taking spare pickups helped. Changing launch timing, pickup priority and early attacks did not reliably protect the opening pilot. No benchmark game triggered a funded reset. Zero-score traps still need a viable opening before the hatch rule can help.
+- TINY and TREASURE together kept 60/100 wins on seeds 1?25 and 57/100 on 26?50. By map that is 51/100 and 66/100 respectively. HELLRAISER held 5 of 10 on seeds 1?5. No Commander own-bomb deaths, simultaneous violations or focus collisions in 310 score games and 60 games of 187.
+
+## Phase 3 — vaults and relays
+
+The commander classifies the opening using hill access, pile approaches, gates and flight components. It preserves takeoff geometry while a planted bomb occupies its site. On mixed maps it can switch from walking to a round trip after local piles run out. A minefield can require a gate breach before the first pickup.
+
+Squads reserve expedition, gate, bridge and ferry work. Bomber micro stages a plant and a separate hop, selects a return flight with cargo, or sets up a carrier relay. At the last click, `issue()` admits a deliberate hop only for an eligible stationary ant beside the bomb. It recomputes the chain, requires HP above the total cost and checks landings again. Ordinary avoidance, the pending order limit and focus timing still apply outside this exception. Commander tests cover both wall and water returns, carrier launch, lethal damage and a flooded landing.
+
+### What the trials changed
+
+* Timed token clicks missed the focus window. Reserve pickups against harvest reassignment and let a scout reach an adjacent Thief. On long walks, unrestricted recruiting won 6/10 on GAUNTLET against Standard and 0/10 against Rusher. Waiting for enemy specialists won 0/10 and 4/10. Proximity triggers were inconsistent. A six-second opening followed by recruitment in response to visible specialists won 4/10 and 6/10.
+* One or three early Swimmers, spare expedition crews, sending free workers over new bridges and sweeping deposit delays from 25 to 110 ticks did not solve island congestion. Start with two Swimmers and divert bridge effort to loaded ants after tick 8,000. Immediate returns can waste HP. Waiting for a link can strand cargo, so allow a late self-return. An earlier 10.5% idle trial left carriers waiting. Empty-handed idle alone cannot measure delivery.
+* Remote launches on a minefield could exhaust bombs and isolate the crew. Gate routing and flower recruitment help, but POPcOrN still has scoreless openings. Keep timed chain tricks disabled.
+
+Hard score duels against Standard, seeds 1–5 in both seats, improved from 15 to 22 wins in 60 official games. SMALL gained two wins, GAUNTLET four and ISLANDS one. The two TINY/TREASURE blocks retained 60 and 57 wins per 100 games. HELLRAISER finished 5 wins, 2 draws and 3 losses. POPcOrN finished 2 wins, 3 draws and 5 losses. ISLANDS Bomber idle fell from 83.74% to 12.99%, while average score fell from 1,963 to 1,841 against Standard's 2,852. Prioritize carrier wait time and POPcOrN startup reliability before considering promotion.
+
+## Run the comparison
+
+Build `bot_arena` and `test_ai` with CMake. From a Release build, run the following with the executables on the path.
+
+```sh
+bot_arena --map TINY,TREASURE --seeds 1..25 --rotate --seat 0=commander:hard --seat 1=standard:hard --threads 5 --no-wall-time --out duel.json
+bot_arena --map TINY,TREASURE --seeds 1..5 --rotate --seat 0=commander:hard --seat 1=standard:hard --game-mode 187 --repeat 2 --replay-check --out brawl.json
+ANTS_TEST_FILTER=Commander test_ai
+```
+
+For the bench comparison use the first command with maps `TINY,TREASURE,ISLANDS` and seeds 1..5 and each of `worker:hard`, `aggressor:hard` and `rusher:hard` in seat 1. Repeat with `standard:hard` in seat 0 for the controls. Count a win only when the final score is strictly higher. Include ties in the denominator. The issue sets a 52% win target against StandardBot and a maximum two percentage point drop against each bench opponent.
+
+## Decisions and ownership
+
+* The controller supplies BotView, the seat's MapInfo and the existing FogMemory path when fog applies. The commander scores Economy, Defend, Raid, Breach, Island and Endgame. The first decision establishes the baseline. A challenger needs a 25% lead after the minimum term. Threats near the thief hole keep defense active for another 240 ticks.
+* Each plan reserves current members before filling vacancies. The remaining ants harvest. The assault squad rallies within three tiles of its leader, marches toward one victim, checks cohesion again and attacks as a group. It withdraws when the target disappears with no replacement or the force falls below two. A sole survivor in 187 can duel. Healing retains squad membership.
+* The Thief targets an open hill, Fire handles walls, the Swimmer extends a channel crossing, and the Bomber approaches a cardinal neighbor, plants or defuses, then returns. Without a viable assignment the economy uses HarvestTask for all classes. The first smoke games exposed missed raids while specialists walked harvest routes. Empty-handed specialists can now leave a route when assigned, and the colony protects the approach with mines and fire.
+* Every proposal goes through `issue()`. ReachGuard rejects an unreachable destination before spending attention. This lets the economy propose an accessible pile during the same look. A click that needs a bomb waypoint or split is rejected so its owner can reconsider. Rejected harvest proposals clear pending records without marking a pile bad. BotTrace records suppression reasons. Acceptance means the click entered the controller. Death, expiry and simulation refusal are still possible. The next click waits for the controller callback, including camera delays, then observes both cooldowns.
+
+| Level | Look interval | Base reaction | Strategy interval | Minimum term | Score noise | APM ceiling | Focus change |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Easy | 100 | 60 | 100 | 400 | 0–18 | 12 | 120 |
+| Medium | 20 | 24 | 40 | 200 | 0–9 | 40 | 44 |
+| Hard | 4 | 8 | 20 | 120 | 0–3 | 100 | 16 |
+
+Times are simulation ticks at 20 Hz. The controller adds reaction jitter and camera time. The APM ceiling bounds releases. Changing the selected ants incurs the focus cooldown even on the same screen.
+
+## Read the counters
+
+Commander seat JSON includes raw counts. For pooled rates divide total `owner_flips` or `goal_switches` by total match ticks divided by 1,200. The ownership metric counts changes of role across all ants, excluding first assignment. `solo_engagements` counts single-ant engagements at release, including last survivors. Follow-up attacks by the same ant on the same victim within 200 ticks count once. A group attack ends the streak. `simultaneous_violations` counts extra releases on a tick. One group click has one destination and counts once.
+
+`bomber_idle_percent` is 100 times idle empty-handed Bomber observations without a pending path divided by all Bomber observations at controller looks. Pool the raw `bomber_idle` and `bomber_samples` counts across matches. The percentage is absent when no Bomber was observed. This includes reaction time, waiting for attention and periods without work. The fallback test requires a real deposit when a reachable pile exists.
+
+## Phase 2 results
+
+**TL;DR** In the original 100 score games, Commander won 60 against Standard Hard, up from 6. A second run on seeds 26 through 50 gave 57 wins. The Arena gate is still closed. Worker and Rusher exceed the two-point regression limit on the expanded six-map schedule. The 187 and island results remain weak.
+
+| Hard opponent or mode | Standard control | Phase 1 | Phase 2 |
+|---|---:|---:|---:|
+| Standard on TINY | 24/50 | 5/50 | 26/50 |
+| Standard on TREASURE | 16/50 | 1/50 | 34/50 |
+| Standard on ISLANDS | 10/10 | 0/10 | 0/10 |
+| Standard in 187 on TINY and TREASURE | 15/20 | 0/20 | 4/20 |
+| Worker on all three | 25/30 | 10/30 | 25/30 |
+| Aggressor on all three | 26/30 | 12/30 | 28/30 |
+| Rusher on all three | 22/30 | 10/30 | 15/30 |
+
+For equal map weights, add SMALL, MEDIUM and GAUNTLET and use seeds 1 through 5 on all six maps. Commander won 15/60 score games (Phase 1 won 6/60) and 8/60 in 187 (Phase 1 won none). SMALL and GAUNTLET had no Phase 2 score wins. Enabling generic pickups during island expeditions failed to improve the three additional maps' combined win count. Against Worker, Aggressor and Rusher the six-map wins were 38, 57 and 26 of 60, respectively, against Standard controls of 50, 55 and 42.
+
+Standard is the opposing seat in Phase 2 duels, or a separate control playing the same bench bot. Each ISLANDS and bench row uses seeds 1 through 5, both rotations. All ten ISLANDS 187 games drew in each phase. Repeats check determinism and count once. Add `--save-replays DIR` for native `.antsrep` files.
+
+### What changed and what failed
+
+* **Economy.** TINY had almost no idle time but low income. Denial weighting, fire-aware routing and one entrance click for the best nearby carrier raised average score from 1,520 to 1,729. A tile of travel costs ten cargo points in the ranking. Group deposits, queue staging, early mass hatching, distant pile restrictions and alternate pile limits were less reliable. Buying two early workers spent 400 points without recovering the cost. Replacement hatches now need fewer than three survivors and a positive payback check. The TINY seat split is still severe, with 1/25 wins from seat 0 and 25/25 from seat 1.
+* **Pressure.** A remote mine, static blockade and repeated fire attacks on the opposing gate lost workers or tied up attention. Instead, Fire covers the thief approaches before raids start. A squad of two or three Combat Ants can fight while workers stay on food. Once assembled, ready attackers favor wounded targets and carriers after knockback. TREASURE losses to raids fell from 429 to 82 points per game. Kills rose from 2.06 to 4.98.
+* **187.** Full regrouping after every hit, splitting into independent fights and a tight chase radius lost damage opportunities. Wait for contact against multiple enemies for up to a minute, then allow one follow-up at a time, including single ready members in a melee. The first attack still requires assembly. A missing hit point is worth two tiles. The wider seeds 1 through 25 produced only 9 wins in 100. The same reaction, focus and APM gates apply throughout.
+* **Islands.** The flight crew may enter its own adjacent bomb with more than two hit points. A token-row expedition, flower recruitment, bridge links and ferry trips use the same ledger and issue gate as harvesting. Timed click chains stay off. The first ferry trial averaged 1,310 points. With flower recruitment and spare crew release, average score reached 1,963 from zero in Phase 1. Bomber idle remained 83.74% against Standard on ISLANDS. Getting stranded specialists back to useful work is still open.
+
+### Comparing seats
+
+The Arena records `focus_collisions` on applied group orders. A change of selected ants on the same tick adds one. A single group order never counts. The original Commander release counter also catches repeated orders to the same group. Both stayed at zero for Commander. Standard registered 3,555 selection changes on the same tick over the primary 100 Phase 2 games.
+
+For a common four-tick sample use `idle_bomber_looks / bomber_looks` and omit the rate for zero observations. `own_bomb_deaths` counts distinct zero-HP ants observed in an own-team bomb blast, excluding later drowning. `role_changes` counts changes between assigned ledger tasks for Standard, ignoring free intervals, and changes of effective role for Commander, including flight, recruitment, links and ferry duty. The two ownership models differ. Use counts per simulated minute as a churn indicator.
+
+In score mode estimate food points with `banked - idle.steal_points`. The score ledger corrects for hatches and can net simultaneous gains and losses. Use the final score to decide wins. In 187 use kills and losses only for combat comparisons.
