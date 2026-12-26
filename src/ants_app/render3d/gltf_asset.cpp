@@ -568,7 +568,9 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
 
             info.team_slot = extract_team_slot(data, &cm, is_anthill_model);
             info.is_blend = (cm.alpha_mode == cgltf_alpha_mode_blend) || (bc[3] < 0.99f);
-            info.double_sided = (cm.double_sided != 0) || info.is_blend;
+            // Preserve authored single-sided culling on the flat Espresso cola puddle so its
+            // coplanar underside does not Z-fight with Y=0 terrain through the transparent top.
+            info.double_sided = (cm.double_sided != 0) || (info.is_blend && mname != "Espresso cola");
             if (!info.is_blend && (mname == "glass_tinted" || mname == "glass_clear")) {
                 bc[3] = (mname == "glass_tinted") ? 0.30f : 0.22f;
                 info.is_blend = true;
