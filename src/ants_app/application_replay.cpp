@@ -871,10 +871,10 @@ void Application::handle_replay_dock_command(const hud_3d::ReplayDockCommand& cm
 bool Application::handle_replay_key_down(const SDL_KeyboardEvent& key) {
     if (!replay_mode_ || !replay_file_ || replay_failure_ != ReplayFailure::None) return false;
     if (hud_.is_modal_open() || scorecard_.is_open()) return false;
-    const bool ctrl_or_gui = (key.keysym.mod & KMOD_CTRL) != 0 || (key.keysym.mod & KMOD_GUI) != 0;
+    const bool ctrl_or_gui = (key.mod & SDL_KMOD_CTRL) != 0 || (key.mod & SDL_KMOD_GUI) != 0;
     if (ctrl_or_gui) return false;
 
-    const SDL_Keycode sym = key.keysym.sym;
+    const SDL_Keycode sym = key.key;
     if (sym == SDLK_SPACE) {
         if (key.repeat == 0) {
             const ReplayState st = replay_state();
@@ -895,7 +895,7 @@ bool Application::handle_replay_key_down(const SDL_KeyboardEvent& key) {
         return true;
     }
     if (key.repeat == 0) {
-        const bool shift = (key.keysym.mod & KMOD_SHIFT) != 0;
+        const bool shift = (key.mod & SDL_KMOD_SHIFT) != 0;
         auto toggle_vision_seat = [&](int seat) {
             const int target = (spectator_vision_seat_ == seat) ? kReplayVisionAll : seat;
             replay_control(ReplayControl::SetVisionSeat, target);
@@ -920,7 +920,7 @@ bool Application::handle_replay_key_down(const SDL_KeyboardEvent& key) {
             replay_control(ReplayControl::SetVisionSeat, kReplayVisionAll);
             return true;
         }
-        if (sym == SDLK_v) {
+        if (sym == SDLK_V) {
             const int follow = auto_camera_.follow_player();
             if (spectator_vision_seat_ >= 0) {
                 if (follow >= 0 && follow != spectator_vision_seat_) {
@@ -953,19 +953,19 @@ bool Application::handle_replay_key_down(const SDL_KeyboardEvent& key) {
             replay_control(ReplayControl::SetFollowPlayer, 3);
             return true;
         }
-        if (sym == SDLK_0 || sym == SDLK_KP_0 || sym == SDLK_a) {
+        if (sym == SDLK_0 || sym == SDLK_KP_0 || sym == SDLK_A) {
             replay_control(ReplayControl::SetFollowPlayer, static_cast<int>(FollowTarget::Auto));
             return true;
         }
-        if (sym == SDLK_f) {
+        if (sym == SDLK_F) {
             replay_control(ReplayControl::SetFollowPlayer, static_cast<int>(FollowTarget::Free));
             return true;
         }
-        if (sym == SDLK_k) {
+        if (sym == SDLK_K) {
             replay_control(ReplayControl::SetCameraLock, replay_camera_locked_ ? 0 : 1);
             return true;
         }
-        if (sym == SDLK_l && replay_live_) {
+        if (sym == SDLK_L && replay_live_) {
             handle_replay_dock_command(hud_3d::ReplayDockCommand{hud_3d::ReplayDockCommandKind::JumpToLive, 0});
             return true;
         }
@@ -1165,7 +1165,7 @@ void Application::render_potg_overlay() {
 bool Application::handle_potg_key_down(const SDL_KeyboardEvent& key) {
     if (!potg_active_ || scorecard_.is_open()) return false;
     if (key.repeat != 0) return true;
-    const SDL_Keycode sym = key.keysym.sym;
+    const SDL_Keycode sym = key.key;
     if (sym == SDLK_SPACE || sym == SDLK_ESCAPE || sym == SDLK_RETURN || sym == SDLK_KP_ENTER) {
         skip_potg();
         return true;
@@ -1186,9 +1186,9 @@ bool Application::handle_potg_mouse_button(const SDL_MouseButtonEvent& button) {
     if (!potg_active_ || scorecard_.is_open()) return false;
     if (button.button != SDL_BUTTON_LEFT) return false;
     potg_layout_ = ui_3d::compute_potg_overlay_layout(picture_.w, picture_.h);
-    const bool hit = ui_3d::potg_overlay_hit_skip(potg_layout_, button.x, button.y);
+    const bool hit = ui_3d::potg_overlay_hit_skip(potg_layout_, static_cast<int32_t>(button.x), static_cast<int32_t>(button.y));
     potg_overlay_.skip_hovered = hit;
-    if (button.type == SDL_MOUSEBUTTONDOWN) {
+    if (button.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         if (hit) {
             potg_overlay_.skip_pressed = true;
             audio_mixer_.play_sfx(sim::SoundID::ButtonClick, 1.0f, 255);
@@ -1196,7 +1196,7 @@ bool Application::handle_potg_mouse_button(const SDL_MouseButtonEvent& button) {
         }
         return false;
     }
-    if (button.type == SDL_MOUSEBUTTONUP) {
+    if (button.type == SDL_EVENT_MOUSE_BUTTON_UP) {
         const bool was_pressed = potg_overlay_.skip_pressed;
         potg_overlay_.skip_pressed = false;
         if (was_pressed && hit) {

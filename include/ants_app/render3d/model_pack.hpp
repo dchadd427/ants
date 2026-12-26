@@ -2,7 +2,7 @@
 
 // Flat binary ANTS3DPK v1 asset pack loader, manifest_3d.json + item_metrics.json parser,
 // self-contained SHA-256 verifier (portable across desktop and WebGL2), and asset directory discovery.
-// Pure CPU (no GL or SDL required) so unit tests exercise every validation path under SDL_VIDEODRIVER=dummy.
+// Pure CPU (no GL or SDL required) so unit tests exercise every validation path under SDL_VIDEO_DRIVER=dummy.
 
 #include <array>
 #include <cstddef>

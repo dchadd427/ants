@@ -1,5 +1,5 @@
 // Unit and headless-Application integration tests for Gamepad/Controller support and mobile HUD non-overlap.
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <cmath>

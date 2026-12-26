@@ -334,12 +334,12 @@ int main(int argc, char* argv[]) {
         f.look_at(20, 20);
 
         // Shift+Right-Drag 2x2 area (20..21, 20..21).
-        f.hud.handle_mouse_down(f.tile_sx(20), f.tile_sy(20), SDL_BUTTON_RIGHT, f.sim, f.cam, KMOD_LSHIFT);
+        f.hud.handle_mouse_down(f.tile_sx(20), f.tile_sy(20), SDL_BUTTON_RIGHT, f.sim, f.cam, SDL_KMOD_LSHIFT);
         f.hud.handle_mouse_motion(f.tile_sx(21), f.tile_sy(21), f.sim, f.cam);
         ASSERT_TRUE(f.hud.is_special_painting());
         ASSERT_EQ(f.hud.special_paint().shape(), PaintShape::FilledRect);
         ASSERT_EQ(f.hud.special_paint().preview_tiles().size(), 4u);
-        f.hud.handle_mouse_up(f.tile_sx(21), f.tile_sy(21), SDL_BUTTON_RIGHT, f.sim, f.cam, KMOD_LSHIFT);
+        f.hud.handle_mouse_up(f.tile_sx(21), f.tile_sy(21), SDL_BUTTON_RIGHT, f.sim, f.cam, SDL_KMOD_LSHIFT);
 
         auto all_planted = [&]() {
             return f.sim.has_bomb_at(TileCoord{20, 20}) &&
@@ -364,12 +364,12 @@ int main(int argc, char* argv[]) {
         f.sink.commands.clear();
 
         // 4 non-adjacent Shift+Right-Clicks with 2 Fire Ants.
-        f.click_tile(18, 19, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
+        f.click_tile(18, 19, SDL_BUTTON_RIGHT, SDL_KMOD_LSHIFT);
         ASSERT_EQ(f.sink.commands.size(), 1u);
-        f.click_tile(22, 19, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
+        f.click_tile(22, 19, SDL_BUTTON_RIGHT, SDL_KMOD_LSHIFT);
         ASSERT_EQ(f.sink.commands.size(), 2u);
-        f.click_tile(18, 17, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
-        f.click_tile(22, 17, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
+        f.click_tile(18, 17, SDL_BUTTON_RIGHT, SDL_KMOD_LSHIFT);
+        f.click_tile(22, 17, SDL_BUTTON_RIGHT, SDL_KMOD_LSHIFT);
         ASSERT_EQ(f.hud.special_queue().job_count(), 1u);
         ASSERT_EQ(f.hud.special_queue().pending_tile_count(), 4u);
 
@@ -461,7 +461,7 @@ int main(int argc, char* argv[]) {
         f.right_drag_tiles({{20, 19}, {21, 19}});
         ASSERT_EQ(f.hud.special_queue().jobs().front().pending_tiles,
                   (std::vector<TileCoord>{{19, 19}, {22, 19}}));
-        f.click_tile(19, 19, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
+        f.click_tile(19, 19, SDL_BUTTON_RIGHT, SDL_KMOD_LSHIFT);
         ASSERT_EQ(f.hud.special_queue().pending_tile_count(), 2u);
         ASSERT_EQ(f.sink.commands.size(), 1u);
         f.step_ticks(800, [&] { return !f.hud.has_active_special_queue(); });
@@ -502,7 +502,7 @@ int main(int argc, char* argv[]) {
         const auto id = f.sim.spawn_unit(0, AntType::Fire, {18, 23});
         f.sim.tick();
         f.hud.set_selected_ant_ids({id});
-        f.right_drag_tiles({{20, 20}, {18, 18}}, KMOD_LSHIFT);
+        f.right_drag_tiles({{20, 20}, {18, 18}}, SDL_KMOD_LSHIFT);
         ASSERT_EQ(f.sink.commands.size(), 1u);
         ASSERT_EQ(f.hud.special_queue().jobs().front().pending_tiles,
                   (std::vector<TileCoord>{{19, 18}, {20, 18}, {20, 19}, {19, 19},
@@ -514,7 +514,7 @@ int main(int argc, char* argv[]) {
         f.hud.render(rec, empty_assets, f.sim.get_world_state(), f.cam);
         ASSERT_TRUE(f.highlighted(rec, {18, 18}));
         ASSERT_FALSE(f.highlighted(rec, {19, 18}));
-        f.click_tile(20, 20, SDL_BUTTON_LEFT, KMOD_LCTRL);
+        f.click_tile(20, 20, SDL_BUTTON_LEFT, SDL_KMOD_LCTRL);
         rec.clear_records();
         f.hud.render(rec, empty_assets, f.sim.get_world_state(), f.cam);
         ASSERT_TRUE(f.highlighted(rec, {20, 20}));
@@ -535,10 +535,10 @@ int main(int argc, char* argv[]) {
         f.right_drag_tiles({{18, 20}, {20, 20}});
         f.step_ticks(30, [&] { return f.sim.get_unit(id).state == UnitState::Walking; });
         ASSERT_EQ(f.sim.get_unit(id).state, UnitState::Walking);
-        f.click_tile(19, 20, SDL_BUTTON_RIGHT, KMOD_LCTRL);
+        f.click_tile(19, 20, SDL_BUTTON_RIGHT, SDL_KMOD_LCTRL);
         ASSERT_EQ(f.sink.commands.size(), 1u);
         ASSERT_EQ(f.hud.special_queue().pending_tile_count(), 2u);
-        f.click_tile(18, 20, SDL_BUTTON_RIGHT, KMOD_LCTRL);
+        f.click_tile(18, 20, SDL_BUTTON_RIGHT, SDL_KMOD_LCTRL);
         ASSERT_EQ(f.sink.commands.size(), 2u);
         ASSERT_EQ(f.sink.commands.back().type, CommandType::GroupSpecial);
         ASSERT_EQ(f.sink.commands.back().tile_x, 20);
@@ -557,8 +557,8 @@ int main(int argc, char* argv[]) {
         f.right_drag_tiles({{18, 20}, {19, 20}});
         f.step_ticks(30, [&] { return f.sim.get_unit(id).state == UnitState::Walking; });
         ASSERT_EQ(f.sim.get_unit(id).state, UnitState::Walking);
-        f.click_tile(19, 20, SDL_BUTTON_RIGHT, KMOD_LCTRL);
-        f.click_tile(18, 20, SDL_BUTTON_RIGHT, KMOD_LCTRL);
+        f.click_tile(19, 20, SDL_BUTTON_RIGHT, SDL_KMOD_LCTRL);
+        f.click_tile(18, 20, SDL_BUTTON_RIGHT, SDL_KMOD_LCTRL);
         ASSERT_FALSE(f.hud.has_active_special_queue());
         ASSERT_EQ(f.sink.commands.back().type, CommandType::GroupMove);
         f.step_ticks(200, [] { return false; });
@@ -605,7 +605,7 @@ int main(int argc, char* argv[]) {
         const auto id = f.sim.spawn_unit(0, AntType::Swimmer, {20, 20});
         f.sim.tick();
         f.hud.set_selected_ant_ids({id});
-        f.right_drag_tiles({{19, 19}, {21, 21}}, KMOD_LSHIFT);
+        f.right_drag_tiles({{19, 19}, {21, 21}}, SDL_KMOD_LSHIFT);
         bool exited_water = false;
         f.step_ticks(2400, [&] {
             exited_water |= f.sim.get_unit(id).state == UnitState::ExitingWater;
@@ -654,7 +654,7 @@ int main(int argc, char* argv[]) {
             const auto id = f.sim.spawn_unit(0, AntType::Bomber, start);
             f.sim.tick();
             f.hud.set_selected_ant_ids({id});
-            f.right_drag_tiles({{18, 18}, {21, 21}}, KMOD_LSHIFT);
+            f.right_drag_tiles({{18, 18}, {21, 21}}, SDL_KMOD_LSHIFT);
             auto expected = rasterize_tile_rect({18, 18}, {21, 21});
             if (start.y < 20) {
                 for (auto& t : expected) t.y = 39 - t.y;

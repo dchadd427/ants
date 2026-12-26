@@ -508,7 +508,7 @@ public:
     /// BTNPUSH (FUN_01028ffe): the pedestal of slot 0 / 1 / 2 (move-hatch-ally / ability / stop) shows pressed for 125 ms after an order
     bool is_pedestal_flashing(int slot) const noexcept {
         if (slot < 0 || slot > 2) return false;
-        const uint32_t now = ticks_fn_ ? ticks_fn_() : SDL_GetTicks();
+        const uint32_t now = ticks_fn_ ? ticks_fn_() : ants::app::sdl::ticks_ms();
         return now < btnpush_until_ms_[slot];
     }
     void unlatch_pedestals() noexcept { slot_latched_[0] = false; slot_latched_[1] = false; }
@@ -1047,7 +1047,7 @@ private:
     ConfigStore* config_store_{nullptr};
     const HotkeyMap* hotkeys_{nullptr};
     void apply_option(OptionSetting setting, bool save = true);
-    uint32_t clock_ms() const noexcept { return ticks_fn_ ? ticks_fn_() : SDL_GetTicks(); }
+    uint32_t clock_ms() const noexcept { return ticks_fn_ ? ticks_fn_() : ants::app::sdl::ticks_ms(); }
     uint32_t voice_seed_{0x2545F491u};      // the original's rand() for the choice of a voice; never feeds the simulation
     std::function<void(int32_t)> on_sfx_volume_{nullptr};
     std::function<void(int32_t)> on_music_volume_{nullptr};

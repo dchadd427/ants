@@ -38,7 +38,7 @@ COPY third_party/ ./third_party/
 RUN echo 999.999.999 > VERSION
 RUN --mount=type=cache,target=/root/.ccache,id=ants-ccache-server \
     ccache -z > /dev/null && \
-    cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF -DANTS_BUILD_TOOLS=OFF && \
+    cmake -B build -DCMAKE_BUILD_TYPE=Release -DANTS_BUILD_APP=OFF -DBUILD_TESTS=OFF -DANTS_BUILD_TOOLS=OFF && \
     cmake --build build -j"$(nproc)" --target ants_server && \
     ccache -s
 

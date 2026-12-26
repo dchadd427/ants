@@ -9,7 +9,7 @@
 //   * Classic 2D & Modern 3D minimap pulse rendering draw/clip/expiry verification.
 // Usage: test_attack_alerts. Exit code 0 when every check passes.
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <cmath>
@@ -376,19 +376,19 @@ void test_hud_spacebar_centering_chat_modal_and_replay_exclusion() {
 
     // 1. 3D mode with chat closed: Spacebar centers on newest alert (600, 1400) and keeps ant selection!
     ASSERT_FALSE(hud.chat_takes_text());
-    ASSERT_TRUE(hud.handle_key_down(SDLK_SPACE, sim, cam, KMOD_NONE, false));
+    ASSERT_TRUE(hud.handle_key_down(SDLK_SPACE, sim, cam, SDL_KMOD_NONE, false));
     ASSERT_EQ(cam.centre_world_x(), 600);
     ASSERT_EQ(cam.centre_world_y(), 1400);
     ASSERT_EQ(hud.get_selected_ant_id(), my_ant);
 
     // Held-key repeat MUST NOT rapidly cycle away from (600, 1400)
-    ASSERT_TRUE(hud.handle_key_down(SDLK_SPACE, sim, cam, KMOD_NONE, true));
+    ASSERT_TRUE(hud.handle_key_down(SDLK_SPACE, sim, cam, SDL_KMOD_NONE, true));
     ASSERT_EQ(cam.centre_world_x(), 600);
     ASSERT_EQ(cam.centre_world_y(), 1400);
 
     // Second fresh press within 2.5s cycles to older alert (1200, 900)
     hud.set_attack_alert_clock_ms(2000u);
-    ASSERT_TRUE(hud.handle_key_down(SDLK_SPACE, sim, cam, KMOD_NONE, false));
+    ASSERT_TRUE(hud.handle_key_down(SDLK_SPACE, sim, cam, SDL_KMOD_NONE, false));
     ASSERT_EQ(cam.centre_world_x(), 1200);
     ASSERT_EQ(cam.centre_world_y(), 900);
 
@@ -396,26 +396,26 @@ void test_hud_spacebar_centering_chat_modal_and_replay_exclusion() {
     cam.center_on(200, 200, 60u, 60u);
     const int32_t cam_x_before_chat = cam.centre_world_x();
     const int32_t cam_y_before_chat = cam.centre_world_y();
-    ASSERT_TRUE(hud.handle_key_down(SDLK_RETURN, sim, cam, KMOD_NONE, false));
+    ASSERT_TRUE(hud.handle_key_down(SDLK_RETURN, sim, cam, SDL_KMOD_NONE, false));
     ASSERT_TRUE(hud.chat_takes_text());
-    ASSERT_TRUE(hud.handle_key_down(SDLK_SPACE, sim, cam, KMOD_NONE, false));
+    ASSERT_TRUE(hud.handle_key_down(SDLK_SPACE, sim, cam, SDL_KMOD_NONE, false));
     ASSERT_EQ(hud.get_chat_input(), std::string(" "));
     ASSERT_EQ(cam.centre_world_x(), cam_x_before_chat);
     ASSERT_EQ(cam.centre_world_y(), cam_y_before_chat);
-    ASSERT_TRUE(hud.handle_key_down(SDLK_ESCAPE, sim, cam, KMOD_NONE, false));  // close chat
+    ASSERT_TRUE(hud.handle_key_down(SDLK_ESCAPE, sim, cam, SDL_KMOD_NONE, false));  // close chat
     ASSERT_FALSE(hud.chat_takes_text());
 
     // 3. Modal open (Quit dialog): Spacebar MUST NOT move camera
     hud.open_quit_dialog();
     ASSERT_TRUE(hud.is_modal_open());
-    ASSERT_TRUE(hud.handle_key_down(SDLK_SPACE, sim, cam, KMOD_NONE, false));
+    ASSERT_TRUE(hud.handle_key_down(SDLK_SPACE, sim, cam, SDL_KMOD_NONE, false));
     ASSERT_EQ(cam.centre_world_x(), cam_x_before_chat);
     ASSERT_EQ(cam.centre_world_y(), cam_y_before_chat);
     hud.close_quit_dialog();
 
     // 4. Replay / spectator (view_only): Spacebar MUST NOT jump camera
     hud.set_view_only(true);
-    ASSERT_TRUE(hud.handle_key_down(SDLK_SPACE, sim, cam, KMOD_NONE, false));
+    ASSERT_TRUE(hud.handle_key_down(SDLK_SPACE, sim, cam, SDL_KMOD_NONE, false));
     ASSERT_EQ(cam.centre_world_x(), cam_x_before_chat);
     ASSERT_EQ(cam.centre_world_y(), cam_y_before_chat);
     hud.set_view_only(false);
@@ -425,9 +425,9 @@ void test_hud_spacebar_centering_chat_modal_and_replay_exclusion() {
     ASSERT_TRUE(custom.set_from_string(HotkeyAction::JumpAttackAlert, "F4").status == HotkeyBindStatus::Bound);
     hud.set_hotkeys(&custom);
     hud.set_attack_alert_clock_ms(5000u);  // > 2.5s since last jump -> resets to newest (600, 1400)
-    ASSERT_FALSE(hud.handle_key_down(SDLK_SPACE, sim, cam, KMOD_NONE, false));
+    ASSERT_FALSE(hud.handle_key_down(SDLK_SPACE, sim, cam, SDL_KMOD_NONE, false));
     ASSERT_EQ(cam.centre_world_x(), cam_x_before_chat);
-    ASSERT_TRUE(hud.handle_key_down(SDLK_F4, sim, cam, KMOD_NONE, false));
+    ASSERT_TRUE(hud.handle_key_down(SDLK_F4, sim, cam, SDL_KMOD_NONE, false));
     ASSERT_EQ(cam.centre_world_x(), 600);
     ASSERT_EQ(cam.centre_world_y(), 1400);
 }
@@ -471,8 +471,8 @@ void test_audio_synth_and_application_live_match_integration() {
     mixer.set_sound_volume(100);
 
     // 2. End-to-end live headless Application match: real damage records alert + plays throttled audio + Spacebar centers camera
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
-    SDL_SetHint(SDL_HINT_AUDIODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
 
     ApplicationConfig cfg;
     cfg.headless = true;
@@ -600,9 +600,9 @@ void test_audio_synth_and_application_live_match_integration() {
     app.renderer().camera().center_on(far_wx, far_wy, gw, gh);
 
     SDL_KeyboardEvent space_ev{};
-    space_ev.type = SDL_KEYDOWN;
-    space_ev.keysym.sym = SDLK_SPACE;
-    space_ev.keysym.mod = KMOD_NONE;
+    space_ev.type = SDL_EVENT_KEY_DOWN;
+    space_ev.key = SDLK_SPACE;
+    space_ev.mod = SDL_KMOD_NONE;
     app.handle_key_down(space_ev);
 
     ViewportCamera expected = app.renderer().camera();
@@ -612,8 +612,8 @@ void test_audio_synth_and_application_live_match_integration() {
 
     // Open chat input with Enter -> pressing Spacebar does NOT re-center camera
     SDL_KeyboardEvent enter_ev{};
-    enter_ev.type = SDL_KEYDOWN;
-    enter_ev.keysym.sym = SDLK_RETURN;
+    enter_ev.type = SDL_EVENT_KEY_DOWN;
+    enter_ev.key = SDLK_RETURN;
     app.handle_key_down(enter_ev);
     ASSERT_TRUE(app.hud().chat_takes_text());
 

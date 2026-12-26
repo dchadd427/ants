@@ -1,7 +1,7 @@
 // Real hidden-window OpenGL 3.3 Core 3D world render smoke test on TREASURE.LVL.
 // Verifies non-blank varied 3D RGB pixels inside map_view_rect(), zero GL errors, draw call budget (<= 150),
 // non-zero ant & item instancing, LOD0/LOD1 zoom switching, fog-of-war gating, and frame timing / VRAM metrics.
-// Under SDL_VIDEODRIVER=dummy (without --require-gl), runs the fallback checks and cleanly skips the GL block.
+// Under SDL_VIDEO_DRIVER=dummy (without --require-gl), runs the fallback checks and cleanly skips the GL block.
 
 #include "ants_app/game_menu.hpp"
 #include "ants_app/game_menu_panel.hpp"
@@ -37,7 +37,7 @@ using namespace gl3d_smoke;
 namespace {
 
 bool is_dummy_driver_env() {
-    const char* drv = std::getenv("SDL_VIDEODRIVER");
+    const char* drv = std::getenv("SDL_VIDEO_DRIVER");
     return drv != nullptr && std::strcmp(drv, "dummy") == 0;
 }
 
@@ -66,7 +66,7 @@ int main(int argc, char* argv[]) {
     gl3d_smoke::run_cpu_tests(models_dir);
 
     if (!require_gl && is_dummy_driver_env()) {
-        std::cout << "  [SKIP] real OpenGL 3D render smoke test skipped under SDL_VIDEODRIVER=dummy\n";
+        std::cout << "  [SKIP] real OpenGL 3D render smoke test skipped under SDL_VIDEO_DRIVER=dummy\n";
         std::cout << "test_gl3d_smoke: " << g_test_count << " tests, " << g_assert_count
                   << " assertions, " << g_test_failures << " failures\n";
         return g_test_failures == 0 ? 0 : 1;
@@ -84,7 +84,7 @@ int main(int argc, char* argv[]) {
     }
 
     TEST_CASE("Hidden OpenGL 3.3 Core renders live 3D TREASURE.LVL with HUD, 0 GL errors, <= 150 draw calls") {
-        ASSERT_EQ(SDL_Init(SDL_INIT_VIDEO), 0);
+        ASSERT_TRUE(SDL_Init(SDL_INIT_VIDEO));
 
         ants::assets::AssetArchive archive;
         ASSERT_TRUE(archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"));
@@ -97,7 +97,6 @@ int main(int argc, char* argv[]) {
 
         ants::app::Gl2dBackend::configure_gl_attributes();
         SDL_Window* win = SDL_CreateWindow("ants_gl3d_smoke",
-                                           SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
                                            960, 540,
                                            SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL);
         ASSERT_TRUE(win != nullptr);
@@ -2495,7 +2494,7 @@ int main(int argc, char* argv[]) {
 
     if (bench_retina) {
         TEST_CASE("Retina HiDPI (1512x982 logical) 3D frame-time benchmark across High/Medium/Low & Day/Storm/Snow") {
-            ASSERT_EQ(SDL_Init(SDL_INIT_VIDEO), 0);
+            ASSERT_TRUE(SDL_Init(SDL_INIT_VIDEO));
             ants::assets::AssetArchive archive;
             ASSERT_TRUE(archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"));
             ants::assets::LevelData level;
@@ -2506,13 +2505,12 @@ int main(int argc, char* argv[]) {
 
             ants::app::Gl2dBackend::configure_gl_attributes();
             SDL_Window* win = SDL_CreateWindow("ants_retina_bench",
-                                               SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
                                                1512, 982,
-                                               SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI);
+                                               SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY);
             ASSERT_TRUE(win != nullptr);
             if (win != nullptr) {
                 int dw = 0, dh = 0;
-                SDL_GL_GetDrawableSize(win, &dw, &dh);
+                SDL_GetWindowSizeInPixels(win, &dw, &dh);
                 ants::app::Renderer renderer;
                 ASSERT_TRUE(renderer.init(win, archive, ants::app::BackendKind::Gl2d));
                 SDL_GL_SetSwapInterval(0);

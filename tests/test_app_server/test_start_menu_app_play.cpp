@@ -447,7 +447,7 @@ void run_start_menu_app_play_tests() {
             ASSERT_HAS(app.start_menu().message(), "A name like \"Bot (...)\" or \"Pip (bot)\" is for computer players");
             ASSERT_TRUE(app.bots() == nullptr && app.sim().get_player_name(0) != "Bot (Hard)");
             click(app, MenuId::SingleName);                                                  // (typing nothing keeps the selection: Ctrl+A and Backspace empty the field)
-            press(app, SDLK_a, KMOD_CTRL);
+            press(app, SDLK_A, SDL_KMOD_CTRL);
             press(app, SDLK_BACKSPACE);
             click(app, MenuId::Continue);
             ASSERT_EQ(app.start_menu().panel(), MenuPanel::Single);
@@ -785,13 +785,13 @@ void run_start_menu_app_play_tests() {
         // the player leaves the match through the quit dialog (one other side is left: that ends the match for both), and then Leave on the results
         hall.step(5000);
         SDL_KeyboardEvent q_ev{};
-        q_ev.type = SDL_KEYDOWN;
-        q_ev.keysym.sym = SDLK_q;
-        q_ev.keysym.mod = KMOD_LCTRL;
+        q_ev.type = SDL_EVENT_KEY_DOWN;
+        q_ev.key = SDLK_Q;
+        q_ev.mod = SDL_KMOD_LCTRL;
         app.handle_key_down(q_ev);
         SDL_KeyboardEvent y_ev{};
-        y_ev.type = SDL_KEYDOWN;
-        y_ev.keysym.sym = SDLK_y;
+        y_ev.type = SDL_EVENT_KEY_DOWN;
+        y_ev.key = SDLK_Y;
         app.handle_key_down(y_ev);
         ASSERT_TRUE(hall.until([&]() { return app.scorecard().is_open() && app.sim().is_match_over(); }, 8000));
         app.update_results(0.3f);
@@ -1110,7 +1110,7 @@ void run_start_menu_app_play_tests() {
         layout.show_main();
         MenuElement join_entry;
         ASSERT_TRUE(layout.find_element(MenuId::JoinWithCode, join_entry));
-        app.handle_menu_event(mouse_event(SDL_MOUSEMOTION, join_entry.rect.x + 20, join_entry.rect.y + 20));   // the pointer rests where "Join with a code" will be (the last selection of the first panel was "Host an online match")
+        app.handle_menu_event(mouse_event(SDL_EVENT_MOUSE_MOTION, join_entry.rect.x + 20, join_entry.rect.y + 20));   // the pointer rests where "Join with a code" will be (the last selection of the first panel was "Host an online match")
         app.scorecard().leave();                                                             // Leave (the button, Enter, C, Q, X)
         ASSERT_TRUE(app.is_running());
         ASSERT_EQ(app.state(), AppState::StartMenu);
@@ -1192,7 +1192,7 @@ void run_start_menu_app_play_tests() {
             menu_join(app, "Dave", "leave001");
             ASSERT_TRUE(hall.until([&]() { return app.state() == AppState::MapSelect && app.net() != nullptr && app.net()->phase() == net::NetGame::Phase::Room; }, 8000));
             hall.step(600);
-            app.map_select().handle_key_down(SDLK_q);                                         // Q / X / the Leave button: leave
+            app.map_select().handle_key_down(SDLK_Q);                                         // Q / X / the Leave button: leave
             ASSERT_TRUE(app.is_running());
             ASSERT_EQ(app.state(), AppState::StartMenu);
             ASSERT_TRUE(app.net() == nullptr);
@@ -1234,14 +1234,14 @@ void run_start_menu_app_play_tests() {
             ASSERT_TRUE(started);
             hall.step(6000);
             SDL_KeyboardEvent q_ev{};
-            q_ev.type = SDL_KEYDOWN;
-            q_ev.keysym.sym = SDLK_q;
-            q_ev.keysym.mod = KMOD_LCTRL;
+            q_ev.type = SDL_EVENT_KEY_DOWN;
+            q_ev.key = SDLK_Q;
+            q_ev.mod = SDL_KMOD_LCTRL;
             app.handle_key_down(q_ev);
             ASSERT_TRUE(app.hud().is_quit_dialog_open());
             SDL_KeyboardEvent y_ev{};
-            y_ev.type = SDL_KEYDOWN;
-            y_ev.keysym.sym = SDLK_y;
+            y_ev.type = SDL_EVENT_KEY_DOWN;
+            y_ev.key = SDLK_Y;
             app.handle_key_down(y_ev);
             ASSERT_TRUE(app.is_running());
             ASSERT_EQ(app.state(), AppState::StartMenu);
@@ -1263,7 +1263,7 @@ void run_start_menu_app_play_tests() {
             ASSERT_FALSE(app.start_menu_enabled());
             ASSERT_TRUE(hall.until([&]() { return app.state() == AppState::MapSelect && app.net() != nullptr && app.net()->phase() == net::NetGame::Phase::Room; }, 8000));
             hall.step(600);
-            app.map_select().handle_key_down(SDLK_q);
+            app.map_select().handle_key_down(SDLK_Q);
             ASSERT_FALSE(app.is_running());
             ASSERT_FALSE(app.network_active());
         }
@@ -1284,7 +1284,7 @@ void run_start_menu_app_play_tests() {
         ASSERT_EQ(app.window_title(), std::string("Ants test"));                             // not yet: only the room's player has its code in the title
         ASSERT_TRUE(hall.until([&]() { return app.state() == AppState::MapSelect; }, 8000));
         ASSERT_EQ(app.window_title(), std::string("Ants test - room title001"));
-        app.map_select().handle_key_down(SDLK_x);
+        app.map_select().handle_key_down(SDLK_X);
         ASSERT_EQ(app.state(), AppState::StartMenu);
         ASSERT_EQ(app.window_title(), std::string("Ants test"));
         // a failed attempt leaves it alone

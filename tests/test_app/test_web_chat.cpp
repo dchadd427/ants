@@ -5,7 +5,7 @@
 //   * a dialog or the option "Participate In Chat" off closes the box to all of it, and a typed line stays what it was.
 //   * the catch-up screen and the results refuse text too (the recording's clause is pinned in test_replay_app, RA7.1);
 // Usage: test_web_chat. Exit code 0 when every check passes.
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -144,8 +144,8 @@ void test_not_a_match() {
 int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
-    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
     test_box();
     test_typing();
     test_enter();

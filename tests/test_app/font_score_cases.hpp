@@ -16,6 +16,7 @@
 #include <sstream>
 
 #include "ants_app/canvas_layout.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/results_layout.hpp"
 #include "ants_app/scorecard.hpp"
@@ -237,7 +238,7 @@ void test_results(const assets::AssetArchive& arc) {
 struct RealRig {
     RealRig(const assets::AssetArchive& archive, int32_t w, int32_t h) : cw(w), ch(h) {
         const QuietStdout quiet;
-        win = SDL_CreateWindow("score-numbers", 0, 0, w, h, SDL_WINDOW_HIDDEN);
+        win = SDL_CreateWindow("score-numbers", w, h, SDL_WINDOW_HIDDEN);
         if (win == nullptr || !renderer.init(win, archive)) return;
         renderer.set_canvas_size(w, h);
         ok = true;
@@ -282,7 +283,7 @@ void test_fit(const assets::AssetArchive& arc) {
         SDL_SetWindowSize(rig.win, sz.w, sz.h);
         rig.renderer.refit_canvas();
         int ow = 0, oh = 0;
-        SDL_GetRendererOutputSize(rig.renderer.get_sdl_renderer(), &ow, &oh);
+        ants::app::sdl::render_output_size(rig.renderer.get_sdl_renderer(), &ow, &oh);
         const CanvasFit fit = CanvasLayout{rig.renderer.canvas_w(), rig.renderer.canvas_h()}.fit(ow, oh);      // (the canvas takes the window's shape; the renderer's own arithmetic)
         const double scale = fit.scale;
         const int32_t vx = fit.viewport.x, vy = fit.viewport.y;
@@ -293,7 +294,7 @@ void test_fit(const assets::AssetArchive& arc) {
             const int vw = fit.viewport.w, vh = fit.viewport.h;                  // (what the screenshot reads: the canvas as the window shows it, without the bars)
             SDL_Rect area{vx, vy, vw, vh};
             std::vector<uint8_t> px(static_cast<size_t>(vw) * static_cast<size_t>(vh) * 4u, 0);
-            SDL_RenderReadPixels(rig.renderer.get_sdl_renderer(), &area, SDL_PIXELFORMAT_RGBA32, px.data(), vw * 4);
+            ants::app::sdl::read_pixels_rgba32(rig.renderer.get_sdl_renderer(), &area, px.data(), vw * 4);
             int x0 = vw, x1 = -1, y0 = vh, y1 = -1;
             for (int y = 0; y < vh; ++y) {
                 for (int x = 0; x < vw; ++x) {
@@ -438,7 +439,7 @@ void set_output(RealRig& rig, const Output& o) {
 /// The canvas as the window shows it (the area that the screenshot reads), RGBA
 Shot read_canvas(RealRig& rig) {
     int ow = 0, oh = 0;
-    SDL_GetRendererOutputSize(rig.renderer.get_sdl_renderer(), &ow, &oh);
+    ants::app::sdl::render_output_size(rig.renderer.get_sdl_renderer(), &ow, &oh);
     const CanvasFit fit = CanvasLayout{rig.renderer.canvas_w(), rig.renderer.canvas_h()}.fit(ow, oh);
     Shot s;
     s.w = fit.viewport.w;
@@ -446,7 +447,7 @@ Shot read_canvas(RealRig& rig) {
     s.scale = fit.scale;
     s.px.assign(static_cast<size_t>(s.w) * static_cast<size_t>(s.h) * 4u, 0);
     SDL_Rect area{fit.viewport.x, fit.viewport.y, s.w, s.h};
-    SDL_RenderReadPixels(rig.renderer.get_sdl_renderer(), &area, SDL_PIXELFORMAT_RGBA32, s.px.data(), s.w * 4);
+    ants::app::sdl::read_pixels_rgba32(rig.renderer.get_sdl_renderer(), &area, s.px.data(), s.w * 4);
     return s;
 }
 

@@ -24,11 +24,6 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#if defined(__has_include) && __has_include(<SDL_syswm.h>)
-#include <SDL_syswm.h>
-#else
-#include <SDL2/SDL_syswm.h>
-#endif
 #endif
 
 namespace ants::app {
@@ -261,7 +256,7 @@ bool Gl2dBackend::init(SDL_Window* window) {
         window_ = nullptr;
         return false;
     }
-    if (SDL_GL_MakeCurrent(window_, gl_ctx_) != 0) {
+    if (!SDL_GL_MakeCurrent(window_, gl_ctx_)) {
         last_error_ = std::string("SDL_GL_MakeCurrent failed: ") + SDL_GetError();
         shutdown();
         return false;
@@ -341,7 +336,7 @@ void Gl2dBackend::shutdown() {
             if (vao_ != 0) gl::delete_vertex_arrays(1, &vao_);
             if (program_ != 0) gl::delete_program(program_);
         }
-        SDL_GL_DeleteContext(gl_ctx_);
+        SDL_GL_DestroyContext(gl_ctx_);
     }
     textures_.clear();
 #if defined(__EMSCRIPTEN__)
@@ -402,7 +397,7 @@ void Gl2dBackend::get_output_size(int32_t& out_w, int32_t& out_h) const noexcept
         return;
     }
 #endif
-    SDL_GL_GetDrawableSize(window_, &out_w, &out_h);
+    SDL_GetWindowSizeInPixels(window_, &out_w, &out_h);
     if (out_w <= 0 || out_h <= 0) SDL_GetWindowSize(window_, &out_w, &out_h);
 }
 
@@ -483,8 +478,8 @@ TextureHandle Gl2dBackend::create_texture_from_surface(SDL_Surface* surface) {
     if (gl_ctx_ == nullptr || surface == nullptr || surface->w <= 0 || surface->h <= 0) return TextureHandle{0};
     SDL_Surface* src = surface;
     SDL_Surface* converted = nullptr;
-    if (surface->format->format != SDL_PIXELFORMAT_RGBA32) {
-        converted = SDL_ConvertSurfaceFormat(surface, SDL_PIXELFORMAT_RGBA32, 0);
+    if (surface->format != SDL_PIXELFORMAT_RGBA32) {
+        converted = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_RGBA32);
         if (converted == nullptr) {
             last_error_ = SDL_GetError();
             return TextureHandle{0};
@@ -499,8 +494,8 @@ TextureHandle Gl2dBackend::create_texture_from_surface(SDL_Surface* surface) {
 
     SDL_BlendMode sblend = SDL_BLENDMODE_NONE;
     SDL_GetSurfaceBlendMode(surface, &sblend);
-    const bool has_alpha = surface->format->Amask != 0 || SDL_HasColorKey(surface) == SDL_TRUE || sblend != SDL_BLENDMODE_NONE;
-    if (converted != nullptr) SDL_FreeSurface(converted);
+    const bool has_alpha = SDL_ISPIXELFORMAT_ALPHA(surface->format) || SDL_SurfaceHasColorKey(surface) || sblend != SDL_BLENDMODE_NONE;
+    if (converted != nullptr) SDL_DestroySurface(converted);
 
     if (handle && has_alpha) set_texture_blend_mode(handle, BlendMode::Blend);
     return handle;
@@ -996,9 +991,9 @@ bool Gl2dBackend::set_swap_interval(int32_t interval) {
     return false;
 #else
     if (SDL_GL_GetCurrentContext() != gl_ctx_ || SDL_GL_GetCurrentWindow() != window_) {
-        if (SDL_GL_MakeCurrent(window_, gl_ctx_) != 0) return false;
+        if (!SDL_GL_MakeCurrent(window_, gl_ctx_)) return false;
     }
-    return SDL_GL_SetSwapInterval(static_cast<int>(interval)) == 0;
+    return SDL_GL_SetSwapInterval(static_cast<int>(interval));
 #endif
 }
 
@@ -1007,7 +1002,9 @@ int32_t Gl2dBackend::swap_interval() const noexcept {
 #if defined(__EMSCRIPTEN__)
     return 1;
 #else
-    return static_cast<int32_t>(SDL_GL_GetSwapInterval());
+    int interval = 0;
+    if (!SDL_GL_GetSwapInterval(&interval)) return 0;
+    return static_cast<int32_t>(interval);
 #endif
 }
 
@@ -1090,13 +1087,8 @@ const Win32DwmApi& win32_dwm_api() noexcept {
 
 bool apply_win32_dwm_composition(SDL_Window* window, const Win32DwmCompositionPlan& plan) noexcept {
     if (!window) return false;
-    SDL_SysWMinfo info{};
-    SDL_VERSION(&info.version);
-    if (!SDL_GetWindowWMInfo(window, &info) || info.subsystem != SDL_SYSWM_WINDOWS || !info.info.win.window) {
-        return false;
-    }
-
-    const HWND hwnd = info.info.win.window;
+    const HWND hwnd = static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+    if (hwnd == nullptr) return false;                                 // (not the Windows video driver: the dummy driver of the tests)
     const auto& api = win32_dwm_api();
     // Older Windows versions can support frame extension without the Windows 11 attributes.
     if (api.set_attribute) {

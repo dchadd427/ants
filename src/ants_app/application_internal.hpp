@@ -16,11 +16,6 @@
   #include <unistd.h>
 #endif
 #if defined(__APPLE__) && !defined(__EMSCRIPTEN__)
-  #if defined(__has_include) && __has_include(<SDL_syswm.h>)
-    #include <SDL_syswm.h>
-  #else
-    #include <SDL2/SDL_syswm.h>
-  #endif
   #include <objc/message.h>                                  // os_fullscreen asks the window's NSWindow for its style mask (libobjc, src/ants_app/CMakeLists.txt)
   #include <objc/runtime.h>
 #endif
@@ -60,17 +55,16 @@ inline std::string get_system_username() {
 
 #if !defined(__EMSCRIPTEN__)
 // The operating system holds the window fullscreen without SDL's fullscreen flags. macOS: a fullscreen Space (the green button, or Cmd+Ctrl+F, the item
-// Toggle Full Screen of SDL's Window menu) carries neither SDL_WINDOW_FULLSCREEN nor SDL_WINDOW_FULLSCREEN_DESKTOP, only SDL_WINDOW_MAXIMIZED, which a plain
+// Toggle Full Screen of SDL's Window menu) does not carry SDL_WINDOW_FULLSCREEN, only SDL_WINDOW_MAXIMIZED, which a plain
 // zoom gives too; the NSWindow's style mask tells (NSWindowStyleMaskFullScreen, 1 << 14). Elsewhere false: a fullscreen toggle of a Linux window manager
 // (F11, a menu) is NOT detected (SDL does not report it and the game does not ask X11 or Wayland), so such a window does not grab the pointer; Windows
 // has no such toggle for a normal window.
 inline bool os_fullscreen(SDL_Window* window) {
-#if defined(__APPLE__) && defined(SDL_VIDEO_DRIVER_COCOA)
-    SDL_SysWMinfo info;
-    SDL_VERSION(&info.version);
-    if (window == nullptr || SDL_GetWindowWMInfo(window, &info) != SDL_TRUE || info.subsystem != SDL_SYSWM_COCOA || info.info.cocoa.window == nullptr) return false;
+#if defined(SDL_PLATFORM_MACOS)
+    void* ns_window = window != nullptr ? SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr) : nullptr;
+    if (ns_window == nullptr) return false;                           // (not the Cocoa video driver: the dummy driver of the tests)
     using StyleMaskFn = unsigned long (*)(id, SEL);                     // -[NSWindow styleMask] returns an NSUInteger
-    const unsigned long mask = reinterpret_cast<StyleMaskFn>(objc_msgSend)(reinterpret_cast<id>(info.info.cocoa.window), sel_registerName("styleMask"));
+    const unsigned long mask = reinterpret_cast<StyleMaskFn>(objc_msgSend)(reinterpret_cast<id>(ns_window), sel_registerName("styleMask"));
     return (mask & (1ul << 14)) != 0;
 #else
     (void)window;

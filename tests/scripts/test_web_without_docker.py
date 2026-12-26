@@ -652,6 +652,9 @@ class ThePorts(Scratch):
         "sdl2": "TAG = 'release-2.28.4'\nHASH = 'x'\nSUBDIR = 'SDL-' + TAG\n\ndef get(ports, settings, shared):\n  ports.fetch_project('sdl2', f'https://github.com/libsdl-org/SDL/archive/{TAG}.zip', sha512hash=HASH)\n",
         "sdl2_ttf": "TAG = 'release-2.20.2' # Latest\nHASH = 'x'\n\ndeps = ['freetype', 'sdl2', 'harfbuzz']\n\n\ndef get(ports, settings, shared):\n"
                     "  ports.fetch_project('sdl2_ttf', f'https://github.com/libsdl-org/SDL_ttf/archive/{TAG}.zip', sha512hash=HASH)\n",
+        "sdl3": "VERSION = '3.4.2'\nTAG = f'release-{VERSION}'\nHASH = 'x'\nSUBDIR = f'SDL-{TAG}'\n\ndef get(ports, settings, shared):\n  ports.fetch_project('sdl3', f'https://github.com/libsdl-org/SDL/archive/{TAG}.zip', sha512hash=HASH)\n",
+        "sdl3_ttf": "TAG = 'release-3.2.2'\nHASH = 'x'\n\ndeps = ['freetype', 'sdl3', 'harfbuzz']\n\n\ndef get(ports, settings, shared):\n"
+                    "  ports.fetch_project('sdl3_ttf', f'https://github.com/libsdl-org/SDL_ttf/archive/{TAG}.zip', sha512hash=HASH)\n",
         "freetype": "TAG = 'version_1'\nHASH = 'x'\n\ndef get(ports, settings, shared):\n  ports.fetch_project('freetype', f'https://github.com/emscripten-ports/FreeType/archive/{TAG}.zip', sha512hash=HASH)\n",
         "harfbuzz": "VERSION = '3.2.0'\nHASH = 'x'\n\ndeps = ['freetype']\nvariants = {'harfbuzz-mt': {'PTHREADS': 1}}\n\n\ndef get(ports, settings, shared):\n"
                     "  ports.fetch_project('harfbuzz', f'https://github.com/harfbuzz/harfbuzz/releases/download/{VERSION}/harfbuzz-{VERSION}.tar.xz', sha512hash=HASH)\n",
@@ -665,8 +668,8 @@ class ThePorts(Scratch):
     def test_the_ports_come_from_the_flags_of_the_cmake_files_and_the_deps_of_the_port_files(self):
         found, said = quiet(wd.ports_to_get, REPO, self.emsdk())
         self.assertEqual(dict(found), {
-            "sdl2": "https://github.com/libsdl-org/SDL/archive/release-2.28.4.zip",
-            "sdl2_ttf": "https://github.com/libsdl-org/SDL_ttf/archive/release-2.20.2.zip",
+            "sdl3": "https://github.com/libsdl-org/SDL/archive/release-3.4.2.zip",
+            "sdl3_ttf": "https://github.com/libsdl-org/SDL_ttf/archive/release-3.2.2.zip",
             "freetype": "https://github.com/emscripten-ports/FreeType/archive/version_1.zip",
             "harfbuzz": "https://github.com/harfbuzz/harfbuzz/releases/download/3.2.0/harfbuzz-3.2.0.tar.xz"})
         self.assertNotIn("warning", said, "every flag of the CMake files has its port")

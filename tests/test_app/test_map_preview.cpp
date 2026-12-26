@@ -14,7 +14,7 @@
 //   8. the thumbnail (include/ants_app/map_thumbnail.hpp, what the server keeps of a player's map): the setup screen's own preview in the 300 x 300 box, centred on the box's floor, the minimap colors
 //      when the renderer cannot draw offscreen, nothing for a level without a grid.
 // Usage: test_map_preview [--print] [--time]   (--print writes the digest table for regeneration, never to silence a failure; --time prints the time per map). Exit code 0 when every check passes.
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <array>
@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "ants_app/map_preview.hpp"
+#include "ants_app/sdl_platform.hpp"
 #include "ants_app/map_select.hpp"
 #include "ants_app/map_thumbnail.hpp"
 #include "ants_app/renderer.hpp"
@@ -73,7 +74,7 @@ std::string hex64(uint64_t v) {
 }
 
 void ensure_sdl() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     if (SDL_WasInit(SDL_INIT_VIDEO) == 0) SDL_Init(SDL_INIT_VIDEO);
 }
 
@@ -134,7 +135,7 @@ struct RendererRig {
     RendererRig(const assets::AssetArchive& archive, int32_t w, int32_t h) : width(w), height(h) {
         const QuietStdout quiet;
         ensure_sdl();
-        win = SDL_CreateWindow("map-preview", 0, 0, w, h, SDL_WINDOW_HIDDEN);
+        win = SDL_CreateWindow("map-preview", w, h, SDL_WINDOW_HIDDEN);
         if (win == nullptr || !renderer.init(win, archive)) return;
         renderer.set_canvas_size(w, h);
         ok = true;
@@ -148,7 +149,7 @@ struct RendererRig {
 
     std::vector<uint8_t> read() {
         std::vector<uint8_t> px(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u, 0);
-        SDL_RenderReadPixels(renderer.get_sdl_renderer(), nullptr, SDL_PIXELFORMAT_RGBA32, px.data(), width * 4);
+        ants::app::sdl::read_pixels_rgba32(renderer.get_sdl_renderer(), nullptr, px.data(), width * 4);
         return px;
     }
 

@@ -338,9 +338,9 @@ void test_paint_priority() {
         const auto id = f.spawn(0, AntType::Fire, 19, 23);
         f.settle();
         f.hud.set_selected_ant_ids({id});
-        for (int x = 18; x <= 21; ++x) f.click_tile(x, 19, SDL_BUTTON_RIGHT, KMOD_LSHIFT);
+        for (int x = 18; x <= 21; ++x) f.click_tile(x, 19, SDL_BUTTON_RIGHT, SDL_KMOD_LSHIFT);
         check(f.hud.special_queue().pending_tile_count() == 4, "four planned tiles");
-        f.click_tile(21, 19, SDL_BUTTON_LEFT, KMOD_LCTRL);
+        f.click_tile(21, 19, SDL_BUTTON_LEFT, SDL_KMOD_LCTRL);
         check(f.selected(id), "promotion leaves selection intact");
         check(f.hud.has_active_special_queue() && f.hud.special_queue().jobs().front().pending_tiles ==
               std::vector<TileCoord>{{18, 19}, {19, 19}, {20, 19}}, "Ctrl-click restores the old target as next");
@@ -592,22 +592,22 @@ void test_click_modes() {
         Fixture& f = *s.f;
         f.hud.select_ant(s.mine);
         f.sounds.clear();
-        f.click_tile(12, 10, SDL_BUTTON_LEFT, KMOD_LSHIFT);
+        f.click_tile(12, 10, SDL_BUTTON_LEFT, SDL_KMOD_LSHIFT);
         check(f.selected(s.mine) && f.selected(s.mine2) && f.hud.get_selected_ant_ids().size() == 2, "shift adds an own ant");
         check(f.sounds.empty(), "adding with shift is silent");
         check(f.hud.panel_mode(f.world()) == HUD::PanelMode::Ants, "panel 4");
-        f.click_tile(12, 10, SDL_BUTTON_LEFT, KMOD_LSHIFT);
+        f.click_tile(12, 10, SDL_BUTTON_LEFT, SDL_KMOD_LSHIFT);
         check(f.selected(s.mine) && !f.selected(s.mine2), "shift on a selected ant removes it");
-        f.click_tile(10, 10, SDL_BUTTON_LEFT, KMOD_LSHIFT);
+        f.click_tile(10, 10, SDL_BUTTON_LEFT, SDL_KMOD_LSHIFT);
         check(f.hud.get_selected_ant_ids().empty(), "shift on the last selected ant leaves nothing selected");
         // shift with nothing selected is a plain click
-        f.click_tile(10, 10, SDL_BUTTON_LEFT, KMOD_LSHIFT);
+        f.click_tile(10, 10, SDL_BUTTON_LEFT, SDL_KMOD_LSHIFT);
         check(f.selected(s.mine) && f.hud.get_selected_ant_ids().size() == 1, "shift in panel 1 is a plain selection");
         // shift over an enemy ant with own ants selected is an attack, not a toggle
         const uint32_t fighter = f.spawn(0, AntType::Combat, 20, 15);
         f.settle();
         f.hud.select_ant(fighter);
-        f.click_tile(25, 15, SDL_BUTTON_LEFT, KMOD_LSHIFT);
+        f.click_tile(25, 15, SDL_BUTTON_LEFT, SDL_KMOD_LSHIFT);
         check(f.unit(fighter).orig_order == sim::AntUnit::kOrderAttack, "shift does not change the attack click");
     }
     // mode 6: the scroll arrows ignore the buttons
@@ -777,20 +777,20 @@ void test_drag_select() {
 
     // shift adds only to a selection of own ants
     f.hud.select_ant(c);
-    drag(323, 298, 335, 368, KMOD_LSHIFT);                       // x 323 - 335 reaches the worker's box but not the combat ant's (from x = 336)
+    drag(323, 298, 335, 368, SDL_KMOD_LSHIFT);                       // x 323 - 335 reaches the worker's box but not the combat ant's (from x = 336)
     check(f.selected(c) && f.selected(a) && !f.selected(b), "shift with own ants selected adds to the selection");
     f.sounds.clear();
-    drag(500, 500, 560, 560, KMOD_LSHIFT);
+    drag(500, 500, 560, 560, SDL_KMOD_LSHIFT);
     check(f.selected(c) && f.selected(a), "shift with an empty pick changes nothing");
     f.hud.clear_selection();
-    drag(323, 298, 335, 368, KMOD_LSHIFT);
+    drag(323, 298, 335, 368, SDL_KMOD_LSHIFT);
     check(f.selected(a) && f.hud.get_selected_ant_ids().size() == 1, "shift in panel 1 is a plain drag select");
     f.hud.select_base(0);
-    drag(323, 298, 335, 368, KMOD_LSHIFT);
+    drag(323, 298, 335, 368, SDL_KMOD_LSHIFT);
     check(f.selected(a) && f.hud.get_selected_base_team_id() == -1, "shift with a hill selected replaces it");
     // an enemy ant inspected (panel 5) is replaced too
     f.hud.select_ant(e);
-    drag(323, 298, 335, 368, KMOD_LSHIFT);
+    drag(323, 298, 335, 368, SDL_KMOD_LSHIFT);
     check(f.selected(a) && !f.selected(e), "shift with an enemy ant inspected replaces it");
 }
 
@@ -833,7 +833,7 @@ void test_shift_group() {
         drag(f, 500, 620, 560, 680, 0);
         check(f.selected(bomber) && f.hud.panel_mode(f.world()) == HUD::PanelMode::OneAnt, "a plain drag around it: panel 3");
         f.hud.clear_selection();
-        drag(f, 500, 620, 560, 680, KMOD_LSHIFT);
+        drag(f, 500, 620, 560, 680, SDL_KMOD_LSHIFT);
         check(f.selected(bomber) && f.hud.panel_mode(f.world()) == HUD::PanelMode::OneAnt, "a shift drag in panel 1 is a plain drag: panel 3");
     }
     {   // shift drag around the lone selected bomber: one ant, panel 4, a group move onto the bomb
@@ -841,7 +841,7 @@ void test_shift_group() {
         uint32_t bomber = 0, worker = 0;
         scene(f, bomber, worker);
         f.click_tile(16, 20);
-        drag(f, 500, 620, 560, 680, KMOD_LSHIFT);
+        drag(f, 500, 620, 560, 680, SDL_KMOD_LSHIFT);
         check(f.hud.get_selected_ant_ids().size() == 1 && f.selected(bomber), "still the one bomber");
         check(f.hud.panel_mode(f.world()) == HUD::PanelMode::Ants, "but the panel is 4: a shift drag adds, whatever the count");
         check(status(f) == "Ready!", "and says string 12 (\"Ready!\") like any group, not \"BomberAnt selected.\": " + status(f));
@@ -862,7 +862,7 @@ void test_shift_group() {
         uint32_t bomber = 0, worker = 0;
         scene(f, bomber, worker);
         f.click_tile(16, 20);
-        drag(f, 500, 620, 560, 680, KMOD_LSHIFT);
+        drag(f, 500, 620, 560, 680, SDL_KMOD_LSHIFT);
         f.click_tile(bomb.x, bomb.y, SDL_BUTTON_RIGHT);
         check(f.unit(bomber).orig_order == sim::AntUnit::kOrderBomb, "right button in panel 4: a move onto the bomb");
     }
@@ -871,14 +871,14 @@ void test_shift_group() {
         uint32_t bomber = 0, worker = 0;
         scene(f, bomber, worker);
         f.click_tile(16, 20);
-        f.click_tile(16, 23, SDL_BUTTON_LEFT, KMOD_LSHIFT);
+        f.click_tile(16, 23, SDL_BUTTON_LEFT, SDL_KMOD_LSHIFT);
         check(f.selected(bomber) && f.selected(worker) && f.hud.panel_mode(f.world()) == HUD::PanelMode::Ants, "shift click adds the worker: panel 4");
         expect_cursor("a bomber and a worker / own bomb", f.cursor_tile(bomb.x, bomb.y), CursorType::Move);
-        f.click_tile(16, 23, SDL_BUTTON_LEFT, KMOD_LSHIFT);
+        f.click_tile(16, 23, SDL_BUTTON_LEFT, SDL_KMOD_LSHIFT);
         check(f.selected(bomber) && !f.selected(worker) && f.hud.panel_mode(f.world()) == HUD::PanelMode::OneAnt, "shift click on it again removes it: one ant left, panel 3");
         expect_cursor("the bomber alone again", f.cursor_tile(bomb.x, bomb.y), CursorType::Target);
         // the bomber leaves from panel 3: nothing is left, panel 1
-        f.click_tile(16, 20, SDL_BUTTON_LEFT, KMOD_LSHIFT);
+        f.click_tile(16, 20, SDL_BUTTON_LEFT, SDL_KMOD_LSHIFT);
         check(f.hud.get_selected_ant_ids().empty() && f.hud.panel_mode(f.world()) == HUD::PanelMode::None, "the last ant leaves: panel 1");
     }
 }
@@ -940,7 +940,7 @@ void test_right_button() {
         };
         click(9, 8, 0);
         check(f.world().hill_orders[0].rally == TileCoord{9, 8}, "own hill sets rally");
-        click(6, 4, KMOD_SHIFT);
+        click(6, 4, SDL_KMOD_SHIFT);
         check(f.world().hill_orders[0].queue == TileCoord{6, 4}, "shift sets the incoming queue");
         click(3, 3, 0);
         check(f.world().hill_orders[0].rally.x == -1, "own hill clears rally");
@@ -1264,7 +1264,7 @@ void test_default_type_hud() {
             f.sounds.clear();
             if (how == 0) f.click_tile(10, 10);
             else if (how == 1) f.hud.select_ants_in_rect(326, 326, 346, 346, f.world(), false);
-            else f.hud.handle_key_down('a', f.sim, f.cam, KMOD_CTRL, false);
+            else f.hud.handle_key_down('a', f.sim, f.cam, SDL_KMOD_CTRL, false);
             check(f.hud.is_ant_selected(s.mine), what + "the worker is selected");
             check(f.sounds.size() == 1, what + "one voice answers");
             check(!f.sounds.empty() && in_voices(types[k], f.sounds[0]), what + "the ready voice is that of the type the ant is (" + (how == 0 ? "click" : how == 1 ? "rubber band" : "Ctrl+A") + ")");
@@ -2001,28 +2001,28 @@ void test_keyboard() {
         f.settle();
         auto key = [&](int32_t k, uint16_t mod = 0, bool repeat = false) { return f.hud.handle_key_down(k, f.sim, f.cam, mod, repeat); };
         auto only = [&](uint32_t id) { return f.hud.get_selected_ant_ids().size() == 1 && f.selected(id); };
-        key('n', KMOD_CTRL);
+        key('n', SDL_KMOD_CTRL);
         check(only(a), "Ctrl+N with nothing selected starts at the first ant");
-        key('n', KMOD_CTRL);
+        key('n', SDL_KMOD_CTRL);
         check(only(b), "Ctrl+N: the next ant");
-        key('n', KMOD_CTRL);
+        key('n', SDL_KMOD_CTRL);
         check(only(c), "Ctrl+N: the next ant");
-        key('n', KMOD_CTRL);
+        key('n', SDL_KMOD_CTRL);
         check(only(a), "Ctrl+N wraps around");
-        key('p', KMOD_CTRL);
+        key('p', SDL_KMOD_CTRL);
         check(only(c), "Ctrl+P wraps around backwards");
-        key('p', KMOD_CTRL);
+        key('p', SDL_KMOD_CTRL);
         check(only(b), "Ctrl+P: the previous ant");
         f.hud.clear_selection();
-        key('p', KMOD_CTRL);
+        key('p', SDL_KMOD_CTRL);
         check(only(b), "Ctrl+P with nothing selected steps back from the last slot: the second to last ant");
         f.hud.set_selected_ant_ids({b, c});
         f.sounds.clear();
-        key('n', KMOD_CTRL);
+        key('n', SDL_KMOD_CTRL);
         check(only(c), "several selected: the search starts at the lowest slot (b), the selection is replaced by the next ant (c)");
         check(f.sounds.empty() && f.hud.panel_mode(f.world()) == HUD::PanelMode::OneAnt, "panel 3, no voice");
         f.hud.set_selected_ant_ids({b, c});
-        key('p', KMOD_CTRL);
+        key('p', SDL_KMOD_CTRL);
         check(only(a), "and backwards from the lowest slot");
         check(!key('n') || f.hud.get_chat_input() == "n", "without Ctrl 'n' is a typed letter");
         f.hud.set_chat_input("");
@@ -2034,14 +2034,14 @@ void test_keyboard() {
         f.settle();
         f.cam.x = 0.0f; f.cam.y = 0.0f; f.cam.world_x = 0; f.cam.world_y = 0;
         f.hud.select_ant(near_ant);
-        f.hud.handle_key_down('n', f.sim, f.cam, KMOD_CTRL);
+        f.hud.handle_key_down('n', f.sim, f.cam, SDL_KMOD_CTRL);
         check(f.selected(far_ant), "the far ant is selected");
         // ScrollToShow of the +-128 square around (1296, 1296): the right edge 1424 - 442 and the bottom edge 1424 - 440
         check(f.cam.world_x == 982 && f.cam.world_y == 984, "the view moves just far enough to show the square (not centred): (" + std::to_string(f.cam.world_x) + ", " + std::to_string(f.cam.world_y) + ")");
-        f.hud.handle_key_down('p', f.sim, f.cam, KMOD_CTRL);
+        f.hud.handle_key_down('p', f.sim, f.cam, SDL_KMOD_CTRL);
         check(f.selected(near_ant) && f.cam.world_x == 48 && f.cam.world_y == 48, "and back: the left / top edge of the square (48, 48)");
-        f.hud.handle_key_down('p', f.sim, f.cam, KMOD_CTRL);
-        f.hud.handle_key_down('n', f.sim, f.cam, KMOD_CTRL);
+        f.hud.handle_key_down('p', f.sim, f.cam, SDL_KMOD_CTRL);
+        f.hud.handle_key_down('n', f.sim, f.cam, SDL_KMOD_CTRL);
         check(f.cam.world_x == 48 + 0 || f.cam.world_x > 0, "the view is not touched when the square is already visible or moves again");
     }
     // Ctrl+A, Ctrl+H, Ctrl+L, Esc, Ctrl+S
@@ -2050,20 +2050,20 @@ void test_keyboard() {
         Fixture& f = *s.f;
         auto key = [&](int32_t k, uint16_t mod = 0, bool repeat = false) { return f.hud.handle_key_down(k, f.sim, f.cam, mod, repeat); };
         f.sounds.clear();
-        key('a', KMOD_CTRL);
+        key('a', SDL_KMOD_CTRL);
         check(f.hud.get_selected_ant_ids().size() == 3 && f.selected(s.mine) && f.selected(s.mine2) && f.selected(s.mine_on_hill), "Ctrl+A selects every own ant");
         check(!f.selected(s.foe) && f.hud.panel_mode(f.world()) == HUD::PanelMode::Ants, "and none of the others; panel 4");
         check(f.sounds.size() == 1, "the ready voice of the first ant");
-        key('a', KMOD_CTRL | KMOD_LSHIFT);
+        key('a', SDL_KMOD_CTRL | SDL_KMOD_LSHIFT);
         check(f.hud.get_selected_ant_ids().size() == 3, "Shift changes nothing");
         f.sim.kill_unit(s.mine2);
         f.sim.kill_unit(s.mine_on_hill);
         f.settle();
-        key('a', KMOD_CTRL);
+        key('a', SDL_KMOD_CTRL);
         check(f.hud.get_selected_ant_ids().size() == 1 && f.hud.panel_mode(f.world()) == HUD::PanelMode::OneAnt, "one own ant: panel 3");
         f.hud.select_base(1);
         f.cam.world_x = 400; f.cam.world_y = 400;
-        key('h', KMOD_CTRL);
+        key('h', SDL_KMOD_CTRL);
         check(f.hud.get_selected_base_team_id() == 0 && f.hud.get_selected_ant_ids().empty(), "Ctrl+H selects the home hill (panel 2)");
         check(f.cam.world_x == 400 && f.cam.world_y == 400, "without scrolling");
         f.hud.select_ant(s.mine);
@@ -2072,39 +2072,39 @@ void test_keyboard() {
         check(key(SDLK_ESCAPE), "Esc is handled");
         check(f.hud.get_selected_ant_ids().empty() && !f.hud.is_move_latched() && !f.hud.is_quit_dialog_open(), "Esc deselects everything and lets the pedestals up, no dialog");
         check(f.hud.ant_health() == health::Setting{health::When::Hurt, health::Style::Bar}, "the health marks are on, a bar on hurt ants (a tweak: the original starts with the numbers off)");
-        key('l', KMOD_CTRL);
+        key('l', SDL_KMOD_CTRL);
         check(f.hud.ant_health().when == health::When::Off && f.hud.ant_health().style == health::Style::Bar, "Ctrl+L switches them off");
-        key('L', KMOD_CTRL);
+        key('L', SDL_KMOD_CTRL);
         check(f.hud.ant_health() == health::Setting{health::When::Hurt, health::Style::Bar}, "and on again, as they were");
         f.hud.set_ant_health(health::Setting{health::When::All, health::Style::Number});
-        key('l', KMOD_CTRL);
+        key('l', SDL_KMOD_CTRL);
         check(f.hud.ant_health() == health::Setting{health::When::Off, health::Style::Number}, "from All ants with numbers: off, and the look stays");
-        key('l', KMOD_CTRL);
+        key('l', SDL_KMOD_CTRL);
         check(f.hud.ant_health() == health::Setting{health::When::All, health::Style::Number}, "...and back to All ants, not to the default");
         f.hud.set_ant_health(health::Setting{health::When::Off, health::Style::Bar});
-        key('l', KMOD_CTRL);
+        key('l', SDL_KMOD_CTRL);
         check(f.hud.ant_health().when == health::When::All, "Ctrl+L from Off (chosen in the menu) brings back the last choice that was on: All ants");
         f.hud.set_ant_health(health::Setting{health::When::Hurt, health::Style::Number});   // the menu moves from All ants to hurt ants
-        key('l', KMOD_CTRL);
+        key('l', SDL_KMOD_CTRL);
         check(f.hud.ant_health() == health::Setting{health::When::Off, health::Style::Number}, "from hurt ants (chosen in the menu): off");
-        key('l', KMOD_CTRL);
+        key('l', SDL_KMOD_CTRL);
         check(f.hud.ant_health() == health::Setting{health::When::Hurt, health::Style::Number}, "...and back to hurt ants, not to the earlier All ants");
         f.hud.set_ant_health(health::Setting{});
         // Ctrl+S: the stop order without flash, lock or deselect, only for own ants
         f.hud.select_ant(s.mine);
         f.click_tile(30, 22);
         check(f.unit(s.mine).orig_order == sim::AntUnit::kOrderMove, "the ant walks");
-        key('s', KMOD_CTRL);
+        key('s', SDL_KMOD_CTRL);
         check(f.hud.status_line().text() == "Stopping.", "Ctrl+S posts \"Stopping.\"");
         check(f.selected(s.mine) && !f.hud.is_pedestal_flashing(2), "no flash, no lock: still selected");
         f.click_tile(31, 22);                                     // the mouse is not locked
         check(f.unit(s.mine).orig_order_tile == (TileCoord{31, 22}), "and the mouse still works");
         f.hud.clear_selection();
         f.hud.clear_status();
-        key('s', KMOD_CTRL);
+        key('s', SDL_KMOD_CTRL);
         check(f.hud.status_line().text().empty(), "nothing selected: Ctrl+S does nothing");
         f.hud.select_base(0);
-        key('s', KMOD_CTRL);
+        key('s', SDL_KMOD_CTRL);
         check(f.hud.status_line().text().empty(), "a hill selected: Ctrl+S does nothing");
     }
     // F1, dialog keys, Ctrl+O, Ctrl+Q
@@ -2161,11 +2161,11 @@ void test_keyboard() {
         key(SDLK_RETURN);
         int menu_asked = 0;
         f.hud.set_on_menu_request([&]() { ++menu_asked; });
-        key('o', KMOD_CTRL);
+        key('o', SDL_KMOD_CTRL);
         check(menu_asked == 1 && !f.hud.is_quick_help_open(), "Ctrl+O asks for the settings menu (the original's options window is gone)");
         bool quit = false;
         f.hud.set_on_quit([&]() { quit = true; });
-        key('q', KMOD_CTRL);
+        key('q', SDL_KMOD_CTRL);
         check(f.hud.is_quit_dialog_open(), "Ctrl+Q opens the quit dialog");
         key(SDLK_RETURN);
         check(f.hud.is_quit_dialog_open() && !quit, "Enter does nothing in it");
@@ -2173,10 +2173,10 @@ void test_keyboard() {
         check(f.hud.is_quit_dialog_open() && !quit, "neither does another key");
         key('N');
         check(!f.hud.is_quit_dialog_open() && !quit, "N answers No");
-        key('q', KMOD_CTRL);
+        key('q', SDL_KMOD_CTRL);
         key(SDLK_ESCAPE);
         check(!f.hud.is_quit_dialog_open() && !quit, "Esc answers No");
-        key('q', KMOD_CTRL);
+        key('q', SDL_KMOD_CTRL);
         key('y');
         check(!f.hud.is_quit_dialog_open() && quit, "Y answers Yes");
         // the get-ready dialog takes everything
@@ -2201,11 +2201,11 @@ void test_keyboard() {
         key('h');
         key('i');
         check(f.hud.get_chat_input() == "hi", "printable keys are typed");
-        key('!', KMOD_LSHIFT);
+        key('!', SDL_KMOD_LSHIFT);
         check(f.hud.get_chat_input() == "hi!", "with Shift too");
         key(SDLK_BACKSPACE);
         check(f.hud.get_chat_input() == "hi", "Backspace deletes");
-        check(!key('b', KMOD_CTRL) && !key('c', KMOD_CTRL) && !key('f', KMOD_CTRL) && !key('m', KMOD_CTRL) && !key('t', KMOD_CTRL),
+        check(!key('b', SDL_KMOD_CTRL) && !key('c', SDL_KMOD_CTRL) && !key('f', SDL_KMOD_CTRL) && !key('m', SDL_KMOD_CTRL) && !key('t', SDL_KMOD_CTRL),
               "Ctrl+B / C / F / M / T do nothing");
         check(!key(SDLK_LEFT) && !key(SDLK_UP) && !key(SDLK_TAB) && !key(SDLK_HOME), "arrows, Tab and Home do nothing");
         check(f.hud.get_chat_input() == "hi", "and nothing was typed");
@@ -2294,7 +2294,7 @@ void test_pillarbox() {
     check(clamp_to_screen_x(INT32_MIN) == 0 && clamp_to_screen_x(INT32_MAX) == 639 && clamp_to_screen_y(INT32_MIN) == 0 && clamp_to_screen_y(INT32_MAX) == 479, "any int");
 
     SDL_Event m{};
-    m.type = SDL_MOUSEMOTION;
+    m.type = SDL_EVENT_MOUSE_MOTION;
     m.motion.x = -50;
     m.motion.y = 700;
     m.motion.xrel = -7;
@@ -2304,26 +2304,26 @@ void test_pillarbox() {
     clamp_pointer_event(m);
     check(m.motion.x == 0 && m.motion.y == 479, "a motion over the bottom left corner of the bars lands on the corner pixel");
     check(m.motion.xrel == -7 && m.motion.yrel == 9 && m.motion.state == SDL_BUTTON_LMASK && m.motion.which == 3u, "the motion's other fields are not touched");
-    for (const Uint32 type : {static_cast<Uint32>(SDL_MOUSEBUTTONDOWN), static_cast<Uint32>(SDL_MOUSEBUTTONUP)}) {
+    for (const Uint32 type : {static_cast<Uint32>(SDL_EVENT_MOUSE_BUTTON_DOWN), static_cast<Uint32>(SDL_EVENT_MOUSE_BUTTON_UP)}) {
         SDL_Event b{};
         b.type = type;
         b.button.x = 900;
         b.button.y = -5;
         b.button.button = SDL_BUTTON_RIGHT;
         b.button.clicks = 2;
-        b.button.state = SDL_PRESSED;
+        b.button.down = true;
         clamp_pointer_event(b);
         check(b.button.x == 639 && b.button.y == 0, "a button over the top right of the bars lands on the corner pixel");
-        check(b.button.button == SDL_BUTTON_RIGHT && b.button.clicks == 2 && b.button.state == SDL_PRESSED, "the button's other fields are not touched");
+        check(b.button.button == SDL_BUTTON_RIGHT && b.button.clicks == 2 && b.button.down, "the button's other fields are not touched");
     }
     SDL_Event k{};
-    k.type = SDL_KEYDOWN;
-    k.key.keysym.sym = SDLK_a;
+    k.type = SDL_EVENT_KEY_DOWN;
+    k.key.key = SDLK_A;
     SDL_Event k_before = k;
     clamp_pointer_event(k);
     check(std::memcmp(&k, &k_before, sizeof k) == 0, "a key event is not touched");
     SDL_Event w{};
-    w.type = SDL_MOUSEWHEEL;
+    w.type = SDL_EVENT_MOUSE_WHEEL;
     w.wheel.x = -999;
     w.wheel.y = 999;
     SDL_Event w_before = w;
@@ -2360,10 +2360,10 @@ void test_pillarbox() {
         e.button.button = SDL_BUTTON_LEFT;
         return e;
     };
-    const SDL_Event up_mouse = button(SDL_MOUSEBUTTONUP, 0);
-    const SDL_Event up_touch = button(SDL_MOUSEBUTTONUP, SDL_TOUCH_MOUSEID);
-    const SDL_Event down_mouse = button(SDL_MOUSEBUTTONDOWN, 0);
-    const SDL_Event down_touch = button(SDL_MOUSEBUTTONDOWN, SDL_TOUCH_MOUSEID);
+    const SDL_Event up_mouse = button(SDL_EVENT_MOUSE_BUTTON_UP, 0);
+    const SDL_Event up_touch = button(SDL_EVENT_MOUSE_BUTTON_UP, SDL_TOUCH_MOUSEID);
+    const SDL_Event down_mouse = button(SDL_EVENT_MOUSE_BUTTON_DOWN, 0);
+    const SDL_Event down_touch = button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_TOUCH_MOUSEID);
     check(pointer_gone_after(up_mouse, true), "a mouse button released outside the window: the pointer is gone");
     check(!pointer_gone_after(up_mouse, false), "a mouse button released in the window (a black bar is in the window): the pointer stays");
     check(pointer_gone_after(up_touch, false) && pointer_gone_after(up_touch, true), "a lifted finger, wherever it was: gone");
@@ -2371,7 +2371,7 @@ void test_pillarbox() {
               !pointer_gone_after(down_touch, true),
           "a press is never the end (SDL captures the pointer while a button is held: the drag goes on at the edge)");
     SDL_Event motion_out{};
-    motion_out.type = SDL_MOUSEMOTION;
+    motion_out.type = SDL_EVENT_MOUSE_MOTION;
     SDL_Event motion_touch = motion_out;
     motion_touch.motion.which = SDL_TOUCH_MOUSEID;
     check(!pointer_gone_after(motion_out, true) && !pointer_gone_after(motion_touch, false) && !pointer_gone_after(k, true) && !pointer_gone_after(w, true),
@@ -2558,7 +2558,7 @@ void test_melee_clickbox_attack_priority() {
         RecordingSink sink(f.sim);                                       // 2d. Shift+click toggles south out without attacking
         f.hud.set_command_sink(&sink);
         const size_t markers_before = f.markers.size();
-        f.click(f.sx(496), f.sy(348), SDL_BUTTON_LEFT, KMOD_LSHIFT);
+        f.click(f.sx(496), f.sy(348), SDL_BUTTON_LEFT, SDL_KMOD_LSHIFT);
         f.hud.set_command_sink(nullptr);
         check(!f.selected(south) && f.selected(wing) && f.hud.panel_mode(f.world()) == HUD::PanelMode::OneAnt,
               "Shift+click on overlap toggles already-selected friendly out of selection");

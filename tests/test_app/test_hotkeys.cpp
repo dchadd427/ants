@@ -5,11 +5,11 @@
 //   * game_menu::describe_json live hotkeys array;
 //   * TutorialHintFormatter & TutorialDirector dynamic hotkey reflection;
 //   * HUD 3D single-key hotkey dispatch when chat is closed vs chat-typing guard when chat is open;
-//   * Application end-to-end single-key 3D SDL_KEYDOWN dispatch, hotkey set/reset, and Master Reset All Settings;
+//   * Application end-to-end single-key 3D SDL_EVENT_KEY_DOWN dispatch, hotkey set/reset, and Master Reset All Settings;
 //   * GameMenuPanel interactive Controls tab capture, Esc cancel, swap notice, per-row Reset, Reset hotkeys, and Master Reset confirmation modal.
 // Usage: test_hotkeys. Exit code 0 when every check passes.
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -195,42 +195,42 @@ void test_parse_format_and_reserved() {
 
     ASSERT_TRUE(parse_hotkey_chord("Backquote", c));
     ASSERT_EQ(format_hotkey_chord(c), std::string("Backquote"));
-    ASSERT_EQ(c.key, static_cast<int32_t>(SDLK_BACKQUOTE));
+    ASSERT_EQ(c.key, static_cast<int32_t>(SDLK_GRAVE));
 
     ASSERT_TRUE(parse_hotkey_chord("Space", c));
     ASSERT_EQ(format_hotkey_chord(c), std::string("Space"));
 
-    // macOS Cmd (KMOD_GUI) unifies with Ctrl in both chord extraction and matching
-    const HotkeyChord mac_a = hotkey_chord_from_sdl(SDLK_a, static_cast<uint16_t>(KMOD_LGUI));
-    ASSERT_TRUE(mac_a.valid() && mac_a.ctrl && !mac_a.alt && !mac_a.shift && mac_a.key == SDLK_a);
+    // macOS Cmd (SDL_KMOD_GUI) unifies with Ctrl in both chord extraction and matching
+    const HotkeyChord mac_a = hotkey_chord_from_sdl(SDLK_A, static_cast<uint16_t>(SDL_KMOD_LGUI));
+    ASSERT_TRUE(mac_a.valid() && mac_a.ctrl && !mac_a.alt && !mac_a.shift && mac_a.key == SDLK_A);
     HotkeyMap map;
-    ASSERT_TRUE(map.matches(HotkeyAction::SelectAll, SDLK_a, static_cast<uint16_t>(KMOD_LGUI)));
-    ASSERT_TRUE(map.matches(HotkeyAction::SelectAll, 'A', static_cast<uint16_t>(KMOD_LCTRL | KMOD_CAPS)));
-    ASSERT_FALSE(map.matches(HotkeyAction::SelectAll, SDLK_a, static_cast<uint16_t>(KMOD_NONE)));
-    ASSERT_TRUE(map.matches(HotkeyAction::QuickPing, SDLK_g, static_cast<uint16_t>(KMOD_NONE)));
-    ASSERT_FALSE(map.matches(HotkeyAction::QuickPing, SDLK_g, static_cast<uint16_t>(KMOD_LCTRL)));
+    ASSERT_TRUE(map.matches(HotkeyAction::SelectAll, SDLK_A, static_cast<uint16_t>(SDL_KMOD_LGUI)));
+    ASSERT_TRUE(map.matches(HotkeyAction::SelectAll, 'A', static_cast<uint16_t>(SDL_KMOD_LCTRL | SDL_KMOD_CAPS)));
+    ASSERT_FALSE(map.matches(HotkeyAction::SelectAll, SDLK_A, static_cast<uint16_t>(SDL_KMOD_NONE)));
+    ASSERT_TRUE(map.matches(HotkeyAction::QuickPing, SDLK_G, static_cast<uint16_t>(SDL_KMOD_NONE)));
+    ASSERT_FALSE(map.matches(HotkeyAction::QuickPing, SDLK_G, static_cast<uint16_t>(SDL_KMOD_LCTRL)));
 
     // Reserved / unsupported keys must be rejected
     ASSERT_TRUE(is_modifier_keycode(SDLK_LCTRL));
     ASSERT_TRUE(is_modifier_keycode(SDLK_RSHIFT));
     ASSERT_TRUE(is_modifier_keycode(SDLK_LGUI));
-    ASSERT_FALSE(is_modifier_keycode(SDLK_a));
+    ASSERT_FALSE(is_modifier_keycode(SDLK_A));
 
-    ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_LCTRL, KMOD_LCTRL).valid());
-    ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_ESCAPE, KMOD_NONE).valid());
-    ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_RETURN, KMOD_NONE).valid());
-    ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_KP_ENTER, KMOD_NONE).valid());
-    ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_BACKSPACE, KMOD_NONE).valid());
-    ASSERT_TRUE(hotkey_chord_from_sdl(SDLK_F12, KMOD_NONE).valid());
-    ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_PRINTSCREEN, KMOD_NONE).valid());
-    ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_RETURN, KMOD_LALT).valid());
-    ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_F4, KMOD_LALT).valid());
-    ASSERT_TRUE(hotkey_chord_from_sdl(SDLK_F4, KMOD_NONE).valid());
+    ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_LCTRL, SDL_KMOD_LCTRL).valid());
+    ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_ESCAPE, SDL_KMOD_NONE).valid());
+    ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_RETURN, SDL_KMOD_NONE).valid());
+    ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_KP_ENTER, SDL_KMOD_NONE).valid());
+    ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_BACKSPACE, SDL_KMOD_NONE).valid());
+    ASSERT_TRUE(hotkey_chord_from_sdl(SDLK_F12, SDL_KMOD_NONE).valid());
+    ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_PRINTSCREEN, SDL_KMOD_NONE).valid());
+    ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_RETURN, SDL_KMOD_LALT).valid());
+    ASSERT_FALSE(hotkey_chord_from_sdl(SDLK_F4, SDL_KMOD_LALT).valid());
+    ASSERT_TRUE(hotkey_chord_from_sdl(SDLK_F4, SDL_KMOD_NONE).valid());
 
     for (const char* bad : {"", "Ctrl+", "Ctrl++A", "Escape", "Enter", "Backspace", "PrintScreen", "Alt+Enter", "Alt+F4", "A+Ctrl", "NoSuchKey"}) {
-        HotkeyChord probe{SDLK_z, false, false, false};
+        HotkeyChord probe{SDLK_Z, false, false, false};
         ASSERT_FALSE(parse_hotkey_chord(bad, probe));
-        ASSERT_EQ(probe.key, static_cast<int32_t>(SDLK_z));  // unchanged on failure
+        ASSERT_EQ(probe.key, static_cast<int32_t>(SDLK_Z));  // unchanged on failure
     }
 }
 
@@ -273,7 +273,7 @@ void test_conflict_swap_and_reset() {
     const HotkeyChord m4 = hotkey_chord_from_sdl_mouse(SDL_BUTTON_X1, 0);
     ASSERT_TRUE(m4.valid());
     ASSERT_EQ(format_hotkey_chord(m4), std::string("Mouse4"));
-    const HotkeyChord sm5 = hotkey_chord_from_sdl_mouse(SDL_BUTTON_X2, KMOD_SHIFT);
+    const HotkeyChord sm5 = hotkey_chord_from_sdl_mouse(SDL_BUTTON_X2, SDL_KMOD_SHIFT);
     ASSERT_EQ(format_hotkey_chord(sm5), std::string("Shift+Mouse5"));
     ASSERT_TRUE(map.set_from_string(HotkeyAction::Stop, "Mouse4").status == HotkeyBindStatus::Bound);
     ASSERT_TRUE(map.matches(HotkeyAction::Stop, kHotkeyMouse4, 0));
@@ -458,25 +458,25 @@ void test_hud_single_key_3d_dispatch_and_chat_guard() {
 
     // 3D mode with chat CLOSED: single-key rebinds must fire directly
     ASSERT_FALSE(hud.chat_takes_text());
-    ASSERT_TRUE(hud.handle_key_down(SDLK_a, sim, cam, KMOD_NONE, false));
+    ASSERT_TRUE(hud.handle_key_down(SDLK_A, sim, cam, SDL_KMOD_NONE, false));
     ASSERT_FALSE(hud.get_selected_ant_ids().empty());
 
-    ASSERT_TRUE(hud.handle_key_down(SDLK_h, sim, cam, KMOD_NONE, false));
+    ASSERT_TRUE(hud.handle_key_down(SDLK_H, sim, cam, SDL_KMOD_NONE, false));
     ASSERT_TRUE(hud.get_selected_ant_ids().empty());
     ASSERT_EQ(hud.get_selected_base_team_id(), 0);
 
     const health::When before_health = hud.ant_health().when;
-    ASSERT_TRUE(hud.handle_key_down(SDLK_l, sim, cam, KMOD_NONE, false));
+    ASSERT_TRUE(hud.handle_key_down(SDLK_L, sim, cam, SDL_KMOD_NONE, false));
     ASSERT_NE(hud.ant_health().when, before_health);
 
-    ASSERT_TRUE(hud.handle_key_down(SDLK_o, sim, cam, KMOD_NONE, false));
+    ASSERT_TRUE(hud.handle_key_down(SDLK_O, sim, cam, SDL_KMOD_NONE, false));
     ASSERT_EQ(menu_requests, 1);
 
     // Open 3D chat with Enter: typing 'a' goes to chat_input_ and must NOT select ants
-    ASSERT_TRUE(hud.handle_key_down(SDLK_RETURN, sim, cam, KMOD_NONE, false));
+    ASSERT_TRUE(hud.handle_key_down(SDLK_RETURN, sim, cam, SDL_KMOD_NONE, false));
     ASSERT_TRUE(hud.chat_takes_text());
     hud.clear_selection();
-    ASSERT_TRUE(hud.handle_key_down(SDLK_a, sim, cam, KMOD_NONE, false));
+    ASSERT_TRUE(hud.handle_key_down(SDLK_A, sim, cam, SDL_KMOD_NONE, false));
     ASSERT_EQ(hud.get_chat_input(), std::string("a"));
     ASSERT_TRUE(hud.get_selected_ant_ids().empty());
 }
@@ -501,8 +501,8 @@ void test_application_single_key_3d_and_master_reset() {
             << "hotkey_quick_ping=Q\n";
     }
 
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
-    SDL_SetHint(SDL_HINT_AUDIODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
 
     ApplicationConfig cfg;
     cfg.headless = true;
@@ -531,13 +531,13 @@ void test_application_single_key_3d_and_master_reset() {
         ASSERT_FALSE(app.hud().chat_takes_text());
         app.hud().clear_selection();
         SDL_KeyboardEvent ev{};
-        ev.type = SDL_KEYDOWN;
-        ev.keysym.sym = SDLK_a;
-        ev.keysym.mod = KMOD_NONE;
+        ev.type = SDL_EVENT_KEY_DOWN;
+        ev.key = SDLK_A;
+        ev.mod = SDL_KMOD_NONE;
         app.handle_key_down(ev);
         ASSERT_FALSE(app.hud().get_selected_ant_ids().empty());
 
-        ev.keysym.sym = SDLK_q;
+        ev.key = SDLK_Q;
         app.handle_key_down(ev);
         ASSERT_TRUE(app.hud().is_quick_ping_armed());
         app.hud().cancel_ping_wheel();
@@ -614,9 +614,9 @@ void test_game_menu_panel_controls_and_reset_modal() {
         ASSERT_EQ(panel.capturing_hotkey(), static_cast<int>(HotkeyAction::Stop));
 
         // Bare modifier keeps capture active; Esc cancels capture without closing panel
-        panel.on_key(SDLK_LCTRL, false, KMOD_LCTRL);
+        panel.on_key(SDLK_LCTRL, false, SDL_KMOD_LCTRL);
         ASSERT_EQ(panel.capturing_hotkey(), static_cast<int>(HotkeyAction::Stop));
-        panel.on_key(SDLK_ESCAPE, false, KMOD_NONE);
+        panel.on_key(SDLK_ESCAPE, false, SDL_KMOD_NONE);
         ASSERT_EQ(panel.capturing_hotkey(), -1);
         ASSERT_TRUE(panel.is_open());
 
@@ -624,10 +624,10 @@ void test_game_menu_panel_controls_and_reset_modal() {
         LayoutRect stop_rect2{};
         ASSERT_TRUE(scroll_find_rect(GameMenuPanel::Part::HotkeyBind, static_cast<int>(HotkeyAction::Stop), stop_rect2));
         click_rect(panel, stop_rect2);
-        panel.on_key(SDLK_RETURN, false, KMOD_NONE);
+        panel.on_key(SDLK_RETURN, false, SDL_KMOD_NONE);
         ASSERT_EQ(panel.capturing_hotkey(), static_cast<int>(HotkeyAction::Stop));
         ASSERT_FALSE(panel.hotkey_notice().empty());
-        panel.on_key(SDLK_s, false, KMOD_NONE);
+        panel.on_key(SDLK_S, false, SDL_KMOD_NONE);
         ASSERT_EQ(panel.capturing_hotkey(), -1);
         ASSERT_EQ(host.hotkeys.formatted(HotkeyAction::Stop), std::string("S"));
 
@@ -641,7 +641,7 @@ void test_game_menu_panel_controls_and_reset_modal() {
         LayoutRect stop_rect3{};
         ASSERT_TRUE(scroll_find_rect(GameMenuPanel::Part::HotkeyBind, static_cast<int>(HotkeyAction::Stop), stop_rect3));
         click_rect(panel, stop_rect3);
-        panel.on_key(SDLK_a, false, KMOD_LCTRL);
+        panel.on_key(SDLK_A, false, SDL_KMOD_LCTRL);
         ASSERT_EQ(host.hotkeys.formatted(HotkeyAction::Stop), std::string("Ctrl+A"));
         ASSERT_EQ(host.hotkeys.formatted(HotkeyAction::SelectAll), std::string("Ctrl+S"));
         ASSERT_TRUE(panel.hotkey_notice().find("Swapped with Select all ants") != std::string::npos);
@@ -649,9 +649,9 @@ void test_game_menu_panel_controls_and_reset_modal() {
         LayoutRect screenshot_rect{};
         ASSERT_TRUE(scroll_find_rect(GameMenuPanel::Part::HotkeyBind, static_cast<int>(HotkeyAction::Screenshot), screenshot_rect));
         click_rect(panel, screenshot_rect);
-        panel.on_key(SDLK_F8, false, KMOD_LCTRL);
-        ASSERT_TRUE(host.hotkeys.matches(HotkeyAction::Screenshot, SDLK_F8, KMOD_RCTRL));
-        ASSERT_FALSE(host.hotkeys.matches(HotkeyAction::Screenshot, SDLK_F12, KMOD_NONE));
+        panel.on_key(SDLK_F8, false, SDL_KMOD_LCTRL);
+        ASSERT_TRUE(host.hotkeys.matches(HotkeyAction::Screenshot, SDLK_F8, SDL_KMOD_RCTRL));
+        ASSERT_FALSE(host.hotkeys.matches(HotkeyAction::Screenshot, SDLK_F12, SDL_KMOD_NONE));
 
         // Scroll back up to Reset hotkeys button and reset all bindings
         for (int s = 0; s < 16; ++s) panel.on_wheel(1);
@@ -660,7 +660,7 @@ void test_game_menu_panel_controls_and_reset_modal() {
         click_rect(panel, reset_hk_rect);
         ASSERT_FALSE(host.hotkeys.any_modified());
 
-        ASSERT_TRUE(host.hotkeys.matches(HotkeyAction::Screenshot, SDLK_F12, KMOD_NONE));
+        ASSERT_TRUE(host.hotkeys.matches(HotkeyAction::Screenshot, SDLK_F12, SDL_KMOD_NONE));
 
         // Switch to Game tab (tab 4) and exercise Master Reset confirmation modal
         LayoutRect game_tab_rect{};
@@ -682,7 +682,7 @@ void test_game_menu_panel_controls_and_reset_modal() {
 
         // Esc cancels modal without firing kActResetAllSettings
         host.acts.clear();
-        panel.on_key(SDLK_ESCAPE, false, KMOD_NONE);
+        panel.on_key(SDLK_ESCAPE, false, SDL_KMOD_NONE);
         ASSERT_FALSE(panel.asking_reset_all());
         ASSERT_TRUE(panel.is_open());
         ASSERT_TRUE(host.acts.empty());
