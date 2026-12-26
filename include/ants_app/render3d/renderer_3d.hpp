@@ -60,7 +60,7 @@ struct Render3DStats {
     uint32_t item_instances{0};
     uint32_t active_lod{0};
     uint64_t approx_vram_bytes{0};
-    uint64_t main_triangles{0};        // instanced model triangles submitted to the main colour pass (items + ants)
+    uint64_t main_triangles{0};        // instanced model triangles submitted to the main color pass (items + ants)
     uint64_t shadow_triangles{0};      // triangles submitted to the shadow-map pass this frame (0 when the cached map is reused)
     uint64_t terrain_triangles{0};     // terrain chunk triangles submitted this frame
     uint32_t instance_attrib_binds{0}; // per-asset vertex-buffer/instance-attribute binds (main + shadow)

@@ -176,7 +176,7 @@ void main() {
 constexpr const char* kHyperPostFs = R"GLSL(
 in vec2 v_uv;
 out vec4 fragColor;
-uniform sampler2D u_tone;   // Pass A output: AO + bloom + AgX tone-mapped colour, alpha = luma
+uniform sampler2D u_tone;   // Pass A output: AO + bloom + AgX tone-mapped color, alpha = luma
 uniform sampler2D u_depth;
 uniform vec3 u_projection;  // ortho depth span (zero for perspective), near, far
 uniform vec2 u_pixel;

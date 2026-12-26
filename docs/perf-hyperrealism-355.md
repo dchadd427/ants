@@ -15,7 +15,7 @@ Profiling `TREASURE.LVL` (`ANTS_PERF_LOG=1`, `--hyperrealism --hills --zoom 1.0 
    - Dual 3-tap hex-bombing (`tgHexBombPhoto`) sampled both dry sand and wet mud (18 `textureGrad` fetches) on dry pixels, and evaluated 8+6 POM steps plus 29-tap shadow PCF even inside fully cast shadows or under water.
 2. **Models (`models`: 6.91 ms at 1440p / 4.55 ms at 1080p)**:
    - `kPbrInstancedFs` contained two `discard` statements (underwater clip + fog-of-war), disabling hardware Early-Z across overlapping grass tufts, flowers, clovers, rocks, anthills, and ant geometry.
-   - `units_3d` and `items_3d` submitted all instances inside the wide 10-11 tile shadow-caster margin to the main colour pass (`tris main 935k`, `draws 68`), burning vertex/skinning/fragment time on off-screen casters.
+   - `units_3d` and `items_3d` submitted all instances inside the wide 10-11 tile shadow-caster margin to the main color pass (`tris main 935k`, `draws 68`), burning vertex/skinning/fragment time on off-screen casters.
    - Per-fragment ALU hotspots: 16-tap PCF shadows, 4x finite-difference `cuticle()` in `grainNormal()` (64 `hash31` calls/px), software 8-hash `vnoise3()`, un-gated 9-fetch triplanar chitin sampling, and HDRI `atan/acos/textureLod` on ultra-matte surfaces (`rough > 0.72, met < 0.05`).
    - Some high-poly playtest model packs had inverted LOD1 index counts (heavier than LOD0).
 3. **Post-Processing (`post`: 1.22 ms at 1440p / 0.71 ms at 1080p)**:

@@ -97,3 +97,40 @@ Complete index of player, operator, contributor, and reverse-engineering documen
 - [Bot 187 mode](BOT_187.md): 187 mode brawl tactics and measurements
 - [Bot people & social](BOT_PEOPLE.md): bot interaction with human players and teams
 - [Bot names](BOT_NAMES.md): bot display names and reserved naming rules
+
+## Steam v1 development notes
+
+### Terrain and maps
+
+- [Map Maker elevation](MAP_MAKER_ELEVATION.md)
+- [Elevation settings by map](map-scoped-elevation-405.md)
+- [Picking on raised terrain](elevated-3d-picking-358.md)
+- [Rolling hills](rolling-hills-353.md)
+- [Pond and beach ramps](pond-beach-ramps-352.md)
+- [Rounded terrain and cliffs](rounded-terrain-cliffs-417.md)
+- [Cliff falls](cliff-falls-and-polish-361.md)
+- [Grand Canyon moving platforms](grand-canyon-moving-platforms-379.md)
+- [Larger canyon platforms](larger-canyon-platforms-400.md)
+- [Volcano map and lava hazards](volcano-map-lava-hazards-418.md)
+
+### Menus, scenery and effects
+
+- [Start menu Quit button](start-menu-quit-top-right-368.md)
+- [Backyard interface](backyard-ui-359.md)
+- [Backyard map vista](backyard-map-vista-371.md)
+- [Hyperreal scorecard](hyperreal-scorecard-372.md)
+- [Menu and scorecard backdrops](hyperreal-menu-scorecard-backdrops-386.md)
+- [Map edges, shoreline and scorecard](gritty-perimeter-shoreline-scorecard-387-388-393.md)
+- [Deep map perimeter](deep-gritty-perimeter-401.md)
+- [Fire effects](fire-vfx-362.md)
+- [Falling animation](flailing-fall-anim-376.md)
+
+### Performance and playtests
+
+- [Hyperrealism rendering performance](perf-hyperrealism-355.md)
+- [Desktop frame rates in phases 5 and 6](phase-5-6-desktop-fps.md)
+- [Center map performance and polish](center-map-perf-and-polish.md)
+- [Playtest notes (#345 to #352)](playtest-345-352.md)
+- [Fire and Bomber playtest](playtest-fire-bomber.md)
+- [Playtest fixes and water (#369 and #370)](playtest-fixes-and-water-369-370.md)
+- [Playtest fixes (#375 to #378)](playtest-fixes-375-378.md)
