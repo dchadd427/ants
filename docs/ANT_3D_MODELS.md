@@ -1,5 +1,7 @@
 # Procedural 3D Models & Game Packs
 
+For the optional high-detail build from native GLB exports, see [Studio model packs](studio-model-packs.md).
+
 Procedural stylized 3D models (`glTF 2.0` `.glb`) for all six ant classes, 221 map items, and 239-tile PBR terrain of Ants 3D, compiled into deterministic `ANTS3DPK` v1 binary game packs loaded directly by the native and WebAssembly game engine.
 
 ## Overhead plants (#510)
