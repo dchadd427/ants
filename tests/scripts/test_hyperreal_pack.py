@@ -203,7 +203,9 @@ class StudioPackTests(unittest.TestCase):
             depth = face["scale"][2]
             self.assertLess(depth, 1)
             for jaw in ("Mandible.L", "Mandible.R"):
-                self.assertGreater(depth * (tip(jaw) - tip("Combat continuous shell")), .10)
+                protrusion = depth * (tip(jaw) - tip("Combat continuous shell"))
+                self.assertGreater(protrusion, .085)
+                self.assertLess(protrusion, .10)
             parent = names.index("Move_gear_bandolier")
             self.assertIn(parent, nodes[names.index("Move_body")]["children"])
             self.assertIn(names.index("Body_gear_bandolier"), nodes[parent]["children"])

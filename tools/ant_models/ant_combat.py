@@ -471,12 +471,12 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
     # Broad roots sweep low, then turn up into separated cutting tips.
     jaw_pts = [
         (0.092, hy - 0.114, hz + 0.114),
-        (0.115, hy - 0.144, hz + 0.183),
-        (0.094, hy - 0.168, hz + 0.247),
-        (0.049, hy - 0.165, hz + 0.282),
-        (0.012, hy - 0.142, hz + 0.299),
+        (0.115, hy - 0.140, hz + 0.168),
+        (0.094, hy - 0.160, hz + 0.214),
+        (0.049, hy - 0.157, hz + 0.242),
+        (0.012, hy - 0.138, hz + 0.259),
     ]
-    jaw_rads = [(0.040, 0.041), (0.057, 0.054), (0.046, 0.044), (0.025, 0.022), (0.004, 0.004)]
+    jaw_rads = [(0.040, 0.041), (0.050, 0.048), (0.044, 0.039), (0.020, 0.020), (0.004, 0.004)]
     if lod == "lod1":
         jaw_pts.pop(3)
         jaw_rads.pop(3)
@@ -487,9 +487,9 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
     scene.add_mirrored("mandibles", jaw)
     if lod != "lod1":
         for t_idx, (tx, ty, tz, rx, ry, rz, yaw_deg) in enumerate((
-            (0.069, hy - 0.124, hz + 0.197, 0.015, 0.014, 0.014, 24.0),
-            (0.056, hy - 0.140, hz + 0.239, 0.014, 0.013, 0.014, 10.0),
-            (0.041, hy - 0.151, hz + 0.270, 0.012, 0.011, 0.012, -8.0),
+            (0.074, hy - 0.124, hz + 0.178, 0.015, 0.014, 0.014, 24.0),
+            (0.061, hy - 0.140, hz + 0.208, 0.014, 0.013, 0.014, 10.0),
+            (0.044, hy - 0.151, hz + 0.232, 0.012, 0.011, 0.012, -8.0),
         )):
             tooth = (
                 superellipsoid(rx, ry, rz, e1=0.68, e2=0.72, u_segs=12, v_segs=8, name=f"mandible_tooth_{t_idx}", material="fuse_white")
@@ -770,32 +770,32 @@ def harness_parts(studio=False, low=False):
 
     # Each half-loop goes from one hip over the opposite shoulder to the same hip.
     if studio:
-        # Bridge the neck crease around the swept jaw and shoulder caps.
+        # Lift the spans off the chest and back, turning only at the shoulder and hip.
         controls = np.array([
             [-0.213, 0.463, 0.163],
-            [-0.136, 0.524, 0.238],
-            [0, 0.556, 0.313],
-            [0.197, 0.589, 0.302],
-            [0.382, 0.744, 0.249],
-            [0.298, 0.902, 0.031],
-            [0.256, 0.863, -0.171],
-            [0.172, 0.738, -0.296],
-            [0, 0.598, -0.303],
-            [-0.149, 0.510, -0.254],
+            [-0.136, 0.519, 0.261],
+            [0, 0.579, 0.325],
+            [0.232, 0.616, 0.313],
+            [0.380, 0.804, 0.241],
+            [0.310, 0.945, 0.031],
+            [0.245, 0.898, -0.202],
+            [0.149, 0.772, -0.329],
+            [0, 0.633, -0.356],
+            [-0.149, 0.515, -0.281],
             [-0.219, 0.462, -0.205],
         ])
     else:
         controls = np.array([
             [-0.213, 0.463, 0.204],
-            [-0.136, 0.524, 0.259],
-            [0, 0.553, 0.259],
-            [0.205, 0.653, 0.258],
-            [0.310, 0.916, 0.124],
+            [-0.136, 0.520, 0.278],
+            [0, 0.578, 0.279],
+            [0.221, 0.696, 0.281],
+            [0.326, 0.916, 0.124],
             [0.279, 0.942, -0.042],
-            [0.237, 0.824, -0.237],
-            [0.154, 0.721, -0.322],
-            [0, 0.598, -0.335],
-            [-0.149, 0.510, -0.316],
+            [0.227, 0.866, -0.257],
+            [0.139, 0.757, -0.355],
+            [0, 0.632, -0.383],
+            [-0.149, 0.517, -0.338],
             [-0.219, 0.462, -0.254],
         ])
     for side in range(2):
@@ -809,13 +809,13 @@ def harness_parts(studio=False, low=False):
         normals[:, 0] *= 0.58
         normals /= np.linalg.norm(normals, axis=1)[:, None]
         if side:
-            pts += 0.029 * np.exp(-((pts[:, :1] / 0.125) ** 2)) * normals
+            pts += 0.038 * np.exp(-((pts[:, :1] / 0.125) ** 2)) * normals
         add(
             _sculpted_ribbon_mesh(
                 pts,
                 normals,
                 np.full(len(pts), 0.061),
-                np.full(len(pts), 0.014),
+                np.full(len(pts), 0.019),
                 profile_segs=4 if low else 10,
                 name=f"bandolier_strap_{side}",
                 material="prop_brown",
@@ -825,8 +825,8 @@ def harness_parts(studio=False, low=False):
         # Follow the pitch of each strap. Sample the same curve at both LODs
         # so the clasps stay put when the ribbon switches tessellation.
         curve = catmull_rom_spline(controls * [sign, 1, 1], samples_per_seg=10)
-        front = (30, 40, 50) if studio else (28, 40, 50)
-        for run, indices in (("front", front), ("back", (74, 66, 58) if studio else (74, 65, 57))):
+        front = (28, 40, 50)
+        for run, indices in (("front", front), ("back", (72, 64, 56))):
             for slot, i in enumerate(indices):
                 seat = curve[i]
                 out = (seat - [0, 0.61, -0.026]) * [0.58, 1.5, 1]

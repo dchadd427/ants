@@ -78,26 +78,29 @@ the left jaw during Attack. The 18-degree seat lifts the eyes while leaving
 room for the hooked tips.
 
 For the daylight comparison, use the same Idle frame from the packed
-39c4670ed gold model and the draped model. Compare front, 53-degree game
+d8a645302 gold model and the shorter-jawed model. Compare front, 53-degree game
 camera, profile and back against the original sprites. The WebGL review uses
 the daylight showcase sun, fill, sky and rim palette over a grass backdrop.
 
 `ant_combat.harness_parts` samples the same curves at both detail levels.
-Fixed front pouch positions let the webbing disappear into the shoulder
-crease. Each rig now bridges the crease with a smoother curve. Seat the
-bags along that curve and project the outward normal perpendicular to its
-tangent, as for the ribbon. Keep the Studio bags rigid during contact fitting.
-The first Studio curve caught the jaw in Attack and a lower placement
-caught the arm band in Harvest. The middle seat now sits farther out and
-higher. Compact uses a higher turn to clear the arm band in Drown and
-spaces the lower rear bags to clear their square low-detail corners.
+The earlier straps followed the chest hollow and looked painted on.
+The shoulder turns now support longer spans over the torso. The ribbon
+half-thickness rises from 0.014 to 0.019 with matching crossover spacing.
+Keep the hip anchors fixed and seat the bags along each tangent. Moving
+the lower front seat one sample either way caught a Studio jaw in Idle
+or Attack. Spreading the rear seats clears the opposing bags and their
+square low-detail corners. The first higher compact turn caught the head
+in Stunned, so the shoulder turns farther out at its original height.
 Low detail keeps solid bags
 and draws only the outward flap and clasp faces to stay under 3,600 triangles.
 
 Both rigs shorten face depth by 16 percent. Studio groups the eyes, lids,
 feelers, shell and jaws below the animated face and extends the hooked tips
-from their existing roots. Compact reshapes the jaw curves and moves the
-teeth with them before scaling the whole head.
+from their existing roots. Reducing the tip extension from 0.148 to 0.094
+cuts projection beyond the shell by about a third at both detail levels.
+The packed Studio test bounds that projection after face scaling. Compact
+pulls the tips back from 0.299 to 0.259, trims the claw radii and moves
+the teeth with the curve before scaling the whole head.
 
 For both LODs, compare front, profile, rear and 53-degree gameplay views.
 Check triangles at keys and quarter intervals of all 19 clips. Earlier fits grazed the
