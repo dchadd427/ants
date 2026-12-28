@@ -28,6 +28,13 @@
     "drown_aim_tiles": 1,
     "rejoin_reach": 8,
     "midfield_first": 1,
-    "midfield_rate_percent": 50
+    "midfield_rate_percent": 50,
+    "ring_keep": 1,
+    "ring_refresh_ticks": 600,
+    "ring_clear": 4,
+    "ring_lock": 1,
+    "ring_thefts": 4,
+    "ally_ring": 1,
+    "ally_ring_far": 12
   }
 }

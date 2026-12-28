@@ -2,6 +2,74 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 25 hole rings kept alive: own hill, ally hill and lock (Issue #711)
+
+**TL;DR** Three Fire Ant habits from David's 2v2 replay review, in `commander_ring.cpp`. (1) **Own hole ring**: a wall about to burn out is put out and lit again at once by the Fire Ant standing beside it. The hole is open for a single look instead of a burn-out plus the walk back. (2) **Ally hole ring** (2v2): when the ally has no Fire Ant near its hill, ours lights the ally's hole ring and keeps it. (3) The same put-out-and-relight keeps a **shut enemy-hill lock** from opening. Benchmarks against `standard:hard` showed that keeping a hole shut all the time *loses*. The burn-out gaps are bait: enemy Thieves walk in, `thief_guard` kills them, and the Thief hats they drop feed our own raids. So both hole rings are kept only after `ring_thefts` (4) thefts at that hole, when the bait has stopped working. TRUE 2v2 (`--teams 0+3`, 480 games): **342.5 = 342.5** (Phase 24.1), with the rings active in about one game in ten. 1v1 Score (240) and 187 (120) are hash-identical to Phase 24.1. Every knob at 0 is hash-identical to Phase 24.1. Also fixes the Clang `-Wc++20-extensions` warning in `commander_bomb_sites.cpp` (a lambda captured a structured binding).
+
+### Engine rules this phase plays to (`ability_system.cpp`, `sim_engine_impl.hpp`)
+
+- A Thief reaches a hill's raid tile only from the three `east_tiles`. A wall on each stops every raid, and the owner's ants still bank and hatch through the entrance (docs/BOT_TACTICS.md, "The thief hole"). So the hole ring never traps our own ants or shuts our own doorway.
+- A Fire Ant's special order on a burning tile puts it out (1.2 s clip; the wall stands until the clip ends). On empty grass, sand or dirt it lights a wall, and the clip's placeholder is solid from its first tick. No special order may name a tile an ant stands on.
+- A wall burns 3,600 ticks. A wall lit with 180 s or less of the match left never burns out (`arm_structure_lifetime`), so a late refresh closes the hole for good. A wall with no timer (that one, or the map's own) is never refreshed.
+
+### Design
+
+- **`plan_ring` (strategy look, after `plan_lock`).** Our own ring is due when `maintain_wall` has latched, at least `ring_thefts` thefts have hit our hole, every wall stands (`repair()` still lights an open one), no lock is active, and the first wall dies within `ring_refresh_ticks` plus the Fire Ant's walk (16 ticks a tile plus two cadences). The ally's ring is due when it has been robbed `ring_thefts` times (`watch_ally_hole`: the ally's score drops with an enemy Thief within 2 of its raid tile), no ally Fire Ant is within `ally_ring_far` of its raid tile, our ants can walk there, and no lock, repair, defence, breach or playbook wants our Fire Ant (`budget.fire` still 0). A due ring sets `budget.fire` and `ring_side`. `harvest_owner` returns the new `Owner::Ring` for that Fire Ant, and `step_specialists` leaves it alone.
+- **`step_ring` / `ring_work` (every look, right after `repair`).** Three steps, in order: light every out wall (after our own put-out, a burn-out, or a wall never lit); beside the next wall to die, put it out once its life is under `ring_refresh_ticks`, but only while every other wall stands, nobody stands on it, and no enemy ant is within `ring_clear`; otherwise walk to the wall's outer side in time, never alone toward an enemy Combat Ant. The put-out sets `retry` to the next tick, so the re-light goes out at the following look, not after a cast's usual 40-tick retry.
+- **One visit for all three walls (`ring_sync`).** Walls lit at different times die at different times. Once a visit has put one wall out, the Fire Ant refreshes every wall past a third of its life (2,400 ticks or less), so the ring dies together and the next visit serves all three. The visit ends when no wall is that tired; a strategy look that lands in a put-out's gap hands the re-light to `repair()` without ending it.
+- **Lock (`ring_lock`).** `torch_standby` runs `ring_work` on the shut ring it holds. Against Standard it never fired: Standard's ants wait inside the ring, within `ring_clear` of every wall. Phase 24.1's stand-by and burn-out re-light still cover that case.
+
+### Knobs (`CommanderParams`, `bot_arena commander+K=V`, `tools/league.py`, `champion_0.json`)
+
+| Knob | Default | Max | Off | Meaning |
+| --- | ---: | ---: | ---: | --- |
+| `ring_keep` | 1 | 2 | 0 | refresh our own hole ring's dying walls: 1 2v2, 2 duels too |
+| `ring_refresh_ticks` | 600 | 3600 | 0 | a kept wall with this little life left is put out and lit again |
+| `ring_clear` | 4 | 20 | - | no put-out with an enemy ant this close to the wall |
+| `ring_lock` | 1 | 2 | 0 | refresh a shut enemy-hill lock the same way: 1 2v2, 2 duels too |
+| `ring_thefts` | 4 | 20 | - | a hole ring is kept only after this many thefts at that hole (0: at once; then the ally's ring is also wanted once any wall of it burned) |
+| `ally_ring` | 1 | 1 | 0 | 2v2: light and keep the ally's hole ring while the ally has no Fire Ant near it |
+| `ally_ring_far` | 12 | 60 | - | an ally Fire Ant this close to its raid tile keeps that ring itself |
+
+In `tools/league.py` they are `TEAM_ONLY` (`ring_`, `ally_ring`), `ally_ring` is a `FLAG`, and `DUEL_CAPS` holds `ring_keep` and `ring_lock` at 1. The smoke check now asserts both caps. Counters: `ring_refreshes` (put-outs), `ring_lights` (ring walls lit) and `ally_ring_plans` (strategy looks that sent our Fire Ant to the ally's ring).
+
+### Benchmarks (`bot_arena`, Hard, `standard:hard` opponents)
+
+| Run | Phase 24.1 | Phase 25 |
+| --- | ---: | ---: |
+| TRUE 2v2 `--teams 0+3`, seeds 1-20 (240) | 170.0 | 170.0 |
+| TRUE 2v2 `--teams 0+3`, seeds 31-50 (240) | 172.5 | 172.5 |
+| TRUE 2v2, 480 games | 342.5 (71.4%) | **342.5 (71.4%)** |
+| 1v1 Score, seeds 1-20 rotated (240) | 132.0 | 132.0 (hash-identical) |
+| 1v1 187, seeds 1-10 rotated (120) | 43.0 | 43.0 (hash-identical) |
+
+Per map, the 2v2 wins are the same on all six maps (TINY 71, SMALL 39, MEDIUM 79, GAUNTLET 79, TREASURE 61, ISLANDS 13.5 of 80). Across the 480 games the rings put out and re-lit 104 walls, lit 293, and planned the ally's ring on 706 strategy looks, mostly on MEDIUM, GAUNTLET and TREASURE. In duels, `ring_keep=2,ring_lock=2` scored 132.0 of 240 (no change), and with `ring_thefts=0` as well it scored **119.0** (TREASURE 25 to 17 of 40). So duels stay off (default 1, 2v2 only).
+
+### Tried and left out (TREASURE 2v2, seeds 1-40, 80 games; Phase 24.1 won 58)
+
+| Variant | TREASURE |
+| --- | ---: |
+| own and ally rings kept from the first wall, first build (own refresh could cancel a lock, an ally ring built for any Thief within 12) | 50 (seeds 1-20 of 40: 25 vs 32) |
+| own ring kept from the first wall, lock first, one visit for all walls | 50 |
+| the same, plus the ally's ring (wanted once any wall of it burned) | 49 |
+| ally's ring only | 49 |
+| own ring only, refreshed at 150 ticks left | 49 |
+| lock refresh only | 58 (never fired) |
+| rings kept after 1 theft | 55 |
+| rings kept after 2 thefts | 56 (480-game 2v2: 336.5, MEDIUM 75 of 80) |
+| **rings kept after 4 thefts (shipped)** | **57** (480-game 2v2: 342.5) |
+
+- **Why a shut hole loses to Standard (measured).** With our own ring kept shut from the first wall, the enemy's steals barely moved (Top 286 to 299, Bottom 370 to 273 points a match), but ours collapsed (Top 179 to 129, Bottom 198 to 47) and `thief_guards` fell (97 to 80, 79 to 61). Enemy Thieves stopped walking into our guards, so no Thief hats dropped at our door for our Workers to take. A hole that is robbed again and again is bait that is not working; only then is it shut for good.
+- **The first ally trigger was wrong.** Any enemy Thief within 12 of the ally's hill built a ring the ally never wanted. The ally's own CommanderBot then latched `maintain_wall` from that partial ring, and its Fire Ant became a wall keeper for the rest of the match.
+- **The first own-ring version cancelled endgame locks.** A due own ring took the Fire Ant off a lock (Top `torch_locks` 0.7 to 0 a match). A lock now keeps its Fire Ant, and our ring falls back to `repair()`'s burn-out re-light.
+
+### Checks
+
+- `test_ai` 884/884. New tests P25.1-P25.7 (`tests/test_ai/test_ai_commander_p25.cpp`): knobs; our own ring's dying wall put out before tick 900 and lit again within 60 ticks while the Worker keeps banking (ring_keep 0 waits for the burn-out); no put-out with an enemy beside the wall, and a duel at ring_keep 1 proposes exactly what 0 does; a shut lock refreshed the same way; the ally's ring lit for an ally without a Fire Ant, left alone when one stands by and at ally_ring 0; all knobs 0 never put a wall out; `ring_thefts` holds both rings for an unrobbed hole.
+- Hash parity: every Phase 25 knob at 0 against the Phase 24.1 binary (24 2v2, 48 duel, 24 187 games), and the defaults against Phase 24.1 in the 240 duel and 120 187 benchmark games: identical.
+- MSVC Release `/WX`: 0 warnings. GCC 13 strict (`-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Woverlength-strings -Wunused -Werror`): 0 warnings, P25 7/7 on Linux. Emscripten clang (`-Wc++20-extensions -Wconversion -Wsign-conversion`) clean on every changed source; the old `commander_bomb_sites.cpp` reproduces the line 115 warning.
+- `league.py --smoke` PASSED (11/11). `check_hygiene.py`, `check_version_consistency.py`, `check_portable_paths.py`: exit 0. LF mutant specs touching changed files (`bot_brawl` 38/0, `library_guard` 33/0); `test_mutant_specs` 8/8 on an LF checkout.
+
 ## Phase 24.1 Cheerio yardstick and Fire Ant re-light (David's TREASURE and MEDIUM 2v2 replays)
 
 **TL;DR** Two bugs from the `v0.30.7` Phase 24 replays, both fixed in Issue #703 / PR #704. (1) A colony with Cheerios beside its hill never put the contested centre first: the Cheerios' tiny trip was the yardstick, and the centre scored 45% of it, under the 50% gate. The Cheerios now count at 60% in the yardstick, so the near centre goes first while far piles still wait. (2) A Fire Ant that shut an enemy hill's ring was released to the harvest and walked across the map, so the hill got out when the first wall burned down. It now comes back before the first wall goes out (`torch_relight_ticks` 1200), stands by 3 tiles off the ring and lights each wall again at once. TRUE 2v2 (`--teams 0+3`, 480 games against `standard:hard`): **340.5 to 342.5** (TREASURE 59 to 61 of 80). 1v1 Score (240) and 187 (120) are unchanged at 132.0 and 43.0.

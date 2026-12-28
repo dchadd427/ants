@@ -112,7 +112,9 @@ void CommanderBot::State::plan_perimeter(const BotView& v) {
     const auto base = ours.mask;
     for (const auto& [s, t] : band) {
         if (perimeter.size() >= params.bomb_perimeter) break;
-        if (std::any_of(perimeter.begin(), perimeter.end(), [t](Tile p) { return p.chebyshev_dist(t) < 2; })) continue;
+        // A named copy: capturing a structured binding is a C++20 extension (Clang -Wc++20-extensions).
+        const Tile tile = t;
+        if (std::any_of(perimeter.begin(), perimeter.end(), [tile](Tile p) { return p.chebyshev_dist(tile) < 2; })) continue;
         ours.mask[ours.index(t)] = 0;
         for (const Tile p : perimeter) ours.mask[ours.index(p)] = 0;
         const auto blocked = ours.search(home.starts, false);

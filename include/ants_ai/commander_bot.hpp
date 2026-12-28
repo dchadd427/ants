@@ -127,6 +127,14 @@ struct CommanderParams {
     uint32_t midfield_rate_percent{50};     // a midfield pile goes first while its points per trip are at least this % of the best home pile's
     // Phase 24.1: a shut enemy-hill lock keeps its Fire Ant. 0 plays Phase 24.
     uint32_t torch_relight_ticks{1200};     // the Fire Ant stands by a shut lock from this long before its first wall goes out, 0 never
+    // Phase 25 (#711): hole rings kept alive (commander_ring.cpp). ring_keep=0 with ally_ring=0 plays Phase 24.1.
+    uint32_t ring_keep{1};                  // put out and re-light our hole ring's (and a shut lock's) dying walls: 1 2v2, 2 duels too
+    uint32_t ring_refresh_ticks{600};       // a kept wall with this little life left is put out and lit again at once, 0 never
+    uint32_t ring_clear{4};                 // ... only with no enemy ant this close to that wall
+    uint32_t ring_lock{1};                  // refresh a shut enemy-hill lock's dying walls the same way: 1 2v2, 2 duels too
+    uint32_t ring_thefts{4};                // our (the ally's) hole ring is kept only after this many thefts at that hole, 0 at once
+    uint32_t ally_ring{1};                  // 2v2: our Fire Ant lights and keeps the ally's hole ring while the ally has none near it
+    uint32_t ally_ring_far{12};             // an ally Fire Ant this close to its own hill keeps that ring itself
 
     static CommanderParams for_level(Level level) noexcept;
 };
@@ -197,6 +205,9 @@ struct CommanderStats {
     uint64_t midfield_looks{}, midfield_hot_skips{};
     // Phase 24.1: Fire Ant walks to stand by a shut lock, and lock walls lit again after they went out.
     uint64_t torch_standbys{}, torch_relights{};
+    // Phase 25: hole-ring walls put out to be lit again fresh, ring walls lit (after a put-out or a burn-out, or
+    // built), and strategy looks that sent our Fire Ant to the ally's hole ring.
+    uint64_t ring_refreshes{}, ring_lights{}, ally_ring_plans{};
     auto counters() const noexcept {
         return std::tie(peak_releases_1200, reflex_releases, retaliations, tunnel_breaks, hill_point_clicks,
                         owner_flips, goal_switches, solo_engagements, simultaneous_violations, bomber_idle, bomber_samples,
@@ -207,7 +218,7 @@ struct CommanderStats {
                         thief_guards, thief_guard_workers, torch_kills_seen, torch_opportunist_plans, duel_bomber_grabs,
                         raid_pack_guards, camped_hats_skipped, combat_samples, combat_carrying, combat_idle, combat_stand,
                         combat_harvests, base_bombs, base_bomb_aborts, base_bomb_redirects, midfield_looks, midfield_hot_skips,
-                        torch_standbys, torch_relights);
+                        torch_standbys, torch_relights, ring_refreshes, ring_lights, ally_ring_plans);
     }
 };
 

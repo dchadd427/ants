@@ -196,6 +196,8 @@ bool CommanderBot::State::torch_at_ring(const AntView& a) const {
 // once it goes out. Nothing else may take it meanwhile (harvest_owner: Owner::Standby).
 bool CommanderBot::State::torch_standby(const BotView& v, Orders& out, const AntView& a, Member& m) {
     m.action = Action::Harvest;
+    // Phase 25: a dying wall with no enemy near it is put out and lit again fresh, instead of waiting for it to go out.
+    if (lock_refresh_on(v) && ring_work(v, out, a, m, lock_hold, lock_guard)) return true;
     Tile post = lock_hold.front();
     for (const Tile t : lock_hold)
         if (a.tile.chebyshev_dist(t) < a.tile.chebyshev_dist(post)) post = t;

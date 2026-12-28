@@ -121,6 +121,14 @@ constexpr CommanderKnob kKnobs[] = {
     {"midfield_rate_percent", &P::midfield_rate_percent, 200},
     // Phase 24.1 the Fire Ant stands by a shut lock to re-light it.
     {"torch_relight_ticks", &P::torch_relight_ticks, 3600},
+    // Phase 25 hole rings kept alive: own, ally and lock walls put out and lit again before they burn out.
+    {"ring_keep", &P::ring_keep, 2},
+    {"ring_refresh_ticks", &P::ring_refresh_ticks, 3600},
+    {"ring_clear", &P::ring_clear, 20},
+    {"ring_lock", &P::ring_lock, 2},
+    {"ring_thefts", &P::ring_thefts, 20},
+    {"ally_ring", &P::ally_ring, 1},
+    {"ally_ring_far", &P::ally_ring_far, 60},
 };
 
 // Issue #701: removed switches. Each one's non-default branch lost league play: cheerio_reserve (Phase 16, every
@@ -533,6 +541,8 @@ void CommanderBot::State::command(const BotView& v) {
     apply_playbook(v, budget);
     // Phase 21: a Fire Ant may lock an enemy hill that has no Fire Ant to put the walls out.
     plan_lock(v, budget);
+    // Phase 25: a dying wall of our hole ring (or the ally's hole ring) may take the Fire Ant, even off a lock.
+    plan_ring(v, budget);
     if (long_haul) budget.thieves = 0;
     if (crossing.active() && !sealed) budget.swimmers = 0;
     demand = budget;

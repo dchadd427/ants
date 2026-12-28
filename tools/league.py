@@ -181,11 +181,20 @@ SPACE = {
     "midfield_rate_percent": (20, 100, 10),
     # Phase 24.1: a shut lock keeps its Fire Ant from this long before its first wall goes out (torch_ gates torch_lock).
     "torch_relight_ticks": (0, 3600, 300),
+    # Phase 25 (#711): hole rings kept alive. ring_keep / ring_lock at 1 and ally_ring act only with an ally (2 adds
+    # duels), so they are TEAM_ONLY with ring_keep / ring_lock capped at 1 in duels like the Phase 23/24 switches.
+    "ring_keep": (0, 2, 1),
+    "ring_refresh_ticks": (0, 3600, 150),
+    "ring_clear": (1, 12, 1),
+    "ring_lock": (0, 2, 1),
+    "ring_thefts": (0, 8, 1),
+    "ally_ring": (0, 1, 1),
+    "ally_ring_far": (4, 30, 2),
 }
 # On/off switches: a mutation flips them (15% of the times one is drawn) instead of stepping.
 # cheerio_reserve, team_control, team_assist and team_rally were removed (#701): their non-default play lost.
 FLAGS = {"playbooks", "cheerio_situational", "team_coord", "team_worker_fights", "rush_guard",
-         "bomber_meta", "torch_lock", "thief_guard", "torch_opportunist", "team_supply_flow"}
+         "bomber_meta", "torch_lock", "thief_guard", "torch_opportunist", "team_supply_flow", "ally_ring"}
 # A knob that only acts under a switch turns the switch on when a mutation changes it (#681): otherwise a
 # mutated playbook or situational-reserve knob is a no-op while its switch is 0 and the search wastes the child.
 GATED_BY = {
@@ -202,13 +211,14 @@ GATED_BY = {
 
 # Knobs that only act with an ally. Every league match is a 1v1 duel, so mutating one is a no-op that wastes the child
 # (about 12% of draws before Phase 21's refinement). They stay in SPACE, FLAGS and --params so a team run can set them.
-TEAM_ONLY = ("team_", "bomb_hat_reach", "combat_", "base_bomb", "midfield_")
+TEAM_ONLY = ("team_", "bomb_hat_reach", "combat_", "base_bomb", "midfield_", "ring_", "ally_ring")
 
 
 # The largest value a 1v1 mutant may carry: torch_opportunist=2 only adds the losing 2v2 lock (#691), and
 # combat_harvest=2 / base_bomb=2 switch the Phase 23 2v2 features on in duels, where TREASURE lost (#699), and
-# midfield_first=2 does the same for Phase 24's midfield-first harvest (#703).
-DUEL_CAPS = {"torch_opportunist": 1, "combat_harvest": 1, "base_bomb": 1, "midfield_first": 1}
+# midfield_first=2 does the same for Phase 24's midfield-first harvest (#703), and ring_keep=2 / ring_lock=2 for Phase
+# 25's hole rings (#711).
+DUEL_CAPS = {"torch_opportunist": 1, "combat_harvest": 1, "base_bomb": 1, "midfield_first": 1, "ring_keep": 1, "ring_lock": 1}
 
 
 def duel_keys() -> list:
@@ -747,11 +757,11 @@ def mutation_gates_ok() -> bool:
 
 
 def duel_caps_ok() -> bool:
-    """No duel mutant carries torch_opportunist, combat_harvest, base_bomb or midfield_first > 1, whether its parent
-    had 0, 1 or a team run's 2 (#691, #699, #703)."""
+    """No duel mutant carries torch_opportunist, combat_harvest, base_bomb, midfield_first, ring_keep or ring_lock > 1,
+    whether its parent had 0, 1 or a team run's 2 (#691, #699, #703, #711)."""
     if SPACE["torch_opportunist"][1] != 1 or "torch_opportunist" not in FLAGS:
         return False
-    for key in ("torch_opportunist", "combat_harvest", "base_bomb", "midfield_first"):
+    for key in ("torch_opportunist", "combat_harvest", "base_bomb", "midfield_first", "ring_keep", "ring_lock"):
         if DUEL_CAPS.get(key) != 1:
             return False
         for start in (0, 1, 2):
@@ -799,7 +809,7 @@ def run_smoke(args) -> int:
             "docs block written": DOC_BEGIN in doc.read_text(encoding="utf-8", errors="surrogateescape"),
             "report written": (out / "report.md").is_file(),
             "gated knob mutations switch playbooks / cheerio_situational on, never draw team-only knobs": mutation_gates_ok(),
-            "duel mutants never carry torch_opportunist, combat_harvest, base_bomb or midfield_first > 1": duel_caps_ok(),
+            "duel mutants never carry torch_opportunist, combat_harvest, base_bomb, midfield_first, ring_keep or ring_lock > 1": duel_caps_ok(),
             "legacy HoF JSONs with retired #701 knobs at 0 load cleanly and reject nonzero": retired_hof_compat_ok(arena.defaults()),
         }
     elapsed = time.monotonic() - start

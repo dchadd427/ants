@@ -27,6 +27,7 @@ add_library(ants_ai STATIC
     commander_thief_guard.cpp
     commander_combat_food.cpp
     commander_midfield.cpp
+    commander_ring.cpp
     bot_trace.cpp
     bot_view.cpp
     fog_memory.cpp

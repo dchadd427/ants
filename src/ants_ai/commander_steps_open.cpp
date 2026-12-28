@@ -107,7 +107,11 @@ bool CommanderBot::State::step_specialists(const BotView& v, Orders& out) {
         switch (m.role) {
             case Role::Bomber: if (bomber(v, out, a, m)) return true; break;
             case Role::Thief: if (!long_haul && thief(v, out, a, m)) return true; break;
-            case Role::Fire: if (locking ? torch(v, out, a, m) : firefighter(v, out, a, m)) return true; break;
+            case Role::Fire:
+                // Phase 25: the hole ring's Fire Ant is step_ring's alone.
+                if (ring_side != RingSide::None) break;
+                if (locking ? torch(v, out, a, m) : firefighter(v, out, a, m)) return true;
+                break;
             case Role::Swimmer: if (swimmer(v, out, a, m)) return true; break;
             case Role::Escort: if (guard_fire(v, out, a, m)) return true; break;
             default: break;

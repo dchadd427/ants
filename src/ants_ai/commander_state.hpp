@@ -42,6 +42,7 @@ struct CommanderBot::State {
         Squad,      // the squad keeps it (contested map or Defend) and the leash has not freed it
         Escort,     // a Fire Ant's escort
         Standby,    // a Fire Ant at a lock that already burns: it re-lights the walls that go out (Phase 24.1)
+        Ring,       // a Fire Ant keeping our (or the ally's) hole ring alive (Phase 25)
         Order,      // busy with its own order (plant, ignite, raid, heal, guard...)
         Fetch,      // walking to a token for a long haul or a crossing
     };
@@ -63,6 +64,8 @@ struct CommanderBot::State {
             bool foraging{};               // Phase 23: contest_harvest sent it to forage_pile
             uint32_t forage_pile{};
             uint64_t forage_until{};       // ... and it may be sent elsewhere from then on
+            Tile ring_stand{-1, -1};       // Phase 25: the tile beside a hole ring this Fire Ant was sent to
+            bool ring_sync{};              // Phase 25: it began refreshing a hole ring: it refreshes every tired wall
         } memory;
     };
     struct Budget {
@@ -458,6 +461,24 @@ struct CommanderBot::State {
     bool midfield_hot(const BotView& v, const PileView& p) const;   // more enemy Combat Ants than our escorts at the pile
     void midfield(const BotView& v);                             // HarvestTask's priority piles and hot-pile limits
     bool midfield_applied{};                                     // the last look set them (an off look restores assess_food's)
+
+    // Phase 25 (#711): hole rings kept alive (commander_ring.cpp).
+    enum class RingSide : uint8_t { None, Home, Ally };
+    RingSide ring_side{RingSide::None};                          // the hole ring our Fire Ant keeps (set at each strategy look)
+    bool ally_wall{};                                            // ring_thefts 0: the ally's hole ring burned once (the ally wants it)
+    int32_t ally_last_score{};                                   // the ally's score at the last look
+    unsigned ally_thefts{};                                      // thefts seen at the ally's hole
+    void watch_ally_hole(const BotView& v);                      // every look: count them
+    bool ring_on(const BotView& v) const;                        // ring_keep acts for this seat and mode
+    bool ally_ring_on(const BotView& v) const;                   // ally_ring acts (2v2 Score play on open land)
+    bool lock_refresh_on(const BotView& v) const;                // ring_lock acts for this seat
+    bool ring_due(const BotView& v, const std::vector<Tile>& ring, uint32_t lead) const;   // a wall dies within refresh + lead
+    void plan_ring(const BotView& v, Budget& budget);
+    RingSide pick_ring(const BotView& v, Budget& budget);
+    // Light the ring's out walls, put out a dying one the Fire Ant stands beside, else walk it beside the next to die.
+    bool ring_work(const BotView& v, Orders& out, const AntView& a, Member& m, const std::vector<Tile>& ring, Tile centre);
+    bool keep_ring(const BotView& v, Orders& out);
+    bool step_ring(const BotView& v, Orders& out);
 };
 
 }  // namespace ants::ai

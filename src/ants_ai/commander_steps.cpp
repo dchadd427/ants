@@ -79,6 +79,8 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
     // Phase 22.1: the approach radar reads every look, so a closing or hovering ant is judged on fresh steps.
     if (params.thief_guard && v.game_mode() != sim::GameMode::Kills187 && v.map()->hill(v.seat()).present)
         track_approach(v, v.map()->hill(v.seat()).raid);
+    // Phase 25: thefts at the ally's hole, for its ring.
+    if (params.ally_ring) watch_ally_hole(v);
     if (v.tick() >= next_plan) command(v);
     while (!releases.empty() && v.tick() - releases.front() >= 1200) releases.pop_front();
     // Once the enemy advances in a duel or strikes our team, spend the
@@ -105,6 +107,7 @@ void CommanderBot::State::run(const BotView& v, Orders& out) {
         {"repair_first", &State::step_repair_first},         // after two thefts the wall keeper goes first
         {"escort_pickup", &State::step_escort_pickup},
         {"repair", &State::step_repair},
+        {"ring", &State::step_ring},                         // Phase 25: keep our (or the ally's) hole ring alive
         {"reflexes", &State::step_reflexes},                 // retaliation, then (2v2) adjacent contact
         {"punish_rush", &State::step_punish_rush},
         {"guard_hill", &State::step_guard_hill},             // Phase 22: swarm a Thief closing on our hill
@@ -274,6 +277,7 @@ bool CommanderBot::State::step_escort_pickup(const BotView& v, Orders& out) {
     return escort_opening && !sealed && !can_escort && pickup(v, out);
 }
 bool CommanderBot::State::step_repair(const BotView& v, Orders& out) { return thefts < 2 && repair(v, out); }
+bool CommanderBot::State::step_ring(const BotView& v, Orders& out) { return ring_side != RingSide::None && keep_ring(v, out); }
 
 bool CommanderBot::State::step_reflexes(const BotView& v, Orders& out) {
     if (stats.reflex_releases * 2 >= total) return false;
