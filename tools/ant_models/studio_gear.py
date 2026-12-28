@@ -147,6 +147,56 @@ def _wrap(points, rear=False):
     )
 
 
+def _shoulder_straps(doc, binary, parts, world):
+    """Trim the old bandolier at the pickup belt, retaining both shoulder loops."""
+    straps = []
+    for part in parts:
+        material = part["material"]
+        attrs = {
+            k: rig._view(doc, binary, v).astype(float)
+            for k, v in part["attributes"].items()
+        }
+        faces = rig._view(doc, binary, part["indices"]).reshape(-1, 3)
+        x, height, _ = rig._apply(world, attrs["POSITION"]).T
+        if doc["materials"][material]["name"] == "cloth_felt":
+            # Clip triangles rather than dropping them. LOD1 has long diagonals
+            # spanning the entire chest. Bury the cut just behind the new buckle.
+            level = 0.465
+            above = height[faces] >= level
+            kept = faces[above.all(1)].tolist()
+            edges = {}
+            for face in faces[above.any(1) & ~above.all(1)]:
+                polygon = []
+                for a, b in zip(face, np.roll(face, -1)):
+                    if height[a] >= level:
+                        polygon.append(a)
+                    if (height[a] >= level) != (height[b] >= level):
+                        edge = tuple(sorted((a, b)))
+                        polygon.append(edges.setdefault(edge, len(height) + len(edges)))
+                for i in range(2, len(polygon)):
+                    kept.append([polygon[0], polygon[i - 1], polygon[i]])
+            if edges:
+                a, b = np.array(list(edges)).T
+                t = ((level - height[a]) / (height[b] - height[a]))[:, None]
+                for key, values in attrs.items():
+                    cut = values[a] + t * (values[b] - values[a])
+                    if key in ("NORMAL", "TANGENT"):
+                        cut[:, :3] = rig._unit(cut[:, :3])
+                    if key == "TANGENT":
+                        cut[:, 3] = values[a, 3]
+                    attrs[key] = np.vstack((values, cut))
+            faces = np.asarray(kept)
+        else:
+            # Leave the old chest buckle and lower pockets off the new belt.
+            shoulder = (height > 0.56) & (np.abs(x) > 0.08)
+            faces = faces[shoulder[faces].all(1)]
+        if len(faces):
+            ids, indices = np.unique(faces, return_inverse=True)
+            trimmed = {key: values[ids] for key, values in attrs.items()}
+            straps.append(_primitive(doc, binary, material, trimmed, indices))
+    return straps
+
+
 def belt(ant, pickup):
     doc, binary, _ = rig._split(ant)
     src, buf, _ = rig._split(pickup)
@@ -177,9 +227,10 @@ def belt(ant, pickup):
 
     names = [n["name"] for n in doc["nodes"]]
     node = names.index(rig.BANDOLIER_NAME)
-    inverse = np.linalg.inv(rig._world_matrices(doc)[node])
+    world = rig._world_matrices(doc)[node]
+    inverse = np.linalg.inv(world)
     parts = doc["meshes"][doc["nodes"][node]["mesh"]]["primitives"]
-    parts.clear()
+    parts[:] = _shoulder_straps(doc, binary, parts, world)
     for p in src["meshes"][0]["primitives"]:
         attrs = {
             k: rig._view(src, buf, v).astype(float) for k, v in p["attributes"].items()

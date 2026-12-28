@@ -182,8 +182,16 @@ class StudioPackTests(unittest.TestCase):
             doc, buf = studio.parse_glb(ants[f"ant_combat_lod{lod}.glb"])
             gear = next(n for n in doc["nodes"] if n["name"] == "Body_gear_bandolier")
             parts = doc["meshes"][gear["mesh"]]["primitives"]
-            self.assertEqual({doc["materials"][p["material"]]["name"] for p in parts},
-                             {m["name"] for m in pickup["materials"]})
+            materials = {doc["materials"][p["material"]]["name"] for p in parts}
+            self.assertTrue({m["name"] for m in pickup["materials"]} <= materials)
+            # Both shoulder loops must reach from chest to back above the pickup.
+            strap = next(p for p in parts if doc["materials"][p["material"]]["name"] == "cloth_felt")
+            xyz = read_accessor(doc, buf, strap["attributes"]["POSITION"])
+            for side in (-1, 1):
+                loop = xyz[(side * xyz[:, 0] > .10) & (xyz[:, 1] > .58)]
+                self.assertGreater(loop[:, 1].max(), .80)
+                self.assertGreater(loop[:, 2].max(), .12)
+                self.assertLess(loop[:, 2].min(), -.16)
             for part in parts:
                 normals = read_accessor(doc, buf, part["attributes"]["NORMAL"])
                 np.testing.assert_allclose(np.linalg.norm(normals, axis=1), 1, atol=1e-5)

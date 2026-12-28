@@ -57,6 +57,19 @@ The repacker stamps three sizes of air pocket into the existing grain plates at 
 
 ## Combat pickup belt and Steak Whiz tip (#716, #713)
 
+Replacing every primitive on `Body_gear_bandolier` removed both shoulder loops. The
+1998 `acst301` and `acst701` sprites and the earlier Studio mesh show the straps
+running from the chest over both shoulders and crossing on the back. Preserve the
+Studio cloth and upper pockets on both LODs. Clip the cloth at the waist in rest
+space, interpolating the new seam vertices so long LOD1 triangles still reach the
+belt. A height cutoff alone left fragments of the old leather buckle. Excluding
+the center hardware leaves a single brass buckle from the pickup.
+
+For the fit check, compare the front three-quarter and rear gameplay views and
+sample the 19 clips at keys and midpoints on both LODs. Check the middle knees
+in Stunned and the palms in Idle against the fitted gear. The pack test checks
+that the cloth rises above both shoulders and extends down the front and back.
+
 The repacker fits the final `pu_comb.glb` to both Combat LODs after simplification. The pickup supplies the webbing, pouches, stitching, brass buckle and embedded material maps. Long faces need subdivisions to follow the curved waist. A uniform wrap stretched the buckle and cut into the thorax. The fitted wrap narrows the side pockets under the arms and raises the rear straps above the leg swing. A triangle check caught a middle knee grazing the lower edge during Stunned. The lower edge now rises locally, leaving the buckle in place. Check the swept head, thorax, collar and shoulder clearances with the Combat integration tests. The belt follows the existing rig and adds no animation tracks.
 
 Only the Ivory primitive changes on Steak Whiz. Four slots cut through a tapered rim into a hollow bore on the original nozzle axis. Keep the socket and outlet at local X coordinates -0.427 and -0.485. Keep the map anchor, width and rotation in the existing shared placement code. Applying these details after simplification protects the thin lip at the item triangle budget.
