@@ -421,8 +421,6 @@ def _shoulder_pouches(g, b, original):
 
 
 def _fit(g, b, names):
-    from scipy.spatial import cKDTree
-
     matrix, obstacles = _clearances(g, b, names)
     original, faces = _geometry(g, b, matrix)
     v = original.copy()
@@ -436,6 +434,12 @@ def _fit(g, b, names):
         center = original[ids].mean(0)
         lift = [0, 0.013, 0] if abs(center[2]) < 0.06 else [0, 0, np.sign(center[2]) * 0.023]
         v[ids] = original[ids] + (v[ids] - original[ids]).mean(0) + lift
+    _resolve_contacts(g, b, matrix, obstacles, original, faces, v, pockets)
+
+
+def _resolve_contacts(g, b, matrix, obstacles, original, faces, v, pockets):
+    from scipy.spatial import cKDTree
+
     tree = cKDTree(original)
     # Spread contact offsets through adjacent leather, cloth and hardware as a single field.
     for _ in range(24):

@@ -8,6 +8,7 @@ Run from the repository root with NumPy and Pillow installed.
 
 ```sh
 python -m tools.ant_models.build_game_pack
+python -m tools.ant_models.build_game_pack --web --out build/web-models
 ```
 
 For the studio build, also install SciPy and meshoptimizer (tested with 0.2.30a0). Point STUDIO_EXPORTS at the directory containing all six hyper_ant_*_pbr.glb masters and the hyper_*.glb item files. A directory containing only hill variants fails the master check. The masters are read-only inputs and are outside the repository.
@@ -57,20 +58,34 @@ The repacker stamps three sizes of air pocket into the existing grain plates at 
 
 ## Combat pickup belt and Steak Whiz tip (#716, #713)
 
-Replacing every primitive on `Body_gear_bandolier` removed both shoulder loops. The
-1998 `acst301` and `acst701` sprites and the earlier Studio mesh show the straps
-running from the chest over both shoulders and crossing on the back. Preserve the
-Studio cloth and upper pockets on both LODs. Clip the cloth at the waist in rest
-space, interpolating the new seam vertices so long LOD1 triangles still reach the
-belt. A height cutoff alone left fragments of the old leather buckle. Excluding
-the center hardware leaves a single brass buckle from the pickup.
+The 1998 Combat sprites show a low head between heavy shoulders. The earlier
+pickup wrap lost the shoulder loops. Restoring the old cloth left a thin waist
+and small gold pockets. Option A replaces both versions with two swept leather
+straps crossing on the chest and back, four waist pouches, two shoulder pockets
+and a brass buckle. The ground pickup stays unchanged.
 
-For the fit check, compare the front three-quarter and rear gameplay views and
-sample the 19 clips at keys and midpoints on both LODs. Check the middle knees
-in Stunned and the palms in Idle against the fitted gear. The pack test checks
-that the cloth rises above both shoulders and extends down the front and back.
+`ant_combat.harness_parts` builds the same design in both torso frames. Compact
+uses a dyed cloth plate and preserves the dye through the occlusion bake.
+Studio uses the pickup's material maps after simplification. Bind the gear to
+the rigid torso parent. Fit the Studio straps against the swept skull, collar,
+thorax and shoulders, translating each pocket as a unit. Keep the collar smooth
+and roll the upper back toward the head without rotating the gaze pivot.
 
-The repacker fits the final `pu_comb.glb` to both Combat LODs after simplification. The pickup supplies the webbing, pouches, stitching, brass buckle and embedded material maps. Long faces need subdivisions to follow the curved waist. A uniform wrap stretched the buckle and cut into the thorax. The fitted wrap narrows the side pockets under the arms and raises the rear straps above the leg swing. A triangle check caught a middle knee grazing the lower edge during Stunned. The lower edge now rises locally, leaving the buckle in place. Check the swept head, thorax, collar and shoulder clearances with the Combat integration tests. The belt follows the existing rig and adds no animation tracks.
+For both LODs, compare front, profile, rear and 53-degree gameplay views.
+Check triangles at keys and midpoints of all 19 clips. Earlier fits grazed the
+compact forearm and head, the tucked arms in Enter and Hatch, and the knees
+during Drown. The wider arm seats, raised shoulder pockets and reduced dive
+tuck clear those poses. Retain extra samples on the compact shoulder curves
+to keep the low-detail chords outside the shell. Verify the #610 walking
+sweep separately with the GL smoke tests.
+
+The Option A pass cleared the sampled triangles on both LODs in Studio, compact
+and low-poly web. GL smoke passed on all three. Use normal pack discovery for
+web. The Studio flag expects skinned meshes, and the native showcase pack test
+expects more than 16 materials on Fire and Bomber. Neither condition applies to
+the low-poly preset. The 256 MiB VFX check passes with the web preset. The
+compact preset exceeded it before and after the sculpt (262.9 and 262.7 MiB).
+The native fog visibility assertion also failed with both Combat versions.
 
 Only the Ivory primitive changes on Steak Whiz. Four slots cut through a tapered rim into a hollow bore on the original nozzle axis. Keep the socket and outlet at local X coordinates -0.427 and -0.485. Keep the map anchor, width and rotation in the existing shared placement code. Applying these details after simplification protects the thin lip at the item triangle budget.
 
@@ -102,4 +117,4 @@ test_gl3d_smoke --studio-models "$STUDIO_PACK_DIR"
 
 ## Validation on the native export set
 
-The compact packs total 19.00 MiB compressed. The separate low-poly web preset totals 13.65 MiB. Use the module commands above so all builders share the same LOD profile. Launching by filename with the repository root on the Python path loaded separate profile modules and produced identical ant triangle counts at both LODs. Check the manifest before staging. The studio run replaced 201 of 221 item models. Both sets have 12 ant entries and 127 clips across the six LOD0 models. The studio ant and item packs are 176.3 and 186.6 MiB respectively before gzip. All six LOD1 models have fewer triangles than LOD0. The first Swimmer pass left the tank intact at over 150,000 triangles for the whole ant. Remapping the morph deltas reduced the totals to 16,651 and 10,306.
+The compact packs total 18.95 MiB compressed. The separate low-poly web preset totals 13.65 MiB. Use the module commands above so all builders share the same LOD profile. Launching by filename with the repository root on the Python path loaded separate profile modules and produced identical ant triangle counts at both LODs. Check the manifest before staging. The studio run replaced 201 of 221 item models. Both sets have 12 ant entries and 127 clips across the six LOD0 models. The studio ant and item packs are 174.4 and 186.6 MiB respectively before gzip. All six LOD1 models have fewer triangles than LOD0. The first Swimmer pass left the tank intact at over 150,000 triangles for the whole ant. Remapping the morph deltas reduced the totals to 16,651 and 10,306.

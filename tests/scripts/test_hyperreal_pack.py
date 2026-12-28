@@ -184,8 +184,19 @@ class StudioPackTests(unittest.TestCase):
             parts = doc["meshes"][gear["mesh"]]["primitives"]
             materials = {doc["materials"][p["material"]]["name"] for p in parts}
             self.assertTrue({m["name"] for m in pickup["materials"]} <= materials)
+            # Keep both straps and the belt on the same rigid torso transform.
+            nodes = doc["nodes"]
+            names = [n["name"] for n in nodes]
+            parent = names.index("Move_gear_bandolier")
+            self.assertIn(parent, nodes[names.index("Move_body")]["children"])
+            self.assertIn(names.index("Body_gear_bandolier"), nodes[parent]["children"])
+            for clip in doc["animations"]:
+                self.assertFalse(any(ch["target"]["node"] in (parent, names.index("Body_gear_bandolier"))
+                                     for ch in clip["channels"]))
             # Both shoulder loops must reach from chest to back above the pickup.
-            strap = next(p for p in parts if doc["materials"][p["material"]]["name"] == "cloth_felt")
+            strap = next(p for p in parts if doc["materials"][p["material"]]["name"] == "webbing")
+            dye = doc["materials"][strap["material"]]["pbrMetallicRoughness"]["baseColorFactor"]
+            self.assertTrue(dye[2] < dye[1] < dye[0] < .25)
             xyz = read_accessor(doc, buf, strap["attributes"]["POSITION"])
             for side in (-1, 1):
                 loop = xyz[(side * xyz[:, 0] > .10) & (xyz[:, 1] > .58)]

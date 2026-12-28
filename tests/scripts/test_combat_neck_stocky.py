@@ -146,10 +146,10 @@ def _parts(blob):
 
 @unittest.skipUnless(HAVE_SCIPY, "scipy is required for convex hulls")
 class CombatNeckStocky(unittest.TestCase):
-    def check_sculpt(self, blob):
+    def check_sculpt(self, blob, expected_seat=cns.SEAT_STOCKY):
         g, b, names = _parts(blob)
         seat = g["nodes"][names.index(cns.SEAT_NAME)]
-        self.assertEqual(seat["translation"], list(cns.SEAT_STOCKY))
+        self.assertEqual(seat["translation"], list(expected_seat))
         self.assertLess(seat["translation"][1], 0.005)
         i = names.index(cns.COLLAR_NAME)
         self.assertIn(i, g["nodes"][names.index("Move_body")]["children"])
@@ -233,7 +233,8 @@ class CombatNeckStocky(unittest.TestCase):
             with self.subTest(lod=lod):
                 blob = entries[f"ant_combat_lod{lod}.glb"]
                 self.assertEqual(len(cns.validate_glb(blob)["animations"]), 19)
-                self.check_sculpt(blob)
+                from tools.ant_models.studio_gear import BRAWLER_SEAT
+                self.check_sculpt(blob, BRAWLER_SEAT)
 
 
 if __name__ == "__main__":

@@ -97,107 +97,80 @@ def nozzle(blob):
     return _finish(doc, binary)
 
 
-def _subdivide(attrs, faces):
-    """Split long edges of the flat webbing before bending it around the body."""
-    while True:
-        edges = faces[:, [[0, 1], [1, 2], [2, 0]]]
-        v = attrs["POSITION"][edges]
-        lengths = np.linalg.norm(v[:, :, 0] - v[:, :, 1], axis=-1)
-        split = lengths.max(1) > 0.079
-        if not split.any():
-            return attrs, faces
-        j = lengths[split].argmax(1)
-        a, b, c = np.take_along_axis(
-            faces[split], (j[:, None] + np.arange(3)) % 3, axis=1
-        ).T
-        pairs, rev = np.unique(
-            np.sort(np.column_stack((a, b)), axis=1), axis=0, return_inverse=True
-        )
-        mid = len(attrs["POSITION"]) + rev.ravel()
-        attrs = {k: np.vstack([v, v[pairs].mean(1)]) for k, v in attrs.items()}
-        faces = np.vstack(
-            (faces[~split], np.column_stack((a, mid, c)), np.column_stack((mid, b, c)))
+def _brawler(doc, binary, names):
+    """Hike the back above the shoulders while keeping the gaze pivot level."""
+
+    def barrel(points):
+        x, y, z = points.T
+        upper = rig._smooth((y - 0.43) / 0.37)
+        back = rig._smooth((0.12 - z) / 0.30)
+        return np.column_stack(
+            (
+                x * (1.24 + 0.18 * (1 - upper)),
+                y + upper * (0.025 + 0.075 * back),
+                z * 1.27 + 0.067 * upper - 0.047 * back * upper,
+            )
         )
 
-
-def _wrap(points, rear=False):
-    # The two straps lie at +/-40 degrees on the XZ plane of the pickup.
-    # Ease each diagonal into a horizontal run under the deltoid.
-    x, h, z = points.T
-    run = 0.766044 * abs(x) + 0.642788 * abs(z)
-    blend = rig._smooth((run - 0.14) / 0.35)
-    angle = (1 - blend) * 2.45 * x + blend * np.sign(x) * run * (np.pi / 0.98)
-    height = 0.426 - (0.58 - 0.12 * blend) * z + 0.093 * np.sign(z) * blend - 0.21 * h
-    side_fit = rig._smooth((run - 0.17) / 0.25)
-    height = 0.431 + (0.087 - 0.034 * side_fit) * np.tanh((height - 0.425) / 0.078)
-    # Clear the raised middle knee during Stunned, tapering back to the buckle.
-    height += (
-        0.024 * rig._smooth((run - 0.12) / 0.13) * rig._smooth((0.44 - height) / 0.068)
+    for p in rig._prims(doc, rig.BODY):
+        rig._deform(doc, binary, p, barrel)
+    for side, sign in (("left", 1), ("right", -1)):
+        arm = doc["nodes"][names.index("Arm breadth " + side)]
+        arm["translation"][0] += sign * 0.107
+        arm["translation"][2] += 0.046
+        arm["scale"] = (np.array(arm.get("scale", [1] * 3)) * [1.08, 1, 1.18]).tolist()
+        for p in rig._prims(doc, "Body_Deltoid_" + side):
+            rig._deform(
+                doc,
+                binary,
+                p,
+                lambda v: v * [1.22, 1.18, 1.32] + [sign * 0.009, -0.077, 0.053],
+            )
+    for p in rig._prims(doc, "Body_gaster"):
+        rig._deform(doc, binary, p, lambda v: v * [1.35, 1.10, 1.12])
+    rig._surface(
+        doc,
+        binary,
+        rig._prims(doc, rig.COLLAR_NAME)[0],
+        [0.01, 0.710, 0.155],
+        [0.199, 0.169, 0.235],
+        tilt=-0.30,
     )
-    if rear:
-        height += 0.026 * rig._smooth((0.49 - run) / 0.15)
-    depth = (0.63 - 0.52 * side_fit) * h
-    if rear:
-        depth += 0.004 * rig._smooth((0.49 - run) / 0.12)
-    rx = 0.261 + 0.55 * (height - 0.4) + depth
-    rz = 0.206 + 0.32 * (height - 0.4) + depth
-    side = -1 if rear else 1
-    return np.column_stack(
-        (0.005 + side * rx * np.sin(angle), height, -0.021 + side * rz * np.cos(angle))
+    seat = doc["nodes"][names.index(rig.SEAT_NAME)]
+    seat["translation"] = list(BRAWLER_SEAT)
+
+
+BRAWLER_SEAT = (0.0, -0.012, 0.172)
+
+
+def _tangents(mesh):
+    # Accumulate the UV derivatives before fitting. Contact corrections rotate
+    # the tangent frames along with the normals at each patch of leather.
+    faces = mesh.indices.reshape(-1, 3)
+    a, b, c = faces.T
+    uv = mesh.uvs
+    du, dv = uv[b] - uv[a], uv[c] - uv[a]
+    det = du[:, 0] * dv[:, 1] - dv[:, 0] * du[:, 1]
+    edges = mesh.positions[b] - mesh.positions[a], mesh.positions[c] - mesh.positions[a]
+    tangent = np.zeros_like(mesh.positions)
+    bitangent = np.zeros_like(tangent)
+    for axis, result in ((1, tangent), (0, bitangent)):
+        direction = edges[0] * dv[:, axis, None] - edges[1] * du[:, axis, None]
+        direction *= np.sign(det[:, None]) * (1 if axis else -1)
+        for ids in (a, b, c):
+            np.add.at(result, ids, direction)
+    normal = mesh.normals
+    tangent -= normal * (normal * tangent).sum(1, keepdims=True)
+    missing = np.linalg.norm(tangent, axis=1) < 1e-9
+    tangent[missing] = np.cross(
+        normal[missing], np.eye(3)[np.abs(normal[missing]).argmin(1)]
     )
+    tangent = rig._unit(tangent)
+    flip = (np.cross(normal, tangent) * bitangent).sum(1) < 0
+    return np.column_stack((tangent, np.where(flip, -1, 1)))
 
 
-def _shoulder_straps(doc, binary, parts, world):
-    """Trim the old bandolier at the pickup belt, retaining both shoulder loops."""
-    straps = []
-    for part in parts:
-        material = part["material"]
-        attrs = {
-            k: rig._view(doc, binary, v).astype(float)
-            for k, v in part["attributes"].items()
-        }
-        faces = rig._view(doc, binary, part["indices"]).reshape(-1, 3)
-        x, height, _ = rig._apply(world, attrs["POSITION"]).T
-        if doc["materials"][material]["name"] == "cloth_felt":
-            # Clip triangles rather than dropping them. LOD1 has long diagonals
-            # spanning the entire chest. Bury the cut just behind the new buckle.
-            level = 0.465
-            above = height[faces] >= level
-            kept = faces[above.all(1)].tolist()
-            edges = {}
-            for face in faces[above.any(1) & ~above.all(1)]:
-                polygon = []
-                for a, b in zip(face, np.roll(face, -1)):
-                    if height[a] >= level:
-                        polygon.append(a)
-                    if (height[a] >= level) != (height[b] >= level):
-                        edge = tuple(sorted((a, b)))
-                        polygon.append(edges.setdefault(edge, len(height) + len(edges)))
-                for i in range(2, len(polygon)):
-                    kept.append([polygon[0], polygon[i - 1], polygon[i]])
-            if edges:
-                a, b = np.array(list(edges)).T
-                t = ((level - height[a]) / (height[b] - height[a]))[:, None]
-                for key, values in attrs.items():
-                    cut = values[a] + t * (values[b] - values[a])
-                    if key in ("NORMAL", "TANGENT"):
-                        cut[:, :3] = rig._unit(cut[:, :3])
-                    if key == "TANGENT":
-                        cut[:, 3] = values[a, 3]
-                    attrs[key] = np.vstack((values, cut))
-            faces = np.asarray(kept)
-        else:
-            # Leave the old chest buckle and lower pockets off the new belt.
-            shoulder = (height > 0.56) & (np.abs(x) > 0.08)
-            faces = faces[shoulder[faces].all(1)]
-        if len(faces):
-            ids, indices = np.unique(faces, return_inverse=True)
-            trimmed = {key: values[ids] for key, values in attrs.items()}
-            straps.append(_primitive(doc, binary, material, trimmed, indices))
-    return straps
-
-
-def belt(ant, pickup):
+def belt(ant, pickup, *, low=False):
     doc, binary, _ = rig._split(ant)
     src, buf, _ = rig._split(pickup)
     # Copy the actual pickup plates and PBR bindings, including shared maps.
@@ -226,45 +199,58 @@ def belt(ant, pickup):
     )
 
     names = [n["name"] for n in doc["nodes"]]
+    _brawler(doc, binary, names)
+    if __package__:
+        from .ant_combat import harness_parts
+        from .mesh_core import merge_parts
+    else:
+        from ant_combat import harness_parts
+        from mesh_core import merge_parts
+
     node = names.index(rig.BANDOLIER_NAME)
-    world = rig._world_matrices(doc)[node]
-    inverse = np.linalg.inv(world)
     parts = doc["meshes"][doc["nodes"][node]["mesh"]]["primitives"]
-    parts[:] = _shoulder_straps(doc, binary, parts, world)
-    for p in src["meshes"][0]["primitives"]:
+    parts.clear()
+    tones = {
+        "webbing": [0.14, 0.047, 0.019],
+        "pouch": [0.23, 0.079, 0.032],
+        "flap": [0.34, 0.137, 0.052],
+        "leather_goggle": [0.10, 0.029, 0.012],
+    }
+    pieces = harness_parts(studio=True, low=low)
+    groups = {}
+    offset = 0
+    for i, material in enumerate(src["materials"]):
+        name = material["name"]
+        if name in tones:
+            material["pbrMetallicRoughness"]["baseColorFactor"] = tones[name] + [1]
+        meshes = [p for p, finish in pieces if finish == name]
+        for mesh in meshes:
+            # A single rigid correction for each pouch including its flap, trim and stud.
+            if not mesh.name.startswith(("bandolier", "waist_belt")):
+                label = mesh.name.split("_", 2)[-1]
+                groups.setdefault(label, []).extend(
+                    range(offset, offset + len(mesh.positions))
+                )
+            offset += len(mesh.positions)
+        mesh = merge_parts(meshes)
         attrs = {
-            k: rig._view(src, buf, v).astype(float) for k, v in p["attributes"].items()
+            "TANGENT": _tangents(mesh),
+            "POSITION": mesh.positions,
+            "NORMAL": mesh.normals,
+            "TEXCOORD_0": mesh.uvs,
+            "COLOR_0": np.ones_like(mesh.positions),
         }
-        faces = rig._view(src, buf, p["indices"]).reshape(-1, 3).astype(int)
-        attrs, faces = _subdivide(attrs, faces)
-        points = attrs["POSITION"]
-        # Continue the crossed straps around the back without a second buckle.
-        for rear in (
-            [False, True]
-            if src["materials"][p["material"]]["name"] == "webbing"
-            else [False]
-        ):
-
-            def bend(v, rear=rear):
-                return rig._apply(inverse, _wrap(v, rear))
-
-            mapped = bend(points)
-            jac = np.stack(
-                [
-                    (bend(points + e) - bend(points - e)) / 2e-5
-                    for e in np.eye(3) * 1e-5
-                ],
-                axis=2,
-            )
-            normal = rig._unit(
-                np.einsum("ni,nij->nj", attrs["NORMAL"], np.linalg.inv(jac))
-            )
-            tangent = rig._unit(np.einsum("nij,nj->ni", jac, attrs["TANGENT"][:, :3]))
-            result = dict(
-                attrs,
-                POSITION=mapped,
-                NORMAL=normal,
-                TANGENT=np.column_stack((tangent, attrs["TANGENT"][:, 3])),
-            )
-            parts.append(_primitive(doc, binary, first + p["material"], result, faces))
+        parts.append(_primitive(doc, binary, first + i, attrs, mesh.indices))
+    matrix, obstacles = rig._clearances(doc, binary, names)
+    original, faces = rig._geometry(doc, binary, matrix)
+    rig._resolve_contacts(
+        doc,
+        binary,
+        matrix,
+        obstacles,
+        original,
+        faces,
+        original.copy(),
+        [np.asarray(ids) for ids in groups.values()],
+    )
     return _finish(doc, binary)

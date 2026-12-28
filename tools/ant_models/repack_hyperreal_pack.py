@@ -381,13 +381,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         align_sprite(mdict[entry[:-4].lower()], items[entry], center)
     items[metrics_key] = json.dumps(metrics, separators=(",", ":")).encode("utf-8")
 
-    # Preserve the small cutouts and share the final pickup geometry across LODs.
+    # Preserve the small cutouts and share the final pickup materials across LODs.
     if "steakwhiz.glb" in targets:
         items["steakwhiz.glb"] = studio_gear.nozzle(items["steakwhiz.glb"])
     if "pu_comb.glb" in targets:
         for lod in (0, 1):
             key = f"ant_combat_lod{lod}.glb"
-            ants[key] = studio_gear.belt(ants[key], items["pu_comb.glb"])
+            ants[key] = studio_gear.belt(ants[key], items["pu_comb.glb"], low=lod == 1)
 
     if not args.no_decimate:
         a_tris = sum(_tri_count(v) for k, v in ants.items() if k.endswith(".glb"))
