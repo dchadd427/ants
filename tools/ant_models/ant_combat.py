@@ -260,10 +260,10 @@ def _build_torso(scene: SceneBuilder) -> None:
 
     pelvis = superellipsoid(0.190, 0.106, 0.142, e1=0.86, e2=0.88, u_segs=18, v_segs=12, name="pelvis_core", material="chitin_dark").translate(0.0, 0.300, -0.048)
     # Thick muscular dark neck tucked snugly between broad shoulders (zero thin neck gap).
-    neck = superellipsoid(0.144, 0.094, 0.198, e1=0.68, e2=0.80, u_segs=18, v_segs=12, name="neck_collar", material="chitin_dark").rotate_xyz(rx=0.32).translate(0.0, 0.809, 0.170)
+    neck = superellipsoid(0.144, 0.094, 0.198, e1=0.68, e2=0.80, u_segs=18, v_segs=12, name="neck_collar", material="chitin_dark").rotate_xyz(rx=0.32).translate(0.0, 0.809, 0.060)
     scene.add("body", [pelvis, neck])
     if lod != "lod1":
-        neck_ring = torus_arc(0.146, 0.013, u_segs=20, v_segs=8, plane="xz", name="neck_band", material="chitin_dark").scale(1.04, 1.0, 0.94).rotate_xyz(rx=0.32).translate(0.0, 0.817, 0.214)
+        neck_ring = torus_arc(0.146, 0.013, u_segs=20, v_segs=8, plane="xz", name="neck_band", material="chitin_dark").scale(1.04, 1.0, 0.94).rotate_xyz(rx=0.32).translate(0.0, 0.817, 0.104)
         scene.add("body", neck_ring)
         sh_socket = (
             ellipsoid(0.052, 0.080, 0.080, u_segs=14, v_segs=10, name="shoulder_socket", material="chitin_dark")
@@ -773,10 +773,10 @@ def harness_parts(studio=False, low=False):
         # Lift the spans off the chest and back, turning only at the shoulder and hip.
         controls = np.array([
             [-0.213, 0.463, 0.163],
-            [-0.136, 0.519, 0.261],
-            [0, 0.579, 0.325],
-            [0.232, 0.616, 0.313],
-            [0.380, 0.804, 0.241],
+            [-0.136, 0.524, 0.261],
+            [0, 0.630, 0.316],
+            [0.235, 0.804, 0.285],
+            [0.373, 0.901, 0.145],
             [0.310, 0.945, 0.031],
             [0.245, 0.898, -0.202],
             [0.149, 0.772, -0.329],
@@ -788,8 +788,8 @@ def harness_parts(studio=False, low=False):
         controls = np.array([
             [-0.213, 0.463, 0.204],
             [-0.136, 0.520, 0.278],
-            [0, 0.578, 0.279],
-            [0.221, 0.696, 0.281],
+            [0, 0.634, 0.326],
+            [0.221, 0.811, 0.253],
             [0.326, 0.916, 0.124],
             [0.279, 0.942, -0.042],
             [0.227, 0.866, -0.257],
@@ -825,7 +825,7 @@ def harness_parts(studio=False, low=False):
         # Follow the pitch of each strap. Sample the same curve at both LODs
         # so the clasps stay put when the ribbon switches tessellation.
         curve = catmull_rom_spline(controls * [sign, 1, 1], samples_per_seg=10)
-        front = (28, 40, 50)
+        front = (30, 40, 50) if studio else (31, 40, 50)
         for run, indices in (("front", front), ("back", (72, 64, 56))):
             for slot, i in enumerate(indices):
                 seat = curve[i]
@@ -1229,6 +1229,9 @@ def build_combat(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuild
     sync_leg_flex_to_clip(scene, "Attack", swivel=0.0)
     add_combat_hit(scene)
     add_weather_gear(scene, "combat")
+    # Match Worker at runtime after the 0.945 vs 1.015 class multipliers.
+    # Resize after gait fitting so joints and all clip translations stay in sync.
+    scene.scale_all(0.88)
     return scene
 
 

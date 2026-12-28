@@ -77,22 +77,34 @@ head clears the shoulder bags in Stunned. A 23-degree Studio lift caught
 the left jaw during Attack. The 18-degree seat lifts the eyes while leaving
 room for the hooked tips.
 
-For the daylight comparison, use the same Idle frame from the packed
-d8a645302 gold model and the shorter-jawed model. Compare front, 53-degree game
-camera, profile and back against the original sprites. The WebGL review uses
-the daylight showcase sun, fill, sky and rim palette over a grass backdrop.
+The shallow front crossing in bb1281af1 read as a collar. Both gold
+ribbons now rise diagonally from opposing hips through chest center.
+Depth follows the shell. The rear X, buckle and rear pouch seats keep
+their original controls. Both LODs use the same pouch tangents. Raising
+the crossing alone pinched the ribbon under the chin and caught a feeler
+in Idle. Lifting the Studio face clears the upper bags. The compact neck
+collar and trim sit farther back to clear the new diagonal. Moving the
+compact arms inward caught the bow in Drown, so compact scales the whole
+rig after fitting. Studio brings each arm in 0.033 before scaling all
+roots together and compensates the fit margin to preserve 0.004 clearance.
 
-`ant_combat.harness_parts` samples the same curves at both detail levels.
-The earlier straps followed the chest hollow and looked painted on.
-The shoulder turns now support longer spans over the torso. The ribbon
-half-thickness rises from 0.014 to 0.019 with matching crossover spacing.
-Keep the hip anchors fixed and seat the bags along each tangent. Moving
-the lower front seat one sample either way caught a Studio jaw in Idle
-or Attack. Spreading the rear seats clears the opposing bags and their
-square low-detail corners. The first higher compact turn caught the head
-in Stunned, so the shoulder turns farther out at its original height.
-Low detail keeps solid bags
-and draws only the outward flap and clasp faces to stay under 3,600 triangles.
+### Combat size review (#716, #697)
+
+LOD0 rest bounds in model units, rounded to three decimals, include
+outstretched arms, antennae and gear. Studio uses the same source rig
+with each revision's gear pass. Compact uses the procedural builder.
+
+| Pack | 2bf4d2847 W/H/D | bb1281af1 W/H/D | Front X W/H/D | Worker W/H/D |
+| --- | --- | --- | --- | --- |
+| Studio | 1.392/1.086/0.940 | 1.709/1.219/1.143 | 1.380/1.105/0.965 | 0.505/1.003/0.592 |
+| Compact | 1.093/1.058/0.688 | 1.463/1.242/0.830 | 1.287/1.093/0.730 | 0.495/1.003/0.523 |
+
+The pack loader leaves class sizing to UnitsRenderer3D. Normal gameplay
+uses 1.40 times 1.015 for Worker and 1.40 times 0.945 for Combat. That puts
+Combat about 2.6% taller than Worker in Studio and 1.6% taller in compact.
+Compare the first Idle frame in daylight against bb1281af1 and the 1998
+sprites at front, 53 degrees, profile and back. The fifth row uses a shared
+ground line and pixels per tile with both class multipliers applied.
 
 Both rigs shorten face depth by 16 percent. Studio groups the eyes, lids,
 feelers, shell and jaws below the animated face and extends the hooked tips

@@ -116,7 +116,7 @@ def _brawler(doc, binary, names):
         rig._deform(doc, binary, p, barrel)
     for side, sign in (("left", 1), ("right", -1)):
         arm = doc["nodes"][names.index("Arm breadth " + side)]
-        arm["translation"][0] += sign * 0.107
+        arm["translation"][0] += sign * 0.074
         arm["translation"][2] += 0.046
         arm["scale"] = (np.array(arm.get("scale", [1] * 3)) * [1.08, 1, 1.18]).tolist()
         for p in rig._prims(doc, "Body_Deltoid_" + side):
@@ -144,6 +144,7 @@ def _brawler(doc, binary, names):
     seat["translation"] = list(BRAWLER_SEAT)
 
 
+BRAWLER_SCALE = 0.84
 BRAWLER_SEAT = (0.0, 0.0, 0.368)
 
 
@@ -210,7 +211,7 @@ def belt(ant, pickup, *, low=False):
     doc["nodes"].append({
         "name": "Compact face",
         "children": face["children"],
-        "translation": [0, 0.078, 0.0096],
+        "translation": [0, 0.168, 0.045],
         "scale": [1, 1, 0.84],
     })
     face["children"] = [len(doc["nodes"]) - 1]
@@ -275,5 +276,14 @@ def belt(ant, pickup, *, low=False):
         faces,
         original.copy(),
         [np.asarray(ids) for ids in groups.values()],
+        margin=rig.MARGIN / BRAWLER_SCALE,
     )
+    # Scale all roots together so skinned legs, torso and gear share the same ground pivot.
+    scene = doc["scenes"][doc.get("scene", 0)]
+    doc["nodes"].append({
+        "name": "Combat stature",
+        "children": scene["nodes"],
+        "scale": [BRAWLER_SCALE] * 3,
+    })
+    scene["nodes"] = [len(doc["nodes"]) - 1]
     return _finish(doc, binary)

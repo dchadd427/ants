@@ -437,7 +437,7 @@ def _fit(g, b, names):
     _resolve_contacts(g, b, matrix, obstacles, original, faces, v, pockets)
 
 
-def _resolve_contacts(g, b, matrix, obstacles, original, faces, v, pockets):
+def _resolve_contacts(g, b, matrix, obstacles, original, faces, v, pockets, *, margin=MARGIN):
     from scipy.spatial import cKDTree
 
     tree = cKDTree(original)
@@ -447,13 +447,13 @@ def _resolve_contacts(g, b, matrix, obstacles, original, faces, v, pockets):
         for planes in obstacles.values():
             gap, normals = _separation(v, faces, planes)
             worst = min(worst, gap.min())
-            if gap.min() >= MARGIN:
+            if gap.min() >= margin:
                 continue
             move = np.zeros_like(v)
             weights = np.zeros(len(v))
-            for j in np.where(gap < MARGIN)[0]:
+            for j in np.where(gap < margin)[0]:
                 ids = faces[j]
-                move[ids] += normals[j] * (MARGIN + 0.001 - gap[j])
+                move[ids] += normals[j] * (margin + 0.001 - gap[j])
                 weights[ids] += 1
             move /= np.maximum(1, weights[:, None])
             active = np.flatnonzero(weights)
@@ -466,7 +466,7 @@ def _resolve_contacts(g, b, matrix, obstacles, original, faces, v, pockets):
                 delta[ids] = move[ids[np.linalg.norm(move[ids], axis=1).argmax()]]
             v += delta
 
-        if worst >= MARGIN:
+        if worst >= margin:
             break
     else:
         raise ValueError(f"Harness still intersects ({worst:.5f})")
