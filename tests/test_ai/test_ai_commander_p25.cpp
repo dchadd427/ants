@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <set>
 #include <string>
 #include <vector>
@@ -353,7 +354,7 @@ void run_commander_p25_tests() {
             p.ring_refresh_ticks = 3600;
             s.sim.get_unit(s.torch).set_tile_pos(s.ring[0].x + 1, s.ring[0].y);   // beside the first wall: nothing but the guard holds it back
             Rig rig(s.sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard, CommanderStyle::Balanced, p), 1, 1);
-            rig.run(scene == 0 ? 100 : 300);   // the first 120 ticks of a wall's life are the guarded ones
+            rig.run(scene == 0 ? 100u : 300u);   // the first 120 ticks of a wall's life are the guarded ones
             const uint64_t refreshes = rig.as<CommanderBot>().stats().ring_refreshes;
             ASSERT_TRUE(scene == 0 ? refreshes == 0 : refreshes > 0);
         }

@@ -83,8 +83,8 @@ void CommanderBot::State::plan_ring(const BotView& v, Budget& budget) {
     if (before != RingSide::None && ring_side != RingSide::None && ring_side != before)
         for (auto& entry : members) entry.second.memory.ring_sync = false;
     // A visit ends with the ring's job: the next one starts its own sync. A repair() of the wall just put out (a
-    // strategy look in the gap) is still part of the visit.
-    if (ring_side == RingSide::None && !repairing)
+    // strategy look in the gap) is still part of a Home visit, never an interrupted Ally visit.
+    if (ring_side == RingSide::None && (!repairing || before == RingSide::Ally))
         for (auto& entry : members) entry.second.memory.ring_sync = false;
 }
 
@@ -114,10 +114,10 @@ CommanderBot::State::RingSide CommanderBot::State::pick_ring(const BotView& v, B
         return incumbent >= 0 ? incumbent : best;
     };
     const auto lead = [&](int32_t d) { return kTicksPerTile * static_cast<uint32_t>(d) + 2 * params.cadence; };
-    // A Fire Ant that began refreshing a ring stays while any of its walls is past a third of its life.
+    // A Fire Ant that began refreshing a ring stays while any of its walls is past a third of its life (scoped to its side).
     const bool syncing = std::any_of(members.begin(), members.end(), [](const auto& e) { return e.second.memory.ring_sync; });
-    const auto due = [&](const std::vector<Tile>& ring, int32_t d) {
-        return ring_due(v, ring, lead(d)) || (syncing && std::any_of(ring.begin(), ring.end(), [&](Tile t) {
+    const auto due = [&](const std::vector<Tile>& ring, int32_t d, bool side_sync) {
+        return ring_due(v, ring, lead(d)) || (side_sync && std::any_of(ring.begin(), ring.end(), [&](Tile t) {
             const uint32_t life = v.grid().get_fire_timer(t);
             return life && life < v.ticks_left() && life <= kSyncLife;
         }));
@@ -128,7 +128,7 @@ CommanderBot::State::RingSide CommanderBot::State::pick_ring(const BotView& v, B
         plan.goal != ColonyGoal::Breach) {
         const auto ring = hole_ring(home);
         const int32_t d = walk_to(ring[1]);
-        if (d >= 0 && std::none_of(ring.begin(), ring.end(), open) && due(ring, d)) {
+        if (d >= 0 && std::none_of(ring.begin(), ring.end(), open) && due(ring, d, syncing && ring_side != RingSide::Ally)) {
             budget.fire = std::max<size_t>(budget.fire, 1);
             return RingSide::Home;
         }
@@ -144,7 +144,7 @@ CommanderBot::State::RingSide CommanderBot::State::pick_ring(const BotView& v, B
     // Our ants must walk there (bridged and island maps may part the hills).
     if (map.walking_cost(v.seat(), Tile{ring[1].x + 1, ring[1].y}) < 0 && map.walking_cost(v.seat(), ring[1]) < 0) return RingSide::None;
     const int32_t d = walk_to(ring[1]);
-    if (d < 0 || (std::none_of(ring.begin(), ring.end(), open) && !due(ring, d))) return RingSide::None;
+    if (d < 0 || (std::none_of(ring.begin(), ring.end(), open) && !due(ring, d, syncing && ring_side == RingSide::Ally))) return RingSide::None;
     budget.fire = 1;
     ++stats.ally_ring_plans;
     return RingSide::Ally;
@@ -166,11 +166,12 @@ bool CommanderBot::State::ring_work(const BotView& v, Orders& out, const AntView
     const auto& grid = v.grid();
     // The tile to stand on beside wall `w`: outside the ring (no nearer the shut-in centre than the wall itself), walkable,
     // cardinal to the wall before diagonal (a cast needs a cardinal neighbour), then the shortest walk.
-    const auto stand_for = [&](Tile w) {
+    const auto stand_for = [&](Tile w, bool cardinal_only) {
         Tile stand{-1, -1};
         int32_t best = 1 << 20;
         for (int32_t dy = -1; dy <= 1; ++dy) {
             for (int32_t dx = -1; dx <= 1; ++dx) {
+                if (cardinal_only && dx && dy) continue;
                 const Tile s{w.x + dx, w.y + dy};
                 if ((!dx && !dy) || !grid.in_bounds(s) || on_mound(grid, s) || grid.has_fire_at(s) ||
                     std::find(ring.begin(), ring.end(), s) != ring.end() || v.map()->walking_cost(v.seat(), s) < 0) continue;
@@ -187,7 +188,7 @@ bool CommanderBot::State::ring_work(const BotView& v, Orders& out, const AntView
         return stand;
     };
     const auto walk_to_stand = [&](Tile stand) {
-        if (a.state == sim::UnitState::Walking && m.memory.ring_stand == stand) return true;   // already on its way
+        if (a.tile == stand || (a.state == sim::UnitState::Walking && m.memory.ring_stand == stand)) return false;
         Orders walk;
         walk.move({a.id}, stand);
         if (!issue(v, out, walk.intents().front())) return false;
@@ -202,8 +203,10 @@ bool CommanderBot::State::ring_work(const BotView& v, Orders& out, const AntView
             // No order may name a tile an ant stands on: this Fire Ant stands on the open wall itself, so it steps
             // aside to the wall's outer side (else it waits on the tile for ever) and lights it at the next look.
             if (t != a.tile) continue;
-            const Tile stand = stand_for(t);
-            if (stand.x >= 0 && walk_to_stand(stand)) return true;
+            const Tile stand = stand_for(t, false);
+            if (stand.x < 0) continue;
+            if (a.state == sim::UnitState::Walking && m.memory.ring_stand == stand) return false;
+            if (walk_to_stand(stand)) return true;
             continue;
         }
         Orders order;
@@ -250,11 +253,10 @@ bool CommanderBot::State::ring_work(const BotView& v, Orders& out, const AntView
         ++stats.ring_refreshes;
         return true;
     }
-    // 3. Walk beside it in time: on its outer side, never into a guard alone. (On the wall itself or diagonal to it: walk
-    // to a cardinal tile first.)
+    // 3. Walk beside it in time: on its outer cardinal side, never into a guard alone.
     if (least > params.ring_refresh_ticks + kTicksPerTile * static_cast<uint32_t>(d) + 2 * params.cadence && !sync) return false;
-    const Tile stand = stand_for(next);
-    if (stand.x < 0 || (a.state == sim::UnitState::Walking && m.memory.ring_stand == stand)) return false;
+    const Tile stand = stand_for(next, true);
+    if (stand.x < 0 || a.tile == stand || (a.state == sim::UnitState::Walking && m.memory.ring_stand == stand)) return false;
     if (escorts_near(v, a) == 0 && enemy_fighter_near(v, stand, static_cast<int32_t>(params.ring_clear) + 2)) return false;
     return walk_to_stand(stand);
 }
