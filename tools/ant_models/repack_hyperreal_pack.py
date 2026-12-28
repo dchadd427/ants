@@ -35,10 +35,11 @@ from typing import Dict, List, Optional, Tuple
 from PIL import Image
 
 if __package__:
-    from . import build_game_pack as packs, combat_neck_stocky
+    from . import build_game_pack as packs, combat_neck_stocky, studio_cereal
 else:
     import build_game_pack as packs
     import combat_neck_stocky
+    import studio_cereal
 
 HERO_ANTS = ("bomber", "combat", "fire", "swimmer", "thief", "worker")
 HERO_ITEM_STEMS = ("blackhill", "bluehill", "greenhill", "redhill")
@@ -58,7 +59,7 @@ _EXPLICIT = {
     "pu_combat": ["pu_comb"], "pu_swimmer": ["pu_swim"], "pu_fire": ["pu_mason"],
     "pu_bomber": ["pu_bomb"],
     "bigrock": ["bigrock2"], "grass_tall": ["grassbig1"], "pen_cap": ["pencal1"],
-    "pizza_tube": ["pizzatube"], "flower_dropper": ["dflower1"], "sour_rings": ["fdfrl1"],
+    "pizza_tube": ["pizzatube"], "flower_dropper": ["dflower1"], "sour_rings": [],
     "bridge_s1": ["bridge1"], "bridge_s2": ["bridge2"], "bridge_s3": ["bridge3"],
     "bridge_s4": ["bridge4"], "bridge_s5": ["bridge4b"],
     "clover_patch": ["clover1", "clover2", "clover3", "clover4", "clovers"],
@@ -228,6 +229,10 @@ def item_targets(exports: Path, pack_names: set) -> Dict[str, Path]:
         for ident in ids:
             if f"{ident}.glb" in pack_names:
                 targets[f"{ident}.glb"] = path
+    # The native set has no fl01. Its sour candy pair is unrelated to cereal.
+    # Use the neutral oat master for the single coral ring.
+    if "fdfrl1.glb" in pack_names and (exports / "hyper_frl_s3.glb").is_file():
+        targets["fdfrl1.glb"] = exports / "hyper_frl_s3.glb"
     return targets
 
 
@@ -276,8 +281,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     refreshed = 0
     for entry, path in item_targets(args.exports, set(items)).items():
         new = path.read_bytes()
-        old_fp, new_fp = aabb_footprint(items[entry]), aabb_footprint(new)
         key = entry[:-4].lower()
+        if key in studio_cereal.RING_IDS:
+            doc, binary = parse_glb(new)
+            new = build_glb(doc, studio_cereal.fit_ring(doc, binary, key))
+        old_fp, new_fp = aabb_footprint(items[entry]), aabb_footprint(new)
         # Hills have fixed four-tile coordinates for the entrance and fire wall.
         if (key not in HERO_ITEM_STEMS and old_fp and new_fp and key in mdict
                 and abs(new_fp / old_fp - 1.0) > 0.02):

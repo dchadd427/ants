@@ -109,7 +109,8 @@ bool read_file_bytes(const std::string& path, std::vector<uint8_t>& out, std::st
     }
     out.resize(static_cast<size_t>(sz));
     ifs.seekg(0, std::ios::beg);
-    if (sz > 0 && !ifs.read(reinterpret_cast<char*>(out.data()), sz)) {
+    // The 256 MiB cap above also fits WebGL2's 32-bit streamsize.
+    if (sz > 0 && !ifs.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(sz))) {
         out.clear();
         if (error_out != nullptr) *error_out = "failed to read file: " + path;
         return false;

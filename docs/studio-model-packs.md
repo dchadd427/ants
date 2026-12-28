@@ -31,6 +31,14 @@ The standalone 28 MiB compressed budget applies only to the compact set. Each st
 - The first simplification pass could prune entire parts and fall back to the full geometry. Retrying without pruning restores the smaller LOD. Swimmer tank morph deltas use the same surviving vertex indices as the mesh. Triangle targets are approximate because seams, fit, per-part floors and error limits constrain simplification.
 - Both render paths use the existing zoom selection and alpha blending. Skin joints extend the pose texture for legs and accessories. The studio eye clips use local transforms except for Combat's hinge. Embedded PNGs share growing texture arrays. Material tables cover 64 slots. The renderer preserves rigid assets and does not animate morph weights. The studio masters contain no winter jackets or rain ponchos. The standalone smoke test requires the outfits and the studio smoke test requires unchanged silhouettes under weather lighting.
 
+## Cereal rings (#712)
+
+The seven single-tile foods `fdfrl1` through `fdfrl7` correspond to tile IDs 280 through 286 and sprites 436 through 442 (`fl01.bmp` through `fl07.bmp`). They are separate variants. TREASURE uses 280, 281, 283, 284 and 285, each followed by the empty tile. Keep each map's food schedule intact. The spilled bowl has its own three stages at 1331 through 1333.
+
+The native set lacks `hyper_frl_s1.glb`. Assigning `hyper_sour_rings.glb` to that slot put a lime and peach gummy pair in place of one coral ring. The repacker now fits the neutral third grain master to the first slot and preserves its own golden oval in the third. If the grain master is absent the compact ring remains available. All seven fits preserve UVs, grain textures, normal maps and tile spans. The pack reader checks its 256 MiB limit before converting the read length to the WebGL2 stream size.
+
+Compare all seven at the 53-degree camera angle and 32 pixels per tile. Check the coral ring, violet ring with pink flecks, golden oval, left-open gold crescent, wide green oval, berry arc with a detached lower-left piece and small tilted green oval. The first pass left the crescent thick and the detached piece round. Increasing the hole radius and elongating the fragment improved both silhouettes. The integration test checks projected gaps, material data, tangent frames and the coral slot in the packed GLBs.
+
 ## Combat walk (#610)
 
 The six-frame, 360 ms southbound walk (`acgf301`) swings a broad face between heavy shoulders. In both 3D rigs the authored head and torso turns largely cancel. The shared OpenGL and WebGL2 pose baker adds one sinusoidal sweep per distance-driven stride in `Walk` and `CarryWalk`. Local yaw reaches 17 degrees on each side with 4 degrees of opposite roll and two 3-degree nods. The existing stride clock keeps the motion aligned with the feet across speeds.
@@ -59,4 +67,4 @@ test_gl3d_smoke --studio-models "$STUDIO_PACK_DIR"
 
 ## Validation on the native export set
 
-The compact packs total 19.00 MiB compressed. The studio run replaced 201 of 221 item models. Both sets have 12 ant entries and 127 clips across the six LOD0 models. The studio ant and item packs are 172.3 and 186.5 MiB respectively before gzip. All six LOD1 models have fewer triangles than LOD0. The first Swimmer pass left the tank intact at over 150,000 triangles for the whole ant. Remapping the morph deltas reduced the totals to 16,651 and 10,306.
+The compact packs total 19.00 MiB compressed. The studio run replaced 201 of 221 item models. Both sets have 12 ant entries and 127 clips across the six LOD0 models. The studio ant and item packs are 172.3 and 185.8 MiB respectively before gzip. All six LOD1 models have fewer triangles than LOD0. The first Swimmer pass left the tank intact at over 150,000 triangles for the whole ant. Remapping the morph deltas reduced the totals to 16,651 and 10,306.

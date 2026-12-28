@@ -15,6 +15,60 @@ except ModuleNotFoundError as exc:
 
 
 class StudioPackTests(unittest.TestCase):
+    def test_cereal_never_uses_sour_candy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            names = {"fdfrl1.glb", "fdfrl3.glb", "fdcer1.glb"}
+            (root / "hyper_sour_rings.glb").touch()
+            self.assertEqual(studio.item_targets(root, names), {})
+            oat = root / "hyper_frl_s3.glb"
+            bowl = root / "hyper_cereal_s1.glb"
+            oat.touch()
+            bowl.touch()
+            self.assertEqual(studio.item_targets(root, names), {
+                "fdfrl1.glb": oat, "fdfrl3.glb": oat, "fdcer1.glb": bowl,
+            })
+
+    @unittest.skipUnless(os.getenv("STUDIO_PACK_DIR"), "requires studio repack")
+    def test_cereal_silhouettes(self):
+        import numpy as np
+        from tools.ant_models.glb_decimate import read_accessor
+
+        items = packs.read_pack(Path(os.environ["STUDIO_PACK_DIR"]) / "items_3d.pack")
+        metrics = json.loads(items["item_metrics.json"])["items"]
+        for i in range(1, 8):
+            key = f"fdfrl{i}"
+            with self.subTest(key=key):
+                doc, binary = studio.parse_glb(items[key + ".glb"])
+                self.assertEqual(metrics[key]["chd_id"], 279 + i)
+                self.assertEqual(len(doc["meshes"]), 1)
+                self.assertEqual(doc["nodes"][0]["name"], key)
+                prim = doc["meshes"][0]["primitives"][0]
+                attrs = prim["attributes"]
+                xyz = read_accessor(doc, binary, attrs["POSITION"])
+                normal = read_accessor(doc, binary, attrs["NORMAL"])
+                tangent = read_accessor(doc, binary, attrs["TANGENT"])[:, :3]
+                np.testing.assert_allclose(np.linalg.norm(normal, axis=1), 1, atol=1e-5)
+                np.testing.assert_allclose((normal * tangent).sum(axis=1), 0, atol=1e-5)
+                self.assertIn("normalTexture", doc["materials"][prim["material"]])
+                if i == 1:
+                    rgb = read_accessor(doc, binary, attrs["COLOR_0"]).mean(axis=0)
+                    self.assertGreater(rgb[0], 2 * max(rgb[1:]))
+                    self.assertGreater(metrics[key]["scale"], 1.2)
+                # At the gameplay pitch the whole rings must retain a visible
+                # hole. The two broken variants open towards the left.
+                x, y, z = xyz.T
+                v = .799 * z - .602 * (y - y.max() / 2)
+                if i in (4, 6):
+                    # The diagonal fl06 crumb reaches the midline. Its gap
+                    # is above the center, between the crumb and the arc.
+                    gap = -.045 if i == 6 else 0.
+                    self.assertFalse(np.any((x < 0) & (abs(v - gap) < .026)))
+                    if i == 6:
+                        self.assertTrue(np.any((x < -.15) & (v > .08)))
+                else:
+                    self.assertGreater(np.hypot(x, v).min(), .045)
+
     def test_pickup_export_names(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
