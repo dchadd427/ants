@@ -64,16 +64,17 @@ All five 3D in-world map power-up pickups (`62:pu_comb`, `63:pu_thief`, `64:pu_b
 - **`65:pu_swim` (Swimmer):** Sculpted yellow-silicone and matte dark-rubber scuba mask with brushed-brass trim, translucent aqua dive glass, and collared snorkel (`scale=1.0872, ox=0.5000, oz=0.7145`).
 - **`66:pu_mason` (Fire):** Sculpted fluted golden-lacquer firefighter helmet with dark cloth lining, leather sweatband, brushed-brass hardware, and raised crimson `'A'` front crest (`scale=1.0815, ox=0.5469, oz=0.4590`).
 
-## Solid prop placement (issues #217 & #468)
+## Solid prop placement (#217, #468, #713)
 
-The pack builder fits the original sprite in screen space using X and `Z - kLift * Y`. Its `ox`, `oz` and uniform scale preserve the projection for the atlas. When a tall or angled static prop has a passable drawing anchor south of its solid base — such as Steak Whiz (`377`) at `(32, 5)` or Pizza In A Tube (`389`) at `(2, 28)` on `TREASURE` — the oblique height offset would otherwise push its 3D ground footprint south onto that passable anchor row.
+The pack builder fits sprites in screen space using X and `Z - kLift * Y`. The renderer adds the pack offsets to the layer-2 drawing anchor. The solid cells used for movement can cover only part of the drawing.
 
-`fit_obstacle()` (`src/ants_app/render3d/items_3d.cpp`) preserves 100% natural pack scale and placement for all `Food` items (`fdpmeat1..4`, `fdcornd1..4`, `fdchoc1..4`, `fdskit1..4`, etc.) and all props whose drawing anchor cell is already solid (`sling`, `stick1`, `chicken`, `buglass`, rocks, toys). Only passable-anchor `StaticObject` props with owned solid cells are realigned:
-- If an owned solid rectangle preserves at least 85% of natural scale (0.04-tile inset), the prop fits into that rectangle — placing Steak Whiz (`377`) cleanly inside columns `31-34` on rows `3-4` (`90%` linear scale, clear of passable `(32, 5)` and `(30, 3)`).
-- Otherwise, if the union bounding box of owned solid cells preserves at least 85% of natural scale (0.01-tile inset), the prop clamps minimally into that union — shifting angled L-shaped Pizza In A Tube (`389`) north into columns `0-3` on rows `26-27` at `99.9%` of natural scale without single-rectangle crushing.
-- Partially-solid decorative props (such as `stick2a`, where only the thick eastern knot is solid while the tapered western branch tip is walkable), foliage, and ground decals keep their full natural pack placement.
+On TREASURE, the full swirled cracker (`373`) draws at (29, 5) and Steak Whiz (`377`) at (32, 5). The steak is printed on the can. There is no separate paste pickup at this spot. Sprite 546 starts 70 pixels left and 50 pixels above the anchor and spans 166 pixels. Its nozzle overlaps the right edge of sprite 542 by two pixels at 32 pixels per tile.
 
-With packs installed, `test_gl3d_smoke` verifies all 181 solid placements across the six official maps (`TINY`, `SMALL`, `MEDIUM`, `GAUNTLET`, `TREASURE`, `ISLANDS`), asserting full scale preservation on food and multi-tile props alongside passable-anchor clearance for Steak Whiz and Pizza In A Tube.
+The old rectangle fit shrank the can to 3.92 tiles and centered it on (33, 4), separating it from the cracker. Keeping the pack offsets alone still left both models too narrow because the uniform fit favored height. Both OpenGL and WebGL2 now run `fit_whiz_sprite` once at upload. It restores the two widths from pack metadata and matches the nozzle height using the projected tip of each mesh. The can bypasses rectangle fitting. At full depth the barrel hid workers on row 5, so its depth is capped at 0.4 tile along the camera ray while preserving screen coordinates and shading normals. Depletion, walkable cells and map data are unchanged.
+
+`fit_obstacle` retains natural placement for food and solid anchors. For other static objects with passable anchors it tries an owned solid rectangle with a 0.04-tile inset, then the union bounds with a 0.01-tile inset. Each requires at least 85% of pack scale. The two other passable anchors with solid cells on TREASURE retain their existing behavior. Pizza In A Tube (`389`) fits its angled union and `stick2a` keeps its overhanging branch.
+
+With packs installed, `test_gl3d_smoke` verifies 181 solid placements across six official maps, including the projected nozzle, cracker edge and pizza tube clearance. Use `--dump-screenshots` to capture `treasure_top.png` without ants and `steakwhiz_verify.png` with workers on neighboring walkable cells.
 
 ## Building locally
 

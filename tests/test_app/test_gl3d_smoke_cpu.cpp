@@ -612,6 +612,7 @@ void gl3d_smoke::run_cpu_tests(const std::string& models_dir) {
                         ASSERT_TRUE(pack.items_pack().read_entry(m->id + ".glb", data, bytes));
                         BakedGltfCpu cpu;
                         ASSERT_TRUE(bake_glb_cpu(data, bytes, false, cpu));
+                        fit_whiz_sprite(cpu, *m);
                         const auto& anchor_cell = world.cells[static_cast<size_t>(r) * world.width + static_cast<size_t>(c)];
                         ants::app::SceneStructure obj{};
                         obj.kind = anchor_cell.is_food ? ants::app::SceneStructureKind::Food : ants::app::SceneStructureKind::StaticObject;
@@ -645,7 +646,20 @@ void gl3d_smoke::run_cpu_tests(const std::string& models_dir) {
                         }
                         if (tile.tile_index == 377u) {
                             ASSERT_TRUE(c == 32u && r == 5u && (lvl.get_cell_layer1(c, r).flags & 1u) == 0u);
-                            ASSERT_TRUE(west > 31.0f && east < 35.0f && east - west > 3.8f && north > 3.0f && south < 5.0f);
+                            ASSERT_EQ(scale, m->scale);
+                            ASSERT_EQ(z, 5.0f + m->oz);
+                            ASSERT_TRUE(cpu.size[1] * scale <= 0.401f);
+                            // Sprite 546 spans [-70,96) px from the drawing anchor.
+                            ASSERT_NEAR(west, 32.0f - 70.0f / 32.0f, 0.01f);
+                            ASSERT_NEAR(east, 35.0f, 0.01f);
+                            const auto tip = std::min_element(cpu.vertices.begin(), cpu.vertices.end(),
+                                [](const auto& a, const auto& b) { return a.px < b.px; });
+                            ASSERT_TRUE(tip != cpu.vertices.end());
+                            const float tip_y = z + scale * (tip->pz - kLift * (tip->py - cpu.bbox_min[1]));
+                            ASSERT_NEAR(tip_y, 5.0f - 10.0f / 32.0f, 0.16f);
+                        } else if (tile.tile_index == 373u && c == 29u && r == 5u) {
+                            ASSERT_NEAR(east, 29.0f + 28.0f / 32.0f, 0.01f);
+                            ASSERT_EQ(z, 5.0f + m->oz);
                         } else if (tile.tile_index == 389u) {
                             ASSERT_TRUE(c == 2u && r == 28u && (lvl.get_cell_layer1(c, r).flags & 1u) == 0u);
                             ASSERT_TRUE(scale >= 0.95f * m->scale && west > 0.0f && east < 4.0f && north > 26.0f && south < 28.0f);
