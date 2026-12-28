@@ -84,6 +84,28 @@ Mat4 mat4_from_trs(const float t[3], const float q[4], const float s[3]) noexcep
     return out;
 }
 
+// #610: both rigs counter-turn the head against the shoulders, nearly cancelling
+// world yaw. Add one sweep per distance-driven stride and a nod on each footfall.
+Mat4 combat_strut(float phase, bool studio) noexcept {
+    constexpr float rad = 0.01745329252f;
+    const float swing = std::sin(phase * 360.0f * rad);
+    const float yaw = 17.0f * rad * swing;
+    const float roll = -4.0f * rad * swing;
+    // Lift the Studio gaze toward the oblique camera. Compact already looks up.
+    const float pitch = rad * (3.0f * (1.0f - swing * swing) - (studio ? 18.0f : 0.0f));
+    Mat4 turn, lean, nod;
+    turn.m[0] = turn.m[10] = std::cos(yaw);
+    turn.m[8] = std::sin(yaw);
+    turn.m[2] = -turn.m[8];
+    lean.m[0] = lean.m[5] = std::cos(roll);
+    lean.m[1] = std::sin(roll);
+    lean.m[4] = -lean.m[1];
+    nod.m[5] = nod.m[10] = std::cos(pitch);
+    nod.m[6] = std::sin(pitch);
+    nod.m[9] = -nod.m[6];
+    return mat4_mul(turn, mat4_mul(lean, nod));
+}
+
 void quat_slerp(const float a[4], const float b[4], float u, float out[4]) noexcept {
     float bx = b[0], by = b[1], bz = b[2], bw = b[3];
     float dot = a[0] * bx + a[1] * by + a[2] * bz + a[3] * bw;
@@ -374,8 +396,16 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
     // 1. Extract node hierarchy and topological evaluation order (parents before children).
     std::vector<NodeRest> rest(node_count);
     int32_t root_bone_idx = -1;
+    uint32_t combat_head = node_count;
+    uint32_t head_group = node_count;
+    bool compact_combat = false;
     for (uint32_t i = 0; i < node_count; ++i) {
         const cgltf_node& cn = data->nodes[i];
+        const std::string_view name = cn.name ? cn.name : "";
+        if (name == "ant_combat") compact_combat = true;
+        if (name == "head_group") head_group = i;
+        if (name == "Neck pivot" && cn.parent && cn.parent->name &&
+            std::strcmp(cn.parent->name, "Combat neck seat") == 0) combat_head = i;
         if (cn.parent != nullptr) {
             const ptrdiff_t pid = cn.parent - data->nodes;
             if (pid >= 0 && static_cast<uint32_t>(pid) < node_count) {
@@ -394,6 +424,7 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             root_bone_idx = static_cast<int32_t>(i);
         }
     }
+    if (compact_combat) combat_head = head_group;
     if (root_bone_idx < 0) {
         if (data->scenes_count > 0 && data->scenes[0].nodes_count > 0 && data->scenes[0].nodes[0] != nullptr) {
             const ptrdiff_t rid = data->scenes[0].nodes[0] - data->nodes;
@@ -1148,6 +1179,8 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
     for (const PreparedClip& pc : prepared) {
         out.clips.push_back(pc.meta);
         const uint32_t frames = pc.meta.frame_count;
+        const bool strut = combat_head < node_count &&
+            (pc.meta.key_lower == "walk" || pc.meta.key_lower == "carrywalk");
         for (uint32_t fi = 0; fi < frames; ++fi) {
             const float u = (frames > 1u) ? (static_cast<float>(fi) / static_cast<float>(frames - 1u)) : 0.0f;
             const float sample_t = u * pc.meta.duration;
@@ -1185,9 +1218,11 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                 rt.t[2] = rest[static_cast<uint32_t>(root_bone_idx)].t[2];
             }
             for (uint32_t ni : node_order) {
-                const Mat4 local = (!frame_trs[ni].overridden && rest[ni].has_matrix)
+                Mat4 local = (!frame_trs[ni].overridden && rest[ni].has_matrix)
                     ? rest[ni].matrix
                     : mat4_from_trs(frame_trs[ni].t, frame_trs[ni].r, frame_trs[ni].s);
+                // Keep the neck anchor fixed and propagate to all children, including blink hinges.
+                if (strut && ni == combat_head) local = mat4_mul(local, combat_strut(u, !compact_combat));
                 frame_world[ni] = (rest[ni].parent >= 0)
                     ? mat4_mul(frame_world[static_cast<uint32_t>(rest[ni].parent)], local)
                     : local;

@@ -446,6 +446,40 @@ void gl3d_smoke::run_cpu_tests(const std::string& models_dir) {
     } TEST_END();
 
     if (!models_dir.empty()) {
+        TEST_CASE("#610 Combat swings its face both ways per stride at both LODs") {
+            using namespace ants::app::render3d;
+            ModelPackBundle pack;
+            ASSERT_TRUE(pack.load_from_dir(models_dir, false, nullptr));
+            for (const char* name : {"ant_combat_lod0.glb", "ant_combat_lod1.glb"}) {
+                const uint8_t* data = nullptr;
+                size_t bytes = 0u;
+                ASSERT_TRUE(pack.ants_pack().read_entry(name, data, bytes));
+                BakedGltfCpu ant;
+                ASSERT_TRUE(bake_glb_cpu(data, bytes, true, ant));
+                // Track the horizontal hinge axis in model space, independent of rig node numbering.
+                std::set<uint32_t> lids;
+                for (const auto& v : ant.vertices) {
+                    if ((v.flags & kRigidFlagEyelid) != 0u) lids.insert(v.node_idx);
+                }
+                ASSERT_EQ(lids.size(), 2u);
+                ASSERT_GT(ant.eyelid_closed_angle, 0.1f);
+                for (const char* key : {"walk", "carrywalk"}) {
+                    const auto* clip = ant.find_clip(key);
+                    ASSERT_TRUE(clip && clip->frame_count >= 5u);
+                    for (uint32_t lid : lids) {
+                        const auto yaw = [&](uint32_t quarter) {
+                            const auto row = clip->start_row + ((clip->frame_count - 1u) * quarter + 2u) / 4u;
+                            const auto* m = ant.pose_rgba32f.data() + (row * ant.node_count + lid) * 12u;
+                            return std::atan2(-m[8], m[0]);
+                        };
+                        ASSERT_GT(yaw(1u) - yaw(0u), 0.16f);
+                        ASSERT_GT(yaw(0u) - yaw(3u), 0.16f);
+                        ASSERT_NEAR(yaw(4u), yaw(0u), 0.001f);
+                    }
+                }
+            }
+        } TEST_END();
+
         TEST_CASE("Issue #697: all four bottle caps stay open through the Thief dive and exit") {
             using namespace ants::app::render3d;
             ModelPackBundle pack;
