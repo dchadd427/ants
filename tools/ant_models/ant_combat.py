@@ -15,7 +15,7 @@ armor and real sculpted hardware detail:
   muscular ape arms with riveted gauntlets and dark clawed fists, short tucked
   smooth flowing dark muscular legs (zero knee glitches) grounded at Y = 0.0,
   and a compact tucked 3-step gaster
-- Crossed leather straps, four belt pouches and two shoulder pockets
+- Crossed leather straps, three clasped pockets along each front and rear diagonal
 - Signature hot-magenta (`bomb_charge`) Rambo cloth strip wrapped snugly around
   the RIGHT (-X) upper arm with a tied outer knot and twin fluttering V-tails
 
@@ -468,17 +468,18 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
             ellipsoid(0.040, 0.036, 0.034, u_segs=14, v_segs=10, name="mandible_socket", material="chitin_dark")
             .translate(0.092, hy - 0.114, hz + 0.112),
         )
-    # Close-together #1 Fat Crusher lobster-claw mandibles (fat bulbous dome curving horizontally inward to a subtle point!).
+    # Broad roots sweep low, then turn up into separated cutting tips.
     jaw_pts = [
         (0.092, hy - 0.114, hz + 0.114),
-        (0.100, hy - 0.132, hz + 0.164),
-        (0.074, hy - 0.148, hz + 0.200),
-        (0.038, hy - 0.154, hz + 0.212),
-        (0.018, hy - 0.154, hz + 0.210),
+        (0.115, hy - 0.144, hz + 0.183),
+        (0.094, hy - 0.168, hz + 0.247),
+        (0.049, hy - 0.165, hz + 0.282),
+        (0.012, hy - 0.142, hz + 0.299),
     ]
-    jaw_rads = [(0.036, 0.038), (0.050, 0.048), (0.040, 0.038), (0.023, 0.021), (0.0085, 0.0080)]
+    jaw_rads = [(0.040, 0.041), (0.057, 0.054), (0.046, 0.044), (0.025, 0.022), (0.004, 0.004)]
     if lod == "lod1":
-        jaw_pts, jaw_rads = [jaw_pts[0], jaw_pts[2], jaw_pts[4]], [jaw_rads[0], jaw_rads[2], jaw_rads[4]]
+        jaw_pts.pop(3)
+        jaw_rads.pop(3)
     jaw = curved_tube(
         jaw_pts, jaw_rads, samples_per_seg=4, radial_segs=16, cap_rings=4,
         name="mandible_claw", material="chitin_dark",
@@ -486,9 +487,9 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
     scene.add_mirrored("mandibles", jaw)
     if lod != "lod1":
         for t_idx, (tx, ty, tz, rx, ry, rz, yaw_deg) in enumerate((
-            (0.062, hy - 0.116, hz + 0.172, 0.015, 0.014, 0.014, 24.0),
-            (0.046, hy - 0.127, hz + 0.194, 0.014, 0.013, 0.014, 10.0),
-            (0.030, hy - 0.137, hz + 0.207, 0.012, 0.011, 0.012, -8.0),
+            (0.069, hy - 0.124, hz + 0.197, 0.015, 0.014, 0.014, 24.0),
+            (0.056, hy - 0.140, hz + 0.239, 0.014, 0.013, 0.014, 10.0),
+            (0.041, hy - 0.151, hz + 0.270, 0.012, 0.011, 0.012, -8.0),
         )):
             tooth = (
                 superellipsoid(rx, ry, rz, e1=0.68, e2=0.72, u_segs=12, v_segs=8, name=f"mandible_tooth_{t_idx}", material="fuse_white")
@@ -520,8 +521,8 @@ def _build_head(scene: SceneBuilder, blink: float) -> None:
     head = SceneBuilder(name="combat_head")
     _sculpt_head(head, blink)
     head.translate_all(-HEAD_CENTER[0], -HEAD_CENTER[1], -HEAD_CENTER[2])
-    head.scale_all(HEAD_SCALE)
-    head.translate_all(*HEAD_CENTER)
+    head.scale_all(HEAD_SCALE, HEAD_SCALE, 0.84 * HEAD_SCALE)
+    head.translate_all(0, HEAD_CENTER[1], HEAD_CENTER[2] - 0.025)
     scene.merge_from(head)
 
 
@@ -737,24 +738,29 @@ def harness_parts(studio=False, low=False):
         part = rounded_box(
             *size, bevel=bevel, segs=1, name=name, material="gear_gold_metal" if metal else "prop_brown"
         )
+        if low and not studio and name.startswith(("pouch_flap_", "pouch_stud_")):
+            # Only the outward face of the trim is needed on the low-poly bag.
+            part = MeshPart(name, part.material, part.positions[:4], part.normals[:4],
+                            part.indices[:6], uvs=part.uvs[:4])
         add(part.translate(*offset).transform(frame), finish)
 
-    def pouch(label, seat, normal, scale):
+    def pouch(label, seat, normal, uphill):
         out = _normalize(np.array(normal, dtype=float))
-        across = _normalize(np.cross([0, 1, 0], out))
+        across = _normalize(np.cross(uphill, out))
         frame = _frame(seat, across, np.cross(out, across), out)
-        frame[:3, :3] *= scale
+        frame[:3, :3] *= [1.16, 1.03 if studio else 0.94, 1.14]
         box("tactical_pouch_" + label, "pouch", (0.136, 0.124, 0.074), frame, (0, 0, 0.028))
-        box("pouch_flap_" + label, "flap", (0.140, 0.069, 0.032), frame, (0, 0.030, 0.064))
+        flat = low and not studio
+        box("pouch_flap_" + label, "flap", (0.140, 0.069, 0.032), frame, (0, 0.030, 0.050 if flat else 0.064))
         if studio or not low:
             box("pouch_seam_" + label, "saddle_stitch", (0.114, 0.005, 0.005), frame, (0, 0.005, 0.080))
             box("pouch_tab_" + label, "leather_goggle", (0.036, 0.065, 0.012), frame, (0, -0.013, 0.083))
         box(
             "pouch_stud_" + label,
             "brushed_brass",
-            (0.022, 0.021, 0.009),
+            (0.035, 0.029, 0.012),
             frame,
-            (0, -0.024, 0.093 if studio or not low else 0.068),
+            (0, -0.024, 0.061 if flat else 0.093),
         )
 
     # Each half-loop goes from one hip over the opposite shoulder to the same hip.
@@ -806,8 +812,27 @@ def harness_parts(studio=False, low=False):
             ),
             "webbing",
         )
-        seat = [sign * 0.227, 0.793, 0.192] if studio else [sign * 0.265, 0.905, 0.046]
-        pouch(f"shoulder_{side}", seat, [sign * 0.62, 0.74, 0.74], 0.79)
+        # Follow the pitch of each strap. Sample the same curve at both LODs
+        # so the clasps stay put when the ribbon switches tessellation.
+        curve = catmull_rom_spline(controls * [sign, 1, 1], samples_per_seg=10)
+        front = (28, 37, 47) if studio else (28, 43, 51)
+        for run, indices in (("front", front), ("back", (73, 64, 55) if studio else (73, 65, 57))):
+            for slot, i in enumerate(indices):
+                seat = curve[i]
+                out = (seat - [0, 0.61, -0.026]) * [0.58, 1.5, 1]
+                uphill = curve[i + 1] - curve[i - 1]
+                if run == "back":
+                    uphill = -uphill
+                if not studio and run == "front" and slot == 1:
+                    seat = np.array([sign * 0.316, 0.922, 0.109])
+                    out = np.array([0.24 * sign, 0.95, 0.20])
+                    uphill = np.array([0, 1, -1])
+                if studio and run == "front":
+                    # Keep the lowest pocket below the swept jaw and stagger
+                    # the other two through the turn at the shoulder.
+                    seat = np.array([(0.19, 0.565, 0.255), (0.269, 0.762, 0.215),
+                                     (0.257, 0.855, 0.043)][slot]) * [sign, 1, 1]
+                pouch(f"{run}_{side}_{slot}", seat, out, uphill)
 
     angle = np.linspace(0, 2 * np.pi, 16 if low else 48, endpoint=False)
     rx, rz = (0.337, 0.275) if studio else (0.342, 0.325)
@@ -826,9 +851,6 @@ def harness_parts(studio=False, low=False):
         ),
         "webbing",
     )
-    for x in (-1, 1):
-        for z in (-1, 1):
-            pouch(f"waist_{x}_{z}", [x * 0.548 * rx, waist, z * 0.847 * rz - 0.026], [x * 0.52, 0, z * 0.855], 1)
     for label, pos, sign in (("front", [0, waist, rz - 0.006], 1), ("back", [0, 0.598, -0.378], -1)):
         frame = _frame(pos, np.array([sign, 0, 0]), np.array([0, 1, 0]), np.array([0, 0, sign]))
         if sign < 0:

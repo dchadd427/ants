@@ -200,6 +200,31 @@ def belt(ant, pickup, *, low=False):
 
     names = [n["name"] for n in doc["nodes"]]
     _brawler(doc, binary, names)
+    # Compress the entire face about its rear edge under the animated pivot.
+    # The feelers, eyes and lid hinges share the same depth correction.
+    face = doc["nodes"][names.index("Move_face")]
+    doc["nodes"].append({
+        "name": "Compact face",
+        "children": face["children"],
+        "translation": [0, 0, 0.0096],
+        "scale": [1, 1, 0.84],
+    })
+    face["children"] = [len(doc["nodes"]) - 1]
+    names.append("Compact face")
+
+    def hook(v):
+        x, y, z = v.T
+        reach = np.clip((z - 0.36) / 0.16, 0, 1)
+        bend = 4 * reach * (1 - reach)
+        return np.column_stack((
+            0.03 + (x - 0.03) * (1 + 0.22 * bend - 0.28 * reach**4),
+            y + (y - 0.64) * 0.22 * bend - 0.032 * bend,
+            z + 0.148 * reach**1.7,
+        ))
+
+    for jaw in ("Mandible.L", "Mandible.R"):
+        for primitive in rig._prims(doc, jaw):
+            rig._deform(doc, binary, primitive, hook)
     if __package__:
         from .ant_combat import harness_parts
         from .mesh_core import merge_parts

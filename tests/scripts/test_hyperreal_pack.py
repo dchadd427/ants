@@ -187,6 +187,23 @@ class StudioPackTests(unittest.TestCase):
             # Keep both straps and the belt on the same rigid torso transform.
             nodes = doc["nodes"]
             names = [n["name"] for n in nodes]
+            # Eyes, feelers and jaws must follow the shortened skull through the nod.
+            face = nodes[names.index("Compact face")]
+            self.assertIn(names.index("Compact face"), nodes[names.index("Move_face")]["children"])
+            for child in ("Combat continuous shell", "Move_lookL", "Move_lookR",
+                          "Move_feel_left", "Move_feel_right", "Move_jawL", "Move_jawR",
+                          "eyelid_combat_0", "eyelid_combat_1"):
+                self.assertIn(names.index(child), face["children"])
+
+            def tip(name):
+                mesh = doc["meshes"][nodes[names.index(name)]["mesh"]]
+                return max(read_accessor(doc, buf, p["attributes"]["POSITION"])[:, 2].max()
+                           for p in mesh["primitives"])
+
+            depth = face["scale"][2]
+            self.assertLess(depth, 1)
+            for jaw in ("Mandible.L", "Mandible.R"):
+                self.assertGreater(depth * (tip(jaw) - tip("Combat continuous shell")), .10)
             parent = names.index("Move_gear_bandolier")
             self.assertIn(parent, nodes[names.index("Move_body")]["children"])
             self.assertIn(names.index("Body_gear_bandolier"), nodes[parent]["children"])

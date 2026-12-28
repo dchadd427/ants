@@ -58,33 +58,38 @@ The repacker stamps three sizes of air pocket into the existing grain plates at 
 
 ## Combat pickup belt and Steak Whiz tip (#716, #713)
 
-The 1998 Combat sprites show a low head between heavy shoulders. The earlier
-pickup wrap lost the shoulder loops. Restoring the old cloth left a thin waist
-and small gold pockets. Option A replaces both versions with two swept leather
-straps crossing on the chest and back, four waist pouches, two shoulder pockets
-and a brass buckle. The ground pickup stays unchanged.
+The 1998 Combat sprites show diagonal rows of pockets. The first brawler
+pass put four bags at the waist and one on each shoulder, leaving the leather
+straps mostly bare at 53 degrees. Each strap now has three clasped pouches
+on the chest and three on the back. The waist keeps its belt and brass buckle.
+The pickup, barrel chest, hunched stance and #610 nod are unchanged.
 
-`ant_combat.harness_parts` builds the same design in both torso frames. Compact
-uses a dyed cloth plate and preserves the dye through the occlusion bake.
-Studio uses the pickup's material maps after simplification. Bind the gear to
-the rigid torso parent. Fit the Studio straps against the swept skull, collar,
-thorax and shoulders, translating each pocket as a unit. Keep the collar smooth
-and roll the upper back toward the head without rotating the gaze pivot.
+`ant_combat.harness_parts` samples the same curves at both detail levels.
+Keep the Studio bags rigid during contact fitting and use the pickup's leather,
+stitch and brass maps. The first layout crowded the shoulder turn. Staggering
+the bags clears the swept jaw. On compact, the middle bag sits higher to
+clear the head and the arm band during Drown. Low detail keeps solid bags
+and draws only the outward flap and clasp faces to stay under 3,600 triangles.
+
+Both rigs shorten face depth by 16 percent. Studio groups the eyes, lids,
+feelers, shell and jaws below the animated face and extends the hooked tips
+from their existing roots. Compact reshapes the jaw curves and moves the
+teeth with them before scaling the whole head.
 
 For both LODs, compare front, profile, rear and 53-degree gameplay views.
-Check triangles at keys and midpoints of all 19 clips. Earlier fits grazed the
+Check triangles at keys and quarter intervals of all 19 clips. Earlier fits grazed the
 compact forearm and head, the tucked arms in Enter and Hatch, and the knees
 during Drown. The wider arm seats, raised shoulder pockets and reduced dive
 tuck clear those poses. Retain extra samples on the compact shoulder curves
 to keep the low-detail chords outside the shell. Verify the #610 walking
 sweep separately with the GL smoke tests.
 
-The Option A pass cleared the sampled triangles on both LODs in Studio, compact
+The diagonal rows cleared the sampled poses on both LODs in Studio, compact
 and low-poly web. GL smoke passed on all three. Use normal pack discovery for
 web. The Studio flag expects skinned meshes, and the native showcase pack test
 expects more than 16 materials on Fire and Bomber. Neither condition applies to
 the low-poly preset. The 256 MiB VFX check passes with the web preset. The
-compact preset exceeded it before and after the sculpt (262.9 and 262.7 MiB).
+compact preset exceeded it before and after this pass (262.7 and 262.9 MiB).
 The native fog visibility assertion also failed with both Combat versions.
 
 Only the Ivory primitive changes on Steak Whiz. Four slots cut through a tapered rim into a hollow bore on the original nozzle axis. Keep the socket and outlet at local X coordinates -0.427 and -0.485. Keep the map anchor, width and rotation in the existing shared placement code. Applying these details after simplification protects the thin lip at the item triangle budget.
@@ -93,7 +98,7 @@ Only the Ivory primitive changes on Steak Whiz. Four slots cut through a tapered
 
 The six-frame, 360 ms southbound walk (`acgf301`) swings a broad face between heavy shoulders. In both 3D rigs the authored head and torso turns largely cancel. The shared OpenGL and WebGL2 pose baker adds one sinusoidal sweep per distance-driven stride in `Walk` and `CarryWalk`. Local yaw reaches 17 degrees on each side with 4 degrees of opposite roll and two 3-degree nods. The existing stride clock keeps the motion aligned with the feet across speeds.
 
-The compact rig uses `head_group`. Studio uses `Neck pivot` under `Combat neck seat`. At the 53-degree camera angle the crown hid the eyes, so Studio raises the walking gaze 18 degrees before the nod. The neck stays anchored and the jaw, antennae and eyelid hinges follow. Idle, attack, death and blink retain their original clips. Changing the crown profile or jaw width would require mesh work. No repack is needed.
+The compact rig uses `head_group`. Studio uses `Neck pivot` under `Combat neck seat`. At the 53-degree camera angle the crown hid the eyes, so Studio raises the walking gaze 18 degrees before the nod. The neck stays anchored and the jaw, antennae and eyelid hinges follow. Idle, attack, death and blink retain their original clips. Repack both detail levels after changing the head mesh.
 
 The #610 smoke case checks both eyelid axes at opposite quarter strides and the loop seam for both walking clips and both LODs. Run it with each pack set.
 

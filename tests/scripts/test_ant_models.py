@@ -2020,9 +2020,10 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
         pouch_bodies = [p for name, p in c_parts.items() if name.startswith("tactical_pouch_")]
         pouch_flaps = [p for name, p in c_parts.items() if name.startswith("pouch_flap_")]
         pouch_seams = [p for name, p in c_parts.items() if name.startswith("pouch_seam_")]
-        self.assertEqual(sum("waist_" in p.name for p in pouch_bodies), 4)
-        self.assertEqual(sum("shoulder_" in p.name for p in pouch_bodies), 2)
-        self.assertEqual(len(pouch_bodies), 6)
+        self.assertEqual({p.name for p in pouch_bodies}, {
+            f"tactical_pouch_{run}_{side}_{slot}"
+            for run in ("front", "back") for side in range(2) for slot in range(3)
+        })
         self.assertEqual(combat_lod0.node_parents["gear_bandolier"], "upper_body")
         self.assertEqual(len(pouch_flaps), len(pouch_bodies), "combat lod0 pouches missing top flaps")
         self.assertEqual(len(pouch_seams), len(pouch_bodies), "combat lod0 pouches missing seam creases")
