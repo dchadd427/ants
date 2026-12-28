@@ -769,30 +769,35 @@ def harness_parts(studio=False, low=False):
         )
 
     # Each half-loop goes from one hip over the opposite shoulder to the same hip.
-    top = 0.895 if studio else 0.922
-    controls = np.array(
-        [
+    if studio:
+        # Bridge the neck crease around the swept jaw and shoulder caps.
+        controls = np.array([
             [-0.213, 0.463, 0.163],
             [-0.136, 0.524, 0.238],
-            [0, 0.596, 0.272],
-            [0.166, 0.708, 0.244],
-            [0.254, 0.812, 0.154],
-            [0.257, top, -0.018],
-            [0.237, 0.824, -0.207],
-            [0.154, 0.721, -0.299],
-            [0, 0.598, -0.335],
-            [-0.149, 0.510, -0.282],
+            [0, 0.556, 0.313],
+            [0.197, 0.589, 0.302],
+            [0.382, 0.744, 0.249],
+            [0.298, 0.902, 0.031],
+            [0.256, 0.863, -0.171],
+            [0.172, 0.738, -0.296],
+            [0, 0.598, -0.303],
+            [-0.149, 0.510, -0.254],
             [-0.219, 0.462, -0.205],
-        ]
-    )
-    if studio:
-        controls[5:10, 2] += [0, 0.042, 0.052, 0.032, 0.028]
-        controls[5:8, 1] -= [0.047, 0.03, 0.024]
+        ])
     else:
-        controls[:4, 2] += [0.041, 0.021, -0.013, 0.014]
-        controls[2:4, 1] -= [0.043, 0.055]
-        controls[3:5, 0] += [0.039, 0.027]
-        controls[6:, 2] -= [0.030, 0.023, 0, 0.034, 0.049]
+        controls = np.array([
+            [-0.213, 0.463, 0.204],
+            [-0.136, 0.524, 0.259],
+            [0, 0.553, 0.259],
+            [0.205, 0.653, 0.258],
+            [0.310, 0.916, 0.124],
+            [0.279, 0.942, -0.042],
+            [0.237, 0.824, -0.237],
+            [0.154, 0.721, -0.322],
+            [0, 0.598, -0.335],
+            [-0.149, 0.510, -0.316],
+            [-0.219, 0.462, -0.254],
+        ])
     for side in range(2):
         sign = 1 - 2 * side
         pts = catmull_rom_spline(controls * [sign, 1, 1], samples_per_seg=2 if low else 5)
@@ -820,23 +825,17 @@ def harness_parts(studio=False, low=False):
         # Follow the pitch of each strap. Sample the same curve at both LODs
         # so the clasps stay put when the ribbon switches tessellation.
         curve = catmull_rom_spline(controls * [sign, 1, 1], samples_per_seg=10)
-        front = (28, 37, 47) if studio else (28, 43, 51)
-        for run, indices in (("front", front), ("back", (73, 64, 55) if studio else (73, 65, 57))):
+        front = (30, 40, 50) if studio else (28, 40, 50)
+        for run, indices in (("front", front), ("back", (74, 66, 58) if studio else (74, 65, 57))):
             for slot, i in enumerate(indices):
                 seat = curve[i]
                 out = (seat - [0, 0.61, -0.026]) * [0.58, 1.5, 1]
                 uphill = curve[i + 1] - curve[i - 1]
                 if run == "back":
                     uphill = -uphill
-                if not studio and run == "front" and slot == 1:
-                    seat = np.array([sign * 0.316, 0.922, 0.109])
-                    out = np.array([0.24 * sign, 0.95, 0.20])
-                    uphill = np.array([0, 1, -1])
-                if studio and run == "front":
-                    # Keep the lowest pocket below the swept jaw and stagger
-                    # the other two through the turn at the shoulder.
-                    seat = np.array([(0.19, 0.565, 0.255), (0.269, 0.762, 0.215),
-                                     (0.257, 0.855, 0.043)][slot]) * [sign, 1, 1]
+                # Use the ribbon surface normal perpendicular to the path.
+                tangent = _normalize(uphill)
+                out -= np.dot(out, tangent) * tangent
                 pouch(f"{run}_{side}_{slot}", seat, out, uphill)
 
     angle = np.linspace(0, 2 * np.pi, 16 if low else 48, endpoint=False)

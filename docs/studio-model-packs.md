@@ -77,16 +77,21 @@ head clears the shoulder bags in Stunned. A 23-degree Studio lift caught
 the left jaw during Attack. The 18-degree seat lifts the eyes while leaving
 room for the hooked tips.
 
-For the daylight comparison, use the same packed Idle frame and change
-only the leather color factors. Compare front, 53-degree game camera,
-profile and back against the original sprites. The WebGL review uses
+For the daylight comparison, use the same Idle frame from the packed
+39c4670ed gold model and the draped model. Compare front, 53-degree game
+camera, profile and back against the original sprites. The WebGL review uses
 the daylight showcase sun, fill, sky and rim palette over a grass backdrop.
 
 `ant_combat.harness_parts` samples the same curves at both detail levels.
-Keep the Studio bags rigid during contact fitting and use the pickup's leather,
-stitch and brass maps. The first layout crowded the shoulder turn. Staggering
-the bags clears the swept jaw. On compact, the middle bag sits higher to
-clear the head and the arm band during Drown. Low detail keeps solid bags
+Fixed front pouch positions let the webbing disappear into the shoulder
+crease. Each rig now bridges the crease with a smoother curve. Seat the
+bags along that curve and project the outward normal perpendicular to its
+tangent, as for the ribbon. Keep the Studio bags rigid during contact fitting.
+The first Studio curve caught the jaw in Attack and a lower placement
+caught the arm band in Harvest. The middle seat now sits farther out and
+higher. Compact uses a higher turn to clear the arm band in Drown and
+spaces the lower rear bags to clear their square low-detail corners.
+Low detail keeps solid bags
 and draws only the outward flap and clasp faces to stay under 3,600 triangles.
 
 Both rigs shorten face depth by 16 percent. Studio groups the eyes, lids,
