@@ -127,9 +127,9 @@ struct CommanderParams {
     uint32_t midfield_rate_percent{50};     // a midfield pile goes first while its points per trip are at least this % of the best home pile's
     // Phase 24.1: a shut enemy-hill lock keeps its Fire Ant. 0 plays Phase 24.
     uint32_t torch_relight_ticks{1200};     // the Fire Ant stands by a shut lock from this long before its first wall goes out, 0 never
-    // Phase 25 (#711): hole rings kept alive (commander_ring.cpp). ring_keep=0 with ally_ring=0 plays Phase 24.1.
+    // Phase 25 (#711): hole rings kept alive (commander_ring.cpp). ring_keep=0 with ring_lock=0 and ally_ring=0 plays Phase 24.1.
     uint32_t ring_keep{1};                  // put out and re-light our hole ring's (and a shut lock's) dying walls: 1 2v2, 2 duels too
-    uint32_t ring_refresh_ticks{600};       // a kept wall with this little life left is put out and lit again at once, 0 never
+    uint32_t ring_refresh_ticks{600};       // a kept wall with this little life left is put out and lit again at once, 0 never (max 3000)
     uint32_t ring_clear{4};                 // ... only with no enemy ant this close to that wall
     uint32_t ring_lock{1};                  // refresh a shut enemy-hill lock's dying walls the same way: 1 2v2, 2 duels too
     uint32_t ring_thefts{4};                // our (the ally's) hole ring is kept only after this many thefts at that hole, 0 at once

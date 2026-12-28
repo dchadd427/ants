@@ -94,7 +94,7 @@ void run_commander_p25_tests() {
         std::string err;
         ASSERT_TRUE(set_commander_param(q, "ring_keep", 0, err) && q.ring_keep == 0);
         ASSERT_TRUE(set_commander_param(q, "ring_keep", 2, err) && !set_commander_param(q, "ring_keep", 3, err));
-        ASSERT_TRUE(set_commander_param(q, "ring_refresh_ticks", 3600, err) && !set_commander_param(q, "ring_refresh_ticks", 3601, err));
+        ASSERT_TRUE(set_commander_param(q, "ring_refresh_ticks", 3000, err) && !set_commander_param(q, "ring_refresh_ticks", 3001, err));
         ASSERT_TRUE(set_commander_param(q, "ring_clear", 20, err) && !set_commander_param(q, "ring_clear", 21, err));
         ASSERT_TRUE(set_commander_param(q, "ally_ring", 0, err) && !set_commander_param(q, "ally_ring", 2, err));
         ASSERT_TRUE(set_commander_param(q, "ally_ring_far", 60, err) && !set_commander_param(q, "ally_ring_far", 61, err));
@@ -260,10 +260,11 @@ void run_commander_p25_tests() {
     } TEST_END();
 
     TEST_CASE("Commander P25.6 ring_keep 0 and ally_ring 0 play Phase 24.1 bit for bit") {
-        // The 2v2 own-ring scene and the ally-ring scene: every Phase 25 knob at 0 never puts a wall out, never lights a
+        // The 2v2 own-ring scene and the ally-ring scene: all seven Phase 25 knobs at 0 never puts a wall out, never lights a
         // ring wall of its own accord and never plans the ally's ring. (The arena checks the hashes of whole matches.)
         HomeScene s(true, 900);
-        Rig rig(s.sim, 0, Level::Hard, p25_commander({{"ring_keep", 0}, {"ring_lock", 0}, {"ally_ring", 0}, {"ring_thefts", 0}}), 1, 1);
+        Rig rig(s.sim, 0, Level::Hard, p25_commander({{"ring_keep", 0}, {"ring_refresh_ticks", 0}, {"ring_clear", 0}, {"ring_lock", 0}, {"ring_thefts", 0},
+                                                      {"ally_ring", 0}, {"ally_ring_far", 0}}), 1, 1);
         rig.run(1400);
         const auto& stats = rig.as<CommanderBot>().stats();
         ASSERT_TRUE(stats.ring_refreshes == 0 && stats.ring_lights == 0 && stats.ally_ring_plans == 0);
@@ -272,6 +273,89 @@ void run_commander_p25_tests() {
             // No order ever named a ring wall while it burned (a put-out).
             if (c.type != CommandType::GroupSpecial) continue;
             ASSERT_TRUE(!(TileCoord{c.tile_x, c.tile_y} == s.ring[0] && sent.first < 899));
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P25.8 A Fire Ant standing on an open wall of the ally's ring steps aside and lights all three") {
+        // Seat 2 (south) keeps seat 0's hill (north). Its Fire Ant stands on ring[1], which is open with ring[0] and
+        // ring[2] (both burned once, so the ally's ring is wanted, then out): no order may name the tile it stands on,
+        // so it must step off to the outer side instead of waiting on it for ever. All three walls end up lit.
+        sim::SimulationEngine sim;
+        empty_field(sim);
+        sim.form_alliance(0, 2);
+        add_pile(sim, 12, 46, 200, 10);
+        const MapInfo map(sim);
+        const auto ring = east_tiles(map.hill(0));
+        sim.spawn_unit(2, sim::AntType::Fire, {ring[1].x, ring[1].y});
+        sim.spawn_unit(2, sim::AntType::Worker, {10, 48});
+        sim.spawn_unit(1, sim::AntType::Worker, {48, 30});
+        sim.spawn_unit(0, sim::AntType::Worker, {14, 12});
+        sim.set_fire_at(ring[0], 6000);
+        sim.set_fire_at(ring[2], 6000);
+        Rig rig(sim, 2, Level::Hard, ringer(1, 1), 1, 1);
+        rig.run(40);
+        sim.grid_mut().clear_firewall(static_cast<uint32_t>(ring[0].x), static_cast<uint32_t>(ring[0].y));
+        sim.grid_mut().clear_firewall(static_cast<uint32_t>(ring[2].x), static_cast<uint32_t>(ring[2].y));
+        bool all_lit = false;
+        for (int i = 0; i < 1500 && !all_lit; ++i) {
+            rig.tick();
+            all_lit = std::all_of(ring.begin(), ring.end(), [&](TileCoord t) { return sim.grid().has_fire_at(t); });
+        }
+        ASSERT_TRUE(all_lit);
+        ASSERT_TRUE(rig.as<CommanderBot>().stats().ring_lights >= 3);
+    } TEST_END();
+
+    TEST_CASE("Commander P25.9 A put-out is only ordered from a cardinal neighbour of the wall") {
+        // Our own ring, ring[0] dying. 0: the Fire Ant starts diagonal to it (outer side); 1: it starts on the wall tile
+        // itself. Either way the put-out order leaves only once it stands cardinally beside the wall: it walks to an
+        // outer tile first, instead of casting at once (diagonal) or never leaving the burning tile (on it).
+        for (int scene = 0; scene < 2; ++scene) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.form_alliance(0, 2);
+            add_pile(sim, 14, 12, 200, 10);
+            const MapInfo map(sim);
+            const auto ring = east_tiles(map.hill(0));
+            const uint32_t torch = sim.spawn_unit(0, sim::AntType::Fire, scene == 0 ? TileCoord{ring[0].x + 1, ring[0].y - 1} : ring[0]);
+            sim.spawn_unit(0, sim::AntType::Worker, {12, 10});
+            sim.spawn_unit(1, sim::AntType::Worker, {48, 30});
+            sim.spawn_unit(2, sim::AntType::Worker, {10, 46});
+            for (size_t i = 0; i < ring.size(); ++i) sim.set_fire_at(ring[i], i == 0 ? 500u : 6000u);
+            Rig rig(sim, 0, Level::Hard, ringer(1, 0), 1, 1);
+            size_t seen = 0;
+            int puts = 0;
+            for (int i = 0; i < 400; ++i) {
+                rig.tick();
+                for (; seen < rig.sent.size(); ++seen) {
+                    const Command& c = rig.sent[seen].second;
+                    if (c.type != CommandType::GroupSpecial || TileCoord{c.tile_x, c.tile_y} != ring[0] || !sim.grid().has_fire_at(ring[0])) continue;
+                    const TileCoord at = sim.get_unit(torch).pos;
+                    ASSERT_TRUE(std::abs(at.x - ring[0].x) + std::abs(at.y - ring[0].y) == 1);
+                    ++puts;
+                }
+            }
+            ASSERT_TRUE(puts > 0 && rig.as<CommanderBot>().stats().ring_refreshes > 0);
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P25.10 A freshly lit wall is never put out again, even at the longest ring_refresh_ticks") {
+        // ring_refresh_ticks is bounded at 3000, but the guard holds on its own: forced to 3600 here, walls of 3590 ticks
+        // (just lit) are left alone, while walls of 3000 (a fifth of their life gone) are refreshed.
+        for (int scene = 0; scene < 2; ++scene) {
+            HomeScene s(true, 900);
+            for (const TileCoord t : s.ring) s.sim.set_fire_at(t, scene == 0 ? 3590u : 3000u);
+            auto p = CommanderParams::for_level(Level::Hard);
+            for (const auto& k : std::initializer_list<std::pair<const char*, int64_t>>{{"ring_keep", 1}, {"ally_ring", 0}, {"ring_thefts", 0},
+                                                                                         {"bomber_meta", 0}, {"torch_lock", 0}, {"thief_guard", 0}}) {
+                std::string err;
+                ASSERT_TRUE(set_commander_param(p, k.first, k.second, err));
+            }
+            p.ring_refresh_ticks = 3600;
+            s.sim.get_unit(s.torch).set_tile_pos(s.ring[0].x + 1, s.ring[0].y);   // beside the first wall: nothing but the guard holds it back
+            Rig rig(s.sim, 0, Level::Hard, std::make_unique<CommanderBot>(Level::Hard, CommanderStyle::Balanced, p), 1, 1);
+            rig.run(scene == 0 ? 100 : 300);   // the first 120 ticks of a wall's life are the guarded ones
+            const uint64_t refreshes = rig.as<CommanderBot>().stats().ring_refreshes;
+            ASSERT_TRUE(scene == 0 ? refreshes == 0 : refreshes > 0);
         }
     } TEST_END();
 }

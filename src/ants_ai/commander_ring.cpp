@@ -27,6 +27,7 @@
 #include "commander_state.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <limits>
 
 #include "commander_util.hpp"
@@ -39,6 +40,8 @@ namespace {
 
 constexpr uint32_t kTicksPerTile = 16;      // the walk lead a tile (grass is 8 to 10 ticks, mud and detours cost more)
 constexpr int32_t kAllyThiefReach = 2;      // the ally's score drops with an enemy Thief this close to its raid tile: a theft
+constexpr uint32_t kWallLife = 3600;        // a wall burns this long
+constexpr uint32_t kFreshLife = 120;        // a wall lit this recently is never put out again
 constexpr uint32_t kSyncLife = 2400;        // at the ring, a wall with this little life left is refreshed with the dying one
 
 std::vector<sim::TileCoord> hole_ring(const HillInfo& hill) {
@@ -74,7 +77,11 @@ bool CommanderBot::State::ring_due(const BotView& v, const std::vector<Tile>& ri
 }
 
 void CommanderBot::State::plan_ring(const BotView& v, Budget& budget) {
+    const RingSide before = ring_side;
     ring_side = pick_ring(v, budget);
+    // A switch from one ring straight to the other never carries the first ring's sync over.
+    if (before != RingSide::None && ring_side != RingSide::None && ring_side != before)
+        for (auto& entry : members) entry.second.memory.ring_sync = false;
     // A visit ends with the ring's job: the next one starts its own sync. A repair() of the wall just put out (a
     // strategy look in the gap) is still part of the visit.
     if (ring_side == RingSide::None && !repairing)
@@ -93,16 +100,18 @@ CommanderBot::State::RingSide CommanderBot::State::pick_ring(const BotView& v, B
         ally_wall = std::any_of(ring.begin(), ring.end(), [&](Tile t) { return v.grid().has_fire_at(t); });
     }
     const bool ally_wanted = params.ring_thefts ? ally_thefts >= params.ring_thefts : ally_wall || ally_thefts > 0;
-    // The nearest healthy Fire Ant's walk to a ring, -1 without one.
+    // The healthy Fire Ant's walk to a ring, -1 without one: allocate() keeps an incumbent Fire Ant, so it is asked first,
+    // then the nearest.
     const auto walk_to = [&](Tile t) {
-        int32_t best = -1;
+        int32_t best = -1, incumbent = -1;
         for (const auto& a : v.mine()) {
             const auto it = members.find(a.id);
             if (a.type != Type::Fire || a.hp < 5 || (it != members.end() && it->second.recovering)) continue;
             const int32_t d = a.tile.chebyshev_dist(t);
             if (best < 0 || d < best) best = d;
+            if (it != members.end() && it->second.role == Role::Fire && (incumbent < 0 || d < incumbent)) incumbent = d;
         }
-        return best;
+        return incumbent >= 0 ? incumbent : best;
     };
     const auto lead = [&](int32_t d) { return kTicksPerTile * static_cast<uint32_t>(d) + 2 * params.cadence; };
     // A Fire Ant that began refreshing a ring stays while any of its walls is past a third of its life.
@@ -155,9 +164,48 @@ void CommanderBot::State::watch_ally_hole(const BotView& v) {
 // One Fire Ant at one ring (`centre` is the tile the ring shuts in: the walls' outer side faces away from it).
 bool CommanderBot::State::ring_work(const BotView& v, Orders& out, const AntView& a, Member& m, const std::vector<Tile>& ring, Tile centre) {
     const auto& grid = v.grid();
+    // The tile to stand on beside wall `w`: outside the ring (no nearer the shut-in centre than the wall itself), walkable,
+    // cardinal to the wall before diagonal (a cast needs a cardinal neighbour), then the shortest walk.
+    const auto stand_for = [&](Tile w) {
+        Tile stand{-1, -1};
+        int32_t best = 1 << 20;
+        for (int32_t dy = -1; dy <= 1; ++dy) {
+            for (int32_t dx = -1; dx <= 1; ++dx) {
+                const Tile s{w.x + dx, w.y + dy};
+                if ((!dx && !dy) || !grid.in_bounds(s) || on_mound(grid, s) || grid.has_fire_at(s) ||
+                    std::find(ring.begin(), ring.end(), s) != ring.end() || v.map()->walking_cost(v.seat(), s) < 0) continue;
+                if (s.chebyshev_dist(centre) < w.chebyshev_dist(centre) ||
+                    (dx && sign(dx) != sign(w.x - centre.x) && w.x != centre.x) ||
+                    (dy && sign(dy) != sign(w.y - centre.y) && w.y != centre.y)) continue;
+                const int32_t cost = a.tile.chebyshev_dist(s) + (dx && dy ? 1 << 10 : 0);
+                if (cost < best) {
+                    best = cost;
+                    stand = s;
+                }
+            }
+        }
+        return stand;
+    };
+    const auto walk_to_stand = [&](Tile stand) {
+        if (a.state == sim::UnitState::Walking && m.memory.ring_stand == stand) return true;   // already on its way
+        Orders walk;
+        walk.move({a.id}, stand);
+        if (!issue(v, out, walk.intents().front())) return false;
+        m.action = Action::Harvest;
+        m.memory.ring_stand = stand;
+        return true;
+    };
     // 1. Light every wall that is out: right after our put-out, after a burn-out, or one never lit.
     for (const Tile t : ring) {
-        if (grid.has_fire_at(t) || !bomb_ground(grid, t) || occupied(v, t) || enemy_fighter_near(v, t, 2)) continue;
+        if (grid.has_fire_at(t) || !bomb_ground(grid, t) || enemy_fighter_near(v, t, 2)) continue;
+        if (occupied(v, t)) {
+            // No order may name a tile an ant stands on: this Fire Ant stands on the open wall itself, so it steps
+            // aside to the wall's outer side (else it waits on the tile for ever) and lights it at the next look.
+            if (t != a.tile) continue;
+            const Tile stand = stand_for(t);
+            if (stand.x >= 0 && walk_to_stand(stand)) return true;
+            continue;
+        }
         Orders order;
         order.special(a.id, t);
         if (!issue(v, out, order.intents().front())) continue;
@@ -178,12 +226,14 @@ bool CommanderBot::State::ring_work(const BotView& v, Orders& out, const AntView
         next = t;
     }
     if (next.x < 0 || !params.ring_refresh_ticks) return false;
+    // A wall lit within the last kFreshLife ticks is never put out again (no endless refresh loop at a long ring_refresh_ticks).
+    if (least >= kWallLife - kFreshLife) return false;
     // A put-out opens the hole for a moment: never with an enemy ant near it.
     if (enemy_near(v, next, static_cast<int32_t>(params.ring_clear))) return false;
     const int32_t d = a.tile.chebyshev_dist(next);
     const bool sync = ring_side != RingSide::None && m.memory.ring_sync && least <= kSyncLife;
-    if (d <= 1) {
-        // Beside it: put it out once it is due, while every other wall stands, and light it again at the next look.
+    if (std::abs(a.tile.x - next.x) + std::abs(a.tile.y - next.y) == 1) {
+        // Cardinally beside it: put it out once it is due, while every other wall stands, and light it again at the next look.
         const bool shut = std::none_of(ring.begin(), ring.end(), [&](Tile t) {
             return t != next && !grid.has_fire_at(t) && bomb_ground(grid, t);
         });
@@ -200,34 +250,13 @@ bool CommanderBot::State::ring_work(const BotView& v, Orders& out, const AntView
         ++stats.ring_refreshes;
         return true;
     }
-    // 3. Walk beside it in time: on its outer side, never into a guard alone.
+    // 3. Walk beside it in time: on its outer side, never into a guard alone. (On the wall itself or diagonal to it: walk
+    // to a cardinal tile first.)
     if (least > params.ring_refresh_ticks + kTicksPerTile * static_cast<uint32_t>(d) + 2 * params.cadence && !sync) return false;
-    Tile stand{-1, -1};
-    int32_t best = 1 << 20;
-    for (int32_t dy = -1; dy <= 1; ++dy) {
-        for (int32_t dx = -1; dx <= 1; ++dx) {
-            const Tile s{next.x + dx, next.y + dy};
-            if ((!dx && !dy) || !grid.in_bounds(s) || on_mound(grid, s) || grid.has_fire_at(s) ||
-                std::find(ring.begin(), ring.end(), s) != ring.end() || v.map()->walking_cost(v.seat(), s) < 0) continue;
-            // Outside the ring: no nearer the shut-in centre than the wall itself.
-            if (s.chebyshev_dist(centre) < next.chebyshev_dist(centre) ||
-                (dx && sign(dx) != sign(next.x - centre.x) && next.x != centre.x) ||
-                (dy && sign(dy) != sign(next.y - centre.y) && next.y != centre.y)) continue;
-            const int32_t walk = a.tile.chebyshev_dist(s);
-            if (walk < best) {
-                best = walk;
-                stand = s;
-            }
-        }
-    }
+    const Tile stand = stand_for(next);
     if (stand.x < 0 || (a.state == sim::UnitState::Walking && m.memory.ring_stand == stand)) return false;
     if (escorts_near(v, a) == 0 && enemy_fighter_near(v, stand, static_cast<int32_t>(params.ring_clear) + 2)) return false;
-    Orders walk;
-    walk.move({a.id}, stand);
-    if (!issue(v, out, walk.intents().front())) return false;
-    m.action = Action::Harvest;
-    m.memory.ring_stand = stand;
-    return true;
+    return walk_to_stand(stand);
 }
 
 // Phase 25: the Fire Ant plan_ring picked keeps that ring.

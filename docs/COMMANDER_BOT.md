@@ -24,7 +24,7 @@ Issue #528 keeps CommanderBot behind the headless Arena factory. The game and ro
 | Knob | Default | Max | Off | Meaning |
 | --- | ---: | ---: | ---: | --- |
 | `ring_keep` | 1 | 2 | 0 | refresh our own hole ring's dying walls: 1 2v2, 2 duels too |
-| `ring_refresh_ticks` | 600 | 3600 | 0 | a kept wall with this little life left is put out and lit again |
+| `ring_refresh_ticks` | 600 | 3000 | 0 | a kept wall with this little life left is put out and lit again |
 | `ring_clear` | 4 | 20 | - | no put-out with an enemy ant this close to the wall |
 | `ring_lock` | 1 | 2 | 0 | refresh a shut enemy-hill lock the same way: 1 2v2, 2 duels too |
 | `ring_thefts` | 4 | 20 | - | a hole ring is kept only after this many thefts at that hole (0: at once; then the ally's ring is also wanted once any wall of it burned) |

@@ -123,7 +123,7 @@ constexpr CommanderKnob kKnobs[] = {
     {"torch_relight_ticks", &P::torch_relight_ticks, 3600},
     // Phase 25 hole rings kept alive: own, ally and lock walls put out and lit again before they burn out.
     {"ring_keep", &P::ring_keep, 2},
-    {"ring_refresh_ticks", &P::ring_refresh_ticks, 3600},
+    {"ring_refresh_ticks", &P::ring_refresh_ticks, 3000},
     {"ring_clear", &P::ring_clear, 20},
     {"ring_lock", &P::ring_lock, 2},
     {"ring_thefts", &P::ring_thefts, 20},
@@ -541,7 +541,8 @@ void CommanderBot::State::command(const BotView& v) {
     apply_playbook(v, budget);
     // Phase 21: a Fire Ant may lock an enemy hill that has no Fire Ant to put the walls out.
     plan_lock(v, budget);
-    // Phase 25: a dying wall of our hole ring (or the ally's hole ring) may take the Fire Ant, even off a lock.
+    // Phase 25: a dying wall of our hole ring (or the ally's hole ring) may take the Fire Ant, but never an active lock's
+    // (`!locking`): that lock keeps it, and our ring waits for repair()'s burn-out re-light.
     plan_ring(v, budget);
     if (long_haul) budget.thieves = 0;
     if (crossing.active() && !sealed) budget.swimmers = 0;

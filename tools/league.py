@@ -184,7 +184,7 @@ SPACE = {
     # Phase 25 (#711): hole rings kept alive. ring_keep / ring_lock at 1 and ally_ring act only with an ally (2 adds
     # duels), so they are TEAM_ONLY with ring_keep / ring_lock capped at 1 in duels like the Phase 23/24 switches.
     "ring_keep": (0, 2, 1),
-    "ring_refresh_ticks": (0, 3600, 150),
+    "ring_refresh_ticks": (0, 3000, 150),
     "ring_clear": (1, 12, 1),
     "ring_lock": (0, 2, 1),
     "ring_thefts": (0, 8, 1),
