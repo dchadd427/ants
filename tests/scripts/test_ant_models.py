@@ -1968,7 +1968,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
     def test_showcase_lod0_team_tinted_limbs_fire_emblem_and_combat_pouches(self):
-        """Verify Showcase-grade LOD0: zero neutral-black biological limbs/antennae/mandibles, Swimmer rubber flippers, Fire magenta 'A', and Combat leather pouches and brass belt buckle."""
+        """Verify Showcase-grade LOD0: zero neutral-black biological limbs/antennae/mandibles, Swimmer rubber flippers, Fire magenta 'A', and Combat gold pouches and brass belt buckle."""
         from tools.ant_models.build_all import ANT_CLASSES, build_scene_for
 
         bio_tokens = (
@@ -2028,9 +2028,9 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
         self.assertEqual(len(pouch_flaps), len(pouch_bodies), "combat lod0 pouches missing top flaps")
         self.assertEqual(len(pouch_seams), len(pouch_bodies), "combat lod0 pouches missing seam creases")
         for pb in pouch_bodies:
-            self.assertEqual(pb.material, "prop_brown")
+            self.assertEqual(pb.material, "gear_gold")
         for name in ("bandolier_strap_0", "bandolier_strap_1", "waist_belt"):
-            self.assertEqual(c_parts[name].material, "prop_brown")
+            self.assertEqual(c_parts[name].material, "gear_gold")
         for req_buckle in (
             "buckle_frame_front", "buckle_recess_front", "buckle_boss_front",
             "buckle_frame_back", "buckle_recess_back", "buckle_boss_back",

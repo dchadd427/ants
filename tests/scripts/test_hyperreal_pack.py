@@ -213,7 +213,10 @@ class StudioPackTests(unittest.TestCase):
             # Both shoulder loops must reach from chest to back above the pickup.
             strap = next(p for p in parts if doc["materials"][p["material"]]["name"] == "webbing")
             dye = doc["materials"][strap["material"]]["pbrMetallicRoughness"]["baseColorFactor"]
-            self.assertTrue(dye[2] < dye[1] < dye[0] < .25)
+            self.assertTrue(dye[2] < .15 < dye[1] < .6 < dye[0])
+            piping = read_accessor(doc, buf, strap["attributes"]["COLOR_0"])
+            self.assertLess(piping[:, 0].min(), .4)
+            self.assertEqual(piping[:, 0].max(), 1)
             xyz = read_accessor(doc, buf, strap["attributes"]["POSITION"])
             for side in (-1, 1):
                 loop = xyz[(side * xyz[:, 0] > .10) & (xyz[:, 1] > .58)]

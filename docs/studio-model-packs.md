@@ -62,7 +62,25 @@ The 1998 Combat sprites show diagonal rows of pockets. The first brawler
 pass put four bags at the waist and one on each shoulder, leaving the leather
 straps mostly bare at 53 degrees. Each strap now has three clasped pouches
 on the chest and three on the back. The waist keeps its belt and brass buckle.
-The pickup, barrel chest, hunched stance and #610 nod are unchanged.
+The pickup and #610 nod are unchanged. The earlier saddle-brown finish
+made the pockets difficult to distinguish in shadow. Studio now uses the
+pickup's warm ochre webbing, gold flaps and brass hardware with bronze
+stitching. Compact and web tint the gold cloth. Both rigs darken the
+outer vertices of each strap ring for edge piping without extra triangles.
+There are no ammunition meshes.
+
+The upright fit reduces the upper chest's forward offset from 0.067 to
+0.030 in Studio and from 0.070 to 0.032 at the front of the compact shell.
+Keep the rounded back and the grounded waist. Tilting the whole compact
+torso caught a rear leg during Walk and CarryWalk. Raising the compact
+head clears the shoulder bags in Stunned. A 23-degree Studio lift caught
+the left jaw during Attack. The 18-degree seat lifts the eyes while leaving
+room for the hooked tips.
+
+For the daylight comparison, use the same packed Idle frame and change
+only the leather color factors. Compare front, 53-degree game camera,
+profile and back against the original sprites. The WebGL review uses
+the daylight showcase sun, fill, sky and rim palette over a grass backdrop.
 
 `ant_combat.harness_parts` samples the same curves at both detail levels.
 Keep the Studio bags rigid during contact fitting and use the pickup's leather,

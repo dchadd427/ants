@@ -108,7 +108,7 @@ def _brawler(doc, binary, names):
             (
                 x * (1.24 + 0.18 * (1 - upper)),
                 y + upper * (0.025 + 0.075 * back),
-                z * 1.27 + 0.067 * upper - 0.047 * back * upper,
+                z * 1.27 + 0.030 * upper - 0.020 * back * upper,
             )
         )
 
@@ -137,10 +137,14 @@ def _brawler(doc, binary, names):
         tilt=-0.30,
     )
     seat = doc["nodes"][names.index(rig.SEAT_NAME)]
+    # Raise the gaze above the chest. Offset the seat for rotation around
+    # the rig origin so the animated neck pivot stays between the shoulders.
+    half_pitch = np.deg2rad(-18) / 2
+    seat["rotation"] = [np.sin(half_pitch), 0, 0, np.cos(half_pitch)]
     seat["translation"] = list(BRAWLER_SEAT)
 
 
-BRAWLER_SEAT = (0.0, -0.012, 0.172)
+BRAWLER_SEAT = (0.0, 0.0, 0.368)
 
 
 def _tangents(mesh):
@@ -206,7 +210,7 @@ def belt(ant, pickup, *, low=False):
     doc["nodes"].append({
         "name": "Compact face",
         "children": face["children"],
-        "translation": [0, 0, 0.0096],
+        "translation": [0, 0.078, 0.0096],
         "scale": [1, 1, 0.84],
     })
     face["children"] = [len(doc["nodes"]) - 1]
@@ -235,19 +239,13 @@ def belt(ant, pickup, *, low=False):
     node = names.index(rig.BANDOLIER_NAME)
     parts = doc["meshes"][doc["nodes"][node]["mesh"]]["primitives"]
     parts.clear()
-    tones = {
-        "webbing": [0.14, 0.047, 0.019],
-        "pouch": [0.23, 0.079, 0.032],
-        "flap": [0.34, 0.137, 0.052],
-        "leather_goggle": [0.10, 0.029, 0.012],
-    }
     pieces = harness_parts(studio=True, low=low)
     groups = {}
     offset = 0
     for i, material in enumerate(src["materials"]):
         name = material["name"]
-        if name in tones:
-            material["pbrMetallicRoughness"]["baseColorFactor"] = tones[name] + [1]
+        if name == "saddle_stitch":
+            material["pbrMetallicRoughness"]["baseColorFactor"] = [0.24, 0.078, 0.016, 1]
         meshes = [p for p, finish in pieces if finish == name]
         for mesh in meshes:
             # A single rigid correction for each pouch including its flap, trim and stud.
@@ -263,7 +261,7 @@ def belt(ant, pickup, *, low=False):
             "POSITION": mesh.positions,
             "NORMAL": mesh.normals,
             "TEXCOORD_0": mesh.uvs,
-            "COLOR_0": np.ones_like(mesh.positions),
+            "COLOR_0": mesh.colors,
         }
         parts.append(_primitive(doc, binary, first + i, attrs, mesh.indices))
     matrix, obstacles = rig._clearances(doc, binary, names)

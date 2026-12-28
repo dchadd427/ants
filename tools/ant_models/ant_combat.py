@@ -15,7 +15,7 @@ armor and real sculpted hardware detail:
   muscular ape arms with riveted gauntlets and dark clawed fists, short tucked
   smooth flowing dark muscular legs (zero knee glitches) grounded at Y = 0.0,
   and a compact tucked 3-step gaster
-- Crossed leather straps, three clasped pockets along each front and rear diagonal
+- Crossed gold straps, three clasped pockets along each front and rear diagonal
 - Signature hot-magenta (`bomb_charge`) Rambo cloth strip wrapped snugly around
   the RIGHT (-X) upper arm with a tied outer knot and twin fluttering V-tails
 
@@ -225,7 +225,7 @@ def _upright_torso_deform(pos: np.ndarray) -> np.ndarray:
     p[:, 0] = x * (1.0 + 0.10 * upper - 0.16 * (lower ** 1.40))
     p[:, 2] = z * (1.0 - 0.12 * (lower ** 1.30))
     back_swell = np.clip((-z) / 0.22, 0.0, 1.0) * np.exp(-((y - 0.04) / 0.18) ** 2)
-    p[:, 2] -= 0.030 * back_swell - 0.070 * upper
+    p[:, 2] += upper * (0.070 - 0.038 * np.clip(z / 0.12, 0, 1)) - 0.030 * back_swell
     spine = np.exp(-(x / 0.024) ** 2) * np.clip((-z) / 0.18, 0.0, 1.0)
     p[:, 2] += 0.008 * spine
     return p
@@ -717,7 +717,7 @@ def _build_legs(scene: SceneBuilder) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Crossed leather bandoliers and utility belt
+# Crossed gold bandoliers and utility belt
 # ---------------------------------------------------------------------------
 
 def harness_parts(studio=False, low=False):
@@ -725,11 +725,16 @@ def harness_parts(studio=False, low=False):
     parts = []
 
     def add(part, finish):
-        # Tint the compact woven plate in linear space. Studio binds the pickup maps instead.
-        if finish in ("webbing", "leather_goggle"):
-            part.colors[:] = (0.68, 0.58, 0.51)
-        elif finish == "saddle_stitch":
+        if finish in ("webbing", "pouch", "flap"):
             part.material = "gear_gold"
+            if not studio:
+                part.colors[:] = (1, 0.77, 0.34) if finish == "flap" else (0.92, 0.65, 0.22)
+        if finish == "webbing":
+            # Darken the two outermost vertices of each swept cross section.
+            stride = 4 if low else 10
+            start = 0 if part.name == "waist_belt" else 1
+            stop = len(part.colors) - start
+            part.colors[start:stop:stride // 2] *= (0.34, 0.19, 0.10)
         parts.append((part, finish))
 
     def box(name, finish, size, frame, offset=(0, 0, 0)):
@@ -1206,7 +1211,7 @@ def build_combat(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuild
     ub_xf = scene.get_node_transform("upper_body")
     scene.set_node_transform("upper_body", translation=ub_xf.translation, rotation=quat_from_euler_xyz(ry=0.042, rz=-0.024))
     hd_xf = scene.get_node_transform("head_group")
-    scene.set_node_transform("head_group", translation=(hd_xf.translation[0], hd_xf.translation[1] + .068, hd_xf.translation[2] + .227), rotation=quat_from_euler_xyz(rx=-math.radians(16.0), ry=-0.058, rz=0.054))
+    scene.set_node_transform("head_group", translation=(hd_xf.translation[0], hd_xf.translation[1] + .228, hd_xf.translation[2] + .125), rotation=quat_from_euler_xyz(rx=-math.radians(16.0), ry=-0.058, rz=0.054))
 
     # Move the shoulder roots and their entire animated chains out together.
     for side, sign in (("left", 1), ("right", -1)):
