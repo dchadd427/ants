@@ -124,7 +124,7 @@ def shrink_png(png: bytes, cap: int) -> bytes:
     return smaller
 
 
-def cap_glb_textures(data: bytes, cap: int) -> bytes:
+def cap_glb_textures(data: bytes, cap: int, *, cereal=False) -> bytes:
     doc, binary = parse_glb(data)
     images = doc.get("images", [])
     if not images:
@@ -143,6 +143,22 @@ def cap_glb_textures(data: bytes, cap: int) -> bytes:
             cache[key] = shrink_png(png, cap)
         if cache[key] != png:
             replace[bv] = cache[key]
+    # Missing grain masters leave compact fallback meshes in the pack.
+    if cereal and doc["materials"][0].get("name") == "Toasted grain":
+        mat = doc["materials"][0]
+        pbr = mat["pbrMetallicRoughness"]
+        maps = (pbr["baseColorTexture"], mat["normalTexture"], pbr["metallicRoughnessTexture"])
+        views = [images[doc["textures"][m["index"]]["source"]]["bufferView"] for m in maps]
+        plates = []
+        for bv in views:
+            view = doc["bufferViews"][bv]
+            start = view.get("byteOffset", 0)
+            raw = replace.get(bv, binary[start:start + view["byteLength"]])
+            plates.append(Image.open(io.BytesIO(raw)).convert("RGB"))
+        for bv, plate in zip(views, studio_cereal.bake_grain(*plates)):
+            out_png = io.BytesIO()
+            plate.save(out_png, format="PNG")
+            replace[bv] = out_png.getvalue()
     if not replace:
         return data
     out = bytearray()
@@ -169,7 +185,7 @@ def _job(args: Tuple[str, bytes, int, int]) -> Tuple[str, bytes]:
         data = glb_decimate.decimate_glb(data, tris, max_error=0.35 if tris <= 5000 else 0.2)
     if name.startswith("ant_combat_lod"):
         data = combat_neck_stocky.patch_glb(data)
-    return name, cap_glb_textures(data, cap)
+    return name, cap_glb_textures(data, cap, cereal=Path(name).stem in studio_cereal.RING_IDS)
 
 
 _FLORA = ("grass", "clover", "flower", "leaf", "plant", "ivy", "stick", "mush", "rock", "pin", "papclp", "lily",

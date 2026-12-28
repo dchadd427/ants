@@ -35,9 +35,23 @@ The standalone 28 MiB compressed budget applies only to the compact set. Each st
 
 The seven single-tile foods `fdfrl1` through `fdfrl7` correspond to tile IDs 280 through 286 and sprites 436 through 442 (`fl01.bmp` through `fl07.bmp`). They are separate variants. TREASURE uses 280, 281, 283, 284 and 285, each followed by the empty tile. Keep each map's food schedule intact. The spilled bowl has its own three stages at 1331 through 1333.
 
-The native set lacks `hyper_frl_s1.glb`. Assigning `hyper_sour_rings.glb` to that slot put a lime and peach gummy pair in place of one coral ring. The repacker now fits the neutral third grain master to the first slot and preserves its own golden oval in the third. If the grain master is absent the compact ring remains available. All seven fits preserve UVs, grain textures, normal maps and tile spans. The pack reader checks its 256 MiB limit before converting the read length to the WebGL2 stream size.
+The native set lacks `hyper_frl_s1.glb`. Assigning `hyper_sour_rings.glb` to that slot put a lime and peach gummy pair in place of one coral ring. The repacker now fits the neutral third grain master to the first slot and preserves its own golden oval in the third. If the grain master is absent the compact ring remains available. All seven fits preserve the original UVs and tile spans. The pack reader checks its 256 MiB limit before converting the read length to the WebGL2 stream size.
 
-Compare all seven at the 53-degree camera angle and 32 pixels per tile. Check the coral ring, violet ring with pink flecks, golden oval, left-open gold crescent, wide green oval, berry arc with a detached lower-left piece and small tilted green oval. The first pass left the crescent thick and the detached piece round. Increasing the hole radius and elongating the fragment improved both silhouettes. The integration test checks projected gaps, material data, tangent frames and the coral slot in the packed GLBs.
+Compare all seven at the 53-degree camera angle and 32 pixels per tile. Check the coral ring, violet ring with pink flecks, golden oval, left-open gold crescent, wide green oval, berry arc with a detached lower-left piece and small tilted green oval. The first fit enlarged the holes and flattened the grain. V2 reduces radial expansion and restores height. The berry fragment needs slightly more clearance than the crescent to keep its diagonal gap open.
+
+The table compares projected silhouettes at 32 pixels per tile. Radius is the largest circle that fits inside the visible grain, in pixels. Hole ratio is the square root of enclosed hole area divided by filled silhouette area, expressed as a percentage. Both measurements are approximate because the sprite edges include pixel shadows. Each column lists **1998 / v1 / v2**.
+
+| Variant | Grain radius (px) | Hole ratio (%) |
+| --- | --- | --- |
+| Coral | 3.6 / 3.1 / 3.9 | 38 / 50 / 37 |
+| Violet | 3.0 / 2.8 / 3.4 | 43 / 50 / 37 |
+| Gold | 2.7 / 2.5 / 3.1 | 41 / 50 / 36 |
+| Gold crescent | 3.1 / 2.8 / 3.7 | Open |
+| Wide green | 3.0 / 2.9 / 3.4 | 40 / 50 / 39 |
+| Berry pieces | 3.6 / 3.0 / 3.4 | Open |
+| Tilted green | 2.7 / 2.3 / 2.8 | 35 / 48 / 36 |
+
+The repacker stamps three sizes of air pocket into the existing grain plates at final texture resolution. A shared height field aligns dark centers, raised rims, tangent normals and occlusion. Roughness ranges from 218 to 242 on the 8-bit green channel. The material has no clearcoat or metal. Broader toasted patches use vertex color to survive mip filtering. Set `STUDIO_PACK_DIR` when running `tests.scripts.test_hyperreal_pack` to check packed roughness, height, apertures, fragment gaps and tangent frames.
 
 ## Combat walk (#610)
 

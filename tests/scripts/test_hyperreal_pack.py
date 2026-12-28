@@ -1,4 +1,5 @@
 """Checks for the optional studio repack and the standard standalone packs."""
+import io
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,22 @@ except ModuleNotFoundError as exc:
 
 
 class StudioPackTests(unittest.TestCase):
+    def test_grain_bake_aligns_pits_and_normals(self):
+        import numpy as np
+        from PIL import Image
+
+        plates = [Image.new("RGB", (128, 128), rgb)
+                  for rgb in ((180, 150, 120), (128, 128, 255), (255, 0, 0))]
+        baked = studio.studio_cereal.bake_grain(*plates)
+        for a, b in zip(baked, studio.studio_cereal.bake_grain(*plates)):
+            self.assertEqual(a.tobytes(), b.tobytes())
+        color, normal, orm = map(np.asarray, baked)
+        pits = orm[..., 0] < 180
+        self.assertTrue(pits.any())
+        self.assertTrue((color[..., 0][pits] < 150).all())
+        self.assertGreater(normal[..., 0].std(), 15)
+        np.testing.assert_allclose(np.linalg.norm(normal / 127.5 - 1, axis=2), 1, atol=.015)
+
     def test_cereal_never_uses_sour_candy(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -32,6 +49,7 @@ class StudioPackTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("STUDIO_PACK_DIR"), "requires studio repack")
     def test_cereal_silhouettes(self):
         import numpy as np
+        from PIL import Image
         from tools.ant_models.glb_decimate import read_accessor
 
         items = packs.read_pack(Path(os.environ["STUDIO_PACK_DIR"]) / "items_3d.pack")
@@ -50,7 +68,19 @@ class StudioPackTests(unittest.TestCase):
                 tangent = read_accessor(doc, binary, attrs["TANGENT"])[:, :3]
                 np.testing.assert_allclose(np.linalg.norm(normal, axis=1), 1, atol=1e-5)
                 np.testing.assert_allclose((normal * tangent).sum(axis=1), 0, atol=1e-5)
-                self.assertIn("normalTexture", doc["materials"][prim["material"]])
+                mat = doc["materials"][prim["material"]]
+                self.assertIn("normalTexture", mat)
+                self.assertNotIn("KHR_materials_clearcoat", mat.get("extensions", {}))
+                pbr = mat["pbrMetallicRoughness"]
+                texture = doc["textures"][pbr["metallicRoughnessTexture"]["index"]]
+                view = doc["bufferViews"][doc["images"][texture["source"]]["bufferView"]]
+                start = view.get("byteOffset", 0)
+                orm = np.asarray(Image.open(io.BytesIO(binary[start:start + view["byteLength"]])))
+                self.assertGreaterEqual(orm[..., 1].min(), .85 * 255)
+                self.assertLessEqual(orm[..., 1].max(), .95 * 255)
+                self.assertGreater(np.ptp(orm[..., 1]), 10)
+                self.assertEqual(orm[..., 2].max(), 0)
+                self.assertGreater(np.ptp(xyz[:, 1]), .115)
                 if i == 1:
                     rgb = read_accessor(doc, binary, attrs["COLOR_0"]).mean(axis=0)
                     self.assertGreater(rgb[0], 2 * max(rgb[1:]))
@@ -67,7 +97,9 @@ class StudioPackTests(unittest.TestCase):
                     if i == 6:
                         self.assertTrue(np.any((x < -.15) & (v > .08)))
                 else:
-                    self.assertGreater(np.hypot(x, v).min(), .045)
+                    radius = np.hypot(x, v).min()
+                    self.assertGreater(radius, .045)
+                    self.assertLess(radius, .075)
 
     def test_pickup_export_names(self):
         with tempfile.TemporaryDirectory() as tmp:
