@@ -241,6 +241,10 @@ def belt(ant, pickup, *, low=False):
     parts = doc["meshes"][doc["nodes"][node]["mesh"]]["primitives"]
     parts.clear()
     pieces = harness_parts(studio=True, low=low)
+    # Contact smoothing transfers pressure from the bags to the ribbon.
+    # Keep the approved shoulder drape while fitting the lower bags independently.
+    reference = harness_parts(studio=True, low=low, front=(30, 40, 50))
+    drape = []
     groups = {}
     offset = 0
     for i, material in enumerate(src["materials"]):
@@ -248,6 +252,9 @@ def belt(ant, pickup, *, low=False):
         if name == "saddle_stitch":
             material["pbrMetallicRoughness"]["baseColorFactor"] = [0.24, 0.078, 0.016, 1]
         meshes = [p for p, finish in pieces if finish == name]
+        drape.extend(p.positions for p, finish in reference if finish == name)
+        if name == "webbing":
+            ribbon = slice(offset, offset + sum(len(p.positions) for p in meshes))
         for mesh in meshes:
             # A single rigid correction for each pouch including its flap, trim and stud.
             if not mesh.name.startswith(("bandolier", "waist_belt")):
@@ -277,6 +284,7 @@ def belt(ant, pickup, *, low=False):
         original.copy(),
         [np.asarray(ids) for ids in groups.values()],
         margin=rig.MARGIN / BRAWLER_SCALE,
+        drape=(rig._apply(matrix, np.vstack(drape).astype("<f4")), ribbon),
     )
     # Scale all roots together so skinned legs, torso and gear share the same ground pivot.
     scene = doc["scenes"][doc.get("scene", 0)]

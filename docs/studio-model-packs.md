@@ -88,6 +88,13 @@ compact arms inward caught the bow in Drown, so compact scales the whole
 rig after fitting. Studio brings each arm in 0.033 before scaling all
 roots together and compensates the fit margin to preserve 0.004 clearance.
 
+The three front bags on each diagonal now use curve samples 24, 31 and
+39, starting just above the crossing at 20. Moving the bags also changed
+Studio ribbon vertices through contact smoothing. Fit the ribbon with
+the original shoulder seats (30, 40, 50) and the bags with the lower
+seats to preserve the approved X at both LODs. Compact and web use the
+lower seats directly. Rear seats remain 72, 64 and 56.
+
 ### Combat size review (#716, #697)
 
 LOD0 rest bounds in model units, rounded to three decimals, include
@@ -102,7 +109,7 @@ with each revision's gear pass. Compact uses the procedural builder.
 The pack loader leaves class sizing to UnitsRenderer3D. Normal gameplay
 uses 1.40 times 1.015 for Worker and 1.40 times 0.945 for Combat. That puts
 Combat about 2.6% taller than Worker in Studio and 1.6% taller in compact.
-Compare the first Idle frame in daylight against bb1281af1 and the 1998
+Compare the first Idle frame in daylight against f855505e2 and the 1998
 sprites at front, 53 degrees, profile and back. The fifth row uses a shared
 ground line and pixels per tile with both class multipliers applied.
 

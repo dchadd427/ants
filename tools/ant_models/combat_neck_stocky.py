@@ -437,7 +437,7 @@ def _fit(g, b, names):
     _resolve_contacts(g, b, matrix, obstacles, original, faces, v, pockets)
 
 
-def _resolve_contacts(g, b, matrix, obstacles, original, faces, v, pockets, *, margin=MARGIN):
+def _fit_contacts(matrix, obstacles, original, faces, v, pockets, margin):
     from scipy.spatial import cKDTree
 
     tree = cKDTree(original)
@@ -478,7 +478,18 @@ def _resolve_contacts(g, b, matrix, obstacles, original, faces, v, pockets, *, m
     z = local[near] - local[:, None]
     u, _, vt = np.linalg.svd(a.transpose(0, 2, 1) @ z + np.eye(3) * 1e-6)
     u[:, :, -1] *= np.linalg.det(u @ vt)[:, None]
-    rotation = u @ vt
+    return local, u @ vt
+
+
+def _resolve_contacts(g, b, matrix, obstacles, original, faces, v, pockets, *, margin=MARGIN,
+                      drape=None):
+    local, rotation = _fit_contacts(matrix, obstacles, original, faces, v, pockets, margin)
+    if drape is not None:
+        reference, ribbon = drape
+        fixed, frames = _fit_contacts(
+            matrix, obstacles, reference, faces, reference.copy(), pockets, margin
+        )
+        local[ribbon], rotation[ribbon] = fixed[ribbon], frames[ribbon]
     for p in _prims(g, BANDOLIER_NAME):
         idx = p["attributes"]["POSITION"]
         pos = _view(g, b, idx)
