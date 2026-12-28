@@ -13,6 +13,7 @@ namespace ants::app::render3d {
 namespace {
 
 constexpr int kSteakWhiz = 377;
+constexpr int kPizzaTube = 389;
 constexpr int kSwirledCracker = 373;
 constexpr int kFootprintRadius = 4;
 
@@ -209,9 +210,9 @@ void fit_obstacle(const ants::sim::WorldState& world, const SceneStructure& obje
 
     if (object.kind == SceneStructureKind::Food || scale <= 0.0f) return;
 
-    // The nozzle extends beyond the solid barrel. Its drawing anchor, not
-    // the largest solid rectangle, locates it relative to the cracker (#713).
-    if (object.tile_id == kSteakWhiz) return;
+    // Both tubes overhang their solid cells. Preserve the drawing anchors
+    // beside the cracker (#713) and pizza (#717), including the nozzle.
+    if (object.tile_id == kSteakWhiz || object.tile_id == kPizzaTube) return;
 
     const int ax = object.anchor_col;
     const int az = object.anchor_row;
@@ -294,7 +295,7 @@ void fit_obstacle(const ants::sim::WorldState& world, const SceneStructure& obje
         return;
     }
 
-    // Angled/L-shaped passable-anchor props (e.g. pizzatube) shift cleanly into their owned solid
+    // Angled/L-shaped passable-anchor props shift cleanly into their owned solid
     // union bounds when that preserves natural scale; partially-solid sticks (e.g. stick2a) stay unscaled.
     const float union_w = static_cast<float>(max_col - min_col + 1);
     const float union_d = static_cast<float>(max_row - min_row + 1);

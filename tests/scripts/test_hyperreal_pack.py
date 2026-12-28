@@ -29,6 +29,9 @@ class StudioPackTests(unittest.TestCase):
         color, normal, orm = map(np.asarray, baked)
         pits = orm[..., 0] < 180
         self.assertTrue(pits.any())
+        # Pale flecks on unpitted grain, independent of the toasted rims.
+        flat = (orm[..., 0] == 255) & (orm[..., 1] >= 226)
+        self.assertGreater((color[..., 2][flat] > 180).mean(), .05)
         self.assertTrue((color[..., 0][pits] < 150).all())
         self.assertGreater(normal[..., 0].std(), 15)
         np.testing.assert_allclose(np.linalg.norm(normal / 127.5 - 1, axis=2), 1, atol=.015)
@@ -102,6 +105,44 @@ class StudioPackTests(unittest.TestCase):
                     radius = np.hypot(x, v).min()
                     self.assertGreater(radius, .045)
                     self.assertLess(radius, .075)
+
+    @unittest.skipUnless(os.getenv("STUDIO_PACK_DIR"), "requires studio repack")
+    def test_bowl_grain_and_treasure_anchors(self):
+        import numpy as np
+        from PIL import Image
+
+        items = packs.read_pack(Path(os.environ["STUDIO_PACK_DIR"]) / "items_3d.pack")
+        metrics = json.loads(items["item_metrics.json"])["items"]
+        counts = []
+        for key in sorted(studio.studio_cereal.BOWL_IDS):
+            doc, binary = studio.parse_glb(items[key + ".glb"])
+            grain, = [i for i, m in enumerate(doc["materials"]) if m["name"] == "Toasted grain"]
+            mat = doc["materials"][grain]
+            self.assertNotIn("KHR_materials_clearcoat", mat.get("extensions", {}))
+            self.assertTrue({"Milk", "Stoneware", "Steel"} <= {m["name"] for m in doc["materials"]})
+            tex = mat["pbrMetallicRoughness"]["metallicRoughnessTexture"]["index"]
+            view = doc["bufferViews"][doc["images"][doc["textures"][tex]["source"]]["bufferView"]]
+            start = view.get("byteOffset", 0)
+            orm = np.asarray(Image.open(io.BytesIO(binary[start:start + view["byteLength"]])))
+            self.assertGreaterEqual(orm[..., 1].min(), 217)
+            self.assertEqual(orm[..., 2].max(), 0)
+            prim, = [p for p in doc["meshes"][0]["primitives"] if p["material"] == grain]
+            counts.append(doc["accessors"][prim["indices"]]["count"])
+        self.assertGreater(counts[0], counts[1])
+        self.assertGreater(counts[1], counts[2])
+
+        for key, cx, cz in (("fdpmeat1", 7/32, -17/32), ("bearbod", 10.5/32, 6/32),
+                            ("pizzatube", 0, -4.5/32), ("stick2a", 35/32, 29/32)):
+            metric = metrics[key]
+            w, _, x, z = packs._glb_projected_bounds(items[key + ".glb"])
+            self.assertAlmostEqual(metric["ox"] + metric["scale"] * x, cx, places=3)
+            self.assertAlmostEqual(metric["oz"] + metric["scale"] * z, cz, places=3)
+            if key == "fdpmeat1":
+                self.assertAlmostEqual(w * metric["scale"], metric["w_tiles"], places=3)
+        hedge = metrics["grassmed2"]
+        _, h, _, z = packs._glb_projected_bounds(items["grassmed2.glb"])
+        south = hedge["oz"] - .44 + .90 * hedge["scale"] * (z + h/2)
+        self.assertAlmostEqual(south, 4., places=3)
 
     def test_pickup_export_names(self):
         with tempfile.TemporaryDirectory() as tmp:

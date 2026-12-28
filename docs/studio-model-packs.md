@@ -7,13 +7,13 @@
 Run from the repository root with NumPy and Pillow installed.
 
 ```sh
-python tools/ant_models/build_game_pack.py
+python -m tools.ant_models.build_game_pack
 ```
 
 For the studio build, also install SciPy and meshoptimizer (tested with 0.2.30a0). Point STUDIO_EXPORTS at the directory containing all six hyper_ant_*_pbr.glb masters and the hyper_*.glb item files. A directory containing only hill variants fails the master check. The masters are read-only inputs and are outside the repository.
 
 ```sh
-python tools/ant_models/build_game_pack.py --studio-exports "$STUDIO_EXPORTS" --out "$STUDIO_PACK_DIR"
+python -m tools.ant_models.build_game_pack --studio-exports "$STUDIO_EXPORTS" --out "$STUDIO_PACK_DIR"
 ```
 
 To reuse a standalone build and tune the texture or triangle targets, run the repacker directly.
@@ -51,6 +51,8 @@ The table compares projected silhouettes at 32 pixels per tile. Radius is the la
 | Berry pieces | 3.6 / 3.0 / 3.4 | Open |
 | Tilted green | 2.7 / 2.3 / 2.8 | 35 / 48 / 36 |
 
+V3 adds matte oat dust to all seven loose rings and the Oat primitive of `fdcer1` through `fdcer3`. The bowl retains 42, 20 and 7 rings through depletion. A small outward normal offset thickens each tilted ring while preserving the lowest point. The milk, steel and stoneware retain their own materials. Lighten upward-facing grain and scatter pale flecks on the raised areas of the original plates. Keep the pores dark and the broken pieces separate.
+
 The repacker stamps three sizes of air pocket into the existing grain plates at final texture resolution. A shared height field aligns dark centers, raised rims, tangent normals and occlusion. Roughness ranges from 218 to 242 on the 8-bit green channel. The material has no clearcoat or metal. Broader toasted patches use vertex color to survive mip filtering. Set `STUDIO_PACK_DIR` when running `tests.scripts.test_hyperreal_pack` to check packed roughness, height, apertures, fragment gaps and tangent frames.
 
 ## Combat pickup belt and Steak Whiz tip (#716, #713)
@@ -87,4 +89,4 @@ test_gl3d_smoke --studio-models "$STUDIO_PACK_DIR"
 
 ## Validation on the native export set
 
-The compact packs total 19.00 MiB compressed. The studio run replaced 201 of 221 item models. Both sets have 12 ant entries and 127 clips across the six LOD0 models. The studio ant and item packs are 176.3 and 186.0 MiB respectively before gzip. All six LOD1 models have fewer triangles than LOD0. The first Swimmer pass left the tank intact at over 150,000 triangles for the whole ant. Remapping the morph deltas reduced the totals to 16,651 and 10,306.
+The compact packs total 19.00 MiB compressed. The separate low-poly web preset totals 13.65 MiB. Use the module commands above so all builders share the same LOD profile. Launching by filename with the repository root on the Python path loaded separate profile modules and produced identical ant triangle counts at both LODs. Check the manifest before staging. The studio run replaced 201 of 221 item models. Both sets have 12 ant entries and 127 clips across the six LOD0 models. The studio ant and item packs are 176.3 and 186.6 MiB respectively before gzip. All six LOD1 models have fewer triangles than LOD0. The first Swimmer pass left the tank intact at over 150,000 triangles for the whole ant. Remapping the morph deltas reduced the totals to 16,651 and 10,306.

@@ -145,8 +145,9 @@ def cap_glb_textures(data: bytes, cap: int, *, cereal=False) -> bytes:
         if cache[key] != png:
             replace[bv] = cache[key]
     # Missing grain masters leave compact fallback meshes in the pack.
-    if cereal and doc["materials"][0].get("name") == "Toasted grain":
-        mat = doc["materials"][0]
+    for mat in doc.get("materials", []) if cereal else ():
+        if mat.get("name") != "Toasted grain":
+            continue
         pbr = mat["pbrMetallicRoughness"]
         maps = (pbr["baseColorTexture"], mat["normalTexture"], pbr["metallicRoughnessTexture"])
         views = [images[doc["textures"][m["index"]]["source"]]["bufferView"] for m in maps]
@@ -186,11 +187,28 @@ def _job(args: Tuple[str, bytes, int, int]) -> Tuple[str, bytes]:
         data = glb_decimate.decimate_glb(data, tris, max_error=0.35 if tris <= 5000 else 0.2)
     if name.startswith("ant_combat_lod"):
         data = combat_neck_stocky.patch_glb(data)
-    return name, cap_glb_textures(data, cap, cereal=Path(name).stem in studio_cereal.RING_IDS)
+    return name, cap_glb_textures(data, cap, cereal=Path(name).stem in (studio_cereal.RING_IDS | studio_cereal.BOWL_IDS))
 
 
 _FLORA = ("grass", "clover", "flower", "leaf", "plant", "ivy", "stick", "mush", "rock", "pin", "papclp", "lily",
           "jacks", "screw", "bolt", "broken", "botcap", "cray", "wallup", "twig", "pebble", "stone")
+
+
+def align_sprite(metric, data, center):
+    """Match the post-decimation projected center to the original drawing anchor."""
+    w, h, x, z = packs._glb_projected_bounds(data)
+    cx, cz = center
+    # ItemsRenderer3D applies these adjustments at emission. Preserve the
+    # hedge strides and keep the vertical hedge clear of food at row + 4.
+    dz, multiplier = {1324: (-.40, .96), 1326: (-.44, .90),
+                      1327: (-.46, .94), 1329: (-.44, .94)}.get(metric["chd_id"], (0., 1.))
+    if metric["id"].startswith("fdpmeat"):
+        # The shallow tin lost both width and height in the footprint-only fit.
+        metric["scale"] = round(min(metric["w_tiles"] / w, metric["h_tiles"] / h), 4)
+    scale = metric["scale"] * multiplier
+    if metric["chd_id"] == 1326:
+        cz = min(cz, 4. - .5 * h * scale)
+    metric.update(ox=round(cx - x * scale, 4), oz=round(cz - z * scale - dz, 4))
 
 
 def item_tri_budget(name: str, args) -> int:
@@ -297,12 +315,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     mdict = metrics["items"] if "items" in metrics else metrics
     refreshed = 0
     targets = item_targets(args.exports, set(items))
+    centers = {}
     for entry, path in targets.items():
         new = path.read_bytes()
         key = entry[:-4].lower()
-        if key in studio_cereal.RING_IDS:
+        if key in (studio_cereal.RING_IDS | studio_cereal.BOWL_IDS):
             doc, binary = parse_glb(new)
             new = build_glb(doc, studio_cereal.fit_ring(doc, binary, key))
+        # Recover the original sprite center from the seated compact model.
+        # Preserve authored pickup, hill and nozzle transforms.
+        metric = mdict.get(key)
+        if metric and metric["category"] in ("plants", "food", "toys", "rocks") and key != "steakwhiz":
+            _, _, x, z = packs._glb_projected_bounds(items[entry])
+            centers[entry] = (metric["ox"] + x * metric["scale"], metric["oz"] + z * metric["scale"])
         old_fp, new_fp = aabb_footprint(items[entry]), aabb_footprint(new)
         # Hills have fixed four-tile coordinates for the entrance and fire wall.
         if (key not in HERO_ITEM_STEMS and old_fp and new_fp and key in mdict
@@ -312,7 +337,6 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"[refit] {entry}: footprint x{new_fp / old_fp:.3f} -> scale {mdict[key]['scale']}")
         items[entry] = new
         refreshed += 1
-    items[metrics_key] = json.dumps(metrics, separators=(",", ":")).encode("utf-8")
     print(f"[items] refreshed {refreshed} entries from {args.exports.name}")
 
     # --- texture caps (unique payloads only) ---
@@ -351,6 +375,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         for name in list(table):
             if name.endswith(".glb"):
                 table[name] = results[plan[f"{tag}:{name}"]]
+
+    # Offset the final mesh, including simplification drift, at gameplay pitch.
+    for entry, center in centers.items():
+        align_sprite(mdict[entry[:-4].lower()], items[entry], center)
+    items[metrics_key] = json.dumps(metrics, separators=(",", ":")).encode("utf-8")
 
     # Preserve the small cutouts and share the final pickup geometry across LODs.
     if "steakwhiz.glb" in targets:

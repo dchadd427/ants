@@ -638,8 +638,6 @@ void gl3d_smoke::run_cpu_tests(const std::string& models_dir) {
                         checked.insert(tile.tile_index);
                         const float west = x + scale * cpu.bbox_min[0];
                         const float east = x + scale * cpu.bbox_max[0];
-                        const float north = z + scale * cpu.bbox_min[2];
-                        const float south = z + scale * cpu.bbox_max[2];
                         ASSERT_TRUE(scale >= 0.85f * m->scale && scale <= m->scale);
                         if (obj.kind == ants::app::SceneStructureKind::Food || anchor_cell.static_solid) {
                             ASSERT_EQ(scale, m->scale);
@@ -662,7 +660,20 @@ void gl3d_smoke::run_cpu_tests(const std::string& models_dir) {
                             ASSERT_EQ(z, 5.0f + m->oz);
                         } else if (tile.tile_index == 389u) {
                             ASSERT_TRUE(c == 2u && r == 28u && (lvl.get_cell_layer1(c, r).flags & 1u) == 0u);
-                            ASSERT_TRUE(scale >= 0.95f * m->scale && west > 0.0f && east < 4.0f && north > 26.0f && south < 28.0f);
+                            ASSERT_EQ(scale, m->scale);
+                            ASSERT_EQ(x, 2.0f + m->ox);
+                            ASSERT_EQ(z, 28.0f + m->oz);
+                            // Sprite 558 spans [-37,28) px vertically. The angled
+                            // tube must still cross row 28 after projection.
+                            float top = 60.0f;
+                            float bottom = 0.0f;
+                            for (const auto& v : cpu.vertices) {
+                                const float py = z + scale * (v.pz - kLift * (v.py - cpu.bbox_min[1]));
+                                top = std::min(top, py);
+                                bottom = std::max(bottom, py);
+                            }
+                            ASSERT_NEAR((top + bottom) * 0.5f, 28.0f - 4.5f / 32.0f, 0.01f);
+                            ASSERT_TRUE(west > 0.0f && east < 4.0f && bottom > 28.0f);
                         }
                     }
                 }

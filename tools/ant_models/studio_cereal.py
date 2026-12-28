@@ -1,4 +1,4 @@
-"""Fit the native frosted-grain meshes to the seven single-tile cereal sprites."""
+"""Fit the native frosted-grain meshes to the loose rings and spilled bowl stages."""
 import numpy as np
 from PIL import Image
 
@@ -15,15 +15,18 @@ _PROFILES = {
     "fdfrl7": ((.45, 1.00, .34), .032, 1.00, .34),
 }
 RING_IDS = frozenset(_PROFILES)
+BOWL_IDS = frozenset(("fdcer1", "fdcer2", "fdcer3"))
 
 
 def fit_ring(doc, binary, key):
     """Keep a small aperture at gameplay pitch and retain the scanned grain."""
-    tint, expansion, stretch, shear = _PROFILES[key]
     data = bytearray(binary)
-    if len(doc["meshes"]) != 1 or len(doc["meshes"][0]["primitives"]) != 1:
-        raise ValueError(f"{key}: expected one frosted-grain primitive")
-    prim = doc["meshes"][0]["primitives"][0]
+    bowl = key in BOWL_IDS
+    grains = [p for mesh in doc["meshes"] for p in mesh["primitives"]
+              if not bowl or doc["materials"][p["material"]]["name"] == "Oat"]
+    if len(grains) != 1:
+        raise ValueError(f"{key}: expected one grain primitive")
+    prim = grains[0]
     attrs = prim["attributes"]
 
     def attribute(name, width):
@@ -39,6 +42,21 @@ def fit_ring(doc, binary, key):
     normal = attribute("NORMAL", 3)
     tangent = attribute("TANGENT", 4)[:, :3]
     color = attribute("COLOR_0", 3)
+    material = doc["materials"][prim["material"]]
+    material["name"] = "Toasted grain"
+    material.get("extensions", {}).pop("KHR_materials_clearcoat", None)
+    bounds = doc["accessors"][attrs["POSITION"]]
+    if bowl:
+        # Parallel offset around each tilted torus. Keep the lowest crumb
+        # seated and leave the milk, spoon and stoneware completely alone.
+        floor = pos[:, 1].min()
+        pos += .0026 * normal
+        pos[:, 1] += floor - pos[:, 1].min()
+        bounds.update(min=pos.min(0).tolist(), max=pos.max(0).tolist())
+        _dust(color, normal)
+        return data
+
+    tint, expansion, stretch, shear = _PROFILES[key]
     # Broken pieces are centered on their bounds, offset from the old hole.
     cx = {"fdfrl4": -.105, "fdfrl6": -.035}.get(key, 0.)
 
@@ -64,7 +82,6 @@ def fit_ring(doc, binary, key):
     center = (fitted.min(0) + fitted.max(0)) / 2
     center[1] = fitted[:, 1].min()
     pos[:] = (fitted - center) * scale
-    bounds = doc["accessors"][attrs["POSITION"]]
     bounds.update(min=pos.min(0).tolist(), max=pos.max(0).tolist())
 
     # Transport both tangent directions through the deformation. Rebuild
@@ -91,10 +108,15 @@ def fit_ring(doc, binary, key):
         mask = np.clip((phase - (1.64 if key == "fdfrl2" else .35)) * 3, 0, 1)
         color[:] += mask[:, None] * (np.array([1., .18, .67]) - color)
     doc["nodes"][0]["name"] = key
-    material = doc["materials"][prim["material"]]
-    material["name"] = "Toasted grain"
-    material.get("extensions", {}).pop("KHR_materials_clearcoat", None)
+    _dust(color, normal)
     return data
+
+
+def _dust(color, normal):
+    # Lighten the tint on upward-facing grain so the pale flour survives
+    # vertex color multiplication, including on the berry rings.
+    weight = .19 * np.clip(normal[:, 1:2], 0, 1) ** 2
+    color += weight * (np.array([1., .97, .90]) - color)
 
 
 def bake_grain(albedo, normal, orm):
@@ -120,14 +142,22 @@ def bake_grain(albedo, normal, orm):
     rgb = np.asarray(albedo, dtype=float)
     rgb *= 1 - pits[..., None] * [.51, .65, .74]
     rgb += rims[..., None] * [31, 24, 14]
-    height = .24*rims - pits
+    # Fine flour settles on the raised grain. Leave the holes dark and
+    # vary coverage at two scales so specks survive the first mip levels.
+    flecks = rng.random((h, w))
+    cloud = sum(np.roll(flecks, shift, axis=(0, 1))
+                for shift in ((0, 0), (1, 0), (0, 1), (1, 1))) / 4
+    powder = (.09 + .32 * np.clip((cloud - .48) * 4, 0, 1)
+              + .52 * (flecks > .88)) * (1 - pits)**3
+    rgb += powder[..., None] * ([255, 250, 235] - rgb)
+    height = .24*rims - pits + .09*powder
     n = np.asarray(normal, dtype=float) / 127.5 - 1
     for channel, axis in enumerate((1, 0)):
         n[..., channel] += (np.roll(height, 1, axis) - np.roll(height, -1, axis)) * 1.25
     n /= np.maximum(np.linalg.norm(n, axis=2, keepdims=True), 1e-6)
     packed = np.asarray(orm, dtype=float)
     packed[..., 0] *= 1 - .44*pits
-    packed[..., 1] = 226 + 16*pits - 8*rims
+    packed[..., 1] = 226 + 16*pits - 8*rims + 14*powder
     packed[..., 2] = 0
     return [Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
             for a in (rgb, (n+1)*127.5, packed)]
