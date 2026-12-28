@@ -79,8 +79,8 @@ room for the hooked tips.
 
 The shallow front crossing in bb1281af1 read as a collar. Both gold
 ribbons now rise diagonally from opposing hips through chest center.
-Depth follows the shell. The rear X, buckle and rear pouch seats keep
-their original controls. Both LODs use the same pouch tangents. Raising
+Depth follows the shell. The rear X and buckle keep their original controls.
+Both LODs use the same pouch tangents. Raising
 the crossing alone pinched the ribbon under the chin and caught a feeler
 in Idle. Lifting the Studio face clears the upper bags. The compact neck
 collar and trim sit farther back to clear the new diagonal. Moving the
@@ -88,12 +88,13 @@ compact arms inward caught the bow in Drown, so compact scales the whole
 rig after fitting. Studio brings each arm in 0.033 before scaling all
 roots together and compensates the fit margin to preserve 0.004 clearance.
 
-The three front bags on each diagonal now use curve samples 24, 31 and
-39, starting just above the crossing at 20. Moving the bags also changed
-Studio ribbon vertices through contact smoothing. Fit the ribbon with
-the original shoulder seats (30, 40, 50) and the bags with the lower
-seats to preserve the approved X at both LODs. Compact and web use the
-lower seats directly. Rear seats remain 72, 64 and 56.
+The former front samples 24, 31, 39 and rear samples 72, 64, 56 left
+bags on the shoulder arches. Each diagonal now carries two bags above
+the X and one below it, using front samples 5, 25, 31 and rear samples
+91, 73, 65 in all three packs. Front samples 9 and 6 crowded the buckle
+and rear sample 75 put the inner bags in contact. Studio fits the webbing
+and buckle with the original reference seats (30, 40, 50 and 72, 64, 56)
+to keep the strap paths and buckle shading independent of bag placement.
 
 ### Combat size review (#716, #697)
 
@@ -109,7 +110,7 @@ with each revision's gear pass. Compact uses the procedural builder.
 The pack loader leaves class sizing to UnitsRenderer3D. Normal gameplay
 uses 1.40 times 1.015 for Worker and 1.40 times 0.945 for Combat. That puts
 Combat about 2.6% taller than Worker in Studio and 1.6% taller in compact.
-Compare the first Idle frame in daylight against f855505e2 and the 1998
+Compare the first Idle frame in daylight against aaf4c352b and the 1998
 sprites at front, 53 degrees, profile and back. The fifth row uses a shared
 ground line and pixels per tile with both class multipliers applied.
 

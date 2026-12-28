@@ -720,7 +720,7 @@ def _build_legs(scene: SceneBuilder) -> None:
 # Crossed gold bandoliers and utility belt
 # ---------------------------------------------------------------------------
 
-def harness_parts(studio=False, low=False, *, front=(24, 31, 39)):
+def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 65)):
     """Build the whole rig in torso space. Studio and compact have different shoulder heights."""
     parts = []
 
@@ -825,7 +825,7 @@ def harness_parts(studio=False, low=False, *, front=(24, 31, 39)):
         # Follow the pitch of each strap. Sample the same curve at both LODs
         # so the clasps stay put when the ribbon switches tessellation.
         curve = catmull_rom_spline(controls * [sign, 1, 1], samples_per_seg=10)
-        for run, indices in (("front", front), ("back", (72, 64, 56))):
+        for run, indices in (("front", front), ("back", back)):
             for slot, i in enumerate(indices):
                 seat = curve[i]
                 out = (seat - [0, 0.61, -0.026]) * [0.58, 1.5, 1]
