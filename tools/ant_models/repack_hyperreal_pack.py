@@ -35,11 +35,12 @@ from typing import Dict, List, Optional, Tuple
 from PIL import Image
 
 if __package__:
-    from . import build_game_pack as packs, combat_neck_stocky, studio_cereal
+    from . import build_game_pack as packs, combat_neck_stocky, studio_cereal, studio_gear
 else:
     import build_game_pack as packs
     import combat_neck_stocky
     import studio_cereal
+    import studio_gear
 
 HERO_ANTS = ("bomber", "combat", "fire", "swimmer", "thief", "worker")
 HERO_ITEM_STEMS = ("blackhill", "bluehill", "greenhill", "redhill")
@@ -295,7 +296,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     metrics = json.loads(items[metrics_key])
     mdict = metrics["items"] if "items" in metrics else metrics
     refreshed = 0
-    for entry, path in item_targets(args.exports, set(items)).items():
+    targets = item_targets(args.exports, set(items))
+    for entry, path in targets.items():
         new = path.read_bytes()
         key = entry[:-4].lower()
         if key in studio_cereal.RING_IDS:
@@ -349,6 +351,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         for name in list(table):
             if name.endswith(".glb"):
                 table[name] = results[plan[f"{tag}:{name}"]]
+
+    # Preserve the small cutouts and share the final pickup geometry across LODs.
+    if "steakwhiz.glb" in targets:
+        items["steakwhiz.glb"] = studio_gear.nozzle(items["steakwhiz.glb"])
+    if "pu_comb.glb" in targets:
+        for lod in (0, 1):
+            key = f"ant_combat_lod{lod}.glb"
+            ants[key] = studio_gear.belt(ants[key], items["pu_comb.glb"])
 
     if not args.no_decimate:
         a_tris = sum(_tri_count(v) for k, v in ants.items() if k.endswith(".glb"))

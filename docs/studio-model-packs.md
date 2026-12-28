@@ -53,6 +53,12 @@ The table compares projected silhouettes at 32 pixels per tile. Radius is the la
 
 The repacker stamps three sizes of air pocket into the existing grain plates at final texture resolution. A shared height field aligns dark centers, raised rims, tangent normals and occlusion. Roughness ranges from 218 to 242 on the 8-bit green channel. The material has no clearcoat or metal. Broader toasted patches use vertex color to survive mip filtering. Set `STUDIO_PACK_DIR` when running `tests.scripts.test_hyperreal_pack` to check packed roughness, height, apertures, fragment gaps and tangent frames.
 
+## Combat pickup belt and Steak Whiz tip (#716, #713)
+
+The repacker fits the final `pu_comb.glb` to both Combat LODs after simplification. The pickup supplies the webbing, pouches, stitching, brass buckle and embedded material maps. Long faces need subdivisions to follow the curved waist. A uniform wrap stretched the buckle and cut into the thorax. The fitted wrap narrows the side pockets under the arms and raises the rear straps above the leg swing. A triangle check caught a middle knee grazing the lower edge during Stunned. The lower edge now rises locally, leaving the buckle in place. Check the swept head, thorax, collar and shoulder clearances with the Combat integration tests. The belt follows the existing rig and adds no animation tracks.
+
+Only the Ivory primitive changes on Steak Whiz. Four slots cut through a tapered rim into a hollow bore on the original nozzle axis. Keep the socket and outlet at local X coordinates -0.427 and -0.485. Keep the map anchor, width and rotation in the existing shared placement code. Applying these details after simplification protects the thin lip at the item triangle budget.
+
 ## Combat walk (#610)
 
 The six-frame, 360 ms southbound walk (`acgf301`) swings a broad face between heavy shoulders. In both 3D rigs the authored head and torso turns largely cancel. The shared OpenGL and WebGL2 pose baker adds one sinusoidal sweep per distance-driven stride in `Walk` and `CarryWalk`. Local yaw reaches 17 degrees on each side with 4 degrees of opposite roll and two 3-degree nods. The existing stride clock keeps the motion aligned with the feet across speeds.
@@ -81,4 +87,4 @@ test_gl3d_smoke --studio-models "$STUDIO_PACK_DIR"
 
 ## Validation on the native export set
 
-The compact packs total 19.00 MiB compressed. The studio run replaced 201 of 221 item models. Both sets have 12 ant entries and 127 clips across the six LOD0 models. The studio ant and item packs are 172.3 and 185.8 MiB respectively before gzip. All six LOD1 models have fewer triangles than LOD0. The first Swimmer pass left the tank intact at over 150,000 triangles for the whole ant. Remapping the morph deltas reduced the totals to 16,651 and 10,306.
+The compact packs total 19.00 MiB compressed. The studio run replaced 201 of 221 item models. Both sets have 12 ant entries and 127 clips across the six LOD0 models. The studio ant and item packs are 176.3 and 186.0 MiB respectively before gzip. All six LOD1 models have fewer triangles than LOD0. The first Swimmer pass left the tank intact at over 150,000 triangles for the whole ant. Remapping the morph deltas reduced the totals to 16,651 and 10,306.

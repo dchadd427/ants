@@ -2,11 +2,12 @@
 import io
 import json
 import os
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 from tools.ant_models import build_game_pack as packs
+
 try:
     from tools.ant_models import repack_hyperreal_pack as studio
 except ModuleNotFoundError as exc:
@@ -50,6 +51,7 @@ class StudioPackTests(unittest.TestCase):
     def test_cereal_silhouettes(self):
         import numpy as np
         from PIL import Image
+
         from tools.ant_models.glb_decimate import read_accessor
 
         items = packs.read_pack(Path(os.environ["STUDIO_PACK_DIR"]) / "items_3d.pack")
@@ -113,6 +115,37 @@ class StudioPackTests(unittest.TestCase):
                 expected[f"pu_{code}.glb"] = path
             (root / "hyper_wallup04.glb").touch()
             self.assertEqual(studio.item_targets(root, set(expected) | {"wallup04.glb"}), expected)
+
+    @unittest.skipUnless(os.getenv("STUDIO_PACK_DIR"), "requires studio repack")
+    def test_worn_pickup_and_four_slot_tip(self):
+        import numpy as np
+
+        from tools.ant_models.glb_decimate import read_accessor
+
+        root = Path(os.environ["STUDIO_PACK_DIR"])
+        items = packs.read_pack(root / "items_3d.pack")
+        doc, buf = studio.parse_glb(items["steakwhiz.glb"])
+        tip, = [p for p in doc["meshes"][0]["primitives"] if doc["materials"][p["material"]]["name"] == "Ivory"]
+        x, y, z = read_accessor(doc, buf, tip["attributes"]["POSITION"]).T
+        self.assertAlmostEqual(x.min(), -.485, places=6)
+        self.assertAlmostEqual(x.max(), -.427, places=6)
+        self.assertGreater(np.hypot(y - .19, z).min(), .01)
+        # At the exit plane the lip has four separate petals centered on the diagonals.
+        angle = np.arctan2(z[x < -.483], y[x < -.483] - .19)
+        self.assertEqual(set(np.floor(angle / (np.pi / 2))), {-2, -1, 0, 1})
+        self.assertTrue(np.all(np.abs(np.sin(2 * angle)) > .49))
+
+        pickup, _ = studio.parse_glb(items["pu_comb.glb"])
+        ants = packs.read_pack(root / "ants_3d.pack")
+        for lod in range(2):
+            doc, buf = studio.parse_glb(ants[f"ant_combat_lod{lod}.glb"])
+            gear = next(n for n in doc["nodes"] if n["name"] == "Body_gear_bandolier")
+            parts = doc["meshes"][gear["mesh"]]["primitives"]
+            self.assertEqual({doc["materials"][p["material"]]["name"] for p in parts},
+                             {m["name"] for m in pickup["materials"]})
+            for part in parts:
+                normals = read_accessor(doc, buf, part["attributes"]["NORMAL"])
+                np.testing.assert_allclose(np.linalg.norm(normals, axis=1), 1, atol=1e-5)
 
     @unittest.skipUnless(os.getenv("STUDIO_PACK_DIR"), "requires studio repack")
     def test_studio_pack(self):
