@@ -226,12 +226,20 @@ struct NodeRest {
 };
 
 struct ChannelSample {
+    bool studio_door_rotation{false};
     uint32_t node_idx{0};
     cgltf_animation_path_type path{cgltf_animation_path_type_invalid};
     cgltf_interpolation_type interp{cgltf_interpolation_type_linear};
     std::vector<float> times;
     std::vector<float> values;  // flattened 3 or 4 floats per keyframe (x3 if cubic)
 };
+
+// Studio's ThiefDoorCycle opens over 0..1 s and closes over 4.4..5.4 s.
+// Sync just the hinge to Steal's pry and pop-out. Keep flags and workers at normal speed.
+float studio_door_time(float raid_sec) noexcept {
+    if (raid_sec < 1.86f) return std::clamp((raid_sec - 1.62f) / 0.24f, 0.0f, 1.0f);
+    return 4.4f + std::clamp((raid_sec - 3.38f) / 0.13f, 0.0f, 1.0f);
+}
 
 void sample_channel_at(const ChannelSample& ch, float t, float out[4]) noexcept {
     const size_t n = ch.times.size();
@@ -922,6 +930,9 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                 continue;
             }
             ChannelSample cs{};
+            cs.studio_door_rotation = pc.meta.key_lower == "thiefdoorcycle" &&
+                ch.target_path == cgltf_animation_path_type_rotation && ch.target_node->name != nullptr &&
+                std::string_view(ch.target_node->name) == "ThiefDoorPivot";
             cs.node_idx = static_cast<uint32_t>(nid);
             cs.path = ch.target_path;
             cs.interp = ch.sampler->interpolation;
@@ -969,6 +980,13 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         }
 
         if (pc.channels.empty()) continue;
+        if (std::any_of(pc.channels.begin(), pc.channels.end(),
+                        [](const ChannelSample& ch) { return ch.studio_door_rotation; })) {
+            // Expose the same non-looping clip as the procedural hills to both renderers.
+            pc.meta.name = "Raid";
+            pc.meta.key_lower = "raid";
+            max_t = 3.51f;
+        }
         pc.meta.duration = std::isfinite(max_t) && max_t > 0.0f ? max_t : 0.0f;
         uint32_t frames = 2u;
         if (pc.meta.duration > 1e-4f && std::isfinite(fps) && fps > 0.0f) {
@@ -1142,7 +1160,7 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             }
             for (const ChannelSample& cs : pc.channels) {
                 float val[4] = {};
-                sample_channel_at(cs, sample_t, val);
+                sample_channel_at(cs, cs.studio_door_rotation ? studio_door_time(sample_t) : sample_t, val);
                 NodeTrs& nt = frame_trs[cs.node_idx];
                 nt.overridden = true;
                 if (cs.path == cgltf_animation_path_type_translation) {

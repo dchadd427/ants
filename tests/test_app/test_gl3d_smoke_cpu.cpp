@@ -446,6 +446,52 @@ void gl3d_smoke::run_cpu_tests(const std::string& models_dir) {
     } TEST_END();
 
     if (!models_dir.empty()) {
+        TEST_CASE("Issue #697: all four bottle caps stay open through the Thief dive and exit") {
+            using namespace ants::app::render3d;
+            ModelPackBundle pack;
+            ASSERT_TRUE(pack.load_from_dir(models_dir, false, nullptr));
+            for (const char* name : {"greenhill", "redhill", "bluehill", "blackhill"}) {
+                const auto* metric = pack.find_item_by_name(name);
+                ASSERT_TRUE(metric != nullptr);
+                const uint8_t* data = nullptr;
+                size_t bytes = 0u;
+                ASSERT_TRUE(pack.items_pack().read_entry(metric->id + ".glb", data, bytes));
+                BakedGltfCpu hill;
+                ASSERT_TRUE(bake_glb_cpu(data, bytes, false, hill, nullptr, 24.0f));
+                const auto* raid = hill.find_clip("raid");
+                const auto* idle = hill.find_clip("idle");
+                ASSERT_TRUE(raid && idle);
+                const auto* open = hill.find_clip("thiefdooropen");
+                if (!open) continue;  // Compact hills have only Idle and Raid.
+
+                // The two Studio reference poses differ only at the hinged door and its children.
+                const size_t stride = hill.node_count * 12u;
+                const auto* closed = hill.pose_rgba32f.data() + idle->start_row * stride;
+                const auto* raised = hill.pose_rgba32f.data() + open->start_row * stride;
+                size_t axis = 0u;
+                for (size_t i = 1u; i < stride; ++i) {
+                    if (std::fabs(raised[i] - closed[i]) > std::fabs(raised[axis] - closed[axis])) axis = i;
+                }
+                const float delta = raised[axis] - closed[axis];
+                ASSERT_GT(std::fabs(delta), 0.5f);
+                ASSERT_NEAR(raid->duration, 3.51f, 0.001f);
+                bool opening = false;
+                bool closing = false;
+                for (uint32_t f = 0u; f < raid->frame_count; ++f) {
+                    const float t = raid->duration * static_cast<float>(f) / static_cast<float>(raid->frame_count - 1u);
+                    const float value = hill.pose_rgba32f[(raid->start_row + f) * stride + axis];
+                    const float lift = (value - closed[axis]) / delta;
+                    if (t < 1.62f || f + 1u == raid->frame_count) ASSERT_NEAR(lift, 0.0f, 0.001f);
+                    if (t >= 1.86f && t <= 3.38f) ASSERT_NEAR(lift, 1.0f, 0.001f);
+                    if (lift > 0.05f && lift < 0.95f) {
+                        if (t < 1.86f) opening = true;
+                        if (t > 3.38f) closing = true;
+                    }
+                }
+                ASSERT_TRUE(opening && closing);
+            }
+        } TEST_END();
+
         TEST_CASE("Issue #510: overhead leaves and petals clear walking ants and headgear") {
             using namespace ants::app::render3d;
             using ants::sim::AntType;

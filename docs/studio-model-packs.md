@@ -31,6 +31,14 @@ The standalone 28 MiB compressed budget applies only to the compact set. Each st
 - The first simplification pass could prune entire parts and fall back to the full geometry. Retrying without pruning restores the smaller LOD. Swimmer tank morph deltas use the same surviving vertex indices as the mesh. Triangle targets are approximate because seams, fit, per-part floors and error limits constrain simplification.
 - Both render paths use the existing zoom selection and alpha blending. Skin joints extend the pose texture for legs and accessories. The studio eye clips use local transforms except for Combat's hinge. Main has no separate dynamic head tilt, so the authored neck hierarchy drives the head. Embedded PNGs share growing texture arrays. Material tables cover 64 slots. The renderer preserves rigid assets and does not animate morph weights. The studio masters contain no winter jackets or rain ponchos. The standalone smoke test requires the outfits and the studio smoke test requires unchanged silhouettes under weather lighting.
 
+## Thief hatch timing
+
+The compact hills animate their cap hinge in `Raid`. Studio hills group the cap parts under `ThiefDoorPivot`. Their first clip, `Idle`, keeps the cap shut, so a missing `Raid` used to leave the Thief diving through metal. `ThiefDoorOpen` holds a fixed pose. The moving clip, `ThiefDoorCycle`, lasts 7.2 seconds.
+
+The shared OpenGL and WebGL2 pose baker exposes that cycle as `Raid` for the 3.51-second `Steal` action. Only the pivot rotation changes speed. It opens from 1.62 to 1.86 seconds, stays up through the dive and emergence, then shuts from 3.38 to 3.51 seconds. Flags and workers retain their original speed. Ordinary entry and hatching use the crater. Existing packs work without regeneration.
+
+The CPU smoke test checks for `Raid` on all four hills and compares the Studio hinge motion with the closed and open reference poses at the item renderer's 24 Hz bake rate.
+
 ## Verify
 
 Set STUDIO_PACK_DIR and COMBAT_PACK_DIR to the same repacked output for the integration cases. Run the smoke executable from the Release build twice.
