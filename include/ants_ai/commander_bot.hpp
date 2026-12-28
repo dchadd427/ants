@@ -125,6 +125,8 @@ struct CommanderParams {
     // Phase 24 (#703): contested-midfield-first harvesting (commander_midfield.cpp). 0 plays Phase 23.1 / #701.
     uint32_t midfield_first{1};             // once the opening crew is hatched, neutral-zone food goes before the safe home food: 1 2v2, 2 duels too
     uint32_t midfield_rate_percent{50};     // a midfield pile goes first while its points per trip are at least this % of the best home pile's
+    // Phase 24.1: a shut enemy-hill lock keeps its Fire Ant. 0 plays Phase 24.
+    uint32_t torch_relight_ticks{1200};     // the Fire Ant stands by a shut lock from this long before its first wall goes out, 0 never
 
     static CommanderParams for_level(Level level) noexcept;
 };
@@ -193,6 +195,8 @@ struct CommanderStats {
     uint64_t base_bomb_redirects{};
     // Phase 24: looks that ordered midfield food first, and guarded midfield piles left to the Combat Ants at them.
     uint64_t midfield_looks{}, midfield_hot_skips{};
+    // Phase 24.1: Fire Ant walks to stand by a shut lock, and lock walls lit again after they went out.
+    uint64_t torch_standbys{}, torch_relights{};
     auto counters() const noexcept {
         return std::tie(peak_releases_1200, reflex_releases, retaliations, tunnel_breaks, hill_point_clicks,
                         owner_flips, goal_switches, solo_engagements, simultaneous_violations, bomber_idle, bomber_samples,
@@ -202,7 +206,8 @@ struct CommanderStats {
                         bomber_hats, perimeter_bombs, fight_bombs, defusals, torch_locks, torch_hunts,
                         thief_guards, thief_guard_workers, torch_kills_seen, torch_opportunist_plans, duel_bomber_grabs,
                         raid_pack_guards, camped_hats_skipped, combat_samples, combat_carrying, combat_idle, combat_stand,
-                        combat_harvests, base_bombs, base_bomb_aborts, base_bomb_redirects, midfield_looks, midfield_hot_skips);
+                        combat_harvests, base_bombs, base_bomb_aborts, base_bomb_redirects, midfield_looks, midfield_hot_skips,
+                        torch_standbys, torch_relights);
     }
 };
 

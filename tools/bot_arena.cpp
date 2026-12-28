@@ -1359,6 +1359,8 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
                 if (c.base_bomb_redirects) j.field("base_bomb_redirects", c.base_bomb_redirects);
                 if (c.midfield_looks) j.field("midfield_looks", c.midfield_looks);
                 if (c.midfield_hot_skips) j.field("midfield_hot_skips", c.midfield_hot_skips);
+                if (c.torch_standbys) j.field("torch_standbys", c.torch_standbys);
+                if (c.torch_relights) j.field("torch_relights", c.torch_relights);
             }
             j.field("decisions", uint64_t{s.stats.decisions});
             j.field("intents", uint64_t{s.stats.intents});

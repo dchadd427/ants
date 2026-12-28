@@ -17,9 +17,15 @@
 //     the lock runs mid-game too, unless a Fire hat lies within torch_hat_radius of that hill or our own Thief
 //     is raiding it. Nobody there can put the wall out, so it holds for its whole 180 s. Duels only at 1; 2 adds
 //     teams, where it cost MEDIUM's Thief raids;
+// Phase 24.1 (#703), from a 2v2 replay where a locked hill got out once its walls burned down:
+//   - a shut ring keeps its Fire Ant. Once the ring was lit the lock used to end, so the Fire Ant went back to
+//     food across the map and was nowhere near when the first wall went out. Now, from torch_relight_ticks before
+//     the first wall of the ring goes out (and while an ant stands on its last open tile), the Fire Ant stands by
+//     a few tiles off the ring and re-lights each wall the moment it goes out.
 #include "commander_state.hpp"
 
 #include <algorithm>
+#include <limits>
 
 #include "commander_paths.hpp"
 #include "commander_util.hpp"
@@ -83,6 +89,8 @@ std::vector<CommanderBot::State::Tile> CommanderBot::State::lock_ring(const BotV
 void CommanderBot::State::plan_lock(const BotView& v, Budget& budget) {
     locking = false;
     lock.clear();
+    lock_hold.clear();
+    lock_burning = false;
     if (!params.torch_lock || v.game_mode() == sim::GameMode::Kills187 || sealed || minefield || repairing) return;
     // The lock outranks a wall the quiet hill does not need yet, never a defense, a repair or a breach.
     if ((budget.fire && plan.goal == ColonyGoal::Defend) || plan.goal == ColonyGoal::Breach) return;
@@ -103,6 +111,8 @@ void CommanderBot::State::plan_lock(const BotView& v, Budget& budget) {
     for (uint8_t e = 0; e < sim::MAX_PLAYERS; ++e)
         if (e != leader) order.push_back(e);
     bool shut = false;
+    std::vector<Tile> hold;   // the ring of the first shut hill, and its entrance
+    Tile hold_guard{-1, -1};
     for (const uint8_t e : order) {
         if (e == v.seat() || e == v.ally() || !v.rows()[e].present || v.rows()[e].dropped) continue;
         const auto& their = map.hill(e);
@@ -111,21 +121,27 @@ void CommanderBot::State::plan_lock(const BotView& v, Budget& budget) {
         // A hill with no ant left out here is not worth the walk.
         if (std::none_of(v.others().begin(), v.others().end(), [e](const AntView& o) { return o.team == e && o.hp; })) continue;
         std::vector<Tile> unlit;
-        bool any = false, blocked = false;
-        for (const Tile t : lock_ring(v, e)) {
-            any = true;
+        const auto ring = lock_ring(v, e);
+        bool blocked = false;
+        for (const Tile t : ring) {
             if (v.grid().has_fire_at(t)) continue;
             if (occupied(v, t)) blocked = true;
             else unlit.push_back(t);
         }
-        if (!any) continue;
-        // A ring whose last open tile an ant stands on waits for it to move.
-        if (unlit.empty() && blocked) return;
-        // A shut hill needs nothing more until a wall goes out: the next enemy hill (2v2) may still be open.
+        if (ring.empty()) continue;
         if (unlit.empty()) {
+            // Phase 24.1: the Fire Ant stands by this ring to re-light it (relight_due).
+            if (hold.empty()) {
+                hold = ring;
+                hold_guard = their.entrance;
+            }
             shut = true;
+            // A ring whose last open tile an ant stands on waits for it to move.
+            if (blocked) break;
+            // A shut hill needs nothing more until a wall goes out: the next enemy hill (2v2) may still be open.
             continue;
         }
+        lock_burning = params.torch_relight_ticks && unlit.size() < ring.size();
         lock = std::move(unlit);
         locking = true;
         fire = lock.front();
@@ -133,6 +149,15 @@ void CommanderBot::State::plan_lock(const BotView& v, Budget& budget) {
         lock_guard = their.entrance;
         if (enemy_fighter_near(v, their.entrance, 8)) budget.escorts = std::max<size_t>(1, params.fire_escort_min);
         if (!endgame) ++stats.torch_opportunist_plans;
+        return;
+    }
+    if (!hold.empty() && relight_due(v, hold)) {
+        lock_hold = std::move(hold);
+        lock_burning = true;
+        locking = true;
+        budget.fire = 1;
+        lock_guard = hold_guard;
+        if (enemy_fighter_near(v, lock_guard, 8)) budget.escorts = std::max<size_t>(1, params.fire_escort_min);
         return;
     }
     // The corridor burn below stays an endgame play.
@@ -152,6 +177,42 @@ void CommanderBot::State::plan_lock(const BotView& v, Budget& budget) {
     if (deep(v, sites.burn) && enemy_fighter_near(v, sites.burn, 8)) budget.escorts = std::max<size_t>(1, params.fire_escort_min);
 }
 
+// Phase 24.1: is a shut ring about to open? Its first wall goes out within torch_relight_ticks (the walk back and
+// a margin; the timer is on the engine's grid, see bot_view.hpp), or an ant stands on its last open tile.
+bool CommanderBot::State::relight_due(const BotView& v, const std::vector<Tile>& ring) const {
+    if (!params.torch_relight_ticks) return false;
+    uint32_t first = std::numeric_limits<uint32_t>::max();
+    for (const Tile t : ring) first = std::min(first, v.grid().get_fire_timer(t));
+    return first <= params.torch_relight_ticks;
+}
+
+// Phase 24.1: the Fire Ant stands within reach of the lock's ring (its open tiles, or the shut ring it holds).
+bool CommanderBot::State::torch_at_ring(const AntView& a) const {
+    const auto near = [&](Tile t) { return a.tile.chebyshev_dist(t) <= kStandbyTiles + 1; };
+    return std::any_of(lock.begin(), lock.end(), near) || std::any_of(lock_hold.begin(), lock_hold.end(), near);
+}
+
+// Phase 24.1: the Fire Ant waits a few tiles off a shut ring, on the side it comes from; torch() lights a wall
+// once it goes out. Nothing else may take it meanwhile (harvest_owner: Owner::Standby).
+bool CommanderBot::State::torch_standby(const BotView& v, Orders& out, const AntView& a, Member& m) {
+    m.action = Action::Harvest;
+    Tile post = lock_hold.front();
+    for (const Tile t : lock_hold)
+        if (a.tile.chebyshev_dist(t) < a.tile.chebyshev_dist(post)) post = t;
+    const int32_t d = a.tile.chebyshev_dist(post);
+    if (d <= kStandbyTiles + 1 || v.has_pending_path(a.id) || (a.state == sim::UnitState::Walking && m.site == post)) return false;
+    const Tile stage{post.x + (a.tile.x - post.x) * kStandbyTiles / d, post.y + (a.tile.y - post.y) * kStandbyTiles / d};
+    // Never walk up to a guard alone: wait where it is for the escort (budget.escorts) or for the guard to leave.
+    if (escorts_near(v, a) == 0 && enemy_fighter_near(v, stage, kStandbyTiles)) return false;
+    Orders walk;
+    walk.move({a.id}, stage);
+    if (!issue(v, out, walk.intents().front())) return false;
+    m.site = post;
+    m.retry = v.tick() + 40;
+    ++stats.torch_standbys;
+    return true;
+}
+
 // The Fire Ant on a lock: it lights the next open tile, or backs off when caught alone.
 bool CommanderBot::State::torch(const BotView& v, Orders& out, const AntView& a, Member& m) {
     if (repairing || plan.goal == ColonyGoal::Breach) return firefighter(v, out, a, m);
@@ -167,8 +228,11 @@ bool CommanderBot::State::torch(const BotView& v, Orders& out, const AntView& a,
         return true;
     }
     // Phase 19 rule: a guarded lock waits for the escort instead of walking a lone Fire Ant in.
+    // Phase 24.1: not a Fire Ant already standing at a burning ring with no enemy Combat Ant in reach of it: the
+    // ants walled in cannot get at it, and waiting there would let the hill out.
     const int32_t clear = 2 * static_cast<int32_t>(params.fire_escort_radius) + 2;
-    if (params.fire_escort_min && escorts_near(v, a) < params.fire_escort_min &&
+    const bool at_ring = lock_burning && torch_at_ring(a) && !enemy_fighter_near(v, a.tile, kStandbyTiles);
+    if (!at_ring && params.fire_escort_min && escorts_near(v, a) < params.fire_escort_min &&
         (enemy_fighter_near(v, lock_guard, clear) || enemy_fighter_near(v, a.tile, clear))) {
         ++stats.fire_escort_waits;
         m.action = Action::Harvest;
@@ -176,6 +240,7 @@ bool CommanderBot::State::torch(const BotView& v, Orders& out, const AntView& a,
         m.retry = v.tick() + 30;
         return false;
     }
+    if (lock.empty()) return !lock_hold.empty() && torch_standby(v, out, a, m);
     // Any enemy ant near a busy hill would fail cast_threatened: only a Combat Ant beside the tile stops the lock.
     for (const Tile t : lock) {
         if (v.grid().has_fire_at(t) || occupied(v, t) || enemy_fighter_near(v, t, 2)) continue;
@@ -187,6 +252,8 @@ bool CommanderBot::State::torch(const BotView& v, Orders& out, const AntView& a,
         m.retry = v.tick() + profile.reaction_delay + 40;
         m.playbook = true;
         ++stats.torch_locks;
+        if (std::find(lock_lit.begin(), lock_lit.end(), t) != lock_lit.end()) ++stats.torch_relights;
+        else lock_lit.push_back(t);
         return true;
     }
     return false;

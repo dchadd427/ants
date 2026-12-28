@@ -1,4 +1,5 @@
 // Phase 24 (#703): CommanderBot's contested-midfield-first harvesting (src/ants_ai/commander_midfield.cpp).
+// Phase 24.1: the Cheerio yardstick (commander_midfield.cpp) and the Fire Ant that re-lights a shut lock (commander_torch.cpp).
 #include <algorithm>
 #include <cstdio>
 #include <set>
@@ -89,6 +90,11 @@ void run_commander_p24_tests() {
         ASSERT_TRUE(!set_commander_param(q, "midfield_first", 3, err));
         ASSERT_TRUE(set_commander_param(q, "midfield_rate_percent", 200, err));
         ASSERT_TRUE(!set_commander_param(q, "midfield_rate_percent", 201, err));
+        // Phase 24.1: the Fire Ant's stand-by at a shut lock.
+        ASSERT_TRUE(p.torch_relight_ticks == 1200 && names.count("torch_relight_ticks") == 1);
+        ASSERT_TRUE(set_commander_param(q, "torch_relight_ticks", 0, err) && q.torch_relight_ticks == 0);
+        ASSERT_TRUE(set_commander_param(q, "torch_relight_ticks", 3600, err));
+        ASSERT_TRUE(!set_commander_param(q, "torch_relight_ticks", 3601, err));
     } TEST_END();
 
     TEST_CASE("Commander P24.2 Once the crew is hatched, contested midfield food goes before the safe home food") {
@@ -174,5 +180,82 @@ void run_commander_p24_tests() {
         Rig rig(t.sim, 0, Level::Hard, quiet(0), 1, 1);
         const auto x = first_clicks(rig, t.workers, 1500);
         ASSERT_TRUE(all_home(x) && rig.as<CommanderBot>().stats().midfield_looks == 0);
+    } TEST_END();
+
+    TEST_CASE("Commander P24.7 Cheerios beside the hill no longer hide the contested centre from a 2v2 crew") {
+        // Our hill at (4, 4), its Cheerios (10 units worth 30) at (8, 8): a 207-tick trip. A neutral pile at (27, 6), 402
+        // ticks away. 0: worth 25 a unit, 43% of the Cheerios' points per trip. Phase 24 measured it against the Cheerios'
+        // full rate, under the 50% gate, so every Worker ate the Cheerios first (the TREASURE replay). Counted at 60%,
+        // the centre goes first. 1: worth 15 (26%): too poor a trip, the Cheerios still go first.
+        for (int scene = 0; scene < 2; ++scene) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            sim.form_alliance(0, 2);
+            add_pile(sim, 8, 8, 10, 30);
+            add_pile(sim, 27, 6, 10, scene == 0 ? uint16_t{25} : uint16_t{15});
+            std::vector<uint32_t> workers;
+            for (int i = 0; i < 4; ++i) workers.push_back(sim.spawn_unit(0, sim::AntType::Worker, {6 + i, 12}));
+            sim.spawn_unit(1, sim::AntType::Worker, {48, 10});
+            sim.spawn_unit(2, sim::AntType::Worker, {6, 48});
+            Rig rig(sim, 0, Level::Hard, quiet(1), 1, 1);
+            const auto x = first_clicks(rig, workers, 60);
+            const auto& stats = rig.as<CommanderBot>().stats();
+            ASSERT_TRUE(scene == 0 ? all_midfield(x) : all_home(x));
+            ASSERT_TRUE((stats.midfield_looks > 0) == (scene == 0));
+        }
+    } TEST_END();
+
+    TEST_CASE("Commander P24.8 A Fire Ant re-lights a locked enemy hill's ring as soon as a wall burns out") {
+        // The enemy hill's r=1 ring burns. 0: one wall goes out at tick 900. The Fire Ant, harvesting at home, walks over
+        // once that wall has torch_relight_ticks (1200) left, stands by and lights it again at once. Before Phase 24.1
+        // the shut lock released it to the harvest, and the hill got out while it walked back across the map.
+        // 1: every wall burns for 6000 ticks: no wall goes out soon, the Fire Ant keeps harvesting.
+        for (int scene = 0; scene < 2; ++scene) {
+            sim::SimulationEngine sim;
+            empty_field(sim);
+            add_pile(sim, 10, 30, 200, 10);
+            const auto torch = sim.spawn_unit(0, sim::AntType::Fire, {8, 12});
+            sim.spawn_unit(0, sim::AntType::Worker, {6, 10});
+            sim.spawn_unit(1, sim::AntType::Worker, {50, 30});
+            const MapInfo before(sim);
+            const auto& starts = before.hill(1).starts;
+            const auto gap = [&](TileCoord t) {
+                int32_t d = 1 << 20;
+                for (const TileCoord st : starts) d = std::min(d, st.chebyshev_dist(t));
+                return d;
+            };
+            const auto open = MapInfo::walkable_mask(sim.grid(), 1);
+            TileCoord shortest{-1, -1};
+            for (int y = 0; y < 60; ++y)
+                for (int x = 0; x < 60; ++x) {
+                    const TileCoord t{x, y};
+                    if (gap(t) != 1 || !open[static_cast<size_t>(y) * 60 + static_cast<size_t>(x)]) continue;
+                    const bool soon = scene == 0 && shortest.x < 0;
+                    if (soon) shortest = t;
+                    sim.set_fire_at(t, soon ? 900u : 6000u);
+                }
+            Rig rig(sim, 0, Level::Hard, p24_commander({{"torch_window_ticks", 0}, {"bomber_meta", 0}, {"thief_guard", 0}}), 1, 1);
+            uint64_t out_at = 0, relit_at = 0;
+            int32_t from_ring = 1 << 20;   // the Fire Ant's distance to the wall when it went out
+            for (int i = 0; i < 1500 && !relit_at; ++i) {
+                rig.tick();
+                if (shortest.x < 0) continue;
+                const bool burning = sim.grid().has_fire_at(shortest);
+                if (!burning && !out_at) {
+                    out_at = sim.current_tick();
+                    if (const sim::AntSnapshot* f = snapshot_of(sim, torch)) from_ring = tc(f->tile_x, f->tile_y).chebyshev_dist(shortest);
+                }
+                if (burning && out_at) relit_at = sim.current_tick();
+            }
+            const auto& stats = rig.as<CommanderBot>().stats();
+            if (scene == 0) {
+                ASSERT_TRUE(out_at > 0 && relit_at > out_at);
+                ASSERT_TRUE(relit_at - out_at <= 120);
+                ASSERT_TRUE(from_ring <= 6);
+                ASSERT_TRUE(stats.torch_standbys > 0);
+            } else {
+                ASSERT_TRUE(stats.torch_standbys == 0);
+            }
+        }
     } TEST_END();
 }

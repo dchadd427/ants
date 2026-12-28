@@ -41,6 +41,7 @@ struct CommanderBot::State {
         Pursuit,    // a decisive endgame while we trail: Swimmers are held for the chase
         Squad,      // the squad keeps it (contested map or Defend) and the leash has not freed it
         Escort,     // a Fire Ant's escort
+        Standby,    // a Fire Ant at a lock that already burns: it re-lights the walls that go out (Phase 24.1)
         Order,      // busy with its own order (plant, ignite, raid, heal, guard...)
         Fetch,      // walking to a token for a long haul or a crossing
     };
@@ -406,8 +407,15 @@ struct CommanderBot::State {
     std::vector<Tile> lock_ring(const BotView& v, uint8_t enemy) const;
     void plan_lock(const BotView& v, Budget& budget);
     bool torch(const BotView& v, Orders& out, const AntView& a, Member& m);
+    bool relight_due(const BotView& v, const std::vector<Tile>& ring) const;
+    bool torch_standby(const BotView& v, Orders& out, const AntView& a, Member& m);
+    bool torch_at_ring(const AntView& a) const;
     bool hunt_torch(const BotView& v, Orders& out);
     std::vector<Tile> perimeter, lock;    // the perimeter sites; the open tiles of the active lock
+    // Phase 24.1: the ring of a shut lock whose Fire Ant stands by (relight_due), and the lock walls we have lit.
+    std::vector<Tile> lock_hold, lock_lit;
+    bool lock_burning{};                  // the active lock's ring already has a wall burning: its Fire Ant stays
+    static constexpr int32_t kStandbyTiles = 3;   // how far off the ring the Fire Ant stands by
     std::vector<uint8_t> lane_mask;       // tiles within bomb_lane_gap of our busiest walks
     size_t lane_width{}, perimeter_piles{};
     bool locking{};

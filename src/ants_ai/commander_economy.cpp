@@ -23,6 +23,8 @@ HarvestTask::Params CommanderBot::State::harvesting() {
 CommanderBot::State::Owner CommanderBot::State::harvest_owner(const BotView& v, const AntView& a, const Member& m) const {
     if (repairing && m.role == Role::Fire) return Owner::Repair;
     if (m.recovering) return Owner::Recovery;
+    // Phase 24.1: the Fire Ant of a lock that already burns stays at the ring to re-light it.
+    if (locking && lock_burning && m.role == Role::Fire) return Owner::Standby;
     // An idle one bound for a contested pile waits for contest_harvest's click. Phase 23.1: not one that
     // contest_harvest could not click this look (HarvestTask takes it at once instead of leaving it idle).
     if (a.idle() && !contest_held(v, a.id) && contest_pile(v, a) >= 0) return Owner::Contest;

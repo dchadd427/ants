@@ -179,6 +179,8 @@ SPACE = {
     # TEAM_ONLY too: 2 lost TREASURE duels to Standard (25 -> 20 of 40, docs/COMMANDER_BOT.md).
     "midfield_first": (0, 2, 1),
     "midfield_rate_percent": (20, 100, 10),
+    # Phase 24.1: a shut lock keeps its Fire Ant from this long before its first wall goes out (torch_ gates torch_lock).
+    "torch_relight_ticks": (0, 3600, 300),
 }
 # On/off switches: a mutation flips them (15% of the times one is drawn) instead of stepping.
 # cheerio_reserve, team_control, team_assist and team_rally were removed (#701): their non-default play lost.

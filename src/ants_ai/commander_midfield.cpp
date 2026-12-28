@@ -22,6 +22,14 @@ namespace ants::ai {
 //    Nothing here reads a stale m.owner, and no click can be suppressed: when a priority pile is full, limited
 //    or excluded for an ant, HarvestTask gives that ant the next pile on the same look, so the Phase 23.1
 //    zero-idle rule holds without a contest_skip_until of its own.
+// Phase 24.1 (#703), from a TREASURE 2v2 replay where a colony ate its Cheerios instead of the contested centre:
+//  - the Cheerio reserve (reserve_pile: safe, 30 or more a unit) counts in the yardstick at kCheerioYardstick
+//    percent of its points per trip. Its few units lie beside the hill and wait for us, and at its full rate the
+//    tiny trip made every midfield pile look poor: at TREASURE's Cheerio hills the centre earned 45% of the
+//    Cheerios' points per trip, under the 50% gate, so no pile ever went first. At 60% the near centre goes first
+//    (75%) while the far piles (30 to 37%) still wait. Counting the Cheerios out entirely sent the Workers to those
+//    far piles, and holding the Cheerios back (HarvestTask's reserve) idled the specialists leashed near home: both
+//    lost TREASURE 2v2 games (docs/COMMANDER_BOT.md, Phase 24.1).
 
 CommanderBot::State::PileForces CommanderBot::State::pile_forces(const BotView& v, Tile anchor, int32_t radius,
                                                                  uint32_t skip) const {
@@ -37,6 +45,10 @@ CommanderBot::State::PileForces CommanderBot::State::pile_forces(const BotView& 
         if (o.id != skip && o.type == Type::Combat && o.tile.chebyshev_dist(anchor) <= radius) ++f.ours;
     return f;
 }
+
+namespace {
+constexpr int64_t kCheerioYardstick = 60;   // the Cheerio reserve's points per trip count at this percent (Phase 24.1)
+}  // namespace
 
 bool CommanderBot::State::midfield_on(const BotView& v) const {
     // 1: 2v2 only. 2: duels too. Arena results for each mode are in docs/COMMANDER_BOT.md, Phase 24.
@@ -73,7 +85,7 @@ void CommanderBot::State::midfield(const BotView& v) {
     if (on) {
         const auto& map = *v.map();
         const auto left = static_cast<int64_t>(v.ticks_left());
-        int64_t home_rate = 0;   // the best home pile's points per trip (HarvestTask's rank)
+        int64_t home_rate = 0;   // the best home pile's points per trip (HarvestTask's rank), the Cheerios weighted
         uint64_t safe_units = 0;
         struct Mid { uint32_t pile; int64_t rate; bool hot; };
         std::vector<Mid> mids;
@@ -90,7 +102,7 @@ void CommanderBot::State::midfield(const BotView& v) {
             const int64_t rate = static_cast<int64_t>(p.value) * 100000 / std::max<int64_t>(trip, 1);
             if (z.ratio < 55) {
                 if (info->bite_index == p.index) safe_units += p.remaining;
-                home_rate = std::max(home_rate, rate);
+                home_rate = std::max(home_rate, reserve_pile(v, *info) ? rate * kCheerioYardstick / 100 : rate);
             } else if (z.open && z.neutral) {
                 mids.push_back({p.index, rate, midfield_hot(v, p)});
             }

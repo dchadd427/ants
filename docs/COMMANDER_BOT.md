@@ -2,6 +2,63 @@
 
 Issue #528 keeps CommanderBot behind the headless Arena factory. The game and room registry reject `commander`. StandardBot remains the live opponent. Rollout requires a winning Arena comparison and David's playtest approval.
 
+## Phase 24.1 Cheerio yardstick and Fire Ant re-light (David's TREASURE and MEDIUM 2v2 replays)
+
+**TL;DR** Two bugs from the `v0.30.7` Phase 24 replays, both fixed in Issue #703 / PR #704. (1) A colony with Cheerios beside its hill never put the contested centre first: the Cheerios' tiny trip was the yardstick, and the centre scored 45% of it, under the 50% gate. The Cheerios now count at 60% in the yardstick, so the near centre goes first while far piles still wait. (2) A Fire Ant that shut an enemy hill's ring was released to the harvest and walked across the map, so the hill got out when the first wall burned down. It now comes back before the first wall goes out (`torch_relight_ticks` 1200), stands by 3 tiles off the ring and lights each wall again at once. TRUE 2v2 (`--teams 0+3`, 480 games against `standard:hard`): **340.5 to 342.5** (TREASURE 59 to 61 of 80). 1v1 Score (240) and 187 (120) are unchanged at 132.0 and 43.0.
+
+### Bug 1: the Cheerios hid the centre (`commander_midfield.cpp`)
+
+- **Root cause (measured on TREASURE, seed 1).** At the Cheerio hill the best home rate was the Cheerios (30 points, a 163-tick trip). The centre (25 points, 299 ticks) earned 45% of that, under `midfield_rate_percent` 50, so `first` was empty at every look of the match. Only the other hill of the pair (15-point home food, no Cheerios) ever had a midfield look.
+- **Fix.** `reserve_pile` piles (safe, 30 or more a unit: the Cheerios) count in the yardstick at `kCheerioYardstick` = 60% of their points per trip. The centre then scores 76% and goes first. The far neutral piles (30 to 37%) still wait.
+- **What eats the Cheerios early, measured.** Bites of the Cheerio hill's two piles before tick 1800 (16 games), counted by the ants holding food within 3 tiles at the next look: that hill's Fire Ants and Bombers 12 to 14 units (they harvest within 10 tiles of home), its Workers 8 to 9, its other specialists 2 to 3, and the ally's ants 19. HarvestTask's Workers were never the main eater. Most of the remaining units were taken with no ant in sight at the next look.
+- **Tried and left out (TREASURE 2v2, seeds 1-60, 120 games; Phase 24 scored 85):**
+
+  | Variant | TREASURE |
+  | --- | ---: |
+  | Cheerios at 60% in the yardstick (shipped) | **86** |
+  | Cheerios at 80% | 85 |
+  | Cheerios at 60% or 80%, plus the Cheerio reserve held while midfield goes first | 79 |
+  | Cheerios out of the yardstick, priority piles ordered by points per trip, reserve held | 64 |
+  | the same, reserve not held | 65 |
+  | Phase 24's yardstick, priority piles ordered by points per trip | 78 |
+
+  Cheerios out of the yardstick with the reserve held, in HarvestTask's own order, scored 67 against Phase 24's 78 on seeds 21-80. With the Cheerios out of the yardstick every far neutral pile went first. HarvestTask's `rank_by_remaining` then sent the Workers to the full far east pile, not the shrinking centre (the centre lasted longer: 8.5 units left at tick 1200 against 3.0). Ordering the priority piles by points per trip did not help either. Holding the Cheerios cost 6 to 7 games in every form. The leashed Fire Ants and Bombers had nothing else to harvest, and the Phase 16 finding repeats: a reserve that waits is food the rival can take. So the Cheerios are not frozen. Truly untouched Cheerios at the start lose games, which is why this is the design choice.
+
+### Bug 2: the lock's Fire Ant walked away (`commander_torch.cpp`)
+
+- **Root cause.** Once every tile of a hill's ring burned, `plan_lock` marked it shut and ended the lock. `budget.fire` dropped to 0, `allocate()` gave the Fire Ant back to the economy, and HarvestTask sent it 20 to 40 tiles away (logged on GAUNTLET, MEDIUM and TREASURE). A wall lives 3600 ticks. An endgame ring lit inside `torch_window_ticks` (4200) goes out with 600 ticks or less left, and the Fire Ant spent most of that walking back.
+- **Fix.** `relight_due`: once the first wall of a shut ring has `torch_relight_ticks` (1200) or less to live (the engine grid's fire timer; bots may read it, see `bot_view.hpp`), or an ant stands on the last open tile, the lock keeps its Fire Ant (`lock_hold`, `budget.fire` 1, an escort while an enemy Combat Ant is within 8 of the entrance). `torch_standby` walks it to 3 tiles off the nearest ring tile on its own side, and never alone toward a guard. `harvest_owner` returns `Owner::Standby` for the Fire Ant of a lock whose ring already burns, so nothing else takes it. When a wall goes out, the ordinary lock path lights it. The Phase 19 escort wait is skipped only for a Fire Ant already at a burning ring with no enemy Combat Ant within 3 tiles: the ants inside the walls cannot reach it, and waiting would let the hill out. Before the first wall is due, the Fire Ant harvests as before.
+- **Counters.** `torch_standbys` (stand-by walks) and `torch_relights` (lock walls we lit, lit again). Final 2v2 runs (480 games): 180 stand-bys and 937 re-lights, mostly on MEDIUM and GAUNTLET. Duels (240): 5 and 134.
+
+### Knob
+
+| Knob | Default | Max | Phase 24 value | Meaning |
+| --- | ---: | ---: | ---: | --- |
+| `torch_relight_ticks` | 1200 | 3600 | 0 | the Fire Ant stands by a shut lock from this long before its first wall goes out, 0 never |
+
+It sits under `torch_lock` in `tools/league.py` (`GATED_BY` `torch_`), range 0 to 3600, step 300.
+
+### Benchmarks (`bot_arena`, Hard, `standard:hard` opponents)
+
+| Run | Phase 24 | Phase 24.1 |
+| --- | ---: | ---: |
+| TRUE 2v2 `--teams 0+3`, seeds 1-20 (240) | 170.0 | 170.0 |
+| TRUE 2v2 `--teams 0+3`, seeds 31-50 (240) | 170.5 | **172.5** |
+| TRUE 2v2, 480 games | 340.5 (70.9%) | **342.5 (71.4%)** |
+| TREASURE 2v2 only, seeds 1-60 (120) | 85 | **86** |
+| 1v1 Score, seeds 1-20 rotated (240) | 132.0 | 132.0 |
+| 1v1 187, seeds 1-10 rotated (120) | 43.0 | 43.0 |
+
+Per map over the 480 games (of 80): TINY 71 / 71, SMALL 39 / 39, MEDIUM 79 / 79, GAUNTLET 79 / 79, TREASURE 59 / **61**, ISLANDS 13.5 / 13.5. `torch_relight_ticks` on its own had no effect on TREASURE wins (seeds 1-60: 78 and 78 with it off and on).
+
+**Bit identity.** Against the Phase 24 binary, `commander+midfield_first=0,torch_relight_ticks=0` (2v2, both Commander seats) matches `commander+midfield_first=0`, and duels at `torch_relight_ticks=0` match the default. In 187 the default matches too. That is 120 games over all six maps (24 2v2, 48 Score duels rotated, 48 187 duels rotated), with the same match hashes and scores.
+
+### Checks
+
+- `test_ai`: P24.7 (a 2v2 crew with Cheerios beside the hill sends every Worker to a centre pile at 43% of the Cheerios' rate, and keeps them home for one at 26%) and P24.8 (a ring wall going out at tick 900 is lit again within 120 ticks by a Fire Ant standing 6 tiles or less away; with every wall at 6000 ticks the Fire Ant never stands by). P24.1 adds the knob's default and bounds. P24.7 fails with the yardstick at 100% and P24.8 fails with `torch_relight_ticks` 0. Full suite: 877 cases, 943,717 assertions, 0 failures.
+- MSVC Release `/WX`: 0 warnings. GCC 13 strict (`-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Woverlength-strings -Wunused -Werror`): 0 warnings, all 48 Commander P2x cases pass.
+- LF-normalized mutant specs touching the changed files: `bot_brawl` 38 mutants and `library_guard` 33, 0 that cannot be applied. `test_mutant_specs` passes 8 of 8.
+
 ## Phase 24 contested-midfield-first harvesting
 
 **TL;DR** Issue #703 is a veteran meta: every unit of contested midfield food is a two-fold swing (ours, and denied to the rival), while the food behind our own hill waits for us. With `midfield_first` (`commander_midfield.cpp`), once the opening crew is hatched, a 2v2 colony eats neutral-zone food before its safe home food. A midfield pile goes first only while it earns at least half (`midfield_rate_percent` 50) of the best home pile's points per trip. Workers never take a midfield pile that more enemy Combat Ants guard than we escort; those piles are left to the Combat Ants' `contest_pile`. In TRUE 2v2 Top vs Bottom (`--teams 0+3`, six maps, 480 games against `standard:hard`) CommanderBot went from **333.5 (69.5%) to 340.5 (70.9%)**. TREASURE went from 52 to **59** of 80, and no map lost a point. Duels lost TREASURE with the feature on (25 to 20 of 40), so the default `1` acts only with an ally. In 1v1 and in 187 the default is byte-identical to #701.

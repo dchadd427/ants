@@ -119,6 +119,8 @@ constexpr CommanderKnob kKnobs[] = {
     // Phase 24 contested-midfield-first harvesting.
     {"midfield_first", &P::midfield_first, 2},
     {"midfield_rate_percent", &P::midfield_rate_percent, 200},
+    // Phase 24.1 the Fire Ant stands by a shut lock to re-light it.
+    {"torch_relight_ticks", &P::torch_relight_ticks, 3600},
 };
 
 // Issue #701: removed switches. Each one's non-default branch lost league play: cheerio_reserve (Phase 16, every
