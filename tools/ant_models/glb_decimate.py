@@ -28,6 +28,7 @@ _NCOMP = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "M
 _SIMPLIFY_LOCK_BORDER = 1
 _SIMPLIFY_ERROR_ABSOLUTE = 4
 _SIMPLIFY_PRUNE = 8
+_PLUSH_STRANDS = {"Combed guard fibers", "Cotton flyaways"}
 # Attribute weights relative to positional error (positions are normalized by the simplifier's own scale).
 _ATTR_WEIGHT = {"NORMAL": 1.0, "TEXCOORD_0": 1.0, "COLOR_0": 0.0, "WEIGHTS_0": 0.5, "TANGENT": 0.0}
 
@@ -338,8 +339,23 @@ def _decimate_once(data: bytes, target_tris: int, max_error: float, min_prim_tri
     total = total_triangles(doc)
     if total <= target_tris * 1.05:
         return data
+    # Plush strands vastly outnumber the solid surfaces. Drop them before
+    # allocating triangles, and preserve disconnected paws and stitches on
+    # every pass (the material table survives buffer compaction).
+    strands = {i for i, m in enumerate(doc.get("materials", [])) if m.get("name") in _PLUSH_STRANDS}
+    base_opts = _SIMPLIFY_ERROR_ABSOLUTE | (_SIMPLIFY_LOCK_BORDER if lock_border else 0)
+    removed = False
+    if strands:
+        for mesh in doc["meshes"]:
+            parts = mesh["primitives"]
+            solids = [p for p in parts if p.get("material") not in strands]
+            if solids and len(solids) != len(parts):
+                mesh["primitives"] = solids
+                removed = True
+        total = total_triangles(doc)
+    else:
+        base_opts |= _SIMPLIFY_PRUNE
     ratio = target_tris / float(total) * goal_scale
-    base_opts = _SIMPLIFY_ERROR_ABSOLUTE | _SIMPLIFY_PRUNE | (_SIMPLIFY_LOCK_BORDER if lock_border else 0)
 
     # Keep the Worker's fitted eye layers and brow from collapsing into one another.
     floors = {}
@@ -387,7 +403,7 @@ def _decimate_once(data: bytes, target_tris: int, max_error: float, min_prim_tri
                 lo = mid
     first_new_view = len(doc["bufferViews"])
     writer = _Writer(doc)
-    changed = False
+    changed = removed
     for prim in eligible:
         n = doc["accessors"][prim["indices"]]["count"] // 3
         g = goal_for(prim)

@@ -49,16 +49,22 @@ def seat_lids(doc, binary):
             acc.update(min=keys.min(0).tolist(), max=keys.max(0).tolist())
 
 
-def clear_mask(doc):
-    # The skirt shares its yellow silicone material with the snorkel.
-    materials = {m["name"]: i for i, m in enumerate(doc["materials"])}
-    glass = materials["dive_mask_glass"]
-    doc["materials"][glass]["pbrMetallicRoughness"]["baseColorFactor"][3] = .035
-    for mesh in doc["meshes"]:
-        if any(p["material"] == glass for p in mesh["primitives"]):
-            for part in mesh["primitives"]:
-                if part["material"] == materials["dive_yellow_silicone"]:
-                    part["material"] = glass
+def clear_mask(doc, binary):
+    # Only the lens is glass. The silicone skirt and snorkel share their finish.
+    glass = next(m for m in doc["materials"] if m["name"] == "dive_mask_glass")
+    glass["pbrMetallicRoughness"]["baseColorFactor"][3] = .08
+
+    # The original window sits 0.10 ahead of the eyes. Shorten the deep
+    # skirt, moving the bezel and lens together, leaving the rear strap
+    # and separate mouthpiece in place.
+    mask = next(n for n in doc["nodes"] if n.get("extras", {}).get("kit") == "Mask")
+    positions = {part["attributes"]["POSITION"] for part in doc["meshes"][mask["mesh"]]["primitives"]}
+    for index in positions:
+        xyz = _view(doc, binary, index)
+        if xyz[:, 1].max() < .49:
+            continue
+        xyz[:, 2] -= .085 * np.clip((xyz[:, 2] - .15) / .15, 0, 1)
+        doc["accessors"][index].update(min=xyz.min(0).tolist(), max=xyz.max(0).tolist())
 
 
 def porous_crust(image):

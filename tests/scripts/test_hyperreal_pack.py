@@ -267,12 +267,15 @@ class StudioPackTests(unittest.TestCase):
             mask = next(n for n in doc["nodes"] if n.get("extras", {}).get("kit") == "Mask")
             parts = doc["meshes"][mask["mesh"]]["primitives"]
             mats = [doc["materials"][p["material"]] for p in parts]
-            self.assertNotIn("dive_yellow_silicone", [m["name"] for m in mats])
+            skirt, = [m for m in mats if m["name"] == "dive_yellow_silicone"]
+            self.assertGreaterEqual(skirt["pbrMetallicRoughness"]["baseColorFactor"][3], .8)
             glass = [m for m in mats if m["name"] == "dive_mask_glass"]
-            self.assertGreaterEqual(len(glass), 2)
+            self.assertEqual(len(glass), 1)
             self.assertEqual(glass[0]["alphaMode"], "BLEND")
             self.assertFalse(glass[0].get("doubleSided", False))
-            self.assertLessEqual(glass[0]["pbrMetallicRoughness"]["baseColorFactor"][3], .05)
+            alpha = glass[0]["pbrMetallicRoughness"]["baseColorFactor"][3]
+            self.assertGreaterEqual(alpha, .06)
+            self.assertLessEqual(alpha, .10)
 
         items = packs.read_pack(root / "items_3d.pack")
         for stage in (1, 2, 3):
@@ -286,6 +289,37 @@ class StudioPackTests(unittest.TestCase):
                 cream = read_accessor(doc, binary, parts["Vanilla whip"]["attributes"]["POSITION"])
                 crust = read_accessor(doc, binary, cake["attributes"]["POSITION"])
                 self.assertGreater(cream[:, 1].max(), crust[:, 1].max())
+
+    @unittest.skipUnless(os.getenv("STUDIO_PACK_DIR"), "requires studio repack")
+    def test_plush_limbs_pads_and_face(self):
+        from tools.ant_models.glb_decimate import read_accessor
+
+        items = packs.read_pack(Path(os.environ["STUDIO_PACK_DIR"]) / "items_3d.pack")
+
+        def surfaces(name):
+            doc, binary = studio.parse_glb(items[name])
+            result = {}
+            for mesh in doc["meshes"]:
+                for part in mesh["primitives"]:
+                    material = doc["materials"][part["material"]]["name"]
+                    xyz = read_accessor(doc, binary, part["attributes"]["POSITION"])
+                    indices = read_accessor(doc, binary, part["indices"]).reshape(-1)
+                    result[material] = xyz[indices]
+            return result
+
+        body = surfaces("bearbod.glb")
+        head = surfaces("bearhed.glb")
+        for side in (-1, 1):
+            self.assertGreaterEqual((side * body["Velour"][:, 0]).max(), .43)
+            pads = body["Biscuit"]
+            arms = pads[pads[:, 2] < 0]
+            feet = pads[pads[:, 2] > .25]
+            self.assertGreaterEqual((side * arms[:, 0]).max(), .40)
+            self.assertGreaterEqual((side * feet[:, 0]).max(), .25)
+            self.assertGreaterEqual((side * head["Velour"][:, 0]).max(), .43)
+            self.assertGreaterEqual((side * head["Jet"][:, 0]).max(), .10)
+        self.assertGreater(len(head["Crown saddle stitch"]) // 3, 100)
+        self.assertGreater(len(head["Floss"]) // 3, 100)
 
     @unittest.skipUnless(os.getenv("STUDIO_PACK_DIR"), "requires studio repack")
     def test_studio_pack(self):

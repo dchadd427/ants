@@ -202,7 +202,7 @@ def _job(args: Tuple[str, bytes, int, int]) -> Tuple[str, bytes]:
         if name.startswith("ant_worker"):
             studio_details.seat_lids(doc, binary)
         elif name.startswith("ant_swimmer"):
-            studio_details.clear_mask(doc)
+            studio_details.clear_mask(doc, binary)
         elif any(m.get("name") == "Butter gold sponge" for m in doc["materials"]):
             studio_details.sponge(doc, binary, int(Path(name).stem[-1]))
         data = build_glb(doc, binary)
