@@ -193,10 +193,27 @@ def _round_nape(doc, binary):
     rig._deform(doc, binary, collar, nape)
 
 
+def _leather_roughness(data):
+    """Lift the worn leather's roughness while retaining the pickup's grain."""
+    from io import BytesIO
+    from PIL import Image
+
+    with Image.open(BytesIO(data)) as image:
+        # The glTF roughness multiplier is already at its maximum of one.
+        channels = list(image.split())
+        channels[1] = channels[1].point(lambda g: 1.12 * g)
+        output = BytesIO()
+        Image.merge(image.mode, channels).save(output, format="PNG")
+        return output.getvalue()
+
+
 def belt(ant, pickup, *, low=False):
     doc, binary, _ = rig._split(ant)
     src, buf, _ = rig._split(pickup)
     # Copy the actual pickup plates and PBR bindings, including shared maps.
+    pouch = next(m for m in src["materials"] if m["name"] == "pouch")
+    leather = pouch["pbrMetallicRoughness"]["metallicRoughnessTexture"]["index"]
+    leather_image = src["textures"][leather]["source"]
     first = len(doc["materials"])
     for mat in src["materials"]:
         for block in (mat, mat["pbrMetallicRoughness"]):
@@ -207,15 +224,18 @@ def belt(ant, pickup, *, low=False):
     for texture in src["textures"]:
         texture["source"] += len(doc["images"])
     doc["textures"].extend(src["textures"])
-    for image in src["images"]:
+    for index, image in enumerate(src["images"]):
         view = src["bufferViews"][image["bufferView"]]
         offset = view.get("byteOffset", 0)
+        data = buf[offset : offset + view["byteLength"]]
+        if index == leather_image:
+            data = _leather_roughness(data)
         binary.extend(bytes(-len(binary) % 4))
         image["bufferView"] = len(doc["bufferViews"])
         doc["bufferViews"].append(
-            {"buffer": 0, "byteOffset": len(binary), "byteLength": view["byteLength"]}
+            {"buffer": 0, "byteOffset": len(binary), "byteLength": len(data)}
         )
-        binary.extend(buf[offset : offset + view["byteLength"]])
+        binary.extend(data)
     doc["images"].extend(src["images"])
     doc["extensionsUsed"] = sorted(
         set(doc.get("extensionsUsed", [])) | set(src.get("extensionsUsed", []))
@@ -268,8 +288,17 @@ def belt(ant, pickup, *, low=False):
     offset = 0
     for i, material in enumerate(src["materials"]):
         name = material["name"]
-        if name == "saddle_stitch":
-            material["pbrMetallicRoughness"]["baseColorFactor"] = [0.24, 0.078, 0.016, 1]
+        pbr = material["pbrMetallicRoughness"]
+        if name in ("pouch", "flap"):
+            # Retain the pickup leather maps, with stronger grain and a cognac dye.
+            dye = [0.46, 0.132, 0.035] if name == "pouch" else [0.78, 0.26, 0.072]
+            pbr["baseColorFactor"] = [*dye, 1]
+            material["normalTexture"]["scale"] = 1.05
+        elif name == "brushed_brass":
+            pbr["baseColorFactor"] = [1, 0.76, 0.30, 1]
+            pbr["roughnessFactor"] = 0.72
+        elif name == "saddle_stitch":
+            pbr["baseColorFactor"] = [0.115, 0.032, 0.009, 1]
         meshes = [p for p, finish in pieces if finish == name]
         drape.extend(p.positions for p, finish in reference if finish == name)
         for mesh in meshes:

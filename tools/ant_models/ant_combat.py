@@ -162,6 +162,7 @@ def _sculpted_ribbon_mesh(
     half_thicknesses: np.ndarray,
     *,
     lower_edge=None,
+    lining=None,
     closed: bool = False,
     profile_segs: int = 8,
     name: str = "ribbon",
@@ -187,6 +188,8 @@ def _sculpted_ribbon_mesh(
         ring = pts[i] + np.outer(half_widths[i] * cu, w) + np.outer(half_thicknesses[i] * su, o)
         if lower_edge is not None:
             ring += np.outer(np.maximum(0, -np.sign(w[1]) * cu), lower_edge[i])
+        if lining is not None:
+            ring += np.outer(np.maximum(0, -su), lining[i])
         rings.append(ring)
 
     blocks: List[np.ndarray] = []
@@ -739,7 +742,11 @@ def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 6
         if finish in ("webbing", "pouch", "flap"):
             part.material = "gear_gold"
             if not studio:
-                part.colors[:] = (1, 0.77, 0.34) if finish == "flap" else (0.92, 0.65, 0.22)
+                part.colors[:] = {
+                    "webbing": (0.92, 0.65, 0.22),
+                    "pouch": (0.48, 0.19, 0.23),
+                    "flap": (0.76, 0.34, 0.38),
+                }[finish]
         if finish == "webbing":
             # Darken the two outermost vertices of each swept cross section.
             stride = 4 if low else 10
@@ -758,7 +765,17 @@ def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 6
             # Only the outward face of the trim is needed on the low-poly bag.
             part = MeshPart(name, part.material, part.positions[:4], part.normals[:4],
                             part.indices[:6], uvs=part.uvs[:4])
-        add(part.translate(*offset).transform(frame), finish)
+        # Shade the turned leather edges in the bag's own frame.
+        if finish in ("pouch", "flap"):
+            shade = 0.48 + 0.52 * np.maximum(part.normals[:, 2], 0)
+            if finish == "pouch":
+                shade *= np.where(part.positions[:, 1] > 0, 0.65, 1)
+        elif finish == "saddle_stitch" and not studio:
+            part.colors[:] = (0.30, 0.15, 0.08)
+        part = part.translate(*offset).transform(frame)
+        add(part, finish)
+        if finish in ("pouch", "flap"):
+            part.colors *= shade[:, None]
 
     def pouch(label, seat, normal, uphill):
         out = _normalize(np.array(normal, dtype=float))
@@ -817,7 +834,7 @@ def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 6
         # need a border on both sides, including on the turns near the hips.
         station = np.arange(len(pts)) * (5 if low else 2)
         widths = np.interp(station, [35, 42, 55, 60], [0.086, 0.061, 0.061, 0.086])
-        lower_edge = None
+        lower_edge = lining = None
         if waist_reference:
             widths[:] = 0.061
         elif studio:
@@ -825,6 +842,17 @@ def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 6
             # the lower lip beneath the two upper chest clasps.
             lip = np.interp(station, [18, 24, 30, 36], [0, 1, 0.8, 0])
             lower_edge = np.outer(lip, [sign * 0.025, -0.070, 0.055])
+            # Follow the rounded back with the inside face. Keep the outside
+            # on the original clasp seats and taper out before the waist.
+            rear = np.interp(station, [58, 64, 70, 78, 83, 88], [0, 0.045, 0.061, 0.063, 0.036, 0])
+            lining = np.column_stack((0 * rear, -rear * np.clip((76 - station) / 14, 0, 1), rear))
+            if low:
+                # Guide the single inward vertex between the deltoid and
+                # spine, then around the flank below the rear bags.
+                lining[station == 50] += [-sign * 0.045, -0.028, 0]
+                lining[station == 55, 1] -= 0.023
+                lining[(station >= 75) & (station <= 85)] += [sign * 0.055, -0.020, 0]
+                lining[(station >= 80) & (station <= 85), 2] += 0.014
         elif not low:
             # Narrow the rear tip where it turns into the waist during Idle.
             widths[-2:] = 0.061
@@ -832,10 +860,23 @@ def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 6
             # Keep the midpoints around the shoulder where straight chords cut the shell.
             keep = np.r_[0:4:2, 4:15, 16:len(pts):2]
             pts, widths = pts[keep], widths[keep]
+            station = station[keep]
+        # Ease only the bare span down onto the deltoid and dorsal shell.
+        # Leave the pouch frames on the original curve, including the rear seat.
+        arch = np.zeros(len(pts))
+        if not waist_reference:
+            arch = np.interp(station, [32, 40, 46, 52, 59, 65], [0, 0.82, 1, 1, 0.64, 0])
+            pts[:, 1] -= arch * (0.071 if studio else 0.074)
+            pts[:, 2] += arch * np.interp(station, [48, 60], [0, 0.036])
         normals = pts - [0, 0.61, -0.026]
         normals[:, 1] = np.maximum(0, normals[:, 1]) * 1.5
         normals[:, 0] *= 0.58
         normals /= np.linalg.norm(normals, axis=1)[:, None]
+        # Across the crown the strap faces up, rolling toward the spine
+        # only as the shell falls away behind the arm.
+        roll = np.interp(station, [36, 44, 52, 62], [0.35, 0, 0.05, 0.38])
+        surface = np.column_stack((sign * roll, np.ones_like(roll), np.zeros_like(roll)))
+        normals += arch[:, None] * (surface - normals)
         if side:
             pts += 0.038 * np.exp(-((pts[:, :1] / 0.125) ** 2)) * normals
         add(
@@ -845,6 +886,7 @@ def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 6
                 widths,
                 np.full(len(pts), 0.019),
                 lower_edge=lower_edge,
+                lining=lining,
                 profile_segs=4 if low else 10,
                 name=f"bandolier_strap_{side}",
                 material="prop_brown",

@@ -225,6 +225,16 @@ class StudioPackTests(unittest.TestCase):
                 self.assertGreater(loop[:, 1].max(), .80)
                 self.assertGreater(loop[:, 2].max(), .12)
                 self.assertLess(loop[:, 2].min(), -.16)
+                # The old raised rim reached 0.97 and tilted up toward the neck.
+                crown = loop[(side * loop[:, 0] > .235) & (np.abs(loop[:, 2]) < .095)
+                             & (loop[:, 1] > .77), 1]
+                self.assertLess(crown.max(), .91)
+                self.assertLess(np.ptp(crown), .06)
+            finishes = {doc["materials"][p["material"]]["name"]:
+                        doc["materials"][p["material"]]["pbrMetallicRoughness"] for p in parts}
+            self.assertLess(finishes["pouch"]["baseColorFactor"][1],
+                            finishes["flap"]["baseColorFactor"][1])
+            self.assertLess(finishes["flap"]["baseColorFactor"][1], dye[1] * .7)
             for part in parts:
                 normals = read_accessor(doc, buf, part["attributes"]["NORMAL"])
                 np.testing.assert_allclose(np.linalg.norm(normals, axis=1), 1, atol=1e-5)

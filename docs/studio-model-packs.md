@@ -106,6 +106,26 @@ those four clasps. The compact LOD0 rear tip tapers into the waist to
 clear the body in Idle. Check each fitted ring along the pouch width axis
 and sample all 19 clips at both LODs in Studio, compact and web.
 
+### Combat shoulder and leather fit (#716, #697)
+
+The arches in `7c2cede56` tilted up beside the neck. Lower the bare span
+between stations 32 and 65 and turn the cross-section upward over the
+deltoid. Keep the original spline for all twelve pouch frames and for the
+waist reference. A 0.090 drop touched the compact body in Idle, so the
+compact and web rigs use 0.074. Studio uses 0.071 before contact fitting.
+
+Lowering the crown alone left grass visible behind the upper back in
+profile. Shape the inner face along the back while keeping the outer face
+under the clasps. The four-point Studio LOD1 section needs extra reach
+under the crown and rear crossing. Check both sides in front and back
+views, then check the silhouette in profile at both detail levels.
+
+The worn Studio harness uses the pickup's leather grain with 12% more
+roughness in the green channel, darker cognac dye, brown seams and
+brighter brass. The ground pickup stays unchanged. Compact and web use
+vertex tints on the existing materials. Shade the turned edges and the
+area under each flap in pouch space before rotating the bags.
+
 ### Combat neck review (#716, #697)
 
 In `4830d6308` the Studio collar ended below the broad part of the skull.
