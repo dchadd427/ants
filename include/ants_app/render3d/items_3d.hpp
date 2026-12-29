@@ -6,6 +6,7 @@
 // emitter extraction, and graceful fallback for custom community map IDs.
 
 #include "ants_app/gl_api.hpp"
+#include "ants_app/render3d/food_bite_atlas_3d.hpp"
 #include "ants_app/render3d/gltf_asset.hpp"
 #include "ants_app/render3d/model_pack.hpp"
 #include "ants_app/render3d/terrain_3d.hpp"
@@ -85,6 +86,7 @@ public:
         bool is_powerup{false};
         bool is_canopy{false};
         bool is_dynamic_shadow{false};
+        bool carved{false};
     };
 
     ItemsRenderer3D() = default;
@@ -118,7 +120,10 @@ public:
                  float min_tx, float max_tx,
                  float min_tz, float max_tz,
                  float time_sec,
-                 const std::vector<InstanceData3D>& carried_lunchboxes);
+                 const std::vector<InstanceData3D>& carried_lunchboxes,
+                 const sim::Grid& grid, const SceneLevelCache& level);
+
+    FoodBiteAtlas3D bites;
 
     const std::vector<InstanceData3D>& instances() const noexcept { return flat_instances_; }
     const std::vector<DrawGroup>& draw_groups() const noexcept { return draw_groups_; }
@@ -152,6 +157,7 @@ public:
     size_t loaded_model_count() const noexcept { return loaded_count_; }
 
 private:
+    std::unordered_map<size_t, FoodProfile> profiles_;
     const GlModelAsset* ensure_loaded(int32_t item_idx,
                                       const ModelPackBundle& bundle,
                                       TextureLibrary3D& tex_lib,

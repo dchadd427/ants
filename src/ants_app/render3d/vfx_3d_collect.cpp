@@ -1,4 +1,5 @@
 #include "ants_app/render3d/vfx_3d.hpp"
+#include "ants_app/render3d/food_bite_atlas_3d.hpp"
 #include "ants_app/render3d/units_3d.hpp"
 #include "ants_sim/effect_specs.hpp"
 
@@ -1498,6 +1499,23 @@ void VfxFrameData::clear() noexcept {
     glows.clear();
     ripples.clear();
     counts = VfxFrameStats{};
+}
+
+void collect_food_crumbs(const std::vector<FoodCrumbs>& bursts, float time, VfxFrameData& out) {
+    for (const auto& b : bursts) {
+        for (int i = 0; i < 7; ++i) {
+            const float n = static_cast<float>(i);
+            const float t = std::clamp((time - b.start) / (.31f + .025f*n), 0.f, 1.f);
+            if (t >= 1.f && i >= 3) continue;
+            const float angle = b.angle + 1.2f*std::sin(n*2.4f);
+            const float travel = t*(.42f + .10f*n);
+            const float radius = .048f + .014f*std::cos(4.f*n);
+            const float height = (1.f-t)*(b.y + t*(1.1f + .17f*n)) + radius*.6f;
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                b.x + travel*std::cos(angle), height, b.z + travel*std::sin(angle), radius,
+                t, .76f, angle+t*4.f, n, b.color[0], b.color[1], b.color[2], .96f, 7.f});
+        }
+    }
 }
 
 void collect_vfx_frame(const SceneList& scene,

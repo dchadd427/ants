@@ -354,12 +354,45 @@ const BakedClip* BakedGltfCpu::find_clip(std::string_view lower_name) const noex
     return nullptr;
 }
 
+// Studio and Compact sometimes reuse a material on unrelated items.
+static bool protected_food_part(std::string_view item, std::string_view mat) {
+    if (item == "fdchick1") return mat != "Batter" && mat != "item_chicken_crust";
+    if (item == "fdcornd1") return mat == "Birch" || mat == "item_wood_stick";
+    if (item == "fdsuckr1") return mat == "stick_paper";
+    if (item == "fdchoc1") return mat != "Cocoa" && mat != "item_chocolate";
+    if (item == "fdpmeat1") return mat != "Pork" && mat != "item_potted_meat" && mat != "item_bun_crumb";
+    if (item == "fdfish1") return mat == "Letterpress" || mat == "Champagne";
+    return false;
+}
+
+// Compact merges both parts into item_candy_white. Only the handle extends
+// past the candy's positive X edge. Propagate across whole indexed triangles.
+static void mark_compact_stick(BakedGltfCpu& cpu) {
+    auto& v = cpu.vertices;
+    for (auto& p : v) if (p.px > 0.15f) p.flags |= kRigidFlagInedible;
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (size_t i = 2; i < cpu.indices.size(); i += 3) {
+            auto& a = v[cpu.indices[i - 2]].flags;
+            auto& b = v[cpu.indices[i - 1]].flags;
+            auto& c = v[cpu.indices[i]].flags;
+            if (((a | b | c) & kRigidFlagInedible) && !(a & b & c & kRigidFlagInedible)) {
+                a |= kRigidFlagInedible;
+                b |= kRigidFlagInedible;
+                c |= kRigidFlagInedible;
+                changed = true;
+            }
+        }
+    }
+}
+
 bool bake_glb_cpu(const uint8_t* glb_bytes,
                   size_t glb_size,
                   bool strip_root_xz,
                   BakedGltfCpu& out,
                   std::string* error_out,
-                  float sample_fps) {
+                  float sample_fps, std::string_view item) {
     out = BakedGltfCpu{};
     if (glb_bytes == nullptr || glb_size < 20u) {
         if (error_out != nullptr) *error_out = "GLB buffer too small";
@@ -795,7 +828,9 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                 cur_parent = rest[up].parent;
             }
             const bool include_in_bounds = (is_skinned || sx_len > 0.01f) && !is_winter_gear && !is_rain_gear;
+            const char* material = ref.prim->material ? ref.prim->material->name : nullptr;
             const uint8_t flags = static_cast<uint8_t>(
+                (protected_food_part(item, material ? material : "") ? kRigidFlagInedible : 0u) |
                 (acc_uv != nullptr ? kRigidFlagHasUv : 0u) |
                 (is_eyelid_node ? kRigidFlagEyelid : 0u) |
                 (has_worker_shell && starts_with(node_lower, "closing lid ") ? kRigidFlagClosedLid : 0u) |
@@ -915,6 +950,7 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         if (batch.index_count > 0u) out.batches.push_back(std::move(batch));
     }
 
+    if (item == "fdsuckr1" && data->materials_count == 1u) mark_compact_stick(out);
     if (out.vertices.empty() || out.indices.empty()) {
         if (error_out != nullptr) *error_out = "GLB produced zero renderable triangles";
         return false;

@@ -92,18 +92,25 @@ void box_downsample_2x(const uint8_t* src, int32_t sw, int32_t sh, uint8_t* dst)
     }
 }
 
-gl::GLuint create_empty_array(uint32_t layers, bool srgb) {
+// The PBR shader only consumes roughness and metallic. Preserve both at
+// full precision and resolution, leaving room for bite geometry on large maps.
+constexpr gl::GLenum kRg8 = 0x822Bu;
+constexpr gl::GLenum kRg = 0x8227u;
+constexpr bool is_mr(size_t kind) { return kind == static_cast<size_t>(TextureKind3D::MetallicRoughness); }
+
+gl::GLuint create_empty_array(uint32_t layers, size_t kind) {
+    const bool srgb = kind == static_cast<size_t>(TextureKind3D::Base);
     gl::GLuint tex = 0u;
     gl::gen_textures(1, &tex);
     if (tex == 0u) return 0u;
     gl::bind_texture(gl::kTexture2DArray, tex);
     gl::pixel_store_i(gl::kUnpackAlignment, 1);
-    const gl::GLint internal_fmt = static_cast<gl::GLint>(srgb ? gl::kSrgb8Alpha8 : gl::kRgba8);
+    const gl::GLint internal_fmt = static_cast<gl::GLint>(srgb ? gl::kSrgb8Alpha8 : (is_mr(kind) ? kRg8 : gl::kRgba8));
     int32_t side = TextureLibrary3D::kArrayTexSize;
     for (int32_t lvl = 0; lvl < TextureLibrary3D::kArrayMipLevels; ++lvl) {
         gl::tex_image_3d(gl::kTexture2DArray, lvl, internal_fmt,
                          side, side, static_cast<gl::GLsizei>(layers), 0,
-                         gl::kRgba, gl::kUnsignedByte, nullptr);
+                         is_mr(kind) ? kRg : gl::kRgba, gl::kUnsignedByte, nullptr);
         side = std::max(1, side / 2);
     }
     gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kRepeat));
@@ -156,10 +163,9 @@ bool TextureLibrary3D::init(const ModelPack* textures_pack) {
     grow_count_ = 0u;
 
     vram_bytes_ = 4u;
-    static constexpr bool kKindSrgb[3] = {true, false, false};
-    for (int k = 0; k < 3; ++k) {
+    for (size_t k = 0; k < 3; ++k) {
         const uint32_t cap = std::clamp<uint32_t>(counts[k] + 4u, 8u, 128u);
-        arrays_[k] = create_empty_array(cap, kKindSrgb[k]);
+        arrays_[k] = create_empty_array(cap, k);
         if (arrays_[k] == 0u) {
             shutdown();
             return false;
@@ -171,7 +177,7 @@ bool TextureLibrary3D::init(const ModelPack* textures_pack) {
 
         const uint64_t base_bytes = static_cast<uint64_t>(cap) *
                                     static_cast<uint64_t>(kArrayTexSize) *
-                                    static_cast<uint64_t>(kArrayTexSize) * 4ull;
+                                    static_cast<uint64_t>(kArrayTexSize) * (is_mr(k) ? 2ull : 4ull);
         vram_bytes_ += base_bytes + base_bytes / 3ull;
     }
     return true;
@@ -207,15 +213,23 @@ bool TextureLibrary3D::upload_rgba_to_layer(TextureKind3D kind, uint32_t layer,
     resample_rgba_wrap(rgba, w, h, cur.data(), kArrayTexSize, kArrayTexSize);
 
     std::vector<uint8_t> next(cur.size() / 4u + 4u);
+    std::vector<uint8_t> rg(is_mr(ki) ? cur.size()/2u : 0u);
     gl::bind_texture(gl::kTexture2DArray, arrays_[ki]);
     gl::pixel_store_i(gl::kUnpackAlignment, 1);
     int32_t lw = kArrayTexSize;
     int32_t lh = kArrayTexSize;
     for (int32_t lvl = 0; lvl < kArrayMipLevels; ++lvl) {
+        if (is_mr(ki)) {
+            const size_t pixels = static_cast<size_t>(lw) * static_cast<size_t>(lh);
+            for (size_t i = 0; i < pixels; ++i) {
+                rg[2*i] = cur[4*i+1];     // glTF G = roughness
+                rg[2*i+1] = cur[4*i+2];   // glTF B = metallic
+            }
+        }
         gl::tex_sub_image_3d(gl::kTexture2DArray, lvl,
                              0, 0, static_cast<gl::GLint>(layer),
                              lw, lh, 1,
-                             gl::kRgba, gl::kUnsignedByte, cur.data());
+                             is_mr(ki) ? kRg : gl::kRgba, gl::kUnsignedByte, is_mr(ki) ? rg.data() : cur.data());
         if (lvl + 1 < kArrayMipLevels) {
             box_downsample_2x(cur.data(), lw, lh, next.data());
             lw = std::max(1, lw / 2);
@@ -276,8 +290,7 @@ bool TextureLibrary3D::grow_array(size_t ki) {
     if (ki >= 3u || arrays_[ki] == 0u) return false;
     const uint32_t new_cap = next_array_capacity(array_cap_[ki], max_layers_);
     if (new_cap == 0u) return false;
-    const bool srgb = (ki == 0u);
-    const gl::GLuint fresh = create_empty_array(new_cap, srgb);
+    const gl::GLuint fresh = create_empty_array(new_cap, ki);
     if (fresh == 0u) return false;
 
     // Re-create the array larger and refill it from the stored source PNGs. Layer indices stay identical, so every
@@ -295,7 +308,7 @@ bool TextureLibrary3D::grow_array(size_t ki) {
     }
     gl::delete_textures(1, &old_array);
 
-    const uint64_t layer_bytes = static_cast<uint64_t>(kArrayTexSize) * static_cast<uint64_t>(kArrayTexSize) * 4ull;
+    const uint64_t layer_bytes = static_cast<uint64_t>(kArrayTexSize) * static_cast<uint64_t>(kArrayTexSize) * (is_mr(ki) ? 2ull : 4ull);
     const uint64_t added = static_cast<uint64_t>(new_cap - old_cap) * layer_bytes;
     vram_bytes_ += added + added / 3ull;
     ++grow_count_;

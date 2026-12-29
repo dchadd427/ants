@@ -327,6 +327,7 @@ bool ItemsRenderer3D::init(const ModelPackBundle& bundle,
                            gl::GLuint /*shared_instance_vbo*/) {
     shutdown();
     const size_t n = bundle.item_metrics().size();
+    if (!bites.init()) return false;
     models_.resize(n);
     load_attempted_.assign(n, 0u);
     skip_shadow_.assign(n, 0u);
@@ -365,6 +366,8 @@ bool ItemsRenderer3D::init(const ModelPackBundle& bundle,
 }
 
 void ItemsRenderer3D::shutdown() noexcept {
+    bites.shutdown();
+    profiles_.clear();
     models_.clear();
     load_attempted_.clear();
     skip_shadow_.clear();
@@ -419,8 +422,13 @@ const GlModelAsset* ItemsRenderer3D::ensure_loaded(int32_t item_idx,
     }
 
     BakedGltfCpu cpu{};
-    if (!bake_glb_cpu(ptr, sz, false /* strip_root_xz */, cpu, nullptr, 24.0f)) {
+    if (!bake_glb_cpu(ptr, sz, false /* strip_root_xz */, cpu, nullptr, 24.0f, metric.key_lower)) {
         return nullptr;
+    }
+    if (const auto* tint = food_tint(metric.key_lower)) {
+        auto& profile = profiles_[idx];
+        profile = food_profile(cpu, *tint);
+        profile.layered = metric.key_lower == "fdburgr1";
     }
     fit_whiz_sprite(cpu, metric);
     if (is_canopy_[idx] != 0u) fit_canopy_clearance(cpu, metric.scale);
@@ -539,7 +547,9 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                               float min_tx, float max_tx,
                               float min_tz, float max_tz,
                               float time_sec,
-                              const std::vector<InstanceData3D>& carried_lunchboxes) {
+                              const std::vector<InstanceData3D>& carried_lunchboxes,
+                              const sim::Grid& grid, const SceneLevelCache& level) {
+    bites.begin(grid, time_sec);
     for (int32_t id : active_item_order_) {
         buckets_[id].clear();
     }
@@ -581,7 +591,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                          uint8_t team_id = 0u,
                          bool emit_sparks = true,
                          const SceneStructure* obstacle = nullptr,
-                         bool allow_shroud = false) {
+                         bool allow_shroud = false,
+                         const sim::FoodObject* food = nullptr) {
         const GlModelAsset* asset = ensure_loaded(item_idx, bundle, tex_lib, shared_instance_vbo);
         if (asset == nullptr) return;
         const size_t uidx = static_cast<size_t>(item_idx);
@@ -655,6 +666,14 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             inst.allow_underwater = 0.0f;
             inst.flags = instance_flags;
             inst.phase = 0.0f;
+            if (food && food->remaining < food->units) {
+                const auto profile = profiles_.find(uidx);
+                if (profile != profiles_.end()) {
+                    // Align animated food with the rest-pose cut surface.
+                    inst.extra = inst.pose_row = inst.clip_max_row = 0.f;
+                    inst.phase = bites.track(*food, grid, world, profile->second, wx, wy, wz, sc);
+                }
+            }
             push_instance(item_idx, inst);
         }
     };
@@ -736,6 +755,25 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                 if (item_idx < 0 && s.tile_id != 0x7FFEu) {
                     item_idx = bundle.find_item_index_by_chd_id(static_cast<int32_t>(s.tile_id));
                 }
+                const sim::FoodObject* food = nullptr;
+                // Leave remembered fog snapshots alone. Their live counts are hidden.
+                if (s.kind == SceneStructureKind::Food &&
+                    (!world.fog_of_war_enabled || world.is_tile_visible(s.anchor_col, s.anchor_row))) {
+                    if (const auto* object = bites.lookup(grid, s.anchor_col, s.anchor_row)) {
+                        const auto& f = *object;
+                        if (!f.stage_tiles.empty()) {
+                            const auto tile = f.remaining ? f.stage_tiles.front() : f.stage_tile();
+                            if (tile == 0x7FFEu && !f.remaining) break;
+                            const int32_t idx = resolve_item_index(level.food_stage_anim_id(tile), bundle, archive);
+                            if (!f.remaining) {
+                                if (idx >= 0) item_idx = idx;
+                            } else if (idx >= 0 && bites.available(f) && food_tint(bundle.item_metrics()[static_cast<size_t>(idx)].key_lower)) {
+                                item_idx = idx;
+                                food = &f;
+                            }
+                        }
+                    }
+                }
                 if (item_idx >= 0) {
                     const float phase = std::fmod(static_cast<float>(s.anchor_col * 7 + s.anchor_row * 13) * 0.29f, 1.3f);
                     // Keep multi-tile grass hedges strictly inside their authentic 1998 tile footprint
@@ -757,7 +795,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                         sc_adj = 0.94f;
                     }
                     emit_item(item_idx, ac, ar + dz_adj, 0.0f, 0.0f, sc_adj, "idle", time_sec + phase, fog.instance_flags,
-                              true, -1.0f, 1.0f, 0u, true, &s);
+                              true, -1.0f, 1.0f, 0u, true, &s, false, food);
                 }
                 break;
             }
@@ -979,7 +1017,9 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             asset->is_jello(),
             is_pu,
             is_canopy_[uidx] != 0u,
-            is_dyn
+            is_dyn,
+            profiles_.count(uidx) && std::any_of(vec.begin(), vec.end(),
+                [](const InstanceData3D& inst) { return inst.phase <= -100.f; })
         });
     }
 
