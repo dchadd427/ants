@@ -357,8 +357,11 @@ def _decimate_once(data: bytes, target_tris: int, max_error: float, min_prim_tri
         base_opts |= _SIMPLIFY_PRUNE
     ratio = target_tris / float(total) * goal_scale
 
-    # Keep the Worker's fitted eye layers and brow from collapsing into one another.
+    # Keep hero facial and mask geometry smooth at both LODs instead of letting
+    # huge back/prop meshes starve them into jagged polygons.
     floors = {}
+    caps = {}
+    no_prune: Set[int] = set()
     if any(n.get("name") == "Worker shell" for n in doc.get("nodes", [])):
         near = target_tris > 5000
         for node in doc["nodes"]:
@@ -373,11 +376,64 @@ def _decimate_once(data: bytes, target_tris: int, max_error: float, min_prim_tri
                 continue
             for part in doc["meshes"][node["mesh"]]["primitives"]:
                 floors[id(part)] = floor
+    elif any(n.get("name") == "v2.scuba_mask.001" for n in doc.get("nodes", [])):
+        near = target_tris > 5000
+        mats = doc.get("materials", [])
+        for node in doc["nodes"]:
+            if "mesh" not in node:
+                continue
+            name = node.get("name", "")
+            prims = doc["meshes"][node["mesh"]]["primitives"]
+            if name == "Body_scuba_tank":
+                # Keep the 139k-tri back tank compact so it never starves the hero mask & eyes.
+                tank_cap = 140 if near else 60
+                for part in prims:
+                    caps[id(part)] = tank_cap
+            elif name == "v2.scuba_mask.001":
+                for part in prims:
+                    mname = mats[part["material"]].get("name", "") if "material" in part else ""
+                    if mname in ("dive_steel_hardware", "dive_yellow_silicone"):
+                        floor = 1560 if near else 760
+                    elif mname == "dive_mask_glass":
+                        floor = 260 if near else 130
+                    else:
+                        floor = 320 if near else 150
+                    floors[id(part)] = floor
+                    no_prune.add(id(part))
+            elif name == "v2.snorkel.001":
+                for part in prims:
+                    mname = mats[part["material"]].get("name", "") if "material" in part else ""
+                    if mname == "dive_yellow_silicone":
+                        # Keep the corrugated hose intact up close. Collapsing
+                        # across adjacent ribs produces spikes in profile.
+                        floor = doc["accessors"][part["indices"]]["count"] // 3 if near else 1456
+                    elif mname == "snorkel_hivis_orange":
+                        floor = 884 if near else 440
+                    else:
+                        floor = 160 if near else 75
+                    floors[id(part)] = floor
+                    no_prune.add(id(part))
+            elif name == "v2.head.001":
+                for part in prims:
+                    floors[id(part)] = 820 if near else 420
+                    no_prune.add(id(part))
+            elif name == "v2.eyes.001":
+                for part in prims:
+                    mname = mats[part["material"]].get("name", "") if "material" in part else ""
+                    floors[id(part)] = (1000 if near else 460) if mname == "eye_unified_optical" else (120 if near else 70)
+                    no_prune.add(id(part))
 
     def goal_for(prim: dict) -> int:
         n = doc["accessors"][prim["indices"]]["count"] // 3
         floor = max(min_prim_tris, floors.get(id(prim), 0))
-        return max(min(n, floor), int(round(n * ratio)))
+        g = max(min(n, floor), int(round(n * ratio)))
+        cap = caps.get(id(prim))
+        if cap is not None:
+            g = min(g, max(min_prim_tris, cap))
+        return g
+
+    def opts_for(prim: dict) -> int:
+        return (base_opts & ~_SIMPLIFY_PRUNE) if id(prim) in no_prune else base_opts
 
     eligible = list(_eligible(doc))
     fixed = total - sum(doc["accessors"][p["indices"]]["count"] // 3 for p in eligible)
@@ -387,7 +443,7 @@ def _decimate_once(data: bytes, target_tris: int, max_error: float, min_prim_tri
         for prim in eligible:
             n = doc["accessors"][prim["indices"]]["count"] // 3
             g = goal_for(prim)
-            t += n if g >= n * 0.97 else _simplify_primitive(doc, binary, prim, g, err_frac, None, base_opts)
+            t += n if g >= n * 0.97 else _simplify_primitive(doc, binary, prim, g, err_frac, None, opts_for(prim))
         return t
 
     lo, hi = 0.0002, max_error
@@ -410,7 +466,7 @@ def _decimate_once(data: bytes, target_tris: int, max_error: float, min_prim_tri
         if g >= n * 0.97:
             continue
         before = prim["indices"]
-        _simplify_primitive(doc, binary, prim, g, best, writer, base_opts)
+        _simplify_primitive(doc, binary, prim, g, best, writer, opts_for(prim))
         changed |= prim["indices"] != before
     if not changed:
         return data

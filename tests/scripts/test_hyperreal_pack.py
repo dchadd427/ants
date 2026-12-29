@@ -267,6 +267,20 @@ class StudioPackTests(unittest.TestCase):
             mask = next(n for n in doc["nodes"] if n.get("extras", {}).get("kit") == "Mask")
             parts = doc["meshes"][mask["mesh"]]["primitives"]
             mats = [doc["materials"][p["material"]] for p in parts]
+            # Check the bezel separately from the smaller steel fittings.
+            def triangles(node, material):
+                mesh = doc["meshes"][node["mesh"]]
+                return next(doc["accessors"][p["indices"]]["count"] // 3
+                            for p in mesh["primitives"]
+                            if doc["materials"][p["material"]]["name"] == material)
+
+            nodes = {n.get("name"): n for n in doc["nodes"]}
+            for material in ("dive_steel_hardware", "dive_yellow_silicone"):
+                self.assertGreaterEqual(triangles(mask, material), (1500, 740)[lod])
+            hose = triangles(nodes["v2.snorkel.001"], "dive_yellow_silicone")
+            eyes = triangles(nodes["v2.eyes.001"], "eye_unified_optical")
+            self.assertGreaterEqual(hose, (2900, 1400)[lod])
+            self.assertGreaterEqual(eyes, (980, 450)[lod])
             skirt, = [m for m in mats if m["name"] == "dive_yellow_silicone"]
             self.assertGreaterEqual(skirt["pbrMetallicRoughness"]["baseColorFactor"][3], .8)
             glass = [m for m in mats if m["name"] == "dive_mask_glass"]
