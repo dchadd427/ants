@@ -263,8 +263,15 @@ def _build_torso(scene: SceneBuilder) -> None:
         scene.add("body", abs_parts)
 
     pelvis = superellipsoid(0.190, 0.106, 0.142, e1=0.86, e2=0.88, u_segs=18, v_segs=12, name="pelvis_core", material="chitin_dark").translate(0.0, 0.300, -0.048)
-    # Thick muscular dark neck tucked snugly between broad shoulders (zero thin neck gap).
-    neck = superellipsoid(0.144, 0.094, 0.198, e1=0.68, e2=0.80, u_segs=18, v_segs=12, name="neck_collar", material="chitin_dark").rotate_xyz(rx=0.32).translate(0.0, 0.809, 0.060)
+    # Carry the rounded nape forward from the traps into the lower rear skull.
+    # Keep the structural tier here. The web preset otherwise leaves only
+    # one equator and two pointed caps on this silhouette-critical part.
+    with lod_profile(lod):
+        neck = superellipsoid(
+            0.174, 0.185, 0.150, e1=0.68, e2=0.80, u_segs=18, v_segs=12,
+            name="neck_collar", material="chitin_dark",
+        ).deform(lambda v: v + v[:, 1:2] * np.array([0.0, 0.0, 0.22]))
+    neck = neck.translate(0.0, 0.918, -0.015)
     scene.add("body", [pelvis, neck])
     if lod != "lod1":
         neck_ring = torus_arc(0.146, 0.013, u_segs=20, v_segs=8, plane="xz", name="neck_band", material="chitin_dark").scale(1.04, 1.0, 0.94).rotate_xyz(rx=0.32).translate(0.0, 0.817, 0.104)

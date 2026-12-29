@@ -106,6 +106,28 @@ those four clasps. The compact LOD0 rear tip tapers into the waist to
 clear the body in Idle. Check each fitted ring along the pouch width axis
 and sample all 19 clips at both LODs in Studio, compact and web.
 
+### Combat neck review (#716, #697)
+
+In `4830d6308` the Studio collar ended below the broad part of the skull.
+The exposed underside formed a V behind the head. The new nape curves
+forward into the skull and stays attached to the torso during head turns.
+Keep the original collar for harness fitting, then replace its surface.
+The first wider trial crossed the right strap. The final surface clears
+the harness by at least 0.015 model units on both Studio LODs. All other
+Studio mesh and animation streams match the baseline. Check facial parts
+separately from the harness. Early trials reached the Studio eye sockets
+in BlownUp and Drown and the procedural jaws in Harvest. The upper curve
+now rolls back, with the procedural neck seated farther behind the jaw.
+
+`test_combat_neck_stocky` slices the neck at 21 heights from the traps
+into the lower skull. Minimum widths in local coordinates are 0.31 for
+Studio and 0.24 / 0.20 for procedural LOD0 / LOD1. Minimum depth is 0.18.
+The old Studio mesh fails at height 0.82. Web LOD1 uses the compact
+LOD1 neck because a single equatorial ring restored the pointed taper. Check the packed back and profile
+views alongside the front, game camera and shared-scale Worker lineup.
+The harness contact sweep found no intersections at keys or quarter intervals
+in the 19 clips on either LOD in Studio, compact or web.
+
 ### Combat size review (#716, #697)
 
 LOD0 rest bounds in model units, rounded to three decimals, include

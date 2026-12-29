@@ -175,6 +175,24 @@ def _tangents(mesh):
     return np.column_stack((tangent, np.where(flip, -1, 1)))
 
 
+def _round_nape(doc, binary):
+    """Sweep a broad, rounded column forward into the underside of the skull."""
+    collar = rig._prims(doc, rig.COLLAR_NAME)[0]
+    rig._surface(doc, binary, collar, [0, 0, 0], [1, 1, 1], tilt=-np.pi / 2, rings=24)
+
+    def nape(v):
+        x, height, z = v.T
+        # Ease the top backward to clear the sockets during BlownUp and Drown.
+        center_z = 0.187 + 0.065 * height - 0.030 * height**2
+        return np.column_stack((
+            0.012 + 0.182 * x * (1.0 + 0.28 * height**2),
+            0.845 + 0.249 * height,
+            center_z + 0.140 * z,
+        ))
+
+    rig._deform(doc, binary, collar, nape)
+
+
 def belt(ant, pickup, *, low=False):
     doc, binary, _ = rig._split(ant)
     src, buf, _ = rig._split(pickup)
@@ -287,6 +305,9 @@ def belt(ant, pickup, *, low=False):
         margin=rig.MARGIN / BRAWLER_SCALE,
         drape=(rig._apply(matrix, np.vstack(drape).astype("<f4")), fixed),
     )
+    # Shape the nape after fitting so the shoulder arches retain their exact drape.
+    _round_nape(doc, binary)
+
     # Scale all roots together so skinned legs, torso and gear share the same ground pivot.
     scene = doc["scenes"][doc.get("scene", 0)]
     doc["nodes"].append({

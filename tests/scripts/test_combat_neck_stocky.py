@@ -146,6 +146,34 @@ def _parts(blob):
 
 @unittest.skipUnless(HAVE_SCIPY, "scipy is required for convex hulls")
 class CombatNeckStocky(unittest.TestCase):
+    def check_nape(self, vertices, faces, bottom, top, min_width):
+        # Slice triangles between the traps and occiput. A wide base alone
+        # passed the old bounds check even when the neck ended in a point.
+        triangles = vertices[faces.reshape(-1, 3)]
+        a = triangles.reshape(-1, 3)
+        b = np.roll(triangles, 1, axis=1).reshape(-1, 3)
+        for y in np.linspace(bottom, top, 21):
+            crossing = (a[:, 1] <= y) & (b[:, 1] > y)
+            self.assertTrue(crossing.any(), f"Missing neck at {y:.3f}")
+            start = a[crossing]
+            delta = b[crossing] - start
+            t = (y - start[:, 1]) / delta[:, 1]
+            section = start + t[:, None] * delta
+            self.assertGreaterEqual(np.ptp(section[:, 0]), min_width, f"Thin neck at {y:.3f}")
+            self.assertGreaterEqual(np.ptp(section[:, 2]), 0.18, f"Flat neck at {y:.3f}")
+
+    def test_rounded_nape(self):
+        from tools.ant_models import ant_combat, studio_gear
+
+        g, b, _ = _parts(_synthetic_glb(0.65))
+        studio_gear._round_nape(g, b)
+        self.check_nape(*cns._geometry(g, b, np.eye(4), cns.COLLAR_NAME), 0.80, 1.00, 0.31)
+        for lod in ("lod0", "lod1", "web_ant"):
+            with self.subTest(lod=lod):
+                body = ant_combat.build_ant(lod=lod).get_node("body")
+                neck = next(p for p in body if p.name == "neck_collar")
+                self.check_nape(neck.positions, neck.indices, 0.63, 0.77, 0.24 if lod == "lod0" else 0.20)
+
     def check_sculpt(self, blob, expected_seat=cns.SEAT_STOCKY):
         g, b, names = _parts(blob)
         seat = g["nodes"][names.index(cns.SEAT_NAME)]
@@ -155,7 +183,7 @@ class CombatNeckStocky(unittest.TestCase):
         self.assertIn(i, g["nodes"][names.index("Move_body")]["children"])
         self.assertTrue(g["nodes"][i]["extras"][cns.MARKER])
         pos = cns._node_prim_views(g, b, i)[0]
-        # Uniform latitude steps on the tilted ellipsoid, no shear or isolated spike.
+        # Uniform latitude steps without an isolated spike.
         ring = pos[1:-1].reshape(-1, 32, 3)
         self.assertGreater(np.ptp(pos[:, 0]), 0.34)
         self.assertLess(np.linalg.norm(np.diff(ring, n=2, axis=0), axis=2).max(), 0.009)
@@ -235,6 +263,8 @@ class CombatNeckStocky(unittest.TestCase):
                 self.assertEqual(len(cns.validate_glb(blob)["animations"]), 19)
                 from tools.ant_models.studio_gear import BRAWLER_SEAT
                 self.check_sculpt(blob, BRAWLER_SEAT)
+                g, b, _ = _parts(blob)
+                self.check_nape(*cns._geometry(g, b, np.eye(4), cns.COLLAR_NAME), 0.80, 1.00, 0.31)
 
 
 if __name__ == "__main__":
