@@ -358,8 +358,12 @@
     const next = seats.map(s => ['human', 'you'].includes(s.role) ? s : { role: 'empty' });
     let seatTeams = 0;
     if (format === '2v2') {
-      const ally = partner >= 0 ? partner : free.shift();
-      if (partner < 0) next[ally] = { role: 'open' };
+      const ally = partner >= 0 ? partner : (3 - host);
+      if (partner < 0) {
+        const idx = free.indexOf(ally);
+        if (idx >= 0) free.splice(idx, 1);
+        next[ally] = { role: 'open' };
+      }
       seatTeams = packPair2v2(host, ally);
     } else if (format === '1v2') {
       seatTeams = packSinglePair(free[0], free[1]);
