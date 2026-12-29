@@ -444,6 +444,7 @@ public:
     /// Exposed for unit testing GLSL 330 Core and GLSL ES 300 es preprocessing of 3D shaders.
     static const char* start_backdrop_sky_vs_source() noexcept;
     static const char* start_backdrop_sky_fs_source() noexcept;
+    static const char* pbr_vs_source() noexcept;
     static const char* pbr_fs_source() noexcept;
     static const char* fxaa_fs_source() noexcept;
     static const char* fsr1_fs_source() noexcept { return kWebFsr1Fs; }
@@ -553,7 +554,7 @@ private:
                          bool blend_pass,
                          bool is_jello,
                          float time_sec,
-                         uint32_t& draw_calls_io);
+                         uint32_t& draw_calls_io, bool carved = false);
     void draw_shadow_pass(size_t items_offset,
                           const float light_view_proj[16],
                           bool include_grass,

@@ -1772,7 +1772,7 @@ void Renderer3D::draw_earlyz_prepass(size_t items_offset,
     };
 
     for (const auto& g : items_.draw_groups()) {
-        if (g.asset == nullptr || g.is_powerup || g.is_jello || g.is_canopy || g.is_grass) continue;
+        if (g.asset == nullptr || g.carved || g.is_powerup || g.is_jello || g.is_canopy || g.is_grass) continue;
         draw_depth_only(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance, g.instance_count);
     }
     for (const auto& g : units_.draw_groups()) {

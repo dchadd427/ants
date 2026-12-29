@@ -27,6 +27,7 @@ inline constexpr uint8_t kRigidFlagEyelid        = 1u << 1;  // 2u
 inline constexpr uint8_t kRigidFlagWeatherWinter = 1u << 2;  // 4u
 inline constexpr uint8_t kRigidFlagWeatherRain   = 1u << 3;  // 8u
 inline constexpr uint8_t kRigidFlagClosedLid     = 1u << 4;  // 16u (replacement mesh for a closed eye)
+inline constexpr uint8_t kRigidFlagInedible = 1u << 6;
 inline constexpr uint8_t kRigidFlagSkinned       = 1u << 5;  // 32u (glTF linear blend skinning via a_joints/a_weights)
 
 /// 52-byte tightly packed merged rigid + skinned vertex.
@@ -38,7 +39,7 @@ struct RigidVertex {
     uint8_t node_idx{0};                     // location 4.x: rigid node index
     uint8_t team_slot{0};                    // location 4.y: 0=fixed, 1=chitin_team, 2=chitin_dark
     uint8_t mat_idx{0};                      // location 4.z: index into MaterialBlock[64]
-    uint8_t flags{0};                        // location 4.w: bit 0=has_uv, 1=eyelid, 2=winter, 3=rain, 5=skinned
+    uint8_t flags{0};                        // location 4.w: bit 0=has_uv, 1=eyelid, 2=winter, 3=rain, 5=skinned, 6=inedible
     uint16_t j0{0}, j1{0}, j2{0}, j3{0};     // location 8: uvec4 a_joints (pose texture slot indices)
     uint8_t w0{255}, w1{0}, w2{0}, w3{0};    // location 9: normalized vec4 a_weights
 };
@@ -48,7 +49,7 @@ static_assert(sizeof(RigidVertex) == 52, "RigidVertex must be 52 bytes");
 struct alignas(16) InstanceData3D {
     float x{0.0f}, y{0.0f}, z{0.0f}, yaw{0.0f};                    // loc 5: i_posYaw
     float pose_row{0.0f}, clip_max_row{0.0f}, scale{1.0f}, extra{0.0f};  // loc 6: i_animScale
-    float team_id{0.0f}, allow_underwater{0.0f}, flags{0.0f}, phase{0.0f};  // loc 7: i_teamMeta
+    float team_id{0.0f}, allow_underwater{0.0f}, flags{0.0f}, phase{0.0f};  // loc 7: i_teamMeta, phase <= -100 encodes a bite slot
 };
 static_assert(sizeof(InstanceData3D) == 48, "InstanceData3D must be 48 bytes");
 
@@ -169,7 +170,8 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                   bool strip_root_xz,
                   BakedGltfCpu& out,
                   std::string* error_out = nullptr,
-                  float sample_fps = 30.0f);
+                  float sample_fps = 30.0f,
+                  std::string_view item = {});
 
 enum class TextureKind3D : uint8_t {
     Base = 0,
@@ -178,7 +180,7 @@ enum class TextureKind3D : uint8_t {
 };
 
 /// Shared GL Texture2DArray library resolving external `.glb` `images[].uri` from `textures_3d.pack`
-/// into 3 single-bind texture arrays (base SRGB, normal RGBA8, metallicRoughness RGBA8) so every
+/// into 3 single-bind texture arrays (base SRGB, normal RGBA8, roughness/metallic RG8) so every
 /// model's opaque materials collapse into a single instanced draw call.
 class TextureLibrary3D {
 public:

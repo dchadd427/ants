@@ -5,7 +5,7 @@
 
 namespace {
 
-constexpr const char* kFireInstancedVs = R"GLSL(
+const std::string kFireInstancedVsSource = std::string(R"GLSL(
 layout(location = 0) in vec2 a_corner;
 layout(location = 1) in vec4 a_seed;      // x=phase, y=bx, z=bz, w=rnd
 layout(location = 2) in vec4 a_meta;      // x=kind (0=smoke, 1=main, 2=core, 3=spark), y=speed, z=baseSz, w=riseMax
@@ -86,7 +86,8 @@ void main() {
     float mScale = abs(i_baseScale.w);
     v_emitterFog = vec3(i_baseScale.x, i_baseScale.z, i_baseScale.w < 0.0 ? 1.0 : 0.0);
     vec3 wCenter = i_baseScale.xyz + lp * mScale;
-    float spin = (kind < 2.5) ? (rnd - 0.5) * 0.36 + sin(t * 1.6 + ang0) * 0.12 : sin(age * 6.0 + ang0) * 0.40;
+)GLSL")
+    + R"GLSL(    float spin = (kind < 2.5) ? (rnd - 0.5) * 0.36 + sin(t * 1.6 + ang0) * 0.12 : sin(age * 6.0 + ang0) * 0.40;
     float cs = cos(spin);
     float sn = sin(spin);
     vec2 rotC = vec2(a_corner.x * cs - a_corner.y * sn, a_corner.x * sn + a_corner.y * cs);
@@ -97,8 +98,9 @@ void main() {
     v_worldPos = wPos;
 }
 )GLSL";
+const char* const kFireInstancedVs = kFireInstancedVsSource.c_str();
 
-constexpr const char* kFireInstancedFs = R"GLSL(
+const std::string kFireInstancedFsSource = std::string(R"GLSL(
 in vec2 v_uv;
 in vec4 v_info;
 in vec3 v_worldPos;
@@ -200,7 +202,8 @@ void main() {
     float n1 = fbm(nCoord);
     float n2 = fbm(nCoord * 1.55 + vec2((n1 - 0.5) * 1.45, -age * 2.4));
     float rawD = (1.0 - smoothstep(0.05, 1.02, r)) + (n2 - 0.47) * mix(0.46, 0.96, age);
-    float erodeLo = mix(0.18, 0.62, pow(age, 1.10));
+)GLSL")
+    + R"GLSL(    float erodeLo = mix(0.18, 0.62, pow(age, 1.10));
     float density = smoothstep(erodeLo, erodeLo + mix(0.38, 0.24, age), rawD);
     float lifeFade = smoothstep(0.0, 0.10, age) * pow(1.0 - smoothstep(0.38, 1.0, age), 1.40);
     if (step(1.5, kind) < 0.5) {
@@ -215,8 +218,9 @@ void main() {
     }
 }
 )GLSL";
+const char* const kFireInstancedFs = kFireInstancedFsSource.c_str();
 
-constexpr const char* kSparkInstancedVs = R"GLSL(
+const std::string kSparkInstancedVsSource = std::string(R"GLSL(
 layout(location = 0) in vec2 a_corner;
 layout(location = 1) in vec4 a_dir;      // xyz=unit ejection dir, w=phase
 layout(location = 2) in vec4 a_meta;     // x=kind (0=smoke, 1=core, 2=streak, 3=crackle), y=speed, z=size, w=rnd
@@ -287,7 +291,8 @@ void main() {
         vec3 disp = ejDir * dist + vec3(0.0, -R * 1.1 * age * age, 0.0);
         float pop = smoothstep(0.0, 0.14, age) * (1.0 - smoothstep(0.26, 0.78, age));
         float rad = baseSz * R * pop * (0.75 + 0.40 * sin(t * 36.0 + rnd * 61.0));
-        float spin = rnd * 6.2831853 + age * 2.2;
+)GLSL")
+    + R"GLSL(        float spin = rnd * 6.2831853 + age * 2.2;
         float cs = cos(spin);
         float sn = sin(spin);
         vec2 rc = vec2(a_corner.x * cs - a_corner.y * sn, a_corner.x * sn + a_corner.y * cs);
@@ -301,6 +306,7 @@ void main() {
     v_intensity = i_timeMeta.z;
 }
 )GLSL";
+const char* const kSparkInstancedVs = kSparkInstancedVsSource.c_str();
 
 constexpr const char* kSparkInstancedFs = R"GLSL(
 in vec2 v_uv;
@@ -424,7 +430,7 @@ void main() {
 }
 )GLSL";
 
-constexpr const char* kVfxBillboardFs = R"GLSL(
+const std::string kVfxBillboardFsSource = std::string(R"GLSL(
 in vec2 v_uv;
 in vec4 v_anim;
 in vec4 v_color;
@@ -524,7 +530,8 @@ void main() {
         float spikes = pow(abs(cos(ang * raysN * 0.5 + seed * 6.283)), mix(3.5, 9.0, v_meta.z));
         float core = exp(-r * r * 7.5);
         float halo = exp(-r * r * 2.6) * (0.35 + 0.65 * spikes);
-        float m = clamp(core * 1.15 + halo * (1.0 - smoothstep(0.65, 1.0, r)), 0.0, 1.0);
+)GLSL")
+    + R"GLSL(        float m = clamp(core * 1.15 + halo * (1.0 - smoothstep(0.65, 1.0, r)), 0.0, 1.0);
         float a = m * v_color.a * fogVis;
         if (a < 0.01) discard;
         vec3 col = mix(v_color.rgb, vec3(1.0, 0.99, 0.92), clamp(core * 0.85, 0.0, 1.0));
@@ -590,7 +597,8 @@ void main() {
     if (kind < 5.5) {
         // 5: Crisp slanted 3D falling rain streak (silky silver-blue core + soft trailing tail)
         float along = v_uv.y * 0.5 + 0.5;
-        float lenMask = smoothstep(0.0, 0.15, along) * smoothstep(1.0, 0.18, along);
+)GLSL"
+    + R"GLSL(        float lenMask = smoothstep(0.0, 0.15, along) * smoothstep(1.0, 0.18, along);
         float coreW = exp(-v_uv.x * v_uv.x * mix(11.0, 5.8, 1.0 - along));
         float a = clamp(coreW * lenMask * v_color.a, 0.0, 0.85) * fogVis;
         if (a < 0.01) discard;
@@ -599,6 +607,12 @@ void main() {
         return;
     }
 
+    if (kind > 6.5) {
+        if (r > 0.90 + 0.08 * sin(5.0 * atan(v_uv.y, v_uv.x) + seed)) discard;
+        float light = 0.82 + 0.28 * (v_uv.y - v_uv.x) - 0.19 * r;
+        fragColor = vec4(v_color.rgb * light, v_color.a * fogVis);
+        return;
+    }
     // 6: Crisp soft 3D snowflake (powdery radial core + delicate 6-fold crystalline shimmer)
     if (r > 1.0) discard;
     float ang = atan(v_uv.y, v_uv.x);
@@ -613,6 +627,7 @@ void main() {
     fragColor = vec4(col, a);
 }
 )GLSL";
+const char* const kVfxBillboardFs = kVfxBillboardFsSource.c_str();
 
 constexpr const char* kVfxGroundVs = R"GLSL(
 layout(location = 0) in vec2 a_corner;
@@ -643,7 +658,7 @@ void main() {
 }
 )GLSL";
 
-constexpr const char* kVfxGroundFs = R"GLSL(
+const std::string kVfxGroundFsSource = std::string(R"GLSL(
 in vec2 v_uv;
 in vec4 v_anim;
 in vec4 v_color;
@@ -729,7 +744,8 @@ void main() {
         float ring = exp(-pow((r - 0.76) / thick, 2.0));
         float arcMask = 0.55 + 0.45 * smoothstep(-0.2, 0.55, cos(ang * 4.0));
         float innerGlow = exp(-r * r * 3.2) * 0.36;
-        float m = clamp(ring * arcMask + innerGlow, 0.0, 1.0);
+)GLSL")
+    + R"GLSL(        float m = clamp(ring * arcMask + innerGlow, 0.0, 1.0);
         float a = m * v_color.a * fogVis;
         if (a < 0.01) discard;
         vec3 col = mix(v_color.rgb, vec3(1.0, 0.98, 0.88), clamp(ring * 0.45, 0.0, 1.0));
@@ -781,5 +797,6 @@ void main() {
     fragColor = vec4(mix(v_color.rgb, vec3(0.96, 0.99, 1.0), clamp((1.0 - r) * 0.45, 0.0, 1.0)), a);
 }
 )GLSL";
+const char* const kVfxGroundFs = kVfxGroundFsSource.c_str();
 
 }  // namespace

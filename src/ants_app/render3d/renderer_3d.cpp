@@ -302,6 +302,7 @@ Renderer3D::~Renderer3D() {
 
 const char* Renderer3D::start_backdrop_sky_vs_source() noexcept { return kAtmosphereSkyVs; }
 const char* Renderer3D::start_backdrop_sky_fs_source() noexcept { return kStartBackdropSkyFs; }
+const char* Renderer3D::pbr_vs_source() noexcept { return pbrInstancedVs(); }
 const char* Renderer3D::pbr_fs_source() noexcept { return pbrInstancedFs(); }
 const char* Renderer3D::fxaa_fs_source() noexcept { return kSceneFxaaFs; }
 const char* Renderer3D::shadow_vs_source() noexcept { return kShadowInstancedVs; }
@@ -413,6 +414,11 @@ bool Renderer3D::init(const std::string& data_root,
     pbr_prog_.bind_uniform_block("TeamColorBlock", kTeamUboBinding);
     pbr_prog_.bind_uniform_block("MaterialBlock", kMaterialUboBinding);
 
+    for (auto* prog : {&pbr_prog_, &shadow_prog_}) {
+        prog->bind_uniform_block("BiteBlock", FoodBiteAtlas3D::binding);
+        prog->use();
+        prog->set_int("u_biteAtlas", FoodBiteAtlas3D::unit);
+    }
     pbr_prog_.use();
     pbr_prog_.set_int("u_baseArray", 0);
     pbr_prog_.set_int("u_normalArray", 1);
@@ -579,6 +585,7 @@ void Renderer3D::shutdown() noexcept {
 }
 
 void Renderer3D::on_level_changed() noexcept {
+    items_.bites.reset();
     terrain_.invalidate_map();
     units_.reset_flight_tracks();
     level_items_preloaded_ = level_grid_items_preloaded_ = false;
@@ -617,7 +624,7 @@ void Renderer3D::set_team_colors(const CustomTeamColors& overrides) {
 uint64_t Renderer3D::approx_vram_bytes() const noexcept {
     uint64_t total = terrain_.approx_vram_bytes()
                    + units_.approx_vram_bytes()
-                   + items_.approx_vram_bytes()
+                   + items_.approx_vram_bytes() + items_.bites.vram_bytes()
                    + vfx_.approx_vram_bytes()
                    + tex_lib_.approx_vram_bytes()
                    + instance_vbo_cap_ * sizeof(InstanceData3D);
@@ -704,7 +711,7 @@ void Renderer3D::draw_model_pass(const GlModelAsset& asset,
                                  bool blend_pass,
                                  bool is_jello,
                                  float time_sec,
-                                 uint32_t& draw_calls_io) {
+                                 uint32_t& draw_calls_io, bool carved) {
     if (!asset.valid() || instance_count == 0u) return;
     if (blend_pass && !asset.has_blend()) return;
 
@@ -740,7 +747,7 @@ void Renderer3D::draw_model_pass(const GlModelAsset& asset,
 
     for (const GlDrawBatch& b : asset.batches()) {
         if (b.is_blend != blend_pass || b.index_count == 0u) continue;
-        if (b.double_sided) {
+        if (carved || b.double_sided) {
             gl::disable(gl::kCullFace);
         } else {
             gl::enable(gl::kCullFace);
@@ -855,6 +862,7 @@ void Renderer3D::draw_shadow_pass(size_t items_offset,
         }
     }
 
+    items_.bites.draw_walls(light_view_proj, stats_.shadow_draw_calls);
     gl::disable(gl::kPolygonOffsetFill);
     gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
     gl::bind_framebuffer(gl::kFramebuffer, 0u);
@@ -973,7 +981,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     units_.collect(scene, z, min_tx, max_tx, min_tz, max_tz, view.time_sec, ripples_, carried_lunchboxes_, &grid,
                    static_cast<int32_t>(view.graphics_quality), is_mobile_web);
     items_.collect(bundle_, tex_lib_, instance_vbo_, world, archive, scene, view.hud_team_id,
-                   min_tx, max_tx, min_tz, max_tz, view.time_sec, carried_lunchboxes_);
+                   min_tx, max_tx, min_tz, max_tz, view.time_sec, carried_lunchboxes_, grid, level_cache);
+    if (items_.bites.finish()) shadow_valid_ = false;
 
     const bool is_gameplay_storm = !flyover && (view.lighting_preset == LightingPreset::Storm);
     const bool is_gameplay_snow = !flyover && (view.lighting_preset == LightingPreset::Snow);
@@ -988,6 +997,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                       &items_.fire_emitters(), &items_.spark_emitters(), vfx_data_,
                       !is_gameplay_storm && !is_gameplay_snow,
                       static_cast<int32_t>(view.graphics_quality), view.hud_team_id);
+    collect_food_crumbs(items_.bites.crumbs(), view.time_sec, vfx_data_);
     if (is_gameplay_storm) {
         collect_storm_rain_vfx(min_tx, max_tx, min_tz, max_tz, map_w, map_h, view.time_sec,
                                static_cast<int32_t>(view.graphics_quality), storm_lightning.flash, &world, vfx_data_,
@@ -1523,7 +1533,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             }
             pbr_prog_.set_float("u_shadowSkip", shadow_skip_for(g.is_grass));
             draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
-                            g.instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
+                            g.instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls, g.carved);
         }
         // Grass may be the final group. Keep later passes and showcase draws unbiased.
         pbr_prog_.set_float("u_shadowSkip", shadow_skip_for(false));
@@ -1590,6 +1600,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::depth_func(gl::kLess);
 #endif
     }
+
+    items_.bites.draw_walls(view_proj, stats_.item_draw_calls);
 
     // 6b. Late-Z Physical Rayleigh+Mie Atmospheric Skybox + Drifting Cumulus Clouds (early-Z skips covered terrain!)
     if (flyover && sky_prog_ && sky_vao_ != 0u) {
@@ -1689,7 +1701,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             for (const auto& g : items_.draw_groups()) {
                 if (g.asset != nullptr && g.asset->has_blend()) {
                     draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
-                                    g.instance_count, true, g.is_jello, view.time_sec, stats_.item_draw_calls);
+                                    g.instance_count, true, g.is_jello, view.time_sec, stats_.item_draw_calls, g.carved);
                 }
             }
         }

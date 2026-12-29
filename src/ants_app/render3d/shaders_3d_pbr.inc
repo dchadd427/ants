@@ -10,8 +10,39 @@ namespace {
 // Join long sources once at runtime. Adjacent literals count as one for -Woverlength-strings.
 #include "shaders_3d_shadow_pcf.inc"
 
+constexpr const char* kBiteVs = R"GLSL(
+struct BiteParams { vec4 bounds; vec4 tint; };
+layout(std140) uniform BiteBlock { BiteParams u_bites[64]; };
+out vec2 v_biteUV;
+flat out vec3 v_crumb;
+void setBite(vec2 local, float phase, uint flags) {
+    v_biteUV = vec2(-1.0);
+    v_crumb = vec3(0.0);
+    if (phase <= -100.0 && (flags & 64u) == 0u) {
+        int slot = clamp(int(-phase - 100.0), 0, 63);
+        vec4 b = u_bites[slot].bounds;
+        vec2 tile = vec2(float(slot % 8), float(slot / 8));
+        vec2 pixel = clamp((local - b.xy) * b.zw * 32.0, vec2(0.5), vec2(31.5));
+        v_biteUV = (tile * 32.0 + pixel) / 256.0;
+        v_crumb = u_bites[slot].tint.rgb;
+    }
+}
+)GLSL";
+
+constexpr const char* kBiteFs = R"GLSL(
+uniform sampler2D u_biteAtlas;
+in vec2 v_biteUV;
+flat in vec3 v_crumb;
+float biteCoverage() {
+    if (v_biteUV.x < 0.0) return 1.0;
+    float biteVal = textureLod(u_biteAtlas, v_biteUV, 0.0).r;
+    if (biteVal < 0.5) discard;
+    return biteVal;
+}
+)GLSL";
+
 const char* pbrInstancedVs() {
-    static const std::string source = std::string(R"GLSL(
+    static const std::string source = std::string(kBiteVs) + std::string(R"GLSL(
 layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec3 a_normal;
 layout(location = 2) in vec2 a_uv;
@@ -148,7 +179,8 @@ void main() {
             }
         }
 
-)GLSL" R"GLSL(
+)GLSL"
+        + R"GLSL(
         vec4 lp4 = vec4(lp, 1.0);
         mp = vec3(dot(r0, lp4), dot(r1, lp4), dot(r2, lp4));
 
@@ -185,6 +217,7 @@ void main() {
     vec3 rotN = normalize(vec3(mn.x * cs + mn.z * sn, mn.y, -mn.x * sn + mn.z * cs));
 
     vec3 wp = i_posYaw.xyz + rotP;
+    setBite(mp.xz, i_teamMeta.w, a_meta.w);
     v_worldPos = wp;
     v_worldNormal = rotN;
     v_color = a_color.rgb;
@@ -202,7 +235,7 @@ void main() {
 }
 
 const char* pbrInstancedFs() {
-    static const std::string source = std::string(R"GLSL(
+    static const std::string source = std::string(kBiteFs) + std::string(R"GLSL(
 #if defined(ANTS_WEBGL)
 #define PBR_MP mediump
 #else
@@ -310,7 +343,8 @@ vec3 applyNormalMap(vec3 N, vec3 pos, vec2 uv, float normLayer, float normScale,
     vec3 dp1 = dFdx(pos), dp2 = dFdy(pos);
     vec2 duv1 = dFdx(uv), duv2 = dFdy(uv);
     float dpMax2 = max(dot(dp1, dp1), dot(dp2, dp2));
-)GLSL" R"GLSL(
+)GLSL"
+        + R"GLSL(
     float uvMax2 = max(dot(duv1, duv1), dot(duv2, duv2));
     if (dpMax2 < 1e-30 || uvMax2 < 1e-30) return N;
     float dpScale = inversesqrt(dpMax2), uvScale = inversesqrt(uvMax2);
@@ -372,7 +406,8 @@ vec3 studioEnv(vec3 R, float rough) {
 )GLSL"
         + R"GLSL(    float rimSoft = smoothstep(0.68, 0.95, dot(R, u_rimDir)) * 0.52 + pow(max(dot(R, u_rimDir), 0.0), glintExp * 0.7) * 0.62 * sharp;
     return env + u_envKeyTint * (keySoft * sharp + (stripeA + stripeB) * (0.28 + 0.58 * sharp))
-)GLSL" R"GLSL(
+)GLSL"
+        + R"GLSL(
                + u_envFillTint * (fillStrip * sharp + stripeB * 0.24)
                + u_envRimTint * rimSoft * sharp;
 }
@@ -431,6 +466,7 @@ float fbm3(vec3 p) { return vnoise3(p) * 0.65 + vnoise3(p * 2.13 + vec3(13.7, 7.
 void main() {
     if (v_allowUnderwater < 0.5 && v_worldPos.y < -0.035) discard;
 
+    float biteVal = biteCoverage();
     vec2 fogSt = vec2(1.0, 1.0);
     if (u_fogEnabled != 0 && v_fogExempt < 0.95) {
         vec2 xz = v_worldPos.xz;
@@ -486,7 +522,8 @@ void main() {
     PBR_MP float metallic = matPbr.x;
     PBR_MP float roughness = matPbr.y;
     float normScale = matPbr.z;
-)GLSL" R"GLSL(
+)GLSL"
+        + R"GLSL(
     int matKind = int(floor(matPbr.w + 0.5));
     int hasNorm = (matEmis.w > 0.5 && (v_flags & 1u) != 0u) ? 1 : 0;
 
@@ -526,9 +563,9 @@ void main() {
     vec3 V = (u_isOrtho != 0) ? normalize(u_viewDir) : normalize(u_cameraPos - v_worldPos);
 
     PBR_MP vec4 baseSample = texture(u_baseArray, vec3(v_uv, matLayers.x));
-    PBR_MP vec4 mrSample = texture(u_mrArray, vec3(v_uv, matLayers.z));
-    PBR_MP float rough = clamp(roughness * mrSample.g, 0.04, 0.98);
-    PBR_MP float met = clamp(metallic * mrSample.b, 0.0, 1.0);
+    PBR_MP vec2 mrSample = texture(u_mrArray, vec3(v_uv, matLayers.z)).rg;
+    PBR_MP float rough = clamp(roughness * mrSample.r, 0.04, 0.98);
+    PBR_MP float met = clamp(metallic * mrSample.g, 0.0, 1.0);
     if (doProcNoise && matKind == 5) {
         rough = clamp(rough + (stoneGrain - 0.5) * 0.14 + (stoneFine - 0.5) * 0.08, 0.46, 0.96);
     } else if (doProcNoise && matKind == 4) {
@@ -537,7 +574,7 @@ void main() {
 
     float microCav = 1.0;
     if (hasNorm == 1) {
-        float pitDepth = smoothstep(0.56, 0.96, mrSample.g);
+        float pitDepth = smoothstep(0.56, 0.96, mrSample.r);
         microCav = clamp(1.0 - (pitDepth * 0.58 + clamp(normSlope, 0.0, 1.0) * 0.56) * mix(0.22, 0.05, met), 0.74, 1.0);
     }
     if (doProcNoise && matKind == 5) {
@@ -554,6 +591,26 @@ void main() {
     PBR_MP vec3 vAlbedoMul = mix(bakedCol, vChroma, isGrayAo);
     PBR_MP vec3 albedo = max(baseCol * baseSample.rgb * vAlbedoMul * microCav, 0.0);
 
+)GLSL"
+        + R"GLSL(    if (v_biteUV.x >= 0.0 && (!gl_FrontFacing || biteVal <= 0.62)) {
+        float rim = 1.0 - smoothstep(0.5, 0.62, biteVal);
+        float blend = gl_FrontFacing ? 0.84 * rim : 1.0;
+        float grain = vnoise3(v_worldPos * 47.0);
+        float pore = smoothstep(0.64, 0.87, grain) * pbrBand(47.0, pxWorld);
+        float ao = gl_FrontFacing ? 1.0 : 0.76 + 0.12 * rim;
+        albedo = mix(albedo, v_crumb * ao * (0.90 + grain * 0.19 - pore * 0.38), blend);
+        rough = mix(rough, 0.92, blend);
+        met *= 1.0 - blend;
+        vec2 lo = (floor(v_biteUV * 8.0) * 32.0 + 0.5) / 256.0;
+        vec2 hi = lo + 31.0 / 256.0;
+        vec2 d = vec2(1.0 / 256.0, 0.0);
+        vec2 grad = vec2(
+            textureLod(u_biteAtlas, max(lo, v_biteUV-d.xy), 0.0).r -
+            textureLod(u_biteAtlas, min(hi, v_biteUV+d.xy), 0.0).r,
+            textureLod(u_biteAtlas, max(lo, v_biteUV-d.yx), 0.0).r -
+            textureLod(u_biteAtlas, min(hi, v_biteUV+d.yx), 0.0).r);
+        N = normalize(N + vec3(grad.x, 0.0, grad.y) * rim * 0.72);
+    }
 )GLSL"
         + R"GLSL(    bool isWinterFurJacket = ((v_flags & 4u) != 0u) && (matKind == 4);
     bool isWinterShearling = isWinterFurJacket && (matPbr.y > 0.93);
@@ -592,15 +649,15 @@ void main() {
     if (isRainPoncho) {
         // Classic fisherman's matte-satin waterproof rain poncho (gentle damp sheen only, zero vinyl glare)
         float rainWetUp = smoothstep(0.05, 0.75, N.y) * clamp(u_stormParams.x, 0.0, 1.0);
-        rough = clamp(mix(0.62, 0.74, mrSample.g) - 0.04 * rainWetUp, 0.58, 0.76);
+        rough = clamp(mix(0.62, 0.74, mrSample.r) - 0.04 * rainWetUp, 0.58, 0.76);
         met = 0.0;
         coatW = 0.04 + 0.06 * rainWetUp;
         coatR = 0.46;
     } else if (isWinterFurJacket) {
         // Cozy ultra-matte warm fur jacket & plush shearling collar/trim (zero plastic/wet sheen)
         rough = isWinterShearling
-            ? clamp(mix(0.94, 0.98, mrSample.g), 0.94, 0.98)
-            : clamp(mix(0.88, 0.95, mrSample.g), 0.88, 0.96);
+            ? clamp(mix(0.94, 0.98, mrSample.r), 0.94, 0.98)
+            : clamp(mix(0.88, 0.95, mrSample.r), 0.88, 0.96);
         met = 0.0;
         coatW = 0.0;
     }
@@ -609,7 +666,8 @@ void main() {
         ? mix(vec3(1.0), clamp(albedo * 1.7 + vec3(0.32), 0.0, 1.0), 0.24)
         : (metalPol > 0.001 ? mix(vec3(1.0), clamp(albedo * 1.45 + vec3(0.28), 0.0, 1.0), 0.55 * metalPol) : vec3(1.0));
 
-)GLSL" R"GLSL(
+)GLSL"
+        + R"GLSL(
     float keyDot = max(dot(N, u_keyDir), 0.0);
     float spotFocus = mix(u_spotParams.x, u_spotParams.y, pow(keyDot, u_spotParams.z));
     float shadowVis = (u_useShadowMap != 0 && keyDot > 0.0) ? samplePbrShadow(v_worldPos, receiverNormal, u_keyDir) : 1.0;
@@ -701,7 +759,8 @@ void main() {
         vec3 leafTint = albedo * vec3(1.22, 1.18, 0.72) + vec3(0.012, 0.018, 0.004);
         sssBounce = leafTint * (wrapLeaf * (1.0 - keyDot * 0.85) * 0.22 + backTrans * 0.34) * u_keyColor * 0.28 * aoEff * geoAo * min(u_lightMix.x, 1.2);
     } else if (matKind == 4) {
-)GLSL" R"GLSL(
+)GLSL"
+        + R"GLSL(
         float wrapSoft = clamp((rawKeyN + 0.36) / 1.36, 0.0, 1.0);
         float velvet = pow(1.0 - NoV, 3.4) * rough * 0.15;
         vec3 warmSss = albedo * vec3(1.28, 1.06, 0.80) + vec3(0.014, 0.007, 0.003);
@@ -761,7 +820,7 @@ void main() {
     return source.c_str();
 }
 
-constexpr const char* kShadowInstancedVs = R"GLSL(
+const std::string shadowVertex = std::string(kBiteVs) + R"GLSL(
 layout(location = 0) in vec3 a_pos;
 layout(location = 4) in uvec4 a_meta;
 layout(location = 5) in vec4 i_posYaw;
@@ -843,6 +902,7 @@ void main() {
     float sn = sin(i_posYaw.w);
     vec3 rotP = vec3(mp.x * cs + mp.z * sn, mp.y, -mp.x * sn + mp.z * cs) * i_animScale.z;
     vec3 wp = i_posYaw.xyz + rotP;
+    setBite(mp.xz, i_teamMeta.w, a_meta.w);
     v_worldY = wp.y;
     v_allowUnderwater = i_teamMeta.y;
 #if defined(ANTS_WEBGL)
@@ -853,7 +913,8 @@ void main() {
 }
 )GLSL";
 
-constexpr const char* kShadowInstancedFs = R"GLSL(
+const char* const kShadowInstancedVs = shadowVertex.c_str();
+const std::string shadowFragment = std::string(kBiteFs) + R"GLSL(
 in float v_worldY;
 in float v_allowUnderwater;
 #if defined(ANTS_WEBGL)
@@ -866,6 +927,7 @@ uniform int u_prepassMode;
 #endif
 
 void main() {
+    biteCoverage();
 #if defined(ANTS_WEBGL)
     if (u_prepassMode != 0) {
         if (v_allowUnderwater < 0.5 && v_worldY < -0.035) discard;
@@ -879,6 +941,8 @@ void main() {
     if (v_allowUnderwater > 0.5 && v_worldY < -0.01) discard;
 }
 )GLSL";
+
+const char* const kShadowInstancedFs = shadowFragment.c_str();
 
 constexpr const char* kContactShadowVs = R"GLSL(
 layout(location = 0) in vec2 a_unitQuad;

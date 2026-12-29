@@ -28,6 +28,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <fstream>
 #include <set>
 #include <string>
 #include <vector>
@@ -35,6 +36,250 @@
 using namespace gl3d_smoke;
 
 namespace {
+
+void test_food_masks(const std::string& dir) {
+    using namespace ants::app::render3d;
+    BiteTile mask{}, footprint{};
+    mask.fill(255);
+    footprint.fill(1);
+    for (int percent = 100; percent >= 5; --percent) {
+        const auto old = mask;
+        erode_food(mask, footprint, static_cast<float>(percent) * .01f, static_cast<float>(percent) * .77f, true);
+        BiteTile visited{};
+        std::vector<size_t> queue{495};
+        visited[495] = 1;
+        auto visit = [&](size_t i) {
+            if (!visited[i] && mask[i] >= 128) {
+                visited[i] = 1;
+                queue.push_back(i);
+            }
+        };
+        for (size_t k = 0; k < queue.size(); ++k) {
+            const auto i = queue[k];
+            if (i % 32) visit(i - 1);
+            if (i % 32 < 31) visit(i + 1);
+            if (i >= 32) visit(i - 32);
+            if (i < 992) visit(i + 32);
+        }
+        for (size_t i = 0; i < mask.size(); ++i) {
+            ASSERT_LE(mask[i], old[i]);
+            ASSERT_EQ(visited[i] != 0, mask[i] >= 128);
+        }
+        ASSERT_EQ(queue.size(), static_cast<size_t>((1024 * percent + 50) / 100));
+    }
+    for (auto name : {"fdcer1", "fdfrl1", "fdskit1", "fdpezb1"})
+        ASSERT_TRUE(!food_tint(name));
+    BiteTile rejoin{}, repeat{};
+    rejoin.fill(255);
+    repeat.fill(255);
+    erode_food(rejoin, footprint, .4f, .25f, false);
+    erode_food(repeat, footprint, .4f, .25f, false);
+    ASSERT_TRUE(rejoin == repeat);
+    ASSERT_EQ(std::count_if(rejoin.begin(), rejoin.end(), [](uint8_t x) { return x >= 128; }), 410);
+    BiteTile east{}, west{};
+    east.fill(255);
+    west.fill(255);
+    erode_food(east, footprint, .7f, 0.f, true);
+    erode_food(west, footprint, .7f, 3.14159f, true);
+    ASSERT_TRUE(east[15 * 32 + 28] < 128 && west[15 * 32 + 28] >= 128);
+    ASSERT_TRUE(west[15 * 32 + 3] < 128 && east[15 * 32 + 3] >= 128);
+    if (dir.empty()) return;
+    ModelPackBundle bundle;
+    ASSERT_TRUE(bundle.load_from_dir(dir, false));
+    for (std::string name : {"fdchick1", "fdpmeat1", "fdcornd1", "fdchoc1", "fdsuckr1", "fdfish1"}) {
+        const uint8_t* data = nullptr;
+        size_t bytes = 0;
+        ASSERT_TRUE(bundle.items_pack().read_entry(name + ".glb", data, bytes));
+        BakedGltfCpu cpu;
+        ASSERT_TRUE(bake_glb_cpu(data, bytes, false, cpu, nullptr, 24.f, name));
+        size_t protected_count = 0;
+        for (const auto& v : cpu.vertices) {
+            const bool solid = (v.flags & kRigidFlagInedible) != 0;
+            if (solid) ++protected_count;
+            // Material indices in the shipped Studio and Compact GLBs.
+            if (name == "fdchick1") ASSERT_EQ(solid, v.mat_idx + 1u != cpu.material_count);
+            if (name == "fdpmeat1") ASSERT_EQ(solid, cpu.material_count == 5u ? v.mat_idx != 4 : (v.mat_idx == 1 || v.mat_idx == 3));
+            if (name == "fdcornd1") ASSERT_EQ(solid, cpu.material_count == 4u ? v.mat_idx == 0 : v.mat_idx == 5);
+            if (name == "fdsuckr1" && cpu.material_count == 2u) ASSERT_EQ(solid, v.mat_idx == 1);
+            if (name == "fdfish1" && cpu.material_count == 3u) ASSERT_EQ(solid, v.mat_idx != 2);
+        }
+        if (name != "fdfish1" || cpu.material_count == 3u) ASSERT_GT(protected_count, 0u);
+        ASSERT_TRUE(protected_count < cpu.vertices.size());
+        for (size_t i = 2; i < cpu.indices.size(); i += 3) {
+            const auto flag = [&](size_t j) { return cpu.vertices[cpu.indices[j]].flags & kRigidFlagInedible; };
+            ASSERT_EQ(flag(i), flag(i - 1));
+            ASSERT_EQ(flag(i), flag(i - 2));
+        }
+    }
+}
+
+// ES3-compatible desktop drivers can compile and link the actual WebGL sources.
+void test_bite_es(const char* vs, const char* fs) {
+    using namespace ants::app::render3d;
+    namespace gl = ants::gl;
+    const auto vert = preprocess_glsl(vs, ShaderStage::Vertex, true);
+    const auto frag = preprocess_glsl(fs, ShaderStage::Fragment, true);
+    ASSERT_TRUE(vert.find("#version 300 es") == 0u && vert.find("#define ANTS_WEBGL") != std::string::npos);
+    ASSERT_TRUE(frag.find("biteCoverage();") != std::string::npos);
+    if (!SDL_GL_ExtensionSupported("GL_ARB_ES3_compatibility")) return;
+    const auto program = gl::create_program();
+    for (const auto& source : {vert, frag}) {
+        const auto shader = gl::create_shader(source == vert ? gl::kVertexShader : gl::kFragmentShader);
+        const char* ptr = source.c_str();
+        gl::shader_source(shader, 1, &ptr, nullptr);
+        gl::compile_shader(shader);
+        gl::GLint ok = 0;
+        gl::get_shader_iv(shader, gl::kCompileStatus, &ok);
+        if (!ok) {
+            char log[2048]{};
+            gl::get_shader_info_log(shader, 2048, nullptr, log);
+            std::cerr << log;
+        }
+        ASSERT_TRUE(ok);
+        gl::attach_shader(program, shader);
+        gl::delete_shader(shader);
+    }
+    gl::link_program(program);
+    gl::GLint linked = 0;
+    gl::get_program_iv(program, gl::kLinkStatus, &linked);
+    ASSERT_TRUE(linked);
+    gl::delete_program(program);
+    std::cout << " ES300 linked=" << linked;
+}
+
+void food_proof(ants::app::Renderer& renderer, const ants::assets::AssetArchive& archive, const std::string& file) {
+    using namespace ants::app::render3d;
+    auto& r = *renderer.renderer_3d();
+    test_bite_es(Renderer3D::pbr_vs_source(), Renderer3D::pbr_fs_source());
+    test_bite_es(Renderer3D::shadow_vs_source(), Renderer3D::shadow_fs_source());
+    ants::sim::Grid grid;
+    ASSERT_TRUE(grid.init_empty(48, 48));
+    ants::sim::WorldState world{};
+    world.width = world.height = 48;
+    world.cells = grid.cells();
+    world.ants.resize(1);
+    auto& ant = world.ants.front();
+    ant.state = ants::sim::UnitState::HarvestingFood;
+    FoodBiteAtlas3D atlas;
+    ASSERT_TRUE(atlas.init());
+    FoodProfile profile{};
+    profile.width = profile.depth = 1.f;
+    profile.footprint.fill(1);
+    profile.spans.resize(96 * 96, {0.f, .5f});
+    grid.food_objects_mut() = {{24, 24, 100, 1, 40, {100, 0}, {390, 0x7ffe}}};
+    auto& f = grid.food_objects_mut().front();
+    auto update = [&](float now) {
+        atlas.begin(grid, now);
+        if (f.remaining) atlas.track(f, grid, world, profile, 24.f, 0.f, 24.f, 1.f);
+        return atlas.finish();
+    };
+    ASSERT_TRUE(update(1.f));
+    ASSERT_TRUE(atlas.crumbs().empty());
+    ASSERT_FALSE(update(1.1f));
+    f.remaining = 39;
+    ASSERT_TRUE(update(1.2f));
+    VfxFrameData particles;
+    collect_food_crumbs(atlas.crumbs(), 1.3f, particles);
+    ASSERT_EQ(particles.alpha_billboards.size(), 7u);
+    particles.alpha_billboards.clear();
+    collect_food_crumbs(atlas.crumbs(), 2.f, particles);
+    ASSERT_EQ(particles.alpha_billboards.size(), 3u);
+    f.remaining = 40;
+    ASSERT_TRUE(update(.5f));
+    ASSERT_TRUE(atlas.crumbs().empty());
+    f.remaining = 0;
+    ASSERT_TRUE(update(.6f));
+    ASSERT_TRUE(atlas.crumbs().empty());
+    atlas.shutdown();
+    ants::app::SceneLevelCache cache;
+    cache.archive_anim_count = archive.animation_count();
+    ants::app::SceneList scene;
+    scene.map_width = scene.map_height = 48;
+    Render3DViewParams view;
+    view.output_w = view.canvas_w = view.viewport_w = 960;
+    view.output_h = view.canvas_h = view.viewport_h = 540;
+    view.covered = view.picture = {0, 0, 960, 540};
+    view.shadows_enabled = true;
+    constexpr int w = 400, h = 300;
+    constexpr int header = 52;
+    std::vector<uint8_t> sheet(4 * w * (5 * h + header) * 3);
+    std::vector<uint8_t> pixels(960 * 540 * 4);
+    constexpr uint16_t ids[] = {390, 253, 382, 357, 399};
+    constexpr float zooms[] = {3.6f, 2.f, 2.5f, 2.3f, 2.f};
+    for (size_t row = 0; row < 5; ++row) {
+        r.on_level_changed();
+        const uint16_t id = ids[row];
+        grid.food_objects_mut() = {{24, 24, 100, 1, 100, {100, 0}, {id, 0x7ffe}}};
+        scene.structures = {{ants::app::SceneStructureKind::Food, id, id, 24, 24}};
+        view.zoom = zooms[row];
+        view.cam_x_px = 768.f - 480.f / view.zoom;
+        view.cam_y_px = 768.f - 270.f / view.zoom + (row == 3 ? -19.f : row == 2 ? 5.f : 0.f);
+        size_t col = 0;
+        std::vector<uint8_t> previous;
+        for (int percent : {100, 70, 40, 15}) {
+            ant.tile_x = percent == 40 ? 24 : (percent == 15 ? 23 : 25);
+            ant.tile_y = 25;
+            grid.food_objects_mut()[0].remaining = static_cast<uint16_t>(percent);
+            view.time_sec += .5f;
+            renderer.begin_frame();
+            r.render_world(world, grid, &archive, cache, scene, view);
+            ASSERT_TRUE(r.last_stats().shadow_updated_this_frame);
+            ASSERT_EQ(r.last_stats().item_instances, 1u);
+            ASSERT_LE(r.last_stats().draw_calls, 150u);
+            renderer.end_frame();
+
+            view.time_sec += .265f;
+            renderer.begin_frame();
+            r.render_world(world, grid, &archive, cache, scene, view);
+            ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, pixels.data(), 960 * 4));
+            ASSERT_TRUE(pixels != previous);
+            previous = pixels;
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            for (size_t y = 0; y < h; ++y)
+                for (size_t x = 0; x < w; ++x) {
+                    const size_t src = ((y + (540 - h) / 2) * 960 + x + (960 - w) / 2) * 4;
+                    const size_t dst = ((header + row * h + y) * 4 * w + col * w + x) * 3;
+                    std::copy_n(pixels.data() + src, 3, sheet.data() + dst);
+                }
+            ++col;
+        }
+        // A depleted pile without a final LVL tile cannot leave a ghost
+        // (including the cut mesh or flecks), even with stale scene data.
+        grid.food_objects_mut()[0].remaining = 0;
+        renderer.begin_frame();
+        r.render_world(world, grid, &archive, cache, scene, view);
+        ASSERT_EQ(r.last_stats().item_instances, 0u);
+        renderer.end_frame();
+        if (id == 357) {
+            grid.food_objects_mut()[0].stage_tiles.back() = 360;
+            renderer.begin_frame();
+            r.render_world(world, grid, &archive, cache, scene, view);
+            ASSERT_EQ(r.last_stats().item_instances, 1u);
+            renderer.end_frame();
+        }
+    }
+    r.on_level_changed();
+    if (!file.empty()) {
+        // Label only the header. The cells above are unchanged GL readbacks.
+        for (size_t column = 0; column < 4; ++column) {
+            constexpr const char* labels[] = {"100%", "70%", "40%", "15%"};
+            renderer.begin_frame();
+            renderer.fill_rect(0, 0, w, header, {38, 33, 29, 255});
+            renderer.draw_face_text(labels[column], w / 2 - 23, 34, {255, 232, 187, 255}, 210);
+            ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, pixels.data(), 960 * 4));
+            renderer.end_frame();
+            for (size_t y = 0; y < header; ++y)
+                for (size_t x = 0; x < w; ++x) {
+                    std::copy_n(pixels.data() + (y * 960 + x) * 4, 3,
+                                sheet.data() + (y * 4 * w + column * w + x) * 3);
+                }
+        }
+        std::ofstream out(file, std::ios::binary);
+        out << ants::app::encode_png_rgb(sheet.data(), 4 * w, 5 * h + header);
+        ASSERT_TRUE(out.good());
+    }
+}
 
 bool is_dummy_driver_env() {
     const char* drv = std::getenv("SDL_VIDEODRIVER");
@@ -49,10 +294,14 @@ uint32_t smoke_clock_ms() { return g_smoke_clock_ms; }
 int main(int argc, char* argv[]) {
     bool require_gl = false;
     bool bench_retina = false;
+    std::string proof;
     std::string studio_dir;
     std::string dump_dir;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--require-gl") == 0) {
+            require_gl = true;
+        } else if (std::strcmp(argv[i], "--food-proof") == 0 && i+1 < argc) {
+            proof = argv[++i];
             require_gl = true;
         } else if (std::strcmp(argv[i], "--studio-models") == 0 && i + 1 < argc) {
             studio_dir = argv[++i];
@@ -69,6 +318,9 @@ int main(int argc, char* argv[]) {
     const std::string models_dir = studio_dir.empty()
         ? ants::app::render3d::discover_models_3d_dir({}, {}) : studio_dir;
     gl3d_smoke::run_cpu_tests(models_dir);
+    TEST_CASE("#719 connected bite erosion and protected triangles") {
+        test_food_masks(models_dir);
+    });
 
     if (!require_gl && is_dummy_driver_env()) {
         std::cout << "  [SKIP] real OpenGL 3D render smoke test skipped under SDL_VIDEODRIVER=dummy\n";
@@ -140,6 +392,8 @@ int main(int argc, char* argv[]) {
 
         // Drain any stale GL error before timed rendering
         while (ants::gl::get_error() != ants::gl::kNoError) {}
+
+        if (ok_3d) food_proof(renderer, archive, proof);
 
         // Render 30 warm-up + timed frames at zoom 1.0 (LOD0)
         constexpr int kTimedFrames = 30;
