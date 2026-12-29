@@ -905,6 +905,52 @@ int main(int argc, char* argv[]) {
             ASSERT_TRUE(units_chk.ant_skeleton_model() != nullptr);
             ASSERT_TRUE(units_chk.combat_skeleton_model() != nullptr);
 
+            // Check the actual draw groups, including the hidden interval and the
+            // change from carrying Enter to empty-handed Hatch on the way out.
+            if (!studio_dir.empty()) {
+                for (uint8_t team = 0u; team < 4u; ++team) {
+                    const auto hill = make_anthill_surface(10, 10, team, true);
+                    ants::app::SceneList sc{};
+                    sc.map_width = sc.map_height = 32u;
+                    sc.structures.push_back({ants::app::SceneStructureKind::Anthill, -1, 0u, 10, 10, team, false});
+                    auto check_pose = [&](bool raid, uint32_t ms, const char* expected) {
+                        ants::app::SceneAnt a{};
+                        a.id = 2000u + team * 2u + (raid ? 1u : 0u);
+                        a.type = raid ? ants::sim::AntType::Thief : ants::sim::AntType::Worker;
+                        a.state = raid ? ants::sim::UnitState::Infiltrating : ants::sim::UnitState::EnteringBase;
+                        a.draw_x = (raid ? 12 : 10) * 32 + 16;
+                        a.draw_y = (raid ? 11 : 10) * 32 + 16;
+                        a.is_holding = !raid;
+                        a.clip_elapsed_ms = ms;
+                        sc.ants = {a};
+                        std::vector<WaterRipple> rip;
+                        std::vector<InstanceData3D> boxes;
+                        units_chk.collect(sc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, rip, boxes);
+                        ASSERT_TRUE(boxes.empty());
+                        const auto* asset = units_chk.model(a.type);
+                        bool drawn = false;
+                        for (const auto& group : units_chk.draw_groups()) {
+                            if (group.asset != asset || group.instance_count == 0u) continue;
+                            drawn = true;
+                            if (!expected) continue;
+                            const auto& inst = units_chk.instances()[group.base_instance];
+                            ASSERT_NEAR(inst.x, raid ? hill.cap_wx : hill.crater_wx, 1e-4f);
+                            ASSERT_NEAR(inst.z, raid ? hill.cap_wz : hill.crater_wz, 1e-4f);
+                            const auto* part = asset->find_clip(expected);
+                            ASSERT_TRUE(part != nullptr);
+                            if (part) ASSERT_EQ(inst.clip_max_row, static_cast<float>(part->start_row + part->frame_count - 1u));
+                        }
+                        ASSERT_EQ(drawn, expected != nullptr);
+                    };
+                    check_pose(false, 200u, "carryenter");
+                    check_pose(false, 500u, nullptr);
+                    check_pose(false, 800u, "hatch");
+                    check_pose(true, 2530u, "steal");
+                    check_pose(true, 3000u, nullptr);
+                    check_pose(true, 3260u, "steal");
+                }
+            }
+
             auto run_death_collect = [&](ants::sim::AntType ant_type, uint8_t facing,
                                          ants::sim::UnitState st, uint16_t clip_id, uint32_t elapsed_ms,
                                          bool is_drowning, bool holding,
@@ -965,7 +1011,7 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(ant_cnt, 1u);
             ASSERT_EQ(std_cnt, 0u);
             ASSERT_EQ(cbt_cnt, 0u);
-            ASSERT_EQ(box_cnt, 1u);
+            ASSERT_EQ(box_cnt, units_chk.has_embedded_lunchbox(ants::sim::AntType::Worker, 0u) ? 0u : 1u);
 
             // Stage 2 peak (u ~= 0.58, 530 ms): Worker routes to Standard skeleton inheriting East yaw (+pi/2); ant & box GONE
             run_death_collect(ants::sim::AntType::Worker, 2u, ants::sim::UnitState::Dead, 102u, 530u,
@@ -1004,6 +1050,9 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(u_tex.overflow_count(), 0u);
             for (uint32_t cls = 0u; cls < static_cast<uint32_t>(UnitsRenderer3D::kAntClassCount); ++cls) {
                 const auto atype = static_cast<ants::sim::AntType>(cls);
+                for (uint32_t lod = 0u; lod < UnitsRenderer3D::kLodCount; ++lod) {
+                    ASSERT_EQ(units_chk.has_embedded_lunchbox(atype, lod), !studio_dir.empty());
+                }
                 const GlModelAsset* amodel = units_chk.model(atype, 0u);
                 ASSERT_TRUE(amodel != nullptr);
                 if (studio_dir.empty() || atype == ants::sim::AntType::Combat) {

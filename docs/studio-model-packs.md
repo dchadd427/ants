@@ -208,6 +208,23 @@ The shared OpenGL and WebGL2 pose baker exposes that cycle as `Raid` for the 3.5
 
 The CPU smoke test checks for `Raid` on all four hills and compares the Studio hinge motion with the closed and open reference poses at the item renderer's 24 Hz bake rate.
 
+### Playtest alignment (#697)
+
+The compact heightfield used one pair of openings for all four hills. Studio uses different meshes. In the original OpenGL sequence the Thief sank beside the open hatch and the Worker crossed the crater lip before being culled. The old pitch table matched compact Steal. Studio rotates around the feet, and stripping horizontal root travel displaced the Worker head by up to 0.65 model units. Studio Enter only descends, so playing its second half after the hidden interval also left the ant underground.
+
+These are model-space fits to the packed dark tunnel boundaries. Fit a circle in XZ to the mouth and a plane through the sloping bottlecap lip. Green uses the outer ring of its closed dark insert. Apply the manifest origin and scale of four to get tile coordinates. The main rim height is the standing surface above the dark lining.
+
+| Hill | Crater X, Z | Standing Y | Hatch X, Z | Hatch lip Y at center |
+| --- | --- | ---: | --- | ---: |
+| Green | -0.1106, -0.0194 | 0.265 | 0.2502, 0.1238 | 0.0707 |
+| Red | -0.1403, -0.0201 | 0.270 | 0.3312, 0.1545 | 0.0729 |
+| Blue | -0.1408, -0.0195 | 0.270 | 0.3097, 0.1508 | 0.0891 |
+| Black | -0.1404, -0.0191 | 0.270 | 0.3220, 0.1844 | 0.0803 |
+
+The matching Studio ant pack is identified by its articulated stance root. At load time the renderer centers each burrow pose on the head, then the thorax. Centering alone swept the abdomen across the rim, so the final turn also pitches around that point. A carrying entry uses the embedded CarryIdle box until release. Hatch brings the ant back empty-handed. Compact keeps its external box and original clips.
+
+For visual checks use the carrying Worker action clip on TREASURE.LVL at 4% intervals through 28% of Enter, then check the reverse passage during Hatch. Inspect the Thief around 2.46–2.60 s and 3.23–3.37 s on each hill. The smoke test checks both LODs for embedded boxes and verifies Studio draw positions, hidden intervals and clip selection.
+
 ## Verify
 
 Set STUDIO_PACK_DIR and COMBAT_PACK_DIR to the same repacked output for the integration cases. Run the smoke executable from the Release build twice.

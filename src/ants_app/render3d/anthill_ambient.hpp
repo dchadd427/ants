@@ -22,6 +22,9 @@ struct AnthillSurface {
     float crater_wz{0.0f};
     float cap_wx{0.0f};
     float cap_wz{0.0f};
+    bool studio{false};
+    float rim_y{1.024f};
+    float cap_y{0.0f};
     float ph_a{0.0f};
     float ph_b{0.0f};
 };
@@ -135,7 +138,8 @@ inline float anthill_invert_r_orig(const AnthillSurface& h, float r_world, float
     return 0.5f * (lo + hi);
 }
 
-inline AnthillSurface make_anthill_surface(int32_t anchor_col, int32_t anchor_row, uint8_t team_id) noexcept {
+inline AnthillSurface make_anthill_surface(int32_t anchor_col, int32_t anchor_row, uint8_t team_id,
+                                           bool studio = false) noexcept {
     static constexpr int kTeamHillSeed[4] = {248, 247, 246, 245};
     const int seed = kTeamHillSeed[team_id & 3u];
     const float ac = static_cast<float>(anchor_col);
@@ -151,6 +155,25 @@ inline AnthillSurface make_anthill_surface(int32_t anchor_col, int32_t anchor_ro
     h.crater_wz = h.origin_z + kHillCraterZ * kHillScale;
     h.cap_wx = h.origin_x + kHillCapX * kHillScale;
     h.cap_wz = h.origin_z + kHillCapZ * kHillScale;
+    if (studio) {
+        // Model-space centers and lip heights fitted to the dark tunnel meshes.
+        // The hinged crown is wider than the shaft and offset uphill.
+        struct Openings { float crater_x, crater_z, rim_y, pit_x, pit_z, pit_y; };
+        static constexpr Openings openings[] = {
+            {-0.1106f, -0.0194f, 0.265f, 0.2502f, 0.1238f, 0.0707f}, // Green
+            {-0.1403f, -0.0201f, 0.270f, 0.3312f, 0.1545f, 0.0729f}, // Red
+            {-0.1408f, -0.0195f, 0.270f, 0.3097f, 0.1508f, 0.0891f}, // Blue
+            {-0.1404f, -0.0191f, 0.270f, 0.3220f, 0.1844f, 0.0803f}, // Black
+        };
+        const auto& o = openings[h.team_id];
+        h.studio = true;
+        h.crater_wx = h.origin_x + o.crater_x * kHillScale;
+        h.crater_wz = h.origin_z + o.crater_z * kHillScale;
+        h.rim_y = o.rim_y * kHillScale;
+        h.cap_wx = h.origin_x + o.pit_x * kHillScale;
+        h.cap_wz = h.origin_z + o.pit_z * kHillScale;
+        h.cap_y = o.pit_y * kHillScale;
+    }
     h.ph_a = 0.4f + 0.7f * static_cast<float>(seed % 7);
     h.ph_b = -0.8f + 0.5f * static_cast<float>(seed % 5);
     return h;
@@ -212,6 +235,8 @@ inline float anthill_mound_y(const AnthillSurface& h, float wx, float wz) noexce
     return anthill_eval_height(h, wx, wz, true, true);
 }
 
+inline constexpr float kStudioPlungeFraction = 0.46f;
+
 struct AnthillBurrowPose {
     float wx;
     float wz;
@@ -229,10 +254,19 @@ inline AnthillBurrowPose eval_anthill_burrow_pose(const AnthillSurface& hill, fl
     const float climb = 1.0f - smooth01(dist / 1.40f);
     const float ax = lerpf(tx, hill.crater_wx, climb);
     const float az = lerpf(tz + ground_anchor_z_offset, hill.crater_wz, climb);
-    const float arrival_y = lerpf(anthill_surface_y(hill, ax, az), kHillCraterRimY, climb) + 0.02f * climb;
+    const float arrival_y = lerpf(anthill_surface_y(hill, ax, az), hill.rim_y, climb) + 0.02f * climb;
     const float u = anthill_detail::clamp01(clip_u);
     const float phase = is_hatch ? 1.0f - u : std::min(u, 1.0f - u);
     const float center = smooth01(phase / (is_hatch ? 0.40f : 0.18f));
+    if (hill.studio) {
+        // Studio Enter only goes down. Hold below the throat across the heal
+        // frame and use Hatch on the way out, without exposing either cut.
+        const float plunge = is_hatch ? phase : phase / kStudioPlungeFraction;
+        const float depth = smooth01((plunge - 0.32f) / 0.56f);
+        return {lerpf(ax, hill.crater_wx, center), lerpf(az, hill.crater_wz, center),
+                lerpf(arrival_y, hill.rim_y + 0.02f, center) - 0.38f * depth,
+                depth, 1.0f - 0.26f * smooth01((plunge - 0.23f) / 0.32f)};
+    }
     // The clip supplies the plunge. Seat it slightly lower and cull only at
     // depth > 0.94 (Enter ~0.427..0.573, Hatch through ~0.042).
     const float depth = is_hatch ? 1.0f - smooth01(u / 0.28f)
