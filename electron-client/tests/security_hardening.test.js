@@ -877,8 +877,8 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
   for (const setting of ['webSecurity: true', 'allowRunningInsecureContent: false', 'webviewTag: false']) {
     assert.ok(auth.includes(setting), setting);
   }
-  assert.ok(auth.includes("on('will-navigate', (event) => event.preventDefault())"));
-  assert.ok(auth.includes("on('will-redirect'") && auth.includes('!isAllowedAuthNavUrl('));
+  assert.ok(auth.includes("on('will-navigate'") && auth.includes("on('will-redirect'"));
+  assert.equal((auth.match(/!isAllowedAuthNavUrl\(/g) || []).length, 2, 'authWindow must gate both will-navigate and will-redirect with isAllowedAuthNavUrl');
   assert.ok(auth.includes("setWindowOpenHandler(() => ({ action: 'deny' }))"));
   assert.ok(mainJs.includes('sandbox: true'), 'mainWindow must enable sandbox: true');
   assert.ok(!mainJs.includes('sandbox: false'), 'main.js must not disable sandbox');

@@ -3021,7 +3021,11 @@ async function loginDiscord() {
     win.webContents.on('will-attach-webview', (event) => {
       event.preventDefault();
     });
-    win.webContents.on('will-navigate', (event) => event.preventDefault());
+    win.webContents.on('will-navigate', (event, url) => {
+      if (!isAllowedAuthNavUrl(url, targetOrigin, { isPackaged: IS_PACKAGED })) {
+        event.preventDefault();
+      }
+    });
     win.webContents.on('will-redirect', (event, url) => {
       if (!isAllowedAuthNavUrl(url, targetOrigin, { isPackaged: IS_PACKAGED })) {
         event.preventDefault();
