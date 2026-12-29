@@ -5008,7 +5008,11 @@
   }
 
   async function challengeBot() {
-    if (!state.wsAuthenticated) return showToast('Sign in to play a rated challenge.', true);
+    if (!state.wsAuthenticated) {
+      showToast('Sign in to play a rated challenge.');
+      const signedIn = await handleDiscordLogin();
+      if (!signedIn) return;
+    }
     const identity = await refreshPlayIdentity();
     if (!identity.pass || Date.now() - identity.fetchedAt > 90000) {
       return showToast('A verified game name is required. Check your profile and connection.', true);
