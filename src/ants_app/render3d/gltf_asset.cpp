@@ -679,7 +679,7 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         const std::string_view node_name = cn.name != nullptr ? cn.name : "";
         if (node_name == "fire_sunbeam" || node_name == "fire_spark" ||
             node_name == "Sunlight" || node_name == "Sun glint" ||
-            node_name.starts_with("Solar spark ")) {
+            node_name.rfind("Solar spark ", 0) == 0) {
             continue;
         }
         for (size_t pi = 0; pi < cn.mesh->primitives_count; ++pi) {
