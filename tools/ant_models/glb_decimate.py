@@ -341,9 +341,27 @@ def _decimate_once(data: bytes, target_tris: int, max_error: float, min_prim_tri
     ratio = target_tris / float(total) * goal_scale
     base_opts = _SIMPLIFY_ERROR_ABSOLUTE | _SIMPLIFY_PRUNE | (_SIMPLIFY_LOCK_BORDER if lock_border else 0)
 
+    # Keep the Worker's fitted eye layers and brow from collapsing into one another.
+    floors = {}
+    if any(n.get("name") == "Worker shell" for n in doc.get("nodes", [])):
+        near = target_tris > 5000
+        for node in doc["nodes"]:
+            name = node.get("name", "")
+            if name == "Worker shell":
+                floor = 3600 if near else 2100
+            elif name.startswith("Mandible."):
+                floor = 510 if near else 180
+            elif name.startswith(("Ivory.", "Iris.", "Pupil.", "Closing lid ", "Small highlight")):
+                floor = 360 if near else 180
+            else:
+                continue
+            for part in doc["meshes"][node["mesh"]]["primitives"]:
+                floors[id(part)] = floor
+
     def goal_for(prim: dict) -> int:
         n = doc["accessors"][prim["indices"]]["count"] // 3
-        return max(min(n, min_prim_tris), int(round(n * ratio)))
+        floor = max(min_prim_tris, floors.get(id(prim), 0))
+        return max(min(n, floor), int(round(n * ratio)))
 
     eligible = list(_eligible(doc))
     fixed = total - sum(doc["accessors"][p["indices"]]["count"] // 3 for p in eligible)

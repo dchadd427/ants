@@ -25,6 +25,16 @@ python tools/ant_models/repack_hyperreal_pack.py --src-pack assets/models_3d --e
 
 The standalone 28 MiB compressed budget applies only to the compact set. Each studio pack must fit the existing 256 MiB reader limit. The packer regenerates gzip companions, checksums, per-LOD statistics and totals. Use the raw files for desktop packaging. No release workflow fetches the masters.
 
+## Worker, Swimmer and ISLANDS checks
+
+Rebuild the client and both Studio model packs together. Keep their regenerated manifest and gzip files with them. The compact food generator and native export files are unchanged.
+
+- Compare Worker Idle, Walk, CarryWalk and the blink overlay from the front, three-quarter view and profile at both LODs. The original shell was smooth before simplification. The old LOD1 left just 15 vertices on one eye white. Per-part triangle floors keep the brow, eyes, lids and jaws rounded. The first hidden lid key now sits at the socket. Moving the lid alone left a white sliver late in the blink, so the eye layers also contract toward that socket. Growing the closed eye through the open eye caused overlap during the transition. The renderer now switches the complete lid on at 75% closure. Check both sides of that threshold.
+- Inspect the Swimmer from both front and profile. The yellow mask skirt shared a material with the snorkel. Only the mask uses the clear lens material for its side wall. The renderer respects single-sided glass and preserves the authored alpha without adding reflection brightness to opacity.
+- ISLANDS starts with `fdtwink1` on its right side. Animation metadata maps IDs 382–384 to sprites 551–553. The three Studio stages use the same rounded crown, toasted crust and matte crumb. The intact loaf exposes its three cream plugs above the crust. Check the bite and remaining crumbs at stages 2 and 3. ID 385 starts a different food.
+
+Set `STUDIO_PACK_DIR` to the rebuilt directory and run `python -m unittest tests.scripts.test_hyperreal_pack`. Run `test_gl3d_smoke --studio-models <directory> --require-gl` from the same branch as the renderer.
+
 ## Compatibility decisions
 
 - Main replaced the older procedural pickups in #470, #562 and #595. The standalone build keeps the sculpted GLBs, harness, belt textures and placement metrics. The studio build maps Combat, Thief, Bomber, Swimmer and Fire exports to the five existing pickup IDs. It keeps the original models where there is no matching export and retains the gameplay fire wall. The studio wall uses only morph animation and lacks the gameplay emitter. Refitting Green Hill broke the four-tile entrance and fire-wall alignment, so all hill scales stay fixed.

@@ -189,6 +189,7 @@ uint8_t extract_team_slot(const cgltf_data* data, const cgltf_material* mat, boo
 }
 
 float classify_mat_kind(std::string_view n, float metallic, float roughness, bool has_normal_tex) noexcept {
+    if (n == "dive_mask_glass") return 7.0f;  // Clear optics, including the side windows.
     if (starts_with(n, "item_egg_") || n == "item_cola_spill" || n == "item_milk_spill" ||
         n == "item_nectar_gold" || starts_with(n, "item_jello") || n == "item_pizza_sauce" ||
         n == "item_water_puddle") {
@@ -449,8 +450,11 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
     // Eye parts (lids, eyeballs, glints) squash/inflate in the "Blink" clip via translation/scale keys. They are replayed
     // by the per-ant procedural blink, so the same squash keys baked into "Idle" would blink every ant in unison.
     bool has_legacy_eyelid = false;
+    bool has_worker_shell = false;
     for (uint32_t ni = 0; ni < node_count && ni < data->nodes_count; ++ni) {
-        if (data->nodes[ni].name != nullptr && starts_with(lower_ascii(data->nodes[ni].name), "eyelid_")) {
+        if (data->nodes[ni].name == nullptr) continue;
+        if (std::string_view(data->nodes[ni].name) == "Worker shell") has_worker_shell = true;
+        if (starts_with(lower_ascii(data->nodes[ni].name), "eyelid_")) {
             has_legacy_eyelid = true;
             break;
         }
@@ -609,7 +613,8 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             info.is_blend = (cm.alpha_mode == cgltf_alpha_mode_blend) || (bc[3] < 0.99f);
             // Preserve authored single-sided culling on the flat Espresso cola puddle so its
             // coplanar underside does not Z-fight with Y=0 terrain through the transparent top.
-            info.double_sided = (cm.double_sided != 0) || (info.is_blend && mname != "Espresso cola");
+            info.double_sided = (cm.double_sided != 0) ||
+                                (info.is_blend && mname != "Espresso cola" && mname != "dive_mask_glass");
             if (!info.is_blend && (mname == "glass_tinted" || mname == "glass_clear")) {
                 bc[3] = (mname == "glass_tinted") ? 0.30f : 0.22f;
                 info.is_blend = true;
@@ -793,6 +798,7 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             const uint8_t flags = static_cast<uint8_t>(
                 (acc_uv != nullptr ? kRigidFlagHasUv : 0u) |
                 (is_eyelid_node ? kRigidFlagEyelid : 0u) |
+                (has_worker_shell && starts_with(node_lower, "closing lid ") ? kRigidFlagClosedLid : 0u) |
                 (is_winter_gear ? kRigidFlagWeatherWinter : 0u) |
                 (is_rain_gear ? kRigidFlagWeatherRain : 0u) |
                 (is_skinned ? kRigidFlagSkinned : 0u));

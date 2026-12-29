@@ -35,11 +35,12 @@ from typing import Dict, List, Optional, Tuple
 from PIL import Image
 
 if __package__:
-    from . import build_game_pack as packs, combat_neck_stocky, studio_cereal, studio_gear
+    from . import build_game_pack as packs, combat_neck_stocky, studio_cereal, studio_details, studio_gear
 else:
     import build_game_pack as packs
     import combat_neck_stocky
     import studio_cereal
+    import studio_details
     import studio_gear
 
 HERO_ANTS = ("bomber", "combat", "fire", "swimmer", "thief", "worker")
@@ -144,6 +145,16 @@ def cap_glb_textures(data: bytes, cap: int, *, cereal=False) -> bytes:
             cache[key] = shrink_png(png, cap)
         if cache[key] != png:
             replace[bv] = cache[key]
+    for mat in doc.get("materials", []):
+        if mat.get("name") == "Butter gold sponge":
+            tex = mat["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+            bv = images[doc["textures"][tex]["source"]]["bufferView"]
+            view = doc["bufferViews"][bv]
+            start = view.get("byteOffset", 0)
+            raw = replace.get(bv, binary[start:start + view["byteLength"]])
+            out_png = io.BytesIO()
+            studio_details.porous_crust(Image.open(io.BytesIO(raw)).convert("RGB")).save(out_png, format="PNG")
+            replace[bv] = out_png.getvalue()
     # Missing grain masters leave compact fallback meshes in the pack.
     for mat in doc.get("materials", []) if cereal else ():
         if mat.get("name") != "Toasted grain":
@@ -185,6 +196,16 @@ def _job(args: Tuple[str, bytes, int, int]) -> Tuple[str, bytes]:
         else:
             import glb_decimate
         data = glb_decimate.decimate_glb(data, tris, max_error=0.35 if tris <= 5000 else 0.2)
+    if name.startswith(("ant_worker_lod", "ant_swimmer_lod", "fdtwink")):
+        doc, raw = parse_glb(data)
+        binary = bytearray(raw)
+        if name.startswith("ant_worker"):
+            studio_details.seat_lids(doc, binary)
+        elif name.startswith("ant_swimmer"):
+            studio_details.clear_mask(doc)
+        elif any(m.get("name") == "Butter gold sponge" for m in doc["materials"]):
+            studio_details.sponge(doc, binary, int(Path(name).stem[-1]))
+        data = build_glb(doc, binary)
     if name.startswith("ant_combat_lod"):
         data = combat_neck_stocky.patch_glb(data)
     return name, cap_glb_textures(data, cap, cereal=Path(name).stem in (studio_cereal.RING_IDS | studio_cereal.BOWL_IDS))

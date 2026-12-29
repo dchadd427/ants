@@ -240,6 +240,54 @@ class StudioPackTests(unittest.TestCase):
                 np.testing.assert_allclose(np.linalg.norm(normals, axis=1), 1, atol=1e-5)
 
     @unittest.skipUnless(os.getenv("STUDIO_PACK_DIR"), "requires studio repack")
+    def test_studio_faces_and_sponge(self):
+        from tools.ant_models.glb_decimate import read_accessor
+
+        root = Path(os.environ["STUDIO_PACK_DIR"])
+        ants = packs.read_pack(root / "ants_3d.pack")
+        for lod in (0, 1):
+            doc, binary = studio.parse_glb(ants[f"ant_worker_lod{lod}.glb"])
+            nodes = {n["name"]: n for n in doc["nodes"]}
+            shell = doc["meshes"][nodes["Worker shell"]["mesh"]]["primitives"][0]
+            self.assertGreaterEqual(doc["accessors"][shell["indices"]]["count"] // 3, 2000)
+            blink = next(a for a in doc["animations"] if a["name"] == "Blink")
+            lids = set()
+            for ch in blink["channels"]:
+                target = ch["target"]
+                name = doc["nodes"][target["node"]]["name"]
+                keys = read_accessor(doc, binary, blink["samplers"][ch["sampler"]]["output"])
+                if name.startswith("Closing lid ") and target["path"] == "translation":
+                    self.assertGreater(keys[:, 1].min(), .6)
+                    lids.add(name)
+                if name.startswith("Ivory.") and target["path"] == "scale":
+                    self.assertLess(keys[:, 0].min(), .8)
+            self.assertEqual(lids, {"Closing lid 0", "Closing lid 1"})
+
+            doc, _ = studio.parse_glb(ants[f"ant_swimmer_lod{lod}.glb"])
+            mask = next(n for n in doc["nodes"] if n.get("extras", {}).get("kit") == "Mask")
+            parts = doc["meshes"][mask["mesh"]]["primitives"]
+            mats = [doc["materials"][p["material"]] for p in parts]
+            self.assertNotIn("dive_yellow_silicone", [m["name"] for m in mats])
+            glass = [m for m in mats if m["name"] == "dive_mask_glass"]
+            self.assertGreaterEqual(len(glass), 2)
+            self.assertEqual(glass[0]["alphaMode"], "BLEND")
+            self.assertFalse(glass[0].get("doubleSided", False))
+            self.assertLessEqual(glass[0]["pbrMetallicRoughness"]["baseColorFactor"][3], .05)
+
+        items = packs.read_pack(root / "items_3d.pack")
+        for stage in (1, 2, 3):
+            doc, binary = studio.parse_glb(items[f"fdtwink{stage}.glb"])
+            parts = {doc["materials"][p["material"]]["name"]: p for p in doc["meshes"][0]["primitives"]}
+            cake = parts["Butter gold sponge"]
+            mr = doc["materials"][cake["material"]]["pbrMetallicRoughness"]
+            self.assertGreater(mr["roughnessFactor"], .9)
+            self.assertNotIn("metallicRoughnessTexture", mr)
+            if stage == 1:
+                cream = read_accessor(doc, binary, parts["Vanilla whip"]["attributes"]["POSITION"])
+                crust = read_accessor(doc, binary, cake["attributes"]["POSITION"])
+                self.assertGreater(cream[:, 1].max(), crust[:, 1].max())
+
+    @unittest.skipUnless(os.getenv("STUDIO_PACK_DIR"), "requires studio repack")
     def test_studio_pack(self):
         root = Path(os.environ["STUDIO_PACK_DIR"])
         manifest = json.loads((root / "manifest_3d.json").read_bytes())

@@ -26,6 +26,7 @@ inline constexpr uint8_t kRigidFlagHasUv         = 1u << 0;  // 1u
 inline constexpr uint8_t kRigidFlagEyelid        = 1u << 1;  // 2u
 inline constexpr uint8_t kRigidFlagWeatherWinter = 1u << 2;  // 4u
 inline constexpr uint8_t kRigidFlagWeatherRain   = 1u << 3;  // 8u
+inline constexpr uint8_t kRigidFlagClosedLid     = 1u << 4;  // 16u (replacement mesh for a closed eye)
 inline constexpr uint8_t kRigidFlagSkinned       = 1u << 5;  // 32u (glTF linear blend skinning via a_joints/a_weights)
 
 /// 52-byte tightly packed merged rigid + skinned vertex.

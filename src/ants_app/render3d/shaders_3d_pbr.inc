@@ -125,6 +125,9 @@ void main() {
                     if (li >= u_lidCount) break;
                     if (int(floor(u_lidIds[li].x + 0.5)) != int(a_meta.x)) continue;
                     float ph = clamp(i_teamMeta.w, 0.0, 1.0);
+                    // The Worker has a complete closed eye, not a sliding upper lid.
+                    // Seat it in one step after the visible eye has contracted.
+                    if ((a_meta.w & 16u) != 0u) ph = step(0.75, ph);
                     vec4 l0 = mix(u_lidOpen[li * 3 + 0], u_lidClosed[li * 3 + 0], ph);
                     vec4 l1 = mix(u_lidOpen[li * 3 + 1], u_lidClosed[li * 3 + 1], ph);
                     vec4 l2 = mix(u_lidOpen[li * 3 + 2], u_lidClosed[li * 3 + 2], ph);
@@ -730,7 +733,9 @@ void main() {
     if (alpha < 0.99) {
         float baseA = clamp(alpha * baseSample.a, 0.0, 1.0);
         float specLuma = dot(acesFilm((specAcc * directAo + envSpec + envCoat + rimGlow) * 1.02), vec3(0.2126, 0.7152, 0.0722));
-        outAlpha = clamp(baseA + pow(1.0 - NoV, 3.0) * 0.44 + specLuma * 0.58, 0.0, 0.90);
+        // Keep reflections in the lens color without making the mask opaque at grazing angles.
+        outAlpha = matKind == 7 ? baseA
+            : clamp(baseA + pow(1.0 - NoV, 3.0) * 0.44 + specLuma * 0.58, 0.0, 0.90);
     }
     if (v_allowUnderwater > 0.5 && v_worldPos.y < 0.0) {
         float depth = clamp(-v_worldPos.y, 0.0, 1.2);
