@@ -92,9 +92,19 @@ The former front samples 24, 31, 39 and rear samples 72, 64, 56 left
 bags on the shoulder arches. Each diagonal now carries two bags above
 the X and one below it, using front samples 5, 25, 31 and rear samples
 91, 73, 65 in all three packs. Front samples 9 and 6 crowded the buckle
-and rear sample 75 put the inner bags in contact. Studio fits the webbing
-and buckle with the original reference seats (30, 40, 50 and 72, 64, 56)
-to keep the strap paths and buckle shading independent of bag placement.
+and rear sample 75 put the inner bags in contact. Studio fits the waist
+and brass buckle against the original strap and bag dimensions at reference
+seats 30, 40, 50 and 72, 64, 56. Fitting them against the wider straps
+also moved the waist and changed the buckle shading.
+
+The 0.162-wide flaps overhung the old 0.122-wide diagonals. The new flaps
+span 0.133 on 0.172-wide webbing and the pouch depth multiplier drops from
+1.14 to 0.84. Both X paths retain their control points and taper back to
+0.122 across the bare arches. Uniform widening left the upper front bags
+over the lower edge after Studio fitting, so the webbing extends under
+those four clasps. The compact LOD0 rear tip tapers into the waist to
+clear the body in Idle. Check each fitted ring along the pouch width axis
+and sample all 19 clips at both LODs in Studio, compact and web.
 
 ### Combat size review (#716, #697)
 

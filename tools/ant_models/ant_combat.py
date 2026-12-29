@@ -161,6 +161,7 @@ def _sculpted_ribbon_mesh(
     half_widths: np.ndarray,
     half_thicknesses: np.ndarray,
     *,
+    lower_edge=None,
     closed: bool = False,
     profile_segs: int = 8,
     name: str = "ribbon",
@@ -183,7 +184,10 @@ def _sculpted_ribbon_mesh(
         o = _normalize(out_normals[i] - np.dot(out_normals[i], t) * t, (0.0, 0.0, 1.0))
         w = _normalize(np.cross(o, t), (1.0, 0.0, 0.0))
         o = _normalize(np.cross(t, w), (0.0, 1.0, 0.0))
-        rings.append(pts[i][None, :] + (half_widths[i] * cu)[:, None] * w[None, :] + (half_thicknesses[i] * su)[:, None] * o[None, :])
+        ring = pts[i] + np.outer(half_widths[i] * cu, w) + np.outer(half_thicknesses[i] * su, o)
+        if lower_edge is not None:
+            ring += np.outer(np.maximum(0, -np.sign(w[1]) * cu), lower_edge[i])
+        rings.append(ring)
 
     blocks: List[np.ndarray] = []
     if not closed:
@@ -720,7 +724,7 @@ def _build_legs(scene: SceneBuilder) -> None:
 # Crossed gold bandoliers and utility belt
 # ---------------------------------------------------------------------------
 
-def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 65)):
+def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 65), waist_reference=False):
     """Build the whole rig in torso space. Studio and compact have different shoulder heights."""
     parts = []
 
@@ -753,7 +757,8 @@ def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 6
         out = _normalize(np.array(normal, dtype=float))
         across = _normalize(np.cross(uphill, out))
         frame = _frame(seat, across, np.cross(out, across), out)
-        frame[:3, :3] *= [1.16, 1.03 if studio else 0.94, 1.14]
+        width, depth = (1.16, 1.14) if waist_reference else (0.95, 0.84)
+        frame[:3, :3] *= [width, 1.03 if studio else 0.94, depth]
         box("tactical_pouch_" + label, "pouch", (0.136, 0.124, 0.074), frame, (0, 0, 0.028))
         flat = low and not studio
         box("pouch_flap_" + label, "flap", (0.140, 0.069, 0.032), frame, (0, 0.030, 0.050 if flat else 0.064))
@@ -801,9 +806,25 @@ def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 6
     for side in range(2):
         sign = 1 - 2 * side
         pts = catmull_rom_spline(controls * [sign, 1, 1], samples_per_seg=2 if low else 5)
+        # Leave the arch bare at its original width. The 0.133-wide flaps
+        # need a border on both sides, including on the turns near the hips.
+        station = np.arange(len(pts)) * (5 if low else 2)
+        widths = np.interp(station, [35, 42, 55, 60], [0.086, 0.061, 0.061, 0.086])
+        lower_edge = None
+        if waist_reference:
+            widths[:] = 0.061
+        elif studio:
+            # The head clearance fit folds the top edge inward. Extend only
+            # the lower lip beneath the two upper chest clasps.
+            lip = np.interp(station, [18, 24, 30, 36], [0, 1, 0.8, 0])
+            lower_edge = np.outer(lip, [sign * 0.025, -0.070, 0.055])
+        elif not low:
+            # Narrow the rear tip where it turns into the waist during Idle.
+            widths[-2:] = 0.061
         if low and not studio:
             # Keep the midpoints around the shoulder where straight chords cut the shell.
-            pts = np.concatenate((pts[:4:2], pts[4:15], pts[16::2]))
+            keep = np.r_[0:4:2, 4:15, 16:len(pts):2]
+            pts, widths = pts[keep], widths[keep]
         normals = pts - [0, 0.61, -0.026]
         normals[:, 1] = np.maximum(0, normals[:, 1]) * 1.5
         normals[:, 0] *= 0.58
@@ -814,8 +835,9 @@ def harness_parts(studio=False, low=False, *, front=(5, 25, 31), back=(91, 73, 6
             _sculpted_ribbon_mesh(
                 pts,
                 normals,
-                np.full(len(pts), 0.061),
+                widths,
                 np.full(len(pts), 0.019),
+                lower_edge=lower_edge,
                 profile_segs=4 if low else 10,
                 name=f"bandolier_strap_{side}",
                 material="prop_brown",

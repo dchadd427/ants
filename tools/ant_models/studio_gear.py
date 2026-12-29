@@ -241,9 +241,9 @@ def belt(ant, pickup, *, low=False):
     parts = doc["meshes"][doc["nodes"][node]["mesh"]]["primitives"]
     parts.clear()
     pieces = harness_parts(studio=True, low=low)
-    # Nearby bags influence both the ribbon fit and the buckle shading.
-    # Keep their original frames while fitting the lower bags independently.
-    reference = harness_parts(studio=True, low=low, front=(30, 40, 50), back=(72, 64, 56))
+    # Freeze the waist and buckle against the original contact field.
+    # Wider ribbons and shallower bags otherwise alter their shading.
+    reference = harness_parts(studio=True, low=low, front=(30, 40, 50), back=(72, 64, 56), waist_reference=True)
     drape = []
     fixed = []
     groups = {}
@@ -255,7 +255,7 @@ def belt(ant, pickup, *, low=False):
         meshes = [p for p, finish in pieces if finish == name]
         drape.extend(p.positions for p, finish in reference if finish == name)
         for mesh in meshes:
-            if name == "webbing" or mesh.name.startswith("buckle_"):
+            if mesh.name.startswith(("waist_belt", "buckle_")):
                 fixed.extend(range(offset, offset + len(mesh.positions)))
             # A single rigid correction for each pouch including its flap, trim and stud.
             if not mesh.name.startswith(("bandolier", "waist_belt")):
