@@ -203,8 +203,6 @@ class DiscordLogin(session.Sessions):
         self.rate_desktop_poll = limitmod.RateByAddress(self.limits.desktop_poll_burst, self.limits.desktop_poll_refill_seconds)
 
     async def resolve_discord(self, account):
-        if not account_store.local(account):
-            return account
         return await self.hub.run_db(account_store.discord_id, self.store, account)
 
     def sync_pictures(self):
@@ -290,7 +288,12 @@ class DiscordLogin(session.Sessions):
             return False
         if account_store.local(account):
             created = account_store.created(self.store, account)
-            return created is None or self.store.clock() - created < days * 86400
+            if created is not None:
+                return self.store.clock() - created < days * 86400
+            # A local account can have Discord as its only remaining method.
+            account = account_store.discord_id(self.store, account)
+            if account is None:
+                return True
         made = (int(account) >> 22) + DISCORD_EPOCH_MS
         return self.store.clock() * 1000 - made < days * 86400 * 1000
 
@@ -655,6 +658,12 @@ class DiscordLogin(session.Sessions):
             who = await self.hub.run_db(self.who_of, request.headers)
             if who is None:
                 return self.fail(401, "login", [("Set-Cookie", cookie_line(COOKIE, "", 0, "Strict"))])
+        except StoreError:
+            return self.fail(503, "busy")
+        return await self.forget_account(who, address)
+
+    async def forget_account(self, who, address):
+        try:
             likes, later = 0, False
             if self.hub.likes.wanted:                                # (the likes of replays are taken back first, at the game server; Forget me never depends on that door: what it does not answer is tried
                 await self.hub.ensure_secret_async()

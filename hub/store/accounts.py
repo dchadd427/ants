@@ -42,25 +42,64 @@ def _transaction(store):
             yield query
 
 
+def _discord_id(q, account):
+    row = q("SELECT discord_id FROM discord_links WHERE account=?", account).fetchone()
+    if row:
+        return row[0]
+    # A legacy Discord account predates explicit links. Remember when its
+    # implicit link was removed, even if a different Discord is linked later.
+    if local(account) or q("SELECT 1 FROM discord_unlinked WHERE account=?", account).fetchone():
+        return None
+    return account
+
+
+def _has_discord(q, account):
+    return _discord_id(q, account) is not None
+
+
+def _restricted(q, account):
+    return (q("SELECT 1 FROM bans WHERE account=?", account).fetchone()
+            or q("SELECT 1 FROM mutes WHERE account=?", account).fetchone())
+
+
+def _in_use(q, account):
+    return (_restricted(q, account)
+            or q("SELECT 1 FROM profiles WHERE account=?", account).fetchone()
+            or q("SELECT 1 FROM sessions WHERE account=?", account).fetchone()
+            or q("SELECT 1 FROM email_accounts WHERE account=?", account).fetchone()
+            or q("SELECT 1 FROM discord_links WHERE account=?", account).fetchone()
+            or q("SELECT 1 FROM discord_unlinked WHERE account=?", account).fetchone())
+
+
+def _fresh_account(q):
+    while True:
+        account = "9%019d" % secrets.randbelow(10**19)
+        if not _in_use(q, account):
+            return account
+
+
 def discord_account(store, discord_id, link_session=None):
     with transaction(store) as q:
         row = q("SELECT account FROM discord_links WHERE discord_id=?", discord_id).fetchone()
-        if link_session:
+        if row:
+            return row[0] if link_session is None else None
+        removed = q("SELECT account FROM discord_unlinked WHERE discord_id=?", discord_id).fetchone()
+        if link_session is not None:
             session = q("SELECT account FROM sessions WHERE id=? AND expires>? AND kind='web'",
                         link_session, int(store.clock())).fetchone()
-            if not session or not local(session[0]):
+            if not session or _has_discord(q, session[0]):
                 return None
             account = session[0]
-            if row:
-                return account if row[0] == account else None
-            if (q("SELECT account FROM discord_links WHERE account=?", account).fetchone()
-                    or q("SELECT account FROM bans WHERE account=?", discord_id).fetchone()
-                    or q("SELECT account FROM mutes WHERE account=?", discord_id).fetchone()
-                    or q("SELECT account FROM profiles WHERE account=?", discord_id).fetchone()
-                    or q("SELECT account FROM sessions WHERE account=?", discord_id).fetchone()):
+            if discord_id == account:
+                if not removed or removed[0] != account:
+                    return None
+                q("DELETE FROM discord_unlinked WHERE discord_id=?", discord_id)
+            elif removed or _in_use(q, discord_id):
                 return None
-        elif row:
-            return row[0]
+        elif removed:
+            if _restricted(q, discord_id):
+                return None
+            account = _fresh_account(q)
         else:
             account = discord_id
         q("INSERT INTO discord_links (discord_id,account) VALUES (?,?)", discord_id, account)
@@ -68,11 +107,8 @@ def discord_account(store, discord_id, link_session=None):
 
 
 def discord_id(store, account):
-    if not local(account):
-        return account
     with transaction(store) as q:
-        row = q("SELECT discord_id FROM discord_links WHERE account=?", account).fetchone()
-        return row[0] if row else None
+        return _discord_id(q, account)
 
 
 def created(store, account):
@@ -81,11 +117,52 @@ def created(store, account):
         return row[0] if row else None
 
 
+def _email_address(q, account):
+    row = q("SELECT email FROM email_accounts WHERE account=? AND email_verified_at IS NOT NULL", account).fetchone()
+    return row[0] if row else None
+
+
 def methods(store, account):
     with transaction(store) as q:
-        email = q("SELECT email_verified_at FROM email_accounts WHERE account=?", account).fetchone()
-        discord = not local(account) or bool(q("SELECT discord_id FROM discord_links WHERE account=?", account).fetchone())
-        return {"email": bool(email and email[0] is not None), "discord": discord}
+        return {"email": _email_address(q, account) is not None, "discord": _has_discord(q, account)}
+
+
+def email_address(store, account):
+    with transaction(store) as q:
+        return _email_address(q, account)
+
+
+def password_of(store, account):
+    with transaction(store) as q:
+        row = q("SELECT password_hash FROM email_accounts WHERE account=? AND email_verified_at IS NOT NULL",
+                account).fetchone()
+        return row[0] if row else None
+
+
+def unlink_email(store, account):
+    with transaction(store) as q:
+        if not _email_address(q, account):
+            return "not_linked"
+        if not _has_discord(q, account):
+            return "last_method"
+        q("DELETE FROM email_accounts WHERE account=?", account)
+        q("DELETE FROM email_tokens WHERE account=?", account)
+        return "ok"
+
+
+def unlink_discord(store, account):
+    with transaction(store) as q:
+        # Lock the verified email first in both unlink operations.
+        email = _email_address(q, account)
+        if not _has_discord(q, account):
+            return "not_linked"
+        if not email:
+            return "last_method"
+        q("DELETE FROM discord_links WHERE account=?", account)
+        if not local(account):
+            q("DELETE FROM discord_unlinked WHERE discord_id=?", account)
+            q("INSERT INTO discord_unlinked (discord_id,account) VALUES (?,?)", account, account)
+        return "ok"
 
 
 def credentials(store, email):
@@ -105,12 +182,13 @@ def issue(store, purpose, email, password_hash, digest, session):
                 return False
             account = row[0]
         else:
-            account = "9%019d" % secrets.randbelow(10**19)
             if session:
                 row = q("SELECT account FROM sessions WHERE id=? AND expires>? AND kind='web'", session, now).fetchone()
                 if not row:
                     return False
                 account = row[0]
+            else:
+                account = _fresh_account(q)
             if q("SELECT account FROM email_accounts WHERE email=? OR account=?", email, account).fetchone():
                 return False
             q("INSERT INTO email_accounts (account,email,password_hash,created) VALUES (?,?,?,?)",

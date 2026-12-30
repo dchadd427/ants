@@ -1,7 +1,7 @@
 """Single-source-of-truth InnoDB DDL and table metadata for all three MariaDB schemas.
 
 Covers:
-  - `hub`       (`hub.db`, schema v4 + additive/lazy tables: 33 tables)
+  - `hub`       (`hub.db`, schema v4 + additive/lazy tables: 37 tables)
   - `analytics` (`analytics.db`, schema v1: 5 tables)
   - `server`    (`ants.db`, schema v14: 17 active tables)
 
@@ -95,6 +95,18 @@ CREATE TABLE IF NOT EXISTS `email_tokens` (
 CREATE TABLE IF NOT EXISTS `discord_links` (
     `discord_id` VARCHAR(20) PRIMARY KEY,
     `account` VARCHAR(20) NOT NULL UNIQUE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
+    ),
+    TableSpec(
+        name="discord_unlinked",
+        columns=('discord_id', 'account'),
+        primary_key=('discord_id',),
+        lazy=True,
+        ddl="""\
+CREATE TABLE IF NOT EXISTS `discord_unlinked` (
+    `discord_id` VARCHAR(20) PRIMARY KEY,
+    `account` VARCHAR(20) NOT NULL,
+    KEY `discord_unlinked_account` (`account`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
     ),
     TableSpec(

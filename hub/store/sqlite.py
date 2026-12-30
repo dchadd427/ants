@@ -214,8 +214,13 @@ class Store(StoreBase):
         if self.discord_bridge_tables:
             self._ensure_discord_bridge_log_columns()
 
+    def _account_tables(self):
+        return {row[0] for row in self.db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
+            "('email_accounts','email_tokens','discord_links','discord_unlinked')")}
+
     def has_accounts(self):
-        return self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='email_accounts'").fetchone() is not None
+        return len(self._account_tables()) == 4
 
     def ensure_accounts(self):
         """Only hubs offering sign-in need the additive credential tables."""
@@ -228,6 +233,8 @@ class Store(StoreBase):
                 CREATE INDEX IF NOT EXISTS tokens_account ON email_tokens (account);
                 CREATE INDEX IF NOT EXISTS tokens_expiry ON email_tokens (expires);
                 CREATE TABLE IF NOT EXISTS discord_links (discord_id TEXT PRIMARY KEY, account TEXT NOT NULL UNIQUE);
+                CREATE TABLE IF NOT EXISTS discord_unlinked (discord_id TEXT PRIMARY KEY, account TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS discord_unlinked_account ON discord_unlinked (account);
                 COMMIT;""")
 
     def close(self):
@@ -527,10 +534,15 @@ class Store(StoreBase):
         of the logins are left in it (a reader that holds the file up leaves them there until a later look: `unsettled`)."""
         with self.transaction():
             ids = [r[0] for r in self.db.execute("SELECT id FROM lines WHERE account = ? AND (deleted = 0 OR del_seq > ?)", (account, int(since)))]
-            if self.has_accounts():
+            tables = self._account_tables()
+            if "email_accounts" in tables:
                 self.db.execute("DELETE FROM email_accounts WHERE account = ?", (account,))
+            if "email_tokens" in tables:
                 self.db.execute("DELETE FROM email_tokens WHERE account = ?", (account,))
-                self.db.execute("DELETE FROM discord_links WHERE account = ?", (account,))
+            if "discord_links" in tables:
+                self.db.execute("DELETE FROM discord_links WHERE account = ? OR discord_id = ?", (account, account))
+            if "discord_unlinked" in tables:
+                self.db.execute("DELETE FROM discord_unlinked WHERE account = ? OR discord_id = ?", (account, account))
             if self.has_challenges():
                 self.db.execute("DELETE FROM challenge_names WHERE account = ?", (account,))
                 self.db.execute("DELETE FROM challenge_players WHERE account = ?", (account,))

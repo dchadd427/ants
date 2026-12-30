@@ -8,12 +8,13 @@ import re
 import secrets
 from pathlib import Path
 
-from . import http as web, limits, login, turnstile
+from . import http as web, limits, login, mailer, turnstile
 from .store import StoreError, accounts as db
 
 PAGE = Path(__file__).with_name("accounts.html").read_text(encoding="utf8")
 EMAIL = re.compile(r"[a-z0-9_+%-]+(?:\.[a-z0-9_+%-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
-ACTIONS = {"register", "verify-email", "login", "forgot-password", "reset-password", "link-email", "link-discord"}
+MANAGE = {"link-email", "link-discord", "unlink-email", "unlink-discord", "delete-account"}
+ACTIONS = {"register", "verify-email", "login", "forgot-password", "reset-password"} | MANAGE
 
 
 def password_hash(password, stored=None):
@@ -68,8 +69,12 @@ class Accounts:
                                 headers={"Content-Security-Policy": policy, "Referrer-Policy": "no-referrer"})
         if action == "methods" and request.method == "GET" and self.auth.same_origin(request, False):
             who = await self.auth.identify(request.headers)
-            methods = await self.hub.run_db(db.methods, self.store, who.account_id) if who else None
-            return web.response(200, {"methods": methods, "site": self.hub.admission.site,
+            methods = account = None
+            if who:
+                methods = await self.hub.run_db(db.methods, self.store, who.account_id)
+                email = await self.hub.run_db(db.email_address, self.store, who.account_id) if methods["email"] else None
+                account = {"name": who.name, "emailHint": mailer.mask_email(email)}
+            return web.response(200, {"methods": methods, "account": account, "site": self.hub.admission.site,
                                       "discord": self.auth.cfg.login_on, "mail": self.mail.enabled})
         if action not in ACTIONS:
             raise web.HttpError(404, "path")
@@ -94,15 +99,18 @@ class Accounts:
             raise web.HttpError(400, "body")
         if not self.rates[action].take(address, self.hub.clock()):
             raise web.HttpError(429, "rate")
-        if action in ("register", "forgot-password"):
-            await self.challenge(data, action)
         run = self.hub.run_db
-        if action in ("link-email", "link-discord"):
+        if action in MANAGE:
             who = await self.auth.identify(request.headers)
             if not who:
                 raise web.HttpError(401, "login")
+            if action == "delete-account":
+                return await self.delete_account(who, address, data, request.headers)
+            if action in ("unlink-email", "unlink-discord"):
+                return await self.unlink(who.account_id, action)
             if action == "link-discord":
-                if not self.auth.cfg.login_on or not db.local(who.account_id):
+                current_methods = await run(db.methods, self.store, who.account_id)
+                if not self.auth.cfg.login_on or current_methods["discord"]:
                     raise web.HttpError(400, "discord")
                 state = secrets.token_hex(16)
                 ttl = self.hub.limits.state_seconds
@@ -112,6 +120,8 @@ class Accounts:
                     self.auth.states.popitem(last=False)
                 return web.response(200, {"url": self.auth.discord.authorize_url(state, prompt="consent")},
                                     {"Set-Cookie": login.cookie_line(login.STATE_COOKIE, state, int(ttl), "Lax")})
+        if action in ("register", "forgot-password", "link-email"):
+            await self.challenge(data, action)
         email = data.get("email", "").strip().lower()
         valid = len(email) <= 254 and len(email.partition("@")[0]) <= 64 and EMAIL.fullmatch(email)
         ok = web.response(200, {"ok": True})
@@ -168,6 +178,42 @@ class Accounts:
             cookie = login.cookie_line(login.COOKIE, value, int(policy.session_seconds), "Strict")
             return web.response(200, {"ok": True}, {"Set-Cookie": cookie})
 
+    async def unlink(self, account, action):
+        run = self.hub.run_db
+        discord = action == "unlink-discord"
+        async with self.lock:
+            status = await run(db.unlink_discord if discord else db.unlink_email, self.store, account)
+            if status != "ok":
+                raise web.HttpError(400, status)
+            if discord:
+                await run(self.store.clear_picture, account)
+                await self.auth.sync_pictures_async()
+                if self.auth.pictures is not None:
+                    self.auth.pictures.absent(account)
+            methods = await run(db.methods, self.store, account)
+        return web.response(200, {"ok": True, "methods": methods})
+
+    async def delete_account(self, who, address, data, headers):
+        if data.get("confirm", "").strip().upper() != "DELETE":
+            raise web.HttpError(400, "confirm")
+        run = self.hub.run_db
+        stored = await run(db.password_of, self.store, who.account_id)
+        if stored is not None:
+            password = data.get("password", "")
+            if not 10 <= len(password) <= 256 or not password.isprintable():
+                raise web.HttpError(401, "credentials")
+            async with self.work:
+                hashed = await asyncio.to_thread(password_hash, password, stored)
+            if not hmac.compare_digest(stored, hashed):
+                raise web.HttpError(401, "credentials")
+        # A reset, logout or newly verified email during the hash must invalidate this check.
+        async with self.lock:
+            if not await self.auth.identify(headers):
+                raise web.HttpError(401, "login")
+            if stored != await run(db.password_of, self.store, who.account_id):
+                raise web.HttpError(401, "credentials")
+            return await self.auth.forget_account(who, address)
+
     async def reset_mail(self, email):
         try:
             await self.deliver(email, "reset", None, None)
@@ -179,10 +225,9 @@ class Accounts:
         digest = login.digest(token)
         if not await self.hub.run_db(db.issue, self.store, purpose, email, hashed, digest, session):
             return
-        subject = "Verify your email" if purpose == "verify" else "Reset your password"
         url = f"{self.auth.cfg.origin}/hub/auth/account#{purpose}={token}"
-        body = f"{subject} for Ants & Uncles:\n{url}\n\nOnly continue if you requested this yourself."
-        if not await asyncio.to_thread(self.mail.send, email, subject, body):
+        subject, body, html = mailer.build_account_email(purpose, url, linking=bool(session))
+        if not await asyncio.to_thread(self.mail.send, email, subject, body, html=html):
             await self.hub.run_db(db.cancel, self.store, digest)
             if purpose == "verify":
                 raise web.HttpError(503, "mail")

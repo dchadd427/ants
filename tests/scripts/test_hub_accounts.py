@@ -1,13 +1,20 @@
 """Real HTTP, local fake OAuth provider and captured outbound mail."""
+import html
 import json
+import re
 import secrets
 import time
 import unittest
+from email import message_from_bytes, policy
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-import test_hub_login as flow
+if __package__:
+    from . import test_hub_login as flow
+else:
+    import test_hub_login as flow
 from hub import mailer
+from hub.store import accounts as db
 
 
 class Accounts(flow.LoginTest):
@@ -31,9 +38,26 @@ class Accounts(flow.LoginTest):
     def token(self):
         return urlsplit(self.box[-1][2].splitlines()[1]).fragment.split("=")[1]
 
+    def link_discord(self, visitor=None, expected=302):
+        v = visitor or self.v
+        start = self.post("link-discord", v)
+        self.assertEqual(start.status, 200)
+        self.assertEqual(v.callback(v.at_discord(start.json()["url"])).status, expected)
+
+    def link_email(self, visitor):
+        self.assertEqual(self.post("link-email", visitor, **self.fields).status, 200)
+        self.assertEqual(self.box[-1][1], "Confirm your linked email for Ants & Uncles")
+        self.assertIn("Confirm &amp; Link Email", self.box[-1][3])
+        self.assertEqual(self.post("verify-email", visitor, token=self.token()).status, 200)
+
+    def assert_error(self, response, status, reason):
+        self.assertEqual((response.status, response.json()), (status, {"error": reason}))
+
     def register(self):
         self.assertEqual(self.post("register", **self.fields).status, 200)
         self.assertEqual(self.box[-1][0], "player@example.invalid")
+        self.assertEqual(self.box[-1][1], "Verify your Ants & Uncles email")
+        self.assertIn(self.box[-1][2].splitlines()[1], self.box[-1][3])
         return self.token()
 
     def verify(self):
@@ -60,6 +84,8 @@ class Accounts(flow.LoginTest):
                 break
             time.sleep(.01)
         self.assertEqual(len(self.box), 2)
+        self.assertEqual(self.box[-1][1], "Reset your Ants & Uncles password")
+        self.assertIn(self.box[-1][2].splitlines()[1], self.box[-1][3])
         new = dict(token=self.token(), password=secrets.token_hex(10))
         self.assertEqual(self.post("reset-password", **new).status, 200)
         self.assertEqual(self.rows(), [])
@@ -116,14 +142,11 @@ class Accounts(flow.LoginTest):
 
     def test_email_first(self):
         account = self.verify()
-        start = self.post("link-discord")
-        self.assertEqual(start.status, 200)
-        self.assertEqual(self.v.callback(self.v.at_discord(start.json()["url"])).status, 302)
+        self.link_discord()
         self.member()
         self.assertEqual({r[1] for r in self.rows()}, {account})
         self.assertEqual(self.rows("discord_links"), [(self.user[0], account)])
-        from hub.store.accounts import discord_id
-        self.assertEqual(self.rig.call(discord_id, self.rig.store, account), self.user[0])
+        self.assertEqual(self.rig.call(db.discord_id, self.rig.store, account), self.user[0])
 
     def test_link_requires_live_session(self):
         self.verify()
@@ -151,18 +174,236 @@ class Accounts(flow.LoginTest):
         self.assertEqual(len(self.box), 1)
         self.assertEqual(len(self.rows("email_accounts")), 1)
 
+    def test_management_requires_login_and_same_origin(self):
+        for action in ("unlink-email", "unlink-discord", "delete-account"):
+            self.assert_error(self.post(action, confirm="DELETE"), 401, "login")
+            self.assertEqual(self.v.call("POST", "/hub/auth/" + action, site="cross-site").status, 403)
+
+    def test_email_first_unlink_either_method(self):
+        account = self.verify()
+        self.assert_error(self.post("unlink-email"), 400, "last_method")
+        self.assert_error(self.post("unlink-discord"), 400, "not_linked")
+        self.link_discord()
+        self.assert_error(self.post("link-discord"), 400, "discord")
+        self.assertTrue(self.rig.call(self.rig.store.set_picture, account, b"png", secrets.token_hex(16),
+                                      self.rig.wall() + 30, 10, 100))
+        removed = self.post("unlink-discord")
+        self.assertEqual(removed.json(), {"ok": True, "methods": {"email": True, "discord": False}})
+        self.assertFalse(self.rows("pictures"))
+        self.assertFalse(self.rows("discord_unlinked"))
+        self.assertIsNone(self.rig.call(db.discord_id, self.rig.store, account))
+        self.assert_error(self.post("unlink-email"), 400, "last_method")
+        self.link_discord()
+        self.assertTrue(self.rig.call(db.issue, self.rig.store, "reset", "player@example.invalid", None,
+                                     secrets.token_hex(32), None))
+        self.assertEqual(self.post("unlink-email").json(), {"ok": True, "methods": {"email": False, "discord": True}})
+        self.assertFalse(self.rows("email_accounts"))
+        self.assertFalse(self.rows("email_tokens"))
+        self.assertEqual(self.post("login", **self.fields).status, 401)
+        self.assert_error(self.post("unlink-discord"), 400, "last_method")
+        self.member()
+        self.assertEqual({r[1] for r in self.rows()}, {account})
+
+    def test_discord_first_requires_verified_email_and_can_relink(self):
+        v = self.member()
+        account = self.user[0]
+        self.assert_error(self.post("unlink-discord", v), 400, "last_method")
+        self.assert_error(self.post("unlink-email", v), 400, "not_linked")
+        self.assertEqual(self.post("link-email", v, **self.fields).status, 200)
+        self.assert_error(self.post("unlink-discord", v), 400, "last_method")
+        self.assert_error(self.post("unlink-email", v), 400, "not_linked")
+        self.assertIsNone(self.rig.call(db.password_of, self.rig.store, account))
+        self.assertIsNone(v.call("GET", "/hub/auth/methods").json()["account"]["emailHint"])
+        self.assertEqual(self.post("verify-email", v, token=self.token()).status, 200)
+        self.assertEqual(self.post("unlink-email", v).json()["methods"], {"email": False, "discord": True})
+        self.assert_error(self.post("unlink-discord", v), 400, "last_method")
+        self.link_email(v)
+        self.assertEqual(self.post("unlink-discord", v).json()["methods"], {"email": True, "discord": False})
+        self.assertEqual(self.rows("discord_unlinked"), [(account, account)])
+        self.assertIsNone(self.rig.call(db.discord_id, self.rig.store, account))
+        self.assert_error(self.post("unlink-discord", v), 400, "not_linked")
+        self.assert_error(self.post("unlink-email", v), 400, "last_method")
+        self.link_discord(v)
+        self.assertEqual(self.rows("discord_unlinked"), [])
+        self.assertEqual(self.rows("discord_links"), [(account, account)])
+        self.assertEqual(self.rig.call(db.discord_id, self.rig.store, account), account)
+
+    def test_discord_first_normal_login_is_separate_and_cannot_merge(self):
+        v = self.member()
+        self.link_email(v)
+        account = self.user[0]
+        self.assertEqual(self.post("unlink-discord", v).status, 200)
+        self.member()
+        discord, fresh = self.rows("discord_links")[0]
+        self.assertEqual(discord, account)
+        self.assertTrue(db.local(fresh))
+        self.assertNotEqual(account, fresh)
+        self.assertEqual(self.rig.call(db.methods, self.rig.store, fresh), {"email": False, "discord": True})
+        self.assertEqual(self.rig.call(db.methods, self.rig.store, account), {"email": True, "discord": False})
+        self.assertIsNone(self.rig.call(db.discord_id, self.rig.store, account))
+        self.assertEqual(self.rig.call(db.discord_account, self.rig.store, discord), fresh)
+        self.link_discord(v, expected=400)
+        self.assertEqual(self.post("login", **self.fields).status, 200)
+        self.assertEqual(self.rig.call(db.credentials, self.rig.store, "player@example.invalid")[0], account)
+        other = flow.fd.snowflake(800)
+        self.fake.user = (other, "another.player")
+        self.link_discord(v)
+        self.assertEqual(self.rig.call(db.discord_id, self.rig.store, account), other)
+        self.assertEqual(self.post("unlink-discord", v).status, 200)
+        self.assertIsNone(self.rig.call(db.discord_id, self.rig.store, account))
+
+    def test_discord_unlink_cannot_bypass_ban_or_mute(self):
+        v = self.member()
+        self.link_email(v)
+        self.assertEqual(self.post("unlink-discord", v).status, 200)
+        account = self.user[0]
+        store = self.rig.store
+        self.rig.call(store.mute, account, 10, "moderator")
+        self.assertIsNone(self.rig.call(db.discord_account, store, account))
+        self.rig.call(store.mute, account, 0, "moderator")
+        self.rig.call(store.ban, account, "moderator")
+        self.assertIsNone(self.rig.call(db.discord_account, store, account))
+        self.assertFalse(self.rows("discord_links"))
+
+    def test_sqlite_upgrade_preserves_existing_credentials_and_legacy_discord(self):
+        account = self.verify()
+        store = self.rig.store
+        self.rig.call(store.db.execute, "DROP TABLE discord_unlinked")
+        self.assertFalse(self.rig.call(store.has_accounts))
+        self.rig.call(store.ensure_accounts)
+        self.rig.call(store.ensure_accounts)
+        self.assertTrue(self.rig.call(store.has_accounts))
+        self.assertEqual(self.rig.call(db.email_address, store, account), "player@example.invalid")
+        self.assertEqual(self.rig.call(db.discord_id, store, self.user[0]), self.user[0])
+        self.assertEqual(self.rig.call(db.unlink_discord, store, self.user[0]), "last_method")
+        self.rig.call(store.db.execute, "DROP TABLE discord_unlinked")
+        self.assertEqual(self.v.call("POST", "/hub/forget").status, 200)
+        self.assertFalse(self.rows("email_accounts"))
+
+    def test_delete_account_requires_password_and_ends_all_sessions(self):
+        account = self.verify()
+        self.link_discord()
+        other = self.visitor()
+        self.assertEqual(self.post("login", other, **self.fields).status, 200)
+        store = self.rig.store
+        self.rig.call(store.add_line, account, "player", "hello", False)
+        self.rig.call(store.save_user_settings, account, "{}")
+        self.assertTrue(self.rig.call(db.issue, store, "reset", "player@example.invalid", None, secrets.token_hex(32), None))
+        for confirm in ("", "no"):
+            self.assert_error(self.post("delete-account", confirm=confirm, password=self.fields["password"]), 400, "confirm")
+        for fields in ({}, {"password": ""}, {"password": "bad"}, {"password": secrets.token_hex(16)}):
+            self.assert_error(self.post("delete-account", confirm="DELETE", **fields), 401, "credentials")
+        tables = ("email_accounts", "email_tokens", "discord_links", "sessions", "profiles", "lines", "user_settings")
+        for table in tables:
+            self.assertTrue(self.rows(table), table)
+        result = self.post("delete-account", confirm="DELETE", password=self.fields["password"])
+        self.assertEqual(result.status, 200)
+        self.assertIn(flow.CLEARED_SESSION, result.all("set-cookie"))
+        self.assertFalse(self.v.session())
+        for table in tables + ("discord_unlinked",):
+            self.assertFalse(self.rows(table), table)
+        self.assertIsNone(other.call("GET", "/hub/auth/methods").json()["account"])
+        self.assert_error(self.post("delete-account", other, confirm="DELETE"), 401, "login")
+        self.assertEqual(self.post("login", **self.fields).status, 401)
+
+    def test_delete_account_removes_unlinked_identity(self):
+        v = self.member()
+        self.link_email(v)
+        self.assertEqual(self.post("unlink-discord", v).status, 200)
+        self.assertTrue(self.rows("discord_unlinked"))
+        self.assertEqual(self.post("delete-account", v, confirm=" delete ", password=self.fields["password"]).status, 200)
+        self.assertFalse(self.rows("discord_unlinked"))
+        self.assertFalse(self.rows("email_accounts"))
+
+    def test_discord_only_delete_and_unverified_token(self):
+        v = self.member()
+        self.assert_error(self.post("delete-account", v), 400, "confirm")
+        self.assertEqual(self.post("link-email", v, **self.fields).status, 200)
+        token = self.token()
+        self.assertEqual(self.post("delete-account", v, confirm="DELETE").status, 200)
+        self.assert_error(self.post("verify-email", token=token), 400, "token")
+        for table in ("email_accounts", "email_tokens", "discord_links", "discord_unlinked", "sessions", "profiles"):
+            self.assertFalse(self.rows(table), table)
+
     def test_account_form_and_methods(self):
         page = self.v.call("GET", "/hub/auth/account")
-        self.assertIn("Continue with Discord", page.text())
+        body = page.text()
+        self.assertEqual(page.status, 200)
+        self.assertLess(body.index('id="tab-login"'), body.index('<form id="form"'))
+        self.assertLess(body.index('id="submit"'), body.index('id="or-divider"'))
+        self.assertLess(body.index('id="or-divider"'), body.index('<hr'))
+        self.assertLess(body.index('<hr'), body.index('id="discord"'))
+        self.assertIn('<hr aria-hidden="true"><span>or</span><hr aria-hidden="true">', body)
+        button = body.split('id="discord"', 1)[1].split('</button>', 1)[0]
+        self.assertIn('<svg', button)
+        self.assertIn('viewBox="0 0 24 24"', button)
+        self.assertIn("Continue with Discord", button)
+        for element in ("tab-register", "toggle-password", "pw-strength", "account-panel", "unlink-email",
+                        "unlink-discord", "danger-zone", "current-password", "confirmation", "delete-account"):
+            self.assertIn(f'id="{element}"', body)
+        self.assertIn('role="tablist"', body)
+        self.assertIn('role="status" aria-live="polite"', body)
+        self.assertIn("Permanently Delete Account", body)
+        self.assertNotRegex(body, r"(?i)\son\w+\s*=")
+        self.assertEqual(body.count("<script"), 1)
+        nonce = re.search(r'<script nonce="([a-f0-9]{32})">', body)[1]
+        self.assertEqual(page.get("content-security-policy"),
+                         f"default-src 'none'; script-src 'nonce-{nonce}' https://challenges.cloudflare.com; "
+                         "frame-src https://challenges.cloudflare.com; connect-src 'self'; style-src 'unsafe-inline'; "
+                         "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        signed_out = self.v.call("GET", "/hub/auth/methods").json()
+        self.assertIsNone(signed_out["account"])
+        self.assertIsNone(signed_out["methods"])
         self.assertIn("Create Account with Email", page.text())
         self.assertNotIn("@NONCE@", page.text())
         self.assertEqual(self.v.call("POST", "/hub/auth/login", site="cross-site").status, 403)
         self.verify()
-        self.assertEqual(self.v.call("GET", "/hub/auth/methods").json()["methods"],
-                         {"email": True, "discord": False})
+        info = self.v.call("GET", "/hub/auth/methods").json()
+        self.assertEqual(info["methods"], {"email": True, "discord": False})
+        self.assertEqual(info["account"], {"name": self.rows("profiles")[0][1], "emailHint": "p***@example.invalid"})
+        self.assertNotIn("player@example.invalid", str(info))
 
 
 class Transports(unittest.TestCase):
+    def test_account_messages_are_multipart_and_escaped(self):
+        for purpose, linking, subject, button, expiry in (
+                ("verify", False, "Verify your Ants & Uncles email", "Verify Email & Sign In", "24 hours"),
+                ("verify", True, "Confirm your linked email for Ants & Uncles", "Confirm & Link Email", "24 hours"),
+                ("reset", False, "Reset your Ants & Uncles password", "Reset Password", "30 minutes")):
+            with self.subTest(subject=subject):
+                url = f"https://play.example.invalid/hub/auth/account#{purpose}=" + secrets.token_hex(32) + "<script>\"'&"
+                title, text, markup = mailer.build_account_email(purpose, url, linking=linking)
+                msg = mailer.build_message("accounts@example.invalid", "player@example.invalid", title, text, html=markup)
+                decoded = message_from_bytes(msg.as_bytes(), policy=policy.default)
+                self.assertEqual(decoded["Subject"], subject)
+                self.assertEqual(decoded.get_content_type(), "multipart/alternative")
+                parts = list(decoded.iter_parts())
+                self.assertEqual([p.get_content_type() for p in parts], ["text/plain", "text/html"])
+                self.assertEqual([p.get_content_charset() for p in parts], ["utf-8", "utf-8"])
+                plain, rich = (p.get_content() for p in parts)
+                self.assertEqual(plain.splitlines()[1], url)
+                self.assertIn("Only continue if you requested this yourself.", plain)
+                self.assertIn(expiry, plain)
+                self.assertIn(expiry, rich)
+                self.assertIn(html.escape(button), rich)
+                self.assertIn('href="' + html.escape(url, quote=True) + '"', rich)
+                self.assertIn('>' + html.escape(url) + '</a>', rich)
+                self.assertNotIn(url, rich)
+                self.assertIn('role="presentation"', rich)
+                self.assertNotRegex(rich, r"(?i)<(script|svg|img|style|link)\b")
+
+    def test_reject_unsafe_links_and_clean_headers(self):
+        for url in ("javascript:alert(1)", "data:text/html,bad", "//example.invalid", "https://", "http://a\nb"):
+            with self.assertRaises(ValueError):
+                mailer.build_account_email("verify", url)
+        msg = mailer.build_message("accounts@\r\nexample.invalid", "player@\nexample.invalid", "Test\r\nBcc: bad", "Body")
+        self.assertIsNone(msg["Bcc"])
+        self.assertEqual(msg["Subject"], "TestBcc: bad")
+        self.assertEqual(msg.get_content_type(), "text/plain")
+        box = []
+        self.assertTrue(mailer.Mailer(capture=box).send("player@example.invalid", "Test", "Body"))
+        self.assertEqual(box, [("player@example.invalid", "Test", "Body")])
+
     def test_smtp(self):
         for port, protocol in (("465", "SMTP_SSL"), ("587", "SMTP")):
             with self.subTest(port=port), patch("smtplib." + protocol) as connection:
@@ -172,23 +413,72 @@ class Transports(unittest.TestCase):
                 client = connection.return_value
                 self.assertEqual(client.starttls.called, port == "587")
                 client.send_message.assert_called_once()
+                self.assertFalse(client.send_message.call_args.args[0].is_multipart())
+                subject, text, markup = mailer.build_account_email("reset", "https://example.invalid/#reset=token")
+                self.assertTrue(transport.send("player@example.invalid", subject, text, html=markup))
+                msg = client.send_message.call_args.args[0]
+                self.assertEqual(msg.get_content_type(), "multipart/alternative")
+                self.assertEqual(msg.get_body(("html",)).get_content().strip(), markup)
+                self.assertEqual(msg.get_body(("plain",)).get_content().strip(), text)
 
-    def test_mariadb_credentials_and_expired_reset(self):
+    def maria_store(self, clock):
         import fake_mariadb
-        from hub.store import accounts, mariadb, mariadb_conn
+        from hub.store import mariadb, mariadb_conn
         server = fake_mariadb.FakeMariaDbServer(precreated=("ants_hub",))
         self.addCleanup(server.close)
-        config = mariadb_conn.MariaDbConfig(host="127.0.0.1", user="u", password=secrets.token_hex(),
+        config = mariadb_conn.MariaDbConfig(host="localhost", user="u", password=secrets.token_hex(),
                                             database="ants_hub", tls="off")
-        clock = [1000]
         store = mariadb.MariaDbStore(config, clock=lambda: clock[0], connect_fn=server.connect)
         self.addCleanup(store.close)
+        return store
+
+    def test_mariadb_unlink_and_forget(self):
+        store = self.maria_store([1000])
+        account = db.discord_account(store, flow.OLD)
+        session = secrets.token_hex(32)
+        store.add_session(session, account, "player", 300, 10, 100)
+        store.set_profile(account, "player", "", 100)
+        store.add_line(account, "player", "hello", False)
+        store.save_user_settings(account, "{}")
         email = "test@example.invalid"
         digest = secrets.token_hex(32)
-        self.assertTrue(accounts.issue(store, "verify", email, "stored", digest, None))
-        account = accounts.consume(store, digest, "verify", None)
-        self.assertEqual(accounts.credentials(store, email), (account, "stored"))
-        self.assertTrue(accounts.issue(store, "reset", email, None, digest, None))
+
+        def link():
+            self.assertTrue(db.issue(store, "verify", email, "stored", digest, session))
+            self.assertEqual(db.unlink_discord(store, account), "last_method")
+            self.assertEqual(db.consume(store, digest, "verify", None), account)
+            self.assertEqual(db.methods(store, account), {"email": True, "discord": True})
+            self.assertTrue(db.issue(store, "reset", email, None, digest, None))
+
+        link()
+        self.assertEqual(db.unlink_email(store, account), "ok")
+        self.assertIsNone(db.credentials(store, email))
+        self.assertIsNone(db.consume(store, digest, "reset", "changed"))
+        self.assertEqual(db.unlink_discord(store, account), "last_method")
+        link()
+        self.assertEqual(db.unlink_discord(store, account), "ok")
+        self.assertIsNone(db.discord_id(store, account))
+        self.assertEqual(db.unlink_email(store, account), "last_method")
+        self.assertEqual(db.discord_account(store, account, session), account)
+        self.assertEqual(db.unlink_discord(store, account), "ok")
+        self.assertEqual(db.discord_account(store, flow.fd.snowflake(800), session), account)
+        tables = ("email_accounts", "email_tokens", "discord_links", "discord_unlinked",
+                  "profiles", "sessions", "lines", "user_settings")
+        for table in tables:
+            self.assertTrue(store._fetchone(f"SELECT 1 FROM `{table}`"), table)
+        store.forget(account)
+        for table in tables:
+            self.assertIsNone(store._fetchone(f"SELECT 1 FROM `{table}`"), table)
+
+    def test_mariadb_credentials_and_expired_reset(self):
+        clock = [1000]
+        store = self.maria_store(clock)
+        email = "test@example.invalid"
+        digest = secrets.token_hex(32)
+        self.assertTrue(db.issue(store, "verify", email, "stored", digest, None))
+        account = db.consume(store, digest, "verify", None)
+        self.assertEqual(db.credentials(store, email), (account, "stored"))
+        self.assertTrue(db.issue(store, "reset", email, None, digest, None))
         clock[0] += 1801
-        self.assertIsNone(accounts.consume(store, digest, "reset", "changed"))
-        self.assertEqual(accounts.credentials(store, email), (account, "stored"))
+        self.assertIsNone(db.consume(store, digest, "reset", "changed"))
+        self.assertEqual(db.credentials(store, email), (account, "stored"))
