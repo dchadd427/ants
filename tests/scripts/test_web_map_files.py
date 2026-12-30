@@ -90,7 +90,11 @@ class TheGameSide(unittest.TestCase):
 
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_script_is_in_the_image_and_the_ci_looks_for_it(self):
-        self.assertTrue("COPY web/map_files.js /usr/share/nginx/html/map_files.js" in read("Dockerfile"))
+        dockerfile = re.sub(r"\\\r?\n", " ", read("Dockerfile"))
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", dockerfile)
+        stage_part = dockerfile[dockerfile.index("AS web-stage"):dockerfile.index("AS runner")]
+        staged = [tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and cmd.strip().split()[-1] == "/src/web_stage/html/" for tok in cmd.strip().split()[2:-1]]
+        self.assertIn("/src/web/map_files.js", staged)
         self.assertTrue("replay_page.js map_files.js index.js" in read(".github", "workflows", "ci.yml"))
 
     def test_the_script_asks_at_the_address_that_the_web_servers_serve_and_has_no_abort_controller(self):

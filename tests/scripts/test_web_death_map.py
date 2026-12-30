@@ -219,9 +219,12 @@ class TheFiles(unittest.TestCase):
         self.assertRegex(self.css, r"\.dm-body \{[^}]*grid-template-columns: minmax\(0, 560px\) minmax\(0, 1fr\)")
 
     def test_the_image_and_the_local_build_carry_the_two_files(self):
-        dockerfile = read("Dockerfile")
+        dockerfile = re.sub(r"\\\r?\n", " ", read("Dockerfile"))
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", dockerfile)
+        stage_part = dockerfile[dockerfile.index("AS web-stage"):dockerfile.index("AS runner")]
+        staged = [tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and cmd.strip().split()[-1] == "/src/web_stage/html/" for tok in cmd.strip().split()[2:-1]]
         for name in ("death_map.css", "death_map.js"):
-            self.assertIn("COPY web/%s /usr/share/nginx/html/%s" % (name, name), dockerfile)
+            self.assertIn("/src/web/" + name, staged)
             self.assertIn('cp -f "${SCRIPT_DIR}/web/%s" "${DIST_DIR}/"' % name, read("scripts/build_site.sh"))
         self.assertIn("death_map.js death_map.css", read(".github", "workflows", "ci.yml"))
 

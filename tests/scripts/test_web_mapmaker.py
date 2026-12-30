@@ -1651,8 +1651,12 @@ class TheImageCarriesThePage(unittest.TestCase):
 
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_dockerfile_and_the_ci_have_it(self):
-        self.assertRegex(read("Dockerfile"), r"(?m)^COPY --from=builder /src/mapmaker\.html /usr/share/nginx/html/mapmaker\.html$")
-        self.assertNotRegex(read("Dockerfile"), r"(?m)^COPY web/mapmaker\.html ")
+        dockerfile = re.sub(r"\\\r?\n", " ", read("Dockerfile"))
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", dockerfile)
+        stage_part = dockerfile[dockerfile.index("AS web-stage"):dockerfile.index("AS runner")]
+        staged = [tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and cmd.strip().split()[-1] == "/src/web_stage/html/" for tok in cmd.strip().split()[2:-1]]
+        self.assertIn("/src/mapmaker.html", staged)
+        self.assertNotIn("/src/web/mapmaker.html", staged)
         self.assertRegex(read(".github", "workflows", "ci.yml"), r"ls -l [^\n]*\bmapmaker\.html\b")
         self.assertRegex(read(".github", "workflows", "ci.yml"), r"ls -l [^\n]*\bfront/mapmaker_app\.js\b")
         ci = read(".github", "workflows", "ci.yml")
@@ -1697,7 +1701,9 @@ class TheImageCarriesThePage(unittest.TestCase):
 
     @needs("Dockerfile")
     def test_the_image_copies_the_folder_whole(self):
-        self.assertIn("COPY web/front/ /usr/share/nginx/html/front/", read("Dockerfile"))
+        dockerfile = read("Dockerfile")
+        self.assertIn("cp -a /src/web/front/. /src/web_stage/html/front/", dockerfile)
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", dockerfile)
 
     def test_the_opt_in_browser_check_is_there_and_says_what_it_covers(self):
         script = read("tests", "scripts", "test_web_mapmaker.sh")

@@ -286,20 +286,174 @@ COPY tools/make_ai_skills.py /src/tools/make_ai_skills.py
 RUN python3 tools/make_ai_skills.py --build ai_site && test -s ai_site/ai/skills/index.json && test -s ai_site/ai/skills/all.zip && test -s ai_site/ai/skills/ants-map-guide/SKILL.md
 
 # =============================================================================
-# Stage 4: High-Performance Lightweight Nginx Web Server
+# Stage 4: Assemble Allowlisted Static Web Root, Map Files, and Nginx Config
+# =============================================================================
+# Starts from builder (which already holds web/, electron-client/, assets/, Community-Maps/, lvl_core, stamped pages, changelog, SEO, map_site, and ai_site) so staging all allowlisted files takes 1 tiny COPY + 1 fast RUN instead of ~90 BuildKit COPY snapshots.
+FROM builder AS web-stage
+
+# Custom Nginx configuration, trusted reverse-proxy list (docs/SERVER.md "Behind a reverse proxy"), and 14-day rotating log wrapper (docs/BUILD_AND_RUN.md "The web server's logs")
+COPY docker/nginx.conf docker/trusted-proxies.conf docker/web-log.sh /src/docker_nginx/
+
+# Assemble exact allowlisted /src/web_stage/{html,srv_maps_files,etc_nginx} trees in a single deterministic step (never copies web/site_hooks.js stub, whole web/site/ folder, or non-allowlisted web/ files; one entry per line for clean diffs)
+RUN set -e && \
+    rm -rf /src/web_stage && \
+    mkdir -p \
+        /src/web_stage/html/assets/ui_3d \
+        /src/web_stage/html/src \
+        /src/web_stage/html/front \
+        /src/web_stage/html/mapmaker_atlas_3d \
+        /src/web_stage/html/ai \
+        /src/web_stage/srv_maps_files \
+        /src/web_stage/etc_nginx/conf.d \
+        /src/web_stage/etc_nginx/ants-trusted-proxies \
+        /src/web_stage/etc_nginx/ants-map-pages && \
+    cp -a /src/Community-Maps/*.lvl /src/Community-Maps/*.LVL /src/web_stage/srv_maps_files/ && \
+    cp -a /src/assets/maps/*.LVL /src/web_stage/srv_maps_files/ && \
+    cp -a /src/assets/ui_3d/app_icon_3d.png /src/assets/ui_3d/ants_logo.png /src/web_stage/html/assets/ui_3d/ && \
+    cp -a /src/assets/ui_3d/emojis /src/assets/ui_3d/lobby_art /src/assets/ui_3d/map_previews_3d /src/web_stage/html/assets/ui_3d/ && \
+    cp -a /src/assets/ui_3d/mapmaker_atlas_3d/. /src/web_stage/html/mapmaker_atlas_3d/ && \
+    cp -a /src/web/front/. /src/web_stage/html/front/ && \
+    cp -a \
+        /src/electron-client/src/themes.js \
+        /src/electron-client/src/lobby_pool.js \
+        /src/electron-client/src/lobby_teams.js \
+        /src/electron-client/src/map_catalog.js \
+        /src/electron-client/src/settings_ini.js \
+        /src/electron-client/src/build_info.js \
+        /src/electron-client/src/protocol_guard.js \
+        /src/electron-client/src/web_tab_guard.js \
+        /src/web_stage/html/src/ && \
+    cp -a \
+        /src/electron-client/renderer/styles.css \
+        /src/electron-client/renderer/compact_rooms.css \
+        /src/electron-client/renderer/themes.css \
+        /src/electron-client/renderer/map_picker.css \
+        /src/electron-client/renderer/match_detail.css \
+        /src/electron-client/renderer/chat_plus.css \
+        /src/electron-client/renderer/chat_images.css \
+        /src/electron-client/renderer/chat_talk.css \
+        /src/electron-client/renderer/app.js \
+        /src/electron-client/renderer/desktop_handoff.js \
+        /src/electron-client/renderer/client_updater.js \
+        /src/electron-client/renderer/mobile_navigation.js \
+        /src/electron-client/renderer/profile_images.js \
+        /src/electron-client/renderer/platform_bridge.js \
+        /src/electron-client/renderer/auth_popup_done.js \
+        /src/electron-client/renderer/name_sheet.js \
+        /src/electron-client/renderer/match_detail.js \
+        /src/electron-client/renderer/match_history.js \
+        /src/electron-client/renderer/map_picker.js \
+        /src/electron-client/renderer/lobby_audio.js \
+        /src/electron-client/renderer/chat_plus.js \
+        /src/electron-client/renderer/chat_images.js \
+        /src/electron-client/renderer/chat_talk.js \
+        /src/electron-client/renderer/ui_modals.js \
+        /src/electron-client/renderer/hotkeys_ui.js \
+        /src/electron-client/renderer/gamepad_ui.js \
+        /src/web_stage/html/ && \
+    cp -a \
+        /src/web/lvl_core_api.js \
+        /src/web/favicon.* \
+        /src/web/favicon-48.png \
+        /src/web/favicon-96.png \
+        /src/web/apple-touch-icon.png \
+        /src/web/404.html \
+        /src/web/50x.html \
+        /src/web/map_pages.css \
+        /src/web/map_library.js \
+        /src/web/map_plays.js \
+        /src/web/matches.css \
+        /src/web/site_nav.css \
+        /src/web/site_nav.js \
+        /src/web/site_theme.css \
+        /src/web/site_theme_sync.js \
+        /src/web/site/site_hooks.js \
+        /src/web/site/mapmaker_site.js \
+        /src/web/site/site_topnav.js \
+        /src/web/update_notice.css \
+        /src/web/update_notice.js \
+        /src/web/analytics.js \
+        /src/web/player.css \
+        /src/web/player_init.js \
+        /src/web/player_boot.js \
+        /src/web/player_viewport.js \
+        /src/web/player_leave.js \
+        /src/web/player_replay.js \
+        /src/web/match_stats.css \
+        /src/web/replay_page.js \
+        /src/web/history_page.js \
+        /src/web/match_stats.js \
+        /src/web/death_map.css \
+        /src/web/death_map.js \
+        /src/web/replay_activity.css \
+        /src/web/replay_activity.js \
+        /src/web/replay_plays.js \
+        /src/web/replay_likes.js \
+        /src/web/replay_stats.css \
+        /src/web/rejoin_key.js \
+        /src/web/hub_here.js \
+        /src/web/shapes.js \
+        /src/web/shape_picker.js \
+        /src/web/map_files.js \
+        /src/web/countdown_button.js \
+        /src/web/alert_core.js \
+        /src/web/hud_fullscreen.js \
+        /src/web/wake_lock.js \
+        /src/web/local_time.js \
+        /src/web/touch_keys.js \
+        /src/web/touch_keys.css \
+        /src/web/gamepad_bridge.js \
+        /src/web/game_menu.js \
+        /src/web/game_menu.css \
+        /src/web/admin.css \
+        /src/web/admin_map_pick.js \
+        /src/web/admin_bots.js \
+        /src/web/admin_rooms.js \
+        /src/web/admin_analytics.js \
+        /src/web/admin_analytics.css \
+        /src/web/admin_discord.js \
+        /src/web/admin_page.js \
+        /src/web_stage/html/ && \
+    cp -a \
+        /src/build_web/lvl_core/lvl_core.js \
+        /src/build_web/lvl_core/lvl_core.wasm \
+        /src/lobby.html \
+        /src/matches.html \
+        /src/match.html \
+        /src/mapmaker.html \
+        /src/legal.html \
+        /src/changelog/changelog.html \
+        /src/changelog/whats_new.json \
+        /src/robots.txt \
+        /src/sitemap.xml \
+        /src/sitemap-library.xml \
+        /src/web/admin.html \
+        /src/web_stage/html/ && \
+    cp -a /src/map_site/html/. /src/web_stage/html/ && \
+    cp -a /src/ai_site/ai/. /src/web_stage/html/ai/ && \
+    cp -a /src/map_site/nginx/. /src/web_stage/etc_nginx/ants-map-pages/ && \
+    cp -a /src/docker_nginx/nginx.conf /src/web_stage/etc_nginx/conf.d/default.conf && \
+    cp -a /src/docker_nginx/trusted-proxies.conf /src/web_stage/etc_nginx/ants-trusted-proxies/proxies.conf && \
+    cp -a /src/docker_nginx/web-log.sh /src/web_stage/etc_nginx/ants-web-log.sh
+
+# =============================================================================
+# Stage 5: High-Performance Lightweight Nginx Web Server
 # =============================================================================
 # Pinned by tag and digest, like the base image of the first stage.
 FROM nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8 AS runner
 
-# Clear default static files
-RUN rm -rf /usr/share/nginx/html/*
+# Copy 3D community previews and map .LVL files outside the web root (served via /maps/previews/, /maps/previews_3d/, and /maps/files/)
+COPY --from=ant-models /src/community_previews_3d/ /srv/community-maps/previews/
+COPY --from=web-stage /src/web_stage/srv_maps_files/ /srv/community-maps/files/
 
 # Copy compiled WebAssembly artifacts atomically in a single layer
 COPY --from=builder /src/build_web/src/ants_app/index.* /usr/share/nginx/html/
 
-# The game page also answers at a path of its own, play.html (the games on this computer: START for one on the front page opens it with ?map=...): a copy of index.html. nginx serves "/" with
-# the lobby unless the address is a game's (?join=: docker/nginx.conf), so index.html is still what every old game address opens.
-# Content-hashed immutable paths (/assets/<sha8>/index.{data,wasm,js}{,.gz}) are hardlinked beside /index.* for long-lived browser/CDN caching while keeping /index.* for backward compatibility.
+# Copy the assembled allowlisted static web root and Nginx configuration in two clean layers (overwrites stock nginx index.html and 50x.html)
+COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/
+COPY --from=web-stage /src/web_stage/etc_nginx/ /etc/nginx/
+
+# The game page also answers at a path of its own, play.html (a copy of index.html). Content-hashed immutable paths (/assets/<sha8>/index.{data,wasm,js}{,.gz}) are hardlinked beside /index.* for long-lived browser/CDN caching, and nginx's main error_log/access_log are redirected so SIGUSR1 log rotation never tries to chown /var/log/nginx/{error,access}.log under cap_drop ALL without DAC_OVERRIDE.
 RUN cp /usr/share/nginx/html/index.html /usr/share/nginx/html/play.html && \
     cd /usr/share/nginx/html && \
     for f in index.data index.wasm index.js; do \
@@ -308,164 +462,8 @@ RUN cp /usr/share/nginx/html/index.html /usr/share/nginx/html/play.html && \
         ln "$f" "assets/$h/$f" && \
         test -s "assets/$h/$f" && \
         if [ -f "$f.gz" ]; then ln "$f.gz" "assets/$h/$f.gz" && test -s "assets/$h/$f.gz"; fi || exit 1; \
-    done
-
-# The map core for the browser (docs/MAP_FORMAT.md, "In the browser"): lvl_core.js + lvl_core.wasm (the module of its own that the same build makes) and the wrapper that a page loads with it.
-# The map maker's page (mapmaker.html, below) loads them; the web job also runs the module in node from this image (tests/scripts/lvl_core_check.js, tests/scripts/web_mapmaker_core_check.js).
-COPY --from=builder /src/build_web/lvl_core/lvl_core.js /src/build_web/lvl_core/lvl_core.wasm /usr/share/nginx/html/
-COPY web/lvl_core_api.js /usr/share/nginx/html/lvl_core_api.js
-
-# Copy favicon & Apple touch icon assets
-COPY web/favicon.* /usr/share/nginx/html/
-COPY web/favicon-48.png /usr/share/nginx/html/favicon-48.png
-COPY web/favicon-96.png /usr/share/nginx/html/favicon-96.png
-COPY web/apple-touch-icon.png /usr/share/nginx/html/apple-touch-icon.png
-
-# The pictures and the font of the front page (web/front/, served at /front/): the game's own art, made by tools/front_page_art/make_art.py, and its own font with its licence
-COPY web/front/ /usr/share/nginx/html/front/
-# The two pages for an address that is not there (404) and for an error of the web server itself (500, 502, 503, 504): static, in the Classic look, named by the error_page lines of docker/nginx.conf, which send them with the status of the error
-COPY web/404.html web/50x.html /usr/share/nginx/html/
-
-# The front page, the unified Ants & Uncles lobby UI (electron-client/renderer/): served at "/" via /lobby.html (while /?join= and /play serve the WebAssembly game); the old address /four.html redirects to "/".
-COPY --from=builder /src/lobby.html /usr/share/nginx/html/lobby.html
-COPY electron-client/renderer/styles.css electron-client/renderer/compact_rooms.css electron-client/renderer/themes.css electron-client/renderer/map_picker.css electron-client/renderer/match_detail.css electron-client/renderer/chat_plus.css electron-client/renderer/chat_images.css electron-client/renderer/chat_talk.css /usr/share/nginx/html/
-COPY electron-client/renderer/app.js electron-client/renderer/desktop_handoff.js electron-client/renderer/client_updater.js electron-client/renderer/mobile_navigation.js electron-client/renderer/profile_images.js electron-client/renderer/platform_bridge.js electron-client/renderer/auth_popup_done.js electron-client/renderer/name_sheet.js electron-client/renderer/match_detail.js electron-client/renderer/match_history.js electron-client/renderer/map_picker.js electron-client/renderer/lobby_audio.js electron-client/renderer/chat_plus.js electron-client/renderer/chat_images.js electron-client/renderer/chat_talk.js electron-client/renderer/ui_modals.js electron-client/renderer/hotkeys_ui.js electron-client/renderer/gamepad_ui.js /usr/share/nginx/html/
-COPY electron-client/src/themes.js electron-client/src/lobby_pool.js electron-client/src/lobby_teams.js electron-client/src/map_catalog.js electron-client/src/settings_ini.js electron-client/src/build_info.js electron-client/src/protocol_guard.js electron-client/src/web_tab_guard.js /usr/share/nginx/html/src/
-COPY assets/ui_3d/app_icon_3d.png assets/ui_3d/ants_logo.png /usr/share/nginx/html/assets/ui_3d/
-COPY assets/ui_3d/emojis/ /usr/share/nginx/html/assets/ui_3d/emojis/
-COPY assets/ui_3d/lobby_art/ /usr/share/nginx/html/assets/ui_3d/lobby_art/
-COPY assets/ui_3d/map_previews_3d/ /usr/share/nginx/html/assets/ui_3d/map_previews_3d/
-
-# The map pages (docs/MAP_PAGES.md; made in the builder stage): the pages and the list that the index reads, in /usr/share/nginx/html/map_pages/ and map_library_data.js (the locations of docker/nginx.conf serve /map/NAME and /map-library from them),
-# the other names of the maps for nginx's `map` (/etc/nginx/ants-map-pages/moved.map), and the pages' own scripts (the index's search, the play count of a map) and style, which are files of the repository like matches.css
-COPY --from=builder /src/map_site/html/ /usr/share/nginx/html/
-COPY --from=builder /src/map_site/nginx/ /etc/nginx/ants-map-pages/
-COPY web/map_pages.css web/map_library.js web/map_plays.js /usr/share/nginx/html/
-
-# The players' maps for the browser (docs/SERVER.md "The list of maps"): 100% original 3D preview pictures (generated in ant-models stage) and the .lvl files themselves, served by docker/nginx.conf at /maps/previews/, /maps/previews_3d/, and /maps/files/ from
-# a folder outside the web root, so that only those locations can reach them. The six originals' 3D previews are in web/front/ (and also present in /srv/community-maps/previews/ for /maps/previews_3d/).
-COPY --from=ant-models /src/community_previews_3d/ /srv/community-maps/previews/
-COPY Community-Maps/*.lvl Community-Maps/*.LVL /srv/community-maps/files/
-COPY assets/maps/*.LVL /srv/community-maps/files/
-
-# The match history and the replays (docs/REPLAYS_SERVER.md "The match pages", "Watching a replay"): the list of every match (matches.html) and one match (match.html), linked from
-# the header of the front page and the footers (with the site label, the version and the build put in), their stylesheet (matches.css), the stats sections of the match page (match_stats.js and match_stats.css), the map of deaths (death_map.js and death_map.css, also on the game page in replay mode), the activity curve of the game page's timeline (replay_activity.js and replay_activity.css), the play counter of the game page's replay mode (replay_plays.js, fetched by it for a kept recording only), the plays and hearts of the two pages (replay_likes.js) and the helpers
-# that they share with the game page (replay_page.js, history_page.js, and replay_stats.css for the stats and the frame mode of the game page). The game page plays a recording as play?replay=<file> (and in the frame of match.html as play?replay=<file>&embed=1).
-COPY --from=builder /src/matches.html /usr/share/nginx/html/matches.html
-COPY --from=builder /src/match.html /usr/share/nginx/html/match.html
-COPY web/matches.css /usr/share/nginx/html/matches.css
-COPY web/site_nav.css /usr/share/nginx/html/site_nav.css
-COPY web/site_nav.js /usr/share/nginx/html/site_nav.js
-# Shared 15-theme stylesheet and synchronous theme-sync script for all web pages
-COPY web/site_theme.css /usr/share/nginx/html/site_theme.css
-COPY web/site_theme_sync.js /usr/share/nginx/html/site_theme_sync.js
-# The seam between the pages and the site (docs/PLAY_IN_BROWSER.md, "The seam to a site"): web/site_hooks.js is the stub that a tree without a site serves; this image serves the site's own half in its place, and the Map Maker's
-# part of the site beside it (both at the root of the site), so that the pages name no file of the site
-COPY web/site/site_hooks.js /usr/share/nginx/html/site_hooks.js
-COPY web/site/mapmaker_site.js /usr/share/nginx/html/mapmaker_site.js
-COPY web/site/site_topnav.js /usr/share/nginx/html/site_topnav.js
-# The update notice (docs/SITE_NAV.md "The update notice"): the strip and the "What's new" window that every page with the version stamped loads (update_notice.js, update_notice.css); the data file whats_new.json is made below, with the changelog
-COPY web/update_notice.css /usr/share/nginx/html/update_notice.css
-COPY web/update_notice.js /usr/share/nginx/html/update_notice.js
-# The counter of the site's visits (docs/ANALYTICS.md): the one small script that every public page loads (the game page and the Map Maker through the site's hooks); it sends a few beacons to the chat hub's door /hub/a and keeps nothing in the browser
-COPY web/analytics.js /usr/share/nginx/html/analytics.js
-# The modular web player page styles and scripts (viewport-locked stage under the shared lobby top bar, GPU detection, resolution scaling, fullscreen, leave-game modal, replay controller)
-COPY web/player.css /usr/share/nginx/html/player.css
-COPY web/player_init.js /usr/share/nginx/html/player_init.js
-COPY web/player_boot.js /usr/share/nginx/html/player_boot.js
-COPY web/player_viewport.js /usr/share/nginx/html/player_viewport.js
-COPY web/player_leave.js /usr/share/nginx/html/player_leave.js
-COPY web/player_replay.js /usr/share/nginx/html/player_replay.js
-COPY web/match_stats.css /usr/share/nginx/html/match_stats.css
-COPY web/replay_page.js /usr/share/nginx/html/replay_page.js
-COPY web/history_page.js /usr/share/nginx/html/history_page.js
-COPY web/match_stats.js /usr/share/nginx/html/match_stats.js
-COPY web/death_map.css /usr/share/nginx/html/death_map.css
-COPY web/death_map.js /usr/share/nginx/html/death_map.js
-COPY web/replay_activity.css /usr/share/nginx/html/replay_activity.css
-COPY web/replay_activity.js /usr/share/nginx/html/replay_activity.js
-COPY web/replay_plays.js /usr/share/nginx/html/replay_plays.js
-COPY web/replay_likes.js /usr/share/nginx/html/replay_likes.js
-COPY web/replay_stats.css /usr/share/nginx/html/replay_stats.css
-
-# The keys of the seats that this browser holds, read in one place for the front page's Rejoin strip and the game page's name step (rejoin_key.js)
-COPY web/rejoin_key.js /usr/share/nginx/html/rejoin_key.js
-# What the game page tells the chat hub about its visitor in a match, for the players list of Home (hub_here.js)
-COPY web/hub_here.js /usr/share/nginx/html/hub_here.js
-# The shapes of the picture, one table for the game page, the front page and the settings menu (docs/PLAY_PICTURE.md "Four shapes"; shapes.js)
-COPY web/shapes.js /usr/share/nginx/html/shapes.js
-# ... and the control that the game page and the settings menu choose a shape with (a button and a list made by the page: a native list does not open under the fullscreen mouse lock; shape_picker.js)
-COPY web/shape_picker.js /usr/share/nginx/html/shape_picker.js
-
-# The players' maps (docs/PLAY_MATCH_SETUP.md "Players' maps in the browser"): the game page fetches the map of a room or a recording from /maps/files/ (map_files.js)
-COPY web/map_files.js /usr/share/nginx/html/map_files.js
-
-# The countdown's Fullscreen button (docs/MATCH_COUNTDOWN.md): the game page lays it over the card that opens a match of two or more people (countdown_button.js)
-COPY web/countdown_button.js /usr/share/nginx/html/countdown_button.js
-# The alerts that need no permission (docs/HOME_SCREEN.md "Alerts"): the switches, the tab alert and the sound table that the front page and the game page share (alert_core.js; the front page's own part is in web/home/, copied whole below)
-COPY web/alert_core.js /usr/share/nginx/html/alert_core.js
-# The HUD's own Fullscreen button (docs/VIEW_AND_HUD.md): the page does the fullscreen when the game says that the click was on it (hud_fullscreen.js)
-COPY web/hud_fullscreen.js /usr/share/nginx/html/hud_fullscreen.js
-
-# The screen stays on while a match is played or a recording plays (docs/PLAY_IN_BROWSER.md "The screen stays on"): the game page asks the browser for a Screen Wake Lock (wake_lock.js)
-COPY web/wake_lock.js /usr/share/nginx/html/wake_lock.js
-
-# Every date and time that a page shows, in the visitor's own time zone on a 12-hour clock (docs/PLAY_IN_BROWSER.md "Dates and times"; local_time.js)
-COPY web/local_time.js /usr/share/nginx/html/local_time.js
-
-# The touch buttons for the game's hotkeys (docs/TOUCH.md "The hotkey buttons"): the game page makes them on a touch screen during a match (touch_keys.js, touch_keys.css)
-COPY web/touch_keys.js /usr/share/nginx/html/touch_keys.js
-COPY web/touch_keys.css /usr/share/nginx/html/touch_keys.css
-COPY web/gamepad_bridge.js /usr/share/nginx/html/gamepad_bridge.js
-
-# The settings menu (docs/GAME_MENU.md): the panel that Esc opens over the game, its script and its style, fetched by the game page once the game runs (game_menu.js, game_menu.css)
-COPY web/game_menu.js /usr/share/nginx/html/game_menu.js
-COPY web/game_menu.css /usr/share/nginx/html/game_menu.css
-
-# The map maker (docs/MAP_EDITOR.md): web/mapmaker.html as the builder stage stamped it (build id, site label), with its scripts and style in web/front/ (copied above) and the map core's module (lvl_core.js, lvl_core.wasm and lvl_core_api.js, copied above)
-COPY --from=builder /src/mapmaker.html /usr/share/nginx/html/mapmaker.html
-
-# The map maker's 100% original 3D graphics atlas (made by tools/map_atlas_3d.py from procedural 3D models & PBR terrain): served at /mapmaker_atlas_3d/
-COPY assets/ui_3d/mapmaker_atlas_3d/ /usr/share/nginx/html/mapmaker_atlas_3d/
-
-# The skills for a person's AI (made in the builder stage): served at /ai/skills/ (docker/nginx.conf)
-COPY --from=builder /src/ai_site/ai/ /usr/share/nginx/html/ai/
-
-# The Legal page (docs/PLAY_IN_BROWSER_HOME.md "The Legal page"): a page of its own in the changelog page's look, linked from the Menu of every page and from the footers; the builder stage stamped the version and the build into its bar
-COPY --from=builder /src/legal.html /usr/share/nginx/html/legal.html
-
-# The changelog page (built from CHANGELOG.md, linked from the game page); it is in the Classic look of the front page: it links
-# /front/classic.css, which the web/front/ copy above puts in the image
-COPY --from=builder /src/changelog/changelog.html /src/changelog/whats_new.json /usr/share/nginx/html/
-
-# The two files for search engines (docs/BUILD_AND_RUN_DOCKER.md "Search engines and share cards"): what a crawler may read, and the pages that it should list, made in the builder stage from the site's address; two exact locations of docker/nginx.conf serve them
-COPY --from=builder /src/robots.txt /src/sitemap.xml /usr/share/nginx/html/
-# The map pages have a sitemap of their own (robots.txt names it beside sitemap.xml: tools/seo_files.py), so that the two files above are what they were
-COPY --from=builder /src/sitemap-library.xml /usr/share/nginx/html/
-
-# The admin page (docs/MAP_SUBMISSIONS.md "The admin page"): the address /admin is typed, nothing links to it; its API and the logon are paths of docker/nginx.conf
-COPY --from=builder /src/web/admin.html /usr/share/nginx/html/admin.html
-COPY web/admin.css /usr/share/nginx/html/admin.css
-COPY web/admin_map_pick.js /usr/share/nginx/html/admin_map_pick.js
-COPY web/admin_bots.js /usr/share/nginx/html/admin_bots.js
-COPY web/admin_rooms.js /usr/share/nginx/html/admin_rooms.js
-COPY web/admin_analytics.js /usr/share/nginx/html/admin_analytics.js
-COPY web/admin_analytics.css /usr/share/nginx/html/admin_analytics.css
-COPY web/admin_discord.js /usr/share/nginx/html/admin_discord.js
-COPY web/admin_page.js /usr/share/nginx/html/admin_page.js
-
-# Copy custom Nginx configuration, and the list of the reverse proxies whose X-Forwarded-For is believed (the private addresses that a proxy connects from, docs/SERVER.md "Behind a reverse proxy"; the stack files
-# can mount a list of the operator's own in /etc/nginx/ants-trusted-proxies.d/, which replaces this one)
-COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
-COPY docker/trusted-proxies.conf /etc/nginx/ants-trusted-proxies/proxies.conf
-
-# The web server's logs (the access log and the error log of the requests: both name the visitor's address) are one file that nginx writes itself, in /var/log/ants/, and are kept for 14 days and then deleted: the server
-# runs through this script, which makes the folder (so that `nginx -t` in the image is `sh /etc/nginx/ants-web-log.sh nginx -t`), cuts and deletes the files and then becomes the server (docs/BUILD_AND_RUN.md
-# "The web server's logs"). The image's own entry point still starts nginx, so that what it does before nginx (nothing, for this image) is done as before.
-COPY docker/web-log.sh /etc/nginx/ants-web-log.sh
-
-# Point nginx's main error_log at stderr and disable the unused stock access_log so SIGUSR1 log rotation never tries to chown /var/log/nginx/{error,access}.log under cap_drop ALL without DAC_OVERRIDE.
-RUN sed -i 's|/var/log/nginx/error.log|stderr|; s|access_log  /var/log/nginx/access.log  main;|access_log  off;|' /etc/nginx/nginx.conf
+    done && \
+    sed -i 's|/var/log/nginx/error.log|stderr|; s|access_log  /var/log/nginx/access.log  main;|access_log  off;|' /etc/nginx/nginx.conf
 
 EXPOSE 80
 

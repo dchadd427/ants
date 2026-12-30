@@ -57,7 +57,11 @@ class ThePageAndTheImage(unittest.TestCase):
         self.assertLess(boot.index("AntsRematch.gamePage("), boot.index("antsSite.onPageStart("))
 
     def test_it_is_in_the_image_the_local_build_and_the_ci_list(self):
-        self.assertIn("COPY web/hub_here.js /usr/share/nginx/html/hub_here.js\n", read("Dockerfile"))
+        dockerfile = re.sub(r"\\\r?\n", " ", read("Dockerfile"))
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", dockerfile)
+        stage_part = dockerfile[dockerfile.index("AS web-stage"):dockerfile.index("AS runner")]
+        staged = [tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and cmd.strip().split()[-1] == "/src/web_stage/html/" for tok in cmd.strip().split()[2:-1]]
+        self.assertIn("/src/web/hub_here.js", staged)
         self.assertIn('cp -f "${SCRIPT_DIR}/web/hub_here.js" "${DIST_DIR}/"', read("scripts/build_site.sh"))
         self.assertIn(" rejoin_key.js hub_here.js death_map.js", read(".github", "workflows", "ci.yml"))
 

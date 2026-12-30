@@ -108,8 +108,8 @@
     {
       "id": "web_runner_copies_another_builder_output",
       "file": "Dockerfile",
-      "old": "COPY --from=builder /src/match.html /usr/share/nginx/html/match.html",
-      "new": "COPY --from=builder /src/match.html /usr/share/nginx/html/match.html\nCOPY --from=builder /src/VERSION /usr/share/nginx/html/VERSION",
+      "old": "COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/",
+      "new": "COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/\nCOPY --from=builder /src/VERSION /usr/share/nginx/html/VERSION",
       "test": "python3 tests/scripts/test_docker_layers.py",
       "expect": "test_the_runner_stage_copies_the_same_builder_outputs_and_runs_as_before"
     },

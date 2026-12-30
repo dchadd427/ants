@@ -99,13 +99,16 @@ class ThePage(unittest.TestCase):
 
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_image_carries_the_script_and_the_style(self):
-        dockerfile = read(os.path.join(REPO, "Dockerfile"))
+        dockerfile = re.sub(r"\\\r?\n", " ", read(os.path.join(REPO, "Dockerfile")))
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", dockerfile)
+        stage_part = dockerfile[dockerfile.index("AS web-stage"):dockerfile.index("AS runner")]
+        staged = [tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and cmd.strip().split()[-1] == "/src/web_stage/html/" for tok in cmd.strip().split()[2:-1]]
         ci = read(os.path.join(REPO, ".github", "workflows", "ci.yml"))
         match = re.search(r"ls -l ([^&]+)&& cmp index\.html play\.html", ci)
         self.assertIsNotNone(match, "the image file check in ci.yml")
         checked = match.group(1).split()
         for name in ("game_menu.js", "game_menu.css"):
-            self.assertIn("COPY web/%s /usr/share/nginx/html/%s" % (name, name), dockerfile)
+            self.assertIn("/src/web/" + name, staged)
             self.assertIn(name, checked)
 
 

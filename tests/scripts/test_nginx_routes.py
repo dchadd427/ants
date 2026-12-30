@@ -107,7 +107,12 @@ class TheFile(unittest.TestCase):
             html = read(os.path.join(REPO, "web", page))
             self.assertIn('href="/front/classic.css"', html)                                 # (the Classic look: the page links nothing else of the site, so it works without the game's files)
             self.assertNotRegex(html, r"\.wasm|index\.js")
-        self.assertIn("COPY web/404.html web/50x.html /usr/share/nginx/html/", dockerfile)
+        joined = re.sub(r"\\\r?\n", " ", dockerfile)
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", joined)
+        stage_part = joined[joined.index("AS web-stage"):joined.index("AS runner")]
+        staged = [tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and cmd.strip().split()[-1] == "/src/web_stage/html/" for tok in cmd.strip().split()[2:-1]]
+        for page in ("404.html", "50x.html"):
+            self.assertIn("/src/web/" + page, staged)
 
     def test_no_other_location_could_catch_the_front_page_or_the_old_address(self):
         locations = re.findall(r"^\s*location\s+(.*?)\s*\{", self.conf, re.M)

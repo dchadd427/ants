@@ -849,7 +849,12 @@ class DockerfileBuildsThePage(unittest.TestCase):
         self.assertEqual([l for l in self.lines if re.match(r"COPY\s+(--\S+\s+)*docs", l)], [])
 
     def test_the_runner_copies_the_page_and_the_data_file(self):
-        self.assertEqual([l for l in self.lines if l.startswith("COPY --from=builder /src/changelog/")], ["COPY --from=builder /src/changelog/changelog.html /src/changelog/whats_new.json /usr/share/nginx/html/"])
+        joined = re.sub(r"\\\r?\n", " ", read_text(os.path.join(REPO, "Dockerfile")))
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", joined)
+        stage_part = joined[joined.index("AS web-stage"):joined.index("AS runner")]
+        staged = [tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and cmd.strip().split()[-1] == "/src/web_stage/html/" for tok in cmd.strip().split()[2:-1]]
+        self.assertIn("/src/changelog/changelog.html", staged)
+        self.assertIn("/src/changelog/whats_new.json", staged)
 
 
 if __name__ == "__main__":

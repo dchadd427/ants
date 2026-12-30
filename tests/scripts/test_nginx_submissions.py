@@ -461,11 +461,16 @@ class TheText(unittest.TestCase):
             self.assertNotIn("ANTS_PUBLIC_URL", text, name)
         self.assertIn("4030", RAW)
         self.assertIn("--submit-any-interface", open(os.path.join(REPO, "Dockerfile.server"), encoding="utf-8").read())
-        dockerfile = open(os.path.join(REPO, "Dockerfile"), encoding="utf-8").read()
+        dockerfile = re.sub(r"\\\r?\n", " ", open(os.path.join(REPO, "Dockerfile"), encoding="utf-8").read())
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", dockerfile)
+        self.assertIn("COPY --from=web-stage /src/web_stage/etc_nginx/ /etc/nginx/", dockerfile)
+        stage_part = dockerfile[dockerfile.index("AS web-stage"):dockerfile.index("AS runner")]
+        staged = [tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and cmd.strip().split()[-1] == "/src/web_stage/html/" for tok in cmd.strip().split()[2:-1]]
         for name in ("admin.css", "admin_map_pick.js", "admin_bots.js", "admin_analytics.js", "admin_analytics.css", "admin_page.js"):
-            self.assertIn("COPY web/%s /usr/share/nginx/html/%s" % (name, name), dockerfile)
-        self.assertIn("COPY --from=builder /src/web/admin.html /usr/share/nginx/html/admin.html", dockerfile)           # (the page with the bar's stamps, as the builder made it)
-        self.assertIn("COPY docker/trusted-proxies.conf /etc/nginx/ants-trusted-proxies/proxies.conf", dockerfile)
+            self.assertIn("/src/web/" + name, staged)
+        self.assertIn("/src/web/admin.html", staged)           # (the page with the bar's stamps, as the builder made it)
+        self.assertIn("docker/trusted-proxies.conf", dockerfile)
+        self.assertIn("cp -a /src/docker_nginx/trusted-proxies.conf /src/web_stage/etc_nginx/ants-trusted-proxies/proxies.conf", dockerfile)
 
 
 @unittest.skipUnless(shutil.which("nginx"), "nginx is not installed: the blocks of docker/nginx.conf for the map submissions were NOT run (tests/scripts/test_nginx_submissions.py)")

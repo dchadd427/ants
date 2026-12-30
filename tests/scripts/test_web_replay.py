@@ -535,12 +535,16 @@ class TheFiles(unittest.TestCase):
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_image_the_ci_and_the_local_web_build_carry_the_files_of_the_replay_pages(self):
         dockerfile, ci = read("Dockerfile"), read(".github", "workflows", "ci.yml")
+        joined = re.sub(r"\\\r?\n", " ", dockerfile)
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", joined)
+        stage_part = joined[joined.index("AS web-stage"):joined.index("AS runner")]
+        staged = [tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and cmd.strip().split()[-1] == "/src/web_stage/html/" for tok in cmd.strip().split()[2:-1]]
         build = "".join(read("scripts", name) for name in sorted(os.listdir(os.path.join(REPO, "scripts"))) if re.fullmatch(r"build_[a-z]+\.sh", name))          # (the web build, and the script of a site's build beside it when the tree has one)
         for name in ("replay_page.js", "history_page.js", "match_stats.js", "death_map.js", "matches.css", "match_stats.css", "death_map.css", "replay_stats.css"):
-            self.assertIn("COPY web/%s " % name, dockerfile, name)
+            self.assertIn("/src/web/" + name, staged, name)
             self.assertIn(name, build, name)
         for name in ("matches", "match"):
-            self.assertRegex(dockerfile, r"COPY --from=builder /src/%s\.html [^\n]*%s\.html" % (name, name))
+            self.assertIn("/src/%s.html" % name, staged, name)
         self.assertIn("for PAGE in matches match legal; do", build)
         self.assertRegex(ci, r"ls -l index\.html play\.html lobby\.html matches\.html match\.html matches\.css history_page\.js replay_stats\.css replay_page\.js")
         self.assertIn("index.data match_stats.js match_stats.css countdown_button.js", ci)                 # (the stats sections of the match page are in the image too)

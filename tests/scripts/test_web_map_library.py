@@ -113,9 +113,15 @@ class TheFiles(unittest.TestCase):
         self.assertLess(steps.index(builder[0]), steps.index(sitemap[0]))
         self.assertIn("--pages /src/map_site/addresses.txt", sitemap[0].text)
         copies = [w for s in steps if s.op == "COPY" for w in s.words[:-1]]
-        for needed in ("web/map_pages.css", "web/map_library.js", "web/map_plays.js", "tools/map_pages.py", "tools/map_page_slugs.json", "tools/library_guard.py", "tools/seo_files.py", "Community-Maps/maps.json", "/src/sitemap-library.xml"):
+        for needed in ("tools/map_pages.py", "tools/map_page_slugs.json", "tools/library_guard.py", "tools/seo_files.py", "Community-Maps/maps.json"):
             self.assertIn(needed, copies, needed)
-        self.assertEqual(len([s for s in steps if s.op == "COPY" and s.words[-1] == "/etc/nginx/ants-map-pages/"]), 1)
+        stage_runs = [s.text for s in steps if s.op == "RUN" and "/src/web_stage/html/" in s.text]
+        self.assertEqual(len(stage_runs), 1)
+        staged = [tok for cmd in stage_runs[0].split("&&") if cmd.strip().startswith("cp -a ") for tok in cmd.strip().split()[2:-1]]
+        for needed in ("/src/web/map_pages.css", "/src/web/map_library.js", "/src/web/map_plays.js", "/src/sitemap-library.xml"):
+            self.assertIn(needed, staged, needed)
+        self.assertIn("cp -a /src/map_site/nginx/. /src/web_stage/etc_nginx/ants-map-pages/", stage_runs[0])
+        self.assertEqual(len([s for s in steps if s.op == "COPY" and s.flags.get("from") == "web-stage" and s.words == ["/src/web_stage/etc_nginx/", "/etc/nginx/"]]), 1)
         build = read("scripts/build_site.sh")
         self.assertLess(build.index("tools/map_pages.py"), build.index("tools/seo_files.py"))
         self.assertIn("--pages", build)

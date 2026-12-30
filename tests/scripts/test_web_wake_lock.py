@@ -108,10 +108,29 @@ def words_of(line):
 
 
 def image_holds(name):
-    """The bytes that the image has at /usr/share/nginx/html/<name> from the Dockerfile's COPY steps of web/ (replayed by tools/web_without_docker.py), or None."""
+    """The bytes that the image has at /usr/share/nginx/html/<name> from the Dockerfile's web staging (parsed by tools/web_without_docker.py), or None."""
     import web_without_docker as wd  # noqa: E402  (here and not at the top: only the site's tree has it)
     steps = wd.parse_dockerfile(read("Dockerfile"))
+    stage_names = {s.stage: s.words[2] for s in steps if s.op == "FROM" and len(s.words) >= 3 and s.words[1].upper() == "AS"}
     last = max(step.stage for step in steps)
+    has_runner_html = any(
+        s.stage == last and s.op == "COPY" and s.flags.get("from") == "web-stage" and s.words == ["/src/web_stage/html/", "/usr/share/nginx/html/"]
+        for s in steps
+    )
+    if has_runner_html:
+        for step in steps:
+            if stage_names.get(step.stage) == "web-stage" and step.op == "RUN":
+                for cmd in step.text.split("&&"):
+                    parts = cmd.strip().split()
+                    if len(parts) >= 4 and parts[:2] == ["cp", "-a"] and parts[-1] == "/src/web_stage/html/":
+                        for src in parts[2:-1]:
+                            if src == "/src/web/" + name or src == "/src/web/site/" + name:
+                                rel = src[len("/src/"):].split("/")
+                                full = os.path.join(REPO, *rel)
+                                if os.path.isfile(full):
+                                    with open(full, "rb") as f:
+                                        return f.read()
+        return None
     fs = tempfile.mkdtemp(prefix="ants_wake_lock_image.")
     try:
         replay = wd.Replay(steps, REPO, fs, {})

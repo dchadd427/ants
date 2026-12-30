@@ -88,7 +88,7 @@ class TheDockerfileIsRead(unittest.TestCase):
     def test_the_repositorys_dockerfile_is_read_to_the_end_and_no_step_is_lost(self):
         for op in ("FROM", "COPY", "RUN"):
             self.assertEqual(len([s for s in self.steps if s.op == op]), len(re.findall(r"^%s " % op, self.text, re.M)), op)
-        self.assertEqual([s.stage for s in self.steps if s.op == "FROM"], [0, 1, 2, 3, 4, 5, 6], "the two images of Emscripten (one for each processor), the warm stage, the builder, the 3D models' environment and stage, and the runner")
+        self.assertEqual([s.stage for s in self.steps if s.op == "FROM"], [0, 1, 2, 3, 4, 5, 6, 7], "the two images of Emscripten (one for each processor), the warm stage, the 3D models' environment and stage, the builder, web-stage, and the runner")
         self.assertEqual([s.op for s in self.steps if s.stage < 0], ["ARG"], "the one argument that stands before the first FROM")
         self.assertTrue(all(s.text.strip() for s in self.steps))
 

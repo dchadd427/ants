@@ -25,8 +25,8 @@ def read(*parts):
         return f.read()
 
 
-# Files that a page loads and that the web build makes (they are not in web/): name -> the line of the Dockerfile that copies it and the text of build_web.sh that copies it
-BUILT = {"lvl_core.js": ("COPY --from=builder /src/build_web/lvl_core/lvl_core.js ", "lvl_core/lvl_core.js")}
+# Files that a page loads and that the web build makes (they are not in web/): name -> the source path copied from builder and the text of build_web.sh that copies it
+BUILT = {"lvl_core.js": ("/src/build_web/lvl_core/lvl_core.js", "lvl_core/lvl_core.js")}
 
 
 def in_the_site_folder(ref):
@@ -87,20 +87,24 @@ class ThePagesAndTheImage(unittest.TestCase):
             self.assertIn(name, refs, name + " is loaded by no page: did the scan stop reading the pages?")
 
     def test_every_file_a_page_loads_is_a_file_of_web_and_is_copied_into_the_image(self):
+        joined = re.sub(r"\\\r?\n", " ", self.dockerfile)
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", joined)
+        stage_part = joined[joined.index("AS web-stage"):joined.index("AS runner")]
+        staged = {tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and "/src/web_stage/html/" in cmd.strip().split()[-1] for tok in cmd.strip().split()[2:-1]}
         for ref, pages in loaded_files().items():
             if ref in BUILT:
-                self.assertIn(BUILT[ref][0], self.dockerfile, "%s (loaded by %s) is made by the web build: the image must copy it" % (ref, ", ".join(pages)))
+                self.assertIn(BUILT[ref][0], staged, "%s (loaded by %s) is made by the web build: the image must copy it" % (ref, ", ".join(pages)))
                 continue
             if in_the_site_folder(ref):
-                self.assertRegex(self.dockerfile, r"(?m)^COPY web/site/%s /usr/share/nginx/html/%s$" % ((re.escape(ref),) * 2), ref + " (a file of the site's folder) is not copied into the image: add its COPY line")
+                self.assertIn("/src/web/site/" + ref, staged, ref + " (a file of the site's folder) is not copied into the image: add it to web-stage")
                 continue
             self.assertTrue(os.path.isfile(os.path.join(REPO, "web", ref)), "%s (loaded by %s) is not a file of web/" % (ref, ", ".join(pages)))
             if ref.startswith("front/"):
-                self.assertIn("COPY web/front/ ", self.dockerfile, ref)
+                self.assertIn("/src/web/front/.", staged, ref)
             elif re.match(r"^favicon\.[a-z]+$", ref):
-                self.assertIn("COPY web/favicon.* ", self.dockerfile, ref)
+                self.assertIn("/src/web/favicon.*", staged, ref)
             else:
-                self.assertRegex(self.dockerfile, r"(?m)^COPY web/%s " % re.escape(ref), "%s (loaded by %s) is not copied into the image: add a COPY line to the Dockerfile" % (ref, ", ".join(pages)))
+                self.assertIn("/src/web/" + ref, staged, "%s (loaded by %s) is not copied into the image: add it to web-stage in Dockerfile" % (ref, ", ".join(pages)))
 
     def test_the_ci_names_every_top_level_file_in_its_check_of_the_image_and_the_local_build_copies_it(self):
         for ref, pages in loaded_files().items():

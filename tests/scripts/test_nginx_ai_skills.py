@@ -68,7 +68,8 @@ class TheText(unittest.TestCase):
 
     def test_the_location_names_the_folder_that_the_image_carries_the_files_to(self):
         docker = stats.read("Dockerfile")
-        self.assertIn("COPY --from=builder /src/ai_site/ai/ /usr/share/nginx/html/ai/", docker)
+        self.assertIn("cp -a /src/ai_site/ai/. /src/web_stage/html/ai/", docker)
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", docker)
         self.assertIn("/usr/share/nginx/html/ai/skills/", stats.read("docker", "nginx.conf"))
 
 

@@ -72,8 +72,12 @@ class ThePages(unittest.TestCase):
 
     def test_the_image_and_the_local_build_ship_the_files(self):
         dockerfile, build = read("Dockerfile"), read("scripts/build_site.sh")
+        joined = re.sub(r"\\\r?\n", " ", dockerfile)
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", joined)
+        stage_part = joined[joined.index("AS web-stage"):joined.index("AS runner")]
+        staged = [tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and cmd.strip().split()[-1] == "/src/web_stage/html/" for tok in cmd.strip().split()[2:-1]]
         for name in ("analytics.js", "admin_analytics.js", "admin_analytics.css"):
-            self.assertIn("COPY web/%s /usr/share/nginx/html/%s" % (name, name), dockerfile)
+            self.assertIn("/src/web/" + name, staged)
             self.assertIn("web/%s" % name, build)
         self.assertIn("analytics.js", read(".github", "workflows", "ci.yml"), "the CI's list of the image's files")
 

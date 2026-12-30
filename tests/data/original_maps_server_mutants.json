@@ -7,20 +7,20 @@
     {
       "id": "originals_not_copied",
       "file": "Dockerfile",
-      "old": "COPY assets/maps/*.LVL /srv/community-maps/files/\n",
+      "old": "    cp -a /src/assets/maps/*.LVL /src/web_stage/srv_maps_files/ && \\\n",
       "new": ""
     },
     {
       "id": "only_one_original_copied",
       "file": "Dockerfile",
-      "old": "COPY assets/maps/*.LVL /srv/community-maps/files/",
-      "new": "COPY Original-Ants/Maps/TINY.LVL /srv/community-maps/files/"
+      "old": "cp -a /src/assets/maps/*.LVL /src/web_stage/srv_maps_files/",
+      "new": "cp -a /src/Original-Ants/Maps/TINY.LVL /src/web_stage/srv_maps_files/"
     },
     {
       "id": "originals_copied_to_another_folder",
       "file": "Dockerfile",
-      "old": "COPY assets/maps/*.LVL /srv/community-maps/files/",
-      "new": "COPY assets/maps/*.LVL /srv/original-maps/"
+      "old": "cp -a /src/assets/maps/*.LVL /src/web_stage/srv_maps_files/",
+      "new": "cp -a /src/assets/maps/*.LVL /srv/original-maps/"
     },
     {
       "id": "nginx_refuses_upper_case_ending",
@@ -31,14 +31,14 @@
     {
       "id": "player_map_clash_by_file_destination_copy",
       "file": "Dockerfile",
-      "old": "COPY assets/maps/*.LVL /srv/community-maps/files/\n",
-      "new": "COPY assets/maps/*.LVL /srv/community-maps/files/\nCOPY Community-Maps/Treasure\\ 2.lvl /srv/community-maps/files/tiny.lvl\n"
+      "old": "COPY --from=web-stage /src/web_stage/srv_maps_files/ /srv/community-maps/files/\n",
+      "new": "COPY --from=web-stage /src/web_stage/srv_maps_files/ /srv/community-maps/files/\nCOPY Community-Maps/Treasure\\ 2.lvl /srv/community-maps/files/tiny.lvl\n"
     },
     {
       "id": "player_map_clash_by_run_cp",
       "file": "Dockerfile",
-      "old": "COPY assets/maps/*.LVL /srv/community-maps/files/\n",
-      "new": "COPY assets/maps/*.LVL /srv/community-maps/files/\nRUN cp /srv/community-maps/files/TREASURE.LVL /srv/community-maps/files/Tiny.Lvl\n"
+      "old": "COPY --from=web-stage /src/web_stage/srv_maps_files/ /srv/community-maps/files/\n",
+      "new": "COPY --from=web-stage /src/web_stage/srv_maps_files/ /srv/community-maps/files/\nRUN cp /srv/community-maps/files/TREASURE.LVL /srv/community-maps/files/Tiny.Lvl\n"
     }
   ]
 }

@@ -395,7 +395,9 @@ class TheDaysAndTheWordsAreOne(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^KEEP_DAYS=(\d+)$", text), ["14"])
         dockerfile = read("Dockerfile")
         runner = dockerfile[dockerfile.index(" AS runner"):]
-        self.assertIn("COPY docker/web-log.sh /etc/nginx/ants-web-log.sh\n", runner)
+        self.assertIn("docker/web-log.sh", dockerfile)
+        self.assertIn("cp -a /src/docker_nginx/web-log.sh /src/web_stage/etc_nginx/ants-web-log.sh", dockerfile)
+        self.assertIn("COPY --from=web-stage /src/web_stage/etc_nginx/ /etc/nginx/\n", runner)
         self.assertEqual(re.findall(r"(?m)^CMD .*$", runner), ['CMD ["sh", "/etc/nginx/ants-web-log.sh", "/docker-entrypoint.sh", "nginx", "-g", "daemon off;"]'])
 
     def test_every_log_of_the_web_server_is_the_file_that_the_script_cuts_and_none_is_dockers_own_which_has_no_end(self):

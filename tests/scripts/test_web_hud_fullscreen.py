@@ -59,7 +59,11 @@ class ThePage(unittest.TestCase):
 
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_image_carries_the_script(self):
-        self.assertIn("COPY web/hud_fullscreen.js /usr/share/nginx/html/hud_fullscreen.js", read("Dockerfile"))
+        dockerfile = re.sub(r"\\\r?\n", " ", read("Dockerfile"))
+        self.assertIn("COPY --from=web-stage /src/web_stage/html/ /usr/share/nginx/html/", dockerfile)
+        stage_part = dockerfile[dockerfile.index("AS web-stage"):dockerfile.index("AS runner")]
+        staged = [tok for cmd in stage_part.split("&&") if cmd.strip().startswith("cp -a ") and cmd.strip().split()[-1] == "/src/web_stage/html/" for tok in cmd.strip().split()[2:-1]]
+        self.assertIn("/src/web/hud_fullscreen.js", staged)
         self.assertIn("hud_fullscreen.js wake_lock.js", read(".github", "workflows", "ci.yml"))
 
 

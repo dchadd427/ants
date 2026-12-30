@@ -4,7 +4,7 @@
     {
       "id": "image_lacks_the_table",
       "file": "Dockerfile",
-      "old": "COPY web/shapes.js /usr/share/nginx/html/shapes.js\n",
+      "old": "        /src/web/shapes.js \\\n",
       "new": "",
       "test": "python3 tests/scripts/test_web_shapes.py TheTwoTablesAgree NoCopyOfTheListIsLeft TheDropdownsAreTheTable ThePagesLoadTheTable TheTablesFunctions"
     }
