@@ -12,23 +12,41 @@ when the relay requires authentication. `ANTS_HUB_SMTP_PORT` defaults to 587
 with STARTTLS. Port 465 uses implicit TLS. `ANTS_HUB_SMTP_TLS` accepts `ssl` or
 `starttls` to override the port convention. Both modes verify the server certificate.
 With mail disabled, Discord sign-in remains available. Configure both Turnstile
-keys together. Registration and recovery check separate actions and the site's hostname.
+keys together. Registration, email linking and recovery each check their own action and the site's hostname.
 
 Users choose **Settings > Account > Linked Sign-In Methods** to link another
 method. Start from the profile you want to keep. An existing Discord profile
 retains its ID. Email-first accounts have their own numeric ID and a separate
 Discord mapping. The hub refuses to combine independently registered profiles.
 The OAuth state records the session that requested linking and the callback
-checks that it is still valid.
+checks that it is still valid. The account screen shows only a masked email address.
 
-The additive tables are `email_accounts`, `email_tokens` and `discord_links`.
+**Unlink** appears only when both email and Discord are verified. After inline
+confirmation, `POST /hub/auth/unlink-email` removes the email, password hash and
+tokens, or `POST /hub/auth/unlink-discord` removes Discord access and the cached
+picture. Each transaction checks that the other method still works. A Discord-first
+account can reconnect its original Discord identity from the signed-in account
+screen. Signing in separately with that identity starts a different account
+unless a ban or mute prevents it. Existing accounts cannot be merged.
+
+The additive tables are `email_accounts`, `email_tokens`, `discord_links` and
+`discord_unlinked`. The last table prevents an old Discord ID from implicitly
+signing in to a profile after unlinking.
 Only the normalized email, salted scrypt password hash, timestamps and internal
 account ID are stored for a local login. The hub stores a SHA-256 digest of each
 single-use token. Verification expires after 24 hours and reset after 30 minutes.
-The emailed link carries the token in its fragment. The page asks for confirmation
+Verification, linking and reset messages use branded `multipart/alternative`
+email with a plain-text link and an HTML button and copyable URL. The link
+carries the token in its fragment. The page asks for confirmation
 before submitting it, so a mail scanner fetching the page cannot consume the token.
-Password reset ends all web and desktop sessions. Forget me deletes the credentials,
-tokens and provider mapping along with the existing profile data.
+Password reset ends all web and desktop sessions.
+
+**Close & Delete Account** requires typing `DELETE` and, for a verified email,
+entering the current password. **Permanently Delete Account** submits to
+`POST /hub/auth/delete-account`, which uses the same irreversible cleanup as
+`POST /hub/forget`. It removes credentials, tokens, Discord mappings, active
+sessions, profile, nickname, clan tag, settings and messages. Bans and mutes
+remain in effect.
 
 
 ## Data

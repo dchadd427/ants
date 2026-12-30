@@ -582,7 +582,8 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                 ids = [int(r[0]) for r in cur.fetchall()]
                 cur.execute("DELETE FROM `email_accounts` WHERE `account` = %s", (account,))
                 cur.execute("DELETE FROM `email_tokens` WHERE `account` = %s", (account,))
-                cur.execute("DELETE FROM `discord_links` WHERE `account` = %s", (account,))
+                cur.execute("DELETE FROM `discord_links` WHERE `account` = %s OR `discord_id` = %s", (account, account))
+                cur.execute("DELETE FROM `discord_unlinked` WHERE `account` = %s OR `discord_id` = %s", (account, account))
                 cur.execute("DELETE FROM `sessions` WHERE `account` = %s", (account,))
                 cur.execute("DELETE FROM `profiles` WHERE `account` = %s", (account,))
                 cur.execute("DELETE FROM `pictures` WHERE `ref` = %s AND `show` != %s", (ref, SHOW_BLOCKED))

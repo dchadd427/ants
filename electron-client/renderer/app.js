@@ -1389,7 +1389,7 @@
         requestDeleteMessage: (line) => {
           if (!line || !Number.isInteger(line.id) || line.id <= 0) return false;
           if (!state.wsAuthenticated) {
-            showToast('Sign in with Discord to moderate chat.', true);
+            showToast('Sign in to moderate chat.', true);
             return false;
           }
           const ok = sendHubWsFrame({ t: 'say', text: `/del ${line.id}` });
@@ -7855,7 +7855,7 @@
       case 'quota': return 'You reached your hourly or daily chat limit.';
       case 'muted': return 'You are currently muted in global chat.';
       case 'banned': return 'Your access to Ants & Uncles has been suspended.';
-      case 'young': return 'Your Discord account must be at least 7 days old to chat.';
+      case 'young': return 'Your account must be at least 7 days old to chat.';
       case 'long': return 'That message is too long.';
       case 'empty': return 'Cannot send an empty message.';
       case 'img': return 'You cannot post images in global chat right now.';

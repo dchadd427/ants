@@ -1,150 +1,703 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Account · Ants &amp; Uncles</title>
 <style>
-  * { box-sizing:border-box }
-  body { color-scheme:dark; margin:0; background:#0c121a; color:#eef3f8; font:16px/1.5 system-ui;
-         display:grid; min-height:100dvh; place-items:center; padding:12px }
-  main { background:#15202c; border:1px solid #314355; border-radius:20px; width:min(100%,410px); padding:clamp(16px,5vw,32px) }
-  small { color:#f0bc56; text-transform:uppercase; letter-spacing:2px; font-weight:700 }
-  h1 { font-size:26px; margin:.35em 0 .8em }
-  button,input { display:block; font:inherit; color:inherit; width:100%; border-radius:9px; padding:11px; margin:6px 0 14px }
-  input { border:1px solid #506276; background:#0c121a }
-  button { cursor:pointer; font-weight:650; border:0; background:#33475b }
-  button:disabled { opacity:.65; cursor:wait }
-  #discord { background:#4955cc }
-  #submit { background:#f0bc56; color:#191507 }
-  #forgot { background:transparent; color:#cadcf3; font-size:14px; margin:0 }
-  [hidden] { display:none }
-  p { color:#c8d7e8; margin:.6em 0 }
+  :root {
+    color-scheme: dark;
+    --gold: #f0bc56;
+    --muted: #a8b9cd;
+    --line: rgba(154, 176, 194, 0.24);
+    --green: #75dfab;
+    --red: #ff9b91;
+  }
+  * { box-sizing: border-box }
+  [hidden] { display: none !important }
+  .sr-icons { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none }
+  #message:empty, .helper:empty { display: none }
+  body {
+    margin: 0;
+    padding: 16px;
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: flex;
+    color: #eef3f7;
+    font: 14px/1.45 system-ui, sans-serif;
+    background:
+      radial-gradient(ellipse at 50% 0%, rgba(240, 188, 86, 0.09), transparent 52%),
+      radial-gradient(ellipse at 0% 28%, rgba(200, 82, 36, 0.16), transparent 53%),
+      radial-gradient(ellipse at 100% 85%, rgba(22, 138, 74, 0.14), transparent 54%),
+      linear-gradient(#070b10, #0b121b);
+    background-attachment: fixed;
+  }
+  main {
+    width: min(100%, 440px);
+    min-width: 0;
+    margin: auto;
+    padding: 26px clamp(18px, 6vw, 32px) 30px;
+    border-radius: 16px;
+    border: 1px solid rgba(240, 188, 86, 0.34);
+    border-top: 2px solid #f0bc56;
+    background: radial-gradient(ellipse 260px 130px at 50% 0%, rgba(240, 188, 86, 0.13), transparent 75%),
+                linear-gradient(165deg, #141d2b 0%, #0d141e 58%, #0a1018 100%);
+    box-shadow: 0 28px 86px #000b, 0 8px 22px #0005, inset 0 1px #fff1;
+  }
+  header { text-align: center; margin-bottom: 22px; overflow-wrap: anywhere }
+  .crest { color: var(--gold); display: flex; align-items: center; justify-content: center; gap: 14px }
+  .crest svg { width: 48px; height: 56px; filter: drop-shadow(0 4px 12px #f0bc5659) }
+  .crest::before, .crest::after {
+    content: ""; width: 58px; height: 1px; background: linear-gradient(90deg, transparent, #f0bc5680);
+  }
+  .crest::after { transform: rotate(180deg) }
+  .brand { margin: 8px 0 5px; color: var(--gold); font-size: 11px; font-weight: 800; letter-spacing: .21em }
+  h1 { margin: 0; font-size: clamp(24px, 6vw, 28px); line-height: 1.25; letter-spacing: -.025em; font-weight: 800 }
+  p { margin: 0; color: var(--muted) }
+  #subtitle { margin-top: 5px }
+  button, input { font: inherit; border: 1px solid var(--line); color: inherit; border-radius: 9px }
+  button {
+    display: inline-flex; justify-content: center; align-items: center; gap: 10px;
+    padding: 0 14px; min-height: 40px; background: #202c3c; font-weight: 650; cursor: pointer;
+    transition: background .16s, color .16s, box-shadow .16s, transform .16s;
+  }
+  button:disabled { cursor: default; opacity: .55 }
+  button:hover:enabled { background-color: #2b394b }
+  button:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px }
+  button svg, .field svg, .method h2 svg { width: 20px; height: 20px; flex: none }
+  .tabs {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 20px; padding: 4px;
+    border: 1px solid #293648; border-radius: 12px; background: #080d14; box-shadow: inset 0 2px 5px #0005;
+  }
+  .tabs button { padding: 0 4px; min-height: 37px; background: transparent; border-color: transparent; color: var(--muted) }
+  .tabs button[aria-selected="true"] {
+    background: linear-gradient(#493820, #362916); color: #ffd984; border-color: #f0bc5670;
+    box-shadow: inset 0 1px #ffdd9414, 0 2px 4px #0005;
+  }
+  form { display: grid; gap: 16px; min-width: 0 }
+  label, .label-row { display: block; font-size: 14px; font-weight: 650; margin-bottom: 7px }
+  .label-row { display: flex; align-items: center; justify-content: space-between; gap: 4px }
+  .label-row label { margin: 0 }
+  .link, .link:hover:enabled { min-height: 0; padding: 0; border: 0; color: var(--gold); background: none; font-size: 13px }
+  .link:hover:enabled { color: #ffda8a; text-decoration: underline }
+  #back { display: flex; margin: 20px auto 0; min-height: 24px }
+  .field { position: relative; display: flex; align-items: center }
+  .field > svg { position: absolute; left: 14px; color: #899db4; pointer-events: none; width: 18px }
+  .field:focus-within > svg { color: var(--gold) }
+  input {
+    background: #080d14; border: 1px solid rgba(154, 176, 194, 0.24);
+    width: 100%; min-width: 0; height: 46px; padding: 0 13px; font-size: 16px;
+    transition: border-color .16s, box-shadow .16s;
+  }
+  .field input { padding: 0 44px 0 42px }
+  #email { padding-right: 12px }
+  input::placeholder { font-size: 14px; color: #8596aa; opacity: 1 }
+  input[aria-invalid="true"] { border-color: #db7267 }
+  input:focus { outline: none; border-color: #f0bc56; box-shadow: 0 0 0 3px rgba(240, 188, 86, 0.22) }
+  .toggle { position: absolute; right: 3px; width: 40px; padding: 0; background: transparent; border: none; color: #adbed1 }
+  .toggle[aria-pressed="false"] .eye-off, .toggle[aria-pressed="true"] .eye { display: none }
+  .helper { margin-top: 5px; color: var(--red); font-size: 13px }
+  #pw-strength { margin-top: 9px; font-size: 12px; color: var(--muted) }
+  .strength-row, .requirement { display: flex; align-items: center; gap: 6px }
+  .strength-row { justify-content: space-between }
+  .requirement::before { content: ""; width: 10px; height: 10px; border-radius: 50%; border: 1px solid }
+  .requirement.met { color: var(--green) }
+  .requirement.met::before { border: solid currentColor; border-width: 0 2px 2px 0; border-radius: 0; width: 5px; transform: rotate(45deg) translateY(-1px) }
+  .meter { display: flex; gap: 4px; margin-top: 6px }
+  .meter span { height: 4px; border-radius: 3px; flex: 1; background: #2b394b }
+  .meter .filled { background: var(--strength) }
+  #strength-label { color: var(--strength); font-weight: 650 }
+  #widget { display: grid; justify-items: center; min-width: 0 }
+  #widget > div { width: 100% }
+  .primary, #discord, .destructive {
+    width: 100%; min-height: 46px; font-size: 15px; font-weight: 700; text-align: center;
+  }
+  .primary { background: linear-gradient(180deg, #f6ca6e 0%, #e5ab3e 100%); color: #181205; border-color: #f9cb70; box-shadow: 0 3px 10px #0003 }
+  .primary:enabled:hover { box-shadow: 0 4px 20px #efb84b40; transform: translateY(-1px) }
+  #discord { background: linear-gradient(180deg, #6b76ff 0%, #5865f2 100%); border: 1px solid rgba(138, 148, 255, 0.55); color: white }
+  #discord:enabled:hover { transform: translateY(-1px); box-shadow: 0 4px 20px #5865f24d }
+  #discord svg { width: 22px; height: 22px }
+  .divider { display: flex; align-items: center; gap: 14px; margin: 16px 0; color: var(--muted); font-size: 13px }
+  hr { margin: 0; flex: 1; border: none; border-top: 1px solid var(--line) }
+  #message { margin-top: 15px; border: 1px solid; padding: 11px 13px; border-radius: 9px; font-size: 13px; overflow-wrap: anywhere }
+  #message.is-error, .danger { color: var(--red); background: #c8493614; border-color: #df675951 }
+  #message.is-success { color: var(--green); background: #168a4a24; border-color: #3cba7959 }
+  #message.is-info { color: #ffda8a; background: #f0bc5612; border-color: #f0bc5640 }
+  [aria-busy="true"] button:disabled { cursor: wait }
+  .loading::before {
+    content: ""; width: 13px; height: 13px; border-radius: 50%;
+    border: 2px solid; border-right-color: transparent; animation: spin .7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg) } }
+  #methods { display: grid; gap: 12px }
+  .method { border: 1px solid var(--line); padding: 14px; border-radius: 12px; background: #131e2b }
+  .method h2 { display: flex; gap: 9px; align-items: center; margin: 0; font-size: 16px }
+  .method h2 svg { color: var(--gold); fill: currentColor }
+  #discord-card h2 svg { color: #9faaff }
+  .badge { margin-left: auto; font-size: 12px; font-weight: 650; border-radius: 20px; padding: 4px 9px; background: #9ab0c21f; color: var(--muted) }
+  .linked { background: #168a4a30; color: var(--green) }
+  .method p { margin-top: 8px; font-size: 13px; overflow-wrap: anywhere }
+  .method > button, .method form, .confirm-bar { margin-top: 12px }
+  .method .unlink { font-size: 13px; min-height: 34px }
+  .confirm-bar { border-top: 1px solid var(--line) }
+  .confirm-bar button { margin: 10px 6px 0 0; font-size: 13px; padding: 0 12px; min-height: 34px }
+  .confirm-bar .confirm { background: #9c2f31; border-color: #df675980; color: #fff }
+  .confirm-bar .confirm:enabled:hover { background: #b53536 }
+  #danger-zone { margin-top: 20px; border-top: 1px solid #d85a4f52; padding-top: 18px }
+  .danger { width: 100% }
+  .danger:enabled:hover { background: #c8493633 }
+  #delete-form { margin-top: 14px; font-size: 13px; gap: 12px }
+  #delete-form p { color: #e2c0be }
+  .destructive { background: #b53536; border-color: #e16b65; color: white }
+  .destructive:enabled:hover { background: #ce3e3b }
+  @media (max-width: 400px), (max-height: 660px) {
+    body { padding: 10px }
+    main { padding: 18px 16px 20px }
+    header { margin-bottom: 16px }
+    .crest svg { width: 38px; height: 44px }
+    .method { padding: 12px }
+    .tabs { margin-bottom: 16px }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; animation: none !important }
+  }
 </style>
+</head>
+<body>
+<svg class="sr-icons" aria-hidden="true" focusable="false">
+  <defs>
+    <g id="mail-icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+      <rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 6 9 7 9-7"/>
+    </g>
+    <g id="lock-icon" fill="none" stroke="currentColor" stroke-width="1.8">
+      <rect x="4.5" y="10" width="15" height="11" rx="2.5"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 14v3"/>
+    </g>
+    <g id="eye-icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>
+    </g>
+    <path id="eye-off-icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+          d="M3 3l18 18M9.5 5.3A10 10 0 0 1 12 5c6.5 0 10 7 10 7a19 19 0 0 1-3 4M6 7a18 18 0 0 0-4 5s3.5 7 10 7q2.7 0 5-1.4M9.9 9.9a3 3 0 0 0 4.2 4.2"/>
+    <path id="discord-icon" d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.028C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.11 13.11 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.291a.074.074 0 0 1 .078-.01c3.928 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .079.01c.12.099.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.029zM8.02 15.33c-1.183 0-2.157-1.086-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.086-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
+  </defs>
+</svg>
 <main>
-  <small>Ants &amp; Uncles</small>
-  <h1 id="title">Sign in</h1>
-  <p id="methods"></p>
-  <button id="discord" hidden>Continue with Discord</button>
-  <form id="form" hidden>
-    <label id="address">Email<input id="email" type="email" autocomplete="email" maxlength="254" required></label>
-    <label id="secret">Password<input id="password" type="password" minlength="10" maxlength="256" required placeholder="At least 10 characters"></label>
-    <div id="widget"></div>
-    <button id="submit">Sign in with Email</button>
+  <header>
+    <div class="crest" aria-hidden="true">
+    <svg viewBox="0 0 48 56" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path class="gw-shield" d="M24 3L6 10.5V25.5C6 38.4 13.7 48.9 24 53C34.3 48.9 42 38.4 42 25.5V10.5L24 3Z" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" />
+      <circle cx="24" cy="18.5" r="3.4" fill="currentColor" />
+      <ellipse cx="24" cy="26.2" rx="3.1" ry="4.1" fill="currentColor" />
+      <ellipse cx="24" cy="36.2" rx="4.6" ry="6.2" fill="currentColor" />
+      <path d="M21.8 15.8L18.2 11.4M26.2 15.8L29.8 11.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+      <path d="M21.2 23.6L14.8 20.6M26.8 23.6L33.2 20.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+      <path d="M21 26.8L13.8 27.6M27 26.8L34.2 27.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+      <path d="M21.4 30.2L15.2 35.4M26.6 30.2L32.8 35.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+    </svg>
+    </div>
+    <p class="brand">ANTS &amp; UNCLES</p>
+    <h1 id="title">Account</h1>
+    <p id="subtitle"></p>
+  </header>
+
+  <div id="tabs" class="tabs" role="tablist" aria-label="Account access" hidden>
+    <button id="tab-login" role="tab" aria-controls="form" aria-selected="true" type="button">Sign In</button>
+    <button id="tab-register" role="tab" aria-controls="form" aria-selected="false" type="button">Create Account</button>
+  </div>
+  <section id="account-panel" aria-label="Linked sign-in methods" hidden>
+    <div id="methods">
+      <section class="method" id="email-card">
+        <h2><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#mail-icon"/></svg>Email<span class="badge"></span></h2>
+        <p id="email-hint" hidden></p>
+        <p class="note" hidden>Primary sign-in method. Link Discord first to unlink email.</p>
+        <button type="button" class="unlink" id="unlink-email" hidden>Unlink Email</button>
+        <div class="confirm-bar" hidden>
+          <p>Remove your email and password and sign in only with Discord?</p>
+          <button type="button" class="confirm">Confirm Unlink</button>
+          <button type="button" class="cancel">Cancel</button>
+        </div>
+      </section>
+      <section class="method" id="discord-card">
+        <h2><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#discord-icon"/></svg>Discord<span class="badge"></span></h2>
+        <p class="note" hidden>Primary sign-in method. Link an email first to unlink Discord.</p>
+        <button type="button" class="unlink" id="unlink-discord" hidden>Unlink Discord</button>
+        <div class="confirm-bar" hidden>
+          <p>Unlink Discord and sign in only with your email and password?</p>
+          <button type="button" class="confirm">Confirm Unlink</button>
+          <button type="button" class="cancel">Cancel</button>
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <form id="form" novalidate hidden>
+    <div id="address">
+      <label for="email">Email</label>
+      <div class="field">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#mail-icon"/></svg>
+        <input id="email" name="email" type="email" autocomplete="email" maxlength="254" required
+               placeholder="you@example.com" aria-describedby="email-error">
+      </div>
+      <p class="helper" id="email-error" aria-live="polite"></p>
+    </div>
+    <div id="secret">
+      <div class="label-row">
+        <label for="password" id="password-label">Password</label>
+        <button id="forgot" class="link" type="button" hidden>Forgot password?</button>
+      </div>
+      <div class="field">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#lock-icon"/></svg>
+        <input id="password" name="password" type="password" autocomplete="current-password" minlength="10" maxlength="256"
+               required placeholder="Enter your password" aria-describedby="password-error pw-strength">
+        <button id="toggle-password" class="toggle" type="button" aria-label="Show password" aria-pressed="false" aria-controls="password">
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="eye"><use href="#eye-icon"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="eye-off"><use href="#eye-off-icon"/></svg>
+        </button>
+      </div>
+      <p class="helper" id="password-error" aria-live="polite"></p>
+      <div id="pw-strength" hidden>
+        <div class="strength-row">
+          <span id="requirement" class="requirement">10+ characters</span>
+          <span id="strength-label" aria-live="polite"></span>
+        </div>
+        <div class="meter" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+      </div>
+    </div>
+    <div id="widget" hidden></div>
+    <button id="submit" class="primary" type="submit">Sign In with Email</button>
   </form>
-  <button id="switch" hidden>Create Account with Email</button>
-  <button id="forgot" hidden>Forgot password?</button>
-  <p role="status" id="message">Loading…</p>
+  <p id="message" class="is-info" role="status" aria-live="polite">Loading…</p>
+  <div id="or-divider" class="divider" hidden>
+    <hr aria-hidden="true"><span>or</span><hr aria-hidden="true">
+  </div>
+  <button id="discord" type="button" hidden>
+    <svg class="gw-discord-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#discord-icon"/></svg>
+    <span>Continue with Discord</span>
+  </button>
+  <button id="back" class="link" type="button" hidden>Back to sign in</button>
+
+  <section id="danger-zone" aria-label="Delete account" hidden>
+    <button id="close-account" class="danger" type="button" aria-expanded="false" aria-controls="delete-form">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+        <path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/>
+      </svg>
+      Close &amp; Delete Account
+    </button>
+    <form id="delete-form" hidden>
+      <p><strong>This is permanent and cannot be undone.</strong> You’ll be signed out on all devices. We’ll erase your email address, password hash, verification and reset tokens, Discord link, active sessions, profile, nickname, clan tag, settings and chat messages.</p>
+      <div id="current-secret">
+        <label for="current-password">Current Password</label>
+        <div class="field">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#lock-icon"/></svg>
+          <input id="current-password" type="password" autocomplete="current-password" maxlength="256" required>
+          <button id="toggle-current-password" class="toggle" type="button" aria-label="Show password" aria-pressed="false" aria-controls="current-password">
+            <svg viewBox="0 0 24 24" class="eye" aria-hidden="true"><use href="#eye-icon"/></svg>
+            <svg viewBox="0 0 24 24" class="eye-off" aria-hidden="true"><use href="#eye-off-icon"/></svg>
+          </button>
+        </div>
+      </div>
+      <div>
+        <label for="confirmation">Type <strong>DELETE</strong> to confirm</label>
+        <input id="confirmation" autocomplete="off" spellcheck="false" required>
+      </div>
+      <button id="delete-account" class="destructive" type="submit" disabled>Permanently Delete Account</button>
+      <button type="button" id="cancel-delete">Cancel</button>
+    </form>
+  </section>
+  <button id="finish" class="primary" type="button" hidden>Close window</button>
 </main>
 <script nonce="@NONCE@">
 'use strict';
 const el = id => document.getElementById(id);
-const next = new URLSearchParams(location.search).get('next') === 'popup' ? 'popup' : 'home';
+const popup = new URLSearchParams(location.search).get('next') === 'popup';
+const next = popup ? 'popup' : 'home';
 const fragment = new URLSearchParams(location.hash.slice(1));
 history.replaceState(null, '', location.pathname + location.search);
-let config, action, widget, challenge = '';
-const labels = {
-  login: 'Sign in with Email', register: 'Create Account with Email',
-  'link-email': 'Link Email', 'forgot-password': 'Send reset link',
-  'reset-password': 'Save new password', 'verify-email': 'Verify email and sign in'
+
+const screens = {
+  login: ['Welcome back', 'Sign in to chat and sync your settings.', 'Sign In with Email'],
+  register: ['Create account', 'Choose how you’d like to sign in.', 'Create Account with Email'],
+  'forgot-password': ['Forgot password?', 'Enter your email to get a password reset link.', 'Send Reset Link'],
+  'reset-password': ['Reset password', 'Choose a new password for your account.', 'Save New Password'],
+  'verify-email': ['Verify email', 'Continue only if you requested this account or email link.', 'Verify Email & Sign In'],
+  'link-email': ['Manage account', '', 'Link Email']
 };
-function show(mode) {
-  action = mode;
-  const linking = mode === 'link-email';
-  const verifying = mode === 'verify-email';
-  const reset = mode === 'reset-password';
-  const forgot = mode === 'forgot-password';
-  const login = mode === 'login';
-  el('title').textContent = linking ? 'Linked Sign-In Methods' : login ? 'Sign in' : labels[mode];
-  el('methods').textContent = linking ? ['Email', 'Discord'].map(name =>
-    name + (config.methods[name.toLowerCase()] ? ' linked' : ' unlinked')).join(' · ') : '';
-  el('discord').hidden = !config.discord || !(login || (linking && !config.methods.discord));
-  el('discord').textContent = linking ? 'Link Discord' : 'Continue with Discord';
-  el('address').hidden = el('email').disabled = verifying || reset;
-  el('secret').hidden = el('password').disabled = verifying || forgot;
-  el('password').autocomplete = login ? 'current-password' : 'new-password';
-  el('password').value = '';
-  el('form').hidden = linking && (config.methods.email || !config.mail);
-  el('submit').textContent = labels[mode];
-  el('switch').hidden = linking || !config.mail || verifying || reset;
-  el('switch').textContent = login ? labels.register : 'Back to sign in';
-  el('forgot').hidden = !login || !config.mail;
-  el('message').textContent = verifying ? 'Continue only if you requested this account or link.' : '';
+const errors = {
+  credentials: 'Check your email and password.', email: 'Enter a valid email address.',
+  token: 'This link is invalid or expired. Request a new link and try again.',
+  login: 'Your session has expired. Sign in again to continue.',
+  challenge: 'Complete verification and try again.', challenge_unavailable: 'Verification is unavailable. Try again later.',
+  rate: 'Too many attempts. Try again later.', mail: 'Email is unavailable. Try again later.',
+  not_linked: 'This method is no longer linked.', last_method: 'Link another sign-in method first.',
+  confirm: 'Type DELETE to confirm.', discord: 'Discord linking is unavailable.'
+};
+let config, action, widget, challenge = '', busy = false;
+const form = el('form');
+const email = el('email');
+const password = el('password');
+const current = el('current-password');
+const discord = el('discord');
+const message = el('message');
+const danger = el('danger-zone');
+const deleteForm = el('delete-form');
+
+function status(text = '', kind = 'info') {
+  message.className = 'is-' + kind;
+  message.textContent = text;
+  if (text) message.scrollIntoView({block: 'nearest'});
+}
+
+function reveal(button, visible) {
+  el(button.getAttribute('aria-controls')).type = visible ? 'text' : 'password';
+  button.setAttribute('aria-pressed', String(visible));
+  button.setAttribute('aria-label', visible ? 'Hide password' : 'Show password');
+}
+for (const toggle of document.querySelectorAll('.toggle')) {
+  toggle.addEventListener('click', () => reveal(toggle, toggle.getAttribute('aria-pressed') !== 'true'));
+}
+
+function strength() {
+  const value = password.value;
+  const length = Array.from(value).length;
+  const variety = [/[a-z]/, /[A-Z]/, /\d/, /[^a-zA-Z0-9]/].filter(re => re.test(value)).length;
+  const score = !length ? 0 : length < 10 || new Set(value).size < 4 ? 1
+    : Math.min(4, 1 + Number(length >= 12) + Number(length >= 16) + Number(variety >= 3));
+  el('requirement').classList.toggle('met', length >= 10);
+  el('strength-label').textContent = ['', 'Weak', 'Fair', 'Good', 'Strong'][score];
+  el('pw-strength').style.setProperty('--strength', ['inherit', 'var(--red)', 'var(--gold)', '#86cfff', 'var(--green)'][score]);
+  document.querySelectorAll('.meter span').forEach((bar, i) => bar.classList.toggle('filled', i < score));
+}
+
+function validate(input) {
+  let error = '';
+  if (!input.disabled) {
+    if (input === email) {
+      const address = email.value.trim();
+      const pattern = /^[a-z0-9_+%-]+(?:\.[a-z0-9_+%-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+      if (!pattern.test(address) || address.indexOf('@') > 64) error = 'Enter a valid email address.';
+    } else if (Array.from(password.value).length < 10) {
+      error = 'Use at least 10 characters.';
+    }
+  }
+  input.setAttribute('aria-invalid', String(!!error));
+  el(input.id + '-error').textContent = error;
+  return !error;
+}
+for (const input of [email, password]) {
+  input.addEventListener('blur', () => validate(input));
+  input.addEventListener('input', () => {
+    if (input.getAttribute('aria-invalid') === 'true') validate(input);
+  });
+}
+password.addEventListener('input', strength);
+
+function renderChallenge() {
+  if (el('widget').hidden || !window.turnstile || widget !== undefined) return;
+  widget = window.turnstile.render('#widget', {
+    sitekey: config.site, action, theme: 'dark',
+    size: el('widget').clientWidth < 300 ? 'compact' : 'flexible',
+    callback: value => { challenge = value; },
+    'expired-callback': () => { challenge = ''; },
+    'error-callback': () => { challenge = ''; status(errors.challenge_unavailable, 'error'); }
+  });
+}
+
+function resetChallenge() {
   challenge = '';
   if (widget !== undefined) window.turnstile.remove(widget);
   widget = undefined;
-  if (config.site && (forgot || mode === 'register')) {
-    if (!window.turnstile) {
-      el('message').textContent = 'Waiting for verification…';
-      return;
-    }
-    widget = window.turnstile.render('#widget', {
-      sitekey:config.site, action:mode, size:'flexible',
-      callback: value => { challenge = value; },
-      'expired-callback': () => { challenge = ''; }
-    });
+  el('widget').hidden = !config.site || form.hidden || !['register', 'forgot-password', 'link-email'].includes(action);
+  renderChallenge();
+}
+
+const cards = [el('email-card'), el('discord-card')];
+function canUnlink() {
+  return config.methods?.email === true && config.methods?.discord === true;
+}
+function confirmUnlink(selected) {
+  for (const card of cards) {
+    const open = card === selected && canUnlink();
+    card.querySelector('.confirm-bar').hidden = !open;
+    card.querySelector('.unlink').hidden = open || !canUnlink();
+    if (open) card.querySelector('.cancel').focus();
   }
 }
-async function send(mode) {
-  el('message').textContent = 'Please wait…';
-  el('submit').disabled = el('discord').disabled = true;
+
+function updateDeleteButton() {
+  el('delete-account').disabled = busy || el('confirmation').value !== 'DELETE' || (!current.disabled && !current.value);
+}
+function expandDelete(open) {
+  deleteForm.reset();
+  reveal(el('toggle-current-password'), false);
+  deleteForm.hidden = !open;
+  el('close-account').setAttribute('aria-expanded', String(open));
+  updateDeleteButton();
+  status();
+  if (open) {
+    confirmUnlink(null);
+    deleteForm.append(message);
+    (current.disabled ? el('confirmation') : current).focus();
+    danger.scrollIntoView({block: 'nearest'});
+  } else {
+    el('or-divider').before(message);
+  }
+}
+
+function accountPanel() {
+  const {name, emailHint} = config.account || {};
+  el('subtitle').textContent = [name && 'Signed in as ' + name, emailHint].filter(Boolean).join(' · ');
+  el('email-hint').hidden = !config.methods.email || !emailHint;
+  el('email-hint').textContent = emailHint || '';
+  current.disabled = el('current-secret').hidden = !config.methods.email;
+  for (const card of cards) {
+    const linked = config.methods[card === el('email-card') ? 'email' : 'discord'];
+    const badge = card.querySelector('.badge');
+    badge.classList.toggle('linked', linked);
+    badge.textContent = linked ? 'Linked' : 'Not linked';
+    card.querySelector('.note').hidden = !linked || canUnlink();
+  }
+  confirmUnlink(null);
+  el('email-card').append(form);
+  el('discord-card').append(discord);
+}
+
+function show(mode) {
+  action = mode;
+  const login = mode === 'login';
+  const entry = login || mode === 'register';
+  const manage = mode === 'link-email';
+  const verify = mode === 'verify-email';
+  const reset = mode === 'reset-password';
+  const forgot = mode === 'forgot-password';
+  const [title, subtitle, label] = screens[mode];
+  el('title').textContent = title;
+  el('subtitle').textContent = subtitle;
+  el('submit').textContent = label;
+  el('tabs').hidden = !entry || !config.mail;
+  for (const tab of el('tabs').children) {
+    const selected = tab.id === 'tab-' + mode;
+    tab.setAttribute('aria-selected', String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+  }
+  el('account-panel').hidden = danger.hidden = !manage;
+  expandDelete(false);
+  if (manage) accountPanel();
+  else {
+    message.before(form);
+    el('or-divider').after(discord);
+  }
+  form.hidden = manage ? config.methods.email || !config.mail : entry && !config.mail;
+  discord.hidden = !config.discord || !(entry || (manage && !config.methods.discord));
+  discord.querySelector('span').textContent = manage ? 'Link Discord' : 'Continue with Discord';
+  el('or-divider').hidden = !entry || form.hidden || discord.hidden;
+  el('back').hidden = entry || manage;
+  el('back').textContent = config.methods ? 'Back to account' : 'Back to sign in';
+  el('forgot').hidden = !login || !config.mail;
+  el('address').hidden = email.disabled = verify || reset || form.hidden;
+  el('secret').hidden = password.disabled = verify || forgot || form.hidden;
+  el('password-label').textContent = reset ? 'New Password' : 'Password';
+  password.autocomplete = login ? 'current-password' : 'new-password';
+  password.placeholder = login ? 'Enter your password' : 'Choose a password';
+  password.value = '';
+  reveal(el('toggle-password'), false);
+  el('pw-strength').hidden = login || password.disabled;
+  strength();
+  for (const input of [email, password]) {
+    input.removeAttribute('aria-invalid');
+    el(input.id + '-error').textContent = '';
+  }
+  resetChallenge();
+  if (entry && form.hidden) {
+    el('subtitle').textContent = config.discord ? 'Sign in with Discord to join the lobby.' : '';
+    if (discord.hidden) status('Sign-in is currently unavailable.', 'error');
+  }
+}
+
+function notifyPopup() {
+  if (!popup) return;
+  try { localStorage.setItem('ants_hub_auth_ts', String(Date.now())); } catch (_) {}
   try {
-    const data = {next};
-    if (mode !== 'link-discord') {
-      if (!el('email').disabled) data.email = el('email').value;
-      if (!el('password').disabled) data.password = el('password').value;
-      data.token = fragment.get('verify') || fragment.get('reset') || '';
-      data.turnstileToken = challenge;
-    }
+    const channel = new BroadcastChannel('ants_hub_auth');
+    channel.postMessage({t: 'auth-done'});
+    channel.close();
+  } catch (_) {}
+}
+
+function finish(deleted) {
+  form.reset();
+  deleteForm.reset();
+  el('title').textContent = deleted ? 'Account permanently deleted' : 'Signed in';
+  el('subtitle').textContent = deleted ? 'Your account has been removed and all sessions have ended.' : 'You can close this window.';
+  for (const node of document.querySelectorAll('main > :not(header)')) node.hidden = true;
+  el('finish').hidden = false;
+  el('finish').textContent = popup ? 'Close window' : 'Return to Ants & Uncles';
+  el('finish').focus();
+  action = 'done';
+  notifyPopup();
+}
+async function loadMethods() {
+  const response = await fetch('/hub/auth/methods', {cache: 'no-store'});
+  if (!response.ok) throw new Error();
+  config = await response.json();
+}
+function home() {
+  show(config.methods ? 'link-email' : 'login');
+}
+
+async function send(mode, data, button) {
+  if (busy) return;
+  busy = true;
+  status();
+  const main = document.querySelector('main');
+  main.setAttribute('aria-busy', 'true');
+  const buttons = main.querySelectorAll('button:enabled');
+  for (const item of buttons) item.disabled = true;
+  button.classList.add('loading');
+  try {
     const response = await fetch('/hub/auth/' + mode, {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
     });
     const result = await response.json();
     if (!response.ok) {
-      const errors = {credentials:'Check your email and password.', email:'Enter a valid email.',
-        token:'This link is invalid or expired.', challenge:'Complete verification and retry.',
-        rate:'Too many attempts. Try again later.', mail:'Email is unavailable. Try again later.'};
-      el('message').textContent = errors[result.error] || 'Unable to continue. Please try again.';
-      if (widget !== undefined) window.turnstile.reset(widget);
-    } else if (mode === 'link-discord') location.assign(result.url);
-    else if (mode === 'login' || mode === 'verify-email') {
-      if (next === 'popup') {
-        try { localStorage.setItem('ants_hub_auth_ts', String(Date.now())); } catch (_) {}
-        el('message').textContent = 'Signed in. You can close this window.';
+      if (widget !== undefined && button === el('submit')) {
+        challenge = '';
+        window.turnstile.reset(widget);
+      }
+      if (result.error === 'credentials' && mode === 'delete-account') {
+        current.value = '';
+        current.focus();
+        status('Check your current password and try again.', 'error');
+      } else {
+        if (['last_method', 'not_linked', 'login'].includes(result.error)) {
+          await loadMethods();
+          home();
+        }
+        status(errors[result.error] || 'Unable to continue. Please try again.', 'error');
+      }
+    } else if (mode === 'link-discord') {
+      location.assign(result.url);
+    } else if (mode === 'login' || mode === 'verify-email') {
+      if (popup) {
+        finish(false);
         window.close();
       } else location.replace('/');
+    } else if (mode === 'delete-account') {
+      finish(true);
+    } else if (mode.startsWith('unlink-')) {
+      await loadMethods();
+      home();
+      status((mode === 'unlink-email' ? 'Email' : 'Discord') + ' unlinked successfully.', 'success');
     } else if (mode === 'reset-password') {
+      config.methods = null;
       show('login');
-      el('message').textContent = 'Password updated. Sign in with your new password.';
+      status('Password updated. Sign in with your new password.', 'success');
     } else {
-      if (mode !== 'link-email') show('login');
-      el('password').value = '';
-      el('message').textContent = mode === 'forgot-password'
-        ? 'If the account exists, check your email for a reset link.'
-        : 'Check your inbox for a verification link. If already registered, sign in.';
+      home();
+      status(mode === 'forgot-password' ? 'If the account exists, check your email for a reset link.'
+        : mode === 'link-email' ? 'Check your inbox to confirm your linked email.'
+        : 'Check your inbox to verify your email. If already registered, sign in.', 'success');
     }
   } catch (_) {
-    el('message').textContent = 'Could not connect. Please try again.';
+    status('Could not connect. Please reload and try again.', 'error');
   } finally {
-    el('submit').disabled = el('discord').disabled = false;
+    busy = false;
+    main.removeAttribute('aria-busy');
+    for (const item of buttons) item.disabled = false;
+    button.classList.remove('loading');
+    updateDeleteButton();
   }
 }
-el('form').onsubmit = event => { event.preventDefault(); send(action); };
-el('discord').onclick = () => {
-  if (action === 'link-email') send('link-discord');
+
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  if (busy || form.hidden) return;
+  const invalid = [email, password].filter(input => !validate(input));
+  if (invalid.length) {
+    invalid[0].focus();
+    return;
+  }
+  if (!el('widget').hidden && !challenge) {
+    status(errors.challenge, 'error');
+    return;
+  }
+  const data = {next};
+  if (!email.disabled) data.email = email.value;
+  if (!password.disabled) data.password = password.value;
+  if (action === 'verify-email') data.token = fragment.get('verify');
+  if (action === 'reset-password') data.token = fragment.get('reset');
+  if (challenge) data.turnstileToken = challenge;
+  send(action, data, el('submit'));
+});
+discord.addEventListener('click', () => {
+  if (action === 'link-email') send('link-discord', {next}, discord);
   else location.assign('/hub/login?next=' + next);
-};
-el('switch').onclick = () => show(action === 'login' ? 'register' : 'login');
-el('forgot').onclick = () => show('forgot-password');
-fetch('/hub/auth/methods').then(response => response.json()).then(info => {
-  config = info;
-  show(fragment.has('verify') ? 'verify-email' : fragment.has('reset') ? 'reset-password'
-    : info.methods ? 'link-email' : 'login');
-  if (info.site) {
+});
+for (const tab of el('tabs').children) {
+  tab.addEventListener('click', () => {
+    const mode = tab.id.slice(4);
+    if (action !== mode) show(mode);
+  });
+}
+el('tabs').addEventListener('keydown', event => {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const login = event.key === 'Home' || (event.key !== 'End' && action !== 'login');
+  const tab = el(login ? 'tab-login' : 'tab-register');
+  tab.click();
+  tab.focus();
+});
+el('forgot').addEventListener('click', () => { show('forgot-password'); email.focus(); });
+el('back').addEventListener('click', home);
+for (const card of cards) {
+  const unlink = card.querySelector('.unlink');
+  const confirm = card.querySelector('.confirm');
+  unlink.addEventListener('click', () => { expandDelete(false); confirmUnlink(card); });
+  card.querySelector('.cancel').addEventListener('click', () => { confirmUnlink(null); unlink.focus(); });
+  confirm.addEventListener('click', () => {
+    if (canUnlink()) send(unlink.id, {}, confirm);
+  });
+}
+el('close-account').addEventListener('click', () => expandDelete(deleteForm.hidden));
+el('cancel-delete').addEventListener('click', () => { expandDelete(false); el('close-account').focus(); });
+deleteForm.addEventListener('input', updateDeleteButton);
+deleteForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const button = el('delete-account');
+  if (!deleteForm.hidden && !button.disabled) {
+    send('delete-account', {confirm: el('confirmation').value, password: current.disabled ? '' : current.value}, button);
+  }
+});
+el('finish').addEventListener('click', () => {
+  if (popup) window.close();
+  else location.replace('/');
+});
+document.addEventListener('keydown', event => {
+  if (!action || action === 'done' || busy) return;
+  if (event.key === 'Escape') {
+    const cancel = document.querySelector('.confirm-bar:not([hidden]) .cancel');
+    if (!deleteForm.hidden) el('cancel-delete').click();
+    else if (cancel) cancel.click();
+    else if (!el('back').hidden || action === 'register') home();
+    else if (popup) window.close();
+  } else if (event.key === 'Enter' && event.target === document.body && !form.hidden && deleteForm.hidden) {
+    event.preventDefault();
+    form.requestSubmit();
+  }
+});
+
+loadMethods().then(() => {
+  if (fragment.has('verify')) show('verify-email');
+  else if (fragment.has('reset')) show('reset-password');
+  else home();
+  if (config.site) {
     const script = document.createElement('script');
     script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-    script.onload = () => { if (['register','forgot-password'].includes(action)) show(action); };
+    script.addEventListener('load', renderChallenge);
+    script.addEventListener('error', () => {
+      if (!el('widget').hidden) status(errors.challenge_unavailable, 'error');
+    });
     document.head.append(script);
   }
-}).catch(() => { el('message').textContent = 'Accounts unavailable. Reload to retry.'; });
+}).catch(() => status('Accounts unavailable. Reload to retry.', 'error'));
 </script>
+</body>
 </html>
