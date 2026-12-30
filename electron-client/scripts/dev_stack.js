@@ -6189,6 +6189,7 @@ async function main() {
       p === '/client_updater.js' ||
       p === '/mobile_navigation.js' ||
       p === '/profile_images.js' ||
+      p === '/wasm_prefetch.js' ||
       p === '/platform_bridge.js' ||
       p === '/auth_popup_done.js' ||
       p === '/name_sheet.js' ||
