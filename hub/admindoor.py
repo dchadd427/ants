@@ -145,7 +145,11 @@ class Door:
 
     def is_owner(self, account):
         owner = self.hub.cfg.owner
-        return bool(owner) and account == owner
+        if not owner:
+            return False
+        roles = getattr(getattr(self.hub, "chat", None), "roles", None)
+        discord_id = roles.discord_id_of(account) if roles is not None and hasattr(roles, "discord_id_of") else account
+        return discord_id == owner
 
     async def decide(self, headers):
         """(verdict, who, role): `closed` (no good key), `login` (nobody is logged in), `no` (somebody is, and may not) or `ok` with the Identity and the role that counts (`owner` or `admin`)."""
@@ -154,10 +158,14 @@ class Door:
         who = await self.hub.identify(headers)
         if who is None or who.kind != "web":
             return "login", None, None
-        if self.is_owner(who.account_id):
-            return "ok", who, "owner"
         roles, account = self.hub.chat.roles, who.account_id
         key = self.hub.chat.key_of(account)
+        if getattr(roles, "resolve_discord", None) is not None:
+            if await roles.refresh_discord_link(account) is None:
+                self.staff.pop(key, None)
+                return "no", None, None
+        if self.is_owner(who.account_id):
+            return "ok", who, "owner"
         if not (roles.role_of(account) == rolesmod.ADMIN and roles.fresh([account])):
             await self.look(roles, account, key)                     # (the usual belief of the roles is not enough here: a pass is believed by the game server for a minute, so the answer must be a minute old at the most)
         if roles.role_of(account) != rolesmod.NONE:

@@ -40,6 +40,7 @@ UNKNOWN_GUILD = 10004
 LOST_FOR = 3600.0                               # a person who lost a role is asked again like a role holder for this long (the direction that matters)
 OVERDUE = 30.0                                  # a role holder who has been due this long is asked before even a new socket (a crowd that arrives must not run out a role)
 MAX_WAIT = 5.0                                  # the longest the worker sleeps without looking at the queue again
+_UNSET = object()
 
 
 class Entries(dict):
@@ -76,7 +77,8 @@ class Entry:
 
 class Roles:
     def __init__(self, cfg, limits, clock, log, client=None, rng=random.random):
-        self.resolve_discord = None
+        self.resolve_discord = None             # optional async (account) -> active linked Discord snowflake or None
+        self.discord_links = Entries()          # account -> linked Discord snowflake or None (non-blocking cache for role_of/is_owner)
         self.on = cfg.roles_on
         self.owner = cfg.owner
         self.guild, self.admin_id, self.mod_id, self.images_id = cfg.discord_guild, cfg.role_admin, cfg.role_mod, cfg.role_images
@@ -114,10 +116,51 @@ class Roles:
 
     # ---- what the chat asks ----------------------------------------------------------------------------------------------------------------
 
+    def discord_id_of(self, account):
+        """Active linked Discord snowflake for `account`, or None if unlinked/unknown (fail closed when resolve_discord is configured)."""
+        if self.resolve_discord is None:
+            return account
+        return self.discord_links.get(account)
+
+    def is_owner(self, account):
+        """Whether `account` currently holds the linked `ANTS_HUB_OWNER` Discord identity."""
+        return bool(self.owner) and self.discord_id_of(account) == self.owner
+
+    def set_discord_link(self, account, discord_id, *, notify=False):
+        """Update the cached active Discord link for `account`, evicting stale roles and notifying peers on change."""
+        prev = self.discord_links.get(account, _UNSET)
+        self.discord_links[account] = discord_id
+        cap = max(self.limits.roles_entries_max * 2, 1000)
+        if len(self.discord_links) > cap:
+            here = set(self.connected())
+            for stale_account in list(self.discord_links):
+                if len(self.discord_links) <= cap:
+                    break
+                if stale_account != account and stale_account not in here:
+                    del self.discord_links[stale_account]
+        changed = prev is not _UNSET and prev != discord_id
+        dropped_entry = None
+        if changed or discord_id is None:
+            dropped_entry = self.entries.pop(account, None)
+        if discord_id is not None and changed and self.on and not self.is_owner(account) and account in set(self.connected()):
+            self.want(account)
+        if notify or changed or (discord_id is None and dropped_entry is not None and dropped_entry.shown != NONE):
+            self.changed(account)
+
+    async def refresh_discord_link(self, account, *, notify=False):
+        """Refresh `account`'s active linked Discord ID via `resolve_discord` without blocking the event loop."""
+        if self.resolve_discord is None:
+            return account
+        discord_id = await self.resolve_discord(account)
+        self.set_discord_link(account, discord_id, notify=notify)
+        return discord_id
+
     def role_of(self, account):
-        """`admin`, `mod` or `none` now: the account in `ANTS_HUB_OWNER` is always `admin`; anybody else holds what Discord last said, for the interval and the grace, and nothing after that."""
-        if self.owner and account == self.owner:
+        """`admin`, `mod` or `none` now: an account currently linked to `ANTS_HUB_OWNER` is always `admin`; an unlinked account is always `none`; anybody else holds what Discord last said, for the interval and the grace."""
+        if self.is_owner(account):
             return ADMIN
+        if self.discord_id_of(account) is None:
+            return NONE
         entry = self.entries.get(account)
         if entry is None or entry.ok_at is None or self.clock() - entry.ok_at > self.grace:
             return NONE
@@ -126,28 +169,30 @@ class Roles:
     def images_of(self, account):
         """Whether Discord lets the account post images now: the owner account, a moderator, an administrator, or a holder of the images' role, on an answer that is not past its interval and its grace;
         nothing after that, and nothing for an account that is not known (the same belief as `role_of`, and no I/O)."""
-        if self.owner and account == self.owner:
+        if self.is_owner(account):
             return True
+        if self.discord_id_of(account) is None:
+            return False
         entry = self.entries.get(account)
         if entry is None or entry.ok_at is None or self.clock() - entry.ok_at > self.grace:
             return False
         return entry.images or entry.role != NONE
 
     def knows(self, account):
-        """Whether the account's role is known now (the owner's always is; anybody else's on an answer within the belief): what tells `no role` from `not known just now`."""
-        if self.owner and account == self.owner:
+        """Whether the account's role is known now (the owner's and any unlinked account's always are; anybody else's on an answer within the belief): what tells `no role` from `not known just now`."""
+        if self.is_owner(account) or self.discord_id_of(account) is None:
             return True
         entry = self.entries.get(account)
         return entry is not None and entry.ok_at is not None and self.clock() - entry.ok_at <= self.grace
 
     def fresh(self, accounts):
-        """Whether the role of every one of `accounts` was answered by Discord within the last `roles_action_fresh_seconds` (the owner account, which needs no answer, and any account when the roles are
+        """Whether the role of every one of `accounts` was answered by Discord within the last `roles_action_fresh_seconds` (the owner account and unlinked accounts, which need no answer, and any account when the roles are
         off, which nobody holds, always are): the condition for an action of a moderator."""
         if not self.on:
             return True
         now = self.clock()
         for account in accounts:
-            if self.owner and account == self.owner:
+            if self.is_owner(account) or self.discord_id_of(account) is None:
                 continue
             entry = self.entries.get(account)
             if entry is None or entry.ok_at is None or now - entry.ok_at > self.limits.roles_action_fresh_seconds:
@@ -158,12 +203,18 @@ class Roles:
         """True when every one of `accounts` has a fresh answer (see `fresh`) now, after an urgent lookup of those that had not: the lookups go to the front of the queue and are one at a time like all of
         them. False (fail closed) when one cannot be had within `roles_urgent_seconds`, whatever the reason (Discord down, slow, busy, refusing: the roles are paused, which is told at once)."""
         accounts = [a for a in dict.fromkeys(accounts)]
+        if self.resolve_discord is not None:
+            for account in accounts:
+                try:
+                    await self.refresh_discord_link(account)
+                except Exception:
+                    return False
         if self.fresh(accounts):
             return True
         if self.task is None or self.clock() < self.pause_until:
             return False                                                   # (no worker, or Discord refuses what the roles ask with: there is no answer to wait for)
         loop = asyncio.get_running_loop()
-        stale = [a for a in accounts if not (self.owner and a == self.owner)]      # (one answer that is old is a reason to ask about all of them: the action rests on answers of one moment)
+        stale = [a for a in accounts if not self.is_owner(a) and self.discord_id_of(a) is not None]      # (one answer that is old is a reason to ask about all of them: the action rests on answers of one moment)
         if not self.afford(len(stale)):
             return False                                                   # (the actions have asked for more than their share of the lookups: this one is refused, and nothing is made or evicted for it)
         for account in stale:
@@ -217,7 +268,7 @@ class Roles:
 
     def want(self, account):
         """A socket of `account` was let in: its role is asked at the front of the queue, unless an answer that is young is already known."""
-        if not self.on or (self.owner and account == self.owner):
+        if not self.on or self.is_owner(account) or self.discord_id_of(account) is None:
             return
         now = self.clock()
         entry = self.entries.get(account)
@@ -351,17 +402,19 @@ class Roles:
     async def check(self, account):
         """Ask Discord about one account and take the answer in."""
         try:
-            discord_id = await self.resolve_discord(account) if self.resolve_discord else account
-            if discord_id is None:
-                status, data, rl = 404, {"code": UNKNOWN_USER}, {}
-            else:
-                status, data, rl = await self.client.member(self.guild, discord_id, self._token)
+            discord_id = await self.refresh_discord_link(account) if self.resolve_discord is not None else account
+            if discord_id is None or (self.resolve_discord is not None and self.is_owner(account)):
+                self.entries.pop(account, None)
+                return True
+            status, data, rl = await self.client.member(self.guild, discord_id, self._token)
         except discordmod.DiscordError:
             self.failed(account, "down")
             return False
         except Exception as e:                                       # (anything else is a failed check too, and the class of it is all that is logged)
             self.trouble(e)
             self.failed(account, "down")
+            return False
+        if self.discord_id_of(account) != discord_id:
             return False
         now = self.clock()
         remaining, reset = rl.get("remaining"), rl.get("reset_after")

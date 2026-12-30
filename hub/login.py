@@ -343,10 +343,19 @@ class DiscordLogin(session.Sessions):
             return self.who_of_token(self.bearer_of(headers), kind="desktop")
         return self.who_of_token(cookies_of(headers.get("cookie", "")).get(COOKIE), kind="web")
 
+    async def _sync_role_link(self, account, *, notify=False):
+        roles = getattr(getattr(self.hub, "chat", None), "roles", None) if self.hub is not None else None
+        if roles is not None and getattr(roles, "resolve_discord", None) is not None:
+            await roles.refresh_discord_link(account, notify=notify)
+
     async def identify(self, headers):
         if self.hub is not None:
-            return await self.hub.run_db(self.who_of, headers)
-        return self.who_of(headers)
+            who = await self.hub.run_db(self.who_of, headers)
+        else:
+            who = self.who_of(headers)
+        if who is not None:
+            await self._sync_role_link(who.account_id)
+        return who
 
     # ---- the answers -----------------------------------------------------------------------------------------------------------------------
 
@@ -575,6 +584,7 @@ class DiscordLogin(session.Sessions):
             if dropped_old:
                 self.hub.end_logins(session=old_key)
                 await self.sync_pictures_async()                                      # (the old login may have been another account's last: its picture went with it)
+            await self._sync_role_link(account, notify=True)
         except StoreError as e:
             self.log.event("login_failed", kind="database", error=type(e).__name__)
             return self.page("unavailable", back, gone)
@@ -639,6 +649,10 @@ class DiscordLogin(session.Sessions):
         if self.cfg.login_client_id:
             body["discord_client_id"] = self.cfg.login_client_id
         if who is not None:
+            try:
+                await self._sync_role_link(who.account_id)
+            except StoreError:
+                return self.fail(503, "busy")
             who = await self.hub.run_db(self.hub.chat.nicknames.dress, who)                          # (the nickname and the tag, when the account has them: docs/HUB_NICKNAMES.md)
             if self.hub.db_adapter is not None and self.pictures is not None and self.pictures.seen is None:
                 await self.pictures.first_look_async(self.hub.run_db)
@@ -826,6 +840,7 @@ class DiscordLogin(session.Sessions):
             if who is None:
                 self.desktop_codes.pop(entry["code_key"], None)
                 return self.fail(404, "expired")
+            await self._sync_role_link(who.account_id)
             who = await self.hub.run_db(self.hub.chat.nicknames.dress, who)
             if self.hub.db_adapter is not None and self.pictures is not None and self.pictures.seen is None:
                 await self.pictures.first_look_async(self.hub.run_db)
@@ -861,6 +876,10 @@ class DiscordLogin(session.Sessions):
             return self.fail(503, "busy")
         if who is None:
             return self.fail(401, "login")
+        try:
+            await self._sync_role_link(who.account_id)
+        except StoreError:
+            return self.fail(503, "busy")
         who = await self.hub.run_db(self.hub.chat.nicknames.dress, who)
         if self.hub.db_adapter is not None and self.pictures is not None and self.pictures.seen is None:
             await self.pictures.first_look_async(self.hub.run_db)

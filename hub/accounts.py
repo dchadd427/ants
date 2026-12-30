@@ -261,6 +261,7 @@ class Accounts:
                 await self.auth.sync_pictures_async()
                 if self.auth.pictures is not None:
                     self.auth.pictures.absent(account)
+                self.hub.chat.roles.set_discord_link(account, None, notify=True)
             methods = await run(db.methods, self.store, account)
         return web.response(200, {"ok": True, "methods": methods})
 
@@ -344,6 +345,8 @@ class Accounts:
             fresh = await self.auth.identify(headers) or who
             dressed = await run(self.hub.chat.nicknames.dress, fresh)
         self.hub.end_logins(account=source)
+        self.hub.chat.roles.set_discord_link(source, None, notify=False)
+        await self.hub.chat.roles.refresh_discord_link(target, notify=True)
         self.hub.chat.commands.forget(source)
         await self.hub.chat.people.forget_async(source, run)
         await self.hub.chat.follows.forget_async(source, run)

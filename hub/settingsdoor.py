@@ -45,7 +45,9 @@ HOTKEY_ACTIONS = frozenset((
     "vote_wait",
     "vote_continue",
     "jump_alert",
+    "screenshot",
 ))
+MAX_HOTKEY_KEYS = 64
 
 BOOL_KEYS = frozenset((
     "hideTutorialBanner",
@@ -155,7 +157,7 @@ def validate_patch(raw):
             else:
                 return None, False
         elif key == "hotkeys":
-            if not isinstance(val, dict) or len(val) > len(HOTKEY_ACTIONS):
+            if not isinstance(val, dict) or len(val) > MAX_HOTKEY_KEYS:
                 return None, False
             hk = {}
             for action, chord in val.items():

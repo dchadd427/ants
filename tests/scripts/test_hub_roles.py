@@ -1353,5 +1353,119 @@ class TheSettings(unittest.TestCase):
         self.assertEqual(doc.count("ANTS_HUB_MODS"), 0)                          # (retired env var removed from docs and hub)
 
 
+class TheLinkedDiscordRoles(SetupTest):
+    """Role and owner resolution must follow the currently linked Discord ID (fail closed when unlinked)."""
+
+    def test_legacy_owner_unlinking_discord_loses_admin_immediately_and_relinking_restores_it(self):
+        links = {OWNER: OWNER}
+        s = self.setup(owner=OWNER, members={})
+
+        async def resolve(account):
+            return links.get(account)
+
+        s.roles.resolve_discord = resolve
+        # Fail closed before link is cached
+        self.assertEqual((s.role(OWNER), s.roles.images_of(OWNER), s.roles.is_owner(OWNER)), ("none", False, False))
+
+        # Linked to owner Discord -> admin with zero Discord API calls
+        s.loop.run_until_complete(s.roles.refresh_discord_link(OWNER))
+        self.assertEqual((s.role(OWNER), s.roles.images_of(OWNER), s.roles.is_owner(OWNER)), ("admin", True, True))
+        s.connect(OWNER)
+        s.run(10)
+        self.assertEqual(s.stub.calls, [])
+
+        # Unlink Discord -> immediately loses admin/owner, notifies peers, zero Discord calls
+        s.changes.clear()
+        links[OWNER] = None
+        s.loop.run_until_complete(s.roles.refresh_discord_link(OWNER))
+        self.assertEqual((s.role(OWNER), s.roles.images_of(OWNER), s.roles.is_owner(OWNER)), ("none", False, False))
+        self.assertEqual(s.changes, [OWNER])
+        s.roles.want(OWNER)
+        s.run(10)
+        self.assertEqual(s.stub.calls, [])
+        self.assertTrue(s.loop.run_until_complete(s.roles.confirm([OWNER])))
+        self.assertEqual((s.role(OWNER), s.stub.calls), ("none", []))
+
+        # Relink owner Discord -> immediately regains admin/owner, zero Discord calls
+        s.changes.clear()
+        links[OWNER] = OWNER
+        s.loop.run_until_complete(s.roles.refresh_discord_link(OWNER))
+        self.assertEqual((s.role(OWNER), s.roles.images_of(OWNER), s.roles.is_owner(OWNER)), ("admin", True, True))
+        self.assertEqual(s.changes, [OWNER])
+        self.assertEqual(s.stub.calls, [])
+
+    def test_non_owner_discord_admin_unlinking_evicts_cached_role_immediately(self):
+        acct = "5000000000000001"
+        links = {acct: acct}
+        s = self.setup(owner=OWNER, members={acct: [ADMIN]})
+
+        async def resolve(account):
+            return links.get(account)
+
+        s.roles.resolve_discord = resolve
+        s.loop.run_until_complete(s.roles.refresh_discord_link(acct))
+        s.connect(acct)
+        s.run(10)
+        self.assertEqual((s.role(acct), s.roles.images_of(acct)), ("admin", True))
+        self.assertEqual(len(s.stub.calls), 1)
+
+        # Unlink immediately evicts cached role entry and notifies connected peers without polling Discord again
+        s.changes.clear()
+        links[acct] = None
+        s.loop.run_until_complete(s.roles.refresh_discord_link(acct))
+        self.assertEqual((s.role(acct), s.roles.images_of(acct)), ("none", False))
+        self.assertNotIn(acct, s.roles.entries)
+        self.assertEqual(s.changes, [acct])
+        s.run(10)
+        self.assertEqual((s.role(acct), len(s.stub.calls)), ("none", 1))
+
+    def test_email_first_local_account_linking_owner_or_admin_discord_and_unlinking(self):
+        local_owner = "90000000000000000001"
+        local_admin = "90000000000000000002"
+        admin_discord = "7700000000000001"
+        links = {local_owner: None, local_admin: None}
+        s = self.setup(owner=OWNER, members={admin_discord: [ADMIN]})
+
+        async def resolve(account):
+            return links.get(account)
+
+        s.roles.resolve_discord = resolve
+        s.loop.run_until_complete(s.roles.refresh_discord_link(local_owner))
+        s.loop.run_until_complete(s.roles.refresh_discord_link(local_admin))
+        s.connect(local_owner, local_admin)
+        s.run(10)
+        self.assertEqual((s.role(local_owner), s.role(local_admin), s.stub.calls), ("none", "none", []))
+
+        # Link local_owner -> OWNER Discord -> immediately admin/owner with 0 Discord calls
+        s.changes.clear()
+        links[local_owner] = OWNER
+        s.loop.run_until_complete(s.roles.refresh_discord_link(local_owner))
+        self.assertEqual((s.role(local_owner), s.roles.is_owner(local_owner), s.changes), ("admin", True, [local_owner]))
+        self.assertEqual(s.stub.calls, [])
+
+        # Link local_admin -> non-owner Discord admin -> Discord is queried with linked snowflake (not 9...)
+        links[local_admin] = admin_discord
+        s.loop.run_until_complete(s.roles.refresh_discord_link(local_admin))
+        s.run(10)
+        self.assertEqual((s.role(local_admin), s.roles.is_owner(local_admin)), ("admin", False))
+        self.assertEqual([u for _, u in s.stub.calls], [admin_discord])
+
+        # Unlink both -> both drop to none immediately with 0 further Discord calls
+        s.changes.clear()
+        links[local_owner] = None
+        links[local_admin] = None
+        s.loop.run_until_complete(s.roles.refresh_discord_link(local_owner))
+        s.loop.run_until_complete(s.roles.refresh_discord_link(local_admin))
+        self.assertEqual((s.role(local_owner), s.roles.is_owner(local_owner), s.role(local_admin)), ("none", False, "none"))
+        self.assertEqual(s.changes, [local_owner, local_admin])
+        s.run(10)
+        self.assertEqual(len(s.stub.calls), 1)
+
+    def test_discord_links_repr_never_leaks_account_or_discord_id(self):
+        s = self.setup(owner=OWNER)
+        s.roles.set_discord_link(ID, ID)
+        assert_no_id(self, repr(s.roles.discord_links) + str(s.roles.discord_links), "discord_links")
+
+
 if __name__ == "__main__":
     unittest.main()
