@@ -336,14 +336,14 @@
   {
    "id": "the_roles_of_both_are_not_asked",
    "file": "hub/roles.py",
-   "old": "        stale = [a for a in accounts if not (self.owner and a == self.owner)]",
+   "old": "        stale = [a for a in accounts if not self.is_owner(a) and self.discord_id_of(a) is not None]",
    "new": "        stale = [a for a in accounts if not self.fresh([a])]",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheFreshCheck tests.scripts.test_hub_powers.TheOfflineTarget"
   },
   {
    "id": "the_owner_is_asked_about_itself",
    "file": "hub/roles.py",
-   "old": "        stale = [a for a in accounts if not (self.owner and a == self.owner)]",
+   "old": "        stale = [a for a in accounts if not self.is_owner(a) and self.discord_id_of(a) is not None]",
    "new": "        stale = list(accounts)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheFreshCheck tests.scripts.test_hub_powers.TheOfflineTarget"
   },
@@ -357,7 +357,7 @@
   {
    "id": "the_owner_account_needs_an_answer_about_itself",
    "file": "hub/roles.py",
-   "old": "            if self.owner and account == self.owner:\n                continue\n            entry = self.entries.get(account)\n            if entry is None or entry.ok_at is None or now - entry.ok_at > self.limits.roles_action_fresh_seconds:",
+   "old": "            if self.is_owner(account) or self.discord_id_of(account) is None:\n                continue\n            entry = self.entries.get(account)\n            if entry is None or entry.ok_at is None or now - entry.ok_at > self.limits.roles_action_fresh_seconds:",
    "new": "            entry = self.entries.get(account)\n            if entry is None or entry.ok_at is None or now - entry.ok_at > self.limits.roles_action_fresh_seconds:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheFreshCheck tests.scripts.test_hub_powers.TheOfflineTarget"
   },

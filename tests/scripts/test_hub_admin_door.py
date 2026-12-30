@@ -1407,5 +1407,104 @@ class TheCommandLineStillWorks(unittest.TestCase):
                 s.close()
 
 
+class TheLinkedDiscordDoor(DoorTest):
+    """Admin gate/API must enforce active linked Discord IDs and revoke immediately upon unlink."""
+
+    def setUp(self):
+        super().setUp()
+        self.local_owner = "90000000000000000001"
+        self.local_admin = "90000000000000000002"
+        self.local_names = {self.local_owner: "email.owner", self.local_admin: "email.admin"}
+        for account, name in self.local_names.items():
+            self.rig.call(self.rig.store.set_profile, account, name, "", 1000)
+        self.links = {OWNER: OWNER, ADMIN: ADMIN, MOD: MOD, PLAIN: PLAIN, TARGET: TARGET, self.local_owner: None, self.local_admin: None}
+
+        async def resolve(account):
+            return self.links.get(account)
+
+        self.rig.call(setattr, self.rig.hub.chat.roles, "resolve_discord", resolve)
+
+    def login_header(self, account):
+        return ("X-Hub-Test-Login", "%s:%s" % (account, NAMES.get(account) or self.local_names[account]))
+
+    def test_legacy_owner_unlinking_discord_is_denied_403_and_relinking_restores_owner(self):
+        r = self.gate(OWNER)
+        self.assertEqual(r.status, 204)
+        self.assertEqual(verify(r.get("x-ants-admin-pass"), SECRET, time.time())["role"], "owner")
+        self.assertEqual(self.get("me", OWNER).json()["role"], "owner")
+        self.assertEqual(self.fake.member_ids, [])
+
+        # Unlink Discord -> immediately 403 at gate & API with zero Discord calls
+        self.links[OWNER] = None
+        r = self.gate(OWNER)
+        self.assertEqual((r.status, r.get("x-ants-admin-pass")), (403, None))
+        r = self.get("me", OWNER)
+        self.assertEqual((r.status, r.json()), (403, {"error": "admin"}))
+        self.assertEqual(self.fake.member_ids, [])
+
+        # Relink owner Discord -> immediately restored to owner with zero Discord calls
+        self.links[OWNER] = OWNER
+        r = self.gate(OWNER)
+        self.assertEqual(r.status, 204)
+        self.assertEqual(verify(r.get("x-ants-admin-pass"), SECRET, time.time())["role"], "owner")
+        self.assertEqual(self.fake.member_ids, [])
+
+    def test_non_owner_discord_admin_unlinking_is_denied_403_immediately_within_fresh_window(self):
+        r = self.gate(ADMIN)
+        self.assertEqual(r.status, 204)
+        self.assertEqual(verify(r.get("x-ants-admin-pass"), SECRET, time.time())["role"], "admin")
+        asked = len(self.fake.member_ids)
+        self.assertEqual(asked, 1)
+
+        # Unlink within the 60s fresh window -> immediately 403, evicted from staff, zero new Discord calls
+        self.links[ADMIN] = None
+        r = self.gate(ADMIN)
+        self.assertEqual((r.status, r.get("x-ants-admin-pass")), (403, None))
+        self.assertEqual(self.get("me", ADMIN).status, 403)
+        key = self.rig.call(self.rig.hub.chat.key_of, ADMIN)
+        self.assertNotIn(key, self.rig.hub.admin.staff)
+        self.assertEqual(len(self.fake.member_ids), asked)
+
+    def test_email_first_local_account_linking_owner_and_admin_discord_and_unlinking(self):
+        # Unlinked email-first accounts are denied with 0 Discord calls
+        self.assertEqual(self.gate(self.local_owner).status, 403)
+        self.assertEqual(self.gate(self.local_admin).status, 403)
+        self.assertEqual(self.fake.member_ids, [])
+
+        # Email-first local account linking owner Discord -> 204 owner (0 Discord calls), unlinking -> 403
+        self.links[self.local_owner] = OWNER
+        r = self.gate(self.local_owner)
+        self.assertEqual(r.status, 204)
+        self.assertEqual(verify(r.get("x-ants-admin-pass"), SECRET, time.time())["role"], "owner")
+        self.assertEqual(self.fake.member_ids, [])
+        self.links[self.local_owner] = None
+        self.assertEqual(self.gate(self.local_owner).status, 403)
+
+        # Email-first local account linking non-owner Discord admin -> Discord queried with linked snowflake (not 9...)
+        self.links[self.local_admin] = ADMIN
+        r = self.gate(self.local_admin)
+        self.assertEqual(r.status, 204)
+        self.assertEqual(verify(r.get("x-ants-admin-pass"), SECRET, time.time())["role"], "admin")
+        self.assertEqual(self.fake.member_ids, [ADMIN])
+        self.links[self.local_admin] = None
+        self.assertEqual(self.gate(self.local_admin).status, 403)
+        self.assertEqual(self.fake.member_ids, [ADMIN])
+
+    def test_ws_live_you_frame_drops_admin_role_immediately_on_unlink(self):
+        self.rig.call(self.rig.hub.chat.roles.set_discord_link, OWNER, OWNER)
+        c = hc.Client(self.rig.port, login="%s:%s" % (OWNER, NAMES[OWNER]), timeout=30.0)
+        self.sockets.append(c)
+        self.assertTrue(c.ok, c.status)
+        welcome = c.recv_json()
+        self.assertEqual((welcome["you"]["role"], welcome["you"]["mod"]), ("admin", True))
+
+        self.links[OWNER] = None
+        self.rig.call(lambda: self.rig.hub.chat.roles.set_discord_link(OWNER, None, notify=True))
+        frames = [c.recv_json()] + c.drain(0.3)
+        you_frames = [m for m in frames if m.get("t") == "you"]
+        self.assertTrue(you_frames, frames)
+        self.assertEqual((you_frames[-1]["you"]["role"], you_frames[-1]["you"]["mod"]), ("none", False))
+
+
 if __name__ == "__main__":
     unittest.main()

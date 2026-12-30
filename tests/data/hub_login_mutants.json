@@ -336,8 +336,8 @@
     {
       "id": "identify_believes_the_test_header",
       "file": "hub/login.py",
-      "old": "    async def identify(self, headers):\n        if self.hub is not None:\n            return await self.hub.run_db(self.who_of, headers)\n        return self.who_of(headers)\n",
-      "new": "    async def identify(self, headers):\n        if headers.get(\"x-test-user\"):\n            return Identity(headers[\"x-test-user\"], headers[\"x-test-user\"], \"\", \"test\", 0)\n        if self.hub is not None:\n            return await self.hub.run_db(self.who_of, headers)\n        return self.who_of(headers)\n",
+      "old": "    async def identify(self, headers):\n        if self.hub is not None:\n            who = await self.hub.run_db(self.who_of, headers)\n        else:\n            who = self.who_of(headers)\n        if who is not None:\n            await self._sync_role_link(who.account_id)\n        return who\n",
+      "new": "    async def identify(self, headers):\n        if headers.get(\"x-test-user\"):\n            return Identity(headers[\"x-test-user\"], headers[\"x-test-user\"], \"\", \"test\", 0)\n        if self.hub is not None:\n            who = await self.hub.run_db(self.who_of, headers)\n        else:\n            who = self.who_of(headers)\n        if who is not None:\n            await self._sync_role_link(who.account_id)\n        return who\n",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheSocket"
     },
     {

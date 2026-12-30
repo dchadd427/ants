@@ -42,15 +42,15 @@
     {
       "id": "the_owner_account_is_not_admin",
       "file": "hub/roles.py",
-      "old": "        if self.owner and account == self.owner:\n            return ADMIN\n        entry =",
-      "new": "        if False:\n            return ADMIN\n        entry =",
+      "old": "        if self.is_owner(account):\n            return ADMIN\n        if self.discord_id_of(account) is None:",
+      "new": "        if False:\n            return ADMIN\n        if self.discord_id_of(account) is None:",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_roles.TheMapping tests.scripts.test_hub_roles.TheRefusals"
     },
     {
       "id": "the_owner_account_is_asked_about",
       "file": "hub/roles.py",
-      "old": "if not self.on or (self.owner and account == self.owner):",
-      "new": "if not self.on:",
+      "old": "if not self.on or self.is_owner(account) or self.discord_id_of(account) is None:",
+      "new": "if not self.on or self.discord_id_of(account) is None:",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_roles.TheMapping"
     },
     {

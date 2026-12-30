@@ -77,6 +77,38 @@ class SettingsValidationTests(unittest.TestCase):
                 patch, _ = settingsdoor.validate_patch(case)
                 self.assertIsNone(patch)
 
+    def test_validate_patch_accepts_all_13_canonical_hotkeys_and_future_unknown_keys(self):
+        all_13 = {
+            "select_all": "Ctrl+A",
+            "home_hill": "Ctrl+H",
+            "next_ant": "Ctrl+N",
+            "prev_ant": "Ctrl+P",
+            "stop": "Ctrl+S",
+            "health_marks": "Ctrl+L",
+            "quick_ping": "G",
+            "open_settings": "Ctrl+O",
+            "quit_dialog": "Ctrl+Q",
+            "vote_wait": "F2",
+            "vote_continue": "F3",
+            "jump_alert": "Space",
+            "screenshot": "F12",
+        }
+        patch, replace = settingsdoor.validate_patch({"hotkeys": all_13})
+        self.assertFalse(replace)
+        self.assertEqual(patch, {"hotkeys": all_13})
+
+        # Extra unknown/future hotkey keys (up to MAX_HOTKEY_KEYS) are ignored cleanly rather than 400
+        with_future = dict(all_13)
+        for i in range(10):
+            with_future["future_action_%d" % i] = "Shift+F%d" % ((i % 9) + 1)
+        patch2, _ = settingsdoor.validate_patch({"hotkeys": with_future})
+        self.assertEqual(patch2, {"hotkeys": all_13})
+
+        # Exceeding MAX_HOTKEY_KEYS (64) is rejected
+        too_many = {"future_%d" % i: "A" for i in range(settingsdoor.MAX_HOTKEY_KEYS + 1)}
+        patch3, _ = settingsdoor.validate_patch({"hotkeys": too_many})
+        self.assertIsNone(patch3)
+
 
 class SettingsStoreTests(unittest.TestCase):
     def test_sqlite_roundtrip_and_forget(self):
@@ -225,6 +257,52 @@ class SettingsHttpDoorTests(unittest.IsolatedAsyncioTestCase):
         # Oversized body -> 413
         status, _ = await self._req("PUT", "/hub/settings", web_hdrs, '{"theme":"' + ("a" * 5000) + '"}')
         self.assertEqual(status, 413)
+
+    async def test_put_settings_accepts_full_13_hotkeys_including_screenshot_and_unknown_keys(self):
+        web_hdrs = {
+            "Origin": self.cfg.origin,
+            "Sec-Fetch-Site": "same-origin",
+            "Cookie": "__Host-ants_hub=" + self.web_token,
+            "Content-Type": "application/json",
+        }
+        all_13 = {
+            "select_all": "Ctrl+A",
+            "home_hill": "Ctrl+H",
+            "next_ant": "Ctrl+N",
+            "prev_ant": "Ctrl+P",
+            "stop": "Ctrl+S",
+            "health_marks": "Ctrl+L",
+            "quick_ping": "G",
+            "open_settings": "Ctrl+O",
+            "quit_dialog": "Ctrl+Q",
+            "vote_wait": "F2",
+            "vote_continue": "F3",
+            "jump_alert": "Space",
+            "screenshot": "F12",
+        }
+        payload_with_extra = dict(all_13, future_hotkey_1="Alt+Z", future_hotkey_2="Shift+K")
+        status, data = await self._req("PUT", "/hub/settings", web_hdrs, json.dumps({
+            "theme": "meadow-morning",
+            "hotkeys": payload_with_extra,
+        }))
+        self.assertEqual(status, 200)
+        self.assertEqual(data["settings"]["hotkeys"], all_13)
+
+        # Roundtrip GET confirms "screenshot": "F12" persisted
+        status, fetched = await self._req("GET", "/hub/settings", {
+            "Origin": self.cfg.origin,
+            "Sec-Fetch-Site": "same-origin",
+            "Cookie": "__Host-ants_hub=" + self.web_token,
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(fetched["settings"]["hotkeys"]["screenshot"], "F12")
+        self.assertEqual(fetched["settings"]["hotkeys"], all_13)
+
+        # > MAX_HOTKEY_KEYS returns 400
+        too_many = {"k%d" % i: "A" for i in range(settingsdoor.MAX_HOTKEY_KEYS + 1)}
+        status, err = await self._req("PUT", "/hub/settings", web_hdrs, json.dumps({"hotkeys": too_many}))
+        self.assertEqual(status, 400)
+        self.assertEqual(err, {"error": "settings"})
 
 
 class PresenceSlotTests(unittest.TestCase):
