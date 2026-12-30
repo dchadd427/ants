@@ -148,6 +148,7 @@ void Application::handle_events() {
             ((event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) && event.button.which != SDL_TOUCH_MOUSEID) ||
             (event.type == SDL_MOUSEWHEEL && event.wheel.which != SDL_TOUCH_MOUSEID)) {
             touch_pointer_lifted_ = false;
+            touch_seen_ = false;
         }
         clamp_pointer_event(event, picture_);                // a pointer over a black bar of a wide window is the pointer on the edge of the picture (pointer_clamp.hpp); the canvas's
                                                              // position becomes the picture's own (the picture's corner subtracted): the 640 x 480 picture centred in a 960 x 540 canvas
@@ -1702,6 +1703,13 @@ void Application::handle_mouse_button(const SDL_MouseButtonEvent& button) {
     if (button.type == SDL_MOUSEBUTTONDOWN) {
         hud_.handle_mouse_down(button.x, button.y, button.button, input_sim(), renderer_->camera(), mod);
     } else if (button.type == SDL_MOUSEBUTTONUP) {
+        if (button.which == SDL_TOUCH_MOUSEID && map_tap_) {
+            const uint32_t previous = button.timestamp - last_tap_at_ <= 320u ? last_tap_ant_ : 0u;
+            const uint32_t id = hud_.touch_select_ant(input_sim(), renderer_->camera(), button.x, button.y, previous);
+            last_tap_ant_ = id == previous ? 0u : id;
+            last_tap_at_ = button.timestamp;
+            if (id != 0u) return;
+        }
         hud_.handle_mouse_up(button.x, button.y, button.button, input_sim(), renderer_->camera(), mod);
     }
     if (replay_mode_ && renderer_ && (renderer_->camera().x != pre_x || renderer_->camera().y != pre_y)) {

@@ -153,7 +153,7 @@ class TheScript(unittest.TestCase):
 
     def test_the_rows_that_it_handles_by_name_are_rows_of_the_table(self):
         keys = set(table_keys())
-        self.assertEqual(len(keys), 41)
+        self.assertEqual(len(keys), 42)
         own = {"touchkeys", "video_view"}  # Page-only controls with no stored game row.
         for name in re.findall(r"^\s{12}(\w+): \{$", self.script, re.M):
             if name not in own:

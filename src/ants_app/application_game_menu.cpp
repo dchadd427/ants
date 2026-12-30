@@ -412,6 +412,7 @@ int Application::game_menu_get(int what) {
         case gm::kAntSheen: return menu_settings_.video.ant_sheen;
         case gm::kResolutionScale: return menu_settings_.video.resolution_scale;
         case gm::kFpsLimit:        return gm::fps_limit_to_index(menu_settings_.fps_limit);
+        case gm::kTouchSide:       return menu_settings_.touch_left ? 1 : 0;
         case gm::kZoomEnabled:     return menu_settings_.zoom_enabled ? 1 : 0;
         case gm::kCursorSize:      return menu_settings_.cursor_size;
         case gm::kChatFilter:         return static_cast<int>(menu_settings_.chat_filter);
@@ -555,6 +556,11 @@ bool Application::game_menu_set(int id, int value, bool save) {
             web_fps_last_limit_ = menu_settings_.fps_limit;
             if (save) menu_settings_.write(config_store_, id);
             apply_frame_pacing();
+            return true;
+        case gm::kTouchSide:
+            if (value != 0 && value != 1) return false;
+            menu_settings_.touch_left = value == 1;
+            if (save) menu_settings_.write(config_store_, id);
             return true;
         case gm::kZoomEnabled:
             if (value != 0 && value != 1) return false;                                  // (neither On nor Off)

@@ -496,6 +496,7 @@ public:
     /// twice) go to the model, which says what to do: the same mouse events that SDL's emulation made for the first finger (a tap, a drag), the right button for a hold, and for two fingers on the map view a pan
     /// (`pan_view`) and a zoom (`set_zoom`). Nothing here is a command that a mouse cannot give, and the simulation never sees any of it. Only the touch screens (SDL_TOUCH_DEVICE_DIRECT) count: a trackpad's
     /// touches are not positions on the picture. The model and its clock are public for the tests; the clock is SDL's millisecond ticks (the events' own), which a test replaces.
+    LayoutRect touch_pill_rect(bool paint) const;
     const TouchControl& touch() const noexcept { return touch_; }
     void set_touch_clock(std::function<uint32_t()> clock) { touch_clock_ = std::move(clock); }
     uint32_t touch_now() const { return touch_clock_ ? touch_clock_() : SDL_GetTicks(); }
@@ -883,6 +884,8 @@ private:
         float zoom() const override { return app.zoom(); }
         std::vector<float> zoom_levels() const override { return app.zoom_levels(); }
         bool press_held() const override { return app.touch_press_held(); }
+        bool map_hold_allowed() const override { return !app.replay_mode_ && !app.hud_.view_only() && app.tool_ == TouchTool::Pan; }
+        bool paint_drag() const override { return app.tool_ == TouchTool::Paint; }
         bool one_finger_pan_allowed() const override { return app.touch_one_finger_pan_allowed(); }
         Application& app;
     };
@@ -1151,6 +1154,20 @@ private:
         uint8_t seat{255};                                // ... that seat
         net::SeatKey key{};                               // ... that key (kept here until the join is made, never printed)
     } menu_conn_;
+    enum class TouchTool { Pan, Box, Paint };
+    TouchTool tool_{TouchTool::Pan};
+    TouchTool pressed_tool_{TouchTool::Pan};
+    bool tool_locked_{false};
+    bool touch_seen_{false};
+    bool map_tap_{false};
+    SDL_FingerID pill_finger_{};
+    SDL_TouchID pill_device_{};
+    uint32_t pill_down_{};
+    uint32_t last_tap_ant_{};
+    uint32_t last_tap_at_{};
+    bool touch_tools_available() const;
+    bool touch_can_paint();
+    void render_touch_tools(uint32_t now);
     TouchEnv touch_env_{*this};
     TouchControl touch_{touch_env_};                       // what one finger or two do on the match screen
     std::deque<TouchAction> touch_queue_;                  // what the model said and the event loop has not done yet (always the actions of one finger event, and what a cancel adds)
